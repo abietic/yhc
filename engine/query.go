@@ -2,6 +2,16 @@ package engine
 
 import (
 	"context"
+
+	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/attachments"
+	"github.com/abietic/yhc/engine/budget"
+	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/execution"
+	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/prefetch"
+	"github.com/abietic/yhc/engine/queue"
+	"github.com/abietic/yhc/engine/recovery"
 )
 
 // Query runs the agent loop. Events are yielded via the callback.
@@ -27,7 +37,6 @@ func defaultDeps() *QueryDeps {
 }
 
 // queryLoop is the main agent loop — mirrors query.ts:241-1729.
-// Uses a for loop with mutable state, exactly matching the reference's while(true).
 func queryLoop(
 	ctx context.Context,
 	params QueryParams,
@@ -36,14 +45,29 @@ func queryLoop(
 	yield func(QueryEvent),
 ) Terminal {
 	// Unpack immutable params
-	_ = params.SystemPrompt
-	_ = params.UserContext
-	_ = params.SystemContext
-	_ = params.CanUseTool
-	_ = params.FallbackModel
-	_ = params.QuerySource
-	_ = params.MaxTurns
-	_ = params.SkipCacheWrite
+	systemPrompt := params.SystemPrompt
+	userContext := params.UserContext
+	systemContext := params.SystemContext
+	canUseTool := params.CanUseTool
+	fallbackModel := params.FallbackModel
+	querySource := params.QuerySource
+	maxTurns := params.MaxTurns
+	skipCacheWrite := params.SkipCacheWrite
+
+	// Silence unused warnings for partially-wired params
+	_ = systemPrompt
+	_ = userContext
+	_ = systemContext
+	_ = canUseTool
+	_ = fallbackModel
+	_ = skipCacheWrite
+
+	// Initialize subsystems
+	hookExecutor := hooks.NewExecutor()
+	queueManager := queue.NewManager()
+	attachmentProcessor := attachments.NewProcessor()
+	memPrefetch := &prefetch.MemoryPrefetch{}
+	tokenBudget := budget.NewTokenBudget(200000)
 
 	// Initialize state (mirrors query.ts:268-279)
 	state := &QueryState{
@@ -52,17 +76,355 @@ func queryLoop(
 		TurnCount:      1,
 	}
 
-	// Task budget remaining (loop-local, mirrors query.ts:291)
 	var taskBudgetRemaining *int
-	_ = taskBudgetRemaining
+	var compactTracking *compact.CompactTracking
 
-	// Main loop
+	// Main loop — mirrors query.ts:307-1728
 	for {
-		_ = state
+		// Destructure state
+		messages := state.Messages
+		turnCount := state.TurnCount
+		hasAttemptedReactiveCompact := state.HasAttemptedReactiveCompact
+		maxOutputTokensRecoveryCount := state.MaxOutputTokensRecoveryCount
+		maxOutputTokensOverride := state.MaxOutputTokensOverride
+		stopHookActive := state.StopHookActive
+		toolUseContext := state.ToolUseContext
 
+		// 1. Skill discovery prefetch (per-iteration, non-blocking)
+		skillPrefetch := &prefetch.SkillPrefetch{}
+		skillPrefetch.Start(messages)
+
+		// 2. Yield stream_request_start
 		yield(QueryEvent{Type: EventStreamRequestStart})
 
-		// For now, just return completed after first iteration
-		return Terminal{Reason: TerminalCompleted}
+		// 3. Query tracking
+		if toolUseContext != nil && toolUseContext.QueryTracking == nil {
+			toolUseContext.QueryTracking = &QueryTracking{
+				ChainID: deps.UUID(),
+				Depth:   0,
+			}
+		} else if toolUseContext != nil {
+			toolUseContext.QueryTracking = &QueryTracking{
+				ChainID: toolUseContext.QueryTracking.ChainID,
+				Depth:   toolUseContext.QueryTracking.Depth + 1,
+			}
+		}
+
+		// 4. Message preparation pipeline
+		messagesForQuery := compact.GetMessagesAfterCompactBoundary(messages)
+
+		// 4b. Tool result budget
+		messagesForQuery = compact.ApplyToolResultBudget(messagesForQuery, nil, nil, nil)
+
+		// 4c. Snip compact
+		snipResult := compact.SnipCompactIfNeeded(messagesForQuery)
+		messagesForQuery = snipResult.Messages
+		snipTokensFreed := snipResult.TokensFreed
+		if snipResult.BoundaryMessage != nil {
+			yield(QueryEvent{
+				Type:                   EventCompactBoundary,
+				CompactBoundaryMessage: snipResult.BoundaryMessage,
+			})
+		}
+
+		// 4d. Microcompact
+		microResult := compact.Microcompact(messagesForQuery, string(querySource))
+		messagesForQuery = microResult.Messages
+
+		// 4e. Context collapse
+		collapseResult := compact.ApplyCollapsesIfNeeded(messagesForQuery, string(querySource))
+		messagesForQuery = collapseResult.Messages
+
+		// 4f. Auto-compact
+		compactResult, consecutiveFailures, updatedTracking := compact.AutoCompact(
+			messagesForQuery,
+			string(querySource),
+			compactTracking,
+			snipTokensFreed,
+		)
+		compactTracking = updatedTracking
+		_ = consecutiveFailures
+
+		if compactResult != nil {
+			// Update task budget if applicable
+			if params.TaskBudget != nil {
+				remaining := 0
+				if taskBudgetRemaining != nil {
+					remaining = *taskBudgetRemaining
+				} else {
+					remaining = params.TaskBudget.Total
+				}
+				remaining = remaining - compactResult.PreCompactTokenCount
+				if remaining < 0 {
+					remaining = 0
+				}
+				taskBudgetRemaining = &remaining
+			}
+
+			postCompactMessages := compact.BuildPostCompactMessages(compactResult)
+			for _, msg := range postCompactMessages {
+				yield(QueryEvent{
+					Type:                   EventCompactBoundary,
+					CompactBoundaryMessage: msg,
+				})
+			}
+			messagesForQuery = postCompactMessages
+		}
+
+		// Update toolUseContext with prepared messages
+		if toolUseContext != nil {
+			toolUseContext.Messages = messagesForQuery
+		}
+
+		// 6. Call model (placeholder — will be wired when ChatModel is available)
+		// For now, simulate: no assistant messages, no tool calls
+		assistantMessages := make([]*schema.Message, 0)
+		toolUseBlocks := make([]*schema.ToolCall, 0)
+		toolResults := make([]*schema.Message, 0)
+		needsFollowUp := false
+		var withheldError *schema.Message
+		var withheldReason string
+
+		_ = fallbackModel
+		_ = taskBudgetRemaining
+		_ = maxOutputTokensOverride
+
+		// 8. Post-sampling hooks
+		if len(assistantMessages) > 0 {
+			allMessages := append(messagesForQuery, assistantMessages...)
+			hookExecutor.ExecutePostSampling(allMessages)
+		}
+
+		// 9. Abort handling (streaming path)
+		if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Aborted() {
+			abortReason := toolUseContext.AbortController.Reason
+			if abortReason != "interrupt" {
+				yield(QueryEvent{Type: EventUserInterruption, InterruptionToolUse: false})
+			}
+			return Terminal{Reason: TerminalAbortedStreaming}
+		}
+
+		// 10. Pending tool use summary (placeholder)
+		if state.PendingToolUseSummary != nil && state.PendingToolUseSummary.Settled {
+			state.PendingToolUseSummary = nil
+		}
+
+		// 11. End-turn recovery cascade
+		if !needsFollowUp {
+			// Check for withheld errors
+			if withheldError != nil {
+				switch withheldReason {
+				case "413":
+					// PreviousTransition must be cast: ContinueReason -> recovery.RecoveryReason
+					ptlResult := recovery.TryPTLRecovery(
+						withheldError,
+						messagesForQuery,
+						string(querySource),
+						hasAttemptedReactiveCompact,
+						recovery.RecoveryReason(state.Transition),
+						func(msgs []*schema.Message, qs string) *recovery.DrainResultT {
+							drained := compact.RecoverFromOverflow(msgs, qs)
+							return &recovery.DrainResultT{
+								Committed: drained.Committed,
+								Messages:  drained.Messages,
+							}
+						},
+						nil, // reactive compact not wired yet
+					)
+					if ptlResult.Continue {
+						yield(QueryEvent{
+							Type:                   EventCompactBoundary,
+							CompactBoundaryMessage: withheldError,
+						})
+						// Update state for retry
+						state.HasAttemptedReactiveCompact = ptlResult.Reason == "reactive_compact_retry"
+						state.Transition = ContinueReactiveCompactRetry
+						continue
+					}
+					if ptlResult.Terminal {
+						yield(QueryEvent{Type: EventAssistant, AssistantMessage: withheldError})
+						hookExecutor.ExecuteStopFailure(withheldError)
+						return Terminal{Reason: TerminalPromptTooLong}
+					}
+
+				case "media_size":
+					mediaResult := recovery.TryMediaRecovery(
+						messagesForQuery,
+						string(querySource),
+						hasAttemptedReactiveCompact,
+						nil,
+					)
+					if mediaResult.Continue {
+						yield(QueryEvent{
+							Type:                   EventCompactBoundary,
+							CompactBoundaryMessage: withheldError,
+						})
+						state.HasAttemptedReactiveCompact = true
+						state.Transition = ContinueReactiveCompactRetry
+						continue
+					}
+					if mediaResult.Terminal {
+						yield(QueryEvent{Type: EventAssistant, AssistantMessage: withheldError})
+						hookExecutor.ExecuteStopFailure(withheldError)
+						return Terminal{Reason: TerminalImageError}
+					}
+
+				case "max_output_tokens":
+					maxResult := recovery.TryMaxTokensRecovery(
+						maxOutputTokensRecoveryCount,
+						maxOutputTokensOverride,
+						true,
+					)
+					if maxResult.Continue {
+						if maxResult.MaxOutputTokensOverride != nil {
+							state.MaxOutputTokensOverride = maxResult.MaxOutputTokensOverride
+						}
+						if maxResult.Reason == "max_output_tokens_recovery" {
+							state.MaxOutputTokensRecoveryCount = maxOutputTokensRecoveryCount + 1
+						}
+						state.Transition = ContinueMaxOutputTokensRecovery
+						continue
+					}
+					if maxResult.Terminal {
+						yield(QueryEvent{Type: EventAssistant, AssistantMessage: withheldError})
+						return Terminal{Reason: TerminalModelError}
+					}
+				}
+			}
+
+			// Stop hooks
+			stopResult := hookExecutor.ExecuteStop(messagesForQuery, assistantMessages, stopHookActive)
+			if stopResult.PreventContinuation {
+				return Terminal{Reason: TerminalStopHookPrevented}
+			}
+			if len(stopResult.BlockingErrors) > 0 {
+				newMessages := make([]*schema.Message, 0)
+				newMessages = append(newMessages, messagesForQuery...)
+				newMessages = append(newMessages, assistantMessages...)
+				newMessages = append(newMessages, stopResult.BlockingErrors...)
+				state.Messages = newMessages
+				state.StopHookActive = true
+				state.Transition = ContinueStopHookBlocking
+				continue
+			}
+
+			// Token budget
+			budgetDecision := tokenBudget.Check()
+			if budgetDecision.Action == "continue" && budgetDecision.NudgeMessage != "" {
+				nudge := &schema.Message{
+					Role:    schema.User,
+					Content: budgetDecision.NudgeMessage,
+					Extra:   map[string]any{"is_meta": true},
+				}
+				newMessages := make([]*schema.Message, 0)
+				newMessages = append(newMessages, messagesForQuery...)
+				newMessages = append(newMessages, assistantMessages...)
+				newMessages = append(newMessages, nudge)
+				state.Messages = newMessages
+				state.Transition = ContinueTokenBudgetContinuation
+				continue
+			}
+
+			return Terminal{Reason: TerminalCompleted}
+		}
+
+		// 12. Tool execution
+		executor := execution.NewStreamingToolExecutor()
+		for _, msg := range assistantMessages {
+			for i := range msg.ToolCalls {
+				executor.AddTool(&msg.ToolCalls[i], msg)
+			}
+		}
+		for _, tc := range toolUseBlocks {
+			executor.Complete(tc.ID, "ok", false)
+		}
+		remainingResults := executor.GetRemainingResults(false)
+		for _, r := range remainingResults {
+			yield(QueryEvent{Type: EventToolResult, ToolResultMessage: r.Message})
+			toolResults = append(toolResults, r.Message)
+		}
+
+		// 14. Abort handling (tools path)
+		shouldPreventContinuation := state.ShouldPreventContinuation
+		if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Aborted() {
+			abortReason := toolUseContext.AbortController.Reason
+			if abortReason != "interrupt" {
+				yield(QueryEvent{Type: EventUserInterruption, InterruptionToolUse: true})
+			}
+			nextTurnCount := turnCount + 1
+			if maxTurns != nil && nextTurnCount > *maxTurns {
+				yield(QueryEvent{
+					Type: EventMaxTurnsReached,
+					MaxTurnsInfo: &MaxTurnsInfo{
+						MaxTurns:  *maxTurns,
+						TurnCount: nextTurnCount,
+					},
+				})
+			}
+			return Terminal{Reason: TerminalAbortedTools}
+		}
+
+		// 15. Hook stop check
+		if shouldPreventContinuation {
+			return Terminal{Reason: TerminalHookStopped}
+		}
+
+		// 16. Post-compact turn tracking
+		if compactTracking != nil && compactTracking.Compacted {
+			compactTracking.TurnCounter++
+		}
+
+		// 17. Attachments
+		atts := attachmentProcessor.GetAttachments(messagesForQuery, toolResults)
+		for _, a := range atts {
+			yield(QueryEvent{Type: EventAttachment, AttachmentMessage: a})
+			toolResults = append(toolResults, a)
+		}
+
+		// 18. Memory prefetch
+		memResults := memPrefetch.Collect()
+		for _, m := range memResults {
+			yield(QueryEvent{Type: EventAttachment, AttachmentMessage: m})
+			toolResults = append(toolResults, m)
+		}
+
+		// 19. Skill prefetch
+		skillResults := skillPrefetch.Collect()
+		for _, s := range skillResults {
+			yield(QueryEvent{Type: EventAttachment, AttachmentMessage: s})
+			toolResults = append(toolResults, s)
+		}
+
+		// 20. Max turns check
+		nextTurnCount := turnCount + 1
+		if maxTurns != nil && nextTurnCount > *maxTurns {
+			yield(QueryEvent{
+				Type: EventMaxTurnsReached,
+				MaxTurnsInfo: &MaxTurnsInfo{
+					MaxTurns:  *maxTurns,
+					TurnCount: nextTurnCount,
+				},
+			})
+			return Terminal{Reason: TerminalMaxTurns, TurnCount: nextTurnCount, MaxTurns: *maxTurns}
+		}
+
+		// 21. State transition -> continue loop
+		newMessages := make([]*schema.Message, 0)
+		newMessages = append(newMessages, messagesForQuery...)
+		newMessages = append(newMessages, assistantMessages...)
+		newMessages = append(newMessages, toolResults...)
+
+		_ = queueManager
+		_ = consumedCommandUUIDs
+
+		*state = QueryState{
+			Messages:       newMessages,
+			ToolUseContext: toolUseContext,
+			TurnCount:      nextTurnCount,
+			MaxOutputTokensRecoveryCount: 0,
+			HasAttemptedReactiveCompact:  false,
+			StopHookActive:               stopHookActive,
+			Transition:                   ContinueNextTurn,
+		}
 	}
 }
