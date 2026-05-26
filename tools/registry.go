@@ -29,6 +29,16 @@ func (r *Registry) Get(name string) (ToolImpl, bool) {
 	return t, ok
 }
 
+// RegisterDefaults registers all built-in tools on the registry.
+func RegisterDefaults(r *Registry) {
+	r.Register(ReadTool())
+	r.Register(WriteTool())
+	r.Register(BashTool())
+	r.Register(EditTool())
+	r.Register(AgentTool())
+	r.Register(TaskTool())
+}
+
 // List returns all registered tool infos.
 func (r *Registry) List() []*schema.ToolInfo {
 	infos := make([]*schema.ToolInfo, 0, len(r.tools))
