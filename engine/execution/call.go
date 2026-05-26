@@ -1,0 +1,68 @@
+package execution
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+)
+
+// CallModelResult wraps the result of a model call.
+type CallModelResult struct {
+	StreamReader *schema.StreamReader[*schema.Message]
+	Model        string
+}
+
+// CallModelOptions holds parameters for the model call.
+type CallModelOptions struct {
+	SystemPrompt     *schema.Message
+	UserContext      map[string]string
+	ThinkingConfig   interface{}
+	Tools            []*schema.ToolInfo
+	Signal           context.Context
+	Model            string
+	FastMode         bool
+	ToolChoice       string
+	IsNonInteractive bool
+	FallbackModel    string
+	AgentID          string
+	SkipCacheWrite   bool
+	MaxOutputTokens  *int
+}
+
+// CallModel wraps eino BaseChatModel.Stream() for the query loop.
+// Mirrors query.ts:659-708.
+func CallModel(
+	ctx context.Context,
+	chatModel model.BaseChatModel,
+	messages []*schema.Message,
+	systemPrompt *schema.Message,
+	tools []*schema.ToolInfo,
+	opts CallModelOptions,
+) (*CallModelResult, error) {
+	// Prepend system prompt
+	fullMessages := make([]*schema.Message, 0, len(messages)+1)
+	fullMessages = append(fullMessages, systemPrompt)
+	fullMessages = append(fullMessages, messages...)
+
+	// Bind tools if the model supports it
+	if tcm, ok := chatModel.(model.ToolCallingChatModel); ok && len(tools) > 0 {
+		var err error
+		chatModel, err = tcm.WithTools(tools)
+		if err != nil {
+			return nil, fmt.Errorf("bind tools: %w", err)
+		}
+	}
+
+	// Stream from the model
+	sr, err := chatModel.Stream(ctx, fullMessages)
+	if err != nil {
+		return nil, fmt.Errorf("model stream: %w", err)
+	}
+
+	return &CallModelResult{
+		StreamReader: sr,
+		Model:        opts.Model,
+	}, nil
+}
