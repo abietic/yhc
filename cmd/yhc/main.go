@@ -2,21 +2,55 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"flag"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/provider"
+	"github.com/abietic/yhc/tools"
 )
 
 func main() {
+	providerFlag := flag.String("provider", "", "Model provider (openai, claude)")
+	modelFlag := flag.String("model", "", "Model name")
+	apiKeyFlag := flag.String("api-key", "", "API key")
+	flag.Parse()
+
+	// Resolve config from flags, then env vars
+	cfg := provider.Config{
+		Provider: provider.Provider(*providerFlag),
+		Model:    *modelFlag,
+		APIKey:   *apiKeyFlag,
+	}
+
+	ctx := context.Background()
+	chatModel, err := provider.NewChatModel(ctx, cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Model init error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Set PROV (openai|claude), PROV_API_KEY, and PROV_MODEL env vars\n")
+		fmt.Fprintf(os.Stderr, "Or use --provider, --api-key, --model flags\n")
+		os.Exit(1)
+	}
+	fmt.Printf("Model: %s:%s\n", cfg.Provider, cfg.Model)
+
+	// Build tool registry with real implementations
+	reg := tools.NewRegistry()
+	tools.RegisterDefaults(reg)
+
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
 		CWD:                mustCwd(),
 		CustomSystemPrompt: "You are a helpful AI assistant.",
 		MaxTurns:           50,
+		ChatModel:          chatModel,
+		ToolRegistry:       reg,
+		Tools:              reg.List(),
+		Model:              cfg.Model,
 	})
 
-	fmt.Println("eino-agent> Type a prompt or /exit")
+	fmt.Println("Type a prompt or /exit")
 
 	scanner := bufio.NewScanner(os.Stdin)
 	for {
@@ -33,15 +67,40 @@ func main() {
 			continue
 		}
 
-		events, _ := eng.SubmitMessage(nil, input)
+		events, _ := eng.SubmitMessage(ctx, input)
 		for evt := range events {
 			switch evt.Type {
 			case engine.EventAssistant:
 				if evt.AssistantMessage != nil {
 					fmt.Print(evt.AssistantMessage.Content)
+				} else if evt.Message != nil {
+					fmt.Print(evt.Message.Content)
 				}
+			case engine.EventToolResult:
+				// Display tool calls compactly
+				if evt.ToolResultMessage != nil {
+					name := evt.ToolResultMessage.ToolName
+					if name == "" {
+						name = "tool"
+					}
+					content := evt.ToolResultMessage.Content
+					if len(content) > 200 {
+						content = content[:200] + "..."
+					}
+					fmt.Printf("\n[%s] %s\n", name, content)
+				} else if evt.Message != nil {
+					content := evt.Message.Content
+					if len(content) > 200 {
+						content = content[:200] + "..."
+					}
+					fmt.Printf("\n[tool] %s\n", content)
+				}
+			case engine.EventStreamRequestStart:
+				// Don't display
+			case engine.EventCompactBoundary:
+				fmt.Print("\n[compacting context...]\n")
 			default:
-				// Skip other events for now
+				// Skip other events
 			}
 		}
 		fmt.Println()

@@ -5,6 +5,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/tools"
 )
 
 // QueryEngine owns the query lifecycle and session state for a conversation.
@@ -15,12 +16,14 @@ type QueryEngine struct {
 	messages        []*schema.Message
 	totalUsage      *schema.TokenUsage
 	abortController *AbortController
+	toolRegistry    *tools.Registry
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
 type QueryEngineConfig struct {
 	CWD                string
 	Tools              []*schema.ToolInfo
+	ToolRegistry       *tools.Registry
 	ChatModel          model.BaseChatModel
 	CustomSystemPrompt string
 	AppendSystemPrompt string
@@ -40,6 +43,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		messages:        make([]*schema.Message, 0),
 		totalUsage:      &schema.TokenUsage{},
 		abortController: &AbortController{Ctx: ctx, Cancel: cancel},
+		toolRegistry:    config.ToolRegistry,
 	}
 }
 
@@ -86,15 +90,25 @@ func (e *QueryEngine) SubmitMessage(
 			QuerySource:    QuerySourceSDK,
 			MaxTurns:       &maxTurns,
 			TaskBudget:     e.config.TaskBudget,
+			ChatModel:      e.config.ChatModel,
+			ToolExecutor:   e.toolExecutor,
 		}
 
 		terminal := Query(ctx, params, func(evt QueryEvent) {
 			// Track messages on yield
-			if evt.Type == EventAssistant {
-				e.messages = append(e.messages, evt.AssistantMessage)
-			}
-			if evt.Type == EventToolResult && evt.ToolResultMessage != nil {
-				e.messages = append(e.messages, evt.ToolResultMessage)
+			switch evt.Type {
+			case EventAssistant:
+				if evt.AssistantMessage != nil {
+					e.messages = append(e.messages, evt.AssistantMessage)
+				} else if evt.Message != nil {
+					e.messages = append(e.messages, evt.Message)
+				}
+			case EventToolResult:
+				if evt.ToolResultMessage != nil {
+					e.messages = append(e.messages, evt.ToolResultMessage)
+				} else if evt.Message != nil {
+					e.messages = append(e.messages, evt.Message)
+				}
 			}
 			select {
 			case events <- evt:
@@ -106,6 +120,20 @@ func (e *QueryEngine) SubmitMessage(
 	}()
 
 	return events, Terminal{}
+}
+
+func (e *QueryEngine) toolExecutor(ctx context.Context, toolName string, jsonInput string) (string, error) {
+	if e.toolRegistry == nil {
+		return "", nil
+	}
+	impl, ok := e.toolRegistry.Get(toolName)
+	if !ok {
+		return "tool not found: " + toolName, nil
+	}
+	if impl.Execute == nil {
+		return "tool has no execute function: " + toolName, nil
+	}
+	return impl.Execute(jsonInput)
 }
 
 // Interrupt aborts the current turn.

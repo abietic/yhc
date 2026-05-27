@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -35,6 +36,9 @@ type QueryDeps struct {
 	UUID func() string
 }
 
+// ToolExecutor executes a tool by name with the given JSON input and returns the result.
+type ToolExecutor func(ctx context.Context, toolName string, jsonInput string) (string, error)
+
 // QueryParams holds immutable parameters for a single query() call.
 // Mirrors query.ts:181-199.
 type QueryParams struct {
@@ -51,6 +55,8 @@ type QueryParams struct {
 	SkipCacheWrite          bool
 	TaskBudget              *TaskBudget
 	Deps                    *QueryDeps
+	ChatModel               model.BaseChatModel
+	ToolExecutor            ToolExecutor
 }
 
 // ToolUseContext carries tool execution context through the loop.

@@ -176,14 +176,74 @@ func queryLoop(
 			toolUseContext.Messages = messagesForQuery
 		}
 
-		// 6. Call model (placeholder — will be wired when ChatModel is available)
-		// For now, simulate: no assistant messages, no tool calls
-		assistantMessages := make([]*schema.Message, 0)
-		toolUseBlocks := make([]*schema.ToolCall, 0)
-		toolResults := make([]*schema.Message, 0)
+		// 6. Call model
+		var assistantMessages []*schema.Message
+		var toolUseBlocks []*schema.ToolCall
+		var toolResults []*schema.Message
 		needsFollowUp := false
 		var withheldError *schema.Message
 		var withheldReason string
+
+		if params.ChatModel != nil {
+			// Build tool infos for the model
+			toolInfos := make([]*schema.ToolInfo, 0)
+			if toolUseContext != nil && toolUseContext.Options != nil {
+				toolInfos = toolUseContext.Options.Tools
+			}
+
+			callResult, callErr := execution.CallModel(ctx, params.ChatModel,
+				messagesForQuery, systemPrompt, toolInfos,
+				execution.CallModelOptions{
+					SystemPrompt:  systemPrompt,
+					Model:         "",
+					Tools:         toolInfos,
+					AgentID:       getAgentID(toolUseContext),
+				})
+			if callErr != nil {
+				// Model call error — yield error message and exit
+				errMsg := &schema.Message{
+					Role:    schema.Assistant,
+					Content: "Model error: " + callErr.Error(),
+					Extra:   map[string]any{"api_error": true},
+				}
+				yield(QueryEvent{Type: EventAssistant, AssistantMessage: errMsg})
+				return Terminal{Reason: TerminalModelError, Err: callErr}
+			}
+
+			// Process the stream
+			executor := execution.NewStreamingToolExecutor()
+			streamResult, streamErr := execution.ProcessStream(ctx,
+				callResult.StreamReader, executor,
+				func(evt execution.QueryEvent) {
+					engineEvt := QueryEvent{
+						Type:    QueryEventType(evt.Type),
+						Message: evt.Message,
+					}
+					yield(engineEvt)
+				})
+			if streamErr != nil {
+				errMsg := &schema.Message{
+					Role:    schema.Assistant,
+					Content: "Stream error: " + streamErr.Error(),
+				}
+				yield(QueryEvent{Type: EventAssistant, AssistantMessage: errMsg})
+				return Terminal{Reason: TerminalModelError, Err: streamErr}
+			}
+
+			assistantMessages = streamResult.AssistantMessages
+			toolUseBlocks = streamResult.ToolUseBlocks
+			toolResults = streamResult.ToolResults
+			needsFollowUp = streamResult.NeedsFollowUp
+			if streamResult.Withheld != nil {
+				withheldError = streamResult.Withheld
+				withheldReason = streamResult.WithheldReason
+			}
+		} else {
+			// No model configured — complete immediately
+			assistantMessages = make([]*schema.Message, 0)
+			toolUseBlocks = make([]*schema.ToolCall, 0)
+			toolResults = make([]*schema.Message, 0)
+		}
 
 		_ = fallbackModel
 		_ = taskBudgetRemaining
@@ -336,7 +396,17 @@ func queryLoop(
 			}
 		}
 		for _, tc := range toolUseBlocks {
-			executor.Complete(tc.ID, "ok", false)
+			tc := tc // capture
+			if params.ToolExecutor != nil {
+				result, execErr := params.ToolExecutor(ctx, tc.Function.Name, tc.Function.Arguments)
+				if execErr != nil {
+					executor.Complete(tc.ID, execErr.Error(), true)
+				} else {
+					executor.Complete(tc.ID, result, false)
+				}
+			} else {
+				executor.Complete(tc.ID, "tool executor not configured", true)
+			}
 		}
 		remainingResults := executor.GetRemainingResults(false)
 		for _, r := range remainingResults {
@@ -427,4 +497,11 @@ func queryLoop(
 			Transition:                   ContinueNextTurn,
 		}
 	}
+}
+
+func getAgentID(ctx *ToolUseContext) string {
+	if ctx == nil {
+		return ""
+	}
+	return ctx.AgentID
 }

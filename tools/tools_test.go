@@ -1,0 +1,121 @@
+package tools
+
+import (
+	"os"
+	"testing"
+)
+
+func TestReadTool(t *testing.T) {
+	f, err := os.CreateTemp("", "eino-agent-test-read-*.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(f.Name())
+	f.WriteString("line 1\nline 2\nline 3\n")
+	f.Close()
+
+	read := ReadTool()
+	if read.Execute == nil {
+		t.Fatal("ReadTool has no Execute function")
+	}
+
+	result, err := read.Execute(`{"file_path": "` + f.Name() + `"}`)
+	if err != nil {
+		t.Fatalf("ReadTool failed: %v", err)
+	}
+	if result == "" {
+		t.Error("expected non-empty result")
+	}
+}
+
+func TestWriteTool(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/test.txt"
+
+	write := WriteTool()
+	if write.Execute == nil {
+		t.Fatal("WriteTool has no Execute function")
+	}
+
+	result, err := write.Execute(`{"file_path": "` + path + `", "content": "hello world"}`)
+	if err != nil {
+		t.Fatalf("WriteTool failed: %v", err)
+	}
+	if result == "" {
+		t.Error("expected non-empty result")
+	}
+
+	data, _ := os.ReadFile(path)
+	if string(data) != "hello world" {
+		t.Errorf("expected 'hello world', got %q", string(data))
+	}
+}
+
+func TestEditTool(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/test.txt"
+	os.WriteFile(path, []byte("hello world"), 0644)
+
+	edit := EditTool()
+	if edit.Execute == nil {
+		t.Fatal("EditTool has no Execute function")
+	}
+
+	result, err := edit.Execute(`{"file_path": "` + path + `", "old_string": "world", "new_string": "golang"}`)
+	if err != nil {
+		t.Fatalf("EditTool failed: %v", err)
+	}
+	if result == "" {
+		t.Error("expected non-empty result")
+	}
+
+	data, _ := os.ReadFile(path)
+	if string(data) != "hello golang" {
+		t.Errorf("expected 'hello golang', got %q", string(data))
+	}
+}
+
+func TestEditToolDuplicateFails(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/test.txt"
+	os.WriteFile(path, []byte("hello world world"), 0644)
+
+	edit := EditTool()
+	_, err := edit.Execute(`{"file_path": "` + path + `", "old_string": "world", "new_string": "x"}`)
+	if err == nil {
+		t.Error("expected error for duplicate old_string")
+	}
+}
+
+func TestBashTool(t *testing.T) {
+	bash := BashTool()
+	if bash.Execute == nil {
+		t.Fatal("BashTool has no Execute function")
+	}
+
+	result, err := bash.Execute(`{"command": "echo hello"}`)
+	if err != nil {
+		t.Fatalf("BashTool failed: %v", err)
+	}
+	if result == "" {
+		t.Error("expected non-empty result")
+	}
+}
+
+func TestRegisterDefaults(t *testing.T) {
+	reg := NewRegistry()
+	RegisterDefaults(reg)
+
+	names := []string{"Read", "Write", "Bash", "Edit", "Agent", "Task"}
+	noExec := map[string]bool{"Agent": true, "Task": true}
+	for _, name := range names {
+		impl, ok := reg.Get(name)
+		if !ok {
+			t.Errorf("tool %q not found in registry", name)
+			continue
+		}
+		if impl.Execute == nil && !noExec[name] {
+			t.Errorf("tool %q has no Execute function", name)
+		}
+	}
+}

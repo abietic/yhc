@@ -6,6 +6,9 @@ import "github.com/cloudwego/eino/schema"
 type QueryEvent struct {
 	Type QueryEventType
 
+	// Generic message field for assistant/tool_result/stream events
+	Message *schema.Message
+
 	// For assistant messages
 	AssistantMessage *schema.Message
 
