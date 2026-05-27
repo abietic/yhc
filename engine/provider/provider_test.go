@@ -20,6 +20,8 @@ func TestNewChatModelMissingAPIKey(t *testing.T) {
 		ProviderArk, ProviderOpenRouter,
 		ProviderDeepSeek, ProviderAgenticDeepSeek,
 		ProviderAgenticClaude, ProviderAgenticGemini,
+		ProviderAgenticOpenAI, ProviderAgenticArk,
+		ProviderAgenticQwen,
 	}
 	for _, p := range providers {
 		t.Run(string(p), func(t *testing.T) {
@@ -50,6 +52,9 @@ func TestNewAgenticModel(t *testing.T) {
 		ProviderAgenticDeepSeek,
 		ProviderAgenticClaude,
 		ProviderAgenticGemini,
+		ProviderAgenticOpenAI,
+		ProviderAgenticArk,
+		ProviderAgenticQwen,
 	}
 	for _, p := range providers {
 		t.Run(string(p), func(t *testing.T) {

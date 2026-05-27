@@ -6,9 +6,12 @@ import (
 	"os"
 
 	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino-ext/components/model/agenticark"
 	"github.com/cloudwego/eino-ext/components/model/agenticclaude"
 	"github.com/cloudwego/eino-ext/components/model/agenticdeepseek"
 	"github.com/cloudwego/eino-ext/components/model/agenticgemini"
+	"github.com/cloudwego/eino-ext/components/model/agenticopenai"
+	"github.com/cloudwego/eino-ext/components/model/agenticqwen"
 	"github.com/cloudwego/eino-ext/components/model/ark"
 	"github.com/cloudwego/eino-ext/components/model/claude"
 	"github.com/cloudwego/eino-ext/components/model/deepseek"
@@ -31,6 +34,9 @@ const (
 	ProviderAgenticDeepSeek Provider = "agenticdeepseek"
 	ProviderAgenticClaude   Provider = "agenticclaude"
 	ProviderAgenticGemini   Provider = "agenticgemini"
+	ProviderAgenticOpenAI  Provider = "agenticopenai"
+	ProviderAgenticArk     Provider = "agenticark"
+	ProviderAgenticQwen    Provider = "agenticqwen"
 )
 
 // Config holds model provider configuration.
@@ -188,10 +194,10 @@ func newDeepSeek(ctx context.Context, cfg Config) (model.BaseChatModel, error) {
 }
 
 // NewAgenticModel creates an AgenticModel (operates on *schema.AgenticMessage) from config.
-// Supported providers: agenticdeepseek, agenticclaude, agenticgemini.
+// Supported providers: agenticdeepseek, agenticclaude, agenticgemini, agenticopenai, agenticark, agenticqwen.
 func NewAgenticModel(ctx context.Context, cfg Config) (model.AgenticModel, error) {
 	if cfg.Provider == "" {
-		return nil, fmt.Errorf("provider is required for NewAgenticModel (agenticdeepseek, agenticclaude, or agenticgemini)")
+		return nil, fmt.Errorf("provider is required for NewAgenticModel (agenticdeepseek, agenticclaude, agenticgemini, agenticopenai, agenticark, or agenticqwen)")
 	}
 	if cfg.APIKey == "" {
 		cfg.APIKey = os.Getenv("PROV_API_KEY")
@@ -207,8 +213,14 @@ func NewAgenticModel(ctx context.Context, cfg Config) (model.AgenticModel, error
 		return newAgenticClaude(ctx, cfg)
 	case ProviderAgenticGemini:
 		return newAgenticGemini(ctx, cfg)
+	case ProviderAgenticOpenAI:
+		return newAgenticOpenAI(ctx, cfg)
+	case ProviderAgenticArk:
+		return newAgenticArk(ctx, cfg)
+	case ProviderAgenticQwen:
+		return newAgenticQwen(ctx, cfg)
 	default:
-		return nil, fmt.Errorf("unsupported agentic provider: %q (supported: agenticdeepseek, agenticclaude, agenticgemini)", cfg.Provider)
+		return nil, fmt.Errorf("unsupported agentic provider: %q (supported: agenticdeepseek, agenticclaude, agenticgemini, agenticopenai, agenticark, agenticqwen)", cfg.Provider)
 	}
 }
 
@@ -262,6 +274,48 @@ func newAgenticGemini(ctx context.Context, cfg Config) (model.AgenticModel, erro
 	}
 	return agenticgemini.NewAgenticModel(ctx, &agenticgemini.Config{
 		Client: client,
+		Model:  cfg.Model,
+	})
+}
+
+func newAgenticOpenAI(ctx context.Context, cfg Config) (model.AgenticModel, error) {
+	if cfg.APIKey == "" {
+		return nil, fmt.Errorf("API key required for Agentic OpenAI. Set PROV_API_KEY env var")
+	}
+	if cfg.Model == "" {
+		cfg.Model = "gpt-4o"
+	}
+	return agenticopenai.New(ctx, &agenticopenai.Config{
+		APIKey: cfg.APIKey,
+		Model:  cfg.Model,
+	})
+}
+
+func newAgenticArk(ctx context.Context, cfg Config) (model.AgenticModel, error) {
+	if cfg.APIKey == "" {
+		cfg.APIKey = os.Getenv("ARK_API_KEY")
+	}
+	if cfg.APIKey == "" {
+		return nil, fmt.Errorf("API key required for Agentic Ark. Set PROV_API_KEY or ARK_API_KEY env var")
+	}
+	if cfg.Model == "" {
+		cfg.Model = "doubao-1.5-pro-32k"
+	}
+	return agenticark.New(ctx, &agenticark.Config{
+		APIKey: cfg.APIKey,
+		Model:  cfg.Model,
+	})
+}
+
+func newAgenticQwen(ctx context.Context, cfg Config) (model.AgenticModel, error) {
+	if cfg.APIKey == "" {
+		return nil, fmt.Errorf("API key required for Agentic Qwen. Set PROV_API_KEY env var")
+	}
+	if cfg.Model == "" {
+		cfg.Model = "qwen-max"
+	}
+	return agenticqwen.New(ctx, &agenticqwen.Config{
+		APIKey: cfg.APIKey,
 		Model:  cfg.Model,
 	})
 }
