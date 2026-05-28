@@ -18,6 +18,7 @@ import (
 	"github.com/cloudwego/eino-ext/components/model/openai"
 	"github.com/cloudwego/eino-ext/components/model/openrouter"
 	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 	"google.golang.org/genai"
 )
 
@@ -83,8 +84,13 @@ func NewChatModel(ctx context.Context, cfg Config) (model.BaseChatModel, error) 
 		return newOpenRouter(ctx, cfg)
 	case ProviderDeepSeek:
 		return newDeepSeek(ctx, cfg)
-	case ProviderAgenticDeepSeek, ProviderAgenticClaude, ProviderAgenticGemini:
-		return nil, fmt.Errorf("agentic provider %q requires NewAgenticModel() instead of NewChatModel()", cfg.Provider)
+	case ProviderAgenticDeepSeek, ProviderAgenticClaude, ProviderAgenticGemini,
+		ProviderAgenticOpenAI, ProviderAgenticArk, ProviderAgenticQwen:
+		am, err := NewAgenticModel(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return wrapAgenticModel(am), nil
 	default:
 		return nil, fmt.Errorf("unknown provider: %q (supported: openai, claude, gemini, ark, openrouter, deepseek, agenticdeepseek, agenticclaude, agenticgemini)", cfg.Provider)
 	}
@@ -305,6 +311,100 @@ func newAgenticArk(ctx context.Context, cfg Config) (model.AgenticModel, error) 
 		APIKey: cfg.APIKey,
 		Model:  cfg.Model,
 	})
+}
+
+// agenticChatModel wraps model.AgenticModel as model.BaseChatModel
+// by converting between *schema.Message and *schema.AgenticMessage.
+type agenticChatModel struct {
+	inner model.AgenticModel
+}
+
+func wrapAgenticModel(inner model.AgenticModel) model.BaseChatModel {
+	return &agenticChatModel{inner: inner}
+}
+
+func (a *agenticChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	agenticInput := messagesToAgentic(input)
+	out, err := a.inner.Generate(ctx, agenticInput, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return agenticToMessage(out), nil
+}
+
+func (a *agenticChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	agenticInput := messagesToAgentic(input)
+	sr, err := a.inner.Stream(ctx, agenticInput, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderWithConvert(sr, func(am *schema.AgenticMessage) (*schema.Message, error) {
+		return agenticToMessage(am), nil
+	}), nil
+}
+
+func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
+	out := make([]*schema.AgenticMessage, len(msgs))
+	for i, m := range msgs {
+		switch m.Role {
+		case schema.System:
+			out[i] = schema.SystemAgenticMessage(m.Content)
+		case schema.Assistant:
+			out[i] = &schema.AgenticMessage{
+				Role: schema.AgenticRoleTypeAssistant,
+				ContentBlocks: []*schema.ContentBlock{
+					{
+						Type:             schema.ContentBlockTypeAssistantGenText,
+						AssistantGenText: &schema.AssistantGenText{Text: m.Content},
+					},
+				},
+			}
+		case schema.Tool:
+			// Wrap tool result as user text (simplified: real tool results
+			// would need FunctionToolResult content blocks)
+			out[i] = schema.UserAgenticMessage(m.Content)
+		default:
+			out[i] = schema.UserAgenticMessage(m.Content)
+		}
+	}
+	return out
+}
+
+func agenticToMessage(am *schema.AgenticMessage) *schema.Message {
+	var content string
+	var toolCalls []schema.ToolCall
+	for _, b := range am.ContentBlocks {
+		switch b.Type {
+		case schema.ContentBlockTypeAssistantGenText:
+			if b.AssistantGenText != nil {
+				content += b.AssistantGenText.Text
+			}
+		case schema.ContentBlockTypeReasoning:
+			if b.Reasoning != nil {
+				content += b.Reasoning.Text
+			}
+		case schema.ContentBlockTypeFunctionToolCall:
+			if b.FunctionToolCall != nil {
+				toolCalls = append(toolCalls, schema.ToolCall{
+					ID:   b.FunctionToolCall.CallID,
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      b.FunctionToolCall.Name,
+						Arguments: b.FunctionToolCall.Arguments,
+					},
+				})
+			}
+		}
+	}
+	role := schema.Assistant
+	if am.Role == schema.AgenticRoleTypeUser {
+		role = schema.User
+	}
+	return &schema.Message{
+		Role:      role,
+		Content:   content,
+		ToolCalls: toolCalls,
+	}
 }
 
 func newAgenticQwen(ctx context.Context, cfg Config) (model.AgenticModel, error) {
