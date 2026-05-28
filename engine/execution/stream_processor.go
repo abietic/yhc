@@ -38,6 +38,11 @@ func ProcessStream(
 			return nil, err
 		}
 
+		// Skip nil chunks (StreamReaderWithConvert drops empty chunks via nil)
+		if msg == nil {
+			continue
+		}
+
 		// Check for API error withholding (413, max_output_tokens, media_size)
 		if isAPIError(msg) {
 			result.Withheld = msg
