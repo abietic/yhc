@@ -204,26 +204,32 @@ func (a *agenticChatModel) Stream(ctx context.Context, input []*schema.Message, 
 		return nil, err
 	}
 	return schema.StreamReaderWithConvert(sr, func(am *schema.AgenticMessage) (*schema.Message, error) {
+		// Skip empty stream chunks.
+		if am == nil || len(am.ContentBlocks) == 0 {
+			return nil, nil
+		}
 		return agenticToMessage(am), nil
 	}), nil
 }
 
 func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
-	out := make([]*schema.AgenticMessage, len(msgs))
-	for i, m := range msgs {
+	out := make([]*schema.AgenticMessage, 0, len(msgs))
+	for _, m := range msgs {
 		switch m.Role {
 		case schema.System:
-			out[i] = schema.SystemAgenticMessage(m.Content)
+			out = append(out, schema.SystemAgenticMessage(m.Content))
 		case schema.Assistant:
+			// Skip empty assistant messages (no text, no tool calls).
+			if m.Content == "" && len(m.ToolCalls) == 0 {
+				continue
+			}
 			var blocks []*schema.ContentBlock
-			// Only emit AssistantGenText if there is text content (non-empty).
 			if m.Content != "" {
 				blocks = append(blocks, &schema.ContentBlock{
 					Type:             schema.ContentBlockTypeAssistantGenText,
 					AssistantGenText: &schema.AssistantGenText{Text: m.Content},
 				})
 			}
-			// Convert legacy ToolCalls to FunctionToolCall blocks.
 			for _, tc := range m.ToolCalls {
 				blocks = append(blocks, &schema.ContentBlock{
 					Type: schema.ContentBlockTypeFunctionToolCall,
@@ -234,14 +240,14 @@ func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
 					},
 				})
 			}
-			out[i] = &schema.AgenticMessage{
+			out = append(out, &schema.AgenticMessage{
 				Role:          schema.AgenticRoleTypeAssistant,
 				ContentBlocks: blocks,
-			}
+			})
 		case schema.Tool:
-			out[i] = schema.UserAgenticMessage(m.Content)
+			out = append(out, schema.UserAgenticMessage(m.Content))
 		default:
-			out[i] = schema.UserAgenticMessage(m.Content)
+			out = append(out, schema.UserAgenticMessage(m.Content))
 		}
 	}
 	return out
