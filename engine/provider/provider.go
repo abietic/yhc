@@ -261,8 +261,29 @@ func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
 				Role:          schema.AgenticRoleTypeAssistant,
 				ContentBlocks: blocks,
 			})
-		case schema.Tool:
-			out = append(out, schema.UserAgenticMessage(m.Content))
+			case schema.Tool:
+				resultContent := m.Content
+				if resultContent == "" {
+					resultContent = "ok"
+				}
+				out = append(out, &schema.AgenticMessage{
+					Role: schema.AgenticRoleTypeUser,
+					ContentBlocks: []*schema.ContentBlock{
+						{
+							Type: schema.ContentBlockTypeFunctionToolResult,
+							FunctionToolResult: &schema.FunctionToolResult{
+								CallID: m.ToolCallID,
+								Name:   m.ToolName,
+								Content: []*schema.FunctionToolResultContentBlock{
+									{
+										Type: schema.FunctionToolResultContentBlockTypeText,
+										Text: &schema.UserInputText{Text: resultContent},
+									},
+								},
+							},
+						},
+					},
+				})
 		default:
 			out = append(out, schema.UserAgenticMessage(m.Content))
 		}
