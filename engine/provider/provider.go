@@ -261,29 +261,29 @@ func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
 				Role:          schema.AgenticRoleTypeAssistant,
 				ContentBlocks: blocks,
 			})
-			case schema.Tool:
-				resultContent := m.Content
-				if resultContent == "" {
-					resultContent = "ok"
-				}
-				out = append(out, &schema.AgenticMessage{
-					Role: schema.AgenticRoleTypeUser,
-					ContentBlocks: []*schema.ContentBlock{
-						{
-							Type: schema.ContentBlockTypeFunctionToolResult,
-							FunctionToolResult: &schema.FunctionToolResult{
-								CallID: m.ToolCallID,
-								Name:   m.ToolName,
-								Content: []*schema.FunctionToolResultContentBlock{
-									{
-										Type: schema.FunctionToolResultContentBlockTypeText,
-										Text: &schema.UserInputText{Text: resultContent},
-									},
+		case schema.Tool:
+			resultContent := m.Content
+			if resultContent == "" {
+				resultContent = "ok"
+			}
+			out = append(out, &schema.AgenticMessage{
+				Role: schema.AgenticRoleTypeUser,
+				ContentBlocks: []*schema.ContentBlock{
+					{
+						Type: schema.ContentBlockTypeFunctionToolResult,
+						FunctionToolResult: &schema.FunctionToolResult{
+							CallID: m.ToolCallID,
+							Name:   m.ToolName,
+							Content: []*schema.FunctionToolResultContentBlock{
+								{
+									Type: schema.FunctionToolResultContentBlockTypeText,
+									Text: &schema.UserInputText{Text: resultContent},
 								},
 							},
 						},
 					},
-				})
+				},
+			})
 		default:
 			out = append(out, schema.UserAgenticMessage(m.Content))
 		}
@@ -305,13 +305,28 @@ func agenticToMessage(am *schema.AgenticMessage) *schema.Message {
 				content += b.Reasoning.Text
 			}
 		case schema.ContentBlockTypeFunctionToolCall:
-			if b.FunctionToolCall != nil {
+			if b.FunctionToolCall != nil && b.FunctionToolCall.Name != "" {
+				id := b.FunctionToolCall.CallID
+				if id == "" {
+					id = b.FunctionToolCall.Name
+				}
 				toolCalls = append(toolCalls, schema.ToolCall{
-					ID:   b.FunctionToolCall.CallID,
+					ID:   id,
 					Type: "function",
 					Function: schema.FunctionCall{
 						Name:      b.FunctionToolCall.Name,
 						Arguments: defaultArgs(b.FunctionToolCall.Arguments),
+					},
+				})
+			}
+		case schema.ContentBlockTypeServerToolCall:
+			if b.ServerToolCall != nil && b.ServerToolCall.Name != "" {
+				toolCalls = append(toolCalls, schema.ToolCall{
+					ID:   b.ServerToolCall.CallID,
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      b.ServerToolCall.Name,
+						Arguments: defaultArgs("{}"),
 					},
 				})
 			}
