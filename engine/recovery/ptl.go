@@ -25,9 +25,10 @@ type DrainResultT struct {
 }
 
 // TryPTLRecovery runs the 3-stage PTL recovery cascade:
-//   1. Collapse drain (cheap, keeps granular context)
-//   2. Reactive compact (full summarization)
-//   3. Surface (nothing left to try)
+//  1. Collapse drain (cheap, keeps granular context)
+//  2. Reactive compact (full summarization)
+//  3. Surface (nothing left to try)
+//
 // Mirrors query.ts:1069-1183.
 func TryPTLRecovery(
 	lastAssistant *schema.Message,

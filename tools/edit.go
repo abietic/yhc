@@ -51,7 +51,7 @@ func EditTool() ToolImpl {
 			}
 
 			newContent := strings.Replace(content, params.OldString, params.NewString, 1)
-			if err := os.WriteFile(params.FilePath, []byte(newContent), 0644); err != nil {
+			if err := os.WriteFile(params.FilePath, []byte(newContent), 0o644); err != nil {
 				return "", fmt.Errorf("edit: write: %w", err)
 			}
 			return fmt.Sprintf("Replaced 1 occurrence in %s", params.FilePath), nil

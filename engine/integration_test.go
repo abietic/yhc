@@ -4,36 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
-
-// mockChatModel implements model.BaseChatModel for testing.
-type mockChatModel struct {
-	responses []string
-	callCount int
-}
-
-func (m *mockChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
-	resp := m.responses[m.callCount%len(m.responses)]
-	m.callCount++
-	return &schema.Message{
-		Role:    schema.Assistant,
-		Content: resp,
-	}, nil
-}
-
-func (m *mockChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	resp := m.responses[m.callCount%len(m.responses)]
-	m.callCount++
-
-	return schema.StreamReaderFromArray([]*schema.Message{
-		{
-			Role:    schema.Assistant,
-			Content: resp,
-		},
-	}), nil
-}
 
 func TestQueryLoopCompletesImmediately(t *testing.T) {
 	ctx := context.Background()

@@ -32,10 +32,10 @@ func WriteTool() ToolImpl {
 			}
 
 			dir := filepath.Dir(params.FilePath)
-			if err := os.MkdirAll(dir, 0755); err != nil {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return "", fmt.Errorf("write: create directory: %w", err)
 			}
-			if err := os.WriteFile(params.FilePath, []byte(params.Content), 0644); err != nil {
+			if err := os.WriteFile(params.FilePath, []byte(params.Content), 0o644); err != nil {
 				return "", fmt.Errorf("write: %w", err)
 			}
 			return fmt.Sprintf("Wrote %d bytes to %s", len(params.Content), params.FilePath), nil

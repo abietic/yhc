@@ -4,8 +4,8 @@ import (
 	"context"
 	"io"
 
-	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -22,7 +22,6 @@ func BuildQueryGraph(
 	toolsNode *compose.ToolsNode,
 	config *QueryGraphConfig,
 ) (*compose.Graph[[]*schema.Message, *schema.Message], error) {
-
 	g := compose.NewGraph[[]*schema.Message, *schema.Message](
 		compose.WithGenLocalState(func(ctx context.Context) *QueryState {
 			return &QueryState{
@@ -33,7 +32,7 @@ func BuildQueryGraph(
 	)
 
 	// Node 1: Pre-model — pass-through (compaction will be added later)
-	g.AddLambdaNode("pre_model",
+	_ = g.AddLambdaNode("pre_model",
 		compose.InvokableLambda(func(ctx context.Context, input []*schema.Message) ([]*schema.Message, error) {
 			return input, nil
 		}),
@@ -41,17 +40,17 @@ func BuildQueryGraph(
 	)
 
 	// Node 2: ChatModel — streaming LLM call
-	g.AddChatModelNode("chat_model", chatModel,
+	_ = g.AddChatModelNode("chat_model", chatModel,
 		compose.WithNodeName("ChatModel"),
 	)
 
 	// Node 3: Tools — tool execution
-	g.AddToolsNode("tools", toolsNode,
+	_ = g.AddToolsNode("tools", toolsNode,
 		compose.WithNodeName("Tools"),
 	)
 
 	// Branch from chat_model: tool_use → tools, otherwise → END
-	g.AddBranch("chat_model", compose.NewStreamGraphBranch(
+	_ = g.AddBranch("chat_model", compose.NewStreamGraphBranch(
 		func(ctx context.Context, sr *schema.StreamReader[*schema.Message]) (string, error) {
 			msg, err := sr.Recv()
 			if err != nil && err != io.EOF {
@@ -64,15 +63,15 @@ func BuildQueryGraph(
 			return compose.END, nil
 		},
 		map[string]bool{
-			"tools":      true,
-			compose.END:  true,
+			"tools":     true,
+			compose.END: true,
 		},
 	))
 
 	// Graph topology
-	g.AddEdge(compose.START, "pre_model")
-	g.AddEdge("pre_model", "chat_model")
-	g.AddEdge("tools", "pre_model") // loop back
+	_ = g.AddEdge(compose.START, "pre_model")
+	_ = g.AddEdge("pre_model", "chat_model")
+	_ = g.AddEdge("tools", "pre_model") // loop back
 
 	maxSteps := 20
 	if config != nil && config.MaxTurns > 0 {

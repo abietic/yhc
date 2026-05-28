@@ -10,9 +10,9 @@ func TestReadTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.Remove(f.Name())
-	f.WriteString("line 1\nline 2\nline 3\n")
-	f.Close()
+	defer func() { _ = os.Remove(f.Name()) }()
+	_, _ = f.WriteString("line 1\nline 2\nline 3\n")
+	_ = f.Close()
 
 	read := ReadTool()
 	if read.Execute == nil {
@@ -54,7 +54,7 @@ func TestWriteTool(t *testing.T) {
 func TestEditTool(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/test.txt"
-	os.WriteFile(path, []byte("hello world"), 0644)
+	_ = os.WriteFile(path, []byte("hello world"), 0o644)
 
 	edit := EditTool()
 	if edit.Execute == nil {
@@ -78,7 +78,7 @@ func TestEditTool(t *testing.T) {
 func TestEditToolDuplicateFails(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/test.txt"
-	os.WriteFile(path, []byte("hello world world"), 0644)
+	_ = os.WriteFile(path, []byte("hello world world"), 0o644)
 
 	edit := EditTool()
 	_, err := edit.Execute(`{"file_path": "` + path + `", "old_string": "world", "new_string": "x"}`)

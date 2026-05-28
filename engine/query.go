@@ -194,10 +194,10 @@ func queryLoop(
 			callResult, callErr := execution.CallModel(ctx, params.ChatModel,
 				messagesForQuery, systemPrompt, toolInfos,
 				execution.CallModelOptions{
-					SystemPrompt:  systemPrompt,
-					Model:         "",
-					Tools:         toolInfos,
-					AgentID:       getAgentID(toolUseContext),
+					SystemPrompt: systemPrompt,
+					Model:        "",
+					Tools:        toolInfos,
+					AgentID:      getAgentID(toolUseContext),
 				})
 			if callErr != nil {
 				// Model call error — yield error message and exit
@@ -488,9 +488,9 @@ func queryLoop(
 		_ = consumedCommandUUIDs
 
 		*state = QueryState{
-			Messages:       newMessages,
-			ToolUseContext: toolUseContext,
-			TurnCount:      nextTurnCount,
+			Messages:                     newMessages,
+			ToolUseContext:               toolUseContext,
+			TurnCount:                    nextTurnCount,
 			MaxOutputTokensRecoveryCount: 0,
 			HasAttemptedReactiveCompact:  false,
 			StopHookActive:               stopHookActive,
