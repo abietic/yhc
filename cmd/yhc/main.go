@@ -29,9 +29,14 @@ func main() {
 	ctx := context.Background()
 	chatModel, err := provider.NewChatModel(ctx, cfg)
 	if err != nil {
+		// If the user picked an agentic provider, it's a valid provider but uses
+		// a different model interface. Show a clear error.
 		fmt.Fprintf(os.Stderr, "Model init error: %v\n", err)
-		fmt.Fprintf(os.Stderr, "Set PROV (openai|claude), PROV_API_KEY, and PROV_MODEL env vars\n")
-		fmt.Fprintf(os.Stderr, "Or use --provider, --api-key, --model flags\n")
+		fmt.Fprintf(os.Stderr, "\nNote: agentic providers (agenticdeepseek, agenticclaude, agenticgemini,\n")
+		fmt.Fprintf(os.Stderr, "  agenticopenai, agenticark, agenticqwen) are not yet supported in the CLI REPL.\n")
+		fmt.Fprintf(os.Stderr, "  Use a standard provider: openai, claude, gemini, ark, openrouter, deepseek\n")
+		fmt.Fprintf(os.Stderr, "\nSupported providers (chat):  openai, claude, gemini, ark, openrouter, deepseek\n")
+		fmt.Fprintf(os.Stderr, "Set PROV, PROV_API_KEY, PROV_MODEL env vars or use --provider, --api-key, --model flags\n")
 		os.Exit(1)
 	}
 	fmt.Printf("Model: %s:%s\n", cfg.Provider, cfg.Model)
