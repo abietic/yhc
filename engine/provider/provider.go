@@ -245,6 +245,9 @@ func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
 				})
 			}
 			for _, tc := range m.ToolCalls {
+				if tc.ID == "" || tc.Function.Name == "" {
+					continue
+				}
 				blocks = append(blocks, &schema.ContentBlock{
 					Type: schema.ContentBlockTypeFunctionToolCall,
 					FunctionToolCall: &schema.FunctionToolCall{
