@@ -215,14 +215,28 @@ func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
 		case schema.System:
 			out[i] = schema.SystemAgenticMessage(m.Content)
 		case schema.Assistant:
-			out[i] = &schema.AgenticMessage{
-				Role: schema.AgenticRoleTypeAssistant,
-				ContentBlocks: []*schema.ContentBlock{
-					{
-						Type:             schema.ContentBlockTypeAssistantGenText,
-						AssistantGenText: &schema.AssistantGenText{Text: m.Content},
+			var blocks []*schema.ContentBlock
+			// Only emit AssistantGenText if there is text content (non-empty).
+			if m.Content != "" {
+				blocks = append(blocks, &schema.ContentBlock{
+					Type:             schema.ContentBlockTypeAssistantGenText,
+					AssistantGenText: &schema.AssistantGenText{Text: m.Content},
+				})
+			}
+			// Convert legacy ToolCalls to FunctionToolCall blocks.
+			for _, tc := range m.ToolCalls {
+				blocks = append(blocks, &schema.ContentBlock{
+					Type: schema.ContentBlockTypeFunctionToolCall,
+					FunctionToolCall: &schema.FunctionToolCall{
+						CallID:    tc.ID,
+						Name:      tc.Function.Name,
+						Arguments: tc.Function.Arguments,
 					},
-				},
+				})
+			}
+			out[i] = &schema.AgenticMessage{
+				Role:          schema.AgenticRoleTypeAssistant,
+				ContentBlocks: blocks,
 			}
 		case schema.Tool:
 			out[i] = schema.UserAgenticMessage(m.Content)
