@@ -238,7 +238,13 @@ func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
 				continue
 			}
 			var blocks []*schema.ContentBlock
-			if m.Content != "" {
+			if m.ReasoningContent != "" {
+					blocks = append(blocks, &schema.ContentBlock{
+						Type:      schema.ContentBlockTypeReasoning,
+						Reasoning: &schema.Reasoning{Text: m.ReasoningContent},
+					})
+				}
+				if m.Content != "" {
 				blocks = append(blocks, &schema.ContentBlock{
 					Type:             schema.ContentBlockTypeAssistantGenText,
 					AssistantGenText: &schema.AssistantGenText{Text: m.Content},
@@ -293,6 +299,7 @@ func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
 
 func agenticToMessage(am *schema.AgenticMessage) *schema.Message {
 	var content string
+	var reasoning string
 	var toolCalls []schema.ToolCall
 	for _, b := range am.ContentBlocks {
 		switch b.Type {
@@ -302,7 +309,7 @@ func agenticToMessage(am *schema.AgenticMessage) *schema.Message {
 			}
 		case schema.ContentBlockTypeReasoning:
 			if b.Reasoning != nil {
-				content += b.Reasoning.Text
+				reasoning += b.Reasoning.Text
 			}
 		case schema.ContentBlockTypeFunctionToolCall:
 			if b.FunctionToolCall != nil && b.FunctionToolCall.Name != "" {
@@ -337,9 +344,10 @@ func agenticToMessage(am *schema.AgenticMessage) *schema.Message {
 		role = schema.User
 	}
 	return &schema.Message{
-		Role:      role,
-		Content:   content,
-		ToolCalls: toolCalls,
+		Role:             role,
+		Content:          content,
+		ReasoningContent: reasoning,
+		ToolCalls:        toolCalls,
 	}
 }
 
