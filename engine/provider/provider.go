@@ -250,7 +250,7 @@ func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
 					FunctionToolCall: &schema.FunctionToolCall{
 						CallID:    tc.ID,
 						Name:      tc.Function.Name,
-						Arguments: tc.Function.Arguments,
+						Arguments: defaultArgs(tc.Function.Arguments),
 					},
 				})
 			}
@@ -287,7 +287,7 @@ func agenticToMessage(am *schema.AgenticMessage) *schema.Message {
 					Type: "function",
 					Function: schema.FunctionCall{
 						Name:      b.FunctionToolCall.Name,
-						Arguments: b.FunctionToolCall.Arguments,
+						Arguments: defaultArgs(b.FunctionToolCall.Arguments),
 					},
 				})
 			}
@@ -302,4 +302,13 @@ func agenticToMessage(am *schema.AgenticMessage) *schema.Message {
 		Content:   content,
 		ToolCalls: toolCalls,
 	}
+}
+
+// defaultArgs ensures the arguments field is never empty (API rejects
+// missing "arguments" — FunctionToolCall uses omitempty on the JSON tag).
+func defaultArgs(s string) string {
+	if s == "" {
+		return "{}"
+	}
+	return s
 }
