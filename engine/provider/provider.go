@@ -182,14 +182,25 @@ func newAgenticQwen(ctx context.Context, cfg Config) (model.AgenticModel, error)
 // by converting between *schema.Message and *schema.AgenticMessage.
 type agenticChatModel struct {
 	inner model.AgenticModel
+	tools []*schema.ToolInfo
 }
 
-func wrapAgenticModel(inner model.AgenticModel) model.BaseChatModel {
+func wrapAgenticModel(inner model.AgenticModel) *agenticChatModel {
 	return &agenticChatModel{inner: inner}
+}
+
+func (a *agenticChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	// Agentic models pass tools at request time via model.WithTools option,
+	// not via model-level binding. Store here for use in Generate/Stream.
+	a.tools = tools
+	return a, nil
 }
 
 func (a *agenticChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	agenticInput := messagesToAgentic(input)
+	if len(a.tools) > 0 {
+		opts = append(opts, model.WithTools(a.tools))
+	}
 	out, err := a.inner.Generate(ctx, agenticInput, opts...)
 	if err != nil {
 		return nil, err
@@ -199,6 +210,9 @@ func (a *agenticChatModel) Generate(ctx context.Context, input []*schema.Message
 
 func (a *agenticChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	agenticInput := messagesToAgentic(input)
+	if len(a.tools) > 0 {
+		opts = append(opts, model.WithTools(a.tools))
+	}
 	sr, err := a.inner.Stream(ctx, agenticInput, opts...)
 	if err != nil {
 		return nil, err
