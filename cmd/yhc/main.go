@@ -64,7 +64,7 @@ func main() {
 			break
 		}
 		input := strings.TrimSpace(scanner.Text())
-		if input == "/exit" || input == "/quit" {
+		if input == "/exit" || input == "/quit" || input == "exit" {
 			fmt.Println("Goodbye.")
 			break
 		}
