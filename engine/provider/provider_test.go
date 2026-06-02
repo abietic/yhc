@@ -69,3 +69,58 @@ func TestAgenticMessageConversion(t *testing.T) {
 		t.Errorf("expected user role, got %q", result.Role)
 	}
 }
+
+func TestAssistantReasoningRoundTripPreservesMultiContent(t *testing.T) {
+	original := []*schema.Message{{
+		Role:    schema.Assistant,
+		Content: "Final answer",
+		AssistantGenMultiContent: []schema.MessageOutputPart{
+			{
+				Type: schema.ChatMessagePartTypeReasoning,
+				Reasoning: &schema.MessageOutputReasoning{
+					Text:      "think",
+					Signature: "sig_123",
+				},
+				StreamingMeta: &schema.MessageStreamingMeta{Index: 0},
+			},
+			{
+				Type:          schema.ChatMessagePartTypeText,
+				Text:          "Final answer",
+				StreamingMeta: &schema.MessageStreamingMeta{Index: 1},
+			},
+		},
+		ToolCalls: []schema.ToolCall{{
+			ID:   "call_1",
+			Type: "function",
+			Function: schema.FunctionCall{
+				Name:      "Bash",
+				Arguments: `{"command":"pwd"}`,
+			},
+		}},
+	}}
+
+	agentic := messagesToAgentic(original)
+	if len(agentic) != 1 {
+		t.Fatalf("expected 1 agentic message, got %d", len(agentic))
+	}
+
+	roundTrip := agenticToMessage(agentic[0])
+	if roundTrip.ReasoningContent != "think" {
+		t.Fatalf("expected reasoning content to survive round trip, got %q", roundTrip.ReasoningContent)
+	}
+	if len(roundTrip.AssistantGenMultiContent) != 2 {
+		t.Fatalf("expected 2 assistant output parts, got %d", len(roundTrip.AssistantGenMultiContent))
+	}
+	if roundTrip.AssistantGenMultiContent[0].Type != schema.ChatMessagePartTypeReasoning {
+		t.Fatalf("expected first output part to be reasoning, got %q", roundTrip.AssistantGenMultiContent[0].Type)
+	}
+	if roundTrip.AssistantGenMultiContent[0].Reasoning == nil || roundTrip.AssistantGenMultiContent[0].Reasoning.Signature != "sig_123" {
+		t.Fatalf("expected reasoning signature to survive round trip, got %#v", roundTrip.AssistantGenMultiContent[0].Reasoning)
+	}
+	if roundTrip.AssistantGenMultiContent[1].Type != schema.ChatMessagePartTypeText || roundTrip.AssistantGenMultiContent[1].Text != "Final answer" {
+		t.Fatalf("expected text output part to survive round trip, got %#v", roundTrip.AssistantGenMultiContent[1])
+	}
+	if len(roundTrip.ToolCalls) != 1 || roundTrip.ToolCalls[0].Function.Arguments != `{"command":"pwd"}` {
+		t.Fatalf("expected tool call to survive round trip, got %#v", roundTrip.ToolCalls)
+	}
+}

@@ -233,40 +233,58 @@ func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
 		case schema.System:
 			out = append(out, schema.SystemAgenticMessage(m.Content))
 		case schema.Assistant:
-			// Skip empty assistant messages (no text, no tool calls).
-			if m.Content == "" && len(m.ToolCalls) == 0 {
+			// Skip empty assistant messages (no text, no tool calls, no structured output).
+			if m.Content == "" && m.ReasoningContent == "" && len(m.AssistantGenMultiContent) == 0 && len(m.ToolCalls) == 0 {
 				continue
 			}
-			var blocks []*schema.ContentBlock
-			if m.ReasoningContent != "" {
-					blocks = append(blocks, &schema.ContentBlock{
-						Type:      schema.ContentBlockTypeReasoning,
-						Reasoning: &schema.Reasoning{Text: m.ReasoningContent},
-					})
-				}
-				if m.Content != "" {
-				blocks = append(blocks, &schema.ContentBlock{
-					Type:             schema.ContentBlockTypeAssistantGenText,
-					AssistantGenText: &schema.AssistantGenText{Text: m.Content},
-				})
+
+			msg := &schema.AgenticMessage{
+				Role:  schema.AgenticRoleTypeAssistant,
+				Extra: m.Extra,
 			}
+			if m.ResponseMeta != nil {
+				msg.ResponseMeta = &schema.AgenticResponseMeta{TokenUsage: m.ResponseMeta.Usage}
+			}
+
+			multiContentHasReasoning := outputPartsContainType(m.AssistantGenMultiContent, schema.ChatMessagePartTypeReasoning)
+			multiContentHasText := outputPartsContainType(m.AssistantGenMultiContent, schema.ChatMessagePartTypeText)
+
+			if !multiContentHasReasoning && m.ReasoningContent != "" {
+				msg.ContentBlocks = append(msg.ContentBlocks, newReasoningContentBlock(&schema.Reasoning{Text: m.ReasoningContent}, nil, nil))
+			}
+
+			for _, part := range m.AssistantGenMultiContent {
+				block, ok := outputPartToContentBlock(part)
+				if !ok {
+					continue
+				}
+				msg.ContentBlocks = append(msg.ContentBlocks, block)
+			}
+
+			if !multiContentHasText && m.Content != "" {
+				msg.ContentBlocks = append(msg.ContentBlocks, newAssistantTextContentBlock(m.Content, nil, nil))
+			}
+
 			for _, tc := range m.ToolCalls {
 				if tc.ID == "" || tc.Function.Name == "" {
 					continue
 				}
-				blocks = append(blocks, &schema.ContentBlock{
+				block := &schema.ContentBlock{
 					Type: schema.ContentBlockTypeFunctionToolCall,
 					FunctionToolCall: &schema.FunctionToolCall{
 						CallID:    tc.ID,
 						Name:      tc.Function.Name,
 						Arguments: defaultArgs(tc.Function.Arguments),
 					},
-				})
+					Extra: tc.Extra,
+				}
+				if tc.Index != nil {
+					block.StreamingMeta = &schema.StreamingMeta{Index: *tc.Index}
+				}
+				msg.ContentBlocks = append(msg.ContentBlocks, block)
 			}
-			out = append(out, &schema.AgenticMessage{
-				Role:          schema.AgenticRoleTypeAssistant,
-				ContentBlocks: blocks,
-			})
+
+			out = append(out, msg)
 		case schema.Tool:
 			resultContent := m.Content
 			if resultContent == "" {
@@ -298,57 +316,145 @@ func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
 }
 
 func agenticToMessage(am *schema.AgenticMessage) *schema.Message {
-	var content string
-	var reasoning string
-	var toolCalls []schema.ToolCall
+	msg := &schema.Message{
+		Role:  schema.Assistant,
+		Extra: am.Extra,
+	}
+	if am.Role == schema.AgenticRoleTypeUser {
+		msg.Role = schema.User
+	}
+	if am.ResponseMeta != nil {
+		msg.ResponseMeta = &schema.ResponseMeta{Usage: am.ResponseMeta.TokenUsage}
+	}
+
 	for _, b := range am.ContentBlocks {
 		switch b.Type {
 		case schema.ContentBlockTypeAssistantGenText:
-			if b.AssistantGenText != nil {
-				content += b.AssistantGenText.Text
+			if b.AssistantGenText == nil {
+				continue
 			}
+			msg.Content += b.AssistantGenText.Text
+			msg.AssistantGenMultiContent = append(msg.AssistantGenMultiContent, schema.MessageOutputPart{
+				Type:          schema.ChatMessagePartTypeText,
+				Text:          b.AssistantGenText.Text,
+				Extra:         b.Extra,
+				StreamingMeta: blockStreamingMetaToOutputPart(b.StreamingMeta),
+			})
 		case schema.ContentBlockTypeReasoning:
-			if b.Reasoning != nil {
-				reasoning += b.Reasoning.Text
+			if b.Reasoning == nil {
+				continue
 			}
+			msg.ReasoningContent += b.Reasoning.Text
+			msg.AssistantGenMultiContent = append(msg.AssistantGenMultiContent, schema.MessageOutputPart{
+				Type: schema.ChatMessagePartTypeReasoning,
+				Reasoning: &schema.MessageOutputReasoning{
+					Text:      b.Reasoning.Text,
+					Signature: b.Reasoning.Signature,
+				},
+				Extra:         b.Extra,
+				StreamingMeta: blockStreamingMetaToOutputPart(b.StreamingMeta),
+			})
 		case schema.ContentBlockTypeFunctionToolCall:
-			if b.FunctionToolCall != nil && b.FunctionToolCall.Name != "" {
-				id := b.FunctionToolCall.CallID
-				if id == "" {
-					id = b.FunctionToolCall.Name
-				}
-				toolCalls = append(toolCalls, schema.ToolCall{
-					ID:   id,
-					Type: "function",
-					Function: schema.FunctionCall{
-						Name:      b.FunctionToolCall.Name,
-						Arguments: defaultArgs(b.FunctionToolCall.Arguments),
-					},
-				})
+			if b.FunctionToolCall == nil || b.FunctionToolCall.Name == "" {
+				continue
 			}
+			id := b.FunctionToolCall.CallID
+			if id == "" {
+				id = b.FunctionToolCall.Name
+			}
+			tc := schema.ToolCall{
+				ID:   id,
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      b.FunctionToolCall.Name,
+					Arguments: defaultArgs(b.FunctionToolCall.Arguments),
+				},
+				Extra: b.Extra,
+			}
+			if b.StreamingMeta != nil {
+				idx := b.StreamingMeta.Index
+				tc.Index = &idx
+			}
+			msg.ToolCalls = append(msg.ToolCalls, tc)
 		case schema.ContentBlockTypeServerToolCall:
-			if b.ServerToolCall != nil && b.ServerToolCall.Name != "" {
-				toolCalls = append(toolCalls, schema.ToolCall{
-					ID:   b.ServerToolCall.CallID,
-					Type: "function",
-					Function: schema.FunctionCall{
-						Name:      b.ServerToolCall.Name,
-						Arguments: defaultArgs("{}"),
-					},
-				})
+			if b.ServerToolCall == nil || b.ServerToolCall.Name == "" {
+				continue
 			}
+			tc := schema.ToolCall{
+				ID:   b.ServerToolCall.CallID,
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      b.ServerToolCall.Name,
+					Arguments: defaultArgs("{}"),
+				},
+				Extra: b.Extra,
+			}
+			if b.StreamingMeta != nil {
+				idx := b.StreamingMeta.Index
+				tc.Index = &idx
+			}
+			msg.ToolCalls = append(msg.ToolCalls, tc)
 		}
 	}
-	role := schema.Assistant
-	if am.Role == schema.AgenticRoleTypeUser {
-		role = schema.User
+
+	return msg
+}
+
+func outputPartsContainType(parts []schema.MessageOutputPart, typ schema.ChatMessagePartType) bool {
+	for _, part := range parts {
+		if part.Type == typ {
+			return true
+		}
 	}
-	return &schema.Message{
-		Role:             role,
-		Content:          content,
-		ReasoningContent: reasoning,
-		ToolCalls:        toolCalls,
+	return false
+}
+
+func outputPartToContentBlock(part schema.MessageOutputPart) (*schema.ContentBlock, bool) {
+	switch part.Type {
+	case schema.ChatMessagePartTypeText:
+		return newAssistantTextContentBlock(part.Text, part.Extra, part.StreamingMeta), true
+	case schema.ChatMessagePartTypeReasoning:
+		if part.Reasoning == nil {
+			return nil, false
+		}
+		return newReasoningContentBlock(&schema.Reasoning{
+			Text:      part.Reasoning.Text,
+			Signature: part.Reasoning.Signature,
+		}, part.Extra, part.StreamingMeta), true
+	default:
+		return nil, false
 	}
+}
+
+func newAssistantTextContentBlock(text string, extra map[string]any, meta *schema.MessageStreamingMeta) *schema.ContentBlock {
+	block := &schema.ContentBlock{
+		Type:             schema.ContentBlockTypeAssistantGenText,
+		AssistantGenText: &schema.AssistantGenText{Text: text},
+		Extra:            extra,
+	}
+	if meta != nil {
+		block.StreamingMeta = &schema.StreamingMeta{Index: meta.Index}
+	}
+	return block
+}
+
+func newReasoningContentBlock(reasoning *schema.Reasoning, extra map[string]any, meta *schema.MessageStreamingMeta) *schema.ContentBlock {
+	block := &schema.ContentBlock{
+		Type:      schema.ContentBlockTypeReasoning,
+		Reasoning: reasoning,
+		Extra:     extra,
+	}
+	if meta != nil {
+		block.StreamingMeta = &schema.StreamingMeta{Index: meta.Index}
+	}
+	return block
+}
+
+func blockStreamingMetaToOutputPart(meta *schema.StreamingMeta) *schema.MessageStreamingMeta {
+	if meta == nil {
+		return nil
+	}
+	return &schema.MessageStreamingMeta{Index: meta.Index}
 }
 
 // defaultArgs ensures the arguments field is never empty (API rejects
