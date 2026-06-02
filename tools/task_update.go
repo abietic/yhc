@@ -1,0 +1,74 @@
+package tools
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/cloudwego/eino/schema"
+)
+
+func TaskUpdateTool() ToolImpl {
+	return ToolImpl{
+		Info: &schema.ToolInfo{
+			Name: "TaskUpdate",
+			Desc: "Update an existing task.",
+			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+				"task_id":        {Type: schema.String, Desc: "The ID of the task to update", Required: true},
+				"subject":        {Type: schema.String, Desc: "New subject for the task"},
+				"description":    {Type: schema.String, Desc: "New description for the task"},
+				"active_form":    {Type: schema.String, Desc: "New present-continuous label"},
+				"status":         {Type: schema.String, Desc: "New task status"},
+				"owner":          {Type: schema.String, Desc: "New owner"},
+				"add_blocks":     {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "Task IDs this task blocks"},
+				"add_blocked_by": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "Task IDs that block this task"},
+				"output":         {Type: schema.String, Desc: "Append task output"},
+			}),
+		},
+		Execute: func(input string) (string, error) {
+			var params struct {
+				TaskID       string         `json:"task_id"`
+				TaskId       string         `json:"taskId"`
+				Subject      *string        `json:"subject"`
+				Description  *string        `json:"description"`
+				ActiveForm   *string        `json:"active_form"`
+				Status       *string        `json:"status"`
+				Owner        *string        `json:"owner"`
+				AddBlocks    []string       `json:"add_blocks"`
+				AddBlockedBy []string       `json:"add_blocked_by"`
+				Metadata     map[string]any `json:"metadata"`
+				Output       *string        `json:"output"`
+			}
+			if err := json.Unmarshal([]byte(input), &params); err != nil {
+				return "", fmt.Errorf("task update: invalid params: %w", err)
+			}
+			id := firstNonEmpty(params.TaskID, params.TaskId)
+			if strings.TrimSpace(id) == "" {
+				return "", fmt.Errorf("task update: task_id is required")
+			}
+			update := TaskUpdate{
+				TaskID:       id,
+				Subject:      params.Subject,
+				Description:  params.Description,
+				ActiveForm:   params.ActiveForm,
+				Owner:        params.Owner,
+				AddBlocks:    params.AddBlocks,
+				AddBlockedBy: params.AddBlockedBy,
+				Metadata:     params.Metadata,
+				Output:       params.Output,
+			}
+			if params.Status != nil {
+				status := normalizeTaskStatus(TaskStatus(strings.ToLower(strings.TrimSpace(*params.Status))))
+				update.Status = &status
+			}
+			task, fields, err := DefaultTaskManager().Update(update)
+			if err != nil {
+				return "", err
+			}
+			if len(fields) == 0 {
+				return fmt.Sprintf("Task #%s unchanged", task.ID), nil
+			}
+			return fmt.Sprintf("Task #%s updated: %s", task.ID, strings.Join(fields, ", ")), nil
+		},
+	}
+}
