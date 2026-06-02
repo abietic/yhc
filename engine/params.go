@@ -5,6 +5,8 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/tools"
 )
 
 // QuerySource identifies the origin of the query (main thread, agent, compact, etc.).
@@ -56,7 +58,9 @@ type QueryParams struct {
 	TaskBudget              *TaskBudget
 	Deps                    *QueryDeps
 	ChatModel               model.BaseChatModel
+	ToolRegistry            *tools.Registry
 	ToolExecutor            ToolExecutor
+	HookExecutor            *hooks.Executor
 }
 
 // ToolUseContext carries tool execution context through the loop.

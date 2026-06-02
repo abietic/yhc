@@ -1,123 +1,444 @@
 package execution
 
 import (
+	"encoding/json"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/cloudwego/eino/schema"
 )
 
-// StreamingToolExecutor executes tools concurrently while the model is still streaming.
-// Tools are added mid-stream via AddTool; completed results can be pulled via GetCompleted.
-// On abort or discard, generates synthetic tool_result blocks for queued/in-progress tools.
-// Mirrors query.ts:560-568, :842-862.
+// StreamingToolExecutorConfig configures streamed tool execution.
+type StreamingToolExecutorConfig struct {
+	Execute           func(toolCall *schema.ToolCall) *ToolResult
+	IsConcurrencySafe func(toolCall *schema.ToolCall) bool
+	MaxConcurrency    int
+}
+
+// StreamingToolExecutor tracks tool_use blocks observed during streaming and,
+// when configured, executes them as soon as they become runnable while
+// preserving original tool-call ordering for yielded results.
 type StreamingToolExecutor struct {
-	mu        sync.Mutex
-	pending   map[string]*pendingTool
-	completed []*ToolResult
-	discard   bool
+	mu             sync.Mutex
+	cond           *sync.Cond
+	tools          []*trackedTool
+	index          map[string]int
+	discard        bool
+	execute        func(toolCall *schema.ToolCall) *ToolResult
+	isSafe         func(toolCall *schema.ToolCall) bool
+	maxConcurrency int
 }
 
-type pendingTool struct {
-	ToolCall *schema.ToolCall
-	Message  *schema.Message
+type toolStatus string
+
+const (
+	toolStatusQueued    toolStatus = "queued"
+	toolStatusExecuting toolStatus = "executing"
+	toolStatusCompleted toolStatus = "completed"
+	toolStatusYielded   toolStatus = "yielded"
+)
+
+type trackedTool struct {
+	ID                string
+	ToolCall          *schema.ToolCall
+	Message           *schema.Message
+	Result            *ToolResult
+	Status            toolStatus
+	IsConcurrencySafe bool
 }
 
-// ToolResult holds a completed tool execution result.
+// ToolResult holds a completed tool execution result and related emitted
+// messages for a single tool call.
 type ToolResult struct {
-	ToolCallID string
-	ToolName   string
-	Result     string
-	Message    *schema.Message
-	IsError    bool
+	ToolCallID          string
+	ToolName            string
+	Result              string
+	Message             *schema.Message
+	IsError             bool
+	BeforeMessages      []*schema.Message
+	AfterMessages       []*schema.Message
+	PreventContinuation bool
 }
 
 // NewStreamingToolExecutor creates a new executor.
-func NewStreamingToolExecutor() *StreamingToolExecutor {
-	return &StreamingToolExecutor{
-		pending: make(map[string]*pendingTool),
+func NewStreamingToolExecutor(configs ...StreamingToolExecutorConfig) *StreamingToolExecutor {
+	cfg := StreamingToolExecutorConfig{}
+	if len(configs) > 0 {
+		cfg = configs[0]
 	}
+	maxConcurrency := cfg.MaxConcurrency
+	if maxConcurrency <= 0 {
+		maxConcurrency = maxStreamingToolUseConcurrency()
+	}
+	exec := &StreamingToolExecutor{
+		tools:          make([]*trackedTool, 0),
+		index:          make(map[string]int),
+		execute:        cfg.Execute,
+		isSafe:         cfg.IsConcurrencySafe,
+		maxConcurrency: maxConcurrency,
+	}
+	exec.cond = sync.NewCond(&exec.mu)
+	return exec
 }
 
-// AddTool registers a tool call for streaming execution.
+// AddTool registers or updates a streamed tool call.
 func (e *StreamingToolExecutor) AddTool(toolCall *schema.ToolCall, assistantMessage *schema.Message) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.discard {
+	if e.discard || toolCall == nil {
 		return
 	}
-	e.pending[toolCall.ID] = &pendingTool{
-		ToolCall: toolCall,
-		Message:  assistantMessage,
+	id := toolCallKey(*toolCall)
+	if id == "" {
+		return
 	}
+	cloned := cloneToolCall(toolCall)
+	if idx, ok := e.index[id]; ok {
+		tracked := e.tools[idx]
+		if tracked == nil {
+			return
+		}
+		if tracked.Status == toolStatusQueued {
+			tracked.ToolCall = cloned
+			tracked.IsConcurrencySafe = e.toolConcurrencySafe(cloned)
+		}
+		if assistantMessage != nil {
+			tracked.Message = assistantMessage
+		}
+		e.startRunnableLocked(false)
+		return
+	}
+	e.index[id] = len(e.tools)
+	e.tools = append(e.tools, &trackedTool{
+		ID:                id,
+		ToolCall:          cloned,
+		Message:           assistantMessage,
+		Status:            toolStatusQueued,
+		IsConcurrencySafe: e.toolConcurrencySafe(cloned),
+	})
+	e.startRunnableLocked(false)
 }
 
 // Complete marks a tool as completed with its result.
 func (e *StreamingToolExecutor) Complete(toolCallID, result string, isError bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	_, ok := e.pending[toolCallID]
+	idx, ok := e.index[toolCallID]
 	if !ok {
 		return
 	}
-	delete(e.pending, toolCallID)
+	tracked := e.tools[idx]
+	if tracked == nil || tracked.Result != nil || tracked.Status == toolStatusYielded {
+		return
+	}
+	toolName := ""
+	if tracked.ToolCall != nil {
+		toolName = tracked.ToolCall.Function.Name
+	}
+	tracked.Result = newToolResult(toolCallID, toolName, result, isError)
+	tracked.Status = toolStatusCompleted
+	e.cond.Broadcast()
+	e.startRunnableLocked(false)
+}
 
+// GetCompleted returns all completed tool results since the last call in a
+// deterministic order without waiting for unfinished tools.
+func (e *StreamingToolExecutor) GetCompleted() []*ToolResult {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.collectReadyResultsLocked(true)
+}
+
+// GetRemainingResults returns all non-yielded results. On normal completion it
+// waits for queued/executing tools to settle; when ctxDone is true it generates
+// synthetic interruption results for pending tools immediately.
+func (e *StreamingToolExecutor) GetRemainingResults(ctxDone bool) []*ToolResult {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.discard {
+		return nil
+	}
+	if ctxDone {
+		e.synthesizePendingLocked("Interrupted by user")
+		return e.collectReadyResultsLocked(true)
+	}
+	if e.execute == nil {
+		return e.collectReadyResultsLocked(true)
+	}
+	for {
+		e.startRunnableLocked(true)
+		if e.allSettledLocked() {
+			break
+		}
+		e.cond.Wait()
+	}
+	return e.collectReadyResultsLocked(true)
+}
+
+func (e *StreamingToolExecutor) collectReadyResultsLocked(stopOnPending bool) []*ToolResult {
+	results := make([]*ToolResult, 0)
+	for _, tracked := range e.tools {
+		if tracked == nil || tracked.Status == toolStatusYielded {
+			continue
+		}
+		if tracked.Result == nil || tracked.Status != toolStatusCompleted {
+			if stopOnPending {
+				break
+			}
+			continue
+		}
+		results = append(results, tracked.Result)
+		tracked.Status = toolStatusYielded
+	}
+	return results
+}
+
+func (e *StreamingToolExecutor) synthesizePendingLocked(message string) {
+	for _, tracked := range e.tools {
+		if tracked == nil || tracked.Status == toolStatusYielded || tracked.Result != nil {
+			continue
+		}
+		toolName := ""
+		toolCallID := tracked.ID
+		if tracked.ToolCall != nil {
+			toolName = tracked.ToolCall.Function.Name
+			if tracked.ToolCall.ID != "" {
+				toolCallID = tracked.ToolCall.ID
+			}
+		}
+		tracked.Result = newToolResult(toolCallID, toolName, message, true)
+		tracked.Status = toolStatusCompleted
+	}
+	e.cond.Broadcast()
+}
+
+func (e *StreamingToolExecutor) allSettledLocked() bool {
+	for _, tracked := range e.tools {
+		if tracked == nil {
+			continue
+		}
+		switch tracked.Status {
+		case toolStatusQueued, toolStatusExecuting:
+			return false
+		}
+	}
+	return true
+}
+
+func (e *StreamingToolExecutor) toolConcurrencySafe(toolCall *schema.ToolCall) bool {
+	if e.isSafe == nil || toolCall == nil {
+		return false
+	}
+	defer func() {
+		if recover() != nil {
+			// caller falls back to false via named return in wrapper below
+		}
+	}()
+	return e.isSafe(toolCall)
+}
+
+func (e *StreamingToolExecutor) startRunnableLocked(force bool) {
+	if e.discard || e.execute == nil {
+		return
+	}
+	for _, tracked := range e.tools {
+		if tracked == nil {
+			continue
+		}
+		if tracked.Status != toolStatusQueued {
+			continue
+		}
+		if !force && !toolCallReadyForExecution(tracked.ToolCall) {
+			break
+		}
+		if !e.canExecuteLocked(tracked.IsConcurrencySafe) {
+			break
+		}
+		e.startToolLocked(tracked)
+		if !tracked.IsConcurrencySafe {
+			break
+		}
+	}
+}
+
+func (e *StreamingToolExecutor) canExecuteLocked(isConcurrencySafe bool) bool {
+	executingCount := 0
+	for _, tracked := range e.tools {
+		if tracked == nil || tracked.Status != toolStatusExecuting {
+			continue
+		}
+		executingCount++
+		if !tracked.IsConcurrencySafe {
+			return false
+		}
+	}
+	if executingCount == 0 {
+		return true
+	}
+	if !isConcurrencySafe {
+		return false
+	}
+	return executingCount < e.maxConcurrency
+}
+
+func (e *StreamingToolExecutor) startToolLocked(tracked *trackedTool) {
+	if tracked == nil || tracked.Status != toolStatusQueued || tracked.ToolCall == nil {
+		return
+	}
+	tracked.Status = toolStatusExecuting
+	toolID := tracked.ID
+	toolCall := cloneToolCall(tracked.ToolCall)
+	go func() {
+		result := e.execute(toolCall)
+		if result == nil {
+			result = newToolResult(toolID, toolCall.Function.Name, "tool execution returned no result", true)
+		}
+		e.finish(toolID, result)
+	}()
+}
+
+func (e *StreamingToolExecutor) finish(toolID string, result *ToolResult) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.discard {
+		return
+	}
+	idx, ok := e.index[toolID]
+	if !ok {
+		return
+	}
+	tracked := e.tools[idx]
+	if tracked == nil {
+		return
+	}
+	if tracked.Result != nil || tracked.Status == toolStatusYielded {
+		// Synthetic or manually completed result already won.
+		e.cond.Broadcast()
+		return
+	}
+	tracked.Result = normalizeToolResult(toolID, tracked.ToolCall, result)
+	tracked.Status = toolStatusCompleted
+	e.cond.Broadcast()
+	e.startRunnableLocked(false)
+}
+
+func normalizeToolResult(toolID string, toolCall *schema.ToolCall, result *ToolResult) *ToolResult {
+	if result == nil {
+		return newToolResult(toolID, toolNameFromCall(toolCall), "tool execution returned no result", true)
+	}
+	cloned := *result
+	if cloned.ToolCallID == "" {
+		cloned.ToolCallID = toolID
+	}
+	if cloned.ToolName == "" {
+		cloned.ToolName = toolNameFromCall(toolCall)
+	}
+	if cloned.Message == nil {
+		cloned.Message = &schema.Message{
+			Role:       schema.Tool,
+			Content:    cloned.Result,
+			ToolCallID: cloned.ToolCallID,
+			ToolName:   cloned.ToolName,
+		}
+		if cloned.IsError {
+			cloned.Message.Extra = map[string]any{"is_error": true}
+		}
+	} else {
+		if cloned.Message.ToolCallID == "" {
+			cloned.Message.ToolCallID = cloned.ToolCallID
+		}
+		if cloned.Message.ToolName == "" {
+			cloned.Message.ToolName = cloned.ToolName
+		}
+		if cloned.Message.Role == "" {
+			cloned.Message.Role = schema.Tool
+		}
+		if cloned.IsError {
+			if cloned.Message.Extra == nil {
+				cloned.Message.Extra = map[string]any{}
+			}
+			cloned.Message.Extra["is_error"] = true
+		}
+	}
+	return &cloned
+}
+
+func toolCallReadyForExecution(toolCall *schema.ToolCall) bool {
+	if toolCall == nil || strings.TrimSpace(toolCall.Function.Name) == "" {
+		return false
+	}
+	args := strings.TrimSpace(toolCall.Function.Arguments)
+	if args == "" {
+		return false
+	}
+	if args == "{}" {
+		return false
+	}
+	return json.Valid([]byte(args))
+}
+
+func toolNameFromCall(toolCall *schema.ToolCall) string {
+	if toolCall == nil {
+		return ""
+	}
+	return toolCall.Function.Name
+}
+
+func newToolResult(toolCallID, toolName, result string, isError bool) *ToolResult {
 	msg := &schema.Message{
 		Role:       schema.Tool,
 		Content:    result,
 		ToolCallID: toolCallID,
+		ToolName:   toolName,
 	}
-	e.completed = append(e.completed, &ToolResult{
+	if isError {
+		msg.Extra = map[string]any{"is_error": true}
+	}
+	return &ToolResult{
 		ToolCallID: toolCallID,
+		ToolName:   toolName,
 		Result:     result,
 		Message:    msg,
 		IsError:    isError,
-	})
-}
-
-// GetCompleted returns all completed tool results since the last call.
-func (e *StreamingToolExecutor) GetCompleted() []*ToolResult {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	results := e.completed
-	e.completed = nil
-	return results
-}
-
-// GetRemainingResults returns completed results and drains pending tools,
-// generating synthetic tool_results for aborted tools.
-func (e *StreamingToolExecutor) GetRemainingResults(ctxDone bool) []*ToolResult {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	results := e.completed
-	e.completed = nil
-
-	if ctxDone {
-		for id := range e.pending {
-			msg := &schema.Message{
-				Role:       schema.Tool,
-				Content:    "Interrupted by user",
-				ToolCallID: id,
-				Extra:      map[string]any{"is_error": true},
-			}
-			results = append(results, &ToolResult{
-				ToolCallID: id,
-				Result:     "Interrupted by user",
-				Message:    msg,
-				IsError:    true,
-			})
-		}
-		e.pending = make(map[string]*pendingTool)
 	}
-
-	return results
 }
 
-// Discard clears all pending and completed state.
+func cloneToolCall(toolCall *schema.ToolCall) *schema.ToolCall {
+	if toolCall == nil {
+		return nil
+	}
+	cloned := *toolCall
+	cloned.Function = toolCall.Function
+	if toolCall.Extra != nil {
+		cloned.Extra = make(map[string]any, len(toolCall.Extra))
+		for k, v := range toolCall.Extra {
+			cloned.Extra[k] = v
+		}
+	}
+	return &cloned
+}
+
+// Discard clears all tracked state. Used when a streaming attempt is abandoned
+// and its pending tool results must not leak into the replacement attempt.
 func (e *StreamingToolExecutor) Discard() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.discard = true
-	e.pending = make(map[string]*pendingTool)
-	e.completed = nil
+	e.tools = nil
+	e.index = make(map[string]int)
+	e.cond.Broadcast()
+}
+
+func maxStreamingToolUseConcurrency() int {
+	raw := strings.TrimSpace(os.Getenv("CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY"))
+	if raw == "" {
+		return 10
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil || parsed <= 0 {
+		return 10
+	}
+	return parsed
 }

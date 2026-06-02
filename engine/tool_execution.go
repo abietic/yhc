@@ -1,0 +1,174 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/permission"
+)
+
+type toolExecutionOutcome struct {
+	BeforeResults       []*schema.Message
+	Result              *schema.Message
+	AfterResults        []*schema.Message
+	PreventContinuation bool
+}
+
+func executeToolCall(
+	ctx context.Context,
+	params QueryParams,
+	hookExecutor *hooks.Executor,
+	toolCtx *ToolUseContext,
+	toolCall *schema.ToolCall,
+) *toolExecutionOutcome {
+	if toolCall == nil {
+		return nil
+	}
+
+	toolName := toolCall.Function.Name
+	toolUseID := toolCall.ID
+	input, originalJSON, parseErr := parseToolInput(toolCall.Function.Arguments)
+	if parseErr != nil {
+		return &toolExecutionOutcome{
+			Result: newToolResultMessage(toolCall, fmt.Sprintf("invalid tool input JSON for %s: %v", toolName, parseErr), true),
+		}
+	}
+
+	outcome := &toolExecutionOutcome{}
+	currentInput := cloneInputMap(input)
+	inputChanged := false
+
+	if hookExecutor != nil {
+		preResult := hookExecutor.ExecutePreTool(ctx, toolName, toolUseID, cloneInputMap(currentInput))
+		if preResult != nil {
+			outcome.BeforeResults = append(outcome.BeforeResults, preResult.Attachments...)
+			if preResult.UpdatedInput != nil {
+				currentInput = cloneInputMap(preResult.UpdatedInput)
+				inputChanged = true
+			}
+			if preResult.PreventContinuation {
+				outcome.PreventContinuation = true
+			}
+			if preResult.Stop {
+				reason := preResult.StopReason
+				if reason == "" {
+					reason = fmt.Sprintf("tool execution stopped by pre-tool hook for %s", toolName)
+				}
+				outcome.Result = newToolResultMessage(toolCall, reason, true)
+				return outcome
+			}
+			if preResult.DenyReason != "" {
+				outcome.Result = newToolResultMessage(toolCall, preResult.DenyReason, true)
+				return outcome
+			}
+		}
+	}
+
+	if params.CanUseTool != nil {
+		checker := permission.NewChecker(func(innerCtx context.Context, toolName string, input map[string]any) (bool, string) {
+			return params.CanUseTool(withToolUseID(innerCtx, toolUseID), toolName, input, toolCtx)
+		})
+		allowed, reason := checker.Check(ctx, toolName, toolUseID, cloneInputMap(currentInput))
+		if !allowed {
+			outcome.Result = newToolResultMessage(toolCall, formatPermissionDenied(toolName, reason), true)
+			return outcome
+		}
+	}
+
+	jsonInput := originalJSON
+	if inputChanged {
+		encoded, err := json.Marshal(currentInput)
+		if err != nil {
+			outcome.Result = newToolResultMessage(toolCall, fmt.Sprintf("failed to encode tool input for %s: %v", toolName, err), true)
+			return outcome
+		}
+		jsonInput = string(encoded)
+	}
+
+	if params.ToolExecutor == nil {
+		outcome.Result = newToolResultMessage(toolCall, "tool executor not configured", true)
+		return outcome
+	}
+
+	result, execErr := params.ToolExecutor(ctx, toolName, jsonInput)
+	if execErr != nil {
+		if hookExecutor != nil {
+			failureResult := hookExecutor.ExecutePostToolFailure(ctx, toolName, toolUseID, cloneInputMap(currentInput), execErr)
+			if failureResult != nil {
+				outcome.AfterResults = append(outcome.AfterResults, failureResult.Attachments...)
+				if failureResult.PreventContinuation {
+					outcome.PreventContinuation = true
+				}
+			}
+		}
+		outcome.Result = newToolResultMessage(toolCall, execErr.Error(), true)
+		return outcome
+	}
+
+	finalResult := result
+	if hookExecutor != nil {
+		postResult := hookExecutor.ExecutePostTool(ctx, toolName, toolUseID, cloneInputMap(currentInput), finalResult)
+		if postResult != nil {
+			if postResult.ReplaceResult {
+				finalResult = postResult.UpdatedResult
+			}
+			outcome.AfterResults = append(outcome.AfterResults, postResult.Attachments...)
+			if postResult.PreventContinuation {
+				outcome.PreventContinuation = true
+			}
+		}
+	}
+
+	outcome.Result = newToolResultMessage(toolCall, finalResult, false)
+	return outcome
+}
+
+func parseToolInput(raw string) (map[string]any, string, error) {
+	if raw == "" {
+		raw = "{}"
+	}
+	var input map[string]any
+	if err := json.Unmarshal([]byte(raw), &input); err != nil {
+		return nil, raw, err
+	}
+	if input == nil {
+		input = make(map[string]any)
+	}
+	return input, raw, nil
+}
+
+func cloneInputMap(input map[string]any) map[string]any {
+	if input == nil {
+		return map[string]any{}
+	}
+	cloned := make(map[string]any, len(input))
+	for k, v := range input {
+		cloned[k] = v
+	}
+	return cloned
+}
+
+func newToolResultMessage(toolCall *schema.ToolCall, content string, isError bool) *schema.Message {
+	msg := &schema.Message{
+		Role:    schema.Tool,
+		Content: content,
+	}
+	if toolCall != nil {
+		msg.ToolCallID = toolCall.ID
+		msg.ToolName = toolCall.Function.Name
+	}
+	if isError {
+		msg.Extra = map[string]any{"is_error": true}
+	}
+	return msg
+}
+
+func formatPermissionDenied(toolName, reason string) string {
+	if reason == "" {
+		return fmt.Sprintf("permission denied for tool %s", toolName)
+	}
+	return fmt.Sprintf("permission denied for tool %s: %s", toolName, reason)
+}

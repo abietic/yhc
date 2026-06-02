@@ -21,6 +21,9 @@ func ReadTool() ToolImpl {
 				"offset":    {Type: schema.Integer, Desc: "Start line number"},
 			}),
 		},
+		IsConcurrencySafe: func(input map[string]any) bool {
+			return true
+		},
 		Execute: func(input string) (string, error) {
 			var params struct {
 				FilePath string `json:"file_path"`

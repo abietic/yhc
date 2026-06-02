@@ -1,0 +1,322 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/hooks"
+)
+
+type singleToolCallModel struct {
+	toolName string
+	args     string
+	called   bool
+}
+
+func (m *singleToolCallModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *singleToolCallModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	if !m.called {
+		m.called = true
+		return schema.StreamReaderFromArray([]*schema.Message{{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_1",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      m.toolName,
+					Arguments: m.args,
+				},
+			}},
+		}}), nil
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{{
+		Role:    schema.Assistant,
+		Content: "done",
+	}}), nil
+}
+
+func collectEvents(ctx context.Context, params QueryParams) ([]QueryEvent, Terminal) {
+	var events []QueryEvent
+	terminal := Query(ctx, params, func(evt QueryEvent) {
+		events = append(events, evt)
+	})
+	return events, terminal
+}
+
+func TestQueryPermissionDeniedSkipsToolExecutor(t *testing.T) {
+	ctx := context.Background()
+	model := &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`}
+	var executed bool
+	maxTurns := 4
+
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "run pwd"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    model,
+		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
+			return false, "policy rejected"
+		},
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+			executed = true
+			return "ok", nil
+		},
+	})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected terminal completed, got %q", terminal.Reason)
+	}
+	if executed {
+		t.Fatal("expected tool executor to be skipped on permission denial")
+	}
+	var toolMsg *schema.Message
+	for _, evt := range events {
+		if evt.Type == EventToolResult {
+			toolMsg = evt.ToolResultMessage
+			break
+		}
+	}
+	if toolMsg == nil {
+		t.Fatal("expected a tool_result event for denied permission")
+	}
+	if toolMsg.Extra == nil || toolMsg.Extra["is_error"] != true {
+		t.Fatalf("expected denied tool result to be marked error, got %#v", toolMsg.Extra)
+	}
+	if !strings.Contains(toolMsg.Content, "permission denied") || !strings.Contains(toolMsg.Content, "policy rejected") {
+		t.Fatalf("unexpected denial content: %q", toolMsg.Content)
+	}
+}
+
+func TestQueryPermissionAllowExecutesToolOnce(t *testing.T) {
+	ctx := context.Background()
+	model := &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`}
+	calls := 0
+	maxTurns := 4
+
+	_, terminal := collectEvents(ctx, QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "run pwd"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    model,
+		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
+			if toolName != "Bash" {
+				t.Fatalf("unexpected tool %q", toolName)
+			}
+			if input["command"] != "pwd" {
+				t.Fatalf("unexpected input: %#v", input)
+			}
+			return true, ""
+		},
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+			calls++
+			if jsonInput != `{"command":"pwd"}` {
+				t.Fatalf("unexpected tool json: %q", jsonInput)
+			}
+			return "ok", nil
+		},
+	})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected terminal completed, got %q", terminal.Reason)
+	}
+	if calls != 1 {
+		t.Fatalf("expected exactly one tool execution, got %d", calls)
+	}
+}
+
+func TestQueryMalformedToolArgsYieldsErrorToolResult(t *testing.T) {
+	ctx := context.Background()
+	model := &singleToolCallModel{toolName: "Bash", args: `{"command":`}
+	var executed bool
+	maxTurns := 4
+
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "run malformed"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    model,
+		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
+			return true, ""
+		},
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+			executed = true
+			return "ok", nil
+		},
+	})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected terminal completed, got %q", terminal.Reason)
+	}
+	if executed {
+		t.Fatal("expected malformed tool args to skip executor")
+	}
+	var toolMsg *schema.Message
+	for _, evt := range events {
+		if evt.Type == EventToolResult {
+			toolMsg = evt.ToolResultMessage
+			break
+		}
+	}
+	if toolMsg == nil {
+		t.Fatal("expected a tool_result event")
+	}
+	if toolMsg.Extra == nil || toolMsg.Extra["is_error"] != true {
+		t.Fatalf("expected malformed args result to be error, got %#v", toolMsg.Extra)
+	}
+	if !strings.Contains(toolMsg.Content, "invalid tool input JSON") {
+		t.Fatalf("unexpected malformed args message: %q", toolMsg.Content)
+	}
+}
+
+func TestQueryPreAndPostToolHooksWrapExecution(t *testing.T) {
+	ctx := context.Background()
+	model := &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`}
+	maxTurns := 4
+	order := make([]string, 0)
+	hookExec := hooks.NewExecutor()
+	hookExec.RegisterPreTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any) *hooks.PreToolHookResult {
+		order = append(order, "pre")
+		updated := make(map[string]any, len(input)+1)
+		for k, v := range input {
+			updated[k] = v
+		}
+		updated["command"] = "echo from-hook"
+		return &hooks.PreToolHookResult{UpdatedInput: updated}
+	})
+	hookExec.RegisterPostTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any, result string) *hooks.PostToolHookResult {
+		order = append(order, "post")
+		if result != "tool-ok" {
+			t.Fatalf("unexpected raw post-tool result: %q", result)
+		}
+		return &hooks.PostToolHookResult{UpdatedResult: "tool-ok-post", ReplaceResult: true}
+	})
+
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "run pwd"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    model,
+		HookExecutor: hookExec,
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+			order = append(order, "exec:"+jsonInput)
+			if jsonInput != `{"command":"echo from-hook"}` {
+				t.Fatalf("expected pre-hook mutated input, got %q", jsonInput)
+			}
+			return "tool-ok", nil
+		},
+	})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected terminal completed, got %q", terminal.Reason)
+	}
+	if len(order) != 3 || order[0] != "pre" || !strings.HasPrefix(order[1], "exec:") || order[2] != "post" {
+		t.Fatalf("unexpected hook/execution order: %#v", order)
+	}
+	var toolMsg *schema.Message
+	for _, evt := range events {
+		if evt.Type == EventToolResult {
+			toolMsg = evt.ToolResultMessage
+			break
+		}
+	}
+	if toolMsg == nil {
+		t.Fatal("expected a tool_result event")
+	}
+	if toolMsg.Content != "tool-ok-post" {
+		t.Fatalf("expected post-hook rewritten result, got %q", toolMsg.Content)
+	}
+}
+
+func TestQueryPreToolHookBlockingSkipsExecutor(t *testing.T) {
+	ctx := context.Background()
+	model := &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`}
+	maxTurns := 4
+	var executed bool
+	hookExec := hooks.NewExecutor()
+	hookExec.RegisterPreTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any) *hooks.PreToolHookResult {
+		return &hooks.PreToolHookResult{DenyReason: "blocked by pre-hook"}
+	})
+
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "run pwd"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    model,
+		HookExecutor: hookExec,
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+			executed = true
+			return "ok", nil
+		},
+	})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected terminal completed, got %q", terminal.Reason)
+	}
+	if executed {
+		t.Fatal("expected executor to be skipped when pre-tool hook blocks")
+	}
+	var toolMsg *schema.Message
+	for _, evt := range events {
+		if evt.Type == EventToolResult {
+			toolMsg = evt.ToolResultMessage
+			break
+		}
+	}
+	if toolMsg == nil || toolMsg.Content != "blocked by pre-hook" {
+		t.Fatalf("expected pre-hook denial tool result, got %#v", toolMsg)
+	}
+}
+
+func TestQueryPostToolFailureHookRunsAfterError(t *testing.T) {
+	ctx := context.Background()
+	model := &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`}
+	maxTurns := 4
+	order := make([]string, 0)
+	hookExec := hooks.NewExecutor()
+	hookExec.RegisterPostToolFailure(func(ctx context.Context, toolName string, toolUseID string, input map[string]any, err error) *hooks.PostToolFailureHookResult {
+		order = append(order, "failure:"+err.Error())
+		return nil
+	})
+
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "run pwd"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    model,
+		HookExecutor: hookExec,
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+			order = append(order, "exec")
+			return "", errors.New("boom")
+		},
+	})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected terminal completed, got %q", terminal.Reason)
+	}
+	if len(order) != 2 || order[0] != "exec" || order[1] != "failure:boom" {
+		t.Fatalf("unexpected failure hook order: %#v", order)
+	}
+	var toolMsg *schema.Message
+	for _, evt := range events {
+		if evt.Type == EventToolResult {
+			toolMsg = evt.ToolResultMessage
+			break
+		}
+	}
+	if toolMsg == nil || toolMsg.Content != "boom" {
+		t.Fatalf("expected tool error result, got %#v", toolMsg)
+	}
+}

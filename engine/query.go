@@ -48,7 +48,6 @@ func queryLoop(
 	systemPrompt := params.SystemPrompt
 	userContext := params.UserContext
 	systemContext := params.SystemContext
-	canUseTool := params.CanUseTool
 	fallbackModel := params.FallbackModel
 	querySource := params.QuerySource
 	maxTurns := params.MaxTurns
@@ -58,12 +57,14 @@ func queryLoop(
 	_ = systemPrompt
 	_ = userContext
 	_ = systemContext
-	_ = canUseTool
 	_ = fallbackModel
 	_ = skipCacheWrite
 
 	// Initialize subsystems
-	hookExecutor := hooks.NewExecutor()
+	hookExecutor := params.HookExecutor
+	if hookExecutor == nil {
+		hookExecutor = hooks.NewExecutor()
+	}
 	queueManager := queue.NewManager()
 	attachmentProcessor := attachments.NewProcessor()
 	memPrefetch := &prefetch.MemoryPrefetch{}
@@ -181,8 +182,10 @@ func queryLoop(
 		var toolUseBlocks []*schema.ToolCall
 		var toolResults []*schema.Message
 		needsFollowUp := false
+		shouldPreventContinuation := state.ShouldPreventContinuation
 		var withheldError *schema.Message
 		var withheldReason string
+		var streamingExecutor *execution.StreamingToolExecutor
 
 		if params.ChatModel != nil {
 			// Build tool infos for the model
@@ -211,13 +214,47 @@ func queryLoop(
 			}
 
 			// Process the stream
-			executor := execution.NewStreamingToolExecutor()
+			streamingExecutor = execution.NewStreamingToolExecutor(execution.StreamingToolExecutorConfig{
+				Execute: func(toolCall *schema.ToolCall) *execution.ToolResult {
+					execCtx := ctx
+					if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Ctx != nil {
+						execCtx = toolUseContext.AbortController.Ctx
+					}
+					outcome := executeToolCall(execCtx, params, hookExecutor, toolUseContext, toolCall)
+					if outcome == nil {
+						return nil
+					}
+					result := &execution.ToolResult{
+						BeforeMessages:      append([]*schema.Message(nil), outcome.BeforeResults...),
+						AfterMessages:       append([]*schema.Message(nil), outcome.AfterResults...),
+						PreventContinuation: outcome.PreventContinuation,
+					}
+					if outcome.Result != nil {
+						result.Message = outcome.Result
+						result.Result = outcome.Result.Content
+						result.ToolCallID = outcome.Result.ToolCallID
+						result.ToolName = outcome.Result.ToolName
+						if outcome.Result.Extra != nil {
+							if isError, ok := outcome.Result.Extra["is_error"].(bool); ok && isError {
+								result.IsError = true
+							}
+						}
+					}
+					return result
+				},
+				IsConcurrencySafe: func(toolCall *schema.ToolCall) bool {
+					return isToolConcurrencySafe(toolCall, params.ToolRegistry)
+				},
+			})
 			streamResult, streamErr := execution.ProcessStream(ctx,
-				callResult.StreamReader, executor,
+				callResult.StreamReader, streamingExecutor,
 				func(evt execution.QueryEvent) {
-					engineEvt := QueryEvent{
-						Type:    QueryEventType(evt.Type),
-						Message: evt.Message,
+					engineEvt := QueryEvent{Type: QueryEventType(evt.Type), Message: evt.Message}
+					switch evt.Type {
+					case execution.QueryEventType("tool_result"):
+						engineEvt.ToolResultMessage = evt.Message
+					case execution.QueryEventType("attachment"):
+						engineEvt.AttachmentMessage = evt.Message
 					}
 					yield(engineEvt)
 				})
@@ -234,6 +271,7 @@ func queryLoop(
 			toolUseBlocks = streamResult.ToolUseBlocks
 			toolResults = streamResult.ToolResults
 			needsFollowUp = streamResult.NeedsFollowUp
+			shouldPreventContinuation = shouldPreventContinuation || streamResult.PreventContinuation
 			if streamResult.Withheld != nil {
 				withheldError = streamResult.Withheld
 				withheldReason = streamResult.WithheldReason
@@ -257,6 +295,10 @@ func queryLoop(
 
 		// 9. Abort handling (streaming path)
 		if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Aborted() {
+			for _, completed := range drainStreamingToolResults(streamingExecutor, true) {
+				shouldPreventContinuation = shouldPreventContinuation || completed.PreventContinuation
+				emitStreamingToolResult(yield, &toolResults, completed)
+			}
 			abortReason := toolUseContext.AbortController.Reason
 			if abortReason != "interrupt" {
 				yield(QueryEvent{Type: EventUserInterruption, InterruptionToolUse: false})
@@ -389,33 +431,38 @@ func queryLoop(
 		}
 
 		// 12. Tool execution
-		executor := execution.NewStreamingToolExecutor()
-		for _, msg := range assistantMessages {
-			for i := range msg.ToolCalls {
-				executor.AddTool(&msg.ToolCalls[i], msg)
+		if streamingExecutor != nil {
+			for _, completed := range drainStreamingToolResults(streamingExecutor, false) {
+				shouldPreventContinuation = shouldPreventContinuation || completed.PreventContinuation
+				emitStreamingToolResult(yield, &toolResults, completed)
 			}
-		}
-		for _, tc := range toolUseBlocks {
-			tc := tc // capture
-			if params.ToolExecutor != nil {
-				result, execErr := params.ToolExecutor(ctx, tc.Function.Name, tc.Function.Arguments)
-				if execErr != nil {
-					executor.Complete(tc.ID, execErr.Error(), true)
-				} else {
-					executor.Complete(tc.ID, result, false)
+		} else {
+			for _, batch := range partitionToolCalls(toolUseBlocks, params.ToolRegistry) {
+				outcomes := executeToolBatch(ctx, params, hookExecutor, toolUseContext, batch)
+				for _, outcome := range outcomes {
+					if outcome == nil {
+						continue
+					}
+					for _, msg := range outcome.BeforeResults {
+						yield(QueryEvent{Type: EventAttachment, AttachmentMessage: msg})
+						toolResults = append(toolResults, msg)
+					}
+					if outcome.Result != nil {
+						yield(QueryEvent{Type: EventToolResult, ToolResultMessage: outcome.Result})
+						toolResults = append(toolResults, outcome.Result)
+					}
+					for _, msg := range outcome.AfterResults {
+						yield(QueryEvent{Type: EventAttachment, AttachmentMessage: msg})
+						toolResults = append(toolResults, msg)
+					}
+					if outcome.PreventContinuation {
+						shouldPreventContinuation = true
+					}
 				}
-			} else {
-				executor.Complete(tc.ID, "tool executor not configured", true)
 			}
-		}
-		remainingResults := executor.GetRemainingResults(false)
-		for _, r := range remainingResults {
-			yield(QueryEvent{Type: EventToolResult, ToolResultMessage: r.Message})
-			toolResults = append(toolResults, r.Message)
 		}
 
 		// 14. Abort handling (tools path)
-		shouldPreventContinuation := state.ShouldPreventContinuation
 		if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Aborted() {
 			abortReason := toolUseContext.AbortController.Reason
 			if abortReason != "interrupt" {
@@ -504,4 +551,41 @@ func getAgentID(ctx *ToolUseContext) string {
 		return ""
 	}
 	return ctx.AgentID
+}
+
+func drainStreamingToolResults(executor *execution.StreamingToolExecutor, ctxDone bool) []*execution.ToolResult {
+	if executor == nil {
+		return nil
+	}
+	return executor.GetRemainingResults(ctxDone)
+}
+
+func emitStreamingToolResult(yield func(QueryEvent), toolResults *[]*schema.Message, completed *execution.ToolResult) {
+	if completed == nil {
+		return
+	}
+	for _, msg := range completed.BeforeMessages {
+		if msg == nil {
+			continue
+		}
+		yield(QueryEvent{Type: EventAttachment, AttachmentMessage: msg})
+		if toolResults != nil {
+			*toolResults = append(*toolResults, msg)
+		}
+	}
+	if completed.Message != nil {
+		yield(QueryEvent{Type: EventToolResult, ToolResultMessage: completed.Message})
+		if toolResults != nil {
+			*toolResults = append(*toolResults, completed.Message)
+		}
+	}
+	for _, msg := range completed.AfterMessages {
+		if msg == nil {
+			continue
+		}
+		yield(QueryEvent{Type: EventAttachment, AttachmentMessage: msg})
+		if toolResults != nil {
+			*toolResults = append(*toolResults, msg)
+		}
+	}
 }
