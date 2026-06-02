@@ -72,9 +72,10 @@ func queryLoop(
 
 	// Initialize state (mirrors query.ts:268-279)
 	state := &QueryState{
-		Messages:       params.Messages,
-		ToolUseContext: params.ToolUseContext,
-		TurnCount:      1,
+		Messages:                params.Messages,
+		ToolUseContext:          params.ToolUseContext,
+		TurnCount:               1,
+		MaxOutputTokensOverride: params.MaxOutputTokensOverride,
 	}
 
 	var taskBudgetRemaining *int
@@ -172,6 +173,22 @@ func queryLoop(
 			messagesForQuery = postCompactMessages
 		}
 
+		// Hard preflight blocking limit. The TS runtime uses tokenCountWithEstimation,
+		// which can still reflect pre-snip usage from the latest response; this Go
+		// port currently estimates directly from the prepared messages, so we do not
+		// subtract snipTokensFreed again here.
+		if compactResult == nil && querySource != QuerySourceCompact {
+			modelName := ""
+			if toolUseContext != nil && toolUseContext.Options != nil {
+				modelName = toolUseContext.Options.MainLoopModel
+			}
+			warningState := compact.CalculateTokenWarningState(compact.EstimateTokenCount(messagesForQuery), modelName)
+			if warningState.IsAtBlockingLimit {
+				yield(QueryEvent{Type: EventAssistant, AssistantMessage: newAPIErrorMessage("Prompt is too long", "invalid_request")})
+				return Terminal{Reason: TerminalBlockingLimit}
+			}
+		}
+
 		// Update toolUseContext with prepared messages
 		if toolUseContext != nil {
 			toolUseContext.Messages = messagesForQuery
@@ -197,10 +214,11 @@ func queryLoop(
 			callResult, callErr := execution.CallModel(ctx, params.ChatModel,
 				messagesForQuery, systemPrompt, toolInfos,
 				execution.CallModelOptions{
-					SystemPrompt: systemPrompt,
-					Model:        "",
-					Tools:        toolInfos,
-					AgentID:      getAgentID(toolUseContext),
+					SystemPrompt:    systemPrompt,
+					Model:           "",
+					Tools:           toolInfos,
+					AgentID:         getAgentID(toolUseContext),
+					MaxOutputTokens: maxOutputTokensOverride,
 				})
 			if callErr != nil {
 				// Model call error — yield error message and exit
@@ -382,16 +400,39 @@ func queryLoop(
 							state.MaxOutputTokensOverride = maxResult.MaxOutputTokensOverride
 						}
 						if maxResult.Reason == "max_output_tokens_recovery" {
+							state.MaxOutputTokensOverride = nil
 							state.MaxOutputTokensRecoveryCount = maxOutputTokensRecoveryCount + 1
+							nextMessages := make([]*schema.Message, 0, len(messagesForQuery)+len(assistantMessages)+1)
+							nextMessages = append(nextMessages, messagesForQuery...)
+							nextMessages = append(nextMessages, assistantMessages...)
+							if maxResult.RecoveryMessage != nil {
+								nextMessages = append(nextMessages, maxResult.RecoveryMessage)
+							}
+							state.Messages = nextMessages
+							state.Transition = ContinueMaxOutputTokensRecovery
+						} else {
+							state.Messages = messagesForQuery
+							state.Transition = ContinueMaxOutputTokensEscalate
 						}
-						state.Transition = ContinueMaxOutputTokensRecovery
 						continue
 					}
 					if maxResult.Terminal {
 						yield(QueryEvent{Type: EventAssistant, AssistantMessage: withheldError})
-						return Terminal{Reason: TerminalModelError}
+						hookExecutor.ExecuteStopFailure(withheldError)
+						return Terminal{Reason: TerminalCompleted}
 					}
 				}
+
+				if isAPIErrorMessage(withheldError) {
+					yield(QueryEvent{Type: EventAssistant, AssistantMessage: withheldError})
+					hookExecutor.ExecuteStopFailure(withheldError)
+					return Terminal{Reason: TerminalCompleted}
+				}
+			}
+
+			if lastAssistant := lastAssistantMessage(assistantMessages); isAPIErrorMessage(lastAssistant) {
+				hookExecutor.ExecuteStopFailure(lastAssistant)
+				return Terminal{Reason: TerminalCompleted}
 			}
 
 			// Stop hooks
@@ -588,4 +629,35 @@ func emitStreamingToolResult(yield func(QueryEvent), toolResults *[]*schema.Mess
 			*toolResults = append(*toolResults, msg)
 		}
 	}
+}
+
+func newAPIErrorMessage(content string, errorType string) *schema.Message {
+	msg := &schema.Message{
+		Role:    schema.Assistant,
+		Content: content,
+		Extra: map[string]any{
+			"api_error": true,
+		},
+	}
+	if errorType != "" {
+		msg.Extra["error_type"] = errorType
+	}
+	return msg
+}
+
+func isAPIErrorMessage(msg *schema.Message) bool {
+	if msg == nil || msg.Extra == nil {
+		return false
+	}
+	_, ok := msg.Extra["api_error"]
+	return ok
+}
+
+func lastAssistantMessage(messages []*schema.Message) *schema.Message {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i] != nil && messages[i].Role == schema.Assistant {
+			return messages[i]
+		}
+	}
+	return nil
 }

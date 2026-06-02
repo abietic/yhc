@@ -1,5 +1,7 @@
 package recovery
 
+import "github.com/cloudwego/eino/schema"
+
 // MaxTokensResult holds the result of max_output_tokens recovery.
 type MaxTokensResult struct {
 	Retry                   bool
@@ -7,11 +9,13 @@ type MaxTokensResult struct {
 	Terminal                bool
 	Reason                  string
 	MaxOutputTokensOverride *int
+	RecoveryMessage         *schema.Message
 }
 
 const (
 	maxOutputTokensRecoveryLimit = 3
 	escalatedMaxTokens           = 64000
+	maxTokensRecoveryPrompt      = "Output token limit hit. Resume directly — no apology, no recap of what you were doing. Pick up mid-thought if that is where the cut happened. Break remaining work into smaller pieces."
 )
 
 // TryMaxTokensRecovery attempts max_output_tokens recovery:
@@ -26,7 +30,7 @@ func TryMaxTokensRecovery(
 	capEnabled bool,
 ) *MaxTokensResult {
 	// Stage 1: Escalate to 64k (one-shot)
-	if capEnabled && maxOutputTokensOverride == nil {
+	if capEnabled && recoveryCount == 0 && maxOutputTokensOverride == nil {
 		escalated := escalatedMaxTokens
 		return &MaxTokensResult{
 			Retry:                   true,
@@ -42,6 +46,11 @@ func TryMaxTokensRecovery(
 			Retry:    true,
 			Continue: true,
 			Reason:   "max_output_tokens_recovery",
+			RecoveryMessage: &schema.Message{
+				Role:    schema.User,
+				Content: maxTokensRecoveryPrompt,
+				Extra:   map[string]any{"is_meta": true},
+			},
 		}
 	}
 
