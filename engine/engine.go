@@ -229,6 +229,8 @@ func shouldCheckpointTranscript(evt QueryEvent) bool {
 		return true
 	case EventAttachment:
 		return evt.AttachmentMessage != nil
+	case EventMaxTurnsReached:
+		return evt.MaxTurnsInfo != nil
 	case EventAssistant:
 		return evt.AssistantMessage != nil
 	default:
@@ -365,10 +367,31 @@ func (h *conversationHistory) Observe(evt QueryEvent) {
 			}
 			h.messages = append(h.messages, evt.CompactBoundaryMessage)
 		}
-	case EventStreamRequestStart, EventMaxTurnsReached, EventTombstone:
+	case EventMaxTurnsReached:
+		h.flushPendingAssistant()
+		if msg := newMaxTurnsAttachmentMessage(evt.MaxTurnsInfo); msg != nil {
+			h.messages = append(h.messages, msg)
+		}
+	case EventStreamRequestStart, EventTombstone:
 		h.flushPendingAssistant()
 	case EventUserInterruption:
 		h.pendingAssistant = nil
+	}
+}
+
+func newMaxTurnsAttachmentMessage(info *MaxTurnsInfo) *schema.Message {
+	if info == nil {
+		return nil
+	}
+	return &schema.Message{
+		Role:    schema.User,
+		Content: fmt.Sprintf("Reached maximum number of turns (%d)", info.MaxTurns),
+		Extra: map[string]any{
+			"is_meta":         true,
+			"attachment_kind": "max_turns_reached",
+			"max_turns":       info.MaxTurns,
+			"turn_count":      info.TurnCount,
+		},
 	}
 }
 

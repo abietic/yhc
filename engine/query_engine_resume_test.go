@@ -72,6 +72,19 @@ func drainEngineEvents(t *testing.T, events <-chan QueryEvent) []QueryEvent {
 	}
 }
 
+func numericExtraEquals(v any, want int) bool {
+	switch n := v.(type) {
+	case int:
+		return n == want
+	case int64:
+		return n == int64(want)
+	case float64:
+		return n == float64(want)
+	default:
+		return false
+	}
+}
+
 func TestConversationHistoryDropsPendingAssistantOnUserInterruption(t *testing.T) {
 	h := newConversationHistory([]*schema.Message{{Role: schema.User, Content: "hello"}})
 	h.Observe(QueryEvent{Type: EventAssistant, Message: &schema.Message{Role: schema.Assistant, Content: "partial"}})
@@ -385,6 +398,95 @@ func TestQueryEngineCheckpointsCompactBoundaryBatchBeforePartialAssistant(t *tes
 		if msg != nil && msg.Content == "partial after compact" {
 			t.Fatalf("did not expect partial assistant content in compact checkpoint: %#v", msgs)
 		}
+	}
+
+	close(model.release)
+	cancel()
+	_ = drainEngineEvents(t, events)
+}
+
+type maxTurnsToolThenBlockModel struct {
+	streamCalls int
+	release     chan struct{}
+}
+
+func (m *maxTurnsToolThenBlockModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *maxTurnsToolThenBlockModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	m.streamCalls++
+	if m.release == nil {
+		m.release = make(chan struct{})
+	}
+	if m.streamCalls == 1 {
+		return schema.StreamReaderFromArray([]*schema.Message{{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_max_turns_1",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "Bash",
+					Arguments: `{"command":"echo hi"}`,
+				},
+			}},
+		}}), nil
+	}
+	sr, sw := schema.Pipe[*schema.Message](1)
+	go func() {
+		defer sw.Close()
+		<-m.release
+	}()
+	return sr, nil
+}
+
+func TestQueryEngineReloadPersistsMaxTurnsAttachmentState(t *testing.T) {
+	dir := t.TempDir()
+	model := &maxTurnsToolThenBlockModel{release: make(chan struct{})}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-max-turns-reload",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+		MaxTurns:           1,
+		ChatModel:          model,
+	})
+	eng.toolRegistry = nil
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, _ := eng.SubmitMessage(ctx, "run a command")
+	maxTurnsEvt := waitForEngineEvent(t, events, func(evt QueryEvent) bool {
+		return evt.Type == EventMaxTurnsReached && evt.MaxTurnsInfo != nil
+	}, "timed out waiting for max turns event")
+	if maxTurnsEvt.MaxTurnsInfo.MaxTurns != 1 || maxTurnsEvt.MaxTurnsInfo.TurnCount != 2 {
+		t.Fatalf("unexpected max turns event payload: %#v", maxTurnsEvt.MaxTurnsInfo)
+	}
+
+	reloaded := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-max-turns-reload",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+	})
+	msgs := reloaded.GetMessages()
+	if len(msgs) != 4 {
+		t.Fatalf("expected reload to include max-turns resumable attachment, got %#v", msgs)
+	}
+	if msgs[0].Role != schema.User || msgs[0].Content != "run a command" {
+		t.Fatalf("unexpected checkpointed user message: %#v", msgs[0])
+	}
+	if msgs[1].Role != schema.Assistant || len(msgs[1].ToolCalls) != 1 {
+		t.Fatalf("expected checkpointed assistant tool call, got %#v", msgs[1])
+	}
+	if msgs[2].Role != schema.Tool || msgs[2].ToolCallID != "call_max_turns_1" {
+		t.Fatalf("expected checkpointed tool result before max-turns marker, got %#v", msgs[2])
+	}
+	if msgs[3].Extra == nil || msgs[3].Extra["attachment_kind"] != "max_turns_reached" {
+		t.Fatalf("expected max-turns marker metadata after reload, got %#v", msgs[3])
+	}
+	if !numericExtraEquals(msgs[3].Extra["max_turns"], 1) || !numericExtraEquals(msgs[3].Extra["turn_count"], 2) {
+		t.Fatalf("expected max-turns metadata to survive reload, got %#v", msgs[3].Extra)
 	}
 
 	close(model.release)
