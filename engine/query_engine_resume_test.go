@@ -1,0 +1,223 @@
+package engine
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+)
+
+type interruptibleTurnModel struct {
+	callCount        int
+	firstChunkSent   chan struct{}
+	releaseFirstTurn chan struct{}
+}
+
+func (m *interruptibleTurnModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *interruptibleTurnModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	m.callCount++
+	if m.callCount == 1 {
+		sr, sw := schema.Pipe[*schema.Message](2)
+		go func() {
+			defer sw.Close()
+			sw.Send(&schema.Message{Role: schema.Assistant, Content: "partial"}, nil)
+			close(m.firstChunkSent)
+			<-m.releaseFirstTurn
+		}()
+		return sr, nil
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "done"}}), nil
+}
+
+func drainEngineEvents(t *testing.T, events <-chan QueryEvent) []QueryEvent {
+	t.Helper()
+	collected := make([]QueryEvent, 0)
+	timeout := time.After(2 * time.Second)
+	for {
+		select {
+		case evt, ok := <-events:
+			if !ok {
+				return collected
+			}
+			collected = append(collected, evt)
+		case <-timeout:
+			t.Fatal("timed out draining query engine events")
+		}
+	}
+}
+
+func TestConversationHistoryDropsPendingAssistantOnUserInterruption(t *testing.T) {
+	h := newConversationHistory([]*schema.Message{{Role: schema.User, Content: "hello"}})
+	h.Observe(QueryEvent{Type: EventAssistant, Message: &schema.Message{Role: schema.Assistant, Content: "partial"}})
+	h.Observe(QueryEvent{Type: EventUserInterruption})
+
+	msgs := h.Messages()
+	if len(msgs) != 1 {
+		t.Fatalf("expected only the original user message after interruption, got %#v", msgs)
+	}
+	if msgs[0].Role != schema.User || msgs[0].Content != "hello" {
+		t.Fatalf("unexpected stored message after interruption: %#v", msgs[0])
+	}
+}
+
+func TestQueryEngineInterruptDropsPartialAssistantAndAllowsNextTurn(t *testing.T) {
+	dir := t.TempDir()
+	model := &interruptibleTurnModel{
+		firstChunkSent:   make(chan struct{}),
+		releaseFirstTurn: make(chan struct{}),
+	}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-resume-a",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+		MaxTurns:           4,
+		ChatModel:          model,
+	})
+
+	firstEvents, _ := eng.SubmitMessage(context.Background(), "hello")
+	select {
+	case <-model.firstChunkSent:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first streamed chunk")
+	}
+
+	eng.Interrupt()
+	close(model.releaseFirstTurn)
+	firstCollected := drainEngineEvents(t, firstEvents)
+
+	hasInterruption := false
+	for _, evt := range firstCollected {
+		if evt.Type == EventUserInterruption {
+			hasInterruption = true
+			break
+		}
+	}
+	if !hasInterruption {
+		t.Fatalf("expected first turn to emit a user interruption event, got %#v", firstCollected)
+	}
+
+	reloaded := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-resume-a",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+	})
+	msgs := reloaded.GetMessages()
+	if len(msgs) != 1 {
+		t.Fatalf("expected interrupted transcript reload to keep only the user message, got %#v", msgs)
+	}
+	if msgs[0].Role != schema.User || msgs[0].Content != "hello" {
+		t.Fatalf("unexpected interrupted transcript contents: %#v", msgs[0])
+	}
+
+	secondEvents, _ := eng.SubmitMessage(context.Background(), "next")
+	_ = drainEngineEvents(t, secondEvents)
+	finalMsgs := eng.GetMessages()
+	if len(finalMsgs) != 3 {
+		t.Fatalf("expected interrupted turn to be followed by a normal second turn, got %#v", finalMsgs)
+	}
+	if finalMsgs[0].Role != schema.User || finalMsgs[0].Content != "hello" {
+		t.Fatalf("unexpected first persisted message after second turn: %#v", finalMsgs[0])
+	}
+	if finalMsgs[1].Role != schema.User || finalMsgs[1].Content != "next" {
+		t.Fatalf("unexpected second-turn user message: %#v", finalMsgs[1])
+	}
+	if finalMsgs[2].Role != schema.Assistant || finalMsgs[2].Content != "done" {
+		t.Fatalf("expected second turn to complete normally, got %#v", finalMsgs[2])
+	}
+}
+
+type checkpointToolThenBlockModel struct {
+	called  chan struct{}
+	release chan struct{}
+}
+
+func (m *checkpointToolThenBlockModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *checkpointToolThenBlockModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	if m.called == nil {
+		m.called = make(chan struct{})
+	}
+	if m.release == nil {
+		m.release = make(chan struct{})
+	}
+	if len(input) <= 1 || input[len(input)-1].Role == schema.User {
+		return schema.StreamReaderFromArray([]*schema.Message{{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_checkpoint_1",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "Bash",
+					Arguments: `{"command":"echo hi"}`,
+				},
+			}},
+		}}), nil
+	}
+	sr, sw := schema.Pipe[*schema.Message](1)
+	go func() {
+		defer sw.Close()
+		close(m.called)
+		<-m.release
+	}()
+	return sr, nil
+}
+
+func TestQueryEngineCheckpointsToolResultBeforeTurnFinishes(t *testing.T) {
+	dir := t.TempDir()
+	model := &checkpointToolThenBlockModel{
+		called:  make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-checkpoint-tool",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+		MaxTurns:           4,
+		ChatModel:          model,
+	})
+	eng.toolRegistry = nil
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, _ := eng.SubmitMessage(ctx, "run a command")
+	select {
+	case <-model.called:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for second-turn stream to block")
+	}
+
+	reloaded := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-checkpoint-tool",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+	})
+	msgs := reloaded.GetMessages()
+	if len(msgs) != 3 {
+		t.Fatalf("expected mid-turn checkpoint to persist user, assistant tool call, and tool result, got %#v", msgs)
+	}
+	if msgs[0].Role != schema.User || msgs[0].Content != "run a command" {
+		t.Fatalf("unexpected checkpointed user message: %#v", msgs[0])
+	}
+	if msgs[1].Role != schema.Assistant || len(msgs[1].ToolCalls) != 1 {
+		t.Fatalf("expected checkpointed assistant tool call, got %#v", msgs[1])
+	}
+	if msgs[2].Role != schema.Tool || msgs[2].ToolCallID != "call_checkpoint_1" {
+		t.Fatalf("expected checkpointed tool result, got %#v", msgs[2])
+	}
+
+	close(model.release)
+	cancel()
+	_ = drainEngineEvents(t, events)
+}

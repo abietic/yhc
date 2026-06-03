@@ -53,7 +53,6 @@ type QueryEngineConfig struct {
 
 // NewQueryEngine creates a new QueryEngine.
 func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
-	ctx, cancel := context.WithCancel(context.Background())
 	clock := config.Clock
 	if clock == nil {
 		clock = time.Now
@@ -70,7 +69,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		config:            config,
 		messages:          make([]*schema.Message, 0),
 		totalUsage:        &schema.TokenUsage{},
-		abortController:   &AbortController{Ctx: ctx, Cancel: cancel},
+		abortController:   newAbortController(),
 		toolRegistry:      config.ToolRegistry,
 		transcript:        transcript.NewRecorder(config.SessionID, config.TranscriptDir),
 		permissionDenials: make([]permission.Denial, 0),
@@ -92,6 +91,8 @@ func (e *QueryEngine) SubmitMessage(
 
 	e.mu.Lock()
 	baseMessages := append([]*schema.Message(nil), e.messages...)
+	turnAbortController := newAbortController()
+	e.abortController = turnAbortController
 	e.mu.Unlock()
 
 	go func() {
@@ -128,7 +129,7 @@ func (e *QueryEngine) SubmitMessage(
 					return &v
 				}(e.config.MaxBudgetUSD),
 			},
-			AbortController: e.abortController,
+			AbortController: turnAbortController,
 			Messages:        baseMessages,
 		}
 
@@ -155,6 +156,11 @@ func (e *QueryEngine) SubmitMessage(
 
 		terminal := Query(ctx, params, func(evt QueryEvent) {
 			history.Observe(evt)
+			if shouldCheckpointTranscript(evt) {
+				checkpointMessages := history.Messages()
+				_ = e.transcript.Replace(checkpointMessages)
+				_ = e.transcript.Flush()
+			}
 			select {
 			case events <- evt:
 			case <-ctx.Done():
@@ -191,7 +197,28 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName string, jsonInp
 
 // Interrupt aborts the current turn.
 func (e *QueryEngine) Interrupt() {
-	e.abortController.Abort()
+	e.mu.Lock()
+	abortController := e.abortController
+	e.mu.Unlock()
+	if abortController != nil {
+		abortController.Abort()
+	}
+}
+
+func newAbortController() *AbortController {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &AbortController{Ctx: ctx, Cancel: cancel}
+}
+
+func shouldCheckpointTranscript(evt QueryEvent) bool {
+	switch evt.Type {
+	case EventToolResult, EventUserInterruption:
+		return true
+	case EventAssistant:
+		return evt.AssistantMessage != nil
+	default:
+		return false
+	}
 }
 
 // GetMessages returns the full conversation history.
@@ -323,8 +350,10 @@ func (h *conversationHistory) Observe(evt QueryEvent) {
 			}
 			h.messages = append(h.messages, evt.CompactBoundaryMessage)
 		}
-	case EventStreamRequestStart, EventUserInterruption, EventMaxTurnsReached, EventTombstone:
+	case EventStreamRequestStart, EventMaxTurnsReached, EventTombstone:
 		h.flushPendingAssistant()
+	case EventUserInterruption:
+		h.pendingAssistant = nil
 	}
 }
 
