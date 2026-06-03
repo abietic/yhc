@@ -5,6 +5,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/tools"
 )
@@ -35,7 +36,15 @@ type TaskBudget struct {
 
 // QueryDeps holds injectable dependencies.
 type QueryDeps struct {
-	UUID func() string
+	UUID      func() string
+	CallModel func(
+		ctx context.Context,
+		chatModel model.BaseChatModel,
+		messages []*schema.Message,
+		systemPrompt *schema.Message,
+		tools []*schema.ToolInfo,
+		opts execution.CallModelOptions,
+	) (*execution.CallModelResult, error)
 }
 
 // ToolExecutor executes a tool by name with the given JSON input and returns the result.

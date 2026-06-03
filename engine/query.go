@@ -19,8 +19,16 @@ import (
 // Mirrors query.ts:219-239.
 func Query(ctx context.Context, params QueryParams, yieldFn func(QueryEvent)) Terminal {
 	deps := params.Deps
+	defaults := defaultDeps()
 	if deps == nil {
-		deps = defaultDeps()
+		deps = defaults
+	} else {
+		if deps.UUID == nil {
+			deps.UUID = defaults.UUID
+		}
+		if deps.CallModel == nil {
+			deps.CallModel = defaults.CallModel
+		}
 	}
 
 	consumedCommandUUIDs := make([]string, 0)
@@ -33,6 +41,7 @@ func defaultDeps() *QueryDeps {
 		UUID: func() string {
 			return "" // placeholder
 		},
+		CallModel: execution.CallModel,
 	}
 }
 
@@ -211,15 +220,24 @@ func queryLoop(
 				toolInfos = toolUseContext.Options.Tools
 			}
 
-			callResult, callErr := execution.CallModel(ctx, params.ChatModel,
-				messagesForQuery, systemPrompt, toolInfos,
-				execution.CallModelOptions{
-					SystemPrompt:    systemPrompt,
-					Model:           "",
-					Tools:           toolInfos,
-					AgentID:         getAgentID(toolUseContext),
-					MaxOutputTokens: maxOutputTokensOverride,
-				})
+			callOpts := execution.CallModelOptions{
+				SystemPrompt:    systemPrompt,
+				Model:           "",
+				Tools:           toolInfos,
+				AgentID:         getAgentID(toolUseContext),
+				MaxOutputTokens: maxOutputTokensOverride,
+			}
+			if params.TaskBudget != nil {
+				callOpts.TaskBudget = &execution.TaskBudget{
+					Total: params.TaskBudget.Total,
+				}
+				if taskBudgetRemaining != nil {
+					callOpts.TaskBudget.Remaining = taskBudgetRemaining
+				}
+			}
+
+			callResult, callErr := deps.CallModel(ctx, params.ChatModel,
+				messagesForQuery, systemPrompt, toolInfos, callOpts)
 			if callErr != nil {
 				// Model call error — yield error message and exit
 				errMsg := &schema.Message{

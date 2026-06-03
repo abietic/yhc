@@ -14,6 +14,12 @@ type CallModelResult struct {
 	Model        string
 }
 
+// TaskBudget carries API task_budget values through the model-call seam.
+type TaskBudget struct {
+	Total     int
+	Remaining *int
+}
+
 // CallModelOptions holds parameters for the model call.
 type CallModelOptions struct {
 	SystemPrompt     *schema.Message
@@ -29,6 +35,7 @@ type CallModelOptions struct {
 	AgentID          string
 	SkipCacheWrite   bool
 	MaxOutputTokens  *int
+	TaskBudget       *TaskBudget
 }
 
 // CallModel wraps eino BaseChatModel.Stream() for the query loop.
