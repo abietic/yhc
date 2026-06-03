@@ -1,6 +1,7 @@
 package compact
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"strconv"
@@ -15,6 +16,9 @@ const (
 	warningThresholdBufferTokens  = 20000
 	errorThresholdBufferTokens    = 20000
 	manualCompactBufferTokens     = 3000
+
+	maxConsecutiveAutoCompactFailures = 3
+	autoCompactPreservedTailMessages  = 2
 )
 
 // TokenWarningState mirrors the threshold helpers from the reference runtime.
@@ -42,7 +46,9 @@ type AutoCompactResult struct {
 	PostCompactTokenCount     int
 	TruePostCompactTokenCount int
 	CompactionUsage           *schema.TokenUsage
+	BoundaryMarker            *schema.Message
 	SummaryMessages           []*schema.Message
+	MessagesToKeep            []*schema.Message
 	Attachments               []*schema.Message
 	HookResults               []*schema.Message
 }
@@ -99,8 +105,17 @@ func CalculateTokenWarningState(tokenUsage int, model string) TokenWarningState 
 	}
 
 	warningThreshold := effectiveWindow - warningThresholdBufferTokens
+	if warningThreshold < 0 {
+		warningThreshold = 0
+	}
 	errorThreshold := effectiveWindow - errorThresholdBufferTokens
+	if errorThreshold < 0 {
+		errorThreshold = 0
+	}
 	blockingLimit := effectiveWindow - manualCompactBufferTokens
+	if blockingLimit < 0 {
+		blockingLimit = effectiveWindow
+	}
 	if override := strings.TrimSpace(os.Getenv("CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE")); override != "" {
 		if parsed, err := strconv.Atoi(override); err == nil && parsed > 0 {
 			blockingLimit = parsed
@@ -180,7 +195,139 @@ func AutoCompact(
 	if tracking == nil {
 		tracking = &CompactTracking{}
 	}
-	return nil, 0, tracking
+
+	if querySource == "compact" || len(messages) == 0 {
+		tracking.Compacted = false
+		return nil, tracking.ConsecutiveFailures, tracking
+	}
+	if tracking.ConsecutiveFailures >= maxConsecutiveAutoCompactFailures {
+		tracking.Compacted = false
+		return nil, tracking.ConsecutiveFailures, tracking
+	}
+
+	tokenCount := EstimateTokenCount(messages) - snipTokensFreed
+	if tokenCount < 0 {
+		tokenCount = 0
+	}
+	warningState := CalculateTokenWarningState(tokenCount, "")
+	if warningState.IsAtBlockingLimit {
+		tracking.Compacted = false
+		return nil, tracking.ConsecutiveFailures, tracking
+	}
+	if !warningState.IsAboveAutoCompactThreshold {
+		tracking.Compacted = false
+		return nil, tracking.ConsecutiveFailures, tracking
+	}
+
+	result := buildDeterministicAutoCompact(messages, tokenCount)
+	tracking.Compacted = true
+	tracking.TurnCounter = 0
+	tracking.ConsecutiveFailures = 0
+	return result, 0, tracking
+}
+
+func buildDeterministicAutoCompact(messages []*schema.Message, preCompactTokens int) *AutoCompactResult {
+	preserved := buildAutoCompactPreservedTail(messages)
+	boundary := &schema.Message{
+		Role:    schema.System,
+		Content: "",
+		Extra: map[string]any{
+			"subtype": "compact_boundary",
+			"trigger": "auto_compact",
+		},
+	}
+	summary := &schema.Message{
+		Role:    schema.System,
+		Content: buildAutoCompactSummary(messages),
+		Extra: map[string]any{
+			"subtype": "compact_summary",
+			"trigger": "auto_compact",
+		},
+	}
+
+	postMessages := make([]*schema.Message, 0, 2+len(preserved))
+	postMessages = append(postMessages, boundary, summary)
+	postMessages = append(postMessages, preserved...)
+	postCompactTokens := EstimateTokenCount(postMessages)
+
+	return &AutoCompactResult{
+		PreCompactTokenCount:      preCompactTokens,
+		PostCompactTokenCount:     postCompactTokens,
+		TruePostCompactTokenCount: postCompactTokens,
+		BoundaryMarker:            boundary,
+		SummaryMessages:           []*schema.Message{summary},
+		MessagesToKeep:            preserved,
+		Attachments:               nil,
+		HookResults:               nil,
+	}
+}
+
+func buildAutoCompactPreservedTail(messages []*schema.Message) []*schema.Message {
+	preserved := make([]*schema.Message, 0, autoCompactPreservedTailMessages)
+	for i := len(messages) - 1; i >= 0 && len(preserved) < autoCompactPreservedTailMessages; i-- {
+		msg := cloneMessage(messages[i])
+		if msg == nil {
+			continue
+		}
+		if msg.Extra != nil {
+			if subtype, _ := msg.Extra["subtype"].(string); subtype == "compact_boundary" || subtype == "compact_summary" || subtype == "collapse_staged" {
+				continue
+			}
+		}
+		preserved = append([]*schema.Message{msg}, preserved...)
+	}
+	return preserved
+}
+
+func buildAutoCompactSummary(messages []*schema.Message) string {
+	lines := []string{"Conversation was proactively compacted to stay within the context window.", "Preserved recent context:"}
+	recent := make([]string, 0, 4)
+	for i := len(messages) - 1; i >= 0 && len(recent) < 4; i-- {
+		msg := messages[i]
+		if msg == nil {
+			continue
+		}
+		if msg.Extra != nil {
+			if subtype, _ := msg.Extra["subtype"].(string); subtype == "compact_boundary" || subtype == "compact_summary" || subtype == "collapse_staged" {
+				continue
+			}
+		}
+		preview := autoCompactPreview(msg)
+		if preview == "" {
+			continue
+		}
+		recent = append([]string{fmt.Sprintf("- %s: %s", msg.Role, preview)}, recent...)
+	}
+	if len(recent) == 0 {
+		recent = append(recent, "- recent context unavailable")
+	}
+	lines = append(lines, recent...)
+	lines = append(lines, "Continue from the preserved tail without repeating compacted history.")
+	return strings.Join(lines, "\n")
+}
+
+func autoCompactPreview(msg *schema.Message) string {
+	if msg == nil {
+		return ""
+	}
+	preview := strings.TrimSpace(msg.Content)
+	if preview == "" && len(msg.UserInputMultiContent) > 0 {
+		parts := make([]string, 0, len(msg.UserInputMultiContent))
+		for _, part := range msg.UserInputMultiContent {
+			if strings.TrimSpace(part.Text) != "" {
+				parts = append(parts, strings.TrimSpace(part.Text))
+			}
+		}
+		preview = strings.Join(parts, " ")
+	}
+	if preview == "" && len(msg.ToolCalls) > 0 {
+		preview = fmt.Sprintf("%d tool call(s)", len(msg.ToolCalls))
+	}
+	preview = strings.Join(strings.Fields(preview), " ")
+	if len(preview) > 160 {
+		preview = preview[:157] + "..."
+	}
+	return preview
 }
 
 // BuildPostCompactMessages builds the message array after compaction.
@@ -188,8 +335,12 @@ func BuildPostCompactMessages(result *AutoCompactResult) []*schema.Message {
 	if result == nil {
 		return nil
 	}
-	msgs := make([]*schema.Message, 0)
+	msgs := make([]*schema.Message, 0, 1+len(result.SummaryMessages)+len(result.MessagesToKeep)+len(result.Attachments)+len(result.HookResults))
+	if result.BoundaryMarker != nil {
+		msgs = append(msgs, result.BoundaryMarker)
+	}
 	msgs = append(msgs, result.SummaryMessages...)
+	msgs = append(msgs, result.MessagesToKeep...)
 	msgs = append(msgs, result.Attachments...)
 	msgs = append(msgs, result.HookResults...)
 	return msgs
