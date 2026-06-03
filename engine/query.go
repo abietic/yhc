@@ -442,6 +442,7 @@ func queryLoop(
 							nextMessages = append(nextMessages, messagesForQuery...)
 							nextMessages = append(nextMessages, assistantMessages...)
 							if maxResult.RecoveryMessage != nil {
+								yield(QueryEvent{Type: EventAttachment, AttachmentMessage: maxResult.RecoveryMessage})
 								nextMessages = append(nextMessages, maxResult.RecoveryMessage)
 							}
 							state.Messages = nextMessages

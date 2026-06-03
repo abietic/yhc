@@ -405,6 +405,95 @@ func TestQueryEngineCheckpointsCompactBoundaryBatchBeforePartialAssistant(t *tes
 	_ = drainEngineEvents(t, events)
 }
 
+type maxOutputRecoveryThenBlockModel struct {
+	callCount int
+	release   chan struct{}
+}
+
+func (m *maxOutputRecoveryThenBlockModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *maxOutputRecoveryThenBlockModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	m.callCount++
+	if m.release == nil {
+		m.release = make(chan struct{})
+	}
+	if m.callCount == 1 {
+		return schema.StreamReaderFromArray([]*schema.Message{{
+			Role:    schema.Assistant,
+			Content: "limit hit",
+			Extra: map[string]any{
+				"api_error":  true,
+				"error_type": "max_output_tokens",
+			},
+		}}), nil
+	}
+	if m.callCount == 2 {
+		return schema.StreamReaderFromArray([]*schema.Message{{
+			Role:    schema.Assistant,
+			Content: "second limit hit",
+			Extra: map[string]any{
+				"api_error":  true,
+				"error_type": "max_output_tokens",
+			},
+		}}), nil
+	}
+	sr, sw := schema.Pipe[*schema.Message](1)
+	go func() {
+		defer sw.Close()
+		<-m.release
+	}()
+	return sr, nil
+}
+
+func TestQueryEngineCheckpointsMaxOutputRecoveryMessageBeforeContinuationFinishes(t *testing.T) {
+	dir := t.TempDir()
+	model := &maxOutputRecoveryThenBlockModel{release: make(chan struct{})}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-max-output-recovery",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+		MaxTurns:           6,
+		ChatModel:          model,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, _ := eng.SubmitMessage(ctx, "do the work")
+	recoveryEvt := waitForEngineEvent(t, events, func(evt QueryEvent) bool {
+		return evt.Type == EventAttachment && evt.AttachmentMessage != nil && strings.Contains(evt.AttachmentMessage.Content, "Output token limit hit")
+	}, "timed out waiting for max-output-token recovery message")
+	if recoveryEvt.AttachmentMessage.Extra == nil || recoveryEvt.AttachmentMessage.Extra["is_meta"] != true {
+		t.Fatalf("expected recovery message to be meta, got %#v", recoveryEvt.AttachmentMessage)
+	}
+
+	reloaded := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-max-output-recovery",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+	})
+	msgs := reloaded.GetMessages()
+	if len(msgs) != 2 {
+		t.Fatalf("expected reload to include user prompt and recovery meta message, got %#v", msgs)
+	}
+	if msgs[0].Role != schema.User || msgs[0].Content != "do the work" {
+		t.Fatalf("unexpected persisted initial user message: %#v", msgs[0])
+	}
+	if msgs[1].Extra == nil || msgs[1].Extra["is_meta"] != true {
+		t.Fatalf("expected persisted recovery message to remain meta, got %#v", msgs[1])
+	}
+	if !strings.Contains(msgs[1].Content, "Output token limit hit") {
+		t.Fatalf("expected persisted recovery prompt after reload, got %#v", msgs[1])
+	}
+
+	close(model.release)
+	cancel()
+	_ = drainEngineEvents(t, events)
+}
+
 type stopHookBlockingThenBlockModel struct {
 	streamCalls int
 	secondCall  chan struct{}
