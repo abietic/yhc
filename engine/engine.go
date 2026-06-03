@@ -76,7 +76,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	}
 	eng.wrappedCanUseTool = eng.wrapCanUseTool(config.CanUseTool)
 	if loaded, err := eng.transcript.Load(); err == nil && len(loaded) > 0 {
-		eng.messages = append([]*schema.Message(nil), loaded...)
+		eng.messages = repairLoadedMessages(loaded)
 	}
 	return eng
 }
