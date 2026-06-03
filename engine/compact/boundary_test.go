@@ -16,11 +16,14 @@ func TestGetMessagesAfterCompactBoundary(t *testing.T) {
 	}
 
 	result := GetMessagesAfterCompactBoundary(messages)
-	if len(result) != 2 {
-		t.Fatalf("expected 2 messages after boundary, got %d", len(result))
+	if len(result) != 3 {
+		t.Fatalf("expected boundary plus 2 messages, got %d", len(result))
 	}
-	if result[0].Content != "new message" {
-		t.Errorf("expected 'new message', got %q", result[0].Content)
+	if result[0].Extra == nil || result[0].Extra["subtype"] != "compact_boundary" {
+		t.Fatalf("expected boundary at start of projected slice, got %#v", result[0])
+	}
+	if result[1].Content != "new message" {
+		t.Errorf("expected 'new message', got %q", result[1].Content)
 	}
 }
 
@@ -43,7 +46,10 @@ func TestGetMessagesAfterCompactBoundaryBoundaryAtEnd(t *testing.T) {
 	}
 
 	result := GetMessagesAfterCompactBoundary(messages)
-	if len(result) != 0 {
-		t.Fatalf("expected 0 messages when boundary is last, got %d", len(result))
+	if len(result) != 1 {
+		t.Fatalf("expected boundary only when boundary is last, got %d", len(result))
+	}
+	if result[0].Extra == nil || result[0].Extra["subtype"] != "compact_boundary" {
+		t.Fatalf("expected boundary when boundary is last, got %#v", result[0])
 	}
 }

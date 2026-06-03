@@ -349,16 +349,27 @@ func queryLoop(
 								Messages:  drained.Messages,
 							}
 						},
-						nil, // reactive compact not wired yet
+						func(msgs []*schema.Message, qs string) []*schema.Message {
+							res := compact.TryReactiveCompact(msgs, qs, "prompt_too_long")
+							if res == nil {
+								return nil
+							}
+							return res.Messages
+						},
 					)
 					if ptlResult.Continue {
 						yield(QueryEvent{
 							Type:                   EventCompactBoundary,
 							CompactBoundaryMessage: withheldError,
 						})
-						// Update state for retry
-						state.HasAttemptedReactiveCompact = ptlResult.Reason == "reactive_compact_retry"
-						state.Transition = ContinueReactiveCompactRetry
+						if ptlResult.Reason == "collapse_drain_retry" {
+							state.Messages = compact.RecoverFromOverflow(messagesForQuery, string(querySource)).Messages
+							state.Transition = ContinueCollapseDrainRetry
+						} else {
+							state.Messages = compact.TryReactiveCompact(messagesForQuery, string(querySource), "prompt_too_long").Messages
+							state.HasAttemptedReactiveCompact = true
+							state.Transition = ContinueReactiveCompactRetry
+						}
 						continue
 					}
 					if ptlResult.Terminal {
@@ -372,13 +383,20 @@ func queryLoop(
 						messagesForQuery,
 						string(querySource),
 						hasAttemptedReactiveCompact,
-						nil,
+						func(msgs []*schema.Message, qs string) []*schema.Message {
+							res := compact.TryReactiveCompact(msgs, qs, "media_size")
+							if res == nil {
+								return nil
+							}
+							return res.Messages
+						},
 					)
 					if mediaResult.Continue {
 						yield(QueryEvent{
 							Type:                   EventCompactBoundary,
 							CompactBoundaryMessage: withheldError,
 						})
+						state.Messages = compact.TryReactiveCompact(messagesForQuery, string(querySource), "media_size").Messages
 						state.HasAttemptedReactiveCompact = true
 						state.Transition = ContinueReactiveCompactRetry
 						continue
