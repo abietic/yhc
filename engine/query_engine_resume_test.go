@@ -9,6 +9,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/hooks"
 )
 
 type interruptibleTurnModel struct {
@@ -154,8 +155,9 @@ func TestQueryEngineInterruptDropsPartialAssistantAndAllowsNextTurn(t *testing.T
 }
 
 type checkpointToolThenBlockModel struct {
-	called  chan struct{}
-	release chan struct{}
+	streamCalls int
+	called      chan struct{}
+	release     chan struct{}
 }
 
 func (m *checkpointToolThenBlockModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
@@ -163,13 +165,14 @@ func (m *checkpointToolThenBlockModel) Generate(ctx context.Context, input []*sc
 }
 
 func (m *checkpointToolThenBlockModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	m.streamCalls++
 	if m.called == nil {
 		m.called = make(chan struct{})
 	}
 	if m.release == nil {
 		m.release = make(chan struct{})
 	}
-	if len(input) <= 1 || input[len(input)-1].Role == schema.User {
+	if m.streamCalls == 1 {
 		return schema.StreamReaderFromArray([]*schema.Message{{
 			Role: schema.Assistant,
 			ToolCalls: []schema.ToolCall{{
@@ -234,6 +237,74 @@ func TestQueryEngineCheckpointsToolResultBeforeTurnFinishes(t *testing.T) {
 	}
 	if msgs[2].Role != schema.Tool || msgs[2].ToolCallID != "call_checkpoint_1" {
 		t.Fatalf("expected checkpointed tool result, got %#v", msgs[2])
+	}
+
+	close(model.release)
+	cancel()
+	_ = drainEngineEvents(t, events)
+}
+
+func TestQueryEngineCheckpointsPostToolAttachmentsBeforeTurnFinishes(t *testing.T) {
+	dir := t.TempDir()
+	model := &checkpointToolThenBlockModel{
+		called:  make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	hookExec := hooks.NewExecutor()
+	hookExec.RegisterPostTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any, result string) *hooks.PostToolHookResult {
+		return &hooks.PostToolHookResult{Attachments: []*schema.Message{{
+			Role:    schema.User,
+			Content: "post-tool attachment",
+			Extra:   map[string]any{"is_meta": true, "attachment_kind": "hook"},
+		}}}
+	})
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-checkpoint-attachment",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+		MaxTurns:           4,
+		ChatModel:          model,
+		HookExecutor:       hookExec,
+	})
+	eng.toolRegistry = nil
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, _ := eng.SubmitMessage(ctx, "run a command")
+	waitForEngineEvent(t, events, func(evt QueryEvent) bool {
+		return evt.Type == EventAttachment && evt.AttachmentMessage != nil && evt.AttachmentMessage.Content == "post-tool attachment"
+	}, "timed out waiting for post-tool attachment event")
+	select {
+	case <-model.called:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for second-turn stream to block after attachment")
+	}
+
+	reloaded := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-checkpoint-attachment",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+	})
+	msgs := reloaded.GetMessages()
+	if len(msgs) != 4 {
+		t.Fatalf("expected mid-turn checkpoint to persist user, assistant tool call, tool result, and post-tool attachment, got %#v", msgs)
+	}
+	if msgs[0].Role != schema.User || msgs[0].Content != "run a command" {
+		t.Fatalf("unexpected checkpointed user message: %#v", msgs[0])
+	}
+	if msgs[1].Role != schema.Assistant || len(msgs[1].ToolCalls) != 1 {
+		t.Fatalf("expected checkpointed assistant tool call, got %#v", msgs[1])
+	}
+	if msgs[2].Role != schema.Tool || msgs[2].ToolCallID != "call_checkpoint_1" {
+		t.Fatalf("expected checkpointed tool result before attachment, got %#v", msgs[2])
+	}
+	if msgs[3].Content != "post-tool attachment" {
+		t.Fatalf("expected checkpointed post-tool attachment, got %#v", msgs[3])
+	}
+	if msgs[3].Extra == nil || msgs[3].Extra["attachment_kind"] != "hook" {
+		t.Fatalf("expected attachment metadata to survive checkpoint reload, got %#v", msgs[3])
 	}
 
 	close(model.release)

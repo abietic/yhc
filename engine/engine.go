@@ -11,6 +11,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	promptctx "github.com/abietic/yhc/engine/context"
+	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
@@ -49,6 +50,7 @@ type QueryEngineConfig struct {
 	JSONSchema         map[string]any
 	Clock              func() time.Time
 	CanUseTool         CanUseToolFn
+	HookExecutor       *hooks.Executor
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -152,6 +154,7 @@ func (e *QueryEngine) SubmitMessage(
 			ChatModel:      e.config.ChatModel,
 			ToolRegistry:   e.toolRegistry,
 			ToolExecutor:   e.toolExecutor,
+			HookExecutor:   e.config.HookExecutor,
 		}
 
 		compactBoundaryCheckpointPending := false
@@ -224,6 +227,8 @@ func shouldCheckpointTranscript(evt QueryEvent) bool {
 	switch evt.Type {
 	case EventToolResult, EventUserInterruption:
 		return true
+	case EventAttachment:
+		return evt.AttachmentMessage != nil
 	case EventAssistant:
 		return evt.AssistantMessage != nil
 	default:
