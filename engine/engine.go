@@ -162,7 +162,7 @@ func (e *QueryEngine) SubmitMessage(
 		})
 
 		finalMessages := history.Messages()
-		_ = e.transcript.Record(finalMessages[len(baseMessages):], true)
+		_ = e.transcript.Replace(finalMessages)
 		_ = e.transcript.Flush()
 
 		e.mu.Lock()
@@ -317,6 +317,10 @@ func (h *conversationHistory) Observe(evt QueryEvent) {
 	case EventCompactBoundary:
 		h.flushPendingAssistant()
 		if evt.CompactBoundaryMessage != nil {
+			if isCompactBoundaryStart(evt.CompactBoundaryMessage) {
+				h.messages = []*schema.Message{evt.CompactBoundaryMessage}
+				return
+			}
 			h.messages = append(h.messages, evt.CompactBoundaryMessage)
 		}
 	case EventStreamRequestStart, EventUserInterruption, EventMaxTurnsReached, EventTombstone:
@@ -337,6 +341,14 @@ func (h *conversationHistory) flushPendingAssistant() {
 		h.messages = append(h.messages, h.pendingAssistant)
 	}
 	h.pendingAssistant = nil
+}
+
+func isCompactBoundaryStart(msg *schema.Message) bool {
+	if msg == nil || msg.Role != schema.System || msg.Extra == nil {
+		return false
+	}
+	subtype, _ := msg.Extra["subtype"].(string)
+	return subtype == "compact_boundary"
 }
 
 func mergeAssistantChunk(dst *schema.Message, chunk *schema.Message) {

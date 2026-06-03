@@ -35,3 +35,41 @@ func TestRecorderRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected transcript contents: %#v", loaded)
 	}
 }
+
+func TestRecorderReplaceRewritesTranscript(t *testing.T) {
+	dir := t.TempDir()
+	rec := NewRecorder("session-2", filepath.Join(dir, "sessions"))
+	if err := rec.Record([]*schema.Message{{Role: schema.User, Content: "old user"}}, false); err != nil {
+		t.Fatalf("record old user: %v", err)
+	}
+	if err := rec.Record([]*schema.Message{{Role: schema.Assistant, Content: "old assistant"}}, true); err != nil {
+		t.Fatalf("record old assistant: %v", err)
+	}
+	replacement := []*schema.Message{
+		{Role: schema.System, Extra: map[string]any{"subtype": "compact_boundary"}},
+		{Role: schema.System, Content: "summary", Extra: map[string]any{"subtype": "compact_summary"}},
+		{Role: schema.User, Content: "latest question"},
+	}
+	if err := rec.Replace(replacement); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if err := rec.Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	loaded, err := rec.Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(loaded) != 3 {
+		t.Fatalf("expected 3 messages after replace, got %d", len(loaded))
+	}
+	if loaded[0].Extra == nil || loaded[0].Extra["subtype"] != "compact_boundary" {
+		t.Fatalf("expected compact boundary first after replace, got %#v", loaded[0])
+	}
+	if loaded[1].Extra == nil || loaded[1].Extra["subtype"] != "compact_summary" {
+		t.Fatalf("expected compact summary second after replace, got %#v", loaded[1])
+	}
+	if loaded[2].Content != "latest question" {
+		t.Fatalf("expected preserved tail after replace, got %#v", loaded[2])
+	}
+}

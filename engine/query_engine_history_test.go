@@ -167,3 +167,42 @@ func TestQueryEngineStoresAssistantReasoningHistory(t *testing.T) {
 		t.Fatalf("expected reasoning signature in history, got %#v", assistant.AssistantGenMultiContent[0])
 	}
 }
+
+func TestConversationHistoryReplacesMessagesAtCompactBoundary(t *testing.T) {
+	h := newConversationHistory([]*schema.Message{
+		{Role: schema.User, Content: "old user"},
+		{Role: schema.Assistant, Content: "old assistant"},
+	})
+	h.Observe(QueryEvent{
+		Type: EventCompactBoundary,
+		CompactBoundaryMessage: &schema.Message{
+			Role:  schema.System,
+			Extra: map[string]any{"subtype": "compact_boundary"},
+		},
+	})
+	h.Observe(QueryEvent{
+		Type: EventCompactBoundary,
+		CompactBoundaryMessage: &schema.Message{
+			Role:    schema.System,
+			Content: "summary",
+			Extra:   map[string]any{"subtype": "compact_summary"},
+		},
+	})
+	h.Observe(QueryEvent{
+		Type:                   EventCompactBoundary,
+		CompactBoundaryMessage: &schema.Message{Role: schema.User, Content: "latest question"},
+	})
+	msgs := h.Messages()
+	if len(msgs) != 3 {
+		t.Fatalf("expected compacted history only, got %#v", msgs)
+	}
+	if msgs[0].Extra == nil || msgs[0].Extra["subtype"] != "compact_boundary" {
+		t.Fatalf("expected compact boundary first, got %#v", msgs[0])
+	}
+	if msgs[1].Extra == nil || msgs[1].Extra["subtype"] != "compact_summary" {
+		t.Fatalf("expected compact summary second, got %#v", msgs[1])
+	}
+	if msgs[2].Content != "latest question" {
+		t.Fatalf("expected preserved message tail, got %#v", msgs[2])
+	}
+}

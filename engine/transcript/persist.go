@@ -77,6 +77,49 @@ func (r *Recorder) Load() ([]*schema.Message, error) {
 	return messages, nil
 }
 
+// Replace rewrites the transcript with the provided messages.
+func (r *Recorder) Replace(messages []*schema.Message) error {
+	if r == nil {
+		return nil
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	path := r.Path()
+	if path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if r.file != nil {
+		_ = r.file.Close()
+		r.file = nil
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	r.file = f
+
+	enc := json.NewEncoder(r.file)
+	for _, msg := range messages {
+		if msg == nil {
+			continue
+		}
+		kind := messageKind(msg)
+		if err := enc.Encode(recordEntry{
+			Timestamp: time.Now().UTC(),
+			Kind:      kind,
+			Message:   msg,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Record appends messages to the transcript.
 func (r *Recorder) Record(messages []*schema.Message, isAssistant bool) error {
 	if r == nil || len(messages) == 0 {
@@ -119,6 +162,22 @@ func (r *Recorder) Record(messages []*schema.Message, isAssistant bool) error {
 		}
 	}
 	return nil
+}
+
+func messageKind(msg *schema.Message) string {
+	if msg == nil {
+		return ""
+	}
+	switch msg.Role {
+	case schema.Assistant:
+		return "assistant"
+	case schema.Tool:
+		return "tool"
+	case schema.System:
+		return "system"
+	default:
+		return "user"
+	}
 }
 
 // Flush ensures all buffered writes are persisted.
