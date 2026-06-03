@@ -154,9 +154,19 @@ func (e *QueryEngine) SubmitMessage(
 			ToolExecutor:   e.toolExecutor,
 		}
 
+		compactBoundaryCheckpointPending := false
 		terminal := Query(ctx, params, func(evt QueryEvent) {
+			if compactBoundaryCheckpointPending && evt.Type != EventCompactBoundary {
+				checkpointMessages := history.Messages()
+				_ = e.transcript.Replace(checkpointMessages)
+				_ = e.transcript.Flush()
+				compactBoundaryCheckpointPending = false
+			}
+
 			history.Observe(evt)
-			if shouldCheckpointTranscript(evt) {
+			if evt.Type == EventCompactBoundary {
+				compactBoundaryCheckpointPending = true
+			} else if shouldCheckpointTranscript(evt) {
 				checkpointMessages := history.Messages()
 				_ = e.transcript.Replace(checkpointMessages)
 				_ = e.transcript.Flush()

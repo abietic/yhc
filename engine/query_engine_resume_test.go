@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,24 @@ func (m *interruptibleTurnModel) Stream(ctx context.Context, input []*schema.Mes
 		return sr, nil
 	}
 	return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "done"}}), nil
+}
+
+func waitForEngineEvent(t *testing.T, events <-chan QueryEvent, match func(QueryEvent) bool, timeoutMessage string) QueryEvent {
+	t.Helper()
+	timeout := time.After(2 * time.Second)
+	for {
+		select {
+		case evt, ok := <-events:
+			if !ok {
+				t.Fatal("event stream closed before expected event")
+			}
+			if match(evt) {
+				return evt
+			}
+		case <-timeout:
+			t.Fatal(timeoutMessage)
+		}
+	}
 }
 
 func drainEngineEvents(t *testing.T, events <-chan QueryEvent) []QueryEvent {
@@ -215,6 +234,86 @@ func TestQueryEngineCheckpointsToolResultBeforeTurnFinishes(t *testing.T) {
 	}
 	if msgs[2].Role != schema.Tool || msgs[2].ToolCallID != "call_checkpoint_1" {
 		t.Fatalf("expected checkpointed tool result, got %#v", msgs[2])
+	}
+
+	close(model.release)
+	cancel()
+	_ = drainEngineEvents(t, events)
+}
+
+type autoCompactCheckpointModel struct {
+	release chan struct{}
+}
+
+func (m *autoCompactCheckpointModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *autoCompactCheckpointModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	sr, sw := schema.Pipe[*schema.Message](1)
+	go func() {
+		defer sw.Close()
+		sw.Send(&schema.Message{Role: schema.Assistant, Content: "partial after compact"}, nil)
+		<-m.release
+	}()
+	return sr, nil
+}
+
+func TestQueryEngineCheckpointsCompactBoundaryBatchBeforePartialAssistant(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "2000")
+
+	dir := t.TempDir()
+	model := &autoCompactCheckpointModel{
+		release: make(chan struct{}),
+	}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-checkpoint-compact-batch",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+		MaxTurns:           4,
+		ChatModel:          model,
+	})
+	eng.messages = []*schema.Message{
+		{Role: schema.User, Content: strings.Repeat("older question ", 220)},
+		{Role: schema.Assistant, Content: strings.Repeat("older answer ", 200)},
+		{Role: schema.User, Content: "latest question"},
+		{Role: schema.Assistant, Content: "latest answer"},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, _ := eng.SubmitMessage(ctx, "new prompt")
+	waitForEngineEvent(t, events, func(evt QueryEvent) bool {
+		return evt.Type == EventAssistant && evt.Message != nil && evt.Message.Content == "partial after compact"
+	}, "timed out waiting for post-compact partial assistant event")
+
+	reloaded := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-checkpoint-compact-batch",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+	})
+	msgs := reloaded.GetMessages()
+	if len(msgs) != 4 {
+		t.Fatalf("expected compact batch checkpoint to persist boundary, summary, and preserved tail, got %#v", msgs)
+	}
+	if msgs[0].Extra == nil || msgs[0].Extra["subtype"] != "compact_boundary" {
+		t.Fatalf("expected compact boundary at checkpoint start, got %#v", msgs[0])
+	}
+	if msgs[1].Extra == nil || msgs[1].Extra["subtype"] != "compact_summary" {
+		t.Fatalf("expected compact summary after boundary, got %#v", msgs[1])
+	}
+	if msgs[2].Role != schema.Assistant || msgs[2].Content != "latest answer" {
+		t.Fatalf("expected preserved assistant tail in compact checkpoint, got %#v", msgs[2])
+	}
+	if msgs[3].Role != schema.User || msgs[3].Content != "new prompt" {
+		t.Fatalf("expected latest user prompt in compact checkpoint, got %#v", msgs[3])
+	}
+	for _, msg := range msgs {
+		if msg != nil && msg.Content == "partial after compact" {
+			t.Fatalf("did not expect partial assistant content in compact checkpoint: %#v", msgs)
+		}
 	}
 
 	close(model.release)
