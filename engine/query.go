@@ -477,6 +477,11 @@ func queryLoop(
 				return Terminal{Reason: TerminalStopHookPrevented}
 			}
 			if len(stopResult.BlockingErrors) > 0 {
+				for _, msg := range stopResult.BlockingErrors {
+					if msg != nil {
+						yield(QueryEvent{Type: EventAttachment, AttachmentMessage: msg})
+					}
+				}
 				newMessages := make([]*schema.Message, 0)
 				newMessages = append(newMessages, messagesForQuery...)
 				newMessages = append(newMessages, assistantMessages...)

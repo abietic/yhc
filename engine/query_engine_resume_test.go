@@ -405,6 +405,103 @@ func TestQueryEngineCheckpointsCompactBoundaryBatchBeforePartialAssistant(t *tes
 	_ = drainEngineEvents(t, events)
 }
 
+type stopHookBlockingThenBlockModel struct {
+	streamCalls int
+	secondCall  chan struct{}
+	release     chan struct{}
+}
+
+func (m *stopHookBlockingThenBlockModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *stopHookBlockingThenBlockModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	m.streamCalls++
+	if m.secondCall == nil {
+		m.secondCall = make(chan struct{})
+	}
+	if m.release == nil {
+		m.release = make(chan struct{})
+	}
+	if m.streamCalls == 1 {
+		return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "first assistant"}}), nil
+	}
+	sr, sw := schema.Pipe[*schema.Message](1)
+	go func() {
+		defer sw.Close()
+		close(m.secondCall)
+		<-m.release
+	}()
+	return sr, nil
+}
+
+func TestQueryEngineCheckpointsStopHookBlockingMessagesBeforeRetryTurnFinishes(t *testing.T) {
+	dir := t.TempDir()
+	model := &stopHookBlockingThenBlockModel{
+		secondCall: make(chan struct{}),
+		release:    make(chan struct{}),
+	}
+	hookExec := hooks.NewExecutor()
+	hookExec.RegisterStop(func(messagesForQuery []*schema.Message, assistantMessages []*schema.Message, stopHookActive bool) *hooks.StopHookResult {
+		if stopHookActive {
+			return nil
+		}
+		return &hooks.StopHookResult{BlockingErrors: []*schema.Message{{
+			Role:    schema.User,
+			Content: "stop hook blocked",
+			Extra:   map[string]any{"is_meta": true, "attachment_kind": "stop_hook_blocking"},
+		}}}
+	})
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-stop-hook-blocking",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+		MaxTurns:           4,
+		ChatModel:          model,
+		HookExecutor:       hookExec,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, _ := eng.SubmitMessage(ctx, "hello")
+	waitForEngineEvent(t, events, func(evt QueryEvent) bool {
+		return evt.Type == EventAttachment && evt.AttachmentMessage != nil && evt.AttachmentMessage.Content == "stop hook blocked"
+	}, "timed out waiting for stop-hook blocking message")
+	select {
+	case <-model.secondCall:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for retry turn to start after stop-hook blocking")
+	}
+
+	reloaded := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-stop-hook-blocking",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+	})
+	msgs := reloaded.GetMessages()
+	if len(msgs) != 3 {
+		t.Fatalf("expected reload to include stop-hook blocking checkpoint state, got %#v", msgs)
+	}
+	if msgs[0].Role != schema.User || msgs[0].Content != "hello" {
+		t.Fatalf("unexpected checkpointed user message: %#v", msgs[0])
+	}
+	if msgs[1].Role != schema.Assistant || msgs[1].Content != "first assistant" {
+		t.Fatalf("expected first assistant before retry, got %#v", msgs[1])
+	}
+	if msgs[2].Content != "stop hook blocked" {
+		t.Fatalf("expected stop-hook blocking marker after assistant, got %#v", msgs[2])
+	}
+	if msgs[2].Extra == nil || msgs[2].Extra["attachment_kind"] != "stop_hook_blocking" {
+		t.Fatalf("expected stop-hook metadata to survive reload, got %#v", msgs[2])
+	}
+
+	close(model.release)
+	cancel()
+	_ = drainEngineEvents(t, events)
+}
+
 type maxTurnsToolThenBlockModel struct {
 	streamCalls int
 	release     chan struct{}
