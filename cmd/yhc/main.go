@@ -47,7 +47,7 @@ func main() {
 
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
 		CWD:                mustCwd(),
-		CustomSystemPrompt: "You are a helpful AI assistant.",
+		CustomSystemPrompt: "You are a helpful AI assistant with access to tools. Use the available tools to accomplish tasks. When a tool would help answer a question or complete a task, call it directly rather than describing what you would do.",
 		MaxTurns:           50,
 		ChatModel:          chatModel,
 		ToolRegistry:       reg,
