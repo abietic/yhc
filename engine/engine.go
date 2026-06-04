@@ -113,11 +113,9 @@ func (e *QueryEngine) SubmitMessage(
 		systemContext := promptctx.BuildSystemContext(ctx, e.config.CWD)
 		systemPrompt := &schema.Message{
 			Role: schema.System,
-			Content: promptctx.ComposeSystemPrompt(
+			Content: promptctx.ComposeBaseSystemPrompt(
 				e.config.CustomSystemPrompt,
 				e.config.AppendSystemPrompt,
-				userContext,
-				systemContext,
 			),
 		}
 

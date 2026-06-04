@@ -3,12 +3,15 @@ package promptctx
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/cloudwego/eino/schema"
 )
 
 // BuildUserContext mirrors the reference repo's user-facing prompt context:
@@ -53,21 +56,78 @@ func ComposeSystemPrompt(base, appendPrompt string, userContext, systemContext m
 	return strings.Join(sections, "\n\n")
 }
 
+// ComposeBaseSystemPrompt keeps just the configured prompt layers; the query
+// loop appends runtime system context later, mirroring the reference runtime.
+func ComposeBaseSystemPrompt(base, appendPrompt string) string {
+	parts := make([]string, 0, 2)
+	if trimmed := strings.TrimSpace(base); trimmed != "" {
+		parts = append(parts, trimmed)
+	}
+	if trimmed := strings.TrimSpace(appendPrompt); trimmed != "" {
+		parts = append(parts, trimmed)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// AppendSystemContext mirrors query.ts + utils/api.ts by appending the system
+// context to the model-facing system prompt right before the model call.
+func AppendSystemContext(systemPrompt *schema.Message, context map[string]string) *schema.Message {
+	rendered := renderInlineContext(context)
+	if systemPrompt == nil && rendered == "" {
+		return nil
+	}
+
+	result := &schema.Message{Role: schema.System}
+	if systemPrompt != nil {
+		copied := *systemPrompt
+		result = &copied
+		if result.Role == "" {
+			result.Role = schema.System
+		}
+	}
+
+	parts := make([]string, 0, 2)
+	if result.Content != "" {
+		parts = append(parts, result.Content)
+	}
+	if rendered != "" {
+		parts = append(parts, rendered)
+	}
+	result.Content = strings.Join(parts, "\n\n")
+	return result
+}
+
+// PrependUserContext mirrors utils/api.ts by prepending a meta user reminder
+// message before the real query messages. The reference runtime skips this in
+// NODE_ENV=test to keep tests stable.
+func PrependUserContext(messages []*schema.Message, context map[string]string) []*schema.Message {
+	if os.Getenv("NODE_ENV") == "test" {
+		return messages
+	}
+
+	rendered := renderUserContextReminder(context)
+	if rendered == "" {
+		return messages
+	}
+
+	out := make([]*schema.Message, 0, len(messages)+1)
+	out = append(out, &schema.Message{
+		Role:    schema.User,
+		Content: rendered,
+		Extra:   map[string]any{"is_meta": true},
+	})
+	out = append(out, messages...)
+	return out
+}
+
 func renderContextBlock(title string, values map[string]string) string {
 	if len(values) == 0 {
 		return ""
 	}
-	keys := make([]string, 0, len(values))
-	for k, v := range values {
-		if strings.TrimSpace(v) == "" {
-			continue
-		}
-		keys = append(keys, k)
-	}
+	keys := sortedContextKeys(values)
 	if len(keys) == 0 {
 		return ""
 	}
-	sort.Strings(keys)
 
 	var b strings.Builder
 	b.WriteString(title)
@@ -130,6 +190,57 @@ func buildGitStatus(parent context.Context, cwd string) string {
 		parts = append(parts, fmt.Sprintf("Recent commits:\n%s", log))
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+func renderInlineContext(values map[string]string) string {
+	keys := sortedContextKeys(values)
+	if len(keys) == 0 {
+		return ""
+	}
+
+	lines := make([]string, 0, len(keys))
+	for _, key := range keys {
+		lines = append(lines, fmt.Sprintf("%s: %s", key, values[key]))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderUserContextReminder(values map[string]string) string {
+	keys := sortedContextKeys(values)
+	if len(keys) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("<system-reminder>\n")
+	b.WriteString("As you answer the user's questions, you can use the following context:\n")
+	for i, key := range keys {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString("# ")
+		b.WriteString(key)
+		b.WriteByte('\n')
+		b.WriteString(values[key])
+	}
+	b.WriteString("\n\nIMPORTANT: this context may or may not be relevant to your tasks. You should not respond to this context unless it is highly relevant to your task.\n")
+	b.WriteString("</system-reminder>\n")
+	return b.String()
+}
+
+func sortedContextKeys(values map[string]string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(values))
+	for k, v := range values {
+		if strings.TrimSpace(v) == "" {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func gitOutput(ctx context.Context, cwd string, args ...string) (string, error) {

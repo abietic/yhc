@@ -56,9 +56,15 @@ func CallModel(
 	tools []*schema.ToolInfo,
 	opts CallModelOptions,
 ) (*CallModelResult, error) {
-	// Prepend system prompt
+	effectiveSystemPrompt := systemPrompt
+	if effectiveSystemPrompt == nil {
+		effectiveSystemPrompt = opts.SystemPrompt
+	}
+
 	fullMessages := make([]*schema.Message, 0, len(messages)+1)
-	fullMessages = append(fullMessages, systemPrompt)
+	if effectiveSystemPrompt != nil {
+		fullMessages = append(fullMessages, effectiveSystemPrompt)
+	}
 	fullMessages = append(fullMessages, messages...)
 
 	// Bind tools if the model supports it

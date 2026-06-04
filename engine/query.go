@@ -7,6 +7,7 @@ import (
 	"github.com/abietic/yhc/engine/attachments"
 	"github.com/abietic/yhc/engine/budget"
 	"github.com/abietic/yhc/engine/compact"
+	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/prefetch"
@@ -64,8 +65,6 @@ func queryLoop(
 
 	// Silence unused warnings for partially-wired params
 	_ = systemPrompt
-	_ = userContext
-	_ = systemContext
 	_ = fallbackModel
 	_ = skipCacheWrite
 
@@ -151,6 +150,8 @@ func queryLoop(
 		// 4e. Context collapse
 		collapseResult := compact.ApplyCollapsesIfNeeded(messagesForQuery, string(querySource))
 		messagesForQuery = collapseResult.Messages
+
+		fullSystemPrompt := promptctx.AppendSystemContext(systemPrompt, systemContext)
 
 		// 4f. Auto-compact
 		compactResult, consecutiveFailures, updatedTracking := compact.AutoCompact(
@@ -238,7 +239,7 @@ func queryLoop(
 			}
 
 			callOpts := execution.CallModelOptions{
-				SystemPrompt:     systemPrompt,
+				SystemPrompt:     fullSystemPrompt,
 				UserContext:      userContext,
 				ThinkingConfig:   thinkingConfig,
 				Tools:            toolInfos,
@@ -261,8 +262,10 @@ func queryLoop(
 				}
 			}
 
+			preparedMessagesForCall := promptctx.PrependUserContext(messagesForQuery, userContext)
+
 			callResult, callErr := deps.CallModel(modelCtx, params.ChatModel,
-				messagesForQuery, systemPrompt, toolInfos, callOpts)
+				preparedMessagesForCall, fullSystemPrompt, toolInfos, callOpts)
 			if callErr != nil {
 				// Model call error — yield error message and exit
 				errMsg := &schema.Message{
