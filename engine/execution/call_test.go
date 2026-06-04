@@ -126,3 +126,39 @@ func TestCallModelForwardsGenericToolChoiceIntoStreamOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestCallModelForwardsForcedToolNameIntoStreamOptions(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, []*schema.ToolInfo{{Name: "Bash"}, {Name: "Read"}}, CallModelOptions{
+		SystemPrompt:   &schema.Message{Role: schema.System, Content: "system"},
+		ToolChoice:     "allowed",
+		ForcedToolName: " Read ",
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	common := model.GetCommonOptions(nil, chatModel.streamOptions...)
+	if common.ToolChoice == nil || *common.ToolChoice != schema.ToolChoiceForced {
+		t.Fatalf("expected forced tool choice when a named tool is provided, got %#v", common.ToolChoice)
+	}
+	if len(common.AllowedToolNames) != 1 || common.AllowedToolNames[0] != "Read" {
+		t.Fatalf("expected named tool forcing to constrain allowed tools, got %#v", common.AllowedToolNames)
+	}
+}
+
+func TestCallModelDoesNotSetAllowedToolNamesForGenericToolChoice(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, []*schema.ToolInfo{{Name: "Bash"}}, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		ToolChoice:   "forced",
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	common := model.GetCommonOptions(nil, chatModel.streamOptions...)
+	if len(common.AllowedToolNames) != 0 {
+		t.Fatalf("expected generic tool choice to omit allowed-tool-name constraints, got %#v", common.AllowedToolNames)
+	}
+}

@@ -37,6 +37,7 @@ type CallModelOptions struct {
 	Model            string
 	FastMode         bool
 	ToolChoice       string
+	ForcedToolName   string
 	IsNonInteractive bool
 	FallbackModel    string
 	QuerySource      string
@@ -77,15 +78,15 @@ func CallModel(
 		}
 	}
 
-	streamOpts := make([]model.Option, 0, 3)
+	streamOpts := make([]model.Option, 0, 4)
 	if name := strings.TrimSpace(opts.Model); name != "" {
 		streamOpts = append(streamOpts, model.WithModel(name))
 	}
 	if opts.MaxOutputTokens != nil {
 		streamOpts = append(streamOpts, model.WithMaxTokens(*opts.MaxOutputTokens))
 	}
-	if toolChoice, ok := resolveToolChoice(opts.ToolChoice); ok {
-		streamOpts = append(streamOpts, model.WithToolChoice(toolChoice))
+	if toolChoice, allowedToolNames, ok := resolveToolChoice(opts.ToolChoice, opts.ForcedToolName); ok {
+		streamOpts = append(streamOpts, model.WithToolChoice(toolChoice, allowedToolNames...))
 	}
 
 	// Stream from the model
@@ -100,17 +101,21 @@ func CallModel(
 	}, nil
 }
 
-func resolveToolChoice(raw string) (schema.ToolChoice, bool) {
+func resolveToolChoice(raw string, forcedToolName string) (schema.ToolChoice, []string, bool) {
+	if name := strings.TrimSpace(forcedToolName); name != "" {
+		return schema.ToolChoiceForced, []string{name}, true
+	}
+
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "default":
-		return "", false
+		return "", nil, false
 	case string(schema.ToolChoiceAllowed), "auto":
-		return schema.ToolChoiceAllowed, true
+		return schema.ToolChoiceAllowed, nil, true
 	case string(schema.ToolChoiceForbidden), "none":
-		return schema.ToolChoiceForbidden, true
+		return schema.ToolChoiceForbidden, nil, true
 	case string(schema.ToolChoiceForced), "required":
-		return schema.ToolChoiceForced, true
+		return schema.ToolChoiceForced, nil, true
 	default:
-		return "", false
+		return "", nil, false
 	}
 }

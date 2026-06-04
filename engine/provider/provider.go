@@ -198,6 +198,7 @@ func (a *agenticChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallin
 
 func (a *agenticChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	agenticInput := messagesToAgentic(input)
+	opts = normalizeAgenticOptions(opts)
 	if len(a.tools) > 0 {
 		opts = append(opts, model.WithTools(a.tools))
 	}
@@ -210,6 +211,7 @@ func (a *agenticChatModel) Generate(ctx context.Context, input []*schema.Message
 
 func (a *agenticChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	agenticInput := messagesToAgentic(input)
+	opts = normalizeAgenticOptions(opts)
 	if len(a.tools) > 0 {
 		opts = append(opts, model.WithTools(a.tools))
 	}
@@ -224,6 +226,43 @@ func (a *agenticChatModel) Stream(ctx context.Context, input []*schema.Message, 
 		}
 		return acc.convertChunk(am), nil
 	}), nil
+}
+
+func normalizeAgenticOptions(opts []model.Option) []model.Option {
+	common := model.GetCommonOptions(nil, opts...)
+	if common.AgenticToolChoice != nil || common.ToolChoice == nil {
+		return opts
+	}
+
+	agenticToolChoice := &schema.AgenticToolChoice{Type: *common.ToolChoice}
+	if len(common.AllowedToolNames) > 0 {
+		tools := make([]*schema.AllowedTool, 0, len(common.AllowedToolNames))
+		for _, name := range common.AllowedToolNames {
+			if name == "" {
+				continue
+			}
+			tools = append(tools, &schema.AllowedTool{FunctionName: name})
+		}
+		if len(tools) > 0 {
+			switch *common.ToolChoice {
+			case schema.ToolChoiceAllowed:
+				agenticToolChoice.Allowed = &schema.AgenticAllowedToolChoice{Tools: tools}
+			case schema.ToolChoiceForced:
+				agenticToolChoice.Forced = &schema.AgenticForcedToolChoice{Tools: tools}
+			}
+		}
+	}
+
+	normalized := make([]model.Option, 0, len(opts)+1)
+	normalized = append(normalized, model.WithAgenticToolChoice(agenticToolChoice))
+	for _, opt := range opts {
+		probe := model.GetCommonOptions(nil, opt)
+		if probe.ToolChoice != nil || len(probe.AllowedToolNames) > 0 {
+			continue
+		}
+		normalized = append(normalized, opt)
+	}
+	return normalized
 }
 
 func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {

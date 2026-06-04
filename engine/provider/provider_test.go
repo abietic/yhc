@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -343,5 +344,51 @@ func TestAssistantReasoningRoundTripPreservesMultiContent(t *testing.T) {
 	}
 	if len(roundTrip.ToolCalls) != 1 || roundTrip.ToolCalls[0].Function.Arguments != `{"command":"pwd"}` {
 		t.Fatalf("expected tool call to survive round trip, got %#v", roundTrip.ToolCalls)
+	}
+}
+
+func TestNormalizeAgenticOptionsConvertsGenericToolChoice(t *testing.T) {
+	opts := normalizeAgenticOptions([]model.Option{model.WithToolChoice(schema.ToolChoiceForced)})
+	common := model.GetCommonOptions(nil, opts...)
+	if common.ToolChoice != nil {
+		t.Fatalf("expected generic tool-choice option to be replaced for agentic providers, got %#v", common.ToolChoice)
+	}
+	if common.AgenticToolChoice == nil || common.AgenticToolChoice.Type != schema.ToolChoiceForced {
+		t.Fatalf("expected forced agentic tool choice, got %#v", common.AgenticToolChoice)
+	}
+	if len(common.AllowedToolNames) != 0 {
+		t.Fatalf("expected allowed tool names to be cleared after conversion, got %#v", common.AllowedToolNames)
+	}
+}
+
+func TestNormalizeAgenticOptionsConvertsNamedToolChoiceConstraint(t *testing.T) {
+	opts := normalizeAgenticOptions([]model.Option{model.WithToolChoice(schema.ToolChoiceForced, "explain_command")})
+	common := model.GetCommonOptions(nil, opts...)
+	if common.AgenticToolChoice == nil || common.AgenticToolChoice.Type != schema.ToolChoiceForced {
+		t.Fatalf("expected forced agentic tool choice, got %#v", common.AgenticToolChoice)
+	}
+	if common.AgenticToolChoice.Forced == nil || len(common.AgenticToolChoice.Forced.Tools) != 1 {
+		t.Fatalf("expected single forced allowed-tool entry, got %#v", common.AgenticToolChoice)
+	}
+	if common.AgenticToolChoice.Forced.Tools[0].FunctionName != "explain_command" {
+		t.Fatalf("expected forced tool explain_command, got %#v", common.AgenticToolChoice.Forced.Tools[0])
+	}
+	if common.ToolChoice != nil || len(common.AllowedToolNames) != 0 {
+		t.Fatalf("expected chat-model tool-choice options to be stripped after conversion, got toolChoice=%#v allowed=%#v", common.ToolChoice, common.AllowedToolNames)
+	}
+}
+
+func TestNormalizeAgenticOptionsPreservesExistingAgenticToolChoice(t *testing.T) {
+	want := &schema.AgenticToolChoice{Type: schema.ToolChoiceAllowed}
+	opts := normalizeAgenticOptions([]model.Option{
+		model.WithToolChoice(schema.ToolChoiceForced, "ignored"),
+		model.WithAgenticToolChoice(want),
+	})
+	common := model.GetCommonOptions(nil, opts...)
+	if common.AgenticToolChoice != want {
+		t.Fatalf("expected existing agentic tool choice to win, got %#v", common.AgenticToolChoice)
+	}
+	if common.ToolChoice == nil || *common.ToolChoice != schema.ToolChoiceForced {
+		t.Fatalf("expected original chat-model tool choice to remain when agentic choice already exists, got %#v", common.ToolChoice)
 	}
 }

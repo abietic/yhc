@@ -91,6 +91,7 @@ type ToolUseOptions struct {
 	MainLoopModel           string
 	ThinkingConfig          *ThinkingConfig
 	ToolChoice              string
+	ForcedToolName          string
 	IsNonInteractiveSession bool
 	AgentDefinitions        *AgentDefinitions
 	AppendSystemPrompt      string
@@ -186,6 +187,7 @@ type CallModelOptions struct {
 	Model            string
 	FastMode         bool
 	ToolChoice       string
+	ForcedToolName   string
 	IsNonInteractive bool
 	FallbackModel    string
 	QuerySource      QuerySource
