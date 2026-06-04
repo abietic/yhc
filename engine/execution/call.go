@@ -77,12 +77,15 @@ func CallModel(
 		}
 	}
 
-	streamOpts := make([]model.Option, 0, 2)
+	streamOpts := make([]model.Option, 0, 3)
 	if name := strings.TrimSpace(opts.Model); name != "" {
 		streamOpts = append(streamOpts, model.WithModel(name))
 	}
 	if opts.MaxOutputTokens != nil {
 		streamOpts = append(streamOpts, model.WithMaxTokens(*opts.MaxOutputTokens))
+	}
+	if toolChoice, ok := resolveToolChoice(opts.ToolChoice); ok {
+		streamOpts = append(streamOpts, model.WithToolChoice(toolChoice))
 	}
 
 	// Stream from the model
@@ -95,4 +98,19 @@ func CallModel(
 		StreamReader: sr,
 		Model:        opts.Model,
 	}, nil
+}
+
+func resolveToolChoice(raw string) (schema.ToolChoice, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "default":
+		return "", false
+	case string(schema.ToolChoiceAllowed), "auto":
+		return schema.ToolChoiceAllowed, true
+	case string(schema.ToolChoiceForbidden), "none":
+		return schema.ToolChoiceForbidden, true
+	case string(schema.ToolChoiceForced), "required":
+		return schema.ToolChoiceForced, true
+	default:
+		return "", false
+	}
 }

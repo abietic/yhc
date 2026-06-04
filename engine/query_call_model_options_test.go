@@ -29,6 +29,7 @@ func TestQueryPassesExpandedCallModelOptions(t *testing.T) {
 		Options: &ToolUseOptions{
 			MainLoopModel:           "main-model",
 			ThinkingConfig:          &ThinkingConfig{Type: "enabled"},
+			ToolChoice:              "forced",
 			IsNonInteractiveSession: true,
 			Tools: []*schema.ToolInfo{{
 				Name: "Bash",
@@ -77,6 +78,9 @@ func TestQueryPassesExpandedCallModelOptions(t *testing.T) {
 	}
 	if capturedOpts.Model != "main-model" {
 		t.Fatalf("expected main-loop model to be forwarded, got %q", capturedOpts.Model)
+	}
+	if capturedOpts.ToolChoice != "forced" {
+		t.Fatalf("expected tool choice to be forwarded, got %q", capturedOpts.ToolChoice)
 	}
 	if !capturedOpts.IsNonInteractive {
 		t.Fatal("expected non-interactive session flag to be forwarded")

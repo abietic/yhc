@@ -87,3 +87,42 @@ func TestCallModelOmitsEmptyModelAndUnsetMaxTokens(t *testing.T) {
 		t.Fatalf("expected unset max tokens to be omitted, got %#v", common.MaxTokens)
 	}
 }
+
+func TestCallModelForwardsGenericToolChoiceIntoStreamOptions(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    schema.ToolChoice
+		present bool
+	}{
+		{name: "forced", raw: "forced", want: schema.ToolChoiceForced, present: true},
+		{name: "required alias", raw: "required", want: schema.ToolChoiceForced, present: true},
+		{name: "allowed alias", raw: "auto", want: schema.ToolChoiceAllowed, present: true},
+		{name: "forbidden alias", raw: "none", want: schema.ToolChoiceForbidden, present: true},
+		{name: "unknown omitted", raw: "explain_command", present: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			chatModel := &captureCallOptionsModel{}
+			_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, []*schema.ToolInfo{{Name: "Bash"}}, CallModelOptions{
+				SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+				ToolChoice:   tc.raw,
+			})
+			if err != nil {
+				t.Fatalf("CallModel returned error: %v", err)
+			}
+
+			common := model.GetCommonOptions(nil, chatModel.streamOptions...)
+			if !tc.present {
+				if common.ToolChoice != nil {
+					t.Fatalf("expected tool choice to be omitted, got %#v", *common.ToolChoice)
+				}
+				return
+			}
+			if common.ToolChoice == nil || *common.ToolChoice != tc.want {
+				t.Fatalf("expected tool choice %q, got %#v", tc.want, common.ToolChoice)
+			}
+		})
+	}
+}

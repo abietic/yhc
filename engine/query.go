@@ -227,11 +227,13 @@ func queryLoop(
 			// Build tool infos for the model
 			toolInfos := make([]*schema.ToolInfo, 0)
 			var thinkingConfig *ThinkingConfig
+			toolChoice := ""
 			currentModel := ""
 			isNonInteractive := false
 			if toolUseContext != nil && toolUseContext.Options != nil {
 				toolInfos = toolUseContext.Options.Tools
 				thinkingConfig = toolUseContext.Options.ThinkingConfig
+				toolChoice = toolUseContext.Options.ToolChoice
 				currentModel = toolUseContext.Options.MainLoopModel
 				isNonInteractive = toolUseContext.Options.IsNonInteractiveSession
 			}
@@ -248,6 +250,7 @@ func queryLoop(
 				Tools:            toolInfos,
 				Signal:           modelCtx,
 				Model:            currentModel,
+				ToolChoice:       toolChoice,
 				IsNonInteractive: isNonInteractive,
 				FallbackModel:    fallbackModel,
 				QuerySource:      string(querySource),

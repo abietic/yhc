@@ -90,6 +90,7 @@ type ToolUseOptions struct {
 	Tools                   []*schema.ToolInfo
 	MainLoopModel           string
 	ThinkingConfig          *ThinkingConfig
+	ToolChoice              string
 	IsNonInteractiveSession bool
 	AgentDefinitions        *AgentDefinitions
 	AppendSystemPrompt      string
