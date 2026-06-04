@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -76,8 +77,16 @@ func CallModel(
 		}
 	}
 
+	streamOpts := make([]model.Option, 0, 2)
+	if name := strings.TrimSpace(opts.Model); name != "" {
+		streamOpts = append(streamOpts, model.WithModel(name))
+	}
+	if opts.MaxOutputTokens != nil {
+		streamOpts = append(streamOpts, model.WithMaxTokens(*opts.MaxOutputTokens))
+	}
+
 	// Stream from the model
-	sr, err := chatModel.Stream(ctx, fullMessages)
+	sr, err := chatModel.Stream(ctx, fullMessages, streamOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("model stream: %w", err)
 	}
