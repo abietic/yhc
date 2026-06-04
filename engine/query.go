@@ -2,6 +2,9 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/attachments"
@@ -224,12 +227,12 @@ func queryLoop(
 			// Build tool infos for the model
 			toolInfos := make([]*schema.ToolInfo, 0)
 			var thinkingConfig *ThinkingConfig
-			modelName := ""
+			currentModel := ""
 			isNonInteractive := false
 			if toolUseContext != nil && toolUseContext.Options != nil {
 				toolInfos = toolUseContext.Options.Tools
 				thinkingConfig = toolUseContext.Options.ThinkingConfig
-				modelName = toolUseContext.Options.MainLoopModel
+				currentModel = toolUseContext.Options.MainLoopModel
 				isNonInteractive = toolUseContext.Options.IsNonInteractiveSession
 			}
 
@@ -244,7 +247,7 @@ func queryLoop(
 				ThinkingConfig:   thinkingConfig,
 				Tools:            toolInfos,
 				Signal:           modelCtx,
-				Model:            modelName,
+				Model:            currentModel,
 				IsNonInteractive: isNonInteractive,
 				FallbackModel:    fallbackModel,
 				QuerySource:      string(querySource),
@@ -264,81 +267,97 @@ func queryLoop(
 
 			preparedMessagesForCall := promptctx.PrependUserContext(messagesForQuery, userContext)
 
-			callResult, callErr := deps.CallModel(modelCtx, params.ChatModel,
-				preparedMessagesForCall, fullSystemPrompt, toolInfos, callOpts)
-			if callErr != nil {
-				// Model call error — yield error message and exit
-				errMsg := &schema.Message{
-					Role:    schema.Assistant,
-					Content: "Model error: " + callErr.Error(),
-					Extra:   map[string]any{"api_error": true},
-				}
-				yield(QueryEvent{Type: EventAssistant, AssistantMessage: errMsg})
-				return Terminal{Reason: TerminalModelError, Err: callErr}
-			}
+			for {
+				assistantMessages = nil
+				toolUseBlocks = nil
+				toolResults = nil
+				needsFollowUp = false
+				shouldPreventContinuation = state.ShouldPreventContinuation
+				withheldError = nil
+				withheldReason = ""
+				streamingExecutor = nil
 
-			// Process the stream
-			streamingExecutor = execution.NewStreamingToolExecutor(execution.StreamingToolExecutorConfig{
-				Execute: func(toolCall *schema.ToolCall) *execution.ToolResult {
-					execCtx := ctx
-					if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Ctx != nil {
-						execCtx = toolUseContext.AbortController.Ctx
+				callOpts.Model = currentModel
+				callResult, callErr := deps.CallModel(modelCtx, params.ChatModel,
+					preparedMessagesForCall, fullSystemPrompt, toolInfos, callOpts)
+				if fallbackErr, retryModel, ok := resolveFallbackRetry(callErr, currentModel, fallbackModel); ok {
+					currentModel = retryModel
+					handleFallbackRetry(yield, toolUseContext, assistantMessages, streamingExecutor, fallbackErr, retryModel)
+					continue
+				}
+				if callErr != nil {
+					// Model call error — yield error message and exit
+					errMsg := &schema.Message{
+						Role:    schema.Assistant,
+						Content: "Model error: " + callErr.Error(),
+						Extra:   map[string]any{"api_error": true},
 					}
-					outcome := executeToolCall(execCtx, params, hookExecutor, toolUseContext, toolCall)
-					if outcome == nil {
-						return nil
-					}
-					result := &execution.ToolResult{
-						BeforeMessages:      append([]*schema.Message(nil), outcome.BeforeResults...),
-						AfterMessages:       append([]*schema.Message(nil), outcome.AfterResults...),
-						PreventContinuation: outcome.PreventContinuation,
-					}
-					if outcome.Result != nil {
-						result.Message = outcome.Result
-						result.Result = outcome.Result.Content
-						result.ToolCallID = outcome.Result.ToolCallID
-						result.ToolName = outcome.Result.ToolName
-						if outcome.Result.Extra != nil {
-							if isError, ok := outcome.Result.Extra["is_error"].(bool); ok && isError {
-								result.IsError = true
+					yield(QueryEvent{Type: EventAssistant, AssistantMessage: errMsg})
+					return Terminal{Reason: TerminalModelError, Err: callErr}
+				}
+
+				// Process the stream
+				streamingExecutor = execution.NewStreamingToolExecutor(execution.StreamingToolExecutorConfig{
+					Execute: func(toolCall *schema.ToolCall) *execution.ToolResult {
+						execCtx := ctx
+						if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Ctx != nil {
+							execCtx = toolUseContext.AbortController.Ctx
+						}
+						outcome := executeToolCall(execCtx, params, hookExecutor, toolUseContext, toolCall)
+						if outcome == nil {
+							return nil
+						}
+						result := &execution.ToolResult{
+							BeforeMessages:      append([]*schema.Message(nil), outcome.BeforeResults...),
+							AfterMessages:       append([]*schema.Message(nil), outcome.AfterResults...),
+							PreventContinuation: outcome.PreventContinuation,
+						}
+						if outcome.Result != nil {
+							result.Message = outcome.Result
+							result.Result = outcome.Result.Content
+							result.ToolCallID = outcome.Result.ToolCallID
+							result.ToolName = outcome.Result.ToolName
+							if outcome.Result.Extra != nil {
+								if isError, ok := outcome.Result.Extra["is_error"].(bool); ok && isError {
+									result.IsError = true
+								}
 							}
 						}
-					}
-					return result
-				},
-				IsConcurrencySafe: func(toolCall *schema.ToolCall) bool {
-					return isToolConcurrencySafe(toolCall, params.ToolRegistry)
-				},
-			})
-			streamResult, streamErr := execution.ProcessStream(modelCtx,
-				callResult.StreamReader, streamingExecutor,
-				func(evt execution.QueryEvent) {
-					engineEvt := QueryEvent{Type: QueryEventType(evt.Type), Message: evt.Message}
-					switch evt.Type {
-					case execution.QueryEventType("tool_result"):
-						engineEvt.ToolResultMessage = evt.Message
-					case execution.QueryEventType("attachment"):
-						engineEvt.AttachmentMessage = evt.Message
-					}
-					yield(engineEvt)
+						return result
+					},
+					IsConcurrencySafe: func(toolCall *schema.ToolCall) bool {
+						return isToolConcurrencySafe(toolCall, params.ToolRegistry)
+					},
 				})
-			if streamErr != nil {
-				errMsg := &schema.Message{
-					Role:    schema.Assistant,
-					Content: "Stream error: " + streamErr.Error(),
+				streamResult, streamErr := execution.ProcessStream(modelCtx,
+					callResult.StreamReader, streamingExecutor,
+					func(evt execution.QueryEvent) {
+						yield(toEngineQueryEvent(evt))
+					})
+				if fallbackErr, retryModel, ok := resolveFallbackRetry(streamErr, currentModel, fallbackModel); ok {
+					currentModel = retryModel
+					handleFallbackRetry(yield, toolUseContext, assistantMessages, streamingExecutor, fallbackErr, retryModel)
+					continue
 				}
-				yield(QueryEvent{Type: EventAssistant, AssistantMessage: errMsg})
-				return Terminal{Reason: TerminalModelError, Err: streamErr}
-			}
+				if streamErr != nil {
+					errMsg := &schema.Message{
+						Role:    schema.Assistant,
+						Content: "Stream error: " + streamErr.Error(),
+					}
+					yield(QueryEvent{Type: EventAssistant, AssistantMessage: errMsg})
+					return Terminal{Reason: TerminalModelError, Err: streamErr}
+				}
 
-			assistantMessages = streamResult.AssistantMessages
-			toolUseBlocks = streamResult.ToolUseBlocks
-			toolResults = streamResult.ToolResults
-			needsFollowUp = streamResult.NeedsFollowUp
-			shouldPreventContinuation = shouldPreventContinuation || streamResult.PreventContinuation
-			if streamResult.Withheld != nil {
-				withheldError = streamResult.Withheld
-				withheldReason = streamResult.WithheldReason
+				assistantMessages = streamResult.AssistantMessages
+				toolUseBlocks = streamResult.ToolUseBlocks
+				toolResults = streamResult.ToolResults
+				needsFollowUp = streamResult.NeedsFollowUp
+				shouldPreventContinuation = shouldPreventContinuation || streamResult.PreventContinuation
+				if streamResult.Withheld != nil {
+					withheldError = streamResult.Withheld
+					withheldReason = streamResult.WithheldReason
+				}
+				break
 			}
 		} else {
 			// No model configured — complete immediately
@@ -347,7 +366,6 @@ func queryLoop(
 			toolResults = make([]*schema.Message, 0)
 		}
 
-		_ = fallbackModel
 		_ = taskBudgetRemaining
 		_ = maxOutputTokensOverride
 
@@ -709,6 +727,80 @@ func emitStreamingToolResult(yield func(QueryEvent), toolResults *[]*schema.Mess
 		if toolResults != nil {
 			*toolResults = append(*toolResults, msg)
 		}
+	}
+}
+
+func toEngineQueryEvent(evt execution.QueryEvent) QueryEvent {
+	engineEvt := QueryEvent{Type: QueryEventType(evt.Type), Message: evt.Message}
+	switch evt.Type {
+	case execution.QueryEventType("tool_result"):
+		engineEvt.ToolResultMessage = evt.Message
+	case execution.QueryEventType("attachment"):
+		engineEvt.AttachmentMessage = evt.Message
+	}
+	return engineEvt
+}
+
+func resolveFallbackRetry(err error, currentModel string, configuredFallback string) (*execution.FallbackTriggeredError, string, bool) {
+	if err == nil {
+		return nil, "", false
+	}
+	var fallbackErr *execution.FallbackTriggeredError
+	if !errors.As(err, &fallbackErr) {
+		return nil, "", false
+	}
+	retryModel := strings.TrimSpace(fallbackErr.FallbackModel)
+	if retryModel == "" {
+		retryModel = strings.TrimSpace(configuredFallback)
+	}
+	if retryModel == "" || retryModel == strings.TrimSpace(currentModel) {
+		return nil, "", false
+	}
+	return fallbackErr, retryModel, true
+}
+
+func handleFallbackRetry(
+	yield func(QueryEvent),
+	toolUseContext *ToolUseContext,
+	assistantMessages []*schema.Message,
+	streamingExecutor *execution.StreamingToolExecutor,
+	fallbackErr *execution.FallbackTriggeredError,
+	retryModel string,
+) {
+	yield(QueryEvent{Type: EventTombstone})
+	execution.YieldMissingToolResults(assistantMessages, "Model fallback triggered", func(evt execution.QueryEvent) {
+		yield(toEngineQueryEvent(evt))
+	})
+	if streamingExecutor != nil {
+		streamingExecutor.Discard()
+	}
+	if toolUseContext != nil && toolUseContext.Options != nil {
+		toolUseContext.Options.MainLoopModel = retryModel
+	}
+	yield(QueryEvent{Type: EventAttachment, AttachmentMessage: newFallbackWarningMessage(fallbackErr, retryModel)})
+}
+
+func newFallbackWarningMessage(fallbackErr *execution.FallbackTriggeredError, retryModel string) *schema.Message {
+	originalModel := ""
+	if fallbackErr != nil {
+		originalModel = fallbackErr.OriginalModel
+		if retryModel == "" {
+			retryModel = fallbackErr.FallbackModel
+		}
+	}
+	if originalModel == "" {
+		originalModel = "the original model"
+	}
+	return &schema.Message{
+		Role:    schema.User,
+		Content: fmt.Sprintf("Switched to %s due to high demand for %s", retryModel, originalModel),
+		Extra: map[string]any{
+			"is_meta":         true,
+			"attachment_kind": "model_fallback",
+			"level":           "warning",
+			"original_model":  originalModel,
+			"fallback_model":  retryModel,
+		},
 	}
 }
 

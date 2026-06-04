@@ -1,0 +1,219 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/execution"
+)
+
+type fallbackRetryModel struct{}
+
+func (m *fallbackRetryModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *fallbackRetryModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "done"}}), nil
+}
+
+func TestQueryRetriesWithFallbackModelOnFallbackTriggeredError(t *testing.T) {
+	ctx := context.Background()
+	chatModel := &fallbackRetryModel{}
+	toolCtx := &ToolUseContext{Options: &ToolUseOptions{MainLoopModel: "main-model"}}
+
+	var capturedModels []string
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:       []*schema.Message{{Role: schema.User, Content: "hello"}},
+		SystemPrompt:   &schema.Message{Role: schema.System, Content: "You are helpful."},
+		FallbackModel:  "fallback-model",
+		QuerySource:    QuerySourceSDK,
+		ChatModel:      chatModel,
+		ToolUseContext: toolCtx,
+		Deps: &QueryDeps{
+			UUID: func() string { return "chain-1" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				capturedModels = append(capturedModels, opts.Model)
+				if len(capturedModels) == 1 {
+					return nil, &execution.FallbackTriggeredError{OriginalModel: "main-model", FallbackModel: "fallback-model"}
+				}
+				return &execution.CallModelResult{
+					StreamReader: schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "done on fallback"}}),
+					Model:        opts.Model,
+				}, nil
+			},
+		},
+	})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected completed terminal, got %q", terminal.Reason)
+	}
+	if len(capturedModels) != 2 {
+		t.Fatalf("expected two model-call attempts, got %d", len(capturedModels))
+	}
+	if capturedModels[0] != "main-model" || capturedModels[1] != "fallback-model" {
+		t.Fatalf("expected retry to switch to fallback model, got %#v", capturedModels)
+	}
+	if toolCtx.Options.MainLoopModel != "fallback-model" {
+		t.Fatalf("expected tool-use context to switch models, got %q", toolCtx.Options.MainLoopModel)
+	}
+
+	var warning *schema.Message
+	var finalAssistant *schema.Message
+	for _, evt := range events {
+		if evt.Type == EventAttachment && evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil && evt.AttachmentMessage.Extra["attachment_kind"] == "model_fallback" {
+			warning = evt.AttachmentMessage
+		}
+		if msg := assistantEventMessage(evt); msg != nil {
+			finalAssistant = msg
+		}
+	}
+	if warning == nil {
+		t.Fatal("expected model-fallback warning attachment")
+	}
+	if warning.Extra["level"] != "warning" {
+		t.Fatalf("expected warning level metadata, got %#v", warning.Extra)
+	}
+	if warning.Extra["original_model"] != "main-model" || warning.Extra["fallback_model"] != "fallback-model" {
+		t.Fatalf("unexpected fallback warning metadata: %#v", warning.Extra)
+	}
+	if warning.Content != "Switched to fallback-model due to high demand for main-model" {
+		t.Fatalf("unexpected fallback warning content: %q", warning.Content)
+	}
+	if finalAssistant == nil || finalAssistant.Content != "done on fallback" {
+		t.Fatalf("expected final fallback assistant response, got %#v", finalAssistant)
+	}
+}
+
+type fallbackStreamErrorModel struct {
+	streamCalls int
+}
+
+func (m *fallbackStreamErrorModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *fallbackStreamErrorModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	m.streamCalls++
+	if m.streamCalls == 1 {
+		sr, sw := schema.Pipe[*schema.Message](2)
+		go func() {
+			defer sw.Close()
+			sw.Send(&schema.Message{Role: schema.Assistant, Content: "partial fallback attempt"}, nil)
+			sw.Send(nil, &execution.FallbackTriggeredError{OriginalModel: "main-model", FallbackModel: "fallback-model"})
+		}()
+		return sr, nil
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "done after retry"}}), nil
+}
+
+func TestQueryEngineFallbackRetryDropsPartialAssistantHistory(t *testing.T) {
+	dir := t.TempDir()
+	model := &fallbackStreamErrorModel{}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-fallback-history",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+		Model:              "main-model",
+		FallbackModel:      "fallback-model",
+		MaxTurns:           4,
+		ChatModel:          model,
+	})
+
+	events, _ := eng.SubmitMessage(context.Background(), "hello")
+	collected := drainEngineEvents(t, events)
+	if model.streamCalls != 2 {
+		t.Fatalf("expected stream to retry with fallback, got %d calls", model.streamCalls)
+	}
+
+	var sawTombstone bool
+	var sawWarning bool
+	for _, evt := range collected {
+		if evt.Type == EventTombstone {
+			sawTombstone = true
+		}
+		if evt.Type == EventAttachment && evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil && evt.AttachmentMessage.Extra["attachment_kind"] == "model_fallback" {
+			sawWarning = true
+		}
+	}
+	if !sawTombstone {
+		t.Fatal("expected tombstone event when fallback retries after partial streaming")
+	}
+	if !sawWarning {
+		t.Fatal("expected fallback warning attachment when retrying after partial streaming")
+	}
+
+	reloaded := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-fallback-history",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+	})
+	msgs := reloaded.GetMessages()
+	if len(msgs) < 3 {
+		t.Fatalf("expected persisted user, fallback warning, and final assistant, got %#v", msgs)
+	}
+	for _, msg := range msgs {
+		if msg.Role == schema.Assistant && msg.Content == "partial fallback attempt" {
+			t.Fatalf("did not expect partial streamed assistant to persist across fallback retry: %#v", msgs)
+		}
+	}
+	last := msgs[len(msgs)-1]
+	if last.Role != schema.Assistant || last.Content != "done after retry" {
+		t.Fatalf("expected final persisted assistant response after fallback retry, got %#v", last)
+	}
+}
+
+func TestResolveFallbackRetryRejectsDuplicateOrMissingTarget(t *testing.T) {
+	cases := []struct {
+		name   string
+		err    error
+		model  string
+		config string
+		ok     bool
+	}{
+		{name: "no error", err: nil, model: "main", config: "fallback", ok: false},
+		{name: "wrong type", err: errors.New("boom"), model: "main", config: "fallback", ok: false},
+		{name: "missing target", err: &execution.FallbackTriggeredError{OriginalModel: "main"}, model: "main", config: "", ok: false},
+		{name: "same as current", err: &execution.FallbackTriggeredError{OriginalModel: "main", FallbackModel: "main"}, model: "main", config: "fallback", ok: false},
+		{name: "uses configured fallback", err: &execution.FallbackTriggeredError{OriginalModel: "main"}, model: "main", config: "fallback", ok: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, retryModel, ok := resolveFallbackRetry(tc.err, tc.model, tc.config)
+			if ok != tc.ok {
+				t.Fatalf("expected ok=%v, got %v (retryModel=%q)", tc.ok, ok, retryModel)
+			}
+		})
+	}
+}
+
+func TestConversationHistoryDropsPendingAssistantOnTombstone(t *testing.T) {
+	h := newConversationHistory([]*schema.Message{{Role: schema.User, Content: "hello"}})
+	h.Observe(QueryEvent{Type: EventAssistant, Message: &schema.Message{Role: schema.Assistant, Content: "partial"}})
+	h.Observe(QueryEvent{Type: EventTombstone})
+
+	msgs := h.Messages()
+	if len(msgs) != 1 {
+		t.Fatalf("expected only the original user message after tombstone, got %#v", msgs)
+	}
+	if msgs[0].Role != schema.User || msgs[0].Content != "hello" {
+		t.Fatalf("unexpected stored message after tombstone: %#v", msgs[0])
+	}
+}
+
+func TestQueryFallbackWarningMessageDefaultsOriginalModelLabel(t *testing.T) {
+	msg := newFallbackWarningMessage(&execution.FallbackTriggeredError{FallbackModel: "fallback-model"}, "fallback-model")
+	if msg.Extra == nil || msg.Extra["attachment_kind"] != "model_fallback" {
+		t.Fatalf("expected model fallback attachment metadata, got %#v", msg.Extra)
+	}
+	if msg.Content != "Switched to fallback-model due to high demand for the original model" {
+		t.Fatalf("unexpected fallback warning content: %q", msg.Content)
+	}
+}

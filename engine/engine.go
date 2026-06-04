@@ -373,8 +373,10 @@ func (h *conversationHistory) Observe(evt QueryEvent) {
 		if msg := newMaxTurnsAttachmentMessage(evt.MaxTurnsInfo); msg != nil {
 			h.messages = append(h.messages, msg)
 		}
-	case EventStreamRequestStart, EventTombstone:
+	case EventStreamRequestStart:
 		h.flushPendingAssistant()
+	case EventTombstone:
+		h.pendingAssistant = nil
 	case EventUserInterruption:
 		h.pendingAssistant = nil
 	}
