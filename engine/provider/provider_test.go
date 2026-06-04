@@ -70,6 +70,227 @@ func TestAgenticMessageConversion(t *testing.T) {
 	}
 }
 
+func TestToolCallAccumulatorAssemblesDeltas(t *testing.T) {
+	acc := newToolCallAccumulator()
+
+	// Chunk 1: tool call announced with name and ID, empty arguments
+	chunk1 := &schema.AgenticMessage{
+		Role: schema.AgenticRoleTypeAssistant,
+		ContentBlocks: []*schema.ContentBlock{
+			{
+				Type: schema.ContentBlockTypeFunctionToolCall,
+				FunctionToolCall: &schema.FunctionToolCall{
+					CallID:    "call_123",
+					Name:      "Read",
+					Arguments: "",
+				},
+				StreamingMeta: &schema.StreamingMeta{Index: 0},
+			},
+		},
+	}
+	msg1 := acc.convertChunk(chunk1)
+	if len(msg1.ToolCalls) != 1 {
+		t.Fatalf("chunk1: expected 1 tool call, got %d", len(msg1.ToolCalls))
+	}
+	if msg1.ToolCalls[0].Function.Name != "Read" {
+		t.Errorf("chunk1: expected name Read, got %q", msg1.ToolCalls[0].Function.Name)
+	}
+	if msg1.ToolCalls[0].Function.Arguments != "{}" {
+		t.Errorf("chunk1: expected args {}, got %q", msg1.ToolCalls[0].Function.Arguments)
+	}
+
+	// Chunk 2: argument delta only
+	chunk2 := &schema.AgenticMessage{
+		Role: schema.AgenticRoleTypeAssistant,
+		ContentBlocks: []*schema.ContentBlock{
+			{
+				Type: schema.ContentBlockTypeFunctionToolCall,
+				FunctionToolCall: &schema.FunctionToolCall{
+					Arguments: `{"file_`,
+				},
+				StreamingMeta: &schema.StreamingMeta{Index: 0},
+			},
+		},
+	}
+	msg2 := acc.convertChunk(chunk2)
+	if len(msg2.ToolCalls) != 1 {
+		t.Fatalf("chunk2: expected 1 tool call, got %d", len(msg2.ToolCalls))
+	}
+	if msg2.ToolCalls[0].Function.Arguments != `{"file_` {
+		t.Errorf("chunk2: expected accumulated args, got %q", msg2.ToolCalls[0].Function.Arguments)
+	}
+	if msg2.ToolCalls[0].Function.Name != "Read" {
+		t.Errorf("chunk2: expected name Read carried forward, got %q", msg2.ToolCalls[0].Function.Name)
+	}
+	if msg2.ToolCalls[0].ID != "call_123" {
+		t.Errorf("chunk2: expected ID call_123 carried forward, got %q", msg2.ToolCalls[0].ID)
+	}
+
+	// Chunk 3: final argument delta
+	chunk3 := &schema.AgenticMessage{
+		Role: schema.AgenticRoleTypeAssistant,
+		ContentBlocks: []*schema.ContentBlock{
+			{
+				Type: schema.ContentBlockTypeFunctionToolCall,
+				FunctionToolCall: &schema.FunctionToolCall{
+					Arguments: `path": "/tmp/foo"}`,
+				},
+				StreamingMeta: &schema.StreamingMeta{Index: 0},
+			},
+		},
+	}
+	msg3 := acc.convertChunk(chunk3)
+	if len(msg3.ToolCalls) != 1 {
+		t.Fatalf("chunk3: expected 1 tool call, got %d", len(msg3.ToolCalls))
+	}
+	if msg3.ToolCalls[0].Function.Arguments != `{"file_path": "/tmp/foo"}` {
+		t.Errorf("chunk3: expected full accumulated args, got %q", msg3.ToolCalls[0].Function.Arguments)
+	}
+}
+
+func TestToolCallAccumulatorMultipleTools(t *testing.T) {
+	acc := newToolCallAccumulator()
+
+	// Two tool calls at different indices in the same chunk
+	chunk := &schema.AgenticMessage{
+		Role: schema.AgenticRoleTypeAssistant,
+		ContentBlocks: []*schema.ContentBlock{
+			{
+				Type: schema.ContentBlockTypeFunctionToolCall,
+				FunctionToolCall: &schema.FunctionToolCall{
+					CallID: "call_1", Name: "Read", Arguments: "",
+				},
+				StreamingMeta: &schema.StreamingMeta{Index: 0},
+			},
+			{
+				Type: schema.ContentBlockTypeFunctionToolCall,
+				FunctionToolCall: &schema.FunctionToolCall{
+					CallID: "call_2", Name: "Bash", Arguments: "",
+				},
+				StreamingMeta: &schema.StreamingMeta{Index: 1},
+			},
+		},
+	}
+	msg := acc.convertChunk(chunk)
+	if len(msg.ToolCalls) != 2 {
+		t.Fatalf("expected 2 tool calls, got %d", len(msg.ToolCalls))
+	}
+
+	// Delta for tool at index 1 only
+	delta := &schema.AgenticMessage{
+		Role: schema.AgenticRoleTypeAssistant,
+		ContentBlocks: []*schema.ContentBlock{
+			{
+				Type: schema.ContentBlockTypeFunctionToolCall,
+				FunctionToolCall: &schema.FunctionToolCall{
+					Arguments: `{"command": "ls"}`,
+				},
+				StreamingMeta: &schema.StreamingMeta{Index: 1},
+			},
+		},
+	}
+	msg2 := acc.convertChunk(delta)
+	if len(msg2.ToolCalls) != 1 {
+		t.Fatalf("expected 1 tool call in delta chunk, got %d", len(msg2.ToolCalls))
+	}
+	if msg2.ToolCalls[0].Function.Name != "Bash" {
+		t.Errorf("expected Bash, got %q", msg2.ToolCalls[0].Function.Name)
+	}
+	if msg2.ToolCalls[0].Function.Arguments != `{"command": "ls"}` {
+		t.Errorf("expected accumulated args, got %q", msg2.ToolCalls[0].Function.Arguments)
+	}
+}
+
+func TestToolCallAccumulatorPreservesTextAndReasoning(t *testing.T) {
+	acc := newToolCallAccumulator()
+
+	chunk := &schema.AgenticMessage{
+		Role: schema.AgenticRoleTypeAssistant,
+		ContentBlocks: []*schema.ContentBlock{
+			{
+				Type:             schema.ContentBlockTypeAssistantGenText,
+				AssistantGenText: &schema.AssistantGenText{Text: "hello"},
+			},
+			{
+				Type:      schema.ContentBlockTypeReasoning,
+				Reasoning: &schema.Reasoning{Text: "thinking"},
+			},
+		},
+	}
+	msg := acc.convertChunk(chunk)
+	if msg.Content != "hello" {
+		t.Errorf("expected content hello, got %q", msg.Content)
+	}
+	if msg.ReasoningContent != "thinking" {
+		t.Errorf("expected reasoning thinking, got %q", msg.ReasoningContent)
+	}
+}
+
+func TestStreamConvertsAccumulatedToolCalls(t *testing.T) {
+	acc := newToolCallAccumulator()
+
+	chunks := []*schema.AgenticMessage{
+		{
+			Role: schema.AgenticRoleTypeAssistant,
+			ContentBlocks: []*schema.ContentBlock{
+				{
+					Type:             schema.ContentBlockTypeAssistantGenText,
+					AssistantGenText: &schema.AssistantGenText{Text: "I'll read that file."},
+				},
+			},
+		},
+		{
+			Role: schema.AgenticRoleTypeAssistant,
+			ContentBlocks: []*schema.ContentBlock{
+				{
+					Type: schema.ContentBlockTypeFunctionToolCall,
+					FunctionToolCall: &schema.FunctionToolCall{
+						CallID: "call_abc", Name: "Read", Arguments: "",
+					},
+					StreamingMeta: &schema.StreamingMeta{Index: 0},
+				},
+			},
+		},
+		{
+			Role: schema.AgenticRoleTypeAssistant,
+			ContentBlocks: []*schema.ContentBlock{
+				{
+					Type: schema.ContentBlockTypeFunctionToolCall,
+					FunctionToolCall: &schema.FunctionToolCall{
+						Arguments: `{"file_path":`,
+					},
+					StreamingMeta: &schema.StreamingMeta{Index: 0},
+				},
+			},
+		},
+		{
+			Role: schema.AgenticRoleTypeAssistant,
+			ContentBlocks: []*schema.ContentBlock{
+				{
+					Type: schema.ContentBlockTypeFunctionToolCall,
+					FunctionToolCall: &schema.FunctionToolCall{
+						Arguments: ` "/etc/hosts"}`,
+					},
+					StreamingMeta: &schema.StreamingMeta{Index: 0},
+				},
+			},
+		},
+	}
+
+	var lastToolArgs string
+	for _, chunk := range chunks {
+		msg := acc.convertChunk(chunk)
+		if len(msg.ToolCalls) > 0 {
+			lastToolArgs = msg.ToolCalls[0].Function.Arguments
+		}
+	}
+
+	expected := `{"file_path": "/etc/hosts"}`
+	if lastToolArgs != expected {
+		t.Errorf("expected final accumulated args %q, got %q", expected, lastToolArgs)
+	}
+}
+
 func TestAssistantReasoningRoundTripPreservesMultiContent(t *testing.T) {
 	original := []*schema.Message{{
 		Role:    schema.Assistant,

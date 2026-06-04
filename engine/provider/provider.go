@@ -217,12 +217,12 @@ func (a *agenticChatModel) Stream(ctx context.Context, input []*schema.Message, 
 	if err != nil {
 		return nil, err
 	}
+	acc := newToolCallAccumulator()
 	return schema.StreamReaderWithConvert(sr, func(am *schema.AgenticMessage) (*schema.Message, error) {
-		// Skip empty stream chunks.
 		if am == nil || len(am.ContentBlocks) == 0 {
 			return nil, nil
 		}
-		return agenticToMessage(am), nil
+		return acc.convertChunk(am), nil
 	}), nil
 }
 
@@ -455,6 +455,138 @@ func blockStreamingMetaToOutputPart(meta *schema.StreamingMeta) *schema.MessageS
 		return nil
 	}
 	return &schema.MessageStreamingMeta{Index: meta.Index}
+}
+
+// toolCallAccumulator accumulates streaming tool call argument deltas across
+// chunks. Eino-ext agentic SDKs stream tool call arguments as incremental
+// deltas: the first chunk carries Name/CallID with empty Arguments, subsequent
+// chunks carry only Arguments deltas (no Name, no CallID). This accumulator
+// reassembles the full state per streaming index.
+type toolCallAccumulator struct {
+	calls map[int]*accumulatedToolCall
+}
+
+type accumulatedToolCall struct {
+	CallID    string
+	Name      string
+	Arguments string
+}
+
+func newToolCallAccumulator() *toolCallAccumulator {
+	return &toolCallAccumulator{calls: make(map[int]*accumulatedToolCall)}
+}
+
+// convertChunk converts an AgenticMessage streaming chunk to a Message.
+// For text and reasoning blocks it uses the same logic as agenticToMessage.
+// For FunctionToolCall blocks it accumulates per-index state and emits the
+// full accumulated tool call. For ServerToolCall blocks it passes through.
+func (a *toolCallAccumulator) convertChunk(am *schema.AgenticMessage) *schema.Message {
+	msg := &schema.Message{
+		Role:  schema.Assistant,
+		Extra: am.Extra,
+	}
+	if am.Role == schema.AgenticRoleTypeUser {
+		msg.Role = schema.User
+	}
+	if am.ResponseMeta != nil {
+		msg.ResponseMeta = &schema.ResponseMeta{Usage: am.ResponseMeta.TokenUsage}
+	}
+
+	for _, b := range am.ContentBlocks {
+		switch b.Type {
+		case schema.ContentBlockTypeAssistantGenText:
+			if b.AssistantGenText == nil {
+				continue
+			}
+			msg.Content += b.AssistantGenText.Text
+			msg.AssistantGenMultiContent = append(msg.AssistantGenMultiContent, schema.MessageOutputPart{
+				Type:          schema.ChatMessagePartTypeText,
+				Text:          b.AssistantGenText.Text,
+				Extra:         b.Extra,
+				StreamingMeta: blockStreamingMetaToOutputPart(b.StreamingMeta),
+			})
+		case schema.ContentBlockTypeReasoning:
+			if b.Reasoning == nil {
+				continue
+			}
+			msg.ReasoningContent += b.Reasoning.Text
+			msg.AssistantGenMultiContent = append(msg.AssistantGenMultiContent, schema.MessageOutputPart{
+				Type: schema.ChatMessagePartTypeReasoning,
+				Reasoning: &schema.MessageOutputReasoning{
+					Text:      b.Reasoning.Text,
+					Signature: b.Reasoning.Signature,
+				},
+				Extra:         b.Extra,
+				StreamingMeta: blockStreamingMetaToOutputPart(b.StreamingMeta),
+			})
+		case schema.ContentBlockTypeFunctionToolCall:
+			if b.FunctionToolCall == nil {
+				continue
+			}
+			// Determine the streaming index for accumulation.
+			idx := 0
+			if b.StreamingMeta != nil {
+				idx = b.StreamingMeta.Index
+			}
+			acc, ok := a.calls[idx]
+			if !ok {
+				acc = &accumulatedToolCall{}
+				a.calls[idx] = acc
+			}
+			// Store Name and CallID when non-empty (arrives in first chunk).
+			if b.FunctionToolCall.Name != "" {
+				acc.Name = b.FunctionToolCall.Name
+			}
+			if b.FunctionToolCall.CallID != "" {
+				acc.CallID = b.FunctionToolCall.CallID
+			}
+			// Append arguments delta.
+			acc.Arguments += b.FunctionToolCall.Arguments
+
+			// Only emit a tool call when Name is known.
+			if acc.Name == "" {
+				continue
+			}
+			id := acc.CallID
+			if id == "" {
+				id = acc.Name
+			}
+			tc := schema.ToolCall{
+				ID:   id,
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      acc.Name,
+					Arguments: defaultArgs(acc.Arguments),
+				},
+				Extra: b.Extra,
+			}
+			if b.StreamingMeta != nil {
+				sidx := b.StreamingMeta.Index
+				tc.Index = &sidx
+			}
+			msg.ToolCalls = append(msg.ToolCalls, tc)
+		case schema.ContentBlockTypeServerToolCall:
+			if b.ServerToolCall == nil || b.ServerToolCall.Name == "" {
+				continue
+			}
+			tc := schema.ToolCall{
+				ID:   b.ServerToolCall.CallID,
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      b.ServerToolCall.Name,
+					Arguments: defaultArgs("{}"),
+				},
+				Extra: b.Extra,
+			}
+			if b.StreamingMeta != nil {
+				sidx := b.StreamingMeta.Index
+				tc.Index = &sidx
+			}
+			msg.ToolCalls = append(msg.ToolCalls, tc)
+		}
+	}
+
+	return msg
 }
 
 // defaultArgs ensures the arguments field is never empty (API rejects
