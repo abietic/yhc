@@ -120,6 +120,7 @@ func (e *QueryEngine) SubmitMessage(
 		}
 
 		toolCtx := &ToolUseContext{
+			SessionID: e.config.SessionID,
 			Options: &ToolUseOptions{
 				Tools:              e.config.Tools,
 				MainLoopModel:      e.config.Model,
@@ -143,6 +144,7 @@ func (e *QueryEngine) SubmitMessage(
 		params := QueryParams{
 			Messages:           baseMessages,
 			SystemPrompt:       systemPrompt,
+			SessionID:          e.config.SessionID,
 			UserContext:        userContext,
 			SystemContext:      systemContext,
 			CanUseTool:         e.wrappedCanUseTool,

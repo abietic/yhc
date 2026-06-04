@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"runtime"
 	"strings"
@@ -212,12 +213,92 @@ func TestCallModelForwardsTaskBudgetIntoClaudeSpecificOptions(t *testing.T) {
 	if extraFields == nil {
 		t.Fatal("expected Claude extra-fields option to be forwarded")
 	}
-	want := buildClaudeTaskBudgetExtraFields(&TaskBudget{Total: 4096, Remaining: &remaining})
+	want := buildClaudeExtraFields(CallModelOptions{
+		TaskBudget: &TaskBudget{Total: 4096, Remaining: &remaining},
+	})
 	if !reflect.DeepEqual(extraFields, want) {
 		t.Fatalf("expected task-budget extra fields %#v, got %#v", want, extraFields)
 	}
 	if got := extraFields["output_config"]; !reflect.DeepEqual(got, want["output_config"]) {
 		t.Fatalf("expected output_config %#v, got %#v", want["output_config"], got)
+	}
+}
+
+func TestCallModelForwardsClaudeMetadataIntoExtraFields(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_EXTRA_METADATA", `{"device_id":"device-1","account_uuid":"acct-9"}`)
+
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		SessionID:    "session-123",
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if !ok {
+		t.Fatal("expected Claude extra-fields option to be forwarded")
+	}
+
+	metadata, ok := extraFields["metadata"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected metadata object in extra fields, got %#v", extraFields)
+	}
+	encoded, ok := metadata["user_id"].(string)
+	if !ok {
+		t.Fatalf("expected metadata.user_id string, got %#v", metadata)
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(encoded), &payload); err != nil {
+		t.Fatalf("expected metadata.user_id to be JSON, got error: %v", err)
+	}
+	if payload["session_id"] != "session-123" {
+		t.Fatalf("expected metadata session_id, got %#v", payload)
+	}
+	if payload["device_id"] != "device-1" || payload["account_uuid"] != "acct-9" {
+		t.Fatalf("expected extra metadata values to be preserved, got %#v", payload)
+	}
+}
+
+func TestCallModelMergesClaudeMetadataAndTaskBudgetExtraFields(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_EXTRA_METADATA", `{"device_id":"device-merged"}`)
+
+	chatModel := &captureCallOptionsModel{}
+	remaining := 1000
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		SessionID:    "session-merged",
+		TaskBudget: &TaskBudget{
+			Total:     4096,
+			Remaining: &remaining,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, headers, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if !ok {
+		t.Fatal("expected merged Claude extra-fields option to be forwarded")
+	}
+	if headers[claudeAnthropicBetaHeader] != claudeTaskBudgetsBetaHeader {
+		t.Fatalf("expected task-budget beta header %q, got %#v", claudeTaskBudgetsBetaHeader, headers)
+	}
+	if _, ok := extraFields["metadata"]; !ok {
+		t.Fatalf("expected metadata in merged extra fields, got %#v", extraFields)
+	}
+	outputConfig, ok := extraFields["output_config"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected output_config in merged extra fields, got %#v", extraFields)
+	}
+	taskBudget, ok := outputConfig["task_budget"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected task_budget in merged extra fields, got %#v", outputConfig)
+	}
+	if taskBudget["total"] != 4096 || taskBudget["remaining"] != remaining {
+		t.Fatalf("expected merged task budget values, got %#v", taskBudget)
 	}
 }
 
@@ -234,6 +315,61 @@ func TestBuildClaudeTaskBudgetExtraFieldsOmitsRemainingWhenUnset(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("expected %#v, got %#v", want, got)
 	}
+}
+
+func TestBuildClaudeMetadataOmitsInvalidExtraMetadataJSON(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_EXTRA_METADATA", `[]`)
+
+	got := buildClaudeMetadata("session-invalid")
+	metadata, ok := got["user_id"].(string)
+	if !ok {
+		t.Fatalf("expected metadata.user_id string, got %#v", got)
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(metadata), &payload); err != nil {
+		t.Fatalf("expected metadata.user_id to be JSON, got error: %v", err)
+	}
+	if len(payload) != 1 || payload["session_id"] != "session-invalid" {
+		t.Fatalf("expected only session_id in payload, got %#v", payload)
+	}
+}
+
+func TestMergeExtraFieldsRecursivelyMergesNestedMaps(t *testing.T) {
+	got := mergeExtraFields(
+		map[string]any{"output_config": map[string]any{"task_budget": map[string]any{"total": 1}}},
+		map[string]any{"output_config": map[string]any{"thinking": map[string]any{"type": "enabled"}}},
+	)
+	want := map[string]any{
+		"output_config": map[string]any{
+			"task_budget": map[string]any{"total": 1},
+			"thinking":    map[string]any{"type": "enabled"},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected %#v, got %#v", want, got)
+	}
+}
+
+func findClaudeExtraFields(opts []model.Option) (string, map[string]string, map[string]any, bool) {
+	var headers map[string]string
+	var extraFields map[string]any
+	for _, opt := range opts {
+		name, gotHeaders, gotExtraFields, ok := extractClaudeImplSpecificPayload(opt)
+		if !ok {
+			continue
+		}
+		if strings.Contains(name, "WithCustomHeaders") {
+			headers = gotHeaders
+		}
+		if strings.Contains(name, "WithExtraFields") {
+			extraFields = gotExtraFields
+		}
+	}
+	if headers == nil && extraFields == nil {
+		return "", nil, nil, false
+	}
+	return "", headers, extraFields, true
 }
 
 func extractClaudeImplSpecificPayload(opt model.Option) (string, map[string]string, map[string]any, bool) {

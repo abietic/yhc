@@ -2,7 +2,9 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/cloudwego/eino-ext/components/model/agenticclaude"
@@ -49,6 +51,7 @@ type CallModelOptions struct {
 	QuerySource      string
 	QueryTracking    *QueryTracking
 	AgentID          string
+	SessionID        string
 	SkipCacheWrite   bool
 	MaxOutputTokens  *int
 	TaskBudget       *TaskBudget
@@ -94,13 +97,11 @@ func CallModel(
 	if toolChoice, allowedToolNames, ok := resolveToolChoice(opts.ToolChoice, opts.ForcedToolName); ok {
 		streamOpts = append(streamOpts, model.WithToolChoice(toolChoice, allowedToolNames...))
 	}
-	if opts.TaskBudget != nil {
-		streamOpts = append(streamOpts,
-			agenticclaude.WithCustomHeaders(map[string]string{
-				claudeAnthropicBetaHeader: claudeTaskBudgetsBetaHeader,
-			}),
-			agenticclaude.WithExtraFields(buildClaudeTaskBudgetExtraFields(opts.TaskBudget)),
-		)
+	if headers := buildClaudeCustomHeaders(opts); len(headers) > 0 {
+		streamOpts = append(streamOpts, agenticclaude.WithCustomHeaders(headers))
+	}
+	if extraFields := buildClaudeExtraFields(opts); len(extraFields) > 0 {
+		streamOpts = append(streamOpts, agenticclaude.WithExtraFields(extraFields))
 	}
 
 	// Stream from the model
@@ -113,6 +114,29 @@ func CallModel(
 		StreamReader: sr,
 		Model:        opts.Model,
 	}, nil
+}
+
+func buildClaudeCustomHeaders(opts CallModelOptions) map[string]string {
+	if opts.TaskBudget == nil {
+		return nil
+	}
+
+	return map[string]string{
+		claudeAnthropicBetaHeader: claudeTaskBudgetsBetaHeader,
+	}
+}
+
+func buildClaudeExtraFields(opts CallModelOptions) map[string]any {
+	var merged map[string]any
+
+	if metadata := buildClaudeMetadata(opts.SessionID); len(metadata) > 0 {
+		merged = mergeExtraFields(merged, map[string]any{"metadata": metadata})
+	}
+	if opts.TaskBudget != nil {
+		merged = mergeExtraFields(merged, buildClaudeTaskBudgetExtraFields(opts.TaskBudget))
+	}
+
+	return merged
 }
 
 func buildClaudeTaskBudgetExtraFields(taskBudget *TaskBudget) map[string]any {
@@ -129,6 +153,72 @@ func buildClaudeTaskBudgetExtraFields(taskBudget *TaskBudget) map[string]any {
 			"task_budget": claudeTaskBudget,
 		},
 	}
+}
+
+func buildClaudeMetadata(sessionID string) map[string]any {
+	extra := parseClaudeExtraMetadataEnv(os.Getenv("CLAUDE_CODE_EXTRA_METADATA"))
+	userIDPayload := make(map[string]any, len(extra)+1)
+	for key, value := range extra {
+		userIDPayload[key] = value
+	}
+	if trimmedSessionID := strings.TrimSpace(sessionID); trimmedSessionID != "" {
+		userIDPayload["session_id"] = trimmedSessionID
+	}
+	if len(userIDPayload) == 0 {
+		return nil
+	}
+
+	encoded, err := json.Marshal(userIDPayload)
+	if err != nil {
+		return nil
+	}
+
+	return map[string]any{
+		"user_id": string(encoded),
+	}
+}
+
+func parseClaudeExtraMetadataEnv(raw string) map[string]any {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+
+	var parsed any
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return nil
+	}
+
+	object, ok := parsed.(map[string]any)
+	if !ok {
+		return nil
+	}
+	return object
+}
+
+func mergeExtraFields(dst map[string]any, src map[string]any) map[string]any {
+	if len(src) == 0 {
+		return dst
+	}
+	if dst == nil {
+		dst = make(map[string]any, len(src))
+	}
+
+	for key, value := range src {
+		if existingMap, ok := dst[key].(map[string]any); ok {
+			if incomingMap, ok := value.(map[string]any); ok {
+				dst[key] = mergeExtraFields(existingMap, incomingMap)
+				continue
+			}
+		}
+
+		if incomingMap, ok := value.(map[string]any); ok {
+			dst[key] = mergeExtraFields(nil, incomingMap)
+			continue
+		}
+		dst[key] = value
+	}
+
+	return dst
 }
 
 func resolveToolChoice(raw string, forcedToolName string) (schema.ToolChoice, []string, bool) {

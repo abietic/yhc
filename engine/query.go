@@ -259,6 +259,7 @@ func queryLoop(
 				QuerySource:      string(querySource),
 				QueryTracking:    toExecutionQueryTracking(queryTracking),
 				AgentID:          getAgentID(toolUseContext),
+				SessionID:        getSessionID(params, toolUseContext),
 				SkipCacheWrite:   skipCacheWrite,
 				MaxOutputTokens:  maxOutputTokensOverride,
 			}
@@ -687,6 +688,15 @@ func getAgentID(ctx *ToolUseContext) string {
 		return ""
 	}
 	return ctx.AgentID
+}
+
+func getSessionID(params QueryParams, ctx *ToolUseContext) string {
+	if ctx != nil {
+		if sessionID := strings.TrimSpace(ctx.SessionID); sessionID != "" {
+			return sessionID
+		}
+	}
+	return strings.TrimSpace(params.SessionID)
 }
 
 func toExecutionQueryTracking(tracking *QueryTracking) *execution.QueryTracking {

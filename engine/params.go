@@ -56,6 +56,7 @@ type ToolExecutor func(ctx context.Context, toolName string, jsonInput string) (
 type QueryParams struct {
 	Messages                []*schema.Message
 	SystemPrompt            *schema.Message
+	SessionID               string
 	UserContext             map[string]string
 	SystemContext           map[string]string
 	CanUseTool              CanUseToolFn
@@ -77,6 +78,7 @@ type QueryParams struct {
 // ToolUseContext carries tool execution context through the loop.
 type ToolUseContext struct {
 	AgentID                 string
+	SessionID               string
 	Options                 *ToolUseOptions
 	AbortController         *AbortController
 	ReadFileState           *FileStateCache

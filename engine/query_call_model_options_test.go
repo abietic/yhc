@@ -43,6 +43,7 @@ func TestQueryPassesExpandedCallModelOptions(t *testing.T) {
 	terminal := Query(ctx, QueryParams{
 		Messages:       []*schema.Message{{Role: schema.User, Content: "hello"}},
 		SystemPrompt:   &schema.Message{Role: schema.System, Content: "You are helpful."},
+		SessionID:      "session-query-test",
 		UserContext:    map[string]string{"cwd": "/tmp/project"},
 		ToolUseContext: toolCtx,
 		FallbackModel:  "fallback-model",
@@ -107,7 +108,47 @@ func TestQueryPassesExpandedCallModelOptions(t *testing.T) {
 	if capturedOpts.AgentID != "" {
 		t.Fatalf("expected empty agent id for top-level turn, got %q", capturedOpts.AgentID)
 	}
+	if capturedOpts.SessionID != "session-query-test" {
+		t.Fatalf("expected session id to be forwarded, got %q", capturedOpts.SessionID)
+	}
 	if len(capturedOpts.Tools) != 1 || capturedOpts.Tools[0].Name != "Bash" {
 		t.Fatalf("expected tool infos to be forwarded, got %#v", capturedOpts.Tools)
+	}
+}
+
+func TestQueryPrefersToolContextSessionIDWhenPresent(t *testing.T) {
+	ctx := context.Background()
+	toolCtx := &ToolUseContext{
+		SessionID: "session-from-toolctx",
+		Options: &ToolUseOptions{
+			MainLoopModel: "main-model",
+		},
+	}
+
+	var capturedOpts execution.CallModelOptions
+	terminal := Query(ctx, QueryParams{
+		Messages:       []*schema.Message{{Role: schema.User, Content: "hello"}},
+		SystemPrompt:   &schema.Message{Role: schema.System, Content: "You are helpful."},
+		SessionID:      "session-from-params",
+		ToolUseContext: toolCtx,
+		QuerySource:    QuerySourceSDK,
+		ChatModel:      &callModelOptionsModel{},
+		Deps: &QueryDeps{
+			UUID: func() string { return "chain-2" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				capturedOpts = opts
+				return &execution.CallModelResult{
+					StreamReader: schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "done"}}),
+					Model:        opts.Model,
+				}, nil
+			},
+		},
+	}, func(QueryEvent) {})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected completed terminal, got %q", terminal.Reason)
+	}
+	if capturedOpts.SessionID != "session-from-toolctx" {
+		t.Fatalf("expected tool-context session id to win, got %q", capturedOpts.SessionID)
 	}
 }
