@@ -20,6 +20,12 @@ type TaskBudget struct {
 	Remaining *int
 }
 
+// QueryTracking carries nested-query lineage through the model-call seam.
+type QueryTracking struct {
+	ChainID string
+	Depth   int
+}
+
 // CallModelOptions holds parameters for the model call.
 type CallModelOptions struct {
 	SystemPrompt     *schema.Message
@@ -32,6 +38,8 @@ type CallModelOptions struct {
 	ToolChoice       string
 	IsNonInteractive bool
 	FallbackModel    string
+	QuerySource      string
+	QueryTracking    *QueryTracking
 	AgentID          string
 	SkipCacheWrite   bool
 	MaxOutputTokens  *int

@@ -103,6 +103,7 @@ func queryLoop(
 		maxOutputTokensOverride := state.MaxOutputTokensOverride
 		stopHookActive := state.StopHookActive
 		toolUseContext := state.ToolUseContext
+		var queryTracking *QueryTracking
 
 		// 1. Skill discovery prefetch (per-iteration, non-blocking)
 		skillPrefetch := &prefetch.SkillPrefetch{}
@@ -113,15 +114,17 @@ func queryLoop(
 
 		// 3. Query tracking
 		if toolUseContext != nil && toolUseContext.QueryTracking == nil {
-			toolUseContext.QueryTracking = &QueryTracking{
+			queryTracking = &QueryTracking{
 				ChainID: deps.UUID(),
 				Depth:   0,
 			}
+			toolUseContext.QueryTracking = queryTracking
 		} else if toolUseContext != nil {
-			toolUseContext.QueryTracking = &QueryTracking{
+			queryTracking = &QueryTracking{
 				ChainID: toolUseContext.QueryTracking.ChainID,
 				Depth:   toolUseContext.QueryTracking.Depth + 1,
 			}
+			toolUseContext.QueryTracking = queryTracking
 		}
 
 		// 4. Message preparation pipeline
@@ -219,16 +222,35 @@ func queryLoop(
 		if params.ChatModel != nil {
 			// Build tool infos for the model
 			toolInfos := make([]*schema.ToolInfo, 0)
+			var thinkingConfig *ThinkingConfig
+			modelName := ""
+			isNonInteractive := false
 			if toolUseContext != nil && toolUseContext.Options != nil {
 				toolInfos = toolUseContext.Options.Tools
+				thinkingConfig = toolUseContext.Options.ThinkingConfig
+				modelName = toolUseContext.Options.MainLoopModel
+				isNonInteractive = toolUseContext.Options.IsNonInteractiveSession
+			}
+
+			modelCtx := ctx
+			if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Ctx != nil {
+				modelCtx = toolUseContext.AbortController.Ctx
 			}
 
 			callOpts := execution.CallModelOptions{
-				SystemPrompt:    systemPrompt,
-				Model:           "",
-				Tools:           toolInfos,
-				AgentID:         getAgentID(toolUseContext),
-				MaxOutputTokens: maxOutputTokensOverride,
+				SystemPrompt:     systemPrompt,
+				UserContext:      userContext,
+				ThinkingConfig:   thinkingConfig,
+				Tools:            toolInfos,
+				Signal:           modelCtx,
+				Model:            modelName,
+				IsNonInteractive: isNonInteractive,
+				FallbackModel:    fallbackModel,
+				QuerySource:      string(querySource),
+				QueryTracking:    toExecutionQueryTracking(queryTracking),
+				AgentID:          getAgentID(toolUseContext),
+				SkipCacheWrite:   skipCacheWrite,
+				MaxOutputTokens:  maxOutputTokensOverride,
 			}
 			if params.TaskBudget != nil {
 				callOpts.TaskBudget = &execution.TaskBudget{
@@ -239,7 +261,7 @@ func queryLoop(
 				}
 			}
 
-			callResult, callErr := deps.CallModel(ctx, params.ChatModel,
+			callResult, callErr := deps.CallModel(modelCtx, params.ChatModel,
 				messagesForQuery, systemPrompt, toolInfos, callOpts)
 			if callErr != nil {
 				// Model call error — yield error message and exit
@@ -285,7 +307,7 @@ func queryLoop(
 					return isToolConcurrencySafe(toolCall, params.ToolRegistry)
 				},
 			})
-			streamResult, streamErr := execution.ProcessStream(ctx,
+			streamResult, streamErr := execution.ProcessStream(modelCtx,
 				callResult.StreamReader, streamingExecutor,
 				func(evt execution.QueryEvent) {
 					engineEvt := QueryEvent{Type: QueryEventType(evt.Type), Message: evt.Message}
@@ -638,6 +660,16 @@ func getAgentID(ctx *ToolUseContext) string {
 		return ""
 	}
 	return ctx.AgentID
+}
+
+func toExecutionQueryTracking(tracking *QueryTracking) *execution.QueryTracking {
+	if tracking == nil {
+		return nil
+	}
+	return &execution.QueryTracking{
+		ChainID: tracking.ChainID,
+		Depth:   tracking.Depth,
+	}
 }
 
 func drainStreamingToolResults(executor *execution.StreamingToolExecutor, ctxDone bool) []*execution.ToolResult {
