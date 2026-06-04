@@ -2,7 +2,11 @@ package execution
 
 import (
 	"context"
+	"reflect"
+	"runtime"
+	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -161,4 +165,118 @@ func TestCallModelDoesNotSetAllowedToolNamesForGenericToolChoice(t *testing.T) {
 	if len(common.AllowedToolNames) != 0 {
 		t.Fatalf("expected generic tool choice to omit allowed-tool-name constraints, got %#v", common.AllowedToolNames)
 	}
+}
+
+func TestCallModelForwardsTaskBudgetIntoClaudeSpecificOptions(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	remaining := 1536
+
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		TaskBudget: &TaskBudget{
+			Total:     4096,
+			Remaining: &remaining,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	common := model.GetCommonOptions(nil, chatModel.streamOptions...)
+	if common.Model != nil || common.MaxTokens != nil || common.ToolChoice != nil || common.AgenticToolChoice != nil {
+		t.Fatalf("expected task-budget forwarding to use impl-specific provider options only, got common=%#v", common)
+	}
+
+	var headers map[string]string
+	var extraFields map[string]any
+	for _, opt := range chatModel.streamOptions {
+		name, gotHeaders, gotExtraFields, ok := extractClaudeImplSpecificPayload(opt)
+		if !ok {
+			continue
+		}
+		if strings.Contains(name, "WithCustomHeaders") {
+			headers = gotHeaders
+		}
+		if strings.Contains(name, "WithExtraFields") {
+			extraFields = gotExtraFields
+		}
+	}
+
+	if headers == nil {
+		t.Fatal("expected Claude custom-header option to be forwarded")
+	}
+	if headers[claudeAnthropicBetaHeader] != claudeTaskBudgetsBetaHeader {
+		t.Fatalf("expected task-budget beta header %q, got %#v", claudeTaskBudgetsBetaHeader, headers)
+	}
+
+	if extraFields == nil {
+		t.Fatal("expected Claude extra-fields option to be forwarded")
+	}
+	want := buildClaudeTaskBudgetExtraFields(&TaskBudget{Total: 4096, Remaining: &remaining})
+	if !reflect.DeepEqual(extraFields, want) {
+		t.Fatalf("expected task-budget extra fields %#v, got %#v", want, extraFields)
+	}
+	if got := extraFields["output_config"]; !reflect.DeepEqual(got, want["output_config"]) {
+		t.Fatalf("expected output_config %#v, got %#v", want["output_config"], got)
+	}
+}
+
+func TestBuildClaudeTaskBudgetExtraFieldsOmitsRemainingWhenUnset(t *testing.T) {
+	got := buildClaudeTaskBudgetExtraFields(&TaskBudget{Total: 2048})
+	want := map[string]any{
+		"output_config": map[string]any{
+			"task_budget": map[string]any{
+				"type":  "tokens",
+				"total": 2048,
+			},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected %#v, got %#v", want, got)
+	}
+}
+
+func extractClaudeImplSpecificPayload(opt model.Option) (string, map[string]string, map[string]any, bool) {
+	field := reflect.ValueOf(&opt).Elem().FieldByName("implSpecificOptFn")
+	if !field.IsValid() {
+		return "", nil, nil, false
+	}
+	field = reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem()
+	if field.IsNil() {
+		return "", nil, nil, false
+	}
+
+	fn := field.Interface()
+	fnValue := reflect.ValueOf(fn)
+	fnType := fnValue.Type()
+	if fnType.Kind() != reflect.Func || fnType.NumIn() != 1 || !strings.Contains(fnType.In(0).String(), "agenticclaude.claudeOptions") {
+		return "", nil, nil, false
+	}
+
+	arg := reflect.New(fnType.In(0).Elem())
+	fnValue.Call([]reflect.Value{arg})
+	payload := arg.Elem()
+
+	var headers map[string]string
+	if headerField := payload.FieldByName("customHeaders"); headerField.IsValid() {
+		headerField = reflect.NewAt(headerField.Type(), unsafe.Pointer(headerField.UnsafeAddr())).Elem()
+		if !headerField.IsNil() {
+			headers = headerField.Interface().(map[string]string)
+		}
+	}
+
+	var extraFields map[string]any
+	if extraField := payload.FieldByName("extraFields"); extraField.IsValid() {
+		extraField = reflect.NewAt(extraField.Type(), unsafe.Pointer(extraField.UnsafeAddr())).Elem()
+		if !extraField.IsNil() {
+			extraFields = extraField.Interface().(map[string]any)
+		}
+	}
+
+	name := ""
+	if runtimeFn := runtime.FuncForPC(fnValue.Pointer()); runtimeFn != nil {
+		name = runtimeFn.Name()
+	}
+
+	return name, headers, extraFields, true
 }

@@ -5,8 +5,14 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cloudwego/eino-ext/components/model/agenticclaude"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+)
+
+const (
+	claudeAnthropicBetaHeader   = "anthropic-beta"
+	claudeTaskBudgetsBetaHeader = "task-budgets-2026-03-13"
 )
 
 // CallModelResult wraps the result of a model call.
@@ -78,7 +84,7 @@ func CallModel(
 		}
 	}
 
-	streamOpts := make([]model.Option, 0, 4)
+	streamOpts := make([]model.Option, 0, 6)
 	if name := strings.TrimSpace(opts.Model); name != "" {
 		streamOpts = append(streamOpts, model.WithModel(name))
 	}
@@ -87,6 +93,14 @@ func CallModel(
 	}
 	if toolChoice, allowedToolNames, ok := resolveToolChoice(opts.ToolChoice, opts.ForcedToolName); ok {
 		streamOpts = append(streamOpts, model.WithToolChoice(toolChoice, allowedToolNames...))
+	}
+	if opts.TaskBudget != nil {
+		streamOpts = append(streamOpts,
+			agenticclaude.WithCustomHeaders(map[string]string{
+				claudeAnthropicBetaHeader: claudeTaskBudgetsBetaHeader,
+			}),
+			agenticclaude.WithExtraFields(buildClaudeTaskBudgetExtraFields(opts.TaskBudget)),
+		)
 	}
 
 	// Stream from the model
@@ -99,6 +113,22 @@ func CallModel(
 		StreamReader: sr,
 		Model:        opts.Model,
 	}, nil
+}
+
+func buildClaudeTaskBudgetExtraFields(taskBudget *TaskBudget) map[string]any {
+	claudeTaskBudget := map[string]any{
+		"type":  "tokens",
+		"total": taskBudget.Total,
+	}
+	if taskBudget.Remaining != nil {
+		claudeTaskBudget["remaining"] = *taskBudget.Remaining
+	}
+
+	return map[string]any{
+		"output_config": map[string]any{
+			"task_budget": claudeTaskBudget,
+		},
+	}
 }
 
 func resolveToolChoice(raw string, forcedToolName string) (schema.ToolChoice, []string, bool) {
