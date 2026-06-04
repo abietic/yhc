@@ -320,3 +320,103 @@ func TestQueryPostToolFailureHookRunsAfterError(t *testing.T) {
 		t.Fatalf("expected tool error result, got %#v", toolMsg)
 	}
 }
+
+func TestQueryPreToolPreventContinuationEmitsHookStoppedAttachment(t *testing.T) {
+	ctx := context.Background()
+	model := &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`}
+	maxTurns := 4
+	hookExec := hooks.NewExecutor()
+	hookExec.RegisterPreTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any) *hooks.PreToolHookResult {
+		return &hooks.PreToolHookResult{PreventContinuation: true, StopReason: "pre stop reason"}
+	})
+
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "run pwd"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    model,
+		HookExecutor: hookExec,
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+			return "ok", nil
+		},
+	})
+
+	if terminal.Reason != TerminalHookStopped {
+		t.Fatalf("expected terminal hook_stopped, got %q", terminal.Reason)
+	}
+	var toolMsg *schema.Message
+	var attachment *schema.Message
+	for _, evt := range events {
+		switch evt.Type {
+		case EventToolResult:
+			toolMsg = evt.ToolResultMessage
+		case EventAttachment:
+			if evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil && evt.AttachmentMessage.Extra["attachment_kind"] == "hook_stopped_continuation" {
+				attachment = evt.AttachmentMessage
+			}
+		}
+	}
+	if toolMsg == nil || toolMsg.Content != "ok" {
+		t.Fatalf("expected tool result before hook-stopped attachment, got %#v", toolMsg)
+	}
+	if attachment == nil {
+		t.Fatal("expected hook-stopped continuation attachment")
+	}
+	if attachment.Content != "pre stop reason" {
+		t.Fatalf("expected pre-tool stop reason, got %#v", attachment)
+	}
+	if attachment.Extra["hook_name"] != "PreToolUse:Bash" || attachment.Extra["hook_event"] != "PreToolUse" || attachment.Extra["tool_use_id"] != "call_1" {
+		t.Fatalf("unexpected hook-stopped continuation metadata: %#v", attachment.Extra)
+	}
+}
+
+func TestQueryPostToolPreventContinuationEmitsHookStoppedAttachment(t *testing.T) {
+	ctx := context.Background()
+	model := &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`}
+	maxTurns := 4
+	hookExec := hooks.NewExecutor()
+	hookExec.RegisterPostTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any, result string) *hooks.PostToolHookResult {
+		return &hooks.PostToolHookResult{PreventContinuation: true, StopReason: "post stop reason"}
+	})
+
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "run pwd"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    model,
+		HookExecutor: hookExec,
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+			return "ok", nil
+		},
+	})
+
+	if terminal.Reason != TerminalHookStopped {
+		t.Fatalf("expected terminal hook_stopped, got %q", terminal.Reason)
+	}
+	var toolMsg *schema.Message
+	var attachment *schema.Message
+	for _, evt := range events {
+		switch evt.Type {
+		case EventToolResult:
+			toolMsg = evt.ToolResultMessage
+		case EventAttachment:
+			if evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil && evt.AttachmentMessage.Extra["attachment_kind"] == "hook_stopped_continuation" {
+				attachment = evt.AttachmentMessage
+			}
+		}
+	}
+	if toolMsg == nil || toolMsg.Content != "ok" {
+		t.Fatalf("expected tool result before hook-stopped attachment, got %#v", toolMsg)
+	}
+	if attachment == nil {
+		t.Fatal("expected hook-stopped continuation attachment")
+	}
+	if attachment.Content != "post stop reason" {
+		t.Fatalf("expected post-tool stop reason, got %#v", attachment)
+	}
+	if attachment.Extra["hook_name"] != "PostToolUse:Bash" || attachment.Extra["hook_event"] != "PostToolUse" || attachment.Extra["tool_use_id"] != "call_1" {
+		t.Fatalf("unexpected hook-stopped continuation metadata: %#v", attachment.Extra)
+	}
+}

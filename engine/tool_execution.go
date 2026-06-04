@@ -40,6 +40,8 @@ func executeToolCall(
 	outcome := &toolExecutionOutcome{}
 	currentInput := cloneInputMap(input)
 	inputChanged := false
+	preToolPreventContinuation := false
+	preToolStopReason := ""
 
 	if hookExecutor != nil {
 		preResult := hookExecutor.ExecutePreTool(ctx, toolName, toolUseID, cloneInputMap(currentInput))
@@ -51,6 +53,8 @@ func executeToolCall(
 			}
 			if preResult.PreventContinuation {
 				outcome.PreventContinuation = true
+				preToolPreventContinuation = true
+				preToolStopReason = preResult.StopReason
 			}
 			if preResult.Stop {
 				reason := preResult.StopReason
@@ -109,17 +113,42 @@ func executeToolCall(
 	}
 
 	finalResult := result
+	postToolAttachments := make([]*schema.Message, 0)
+	postToolPreventContinuation := false
+	postToolStopReason := ""
 	if hookExecutor != nil {
 		postResult := hookExecutor.ExecutePostTool(ctx, toolName, toolUseID, cloneInputMap(currentInput), finalResult)
 		if postResult != nil {
 			if postResult.ReplaceResult {
 				finalResult = postResult.UpdatedResult
 			}
-			outcome.AfterResults = append(outcome.AfterResults, postResult.Attachments...)
+			postToolAttachments = append(postToolAttachments, postResult.Attachments...)
 			if postResult.PreventContinuation {
 				outcome.PreventContinuation = true
+				postToolPreventContinuation = true
+				postToolStopReason = postResult.StopReason
 			}
 		}
+	}
+
+	if preToolPreventContinuation {
+		outcome.AfterResults = append(outcome.AfterResults, newHookStoppedContinuationMessage(
+			toolName,
+			toolUseID,
+			"PreToolUse",
+			preToolStopReason,
+			"Execution stopped by hook",
+		))
+	}
+	outcome.AfterResults = append(outcome.AfterResults, postToolAttachments...)
+	if postToolPreventContinuation {
+		outcome.AfterResults = append(outcome.AfterResults, newHookStoppedContinuationMessage(
+			toolName,
+			toolUseID,
+			"PostToolUse",
+			postToolStopReason,
+			"Execution stopped by PostToolUse hook",
+		))
 	}
 
 	outcome.Result = newToolResultMessage(toolCall, finalResult, false)
@@ -164,6 +193,24 @@ func newToolResultMessage(toolCall *schema.ToolCall, content string, isError boo
 		msg.Extra = map[string]any{"is_error": true}
 	}
 	return msg
+}
+
+func newHookStoppedContinuationMessage(toolName, toolUseID, hookEvent, stopReason, fallback string) *schema.Message {
+	message := stopReason
+	if message == "" {
+		message = fallback
+	}
+	return &schema.Message{
+		Role:    schema.User,
+		Content: message,
+		Extra: map[string]any{
+			"is_meta":         true,
+			"attachment_kind": "hook_stopped_continuation",
+			"hook_name":       fmt.Sprintf("%s:%s", hookEvent, toolName),
+			"hook_event":      hookEvent,
+			"tool_use_id":     toolUseID,
+		},
+	}
 }
 
 func formatPermissionDenied(toolName, reason string) string {

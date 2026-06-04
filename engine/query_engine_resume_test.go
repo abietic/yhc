@@ -684,6 +684,71 @@ func TestQueryEngineCheckpointsStopHookBlockingMessagesBeforeRetryTurnFinishes(t
 	_ = drainEngineEvents(t, events)
 }
 
+func TestQueryEngineCheckpointsHookStoppedContinuationAttachmentBeforeTurnEnds(t *testing.T) {
+	dir := t.TempDir()
+	model := &checkpointToolThenBlockModel{
+		called:  make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	hookExec := hooks.NewExecutor()
+	hookExec.RegisterPostTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any, result string) *hooks.PostToolHookResult {
+		return &hooks.PostToolHookResult{PreventContinuation: true, StopReason: "post tool requested stop"}
+	})
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-hook-stopped-continuation",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+		MaxTurns:           4,
+		ChatModel:          model,
+		HookExecutor:       hookExec,
+	})
+	eng.toolRegistry = nil
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, _ := eng.SubmitMessage(ctx, "run a command")
+	attachmentEvt := waitForEngineEvent(t, events, func(evt QueryEvent) bool {
+		return evt.Type == EventAttachment && evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil && evt.AttachmentMessage.Extra["attachment_kind"] == "hook_stopped_continuation"
+	}, "timed out waiting for hook-stopped continuation attachment")
+	if attachmentEvt.AttachmentMessage.Content != "post tool requested stop" {
+		t.Fatalf("expected hook-stopped attachment content, got %#v", attachmentEvt.AttachmentMessage)
+	}
+
+	reloaded := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-hook-stopped-continuation",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+	})
+	msgs := reloaded.GetMessages()
+	if len(msgs) != 4 {
+		t.Fatalf("expected reload to include hook-stopped continuation checkpoint state, got %#v", msgs)
+	}
+	if msgs[0].Role != schema.User || msgs[0].Content != "run a command" {
+		t.Fatalf("unexpected checkpointed user message: %#v", msgs[0])
+	}
+	if msgs[1].Role != schema.Assistant || len(msgs[1].ToolCalls) != 1 {
+		t.Fatalf("expected checkpointed assistant tool call, got %#v", msgs[1])
+	}
+	if msgs[2].Role != schema.Tool || msgs[2].ToolCallID != "call_checkpoint_1" {
+		t.Fatalf("expected checkpointed tool result before hook-stopped attachment, got %#v", msgs[2])
+	}
+	if msgs[3].Extra == nil || msgs[3].Extra["attachment_kind"] != "hook_stopped_continuation" {
+		t.Fatalf("expected hook-stopped metadata after reload, got %#v", msgs[3])
+	}
+	if msgs[3].Extra["hook_name"] != "PostToolUse:Bash" || msgs[3].Extra["hook_event"] != "PostToolUse" || msgs[3].Extra["tool_use_id"] != "call_checkpoint_1" {
+		t.Fatalf("expected hook-stopped metadata to survive reload, got %#v", msgs[3].Extra)
+	}
+	if msgs[3].Content != "post tool requested stop" {
+		t.Fatalf("expected persisted hook-stopped continuation message after reload, got %#v", msgs[3])
+	}
+
+	close(model.release)
+	cancel()
+	_ = drainEngineEvents(t, events)
+}
+
 type maxTurnsToolThenBlockModel struct {
 	streamCalls int
 	release     chan struct{}
