@@ -77,7 +77,10 @@ func queryLoop(
 	queueManager := queue.NewManager()
 	attachmentProcessor := attachments.NewProcessor()
 	memPrefetch := &prefetch.MemoryPrefetch{}
-	tokenBudget := budget.NewTokenBudget(200000)
+	tokenBudget := params.TokenBudgetTracker
+	if tokenBudget == nil {
+		tokenBudget = budget.NewTokenBudget(200000)
+	}
 
 	// Initialize state (mirrors query.ts:268-279)
 	state := &QueryState{
@@ -499,8 +502,9 @@ func queryLoop(
 				nudge := &schema.Message{
 					Role:    schema.User,
 					Content: budgetDecision.NudgeMessage,
-					Extra:   map[string]any{"is_meta": true},
+					Extra:   map[string]any{"is_meta": true, "attachment_kind": "token_budget_continuation"},
 				}
+				yield(QueryEvent{Type: EventAttachment, AttachmentMessage: nudge})
 				newMessages := make([]*schema.Message, 0)
 				newMessages = append(newMessages, messagesForQuery...)
 				newMessages = append(newMessages, assistantMessages...)

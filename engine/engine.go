@@ -10,6 +10,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/budget"
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
@@ -47,6 +48,7 @@ type QueryEngineConfig struct {
 	MaxTurns           int
 	MaxBudgetUSD       float64
 	TaskBudget         *TaskBudget
+	TokenBudgetTracker *budget.TokenBudget
 	JSONSchema         map[string]any
 	Clock              func() time.Time
 	CanUseTool         CanUseToolFn
@@ -141,20 +143,21 @@ func (e *QueryEngine) SubmitMessage(
 
 		maxTurns := e.config.MaxTurns
 		params := QueryParams{
-			Messages:       baseMessages,
-			SystemPrompt:   systemPrompt,
-			UserContext:    userContext,
-			SystemContext:  systemContext,
-			CanUseTool:     e.wrappedCanUseTool,
-			ToolUseContext: toolCtx,
-			FallbackModel:  e.config.FallbackModel,
-			QuerySource:    QuerySourceSDK,
-			MaxTurns:       &maxTurns,
-			TaskBudget:     e.config.TaskBudget,
-			ChatModel:      e.config.ChatModel,
-			ToolRegistry:   e.toolRegistry,
-			ToolExecutor:   e.toolExecutor,
-			HookExecutor:   e.config.HookExecutor,
+			Messages:           baseMessages,
+			SystemPrompt:       systemPrompt,
+			UserContext:        userContext,
+			SystemContext:      systemContext,
+			CanUseTool:         e.wrappedCanUseTool,
+			ToolUseContext:     toolCtx,
+			FallbackModel:      e.config.FallbackModel,
+			QuerySource:        QuerySourceSDK,
+			MaxTurns:           &maxTurns,
+			TaskBudget:         e.config.TaskBudget,
+			TokenBudgetTracker: e.config.TokenBudgetTracker,
+			ChatModel:          e.config.ChatModel,
+			ToolRegistry:       e.toolRegistry,
+			ToolExecutor:       e.toolExecutor,
+			HookExecutor:       e.config.HookExecutor,
 		}
 
 		compactBoundaryCheckpointPending := false

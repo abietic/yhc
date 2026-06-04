@@ -9,6 +9,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/budget"
 	"github.com/abietic/yhc/engine/hooks"
 )
 
@@ -487,6 +488,98 @@ func TestQueryEngineCheckpointsMaxOutputRecoveryMessageBeforeContinuationFinishe
 	}
 	if !strings.Contains(msgs[1].Content, "Output token limit hit") {
 		t.Fatalf("expected persisted recovery prompt after reload, got %#v", msgs[1])
+	}
+
+	close(model.release)
+	cancel()
+	_ = drainEngineEvents(t, events)
+}
+
+type tokenBudgetContinueThenBlockModel struct {
+	callCount  int
+	secondCall chan struct{}
+	release    chan struct{}
+}
+
+func (m *tokenBudgetContinueThenBlockModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *tokenBudgetContinueThenBlockModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	m.callCount++
+	if m.secondCall == nil {
+		m.secondCall = make(chan struct{})
+	}
+	if m.release == nil {
+		m.release = make(chan struct{})
+	}
+	if m.callCount == 1 {
+		return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "first assistant"}}), nil
+	}
+	sr, sw := schema.Pipe[*schema.Message](1)
+	go func() {
+		defer sw.Close()
+		close(m.secondCall)
+		<-m.release
+	}()
+	return sr, nil
+}
+
+func TestQueryEngineCheckpointsTokenBudgetNudgeBeforeContinuationFinishes(t *testing.T) {
+	dir := t.TempDir()
+	model := &tokenBudgetContinueThenBlockModel{
+		secondCall: make(chan struct{}),
+		release:    make(chan struct{}),
+	}
+	tracker := budget.NewTokenBudget(100000)
+	tracker.RecordInput(60000)
+	tracker.RecordOutput(40000)
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-token-budget-nudge",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+		MaxTurns:           4,
+		ChatModel:          model,
+		TokenBudgetTracker: tracker,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, _ := eng.SubmitMessage(ctx, "hello")
+	nudgeEvt := waitForEngineEvent(t, events, func(evt QueryEvent) bool {
+		return evt.Type == EventAttachment && evt.AttachmentMessage != nil && evt.AttachmentMessage.Content == "Output token budget consumed. Break remaining work into smaller pieces."
+	}, "timed out waiting for token-budget nudge")
+	if nudgeEvt.AttachmentMessage.Extra == nil || nudgeEvt.AttachmentMessage.Extra["attachment_kind"] != "token_budget_continuation" {
+		t.Fatalf("expected token-budget nudge metadata, got %#v", nudgeEvt.AttachmentMessage)
+	}
+	select {
+	case <-model.secondCall:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for continuation turn to start after token-budget nudge")
+	}
+
+	reloaded := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "session-token-budget-nudge",
+		TranscriptDir:      filepath.Join(dir, "transcripts"),
+		CWD:                dir,
+		CustomSystemPrompt: "You are helpful.",
+	})
+	msgs := reloaded.GetMessages()
+	if len(msgs) != 3 {
+		t.Fatalf("expected reload to include token-budget continuation state, got %#v", msgs)
+	}
+	if msgs[0].Role != schema.User || msgs[0].Content != "hello" {
+		t.Fatalf("unexpected persisted user message: %#v", msgs[0])
+	}
+	if msgs[1].Role != schema.Assistant || msgs[1].Content != "first assistant" {
+		t.Fatalf("expected first assistant before continuation, got %#v", msgs[1])
+	}
+	if msgs[2].Extra == nil || msgs[2].Extra["attachment_kind"] != "token_budget_continuation" {
+		t.Fatalf("expected token-budget continuation metadata after reload, got %#v", msgs[2])
+	}
+	if msgs[2].Content != "Output token budget consumed. Break remaining work into smaller pieces." {
+		t.Fatalf("expected persisted token-budget nudge after reload, got %#v", msgs[2])
 	}
 
 	close(model.release)

@@ -5,6 +5,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/budget"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/tools"
@@ -65,6 +66,7 @@ type QueryParams struct {
 	MaxTurns                *int
 	SkipCacheWrite          bool
 	TaskBudget              *TaskBudget
+	TokenBudgetTracker      *budget.TokenBudget
 	Deps                    *QueryDeps
 	ChatModel               model.BaseChatModel
 	ToolRegistry            *tools.Registry
