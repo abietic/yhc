@@ -1,0 +1,546 @@
+// Package session provides session listing, metadata extraction, and storage
+// path management. Mirrors the reference listSessionsImpl.ts and
+// sessionStoragePortable.ts behavior.
+//
+// This is a partial port: it implements the core listing/metadata extraction
+// behavior compatible with the existing transcript persistence format
+// (engine/transcript/persist.go). The existing format uses JSONL entries with
+// {timestamp, kind, message, replacements} fields. This module also recognizes
+// extended metadata entries (custom-title, tag, last-prompt, git-branch, cwd)
+// for forward compatibility with the reference's richer entry types.
+package session
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// liteReadBufSize is the head/tail read buffer size for lightweight metadata
+// extraction. Mirrors LITE_READ_BUF_SIZE (64KB) from the reference.
+const liteReadBufSize = 65536
+
+// maxSanitizedLength is the maximum path component length before hash truncation.
+// Mirrors MAX_SANITIZED_LENGTH from the reference.
+const maxSanitizedLength = 200
+
+// SessionInfo holds metadata about a session extracted from stat + head/tail reads.
+// Mirrors the reference SessionInfo type from listSessionsImpl.ts.
+type SessionInfo struct {
+	SessionID    string
+	Summary      string
+	LastModified time.Time
+	FileSize     int64
+	CustomTitle  string
+	FirstPrompt  string
+	GitBranch    string
+	CWD          string
+	Tag          string
+	CreatedAt    time.Time
+}
+
+// ListOptions configures session listing behavior.
+type ListOptions struct {
+	// Dir is the project directory to list sessions for.
+	// When empty, uses the transcript directory directly.
+	Dir string
+	// Limit is the maximum number of sessions to return. 0 means no limit.
+	Limit int
+	// Offset is the number of sessions to skip for pagination.
+	Offset int
+	// TranscriptDir overrides the default session storage directory.
+	// When set, sessions are listed from this directory directly.
+	TranscriptDir string
+}
+
+// ListSessions returns session metadata sorted by last-modified descending.
+// It scans the transcript directory for .jsonl session files, extracts
+// metadata from each via lightweight head/tail reads, and applies
+// pagination. Mirrors listSessionsImpl from the reference.
+func ListSessions(opts ListOptions) ([]SessionInfo, error) {
+	dir := opts.TranscriptDir
+	if dir == "" {
+		dir = GetSessionDir(opts.Dir)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read session dir: %w", err)
+	}
+
+	// Collect candidates: stat each .jsonl file with a valid UUID name.
+	type candidate struct {
+		sessionID string
+		path      string
+		mtime     time.Time
+		size      int64
+	}
+
+	var candidates []candidate
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".jsonl") {
+			continue
+		}
+		sessionID := strings.TrimSuffix(name, ".jsonl")
+		if !isValidUUID(sessionID) {
+			continue
+		}
+
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if info.Size() == 0 {
+			continue
+		}
+
+		candidates = append(candidates, candidate{
+			sessionID: sessionID,
+			path:      filepath.Join(dir, name),
+			mtime:     info.ModTime(),
+			size:      info.Size(),
+		})
+	}
+
+	// Sort by mtime descending (newest first), then sessionID descending for stable order.
+	sort.Slice(candidates, func(i, j int) bool {
+		if !candidates[i].mtime.Equal(candidates[j].mtime) {
+			return candidates[i].mtime.After(candidates[j].mtime)
+		}
+		return candidates[i].sessionID > candidates[j].sessionID
+	})
+
+	// Apply offset.
+	if opts.Offset > 0 {
+		if opts.Offset >= len(candidates) {
+			return nil, nil
+		}
+		candidates = candidates[opts.Offset:]
+	}
+
+	// Apply limit.
+	if opts.Limit > 0 && len(candidates) > opts.Limit {
+		candidates = candidates[:opts.Limit]
+	}
+
+	// Read metadata from each candidate.
+	var sessions []SessionInfo
+	for _, c := range candidates {
+		info, err := ReadSessionLite(c.path)
+		if err != nil || info == nil {
+			continue
+		}
+		// Use stat mtime as the authoritative last-modified time.
+		info.LastModified = c.mtime
+		info.FileSize = c.size
+		info.SessionID = c.sessionID
+		sessions = append(sessions, *info)
+	}
+
+	return sessions, nil
+}
+
+// GetSessionDir returns the standard session storage directory path.
+// When projectPath is provided, uses ~/.claude/projects/<sanitized-path>/.
+// Falls back to a configurable transcript directory via environment variable
+// CLAUDE_TRANSCRIPT_DIR, or the default ~/.claude/projects/<sanitized-cwd>/.
+func GetSessionDir(projectPath string) string {
+	if projectPath == "" {
+		// Check for configurable transcript dir.
+		if dir := os.Getenv("CLAUDE_TRANSCRIPT_DIR"); dir != "" {
+			return dir
+		}
+		// Fall back to current directory as project path.
+		cwd, err := os.Getwd()
+		if err != nil {
+			cwd = "."
+		}
+		projectPath = cwd
+	}
+
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		homeDir = "."
+	}
+
+	projectsDir := filepath.Join(homeDir, ".claude", "projects")
+	return filepath.Join(projectsDir, SanitizeProjectPath(projectPath))
+}
+
+// SanitizeProjectPath converts an absolute project path to a safe directory name.
+// Replaces all non-alphanumeric characters with hyphens. For paths exceeding
+// maxSanitizedLength, truncates and appends a hash suffix for uniqueness.
+// Mirrors sanitizePath from sessionStoragePortable.ts.
+func SanitizeProjectPath(name string) string {
+	sanitized := nonAlphanumericRe.ReplaceAllString(name, "-")
+	if len(sanitized) <= maxSanitizedLength {
+		return sanitized
+	}
+	hash := djb2Hash(name)
+	return sanitized[:maxSanitizedLength] + "-" + strconv.FormatUint(uint64(hash), 36)
+}
+
+// ReadSessionLite reads only the first and last portions of a session file
+// to extract metadata without parsing the entire file. For small files
+// (<=liteReadBufSize), reads the full content. Returns nil if the session
+// should be filtered out (e.g., sidechain sessions, metadata-only sessions
+// with no extractable summary).
+// Mirrors readSessionLite + parseSessionInfoFromLite from the reference.
+func ReadSessionLite(filePath string) (*SessionInfo, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	stat, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if stat.Size() == 0 {
+		return nil, nil
+	}
+
+	fileSize := stat.Size()
+
+	// Read head.
+	headBuf := make([]byte, liteReadBufSize)
+	headN, err := f.ReadAt(headBuf, 0)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	head := string(headBuf[:headN])
+
+	// Read tail (same as head for small files).
+	tail := head
+	tailOffset := fileSize - int64(liteReadBufSize)
+	if tailOffset > 0 {
+		tailBuf := make([]byte, liteReadBufSize)
+		tailN, err := f.ReadAt(tailBuf, tailOffset)
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		tail = string(tailBuf[:tailN])
+	}
+
+	return parseSessionInfo(head, tail, stat), nil
+}
+
+// parseSessionInfo extracts SessionInfo fields from head/tail content and file stat.
+// Mirrors parseSessionInfoFromLite from the reference.
+func parseSessionInfo(head, tail string, stat os.FileInfo) *SessionInfo {
+	// Check for sidechain sessions (first line).
+	firstNewline := strings.IndexByte(head, '\n')
+	firstLine := head
+	if firstNewline >= 0 {
+		firstLine = head[:firstNewline]
+	}
+	if strings.Contains(firstLine, `"isSidechain":true`) ||
+		strings.Contains(firstLine, `"isSidechain": true`) {
+		return nil
+	}
+
+	info := &SessionInfo{
+		LastModified: stat.ModTime(),
+		FileSize:     stat.Size(),
+	}
+
+	// Extract custom title (last occurrence in tail, then head).
+	info.CustomTitle = extractLastJSONStringField(tail, "customTitle")
+	if info.CustomTitle == "" {
+		info.CustomTitle = extractLastJSONStringField(head, "customTitle")
+	}
+	// Fall back to AI title.
+	if info.CustomTitle == "" {
+		info.CustomTitle = extractLastJSONStringField(tail, "aiTitle")
+		if info.CustomTitle == "" {
+			info.CustomTitle = extractLastJSONStringField(head, "aiTitle")
+		}
+	}
+
+	// Extract first prompt from head.
+	info.FirstPrompt = extractFirstPromptFromHead(head)
+
+	// Extract createdAt from first entry's timestamp.
+	firstTimestamp := extractJSONStringField(head, "timestamp")
+	if firstTimestamp != "" {
+		if t, err := time.Parse(time.RFC3339Nano, firstTimestamp); err == nil {
+			info.CreatedAt = t
+		} else if t, err := time.Parse(time.RFC3339, firstTimestamp); err == nil {
+			info.CreatedAt = t
+		}
+	}
+
+	// Build summary: customTitle > lastPrompt > summary > firstPrompt.
+	info.Summary = info.CustomTitle
+	if info.Summary == "" {
+		info.Summary = extractLastJSONStringField(tail, "lastPrompt")
+	}
+	if info.Summary == "" {
+		info.Summary = extractLastJSONStringField(tail, "summary")
+	}
+	if info.Summary == "" {
+		info.Summary = info.FirstPrompt
+	}
+
+	// Skip metadata-only sessions with no summary.
+	if info.Summary == "" {
+		return nil
+	}
+
+	// Extract git branch.
+	info.GitBranch = extractLastJSONStringField(tail, "gitBranch")
+	if info.GitBranch == "" {
+		info.GitBranch = extractJSONStringField(head, "gitBranch")
+	}
+
+	// Extract CWD.
+	info.CWD = extractJSONStringField(head, "cwd")
+
+	// Extract tag (scoped to {"type":"tag"} lines to avoid collision).
+	info.Tag = extractTagFromLines(tail)
+
+	return info
+}
+
+// extractTagFromLines searches for the last {"type":"tag"} line and extracts
+// the tag field. This avoids collision with tool_use inputs containing tag params.
+func extractTagFromLines(text string) string {
+	lines := strings.Split(text, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.HasPrefix(lines[i], `{"type":"tag"`) {
+			if tag := extractLastJSONStringField(lines[i], "tag"); tag != "" {
+				return tag
+			}
+		}
+	}
+	return ""
+}
+
+// extractFirstPromptFromHead extracts the first meaningful user prompt from
+// the JSONL head chunk. Skips tool_result messages, isMeta, isCompactSummary,
+// and auto-generated patterns. Mirrors extractFirstPromptFromHead from
+// sessionStoragePortable.ts.
+func extractFirstPromptFromHead(head string) string {
+	start := 0
+	for start < len(head) {
+		newlineIdx := strings.IndexByte(head[start:], '\n')
+		var line string
+		if newlineIdx >= 0 {
+			line = head[start : start+newlineIdx]
+			start = start + newlineIdx + 1
+		} else {
+			line = head[start:]
+			start = len(head)
+		}
+
+		// Only process user messages.
+		if !strings.Contains(line, `"type":"user"`) &&
+			!strings.Contains(line, `"type": "user"`) {
+			// Also check for the existing Go format which uses "kind":"user".
+			if !strings.Contains(line, `"kind":"user"`) &&
+				!strings.Contains(line, `"kind": "user"`) {
+				continue
+			}
+		}
+
+		// Skip tool_result messages.
+		if strings.Contains(line, `"tool_result"`) {
+			continue
+		}
+		// Skip isMeta messages.
+		if strings.Contains(line, `"isMeta":true`) || strings.Contains(line, `"isMeta": true`) {
+			continue
+		}
+		// Skip compact summary messages.
+		if strings.Contains(line, `"isCompactSummary":true`) || strings.Contains(line, `"isCompactSummary": true`) {
+			continue
+		}
+
+		// Try to parse and extract text content.
+		text := extractUserTextFromLine(line)
+		if text == "" {
+			continue
+		}
+
+		// Flatten newlines and trim.
+		result := strings.Join(strings.Fields(text), " ")
+		if result == "" {
+			continue
+		}
+
+		// Skip non-meaningful messages (XML tags, interrupt markers).
+		if skipFirstPromptPattern.MatchString(result) {
+			continue
+		}
+
+		// Truncate to 200 chars.
+		if len(result) > 200 {
+			result = result[:200] + "\u2026"
+		}
+
+		return result
+	}
+	return ""
+}
+
+// extractUserTextFromLine extracts the text content from a user message JSONL line.
+// Handles both the reference format (type/message/content) and the existing Go
+// format (kind/message with Role/Content fields from eino schema).
+func extractUserTextFromLine(line string) string {
+	// Quick extraction: try to find text content without full JSON parse.
+	// For the existing Go format, message content is in message.Content array.
+	var entry struct {
+		Kind    string          `json:"kind"`
+		Type    string          `json:"type"`
+		Message json.RawMessage `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(line), &entry); err != nil {
+		return ""
+	}
+
+	// Parse the message field.
+	var msg struct {
+		Content json.RawMessage `json:"content"`
+		Role    string          `json:"role"`
+	}
+	if err := json.Unmarshal(entry.Message, &msg); err != nil {
+		return ""
+	}
+
+	// Try content as string.
+	var strContent string
+	if err := json.Unmarshal(msg.Content, &strContent); err == nil {
+		return strContent
+	}
+
+	// Try content as array of content blocks.
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(msg.Content, &blocks); err == nil {
+		for _, b := range blocks {
+			if b.Type == "text" && b.Text != "" {
+				return b.Text
+			}
+		}
+	}
+
+	return ""
+}
+
+// extractJSONStringField extracts the first occurrence of a JSON string field
+// from raw text without full parsing. Looks for "key":"value" patterns.
+// Mirrors extractJsonStringField from the reference.
+func extractJSONStringField(text, key string) string {
+	patterns := []string{
+		fmt.Sprintf(`"%s":"`, key),
+		fmt.Sprintf(`"%s": "`, key),
+	}
+	for _, pattern := range patterns {
+		idx := strings.Index(text, pattern)
+		if idx < 0 {
+			continue
+		}
+		valueStart := idx + len(pattern)
+		return extractQuotedValue(text, valueStart)
+	}
+	return ""
+}
+
+// extractLastJSONStringField finds the LAST occurrence of a JSON string field.
+// Useful for fields that are appended (customTitle, tag, etc.).
+// Mirrors extractLastJsonStringField from the reference.
+func extractLastJSONStringField(text, key string) string {
+	patterns := []string{
+		fmt.Sprintf(`"%s":"`, key),
+		fmt.Sprintf(`"%s": "`, key),
+	}
+	var lastValue string
+	for _, pattern := range patterns {
+		searchFrom := 0
+		for {
+			idx := strings.Index(text[searchFrom:], pattern)
+			if idx < 0 {
+				break
+			}
+			absIdx := searchFrom + idx
+			valueStart := absIdx + len(pattern)
+			if v := extractQuotedValue(text, valueStart); v != "" {
+				lastValue = v
+			}
+			searchFrom = valueStart
+		}
+	}
+	return lastValue
+}
+
+// extractQuotedValue reads a JSON string value starting at the given position
+// (after the opening quote). Handles escape sequences.
+func extractQuotedValue(text string, start int) string {
+	i := start
+	for i < len(text) {
+		if text[i] == '\\' {
+			i += 2
+			continue
+		}
+		if text[i] == '"' {
+			raw := text[start:i]
+			return unescapeJSONString(raw)
+		}
+		i++
+	}
+	return ""
+}
+
+// unescapeJSONString unescapes a JSON string value.
+func unescapeJSONString(raw string) string {
+	if !strings.Contains(raw, `\`) {
+		return raw
+	}
+	var s string
+	if err := json.Unmarshal([]byte(`"`+raw+`"`), &s); err != nil {
+		return raw
+	}
+	return s
+}
+
+// djb2Hash computes a DJB2 hash of the input string.
+// Used for hash truncation of long sanitized paths.
+func djb2Hash(s string) uint32 {
+	var hash uint32 = 5381
+	for i := 0; i < len(s); i++ {
+		hash = ((hash << 5) + hash) + uint32(s[i])
+	}
+	return hash
+}
+
+// isValidUUID checks if a string looks like a valid UUID (v4 format).
+var uuidRegex = regexp.MustCompile(
+	`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`,
+)
+
+func isValidUUID(s string) bool {
+	return uuidRegex.MatchString(strings.ToLower(s))
+}
+
+// nonAlphanumericRe matches any character that is not alphanumeric.
+var nonAlphanumericRe = regexp.MustCompile(`[^a-zA-Z0-9]`)
+
+// skipFirstPromptPattern matches auto-generated or system messages that should
+// be skipped when looking for the first meaningful user prompt.
+var skipFirstPromptPattern = regexp.MustCompile(
+	`^(?:\s*<[a-z][\w-]*[\s>]|\[Request interrupted by user[^\]]*\])`,
+)
