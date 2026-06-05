@@ -10,6 +10,7 @@ import (
 	"github.com/cloudwego/eino-ext/components/model/agenticclaude"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/google/uuid"
 )
 
 const (
@@ -35,11 +36,17 @@ type QueryTracking struct {
 	Depth   int
 }
 
+// ThinkingConfig controls model thinking behavior forwarded through the call seam.
+type ThinkingConfig struct {
+	Type         string // "adaptive", "enabled", "disabled"
+	BudgetTokens *int   // optional token budget for "enabled" mode
+}
+
 // CallModelOptions holds parameters for the model call.
 type CallModelOptions struct {
 	SystemPrompt     *schema.Message
 	UserContext      map[string]string
-	ThinkingConfig   interface{}
+	ThinkingConfig   *ThinkingConfig
 	Tools            []*schema.ToolInfo
 	Signal           context.Context
 	Model            string
@@ -55,6 +62,7 @@ type CallModelOptions struct {
 	SkipCacheWrite   bool
 	MaxOutputTokens  *int
 	TaskBudget       *TaskBudget
+	EffortValue      string
 }
 
 // CallModel wraps eino BaseChatModel.Stream() for the query loop.
@@ -117,13 +125,25 @@ func CallModel(
 }
 
 func buildClaudeCustomHeaders(opts CallModelOptions) map[string]string {
-	if opts.TaskBudget == nil {
-		return nil
+	headers := make(map[string]string)
+
+	// Attribution header — mirrors reference client.ts defaultHeaders.
+	headers["x-app"] = "cli"
+
+	// Session tracking — mirrors X-Claude-Code-Session-Id in the reference.
+	if opts.SessionID != "" {
+		headers["X-Claude-Code-Session-Id"] = opts.SessionID
 	}
 
-	return map[string]string{
-		claudeAnthropicBetaHeader: claudeTaskBudgetsBetaHeader,
+	// Per-request correlation ID — mirrors x-client-request-id in the reference.
+	headers["x-client-request-id"] = uuid.New().String()
+
+	// Beta feature header for task budgets.
+	if opts.TaskBudget != nil {
+		headers[claudeAnthropicBetaHeader] = claudeTaskBudgetsBetaHeader
 	}
+
+	return headers
 }
 
 func buildClaudeExtraFields(opts CallModelOptions) map[string]any {
@@ -134,6 +154,15 @@ func buildClaudeExtraFields(opts CallModelOptions) map[string]any {
 	}
 	if opts.TaskBudget != nil {
 		merged = mergeExtraFields(merged, buildClaudeTaskBudgetExtraFields(opts.TaskBudget))
+	}
+	if thinking := buildClaudeThinkingExtraFields(opts.ThinkingConfig); len(thinking) > 0 {
+		merged = mergeExtraFields(merged, thinking)
+	}
+	if effort := buildClaudeEffortExtraFields(opts.EffortValue); len(effort) > 0 {
+		merged = mergeExtraFields(merged, effort)
+	}
+	if opts.FastMode {
+		merged = mergeExtraFields(merged, map[string]any{"speed": "fast"})
 	}
 
 	return merged
@@ -151,6 +180,53 @@ func buildClaudeTaskBudgetExtraFields(taskBudget *TaskBudget) map[string]any {
 	return map[string]any{
 		"output_config": map[string]any{
 			"task_budget": claudeTaskBudget,
+		},
+	}
+}
+
+// buildClaudeThinkingExtraFields maps ThinkingConfig into the Claude API thinking field.
+// Mirrors claude.ts:1596-1629.
+//
+//	"adaptive" → {"type": "adaptive"}
+//	"enabled"  → {"type": "enabled", "budget_tokens": N}
+//	"disabled" → omitted (no thinking field)
+func buildClaudeThinkingExtraFields(config *ThinkingConfig) map[string]any {
+	if config == nil {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(config.Type)) {
+	case "adaptive":
+		return map[string]any{
+			"thinking": map[string]any{
+				"type": "adaptive",
+			},
+		}
+	case "enabled":
+		thinking := map[string]any{
+			"type": "enabled",
+		}
+		if config.BudgetTokens != nil && *config.BudgetTokens > 0 {
+			thinking["budget_tokens"] = *config.BudgetTokens
+		}
+		return map[string]any{
+			"thinking": thinking,
+		}
+	default:
+		// "disabled" or unrecognized → no thinking field
+		return nil
+	}
+}
+
+// buildClaudeEffortExtraFields maps the effort value into the Claude API output_config.effort field.
+// Mirrors claude.ts paramsFromContext() output_config.effort.
+func buildClaudeEffortExtraFields(effort string) map[string]any {
+	trimmed := strings.TrimSpace(effort)
+	if trimmed == "" {
+		return nil
+	}
+	return map[string]any{
+		"output_config": map[string]any{
+			"effort": trimmed,
 		},
 	}
 }

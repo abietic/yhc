@@ -351,6 +351,206 @@ func TestMergeExtraFieldsRecursivelyMergesNestedMaps(t *testing.T) {
 	}
 }
 
+func TestCallModelForwardsThinkingAdaptiveIntoExtraFields(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt:   &schema.Message{Role: schema.System, Content: "system"},
+		ThinkingConfig: &ThinkingConfig{Type: "adaptive"},
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if !ok {
+		t.Fatal("expected Claude extra-fields option to be forwarded")
+	}
+	thinking, ok := extraFields["thinking"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected thinking object in extra fields, got %#v", extraFields)
+	}
+	if thinking["type"] != "adaptive" {
+		t.Fatalf("expected thinking type adaptive, got %#v", thinking)
+	}
+	if _, hasBudget := thinking["budget_tokens"]; hasBudget {
+		t.Fatalf("expected no budget_tokens for adaptive mode, got %#v", thinking)
+	}
+}
+
+func TestCallModelForwardsThinkingEnabledWithBudgetIntoExtraFields(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	budget := 8192
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt:   &schema.Message{Role: schema.System, Content: "system"},
+		ThinkingConfig: &ThinkingConfig{Type: "enabled", BudgetTokens: &budget},
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if !ok {
+		t.Fatal("expected Claude extra-fields option to be forwarded")
+	}
+	thinking, ok := extraFields["thinking"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected thinking object in extra fields, got %#v", extraFields)
+	}
+	if thinking["type"] != "enabled" {
+		t.Fatalf("expected thinking type enabled, got %#v", thinking)
+	}
+	if thinking["budget_tokens"] != 8192 {
+		t.Fatalf("expected budget_tokens 8192, got %#v", thinking)
+	}
+}
+
+func TestCallModelOmitsThinkingForDisabledMode(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt:   &schema.Message{Role: schema.System, Content: "system"},
+		ThinkingConfig: &ThinkingConfig{Type: "disabled"},
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if ok && extraFields != nil {
+		if _, hasThinking := extraFields["thinking"]; hasThinking {
+			t.Fatalf("expected no thinking field for disabled mode, got %#v", extraFields)
+		}
+	}
+}
+
+func TestCallModelOmitsThinkingWhenConfigNil(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if ok && extraFields != nil {
+		if _, hasThinking := extraFields["thinking"]; hasThinking {
+			t.Fatalf("expected no thinking field when config is nil, got %#v", extraFields)
+		}
+	}
+}
+
+func TestCallModelForwardsEffortValueIntoExtraFields(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		EffortValue:  "high",
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if !ok {
+		t.Fatal("expected Claude extra-fields option to be forwarded")
+	}
+	outputConfig, ok := extraFields["output_config"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected output_config in extra fields, got %#v", extraFields)
+	}
+	if outputConfig["effort"] != "high" {
+		t.Fatalf("expected effort=high in output_config, got %#v", outputConfig)
+	}
+}
+
+func TestCallModelOmitsEffortWhenEmpty(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		EffortValue:  "",
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if ok && extraFields != nil {
+		if outputConfig, hasOC := extraFields["output_config"]; hasOC {
+			if oc, ok := outputConfig.(map[string]any); ok {
+				if _, hasEffort := oc["effort"]; hasEffort {
+					t.Fatalf("expected no effort field when value is empty, got %#v", extraFields)
+				}
+			}
+		}
+	}
+}
+
+func TestCallModelEffortCoexistsWithTaskBudget(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	total := 50000
+	remaining := 40000
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		TaskBudget:   &TaskBudget{Total: total, Remaining: &remaining},
+		EffortValue:  "low",
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if !ok {
+		t.Fatal("expected Claude extra-fields option to be forwarded")
+	}
+	outputConfig, ok := extraFields["output_config"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected output_config in extra fields, got %#v", extraFields)
+	}
+	// Both effort and task_budget should coexist in output_config
+	if outputConfig["effort"] != "low" {
+		t.Fatalf("expected effort=low, got %#v", outputConfig)
+	}
+	if outputConfig["task_budget"] == nil {
+		t.Fatalf("expected task_budget to coexist with effort, got %#v", outputConfig)
+	}
+}
+
+func TestCallModelForwardsFastModeAsSpeedField(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		FastMode:     true,
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if !ok {
+		t.Fatal("expected Claude extra-fields option to be forwarded")
+	}
+	if extraFields["speed"] != "fast" {
+		t.Fatalf("expected speed=fast in extra fields, got %#v", extraFields)
+	}
+}
+
+func TestCallModelOmitsSpeedWhenFastModeFalse(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		FastMode:     false,
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if ok && extraFields != nil {
+		if _, hasSpeed := extraFields["speed"]; hasSpeed {
+			t.Fatalf("expected no speed field when fast mode is false, got %#v", extraFields)
+		}
+	}
+}
+
 func findClaudeExtraFields(opts []model.Option) (string, map[string]string, map[string]any, bool) {
 	var headers map[string]string
 	var extraFields map[string]any
@@ -415,4 +615,135 @@ func extractClaudeImplSpecificPayload(opt model.Option) (string, map[string]stri
 	}
 
 	return name, headers, extraFields, true
+}
+
+func TestCallModelAlwaysSendsXAppHeader(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, headers, _, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if !ok || headers == nil {
+		t.Fatal("expected Claude custom-header option to be forwarded")
+	}
+	if headers["x-app"] != "cli" {
+		t.Fatalf("expected x-app=cli, got %q", headers["x-app"])
+	}
+}
+
+func TestCallModelSendsSessionIDHeader(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		SessionID:    "test-session-42",
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, headers, _, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if !ok || headers == nil {
+		t.Fatal("expected Claude custom-header option to be forwarded")
+	}
+	if headers["X-Claude-Code-Session-Id"] != "test-session-42" {
+		t.Fatalf("expected X-Claude-Code-Session-Id=test-session-42, got %q", headers["X-Claude-Code-Session-Id"])
+	}
+}
+
+func TestCallModelOmitsSessionIDHeaderWhenEmpty(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		SessionID:    "",
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, headers, _, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if !ok || headers == nil {
+		t.Fatal("expected Claude custom-header option to be forwarded")
+	}
+	if _, has := headers["X-Claude-Code-Session-Id"]; has {
+		t.Fatalf("expected no X-Claude-Code-Session-Id header when SessionID is empty, got %q", headers["X-Claude-Code-Session-Id"])
+	}
+}
+
+func TestCallModelSendsClientRequestIDHeader(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, headers, _, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if !ok || headers == nil {
+		t.Fatal("expected Claude custom-header option to be forwarded")
+	}
+	requestID := headers["x-client-request-id"]
+	if requestID == "" {
+		t.Fatal("expected x-client-request-id to be set")
+	}
+	// Validate it looks like a UUID (8-4-4-4-12 format)
+	if len(requestID) != 36 || requestID[8] != '-' || requestID[13] != '-' {
+		t.Fatalf("expected x-client-request-id to be a UUID, got %q", requestID)
+	}
+}
+
+func TestCallModelGeneratesUniqueClientRequestIDs(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+
+	_, _ = CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+	})
+	_, headers1, _, _ := findClaudeExtraFields(chatModel.streamOptions)
+	id1 := headers1["x-client-request-id"]
+
+	chatModel2 := &captureCallOptionsModel{}
+	_, _ = CallModel(context.Background(), chatModel2, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+	})
+	_, headers2, _, _ := findClaudeExtraFields(chatModel2.streamOptions)
+	id2 := headers2["x-client-request-id"]
+
+	if id1 == id2 {
+		t.Fatalf("expected unique x-client-request-id per call, both were %q", id1)
+	}
+}
+
+func TestCallModelHeadersIncludeBetaWhenTaskBudgetSet(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	remaining := 1000
+	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		SessionID:    "sess-1",
+		TaskBudget:   &TaskBudget{Total: 2000, Remaining: &remaining},
+	})
+	if err != nil {
+		t.Fatalf("CallModel returned error: %v", err)
+	}
+
+	_, headers, _, ok := findClaudeExtraFields(chatModel.streamOptions)
+	if !ok || headers == nil {
+		t.Fatal("expected Claude custom-header option to be forwarded")
+	}
+	// All attribution headers should be present alongside the beta header
+	if headers["x-app"] != "cli" {
+		t.Fatalf("expected x-app=cli, got %q", headers["x-app"])
+	}
+	if headers["X-Claude-Code-Session-Id"] != "sess-1" {
+		t.Fatalf("expected session header, got %q", headers["X-Claude-Code-Session-Id"])
+	}
+	if headers["x-client-request-id"] == "" {
+		t.Fatal("expected x-client-request-id")
+	}
+	if headers[claudeAnthropicBetaHeader] != claudeTaskBudgetsBetaHeader {
+		t.Fatalf("expected beta header, got %q", headers[claudeAnthropicBetaHeader])
+	}
 }
