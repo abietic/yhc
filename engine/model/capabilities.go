@@ -1,0 +1,617 @@
+// Package model provides model capability metadata and lookup functions.
+//
+// The model table is ported from the TypeScript reference (claude-code-ripe)
+// and includes Anthropic Claude models, OpenAI GPT/o-series, Google Gemini,
+// DeepSeek, and Qwen model families.
+package model
+
+import "strings"
+
+// ModelCapabilities describes the known capabilities and limits of an LLM.
+type ModelCapabilities struct {
+	Name               string
+	ContextWindow      int     // max input tokens
+	MaxOutputTokens    int     // max output tokens (upper limit)
+	SupportsImages     bool
+	SupportsPDFs       bool
+	SupportsThinking   bool
+	IsFirstParty       bool    // Anthropic model
+	CostPerInputToken  float64 // USD per token (for budget tracking)
+	CostPerOutputToken float64 // USD per token
+}
+
+// API limits from the Anthropic API reference.
+const (
+	MaxImageBase64Size    = 5 * 1024 * 1024  // 5MB base64 encoded
+	MaxImageRawSize       = 3750 * 1024      // ~3.75MB raw (base64 overhead)
+	MaxImageDimensionPx   = 2000
+	MaxPDFRawSize         = 20 * 1024 * 1024 // 20MB raw PDF target size
+	MaxPDFPages           = 100
+	MaxMediaPerRequest    = 100
+	PDFExtractThreshold   = 3 * 1024 * 1024  // 3MB — above this, extract pages
+	PDFMaxExtractSize     = 100 * 1024 * 1024 // 100MB absolute max for extraction
+)
+
+// Default capabilities for unknown models.
+var defaultCapabilities = ModelCapabilities{
+	Name:               "unknown",
+	ContextWindow:      200000,
+	MaxOutputTokens:    32000,
+	SupportsImages:     true,
+	SupportsPDFs:       false,
+	SupportsThinking:   false,
+	IsFirstParty:       false,
+	CostPerInputToken:  0.000005,  // $5/Mtok
+	CostPerOutputToken: 0.000025,  // $25/Mtok
+}
+
+// modelTable is the comprehensive capability registry.
+// Pricing is in USD per token (derived from per-million-token rates).
+var modelTable = map[string]*ModelCapabilities{
+	// =========================================================================
+	// Anthropic Claude — Opus family
+	// =========================================================================
+	"claude-opus-4-6": {
+		Name:               "claude-opus-4-6",
+		ContextWindow:      200000,
+		MaxOutputTokens:    128000,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   true,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000005,  // $5/Mtok
+		CostPerOutputToken: 0.000025,  // $25/Mtok
+	},
+	"claude-opus-4-5-20251101": {
+		Name:               "claude-opus-4-5-20251101",
+		ContextWindow:      200000,
+		MaxOutputTokens:    64000,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   true,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000005,  // $5/Mtok
+		CostPerOutputToken: 0.000025,  // $25/Mtok
+	},
+	"claude-opus-4-1-20250805": {
+		Name:               "claude-opus-4-1-20250805",
+		ContextWindow:      200000,
+		MaxOutputTokens:    32000,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   true,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000015,  // $15/Mtok
+		CostPerOutputToken: 0.000075,  // $75/Mtok
+	},
+	"claude-opus-4-20250514": {
+		Name:               "claude-opus-4-20250514",
+		ContextWindow:      200000,
+		MaxOutputTokens:    32000,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   true,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000015,  // $15/Mtok
+		CostPerOutputToken: 0.000075,  // $75/Mtok
+	},
+
+	// =========================================================================
+	// Anthropic Claude — Sonnet family
+	// =========================================================================
+	"claude-sonnet-4-6": {
+		Name:               "claude-sonnet-4-6",
+		ContextWindow:      200000,
+		MaxOutputTokens:    128000,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   true,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000003,  // $3/Mtok
+		CostPerOutputToken: 0.000015,  // $15/Mtok
+	},
+	"claude-sonnet-4-5-20250929": {
+		Name:               "claude-sonnet-4-5-20250929",
+		ContextWindow:      200000,
+		MaxOutputTokens:    64000,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   true,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000003,  // $3/Mtok
+		CostPerOutputToken: 0.000015,  // $15/Mtok
+	},
+	"claude-sonnet-4-20250514": {
+		Name:               "claude-sonnet-4-20250514",
+		ContextWindow:      200000,
+		MaxOutputTokens:    64000,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   true,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000003,  // $3/Mtok
+		CostPerOutputToken: 0.000015,  // $15/Mtok
+	},
+	"claude-3-7-sonnet-20250219": {
+		Name:               "claude-3-7-sonnet-20250219",
+		ContextWindow:      200000,
+		MaxOutputTokens:    64000,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   true,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000003,  // $3/Mtok
+		CostPerOutputToken: 0.000015,  // $15/Mtok
+	},
+	"claude-3-5-sonnet-20241022": {
+		Name:               "claude-3-5-sonnet-20241022",
+		ContextWindow:      200000,
+		MaxOutputTokens:    8192,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   false,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000003,  // $3/Mtok
+		CostPerOutputToken: 0.000015,  // $15/Mtok
+	},
+	"claude-3-5-sonnet-20240620": {
+		Name:               "claude-3-5-sonnet-20240620",
+		ContextWindow:      200000,
+		MaxOutputTokens:    8192,
+		SupportsImages:     true,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000003,  // $3/Mtok
+		CostPerOutputToken: 0.000015,  // $15/Mtok
+	},
+
+	// =========================================================================
+	// Anthropic Claude — Haiku family
+	// =========================================================================
+	"claude-haiku-4-5-20251001": {
+		Name:               "claude-haiku-4-5-20251001",
+		ContextWindow:      200000,
+		MaxOutputTokens:    64000,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   true,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000001,  // $1/Mtok
+		CostPerOutputToken: 0.000005,  // $5/Mtok
+	},
+	"claude-3-5-haiku-20241022": {
+		Name:               "claude-3-5-haiku-20241022",
+		ContextWindow:      200000,
+		MaxOutputTokens:    8192,
+		SupportsImages:     true,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.0000008, // $0.80/Mtok
+		CostPerOutputToken: 0.000004,  // $4/Mtok
+	},
+
+	// =========================================================================
+	// Anthropic Claude — Legacy 3.x family
+	// =========================================================================
+	"claude-3-opus-20240229": {
+		Name:               "claude-3-opus-20240229",
+		ContextWindow:      200000,
+		MaxOutputTokens:    4096,
+		SupportsImages:     true,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000015,  // $15/Mtok
+		CostPerOutputToken: 0.000075,  // $75/Mtok
+	},
+	"claude-3-sonnet-20240229": {
+		Name:               "claude-3-sonnet-20240229",
+		ContextWindow:      200000,
+		MaxOutputTokens:    4096,
+		SupportsImages:     true,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.000003,  // $3/Mtok
+		CostPerOutputToken: 0.000015,  // $15/Mtok
+	},
+	"claude-3-haiku-20240307": {
+		Name:               "claude-3-haiku-20240307",
+		ContextWindow:      200000,
+		MaxOutputTokens:    4096,
+		SupportsImages:     true,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       true,
+		CostPerInputToken:  0.00000025, // $0.25/Mtok
+		CostPerOutputToken: 0.00000125, // $1.25/Mtok
+	},
+
+	// =========================================================================
+	// OpenAI — GPT-4 family
+	// =========================================================================
+	"gpt-4": {
+		Name:               "gpt-4",
+		ContextWindow:      8192,
+		MaxOutputTokens:    8192,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00003,   // $30/Mtok
+		CostPerOutputToken: 0.00006,   // $60/Mtok
+	},
+	"gpt-4-turbo": {
+		Name:               "gpt-4-turbo",
+		ContextWindow:      128000,
+		MaxOutputTokens:    4096,
+		SupportsImages:     true,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00001,   // $10/Mtok
+		CostPerOutputToken: 0.00003,   // $30/Mtok
+	},
+	"gpt-4-turbo-preview": {
+		Name:               "gpt-4-turbo-preview",
+		ContextWindow:      128000,
+		MaxOutputTokens:    4096,
+		SupportsImages:     true,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00001,   // $10/Mtok
+		CostPerOutputToken: 0.00003,   // $30/Mtok
+	},
+	"gpt-4o": {
+		Name:               "gpt-4o",
+		ContextWindow:      128000,
+		MaxOutputTokens:    16384,
+		SupportsImages:     true,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.0000025, // $2.50/Mtok
+		CostPerOutputToken: 0.00001,   // $10/Mtok
+	},
+	"gpt-4o-mini": {
+		Name:               "gpt-4o-mini",
+		ContextWindow:      128000,
+		MaxOutputTokens:    16384,
+		SupportsImages:     true,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00000015, // $0.15/Mtok
+		CostPerOutputToken: 0.0000006,  // $0.60/Mtok
+	},
+
+	// =========================================================================
+	// OpenAI — o-series (reasoning models)
+	// =========================================================================
+	"o1": {
+		Name:               "o1",
+		ContextWindow:      200000,
+		MaxOutputTokens:    100000,
+		SupportsImages:     true,
+		SupportsPDFs:       false,
+		SupportsThinking:   true,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.000015,  // $15/Mtok
+		CostPerOutputToken: 0.00006,   // $60/Mtok
+	},
+	"o1-mini": {
+		Name:               "o1-mini",
+		ContextWindow:      128000,
+		MaxOutputTokens:    65536,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   true,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.000003,  // $3/Mtok
+		CostPerOutputToken: 0.000012,  // $12/Mtok
+	},
+	"o3": {
+		Name:               "o3",
+		ContextWindow:      200000,
+		MaxOutputTokens:    100000,
+		SupportsImages:     true,
+		SupportsPDFs:       false,
+		SupportsThinking:   true,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00001,   // $10/Mtok
+		CostPerOutputToken: 0.00004,   // $40/Mtok
+	},
+	"o3-mini": {
+		Name:               "o3-mini",
+		ContextWindow:      200000,
+		MaxOutputTokens:    100000,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   true,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.0000011, // $1.10/Mtok
+		CostPerOutputToken: 0.0000044, // $4.40/Mtok
+	},
+	"o4-mini": {
+		Name:               "o4-mini",
+		ContextWindow:      200000,
+		MaxOutputTokens:    100000,
+		SupportsImages:     true,
+		SupportsPDFs:       false,
+		SupportsThinking:   true,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.0000011, // $1.10/Mtok
+		CostPerOutputToken: 0.0000044, // $4.40/Mtok
+	},
+
+	// =========================================================================
+	// Google Gemini
+	// =========================================================================
+	"gemini-2.5-pro": {
+		Name:               "gemini-2.5-pro",
+		ContextWindow:      1000000,
+		MaxOutputTokens:    65536,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   true,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00000125, // $1.25/Mtok
+		CostPerOutputToken: 0.00001,    // $10/Mtok
+	},
+	"gemini-2.5-flash": {
+		Name:               "gemini-2.5-flash",
+		ContextWindow:      1000000,
+		MaxOutputTokens:    65536,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   true,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00000015, // $0.15/Mtok
+		CostPerOutputToken: 0.0000006,  // $0.60/Mtok
+	},
+	"gemini-2.0-flash": {
+		Name:               "gemini-2.0-flash",
+		ContextWindow:      1000000,
+		MaxOutputTokens:    8192,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.0000001,  // $0.10/Mtok
+		CostPerOutputToken: 0.0000004,  // $0.40/Mtok
+	},
+	"gemini-1.5-pro": {
+		Name:               "gemini-1.5-pro",
+		ContextWindow:      1000000,
+		MaxOutputTokens:    8192,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00000125, // $1.25/Mtok
+		CostPerOutputToken: 0.000005,   // $5/Mtok
+	},
+	"gemini-1.5-flash": {
+		Name:               "gemini-1.5-flash",
+		ContextWindow:      1000000,
+		MaxOutputTokens:    8192,
+		SupportsImages:     true,
+		SupportsPDFs:       true,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.000000075, // $0.075/Mtok
+		CostPerOutputToken: 0.0000003,   // $0.30/Mtok
+	},
+
+	// =========================================================================
+	// DeepSeek
+	// =========================================================================
+	"deepseek-v3": {
+		Name:               "deepseek-v3",
+		ContextWindow:      128000,
+		MaxOutputTokens:    8192,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00000027, // $0.27/Mtok
+		CostPerOutputToken: 0.0000011,  // $1.10/Mtok
+	},
+	"deepseek-chat": {
+		Name:               "deepseek-chat",
+		ContextWindow:      128000,
+		MaxOutputTokens:    8192,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00000027, // $0.27/Mtok
+		CostPerOutputToken: 0.0000011,  // $1.10/Mtok
+	},
+	"deepseek-r1": {
+		Name:               "deepseek-r1",
+		ContextWindow:      128000,
+		MaxOutputTokens:    8192,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   true,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00000055, // $0.55/Mtok
+		CostPerOutputToken: 0.00000219, // $2.19/Mtok
+	},
+	"deepseek-reasoner": {
+		Name:               "deepseek-reasoner",
+		ContextWindow:      128000,
+		MaxOutputTokens:    8192,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   true,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00000055, // $0.55/Mtok
+		CostPerOutputToken: 0.00000219, // $2.19/Mtok
+	},
+
+	// =========================================================================
+	// Qwen (Alibaba)
+	// =========================================================================
+	"qwen-max": {
+		Name:               "qwen-max",
+		ContextWindow:      32000,
+		MaxOutputTokens:    8192,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.0000016,  // $1.60/Mtok
+		CostPerOutputToken: 0.0000064,  // $6.40/Mtok
+	},
+	"qwen-plus": {
+		Name:               "qwen-plus",
+		ContextWindow:      131072,
+		MaxOutputTokens:    8192,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.0000004, // $0.40/Mtok
+		CostPerOutputToken: 0.0000012, // $1.20/Mtok
+	},
+	"qwen-turbo": {
+		Name:               "qwen-turbo",
+		ContextWindow:      131072,
+		MaxOutputTokens:    8192,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.0000002, // $0.20/Mtok
+		CostPerOutputToken: 0.0000006, // $0.60/Mtok
+	},
+	"qwen2.5-72b-instruct": {
+		Name:               "qwen2.5-72b-instruct",
+		ContextWindow:      131072,
+		MaxOutputTokens:    8192,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.0000004, // $0.40/Mtok
+		CostPerOutputToken: 0.0000012, // $1.20/Mtok
+	},
+	"qwen2.5-coder-32b-instruct": {
+		Name:               "qwen2.5-coder-32b-instruct",
+		ContextWindow:      131072,
+		MaxOutputTokens:    8192,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   false,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.0000002, // $0.20/Mtok
+		CostPerOutputToken: 0.0000006, // $0.60/Mtok
+	},
+}
+
+// aliases maps short/common names to canonical model identifiers.
+var aliases = map[string]string{
+	// Claude Opus aliases
+	"claude-opus-4":   "claude-opus-4-20250514",
+	"claude-opus-4-1": "claude-opus-4-1-20250805",
+	"claude-opus-4-5": "claude-opus-4-5-20251101",
+
+	// Claude Sonnet aliases
+	"claude-sonnet-4":     "claude-sonnet-4-20250514",
+	"claude-sonnet-4-5":   "claude-sonnet-4-5-20250929",
+	"claude-3-7-sonnet":   "claude-3-7-sonnet-20250219",
+	"claude-3-5-sonnet":   "claude-3-5-sonnet-20241022",
+
+	// Claude Haiku aliases
+	"claude-haiku-4-5":  "claude-haiku-4-5-20251001",
+	"claude-3-5-haiku":  "claude-3-5-haiku-20241022",
+	"claude-3-opus":     "claude-3-opus-20240229",
+	"claude-3-sonnet":   "claude-3-sonnet-20240229",
+	"claude-3-haiku":    "claude-3-haiku-20240307",
+
+	// Convenience short names
+	"deepseek": "deepseek-v3",
+}
+
+// GetCapabilities returns model capabilities for the given model name.
+// It tries exact match, alias resolution, and substring matching.
+// Returns a sensible default for unknown models.
+func GetCapabilities(modelName string) *ModelCapabilities {
+	if modelName == "" {
+		return &defaultCapabilities
+	}
+
+	normalized := strings.ToLower(strings.TrimSpace(modelName))
+
+	// Strip [1m] / [2m] suffixes used for extended context markers
+	normalized = stripContextSuffix(normalized)
+
+	// 1. Exact match
+	if cap, ok := modelTable[normalized]; ok {
+		return cap
+	}
+
+	// 2. Alias resolution
+	if canonical, ok := aliases[normalized]; ok {
+		if cap, ok := modelTable[canonical]; ok {
+			return cap
+		}
+	}
+
+	// 3. Substring match: find the longest key that is contained in the input
+	// This handles cases like "us.anthropic.claude-sonnet-4-20250514-v1:0"
+	var bestMatch *ModelCapabilities
+	bestLen := 0
+	for key, cap := range modelTable {
+		if strings.Contains(normalized, key) && len(key) > bestLen {
+			bestMatch = cap
+			bestLen = len(key)
+		}
+	}
+	if bestMatch != nil {
+		return bestMatch
+	}
+
+	// 4. Reverse substring: check if any key contains the input
+	// Handles short inputs like "claude-sonnet-4" matching "claude-sonnet-4-20250514"
+	for key, cap := range modelTable {
+		if strings.Contains(key, normalized) && len(key) > bestLen {
+			bestMatch = cap
+			bestLen = len(key)
+		}
+	}
+	if bestMatch != nil {
+		return bestMatch
+	}
+
+	// 5. Return default for unknown models
+	result := defaultCapabilities
+	result.Name = modelName
+	return &result
+}
+
+// ContextWindow returns the context window (max input tokens) for a model.
+func ContextWindow(modelName string) int {
+	return GetCapabilities(modelName).ContextWindow
+}
+
+// MaxOutputTokens returns the maximum output tokens for a model.
+func MaxOutputTokens(modelName string) int {
+	return GetCapabilities(modelName).MaxOutputTokens
+}
+
+// stripContextSuffix removes [1m] or [2m] suffixes from model names.
+func stripContextSuffix(name string) string {
+	if idx := strings.Index(name, "["); idx > 0 {
+		suffix := name[idx:]
+		if suffix == "[1m]" || suffix == "[2m]" {
+			return strings.TrimSpace(name[:idx])
+		}
+	}
+	return name
+}
