@@ -645,3 +645,24 @@ func assistantToolCallKey(tc schema.ToolCall) string {
 	}
 	return ""
 }
+
+// ResumedMessages holds messages restored from a previous session for resume.
+type ResumedMessages struct {
+	SessionID string
+	Messages  []*schema.Message
+}
+
+// SetResumedMessages replaces the engine's conversation history with restored messages.
+// Used for session resume to continue a previous conversation.
+func (e *QueryEngine) SetResumedMessages(messages []*schema.Message) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if messages != nil {
+		e.messages = append([]*schema.Message(nil), messages...)
+	}
+}
+
+// SessionID returns the engine's session identifier.
+func (e *QueryEngine) SessionID() string {
+	return e.config.SessionID
+}
