@@ -21,6 +21,7 @@ func ReadTool() ToolImpl {
 				"offset":    {Type: schema.Integer, Desc: "Start line number"},
 			}),
 		},
+		SkipResultBudget: true,
 		IsConcurrencySafe: func(input map[string]any) bool {
 			return true
 		},

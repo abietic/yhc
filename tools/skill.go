@@ -1,0 +1,84 @@
+package tools
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/skills"
+)
+
+// DefaultSkillRegistry is the global skill registry that tools can reference.
+// Set by InitSkills during initialization.
+var DefaultSkillRegistry *skills.SkillRegistry
+
+// InitSkills initializes the default skill registry by loading skills from disk.
+// It loads from standard locations: <projectDir>/.claude/skills/ and ~/.claude/skills/.
+func InitSkills(projectDir string) error {
+	registry, err := skills.LoadDefaultSkills(projectDir)
+	if err != nil {
+		return fmt.Errorf("init skills: %w", err)
+	}
+	DefaultSkillRegistry = registry
+	return nil
+}
+
+// SkillTool returns a tool implementation that allows the agent to invoke
+// registered skills by name with optional argument substitution.
+func SkillTool() ToolImpl {
+	return ToolImpl{
+		Info: &schema.ToolInfo{
+			Name: "Skill",
+			Desc: "Execute a skill within the main conversation. Skills provide specialized capabilities and domain knowledge. Use when the user's request matches an available skill.",
+			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+				"skill":     {Type: schema.String, Desc: "The name of the skill to invoke", Required: true},
+				"arguments": {Type: schema.Object, Desc: "Optional positional arguments for runtime placeholder substitution in skill content"},
+			}),
+		},
+		Execute: executeSkill,
+		IsConcurrencySafe: func(input map[string]any) bool {
+			return true
+		},
+	}
+}
+
+func executeSkill(input string) (string, error) {
+	var params struct {
+		Skill     string         `json:"skill"`
+		Arguments map[string]any `json:"arguments"`
+	}
+	if err := json.Unmarshal([]byte(input), &params); err != nil {
+		return "", fmt.Errorf("skill: invalid params: %w", err)
+	}
+	if params.Skill == "" {
+		return "", fmt.Errorf("skill: skill parameter is required")
+	}
+
+	if DefaultSkillRegistry == nil {
+		return "", fmt.Errorf("skill: skill registry not initialized")
+	}
+
+	// Convert arguments from map[string]any to map[string]string for the registry.
+	args := make(map[string]string, len(params.Arguments))
+	for k, v := range params.Arguments {
+		switch val := v.(type) {
+		case string:
+			args[k] = val
+		default:
+			// Marshal non-string values to their JSON representation.
+			b, err := json.Marshal(val)
+			if err != nil {
+				args[k] = fmt.Sprintf("%v", val)
+			} else {
+				args[k] = string(b)
+			}
+		}
+	}
+
+	content, err := DefaultSkillRegistry.Invoke(params.Skill, args)
+	if err != nil {
+		return "", fmt.Errorf("skill: %w", err)
+	}
+
+	return content, nil
+}

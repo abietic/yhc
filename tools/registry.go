@@ -17,6 +17,7 @@ type ToolImpl struct {
 	Info              *schema.ToolInfo
 	Execute           func(input string) (string, error)
 	IsConcurrencySafe func(input map[string]any) bool
+	SkipResultBudget  bool // if true, results from this tool are never truncated
 }
 
 // NewRegistry creates an empty tool registry.
@@ -47,18 +48,39 @@ func RegisterDefaults(r *Registry) {
 		AgentTool(),
 		TaskOutputTool(),
 		BashTool(),
+		GrepTool(),
+		GlobTool(),
 		ReadTool(),
 		EditTool(),
 		WriteTool(),
+		WebFetchTool(),
+		WebSearchTool(),
+		AskUserQuestionTool(),
 		TaskStopTool(),
 		TaskCreateTool(),
 		TaskGetTool(),
 		TaskUpdateTool(),
 		TaskListTool(),
 		TaskTool(),
+		EnterPlanModeTool(),
+		ExitPlanModeTool(),
+		MonitorTool(),
+		SleepTool(),
+		ToolSearchTool(),
+		SkillTool(),
+		SendMessageTool(),
+		TodoWriteTool(),
+		NotebookEditTool(),
+		ScheduleCronTool(),
+		ScheduleWakeupTool(),
+		TeamCreateTool(),
+		TeamDeleteTool(),
+		LSPTool(),
+		MCPTool(),
 	} {
 		r.Register(impl)
 	}
+	DefaultRegistry = r
 }
 
 // List returns all registered tool infos in registration order.

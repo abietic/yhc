@@ -21,6 +21,7 @@ func BashTool() ToolImpl {
 				"timeout": {Type: schema.Integer, Desc: "Max execution time in milliseconds"},
 			}),
 		},
+		SkipResultBudget: true,
 		Execute: func(input string) (string, error) {
 			var params struct {
 				Command string `json:"command"`
