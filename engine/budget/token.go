@@ -1,5 +1,13 @@
 package budget
 
+import (
+	"fmt"
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
 // TokenBudget tracks token consumption per turn.
 // Mirrors query.ts:1308-1355.
 type TokenBudget struct {
@@ -59,4 +67,68 @@ func (tb *TokenBudget) Check() *BudgetDecision {
 		Pct:                pct,
 		DiminishingReturns: tb.ContinuationCount > 0,
 	}
+}
+
+// --- Token budget parsing from user text ---
+// Mirrors utils/tokenBudget.ts parseTokenBudget.
+
+var (
+	// Shorthand anchored to start: "+500k", "+2M"
+	shorthandStartRE = regexp.MustCompile(`(?i)^\s*\+(\d+(?:\.\d+)?)\s*(k|m|b)\b`)
+	// Shorthand anchored to end: "fix this +2m"
+	shorthandEndRE = regexp.MustCompile(`(?i)\s\+(\d+(?:\.\d+)?)\s*(k|m|b)\s*[.!?]?\s*$`)
+	// Verbose anywhere: "use 2M tokens", "spend 500k tokens"
+	verboseRE = regexp.MustCompile(`(?i)\b(?:use|spend)\s+(\d+(?:\.\d+)?)\s*(k|m|b)\s*tokens?\b`)
+)
+
+var multipliers = map[string]float64{
+	"k": 1_000,
+	"m": 1_000_000,
+	"b": 1_000_000_000,
+}
+
+func parseBudgetMatch(value, suffix string) int {
+	f, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return 0
+	}
+	mult := multipliers[strings.ToLower(suffix)]
+	return int(math.Round(f * mult))
+}
+
+// ParseTokenBudget extracts a token budget directive from user text.
+// Returns 0 if no budget directive is found.
+// Supports: "+500k", "+2M", "use 2M tokens", "spend 500k tokens".
+// Mirrors reference utils/tokenBudget.ts parseTokenBudget.
+func ParseTokenBudget(text string) int {
+	if m := shorthandStartRE.FindStringSubmatch(text); m != nil {
+		return parseBudgetMatch(m[1], m[2])
+	}
+	if m := shorthandEndRE.FindStringSubmatch(text); m != nil {
+		return parseBudgetMatch(m[1], m[2])
+	}
+	if m := verboseRE.FindStringSubmatch(text); m != nil {
+		return parseBudgetMatch(m[1], m[2])
+	}
+	return 0
+}
+
+// GetBudgetContinuationMessage returns the nudge message injected when
+// auto-continuing under a token budget.
+// Mirrors reference utils/tokenBudget.ts getBudgetContinuationMessage.
+func GetBudgetContinuationMessage(pct int, turnTokens, budget int) string {
+	return fmt.Sprintf(
+		"Stopped at %d%% of token target (%s / %s). Keep working — do not summarize.",
+		pct, formatTokenCount(turnTokens), formatTokenCount(budget),
+	)
+}
+
+func formatTokenCount(n int) string {
+	if n >= 1_000_000 {
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	}
+	if n >= 1_000 {
+		return fmt.Sprintf("%dk", n/1_000)
+	}
+	return strconv.Itoa(n)
 }
