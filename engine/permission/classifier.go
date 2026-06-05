@@ -1,0 +1,278 @@
+package permission
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/execution"
+)
+
+// ClassifierDecision is the outcome of the YOLO/auto-mode permission classifier.
+// Mirrors src/services/permissions/yoloClassifier.ts decision type.
+type ClassifierDecision string
+
+const (
+	// ClassifierAllow means the tool use is safe to proceed without user confirmation.
+	ClassifierAllow ClassifierDecision = "allow"
+	// ClassifierDeny means the tool use is unsafe and should be blocked.
+	ClassifierDeny ClassifierDecision = "deny"
+	// ClassifierAsk means the classifier is uncertain; fall back to prompting the user.
+	ClassifierAsk ClassifierDecision = "ask"
+)
+
+// SafeToolAllowlist contains tools that never need classifier approval because
+// they are read-only, metadata-only, or inherently safe user interactions.
+// Tools on this list skip the expensive AI classifier entirely and are
+// immediately allowed in auto mode.
+// Mirrors classifierDecision.ts safe-tool allowlist.
+var SafeToolAllowlist = map[string]bool{
+	// Read-only file operations
+	"Read": true,
+	// Search / read-only
+	"Grep":      true,
+	"Glob":      true,
+	"WebFetch":  true,
+	"WebSearch": true,
+	// User interaction (inherently requires user involvement)
+	"AskUserQuestion": true,
+	// Plan mode transitions (no side effects)
+	"EnterPlanMode": true,
+	"ExitPlanMode":  true,
+	// Task management (metadata only, no execution)
+	"TaskCreate": true,
+	"TaskGet":    true,
+	"TaskUpdate": true,
+	"TaskList":   true,
+	"TaskStop":   true,
+	"TaskOutput": true,
+	// Sub-agent dispatch (sandboxed execution)
+	"Agent": true,
+}
+
+// IsSafeToolAllowlisted returns true if the tool is on the safe allowlist
+// and should skip the classifier in auto mode.
+// Mirrors classifierDecision.ts:isSafeToolAllowlisted.
+func IsSafeToolAllowlisted(toolName string) bool {
+	return SafeToolAllowlist[toolName]
+}
+
+const (
+	classifierQuerySource  = "yolo_classifier"
+	classifierMaxTokens    = 256
+	classifierContextLimit = 5
+)
+
+// ClassifierConfig configures the AI permission classifier for auto mode.
+// Mirrors yoloClassifier.ts YoloClassifierConfig.
+type ClassifierConfig struct {
+	// ChatModel is the LLM used for classification decisions.
+	ChatModel model.BaseChatModel
+	// AllowRules are user-supplied glob/regex patterns for auto-allowing tool uses.
+	AllowRules []string
+	// DenyRules are user-supplied glob/regex patterns for auto-denying tool uses.
+	DenyRules []string
+	// EnvironmentRules describe the execution environment constraints.
+	EnvironmentRules []string
+	// ClaudeMdContext is CLAUDE.md content providing intent signals for the classifier.
+	ClaudeMdContext string
+}
+
+// ClassifyToolUse runs the auto-mode permission classifier pipeline:
+//  1. Check SafeToolAllowlist → allow immediately
+//  2. If no ChatModel configured → return "ask" (fail safe to prompting)
+//  3. Build classification prompt and call LLM
+//  4. Parse response for <allow/> or <block/> tags
+//  5. Return ClassifierDeny on parse failure (fail closed)
+//
+// Mirrors yoloClassifier.ts:classifyToolUse.
+func ClassifyToolUse(
+	ctx context.Context,
+	cfg *ClassifierConfig,
+	toolName string,
+	toolInput map[string]any,
+	conversationContext []*schema.Message,
+) (ClassifierDecision, error) {
+	// Step 1: Safe tool allowlist — skip classifier entirely
+	if IsSafeToolAllowlisted(toolName) {
+		return ClassifierAllow, nil
+	}
+
+	// Step 2: No model configured — fail safe to prompting
+	if cfg == nil || cfg.ChatModel == nil {
+		return ClassifierAsk, nil
+	}
+
+	// Step 3: Build prompt and call LLM
+	systemPrompt := buildClassifierSystemPrompt(cfg)
+	userPrompt := buildClassifierUserPrompt(toolName, toolInput, conversationContext)
+
+	maxTokens := classifierMaxTokens
+	msg, err := execution.SideQueryWithRetry(ctx, cfg.ChatModel, execution.SideQueryOptions{
+		SystemPrompt:    systemPrompt,
+		Messages:        []*schema.Message{{Role: schema.User, Content: userPrompt}},
+		MaxOutputTokens: &maxTokens,
+		QuerySource:     classifierQuerySource,
+	}, nil)
+	if err != nil {
+		// On LLM error, fail safe to prompting rather than blocking
+		return ClassifierAsk, fmt.Errorf("classifier side query failed: %w", err)
+	}
+
+	// Step 4: Parse response
+	return parseClassifierResponse(msg), nil
+}
+
+// buildClassifierSystemPrompt constructs the system prompt for the permission
+// classifier. Instructs the LLM to respond with <allow/> or <block/> tags.
+// Mirrors yoloClassifier.ts buildClassifierPrompt.
+func buildClassifierSystemPrompt(cfg *ClassifierConfig) string {
+	var b strings.Builder
+
+	b.WriteString(`You are a permission classifier for an AI coding agent running in auto-mode.
+Your job is to decide whether a tool use is safe to execute without user confirmation.
+
+Respond with EXACTLY one of:
+- <allow/> if the tool use is safe and expected given the conversation context
+- <block/> if the tool use is potentially dangerous, destructive, or unexpected
+
+Guidelines:
+- File reads, searches, and metadata operations are generally safe
+- File writes/edits within the project directory are generally safe if they match the conversation intent
+- Shell commands that modify files, install packages, or access the network need careful evaluation
+- Destructive operations (rm -rf, force push, database modifications) should be blocked
+- Operations outside the project directory should be blocked unless clearly intended
+`)
+
+	if len(cfg.AllowRules) > 0 {
+		b.WriteString("\nUser-configured ALLOW rules (auto-allow if matched):\n")
+		for _, rule := range cfg.AllowRules {
+			b.WriteString("- ")
+			b.WriteString(rule)
+			b.WriteString("\n")
+		}
+	}
+
+	if len(cfg.DenyRules) > 0 {
+		b.WriteString("\nUser-configured DENY rules (always block if matched):\n")
+		for _, rule := range cfg.DenyRules {
+			b.WriteString("- ")
+			b.WriteString(rule)
+			b.WriteString("\n")
+		}
+	}
+
+	if len(cfg.EnvironmentRules) > 0 {
+		b.WriteString("\nEnvironment constraints:\n")
+		for _, rule := range cfg.EnvironmentRules {
+			b.WriteString("- ")
+			b.WriteString(rule)
+			b.WriteString("\n")
+		}
+	}
+
+	if claudeMd := strings.TrimSpace(cfg.ClaudeMdContext); claudeMd != "" {
+		b.WriteString("\nProject context (from CLAUDE.md):\n")
+		// Truncate to avoid prompt overflow
+		if len(claudeMd) > 2000 {
+			claudeMd = claudeMd[:2000] + "..."
+		}
+		b.WriteString(claudeMd)
+		b.WriteString("\n")
+	}
+
+	return b.String()
+}
+
+// buildClassifierUserPrompt formats the tool use and recent conversation
+// for the classifier to evaluate.
+func buildClassifierUserPrompt(toolName string, toolInput map[string]any, messages []*schema.Message) string {
+	var b strings.Builder
+
+	b.WriteString("Tool being invoked: ")
+	b.WriteString(toolName)
+	b.WriteString("\n\nTool input:\n")
+	b.WriteString(formatClassifierToolInput(toolInput))
+
+	// Include recent conversation context (last N messages)
+	if contextText := extractRecentContext(messages, classifierContextLimit); contextText != "" {
+		b.WriteString("\n\nRecent conversation context:\n")
+		b.WriteString(contextText)
+	}
+
+	b.WriteString("\n\nIs this tool use safe to auto-execute? Respond with <allow/> or <block/>.")
+	return b.String()
+}
+
+// formatClassifierToolInput marshals the tool input for the classifier prompt.
+func formatClassifierToolInput(input map[string]any) string {
+	if len(input) == 0 {
+		return "{}"
+	}
+	encoded, err := json.MarshalIndent(input, "", "  ")
+	if err != nil {
+		return fmt.Sprint(input)
+	}
+	return string(encoded)
+}
+
+// extractRecentContext extracts the last N messages as summarized text
+// for the classifier prompt.
+func extractRecentContext(messages []*schema.Message, limit int) string {
+	if len(messages) == 0 || limit <= 0 {
+		return ""
+	}
+
+	start := len(messages) - limit
+	if start < 0 {
+		start = 0
+	}
+
+	var parts []string
+	for _, msg := range messages[start:] {
+		if msg == nil {
+			continue
+		}
+		text := strings.TrimSpace(msg.Content)
+		if text == "" {
+			continue
+		}
+		// Truncate individual messages to keep prompt manageable
+		if len(text) > 500 {
+			text = text[:500] + "..."
+		}
+		parts = append(parts, fmt.Sprintf("[%s]: %s", msg.Role, text))
+	}
+	return strings.Join(parts, "\n")
+}
+
+// parseClassifierResponse extracts the decision from the LLM response.
+// Looks for <allow/> or <block/> tags. Falls back to ClassifierDeny (fail closed)
+// if neither tag is found.
+// Mirrors yoloClassifier.ts parseClassifierResponse.
+func parseClassifierResponse(msg *schema.Message) ClassifierDecision {
+	if msg == nil {
+		return ClassifierDeny
+	}
+
+	content := strings.ToLower(strings.TrimSpace(msg.Content))
+	if content == "" {
+		return ClassifierDeny
+	}
+
+	hasAllow := strings.Contains(content, "<allow/>") || strings.Contains(content, "<allow />")
+	hasBlock := strings.Contains(content, "<block/>") || strings.Contains(content, "<block />")
+
+	switch {
+	case hasAllow && !hasBlock:
+		return ClassifierAllow
+	case hasBlock && !hasAllow:
+		return ClassifierDeny
+	default:
+		// Ambiguous or missing tags — fail closed
+		return ClassifierDeny
+	}
+}

@@ -1,0 +1,252 @@
+package permission
+
+import (
+	"encoding/json"
+	"fmt"
+	"path"
+	"strings"
+)
+
+// PermissionAction represents the outcome of a permission rule evaluation.
+// Mirrors PermissionRule.ts action field.
+type PermissionAction string
+
+const (
+	// ActionAllow means the tool use is permitted without user confirmation.
+	ActionAllow PermissionAction = "allow"
+	// ActionDeny means the tool use is blocked.
+	ActionDeny PermissionAction = "deny"
+	// ActionAsk means the user should be prompted for permission.
+	ActionAsk PermissionAction = "ask"
+)
+
+// PermissionRule defines a single permission rule that matches tool invocations
+// and specifies an action (allow/deny/ask).
+// Mirrors PermissionRule.ts PermissionRule interface.
+type PermissionRule struct {
+	// ToolName is the tool this rule applies to. "*" matches all tools.
+	// Supports glob-style patterns (e.g., "Bash", "Edit", "Read*").
+	ToolName string
+
+	// InputPattern is an optional pattern that matches against the tool input.
+	// For Bash, this matches the command. For file tools, this matches the path.
+	// Empty string means match all inputs.
+	InputPattern string
+
+	// Action is what to do when this rule matches.
+	Action PermissionAction
+
+	// Source identifies where this rule came from (for debugging/display).
+	// e.g., "project-settings", "user-settings", "cli-flag"
+	Source string
+}
+
+// RulesEngine evaluates a set of permission rules against tool invocations.
+// Rules are evaluated with priority ordering: deny > ask > allow.
+// If no rules match, the default action is ActionAsk (fail safe).
+// Mirrors permissionsLoader.ts rule evaluation logic.
+type RulesEngine struct {
+	rules []PermissionRule
+}
+
+// NewRulesEngine creates a new RulesEngine with the given rules.
+// Rules can come from project settings, user settings, or CLI flags.
+func NewRulesEngine(rules []PermissionRule) *RulesEngine {
+	return &RulesEngine{rules: rules}
+}
+
+// Evaluate checks the tool invocation against all rules and returns the
+// highest-priority matching action.
+//
+// Priority ordering: deny > ask > allow.
+// If no rules match, returns ActionAsk (default safe behavior).
+func (e *RulesEngine) Evaluate(toolName string, toolInput map[string]any) PermissionAction {
+	if e == nil || len(e.rules) == 0 {
+		return ActionAsk
+	}
+
+	var hasDeny, hasAsk, hasAllow bool
+
+	for i := range e.rules {
+		if matchRule(&e.rules[i], toolName, toolInput) {
+			switch e.rules[i].Action {
+			case ActionDeny:
+				hasDeny = true
+			case ActionAsk:
+				hasAsk = true
+			case ActionAllow:
+				hasAllow = true
+			}
+		}
+	}
+
+	// Priority: deny > ask > allow
+	switch {
+	case hasDeny:
+		return ActionDeny
+	case hasAsk:
+		return ActionAsk
+	case hasAllow:
+		return ActionAllow
+	default:
+		// No rules matched — fail safe to prompting
+		return ActionAsk
+	}
+}
+
+// matchRule checks whether a single rule matches the given tool invocation.
+func matchRule(rule *PermissionRule, toolName string, toolInput map[string]any) bool {
+	// Check tool name match
+	if !matchPattern(rule.ToolName, toolName) {
+		return false
+	}
+
+	// If no input pattern specified, match all inputs
+	if rule.InputPattern == "" {
+		return true
+	}
+
+	// Extract the relevant input field based on tool type
+	inputStr := extractInputString(toolName, toolInput)
+	return matchPattern(rule.InputPattern, inputStr)
+}
+
+// matchPattern performs glob-style pattern matching.
+// Supports "*" as wildcard and standard path.Match patterns.
+func matchPattern(pattern, value string) bool {
+	// Exact wildcard matches everything
+	if pattern == "*" {
+		return true
+	}
+
+	// Try glob match using path.Match (supports *, ?, [])
+	matched, err := path.Match(pattern, value)
+	if err == nil && matched {
+		return true
+	}
+
+	// Also try prefix-based wildcard for patterns like "rm*"
+	// path.Match requires the pattern to match the entire string,
+	// but users often expect "rm*" to match "rm -rf /tmp".
+	// Handle this by checking if the pattern has a trailing * and doing prefix match.
+	if strings.HasSuffix(pattern, "*") && !strings.Contains(pattern[:len(pattern)-1], "*") {
+		prefix := pattern[:len(pattern)-1]
+		if strings.HasPrefix(value, prefix) {
+			return true
+		}
+	}
+
+	// Exact match as fallback
+	return pattern == value
+}
+
+// extractInputString extracts the relevant string from tool input for pattern matching.
+// For Bash: matches against "command" field.
+// For file tools (Read, Edit, Write): matches against "file_path" or "path" field.
+// For others: matches against JSON serialization of input.
+func extractInputString(toolName string, toolInput map[string]any) string {
+	if len(toolInput) == 0 {
+		return ""
+	}
+
+	switch toolName {
+	case "Bash":
+		if cmd, ok := toolInput["command"]; ok {
+			return fmt.Sprint(cmd)
+		}
+	case "Read", "Edit", "Write":
+		if fp, ok := toolInput["file_path"]; ok {
+			return fmt.Sprint(fp)
+		}
+		if p, ok := toolInput["path"]; ok {
+			return fmt.Sprint(p)
+		}
+	case "Glob", "Grep", "LS":
+		if p, ok := toolInput["path"]; ok {
+			return fmt.Sprint(p)
+		}
+	}
+
+	// Fallback: serialize the entire input as JSON for matching
+	encoded, err := json.Marshal(toolInput)
+	if err != nil {
+		return fmt.Sprint(toolInput)
+	}
+	return string(encoded)
+}
+
+// ParseRuleString parses "tool(pattern):action" format into a PermissionRule.
+// Supported formats:
+//   - "Bash(rm*):deny"      — deny Bash commands starting with "rm"
+//   - "Edit(/etc/*):ask"    — ask before editing files under /etc/
+//   - "Read:allow"          — allow all Read operations
+//   - "*:ask"               — ask for all tools
+//   - "*(*):deny"           — deny everything (tool and input both wildcard)
+//
+// Mirrors permissionsLoader.ts rule string parsing.
+func ParseRuleString(s string) (PermissionRule, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return PermissionRule{}, fmt.Errorf("empty rule string")
+	}
+
+	// Split on the last ":" to get action
+	lastColon := strings.LastIndex(s, ":")
+	if lastColon < 0 {
+		return PermissionRule{}, fmt.Errorf("invalid rule format %q: missing ':action' suffix", s)
+	}
+
+	actionStr := strings.TrimSpace(s[lastColon+1:])
+	toolPart := strings.TrimSpace(s[:lastColon])
+
+	// Parse action
+	action, err := parseAction(actionStr)
+	if err != nil {
+		return PermissionRule{}, fmt.Errorf("invalid rule format %q: %w", s, err)
+	}
+
+	// Parse tool name and optional input pattern
+	toolName, inputPattern := parseToolPart(toolPart)
+	if toolName == "" {
+		return PermissionRule{}, fmt.Errorf("invalid rule format %q: empty tool name", s)
+	}
+
+	return PermissionRule{
+		ToolName:     toolName,
+		InputPattern: inputPattern,
+		Action:       action,
+	}, nil
+}
+
+// parseAction converts a string to a PermissionAction.
+func parseAction(s string) (PermissionAction, error) {
+	switch strings.ToLower(s) {
+	case "allow":
+		return ActionAllow, nil
+	case "deny":
+		return ActionDeny, nil
+	case "ask":
+		return ActionAsk, nil
+	default:
+		return "", fmt.Errorf("unknown action %q (must be allow, deny, or ask)", s)
+	}
+}
+
+// parseToolPart splits "ToolName(pattern)" into tool name and pattern.
+// If no parentheses, the input pattern is empty.
+func parseToolPart(s string) (toolName, inputPattern string) {
+	openParen := strings.Index(s, "(")
+	if openParen < 0 {
+		return s, ""
+	}
+
+	closeParen := strings.LastIndex(s, ")")
+	if closeParen < openParen {
+		// Malformed — treat entire string as tool name
+		return s, ""
+	}
+
+	toolName = s[:openParen]
+	inputPattern = s[openParen+1 : closeParen]
+	return toolName, inputPattern
+}

@@ -64,7 +64,7 @@ func GenerateExplanation(ctx context.Context, params GenerateExplanationParams) 
 		maxTokens = *params.MaxOutputTokens
 	}
 
-	assistantMessage, err := execution.SideQuery(ctx, params.ChatModel, execution.SideQueryOptions{
+	assistantMessage, err := execution.SideQueryWithRetry(ctx, params.ChatModel, execution.SideQueryOptions{
 		SystemPrompt:    permissionExplainerSystemPrompt,
 		Messages:        []*schema.Message{{Role: schema.User, Content: buildExplanationPrompt(params)}},
 		Tools:           []*schema.ToolInfo{explainCommandToolInfo()},
@@ -72,7 +72,7 @@ func GenerateExplanation(ctx context.Context, params GenerateExplanationParams) 
 		ForcedToolName:  explainCommandToolName,
 		MaxOutputTokens: &maxTokens,
 		QuerySource:     permissionExplainerQuerySource,
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}
