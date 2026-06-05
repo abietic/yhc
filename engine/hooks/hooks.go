@@ -84,14 +84,42 @@ type StopHook func(
 // Cleanup only, never retries. Mirrors query.ts:1174, :1263.
 type StopFailureHook func(lastMessage *schema.Message)
 
+// PermissionDeniedHookResult aggregates a single permission-denied hook decision.
+// Mirrors src/utils/hooks.ts executePermissionDeniedHooks output.
+type PermissionDeniedHookResult struct {
+	Retry       bool
+	Attachments []*schema.Message
+}
+
+// PermissionDeniedHook fires after an auto-mode classifier denies a tool call.
+// If the hook returns Retry=true, the engine tells the model it may retry.
+type PermissionDeniedHook func(
+	ctx context.Context,
+	toolName string,
+	toolUseID string,
+	input map[string]any,
+	reason string,
+) *PermissionDeniedHookResult
+
 // Executor manages hook execution.
 type Executor struct {
-	postSamplingHooks    []PostSamplingHook
-	preToolHooks         []PreToolHook
-	postToolHooks        []PostToolHook
-	postToolFailureHooks []PostToolFailureHook
-	stopHooks            []StopHook
-	stopFailureHooks     []StopFailureHook
+	postSamplingHooks      []PostSamplingHook
+	preToolHooks           []PreToolHook
+	postToolHooks          []PostToolHook
+	postToolFailureHooks   []PostToolFailureHook
+	stopHooks              []StopHook
+	stopFailureHooks       []StopFailureHook
+	permissionDeniedHooks  []PermissionDeniedHook
+
+	// Lifecycle hooks
+	sessionStartHooks []SessionStartHook
+	sessionEndHooks   []SessionEndHook
+	preCompactHooks   []PreCompactHook
+	postCompactHooks  []PostCompactHook
+	notificationHooks []NotificationHook
+	commandHooks      []CommandHook
+	turnStartHooks    []TurnStartHook
+	turnEndHooks      []TurnEndHook
 }
 
 // NewExecutor creates a new hook executor.
@@ -252,4 +280,40 @@ func (e *Executor) ExecuteStopFailure(lastMessage *schema.Message) {
 	for _, h := range e.stopFailureHooks {
 		go h(lastMessage)
 	}
+}
+
+// RegisterPermissionDenied registers a permission-denied hook.
+func (e *Executor) RegisterPermissionDenied(h PermissionDeniedHook) {
+	e.permissionDeniedHooks = append(e.permissionDeniedHooks, h)
+}
+
+// ExecutePermissionDenied runs all permission-denied hooks and returns the aggregated result.
+// Mirrors src/utils/hooks.ts executePermissionDeniedHooks.
+func (e *Executor) ExecutePermissionDenied(
+	ctx context.Context,
+	toolName string,
+	toolUseID string,
+	input map[string]any,
+	reason string,
+) *PermissionDeniedHookResult {
+	if len(e.permissionDeniedHooks) == 0 {
+		return nil
+	}
+	result := &PermissionDeniedHookResult{}
+	for _, h := range e.permissionDeniedHooks {
+		r := h(ctx, toolName, toolUseID, input, reason)
+		if r == nil {
+			continue
+		}
+		if r.Retry {
+			result.Retry = true
+		}
+		result.Attachments = append(result.Attachments, r.Attachments...)
+	}
+	return result
+}
+
+// HasPermissionDeniedHooks returns true if any permission-denied hooks are registered.
+func (e *Executor) HasPermissionDeniedHooks() bool {
+	return len(e.permissionDeniedHooks) > 0
 }
