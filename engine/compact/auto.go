@@ -1,13 +1,17 @@
 package compact
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
 	"strconv"
 	"strings"
 
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+
+	modelcap "github.com/abietic/yhc/engine/model"
 )
 
 const (
@@ -54,13 +58,22 @@ type AutoCompactResult struct {
 }
 
 // GetEffectiveContextWindowSize returns the usable input budget for the main
-// loop. The TS runtime derives this from model metadata; the current Go port
-// keeps the default fixed at 200k until model-specific context windows are
-// migrated.
+// loop. Uses the centralized model capability table; falls back to the local
+// map if the model is not found in the centralized table, and ultimately to
+// the default 200k if the model is unknown.
 func GetEffectiveContextWindowSize(model string) int {
-	_ = model
-
 	window := defaultEffectiveContextWindow
+	if model != "" {
+		// Prefer centralized model capability table
+		centralWindow := modelcap.ContextWindow(model)
+		if centralWindow > 0 {
+			window = centralWindow
+		} else if modelWindow, ok := modelContextWindows[strings.ToLower(model)]; ok {
+			// Fallback to local map for backwards compatibility
+			window = modelWindow
+		}
+	}
+
 	if override := strings.TrimSpace(os.Getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW")); override != "" {
 		if parsed, err := strconv.Atoi(override); err == nil && parsed > 0 && parsed < window {
 			window = parsed
@@ -68,6 +81,36 @@ func GetEffectiveContextWindowSize(model string) int {
 	}
 
 	return window
+}
+
+// modelContextWindows is the legacy local fallback map. The centralized
+// model.ContextWindow() function is preferred; this map is retained for
+// backwards compatibility with any models not yet in the centralized table.
+var modelContextWindows = map[string]int{
+	// Claude 3.5 / 4 family
+	"claude-sonnet-4-20250514":        200000,
+	"claude-3-5-sonnet-20241022":      200000,
+	"claude-3-5-sonnet-20240620":      200000,
+	"claude-3-5-haiku-20241022":       200000,
+	"claude-3-opus-20240229":          200000,
+	"claude-3-sonnet-20240229":        200000,
+	"claude-3-haiku-20240307":         200000,
+	"claude-sonnet-4":                 200000,
+	"claude-3-5-sonnet":               200000,
+	"claude-3-5-haiku":                200000,
+	"claude-3-opus":                   200000,
+	"claude-3-sonnet":                 200000,
+	"claude-3-haiku":                  200000,
+	// GPT-4 family
+	"gpt-4":                           8192,
+	"gpt-4-turbo":                     128000,
+	"gpt-4-turbo-preview":             128000,
+	"gpt-4o":                          128000,
+	"gpt-4o-mini":                     128000,
+	// Gemini
+	"gemini-1.5-pro":                  1000000,
+	"gemini-1.5-flash":                1000000,
+	"gemini-2.0-flash":                1000000,
 }
 
 // GetAutoCompactThreshold returns the proactive compaction threshold.
@@ -183,14 +226,32 @@ func roughTextTokens(text string) int {
 	return int(math.Ceil(float64(len(text)) / 4.0))
 }
 
-// AutoCompact runs proactive LLM summarization when the conversation
-// approaches the model's context window limit.
+// AutoCompactParams holds optional parameters for AutoCompact that enable
+// LLM-driven summarization when a ChatModel is available.
+type AutoCompactParams struct {
+	// Ctx is the context for LLM calls. Required for LLM compaction.
+	Ctx context.Context
+	// ChatModel enables LLM-driven summarization when non-nil.
+	ChatModel model.BaseChatModel
+	// CustomInstructions are user-supplied summarization directives.
+	CustomInstructions string
+	// SuppressFollowUpQuestions instructs the model to continue without asking.
+	SuppressFollowUpQuestions bool
+	// TranscriptPath is included in the summary for reference.
+	TranscriptPath string
+}
+
+// AutoCompact runs proactive compaction when the conversation approaches
+// the model's context window limit. When params.ChatModel is non-nil, uses
+// LLM-driven summarization; otherwise falls back to deterministic compaction.
 // Mirrors query.ts:453-543.
 func AutoCompact(
 	messages []*schema.Message,
 	querySource string,
 	tracking *CompactTracking,
 	snipTokensFreed int,
+	modelName string,
+	params *AutoCompactParams,
 ) (*AutoCompactResult, int, *CompactTracking) {
 	if tracking == nil {
 		tracking = &CompactTracking{}
@@ -209,7 +270,7 @@ func AutoCompact(
 	if tokenCount < 0 {
 		tokenCount = 0
 	}
-	warningState := CalculateTokenWarningState(tokenCount, "")
+	warningState := CalculateTokenWarningState(tokenCount, modelName)
 	if warningState.IsAtBlockingLimit {
 		tracking.Compacted = false
 		return nil, tracking.ConsecutiveFailures, tracking
@@ -219,6 +280,35 @@ func AutoCompact(
 		return nil, tracking.ConsecutiveFailures, tracking
 	}
 
+	// Try LLM-driven compaction when a model is available
+	if params != nil && params.ChatModel != nil {
+		ctx := params.Ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		result, err := BuildLLMAutoCompact(ctx, messages, tokenCount, LLMCompactOptions{
+			ChatModel:                params.ChatModel,
+			ModelName:                modelName,
+			CustomInstructions:       params.CustomInstructions,
+			SuppressFollowUpQuestions: params.SuppressFollowUpQuestions,
+			TranscriptPath:           params.TranscriptPath,
+			IsAutoCompact:            true,
+		})
+		if err == nil {
+			tracking.Compacted = true
+			tracking.TurnCounter = 0
+			tracking.ConsecutiveFailures = 0
+			return result, 0, tracking
+		}
+		// LLM compaction failed — increment failure counter and fall back to deterministic
+		tracking.ConsecutiveFailures++
+		if tracking.ConsecutiveFailures >= maxConsecutiveAutoCompactFailures {
+			tracking.Compacted = false
+			return nil, tracking.ConsecutiveFailures, tracking
+		}
+	}
+
+	// Fallback: deterministic compaction
 	result := buildDeterministicAutoCompact(messages, tokenCount)
 	tracking.Compacted = true
 	tracking.TurnCounter = 0

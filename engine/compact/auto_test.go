@@ -41,7 +41,7 @@ func TestAutoCompactCompactsWhenAboveThreshold(t *testing.T) {
 	}
 	tracking := &CompactTracking{}
 
-	result, failures, updated := AutoCompact(messages, "sdk", tracking, 0)
+	result, failures, updated := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result == nil {
 		t.Fatal("expected auto-compact result when above threshold")
 	}
@@ -73,7 +73,7 @@ func TestAutoCompactSkipsCompactQuerySource(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "2000")
 
 	messages := []*schema.Message{{Role: schema.User, Content: strings.Repeat("context ", 400)}}
-	result, _, updated := AutoCompact(messages, "compact", &CompactTracking{}, 0)
+	result, _, updated := AutoCompact(messages, "compact", &CompactTracking{}, 0, "", nil)
 	if result != nil {
 		t.Fatalf("expected no compaction for compact query source, got %#v", result)
 	}
@@ -87,7 +87,7 @@ func TestAutoCompactCircuitBreakerSkipsAfterFailures(t *testing.T) {
 
 	messages := []*schema.Message{{Role: schema.User, Content: strings.Repeat("context ", 400)}}
 	tracking := &CompactTracking{ConsecutiveFailures: 3}
-	result, failures, updated := AutoCompact(messages, "sdk", tracking, 0)
+	result, failures, updated := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result != nil {
 		t.Fatalf("expected circuit breaker to skip compaction, got %#v", result)
 	}
@@ -96,5 +96,67 @@ func TestAutoCompactCircuitBreakerSkipsAfterFailures(t *testing.T) {
 	}
 	if updated == nil || updated.Compacted {
 		t.Fatalf("expected tracking to remain uncompacted, got %#v", updated)
+	}
+}
+
+func TestAutoCompactUsesModelContextWindow(t *testing.T) {
+	// With default window (200k), these messages (~600 tokens) won't trigger compaction.
+	messages := []*schema.Message{
+		{Role: schema.User, Content: strings.Repeat("word ", 500)},
+		{Role: schema.Assistant, Content: "reply"},
+	}
+	tracking := &CompactTracking{}
+
+	// Default 200k window: should NOT compact (tokens way below threshold)
+	result, _, _ := AutoCompact(messages, "sdk", tracking, 0, "", nil)
+	if result != nil {
+		t.Fatal("expected no compaction with default 200k window for small messages")
+	}
+
+	// Now use env override to simulate a small window where these messages DO exceed
+	// the auto-compact threshold (window - 13000) but NOT the blocking limit (window - 3000).
+	// Messages are ~650 tokens. Window=5000 → threshold=max(0, 5000-13000)=0 → triggers,
+	// blocking_limit=5000-3000=2000 → 650 < 2000 so NOT blocking.
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "5000")
+	tracking2 := &CompactTracking{}
+	result2, _, updated2 := AutoCompact(messages, "sdk", tracking2, 0, "gpt-4", nil)
+	if result2 == nil {
+		t.Fatal("expected compaction when model window is small and messages exceed threshold")
+	}
+	if !updated2.Compacted {
+		t.Fatal("expected tracking to mark compaction")
+	}
+}
+
+func TestGetEffectiveContextWindowSizeModelLookup(t *testing.T) {
+	// Known model should return its specific window
+	got := GetEffectiveContextWindowSize("gpt-4")
+	if got != 8192 {
+		t.Fatalf("expected 8192 for gpt-4, got %d", got)
+	}
+
+	// Case-insensitive
+	got = GetEffectiveContextWindowSize("GPT-4-Turbo")
+	if got != 128000 {
+		t.Fatalf("expected 128000 for GPT-4-Turbo, got %d", got)
+	}
+
+	// Unknown model falls back to default
+	got = GetEffectiveContextWindowSize("unknown-model-xyz")
+	if got != defaultEffectiveContextWindow {
+		t.Fatalf("expected default %d for unknown model, got %d", defaultEffectiveContextWindow, got)
+	}
+
+	// Empty model falls back to default
+	got = GetEffectiveContextWindowSize("")
+	if got != defaultEffectiveContextWindow {
+		t.Fatalf("expected default %d for empty model, got %d", defaultEffectiveContextWindow, got)
+	}
+
+	// Env override caps the window
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "50000")
+	got = GetEffectiveContextWindowSize("claude-sonnet-4-20250514")
+	if got != 50000 {
+		t.Fatalf("expected env override 50000, got %d", got)
 	}
 }
