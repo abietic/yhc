@@ -1,0 +1,204 @@
+package engine
+
+import (
+	"context"
+	"testing"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/execution"
+	"github.com/abietic/yhc/engine/queue"
+)
+
+// queueDrainModel returns tool calls on turn 1, then "done" on turn 2.
+type queueDrainModel struct {
+	callCount int
+}
+
+func (m *queueDrainModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *queueDrainModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	m.callCount++
+	if m.callCount == 1 {
+		// First turn: emit a tool call to force a second turn
+		return schema.StreamReaderFromArray([]*schema.Message{
+			{Role: schema.Assistant, Content: "", ToolCalls: []schema.ToolCall{{
+				ID:       "tc1",
+				Function: schema.FunctionCall{Name: "noop", Arguments: "{}"},
+			}}},
+		}), nil
+	}
+	// Second turn: end
+	return schema.StreamReaderFromArray([]*schema.Message{
+		{Role: schema.Assistant, Content: "done"},
+	}), nil
+}
+
+func TestQueryDrainsQueueBetweenTurns(t *testing.T) {
+	ctx := context.Background()
+	mdl := &queueDrainModel{}
+
+	qm := queue.NewManager()
+	qm.Enqueue(&queue.Command{
+		UUID:     "cmd-1",
+		Mode:     "prompt",
+		Priority: queue.PriorityNext,
+		Prompt:   "queued user message",
+	})
+
+	maxTurns := 5
+	params := QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "start"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "sys"},
+		ChatModel:    mdl,
+		QueueManager: qm,
+		MaxTurns:     &maxTurns,
+		ToolUseContext: &ToolUseContext{
+			Options: &ToolUseOptions{
+				Tools: []*schema.ToolInfo{{Name: "noop"}},
+			},
+		},
+		Deps: &QueryDeps{
+			UUID: func() string { return "uuid-1" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				sr, err := chatModel.Stream(callCtx, messages)
+				return &execution.CallModelResult{StreamReader: sr}, err
+			},
+		},
+	}
+
+	var lifecycleEvents []*CommandLifecycleEvent
+	var attachmentMessages []*schema.Message
+
+	Query(ctx, params, func(evt QueryEvent) {
+		if evt.Type == EventCommandLifecycle && evt.CommandLifecycle != nil {
+			lifecycleEvents = append(lifecycleEvents, evt.CommandLifecycle)
+		}
+		if evt.Type == EventAttachment && evt.AttachmentMessage != nil {
+			if evt.AttachmentMessage.Extra != nil {
+				if kind, ok := evt.AttachmentMessage.Extra["attachment_kind"].(string); ok && kind == "queued_command" {
+					attachmentMessages = append(attachmentMessages, evt.AttachmentMessage)
+				}
+			}
+		}
+	})
+
+	// Should have received a lifecycle started event
+	if len(lifecycleEvents) < 1 {
+		t.Fatal("expected at least 1 lifecycle event")
+	}
+	gotStarted := false
+	gotCompleted := false
+	for _, ev := range lifecycleEvents {
+		if ev.CommandUUID == "cmd-1" && ev.Phase == CommandLifecycleStarted {
+			gotStarted = true
+		}
+		if ev.CommandUUID == "cmd-1" && ev.Phase == CommandLifecycleCompleted {
+			gotCompleted = true
+		}
+	}
+	if !gotStarted {
+		t.Fatal("expected lifecycle started for cmd-1")
+	}
+	if !gotCompleted {
+		t.Fatal("expected lifecycle completed for cmd-1")
+	}
+
+	// Should have received the attachment message
+	if len(attachmentMessages) != 1 {
+		t.Fatalf("expected 1 queued command attachment, got %d", len(attachmentMessages))
+	}
+	att := attachmentMessages[0]
+	if att.Content != "queued user message" {
+		t.Fatalf("expected queued prompt content, got %q", att.Content)
+	}
+	if att.Extra["command_uuid"] != "cmd-1" {
+		t.Fatalf("expected command_uuid=cmd-1, got %v", att.Extra["command_uuid"])
+	}
+}
+
+func TestQuerySkipsQueueDrainWhenNoCommands(t *testing.T) {
+	ctx := context.Background()
+	mdl := &queueDrainModel{}
+
+	qm := queue.NewManager()
+	// No commands enqueued
+
+	maxTurns := 5
+	params := QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "start"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "sys"},
+		ChatModel:    mdl,
+		QueueManager: qm,
+		MaxTurns:     &maxTurns,
+		ToolUseContext: &ToolUseContext{
+			Options: &ToolUseOptions{
+				Tools: []*schema.ToolInfo{{Name: "noop"}},
+			},
+		},
+		Deps: &QueryDeps{
+			UUID: func() string { return "uuid-1" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				sr, err := chatModel.Stream(callCtx, messages)
+				return &execution.CallModelResult{StreamReader: sr}, err
+			},
+		},
+	}
+
+	lifecycleCount := 0
+	Query(ctx, params, func(evt QueryEvent) {
+		if evt.Type == EventCommandLifecycle {
+			lifecycleCount++
+		}
+	})
+
+	if lifecycleCount != 0 {
+		t.Fatalf("expected no lifecycle events when queue is empty, got %d", lifecycleCount)
+	}
+}
+
+func TestQueryDrainsOnlyMainThreadCommands(t *testing.T) {
+	ctx := context.Background()
+	mdl := &queueDrainModel{}
+
+	qm := queue.NewManager()
+	qm.Enqueue(&queue.Command{UUID: "main-cmd", Priority: queue.PriorityNext, AgentID: "", Prompt: "for main"})
+	qm.Enqueue(&queue.Command{UUID: "sub-cmd", Priority: queue.PriorityNext, AgentID: "sub-agent", Prompt: "for sub"})
+
+	maxTurns := 5
+	// Main thread (no AgentID)
+	params := QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "start"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "sys"},
+		ChatModel:    mdl,
+		QueueManager: qm,
+		MaxTurns:     &maxTurns,
+		ToolUseContext: &ToolUseContext{
+			AgentID: "", // main thread
+			Options: &ToolUseOptions{
+				Tools: []*schema.ToolInfo{{Name: "noop"}},
+			},
+		},
+		Deps: &QueryDeps{
+			UUID: func() string { return "uuid-1" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				sr, err := chatModel.Stream(callCtx, messages)
+				return &execution.CallModelResult{StreamReader: sr}, err
+			},
+		},
+	}
+
+	var drainedUUIDs []string
+	Query(ctx, params, func(evt QueryEvent) {
+		if evt.Type == EventCommandLifecycle && evt.CommandLifecycle != nil && evt.CommandLifecycle.Phase == CommandLifecycleStarted {
+			drainedUUIDs = append(drainedUUIDs, evt.CommandLifecycle.CommandUUID)
+		}
+	})
+
+	// Main thread should only drain main-cmd
+	if len(drainedUUIDs) != 1 || drainedUUIDs[0] != "main-cmd" {
+		t.Fatalf("expected only main-cmd drained on main thread, got %v", drainedUUIDs)
+	}
+}

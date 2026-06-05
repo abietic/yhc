@@ -8,6 +8,9 @@ import (
 	"github.com/abietic/yhc/engine/budget"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/queue"
+	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -46,6 +49,7 @@ type QueryDeps struct {
 		tools []*schema.ToolInfo,
 		opts execution.CallModelOptions,
 	) (*execution.CallModelResult, error)
+	Transcript *transcript.Recorder
 }
 
 // ToolExecutor executes a tool by name with the given JSON input and returns the result.
@@ -70,6 +74,9 @@ type QueryParams struct {
 	TokenBudgetTracker      *budget.TokenBudget
 	Deps                    *QueryDeps
 	ChatModel               model.BaseChatModel
+	SummaryModel            model.BaseChatModel // small/fast model for tool use summaries (e.g. Haiku)
+	EmitToolUseSummaries    bool                // feature gate for tool use summary generation
+	QueueManager            *queue.Manager      // external queue for inter-turn command injection
 	ToolRegistry            *tools.Registry
 	ToolExecutor            ToolExecutor
 	HookExecutor            *hooks.Executor
@@ -91,7 +98,9 @@ type ToolUseContext struct {
 type ToolUseOptions struct {
 	Tools                   []*schema.ToolInfo
 	MainLoopModel           string
+	ModelSetting            string // user-specified model setting (e.g. "opusplan", "haiku", etc.)
 	ThinkingConfig          *ThinkingConfig
+	PermissionMode          permission.Mode
 	ToolChoice              string
 	ForcedToolName          string
 	IsNonInteractiveSession bool
@@ -99,6 +108,7 @@ type ToolUseOptions struct {
 	AppendSystemPrompt      string
 	RefreshTools            func() []*schema.ToolInfo
 	MaxBudgetUSD            *float64
+	EffortValue             string
 }
 
 // QueryTracking tracks the chain of nested agent calls.
@@ -118,7 +128,8 @@ type CacheSafeParams struct {
 
 // ThinkingConfig controls model thinking behavior.
 type ThinkingConfig struct {
-	Type string // "adaptive", "enabled", "disabled"
+	Type         string // "adaptive", "enabled", "disabled"
+	BudgetTokens *int   // optional token budget for "enabled" mode
 }
 
 // AgentDefinitions holds agent definitions available to the query.
@@ -160,9 +171,22 @@ type FileStateCache struct {
 	WriteFiles map[string]bool
 }
 
-// ContentReplacementState tracks tool result budget replacements.
+// ContentReplacementState tracks tool result budget replacements across turns.
+// Mirrors toolResultStorage.ts:390-393.
 type ContentReplacementState struct {
-	Records []ContentReplacementRecord
+	// SeenIDs tracks all tool_use_ids that have passed through budget enforcement.
+	// Once in SeenIDs, the tool result's fate is frozen (either replaced or kept).
+	SeenIDs map[string]bool
+	// Replacements maps tool_use_id → replacement text for results that were replaced.
+	Replacements map[string]string
+}
+
+// NewContentReplacementState creates a fresh state.
+func NewContentReplacementState() *ContentReplacementState {
+	return &ContentReplacementState{
+		SeenIDs:      make(map[string]bool),
+		Replacements: make(map[string]string),
+	}
 }
 
 // ContentReplacementRecord records a single tool result replacement.
@@ -172,11 +196,37 @@ type ContentReplacementRecord struct {
 	Replacements int
 }
 
-// ToolUseSummaryPromise wraps an async tool-use summary generation.
+// ToolUseSummaryPromise represents an in-flight tool use summary generation.
+// Mirrors the reference's Promise<ToolUseSummaryMessage | null> pattern.
 type ToolUseSummaryPromise struct {
 	Settled    bool
 	Summary    string
 	ToolUseIDs []string
+	done       chan struct{} // closed when the result is ready
+}
+
+// Wait blocks until the summary is resolved (or context canceled).
+func (p *ToolUseSummaryPromise) Wait() {
+	if p.done != nil {
+		<-p.done
+	}
+}
+
+// Resolve marks the promise as settled with the given summary.
+func (p *ToolUseSummaryPromise) Resolve(summary string) {
+	p.Summary = summary
+	p.Settled = true
+	if p.done != nil {
+		close(p.done)
+	}
+}
+
+// NewToolUseSummaryPromise creates a pending promise.
+func NewToolUseSummaryPromise(toolUseIDs []string) *ToolUseSummaryPromise {
+	return &ToolUseSummaryPromise{
+		ToolUseIDs: toolUseIDs,
+		done:       make(chan struct{}),
+	}
 }
 
 // CallModelOptions holds parameters for the model call.

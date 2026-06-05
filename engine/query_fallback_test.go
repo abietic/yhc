@@ -217,3 +217,115 @@ func TestQueryFallbackWarningMessageDefaultsOriginalModelLabel(t *testing.T) {
 		t.Fatalf("unexpected fallback warning content: %q", msg.Content)
 	}
 }
+
+func TestQueryRetryOn429WithSystemAPIErrorAttachment(t *testing.T) {
+	ctx := context.Background()
+	chatModel := &fallbackRetryModel{}
+	toolCtx := &ToolUseContext{Options: &ToolUseOptions{MainLoopModel: "main-model"}}
+
+	callCount := 0
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:       []*schema.Message{{Role: schema.User, Content: "hello"}},
+		SystemPrompt:   &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:    QuerySourceSDK,
+		ChatModel:      chatModel,
+		ToolUseContext: toolCtx,
+		Deps: &QueryDeps{
+			UUID: func() string { return "chain-retry" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				callCount++
+				if callCount <= 2 {
+					// Simulate 429 rate limit — will be retried by the wrapper
+					return nil, errors.New("POST \"https://api.anthropic.com/v1/messages\": 429 Too Many Requests rate_limit_error")
+				}
+				return &execution.CallModelResult{
+					StreamReader: schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "success after retry"}}),
+					Model:        opts.Model,
+				}, nil
+			},
+		},
+	})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected completed terminal, got %q (err=%v)", terminal.Reason, terminal.Err)
+	}
+	if callCount != 3 {
+		t.Fatalf("expected 3 calls (2 retries + 1 success), got %d", callCount)
+	}
+
+	// Should have emitted system_api_error attachments during retry waits
+	var retryAttachments []*schema.Message
+	for _, evt := range events {
+		if evt.Type == EventAttachment && evt.AttachmentMessage != nil &&
+			evt.AttachmentMessage.Extra != nil &&
+			evt.AttachmentMessage.Extra["attachment_kind"] == "system_api_error" {
+			retryAttachments = append(retryAttachments, evt.AttachmentMessage)
+		}
+	}
+	if len(retryAttachments) != 2 {
+		t.Fatalf("expected 2 retry wait attachments, got %d", len(retryAttachments))
+	}
+	for i, att := range retryAttachments {
+		if att.Extra["is_429"] != true {
+			t.Fatalf("retryAttachment[%d] expected is_429=true, got %v", i, att.Extra["is_429"])
+		}
+	}
+}
+
+func TestQueryRetryConsecutive529TriggersFallbackInQueryLoop(t *testing.T) {
+	ctx := context.Background()
+	chatModel := &fallbackRetryModel{}
+	toolCtx := &ToolUseContext{Options: &ToolUseOptions{MainLoopModel: "main-model"}}
+
+	callCount := 0
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:       []*schema.Message{{Role: schema.User, Content: "hello"}},
+		SystemPrompt:   &schema.Message{Role: schema.System, Content: "You are helpful."},
+		FallbackModel:  "fallback-model",
+		QuerySource:    QuerySourceSDK,
+		ChatModel:      chatModel,
+		ToolUseContext: toolCtx,
+		Deps: &QueryDeps{
+			UUID: func() string { return "chain-529" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				callCount++
+				if opts.Model == "main-model" {
+					// All calls with main model return 529 overloaded
+					return nil, errors.New("POST \"url\": 529 Overloaded overloaded_error")
+				}
+				// Fallback model succeeds
+				return &execution.CallModelResult{
+					StreamReader: schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "done on fallback"}}),
+					Model:        opts.Model,
+				}, nil
+			},
+		},
+	})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected completed terminal, got %q (err=%v)", terminal.Reason, terminal.Err)
+	}
+
+	// The retry wrapper should have seen 3 consecutive 529s, triggered FallbackTriggeredError,
+	// then the query loop's handleFallbackRetry switches to fallback-model and retries.
+	// Expected calls: 3 (529 on main) + 1 (success on fallback) = 4
+	if callCount != 4 {
+		t.Fatalf("expected 4 calls (3 529s + 1 fallback success), got %d", callCount)
+	}
+
+	// Should have a model_fallback warning
+	var sawFallbackWarning bool
+	for _, evt := range events {
+		if evt.Type == EventAttachment && evt.AttachmentMessage != nil &&
+			evt.AttachmentMessage.Extra != nil &&
+			evt.AttachmentMessage.Extra["attachment_kind"] == "model_fallback" {
+			sawFallbackWarning = true
+		}
+	}
+	if !sawFallbackWarning {
+		t.Fatal("expected model_fallback warning when retry wrapper triggers fallback after consecutive 529s")
+	}
+	if toolCtx.Options.MainLoopModel != "fallback-model" {
+		t.Fatalf("expected tool-use context model to switch to fallback, got %q", toolCtx.Options.MainLoopModel)
+	}
+}

@@ -15,6 +15,10 @@ type toolExecutionOutcome struct {
 	Result              *schema.Message
 	AfterResults        []*schema.Message
 	PreventContinuation bool
+	// ContextModifier optionally modifies the ToolUseContext after this tool
+	// completes. Only honored for tools that run serially (not concurrency-safe).
+	// Mirrors ToolResult.contextModifier from the reference.
+	ContextModifier func(*ToolUseContext) *ToolUseContext
 }
 
 func executeToolCall(
@@ -78,6 +82,20 @@ func executeToolCall(
 		allowed, reason := checker.Check(ctx, toolName, toolUseID, cloneInputMap(currentInput))
 		if !allowed {
 			outcome.Result = newToolResultMessage(toolCall, formatPermissionDenied(toolName, reason), true)
+
+			// Run PermissionDenied hooks. If any hook returns Retry=true,
+			// tell the model it may retry the command.
+			// Mirrors toolExecution.ts permission-denied hook path.
+			if hookExecutor != nil && hookExecutor.HasPermissionDeniedHooks() {
+				hookResult := hookExecutor.ExecutePermissionDenied(ctx, toolName, toolUseID, cloneInputMap(currentInput), reason)
+				if hookResult != nil {
+					outcome.AfterResults = append(outcome.AfterResults, hookResult.Attachments...)
+					if hookResult.Retry {
+						outcome.AfterResults = append(outcome.AfterResults, newPermissionDeniedRetryMessage(toolName, toolUseID))
+					}
+				}
+			}
+
 			return outcome
 		}
 	}
@@ -218,4 +236,17 @@ func formatPermissionDenied(toolName, reason string) string {
 		return fmt.Sprintf("permission denied for tool %s", toolName)
 	}
 	return fmt.Sprintf("permission denied for tool %s: %s", toolName, reason)
+}
+
+func newPermissionDeniedRetryMessage(toolName, toolUseID string) *schema.Message {
+	return &schema.Message{
+		Role:    schema.User,
+		Content: "The PermissionDenied hook indicated this command is now approved. You may retry it if you would like.",
+		Extra: map[string]any{
+			"is_meta":         true,
+			"attachment_kind": "permission_denied_retry",
+			"tool_name":       toolName,
+			"tool_use_id":     toolUseID,
+		},
+	}
 }

@@ -1,0 +1,132 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/execution"
+)
+
+// toolUseSummarySystemPrompt is the system prompt for summary generation.
+// Mirrors reference toolUseSummaryGenerator.ts.
+const toolUseSummarySystemPrompt = `Write a short summary label describing what these tool calls accomplished. It appears as a single-line row in a mobile app and truncates around 30 characters, so think git-commit-subject, not sentence.
+
+Keep the verb in past tense and the most distinctive noun. Drop articles, connectors, and long location context first.
+
+Examples:
+- Searched in auth/
+- Fixed NPE in UserService
+- Created signup endpoint
+- Read config.json
+- Ran failing tests`
+
+// generateToolUseSummaryAsync fires an async side-query to generate a tool use summary.
+// Returns a promise that will be resolved when the summary is ready.
+// Mirrors reference query.ts:1468-1481 and toolUseSummaryGenerator.ts.
+func generateToolUseSummaryAsync(
+	ctx context.Context,
+	summaryModel model.BaseChatModel,
+	toolUseBlocks []*schema.ToolCall,
+	toolResults []*schema.Message,
+	assistantMessages []*schema.Message,
+	deps *QueryDeps,
+) *ToolUseSummaryPromise {
+	// Collect tool use IDs
+	toolUseIDs := make([]string, 0, len(toolUseBlocks))
+	for _, tc := range toolUseBlocks {
+		if tc != nil {
+			toolUseIDs = append(toolUseIDs, tc.ID)
+		}
+	}
+
+	promise := NewToolUseSummaryPromise(toolUseIDs)
+
+	go func() {
+		summary := generateToolUseSummary(ctx, summaryModel, toolUseBlocks, toolResults, assistantMessages)
+		promise.Resolve(summary)
+	}()
+
+	return promise
+}
+
+// generateToolUseSummary performs the synchronous model call to generate a summary.
+func generateToolUseSummary(
+	ctx context.Context,
+	summaryModel model.BaseChatModel,
+	toolUseBlocks []*schema.ToolCall,
+	toolResults []*schema.Message,
+	assistantMessages []*schema.Message,
+) string {
+	if summaryModel == nil {
+		return ""
+	}
+
+	// Build result lookup
+	resultByID := make(map[string]string, len(toolResults))
+	for _, tr := range toolResults {
+		if tr != nil && tr.ToolCallID != "" {
+			resultByID[tr.ToolCallID] = truncateString(tr.Content, 300)
+		}
+	}
+
+	// Extract last assistant text for context
+	lastAssistantText := ""
+	for i := len(assistantMessages) - 1; i >= 0; i-- {
+		if assistantMessages[i] != nil && assistantMessages[i].Content != "" {
+			lastAssistantText = truncateString(assistantMessages[i].Content, 200)
+			break
+		}
+	}
+
+	// Build user prompt
+	var sb strings.Builder
+	if lastAssistantText != "" {
+		sb.WriteString("User's intent (from assistant's last message): ")
+		sb.WriteString(lastAssistantText)
+		sb.WriteString("\n\n")
+	}
+	sb.WriteString("Tools completed:\n\n")
+	for _, tc := range toolUseBlocks {
+		if tc == nil {
+			continue
+		}
+		sb.WriteString(fmt.Sprintf("Tool: %s\n", tc.Function.Name))
+		sb.WriteString(fmt.Sprintf("Input: %s\n", truncateString(tc.Function.Arguments, 300)))
+		output := resultByID[tc.ID]
+		if output == "" {
+			output = "(no output)"
+		}
+		sb.WriteString(fmt.Sprintf("Output: %s\n\n", output))
+	}
+	sb.WriteString("Label:")
+
+	// Use a short timeout for the summary call
+	summaryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	result, err := execution.SideQueryWithRetry(summaryCtx, summaryModel, execution.SideQueryOptions{
+		SystemPrompt: toolUseSummarySystemPrompt,
+		Messages: []*schema.Message{
+			{Role: schema.User, Content: sb.String()},
+		},
+		QuerySource: "tool_use_summary_generation",
+	}, nil)
+	if err != nil {
+		return ""
+	}
+	if result == nil {
+		return ""
+	}
+	return strings.TrimSpace(result.Content)
+}
+
+func truncateString(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
+}

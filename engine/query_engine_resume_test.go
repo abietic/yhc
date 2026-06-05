@@ -240,8 +240,9 @@ func TestQueryEngineCheckpointsToolResultBeforeTurnFinishes(t *testing.T) {
 		CustomSystemPrompt: "You are helpful.",
 	})
 	msgs := reloaded.GetMessages()
-	if len(msgs) != 3 {
-		t.Fatalf("expected mid-turn checkpoint to persist user, assistant tool call, and tool result, got %#v", msgs)
+	// 4 messages: user, assistant+tool_call, tool_result, continuation prompt
+	if len(msgs) != 4 {
+		t.Fatalf("expected mid-turn checkpoint to persist user, assistant tool call, tool result, and continuation prompt, got %#v", msgs)
 	}
 	if msgs[0].Role != schema.User || msgs[0].Content != "run a command" {
 		t.Fatalf("unexpected checkpointed user message: %#v", msgs[0])
@@ -251,6 +252,9 @@ func TestQueryEngineCheckpointsToolResultBeforeTurnFinishes(t *testing.T) {
 	}
 	if msgs[2].Role != schema.Tool || msgs[2].ToolCallID != "call_checkpoint_1" {
 		t.Fatalf("expected checkpointed tool result, got %#v", msgs[2])
+	}
+	if msgs[3].Role != schema.User || msgs[3].Content != ContinuationPrompt {
+		t.Fatalf("expected continuation prompt after interrupted turn, got %#v", msgs[3])
 	}
 
 	close(model.release)

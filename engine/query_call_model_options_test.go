@@ -75,7 +75,7 @@ func TestQueryPassesExpandedCallModelOptions(t *testing.T) {
 	if capturedOpts.UserContext["cwd"] != "/tmp/project" {
 		t.Fatalf("expected user context to be forwarded, got %#v", capturedOpts.UserContext)
 	}
-	if capturedOpts.ThinkingConfig == nil || capturedOpts.ThinkingConfig.(*ThinkingConfig).Type != "enabled" {
+	if capturedOpts.ThinkingConfig == nil || capturedOpts.ThinkingConfig.Type != "enabled" {
 		t.Fatalf("expected thinking config to be forwarded, got %#v", capturedOpts.ThinkingConfig)
 	}
 	if capturedOpts.Model != "main-model" {
@@ -150,5 +150,80 @@ func TestQueryPrefersToolContextSessionIDWhenPresent(t *testing.T) {
 	}
 	if capturedOpts.SessionID != "session-from-toolctx" {
 		t.Fatalf("expected tool-context session id to win, got %q", capturedOpts.SessionID)
+	}
+}
+
+func TestQueryRefreshesToolsBetweenTurns(t *testing.T) {
+	ctx := context.Background()
+
+	originalTools := []*schema.ToolInfo{{Name: "Bash"}}
+	refreshedTools := []*schema.ToolInfo{{Name: "Bash"}, {Name: "NewMCPTool"}}
+	refreshCalled := 0
+
+	toolCtx := &ToolUseContext{
+		Options: &ToolUseOptions{
+			MainLoopModel: "test-model",
+			Tools:         originalTools,
+			RefreshTools: func() []*schema.ToolInfo {
+				refreshCalled++
+				return refreshedTools
+			},
+		},
+	}
+
+	callCount := 0
+	var capturedToolCounts []int
+	maxTurns := 2
+	terminal := Query(ctx, QueryParams{
+		Messages:       []*schema.Message{{Role: schema.User, Content: "hello"}},
+		SystemPrompt:   &schema.Message{Role: schema.System, Content: "sys"},
+		ToolUseContext: toolCtx,
+		QuerySource:    QuerySourceSDK,
+		ChatModel:      &callModelOptionsModel{},
+		MaxTurns:       &maxTurns,
+		Deps: &QueryDeps{
+			UUID: func() string { return "chain-1" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				callCount++
+				capturedToolCounts = append(capturedToolCounts, len(tools))
+				if callCount == 1 {
+					// First call: return tool use to force a follow-up turn
+					return &execution.CallModelResult{
+						StreamReader: schema.StreamReaderFromArray([]*schema.Message{{
+							Role:    schema.Assistant,
+							Content: "using tool",
+							ToolCalls: []schema.ToolCall{{
+								ID:       "tc1",
+								Type:     "function",
+								Function: schema.FunctionCall{Name: "Bash", Arguments: `{"command":"echo hi"}`},
+							}},
+						}}),
+						Model: opts.Model,
+					}, nil
+				}
+				// Second call: just complete
+				return &execution.CallModelResult{
+					StreamReader: schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "done"}}),
+					Model:        opts.Model,
+				}, nil
+			},
+		},
+	}, func(QueryEvent) {})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected completed terminal, got %q", terminal.Reason)
+	}
+	if callCount != 2 {
+		t.Fatalf("expected 2 model calls (multi-turn), got %d", callCount)
+	}
+	if refreshCalled != 1 {
+		t.Fatalf("expected RefreshTools called once between turns, got %d", refreshCalled)
+	}
+	// First call should have original 1 tool, second call should have refreshed 2 tools
+	if capturedToolCounts[0] != 1 {
+		t.Fatalf("expected first call to have 1 tool, got %d", capturedToolCounts[0])
+	}
+	if capturedToolCounts[1] != 2 {
+		t.Fatalf("expected second call to have 2 tools (refreshed), got %d", capturedToolCounts[1])
 	}
 }

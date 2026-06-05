@@ -8,6 +8,9 @@ import (
 	"os"
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/abietic/yhc/cmd/eino-agent/tui"
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/tools"
@@ -17,6 +20,7 @@ func main() {
 	providerFlag := flag.String("provider", "", "Model provider (openai, claude)")
 	modelFlag := flag.String("model", "", "Model name")
 	apiKeyFlag := flag.String("api-key", "", "API key")
+	plainFlag := flag.Bool("plain", false, "Use plain text REPL instead of TUI")
 	flag.Parse()
 
 	// Resolve config from flags, then env vars
@@ -29,8 +33,6 @@ func main() {
 	ctx := context.Background()
 	chatModel, err := provider.NewChatModel(ctx, cfg)
 	if err != nil {
-		// If the user picked an agentic provider, it's a valid provider but uses
-		// a different model interface. Show a clear error.
 		fmt.Fprintf(os.Stderr, "Model init error: %v\n", err)
 		fmt.Fprintf(os.Stderr, "\nNote: agentic providers (agenticdeepseek, agenticclaude, agenticgemini,\n")
 		fmt.Fprintf(os.Stderr, "  agenticopenai, agenticark, agenticqwen) are not yet supported in the CLI REPL.\n")
@@ -39,11 +41,29 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Set PROV, PROV_API_KEY, PROV_MODEL env vars or use --provider, --api-key, --model flags\n")
 		os.Exit(1)
 	}
-	fmt.Printf("Model: %s:%s\n", cfg.Provider, cfg.Model)
 
 	// Build tool registry with real implementations
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
+
+	if *plainFlag {
+		eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+			CWD:                mustCwd(),
+			CustomSystemPrompt: "You are a helpful AI assistant with access to tools. Use the available tools to accomplish tasks. When a tool would help answer a question or complete a task, call it directly rather than describing what you would do.",
+			MaxTurns:           50,
+			ChatModel:          chatModel,
+			ToolRegistry:       reg,
+			Tools:              reg.List(),
+			Model:              cfg.Model,
+		})
+		runPlainREPL(ctx, eng, cfg)
+		return
+	}
+
+	// Run TUI
+	app := tui.New(tui.Config{
+		Model: string(cfg.Provider) + ":" + cfg.Model,
+	})
 
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
 		CWD:                mustCwd(),
@@ -53,8 +73,21 @@ func main() {
 		ToolRegistry:       reg,
 		Tools:              reg.List(),
 		Model:              cfg.Model,
+		CanUseTool:         app.MakeCanUseToolFn(),
 	})
+	app.SetEngine(eng)
 
+	p := tea.NewProgram(app, tea.WithAltScreen())
+	app.SetProgram(p)
+
+	if _, err := p.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "TUI error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func runPlainREPL(ctx context.Context, eng *engine.QueryEngine, cfg provider.Config) {
+	fmt.Printf("Model: %s:%s\n", cfg.Provider, cfg.Model)
 	fmt.Println("Type a prompt or /exit")
 
 	scanner := bufio.NewScanner(os.Stdin)
@@ -82,7 +115,6 @@ func main() {
 					fmt.Print(evt.Message.Content)
 				}
 			case engine.EventToolResult:
-				// Display tool calls compactly
 				if evt.ToolResultMessage != nil {
 					name := evt.ToolResultMessage.ToolName
 					if name == "" {

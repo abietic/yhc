@@ -55,8 +55,9 @@ func TestQueryEngineReloadRepairsMissingToolResult(t *testing.T) {
 	})
 
 	msgs := eng.GetMessages()
-	if len(msgs) != 3 {
-		t.Fatalf("expected missing tool result to be synthesized on reload, got %#v", msgs)
+	// 4 messages: user, assistant+tool_call, synthesized tool result, continuation prompt
+	if len(msgs) != 4 {
+		t.Fatalf("expected missing tool result to be synthesized on reload with continuation prompt, got %#v", msgs)
 	}
 	if msgs[1].Role != schema.Assistant || len(msgs[1].ToolCalls) != 1 {
 		t.Fatalf("expected assistant tool call to survive reload repair, got %#v", msgs[1])
@@ -72,6 +73,10 @@ func TestQueryEngineReloadRepairsMissingToolResult(t *testing.T) {
 	}
 	if msgs[2].Extra == nil || msgs[2].Extra["is_error"] != true {
 		t.Fatalf("expected synthesized tool result to be marked error, got %#v", msgs[2].Extra)
+	}
+	// Continuation prompt injected because last real message was a tool result (interrupted turn)
+	if msgs[3].Role != schema.User || msgs[3].Content != ContinuationPrompt {
+		t.Fatalf("expected continuation prompt after interrupted turn, got %#v", msgs[3])
 	}
 }
 
@@ -100,14 +105,18 @@ func TestQueryEngineReloadStripsOrphanAndDuplicateToolResults(t *testing.T) {
 	})
 
 	msgs := eng.GetMessages()
-	if len(msgs) != 3 {
-		t.Fatalf("expected orphan and duplicate tool results to be stripped, got %#v", msgs)
+	// 4 messages: user, assistant+tool_call, tool_result, continuation prompt
+	if len(msgs) != 4 {
+		t.Fatalf("expected orphan and duplicate tool results to be stripped with continuation prompt, got %#v", msgs)
 	}
 	if msgs[0].Role != schema.User || msgs[1].Role != schema.Assistant || msgs[2].Role != schema.Tool {
 		t.Fatalf("unexpected repaired transcript shape: %#v", msgs)
 	}
 	if msgs[2].ToolCallID != "call_ok_1" || msgs[2].Content != "ok" {
 		t.Fatalf("expected only the first matching tool result to survive, got %#v", msgs[2])
+	}
+	if msgs[3].Role != schema.User || msgs[3].Content != ContinuationPrompt {
+		t.Fatalf("expected continuation prompt after interrupted turn, got %#v", msgs[3])
 	}
 }
 
@@ -142,14 +151,18 @@ func TestQueryEngineReloadDedupesAssistantToolCallsAndSynthesizesOneResult(t *te
 	})
 
 	msgs := eng.GetMessages()
-	if len(msgs) != 3 {
-		t.Fatalf("expected duplicate tool use ids to collapse to one synthesized pair, got %#v", msgs)
+	// 4 messages: user, assistant+tool_call(deduped), synthesized tool_result, continuation prompt
+	if len(msgs) != 4 {
+		t.Fatalf("expected duplicate tool use ids to collapse to one synthesized pair with continuation prompt, got %#v", msgs)
 	}
 	if len(msgs[1].ToolCalls) != 1 {
 		t.Fatalf("expected assistant tool calls to dedupe to one entry, got %#v", msgs[1])
 	}
 	if msgs[2].ToolCallID != "call_same_1" {
 		t.Fatalf("expected only one synthesized tool result for deduped tool call, got %#v", msgs[2])
+	}
+	if msgs[3].Role != schema.User || msgs[3].Content != ContinuationPrompt {
+		t.Fatalf("expected continuation prompt after interrupted turn, got %#v", msgs[3])
 	}
 }
 
@@ -184,8 +197,9 @@ func TestQueryEngineNextTurnUsesReloadRepairedPairing(t *testing.T) {
 		t.Fatalf("expected one captured model input, got %d", len(model.inputs))
 	}
 	input := model.inputs[0]
-	if len(input) != 5 {
-		t.Fatalf("expected system prompt plus repaired history and new prompt, got %#v", input)
+	// system + user("run a command") + assistant(tool_call) + tool(synthesized) + continuation_prompt + user("next")
+	if len(input) != 6 {
+		t.Fatalf("expected system prompt plus repaired history, continuation prompt, and new prompt, got %#v", input)
 	}
 	if input[0].Role != schema.System {
 		t.Fatalf("expected system prompt first in captured model input, got %#v", input[0])
@@ -199,7 +213,230 @@ func TestQueryEngineNextTurnUsesReloadRepairedPairing(t *testing.T) {
 	if input[3].Role != schema.Tool || input[3].ToolCallID != "call_resume_1" || input[3].Content != syntheticToolResultPlaceholder {
 		t.Fatalf("expected repaired synthetic tool result before continuation, got %#v", input[3])
 	}
-	if input[4].Role != schema.User || input[4].Content != "next" {
-		t.Fatalf("expected new user prompt after repaired tool pair, got %#v", input[4])
+	if input[4].Role != schema.User || input[4].Content != ContinuationPrompt {
+		t.Fatalf("expected continuation prompt after interrupted turn, got %#v", input[4])
+	}
+	if input[5].Role != schema.User || input[5].Content != "next" {
+		t.Fatalf("expected new user prompt after continuation prompt, got %#v", input[5])
+	}
+}
+
+func TestDetectTurnInterruptionEmpty(t *testing.T) {
+	kind := detectTurnInterruption(nil)
+	if kind != InterruptionNone {
+		t.Fatalf("expected InterruptionNone for nil, got %d", kind)
+	}
+	kind = detectTurnInterruption([]*schema.Message{})
+	if kind != InterruptionNone {
+		t.Fatalf("expected InterruptionNone for empty, got %d", kind)
+	}
+}
+
+func TestDetectTurnInterruptionAssistantLast(t *testing.T) {
+	msgs := []*schema.Message{
+		{Role: schema.User, Content: "hi"},
+		{Role: schema.Assistant, Content: "hello"},
+	}
+	kind := detectTurnInterruption(msgs)
+	if kind != InterruptionNone {
+		t.Fatalf("expected InterruptionNone when assistant is last, got %d", kind)
+	}
+}
+
+func TestDetectTurnInterruptionToolLast(t *testing.T) {
+	msgs := []*schema.Message{
+		{Role: schema.User, Content: "run"},
+		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "tc1"}}},
+		{Role: schema.Tool, Content: "result", ToolCallID: "tc1"},
+	}
+	kind := detectTurnInterruption(msgs)
+	if kind != InterruptionTurn {
+		t.Fatalf("expected InterruptionTurn when tool is last, got %d", kind)
+	}
+}
+
+func TestDetectTurnInterruptionUserLastPlain(t *testing.T) {
+	msgs := []*schema.Message{
+		{Role: schema.User, Content: "first"},
+		{Role: schema.Assistant, Content: "reply"},
+		{Role: schema.User, Content: "second"},
+	}
+	kind := detectTurnInterruption(msgs)
+	if kind != InterruptionPrompt {
+		t.Fatalf("expected InterruptionPrompt when plain user is last, got %d", kind)
+	}
+}
+
+func TestDetectTurnInterruptionUserWithToolCallID(t *testing.T) {
+	// A user message with ToolCallID is a synthetic repair result — treated as interrupted turn
+	msgs := []*schema.Message{
+		{Role: schema.User, Content: "synthetic", ToolCallID: "tc1"},
+	}
+	kind := detectTurnInterruption(msgs)
+	if kind != InterruptionTurn {
+		t.Fatalf("expected InterruptionTurn for user message with ToolCallID, got %d", kind)
+	}
+}
+
+func TestRepairLoadedMessagesWithInterruptionInjectsContinuation(t *testing.T) {
+	// Transcript ends with assistant tool call but no result → repair synthesizes result → InterruptionTurn
+	messages := []*schema.Message{
+		{Role: schema.User, Content: "do something"},
+		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{
+			ID:   "tc1",
+			Type: "function",
+			Function: schema.FunctionCall{Name: "Bash", Arguments: `{"command":"pwd"}`},
+		}}},
+	}
+
+	repaired, kind := repairLoadedMessagesWithInterruption(messages)
+	if kind != InterruptionTurn {
+		t.Fatalf("expected InterruptionTurn, got %d", kind)
+	}
+	// Should be: user, assistant, synthesized tool result, continuation prompt
+	if len(repaired) != 4 {
+		t.Fatalf("expected 4 messages after repair with continuation, got %d", len(repaired))
+	}
+	if repaired[3].Role != schema.User || repaired[3].Content != ContinuationPrompt {
+		t.Fatalf("expected continuation prompt as last message, got %#v", repaired[3])
+	}
+}
+
+func TestRepairLoadedMessagesWithInterruptionNoContinuationForCompletedTurn(t *testing.T) {
+	messages := []*schema.Message{
+		{Role: schema.User, Content: "hi"},
+		{Role: schema.Assistant, Content: "hello"},
+	}
+
+	repaired, kind := repairLoadedMessagesWithInterruption(messages)
+	if kind != InterruptionNone {
+		t.Fatalf("expected InterruptionNone, got %d", kind)
+	}
+	if len(repaired) != 2 {
+		t.Fatalf("expected 2 messages (no continuation), got %d", len(repaired))
+	}
+}
+
+func TestRepairLoadedMessagesWithInterruptionPromptNoInjection(t *testing.T) {
+	// User sent a prompt but got no response — no continuation injected
+	messages := []*schema.Message{
+		{Role: schema.User, Content: "first"},
+		{Role: schema.Assistant, Content: "reply"},
+		{Role: schema.User, Content: "second"},
+	}
+
+	repaired, kind := repairLoadedMessagesWithInterruption(messages)
+	if kind != InterruptionPrompt {
+		t.Fatalf("expected InterruptionPrompt, got %d", kind)
+	}
+	if len(repaired) != 3 {
+		t.Fatalf("expected 3 messages (no continuation injected for prompt interruption), got %d", len(repaired))
+	}
+}
+
+func TestFilterThinkingOnlyAssistantMessages(t *testing.T) {
+	messages := []*schema.Message{
+		{Role: schema.User, Content: "hello"},
+		{Role: schema.Assistant, ReasoningContent: "thinking only", Content: ""},
+		{Role: schema.Assistant, Content: "real response"},
+	}
+
+	filtered := filterThinkingOnlyAssistantMessages(messages)
+	if len(filtered) != 2 {
+		t.Fatalf("expected thinking-only message to be removed, got %d messages", len(filtered))
+	}
+	if filtered[0].Role != schema.User || filtered[0].Content != "hello" {
+		t.Fatalf("unexpected first message: %#v", filtered[0])
+	}
+	if filtered[1].Role != schema.Assistant || filtered[1].Content != "real response" {
+		t.Fatalf("unexpected second message: %#v", filtered[1])
+	}
+}
+
+func TestFilterThinkingOnlyKeepsMessagesWithToolCalls(t *testing.T) {
+	messages := []*schema.Message{
+		{Role: schema.Assistant, ReasoningContent: "thinking", Content: "", ToolCalls: []schema.ToolCall{{
+			ID: "tc1", Type: "function", Function: schema.FunctionCall{Name: "Bash", Arguments: "{}"},
+		}}},
+	}
+
+	filtered := filterThinkingOnlyAssistantMessages(messages)
+	if len(filtered) != 1 {
+		t.Fatalf("expected message with tool calls to be kept, got %d messages", len(filtered))
+	}
+}
+
+func TestFilterThinkingOnlyKeepsMessagesWithVisibleContent(t *testing.T) {
+	messages := []*schema.Message{
+		{Role: schema.Assistant, ReasoningContent: "thinking", Content: "also has visible text"},
+	}
+
+	filtered := filterThinkingOnlyAssistantMessages(messages)
+	if len(filtered) != 1 {
+		t.Fatalf("expected message with visible content to be kept, got %d messages", len(filtered))
+	}
+}
+
+func TestFilterWhitespaceOnlyAssistantMessages(t *testing.T) {
+	messages := []*schema.Message{
+		{Role: schema.User, Content: "hello"},
+		{Role: schema.Assistant, Content: "  \n\n  "},
+		{Role: schema.Assistant, Content: "real response"},
+	}
+
+	filtered := filterWhitespaceOnlyAssistantMessages(messages)
+	if len(filtered) != 2 {
+		t.Fatalf("expected whitespace-only message to be removed, got %d messages", len(filtered))
+	}
+	if filtered[1].Content != "real response" {
+		t.Fatalf("unexpected second message: %#v", filtered[1])
+	}
+}
+
+func TestFilterWhitespaceOnlyKeepsEmptyContent(t *testing.T) {
+	// Empty content string is NOT whitespace-only (it's truly empty, handled elsewhere)
+	messages := []*schema.Message{
+		{Role: schema.Assistant, Content: "", ToolCalls: []schema.ToolCall{{
+			ID: "tc1", Type: "function", Function: schema.FunctionCall{Name: "Bash", Arguments: "{}"},
+		}}},
+	}
+
+	filtered := filterWhitespaceOnlyAssistantMessages(messages)
+	if len(filtered) != 1 {
+		t.Fatalf("expected empty-content message with tool calls to be kept, got %d messages", len(filtered))
+	}
+}
+
+func TestFilterWhitespaceOnlyKeepsNonAssistant(t *testing.T) {
+	messages := []*schema.Message{
+		{Role: schema.User, Content: "   "},
+	}
+
+	filtered := filterWhitespaceOnlyAssistantMessages(messages)
+	if len(filtered) != 1 {
+		t.Fatalf("expected user message with whitespace to be kept, got %d messages", len(filtered))
+	}
+}
+
+func TestRepairWithInterruptionFiltersThinkingAndWhitespace(t *testing.T) {
+	// Transcript: user → thinking-only assistant → whitespace-only assistant → user prompt
+	// After filtering both bad assistants, the last relevant message is the second user → InterruptionPrompt
+	messages := []*schema.Message{
+		{Role: schema.User, Content: "first"},
+		{Role: schema.Assistant, ReasoningContent: "thinking", Content: ""},
+		{Role: schema.Assistant, Content: "\n\n"},
+		{Role: schema.User, Content: "second"},
+	}
+
+	repaired, kind := repairLoadedMessagesWithInterruption(messages)
+	if kind != InterruptionPrompt {
+		t.Fatalf("expected InterruptionPrompt after filtering bad assistants, got %d", kind)
+	}
+	// Should be: first user, second user (bad assistants removed)
+	if len(repaired) != 2 {
+		t.Fatalf("expected 2 messages after filtering, got %d: %#v", len(repaired), repaired)
+	}
+	if repaired[0].Content != "first" || repaired[1].Content != "second" {
+		t.Fatalf("unexpected messages after filtering: %#v", repaired)
 	}
 }

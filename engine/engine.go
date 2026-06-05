@@ -14,6 +14,7 @@ import (
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 )
@@ -22,15 +23,17 @@ import (
 // One QueryEngine per conversation. Each SubmitMessage() starts a new turn.
 // Mirrors QueryEngine.ts:184-1177.
 type QueryEngine struct {
-	config            QueryEngineConfig
-	mu                sync.Mutex
-	messages          []*schema.Message
-	totalUsage        *schema.TokenUsage
-	abortController   *AbortController
-	toolRegistry      *tools.Registry
-	transcript        *transcript.Recorder
-	permissionDenials []permission.Denial
-	wrappedCanUseTool CanUseToolFn
+	config                  QueryEngineConfig
+	mu                      sync.Mutex
+	messages                []*schema.Message
+	totalUsage              *schema.TokenUsage
+	abortController         *AbortController
+	toolRegistry            *tools.Registry
+	transcript              *transcript.Recorder
+	permissionDenials       []permission.Denial
+	denialTracking          *permission.DenialTrackingState
+	wrappedCanUseTool       CanUseToolFn
+	contentReplacementState *ContentReplacementState
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
@@ -45,14 +48,18 @@ type QueryEngineConfig struct {
 	AppendSystemPrompt string
 	Model              string
 	FallbackModel      string
-	MaxTurns           int
-	MaxBudgetUSD       float64
-	TaskBudget         *TaskBudget
-	TokenBudgetTracker *budget.TokenBudget
-	JSONSchema         map[string]any
-	Clock              func() time.Time
-	CanUseTool         CanUseToolFn
-	HookExecutor       *hooks.Executor
+	MaxTurns             int
+	MaxBudgetUSD         float64
+	TaskBudget           *TaskBudget
+	TokenBudgetTracker   *budget.TokenBudget
+	JSONSchema           map[string]any
+	Clock                func() time.Time
+	CanUseTool           CanUseToolFn
+	PermissionMode       permission.Mode
+	HookExecutor         *hooks.Executor
+	SummaryModel         model.BaseChatModel // small/fast model for tool use summaries
+	EmitToolUseSummaries bool                // feature gate for tool use summary generation
+	QueueManager         *queue.Manager      // external queue for inter-turn command injection
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -70,17 +77,26 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	}
 
 	eng := &QueryEngine{
-		config:            config,
-		messages:          make([]*schema.Message, 0),
-		totalUsage:        &schema.TokenUsage{},
-		abortController:   newAbortController(),
-		toolRegistry:      config.ToolRegistry,
-		transcript:        transcript.NewRecorder(config.SessionID, config.TranscriptDir),
-		permissionDenials: make([]permission.Denial, 0),
+		config:                  config,
+		messages:                make([]*schema.Message, 0),
+		totalUsage:              &schema.TokenUsage{},
+		abortController:         newAbortController(),
+		toolRegistry:            config.ToolRegistry,
+		transcript:              transcript.NewRecorder(config.SessionID, config.TranscriptDir),
+		permissionDenials:       make([]permission.Denial, 0),
+		denialTracking:          permission.NewDenialTrackingState(),
+		contentReplacementState: NewContentReplacementState(),
 	}
 	eng.wrappedCanUseTool = eng.wrapCanUseTool(config.CanUseTool)
-	if loaded, err := eng.transcript.Load(); err == nil && len(loaded) > 0 {
-		eng.messages = repairLoadedMessages(loaded)
+	if loaded, err := eng.transcript.LoadFull(); err == nil {
+		if len(loaded.Messages) > 0 {
+			eng.messages, _ = repairLoadedMessagesWithInterruption(loaded.Messages)
+		}
+		if len(loaded.Replacements) > 0 {
+			eng.contentReplacementState = ReconstructContentReplacementState(
+				eng.messages, loaded.Replacements,
+			)
+		}
 	}
 	return eng
 }
@@ -132,8 +148,9 @@ func (e *QueryEngine) SubmitMessage(
 					return &v
 				}(e.config.MaxBudgetUSD),
 			},
-			AbortController: turnAbortController,
-			Messages:        baseMessages,
+			AbortController:         turnAbortController,
+			Messages:                baseMessages,
+			ContentReplacementState: e.contentReplacementState,
 		}
 
 		_ = e.transcript.Record([]*schema.Message{userMsg}, false)
@@ -142,29 +159,33 @@ func (e *QueryEngine) SubmitMessage(
 
 		maxTurns := e.config.MaxTurns
 		params := QueryParams{
-			Messages:           baseMessages,
-			SystemPrompt:       systemPrompt,
-			SessionID:          e.config.SessionID,
-			UserContext:        userContext,
-			SystemContext:      systemContext,
-			CanUseTool:         e.wrappedCanUseTool,
-			ToolUseContext:     toolCtx,
-			FallbackModel:      e.config.FallbackModel,
-			QuerySource:        QuerySourceSDK,
-			MaxTurns:           &maxTurns,
-			TaskBudget:         e.config.TaskBudget,
-			TokenBudgetTracker: e.config.TokenBudgetTracker,
-			ChatModel:          e.config.ChatModel,
-			ToolRegistry:       e.toolRegistry,
-			ToolExecutor:       e.toolExecutor,
-			HookExecutor:       e.config.HookExecutor,
+			Messages:             baseMessages,
+			SystemPrompt:         systemPrompt,
+			SessionID:            e.config.SessionID,
+			UserContext:          userContext,
+			SystemContext:        systemContext,
+			CanUseTool:           e.wrappedCanUseTool,
+			ToolUseContext:       toolCtx,
+			FallbackModel:        e.config.FallbackModel,
+			QuerySource:          QuerySourceSDK,
+			MaxTurns:             &maxTurns,
+			TaskBudget:           e.config.TaskBudget,
+			TokenBudgetTracker:   e.config.TokenBudgetTracker,
+			ChatModel:            e.config.ChatModel,
+			SummaryModel:         e.config.SummaryModel,
+			EmitToolUseSummaries: e.config.EmitToolUseSummaries,
+			QueueManager:         e.config.QueueManager,
+			ToolRegistry:         e.toolRegistry,
+			ToolExecutor:         e.toolExecutor,
+			HookExecutor:         e.config.HookExecutor,
+			Deps:                 &QueryDeps{Transcript: e.transcript},
 		}
 
 		compactBoundaryCheckpointPending := false
 		terminal := Query(ctx, params, func(evt QueryEvent) {
 			if compactBoundaryCheckpointPending && evt.Type != EventCompactBoundary {
 				checkpointMessages := history.Messages()
-				_ = e.transcript.Replace(checkpointMessages)
+				_ = e.transcript.ReplaceWithReplacements(checkpointMessages, e.replacementRecords())
 				_ = e.transcript.Flush()
 				compactBoundaryCheckpointPending = false
 			}
@@ -174,7 +195,7 @@ func (e *QueryEngine) SubmitMessage(
 				compactBoundaryCheckpointPending = true
 			} else if shouldCheckpointTranscript(evt) {
 				checkpointMessages := history.Messages()
-				_ = e.transcript.Replace(checkpointMessages)
+				_ = e.transcript.ReplaceWithReplacements(checkpointMessages, e.replacementRecords())
 				_ = e.transcript.Flush()
 			}
 			select {
@@ -184,17 +205,37 @@ func (e *QueryEngine) SubmitMessage(
 		})
 
 		finalMessages := history.Messages()
-		_ = e.transcript.Replace(finalMessages)
+		_ = e.transcript.ReplaceWithReplacements(finalMessages, e.replacementRecords())
 		_ = e.transcript.Flush()
 
 		e.mu.Lock()
 		e.messages = finalMessages
 		e.mu.Unlock()
 
-		_ = terminal
+		// Emit terminal as the final event so callers can observe why the loop ended.
+		select {
+		case events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}:
+		case <-ctx.Done():
+		}
 	}()
 
 	return events, Terminal{}
+}
+
+// replacementRecords extracts all content replacement records from the engine's state
+// for inclusion in transcript checkpoints.
+func (e *QueryEngine) replacementRecords() []transcript.Replacement {
+	if e.contentReplacementState == nil || len(e.contentReplacementState.Replacements) == 0 {
+		return nil
+	}
+	records := make([]transcript.Replacement, 0, len(e.contentReplacementState.Replacements))
+	for id, replacement := range e.contentReplacementState.Replacements {
+		records = append(records, transcript.Replacement{
+			ToolUseID:   id,
+			Replacement: replacement,
+		})
+	}
+	return records
 }
 
 func (e *QueryEngine) toolExecutor(ctx context.Context, toolName string, jsonInput string) (string, error) {
@@ -269,6 +310,46 @@ func (e *QueryEngine) GetPermissionDenials() []permission.Denial {
 	return out
 }
 
+// ShouldFallbackToPrompting returns true when accumulated permission denials
+// exceed threshold limits (3 consecutive or 20 total), indicating the system
+// should fall back to interactive prompting instead of auto-denying.
+// Mirrors src/utils/permissions/denialTracking.ts:shouldFallbackToPrompting.
+func (e *QueryEngine) ShouldFallbackToPrompting() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.denialTracking.ShouldFallbackToPrompting()
+}
+
+// GetDenialTrackingState returns a snapshot of the denial tracking counters.
+func (e *QueryEngine) GetDenialTrackingState() (consecutiveDenials, totalDenials int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.denialTracking.ConsecutiveDenials, e.denialTracking.TotalDenials
+}
+
+// GeneratePermissionExplanation generates a structured explanation for a
+// permission-denied tool use. SDK consumers can call this when presenting
+// permission denials to users (equivalent to Ctrl+E in the reference UI).
+// Returns nil if the explainer fails.
+func (e *QueryEngine) GeneratePermissionExplanation(
+	ctx context.Context,
+	toolName string,
+	toolInput map[string]any,
+	toolDescription string,
+) (*permission.Explanation, error) {
+	e.mu.Lock()
+	messages := append([]*schema.Message(nil), e.messages...)
+	e.mu.Unlock()
+
+	return permission.GenerateExplanation(ctx, permission.GenerateExplanationParams{
+		ToolName:        toolName,
+		ToolInput:       toolInput,
+		ToolDescription: toolDescription,
+		Messages:        messages,
+		ChatModel:       e.config.ChatModel,
+	})
+}
+
 func (e *QueryEngine) resetPermissionDenials() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -280,18 +361,83 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		return nil
 	}
 	return func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
-		allowed, reason := inner(ctx, toolName, input, toolCtx)
+		// In bypass mode, skip the inner permission check entirely and auto-allow.
+		// Mirrors permissions.ts step 2a.
+		mode := e.activePermissionMode(toolCtx)
+		if mode.ShouldAutoAllow() {
+			return true, ""
+		}
+
+		// In acceptEdits mode, auto-allow file writes/edits in cwd and
+		// allowed bash filesystem commands (mkdir, touch, rm, etc.).
+		// Mirrors filesystem.ts:1360-1375 and modeValidation.ts:7-49.
+		if mode == permission.ModeAcceptEdits {
+			if permission.AcceptEditsCheck(toolName, input, e.config.CWD) {
+				return true, ""
+			}
+		}
+
+		// In auto mode, use the acceptEdits fast-path before calling the expensive
+		// classifier/inner check. If the tool would be allowed under acceptEdits,
+		// auto-approve to avoid unnecessary API calls.
+		// Excludes Agent tool (its checkPermissions returns allow in acceptEdits,
+		// which would silently bypass the classifier).
+		// Mirrors permissions.ts:593-655.
+		if mode == permission.ModeAuto && toolName != "Agent" {
+			if permission.AcceptEditsCheck(toolName, input, e.config.CWD) {
+				return true, ""
+			}
+		}
+
+		// In auto mode, safe-allowlisted tools (read-only, metadata-only)
+		// skip the classifier entirely.
+		// Mirrors classifierDecision.ts:56-94 and permissions.ts:658-686.
+		if mode == permission.ModeAuto && permission.IsAutoModeAllowlistedTool(toolName) {
+			return true, ""
+		}
+
+		// Fallback-to-prompting: when auto mode denial thresholds are exceeded,
+		// annotate the context so the inner callback knows to prompt the user
+		// interactively instead of auto-classifying.
+		// Mirrors permissions.ts:879-901.
+		callCtx := ctx
+		if mode == permission.ModeAuto && e.denialTracking.ShouldFallbackToPrompting() {
+			callCtx = permission.WithFallbackPrompting(ctx)
+		}
+
+		allowed, reason := inner(callCtx, toolName, input, toolCtx)
+		e.mu.Lock()
 		if !allowed {
-			e.mu.Lock()
 			e.permissionDenials = append(e.permissionDenials, permission.Denial{
 				ToolName:  sdkCompatToolName(toolName),
 				ToolUseID: currentToolUseID(ctx),
 				Input:     cloneInputMap(input),
 			})
-			e.mu.Unlock()
+			// Only track denials for auto mode (fallback-to-prompting threshold).
+			// Mirrors permissions.ts:879-901.
+			if mode.IsDenialTrackingEnabled() {
+				e.denialTracking.RecordDenial()
+			}
+		} else {
+			if mode.IsDenialTrackingEnabled() {
+				e.denialTracking.RecordSuccess()
+			}
 		}
+		e.mu.Unlock()
 		return allowed, reason
 	}
+}
+
+// activePermissionMode returns the effective permission mode, preferring
+// the ToolUseContext options over the engine config default.
+func (e *QueryEngine) activePermissionMode(toolCtx *ToolUseContext) permission.Mode {
+	if toolCtx != nil && toolCtx.Options != nil && toolCtx.Options.PermissionMode != "" {
+		return toolCtx.Options.PermissionMode
+	}
+	if e.config.PermissionMode != "" {
+		return e.config.PermissionMode
+	}
+	return permission.ModeDefault
 }
 
 func sdkCompatToolName(name string) string {

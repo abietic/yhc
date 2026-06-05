@@ -2,9 +2,12 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/attachments"
@@ -13,9 +16,11 @@ import (
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/prefetch"
 	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/engine/recovery"
+	"github.com/abietic/yhc/tools"
 )
 
 // Query runs the agent loop. Events are yielded via the callback.
@@ -42,11 +47,19 @@ func Query(ctx context.Context, params QueryParams, yieldFn func(QueryEvent)) Te
 
 func defaultDeps() *QueryDeps {
 	return &QueryDeps{
-		UUID: func() string {
-			return "" // placeholder
-		},
+		UUID:      generateUUID,
 		CallModel: execution.CallModel,
 	}
+}
+
+// generateUUID produces a UUID v4 string.
+func generateUUID() string {
+	var buf [16]byte
+	_, _ = rand.Read(buf[:])
+	buf[6] = (buf[6] & 0x0f) | 0x40 // version 4
+	buf[8] = (buf[8] & 0x3f) | 0x80 // variant 10
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
+		buf[0:4], buf[4:6], buf[6:8], buf[8:10], buf[10:16])
 }
 
 // queryLoop is the main agent loop — mirrors query.ts:241-1729.
@@ -66,17 +79,16 @@ func queryLoop(
 	maxTurns := params.MaxTurns
 	skipCacheWrite := params.SkipCacheWrite
 
-	// Silence unused warnings for partially-wired params
-	_ = systemPrompt
-	_ = fallbackModel
-	_ = skipCacheWrite
-
 	// Initialize subsystems
 	hookExecutor := params.HookExecutor
 	if hookExecutor == nil {
 		hookExecutor = hooks.NewExecutor()
 	}
-	queueManager := queue.NewManager()
+	queueManager := params.QueueManager
+	if queueManager == nil {
+		queueManager = queue.NewManager()
+	}
+	queueLifecycle := queue.NewLifecycle()
 	attachmentProcessor := attachments.NewProcessor()
 	memPrefetch := &prefetch.MemoryPrefetch{}
 	tokenBudget := params.TokenBudgetTracker
@@ -157,14 +169,36 @@ func queryLoop(
 		fullSystemPrompt := promptctx.AppendSystemContext(systemPrompt, systemContext)
 
 		// 4f. Auto-compact
+		modelName := ""
+		if toolUseContext != nil && toolUseContext.Options != nil {
+			modelName = toolUseContext.Options.MainLoopModel
+		}
 		compactResult, consecutiveFailures, updatedTracking := compact.AutoCompact(
 			messagesForQuery,
 			string(querySource),
 			compactTracking,
 			snipTokensFreed,
+			modelName,
+			nil, // LLM compaction params (nil = deterministic fallback for now)
 		)
 		compactTracking = updatedTracking
-		_ = consecutiveFailures
+		if consecutiveFailures >= 3 && compactResult == nil {
+			// Circuit breaker: too many consecutive auto-compact failures.
+			// The auto-compact function already bails, but we yield a warning so
+			// the UI layer can surface context-window pressure.
+			yield(QueryEvent{
+				Type: EventAttachment,
+				AttachmentMessage: &schema.Message{
+					Role:    schema.User,
+					Content: "Auto-compaction has failed multiple times. Context window may be under pressure.",
+					Extra: map[string]any{
+						"is_meta":         true,
+						"attachment_kind": "auto_compact_failure_warning",
+						"level":           "warning",
+					},
+				},
+			})
+		}
 
 		if compactResult != nil {
 			// Update task budget if applicable
@@ -197,10 +231,6 @@ func queryLoop(
 		// port currently estimates directly from the prepared messages, so we do not
 		// subtract snipTokensFreed again here.
 		if compactResult == nil && querySource != QuerySourceCompact {
-			modelName := ""
-			if toolUseContext != nil && toolUseContext.Options != nil {
-				modelName = toolUseContext.Options.MainLoopModel
-			}
 			warningState := compact.CalculateTokenWarningState(compact.EstimateTokenCount(messagesForQuery), modelName)
 			if warningState.IsAtBlockingLimit {
 				yield(QueryEvent{Type: EventAssistant, AssistantMessage: newAPIErrorMessage("Prompt is too long", "invalid_request")})
@@ -231,13 +261,15 @@ func queryLoop(
 			forcedToolName := ""
 			currentModel := ""
 			isNonInteractive := false
+			effortValue := ""
 			if toolUseContext != nil && toolUseContext.Options != nil {
 				toolInfos = toolUseContext.Options.Tools
 				thinkingConfig = toolUseContext.Options.ThinkingConfig
 				toolChoice = toolUseContext.Options.ToolChoice
 				forcedToolName = toolUseContext.Options.ForcedToolName
-				currentModel = toolUseContext.Options.MainLoopModel
+				currentModel = getRuntimeMainLoopModel(toolUseContext.Options, messagesForQuery)
 				isNonInteractive = toolUseContext.Options.IsNonInteractiveSession
+				effortValue = toolUseContext.Options.EffortValue
 			}
 
 			modelCtx := ctx
@@ -248,7 +280,7 @@ func queryLoop(
 			callOpts := execution.CallModelOptions{
 				SystemPrompt:     fullSystemPrompt,
 				UserContext:      userContext,
-				ThinkingConfig:   thinkingConfig,
+				ThinkingConfig:   toExecutionThinkingConfig(thinkingConfig),
 				Tools:            toolInfos,
 				Signal:           modelCtx,
 				Model:            currentModel,
@@ -262,6 +294,7 @@ func queryLoop(
 				SessionID:        getSessionID(params, toolUseContext),
 				SkipCacheWrite:   skipCacheWrite,
 				MaxOutputTokens:  maxOutputTokensOverride,
+				EffortValue:      effortValue,
 			}
 			if params.TaskBudget != nil {
 				callOpts.TaskBudget = &execution.TaskBudget{
@@ -269,6 +302,21 @@ func queryLoop(
 				}
 				if taskBudgetRemaining != nil {
 					callOpts.TaskBudget.Remaining = taskBudgetRemaining
+				}
+			}
+
+			// Apply tool result budget before model call (mirrors query.ts:379).
+			// This prevents oversized tool results from blowing up the context window.
+			if toolUseContext != nil && toolUseContext.ContentReplacementState != nil {
+				var skipTools map[string]bool
+				if toolUseContext.Options != nil {
+					skipTools = buildSkipToolNames(toolUseContext.Options.Tools, params.ToolRegistry)
+				}
+				budgetResult := ApplyToolResultBudget(messagesForQuery, toolUseContext.ContentReplacementState, skipTools)
+				messagesForQuery = budgetResult.Messages
+				// Persist newly-decided replacements to transcript (mirrors query.ts:384 recordContentReplacement)
+				if len(budgetResult.NewReplacements) > 0 && deps.Transcript != nil {
+					_ = deps.Transcript.RecordContentReplacements(budgetResult.NewReplacements)
 				}
 			}
 
@@ -285,11 +333,39 @@ func queryLoop(
 				streamingExecutor = nil
 
 				callOpts.Model = currentModel
-				callResult, callErr := deps.CallModel(modelCtx, params.ChatModel,
-					preparedMessagesForCall, fullSystemPrompt, toolInfos, callOpts)
+				retryConfig := execution.RetryConfig{
+					MaxRetries:    0, // use default
+					Model:         currentModel,
+					FallbackModel: fallbackModel,
+					QuerySource:   string(querySource),
+				}
+				callResult, callErr := execution.CallModelWithRetry(
+					modelCtx, retryConfig,
+					func(retryCtx context.Context, attempt int) (*execution.CallModelResult, error) {
+						return deps.CallModel(retryCtx, params.ChatModel,
+							preparedMessagesForCall, fullSystemPrompt, toolInfos, callOpts)
+					},
+					func(info execution.RetryWaitInfo) {
+						yield(QueryEvent{
+							Type: EventAttachment,
+							AttachmentMessage: &schema.Message{
+								Role:    schema.User,
+								Content: execution.FormatRetryMessage(info),
+								Extra: map[string]any{
+									"is_meta":         true,
+									"attachment_kind": "system_api_error",
+									"level":           "warning",
+									"attempt":         info.Attempt,
+									"is_429":          info.Is429,
+									"is_529":          info.Is529,
+								},
+							},
+						})
+					},
+				)
 				if fallbackErr, retryModel, ok := resolveFallbackRetry(callErr, currentModel, fallbackModel); ok {
 					currentModel = retryModel
-					handleFallbackRetry(yield, toolUseContext, assistantMessages, streamingExecutor, fallbackErr, retryModel)
+					handleFallbackRetry(yield, toolUseContext, assistantMessages, streamingExecutor, fallbackErr, retryModel, &preparedMessagesForCall)
 					continue
 				}
 				if callErr != nil {
@@ -343,7 +419,7 @@ func queryLoop(
 					})
 				if fallbackErr, retryModel, ok := resolveFallbackRetry(streamErr, currentModel, fallbackModel); ok {
 					currentModel = retryModel
-					handleFallbackRetry(yield, toolUseContext, assistantMessages, streamingExecutor, fallbackErr, retryModel)
+					handleFallbackRetry(yield, toolUseContext, assistantMessages, streamingExecutor, fallbackErr, retryModel, &preparedMessagesForCall)
 					continue
 				}
 				if streamErr != nil {
@@ -373,9 +449,6 @@ func queryLoop(
 			toolResults = make([]*schema.Message, 0)
 		}
 
-		_ = taskBudgetRemaining
-		_ = maxOutputTokensOverride
-
 		// 8. Post-sampling hooks
 		if len(assistantMessages) > 0 {
 			allMessages := append(messagesForQuery, assistantMessages...)
@@ -395,8 +468,22 @@ func queryLoop(
 			return Terminal{Reason: TerminalAbortedStreaming}
 		}
 
-		// 10. Pending tool use summary (placeholder)
-		if state.PendingToolUseSummary != nil && state.PendingToolUseSummary.Settled {
+		// 10. Yield pending tool use summary from previous turn
+		// The summary was fired async at the end of the previous turn and should be ready by now.
+		// Mirrors reference query.ts:1054-1060.
+		if state.PendingToolUseSummary != nil {
+			state.PendingToolUseSummary.Wait()
+			if state.PendingToolUseSummary.Summary != "" {
+				yield(QueryEvent{
+					Type: EventToolUseSummary,
+					ToolUseSummary: &ToolUseSummaryEvent{
+						Summary:             state.PendingToolUseSummary.Summary,
+						PrecedingToolUseIDs: state.PendingToolUseSummary.ToolUseIDs,
+						UUID:                deps.UUID(),
+						Timestamp:           time.Now().UTC().Format(time.RFC3339),
+					},
+				})
+			}
 			state.PendingToolUseSummary = nil
 		}
 
@@ -595,6 +682,15 @@ func queryLoop(
 					if outcome.PreventContinuation {
 						shouldPreventContinuation = true
 					}
+					// Apply context modifier if present (serial tools only).
+					// Mirrors query.ts:1402-1407 newContext propagation.
+					if outcome.ContextModifier != nil && toolUseContext != nil {
+						toolUseContext = outcome.ContextModifier(toolUseContext)
+						// Preserve query tracking across context updates
+						if queryTracking != nil {
+							toolUseContext.QueryTracking = queryTracking
+						}
+					}
 				}
 			}
 		}
@@ -628,28 +724,51 @@ func queryLoop(
 			compactTracking.TurnCounter++
 		}
 
-		// 17. Attachments
+		// 17. Queue drain — consume queued commands and inject as attachment messages
+		// Mirrors query.ts:1547-1643.
+		isMainThread := toolUseContext == nil || toolUseContext.AgentID == ""
+		agentID := getAgentID(toolUseContext)
+		sleepRan := false // no sleep tool in current port
+		drained := queueManager.Drain(queue.PriorityNext, isMainThread, agentID, sleepRan)
+		for _, cmd := range drained {
+			// Emit lifecycle started
+			queueLifecycle.MarkStarted(cmd.UUID)
+			yield(QueryEvent{
+				Type: EventCommandLifecycle,
+				CommandLifecycle: &CommandLifecycleEvent{
+					CommandUUID: cmd.UUID,
+					Phase:       CommandLifecycleStarted,
+				},
+			})
+			// Convert command to attachment message
+			attachMsg := commandToAttachmentMessage(cmd)
+			yield(QueryEvent{Type: EventAttachment, AttachmentMessage: attachMsg})
+			toolResults = append(toolResults, attachMsg)
+			*consumedCommandUUIDs = append(*consumedCommandUUIDs, cmd.UUID)
+		}
+
+		// 18. Attachments
 		atts := attachmentProcessor.GetAttachments(messagesForQuery, toolResults)
 		for _, a := range atts {
 			yield(QueryEvent{Type: EventAttachment, AttachmentMessage: a})
 			toolResults = append(toolResults, a)
 		}
 
-		// 18. Memory prefetch
+		// 19. Memory prefetch
 		memResults := memPrefetch.Collect()
 		for _, m := range memResults {
 			yield(QueryEvent{Type: EventAttachment, AttachmentMessage: m})
 			toolResults = append(toolResults, m)
 		}
 
-		// 19. Skill prefetch
+		// 20. Skill prefetch
 		skillResults := skillPrefetch.Collect()
 		for _, s := range skillResults {
 			yield(QueryEvent{Type: EventAttachment, AttachmentMessage: s})
 			toolResults = append(toolResults, s)
 		}
 
-		// 20. Max turns check
+		// 21. Max turns check
 		nextTurnCount := turnCount + 1
 		if maxTurns != nil && nextTurnCount > *maxTurns {
 			yield(QueryEvent{
@@ -662,14 +781,46 @@ func queryLoop(
 			return Terminal{Reason: TerminalMaxTurns, TurnCount: nextTurnCount, MaxTurns: *maxTurns}
 		}
 
-		// 21. State transition -> continue loop
+		// 22. Tool refresh between turns (mirrors query.ts:1660-1671)
+		if toolUseContext != nil && toolUseContext.Options != nil && toolUseContext.Options.RefreshTools != nil {
+			refreshed := toolUseContext.Options.RefreshTools()
+			if refreshed != nil {
+				toolUseContext.Options.Tools = refreshed
+			}
+		}
+
+		// 23. Fire async tool use summary generation (mirrors query.ts:1411-1481)
+		var nextPendingToolUseSummary *ToolUseSummaryPromise
+		if params.EmitToolUseSummaries &&
+			params.SummaryModel != nil &&
+			len(toolUseBlocks) > 0 &&
+			(toolUseContext == nil || toolUseContext.AgentID == "") &&
+			(toolUseContext == nil || toolUseContext.AbortController == nil || !toolUseContext.AbortController.Aborted()) {
+			nextPendingToolUseSummary = generateToolUseSummaryAsync(
+				ctx, params.SummaryModel,
+				toolUseBlocks, toolResults, assistantMessages, deps,
+			)
+		}
+
+		// 24. Emit lifecycle completed for consumed commands
+		for _, uuid := range *consumedCommandUUIDs {
+			queueLifecycle.MarkCompleted(uuid)
+			yield(QueryEvent{
+				Type: EventCommandLifecycle,
+				CommandLifecycle: &CommandLifecycleEvent{
+					CommandUUID: uuid,
+					Phase:       CommandLifecycleCompleted,
+				},
+			})
+		}
+		// Reset for next turn
+		*consumedCommandUUIDs = (*consumedCommandUUIDs)[:0]
+
+		// 25. State transition -> continue loop
 		newMessages := make([]*schema.Message, 0)
 		newMessages = append(newMessages, messagesForQuery...)
 		newMessages = append(newMessages, assistantMessages...)
 		newMessages = append(newMessages, toolResults...)
-
-		_ = queueManager
-		_ = consumedCommandUUIDs
 
 		*state = QueryState{
 			Messages:                     newMessages,
@@ -678,6 +829,7 @@ func queryLoop(
 			MaxOutputTokensRecoveryCount: 0,
 			HasAttemptedReactiveCompact:  false,
 			StopHookActive:               stopHookActive,
+			PendingToolUseSummary:        nextPendingToolUseSummary,
 			Transition:                   ContinueNextTurn,
 		}
 	}
@@ -709,11 +861,45 @@ func toExecutionQueryTracking(tracking *QueryTracking) *execution.QueryTracking 
 	}
 }
 
+func toExecutionThinkingConfig(config *ThinkingConfig) *execution.ThinkingConfig {
+	if config == nil {
+		return nil
+	}
+	return &execution.ThinkingConfig{
+		Type:         config.Type,
+		BudgetTokens: config.BudgetTokens,
+	}
+}
+
 func drainStreamingToolResults(executor *execution.StreamingToolExecutor, ctxDone bool) []*execution.ToolResult {
 	if executor == nil {
 		return nil
 	}
 	return executor.GetRemainingResults(ctxDone)
+}
+
+// buildSkipToolNames builds the set of tool names whose results should skip budget enforcement.
+// In the reference, tools with maxResultSizeChars=Infinity (like Read, Bash) are skipped.
+// We derive this from ToolRegistry.SkipResultBudget or fall back to a known allowlist.
+func buildSkipToolNames(toolInfos []*schema.ToolInfo, registry *tools.Registry) map[string]bool {
+	skip := make(map[string]bool)
+	if registry != nil {
+		for _, info := range toolInfos {
+			if info == nil {
+				continue
+			}
+			if impl, ok := registry.Get(info.Name); ok && impl.SkipResultBudget {
+				skip[info.Name] = true
+			}
+		}
+	}
+	if len(skip) == 0 {
+		// Fallback allowlist matching reference behavior
+		for _, name := range []string{"Read", "Bash", "Write"} {
+			skip[name] = true
+		}
+	}
+	return skip
 }
 
 func emitStreamingToolResult(yield func(QueryEvent), toolResults *[]*schema.Message, completed *execution.ToolResult) {
@@ -782,6 +968,7 @@ func handleFallbackRetry(
 	streamingExecutor *execution.StreamingToolExecutor,
 	fallbackErr *execution.FallbackTriggeredError,
 	retryModel string,
+	preparedMessages *[]*schema.Message,
 ) {
 	yield(QueryEvent{Type: EventTombstone})
 	execution.YieldMissingToolResults(assistantMessages, "Model fallback triggered", func(evt execution.QueryEvent) {
@@ -793,6 +980,15 @@ func handleFallbackRetry(
 	if toolUseContext != nil && toolUseContext.Options != nil {
 		toolUseContext.Options.MainLoopModel = retryModel
 	}
+
+	// Strip signature blocks (thinking/redacted_thinking) from messages before retry.
+	// Thinking signatures are model-bound; replaying protected-thinking blocks
+	// from one model to a different fallback model causes 400 errors.
+	// Mirrors query.ts:927-929.
+	if preparedMessages != nil && os.Getenv("USER_TYPE") == "ant" {
+		*preparedMessages = stripSignatureBlocks(*preparedMessages)
+	}
+
 	yield(QueryEvent{Type: EventAttachment, AttachmentMessage: newFallbackWarningMessage(fallbackErr, retryModel)})
 }
 
@@ -849,4 +1045,262 @@ func lastAssistantMessage(messages []*schema.Message) *schema.Message {
 		}
 	}
 	return nil
+}
+
+// commandToAttachmentMessage converts a queued command into an attachment message
+// injected between turns. Mirrors query.ts:1580-1597.
+func commandToAttachmentMessage(cmd *queue.Command) *schema.Message {
+	content := cmd.Prompt
+	if content == "" {
+		content = fmt.Sprintf("[%s command: %s]", cmd.Mode, cmd.UUID)
+	}
+	return &schema.Message{
+		Role:    schema.User,
+		Content: content,
+		Extra: map[string]any{
+			"is_meta":         true,
+			"attachment_kind": "queued_command",
+			"command_uuid":    cmd.UUID,
+			"command_mode":    cmd.Mode,
+		},
+	}
+}
+
+// getRuntimeMainLoopModel selects the model for this iteration based on
+// the user-specified model setting and permission mode.
+// Mirrors src/utils/model/model.ts:getRuntimeMainLoopModel.
+func getRuntimeMainLoopModel(opts *ToolUseOptions, messages []*schema.Message) string {
+	if opts == nil {
+		return ""
+	}
+	mainLoopModel := opts.MainLoopModel
+	modelSetting := opts.ModelSetting
+	permMode := opts.PermissionMode
+
+	if modelSetting == "" {
+		return mainLoopModel
+	}
+
+	// "opusplan": use Opus in plan mode unless context exceeds 200k tokens.
+	if modelSetting == "opusplan" && permMode == permission.ModePlan {
+		if !doesMostRecentAssistantMessageExceed200k(messages) {
+			return getDefaultOpusModel()
+		}
+	}
+
+	// "haiku" in plan mode: upgrade to Sonnet ("sonnetplan" by default).
+	if modelSetting == "haiku" && permMode == permission.ModePlan {
+		return getDefaultSonnetModel()
+	}
+
+	return mainLoopModel
+}
+
+// getDefaultOpusModel returns the default Opus model name.
+// Mirrors src/utils/model/model.ts:getDefaultOpusModel.
+func getDefaultOpusModel() string {
+	if v := os.Getenv("ANTHROPIC_DEFAULT_OPUS_MODEL"); v != "" {
+		return v
+	}
+	return "claude-3-opus-20240229"
+}
+
+// getDefaultSonnetModel returns the default Sonnet model name.
+// Mirrors src/utils/model/model.ts:getDefaultSonnetModel.
+func getDefaultSonnetModel() string {
+	if v := os.Getenv("ANTHROPIC_DEFAULT_SONNET_MODEL"); v != "" {
+		return v
+	}
+	return "claude-sonnet-4-20250514"
+}
+
+// doesMostRecentAssistantMessageExceed200k checks whether the most recent
+// assistant message's estimated token usage exceeds 200,000 tokens.
+// Mirrors src/utils/tokens.ts:doesMostRecentAssistantMessageExceed200k.
+func doesMostRecentAssistantMessageExceed200k(messages []*schema.Message) bool {
+	const threshold = 200000
+	lastAsst := lastAssistantMessage(messages)
+	if lastAsst == nil {
+		return false
+	}
+	return compact.EstimateTokenCount([]*schema.Message{lastAsst}) > threshold
+}
+
+// stripSignatureBlocks removes thinking/reasoning content from all assistant
+// messages. Thinking signatures are bound to the model/API key that generated
+// them; replaying them to a different model causes 400 errors.
+// Mirrors src/utils/messages.ts:stripSignatureBlocks.
+func stripSignatureBlocks(messages []*schema.Message) []*schema.Message {
+	changed := false
+	result := make([]*schema.Message, len(messages))
+	for i, msg := range messages {
+		if msg == nil || msg.Role != schema.Assistant {
+			result[i] = msg
+			continue
+		}
+		if msg.ReasoningContent == "" {
+			result[i] = msg
+			continue
+		}
+		// Clone the message without the reasoning content.
+		clone := *msg
+		clone.ReasoningContent = ""
+		result[i] = &clone
+		changed = true
+	}
+	if !changed {
+		return messages
+	}
+	return result
+}
+
+// normalizeMessagesForAPI prepares the message list for API submission.
+// Implements the full normalization pipeline ported from
+// src/utils/messages.ts:normalizeMessagesForAPI:
+//   - Filters nil entries and virtual (display-only) messages
+//   - Converts system-role messages to user-role with "[system] " prefix
+//   - Filters empty-content assistant messages
+//   - Merges consecutive user messages
+//   - Merges consecutive assistant messages
+//   - Strips trailing thinking/reasoning from the last assistant message
+//   - Ensures non-empty assistant content when ToolCalls are present
+//   - Sanitizes error tool result content
+func normalizeMessagesForAPI(messages []*schema.Message) []*schema.Message {
+	if len(messages) == 0 {
+		return messages
+	}
+
+	result := make([]*schema.Message, 0, len(messages))
+	for _, msg := range messages {
+		// Step 1: Filter nil messages.
+		if msg == nil {
+			continue
+		}
+
+		// Step 2: Filter virtual (display-only) messages.
+		if msg.Extra != nil {
+			if v, ok := msg.Extra["virtual"]; ok {
+				if bv, isBool := v.(bool); isBool && bv {
+					continue
+				}
+			}
+		}
+
+		// Step 3: Convert system-role messages to user-role with prefix.
+		// Many APIs don't support system role mid-conversation.
+		if msg.Role == schema.System {
+			converted := &schema.Message{
+				Role:    schema.User,
+				Content: "[system] " + msg.Content,
+				Extra:   msg.Extra,
+			}
+			// Merge with previous user message if present.
+			if len(result) > 0 && result[len(result)-1].Role == schema.User {
+				last := result[len(result)-1]
+				merged := *last
+				if merged.Content != "" && converted.Content != "" {
+					merged.Content = merged.Content + "\n\n" + converted.Content
+				} else if converted.Content != "" {
+					merged.Content = converted.Content
+				}
+				result[len(result)-1] = &merged
+			} else {
+				result = append(result, converted)
+			}
+			continue
+		}
+
+		// Step 4: Filter empty-content assistant messages (orphaned thinking-only
+		// messages left by compaction or fallback retry).
+		if msg.Role == schema.Assistant && msg.Content == "" && msg.ReasoningContent == "" && len(msg.ToolCalls) == 0 {
+			continue
+		}
+
+		// Step 5: Merge consecutive user messages (required by Bedrock,
+		// harmless for 1P API which merges automatically).
+		if msg.Role == schema.User && len(result) > 0 {
+			last := result[len(result)-1]
+			if last.Role == schema.User {
+				merged := *last
+				if merged.Content != "" && msg.Content != "" {
+					merged.Content = merged.Content + "\n\n" + msg.Content
+				} else if msg.Content != "" {
+					merged.Content = msg.Content
+				}
+				result[len(result)-1] = &merged
+				continue
+			}
+		}
+
+		// Step 6: Merge consecutive assistant messages.
+		if msg.Role == schema.Assistant && len(result) > 0 {
+			last := result[len(result)-1]
+			if last.Role == schema.Assistant {
+				merged := *last
+				// Merge Content.
+				if merged.Content != "" && msg.Content != "" {
+					merged.Content = merged.Content + "\n\n" + msg.Content
+				} else if msg.Content != "" {
+					merged.Content = msg.Content
+				}
+				// Merge ToolCalls.
+				if len(msg.ToolCalls) > 0 {
+					merged.ToolCalls = append(merged.ToolCalls, msg.ToolCalls...)
+				}
+				// Merge ReasoningContent.
+				if merged.ReasoningContent != "" && msg.ReasoningContent != "" {
+					merged.ReasoningContent = merged.ReasoningContent + "\n\n" + msg.ReasoningContent
+				} else if msg.ReasoningContent != "" {
+					merged.ReasoningContent = msg.ReasoningContent
+				}
+				result[len(result)-1] = &merged
+				continue
+			}
+		}
+
+		result = append(result, msg)
+	}
+
+	// Step 7: Strip trailing thinking/reasoning from the last assistant message.
+	// If the last assistant has ReasoningContent, strip it to avoid confusing
+	// the next API call. Covers both cases: when Content is present (partial
+	// thinking left from streaming) and when only thinking remains.
+	if len(result) > 0 {
+		last := result[len(result)-1]
+		if last.Role == schema.Assistant && last.ReasoningContent != "" {
+			clone := *last
+			clone.ReasoningContent = ""
+			result[len(result)-1] = &clone
+		}
+	}
+
+	// Step 8: Ensure non-empty assistant content.
+	// If an assistant message has ToolCalls but empty Content, set Content to
+	// a single space (API requirement for some providers).
+	for i, msg := range result {
+		if msg.Role == schema.Assistant && msg.Content == "" && len(msg.ToolCalls) > 0 {
+			clone := *msg
+			clone.Content = " "
+			result[i] = &clone
+		}
+	}
+
+	// Step 9: Sanitize error tool results.
+	// Tool messages with is_error=true that have empty Content should get
+	// a placeholder to prevent API rejection.
+	for i, msg := range result {
+		if msg.Role == schema.Tool && msg.Extra != nil {
+			if v, ok := msg.Extra["is_error"]; ok {
+				if bv, isBool := v.(bool); isBool && bv {
+					if strings.TrimSpace(msg.Content) == "" {
+						clone := *msg
+						clone.Content = "[Tool execution error]"
+						result[i] = &clone
+					}
+				}
+			}
+		}
+	}
+
+	return result
 }
