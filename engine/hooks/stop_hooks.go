@@ -8,7 +8,32 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/tasks"
 )
+
+// ---------------------------------------------------------------------------
+// MemoryExtractModelFn is the function used for LLM-powered memory extraction.
+// When set, ExtractMemoriesFromTurn will use this to produce higher-quality
+// memory entries via a model call (fire-and-forget). Falls back to pattern-based
+// extraction when nil.
+// ---------------------------------------------------------------------------
+
+// MemoryExtractModelFn takes context, a prompt, and returns the model response.
+// Set at startup to avoid circular imports.
+var MemoryExtractModelFn func(ctx context.Context, prompt string) (string, error)
+
+// memoryExtractionPrompt is sent to the model for LLM-powered memory extraction.
+const memoryExtractionPrompt = `Extract key facts, decisions, and important context from this conversation turn that should be remembered for future sessions.
+
+Focus on:
+1. Key technical decisions made
+2. Important file paths modified or discovered
+3. User preferences and requirements stated
+4. Errors encountered and how they were resolved
+5. Architecture or design insights
+
+Output each memory as a separate line prefixed with "- ". Be concise (one sentence each). Output at most 10 items. If nothing notable happened, output nothing.`
 
 // ---------------------------------------------------------------------------
 // StopReason represents why the query loop turn ended.
@@ -117,8 +142,13 @@ func RunStopHooks(ctx context.Context, hookCtx *StopHookContext) (*RunStopHooksR
 
 	result := &RunStopHooksResult{}
 
-	// 1. Extract memories from the turn messages.
+	// 1. Extract memories from the turn messages (pattern-based, always runs).
 	result.MemoryEntries = ExtractMemoriesFromTurn(hookCtx.Messages)
+
+	// 1b. If LLM extraction is available, fire it in background to supplement.
+	if MemoryExtractModelFn != nil && len(hookCtx.Messages) > 0 {
+		go extractMemoriesWithLLM(hookCtx.Messages, hookCtx.SessionID)
+	}
 
 	// 2. Determine if continuation is warranted.
 	result.ShouldContinue, result.ContinuationPrompt = determineContinuation(hookCtx)
@@ -271,6 +301,99 @@ func ExtractMemoriesFromTurn(messages []*schema.Message) []MemoryEntry {
 
 	return entries
 }
+
+// ---------------------------------------------------------------------------
+// LLM-powered memory extraction
+// ---------------------------------------------------------------------------
+
+// extractMemoriesWithLLM uses the configured model to extract higher-quality
+// memories from the turn. Runs as a fire-and-forget goroutine — does not block
+// the main loop. Results are stored via LLMMemoryStoreFn if set.
+func extractMemoriesWithLLM(messages []*schema.Message, sessionID string) {
+	if MemoryExtractModelFn == nil {
+		return
+	}
+
+	// Build a compact representation of messages for the model.
+	var sb strings.Builder
+	sb.WriteString(memoryExtractionPrompt)
+	sb.WriteString("\n\n---\n\nConversation turn:\n\n")
+
+	for _, msg := range messages {
+		if msg == nil {
+			continue
+		}
+		switch msg.Role {
+		case schema.User:
+			content := msg.Content
+			if len(content) > 500 {
+				content = content[:500] + "..."
+			}
+			sb.WriteString("User: ")
+			sb.WriteString(content)
+			sb.WriteString("\n")
+		case schema.Assistant:
+			content := msg.Content
+			if len(content) > 500 {
+				content = content[:500] + "..."
+			}
+			sb.WriteString("Assistant: ")
+			sb.WriteString(content)
+			sb.WriteString("\n")
+			for _, tc := range msg.ToolCalls {
+				fmt.Fprintf(&sb, "  [tool_call: %s]\n", tc.Function.Name)
+			}
+		case schema.Tool:
+			content := msg.Content
+			if len(content) > 200 {
+				content = content[:200] + "..."
+			}
+			sb.WriteString("Tool result: ")
+			sb.WriteString(content)
+			sb.WriteString("\n")
+		}
+	}
+
+	// Cap total prompt size.
+	prompt := sb.String()
+	if len(prompt) > 8000 {
+		prompt = prompt[:8000] + "\n...[truncated]"
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	response, err := MemoryExtractModelFn(ctx, prompt)
+	if err != nil || response == "" {
+		return
+	}
+
+	// Parse the response into memory entries.
+	now := time.Now()
+	var entries []MemoryEntry
+	for _, line := range strings.Split(response, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "- ") {
+			content := strings.TrimPrefix(line, "- ")
+			if content != "" {
+				entries = append(entries, MemoryEntry{
+					Content:   content,
+					Source:    "llm_extraction",
+					Timestamp: now,
+				})
+			}
+		}
+	}
+
+	// Store via the callback if configured.
+	if LLMMemoryStoreFn != nil && len(entries) > 0 {
+		LLMMemoryStoreFn(sessionID, entries)
+	}
+}
+
+// LLMMemoryStoreFn is called to persist LLM-extracted memories.
+// Set at startup alongside MemoryExtractModelFn.
+var LLMMemoryStoreFn func(sessionID string, entries []MemoryEntry)
 
 // ---------------------------------------------------------------------------
 // Helper functions
@@ -449,4 +572,140 @@ func containsTestResults(messages []*schema.Message) bool {
 		}
 	}
 	return false
+}
+
+// ---------------------------------------------------------------------------
+// Auto-dream trigger
+// ---------------------------------------------------------------------------
+
+// dreamTurnThreshold is the minimum number of turns before auto-dream fires.
+const dreamTurnThreshold = 15
+
+// dreamConsolidationPrompt is the system prompt for memory consolidation.
+const dreamConsolidationPrompt = `You are a memory consolidation assistant. Your job is to analyze this conversation and extract the most important information that should be remembered for future sessions.
+
+Focus on:
+1. Key decisions made
+2. Important file paths and architecture details
+3. User preferences and working style
+4. Technical constraints discovered
+5. Errors encountered and their resolutions
+6. Project structure insights
+
+Output a concise markdown summary (max 500 words) with clear section headers.
+Do NOT include trivial details or raw code.`
+
+// TriggerAutoDream checks whether auto-dream should fire at conversation end
+// and starts a DreamTask in the background if conditions are met.
+// This mirrors the reference's auto-dream behavior that fires memory
+// consolidation after long conversations.
+//
+// Conditions:
+//   - TurnCount exceeds dreamTurnThreshold
+//   - tasks.DreamModelFn is configured
+//   - Reason is a normal end (not error/interrupt)
+//
+// The dream task runs in the background and stores its output in the
+// MemoryStore for future session reinjection.
+func TriggerAutoDream(hookCtx *StopHookContext, store *compact.MemoryStore) {
+	if hookCtx == nil {
+		return
+	}
+
+	// Only trigger on normal conversation endings with enough turns.
+	if hookCtx.TurnCount < dreamTurnThreshold {
+		return
+	}
+	if hookCtx.Reason != StopReasonEndTurn && hookCtx.Reason != StopReasonStopTool {
+		return
+	}
+	if tasks.DreamModelFn == nil {
+		return
+	}
+
+	// Build the dream prompt from conversation summary.
+	prompt := buildDreamPrompt(hookCtx)
+
+	// Create and start the dream task in background.
+	dreamTask := tasks.NewDreamTask(prompt, hookCtx.ModelName)
+	go func() {
+		ctx := context.Background()
+		if err := dreamTask.Start(ctx); err != nil {
+			return
+		}
+
+		// Wait for completion and store the result.
+		result, err := dreamTask.Wait(ctx)
+		if err != nil || result == nil || result.Output == "" {
+			return
+		}
+
+		// Persist the dream output as a memory entry.
+		if store != nil {
+			_ = store.Add(compact.MemoryEntry{
+				Content:   result.Output,
+				Category:  "dream_consolidation",
+				Source:    fmt.Sprintf("auto_dream_session_%s", hookCtx.SessionID),
+				CreatedAt: time.Now(),
+			})
+		}
+	}()
+}
+
+// buildDreamPrompt constructs the prompt for the dream consolidation model call.
+// It includes the consolidation system prompt plus a summary of the conversation.
+func buildDreamPrompt(hookCtx *StopHookContext) string {
+	var sb strings.Builder
+	sb.WriteString(dreamConsolidationPrompt)
+	sb.WriteString("\n\n---\n\nConversation to consolidate:\n\n")
+
+	// Include a condensed view of messages (last N messages to stay within budget).
+	maxMessages := 40
+	messages := hookCtx.Messages
+	if len(messages) > maxMessages {
+		messages = messages[len(messages)-maxMessages:]
+	}
+
+	for _, msg := range messages {
+		if msg == nil {
+			continue
+		}
+		switch msg.Role {
+		case schema.User:
+			content := truncateContent(msg.Content, 300)
+			if content != "" {
+				sb.WriteString(fmt.Sprintf("User: %s\n\n", content))
+			}
+		case schema.Assistant:
+			content := msg.Content
+			if content == "" && len(msg.ToolCalls) > 0 {
+				var names []string
+				for _, tc := range msg.ToolCalls {
+					if tc.Function.Name != "" {
+						names = append(names, tc.Function.Name)
+					}
+				}
+				content = fmt.Sprintf("[Tools: %s]", strings.Join(names, ", "))
+			}
+			content = truncateContent(content, 300)
+			if content != "" {
+				sb.WriteString(fmt.Sprintf("Assistant: %s\n\n", content))
+			}
+		case schema.Tool:
+			content := truncateContent(msg.Content, 150)
+			if content != "" {
+				sb.WriteString(fmt.Sprintf("Tool(%s): %s\n\n", msg.ToolName, content))
+			}
+		}
+	}
+
+	return sb.String()
+}
+
+// truncateContent shortens content to maxLen characters.
+func truncateContent(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
 }

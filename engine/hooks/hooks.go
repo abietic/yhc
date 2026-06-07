@@ -10,6 +10,22 @@ import (
 // Non-blocking (fire-and-forget). Mirrors query.ts:999-1009.
 type PostSamplingHook func(messages []*schema.Message)
 
+// HookPermissionBehavior represents a hook's decision about tool permissions.
+// Mirrors the TS PreToolUse hook permission behavior values.
+type HookPermissionBehavior string
+
+const (
+	// HookPermissionNone means the hook does not influence permission decisions.
+	HookPermissionNone HookPermissionBehavior = ""
+	// HookPermissionAllow means the hook wants to allow the tool call,
+	// but deny rules from settings still take precedence (inc-4788 invariant).
+	HookPermissionAllow HookPermissionBehavior = "allow"
+	// HookPermissionDeny means the hook denies the tool call.
+	HookPermissionDeny HookPermissionBehavior = "deny"
+	// HookPermissionAsk means the hook wants to force an interactive prompt.
+	HookPermissionAsk HookPermissionBehavior = "ask"
+)
+
 // PreToolHookResult aggregates a single pre-tool hook decision.
 // Minimal Go port of the TS PreToolUse lifecycle.
 type PreToolHookResult struct {
@@ -19,6 +35,11 @@ type PreToolHookResult struct {
 	PreventContinuation bool
 	StopReason          string
 	Attachments         []*schema.Message
+	// PermissionBehavior indicates the hook's permission decision.
+	// When set to HookPermissionAllow, the interactive permission prompt is
+	// skipped BUT deny rules from settings.json still take precedence.
+	// This implements the inc-4788 invariant from the TS reference.
+	PermissionBehavior HookPermissionBehavior
 }
 
 // PreToolHook fires before tool execution. Hooks may mutate input, block
@@ -110,6 +131,7 @@ type Executor struct {
 	stopHooks              []StopHook
 	stopFailureHooks       []StopFailureHook
 	permissionDeniedHooks  []PermissionDeniedHook
+	userPromptSubmitHooks  []UserPromptSubmitHook
 
 	// Lifecycle hooks
 	sessionStartHooks []SessionStartHook
@@ -120,11 +142,20 @@ type Executor struct {
 	commandHooks      []CommandHook
 	turnStartHooks    []TurnStartHook
 	turnEndHooks      []TurnEndHook
+
+	// Shell hooks loaded from .claude/hooks.json.
+	shellHookConfig *ShellHookConfig
 }
 
 // NewExecutor creates a new hook executor.
 func NewExecutor() *Executor {
 	return &Executor{}
+}
+
+// RegisterShellHooks loads shell hook configuration into the executor.
+// Shell hooks are run alongside programmatic hooks in ExecutePreTool/ExecutePostTool.
+func (e *Executor) RegisterShellHooks(config *ShellHookConfig) {
+	e.shellHookConfig = config
 }
 
 // RegisterPostSampling registers a post-sampling hook.
@@ -164,7 +195,8 @@ func (e *Executor) ExecutePostSampling(messages []*schema.Message) {
 	}
 }
 
-// ExecutePreTool runs all pre-tool hooks and returns the aggregated result.
+// ExecutePreTool runs all pre-tool hooks (programmatic + shell) and returns the aggregated result.
+// Permission behavior precedence follows TS: deny > ask > allow.
 func (e *Executor) ExecutePreTool(
 	ctx context.Context,
 	toolName string,
@@ -173,33 +205,129 @@ func (e *Executor) ExecutePreTool(
 ) *PreToolHookResult {
 	result := &PreToolHookResult{UpdatedInput: input}
 	currentInput := input
+
+	// 1. Run programmatic hooks.
 	for _, h := range e.preToolHooks {
 		r := h(ctx, toolName, toolUseID, currentInput)
 		if r == nil {
 			continue
 		}
-		if r.UpdatedInput != nil {
-			currentInput = r.UpdatedInput
-			result.UpdatedInput = r.UpdatedInput
-		}
-		if r.DenyReason != "" {
-			result.DenyReason = r.DenyReason
-		}
-		if r.Stop {
-			result.Stop = true
-		}
-		if r.PreventContinuation {
-			result.PreventContinuation = true
-		}
-		if r.StopReason != "" {
-			result.StopReason = r.StopReason
-		}
-		result.Attachments = append(result.Attachments, r.Attachments...)
+		mergePreToolResult(result, r, &currentInput)
 	}
+
+	// 2. Run shell hooks and parse their JSON output.
+	if e.shellHookConfig != nil {
+		shellResults, _ := RunPreToolHooks(ctx, e.shellHookConfig, toolName, currentInput)
+		for _, sr := range shellResults {
+			r := shellPreToolResultToHookResult(sr)
+			if r == nil {
+				continue
+			}
+			mergePreToolResult(result, r, &currentInput)
+		}
+	}
+
 	return result
 }
 
-// ExecutePostTool runs all post-tool hooks and returns the aggregated result.
+// mergePreToolResult merges a single PreToolHookResult into an aggregate result.
+func mergePreToolResult(result *PreToolHookResult, r *PreToolHookResult, currentInput *map[string]any) {
+	if r.UpdatedInput != nil {
+		*currentInput = r.UpdatedInput
+		result.UpdatedInput = r.UpdatedInput
+	}
+	if r.DenyReason != "" {
+		result.DenyReason = r.DenyReason
+	}
+	if r.Stop {
+		result.Stop = true
+	}
+	if r.PreventContinuation {
+		result.PreventContinuation = true
+	}
+	if r.StopReason != "" {
+		result.StopReason = r.StopReason
+	}
+	result.Attachments = append(result.Attachments, r.Attachments...)
+	// Aggregate permission behavior with deny > ask > allow precedence.
+	if r.PermissionBehavior != HookPermissionNone {
+		result.PermissionBehavior = mergePermissionBehavior(
+			result.PermissionBehavior, r.PermissionBehavior,
+		)
+	}
+}
+
+// shellPreToolResultToHookResult converts a ShellHookResult to a PreToolHookResult
+// by parsing JSON output through ParseShellHookOutput/ApplyHookJSON.
+// Mirrors the TS reference's processHookJSONOutput for PreToolUse hooks.
+func shellPreToolResultToHookResult(sr *ShellHookResult) *PreToolHookResult {
+	if sr == nil {
+		return nil
+	}
+
+	// Exit code 2 = blocking error: tool should not execute.
+	if sr.ExitCode == 2 {
+		reason := sr.Stderr
+		if reason == "" {
+			reason = "blocked by pre-tool shell hook (exit code 2)"
+		}
+		return &PreToolHookResult{
+			DenyReason: reason,
+		}
+	}
+
+	// Parse stdout for JSON protocol output.
+	parsed := ParseShellHookOutput(sr.Stdout)
+	if parsed.JSON != nil {
+		r := ApplyHookJSON(parsed.JSON)
+		// Map hookSpecificOutput.permissionDecision to PermissionBehavior.
+		if parsed.JSON.HookSpecificOutput != nil {
+			switch parsed.JSON.HookSpecificOutput.PermissionDecision {
+			case "allow":
+				r.PermissionBehavior = HookPermissionAllow
+			case "deny":
+				r.PermissionBehavior = HookPermissionDeny
+			case "ask":
+				r.PermissionBehavior = HookPermissionAsk
+			}
+		}
+		return r
+	}
+
+	// Non-JSON output: if there's stdout text and not suppressed, emit as attachment.
+	if sr.Stdout != "" {
+		return &PreToolHookResult{
+			Attachments: []*schema.Message{
+				{
+					Role:    schema.User,
+					Content: sr.Stdout,
+					Extra: map[string]any{
+						"is_meta":         true,
+						"attachment_kind": "shell_hook_output",
+					},
+				},
+			},
+		}
+	}
+
+	return nil
+}
+
+// mergePermissionBehavior merges two permission behaviors with deny > ask > allow precedence.
+func mergePermissionBehavior(current, incoming HookPermissionBehavior) HookPermissionBehavior {
+	if current == HookPermissionDeny || incoming == HookPermissionDeny {
+		return HookPermissionDeny
+	}
+	if current == HookPermissionAsk || incoming == HookPermissionAsk {
+		return HookPermissionAsk
+	}
+	if incoming != HookPermissionNone {
+		return incoming
+	}
+	return current
+}
+
+// ExecutePostTool runs all post-tool hooks (programmatic + shell) and returns the aggregated result.
 func (e *Executor) ExecutePostTool(
 	ctx context.Context,
 	toolName string,
@@ -209,25 +337,77 @@ func (e *Executor) ExecutePostTool(
 ) *PostToolHookResult {
 	result := &PostToolHookResult{}
 	currentResult := resultText
+
+	// 1. Run programmatic hooks.
 	for _, h := range e.postToolHooks {
 		r := h(ctx, toolName, toolUseID, input, currentResult)
 		if r == nil {
 			continue
 		}
-		if r.ReplaceResult {
-			currentResult = r.UpdatedResult
-			result.UpdatedResult = r.UpdatedResult
-			result.ReplaceResult = true
-		}
-		if r.PreventContinuation {
-			result.PreventContinuation = true
-		}
-		if r.StopReason != "" {
-			result.StopReason = r.StopReason
-		}
-		result.Attachments = append(result.Attachments, r.Attachments...)
+		mergePostToolResult(result, r, &currentResult)
 	}
+
+	// 2. Run shell hooks and parse their JSON output.
+	if e.shellHookConfig != nil {
+		shellResults, _ := RunPostToolHooks(ctx, e.shellHookConfig, toolName, input, currentResult)
+		for _, sr := range shellResults {
+			r := shellPostToolResultToHookResult(sr)
+			if r == nil {
+				continue
+			}
+			mergePostToolResult(result, r, &currentResult)
+		}
+	}
+
 	return result
+}
+
+// mergePostToolResult merges a single PostToolHookResult into an aggregate result.
+func mergePostToolResult(result *PostToolHookResult, r *PostToolHookResult, currentResult *string) {
+	if r.ReplaceResult {
+		*currentResult = r.UpdatedResult
+		result.UpdatedResult = r.UpdatedResult
+		result.ReplaceResult = true
+	}
+	if r.PreventContinuation {
+		result.PreventContinuation = true
+	}
+	if r.StopReason != "" {
+		result.StopReason = r.StopReason
+	}
+	result.Attachments = append(result.Attachments, r.Attachments...)
+}
+
+// shellPostToolResultToHookResult converts a ShellHookResult to a PostToolHookResult
+// by parsing JSON output through ParseShellHookOutput/ApplyPostToolHookJSON.
+func shellPostToolResultToHookResult(sr *ShellHookResult) *PostToolHookResult {
+	if sr == nil {
+		return nil
+	}
+
+	// Parse stdout for JSON protocol output.
+	parsed := ParseShellHookOutput(sr.Stdout)
+	if parsed.JSON != nil {
+		return ApplyPostToolHookJSON(parsed.JSON)
+	}
+
+	// Non-JSON output: emit as attachment if non-empty.
+	if sr.Stdout != "" {
+		return &PostToolHookResult{
+			Attachments: []*schema.Message{
+				{
+					Role:    schema.User,
+					Content: sr.Stdout,
+					Extra: map[string]any{
+						"is_meta":         true,
+						"attachment_kind": "shell_hook_output",
+					},
+				},
+			},
+		}
+	}
+
+	return nil
 }
 
 // ExecutePostToolFailure runs all post-tool-failure hooks and aggregates the result.
@@ -316,4 +496,80 @@ func (e *Executor) ExecutePermissionDenied(
 // HasPermissionDeniedHooks returns true if any permission-denied hooks are registered.
 func (e *Executor) HasPermissionDeniedHooks() bool {
 	return len(e.permissionDeniedHooks) > 0
+}
+
+// UserPromptSubmitHookResult aggregates results from user-prompt-submit hooks.
+type UserPromptSubmitHookResult struct {
+	// UpdatedPrompt replaces the user's input if non-empty.
+	UpdatedPrompt string
+	// AdditionalContext is injected into system context for this turn.
+	AdditionalContext string
+	// Reject indicates the hook rejects the submission.
+	Reject bool
+	// RejectReason is the reason for rejection.
+	RejectReason string
+	// Attachments are system messages injected alongside the prompt.
+	Attachments []*schema.Message
+}
+
+// UserPromptSubmitHook fires before the user's message is processed.
+// It may modify the prompt, inject context, or reject the submission.
+type UserPromptSubmitHook func(
+	ctx context.Context,
+	prompt string,
+) *UserPromptSubmitHookResult
+
+// RegisterUserPromptSubmit registers a user-prompt-submit hook.
+func (e *Executor) RegisterUserPromptSubmit(h UserPromptSubmitHook) {
+	e.userPromptSubmitHooks = append(e.userPromptSubmitHooks, h)
+}
+
+// ExecuteUserPromptSubmit runs all user-prompt-submit hooks (programmatic + shell)
+// and returns the aggregated result. The first rejection wins.
+func (e *Executor) ExecuteUserPromptSubmit(
+	ctx context.Context,
+	prompt string,
+) *UserPromptSubmitHookResult {
+	result := &UserPromptSubmitHookResult{}
+	currentPrompt := prompt
+
+	// 1. Run programmatic hooks.
+	for _, h := range e.userPromptSubmitHooks {
+		r := h(ctx, currentPrompt)
+		if r == nil {
+			continue
+		}
+		if r.Reject {
+			return r
+		}
+		if r.UpdatedPrompt != "" {
+			currentPrompt = r.UpdatedPrompt
+			result.UpdatedPrompt = r.UpdatedPrompt
+		}
+		if r.AdditionalContext != "" {
+			result.AdditionalContext = r.AdditionalContext
+		}
+		result.Attachments = append(result.Attachments, r.Attachments...)
+	}
+
+	// 2. Run shell hooks.
+	if e.shellHookConfig != nil {
+		shellResult, _ := RunUserPromptHooks(ctx, e.shellHookConfig, currentPrompt)
+		if shellResult != nil {
+			if shellResult.Reject {
+				result.Reject = true
+				result.RejectReason = shellResult.RejectReason
+				return result
+			}
+			if shellResult.UpdatedPrompt != "" {
+				result.UpdatedPrompt = shellResult.UpdatedPrompt
+			}
+			if shellResult.AdditionalContext != "" {
+				result.AdditionalContext = shellResult.AdditionalContext
+			}
+			result.Attachments = append(result.Attachments, shellResult.Attachments...)
+		}
+	}
+
+	return result
 }

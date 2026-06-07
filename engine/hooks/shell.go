@@ -8,13 +8,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/cloudwego/eino/schema"
 )
 
 // DefaultShellHookTimeout is the default timeout for shell hook execution.
 // Mirrors TOOL_HOOK_EXECUTION_TIMEOUT_MS in the reference (10 minutes).
 const DefaultShellHookTimeout = 10 * time.Minute
+
+// HookStatusEmitter is called when a hook with a StatusMessage starts or completes.
+// The engine sets this to emit EventHookStatus events to the UI.
+// Parameters: hookCommand, statusMessage, phase ("running"|"completed").
+var HookStatusEmitter func(hookCommand string, statusMessage string, phase string)
 
 // ShellHook represents a user-defined shell command that executes at a
 // specific hook point. Mirrors the HookCommand type from the reference.
@@ -35,13 +43,97 @@ type ShellHook struct {
 	// Supports: exact match, pipe-separated list ("Write|Edit"),
 	// and regex patterns ("^Bash.*").
 	ToolPattern string `json:"tool_pattern"`
+
+	// If is an optional conditional filter. When set, the hook only fires
+	// if the condition matches the current tool call context.
+	If *ShellHookCondition `json:"if,omitempty"`
+
+	// Async indicates the hook should run in a background goroutine.
+	// Async hooks cannot modify input/output (fire-and-forget).
+	Async bool `json:"async,omitempty"`
+
+	// StatusMessage is displayed as spinner text while the hook executes.
+	StatusMessage string `json:"status_message,omitempty"`
+}
+
+// ShellHookCondition defines conditional filtering for shell hooks.
+// All non-empty fields must match for the hook to fire (AND logic).
+type ShellHookCondition struct {
+	// ToolName matches against the tool name (exact, glob, or pipe-separated list).
+	ToolName string `json:"tool_name,omitempty"`
+
+	// CommandPattern is a regex matched against the Bash tool's command argument.
+	// Only evaluated when the tool is Bash.
+	CommandPattern string `json:"command_pattern,omitempty"`
+
+	// FilePattern is a regex matched against file path arguments of file tools
+	// (Read, Write, Edit, Glob, Grep).
+	FilePattern string `json:"file_pattern,omitempty"`
+}
+
+// MatchesCondition checks whether the given tool call context satisfies the
+// hook's If condition. Returns true if no condition is set (unconditional).
+func (h *ShellHook) MatchesCondition(toolName string, toolInput map[string]any) bool {
+	if h.If == nil {
+		return true
+	}
+
+	cond := h.If
+
+	// Check tool_name filter.
+	if cond.ToolName != "" {
+		if !matchToolPattern(cond.ToolName, toolName) {
+			return false
+		}
+	}
+
+	// Check command_pattern filter (only for Bash-like tools).
+	if cond.CommandPattern != "" {
+		if toolName != "Bash" && toolName != "BashOutput" && toolName != "KillShell" {
+			return false
+		}
+		cmdVal, _ := toolInput["command"].(string)
+		if cmdVal == "" {
+			return false
+		}
+		matched, err := regexp.MatchString(cond.CommandPattern, cmdVal)
+		if err != nil || !matched {
+			return false
+		}
+	}
+
+	// Check file_pattern filter (for file tools).
+	if cond.FilePattern != "" {
+		filePath := extractFilePathFromInput(toolInput)
+		if filePath == "" {
+			return false
+		}
+		matched, err := regexp.MatchString(cond.FilePattern, filePath)
+		if err != nil || !matched {
+			return false
+		}
+	}
+
+	return true
+}
+
+// extractFilePathFromInput tries to get a file path from tool input.
+func extractFilePathFromInput(toolInput map[string]any) string {
+	// Try common field names for file paths.
+	for _, key := range []string{"file_path", "path", "filename", "pattern"} {
+		if v, ok := toolInput[key].(string); ok && v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // ShellHookConfig holds all shell-based hooks loaded from configuration.
 // Mirrors the hooks settings structure from the reference.
 type ShellHookConfig struct {
-	PreToolHooks  []ShellHook `json:"pre_tool_hooks"`
-	PostToolHooks []ShellHook `json:"post_tool_hooks"`
+	PreToolHooks        []ShellHook `json:"pre_tool_hooks"`
+	PostToolHooks       []ShellHook `json:"post_tool_hooks"`
+	UserPromptHooks     []ShellHook `json:"user_prompt_hooks"`
 }
 
 // ShellHookResult captures the outcome of a shell hook execution.
@@ -63,8 +155,9 @@ type ShellHookResult struct {
 // hooksJSON is the on-disk representation of .claude/hooks.json.
 // It uses string durations for timeout (e.g., "30s", "5m").
 type hooksJSON struct {
-	PreToolUse  []hookEntryJSON `json:"PreToolUse"`
-	PostToolUse []hookEntryJSON `json:"PostToolUse"`
+	PreToolUse       []hookEntryJSON `json:"PreToolUse"`
+	PostToolUse      []hookEntryJSON `json:"PostToolUse"`
+	UserPromptSubmit []hookEntryJSON `json:"UserPromptSubmit"`
 }
 
 type hookEntryJSON struct {
@@ -73,8 +166,11 @@ type hookEntryJSON struct {
 }
 
 type hookCommandJSON struct {
-	Command string `json:"command"`
-	Timeout int    `json:"timeout"` // seconds, 0 means default
+	Command       string              `json:"command"`
+	Timeout       int                 `json:"timeout"` // seconds, 0 means default
+	If            *ShellHookCondition `json:"if,omitempty"`
+	Async         bool                `json:"async,omitempty"`
+	StatusMessage string              `json:"status_message,omitempty"`
 }
 
 // LoadShellHooks reads shell hook definitions from <configDir>/.claude/hooks.json.
@@ -104,10 +200,13 @@ func LoadShellHooks(configDir string) (*ShellHookConfig, error) {
 				timeout = time.Duration(h.Timeout) * time.Second
 			}
 			cfg.PreToolHooks = append(cfg.PreToolHooks, ShellHook{
-				Command:     h.Command,
-				Timeout:     timeout,
-				Phase:       "pre",
-				ToolPattern: entry.Matcher,
+				Command:       h.Command,
+				Timeout:       timeout,
+				Phase:         "pre",
+				ToolPattern:   entry.Matcher,
+				If:            h.If,
+				Async:         h.Async,
+				StatusMessage: h.StatusMessage,
 			})
 		}
 	}
@@ -119,10 +218,31 @@ func LoadShellHooks(configDir string) (*ShellHookConfig, error) {
 				timeout = time.Duration(h.Timeout) * time.Second
 			}
 			cfg.PostToolHooks = append(cfg.PostToolHooks, ShellHook{
-				Command:     h.Command,
-				Timeout:     timeout,
-				Phase:       "post",
-				ToolPattern: entry.Matcher,
+				Command:       h.Command,
+				Timeout:       timeout,
+				Phase:         "post",
+				ToolPattern:   entry.Matcher,
+				If:            h.If,
+				Async:         h.Async,
+				StatusMessage: h.StatusMessage,
+			})
+		}
+	}
+
+	for _, entry := range raw.UserPromptSubmit {
+		for _, h := range entry.Hooks {
+			timeout := DefaultShellHookTimeout
+			if h.Timeout > 0 {
+				timeout = time.Duration(h.Timeout) * time.Second
+			}
+			cfg.UserPromptHooks = append(cfg.UserPromptHooks, ShellHook{
+				Command:       h.Command,
+				Timeout:       timeout,
+				Phase:         "user_prompt",
+				ToolPattern:   entry.Matcher,
+				If:            h.If,
+				Async:         h.Async,
+				StatusMessage: h.StatusMessage,
 			})
 		}
 	}
@@ -203,6 +323,7 @@ func ExecuteShellHook(ctx context.Context, hook *ShellHook, env map[string]strin
 // RunPreToolHooks runs all pre-tool hooks that match the given tool name.
 // Returns results from all matching hooks. If any hook exits with code 2,
 // that indicates a blocking error (tool should not execute).
+// Async hooks are fired in background goroutines and do not contribute results.
 //
 // Mirrors the PreToolUse hook execution from the reference.
 func RunPreToolHooks(
@@ -222,9 +343,31 @@ func RunPreToolHooks(
 		if !matchToolPattern(hook.ToolPattern, toolName) {
 			continue
 		}
+		if !hook.MatchesCondition(toolName, toolInput) {
+			continue
+		}
 
 		env := buildHookEnv("PreToolUse", toolName, toolInput, "")
+
+		// Async hooks: fire and forget.
+		if hook.Async {
+			go func(h *ShellHook, e map[string]string) {
+				_, _ = ExecuteShellHook(context.Background(), h, e)
+			}(hook, env)
+			continue
+		}
+
+		// Emit status if configured.
+		if hook.StatusMessage != "" && HookStatusEmitter != nil {
+			HookStatusEmitter(hook.Command, hook.StatusMessage, "running")
+		}
+
 		result, err := ExecuteShellHook(ctx, hook, env)
+
+		if hook.StatusMessage != "" && HookStatusEmitter != nil {
+			HookStatusEmitter(hook.Command, hook.StatusMessage, "completed")
+		}
+
 		if err != nil {
 			return results, fmt.Errorf("pre-tool hook %q: %w", hook.Command, err)
 		}
@@ -236,6 +379,7 @@ func RunPreToolHooks(
 
 // RunPostToolHooks runs all post-tool hooks that match the given tool name.
 // Returns results from all matching hooks.
+// Async hooks are fired in background goroutines and do not contribute results.
 //
 // Mirrors the PostToolUse hook execution from the reference.
 func RunPostToolHooks(
@@ -256,9 +400,31 @@ func RunPostToolHooks(
 		if !matchToolPattern(hook.ToolPattern, toolName) {
 			continue
 		}
+		if !hook.MatchesCondition(toolName, toolInput) {
+			continue
+		}
 
 		env := buildHookEnv("PostToolUse", toolName, toolInput, toolResult)
+
+		// Async hooks: fire and forget.
+		if hook.Async {
+			go func(h *ShellHook, e map[string]string) {
+				_, _ = ExecuteShellHook(context.Background(), h, e)
+			}(hook, env)
+			continue
+		}
+
+		// Emit status if configured.
+		if hook.StatusMessage != "" && HookStatusEmitter != nil {
+			HookStatusEmitter(hook.Command, hook.StatusMessage, "running")
+		}
+
 		result, err := ExecuteShellHook(ctx, hook, env)
+
+		if hook.StatusMessage != "" && HookStatusEmitter != nil {
+			HookStatusEmitter(hook.Command, hook.StatusMessage, "completed")
+		}
+
 		if err != nil {
 			return results, fmt.Errorf("post-tool hook %q: %w", hook.Command, err)
 		}
@@ -351,4 +517,292 @@ func buildHookEnv(hookEvent, toolName string, toolInput map[string]any, toolResu
 	}
 
 	return env
+}
+
+// HookJSONOutput is the structured JSON output a shell hook may write to stdout.
+// Mirrors hookJSONOutputSchema from the reference (src/types/hooks.ts).
+type HookJSONOutput struct {
+	// Continue controls whether the engine loop continues after this hook.
+	// false → preventContinuation.
+	Continue *bool `json:"continue,omitempty"`
+
+	// SuppressOutput hides the hook's output from the user.
+	SuppressOutput bool `json:"suppressOutput,omitempty"`
+
+	// StopReason is set when Continue=false to explain why the loop stopped.
+	StopReason string `json:"stopReason,omitempty"`
+
+	// Decision is "approve" or "block" — a permission verdict from the hook.
+	Decision string `json:"decision,omitempty"`
+
+	// Reason is a human-readable explanation for the decision.
+	Reason string `json:"reason,omitempty"`
+
+	// SystemMessage is injected as a system-level attachment after the hook.
+	SystemMessage string `json:"systemMessage,omitempty"`
+
+	// HookSpecificOutput carries hook-event-specific structured fields.
+	HookSpecificOutput *HookSpecificOutput `json:"hookSpecificOutput,omitempty"`
+
+	// Async indicates the hook is running asynchronously (first-line detection).
+	Async bool `json:"async,omitempty"`
+}
+
+// HookSpecificOutput carries event-specific fields from hook JSON output.
+// Mirrors hookSpecificOutput from the reference.
+type HookSpecificOutput struct {
+	// For PreToolUse hooks:
+	PermissionDecision string         `json:"permissionDecision,omitempty"` // "allow", "deny", "ask"
+	UpdatedInput       map[string]any `json:"updatedInput,omitempty"`
+	AdditionalContext  string         `json:"additionalContext,omitempty"`
+
+	// For PostToolUse hooks:
+	UpdatedMCPToolOutput string `json:"updatedMCPToolOutput,omitempty"`
+
+	// For PermissionDenied hooks:
+	Retry bool `json:"retry,omitempty"`
+}
+
+// ParsedHookOutput is the result of parsing shell hook stdout.
+type ParsedHookOutput struct {
+	// JSON is non-nil if the output was valid JSON.
+	JSON *HookJSONOutput
+
+	// PlainText is the raw stdout when not JSON.
+	PlainText string
+
+	// ValidationError is set when stdout looks like JSON but fails validation.
+	ValidationError string
+}
+
+// ParseShellHookOutput detects whether stdout is JSON or plain text.
+// If JSON, validates the structure. Mirrors parseHookOutput from the reference.
+func ParseShellHookOutput(stdout string) *ParsedHookOutput {
+	trimmed := strings.TrimSpace(stdout)
+	if trimmed == "" || trimmed[0] != '{' {
+		return &ParsedHookOutput{PlainText: stdout}
+	}
+
+	var output HookJSONOutput
+	if err := json.Unmarshal([]byte(trimmed), &output); err != nil {
+		return &ParsedHookOutput{
+			PlainText:       stdout,
+			ValidationError: fmt.Sprintf("hook JSON parse error: %v", err),
+		}
+	}
+
+	return &ParsedHookOutput{JSON: &output}
+}
+
+// ApplyHookJSON maps a parsed HookJSONOutput to PreToolHookResult fields.
+// Mirrors processHookJSONOutput from the reference for PreToolUse events.
+func ApplyHookJSON(output *HookJSONOutput) *PreToolHookResult {
+	result := &PreToolHookResult{}
+
+	if output.Continue != nil && !*output.Continue {
+		result.PreventContinuation = true
+		result.StopReason = output.StopReason
+	}
+
+	if output.Decision == "block" {
+		reason := output.Reason
+		if reason == "" {
+			reason = "blocked by hook"
+		}
+		result.DenyReason = reason
+	}
+
+	if output.Decision == "approve" {
+		// approve → no deny, allow execution
+	}
+
+	if output.SystemMessage != "" {
+		result.Attachments = append(result.Attachments, &schema.Message{
+			Role:    schema.User,
+			Content: output.SystemMessage,
+			Extra: map[string]any{
+				"is_meta":         true,
+				"attachment_kind": "hook_system_message",
+			},
+		})
+	}
+
+	if output.HookSpecificOutput != nil {
+		hso := output.HookSpecificOutput
+		if hso.UpdatedInput != nil {
+			result.UpdatedInput = hso.UpdatedInput
+		}
+		if hso.PermissionDecision == "deny" {
+			reason := output.Reason
+			if reason == "" {
+				reason = "denied by hook"
+			}
+			result.DenyReason = reason
+		}
+	}
+
+	return result
+}
+
+// ApplyPostToolHookJSON maps HookJSONOutput to PostToolHookResult fields.
+// Mirrors processHookJSONOutput for PostToolUse events.
+func ApplyPostToolHookJSON(output *HookJSONOutput) *PostToolHookResult {
+	result := &PostToolHookResult{}
+
+	if output.Continue != nil && !*output.Continue {
+		result.PreventContinuation = true
+		result.StopReason = output.StopReason
+	}
+
+	if output.SystemMessage != "" {
+		result.Attachments = append(result.Attachments, &schema.Message{
+			Role:    schema.User,
+			Content: output.SystemMessage,
+			Extra: map[string]any{
+				"is_meta":         true,
+				"attachment_kind": "hook_system_message",
+			},
+		})
+	}
+
+	if output.HookSpecificOutput != nil {
+		if output.HookSpecificOutput.UpdatedMCPToolOutput != "" {
+			result.UpdatedResult = output.HookSpecificOutput.UpdatedMCPToolOutput
+			result.ReplaceResult = true
+		}
+	}
+
+	return result
+}
+
+// ApplyPermissionDeniedHookJSON maps HookJSONOutput to PermissionDeniedHookResult.
+// Mirrors processHookJSONOutput for PermissionDenied events.
+func ApplyPermissionDeniedHookJSON(output *HookJSONOutput) *PermissionDeniedHookResult {
+	result := &PermissionDeniedHookResult{}
+	if output.HookSpecificOutput != nil && output.HookSpecificOutput.Retry {
+		result.Retry = true
+	}
+	return result
+}
+
+// ---------------------------------------------------------------------------
+// UserPromptSubmit hooks
+// ---------------------------------------------------------------------------
+
+// UserPromptHookResult holds the aggregated result of UserPromptSubmit shell hooks.
+type UserPromptHookResult struct {
+	// UpdatedPrompt replaces the user's input if non-empty.
+	UpdatedPrompt string
+	// AdditionalContext is appended to the system context for this turn.
+	AdditionalContext string
+	// Reject indicates the hook rejects the submission (exit code 2).
+	Reject bool
+	// RejectReason is the reason for rejection.
+	RejectReason string
+	// Attachments are system messages injected alongside the prompt.
+	Attachments []*schema.Message
+}
+
+// RunUserPromptHooks runs all UserPromptSubmit shell hooks.
+// These fire before the user's message is processed by the engine.
+// Async hooks are fired in background goroutines and do not contribute results.
+func RunUserPromptHooks(
+	ctx context.Context,
+	config *ShellHookConfig,
+	userPrompt string,
+) (*UserPromptHookResult, error) {
+	if config == nil || len(config.UserPromptHooks) == 0 {
+		return nil, nil
+	}
+
+	result := &UserPromptHookResult{}
+
+	for i := range config.UserPromptHooks {
+		hook := &config.UserPromptHooks[i]
+
+		env := map[string]string{
+			"HOOK_EVENT":  "UserPromptSubmit",
+			"USER_PROMPT": userPrompt,
+		}
+
+		// Async hooks: fire and forget.
+		if hook.Async {
+			go func(h *ShellHook, e map[string]string) {
+				_, _ = ExecuteShellHook(context.Background(), h, e)
+			}(hook, env)
+			continue
+		}
+
+		// Emit status if configured.
+		if hook.StatusMessage != "" && HookStatusEmitter != nil {
+			HookStatusEmitter(hook.Command, hook.StatusMessage, "running")
+		}
+
+		sr, err := ExecuteShellHook(ctx, hook, env)
+
+		if hook.StatusMessage != "" && HookStatusEmitter != nil {
+			HookStatusEmitter(hook.Command, hook.StatusMessage, "completed")
+		}
+		if err != nil {
+			return result, fmt.Errorf("user-prompt hook %q: %w", hook.Command, err)
+		}
+		if sr == nil {
+			continue
+		}
+
+		// Exit code 2 = rejection.
+		if sr.ExitCode == 2 {
+			result.Reject = true
+			result.RejectReason = sr.Stderr
+			if result.RejectReason == "" {
+				result.RejectReason = "rejected by user-prompt-submit hook"
+			}
+			return result, nil
+		}
+
+		// Parse stdout for JSON protocol.
+		parsed := ParseShellHookOutput(sr.Stdout)
+		if parsed.JSON != nil {
+			if parsed.JSON.HookSpecificOutput != nil {
+				if parsed.JSON.HookSpecificOutput.AdditionalContext != "" {
+					result.AdditionalContext = parsed.JSON.HookSpecificOutput.AdditionalContext
+				}
+				if parsed.JSON.HookSpecificOutput.UpdatedInput != nil {
+					if updatedPrompt, ok := parsed.JSON.HookSpecificOutput.UpdatedInput["prompt"].(string); ok {
+						result.UpdatedPrompt = updatedPrompt
+					}
+				}
+			}
+			if parsed.JSON.SystemMessage != "" {
+				result.Attachments = append(result.Attachments, &schema.Message{
+					Role:    schema.User,
+					Content: parsed.JSON.SystemMessage,
+					Extra: map[string]any{
+						"is_meta":         true,
+						"attachment_kind": "user_prompt_hook_message",
+					},
+				})
+			}
+			if parsed.JSON.Decision == "block" {
+				result.Reject = true
+				result.RejectReason = parsed.JSON.Reason
+				if result.RejectReason == "" {
+					result.RejectReason = "blocked by user-prompt-submit hook"
+				}
+				return result, nil
+			}
+		} else if sr.Stdout != "" {
+			// Non-JSON output: emit as attachment.
+			result.Attachments = append(result.Attachments, &schema.Message{
+				Role:    schema.User,
+				Content: sr.Stdout,
+				Extra: map[string]any{
+					"is_meta":         true,
+					"attachment_kind": "user_prompt_hook_output",
+				},
+			})
+		}
+	}
+
+	return result, nil
 }
