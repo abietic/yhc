@@ -31,6 +31,8 @@ func (c *ModelCapabilities) IsDeprecated() bool {
 
 // SubagentModelFor returns a smaller/cheaper model suitable for sub-agent usage.
 // Read-only agents (Explore, Plan) use Haiku by default; others use the parent model.
+// If the agent def specifies a model, it's validated via AliasMatchesParentTier
+// to prevent accidental downgrades.
 func SubagentModelFor(parentModel string, agentType string) string {
 	switch strings.ToLower(agentType) {
 	case "explore", "plan":
@@ -40,6 +42,127 @@ func SubagentModelFor(parentModel string, agentType string) string {
 		// General-purpose sub-agents inherit the parent model.
 		return parentModel
 	}
+}
+
+// ModelTier represents the capability tier of a model.
+// Higher tiers are more capable (and typically more expensive).
+// Mirrors the reference's aliasMatchesParentTier tier comparison.
+type ModelTier int
+
+const (
+	TierUnknown  ModelTier = 0
+	TierSmall    ModelTier = 1 // Haiku-class, GPT-4o-mini, Flash
+	TierMedium   ModelTier = 2 // Sonnet-class, GPT-4o, Gemini Pro
+	TierLarge    ModelTier = 3 // Opus-class, o1, o3
+	TierFrontier ModelTier = 4 // Latest frontier (Opus 4.5+, o3 full)
+)
+
+// GetModelTier maps a model name to its capability tier.
+func GetModelTier(modelName string) ModelTier {
+	cap := GetCapabilities(modelName)
+	name := strings.ToLower(cap.Name)
+
+	// Anthropic Opus family → Large/Frontier
+	if strings.Contains(name, "opus-4-5") || strings.Contains(name, "opus-4-6") {
+		return TierFrontier
+	}
+	if strings.Contains(name, "opus") {
+		return TierLarge
+	}
+
+	// Anthropic Sonnet family → Medium
+	if strings.Contains(name, "sonnet") {
+		return TierMedium
+	}
+
+	// Anthropic Haiku family → Small
+	if strings.Contains(name, "haiku") {
+		return TierSmall
+	}
+
+	// OpenAI o-series reasoning → Large
+	if strings.HasPrefix(name, "o1") || strings.HasPrefix(name, "o3") {
+		return TierLarge
+	}
+	if strings.HasPrefix(name, "o4-mini") {
+		return TierMedium
+	}
+
+	// OpenAI GPT-4o → Medium
+	if strings.Contains(name, "gpt-4o-mini") {
+		return TierSmall
+	}
+	if strings.Contains(name, "gpt-4") {
+		return TierMedium
+	}
+
+	// Gemini Pro/Flash
+	if strings.Contains(name, "gemini") && strings.Contains(name, "pro") {
+		return TierMedium
+	}
+	if strings.Contains(name, "gemini") && strings.Contains(name, "flash") {
+		return TierSmall
+	}
+
+	// DeepSeek reasoner → Medium
+	if strings.Contains(name, "deepseek-r1") || strings.Contains(name, "deepseek-reasoner") {
+		return TierMedium
+	}
+	if strings.Contains(name, "deepseek") {
+		return TierSmall
+	}
+
+	// Qwen
+	if strings.Contains(name, "qwen-max") {
+		return TierMedium
+	}
+	if strings.Contains(name, "qwen") {
+		return TierSmall
+	}
+
+	return TierUnknown
+}
+
+// AliasMatchesParentTier checks whether an agent's specified model is at or above
+// the parent model's tier. Returns true if the alias is acceptable (no downgrade).
+// Unknown models are allowed through (don't block custom/new models).
+// Mirrors the reference's aliasMatchesParentTier() in src/agent/agentTypes.ts.
+func AliasMatchesParentTier(agentModel string, parentModel string) bool {
+	if agentModel == "" {
+		return true // inherit = always ok
+	}
+	agentTier := GetModelTier(agentModel)
+	parentTier := GetModelTier(parentModel)
+
+	// Don't block unknown models.
+	if agentTier == TierUnknown || parentTier == TierUnknown {
+		return true
+	}
+
+	return agentTier >= parentTier
+}
+
+// ResolveSubagentModel picks the appropriate model for a sub-agent, preventing
+// downgrades. If the agent definition specifies a model that would be a downgrade
+// from the parent, the parent model is used instead.
+func ResolveSubagentModel(defModel string, parentModel string, agentType string) string {
+	// If definition doesn't specify a model, use the standard routing.
+	if defModel == "" {
+		return SubagentModelFor(parentModel, agentType)
+	}
+
+	// For read-only agents, the definition model is acceptable (it's intentionally cheap).
+	switch strings.ToLower(agentType) {
+	case "explore", "plan":
+		return SubagentModelFor(parentModel, agentType)
+	}
+
+	// For non-read-only agents, check tier.
+	if AliasMatchesParentTier(defModel, parentModel) {
+		return defModel
+	}
+	// Would downgrade — use parent instead.
+	return parentModel
 }
 
 // CheckDeprecation returns a deprecation warning message if the model is deprecated,
