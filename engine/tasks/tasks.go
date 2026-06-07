@@ -799,6 +799,7 @@ func (m *TaskManager) WaitAll(ctx context.Context) error {
 
 // StopTask stops a running task by ID using Kill() (immediate SIGKILL for shell tasks).
 // The timeout parameter is how long to wait for the task to exit after the kill signal.
+// Returns *StopTaskError for validation failures (not found, not running).
 // Mirrors src/tasks/stopTask.ts — explicit stop always uses kill semantics.
 func (m *TaskManager) StopTask(id string, timeout time.Duration) error {
 	m.mu.RLock()
@@ -806,12 +807,21 @@ func (m *TaskManager) StopTask(id string, timeout time.Duration) error {
 	m.mu.RUnlock()
 
 	if !ok {
-		return fmt.Errorf("task manager: task %q not found", id)
+		return &StopTaskError{
+			Message: fmt.Sprintf("no task found with ID: %s", id),
+			Code:    StopTaskNotFound,
+		}
 	}
 
 	status := task.Status()
 	if IsTerminalTaskStatus(status) {
 		return nil // Already done.
+	}
+	if status != TaskStatusRunning {
+		return &StopTaskError{
+			Message: fmt.Sprintf("task %s is not running (status: %s)", id, status),
+			Code:    StopTaskNotRunning,
+		}
 	}
 
 	// Kill (not cancel) — immediate termination, status → killed.
@@ -823,6 +833,9 @@ func (m *TaskManager) StopTask(id string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	_, _ = task.Wait(ctx)
+
+	// Evict disk output after kill.
+	m.EvictTaskOutput(id)
 	return nil
 }
 
@@ -840,6 +853,74 @@ func (m *TaskManager) KillAllShellTasks() {
 
 	for _, t := range tasks {
 		_ = t.Kill()
+		m.EvictTaskOutput(t.ID())
+	}
+}
+
+// ---------------------------------------------------------------------------
+// StopTaskError — typed error for stop validation failures.
+// Mirrors src/tasks/stopTask.ts StopTaskError with error codes.
+// ---------------------------------------------------------------------------
+
+// StopTaskErrorCode classifies why a task cannot be stopped.
+type StopTaskErrorCode string
+
+const (
+	StopTaskNotFound        StopTaskErrorCode = "not_found"
+	StopTaskNotRunning      StopTaskErrorCode = "not_running"
+	StopTaskUnsupportedType StopTaskErrorCode = "unsupported_type"
+)
+
+// StopTaskError is returned when a stop request fails validation.
+type StopTaskError struct {
+	Message string
+	Code    StopTaskErrorCode
+}
+
+func (e *StopTaskError) Error() string {
+	return e.Message
+}
+
+// EvictTaskOutput deletes the on-disk output file for a task and resets the
+// output fields. Called after Kill to reclaim disk space.
+// Mirrors the reference's evictTaskOutput(taskId) from utils/task/diskOutput.ts.
+func (m *TaskManager) EvictTaskOutput(id string) {
+	m.mu.RLock()
+	task, ok := m.tasks[id]
+	m.mu.RUnlock()
+	if !ok {
+		return
+	}
+
+	// Access the BaseTask to clear output fields.
+	switch t := task.(type) {
+	case *ShellTask:
+		t.mu.Lock()
+		path := t.outputFile
+		t.outputFile = ""
+		t.outputOffset = 0
+		t.mu.Unlock()
+		if path != "" {
+			_ = os.Remove(path)
+		}
+	case *AgentTask:
+		t.mu.Lock()
+		path := t.outputFile
+		t.outputFile = ""
+		t.outputOffset = 0
+		t.mu.Unlock()
+		if path != "" {
+			_ = os.Remove(path)
+		}
+	case *DreamTask:
+		t.mu.Lock()
+		path := t.outputFile
+		t.outputFile = ""
+		t.outputOffset = 0
+		t.mu.Unlock()
+		if path != "" {
+			_ = os.Remove(path)
+		}
 	}
 }
 
