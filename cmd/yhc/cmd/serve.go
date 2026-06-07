@@ -1,0 +1,13 @@
+package cmd
+
+import "github.com/spf13/cobra"
+
+var serveCmd = &cobra.Command{
+	Use:   "serve",
+	Short: "Start a protocol server",
+	Long:  "Start eino-agent as a protocol server. Available protocols: acp.",
+}
+
+func init() {
+	serveCmd.AddCommand(serveACPCmd)
+}

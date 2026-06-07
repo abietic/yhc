@@ -1,0 +1,362 @@
+package cmd
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"os"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/spf13/cobra"
+
+	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/commands"
+	"github.com/abietic/yhc/engine/config"
+	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/notify"
+	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/provider"
+	"github.com/abietic/yhc/engine/queue"
+	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/tasks"
+	"github.com/abietic/yhc/internal/tui"
+	"github.com/abietic/yhc/tools"
+)
+
+var (
+	providerFlag       string
+	modelFlag          string
+	apiKeyFlag         string
+	yoloFlag           bool
+	permissionModeFlag string
+	maxTurnsFlag       int
+	printFlag          bool
+	plainFlag          bool
+	resumeFlag         string
+)
+
+var rootCmd = &cobra.Command{
+	Use:   "eino-agent [prompt]",
+	Short: "Eino Agent — AI coding assistant",
+	Long:  "An AI coding assistant with access to tools. Starts an interactive TUI by default, use -p for headless mode.",
+	Args:  cobra.MaximumNArgs(1),
+	RunE:  runRoot,
+}
+
+func init() {
+	// Persistent flags (inherited by subcommands like "serve acp")
+	rootCmd.PersistentFlags().StringVar(&providerFlag, "provider", "", "Model provider (openai, claude, gemini, ark, deepseek)")
+	rootCmd.PersistentFlags().StringVar(&modelFlag, "model", "", "Model name")
+	rootCmd.PersistentFlags().StringVar(&apiKeyFlag, "api-key", "", "API key")
+	rootCmd.PersistentFlags().BoolVarP(&yoloFlag, "yolo", "y", false, "Bypass all permission checks")
+	rootCmd.PersistentFlags().StringVar(&permissionModeFlag, "permission-mode", "", "Permission mode (default, plan, acceptEdits, bypassPermissions)")
+	rootCmd.PersistentFlags().IntVar(&maxTurnsFlag, "max-turns", 0, "Max conversation turns (0 = use config default)")
+
+	// Root-only flags
+	rootCmd.Flags().BoolVarP(&printFlag, "print", "p", false, "Headless mode: process prompt and exit")
+	rootCmd.Flags().BoolVar(&plainFlag, "plain", false, "Plain text REPL (no TUI)")
+	rootCmd.Flags().StringVar(&resumeFlag, "resume", "", "Resume a previous session by ID")
+
+	rootCmd.AddCommand(serveCmd)
+}
+
+// Execute runs the root command.
+func Execute() error {
+	return rootCmd.Execute()
+}
+
+func runRoot(cmd *cobra.Command, args []string) error {
+	ctx := cmd.Context()
+
+	if printFlag {
+		prompt := ""
+		if len(args) > 0 {
+			prompt = args[0]
+		}
+		return runHeadless(ctx, prompt)
+	}
+	if plainFlag {
+		return runPlainREPL(ctx)
+	}
+	return runTUI(ctx)
+}
+
+func runTUI(ctx context.Context) error {
+	engineCfg, provCfg, err := buildEngineConfig()
+	if err != nil {
+		return err
+	}
+
+	app := tui.New(tui.Config{
+		Model: string(provCfg.Provider) + ":" + provCfg.Model,
+	})
+
+	engineCfg.CanUseTool = app.MakeCanUseToolFn()
+	eng := engine.NewQueryEngine(engineCfg)
+
+	if msgs := loadResumedMessages(ctx); msgs != nil {
+		eng.SetResumedMessages(msgs)
+	}
+
+	app.SetEngine(eng)
+
+	p := tea.NewProgram(app, tea.WithAltScreen())
+	app.SetProgram(p)
+
+	if _, err := p.Run(); err != nil {
+		return fmt.Errorf("TUI error: %w", err)
+	}
+	return nil
+}
+
+func runPlainREPL(ctx context.Context) error {
+	engineCfg, provCfg, err := buildEngineConfig()
+	if err != nil {
+		return err
+	}
+
+	eng := engine.NewQueryEngine(engineCfg)
+	if msgs := loadResumedMessages(ctx); msgs != nil {
+		eng.SetResumedMessages(msgs)
+	}
+
+	cmdRegistry := commands.NewRegistry()
+	commands.RegisterDefaults(cmdRegistry)
+
+	fmt.Printf("Model: %s:%s\n", provCfg.Provider, provCfg.Model)
+	fmt.Println("Type a prompt or /exit")
+
+	scanner := bufio.NewScanner(os.Stdin)
+	for {
+		fmt.Print("> ")
+		if !scanner.Scan() {
+			break
+		}
+		input := strings.TrimSpace(scanner.Text())
+		if input == "/exit" || input == "/quit" || input == "exit" {
+			fmt.Println("Goodbye.")
+			break
+		}
+		if input == "" {
+			continue
+		}
+
+		// Slash command dispatch
+		if commands.IsCommand(input) {
+			cmdCtx := &commands.CommandContext{
+				SessionID: eng.SessionID(),
+				CWD:       mustCwd(),
+				Model:     provCfg.Model,
+				Messages:  eng.GetMessages(),
+				Engine:    eng,
+			}
+			result, err := cmdRegistry.Dispatch(cmdCtx, input)
+			if err != nil {
+				fmt.Printf("Command error: %v\n", err)
+			} else if result != nil {
+				fmt.Println(result.Output)
+				if result.Action == commands.ActionQuit {
+					return nil
+				}
+			}
+			continue
+		}
+
+		events, _ := eng.SubmitMessage(ctx, input)
+		for evt := range events {
+			switch evt.Type {
+			case engine.EventAssistant:
+				if evt.AssistantMessage != nil {
+					fmt.Print(evt.AssistantMessage.Content)
+				} else if evt.Message != nil {
+					fmt.Print(evt.Message.Content)
+				}
+			case engine.EventToolResult:
+				if evt.ToolResultMessage != nil {
+					name := evt.ToolResultMessage.ToolName
+					if name == "" {
+						name = "tool"
+					}
+					content := evt.ToolResultMessage.Content
+					if len(content) > 200 {
+						content = content[:200] + "..."
+					}
+					fmt.Printf("\n[%s] %s\n", name, content)
+				} else if evt.Message != nil {
+					content := evt.Message.Content
+					if len(content) > 200 {
+						content = content[:200] + "..."
+					}
+					fmt.Printf("\n[tool] %s\n", content)
+				}
+			case engine.EventCompactBoundary:
+				fmt.Print("\n[compacting context...]\n")
+			default:
+				// Skip other events
+			}
+		}
+		fmt.Println()
+	}
+	return nil
+}
+
+// --- Helpers ---
+
+func resolveProviderConfig(appConfig *config.Config) provider.Config {
+	cfg := provider.Config{
+		Provider: provider.Provider(providerFlag),
+		Model:    modelFlag,
+		APIKey:   apiKeyFlag,
+	}
+	// Env vars take priority over config file
+	if cfg.Provider == "" {
+		if envProv := os.Getenv("PROV"); envProv != "" {
+			cfg.Provider = provider.Provider(envProv)
+		}
+	}
+	if cfg.APIKey == "" {
+		if envKey := os.Getenv("PROV_API_KEY"); envKey != "" {
+			cfg.APIKey = envKey
+		}
+	}
+	if cfg.Model == "" {
+		if envModel := os.Getenv("PROV_MODEL"); envModel != "" {
+			cfg.Model = envModel
+		}
+	}
+	// Config file as final fallback
+	if cfg.Model == "" && appConfig != nil && appConfig.Model != "" {
+		cfg.Model = appConfig.Model
+	}
+	return cfg
+}
+
+func resolvePermissionMode(appConfig *config.Config) permission.Mode {
+	if yoloFlag {
+		return permission.ModeBypassPermissions
+	}
+	if permissionModeFlag != "" {
+		return permission.Mode(permissionModeFlag)
+	}
+	if appConfig != nil && appConfig.PermissionMode != "" {
+		return permission.Mode(appConfig.PermissionMode)
+	}
+	return permission.ModeDefault
+}
+
+func resolveMaxTurns(appConfig *config.Config) int {
+	if maxTurnsFlag > 0 {
+		return maxTurnsFlag
+	}
+	if appConfig != nil && appConfig.MaxTurns > 0 {
+		return appConfig.MaxTurns
+	}
+	return 50
+}
+
+func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, error) {
+	cwd := mustCwd()
+
+	appConfig, err := config.LoadEffectiveConfig(cwd)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: failed to load config: %v\n", err)
+		appConfig = config.DefaultConfig()
+	}
+
+	provCfg := resolveProviderConfig(appConfig)
+
+	ctx := context.Background()
+	chatModel, err := provider.NewChatModel(ctx, provCfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Model init error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "\nSupported providers: openai, claude, gemini, ark, openrouter, deepseek\n")
+		fmt.Fprintf(os.Stderr, "Set PROV, PROV_API_KEY, PROV_MODEL env vars or use --provider, --api-key, --model flags\n")
+		return engine.QueryEngineConfig{}, provCfg, err
+	}
+
+	reg := tools.NewRegistry()
+	tools.RegisterDefaults(reg)
+
+	permMode := resolvePermissionMode(appConfig)
+	maxTurns := resolveMaxTurns(appConfig)
+
+	systemPrompt := "You are a helpful AI assistant with access to tools. Use the available tools to accomplish tasks. When a tool would help answer a question or complete a task, call it directly rather than describing what you would do."
+	if appConfig.CustomSystemPrompt != "" {
+		systemPrompt = appConfig.CustomSystemPrompt
+	}
+
+	hookExec := hooks.NewExecutor()
+	queueMgr := queue.NewManager()
+
+	// Create notification manager with default handlers.
+	notifyMgr := notify.NewNotificationManager()
+	notifyMgr.AddHandler(&notify.TerminalBellHandler{})
+	notifyMgr.AddHandler(&notify.OSNotifyHandler{})
+
+	engineCfg := engine.QueryEngineConfig{
+		CWD:                cwd,
+		CustomSystemPrompt: systemPrompt,
+		MaxTurns:           maxTurns,
+		ChatModel:          chatModel,
+		ToolRegistry:       reg,
+		Tools:              reg.List(),
+		Model:              provCfg.Model,
+		PermissionMode:     permMode,
+		HookExecutor:       hookExec,
+		QueueManager:       queueMgr,
+		NotifyManager:      notifyMgr,
+	}
+
+	// Wire sub-agent executor so the Agent tool can spawn nested query loops.
+	subAgentExec := engine.NewSubAgentExecutor(chatModel, reg, cwd)
+	tools.RegisterAgentExecutor(subAgentExec)
+
+	// Wire WebFetch AI processing model (reuses the main chat model).
+	tools.WebFetchSideModel = chatModel
+
+	// Wire dream task model function for background thinking/consolidation.
+	tasks.DreamModelFn = func(ctx context.Context, prompt string, modelName string) (string, error) {
+		msgs := []*schema.Message{
+			{Role: schema.System, Content: "You are a background thinking agent. Analyze the provided context and produce a concise summary or insight."},
+			{Role: schema.User, Content: prompt},
+		}
+		resp, err := chatModel.Generate(ctx, msgs)
+		if err != nil {
+			return "", err
+		}
+		if resp == nil || resp.Content == "" {
+			return "(no output)", nil
+		}
+		return resp.Content, nil
+	}
+
+	return engineCfg, provCfg, nil
+}
+
+func loadResumedMessages(ctx context.Context) []*schema.Message {
+	if resumeFlag == "" {
+		return nil
+	}
+	resumed, err := session.ResumeSession(ctx, session.ResumeOptions{
+		SessionID:        resumeFlag,
+		ProjectDir:       mustCwd(),
+		ValidateMessages: true,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Resume error: %v\n", err)
+		return nil
+	}
+	fmt.Fprintf(os.Stderr, "Resumed session %s (%d messages)\n", resumed.SessionID, len(resumed.Messages))
+	return resumed.Messages
+}
+
+func mustCwd() string {
+	d, err := os.Getwd()
+	if err != nil {
+		return "/tmp"
+	}
+	return d
+}

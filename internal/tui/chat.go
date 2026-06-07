@@ -1,0 +1,713 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+// ChatItem represents a renderable item in the chat.
+type ChatItem interface {
+	Render(width int, styles Styles) string
+	Finished() bool
+	Version() uint64 // monotonic mutation counter for cache invalidation
+}
+
+// renderCacheEntry holds a cached render result for one item.
+type renderCacheEntry struct {
+	version uint64
+	width   int
+	lines   []string // pre-split for O(1) line access
+	height  int      // len(lines)
+	frozen  bool     // Finished() items never change again
+}
+
+// ChatView manages the scrollable list of chat messages.
+type ChatView struct {
+	items  []ChatItem
+	width  int
+	height int
+	follow bool // auto-scroll to bottom
+	styles Styles
+
+	// Item-index scrolling (replaces flat offset)
+	offsetIdx  int // index of first visible item
+	offsetLine int // lines already scrolled within that item
+
+	// Render cache: keyed by item pointer identity
+	renderCache map[ChatItem]*renderCacheEntry
+
+	// Viewport cache — avoids re-assembly when nothing changed between View() calls
+	viewDirty bool
+	viewCache string
+
+	// For streaming assistant messages
+	currentAssistant *AssistantMessage
+
+	// For tool tracking by ID
+	toolsByID map[string]*ToolMessage
+
+	// Spinner count passed from app for tool animation
+	spinnerCount int
+}
+
+func NewChatView() *ChatView {
+	return &ChatView{
+		follow:      true,
+		styles:      defaultStyles(),
+		toolsByID:   make(map[string]*ToolMessage),
+		renderCache: make(map[ChatItem]*renderCacheEntry),
+	}
+}
+
+func (c *ChatView) SetSize(width, height int) {
+	c.width = width
+	c.height = height
+	c.viewDirty = true
+}
+
+// SetSpinnerCount updates the spinner counter for tool animation.
+func (c *ChatView) SetSpinnerCount(count int) {
+	c.spinnerCount = count
+	c.viewDirty = true
+}
+
+// ResetFollow re-enables auto-follow (snap to bottom on next render).
+func (c *ChatView) ResetFollow() {
+	c.follow = true
+	c.viewDirty = true
+}
+
+// AppendUser adds a user message to the chat.
+func (c *ChatView) AppendUser(content string) {
+	c.items = append(c.items, &UserMessage{content: content})
+	c.retireCurrentAssistant()
+	c.viewDirty = true
+}
+
+// AppendSystem adds a system/info message.
+func (c *ChatView) AppendSystem(content string) {
+	c.items = append(c.items, &SystemMessage{content: content})
+	c.viewDirty = true
+}
+
+// FinishAssistant marks the current assistant message as finished.
+func (c *ChatView) FinishAssistant() {
+	if c.currentAssistant != nil {
+		c.currentAssistant.finished = true
+		c.currentAssistant.version++
+		c.viewDirty = true
+	}
+}
+
+// retireCurrentAssistant marks the current assistant as finished (if any)
+// and clears the pointer. Called when a non-assistant item follows.
+func (c *ChatView) retireCurrentAssistant() {
+	if c.currentAssistant != nil && c.currentAssistant.content != "" {
+		if !c.currentAssistant.finished {
+			c.currentAssistant.finished = true
+			c.currentAssistant.version++
+		}
+	}
+	c.currentAssistant = nil
+}
+
+// AppendOrUpdateAssistant sets the full assistant message content.
+func (c *ChatView) AppendOrUpdateAssistant(content string) {
+	if c.currentAssistant == nil {
+		c.currentAssistant = &AssistantMessage{version: 1}
+		c.items = append(c.items, c.currentAssistant)
+	}
+	c.currentAssistant.content = content
+	c.currentAssistant.version++
+	c.viewDirty = true
+}
+
+// StreamAssistantDelta appends streaming content to the current assistant message.
+func (c *ChatView) StreamAssistantDelta(delta string) {
+	if c.currentAssistant == nil {
+		c.currentAssistant = &AssistantMessage{version: 1}
+		c.items = append(c.items, c.currentAssistant)
+	}
+	c.currentAssistant.AppendDelta(delta)
+	c.viewDirty = true
+}
+
+// AppendOrUpdateTool creates or updates a tool item by ID.
+// If toolCallID is provided, uses it for deduplication.
+// If toolCallID is empty (streaming incremental chunks), updates the last running tool.
+func (c *ChatView) AppendOrUpdateTool(toolCallID, toolName, input string) {
+	if toolCallID != "" {
+		if existing, ok := c.toolsByID[toolCallID]; ok {
+			if toolName != "" {
+				existing.name = toolName
+			}
+			if input != "" && input != "{}" {
+				existing.input = input
+				existing.updateDescription()
+			}
+			existing.version++
+			c.viewDirty = true
+			return
+		}
+	} else {
+		// No ID — try to update the last running tool (streaming argument chunks)
+		for i := len(c.items) - 1; i >= 0; i-- {
+			if t, ok := c.items[i].(*ToolMessage); ok && t.status == ToolRunning {
+				if toolName != "" {
+					t.name = toolName
+				}
+				if input != "" && input != "{}" {
+					t.input += input // append streaming args
+					t.updateDescription()
+				}
+				t.version++
+				c.viewDirty = true
+				return
+			}
+		}
+	}
+
+	tool := &ToolMessage{
+		toolCallID: toolCallID,
+		name:       toolName,
+		input:      input,
+		status:     ToolRunning,
+		version:    1,
+	}
+	tool.updateDescription()
+	c.items = append(c.items, tool)
+	if toolCallID != "" {
+		c.toolsByID[toolCallID] = tool
+	}
+	c.retireCurrentAssistant()
+	c.viewDirty = true
+}
+
+// AppendToolStart adds a new running tool item, tracked by ID.
+func (c *ChatView) AppendToolStart(toolCallID, toolName, input string) {
+	tool := &ToolMessage{
+		toolCallID: toolCallID,
+		name:       toolName,
+		input:      input,
+		status:     ToolRunning,
+		version:    1,
+	}
+	tool.updateDescription()
+	c.items = append(c.items, tool)
+	if toolCallID != "" {
+		c.toolsByID[toolCallID] = tool
+	}
+	c.retireCurrentAssistant()
+	c.viewDirty = true
+}
+
+// findTool locates a tool message by ID first, then falls back to last running match by name.
+func (c *ChatView) findTool(toolCallID, toolName string) *ToolMessage {
+	if toolCallID != "" {
+		if t, ok := c.toolsByID[toolCallID]; ok {
+			return t
+		}
+	}
+	for i := len(c.items) - 1; i >= 0; i-- {
+		if t, ok := c.items[i].(*ToolMessage); ok {
+			if t.name == toolName && t.status == ToolRunning {
+				return t
+			}
+		}
+	}
+	return nil
+}
+
+// UpdateToolResult updates a tool with its result.
+func (c *ChatView) UpdateToolResult(toolCallID, toolName, result string) {
+	tool := c.findTool(toolCallID, toolName)
+	if tool != nil {
+		tool.output = result
+		tool.status = ToolSuccess
+		tool.version++
+	} else {
+		newTool := &ToolMessage{
+			toolCallID: toolCallID,
+			name:       toolName,
+			output:     result,
+			status:     ToolSuccess,
+			version:    1,
+		}
+		newTool.updateDescription()
+		c.items = append(c.items, newTool)
+		if toolCallID != "" {
+			c.toolsByID[toolCallID] = newTool
+		}
+	}
+	c.retireCurrentAssistant()
+	c.viewDirty = true
+}
+
+// UpdateToolError marks a tool as failed.
+func (c *ChatView) UpdateToolError(toolCallID, toolName, errMsg string) {
+	tool := c.findTool(toolCallID, toolName)
+	if tool != nil {
+		tool.output = errMsg
+		tool.status = ToolError
+		tool.version++
+	} else {
+		newTool := &ToolMessage{
+			toolCallID: toolCallID,
+			name:       toolName,
+			output:     errMsg,
+			status:     ToolError,
+			version:    1,
+		}
+		newTool.updateDescription()
+		c.items = append(c.items, newTool)
+		if toolCallID != "" {
+			c.toolsByID[toolCallID] = newTool
+		}
+	}
+	c.viewDirty = true
+}
+
+// --- Scrolling ---
+
+// ScrollUp scrolls the chat up by n lines.
+func (c *ChatView) ScrollUp(n int) {
+	c.follow = false
+	c.viewDirty = true
+	for n > 0 {
+		if c.offsetLine > 0 {
+			step := n
+			if step > c.offsetLine {
+				step = c.offsetLine
+			}
+			c.offsetLine -= step
+			n -= step
+		} else if c.offsetIdx > 0 {
+			c.offsetIdx--
+			entry := c.renderItem(c.items[c.offsetIdx], c.renderWidth())
+			c.offsetLine = entry.height // position at bottom of prev item
+			// Don't consume n here — next iteration will subtract from offsetLine
+		} else {
+			break // at top
+		}
+	}
+}
+
+// ScrollDown scrolls the chat down by n lines.
+func (c *ChatView) ScrollDown(n int) {
+	c.follow = false
+	c.viewDirty = true
+	rw := c.renderWidth()
+	for n > 0 {
+		if c.offsetIdx >= len(c.items) {
+			break
+		}
+		entry := c.renderItem(c.items[c.offsetIdx], rw)
+		remaining := entry.height - c.offsetLine
+		if n < remaining {
+			c.offsetLine += n
+			n = 0
+		} else {
+			n -= remaining
+			c.offsetIdx++
+			c.offsetLine = 0
+			// Skip the gap line
+			if n > 0 && c.offsetIdx < len(c.items) {
+				n--
+			}
+		}
+	}
+	// If scrolled past end, snap to follow
+	if c.offsetIdx >= len(c.items) {
+		c.follow = true
+		c.offsetIdx = 0
+		c.offsetLine = 0
+	}
+}
+
+// ScrollToTop scrolls to the top.
+func (c *ChatView) ScrollToTop() {
+	c.follow = false
+	c.offsetIdx = 0
+	c.offsetLine = 0
+	c.viewDirty = true
+}
+
+// ScrollToBottom scrolls to the bottom.
+func (c *ChatView) ScrollToBottom() {
+	c.follow = true
+	c.viewDirty = true
+}
+
+// ToggleExpand toggles expansion of the last tool item.
+func (c *ChatView) ToggleExpand() {
+	for i := len(c.items) - 1; i >= 0; i-- {
+		if tool, ok := c.items[i].(*ToolMessage); ok {
+			tool.expanded = !tool.expanded
+			tool.version++
+			c.viewDirty = true
+			break
+		}
+	}
+}
+
+// --- Render Cache ---
+
+func (c *ChatView) renderWidth() int {
+	rw := c.width - 2
+	if rw < 10 {
+		rw = 10
+	}
+	// Cap content width for readability on wide terminals (crush pattern).
+	if rw > 120 {
+		rw = 120
+	}
+	return rw
+}
+
+func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
+	entry, ok := c.renderCache[item]
+	if ok && entry.frozen {
+		if entry.width == width {
+			return entry // permanent cache hit
+		}
+		// Width changed — must re-render even frozen items
+	}
+
+	ver := item.Version()
+	// For running tools, incorporate spinner count to animate
+	if tm, isTool := item.(*ToolMessage); isTool && tm.status == ToolRunning {
+		ver += uint64(c.spinnerCount)
+	}
+
+	if ok && entry.version == ver && entry.width == width {
+		return entry // cache hit
+	}
+
+	// Cache miss — render
+	// Set spinnerCount on tool messages before rendering so they animate
+	if tm, isTool := item.(*ToolMessage); isTool {
+		tm.spinnerCount = c.spinnerCount
+	}
+	// Use RenderLines for AssistantMessage to avoid Join→Split roundtrip
+	var lines []string
+	if am, isAssistant := item.(*AssistantMessage); isAssistant {
+		lines = am.RenderLines(width, c.styles)
+	} else {
+		rendered := item.Render(width, c.styles)
+		lines = strings.Split(rendered, "\n")
+	}
+
+	// Only freeze if the item is truly done rendering
+	canFreeze := item.Finished()
+
+	entry = &renderCacheEntry{
+		version: ver,
+		width:   width,
+		lines:   lines,
+		height:  len(lines),
+		frozen:  canFreeze,
+	}
+	c.renderCache[item] = entry
+	return entry
+}
+
+// --- O(viewport) Render ---
+
+// Render renders the visible portion of the chat — O(viewport), not O(all items).
+func (c *ChatView) Render(width, height int) string {
+	if width < 10 {
+		width = 10
+	}
+	if len(c.items) == 0 {
+		empty := lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#6B7280")).
+			Italic(true).
+			Width(width).
+			Height(height).
+			Align(lipgloss.Center, lipgloss.Center).
+			Render("No messages yet. Type a prompt to begin.")
+		return empty
+	}
+
+	// Viewport cache: if nothing changed since last render, return cached string.
+	if !c.viewDirty && c.viewCache != "" {
+		return c.viewCache
+	}
+
+	renderWidth := c.renderWidth()
+
+	// If follow mode, compute offset to show bottom
+	if c.follow {
+		c.computeFollowOffset(renderWidth, height)
+	}
+
+	// Clamp offsetIdx
+	if c.offsetIdx >= len(c.items) {
+		c.offsetIdx = len(c.items) - 1
+		c.offsetLine = 0
+	}
+	if c.offsetIdx < 0 {
+		c.offsetIdx = 0
+		c.offsetLine = 0
+	}
+
+	// Render only visible items starting from offsetIdx.
+	// Pre-allocate to avoid repeated grow.
+	budget := height
+	lines := make([]string, 0, height)
+
+	for idx := c.offsetIdx; idx < len(c.items) && budget > 0; idx++ {
+		entry := c.renderItem(c.items[idx], renderWidth)
+
+		startLine := 0
+		if idx == c.offsetIdx {
+			startLine = c.offsetLine
+			if startLine >= entry.height {
+				startLine = 0
+			}
+		}
+
+		available := entry.lines[startLine:]
+		take := len(available)
+		if take > budget {
+			take = budget
+		}
+		lines = append(lines, available[:take]...)
+		budget -= take
+
+		// Gap between items
+		if budget > 0 && idx < len(c.items)-1 {
+			lines = append(lines, "")
+			budget--
+		}
+	}
+
+	// Pad remainder
+	for len(lines) < height {
+		lines = append(lines, "")
+	}
+
+	result := strings.Join(lines, "\n")
+	c.viewCache = result
+	c.viewDirty = false
+	return result
+}
+
+// computeFollowOffset walks from the end to find the scroll position that shows the bottom.
+// Since renderItem caches results, repeated calls within the same frame for the same
+// version are O(1) map lookups. Only the actively streaming item re-renders.
+func (c *ChatView) computeFollowOffset(width, height int) {
+	totalNeeded := 0
+	for i := len(c.items) - 1; i >= 0; i-- {
+		entry := c.renderItem(c.items[i], width)
+		itemCost := entry.height
+		if i < len(c.items)-1 {
+			itemCost++ // gap line between items
+		}
+		totalNeeded += itemCost
+		if totalNeeded >= height {
+			c.offsetIdx = i
+			c.offsetLine = totalNeeded - height
+			return
+		}
+	}
+	c.offsetIdx = 0
+	c.offsetLine = 0
+}
+
+// --- Message Types ---
+
+// UserMessage represents a user input.
+type UserMessage struct {
+	content string
+}
+
+func (m *UserMessage) Render(width int, styles Styles) string {
+	prefix := styles.UserPrefix.Render("You")
+	content := m.content
+	if width > 0 && utf8.RuneCountInString(content) > width-4 {
+		content = wrapText(content, width-4)
+	}
+	return fmt.Sprintf("%s\n%s", prefix, styles.UserContent.Render(content))
+}
+
+func (m *UserMessage) Finished() bool  { return true }
+func (m *UserMessage) Version() uint64 { return 1 }
+
+// AssistantMessage represents an AI response (may be streaming).
+type AssistantMessage struct {
+	builder  strings.Builder // accumulates streaming deltas efficiently
+	content  string          // materialized content
+	finished bool
+	version  uint64
+
+	// Per-message streaming markdown renderer (crush pattern: synchronous
+	// prefix-cached glamour). Each message owns its own cache so that
+	// streaming flushes only re-render the trailing partial.
+	streamingMd StreamingMarkdown
+}
+
+// AppendDelta efficiently appends a streaming delta.
+func (m *AssistantMessage) AppendDelta(delta string) {
+	m.builder.WriteString(delta)
+	m.content = m.builder.String()
+	m.version++
+}
+
+func (m *AssistantMessage) Render(width int, styles Styles) string {
+	lines := m.RenderLines(width, styles)
+	return strings.Join(lines, "\n")
+}
+
+// RenderLines returns pre-split lines to avoid Join→Split roundtrip in renderItem.
+// Uses crush's synchronous per-message streamingMarkdown: the prefix cache makes
+// re-rendering cheap enough to do in the render path without async glamour.
+func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
+	prefix := styles.AssistantPrefix.Render("Assistant")
+	if m.content == "" {
+		return []string{prefix, "  " + styles.Subtle.Render("thinking...")}
+	}
+
+	// Cap content width for readability (crush pattern: cappedMessageWidth)
+	contentWidth := width - 4
+	if contentWidth > 120 {
+		contentWidth = 120
+	}
+	if contentWidth < 10 {
+		contentWidth = 10
+	}
+
+	// Synchronous glamour render via per-message streaming cache.
+	// During streaming, the prefix cache means only the trailing partial
+	// is re-rendered each flush. Once finished, the full result is cached.
+	rendered := m.streamingMd.Render(m.content, contentWidth)
+
+	// Manual per-line prefix ("  " + line) instead of lipgloss.Render()
+	// for performance on long messages (crush pattern).
+	renderedLines := strings.Split(rendered, "\n")
+	result := make([]string, 0, len(renderedLines)+1)
+	result = append(result, prefix)
+	for _, line := range renderedLines {
+		result = append(result, "  "+line)
+	}
+	return result
+}
+
+func (m *AssistantMessage) Finished() bool  { return m.finished }
+func (m *AssistantMessage) Version() uint64 { return m.version }
+
+// SystemMessage represents an informational message.
+type SystemMessage struct {
+	content string
+}
+
+func (m *SystemMessage) Render(width int, styles Styles) string {
+	return styles.SystemMessage.Render("── " + m.content + " ──")
+}
+
+func (m *SystemMessage) Finished() bool  { return true }
+func (m *SystemMessage) Version() uint64 { return 1 }
+
+// ToolStatus represents the state of a tool execution.
+type ToolStatus int
+
+const (
+	ToolPending ToolStatus = iota
+	ToolRunning
+	ToolSuccess
+	ToolError
+)
+
+// ToolMessage represents a tool invocation and its result.
+type ToolMessage struct {
+	toolCallID   string
+	name         string
+	input        string
+	output       string
+	status       ToolStatus
+	expanded     bool
+	description  string // cached description (parsed from input JSON once)
+	version      uint64
+	spinnerCount int // set by ChatView before rendering
+}
+
+func (m *ToolMessage) Render(width int, styles Styles) string {
+	header := renderToolHeader(styles, m.name, m.status, m.description, m.spinnerCount)
+	if m.output == "" {
+		return header
+	}
+	body := renderToolBody(styles, m.name, m.output, m.expanded, width)
+	return header + "\n" + body
+}
+
+func (m *ToolMessage) Finished() bool {
+	return m.status == ToolSuccess || m.status == ToolError
+}
+
+func (m *ToolMessage) Version() uint64 {
+	return m.version
+}
+
+// updateDescription parses tool input JSON once and caches the description.
+func (m *ToolMessage) updateDescription() {
+	m.description = getToolDescription(m.name, m.input, m.status)
+}
+
+// --- Helpers ---
+
+func truncate(s string, max int) string {
+	if max <= 3 {
+		return "..."
+	}
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max-3]) + "..."
+}
+
+func wrapText(s string, width int) string {
+	if width <= 0 {
+		return s
+	}
+	var result strings.Builder
+	for _, line := range strings.Split(s, "\n") {
+		if utf8.RuneCountInString(line) <= width {
+			if result.Len() > 0 {
+				result.WriteByte('\n')
+			}
+			result.WriteString(line)
+			continue
+		}
+		words := strings.Fields(line)
+		currentLine := ""
+		currentLen := 0
+		for _, word := range words {
+			wordLen := utf8.RuneCountInString(word)
+			if currentLine == "" {
+				currentLine = word
+				currentLen = wordLen
+			} else if currentLen+1+wordLen <= width {
+				currentLine += " " + word
+				currentLen += 1 + wordLen
+			} else {
+				if result.Len() > 0 {
+					result.WriteByte('\n')
+				}
+				result.WriteString(currentLine)
+				currentLine = word
+				currentLen = wordLen
+			}
+		}
+		if currentLine != "" {
+			if result.Len() > 0 {
+				result.WriteByte('\n')
+			}
+			result.WriteString(currentLine)
+		}
+	}
+	return result.String()
+}
