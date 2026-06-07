@@ -9,6 +9,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/tools"
 )
 
 type singleToolCallModel struct {
@@ -418,5 +419,116 @@ func TestQueryPostToolPreventContinuationEmitsHookStoppedAttachment(t *testing.T
 	}
 	if attachment.Extra["hook_name"] != "PostToolUse:Bash" || attachment.Extra["hook_event"] != "PostToolUse" || attachment.Extra["tool_use_id"] != "call_1" {
 		t.Fatalf("unexpected hook-stopped continuation metadata: %#v", attachment.Extra)
+	}
+}
+
+func TestFormatToolErrorShortUnchanged(t *testing.T) {
+	msg := "short error"
+	if got := formatToolError(msg); got != msg {
+		t.Errorf("expected short error unchanged, got %q", got)
+	}
+}
+
+func TestFormatToolErrorExactlyAtLimit(t *testing.T) {
+	msg := strings.Repeat("x", maxToolErrorLength)
+	if got := formatToolError(msg); got != msg {
+		t.Errorf("expected message at limit unchanged, len(got)=%d", len(got))
+	}
+}
+
+func TestFormatToolErrorTruncatesLong(t *testing.T) {
+	msg := strings.Repeat("A", 7000) + strings.Repeat("B", 7000) + strings.Repeat("C", 6000)
+	got := formatToolError(msg)
+
+	if len(got) >= len(msg) {
+		t.Fatalf("expected truncated output shorter than input, got len=%d vs input len=%d", len(got), len(msg))
+	}
+	// Head is first 5000 chars.
+	if !strings.HasPrefix(got, msg[:halfToolErrorLength]) {
+		t.Error("expected output to start with first 5000 chars of input")
+	}
+	// Tail is last 5000 chars.
+	if !strings.HasSuffix(got, msg[len(msg)-halfToolErrorLength:]) {
+		t.Error("expected output to end with last 5000 chars of input")
+	}
+	// Truncation notice present.
+	if !strings.Contains(got, "characters truncated") {
+		t.Error("expected truncation notice in output")
+	}
+	// Truncated count correct.
+	if !strings.Contains(got, "10000 characters truncated") {
+		t.Errorf("expected '10000 characters truncated' in output, got truncation section: %q",
+			got[halfToolErrorLength:len(got)-halfToolErrorLength])
+	}
+}
+
+func TestQueryEmptyToolResultInjection(t *testing.T) {
+	ctx := context.Background()
+	mdl := &singleToolCallModel{toolName: "Bash", args: `{"command":"true"}`}
+	maxTurns := 4
+
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "run true"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    mdl,
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+			return "", nil // empty result
+		},
+	})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected terminal completed, got %q", terminal.Reason)
+	}
+	var toolMsg *schema.Message
+	for _, evt := range events {
+		if evt.Type == EventToolResult {
+			toolMsg = evt.ToolResultMessage
+			break
+		}
+	}
+	if toolMsg == nil {
+		t.Fatal("expected a tool result event")
+	}
+	if !strings.Contains(toolMsg.Content, "completed with no output") {
+		t.Errorf("expected empty result injection, got %q", toolMsg.Content)
+	}
+}
+
+func TestQueryUnknownToolError(t *testing.T) {
+	ctx := context.Background()
+	mdl := &singleToolCallModel{toolName: "NonexistentTool", args: `{"x":"y"}`}
+	maxTurns := 4
+	registry := tools.NewRegistry() // empty registry — no tools registered
+
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "call tool"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    mdl,
+		ToolRegistry: registry,
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+			t.Fatal("should not execute unknown tool")
+			return "", nil
+		},
+	})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("expected terminal completed, got %q", terminal.Reason)
+	}
+	var toolMsg *schema.Message
+	for _, evt := range events {
+		if evt.Type == EventToolResult {
+			toolMsg = evt.ToolResultMessage
+			break
+		}
+	}
+	if toolMsg == nil {
+		t.Fatal("expected a tool result event for unknown tool")
+	}
+	if !strings.Contains(toolMsg.Content, "No such tool available") {
+		t.Errorf("expected unknown tool error message, got %q", toolMsg.Content)
 	}
 }
