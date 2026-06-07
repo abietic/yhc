@@ -143,6 +143,124 @@ func (m *MCPToolManager) CallTool(ctx context.Context, toolName string, args map
 	return text, nil
 }
 
+// ListResources returns resources from all connected servers, optionally filtered by server name.
+func (m *MCPToolManager) ListResources(ctx context.Context, serverFilter string) ([]mcp.MCPResource, error) {
+	m.mu.RLock()
+	clients := make(map[string]*mcp.MCPClient, len(m.clients))
+	for k, v := range m.clients {
+		clients[k] = v
+	}
+	m.mu.RUnlock()
+
+	var all []mcp.MCPResource
+	for name, client := range clients {
+		if serverFilter != "" && name != serverFilter {
+			continue
+		}
+		resources, err := client.ListResources(ctx)
+		if err != nil {
+			continue // individual server failures are non-fatal
+		}
+		all = append(all, resources...)
+	}
+	return all, nil
+}
+
+// ReadResource reads a resource from the named server.
+func (m *MCPToolManager) ReadResource(ctx context.Context, serverName, uri string) ([]mcp.ResourceContent, error) {
+	m.mu.RLock()
+	client, ok := m.clients[serverName]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("mcp: server %q not connected", serverName)
+	}
+	return client.ReadResource(ctx, uri)
+}
+
+// ListMcpResourcesTool returns a tool that lists resources from connected MCP servers.
+// Mirrors reference ListMcpResourcesTool.
+func ListMcpResourcesTool() ToolImpl {
+	return ToolImpl{
+		Info: &schema.ToolInfo{
+			Name: "ListMcpResourcesTool",
+			Desc: "Lists available resources from configured MCP servers.\n" +
+				"Each resource object includes a 'server' field indicating which server it's from.",
+			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+				"server": {Type: schema.String, Desc: "Optional server name to filter resources by"},
+			}),
+		},
+		Execute: func(input string) (string, error) {
+			var params struct {
+				Server string `json:"server"`
+			}
+			if err := json.Unmarshal([]byte(input), &params); err != nil {
+				return "", fmt.Errorf("invalid params: %w", err)
+			}
+			if DefaultMCPManager == nil {
+				return "[]", nil
+			}
+			resources, err := DefaultMCPManager.ListResources(context.Background(), params.Server)
+			if err != nil {
+				return "", err
+			}
+			if len(resources) == 0 {
+				return "No resources found from connected MCP servers.", nil
+			}
+			out, err := json.Marshal(resources)
+			if err != nil {
+				return "", err
+			}
+			return string(out), nil
+		},
+		IsConcurrencySafe: func(input map[string]any) bool { return true },
+	}
+}
+
+// ReadMcpResourceTool returns a tool that reads a specific MCP resource.
+// Mirrors reference ReadMcpResourceTool.
+func ReadMcpResourceTool() ToolImpl {
+	return ToolImpl{
+		Info: &schema.ToolInfo{
+			Name: "ReadMcpResourceTool",
+			Desc: "Reads a specific resource from an MCP server.\n" +
+				"- server: The name of the MCP server to read from\n" +
+				"- uri: The URI of the resource to read",
+			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+				"server": {Type: schema.String, Desc: "The MCP server name", Required: true},
+				"uri":    {Type: schema.String, Desc: "The resource URI to read", Required: true},
+			}),
+		},
+		Execute: func(input string) (string, error) {
+			var params struct {
+				Server string `json:"server"`
+				URI    string `json:"uri"`
+			}
+			if err := json.Unmarshal([]byte(input), &params); err != nil {
+				return "", fmt.Errorf("invalid params: %w", err)
+			}
+			if params.Server == "" {
+				return "", fmt.Errorf("server parameter is required")
+			}
+			if params.URI == "" {
+				return "", fmt.Errorf("uri parameter is required")
+			}
+			if DefaultMCPManager == nil {
+				return "", fmt.Errorf("MCP manager not initialized")
+			}
+			contents, err := DefaultMCPManager.ReadResource(context.Background(), params.Server, params.URI)
+			if err != nil {
+				return "", err
+			}
+			out, err := json.Marshal(map[string]any{"contents": contents})
+			if err != nil {
+				return "", err
+			}
+			return string(out), nil
+		},
+		IsConcurrencySafe: func(input map[string]any) bool { return true },
+	}
+}
+
 // MCPTool returns a ToolImpl that allows the agent to invoke tools provided
 // by connected MCP servers via DefaultMCPManager.
 func MCPTool() ToolImpl {
@@ -189,9 +307,90 @@ func executeMCPTool(input string) (string, error) {
 	return DefaultMCPManager.CallTool(context.Background(), params.Tool, params.Arguments)
 }
 
+// RegisterToolsInRegistry registers all discovered MCP tools as first-class
+// tools in the given Registry with `mcp__server__tool` naming convention.
+// This ensures MCP tools go through the same permission check path as
+// built-in tools. Mirrors the reference's MCP tool registration into the
+// main tool surface.
+func (m *MCPToolManager) RegisterToolsInRegistry(registry *Registry) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	for _, info := range m.tools {
+		registeredName := fmt.Sprintf("mcp__%s__%s", info.ServerName, info.ToolName)
+		toolInfo := info // capture for closure
+		impl := ToolImpl{
+			Info: &schema.ToolInfo{
+				Name: registeredName,
+				Desc: toolInfo.Description,
+			},
+			Execute: func(input string) (string, error) {
+				var args map[string]any
+				if err := json.Unmarshal([]byte(input), &args); err != nil {
+					return "", fmt.Errorf("mcp tool %s: invalid input: %w", registeredName, err)
+				}
+				if DefaultMCPManager == nil {
+					return "", fmt.Errorf("mcp tool %s: MCP manager not initialized", registeredName)
+				}
+				return DefaultMCPManager.CallTool(context.Background(), toolInfo.ToolName, args)
+			},
+			IsConcurrencySafe: func(input map[string]any) bool {
+				return true
+			},
+		}
+
+		// Build ParamsOneOf from the tool's InputSchema if available
+		if toolInfo.InputSchema != nil {
+			if props, ok := toolInfo.InputSchema["properties"].(map[string]any); ok {
+				params := make(map[string]*schema.ParameterInfo)
+				for paramName, paramVal := range props {
+					pi := &schema.ParameterInfo{}
+					if pm, ok := paramVal.(map[string]any); ok {
+						if desc, ok := pm["description"].(string); ok {
+							pi.Desc = desc
+						}
+						if t, ok := pm["type"].(string); ok {
+							switch t {
+							case "string":
+								pi.Type = schema.String
+							case "number":
+								pi.Type = schema.Number
+							case "integer":
+								pi.Type = schema.Integer
+							case "boolean":
+								pi.Type = schema.Boolean
+							case "array":
+								pi.Type = schema.Array
+							case "object":
+								pi.Type = schema.Object
+							}
+						}
+					}
+					params[paramName] = pi
+				}
+				// Mark required params
+				if reqList, ok := toolInfo.InputSchema["required"].([]any); ok {
+					for _, r := range reqList {
+						if rName, ok := r.(string); ok {
+							if p, exists := params[rName]; exists {
+								p.Required = true
+							}
+						}
+					}
+				}
+				impl.Info.ParamsOneOf = schema.NewParamsOneOfByParams(params)
+			}
+		}
+
+		registry.Register(impl)
+	}
+}
+
 // InitMCP loads MCP configuration from the project directory, connects to all
 // enabled servers, and makes their tools available via DefaultMCPManager.
-func InitMCP(ctx context.Context, projectDir string) error {
+// If registry is non-nil, discovered tools are also registered as first-class
+// entries with mcp__server__tool naming so they go through normal permission checks.
+func InitMCP(ctx context.Context, projectDir string, registry *Registry) error {
 	cfg, err := mcp.LoadMCPConfig(projectDir)
 	if err != nil {
 		return fmt.Errorf("mcp_tool: failed to load config: %w", err)
@@ -214,5 +413,87 @@ func InitMCP(ctx context.Context, projectDir string) error {
 	}
 
 	DefaultMCPManager = manager
+
+	// Register MCP tools as first-class registry entries so they go through
+	// the normal permission check path in tool_execution.go.
+	if registry != nil {
+		manager.RegisterToolsInRegistry(registry)
+	}
+
 	return nil
+}
+
+// McpAuthTool returns a pseudo-tool surfaced when an MCP server needs OAuth
+// authentication. Triggering this tool starts the auth flow so the server's
+// real tools become available. Mirrors the reference McpAuthTool.
+func McpAuthTool() ToolImpl {
+	return ToolImpl{
+		Info: &schema.ToolInfo{
+			Name: "McpAuth",
+			Desc: "Authenticate with an MCP server that requires OAuth or API key credentials. " +
+				"Use this when an MCP server's tools are unavailable due to missing authentication. " +
+				"After successful auth, the server's tools will become available.",
+			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+				"server_name": {Type: schema.String, Desc: "Name of the MCP server to authenticate with", Required: true},
+				"auth_type":   {Type: schema.String, Desc: "Authentication type: 'oauth' or 'api_key'", Required: true},
+				"credentials": {Type: schema.String, Desc: "API key value (for api_key auth type) or empty for OAuth flow"},
+			}),
+		},
+		Execute: executeMcpAuth,
+	}
+}
+
+func executeMcpAuth(input string) (string, error) {
+	var params struct {
+		ServerName  string `json:"server_name"`
+		AuthType    string `json:"auth_type"`
+		Credentials string `json:"credentials"`
+	}
+	if err := json.Unmarshal([]byte(input), &params); err != nil {
+		return "", fmt.Errorf("invalid McpAuth input: %w", err)
+	}
+	if params.ServerName == "" {
+		return "", fmt.Errorf("server_name is required")
+	}
+	if params.AuthType != "oauth" && params.AuthType != "api_key" {
+		return "", fmt.Errorf("auth_type must be 'oauth' or 'api_key'")
+	}
+
+	if DefaultMCPManager == nil {
+		return "", fmt.Errorf("MCP manager not initialized")
+	}
+
+	DefaultMCPManager.mu.RLock()
+	client, exists := DefaultMCPManager.clients[params.ServerName]
+	DefaultMCPManager.mu.RUnlock()
+
+	if !exists {
+		return "", fmt.Errorf("MCP server %q not found", params.ServerName)
+	}
+
+	switch params.AuthType {
+	case "api_key":
+		if params.Credentials == "" {
+			return "", fmt.Errorf("credentials (API key) required for api_key auth type")
+		}
+		// Store credential and reconnect
+		if err := client.SetAPIKey(params.Credentials); err != nil {
+			return "", fmt.Errorf("failed to set API key: %w", err)
+		}
+		return fmt.Sprintf("API key set for MCP server %q. Tools should now be available.", params.ServerName), nil
+
+	case "oauth":
+		// Initiate OAuth flow — returns the authorization URL for the user to visit
+		authURL, err := client.InitiateOAuth()
+		if err != nil {
+			return "", fmt.Errorf("failed to initiate OAuth for %q: %w", params.ServerName, err)
+		}
+		if authURL == "" {
+			return fmt.Sprintf("OAuth flow initiated for %q but no URL returned. The server may complete auth automatically.", params.ServerName), nil
+		}
+		return fmt.Sprintf("Please visit this URL to authorize MCP server %q:\n%s\n\nAfter authorization, the server's tools will become available.", params.ServerName, authURL), nil
+
+	default:
+		return "", fmt.Errorf("unsupported auth_type: %s", params.AuthType)
+	}
 }
