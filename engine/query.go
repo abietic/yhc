@@ -104,7 +104,8 @@ func queryLoop(
 	}
 	queueLifecycle := queue.NewLifecycle()
 	attachmentProcessor := attachments.NewProcessor()
-	memPrefetch := &prefetch.MemoryPrefetch{}
+	memPrefetch := prefetch.NewMemoryPrefetch(params.MemoryStore, 2000)
+	memPrefetch.Start(params.Messages)
 	tokenBudget := params.TokenBudgetTracker
 	if tokenBudget == nil {
 		tokenBudget = budget.NewTokenBudget(200000)

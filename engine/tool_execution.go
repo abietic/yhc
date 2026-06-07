@@ -57,6 +57,24 @@ func executeToolCall(
 					Result: newToolResultMessage(toolCall, valErr.Error(), true),
 				}
 			}
+
+			// Custom per-tool input validation (from ToolImpl.ValidateInput).
+			if impl.ValidateInput != nil {
+				if valErr := impl.ValidateInput(input); valErr != nil {
+					return &toolExecutionOutcome{
+						Result: newToolResultMessage(toolCall, fmt.Sprintf("input validation failed for %s: %v", toolName, valErr), true),
+					}
+				}
+			}
+
+			// Plan-mode filtering: block non-read-only tools when in plan mode.
+			// Mirrors TS enterPlanMode tool filtering behavior.
+			if toolCtx != nil && toolCtx.PlanMode && !impl.IsReadOnly {
+				return &toolExecutionOutcome{
+					Result: newToolResultMessage(toolCall,
+						fmt.Sprintf("tool %s is not available in plan mode (it modifies state). Use ExitPlanMode first, then retry.", toolName), true),
+				}
+			}
 		}
 	}
 

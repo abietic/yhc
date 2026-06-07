@@ -13,8 +13,10 @@ import (
 	"github.com/abietic/yhc/engine/budget"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/compact"
+	enginecfg "github.com/abietic/yhc/engine/config"
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/hooks"
+	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/queue"
@@ -43,22 +45,25 @@ type QueryEngine struct {
 	fileStateCache          *FileStateCache
 	commandRegistry         *commands.Registry
 	approvalTracker         *permission.ApprovalTracker
+	permissionRules         *permission.RulesEngine
 	permissionPrompter      *permission.PermissionPrompter
 	resultStorage           *storage.ResultStorage
+	deprecationWarning      string
+	settingsWatcher         *enginecfg.SettingsWatcher
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
 type QueryEngineConfig struct {
-	SessionID          string
-	TranscriptDir      string
-	CWD                string
-	Tools              []*schema.ToolInfo
-	ToolRegistry       *tools.Registry
-	ChatModel          model.BaseChatModel
-	CustomSystemPrompt string
-	AppendSystemPrompt string
-	Model              string
-	FallbackModel      string
+	SessionID            string
+	TranscriptDir        string
+	CWD                  string
+	Tools                []*schema.ToolInfo
+	ToolRegistry         *tools.Registry
+	ChatModel            model.BaseChatModel
+	CustomSystemPrompt   string
+	AppendSystemPrompt   string
+	Model                string
+	FallbackModel        string
 	MaxTurns             int
 	MaxBudgetUSD         float64
 	TaskBudget           *TaskBudget
@@ -68,10 +73,10 @@ type QueryEngineConfig struct {
 	CanUseTool           CanUseToolFn
 	PermissionMode       permission.Mode
 	HookExecutor         *hooks.Executor
-	SummaryModel         model.BaseChatModel // small/fast model for tool use summaries
-	SubagentModel        model.BaseChatModel // smaller model for read-only sub-agents (explore, plan)
-	EmitToolUseSummaries bool                // feature gate for tool use summary generation
-	QueueManager         *queue.Manager      // external queue for inter-turn command injection
+	SummaryModel         model.BaseChatModel         // small/fast model for tool use summaries
+	SubagentModel        model.BaseChatModel         // smaller model for read-only sub-agents (explore, plan)
+	EmitToolUseSummaries bool                        // feature gate for tool use summary generation
+	QueueManager         *queue.Manager              // external queue for inter-turn command injection
 	NotifyManager        *notify.NotificationManager // notification dispatcher
 }
 
@@ -103,6 +108,8 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		approvalTracker:         permission.NewApprovalTracker(),
 		resultStorage:           storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
 	}
+	rules, _ := permission.LoadPermissionRules(config.CWD)
+	eng.permissionRules = permission.NewRulesEngine(rules)
 	// Load persisted approvals from disk.
 	approvalsPath := filepath.Join(config.CWD, ".eino-agent", "approvals.json")
 	_ = eng.approvalTracker.LoadFrom(approvalsPath)
@@ -132,6 +139,21 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		}
 	}
 	eng.ensureCommandRegistry()
+
+	// Check for model deprecation and store warning for callers.
+	if config.Model != "" {
+		eng.deprecationWarning = modelcaps.CheckDeprecation(config.Model)
+	}
+
+	// Start settings hot-reload watcher.
+	eng.settingsWatcher = enginecfg.NewSettingsWatcher(config.CWD, 0, func(newSettings *enginecfg.Settings) {
+		// Reload permission rules on settings change.
+		rules, _ := permission.LoadPermissionRules(config.CWD)
+		eng.mu.Lock()
+		eng.permissionRules = permission.NewRulesEngine(rules)
+		eng.mu.Unlock()
+	})
+	eng.settingsWatcher.Start()
 
 	// Register the sub-agent executor so the Agent tool can spawn nested query engines.
 	if config.ChatModel != nil && config.ToolRegistry != nil {
@@ -280,6 +302,45 @@ func (e *QueryEngine) SubmitMessage(
 			}
 		}
 
+		// Handle /mode — switch permission mode.
+		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionChangeMode {
+			if data := processed.CommandResult.Data; data != nil {
+				if newMode, ok := data["mode"].(string); ok && newMode != "" {
+					e.mu.Lock()
+					e.config.PermissionMode = permission.Mode(newMode)
+					e.mu.Unlock()
+				}
+			}
+		}
+
+		// Handle /clear — reset conversation history.
+		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionClear {
+			e.mu.Lock()
+			e.messages = make([]*schema.Message, 0)
+			e.mu.Unlock()
+		}
+
+		// Handle /compact — trigger manual compaction.
+		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionCompact {
+			e.mu.Lock()
+			msgs := append([]*schema.Message(nil), e.messages...)
+			e.mu.Unlock()
+			preTokens := compact.EstimateTokenCount(msgs)
+			opts := compact.LLMCompactOptions{
+				ChatModel:                e.config.ChatModel,
+				ModelName:                e.config.Model,
+				SuppressFollowUpQuestions: true,
+			}
+			if result, err := compact.BuildLLMAutoCompact(ctx, msgs, preTokens, opts); err == nil && result != nil {
+				compacted := compact.BuildPostCompactMessages(result)
+				e.mu.Lock()
+				e.messages = compacted
+				e.mu.Unlock()
+				_ = e.transcript.ReplaceWithReplacements(compacted, e.replacementRecords())
+				_ = e.transcript.Flush()
+			}
+		}
+
 		go func() {
 			defer close(events)
 			output := ""
@@ -332,12 +393,24 @@ func (e *QueryEngine) SubmitMessage(
 
 		userContext := promptctx.BuildUserContext(e.config.CWD, e.config.Clock())
 		systemContext := promptctx.BuildSystemContext(ctx, e.config.CWD)
+
+		// Load CLAUDE.md content from project/user/managed paths.
+		// Mirrors reference prompts.ts getSystemPrompt() which includes CLAUDE.md
+		// between the base prompt and dynamic context.
+		claudeMdContent, _ := promptctx.LoadClaudeMdContent(e.config.CWD)
+
+		basePrompt := promptctx.ComposeBaseSystemPrompt(
+			e.config.CustomSystemPrompt,
+			e.config.AppendSystemPrompt,
+		)
+		// Insert CLAUDE.md content between base prompt and append prompt.
+		if claudeMdContent != "" {
+			basePrompt = basePrompt + "\n\n" + claudeMdContent
+		}
+
 		systemPrompt := &schema.Message{
-			Role: schema.System,
-			Content: promptctx.ComposeBaseSystemPrompt(
-				e.config.CustomSystemPrompt,
-				e.config.AppendSystemPrompt,
-			),
+			Role:    schema.System,
+			Content: basePrompt,
 		}
 
 		toolCtx := &ToolUseContext{
@@ -386,6 +459,7 @@ func (e *QueryEngine) SubmitMessage(
 			HookExecutor:         e.config.HookExecutor,
 			PermissionPrompter:   e.permissionPrompter,
 			ResultStorage:        e.resultStorage,
+			MemoryStore:          compact.NewMemoryStore(filepath.Join(e.config.TranscriptDir, e.config.SessionID), 100),
 			Deps:                 &QueryDeps{Transcript: e.transcript},
 		}
 
@@ -419,6 +493,36 @@ func (e *QueryEngine) SubmitMessage(
 		e.mu.Lock()
 		e.messages = finalMessages
 		e.mu.Unlock()
+
+		// Post-loop: run stop hooks for memory extraction and auto-dream.
+		// Mirrors reference query.ts post-terminal stop hook phase.
+		stopHookCtx := &hooks.StopHookContext{
+			Reason:    mapTerminalToStopReason(terminal.Reason),
+			Messages:  finalMessages,
+			TurnCount: terminal.TurnCount,
+			ModelName: e.config.Model,
+			SessionID: e.config.SessionID,
+		}
+		if last := lastAssistantContent(finalMessages); last != "" {
+			stopHookCtx.FinalResponse = last
+		}
+		if result, err := hooks.RunStopHooks(ctx, stopHookCtx); err == nil && result != nil {
+			// Persist extracted memories.
+			if len(result.MemoryEntries) > 0 {
+				memStore := compact.NewMemoryStore(
+					filepath.Join(e.config.TranscriptDir, e.config.SessionID), 100,
+				)
+				for _, entry := range result.MemoryEntries {
+					_ = memStore.Add(compact.MemoryEntry{
+						Content:   entry.Content,
+						Source:    entry.Source,
+						CreatedAt: entry.Timestamp,
+					})
+				}
+				// Auto-dream if conversation was long enough.
+				hooks.TriggerAutoDream(stopHookCtx, memStore)
+			}
+		}
 
 		// Emit terminal as the final event so callers can observe why the loop ended.
 		select {
@@ -479,6 +583,13 @@ func (e *QueryEngine) Interrupt() {
 	}
 }
 
+// Close releases resources owned by the engine (background watchers, etc.).
+func (e *QueryEngine) Close() {
+	if e.settingsWatcher != nil {
+		e.settingsWatcher.Stop()
+	}
+}
+
 func newAbortController() *AbortController {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &AbortController{Ctx: ctx, Cancel: cancel}
@@ -499,6 +610,35 @@ func shouldCheckpointTranscript(evt QueryEvent) bool {
 	}
 }
 
+// mapTerminalToStopReason converts an engine TerminalReason to a hooks StopReason.
+func mapTerminalToStopReason(reason TerminalReason) hooks.StopReason {
+	switch reason {
+	case TerminalCompleted:
+		return hooks.StopReasonEndTurn
+	case TerminalMaxTurns:
+		return hooks.StopReasonMaxTurns
+	case TerminalAbortedStreaming, TerminalAbortedTools:
+		return hooks.StopReasonInterrupt
+	case TerminalHookStopped, TerminalStopHookPrevented:
+		return hooks.StopReasonStopTool
+	case TerminalModelError, TerminalPromptTooLong, TerminalImageError, TerminalBlockingLimit:
+		return hooks.StopReasonError
+	default:
+		return hooks.StopReasonEndTurn
+	}
+}
+
+// lastAssistantContent returns the text content of the last assistant message
+// in the slice, or "" if none exists.
+func lastAssistantContent(msgs []*schema.Message) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == schema.Assistant && msgs[i].Content != "" {
+			return msgs[i].Content
+		}
+	}
+	return ""
+}
+
 // GetMessages returns the full conversation history.
 func (e *QueryEngine) GetMessages() []*schema.Message {
 	e.mu.Lock()
@@ -507,6 +647,11 @@ func (e *QueryEngine) GetMessages() []*schema.Message {
 		return make([]*schema.Message, 0)
 	}
 	return append(make([]*schema.Message, 0, len(e.messages)), e.messages...)
+}
+
+// GetDeprecationWarning returns a non-empty string if the configured model is deprecated.
+func (e *QueryEngine) GetDeprecationWarning() string {
+	return e.deprecationWarning
 }
 
 // GetPermissionDenials returns the permission denials recorded for the current/last turn.
@@ -578,10 +723,34 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		return nil
 	}
 	return func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
+		// Explicit rules are evaluated before modes and defaults. A configured
+		// deny or ask must not be bypassed by cwd access or session approvals.
+		if action, matched := e.permissionRules.EvaluateMatch(toolName, input); matched {
+			switch action {
+			case permission.ActionDeny:
+				return false, "permission rule denied tool use"
+			case permission.ActionAllow:
+				return true, ""
+			case permission.ActionAsk:
+				return e.promptForTool(ctx, inner, toolName, input, toolCtx)
+			}
+		}
+
 		// In bypass mode, skip the inner permission check entirely and auto-allow.
 		// Mirrors permissions.ts step 2a.
 		mode := e.activePermissionMode(toolCtx)
 		if mode.ShouldAutoAllow() {
+			return true, ""
+		}
+
+		command, scopedPath, fingerprint := permissionInvocation(e.config.CWD, toolName, input)
+		if e.approvalTracker.IsApprovedInvocation(toolName, command, scopedPath, fingerprint) {
+			return true, ""
+		}
+
+		// The reference grants local filesystem reads and searches inside the
+		// working directory in normal modes. Outside paths still require a prompt.
+		if isWorkingDirectoryRead(e.config.CWD, toolName, input) {
 			return true, ""
 		}
 
@@ -622,7 +791,7 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 			callCtx = permission.WithFallbackPrompting(ctx)
 		}
 
-		allowed, reason := inner(callCtx, toolName, input, toolCtx)
+		allowed, reason := e.promptForTool(callCtx, inner, toolName, input, toolCtx)
 		e.mu.Lock()
 		if !allowed {
 			e.permissionDenials = append(e.permissionDenials, permission.Denial{
@@ -643,6 +812,13 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		e.mu.Unlock()
 		return allowed, reason
 	}
+}
+
+func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
+	if inner == nil {
+		return false, "interactive permission prompting not available"
+	}
+	return inner(ctx, toolName, input, toolCtx)
 }
 
 // activePermissionMode returns the effective permission mode, preferring
@@ -983,9 +1159,31 @@ func (e *QueryEngine) GetApprovalTracker() *permission.ApprovalTracker {
 	return e.approvalTracker
 }
 
+// ApproveForSession records the narrow parameter scope represented by this invocation.
+func (e *QueryEngine) ApproveForSession(toolName string, input map[string]any) error {
+	key, _, err := sessionApprovalKey(e.config.CWD, toolName, input)
+	if err != nil {
+		return err
+	}
+	e.approvalTracker.Approve(key, "user", true)
+	return nil
+}
+
+// SessionApprovalDescription describes the scope used by ApproveForSession.
+func (e *QueryEngine) SessionApprovalDescription(toolName string, input map[string]any) string {
+	_, description, err := sessionApprovalKey(e.config.CWD, toolName, input)
+	if err != nil {
+		return "this exact tool input"
+	}
+	return description
+}
+
 // ApproveAndPersist records a permission approval and persists it to disk.
 // This is the primary API for "always allow" decisions.
 func (e *QueryEngine) ApproveAndPersist(key permission.ApprovalKey, reason string) error {
+	if !key.IsScoped() {
+		return fmt.Errorf("cannot persist an unscoped approval for %s", key.ToolName)
+	}
 	e.approvalTracker.Approve(key, reason, false)
 	approvalsPath := filepath.Join(e.config.CWD, ".eino-agent", "approvals.json")
 	return e.approvalTracker.SaveTo(approvalsPath)

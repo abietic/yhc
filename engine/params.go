@@ -6,6 +6,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/budget"
+	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
@@ -83,6 +84,7 @@ type QueryParams struct {
 	HookExecutor            *hooks.Executor
 	PermissionPrompter      *permission.PermissionPrompter
 	ResultStorage           *storage.ResultStorage
+	MemoryStore             *compact.MemoryStore // session memory for prefetch injection
 }
 
 // ToolUseContext carries tool execution context through the loop.
@@ -95,6 +97,7 @@ type ToolUseContext struct {
 	ContentReplacementState *ContentReplacementState
 	Messages                []*schema.Message
 	QueryTracking           *QueryTracking
+	PlanMode                bool // when true, non-read-only tools are blocked
 }
 
 // ToolUseOptions holds tool-related configuration.
