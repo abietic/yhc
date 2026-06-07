@@ -50,6 +50,81 @@ func NewSubAgentExecutor(chatModel model.BaseChatModel, registry *tools.Registry
 	}
 }
 
+// BuiltInAgentDef defines a built-in agent type with its capabilities and constraints.
+// Mirrors the reference implementation's AgentType definitions in src/agent/agentTypes.ts.
+type BuiltInAgentDef struct {
+	// Name is the display name for the agent type.
+	Name string
+	// WhenToUse describes when the model should spawn this agent type.
+	// This text is included in the Agent tool's parameter descriptions.
+	WhenToUse string
+	// Tools is the positive allowlist of tool names this agent can use.
+	// Empty means "all tools" (minus DisallowedTools and Agent).
+	Tools []string
+	// DisallowedTools is the negative list of tools explicitly denied.
+	// Applied after Tools allowlist.
+	DisallowedTools []string
+	// Model overrides the model for this agent type ("" = inherit parent).
+	Model string
+	// OmitClaudeMd skips loading CLAUDE.md content into the system prompt.
+	// Used for one-shot agents that don't need project context.
+	OmitClaudeMd bool
+	// MaxTurns is the default max turns for this agent type.
+	MaxTurns int
+	// ReadOnly marks this agent as having no file mutation capabilities.
+	ReadOnly bool
+}
+
+// BuiltInAgentDefs maps agent type names to their definitions.
+// Mirrors the reference's builtinAgentTypes with WhenToUse descriptions
+// from getAvailableAgents() in src/agent/agentTypes.ts.
+var BuiltInAgentDefs = map[string]BuiltInAgentDef{
+	"Explore": {
+		Name: "Explore",
+		WhenToUse: "Fast agent specialized for exploring codebases. Use this to quickly find files " +
+			"by patterns, search code for keywords, or answer questions about the codebase. " +
+			"Specify thoroughness level: \"quick\" (1-3 searches), \"medium\" (3-5 searches), " +
+			"or \"very thorough\" (5+ comprehensive searches).",
+		Tools:           []string{"Read", "Glob", "Grep", "LS", "Bash"},
+		DisallowedTools: []string{"Edit", "Write", "Agent"},
+		OmitClaudeMd:    true,
+		MaxTurns:        6,
+		ReadOnly:        true,
+	},
+	"Plan": {
+		Name: "Plan",
+		WhenToUse: "Software architect agent for designing implementation plans. Use this when " +
+			"you need to plan the implementation strategy for a task. Returns step-by-step plans, " +
+			"identifies critical files, and considers architectural trade-offs.",
+		Tools:           []string{"Read", "Glob", "Grep", "LS", "Bash"},
+		DisallowedTools: []string{"Edit", "Write", "Agent"},
+		OmitClaudeMd:    true,
+		MaxTurns:        8,
+		ReadOnly:        true,
+	},
+	"general-purpose": {
+		Name: "general-purpose",
+		WhenToUse: "General-purpose agent for researching complex questions, searching for code, " +
+			"and executing multi-step tasks. When you are searching for a keyword or file and are " +
+			"not confident that you will find the right match in the first few tries use this agent.",
+		Tools:           nil, // all tools
+		DisallowedTools: []string{"Agent"},
+		OmitClaudeMd:    false,
+		MaxTurns:        10,
+		ReadOnly:        false,
+	},
+}
+
+// GetBuiltInAgentDefs returns a copy of the built-in agent definitions map.
+// Used by the Agent tool to generate parameter descriptions.
+func GetBuiltInAgentDefs() map[string]BuiltInAgentDef {
+	result := make(map[string]BuiltInAgentDef, len(BuiltInAgentDefs))
+	for k, v := range BuiltInAgentDefs {
+		result[k] = v
+	}
+	return result
+}
+
 // ExecuteAgent implements tools.AgentExecutor. It creates an isolated QueryEngine,
 // runs a complete query loop, and returns the final assistant response.
 func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExecOptions) (*tools.AgentExecResult, error) {
@@ -200,57 +275,111 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	}, nil
 }
 
-// buildScopedTools returns the filtered tool list based on allowed tool names
-// and the agent type. Read-only agent types (Explore, Plan) get a restricted set.
+// buildScopedTools returns the filtered tool list based on allowed tool names,
+// disallowed tools from the agent definition, and the agent type.
+// Read-only agent types get a restricted set; DisallowedTools are always removed.
 func (e *SubAgentExecutor) buildScopedTools(allowedTools []string, agentType string) []*schema.ToolInfo {
 	allTools := e.ToolRegistry.List()
+
+	// Look up the built-in definition for disallowed tools.
+	def, hasDef := BuiltInAgentDefs[agentType]
+	if !hasDef {
+		// Try case-insensitive lookup.
+		for name, d := range BuiltInAgentDefs {
+			if strings.EqualFold(name, agentType) {
+				def = d
+				hasDef = true
+				break
+			}
+		}
+	}
+
+	// Build disallowed set from definition.
+	disallowed := make(map[string]struct{})
+	if hasDef {
+		for _, name := range def.DisallowedTools {
+			disallowed[name] = struct{}{}
+		}
+	}
+	// Always disallow Agent to prevent infinite recursion.
+	disallowed["Agent"] = struct{}{}
 
 	// Read-only agent types only get non-mutating tools.
 	if isReadOnlyAgentType(agentType) {
 		readOnlyTools := []string{"Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch"}
+		// If the definition has a specific tools list, use that instead.
+		if hasDef && len(def.Tools) > 0 {
+			readOnlyTools = def.Tools
+		}
 		allowed := make(map[string]struct{}, len(readOnlyTools))
 		for _, name := range readOnlyTools {
 			allowed[name] = struct{}{}
 		}
 		filtered := make([]*schema.ToolInfo, 0, len(readOnlyTools))
 		for _, t := range allTools {
-			if _, ok := allowed[t.Name]; ok {
-				filtered = append(filtered, t)
+			if _, ok := allowed[t.Name]; !ok {
+				continue
 			}
+			if _, deny := disallowed[t.Name]; deny {
+				continue
+			}
+			filtered = append(filtered, t)
 		}
 		return filtered
 	}
 
 	if len(allowedTools) == 0 {
-		// Exclude the Agent tool from sub-agents to prevent infinite recursion.
-		filtered := make([]*schema.ToolInfo, 0, len(allTools))
-		for _, t := range allTools {
-			if t.Name != "Agent" {
+		// Use definition's Tools list if present; otherwise all tools.
+		if hasDef && len(def.Tools) > 0 {
+			allowed := make(map[string]struct{}, len(def.Tools))
+			for _, name := range def.Tools {
+				allowed[name] = struct{}{}
+			}
+			filtered := make([]*schema.ToolInfo, 0, len(def.Tools))
+			for _, t := range allTools {
+				if _, ok := allowed[t.Name]; !ok {
+					continue
+				}
+				if _, deny := disallowed[t.Name]; deny {
+					continue
+				}
 				filtered = append(filtered, t)
 			}
+			return filtered
+		}
+		// No allowlist — include all except disallowed.
+		filtered := make([]*schema.ToolInfo, 0, len(allTools))
+		for _, t := range allTools {
+			if _, deny := disallowed[t.Name]; deny {
+				continue
+			}
+			filtered = append(filtered, t)
 		}
 		return filtered
 	}
 
-	// Build allowlist set.
+	// Build allowlist set from caller-provided list.
 	allowed := make(map[string]struct{}, len(allowedTools))
 	for _, name := range allowedTools {
 		allowed[strings.TrimSpace(name)] = struct{}{}
 	}
 
-	// Always exclude Agent from sub-agents.
-	delete(allowed, "Agent")
-
 	filtered := make([]*schema.ToolInfo, 0, len(allowed))
 	for _, t := range allTools {
-		if _, ok := allowed[t.Name]; ok {
-			filtered = append(filtered, t)
+		if _, ok := allowed[t.Name]; !ok {
+			continue
 		}
+		if _, deny := disallowed[t.Name]; deny {
+			continue
+		}
+		filtered = append(filtered, t)
 	}
 	return filtered
 }
 
 // buildSystemPrompt composes the sub-agent system prompt based on agent type.
+// Respects OmitClaudeMd from the built-in definition — when true, skips
+// ComposeBaseSystemPrompt (which injects CLAUDE.md content) and uses raw role text.
 // Mirrors the reference's agent-type-specific system prompts.
 func (e *SubAgentExecutor) buildSystemPrompt(agentType, suffix, cwd string, tools []*schema.ToolInfo) string {
 	roleDesc := agentTypeDescription(agentType)
@@ -269,7 +398,27 @@ func (e *SubAgentExecutor) buildSystemPrompt(agentType, suffix, cwd string, tool
 		sb.WriteString(fmt.Sprintf("Available tools: %s\n", strings.Join(toolNames, ", ")))
 	}
 
-	base := promptctx.ComposeBaseSystemPrompt(sb.String(), "")
+	// Check if this agent type should skip CLAUDE.md injection.
+	omitClaudeMd := false
+	if def, ok := BuiltInAgentDefs[agentType]; ok {
+		omitClaudeMd = def.OmitClaudeMd
+	} else {
+		for name, d := range BuiltInAgentDefs {
+			if strings.EqualFold(name, agentType) {
+				omitClaudeMd = d.OmitClaudeMd
+				break
+			}
+		}
+	}
+
+	var base string
+	if omitClaudeMd {
+		// Skip CLAUDE.md — use the raw agent prompt directly.
+		base = sb.String()
+	} else {
+		base = promptctx.ComposeBaseSystemPrompt(sb.String(), "")
+	}
+
 	if suffix != "" {
 		base += "\n\n" + suffix
 	}
@@ -302,15 +451,17 @@ func isReadOnlyAgentType(agentType string) bool {
 }
 
 // defaultMaxTurns returns the default max turns for a given agent type.
+// Consults BuiltInAgentDefs first, then falls back to hardcoded defaults.
 func defaultMaxTurns(agentType string) int {
-	switch strings.ToLower(agentType) {
-	case "explore":
-		return 6
-	case "plan":
-		return 8
-	default:
-		return 10
+	if def, ok := BuiltInAgentDefs[agentType]; ok {
+		return def.MaxTurns
 	}
+	for name, def := range BuiltInAgentDefs {
+		if strings.EqualFold(name, agentType) {
+			return def.MaxTurns
+		}
+	}
+	return 10
 }
 
 // parsePermissionMode converts a mode string to a permission.Mode.
