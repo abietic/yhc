@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -68,13 +69,18 @@ func IsTerminalTaskStatus(s TaskStatus) bool {
 }
 
 // Task is the interface all task types must implement.
-// It provides lifecycle management (Start/Cancel/Wait) and status inspection.
+// It provides lifecycle management (Start/Cancel/Kill/Wait) and status inspection.
 type Task interface {
 	ID() string
 	Type() TaskType
 	Status() TaskStatus
 	Start(ctx context.Context) error
 	Cancel() error
+	// Kill immediately terminates the task with SIGKILL semantics.
+	// Unlike Cancel (graceful), Kill sends SIGKILL to the process tree (for
+	// shell tasks) and sets status to TaskStatusKilled.
+	// Mirrors the reference's task.kill() contract.
+	Kill() error
 	Result() *TaskResult
 	Wait(ctx context.Context) (*TaskResult, error)
 }
@@ -230,6 +236,32 @@ func (t *BaseTask) Cancel() error {
 	return nil
 }
 
+// Kill immediately terminates the task and sets status to TaskStatusKilled.
+// This is the default implementation; ShellTask overrides with process-group SIGKILL.
+// Mirrors the reference's kill() which always uses immediate termination.
+func (t *BaseTask) Kill() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if IsTerminalTaskStatus(t.status) {
+		return nil // Already done.
+	}
+	t.status = TaskStatusKilled
+	if t.cancel != nil {
+		t.cancel()
+	}
+	t.result = &TaskResult{
+		Error:    fmt.Errorf("task killed"),
+		ExitCode: 137, // SIGKILL exit code convention
+		Duration: time.Since(t.startedAt),
+	}
+	select {
+	case <-t.done:
+	default:
+		close(t.done)
+	}
+	return nil
+}
+
 // Description returns the human-readable task description.
 func (t *BaseTask) Description() string {
 	t.mu.Lock()
@@ -312,7 +344,7 @@ func (t *BaseTask) AddPausedMs(ms int64) {
 func (t *BaseTask) complete(output string, err error, exitCode int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.status == TaskStatusCancelled {
+	if t.status == TaskStatusCancelled || t.status == TaskStatusKilled {
 		return
 	}
 	if err != nil {
@@ -417,6 +449,8 @@ type ShellTask struct {
 	WorkDir string
 	Env     map[string]string
 	Timeout time.Duration
+	// cmd holds the running process reference for SIGKILL delivery.
+	cmd *exec.Cmd
 }
 
 // NewShellTask creates a new shell command task.
@@ -455,12 +489,18 @@ func (t *ShellTask) Start(ctx context.Context) error {
 		defer cancelTimeout()
 
 		cmd := exec.CommandContext(execCtx, "sh", "-c", t.Command)
+		// Create a new process group so Kill() can SIGKILL the entire tree.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if t.WorkDir != "" {
 			cmd.Dir = t.WorkDir
 		}
 		if len(t.Env) > 0 {
 			cmd.Env = append(cmd.Environ(), mapToEnvSlice(t.Env)...)
 		}
+
+		t.mu.Lock()
+		t.cmd = cmd
+		t.mu.Unlock()
 
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
@@ -520,6 +560,42 @@ func (t *ShellTask) Start(ctx context.Context) error {
 		}
 		t.complete(output, resultErr, exitCode)
 	}()
+	return nil
+}
+
+// Kill overrides BaseTask.Kill() to send SIGKILL to the entire process group.
+// Mirrors the reference's treeKill(pid, 'SIGKILL') behavior.
+func (t *ShellTask) Kill() error {
+	t.mu.Lock()
+	if IsTerminalTaskStatus(t.status) {
+		t.mu.Unlock()
+		return nil
+	}
+	t.status = TaskStatusKilled
+	cmd := t.cmd
+	t.mu.Unlock()
+
+	// Send SIGKILL to the process group (negative PID = process group).
+	if cmd != nil && cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+
+	// Cancel the context to unblock cmd.Wait().
+	t.mu.Lock()
+	if t.cancel != nil {
+		t.cancel()
+	}
+	t.result = &TaskResult{
+		Error:    fmt.Errorf("task killed"),
+		ExitCode: 137, // SIGKILL exit code
+		Duration: time.Since(t.startedAt),
+	}
+	select {
+	case <-t.done:
+	default:
+		close(t.done)
+	}
+	t.mu.Unlock()
 	return nil
 }
 
@@ -721,9 +797,9 @@ func (m *TaskManager) WaitAll(ctx context.Context) error {
 	return nil
 }
 
-// StopTask gracefully stops a task by ID with a timeout.
-// If the task does not complete within the timeout, it is forcefully cancelled.
-// Mirrors src/tasks/stopTask.ts.
+// StopTask stops a running task by ID using Kill() (immediate SIGKILL for shell tasks).
+// The timeout parameter is how long to wait for the task to exit after the kill signal.
+// Mirrors src/tasks/stopTask.ts — explicit stop always uses kill semantics.
 func (m *TaskManager) StopTask(id string, timeout time.Duration) error {
 	m.mu.RLock()
 	task, ok := m.tasks[id]
@@ -738,19 +814,19 @@ func (m *TaskManager) StopTask(id string, timeout time.Duration) error {
 		return nil // Already done.
 	}
 
-	// Try graceful cancel.
-	if err := task.Cancel(); err != nil {
+	// Kill (not cancel) — immediate termination, status → killed.
+	if err := task.Kill(); err != nil {
 		return err
 	}
 
-	// Wait with timeout for cleanup.
+	// Wait with timeout for the process to exit.
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	_, _ = task.Wait(ctx)
 	return nil
 }
 
-// KillAllShellTasks cancels all running shell tasks.
+// KillAllShellTasks kills all running shell tasks with SIGKILL.
 // Mirrors src/tasks/LocalShellTask/killShellTasks.ts.
 func (m *TaskManager) KillAllShellTasks() {
 	m.mu.RLock()
@@ -763,7 +839,7 @@ func (m *TaskManager) KillAllShellTasks() {
 	m.mu.RUnlock()
 
 	for _, t := range tasks {
-		_ = t.Cancel()
+		_ = t.Kill()
 	}
 }
 
