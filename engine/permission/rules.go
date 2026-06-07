@@ -49,6 +49,39 @@ type RulesEngine struct {
 	rules []PermissionRule
 }
 
+// EvaluateMatch evaluates rules and reports whether any rule matched.
+func (e *RulesEngine) EvaluateMatch(toolName string, toolInput map[string]any) (PermissionAction, bool) {
+	if e == nil || len(e.rules) == 0 {
+		return ActionAsk, false
+	}
+
+	var hasDeny, hasAsk, hasAllow bool
+	matched := false
+	for i := range e.rules {
+		if matchRule(&e.rules[i], toolName, toolInput) {
+			matched = true
+			switch e.rules[i].Action {
+			case ActionDeny:
+				hasDeny = true
+			case ActionAsk:
+				hasAsk = true
+			case ActionAllow:
+				hasAllow = true
+			}
+		}
+	}
+	switch {
+	case hasDeny:
+		return ActionDeny, matched
+	case hasAsk:
+		return ActionAsk, matched
+	case hasAllow:
+		return ActionAllow, matched
+	default:
+		return ActionAsk, false
+	}
+}
+
 // NewRulesEngine creates a new RulesEngine with the given rules.
 // Rules can come from project settings, user settings, or CLI flags.
 func NewRulesEngine(rules []PermissionRule) *RulesEngine {
@@ -61,37 +94,8 @@ func NewRulesEngine(rules []PermissionRule) *RulesEngine {
 // Priority ordering: deny > ask > allow.
 // If no rules match, returns ActionAsk (default safe behavior).
 func (e *RulesEngine) Evaluate(toolName string, toolInput map[string]any) PermissionAction {
-	if e == nil || len(e.rules) == 0 {
-		return ActionAsk
-	}
-
-	var hasDeny, hasAsk, hasAllow bool
-
-	for i := range e.rules {
-		if matchRule(&e.rules[i], toolName, toolInput) {
-			switch e.rules[i].Action {
-			case ActionDeny:
-				hasDeny = true
-			case ActionAsk:
-				hasAsk = true
-			case ActionAllow:
-				hasAllow = true
-			}
-		}
-	}
-
-	// Priority: deny > ask > allow
-	switch {
-	case hasDeny:
-		return ActionDeny
-	case hasAsk:
-		return ActionAsk
-	case hasAllow:
-		return ActionAllow
-	default:
-		// No rules matched — fail safe to prompting
-		return ActionAsk
-	}
+	action, _ := e.EvaluateMatch(toolName, toolInput)
+	return action
 }
 
 // matchRule checks whether a single rule matches the given tool invocation.

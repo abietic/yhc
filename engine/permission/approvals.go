@@ -15,9 +15,13 @@ import (
 // For file operations, PathPattern holds the path or directory.
 // Mirrors classifierApprovals.ts approval tracking structure.
 type ApprovalKey struct {
-	ToolName       string
-	CommandPattern string // for bash commands — the command prefix
-	PathPattern    string // for file operations — the path or directory
+	ToolName         string
+	CommandPattern   string // for bash commands — the command prefix
+	PathPattern      string // for file operations — the path or directory
+	InputFingerprint string // canonical JSON for tools without a path/command scope
+	ExactCommand     bool
+	ExactPath        bool
+	RecursivePath    bool
 }
 
 // ApprovalEntry records a single approval decision.
@@ -45,6 +49,9 @@ func NewApprovalTracker() *ApprovalTracker {
 
 // Approve records an approval for the given key.
 func (t *ApprovalTracker) Approve(key ApprovalKey, reason string, sessionScoped bool) {
+	if !key.IsScoped() {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -61,6 +68,11 @@ func (t *ApprovalTracker) Approve(key ApprovalKey, reason string, sessionScoped 
 // For bash commands: matches if the command starts with an approved command prefix.
 // For file operations: matches if the path is under an approved directory.
 func (t *ApprovalTracker) IsApproved(toolName string, command string, path string) bool {
+	return t.IsApprovedInvocation(toolName, command, path, "")
+}
+
+// IsApprovedInvocation checks a complete, parameter-scoped tool invocation.
+func (t *ApprovalTracker) IsApprovedInvocation(toolName string, command string, path string, inputFingerprint string) bool {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
@@ -71,25 +83,31 @@ func (t *ApprovalTracker) IsApproved(toolName string, command string, path strin
 
 		// For bash-style tools: match command prefix
 		if entry.Key.CommandPattern != "" && command != "" {
-			if matchCommandPrefix(entry.Key.CommandPattern, command) {
+			if (entry.Key.ExactCommand && entry.Key.CommandPattern == command) ||
+				(!entry.Key.ExactCommand && matchCommandPrefix(entry.Key.CommandPattern, command)) {
 				return true
 			}
 		}
 
 		// For file operation tools: match path or parent directory
 		if entry.Key.PathPattern != "" && path != "" {
-			if matchPathPattern(entry.Key.PathPattern, path) {
+			if (entry.Key.RecursivePath && matchPathPattern(entry.Key.PathPattern, path)) ||
+				(entry.Key.ExactPath && filepath.Clean(entry.Key.PathPattern) == filepath.Clean(path)) {
 				return true
 			}
 		}
 
-		// Exact tool-name-only approval (no command or path constraints)
-		if entry.Key.CommandPattern == "" && entry.Key.PathPattern == "" {
+		if entry.Key.InputFingerprint != "" && entry.Key.InputFingerprint == inputFingerprint {
 			return true
 		}
 	}
 
 	return false
+}
+
+// IsScoped reports whether the key constrains approval to invocation parameters.
+func (key ApprovalKey) IsScoped() bool {
+	return key.ToolName != "" && (key.CommandPattern != "" || key.PathPattern != "" || key.InputFingerprint != "")
 }
 
 // Revoke removes all approvals for the given tool name.
@@ -135,16 +153,20 @@ func (t *ApprovalTracker) List() []ApprovalEntry {
 // makeKey creates a string key for map lookup from an ApprovalKey.
 func makeKey(key ApprovalKey) string {
 	// Use a separator unlikely to appear in tool names, commands, or paths.
-	return key.ToolName + "\x00" + key.CommandPattern + "\x00" + key.PathPattern
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%t\x00%t\x00%t", key.ToolName, key.CommandPattern, key.PathPattern, key.InputFingerprint, key.ExactCommand, key.ExactPath, key.RecursivePath)
 }
 
 // persistedApproval is the JSON-serializable form of an approval entry.
 type persistedApproval struct {
-	ToolName       string `json:"tool_name"`
-	CommandPattern string `json:"command_pattern,omitempty"`
-	PathPattern    string `json:"path_pattern,omitempty"`
-	ApprovedAt     string `json:"approved_at"`
-	Reason         string `json:"reason"`
+	ToolName         string `json:"tool_name"`
+	CommandPattern   string `json:"command_pattern,omitempty"`
+	PathPattern      string `json:"path_pattern,omitempty"`
+	InputFingerprint string `json:"input_fingerprint,omitempty"`
+	ExactCommand     bool   `json:"exact_command,omitempty"`
+	ExactPath        bool   `json:"exact_path,omitempty"`
+	RecursivePath    bool   `json:"recursive_path,omitempty"`
+	ApprovedAt       string `json:"approved_at"`
+	Reason           string `json:"reason"`
 }
 
 // SaveTo persists non-session-scoped approvals to a JSON file.
@@ -158,11 +180,15 @@ func (t *ApprovalTracker) SaveTo(path string) error {
 			continue
 		}
 		entries = append(entries, persistedApproval{
-			ToolName:       entry.Key.ToolName,
-			CommandPattern: entry.Key.CommandPattern,
-			PathPattern:    entry.Key.PathPattern,
-			ApprovedAt:     entry.ApprovedAt.Format(time.RFC3339),
-			Reason:         entry.Reason,
+			ToolName:         entry.Key.ToolName,
+			CommandPattern:   entry.Key.CommandPattern,
+			PathPattern:      entry.Key.PathPattern,
+			InputFingerprint: entry.Key.InputFingerprint,
+			ExactCommand:     entry.Key.ExactCommand,
+			ExactPath:        entry.Key.ExactPath,
+			RecursivePath:    entry.Key.RecursivePath,
+			ApprovedAt:       entry.ApprovedAt.Format(time.RFC3339),
+			Reason:           entry.Reason,
 		})
 	}
 	t.mu.RUnlock()
@@ -203,9 +229,20 @@ func (t *ApprovalTracker) LoadFrom(path string) error {
 	for _, e := range entries {
 		approvedAt, _ := time.Parse(time.RFC3339, e.ApprovedAt)
 		key := ApprovalKey{
-			ToolName:       e.ToolName,
-			CommandPattern: e.CommandPattern,
-			PathPattern:    e.PathPattern,
+			ToolName:         e.ToolName,
+			CommandPattern:   e.CommandPattern,
+			PathPattern:      e.PathPattern,
+			InputFingerprint: e.InputFingerprint,
+			ExactCommand:     e.ExactCommand,
+			ExactPath:        e.ExactPath,
+			RecursivePath:    e.RecursivePath,
+		}
+		// Legacy path approvals were recursive and predate explicit scope flags.
+		if key.PathPattern != "" && !key.ExactPath && !key.RecursivePath {
+			key.RecursivePath = true
+		}
+		if !key.IsScoped() {
+			continue
 		}
 		k := makeKey(key)
 		t.approvals[k] = &ApprovalEntry{
