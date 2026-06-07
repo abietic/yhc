@@ -91,9 +91,9 @@ func New(cfg Config) *App {
 	ta.SetWidth(80)
 	ta.SetHeight(1)
 	ta.Focus()
-	ta.Prompt = "│ "
-	ta.FocusedStyle.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color("#7C3AED"))
-	ta.BlurredStyle.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color("#525252"))
+	ta.Prompt = ""
+	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
+	ta.BlurredStyle.CursorLine = lipgloss.NewStyle()
 
 	app := &App{
 		focus:    FocusEditor,
@@ -215,6 +215,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if a.quitting {
 			return a, tea.Quit
+		}
+		if a.focus == FocusEditor {
+			a.updateLayout() // recalc after editor keys may change content
 		}
 		return a, tea.Batch(cmds...)
 
@@ -693,11 +696,13 @@ func (a *App) updateLayout() {
 	a.layout = calculateLayout(a.width, a.height, lines)
 
 	// Resize components
+	// Border Width(w-2) means content+padding = w-2, minus padding(2) = actual content w-4
 	editorWidth := a.layout.width - 4
 	if editorWidth < 20 {
 		editorWidth = 20
 	}
 	a.textarea.SetWidth(editorWidth)
+	a.textarea.SetHeight(a.layout.editorHeight - 2) // -2 for border top/bottom
 	a.chat.SetSize(a.layout.width, a.layout.chatHeight)
 }
 
@@ -718,15 +723,15 @@ func (a *App) renderHeader() string {
 }
 
 func (a *App) renderEditor() string {
-	var focusIndicator string
+	contentHeight := a.layout.editorHeight - 2 // -2 for border top/bottom
+	borderStyle := a.styles.EditorBorder
 	if a.focus == FocusEditor {
-		focusIndicator = a.styles.EditorPrompt.Render("▶ ")
-	} else {
-		focusIndicator = a.styles.Subtle.Render("  ")
+		borderStyle = borderStyle.BorderForeground(lipgloss.Color("#7C3AED"))
 	}
-
-	editor := a.styles.EditorBorder.Width(a.layout.width - 4).Render(a.textarea.View())
-	return focusIndicator + editor
+	return borderStyle.
+		Width(a.layout.width - 2).
+		Height(contentHeight).
+		Render(a.textarea.View())
 }
 
 func (a *App) renderStatus() string {
