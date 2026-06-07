@@ -789,6 +789,12 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		callCtx := ctx
 		if mode == permission.ModeAuto && e.denialTracking.ShouldFallbackToPrompting() {
 			callCtx = permission.WithFallbackPrompting(ctx)
+			// Notify via hooks that auto-mode is falling back to prompting.
+			if e.config.HookExecutor != nil {
+				e.config.HookExecutor.ExecuteNotification(ctx, "warning",
+					"Auto-mode falling back to interactive prompting due to repeated denials",
+					map[string]any{"consecutive_denials": e.denialTracking.ConsecutiveDenials})
+			}
 		}
 
 		allowed, reason := e.promptForTool(callCtx, inner, toolName, input, toolCtx)

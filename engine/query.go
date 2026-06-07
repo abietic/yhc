@@ -879,6 +879,10 @@ func queryLoop(
 					TurnCount: nextTurnCount,
 				},
 			})
+			// Notify via hooks that max turns was reached.
+			hookExecutor.ExecuteNotification(ctx, "warning",
+				fmt.Sprintf("Max turns reached (%d/%d)", nextTurnCount, *maxTurns),
+				map[string]any{"max_turns": *maxTurns, "turn_count": nextTurnCount})
 			return Terminal{Reason: TerminalMaxTurns, TurnCount: nextTurnCount, MaxTurns: *maxTurns}
 		}
 
