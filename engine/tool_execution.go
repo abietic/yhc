@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/hooks"
@@ -47,7 +48,14 @@ func executeToolCall(
 	// Validate tool input against schema before execution.
 	// Mirrors TS reference toolExecution.ts JSON Schema validation.
 	if params.ToolRegistry != nil {
-		if impl, ok := params.ToolRegistry.Get(toolName); ok && impl.Info != nil {
+		impl, ok := params.ToolRegistry.Get(toolName)
+		// Unknown tool: return specific error (mirrors TS toolExecution.ts:369-411).
+		if !ok {
+			return &toolExecutionOutcome{
+				Result: newToolResultMessage(toolCall, fmt.Sprintf("Error: No such tool available: %s", toolName), true),
+			}
+		}
+		if impl.Info != nil {
 			// Semantic type coercion: fix model sending "true" for bool, "5" for int.
 			// Mirrors TS semanticNumber/semanticBoolean coercion.
 			input = tools.CoerceToolInput(impl.Info, input)
@@ -218,7 +226,7 @@ func executeToolCall(
 				}
 			}
 		}
-		outcome.Result = newToolResultMessage(toolCall, execErr.Error(), true)
+		outcome.Result = newToolResultMessage(toolCall, formatToolError(execErr.Error()), true)
 		return outcome
 	}
 
@@ -227,6 +235,11 @@ func executeToolCall(
 	// Tools with maxResultSizeChars=Infinity (like Read) are not offloaded here;
 	// that is handled by the per-tool skipToolNames in ApplyToolResultBudget.
 	finalResult := maybeOffloadToolResult(params.ResultStorage, toolName, result)
+	// Empty result injection: prevents model stop-sequence confusion on silent-success commands.
+	// Mirrors TS toolResultStorage.ts:287 — "(toolName completed with no output)".
+	if strings.TrimSpace(finalResult) == "" {
+		finalResult = fmt.Sprintf("(%s completed with no output)", toolName)
+	}
 	postToolAttachments := make([]*schema.Message, 0)
 	postToolPreventContinuation := false
 	postToolStopReason := ""
@@ -365,4 +378,24 @@ func maybeOffloadToolResult(rs *storage.ResultStorage, toolName string, result s
 		formatByteSize(len(stored.Preview)),
 		stored.Preview,
 	)
+}
+
+const (
+	// maxToolErrorLength is the maximum length for tool error messages before truncation.
+	// Mirrors TS utils/toolErrors.ts MAX_ERROR_LENGTH.
+	maxToolErrorLength  = 10000
+	halfToolErrorLength = 5000
+)
+
+// formatToolError truncates long error messages to prevent context bloat.
+// Shows first 5000 + last 5000 chars with truncation notice in between.
+// Mirrors TS utils/toolErrors.ts:5-22 formatError().
+func formatToolError(errMsg string) string {
+	if len(errMsg) <= maxToolErrorLength {
+		return errMsg
+	}
+	head := errMsg[:halfToolErrorLength]
+	tail := errMsg[len(errMsg)-halfToolErrorLength:]
+	return fmt.Sprintf("%s\n\n... [%d characters truncated] ...\n\n%s",
+		head, len(errMsg)-maxToolErrorLength, tail)
 }
