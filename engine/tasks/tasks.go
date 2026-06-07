@@ -9,9 +9,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"fmt"
+	"math/big"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -102,6 +104,18 @@ type BaseTask struct {
 	Notified bool
 	// ToolUseID is the tool_use ID that spawned this task.
 	ToolUseID string
+	// description is a human-readable description of what the task does.
+	// Mirrors the reference's TaskStateBase.description field.
+	description string
+	// outputFile is the path to disk file for persisting long output.
+	// Mirrors the reference's TaskStateBase.outputFile field.
+	outputFile string
+	// outputOffset tracks the current write position in the output file.
+	// Mirrors the reference's TaskStateBase.outputOffset field.
+	outputOffset int64
+	// totalPausedMs tracks accumulated pause time in milliseconds.
+	// Mirrors the reference's TaskStateBase.totalPausedMs field.
+	totalPausedMs int64
 }
 
 // taskTypePrefix returns the single-char ID prefix for a task type.
@@ -127,12 +141,30 @@ func taskTypePrefix(t TaskType) string {
 	}
 }
 
-// generateTaskID creates a type-prefixed random task ID.
-// Mirrors the reference's crypto randomBytes(8) with type prefix.
+// base36Alphabet is the character set for task ID encoding.
+// Matches the reference implementation's base-36 alphabet.
+const base36Alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+// generateTaskID creates a type-prefixed random task ID using base-36 encoding.
+// Produces shorter IDs than hex (e.g., "b1k7m3x9q2" vs "b3a7f2e1c9d04b8a").
+// Mirrors the reference's randomBytes → base36 encoding.
 func generateTaskID(t TaskType) string {
-	b := make([]byte, 8)
+	b := make([]byte, 6)
 	_, _ = rand.Read(b)
-	return taskTypePrefix(t) + hex.EncodeToString(b)
+	// Convert bytes to a big.Int, then encode as base-36.
+	n := new(big.Int).SetBytes(b)
+	base := big.NewInt(36)
+	mod := new(big.Int)
+	var result []byte
+	for n.Sign() > 0 {
+		n.DivMod(n, base, mod)
+		result = append(result, base36Alphabet[mod.Int64()])
+	}
+	// Pad to at least 9 chars for consistent length.
+	for len(result) < 9 {
+		result = append(result, '0')
+	}
+	return taskTypePrefix(t) + string(result)
 }
 
 func newBaseTask(taskType TaskType) BaseTask {
@@ -196,6 +228,84 @@ func (t *BaseTask) Cancel() error {
 		close(t.done)
 	}
 	return nil
+}
+
+// Description returns the human-readable task description.
+func (t *BaseTask) Description() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.description
+}
+
+// SetDescription sets the human-readable task description.
+func (t *BaseTask) SetDescription(desc string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.description = desc
+}
+
+// OutputFile returns the path to the disk output file (empty if in-memory only).
+func (t *BaseTask) OutputFile() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.outputFile
+}
+
+// SetOutputFile sets the disk output file path and creates the file.
+func (t *BaseTask) SetOutputFile(path string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// Ensure parent directory exists.
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create output dir: %w", err)
+	}
+	t.outputFile = path
+	t.outputOffset = 0
+	return nil
+}
+
+// OutputOffset returns the current write offset in the output file.
+func (t *BaseTask) OutputOffset() int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.outputOffset
+}
+
+// AppendOutput writes data to the disk output file if configured,
+// otherwise returns without effect (in-memory output is handled via complete()).
+// Mirrors the reference's streaming output persistence for long-running tasks.
+func (t *BaseTask) AppendOutput(data []byte) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.outputFile == "" {
+		return nil
+	}
+	f, err := os.OpenFile(t.outputFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return fmt.Errorf("open output file: %w", err)
+	}
+	defer f.Close()
+	n, err := f.Write(data)
+	t.outputOffset += int64(n)
+	if err != nil {
+		return fmt.Errorf("write output: %w", err)
+	}
+	return nil
+}
+
+// TotalPausedMs returns the accumulated pause time in milliseconds.
+func (t *BaseTask) TotalPausedMs() int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.totalPausedMs
+}
+
+// AddPausedMs adds pause time in milliseconds.
+func (t *BaseTask) AddPausedMs(ms int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.totalPausedMs += ms
 }
 
 // complete is a helper to transition the task to a terminal state.
@@ -372,6 +482,15 @@ func (t *ShellTask) Start(ctx context.Context) error {
 				output += "\n"
 			}
 			output += stderr.String()
+		}
+
+		// If output is large and outputFile is configured, persist to disk.
+		// Threshold: 64KB mirrors the reference's large-output offloading.
+		const outputDiskThreshold = 64 * 1024
+		if len(output) > outputDiskThreshold && t.outputFile != "" {
+			_ = t.AppendOutput([]byte(output))
+			// Keep a truncated preview in memory.
+			output = output[:outputDiskThreshold] + fmt.Sprintf("\n... [truncated, full output in %s]", t.outputFile)
 		}
 
 		if err != nil && execCtx.Err() == context.Canceled {
