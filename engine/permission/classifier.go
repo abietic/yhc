@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -275,4 +277,143 @@ func parseClassifierResponse(msg *schema.Message) ClassifierDecision {
 		// Ambiguous or missing tags — fail closed
 		return ClassifierDeny
 	}
+}
+
+// --- Speculative Bash Classifier ---
+// Fires LLM classification speculatively (in background) as soon as a Bash tool_use
+// block is parsed during streaming, before canUseTool is even called.
+// The result can short-circuit the permission dialog if it arrives within a grace period.
+// Mirrors toolExecution.ts:734-752 startSpeculativeClassifierCheck.
+
+const (
+	// SpeculativeGracePeriod is the maximum time to wait for a speculative result
+	// before falling through to the interactive dialog.
+	SpeculativeGracePeriod = 2 * time.Second
+)
+
+// speculativeCheck tracks a single in-flight speculative classification.
+type speculativeCheck struct {
+	decision ClassifierDecision
+	done     chan struct{} // closed when classification completes
+}
+
+// SpeculativeClassifier manages background classifier checks that fire ahead
+// of the permission flow. When a Bash command is parsed, Start() fires the LLM
+// call. Later, Peek() or Consume() retrieves the result.
+// Mirrors toolExecution.ts speculative classifier pattern.
+type SpeculativeClassifier struct {
+	mu      sync.Mutex
+	pending map[string]*speculativeCheck // keyed by command string
+	cfg     *ClassifierConfig
+}
+
+// NewSpeculativeClassifier creates a speculative classifier.
+// If cfg is nil or has no ChatModel, Start() will be a no-op.
+func NewSpeculativeClassifier(cfg *ClassifierConfig) *SpeculativeClassifier {
+	return &SpeculativeClassifier{
+		pending: make(map[string]*speculativeCheck),
+		cfg:     cfg,
+	}
+}
+
+// Start fires a background classifier check for a Bash command.
+// Non-blocking — the result is stored for later retrieval via Peek/Consume.
+// If the command is already being checked, this is a no-op.
+// Mirrors toolExecution.ts:734-752 startSpeculativeClassifierCheck.
+func (sc *SpeculativeClassifier) Start(ctx context.Context, toolName string, command string, messages []*schema.Message) {
+	if sc == nil || sc.cfg == nil || sc.cfg.ChatModel == nil {
+		return
+	}
+	// Only speculate on Bash commands — other tools don't benefit.
+	if toolName != "Bash" {
+		return
+	}
+	if command == "" {
+		return
+	}
+
+	sc.mu.Lock()
+	if _, exists := sc.pending[command]; exists {
+		sc.mu.Unlock()
+		return
+	}
+	check := &speculativeCheck{
+		done: make(chan struct{}),
+	}
+	sc.pending[command] = check
+	sc.mu.Unlock()
+
+	// Fire classification in background.
+	go func() {
+		defer close(check.done)
+		input := map[string]any{"command": command}
+		decision, _ := ClassifyToolUse(ctx, sc.cfg, toolName, input, messages)
+		check.decision = decision
+	}()
+}
+
+// Peek waits up to timeout for a speculative result for the given command.
+// Returns the decision and true if available within the timeout, or (ClassifierAsk, false)
+// if the timeout expires or no speculative check was started.
+// Mirrors the 2-second grace period race in useCanUseTool.tsx.
+func (sc *SpeculativeClassifier) Peek(command string, timeout time.Duration) (ClassifierDecision, bool) {
+	if sc == nil {
+		return ClassifierAsk, false
+	}
+
+	sc.mu.Lock()
+	check, exists := sc.pending[command]
+	sc.mu.Unlock()
+
+	if !exists {
+		return ClassifierAsk, false
+	}
+
+	select {
+	case <-check.done:
+		return check.decision, true
+	case <-time.After(timeout):
+		return ClassifierAsk, false
+	}
+}
+
+// Consume retrieves and removes the speculative check channel for a command.
+// Returns a channel that will receive the decision when ready, or nil if
+// no speculative check was started for this command.
+// Used by the interactive handler to race the classifier against user input.
+func (sc *SpeculativeClassifier) Consume(command string) <-chan ClassifierDecision {
+	if sc == nil {
+		return nil
+	}
+
+	sc.mu.Lock()
+	check, exists := sc.pending[command]
+	if exists {
+		delete(sc.pending, command)
+	}
+	sc.mu.Unlock()
+
+	if !exists {
+		return nil
+	}
+
+	// Wrap in a buffered channel that delivers the decision once done.
+	ch := make(chan ClassifierDecision, 1)
+	go func() {
+		<-check.done
+		ch <- check.decision
+	}()
+	return ch
+}
+
+// Cancel removes a pending speculative check without consuming the result.
+// Used when the permission flow takes an early path (rule allow/deny) and
+// the speculative result is no longer needed.
+func (sc *SpeculativeClassifier) Cancel(command string) {
+	if sc == nil {
+		return
+	}
+	sc.mu.Lock()
+	delete(sc.pending, command)
+	sc.mu.Unlock()
 }
