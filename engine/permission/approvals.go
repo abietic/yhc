@@ -1,6 +1,9 @@
 package permission
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -133,6 +136,85 @@ func (t *ApprovalTracker) List() []ApprovalEntry {
 func makeKey(key ApprovalKey) string {
 	// Use a separator unlikely to appear in tool names, commands, or paths.
 	return key.ToolName + "\x00" + key.CommandPattern + "\x00" + key.PathPattern
+}
+
+// persistedApproval is the JSON-serializable form of an approval entry.
+type persistedApproval struct {
+	ToolName       string `json:"tool_name"`
+	CommandPattern string `json:"command_pattern,omitempty"`
+	PathPattern    string `json:"path_pattern,omitempty"`
+	ApprovedAt     string `json:"approved_at"`
+	Reason         string `json:"reason"`
+}
+
+// SaveTo persists non-session-scoped approvals to a JSON file.
+// Creates parent directories as needed.
+// Mirrors classifierApprovals.ts persistence.
+func (t *ApprovalTracker) SaveTo(path string) error {
+	t.mu.RLock()
+	var entries []persistedApproval
+	for _, entry := range t.approvals {
+		if entry.SessionScoped {
+			continue
+		}
+		entries = append(entries, persistedApproval{
+			ToolName:       entry.Key.ToolName,
+			CommandPattern: entry.Key.CommandPattern,
+			PathPattern:    entry.Key.PathPattern,
+			ApprovedAt:     entry.ApprovedAt.Format(time.RFC3339),
+			Reason:         entry.Reason,
+		})
+	}
+	t.mu.RUnlock()
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create approvals dir: %w", err)
+	}
+
+	data, err := json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal approvals: %w", err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return fmt.Errorf("write approvals: %w", err)
+	}
+	return nil
+}
+
+// LoadFrom reads persisted approvals from a JSON file.
+// Returns nil error if the file does not exist.
+func (t *ApprovalTracker) LoadFrom(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read approvals: %w", err)
+	}
+
+	var entries []persistedApproval
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return fmt.Errorf("parse approvals: %w", err)
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	for _, e := range entries {
+		approvedAt, _ := time.Parse(time.RFC3339, e.ApprovedAt)
+		key := ApprovalKey{
+			ToolName:       e.ToolName,
+			CommandPattern: e.CommandPattern,
+			PathPattern:    e.PathPattern,
+		}
+		k := makeKey(key)
+		t.approvals[k] = &ApprovalEntry{
+			Key:        key,
+			ApprovedAt: approvedAt,
+			Reason:     e.Reason,
+		}
+	}
+	return nil
 }
 
 // matchCommandPrefix returns true if the command starts with the given prefix.

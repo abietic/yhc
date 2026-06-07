@@ -59,3 +59,24 @@ func IsFallbackPrompting(ctx context.Context) bool {
 	v, _ := ctx.Value(fallbackPromptKey{}).(bool)
 	return v
 }
+
+// hookAllowedKey is the context key signaling that a pre-tool hook approved
+// this tool call. The permission checker should still evaluate deny rules
+// but may skip the interactive prompt (inc-4788 invariant).
+type hookAllowedKey struct{}
+
+// WithHookAllowed annotates a context to signal that a pre-tool hook has
+// approved this tool call. Rule-based deny decisions still take precedence,
+// but interactive prompting may be skipped.
+// Mirrors TS resolveHookPermissionDecision: hook allow ≠ bypass deny rules.
+func WithHookAllowed(ctx context.Context) context.Context {
+	return context.WithValue(ctx, hookAllowedKey{}, true)
+}
+
+// IsHookAllowed returns true if a pre-tool hook has approved this tool call.
+// Permission checkers should still evaluate deny rules when this is true,
+// but may skip interactive prompting for "ask" decisions.
+func IsHookAllowed(ctx context.Context) bool {
+	v, _ := ctx.Value(hookAllowedKey{}).(bool)
+	return v
+}

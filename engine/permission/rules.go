@@ -232,8 +232,11 @@ func parseAction(s string) (PermissionAction, error) {
 	}
 }
 
-// parseToolPart splits "ToolName(pattern)" into tool name and pattern.
+// parseToolPart splits "ToolName(pattern)" or "ToolName(param:pattern)" into tool name and pattern.
 // If no parentheses, the input pattern is empty.
+// The extended format "ToolName(param_name:pattern)" is also supported for specificity,
+// where param_name indicates which parameter to match against (e.g., "command", "file_path").
+// When param_name is omitted, the default parameter for that tool type is used.
 func parseToolPart(s string) (toolName, inputPattern string) {
 	openParen := strings.Index(s, "(")
 	if openParen < 0 {
@@ -248,5 +251,26 @@ func parseToolPart(s string) (toolName, inputPattern string) {
 
 	toolName = s[:openParen]
 	inputPattern = s[openParen+1 : closeParen]
+
+	// Strip param_name prefix if present (e.g., "command:git *" → "git *")
+	// This is syntactic sugar — the RulesEngine always extracts the correct param
+	// based on tool type via extractInputString.
+	if colonIdx := strings.Index(inputPattern, ":"); colonIdx > 0 {
+		paramName := inputPattern[:colonIdx]
+		// Only strip if it looks like a known param name (not a file path like /etc/foo)
+		if isKnownParamName(paramName) {
+			inputPattern = inputPattern[colonIdx+1:]
+		}
+	}
+
 	return toolName, inputPattern
+}
+
+// isKnownParamName returns true if the string is a recognized tool parameter name.
+func isKnownParamName(s string) bool {
+	switch strings.ToLower(s) {
+	case "command", "file_path", "path", "pattern", "query", "uri", "url":
+		return true
+	}
+	return false
 }
