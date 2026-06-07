@@ -449,6 +449,9 @@ type ShellTask struct {
 	WorkDir string
 	Env     map[string]string
 	Timeout time.Duration
+	// AgentID tracks which agent spawned this task (for orphan cleanup).
+	// Mirrors the reference's LocalShellTaskState.agentId field.
+	AgentID string
 	// cmd holds the running process reference for SIGKILL delivery.
 	cmd *exec.Cmd
 }
@@ -564,6 +567,7 @@ func (t *ShellTask) Start(ctx context.Context) error {
 }
 
 // Kill overrides BaseTask.Kill() to send SIGKILL to the entire process group.
+// Sets Notified=true to suppress the "exit code 137" notification noise.
 // Mirrors the reference's treeKill(pid, 'SIGKILL') behavior.
 func (t *ShellTask) Kill() error {
 	t.mu.Lock()
@@ -572,6 +576,7 @@ func (t *ShellTask) Kill() error {
 		return nil
 	}
 	t.status = TaskStatusKilled
+	t.Notified = true // Suppress "exit code 137" notification noise.
 	cmd := t.cmd
 	t.mu.Unlock()
 
@@ -799,15 +804,15 @@ func (m *TaskManager) WaitAll(ctx context.Context) error {
 
 // StopTask stops a running task by ID using Kill() (immediate SIGKILL for shell tasks).
 // The timeout parameter is how long to wait for the task to exit after the kill signal.
-// Returns *StopTaskError for validation failures (not found, not running).
+// Returns *StopTaskResult on success, *StopTaskError for validation failures.
 // Mirrors src/tasks/stopTask.ts — explicit stop always uses kill semantics.
-func (m *TaskManager) StopTask(id string, timeout time.Duration) error {
+func (m *TaskManager) StopTask(id string, timeout time.Duration) (*StopTaskResult, error) {
 	m.mu.RLock()
 	task, ok := m.tasks[id]
 	m.mu.RUnlock()
 
 	if !ok {
-		return &StopTaskError{
+		return nil, &StopTaskError{
 			Message: fmt.Sprintf("no task found with ID: %s", id),
 			Code:    StopTaskNotFound,
 		}
@@ -815,10 +820,10 @@ func (m *TaskManager) StopTask(id string, timeout time.Duration) error {
 
 	status := task.Status()
 	if IsTerminalTaskStatus(status) {
-		return nil // Already done.
+		return nil, nil // Already done.
 	}
 	if status != TaskStatusRunning {
-		return &StopTaskError{
+		return nil, &StopTaskError{
 			Message: fmt.Sprintf("task %s is not running (status: %s)", id, status),
 			Code:    StopTaskNotRunning,
 		}
@@ -826,7 +831,7 @@ func (m *TaskManager) StopTask(id string, timeout time.Duration) error {
 
 	// Kill (not cancel) — immediate termination, status → killed.
 	if err := task.Kill(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// Wait with timeout for the process to exit.
@@ -836,7 +841,23 @@ func (m *TaskManager) StopTask(id string, timeout time.Duration) error {
 
 	// Evict disk output after kill.
 	m.EvictTaskOutput(id)
-	return nil
+
+	// Build result — command for shell tasks, description for others.
+	result := &StopTaskResult{
+		TaskID:   id,
+		TaskType: task.Type(),
+	}
+	switch t := task.(type) {
+	case *ShellTask:
+		result.Command = t.Command
+	default:
+		if bt, ok := task.(*AgentTask); ok {
+			result.Command = bt.Description()
+		} else if bt, ok := task.(*DreamTask); ok {
+			result.Command = bt.Description()
+		}
+	}
+	return result, nil
 }
 
 // KillAllShellTasks kills all running shell tasks with SIGKILL.
@@ -855,6 +876,38 @@ func (m *TaskManager) KillAllShellTasks() {
 		_ = t.Kill()
 		m.EvictTaskOutput(t.ID())
 	}
+}
+
+// KillShellTasksForAgent kills all running shell tasks spawned by the given agent.
+// Called from the sub-agent executor's finally block to prevent zombie processes
+// from outliving the agent that started them.
+// Mirrors src/tasks/LocalShellTask/killShellTasks.ts:killShellTasksForAgent().
+func (m *TaskManager) KillShellTasksForAgent(agentID string) {
+	if agentID == "" {
+		return
+	}
+	m.mu.RLock()
+	var targets []*ShellTask
+	for _, t := range m.tasks {
+		st, ok := t.(*ShellTask)
+		if ok && st.AgentID == agentID && st.Status() == TaskStatusRunning {
+			targets = append(targets, st)
+		}
+	}
+	m.mu.RUnlock()
+
+	for _, st := range targets {
+		_ = st.Kill()
+		m.EvictTaskOutput(st.ID())
+	}
+}
+
+// StopTaskResult holds the result of a successful StopTask call.
+// Mirrors the reference's stopTask return value.
+type StopTaskResult struct {
+	TaskID   string
+	TaskType TaskType
+	Command  string // shell command or task description
 }
 
 // ---------------------------------------------------------------------------
