@@ -21,6 +21,13 @@ type ToolImpl struct {
 	IsConcurrencySafe func(input map[string]any) bool
 	SkipResultBudget  bool     // if true, results from this tool are never truncated
 	Aliases           []string // alternative names this tool can be looked up by
+
+	// Contract fields mirroring Tool.ts behavioral metadata.
+	IsReadOnly       bool                           // safe in plan mode; does not modify state
+	NeedsPermissions bool                           // requires permission check before execution
+	IsHidden         bool                           // not exposed to the model in tool list
+	IsDestructive    bool                           // destructive action (rm, drop, force-push)
+	ValidateInput    func(input map[string]any) error // pre-execution input validation
 }
 
 // NewRegistry creates an empty tool registry.
@@ -98,7 +105,85 @@ func RegisterDefaults(r *Registry) {
 	} {
 		r.Register(impl)
 	}
+	applyToolContracts(r)
 	DefaultRegistry = r
+}
+
+// readOnlyTools lists tools that only read state and are safe in plan mode.
+var readOnlyTools = map[string]bool{
+	"Grep":             true,
+	"Glob":             true,
+	"Read":             true,
+	"WebFetch":         true,
+	"WebSearch":        true,
+	"AskUserQuestion":  true,
+	"TaskGet":          true,
+	"TaskList":         true,
+	"TaskOutput":       true,
+	"ToolSearch":       true,
+	"Monitor":          true,
+	"Sleep":            true,
+	"Skill":            true,
+	"Brief":            true,
+	"ListMcpResources": true,
+	"ReadMcpResource":  true,
+	"LSP":              true,
+	"EnterPlanMode":    true,
+	"ExitPlanMode":     true,
+	"ScheduleWakeup":   true,
+}
+
+// permissionRequiredTools lists tools that require permission checks.
+var permissionRequiredTools = map[string]bool{
+	"Bash":           true,
+	"BashOutput":     true,
+	"KillShell":      true,
+	"Edit":           true,
+	"Write":          true,
+	"NotebookEdit":   true,
+	"TodoWrite":      true,
+	"EnterWorktree":  true,
+	"ExitWorktree":   true,
+	"MCP":            true,
+	"McpAuth":        true,
+	"ScheduleCron":   true,
+	"Agent":          true,
+	"Task":           true,
+	"TaskCreate":     true,
+	"TaskUpdate":     true,
+	"TaskStop":       true,
+	"TeamCreate":     true,
+	"TeamDelete":     true,
+	"SendMessage":    true,
+	"Config":         true,
+}
+
+// destructiveTools lists tools that perform irreversible actions.
+var destructiveTools = map[string]bool{
+	"Bash":      true,
+	"KillShell": true,
+	"Write":     true,
+}
+
+// applyToolContracts sets IsReadOnly, NeedsPermissions, and IsDestructive
+// on all registered tools based on the classification maps above.
+func applyToolContracts(r *Registry) {
+	for _, name := range r.order {
+		impl, ok := r.tools[name]
+		if !ok {
+			continue
+		}
+		if readOnlyTools[name] {
+			impl.IsReadOnly = true
+		}
+		if permissionRequiredTools[name] {
+			impl.NeedsPermissions = true
+		}
+		if destructiveTools[name] {
+			impl.IsDestructive = true
+		}
+		r.tools[name] = impl
+	}
 }
 
 // ToolProgressEvent carries incremental progress from a running tool.
