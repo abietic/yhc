@@ -16,6 +16,9 @@ type StreamingToolExecutorConfig struct {
 	Execute           func(toolCall *schema.ToolCall) *ToolResult
 	IsConcurrencySafe func(toolCall *schema.ToolCall) bool
 	MaxConcurrency    int
+	// GetInterruptBehavior returns "cancel" or "block" for a given tool name.
+	// If nil, all tools default to "cancel" on interrupt (current behavior).
+	GetInterruptBehavior func(toolName string) string
 }
 
 // StreamingToolExecutor tracks tool_use blocks observed during streaming and,
@@ -33,6 +36,9 @@ type StreamingToolExecutor struct {
 	// bashErrored tracks whether a Bash tool has errored, triggering sibling abort.
 	// Only Bash errors cascade to cancel queued siblings (mirrors TS StreamingToolExecutor.ts:359).
 	bashErrored bool
+	// getInterruptBehavior returns "cancel" or "block" for a tool.
+	// "block" tools complete naturally on interrupt; "cancel" tools get synthesized.
+	getInterruptBehavior func(toolName string) string
 }
 
 type toolStatus string
@@ -77,11 +83,12 @@ func NewStreamingToolExecutor(configs ...StreamingToolExecutorConfig) *Streaming
 		maxConcurrency = maxStreamingToolUseConcurrency()
 	}
 	exec := &StreamingToolExecutor{
-		tools:          make([]*trackedTool, 0),
-		index:          make(map[string]int),
-		execute:        cfg.Execute,
-		isSafe:         cfg.IsConcurrencySafe,
-		maxConcurrency: maxConcurrency,
+		tools:                make([]*trackedTool, 0),
+		index:                make(map[string]int),
+		execute:              cfg.Execute,
+		isSafe:               cfg.IsConcurrencySafe,
+		maxConcurrency:       maxConcurrency,
+		getInterruptBehavior: cfg.GetInterruptBehavior,
 	}
 	exec.cond = sync.NewCond(&exec.mu)
 	return exec
@@ -157,7 +164,8 @@ func (e *StreamingToolExecutor) GetCompleted() []*ToolResult {
 
 // GetRemainingResults returns all non-yielded results. On normal completion it
 // waits for queued/executing tools to settle; when ctxDone is true it generates
-// synthetic interruption results for pending tools immediately.
+// synthetic interruption results for pending tools with "cancel" interrupt
+// behavior and waits for "block" behavior tools to complete naturally.
 func (e *StreamingToolExecutor) GetRemainingResults(ctxDone bool) []*ToolResult {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -165,7 +173,11 @@ func (e *StreamingToolExecutor) GetRemainingResults(ctxDone bool) []*ToolResult 
 		return nil
 	}
 	if ctxDone {
-		e.synthesizePendingLocked("Interrupted by user")
+		e.synthesizeCancelBehaviorLocked("Interrupted by user")
+		// Wait for remaining "block" tools to finish naturally.
+		for !e.allSettledLocked() {
+			e.cond.Wait()
+		}
 		return e.collectReadyResultsLocked(true)
 	}
 	if e.execute == nil {
@@ -211,6 +223,32 @@ func (e *StreamingToolExecutor) synthesizePendingLocked(message string) {
 			if tracked.ToolCall.ID != "" {
 				toolCallID = tracked.ToolCall.ID
 			}
+		}
+		tracked.Result = newToolResult(toolCallID, toolName, message, true)
+		tracked.Status = toolStatusCompleted
+	}
+	e.cond.Broadcast()
+}
+
+// synthesizeCancelBehaviorLocked synthesizes interrupt results only for tools
+// whose interrupt behavior is "cancel" (or when no behavior lookup is configured).
+// Tools with "block" behavior are left to complete naturally.
+// Mirrors TS StreamingToolExecutor.ts:210-241.
+func (e *StreamingToolExecutor) synthesizeCancelBehaviorLocked(message string) {
+	for _, tracked := range e.tools {
+		if tracked == nil || tracked.Status == toolStatusYielded || tracked.Result != nil {
+			continue
+		}
+		toolName := toolNameFromCall(tracked.ToolCall)
+		// If we have an interrupt behavior lookup and the tool says "block", skip it.
+		if e.getInterruptBehavior != nil && toolName != "" {
+			if e.getInterruptBehavior(toolName) == "block" {
+				continue
+			}
+		}
+		toolCallID := tracked.ID
+		if tracked.ToolCall != nil && tracked.ToolCall.ID != "" {
+			toolCallID = tracked.ToolCall.ID
 		}
 		tracked.Result = newToolResult(toolCallID, toolName, message, true)
 		tracked.Status = toolStatusCompleted

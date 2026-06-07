@@ -28,6 +28,10 @@ type ToolImpl struct {
 	IsHidden         bool                           // not exposed to the model in tool list
 	IsDestructive    bool                           // destructive action (rm, drop, force-push)
 	ValidateInput    func(input map[string]any) error // pre-execution input validation
+	// InterruptBehavior is "cancel" or "block" (default "block").
+	// "cancel" tools are aborted on user interrupt; "block" tools complete naturally.
+	// Mirrors Tool.ts interruptBehavior().
+	InterruptBehavior string
 }
 
 // NewRegistry creates an empty tool registry.
