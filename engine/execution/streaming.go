@@ -2,6 +2,7 @@ package execution
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -29,6 +30,9 @@ type StreamingToolExecutor struct {
 	execute        func(toolCall *schema.ToolCall) *ToolResult
 	isSafe         func(toolCall *schema.ToolCall) bool
 	maxConcurrency int
+	// bashErrored tracks whether a Bash tool has errored, triggering sibling abort.
+	// Only Bash errors cascade to cancel queued siblings (mirrors TS StreamingToolExecutor.ts:359).
+	bashErrored bool
 }
 
 type toolStatus string
@@ -214,6 +218,22 @@ func (e *StreamingToolExecutor) synthesizePendingLocked(message string) {
 	e.cond.Broadcast()
 }
 
+// synthesizeQueuedSiblingsLocked cancels all queued (not-yet-started) sibling tools
+// after a Bash error. Tools already executing are left to complete on their own.
+// Mirrors TS StreamingToolExecutor.ts sibling error cascading.
+func (e *StreamingToolExecutor) synthesizeQueuedSiblingsLocked(errorSource string) {
+	msg := fmt.Sprintf("Cancelled: parallel tool call %s errored", errorSource)
+	for _, tracked := range e.tools {
+		if tracked == nil || tracked.Status != toolStatusQueued {
+			continue
+		}
+		toolCallID := tracked.ID
+		toolName := toolNameFromCall(tracked.ToolCall)
+		tracked.Result = newToolResult(toolCallID, toolName, msg, true)
+		tracked.Status = toolStatusCompleted
+	}
+}
+
 func (e *StreamingToolExecutor) allSettledLocked() bool {
 	for _, tracked := range e.tools {
 		if tracked == nil {
@@ -320,6 +340,12 @@ func (e *StreamingToolExecutor) finish(toolID string, result *ToolResult) {
 	}
 	tracked.Result = normalizeToolResult(toolID, tracked.ToolCall, result)
 	tracked.Status = toolStatusCompleted
+	// Sibling abort on Bash error: cancel queued siblings when Bash fails.
+	// Only Bash errors trigger this (mirrors TS StreamingToolExecutor.ts:359-364).
+	if tracked.Result.IsError && tracked.Result.ToolName == "Bash" && !e.bashErrored {
+		e.bashErrored = true
+		e.synthesizeQueuedSiblingsLocked(tracked.Result.ToolName)
+	}
 	e.cond.Broadcast()
 	e.startRunnableLocked(false)
 }
