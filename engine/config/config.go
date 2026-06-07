@@ -84,6 +84,12 @@ func ProjectConfigPath(projectDir string) string {
 	return filepath.Join(projectDir, ".claude", "settings.json")
 }
 
+// ProjectLocalConfigPath returns the path to a project-level local settings file
+// (<projectDir>/.claude/settings.local.json). This file is not committed to git.
+func ProjectLocalConfigPath(projectDir string) string {
+	return filepath.Join(projectDir, ".claude", "settings.local.json")
+}
+
 // ---------- Loading ----------
 
 // LoadUserConfig loads configuration from ~/.claude/settings.json.
@@ -97,6 +103,14 @@ func LoadUserConfig() (*Config, error) {
 // If the file does not exist, a nil config and nil error are returned.
 func LoadProjectConfig(projectDir string) (*Config, error) {
 	return loadConfigFromPath(ProjectConfigPath(projectDir))
+}
+
+// LoadProjectLocalConfig loads project-specific local configuration from
+// .claude/settings.local.json relative to the given project directory.
+// This file is intended for private per-developer settings not committed to git.
+// If the file does not exist, a nil config and nil error are returned.
+func LoadProjectLocalConfig(projectDir string) (*Config, error) {
+	return loadConfigFromPath(ProjectLocalConfigPath(projectDir))
 }
 
 // LoadEffectiveConfig loads and merges user + project configurations.

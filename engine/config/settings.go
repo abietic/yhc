@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -62,7 +63,8 @@ func DefaultSettings() *Settings {
 //  1. Built-in defaults (DefaultSettings)
 //  2. Global user settings (~/.claude/settings.json)
 //  3. Project-level settings (<projectDir>/.claude/settings.json)
-//  4. Environment variable overrides (CLAUDE_MODEL, CLAUDE_MAX_TURNS, etc.)
+//  4. Local settings (<projectDir>/.claude/settings.local.json) — not committed to git
+//  5. Environment variable overrides (CLAUDE_MODEL, CLAUDE_MAX_TURNS, etc.)
 //
 // This mirrors the reference implementation's getInitialSettings() which merges
 // settings from multiple sources in priority order.
@@ -86,6 +88,15 @@ func LoadSettings(projectDir string) (*Settings, error) {
 		}
 		if projectCfg != nil {
 			s.applyConfig(projectCfg)
+		}
+
+		// Load and apply local settings (highest file priority, not committed to git).
+		localCfg, err := LoadProjectLocalConfig(projectDir)
+		if err != nil {
+			return nil, fmt.Errorf("loading local config: %w", err)
+		}
+		if localCfg != nil {
+			s.applyConfig(localCfg)
 		}
 	}
 
@@ -248,4 +259,111 @@ func (s *Settings) applyEnvOverrides() {
 	if v := os.Getenv("CLAUDE_CUSTOM_INSTRUCTIONS"); v != "" {
 		s.CustomInstructions = v
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Settings hot-reload watcher
+// ---------------------------------------------------------------------------
+
+// SettingsChangeCallback is called when settings files change.
+type SettingsChangeCallback func(newSettings *Settings)
+
+// SettingsWatcher polls settings files for changes and invokes a callback
+// when the effective settings have changed. Uses polling (not fsnotify) for
+// maximum portability.
+type SettingsWatcher struct {
+	projectDir string
+	interval   time.Duration
+	callback   SettingsChangeCallback
+	stop       chan struct{}
+	mu         sync.Mutex
+	lastHash   string
+	running    bool
+}
+
+// NewSettingsWatcher creates a watcher that checks for settings changes every interval.
+// Default interval is 5 seconds if zero.
+func NewSettingsWatcher(projectDir string, interval time.Duration, cb SettingsChangeCallback) *SettingsWatcher {
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
+	return &SettingsWatcher{
+		projectDir: projectDir,
+		interval:   interval,
+		callback:   cb,
+		stop:       make(chan struct{}),
+	}
+}
+
+// Start begins the polling loop in a background goroutine.
+func (w *SettingsWatcher) Start() {
+	w.mu.Lock()
+	if w.running {
+		w.mu.Unlock()
+		return
+	}
+	w.running = true
+	// Capture initial hash.
+	w.lastHash = w.computeHash()
+	w.mu.Unlock()
+
+	go w.pollLoop()
+}
+
+// Stop terminates the polling loop.
+func (w *SettingsWatcher) Stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.running {
+		return
+	}
+	w.running = false
+	close(w.stop)
+}
+
+func (w *SettingsWatcher) pollLoop() {
+	ticker := time.NewTicker(w.interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-w.stop:
+			return
+		case <-ticker.C:
+			newHash := w.computeHash()
+			w.mu.Lock()
+			changed := newHash != w.lastHash
+			if changed {
+				w.lastHash = newHash
+			}
+			w.mu.Unlock()
+
+			if changed && w.callback != nil {
+				settings, err := LoadSettings(w.projectDir)
+				if err == nil && settings != nil {
+					w.callback(settings)
+				}
+			}
+		}
+	}
+}
+
+// computeHash creates a simple hash from file modification times of all settings files.
+func (w *SettingsWatcher) computeHash() string {
+	paths := []string{
+		UserConfigPath(),
+		ProjectConfigPath(w.projectDir),
+		ProjectLocalConfigPath(w.projectDir),
+	}
+
+	var hash string
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil {
+			hash += p + ":absent;"
+		} else {
+			hash += fmt.Sprintf("%s:%d;", p, info.ModTime().UnixNano())
+		}
+	}
+	return hash
 }

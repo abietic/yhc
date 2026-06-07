@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -124,12 +126,23 @@ func DiscoverClaudeMdsWithCache(cwd string, cache *ClaudeMdCache) ([]ClaudeMdFil
 
 	var files []ClaudeMdFile
 
+	// 0. Managed path: /etc/claude-code/CLAUDE.md (organizational policies, highest priority source loaded first)
+	managedPath := "/etc/claude-code/CLAUDE.md"
+	if f := readClaudeMdFile(managedPath, "managed", cache); f != nil {
+		f.Content = processIncludes(f.Content, filepath.Dir(f.Path), nil, 0)
+		files = append(files, *f)
+	}
+
 	// 1. User home: ~/.claude/CLAUDE.md
 	if home, err := os.UserHomeDir(); err == nil {
 		userPath := filepath.Join(home, ".claude", "CLAUDE.md")
 		if f := readClaudeMdFile(userPath, "user", cache); f != nil {
+			f.Content = processIncludes(f.Content, filepath.Dir(f.Path), nil, 0)
 			files = append(files, *f)
 		}
+		// User rules: ~/.claude/rules/*.md
+		userRules := loadRulesDir(filepath.Join(home, ".claude", "rules"), "user-rule", cache)
+		files = append(files, userRules...)
 	}
 
 	// 2. Parent directories: walk from root toward CWD.
@@ -139,11 +152,19 @@ func DiscoverClaudeMdsWithCache(cwd string, cache *ClaudeMdCache) ([]ClaudeMdFil
 		// CLAUDE.md in parent dir
 		parentPath := filepath.Join(dir, "CLAUDE.md")
 		if f := readClaudeMdFile(parentPath, "parent", cache); f != nil {
+			f.Content = processIncludes(f.Content, filepath.Dir(f.Path), nil, 0)
+			files = append(files, *f)
+		}
+		// CLAUDE.local.md in parent dir
+		parentLocalPath := filepath.Join(dir, "CLAUDE.local.md")
+		if f := readClaudeMdFile(parentLocalPath, "parent-local", cache); f != nil {
+			f.Content = processIncludes(f.Content, filepath.Dir(f.Path), nil, 0)
 			files = append(files, *f)
 		}
 		// .claude/CLAUDE.md in parent dir
 		parentDotPath := filepath.Join(dir, ".claude", "CLAUDE.md")
 		if f := readClaudeMdFile(parentDotPath, "parent", cache); f != nil {
+			f.Content = processIncludes(f.Content, filepath.Dir(f.Path), nil, 0)
 			files = append(files, *f)
 		}
 	}
@@ -151,14 +172,32 @@ func DiscoverClaudeMdsWithCache(cwd string, cache *ClaudeMdCache) ([]ClaudeMdFil
 	// 3. Project .claude dir: <cwd>/.claude/CLAUDE.md
 	dotClaudePath := filepath.Join(absCwd, ".claude", "CLAUDE.md")
 	if f := readClaudeMdFile(dotClaudePath, "project-dot-claude", cache); f != nil {
+		f.Content = processIncludes(f.Content, filepath.Dir(f.Path), nil, 0)
 		files = append(files, *f)
 	}
 
 	// 4. Project root: <cwd>/CLAUDE.md (highest priority — loaded last)
 	projectPath := filepath.Join(absCwd, "CLAUDE.md")
 	if f := readClaudeMdFile(projectPath, "project", cache); f != nil {
+		f.Content = processIncludes(f.Content, filepath.Dir(f.Path), nil, 0)
 		files = append(files, *f)
 	}
+
+	// 5. Project CLAUDE.local.md (private project-level overrides, not committed)
+	projectLocalPath := filepath.Join(absCwd, "CLAUDE.local.md")
+	if f := readClaudeMdFile(projectLocalPath, "project-local", cache); f != nil {
+		f.Content = processIncludes(f.Content, filepath.Dir(f.Path), nil, 0)
+		files = append(files, *f)
+	}
+	dotClaudeLocalPath := filepath.Join(absCwd, ".claude", "CLAUDE.local.md")
+	if f := readClaudeMdFile(dotClaudeLocalPath, "project-local", cache); f != nil {
+		f.Content = processIncludes(f.Content, filepath.Dir(f.Path), nil, 0)
+		files = append(files, *f)
+	}
+
+	// 6. Project rules: <cwd>/.claude/rules/*.md
+	projectRules := loadRulesDir(filepath.Join(absCwd, ".claude", "rules"), "project-rule", cache)
+	files = append(files, projectRules...)
 
 	return files, nil
 }
@@ -333,13 +372,147 @@ func sourceDescription(source string) string {
 		return " (project instructions, checked into the codebase)"
 	case "project-dot-claude":
 		return " (project instructions, checked into the codebase)"
+	case "project-local":
+		return " (project-local private instructions, not committed)"
 	case "user":
 		return " (user's private global instructions for all projects)"
+	case "user-rule":
+		return " (user rule)"
+	case "project-rule":
+		return " (project rule)"
 	case "parent":
 		return " (project instructions from parent directory)"
+	case "parent-local":
+		return " (private instructions from parent directory)"
+	case "managed":
+		return " (organizational managed instructions)"
 	case "agent":
 		return " (agent definition)"
 	default:
 		return ""
 	}
+}
+
+// --- @include directive processing ---
+
+// includeRe matches @include directives outside code blocks.
+// Format: @include ./relative/path or @include /absolute/path
+var includeRe = regexp.MustCompile(`(?m)^@include\s+(.+)$`)
+
+// maxIncludeDepth prevents infinite recursion.
+const maxIncludeDepth = 5
+
+// processIncludes resolves @include directives in content, replacing them with
+// the content of the referenced file. Handles recursion up to maxIncludeDepth
+// levels and detects cycles via the visited set.
+// Mirrors the reference implementation's @include handling in CLAUDE.md files.
+func processIncludes(content string, baseDir string, visited map[string]bool, depth int) string {
+	if depth >= maxIncludeDepth {
+		return content
+	}
+	if visited == nil {
+		visited = make(map[string]bool)
+	}
+
+	// Skip @include directives that appear inside fenced code blocks.
+	lines := strings.Split(content, "\n")
+	var result strings.Builder
+	inCodeBlock := false
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+
+		// Track code fence boundaries.
+		if strings.HasPrefix(trimmed, "```") {
+			inCodeBlock = !inCodeBlock
+			result.WriteString(line)
+			result.WriteByte('\n')
+			continue
+		}
+
+		// Only process @include outside code blocks.
+		if !inCodeBlock && includeRe.MatchString(line) {
+			matches := includeRe.FindStringSubmatch(line)
+			if len(matches) >= 2 {
+				includePath := strings.TrimSpace(matches[1])
+				resolved := resolveIncludePath(includePath, baseDir)
+
+				if resolved != "" && !visited[resolved] {
+					visited[resolved] = true
+					includeContent, err := os.ReadFile(resolved)
+					if err == nil {
+						// Recursively process includes in the included file.
+						processed := processIncludes(
+							string(includeContent),
+							filepath.Dir(resolved),
+							visited,
+							depth+1,
+						)
+						result.WriteString(processed)
+						if !strings.HasSuffix(processed, "\n") {
+							result.WriteByte('\n')
+						}
+						continue
+					}
+				}
+				// If include failed (file not found, cycle, etc.), leave directive as-is.
+			}
+		}
+
+		result.WriteString(line)
+		result.WriteByte('\n')
+	}
+
+	// Trim trailing newline to avoid double-newline accumulation.
+	out := result.String()
+	if strings.HasSuffix(out, "\n") && !strings.HasSuffix(content, "\n") {
+		out = out[:len(out)-1]
+	}
+	return out
+}
+
+// resolveIncludePath resolves an include path relative to a base directory.
+// Supports both relative (./path, ../path) and absolute paths.
+func resolveIncludePath(includePath, baseDir string) string {
+	if includePath == "" {
+		return ""
+	}
+	if filepath.IsAbs(includePath) {
+		return filepath.Clean(includePath)
+	}
+	return filepath.Clean(filepath.Join(baseDir, includePath))
+}
+
+// --- Rules directory loading ---
+
+// loadRulesDir loads all .md files from a rules directory in alphabetical order.
+// Each file becomes a separate ClaudeMdFile entry. Mirrors the reference
+// implementation's .claude/rules/ loading.
+func loadRulesDir(dir string, source string, cache *ClaudeMdCache) []ClaudeMdFile {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+
+	// Sort entries alphabetically for deterministic ordering.
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Name() < entries[j].Name()
+	})
+
+	var files []ClaudeMdFile
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		if !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		fullPath := filepath.Join(dir, entry.Name())
+		if f := readClaudeMdFile(fullPath, source, cache); f != nil {
+			// Process includes within rule files too.
+			f.Content = processIncludes(f.Content, filepath.Dir(f.Path), nil, 0)
+			files = append(files, *f)
+		}
+	}
+	return files
 }

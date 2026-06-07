@@ -18,6 +18,45 @@ type ModelCapabilities struct {
 	IsFirstParty       bool    // Anthropic model
 	CostPerInputToken  float64 // USD per token (for budget tracking)
 	CostPerOutputToken float64 // USD per token
+	// DeprecatedAt indicates when this model was deprecated (zero = not deprecated).
+	DeprecatedAt string
+	// Successor is the recommended replacement model when deprecated.
+	Successor string
+}
+
+// IsDeprecated returns true if this model has been marked as deprecated.
+func (c *ModelCapabilities) IsDeprecated() bool {
+	return c.DeprecatedAt != ""
+}
+
+// SubagentModelFor returns a smaller/cheaper model suitable for sub-agent usage.
+// Read-only agents (Explore, Plan) use Haiku by default; others use the parent model.
+func SubagentModelFor(parentModel string, agentType string) string {
+	switch strings.ToLower(agentType) {
+	case "explore", "plan":
+		// Prefer the cheapest capable model for read-only agents.
+		return "claude-haiku-4-5-20251001"
+	default:
+		// General-purpose sub-agents inherit the parent model.
+		return parentModel
+	}
+}
+
+// CheckDeprecation returns a deprecation warning message if the model is deprecated,
+// or empty string if the model is current.
+func CheckDeprecation(modelName string) string {
+	cap := GetCapabilities(modelName)
+	if !cap.IsDeprecated() {
+		return ""
+	}
+	msg := "Model " + modelName + " was deprecated"
+	if cap.DeprecatedAt != "" {
+		msg += " on " + cap.DeprecatedAt
+	}
+	if cap.Successor != "" {
+		msg += ". Consider switching to: " + cap.Successor
+	}
+	return msg
 }
 
 // API limits from the Anthropic API reference.
