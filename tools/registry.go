@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"sort"
 
 	"github.com/cloudwego/eino/schema"
@@ -16,8 +17,10 @@ type Registry struct {
 type ToolImpl struct {
 	Info              *schema.ToolInfo
 	Execute           func(input string) (string, error)
+	ExecuteCtx        func(ctx context.Context, input string) (string, error) // optional, takes precedence when set
 	IsConcurrencySafe func(input map[string]any) bool
-	SkipResultBudget  bool // if true, results from this tool are never truncated
+	SkipResultBudget  bool     // if true, results from this tool are never truncated
+	Aliases           []string // alternative names this tool can be looked up by
 }
 
 // NewRegistry creates an empty tool registry.
@@ -34,6 +37,12 @@ func (r *Registry) Register(impl ToolImpl) {
 		r.order = append(r.order, impl.Info.Name)
 	}
 	r.tools[impl.Info.Name] = impl
+	// Register aliases pointing to the same tool.
+	for _, alias := range impl.Aliases {
+		if alias != "" && alias != impl.Info.Name {
+			r.tools[alias] = impl
+		}
+	}
 }
 
 // Get returns a tool implementation by name.
@@ -73,14 +82,46 @@ func RegisterDefaults(r *Registry) {
 		NotebookEditTool(),
 		ScheduleCronTool(),
 		ScheduleWakeupTool(),
+		BashOutputTool(),
+		KillShellTool(),
 		TeamCreateTool(),
 		TeamDeleteTool(),
 		LSPTool(),
 		MCPTool(),
+		ListMcpResourcesTool(),
+		ReadMcpResourceTool(),
+		BriefTool(),
+		EnterWorktreeTool(),
+		ExitWorktreeTool(),
+		ConfigTool(),
+		McpAuthTool(),
 	} {
 		r.Register(impl)
 	}
 	DefaultRegistry = r
+}
+
+// ToolProgressEvent carries incremental progress from a running tool.
+type ToolProgressEvent struct {
+	ToolName  string
+	ToolUseID string
+	Content   string
+	IsFinal   bool
+}
+
+// progressKeyType is the context key for progress callbacks.
+type progressKeyType struct{}
+
+// WithProgressFn returns a context carrying a tool progress callback.
+func WithProgressFn(ctx context.Context, fn func(ToolProgressEvent)) context.Context {
+	return context.WithValue(ctx, progressKeyType{}, fn)
+}
+
+// EmitProgress sends a progress event if a callback is registered on ctx.
+func EmitProgress(ctx context.Context, evt ToolProgressEvent) {
+	if fn, ok := ctx.Value(progressKeyType{}).(func(ToolProgressEvent)); ok && fn != nil {
+		fn(evt)
+	}
 }
 
 // List returns all registered tool infos in registration order.

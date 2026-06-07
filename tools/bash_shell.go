@@ -140,7 +140,7 @@ func (m *ShellManager) GetOrCreate(id string) (*PersistentShell, error) {
 
 // startShell spawns a new bash process and wires up its stdin/stdout/stderr.
 func (m *ShellManager) startShell(id string) (*PersistentShell, error) {
-	cmd := exec.Command("bash", "--noediting", "--noprofile", "--norc", "-i")
+	cmd := exec.Command("bash", "--noediting", "--noprofile", "--norc")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	stdinPipe, err := cmd.StdinPipe()
@@ -310,60 +310,67 @@ func (m *ShellManager) Execute(ctx context.Context, shellID string, command stri
 		return nil, fmt.Errorf("write to shell: %w", err)
 	}
 
-	// Read output between sentinels
-	var output strings.Builder
-	inOutput := false
-	exitCode := 0
-	timedOut := false
-
-	// Channel to receive lines from the reader goroutine
-	type lineResult struct {
-		line string
-		err  error
+	// Read output between sentinels using a dedicated goroutine that
+	// terminates cleanly once the end sentinel is found.
+	type readResult struct {
+		output   string
+		exitCode int
+		err      error
 	}
-	lineCh := make(chan lineResult, 1)
+	resultCh := make(chan readResult, 1)
 
 	go func() {
+		var output strings.Builder
+		inOutput := false
+		exitCode := 0
+
 		for {
-			line, err := shell.stdout.ReadString('\n')
-			lineCh <- lineResult{line: line, err: err}
-			if err != nil {
+			line, readErr := shell.stdout.ReadString('\n')
+			if line != "" {
+				line = strings.TrimRight(line, "\n\r")
+
+				if strings.Contains(line, startMarker) {
+					inOutput = true
+					continue
+				}
+
+				if strings.Contains(line, endMarker) {
+					exitCode = parseExitCode(line, endMarker)
+					resultCh <- readResult{output: output.String(), exitCode: exitCode}
+					return
+				}
+
+				if inOutput {
+					if output.Len() > 0 {
+						output.WriteByte('\n')
+					}
+					output.WriteString(line)
+				}
+			}
+
+			if readErr != nil {
+				resultCh <- readResult{err: readErr}
 				return
 			}
 		}
 	}()
 
-readLoop:
-	for {
-		select {
-		case <-ctx.Done():
-			timedOut = true
-			break readLoop
-		case lr := <-lineCh:
-			if lr.err != nil {
-				shell.running = false
-				break readLoop
-			}
-			line := strings.TrimRight(lr.line, "\n\r")
+	// Wait for either result or context cancellation.
+	var output string
+	exitCode := 0
+	timedOut := false
 
-			if strings.Contains(line, startMarker) {
-				inOutput = true
-				continue
-			}
-
-			if strings.Contains(line, endMarker) {
-				// Parse exit code from: ___SENTINEL_END_<uuid>_<exitcode>___
-				exitCode = parseExitCode(line, endMarker)
-				break readLoop
-			}
-
-			if inOutput {
-				if output.Len() > 0 {
-					output.WriteByte('\n')
-				}
-				output.WriteString(line)
-			}
+	select {
+	case <-ctx.Done():
+		timedOut = true
+		output = "(command timed out)"
+	case res := <-resultCh:
+		if res.err != nil {
+			shell.running = false
+			return nil, fmt.Errorf("read from shell: %w", res.err)
 		}
+		output = res.output
+		exitCode = res.exitCode
 	}
 
 	duration := time.Since(start)
@@ -379,7 +386,7 @@ readLoop:
 	stderr := getStderrBuffer(shellID)
 
 	return &ShellResult{
-		Stdout:   output.String(),
+		Stdout:   output,
 		Stderr:   stderr,
 		ExitCode: exitCode,
 		CWD:      cwd,

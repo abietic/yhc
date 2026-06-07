@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"os"
 	"testing"
 )
@@ -56,6 +57,9 @@ func TestEditTool(t *testing.T) {
 	path := dir + "/test.txt"
 	_ = os.WriteFile(path, []byte("hello world"), 0o644)
 
+	// Register the file as read (required by file-read guard).
+	RecordFileRead(path, false)
+
 	edit := EditTool()
 	if edit.Execute == nil {
 		t.Fatal("EditTool has no Execute function")
@@ -80,6 +84,9 @@ func TestEditToolDuplicateFails(t *testing.T) {
 	path := dir + "/test.txt"
 	_ = os.WriteFile(path, []byte("hello world world"), 0o644)
 
+	// Register the file as read (required by file-read guard).
+	RecordFileRead(path, false)
+
 	edit := EditTool()
 	_, err := edit.Execute(`{"file_path": "` + path + `", "old_string": "world", "new_string": "x"}`)
 	if err == nil {
@@ -89,11 +96,17 @@ func TestEditToolDuplicateFails(t *testing.T) {
 
 func TestBashTool(t *testing.T) {
 	bash := BashTool()
-	if bash.Execute == nil {
+	if bash.Execute == nil && bash.ExecuteCtx == nil {
 		t.Fatal("BashTool has no Execute function")
 	}
 
-	result, err := bash.Execute(`{"command": "echo hello"}`)
+	var result string
+	var err error
+	if bash.ExecuteCtx != nil {
+		result, err = bash.ExecuteCtx(context.Background(), `{"command": "echo hello"}`)
+	} else {
+		result, err = bash.Execute(`{"command": "echo hello"}`)
+	}
 	if err != nil {
 		t.Fatalf("BashTool failed: %v", err)
 	}
@@ -114,7 +127,7 @@ func TestRegisterDefaults(t *testing.T) {
 			t.Errorf("tool %q not found in registry", name)
 			continue
 		}
-		if impl.Execute == nil && !noExec[name] {
+		if impl.Execute == nil && impl.ExecuteCtx == nil && !noExec[name] {
 			t.Errorf("tool %q has no Execute function", name)
 		}
 	}

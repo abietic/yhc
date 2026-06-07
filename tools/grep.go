@@ -39,7 +39,7 @@ var vcsDirectoriesToExclude = []string{
 
 const (
 	defaultHeadLimit    = 250
-	maxOutputCharsGrep  = 30000
+	maxOutputCharsGrep  = 20000
 	defaultOutputMode   = "files_with_matches"
 )
 
@@ -62,7 +62,8 @@ Usage:
 				"output_mode": {Type: schema.String, Desc: `Output mode: "content" shows matching lines, "files_with_matches" shows file paths (default), "count" shows match counts.`},
 				"-B":          {Type: schema.Integer, Desc: "Number of lines to show before each match (rg -B). Requires output_mode: \"content\"."},
 				"-A":          {Type: schema.Integer, Desc: "Number of lines to show after each match (rg -A). Requires output_mode: \"content\"."},
-				"-C":          {Type: schema.Integer, Desc: "Number of lines to show before and after each match (rg -C). Requires output_mode: \"content\"."},
+				"-C":          {Type: schema.Integer, Desc: "Number of lines to show before and after each match (rg -C). Requires output_mode: \"content\". Alias for context."},
+				"context":     {Type: schema.Integer, Desc: "Number of lines to show before and after each match (rg -C). Requires output_mode: \"content\", ignored otherwise."},
 				"-n":          {Type: schema.Boolean, Desc: "Show line numbers in output (rg -n). Requires output_mode: \"content\". Defaults to true."},
 				"-i":          {Type: schema.Boolean, Desc: "Case insensitive search (rg -i)"},
 				"type":        {Type: schema.String, Desc: "File type to search (rg --type). Common types: js, py, rust, go, java, etc."},
@@ -76,19 +77,20 @@ Usage:
 		},
 		Execute: func(input string) (string, error) {
 			var params struct {
-				Pattern    string `json:"pattern"`
-				Path       string `json:"path"`
-				Glob       string `json:"glob"`
-				OutputMode string `json:"output_mode"`
-				Before     *int   `json:"-B"`
-				After      *int   `json:"-A"`
-				Context    *int   `json:"-C"`
-				LineNums   *bool  `json:"-n"`
-				CaseInsens *bool  `json:"-i"`
-				Type       string `json:"type"`
-				HeadLimit  *int   `json:"head_limit"`
-				Offset     *int   `json:"offset"`
-				Multiline  *bool  `json:"multiline"`
+				Pattern       string `json:"pattern"`
+				Path          string `json:"path"`
+				Glob          string `json:"glob"`
+				OutputMode    string `json:"output_mode"`
+				Before        *int   `json:"-B"`
+				After         *int   `json:"-A"`
+				ContextC      *int   `json:"-C"`
+				ContextAlias  *int   `json:"context"`
+				LineNums      *bool  `json:"-n"`
+				CaseInsens    *bool  `json:"-i"`
+				Type          string `json:"type"`
+				HeadLimit     *int   `json:"head_limit"`
+				Offset        *int   `json:"offset"`
+				Multiline     *bool  `json:"multiline"`
 			}
 			if err := json.Unmarshal([]byte(input), &params); err != nil {
 				return "", fmt.Errorf("grep: invalid params: %w", err)
@@ -158,10 +160,12 @@ Usage:
 				args = append(args, "-n")
 			}
 
-			// Context flags (only for content mode)
+			// Context flags (only for content mode). context takes precedence over -C.
 			if outputMode == "content" {
-				if params.Context != nil {
-					args = append(args, "-C", strconv.Itoa(*params.Context))
+				if params.ContextAlias != nil {
+					args = append(args, "-C", strconv.Itoa(*params.ContextAlias))
+				} else if params.ContextC != nil {
+					args = append(args, "-C", strconv.Itoa(*params.ContextC))
 				} else {
 					if params.Before != nil {
 						args = append(args, "-B", strconv.Itoa(*params.Before))
@@ -276,7 +280,7 @@ Usage:
 
 			// Truncate if too long
 			if len(result) > maxOutputCharsGrep {
-				result = result[:maxOutputCharsGrep] + "\n\n[Output truncated at 30000 characters]"
+				result = result[:maxOutputCharsGrep] + "\n\n[Output truncated at 20000 characters]"
 			}
 
 			return result, nil

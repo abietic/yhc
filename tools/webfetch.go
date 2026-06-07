@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -18,6 +20,10 @@ const (
 	webFetchTimeout          = 30 * time.Second
 	webFetchUserAgent        = "Mozilla/5.0 (compatible; EinoAgent/1.0)"
 )
+
+// WebFetchSideModel is the model used for AI processing mode in WebFetch.
+// Set this at startup to enable AI summarization of fetched content.
+var WebFetchSideModel model.BaseChatModel
 
 func WebFetchTool() ToolImpl {
 	return ToolImpl{
@@ -36,8 +42,8 @@ func WebFetchTool() ToolImpl {
 				"  - Results may be summarized if the content is very large (in AI processing mode)\n" +
 				"  - When a URL redirects to a different host, the tool will inform you and provide the redirect URL",
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
-				"uri":      {Type: schema.String, Desc: "The URL to fetch content from", Required: true},
-				"prompt":   {Type: schema.String, Desc: "The prompt to run on the fetched content (required in AI processing mode, ignored in raw content mode)"},
+				"url":      {Type: schema.String, Desc: "The URL to fetch content from", Required: true},
+				"prompt":   {Type: schema.String, Desc: "The prompt to run on the fetched content", Required: true},
 				"raw_mode": {Type: schema.Boolean, Desc: "Set to true to return raw content without AI processing. Defaults to false (AI processing mode)"},
 			}),
 		},
@@ -50,7 +56,7 @@ func WebFetchTool() ToolImpl {
 
 func executeWebFetch(input string) (string, error) {
 	var params struct {
-		URI     string `json:"uri"`
+		URI     string `json:"url"`
 		Prompt  string `json:"prompt"`
 		RawMode *bool  `json:"raw_mode"`
 	}
@@ -58,7 +64,10 @@ func executeWebFetch(input string) (string, error) {
 		return "", fmt.Errorf("webfetch: invalid params: %w", err)
 	}
 	if params.URI == "" {
-		return "", fmt.Errorf("webfetch: uri is required")
+		return "", fmt.Errorf("webfetch: url is required")
+	}
+	if params.Prompt == "" {
+		return "", fmt.Errorf("webfetch: prompt is required")
 	}
 
 	rawMode := params.RawMode != nil && *params.RawMode
@@ -97,22 +106,35 @@ func executeWebFetch(input string) (string, error) {
 		return text, nil
 	}
 
-	// AI processing mode: for now return content with a note.
-	// In the full implementation, this would pass to a secondary model with the prompt.
-	if params.Prompt == "" {
-		return text, nil
+	// If no side model configured, fall back to returning content with prompt context.
+	if WebFetchSideModel == nil {
+		var result strings.Builder
+		result.WriteString("Content fetched from: ")
+		result.WriteString(finalURL)
+		result.WriteString("\n\n")
+		result.WriteString("Prompt: ")
+		result.WriteString(params.Prompt)
+		result.WriteString("\n\n")
+		result.WriteString("--- Page Content ---\n\n")
+		result.WriteString(text)
+		return result.String(), nil
 	}
 
-	var result strings.Builder
-	result.WriteString("Content fetched from: ")
-	result.WriteString(finalURL)
-	result.WriteString("\n\n")
-	result.WriteString("Prompt: ")
-	result.WriteString(params.Prompt)
-	result.WriteString("\n\n")
-	result.WriteString("--- Page Content ---\n\n")
-	result.WriteString(text)
-	return result.String(), nil
+	// Call the side model with the fetched content and user prompt.
+	aiResult, err := webFetchAIProcess(params.Prompt, text, finalURL)
+	if err != nil {
+		// On model failure, fall back to raw content with prompt.
+		var result strings.Builder
+		result.WriteString("Content fetched from: ")
+		result.WriteString(finalURL)
+		result.WriteString("\n\n(AI processing failed: ")
+		result.WriteString(err.Error())
+		result.WriteString(")\n\n--- Page Content ---\n\n")
+		result.WriteString(text)
+		return result.String(), nil
+	}
+
+	return aiResult, nil
 }
 
 // normalizeURL validates and normalizes the URL, upgrading http to https.
@@ -275,3 +297,42 @@ var (
 	reTag          = regexp.MustCompile(`<[^>]+>`)
 	reMultiNewline = regexp.MustCompile(`\n{3,}`)
 )
+
+// webFetchAIProcess calls the side model to analyze/summarize fetched content.
+func webFetchAIProcess(prompt, content, sourceURL string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	// Trim content for the model context window (keep ~50KB for the model).
+	const maxContentForModel = 50000
+	modelContent := content
+	if len(modelContent) > maxContentForModel {
+		modelContent = modelContent[:maxContentForModel] + "\n\n[...content truncated for processing...]"
+	}
+
+	systemMsg := &schema.Message{
+		Role: schema.System,
+		Content: "You are a content analysis assistant. The user will provide web page content and a question/prompt. " +
+			"Analyze the content and provide a focused, concise answer to the user's prompt. " +
+			"Only include information that is directly relevant to what was asked.",
+	}
+
+	userMsg := &schema.Message{
+		Role: schema.User,
+		Content: fmt.Sprintf("Source URL: %s\n\nUser's prompt: %s\n\n--- Web Page Content ---\n\n%s",
+			sourceURL, prompt, modelContent),
+	}
+
+	messages := []*schema.Message{systemMsg, userMsg}
+
+	resp, err := WebFetchSideModel.Generate(ctx, messages)
+	if err != nil {
+		return "", fmt.Errorf("model call failed: %w", err)
+	}
+
+	if resp == nil || resp.Content == "" {
+		return "", fmt.Errorf("model returned empty response")
+	}
+
+	return resp.Content, nil
+}
