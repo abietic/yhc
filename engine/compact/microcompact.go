@@ -1,8 +1,12 @@
 package compact
 
 import (
+	"encoding/json"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -347,4 +351,287 @@ func cloneMessages(messages []*schema.Message) []*schema.Message {
 	out := make([]*schema.Message, len(messages))
 	copy(out, messages)
 	return out
+}
+
+// --- Time-based microcompact ---
+// Mirrors reference microCompact.ts maybeTimeBasedMicrocompact.
+
+// compactableTools is the set of tools whose results can be cleared by
+// time-based microcompact. Mirrors COMPACTABLE_TOOLS in microCompact.ts.
+var compactableTools = map[string]bool{
+	"Read":      true,
+	"Bash":      true,
+	"Grep":      true,
+	"Glob":      true,
+	"WebSearch": true,
+	"WebFetch":  true,
+	"Edit":      true,
+	"Write":     true,
+}
+
+const timeBasedMCClearedMessage = "[Old tool result content cleared]"
+
+// TimeBasedMCConfig holds configuration for time-based microcompact.
+type TimeBasedMCConfig struct {
+	Enabled             bool
+	GapThresholdMinutes int // default 60
+	KeepRecent          int // default 5
+}
+
+// getTimeBasedMCConfig reads config from environment or returns defaults.
+func getTimeBasedMCConfig() TimeBasedMCConfig {
+	cfg := TimeBasedMCConfig{
+		Enabled:             true,
+		GapThresholdMinutes: 60,
+		KeepRecent:          5,
+	}
+
+	if v := os.Getenv("TIME_BASED_MC_ENABLED"); v == "false" || v == "0" {
+		cfg.Enabled = false
+	}
+	if v := os.Getenv("TIME_BASED_MC_GAP_MINUTES"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.GapThresholdMinutes = n
+		}
+	}
+	if v := os.Getenv("TIME_BASED_MC_KEEP_RECENT"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 {
+			cfg.KeepRecent = n
+		}
+	}
+	return cfg
+}
+
+// TimeBasedMicrocompact clears old tool results when the time gap between
+// the last assistant message and now exceeds a threshold. Only tool results
+// from compactableTools are affected. The most recent N tool results are kept.
+// Mirrors reference microCompact.ts maybeTimeBasedMicrocompact.
+func TimeBasedMicrocompact(messages []*schema.Message, querySource string) *MicroCompactResult {
+	cfg := getTimeBasedMCConfig()
+	if !cfg.Enabled {
+		return nil
+	}
+
+	// Only fire for main REPL threads (mirrors prefix check on "repl_main_thread").
+	if !strings.HasPrefix(querySource, "repl_main_thread") && querySource != "main" {
+		return nil
+	}
+
+	// Find last assistant message timestamp.
+	var lastAssistantTime time.Time
+	for i := len(messages) - 1; i >= 0; i-- {
+		msg := messages[i]
+		if msg == nil || msg.Role != schema.Assistant {
+			continue
+		}
+		if msg.Extra != nil {
+			if ts, ok := msg.Extra["timestamp"].(float64); ok && ts > 0 {
+				lastAssistantTime = time.UnixMilli(int64(ts))
+				break
+			}
+			if ts, ok := msg.Extra["timestamp"].(int64); ok && ts > 0 {
+				lastAssistantTime = time.UnixMilli(ts)
+				break
+			}
+		}
+		break // found assistant but no timestamp
+	}
+
+	if lastAssistantTime.IsZero() {
+		return nil
+	}
+
+	gapMinutes := time.Since(lastAssistantTime).Minutes()
+	if gapMinutes < float64(cfg.GapThresholdMinutes) {
+		return nil
+	}
+
+	// Collect all compactable tool_use IDs in encounter order.
+	var compactableIDs []string
+	for _, msg := range messages {
+		if msg == nil || msg.Role != schema.Assistant {
+			continue
+		}
+		for _, tc := range msg.ToolCalls {
+			if compactableTools[tc.Function.Name] {
+				compactableIDs = append(compactableIDs, tc.ID)
+			}
+		}
+	}
+
+	if len(compactableIDs) == 0 {
+		return nil
+	}
+
+	// Keep the most recent N tool IDs.
+	keepRecent := cfg.KeepRecent
+	if keepRecent < 1 {
+		keepRecent = 1
+	}
+	keepSet := make(map[string]bool)
+	startKeep := len(compactableIDs) - keepRecent
+	if startKeep < 0 {
+		startKeep = 0
+	}
+	for _, id := range compactableIDs[startKeep:] {
+		keepSet[id] = true
+	}
+
+	// Build clear set.
+	clearSet := make(map[string]bool)
+	for _, id := range compactableIDs {
+		if !keepSet[id] {
+			clearSet[id] = true
+		}
+	}
+
+	if len(clearSet) == 0 {
+		return nil
+	}
+
+	// Walk messages and clear tool results in clearSet.
+	result := cloneMessages(messages)
+	tokensSaved := 0
+	for i, msg := range result {
+		if msg == nil || msg.Role != schema.Tool {
+			continue
+		}
+		toolCallID := msg.ToolCallID
+		if toolCallID == "" {
+			// Try to extract from Extra.
+			if msg.Extra != nil {
+				if id, ok := msg.Extra["tool_call_id"].(string); ok {
+					toolCallID = id
+				}
+			}
+		}
+		if !clearSet[toolCallID] {
+			continue
+		}
+
+		oldTokens := roughTextTokens(msg.Content)
+		clone := *msg
+		clone.Content = timeBasedMCClearedMessage
+		if msg.Extra != nil {
+			clone.Extra = make(map[string]any, len(msg.Extra)+1)
+			for k, v := range msg.Extra {
+				clone.Extra[k] = v
+			}
+		} else {
+			clone.Extra = make(map[string]any, 1)
+		}
+		clone.Extra["time_based_mc_cleared"] = true
+		result[i] = &clone
+		tokensSaved += oldTokens - roughTextTokens(timeBasedMCClearedMessage)
+	}
+
+	if tokensSaved <= 0 {
+		return nil
+	}
+
+	return &MicroCompactResult{
+		Messages:    result,
+		TokensFreed: tokensSaved,
+		Applied:     true,
+	}
+}
+
+// extractToolCallIDFromToolResult tries to get a tool_call_id from a tool result
+// message. In the TS reference, tool results have a tool_use_id field.
+func extractToolCallIDFromToolResult(msg *schema.Message) string {
+	if msg.ToolCallID != "" {
+		return msg.ToolCallID
+	}
+	if msg.Extra == nil {
+		return ""
+	}
+	if id, ok := msg.Extra["tool_use_id"].(string); ok {
+		return id
+	}
+	if id, ok := msg.Extra["tool_call_id"].(string); ok {
+		return id
+	}
+	return ""
+}
+
+// extractToolName extracts the tool name from a tool_result message's Extra
+// metadata or from a preceding assistant tool_call.
+func extractToolName(msg *schema.Message) string {
+	if msg.Extra == nil {
+		return ""
+	}
+	if name, ok := msg.Extra["tool_name"].(string); ok {
+		return name
+	}
+	return ""
+}
+
+// findToolCallName searches messages for the tool_call with the given ID
+// and returns its function name.
+func findToolCallName(messages []*schema.Message, toolCallID string) string {
+	if toolCallID == "" {
+		return ""
+	}
+	for _, msg := range messages {
+		if msg == nil || msg.Role != schema.Assistant {
+			continue
+		}
+		for _, tc := range msg.ToolCalls {
+			if tc.ID == toolCallID {
+				return tc.Function.Name
+			}
+		}
+	}
+	return ""
+}
+
+// parseToolCallIDsFromAssistant extracts all tool_call IDs from assistant
+// messages that reference compactable tools. Used for batch lookups.
+func parseToolCallIDsFromAssistant(messages []*schema.Message) map[string]string {
+	result := make(map[string]string)
+	for _, msg := range messages {
+		if msg == nil || msg.Role != schema.Assistant {
+			continue
+		}
+		for _, tc := range msg.ToolCalls {
+			result[tc.ID] = tc.Function.Name
+		}
+	}
+	return result
+}
+
+// isCompactableToolResult checks whether a tool result message's corresponding
+// tool_call is for a compactable tool. Uses Extra metadata first, falls back
+// to searching messages for the tool_call ID.
+func isCompactableToolResult(msg *schema.Message, toolNamesByID map[string]string) bool {
+	if msg.Role != schema.Tool {
+		return false
+	}
+	toolCallID := extractToolCallIDFromToolResult(msg)
+	if toolCallID == "" {
+		return false
+	}
+	name, ok := toolNamesByID[toolCallID]
+	if !ok {
+		// Also check Extra.
+		name = extractToolName(msg)
+	}
+	return compactableTools[name]
+}
+
+// parseJSONToolInput tries to parse JSON input and extract a field value.
+func parseJSONToolInput(input string, field string) string {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(input), &m); err != nil {
+		return ""
+	}
+	raw, ok := m[field]
+	if !ok {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return ""
+	}
+	return s
 }

@@ -239,6 +239,10 @@ type AutoCompactParams struct {
 	SuppressFollowUpQuestions bool
 	// TranscriptPath is included in the summary for reference.
 	TranscriptPath string
+	// PreferPartial enables partial (bidirectional) compaction when possible.
+	// When true and enough messages exist, AutoCompact will compact only the
+	// older half of the conversation, preserving recent messages verbatim.
+	PreferPartial bool
 }
 
 // AutoCompact runs proactive compaction when the conversation approaches
@@ -286,14 +290,35 @@ func AutoCompact(
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		result, err := BuildLLMAutoCompact(ctx, messages, tokenCount, LLMCompactOptions{
+		llmOpts := LLMCompactOptions{
 			ChatModel:                params.ChatModel,
 			ModelName:                modelName,
 			CustomInstructions:       params.CustomInstructions,
 			SuppressFollowUpQuestions: params.SuppressFollowUpQuestions,
 			TranscriptPath:           params.TranscriptPath,
 			IsAutoCompact:            true,
-		})
+		}
+
+		// Try partial compact first when preferred and feasible.
+		// Partial compact preserves recent messages verbatim, compacting only the older half.
+		if params.PreferPartial {
+			pivot := FindPartialCompactPivot(messages)
+			if pivot > 0 {
+				llmOpts.Direction = CompactDirectionUpTo
+				result, err := PartialCompact(ctx, messages, pivot, llmOpts)
+				if err == nil {
+					tracking.Compacted = true
+					tracking.TurnCounter = 0
+					tracking.ConsecutiveFailures = 0
+					return result, 0, tracking
+				}
+				// Partial compact failed — fall through to full compact
+			}
+		}
+
+		// Full LLM compact
+		llmOpts.Direction = CompactDirectionFull
+		result, err := BuildLLMAutoCompact(ctx, messages, tokenCount, llmOpts)
 		if err == nil {
 			tracking.Compacted = true
 			tracking.TurnCounter = 0

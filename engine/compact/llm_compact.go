@@ -36,6 +36,9 @@ type LLMCompactOptions struct {
 	TranscriptPath string
 	// IsAutoCompact distinguishes auto from manual compaction.
 	IsAutoCompact bool
+	// Direction controls which portion of the conversation to compact.
+	// Defaults to CompactDirectionFull if empty.
+	Direction CompactDirection
 }
 
 // LLMCompactResult is the output of an LLM-driven compaction.
@@ -64,8 +67,12 @@ func RunLLMCompact(ctx context.Context, messages []*schema.Message, opts LLMComp
 	// Strip images and prepare for summarization
 	stripped := StripImagesFromMessages(messagesToSummarize)
 
-	// Build the compact prompt
-	compactPrompt := GetCompactPrompt(opts.CustomInstructions)
+	// Build the compact prompt with direction awareness
+	direction := opts.Direction
+	if direction == "" {
+		direction = CompactDirectionFull
+	}
+	compactPrompt := GetCompactPromptWithDirection(direction, opts.CustomInstructions)
 
 	// PTL retry loop
 	var rawSummary string
@@ -144,7 +151,7 @@ func BuildLLMAutoCompact(ctx context.Context, messages []*schema.Message, preCom
 	preserved := buildAutoCompactPreservedTail(messages)
 
 	// Build the summary user message (mirrors reference getCompactUserSummaryMessage)
-	summaryText := GetCompactUserSummaryMessage(llmResult.Summary, opts.SuppressFollowUpQuestions, opts.TranscriptPath)
+	summaryText := GetCompactUserSummaryMessage(llmResult.Summary, opts.SuppressFollowUpQuestions, opts.TranscriptPath, false)
 
 	boundary := &schema.Message{
 		Role:    schema.System,
@@ -178,4 +185,154 @@ func BuildLLMAutoCompact(ctx context.Context, messages []*schema.Message, preCom
 		Attachments:               nil,
 		HookResults:               nil,
 	}, nil
+}
+
+// PartialCompact compacts a subset of messages around a pivot index.
+// Direction controls which side gets compacted:
+//   - CompactDirectionUpTo: compact messages[0:pivot], keep messages[pivot:] verbatim
+//   - CompactDirectionFrom: keep messages[0:pivot], compact messages[pivot:]
+//
+// Mirrors the reference's partial compaction in compact/compact.ts.
+func PartialCompact(ctx context.Context, messages []*schema.Message, pivot int, opts LLMCompactOptions) (*AutoCompactResult, error) {
+	if pivot <= 0 || pivot >= len(messages) {
+		// Invalid pivot — fall back to full compact
+		opts.Direction = CompactDirectionFull
+		return BuildLLMAutoCompact(ctx, messages, EstimateTokenCount(messages), opts)
+	}
+
+	preCompactTokens := EstimateTokenCount(messages)
+
+	switch opts.Direction {
+	case CompactDirectionUpTo:
+		return partialCompactUpTo(ctx, messages, pivot, preCompactTokens, opts)
+	case CompactDirectionFrom:
+		return partialCompactFrom(ctx, messages, pivot, preCompactTokens, opts)
+	default:
+		opts.Direction = CompactDirectionFull
+		return BuildLLMAutoCompact(ctx, messages, preCompactTokens, opts)
+	}
+}
+
+// partialCompactUpTo compacts messages before the pivot; messages after pivot are kept verbatim.
+func partialCompactUpTo(ctx context.Context, messages []*schema.Message, pivot int, preCompactTokens int, opts LLMCompactOptions) (*AutoCompactResult, error) {
+	toCompact := messages[:pivot]
+	toKeep := messages[pivot:]
+
+	opts.Direction = CompactDirectionUpTo
+	llmResult, err := RunLLMCompact(ctx, toCompact, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	summaryText := GetCompactUserSummaryMessage(llmResult.Summary, opts.SuppressFollowUpQuestions, opts.TranscriptPath, true)
+	boundary := &schema.Message{
+		Role:    schema.System,
+		Content: "",
+		Extra: map[string]any{
+			"subtype": "compact_boundary",
+			"trigger": "partial_compact_up_to",
+		},
+	}
+	summaryMsg := &schema.Message{
+		Role:    schema.User,
+		Content: summaryText,
+		Extra: map[string]any{
+			"subtype": "compact_summary",
+			"trigger": "partial_compact_up_to",
+		},
+	}
+
+	postMessages := make([]*schema.Message, 0, 2+len(toKeep))
+	postMessages = append(postMessages, boundary, summaryMsg)
+	postMessages = append(postMessages, toKeep...)
+	postCompactTokens := EstimateTokenCount(postMessages)
+
+	return &AutoCompactResult{
+		PreCompactTokenCount:      preCompactTokens,
+		PostCompactTokenCount:     postCompactTokens,
+		TruePostCompactTokenCount: postCompactTokens,
+		BoundaryMarker:            boundary,
+		SummaryMessages:           []*schema.Message{summaryMsg},
+		MessagesToKeep:            toKeep,
+	}, nil
+}
+
+// partialCompactFrom compacts messages from the pivot onward; messages before pivot are kept.
+func partialCompactFrom(ctx context.Context, messages []*schema.Message, pivot int, preCompactTokens int, opts LLMCompactOptions) (*AutoCompactResult, error) {
+	toKeep := messages[:pivot]
+	toCompact := messages[pivot:]
+
+	opts.Direction = CompactDirectionFrom
+	llmResult, err := RunLLMCompact(ctx, toCompact, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	summaryText := GetCompactUserSummaryMessage(llmResult.Summary, opts.SuppressFollowUpQuestions, opts.TranscriptPath, false)
+	boundary := &schema.Message{
+		Role:    schema.System,
+		Content: "",
+		Extra: map[string]any{
+			"subtype": "compact_boundary",
+			"trigger": "partial_compact_from",
+		},
+	}
+	summaryMsg := &schema.Message{
+		Role:    schema.User,
+		Content: summaryText,
+		Extra: map[string]any{
+			"subtype": "compact_summary",
+			"trigger": "partial_compact_from",
+		},
+	}
+
+	postMessages := make([]*schema.Message, 0, len(toKeep)+2)
+	postMessages = append(postMessages, toKeep...)
+	postMessages = append(postMessages, boundary, summaryMsg)
+	postCompactTokens := EstimateTokenCount(postMessages)
+
+	return &AutoCompactResult{
+		PreCompactTokenCount:      preCompactTokens,
+		PostCompactTokenCount:     postCompactTokens,
+		TruePostCompactTokenCount: postCompactTokens,
+		BoundaryMarker:            boundary,
+		SummaryMessages:           []*schema.Message{summaryMsg},
+		MessagesToKeep:            toKeep,
+	}, nil
+}
+
+// FindPartialCompactPivot finds a good pivot point for partial compaction.
+// It looks for the midpoint of the conversation, snapping to a message boundary
+// between user turns (preferring to split between a tool result and the next user message).
+// Returns -1 if no good pivot is found.
+func FindPartialCompactPivot(messages []*schema.Message) int {
+	if len(messages) < 6 {
+		return -1 // too few messages for partial compact to be worthwhile
+	}
+
+	mid := len(messages) / 2
+
+	// Search around the midpoint for a good split (user message start).
+	bestPivot := -1
+	bestDist := len(messages)
+	for i := 1; i < len(messages)-1; i++ {
+		if messages[i].Role == schema.User {
+			// Skip meta/attachment messages
+			if messages[i].Extra != nil {
+				if _, ok := messages[i].Extra["is_meta"]; ok {
+					continue
+				}
+			}
+			dist := mid - i
+			if dist < 0 {
+				dist = -dist
+			}
+			if dist < bestDist {
+				bestDist = dist
+				bestPivot = i
+			}
+		}
+	}
+
+	return bestPivot
 }

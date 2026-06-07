@@ -122,10 +122,96 @@ const noToolsTrailer = "\n\nREMINDER: Do NOT call any tools. Respond with plain 
 	"an <analysis> block followed by a <summary> block. " +
 	"Tool calls will be rejected and you will fail the task."
 
+// detailedAnalysisInstructionPartial scopes to "the recent portion".
+const detailedAnalysisInstructionPartial = `Before providing your final summary, wrap your analysis in <analysis> tags to organize your thoughts and ensure you've covered all necessary points. In your analysis process:
+
+1. Chronologically analyze each message and section of the RECENT messages only. For each section thoroughly identify:
+   - The user's explicit requests and intents
+   - Your approach to addressing the user's requests
+   - Key decisions, technical concepts and code patterns
+   - Specific details like:
+     - file names
+     - full code snippets
+     - function signatures
+     - file edits
+   - Errors that you ran into and how you fixed them
+   - Pay special attention to specific user feedback that you received, especially if the user told you to do something differently.
+2. Double-check for technical accuracy and completeness, addressing each required element thoroughly.`
+
+// partialCompactPrompt is used when compacting only the "from" direction
+// (compact messages after a pivot). The earlier messages are retained.
+// Mirrors reference compact/prompt.ts PARTIAL_COMPACT_PROMPT.
+const partialCompactPrompt = `Your task is to create a detailed summary of the RECENT portion of the conversation — the messages that follow earlier retained context. The earlier messages are being kept intact and do NOT need to be summarized.
+This summary should be thorough in capturing technical details, code patterns, and architectural decisions that would be essential for continuing development work without losing context.
+
+` + detailedAnalysisInstructionPartial + `
+
+Your summary should include the following sections:
+
+1. Primary Request and Intent: Capture all of the user's explicit requests and intents in the recent messages
+2. Key Technical Concepts: List all important technical concepts, technologies, and frameworks discussed in recent messages.
+3. Files and Code Sections: Enumerate specific files and code sections examined, modified, or created in recent messages. Pay special attention to the most recent messages and include full code snippets where applicable and include a summary of why this file read or edit is important.
+4. Errors and fixes: List all errors from recent messages that you ran into, and how you fixed them. Pay special attention to specific user feedback that you received, especially if the user told you to do something differently.
+5. Problem Solving: Document problems solved and any ongoing troubleshooting efforts in recent messages.
+6. All user messages: List ALL user messages from the recent portion that are not tool results. These are critical for understanding the users' feedback and changing intent.
+7. Pending Tasks: Outline any pending tasks that you have explicitly been asked to work on.
+8. Current Work: Describe in detail precisely what was being worked on immediately before this summary request, paying special attention to the most recent messages from both user and assistant. Include file names and code snippets where applicable.
+9. Optional Next Step: List the next step that you will take that is related to the most recent work you were doing. IMPORTANT: ensure that this step is DIRECTLY in line with the user's most recent explicit requests, and the task you were working on immediately before this summary request.
+`
+
+// partialCompactUpToPrompt is used when compacting the "up_to" direction
+// (compact messages before a pivot). Newer messages will follow.
+// Mirrors reference compact/prompt.ts PARTIAL_COMPACT_UP_TO_PROMPT.
+const partialCompactUpToPrompt = `Your task is to create a detailed summary of this conversation. This summary will be placed at the start of a continuing session; newer messages that build on this context will follow.
+This summary should be thorough in capturing technical details, code patterns, and architectural decisions that would be essential for continuing development work without losing context.
+
+` + detailedAnalysisInstructionBase + `
+
+Your summary should include the following sections:
+
+1. Primary Request and Intent: Capture all of the user's explicit requests and intents in detail
+2. Key Technical Concepts: List all important technical concepts, technologies, and frameworks discussed.
+3. Files and Code Sections: Enumerate specific files and code sections examined, modified, or created. Pay special attention to the most recent messages and include full code snippets where applicable and include a summary of why this file read or edit is important.
+4. Errors and fixes: List all errors that you ran into, and how you fixed them. Pay special attention to specific user feedback that you received, especially if the user told you to do something differently.
+5. Problem Solving: Document problems solved and any ongoing troubleshooting efforts.
+6. All user messages: List ALL user messages that are not tool results. These are critical for understanding the users' feedback and changing intent.
+7. Pending Tasks: Outline any pending tasks that you have explicitly been asked to work on.
+8. Work Completed: Describe in detail what was accomplished during this conversation.
+9. Context for Continuing Work: Provide essential context that the next set of messages will build upon. Include direct quotes where applicable to preserve exact intent.
+`
+
+// CompactDirection indicates which portion of the conversation to compact.
+type CompactDirection string
+
+const (
+	// CompactDirectionFull compacts the entire conversation.
+	CompactDirectionFull CompactDirection = "full"
+	// CompactDirectionFrom compacts recent messages after retained earlier context.
+	CompactDirectionFrom CompactDirection = "from"
+	// CompactDirectionUpTo compacts earlier messages before newer context.
+	CompactDirectionUpTo CompactDirection = "up_to"
+)
+
 // GetCompactPrompt builds the full compact system+user prompt.
 // Mirrors reference compact/prompt.ts getCompactPrompt.
 func GetCompactPrompt(customInstructions string) string {
-	prompt := noToolsPreamble + baseCompactPrompt
+	return GetCompactPromptWithDirection(CompactDirectionFull, customInstructions)
+}
+
+// GetCompactPromptWithDirection builds the compact prompt for the given direction.
+// Mirrors reference compact/prompt.ts getCompactPrompt with direction parameter.
+func GetCompactPromptWithDirection(direction CompactDirection, customInstructions string) string {
+	var base string
+	switch direction {
+	case CompactDirectionFrom:
+		base = partialCompactPrompt
+	case CompactDirectionUpTo:
+		base = partialCompactUpToPrompt
+	default:
+		base = baseCompactPrompt
+	}
+
+	prompt := noToolsPreamble + base
 	if instr := strings.TrimSpace(customInstructions); instr != "" {
 		prompt += "\n\nAdditional Instructions:\n" + instr
 	}
@@ -158,13 +244,17 @@ func FormatCompactSummary(summary string) string {
 
 // GetCompactUserSummaryMessage formats the final summary message that replaces
 // the compacted history. Mirrors reference getCompactUserSummaryMessage.
-func GetCompactUserSummaryMessage(summary string, suppressFollowUpQuestions bool, transcriptPath string) string {
+func GetCompactUserSummaryMessage(summary string, suppressFollowUpQuestions bool, transcriptPath string, recentMsgsPreserved bool) string {
 	formatted := FormatCompactSummary(summary)
 
 	base := "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\n" + formatted
 
 	if transcriptPath != "" {
 		base += "\n\nIf you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: " + transcriptPath
+	}
+
+	if recentMsgsPreserved {
+		base += "\n\nRecent messages are preserved verbatim."
 	}
 
 	if suppressFollowUpQuestions {

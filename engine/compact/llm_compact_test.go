@@ -70,7 +70,7 @@ func TestFormatCompactSummaryNoTags(t *testing.T) {
 }
 
 func TestGetCompactUserSummaryMessage(t *testing.T) {
-	msg := GetCompactUserSummaryMessage("1. Did stuff", false, "")
+	msg := GetCompactUserSummaryMessage("1. Did stuff", false, "", false)
 	if !strings.Contains(msg, "being continued from a previous conversation") {
 		t.Fatal("expected continuation header")
 	}
@@ -80,14 +80,14 @@ func TestGetCompactUserSummaryMessage(t *testing.T) {
 }
 
 func TestGetCompactUserSummaryMessageSuppressQuestions(t *testing.T) {
-	msg := GetCompactUserSummaryMessage("summary", true, "")
+	msg := GetCompactUserSummaryMessage("summary", true, "", false)
 	if !strings.Contains(msg, "without asking the user any further questions") {
 		t.Fatal("expected suppress questions directive")
 	}
 }
 
 func TestGetCompactUserSummaryMessageWithTranscript(t *testing.T) {
-	msg := GetCompactUserSummaryMessage("summary", false, "/tmp/transcript.jsonl")
+	msg := GetCompactUserSummaryMessage("summary", false, "/tmp/transcript.jsonl", false)
 	if !strings.Contains(msg, "/tmp/transcript.jsonl") {
 		t.Fatal("expected transcript path in message")
 	}

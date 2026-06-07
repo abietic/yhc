@@ -289,7 +289,7 @@ func ReactiveCompact(ctx context.Context, messages []*schema.Message, req *React
 
 		llmResult, err := RunLLMCompact(ctx, toCompact, llmOpts)
 		if err == nil {
-			summaryText = GetCompactUserSummaryMessage(llmResult.Summary, opts.SuppressFollowUpQuestions, opts.TranscriptPath)
+			summaryText = GetCompactUserSummaryMessage(llmResult.Summary, opts.SuppressFollowUpQuestions, opts.TranscriptPath, false)
 			usedLLM = true
 		}
 		// On LLM failure, fall through to deterministic

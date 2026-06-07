@@ -9,11 +9,32 @@ type SnipResult struct {
 	TokensFreed     int
 }
 
+// snipThreshold is the message count above which snipping is triggered.
+// Conversations shorter than this are left untouched.
+const snipThreshold = 40
+
 // SnipCompactIfNeeded snips old messages from long-running conversations.
 // Mirrors query.ts:401-409.
+// Delegates to the real Snip() implementation when the conversation is long enough.
 func SnipCompactIfNeeded(messages []*schema.Message) *SnipResult {
+	// Only attempt snipping on long conversations.
+	if len(messages) < snipThreshold {
+		return &SnipResult{
+			Messages:    messages,
+			TokensFreed: 0,
+		}
+	}
+
+	result, err := Snip(messages)
+	if err != nil || !result.Applied {
+		return &SnipResult{
+			Messages:    messages,
+			TokensFreed: 0,
+		}
+	}
+
 	return &SnipResult{
-		Messages:    messages,
-		TokensFreed: 0,
+		Messages:    result.Messages,
+		TokensFreed: result.TokensFreed,
 	}
 }
