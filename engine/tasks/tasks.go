@@ -3,22 +3,30 @@
 // providing the core task lifecycle (pending → running → completed/failed/cancelled),
 // typed task runners (DreamTask, ShellTask, AgentTask), and a TaskManager for
 // concurrent task management.
-//
-// Current status: structural port with working ShellTask execution.
-// DreamTask and AgentTask Start() methods are placeholders awaiting model/executor wiring.
 package tasks
 
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os/exec"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/google/uuid"
 )
+
+// DreamModelFn is the function signature for the model call used by DreamTask.
+// It takes a context, prompt, and model name, and returns the model's response.
+// This is set at startup to avoid circular imports between tasks and engine.
+var DreamModelFn func(ctx context.Context, prompt string, model string) (string, error)
+
+// AgentExecutorFn is the function signature for sub-agent execution used by AgentTask.
+// It takes a context, prompt, model, max turns, and allowed tools, and returns
+// the agent's output. This is set at startup to avoid circular imports.
+// Mirrors LocalAgentTask execution from the reference implementation.
+var AgentExecutorFn func(ctx context.Context, prompt string, model string, maxTurns int, allowedTools []string) (string, error)
 
 // TaskType identifies the kind of task being executed.
 // Mirrors the reference implementation's task type discriminators.
@@ -30,6 +38,8 @@ const (
 	TaskTypeShell    TaskType = "shell"
 	TaskTypeTeammate TaskType = "teammate"
 	TaskTypeRemote   TaskType = "remote"
+	TaskTypeWorkflow TaskType = "workflow"
+	TaskTypeMonitor  TaskType = "monitor_mcp"
 )
 
 // TaskStatus represents the lifecycle state of a task.
@@ -41,7 +51,19 @@ const (
 	TaskStatusCompleted TaskStatus = "completed"
 	TaskStatusFailed    TaskStatus = "failed"
 	TaskStatusCancelled TaskStatus = "cancelled"
+	TaskStatusKilled    TaskStatus = "killed"
 )
+
+// IsTerminalTaskStatus returns true if the status represents a completed lifecycle.
+// Mirrors the reference's isTerminalTaskStatus guard.
+func IsTerminalTaskStatus(s TaskStatus) bool {
+	switch s {
+	case TaskStatusCompleted, TaskStatusFailed, TaskStatusCancelled, TaskStatusKilled:
+		return true
+	default:
+		return false
+	}
+}
 
 // Task is the interface all task types must implement.
 // It provides lifecycle management (Start/Cancel/Wait) and status inspection.
@@ -75,11 +97,47 @@ type BaseTask struct {
 	result    *TaskResult
 	done      chan struct{}
 	startedAt time.Time
+	// Notified tracks whether the user has been notified about task completion.
+	// Mirrors the reference's TaskStateBase.notified field.
+	Notified bool
+	// ToolUseID is the tool_use ID that spawned this task.
+	ToolUseID string
+}
+
+// taskTypePrefix returns the single-char ID prefix for a task type.
+// Mirrors the reference's type-prefixed ID alphabet.
+func taskTypePrefix(t TaskType) string {
+	switch t {
+	case TaskTypeShell:
+		return "b"
+	case TaskTypeAgent:
+		return "a"
+	case TaskTypeRemote:
+		return "r"
+	case TaskTypeTeammate:
+		return "t"
+	case TaskTypeWorkflow:
+		return "w"
+	case TaskTypeMonitor:
+		return "m"
+	case TaskTypeDream:
+		return "d"
+	default:
+		return "x"
+	}
+}
+
+// generateTaskID creates a type-prefixed random task ID.
+// Mirrors the reference's crypto randomBytes(8) with type prefix.
+func generateTaskID(t TaskType) string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return taskTypePrefix(t) + hex.EncodeToString(b)
 }
 
 func newBaseTask(taskType TaskType) BaseTask {
 	return BaseTask{
-		id:       uuid.New().String(),
+		id:       generateTaskID(taskType),
 		taskType: taskType,
 		status:   TaskStatusPending,
 		done:     make(chan struct{}),
@@ -184,8 +242,8 @@ func NewDreamTask(prompt string, model string) *DreamTask {
 	}
 }
 
-// Start begins dream task execution. Currently a placeholder that completes
-// immediately — real implementation requires model call integration.
+// Start begins dream task execution. Calls the model for background
+// thinking/consolidation if DreamModelFn is configured.
 func (t *DreamTask) Start(ctx context.Context) error {
 	t.mu.Lock()
 	if t.status != TaskStatusPending {
@@ -200,33 +258,43 @@ func (t *DreamTask) Start(ctx context.Context) error {
 
 	go func() {
 		defer cancel()
-		select {
-		case <-ctx.Done():
-			t.mu.Lock()
-			if t.status == TaskStatusRunning {
-				t.status = TaskStatusCancelled
-				t.result = &TaskResult{
-					Error:    ctx.Err(),
-					ExitCode: -1,
-					Duration: time.Since(t.startedAt),
-				}
-				select {
-				case <-t.done:
-				default:
-					close(t.done)
-				}
-			}
-			t.mu.Unlock()
+
+		// If no model function is wired, complete with a note.
+		if DreamModelFn == nil {
+			t.complete(
+				fmt.Sprintf("[dream] prompt=%q model=%s (no model function configured)", t.Prompt, t.Model),
+				nil, 0,
+			)
 			return
-		default:
 		}
-		// TODO: Wire model call for dream/consolidation execution.
-		// For now, complete with a placeholder indicating the dream task ran.
-		t.complete(
-			fmt.Sprintf("[dream] prompt=%q model=%s (placeholder — model call not yet wired)", t.Prompt, t.Model),
-			nil,
-			0,
-		)
+
+		// Call the model for consolidation/thinking.
+		result, err := DreamModelFn(ctx, t.Prompt, t.Model)
+		if err != nil {
+			// Check if cancelled.
+			if ctx.Err() != nil {
+				t.mu.Lock()
+				if t.status == TaskStatusRunning {
+					t.status = TaskStatusCancelled
+					t.result = &TaskResult{
+						Error:    ctx.Err(),
+						ExitCode: -1,
+						Duration: time.Since(t.startedAt),
+					}
+					select {
+					case <-t.done:
+					default:
+						close(t.done)
+					}
+				}
+				t.mu.Unlock()
+				return
+			}
+			t.complete("", err, 1)
+			return
+		}
+
+		t.complete(result, nil, 0)
 	}()
 	return nil
 }
@@ -357,8 +425,9 @@ func NewAgentTask(prompt string, model string) *AgentTask {
 	}
 }
 
-// Start begins agent task execution. Currently a placeholder that completes
-// immediately — real implementation requires sub-agent executor integration.
+// Start begins agent task execution. If AgentExecutorFn is configured, it
+// spawns a real sub-agent; otherwise completes with a placeholder message.
+// Mirrors LocalAgentTask from the reference implementation.
 func (t *AgentTask) Start(ctx context.Context) error {
 	t.mu.Lock()
 	if t.status != TaskStatusPending {
@@ -373,34 +442,45 @@ func (t *AgentTask) Start(ctx context.Context) error {
 
 	go func() {
 		defer cancel()
-		select {
-		case <-ctx.Done():
-			t.mu.Lock()
-			if t.status == TaskStatusRunning {
-				t.status = TaskStatusCancelled
-				t.result = &TaskResult{
-					Error:    ctx.Err(),
-					ExitCode: -1,
-					Duration: time.Since(t.startedAt),
-				}
-				select {
-				case <-t.done:
-				default:
-					close(t.done)
-				}
-			}
-			t.mu.Unlock()
+
+		// If no executor function is wired, complete with a placeholder.
+		if AgentExecutorFn == nil {
+			t.complete(
+				fmt.Sprintf("[agent] prompt=%q model=%s maxTurns=%d tools=%v (executor not configured)",
+					t.AgentPrompt, t.Model, t.MaxTurns, t.AllowedTools),
+				nil,
+				0,
+			)
 			return
-		default:
 		}
-		// TODO: Wire sub-agent executor for real agent task execution.
-		// For now, complete with a placeholder indicating the agent task ran.
-		t.complete(
-			fmt.Sprintf("[agent] prompt=%q model=%s maxTurns=%d tools=%v (placeholder — executor not yet wired)",
-				t.AgentPrompt, t.Model, t.MaxTurns, t.AllowedTools),
-			nil,
-			0,
-		)
+
+		// Execute the sub-agent.
+		result, err := AgentExecutorFn(ctx, t.AgentPrompt, t.Model, t.MaxTurns, t.AllowedTools)
+		if err != nil {
+			// Check if cancelled.
+			if ctx.Err() != nil {
+				t.mu.Lock()
+				if t.status == TaskStatusRunning {
+					t.status = TaskStatusCancelled
+					t.result = &TaskResult{
+						Error:    ctx.Err(),
+						ExitCode: -1,
+						Duration: time.Since(t.startedAt),
+					}
+					select {
+					case <-t.done:
+					default:
+						close(t.done)
+					}
+				}
+				t.mu.Unlock()
+				return
+			}
+			t.complete("", err, 1)
+			return
+		}
+
+		t.complete(result, nil, 0)
 	}()
 	return nil
 }
@@ -520,6 +600,72 @@ func (m *TaskManager) WaitAll(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// StopTask gracefully stops a task by ID with a timeout.
+// If the task does not complete within the timeout, it is forcefully cancelled.
+// Mirrors src/tasks/stopTask.ts.
+func (m *TaskManager) StopTask(id string, timeout time.Duration) error {
+	m.mu.RLock()
+	task, ok := m.tasks[id]
+	m.mu.RUnlock()
+
+	if !ok {
+		return fmt.Errorf("task manager: task %q not found", id)
+	}
+
+	status := task.Status()
+	if IsTerminalTaskStatus(status) {
+		return nil // Already done.
+	}
+
+	// Try graceful cancel.
+	if err := task.Cancel(); err != nil {
+		return err
+	}
+
+	// Wait with timeout for cleanup.
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	_, _ = task.Wait(ctx)
+	return nil
+}
+
+// KillAllShellTasks cancels all running shell tasks.
+// Mirrors src/tasks/LocalShellTask/killShellTasks.ts.
+func (m *TaskManager) KillAllShellTasks() {
+	m.mu.RLock()
+	tasks := make([]Task, 0)
+	for _, t := range m.tasks {
+		if t.Type() == TaskTypeShell && !IsTerminalTaskStatus(t.Status()) {
+			tasks = append(tasks, t)
+		}
+	}
+	m.mu.RUnlock()
+
+	for _, t := range tasks {
+		_ = t.Cancel()
+	}
+}
+
+// Cleanup removes completed/failed/cancelled tasks older than the given age.
+func (m *TaskManager) Cleanup(maxAge time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cutoff := time.Now().Add(-maxAge)
+	for id, t := range m.tasks {
+		if !IsTerminalTaskStatus(t.Status()) {
+			continue
+		}
+		// Use BaseTask startedAt + duration as approximate end time.
+		if bt, ok := t.(*ShellTask); ok && bt.startedAt.Add(maxAge).Before(cutoff) {
+			delete(m.tasks, id)
+		} else if bt, ok := t.(*AgentTask); ok && bt.startedAt.Add(maxAge).Before(cutoff) {
+			delete(m.tasks, id)
+		} else if bt, ok := t.(*DreamTask); ok && bt.startedAt.Add(maxAge).Before(cutoff) {
+			delete(m.tasks, id)
+		}
+	}
 }
 
 // mapToEnvSlice converts a map to KEY=VALUE environment variable slice.

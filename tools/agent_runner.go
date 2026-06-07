@@ -24,6 +24,12 @@ type AgentExecOptions struct {
 	AllowedTools       []string // Scoped tool list (nil means all available)
 	SystemPromptSuffix string   // Additional text appended to the system prompt
 	ParentSessionID    string   // Links to the spawning session for tracking
+	SubagentType       string   // The type of specialized agent (e.g., "Explore", "Plan")
+	Name               string   // Addressable name for SendMessage
+	TeamName           string   // Team context for spawning
+	Mode               string   // Permission mode (e.g., "plan")
+	Isolation          string   // Isolation mode (e.g., "worktree")
+	CWD                string   // Working directory override
 }
 
 // AgentExecResult holds the output of a sub-agent execution.
