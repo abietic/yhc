@@ -42,6 +42,20 @@ func Query(ctx context.Context, params QueryParams, yieldFn func(QueryEvent)) Te
 
 	consumedCommandUUIDs := make([]string, 0)
 	terminal := queryLoop(ctx, params, deps, &consumedCommandUUIDs, yieldFn)
+
+	// Emit lifecycle completed for all commands consumed during this query.
+	// Moved from within the loop (step 24) to post-terminal to match
+	// the TS reference's query.ts:1600-1643 timing.
+	for _, uuid := range consumedCommandUUIDs {
+		yieldFn(QueryEvent{
+			Type: EventCommandLifecycle,
+			CommandLifecycle: &CommandLifecycleEvent{
+				CommandUUID: uuid,
+				Phase:       CommandLifecycleCompleted,
+			},
+		})
+	}
+
 	return terminal
 }
 
@@ -173,34 +187,68 @@ func queryLoop(
 		if toolUseContext != nil && toolUseContext.Options != nil {
 			modelName = toolUseContext.Options.MainLoopModel
 		}
-		compactResult, consecutiveFailures, updatedTracking := compact.AutoCompact(
-			messagesForQuery,
-			string(querySource),
-			compactTracking,
-			snipTokensFreed,
-			modelName,
-			nil, // LLM compaction params (nil = deterministic fallback for now)
-		)
-		compactTracking = updatedTracking
-		if consecutiveFailures >= 3 && compactResult == nil {
-			// Circuit breaker: too many consecutive auto-compact failures.
-			// The auto-compact function already bails, but we yield a warning so
-			// the UI layer can surface context-window pressure.
-			yield(QueryEvent{
-				Type: EventAttachment,
-				AttachmentMessage: &schema.Message{
-					Role:    schema.User,
-					Content: "Auto-compaction has failed multiple times. Context window may be under pressure.",
-					Extra: map[string]any{
-						"is_meta":         true,
-						"attachment_kind": "auto_compact_failure_warning",
-						"level":           "warning",
+
+		// Run pre-compact hooks. If any hook cancels, skip compaction.
+		// Mirrors TS query.ts PreCompact hook firing.
+		preCompactCancelled := false
+		if hookExecutor != nil {
+			tokenEstimate := compact.EstimateTokenCount(messagesForQuery) - snipTokensFreed
+			preHookResult := hookExecutor.ExecutePreCompact(ctx, len(messagesForQuery), tokenEstimate)
+			if preHookResult != nil && preHookResult.Cancel {
+				preCompactCancelled = true
+			}
+		}
+
+		var compactResult *compact.AutoCompactResult
+		var consecutiveFailures int
+		if !preCompactCancelled {
+			var updatedTrackingLocal *compact.CompactTracking
+			compactResult, consecutiveFailures, updatedTrackingLocal = compact.AutoCompact(
+				messagesForQuery,
+				string(querySource),
+				compactTracking,
+				snipTokensFreed,
+				modelName,
+				nil, // LLM compaction params (nil = deterministic fallback for now)
+			)
+			compactTracking = updatedTrackingLocal
+			if consecutiveFailures >= 3 && compactResult == nil {
+				// Circuit breaker: too many consecutive auto-compact failures.
+				yield(QueryEvent{
+					Type: EventAttachment,
+					AttachmentMessage: &schema.Message{
+						Role:    schema.User,
+						Content: "Auto-compaction has failed multiple times. Context window may be under pressure.",
+						Extra: map[string]any{
+							"is_meta":         true,
+							"attachment_kind": "auto_compact_failure_warning",
+							"level":           "warning",
+						},
 					},
-				},
-			})
+				})
+			}
 		}
 
 		if compactResult != nil {
+			// Persist pre-compact transcript snapshot before messages are replaced.
+			// Mirrors TS query.ts compact boundary persistence — ensures the full
+			// conversation history is flushed to disk before compaction overwrites it.
+			if deps.Transcript != nil {
+				_ = deps.Transcript.Replace(messagesForQuery)
+				_ = deps.Transcript.Flush()
+			}
+
+			// Run post-compact hooks. Mirrors TS query.ts PostCompact hook firing.
+			if hookExecutor != nil {
+				postHookResult := hookExecutor.ExecutePostCompact(ctx,
+					compactResult.PreCompactTokenCount,
+					compactResult.PostCompactTokenCount,
+				)
+				if postHookResult != nil && len(postHookResult.Attachments) > 0 {
+					compactResult.HookResults = append(compactResult.HookResults, postHookResult.Attachments...)
+				}
+			}
+
 			// Update task budget if applicable
 			if params.TaskBudget != nil {
 				remaining := 0
@@ -217,6 +265,22 @@ func queryLoop(
 			}
 
 			postCompactMessages := compact.BuildPostCompactMessages(compactResult)
+
+			// Apply post-compact cleanup + file state reinjection.
+			// Mirrors reference postCompactCleanup + createPostCompactFileAttachments.
+			projectDir := ""
+			if toolUseContext != nil && toolUseContext.Options != nil {
+				projectDir = toolUseContext.Options.CWD
+			}
+			postCompactMessages, _ = compact.ApplyPostCompact(postCompactMessages, projectDir)
+
+			// Add plan file reinjection if available.
+			if toolUseContext != nil && toolUseContext.Options != nil && toolUseContext.Options.PlanFilePath != "" {
+				if planMsg := compact.CreatePlanAttachmentIfNeeded(toolUseContext.Options.PlanFilePath); planMsg != nil {
+					postCompactMessages = append(postCompactMessages, planMsg)
+				}
+			}
+
 			for _, msg := range postCompactMessages {
 				yield(QueryEvent{
 					Type:                   EventCompactBoundary,
@@ -233,6 +297,18 @@ func queryLoop(
 		if compactResult == nil && querySource != QuerySourceCompact {
 			warningState := compact.CalculateTokenWarningState(compact.EstimateTokenCount(messagesForQuery), modelName)
 			if warningState.IsAtBlockingLimit {
+				// Attempt reactive compact before giving up.
+				if !hasAttemptedReactiveCompact {
+					reactiveResult := compact.TryReactiveCompact(messagesForQuery, string(querySource), "blocking_limit")
+					if reactiveResult != nil && len(reactiveResult.Messages) > 0 {
+						messagesForQuery = reactiveResult.Messages
+						state.Messages = reactiveResult.Messages
+						state.HasAttemptedReactiveCompact = true
+						state.Transition = ContinueReactiveCompactRetry
+						hasAttemptedReactiveCompact = true
+						continue
+					}
+				}
 				yield(QueryEvent{Type: EventAssistant, AssistantMessage: newAPIErrorMessage("Prompt is too long", "invalid_request")})
 				return Terminal{Reason: TerminalBlockingLimit}
 			}
@@ -322,6 +398,10 @@ func queryLoop(
 
 			preparedMessagesForCall := promptctx.PrependUserContext(messagesForQuery, userContext)
 
+			// Normalize messages before sending to API: merge consecutive roles,
+			// filter empty assistants, convert system→user, strip trailing thinking.
+			preparedMessagesForCall = normalizeMessagesForAPI(preparedMessagesForCall)
+
 			for {
 				assistantMessages = nil
 				toolUseBlocks = nil
@@ -369,6 +449,10 @@ func queryLoop(
 					continue
 				}
 				if callErr != nil {
+					// Backfill missing tool results for any orphaned tool_use blocks.
+					execution.YieldMissingToolResults(assistantMessages, callErr.Error(), func(evt execution.QueryEvent) {
+						yield(toEngineQueryEvent(evt))
+					})
 					// Model call error — yield error message and exit
 					errMsg := &schema.Message{
 						Role:    schema.Assistant,
@@ -386,7 +470,19 @@ func queryLoop(
 						if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Ctx != nil {
 							execCtx = toolUseContext.AbortController.Ctx
 						}
-						outcome := executeToolCall(execCtx, params, hookExecutor, toolUseContext, toolCall)
+						// Inject progress callback so tools can stream incremental updates.
+						execCtx = tools.WithProgressFn(execCtx, func(evt tools.ToolProgressEvent) {
+							yield(QueryEvent{
+								Type: EventToolProgress,
+								ToolProgress: &ToolProgressEvent{
+									ToolName:  evt.ToolName,
+									ToolUseID: evt.ToolUseID,
+									Content:   evt.Content,
+									IsFinal:   evt.IsFinal,
+								},
+							})
+						})
+						outcome := executeToolCall(execCtx, params, hookExecutor, toolUseContext, toolCall, yield)
 						if outcome == nil {
 							return nil
 						}
@@ -423,6 +519,10 @@ func queryLoop(
 					continue
 				}
 				if streamErr != nil {
+					// Backfill missing tool results for any orphaned tool_use blocks.
+					execution.YieldMissingToolResults(assistantMessages, streamErr.Error(), func(evt execution.QueryEvent) {
+						yield(toEngineQueryEvent(evt))
+					})
 					errMsg := &schema.Message{
 						Role:    schema.Assistant,
 						Content: "Stream error: " + streamErr.Error(),
@@ -662,7 +762,7 @@ func queryLoop(
 			}
 		} else {
 			for _, batch := range partitionToolCalls(toolUseBlocks, params.ToolRegistry) {
-				outcomes := executeToolBatch(ctx, params, hookExecutor, toolUseContext, batch)
+				outcomes := executeToolBatch(ctx, params, hookExecutor, toolUseContext, batch, yield)
 				for _, outcome := range outcomes {
 					if outcome == nil {
 						continue
@@ -802,19 +902,8 @@ func queryLoop(
 			)
 		}
 
-		// 24. Emit lifecycle completed for consumed commands
-		for _, uuid := range *consumedCommandUUIDs {
-			queueLifecycle.MarkCompleted(uuid)
-			yield(QueryEvent{
-				Type: EventCommandLifecycle,
-				CommandLifecycle: &CommandLifecycleEvent{
-					CommandUUID: uuid,
-					Phase:       CommandLifecycleCompleted,
-				},
-			})
-		}
-		// Reset for next turn
-		*consumedCommandUUIDs = (*consumedCommandUUIDs)[:0]
+		// 24. Command lifecycle completed emission moved to post-terminal in Query().
+		// UUIDs are accumulated in consumedCommandUUIDs across the full query lifecycle.
 
 		// 25. State transition -> continue loop
 		newMessages := make([]*schema.Message, 0)
@@ -1170,6 +1259,21 @@ func normalizeMessagesForAPI(messages []*schema.Message) []*schema.Message {
 		return messages
 	}
 
+	// hasSpecialSubtype returns true if a message carries metadata that should
+	// prevent it from being merged with adjacent messages of the same role.
+	hasSpecialSubtype := func(msg *schema.Message) bool {
+		if msg == nil || msg.Extra == nil {
+			return false
+		}
+		if _, ok := msg.Extra["subtype"]; ok {
+			return true
+		}
+		if _, ok := msg.Extra["is_meta"]; ok {
+			return true
+		}
+		return false
+	}
+
 	result := make([]*schema.Message, 0, len(messages))
 	for _, msg := range messages {
 		// Step 1: Filter nil messages.
@@ -1194,8 +1298,10 @@ func normalizeMessagesForAPI(messages []*schema.Message) []*schema.Message {
 				Content: "[system] " + msg.Content,
 				Extra:   msg.Extra,
 			}
-			// Merge with previous user message if present.
-			if len(result) > 0 && result[len(result)-1].Role == schema.User {
+			// Merge with previous user message if present, but skip merging
+			// when either message has special metadata (compact boundaries, etc.).
+			if len(result) > 0 && result[len(result)-1].Role == schema.User &&
+				!hasSpecialSubtype(result[len(result)-1]) && !hasSpecialSubtype(converted) {
 				last := result[len(result)-1]
 				merged := *last
 				if merged.Content != "" && converted.Content != "" {
@@ -1218,9 +1324,10 @@ func normalizeMessagesForAPI(messages []*schema.Message) []*schema.Message {
 
 		// Step 5: Merge consecutive user messages (required by Bedrock,
 		// harmless for 1P API which merges automatically).
+		// Skip merging if either message has special metadata (e.g., compact boundaries).
 		if msg.Role == schema.User && len(result) > 0 {
 			last := result[len(result)-1]
-			if last.Role == schema.User {
+			if last.Role == schema.User && !hasSpecialSubtype(last) && !hasSpecialSubtype(msg) {
 				merged := *last
 				if merged.Content != "" && msg.Content != "" {
 					merged.Content = merged.Content + "\n\n" + msg.Content
@@ -1233,9 +1340,10 @@ func normalizeMessagesForAPI(messages []*schema.Message) []*schema.Message {
 		}
 
 		// Step 6: Merge consecutive assistant messages.
+		// Skip merging if either message has special metadata.
 		if msg.Role == schema.Assistant && len(result) > 0 {
 			last := result[len(result)-1]
-			if last.Role == schema.Assistant {
+			if last.Role == schema.Assistant && !hasSpecialSubtype(last) && !hasSpecialSubtype(msg) {
 				merged := *last
 				// Merge Content.
 				if merged.Content != "" && msg.Content != "" {

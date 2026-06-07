@@ -11,10 +11,16 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/budget"
+	"github.com/abietic/yhc/engine/commands"
+	"github.com/abietic/yhc/engine/compact"
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/queue"
+	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/storage"
+	"github.com/abietic/yhc/engine/tasks"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 )
@@ -34,6 +40,11 @@ type QueryEngine struct {
 	denialTracking          *permission.DenialTrackingState
 	wrappedCanUseTool       CanUseToolFn
 	contentReplacementState *ContentReplacementState
+	fileStateCache          *FileStateCache
+	commandRegistry         *commands.Registry
+	approvalTracker         *permission.ApprovalTracker
+	permissionPrompter      *permission.PermissionPrompter
+	resultStorage           *storage.ResultStorage
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
@@ -58,8 +69,10 @@ type QueryEngineConfig struct {
 	PermissionMode       permission.Mode
 	HookExecutor         *hooks.Executor
 	SummaryModel         model.BaseChatModel // small/fast model for tool use summaries
+	SubagentModel        model.BaseChatModel // smaller model for read-only sub-agents (explore, plan)
 	EmitToolUseSummaries bool                // feature gate for tool use summary generation
 	QueueManager         *queue.Manager      // external queue for inter-turn command injection
+	NotifyManager        *notify.NotificationManager // notification dispatcher
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -86,8 +99,28 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		permissionDenials:       make([]permission.Denial, 0),
 		denialTracking:          permission.NewDenialTrackingState(),
 		contentReplacementState: NewContentReplacementState(),
+		fileStateCache:          NewFileStateCache(),
+		approvalTracker:         permission.NewApprovalTracker(),
+		resultStorage:           storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
 	}
+	// Load persisted approvals from disk.
+	approvalsPath := filepath.Join(config.CWD, ".eino-agent", "approvals.json")
+	_ = eng.approvalTracker.LoadFrom(approvalsPath)
 	eng.wrappedCanUseTool = eng.wrapCanUseTool(config.CanUseTool)
+
+	// Create the permission prompter for interactive permission requests.
+	// The onChange callback is nil here — the UI wires its own via the
+	// EventPermissionRequest event emitted during tool execution.
+	eng.permissionPrompter = permission.NewPermissionPrompter(nil)
+
+	// Load and register shell hooks from .claude/hooks.json (or .eino-agent/hooks.json).
+	if config.HookExecutor != nil {
+		shellCfg, _ := hooks.LoadShellHooks(config.CWD)
+		if shellCfg != nil && (len(shellCfg.PreToolHooks) > 0 || len(shellCfg.PostToolHooks) > 0) {
+			config.HookExecutor.RegisterShellHooks(shellCfg)
+		}
+	}
+
 	if loaded, err := eng.transcript.LoadFull(); err == nil {
 		if len(loaded.Messages) > 0 {
 			eng.messages, _ = repairLoadedMessagesWithInterruption(loaded.Messages)
@@ -98,6 +131,98 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 			)
 		}
 	}
+	eng.ensureCommandRegistry()
+
+	// Register the sub-agent executor so the Agent tool can spawn nested query engines.
+	if config.ChatModel != nil && config.ToolRegistry != nil {
+		subExec := NewSubAgentExecutor(config.ChatModel, config.ToolRegistry, config.CWD)
+		subExec.PermissionMode = config.PermissionMode
+		subExec.ParentCanUseTool = eng.wrappedCanUseTool
+		subExec.ParentApprovals = eng.approvalTracker
+		subExec.ParentModelName = config.Model
+		if config.SubagentModel != nil {
+			subExec.SubagentModel = config.SubagentModel
+		}
+		tools.RegisterAgentExecutor(subExec)
+	}
+
+	// Wire DreamTask model function so dream tasks can actually call the model.
+	if config.ChatModel != nil {
+		tasks.DreamModelFn = func(ctx context.Context, prompt string, modelName string) (string, error) {
+			dreamSystem := &schema.Message{
+				Role:    schema.System,
+				Content: "You are a background thinking agent. Consolidate and summarize the information provided. Be concise and focus on key insights, decisions, and actionable items.",
+			}
+			msgs := []*schema.Message{
+				{Role: schema.User, Content: prompt},
+			}
+			_ = dreamSystem // passed via Generate options if supported
+			resp, err := config.ChatModel.Generate(ctx, append([]*schema.Message{dreamSystem}, msgs...))
+			if err != nil {
+				return "", err
+			}
+			if resp == nil {
+				return "", fmt.Errorf("dream model returned nil response")
+			}
+			return resp.Content, nil
+		}
+
+		// Wire AgentExecutorFn so tasks.AgentTask and engine/agent.AgentRuntime
+		// can call through to the real SubAgentExecutor path.
+		tasks.AgentExecutorFn = func(ctx context.Context, prompt string, modelName string, maxTurns int, allowedTools []string) (string, error) {
+			if tools.DefaultAgentRunner == nil || !tools.DefaultAgentRunner.HasExecutor() {
+				return "", fmt.Errorf("agent executor not registered")
+			}
+			result, err := tools.RunAgent(ctx, tools.DefaultAgentRunner, tools.AgentExecOptions{
+				Task:         prompt,
+				Model:        modelName,
+				MaxTurns:     maxTurns,
+				AllowedTools: allowedTools,
+			})
+			if err != nil {
+				return "", err
+			}
+			return result.Result, nil
+		}
+
+		// Wire LLM-powered memory extraction.
+		hooks.MemoryExtractModelFn = func(ctx context.Context, prompt string) (string, error) {
+			msgs := []*schema.Message{
+				{Role: schema.User, Content: prompt},
+			}
+			resp, err := config.ChatModel.Generate(ctx, msgs)
+			if err != nil {
+				return "", err
+			}
+			if resp == nil {
+				return "", fmt.Errorf("memory extraction model returned nil response")
+			}
+			return resp.Content, nil
+		}
+
+		// Wire LLM memory store callback.
+		hooks.LLMMemoryStoreFn = func(sessionID string, entries []hooks.MemoryEntry) {
+			store := compact.NewMemoryStore(filepath.Join(config.TranscriptDir, sessionID), 100)
+			for _, entry := range entries {
+				_ = store.Add(compact.MemoryEntry{
+					Content:   entry.Content,
+					Category:  "llm_extraction",
+					Source:    entry.Source,
+					CreatedAt: entry.Timestamp,
+				})
+			}
+		}
+	}
+
+	// Wire hook status emitter so hooks can report spinner text.
+	// Consumers (TUI, server) can override hooks.HookStatusEmitter after
+	// engine creation to route these into their own event stream.
+	if hooks.HookStatusEmitter == nil {
+		hooks.HookStatusEmitter = func(hookCommand string, statusMessage string, phase string) {
+			// Default no-op. Consumers should override to emit EventHookStatus.
+		}
+	}
+
 	return eng
 }
 
@@ -108,6 +233,86 @@ func (e *QueryEngine) SubmitMessage(
 	prompt string,
 ) (<-chan QueryEvent, Terminal) {
 	events := make(chan QueryEvent, 32)
+
+	// Process input through the pipeline (slash commands, overrides, budget).
+	processed := e.processUserInput(prompt)
+	if processed.IsCommand {
+		// Handle /resume specially — actually restore the session.
+		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionResume {
+			go func() {
+				defer close(events)
+				resumed, err := e.ResumeLastSession(ctx)
+				if err != nil {
+					events <- QueryEvent{
+						Type:    EventAttachment,
+						Message: &schema.Message{Role: schema.Assistant, Content: fmt.Sprintf("Resume failed: %v", err)},
+					}
+					events <- QueryEvent{
+						Type:         EventTerminal,
+						TerminalInfo: &Terminal{Reason: TerminalCompleted},
+					}
+					return
+				}
+				events <- QueryEvent{
+					Type: EventAttachment,
+					AttachmentMessage: &schema.Message{
+						Role:    schema.User,
+						Content: fmt.Sprintf("Resumed session %s (%d messages, ~%d tokens)", resumed.SessionID, len(resumed.Messages), resumed.TokenEstimate),
+						Extra:   map[string]any{"is_meta": true, "attachment_kind": "session_resumed"},
+					},
+				}
+				events <- QueryEvent{
+					Type:         EventTerminal,
+					TerminalInfo: &Terminal{Reason: TerminalCompleted},
+				}
+			}()
+			return events, Terminal{Reason: TerminalCompleted}
+		}
+
+		// Handle /model — actually switch the model string.
+		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionChangeModel {
+			if data := processed.CommandResult.Data; data != nil {
+				if newModel, ok := data["model"].(string); ok && newModel != "" {
+					e.mu.Lock()
+					e.config.Model = newModel
+					e.mu.Unlock()
+				}
+			}
+		}
+
+		go func() {
+			defer close(events)
+			output := ""
+			if processed.CommandError != nil {
+				output = processed.CommandError.Error()
+			} else if processed.CommandResult != nil {
+				output = processed.CommandResult.Output
+			}
+			events <- QueryEvent{
+				Type:         EventTerminal,
+				TerminalInfo: &Terminal{Reason: TerminalCompleted},
+				Message:      &schema.Message{Role: schema.Assistant, Content: output},
+			}
+		}()
+		action := commands.ActionNone
+		if processed.CommandResult != nil {
+			action = processed.CommandResult.Action
+		}
+		return events, Terminal{
+			Reason: TerminalCompleted,
+			Err:    fmt.Errorf("command:%s", action),
+		}
+	}
+
+	// Apply model override if present.
+	if processed.ModelOverride != "" {
+		e.mu.Lock()
+		e.config.Model = processed.ModelOverride
+		e.mu.Unlock()
+	}
+
+	// Use the processed prompt (with overrides stripped).
+	prompt = processed.Prompt
 
 	e.mu.Lock()
 	baseMessages := append([]*schema.Message(nil), e.messages...)
@@ -149,6 +354,7 @@ func (e *QueryEngine) SubmitMessage(
 				}(e.config.MaxBudgetUSD),
 			},
 			AbortController:         turnAbortController,
+			ReadFileState:           e.fileStateCache,
 			Messages:                baseMessages,
 			ContentReplacementState: e.contentReplacementState,
 		}
@@ -178,6 +384,8 @@ func (e *QueryEngine) SubmitMessage(
 			ToolRegistry:         e.toolRegistry,
 			ToolExecutor:         e.toolExecutor,
 			HookExecutor:         e.config.HookExecutor,
+			PermissionPrompter:   e.permissionPrompter,
+			ResultStorage:        e.resultStorage,
 			Deps:                 &QueryDeps{Transcript: e.transcript},
 		}
 
@@ -217,6 +425,11 @@ func (e *QueryEngine) SubmitMessage(
 		case events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}:
 		case <-ctx.Done():
 		}
+
+		// Send completion notification.
+		if e.config.NotifyManager != nil {
+			notify.NotifyCompletion(e.config.NotifyManager, e.config.SessionID, "Turn completed")
+		}
 	}()
 
 	return events, Terminal{}
@@ -245,6 +458,10 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName string, jsonInp
 	impl, ok := e.toolRegistry.Get(toolName)
 	if !ok {
 		return "tool not found: " + toolName, nil
+	}
+	// Prefer context-aware execution when available (supports progress streaming).
+	if impl.ExecuteCtx != nil {
+		return impl.ExecuteCtx(ctx, jsonInput)
 	}
 	if impl.Execute == nil {
 		return "tool has no execute function: " + toolName, nil
@@ -466,6 +683,23 @@ func currentToolUseID(ctx context.Context) string {
 	return ""
 }
 
+// ResolvePermission delivers a user's permission decision for a pending
+// interactive permission request. Returns false if the request was already
+// resolved or not found. This is called by the UI layer in response to
+// an EventPermissionRequest event.
+// Mirrors the resolveOnce pattern from PermissionContext.ts.
+func (e *QueryEngine) ResolvePermission(toolUseID string, decision permission.PermissionDecision, reason string) bool {
+	if e.permissionPrompter == nil {
+		return false
+	}
+	result := permission.PermissionResult{
+		Decision: decision,
+		Reason:   permission.ReasonPermissionPrompt,
+		Message:  reason,
+	}
+	return e.permissionPrompter.Resolve(toolUseID, result)
+}
+
 type conversationHistory struct {
 	messages         []*schema.Message
 	pendingAssistant *schema.Message
@@ -662,7 +896,97 @@ func (e *QueryEngine) SetResumedMessages(messages []*schema.Message) {
 	}
 }
 
+// ResumeLastSession loads the most recent session from the transcript directory and
+// restores its messages into the engine. Returns the resumed session metadata or an error.
+// Mirrors the reference session resume flow: locate session → load → validate → set messages
+// → reconstruct state (file cache, content replacements, model override).
+func (e *QueryEngine) ResumeLastSession(ctx context.Context) (*session.ResumedSession, error) {
+	opts := session.ResumeOptions{
+		SessionDir:       e.config.TranscriptDir,
+		ProjectDir:       e.config.CWD,
+		ValidateMessages: true,
+	}
+	resumed, err := session.ResumeSession(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	e.SetResumedMessages(resumed.Messages)
+
+	e.mu.Lock()
+	// Update session ID to match the resumed session.
+	if resumed.SessionID != "" {
+		e.config.SessionID = resumed.SessionID
+	}
+
+	// Reconstruct state from transcript data.
+	// Load the full transcript to get replacements, metadata, and file snapshots.
+	recorder := transcript.NewRecorder(resumed.SessionID, e.config.TranscriptDir)
+	if loaded, loadErr := recorder.LoadFull(); loadErr == nil {
+		// Reconstruct content replacement state from replacement records.
+		if len(loaded.Replacements) > 0 {
+			e.contentReplacementState = ReconstructContentReplacementState(
+				resumed.Messages, loaded.Replacements,
+			)
+		}
+		// Reconstruct file state cache from file history snapshots.
+		if len(loaded.FileSnapshots) > 0 {
+			e.reconstructFileStateCache(loaded.FileSnapshots)
+		}
+		// Apply model override from metadata entries.
+		for _, meta := range loaded.Metadata {
+			if meta.Key == "model" && meta.Value != "" {
+				e.config.Model = meta.Value
+			}
+		}
+	}
+
+	// Update result storage to point to the resumed session directory.
+	e.resultStorage = storage.NewResultStorage(
+		filepath.Join(e.config.TranscriptDir, resumed.SessionID),
+	)
+	e.mu.Unlock()
+
+	return resumed, nil
+}
+
 // SessionID returns the engine's session identifier.
 func (e *QueryEngine) SessionID() string {
 	return e.config.SessionID
+}
+
+// reconstructFileStateCache rebuilds the FileStateCache from file history snapshots
+// loaded from the transcript. Each snapshot is a map[string]FileState recorded at
+// a point in time. We merge all snapshots to get the cumulative file interaction state.
+// Must be called with e.mu held.
+func (e *QueryEngine) reconstructFileStateCache(snapshots []map[string]transcript.FileState) {
+	if e.fileStateCache == nil {
+		e.fileStateCache = NewFileStateCache()
+	}
+	for _, snap := range snapshots {
+		for _, fs := range snap {
+			if fs.WasRead {
+				e.fileStateCache.ReadFiles[fs.Path] = true
+			}
+			if fs.WasEdit {
+				e.fileStateCache.EditFiles[fs.Path] = true
+			}
+			if fs.WasWrite {
+				e.fileStateCache.WriteFiles[fs.Path] = true
+			}
+		}
+	}
+}
+
+// GetApprovalTracker returns the engine's permission approval tracker.
+// SDK consumers can use this to check/add/revoke approvals.
+func (e *QueryEngine) GetApprovalTracker() *permission.ApprovalTracker {
+	return e.approvalTracker
+}
+
+// ApproveAndPersist records a permission approval and persists it to disk.
+// This is the primary API for "always allow" decisions.
+func (e *QueryEngine) ApproveAndPersist(key permission.ApprovalKey, reason string) error {
+	e.approvalTracker.Approve(key, reason, false)
+	approvalsPath := filepath.Join(e.config.CWD, ".eino-agent", "approvals.json")
+	return e.approvalTracker.SaveTo(approvalsPath)
 }

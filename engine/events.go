@@ -39,6 +39,12 @@ type QueryEvent struct {
 	// For command lifecycle notifications
 	CommandLifecycle *CommandLifecycleEvent
 
+	// For tool progress updates (streaming progress during execution)
+	ToolProgress *ToolProgressEvent
+
+	// For permission requests requiring interactive user input
+	PermissionRequest *PermissionRequestEvent
+
 	// For terminal (final event when the query loop ends)
 	TerminalInfo *Terminal
 }
@@ -58,7 +64,10 @@ const (
 	EventStream              QueryEventType = "stream_event"
 	EventToolUseSummary      QueryEventType = "tool_use_summary"
 	EventCommandLifecycle    QueryEventType = "command_lifecycle"
+	EventToolProgress        QueryEventType = "tool_progress"
+	EventPermissionRequest   QueryEventType = "permission_request"
 	EventTerminal            QueryEventType = "terminal"
+	EventHookStatus          QueryEventType = "hook_status"
 )
 
 // MaxTurnsInfo holds max turns event data.
@@ -89,4 +98,32 @@ const (
 type CommandLifecycleEvent struct {
 	CommandUUID string
 	Phase       CommandLifecyclePhase
+}
+
+// ToolProgressEvent carries streaming progress from a running tool.
+// Mirrors reference tool progress streaming for Bash and Agent tools.
+type ToolProgressEvent struct {
+	ToolName  string // which tool is reporting progress
+	ToolUseID string // identifies the specific tool invocation
+	Content   string // incremental progress text
+	IsFinal   bool   // true when the tool has completed
+}
+
+// PermissionRequestEvent is emitted when a tool requires interactive
+// permission approval. The UI should display a prompt and call
+// ResolvePermission on the QueryEngine to unblock the tool.
+// Mirrors the Promise-based permission prompt from useCanUseTool.tsx.
+type PermissionRequestEvent struct {
+	ToolName  string         // the tool requesting permission
+	ToolUseID string         // the specific tool invocation ID
+	Input     map[string]any // the tool's input parameters
+	Message   string         // human-readable description of what the tool wants to do
+}
+
+// HookStatusEvent is emitted when a shell hook with a StatusMessage is executing.
+// The UI can display this as spinner text to inform the user what hook is running.
+type HookStatusEvent struct {
+	HookName      string // the hook identifier or command
+	StatusMessage string // the human-readable status text
+	Phase         string // "running" or "completed"
 }

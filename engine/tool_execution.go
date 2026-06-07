@@ -8,6 +8,8 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/storage"
+	"github.com/abietic/yhc/tools"
 )
 
 type toolExecutionOutcome struct {
@@ -27,6 +29,7 @@ func executeToolCall(
 	hookExecutor *hooks.Executor,
 	toolCtx *ToolUseContext,
 	toolCall *schema.ToolCall,
+	yieldFn func(QueryEvent),
 ) *toolExecutionOutcome {
 	if toolCall == nil {
 		return nil
@@ -41,11 +44,28 @@ func executeToolCall(
 		}
 	}
 
+	// Validate tool input against schema before execution.
+	// Mirrors TS reference toolExecution.ts JSON Schema validation.
+	if params.ToolRegistry != nil {
+		if impl, ok := params.ToolRegistry.Get(toolName); ok && impl.Info != nil {
+			// Semantic type coercion: fix model sending "true" for bool, "5" for int.
+			// Mirrors TS semanticNumber/semanticBoolean coercion.
+			input = tools.CoerceToolInput(impl.Info, input)
+
+			if valErr := tools.ValidateToolInput(impl.Info, input); valErr != nil {
+				return &toolExecutionOutcome{
+					Result: newToolResultMessage(toolCall, valErr.Error(), true),
+				}
+			}
+		}
+	}
+
 	outcome := &toolExecutionOutcome{}
 	currentInput := cloneInputMap(input)
 	inputChanged := false
 	preToolPreventContinuation := false
 	preToolStopReason := ""
+	hookPermBehavior := hooks.HookPermissionNone
 
 	if hookExecutor != nil {
 		preResult := hookExecutor.ExecutePreTool(ctx, toolName, toolUseID, cloneInputMap(currentInput))
@@ -72,22 +92,70 @@ func executeToolCall(
 				outcome.Result = newToolResultMessage(toolCall, preResult.DenyReason, true)
 				return outcome
 			}
+			// Capture hook permission behavior for the permission check below.
+			// Mirrors TS resolveHookPermissionDecision: hook allow does NOT
+			// bypass deny rules (inc-4788 invariant).
+			hookPermBehavior = preResult.PermissionBehavior
+			// If hook explicitly denies via permission behavior, deny immediately.
+			if hookPermBehavior == hooks.HookPermissionDeny {
+				outcome.Result = newToolResultMessage(toolCall,
+					formatPermissionDenied(toolName, "denied by pre-tool hook"), true)
+				return outcome
+			}
 		}
 	}
 
 	if params.CanUseTool != nil {
-		checker := permission.NewChecker(func(innerCtx context.Context, toolName string, input map[string]any) (bool, string) {
+		// If hook says "allow", we still check rule-based deny but skip
+		// interactive prompting. Pass this via context so the permission
+		// checker can distinguish.
+		permCtx := ctx
+		if hookPermBehavior == hooks.HookPermissionAllow {
+			permCtx = permission.WithHookAllowed(ctx)
+		}
+		adapted := permission.SimpleCanUseTool(func(innerCtx context.Context, toolName string, input map[string]any) (bool, string) {
 			return params.CanUseTool(withToolUseID(innerCtx, toolUseID), toolName, input, toolCtx)
 		})
-		allowed, reason := checker.Check(ctx, toolName, toolUseID, cloneInputMap(currentInput))
-		if !allowed {
-			outcome.Result = newToolResultMessage(toolCall, formatPermissionDenied(toolName, reason), true)
+		checker := permission.NewChecker(adapted)
+		permResult := checker.Check(permCtx, toolName, toolUseID, cloneInputMap(currentInput))
+
+		// Handle DecisionAsk: block on the PermissionPrompter for interactive
+		// user approval. Emit EventPermissionRequest so the UI can display a prompt.
+		// Mirrors the Promise<PermissionDecision> pattern from useCanUseTool.tsx.
+		if permResult.NeedsAsk() && params.PermissionPrompter != nil {
+			if yieldFn != nil {
+				yieldFn(QueryEvent{
+					Type: EventPermissionRequest,
+					PermissionRequest: &PermissionRequestEvent{
+						ToolName:  toolName,
+						ToolUseID: toolUseID,
+						Input:     cloneInputMap(currentInput),
+						Message:   permResult.Message,
+					},
+				})
+			}
+			// Block until user resolves the permission request.
+			permResult = params.PermissionPrompter.RequestPermission(
+				permCtx, toolName, toolUseID, cloneInputMap(currentInput), permResult.Message,
+			)
+		} else if permResult.NeedsAsk() {
+			// No prompter available — treat as deny in non-interactive mode.
+			permResult = permission.PermissionResult{
+				Decision: permission.DecisionDeny,
+				Reason:   permission.ReasonPermissionPrompt,
+				Message:  "interactive permission prompting not available",
+				ToolName: toolName,
+			}
+		}
+
+		if permResult.IsDenied() {
+			outcome.Result = newToolResultMessage(toolCall, formatPermissionDenied(toolName, permResult.Message), true)
 
 			// Run PermissionDenied hooks. If any hook returns Retry=true,
 			// tell the model it may retry the command.
 			// Mirrors toolExecution.ts permission-denied hook path.
 			if hookExecutor != nil && hookExecutor.HasPermissionDeniedHooks() {
-				hookResult := hookExecutor.ExecutePermissionDenied(ctx, toolName, toolUseID, cloneInputMap(currentInput), reason)
+				hookResult := hookExecutor.ExecutePermissionDenied(ctx, toolName, toolUseID, cloneInputMap(currentInput), permResult.Message)
 				if hookResult != nil {
 					outcome.AfterResults = append(outcome.AfterResults, hookResult.Attachments...)
 					if hookResult.Retry {
@@ -97,6 +165,12 @@ func executeToolCall(
 			}
 
 			return outcome
+		}
+		// Apply updated input from permission result (e.g. hooks modifying input).
+		// Mirrors toolExecution.ts updatedInput handling.
+		if permResult.UpdatedInput != nil {
+			currentInput = cloneInputMap(permResult.UpdatedInput)
+			inputChanged = true
 		}
 	}
 
@@ -130,7 +204,11 @@ func executeToolCall(
 		return outcome
 	}
 
-	finalResult := result
+	// Level 1 offloading: persist large tool results to disk at execution time.
+	// Mirrors processToolResultBlock → maybePersistLargeToolResult in the reference.
+	// Tools with maxResultSizeChars=Infinity (like Read) are not offloaded here;
+	// that is handled by the per-tool skipToolNames in ApplyToolResultBudget.
+	finalResult := maybeOffloadToolResult(params.ResultStorage, toolName, result)
 	postToolAttachments := make([]*schema.Message, 0)
 	postToolPreventContinuation := false
 	postToolStopReason := ""
@@ -249,4 +327,24 @@ func newPermissionDeniedRetryMessage(toolName, toolUseID string) *schema.Message
 			"tool_use_id":     toolUseID,
 		},
 	}
+}
+
+// maybeOffloadToolResult persists a large tool result to disk and returns a
+// preview message. If the result is small enough or storage is nil, returns
+// the original result unchanged.
+// Mirrors processToolResultBlock → maybePersistLargeToolResult from the reference.
+func maybeOffloadToolResult(rs *storage.ResultStorage, toolName string, result string) string {
+	if rs == nil || !rs.ShouldStore(result) {
+		return result
+	}
+	stored, err := rs.Store(toolName, result)
+	if err != nil || stored == nil {
+		return result
+	}
+	return fmt.Sprintf("<persisted-output>\nOutput too large (%s). Full output saved to: %s\nPreview (first %s):\n%s\n</persisted-output>",
+		formatByteSize(len(result)),
+		stored.FilePath,
+		formatByteSize(len(stored.Preview)),
+		stored.Preview,
+	)
 }

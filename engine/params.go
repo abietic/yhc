@@ -10,6 +10,7 @@ import (
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/queue"
+	"github.com/abietic/yhc/engine/storage"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 )
@@ -80,6 +81,8 @@ type QueryParams struct {
 	ToolRegistry            *tools.Registry
 	ToolExecutor            ToolExecutor
 	HookExecutor            *hooks.Executor
+	PermissionPrompter      *permission.PermissionPrompter
+	ResultStorage           *storage.ResultStorage
 }
 
 // ToolUseContext carries tool execution context through the loop.
@@ -109,6 +112,8 @@ type ToolUseOptions struct {
 	RefreshTools            func() []*schema.ToolInfo
 	MaxBudgetUSD            *float64
 	EffortValue             string
+	CWD                     string // working directory for file operations
+	PlanFilePath            string // path to plan file for post-compact reinjection
 }
 
 // QueryTracking tracks the chain of nested agent calls.
@@ -169,6 +174,15 @@ type FileStateCache struct {
 	ReadFiles  map[string]bool
 	EditFiles  map[string]bool
 	WriteFiles map[string]bool
+}
+
+// NewFileStateCache creates an empty FileStateCache.
+func NewFileStateCache() *FileStateCache {
+	return &FileStateCache{
+		ReadFiles:  make(map[string]bool),
+		EditFiles:  make(map[string]bool),
+		WriteFiles: make(map[string]bool),
+	}
 }
 
 // ContentReplacementState tracks tool result budget replacements across turns.

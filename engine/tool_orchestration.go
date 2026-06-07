@@ -59,11 +59,12 @@ func executeToolBatch(
 	hookExecutor *hooks.Executor,
 	toolCtx *ToolUseContext,
 	batch toolBatch,
+	yieldFn func(QueryEvent),
 ) []*toolExecutionOutcome {
 	outcomes := make([]*toolExecutionOutcome, len(batch.ToolCalls))
 	if !batch.IsConcurrencySafe || len(batch.ToolCalls) <= 1 {
 		for i, toolCall := range batch.ToolCalls {
-			outcomes[i] = executeToolCall(ctx, params, hookExecutor, toolCtx, toolCall)
+			outcomes[i] = executeToolCall(ctx, params, hookExecutor, toolCtx, toolCall, yieldFn)
 		}
 		return outcomes
 	}
@@ -80,7 +81,7 @@ func executeToolBatch(
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			outcomes[index] = executeToolCall(ctx, params, hookExecutor, toolCtx, tc)
+			outcomes[index] = executeToolCall(ctx, params, hookExecutor, toolCtx, tc, yieldFn)
 		}(i, toolCall)
 	}
 	wg.Wait()

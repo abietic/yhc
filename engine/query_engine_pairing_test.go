@@ -197,8 +197,9 @@ func TestQueryEngineNextTurnUsesReloadRepairedPairing(t *testing.T) {
 		t.Fatalf("expected one captured model input, got %d", len(model.inputs))
 	}
 	input := model.inputs[0]
-	// system + user("run a command") + assistant(tool_call) + tool(synthesized) + continuation_prompt + user("next")
-	if len(input) != 6 {
+	// After normalizeMessagesForAPI, consecutive user messages (continuation_prompt + "next") are merged.
+	// system + user("run a command") + assistant(tool_call) + tool(synthesized) + user(continuation+next)
+	if len(input) != 5 {
 		t.Fatalf("expected system prompt plus repaired history, continuation prompt, and new prompt, got %#v", input)
 	}
 	if input[0].Role != schema.System {
@@ -213,11 +214,10 @@ func TestQueryEngineNextTurnUsesReloadRepairedPairing(t *testing.T) {
 	if input[3].Role != schema.Tool || input[3].ToolCallID != "call_resume_1" || input[3].Content != syntheticToolResultPlaceholder {
 		t.Fatalf("expected repaired synthetic tool result before continuation, got %#v", input[3])
 	}
-	if input[4].Role != schema.User || input[4].Content != ContinuationPrompt {
-		t.Fatalf("expected continuation prompt after interrupted turn, got %#v", input[4])
-	}
-	if input[5].Role != schema.User || input[5].Content != "next" {
-		t.Fatalf("expected new user prompt after continuation prompt, got %#v", input[5])
+	// Continuation prompt and "next" are merged into one user message by normalization.
+	mergedContent := ContinuationPrompt + "\n\n" + "next"
+	if input[4].Role != schema.User || input[4].Content != mergedContent {
+		t.Fatalf("expected merged continuation+user prompt, got %#v", input[4])
 	}
 }
 
