@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // ChatItem represents a renderable item in the chat.
@@ -69,13 +70,20 @@ func (c *ChatView) SetSize(width, height int) {
 }
 
 // SetSpinnerCount updates the spinner counter for tool animation.
+// Only marks view dirty when following (at bottom), since scrolled-away
+// views use stale cache and won't show animation changes anyway.
 func (c *ChatView) SetSpinnerCount(count int) {
 	c.spinnerCount = count
-	c.viewDirty = true
+	if c.follow {
+		c.viewDirty = true
+	}
 }
 
 // ResetFollow re-enables auto-follow (snap to bottom on next render).
 func (c *ChatView) ResetFollow() {
+	if c.follow {
+		return
+	}
 	c.follow = true
 	c.viewDirty = true
 }
@@ -297,7 +305,10 @@ func (c *ChatView) ScrollUp(n int) {
 
 // ScrollDown scrolls the chat down by n lines.
 func (c *ChatView) ScrollDown(n int) {
-	c.follow = false
+	// Already following (at bottom) — nothing to do.
+	if c.follow {
+		return
+	}
 	c.viewDirty = true
 	rw := c.renderWidth()
 	for n > 0 {
@@ -337,6 +348,9 @@ func (c *ChatView) ScrollToTop() {
 
 // ScrollToBottom scrolls to the bottom.
 func (c *ChatView) ScrollToBottom() {
+	if c.follow {
+		return // already at bottom
+	}
 	c.follow = true
 	c.viewDirty = true
 }
@@ -376,6 +390,12 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 		// Width changed — must re-render even frozen items
 	}
 
+	// When user has scrolled away, use stale cache for streaming items.
+	// This makes scroll O(1) during active streaming.
+	if !c.follow && !item.Finished() && ok && entry.width == width {
+		return entry
+	}
+
 	ver := item.Version()
 	// For running tools, incorporate spinner count to animate
 	if tm, isTool := item.(*ToolMessage); isTool && tm.status == ToolRunning {
@@ -398,6 +418,12 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 	} else {
 		rendered := item.Render(width, c.styles)
 		lines = strings.Split(rendered, "\n")
+		// Truncate lines that overflow due to emoji/wide-char width issues.
+		for i, line := range lines {
+			if ansi.StringWidth(line) > width {
+				lines[i] = ansi.Truncate(line, width, "")
+			}
+		}
 	}
 
 	// Only freeze if the item is truly done rendering
@@ -591,6 +617,11 @@ func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
 	result := make([]string, 0, len(renderedLines)+1)
 	result = append(result, prefix)
 	for _, line := range renderedLines {
+		// Truncate lines that overflow due to emoji/wide-char width miscalculation
+		// by glamour. ansi.Truncate handles grapheme clusters and ANSI escapes.
+		if ansi.StringWidth(line) > contentWidth {
+			line = ansi.Truncate(line, contentWidth, "")
+		}
 		result = append(result, "  "+line)
 	}
 	return result

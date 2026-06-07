@@ -20,12 +20,13 @@ const (
 
 // PermissionDialog renders a permission prompt overlay.
 type PermissionDialog struct {
-	visible    bool
-	toolName   string
-	toolInput  string
-	responseCh chan<- PermissionResponse
-	styles     Styles
-	keyMap     KeyMap
+	visible      bool
+	toolName     string
+	toolInput    string
+	sessionScope string
+	responseCh   chan<- PermissionResponse
+	styles       Styles
+	keyMap       KeyMap
 }
 
 func NewPermissionDialog(styles Styles) *PermissionDialog {
@@ -36,10 +37,11 @@ func NewPermissionDialog(styles Styles) *PermissionDialog {
 }
 
 // Show displays the permission dialog.
-func (d *PermissionDialog) Show(toolName, toolInput string, responseCh chan<- PermissionResponse) {
+func (d *PermissionDialog) Show(toolName, toolInput, sessionScope string, responseCh chan<- PermissionResponse) {
 	d.visible = true
 	d.toolName = toolName
 	d.toolInput = toolInput
+	d.sessionScope = sessionScope
 	d.responseCh = responseCh
 }
 
@@ -96,6 +98,7 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 		inputLines = append(inputLines, "  ...")
 	}
 	inputSection := "  Input:\n" + d.styles.Subtle.Render("  "+strings.Join(inputLines, "\n  "))
+	scopeSection := "  Session scope:\n" + d.styles.Subtle.Render("  "+d.sessionScope)
 
 	help := d.styles.DialogHelp.Render("  [a]llow  [s]ession-allow  [d]eny/esc")
 
@@ -106,6 +109,8 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 		toolLine,
 		"",
 		inputSection,
+		"",
+		scopeSection,
 		"",
 		separator,
 		help,

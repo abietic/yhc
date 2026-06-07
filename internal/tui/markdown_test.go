@@ -41,7 +41,7 @@ func TestStreamingMarkdownRenderCorrectness(t *testing.T) {
 		{"Inline code", "inline code"},
 		{"Block quote", "│"},
 		{"Unordered list", "•"},
-		{"Task list done", "✓"},
+		{"Task list done", "☑"},
 		{"Table header", "Feature"},
 		{"Code block content", "StreamingMarkdown"},
 		{"Link text", "link to Go documentation"},

@@ -53,7 +53,7 @@ type App struct {
 	model     string
 	program   *tea.Program
 	eventChan <-chan engine.QueryEvent
-	running   bool   // whether a query is in progress
+	running   bool // whether a query is in progress
 	cancelFn  contextPkg.CancelFunc
 	queryID   uint64 // monotonically increasing query identifier
 
@@ -95,7 +95,7 @@ func New(cfg Config) *App {
 	ta.FocusedStyle.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color("#7C3AED"))
 	ta.BlurredStyle.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color("#525252"))
 
-	return &App{
+	app := &App{
 		focus:    FocusEditor,
 		state:    StateChat,
 		keyMap:   km,
@@ -106,6 +106,14 @@ func New(cfg Config) *App {
 		engine:   cfg.Engine,
 		model:    cfg.Model,
 	}
+
+	// Load persisted history
+	if hist := loadHistory(); len(hist) > 0 {
+		app.history = hist
+		app.historyIdx = len(hist)
+	}
+
+	return app
 }
 
 // SetProgram sets the tea.Program reference for async message sending.
@@ -149,18 +157,31 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 				inputJSON = string(b)
 			}
 		}
+		sessionScope := "this exact tool input"
+		if a.engine != nil {
+			sessionScope = a.engine.SessionApprovalDescription(toolName, input)
+		}
 
 		responseCh := make(chan PermissionResponse, 1)
 		a.program.Send(permissionRequestMsg{
-			tool:       toolName,
-			input:      inputJSON,
-			responseCh: responseCh,
+			tool:         toolName,
+			input:        inputJSON,
+			sessionScope: sessionScope,
+			responseCh:   responseCh,
 		})
 
 		select {
 		case resp := <-responseCh:
 			switch resp {
-			case PermissionAllow, PermissionAllowSession:
+			case PermissionAllow:
+				return true, ""
+			case PermissionAllowSession:
+				if a.engine == nil {
+					return false, "session approval unavailable"
+				}
+				if err := a.engine.ApproveForSession(toolName, input); err != nil {
+					return false, err.Error()
+				}
 				return true, ""
 			default:
 				return false, "user denied permission"
@@ -250,7 +271,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case permissionRequestMsg:
 		a.state = StatePermission
-		a.dialog.Show(msg.tool, msg.input, msg.responseCh)
+		a.dialog.Show(msg.tool, msg.input, msg.sessionScope, msg.responseCh)
 		return a, nil
 
 	case spinnerTickMsg:
@@ -374,7 +395,17 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		return a.sendMessage()
 
 	case key.Matches(msg, a.keyMap.HistoryUp):
-		if a.textarea.Value() == "" || a.historyIdx > 0 {
+		a.navigateHistory(-1)
+		return nil
+
+	case key.Matches(msg, a.keyMap.HistoryDown):
+		a.navigateHistory(1)
+		return nil
+
+	case msg.String() == "up":
+		// Up arrow in input: navigate history if empty or already navigating,
+		// otherwise pass to textarea for cursor movement.
+		if a.textarea.Value() == "" || a.historyIdx < len(a.history) {
 			a.navigateHistory(-1)
 		} else {
 			var cmd tea.Cmd
@@ -383,7 +414,9 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		return nil
 
-	case key.Matches(msg, a.keyMap.HistoryDown):
+	case msg.String() == "down":
+		// Down arrow in input: navigate history if currently browsing,
+		// otherwise pass to textarea for cursor movement.
 		if a.historyIdx < len(a.history) {
 			a.navigateHistory(1)
 		} else {
@@ -391,6 +424,14 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 			a.textarea, cmd = a.textarea.Update(msg)
 			return cmd
 		}
+		return nil
+
+	case key.Matches(msg, a.keyMap.PageUp):
+		a.chat.ScrollUp(a.layout.chatHeight)
+		return nil
+
+	case key.Matches(msg, a.keyMap.PageDown):
+		a.chat.ScrollDown(a.layout.chatHeight)
 		return nil
 	}
 
@@ -446,6 +487,7 @@ func (a *App) sendMessage() tea.Cmd {
 	a.history = append(a.history, value)
 	a.historyIdx = len(a.history)
 	a.draft = ""
+	_ = saveHistoryEntry(value)
 
 	// Clear textarea
 	a.textarea.Reset()
@@ -713,9 +755,10 @@ type eventsDoneMsg struct {
 }
 
 type permissionRequestMsg struct {
-	tool       string
-	input      string
-	responseCh chan<- PermissionResponse
+	tool         string
+	input        string
+	sessionScope string
+	responseCh   chan<- PermissionResponse
 }
 
 // engineBatchMsg carries multiple events drained from the channel in one go.
