@@ -743,6 +743,13 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 			return true, ""
 		}
 
+		// In DontAsk mode, tools not explicitly allowed by rules are auto-denied.
+		// This prevents the pipeline from reaching the inner callback (which would
+		// block waiting for user input). Mirrors permissions.ts dontAsk behavior.
+		if mode == permission.ModeDontAsk {
+			return false, "permission denied (dont-ask mode: no interactive prompting)"
+		}
+
 		command, scopedPath, fingerprint := permissionInvocation(e.config.CWD, toolName, input)
 		if e.approvalTracker.IsApprovedInvocation(toolName, command, scopedPath, fingerprint) {
 			return true, ""
