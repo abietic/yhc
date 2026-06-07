@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
 
 	"github.com/abietic/yhc/engine"
@@ -40,6 +42,10 @@ type Agent struct {
 	conn     *acpsdk.AgentSideConnection
 	config   Config
 	callID   atomic.Int64
+
+	// mockModel is used in tests to inject a mock chat model instead of
+	// calling the real provider. Only set in test code.
+	mockModel model.BaseChatModel
 }
 
 // Session holds per-session state for an ACP session.
@@ -106,7 +112,7 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 func (a *Agent) NewSession(ctx context.Context, p acpsdk.NewSessionRequest) (acpsdk.NewSessionResponse, error) {
 	sessionID := acpsdk.SessionId(uuid.New().String())
 
-	eng, err := a.createEngine()
+	eng, err := a.createEngine(sessionID)
 	if err != nil {
 		return acpsdk.NewSessionResponse{}, fmt.Errorf("failed to create engine: %w", err)
 	}
@@ -152,14 +158,25 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 	// Submit to engine and stream events
 	events, _ := sess.Engine.SubmitMessage(promptCtx, promptText)
 
+	var terminalReason engine.TerminalReason
 	for evt := range events {
+		if evt.Type == engine.EventTerminal && evt.TerminalInfo != nil {
+			terminalReason = evt.TerminalInfo.Reason
+		}
 		if err := a.streamEvent(ctx, p.SessionId, evt); err != nil {
 			// Client disconnected or error — stop processing
 			break
 		}
 	}
 
-	return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	// If the prompt context was canceled (via Cancel notification), report as cancelled
+	// regardless of what the engine's terminal reason was, since context cancellation
+	// causes model errors that mask the real cause.
+	if promptCtx.Err() != nil {
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
+	}
+
+	return acpsdk.PromptResponse{StopReason: mapStopReason(terminalReason)}, nil
 }
 
 // Cancel interrupts a running prompt.
@@ -205,7 +222,7 @@ func (a *Agent) SetSessionMode(ctx context.Context, p acpsdk.SetSessionModeReque
 
 // --- Internal helpers ---
 
-func (a *Agent) createEngine() (*engine.QueryEngine, error) {
+func (a *Agent) createEngine(sessionID acpsdk.SessionId) (*engine.QueryEngine, error) {
 	cwd := a.config.CWD
 
 	appConfig, err := config.LoadEffectiveConfig(cwd)
@@ -239,9 +256,15 @@ func (a *Agent) createEngine() (*engine.QueryEngine, error) {
 	}
 
 	ctx := context.Background()
-	chatModel, err := provider.NewChatModel(ctx, provCfg)
-	if err != nil {
-		return nil, fmt.Errorf("model init: %w", err)
+	var chatModel model.BaseChatModel
+	if a.mockModel != nil {
+		chatModel = a.mockModel
+	} else {
+		var err2 error
+		chatModel, err2 = provider.NewChatModel(ctx, provCfg)
+		if err2 != nil {
+			return nil, fmt.Errorf("model init: %w", err2)
+		}
 	}
 
 	reg := tools.NewRegistry()
@@ -282,7 +305,7 @@ func (a *Agent) createEngine() (*engine.QueryEngine, error) {
 		}
 	} else {
 		// Delegate permission requests to the ACP client
-		engineCfg.CanUseTool = a.makeACPCanUseTool()
+		engineCfg.CanUseTool = a.makeACPCanUseTool(sessionID)
 	}
 
 	return engine.NewQueryEngine(engineCfg), nil
@@ -301,20 +324,11 @@ func (a *Agent) resolvePermissionMode(appConfig *config.Config) permission.Mode 
 	return permission.ModeDefault
 }
 
-func (a *Agent) makeACPCanUseTool() func(ctx context.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (bool, string) {
+func (a *Agent) makeACPCanUseTool(sessionID acpsdk.SessionId) func(ctx context.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (bool, string) {
 	return func(ctx context.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (bool, string) {
 		if a.conn == nil {
 			return false, "no ACP connection"
 		}
-
-		// Determine session ID from context (use first session as fallback)
-		var sessionID acpsdk.SessionId
-		a.mu.Lock()
-		for id := range a.sessions {
-			sessionID = id
-			break
-		}
-		a.mu.Unlock()
 
 		callID := acpsdk.ToolCallId(fmt.Sprintf("call_%d", a.callID.Add(1)))
 
@@ -348,22 +362,25 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 	switch evt.Type {
 	case engine.EventAssistant:
 		text := ""
+		var toolCalls []schema.ToolCall
 		if evt.AssistantMessage != nil {
 			text = evt.AssistantMessage.Content
-			// Also stream tool calls
-			if len(evt.AssistantMessage.ToolCalls) > 0 {
-				for _, tc := range evt.AssistantMessage.ToolCalls {
-					_ = a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
-						SessionId: sessionID,
-						Update: acpsdk.StartToolCall(
-							acpsdk.ToolCallId(tc.ID),
-							tc.Function.Name,
-						),
-					})
-				}
-			}
+			toolCalls = evt.AssistantMessage.ToolCalls
 		} else if evt.Message != nil {
 			text = evt.Message.Content
+			toolCalls = evt.Message.ToolCalls
+		}
+		// Stream tool call start notifications
+		if len(toolCalls) > 0 {
+			for _, tc := range toolCalls {
+				_ = a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+					SessionId: sessionID,
+					Update: acpsdk.StartToolCall(
+						acpsdk.ToolCallId(tc.ID),
+						tc.Function.Name,
+					),
+				})
+			}
 		}
 		if text != "" {
 			return a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
@@ -393,9 +410,34 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 				),
 			})
 		}
+
+	case engine.EventToolProgress:
+		if evt.ToolProgress != nil && evt.ToolProgress.ToolUseID != "" {
+			return a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+				SessionId: sessionID,
+				Update: acpsdk.UpdateToolCall(
+					acpsdk.ToolCallId(evt.ToolProgress.ToolUseID),
+					acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{
+						acpsdk.ToolContent(acpsdk.TextBlock(evt.ToolProgress.Content)),
+					}),
+				),
+			})
+		}
 	}
 
 	return nil
+}
+
+// mapStopReason converts engine terminal reasons to ACP stop reasons.
+func mapStopReason(reason engine.TerminalReason) acpsdk.StopReason {
+	switch reason {
+	case engine.TerminalMaxTurns:
+		return acpsdk.StopReasonMaxTurnRequests
+	case engine.TerminalAbortedStreaming, engine.TerminalAbortedTools:
+		return acpsdk.StopReasonCancelled
+	default:
+		return acpsdk.StopReasonEndTurn
+	}
 }
 
 func extractPromptText(blocks []acpsdk.ContentBlock) string {

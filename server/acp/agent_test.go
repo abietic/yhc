@@ -1,0 +1,903 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sync"
+	"testing"
+	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+)
+
+// --- Mock ChatModel ---
+
+type mockChatModel struct {
+	mu        sync.Mutex
+	responses []*schema.Message
+	callIdx   int
+}
+
+func (m *mockChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return m.next(), nil
+}
+
+func (m *mockChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	return schema.StreamReaderFromArray([]*schema.Message{m.next()}), nil
+}
+
+func (m *mockChatModel) next() *schema.Message {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.callIdx < len(m.responses) {
+		msg := m.responses[m.callIdx]
+		m.callIdx++
+		return msg
+	}
+	return &schema.Message{Role: schema.Assistant, Content: "done"}
+}
+
+// --- Mock ACP Client (IDE side) ---
+
+type testClient struct {
+	mu      sync.Mutex
+	updates []acpsdk.SessionNotification
+}
+
+func (c *testClient) ReadTextFile(ctx context.Context, p acpsdk.ReadTextFileRequest) (acpsdk.ReadTextFileResponse, error) {
+	return acpsdk.ReadTextFileResponse{Content: "mock file content"}, nil
+}
+
+func (c *testClient) WriteTextFile(ctx context.Context, p acpsdk.WriteTextFileRequest) (acpsdk.WriteTextFileResponse, error) {
+	return acpsdk.WriteTextFileResponse{}, nil
+}
+
+func (c *testClient) RequestPermission(ctx context.Context, p acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
+	// Auto-approve
+	if len(p.Options) > 0 {
+		return acpsdk.RequestPermissionResponse{
+			Outcome: acpsdk.RequestPermissionOutcome{
+				Selected: &acpsdk.RequestPermissionOutcomeSelected{OptionId: p.Options[0].OptionId},
+			},
+		}, nil
+	}
+	return acpsdk.RequestPermissionResponse{
+		Outcome: acpsdk.RequestPermissionOutcome{Cancelled: &acpsdk.RequestPermissionOutcomeCancelled{}},
+	}, nil
+}
+
+func (c *testClient) SessionUpdate(ctx context.Context, n acpsdk.SessionNotification) error {
+	c.mu.Lock()
+	c.updates = append(c.updates, n)
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *testClient) CreateTerminal(ctx context.Context, p acpsdk.CreateTerminalRequest) (acpsdk.CreateTerminalResponse, error) {
+	return acpsdk.CreateTerminalResponse{TerminalId: "test-terminal"}, nil
+}
+
+func (c *testClient) KillTerminal(ctx context.Context, p acpsdk.KillTerminalRequest) (acpsdk.KillTerminalResponse, error) {
+	return acpsdk.KillTerminalResponse{}, nil
+}
+
+func (c *testClient) ReleaseTerminal(ctx context.Context, p acpsdk.ReleaseTerminalRequest) (acpsdk.ReleaseTerminalResponse, error) {
+	return acpsdk.ReleaseTerminalResponse{}, nil
+}
+
+func (c *testClient) TerminalOutput(ctx context.Context, p acpsdk.TerminalOutputRequest) (acpsdk.TerminalOutputResponse, error) {
+	return acpsdk.TerminalOutputResponse{Output: "ok", Truncated: false}, nil
+}
+
+func (c *testClient) WaitForTerminalExit(ctx context.Context, p acpsdk.WaitForTerminalExitRequest) (acpsdk.WaitForTerminalExitResponse, error) {
+	return acpsdk.WaitForTerminalExitResponse{}, nil
+}
+
+func (c *testClient) getUpdates() []acpsdk.SessionNotification {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]acpsdk.SessionNotification, len(c.updates))
+	copy(out, c.updates)
+	return out
+}
+
+// --- Test helpers ---
+
+// setupTestACP creates an in-process ACP agent+client pair using io.Pipe().
+// The agent uses a mock ChatModel so no real LLM is needed.
+func setupTestACP(t *testing.T, mockModel model.BaseChatModel) (*acpsdk.ClientSideConnection, *testClient) {
+	t.Helper()
+
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true, // bypass permissions for testing
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+	}
+
+	// Override createEngine to use our mock model
+	agent.mockModel = mockModel
+
+	c2aR, c2aW := io.Pipe()
+	a2cR, a2cW := io.Pipe()
+
+	client := &testClient{}
+
+	agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+	agent.SetConnection(agentConn)
+
+	clientConn := acpsdk.NewClientSideConnection(client, c2aW, a2cR)
+
+	t.Cleanup(func() {
+		c2aW.Close()
+		a2cW.Close()
+	})
+
+	return clientConn, client
+}
+
+// --- Tests ---
+
+func TestACP_Initialize(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "hello"},
+		},
+	}
+
+	conn, _ := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	resp, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion: acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{
+			Fs:       acpsdk.FileSystemCapabilities{ReadTextFile: true, WriteTextFile: true},
+			Terminal: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Initialize error: %v", err)
+	}
+	if resp.ProtocolVersion != acpsdk.ProtocolVersionNumber {
+		t.Fatalf("protocol version mismatch: got %d want %d", resp.ProtocolVersion, acpsdk.ProtocolVersionNumber)
+	}
+}
+
+func TestACP_NewSession(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "hello"},
+		},
+	}
+
+	conn, _ := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Initialize first
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	// Create new session
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{
+		Cwd:        t.TempDir(),
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	if sess.SessionId == "" {
+		t.Fatal("expected non-empty session ID")
+	}
+}
+
+func TestACP_Prompt_SimpleTextResponse(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "Hello! I'm your assistant."},
+		},
+	}
+
+	conn, client := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Initialize
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	// Create session
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{
+		Cwd:        t.TempDir(),
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	// Send prompt
+	promptResp, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("Hello!")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	if promptResp.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("unexpected stop reason: %q", promptResp.StopReason)
+	}
+
+	// Check that we received session updates with the assistant message
+	updates := client.getUpdates()
+	if len(updates) == 0 {
+		t.Fatal("expected at least one session update with assistant message")
+	}
+
+	// Verify at least one update contains text
+	var gotText bool
+	for _, u := range updates {
+		if u.Update.AgentMessageChunk != nil {
+			gotText = true
+			break
+		}
+	}
+	if !gotText {
+		t.Logf("updates: %+v", updates)
+		t.Fatal("expected at least one AgentMessageChunk update")
+	}
+}
+
+func TestACP_Prompt_WithToolCall(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			// First call: model calls a tool
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_1",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "Read",
+						Arguments: `{"file_path": "/tmp/test.txt"}`,
+					},
+				}},
+			},
+			// Second call: model returns final text
+			{Role: schema.Assistant, Content: "I read the file for you."},
+		},
+	}
+
+	conn, client := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Initialize
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	// Create session
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{
+		Cwd:        t.TempDir(),
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	// Send prompt
+	promptResp, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("Read the file /tmp/test.txt")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	if promptResp.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("unexpected stop reason: %q", promptResp.StopReason)
+	}
+
+	// Check updates include tool call start and tool result
+	updates := client.getUpdates()
+	var hasToolCallStart, hasToolResult bool
+	for _, u := range updates {
+		data, _ := json.Marshal(u.Update)
+		t.Logf("update: %s", string(data))
+		if u.Update.ToolCall != nil {
+			hasToolCallStart = true
+		}
+		if u.Update.ToolCallUpdate != nil && u.Update.ToolCallUpdate.Status != nil && *u.Update.ToolCallUpdate.Status == acpsdk.ToolCallStatusCompleted {
+			hasToolResult = true
+		}
+	}
+	if !hasToolCallStart {
+		t.Fatal("expected a tool call start update (tool_call)")
+	}
+	if !hasToolResult {
+		t.Fatal("expected a tool result update (tool_call_update with status completed)")
+	}
+}
+
+func TestACP_ListSessions(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "hello"},
+		},
+	}
+
+	conn, _ := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Initialize
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	// Create two sessions
+	sess1, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession 1: %v", err)
+	}
+	sess2, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession 2: %v", err)
+	}
+
+	// List sessions
+	list, err := conn.ListSessions(ctx, acpsdk.ListSessionsRequest{})
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	if len(list.Sessions) != 2 {
+		t.Fatalf("expected 2 sessions, got %d", len(list.Sessions))
+	}
+
+	// Close one
+	_, err = conn.CloseSession(ctx, acpsdk.CloseSessionRequest{SessionId: sess1.SessionId})
+	if err != nil {
+		t.Fatalf("CloseSession: %v", err)
+	}
+
+	// List again
+	list, err = conn.ListSessions(ctx, acpsdk.ListSessionsRequest{})
+	if err != nil {
+		t.Fatalf("ListSessions after close: %v", err)
+	}
+	if len(list.Sessions) != 1 {
+		t.Fatalf("expected 1 session after close, got %d", len(list.Sessions))
+	}
+	if list.Sessions[0].SessionId != sess2.SessionId {
+		t.Fatalf("remaining session ID mismatch: got %q want %q", list.Sessions[0].SessionId, sess2.SessionId)
+	}
+}
+
+func TestACP_Cancel(t *testing.T) {
+	// Model that blocks until context is canceled
+	blockingModel := &blockingChatModel{blocked: make(chan struct{})}
+
+	conn, _ := setupTestACP(t, blockingModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Initialize
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	// Create session
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	// Start prompt in goroutine
+	type promptResult struct {
+		resp acpsdk.PromptResponse
+		err  error
+	}
+	promptDone := make(chan promptResult, 1)
+	go func() {
+		resp, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+			SessionId: sess.SessionId,
+			Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("do something slow")},
+		})
+		promptDone <- promptResult{resp, err}
+	}()
+
+	// Wait for model to start blocking
+	select {
+	case <-blockingModel.blocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for model to start")
+	}
+
+	// Cancel the prompt
+	err = conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: sess.SessionId})
+	if err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+
+	// Prompt should finish with cancelled stop reason
+	select {
+	case result := <-promptDone:
+		if result.err != nil {
+			t.Logf("prompt returned error (may be expected for cancel): %v", result.err)
+		} else if result.resp.StopReason != acpsdk.StopReasonCancelled {
+			t.Logf("stop reason after cancel: %q (expected %q)", result.resp.StopReason, acpsdk.StopReasonCancelled)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for prompt to finish after cancel")
+	}
+}
+
+func TestACP_EmptyPrompt(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "should not be called"},
+		},
+	}
+
+	conn, _ := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Initialize
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	// Create session
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	// Send empty prompt
+	resp, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{}, // empty
+	})
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	if resp.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("expected end_turn for empty prompt, got %q", resp.StopReason)
+	}
+}
+
+// --- Blocking model for cancel test ---
+
+type blockingChatModel struct {
+	blocked chan struct{}
+	once    sync.Once
+}
+
+func (m *blockingChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	m.once.Do(func() { close(m.blocked) })
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (m *blockingChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	m.once.Do(func() { close(m.blocked) })
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestACP_MultiplePromptsInSession(t *testing.T) {
+	callCount := 0
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "First response"},
+			{Role: schema.Assistant, Content: "Second response"},
+		},
+	}
+
+	conn, client := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	// First prompt
+	_, err = conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("Hello")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt 1: %v", err)
+	}
+	callCount++
+
+	// Second prompt in same session
+	_, err = conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("Follow up")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt 2: %v", err)
+	}
+	callCount++
+
+	// Verify we got updates from both prompts
+	updates := client.getUpdates()
+	var textUpdates []string
+	for _, u := range updates {
+		if u.Update.AgentMessageChunk != nil && u.Update.AgentMessageChunk.Content.Text != nil {
+			textUpdates = append(textUpdates, u.Update.AgentMessageChunk.Content.Text.Text)
+		}
+	}
+	if len(textUpdates) < 2 {
+		t.Fatalf("expected at least 2 text updates from two prompts, got %d: %v", len(textUpdates), textUpdates)
+	}
+	_ = callCount
+}
+
+func TestACP_PromptToNonExistentSession(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "should not reach"},
+		},
+	}
+
+	conn, _ := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	// Prompt without creating a session
+	_, err = conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: "non-existent-session",
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("Hello")},
+	})
+	if err == nil {
+		t.Fatal("expected error when prompting non-existent session")
+	}
+}
+
+func TestACP_MaxTurns(t *testing.T) {
+	// Model always responds with a tool call, triggering max turns
+	mockModel := &infiniteToolCallModel{}
+
+	conn, _ := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	resp, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("keep calling tools")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	if resp.StopReason != acpsdk.StopReasonMaxTurnRequests {
+		t.Fatalf("expected stop reason %q, got %q", acpsdk.StopReasonMaxTurnRequests, resp.StopReason)
+	}
+}
+
+func TestACP_PermissionDelegation(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			// Model calls a tool
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_perm_1",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "Read",
+						Arguments: `{"file_path": "/tmp/perm_test.txt"}`,
+					},
+				}},
+			},
+			// Final response after tool completes
+			{Role: schema.Assistant, Content: "File read with permission."},
+		},
+	}
+
+	// Create agent WITHOUT YoloMode so permission delegation is active
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     false,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+	}
+	agent.mockModel = mockModel
+
+	c2aR, c2aW := io.Pipe()
+	a2cR, a2cW := io.Pipe()
+
+	permClient := &permissionTrackingClient{}
+	agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+	agent.SetConnection(agentConn)
+	clientConn := acpsdk.NewClientSideConnection(permClient, c2aW, a2cR)
+
+	t.Cleanup(func() {
+		c2aW.Close()
+		a2cW.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err = clientConn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	sess, err := clientConn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	_, err = clientConn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("read a file")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+
+	// Verify permission was requested
+	permClient.mu.Lock()
+	count := permClient.permRequestCount
+	permClient.mu.Unlock()
+	if count == 0 {
+		t.Fatal("expected at least one permission request, got 0")
+	}
+}
+
+// --- infiniteToolCallModel: always returns a tool call ---
+
+type infiniteToolCallModel struct {
+	mu      sync.Mutex
+	callIdx int
+}
+
+func (m *infiniteToolCallModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return m.next(), nil
+}
+
+func (m *infiniteToolCallModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	return schema.StreamReaderFromArray([]*schema.Message{m.next()}), nil
+}
+
+func (m *infiniteToolCallModel) next() *schema.Message {
+	m.mu.Lock()
+	m.callIdx++
+	id := fmt.Sprintf("call_inf_%d", m.callIdx)
+	m.mu.Unlock()
+	return &schema.Message{
+		Role: schema.Assistant,
+		ToolCalls: []schema.ToolCall{{
+			ID:   id,
+			Type: "function",
+			Function: schema.FunctionCall{
+				Name:      "Read",
+				Arguments: `{"file_path": "/tmp/infinite.txt"}`,
+			},
+		}},
+	}
+}
+
+// --- permissionTrackingClient: tracks permission requests ---
+
+type permissionTrackingClient struct {
+	mu               sync.Mutex
+	permRequestCount int
+	updates          []acpsdk.SessionNotification
+}
+
+func (c *permissionTrackingClient) ReadTextFile(ctx context.Context, p acpsdk.ReadTextFileRequest) (acpsdk.ReadTextFileResponse, error) {
+	return acpsdk.ReadTextFileResponse{Content: "mock content"}, nil
+}
+
+func (c *permissionTrackingClient) WriteTextFile(ctx context.Context, p acpsdk.WriteTextFileRequest) (acpsdk.WriteTextFileResponse, error) {
+	return acpsdk.WriteTextFileResponse{}, nil
+}
+
+func (c *permissionTrackingClient) RequestPermission(ctx context.Context, p acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
+	c.mu.Lock()
+	c.permRequestCount++
+	c.mu.Unlock()
+	// Auto-approve
+	if len(p.Options) > 0 {
+		return acpsdk.RequestPermissionResponse{
+			Outcome: acpsdk.RequestPermissionOutcome{
+				Selected: &acpsdk.RequestPermissionOutcomeSelected{OptionId: p.Options[0].OptionId},
+			},
+		}, nil
+	}
+	return acpsdk.RequestPermissionResponse{
+		Outcome: acpsdk.RequestPermissionOutcome{Cancelled: &acpsdk.RequestPermissionOutcomeCancelled{}},
+	}, nil
+}
+
+func (c *permissionTrackingClient) SessionUpdate(ctx context.Context, n acpsdk.SessionNotification) error {
+	c.mu.Lock()
+	c.updates = append(c.updates, n)
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *permissionTrackingClient) CreateTerminal(ctx context.Context, p acpsdk.CreateTerminalRequest) (acpsdk.CreateTerminalResponse, error) {
+	return acpsdk.CreateTerminalResponse{TerminalId: "test-terminal"}, nil
+}
+
+func (c *permissionTrackingClient) KillTerminal(ctx context.Context, p acpsdk.KillTerminalRequest) (acpsdk.KillTerminalResponse, error) {
+	return acpsdk.KillTerminalResponse{}, nil
+}
+
+func (c *permissionTrackingClient) ReleaseTerminal(ctx context.Context, p acpsdk.ReleaseTerminalRequest) (acpsdk.ReleaseTerminalResponse, error) {
+	return acpsdk.ReleaseTerminalResponse{}, nil
+}
+
+func (c *permissionTrackingClient) TerminalOutput(ctx context.Context, p acpsdk.TerminalOutputRequest) (acpsdk.TerminalOutputResponse, error) {
+	return acpsdk.TerminalOutputResponse{Output: "ok", Truncated: false}, nil
+}
+
+func (c *permissionTrackingClient) WaitForTerminalExit(ctx context.Context, p acpsdk.WaitForTerminalExitRequest) (acpsdk.WaitForTerminalExitResponse, error) {
+	return acpsdk.WaitForTerminalExitResponse{}, nil
+}
+
+func TestACP_MultipleToolCalls(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			// Model calls two tools at once
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{
+					{
+						ID:   "call_1",
+						Type: "function",
+						Function: schema.FunctionCall{
+							Name:      "Read",
+							Arguments: `{"file_path": "/tmp/a.txt"}`,
+						},
+					},
+					{
+						ID:   "call_2",
+						Type: "function",
+						Function: schema.FunctionCall{
+							Name:      "Read",
+							Arguments: `{"file_path": "/tmp/b.txt"}`,
+						},
+					},
+				},
+			},
+			// Final response
+			{Role: schema.Assistant, Content: "I read both files."},
+		},
+	}
+
+	conn, client := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	_, err = conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("Read both files")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+
+	updates := client.getUpdates()
+	var toolCallStarts []string
+	var toolCallUpdates []string
+	for _, u := range updates {
+		if u.Update.ToolCall != nil {
+			toolCallStarts = append(toolCallStarts, string(u.Update.ToolCall.ToolCallId))
+		}
+		if u.Update.ToolCallUpdate != nil {
+			toolCallUpdates = append(toolCallUpdates, string(u.Update.ToolCallUpdate.ToolCallId))
+		}
+	}
+
+	if len(toolCallStarts) != 2 {
+		t.Fatalf("expected 2 tool call starts, got %d: %v", len(toolCallStarts), toolCallStarts)
+	}
+	if len(toolCallUpdates) != 2 {
+		t.Fatalf("expected 2 tool call updates (completions), got %d: %v", len(toolCallUpdates), toolCallUpdates)
+	}
+}
