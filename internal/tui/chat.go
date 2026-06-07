@@ -420,7 +420,7 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 		lines = strings.Split(rendered, "\n")
 		// Truncate lines that overflow due to emoji/wide-char width issues.
 		for i, line := range lines {
-			if ansi.StringWidth(line) > width {
+			if emojiAwareWidth(line) > width {
 				lines[i] = ansi.Truncate(line, width, "")
 			}
 		}
@@ -618,8 +618,9 @@ func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
 	result = append(result, prefix)
 	for _, line := range renderedLines {
 		// Truncate lines that overflow due to emoji/wide-char width miscalculation
-		// by glamour. ansi.Truncate handles grapheme clusters and ANSI escapes.
-		if ansi.StringWidth(line) > contentWidth {
+		// by glamour. Use emojiAwareWidth for conservative measurement that matches
+		// most modern terminals' emoji rendering behavior.
+		if emojiAwareWidth(line) > contentWidth {
 			line = ansi.Truncate(line, contentWidth, "")
 		}
 		result = append(result, "  "+line)

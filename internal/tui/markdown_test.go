@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	xansi "github.com/charmbracelet/x/ansi"
 )
 
 func TestStreamingMarkdownRenderCorrectness(t *testing.T) {
@@ -149,6 +151,131 @@ func BenchmarkStreamingMarkdownStreaming(b *testing.B) {
 			sm.Render(src[:j], 100)
 		}
 		sm.Render(src, 100)
+	}
+}
+
+func TestFixTableAlignmentWithEmoji(t *testing.T) {
+	// Table with flag emojis — glamour's go-runewidth underestimates their width,
+	// causing row widths to exceed separator widths.
+	content := "| Country | Flag |\n|---------|------|\n| US | 🇺🇸 |\n| JP | 🇯🇵 |\n| Plain | text |\n"
+
+	sm := &StreamingMarkdown{}
+	result := sm.Render(content, 80)
+
+	assertTableAlignment(t, result)
+}
+
+func TestFixTableAlignmentWithZWJ(t *testing.T) {
+	// Table with ZWJ sequences — glamour overestimates their width,
+	// causing row widths to be narrower than separator.
+	content := "| Name | Icon | Desc |\n|------|------|------|\n| Family | 👨‍👩‍👧‍👦 | ZWJ |\n| Coder | 👩‍💻 | prof |\n| Plain | X | text |\n"
+
+	sm := &StreamingMarkdown{}
+	result := sm.Render(content, 60)
+
+	assertTableAlignment(t, result)
+}
+
+func TestFixTableAlignmentBareEmoji(t *testing.T) {
+	// Table with bare emojis (no VS16) where xansi reports width=1 but
+	// terminals render as 2. emojiAwareWidth should catch these.
+	content := "| Task | Status |\n|------|--------|\n| Build | 🏷 |\n| Test | ✅ |\n| Plain | ok |\n"
+
+	sm := &StreamingMarkdown{}
+	result := sm.Render(content, 60)
+
+	// Use emojiAwareWidth for verification (same as the fix uses)
+	lines := strings.Split(result, "\n")
+	var tableLines []string
+	for _, line := range lines {
+		if strings.Contains(line, "│") || strings.Contains(line, "┼") {
+			tableLines = append(tableLines, line)
+		}
+	}
+
+	if len(tableLines) < 3 {
+		t.Fatalf("expected at least 3 table lines, got %d", len(tableLines))
+	}
+
+	// Find separator width
+	var refWidth int
+	for _, line := range tableLines {
+		if strings.ContainsAny(line, "─━┼") {
+			refWidth = emojiAwareWidth(line)
+			break
+		}
+	}
+
+	// All data rows should be <= separator width after fix
+	// (they may be trimmed to be narrower, but never wider)
+	for i, line := range tableLines {
+		w := emojiAwareWidth(line)
+		if w > refWidth {
+			t.Errorf("table line %d emojiAwareWidth=%d > ref=%d\n  line: %q", i, w, refWidth, xansi.Strip(line))
+		}
+	}
+}
+
+func TestEmojiAwareWidth(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  int
+	}{
+		{"plain ASCII", "hello", 5},
+		{"bare tag emoji", "🏷", 2},    // U+1F3F7, xansi=1, should be 2
+		{"tag with VS16", "🏷️", 2},     // with VS16, already 2
+		{"checkmark", "✅", 2},          // U+2705, already 2
+		{"clock", "⏰", 2},              // U+23F0, xansi=2
+		{"hourglass", "⏳", 2},          // U+23F3, xansi=2
+		{"warning bare", "⚠", 2},       // U+26A0 in misc symbols range
+		{"cross mark", "❌", 2},         // U+274C in dingbats range
+		{"flag", "🇺🇸", 2},              // flag emoji
+		{"mixed", "hi🏷ok", 6},          // h(1)+i(1)+🏷(2)+o(1)+k(1) = 6
+	}
+
+	for _, tt := range tests {
+		got := emojiAwareWidth(tt.input)
+		if got != tt.want {
+			t.Errorf("emojiAwareWidth(%q) [%s] = %d, want %d", tt.input, tt.name, got, tt.want)
+		}
+	}
+}
+
+func assertTableAlignment(t *testing.T, result string) {
+	t.Helper()
+	lines := strings.Split(result, "\n")
+
+	// Find table lines (contain │ or ┼ — glamour uses ┼ for separator)
+	var tableLines []string
+	for _, line := range lines {
+		if strings.Contains(line, "│") || strings.Contains(line, "┼") {
+			tableLines = append(tableLines, line)
+		}
+	}
+
+	if len(tableLines) < 3 {
+		t.Fatalf("expected at least 3 table lines, got %d\nfull output:\n%s", len(tableLines), result)
+	}
+
+	// All table lines should have the same display width
+	var refWidth int
+	for _, line := range tableLines {
+		if strings.ContainsAny(line, "─━┼") {
+			refWidth = xansi.StringWidth(line)
+			break
+		}
+	}
+
+	if refWidth == 0 {
+		t.Fatal("no separator line found in table output")
+	}
+
+	for i, line := range tableLines {
+		w := xansi.StringWidth(line)
+		if w != refWidth {
+			t.Errorf("table line %d width=%d, want %d\n  line: %q", i, w, refWidth, xansi.Strip(line))
+		}
 	}
 }
 
