@@ -117,10 +117,30 @@ func matchRule(rule *PermissionRule, toolName string, toolInput map[string]any) 
 
 // matchPattern performs glob-style pattern matching.
 // Supports "*" as wildcard and standard path.Match patterns.
+// Also supports MCP server-level matching: rule "mcp__server" matches "mcp__server__tool".
 func matchPattern(pattern, value string) bool {
 	// Exact wildcard matches everything
 	if pattern == "*" {
 		return true
+	}
+
+	// MCP server-level matching: "mcp__server" matches "mcp__server__toolname"
+	if strings.HasPrefix(pattern, "mcp__") && strings.HasPrefix(value, "mcp__") {
+		patternParts := strings.SplitN(pattern, "__", 3)
+		valueParts := strings.SplitN(value, "__", 3)
+		// pattern is server-level if it has exactly 2 parts (mcp, servername)
+		if len(patternParts) == 2 && len(valueParts) == 3 {
+			// Server names must match
+			if patternParts[1] == valueParts[1] {
+				return true
+			}
+		}
+		// pattern is "mcp__server__*" wildcard form
+		if len(patternParts) == 3 && patternParts[2] == "*" && len(valueParts) == 3 {
+			if patternParts[1] == valueParts[1] {
+				return true
+			}
+		}
 	}
 
 	// Try glob match using path.Match (supports *, ?, [])
