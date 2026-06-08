@@ -10,6 +10,7 @@ import (
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/storage"
+	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -235,6 +236,11 @@ func executeToolCall(
 	// Tools with maxResultSizeChars=Infinity (like Read) are not offloaded here;
 	// that is handled by the per-tool skipToolNames in ApplyToolResultBudget.
 	finalResult := maybeOffloadToolResult(params.ResultStorage, toolName, result)
+
+	// Track file state and persist snapshot for resume reconstruction.
+	// Only fires for file-mutating tools (Write, Edit) and Read.
+	maybeRecordFileState(toolName, currentInput, toolCtx, params.Deps)
+
 	// Empty result injection: prevents model stop-sequence confusion on silent-success commands.
 	// Mirrors TS toolResultStorage.ts:287 — "(toolName completed with no output)".
 	if strings.TrimSpace(finalResult) == "" {
@@ -398,4 +404,76 @@ func formatToolError(errMsg string) string {
 	tail := errMsg[len(errMsg)-halfToolErrorLength:]
 	return fmt.Sprintf("%s\n\n... [%d characters truncated] ...\n\n%s",
 		head, len(errMsg)-maxToolErrorLength, tail)
+}
+
+// maybeRecordFileState updates the engine's FileStateCache and persists a snapshot
+// to the transcript after file-related tool executions. This enables resume
+// reconstruction of the file state. Only fires for Read, Write, and Edit tools.
+func maybeRecordFileState(toolName string, input map[string]any, toolCtx *ToolUseContext, deps *QueryDeps) {
+	if toolCtx == nil || toolCtx.ReadFileState == nil {
+		return
+	}
+
+	filePath, _ := input["file_path"].(string)
+	if filePath == "" {
+		return
+	}
+
+	fsc := toolCtx.ReadFileState
+	changed := false
+
+	switch toolName {
+	case "Read":
+		if !fsc.ReadFiles[filePath] {
+			fsc.ReadFiles[filePath] = true
+			changed = true
+		}
+	case "Edit":
+		if !fsc.EditFiles[filePath] {
+			fsc.EditFiles[filePath] = true
+			changed = true
+		}
+		if !fsc.ReadFiles[filePath] {
+			fsc.ReadFiles[filePath] = true
+			changed = true
+		}
+	case "Write":
+		if !fsc.WriteFiles[filePath] {
+			fsc.WriteFiles[filePath] = true
+			changed = true
+		}
+		if !fsc.ReadFiles[filePath] {
+			fsc.ReadFiles[filePath] = true
+			changed = true
+		}
+	default:
+		return
+	}
+
+	if !changed || deps == nil || deps.Transcript == nil {
+		return
+	}
+
+	// Build the snapshot map from the current cache state.
+	snapshot := make(map[string]transcript.FileState)
+	for p := range fsc.ReadFiles {
+		fs := snapshot[p]
+		fs.Path = p
+		fs.WasRead = true
+		snapshot[p] = fs
+	}
+	for p := range fsc.EditFiles {
+		fs := snapshot[p]
+		fs.Path = p
+		fs.WasEdit = true
+		snapshot[p] = fs
+	}
+	for p := range fsc.WriteFiles {
+		fs := snapshot[p]
+		fs.Path = p
+		fs.WasWrite = true
+		snapshot[p] = fs
+	}
+
+	_ = deps.Transcript.RecordFileHistorySnapshot(snapshot)
 }
