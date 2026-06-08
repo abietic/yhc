@@ -140,6 +140,14 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	}
 	eng.ensureCommandRegistry()
 
+	// Initialize MCP servers: load config, connect, and register tools.
+	// This wires MCP tools into the tool registry so they appear as first-class
+	// tools alongside built-ins. Non-fatal: individual server failures are logged
+	// but do not prevent engine startup.
+	if config.CWD != "" && config.ToolRegistry != nil {
+		_ = tools.InitMCP(context.Background(), config.CWD, config.ToolRegistry)
+	}
+
 	// Check for model deprecation and store warning for callers.
 	if config.Model != "" {
 		eng.deprecationWarning = modelcaps.CheckDeprecation(config.Model)

@@ -432,7 +432,7 @@ func (m *MCPToolManager) RegisterToolsInRegistry(registry *Registry) {
 	defer m.mu.RUnlock()
 
 	for _, info := range m.tools {
-		registeredName := fmt.Sprintf("mcp__%s__%s", info.ServerName, info.ToolName)
+		registeredName := fmt.Sprintf("mcp__%s__%s", mcp.NormalizeNameForMCP(info.ServerName), mcp.NormalizeNameForMCP(info.ToolName))
 		toolInfo := info // capture for closure
 		impl := ToolImpl{
 			Info: &schema.ToolInfo{

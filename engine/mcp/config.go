@@ -43,6 +43,11 @@ const defaultGlobalTimeout = 60 * time.Second
 // mcpServersFileName is the configuration file name within the .claude directory.
 const mcpServersFileName = "mcp_servers.json"
 
+// mcpProjectFileName is the project-level MCP config file at the project root.
+// This mirrors the reference's .mcp.json convention. It is searched from
+// projectDir upward through parent directories.
+const mcpProjectFileName = ".mcp.json"
+
 // mcpConfigFileJSON represents the on-disk JSON structure of mcp_servers.json.
 type mcpConfigFileJSON struct {
 	MCPServers    map[string]mcpServerJSON `json:"mcpServers"`
@@ -59,12 +64,12 @@ type mcpServerJSON struct {
 	Timeout *int              `json:"timeout,omitempty"`
 }
 
-// LoadMCPConfig loads MCP server configuration by merging user-level and
-// project-level settings. Project-level settings override user-level ones.
+// LoadMCPConfig loads MCP server configuration by merging multiple sources
+// in priority order (later sources override earlier ones):
 //
-// It reads from:
-//   - ~/.claude/mcp_servers.json (user-level)
-//   - <projectDir>/.claude/mcp_servers.json (project-level)
+//  1. ~/.claude/mcp_servers.json (user-level)
+//  2. <projectDir>/.claude/mcp_servers.json (project-level, legacy path)
+//  3. .mcp.json found by walking from projectDir toward fs root (project-level, reference path)
 //
 // Environment variables in command, args, and env values are resolved.
 func LoadMCPConfig(projectDir string) (*MCPConfig, error) {
@@ -74,14 +79,25 @@ func LoadMCPConfig(projectDir string) (*MCPConfig, error) {
 		return nil, err
 	}
 
-	// Load project-level config.
+	// Load project-level config (legacy path: .claude/mcp_servers.json).
 	projectConfig, err := loadMCPConfigFile(projectMCPConfigPath(projectDir))
 	if err != nil {
 		return nil, err
 	}
 
-	// Merge: start with user, override with project.
+	// Load .mcp.json (reference-style path) by searching from projectDir upward.
+	mcpJSONPath := findMCPJSONFile(projectDir)
+	var mcpJSONConfig *mcpConfigFileJSON
+	if mcpJSONPath != "" {
+		mcpJSONConfig, err = loadMCPConfigFile(mcpJSONPath)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// Merge: user < legacy project < .mcp.json (highest priority).
 	merged := mergeMCPFileConfigs(userConfig, projectConfig)
+	merged = mergeMCPFileConfigs(merged, mcpJSONConfig)
 
 	// Convert to MCPConfig with env var resolution.
 	return buildMCPConfig(merged), nil
@@ -151,6 +167,27 @@ func userMCPConfigPath() string {
 // projectMCPConfigPath returns <projectDir>/.claude/mcp_servers.json.
 func projectMCPConfigPath(projectDir string) string {
 	return filepath.Join(projectDir, ".claude", mcpServersFileName)
+}
+
+// findMCPJSONFile searches for .mcp.json starting from startDir and walking
+// up to parent directories until the filesystem root. Returns the path to
+// the first found file, or empty string if not found.
+// This mirrors the reference behavior where .mcp.json is placed at a project
+// root and discovered by parent traversal.
+func findMCPJSONFile(startDir string) string {
+	dir := startDir
+	for {
+		candidate := filepath.Join(dir, mcpProjectFileName)
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			// Reached filesystem root.
+			return ""
+		}
+		dir = parent
+	}
 }
 
 // ---------- Internal loading ----------
@@ -282,6 +319,30 @@ func resolveEnvMap(m map[string]string) map[string]string {
 	}
 	return resolved
 }
+
+// NormalizeNameForMCP sanitizes a server or tool name for use in MCP identifiers.
+// It replaces characters outside [a-zA-Z0-9_-] with underscores, collapses
+// consecutive underscores for names starting with "claude.ai ", and truncates
+// to 64 characters. Mirrors reference normalization.ts.
+func NormalizeNameForMCP(name string) string {
+	// Replace invalid chars with underscore.
+	normalized := nameInvalidChars.ReplaceAllString(name, "_")
+	// For claude.ai names, collapse runs of underscores and trim leading/trailing.
+	if strings.HasPrefix(name, "claude.ai ") {
+		normalized = nameMultiUnderscore.ReplaceAllString(normalized, "_")
+		normalized = strings.Trim(normalized, "_")
+	}
+	// Truncate to 64 characters.
+	if len(normalized) > 64 {
+		normalized = normalized[:64]
+	}
+	return normalized
+}
+
+var (
+	nameInvalidChars    = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
+	nameMultiUnderscore = regexp.MustCompile(`_+`)
+)
 
 // ToServerConfig converts an MCPServerConfig to the simpler ServerConfig
 // used by MCPClient. This bridges config loading with client construction.
