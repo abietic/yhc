@@ -189,8 +189,8 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 			return resp.Content, nil
 		}
 
-		// Wire AgentExecutorFn so tasks.AgentTask and engine/agent.AgentRuntime
-		// can call through to the real SubAgentExecutor path.
+		// Wire AgentExecutorFn so tasks.AgentTask can call through to the
+		// real SubAgentExecutor path.
 		tasks.AgentExecutorFn = func(ctx context.Context, prompt string, modelName string, maxTurns int, allowedTools []string) (string, error) {
 			if tools.DefaultAgentRunner == nil || !tools.DefaultAgentRunner.HasExecutor() {
 				return "", fmt.Errorf("agent executor not registered")
