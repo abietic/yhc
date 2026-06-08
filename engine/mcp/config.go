@@ -28,6 +28,12 @@ type MCPServerConfig struct {
 	Enabled bool
 	// Timeout is the maximum time to wait for server responses.
 	Timeout time.Duration
+	// Type is the transport type: "stdio" (default), "sse", or "http".
+	Type string
+	// URL is the server URL (for "sse" and "http" transport types).
+	URL string
+	// Headers are custom HTTP headers (for remote transports).
+	Headers map[string]string
 }
 
 // MCPConfig holds the complete MCP configuration loaded from settings files.
@@ -57,12 +63,15 @@ type mcpConfigFileJSON struct {
 
 // mcpServerJSON represents a single server entry in the JSON config file.
 type mcpServerJSON struct {
-	Command string            `json:"command"`
-	Args    []string          `json:"args,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	CWD     string            `json:"cwd,omitempty"`
-	Disabled bool             `json:"disabled,omitempty"`
-	Timeout *int              `json:"timeout,omitempty"`
+	Command  string            `json:"command,omitempty"`
+	Args     []string          `json:"args,omitempty"`
+	Env      map[string]string `json:"env,omitempty"`
+	CWD      string            `json:"cwd,omitempty"`
+	Disabled bool              `json:"disabled,omitempty"`
+	Timeout  *int              `json:"timeout,omitempty"`
+	Type     string            `json:"type,omitempty"`
+	URL      string            `json:"url,omitempty"`
+	Headers  map[string]string `json:"headers,omitempty"`
 }
 
 // LoadMCPConfig loads MCP server configuration by merging multiple sources
@@ -263,6 +272,8 @@ func buildMCPConfig(file *mcpConfigFileJSON) *MCPConfig {
 			Command: ResolveEnvVars(srv.Command),
 			Enabled: !srv.Disabled,
 			Timeout: config.GlobalTimeout,
+			Type:    srv.Type,
+			URL:     srv.URL,
 		}
 
 		// Resolve args.
@@ -289,6 +300,14 @@ func buildMCPConfig(file *mcpConfigFileJSON) *MCPConfig {
 		// Server-specific timeout overrides global.
 		if srv.Timeout != nil && *srv.Timeout > 0 {
 			serverCfg.Timeout = time.Duration(*srv.Timeout) * time.Second
+		}
+
+		// Copy headers (resolve env vars in values).
+		if len(srv.Headers) > 0 {
+			serverCfg.Headers = make(map[string]string, len(srv.Headers))
+			for k, v := range srv.Headers {
+				serverCfg.Headers[k] = ResolveEnvVars(v)
+			}
 		}
 
 		config.Servers[name] = serverCfg
@@ -355,6 +374,9 @@ func (c *MCPServerConfig) ToServerConfig() ServerConfig {
 		Env:     c.Env,
 		CWD:     c.CWD,
 		Timeout: c.Timeout,
+		Type:    c.Type,
+		URL:     c.URL,
+		Headers: c.Headers,
 	}
 }
 
