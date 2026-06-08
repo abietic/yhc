@@ -16,6 +16,7 @@ const (
 	PermissionAllow PermissionResponse = iota
 	PermissionDeny
 	PermissionAllowSession
+	PermissionAllowAlways
 )
 
 // PermissionDialog renders a permission prompt overlay.
@@ -57,6 +58,9 @@ func (d *PermissionDialog) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 		return true, nil
 	case key.Matches(msg, d.keyMap.PermAllowSession):
 		d.respond(PermissionAllowSession)
+		return true, nil
+	case key.Matches(msg, d.keyMap.PermAllowAlways):
+		d.respond(PermissionAllowAlways)
 		return true, nil
 	}
 	return false, nil
@@ -100,7 +104,7 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 	inputSection := "  Input:\n" + d.styles.Subtle.Render("  "+strings.Join(inputLines, "\n  "))
 	scopeSection := "  Session scope:\n" + d.styles.Subtle.Render("  "+d.sessionScope)
 
-	help := d.styles.DialogHelp.Render("  [a]llow  [s]ession-allow  [d]eny/esc")
+	help := d.styles.DialogHelp.Render("  [a]llow  [s]ession  [A]lways  [d]eny/esc")
 
 	content := strings.Join([]string{
 		"",

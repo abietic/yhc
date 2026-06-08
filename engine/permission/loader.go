@@ -32,6 +32,7 @@ type settingsJSON struct {
 // RuleSource identifies where a permission rule was loaded from.
 const (
 	SourceProject = "project-settings"
+	SourceLocal   = "local-settings"
 	SourceUser    = "user-settings"
 )
 
@@ -57,7 +58,15 @@ const (
 func LoadPermissionRules(projectDir string) ([]PermissionRule, error) {
 	var allRules []PermissionRule
 
-	// 1. Load project-level rules (higher priority — appended first)
+	// 1. Load local settings (highest priority — per-developer, git-ignored)
+	localPath := filepath.Join(projectDir, ".claude", "settings.local.json")
+	localRules, err := loadRulesFromFile(localPath, SourceLocal)
+	if err != nil {
+		return nil, err
+	}
+	allRules = append(allRules, localRules...)
+
+	// 2. Load project-level rules (shared, committed)
 	projectPath := filepath.Join(projectDir, ".claude", "settings.json")
 	projectRules, err := loadRulesFromFile(projectPath, SourceProject)
 	if err != nil {
@@ -65,7 +74,7 @@ func LoadPermissionRules(projectDir string) ([]PermissionRule, error) {
 	}
 	allRules = append(allRules, projectRules...)
 
-	// 2. Load user-level rules (lower priority — appended after)
+	// 3. Load user-level rules (lowest priority)
 	userPath := userSettingsPath()
 	userRules, err := loadRulesFromFile(userPath, SourceUser)
 	if err != nil {

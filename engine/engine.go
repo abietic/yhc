@@ -1212,3 +1212,22 @@ func (e *QueryEngine) ApproveAndPersist(key permission.ApprovalKey, reason strin
 	approvalsPath := filepath.Join(e.config.CWD, ".eino-agent", "approvals.json")
 	return e.approvalTracker.SaveTo(approvalsPath)
 }
+
+// PersistPermissionRule persists a permission rule to the local settings file
+// and reloads the in-memory rules engine so it takes effect immediately.
+// This is the "Always allow" codepath triggered from the TUI.
+func (e *QueryEngine) PersistPermissionRule(toolName string, input map[string]any) error {
+	ruleStr := permission.BuildRuleFromInvocation(toolName, input, e.config.CWD)
+	if err := permission.PersistPermissionRules(
+		e.config.CWD,
+		[]string{ruleStr},
+		permission.ActionAllow,
+		permission.DestLocalSettings,
+	); err != nil {
+		return err
+	}
+	// Reload rules in-memory so subsequent checks pass immediately.
+	rules, _ := permission.LoadPermissionRules(e.config.CWD)
+	e.permissionRules = permission.NewRulesEngine(rules)
+	return nil
+}

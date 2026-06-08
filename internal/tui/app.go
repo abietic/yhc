@@ -183,6 +183,14 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 					return false, err.Error()
 				}
 				return true, ""
+			case PermissionAllowAlways:
+				if a.engine == nil {
+					return false, "always-allow unavailable"
+				}
+				if err := a.engine.PersistPermissionRule(toolName, input); err != nil {
+					return false, err.Error()
+				}
+				return true, ""
 			default:
 				return false, "user denied permission"
 			}
