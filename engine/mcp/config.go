@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -375,6 +376,86 @@ func (c *MCPConfig) ServerNames() []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+// AddServerToProjectConfig adds a new server entry to the project-level .mcp.json file.
+// Creates the file if it does not exist. Returns an error if the server already exists.
+func AddServerToProjectConfig(projectDir, name, command string, args []string, env map[string]string) error {
+	if err := ValidateServerName(name); err != nil {
+		return err
+	}
+
+	configPath := filepath.Join(projectDir, mcpProjectFileName)
+
+	// Load existing or create empty.
+	cfg, err := loadMCPConfigFile(configPath)
+	if err != nil {
+		return err
+	}
+	if cfg == nil {
+		cfg = &mcpConfigFileJSON{MCPServers: make(map[string]mcpServerJSON)}
+	}
+	if cfg.MCPServers == nil {
+		cfg.MCPServers = make(map[string]mcpServerJSON)
+	}
+
+	if _, exists := cfg.MCPServers[name]; exists {
+		return fmt.Errorf("mcp server %q already exists in %s", name, configPath)
+	}
+
+	cfg.MCPServers[name] = mcpServerJSON{
+		Command: command,
+		Args:    args,
+		Env:     env,
+	}
+
+	return writeMCPConfigFile(configPath, cfg)
+}
+
+// RemoveServerFromProjectConfig removes a server from the project-level .mcp.json file.
+// Returns an error if the server does not exist.
+func RemoveServerFromProjectConfig(projectDir, name string) error {
+	configPath := filepath.Join(projectDir, mcpProjectFileName)
+
+	cfg, err := loadMCPConfigFile(configPath)
+	if err != nil {
+		return err
+	}
+	if cfg == nil || cfg.MCPServers == nil {
+		return fmt.Errorf("mcp server %q not found in config", name)
+	}
+
+	if _, exists := cfg.MCPServers[name]; !exists {
+		return fmt.Errorf("mcp server %q not found in %s", name, configPath)
+	}
+
+	delete(cfg.MCPServers, name)
+	return writeMCPConfigFile(configPath, cfg)
+}
+
+// ValidateServerName checks that a server name contains only valid characters.
+func ValidateServerName(name string) error {
+	if name == "" {
+		return fmt.Errorf("server name cannot be empty")
+	}
+	if nameInvalidChars.MatchString(name) {
+		return fmt.Errorf("invalid server name %q: names can only contain letters, numbers, hyphens, and underscores", name)
+	}
+	return nil
+}
+
+// writeMCPConfigFile writes the config JSON to disk atomically.
+func writeMCPConfigFile(path string, cfg *mcpConfigFileJSON) error {
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	// Ensure parent dir exists.
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
 }
 
 // IsEmpty returns true if no servers are configured.

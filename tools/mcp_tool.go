@@ -115,6 +115,29 @@ func (m *MCPToolManager) DisconnectAll() error {
 	return nil
 }
 
+// DisconnectServer disconnects a single MCP server and removes its tools.
+func (m *MCPToolManager) DisconnectServer(name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	client, ok := m.clients[name]
+	if !ok {
+		return fmt.Errorf("mcp_tool: server %q not found", name)
+	}
+
+	err := client.Disconnect()
+	delete(m.clients, name)
+
+	// Remove tools belonging to this server.
+	for toolName, info := range m.tools {
+		if info.ServerName == name {
+			delete(m.tools, toolName)
+		}
+	}
+
+	return err
+}
+
 // ListAvailableTools returns all tools currently available from connected servers.
 func (m *MCPToolManager) ListAvailableTools() []*MCPToolInfo {
 	m.mu.RLock()
