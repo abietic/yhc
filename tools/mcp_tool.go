@@ -44,6 +44,8 @@ func NewMCPToolManager() *MCPToolManager {
 
 // ConnectServer creates an MCPClient for the given server configuration,
 // connects to the server, discovers its tools, and registers them in the manager.
+// If the server supports tools.listChanged, a notification handler is registered
+// to automatically refresh the tool list when the server's tools change.
 func (m *MCPToolManager) ConnectServer(ctx context.Context, name string, config *mcp.ServerConfig) error {
 	client := mcp.NewMCPClient(*config)
 
@@ -58,10 +60,7 @@ func (m *MCPToolManager) ConnectServer(ctx context.Context, name string, config 
 	}
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	m.clients[name] = client
-
 	for _, t := range tools {
 		m.tools[t.Name] = &MCPToolInfo{
 			ServerName:  name,
@@ -70,6 +69,27 @@ func (m *MCPToolManager) ConnectServer(ctx context.Context, name string, config 
 			InputSchema: t.InputSchema,
 		}
 	}
+	m.mu.Unlock()
+
+	// Register notification handler for tools/list_changed if server supports it.
+	if client.SupportsToolsListChanged() {
+		serverName := name // capture for closure
+		client.SetNotificationHandler("notifications/tools/list_changed", func(method string, params json.RawMessage) {
+			m.refreshServerTools(serverName)
+		})
+	}
+
+	// Register onClose handler to clean up tools when connection drops.
+	serverName := name // capture for closure
+	client.SetOnClose(func() {
+		m.mu.Lock()
+		for toolName, info := range m.tools {
+			if info.ServerName == serverName {
+				delete(m.tools, toolName)
+			}
+		}
+		m.mu.Unlock()
+	})
 
 	return nil
 }
@@ -175,6 +195,101 @@ func (m *MCPToolManager) ReadResource(ctx context.Context, serverName, uri strin
 		return nil, fmt.Errorf("mcp: server %q not connected", serverName)
 	}
 	return client.ReadResource(ctx, uri)
+}
+
+// refreshServerTools re-fetches tools from the named server and updates the
+// manager's tool map. Called by the tools/list_changed notification handler.
+func (m *MCPToolManager) refreshServerTools(name string) {
+	m.mu.RLock()
+	client, ok := m.clients[name]
+	m.mu.RUnlock()
+	if !ok {
+		return
+	}
+
+	tools, err := client.ListTools(context.Background())
+	if err != nil {
+		return
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	// Remove old tools from this server.
+	for toolName, info := range m.tools {
+		if info.ServerName == name {
+			delete(m.tools, toolName)
+		}
+	}
+	// Add refreshed tools.
+	for _, t := range tools {
+		m.tools[t.Name] = &MCPToolInfo{
+			ServerName:  name,
+			ToolName:    t.Name,
+			Description: t.Description,
+			InputSchema: t.InputSchema,
+		}
+	}
+}
+
+// ReconnectServer disconnects and reconnects a named server, re-discovering
+// its tools. Useful for manual reconnection (e.g. /mcp restart <name>).
+func (m *MCPToolManager) ReconnectServer(ctx context.Context, name string) error {
+	m.mu.RLock()
+	client, ok := m.clients[name]
+	m.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("mcp_tool: server %q not found", name)
+	}
+
+	if err := client.Reconnect(ctx); err != nil {
+		return fmt.Errorf("mcp_tool: failed to reconnect to server %q: %w", name, err)
+	}
+
+	// Re-discover tools.
+	tools, err := client.ListTools(ctx)
+	if err != nil {
+		return fmt.Errorf("mcp_tool: failed to list tools after reconnect %q: %w", name, err)
+	}
+
+	m.mu.Lock()
+	// Remove old tools from this server.
+	for toolName, info := range m.tools {
+		if info.ServerName == name {
+			delete(m.tools, toolName)
+		}
+	}
+	// Add new tools.
+	for _, t := range tools {
+		m.tools[t.Name] = &MCPToolInfo{
+			ServerName:  name,
+			ToolName:    t.Name,
+			Description: t.Description,
+			InputSchema: t.InputSchema,
+		}
+	}
+	m.mu.Unlock()
+
+	// Re-register notification handler if server supports it.
+	if client.SupportsToolsListChanged() {
+		serverName := name // capture for closure
+		client.SetNotificationHandler("notifications/tools/list_changed", func(method string, params json.RawMessage) {
+			m.refreshServerTools(serverName)
+		})
+	}
+
+	return nil
+}
+
+// ServerStatus returns the connection status of a named server.
+func (m *MCPToolManager) ServerStatus(name string) (mcp.ServerStatus, error) {
+	m.mu.RLock()
+	client, ok := m.clients[name]
+	m.mu.RUnlock()
+	if !ok {
+		return "", fmt.Errorf("mcp_tool: server %q not found", name)
+	}
+	return client.Status(), nil
 }
 
 // ListMcpResourcesTool returns a tool that lists resources from connected MCP servers.
