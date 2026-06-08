@@ -161,7 +161,20 @@ func runPlainREPL(ctx context.Context) error {
 				if result.Action == commands.ActionQuit {
 					return nil
 				}
-				if result.Action == commands.ActionPrompt {
+				if result.Action == commands.ActionPlanMode {
+					enable, _ := result.Data["enable"].(bool)
+					if enable {
+						eng.SetPermissionMode("plan")
+					} else {
+						eng.SetPermissionMode("default")
+					}
+					fmt.Println(result.Output)
+					if desc, ok := result.Data["description"].(string); ok && desc != "" {
+						input = desc
+					} else {
+						continue
+					}
+				} else if result.Action == commands.ActionPrompt {
 					// Feed the output back as a user prompt for the AI
 					input = result.Output
 					// Fall through to engine submission below

@@ -338,8 +338,8 @@ func (e *QueryEngine) SubmitMessage(
 			e.mu.Unlock()
 			preTokens := compact.EstimateTokenCount(msgs)
 			opts := compact.LLMCompactOptions{
-				ChatModel:                e.config.ChatModel,
-				ModelName:                e.config.Model,
+				ChatModel:                 e.config.ChatModel,
+				ModelName:                 e.config.Model,
 				SuppressFollowUpQuestions: true,
 			}
 			if result, err := compact.BuildLLMAutoCompact(ctx, msgs, preTokens, opts); err == nil && result != nil {
@@ -426,9 +426,11 @@ func (e *QueryEngine) SubmitMessage(
 
 		toolCtx := &ToolUseContext{
 			SessionID: e.config.SessionID,
+			PlanMode:  e.config.PermissionMode == permission.ModePlan,
 			Options: &ToolUseOptions{
 				Tools:              e.config.Tools,
 				MainLoopModel:      e.config.Model,
+				PermissionMode:     e.config.PermissionMode,
 				AppendSystemPrompt: e.config.AppendSystemPrompt,
 				MaxBudgetUSD: func(v float64) *float64 {
 					if v <= 0 {
@@ -663,6 +665,23 @@ func (e *QueryEngine) GetMessages() []*schema.Message {
 // GetDeprecationWarning returns a non-empty string if the configured model is deprecated.
 func (e *QueryEngine) GetDeprecationWarning() string {
 	return e.deprecationWarning
+}
+
+// PermissionMode returns the engine's current permission mode.
+func (e *QueryEngine) PermissionMode() permission.Mode {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.config.PermissionMode == "" {
+		return permission.ModeDefault
+	}
+	return e.config.PermissionMode
+}
+
+// SetPermissionMode updates the engine's current permission mode.
+func (e *QueryEngine) SetPermissionMode(mode permission.Mode) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.config.PermissionMode = mode
 }
 
 // GetPermissionDenials returns the permission denials recorded for the current/last turn.
@@ -1152,6 +1171,11 @@ func (e *QueryEngine) ResumeLastSession(ctx context.Context) (*session.ResumedSe
 // SessionID returns the engine's session identifier.
 func (e *QueryEngine) SessionID() string {
 	return e.config.SessionID
+}
+
+// GetTranscript returns the engine's transcript recorder.
+func (e *QueryEngine) GetTranscript() *transcript.Recorder {
+	return e.transcript
 }
 
 // reconstructFileStateCache rebuilds the FileStateCache from file history snapshots

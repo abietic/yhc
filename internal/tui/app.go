@@ -443,6 +443,7 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		case "!", "$":
 			a.inputMode = InputShell
 			a.textarea.SetValue("")
+			a.textarea.Prompt = "$ "
 			a.updateCommandHints()
 			return nil
 		}
@@ -450,6 +451,7 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 	switch {
 	case msg.String() == "esc" && (a.inputMode == InputCommand || a.inputMode == InputShell):
 		a.textarea.Reset()
+		a.textarea.Prompt = ""
 		a.inputMode = InputNormal
 		a.commandHints = nil
 		a.commandHintIdx = -1
@@ -535,6 +537,10 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 
 	case key.Matches(msg, a.keyMap.PageDown):
 		a.chat.ScrollDown(a.layout.chatHeight)
+		return nil
+
+	case msg.String() == "ctrl+o":
+		a.chat.ToggleExpand()
 		return nil
 	}
 
@@ -810,6 +816,13 @@ func (a *App) updateLayout() {
 	hintLines := 0
 	if a.inputMode == InputCommand && len(a.commandHints) > 0 {
 		hintLines = len(a.commandHints)
+		if hintLines > 10 {
+			hintLines = 10
+		}
+		// Account for scroll indicators
+		if len(a.commandHints) > 10 {
+			hintLines += 2 // ↑ and ↓ indicators
+		}
 	}
 	a.layout = calculateLayout(a.width, a.height, lines, hintLines)
 
@@ -964,9 +977,6 @@ func (a *App) updateCommandHints() {
 		if query == "" || strings.HasPrefix(cmd.Name, query) {
 			hints = append(hints, cmd)
 		}
-		if len(hints) >= 10 {
-			break
-		}
 	}
 	a.commandHints = hints
 	// Clamp selection index
@@ -989,15 +999,41 @@ func (a *App) renderCommandHints() string {
 	if a.inputMode != InputCommand || len(a.commandHints) == 0 || a.focus != FocusEditor {
 		return ""
 	}
-	// Find the longest command name (with aliases) for alignment
-	const nameCol = 20 // minimum column width for command names
+
+	const maxVisible = 10
+
+	// Compute visible window based on selection
+	total := len(a.commandHints)
+	winStart := 0
+	winEnd := total
+	if total > maxVisible {
+		// Center the selection in the window
+		sel := a.commandHintIdx
+		if sel < 0 {
+			sel = 0
+		}
+		winStart = sel - maxVisible/2
+		if winStart < 0 {
+			winStart = 0
+		}
+		winEnd = winStart + maxVisible
+		if winEnd > total {
+			winEnd = total
+			winStart = winEnd - maxVisible
+		}
+	}
+
+	// Find the longest command name in the visible window for alignment
+	const nameCol = 20
 	maxName := nameCol
 	type entry struct {
 		label string
 		desc  string
+		idx   int // index in full commandHints list
 	}
-	entries := make([]entry, 0, len(a.commandHints))
-	for _, cmd := range a.commandHints {
+	entries := make([]entry, 0, winEnd-winStart)
+	for i := winStart; i < winEnd; i++ {
+		cmd := a.commandHints[i]
 		label := "/" + cmd.Name
 		if len(cmd.Aliases) > 0 {
 			label += " (" + strings.Join(cmd.Aliases, ", ") + ")"
@@ -1005,27 +1041,40 @@ func (a *App) renderCommandHints() string {
 		if len(label) > maxName {
 			maxName = len(label)
 		}
-		entries = append(entries, entry{label: label, desc: cmd.Description})
+		entries = append(entries, entry{label: label, desc: cmd.Description, idx: i})
 	}
 
 	var sb strings.Builder
 	maxWidth := a.layout.width - 4 // account for border padding
-	for i, e := range entries {
+
+	// Show scroll indicator at top if not at beginning
+	if winStart > 0 {
+		sb.WriteString(a.styles.Subtle.Render(fmt.Sprintf(" ↑ %d more", winStart)))
+		sb.WriteString("\n")
+	}
+
+	for _, e := range entries {
 		padding := maxName - len(e.label) + 2
 		if padding < 2 {
 			padding = 2
 		}
 		line := " " + e.label + strings.Repeat(" ", padding) + e.desc
-		// Truncate if too wide
 		if len(line) > maxWidth && maxWidth > 3 {
 			line = line[:maxWidth-3] + "..."
 		}
-		if i == a.commandHintIdx {
+		if e.idx == a.commandHintIdx {
 			line = lipgloss.NewStyle().Reverse(true).Render(line)
 		}
 		sb.WriteString(line)
 		sb.WriteString("\n")
 	}
+
+	// Show scroll indicator at bottom if not at end
+	if winEnd < total {
+		sb.WriteString(a.styles.Subtle.Render(fmt.Sprintf(" ↓ %d more", total-winEnd)))
+		sb.WriteString("\n")
+	}
+
 	return strings.TrimRight(sb.String(), "\n")
 }
 
@@ -1035,6 +1084,7 @@ func (a *App) clearInputAfterSubmit() {
 	a.draft = ""
 	_ = saveHistoryEntry(strings.TrimSpace(a.textarea.Value()))
 	a.textarea.Reset()
+	a.textarea.Prompt = ""
 	a.inputMode = InputNormal
 	a.commandHints = nil
 	a.commandHintIdx = -1
@@ -1079,6 +1129,28 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			}
 			if result.Action == commands.ActionQuit {
 				a.quitting = true
+				return nil
+			}
+			if result.Action == commands.ActionPlanMode {
+				enable, _ := result.Data["enable"].(bool)
+				if enable {
+					a.planMode = true
+					if a.engine != nil {
+						a.engine.SetPermissionMode(permission.ModePlan)
+					}
+				} else {
+					a.planMode = false
+					if a.engine != nil {
+						a.engine.SetPermissionMode(permission.ModeDefault)
+					}
+				}
+				if result.Output != "" {
+					a.chat.AppendSystem(result.Output)
+				}
+				// If description provided, also send as prompt.
+				if desc, ok := result.Data["description"].(string); ok && desc != "" {
+					return a.startEngineRequest(desc)
+				}
 				return nil
 			}
 			if result.Output != "" {
