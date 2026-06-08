@@ -291,6 +291,8 @@ func (c *MCPServerConfig) ToServerConfig() ServerConfig {
 		Command: c.Command,
 		Args:    c.Args,
 		Env:     c.Env,
+		CWD:     c.CWD,
+		Timeout: c.Timeout,
 	}
 }
 
