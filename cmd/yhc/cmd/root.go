@@ -178,6 +178,13 @@ func runPlainREPL(ctx context.Context) error {
 					// Feed the output back as a user prompt for the AI
 					input = result.Output
 					// Fall through to engine submission below
+				} else if result.Action == commands.ActionSetEffort {
+					if level, ok := result.Data["level"].(string); ok {
+						if tb := eng.GetTokenBudget(); tb != nil {
+							tb.SetBudgetLevel(level)
+						}
+					}
+					continue
 				} else {
 					continue
 				}

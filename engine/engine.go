@@ -1178,6 +1178,11 @@ func (e *QueryEngine) GetTranscript() *transcript.Recorder {
 	return e.transcript
 }
 
+// GetTokenBudget returns the engine's token budget tracker.
+func (e *QueryEngine) GetTokenBudget() *budget.TokenBudget {
+	return e.config.TokenBudgetTracker
+}
+
 // reconstructFileStateCache rebuilds the FileStateCache from file history snapshots
 // loaded from the transcript. Each snapshot is a map[string]FileState recorded at
 // a point in time. We merge all snapshots to get the cumulative file interaction state.

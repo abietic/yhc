@@ -8,6 +8,26 @@ import (
 	"github.com/abietic/yhc/engine/commands"
 )
 
+func init() {
+	// Wire the agent defs provider to break the import cycle between
+	// engine (which owns BuiltInAgentDefs) and commands (which displays them).
+	commands.AgentDefsProvider = func() map[string]commands.AgentInfo {
+		defs := GetBuiltInAgentDefs()
+		result := make(map[string]commands.AgentInfo, len(defs))
+		for k, v := range defs {
+			result[k] = commands.AgentInfo{
+				Name:            v.Name,
+				WhenToUse:       v.WhenToUse,
+				Tools:           v.Tools,
+				DisallowedTools: v.DisallowedTools,
+				MaxTurns:        v.MaxTurns,
+				ReadOnly:        v.ReadOnly,
+			}
+		}
+		return result
+	}
+}
+
 // ProcessedInput is the result of processing raw user input through the
 // input pipeline. It detects slash commands, model overrides, token budget
 // continuations, and extracts the cleaned prompt for the model.

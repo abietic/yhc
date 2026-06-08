@@ -34,6 +34,21 @@ func NewTokenBudget(turnBudget int) *TokenBudget {
 	return &TokenBudget{TurnBudget: turnBudget}
 }
 
+// SetBudgetLevel sets the turn budget based on a named effort level.
+// Levels: "low" (1000), "medium" (4000), "high" (16000), "max" (64000).
+func (tb *TokenBudget) SetBudgetLevel(level string) {
+	switch strings.ToLower(level) {
+	case "low":
+		tb.TurnBudget = 1000
+	case "medium":
+		tb.TurnBudget = 4000
+	case "high":
+		tb.TurnBudget = 16000
+	case "max":
+		tb.TurnBudget = 64000
+	}
+}
+
 // RecordInput records input tokens spent.
 func (tb *TokenBudget) RecordInput(tokens int) {
 	tb.CurrentInputTokens += tokens
