@@ -71,16 +71,13 @@ func (m *MCPToolManager) ConnectServer(ctx context.Context, name string, config 
 	}
 	m.mu.Unlock()
 
-	// Register notification handler for tools/list_changed if server supports it.
-	if client.SupportsToolsListChanged() {
-		serverName := name // capture for closure
-		client.SetNotificationHandler("notifications/tools/list_changed", func(method string, params json.RawMessage) {
-			m.refreshServerTools(serverName)
-		})
-	}
+	// Register notification handler for tools/list_changed.
+	serverName := name // capture for closure
+	client.SetOnToolsChanged(func() {
+		m.refreshServerTools(serverName)
+	})
 
 	// Register onClose handler to clean up tools when connection drops.
-	serverName := name // capture for closure
 	client.SetOnClose(func() {
 		m.mu.Lock()
 		for toolName, info := range m.tools {
@@ -293,13 +290,11 @@ func (m *MCPToolManager) ReconnectServer(ctx context.Context, name string) error
 	}
 	m.mu.Unlock()
 
-	// Re-register notification handler if server supports it.
-	if client.SupportsToolsListChanged() {
-		serverName := name // capture for closure
-		client.SetNotificationHandler("notifications/tools/list_changed", func(method string, params json.RawMessage) {
-			m.refreshServerTools(serverName)
-		})
-	}
+	// Re-register tools changed handler.
+	serverName := name // capture for closure
+	client.SetOnToolsChanged(func() {
+		m.refreshServerTools(serverName)
+	})
 
 	return nil
 }

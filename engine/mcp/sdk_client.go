@@ -1,0 +1,471 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"sync"
+	"time"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// MCPClient wraps the official MCP SDK client for a single server connection.
+// It provides the same public API as the previous hand-rolled implementation
+// while delegating protocol handling to the SDK.
+type MCPClient struct {
+	config  ServerConfig
+	client  *sdkmcp.Client
+	session *sdkmcp.ClientSession
+
+	mu        sync.Mutex
+	status    ServerStatus
+	connected bool
+	tools     []MCPTool
+
+	onClose        func()
+	onToolsChanged func()
+
+	// done is closed when the session-monitor goroutine exits.
+	done chan struct{}
+}
+
+// NewMCPClient creates a new MCPClient for the given server configuration.
+// The client is not connected until Connect is called.
+func NewMCPClient(cfg ServerConfig) *MCPClient {
+	return &MCPClient{
+		config: cfg,
+		status: StatusDisconnected,
+		done:   make(chan struct{}),
+	}
+}
+
+// Connect establishes a connection to the MCP server, performs the protocol
+// handshake, and discovers available tools.
+func (c *MCPClient) Connect(ctx context.Context) error {
+	c.mu.Lock()
+	if c.connected {
+		c.mu.Unlock()
+		return nil
+	}
+	c.status = StatusConnecting
+	c.mu.Unlock()
+
+	// Build SDK client with notification handlers.
+	client := sdkmcp.NewClient(
+		&sdkmcp.Implementation{
+			Name:    "eino-agent",
+			Version: "1.0.0",
+		},
+		&sdkmcp.ClientOptions{
+			ToolListChangedHandler: func(_ context.Context, _ *sdkmcp.ToolListChangedRequest) {
+				if c.onToolsChanged != nil {
+					c.onToolsChanged()
+				}
+			},
+		},
+	)
+
+	// Build transport from config.
+	transport, err := c.buildTransport()
+	if err != nil {
+		c.mu.Lock()
+		c.status = StatusFailed
+		c.mu.Unlock()
+		return fmt.Errorf("mcp: failed to build transport: %w", err)
+	}
+
+	// Connect (SDK performs initialize handshake automatically).
+	session, err := client.Connect(ctx, transport, nil)
+	if err != nil {
+		c.mu.Lock()
+		c.status = StatusFailed
+		c.mu.Unlock()
+		return fmt.Errorf("mcp: connection failed: %w", err)
+	}
+
+	c.mu.Lock()
+	c.client = client
+	c.session = session
+	c.status = StatusConnected
+	c.connected = true
+	c.done = make(chan struct{})
+	c.mu.Unlock()
+
+	// Monitor session for disconnection in background.
+	go c.monitorSession()
+
+	return nil
+}
+
+// monitorSession waits for the session to end and invokes onClose.
+func (c *MCPClient) monitorSession() {
+	defer close(c.done)
+	if c.session == nil {
+		return
+	}
+	// Wait blocks until the session is closed (by us or by the server).
+	_ = c.session.Wait()
+
+	c.mu.Lock()
+	wasConnected := c.connected
+	c.connected = false
+	c.status = StatusFailed
+	onClose := c.onClose
+	c.mu.Unlock()
+
+	if wasConnected && onClose != nil {
+		onClose()
+	}
+}
+
+// Disconnect closes the connection to the MCP server.
+func (c *MCPClient) Disconnect() error {
+	c.mu.Lock()
+	session := c.session
+	c.session = nil
+	c.connected = false
+	c.status = StatusDisconnected
+	c.tools = nil
+	c.mu.Unlock()
+
+	if session != nil {
+		return session.Close()
+	}
+	return nil
+}
+
+// IsConnected returns whether the client is currently connected.
+func (c *MCPClient) IsConnected() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.connected
+}
+
+// Status returns the current connection status.
+func (c *MCPClient) Status() ServerStatus {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.status
+}
+
+// Reconnect disconnects and re-connects to the server.
+func (c *MCPClient) Reconnect(ctx context.Context) error {
+	_ = c.Disconnect()
+	// Wait for monitor goroutine to finish.
+	<-c.done
+	return c.Connect(ctx)
+}
+
+// ListTools fetches the available tools from the server.
+// Uses the paginated iterator to automatically handle pagination.
+func (c *MCPClient) ListTools(ctx context.Context) ([]MCPTool, error) {
+	c.mu.Lock()
+	if !c.connected || c.session == nil {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("mcp: client is not connected")
+	}
+	session := c.session
+	c.mu.Unlock()
+
+	// Use paginated iterator for auto-pagination.
+	var tools []MCPTool
+	for tool, err := range session.Tools(ctx, &sdkmcp.ListToolsParams{}) {
+		if err != nil {
+			return nil, fmt.Errorf("mcp: tools/list failed: %w", err)
+		}
+		tools = append(tools, sdkToolToMCPTool(tool, c.config.Name))
+	}
+
+	c.mu.Lock()
+	c.tools = tools
+	c.mu.Unlock()
+
+	return tools, nil
+}
+
+// CallTool invokes a tool on the MCP server with the given arguments.
+// A timeout is enforced from the server config, MCP_TOOL_TIMEOUT env var, or default (60s).
+func (c *MCPClient) CallTool(ctx context.Context, name string, args map[string]any) (*ToolResult, error) {
+	c.mu.Lock()
+	if !c.connected || c.session == nil {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("mcp: client is not connected")
+	}
+	session := c.session
+	timeout := c.config.Timeout
+	c.mu.Unlock()
+
+	// Determine timeout.
+	if timeout <= 0 {
+		timeout = getToolTimeout()
+	}
+
+	// Apply timeout to context.
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	result, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{
+		Name:      name,
+		Arguments: args,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("mcp: tools/call failed: %w", err)
+	}
+
+	// Convert SDK result to our ToolResult.
+	toolResult := sdkResultToToolResult(result)
+
+	// Apply truncation.
+	return TruncateToolResult(toolResult), nil
+}
+
+// ListResources sends a resources/list request and returns available resources.
+func (c *MCPClient) ListResources(ctx context.Context) ([]MCPResource, error) {
+	c.mu.Lock()
+	if !c.connected || c.session == nil {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("mcp: client is not connected")
+	}
+	session := c.session
+	c.mu.Unlock()
+
+	result, err := session.ListResources(ctx, &sdkmcp.ListResourcesParams{})
+	if err != nil {
+		return nil, fmt.Errorf("mcp: resources/list failed: %w", err)
+	}
+
+	var resources []MCPResource
+	for _, r := range result.Resources {
+		resources = append(resources, MCPResource{
+			URI:         r.URI,
+			Name:        r.Name,
+			MimeType:    r.MIMEType,
+			Description: r.Description,
+			ServerName:  c.config.Name,
+		})
+	}
+	return resources, nil
+}
+
+// ReadResource reads a specific resource by URI.
+func (c *MCPClient) ReadResource(ctx context.Context, uri string) ([]ResourceContent, error) {
+	c.mu.Lock()
+	if !c.connected || c.session == nil {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("mcp: client is not connected")
+	}
+	session := c.session
+	c.mu.Unlock()
+
+	result, err := session.ReadResource(ctx, &sdkmcp.ReadResourceParams{URI: uri})
+	if err != nil {
+		return nil, fmt.Errorf("mcp: resources/read failed: %w", err)
+	}
+
+	var contents []ResourceContent
+	for _, rc := range result.Contents {
+		contents = append(contents, ResourceContent{
+			URI:      rc.URI,
+			MimeType: rc.MIMEType,
+			Text:     rc.Text,
+		})
+	}
+	return contents, nil
+}
+
+// SupportsToolsListChanged returns true since the SDK handles this automatically.
+func (c *MCPClient) SupportsToolsListChanged() bool {
+	return true
+}
+
+// SetOnClose sets a callback invoked when the connection is lost.
+func (c *MCPClient) SetOnClose(fn func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onClose = fn
+}
+
+// SetOnToolsChanged sets a callback invoked when tools/list_changed notification arrives.
+func (c *MCPClient) SetOnToolsChanged(fn func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onToolsChanged = fn
+}
+
+// --- Transport construction ---
+
+func (c *MCPClient) buildTransport() (sdkmcp.Transport, error) {
+	switch c.config.Type {
+	case "stdio", "":
+		if c.config.Command == "" {
+			return nil, fmt.Errorf("mcp: stdio transport requires a command")
+		}
+		cmd := exec.Command(c.config.Command, c.config.Args...)
+		// Inherit environment and add custom vars.
+		cmd.Env = os.Environ()
+		for k, v := range c.config.Env {
+			cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
+		}
+		if c.config.CWD != "" {
+			cmd.Dir = c.config.CWD
+		}
+		return &sdkmcp.CommandTransport{Command: cmd}, nil
+
+	case "http":
+		if c.config.URL == "" {
+			return nil, fmt.Errorf("mcp: http transport requires a URL")
+		}
+		transport := &sdkmcp.StreamableClientTransport{
+			Endpoint: c.config.URL,
+		}
+		if len(c.config.Headers) > 0 {
+			transport.HTTPClient = httpClientWithHeaders(c.config.Headers)
+		}
+		return transport, nil
+
+	case "sse":
+		if c.config.URL == "" {
+			return nil, fmt.Errorf("mcp: sse transport requires a URL")
+		}
+		transport := &sdkmcp.SSEClientTransport{
+			Endpoint: c.config.URL,
+		}
+		if len(c.config.Headers) > 0 {
+			transport.HTTPClient = httpClientWithHeaders(c.config.Headers)
+		}
+		return transport, nil
+
+	default:
+		return nil, fmt.Errorf("mcp: unsupported transport type %q", c.config.Type)
+	}
+}
+
+// --- Conversion helpers ---
+
+// sdkToolToMCPTool converts an SDK Tool to our internal MCPTool representation.
+func sdkToolToMCPTool(t *sdkmcp.Tool, serverName string) MCPTool {
+	tool := MCPTool{
+		Name:        t.Name,
+		Description: t.Description,
+		ServerName:  serverName,
+	}
+
+	// Convert InputSchema (any) to map[string]any.
+	if t.InputSchema != nil {
+		data, err := json.Marshal(t.InputSchema)
+		if err == nil {
+			var schema map[string]any
+			if json.Unmarshal(data, &schema) == nil {
+				tool.InputSchema = schema
+			}
+		}
+	}
+
+	// Extract annotations.
+	if t.Annotations != nil {
+		tool.Annotations.Title = t.Annotations.Title
+		tool.Annotations.ReadOnlyHint = t.Annotations.ReadOnlyHint
+		if t.Annotations.DestructiveHint != nil {
+			tool.Annotations.DestructiveHint = *t.Annotations.DestructiveHint
+		}
+		if t.Annotations.OpenWorldHint != nil {
+			tool.Annotations.OpenWorldHint = *t.Annotations.OpenWorldHint
+		}
+	}
+
+	// Extract _meta fields (searchHint, alwaysLoad).
+	meta := t.Meta.GetMeta()
+	if meta != nil {
+		if hint, ok := meta["anthropic/searchHint"].(string); ok {
+			tool.SearchHint = hint
+		}
+		if al, ok := meta["anthropic/alwaysLoad"].(bool); ok {
+			tool.AlwaysLoad = al
+		}
+	}
+
+	return tool
+}
+
+// sdkResultToToolResult converts an SDK CallToolResult to our internal ToolResult.
+func sdkResultToToolResult(result *sdkmcp.CallToolResult) *ToolResult {
+	tr := &ToolResult{
+		IsError: result.IsError,
+	}
+	for _, c := range result.Content {
+		switch ct := c.(type) {
+		case *sdkmcp.TextContent:
+			tr.Content = append(tr.Content, ContentBlock{Type: "text", Text: ct.Text})
+		case *sdkmcp.ImageContent:
+			// Store as text placeholder for now.
+			tr.Content = append(tr.Content, ContentBlock{Type: "image", Text: "[image data]"})
+		default:
+			// Unknown content type, try to get text representation.
+			data, _ := json.Marshal(c)
+			tr.Content = append(tr.Content, ContentBlock{Type: "text", Text: string(data)})
+		}
+	}
+	return tr
+}
+
+// --- HTTP helpers ---
+
+// headerTransport wraps an http.RoundTripper to inject custom headers.
+type headerTransport struct {
+	base    http.RoundTripper
+	headers map[string]string
+}
+
+func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	for k, v := range t.headers {
+		req.Header.Set(k, v)
+	}
+	return t.base.RoundTrip(req)
+}
+
+// httpClientWithHeaders creates an HTTP client that injects custom headers.
+func httpClientWithHeaders(headers map[string]string) *http.Client {
+	return &http.Client{
+		Transport: &headerTransport{
+			base:    http.DefaultTransport,
+			headers: headers,
+		},
+	}
+}
+
+// --- Auth helpers ---
+
+// SetAPIKey stores an API key credential for this MCP server.
+// The key is stored in the config's environment for the next reconnection.
+func (c *MCPClient) SetAPIKey(key string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.config.Env == nil {
+		c.config.Env = make(map[string]string)
+	}
+	c.config.Env["MCP_API_KEY"] = key
+	return nil
+}
+
+// InitiateOAuth is a placeholder for OAuth flow initiation.
+// Full OAuth PKCE support requires the SDK's auth package integration.
+func (c *MCPClient) InitiateOAuth() (string, error) {
+	return "", fmt.Errorf("mcp: OAuth flow not yet implemented with SDK")
+}
+
+// --- Timeout helpers ---
+
+// getToolTimeout returns the tool call timeout from env or default.
+func getToolTimeout() time.Duration {
+	if envVal := os.Getenv("MCP_TOOL_TIMEOUT"); envVal != "" {
+		if secs, err := strconv.Atoi(envVal); err == nil && secs > 0 {
+			return time.Duration(secs) * time.Second
+		}
+	}
+	return defaultToolTimeout
+}
