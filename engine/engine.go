@@ -166,6 +166,17 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 			subExec.SubagentModel = config.SubagentModel
 		}
 		tools.RegisterAgentExecutor(subExec)
+
+		// Wire dynamic agent type descriptions into the Agent tool's prompt.
+		agentTypes := make([]tools.AgentTypeInfo, 0, len(BuiltInAgentDefs))
+		for _, def := range BuiltInAgentDefs {
+			agentTypes = append(agentTypes, tools.AgentTypeInfo{
+				Name:      def.Name,
+				WhenToUse: def.WhenToUse,
+				Tools:     def.Tools,
+			})
+		}
+		tools.SetAgentTypeDescriptions(agentTypes)
 	}
 
 	// Wire DreamTask model function so dream tasks can actually call the model.
