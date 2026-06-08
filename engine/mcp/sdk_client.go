@@ -14,6 +14,10 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// ElicitationHandler is a callback invoked when an MCP server requests user
+// input mid-call via the elicitation/create protocol method.
+type ElicitationHandler func(ctx context.Context, message string, schema map[string]any) (action string, content map[string]any, err error)
+
 // MCPClient wraps the official MCP SDK client for a single server connection.
 // It provides the same public API as the previous hand-rolled implementation
 // while delegating protocol handling to the SDK.
@@ -27,8 +31,9 @@ type MCPClient struct {
 	connected bool
 	tools     []MCPTool
 
-	onClose        func()
-	onToolsChanged func()
+	onClose            func()
+	onToolsChanged     func()
+	elicitationHandler ElicitationHandler
 
 	// done is closed when the session-monitor goroutine exits.
 	done chan struct{}
@@ -56,18 +61,37 @@ func (c *MCPClient) Connect(ctx context.Context) error {
 	c.mu.Unlock()
 
 	// Build SDK client with notification handlers.
+	opts := &sdkmcp.ClientOptions{
+		ToolListChangedHandler: func(_ context.Context, _ *sdkmcp.ToolListChangedRequest) {
+			if c.onToolsChanged != nil {
+				c.onToolsChanged()
+			}
+		},
+	}
+
+	// Wire elicitation handler if set.
+	if c.elicitationHandler != nil {
+		handler := c.elicitationHandler
+		opts.ElicitationHandler = func(ctx context.Context, req *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
+			var schema map[string]any
+			if req.Params.RequestedSchema != nil {
+				data, _ := json.Marshal(req.Params.RequestedSchema)
+				_ = json.Unmarshal(data, &schema)
+			}
+			action, content, err := handler(ctx, req.Params.Message, schema)
+			if err != nil {
+				return &sdkmcp.ElicitResult{Action: "decline"}, nil
+			}
+			return &sdkmcp.ElicitResult{Action: action, Content: content}, nil
+		}
+	}
+
 	client := sdkmcp.NewClient(
 		&sdkmcp.Implementation{
 			Name:    "eino-agent",
 			Version: "1.0.0",
 		},
-		&sdkmcp.ClientOptions{
-			ToolListChangedHandler: func(_ context.Context, _ *sdkmcp.ToolListChangedRequest) {
-				if c.onToolsChanged != nil {
-					c.onToolsChanged()
-				}
-			},
-		},
+		opts,
 	)
 
 	// Build transport from config.
@@ -295,6 +319,113 @@ func (c *MCPClient) SetOnToolsChanged(fn func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onToolsChanged = fn
+}
+
+// SetElicitationHandler sets a callback invoked when the server requests user input.
+// Must be set before Connect is called.
+func (c *MCPClient) SetElicitationHandler(fn ElicitationHandler) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.elicitationHandler = fn
+}
+
+// ListResourceTemplates fetches resource templates from the server.
+func (c *MCPClient) ListResourceTemplates(ctx context.Context) ([]MCPResourceTemplate, error) {
+	c.mu.Lock()
+	if !c.connected || c.session == nil {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("mcp: client is not connected")
+	}
+	session := c.session
+	c.mu.Unlock()
+
+	result, err := session.ListResourceTemplates(ctx, &sdkmcp.ListResourceTemplatesParams{})
+	if err != nil {
+		return nil, fmt.Errorf("mcp: resources/templates/list failed: %w", err)
+	}
+
+	var templates []MCPResourceTemplate
+	for _, t := range result.ResourceTemplates {
+		templates = append(templates, MCPResourceTemplate{
+			URITemplate: t.URITemplate,
+			Name:        t.Name,
+			Description: t.Description,
+			MimeType:    t.MIMEType,
+			ServerName:  c.config.Name,
+		})
+	}
+	return templates, nil
+}
+
+// ListPrompts fetches available prompts from the server.
+func (c *MCPClient) ListPrompts(ctx context.Context) ([]MCPPrompt, error) {
+	c.mu.Lock()
+	if !c.connected || c.session == nil {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("mcp: client is not connected")
+	}
+	session := c.session
+	c.mu.Unlock()
+
+	result, err := session.ListPrompts(ctx, &sdkmcp.ListPromptsParams{})
+	if err != nil {
+		return nil, fmt.Errorf("mcp: prompts/list failed: %w", err)
+	}
+
+	var prompts []MCPPrompt
+	for _, p := range result.Prompts {
+		prompt := MCPPrompt{
+			Name:        p.Name,
+			Description: p.Description,
+			ServerName:  c.config.Name,
+		}
+		for _, arg := range p.Arguments {
+			prompt.Arguments = append(prompt.Arguments, MCPPromptArgument{
+				Name:        arg.Name,
+				Description: arg.Description,
+				Required:    arg.Required,
+			})
+		}
+		prompts = append(prompts, prompt)
+	}
+	return prompts, nil
+}
+
+// GetPrompt retrieves a specific prompt by name with optional arguments.
+func (c *MCPClient) GetPrompt(ctx context.Context, name string, args map[string]string) (*MCPPromptResult, error) {
+	c.mu.Lock()
+	if !c.connected || c.session == nil {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("mcp: client is not connected")
+	}
+	session := c.session
+	c.mu.Unlock()
+
+	result, err := session.GetPrompt(ctx, &sdkmcp.GetPromptParams{
+		Name:      name,
+		Arguments: args,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("mcp: prompts/get failed: %w", err)
+	}
+
+	pr := &MCPPromptResult{
+		Description: result.Description,
+	}
+	for _, msg := range result.Messages {
+		text := ""
+		if tc, ok := msg.Content.(*sdkmcp.TextContent); ok {
+			text = tc.Text
+		} else {
+			data, _ := json.Marshal(msg.Content)
+			text = string(data)
+		}
+		pr.Messages = append(pr.Messages, MCPPromptMessage{
+			Role:    string(msg.Role),
+			Content: text,
+		})
+	}
+	return pr, nil
 }
 
 // --- Transport construction ---

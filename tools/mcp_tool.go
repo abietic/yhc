@@ -217,6 +217,63 @@ func (m *MCPToolManager) ReadResource(ctx context.Context, serverName, uri strin
 	return client.ReadResource(ctx, uri)
 }
 
+// ListResourceTemplates returns resource templates from all connected servers, optionally filtered by server name.
+func (m *MCPToolManager) ListResourceTemplates(ctx context.Context, serverFilter string) ([]mcp.MCPResourceTemplate, error) {
+	m.mu.RLock()
+	clients := make(map[string]*mcp.MCPClient, len(m.clients))
+	for k, v := range m.clients {
+		clients[k] = v
+	}
+	m.mu.RUnlock()
+
+	var all []mcp.MCPResourceTemplate
+	for name, client := range clients {
+		if serverFilter != "" && name != serverFilter {
+			continue
+		}
+		templates, err := client.ListResourceTemplates(ctx)
+		if err != nil {
+			continue
+		}
+		all = append(all, templates...)
+	}
+	return all, nil
+}
+
+// ListPrompts returns prompts from all connected servers, optionally filtered by server name.
+func (m *MCPToolManager) ListPrompts(ctx context.Context, serverFilter string) ([]mcp.MCPPrompt, error) {
+	m.mu.RLock()
+	clients := make(map[string]*mcp.MCPClient, len(m.clients))
+	for k, v := range m.clients {
+		clients[k] = v
+	}
+	m.mu.RUnlock()
+
+	var all []mcp.MCPPrompt
+	for name, client := range clients {
+		if serverFilter != "" && name != serverFilter {
+			continue
+		}
+		prompts, err := client.ListPrompts(ctx)
+		if err != nil {
+			continue
+		}
+		all = append(all, prompts...)
+	}
+	return all, nil
+}
+
+// GetPrompt retrieves a specific prompt from the named server.
+func (m *MCPToolManager) GetPrompt(ctx context.Context, serverName, promptName string, args map[string]string) (*mcp.MCPPromptResult, error) {
+	m.mu.RLock()
+	client, ok := m.clients[serverName]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("mcp: server %q not connected", serverName)
+	}
+	return client.GetPrompt(ctx, promptName, args)
+}
+
 // refreshServerTools re-fetches tools from the named server and updates the
 // manager's tool map. Called by the tools/list_changed notification handler.
 func (m *MCPToolManager) refreshServerTools(name string) {
