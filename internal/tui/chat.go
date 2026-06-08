@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
@@ -44,8 +45,9 @@ type ChatView struct {
 	viewDirty bool
 	viewCache string
 
-	// For streaming assistant messages
+	// For streaming assistant/thinking messages
 	currentAssistant *AssistantMessage
+	currentThinking  *ThinkingMessage
 
 	// For tool tracking by ID
 	toolsByID map[string]*ToolMessage
@@ -108,11 +110,24 @@ func (c *ChatView) FinishAssistant() {
 		c.currentAssistant.version++
 		c.viewDirty = true
 	}
+	c.FinishThinking()
+}
+
+// FinishThinking marks the current thinking block as complete and collapsed.
+func (c *ChatView) FinishThinking() {
+	if c.currentThinking != nil && !c.currentThinking.finished {
+		c.currentThinking.finished = true
+		c.currentThinking.finishedAt = time.Now()
+		c.currentThinking.expanded = false
+		c.currentThinking.version++
+		c.viewDirty = true
+	}
 }
 
 // retireCurrentAssistant marks the current assistant as finished (if any)
 // and clears the pointer. Called when a non-assistant item follows.
 func (c *ChatView) retireCurrentAssistant() {
+	c.FinishThinking()
 	if c.currentAssistant != nil && c.currentAssistant.content != "" {
 		if !c.currentAssistant.finished {
 			c.currentAssistant.finished = true
@@ -133,8 +148,22 @@ func (c *ChatView) AppendOrUpdateAssistant(content string) {
 	c.viewDirty = true
 }
 
+// StreamThinkingDelta appends streaming reasoning content to the current thinking message.
+func (c *ChatView) StreamThinkingDelta(delta string) {
+	if delta == "" {
+		return
+	}
+	if c.currentThinking == nil || c.currentThinking.finished {
+		c.currentThinking = &ThinkingMessage{startedAt: time.Now(), expanded: true, version: 1}
+		c.items = append(c.items, c.currentThinking)
+	}
+	c.currentThinking.AppendDelta(delta)
+	c.viewDirty = true
+}
+
 // StreamAssistantDelta appends streaming content to the current assistant message.
 func (c *ChatView) StreamAssistantDelta(delta string) {
+	c.FinishThinking()
 	if c.currentAssistant == nil {
 		c.currentAssistant = &AssistantMessage{version: 1}
 		c.items = append(c.items, c.currentAssistant)
@@ -358,11 +387,17 @@ func (c *ChatView) ScrollToBottom() {
 // ToggleExpand toggles expansion of the last tool item.
 func (c *ChatView) ToggleExpand() {
 	for i := len(c.items) - 1; i >= 0; i-- {
-		if tool, ok := c.items[i].(*ToolMessage); ok {
-			tool.expanded = !tool.expanded
-			tool.version++
+		switch item := c.items[i].(type) {
+		case *ToolMessage:
+			item.expanded = !item.expanded
+			item.version++
 			c.viewDirty = true
-			break
+			return
+		case *ThinkingMessage:
+			item.expanded = !item.expanded
+			item.version++
+			c.viewDirty = true
+			return
 		}
 	}
 }
@@ -384,10 +419,10 @@ func (c *ChatView) renderWidth() int {
 func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 	entry, ok := c.renderCache[item]
 	if ok && entry.frozen {
-		if entry.width == width {
-			return entry // permanent cache hit
+		if entry.width == width && entry.version == item.Version() {
+			return entry // permanent cache hit until explicit version invalidation
 		}
-		// Width changed — must re-render even frozen items
+		// Width or explicit version changed — must re-render even frozen items.
 	}
 
 	// When user has scrolled away, use stale cache for streaming items.
@@ -563,6 +598,74 @@ func (m *UserMessage) Render(width int, styles Styles) string {
 func (m *UserMessage) Finished() bool  { return true }
 func (m *UserMessage) Version() uint64 { return 1 }
 
+// ThinkingMessage represents streamed model reasoning content.
+type ThinkingMessage struct {
+	builder    strings.Builder
+	content    string
+	startedAt  time.Time
+	finishedAt time.Time
+	finished   bool
+	expanded   bool
+	version    uint64
+}
+
+func (m *ThinkingMessage) AppendDelta(delta string) {
+	m.builder.WriteString(delta)
+	m.content = m.builder.String()
+	m.version++
+}
+
+func (m *ThinkingMessage) Render(width int, styles Styles) string {
+	if m.startedAt.IsZero() {
+		m.startedAt = time.Now()
+	}
+	elapsed := time.Since(m.startedAt)
+	if m.finished && !m.finishedAt.IsZero() {
+		elapsed = m.finishedAt.Sub(m.startedAt)
+	}
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	summary := fmt.Sprintf("❇ Thinking... (%s ↓ %s)", formatDurationShort(elapsed), humanBytes(len(m.content)))
+	if m.finished && !m.expanded {
+		return styles.ToolRunning.Render(summary)
+	}
+
+	header := styles.Bold.Render("* Thinking...")
+	contentWidth := width - 4
+	if contentWidth < 10 {
+		contentWidth = 10
+	}
+	body := wrapText(strings.TrimSpace(m.content), contentWidth)
+	if body == "" {
+		return header
+	}
+	lines := strings.Split(body, "\n")
+	for i, line := range lines {
+		lines[i] = "  " + styles.Subtle.Render(line)
+	}
+	if m.finished {
+		lines = append(lines, "  "+styles.Subtle.Render("(ctrl+o to collapse)"))
+	}
+	return header + "\n" + strings.Join(lines, "\n")
+}
+
+func (m *ThinkingMessage) Finished() bool  { return m.finished }
+func (m *ThinkingMessage) Version() uint64 { return m.version }
+
+func formatDurationShort(d time.Duration) string {
+	if d < time.Second {
+		return "0s"
+	}
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
+	}
+	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
+}
+
 // AssistantMessage represents an AI response (may be streaming).
 type AssistantMessage struct {
 	builder  strings.Builder // accumulates streaming deltas efficiently
@@ -592,9 +695,8 @@ func (m *AssistantMessage) Render(width int, styles Styles) string {
 // Uses crush's synchronous per-message streamingMarkdown: the prefix cache makes
 // re-rendering cheap enough to do in the render path without async glamour.
 func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
-	prefix := styles.AssistantPrefix.Render("Assistant")
 	if m.content == "" {
-		return []string{prefix, "  " + styles.Subtle.Render("thinking...")}
+		return []string{"  " + styles.Subtle.Render("...")}
 	}
 
 	// Cap content width for readability (crush pattern: cappedMessageWidth)
@@ -611,19 +713,19 @@ func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
 	// is re-rendered each flush. Once finished, the full result is cached.
 	rendered := m.streamingMd.Render(m.content, contentWidth)
 
-	// Manual per-line prefix ("  " + line) instead of lipgloss.Render()
-	// for performance on long messages (crush pattern).
+	// Format like reference: ⏺ first_line\n  continuation_lines
 	renderedLines := strings.Split(rendered, "\n")
-	result := make([]string, 0, len(renderedLines)+1)
-	result = append(result, prefix)
-	for _, line := range renderedLines {
+	result := make([]string, 0, len(renderedLines))
+	for i, line := range renderedLines {
 		// Truncate lines that overflow due to emoji/wide-char width miscalculation
-		// by glamour. Use emojiAwareWidth for conservative measurement that matches
-		// most modern terminals' emoji rendering behavior.
 		if emojiAwareWidth(line) > contentWidth {
 			line = ansi.Truncate(line, contentWidth, "")
 		}
-		result = append(result, "  "+line)
+		if i == 0 {
+			result = append(result, styles.ToolSuccess.Render("⏺")+" "+line)
+		} else {
+			result = append(result, "  "+line)
+		}
 	}
 	return result
 }
@@ -667,7 +769,7 @@ type ToolMessage struct {
 }
 
 func (m *ToolMessage) Render(width int, styles Styles) string {
-	header := renderToolHeader(styles, m.name, m.status, m.description, m.spinnerCount)
+	header := renderToolHeader(styles, m.name, m.status, m.input, m.spinnerCount)
 	if m.output == "" {
 		return header
 	}

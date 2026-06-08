@@ -1,0 +1,119 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/permission"
+)
+
+func TestRenderToolHeaderFormatsFunctionCall(t *testing.T) {
+	header := renderToolHeader(defaultStyles(), "Read", ToolSuccess, `{"file_path":"/tmp/main.go","limit":80,"offset":1072}`, 0)
+	plain := stripANSIForTest(header)
+	if !strings.Contains(plain, `⏺ Read(file_path: "/tmp/main.go", limit: 80, offset: 1072)`) {
+		t.Fatalf("unexpected header: %q", plain)
+	}
+}
+
+func TestRenderToolBodyCollapsedPreview(t *testing.T) {
+	output := strings.Join([]string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}, "\n")
+	body := renderToolBody(defaultStyles(), "Read", output, false, 80)
+	plain := stripANSIForTest(body)
+	if !strings.Contains(plain, "⎿ one") {
+		t.Fatalf("expected result gutter, got %q", plain)
+	}
+	if !strings.Contains(plain, "... (+1 line(s)) (ctrl+o to expand)") {
+		t.Fatalf("expected collapsed line count, got %q", plain)
+	}
+}
+
+func TestRenderToolBodyExpandedPreview(t *testing.T) {
+	output := strings.Join([]string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}, "\n")
+	body := renderToolBody(defaultStyles(), "Read", output, true, 80)
+	plain := stripANSIForTest(body)
+	if strings.Contains(plain, "ctrl+o to expand") {
+		t.Fatalf("expanded output should not include expand hint: %q", plain)
+	}
+	if !strings.Contains(plain, "nine") {
+		t.Fatalf("expanded output should include all lines: %q", plain)
+	}
+}
+
+func TestAlignStatusLineRightAlignsModel(t *testing.T) {
+	line := alignStatusLine("left", "model", 20)
+	if len(line) != 20 {
+		t.Fatalf("expected width 20, got %d: %q", len(line), line)
+	}
+	if !strings.HasSuffix(line, "model") {
+		t.Fatalf("expected right suffix, got %q", line)
+	}
+}
+
+func TestThinkingMessageCollapsesAfterFinish(t *testing.T) {
+	chat := NewChatView()
+	chat.SetSize(100, 20)
+	chat.StreamThinkingDelta("Looking at the code and deciding what to do next.")
+	live := stripANSIForTest(chat.Render(100, 20))
+	if !strings.Contains(live, "* Thinking...") || !strings.Contains(live, "Looking at the code") {
+		t.Fatalf("expected expanded live thinking, got %q", live)
+	}
+	chat.FinishThinking()
+	collapsed := stripANSIForTest(chat.Render(100, 20))
+	if !strings.Contains(collapsed, "❇ Thinking...") || strings.Contains(collapsed, "Looking at the code") {
+		t.Fatalf("expected collapsed thinking summary, got %q", collapsed)
+	}
+	chat.ToggleExpand()
+	expanded := stripANSIForTest(chat.Render(100, 20))
+	if !strings.Contains(expanded, "Looking at the code") || !strings.Contains(expanded, "ctrl+o to collapse") {
+		t.Fatalf("expected expanded finished thinking, got %q", expanded)
+	}
+}
+
+func TestCommandModeShowsHintsInEditor(t *testing.T) {
+	app := New(Config{Model: "test-model"})
+	app.width = 100
+	app.height = 30
+	app.updateLayout()
+	app.inputMode = InputCommand
+	app.textarea.SetValue("/h")
+	app.updateCommandHints()
+	view := stripANSIForTest(app.renderEditor())
+	if !strings.Contains(view, "commands:") || !strings.Contains(view, "/help") {
+		t.Fatalf("expected command hints in editor, got %q", view)
+	}
+}
+
+func TestTogglePlanModeUpdatesEngine(t *testing.T) {
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{CWD: t.TempDir()})
+	app := New(Config{Engine: eng, Model: "test-model"})
+	app.togglePlanMode()
+	if !app.planMode || eng.PermissionMode() != permission.ModePlan {
+		t.Fatalf("expected plan mode on, app=%v engine=%q", app.planMode, eng.PermissionMode())
+	}
+	app.togglePlanMode()
+	if app.planMode || eng.PermissionMode() != permission.ModeDefault {
+		t.Fatalf("expected plan mode off, app=%v engine=%q", app.planMode, eng.PermissionMode())
+	}
+}
+
+func TestShellResultUpdatesBashTool(t *testing.T) {
+	app := New(Config{Model: "test-model"})
+	app.chat.SetSize(100, 20)
+	app.chat.AppendToolStart("shell_1", "Bash", `{"command":"echo hi"}`)
+	_, _ = app.Update(shellResultMsg{toolID: "shell_1", result: "hi"})
+	view := stripANSIForTest(app.chat.Render(100, 20))
+	if !strings.Contains(view, "Bash(command: \"echo hi\")") || !strings.Contains(view, "⎿ hi") {
+		t.Fatalf("expected shell tool result, got %q", view)
+	}
+}
+
+func TestBareSlashCommandModeDoesNotPanic(t *testing.T) {
+	app := New(Config{Model: "test-model"})
+	app.inputMode = InputCommand
+	app.textarea.SetValue("/")
+	app.updateCommandHints()
+	if len(app.commandHints) == 0 {
+		t.Fatal("expected bare slash to show command hints")
+	}
+}
