@@ -56,6 +56,7 @@ type App struct {
 	inputMode       InputMode
 	planMode        bool
 	commandHints    []*commands.Command
+	commandHintIdx  int // -1 = no selection, 0..len-1 = selected hint
 	commandRegistry *commands.Registry
 	keyMap          KeyMap
 	styles          Styles
@@ -116,9 +117,10 @@ func New(cfg Config) *App {
 	commands.RegisterDefaults(cmdReg)
 
 	app := &App{
-		focus:           FocusEditor,
-		state:           StateChat,
-		inputMode:       InputNormal,
+		focus:          FocusEditor,
+		state:          StateChat,
+		inputMode:      InputNormal,
+		commandHintIdx: -1,
 		commandRegistry: cmdReg,
 		keyMap:          km,
 		styles:          styles,
@@ -450,8 +452,44 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		a.textarea.Reset()
 		a.inputMode = InputNormal
 		a.commandHints = nil
+		a.commandHintIdx = -1
 		return nil
 
+	default:
+	}
+
+	// Command hint navigation — intercept up/down/enter/tab when hints are visible
+	if a.inputMode == InputCommand && len(a.commandHints) > 0 {
+		switch msg.String() {
+		case "up":
+			if a.commandHintIdx <= 0 {
+				a.commandHintIdx = len(a.commandHints) - 1
+			} else {
+				a.commandHintIdx--
+			}
+			return nil
+		case "down":
+			if a.commandHintIdx >= len(a.commandHints)-1 {
+				a.commandHintIdx = 0
+			} else {
+				a.commandHintIdx++
+			}
+			return nil
+		case "tab":
+			if a.commandHintIdx >= 0 && a.commandHintIdx < len(a.commandHints) {
+				a.acceptCommandHint()
+				return nil
+			}
+		case "enter":
+			if a.commandHintIdx >= 0 && a.commandHintIdx < len(a.commandHints) {
+				a.acceptCommandHint()
+				return nil
+			}
+			// No selection → fall through to sendMessage()
+		}
+	}
+
+	switch {
 	case key.Matches(msg, a.keyMap.Newline):
 		a.textarea.InsertRune('\n')
 		return nil
@@ -894,6 +932,7 @@ func (a *App) syncInputModeFromText() {
 	if strings.TrimSpace(value) == "" {
 		a.inputMode = InputNormal
 		a.commandHints = nil
+		a.commandHintIdx = -1
 		return
 	}
 	if strings.HasPrefix(strings.TrimSpace(value), "/") {
@@ -909,6 +948,7 @@ func (a *App) syncInputModeFromText() {
 func (a *App) updateCommandHints() {
 	if a.commandRegistry == nil || a.inputMode != InputCommand {
 		a.commandHints = nil
+		a.commandHintIdx = -1
 		return
 	}
 	value := strings.TrimSpace(a.textarea.Value())
@@ -929,6 +969,20 @@ func (a *App) updateCommandHints() {
 		}
 	}
 	a.commandHints = hints
+	// Clamp selection index
+	if len(a.commandHints) == 0 {
+		a.commandHintIdx = -1
+	} else if a.commandHintIdx >= len(a.commandHints) {
+		a.commandHintIdx = len(a.commandHints) - 1
+	}
+}
+
+func (a *App) acceptCommandHint() {
+	cmd := a.commandHints[a.commandHintIdx]
+	a.textarea.SetValue("/" + cmd.Name + " ")
+	a.textarea.CursorEnd()
+	a.commandHintIdx = -1
+	a.updateCommandHints()
 }
 
 func (a *App) renderCommandHints() string {
@@ -956,7 +1010,7 @@ func (a *App) renderCommandHints() string {
 
 	var sb strings.Builder
 	maxWidth := a.layout.width - 4 // account for border padding
-	for _, e := range entries {
+	for i, e := range entries {
 		padding := maxName - len(e.label) + 2
 		if padding < 2 {
 			padding = 2
@@ -965,6 +1019,9 @@ func (a *App) renderCommandHints() string {
 		// Truncate if too wide
 		if len(line) > maxWidth && maxWidth > 3 {
 			line = line[:maxWidth-3] + "..."
+		}
+		if i == a.commandHintIdx {
+			line = lipgloss.NewStyle().Reverse(true).Render(line)
 		}
 		sb.WriteString(line)
 		sb.WriteString("\n")
@@ -980,6 +1037,7 @@ func (a *App) clearInputAfterSubmit() {
 	a.textarea.Reset()
 	a.inputMode = InputNormal
 	a.commandHints = nil
+	a.commandHintIdx = -1
 	a.updateLayout()
 }
 

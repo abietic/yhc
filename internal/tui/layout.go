@@ -5,18 +5,19 @@ type layout struct {
 	headerHeight int
 	chatHeight   int
 	editorHeight int
+	hintHeight   int // command hints below the editor
 	statusHeight int
 	width        int
 }
 
 const (
 	headerLines = 2 // model name + separator
-	statusLines = 1 // help text
+	statusLines = 2 // help/mode footer
 	editorMin   = 3
 	editorMax   = 10
 )
 
-func calculateLayout(totalWidth, totalHeight, editorContentLines int) layout {
+func calculateLayout(totalWidth, totalHeight, editorContentLines, hintLines int) layout {
 	editorH := editorContentLines + 2 // +2 for border top/bottom
 	if editorH < editorMin {
 		editorH = editorMin
@@ -25,7 +26,7 @@ func calculateLayout(totalWidth, totalHeight, editorContentLines int) layout {
 		editorH = editorMax
 	}
 
-	fixed := headerLines + statusLines + editorH
+	fixed := headerLines + statusLines + editorH + hintLines
 	chatH := totalHeight - fixed
 	if chatH < 3 {
 		chatH = 3
@@ -35,6 +36,7 @@ func calculateLayout(totalWidth, totalHeight, editorContentLines int) layout {
 		headerHeight: headerLines,
 		chatHeight:   chatH,
 		editorHeight: editorH,
+		hintHeight:   hintLines,
 		statusHeight: statusLines,
 		width:        totalWidth,
 	}
