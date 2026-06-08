@@ -161,8 +161,16 @@ func runPlainREPL(ctx context.Context) error {
 				if result.Action == commands.ActionQuit {
 					return nil
 				}
+				if result.Action == commands.ActionPrompt {
+					// Feed the output back as a user prompt for the AI
+					input = result.Output
+					// Fall through to engine submission below
+				} else {
+					continue
+				}
+			} else {
+				continue
 			}
-			continue
 		}
 
 		events, _ := eng.SubmitMessage(ctx, input)

@@ -4,6 +4,7 @@ import (
 	contextPkg "context"
 	jsonPkg "encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -11,8 +12,12 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/commands"
+	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/tools"
 )
 
 // Focus determines which panel receives keyboard input.
@@ -31,6 +36,14 @@ const (
 	StatePermission
 )
 
+type InputMode int
+
+const (
+	InputNormal InputMode = iota
+	InputCommand
+	InputShell
+)
+
 // App is the main Bubble Tea model for the TUI.
 type App struct {
 	// Dimensions
@@ -38,10 +51,14 @@ type App struct {
 	layout        layout
 
 	// State
-	focus  Focus
-	state  AppState
-	keyMap KeyMap
-	styles Styles
+	focus           Focus
+	state           AppState
+	inputMode       InputMode
+	planMode        bool
+	commandHints    []*commands.Command
+	commandRegistry *commands.Registry
+	keyMap          KeyMap
+	styles          Styles
 
 	// Components
 	textarea textarea.Model
@@ -85,7 +102,7 @@ func New(cfg Config) *App {
 	km := defaultKeyMap()
 
 	ta := textarea.New()
-	ta.Placeholder = "Type a message... (enter to send, shift+enter for newline)"
+	ta.Placeholder = "> Ask anything..."
 	ta.ShowLineNumbers = false
 	ta.CharLimit = 0
 	ta.SetWidth(80)
@@ -95,16 +112,21 @@ func New(cfg Config) *App {
 	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
 	ta.BlurredStyle.CursorLine = lipgloss.NewStyle()
 
+	cmdReg := commands.NewRegistry()
+	commands.RegisterDefaults(cmdReg)
+
 	app := &App{
-		focus:    FocusEditor,
-		state:    StateChat,
-		keyMap:   km,
-		styles:   styles,
-		textarea: ta,
-		chat:     NewChatView(),
-		dialog:   NewPermissionDialog(styles),
-		engine:   cfg.Engine,
-		model:    cfg.Model,
+		focus:           FocusEditor,
+		state:           StateChat,
+		inputMode:       InputNormal,
+		commandRegistry: cmdReg,
+		keyMap:          km,
+		styles:          styles,
+		textarea:        ta,
+		chat:            NewChatView(),
+		dialog:          NewPermissionDialog(styles),
+		engine:          cfg.Engine,
+		model:           cfg.Model,
 	}
 
 	// Load persisted history
@@ -292,6 +314,14 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, spinnerTick()
 		}
 		return a, nil
+
+	case shellResultMsg:
+		if msg.isError {
+			a.chat.UpdateToolError(msg.toolID, "Bash", msg.result)
+		} else {
+			a.chat.UpdateToolResult(msg.toolID, "Bash", msg.result)
+		}
+		return a, nil
 	}
 
 	// Update textarea
@@ -387,6 +417,10 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 			a.chat.ResetFollow()
 		}
 		return nil
+
+	case key.Matches(msg, a.keyMap.CyclePlanMode):
+		a.togglePlanMode()
+		return nil
 	}
 
 	// Route by focus
@@ -397,7 +431,27 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 }
 
 func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
+	if a.textarea.Value() == "" {
+		switch msg.String() {
+		case "/":
+			a.inputMode = InputCommand
+			a.textarea.SetValue("/")
+			a.updateCommandHints()
+			return nil
+		case "!", "$":
+			a.inputMode = InputShell
+			a.textarea.SetValue("")
+			a.updateCommandHints()
+			return nil
+		}
+	}
 	switch {
+	case msg.String() == "esc" && (a.inputMode == InputCommand || a.inputMode == InputShell):
+		a.textarea.Reset()
+		a.inputMode = InputNormal
+		a.commandHints = nil
+		return nil
+
 	case key.Matches(msg, a.keyMap.Newline):
 		a.textarea.InsertRune('\n')
 		return nil
@@ -449,6 +503,7 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 	// Default: let textarea handle it
 	var cmd tea.Cmd
 	a.textarea, cmd = a.textarea.Update(msg)
+	a.syncInputModeFromText()
 	return cmd
 }
 
@@ -477,6 +532,12 @@ func (a *App) sendMessage() tea.Cmd {
 	if value == "" {
 		return nil
 	}
+	if a.inputMode == InputShell {
+		return a.sendShellCommand(value)
+	}
+	if a.inputMode == InputCommand || commands.IsCommand(value) {
+		return a.sendSlashCommand(value)
+	}
 	if value == "/exit" || value == "/quit" || value == "exit" || value == "quit" {
 		a.quitting = true
 		return nil
@@ -494,23 +555,11 @@ func (a *App) sendMessage() tea.Cmd {
 		a.chat.AppendSystem("Request interrupted.")
 	}
 
-	// Save to history
-	a.history = append(a.history, value)
-	a.historyIdx = len(a.history)
-	a.draft = ""
-	_ = saveHistoryEntry(value)
-
-	// Clear textarea
-	a.textarea.Reset()
-
 	// Snap chat to bottom and add user message
 	a.chat.ResetFollow()
 	a.chat.AppendUser(value)
-
-	// Submit to engine
-	a.running = true
-	a.queryID++
-	return a.submitToEngine(value)
+	a.clearInputAfterSubmit()
+	return a.startEngineRequest(value)
 }
 
 func (a *App) submitToEngine(prompt string) tea.Cmd {
@@ -534,18 +583,29 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 	case engine.EventAssistant:
 		if evt.AssistantMessage != nil {
 			// Complete assistant message (non-streaming path)
-			a.chat.AppendOrUpdateAssistant(evt.AssistantMessage.Content)
+			if evt.AssistantMessage.ReasoningContent != "" {
+				a.chat.StreamThinkingDelta(evt.AssistantMessage.ReasoningContent)
+				a.chat.FinishThinking()
+			}
+			if evt.AssistantMessage.Content != "" {
+				a.chat.AppendOrUpdateAssistant(evt.AssistantMessage.Content)
+			}
 			if len(evt.AssistantMessage.ToolCalls) > 0 {
+				a.chat.FinishThinking()
 				for _, tc := range evt.AssistantMessage.ToolCalls {
 					a.chat.AppendOrUpdateTool(tc.ID, tc.Function.Name, tc.Function.Arguments)
 				}
 			}
 		} else if evt.Message != nil {
 			// Streaming delta — accumulate, don't replace
+			if evt.Message.ReasoningContent != "" {
+				a.chat.StreamThinkingDelta(evt.Message.ReasoningContent)
+			}
 			if evt.Message.Content != "" {
 				a.chat.StreamAssistantDelta(evt.Message.Content)
 			}
 			if len(evt.Message.ToolCalls) > 0 {
+				a.chat.FinishThinking()
 				for _, tc := range evt.Message.ToolCalls {
 					a.chat.AppendOrUpdateTool(tc.ID, tc.Function.Name, tc.Function.Arguments)
 				}
@@ -554,7 +614,12 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 
 	case engine.EventStream:
 		if evt.StreamEvent != nil {
-			a.chat.StreamAssistantDelta(evt.StreamEvent.Content)
+			if evt.StreamEvent.ReasoningContent != "" {
+				a.chat.StreamThinkingDelta(evt.StreamEvent.ReasoningContent)
+			}
+			if evt.StreamEvent.Content != "" {
+				a.chat.StreamAssistantDelta(evt.StreamEvent.Content)
+			}
 		}
 
 	case engine.EventToolResult:
@@ -600,7 +665,10 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		a.chat.FinishAssistant()
 		a.running = false
 		a.cancelFn = nil
-		if evt.TerminalInfo != nil && evt.TerminalInfo.Err != nil {
+		if evt.Message != nil && evt.Message.Content != "" {
+			a.chat.AppendSystem(evt.Message.Content)
+		}
+		if evt.TerminalInfo != nil && evt.TerminalInfo.Err != nil && !strings.HasPrefix(evt.TerminalInfo.Err.Error(), "command:") {
 			a.chat.AppendSystem("Error: " + evt.TerminalInfo.Err.Error())
 		}
 		return nil
@@ -701,7 +769,11 @@ func (a *App) navigateHistory(direction int) {
 
 func (a *App) updateLayout() {
 	lines := strings.Count(a.textarea.Value(), "\n") + 1
-	a.layout = calculateLayout(a.width, a.height, lines)
+	hintLines := 0
+	if a.inputMode == InputCommand && len(a.commandHints) > 0 {
+		hintLines = len(a.commandHints)
+	}
+	a.layout = calculateLayout(a.width, a.height, lines, hintLines)
 
 	// Resize components
 	// Border Width(w-2) means content+padding = w-2, minus padding(2) = actual content w-4
@@ -736,20 +808,56 @@ func (a *App) renderEditor() string {
 	if a.focus == FocusEditor {
 		borderStyle = borderStyle.BorderForeground(lipgloss.Color("#7C3AED"))
 	}
-	return borderStyle.
+	content := a.textarea.View()
+	editor := borderStyle.
 		Width(a.layout.width - 2).
 		Height(contentHeight).
-		Render(a.textarea.View())
+		Render(content)
+
+	// Render command hints BELOW the input box
+	if hints := a.renderCommandHints(); hints != "" {
+		editor += "\n" + a.styles.Subtle.Render(hints)
+	}
+	return editor
 }
 
 func (a *App) renderStatus() string {
-	var help string
-	if a.focus == FocusEditor {
-		help = "enter: send │ shift+enter: newline │ tab: scroll mode │ ctrl+c: interrupt │ ctrl+d: quit"
-	} else {
-		help = "j/k: scroll │ pgup/pgdn: page │ e: expand │ tab: edit mode │ ctrl+d: quit"
+	left := "  $/! shell mode • / command mode • \\⏎ or Ctrl+J new line"
+	if a.inputMode == InputCommand {
+		left = "  command mode • Enter run • Esc clear • Tab scroll"
+	} else if a.inputMode == InputShell {
+		left = "  shell mode • Enter run command • Esc clear • Tab scroll"
 	}
-	return a.styles.StatusBar.Render(help)
+	mode := "  ⏵⏵ accept all tools on (shift+tab to cycle)"
+	if a.planMode {
+		mode = "  ⏸ plan mode on (shift+tab to cycle)"
+	}
+	if a.focus == FocusChat {
+		left = "  ↑/↓ or j/k scroll • PgUp/PgDn page • Ctrl+O expand • Tab edit mode"
+		mode = ""
+	}
+	if a.running {
+		mode = "  ⏺ running (Ctrl+C to interrupt)"
+	}
+	right := "⬡ " + a.model
+	first := alignStatusLine(left, right, a.layout.width)
+	if mode == "" {
+		return a.styles.StatusBar.Render(first)
+	}
+	return a.styles.StatusBar.Render(first + "\n" + mode)
+}
+
+func alignStatusLine(left, right string, width int) string {
+	if width <= 0 || right == "" {
+		return left
+	}
+	leftWidth := lipgloss.Width(left)
+	rightWidth := lipgloss.Width(right)
+	gap := width - leftWidth - rightWidth
+	if gap < 1 {
+		return left
+	}
+	return left + strings.Repeat(" ", gap) + right
 }
 
 // Message types for tea.Cmd communication
@@ -779,4 +887,237 @@ type engineBatchMsg struct {
 	events  []engine.QueryEvent
 	queryID uint64
 	done    bool
+}
+
+func (a *App) syncInputModeFromText() {
+	value := a.textarea.Value()
+	if strings.TrimSpace(value) == "" {
+		a.inputMode = InputNormal
+		a.commandHints = nil
+		return
+	}
+	if strings.HasPrefix(strings.TrimSpace(value), "/") {
+		a.inputMode = InputCommand
+		a.updateCommandHints()
+		return
+	}
+	if a.inputMode == InputCommand {
+		a.updateCommandHints()
+	}
+}
+
+func (a *App) updateCommandHints() {
+	if a.commandRegistry == nil || a.inputMode != InputCommand {
+		a.commandHints = nil
+		return
+	}
+	value := strings.TrimSpace(a.textarea.Value())
+	query := strings.TrimPrefix(value, "/")
+	fields := strings.Fields(query)
+	if len(fields) > 0 {
+		query = strings.ToLower(fields[0])
+	} else {
+		query = ""
+	}
+	var hints []*commands.Command
+	for _, cmd := range a.commandRegistry.List() {
+		if query == "" || strings.HasPrefix(cmd.Name, query) {
+			hints = append(hints, cmd)
+		}
+		if len(hints) >= 10 {
+			break
+		}
+	}
+	a.commandHints = hints
+}
+
+func (a *App) renderCommandHints() string {
+	if a.inputMode != InputCommand || len(a.commandHints) == 0 || a.focus != FocusEditor {
+		return ""
+	}
+	// Find the longest command name (with aliases) for alignment
+	const nameCol = 20 // minimum column width for command names
+	maxName := nameCol
+	type entry struct {
+		label string
+		desc  string
+	}
+	entries := make([]entry, 0, len(a.commandHints))
+	for _, cmd := range a.commandHints {
+		label := "/" + cmd.Name
+		if len(cmd.Aliases) > 0 {
+			label += " (" + strings.Join(cmd.Aliases, ", ") + ")"
+		}
+		if len(label) > maxName {
+			maxName = len(label)
+		}
+		entries = append(entries, entry{label: label, desc: cmd.Description})
+	}
+
+	var sb strings.Builder
+	maxWidth := a.layout.width - 4 // account for border padding
+	for _, e := range entries {
+		padding := maxName - len(e.label) + 2
+		if padding < 2 {
+			padding = 2
+		}
+		line := " " + e.label + strings.Repeat(" ", padding) + e.desc
+		// Truncate if too wide
+		if len(line) > maxWidth && maxWidth > 3 {
+			line = line[:maxWidth-3] + "..."
+		}
+		sb.WriteString(line)
+		sb.WriteString("\n")
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+func (a *App) clearInputAfterSubmit() {
+	a.history = append(a.history, strings.TrimSpace(a.textarea.Value()))
+	a.historyIdx = len(a.history)
+	a.draft = ""
+	_ = saveHistoryEntry(strings.TrimSpace(a.textarea.Value()))
+	a.textarea.Reset()
+	a.inputMode = InputNormal
+	a.commandHints = nil
+	a.updateLayout()
+}
+
+func (a *App) sendSlashCommand(value string) tea.Cmd {
+	if !strings.HasPrefix(value, "/") {
+		value = "/" + value
+	}
+	if value == "/exit" || value == "/quit" {
+		a.quitting = true
+		return nil
+	}
+	a.chat.AppendUser(value)
+	a.clearInputAfterSubmit()
+	if a.running {
+		a.chat.AppendSystem("Cannot run command while a request is running.")
+		return nil
+	}
+	if strings.HasPrefix(value, "/mode ") {
+		fields := strings.Fields(value)
+		if len(fields) >= 2 {
+			a.applyModeString(fields[1])
+		}
+	}
+
+	// Try local command dispatch first
+	if a.commandRegistry != nil {
+		cmdCtx := &commands.CommandContext{
+			CWD:      a.cwd(),
+			Model:    a.model,
+			Messages: a.engineMessages(),
+			Engine:   a.engine,
+		}
+		result, err := a.commandRegistry.Dispatch(cmdCtx, value)
+		if err == nil && result != nil {
+			if result.Action == commands.ActionPrompt {
+				// Inject as a prompt to the AI
+				a.chat.AppendSystem("Analyzing codebase...")
+				return a.startEngineRequest(result.Output)
+			}
+			if result.Action == commands.ActionQuit {
+				a.quitting = true
+				return nil
+			}
+			if result.Output != "" {
+				a.chat.AppendSystem(result.Output)
+			}
+			return nil
+		}
+		// If command not found locally, fall through to engine
+	}
+
+	return a.startEngineRequest(value)
+}
+
+func (a *App) sendShellCommand(command string) tea.Cmd {
+	a.chat.AppendUser("!" + command)
+	a.clearInputAfterSubmit()
+	toolID := fmt.Sprintf("shell_%d", time.Now().UnixNano())
+	input := map[string]any{"command": command}
+	inputJSON, _ := jsonPkg.Marshal(input)
+	a.chat.AppendToolStart(toolID, "Bash", string(inputJSON))
+	return func() tea.Msg {
+		bash := tools.BashTool()
+		ctx := contextPkg.Background()
+		var result string
+		var err error
+		if bash.ExecuteCtx != nil {
+			result, err = bash.ExecuteCtx(ctx, string(inputJSON))
+		} else if bash.Execute != nil {
+			result, err = bash.Execute(string(inputJSON))
+		} else {
+			err = fmt.Errorf("Bash tool is unavailable")
+		}
+		if err != nil {
+			return shellResultMsg{toolID: toolID, command: command, result: err.Error(), isError: true}
+		}
+		return shellResultMsg{toolID: toolID, command: command, result: result}
+	}
+}
+
+func (a *App) startEngineRequest(prompt string) tea.Cmd {
+	if a.engine == nil {
+		a.chat.AppendSystem("No engine configured.")
+		return nil
+	}
+	a.running = true
+	a.spinnerCount = 0
+	a.queryID++
+	qid := a.queryID
+	ctx, cancel := contextPkg.WithCancel(contextPkg.Background())
+	a.cancelFn = cancel
+	return func() tea.Msg {
+		events, _ := a.engine.SubmitMessage(ctx, prompt)
+		return engineStartMsg{events: events, queryID: qid}
+	}
+}
+
+func (a *App) togglePlanMode() {
+	a.planMode = !a.planMode
+	mode := permission.ModeDefault
+	if a.planMode {
+		mode = permission.ModePlan
+	}
+	if a.engine != nil {
+		a.engine.SetPermissionMode(mode)
+	}
+	if a.planMode {
+		a.chat.AppendSystem("plan mode on")
+	} else {
+		a.chat.AppendSystem("plan mode off")
+	}
+}
+
+func (a *App) applyModeString(mode string) {
+	mode = strings.TrimSpace(mode)
+	a.planMode = mode == string(permission.ModePlan)
+	if a.engine != nil {
+		a.engine.SetPermissionMode(permission.Mode(mode))
+	}
+}
+
+func (a *App) cwd() string {
+	if dir, err := os.Getwd(); err == nil {
+		return dir
+	}
+	return "."
+}
+
+func (a *App) engineMessages() []*schema.Message {
+	if a.engine != nil {
+		return a.engine.GetMessages()
+	}
+	return nil
+}
+
+type shellResultMsg struct {
+	toolID  string
+	command string
+	result  string
+	isError bool
 }
