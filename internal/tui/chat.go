@@ -402,6 +402,55 @@ func (c *ChatView) ToggleExpand() {
 	}
 }
 
+// GetLastExpandableContent returns the full content and title of the last
+// tool or thinking item for the dedicated expand view.
+func (c *ChatView) GetLastExpandableContent() (title, content string, ok bool) {
+	for i := len(c.items) - 1; i >= 0; i-- {
+		switch item := c.items[i].(type) {
+		case *ToolMessage:
+			return "Tool: " + item.name, item.output, true
+		case *ThinkingMessage:
+			return "Thinking", item.content, true
+		}
+	}
+	return "", "", false
+}
+
+// RenderAllExpanded renders the full chat history with all tool results and
+// thinking blocks expanded. Used for the dedicated expand view.
+func (c *ChatView) RenderAllExpanded(width int) string {
+	if len(c.items) == 0 {
+		return ""
+	}
+	rw := width - 2
+	if rw < 10 {
+		rw = 10
+	}
+	if rw > 120 {
+		rw = 120
+	}
+
+	var parts []string
+	for _, item := range c.items {
+		// Temporarily force expansion on tool/thinking items
+		switch m := item.(type) {
+		case *ToolMessage:
+			old := m.expanded
+			m.expanded = true
+			parts = append(parts, m.Render(rw, c.styles))
+			m.expanded = old
+		case *ThinkingMessage:
+			old := m.expanded
+			m.expanded = true
+			parts = append(parts, m.Render(rw, c.styles))
+			m.expanded = old
+		default:
+			parts = append(parts, item.Render(rw, c.styles))
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
 // --- Render Cache ---
 
 func (c *ChatView) renderWidth() int {

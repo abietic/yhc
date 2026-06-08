@@ -79,21 +79,25 @@ func TestCommandModeShowsHintsInEditor(t *testing.T) {
 	app.textarea.SetValue("/h")
 	app.updateCommandHints()
 	view := stripANSIForTest(app.renderEditor())
-	if !strings.Contains(view, "commands:") || !strings.Contains(view, "/help") {
-		t.Fatalf("expected command hints in editor, got %q", view)
+	if !strings.Contains(view, "/help") || !strings.Contains(view, "List available commands") {
+		t.Fatalf("expected command hint popup in editor, got %q", view)
 	}
 }
 
 func TestTogglePlanModeUpdatesEngine(t *testing.T) {
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{CWD: t.TempDir()})
 	app := New(Config{Engine: eng, Model: "test-model"})
-	app.togglePlanMode()
-	if !app.planMode || eng.PermissionMode() != permission.ModePlan {
-		t.Fatalf("expected plan mode on, app=%v engine=%q", app.planMode, eng.PermissionMode())
+	app.togglePlanMode() // default → plan
+	if app.permMode != permission.ModePlan || eng.PermissionMode() != permission.ModePlan {
+		t.Fatalf("expected plan mode on, app=%v engine=%q", app.permMode, eng.PermissionMode())
 	}
-	app.togglePlanMode()
-	if app.planMode || eng.PermissionMode() != permission.ModeDefault {
-		t.Fatalf("expected plan mode off, app=%v engine=%q", app.planMode, eng.PermissionMode())
+	app.togglePlanMode() // plan → bypassPermissions
+	if app.permMode != permission.ModeBypassPermissions || eng.PermissionMode() != permission.ModeBypassPermissions {
+		t.Fatalf("expected bypass mode, app=%v engine=%q", app.permMode, eng.PermissionMode())
+	}
+	app.togglePlanMode() // bypassPermissions → default
+	if app.permMode != permission.ModeDefault || eng.PermissionMode() != permission.ModeDefault {
+		t.Fatalf("expected default mode, app=%v engine=%q", app.permMode, eng.PermissionMode())
 	}
 }
 

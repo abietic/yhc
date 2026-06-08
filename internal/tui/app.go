@@ -34,6 +34,7 @@ type AppState int
 const (
 	StateChat AppState = iota
 	StatePermission
+	StateExpand // dedicated scrollable expand view
 )
 
 type InputMode int
@@ -54,7 +55,7 @@ type App struct {
 	focus           Focus
 	state           AppState
 	inputMode       InputMode
-	planMode        bool
+	permMode        permission.Mode
 	commandHints    []*commands.Command
 	commandHintIdx  int // -1 = no selection, 0..len-1 = selected hint
 	commandRegistry *commands.Registry
@@ -89,6 +90,11 @@ type App struct {
 
 	// Quit
 	quitting bool
+
+	// Expand view state
+	expandContent string   // full expanded content
+	expandLines   []string // pre-split lines
+	expandOffset  int      // scroll offset (line index)
 }
 
 // Config holds initialization parameters for the App.
@@ -120,6 +126,7 @@ func New(cfg Config) *App {
 		focus:          FocusEditor,
 		state:          StateChat,
 		inputMode:      InputNormal,
+		permMode:       permission.ModeDefault,
 		commandHintIdx: -1,
 		commandRegistry: cmdReg,
 		keyMap:          km,
@@ -350,17 +357,22 @@ func (a *App) View() string {
 
 	var sections []string
 
-	// Header
-	sections = append(sections, a.renderHeader())
+	if a.state == StateExpand {
+		// Dedicated expand view — full screen scrollable content
+		sections = append(sections, a.renderExpandView())
+	} else {
+		// Header
+		sections = append(sections, a.renderHeader())
 
-	// Chat area
-	sections = append(sections, a.chat.Render(a.layout.width, a.layout.chatHeight))
+		// Chat area
+		sections = append(sections, a.chat.Render(a.layout.width, a.layout.chatHeight))
 
-	// Editor
-	sections = append(sections, a.renderEditor())
+		// Editor
+		sections = append(sections, a.renderEditor())
 
-	// Status bar
-	sections = append(sections, a.renderStatus())
+		// Status bar
+		sections = append(sections, a.renderStatus())
+	}
 
 	view := strings.Join(sections, "\n")
 
@@ -401,6 +413,11 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 			a.state = StateChat
 		}
 		return cmd
+	}
+
+	// Expand view handles its own keys
+	if a.state == StateExpand {
+		return a.handleExpandKey(msg)
 	}
 
 	switch {
@@ -455,6 +472,12 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		a.inputMode = InputNormal
 		a.commandHints = nil
 		a.commandHintIdx = -1
+		return nil
+
+	case msg.String() == "backspace" && a.inputMode == InputShell && a.textarea.Value() == "":
+		a.textarea.Reset()
+		a.textarea.Prompt = ""
+		a.inputMode = InputNormal
 		return nil
 
 	default:
@@ -539,8 +562,8 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		a.chat.ScrollDown(a.layout.chatHeight)
 		return nil
 
-	case msg.String() == "ctrl+o":
-		a.chat.ToggleExpand()
+	case msg.Type == tea.KeyCtrlO:
+		a.enterExpandView()
 		return nil
 	}
 
@@ -566,7 +589,7 @@ func (a *App) handleChatKey(msg tea.KeyMsg) tea.Cmd {
 	case key.Matches(msg, a.keyMap.End):
 		a.chat.ScrollToBottom()
 	case key.Matches(msg, a.keyMap.Expand):
-		a.chat.ToggleExpand()
+		a.enterExpandView()
 	}
 	return nil
 }
@@ -879,9 +902,12 @@ func (a *App) renderStatus() string {
 	} else if a.inputMode == InputShell {
 		left = "  shell mode • Enter run command • Esc clear • Tab scroll"
 	}
-	mode := "  ⏵⏵ accept all tools on (shift+tab to cycle)"
-	if a.planMode {
+	mode := "  (shift+tab to cycle mode)"
+	switch a.permMode {
+	case permission.ModePlan:
 		mode = "  ⏸ plan mode on (shift+tab to cycle)"
+	case permission.ModeBypassPermissions:
+		mode = "  ⏵⏵ accept all tools on (shift+tab to cycle)"
 	}
 	if a.focus == FocusChat {
 		left = "  ↑/↓ or j/k scroll • PgUp/PgDn page • Ctrl+O expand • Tab edit mode"
@@ -943,7 +969,12 @@ type engineBatchMsg struct {
 func (a *App) syncInputModeFromText() {
 	value := a.textarea.Value()
 	if strings.TrimSpace(value) == "" {
-		a.inputMode = InputNormal
+		// Don't auto-exit shell mode — shell mode is exited explicitly
+		// via esc or backspace-when-empty.
+		if a.inputMode != InputShell {
+			a.inputMode = InputNormal
+			a.textarea.Prompt = ""
+		}
 		a.commandHints = nil
 		a.commandHintIdx = -1
 		return
@@ -1134,12 +1165,12 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			if result.Action == commands.ActionPlanMode {
 				enable, _ := result.Data["enable"].(bool)
 				if enable {
-					a.planMode = true
+					a.permMode = permission.ModePlan
 					if a.engine != nil {
 						a.engine.SetPermissionMode(permission.ModePlan)
 					}
 				} else {
-					a.planMode = false
+					a.permMode = permission.ModeDefault
 					if a.engine != nil {
 						a.engine.SetPermissionMode(permission.ModeDefault)
 					}
@@ -1152,6 +1183,14 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 					return a.startEngineRequest(desc)
 				}
 				return nil
+			}
+			if result.Action == commands.ActionSetEffort {
+				if level, ok := result.Data["level"].(string); ok && a.engine != nil {
+					tb := a.engine.GetTokenBudget()
+					if tb != nil {
+						tb.SetBudgetLevel(level)
+					}
+				}
 			}
 			if result.Output != "" {
 				a.chat.AppendSystem(result.Output)
@@ -1208,26 +1247,32 @@ func (a *App) startEngineRequest(prompt string) tea.Cmd {
 }
 
 func (a *App) togglePlanMode() {
-	a.planMode = !a.planMode
-	mode := permission.ModeDefault
-	if a.planMode {
-		mode = permission.ModePlan
+	switch a.permMode {
+	case permission.ModePlan:
+		a.permMode = permission.ModeBypassPermissions
+	case permission.ModeBypassPermissions:
+		a.permMode = permission.ModeDefault
+	default:
+		a.permMode = permission.ModePlan
 	}
 	if a.engine != nil {
-		a.engine.SetPermissionMode(mode)
+		a.engine.SetPermissionMode(a.permMode)
 	}
-	if a.planMode {
+	switch a.permMode {
+	case permission.ModePlan:
 		a.chat.AppendSystem("plan mode on")
-	} else {
-		a.chat.AppendSystem("plan mode off")
+	case permission.ModeBypassPermissions:
+		a.chat.AppendSystem("accept all tools on — bypassing permissions")
+	default:
+		a.chat.AppendSystem("default mode")
 	}
 }
 
 func (a *App) applyModeString(mode string) {
 	mode = strings.TrimSpace(mode)
-	a.planMode = mode == string(permission.ModePlan)
+	a.permMode = permission.Mode(mode)
 	if a.engine != nil {
-		a.engine.SetPermissionMode(permission.Mode(mode))
+		a.engine.SetPermissionMode(a.permMode)
 	}
 }
 
@@ -1236,6 +1281,102 @@ func (a *App) cwd() string {
 		return dir
 	}
 	return "."
+}
+
+// --- Expand View ---
+
+func (a *App) enterExpandView() {
+	content := a.chat.RenderAllExpanded(a.width)
+	if strings.TrimSpace(content) == "" {
+		return // nothing to expand
+	}
+	a.expandContent = content
+	a.expandLines = strings.Split(a.expandContent, "\n")
+	a.expandOffset = 0
+	a.state = StateExpand
+}
+
+func (a *App) handleExpandKey(msg tea.KeyMsg) tea.Cmd {
+	maxOffset := len(a.expandLines) - a.height + 2 // +2 for status bar
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	switch {
+	case msg.String() == "esc" || msg.Type == tea.KeyCtrlO:
+		a.state = StateChat
+		return nil
+	case msg.String() == "q":
+		a.state = StateChat
+		return nil
+	case msg.String() == "up" || msg.String() == "k":
+		a.expandOffset--
+		if a.expandOffset < 0 {
+			a.expandOffset = 0
+		}
+		return nil
+	case msg.String() == "down" || msg.String() == "j":
+		a.expandOffset++
+		if a.expandOffset > maxOffset {
+			a.expandOffset = maxOffset
+		}
+		return nil
+	case key.Matches(msg, a.keyMap.PageUp):
+		a.expandOffset -= a.height - 2
+		if a.expandOffset < 0 {
+			a.expandOffset = 0
+		}
+		return nil
+	case key.Matches(msg, a.keyMap.PageDown):
+		a.expandOffset += a.height - 2
+		if a.expandOffset > maxOffset {
+			a.expandOffset = maxOffset
+		}
+		return nil
+	case key.Matches(msg, a.keyMap.Home):
+		a.expandOffset = 0
+		return nil
+	case key.Matches(msg, a.keyMap.End):
+		a.expandOffset = maxOffset
+		return nil
+	}
+	return nil
+}
+
+func (a *App) renderExpandView() string {
+	viewHeight := a.height - 1 // -1 for status bar at bottom
+	if viewHeight < 1 {
+		viewHeight = 1
+	}
+
+	// Slice visible lines
+	end := a.expandOffset + viewHeight
+	if end > len(a.expandLines) {
+		end = len(a.expandLines)
+	}
+	start := a.expandOffset
+	if start > len(a.expandLines) {
+		start = len(a.expandLines)
+	}
+
+	visible := a.expandLines[start:end]
+	// Pad to fill viewport
+	padded := make([]string, viewHeight)
+	copy(padded, visible)
+
+	content := strings.Join(padded, "\n")
+
+	// Status bar
+	total := len(a.expandLines)
+	pos := ""
+	if total > viewHeight {
+		pct := (a.expandOffset * 100) / (total - viewHeight)
+		pos = fmt.Sprintf(" %d%% ", pct)
+	}
+	status := a.styles.Subtle.Render(
+		"  ↑/↓ scroll • PgUp/PgDn page • Esc/q exit expand view" + pos,
+	)
+
+	return content + "\n" + status
 }
 
 func (a *App) engineMessages() []*schema.Message {
