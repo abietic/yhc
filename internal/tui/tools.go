@@ -13,34 +13,113 @@ import (
 // renderToolHeader renders a Claude-Code-like tool invocation row.
 func renderToolHeader(styles Styles, name string, status ToolStatus, input string, spinnerCount int) string {
 	icon := toolIcon(styles, status, spinnerCount)
-	call := formatToolCall(name, input)
-	return fmt.Sprintf("%s %s", icon, call)
+	styledName := styles.ToolName.Render(name)
+	args := formatToolArgs(name, input)
+	if args == "" {
+		return fmt.Sprintf("%s %s", icon, styledName)
+	}
+	return fmt.Sprintf("%s %s (%s)", icon, styledName, args)
 }
 
 func toolIcon(styles Styles, status ToolStatus, spinnerCount int) string {
 	switch status {
 	case ToolRunning:
-		return styles.ToolRunning.Render(spinnerFrame(spinnerCount))
+		// Reference: blinking dot — alternate between ● and space
+		if spinnerCount%2 == 0 {
+			return styles.ToolRunning.Render("●")
+		}
+		return " "
 	case ToolSuccess:
-		return styles.ToolSuccess.Render("⏺")
+		return styles.ToolSuccess.Render("●")
 	case ToolError:
-		return styles.ToolError.Render("⏺")
+		return styles.ToolError.Render("●")
 	default:
-		return styles.Subtle.Render("⏺")
+		return styles.Subtle.Render("●")
 	}
 }
 
-func formatToolCall(toolName, input string) string {
+func formatToolArgs(toolName, input string) string {
 	if input == "" || input == "{}" {
-		return toolName
+		return ""
 	}
 	var params map[string]any
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
-		return fmt.Sprintf("%s(%s)", toolName, truncate(input, 80))
+		return truncate(input, 80)
 	}
+
+	switch toolName {
+	case "Bash":
+		if cmd, ok := params["command"].(string); ok {
+			return truncateBashCommand(cmd, 160)
+		}
+	case "Read":
+		if fp, ok := params["file_path"].(string); ok {
+			return shortenPath(fp)
+		}
+	case "Write":
+		if fp, ok := params["file_path"].(string); ok {
+			return shortenPath(fp)
+		}
+	case "Edit":
+		if fp, ok := params["file_path"].(string); ok {
+			return shortenPath(fp)
+		}
+	case "Agent":
+		if desc, ok := params["description"].(string); ok {
+			return truncate(desc, 80)
+		}
+		if prompt, ok := params["prompt"].(string); ok {
+			return truncate(prompt, 80)
+		}
+	case "Grep":
+		return formatSearchArgs(params, "pattern", "path")
+	case "Glob":
+		return formatSearchArgs(params, "pattern", "path")
+	}
+
+	// Fallback: key-value format for unknown tools
+	return formatKeyValueArgs(toolName, params)
+}
+
+func truncateBashCommand(cmd string, max int) string {
+	cmd = strings.TrimSpace(cmd)
+	lines := strings.Split(cmd, "\n")
+	if len(lines) > 2 {
+		cmd = strings.Join(lines[:2], " && ") + "…"
+	} else if len(lines) == 2 {
+		cmd = strings.Join(lines, " && ")
+	}
+	cmd = strings.ReplaceAll(cmd, "\t", " ")
+	if len(cmd) > max {
+		return cmd[:max-1] + "…"
+	}
+	return cmd
+}
+
+func shortenPath(fp string) string {
+	// Show last 2 path components for brevity
+	parts := strings.Split(fp, "/")
+	if len(parts) <= 3 {
+		return fp
+	}
+	return "…/" + strings.Join(parts[len(parts)-2:], "/")
+}
+
+func formatSearchArgs(params map[string]any, patternKey, pathKey string) string {
+	var parts []string
+	if p, ok := params[patternKey].(string); ok && p != "" {
+		parts = append(parts, fmt.Sprintf("pattern: %q", truncate(p, 40)))
+	}
+	if p, ok := params[pathKey].(string); ok && p != "" {
+		parts = append(parts, fmt.Sprintf("path: %q", shortenPath(p)))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func formatKeyValueArgs(toolName string, params map[string]any) string {
 	args := orderedToolArgs(toolName, params)
 	if len(args) == 0 {
-		return toolName
+		return ""
 	}
 	parts := make([]string, 0, len(args))
 	for _, key := range args {
@@ -51,9 +130,13 @@ func formatToolCall(toolName, input string) string {
 		parts = append(parts, fmt.Sprintf("%s: %s", key, formatArgValue(value)))
 	}
 	if len(parts) == 0 {
-		return toolName
+		return ""
 	}
-	return fmt.Sprintf("%s(%s)", toolName, strings.Join(parts, ", "))
+	result := strings.Join(parts, ", ")
+	if len(result) > 120 {
+		return result[:117] + "…"
+	}
+	return result
 }
 
 func orderedToolArgs(toolName string, params map[string]any) []string {
@@ -114,32 +197,38 @@ func truncateSingleLine(s string, max int) string {
 }
 
 // renderToolBody renders a compact output preview with a Claude-Code-like gutter.
-func renderToolBody(styles Styles, name, output string, expanded bool, width int) string {
+func renderToolBody(styles Styles, name, output string, expanded bool, status ToolStatus, width int) string {
 	if output == "" {
 		return ""
 	}
-	bodyWidth := width - 4
+	bodyWidth := width - 6 // account for "  ⎿  " prefix (5 visible chars + margin)
 	if bodyWidth < 10 {
 		bodyWidth = 10
 	}
 	formatted := formatToolOutput(name, output, expanded, bodyWidth)
-	return renderIndentedResult(styles, formatted, bodyWidth)
+	return renderIndentedResult(styles, formatted, bodyWidth, status)
 }
 
-func renderIndentedResult(styles Styles, content string, width int) string {
+func renderIndentedResult(styles Styles, content string, width int, status ToolStatus) string {
 	lines := strings.Split(content, "\n")
 	out := make([]string, 0, len(lines))
+	gutter := styles.Subtle.Render("  ⎿  ")
+	indent := "     " // 5 spaces to match gutter width
 	for i, line := range lines {
-		prefix := "  "
-		if i == 0 {
-			prefix += styles.Subtle.Render("⎿ ")
-		} else {
-			prefix += styles.Subtle.Render("  ")
-		}
 		if ansi.StringWidth(line) > width {
 			line = ansi.Truncate(line, width, "")
 		}
-		out = append(out, prefix+styles.Subtle.Render(line))
+		var styledLine string
+		if status == ToolError {
+			styledLine = styles.Error.Render(line)
+		} else {
+			styledLine = styles.Subtle.Render(line)
+		}
+		if i == 0 {
+			out = append(out, gutter+styledLine)
+		} else {
+			out = append(out, indent+styledLine)
+		}
 	}
 	return strings.Join(out, "\n")
 }
@@ -150,11 +239,13 @@ func formatToolOutput(toolName, output string, expanded bool, width int) string 
 	case "Bash":
 		return formatCollapsedLines(output, expanded, 10, "line(s)")
 	case "Read":
-		return formatCollapsedLines(output, expanded, 8, "line(s)")
+		return formatReadOutput(output, expanded)
+	case "Write":
+		return formatWriteOutput(output, expanded, width)
 	case "Glob":
-		return formatCollapsedLines(strings.TrimSpace(output), expanded, 10, "file(s)")
+		return formatSearchOutput(strings.TrimSpace(output), expanded, "file(s)")
 	case "Grep":
-		return formatCollapsedLines(strings.TrimSpace(output), expanded, 10, "match line(s)")
+		return formatSearchOutput(strings.TrimSpace(output), expanded, "line(s)")
 	case "Agent", "Explore", "Plan":
 		return formatAgentOutput(output, expanded)
 	default:
@@ -163,6 +254,57 @@ func formatToolOutput(toolName, output string, expanded bool, width int) string 
 		}
 		return formatCollapsedLines(output, expanded, 8, "line(s)")
 	}
+}
+
+func formatReadOutput(output string, expanded bool) string {
+	lines := splitOutputLines(output)
+	n := len(lines)
+	if expanded || n <= 8 {
+		return strings.Join(lines, "\n")
+	}
+	label := "lines"
+	if n == 1 {
+		label = "line"
+	}
+	return fmt.Sprintf("Read %d %s (ctrl+o to expand)", n, label)
+}
+
+func formatWriteOutput(output string, expanded bool, width int) string {
+	lines := splitOutputLines(output)
+	n := len(lines)
+	if expanded {
+		return strings.Join(lines, "\n")
+	}
+	if n <= 10 {
+		return strings.Join(lines, "\n")
+	}
+	// Show first 10 lines + overflow
+	visible := append([]string(nil), lines[:10]...)
+	plusLines := n - 10
+	label := "lines"
+	if plusLines == 1 {
+		label = "line"
+	}
+	visible = append(visible, fmt.Sprintf("… +%d %s (ctrl+o to expand)", plusLines, label))
+	return strings.Join(visible, "\n")
+}
+
+func formatSearchOutput(output string, expanded bool, unit string) string {
+	lines := splitOutputLines(output)
+	n := len(lines)
+	if expanded || n <= 10 {
+		return strings.Join(lines, "\n")
+	}
+	// Singular/plural
+	label := unit
+	if n == 1 {
+		if strings.HasSuffix(label, "(s)") {
+			label = strings.TrimSuffix(label, "(s)")
+		}
+	} else {
+		label = strings.Replace(label, "(s)", "s", 1)
+	}
+	return fmt.Sprintf("Found %d %s (ctrl+o to expand)", n, label)
 }
 
 func formatCollapsedLines(output string, expanded bool, maxLines int, unit string) string {
@@ -201,7 +343,7 @@ func formatAgentOutput(output string, expanded bool) string {
 }
 
 func countToolUseMentions(output string) int {
-	return strings.Count(output, "⏺") + strings.Count(output, "Tool:") + strings.Count(output, "tool_use")
+	return strings.Count(output, "●") + strings.Count(output, "Tool:") + strings.Count(output, "tool_use")
 }
 
 func humanBytes(n int) string {

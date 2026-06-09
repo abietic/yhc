@@ -19,7 +19,13 @@ const (
 	PermissionAllowAlways
 )
 
-// PermissionDialog renders a permission prompt overlay.
+// permOption is a selectable item in the permission dialog.
+type permOption struct {
+	label    string
+	response PermissionResponse
+}
+
+// PermissionDialog renders a permission prompt overlay with arrow-key selection.
 type PermissionDialog struct {
 	visible      bool
 	toolName     string
@@ -28,6 +34,9 @@ type PermissionDialog struct {
 	responseCh   chan<- PermissionResponse
 	styles       Styles
 	keyMap       KeyMap
+
+	options     []permOption
+	selectedIdx int
 }
 
 func NewPermissionDialog(styles Styles) *PermissionDialog {
@@ -37,6 +46,37 @@ func NewPermissionDialog(styles Styles) *PermissionDialog {
 	}
 }
 
+// buildOptions returns tool-specific option labels.
+func buildOptions(toolName, sessionScope string) []permOption {
+	opts := []permOption{
+		{label: "Yes", response: PermissionAllow},
+	}
+
+	// Session-scope option with tool-aware label
+	if sessionScope != "" {
+		opts = append(opts, permOption{
+			label:    fmt.Sprintf("Yes, and don't ask again for %s", sessionScope),
+			response: PermissionAllowSession,
+		})
+	} else {
+		switch toolName {
+		case "Bash":
+			opts = append(opts, permOption{
+				label:    "Yes, and don't ask again for this command",
+				response: PermissionAllowSession,
+			})
+		default:
+			opts = append(opts, permOption{
+				label:    fmt.Sprintf("Yes, and don't ask again for %s", toolName),
+				response: PermissionAllowSession,
+			})
+		}
+	}
+
+	opts = append(opts, permOption{label: "No", response: PermissionDeny})
+	return opts
+}
+
 // Show displays the permission dialog.
 func (d *PermissionDialog) Show(toolName, toolInput, sessionScope string, responseCh chan<- PermissionResponse) {
 	d.visible = true
@@ -44,12 +84,37 @@ func (d *PermissionDialog) Show(toolName, toolInput, sessionScope string, respon
 	d.toolInput = toolInput
 	d.sessionScope = sessionScope
 	d.responseCh = responseCh
+	d.options = buildOptions(toolName, sessionScope)
+	d.selectedIdx = 0
 }
 
 // HandleKey processes key events for the dialog.
 // Returns (done, cmd) where done means the dialog should close.
 func (d *PermissionDialog) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	switch {
+	// Arrow-key navigation
+	case msg.String() == "up" || msg.String() == "k":
+		if d.selectedIdx > 0 {
+			d.selectedIdx--
+		} else {
+			d.selectedIdx = len(d.options) - 1 // wrap
+		}
+		return false, nil
+	case msg.String() == "down" || msg.String() == "j":
+		if d.selectedIdx < len(d.options)-1 {
+			d.selectedIdx++
+		} else {
+			d.selectedIdx = 0 // wrap
+		}
+		return false, nil
+	case msg.String() == "enter":
+		if d.selectedIdx >= 0 && d.selectedIdx < len(d.options) {
+			d.respond(d.options[d.selectedIdx].response)
+			return true, nil
+		}
+		return false, nil
+
+	// Single-key accelerators (kept for power users)
 	case key.Matches(msg, d.keyMap.PermAllow):
 		d.respond(PermissionAllow)
 		return true, nil
@@ -80,87 +145,85 @@ func (d *PermissionDialog) respond(resp PermissionResponse) {
 	d.visible = false
 }
 
+// dialogTitle returns a tool-specific title for the permission dialog.
+func dialogTitle(toolName string) string {
+	switch toolName {
+	case "Bash":
+		return "Bash command"
+	case "Read", "Write", "Edit", "Glob", "Grep":
+		return "File access"
+	case "Agent":
+		return "Agent dispatch"
+	default:
+		return "Tool use"
+	}
+}
+
 // Overlay renders the dialog on top of the existing view.
 func (d *PermissionDialog) Overlay(base string, width, height int) string {
 	if !d.visible {
 		return base
 	}
 
-	// Build dialog content
-	title := d.styles.DialogTitle.Render("  Permission Required")
-	separator := d.styles.Subtle.Render(strings.Repeat("─", 40))
+	// Build inline-style permission prompt (reference: top border only, permission color)
+	topBorder := d.styles.DialogTitle.Render(strings.Repeat("─", width))
 
-	toolLine := fmt.Sprintf("  Tool: %s", d.styles.ToolName.Render(d.toolName))
+	title := d.styles.DialogTitle.Render("  " + dialogTitle(d.toolName))
 
-	inputPreview := d.toolInput
-	if len(inputPreview) > 200 {
-		inputPreview = inputPreview[:200] + "..."
+	// Tool name and structured args display
+	args := formatToolArgs(d.toolName, d.toolInput)
+	var toolLine string
+	if args != "" {
+		toolLine = fmt.Sprintf("  %s(%s)", d.styles.ToolName.Render(d.toolName), args)
+	} else {
+		toolLine = "  " + d.styles.ToolName.Render(d.toolName)
 	}
-	inputLines := strings.Split(inputPreview, "\n")
-	if len(inputLines) > 8 {
-		inputLines = inputLines[:8]
-		inputLines = append(inputLines, "  ...")
+
+	// Render selectable options with ❯ indicator
+	highlight := lipgloss.NewStyle().Bold(true)
+	optLines := make([]string, len(d.options))
+	for i, opt := range d.options {
+		if i == d.selectedIdx {
+			pointer := d.styles.DialogTitle.Render("❯")
+			optLines[i] = fmt.Sprintf("  %s %s", pointer, highlight.Render(opt.label))
+		} else {
+			optLines[i] = fmt.Sprintf("    %s", d.styles.Subtle.Render(opt.label))
+		}
 	}
-	inputSection := "  Input:\n" + d.styles.Subtle.Render("  "+strings.Join(inputLines, "\n  "))
-	scopeSection := "  Session scope:\n" + d.styles.Subtle.Render("  "+d.sessionScope)
 
-	help := d.styles.DialogHelp.Render("  [a]llow  [s]ession  [A]lways  [d]eny/esc")
+	help := d.styles.DialogHelp.Render("  ↑/↓ navigate · enter select · esc cancel")
 
-	content := strings.Join([]string{
-		"",
-		title,
-		separator,
-		toolLine,
-		"",
-		inputSection,
-		"",
-		scopeSection,
-		"",
-		separator,
-		help,
-		"",
-	}, "\n")
+	var parts []string
+	parts = append(parts, topBorder)
+	parts = append(parts, title)
+	parts = append(parts, toolLine)
+	parts = append(parts, "")
+	parts = append(parts, optLines...)
+	parts = append(parts, "")
+	parts = append(parts, help)
 
-	dialog := d.styles.DialogBorder.Width(50).Render(content)
+	dialog := strings.Join(parts, "\n")
 
-	// Center the dialog over the base view
-	dialogLines := strings.Split(dialog, "\n")
+	// Place dialog at the bottom of the view (inline style)
 	baseLines := strings.Split(base, "\n")
+	dialogLines := strings.Split(dialog, "\n")
 
 	// Pad base to full height
 	for len(baseLines) < height {
 		baseLines = append(baseLines, "")
 	}
 
-	// Calculate vertical position (center)
-	startY := (height - len(dialogLines)) / 2
+	// Replace bottom lines with dialog
+	startY := height - len(dialogLines)
 	if startY < 0 {
 		startY = 0
 	}
-
-	// Calculate horizontal position (center)
-	startX := (width - 54) / 2 // 50 + 4 for border
-	if startX < 0 {
-		startX = 0
-	}
-
-	// Overlay dialog lines onto base
-	for i, dialogLine := range dialogLines {
+	for i, line := range dialogLines {
 		y := startY + i
-		if y >= len(baseLines) {
-			break
+		if y < len(baseLines) {
+			baseLines[y] = line
 		}
-		baseLine := baseLines[y]
-		baseLines[y] = overlayLine(baseLine, dialogLine, startX)
 	}
 
 	return strings.Join(baseLines[:height], "\n")
-}
-
-// overlayLine places overlay on top of base at the given x position.
-func overlayLine(base, overlay string, x int) string {
-	// Use lipgloss.Place for simpler overlay
-	_ = base
-	return lipgloss.PlaceHorizontal(x+lipgloss.Width(overlay)+2, lipgloss.Left,
-		strings.Repeat(" ", x)+overlay)
 }

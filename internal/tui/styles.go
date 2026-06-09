@@ -39,35 +39,37 @@ type Styles struct {
 }
 
 func defaultStyles() Styles {
-	purple := lipgloss.Color("#7C3AED")
-	cyan := lipgloss.Color("#06B6D4")
-	amber := lipgloss.Color("#F59E0B")
-	green := lipgloss.Color("#10B981")
-	red := lipgloss.Color("#EF4444")
-	subtle := lipgloss.Color("#6B7280")
-	border := lipgloss.Color("#525252")
+	// Reference: claude-code-ripe/src/utils/theme.ts (dark theme)
+	claude := lipgloss.Color("#D77757")       // rgb(215,119,87) — brand orange
+	permission := lipgloss.Color("#B1B9F9")   // rgb(177,185,249) — permission blue-purple
+	promptBorder := lipgloss.Color("#888888") // rgb(136,136,136)
+	green := lipgloss.Color("#67C27E")        // rgb(103,194,126) — success
+	red := lipgloss.Color("#ED6971")          // rgb(237,105,113) — error
+	warning := lipgloss.Color("#E4B35C")      // rgb(228,179,92) — warning/amber
+	subtle := lipgloss.Color("#646464")       // rgb(100,100,100) — subtle
+	inactive := lipgloss.Color("#999999")     // rgb(153,153,153) — inactive
 
 	return Styles{
 		Header: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(purple).
+			Foreground(claude).
 			PaddingLeft(1),
 		StatusBar: lipgloss.NewStyle().
-			Foreground(subtle).
+			Foreground(inactive).
 			PaddingLeft(1),
 
 		UserPrefix: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#E5E5E5")),
+			Foreground(claude),
 		UserContent: lipgloss.NewStyle().
 			PaddingLeft(2),
 		AssistantPrefix: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(purple),
+			Foreground(claude),
 		AssistantContent: lipgloss.NewStyle().
 			PaddingLeft(2),
 		SystemMessage: lipgloss.NewStyle().
-			Foreground(subtle).
+			Foreground(inactive).
 			Italic(true).
 			PaddingLeft(2),
 
@@ -81,27 +83,27 @@ func defaultStyles() Styles {
 		ToolError: lipgloss.NewStyle().
 			Foreground(red),
 		ToolRunning: lipgloss.NewStyle().
-			Foreground(amber),
+			Foreground(warning),
 		ToolName: lipgloss.NewStyle().
-			Foreground(cyan).
 			Bold(true),
 
 		EditorBorder: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
-			BorderForeground(border).
+			BorderForeground(promptBorder).
 			Padding(0, 1),
 		EditorPrompt: lipgloss.NewStyle().
-			Foreground(purple),
+			Bold(true).
+			Foreground(claude),
 
 		DialogBorder: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(amber).
-			Padding(1, 2),
+			Border(lipgloss.Border{Top: "─"}).
+			BorderForeground(permission).
+			Padding(0, 1),
 		DialogTitle: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(amber),
+			Foreground(permission),
 		DialogHelp: lipgloss.NewStyle().
-			Foreground(subtle),
+			Foreground(inactive),
 
 		Subtle: lipgloss.NewStyle().Foreground(subtle),
 		Bold:   lipgloss.NewStyle().Bold(true),

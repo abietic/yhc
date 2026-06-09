@@ -610,9 +610,10 @@ func (c *ChatView) Render(width, height int) string {
 		}
 	}
 
-	// Pad remainder
-	for len(lines) < height {
-		lines = append(lines, "")
+	// Pad remainder — bottom-gravity: empty space goes at the TOP
+	if len(lines) < height {
+		pad := make([]string, height-len(lines))
+		lines = append(pad, lines...)
 	}
 
 	result := strings.Join(lines, "\n")
@@ -651,12 +652,24 @@ type UserMessage struct {
 }
 
 func (m *UserMessage) Render(width int, styles Styles) string {
-	prefix := styles.UserPrefix.Render("You")
 	content := m.content
-	if width > 0 && utf8.RuneCountInString(content) > width-4 {
-		content = wrapText(content, width-4)
+	contentWidth := width - 4
+	if contentWidth < 10 {
+		contentWidth = 10
 	}
-	return fmt.Sprintf("%s\n%s", prefix, styles.UserContent.Render(content))
+	if utf8.RuneCountInString(content) > contentWidth {
+		content = wrapText(content, contentWidth)
+	}
+	lines := strings.Split(content, "\n")
+	result := make([]string, 0, len(lines))
+	for i, line := range lines {
+		if i == 0 {
+			result = append(result, styles.UserPrefix.Render("●")+" "+line)
+		} else {
+			result = append(result, "  "+line)
+		}
+	}
+	return strings.Join(result, "\n")
 }
 
 func (m *UserMessage) Finished() bool  { return true }
@@ -690,12 +703,12 @@ func (m *ThinkingMessage) Render(width int, styles Styles) string {
 	if elapsed < 0 {
 		elapsed = 0
 	}
-	summary := fmt.Sprintf("❇ Thinking... (%s ↓ %s)", formatDurationShort(elapsed), humanBytes(len(m.content)))
+	summary := fmt.Sprintf("  Thinking (%s)", formatDurationShort(elapsed))
 	if m.finished && !m.expanded {
-		return styles.ToolRunning.Render(summary)
+		return styles.Subtle.Render(summary)
 	}
 
-	header := styles.Bold.Render("* Thinking...")
+	header := styles.Subtle.Render("  Thinking...")
 	contentWidth := width - 4
 	if contentWidth < 10 {
 		contentWidth = 10
@@ -706,10 +719,10 @@ func (m *ThinkingMessage) Render(width int, styles Styles) string {
 	}
 	lines := strings.Split(body, "\n")
 	for i, line := range lines {
-		lines[i] = "  " + styles.Subtle.Render(line)
+		lines[i] = "    " + styles.Subtle.Render(line)
 	}
 	if m.finished {
-		lines = append(lines, "  "+styles.Subtle.Render("(ctrl+o to collapse)"))
+		lines = append(lines, "    "+styles.Subtle.Render("(ctrl+o to expand)"))
 	}
 	return header + "\n" + strings.Join(lines, "\n")
 }
@@ -777,7 +790,7 @@ func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
 	// is re-rendered each flush. Once finished, the full result is cached.
 	rendered := m.streamingMd.Render(m.content, contentWidth)
 
-	// Format like reference: ⏺ first_line\n  continuation_lines
+	// Format like reference: ● first_line\n  continuation_lines
 	renderedLines := strings.Split(rendered, "\n")
 	result := make([]string, 0, len(renderedLines))
 	for i, line := range renderedLines {
@@ -786,7 +799,7 @@ func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
 			line = ansi.Truncate(line, contentWidth, "")
 		}
 		if i == 0 {
-			result = append(result, styles.ToolSuccess.Render("⏺")+" "+line)
+			result = append(result, styles.ToolSuccess.Render("●")+" "+line)
 		} else {
 			result = append(result, "  "+line)
 		}
@@ -803,7 +816,7 @@ type SystemMessage struct {
 }
 
 func (m *SystemMessage) Render(width int, styles Styles) string {
-	return styles.SystemMessage.Render("── " + m.content + " ──")
+	return styles.SystemMessage.Render("✻ " + m.content)
 }
 
 func (m *SystemMessage) Finished() bool  { return true }
@@ -837,7 +850,7 @@ func (m *ToolMessage) Render(width int, styles Styles) string {
 	if m.output == "" {
 		return header
 	}
-	body := renderToolBody(styles, m.name, m.output, m.expanded, width)
+	body := renderToolBody(styles, m.name, m.output, m.expanded, m.status, width)
 	return header + "\n" + body
 }
 

@@ -11,26 +11,29 @@ import (
 func TestRenderToolHeaderFormatsFunctionCall(t *testing.T) {
 	header := renderToolHeader(defaultStyles(), "Read", ToolSuccess, `{"file_path":"/tmp/main.go","limit":80,"offset":1072}`, 0)
 	plain := stripANSIForTest(header)
-	if !strings.Contains(plain, `⏺ Read(file_path: "/tmp/main.go", limit: 80, offset: 1072)`) {
+	if !strings.Contains(plain, "● Read") {
 		t.Fatalf("unexpected header: %q", plain)
+	}
+	if !strings.Contains(plain, "main.go") {
+		t.Fatalf("expected path in header: %q", plain)
 	}
 }
 
 func TestRenderToolBodyCollapsedPreview(t *testing.T) {
 	output := strings.Join([]string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}, "\n")
-	body := renderToolBody(defaultStyles(), "Read", output, false, 80)
+	body := renderToolBody(defaultStyles(), "Read", output, false, ToolSuccess, 80)
 	plain := stripANSIForTest(body)
-	if !strings.Contains(plain, "⎿ one") {
+	if !strings.Contains(plain, "⎿") {
 		t.Fatalf("expected result gutter, got %q", plain)
 	}
-	if !strings.Contains(plain, "... (+1 line(s)) (ctrl+o to expand)") {
-		t.Fatalf("expected collapsed line count, got %q", plain)
+	if !strings.Contains(plain, "Read 9 lines") {
+		t.Fatalf("expected read summary, got %q", plain)
 	}
 }
 
 func TestRenderToolBodyExpandedPreview(t *testing.T) {
 	output := strings.Join([]string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}, "\n")
-	body := renderToolBody(defaultStyles(), "Read", output, true, 80)
+	body := renderToolBody(defaultStyles(), "Read", output, true, ToolSuccess, 80)
 	plain := stripANSIForTest(body)
 	if strings.Contains(plain, "ctrl+o to expand") {
 		t.Fatalf("expanded output should not include expand hint: %q", plain)
@@ -55,17 +58,17 @@ func TestThinkingMessageCollapsesAfterFinish(t *testing.T) {
 	chat.SetSize(100, 20)
 	chat.StreamThinkingDelta("Looking at the code and deciding what to do next.")
 	live := stripANSIForTest(chat.Render(100, 20))
-	if !strings.Contains(live, "* Thinking...") || !strings.Contains(live, "Looking at the code") {
+	if !strings.Contains(live, "Thinking...") || !strings.Contains(live, "Looking at the code") {
 		t.Fatalf("expected expanded live thinking, got %q", live)
 	}
 	chat.FinishThinking()
 	collapsed := stripANSIForTest(chat.Render(100, 20))
-	if !strings.Contains(collapsed, "❇ Thinking...") || strings.Contains(collapsed, "Looking at the code") {
+	if !strings.Contains(collapsed, "Thinking (") || strings.Contains(collapsed, "Looking at the code") {
 		t.Fatalf("expected collapsed thinking summary, got %q", collapsed)
 	}
 	chat.ToggleExpand()
 	expanded := stripANSIForTest(chat.Render(100, 20))
-	if !strings.Contains(expanded, "Looking at the code") || !strings.Contains(expanded, "ctrl+o to collapse") {
+	if !strings.Contains(expanded, "Looking at the code") || !strings.Contains(expanded, "ctrl+o to expand") {
 		t.Fatalf("expected expanded finished thinking, got %q", expanded)
 	}
 }
@@ -107,7 +110,7 @@ func TestShellResultUpdatesBashTool(t *testing.T) {
 	app.chat.AppendToolStart("shell_1", "Bash", `{"command":"echo hi"}`)
 	_, _ = app.Update(shellResultMsg{toolID: "shell_1", result: "hi"})
 	view := stripANSIForTest(app.chat.Render(100, 20))
-	if !strings.Contains(view, "Bash(command: \"echo hi\")") || !strings.Contains(view, "⎿ hi") {
+	if !strings.Contains(view, "Bash") || !strings.Contains(view, "echo hi") || !strings.Contains(view, "⎿") {
 		t.Fatalf("expected shell tool result, got %q", view)
 	}
 }

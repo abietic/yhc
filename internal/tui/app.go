@@ -21,12 +21,12 @@ import (
 	"github.com/abietic/yhc/tools"
 )
 
-// Focus determines which panel receives keyboard input.
+// Focus is retained for API compatibility but always FocusEditor in the
+// reference layout (no split focus — scroll via hotkeys while typing).
 type Focus int
 
 const (
 	FocusEditor Focus = iota
-	FocusChat
 )
 
 // AppState tracks the top-level UI state.
@@ -84,10 +84,7 @@ type App struct {
 
 	// Spinner
 	spinnerCount int
-
-	// Cached render fragments (avoid per-frame allocations)
-	cachedSeparator      string
-	cachedSeparatorWidth int
+	spinnerState SpinnerState
 
 	// History
 	history    []string
@@ -240,7 +237,7 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd {
-	return textarea.Blink
+	return tea.Batch(tea.EnterAltScreen, textarea.Blink)
 }
 
 // Update implements tea.Model.
@@ -262,9 +259,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.quitting {
 			return a, tea.Quit
 		}
-		if a.focus == FocusEditor {
-			a.updateLayout() // recalc after editor keys may change content
-		}
+		a.updateLayout() // recalc after editor keys may change content
 		return a, tea.Batch(cmds...)
 
 	case engineEventMsg:
@@ -347,14 +342,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	// Update textarea
-	if a.focus == FocusEditor {
-		var cmd tea.Cmd
-		a.textarea, cmd = a.textarea.Update(msg)
-		if cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-		a.updateLayout() // recalc if textarea height changed
+	var cmd tea.Cmd
+	a.textarea, cmd = a.textarea.Update(msg)
+	if cmd != nil {
+		cmds = append(cmds, cmd)
 	}
+	a.updateLayout() // recalc if textarea height changed
 
 	return a, tea.Batch(cmds...)
 }
@@ -374,13 +367,15 @@ func (a *App) View() string {
 		// Dedicated expand view — full screen scrollable content
 		sections = append(sections, a.renderExpandView())
 	} else {
-		// Header
-		sections = append(sections, a.renderHeader())
-
-		// Chat area
+		// Chat area (no header — reference has none)
 		sections = append(sections, a.chat.Render(a.layout.width, a.layout.chatHeight))
 
-		// Editor
+		// Spinner line between chat and editor (reference: SpinnerWithVerb above input)
+		if spinnerLine := a.renderSpinner(); spinnerLine != "" {
+			sections = append(sections, spinnerLine)
+		}
+
+		// Editor (bordered input box)
 		sections = append(sections, a.renderEditor())
 
 		// Status bar
@@ -457,28 +452,13 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		a.quitting = true
 		return nil
 
-	case key.Matches(msg, a.keyMap.ToggleFocus):
-		if a.focus == FocusEditor {
-			a.focus = FocusChat
-			a.textarea.Blur()
-		} else {
-			a.focus = FocusEditor
-			a.textarea.Focus()
-			// When returning to editor, snap chat to bottom so user sees latest
-			a.chat.ResetFollow()
-		}
-		return nil
-
 	case key.Matches(msg, a.keyMap.CyclePlanMode):
 		a.togglePlanMode()
 		return nil
 	}
 
-	// Route by focus
-	if a.focus == FocusEditor {
-		return a.handleEditorKey(msg)
-	}
-	return a.handleChatKey(msg)
+	// Always route to editor — no focus split (reference pattern)
+	return a.handleEditorKey(msg)
 }
 
 func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
@@ -606,26 +586,6 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 	return cmd
 }
 
-func (a *App) handleChatKey(msg tea.KeyMsg) tea.Cmd {
-	switch {
-	case key.Matches(msg, a.keyMap.ScrollUp):
-		a.chat.ScrollUp(1)
-	case key.Matches(msg, a.keyMap.ScrollDown):
-		a.chat.ScrollDown(1)
-	case key.Matches(msg, a.keyMap.PageUp):
-		a.chat.ScrollUp(a.layout.chatHeight)
-	case key.Matches(msg, a.keyMap.PageDown):
-		a.chat.ScrollDown(a.layout.chatHeight)
-	case key.Matches(msg, a.keyMap.Home):
-		a.chat.ScrollToTop()
-	case key.Matches(msg, a.keyMap.End):
-		a.chat.ScrollToBottom()
-	case key.Matches(msg, a.keyMap.Expand):
-		a.enterExpandView()
-	}
-	return nil
-}
-
 func (a *App) sendMessage() tea.Cmd {
 	value := strings.TrimSpace(a.textarea.Value())
 	if value == "" {
@@ -687,11 +647,14 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 				a.chat.FinishThinking()
 			}
 			if evt.AssistantMessage.Content != "" {
+				a.spinnerState.Mode = SpinnerResponding
 				a.chat.AppendOrUpdateAssistant(evt.AssistantMessage.Content)
 			}
 			if len(evt.AssistantMessage.ToolCalls) > 0 {
 				a.chat.FinishThinking()
 				for _, tc := range evt.AssistantMessage.ToolCalls {
+					a.spinnerState.Mode = SpinnerToolUse
+					a.spinnerState.ToolName = tc.Function.Name
 					a.chat.AppendOrUpdateTool(tc.ID, tc.Function.Name, tc.Function.Arguments)
 				}
 			}
@@ -701,11 +664,14 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 				a.chat.StreamThinkingDelta(evt.Message.ReasoningContent)
 			}
 			if evt.Message.Content != "" {
+				a.spinnerState.Mode = SpinnerResponding
 				a.chat.StreamAssistantDelta(evt.Message.Content)
 			}
 			if len(evt.Message.ToolCalls) > 0 {
 				a.chat.FinishThinking()
 				for _, tc := range evt.Message.ToolCalls {
+					a.spinnerState.Mode = SpinnerToolUse
+					a.spinnerState.ToolName = tc.Function.Name
 					a.chat.AppendOrUpdateTool(tc.ID, tc.Function.Name, tc.Function.Arguments)
 				}
 			}
@@ -717,6 +683,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 				a.chat.StreamThinkingDelta(evt.StreamEvent.ReasoningContent)
 			}
 			if evt.StreamEvent.Content != "" {
+				a.spinnerState.Mode = SpinnerResponding
 				a.chat.StreamAssistantDelta(evt.StreamEvent.Content)
 			}
 		}
@@ -887,10 +854,10 @@ func (a *App) updateLayout() {
 			hintLines += 2 // ↑ and ↓ indicators
 		}
 	}
-	a.layout = calculateLayout(a.width, a.height, lines, hintLines)
+	a.layout = calculateLayout(a.width, a.height, lines, hintLines, a.running)
 
 	// Resize components
-	// Border Width(w-2) means content+padding = w-2, minus padding(2) = actual content w-4
+	// Border takes 2 chars on each side (border + padding)
 	editorWidth := a.layout.width - 4
 	if editorWidth < 20 {
 		editorWidth = 20
@@ -900,35 +867,25 @@ func (a *App) updateLayout() {
 	a.chat.SetSize(a.layout.width, a.layout.chatHeight)
 }
 
+// renderHeader is retained but unused — reference has no header bar.
 func (a *App) renderHeader() string {
-	title := a.styles.Header.Render(fmt.Sprintf(" eino-agent [%s]", a.model))
-	status := ""
-	if a.running {
-		frame := spinnerFrame(a.spinnerCount)
-		status = a.styles.ToolRunning.Render(" " + frame + " running")
-	}
-	line := title + status
-	// Cache the separator string — only changes on width resize
-	if a.cachedSeparatorWidth != a.layout.width {
-		a.cachedSeparator = a.styles.Subtle.Render(strings.Repeat("─", a.layout.width))
-		a.cachedSeparatorWidth = a.layout.width
-	}
-	return line + "\n" + a.cachedSeparator
+	return ""
 }
 
 func (a *App) renderEditor() string {
-	contentHeight := a.layout.editorHeight - 2 // -2 for border top/bottom
-	borderStyle := a.styles.EditorBorder
-	if a.focus == FocusEditor {
-		borderStyle = borderStyle.BorderForeground(lipgloss.Color("#7C3AED"))
-	}
+	// Reference: bordered input box (round border) with ❯ prompt
+	prompt := a.styles.EditorPrompt.Render("❯")
 	content := a.textarea.View()
-	editor := borderStyle.
-		Width(a.layout.width - 2).
-		Height(contentHeight).
-		Render(content)
+	inner := prompt + " " + content
 
-	// Render command hints BELOW the input box
+	// Apply border - width adjusted for border chars
+	borderWidth := a.layout.width - 2 // -2 for left+right border chars
+	if borderWidth < 20 {
+		borderWidth = 20
+	}
+	editor := a.styles.EditorBorder.Width(borderWidth).Render(inner)
+
+	// Render command hints BELOW the bordered input
 	if hints := a.renderCommandHints(); hints != "" {
 		editor += "\n" + a.styles.Subtle.Render(hints)
 	}
@@ -936,32 +893,57 @@ func (a *App) renderEditor() string {
 }
 
 func (a *App) renderStatus() string {
-	left := "  $/! shell mode • / command mode • \\⏎ or Ctrl+J new line"
-	if a.inputMode == InputCommand {
-		left = "  command mode • Enter run • Esc clear • Tab scroll"
-	} else if a.inputMode == InputShell {
-		left = "  shell mode • Enter run command • Esc clear • Tab scroll"
-	}
-	mode := "  (shift+tab to cycle mode)"
-	switch a.permMode {
-	case permission.ModePlan:
-		mode = "  ⏸ plan mode on (shift+tab to cycle)"
-	case permission.ModeBypassPermissions:
-		mode = "  ⏵⏵ accept all tools on (shift+tab to cycle)"
-	}
-	if a.focus == FocusChat {
-		left = "  ↑/↓ or j/k scroll • PgUp/PgDn page • Ctrl+O expand • Tab edit mode"
-		mode = ""
-	}
+	var parts []string
+
+	// Mode indicator (left side)
 	if a.running {
-		mode = "  ⏺ running (Ctrl+C to interrupt)"
+		// Status bar just shows mode — spinner with verb is rendered separately above editor
+	} else {
+		switch a.permMode {
+		case permission.ModePlan:
+			parts = append(parts, a.styles.ToolRunning.Render("⏸")+" plan")
+		case permission.ModeBypassPermissions:
+			parts = append(parts, a.styles.Error.Render("⏵⏵")+" yolo")
+		}
 	}
+
+	// Key hints
+	if a.running {
+		parts = append(parts, "ctrl+c interrupt")
+	} else {
+		switch a.inputMode {
+		case InputCommand:
+			parts = append(parts, "↑↓ navigate · enter select · esc cancel")
+		case InputShell:
+			parts = append(parts, "enter run · esc cancel")
+		default:
+			parts = append(parts, "/ cmd · ! shell · shift+tab mode")
+		}
+	}
+
+	left := "  " + strings.Join(parts, " · ")
 	right := "⬡ " + a.model
-	first := alignStatusLine(left, right, a.layout.width)
-	if mode == "" {
-		return a.styles.StatusBar.Render(first)
+	return a.styles.StatusBar.Render(alignStatusLine(left, right, a.layout.width))
+}
+
+// renderSpinner renders the contextual spinner line between chat and editor.
+// Matches the reference SpinnerWithVerb component: shimmer + verb + elapsed time.
+func (a *App) renderSpinner() string {
+	if !a.running {
+		return ""
 	}
-	return a.styles.StatusBar.Render(first + "\n" + mode)
+	frame := spinnerFrame(a.spinnerCount)
+	icon := a.styles.ToolRunning.Render(frame)
+
+	verb := a.spinnerState.Text()
+	dur := a.spinnerState.Duration()
+
+	line := icon + " " + verb
+	if dur != "" {
+		line += "  " + a.styles.Subtle.Render(dur)
+	}
+
+	return "  " + line
 }
 
 func alignStatusLine(left, right string, width int) string {
@@ -1295,6 +1277,10 @@ func (a *App) startEngineRequest(prompt string) tea.Cmd {
 	}
 	a.running = true
 	a.spinnerCount = 0
+	a.spinnerState = SpinnerState{
+		Mode:      SpinnerThinking,
+		StartTime: time.Now(),
+	}
 	a.queryID++
 	qid := a.queryID
 	ctx, cancel := contextPkg.WithCancel(contextPkg.Background())

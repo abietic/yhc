@@ -2,23 +2,23 @@ package tui
 
 // layout calculates the vertical split of the terminal into regions.
 type layout struct {
-	headerHeight int
-	chatHeight   int
-	editorHeight int
-	hintHeight   int // command hints below the editor
-	statusHeight int
-	width        int
+	chatHeight    int
+	editorHeight  int // includes border (top+bottom = +2)
+	hintHeight    int // command hints below the editor
+	spinnerHeight int // 1 when spinner is visible, 0 otherwise
+	statusHeight  int
+	width         int
 }
 
 const (
-	headerLines = 2 // model name + separator
-	statusLines = 2 // help/mode footer
-	editorMin   = 3
+	statusLines = 1 // compact single-line footer
+	editorMin   = 3 // 1 content + 2 border
 	editorMax   = 10
 )
 
-func calculateLayout(totalWidth, totalHeight, editorContentLines, hintLines int) layout {
-	editorH := editorContentLines + 2 // +2 for border top/bottom
+func calculateLayout(totalWidth, totalHeight, editorContentLines, hintLines int, spinnerVisible bool) layout {
+	// Editor height = content + 2 (for top/bottom border)
+	editorH := editorContentLines + 2
 	if editorH < editorMin {
 		editorH = editorMin
 	}
@@ -26,18 +26,23 @@ func calculateLayout(totalWidth, totalHeight, editorContentLines, hintLines int)
 		editorH = editorMax
 	}
 
-	fixed := headerLines + statusLines + editorH + hintLines
+	spinnerH := 0
+	if spinnerVisible {
+		spinnerH = 1
+	}
+
+	fixed := statusLines + editorH + hintLines + spinnerH
 	chatH := totalHeight - fixed
 	if chatH < 3 {
 		chatH = 3
 	}
 
 	return layout{
-		headerHeight: headerLines,
-		chatHeight:   chatH,
-		editorHeight: editorH,
-		hintHeight:   hintLines,
-		statusHeight: statusLines,
-		width:        totalWidth,
+		chatHeight:    chatH,
+		editorHeight:  editorH,
+		hintHeight:    hintLines,
+		spinnerHeight: spinnerH,
+		statusHeight:  statusLines,
+		width:         totalWidth,
 	}
 }

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -9,13 +10,14 @@ import (
 // spinnerTickMsg triggers a spinner frame update.
 type spinnerTickMsg struct{}
 
-// spinnerFrames are the animation frames for the activity spinner.
-var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+// spinnerFrames are the shimmer animation frames matching the reference
+// (claude-code-ripe/src/components/Spinner/utils.ts — Linux variant).
+var spinnerFrames = []string{"·", "✢", "*", "✶", "✻", "✽"}
 
 // spinnerTick returns a Cmd that sends a tick after a short delay.
-// 150ms (6.6fps) is visually smooth while halving render load vs 80ms.
+// 200ms matches the reference responding/tool-use shimmer speed.
 func spinnerTick() tea.Cmd {
-	return tea.Tick(150*time.Millisecond, func(time.Time) tea.Msg {
+	return tea.Tick(200*time.Millisecond, func(time.Time) tea.Msg {
 		return spinnerTickMsg{}
 	})
 }
@@ -28,4 +30,47 @@ func spinnerFrame(counter int) string {
 		idx += n
 	}
 	return spinnerFrames[idx]
+}
+
+// SpinnerMode represents the current phase of model activity.
+type SpinnerMode int
+
+const (
+	SpinnerThinking   SpinnerMode = iota // Before first token
+	SpinnerResponding                    // After first token, streaming
+	SpinnerToolUse                       // During tool execution
+)
+
+// SpinnerState tracks contextual spinner information matching the reference
+// SpinnerWithVerb component (verb text + elapsed time).
+type SpinnerState struct {
+	Mode      SpinnerMode
+	StartTime time.Time
+	ToolName  string // populated when Mode == SpinnerToolUse
+}
+
+// Text returns the contextual verb string for the current mode.
+func (s *SpinnerState) Text() string {
+	switch s.Mode {
+	case SpinnerThinking:
+		return "Thinking…"
+	case SpinnerResponding:
+		return "Responding…"
+	case SpinnerToolUse:
+		if s.ToolName != "" {
+			return s.ToolName + "…"
+		}
+		return "Running tool…"
+	}
+	return "Working…"
+}
+
+// Duration returns a human-readable elapsed time string.
+// Returns empty string if less than 1 second has passed.
+func (s *SpinnerState) Duration() string {
+	d := time.Since(s.StartTime)
+	if d < time.Second {
+		return ""
+	}
+	return fmt.Sprintf("%.1fs", d.Seconds())
 }
