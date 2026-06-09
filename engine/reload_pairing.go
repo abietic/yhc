@@ -162,7 +162,22 @@ func repairToolResultForReload(msg *schema.Message, pending map[string]schema.To
 		return nil, false
 	}
 	if msg.ToolCallID == "" {
-		return cloneMessage(msg), true
+		// Some interrupted streaming paths can produce a result before the
+		// provider's tool-call ID has been copied onto it. Pair it only when
+		// there is exactly one unambiguous pending call; otherwise discard it
+		// and let the caller synthesize correctly identified results.
+		if len(pending) != 1 {
+			return nil, false
+		}
+		for toolCallID, toolCall := range pending {
+			cloned := cloneMessage(msg)
+			cloned.ToolCallID = toolCallID
+			if cloned.ToolName == "" {
+				cloned.ToolName = toolCall.Function.Name
+			}
+			delete(pending, toolCallID)
+			return cloned, true
+		}
 	}
 	toolCall, ok := pending[msg.ToolCallID]
 	if !ok {

@@ -182,10 +182,13 @@ func TestNormalizeMergeAssistantToolCalls(t *testing.T) {
 		{Role: schema.User, Content: "hello"},
 		{Role: schema.Assistant, Content: "first", ToolCalls: []schema.ToolCall{tc1}},
 		{Role: schema.Assistant, Content: "second", ToolCalls: []schema.ToolCall{tc2}},
+		{Role: schema.Tool, Content: "file content", ToolCallID: "1", ToolName: "read"},
+		{Role: schema.Tool, Content: "ok", ToolCallID: "2", ToolName: "write"},
 	}
 	result := normalizeMessagesForAPI(msgs)
-	if len(result) != 2 {
-		t.Fatalf("expected 2 messages, got %d", len(result))
+	// After merge: [user, assistant(tc1+tc2), tool(1), tool(2)]
+	if len(result) != 4 {
+		t.Fatalf("expected 4 messages, got %d", len(result))
 	}
 	merged := result[1]
 	if len(merged.ToolCalls) != 2 {

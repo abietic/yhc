@@ -306,6 +306,9 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, error) {
 	}
 
 	reg := tools.NewRegistry()
+	if err := tools.InitSkills(cwd); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: failed to load skills: %v\n", err)
+	}
 	tools.RegisterDefaults(reg)
 
 	permMode := resolvePermissionMode(appConfig)
@@ -336,6 +339,7 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, error) {
 		HookExecutor:       hookExec,
 		QueueManager:       queueMgr,
 		NotifyManager:      notifyMgr,
+		SkillRegistry:      tools.DefaultSkillRegistry,
 	}
 
 	// Wire sub-agent executor so the Agent tool can spawn nested query loops.

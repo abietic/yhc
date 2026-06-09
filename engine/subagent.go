@@ -88,7 +88,7 @@ var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 		Tools:           []string{"Read", "Glob", "Grep", "LS", "Bash"},
 		DisallowedTools: []string{"Edit", "Write", "Agent"},
 		OmitClaudeMd:    true,
-		MaxTurns:        6,
+		MaxTurns:        24,
 		ReadOnly:        true,
 	},
 	"Plan": {
@@ -99,7 +99,7 @@ var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 		Tools:           []string{"Read", "Glob", "Grep", "LS", "Bash"},
 		DisallowedTools: []string{"Edit", "Write", "Agent"},
 		OmitClaudeMd:    true,
-		MaxTurns:        8,
+		MaxTurns:        32,
 		ReadOnly:        true,
 	},
 	"general-purpose": {
@@ -110,7 +110,7 @@ var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 		Tools:           nil, // all tools
 		DisallowedTools: []string{"Agent"},
 		OmitClaudeMd:    false,
-		MaxTurns:        10,
+		MaxTurns:        50,
 		ReadOnly:        false,
 	},
 }

@@ -1415,5 +1415,80 @@ func normalizeMessagesForAPI(messages []*schema.Message) []*schema.Message {
 		}
 	}
 
+	// Step 10: Ensure every assistant tool_call has a matching tool result.
+	// After interruptions, compaction, or other message pipeline operations,
+	// an assistant message with ToolCalls may lack corresponding tool result
+	// messages. The API requires each tool_call_id to have a following tool
+	// message. Synthesize placeholders for any that are missing.
+	result = ensureToolCallResultPairing(result)
+
 	return result
+}
+
+// ensureToolCallResultPairing checks that every tool call in assistant messages
+// has a corresponding tool result message IMMEDIATELY following it (before any
+// non-tool message). The API requires tool results to be adjacent to their
+// assistant message. If any are missing or misplaced (due to interruption,
+// compaction, message reordering, or other pipeline operations), synthetic
+// placeholder results are inserted immediately after the assistant message's
+// tool result group.
+func ensureToolCallResultPairing(messages []*schema.Message) []*schema.Message {
+	// Quick check: scan for any assistant with tool_calls that might need repair.
+	hasToolCalls := false
+	for _, msg := range messages {
+		if msg != nil && msg.Role == schema.Assistant && len(msg.ToolCalls) > 0 {
+			hasToolCalls = true
+			break
+		}
+	}
+	if !hasToolCalls {
+		return messages
+	}
+
+	// Rebuild with synthetic tool results inserted after each assistant's
+	// immediate tool result group.
+	out := make([]*schema.Message, 0, len(messages)+4)
+	for i := 0; i < len(messages); i++ {
+		msg := messages[i]
+		out = append(out, msg)
+
+		if msg.Role != schema.Assistant || len(msg.ToolCalls) == 0 {
+			continue
+		}
+
+		// Collect tool_call_ids that need results for this assistant.
+		needed := make(map[string]string, len(msg.ToolCalls)) // id → function name
+		for _, tc := range msg.ToolCalls {
+			if tc.ID != "" {
+				needed[tc.ID] = tc.Function.Name
+			}
+		}
+
+		// Skip past any immediately following tool result messages,
+		// and mark their IDs as satisfied.
+		for i+1 < len(messages) && messages[i+1] != nil && messages[i+1].Role == schema.Tool {
+			i++
+			out = append(out, messages[i])
+			delete(needed, messages[i].ToolCallID)
+		}
+
+		// Synthesize placeholders for tool_calls not answered in the
+		// immediate group (even if they exist elsewhere in the conversation).
+		for _, tc := range msg.ToolCalls {
+			if tc.ID == "" {
+				continue
+			}
+			if _, still := needed[tc.ID]; !still {
+				continue
+			}
+			out = append(out, &schema.Message{
+				Role:       schema.Tool,
+				Content:    "[Tool result unavailable - execution was interrupted]",
+				ToolCallID: tc.ID,
+				ToolName:   tc.Function.Name,
+			})
+			delete(needed, tc.ID)
+		}
+	}
+	return out
 }

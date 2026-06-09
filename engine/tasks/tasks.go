@@ -621,7 +621,7 @@ func NewAgentTask(prompt string, model string) *AgentTask {
 		BaseTask:    newBaseTask(TaskTypeAgent),
 		AgentPrompt: prompt,
 		Model:       model,
-		MaxTurns:    10,
+		MaxTurns:    50,
 	}
 }
 

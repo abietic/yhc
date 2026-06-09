@@ -58,7 +58,7 @@ func executeSkills(ctx *CommandContext, args string) (*CommandResult, error) {
 		}
 	}
 
-	sb.WriteString("\nInvoke with: /skill <name>")
+	sb.WriteString("\nSkills are invoked automatically by the agent through the Skill tool.")
 	return &CommandResult{Output: sb.String()}, nil
 }
 

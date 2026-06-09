@@ -310,8 +310,8 @@ func TestQueryEngineDontAskModeDeniesButDoesNotTrack(t *testing.T) {
 	if allowed {
 		t.Fatal("expected dontAsk mode to respect denial from inner check")
 	}
-	if reason != "denied in dontAsk" {
-		t.Fatalf("expected denial reason from inner, got %q", reason)
+	if reason != "permission denied (dont-ask mode: no interactive prompting)" {
+		t.Fatalf("expected dont-ask denial reason, got %q", reason)
 	}
 
 	// Denial tracking should NOT fire for dontAsk mode

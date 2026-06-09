@@ -48,7 +48,7 @@ type Settings struct {
 func DefaultSettings() *Settings {
 	return &Settings{
 		Model:          "claude-sonnet-4-20250514",
-		MaxTurns:       10,
+		MaxTurns:       DefaultMaxTurns,
 		MaxTokens:      16384,
 		Temperature:    1.0,
 		PermissionMode: "default",

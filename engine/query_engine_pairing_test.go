@@ -7,6 +7,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	enginecfg "github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -221,6 +222,50 @@ func TestQueryEngineNextTurnUsesReloadRepairedPairing(t *testing.T) {
 	}
 }
 
+func TestMaxTurnsRepairsLiveHistoryBeforeNextTurn(t *testing.T) {
+	history := newConversationHistory([]*schema.Message{{Role: schema.User, Content: "run it"}})
+	history.Observe(QueryEvent{
+		Type: EventAssistant,
+		AssistantMessage: &schema.Message{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				Function: schema.FunctionCall{Name: "Bash", Arguments: `{"command":"pwd"}`},
+			}},
+		},
+	})
+	history.Observe(QueryEvent{
+		Type: EventToolResult,
+		ToolResultMessage: &schema.Message{
+			Role: schema.Tool, Content: "result without copied id", ToolName: "Bash",
+		},
+	})
+	history.Observe(QueryEvent{
+		Type:         EventMaxTurnsReached,
+		MaxTurnsInfo: &MaxTurnsInfo{MaxTurns: 1, TurnCount: 2},
+	})
+
+	messages := history.Messages()
+	if len(messages) != 4 {
+		t.Fatalf("expected user, assistant, paired tool result, and max-turn marker; got %#v", messages)
+	}
+	if got := messages[1].ToolCalls[0].ID; got != "Bash" {
+		t.Fatalf("normalized tool call ID = %q, want %q", got, "Bash")
+	}
+	if got := messages[2].ToolCallID; got != "Bash" {
+		t.Fatalf("repaired tool result ID = %q, want %q", got, "Bash")
+	}
+	if messages[3].Extra["attachment_kind"] != "max_turns_reached" {
+		t.Fatalf("expected max-turn marker after the repaired pair, got %#v", messages[3])
+	}
+}
+
+func TestQueryEngineUsesDefaultMaxTurnsWhenUnset(t *testing.T) {
+	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir()})
+	if eng.config.MaxTurns != enginecfg.DefaultMaxTurns {
+		t.Fatalf("MaxTurns = %d, want default %d", eng.config.MaxTurns, enginecfg.DefaultMaxTurns)
+	}
+}
+
 func TestDetectTurnInterruptionEmpty(t *testing.T) {
 	kind := detectTurnInterruption(nil)
 	if kind != InterruptionNone {
@@ -283,8 +328,8 @@ func TestRepairLoadedMessagesWithInterruptionInjectsContinuation(t *testing.T) {
 	messages := []*schema.Message{
 		{Role: schema.User, Content: "do something"},
 		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{
-			ID:   "tc1",
-			Type: "function",
+			ID:       "tc1",
+			Type:     "function",
 			Function: schema.FunctionCall{Name: "Bash", Arguments: `{"command":"pwd"}`},
 		}}},
 	}

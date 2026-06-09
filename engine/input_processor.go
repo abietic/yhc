@@ -6,6 +6,7 @@ import (
 
 	"github.com/abietic/yhc/engine/budget"
 	"github.com/abietic/yhc/engine/commands"
+	"github.com/abietic/yhc/engine/skills"
 )
 
 func init() {
@@ -106,4 +107,9 @@ func (e *QueryEngine) ensureCommandRegistry() *commands.Registry {
 		commands.RegisterDefaults(e.commandRegistry)
 	}
 	return e.commandRegistry
+}
+
+// GetSkillRegistry returns the skills loaded for this engine.
+func (e *QueryEngine) GetSkillRegistry() *skills.SkillRegistry {
+	return e.skillRegistry
 }

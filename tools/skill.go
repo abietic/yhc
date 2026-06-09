@@ -3,6 +3,8 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/skills"
@@ -29,7 +31,7 @@ func SkillTool() ToolImpl {
 	return ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "Skill",
-			Desc: "Execute a skill within the main conversation. Skills provide specialized capabilities and domain knowledge. Use when the user's request matches an available skill.",
+			Desc: skillToolDescription(DefaultSkillRegistry),
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"skill":     {Type: schema.String, Desc: "The name of the skill to invoke", Required: true},
 				"arguments": {Type: schema.Object, Desc: "Optional positional arguments for runtime placeholder substitution in skill content"},
@@ -40,6 +42,30 @@ func SkillTool() ToolImpl {
 			return true
 		},
 	}
+}
+
+func skillToolDescription(registry *skills.SkillRegistry) string {
+	const base = "Execute a skill within the main conversation. Skills provide specialized capabilities and domain knowledge. Use when the user's request matches an available skill."
+	if registry == nil {
+		return base
+	}
+	available := registry.List()
+	sort.Slice(available, func(i, j int) bool { return available[i].Name < available[j].Name })
+	entries := make([]string, 0, len(available))
+	for _, skill := range available {
+		if skill == nil || skill.Name == "" {
+			continue
+		}
+		entry := skill.Name
+		if skill.Description != "" {
+			entry += ": " + skill.Description
+		}
+		entries = append(entries, entry)
+	}
+	if len(entries) == 0 {
+		return base
+	}
+	return base + " Available skills: " + strings.Join(entries, "; ")
 }
 
 func executeSkill(input string) (string, error) {

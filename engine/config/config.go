@@ -50,11 +50,17 @@ type MCPServerConfig struct {
 	Transport string            `json:"transport,omitempty"`
 }
 
+// DefaultMaxTurns is deliberately high enough for multi-step coding tasks while
+// still providing a finite guard against runaway model/tool loops. The
+// reference runtime leaves ordinary agents uncapped and only gives forked
+// subagents an explicit 200-turn ceiling.
+const DefaultMaxTurns = 50
+
 // DefaultConfig returns the default configuration.
 func DefaultConfig() *Config {
 	return &Config{
 		Model:          "claude-sonnet-4-20250514",
-		MaxTurns:       10,
+		MaxTurns:       DefaultMaxTurns,
 		PermissionMode: "default",
 		AutoCompact:    true,
 		Theme:          "dark",

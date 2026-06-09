@@ -21,6 +21,7 @@ import (
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/engine/storage"
 	"github.com/abietic/yhc/engine/tasks"
 	"github.com/abietic/yhc/engine/transcript"
@@ -44,6 +45,7 @@ type QueryEngine struct {
 	contentReplacementState *ContentReplacementState
 	fileStateCache          *FileStateCache
 	commandRegistry         *commands.Registry
+	skillRegistry           *skills.SkillRegistry
 	approvalTracker         *permission.ApprovalTracker
 	permissionRules         *permission.RulesEngine
 	permissionPrompter      *permission.PermissionPrompter
@@ -78,6 +80,7 @@ type QueryEngineConfig struct {
 	EmitToolUseSummaries bool                        // feature gate for tool use summary generation
 	QueueManager         *queue.Manager              // external queue for inter-turn command injection
 	NotifyManager        *notify.NotificationManager // notification dispatcher
+	SkillRegistry        *skills.SkillRegistry
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -93,6 +96,9 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	if config.TranscriptDir == "" {
 		config.TranscriptDir = filepath.Join(config.CWD, ".eino-agent", "transcripts")
 	}
+	if config.MaxTurns <= 0 {
+		config.MaxTurns = enginecfg.DefaultMaxTurns
+	}
 
 	eng := &QueryEngine{
 		config:                  config,
@@ -105,8 +111,15 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		denialTracking:          permission.NewDenialTrackingState(),
 		contentReplacementState: NewContentReplacementState(),
 		fileStateCache:          NewFileStateCache(),
+		skillRegistry:           config.SkillRegistry,
 		approvalTracker:         permission.NewApprovalTracker(),
 		resultStorage:           storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
+	}
+	if eng.skillRegistry == nil {
+		eng.skillRegistry, _ = skills.LoadDefaultSkills(config.CWD)
+	}
+	if eng.skillRegistry != nil {
+		tools.DefaultSkillRegistry = eng.skillRegistry
 	}
 	rules, _ := permission.LoadPermissionRules(config.CWD)
 	eng.permissionRules = permission.NewRulesEngine(rules)
@@ -999,6 +1012,10 @@ func (h *conversationHistory) Observe(evt QueryEvent) {
 		}
 	case EventMaxTurnsReached:
 		h.flushPendingAssistant()
+		// Complete and normalize every assistant tool call before appending the
+		// max-turn marker. Without this, the next SubmitMessage can send an
+		// orphaned tool call or an empty tool_call_id to the provider.
+		h.messages = repairLoadedMessages(h.messages)
 		if msg := newMaxTurnsAttachmentMessage(evt.MaxTurnsInfo); msg != nil {
 			h.messages = append(h.messages, msg)
 		}
