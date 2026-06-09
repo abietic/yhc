@@ -1,0 +1,190 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cloudwego/eino/schema"
+)
+
+type fakeAgentExecutor struct {
+	onExecute func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error)
+}
+
+func (f fakeAgentExecutor) ExecuteAgent(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+	return f.onExecute(ctx, opts)
+}
+
+func TestAgentRunnerRegistersLifecycleForSyncExecution(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		close(entered)
+		<-release
+		return &AgentExecResult{Result: "done"}, nil
+	}})
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := RunAgent(context.Background(), runner, AgentExecOptions{
+			Task:        "inspect lifecycle",
+			Description: "Inspect lifecycle",
+			ToolUseID:   "toolu_123",
+		})
+		done <- err
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("executor was not entered")
+	}
+
+	agent := onlyTrackedAgent(t, runner)
+	if agent.Type != "local_agent" {
+		t.Fatalf("expected local_agent type, got %q", agent.Type)
+	}
+	if agent.Status != "running" {
+		t.Fatalf("expected running status while executor is active, got %q", agent.Status)
+	}
+	if agent.Description != "Inspect lifecycle" {
+		t.Fatalf("expected description to be recorded, got %q", agent.Description)
+	}
+	if agent.ToolUseID != "toolu_123" {
+		t.Fatalf("expected tool use id to be recorded, got %q", agent.ToolUseID)
+	}
+	if agent.OutputFile == "" {
+		t.Fatal("expected output file metadata to be set at registration")
+	}
+	if agent.OutputOffset != 0 {
+		t.Fatalf("expected zero output offset before completion, got %d", agent.OutputOffset)
+	}
+	if agent.Notified {
+		t.Fatal("expected new sync lifecycle state to start unnotified")
+	}
+	if agent.StartedAt.IsZero() {
+		t.Fatal("expected start time to be set")
+	}
+	if !agent.CompletedAt.IsZero() {
+		t.Fatalf("expected no completed time before terminal transition, got %v", agent.CompletedAt)
+	}
+
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+}
+
+func TestAgentRunnerMarksLifecycleCompletedOnSuccess(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		return &AgentExecResult{Result: "successful result", TurnCount: 2, TokensUsed: 17, ToolsUsed: []string{"Read"}}, nil
+	}})
+
+	result, err := RunAgent(context.Background(), runner, AgentExecOptions{Task: "do work", Description: "Do work"})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+	if result.Result != "successful result" {
+		t.Fatalf("unexpected result: %q", result.Result)
+	}
+
+	agent := onlyTrackedAgent(t, runner)
+	if agent.Status != "completed" {
+		t.Fatalf("expected completed status, got %q", agent.Status)
+	}
+	if agent.Result != "successful result" {
+		t.Fatalf("expected stored result, got %q", agent.Result)
+	}
+	if agent.Error != nil {
+		t.Fatalf("expected no stored error, got %v", agent.Error)
+	}
+	if agent.CompletedAt.IsZero() || agent.CompletedAt.Before(agent.StartedAt) {
+		t.Fatalf("expected completed time after start, start=%v completed=%v", agent.StartedAt, agent.CompletedAt)
+	}
+	if len(agent.Messages) != 2 || agent.Messages[1].Content != "successful result" {
+		t.Fatalf("expected user and assistant messages to be recorded, got %#v", agent.Messages)
+	}
+}
+
+func TestAgentRunnerMarksLifecycleFailedOnExecutorError(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	executorErr := errors.New("executor failed")
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		return nil, executorErr
+	}})
+
+	_, err := RunAgent(context.Background(), runner, AgentExecOptions{Task: "fail work", Description: "Fail work"})
+	if err == nil || !strings.Contains(err.Error(), "executor failed") {
+		t.Fatalf("expected wrapped executor error, got %v", err)
+	}
+
+	agent := onlyTrackedAgent(t, runner)
+	if agent.Status != "failed" {
+		t.Fatalf("expected failed status, got %q", agent.Status)
+	}
+	if !errors.Is(agent.Error, executorErr) {
+		t.Fatalf("expected stored executor error, got %v", agent.Error)
+	}
+	if agent.Result != "" {
+		t.Fatalf("expected no success result on failure, got %q", agent.Result)
+	}
+	if agent.CompletedAt.IsZero() || agent.CompletedAt.Before(agent.StartedAt) {
+		t.Fatalf("expected completed time after start, start=%v completed=%v", agent.StartedAt, agent.CompletedAt)
+	}
+}
+
+func TestAgentRunnerPersistsAgentOutputForTaskOutput(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		return &AgentExecResult{Result: "persist me"}, nil
+	}})
+
+	_, err := RunAgent(context.Background(), runner, AgentExecOptions{Task: "persist output", Description: "Persist output"})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+
+	agent := onlyTrackedAgent(t, runner)
+	if agent.OutputFile == "" {
+		t.Fatal("expected output file path")
+	}
+	data, err := os.ReadFile(agent.OutputFile)
+	if err != nil {
+		t.Fatalf("read output file: %v", err)
+	}
+	if string(data) != "persist me" {
+		t.Fatalf("unexpected persisted output: %q", string(data))
+	}
+	if agent.OutputOffset != int64(len(data)) {
+		t.Fatalf("expected output offset %d, got %d", len(data), agent.OutputOffset)
+	}
+}
+
+func onlyTrackedAgent(t *testing.T, runner *AgentRunner) *RunningAgent {
+	t.Helper()
+	runner.mu.RLock()
+	defer runner.mu.RUnlock()
+	if len(runner.activeAgents) != 1 {
+		t.Fatalf("expected one tracked agent, got %d", len(runner.activeAgents))
+	}
+	for _, agent := range runner.activeAgents {
+		agent.mu.Lock()
+		defer agent.mu.Unlock()
+		copy := *agent
+		copy.Messages = append([]*schema.Message(nil), agent.Messages...)
+		return &copy
+	}
+	t.Fatal("unreachable")
+	return nil
+}
