@@ -277,6 +277,179 @@ func TestAgentRunnerRunAgentBackgroundMarksFailedOnExecutorError(t *testing.T) {
 	}
 }
 
+func TestAgentRunnerProgressUpdatesAreVisibleInSnapshots(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		close(entered)
+		<-release
+		return &AgentExecResult{Result: "progress complete", TokensUsed: 33, ToolsUsed: []string{"Read"}}, nil
+	}})
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{Task: "track progress", Description: "Track progress"})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("executor was not entered")
+	}
+
+	if err := runner.UpdateAgentProgress(agent.ID, AgentProgress{
+		ToolUseCount: 1,
+		TokenCount:   17,
+		LastActivity: &ToolActivity{ToolName: "Read", ActivityDescription: "Reading README.md"},
+		Summary:      "Reading project docs",
+	}); err != nil {
+		t.Fatalf("UpdateAgentProgress returned error: %v", err)
+	}
+
+	snapshot, ok := runner.GetAgentSnapshot(agent.ID)
+	if !ok {
+		t.Fatalf("expected background agent %q to be registered", agent.ID)
+	}
+	if snapshot.Progress.ToolUseCount != 1 || snapshot.Progress.TokenCount != 17 {
+		t.Fatalf("unexpected progress snapshot: %#v", snapshot.Progress)
+	}
+	if snapshot.Progress.LastActivity == nil || snapshot.Progress.LastActivity.ActivityDescription != "Reading README.md" {
+		t.Fatalf("expected last activity to be copied into snapshot, got %#v", snapshot.Progress.LastActivity)
+	}
+	if snapshot.Progress.Summary != "Reading project docs" {
+		t.Fatalf("expected progress summary to be preserved, got %q", snapshot.Progress.Summary)
+	}
+
+	close(release)
+	completed := waitForAgentStatus(t, runner, agent.ID, "completed")
+	if completed.Progress.Summary != "Reading project docs" {
+		t.Fatalf("expected terminal progress to preserve running summary, got %q", completed.Progress.Summary)
+	}
+	if completed.Progress.TokenCount != 33 || completed.Progress.ToolUseCount != 1 {
+		t.Fatalf("expected terminal progress to reflect result usage, got %#v", completed.Progress)
+	}
+}
+
+func TestAgentRunnerPollsTerminalNotificationsOnceWithFailureStatus(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		return nil, errors.New("boom")
+	}})
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "notify failure",
+		Description: "Notify failure",
+		ToolUseID:   "toolu_notify",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned launch error: %v", err)
+	}
+	waitForAgentStatus(t, runner, agent.ID, "failed")
+
+	notifications := runner.PollAgentNotifications()
+	if len(notifications) != 1 {
+		t.Fatalf("expected one terminal notification, got %d: %#v", len(notifications), notifications)
+	}
+	notification := notifications[0]
+	if notification.AgentID != agent.ID || notification.Status != "failed" || notification.ToolUseID != "toolu_notify" {
+		t.Fatalf("unexpected notification metadata: %#v", notification)
+	}
+	for _, want := range []string{
+		"<task-notification>",
+		"<task-id>" + agent.ID + "</task-id>",
+		"<tool-use-id>toolu_notify</tool-use-id>",
+		"<output-file>" + notification.OutputFile + "</output-file>",
+		"<status>failed</status>",
+		"</task-notification>",
+	} {
+		if !strings.Contains(notification.Message, want) {
+			t.Fatalf("expected reference-shaped failure notification XML to contain %q, got %q", want, notification.Message)
+		}
+	}
+	for _, legacy := range []string{"task_notification", "task_id", "tool_use_id", "output_file"} {
+		if strings.Contains(notification.Message, legacy) {
+			t.Fatalf("expected reference-shaped failure notification XML not to contain legacy tag %q, got %q", legacy, notification.Message)
+		}
+	}
+	if !strings.Contains(notification.Message, "boom") {
+		t.Fatalf("expected failure notification to include error, got %q", notification.Message)
+	}
+
+	again := runner.PollAgentNotifications()
+	if len(again) != 0 {
+		t.Fatalf("expected notification to be marked delivered, got %#v", again)
+	}
+	snapshot, ok := runner.GetAgentSnapshot(agent.ID)
+	if !ok {
+		t.Fatalf("expected background agent %q to remain pollable", agent.ID)
+	}
+	if !snapshot.Notified {
+		t.Fatal("expected polling notifications to mark agent notified")
+	}
+}
+
+func TestSendMessageQueuesForRunningBackgroundAgentByNameAndRejectsTerminalAgent(t *testing.T) {
+	oldRunner := DefaultAgentRunner
+	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
+
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		close(entered)
+		<-release
+		return &AgentExecResult{Result: "message target complete"}, nil
+	}})
+	DefaultAgentRunner = runner
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "receive updates",
+		Description: "Receive updates",
+		Name:        "worker-one",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("executor was not entered")
+	}
+
+	resp, err := executeSendMessage(`{"recipient":"worker-one","content":"please continue"}`)
+	if err != nil {
+		t.Fatalf("executeSendMessage returned error: %v", err)
+	}
+	if !strings.Contains(resp, "Message delivered") {
+		t.Fatalf("unexpected SendMessage response: %q", resp)
+	}
+	snapshot, ok := runner.GetAgentSnapshot(agent.ID)
+	if !ok {
+		t.Fatalf("expected background agent %q to be registered", agent.ID)
+	}
+	if snapshot.PendingMessageCount != 1 {
+		t.Fatalf("expected pending message count to be visible, got %d", snapshot.PendingMessageCount)
+	}
+	drained, err := runner.DrainAgentMessages(agent.ID)
+	if err != nil {
+		t.Fatalf("DrainAgentMessages returned error: %v", err)
+	}
+	if len(drained) != 1 || drained[0].Content != "please continue" || drained[0].To != agent.ID {
+		t.Fatalf("unexpected drained agent messages: %#v", drained)
+	}
+
+	close(release)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+	_, err = executeSendMessage(`{"recipient":"worker-one","content":"too late"}`)
+	if err == nil || !strings.Contains(err.Error(), "is not running") {
+		t.Fatalf("expected terminal agent SendMessage rejection, got %v", err)
+	}
+}
+
 func TestAgentToolBackgroundResponseIncludesAgentIDAndOutputFile(t *testing.T) {
 	oldRunner := DefaultAgentRunner
 	t.Cleanup(func() { DefaultAgentRunner = oldRunner })

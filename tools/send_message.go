@@ -94,18 +94,26 @@ func executeSendMessage(input string) (string, error) {
 		return "", fmt.Errorf("send_message: content is required")
 	}
 
-	// Check if the recipient exists as a task in the task store.
-	_, found := DefaultTaskManager().Get(recipient)
-	if !found {
-		return "", fmt.Errorf("send_message: recipient %q not found as a task ID or agent name", recipient)
-	}
-
 	msg := MessagePayload{
 		From:      "current_agent",
 		To:        recipient,
 		Content:   content,
 		Metadata:  params.Metadata,
 		Timestamp: time.Now().UTC(),
+	}
+
+	if DefaultAgentRunner != nil {
+		if agentID, err := DefaultAgentRunner.QueueAgentMessage(recipient, msg); err == nil {
+			return fmt.Sprintf("Message delivered to %q successfully.", agentID), nil
+		} else if strings.Contains(err.Error(), "is not running") {
+			return "", fmt.Errorf("send_message: %w", err)
+		}
+	}
+
+	// Check if the recipient exists as a task in the task store.
+	_, found := DefaultTaskManager().Get(recipient)
+	if !found {
+		return "", fmt.Errorf("send_message: recipient %q not found as a task ID or agent name", recipient)
 	}
 
 	EnqueueMessage(recipient, msg)

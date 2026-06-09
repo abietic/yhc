@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -44,24 +45,63 @@ type AgentExecResult struct {
 	ToolsUsed  []string // Names of tools invoked during execution
 }
 
+// ToolActivity describes the most recent visible activity from a background
+// sub-agent. It mirrors the reference LocalAgentTask progress shape in a
+// bounded Go-friendly form.
+type ToolActivity struct {
+	ToolName            string
+	Input               map[string]any
+	ActivityDescription string
+	IsSearch            bool
+	IsRead              bool
+}
+
+// AgentProgress is the pollable progress state for a running or terminal
+// background agent.
+type AgentProgress struct {
+	ToolUseCount     int
+	TokenCount       int
+	LastActivity     *ToolActivity
+	RecentActivities []ToolActivity
+	Summary          string
+}
+
+// AgentNotification is a terminal lifecycle update surfaced to callers that
+// poll background agents. Message intentionally follows the reference
+// <task-notification> envelope.
+type AgentNotification struct {
+	AgentID     string
+	ToolUseID   string
+	Status      string
+	Description string
+	OutputFile  string
+	Message     string
+	CreatedAt   time.Time
+}
+
 // RunningAgent tracks a sub-agent that is currently executing or has completed.
 type RunningAgent struct {
-	ID           string            // Unique identifier
-	Type         string            // Reference-shaped task type, currently "local_agent"
-	Task         string            // The prompt/task description
-	Description  string            // Short human-readable lifecycle description
-	ToolUseID    string            // Tool use ID that spawned this agent, if available
-	Status       string            // "running", "completed", "failed", "aborted"
-	Messages     []*schema.Message // Conversation history
-	Result       string            // Final result once completed
-	Error        error             // Error if status is "failed"
-	StartedAt    time.Time         // When execution began
-	CompletedAt  time.Time         // When execution finished
-	OutputFile   string            // Path where final output is persisted
-	OutputOffset int64             // Current persisted output byte offset
-	Notified     bool              // Whether completion has been surfaced to the model/user
-	cancel       context.CancelFunc
-	mu           sync.Mutex
+	ID          string            // Unique identifier
+	Type        string            // Reference-shaped task type, currently "local_agent"
+	Task        string            // The prompt/task description
+	Description string            // Short human-readable lifecycle description
+	Name        string            // Optional addressable name for SendMessage
+	ToolUseID   string            // Tool use ID that spawned this agent, if available
+	Status      string            // "running", "completed", "failed", "aborted"
+	Messages    []*schema.Message // Conversation history
+	Result      string            // Final result once completed
+	Error       error             // Error if status is "failed"
+	Progress    AgentProgress     // Pollable progress/summary state
+	// PendingMessages holds SendMessage payloads queued while the agent is running.
+	PendingMessages     []MessagePayload
+	PendingMessageCount int
+	StartedAt           time.Time // When execution began
+	CompletedAt         time.Time // When execution finished
+	OutputFile          string    // Path where final output is persisted
+	OutputOffset        int64     // Current persisted output byte offset
+	Notified            bool      // Whether completion has been surfaced to the model/user
+	cancel              context.CancelFunc
+	mu                  sync.Mutex
 }
 
 // AgentRunner manages the lifecycle of sub-agent executions.
@@ -134,6 +174,9 @@ func (r *AgentRunner) GetAgentSnapshot(id string) (RunningAgent, bool) {
 	defer agent.mu.Unlock()
 	snapshot := *agent
 	snapshot.Messages = append([]*schema.Message(nil), agent.Messages...)
+	snapshot.Progress = cloneAgentProgress(agent.Progress)
+	snapshot.PendingMessages = cloneMessagePayloads(agent.PendingMessages)
+	snapshot.PendingMessageCount = len(snapshot.PendingMessages)
 	snapshot.cancel = nil
 	snapshot.mu = sync.Mutex{}
 	return snapshot, true
@@ -207,6 +250,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		Type:        "local_agent",
 		Task:        opts.Task,
 		Description: firstNonEmpty(opts.Description, opts.Task),
+		Name:        opts.Name,
 		ToolUseID:   opts.ToolUseID,
 		Status:      "running",
 		Messages: []*schema.Message{{
@@ -229,6 +273,9 @@ func finishAgentExecution(running *RunningAgent, agentCtx context.Context, cance
 	running.mu.Lock()
 	wasAborted := running.Status == "aborted"
 	running.CompletedAt = time.Now()
+	if wasAborted && err == nil {
+		err = context.Canceled
+	}
 	if err != nil {
 		running.Status = "failed"
 		running.Error = err
@@ -248,6 +295,7 @@ func finishAgentExecution(running *RunningAgent, agentCtx context.Context, cance
 		} else {
 			running.Status = "completed"
 			running.Result = result.Result
+			mergeResultProgress(&running.Progress, result)
 			// Record the final assistant message in conversation history.
 			running.Messages = append(running.Messages, &schema.Message{
 				Role:    schema.Assistant,
@@ -266,14 +314,99 @@ func finishAgentExecution(running *RunningAgent, agentCtx context.Context, cance
 	return result, nil
 }
 
-// AbortAgent cancels a running sub-agent by ID.
-func (r *AgentRunner) AbortAgent(id string) error {
+// UpdateAgentProgress updates the pollable progress state for a running agent.
+// It preserves an existing summary when the caller only provides activity/counts,
+// matching the reference behavior that background summaries are not clobbered by
+// assistant-message progress updates.
+func (r *AgentRunner) UpdateAgentProgress(id string, progress AgentProgress) error {
+	agent, err := r.lookupAgent(id)
+	if err != nil {
+		return err
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.Status != "running" {
+		return fmt.Errorf("agent_runner: agent %q is not running (status: %s)", id, agent.Status)
+	}
+	if progress.Summary == "" {
+		progress.Summary = agent.Progress.Summary
+	}
+	agent.Progress = cloneAgentProgress(progress)
+	return nil
+}
+
+// PollAgentNotifications returns terminal lifecycle notifications that have not
+// yet been surfaced and marks them delivered. This gives background agents a
+// reference-shaped observable notification channel without requiring the full
+// AppState/message-queue port.
+func (r *AgentRunner) PollAgentNotifications() []AgentNotification {
+	if r == nil {
+		return nil
+	}
 	r.mu.RLock()
-	agent, ok := r.activeAgents[id]
+	agents := make([]*RunningAgent, 0, len(r.activeAgents))
+	for _, agent := range r.activeAgents {
+		agents = append(agents, agent)
+	}
 	r.mu.RUnlock()
 
-	if !ok {
-		return fmt.Errorf("agent_runner: agent %q not found", id)
+	notifications := make([]AgentNotification, 0)
+	for _, agent := range agents {
+		agent.mu.Lock()
+		if !isTerminalAgentStatus(agent.Status) || agent.Notified {
+			agent.mu.Unlock()
+			continue
+		}
+		agent.Notified = true
+		notification := buildAgentNotificationLocked(agent)
+		agent.mu.Unlock()
+		notifications = append(notifications, notification)
+	}
+	return notifications
+}
+
+// QueueAgentMessage queues a SendMessage payload for a running background agent,
+// resolved either by ID or by addressable name.
+func (r *AgentRunner) QueueAgentMessage(recipient string, msg MessagePayload) (string, error) {
+	agent, err := r.lookupAgent(recipient)
+	if err != nil {
+		return "", err
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.Status != "running" {
+		return "", fmt.Errorf("agent_runner: agent %q is not running (status: %s)", recipient, agent.Status)
+	}
+	msg.To = agent.ID
+	if msg.Timestamp.IsZero() {
+		msg.Timestamp = time.Now().UTC()
+	}
+	agent.PendingMessages = append(agent.PendingMessages, msg)
+	agent.PendingMessageCount = len(agent.PendingMessages)
+	return agent.ID, nil
+}
+
+// DrainAgentMessages atomically drains messages queued for a running agent.
+// Sub-agent continuation can call this at tool-round boundaries to mirror the
+// reference pendingMessages handoff.
+func (r *AgentRunner) DrainAgentMessages(id string) ([]MessagePayload, error) {
+	agent, err := r.lookupAgent(id)
+	if err != nil {
+		return nil, err
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	msgs := cloneMessagePayloads(agent.PendingMessages)
+	agent.PendingMessages = nil
+	agent.PendingMessageCount = 0
+	return msgs, nil
+}
+
+// AbortAgent cancels a running sub-agent by ID.
+func (r *AgentRunner) AbortAgent(id string) error {
+	agent, err := r.lookupAgent(id)
+	if err != nil {
+		return err
 	}
 
 	agent.mu.Lock()
@@ -287,6 +420,26 @@ func (r *AgentRunner) AbortAgent(id string) error {
 	agent.Status = "aborted"
 	agent.CompletedAt = time.Now()
 	return nil
+}
+
+func (r *AgentRunner) lookupAgent(idOrName string) (*RunningAgent, error) {
+	if r == nil {
+		return nil, fmt.Errorf("agent_runner: runner is nil")
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if agent, ok := r.activeAgents[idOrName]; ok {
+		return agent, nil
+	}
+	for _, agent := range r.activeAgents {
+		agent.mu.Lock()
+		matches := agent.Name != "" && agent.Name == idOrName
+		agent.mu.Unlock()
+		if matches {
+			return agent, nil
+		}
+	}
+	return nil, fmt.Errorf("agent_runner: agent %q not found", idOrName)
 }
 
 // Cleanup removes completed/errored/aborted agents older than maxAge from tracking.
@@ -329,6 +482,115 @@ func (a *RunningAgent) persistOutput(output string) error {
 	}
 	a.OutputOffset = int64(len(data))
 	return nil
+}
+
+func mergeResultProgress(progress *AgentProgress, result *AgentExecResult) {
+	if result == nil {
+		return
+	}
+	if result.TokensUsed > 0 {
+		progress.TokenCount = result.TokensUsed
+	}
+	if len(result.ToolsUsed) > 0 {
+		progress.ToolUseCount = len(result.ToolsUsed)
+	}
+}
+
+func buildAgentNotificationLocked(agent *RunningAgent) AgentNotification {
+	status := notificationStatus(agent.Status)
+	summary := fmt.Sprintf("Agent %q completed", agent.Description)
+	if status == "failed" {
+		errorText := "Unknown error"
+		if agent.Error != nil {
+			errorText = agent.Error.Error()
+		}
+		summary = fmt.Sprintf("Agent %q failed: %s", agent.Description, errorText)
+	} else if status == "killed" {
+		summary = fmt.Sprintf("Agent %q was stopped", agent.Description)
+	}
+
+	var sb strings.Builder
+	sb.WriteString("<task-notification>\n")
+	sb.WriteString(fmt.Sprintf("<task-id>%s</task-id>\n", agent.ID))
+	if agent.ToolUseID != "" {
+		sb.WriteString(fmt.Sprintf("<tool-use-id>%s</tool-use-id>\n", agent.ToolUseID))
+	}
+	sb.WriteString(fmt.Sprintf("<output-file>%s</output-file>\n", agent.OutputFile))
+	sb.WriteString(fmt.Sprintf("<status>%s</status>\n", status))
+	sb.WriteString(fmt.Sprintf("<summary>%s</summary>", summary))
+	if agent.Result != "" {
+		sb.WriteString(fmt.Sprintf("\n<result>%s</result>", agent.Result))
+	}
+	if agent.Progress.TokenCount > 0 || agent.Progress.ToolUseCount > 0 || !agent.StartedAt.IsZero() {
+		durationMs := int64(0)
+		if !agent.StartedAt.IsZero() && !agent.CompletedAt.IsZero() {
+			durationMs = agent.CompletedAt.Sub(agent.StartedAt).Milliseconds()
+		}
+		sb.WriteString(fmt.Sprintf("\n<usage><total_tokens>%d</total_tokens><tool_uses>%d</tool_uses><duration_ms>%d</duration_ms></usage>", agent.Progress.TokenCount, agent.Progress.ToolUseCount, durationMs))
+	}
+	sb.WriteString("\n</task-notification>")
+
+	return AgentNotification{
+		AgentID:     agent.ID,
+		ToolUseID:   agent.ToolUseID,
+		Status:      status,
+		Description: agent.Description,
+		OutputFile:  agent.OutputFile,
+		Message:     sb.String(),
+		CreatedAt:   time.Now().UTC(),
+	}
+}
+
+func notificationStatus(status string) string {
+	if status == "aborted" {
+		return "killed"
+	}
+	return status
+}
+
+func isTerminalAgentStatus(status string) bool {
+	return status == "completed" || status == "failed" || status == "aborted"
+}
+
+func cloneAgentProgress(in AgentProgress) AgentProgress {
+	out := in
+	if in.LastActivity != nil {
+		activity := cloneToolActivity(*in.LastActivity)
+		out.LastActivity = &activity
+	}
+	out.RecentActivities = make([]ToolActivity, len(in.RecentActivities))
+	for i, activity := range in.RecentActivities {
+		out.RecentActivities[i] = cloneToolActivity(activity)
+	}
+	return out
+}
+
+func cloneToolActivity(in ToolActivity) ToolActivity {
+	out := in
+	if in.Input != nil {
+		out.Input = make(map[string]any, len(in.Input))
+		for k, v := range in.Input {
+			out.Input[k] = v
+		}
+	}
+	return out
+}
+
+func cloneMessagePayloads(in []MessagePayload) []MessagePayload {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]MessagePayload, len(in))
+	for i, msg := range in {
+		out[i] = msg
+		if msg.Metadata != nil {
+			out[i].Metadata = make(map[string]any, len(msg.Metadata))
+			for k, v := range msg.Metadata {
+				out[i].Metadata[k] = v
+			}
+		}
+	}
+	return out
 }
 
 // DefaultAgentRunner is the package-level singleton used by the Agent tool.
