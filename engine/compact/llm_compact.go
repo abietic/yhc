@@ -188,6 +188,7 @@ func BuildLLMAutoCompact(ctx context.Context, messages []*schema.Message, preCom
 		MessagesToKeep:            preserved,
 		Attachments:               nil,
 		HookResults:               nil,
+		Summary:                   llmResult.Summary,
 	}, nil
 }
 
@@ -258,6 +259,7 @@ func partialCompactUpTo(ctx context.Context, messages []*schema.Message, pivot i
 		BoundaryMarker:            boundary,
 		SummaryMessages:           []*schema.Message{summaryMsg},
 		MessagesToKeep:            toKeep,
+		Summary:                   llmResult.Summary,
 	}, nil
 }
 
@@ -302,6 +304,7 @@ func partialCompactFrom(ctx context.Context, messages []*schema.Message, pivot i
 		BoundaryMarker:            boundary,
 		SummaryMessages:           []*schema.Message{summaryMsg},
 		MessagesToKeep:            toKeep,
+		Summary:                   llmResult.Summary,
 	}, nil
 }
 

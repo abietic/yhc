@@ -55,6 +55,7 @@ type AutoCompactResult struct {
 	MessagesToKeep            []*schema.Message
 	Attachments               []*schema.Message
 	HookResults               []*schema.Message
+	Summary                   string // Formatted summary text for display (analysis stripped).
 }
 
 // GetEffectiveContextWindowSize returns the usable input budget for the main
@@ -88,29 +89,29 @@ func GetEffectiveContextWindowSize(model string) int {
 // backwards compatibility with any models not yet in the centralized table.
 var modelContextWindows = map[string]int{
 	// Claude 3.5 / 4 family
-	"claude-sonnet-4-20250514":        200000,
-	"claude-3-5-sonnet-20241022":      200000,
-	"claude-3-5-sonnet-20240620":      200000,
-	"claude-3-5-haiku-20241022":       200000,
-	"claude-3-opus-20240229":          200000,
-	"claude-3-sonnet-20240229":        200000,
-	"claude-3-haiku-20240307":         200000,
-	"claude-sonnet-4":                 200000,
-	"claude-3-5-sonnet":               200000,
-	"claude-3-5-haiku":                200000,
-	"claude-3-opus":                   200000,
-	"claude-3-sonnet":                 200000,
-	"claude-3-haiku":                  200000,
+	"claude-sonnet-4-20250514":   200000,
+	"claude-3-5-sonnet-20241022": 200000,
+	"claude-3-5-sonnet-20240620": 200000,
+	"claude-3-5-haiku-20241022":  200000,
+	"claude-3-opus-20240229":     200000,
+	"claude-3-sonnet-20240229":   200000,
+	"claude-3-haiku-20240307":    200000,
+	"claude-sonnet-4":            200000,
+	"claude-3-5-sonnet":          200000,
+	"claude-3-5-haiku":           200000,
+	"claude-3-opus":              200000,
+	"claude-3-sonnet":            200000,
+	"claude-3-haiku":             200000,
 	// GPT-4 family
-	"gpt-4":                           8192,
-	"gpt-4-turbo":                     128000,
-	"gpt-4-turbo-preview":             128000,
-	"gpt-4o":                          128000,
-	"gpt-4o-mini":                     128000,
+	"gpt-4":               8192,
+	"gpt-4-turbo":         128000,
+	"gpt-4-turbo-preview": 128000,
+	"gpt-4o":              128000,
+	"gpt-4o-mini":         128000,
 	// Gemini
-	"gemini-1.5-pro":                  1000000,
-	"gemini-1.5-flash":                1000000,
-	"gemini-2.0-flash":                1000000,
+	"gemini-1.5-pro":   1000000,
+	"gemini-1.5-flash": 1000000,
+	"gemini-2.0-flash": 1000000,
 }
 
 // GetAutoCompactThreshold returns the proactive compaction threshold.
@@ -291,12 +292,12 @@ func AutoCompact(
 			ctx = context.Background()
 		}
 		llmOpts := LLMCompactOptions{
-			ChatModel:                params.ChatModel,
-			ModelName:                modelName,
-			CustomInstructions:       params.CustomInstructions,
+			ChatModel:                 params.ChatModel,
+			ModelName:                 modelName,
+			CustomInstructions:        params.CustomInstructions,
 			SuppressFollowUpQuestions: params.SuppressFollowUpQuestions,
-			TranscriptPath:           params.TranscriptPath,
-			IsAutoCompact:            true,
+			TranscriptPath:            params.TranscriptPath,
+			IsAutoCompact:             true,
 		}
 
 		// Try partial compact first when preferred and feasible.

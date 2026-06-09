@@ -385,10 +385,15 @@ func (e *QueryEngine) SubmitMessage(
 				e.mu.Unlock()
 				_ = e.transcript.ReplaceWithReplacements(compacted, e.replacementRecords())
 				_ = e.transcript.Flush()
+				summary := result.Summary
+				if len(summary) > 2000 {
+					summary = summary[:2000] + "..."
+				}
 				processed.CommandResult.Output = fmt.Sprintf(
-					"Conversation compacted (~%d to ~%d tokens).",
+					"Conversation compacted (~%d → ~%d tokens).\n\nSummary:\n%s",
 					result.PreCompactTokenCount,
 					result.PostCompactTokenCount,
+					summary,
 				)
 			}
 		}
