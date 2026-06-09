@@ -1431,7 +1431,8 @@ func normalizeMessagesForAPI(messages []*schema.Message) []*schema.Message {
 // assistant message. If any are missing or misplaced (due to interruption,
 // compaction, message reordering, or other pipeline operations), synthetic
 // placeholder results are inserted immediately after the assistant message's
-// tool result group.
+// tool result group. Orphaned tool messages (those not adjacent to a matching
+// assistant) are removed to prevent API rejection.
 func ensureToolCallResultPairing(messages []*schema.Message) []*schema.Message {
 	// Quick check: scan for any assistant with tool_calls that might need repair.
 	hasToolCalls := false
@@ -1445,11 +1446,23 @@ func ensureToolCallResultPairing(messages []*schema.Message) []*schema.Message {
 		return messages
 	}
 
-	// Rebuild with synthetic tool results inserted after each assistant's
-	// immediate tool result group.
+	// Rebuild: adjacent tool results are consumed by the inner loop after each
+	// assistant message. Any tool message encountered in the OUTER loop is
+	// therefore non-adjacent (orphaned) and gets dropped.
 	out := make([]*schema.Message, 0, len(messages)+4)
 	for i := 0; i < len(messages); i++ {
 		msg := messages[i]
+		if msg == nil {
+			continue
+		}
+
+		// Drop orphaned tool results — they are not adjacent to any assistant
+		// with matching tool_calls. Adjacent tool results are consumed by the
+		// inner loop below, so they never reach this check.
+		if msg.Role == schema.Tool {
+			continue
+		}
+
 		out = append(out, msg)
 
 		if msg.Role != schema.Assistant || len(msg.ToolCalls) == 0 {
@@ -1464,8 +1477,7 @@ func ensureToolCallResultPairing(messages []*schema.Message) []*schema.Message {
 			}
 		}
 
-		// Skip past any immediately following tool result messages,
-		// and mark their IDs as satisfied.
+		// Consume immediately adjacent tool result messages and mark satisfied.
 		for i+1 < len(messages) && messages[i+1] != nil && messages[i+1].Role == schema.Tool {
 			i++
 			out = append(out, messages[i])
