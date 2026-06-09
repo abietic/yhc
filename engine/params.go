@@ -85,6 +85,10 @@ type QueryParams struct {
 	PermissionPrompter      *permission.PermissionPrompter
 	ResultStorage           *storage.ResultStorage
 	MemoryStore             *compact.MemoryStore // session memory for prefetch injection
+	// AgentPendingMessageDrainer drains SendMessage payloads queued on a running
+	// local/background agent. Query injects them at tool-round boundaries as
+	// queued_command attachments, matching the reference LocalAgentTask handoff.
+	AgentPendingMessageDrainer func(agentID string) []string
 }
 
 // ToolUseContext carries tool execution context through the loop.

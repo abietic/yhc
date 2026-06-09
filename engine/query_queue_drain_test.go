@@ -202,3 +202,64 @@ func TestQueryDrainsOnlyMainThreadCommands(t *testing.T) {
 		t.Fatalf("expected only main-cmd drained on main thread, got %v", drainedUUIDs)
 	}
 }
+
+func TestQueryDrainsAgentPendingMessagesAtToolRoundBoundary(t *testing.T) {
+	ctx := context.Background()
+	mdl := &queueDrainModel{}
+	qm := queue.NewManager()
+	maxTurns := 5
+
+	drainCalls := 0
+	var attachmentMessages []*schema.Message
+	Query(ctx, QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "start"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "sys"},
+		ChatModel:    mdl,
+		QueueManager: qm,
+		MaxTurns:     &maxTurns,
+		ToolUseContext: &ToolUseContext{
+			AgentID: "agent-123",
+			Options: &ToolUseOptions{Tools: []*schema.ToolInfo{{Name: "noop"}}},
+		},
+		AgentPendingMessageDrainer: func(agentID string) []string {
+			if agentID != "agent-123" {
+				t.Fatalf("unexpected agent id for pending drain: %q", agentID)
+			}
+			drainCalls++
+			if drainCalls == 1 {
+				return []string{"first queued", "second queued"}
+			}
+			return nil
+		},
+		Deps: &QueryDeps{
+			UUID: func() string { return "uuid-agent-pending" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				sr, err := chatModel.Stream(callCtx, messages)
+				return &execution.CallModelResult{StreamReader: sr}, err
+			},
+		},
+	}, func(evt QueryEvent) {
+		if evt.Type == EventAttachment && evt.AttachmentMessage != nil {
+			if evt.AttachmentMessage.Extra != nil {
+				if kind, ok := evt.AttachmentMessage.Extra["attachment_kind"].(string); ok && kind == "queued_command" {
+					attachmentMessages = append(attachmentMessages, evt.AttachmentMessage)
+				}
+			}
+		}
+	})
+
+	if drainCalls == 0 {
+		t.Fatal("expected agent pending message drainer to be called")
+	}
+	if len(attachmentMessages) != 2 {
+		t.Fatalf("expected two pending messages to be reinjected, got %d", len(attachmentMessages))
+	}
+	if attachmentMessages[0].Content != "first queued" || attachmentMessages[1].Content != "second queued" {
+		t.Fatalf("expected FIFO pending message reinjection, got %#v", attachmentMessages)
+	}
+	for _, msg := range attachmentMessages {
+		if msg.Extra["is_meta"] != true || msg.Extra["command_mode"] != "prompt" {
+			t.Fatalf("expected reference-shaped queued command metadata, got %#v", msg.Extra)
+		}
+	}
+}

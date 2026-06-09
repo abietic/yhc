@@ -193,6 +193,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	// Create a minimal QueryEngineConfig for the sub-agent.
 	engineCfg := QueryEngineConfig{
 		CWD:                cwd,
+		AgentID:            opts.AgentID,
 		CustomSystemPrompt: systemPrompt,
 		MaxTurns:           maxTurns,
 		ChatModel:          chatModel,

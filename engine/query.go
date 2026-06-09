@@ -831,6 +831,19 @@ func queryLoop(
 		agentID := getAgentID(toolUseContext)
 		sleepRan := false // no sleep tool in current port
 		drained := queueManager.Drain(queue.PriorityNext, isMainThread, agentID, sleepRan)
+		if !isMainThread && params.AgentPendingMessageDrainer != nil {
+			for _, msg := range params.AgentPendingMessageDrainer(agentID) {
+				drained = append(drained, &queue.Command{
+					UUID:     deps.UUID(),
+					Mode:     "prompt",
+					AgentID:  agentID,
+					Priority: queue.PriorityNext,
+					Prompt:   msg,
+					IsMeta:   true,
+					Origin:   "coordinator",
+				})
+			}
+		}
 		for _, cmd := range drained {
 			// Emit lifecycle started
 			queueLifecycle.MarkStarted(cmd.UUID)

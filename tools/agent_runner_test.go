@@ -450,6 +450,73 @@ func TestSendMessageQueuesForRunningBackgroundAgentByNameAndRejectsTerminalAgent
 	}
 }
 
+func TestSendMessageRoutesDuplicateNamesToLatestBackgroundAgent(t *testing.T) {
+	oldRunner := DefaultAgentRunner
+	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
+
+	runner := NewAgentRunner(2)
+	runner.SetOutputDir(t.TempDir())
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		entered <- struct{}{}
+		<-release
+		return &AgentExecResult{Result: "done"}, nil
+	}})
+	DefaultAgentRunner = runner
+
+	first, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "first worker",
+		Description: "First worker",
+		Name:        "worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground first returned error: %v", err)
+	}
+	second, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "second worker",
+		Description: "Second worker",
+		Name:        "worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground second returned error: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("executor was not entered for both agents")
+		}
+	}
+
+	resp, err := executeSendMessage(`{"recipient":"worker","content":"latest only"}`)
+	if err != nil {
+		t.Fatalf("executeSendMessage returned error: %v", err)
+	}
+	if !strings.Contains(resp, second.ID) {
+		t.Fatalf("expected SendMessage response to identify latest agent %q, got %q", second.ID, resp)
+	}
+
+	firstSnapshot, ok := runner.GetAgentSnapshot(first.ID)
+	if !ok {
+		t.Fatalf("expected first agent %q to remain tracked", first.ID)
+	}
+	secondSnapshot, ok := runner.GetAgentSnapshot(second.ID)
+	if !ok {
+		t.Fatalf("expected second agent %q to remain tracked", second.ID)
+	}
+	if firstSnapshot.PendingMessageCount != 0 {
+		t.Fatalf("expected first duplicate-name agent to receive no messages, got %d", firstSnapshot.PendingMessageCount)
+	}
+	if secondSnapshot.PendingMessageCount != 1 || secondSnapshot.PendingMessages[0].Content != "latest only" {
+		t.Fatalf("expected latest duplicate-name agent to receive message, got %#v", secondSnapshot.PendingMessages)
+	}
+
+	close(release)
+	waitForAgentStatus(t, runner, first.ID, "completed")
+	waitForAgentStatus(t, runner, second.ID, "completed")
+}
+
 func TestAgentToolBackgroundResponseIncludesAgentIDAndOutputFile(t *testing.T) {
 	oldRunner := DefaultAgentRunner
 	t.Cleanup(func() { DefaultAgentRunner = oldRunner })

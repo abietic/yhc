@@ -81,6 +81,7 @@ type QueryEngineConfig struct {
 	QueueManager         *queue.Manager              // external queue for inter-turn command injection
 	NotifyManager        *notify.NotificationManager // notification dispatcher
 	SkillRegistry        *skills.SkillRegistry
+	AgentID              string // non-empty when this engine is running a local/background sub-agent
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -471,6 +472,7 @@ func (e *QueryEngine) SubmitMessage(
 		}
 
 		toolCtx := &ToolUseContext{
+			AgentID:   e.config.AgentID,
 			SessionID: e.config.SessionID,
 			PlanMode:  e.config.PermissionMode == permission.ModePlan,
 			Options: &ToolUseOptions{
@@ -496,6 +498,11 @@ func (e *QueryEngine) SubmitMessage(
 		e.resetPermissionDenials()
 
 		maxTurns := e.config.MaxTurns
+		querySource := QuerySourceSDK
+		if e.config.AgentID != "" {
+			querySource = QuerySourceAgent
+		}
+
 		params := QueryParams{
 			Messages:             baseMessages,
 			SystemPrompt:         systemPrompt,
@@ -505,7 +512,7 @@ func (e *QueryEngine) SubmitMessage(
 			CanUseTool:           e.wrappedCanUseTool,
 			ToolUseContext:       toolCtx,
 			FallbackModel:        e.config.FallbackModel,
-			QuerySource:          QuerySourceSDK,
+			QuerySource:          querySource,
 			MaxTurns:             &maxTurns,
 			TaskBudget:           e.config.TaskBudget,
 			TokenBudgetTracker:   e.config.TokenBudgetTracker,
@@ -519,7 +526,23 @@ func (e *QueryEngine) SubmitMessage(
 			PermissionPrompter:   e.permissionPrompter,
 			ResultStorage:        e.resultStorage,
 			MemoryStore:          compact.NewMemoryStore(filepath.Join(e.config.TranscriptDir, e.config.SessionID), 100),
-			Deps:                 &QueryDeps{Transcript: e.transcript},
+			AgentPendingMessageDrainer: func(agentID string) []string {
+				if tools.DefaultAgentRunner == nil || agentID == "" {
+					return nil
+				}
+				payloads, err := tools.DefaultAgentRunner.DrainAgentMessages(agentID)
+				if err != nil {
+					return nil
+				}
+				messages := make([]string, 0, len(payloads))
+				for _, payload := range payloads {
+					if strings.TrimSpace(payload.Content) != "" {
+						messages = append(messages, payload.Content)
+					}
+				}
+				return messages
+			},
+			Deps: &QueryDeps{Transcript: e.transcript},
 		}
 
 		compactBoundaryCheckpointPending := false

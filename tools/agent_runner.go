@@ -30,6 +30,7 @@ type AgentExecOptions struct {
 	ParentSessionID    string   // Links to the spawning session for tracking
 	ToolUseID          string   // Tool use ID that spawned this agent, if available
 	SubagentType       string   // The type of specialized agent (e.g., "Explore", "Plan")
+	AgentID            string   // Runtime-assigned local/background agent ID
 	Name               string   // Addressable name for SendMessage
 	TeamName           string   // Team context for spawning
 	Mode               string   // Permission mode (e.g., "plan")
@@ -110,6 +111,7 @@ type RunningAgent struct {
 type AgentRunner struct {
 	executor     AgentExecutor
 	activeAgents map[string]*RunningAgent
+	nameRegistry map[string]string
 	mu           sync.RWMutex
 	maxAgents    int
 	outputDir    string
@@ -122,6 +124,7 @@ func NewAgentRunner(maxAgents int) *AgentRunner {
 	}
 	return &AgentRunner{
 		activeAgents: make(map[string]*RunningAgent),
+		nameRegistry: make(map[string]string),
 		maxAgents:    maxAgents,
 		outputDir:    filepath.Join(os.TempDir(), "eino-agent", "agent-output"),
 	}
@@ -206,6 +209,7 @@ func RunAgent(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (
 	if err != nil {
 		return nil, err
 	}
+	opts.AgentID = running.ID
 	result, err := executor.ExecuteAgent(agentCtx, opts)
 	return finishAgentExecution(running, agentCtx, cancel, result, err)
 }
@@ -220,6 +224,7 @@ func RunAgentBackground(ctx context.Context, runner *AgentRunner, opts AgentExec
 	snapshot, _ := runner.GetAgentSnapshot(running.ID)
 
 	go func() {
+		opts.AgentID = running.ID
 		result, execErr := executor.ExecuteAgent(agentCtx, opts)
 		_, _ = finishAgentExecution(running, agentCtx, cancel, result, execErr)
 	}()
@@ -264,6 +269,9 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 
 	r.mu.Lock()
 	r.activeAgents[agentID] = running
+	if running.Name != "" {
+		r.nameRegistry[running.Name] = agentID
+	}
 	r.mu.Unlock()
 
 	return running, executor, agentCtx, cancel, nil
@@ -427,11 +435,24 @@ func (r *AgentRunner) lookupAgent(idOrName string) (*RunningAgent, error) {
 		return nil, fmt.Errorf("agent_runner: runner is nil")
 	}
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	if agent, ok := r.activeAgents[idOrName]; ok {
+		r.mu.RUnlock()
 		return agent, nil
 	}
+	if agentID, ok := r.nameRegistry[idOrName]; ok {
+		agent, exists := r.activeAgents[agentID]
+		r.mu.RUnlock()
+		if exists {
+			return agent, nil
+		}
+		return nil, fmt.Errorf("agent_runner: agent %q not found", idOrName)
+	}
+	agents := make([]*RunningAgent, 0, len(r.activeAgents))
 	for _, agent := range r.activeAgents {
+		agents = append(agents, agent)
+	}
+	r.mu.RUnlock()
+	for _, agent := range agents {
 		agent.mu.Lock()
 		matches := agent.Name != "" && agent.Name == idOrName
 		agent.mu.Unlock()
