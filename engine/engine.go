@@ -278,20 +278,24 @@ func (e *QueryEngine) SubmitMessage(
 	// Process input through the pipeline (slash commands, overrides, budget).
 	processed := e.processUserInput(prompt)
 	if processed.IsCommand {
-		// Handle /resume specially — actually restore the session.
+		// Handle /resume specially — restore an explicit session when provided,
+		// otherwise preserve non-interactive behavior by selecting the latest.
 		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionResume {
 			go func() {
 				defer close(events)
-				resumed, err := e.ResumeLastSession(ctx)
+				sessionID := ""
+				if processed.CommandResult.Data != nil {
+					sessionID, _ = processed.CommandResult.Data["session_id"].(string)
+				}
+				var resumed *session.ResumedSession
+				var err error
+				if sessionID == "" {
+					resumed, err = e.ResumeLastSession(ctx)
+				} else {
+					resumed, err = e.ResumeSession(ctx, sessionID)
+				}
 				if err != nil {
-					events <- QueryEvent{
-						Type:    EventAttachment,
-						Message: &schema.Message{Role: schema.Assistant, Content: fmt.Sprintf("Resume failed: %v", err)},
-					}
-					events <- QueryEvent{
-						Type:         EventTerminal,
-						TerminalInfo: &Terminal{Reason: TerminalCompleted},
-					}
+					events <- QueryEvent{Type: EventTerminal, TerminalInfo: &Terminal{Reason: TerminalCompleted}, Message: &schema.Message{Role: schema.Assistant, Content: fmt.Sprintf("Resume failed: %v", err)}}
 					return
 				}
 				events <- QueryEvent{
@@ -1128,7 +1132,29 @@ func (e *QueryEngine) SetResumedMessages(messages []*schema.Message) {
 // Mirrors the reference session resume flow: locate session → load → validate → set messages
 // → reconstruct state (file cache, content replacements, model override).
 func (e *QueryEngine) ResumeLastSession(ctx context.Context) (*session.ResumedSession, error) {
+	return e.resumeSession(ctx, "")
+}
+
+// ResumeSession restores a specific session by ID.
+func (e *QueryEngine) ResumeSession(ctx context.Context, sessionID string) (*session.ResumedSession, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return nil, fmt.Errorf("session ID is required")
+	}
+	return e.resumeSession(ctx, sessionID)
+}
+
+// ListResumableSessions returns saved sessions sorted by most recent activity.
+func (e *QueryEngine) ListResumableSessions(limit int) ([]session.SessionInfo, error) {
+	return session.ListSessions(session.ListOptions{
+		Dir:           e.config.CWD,
+		TranscriptDir: e.config.TranscriptDir,
+		Limit:         limit,
+	})
+}
+
+func (e *QueryEngine) resumeSession(ctx context.Context, sessionID string) (*session.ResumedSession, error) {
 	opts := session.ResumeOptions{
+		SessionID:        sessionID,
 		SessionDir:       e.config.TranscriptDir,
 		ProjectDir:       e.config.CWD,
 		ValidateMessages: true,
@@ -1171,6 +1197,7 @@ func (e *QueryEngine) ResumeLastSession(ctx context.Context) (*session.ResumedSe
 	e.resultStorage = storage.NewResultStorage(
 		filepath.Join(e.config.TranscriptDir, resumed.SessionID),
 	)
+	e.transcript = recorder
 	e.mu.Unlock()
 
 	return resumed, nil

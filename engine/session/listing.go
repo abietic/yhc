@@ -93,7 +93,7 @@ func ListSessions(opts ListOptions) ([]SessionInfo, error) {
 			continue
 		}
 		sessionID := strings.TrimSuffix(name, ".jsonl")
-		if !isValidUUID(sessionID) {
+		if !isValidSessionFileID(sessionID) {
 			continue
 		}
 
@@ -149,6 +149,13 @@ func ListSessions(opts ListOptions) ([]SessionInfo, error) {
 	}
 
 	return sessions, nil
+}
+
+func isValidSessionFileID(id string) bool {
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	return filepath.Base(id) == id && !strings.ContainsAny(id, `/\\`)
 }
 
 // GetSessionDir returns the standard session storage directory path.

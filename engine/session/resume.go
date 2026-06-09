@@ -274,10 +274,16 @@ func resolveSessionLocation(opts ResumeOptions) (dir, sessionID string, err erro
 				return "", "", err
 			}
 		}
+		if !isValidSessionFileID(sessionID) {
+			return "", "", fmt.Errorf("invalid session ID %q", sessionID)
+		}
 		return dir, sessionID, nil
 	}
 
 	if opts.SessionID != "" {
+		if !isValidSessionFileID(opts.SessionID) {
+			return "", "", fmt.Errorf("invalid session ID %q", opts.SessionID)
+		}
 		// Locate by session ID using the standard session directory.
 		dir = GetSessionDir(opts.ProjectDir)
 		return dir, opts.SessionID, nil
@@ -303,7 +309,7 @@ func inferSessionIDFromDir(dir string) (string, error) {
 			continue
 		}
 		id := name[:len(name)-len(".jsonl")]
-		if !isValidUUID(id) {
+		if !isValidSessionFileID(id) {
 			continue
 		}
 		info, err := entry.Info()
