@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/abietic/yhc/engine/transcript"
 )
 
 // --- Mock ChatModel ---
@@ -402,6 +404,49 @@ func TestACP_ListSessions(t *testing.T) {
 	}
 	if list.Sessions[0].SessionId != sess2.SessionId {
 		t.Fatalf("remaining session ID mismatch: got %q want %q", list.Sessions[0].SessionId, sess2.SessionId)
+	}
+}
+
+func TestACPResumeCommandAcceptsExplicitSessionID(t *testing.T) {
+	cwd := t.TempDir()
+	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const oldSessionID = "session-acp-old"
+	recorder := transcript.NewRecorder(oldSessionID, transcriptDir)
+	if err := recorder.ReplaceWithReplacements([]*schema.Message{
+		{Role: schema.User, Content: "old ACP prompt"},
+		{Role: schema.Assistant, Content: "old ACP answer"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	agent, err := NewAgent(Config{CWD: cwd, ProviderFlag: "mock", ModelFlag: "mock-model", APIKeyFlag: "mock", YoloMode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+	listed, err := agent.ListSessions(context.Background(), acpsdk.ListSessionsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Sessions) != 1 || listed.Sessions[0].Title == nil || *listed.Sessions[0].Title != "old ACP prompt" || listed.Sessions[0].UpdatedAt == nil {
+		t.Fatalf("ACP persisted session metadata is incomplete: %#v", listed.Sessions)
+	}
+	eng, err := agent.createEngine("session-acp-new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(eng.Close)
+	events, _ := eng.SubmitMessage(context.Background(), "/resume "+oldSessionID)
+	for range events {
+	}
+	if eng.SessionID() != oldSessionID {
+		t.Fatalf("ACP engine resumed %q, want %q", eng.SessionID(), oldSessionID)
+	}
+	if got := eng.GetMessages(); len(got) != 2 || got[0].Content != "old ACP prompt" {
+		t.Fatalf("ACP explicit resume restored unexpected messages: %#v", got)
 	}
 }
 

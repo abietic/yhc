@@ -6,12 +6,15 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
 	"sync"
 	"sync/atomic"
+	"time"
 
-	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
 
 	"github.com/abietic/yhc/engine"
@@ -20,6 +23,7 @@ import (
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/queue"
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -197,14 +201,57 @@ func (a *Agent) Cancel(ctx context.Context, p acpsdk.CancelNotification) error {
 // ListSessions returns all active sessions.
 func (a *Agent) ListSessions(ctx context.Context, p acpsdk.ListSessionsRequest) (acpsdk.ListSessionsResponse, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	var sessions []acpsdk.SessionInfo
+	active := make(map[string]struct{}, len(a.sessions))
 	for id := range a.sessions {
-		sessions = append(sessions, acpsdk.SessionInfo{
-			SessionId: id,
-		})
+		active[string(id)] = struct{}{}
 	}
+	a.mu.Unlock()
+
+	cwd := a.config.CWD
+	if p.Cwd != nil && *p.Cwd != "" {
+		cwd = *p.Cwd
+	}
+	listed, err := session.ListSessions(session.ListOptions{
+		Dir:           cwd,
+		TranscriptDir: filepath.Join(cwd, ".eino-agent", "transcripts"),
+	})
+	if err != nil {
+		return acpsdk.ListSessionsResponse{}, err
+	}
+
+	sessions := make([]acpsdk.SessionInfo, 0, len(listed)+len(active))
+	seen := make(map[string]struct{}, len(listed)+len(active))
+	for _, info := range listed {
+		title := info.Summary
+		updatedAt := info.LastModified.UTC().Format(time.RFC3339)
+		sessionCWD := info.CWD
+		if sessionCWD == "" {
+			sessionCWD = cwd
+		}
+		sessions = append(sessions, acpsdk.SessionInfo{
+			SessionId: acpsdk.SessionId(info.SessionID),
+			Cwd:       sessionCWD,
+			Title:     &title,
+			UpdatedAt: &updatedAt,
+			Meta:      map[string]any{"summary": info.Summary, "gitBranch": info.GitBranch, "tag": info.Tag},
+		})
+		seen[info.SessionID] = struct{}{}
+	}
+	for id := range active {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		sessions = append(sessions, acpsdk.SessionInfo{SessionId: acpsdk.SessionId(id), Cwd: cwd})
+	}
+	sort.SliceStable(sessions, func(i, j int) bool {
+		if sessions[i].UpdatedAt == nil {
+			return false
+		}
+		if sessions[j].UpdatedAt == nil {
+			return true
+		}
+		return *sessions[i].UpdatedAt > *sessions[j].UpdatedAt
+	})
 	return acpsdk.ListSessionsResponse{
 		Sessions: sessions,
 	}, nil
