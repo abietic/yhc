@@ -1,0 +1,241 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/abietic/yhc/engine/session"
+)
+
+type ResumeDialog struct {
+	visible   bool
+	loading   bool
+	err       string
+	query     string
+	selected  int
+	sessions  []session.SessionInfo
+	filtered  []session.SessionInfo
+	currentID string
+	styles    Styles
+}
+
+func NewResumeDialog(styles Styles) *ResumeDialog { return &ResumeDialog{styles: styles} }
+
+func (d *ResumeDialog) Show(currentID string) {
+	d.visible, d.loading = true, true
+	d.err, d.query, d.currentID = "", "", currentID
+	d.selected, d.sessions, d.filtered = 0, nil, nil
+}
+
+func (d *ResumeDialog) SetSessions(sessions []session.SessionInfo, err error) {
+	d.loading = false
+	if err != nil {
+		d.err = err.Error()
+		return
+	}
+	d.sessions = append([]session.SessionInfo(nil), sessions...)
+	d.applyFilter()
+}
+
+func (d *ResumeDialog) Close() { d.visible = false }
+
+func (d *ResumeDialog) HandleKey(msg tea.KeyMsg) (string, bool, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "ctrl+c":
+		d.Close()
+		return "", true, nil
+	}
+	if d.loading {
+		return "", false, nil
+	}
+	switch msg.String() {
+	case "up", "k":
+		if len(d.filtered) > 0 {
+			d.selected--
+			if d.selected < 0 {
+				d.selected = len(d.filtered) - 1
+			}
+		}
+	case "down", "j":
+		if len(d.filtered) > 0 {
+			d.selected = (d.selected + 1) % len(d.filtered)
+		}
+	case "pgup":
+		d.move(-8)
+	case "pgdown":
+		d.move(8)
+	case "enter":
+		if d.selected >= 0 && d.selected < len(d.filtered) {
+			id := d.filtered[d.selected].SessionID
+			d.Close()
+			return id, true, nil
+		}
+	case "backspace":
+		if d.query != "" {
+			runes := []rune(d.query)
+			d.query = string(runes[:len(runes)-1])
+			d.applyFilter()
+		}
+	default:
+		if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
+			d.query += string(msg.Runes)
+			d.applyFilter()
+		}
+	}
+	return "", false, nil
+}
+
+func (d *ResumeDialog) move(delta int) {
+	if len(d.filtered) == 0 {
+		return
+	}
+	d.selected += delta
+	if d.selected < 0 {
+		d.selected = 0
+	} else if d.selected >= len(d.filtered) {
+		d.selected = len(d.filtered) - 1
+	}
+}
+
+func (d *ResumeDialog) applyFilter() {
+	query := strings.ToLower(strings.TrimSpace(d.query))
+	d.filtered = d.filtered[:0]
+	for _, info := range d.sessions {
+		if info.SessionID == d.currentID {
+			continue
+		}
+		haystack := strings.ToLower(strings.Join([]string{info.SessionID, info.Summary, info.CustomTitle, info.FirstPrompt, info.GitBranch, info.CWD, info.Tag}, " "))
+		if query == "" || strings.Contains(haystack, query) {
+			d.filtered = append(d.filtered, info)
+		}
+	}
+	if len(d.filtered) == 0 {
+		d.selected = 0
+	} else if d.selected >= len(d.filtered) {
+		d.selected = len(d.filtered) - 1
+	}
+}
+
+func (d *ResumeDialog) Overlay(base string, width, height int) string {
+	if !d.visible {
+		return base
+	}
+	dialogWidth := width - 10
+	if dialogWidth > 90 {
+		dialogWidth = 90
+	}
+	if dialogWidth < 48 {
+		dialogWidth = 48
+	}
+	maxRows := height - 12
+	if maxRows > 12 {
+		maxRows = 12
+	}
+	if maxRows < 3 {
+		maxRows = 3
+	}
+	lines := []string{d.styles.DialogTitle.Render("Resume a session"), d.styles.Subtle.Render("Search: ") + d.query + "█", strings.Repeat("─", dialogWidth-4)}
+	if d.loading {
+		lines = append(lines, "Loading saved sessions...")
+	} else if d.err != "" {
+		lines = append(lines, d.styles.Error.Render("Unable to list sessions: "+d.err))
+	} else if len(d.filtered) == 0 {
+		lines = append(lines, d.styles.Subtle.Render("No matching saved sessions."))
+	} else {
+		start := d.selected - maxRows/2
+		if start < 0 {
+			start = 0
+		}
+		end := start + maxRows
+		if end > len(d.filtered) {
+			end = len(d.filtered)
+			start = end - maxRows
+			if start < 0 {
+				start = 0
+			}
+		}
+		for i := start; i < end; i++ {
+			info := d.filtered[i]
+			summary := strings.Join(strings.Fields(info.Summary), " ")
+			if summary == "" {
+				summary = info.SessionID
+			}
+			age := formatRelativeTime(info.LastModified, time.Now())
+			available := dialogWidth - len(age) - 9
+			if available < 12 {
+				available = 12
+			}
+			summary = truncateRunes(summary, available)
+			line := fmt.Sprintf("  %-*s  %s", available, summary, age)
+			if i == d.selected {
+				line = lipgloss.NewStyle().Reverse(true).Render("> " + strings.TrimPrefix(line, "  "))
+			}
+			lines = append(lines, line)
+		}
+	}
+	lines = append(lines, strings.Repeat("─", dialogWidth-4), d.styles.DialogHelp.Render("↑/↓ navigate  type to filter  Enter resume  Esc cancel"))
+	dialog := d.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(lines, "\n"))
+	return overlayCentered(base, dialog, width, height)
+}
+
+func overlayCentered(base, overlay string, width, height int) string {
+	overlayLines, baseLines := strings.Split(overlay, "\n"), strings.Split(base, "\n")
+	for len(baseLines) < height {
+		baseLines = append(baseLines, "")
+	}
+	startY := (height - len(overlayLines)) / 2
+	if startY < 0 {
+		startY = 0
+	}
+	startX := (width - lipgloss.Width(overlay)) / 2
+	if startX < 0 {
+		startX = 0
+	}
+	for i, line := range overlayLines {
+		y := startY + i
+		if y >= len(baseLines) {
+			break
+		}
+		baseLines[y] = lipgloss.PlaceHorizontal(width, lipgloss.Left, strings.Repeat(" ", startX)+line)
+	}
+	if len(baseLines) > height {
+		baseLines = baseLines[:height]
+	}
+	return strings.Join(baseLines, "\n")
+}
+
+func formatRelativeTime(then, now time.Time) string {
+	if then.IsZero() {
+		return "unknown"
+	}
+	delta := now.Sub(then)
+	if delta < 0 {
+		delta = 0
+	}
+	switch {
+	case delta < time.Minute:
+		return "just now"
+	case delta < time.Hour:
+		return fmt.Sprintf("%dm ago", int(delta.Minutes()))
+	case delta < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(delta.Hours()))
+	case delta < 7*24*time.Hour:
+		return fmt.Sprintf("%dd ago", int(delta.Hours()/24))
+	default:
+		return then.Format("2006-01-02")
+	}
+}
+
+func truncateRunes(value string, limit int) string {
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	if limit <= 1 {
+		return "…"
+	}
+	return string(runes[:limit-1]) + "…"
+}

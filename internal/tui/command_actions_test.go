@@ -1,0 +1,131 @@
+package tui
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/transcript"
+)
+
+type compactCommandModel struct{}
+
+func (m *compactCommandModel) Generate(context.Context, []*schema.Message, ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "summary of prior work"}, nil
+}
+
+func (m *compactCommandModel) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "summary of prior work"}}), nil
+}
+
+func runSlashCommandForTest(t *testing.T, app *App, command string) {
+	t.Helper()
+	cmd := app.sendSlashCommand(command)
+	if cmd == nil {
+		t.Fatalf("%s did not start engine action", command)
+	}
+	started, ok := cmd().(engineStartMsg)
+	if !ok {
+		t.Fatalf("%s returned unexpected command message", command)
+	}
+	for event := range started.events {
+		app.handleEngineEvent(event)
+	}
+}
+
+func TestClearCommandClearsEngineViewAndTranscript(t *testing.T) {
+	dir := t.TempDir()
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID: "clear-session", TranscriptDir: filepath.Join(dir, "transcripts"), CWD: dir,
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages([]*schema.Message{{Role: schema.User, Content: "old question"}})
+	if err := eng.GetTranscript().ReplaceWithReplacements(eng.GetMessages(), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	app := New(Config{Engine: eng})
+	app.chat.AppendUser("old question")
+	runSlashCommandForTest(t, app, "/clear")
+
+	if len(eng.GetMessages()) != 0 {
+		t.Fatalf("engine history was not cleared: %#v", eng.GetMessages())
+	}
+	if len(app.chat.items) != 1 {
+		t.Fatalf("expected only clear confirmation in TUI, got %d items", len(app.chat.items))
+	}
+	loaded, err := eng.GetTranscript().LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Messages) != 0 {
+		t.Fatalf("persisted transcript was not cleared: %#v", loaded.Messages)
+	}
+}
+
+func TestCompactCommandRunsEngineCompactionAndReportsCompletion(t *testing.T) {
+	dir := t.TempDir()
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID: "compact-session", TranscriptDir: filepath.Join(dir, "transcripts"), CWD: dir,
+		ChatModel: &compactCommandModel{}, Model: "test-model",
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages([]*schema.Message{
+		{Role: schema.User, Content: strings.Repeat("question ", 200)},
+		{Role: schema.Assistant, Content: strings.Repeat("answer ", 200)},
+	})
+
+	app := New(Config{Engine: eng})
+	runSlashCommandForTest(t, app, "/compact")
+
+	messages := eng.GetMessages()
+	if len(messages) < 2 || messages[0].Extra == nil || messages[0].Extra["subtype"] != "compact_boundary" {
+		t.Fatalf("manual compaction did not replace engine history: %#v", messages)
+	}
+	last, ok := app.chat.items[len(app.chat.items)-1].(*SystemMessage)
+	if !ok || !strings.Contains(last.content, "Conversation compacted") {
+		t.Fatalf("TUI did not report compaction completion: %#v", app.chat.items)
+	}
+}
+
+func TestResumeCommandReloadsEngineAndVisibleTranscript(t *testing.T) {
+	dir := t.TempDir()
+	transcriptDir := filepath.Join(dir, "transcripts")
+	const oldSessionID = "11111111-1111-4111-8111-111111111111"
+	const newSessionID = "22222222-2222-4222-8222-222222222222"
+	recorder := transcript.NewRecorder(oldSessionID, transcriptDir)
+	want := []*schema.Message{
+		{Role: schema.User, Content: "remember this"},
+		{Role: schema.Assistant, Content: "restored answer"},
+	}
+	if err := recorder.ReplaceWithReplacements(want, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID: newSessionID, TranscriptDir: transcriptDir, CWD: dir,
+	})
+	t.Cleanup(eng.Close)
+	app := New(Config{Engine: eng})
+	runSlashCommandForTest(t, app, "/resume "+oldSessionID)
+
+	if eng.SessionID() != oldSessionID {
+		t.Fatalf("resumed session ID = %q", eng.SessionID())
+	}
+	if eng.GetTranscript().SessionID != oldSessionID {
+		t.Fatalf("transcript recorder still targets %q", eng.GetTranscript().SessionID)
+	}
+	if len(app.chat.items) < 3 {
+		t.Fatalf("visible transcript was not restored: %#v", app.chat.items)
+	}
+	if user, ok := app.chat.items[0].(*UserMessage); !ok || user.content != "remember this" {
+		t.Fatalf("first restored item is incorrect: %#v", app.chat.items[0])
+	}
+}

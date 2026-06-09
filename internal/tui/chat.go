@@ -90,6 +90,21 @@ func (c *ChatView) ResetFollow() {
 	c.viewDirty = true
 }
 
+// Reset removes all rendered conversation state while preserving dimensions
+// and styles. It is used by /clear and when replacing the view after /resume.
+func (c *ChatView) Reset() {
+	c.items = nil
+	c.offsetIdx = 0
+	c.offsetLine = 0
+	c.follow = true
+	c.currentAssistant = nil
+	c.currentThinking = nil
+	c.toolsByID = make(map[string]*ToolMessage)
+	c.renderCache = make(map[ChatItem]*renderCacheEntry)
+	c.viewDirty = true
+	c.viewCache = ""
+}
+
 // AppendUser adds a user message to the chat.
 func (c *ChatView) AppendUser(content string) {
 	c.items = append(c.items, &UserMessage{content: content})

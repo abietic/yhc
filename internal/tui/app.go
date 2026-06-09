@@ -17,6 +17,7 @@ import (
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -34,6 +35,7 @@ type AppState int
 const (
 	StateChat AppState = iota
 	StatePermission
+	StateResume
 	StateExpand // dedicated scrollable expand view
 )
 
@@ -66,6 +68,7 @@ type App struct {
 	textarea textarea.Model
 	chat     *ChatView
 	dialog   *PermissionDialog
+	resume   *ResumeDialog
 
 	// Engine
 	engine    *engine.QueryEngine
@@ -75,6 +78,9 @@ type App struct {
 	running   bool // whether a query is in progress
 	cancelFn  contextPkg.CancelFunc
 	queryID   uint64 // monotonically increasing query identifier
+	// pendingCommandAction tracks state-changing slash commands delegated to
+	// QueryEngine so their completion can update the visible transcript.
+	pendingCommandAction commands.CommandAction
 
 	// Spinner
 	spinnerCount int
@@ -123,17 +129,18 @@ func New(cfg Config) *App {
 	commands.RegisterDefaults(cmdReg)
 
 	app := &App{
-		focus:          FocusEditor,
-		state:          StateChat,
-		inputMode:      InputNormal,
-		permMode:       permission.ModeDefault,
-		commandHintIdx: -1,
+		focus:           FocusEditor,
+		state:           StateChat,
+		inputMode:       InputNormal,
+		permMode:        permission.ModeDefault,
+		commandHintIdx:  -1,
 		commandRegistry: cmdReg,
 		keyMap:          km,
 		styles:          styles,
 		textarea:        ta,
 		chat:            NewChatView(),
 		dialog:          NewPermissionDialog(styles),
+		resume:          NewResumeDialog(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
 	}
@@ -316,6 +323,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.dialog.Show(msg.tool, msg.input, msg.sessionScope, msg.responseCh)
 		return a, nil
 
+	case resumeSessionsLoadedMsg:
+		if a.state == StateResume {
+			a.resume.SetSessions(msg.sessions, msg.err)
+		}
+		return a, nil
+
 	case spinnerTickMsg:
 		if a.running {
 			a.spinnerCount++
@@ -379,6 +392,8 @@ func (a *App) View() string {
 	// Overlay dialog if in permission state
 	if a.state == StatePermission {
 		view = a.dialog.Overlay(view, a.width, a.height)
+	} else if a.state == StateResume {
+		view = a.resume.Overlay(view, a.width, a.height)
 	}
 
 	return view
@@ -390,6 +405,11 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		if a.state == StatePermission {
 			a.dialog.ForceClose()
 			a.state = StateChat
+		}
+		if a.state == StateResume {
+			a.resume.Close()
+			a.state = StateChat
+			return nil
 		}
 		if a.running {
 			if a.cancelFn != nil {
@@ -411,6 +431,18 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		done, cmd := a.dialog.HandleKey(msg)
 		if done {
 			a.state = StateChat
+		}
+		return cmd
+	}
+
+	if a.state == StateResume {
+		sessionID, done, cmd := a.resume.HandleKey(msg)
+		if done {
+			a.state = StateChat
+			if sessionID != "" {
+				a.pendingCommandAction = commands.ActionResume
+				return a.startEngineRequest("/resume " + sessionID)
+			}
 		}
 		return cmd
 	}
@@ -732,12 +764,16 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		a.chat.FinishAssistant()
 		a.running = false
 		a.cancelFn = nil
+		if a.pendingCommandAction == commands.ActionClear {
+			a.chat.Reset()
+		}
 		if evt.Message != nil && evt.Message.Content != "" {
 			a.chat.AppendSystem(evt.Message.Content)
 		}
 		if evt.TerminalInfo != nil && evt.TerminalInfo.Err != nil && !strings.HasPrefix(evt.TerminalInfo.Err.Error(), "command:") {
 			a.chat.AppendSystem("Error: " + evt.TerminalInfo.Err.Error())
 		}
+		a.pendingCommandAction = commands.ActionNone
 		return nil
 
 	case engine.EventMaxTurnsReached:
@@ -761,7 +797,11 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		// Model call starting - no-op
 
 	case engine.EventAttachment:
-		// Attachment - no-op
+		if evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil &&
+			evt.AttachmentMessage.Extra["attachment_kind"] == "session_resumed" {
+			a.reloadChatFromEngine()
+			a.chat.AppendSystem(evt.AttachmentMessage.Content)
+		}
 
 	case engine.EventTombstone:
 		// Message removal - no-op
@@ -957,6 +997,11 @@ type permissionRequestMsg struct {
 	input        string
 	sessionScope string
 	responseCh   chan<- PermissionResponse
+}
+
+type resumeSessionsLoadedMsg struct {
+	sessions []session.SessionInfo
+	err      error
 }
 
 // engineBatchMsg carries multiple events drained from the channel in one go.
@@ -1162,6 +1207,20 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				a.quitting = true
 				return nil
 			}
+			switch result.Action {
+			case commands.ActionClear, commands.ActionCompact, commands.ActionResume:
+				if result.Action == commands.ActionResume {
+					sessionID, _ := result.Data["session_id"].(string)
+					if strings.TrimSpace(sessionID) == "" {
+						return a.openResumeSelector()
+					}
+				}
+				a.pendingCommandAction = result.Action
+				if result.Action != commands.ActionClear && result.Output != "" {
+					a.chat.AppendSystem(result.Output)
+				}
+				return a.startEngineRequest(value)
+			}
 			if result.Action == commands.ActionPlanMode {
 				enable, _ := result.Data["enable"].(bool)
 				if enable {
@@ -1244,6 +1303,64 @@ func (a *App) startEngineRequest(prompt string) tea.Cmd {
 		events, _ := a.engine.SubmitMessage(ctx, prompt)
 		return engineStartMsg{events: events, queryID: qid}
 	}
+}
+
+func (a *App) openResumeSelector() tea.Cmd {
+	if a.engine == nil {
+		a.chat.AppendSystem("No engine configured.")
+		return nil
+	}
+	a.state = StateResume
+	a.resume.Show(a.engine.SessionID())
+	eng := a.engine
+	return func() tea.Msg {
+		sessions, err := eng.ListResumableSessions(100)
+		return resumeSessionsLoadedMsg{sessions: sessions, err: err}
+	}
+}
+
+func (a *App) reloadChatFromEngine() {
+	if a.engine == nil {
+		return
+	}
+	a.chat.Reset()
+	for _, msg := range a.engine.GetMessages() {
+		if msg == nil {
+			continue
+		}
+		switch msg.Role {
+		case schema.User:
+			if msg.Extra != nil && msg.Extra["is_meta"] == true {
+				a.chat.AppendSystem(msg.Content)
+			} else if msg.Content != "" {
+				a.chat.AppendUser(msg.Content)
+			}
+		case schema.Assistant:
+			if msg.ReasoningContent != "" {
+				a.chat.StreamThinkingDelta(msg.ReasoningContent)
+				a.chat.FinishThinking()
+			}
+			if msg.Content != "" {
+				a.chat.AppendOrUpdateAssistant(msg.Content)
+				a.chat.FinishAssistant()
+			}
+			for _, tc := range msg.ToolCalls {
+				a.chat.AppendOrUpdateTool(tc.ID, tc.Function.Name, tc.Function.Arguments)
+			}
+		case schema.Tool:
+			isError := msg.Extra != nil && msg.Extra["is_error"] == true
+			if isError {
+				a.chat.UpdateToolError(msg.ToolCallID, msg.ToolName, msg.Content)
+			} else {
+				a.chat.UpdateToolResult(msg.ToolCallID, msg.ToolName, msg.Content)
+			}
+		case schema.System:
+			if msg.Content != "" {
+				a.chat.AppendSystem(msg.Content)
+			}
+		}
+	}
+	a.chat.ResetFollow()
 }
 
 func (a *App) togglePlanMode() {

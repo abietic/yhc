@@ -340,7 +340,14 @@ func (e *QueryEngine) SubmitMessage(
 		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionClear {
 			e.mu.Lock()
 			e.messages = make([]*schema.Message, 0)
+			e.contentReplacementState = NewContentReplacementState()
+			e.fileStateCache = NewFileStateCache()
 			e.mu.Unlock()
+			if err := e.transcript.ReplaceWithReplacements(nil, nil); err != nil {
+				processed.CommandResult.Output = fmt.Sprintf("Conversation cleared, but transcript reset failed: %v", err)
+			} else {
+				_ = e.transcript.Flush()
+			}
 		}
 
 		// Handle /compact — trigger manual compaction.
@@ -354,13 +361,22 @@ func (e *QueryEngine) SubmitMessage(
 				ModelName:                 e.config.Model,
 				SuppressFollowUpQuestions: true,
 			}
-			if result, err := compact.BuildLLMAutoCompact(ctx, msgs, preTokens, opts); err == nil && result != nil {
+			if len(msgs) == 0 {
+				processed.CommandResult.Output = "Nothing to compact."
+			} else if result, err := compact.BuildLLMAutoCompact(ctx, msgs, preTokens, opts); err != nil {
+				processed.CommandResult.Output = fmt.Sprintf("Compaction failed: %v", err)
+			} else if result != nil {
 				compacted := compact.BuildPostCompactMessages(result)
 				e.mu.Lock()
 				e.messages = compacted
 				e.mu.Unlock()
 				_ = e.transcript.ReplaceWithReplacements(compacted, e.replacementRecords())
 				_ = e.transcript.Flush()
+				processed.CommandResult.Output = fmt.Sprintf(
+					"Conversation compacted (~%d to ~%d tokens).",
+					result.PreCompactTokenCount,
+					result.PostCompactTokenCount,
+				)
 			}
 		}
 
