@@ -92,7 +92,8 @@ type App struct {
 	draft      string
 
 	// Quit
-	quitting bool
+	quitting  bool
+	lastCtrlC time.Time // for double-press exit
 
 	// Expand view state
 	expandContent string   // full expanded content
@@ -375,6 +376,19 @@ func (a *App) View() string {
 			sections = append(sections, spinnerLine)
 		}
 
+		// Command hints above editor (reference: suggestions overlay above input)
+		if hints := a.renderCommandHints(); hints != "" {
+			boxStyle := lipgloss.NewStyle().
+				Border(lipgloss.RoundedBorder()).
+				BorderForeground(lipgloss.Color("#525252")).
+				Padding(0, 1)
+			boxWidth := a.layout.width - 2
+			if boxWidth < 20 {
+				boxWidth = 20
+			}
+			sections = append(sections, boxStyle.Width(boxWidth).Render(hints))
+		}
+
 		// Editor (bordered input box)
 		sections = append(sections, a.renderEditor())
 
@@ -417,7 +431,13 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 			a.chat.AppendSystem("Request interrupted.")
 			return nil
 		}
-		a.quitting = true
+		// Double Ctrl+C to quit when idle (reference behavior)
+		if time.Since(a.lastCtrlC) < 500*time.Millisecond {
+			a.quitting = true
+			return nil
+		}
+		a.lastCtrlC = time.Now()
+		a.chat.AppendSystem("Press Ctrl+C again to exit")
 		return nil
 	}
 
@@ -484,6 +504,14 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		a.inputMode = InputNormal
 		a.commandHints = nil
 		a.commandHintIdx = -1
+		return nil
+
+	case msg.String() == "esc" && a.inputMode == InputNormal:
+		// Normal mode: escape clears input (reference behavior)
+		if a.textarea.Value() != "" {
+			a.textarea.Reset()
+			return nil
+		}
 		return nil
 
 	case msg.String() == "backspace" && a.inputMode == InputShell && a.textarea.Value() == "":
@@ -889,10 +917,6 @@ func (a *App) renderEditor() string {
 	}
 	editor := a.styles.EditorBorder.Width(borderWidth).Render(inner)
 
-	// Render command hints BELOW the bordered input
-	if hints := a.renderCommandHints(); hints != "" {
-		editor += "\n" + a.styles.Subtle.Render(hints)
-	}
 	return editor
 }
 

@@ -81,9 +81,9 @@ func TestCommandModeShowsHintsInEditor(t *testing.T) {
 	app.inputMode = InputCommand
 	app.textarea.SetValue("/h")
 	app.updateCommandHints()
-	view := stripANSIForTest(app.renderEditor())
+	view := stripANSIForTest(app.View())
 	if !strings.Contains(view, "/help") || !strings.Contains(view, "List available commands") {
-		t.Fatalf("expected command hint popup in editor, got %q", view)
+		t.Fatalf("expected command hint popup in view, got %q", view)
 	}
 }
 
