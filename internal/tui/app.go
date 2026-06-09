@@ -492,7 +492,7 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		case "!", "$":
 			a.inputMode = InputShell
 			a.textarea.SetValue("")
-			a.textarea.Prompt = "$ "
+			a.textarea.Prompt = "" // prompt rendered externally in renderEditor()
 			a.updateCommandHints()
 			return nil
 		}
@@ -905,8 +905,17 @@ func (a *App) renderHeader() string {
 }
 
 func (a *App) renderEditor() string {
-	// Reference: bordered input box (round border) with ❯ prompt
-	prompt := a.styles.EditorPrompt.Render("❯")
+	// Prompt character: ❯ in normal/command mode, $ in shell mode
+	// Dims when model is running (reference behavior)
+	promptChar := "❯"
+	promptStyle := a.styles.EditorPrompt
+	if a.inputMode == InputShell {
+		promptChar = "$"
+	}
+	if a.running {
+		promptStyle = a.styles.Subtle
+	}
+	prompt := promptStyle.Render(promptChar)
 	content := a.textarea.View()
 	inner := prompt + " " + content
 
@@ -925,7 +934,7 @@ func (a *App) renderStatus() string {
 
 	// Mode indicator (left side)
 	if a.running {
-		// Status bar just shows mode — spinner with verb is rendered separately above editor
+		parts = append(parts, a.styles.ToolSuccess.Render("●")+" running")
 	} else {
 		switch a.permMode {
 		case permission.ModePlan:
