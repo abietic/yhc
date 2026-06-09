@@ -171,6 +171,157 @@ func TestAgentRunnerPersistsAgentOutputForTaskOutput(t *testing.T) {
 	}
 }
 
+func TestAgentRunnerRunAgentBackgroundRegistersLifecycleState(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		close(entered)
+		<-release
+		return &AgentExecResult{Result: "background done"}, nil
+	}})
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "background lifecycle",
+		Description: "Background lifecycle",
+		ToolUseID:   "toolu_background",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	if agent.ID == "" {
+		t.Fatal("expected stable background agent id")
+	}
+	if agent.OutputFile == "" {
+		t.Fatal("expected output file metadata at launch")
+	}
+
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("executor was not entered")
+	}
+
+	snapshot, ok := runner.GetAgentSnapshot(agent.ID)
+	if !ok {
+		t.Fatalf("expected background agent %q to be registered", agent.ID)
+	}
+	if snapshot.Status != "running" {
+		t.Fatalf("expected running status while background executor is blocked, got %q", snapshot.Status)
+	}
+	if snapshot.Description != "Background lifecycle" {
+		t.Fatalf("expected description to be recorded, got %q", snapshot.Description)
+	}
+	if snapshot.ToolUseID != "toolu_background" {
+		t.Fatalf("expected tool use id to be recorded, got %q", snapshot.ToolUseID)
+	}
+	if snapshot.OutputFile != agent.OutputFile {
+		t.Fatalf("expected launch output file %q, got %q", agent.OutputFile, snapshot.OutputFile)
+	}
+
+	close(release)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+}
+
+func TestAgentRunnerRunAgentBackgroundPersistsFinalOutput(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		return &AgentExecResult{Result: "persisted background output"}, nil
+	}})
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{Task: "persist", Description: "Persist"})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	snapshot := waitForAgentStatus(t, runner, agent.ID, "completed")
+
+	data, err := os.ReadFile(snapshot.OutputFile)
+	if err != nil {
+		t.Fatalf("read output file: %v", err)
+	}
+	if string(data) != "persisted background output" {
+		t.Fatalf("unexpected persisted background output: %q", string(data))
+	}
+	if snapshot.Result != "persisted background output" {
+		t.Fatalf("expected stored background result, got %q", snapshot.Result)
+	}
+	if snapshot.OutputOffset != int64(len(data)) {
+		t.Fatalf("expected output offset %d, got %d", len(data), snapshot.OutputOffset)
+	}
+}
+
+func TestAgentRunnerRunAgentBackgroundMarksFailedOnExecutorError(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	executorErr := errors.New("background executor failed")
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		return nil, executorErr
+	}})
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{Task: "fail", Description: "Fail"})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned launch error: %v", err)
+	}
+	snapshot := waitForAgentStatus(t, runner, agent.ID, "failed")
+	if !errors.Is(snapshot.Error, executorErr) {
+		t.Fatalf("expected stored executor error, got %v", snapshot.Error)
+	}
+	if snapshot.Result != "" {
+		t.Fatalf("expected no success result on failure, got %q", snapshot.Result)
+	}
+	if snapshot.CompletedAt.IsZero() {
+		t.Fatal("expected completed time on background failure")
+	}
+}
+
+func TestAgentToolBackgroundResponseIncludesAgentIDAndOutputFile(t *testing.T) {
+	oldRunner := DefaultAgentRunner
+	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
+
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		close(entered)
+		<-release
+		return &AgentExecResult{Result: "tool background done"}, nil
+	}})
+	DefaultAgentRunner = runner
+
+	resp, err := AgentTool().Execute(`{"description":"Tool background","prompt":"run in background","run_in_background":true}`)
+	if err != nil {
+		t.Fatalf("AgentTool background Execute returned error: %v", err)
+	}
+	agentID := responseValue(t, resp, "Agent ID")
+	outputFile := responseValue(t, resp, "Output file")
+	if agentID == "" {
+		t.Fatalf("expected response to include Agent ID, got:\n%s", resp)
+	}
+	if outputFile == "" {
+		t.Fatalf("expected response to include output file, got:\n%s", resp)
+	}
+
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("executor was not entered")
+	}
+	snapshot, ok := runner.GetAgentSnapshot(agentID)
+	if !ok {
+		t.Fatalf("expected response agent id %q to identify tracked lifecycle state", agentID)
+	}
+	if snapshot.OutputFile != outputFile {
+		t.Fatalf("expected response output file %q, got tracked %q", outputFile, snapshot.OutputFile)
+	}
+
+	close(release)
+	waitForAgentStatus(t, runner, agentID, "completed")
+}
+
 func onlyTrackedAgent(t *testing.T, runner *AgentRunner) *RunningAgent {
 	t.Helper()
 	runner.mu.RLock()
@@ -187,4 +338,37 @@ func onlyTrackedAgent(t *testing.T, runner *AgentRunner) *RunningAgent {
 	}
 	t.Fatal("unreachable")
 	return nil
+}
+
+func waitForAgentStatus(t *testing.T, runner *AgentRunner, agentID, status string) RunningAgent {
+	t.Helper()
+	deadline := time.After(time.Second)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-deadline:
+			snapshot, ok := runner.GetAgentSnapshot(agentID)
+			if !ok {
+				t.Fatalf("agent %q was not registered", agentID)
+			}
+			t.Fatalf("timed out waiting for status %q, got %q", status, snapshot.Status)
+		case <-ticker.C:
+			snapshot, ok := runner.GetAgentSnapshot(agentID)
+			if ok && snapshot.Status == status {
+				return snapshot
+			}
+		}
+	}
+}
+
+func responseValue(t *testing.T, response, key string) string {
+	t.Helper()
+	prefix := key + ": "
+	for _, line := range strings.Split(response, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		}
+	}
+	return ""
 }

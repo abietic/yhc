@@ -118,6 +118,27 @@ func (r *AgentRunner) GetAgent(id string) (*RunningAgent, bool) {
 	return agent, ok
 }
 
+// GetAgentSnapshot retrieves a copy of a running or completed agent by ID.
+// Callers should prefer this over GetAgent when they only need to inspect
+// lifecycle metadata because the returned value is safe to read without
+// holding the agent's internal mutex.
+func (r *AgentRunner) GetAgentSnapshot(id string) (RunningAgent, bool) {
+	r.mu.RLock()
+	agent, ok := r.activeAgents[id]
+	r.mu.RUnlock()
+	if !ok {
+		return RunningAgent{}, false
+	}
+
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	snapshot := *agent
+	snapshot.Messages = append([]*schema.Message(nil), agent.Messages...)
+	snapshot.cancel = nil
+	snapshot.mu = sync.Mutex{}
+	return snapshot, true
+}
+
 // ActiveCount returns the number of currently running agents.
 func (r *AgentRunner) ActiveCount() int {
 	r.mu.RLock()
@@ -138,30 +159,49 @@ func (r *AgentRunner) ActiveCount() int {
 // completion, and returns the result. The execution is synchronous within
 // the caller's goroutine (the parent tool call blocks until the sub-agent finishes).
 func RunAgent(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (*AgentExecResult, error) {
-	if runner == nil {
-		return nil, fmt.Errorf("agent_runner: runner is nil")
+	running, executor, agentCtx, cancel, err := runner.launchAgent(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	result, err := executor.ExecuteAgent(agentCtx, opts)
+	return finishAgentExecution(running, agentCtx, cancel, result, err)
+}
+
+// RunAgentBackground registers a sub-agent lifecycle entry, starts execution in
+// a goroutine, and returns the registered lifecycle metadata immediately.
+func RunAgentBackground(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (RunningAgent, error) {
+	running, executor, agentCtx, cancel, err := runner.launchAgent(ctx, opts)
+	if err != nil {
+		return RunningAgent{}, err
+	}
+	snapshot, _ := runner.GetAgentSnapshot(running.ID)
+
+	go func() {
+		result, execErr := executor.ExecuteAgent(agentCtx, opts)
+		_, _ = finishAgentExecution(running, agentCtx, cancel, result, execErr)
+	}()
+
+	return snapshot, nil
+}
+
+func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*RunningAgent, AgentExecutor, context.Context, context.CancelFunc, error) {
+	if r == nil {
+		return nil, nil, nil, nil, fmt.Errorf("agent_runner: runner is nil")
 	}
 
-	// Retrieve the executor under read lock.
-	runner.mu.RLock()
-	executor := runner.executor
-	runner.mu.RUnlock()
-
+	r.mu.RLock()
+	executor := r.executor
+	r.mu.RUnlock()
 	if executor == nil {
-		return nil, fmt.Errorf("agent_runner: no executor registered")
+		return nil, nil, nil, nil, fmt.Errorf("agent_runner: no executor registered")
 	}
 
-	// Check concurrency limit.
-	if runner.ActiveCount() >= runner.maxAgents {
-		return nil, fmt.Errorf("agent_runner: max concurrent agents reached (%d)", runner.maxAgents)
+	if r.ActiveCount() >= r.maxAgents {
+		return nil, nil, nil, nil, fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
 	}
 
-	// Create a cancellable context for this sub-agent.
 	agentCtx, cancel := context.WithCancel(ctx)
-
-	// Build the RunningAgent entry.
 	agentID := uuid.New().String()
-	outputFile := runner.agentOutputPath(agentID)
 	running := &RunningAgent{
 		ID:          agentID,
 		Type:        "local_agent",
@@ -169,36 +209,31 @@ func RunAgent(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (
 		Description: firstNonEmpty(opts.Description, opts.Task),
 		ToolUseID:   opts.ToolUseID,
 		Status:      "running",
-		Messages:    make([]*schema.Message, 0),
-		StartedAt:   time.Now(),
-		OutputFile:  outputFile,
-		cancel:      cancel,
+		Messages: []*schema.Message{{
+			Role:    schema.User,
+			Content: opts.Task,
+		}},
+		StartedAt:  time.Now(),
+		OutputFile: r.agentOutputPath(agentID),
+		cancel:     cancel,
 	}
 
-	// Register in the active map.
-	runner.mu.Lock()
-	runner.activeAgents[agentID] = running
-	runner.mu.Unlock()
+	r.mu.Lock()
+	r.activeAgents[agentID] = running
+	r.mu.Unlock()
 
-	// Add the initial user message to the conversation history.
+	return running, executor, agentCtx, cancel, nil
+}
+
+func finishAgentExecution(running *RunningAgent, agentCtx context.Context, cancel context.CancelFunc, result *AgentExecResult, err error) (*AgentExecResult, error) {
 	running.mu.Lock()
-	running.Messages = append(running.Messages, &schema.Message{
-		Role:    schema.User,
-		Content: opts.Task,
-	})
-	running.mu.Unlock()
-
-	// Execute the sub-agent query loop.
-	result, err := executor.ExecuteAgent(agentCtx, opts)
-
-	// Update the running agent state based on outcome.
-	running.mu.Lock()
+	wasAborted := running.Status == "aborted"
 	running.CompletedAt = time.Now()
 	if err != nil {
 		running.Status = "failed"
 		running.Error = err
 		// Check if it was a context cancellation (abort).
-		if ctx.Err() != nil {
+		if agentCtx.Err() != nil || wasAborted {
 			running.Status = "aborted"
 		}
 	} else {
