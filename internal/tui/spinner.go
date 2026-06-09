@@ -44,9 +44,30 @@ const (
 // SpinnerState tracks contextual spinner information matching the reference
 // SpinnerWithVerb component (verb text + elapsed time).
 type SpinnerState struct {
-	Mode      SpinnerMode
-	StartTime time.Time
-	ToolName  string // populated when Mode == SpinnerToolUse
+	Mode          SpinnerMode
+	StartTime     time.Time
+	ToolName      string    // populated when Mode == SpinnerToolUse
+	LastEventTime time.Time // last streaming event; zero means use StartTime
+}
+
+// stallThreshold is the duration after which spinner indicates inactivity.
+const stallThreshold = 30 * time.Second
+
+// RecordEvent updates the last event timestamp (call on each streaming delta or tool result).
+func (s *SpinnerState) RecordEvent() {
+	s.LastEventTime = time.Now()
+}
+
+// IsStalled returns true if no events have been received for stallThreshold.
+func (s *SpinnerState) IsStalled() bool {
+	ref := s.LastEventTime
+	if ref.IsZero() {
+		ref = s.StartTime
+	}
+	if ref.IsZero() {
+		return false
+	}
+	return time.Since(ref) >= stallThreshold
 }
 
 // Text returns the contextual verb string for the current mode.

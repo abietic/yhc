@@ -642,6 +642,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 	case engine.EventAssistant:
 		if evt.AssistantMessage != nil {
 			// Complete assistant message (non-streaming path)
+			a.spinnerState.RecordEvent()
 			if evt.AssistantMessage.ReasoningContent != "" {
 				a.chat.StreamThinkingDelta(evt.AssistantMessage.ReasoningContent)
 				a.chat.FinishThinking()
@@ -660,6 +661,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 			}
 		} else if evt.Message != nil {
 			// Streaming delta — accumulate, don't replace
+			a.spinnerState.RecordEvent()
 			if evt.Message.ReasoningContent != "" {
 				a.chat.StreamThinkingDelta(evt.Message.ReasoningContent)
 			}
@@ -679,6 +681,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 
 	case engine.EventStream:
 		if evt.StreamEvent != nil {
+			a.spinnerState.RecordEvent()
 			if evt.StreamEvent.ReasoningContent != "" {
 				a.chat.StreamThinkingDelta(evt.StreamEvent.ReasoningContent)
 			}
@@ -689,6 +692,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		}
 
 	case engine.EventToolResult:
+		a.spinnerState.RecordEvent()
 		toolCallID := ""
 		name := "tool"
 		content := ""
@@ -718,7 +722,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		}
 
 	case engine.EventCompactBoundary:
-		a.chat.AppendSystem("context compacted")
+		a.chat.AppendSystem("Conversation compacted (ctrl+o for history)")
 
 	case engine.EventUserInterruption:
 		a.chat.FinishAssistant()
@@ -933,11 +937,21 @@ func (a *App) renderSpinner() string {
 		return ""
 	}
 	frame := spinnerFrame(a.spinnerCount)
-	icon := a.styles.ToolRunning.Render(frame)
 
 	verb := a.spinnerState.Text()
 	dur := a.spinnerState.Duration()
 
+	// Stall detection: after 30s of no events, change appearance
+	if a.spinnerState.IsStalled() {
+		icon := a.styles.Subtle.Render(frame)
+		line := icon + " " + a.styles.Subtle.Render(verb+" (waiting)")
+		if dur != "" {
+			line += "  " + a.styles.Subtle.Render(dur)
+		}
+		return "  " + line
+	}
+
+	icon := a.styles.ToolRunning.Render(frame)
 	line := icon + " " + verb
 	if dur != "" {
 		line += "  " + a.styles.Subtle.Render(dur)
