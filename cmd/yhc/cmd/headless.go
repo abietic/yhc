@@ -46,6 +46,11 @@ func runHeadless(ctx context.Context, prompt string) error {
 	}
 
 	eng := engine.NewQueryEngine(engineCfg)
+	defer eng.Close()
+	defer printResumeHint(os.Stderr, eng)
+	if err := resumeConfiguredSession(ctx, eng); err != nil {
+		return err
+	}
 
 	events, _ := eng.SubmitMessage(ctx, prompt)
 	for evt := range events {

@@ -1,8 +1,11 @@
 package cmd
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 
+	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/permission"
 )
@@ -60,5 +63,28 @@ func TestResolvePermissionMode(t *testing.T) {
 				t.Fatalf("resolvePermissionMode() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPrintResumeHintUsesExecutableResumeCommand(t *testing.T) {
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID: "session-test-123",
+		CWD:       t.TempDir(),
+	})
+	t.Cleanup(eng.Close)
+
+	var output bytes.Buffer
+	printResumeHint(&output, eng)
+	if !strings.Contains(output.String(), "eino-agent resume session-test-123") {
+		t.Fatalf("resume hint = %q", output.String())
+	}
+}
+
+func TestResumeCommandAcceptsSessionID(t *testing.T) {
+	if err := resumeCmd.Args(resumeCmd, []string{"session-test-123"}); err != nil {
+		t.Fatalf("resume command rejected session ID: %v", err)
+	}
+	if err := resumeCmd.Args(resumeCmd, nil); err == nil {
+		t.Fatal("resume command accepted missing session ID")
 	}
 }

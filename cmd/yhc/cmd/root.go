@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -20,7 +21,6 @@ import (
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/queue"
-	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/tasks"
 	"github.com/abietic/yhc/internal/tui"
 	"github.com/abietic/yhc/tools"
@@ -46,6 +46,16 @@ var rootCmd = &cobra.Command{
 	RunE:  runRoot,
 }
 
+var resumeCmd = &cobra.Command{
+	Use:   "resume <session-id>",
+	Short: "Resume a previous session",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		resumeFlag = args[0]
+		return runTUI(cmd.Context())
+	},
+}
+
 func init() {
 	// Persistent flags (inherited by subcommands like "serve acp")
 	rootCmd.PersistentFlags().StringVar(&providerFlag, "provider", "", "Model provider (openai, claude, gemini, ark, deepseek)")
@@ -61,6 +71,7 @@ func init() {
 	rootCmd.Flags().StringVar(&resumeFlag, "resume", "", "Resume a previous session by ID")
 
 	rootCmd.AddCommand(serveCmd)
+	rootCmd.AddCommand(resumeCmd)
 }
 
 // Execute runs the root command.
@@ -96,9 +107,11 @@ func runTUI(ctx context.Context) error {
 
 	engineCfg.CanUseTool = app.MakeCanUseToolFn()
 	eng := engine.NewQueryEngine(engineCfg)
+	defer eng.Close()
+	defer printResumeHint(os.Stderr, eng)
 
-	if msgs := loadResumedMessages(ctx); msgs != nil {
-		eng.SetResumedMessages(msgs)
+	if err := resumeConfiguredSession(ctx, eng); err != nil {
+		return err
 	}
 
 	app.SetEngine(eng)
@@ -119,8 +132,10 @@ func runPlainREPL(ctx context.Context) error {
 	}
 
 	eng := engine.NewQueryEngine(engineCfg)
-	if msgs := loadResumedMessages(ctx); msgs != nil {
-		eng.SetResumedMessages(msgs)
+	defer eng.Close()
+	defer printResumeHint(os.Stderr, eng)
+	if err := resumeConfiguredSession(ctx, eng); err != nil {
+		return err
 	}
 
 	cmdRegistry := commands.NewRegistry()
@@ -368,21 +383,23 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, error) {
 	return engineCfg, provCfg, nil
 }
 
-func loadResumedMessages(ctx context.Context) []*schema.Message {
+func resumeConfiguredSession(ctx context.Context, eng *engine.QueryEngine) error {
 	if resumeFlag == "" {
 		return nil
 	}
-	resumed, err := session.ResumeSession(ctx, session.ResumeOptions{
-		SessionID:        resumeFlag,
-		ProjectDir:       mustCwd(),
-		ValidateMessages: true,
-	})
+	resumed, err := eng.ResumeSession(ctx, resumeFlag)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Resume error: %v\n", err)
-		return nil
+		return fmt.Errorf("resume session %s: %w", resumeFlag, err)
 	}
 	fmt.Fprintf(os.Stderr, "Resumed session %s (%d messages)\n", resumed.SessionID, len(resumed.Messages))
-	return resumed.Messages
+	return nil
+}
+
+func printResumeHint(w io.Writer, eng *engine.QueryEngine) {
+	if w == nil || eng == nil || eng.SessionID() == "" {
+		return
+	}
+	fmt.Fprintf(w, "\nResume this session with:\n  eino-agent resume %s\n", eng.SessionID())
 }
 
 func mustCwd() string {
