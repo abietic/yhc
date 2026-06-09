@@ -34,6 +34,7 @@ type Styles struct {
 
 	// General
 	Subtle lipgloss.Style
+	Dim    lipgloss.Style // secondary/faint text (lighter than Subtle)
 	Bold   lipgloss.Style
 	Error  lipgloss.Style
 }
@@ -106,6 +107,7 @@ func defaultStyles() Styles {
 			Foreground(inactive),
 
 		Subtle: lipgloss.NewStyle().Foreground(subtle),
+		Dim:    lipgloss.NewStyle().Foreground(inactive).Faint(true),
 		Bold:   lipgloss.NewStyle().Bold(true),
 		Error:  lipgloss.NewStyle().Foreground(red),
 	}

@@ -86,10 +86,11 @@ func TestCompactCommandRunsEngineCompactionAndReportsCompletion(t *testing.T) {
 	if len(messages) < 2 || messages[0].Extra == nil || messages[0].Extra["subtype"] != "compact_boundary" {
 		t.Fatalf("manual compaction did not replace engine history: %#v", messages)
 	}
-	last, ok := app.chat.items[len(app.chat.items)-1].(*SystemMessage)
-	if !ok || !strings.Contains(last.content, "Conversation compacted") {
+	last, ok := app.chat.items[len(app.chat.items)-1].(*CompactBoundaryMessage)
+	if !ok {
 		t.Fatalf("TUI did not report compaction completion: %#v", app.chat.items)
 	}
+	_ = last
 }
 
 func TestResumeCommandReloadsEngineAndVisibleTranscript(t *testing.T) {

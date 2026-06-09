@@ -118,6 +118,12 @@ func (c *ChatView) AppendSystem(content string) {
 	c.viewDirty = true
 }
 
+// AppendCompactBoundary adds a compact boundary marker with dedicated styling.
+func (c *ChatView) AppendCompactBoundary(stats string) {
+	c.items = append(c.items, &CompactBoundaryMessage{stats: stats})
+	c.viewDirty = true
+}
+
 // FinishAssistant marks the current assistant message as finished.
 func (c *ChatView) FinishAssistant() {
 	if c.currentAssistant != nil {
@@ -821,6 +827,23 @@ func (m *SystemMessage) Render(width int, styles Styles) string {
 
 func (m *SystemMessage) Finished() bool  { return true }
 func (m *SystemMessage) Version() uint64 { return 1 }
+
+// CompactBoundaryMessage represents a compaction boundary with dedicated styling.
+// Rendered as: ✻ Conversation compacted (ctrl+o for history)
+type CompactBoundaryMessage struct {
+	stats string // optional stats like "42 messages compacted"
+}
+
+func (m *CompactBoundaryMessage) Render(width int, styles Styles) string {
+	line := "✻ Conversation compacted (ctrl+o for history)"
+	if m.stats != "" {
+		line += "\n  " + styles.Dim.Render(m.stats)
+	}
+	return styles.Dim.Render(line)
+}
+
+func (m *CompactBoundaryMessage) Finished() bool  { return true }
+func (m *CompactBoundaryMessage) Version() uint64 { return 1 }
 
 // ToolStatus represents the state of a tool execution.
 type ToolStatus int

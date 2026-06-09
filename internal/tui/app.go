@@ -750,7 +750,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		}
 
 	case engine.EventCompactBoundary:
-		a.chat.AppendSystem("Conversation compacted (ctrl+o for history)")
+		a.chat.AppendCompactBoundary("")
 
 	case engine.EventUserInterruption:
 		a.chat.FinishAssistant()
@@ -767,7 +767,11 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 			a.chat.Reset()
 		}
 		if evt.Message != nil && evt.Message.Content != "" {
-			a.chat.AppendSystem(evt.Message.Content)
+			if a.pendingCommandAction == commands.ActionCompact {
+				a.chat.AppendCompactBoundary(evt.Message.Content)
+			} else {
+				a.chat.AppendSystem(evt.Message.Content)
+			}
 		}
 		if evt.TerminalInfo != nil && evt.TerminalInfo.Err != nil && !strings.HasPrefix(evt.TerminalInfo.Err.Error(), "command:") {
 			a.chat.AppendSystem("Error: " + evt.TerminalInfo.Err.Error())
