@@ -571,6 +571,28 @@ var modelTable = map[string]*ModelCapabilities{
 	// =========================================================================
 	// DeepSeek
 	// =========================================================================
+	"deepseek-v4-pro": {
+		Name:               "deepseek-v4-pro",
+		ContextWindow:      1000000,
+		MaxOutputTokens:    384000,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   true,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.000000435, // $0.435/Mtok cache miss
+		CostPerOutputToken: 0.00000087,  // $0.87/Mtok
+	},
+	"deepseek-v4-flash": {
+		Name:               "deepseek-v4-flash",
+		ContextWindow:      1000000,
+		MaxOutputTokens:    384000,
+		SupportsImages:     false,
+		SupportsPDFs:       false,
+		SupportsThinking:   true,
+		IsFirstParty:       false,
+		CostPerInputToken:  0.00000014, // $0.14/Mtok cache miss
+		CostPerOutputToken: 0.00000028, // $0.28/Mtok
+	},
 	"deepseek-v3": {
 		Name:               "deepseek-v3",
 		ContextWindow:      128000,
@@ -709,19 +731,17 @@ func GetCapabilities(modelName string) *ModelCapabilities {
 	}
 
 	normalized := strings.ToLower(strings.TrimSpace(modelName))
-
-	// Strip [1m] / [2m] suffixes used for extended context markers
-	normalized = stripContextSuffix(normalized)
+	normalized, explicitContextWindow := splitContextSuffix(normalized)
 
 	// 1. Exact match
 	if cap, ok := modelTable[normalized]; ok {
-		return cap
+		return withExplicitContextWindow(cap, explicitContextWindow)
 	}
 
 	// 2. Alias resolution
 	if canonical, ok := aliases[normalized]; ok {
 		if cap, ok := modelTable[canonical]; ok {
-			return cap
+			return withExplicitContextWindow(cap, explicitContextWindow)
 		}
 	}
 
@@ -736,7 +756,7 @@ func GetCapabilities(modelName string) *ModelCapabilities {
 		}
 	}
 	if bestMatch != nil {
-		return bestMatch
+		return withExplicitContextWindow(bestMatch, explicitContextWindow)
 	}
 
 	// 4. Reverse substring: check if any key contains the input
@@ -748,12 +768,15 @@ func GetCapabilities(modelName string) *ModelCapabilities {
 		}
 	}
 	if bestMatch != nil {
-		return bestMatch
+		return withExplicitContextWindow(bestMatch, explicitContextWindow)
 	}
 
 	// 5. Return default for unknown models
 	result := defaultCapabilities
 	result.Name = modelName
+	if explicitContextWindow > 0 {
+		result.ContextWindow = explicitContextWindow
+	}
 	return &result
 }
 
@@ -767,13 +790,31 @@ func MaxOutputTokens(modelName string) int {
 	return GetCapabilities(modelName).MaxOutputTokens
 }
 
-// stripContextSuffix removes [1m] or [2m] suffixes from model names.
-func stripContextSuffix(name string) string {
-	if idx := strings.Index(name, "["); idx > 0 {
-		suffix := name[idx:]
-		if suffix == "[1m]" || suffix == "[2m]" {
-			return strings.TrimSpace(name[:idx])
+// splitContextSuffix removes an explicit extended-context marker from a model
+// name and returns its token count. The marker is provider-neutral: it is a
+// local capability override and must not be limited to Anthropic models.
+func splitContextSuffix(name string) (string, int) {
+	trimmed := strings.TrimSpace(name)
+	lower := strings.ToLower(trimmed)
+	for suffix, window := range map[string]int{"[1m]": 1000000, "[2m]": 2000000} {
+		if strings.HasSuffix(lower, suffix) {
+			return strings.TrimSpace(trimmed[:len(trimmed)-len(suffix)]), window
 		}
 	}
-	return name
+	return trimmed, 0
+}
+
+func withExplicitContextWindow(cap *ModelCapabilities, window int) *ModelCapabilities {
+	if window <= 0 {
+		return cap
+	}
+	result := *cap
+	result.ContextWindow = window
+	return &result
+}
+
+// stripContextSuffix removes [1m] or [2m] suffixes from model names.
+func stripContextSuffix(name string) string {
+	base, _ := splitContextSuffix(name)
+	return base
 }

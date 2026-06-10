@@ -141,6 +141,18 @@ func TestGetEffectiveContextWindowSizeModelLookup(t *testing.T) {
 		t.Fatalf("expected 128000 for GPT-4-Turbo, got %d", got)
 	}
 
+	// DeepSeek V4 advertises a native provider-neutral 1M context window.
+	got = GetEffectiveContextWindowSize("deepseek-v4-pro")
+	if got != 1000000 {
+		t.Fatalf("expected 1000000 for deepseek-v4-pro, got %d", got)
+	}
+
+	// Explicit context suffixes apply to any provider, not only Anthropic.
+	got = GetEffectiveContextWindowSize("custom-provider-model[1m]")
+	if got != 1000000 {
+		t.Fatalf("expected explicit provider-neutral 1M window, got %d", got)
+	}
+
 	// Unknown model falls back to default
 	got = GetEffectiveContextWindowSize("unknown-model-xyz")
 	if got != defaultEffectiveContextWindow {

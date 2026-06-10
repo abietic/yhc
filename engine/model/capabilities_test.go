@@ -58,6 +58,15 @@ func TestGetCapabilities_KnownModel(t *testing.T) {
 			wantFirstParty: false,
 		},
 		{
+			name:           "deepseek-v4-pro",
+			model:          "deepseek-v4-pro",
+			wantContext:    1000000,
+			wantMaxOutput:  384000,
+			wantImages:     false,
+			wantThinking:   true,
+			wantFirstParty: false,
+		},
+		{
 			name:           "claude-3-5-haiku-20241022",
 			model:          "claude-3-5-haiku-20241022",
 			wantContext:    200000,
@@ -150,10 +159,22 @@ func TestGetCapabilities_PartialNameMatching(t *testing.T) {
 			wantOutput:  64000,
 		},
 		{
-			name:        "with 1m suffix stripped",
+			name:        "explicit 1m suffix overrides base capability",
 			input:       "claude-opus-4-6[1m]",
-			wantContext: 200000,
+			wantContext: 1000000,
 			wantOutput:  128000,
+		},
+		{
+			name:        "provider-prefixed deepseek v4 pro",
+			input:       "agenticdeepseek:deepseek-v4-pro",
+			wantContext: 1000000,
+			wantOutput:  384000,
+		},
+		{
+			name:        "unknown non-anthropic model with explicit 1m suffix",
+			input:       "vendor-new-model[1m]",
+			wantContext: 1000000,
+			wantOutput:  32000,
 		},
 		{
 			name:        "deepseek alias",
@@ -182,6 +203,9 @@ func TestContextWindow(t *testing.T) {
 	}
 	if got := ContextWindow("gemini-2.0-flash"); got != 1000000 {
 		t.Errorf("ContextWindow(gemini-2.0-flash) = %d, want 1000000", got)
+	}
+	if got := ContextWindow("deepseek-v4-pro"); got != 1000000 {
+		t.Errorf("ContextWindow(deepseek-v4-pro) = %d, want 1000000", got)
 	}
 	if got := ContextWindow("gpt-4"); got != 8192 {
 		t.Errorf("ContextWindow(gpt-4) = %d, want 8192", got)
@@ -232,6 +256,24 @@ func TestStripContextSuffix(t *testing.T) {
 		got := stripContextSuffix(tt.input)
 		if got != tt.want {
 			t.Errorf("stripContextSuffix(%q) = %q, want %q", tt.input, got, tt.want)
+		}
+	}
+}
+
+func TestSplitContextSuffix(t *testing.T) {
+	tests := []struct {
+		input      string
+		wantModel  string
+		wantWindow int
+	}{
+		{"deepseek-v4-pro[1m]", "deepseek-v4-pro", 1000000},
+		{"vendor/model[2M]", "vendor/model", 2000000},
+		{"gpt-4o", "gpt-4o", 0},
+	}
+	for _, tt := range tests {
+		model, window := splitContextSuffix(tt.input)
+		if model != tt.wantModel || window != tt.wantWindow {
+			t.Errorf("splitContextSuffix(%q) = (%q, %d), want (%q, %d)", tt.input, model, window, tt.wantModel, tt.wantWindow)
 		}
 	}
 }
