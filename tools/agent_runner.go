@@ -36,6 +36,7 @@ type AgentExecOptions struct {
 	Mode               string   // Permission mode (e.g., "plan")
 	Isolation          string   // Isolation mode (e.g., "worktree")
 	CWD                string   // Working directory override
+	ResumeMessages     []*schema.Message
 }
 
 // AgentExecResult holds the output of a sub-agent execution.
@@ -44,6 +45,7 @@ type AgentExecResult struct {
 	TurnCount  int      // Number of turns consumed
 	TokensUsed int      // Approximate token usage
 	ToolsUsed  []string // Names of tools invoked during execution
+	Messages   []*schema.Message
 }
 
 // ToolActivity describes the most recent visible activity from a background
@@ -101,7 +103,9 @@ type RunningAgent struct {
 	OutputFile          string    // Path where final output is persisted
 	OutputOffset        int64     // Current persisted output byte offset
 	Notified            bool      // Whether completion has been surfaced to the model/user
+	Options             AgentExecOptions
 	cancel              context.CancelFunc
+	runGeneration       int64
 	mu                  sync.Mutex
 }
 
@@ -109,12 +113,14 @@ type RunningAgent struct {
 // It acts as a singleton within the tools package, gating execution
 // through a registered AgentExecutor.
 type AgentRunner struct {
-	executor     AgentExecutor
-	activeAgents map[string]*RunningAgent
-	nameRegistry map[string]string
-	mu           sync.RWMutex
-	maxAgents    int
-	outputDir    string
+	executor                 AgentExecutor
+	activeAgents             map[string]*RunningAgent
+	nameRegistry             map[string]string
+	evictedAgents            map[string]string
+	mu                       sync.RWMutex
+	maxAgents                int
+	outputDir                string
+	afterResumeLookupForTest func()
 }
 
 // NewAgentRunner creates an AgentRunner with the specified concurrency limit.
@@ -123,10 +129,11 @@ func NewAgentRunner(maxAgents int) *AgentRunner {
 		maxAgents = 4
 	}
 	return &AgentRunner{
-		activeAgents: make(map[string]*RunningAgent),
-		nameRegistry: make(map[string]string),
-		maxAgents:    maxAgents,
-		outputDir:    filepath.Join(os.TempDir(), "eino-agent", "agent-output"),
+		activeAgents:  make(map[string]*RunningAgent),
+		nameRegistry:  make(map[string]string),
+		evictedAgents: make(map[string]string),
+		maxAgents:     maxAgents,
+		outputDir:     filepath.Join(os.TempDir(), "eino-agent", "agent-output"),
 	}
 }
 
@@ -189,8 +196,30 @@ func (r *AgentRunner) GetAgentSnapshot(id string) (RunningAgent, bool) {
 func (r *AgentRunner) ActiveCount() int {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	return r.activeCountLocked()
+}
+
+func (r *AgentRunner) activeCountLocked() int {
 	count := 0
 	for _, a := range r.activeAgents {
+		a.mu.Lock()
+		if a.Status == "running" {
+			count++
+		}
+		a.mu.Unlock()
+	}
+	return count
+}
+
+func (r *AgentRunner) activeCountLockedWithAgentStatus(lockedAgent *RunningAgent, lockedStatus string) int {
+	count := 0
+	for _, a := range r.activeAgents {
+		if a == lockedAgent {
+			if lockedStatus == "running" {
+				count++
+			}
+			continue
+		}
 		a.mu.Lock()
 		if a.Status == "running" {
 			count++
@@ -209,9 +238,12 @@ func RunAgent(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (
 	if err != nil {
 		return nil, err
 	}
+	running.mu.Lock()
+	generation := running.runGeneration
+	running.mu.Unlock()
 	opts.AgentID = running.ID
 	result, err := executor.ExecuteAgent(agentCtx, opts)
-	return finishAgentExecution(running, agentCtx, cancel, result, err)
+	return finishAgentExecution(running, generation, agentCtx, cancel, result, err)
 }
 
 // RunAgentBackground registers a sub-agent lifecycle entry, starts execution in
@@ -221,12 +253,15 @@ func RunAgentBackground(ctx context.Context, runner *AgentRunner, opts AgentExec
 	if err != nil {
 		return RunningAgent{}, err
 	}
+	running.mu.Lock()
+	generation := running.runGeneration
+	running.mu.Unlock()
 	snapshot, _ := runner.GetAgentSnapshot(running.ID)
 
 	go func() {
 		opts.AgentID = running.ID
 		result, execErr := executor.ExecuteAgent(agentCtx, opts)
-		_, _ = finishAgentExecution(running, agentCtx, cancel, result, execErr)
+		_, _ = finishAgentExecution(running, generation, agentCtx, cancel, result, execErr)
 	}()
 
 	return snapshot, nil
@@ -237,38 +272,49 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		return nil, nil, nil, nil, fmt.Errorf("agent_runner: runner is nil")
 	}
 
-	r.mu.RLock()
+	r.mu.Lock()
 	executor := r.executor
-	r.mu.RUnlock()
 	if executor == nil {
+		r.mu.Unlock()
 		return nil, nil, nil, nil, fmt.Errorf("agent_runner: no executor registered")
 	}
 
-	if r.ActiveCount() >= r.maxAgents {
+	if r.activeCountLocked() >= r.maxAgents {
+		r.mu.Unlock()
 		return nil, nil, nil, nil, fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
 	}
 
 	agentCtx, cancel := context.WithCancel(ctx)
-	agentID := uuid.New().String()
+	agentID := opts.AgentID
+	if agentID == "" {
+		agentID = uuid.New().String()
+	}
+	initialMessages := append([]*schema.Message(nil), opts.ResumeMessages...)
+	initialMessages = append(initialMessages, &schema.Message{
+		Role:    schema.User,
+		Content: opts.Task,
+	})
+	storedOpts := cloneAgentExecOptions(opts)
+	storedOpts.AgentID = agentID
+	storedOpts.ResumeMessages = nil
 	running := &RunningAgent{
-		ID:          agentID,
-		Type:        "local_agent",
-		Task:        opts.Task,
-		Description: firstNonEmpty(opts.Description, opts.Task),
-		Name:        opts.Name,
-		ToolUseID:   opts.ToolUseID,
-		Status:      "running",
-		Messages: []*schema.Message{{
-			Role:    schema.User,
-			Content: opts.Task,
-		}},
-		StartedAt:  time.Now(),
-		OutputFile: r.agentOutputPath(agentID),
-		cancel:     cancel,
+		ID:            agentID,
+		Type:          "local_agent",
+		Task:          opts.Task,
+		Description:   firstNonEmpty(opts.Description, opts.Task),
+		Name:          opts.Name,
+		ToolUseID:     opts.ToolUseID,
+		Status:        "running",
+		Messages:      initialMessages,
+		StartedAt:     time.Now(),
+		OutputFile:    filepath.Join(r.outputDir, agentID+".out"),
+		Options:       storedOpts,
+		cancel:        cancel,
+		runGeneration: 1,
 	}
 
-	r.mu.Lock()
 	r.activeAgents[agentID] = running
+	delete(r.evictedAgents, agentID)
 	if running.Name != "" {
 		r.nameRegistry[running.Name] = agentID
 	}
@@ -277,8 +323,16 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	return running, executor, agentCtx, cancel, nil
 }
 
-func finishAgentExecution(running *RunningAgent, agentCtx context.Context, cancel context.CancelFunc, result *AgentExecResult, err error) (*AgentExecResult, error) {
+func finishAgentExecution(running *RunningAgent, generation int64, agentCtx context.Context, cancel context.CancelFunc, result *AgentExecResult, err error) (*AgentExecResult, error) {
 	running.mu.Lock()
+	if generation != running.runGeneration {
+		running.mu.Unlock()
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("agent_runner: sub-agent execution failed: %w", err)
+		}
+		return result, nil
+	}
 	wasAborted := running.Status == "aborted"
 	running.CompletedAt = time.Now()
 	if wasAborted && err == nil {
@@ -304,11 +358,15 @@ func finishAgentExecution(running *RunningAgent, agentCtx context.Context, cance
 			running.Status = "completed"
 			running.Result = result.Result
 			mergeResultProgress(&running.Progress, result)
-			// Record the final assistant message in conversation history.
-			running.Messages = append(running.Messages, &schema.Message{
-				Role:    schema.Assistant,
-				Content: result.Result,
-			})
+			if len(result.Messages) > 0 {
+				running.Messages = cloneSchemaMessages(result.Messages)
+			} else {
+				// Record the final assistant message in conversation history.
+				running.Messages = append(running.Messages, &schema.Message{
+					Role:    schema.Assistant,
+					Content: result.Result,
+				})
+			}
 		}
 	}
 	running.mu.Unlock()
@@ -394,6 +452,112 @@ func (r *AgentRunner) QueueAgentMessage(recipient string, msg MessagePayload) (s
 	return agent.ID, nil
 }
 
+// SendOrResumeAgentMessage queues a SendMessage payload to a running agent or
+// auto-resumes a stopped in-memory local agent with the message as its next
+// prompt. Evicted agents are rejected deterministically because the current Go
+// runner only retains the name-to-id mapping, not enough session metadata to
+// reconstruct an executor/options boundary from disk.
+func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayload) (string, string, error) {
+	agent, evictedID, err := r.lookupAgentForResume(recipient)
+	if err != nil {
+		return "", "", err
+	}
+	if evictedID != "" {
+		return "", "", fmt.Errorf("agent_runner: cannot resume evicted local agent %q (%s): transcript/session metadata is not available in the current Go runtime", recipient, evictedID)
+	}
+	if r.afterResumeLookupForTest != nil {
+		r.afterResumeLookupForTest()
+	}
+	r.mu.Lock()
+	agent.mu.Lock()
+	status := agent.Status
+	agentID := agent.ID
+	if registered, ok := r.activeAgents[agentID]; !ok || registered == agent {
+		r.activeAgents[agentID] = agent
+		delete(r.evictedAgents, agentID)
+		if agent.Name != "" {
+			r.nameRegistry[agent.Name] = agentID
+		}
+	}
+	executor := r.executor
+	activeCount := r.activeCountLockedWithAgentStatus(agent, status)
+	if status == "running" {
+		msg.To = agentID
+		if msg.Timestamp.IsZero() {
+			msg.Timestamp = time.Now().UTC()
+		}
+		agent.PendingMessages = append(agent.PendingMessages, msg)
+		agent.PendingMessageCount = len(agent.PendingMessages)
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		return agentID, "queued", nil
+	}
+	if !isTerminalAgentStatus(status) {
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		return "", "", fmt.Errorf("agent_runner: agent %q is not running (status: %s)", recipient, status)
+	}
+	if strings.TrimSpace(msg.Content) == "" {
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		return "", "", fmt.Errorf("agent_runner: cannot resume agent %q with empty message", recipient)
+	}
+	if executor == nil {
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		return "", "", fmt.Errorf("agent_runner: no executor registered")
+	}
+	if activeCount >= r.maxAgents {
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		return "", "", fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
+	}
+	resumeMessages := cloneSchemaMessages(agent.Messages)
+	resumeOpts := cloneAgentExecOptions(agent.Options)
+	if resumeOpts.AgentID == "" {
+		resumeOpts.AgentID = agentID
+	}
+	resumeOpts.Task = msg.Content
+	resumeOpts.ResumeMessages = resumeMessages
+	if resumeOpts.Description == "" {
+		resumeOpts.Description = agent.Description
+	}
+	if resumeOpts.Name == "" {
+		resumeOpts.Name = agent.Name
+	}
+	agentCtx, cancel := context.WithCancel(context.Background())
+	now := time.Now()
+	agent.Status = "running"
+	agent.Task = resumeOpts.Task
+	agent.Description = firstNonEmpty(resumeOpts.Description, agent.Description, resumeOpts.Task)
+	agent.Name = resumeOpts.Name
+	agent.StartedAt = now
+	agent.CompletedAt = time.Time{}
+	agent.Result = ""
+	agent.Error = nil
+	agent.Notified = false
+	agent.PendingMessages = nil
+	agent.PendingMessageCount = 0
+	agent.runGeneration++
+	generation := agent.runGeneration
+	agent.Messages = append(cloneSchemaMessages(resumeMessages), &schema.Message{
+		Role:    schema.User,
+		Content: resumeOpts.Task,
+	})
+	storedOpts := cloneAgentExecOptions(resumeOpts)
+	storedOpts.ResumeMessages = nil
+	agent.Options = storedOpts
+	agent.cancel = cancel
+	agent.mu.Unlock()
+	r.mu.Unlock()
+
+	go func() {
+		result, execErr := executor.ExecuteAgent(agentCtx, resumeOpts)
+		_, _ = finishAgentExecution(agent, generation, agentCtx, cancel, result, execErr)
+	}()
+	return resumeOpts.AgentID, "resumed", nil
+}
+
 // DrainAgentMessages atomically drains messages queued for a running agent.
 // Sub-agent continuation can call this at tool-round boundaries to mirror the
 // reference pendingMessages handoff.
@@ -463,6 +627,43 @@ func (r *AgentRunner) lookupAgent(idOrName string) (*RunningAgent, error) {
 	return nil, fmt.Errorf("agent_runner: agent %q not found", idOrName)
 }
 
+func (r *AgentRunner) lookupAgentForResume(idOrName string) (*RunningAgent, string, error) {
+	if r == nil {
+		return nil, "", fmt.Errorf("agent_runner: runner is nil")
+	}
+	r.mu.RLock()
+	if agent, ok := r.activeAgents[idOrName]; ok {
+		r.mu.RUnlock()
+		return agent, "", nil
+	}
+	if agentID, ok := r.nameRegistry[idOrName]; ok {
+		agent, exists := r.activeAgents[agentID]
+		r.mu.RUnlock()
+		if exists {
+			return agent, "", nil
+		}
+		return nil, agentID, nil
+	}
+	if _, ok := r.evictedAgents[idOrName]; ok {
+		r.mu.RUnlock()
+		return nil, idOrName, nil
+	}
+	agents := make([]*RunningAgent, 0, len(r.activeAgents))
+	for _, agent := range r.activeAgents {
+		agents = append(agents, agent)
+	}
+	r.mu.RUnlock()
+	for _, agent := range agents {
+		agent.mu.Lock()
+		matches := agent.Name != "" && agent.Name == idOrName
+		agent.mu.Unlock()
+		if matches {
+			return agent, "", nil
+		}
+	}
+	return nil, "", fmt.Errorf("agent_runner: agent %q not found", idOrName)
+}
+
 // Cleanup removes completed/errored/aborted agents older than maxAge from tracking.
 func (r *AgentRunner) Cleanup(maxAge time.Duration) {
 	r.mu.Lock()
@@ -477,6 +678,7 @@ func (r *AgentRunner) Cleanup(maxAge time.Duration) {
 
 		if status == "completed" || status == "failed" || status == "errored" || status == "aborted" {
 			if !completedAt.IsZero() && now.Sub(completedAt) > maxAge {
+				r.evictedAgents[id] = agent.Name
 				delete(r.activeAgents, id)
 			}
 		}
@@ -610,6 +812,37 @@ func cloneMessagePayloads(in []MessagePayload) []MessagePayload {
 				out[i].Metadata[k] = v
 			}
 		}
+	}
+	return out
+}
+
+func cloneAgentExecOptions(in AgentExecOptions) AgentExecOptions {
+	out := in
+	out.AllowedTools = append([]string(nil), in.AllowedTools...)
+	out.ResumeMessages = cloneSchemaMessages(in.ResumeMessages)
+	return out
+}
+
+func cloneSchemaMessages(in []*schema.Message) []*schema.Message {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]*schema.Message, len(in))
+	for i, msg := range in {
+		if msg == nil {
+			continue
+		}
+		cloned := *msg
+		if msg.ToolCalls != nil {
+			cloned.ToolCalls = append([]schema.ToolCall(nil), msg.ToolCalls...)
+		}
+		if msg.Extra != nil {
+			cloned.Extra = make(map[string]any, len(msg.Extra))
+			for k, v := range msg.Extra {
+				cloned.Extra[k] = v
+			}
+		}
+		out[i] = &cloned
 	}
 	return out
 }

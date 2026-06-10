@@ -208,6 +208,9 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 
 	// Create an isolated query engine for this sub-agent execution.
 	eng := NewQueryEngine(engineCfg)
+	if len(opts.ResumeMessages) > 0 {
+		eng.SetResumedMessages(opts.ResumeMessages)
+	}
 
 	// Fork parent file state into the sub-agent so it inherits read history.
 	if e.ParentFileState != nil {
@@ -253,13 +256,13 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		usedList = append(usedList, name)
 	}
 
+	messages := eng.GetMessages()
 	result := resultBuilder.String()
 	if result == "" {
 		// Fall back to last assistant message from the engine.
-		msgs := eng.GetMessages()
-		for i := len(msgs) - 1; i >= 0; i-- {
-			if msgs[i].Role == schema.Assistant && msgs[i].Content != "" {
-				result = msgs[i].Content
+		for i := len(messages) - 1; i >= 0; i-- {
+			if messages[i].Role == schema.Assistant && messages[i].Content != "" {
+				result = messages[i].Content
 				break
 			}
 		}
@@ -273,6 +276,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		Result:    result,
 		TurnCount: turnCount,
 		ToolsUsed: usedList,
+		Messages:  messages,
 	}, nil
 }
 

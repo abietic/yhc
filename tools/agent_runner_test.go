@@ -3,8 +3,10 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -86,7 +88,25 @@ func TestAgentRunnerMarksLifecycleCompletedOnSuccess(t *testing.T) {
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
 	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
-		return &AgentExecResult{Result: "successful result", TurnCount: 2, TokensUsed: 17, ToolsUsed: []string{"Read"}}, nil
+		return &AgentExecResult{
+			Result:     "successful result",
+			TurnCount:  2,
+			TokensUsed: 17,
+			ToolsUsed:  []string{"Read"},
+			Messages: []*schema.Message{
+				{Role: schema.User, Content: "do work"},
+				{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{
+					ID:   "call_read",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "Read",
+						Arguments: `{"file_path":"README.md"}`,
+					},
+				}}},
+				{Role: schema.Tool, ToolCallID: "call_read", ToolName: "Read", Content: "file contents"},
+				{Role: schema.Assistant, Content: "successful result"},
+			},
+		}, nil
 	}})
 
 	result, err := RunAgent(context.Background(), runner, AgentExecOptions{Task: "do work", Description: "Do work"})
@@ -110,8 +130,17 @@ func TestAgentRunnerMarksLifecycleCompletedOnSuccess(t *testing.T) {
 	if agent.CompletedAt.IsZero() || agent.CompletedAt.Before(agent.StartedAt) {
 		t.Fatalf("expected completed time after start, start=%v completed=%v", agent.StartedAt, agent.CompletedAt)
 	}
-	if len(agent.Messages) != 2 || agent.Messages[1].Content != "successful result" {
-		t.Fatalf("expected user and assistant messages to be recorded, got %#v", agent.Messages)
+	if len(agent.Messages) != 4 {
+		t.Fatalf("expected executor messages to be recorded, got %#v", agent.Messages)
+	}
+	if len(agent.Messages[1].ToolCalls) != 1 || agent.Messages[1].ToolCalls[0].Function.Name != "Read" {
+		t.Fatalf("expected executor assistant tool call history to be retained, got %#v", agent.Messages[1])
+	}
+	if agent.Messages[2].Role != schema.Tool || agent.Messages[2].ToolName != "Read" {
+		t.Fatalf("expected executor tool result history to be retained, got %#v", agent.Messages[2])
+	}
+	if agent.Messages[3].Role != schema.Assistant || agent.Messages[3].Content != "successful result" {
+		t.Fatalf("expected final assistant message from executor history, got %#v", agent.Messages[3])
 	}
 }
 
@@ -391,7 +420,7 @@ func TestAgentRunnerPollsTerminalNotificationsOnceWithFailureStatus(t *testing.T
 	}
 }
 
-func TestSendMessageQueuesForRunningBackgroundAgentByNameAndRejectsTerminalAgent(t *testing.T) {
+func TestSendMessageQueuesForRunningBackgroundAgentByName(t *testing.T) {
 	oldRunner := DefaultAgentRunner
 	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
 
@@ -444,9 +473,542 @@ func TestSendMessageQueuesForRunningBackgroundAgentByNameAndRejectsTerminalAgent
 
 	close(release)
 	waitForAgentStatus(t, runner, agent.ID, "completed")
-	_, err = executeSendMessage(`{"recipient":"worker-one","content":"too late"}`)
-	if err == nil || !strings.Contains(err.Error(), "is not running") {
-		t.Fatalf("expected terminal agent SendMessage rejection, got %v", err)
+}
+
+func TestAgentRunnerQueueAgentMessageRejectsTerminalAgentDeterministically(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		return &AgentExecResult{Result: "done"}, nil
+	}})
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "terminal queue",
+		Description: "Terminal queue",
+		Name:        "terminal-worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+
+	_, err = runner.QueueAgentMessage("terminal-worker", MessagePayload{Content: "too late"})
+	if err == nil || !strings.Contains(err.Error(), "is not running (status: completed)") {
+		t.Fatalf("expected deterministic terminal QueueAgentMessage rejection, got %v", err)
+	}
+}
+
+func TestSendMessageResumesStoppedBackgroundAgentWithPriorMessages(t *testing.T) {
+	oldRunner := DefaultAgentRunner
+	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
+
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	call := 0
+	resumeEntered := make(chan struct{})
+	resumeRelease := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		call++
+		switch call {
+		case 1:
+			return &AgentExecResult{Result: "first result", Messages: []*schema.Message{
+				{Role: schema.User, Content: "original task"},
+				{Role: schema.Assistant, Content: "first result"},
+			}}, nil
+		case 2:
+			if opts.AgentID == "" {
+				t.Fatal("expected stopped resume to reuse the existing agent id")
+			}
+			if opts.Task != "resume with this" {
+				t.Fatalf("expected resume prompt to be SendMessage content, got %q", opts.Task)
+			}
+			if len(opts.ResumeMessages) != 2 || opts.ResumeMessages[0].Content != "original task" || opts.ResumeMessages[1].Content != "first result" {
+				t.Fatalf("expected resume to receive prior in-memory messages, got %#v", opts.ResumeMessages)
+			}
+			close(resumeEntered)
+			<-resumeRelease
+			return &AgentExecResult{Result: "resumed result"}, nil
+		default:
+			t.Fatalf("unexpected executor call %d", call)
+			return nil, nil
+		}
+	}})
+	DefaultAgentRunner = runner
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "original task",
+		Description: "Stopped worker",
+		Name:        "stopped-worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+
+	resp, err := executeSendMessage(`{"recipient":"stopped-worker","content":"resume with this"}`)
+	if err != nil {
+		t.Fatalf("executeSendMessage returned error for stopped agent resume: %v", err)
+	}
+	if !strings.Contains(resp, "resumed") || !strings.Contains(resp, agent.ID) {
+		t.Fatalf("expected stopped resume response with agent id, got %q", resp)
+	}
+	select {
+	case <-resumeEntered:
+	case <-time.After(time.Second):
+		t.Fatal("resumed executor was not entered")
+	}
+	snapshot, ok := runner.GetAgentSnapshot(agent.ID)
+	if !ok {
+		t.Fatalf("expected resumed agent %q to stay tracked", agent.ID)
+	}
+	if snapshot.Status != "running" {
+		t.Fatalf("expected stopped agent to be running after auto-resume, got %q", snapshot.Status)
+	}
+	if len(snapshot.Messages) != 3 || snapshot.Messages[2].Content != "resume with this" {
+		t.Fatalf("expected resumed running snapshot to include prior history plus resume prompt, got %#v", snapshot.Messages)
+	}
+
+	queuedResp, err := executeSendMessage(`{"recipient":"stopped-worker","content":"queued after resume"}`)
+	if err != nil {
+		t.Fatalf("executeSendMessage returned error while resumed agent running: %v", err)
+	}
+	if !strings.Contains(queuedResp, "Message delivered") {
+		t.Fatalf("expected running resumed agent delivery response, got %q", queuedResp)
+	}
+	drained, err := runner.DrainAgentMessages(agent.ID)
+	if err != nil {
+		t.Fatalf("DrainAgentMessages returned error: %v", err)
+	}
+	if len(drained) != 1 || drained[0].Content != "queued after resume" {
+		t.Fatalf("expected FIFO pending message after resume, got %#v", drained)
+	}
+
+	close(resumeRelease)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+}
+
+func TestAgentRunnerConcurrentStoppedResumeStartsOnlyOneExecution(t *testing.T) {
+	runner := NewAgentRunner(64)
+	runner.SetOutputDir(t.TempDir())
+
+	var mu sync.Mutex
+	executions := 0
+	resumeEntered := make(chan struct{}, 64)
+	resumeRelease := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		mu.Lock()
+		executions++
+		call := executions
+		mu.Unlock()
+
+		if call == 1 {
+			return &AgentExecResult{Result: "first result", Messages: []*schema.Message{
+				{Role: schema.User, Content: "original task"},
+				{Role: schema.Assistant, Content: "first result"},
+			}}, nil
+		}
+
+		resumeEntered <- struct{}{}
+		<-resumeRelease
+		return &AgentExecResult{Result: fmt.Sprintf("resume result %d", call)}, nil
+	}})
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "original task",
+		Description: "Concurrent resume worker",
+		Name:        "concurrent-resume-worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+
+	const senders = 32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	results := make(chan string, senders)
+	errs := make(chan error, senders)
+	for i := 0; i < senders; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			_, disposition, err := runner.SendOrResumeAgentMessage("concurrent-resume-worker", MessagePayload{
+				Content: fmt.Sprintf("message %02d", i),
+			})
+			if err != nil {
+				errs <- err
+				return
+			}
+			results <- disposition
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	close(errs)
+
+	for err := range errs {
+		t.Fatalf("SendOrResumeAgentMessage returned error under concurrent stopped resume: %v", err)
+	}
+
+	resumed := 0
+	queued := 0
+	for disposition := range results {
+		switch disposition {
+		case "resumed":
+			resumed++
+		case "queued":
+			queued++
+		default:
+			t.Fatalf("unexpected disposition %q", disposition)
+		}
+	}
+	if resumed != 1 {
+		t.Fatalf("expected exactly one stopped-agent resume, got %d resumed and %d queued", resumed, queued)
+	}
+	if queued != senders-1 {
+		t.Fatalf("expected remaining messages to queue after the single resume, got %d queued", queued)
+	}
+
+	select {
+	case <-resumeEntered:
+	case <-time.After(time.Second):
+		t.Fatal("resumed executor was not entered")
+	}
+	select {
+	case <-resumeEntered:
+		t.Fatal("expected only one resumed executor to start")
+	default:
+	}
+	close(resumeRelease)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+}
+
+func TestAgentRunnerConcurrentDifferentStoppedResumesRespectGlobalMaxAgents(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+
+	const stoppedAgents = 16
+	var mu sync.Mutex
+	executions := 0
+	resumeEntered := make(chan string, 2)
+	resumeRelease := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		mu.Lock()
+		executions++
+		call := executions
+		mu.Unlock()
+
+		if call <= stoppedAgents {
+			return &AgentExecResult{Result: "initial result", Messages: []*schema.Message{
+				{Role: schema.User, Content: opts.Task},
+				{Role: schema.Assistant, Content: "initial result"},
+			}}, nil
+		}
+
+		resumeEntered <- opts.AgentID
+		<-resumeRelease
+		return &AgentExecResult{Result: "resumed result"}, nil
+	}})
+
+	agents := make([]RunningAgent, 0, stoppedAgents)
+	names := make([]string, 0, stoppedAgents)
+	for i := 0; i < stoppedAgents; i++ {
+		name := fmt.Sprintf("stopped-worker-%02d", i)
+		agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+			Task:        fmt.Sprintf("original task %02d", i),
+			Description: fmt.Sprintf("Stopped worker %02d", i),
+			Name:        name,
+		})
+		if err != nil {
+			t.Fatalf("RunAgentBackground %d returned error: %v", i, err)
+		}
+		waitForAgentStatus(t, runner, agent.ID, "completed")
+		agents = append(agents, agent)
+		names = append(names, name)
+	}
+
+	start := make(chan struct{})
+	type sendResult struct {
+		disposition string
+		err         error
+	}
+	results := make(chan sendResult, stoppedAgents)
+	for _, name := range names {
+		name := name
+		go func() {
+			<-start
+			_, disposition, err := runner.SendOrResumeAgentMessage(name, MessagePayload{Content: "resume " + name})
+			results <- sendResult{disposition: disposition, err: err}
+		}()
+	}
+	close(start)
+
+	resumed := 0
+	maxConcurrencyErrors := 0
+	for i := 0; i < stoppedAgents; i++ {
+		select {
+		case result := <-results:
+			if result.err != nil {
+				if strings.Contains(result.err.Error(), "max concurrent agents reached (1)") {
+					maxConcurrencyErrors++
+					continue
+				}
+				t.Fatalf("unexpected SendOrResumeAgentMessage error: %v", result.err)
+			}
+			if result.disposition != "resumed" {
+				t.Fatalf("expected successful call to resume, got disposition %q", result.disposition)
+			}
+			resumed++
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for concurrent resume calls")
+		}
+	}
+	if resumed != 1 || maxConcurrencyErrors != stoppedAgents-1 {
+		t.Fatalf("expected one resumed call and one max-concurrency error, got resumed=%d maxConcurrencyErrors=%d", resumed, maxConcurrencyErrors)
+	}
+
+	select {
+	case <-resumeEntered:
+	case <-time.After(time.Second):
+		t.Fatal("expected one resumed executor to start")
+	}
+	select {
+	case id := <-resumeEntered:
+		t.Fatalf("expected maxAgents=1 to prevent second stopped resume from starting, but agent %q started", id)
+	default:
+	}
+	close(resumeRelease)
+	for _, agent := range agents {
+		waitForAgentStatus(t, runner, agent.ID, "completed")
+	}
+}
+
+func TestSendMessageSurfacesKnownStoppedAgentMaxConcurrencyError(t *testing.T) {
+	oldRunner := DefaultAgentRunner
+	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
+
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	call := 0
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		call++
+		if opts.Name == "busy-worker" {
+			close(entered)
+			<-release
+			return &AgentExecResult{Result: "busy done"}, nil
+		}
+		return &AgentExecResult{Result: fmt.Sprintf("stopped result %d", call), Messages: []*schema.Message{
+			{Role: schema.User, Content: opts.Task},
+			{Role: schema.Assistant, Content: "stopped result"},
+		}}, nil
+	}})
+	DefaultAgentRunner = runner
+
+	stopped, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "finish first",
+		Description: "Stopped worker",
+		Name:        "known-stopped-worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground stopped returned error: %v", err)
+	}
+	waitForAgentStatus(t, runner, stopped.ID, "completed")
+
+	busy, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "stay busy",
+		Description: "Busy worker",
+		Name:        "busy-worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground busy returned error: %v", err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("busy executor was not entered")
+	}
+
+	_, err = executeSendMessage(`{"recipient":"known-stopped-worker","content":"resume should be rejected"}`)
+	if err == nil || !strings.Contains(err.Error(), "max concurrent agents reached (1)") {
+		t.Fatalf("expected known stopped agent max-concurrency error to surface, got %v", err)
+	}
+	if strings.Contains(err.Error(), "not found as a task") {
+		t.Fatalf("expected runner error, got task fallback masking error: %v", err)
+	}
+
+	close(release)
+	waitForAgentStatus(t, runner, busy.ID, "completed")
+}
+
+func TestAgentRunnerAbortResumeIgnoresStaleOriginalFinish(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+
+	originalEntered := make(chan struct{})
+	originalRelease := make(chan struct{})
+	resumeEntered := make(chan struct{})
+	resumeRelease := make(chan struct{})
+	call := 0
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		call++
+		switch call {
+		case 1:
+			close(originalEntered)
+			<-originalRelease
+			return &AgentExecResult{Result: "stale original result", Messages: []*schema.Message{
+				{Role: schema.User, Content: opts.Task},
+				{Role: schema.Assistant, Content: "stale original result"},
+			}}, nil
+		case 2:
+			close(resumeEntered)
+			<-resumeRelease
+			return &AgentExecResult{Result: "fresh resumed result", Messages: []*schema.Message{
+				{Role: schema.User, Content: "original task"},
+				{Role: schema.User, Content: opts.Task},
+				{Role: schema.Assistant, Content: "fresh resumed result"},
+			}}, nil
+		default:
+			t.Fatalf("unexpected executor call %d", call)
+			return nil, nil
+		}
+	}})
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "original task",
+		Description: "Abort/resume worker",
+		Name:        "abort-resume-worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	select {
+	case <-originalEntered:
+	case <-time.After(time.Second):
+		t.Fatal("original executor was not entered")
+	}
+	if err := runner.AbortAgent(agent.ID); err != nil {
+		t.Fatalf("AbortAgent returned error: %v", err)
+	}
+
+	_, disposition, err := runner.SendOrResumeAgentMessage("abort-resume-worker", MessagePayload{Content: "resume after abort"})
+	if err != nil {
+		t.Fatalf("SendOrResumeAgentMessage returned error: %v", err)
+	}
+	if disposition != "resumed" {
+		t.Fatalf("expected aborted agent to resume for regression exercise, got %q", disposition)
+	}
+	select {
+	case <-resumeEntered:
+	case <-time.After(time.Second):
+		t.Fatal("resumed executor was not entered")
+	}
+
+	close(originalRelease)
+	time.Sleep(20 * time.Millisecond)
+	snapshot, ok := runner.GetAgentSnapshot(agent.ID)
+	if !ok {
+		t.Fatalf("expected resumed agent %q to remain tracked", agent.ID)
+	}
+	if snapshot.Status != "running" || snapshot.Result != "" {
+		t.Fatalf("stale original finish clobbered resumed execution: status=%q result=%q", snapshot.Status, snapshot.Result)
+	}
+
+	close(resumeRelease)
+	completed := waitForAgentStatus(t, runner, agent.ID, "completed")
+	if completed.Result != "fresh resumed result" {
+		t.Fatalf("expected fresh resumed result to win, got %q", completed.Result)
+	}
+}
+
+func TestAgentRunnerCleanupDuringResumeCannotUnregisterResumedAgent(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+
+	resumeEntered := make(chan struct{})
+	resumeRelease := make(chan struct{})
+	call := 0
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		call++
+		if call == 1 {
+			return &AgentExecResult{Result: "initial done", Messages: []*schema.Message{
+				{Role: schema.User, Content: opts.Task},
+				{Role: schema.Assistant, Content: "initial done"},
+			}}, nil
+		}
+		close(resumeEntered)
+		<-resumeRelease
+		return &AgentExecResult{Result: "resumed done"}, nil
+	}})
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "initial task",
+		Description: "Cleanup race worker",
+		Name:        "cleanup-race-worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+
+	runner.afterResumeLookupForTest = func() {
+		runner.Cleanup(-time.Second)
+	}
+	_, disposition, err := runner.SendOrResumeAgentMessage("cleanup-race-worker", MessagePayload{Content: "resume through cleanup"})
+	if err != nil {
+		t.Fatalf("SendOrResumeAgentMessage returned error: %v", err)
+	}
+	if disposition != "resumed" {
+		t.Fatalf("expected resume disposition, got %q", disposition)
+	}
+	select {
+	case <-resumeEntered:
+	case <-time.After(time.Second):
+		t.Fatal("resumed executor was not entered")
+	}
+	if _, ok := runner.GetAgentSnapshot(agent.ID); !ok {
+		t.Fatalf("cleanup unregistered resumed agent %q", agent.ID)
+	}
+	if _, err := runner.QueueAgentMessage("cleanup-race-worker", MessagePayload{Content: "still addressable"}); err != nil {
+		t.Fatalf("expected resumed agent to remain addressable by name, got %v", err)
+	}
+
+	close(resumeRelease)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+}
+
+func TestSendMessageReportsDeterministicEvictedResumeGap(t *testing.T) {
+	oldRunner := DefaultAgentRunner
+	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
+
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		return &AgentExecResult{Result: "done"}, nil
+	}})
+	DefaultAgentRunner = runner
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "evict me",
+		Description: "Evicted worker",
+		Name:        "evicted-worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+	runner.Cleanup(-time.Second)
+
+	_, err = executeSendMessage(`{"recipient":"evicted-worker","content":"resume from disk"}`)
+	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "transcript/session metadata is not available") {
+		t.Fatalf("expected deterministic evicted resume-gap error, got %v", err)
+	}
+
+	_, err = executeSendMessage(fmt.Sprintf(`{"recipient":%q,"content":"resume from disk"}`, agent.ID))
+	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), agent.ID) {
+		t.Fatalf("expected deterministic evicted resume-gap error by raw agent id, got %v", err)
 	}
 }
 

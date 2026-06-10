@@ -103,9 +103,12 @@ func executeSendMessage(input string) (string, error) {
 	}
 
 	if DefaultAgentRunner != nil {
-		if agentID, err := DefaultAgentRunner.QueueAgentMessage(recipient, msg); err == nil {
+		if agentID, disposition, err := DefaultAgentRunner.SendOrResumeAgentMessage(recipient, msg); err == nil {
+			if disposition == "resumed" {
+				return fmt.Sprintf("Agent %q was stopped; resumed %q in the background with your message.", recipient, agentID), nil
+			}
 			return fmt.Sprintf("Message delivered to %q successfully.", agentID), nil
-		} else if strings.Contains(err.Error(), "is not running") {
+		} else if !isAgentNotFoundError(err) {
 			return "", fmt.Errorf("send_message: %w", err)
 		}
 	}
@@ -119,4 +122,12 @@ func executeSendMessage(input string) (string, error) {
 	EnqueueMessage(recipient, msg)
 
 	return fmt.Sprintf("Message delivered to %q successfully.", recipient), nil
+}
+
+func isAgentNotFoundError(err error) bool {
+	if err == nil {
+		return false
+	}
+	errText := err.Error()
+	return strings.HasPrefix(errText, "agent_runner: agent ") && strings.HasSuffix(errText, " not found")
 }
