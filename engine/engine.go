@@ -526,7 +526,7 @@ func (e *QueryEngine) SubmitMessage(
 			PermissionPrompter:   e.permissionPrompter,
 			ResultStorage:        e.resultStorage,
 			MemoryStore:          compact.NewMemoryStore(filepath.Join(e.config.TranscriptDir, e.config.SessionID), 100),
-			AgentPendingMessageDrainer: func(agentID string) []string {
+			AgentPendingMessageDrainer: func(agentID string) []tools.MessagePayload {
 				if tools.DefaultAgentRunner == nil || agentID == "" {
 					return nil
 				}
@@ -534,10 +534,10 @@ func (e *QueryEngine) SubmitMessage(
 				if err != nil {
 					return nil
 				}
-				messages := make([]string, 0, len(payloads))
+				messages := make([]tools.MessagePayload, 0, len(payloads))
 				for _, payload := range payloads {
 					if strings.TrimSpace(payload.Content) != "" {
-						messages = append(messages, payload.Content)
+						messages = append(messages, payload)
 					}
 				}
 				return messages

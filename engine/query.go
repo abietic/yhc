@@ -848,14 +848,21 @@ func queryLoop(
 		}
 		if !isMainThread && params.AgentPendingMessageDrainer != nil {
 			for _, msg := range params.AgentPendingMessageDrainer(agentID) {
+				commandUUID := deps.UUID()
+				if metadataUUID, ok := msg.Metadata["command_uuid"].(string); ok && strings.TrimSpace(metadataUUID) != "" {
+					commandUUID = metadataUUID
+				}
 				drained = append(drained, &queue.Command{
-					UUID:     deps.UUID(),
-					Mode:     "prompt",
-					AgentID:  agentID,
-					Priority: queue.PriorityNext,
-					Prompt:   msg,
-					IsMeta:   true,
-					Origin:   "coordinator",
+					UUID:        commandUUID,
+					Mode:        "prompt",
+					AgentID:     agentID,
+					Priority:    queue.PriorityNext,
+					Prompt:      msg.Content,
+					IsMeta:      true,
+					Origin:      "coordinator",
+					Provenance:  "send_message",
+					PayloadFrom: msg.From,
+					PayloadTo:   msg.To,
 				})
 			}
 		}
@@ -1177,13 +1184,46 @@ func commandToAttachmentMessage(cmd *queue.Command) *schema.Message {
 		content = fmt.Sprintf("[%s command: %s]", cmd.Mode, cmd.UUID)
 	}
 	extra := map[string]any{
-		"is_meta":         true,
-		"attachment_kind": "queued_command",
-		"command_uuid":    cmd.UUID,
-		"command_mode":    cmd.Mode,
+		"is_meta":          true,
+		"attachment_kind":  "queued_command",
+		"command_uuid":     cmd.UUID,
+		"command_mode":     cmd.Mode,
+		"command_priority": string(cmd.Priority),
+	}
+	if cmd.IsMeta {
+		extra["is_meta"] = true
+	} else {
+		extra["is_meta"] = false
+	}
+	if cmd.AgentID != "" {
+		extra["command_agent_id"] = cmd.AgentID
 	}
 	if cmd.Origin != "" {
 		extra["command_origin"] = cmd.Origin
+	}
+	if cmd.Provenance != "" {
+		extra["command_provenance"] = cmd.Provenance
+	}
+	if cmd.PayloadFrom != "" {
+		extra["payload_from"] = cmd.PayloadFrom
+	}
+	if cmd.PayloadTo != "" {
+		extra["payload_to"] = cmd.PayloadTo
+	}
+	if cmd.TaskNotificationStatus != "" {
+		extra["task_notification_status"] = cmd.TaskNotificationStatus
+	}
+	if cmd.TaskNotificationAgentID != "" {
+		extra["task_notification_agent_id"] = cmd.TaskNotificationAgentID
+	}
+	if cmd.TaskNotificationToolUseID != "" {
+		extra["task_notification_tool_use_id"] = cmd.TaskNotificationToolUseID
+	}
+	if cmd.TaskNotificationDescription != "" {
+		extra["task_notification_description"] = cmd.TaskNotificationDescription
+	}
+	if cmd.TaskNotificationOutputFile != "" {
+		extra["task_notification_output_file"] = cmd.TaskNotificationOutputFile
 	}
 	return &schema.Message{
 		Role:    schema.User,
@@ -1224,12 +1264,18 @@ func drainAgentNotificationsAsCommands(
 			commandUUID = generateUUID()
 		}
 		commands = append(commands, &queue.Command{
-			UUID:     commandUUID,
-			Mode:     "task-notification",
-			Priority: queue.PriorityNext,
-			Prompt:   notification.Message,
-			IsMeta:   true,
-			Origin:   "task",
+			UUID:                        commandUUID,
+			Mode:                        "task-notification",
+			Priority:                    queue.PriorityNext,
+			Prompt:                      notification.Message,
+			IsMeta:                      true,
+			Origin:                      "task-notification",
+			Provenance:                  "agent_notification",
+			TaskNotificationStatus:      notification.Status,
+			TaskNotificationAgentID:     notification.AgentID,
+			TaskNotificationToolUseID:   notification.ToolUseID,
+			TaskNotificationDescription: notification.Description,
+			TaskNotificationOutputFile:  notification.OutputFile,
 		})
 	}
 	return commands

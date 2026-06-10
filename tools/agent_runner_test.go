@@ -565,7 +565,7 @@ func TestSendMessageQueuesForRunningBackgroundAgentByName(t *testing.T) {
 		t.Fatal("executor was not entered")
 	}
 
-	resp, err := executeSendMessage(`{"recipient":"worker-one","content":"please continue"}`)
+	resp, err := executeSendMessage(`{"recipient":"worker-one","content":"please continue","metadata":{"command_uuid":"send-uuid-1","origin":"coordinator","priority":"next"}}`)
 	if err != nil {
 		t.Fatalf("executeSendMessage returned error: %v", err)
 	}
@@ -585,6 +585,9 @@ func TestSendMessageQueuesForRunningBackgroundAgentByName(t *testing.T) {
 	}
 	if len(drained) != 1 || drained[0].Content != "please continue" || drained[0].To != agent.ID {
 		t.Fatalf("unexpected drained agent messages: %#v", drained)
+	}
+	if drained[0].Metadata["command_uuid"] != "send-uuid-1" || drained[0].Metadata["origin"] != "coordinator" || drained[0].Metadata["priority"] != "next" {
+		t.Fatalf("expected SendMessage metadata to survive pending payload handoff, got %#v", drained[0].Metadata)
 	}
 
 	close(release)

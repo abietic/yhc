@@ -88,7 +88,7 @@ type QueryParams struct {
 	// AgentPendingMessageDrainer drains SendMessage payloads queued on a running
 	// local/background agent. Query injects them at tool-round boundaries as
 	// queued_command attachments, matching the reference LocalAgentTask handoff.
-	AgentPendingMessageDrainer func(agentID string) []string
+	AgentPendingMessageDrainer func(agentID string) []tools.MessagePayload
 	// AgentNotificationDrainer drains terminal local/background agent notifications.
 	// Query injects them on the main thread as task-notification queued_command
 	// attachments so terminal task results re-enter the coordinator/model loop.

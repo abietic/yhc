@@ -129,6 +129,12 @@ func TestQueryDrainsQueueBetweenTurns(t *testing.T) {
 	if att.Extra["command_origin"] != "sdk" {
 		t.Fatalf("expected command_origin=sdk, got %v", att.Extra["command_origin"])
 	}
+	if att.Extra["is_meta"] != false {
+		t.Fatalf("expected human queued command is_meta=false, got %#v", att.Extra)
+	}
+	if att.Extra["command_priority"] != string(queue.PriorityNext) {
+		t.Fatalf("expected command_priority=next, got %#v", att.Extra)
+	}
 }
 
 func TestQuerySkipsQueueDrainWhenNoCommands(t *testing.T) {
@@ -233,13 +239,16 @@ func TestQueryDrainsAgentPendingMessagesAtToolRoundBoundary(t *testing.T) {
 			AgentID: "agent-123",
 			Options: &ToolUseOptions{Tools: []*schema.ToolInfo{{Name: "noop"}}},
 		},
-		AgentPendingMessageDrainer: func(agentID string) []string {
+		AgentPendingMessageDrainer: func(agentID string) []tools.MessagePayload {
 			if agentID != "agent-123" {
 				t.Fatalf("unexpected agent id for pending drain: %q", agentID)
 			}
 			drainCalls++
 			if drainCalls == 1 {
-				return []string{"first queued", "second queued"}
+				return []tools.MessagePayload{
+					{From: "coordinator", To: "agent-123", Content: "first queued", Metadata: map[string]any{"command_uuid": "pending-uuid-1"}},
+					{From: "coordinator", To: "agent-123", Content: "second queued"},
+				}
 			}
 			return nil
 		},
@@ -282,6 +291,21 @@ func TestQueryDrainsAgentPendingMessagesAtToolRoundBoundary(t *testing.T) {
 		if msg.Extra["command_origin"] != "coordinator" {
 			t.Fatalf("expected command_origin=coordinator, got %#v", msg.Extra)
 		}
+		if msg.Extra["command_agent_id"] != "agent-123" {
+			t.Fatalf("expected command_agent_id=agent-123, got %#v", msg.Extra)
+		}
+		if msg.Extra["command_priority"] != string(queue.PriorityNext) {
+			t.Fatalf("expected command_priority=next, got %#v", msg.Extra)
+		}
+		if msg.Extra["command_provenance"] != "send_message" {
+			t.Fatalf("expected SendMessage provenance, got %#v", msg.Extra)
+		}
+		if msg.Extra["payload_from"] != "coordinator" || msg.Extra["payload_to"] != "agent-123" {
+			t.Fatalf("expected pending payload routing metadata, got %#v", msg.Extra)
+		}
+	}
+	if attachmentMessages[0].Extra["command_uuid"] != "pending-uuid-1" {
+		t.Fatalf("expected pending payload command_uuid metadata to be preserved, got %#v", attachmentMessages[0].Extra)
 	}
 }
 
@@ -301,10 +325,12 @@ func TestQueryDrainsAgentNotificationsAsTaskNotificationCommands(t *testing.T) {
 		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{Tools: []*schema.ToolInfo{{Name: "noop"}}}},
 		AgentNotificationDrainer: func() []tools.AgentNotification {
 			return []tools.AgentNotification{{
-				AgentID:   "agent-123",
-				ToolUseID: "tool-use-123",
-				Status:    "completed",
-				Message:   "<task-notification>\n<task-id>agent-123</task-id>\n<status>completed</status>\n<summary>Agent completed</summary>\n</task-notification>",
+				AgentID:     "agent-123",
+				ToolUseID:   "tool-use-123",
+				Status:      "completed",
+				Description: "metadata worker",
+				OutputFile:  "/tmp/agent-123.out",
+				Message:     "<task-notification>\n<task-id>agent-123</task-id>\n<status>completed</status>\n<summary>Agent completed</summary>\n</task-notification>",
 			}}
 		},
 		Deps: &QueryDeps{
@@ -339,6 +365,21 @@ func TestQueryDrainsAgentNotificationsAsTaskNotificationCommands(t *testing.T) {
 	}
 	if att.Extra["command_mode"] != "task-notification" {
 		t.Fatalf("expected command_mode=task-notification, got %#v", att.Extra)
+	}
+	if att.Extra["is_meta"] != true || att.Extra["command_origin"] != "task-notification" {
+		t.Fatalf("expected terminal task notification to remain meta/non-human, got %#v", att.Extra)
+	}
+	if att.Extra["command_priority"] != string(queue.PriorityNext) {
+		t.Fatalf("expected command_priority=next, got %#v", att.Extra)
+	}
+	if att.Extra["command_provenance"] != "agent_notification" || att.Extra["task_notification_status"] != "completed" {
+		t.Fatalf("expected task-notification classification metadata, got %#v", att.Extra)
+	}
+	if att.Extra["task_notification_agent_id"] != "agent-123" || att.Extra["task_notification_tool_use_id"] != "tool-use-123" {
+		t.Fatalf("expected task notification agent/tool metadata, got %#v", att.Extra)
+	}
+	if att.Extra["task_notification_output_file"] != "/tmp/agent-123.out" || att.Extra["task_notification_description"] != "metadata worker" {
+		t.Fatalf("expected task notification bounded detail metadata, got %#v", att.Extra)
 	}
 }
 
