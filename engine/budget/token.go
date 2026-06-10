@@ -49,6 +49,20 @@ func (tb *TokenBudget) SetBudgetLevel(level string) {
 	}
 }
 
+// GetBudgetLevel returns the named effort level for the current turn budget.
+func (tb *TokenBudget) GetBudgetLevel() string {
+	switch {
+	case tb.TurnBudget <= 1000:
+		return "low"
+	case tb.TurnBudget <= 4000:
+		return "medium"
+	case tb.TurnBudget <= 16000:
+		return "high"
+	default:
+		return "max"
+	}
+}
+
 // RecordInput records input tokens spent.
 func (tb *TokenBudget) RecordInput(tokens int) {
 	tb.CurrentInputTokens += tokens

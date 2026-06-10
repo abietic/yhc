@@ -1004,19 +1004,40 @@ func (a *App) updateLayout() {
 
 // renderHeader renders a condensed logo line: product name · model · cwd.
 // Reference: CondensedLogo.tsx — shows product, model, billing, cwd.
+// Version is set at build time via -ldflags. Falls back to "dev".
+var Version = "dev"
+
 func (a *App) renderHeader() string {
-	parts := []string{a.styles.Header.Render("Eino Agent")}
+	// Reference condensed logo: "Claude Code v1.2.3" bold + dim version,
+	// then model + effort, then cwd — separated by " · ".
+	title := a.styles.Header.Render("Eino Agent")
+	ver := a.styles.Dim.Render(" v" + Version)
+
+	// Model with optional effort suffix
+	var modelPart string
 	if a.model != "" {
-		parts = append(parts, a.styles.Dim.Render(a.model))
+		modelPart = a.model
 	}
+
+	// CWD with ~ abbreviation
+	var cwdPart string
 	if dir := a.cwd(); dir != "" {
 		home, _ := os.UserHomeDir()
 		if home != "" && strings.HasPrefix(dir, home) {
 			dir = "~" + dir[len(home):]
 		}
-		parts = append(parts, a.styles.Dim.Render(dir))
+		cwdPart = dir
 	}
-	return " " + strings.Join(parts, a.styles.Dim.Render(" · "))
+
+	sep := a.styles.Dim.Render(" · ")
+	parts := []string{title + ver}
+	if modelPart != "" {
+		parts = append(parts, a.styles.Dim.Render(modelPart))
+	}
+	if cwdPart != "" {
+		parts = append(parts, a.styles.Dim.Render(cwdPart))
+	}
+	return " " + strings.Join(parts, sep)
 }
 
 func (a *App) renderEditor() string {
@@ -1110,6 +1131,9 @@ func (a *App) renderSpinner() string {
 	}
 	dur := a.spinnerState.Duration()
 
+	// Effort suffix: reference shows "[extended]" for high/max effort
+	effortSuffix := a.effortSuffix()
+
 	// Stall detection: ramp from normal color toward error red
 	if intensity := a.spinnerState.StallIntensity(); intensity > 0 {
 		var verbStyle lipgloss.Style
@@ -1120,6 +1144,9 @@ func (a *App) renderSpinner() string {
 		}
 		icon := verbStyle.Render(frame)
 		line := icon + " " + verbStyle.Render(verb+" (waiting)")
+		if effortSuffix != "" {
+			line += " " + a.styles.Subtle.Render(effortSuffix)
+		}
 		if dur != "" {
 			line += "  " + a.styles.Subtle.Render(dur)
 		}
@@ -1137,11 +1164,37 @@ func (a *App) renderSpinner() string {
 
 	icon := a.styles.ToolRunning.Render(frame)
 	line := icon + " " + verbStyle.Render(verb)
+	if effortSuffix != "" {
+		line += " " + a.styles.Subtle.Render(effortSuffix)
+	}
 	if dur != "" {
 		line += "  " + a.styles.Subtle.Render(dur)
 	}
 
 	return "  " + line
+}
+
+// effortSuffix returns a bracket suffix like "[extended]" for high/max effort.
+// Reference: SpinnerWithVerb shows effort level suffix when non-default.
+func (a *App) effortSuffix() string {
+	if a.engine == nil {
+		return ""
+	}
+	tb := a.engine.GetTokenBudget()
+	if tb == nil {
+		return ""
+	}
+	level := tb.GetBudgetLevel()
+	switch level {
+	case "max":
+		return "[extended]"
+	case "high":
+		return "[high]"
+	case "low":
+		return "[low]"
+	default:
+		return "" // medium is default — no suffix
+	}
 }
 
 // taskEntry tracks the state of a running sub-agent/task for the task tree.
