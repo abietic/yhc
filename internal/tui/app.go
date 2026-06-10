@@ -1111,6 +1111,14 @@ func (a *App) renderStatus() string {
 	if cost := a.sessionCost(); cost != "" {
 		right += " · " + a.styles.Subtle.Render(cost)
 	}
+	// Append background task count
+	if count := a.backgroundTaskCount(); count > 0 {
+		label := fmt.Sprintf("%d tasks", count)
+		if count == 1 {
+			label = "1 task"
+		}
+		right += " · " + a.styles.Subtle.Render(label)
+	}
 	// Append context usage indicator
 	if a.engine != nil {
 		pct, tokens := a.engine.GetContextUsage()
@@ -1280,6 +1288,17 @@ func (a *App) sessionCost() string {
 		return ""
 	}
 	return fmt.Sprintf("$%.2f", cost)
+}
+
+// backgroundTaskCount returns the number of non-done active tasks (sub-agents).
+func (a *App) backgroundTaskCount() int {
+	count := 0
+	for _, t := range a.activeTasks {
+		if !t.done {
+			count++
+		}
+	}
+	return count
 }
 
 // taskEntry tracks the state of a running sub-agent/task for the task tree.
