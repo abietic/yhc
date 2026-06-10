@@ -342,6 +342,87 @@ func TestQueryDrainsAgentNotificationsAsTaskNotificationCommands(t *testing.T) {
 	}
 }
 
+func TestQueryEmitsAgentProgressAndStillDeliversTerminalNotification(t *testing.T) {
+	ctx := context.Background()
+	mdl := &queueDrainModel{}
+	qm := queue.NewManager()
+	maxTurns := 5
+
+	progressSnapshot := tools.AgentProgressEvent{
+		Type:        "system",
+		Subtype:     "task_progress",
+		TaskID:      "agent-progress-123",
+		ToolUseID:   "tool-use-progress-123",
+		Description: "Progress worker",
+		Usage: tools.AgentProgressUsage{
+			TotalTokens: 42,
+			ToolUses:    3,
+			DurationMS:  100,
+		},
+		LastToolName: "Read",
+		Summary:      "Reading files",
+	}
+	notification := tools.AgentNotification{
+		AgentID:   "agent-progress-123",
+		ToolUseID: "tool-use-progress-123",
+		Status:    "completed",
+		Message:   "<task-notification>\n<task-id>agent-progress-123</task-id>\n<status>completed</status>\n<summary>Agent completed</summary>\n</task-notification>",
+	}
+
+	var progressEvents []*TaskProgressEvent
+	var notificationAttachments []*schema.Message
+	Query(ctx, QueryParams{
+		Messages:       []*schema.Message{{Role: schema.User, Content: "start"}},
+		SystemPrompt:   &schema.Message{Role: schema.System, Content: "sys"},
+		ChatModel:      mdl,
+		QueueManager:   qm,
+		MaxTurns:       &maxTurns,
+		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{Tools: []*schema.ToolInfo{{Name: "noop"}}}},
+		AgentProgressDrainer: func() []tools.AgentProgressEvent {
+			return []tools.AgentProgressEvent{progressSnapshot}
+		},
+		AgentNotificationDrainer: func() []tools.AgentNotification {
+			return []tools.AgentNotification{notification}
+		},
+		Deps: &QueryDeps{
+			UUID: func() string { return "task-progress-uuid" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				sr, err := chatModel.Stream(callCtx, messages)
+				return &execution.CallModelResult{StreamReader: sr}, err
+			},
+		},
+	}, func(evt QueryEvent) {
+		if evt.Type == EventTaskProgress && evt.TaskProgress != nil {
+			progressEvents = append(progressEvents, evt.TaskProgress)
+		}
+		if evt.Type == EventAttachment && evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil {
+			if evt.AttachmentMessage.Extra["command_mode"] == "task-notification" {
+				notificationAttachments = append(notificationAttachments, evt.AttachmentMessage)
+			}
+		}
+	})
+
+	if len(progressEvents) == 0 {
+		t.Fatal("expected at least one task_progress event")
+	}
+	progress := progressEvents[0]
+	if progress.Type != "system" || progress.Subtype != "task_progress" {
+		t.Fatalf("expected reference-shaped task_progress system event, got %#v", progress)
+	}
+	if progress.TaskID != "agent-progress-123" || progress.ToolUseID != "tool-use-progress-123" || progress.Description != "Progress worker" {
+		t.Fatalf("unexpected progress identity fields: %#v", progress)
+	}
+	if progress.Usage.TotalTokens != 42 || progress.Usage.ToolUses != 3 || progress.Usage.DurationMS != 100 {
+		t.Fatalf("unexpected progress usage fields: %#v", progress.Usage)
+	}
+	if progress.LastToolName != "Read" || progress.Summary != "Reading files" {
+		t.Fatalf("unexpected progress activity fields: %#v", progress)
+	}
+	if len(notificationAttachments) != 1 {
+		t.Fatalf("expected terminal task-notification to remain delivered once, got %d", len(notificationAttachments))
+	}
+}
+
 type repeatedQueueDrainModel struct {
 	callCount int
 }

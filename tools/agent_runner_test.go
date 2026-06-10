@@ -362,6 +362,121 @@ func TestAgentRunnerProgressUpdatesAreVisibleInSnapshots(t *testing.T) {
 	}
 }
 
+func TestAgentRunnerPollsRunningProgressWithReferenceShape(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		close(entered)
+		<-release
+		return &AgentExecResult{Result: "progress complete"}, nil
+	}})
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "track runtime progress",
+		Description: "Track runtime progress",
+		ToolUseID:   "toolu_progress",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("executor was not entered")
+	}
+
+	if err := runner.UpdateAgentProgress(agent.ID, AgentProgress{
+		ToolUseCount: 2,
+		TokenCount:   123,
+		LastActivity: &ToolActivity{ToolName: "Read", ActivityDescription: "Reading README.md"},
+		Summary:      "Reading project docs",
+	}); err != nil {
+		t.Fatalf("UpdateAgentProgress returned error: %v", err)
+	}
+
+	progressEvents := runner.PollAgentProgress()
+	if len(progressEvents) != 1 {
+		t.Fatalf("expected one progress event, got %d: %#v", len(progressEvents), progressEvents)
+	}
+	progress := progressEvents[0]
+	if progress.Type != "system" || progress.Subtype != "task_progress" {
+		t.Fatalf("expected SDK system task_progress shape, got %#v", progress)
+	}
+	if progress.TaskID != agent.ID || progress.ToolUseID != "toolu_progress" || progress.Description != "Track runtime progress" {
+		t.Fatalf("unexpected progress identity fields: %#v", progress)
+	}
+	if progress.Usage.TotalTokens != 123 || progress.Usage.ToolUses != 2 {
+		t.Fatalf("unexpected progress usage fields: %#v", progress.Usage)
+	}
+	if progress.Usage.DurationMS < 0 {
+		t.Fatalf("expected non-negative duration, got %d", progress.Usage.DurationMS)
+	}
+	if progress.LastToolName != "Read" || progress.Summary != "Reading project docs" {
+		t.Fatalf("unexpected progress activity fields: %#v", progress)
+	}
+	snapshot, ok := runner.GetAgentSnapshot(agent.ID)
+	if !ok {
+		t.Fatalf("expected background agent %q to remain registered", agent.ID)
+	}
+	if snapshot.Notified {
+		t.Fatal("progress polling must not mark terminal notification delivered")
+	}
+
+	close(release)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+	notifications := runner.PollAgentNotifications()
+	if len(notifications) != 1 {
+		t.Fatalf("expected terminal notification after progress polling, got %d: %#v", len(notifications), notifications)
+	}
+}
+
+func TestAgentRunnerPollProgressSkipsUnknownNoProgressAndTerminalAgents(t *testing.T) {
+	if got := (*AgentRunner)(nil).PollAgentProgress(); len(got) != 0 {
+		t.Fatalf("expected nil runner to emit no progress, got %#v", got)
+	}
+
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		close(entered)
+		<-release
+		return &AgentExecResult{Result: "done"}, nil
+	}})
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "no progress yet",
+		Description: "No progress yet",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("executor was not entered")
+	}
+
+	if got := runner.PollAgentProgress(); len(got) != 0 {
+		t.Fatalf("expected running agent without progress to emit no event, got %#v", got)
+	}
+	if err := runner.UpdateAgentProgress(agent.ID, AgentProgress{Summary: "now has progress"}); err != nil {
+		t.Fatalf("UpdateAgentProgress returned error: %v", err)
+	}
+	if got := runner.PollAgentProgress(); len(got) != 1 || got[0].Summary != "now has progress" {
+		t.Fatalf("expected summary-only progress to emit deterministically, got %#v", got)
+	}
+
+	close(release)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+	if got := runner.PollAgentProgress(); len(got) != 0 {
+		t.Fatalf("expected terminal agent to emit no non-terminal progress, got %#v", got)
+	}
+}
+
 func TestAgentRunnerPollsTerminalNotificationsOnceWithFailureStatus(t *testing.T) {
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())

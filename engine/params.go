@@ -93,6 +93,10 @@ type QueryParams struct {
 	// Query injects them on the main thread as task-notification queued_command
 	// attachments so terminal task results re-enter the coordinator/model loop.
 	AgentNotificationDrainer func() []tools.AgentNotification
+	// AgentProgressDrainer drains non-terminal local/background agent progress
+	// snapshots. Query emits these as SDK-shaped task_progress events without
+	// consuming terminal task-notification delivery.
+	AgentProgressDrainer func() []tools.AgentProgressEvent
 }
 
 // ToolUseContext carries tool execution context through the loop.

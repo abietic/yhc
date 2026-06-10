@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -83,6 +84,27 @@ type AgentNotification struct {
 	OutputFile  string
 	Message     string
 	CreatedAt   time.Time
+}
+
+// AgentProgressUsage carries reference-shaped usage counters for a running
+// local/background agent task_progress event.
+type AgentProgressUsage struct {
+	TotalTokens int   `json:"total_tokens"`
+	ToolUses    int   `json:"tool_uses"`
+	DurationMS  int64 `json:"duration_ms"`
+}
+
+// AgentProgressEvent is the SDK/runtime-visible non-terminal progress event
+// shape for a running local/background agent.
+type AgentProgressEvent struct {
+	Type         string             `json:"type"`
+	Subtype      string             `json:"subtype"`
+	TaskID       string             `json:"task_id"`
+	ToolUseID    string             `json:"tool_use_id,omitempty"`
+	Description  string             `json:"description"`
+	Usage        AgentProgressUsage `json:"usage"`
+	LastToolName string             `json:"last_tool_name,omitempty"`
+	Summary      string             `json:"summary,omitempty"`
 }
 
 // RunningAgent tracks a sub-agent that is currently executing or has completed.
@@ -452,6 +474,55 @@ func (r *AgentRunner) PollAgentNotifications() []AgentNotification {
 		notifications = append(notifications, notification)
 	}
 	return notifications
+}
+
+// PollAgentProgress returns non-terminal reference-shaped progress snapshots
+// for running agents. Unlike terminal notification polling, this is read-only:
+// it never marks an agent as notified and never consumes terminal delivery.
+func (r *AgentRunner) PollAgentProgress() []AgentProgressEvent {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	agents := make([]*RunningAgent, 0, len(r.activeAgents))
+	for _, agent := range r.activeAgents {
+		agents = append(agents, agent)
+	}
+	r.mu.RUnlock()
+
+	type progressEntry struct {
+		started time.Time
+		id      string
+		event   AgentProgressEvent
+	}
+	now := time.Now()
+	entries := make([]progressEntry, 0, len(agents))
+	for _, agent := range agents {
+		agent.mu.Lock()
+		if agent.Status != "running" || !hasAgentProgressLocked(agent.Progress) {
+			agent.mu.Unlock()
+			continue
+		}
+		entry := progressEntry{
+			started: agent.StartedAt,
+			id:      agent.ID,
+			event:   buildAgentProgressEventLocked(agent, now),
+		}
+		agent.mu.Unlock()
+		entries = append(entries, entry)
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].started.Equal(entries[j].started) {
+			return entries[i].id < entries[j].id
+		}
+		return entries[i].started.Before(entries[j].started)
+	})
+
+	progress := make([]AgentProgressEvent, 0, len(entries))
+	for _, entry := range entries {
+		progress = append(progress, entry.event)
+	}
+	return progress
 }
 
 // QueueAgentMessage queues a SendMessage payload for a running background agent,
@@ -914,6 +985,44 @@ func mergeResultProgress(progress *AgentProgress, result *AgentExecResult) {
 	}
 	if len(result.ToolsUsed) > 0 {
 		progress.ToolUseCount = len(result.ToolsUsed)
+	}
+}
+
+func hasAgentProgressLocked(progress AgentProgress) bool {
+	return progress.TokenCount > 0 ||
+		progress.ToolUseCount > 0 ||
+		progress.LastActivity != nil ||
+		len(progress.RecentActivities) > 0 ||
+		strings.TrimSpace(progress.Summary) != ""
+}
+
+func buildAgentProgressEventLocked(agent *RunningAgent, now time.Time) AgentProgressEvent {
+	progress := agent.Progress
+	durationMs := int64(0)
+	if !agent.StartedAt.IsZero() {
+		if now.Before(agent.StartedAt) {
+			durationMs = 0
+		} else {
+			durationMs = now.Sub(agent.StartedAt).Milliseconds()
+		}
+	}
+	lastToolName := ""
+	if progress.LastActivity != nil {
+		lastToolName = progress.LastActivity.ToolName
+	}
+	return AgentProgressEvent{
+		Type:        "system",
+		Subtype:     "task_progress",
+		TaskID:      agent.ID,
+		ToolUseID:   agent.ToolUseID,
+		Description: agent.Description,
+		Usage: AgentProgressUsage{
+			TotalTokens: progress.TokenCount,
+			ToolUses:    progress.ToolUseCount,
+			DurationMS:  durationMs,
+		},
+		LastToolName: lastToolName,
+		Summary:      progress.Summary,
 	}
 }
 

@@ -548,6 +548,12 @@ func (e *QueryEngine) SubmitMessage(
 				}
 				return tools.DefaultAgentRunner.PollAgentNotifications()
 			},
+			AgentProgressDrainer: func() []tools.AgentProgressEvent {
+				if tools.DefaultAgentRunner == nil {
+					return nil
+				}
+				return tools.DefaultAgentRunner.PollAgentProgress()
+			},
 			Deps: &QueryDeps{Transcript: e.transcript},
 		}
 

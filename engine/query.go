@@ -839,6 +839,11 @@ func queryLoop(
 				deliveredAgentNotifications,
 			)...)
 		}
+		if isMainThread && params.AgentProgressDrainer != nil {
+			for _, progress := range drainAgentProgressEvents(params.AgentProgressDrainer) {
+				yield(QueryEvent{Type: EventTaskProgress, TaskProgress: progress})
+			}
+		}
 		if !isMainThread && params.AgentPendingMessageDrainer != nil {
 			for _, msg := range params.AgentPendingMessageDrainer(agentID) {
 				drained = append(drained, &queue.Command{
@@ -1244,6 +1249,37 @@ func isTerminalAgentNotificationStatus(status string) bool {
 	default:
 		return false
 	}
+}
+
+func drainAgentProgressEvents(drain func() []tools.AgentProgressEvent) []*TaskProgressEvent {
+	if drain == nil {
+		return nil
+	}
+	snapshots := drain()
+	if len(snapshots) == 0 {
+		return nil
+	}
+	events := make([]*TaskProgressEvent, 0, len(snapshots))
+	for _, snapshot := range snapshots {
+		if snapshot.Type != "system" || snapshot.Subtype != "task_progress" || strings.TrimSpace(snapshot.TaskID) == "" {
+			continue
+		}
+		events = append(events, &TaskProgressEvent{
+			Type:        snapshot.Type,
+			Subtype:     snapshot.Subtype,
+			TaskID:      snapshot.TaskID,
+			ToolUseID:   snapshot.ToolUseID,
+			Description: snapshot.Description,
+			Usage: TaskProgressUsage{
+				TotalTokens: snapshot.Usage.TotalTokens,
+				ToolUses:    snapshot.Usage.ToolUses,
+				DurationMS:  snapshot.Usage.DurationMS,
+			},
+			LastToolName: snapshot.LastToolName,
+			Summary:      snapshot.Summary,
+		})
+	}
+	return events
 }
 
 // getRuntimeMainLoopModel selects the model for this iteration based on

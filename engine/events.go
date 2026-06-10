@@ -42,6 +42,9 @@ type QueryEvent struct {
 	// For tool progress updates (streaming progress during execution)
 	ToolProgress *ToolProgressEvent
 
+	// For local/background agent task progress snapshots
+	TaskProgress *TaskProgressEvent
+
 	// For permission requests requiring interactive user input
 	PermissionRequest *PermissionRequestEvent
 
@@ -53,21 +56,22 @@ type QueryEvent struct {
 type QueryEventType string
 
 const (
-	EventStreamRequestStart  QueryEventType = "stream_request_start"
-	EventAssistant           QueryEventType = "assistant"
-	EventToolResult          QueryEventType = "tool_result"
-	EventAttachment          QueryEventType = "attachment"
-	EventCompactBoundary     QueryEventType = "compact_boundary"
-	EventTombstone           QueryEventType = "tombstone"
-	EventUserInterruption    QueryEventType = "user_interruption"
-	EventMaxTurnsReached     QueryEventType = "max_turns_reached"
-	EventStream              QueryEventType = "stream_event"
-	EventToolUseSummary      QueryEventType = "tool_use_summary"
-	EventCommandLifecycle    QueryEventType = "command_lifecycle"
-	EventToolProgress        QueryEventType = "tool_progress"
-	EventPermissionRequest   QueryEventType = "permission_request"
-	EventTerminal            QueryEventType = "terminal"
-	EventHookStatus          QueryEventType = "hook_status"
+	EventStreamRequestStart QueryEventType = "stream_request_start"
+	EventAssistant          QueryEventType = "assistant"
+	EventToolResult         QueryEventType = "tool_result"
+	EventAttachment         QueryEventType = "attachment"
+	EventCompactBoundary    QueryEventType = "compact_boundary"
+	EventTombstone          QueryEventType = "tombstone"
+	EventUserInterruption   QueryEventType = "user_interruption"
+	EventMaxTurnsReached    QueryEventType = "max_turns_reached"
+	EventStream             QueryEventType = "stream_event"
+	EventToolUseSummary     QueryEventType = "tool_use_summary"
+	EventCommandLifecycle   QueryEventType = "command_lifecycle"
+	EventToolProgress       QueryEventType = "tool_progress"
+	EventTaskProgress       QueryEventType = "task_progress"
+	EventPermissionRequest  QueryEventType = "permission_request"
+	EventTerminal           QueryEventType = "terminal"
+	EventHookStatus         QueryEventType = "hook_status"
 )
 
 // MaxTurnsInfo holds max turns event data.
@@ -107,6 +111,26 @@ type ToolProgressEvent struct {
 	ToolUseID string // identifies the specific tool invocation
 	Content   string // incremental progress text
 	IsFinal   bool   // true when the tool has completed
+}
+
+// TaskProgressUsage carries reference-shaped local/background agent usage.
+type TaskProgressUsage struct {
+	TotalTokens int
+	ToolUses    int
+	DurationMS  int64
+}
+
+// TaskProgressEvent carries a reference-shaped SDK system task_progress event
+// for a running local/background agent.
+type TaskProgressEvent struct {
+	Type         string
+	Subtype      string
+	TaskID       string
+	ToolUseID    string
+	Description  string
+	Usage        TaskProgressUsage
+	LastToolName string
+	Summary      string
 }
 
 // PermissionRequestEvent is emitted when a tool requires interactive
