@@ -1100,6 +1100,10 @@ func (a *App) renderStatus() string {
 		left = "  " + a.styles.Subtle.Render(toast)
 	}
 	right := "⬡ " + a.model
+	// Append session cost estimate
+	if cost := a.sessionCost(); cost != "" {
+		right += " · " + a.styles.Subtle.Render(cost)
+	}
 	// Append context usage indicator
 	if a.engine != nil {
 		pct, tokens := a.engine.GetContextUsage()
@@ -1134,6 +1138,9 @@ func (a *App) renderSpinner() string {
 	// Effort suffix: reference shows "[extended]" for high/max effort
 	effortSuffix := a.effortSuffix()
 
+	// Token count suffix: ↑Nk ↓Nk
+	tokenSuffix := a.spinnerTokens()
+
 	// Stall detection: ramp from normal color toward error red
 	if intensity := a.spinnerState.StallIntensity(); intensity > 0 {
 		var verbStyle lipgloss.Style
@@ -1149,6 +1156,9 @@ func (a *App) renderSpinner() string {
 		}
 		if dur != "" {
 			line += "  " + a.styles.Subtle.Render(dur)
+		}
+		if tokenSuffix != "" {
+			line += " · " + a.styles.Subtle.Render(tokenSuffix)
 		}
 		return "  " + line
 	}
@@ -1169,6 +1179,9 @@ func (a *App) renderSpinner() string {
 	}
 	if dur != "" {
 		line += "  " + a.styles.Subtle.Render(dur)
+	}
+	if tokenSuffix != "" {
+		line += " · " + a.styles.Subtle.Render(tokenSuffix)
 	}
 
 	return "  " + line
@@ -1195,6 +1208,76 @@ func (a *App) effortSuffix() string {
 	default:
 		return "" // medium is default — no suffix
 	}
+}
+
+// spinnerTokens returns a "↑Nk ↓Nk" suffix showing token usage for the current session.
+// Reference: SpinnerWithVerb shows "↑42k ↓1.2k tokens" next to duration.
+func (a *App) spinnerTokens() string {
+	if a.engine == nil {
+		return ""
+	}
+	input, output := a.engine.GetTotalUsage()
+	if input == 0 && output == 0 {
+		// Fallback: estimate from context usage
+		_, tokens := a.engine.GetContextUsage()
+		if tokens == 0 {
+			return ""
+		}
+		return "↑" + formatCompactTokens(tokens)
+	}
+	return "↑" + formatCompactTokens(input) + " ↓" + formatCompactTokens(output)
+}
+
+// formatCompactTokens formats a token count compactly (e.g. "42k", "1.2M").
+func formatCompactTokens(n int) string {
+	if n >= 1_000_000 {
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	}
+	if n >= 10_000 {
+		return fmt.Sprintf("%dk", n/1000)
+	}
+	if n >= 1000 {
+		return fmt.Sprintf("%.1fk", float64(n)/1000)
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+// sessionCost returns a formatted cost string for the status bar.
+// Uses same rough estimation as /cost command: $3/1M input, $15/1M output.
+func (a *App) sessionCost() string {
+	if a.engine == nil {
+		return ""
+	}
+	input, output := a.engine.GetTotalUsage()
+	if input == 0 && output == 0 {
+		// Fallback: estimate from messages
+		msgs := a.engine.GetMessages()
+		var inputChars, outputChars int
+		for _, msg := range msgs {
+			if msg == nil {
+				continue
+			}
+			switch msg.Role {
+			case "user", "system", "tool":
+				inputChars += len(msg.Content)
+			case "assistant":
+				outputChars += len(msg.Content)
+				for _, tc := range msg.ToolCalls {
+					outputChars += len(tc.Function.Arguments) + len(tc.Function.Name)
+				}
+			}
+		}
+		input = (inputChars + 3) / 4
+		output = (outputChars + 3) / 4
+	}
+	if input == 0 && output == 0 {
+		return ""
+	}
+	cost := float64(input)*3.0/1_000_000 + float64(output)*15.0/1_000_000
+	if cost < 0.005 {
+		return ""
+	}
+	return fmt.Sprintf("$%.2f", cost)
 }
 
 // taskEntry tracks the state of a running sub-agent/task for the task tree.
