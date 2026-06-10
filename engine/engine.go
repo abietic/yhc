@@ -52,6 +52,7 @@ type QueryEngine struct {
 	resultStorage           *storage.ResultStorage
 	deprecationWarning      string
 	settingsWatcher         *enginecfg.SettingsWatcher
+	appStateTasks           *AppStateTaskStore
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
@@ -115,6 +116,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		skillRegistry:           config.SkillRegistry,
 		approvalTracker:         permission.NewApprovalTracker(),
 		resultStorage:           storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
+		appStateTasks:           NewAppStateTaskStore(),
 	}
 	if eng.skillRegistry == nil {
 		eng.skillRegistry, _ = skills.LoadDefaultSkills(config.CWD)
@@ -560,6 +562,7 @@ func (e *QueryEngine) SubmitMessage(
 
 		compactBoundaryCheckpointPending := false
 		terminal := Query(ctx, params, func(evt QueryEvent) {
+			e.ObserveAppStateEvent(evt)
 			if compactBoundaryCheckpointPending && evt.Type != EventCompactBoundary {
 				checkpointMessages := history.Messages()
 				_ = e.transcript.ReplaceWithReplacements(checkpointMessages, e.replacementRecords())

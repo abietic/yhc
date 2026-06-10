@@ -1672,11 +1672,24 @@ func ensureToolCallResultPairing(messages []*schema.Message) []*schema.Message {
 			}
 		}
 
-		// Consume immediately adjacent tool result messages and mark satisfied.
+		// Consume immediately adjacent tool result messages that belong to this
+		// assistant. Streaming persistence can leave delayed or duplicate results
+		// next to a later assistant message; forwarding those results makes the
+		// provider see a tool_call_id that was never issued by that assistant.
 		for i+1 < len(messages) && messages[i+1] != nil && messages[i+1].Role == schema.Tool {
 			i++
-			out = append(out, messages[i])
-			delete(needed, messages[i].ToolCallID)
+			toolResult := messages[i]
+			toolName, expected := needed[toolResult.ToolCallID]
+			if !expected {
+				continue
+			}
+			if toolResult.ToolName == "" && toolName != "" {
+				clone := *toolResult
+				clone.ToolName = toolName
+				toolResult = &clone
+			}
+			out = append(out, toolResult)
+			delete(needed, toolResult.ToolCallID)
 		}
 
 		// Synthesize placeholders for tool_calls not answered in the

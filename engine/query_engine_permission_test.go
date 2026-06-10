@@ -578,6 +578,134 @@ func TestQueryEngineAutoModeSafeAllowlistDoesNotApplyInDefaultMode(t *testing.T)
 	}
 }
 
+func TestQueryEngineEmitsClassifierStatusOnlyWhenAutoModeClassifierReports(t *testing.T) {
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD: "/home/user/project",
+		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
+			ReportClassifierStatusChecking(ctx, toolName)
+			result := permission.PermissionResult{
+				Decision: permission.DecisionAllow,
+				Reason:   permission.ReasonClassifier,
+				Message:  "model classified command as safe",
+				ToolName: toolName,
+			}
+			ReportClassifierStatusCompleted(ctx, result)
+			ReportClassifierStatusCleared(ctx, toolName)
+			return true, result.Message
+		},
+	})
+
+	var statuses []ClassifierStatusEvent
+	outcome := executeToolCall(context.Background(), QueryParams{
+		CanUseTool:   eng.wrappedCanUseTool,
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) { return "ok", nil },
+	}, nil, &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}, &schema.ToolCall{
+		ID:   "call_classifier_1",
+		Type: "function",
+		Function: schema.FunctionCall{
+			Name:      "Bash",
+			Arguments: `{"command":"curl https://example.com"}`,
+		},
+	}, func(evt QueryEvent) {
+		if evt.Type == EventClassifierStatus && evt.ClassifierStatus != nil {
+			if evt.ClassifierStatus.ToolUseID != "call_classifier_1" || evt.ClassifierStatus.ToolName != "Bash" {
+				t.Fatalf("unexpected classifier status identity: %#v", evt.ClassifierStatus)
+			}
+			statuses = append(statuses, *evt.ClassifierStatus)
+		}
+	})
+
+	if outcome == nil || outcome.Result == nil {
+		t.Fatalf("expected tool outcome, got %#v", outcome)
+	}
+	want := []ClassifierStatusPhase{ClassifierStatusChecking, ClassifierStatusCompleted, ClassifierStatusCleared}
+	if len(statuses) != len(want) {
+		t.Fatalf("expected classifier phases %#v, got %#v", want, statuses)
+	}
+	for i := range want {
+		if statuses[i].Phase != want[i] {
+			t.Fatalf("expected classifier phase %d to be %q, got %q", i, want[i], statuses[i].Phase)
+		}
+	}
+	completed := statuses[1]
+	if completed.Decision != string(permission.DecisionAllow) {
+		t.Fatalf("expected completed decision %q, got %q", permission.DecisionAllow, completed.Decision)
+	}
+	if completed.Reason != string(permission.ReasonClassifier) {
+		t.Fatalf("expected completed reason %q, got %q", permission.ReasonClassifier, completed.Reason)
+	}
+	if completed.Message != "model classified command as safe" {
+		t.Fatalf("expected real classifier message, got %q", completed.Message)
+	}
+}
+
+func TestQueryEngineDoesNotEmitClassifierStatusForGenericAutoModeCallback(t *testing.T) {
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD: "/home/user/project",
+		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
+			return true, "generic policy approved"
+		},
+	})
+
+	var classifierEvents int
+	outcome := executeToolCall(context.Background(), QueryParams{
+		CanUseTool:   eng.wrappedCanUseTool,
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) { return "ok", nil },
+	}, nil, &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}, &schema.ToolCall{
+		ID:   "call_generic_permission_1",
+		Type: "function",
+		Function: schema.FunctionCall{
+			Name:      "Bash",
+			Arguments: `{"command":"curl https://example.com"}`,
+		},
+	}, func(evt QueryEvent) {
+		if evt.Type == EventClassifierStatus {
+			classifierEvents++
+		}
+	})
+
+	if outcome == nil || outcome.Result == nil {
+		t.Fatalf("expected tool outcome, got %#v", outcome)
+	}
+	if classifierEvents != 0 {
+		t.Fatalf("expected generic permission callback to emit no classifier status, got %d", classifierEvents)
+	}
+}
+
+func TestQueryEngineDoesNotEmitClassifierStatusForAutoModeFastPaths(t *testing.T) {
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD: "/home/user/project",
+		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
+			t.Fatalf("fast path should skip classifier inner check for %s", toolName)
+			return false, "unexpected"
+		},
+	})
+
+	var classifierEvents int
+	outcome := executeToolCall(context.Background(), QueryParams{
+		CanUseTool:   eng.wrappedCanUseTool,
+		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) { return "ok", nil },
+	}, nil, &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}, &schema.ToolCall{
+		ID:   "call_fast_path_1",
+		Type: "function",
+		Function: schema.FunctionCall{
+			Name:      "Read",
+			Arguments: `{"file_path":"/home/user/project/README.md"}`,
+		},
+	}, func(evt QueryEvent) {
+		if evt.Type == EventClassifierStatus {
+			classifierEvents++
+		}
+	})
+
+	if outcome == nil || outcome.Result == nil {
+		t.Fatalf("expected tool outcome, got %#v", outcome)
+	}
+	if classifierEvents != 0 {
+		t.Fatalf("expected no classifier status events on safe fast path, got %d", classifierEvents)
+	}
+}
+
 func TestQueryEngineAutoModeFallbackToPromptingContextSignal(t *testing.T) {
 	var receivedFallbackSignal bool
 	eng := NewQueryEngine(QueryEngineConfig{

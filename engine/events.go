@@ -58,6 +58,9 @@ type QueryEvent struct {
 	// For hook status updates (spinner text during hook execution)
 	HookStatus *HookStatusEvent
 
+	// For auto-mode classifier lifecycle/progress status.
+	ClassifierStatus *ClassifierStatusEvent
+
 	// For terminal (final event when the query loop ends)
 	TerminalInfo *Terminal
 }
@@ -83,7 +86,32 @@ const (
 	EventPermissionRequest  QueryEventType = "permission_request"
 	EventTerminal           QueryEventType = "terminal"
 	EventHookStatus         QueryEventType = "hook_status"
+	EventClassifierStatus   QueryEventType = "classifier_status"
 )
+
+// ClassifierStatusPhase is the bounded lifecycle emitted while auto-mode
+// classifier work is in progress. Fast paths that skip classifier work do not
+// emit these phases.
+type ClassifierStatusPhase string
+
+const (
+	ClassifierStatusChecking  ClassifierStatusPhase = "checking"
+	ClassifierStatusCompleted ClassifierStatusPhase = "completed"
+	ClassifierStatusCleared   ClassifierStatusPhase = "cleared"
+)
+
+// ClassifierStatusEvent carries structured status for TUI shimmer/progress.
+// Completed events include the classifier decision derived from the permission
+// result; cleared events bound the UI checking state and should stop shimmer.
+type ClassifierStatusEvent struct {
+	ToolName  string
+	ToolUseID string
+	Phase     ClassifierStatusPhase
+	Decision  string
+	Reason    string
+	Message   string
+	UpdatedAt time.Time
+}
 
 // MaxTurnsInfo holds max turns event data.
 type MaxTurnsInfo struct {

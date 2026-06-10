@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/hooks"
@@ -139,6 +140,9 @@ func executeToolCall(
 		permCtx := ctx
 		if hookPermBehavior == hooks.HookPermissionAllow {
 			permCtx = permission.WithHookAllowed(ctx)
+		}
+		if yieldFn != nil {
+			permCtx = withClassifierStatusEmitter(permCtx, yieldFn)
 		}
 		adapted := permission.SimpleCanUseTool(func(innerCtx context.Context, toolName string, input map[string]any) (bool, string) {
 			return params.CanUseTool(withToolUseID(innerCtx, toolUseID), toolName, input, toolCtx)
@@ -286,6 +290,67 @@ func executeToolCall(
 
 	outcome.Result = newToolResultMessage(toolCall, finalResult, false)
 	return outcome
+}
+
+func newClassifierStatusEvent(toolName, toolUseID string, phase ClassifierStatusPhase, result permission.PermissionResult) QueryEvent {
+	return QueryEvent{
+		Type: EventClassifierStatus,
+		ClassifierStatus: &ClassifierStatusEvent{
+			ToolName:  toolName,
+			ToolUseID: toolUseID,
+			Phase:     phase,
+			Decision:  string(result.Decision),
+			Reason:    string(result.Reason),
+			Message:   result.Message,
+			UpdatedAt: time.Now().UTC(),
+		},
+	}
+}
+
+type classifierStatusEmitterContextKey struct{}
+
+func withClassifierStatusEmitter(ctx context.Context, yield func(QueryEvent)) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if yield == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, classifierStatusEmitterContextKey{}, yield)
+}
+
+// ReportClassifierStatusChecking emits the classifier checking phase for a
+// CanUseTool callback that is about to run actual auto-mode classifier work.
+// Generic permission prompts/callbacks must not call this helper.
+func ReportClassifierStatusChecking(ctx context.Context, toolName string) {
+	emitClassifierStatus(ctx, toolName, currentToolUseID(ctx), ClassifierStatusChecking, permission.PermissionResult{})
+}
+
+// ReportClassifierStatusCompleted emits the classifier completed phase with the
+// real classifier permission result. Results from non-classifier permission
+// sources are ignored so classifier_status does not overclaim its source.
+func ReportClassifierStatusCompleted(ctx context.Context, result permission.PermissionResult) {
+	if result.Reason != permission.ReasonClassifier {
+		return
+	}
+	emitClassifierStatus(ctx, result.ToolName, currentToolUseID(ctx), ClassifierStatusCompleted, result)
+}
+
+// ReportClassifierStatusCleared emits the terminal cleared phase that bounds a
+// classifier shimmer started by ReportClassifierStatusChecking.
+func ReportClassifierStatusCleared(ctx context.Context, toolName string) {
+	emitClassifierStatus(ctx, toolName, currentToolUseID(ctx), ClassifierStatusCleared, permission.PermissionResult{})
+}
+
+func emitClassifierStatus(ctx context.Context, toolName, toolUseID string, phase ClassifierStatusPhase, result permission.PermissionResult) {
+	if ctx == nil {
+		return
+	}
+	yield, ok := ctx.Value(classifierStatusEmitterContextKey{}).(func(QueryEvent))
+	if !ok || yield == nil {
+		return
+	}
+	yield(newClassifierStatusEvent(toolName, toolUseID, phase, result))
 }
 
 func parseToolInput(raw string) (map[string]any, string, error) {

@@ -85,6 +85,44 @@ func TestAgentRunnerRegistersLifecycleForSyncExecution(t *testing.T) {
 	}
 }
 
+func TestNewAgentRunnerAvoidsTemporaryExecutablePathCollision(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cacheDir)
+
+	runner := NewAgentRunner(1)
+	want := filepath.Join(cacheDir, "eino-agent", "agent-output")
+	if runner.outputDir != want {
+		t.Fatalf("outputDir = %q, want %q", runner.outputDir, want)
+	}
+	if runner.outputDir == filepath.Join(os.TempDir(), "eino-agent", "agent-output") {
+		t.Fatal("default output directory still collides with /tmp/eino-agent executables")
+	}
+}
+
+func TestAgentRunnerRejectsInvalidOutputDirectoryBeforeExecution(t *testing.T) {
+	root := t.TempDir()
+	blockingFile := filepath.Join(root, "eino-agent")
+	if err := os.WriteFile(blockingFile, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(filepath.Join(blockingFile, "agent-output"))
+	executed := false
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		executed = true
+		return &AgentExecResult{Result: "should not run"}, nil
+	}})
+
+	_, err := RunAgent(context.Background(), runner, AgentExecOptions{Task: "inspect"})
+	if err == nil || !strings.Contains(err.Error(), "prepare output dir") {
+		t.Fatalf("RunAgent error = %v, want output directory preparation error", err)
+	}
+	if executed {
+		t.Fatal("executor ran before output directory validation")
+	}
+}
+
 func TestAgentRunnerMarksLifecycleCompletedOnSuccess(t *testing.T) {
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())

@@ -173,8 +173,20 @@ func NewAgentRunner(maxAgents int) *AgentRunner {
 		nameRegistry:  make(map[string]string),
 		evictedAgents: make(map[string]string),
 		maxAgents:     maxAgents,
-		outputDir:     filepath.Join(os.TempDir(), "eino-agent", "agent-output"),
+		outputDir:     defaultAgentOutputDir(),
 	}
+}
+
+// defaultAgentOutputDir uses the user cache namespace instead of
+// /tmp/eino-agent. The latter is also a common path for a locally built binary;
+// when it is a file, creating /tmp/eino-agent/agent-output fails with ENOTDIR.
+// A stable cache path also keeps persisted agent metadata available for resume.
+func defaultAgentOutputDir() string {
+	root, err := os.UserCacheDir()
+	if err != nil || strings.TrimSpace(root) == "" {
+		root = os.TempDir()
+	}
+	return filepath.Join(root, "eino-agent", "agent-output")
 }
 
 // SetOutputDir overrides where agent lifecycle output files are persisted.
@@ -322,6 +334,10 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	if r.activeCountLocked() >= r.maxAgents {
 		r.mu.Unlock()
 		return nil, nil, nil, nil, fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
+	}
+	if err := os.MkdirAll(r.outputDir, 0o700); err != nil {
+		r.mu.Unlock()
+		return nil, nil, nil, nil, fmt.Errorf("agent_runner: prepare output dir: %w", err)
 	}
 
 	agentCtx, cancel := context.WithCancel(ctx)

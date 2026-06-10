@@ -378,6 +378,43 @@ func TestNormalizeSanitizeNonErrorToolResultNotModified(t *testing.T) {
 	}
 }
 
+func TestNormalizeDropsDelayedToolResultFromLaterToolGroup(t *testing.T) {
+	msgs := []*schema.Message{
+		{Role: schema.User, Content: "start"},
+		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{
+			{ID: "call-0", Function: schema.FunctionCall{Name: "read"}},
+			{ID: "call-1", Function: schema.FunctionCall{Name: "grep"}},
+		}},
+		{Role: schema.Tool, Content: "read result", ToolCallID: "call-0", ToolName: "read"},
+		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{
+			{ID: "call-2", Function: schema.FunctionCall{Name: "bash"}},
+		}},
+		// This delayed result belongs to the previous assistant message. It must
+		// not be attached to call-2's result group merely because it is adjacent.
+		{Role: schema.Tool, Content: "grep result", ToolCallID: "call-1", ToolName: "grep"},
+		{Role: schema.Tool, Content: "bash result", ToolCallID: "call-2", ToolName: "bash"},
+	}
+
+	result := normalizeMessagesForAPI(msgs)
+	if len(result) != 6 {
+		t.Fatalf("expected user plus two complete assistant/tool groups, got %d messages: %#v", len(result), result)
+	}
+
+	wantIDs := []string{"call-0", "call-1", "call-2"}
+	gotIDs := []string{result[2].ToolCallID, result[3].ToolCallID, result[5].ToolCallID}
+	for i := range wantIDs {
+		if gotIDs[i] != wantIDs[i] {
+			t.Fatalf("tool result %d: expected ID %q, got %q", i, wantIDs[i], gotIDs[i])
+		}
+	}
+	if result[3].Content != "[Tool result unavailable - execution was interrupted]" {
+		t.Fatalf("expected missing call-1 result to be synthesized, got %q", result[3].Content)
+	}
+	if result[5].Content != "bash result" {
+		t.Fatalf("expected call-2's real result to be preserved, got %q", result[5].Content)
+	}
+}
+
 // --- Integration / ordering tests ---
 
 func TestNormalizeFullPipeline(t *testing.T) {
