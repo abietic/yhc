@@ -41,6 +41,10 @@ type Styles struct {
 	HintBorder  lipgloss.Style // command hint overlay border
 	Placeholder lipgloss.Style // empty-state placeholder text
 
+	// Spinner shimmer colors (for interpolation in renderSpinner)
+	SpinnerShimmer lipgloss.Style // brighter variant for shimmer pulse
+	SpinnerStalled lipgloss.Style // error-tinted for stall indication
+
 	// Diff colors (for future diff rendering)
 	DiffAdded       lipgloss.Style // line-level added background
 	DiffRemoved     lipgloss.Style // line-level removed background
@@ -63,6 +67,8 @@ func defaultStyles() Styles {
 	hintBorderC := lipgloss.Color("#525252")  // rgb(82,82,82) — hint overlay border
 	placeholder := lipgloss.Color("#6B7280")  // rgb(107,114,128) — placeholder text
 	userMsgBg := lipgloss.Color("#373737")    // rgb(55,55,55) — user message background
+	shimmer := lipgloss.Color("#FFA078")      // rgb(255,160,120) — claudeShimmer
+	stalledRed := lipgloss.Color("#AB2B3F")   // rgb(171,43,63) — ERROR_RED from reference
 
 	// Diff colors — reference: theme.ts dark theme
 	diffAddedBg := lipgloss.Color("#225C2B")      // rgb(34,92,43)
@@ -142,6 +148,9 @@ func defaultStyles() Styles {
 		Placeholder: lipgloss.NewStyle().
 			Foreground(placeholder).
 			Italic(true),
+
+		SpinnerShimmer: lipgloss.NewStyle().Foreground(shimmer),
+		SpinnerStalled: lipgloss.NewStyle().Foreground(stalledRed),
 
 		DiffAdded:       lipgloss.NewStyle().Background(diffAddedBg),
 		DiffRemoved:     lipgloss.NewStyle().Background(diffRemovedBg),

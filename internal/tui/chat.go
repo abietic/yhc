@@ -38,6 +38,9 @@ type ChatView struct {
 	offsetIdx  int // index of first visible item
 	offsetLine int // lines already scrolled within that item
 
+	// New messages pill: track item count at scroll-away point
+	scrollAwayCount int // item count when user first scrolled away; 0 = not tracking
+
 	// Render cache: keyed by item pointer identity
 	renderCache map[ChatItem]*renderCacheEntry
 
@@ -87,6 +90,7 @@ func (c *ChatView) ResetFollow() {
 		return
 	}
 	c.follow = true
+	c.scrollAwayCount = 0
 	c.viewDirty = true
 }
 
@@ -96,6 +100,7 @@ func (c *ChatView) Reset() {
 	c.items = nil
 	c.offsetIdx = 0
 	c.offsetLine = 0
+	c.scrollAwayCount = 0
 	c.follow = true
 	c.currentAssistant = nil
 	c.currentThinking = nil
@@ -332,6 +337,9 @@ func (c *ChatView) UpdateToolError(toolCallID, toolName, errMsg string) {
 
 // ScrollUp scrolls the chat up by n lines.
 func (c *ChatView) ScrollUp(n int) {
+	if c.follow && c.scrollAwayCount == 0 {
+		c.scrollAwayCount = len(c.items) // snapshot on first scroll-away
+	}
 	c.follow = false
 	c.viewDirty = true
 	for n > 0 {
@@ -402,6 +410,7 @@ func (c *ChatView) ScrollToBottom() {
 		return // already at bottom
 	}
 	c.follow = true
+	c.scrollAwayCount = 0
 	c.viewDirty = true
 }
 
@@ -568,6 +577,24 @@ func (c *ChatView) Render(width, height int) string {
 
 	renderWidth := c.renderWidth()
 
+	// Sticky prompt header: when scrolled up, show last user prompt at top.
+	// Reference: StickyPromptHeader in FullscreenLayout.tsx — 1 fixed line.
+	var stickyLine string
+	if !c.follow {
+		if text := c.findLastUserPromptBefore(c.offsetIdx); text != "" {
+			// Truncate to width, collapse whitespace
+			text = strings.Join(strings.Fields(text), " ")
+			maxW := width - 4 // "❯ " prefix + margin
+			if len(text) > maxW && maxW > 3 {
+				text = text[:maxW-1] + "…"
+			}
+			stickyLine = c.styles.UserMessageBlock.Width(width).Render(
+				c.styles.Subtle.Render("❯") + " " + c.styles.Subtle.Render(text),
+			)
+			height-- // sticky header takes 1 line from budget
+		}
+	}
+
 	// If follow mode, compute offset to show bottom
 	if c.follow {
 		c.computeFollowOffset(renderWidth, height)
@@ -620,10 +647,46 @@ func (c *ChatView) Render(width, height int) string {
 		lines = append(pad, lines...)
 	}
 
+	// New messages pill: overlay at bottom when scrolled away with new items.
+	// Reference: NewMessagesPill in FullscreenLayout.tsx — centered, dimmed bg.
+	if !c.follow && c.scrollAwayCount > 0 && len(lines) > 0 {
+		newCount := len(c.items) - c.scrollAwayCount
+		var pillText string
+		if newCount > 1 {
+			pillText = fmt.Sprintf(" %d new messages ↓ ", newCount)
+		} else if newCount == 1 {
+			pillText = " 1 new message ↓ "
+		} else {
+			pillText = " Jump to bottom ↓ "
+		}
+		pill := c.styles.UserMessageBlock.Render(c.styles.Dim.Render(pillText))
+		// Center the pill on the last line
+		pillW := lipgloss.Width(pill)
+		pad := (width - pillW) / 2
+		if pad < 0 {
+			pad = 0
+		}
+		lines[len(lines)-1] = strings.Repeat(" ", pad) + pill
+	}
+
 	result := strings.Join(lines, "\n")
+	if stickyLine != "" {
+		result = stickyLine + "\n" + result
+	}
 	c.viewCache = result
 	c.viewDirty = false
 	return result
+}
+
+// findLastUserPromptBefore walks backward from idx to find the most recent
+// user message that has been scrolled past. Returns its text or "".
+func (c *ChatView) findLastUserPromptBefore(idx int) string {
+	for i := idx; i >= 0; i-- {
+		if um, ok := c.items[i].(*UserMessage); ok {
+			return um.content
+		}
+	}
+	return ""
 }
 
 // computeFollowOffset walks from the end to find the scroll position that shows the bottom.

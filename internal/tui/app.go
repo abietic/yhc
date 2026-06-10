@@ -990,18 +990,33 @@ func (a *App) renderSpinner() string {
 	verb := a.spinnerState.Text()
 	dur := a.spinnerState.Duration()
 
-	// Stall detection: after 30s of no events, change appearance
-	if a.spinnerState.IsStalled() {
-		icon := a.styles.Subtle.Render(frame)
-		line := icon + " " + a.styles.Subtle.Render(verb+" (waiting)")
+	// Stall detection: ramp from normal color toward error red
+	if intensity := a.spinnerState.StallIntensity(); intensity > 0 {
+		var verbStyle lipgloss.Style
+		if intensity > 0.5 {
+			verbStyle = a.styles.SpinnerStalled
+		} else {
+			verbStyle = a.styles.Subtle
+		}
+		icon := verbStyle.Render(frame)
+		line := icon + " " + verbStyle.Render(verb+" (waiting)")
 		if dur != "" {
 			line += "  " + a.styles.Subtle.Render(dur)
 		}
 		return "  " + line
 	}
 
+	// Shimmer: pulse verb text between base and shimmer color
+	phase := a.spinnerState.ShimmerPhase()
+	var verbStyle lipgloss.Style
+	if phase > 0.5 {
+		verbStyle = a.styles.SpinnerShimmer
+	} else {
+		verbStyle = a.styles.ToolRunning
+	}
+
 	icon := a.styles.ToolRunning.Render(frame)
-	line := icon + " " + verb
+	line := icon + " " + verbStyle.Render(verb)
 	if dur != "" {
 		line += "  " + a.styles.Subtle.Render(dur)
 	}

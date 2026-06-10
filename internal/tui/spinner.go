@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -10,14 +11,25 @@ import (
 // spinnerTickMsg triggers a spinner frame update.
 type spinnerTickMsg struct{}
 
-// spinnerFrames are the shimmer animation frames matching the reference
+// spinnerBaseFrames are the glyph characters matching the reference
 // (claude-code-ripe/src/components/Spinner/utils.ts — Linux variant).
-var spinnerFrames = []string{"·", "✢", "*", "✶", "✻", "✽"}
+var spinnerBaseFrames = []string{"·", "✢", "*", "✶", "✻", "✽"}
+
+// spinnerFrames is the forward + reverse sequence (12 frames total),
+// matching reference: SPINNER_FRAMES = [...chars, ...chars.reverse()]
+var spinnerFrames = func() []string {
+	fwd := spinnerBaseFrames
+	rev := make([]string, len(fwd))
+	for i, s := range fwd {
+		rev[len(fwd)-1-i] = s
+	}
+	return append(append([]string{}, fwd...), rev...)
+}()
 
 // spinnerTick returns a Cmd that sends a tick after a short delay.
-// 200ms matches the reference responding/tool-use shimmer speed.
+// 120ms matches the reference frame duration (SpinnerAnimationRow.tsx:131).
 func spinnerTick() tea.Cmd {
-	return tea.Tick(200*time.Millisecond, func(time.Time) tea.Msg {
+	return tea.Tick(120*time.Millisecond, func(time.Time) tea.Msg {
 		return spinnerTickMsg{}
 	})
 }
@@ -94,4 +106,42 @@ func (s *SpinnerState) Duration() string {
 		return ""
 	}
 	return fmt.Sprintf("%.1fs", d.Seconds())
+}
+
+// ShimmerPhase returns a 0..1 sine-wave value for color interpolation.
+// The period depends on mode: tool-use flashes at 1s (reference: sin(time/1000*π)),
+// responding/thinking pulses at 2s.
+// Thinking has a 3s delay before shimmer starts (reference: THINKING_DELAY_MS = 3000).
+func (s *SpinnerState) ShimmerPhase() float64 {
+	elapsed := time.Since(s.StartTime).Seconds()
+	if s.Mode == SpinnerThinking && elapsed < 3.0 {
+		return 0 // no shimmer for first 3s of thinking
+	}
+	period := 2.0
+	if s.Mode == SpinnerToolUse {
+		period = 1.0
+	}
+	return (math.Sin(elapsed*math.Pi*2/period) + 1) / 2
+}
+
+// StallIntensity returns 0..1 representing how stalled the spinner is.
+// Ramps linearly from 0 to 1 over 2 seconds after stallThreshold.
+// Reference: useStalledAnimation.ts — linear ramp after 3s (we use 30s threshold).
+func (s *SpinnerState) StallIntensity() float64 {
+	ref := s.LastEventTime
+	if ref.IsZero() {
+		ref = s.StartTime
+	}
+	if ref.IsZero() {
+		return 0
+	}
+	since := time.Since(ref)
+	if since < stallThreshold {
+		return 0
+	}
+	extra := (since - stallThreshold).Seconds()
+	if extra > 2.0 {
+		return 1.0
+	}
+	return extra / 2.0
 }
