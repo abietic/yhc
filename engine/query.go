@@ -1161,15 +1161,19 @@ func commandToAttachmentMessage(cmd *queue.Command) *schema.Message {
 	if content == "" {
 		content = fmt.Sprintf("[%s command: %s]", cmd.Mode, cmd.UUID)
 	}
+	extra := map[string]any{
+		"is_meta":         true,
+		"attachment_kind": "queued_command",
+		"command_uuid":    cmd.UUID,
+		"command_mode":    cmd.Mode,
+	}
+	if cmd.Origin != "" {
+		extra["command_origin"] = cmd.Origin
+	}
 	return &schema.Message{
 		Role:    schema.User,
 		Content: content,
-		Extra: map[string]any{
-			"is_meta":         true,
-			"attachment_kind": "queued_command",
-			"command_uuid":    cmd.UUID,
-			"command_mode":    cmd.Mode,
-		},
+		Extra:   extra,
 	}
 }
 

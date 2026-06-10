@@ -46,6 +46,7 @@ func TestQueryDrainsQueueBetweenTurns(t *testing.T) {
 		Mode:     "prompt",
 		Priority: queue.PriorityNext,
 		Prompt:   "queued user message",
+		Origin:   "sdk",
 	})
 
 	maxTurns := 5
@@ -116,6 +117,15 @@ func TestQueryDrainsQueueBetweenTurns(t *testing.T) {
 	}
 	if att.Extra["command_uuid"] != "cmd-1" {
 		t.Fatalf("expected command_uuid=cmd-1, got %v", att.Extra["command_uuid"])
+	}
+	if att.Extra["attachment_kind"] != "queued_command" {
+		t.Fatalf("expected attachment_kind=queued_command, got %v", att.Extra["attachment_kind"])
+	}
+	if att.Extra["command_mode"] != "prompt" {
+		t.Fatalf("expected command_mode=prompt, got %v", att.Extra["command_mode"])
+	}
+	if att.Extra["command_origin"] != "sdk" {
+		t.Fatalf("expected command_origin=sdk, got %v", att.Extra["command_origin"])
 	}
 }
 
@@ -260,6 +270,15 @@ func TestQueryDrainsAgentPendingMessagesAtToolRoundBoundary(t *testing.T) {
 	for _, msg := range attachmentMessages {
 		if msg.Extra["is_meta"] != true || msg.Extra["command_mode"] != "prompt" {
 			t.Fatalf("expected reference-shaped queued command metadata, got %#v", msg.Extra)
+		}
+		if msg.Extra["attachment_kind"] != "queued_command" {
+			t.Fatalf("expected attachment_kind=queued_command, got %v", msg.Extra["attachment_kind"])
+		}
+		if msg.Extra["command_uuid"] == "" {
+			t.Fatalf("expected non-empty command_uuid, got %#v", msg.Extra)
+		}
+		if msg.Extra["command_origin"] != "coordinator" {
+			t.Fatalf("expected command_origin=coordinator, got %#v", msg.Extra)
 		}
 	}
 }
