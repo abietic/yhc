@@ -553,9 +553,7 @@ func (c *ChatView) Render(width, height int) string {
 		width = 10
 	}
 	if len(c.items) == 0 {
-		empty := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#6B7280")).
-			Italic(true).
+		empty := c.styles.Placeholder.
 			Width(width).
 			Height(height).
 			Align(lipgloss.Center, lipgloss.Center).
@@ -675,7 +673,8 @@ func (m *UserMessage) Render(width int, styles Styles) string {
 			result = append(result, "  "+line)
 		}
 	}
-	return strings.Join(result, "\n")
+	inner := strings.Join(result, "\n")
+	return styles.UserMessageBlock.Width(width).Render(inner)
 }
 
 func (m *UserMessage) Finished() bool  { return true }

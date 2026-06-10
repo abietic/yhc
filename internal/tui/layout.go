@@ -2,6 +2,7 @@ package tui
 
 // layout calculates the vertical split of the terminal into regions.
 type layout struct {
+	headerHeight  int // 1 for condensed logo line
 	chatHeight    int
 	editorHeight  int // includes border (top+bottom = +2)
 	hintHeight    int // command hints below the editor
@@ -11,6 +12,7 @@ type layout struct {
 }
 
 const (
+	headerLines = 1 // condensed logo line
 	statusLines = 1 // compact single-line footer
 	editorMin   = 3 // 1 content + 2 border
 	editorMax   = 10
@@ -31,13 +33,14 @@ func calculateLayout(totalWidth, totalHeight, editorContentLines, hintLines int,
 		spinnerH = 1
 	}
 
-	fixed := statusLines + editorH + hintLines + spinnerH
+	fixed := headerLines + statusLines + editorH + hintLines + spinnerH
 	chatH := totalHeight - fixed
 	if chatH < 3 {
 		chatH = 3
 	}
 
 	return layout{
+		headerHeight:  headerLines,
 		chatHeight:    chatH,
 		editorHeight:  editorH,
 		hintHeight:    hintLines,

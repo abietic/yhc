@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -170,14 +171,10 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 
 	title := d.styles.DialogTitle.Render("  " + dialogTitle(d.toolName))
 
-	// Tool name and structured args display
-	args := formatToolArgs(d.toolName, d.toolInput)
-	var toolLine string
-	if args != "" {
-		toolLine = fmt.Sprintf("  %s(%s)", d.styles.ToolName.Render(d.toolName), args)
-	} else {
-		toolLine = "  " + d.styles.ToolName.Render(d.toolName)
-	}
+	// Tool-specific content display
+	// Reference: BashPermissionRequest shows full command,
+	// FileEditPermissionRequest shows file path + diff, etc.
+	toolLines := d.renderToolContent(width)
 
 	// Render selectable options with ❯ indicator
 	highlight := lipgloss.NewStyle().Bold(true)
@@ -196,7 +193,7 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 	var parts []string
 	parts = append(parts, topBorder)
 	parts = append(parts, title)
-	parts = append(parts, toolLine)
+	parts = append(parts, toolLines...)
 	parts = append(parts, "")
 	parts = append(parts, optLines...)
 	parts = append(parts, "")
@@ -226,4 +223,59 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 	}
 
 	return strings.Join(baseLines[:height], "\n")
+}
+
+// renderToolContent returns tool-specific content lines for the permission dialog.
+// Reference: BashPermissionRequest shows the full command prominently,
+// FileEditPermissionRequest shows file path, etc.
+func (d *PermissionDialog) renderToolContent(width int) []string {
+	var params map[string]any
+	if d.toolInput != "" && d.toolInput != "{}" {
+		_ = json.Unmarshal([]byte(d.toolInput), &params)
+	}
+
+	maxWidth := width - 6
+	if maxWidth < 20 {
+		maxWidth = 20
+	}
+
+	switch d.toolName {
+	case "Bash":
+		cmd, _ := params["command"].(string)
+		if cmd == "" {
+			return []string{"  " + d.styles.ToolName.Render("Bash")}
+		}
+		// Show full command in a visible block (reference: BashPermissionRequest)
+		lines := []string{"  " + d.styles.ToolName.Render("Bash")}
+		cmdLines := strings.Split(cmd, "\n")
+		for _, cl := range cmdLines {
+			if len(cl) > maxWidth {
+				cl = cl[:maxWidth-3] + "..."
+			}
+			lines = append(lines, "    "+d.styles.Bold.Render(cl))
+		}
+		if desc, ok := params["description"].(string); ok && desc != "" {
+			lines = append(lines, "    "+d.styles.Subtle.Render(desc))
+		}
+		return lines
+
+	case "Read":
+		fp, _ := params["file_path"].(string)
+		return []string{"  " + d.styles.ToolName.Render("Read") + " " + shortenPath(fp)}
+
+	case "Write":
+		fp, _ := params["file_path"].(string)
+		return []string{"  " + d.styles.ToolName.Render("Write") + " " + shortenPath(fp)}
+
+	case "Edit":
+		fp, _ := params["file_path"].(string)
+		return []string{"  " + d.styles.ToolName.Render("Edit") + " " + shortenPath(fp)}
+
+	default:
+		args := formatToolArgs(d.toolName, d.toolInput)
+		if args != "" {
+			return []string{fmt.Sprintf("  %s(%s)", d.styles.ToolName.Render(d.toolName), args)}
+		}
+		return []string{"  " + d.styles.ToolName.Render(d.toolName)}
+	}
 }

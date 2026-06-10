@@ -368,7 +368,10 @@ func (a *App) View() string {
 		// Dedicated expand view — full screen scrollable content
 		sections = append(sections, a.renderExpandView())
 	} else {
-		// Chat area (no header — reference has none)
+		// Header line: product name · model · cwd
+		sections = append(sections, a.renderHeader())
+
+		// Chat area
 		sections = append(sections, a.chat.Render(a.layout.width, a.layout.chatHeight))
 
 		// Spinner line between chat and editor (reference: SpinnerWithVerb above input)
@@ -378,10 +381,7 @@ func (a *App) View() string {
 
 		// Command hints above editor (reference: suggestions overlay above input)
 		if hints := a.renderCommandHints(); hints != "" {
-			boxStyle := lipgloss.NewStyle().
-				Border(lipgloss.RoundedBorder()).
-				BorderForeground(lipgloss.Color("#525252")).
-				Padding(0, 1)
+			boxStyle := a.styles.HintBorder
 			boxWidth := a.layout.width - 2
 			if boxWidth < 20 {
 				boxWidth = 20
@@ -903,9 +903,21 @@ func (a *App) updateLayout() {
 	a.chat.SetSize(a.layout.width, a.layout.chatHeight)
 }
 
-// renderHeader is retained but unused — reference has no header bar.
+// renderHeader renders a condensed logo line: product name · model · cwd.
+// Reference: CondensedLogo.tsx — shows product, model, billing, cwd.
 func (a *App) renderHeader() string {
-	return ""
+	parts := []string{a.styles.Header.Render("Eino Agent")}
+	if a.model != "" {
+		parts = append(parts, a.styles.Dim.Render(a.model))
+	}
+	if dir := a.cwd(); dir != "" {
+		home, _ := os.UserHomeDir()
+		if home != "" && strings.HasPrefix(dir, home) {
+			dir = "~" + dir[len(home):]
+		}
+		parts = append(parts, a.styles.Dim.Render(dir))
+	}
+	return " " + strings.Join(parts, a.styles.Dim.Render(" · "))
 }
 
 func (a *App) renderEditor() string {

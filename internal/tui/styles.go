@@ -9,9 +9,10 @@ type Styles struct {
 	StatusBar lipgloss.Style
 
 	// Messages
-	UserPrefix      lipgloss.Style
-	UserContent     lipgloss.Style
-	AssistantPrefix lipgloss.Style
+	UserPrefix       lipgloss.Style
+	UserContent      lipgloss.Style
+	UserMessageBlock lipgloss.Style // background tint for user messages
+	AssistantPrefix  lipgloss.Style
 	AssistantContent lipgloss.Style
 	SystemMessage   lipgloss.Style
 
@@ -33,10 +34,20 @@ type Styles struct {
 	DialogHelp   lipgloss.Style
 
 	// General
-	Subtle lipgloss.Style
-	Dim    lipgloss.Style // secondary/faint text (lighter than Subtle)
-	Bold   lipgloss.Style
-	Error  lipgloss.Style
+	Subtle      lipgloss.Style
+	Dim         lipgloss.Style // secondary/faint text (lighter than Subtle)
+	Bold        lipgloss.Style
+	Error       lipgloss.Style
+	HintBorder  lipgloss.Style // command hint overlay border
+	Placeholder lipgloss.Style // empty-state placeholder text
+
+	// Diff colors (for future diff rendering)
+	DiffAdded       lipgloss.Style // line-level added background
+	DiffRemoved     lipgloss.Style // line-level removed background
+	DiffAddedDim    lipgloss.Style // dimmed added background
+	DiffRemovedDim  lipgloss.Style // dimmed removed background
+	DiffAddedWord   lipgloss.Style // word-level added highlight
+	DiffRemovedWord lipgloss.Style // word-level removed highlight
 }
 
 func defaultStyles() Styles {
@@ -49,6 +60,17 @@ func defaultStyles() Styles {
 	warning := lipgloss.Color("#E4B35C")      // rgb(228,179,92) — warning/amber
 	subtle := lipgloss.Color("#646464")       // rgb(100,100,100) — subtle
 	inactive := lipgloss.Color("#999999")     // rgb(153,153,153) — inactive
+	hintBorderC := lipgloss.Color("#525252")  // rgb(82,82,82) — hint overlay border
+	placeholder := lipgloss.Color("#6B7280")  // rgb(107,114,128) — placeholder text
+	userMsgBg := lipgloss.Color("#373737")    // rgb(55,55,55) — user message background
+
+	// Diff colors — reference: theme.ts dark theme
+	diffAddedBg := lipgloss.Color("#225C2B")      // rgb(34,92,43)
+	diffRemovedBg := lipgloss.Color("#7A2936")     // rgb(122,41,54)
+	diffAddedDimBg := lipgloss.Color("#47584A")    // rgb(71,88,74)
+	diffRemovedDimBg := lipgloss.Color("#69484D")  // rgb(105,72,77)
+	diffAddedWordC := lipgloss.Color("#38A660")    // rgb(56,166,96)
+	diffRemovedWordC := lipgloss.Color("#B3596B")  // rgb(179,89,107)
 
 	return Styles{
 		Header: lipgloss.NewStyle().
@@ -64,6 +86,9 @@ func defaultStyles() Styles {
 			Foreground(claude),
 		UserContent: lipgloss.NewStyle().
 			PaddingLeft(2),
+		UserMessageBlock: lipgloss.NewStyle().
+			Background(userMsgBg).
+			Padding(0, 1),
 		AssistantPrefix: lipgloss.NewStyle().
 			Bold(true).
 			Foreground(claude),
@@ -110,5 +135,19 @@ func defaultStyles() Styles {
 		Dim:    lipgloss.NewStyle().Foreground(inactive).Faint(true),
 		Bold:   lipgloss.NewStyle().Bold(true),
 		Error:  lipgloss.NewStyle().Foreground(red),
+		HintBorder: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(hintBorderC).
+			Padding(0, 1),
+		Placeholder: lipgloss.NewStyle().
+			Foreground(placeholder).
+			Italic(true),
+
+		DiffAdded:       lipgloss.NewStyle().Background(diffAddedBg),
+		DiffRemoved:     lipgloss.NewStyle().Background(diffRemovedBg),
+		DiffAddedDim:    lipgloss.NewStyle().Background(diffAddedDimBg),
+		DiffRemovedDim:  lipgloss.NewStyle().Background(diffRemovedDimBg),
+		DiffAddedWord:   lipgloss.NewStyle().Foreground(diffAddedWordC),
+		DiffRemovedWord: lipgloss.NewStyle().Foreground(diffRemovedWordC),
 	}
 }
