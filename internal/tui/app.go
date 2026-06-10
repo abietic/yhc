@@ -635,9 +635,16 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 	}
 
 	// Default: let textarea handle it
+	prevLen := len(a.textarea.Value())
 	var cmd tea.Cmd
 	a.textarea, cmd = a.textarea.Update(msg)
 	a.syncInputModeFromText()
+	// Paste detection: if content grew significantly with newlines, notify user
+	newVal := a.textarea.Value()
+	if delta := len(newVal) - prevLen; delta > 100 && strings.Count(newVal, "\n") >= 3 {
+		lines := strings.Count(newVal, "\n") + 1
+		a.showToast(fmt.Sprintf("Pasted %d lines (%d chars)", lines, len(newVal)))
+	}
 	return cmd
 }
 
@@ -1163,16 +1170,11 @@ func (a *App) renderSpinner() string {
 		return "  " + line
 	}
 
-	// Shimmer: pulse verb text between base and shimmer color
-	phase := a.spinnerState.ShimmerPhase()
-	var verbStyle lipgloss.Style
-	if phase > 0.5 {
-		verbStyle = a.styles.SpinnerShimmer
-	} else {
-		verbStyle = a.styles.ToolRunning
-	}
+	// Shimmer: smooth color gradient between amber and shimmer orange
+	shimmerColor := a.spinnerState.ShimmerColor()
+	verbStyle := lipgloss.NewStyle().Foreground(shimmerColor)
 
-	icon := a.styles.ToolRunning.Render(frame)
+	icon := lipgloss.NewStyle().Foreground(shimmerColor).Render(frame)
 	line := icon + " " + verbStyle.Render(verb)
 	if effortSuffix != "" {
 		line += " " + a.styles.Subtle.Render(effortSuffix)

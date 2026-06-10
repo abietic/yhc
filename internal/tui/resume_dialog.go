@@ -137,6 +137,11 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 	if maxRows < 3 {
 		maxRows = 3
 	}
+	// Each entry may take 2 lines (summary + preview), halve visible count
+	maxEntries := maxRows / 2
+	if maxEntries < 3 {
+		maxEntries = 3
+	}
 	lines := []string{d.styles.DialogTitle.Render("Resume a session"), d.styles.Subtle.Render("Search: ") + d.query + "█", strings.Repeat("─", dialogWidth-4)}
 	if d.loading {
 		lines = append(lines, "Loading saved sessions...")
@@ -145,14 +150,14 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 	} else if len(d.filtered) == 0 {
 		lines = append(lines, d.styles.Subtle.Render("No matching saved sessions."))
 	} else {
-		start := d.selected - maxRows/2
+		start := d.selected - maxEntries/2
 		if start < 0 {
 			start = 0
 		}
-		end := start + maxRows
+		end := start + maxEntries
 		if end > len(d.filtered) {
 			end = len(d.filtered)
-			start = end - maxRows
+			start = end - maxEntries
 			if start < 0 {
 				start = 0
 			}
@@ -174,6 +179,13 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 				line = d.styles.Selected.Render("> " + strings.TrimPrefix(line, "  "))
 			}
 			lines = append(lines, line)
+			// Show first prompt preview as dim second line
+			if info.FirstPrompt != "" {
+				preview := strings.Join(strings.Fields(info.FirstPrompt), " ")
+				preview = truncateRunes(preview, available-2)
+				previewLine := "    " + d.styles.Subtle.Render(preview)
+				lines = append(lines, previewLine)
+			}
 		}
 	}
 	lines = append(lines, strings.Repeat("─", dialogWidth-4), d.styles.DialogHelp.Render("↑/↓ navigate  type to filter  Enter resume  Esc cancel"))

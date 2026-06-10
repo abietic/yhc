@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // spinnerTickMsg triggers a spinner frame update.
@@ -144,4 +145,20 @@ func (s *SpinnerState) StallIntensity() float64 {
 		return 1.0
 	}
 	return extra / 2.0
+}
+
+// shimmerColorHex are the two endpoint colors for the shimmer gradient.
+// Base: warning/amber (#E4B35C), Peak: shimmer orange (#FFA078).
+var shimmerColorBase = [3]uint8{228, 179, 92}  // #E4B35C
+var shimmerColorPeak = [3]uint8{255, 160, 120} // #FFA078
+
+// ShimmerColor returns an interpolated lipgloss.Color between base (amber) and
+// peak (shimmer orange) based on the current ShimmerPhase (0..1).
+// This provides a smooth gradient instead of a binary color swap.
+func (s *SpinnerState) ShimmerColor() lipgloss.Color {
+	t := s.ShimmerPhase()
+	r := shimmerColorBase[0] + uint8(float64(int(shimmerColorPeak[0])-int(shimmerColorBase[0]))*t)
+	g := shimmerColorBase[1] + uint8(float64(int(shimmerColorPeak[1])-int(shimmerColorBase[1]))*t)
+	b := shimmerColorBase[2] + uint8(float64(int(shimmerColorPeak[2])-int(shimmerColorBase[2]))*t)
+	return lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", r, g, b))
 }
