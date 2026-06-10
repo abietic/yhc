@@ -35,6 +35,7 @@ var (
 	maxTurnsFlag       int
 	printFlag          bool
 	plainFlag          bool
+	mouseFlag          bool
 	resumeFlag         string
 )
 
@@ -68,6 +69,7 @@ func init() {
 	// Root-only flags
 	rootCmd.Flags().BoolVarP(&printFlag, "print", "p", false, "Headless mode: process prompt and exit")
 	rootCmd.Flags().BoolVar(&plainFlag, "plain", false, "Plain text REPL (no TUI)")
+	rootCmd.PersistentFlags().BoolVar(&mouseFlag, "mouse", false, "Enable TUI mouse-wheel tracking (disables native drag selection)")
 	rootCmd.Flags().StringVar(&resumeFlag, "resume", "", "Resume a previous session by ID")
 
 	rootCmd.AddCommand(serveCmd)
@@ -96,6 +98,10 @@ func runRoot(cmd *cobra.Command, args []string) error {
 }
 
 func runTUI(ctx context.Context) error {
+	// Save terminal state for panic recovery
+	termState := tui.SaveTerminalState()
+	defer tui.PanicRecovery(termState)
+
 	engineCfg, provCfg, err := buildEngineConfig()
 	if err != nil {
 		return err
@@ -116,13 +122,25 @@ func runTUI(ctx context.Context) error {
 
 	app.SetEngine(eng)
 
-	p := tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	p := tea.NewProgram(app, tuiProgramOptions(mouseFlag)...)
 	app.SetProgram(p)
 
 	if _, err := p.Run(); err != nil {
 		return fmt.Errorf("TUI error: %w", err)
 	}
 	return nil
+}
+
+// tuiProgramOptions keeps terminal-native text selection available by default.
+// Bubble Tea mouse tracking captures drag events before the terminal can create
+// a selection. The Go TUI does not yet implement the reference client's custom
+// fullscreen selection and clipboard layer, so mouse capture is opt-in.
+func tuiProgramOptions(enableMouse bool) []tea.ProgramOption {
+	options := []tea.ProgramOption{tea.WithAltScreen()}
+	if enableMouse {
+		options = append(options, tea.WithMouseCellMotion())
+	}
+	return options
 }
 
 func runPlainREPL(ctx context.Context) error {
