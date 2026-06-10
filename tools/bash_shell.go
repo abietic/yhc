@@ -319,10 +319,18 @@ func (m *ShellManager) Execute(ctx context.Context, shellID string, command stri
 	}
 	resultCh := make(chan readResult, 1)
 
+	// Extract progress callback for streaming shell output to TUI
+	progressFn, _ := ctx.Value(progressKeyType{}).(func(ToolProgressEvent))
+
 	go func() {
 		var output strings.Builder
 		inOutput := false
 		exitCode := 0
+		var recentLines []string      // ring buffer of last 5 lines
+		lineCount := 0                // total lines seen
+		lastEmit := time.Now()        // throttle progress emission
+		const emitInterval = 500 * time.Millisecond
+		const maxRecent = 5
 
 		for {
 			line, readErr := shell.stdout.ReadString('\n')
@@ -345,6 +353,22 @@ func (m *ShellManager) Execute(ctx context.Context, shellID string, command stri
 						output.WriteByte('\n')
 					}
 					output.WriteString(line)
+					lineCount++
+
+					// Track recent lines for progress display
+					if len(recentLines) >= maxRecent {
+						recentLines = recentLines[1:]
+					}
+					recentLines = append(recentLines, line)
+
+					// Emit progress at intervals (throttled)
+					if progressFn != nil && time.Since(lastEmit) >= emitInterval {
+						progressFn(ToolProgressEvent{
+							ToolName: "Bash",
+							Content:  fmt.Sprintf("[%d lines] %s", lineCount, strings.Join(recentLines, "\n")),
+						})
+						lastEmit = time.Now()
+					}
 				}
 			}
 

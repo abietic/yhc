@@ -459,6 +459,10 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		done, cmd := a.dialog.HandleKey(msg)
 		if done {
 			a.state = StateChat
+			// If user provided feedback text, queue it as instruction
+			if fb := a.dialog.Feedback(); fb != "" {
+				a.chat.AppendSystem("User feedback: " + fb)
+			}
 		}
 		return cmd
 	}
@@ -760,6 +764,12 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 			a.chat.UpdateToolError(toolCallID, name, content)
 		} else {
 			a.chat.UpdateToolResult(toolCallID, name, content)
+		}
+
+	case engine.EventToolProgress:
+		// Show streaming progress on running tools (e.g., Bash stdout)
+		if evt.ToolProgress != nil && !evt.ToolProgress.IsFinal {
+			a.chat.UpdateToolProgress(evt.ToolProgress.ToolUseID, evt.ToolProgress.ToolName, evt.ToolProgress.Content)
 		}
 
 	case engine.EventCompactBoundary:

@@ -38,6 +38,10 @@ type PermissionDialog struct {
 
 	options     []permOption
 	selectedIdx int
+
+	// Feedback text: Tab toggles editing, typed chars go to feedback.
+	feedback     string
+	feedbackMode bool
 }
 
 func NewPermissionDialog(styles Styles) *PermissionDialog {
@@ -87,11 +91,48 @@ func (d *PermissionDialog) Show(toolName, toolInput, sessionScope string, respon
 	d.responseCh = responseCh
 	d.options = buildOptions(toolName, sessionScope)
 	d.selectedIdx = 0
+	d.feedback = ""
+	d.feedbackMode = false
 }
 
 // HandleKey processes key events for the dialog.
 // Returns (done, cmd) where done means the dialog should close.
 func (d *PermissionDialog) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+	// Tab toggles feedback mode
+	if msg.String() == "tab" {
+		d.feedbackMode = !d.feedbackMode
+		return false, nil
+	}
+
+	// Esc exits feedback mode, or denies permission
+	if msg.String() == "esc" {
+		if d.feedbackMode {
+			d.feedbackMode = false
+			return false, nil
+		}
+		d.respond(PermissionDeny)
+		return true, nil
+	}
+
+	// In feedback mode, handle text input
+	if d.feedbackMode {
+		switch msg.String() {
+		case "backspace":
+			if len(d.feedback) > 0 {
+				d.feedback = d.feedback[:len(d.feedback)-1]
+			}
+		case "enter":
+			// Exit feedback mode (feedback text preserved)
+			d.feedbackMode = false
+		default:
+			// Append printable characters
+			if len(msg.String()) == 1 || msg.Type == tea.KeyRunes {
+				d.feedback += msg.String()
+			}
+		}
+		return false, nil
+	}
+
 	switch {
 	// Arrow-key navigation
 	case msg.String() == "up" || msg.String() == "k":
@@ -130,6 +171,11 @@ func (d *PermissionDialog) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// Feedback returns the user-provided feedback text (if any).
+func (d *PermissionDialog) Feedback() string {
+	return d.feedback
 }
 
 // ForceClose dismisses the dialog with a deny response.
@@ -188,7 +234,7 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 		}
 	}
 
-	help := d.styles.DialogHelp.Render("  ↑/↓ navigate · enter select · esc cancel")
+	help := d.styles.DialogHelp.Render("  ↑/↓ navigate · enter select · tab feedback · esc cancel")
 
 	var parts []string
 	parts = append(parts, topBorder)
@@ -196,6 +242,16 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 	parts = append(parts, toolLines...)
 	parts = append(parts, "")
 	parts = append(parts, optLines...)
+	// Show feedback input when active or has content
+	if d.feedbackMode || d.feedback != "" {
+		fbLabel := "  Feedback: "
+		cursor := ""
+		if d.feedbackMode {
+			cursor = "█"
+		}
+		fbLine := d.styles.Subtle.Render(fbLabel) + d.feedback + cursor
+		parts = append(parts, fbLine)
+	}
 	parts = append(parts, "")
 	parts = append(parts, help)
 
@@ -265,11 +321,58 @@ func (d *PermissionDialog) renderToolContent(width int) []string {
 
 	case "Write":
 		fp, _ := params["file_path"].(string)
-		return []string{"  " + d.styles.ToolName.Render("Write") + " " + shortenPath(fp)}
+		lines := []string{"  " + d.styles.ToolName.Render("Write") + " " + shortenPath(fp)}
+		// Show first few lines of content being written
+		if content, ok := params["content"].(string); ok && content != "" {
+			contentLines := strings.Split(content, "\n")
+			max := 8
+			if len(contentLines) < max {
+				max = len(contentLines)
+			}
+			for _, cl := range contentLines[:max] {
+				if len(cl) > maxWidth {
+					cl = cl[:maxWidth-3] + "..."
+				}
+				lines = append(lines, "    "+d.styles.DiffAdded.Render("+ "+cl))
+			}
+			if len(contentLines) > 8 {
+				lines = append(lines, "    "+d.styles.Subtle.Render(fmt.Sprintf("… +%d more lines", len(contentLines)-8)))
+			}
+		}
+		return lines
 
 	case "Edit":
 		fp, _ := params["file_path"].(string)
-		return []string{"  " + d.styles.ToolName.Render("Edit") + " " + shortenPath(fp)}
+		lines := []string{"  " + d.styles.ToolName.Render("Edit") + " " + shortenPath(fp)}
+		// Show old_string → new_string diff inline
+		oldStr, _ := params["old_string"].(string)
+		newStr, _ := params["new_string"].(string)
+		if oldStr != "" || newStr != "" {
+			oldLines := strings.Split(oldStr, "\n")
+			newLines := strings.Split(newStr, "\n")
+			maxShow := 6
+			for i, ol := range oldLines {
+				if i >= maxShow {
+					lines = append(lines, "    "+d.styles.Subtle.Render(fmt.Sprintf("… -%d more lines", len(oldLines)-maxShow)))
+					break
+				}
+				if len(ol) > maxWidth-4 {
+					ol = ol[:maxWidth-7] + "..."
+				}
+				lines = append(lines, "    "+d.styles.DiffRemoved.Render("- "+ol))
+			}
+			for i, nl := range newLines {
+				if i >= maxShow {
+					lines = append(lines, "    "+d.styles.Subtle.Render(fmt.Sprintf("… +%d more lines", len(newLines)-maxShow)))
+					break
+				}
+				if len(nl) > maxWidth-4 {
+					nl = nl[:maxWidth-7] + "..."
+				}
+				lines = append(lines, "    "+d.styles.DiffAdded.Render("+ "+nl))
+			}
+		}
+		return lines
 
 	default:
 		args := formatToolArgs(d.toolName, d.toolInput)

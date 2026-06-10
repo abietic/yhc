@@ -312,7 +312,19 @@ func (c *ChatView) UpdateToolResult(toolCallID, toolName, result string) {
 		}
 	}
 	c.retireCurrentAssistant()
+	c.tryCollapseTools()
 	c.viewDirty = true
+}
+
+// UpdateToolProgress shows streaming progress on a running tool (e.g. Bash stdout).
+// Updates the tool's output field temporarily so it renders the live output.
+func (c *ChatView) UpdateToolProgress(toolCallID, toolName, content string) {
+	tool := c.findTool(toolCallID, toolName)
+	if tool != nil && tool.status == ToolRunning {
+		tool.output = content
+		tool.version++
+		c.viewDirty = true
+	}
 }
 
 // UpdateToolError marks a tool as failed.
@@ -337,6 +349,49 @@ func (c *ChatView) UpdateToolError(toolCallID, toolName, errMsg string) {
 		}
 	}
 	c.viewDirty = true
+}
+
+// tryCollapseTools checks if the last 2+ items are consecutive finished
+// collapsible tools (Read, Grep, Glob) and replaces them with a ToolGroupMessage.
+// If the previous item is already a ToolGroupMessage, the last tool is absorbed into it.
+func (c *ChatView) tryCollapseTools() {
+	if len(c.items) < 2 {
+		return
+	}
+	last := c.items[len(c.items)-1]
+	lastTool, ok := last.(*ToolMessage)
+	if !ok || !lastTool.Finished() || !isCollapsibleTool(lastTool.name) {
+		return
+	}
+
+	// Check if the item before is already a group — absorb into it
+	prev := c.items[len(c.items)-2]
+	if group, ok := prev.(*ToolGroupMessage); ok {
+		group.tools = append(group.tools, lastTool)
+		group.version++
+		// Remove old render cache for the group (version changed)
+		delete(c.renderCache, group)
+		// Remove the last item (absorbed into group)
+		c.items = c.items[:len(c.items)-1]
+		return
+	}
+
+	// Check if the previous item is also a collapsible finished tool
+	prevTool, ok := prev.(*ToolMessage)
+	if !ok || !prevTool.Finished() || !isCollapsibleTool(prevTool.name) {
+		return
+	}
+
+	// Create a new group from the last two items
+	group := &ToolGroupMessage{
+		tools:   []*ToolMessage{prevTool, lastTool},
+		version: 1,
+	}
+	// Remove both individual items, add the group
+	c.items = append(c.items[:len(c.items)-2], group)
+	// Clean up render cache for replaced items
+	delete(c.renderCache, prevTool)
+	delete(c.renderCache, lastTool)
 }
 
 // --- Scrolling ---
@@ -475,6 +530,14 @@ func (c *ChatView) RenderAllExpanded(width int) string {
 			m.expanded = true
 			parts = append(parts, m.Render(rw, c.styles))
 			m.expanded = old
+		case *ToolGroupMessage:
+			// Expand each tool in the group individually
+			for _, t := range m.tools {
+				old := t.expanded
+				t.expanded = true
+				parts = append(parts, t.Render(rw, c.styles))
+				t.expanded = old
+			}
 		case *ThinkingMessage:
 			old := m.expanded
 			m.expanded = true
@@ -954,6 +1017,61 @@ func (m *HelpMessage) Render(width int, styles Styles) string {
 
 func (m *HelpMessage) Finished() bool  { return true }
 func (m *HelpMessage) Version() uint64 { return 1 }
+
+// ToolGroupMessage groups consecutive collapsible tool calls (Read, Grep, Glob)
+// into a single summary line when collapsed, or shows individual items when expanded.
+// Reference: CollapsedReadSearchContent.tsx
+type ToolGroupMessage struct {
+	tools   []*ToolMessage
+	version uint64
+}
+
+func (m *ToolGroupMessage) Render(width int, styles Styles) string {
+	if len(m.tools) == 0 {
+		return ""
+	}
+	// Build summary: count by tool name
+	counts := make(map[string]int)
+	for _, t := range m.tools {
+		counts[t.name]++
+	}
+	var parts []string
+	// Deterministic order: Read, Grep, Glob, then others
+	for _, name := range []string{"Read", "Grep", "Glob"} {
+		if n, ok := counts[name]; ok {
+			unit := "file"
+			if name == "Grep" {
+				unit = "pattern"
+			} else if name == "Glob" {
+				unit = "pattern"
+			}
+			if n > 1 {
+				unit += "s"
+			}
+			parts = append(parts, fmt.Sprintf("%s %d %s", name, n, unit))
+			delete(counts, name)
+		}
+	}
+	for name, n := range counts {
+		parts = append(parts, fmt.Sprintf("%s ×%d", name, n))
+	}
+
+	icon := styles.ToolSuccess.Render("●")
+	summary := styles.Subtle.Render(strings.Join(parts, ", "))
+	return fmt.Sprintf("%s %s", icon, summary)
+}
+
+func (m *ToolGroupMessage) Finished() bool  { return true }
+func (m *ToolGroupMessage) Version() uint64 { return m.version }
+
+// isCollapsibleTool returns true for tools that can be grouped into a collapsed summary.
+func isCollapsibleTool(name string) bool {
+	switch name {
+	case "Read", "Grep", "Glob":
+		return true
+	}
+	return false
+}
 
 // ToolStatus represents the state of a tool execution.
 type ToolStatus int

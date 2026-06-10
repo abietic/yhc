@@ -106,9 +106,23 @@ func shortenPath(fp string) string {
 	// Show last 2 path components for brevity
 	parts := strings.Split(fp, "/")
 	if len(parts) <= 3 {
-		return fp
+		return fileHyperlink(fp, fp)
 	}
-	return "…/" + strings.Join(parts[len(parts)-2:], "/")
+	display := "…/" + strings.Join(parts[len(parts)-2:], "/")
+	return fileHyperlink(fp, display)
+}
+
+// fileHyperlink wraps text in an OSC 8 terminal hyperlink pointing to a file path.
+// Terminals that support OSC 8 (iTerm2, WezTerm, etc.) make it clickable.
+func fileHyperlink(path, text string) string {
+	if path == "" || text == "" {
+		return text
+	}
+	// Only create hyperlinks for absolute paths
+	if !strings.HasPrefix(path, "/") {
+		return text
+	}
+	return fmt.Sprintf("\x1b]8;;file://%s\x1b\\%s\x1b]8;;\x1b\\", path, text)
 }
 
 func formatSearchArgs(params map[string]any, patternKey, pathKey string) string {
