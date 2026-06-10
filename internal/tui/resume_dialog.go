@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"context"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -11,15 +13,17 @@ import (
 )
 
 type ResumeDialog struct {
-	visible   bool
-	loading   bool
-	err       string
-	query     string
-	selected  int
-	sessions  []session.SessionInfo
-	filtered  []session.SessionInfo
-	currentID string
-	styles    Styles
+	visible      bool
+	loading      bool
+	err          string
+	query        string
+	selected     int
+	sessions     []session.SessionInfo
+	filtered     []session.SessionInfo
+	currentID    string
+	styles       Styles
+	branchFilter bool   // Ctrl+B toggle: filter to current git branch
+	currentBranch string // cached current git branch name
 }
 
 func NewResumeDialog(styles Styles) *ResumeDialog { return &ResumeDialog{styles: styles} }
@@ -28,6 +32,8 @@ func (d *ResumeDialog) Show(currentID string) {
 	d.visible, d.loading = true, true
 	d.err, d.query, d.currentID = "", "", currentID
 	d.selected, d.sessions, d.filtered = 0, nil, nil
+	d.branchFilter = false
+	d.currentBranch = detectGitBranch()
 }
 
 func (d *ResumeDialog) SetSessions(sessions []session.SessionInfo, err error) {
@@ -67,6 +73,11 @@ func (d *ResumeDialog) HandleKey(msg tea.KeyMsg) (string, bool, tea.Cmd) {
 		d.move(-8)
 	case "pgdown":
 		d.move(8)
+	case "ctrl+b":
+		if d.currentBranch != "" {
+			d.branchFilter = !d.branchFilter
+			d.applyFilter()
+		}
 	case "enter":
 		if d.selected >= 0 && d.selected < len(d.filtered) {
 			id := d.filtered[d.selected].SessionID
@@ -107,6 +118,12 @@ func (d *ResumeDialog) applyFilter() {
 		if info.SessionID == d.currentID {
 			continue
 		}
+		// Branch filter: only show sessions matching current git branch
+		if d.branchFilter && d.currentBranch != "" {
+			if info.GitBranch != d.currentBranch {
+				continue
+			}
+		}
 		haystack := strings.ToLower(strings.Join([]string{info.SessionID, info.Summary, info.CustomTitle, info.FirstPrompt, info.GitBranch, info.CWD, info.Tag}, " "))
 		if query == "" || strings.Contains(haystack, query) {
 			d.filtered = append(d.filtered, info)
@@ -142,7 +159,7 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 	if maxEntries < 3 {
 		maxEntries = 3
 	}
-	lines := []string{d.styles.DialogTitle.Render("Resume a session"), d.styles.Subtle.Render("Search: ") + d.query + "█", strings.Repeat("─", dialogWidth-4)}
+	lines := []string{d.renderDialogTitle(), d.styles.Subtle.Render("Search: ") + d.query + "█", strings.Repeat("─", dialogWidth-4)}
 	if d.loading {
 		lines = append(lines, "Loading saved sessions...")
 	} else if d.err != "" {
@@ -169,12 +186,17 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 				summary = info.SessionID
 			}
 			age := formatRelativeTime(info.LastModified, time.Now())
-			available := dialogWidth - len(age) - 9
+			// Branch indicator suffix
+			branchTag := ""
+			if info.GitBranch != "" && !d.branchFilter {
+				branchTag = " ⎇ " + info.GitBranch
+			}
+			available := dialogWidth - len(age) - len(branchTag) - 9
 			if available < 12 {
 				available = 12
 			}
 			summary = truncateRunes(summary, available)
-			line := fmt.Sprintf("  %-*s  %s", available, summary, age)
+			line := fmt.Sprintf("  %-*s%s  %s", available, summary, d.styles.Subtle.Render(branchTag), age)
 			if i == d.selected {
 				line = d.styles.Selected.Render("> " + strings.TrimPrefix(line, "  "))
 			}
@@ -188,7 +210,8 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 			}
 		}
 	}
-	lines = append(lines, strings.Repeat("─", dialogWidth-4), d.styles.DialogHelp.Render("↑/↓ navigate  type to filter  Enter resume  Esc cancel"))
+	helpText := "↑/↓ navigate  type to filter  Ctrl+B branch filter  Enter resume  Esc cancel"
+	lines = append(lines, strings.Repeat("─", dialogWidth-4), d.styles.DialogHelp.Render(helpText))
 	dialog := d.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(lines, "\n"))
 	return overlayCentered(base, dialog, width, height)
 }
@@ -250,4 +273,25 @@ func truncateRunes(value string, limit int) string {
 		return "…"
 	}
 	return string(runes[:limit-1]) + "…"
+}
+
+// renderDialogTitle shows the title with an optional branch filter indicator.
+func (d *ResumeDialog) renderDialogTitle() string {
+	title := d.styles.DialogTitle.Render("Resume a session")
+	if d.branchFilter && d.currentBranch != "" {
+		title += "  " + d.styles.Subtle.Render("⎇ "+d.currentBranch)
+	}
+	return title
+}
+
+// detectGitBranch returns the current git branch name, or empty string on failure.
+func detectGitBranch() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "branch", "--show-current")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
