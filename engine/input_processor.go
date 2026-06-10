@@ -74,6 +74,7 @@ func (e *QueryEngine) processUserInput(input string) ProcessedInput {
 			CWD:       e.config.CWD,
 			Model:     e.config.Model,
 			Messages:  e.messages,
+			Engine:    e,
 		}
 		if e.commandRegistry != nil {
 			cmdResult, cmdErr := e.commandRegistry.Dispatch(cmdCtx, input)

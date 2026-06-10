@@ -744,6 +744,13 @@ func (e *QueryEngine) GetMessages() []*schema.Message {
 	return append(make([]*schema.Message, 0, len(e.messages)), e.messages...)
 }
 
+// RuntimeTaskSnapshot returns the bounded read-only /tasks snapshot visible to
+// this runtime: local/background Agent runner entries plus local task-list
+// records. It intentionally does not drain notifications or lifecycle events.
+func (e *QueryEngine) RuntimeTaskSnapshot() tools.RuntimeTaskSnapshot {
+	return tools.RuntimeTaskSnapshotCurrent()
+}
+
 // GetDeprecationWarning returns a non-empty string if the configured model is deprecated.
 func (e *QueryEngine) GetDeprecationWarning() string {
 	return e.deprecationWarning
