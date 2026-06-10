@@ -38,7 +38,8 @@ const (
 	StateChat AppState = iota
 	StatePermission
 	StateResume
-	StateExpand // dedicated scrollable expand view
+	StateExpand    // dedicated scrollable expand view
+	StateTaskPanel // scrollable task panel (all tasks from AppState)
 )
 
 type InputMode int
@@ -114,6 +115,10 @@ type App struct {
 	expandContent string   // full expanded content
 	expandLines   []string // pre-split lines
 	expandOffset  int      // scroll offset (line index)
+
+	// Task panel state
+	taskPanelLines  []string // pre-rendered task panel lines
+	taskPanelOffset int      // scroll offset
 }
 
 // StatusLineFunc is a hook that can customize the status line content.
@@ -402,6 +407,9 @@ func (a *App) View() string {
 	if a.state == StateExpand {
 		// Dedicated expand view — full screen scrollable content
 		sections = append(sections, a.renderExpandView())
+	} else if a.state == StateTaskPanel {
+		// Dedicated task panel — full screen scrollable task list
+		sections = append(sections, a.renderTaskPanel())
 	} else {
 		// Header line: product name · model · cwd
 		sections = append(sections, a.renderHeader())
@@ -516,6 +524,11 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// Expand view handles its own keys
 	if a.state == StateExpand {
 		return a.handleExpandKey(msg)
+	}
+
+	// Task panel handles its own keys
+	if a.state == StateTaskPanel {
+		return a.handleTaskPanelKey(msg)
 	}
 
 	switch {
@@ -693,6 +706,10 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 
 	case msg.Type == tea.KeyCtrlO:
 		a.enterExpandView()
+		return nil
+
+	case msg.Type == tea.KeyCtrlT:
+		a.enterTaskPanel()
 		return nil
 	}
 
@@ -2210,6 +2227,270 @@ func (a *App) renderExpandView() string {
 	)
 
 	return content + "\n" + status
+}
+
+// --- Task Panel ---
+
+func (a *App) enterTaskPanel() {
+	a.taskPanelLines = a.buildTaskPanelLines()
+	a.taskPanelOffset = 0
+	a.state = StateTaskPanel
+}
+
+func (a *App) buildTaskPanelLines() []string {
+	var lines []string
+
+	lines = append(lines, a.styles.Bold.Render("  Task Panel")+" "+a.styles.Subtle.Render("(ctrl+t to close)"))
+	lines = append(lines, "")
+
+	// Pull tasks from engine AppState
+	var tasks []engine.AppStateTask
+	if a.engine != nil {
+		snap := a.engine.AppStateSnapshot()
+		for _, id := range sortedTaskIDs(snap.Tasks) {
+			tasks = append(tasks, snap.Tasks[id])
+		}
+	}
+
+	// Also include TUI-local activeTasks not yet in AppState
+	for _, entry := range a.activeTasks {
+		found := false
+		for _, t := range tasks {
+			if t.SourceID == entry.taskID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			tasks = append(tasks, engine.AppStateTask{
+				ID:          entry.taskID,
+				Kind:        engine.AppStateTaskLocalAgent,
+				SourceID:    entry.taskID,
+				Subject:     entry.description,
+				ActiveForm:  entry.activeForm,
+				Status:      entry.status,
+				Owner:       entry.owner,
+				ToolUseID:   entry.toolUseID,
+				Progress: engine.AppStateTaskProgress{
+					ToolUses:     entry.toolUses,
+					TotalTokens:  entry.totalTokens,
+					DurationMS:   entry.durationMS,
+					LastToolName: entry.lastTool,
+					Summary:      entry.summary,
+				},
+			})
+		}
+	}
+
+	if len(tasks) == 0 {
+		lines = append(lines, a.styles.Subtle.Render("  No tasks"))
+		return lines
+	}
+
+	// Group by status: running/in_progress first, then pending, then completed
+	var running, pending, completed []engine.AppStateTask
+	for _, t := range tasks {
+		switch t.Status {
+		case "running", "in_progress":
+			running = append(running, t)
+		case "pending", "":
+			pending = append(pending, t)
+		default:
+			completed = append(completed, t)
+		}
+	}
+
+	if len(running) > 0 {
+		lines = append(lines, a.styles.ToolRunning.Render("  ● Active")+" "+a.styles.Subtle.Render(fmt.Sprintf("(%d)", len(running))))
+		lines = append(lines, "")
+		for _, t := range running {
+			lines = append(lines, a.renderTaskPanelEntry(t)...)
+		}
+	}
+
+	if len(pending) > 0 {
+		lines = append(lines, a.styles.Subtle.Render("  ○ Pending")+" "+a.styles.Subtle.Render(fmt.Sprintf("(%d)", len(pending))))
+		lines = append(lines, "")
+		for _, t := range pending {
+			lines = append(lines, a.renderTaskPanelEntry(t)...)
+		}
+	}
+
+	if len(completed) > 0 {
+		lines = append(lines, a.styles.ToolSuccess.Render("  ✓ Completed")+" "+a.styles.Subtle.Render(fmt.Sprintf("(%d)", len(completed))))
+		lines = append(lines, "")
+		for _, t := range completed {
+			lines = append(lines, a.renderTaskPanelEntry(t)...)
+		}
+	}
+
+	return lines
+}
+
+func (a *App) renderTaskPanelEntry(t engine.AppStateTask) []string {
+	var lines []string
+
+	// Status icon
+	var icon string
+	switch t.Status {
+	case "running", "in_progress":
+		icon = a.styles.ToolRunning.Render("⠋")
+	case "completed":
+		icon = a.styles.ToolSuccess.Render("✓")
+	case "failed", "aborted", "killed":
+		icon = a.styles.ToolError.Render("✗")
+	default:
+		icon = a.styles.Subtle.Render("○")
+	}
+
+	// Subject line
+	subject := t.Subject
+	if subject == "" {
+		subject = t.Description
+	}
+	if subject == "" {
+		subject = t.SourceID
+	}
+	if t.ActiveForm != "" && (t.Status == "running" || t.Status == "in_progress") {
+		subject = t.ActiveForm
+	}
+
+	kindLabel := ""
+	if t.Kind == engine.AppStateTaskLocalAgent {
+		kindLabel = a.styles.Subtle.Render("[agent] ")
+	} else if t.Kind == engine.AppStateTaskLocalTask {
+		kindLabel = a.styles.Subtle.Render("[task] ")
+	}
+
+	lines = append(lines, fmt.Sprintf("    %s %s%s", icon, kindLabel, subject))
+
+	// Progress details
+	var details []string
+	if t.Owner != "" {
+		details = append(details, "owner: "+t.Owner)
+	}
+	if t.Progress.ToolUses > 0 {
+		details = append(details, fmt.Sprintf("%d tools", t.Progress.ToolUses))
+	}
+	if t.Progress.TotalTokens > 0 {
+		details = append(details, humanTokens(t.Progress.TotalTokens))
+	}
+	if t.Progress.DurationMS > 0 {
+		secs := t.Progress.DurationMS / 1000
+		details = append(details, fmt.Sprintf("%ds", secs))
+	}
+	if t.Progress.LastToolName != "" {
+		details = append(details, "last: "+t.Progress.LastToolName)
+	}
+
+	if len(details) > 0 {
+		lines = append(lines, a.styles.Subtle.Render("      "+strings.Join(details, " · ")))
+	}
+	if t.Progress.Summary != "" {
+		summary := t.Progress.Summary
+		maxLen := a.layout.width - 8
+		if maxLen > 0 && len(summary) > maxLen {
+			summary = summary[:maxLen-3] + "..."
+		}
+		lines = append(lines, a.styles.Subtle.Render("      "+summary))
+	}
+
+	lines = append(lines, "") // blank line between entries
+	return lines
+}
+
+func (a *App) handleTaskPanelKey(msg tea.KeyMsg) tea.Cmd {
+	maxOffset := len(a.taskPanelLines) - a.height + 2
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	switch {
+	case msg.String() == "esc" || msg.Type == tea.KeyCtrlT || msg.String() == "q":
+		a.state = StateChat
+		return nil
+	case msg.String() == "up" || msg.String() == "k":
+		a.taskPanelOffset--
+		if a.taskPanelOffset < 0 {
+			a.taskPanelOffset = 0
+		}
+		return nil
+	case msg.String() == "down" || msg.String() == "j":
+		a.taskPanelOffset++
+		if a.taskPanelOffset > maxOffset {
+			a.taskPanelOffset = maxOffset
+		}
+		return nil
+	case key.Matches(msg, a.keyMap.PageUp):
+		a.taskPanelOffset -= a.height - 2
+		if a.taskPanelOffset < 0 {
+			a.taskPanelOffset = 0
+		}
+		return nil
+	case key.Matches(msg, a.keyMap.PageDown):
+		a.taskPanelOffset += a.height - 2
+		if a.taskPanelOffset > maxOffset {
+			a.taskPanelOffset = maxOffset
+		}
+		return nil
+	case key.Matches(msg, a.keyMap.Home):
+		a.taskPanelOffset = 0
+		return nil
+	case key.Matches(msg, a.keyMap.End):
+		a.taskPanelOffset = maxOffset
+		return nil
+	case msg.String() == "r":
+		// Refresh task panel content
+		a.taskPanelLines = a.buildTaskPanelLines()
+		return nil
+	}
+	return nil
+}
+
+func (a *App) renderTaskPanel() string {
+	// Re-build lines on each render to reflect live progress
+	a.taskPanelLines = a.buildTaskPanelLines()
+
+	viewHeight := a.height - 1
+	if viewHeight < 1 {
+		viewHeight = 1
+	}
+
+	end := a.taskPanelOffset + viewHeight
+	if end > len(a.taskPanelLines) {
+		end = len(a.taskPanelLines)
+	}
+	start := a.taskPanelOffset
+	if start > len(a.taskPanelLines) {
+		start = len(a.taskPanelLines)
+	}
+
+	visible := a.taskPanelLines[start:end]
+	padded := make([]string, viewHeight)
+	copy(padded, visible)
+
+	content := strings.Join(padded, "\n")
+
+	// Status bar
+	total := len(a.taskPanelLines)
+	pos := ""
+	if total > viewHeight {
+		pct := (a.taskPanelOffset * 100) / (total - viewHeight)
+		pos = fmt.Sprintf(" %d%% ", pct)
+	}
+	status := a.styles.Subtle.Render(
+		"  ↑/↓ scroll • r refresh • Esc/ctrl+t/q close" + pos,
+	)
+
+	return content + "\n" + status
+}
+
+func sortedTaskIDs(tasks map[string]engine.AppStateTask) []string {
+	ids := make([]string, 0, len(tasks))
+	for id := range tasks {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 func (a *App) engineMessages() []*schema.Message {
