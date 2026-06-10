@@ -91,6 +91,7 @@ type App struct {
 	spinnerCount int
 	spinnerState SpinnerState
 	hookStatus   string // non-empty when a hook is running (shown as spinner text)
+	classifierChecking string // non-empty when auto-classifier is evaluating (tool name)
 
 	// Task tree (sub-agent progress)
 	activeTasks map[string]*taskEntry // taskID → entry
@@ -927,6 +928,16 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 			}
 		}
 
+	case engine.EventClassifierStatus:
+		if evt.ClassifierStatus != nil {
+			switch evt.ClassifierStatus.Phase {
+			case engine.ClassifierStatusChecking:
+				a.classifierChecking = evt.ClassifierStatus.ToolName
+			case engine.ClassifierStatusCompleted, engine.ClassifierStatusCleared:
+				a.classifierChecking = ""
+			}
+		}
+
 	case engine.EventCompactBoundary:
 		a.chat.AppendCompactBoundary("")
 		a.showToast("Context compacted")
@@ -938,6 +949,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		a.cancelFn = nil
 		a.activeTasks = make(map[string]*taskEntry)
 		a.hookStatus = ""
+		a.classifierChecking = ""
 		return nil
 
 	case engine.EventTerminal:
@@ -946,6 +958,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		a.cancelFn = nil
 		a.activeTasks = make(map[string]*taskEntry)
 		a.hookStatus = ""
+		a.classifierChecking = ""
 		if a.pendingCommandAction == commands.ActionClear {
 			a.chat.Reset()
 		}
@@ -1235,7 +1248,9 @@ func (a *App) renderSpinner() string {
 	frame := spinnerFrame(a.spinnerCount)
 
 	verb := a.spinnerState.Text()
-	if a.hookStatus != "" {
+	if a.classifierChecking != "" {
+		verb = "Auto classifier checking " + a.classifierChecking + "…"
+	} else if a.hookStatus != "" {
 		verb = a.hookStatus
 	}
 	dur := a.spinnerState.Duration()
