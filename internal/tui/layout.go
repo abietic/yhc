@@ -19,6 +19,14 @@ const (
 )
 
 func calculateLayout(totalWidth, totalHeight, editorContentLines, hintLines int, spinnerVisible bool) layout {
+	// Guard: clamp minimum terminal dimensions to prevent layout breakage.
+	if totalWidth < 30 {
+		totalWidth = 30
+	}
+	if totalHeight < 10 {
+		totalHeight = 10
+	}
+
 	// Editor height = content + 2 (for top/bottom border)
 	editorH := editorContentLines + 2
 	if editorH < editorMin {

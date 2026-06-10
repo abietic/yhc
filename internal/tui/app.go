@@ -441,7 +441,7 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 			a.running = false
 			a.eventChan = nil
 			a.chat.FinishAssistant()
-			a.chat.AppendSystem("Request interrupted.")
+			a.chat.AppendInterruption()
 			return nil
 		}
 		// Double Ctrl+C to quit when idle (reference behavior)
@@ -656,7 +656,7 @@ func (a *App) sendMessage() tea.Cmd {
 		a.running = false
 		a.eventChan = nil
 		a.chat.FinishAssistant()
-		a.chat.AppendSystem("Request interrupted.")
+		a.chat.AppendInterruption()
 	}
 
 	// Snap chat to bottom and add user message
@@ -778,7 +778,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 
 	case engine.EventUserInterruption:
 		a.chat.FinishAssistant()
-		a.chat.AppendSystem("user interruption acknowledged")
+		a.chat.AppendInterruption()
 		a.running = false
 		a.cancelFn = nil
 		return nil
@@ -826,8 +826,9 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 	case engine.EventAttachment:
 		if evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil &&
 			evt.AttachmentMessage.Extra["attachment_kind"] == "session_resumed" {
+			msgCount := len(a.engine.GetMessages())
 			a.reloadChatFromEngine()
-			a.chat.AppendSystem(evt.AttachmentMessage.Content)
+			a.chat.AppendCompactSummary(msgCount)
 		}
 
 	case engine.EventTombstone:

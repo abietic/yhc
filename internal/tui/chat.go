@@ -129,6 +129,18 @@ func (c *ChatView) AppendCompactBoundary(stats string) {
 	c.viewDirty = true
 }
 
+// AppendInterruption adds a styled interruption marker.
+func (c *ChatView) AppendInterruption() {
+	c.items = append(c.items, &InterruptionMessage{})
+	c.viewDirty = true
+}
+
+// AppendCompactSummary adds a structured summary message for resumed sessions.
+func (c *ChatView) AppendCompactSummary(messageCount int) {
+	c.items = append(c.items, &CompactSummaryMessage{messageCount: messageCount})
+	c.viewDirty = true
+}
+
 // AppendHelp adds a styled help menu to the chat.
 func (c *ChatView) AppendHelp(entries []HelpEntry) {
 	c.items = append(c.items, &HelpMessage{entries: entries})
@@ -975,6 +987,36 @@ func (m *CompactBoundaryMessage) Render(width int, styles Styles) string {
 
 func (m *CompactBoundaryMessage) Finished() bool  { return true }
 func (m *CompactBoundaryMessage) Version() uint64 { return 1 }
+
+// InterruptionMessage represents a user-initiated interruption with dedicated styling.
+// Rendered as: ⏎ Request interrupted.
+type InterruptionMessage struct{}
+
+func (m *InterruptionMessage) Render(width int, styles Styles) string {
+	return styles.Warning.Render("⏎") + " " + styles.Subtle.Render("Request interrupted.")
+}
+
+func (m *InterruptionMessage) Finished() bool  { return true }
+func (m *InterruptionMessage) Version() uint64 { return 1 }
+
+// CompactSummaryMessage renders a structured summary header for resumed sessions.
+// Reference: "● Summarized conversation" with metadata.
+type CompactSummaryMessage struct {
+	messageCount int
+}
+
+func (m *CompactSummaryMessage) Render(width int, styles Styles) string {
+	icon := styles.ToolSuccess.Render("●")
+	title := styles.Bold.Render("Summarized conversation")
+	header := icon + " " + title
+	detail := fmt.Sprintf("Summarized %d messages up to this point", m.messageCount)
+	body := "  ⎿  " + styles.Subtle.Render(detail) + "\n" +
+		"     " + styles.Subtle.Render("(ctrl+o expand history)")
+	return header + "\n" + body
+}
+
+func (m *CompactSummaryMessage) Finished() bool  { return true }
+func (m *CompactSummaryMessage) Version() uint64 { return 1 }
 
 // HelpEntry is a single row in the help menu.
 type HelpEntry struct {
