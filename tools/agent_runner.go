@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
+	"github.com/abietic/yhc/engine/transcript"
 )
 
 // AgentExecutor is the interface that decouples the agent tool from the engine.
@@ -107,6 +110,21 @@ type RunningAgent struct {
 	cancel              context.CancelFunc
 	runGeneration       int64
 	mu                  sync.Mutex
+}
+
+type persistedAgentMetadata struct {
+	AgentID       string           `json:"agent_id"`
+	Name          string           `json:"name,omitempty"`
+	Description   string           `json:"description,omitempty"`
+	Task          string           `json:"task,omitempty"`
+	ToolUseID     string           `json:"tool_use_id,omitempty"`
+	Status        string           `json:"status,omitempty"`
+	StartedAt     time.Time        `json:"started_at,omitempty"`
+	CompletedAt   time.Time        `json:"completed_at,omitempty"`
+	OutputFile    string           `json:"output_file,omitempty"`
+	TranscriptDir string           `json:"transcript_dir"`
+	SessionID     string           `json:"session_id"`
+	Options       AgentExecOptions `json:"options"`
 }
 
 // AgentRunner manages the lifecycle of sub-agent executions.
@@ -367,6 +385,11 @@ func finishAgentExecution(running *RunningAgent, generation int64, agentCtx cont
 					Content: result.Result,
 				})
 			}
+			if persistErr := running.persistDurableState(); persistErr != nil {
+				err = persistErr
+				running.Status = "failed"
+				running.Error = persistErr
+			}
 		}
 	}
 	running.mu.Unlock()
@@ -453,17 +476,16 @@ func (r *AgentRunner) QueueAgentMessage(recipient string, msg MessagePayload) (s
 }
 
 // SendOrResumeAgentMessage queues a SendMessage payload to a running agent or
-// auto-resumes a stopped in-memory local agent with the message as its next
-// prompt. Evicted agents are rejected deterministically because the current Go
-// runner only retains the name-to-id mapping, not enough session metadata to
-// reconstruct an executor/options boundary from disk.
+// auto-resumes a stopped local agent with the message as its next prompt. When
+// a known local agent has been evicted from memory, the runner reconstructs the
+// bounded resume boundary from persisted agent metadata and transcript history.
 func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayload) (string, string, error) {
 	agent, evictedID, err := r.lookupAgentForResume(recipient)
 	if err != nil {
 		return "", "", err
 	}
 	if evictedID != "" {
-		return "", "", fmt.Errorf("agent_runner: cannot resume evicted local agent %q (%s): transcript/session metadata is not available in the current Go runtime", recipient, evictedID)
+		return r.resumeEvictedAgentMessage(recipient, evictedID, msg)
 	}
 	if r.afterResumeLookupForTest != nil {
 		r.afterResumeLookupForTest()
@@ -556,6 +578,89 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 		_, _ = finishAgentExecution(agent, generation, agentCtx, cancel, result, execErr)
 	}()
 	return resumeOpts.AgentID, "resumed", nil
+}
+
+func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg MessagePayload) (string, string, error) {
+	if strings.TrimSpace(msg.Content) == "" {
+		return "", "", fmt.Errorf("agent_runner: cannot resume evicted local agent %q (%s): empty message", recipient, agentID)
+	}
+
+	r.mu.Lock()
+	if agent, ok := r.activeAgents[agentID]; ok {
+		agent.mu.Lock()
+		if agent.Status == "running" {
+			msg.To = agentID
+			if msg.Timestamp.IsZero() {
+				msg.Timestamp = time.Now().UTC()
+			}
+			agent.PendingMessages = append(agent.PendingMessages, msg)
+			agent.PendingMessageCount = len(agent.PendingMessages)
+			agent.mu.Unlock()
+			r.mu.Unlock()
+			return agentID, "queued", nil
+		}
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		return r.SendOrResumeAgentMessage(agentID, msg)
+	}
+	executor := r.executor
+	if executor == nil {
+		r.mu.Unlock()
+		return "", "", fmt.Errorf("agent_runner: no executor registered")
+	}
+	if r.activeCountLocked() >= r.maxAgents {
+		r.mu.Unlock()
+		return "", "", fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
+	}
+
+	metadata, resumeMessages, err := r.loadEvictedAgentStateLocked(agentID)
+	if err != nil {
+		r.mu.Unlock()
+		return "", "", fmt.Errorf("agent_runner: cannot resume evicted local agent %q (%s): %w", recipient, agentID, err)
+	}
+	resumeOpts := cloneAgentExecOptions(metadata.Options)
+	resumeOpts.AgentID = agentID
+	resumeOpts.Task = msg.Content
+	resumeOpts.ResumeMessages = cloneSchemaMessages(resumeMessages)
+	if resumeOpts.Description == "" {
+		resumeOpts.Description = metadata.Description
+	}
+	if resumeOpts.Name == "" {
+		resumeOpts.Name = metadata.Name
+	}
+
+	agentCtx, cancel := context.WithCancel(context.Background())
+	now := time.Now()
+	storedOpts := cloneAgentExecOptions(resumeOpts)
+	storedOpts.ResumeMessages = nil
+	running := &RunningAgent{
+		ID:            agentID,
+		Type:          "local_agent",
+		Task:          resumeOpts.Task,
+		Description:   firstNonEmpty(resumeOpts.Description, metadata.Description, resumeOpts.Task),
+		Name:          resumeOpts.Name,
+		ToolUseID:     firstNonEmpty(resumeOpts.ToolUseID, metadata.ToolUseID),
+		Status:        "running",
+		Messages:      append(cloneSchemaMessages(resumeMessages), &schema.Message{Role: schema.User, Content: resumeOpts.Task}),
+		StartedAt:     now,
+		OutputFile:    firstNonEmpty(metadata.OutputFile, r.agentOutputPathLocked(agentID)),
+		Options:       storedOpts,
+		cancel:        cancel,
+		runGeneration: 1,
+	}
+	r.activeAgents[agentID] = running
+	delete(r.evictedAgents, agentID)
+	if running.Name != "" {
+		r.nameRegistry[running.Name] = agentID
+	}
+	generation := running.runGeneration
+	r.mu.Unlock()
+
+	go func() {
+		result, execErr := executor.ExecuteAgent(agentCtx, resumeOpts)
+		_, _ = finishAgentExecution(running, generation, agentCtx, cancel, result, execErr)
+	}()
+	return agentID, "resumed", nil
 }
 
 // DrainAgentMessages atomically drains messages queued for a running agent.
@@ -692,6 +797,57 @@ func (r *AgentRunner) agentOutputPath(agentID string) string {
 	return filepath.Join(outputDir, agentID+".out")
 }
 
+func (r *AgentRunner) agentOutputPathLocked(agentID string) string {
+	return filepath.Join(r.outputDir, agentID+".out")
+}
+
+func (r *AgentRunner) agentMetadataPathLocked(agentID string) string {
+	return filepath.Join(r.outputDir, "agents", agentID+".json")
+}
+
+func (r *AgentRunner) agentTranscriptDirLocked() string {
+	return filepath.Join(r.outputDir, "transcripts")
+}
+
+func (r *AgentRunner) loadEvictedAgentStateLocked(agentID string) (persistedAgentMetadata, []*schema.Message, error) {
+	metadataPath := r.agentMetadataPathLocked(agentID)
+	data, err := os.ReadFile(metadataPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return persistedAgentMetadata{}, nil, fmt.Errorf("missing persisted metadata")
+		}
+		return persistedAgentMetadata{}, nil, fmt.Errorf("read persisted metadata: %w", err)
+	}
+	var metadata persistedAgentMetadata
+	if err := json.Unmarshal(data, &metadata); err != nil {
+		return persistedAgentMetadata{}, nil, fmt.Errorf("corrupt persisted metadata: %w", err)
+	}
+	if metadata.AgentID != "" && metadata.AgentID != agentID {
+		return persistedAgentMetadata{}, nil, fmt.Errorf("corrupt persisted metadata: agent id mismatch")
+	}
+	if metadata.SessionID == "" {
+		metadata.SessionID = agentID
+	}
+	if metadata.TranscriptDir == "" {
+		metadata.TranscriptDir = r.agentTranscriptDirLocked()
+	}
+	recorder := transcript.NewRecorder(metadata.SessionID, metadata.TranscriptDir)
+	if _, err := os.Stat(recorder.Path()); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return persistedAgentMetadata{}, nil, fmt.Errorf("missing persisted transcript")
+		}
+		return persistedAgentMetadata{}, nil, fmt.Errorf("read persisted transcript: %w", err)
+	}
+	loaded, err := recorder.LoadFull()
+	if err != nil {
+		return persistedAgentMetadata{}, nil, fmt.Errorf("corrupt persisted transcript: %w", err)
+	}
+	if len(loaded.Messages) == 0 {
+		return persistedAgentMetadata{}, nil, fmt.Errorf("missing persisted transcript messages")
+	}
+	return metadata, cloneSchemaMessages(loaded.Messages), nil
+}
+
 func (a *RunningAgent) persistOutput(output string) error {
 	if a.OutputFile == "" {
 		return nil
@@ -704,6 +860,48 @@ func (a *RunningAgent) persistOutput(output string) error {
 		return fmt.Errorf("persist agent output: write output file: %w", err)
 	}
 	a.OutputOffset = int64(len(data))
+	return nil
+}
+
+func (a *RunningAgent) persistDurableState() error {
+	if a == nil || a.OutputFile == "" || a.ID == "" {
+		return nil
+	}
+	outputDir := filepath.Dir(a.OutputFile)
+	metadataDir := filepath.Join(outputDir, "agents")
+	transcriptDir := filepath.Join(outputDir, "transcripts")
+	if err := os.MkdirAll(metadataDir, 0o755); err != nil {
+		return fmt.Errorf("persist agent metadata: create metadata dir: %w", err)
+	}
+	recorder := transcript.NewRecorder(a.ID, transcriptDir)
+	if err := recorder.Replace(cloneSchemaMessages(a.Messages)); err != nil {
+		return fmt.Errorf("persist agent transcript: %w", err)
+	}
+	if err := recorder.Flush(); err != nil {
+		return fmt.Errorf("persist agent transcript: flush: %w", err)
+	}
+	metadata := persistedAgentMetadata{
+		AgentID:       a.ID,
+		Name:          a.Name,
+		Description:   a.Description,
+		Task:          a.Task,
+		ToolUseID:     a.ToolUseID,
+		Status:        a.Status,
+		StartedAt:     a.StartedAt,
+		CompletedAt:   a.CompletedAt,
+		OutputFile:    a.OutputFile,
+		TranscriptDir: transcriptDir,
+		SessionID:     a.ID,
+		Options:       cloneAgentExecOptions(a.Options),
+	}
+	metadata.Options.ResumeMessages = nil
+	data, err := json.MarshalIndent(metadata, "", "  ")
+	if err != nil {
+		return fmt.Errorf("persist agent metadata: marshal: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(metadataDir, a.ID+".json"), data, 0o644); err != nil {
+		return fmt.Errorf("persist agent metadata: write: %w", err)
+	}
 	return nil
 }
 

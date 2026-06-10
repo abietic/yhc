@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -979,7 +980,150 @@ func TestAgentRunnerCleanupDuringResumeCannotUnregisterResumedAgent(t *testing.T
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 }
 
-func TestSendMessageReportsDeterministicEvictedResumeGap(t *testing.T) {
+func TestSendMessageResumesEvictedBackgroundAgentFromPersistedTranscriptByName(t *testing.T) {
+	oldRunner := DefaultAgentRunner
+	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
+
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	call := 0
+	resumeEntered := make(chan struct{})
+	resumeRelease := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		call++
+		switch call {
+		case 1:
+			return &AgentExecResult{Result: "done", Messages: []*schema.Message{
+				{Role: schema.User, Content: "evict me"},
+				{Role: schema.Assistant, Content: "done"},
+			}}, nil
+		case 2:
+			if opts.AgentID == "" {
+				t.Fatal("expected evicted resume to reuse the persisted agent id")
+			}
+			if opts.Task != "resume from disk" {
+				t.Fatalf("expected SendMessage content as resume prompt, got %q", opts.Task)
+			}
+			if len(opts.ResumeMessages) != 2 || opts.ResumeMessages[0].Content != "evict me" || opts.ResumeMessages[1].Content != "done" {
+				t.Fatalf("expected persisted transcript as ResumeMessages, got %#v", opts.ResumeMessages)
+			}
+			close(resumeEntered)
+			<-resumeRelease
+			return &AgentExecResult{Result: "resumed from disk"}, nil
+		default:
+			t.Fatalf("unexpected executor call %d", call)
+			return nil, nil
+		}
+	}})
+	DefaultAgentRunner = runner
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:         "evict me",
+		Description:  "Evicted worker",
+		Name:         "evicted-worker",
+		SubagentType: "general-purpose",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+	runner.Cleanup(-time.Second)
+
+	resp, err := executeSendMessage(`{"recipient":"evicted-worker","content":"resume from disk"}`)
+	if err != nil {
+		t.Fatalf("executeSendMessage returned error for evicted persisted resume: %v", err)
+	}
+	if !strings.Contains(resp, "resumed") || !strings.Contains(resp, agent.ID) {
+		t.Fatalf("expected evicted resume response with agent id, got %q", resp)
+	}
+	select {
+	case <-resumeEntered:
+	case <-time.After(time.Second):
+		t.Fatal("evicted resumed executor was not entered")
+	}
+	snapshot, ok := runner.GetAgentSnapshot(agent.ID)
+	if !ok {
+		t.Fatalf("expected evicted agent %q to be re-registered", agent.ID)
+	}
+	if snapshot.Status != "running" {
+		t.Fatalf("expected evicted agent to be running after resume, got %q", snapshot.Status)
+	}
+	if len(snapshot.Messages) != 3 || snapshot.Messages[2].Content != "resume from disk" {
+		t.Fatalf("expected running snapshot to include persisted transcript plus resume prompt, got %#v", snapshot.Messages)
+	}
+
+	queuedResp, err := executeSendMessage(`{"recipient":"evicted-worker","content":"queued after evicted resume"}`)
+	if err != nil {
+		t.Fatalf("executeSendMessage returned error while evicted-resumed agent running: %v", err)
+	}
+	if !strings.Contains(queuedResp, "Message delivered") {
+		t.Fatalf("expected running evicted-resumed agent delivery response, got %q", queuedResp)
+	}
+	drained, err := runner.DrainAgentMessages(agent.ID)
+	if err != nil {
+		t.Fatalf("DrainAgentMessages returned error: %v", err)
+	}
+	if len(drained) != 1 || drained[0].Content != "queued after evicted resume" {
+		t.Fatalf("expected FIFO pending message after evicted resume, got %#v", drained)
+	}
+
+	close(resumeRelease)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+}
+
+func TestSendMessageResumesEvictedBackgroundAgentFromPersistedTranscriptByRawID(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	call := 0
+	resumeEntered := make(chan struct{})
+	resumeRelease := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		call++
+		if call == 1 {
+			return &AgentExecResult{Result: "raw done", Messages: []*schema.Message{
+				{Role: schema.User, Content: "raw original"},
+				{Role: schema.Assistant, Content: "raw done"},
+			}}, nil
+		}
+		if opts.Task != "raw id resume" {
+			t.Fatalf("expected raw SendMessage content as resume prompt, got %q", opts.Task)
+		}
+		if len(opts.ResumeMessages) != 2 || opts.ResumeMessages[0].Content != "raw original" || opts.ResumeMessages[1].Content != "raw done" {
+			t.Fatalf("expected raw-id persisted transcript as ResumeMessages, got %#v", opts.ResumeMessages)
+		}
+		close(resumeEntered)
+		<-resumeRelease
+		return &AgentExecResult{Result: "raw resumed"}, nil
+	}})
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "raw original",
+		Description: "Raw evicted worker",
+		Name:        "raw-evicted-worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+	runner.Cleanup(-time.Second)
+
+	_, disposition, err := runner.SendOrResumeAgentMessage(agent.ID, MessagePayload{Content: "raw id resume"})
+	if err != nil {
+		t.Fatalf("SendOrResumeAgentMessage returned error for raw-id evicted resume: %v", err)
+	}
+	if disposition != "resumed" {
+		t.Fatalf("expected raw-id evicted resume disposition, got %q", disposition)
+	}
+	select {
+	case <-resumeEntered:
+	case <-time.After(time.Second):
+		t.Fatal("raw-id evicted resumed executor was not entered")
+	}
+	close(resumeRelease)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+}
+
+func TestSendMessageReportsDeterministicEvictedMissingPersistedData(t *testing.T) {
 	oldRunner := DefaultAgentRunner
 	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
 
@@ -991,24 +1135,135 @@ func TestSendMessageReportsDeterministicEvictedResumeGap(t *testing.T) {
 	DefaultAgentRunner = runner
 
 	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
-		Task:        "evict me",
-		Description: "Evicted worker",
-		Name:        "evicted-worker",
+		Task:        "evict missing data",
+		Description: "Evicted missing data worker",
+		Name:        "evicted-missing-data-worker",
 	})
 	if err != nil {
 		t.Fatalf("RunAgentBackground returned error: %v", err)
 	}
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 	runner.Cleanup(-time.Second)
-
-	_, err = executeSendMessage(`{"recipient":"evicted-worker","content":"resume from disk"}`)
-	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "transcript/session metadata is not available") {
-		t.Fatalf("expected deterministic evicted resume-gap error, got %v", err)
+	if err := os.Remove(filepath.Join(runner.outputDir, "agents", agent.ID+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("remove metadata: %v", err)
 	}
 
-	_, err = executeSendMessage(fmt.Sprintf(`{"recipient":%q,"content":"resume from disk"}`, agent.ID))
-	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), agent.ID) {
-		t.Fatalf("expected deterministic evicted resume-gap error by raw agent id, got %v", err)
+	_, err = executeSendMessage(`{"recipient":"evicted-missing-data-worker","content":"resume missing data"}`)
+	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "missing persisted metadata") {
+		t.Fatalf("expected deterministic missing persisted metadata error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "not found as a task") {
+		t.Fatalf("expected runner error, got task fallback masking error: %v", err)
+	}
+}
+
+func TestSendMessageReportsDeterministicEvictedCorruptPersistedData(t *testing.T) {
+	oldRunner := DefaultAgentRunner
+	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
+
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		return &AgentExecResult{Result: "done"}, nil
+	}})
+	DefaultAgentRunner = runner
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "evict corrupt data",
+		Description: "Evicted corrupt data worker",
+		Name:        "evicted-corrupt-data-worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+	runner.Cleanup(-time.Second)
+	metadataPath := filepath.Join(runner.outputDir, "agents", agent.ID+".json")
+	if err := os.MkdirAll(filepath.Dir(metadataPath), 0o755); err != nil {
+		t.Fatalf("create metadata dir: %v", err)
+	}
+	if err := os.WriteFile(metadataPath, []byte(`{"agent_id":`), 0o644); err != nil {
+		t.Fatalf("corrupt metadata: %v", err)
+	}
+
+	_, err = executeSendMessage(`{"recipient":"evicted-corrupt-data-worker","content":"resume corrupt data"}`)
+	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "corrupt persisted metadata") {
+		t.Fatalf("expected deterministic corrupt persisted metadata error, got %v", err)
+	}
+}
+
+func TestSendMessageReportsDeterministicEvictedMissingPersistedTranscript(t *testing.T) {
+	oldRunner := DefaultAgentRunner
+	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
+
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		return &AgentExecResult{Result: "done", Messages: []*schema.Message{
+			{Role: schema.User, Content: opts.Task},
+			{Role: schema.Assistant, Content: "done"},
+		}}, nil
+	}})
+	DefaultAgentRunner = runner
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "evict missing transcript",
+		Description: "Evicted missing transcript worker",
+		Name:        "evicted-missing-transcript-worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+	runner.Cleanup(-time.Second)
+	if err := os.Remove(filepath.Join(runner.outputDir, "transcripts", agent.ID+".jsonl")); err != nil {
+		t.Fatalf("remove transcript: %v", err)
+	}
+
+	_, err = executeSendMessage(`{"recipient":"evicted-missing-transcript-worker","content":"resume missing transcript"}`)
+	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "missing persisted transcript") {
+		t.Fatalf("expected deterministic missing persisted transcript error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "not found as a task") {
+		t.Fatalf("expected runner error, got task fallback masking error: %v", err)
+	}
+}
+
+func TestSendMessageReportsDeterministicEvictedCorruptPersistedTranscript(t *testing.T) {
+	oldRunner := DefaultAgentRunner
+	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
+
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		return &AgentExecResult{Result: "done", Messages: []*schema.Message{
+			{Role: schema.User, Content: opts.Task},
+			{Role: schema.Assistant, Content: "done"},
+		}}, nil
+	}})
+	DefaultAgentRunner = runner
+
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task:        "evict corrupt transcript",
+		Description: "Evicted corrupt transcript worker",
+		Name:        "evicted-corrupt-transcript-worker",
+	})
+	if err != nil {
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+	}
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+	runner.Cleanup(-time.Second)
+	transcriptPath := filepath.Join(runner.outputDir, "transcripts", agent.ID+".jsonl")
+	if err := os.WriteFile(transcriptPath, []byte(`{"timestamp":`), 0o644); err != nil {
+		t.Fatalf("corrupt transcript: %v", err)
+	}
+
+	_, err = executeSendMessage(`{"recipient":"evicted-corrupt-transcript-worker","content":"resume corrupt transcript"}`)
+	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "corrupt persisted transcript") {
+		t.Fatalf("expected deterministic corrupt persisted transcript error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "not found as a task") {
+		t.Fatalf("expected runner error, got task fallback masking error: %v", err)
 	}
 }
 
