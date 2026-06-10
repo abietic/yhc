@@ -48,6 +48,9 @@ type QueryEvent struct {
 	// For permission requests requiring interactive user input
 	PermissionRequest *PermissionRequestEvent
 
+	// For hook status updates (spinner text during hook execution)
+	HookStatus *HookStatusEvent
+
 	// For terminal (final event when the query loop ends)
 	TerminalInfo *Terminal
 }

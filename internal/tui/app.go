@@ -85,6 +85,7 @@ type App struct {
 	// Spinner
 	spinnerCount int
 	spinnerState SpinnerState
+	hookStatus   string // non-empty when a hook is running (shown as spinner text)
 
 	// Task tree (sub-agent progress)
 	activeTasks map[string]*taskEntry // taskID → entry
@@ -812,6 +813,15 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 			}
 		}
 
+	case engine.EventHookStatus:
+		if evt.HookStatus != nil {
+			if evt.HookStatus.Phase == "completed" {
+				a.hookStatus = ""
+			} else {
+				a.hookStatus = evt.HookStatus.StatusMessage
+			}
+		}
+
 	case engine.EventCompactBoundary:
 		a.chat.AppendCompactBoundary("")
 		a.showToast("Context compacted")
@@ -822,6 +832,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		a.running = false
 		a.cancelFn = nil
 		a.activeTasks = make(map[string]*taskEntry)
+		a.hookStatus = ""
 		return nil
 
 	case engine.EventTerminal:
@@ -829,6 +840,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		a.running = false
 		a.cancelFn = nil
 		a.activeTasks = make(map[string]*taskEntry)
+		a.hookStatus = ""
 		if a.pendingCommandAction == commands.ActionClear {
 			a.chat.Reset()
 		}
@@ -1074,6 +1086,9 @@ func (a *App) renderSpinner() string {
 	frame := spinnerFrame(a.spinnerCount)
 
 	verb := a.spinnerState.Text()
+	if a.hookStatus != "" {
+		verb = a.hookStatus
+	}
 	dur := a.spinnerState.Duration()
 
 	// Stall detection: ramp from normal color toward error red
