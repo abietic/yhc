@@ -854,6 +854,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		a.chat.AppendSystem(info)
 		a.running = false
 		a.cancelFn = nil
+		a.activeTasks = make(map[string]*taskEntry)
 		return nil
 
 	case engine.EventToolUseSummary:

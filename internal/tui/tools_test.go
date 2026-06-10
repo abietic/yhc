@@ -124,3 +124,83 @@ func TestBareSlashCommandModeDoesNotPanic(t *testing.T) {
 		t.Fatal("expected bare slash to show command hints")
 	}
 }
+
+func TestTaskProgressEventUpdatesTaskTree(t *testing.T) {
+	app := New(Config{Model: "test-model"})
+	app.width = 100
+	app.height = 30
+	app.running = true
+	app.updateLayout()
+
+	err := app.handleEngineEvent(engine.QueryEvent{
+		Type: engine.EventTaskProgress,
+		TaskProgress: &engine.TaskProgressEvent{
+			Type:         "system",
+			Subtype:      "task_progress",
+			TaskID:       "agent-1234567890",
+			ToolUseID:    "toolu-1",
+			Description:  "Investigate flaky tests",
+			LastToolName: "Grep",
+			Usage:        engine.TaskProgressUsage{ToolUses: 2, TotalTokens: 512, DurationMS: 1500},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plain := stripANSIForTest(app.View())
+	if !strings.Contains(plain, "Investigate flaky tests") || !strings.Contains(plain, "Grep") {
+		t.Fatalf("expected visible task progress with description and last tool, got %q", plain)
+	}
+}
+
+func TestTaskProgressTreeFallsBackToUsageWhenLastToolMissing(t *testing.T) {
+	app := New(Config{Model: "test-model"})
+	app.width = 100
+	app.height = 30
+	app.running = true
+	app.updateLayout()
+
+	err := app.handleEngineEvent(engine.QueryEvent{
+		Type: engine.EventTaskProgress,
+		TaskProgress: &engine.TaskProgressEvent{
+			Type:        "system",
+			Subtype:     "task_progress",
+			TaskID:      "agent-usage",
+			Description: "Summarize logs",
+			Usage:       engine.TaskProgressUsage{ToolUses: 3, TotalTokens: 1200, DurationMS: 2000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plain := stripANSIForTest(app.renderTaskTree())
+	if !strings.Contains(plain, "Summarize logs") || !strings.Contains(plain, "(3 tools)") {
+		t.Fatalf("expected task tree usage fallback, got %q", plain)
+	}
+}
+
+func TestTaskProgressClearsOnTerminalInterruptionAndMaxTurns(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		evt  engine.QueryEvent
+	}{
+		{name: "terminal", evt: engine.QueryEvent{Type: engine.EventTerminal}},
+		{name: "interruption", evt: engine.QueryEvent{Type: engine.EventUserInterruption}},
+		{name: "max turns", evt: engine.QueryEvent{Type: engine.EventMaxTurnsReached, MaxTurnsInfo: &engine.MaxTurnsInfo{TurnCount: 3, MaxTurns: 3}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := New(Config{Model: "test-model"})
+			app.activeTasks["agent-stale"] = &taskEntry{taskID: "agent-stale", description: "stale agent"}
+			app.running = true
+
+			if err := app.handleEngineEvent(tc.evt); err != nil {
+				t.Fatal(err)
+			}
+			if len(app.activeTasks) != 0 {
+				t.Fatalf("expected active tasks cleared after %s, got %#v", tc.name, app.activeTasks)
+			}
+		})
+	}
+}

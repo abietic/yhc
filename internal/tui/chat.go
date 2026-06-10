@@ -978,11 +978,14 @@ type CompactBoundaryMessage struct {
 }
 
 func (m *CompactBoundaryMessage) Render(width int, styles Styles) string {
-	line := "✻ Conversation compacted (ctrl+o for history)"
+	icon := styles.SystemMessage.Render("✻")
+	text := styles.Dim.Render("Conversation compacted")
+	hint := styles.Subtle.Render("(ctrl+o for history)")
+	line := icon + " " + text + " " + hint
 	if m.stats != "" {
 		line += "\n  " + styles.Dim.Render(m.stats)
 	}
-	return styles.Dim.Render(line)
+	return line
 }
 
 func (m *CompactBoundaryMessage) Finished() bool  { return true }
