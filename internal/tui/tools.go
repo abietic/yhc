@@ -13,18 +13,48 @@ import (
 	"github.com/alecthomas/chroma/v2/formatters"
 	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/alecthomas/chroma/v2/styles"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
 
 // renderToolHeader renders a Claude-Code-like tool invocation row.
 func renderToolHeader(styles Styles, name string, status ToolStatus, input string, spinnerCount int) string {
 	icon := toolIcon(styles, status, spinnerCount)
-	styledName := styles.ToolName.Render(name)
+	styledName := toolNameStyled(styles, name)
 	args := formatToolArgs(name, input)
 	if args == "" {
 		return fmt.Sprintf("%s %s", icon, styledName)
 	}
 	return fmt.Sprintf("%s %s (%s)", icon, styledName, args)
+}
+
+// toolNameStyled renders the tool name with a category-specific background color
+// matching the reference per-tool badge styling.
+func toolNameStyled(styles Styles, name string) string {
+	bg := toolCategoryBg(name)
+	if bg == "" {
+		return styles.ToolName.Render(name)
+	}
+	return styles.ToolName.Background(lipgloss.Color(bg)).Render(name)
+}
+
+// toolCategoryBg returns a background color for the tool name badge.
+// Reference: each tool category gets a distinct dark bg color for its badge.
+func toolCategoryBg(name string) string {
+	switch name {
+	case "Bash":
+		return "#3B2E2A" // warm brown-tinted
+	case "Read", "Write", "Edit":
+		return "#2A3B2E" // green-tinted
+	case "Grep", "Glob", "LS":
+		return "#2A2E3B" // blue-tinted
+	case "Agent":
+		return "#3B2A3B" // purple-tinted
+	case "WebFetch", "WebSearch":
+		return "#2A3B3B" // teal-tinted
+	default:
+		return "" // no background for unknown tools
+	}
 }
 
 func toolIcon(styles Styles, status ToolStatus, spinnerCount int) string {
