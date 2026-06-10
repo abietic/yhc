@@ -542,6 +542,12 @@ func (e *QueryEngine) SubmitMessage(
 				}
 				return messages
 			},
+			AgentNotificationDrainer: func() []tools.AgentNotification {
+				if tools.DefaultAgentRunner == nil {
+					return nil
+				}
+				return tools.DefaultAgentRunner.PollAgentNotifications()
+			},
 			Deps: &QueryDeps{Transcript: e.transcript},
 		}
 

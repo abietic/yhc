@@ -89,6 +89,10 @@ type QueryParams struct {
 	// local/background agent. Query injects them at tool-round boundaries as
 	// queued_command attachments, matching the reference LocalAgentTask handoff.
 	AgentPendingMessageDrainer func(agentID string) []string
+	// AgentNotificationDrainer drains terminal local/background agent notifications.
+	// Query injects them on the main thread as task-notification queued_command
+	// attachments so terminal task results re-enter the coordinator/model loop.
+	AgentNotificationDrainer func() []tools.AgentNotification
 }
 
 // ToolUseContext carries tool execution context through the loop.

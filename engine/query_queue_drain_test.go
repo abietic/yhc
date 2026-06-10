@@ -2,12 +2,14 @@ package engine
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/queue"
+	"github.com/abietic/yhc/tools"
 )
 
 // queueDrainModel returns tool calls on turn 1, then "done" on turn 2.
@@ -279,6 +281,153 @@ func TestQueryDrainsAgentPendingMessagesAtToolRoundBoundary(t *testing.T) {
 		}
 		if msg.Extra["command_origin"] != "coordinator" {
 			t.Fatalf("expected command_origin=coordinator, got %#v", msg.Extra)
+		}
+	}
+}
+
+func TestQueryDrainsAgentNotificationsAsTaskNotificationCommands(t *testing.T) {
+	ctx := context.Background()
+	mdl := &queueDrainModel{}
+	qm := queue.NewManager()
+	maxTurns := 5
+
+	var attachmentMessages []*schema.Message
+	Query(ctx, QueryParams{
+		Messages:       []*schema.Message{{Role: schema.User, Content: "start"}},
+		SystemPrompt:   &schema.Message{Role: schema.System, Content: "sys"},
+		ChatModel:      mdl,
+		QueueManager:   qm,
+		MaxTurns:       &maxTurns,
+		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{Tools: []*schema.ToolInfo{{Name: "noop"}}}},
+		AgentNotificationDrainer: func() []tools.AgentNotification {
+			return []tools.AgentNotification{{
+				AgentID:   "agent-123",
+				ToolUseID: "tool-use-123",
+				Status:    "completed",
+				Message:   "<task-notification>\n<task-id>agent-123</task-id>\n<status>completed</status>\n<summary>Agent completed</summary>\n</task-notification>",
+			}}
+		},
+		Deps: &QueryDeps{
+			UUID: func() string { return "task-notification-uuid" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				sr, err := chatModel.Stream(callCtx, messages)
+				return &execution.CallModelResult{StreamReader: sr}, err
+			},
+		},
+	}, func(evt QueryEvent) {
+		if evt.Type == EventAttachment && evt.AttachmentMessage != nil {
+			if evt.AttachmentMessage.Extra != nil {
+				if kind, ok := evt.AttachmentMessage.Extra["attachment_kind"].(string); ok && kind == "queued_command" {
+					attachmentMessages = append(attachmentMessages, evt.AttachmentMessage)
+				}
+			}
+		}
+	})
+
+	if len(attachmentMessages) != 1 {
+		t.Fatalf("expected exactly one task notification attachment, got %d", len(attachmentMessages))
+	}
+	att := attachmentMessages[0]
+	if !strings.HasPrefix(att.Content, "<task-notification>") {
+		t.Fatalf("expected task-notification XML envelope, got %q", att.Content)
+	}
+	if att.Extra["attachment_kind"] != "queued_command" {
+		t.Fatalf("expected attachment_kind=queued_command, got %#v", att.Extra)
+	}
+	if att.Extra["command_uuid"] == "" {
+		t.Fatalf("expected non-empty command_uuid, got %#v", att.Extra)
+	}
+	if att.Extra["command_mode"] != "task-notification" {
+		t.Fatalf("expected command_mode=task-notification, got %#v", att.Extra)
+	}
+}
+
+type repeatedQueueDrainModel struct {
+	callCount int
+}
+
+func (m *repeatedQueueDrainModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *repeatedQueueDrainModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	m.callCount++
+	if m.callCount <= 2 {
+		return schema.StreamReaderFromArray([]*schema.Message{
+			{Role: schema.Assistant, Content: "", ToolCalls: []schema.ToolCall{{
+				ID:       "tc-repeated",
+				Function: schema.FunctionCall{Name: "noop", Arguments: "{}"},
+			}}},
+		}), nil
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "done"}}), nil
+}
+
+func TestQueryDrainsAgentNotificationsOneShotWhenPolledRepeatedly(t *testing.T) {
+	ctx := context.Background()
+	mdl := &repeatedQueueDrainModel{}
+	qm := queue.NewManager()
+	maxTurns := 5
+	drainCalls := 0
+	notification := tools.AgentNotification{
+		AgentID:   "agent-123",
+		ToolUseID: "tool-use-123",
+		Status:    "completed",
+		Message:   "<task-notification>\n<task-id>agent-123</task-id>\n<status>completed</status>\n<summary>Agent completed</summary>\n</task-notification>",
+	}
+
+	var attachmentMessages []*schema.Message
+	Query(ctx, QueryParams{
+		Messages:       []*schema.Message{{Role: schema.User, Content: "start"}},
+		SystemPrompt:   &schema.Message{Role: schema.System, Content: "sys"},
+		ChatModel:      mdl,
+		QueueManager:   qm,
+		MaxTurns:       &maxTurns,
+		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{Tools: []*schema.ToolInfo{{Name: "noop"}}}},
+		AgentNotificationDrainer: func() []tools.AgentNotification {
+			drainCalls++
+			return []tools.AgentNotification{notification}
+		},
+		Deps: &QueryDeps{
+			UUID: func() string { return "task-notification-uuid" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				sr, err := chatModel.Stream(callCtx, messages)
+				return &execution.CallModelResult{StreamReader: sr}, err
+			},
+		},
+	}, func(evt QueryEvent) {
+		if evt.Type == EventAttachment && evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil {
+			if evt.AttachmentMessage.Extra["command_mode"] == "task-notification" {
+				attachmentMessages = append(attachmentMessages, evt.AttachmentMessage)
+			}
+		}
+	})
+
+	if drainCalls < 2 {
+		t.Fatalf("expected repeated notification polling, got %d call(s)", drainCalls)
+	}
+	if len(attachmentMessages) != 1 {
+		t.Fatalf("expected one-shot task notification delivery, got %d attachment(s)", len(attachmentMessages))
+	}
+}
+
+func TestDrainAgentNotificationsAsCommandsIncludesFailedAndKilledStatuses(t *testing.T) {
+	commands := drainAgentNotificationsAsCommands(func() []tools.AgentNotification {
+		return []tools.AgentNotification{
+			{AgentID: "failed-agent", Status: "failed", Message: "<task-notification><status>failed</status></task-notification>"},
+			{AgentID: "killed-agent", Status: "killed", Message: "<task-notification><status>killed</status></task-notification>"},
+		}
+	}, func() string { return "" }, make(map[string]bool))
+
+	if len(commands) != 2 {
+		t.Fatalf("expected failed and killed notifications to become commands, got %d", len(commands))
+	}
+	for _, cmd := range commands {
+		if cmd.Mode != "task-notification" {
+			t.Fatalf("expected task-notification command mode, got %#v", cmd)
+		}
+		if strings.TrimSpace(cmd.UUID) == "" {
+			t.Fatalf("expected non-empty command UUID fallback, got %#v", cmd)
 		}
 	}
 }

@@ -106,6 +106,7 @@ func queryLoop(
 	attachmentProcessor := attachments.NewProcessor()
 	memPrefetch := prefetch.NewMemoryPrefetch(params.MemoryStore, 2000)
 	memPrefetch.Start(params.Messages)
+	deliveredAgentNotifications := make(map[string]bool)
 	tokenBudget := params.TokenBudgetTracker
 	if tokenBudget == nil {
 		tokenBudget = budget.NewTokenBudget(200000)
@@ -831,6 +832,13 @@ func queryLoop(
 		agentID := getAgentID(toolUseContext)
 		sleepRan := false // no sleep tool in current port
 		drained := queueManager.Drain(queue.PriorityNext, isMainThread, agentID, sleepRan)
+		if isMainThread && params.AgentNotificationDrainer != nil {
+			drained = append(drained, drainAgentNotificationsAsCommands(
+				params.AgentNotificationDrainer,
+				deps.UUID,
+				deliveredAgentNotifications,
+			)...)
+		}
 		if !isMainThread && params.AgentPendingMessageDrainer != nil {
 			for _, msg := range params.AgentPendingMessageDrainer(agentID) {
 				drained = append(drained, &queue.Command{
@@ -1174,6 +1182,67 @@ func commandToAttachmentMessage(cmd *queue.Command) *schema.Message {
 		Role:    schema.User,
 		Content: content,
 		Extra:   extra,
+	}
+}
+
+func drainAgentNotificationsAsCommands(
+	drain func() []tools.AgentNotification,
+	uuid func() string,
+	delivered map[string]bool,
+) []*queue.Command {
+	if drain == nil {
+		return nil
+	}
+	if uuid == nil {
+		uuid = generateUUID
+	}
+	notifications := drain()
+	if len(notifications) == 0 {
+		return nil
+	}
+	commands := make([]*queue.Command, 0, len(notifications))
+	for _, notification := range notifications {
+		if !isTerminalAgentNotificationStatus(notification.Status) || strings.TrimSpace(notification.Message) == "" {
+			continue
+		}
+		key := agentNotificationDeliveryKey(notification)
+		if delivered != nil {
+			if delivered[key] {
+				continue
+			}
+			delivered[key] = true
+		}
+		commandUUID := uuid()
+		if strings.TrimSpace(commandUUID) == "" {
+			commandUUID = generateUUID()
+		}
+		commands = append(commands, &queue.Command{
+			UUID:     commandUUID,
+			Mode:     "task-notification",
+			Priority: queue.PriorityNext,
+			Prompt:   notification.Message,
+			IsMeta:   true,
+			Origin:   "task",
+		})
+	}
+	return commands
+}
+
+func agentNotificationDeliveryKey(notification tools.AgentNotification) string {
+	return strings.Join([]string{
+		notification.AgentID,
+		notification.ToolUseID,
+		notification.Status,
+		notification.Message,
+	}, "\x00")
+}
+
+func isTerminalAgentNotificationStatus(status string) bool {
+	switch status {
+	case "completed", "failed", "aborted", "killed":
+		return true
+	default:
+		return false
 	}
 }
 
