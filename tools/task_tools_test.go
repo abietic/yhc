@@ -59,3 +59,33 @@ func TestCombinedTaskToolDispatches(t *testing.T) {
 		t.Fatalf("unexpected result: %q", result)
 	}
 }
+
+func TestTaskManagerDrainsLifecycleEvents(t *testing.T) {
+	manager := NewTaskManager()
+	task := manager.Create("Add tests", "Write focused regression tests", "Writing tests", nil)
+
+	status := TaskStatusInProgress
+	if _, _, err := manager.Update(TaskUpdate{TaskID: task.ID, Status: &status}); err != nil {
+		t.Fatalf("update failed: %v", err)
+	}
+	if _, err := manager.Stop(task.ID); err != nil {
+		t.Fatalf("stop failed: %v", err)
+	}
+
+	events := manager.DrainLifecycleEvents()
+	if len(events) != 3 {
+		t.Fatalf("expected create/update/stop events, got %d: %#v", len(events), events)
+	}
+	if events[0].Phase != TaskLifecycleCreated || events[0].Task.Status != TaskStatusPending {
+		t.Fatalf("unexpected create event: %#v", events[0])
+	}
+	if events[1].Phase != TaskLifecycleUpdated || events[1].Task.Status != TaskStatusInProgress {
+		t.Fatalf("unexpected update event: %#v", events[1])
+	}
+	if events[2].Phase != TaskLifecycleStopped || events[2].Task.Status != TaskStatusKilled {
+		t.Fatalf("unexpected stop event: %#v", events[2])
+	}
+	if drainedAgain := manager.DrainLifecycleEvents(); len(drainedAgain) != 0 {
+		t.Fatalf("expected events to be drained, got %#v", drainedAgain)
+	}
+}

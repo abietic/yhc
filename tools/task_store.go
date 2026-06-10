@@ -34,6 +34,20 @@ type TaskRecord struct {
 	UpdatedAt   time.Time      `json:"updated_at"`
 }
 
+type TaskLifecyclePhase string
+
+const (
+	TaskLifecycleCreated TaskLifecyclePhase = "created"
+	TaskLifecycleUpdated TaskLifecyclePhase = "updated"
+	TaskLifecycleStopped TaskLifecyclePhase = "stopped"
+)
+
+type TaskLifecycleEvent struct {
+	Phase         TaskLifecyclePhase
+	Task          *TaskRecord
+	UpdatedFields []string
+}
+
 type TaskUpdate struct {
 	TaskID       string
 	Subject      *string
@@ -48,9 +62,10 @@ type TaskUpdate struct {
 }
 
 type TaskManager struct {
-	mu    sync.RWMutex
-	next  int
-	tasks map[string]*TaskRecord
+	mu     sync.RWMutex
+	next   int
+	tasks  map[string]*TaskRecord
+	events []TaskLifecycleEvent
 }
 
 func NewTaskManager() *TaskManager {
@@ -74,6 +89,7 @@ func (m *TaskManager) Create(subject, description, activeForm string, metadata m
 		UpdatedAt:   now,
 	}
 	m.tasks[id] = task
+	m.recordEventLocked(TaskLifecycleCreated, task, nil)
 	return cloneTask(task)
 }
 
@@ -105,6 +121,17 @@ func (m *TaskManager) List() []*TaskRecord {
 func (m *TaskManager) Update(input TaskUpdate) (*TaskRecord, []string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	t, updatedFields, err := m.updateLocked(input)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(updatedFields) > 0 {
+		m.recordEventLocked(TaskLifecycleUpdated, t, updatedFields)
+	}
+	return cloneTask(t), updatedFields, nil
+}
+
+func (m *TaskManager) updateLocked(input TaskUpdate) (*TaskRecord, []string, error) {
 	t, ok := m.tasks[input.TaskID]
 	if !ok {
 		return nil, nil, fmt.Errorf("task not found: %s", input.TaskID)
@@ -159,13 +186,47 @@ func (m *TaskManager) Update(input TaskUpdate) (*TaskRecord, []string, error) {
 		updatedFields = append(updatedFields, "output")
 	}
 	t.UpdatedAt = time.Now().UTC()
-	return cloneTask(t), updatedFields, nil
+	return t, updatedFields, nil
 }
 
 func (m *TaskManager) Stop(id string) (*TaskRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	status := TaskStatusKilled
-	updated, _, err := m.Update(TaskUpdate{TaskID: id, Status: &status})
-	return updated, err
+	updated, fields, err := m.updateLocked(TaskUpdate{TaskID: id, Status: &status})
+	if err != nil {
+		return nil, err
+	}
+	if len(fields) > 0 {
+		m.recordEventLocked(TaskLifecycleStopped, updated, fields)
+	}
+	return cloneTask(updated), nil
+}
+
+func (m *TaskManager) DrainLifecycleEvents() []TaskLifecycleEvent {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.events) == 0 {
+		return nil
+	}
+	out := make([]TaskLifecycleEvent, 0, len(m.events))
+	for _, evt := range m.events {
+		out = append(out, TaskLifecycleEvent{
+			Phase:         evt.Phase,
+			Task:          cloneTask(evt.Task),
+			UpdatedFields: append([]string(nil), evt.UpdatedFields...),
+		})
+	}
+	m.events = nil
+	return out
+}
+
+func (m *TaskManager) recordEventLocked(phase TaskLifecyclePhase, task *TaskRecord, updatedFields []string) {
+	m.events = append(m.events, TaskLifecycleEvent{
+		Phase:         phase,
+		Task:          cloneTask(task),
+		UpdatedFields: append([]string(nil), updatedFields...),
+	})
 }
 
 func (m *TaskManager) Output(id string) (string, error) {

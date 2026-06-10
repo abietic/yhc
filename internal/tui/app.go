@@ -813,6 +813,25 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 			}
 		}
 
+	case engine.EventTaskLifecycle:
+		if evt.TaskLifecycle != nil {
+			task := evt.TaskLifecycle
+			if task.TaskID == "" {
+				return nil
+			}
+			entry, ok := a.activeTasks[task.TaskID]
+			if !ok {
+				entry = &taskEntry{taskID: task.TaskID, local: true}
+				a.activeTasks[task.TaskID] = entry
+			}
+			entry.local = true
+			entry.description = task.Subject
+			entry.activeForm = task.ActiveForm
+			entry.status = task.Status
+			entry.phase = task.Phase
+			entry.owner = task.Owner
+		}
+
 	case engine.EventHookStatus:
 		if evt.HookStatus != nil {
 			if evt.HookStatus.Phase == "completed" {
@@ -1129,6 +1148,10 @@ func (a *App) renderSpinner() string {
 type taskEntry struct {
 	taskID      string
 	description string
+	activeForm  string
+	status      string
+	phase       string
+	owner       string
 	toolUseID   string
 	lastTool    string
 	summary     string
@@ -1136,6 +1159,7 @@ type taskEntry struct {
 	totalTokens int
 	durationMS  int64
 	done        bool
+	local       bool
 }
 
 // renderTaskTree renders the sub-agent task tree below the spinner.
@@ -1166,19 +1190,25 @@ func (a *App) renderTaskTree() string {
 			prefix = "  └─ "
 		}
 
-		// Icon: animated spinner for running tasks
-		frame := spinnerFrame(a.spinnerCount + i)
-		icon := a.styles.ToolRunning.Render(frame)
+		icon := a.renderTaskEntryIcon(t, i)
 
 		// Description
 		desc := t.description
+		if t.local && t.status == "in_progress" && t.activeForm != "" {
+			desc = t.activeForm
+		}
 		if desc == "" {
-			desc = "Agent " + t.taskID[:min(8, len(t.taskID))]
+			desc = "Task " + t.taskID[:min(8, len(t.taskID))]
 		}
 
 		// Status suffix: last tool or usage stats
 		var suffix string
-		if t.lastTool != "" {
+		if t.local {
+			suffix = a.styles.Subtle.Render(" [" + renderTaskEntryStatus(t) + "]")
+			if t.owner != "" {
+				suffix += a.styles.Subtle.Render(" " + t.owner)
+			}
+		} else if t.lastTool != "" {
 			suffix = a.styles.Subtle.Render(" " + t.lastTool)
 		} else if t.toolUses > 0 {
 			suffix = a.styles.Subtle.Render(fmt.Sprintf(" (%d tools)", t.toolUses))
@@ -1188,6 +1218,36 @@ func (a *App) renderTaskTree() string {
 	}
 
 	return strings.Join(lines, "\n")
+}
+
+func (a *App) renderTaskEntryIcon(t *taskEntry, offset int) string {
+	if !t.local {
+		return a.styles.ToolRunning.Render(spinnerFrame(a.spinnerCount + offset))
+	}
+	switch t.status {
+	case "completed":
+		return a.styles.ToolSuccess.Render("✓")
+	case "failed":
+		return a.styles.ToolError.Render("✗")
+	case "killed":
+		return a.styles.ToolError.Render("■")
+	case "in_progress", "running":
+		return a.styles.ToolRunning.Render(spinnerFrame(a.spinnerCount + offset))
+	case "pending", "":
+		return a.styles.Subtle.Render("○")
+	default:
+		return a.styles.Subtle.Render("○")
+	}
+}
+
+func renderTaskEntryStatus(t *taskEntry) string {
+	if t.status != "" {
+		return t.status
+	}
+	if t.phase != "" {
+		return t.phase
+	}
+	return "pending"
 }
 
 func sortTaskEntries(tasks []*taskEntry) {

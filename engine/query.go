@@ -762,6 +762,7 @@ func queryLoop(
 				shouldPreventContinuation = shouldPreventContinuation || completed.PreventContinuation
 				emitStreamingToolResult(yield, &toolResults, completed)
 			}
+			emitTaskLifecycleEvents(yield, params.TaskLifecycleDrainer)
 		} else {
 			for _, batch := range partitionToolCalls(toolUseBlocks, params.ToolRegistry) {
 				outcomes := executeToolBatch(ctx, params, hookExecutor, toolUseContext, batch, yield)
@@ -794,6 +795,7 @@ func queryLoop(
 						}
 					}
 				}
+				emitTaskLifecycleEvents(yield, params.TaskLifecycleDrainer)
 			}
 		}
 
@@ -1280,6 +1282,31 @@ func drainAgentProgressEvents(drain func() []tools.AgentProgressEvent) []*TaskPr
 		})
 	}
 	return events
+}
+
+func emitTaskLifecycleEvents(yield func(QueryEvent), drain func() []tools.TaskLifecycleEvent) {
+	if yield == nil || drain == nil {
+		return
+	}
+	for _, evt := range drain() {
+		if evt.Task == nil {
+			continue
+		}
+		yield(QueryEvent{
+			Type: EventTaskLifecycle,
+			TaskLifecycle: &TaskLifecycleEvent{
+				Phase:         string(evt.Phase),
+				TaskID:        evt.Task.ID,
+				Subject:       evt.Task.Subject,
+				Description:   evt.Task.Description,
+				ActiveForm:    evt.Task.ActiveForm,
+				Status:        string(evt.Task.Status),
+				Owner:         evt.Task.Owner,
+				UpdatedFields: append([]string(nil), evt.UpdatedFields...),
+				UpdatedAt:     evt.Task.UpdatedAt,
+			},
+		})
+	}
 }
 
 // getRuntimeMainLoopModel selects the model for this iteration based on

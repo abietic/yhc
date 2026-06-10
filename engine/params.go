@@ -97,6 +97,9 @@ type QueryParams struct {
 	// snapshots. Query emits these as SDK-shaped task_progress events without
 	// consuming terminal task-notification delivery.
 	AgentProgressDrainer func() []tools.AgentProgressEvent
+	// TaskLifecycleDrainer drains local TaskCreate/TaskUpdate/TaskStop mutations
+	// after tool execution so the engine/TUI lifecycle can observe task-list state.
+	TaskLifecycleDrainer func() []tools.TaskLifecycleEvent
 }
 
 // ToolUseContext carries tool execution context through the loop.

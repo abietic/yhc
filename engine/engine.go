@@ -554,7 +554,8 @@ func (e *QueryEngine) SubmitMessage(
 				}
 				return tools.DefaultAgentRunner.PollAgentProgress()
 			},
-			Deps: &QueryDeps{Transcript: e.transcript},
+			TaskLifecycleDrainer: tools.DefaultTaskManager().DrainLifecycleEvents,
+			Deps:                 &QueryDeps{Transcript: e.transcript},
 		}
 
 		compactBoundaryCheckpointPending := false

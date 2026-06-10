@@ -1,6 +1,10 @@
 package engine
 
-import "github.com/cloudwego/eino/schema"
+import (
+	"time"
+
+	"github.com/cloudwego/eino/schema"
+)
 
 // QueryEvent is the union type for all events yielded by the query loop.
 type QueryEvent struct {
@@ -45,6 +49,9 @@ type QueryEvent struct {
 	// For local/background agent task progress snapshots
 	TaskProgress *TaskProgressEvent
 
+	// For local TaskCreate/TaskUpdate/TaskStop task-list lifecycle snapshots
+	TaskLifecycle *TaskLifecycleEvent
+
 	// For permission requests requiring interactive user input
 	PermissionRequest *PermissionRequestEvent
 
@@ -72,6 +79,7 @@ const (
 	EventCommandLifecycle   QueryEventType = "command_lifecycle"
 	EventToolProgress       QueryEventType = "tool_progress"
 	EventTaskProgress       QueryEventType = "task_progress"
+	EventTaskLifecycle      QueryEventType = "task_lifecycle"
 	EventPermissionRequest  QueryEventType = "permission_request"
 	EventTerminal           QueryEventType = "terminal"
 	EventHookStatus         QueryEventType = "hook_status"
@@ -134,6 +142,20 @@ type TaskProgressEvent struct {
 	Usage        TaskProgressUsage
 	LastToolName string
 	Summary      string
+}
+
+// TaskLifecycleEvent carries a bounded snapshot of local task-list mutations
+// caused by TaskCreate, TaskUpdate, and TaskStop tool executions.
+type TaskLifecycleEvent struct {
+	Phase         string
+	TaskID        string
+	Subject       string
+	Description   string
+	ActiveForm    string
+	Status        string
+	Owner         string
+	UpdatedFields []string
+	UpdatedAt     time.Time
 }
 
 // PermissionRequestEvent is emitted when a tool requires interactive

@@ -204,3 +204,52 @@ func TestTaskProgressClearsOnTerminalInterruptionAndMaxTurns(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskLifecycleEventRendersLocalTaskListEntry(t *testing.T) {
+	app := New(Config{Model: "test-model"})
+	app.width = 100
+	app.height = 30
+	app.running = true
+	app.updateLayout()
+
+	if err := app.handleEngineEvent(engine.QueryEvent{
+		Type: engine.EventTaskLifecycle,
+		TaskLifecycle: &engine.TaskLifecycleEvent{
+			Phase:      "created",
+			TaskID:     "1",
+			Subject:    "Add focused tests",
+			ActiveForm: "Writing focused tests",
+			Status:     "pending",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	plain := stripANSIForTest(app.renderTaskTree())
+	if !strings.Contains(plain, "Add focused tests") || !strings.Contains(plain, "[pending]") {
+		t.Fatalf("expected pending local task entry, got %q", plain)
+	}
+
+	if err := app.handleEngineEvent(engine.QueryEvent{
+		Type: engine.EventTaskLifecycle,
+		TaskLifecycle: &engine.TaskLifecycleEvent{
+			Phase:      "updated",
+			TaskID:     "1",
+			Subject:    "Add focused tests",
+			ActiveForm: "Writing focused tests",
+			Status:     "in_progress",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	plain = stripANSIForTest(app.renderTaskTree())
+	if !strings.Contains(plain, "Writing focused tests") || !strings.Contains(plain, "[in_progress]") {
+		t.Fatalf("expected active-form in-progress local task entry, got %q", plain)
+	}
+
+	if err := app.handleEngineEvent(engine.QueryEvent{Type: engine.EventTerminal}); err != nil {
+		t.Fatal(err)
+	}
+	if len(app.activeTasks) != 0 {
+		t.Fatalf("expected terminal cleanup of local task entries, got %#v", app.activeTasks)
+	}
+}
