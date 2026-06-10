@@ -86,6 +86,9 @@ type App struct {
 	spinnerCount int
 	spinnerState SpinnerState
 
+	// Task tree (sub-agent progress)
+	activeTasks map[string]*taskEntry // taskID → entry
+
 	// History
 	history    []string
 	historyIdx int
@@ -145,6 +148,7 @@ func New(cfg Config) *App {
 		resume:          NewResumeDialog(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
+		activeTasks:     make(map[string]*taskEntry),
 	}
 
 	// Load persisted history
@@ -390,6 +394,11 @@ func (a *App) View() string {
 		// Spinner line between chat and editor (reference: SpinnerWithVerb above input)
 		if spinnerLine := a.renderSpinner(); spinnerLine != "" {
 			sections = append(sections, spinnerLine)
+		}
+
+		// Task tree (sub-agent progress) below spinner
+		if taskTree := a.renderTaskTree(); taskTree != "" {
+			sections = append(sections, taskTree)
 		}
 
 		// Command hints above editor (reference: suggestions overlay above input)
@@ -772,6 +781,37 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 			a.chat.UpdateToolProgress(evt.ToolProgress.ToolUseID, evt.ToolProgress.ToolName, evt.ToolProgress.Content)
 		}
 
+	case engine.EventTaskProgress:
+		if evt.TaskProgress != nil {
+			tp := evt.TaskProgress
+			if tp.Subtype == "done" || tp.Type == "done" {
+				// Task completed — remove from active tree
+				delete(a.activeTasks, tp.TaskID)
+			} else {
+				// Create or update entry
+				entry, ok := a.activeTasks[tp.TaskID]
+				if !ok {
+					entry = &taskEntry{taskID: tp.TaskID}
+					a.activeTasks[tp.TaskID] = entry
+				}
+				if tp.Description != "" {
+					entry.description = tp.Description
+				}
+				if tp.ToolUseID != "" {
+					entry.toolUseID = tp.ToolUseID
+				}
+				if tp.LastToolName != "" {
+					entry.lastTool = tp.LastToolName
+				}
+				if tp.Summary != "" {
+					entry.summary = tp.Summary
+				}
+				entry.toolUses = tp.Usage.ToolUses
+				entry.totalTokens = tp.Usage.TotalTokens
+				entry.durationMS = tp.Usage.DurationMS
+			}
+		}
+
 	case engine.EventCompactBoundary:
 		a.chat.AppendCompactBoundary("")
 		a.showToast("Context compacted")
@@ -781,12 +821,14 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		a.chat.AppendInterruption()
 		a.running = false
 		a.cancelFn = nil
+		a.activeTasks = make(map[string]*taskEntry)
 		return nil
 
 	case engine.EventTerminal:
 		a.chat.FinishAssistant()
 		a.running = false
 		a.cancelFn = nil
+		a.activeTasks = make(map[string]*taskEntry)
 		if a.pendingCommandAction == commands.ActionClear {
 			a.chat.Reset()
 		}
@@ -1065,6 +1107,87 @@ func (a *App) renderSpinner() string {
 	}
 
 	return "  " + line
+}
+
+// taskEntry tracks the state of a running sub-agent/task for the task tree.
+type taskEntry struct {
+	taskID      string
+	description string
+	toolUseID   string
+	lastTool    string
+	summary     string
+	toolUses    int
+	totalTokens int
+	durationMS  int64
+	done        bool
+}
+
+// renderTaskTree renders the sub-agent task tree below the spinner.
+// Reference: TeammateSpinnerTree — shows "├─" / "└─" tree lines.
+func (a *App) renderTaskTree() string {
+	if len(a.activeTasks) == 0 {
+		return ""
+	}
+
+	// Collect non-done tasks, sorted by taskID for stability
+	var tasks []*taskEntry
+	for _, t := range a.activeTasks {
+		if !t.done {
+			tasks = append(tasks, t)
+		}
+	}
+	if len(tasks) == 0 {
+		return ""
+	}
+
+	// Sort for deterministic display
+	sortTaskEntries(tasks)
+
+	var lines []string
+	for i, t := range tasks {
+		prefix := "  ├─ "
+		if i == len(tasks)-1 {
+			prefix = "  └─ "
+		}
+
+		// Icon: animated spinner for running tasks
+		frame := spinnerFrame(a.spinnerCount + i)
+		icon := a.styles.ToolRunning.Render(frame)
+
+		// Description
+		desc := t.description
+		if desc == "" {
+			desc = "Agent " + t.taskID[:min(8, len(t.taskID))]
+		}
+
+		// Status suffix: last tool or usage stats
+		var suffix string
+		if t.lastTool != "" {
+			suffix = a.styles.Subtle.Render(" " + t.lastTool)
+		} else if t.toolUses > 0 {
+			suffix = a.styles.Subtle.Render(fmt.Sprintf(" (%d tools)", t.toolUses))
+		}
+
+		lines = append(lines, prefix+icon+" "+desc+suffix)
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+func sortTaskEntries(tasks []*taskEntry) {
+	// Simple insertion sort — typically < 5 items
+	for i := 1; i < len(tasks); i++ {
+		for j := i; j > 0 && tasks[j].taskID < tasks[j-1].taskID; j-- {
+			tasks[j], tasks[j-1] = tasks[j-1], tasks[j]
+		}
+	}
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func alignStatusLine(left, right string, width int) string {
