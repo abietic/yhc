@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// AgentInfo is a local representation of a built-in agent definition,
+// AgentInfo is a local representation of an active agent definition,
 // used to avoid importing the engine package (which would cause a cycle).
 type AgentInfo struct {
 	Name            string
@@ -15,13 +15,15 @@ type AgentInfo struct {
 	DisallowedTools []string
 	MaxTurns        int
 	ReadOnly        bool
+	Source          string
+	FilePath        string
 }
 
 // AgentDefsProvider is a package-level function that returns agent definitions.
 // Set by the engine at initialization to avoid import cycles.
-var AgentDefsProvider func() map[string]AgentInfo
+var AgentDefsProvider func(cwd string) map[string]AgentInfo
 
-// executeAgents implements /agents — list built-in sub-agent types.
+// executeAgents implements /agents — list active built-in and custom agent types.
 // Mirrors reference commands/agents.tsx.
 //
 // Usage:
@@ -67,6 +69,12 @@ func executeAgents(ctx *CommandContext, args string) (*CommandResult, error) {
 			sb.WriteString(fmt.Sprintf("Disallowed: %s\n", strings.Join(def.DisallowedTools, ", ")))
 		}
 		sb.WriteString(fmt.Sprintf("Max turns: %d\n", def.MaxTurns))
+		if def.Source != "" {
+			sb.WriteString(fmt.Sprintf("Source: %s\n", def.Source))
+		}
+		if def.FilePath != "" {
+			sb.WriteString(fmt.Sprintf("File: %s\n", def.FilePath))
+		}
 		if def.ReadOnly {
 			sb.WriteString("Access: read-only\n")
 		}
@@ -77,7 +85,7 @@ func executeAgents(ctx *CommandContext, args string) (*CommandResult, error) {
 	names := sortedAgentKeys(defs)
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Built-in agent types (%d):\n\n", len(names)))
+	sb.WriteString(fmt.Sprintf("Available agent types (%d):\n\n", len(names)))
 	for _, name := range names {
 		def := defs[name]
 		desc := def.WhenToUse
@@ -89,7 +97,11 @@ func executeAgents(ctx *CommandContext, args string) (*CommandResult, error) {
 		if def.ReadOnly {
 			readOnly = " [read-only]"
 		}
-		sb.WriteString(fmt.Sprintf("  %-20s %s%s\n", name, desc, readOnly))
+		source := ""
+		if def.Source != "" && def.Source != "built-in" {
+			source = " [" + def.Source + "]"
+		}
+		sb.WriteString(fmt.Sprintf("  %-20s %s%s%s\n", name, desc, readOnly, source))
 	}
 	sb.WriteString("\nDetails: /agents <name>")
 	return &CommandResult{Output: sb.String()}, nil
@@ -98,7 +110,7 @@ func executeAgents(ctx *CommandContext, args string) (*CommandResult, error) {
 // getAgentDefs retrieves agent definitions via the package-level provider.
 func getAgentDefs(ctx *CommandContext) map[string]AgentInfo {
 	if AgentDefsProvider != nil {
-		return AgentDefsProvider()
+		return AgentDefsProvider(ctx.CWD)
 	}
 	return nil
 }

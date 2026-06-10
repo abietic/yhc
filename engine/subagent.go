@@ -39,14 +39,18 @@ type SubAgentExecutor struct {
 	ParentCanUseTool CanUseToolFn
 	// ParentAbort is the parent's context; if cancelled, the sub-agent aborts.
 	ParentAbort context.Context
+	// AgentDefinitions is the merged built-in, user, and project agent catalog.
+	AgentDefinitions map[string]BuiltInAgentDef
 }
 
 // NewSubAgentExecutor creates a SubAgentExecutor with the given dependencies.
 func NewSubAgentExecutor(chatModel model.BaseChatModel, registry *tools.Registry, cwd string) *SubAgentExecutor {
+	defs, _ := LoadAgentDefinitions(cwd)
 	return &SubAgentExecutor{
-		ChatModel:    chatModel,
-		ToolRegistry: registry,
-		CWD:          cwd,
+		ChatModel:        chatModel,
+		ToolRegistry:     registry,
+		CWD:              cwd,
+		AgentDefinitions: defs,
 	}
 }
 
@@ -66,6 +70,8 @@ type BuiltInAgentDef struct {
 	DisallowedTools []string
 	// Model overrides the model for this agent type ("" = inherit parent).
 	Model string
+	// PermissionMode is the default permission mode for this agent.
+	PermissionMode string
 	// OmitClaudeMd skips loading CLAUDE.md content into the system prompt.
 	// Used for one-shot agents that don't need project context.
 	OmitClaudeMd bool
@@ -73,6 +79,13 @@ type BuiltInAgentDef struct {
 	MaxTurns int
 	// ReadOnly marks this agent as having no file mutation capabilities.
 	ReadOnly bool
+	// SystemPrompt is populated for custom agents. Built-ins use their dynamic
+	// role prompt for compatibility with the existing implementation.
+	SystemPrompt string
+	// Source identifies built-in, user, or project configuration.
+	Source string
+	// FilePath is the source markdown path for custom definitions.
+	FilePath string
 }
 
 // BuiltInAgentDefs maps agent type names to their definitions.
@@ -90,6 +103,7 @@ var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 		OmitClaudeMd:    true,
 		MaxTurns:        24,
 		ReadOnly:        true,
+		Source:          agentSourceBuiltIn,
 	},
 	"Plan": {
 		Name: "Plan",
@@ -101,6 +115,7 @@ var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 		OmitClaudeMd:    true,
 		MaxTurns:        32,
 		ReadOnly:        true,
+		Source:          agentSourceBuiltIn,
 	},
 	"general-purpose": {
 		Name: "general-purpose",
@@ -112,6 +127,7 @@ var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 		OmitClaudeMd:    false,
 		MaxTurns:        50,
 		ReadOnly:        false,
+		Source:          agentSourceBuiltIn,
 	},
 }
 
@@ -155,7 +171,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	// Resolve max turns with defaults per agent specialization.
 	maxTurns := opts.MaxTurns
 	if maxTurns <= 0 {
-		maxTurns = defaultMaxTurns(opts.SubagentType)
+		maxTurns = e.defaultMaxTurns(opts.SubagentType)
 	}
 
 	// Build scoped tool list.
@@ -174,6 +190,10 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		if parsed, ok := parsePermissionMode(opts.Mode); ok {
 			permMode = parsed
 		}
+	} else if def, ok := e.lookupAgentDefinition(opts.SubagentType); ok && def.PermissionMode != "" {
+		if parsed, valid := parsePermissionMode(def.PermissionMode); valid {
+			permMode = parsed
+		}
 	}
 
 	// Wire the parent's CanUseTool so permission denials propagate back.
@@ -185,7 +205,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	// Select model for sub-agent: use SubagentModel for read-only agents if available.
 	chatModel := e.ChatModel
 	modelName := e.ParentModelName
-	if isReadOnlyAgentType(opts.SubagentType) && e.SubagentModel != nil {
+	if e.isReadOnlyAgentType(opts.SubagentType) && e.SubagentModel != nil {
 		chatModel = e.SubagentModel
 		modelName = modelcaps.SubagentModelFor(e.ParentModelName, opts.SubagentType)
 	}
@@ -287,17 +307,7 @@ func (e *SubAgentExecutor) buildScopedTools(allowedTools []string, agentType str
 	allTools := e.ToolRegistry.List()
 
 	// Look up the built-in definition for disallowed tools.
-	def, hasDef := BuiltInAgentDefs[agentType]
-	if !hasDef {
-		// Try case-insensitive lookup.
-		for name, d := range BuiltInAgentDefs {
-			if strings.EqualFold(name, agentType) {
-				def = d
-				hasDef = true
-				break
-			}
-		}
-	}
+	def, hasDef := e.lookupAgentDefinition(agentType)
 
 	// Build disallowed set from definition.
 	disallowed := make(map[string]struct{})
@@ -310,7 +320,7 @@ func (e *SubAgentExecutor) buildScopedTools(allowedTools []string, agentType str
 	disallowed["Agent"] = struct{}{}
 
 	// Read-only agent types only get non-mutating tools.
-	if isReadOnlyAgentType(agentType) {
+	if e.isReadOnlyAgentType(agentType) {
 		readOnlyTools := []string{"Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch"}
 		// If the definition has a specific tools list, use that instead.
 		if hasDef && len(def.Tools) > 0 {
@@ -387,7 +397,7 @@ func (e *SubAgentExecutor) buildScopedTools(allowedTools []string, agentType str
 // ComposeBaseSystemPrompt (which injects CLAUDE.md content) and uses raw role text.
 // Mirrors the reference's agent-type-specific system prompts.
 func (e *SubAgentExecutor) buildSystemPrompt(agentType, suffix, cwd string, tools []*schema.ToolInfo) string {
-	roleDesc := agentTypeDescription(agentType)
+	roleDesc := e.agentTypeDescription(agentType)
 
 	// Build available tools summary.
 	var toolNames []string
@@ -405,15 +415,8 @@ func (e *SubAgentExecutor) buildSystemPrompt(agentType, suffix, cwd string, tool
 
 	// Check if this agent type should skip CLAUDE.md injection.
 	omitClaudeMd := false
-	if def, ok := BuiltInAgentDefs[agentType]; ok {
+	if def, ok := e.lookupAgentDefinition(agentType); ok {
 		omitClaudeMd = def.OmitClaudeMd
-	} else {
-		for name, d := range BuiltInAgentDefs {
-			if strings.EqualFold(name, agentType) {
-				omitClaudeMd = d.OmitClaudeMd
-				break
-			}
-		}
 	}
 
 	var base string
@@ -432,7 +435,10 @@ func (e *SubAgentExecutor) buildSystemPrompt(agentType, suffix, cwd string, tool
 
 // agentTypeDescription returns the role description for a given agent type.
 // Mirrors the reference's agent type definitions.
-func agentTypeDescription(agentType string) string {
+func (e *SubAgentExecutor) agentTypeDescription(agentType string) string {
+	if def, ok := e.lookupAgentDefinition(agentType); ok && def.SystemPrompt != "" {
+		return def.SystemPrompt
+	}
 	switch strings.ToLower(agentType) {
 	case "explore":
 		return "You are a codebase exploration specialist. Your role is to quickly find files, search code, and answer questions about the codebase. You have read-only access. Do NOT modify any files."
@@ -446,7 +452,10 @@ func agentTypeDescription(agentType string) string {
 }
 
 // isReadOnlyAgentType returns whether the agent type is read-only (no file mutations).
-func isReadOnlyAgentType(agentType string) bool {
+func (e *SubAgentExecutor) isReadOnlyAgentType(agentType string) bool {
+	if def, ok := e.lookupAgentDefinition(agentType); ok {
+		return def.ReadOnly
+	}
 	switch strings.ToLower(agentType) {
 	case "explore", "plan":
 		return true
@@ -457,16 +466,27 @@ func isReadOnlyAgentType(agentType string) bool {
 
 // defaultMaxTurns returns the default max turns for a given agent type.
 // Consults BuiltInAgentDefs first, then falls back to hardcoded defaults.
-func defaultMaxTurns(agentType string) int {
-	if def, ok := BuiltInAgentDefs[agentType]; ok {
+func (e *SubAgentExecutor) defaultMaxTurns(agentType string) int {
+	if def, ok := e.lookupAgentDefinition(agentType); ok && def.MaxTurns > 0 {
 		return def.MaxTurns
 	}
-	for name, def := range BuiltInAgentDefs {
+	return 10
+}
+
+func (e *SubAgentExecutor) lookupAgentDefinition(agentType string) (BuiltInAgentDef, bool) {
+	defs := e.AgentDefinitions
+	if len(defs) == 0 {
+		defs = BuiltInAgentDefs
+	}
+	if def, ok := defs[agentType]; ok {
+		return def, true
+	}
+	for name, def := range defs {
 		if strings.EqualFold(name, agentType) {
-			return def.MaxTurns
+			return def, true
 		}
 	}
-	return 10
+	return BuiltInAgentDef{}, false
 }
 
 // parsePermissionMode converts a mode string to a permission.Mode.

@@ -11,9 +11,9 @@ import (
 
 func init() {
 	// Wire the agent defs provider to break the import cycle between
-	// engine (which owns BuiltInAgentDefs) and commands (which displays them).
-	commands.AgentDefsProvider = func() map[string]commands.AgentInfo {
-		defs := GetBuiltInAgentDefs()
+	// engine (which owns agent discovery) and commands (which displays the result).
+	commands.AgentDefsProvider = func(cwd string) map[string]commands.AgentInfo {
+		defs, _ := LoadAgentDefinitions(cwd)
 		result := make(map[string]commands.AgentInfo, len(defs))
 		for k, v := range defs {
 			result[k] = commands.AgentInfo{
@@ -23,6 +23,8 @@ func init() {
 				DisallowedTools: v.DisallowedTools,
 				MaxTurns:        v.MaxTurns,
 				ReadOnly:        v.ReadOnly,
+				Source:          v.Source,
+				FilePath:        v.FilePath,
 			}
 		}
 		return result
