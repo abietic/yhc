@@ -38,6 +38,7 @@ type Styles struct {
 	Dim         lipgloss.Style // secondary/faint text (lighter than Subtle)
 	Bold        lipgloss.Style
 	Error       lipgloss.Style
+	Warning     lipgloss.Style
 	HintBorder  lipgloss.Style // command hint overlay border
 	Placeholder lipgloss.Style // empty-state placeholder text
 
@@ -139,8 +140,9 @@ func defaultStyles() Styles {
 
 		Subtle: lipgloss.NewStyle().Foreground(subtle),
 		Dim:    lipgloss.NewStyle().Foreground(inactive).Faint(true),
-		Bold:   lipgloss.NewStyle().Bold(true),
-		Error:  lipgloss.NewStyle().Foreground(red),
+		Bold:    lipgloss.NewStyle().Bold(true),
+		Error:   lipgloss.NewStyle().Foreground(red),
+		Warning: lipgloss.NewStyle().Foreground(warning),
 		HintBorder: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(hintBorderC).

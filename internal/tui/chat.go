@@ -989,6 +989,12 @@ func (m *ToolMessage) Render(width int, styles Styles) string {
 			return header + "\n" + diff
 		}
 	}
+	// Read tool: syntax-highlighted output
+	if m.name == "Read" && m.status == ToolSuccess {
+		if highlighted := renderHighlightedRead(styles, m.input, m.output, m.expanded, width); highlighted != "" {
+			return header + "\n" + highlighted
+		}
+	}
 	body := renderToolBody(styles, m.name, m.output, m.expanded, m.status, width)
 	return header + "\n" + body
 }

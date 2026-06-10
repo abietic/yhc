@@ -95,6 +95,10 @@ type App struct {
 	quitting  bool
 	lastCtrlC time.Time // for double-press exit
 
+	// Notification toast
+	toastMsg  string
+	toastTime time.Time // when toast was shown; auto-clears after toastDuration
+
 	// Expand view state
 	expandContent string   // full expanded content
 	expandLines   []string // pre-split lines
@@ -446,7 +450,7 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		a.lastCtrlC = time.Now()
-		a.chat.AppendSystem("Press Ctrl+C again to exit")
+		a.showToast("Press Ctrl+C again to exit")
 		return nil
 	}
 
@@ -760,6 +764,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 
 	case engine.EventCompactBoundary:
 		a.chat.AppendCompactBoundary("")
+		a.showToast("Context compacted")
 
 	case engine.EventUserInterruption:
 		a.chat.FinishAssistant()
@@ -984,7 +989,25 @@ func (a *App) renderStatus() string {
 	}
 
 	left := "  " + strings.Join(parts, " · ")
+	// Show toast notification if active (overrides left hints)
+	if toast := a.activeToast(); toast != "" {
+		left = "  " + a.styles.Subtle.Render(toast)
+	}
 	right := "⬡ " + a.model
+	// Append context usage indicator
+	if a.engine != nil {
+		pct, tokens := a.engine.GetContextUsage()
+		if tokens > 0 {
+			label := humanTokens(tokens) + fmt.Sprintf(" (%d%%)", pct)
+			switch {
+			case pct >= 90:
+				label = a.styles.Error.Render(label)
+			case pct >= 75:
+				label = a.styles.Warning.Render(label)
+			}
+			right += " · " + label
+		}
+	}
 	return a.styles.StatusBar.Render(alignStatusLine(left, right, a.layout.width))
 }
 
@@ -1605,4 +1628,25 @@ func (a *App) renderGoodbye() string {
 		sb.WriteString(a.styles.Dim.Render(hint))
 	}
 	return sb.String()
+}
+
+// toastDuration is how long a toast notification stays visible.
+const toastDuration = 4 * time.Second
+
+// showToast displays a transient notification that auto-clears.
+func (a *App) showToast(msg string) {
+	a.toastMsg = msg
+	a.toastTime = time.Now()
+}
+
+// activeToast returns the current toast message if still within duration, else "".
+func (a *App) activeToast() string {
+	if a.toastMsg == "" {
+		return ""
+	}
+	if time.Since(a.toastTime) > toastDuration {
+		a.toastMsg = ""
+		return ""
+	}
+	return a.toastMsg
 }

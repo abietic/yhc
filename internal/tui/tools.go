@@ -1,12 +1,18 @@
 package tui
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/alecthomas/chroma/v2"
+	"github.com/alecthomas/chroma/v2/formatters"
+	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -354,6 +360,92 @@ func humanBytes(n int) string {
 		return fmt.Sprintf("%.1f kB", float64(n)/1024)
 	}
 	return fmt.Sprintf("%d B", n)
+}
+
+func humanTokens(n int) string {
+	if n >= 1_000_000 {
+		return fmt.Sprintf("%.1fM tokens", float64(n)/1_000_000)
+	}
+	if n >= 1000 {
+		return fmt.Sprintf("%.1fk tokens", float64(n)/1000)
+	}
+	return fmt.Sprintf("%d tokens", n)
+}
+
+// highlightCode applies syntax highlighting using chroma.
+// Returns the highlighted string or empty if highlighting fails/not applicable.
+func highlightCode(code, filename string) string {
+	lexer := lexers.Match(filename)
+	if lexer == nil {
+		lexer = lexers.Analyse(code)
+	}
+	if lexer == nil {
+		return ""
+	}
+	lexer = chroma.Coalesce(lexer)
+	style := styles.Get("monokai")
+	formatter := formatters.Get("terminal256")
+	if formatter == nil || style == nil {
+		return ""
+	}
+	iterator, err := lexer.Tokenise(nil, code)
+	if err != nil {
+		return ""
+	}
+	var buf bytes.Buffer
+	if err := formatter.Format(&buf, style, iterator); err != nil {
+		return ""
+	}
+	return strings.TrimRight(buf.String(), "\n")
+}
+
+// renderHighlightedRead renders Read tool output with syntax highlighting.
+// Returns empty string if highlighting is not applicable.
+func renderHighlightedRead(tStyles Styles, input, output string, expanded bool, width int) string {
+	// Parse file_path from input
+	var params struct {
+		FilePath string `json:"file_path"`
+	}
+	if err := json.Unmarshal([]byte(input), &params); err != nil || params.FilePath == "" {
+		return ""
+	}
+
+	// Check if output should be shown (not collapsed)
+	lines := splitOutputLines(output)
+	if !expanded && len(lines) > 8 {
+		return "" // collapsed — use default summary
+	}
+
+	// Try to highlight
+	ext := filepath.Ext(params.FilePath)
+	if ext == "" {
+		return ""
+	}
+	highlighted := highlightCode(strings.Join(lines, "\n"), params.FilePath)
+	if highlighted == "" {
+		return ""
+	}
+
+	// Render with gutter (like renderIndentedResult but pre-styled)
+	bodyWidth := width - 6
+	if bodyWidth < 10 {
+		bodyWidth = 10
+	}
+	hLines := strings.Split(highlighted, "\n")
+	out := make([]string, 0, len(hLines))
+	gutter := tStyles.Subtle.Render("  ⎿  ")
+	indent := "     "
+	for i, line := range hLines {
+		if ansi.StringWidth(line) > bodyWidth {
+			line = ansi.Truncate(line, bodyWidth, "")
+		}
+		if i == 0 {
+			out = append(out, gutter+line)
+		} else {
+			out = append(out, indent+line)
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // getToolDescription is retained for compatibility with existing ToolMessage state.

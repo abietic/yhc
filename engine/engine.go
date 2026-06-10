@@ -190,8 +190,8 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		tools.RegisterAgentExecutor(subExec)
 
 		// Wire dynamic agent type descriptions into the Agent tool's prompt.
-		agentTypes := make([]tools.AgentTypeInfo, 0, len(BuiltInAgentDefs))
-		for _, def := range BuiltInAgentDefs {
+		agentTypes := make([]tools.AgentTypeInfo, 0, len(subExec.AgentDefinitions))
+		for _, def := range subExec.AgentDefinitions {
 			agentTypes = append(agentTypes, tools.AgentTypeInfo{
 				Name:      def.Name,
 				WhenToUse: def.WhenToUse,
@@ -1277,6 +1277,40 @@ func (e *QueryEngine) GetTranscript() *transcript.Recorder {
 // GetTokenBudget returns the engine's token budget tracker.
 func (e *QueryEngine) GetTokenBudget() *budget.TokenBudget {
 	return e.config.TokenBudgetTracker
+}
+
+// GetTotalUsage returns the cumulative token usage for this session.
+func (e *QueryEngine) GetTotalUsage() (promptTokens, completionTokens int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.totalUsage == nil {
+		return 0, 0
+	}
+	return e.totalUsage.PromptTokens, e.totalUsage.CompletionTokens
+}
+
+// GetContextUsage returns the estimated context window usage as a percentage (0-100)
+// and the estimated token count. Returns 0,0 if no messages or model info.
+func (e *QueryEngine) GetContextUsage() (percent int, tokens int) {
+	e.mu.Lock()
+	msgs := make([]*schema.Message, len(e.messages))
+	copy(msgs, e.messages)
+	model := e.config.Model
+	e.mu.Unlock()
+
+	if len(msgs) == 0 || model == "" {
+		return 0, 0
+	}
+	tokens = compact.EstimateTokenCount(msgs)
+	window := compact.GetEffectiveContextWindowSize(model)
+	if window <= 0 {
+		return 0, tokens
+	}
+	percent = tokens * 100 / window
+	if percent > 100 {
+		percent = 100
+	}
+	return percent, tokens
 }
 
 // reconstructFileStateCache rebuilds the FileStateCache from file history snapshots
