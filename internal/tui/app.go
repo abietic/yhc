@@ -5,6 +5,8 @@ import (
 	jsonPkg "encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -60,6 +62,8 @@ type App struct {
 	permMode        permission.Mode
 	commandHints    []*commands.Command
 	commandHintIdx  int // -1 = no selection, 0..len-1 = selected hint
+	fileHints       []string // file path completions
+	fileHintIdx     int      // -1 = no selection
 	commandRegistry *commands.Registry
 	keyMap          KeyMap
 	styles          Styles
@@ -140,6 +144,7 @@ func New(cfg Config) *App {
 		inputMode:       InputNormal,
 		permMode:        permission.ModeDefault,
 		commandHintIdx:  -1,
+		fileHintIdx:     -1,
 		commandRegistry: cmdReg,
 		keyMap:          km,
 		styles:          styles,
@@ -402,8 +407,15 @@ func (a *App) View() string {
 			sections = append(sections, taskTree)
 		}
 
-		// Command hints above editor (reference: suggestions overlay above input)
+		// Command/file hints above editor (reference: suggestions overlay above input)
 		if hints := a.renderCommandHints(); hints != "" {
+			boxStyle := a.styles.HintBorder
+			boxWidth := a.layout.width - 2
+			if boxWidth < 20 {
+				boxWidth = 20
+			}
+			sections = append(sections, boxStyle.Width(boxWidth).Render(hints))
+		} else if hints := a.renderFileHints(); hints != "" {
 			boxStyle := a.styles.HintBorder
 			boxWidth := a.layout.width - 2
 			if boxWidth < 20 {
@@ -531,6 +543,8 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		a.inputMode = InputNormal
 		a.commandHints = nil
 		a.commandHintIdx = -1
+		a.fileHints = nil
+		a.fileHintIdx = -1
 		return nil
 
 	case msg.String() == "esc" && a.inputMode == InputNormal:
@@ -575,6 +589,42 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		case "enter":
 			if a.commandHintIdx >= 0 && a.commandHintIdx < len(a.commandHints) {
 				a.acceptCommandHint()
+				return nil
+			}
+			// No selection → fall through to sendMessage()
+		}
+	}
+
+	// File hint navigation — intercept up/down/tab when file hints are visible
+	if a.inputMode == InputCommand && len(a.fileHints) > 0 {
+		switch msg.String() {
+		case "up":
+			if a.fileHintIdx <= 0 {
+				a.fileHintIdx = len(a.fileHints) - 1
+			} else {
+				a.fileHintIdx--
+			}
+			return nil
+		case "down":
+			if a.fileHintIdx >= len(a.fileHints)-1 {
+				a.fileHintIdx = 0
+			} else {
+				a.fileHintIdx++
+			}
+			return nil
+		case "tab":
+			if a.fileHintIdx >= 0 && a.fileHintIdx < len(a.fileHints) {
+				a.acceptFileHint()
+				return nil
+			}
+			// Tab with no selection: select first item
+			if len(a.fileHints) > 0 {
+				a.fileHintIdx = 0
+				return nil
+			}
+		case "enter":
+			if a.fileHintIdx >= 0 && a.fileHintIdx < len(a.fileHints) {
+				a.acceptFileHint()
 				return nil
 			}
 			// No selection → fall through to sendMessage()
@@ -1481,6 +1531,8 @@ func (a *App) syncInputModeFromText() {
 		}
 		a.commandHints = nil
 		a.commandHintIdx = -1
+		a.fileHints = nil
+		a.fileHintIdx = -1
 		return
 	}
 	if strings.HasPrefix(strings.TrimSpace(value), "/") {
@@ -1497,23 +1549,45 @@ func (a *App) updateCommandHints() {
 	if a.commandRegistry == nil || a.inputMode != InputCommand {
 		a.commandHints = nil
 		a.commandHintIdx = -1
+		a.fileHints = nil
+		a.fileHintIdx = -1
 		return
 	}
 	value := strings.TrimSpace(a.textarea.Value())
 	query := strings.TrimPrefix(value, "/")
 	fields := strings.Fields(query)
+
+	// If we have a full command name + space → switch to file path hints
+	if (len(fields) >= 1 && strings.HasSuffix(value, " ")) || len(fields) >= 2 {
+		cmdName := strings.ToLower(fields[0])
+		// Check if this is a valid command that accepts file args
+		if a.commandRegistry.Get(cmdName) != nil {
+			// Extract the partial path (everything after command name)
+			var partial string
+			if len(fields) >= 2 {
+				partial = fields[len(fields)-1]
+			}
+			a.commandHints = nil
+			a.commandHintIdx = -1
+			a.updateFileHints(partial)
+			return
+		}
+	}
+
+	// Standard command name matching
+	var cmdQuery string
 	if len(fields) > 0 {
-		query = strings.ToLower(fields[0])
-	} else {
-		query = ""
+		cmdQuery = strings.ToLower(fields[0])
 	}
 	var hints []*commands.Command
 	for _, cmd := range a.commandRegistry.List() {
-		if query == "" || strings.HasPrefix(cmd.Name, query) {
+		if cmdQuery == "" || strings.HasPrefix(cmd.Name, cmdQuery) {
 			hints = append(hints, cmd)
 		}
 	}
 	a.commandHints = hints
+	a.fileHints = nil
+	a.fileHintIdx = -1
 	// Clamp selection index
 	if len(a.commandHints) == 0 {
 		a.commandHintIdx = -1
@@ -1527,6 +1601,95 @@ func (a *App) acceptCommandHint() {
 	a.textarea.SetValue("/" + cmd.Name + " ")
 	a.textarea.CursorEnd()
 	a.commandHintIdx = -1
+	a.updateCommandHints()
+}
+
+// updateFileHints populates file path completions based on the partial path typed.
+func (a *App) updateFileHints(partial string) {
+	a.fileHints = nil
+	a.fileHintIdx = -1
+
+	// Determine directory to list and prefix to match
+	dir := "."
+	prefix := partial
+	if partial != "" {
+		if d := filepath.Dir(partial); d != "." && d != "" {
+			dir = d
+			prefix = filepath.Base(partial)
+		}
+	}
+
+	// Resolve relative to CWD
+	if !filepath.IsAbs(dir) {
+		if cwd, err := os.Getwd(); err == nil {
+			dir = filepath.Join(cwd, dir)
+		}
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+
+	lowerPrefix := strings.ToLower(prefix)
+	var hints []string
+	for _, e := range entries {
+		name := e.Name()
+		// Skip hidden files unless user typed a dot
+		if strings.HasPrefix(name, ".") && !strings.HasPrefix(prefix, ".") {
+			continue
+		}
+		if lowerPrefix == "" || strings.HasPrefix(strings.ToLower(name), lowerPrefix) {
+			if e.IsDir() {
+				name += "/"
+			}
+			hints = append(hints, name)
+		}
+	}
+	sort.Strings(hints)
+
+	// Limit to reasonable count
+	const maxFileHints = 50
+	if len(hints) > maxFileHints {
+		hints = hints[:maxFileHints]
+	}
+	a.fileHints = hints
+}
+
+// acceptFileHint fills the selected file path into the textarea.
+func (a *App) acceptFileHint() {
+	if a.fileHintIdx < 0 || a.fileHintIdx >= len(a.fileHints) {
+		return
+	}
+	selected := a.fileHints[a.fileHintIdx]
+
+	// Reconstruct: replace the partial path with the completed one
+	value := a.textarea.Value()
+	fields := strings.Fields(value)
+	if len(fields) >= 2 {
+		// Replace the last field (partial path) with completed path
+		partial := fields[len(fields)-1]
+		dir := filepath.Dir(partial)
+		if dir != "." && dir != "" {
+			selected = filepath.Join(dir, selected)
+		}
+		// Replace last occurrence of partial with selected
+		idx := strings.LastIndex(value, partial)
+		if idx >= 0 {
+			value = value[:idx] + selected
+		}
+	} else {
+		// No partial yet — just append
+		value = strings.TrimRight(value, " ") + " " + selected
+	}
+
+	// If it's a directory, keep it for further navigation; otherwise add space
+	if !strings.HasSuffix(selected, "/") {
+		value += " "
+	}
+	a.textarea.SetValue(value)
+	a.textarea.CursorEnd()
+	a.fileHintIdx = -1
 	a.updateCommandHints()
 }
 
@@ -1613,6 +1776,62 @@ func (a *App) renderCommandHints() string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+// renderFileHints renders the file path completion overlay.
+func (a *App) renderFileHints() string {
+	if a.inputMode != InputCommand || len(a.fileHints) == 0 || a.focus != FocusEditor {
+		return ""
+	}
+
+	const maxVisible = 10
+
+	total := len(a.fileHints)
+	winStart := 0
+	winEnd := total
+	if total > maxVisible {
+		sel := a.fileHintIdx
+		if sel < 0 {
+			sel = 0
+		}
+		winStart = sel - maxVisible/2
+		if winStart < 0 {
+			winStart = 0
+		}
+		winEnd = winStart + maxVisible
+		if winEnd > total {
+			winEnd = total
+			winStart = winEnd - maxVisible
+		}
+	}
+
+	var sb strings.Builder
+	maxWidth := a.layout.width - 4
+
+	if winStart > 0 {
+		sb.WriteString(a.styles.Subtle.Render(fmt.Sprintf(" ↑ %d more", winStart)))
+		sb.WriteString("\n")
+	}
+
+	for i := winStart; i < winEnd; i++ {
+		name := a.fileHints[i]
+		line := " " + name
+		if len(line) > maxWidth && maxWidth > 3 {
+			line = line[:maxWidth-3] + "..."
+		}
+		if i == a.fileHintIdx {
+			line = a.styles.Selected.Render(line)
+		}
+		sb.WriteString(line)
+		sb.WriteString("\n")
+	}
+
+	if winEnd < total {
+		sb.WriteString(a.styles.Subtle.Render(fmt.Sprintf(" ↓ %d more", total-winEnd)))
+		sb.WriteString("\n")
+	}
+
+	return strings.TrimRight(sb.String(), "\n")
+}
+
 func (a *App) clearInputAfterSubmit() {
 	a.history = append(a.history, strings.TrimSpace(a.textarea.Value()))
 	a.historyIdx = len(a.history)
@@ -1623,6 +1842,8 @@ func (a *App) clearInputAfterSubmit() {
 	a.inputMode = InputNormal
 	a.commandHints = nil
 	a.commandHintIdx = -1
+	a.fileHints = nil
+	a.fileHintIdx = -1
 	a.updateLayout()
 }
 
