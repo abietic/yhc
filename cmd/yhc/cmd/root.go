@@ -102,13 +102,14 @@ func runTUI(ctx context.Context) error {
 	termState := tui.SaveTerminalState()
 	defer tui.PanicRecovery(termState)
 
-	engineCfg, provCfg, err := buildEngineConfig()
+	engineCfg, provCfg, appCfg, err := buildEngineConfig()
 	if err != nil {
 		return err
 	}
 
 	app := tui.New(tui.Config{
 		Model: string(provCfg.Provider) + ":" + provCfg.Model,
+		Theme: appCfg.Theme,
 	})
 
 	engineCfg.CanUseTool = app.MakeCanUseToolFn()
@@ -144,7 +145,7 @@ func tuiProgramOptions(enableMouse bool) []tea.ProgramOption {
 }
 
 func runPlainREPL(ctx context.Context) error {
-	engineCfg, provCfg, err := buildEngineConfig()
+	engineCfg, provCfg, _, err := buildEngineConfig()
 	if err != nil {
 		return err
 	}
@@ -318,7 +319,7 @@ func resolveMaxTurns(appConfig *config.Config) int {
 	return 50
 }
 
-func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, error) {
+func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, *config.Config, error) {
 	cwd := mustCwd()
 
 	appConfig, err := config.LoadEffectiveConfig(cwd)
@@ -335,7 +336,7 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, error) {
 		fmt.Fprintf(os.Stderr, "Model init error: %v\n", err)
 		fmt.Fprintf(os.Stderr, "\nSupported providers: openai, claude, gemini, ark, openrouter, deepseek\n")
 		fmt.Fprintf(os.Stderr, "Set PROV, PROV_API_KEY, PROV_MODEL env vars or use --provider, --api-key, --model flags\n")
-		return engine.QueryEngineConfig{}, provCfg, err
+		return engine.QueryEngineConfig{}, provCfg, appConfig, err
 	}
 
 	reg := tools.NewRegistry()
@@ -398,7 +399,7 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, error) {
 		return resp.Content, nil
 	}
 
-	return engineCfg, provCfg, nil
+	return engineCfg, provCfg, appConfig, nil
 }
 
 func resumeConfiguredSession(ctx context.Context, eng *engine.QueryEngine) error {

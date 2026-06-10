@@ -103,6 +103,9 @@ type App struct {
 	quitting  bool
 	lastCtrlC time.Time // for double-press exit
 
+	// Status line hook
+	statusLineHook StatusLineFunc
+
 	// Notification toast
 	toastMsg  string
 	toastTime time.Time // when toast was shown; auto-clears after toastDuration
@@ -113,15 +116,23 @@ type App struct {
 	expandOffset  int      // scroll offset (line index)
 }
 
+// StatusLineFunc is a hook that can customize the status line content.
+// It receives the default left and right segments and returns replacements.
+// Return empty strings to use the defaults.
+type StatusLineFunc func(defaultLeft, defaultRight string) (left, right string)
+
 // Config holds initialization parameters for the App.
 type Config struct {
-	Engine *engine.QueryEngine // optional; can be set later via SetEngine
-	Model  string
+	Engine         *engine.QueryEngine // optional; can be set later via SetEngine
+	Model          string
+	Theme          string         // theme name (dark, light, dark-ansi, etc.); empty = auto-detect
+	StatusLineHook StatusLineFunc // optional hook to customize status bar content
 }
 
 // New creates a new App with the given configuration.
 func New(cfg Config) *App {
-	styles := defaultStyles()
+	theme := ResolveTheme(cfg.Theme)
+	styles := StylesForTheme(theme)
 	km := defaultKeyMap()
 
 	ta := textarea.New()
@@ -148,6 +159,7 @@ func New(cfg Config) *App {
 		commandRegistry: cmdReg,
 		keyMap:          km,
 		styles:          styles,
+		statusLineHook:  cfg.StatusLineHook,
 		textarea:        ta,
 		chat:            NewChatView(),
 		dialog:          NewPermissionDialog(styles),
@@ -1181,6 +1193,17 @@ func (a *App) renderStatus() string {
 				label = a.styles.Warning.Render(label)
 			}
 			right += " · " + label
+		}
+	}
+	// Allow external hook to customize the status line
+	if a.statusLineHook != nil {
+		if l, r := a.statusLineHook(left, right); l != "" || r != "" {
+			if l != "" {
+				left = l
+			}
+			if r != "" {
+				right = r
+			}
 		}
 	}
 	return a.styles.StatusBar.Render(alignStatusLine(left, right, a.layout.width))
