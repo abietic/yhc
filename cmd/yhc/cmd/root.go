@@ -116,7 +116,7 @@ func runTUI(ctx context.Context) error {
 
 	app.SetEngine(eng)
 
-	p := tea.NewProgram(app, tea.WithAltScreen())
+	p := tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	app.SetProgram(p)
 
 	if _, err := p.Run(); err != nil {

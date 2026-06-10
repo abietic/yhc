@@ -263,6 +263,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.updateLayout() // recalc after editor keys may change content
 		return a, tea.Batch(cmds...)
 
+	case tea.MouseMsg:
+		switch msg.Button {
+		case tea.MouseButtonWheelUp:
+			a.chat.ScrollUp(3)
+		case tea.MouseButtonWheelDown:
+			a.chat.ScrollDown(3)
+		}
+		return a, nil
+
 	case engineEventMsg:
 		if msg.queryID != a.queryID {
 			return a, nil // stale event from old query
@@ -356,7 +365,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // View implements tea.Model. Side-effect-free.
 func (a *App) View() string {
 	if a.quitting {
-		return "Goodbye.\n"
+		return a.renderGoodbye()
 	}
 	if a.width == 0 {
 		return "Initializing..."
@@ -1311,6 +1320,15 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 					}
 				}
 			}
+			// Styled help menu rendering
+			if strings.TrimPrefix(value, "/") == "help" && a.commandRegistry != nil {
+				var entries []HelpEntry
+				for _, cmd := range a.commandRegistry.List() {
+					entries = append(entries, HelpEntry{Name: cmd.Name, Desc: cmd.Description})
+				}
+				a.chat.AppendHelp(entries)
+				return nil
+			}
 			if result.Output != "" {
 				a.chat.AppendSystem(result.Output)
 			}
@@ -1572,4 +1590,19 @@ type shellResultMsg struct {
 	command string
 	result  string
 	isError bool
+}
+
+// goodbyeMessages matches the reference exit flow.
+var goodbyeMessages = []string{"Goodbye!", "See ya!", "Bye!", "Catch you later!"}
+
+func (a *App) renderGoodbye() string {
+	msg := goodbyeMessages[time.Now().UnixNano()%int64(len(goodbyeMessages))]
+	var sb strings.Builder
+	sb.WriteString(msg)
+	sb.WriteByte('\n')
+	if sid := a.engine.SessionID(); sid != "" {
+		hint := fmt.Sprintf("\nResume this session with:\n  eino-agent resume %s\n", sid)
+		sb.WriteString(a.styles.Dim.Render(hint))
+	}
+	return sb.String()
 }

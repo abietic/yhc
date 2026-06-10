@@ -129,6 +129,12 @@ func (c *ChatView) AppendCompactBoundary(stats string) {
 	c.viewDirty = true
 }
 
+// AppendHelp adds a styled help menu to the chat.
+func (c *ChatView) AppendHelp(entries []HelpEntry) {
+	c.items = append(c.items, &HelpMessage{entries: entries})
+	c.viewDirty = true
+}
+
 // FinishAssistant marks the current assistant message as finished.
 func (c *ChatView) FinishAssistant() {
 	if c.currentAssistant != nil {
@@ -907,6 +913,48 @@ func (m *CompactBoundaryMessage) Render(width int, styles Styles) string {
 func (m *CompactBoundaryMessage) Finished() bool  { return true }
 func (m *CompactBoundaryMessage) Version() uint64 { return 1 }
 
+// HelpEntry is a single row in the help menu.
+type HelpEntry struct {
+	Name string
+	Desc string
+}
+
+// HelpMessage renders a styled help menu with aligned columns.
+type HelpMessage struct {
+	entries []HelpEntry
+}
+
+func (m *HelpMessage) Render(width int, styles Styles) string {
+	if len(m.entries) == 0 {
+		return styles.SystemMessage.Render("✻ No commands available")
+	}
+	// Find max name width for alignment
+	maxName := 0
+	for _, e := range m.entries {
+		if len(e.Name) > maxName {
+			maxName = len(e.Name)
+		}
+	}
+
+	var sb strings.Builder
+	sb.WriteString(styles.Bold.Render("Available commands:"))
+	sb.WriteByte('\n')
+	for _, e := range m.entries {
+		name := "/" + e.Name
+		pad := maxName - len(e.Name) + 2
+		if pad < 2 {
+			pad = 2
+		}
+		line := "  " + styles.Bold.Render(name) + strings.Repeat(" ", pad) + styles.Subtle.Render(e.Desc)
+		sb.WriteString(line)
+		sb.WriteByte('\n')
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+func (m *HelpMessage) Finished() bool  { return true }
+func (m *HelpMessage) Version() uint64 { return 1 }
+
 // ToolStatus represents the state of a tool execution.
 type ToolStatus int
 
@@ -934,6 +982,12 @@ func (m *ToolMessage) Render(width int, styles Styles) string {
 	header := renderToolHeader(styles, m.name, m.status, m.input, m.spinnerCount)
 	if m.output == "" {
 		return header
+	}
+	// Edit tool: show colored diff from old_string → new_string on success
+	if m.name == "Edit" && m.status == ToolSuccess {
+		if diff := renderEditDiff(styles, m.input, width); diff != "" {
+			return header + "\n" + diff
+		}
 	}
 	body := renderToolBody(styles, m.name, m.output, m.expanded, m.status, width)
 	return header + "\n" + body
