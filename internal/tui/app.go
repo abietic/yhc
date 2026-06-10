@@ -1365,7 +1365,7 @@ func (a *App) renderCommandHints() string {
 			line = line[:maxWidth-3] + "..."
 		}
 		if e.idx == a.commandHintIdx {
-			line = lipgloss.NewStyle().Reverse(true).Render(line)
+			line = a.styles.Selected.Render(line)
 		}
 		sb.WriteString(line)
 		sb.WriteString("\n")

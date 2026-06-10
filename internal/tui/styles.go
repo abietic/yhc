@@ -46,6 +46,10 @@ type Styles struct {
 	SpinnerShimmer lipgloss.Style // brighter variant for shimmer pulse
 	SpinnerStalled lipgloss.Style // error-tinted for stall indication
 
+	// Selection/highlighting
+	Selected  lipgloss.Style // reverse video for selected items
+	Highlight lipgloss.Style // bold for search match highlights
+
 	// Diff colors (for future diff rendering)
 	DiffAdded       lipgloss.Style // line-level added background
 	DiffRemoved     lipgloss.Style // line-level removed background
@@ -153,6 +157,9 @@ func defaultStyles() Styles {
 
 		SpinnerShimmer: lipgloss.NewStyle().Foreground(shimmer),
 		SpinnerStalled: lipgloss.NewStyle().Foreground(stalledRed),
+
+		Selected:  lipgloss.NewStyle().Reverse(true),
+		Highlight: lipgloss.NewStyle().Bold(true),
 
 		DiffAdded:       lipgloss.NewStyle().Background(diffAddedBg),
 		DiffRemoved:     lipgloss.NewStyle().Background(diffRemovedBg),

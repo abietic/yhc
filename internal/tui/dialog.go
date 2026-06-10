@@ -7,7 +7,6 @@ import (
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 // PermissionResponse represents the user's decision on a permission request.
@@ -223,12 +222,11 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 	toolLines := d.renderToolContent(width)
 
 	// Render selectable options with ❯ indicator
-	highlight := lipgloss.NewStyle().Bold(true)
 	optLines := make([]string, len(d.options))
 	for i, opt := range d.options {
 		if i == d.selectedIdx {
 			pointer := d.styles.DialogTitle.Render("❯")
-			optLines[i] = fmt.Sprintf("  %s %s", pointer, highlight.Render(opt.label))
+			optLines[i] = fmt.Sprintf("  %s %s", pointer, d.styles.Highlight.Render(opt.label))
 		} else {
 			optLines[i] = fmt.Sprintf("    %s", d.styles.Subtle.Render(opt.label))
 		}

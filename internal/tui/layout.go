@@ -28,12 +28,21 @@ func calculateLayout(totalWidth, totalHeight, editorContentLines, hintLines int,
 	}
 
 	// Editor height = content + 2 (for top/bottom border)
+	// Cap at 50% of terminal height (reference: bottom area never exceeds half).
+	editorCap := totalHeight / 2
+	if editorCap < editorMin {
+		editorCap = editorMin
+	}
+	if editorCap > editorMax {
+		editorCap = editorMax
+	}
+
 	editorH := editorContentLines + 2
 	if editorH < editorMin {
 		editorH = editorMin
 	}
-	if editorH > editorMax {
-		editorH = editorMax
+	if editorH > editorCap {
+		editorH = editorCap
 	}
 
 	spinnerH := 0

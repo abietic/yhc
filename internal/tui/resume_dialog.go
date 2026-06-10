@@ -171,7 +171,7 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 			summary = truncateRunes(summary, available)
 			line := fmt.Sprintf("  %-*s  %s", available, summary, age)
 			if i == d.selected {
-				line = lipgloss.NewStyle().Reverse(true).Render("> " + strings.TrimPrefix(line, "  "))
+				line = d.styles.Selected.Render("> " + strings.TrimPrefix(line, "  "))
 			}
 			lines = append(lines, line)
 		}
