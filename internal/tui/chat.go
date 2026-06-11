@@ -1146,9 +1146,9 @@ func (m *ToolMessage) Render(width int, styles Styles) string {
 	if m.output == "" {
 		return header
 	}
-	// Edit tool: show colored diff from old_string → new_string on success
+	// Edit tool: show structured diff with hunk headers and line numbers on success
 	if m.name == "Edit" && m.status == ToolSuccess {
-		if diff := renderEditDiff(styles, m.input, width); diff != "" {
+		if diff := renderStructuredEditDiff(styles, m.input, width); diff != "" {
 			return header + "\n" + diff
 		}
 	}
