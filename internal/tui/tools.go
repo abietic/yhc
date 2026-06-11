@@ -494,7 +494,7 @@ func renderHighlightedRead(tStyles Styles, input, output string, expanded bool, 
 
 // getToolDescription is retained for compatibility with existing ToolMessage state.
 func getToolDescription(toolName, input string, status ToolStatus) string {
-	return ""
+	return formatToolArgs(toolName, input)
 }
 
 // --- Edit tool diff rendering ---

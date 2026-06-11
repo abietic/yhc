@@ -104,6 +104,10 @@ type App struct {
 	// Task tree (sub-agent progress)
 	activeTasks map[string]*taskEntry // taskID → entry
 
+	// Inline tool call tree (active tool executions shown below spinner)
+	activeTools      map[string]*inlineToolEntry // toolCallID → entry
+	activeToolsOrder []string                    // insertion-order list of toolCallIDs
+
 	// History
 	history    []string
 	historyIdx int
@@ -133,6 +137,7 @@ type App struct {
 	expandContent string   // full expanded content
 	expandLines   []string // pre-split lines
 	expandOffset  int      // scroll offset (line index)
+	expandSearch  *ExpandSearchOverlay // search within expand view
 
 	// Task panel state
 	taskPanelLines  []string // pre-rendered task panel lines
@@ -196,9 +201,11 @@ func New(cfg Config) *App {
 		resume:          NewResumeDialog(styles),
 		help:            NewHelpOverlay(styles),
 		search:          NewSearchOverlay(styles),
+		expandSearch:    NewExpandSearchOverlay(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
 		activeTasks:     make(map[string]*taskEntry),
+		activeTools:     make(map[string]*inlineToolEntry),
 		idle:            newIdleTracker(),
 	}
 
@@ -933,6 +940,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 					a.spinnerState.Mode = SpinnerToolUse
 					a.spinnerState.ToolName = tc.Function.Name
 					a.chat.AppendOrUpdateTool(tc.ID, tc.Function.Name, tc.Function.Arguments)
+					a.trackToolStart(tc.ID, tc.Function.Name, tc.Function.Arguments)
 				}
 			}
 		} else if evt.Message != nil {
@@ -951,6 +959,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 					a.spinnerState.Mode = SpinnerToolUse
 					a.spinnerState.ToolName = tc.Function.Name
 					a.chat.AppendOrUpdateTool(tc.ID, tc.Function.Name, tc.Function.Arguments)
+					a.trackToolStart(tc.ID, tc.Function.Name, tc.Function.Arguments)
 				}
 			}
 		}
@@ -993,8 +1002,10 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		}
 		if isError {
 			a.chat.UpdateToolError(toolCallID, name, content)
+			a.trackToolComplete(toolCallID, ToolError)
 		} else {
 			a.chat.UpdateToolResult(toolCallID, name, content)
+			a.trackToolComplete(toolCallID, ToolSuccess)
 		}
 
 	case engine.EventToolProgress:
@@ -1120,6 +1131,8 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		a.running = false
 		a.cancelFn = nil
 		a.activeTasks = make(map[string]*taskEntry)
+		a.activeTools = make(map[string]*inlineToolEntry)
+		a.activeToolsOrder = nil
 		a.hookStatus = ""
 		a.classifierChecking = ""
 		return nil
@@ -1129,6 +1142,8 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		a.running = false
 		a.cancelFn = nil
 		a.activeTasks = make(map[string]*taskEntry)
+		a.activeTools = make(map[string]*inlineToolEntry)
+		a.activeToolsOrder = nil
 		a.hookStatus = ""
 		a.classifierChecking = ""
 		if a.pendingCommandAction == commands.ActionClear {
@@ -1157,6 +1172,8 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		a.running = false
 		a.cancelFn = nil
 		a.activeTasks = make(map[string]*taskEntry)
+		a.activeTools = make(map[string]*inlineToolEntry)
+		a.activeToolsOrder = nil
 		return nil
 
 	case engine.EventToolUseSummary:
@@ -1668,63 +1685,153 @@ type taskEntry struct {
 	local       bool
 }
 
-// renderTaskTree renders the sub-agent task tree below the spinner.
-// Reference: TeammateSpinnerTree — shows "├─" / "└─" tree lines.
+// inlineToolEntry tracks an active tool call for the inline spinner tree.
+type inlineToolEntry struct {
+	toolCallID  string
+	name        string
+	description string // short description parsed from input (e.g. file path, command)
+	status      ToolStatus
+	startTime   time.Time
+}
+
+// trackToolStart records a new tool call in the inline tool tracker.
+func (a *App) trackToolStart(toolCallID, name, input string) {
+	if toolCallID == "" {
+		return // streaming deltas without ID are not tracked individually
+	}
+	// Avoid duplicates (streaming may emit tool call multiple times)
+	if _, exists := a.activeTools[toolCallID]; exists {
+		return
+	}
+	entry := &inlineToolEntry{
+		toolCallID:  toolCallID,
+		name:        name,
+		description: getToolDescription(name, input, ToolRunning),
+		status:      ToolRunning,
+		startTime:   time.Now(),
+	}
+	a.activeTools[toolCallID] = entry
+	a.activeToolsOrder = append(a.activeToolsOrder, toolCallID)
+}
+
+// trackToolComplete marks a tool call as finished and removes it from the tree.
+func (a *App) trackToolComplete(toolCallID string, status ToolStatus) {
+	if toolCallID == "" {
+		return
+	}
+	if entry, ok := a.activeTools[toolCallID]; ok {
+		entry.status = status
+	}
+	// Remove from active tracking after completion
+	delete(a.activeTools, toolCallID)
+	for i, id := range a.activeToolsOrder {
+		if id == toolCallID {
+			a.activeToolsOrder = append(a.activeToolsOrder[:i], a.activeToolsOrder[i+1:]...)
+			break
+		}
+	}
+}
+
+// maxInlineTreeItems is the maximum number of items shown in the inline tree
+// before overflow is indicated with "+N more".
+const maxInlineTreeItems = 5
+
+// renderTaskTree renders the inline task/tool tree below the spinner.
+// Shows active tool calls and sub-agent tasks in a compact tree format.
+// Reference: TaskListV2 / TeammateSpinnerTree — compact inline tree.
 func (a *App) renderTaskTree() string {
-	if len(a.activeTasks) == 0 {
-		return ""
+	// Collect inline tool entries (in insertion order)
+	type treeItem struct {
+		icon   string
+		desc   string
+		suffix string
+	}
+	var items []treeItem
+
+	// Active tool calls first (in order they were dispatched)
+	for _, id := range a.activeToolsOrder {
+		entry, ok := a.activeTools[id]
+		if !ok {
+			continue
+		}
+		icon := a.styles.ToolRunning.Render(spinnerFrame(a.spinnerCount + len(items)))
+		desc := entry.name
+		if entry.description != "" {
+			desc = entry.name + " " + a.styles.Subtle.Render(entry.description)
+		}
+		items = append(items, treeItem{icon: icon, desc: desc})
 	}
 
-	// Collect non-done tasks, sorted by taskID for stability
+	// Sub-agent tasks (non-done)
 	var tasks []*taskEntry
 	for _, t := range a.activeTasks {
 		if !t.done {
 			tasks = append(tasks, t)
 		}
 	}
-	if len(tasks) == 0 {
+	if len(tasks) > 0 {
+		sortTaskEntries(tasks)
+		for i, t := range tasks {
+			icon := a.renderTaskEntryIcon(t, len(items)+i)
+			desc := t.description
+			if t.local && t.status == "in_progress" && t.activeForm != "" {
+				desc = t.activeForm
+			}
+			if desc == "" {
+				desc = "Task " + t.taskID[:min(8, len(t.taskID))]
+			}
+			var suffix string
+			if t.local {
+				suffix = a.styles.Subtle.Render(" [" + renderTaskEntryStatus(t) + "]")
+				if t.owner != "" {
+					suffix += a.styles.Subtle.Render(" " + t.owner)
+				}
+			} else if t.lastTool != "" {
+				suffix = a.styles.Subtle.Render(" " + t.lastTool)
+			} else if t.toolUses > 0 {
+				suffix = a.styles.Subtle.Render(fmt.Sprintf(" (%d tools)", t.toolUses))
+			}
+			items = append(items, treeItem{icon: icon, desc: desc, suffix: suffix})
+		}
+	}
+
+	if len(items) == 0 {
 		return ""
 	}
 
-	// Sort for deterministic display
-	sortTaskEntries(tasks)
+	// Cap visible items and compute overflow
+	overflow := 0
+	visible := items
+	if len(items) > maxInlineTreeItems {
+		visible = items[:maxInlineTreeItems]
+		overflow = len(items) - maxInlineTreeItems
+	}
 
 	var lines []string
-	for i, t := range tasks {
+	lastIdx := len(visible) - 1
+	if overflow > 0 {
+		// All visible items use tree connector since the overflow line will be last
+		lastIdx = -1
+	}
+	for i, item := range visible {
 		prefix := "  ├─ "
-		if i == len(tasks)-1 {
+		if i == lastIdx {
 			prefix = "  └─ "
 		}
-
-		icon := a.renderTaskEntryIcon(t, i)
-
-		// Description
-		desc := t.description
-		if t.local && t.status == "in_progress" && t.activeForm != "" {
-			desc = t.activeForm
+		line := prefix + item.icon + " " + item.desc
+		if item.suffix != "" {
+			line += item.suffix
 		}
-		if desc == "" {
-			desc = "Task " + t.taskID[:min(8, len(t.taskID))]
-		}
-
-		// Status suffix: last tool or usage stats
-		var suffix string
-		if t.local {
-			suffix = a.styles.Subtle.Render(" [" + renderTaskEntryStatus(t) + "]")
-			if t.owner != "" {
-				suffix += a.styles.Subtle.Render(" " + t.owner)
-			}
-		} else if t.lastTool != "" {
-			suffix = a.styles.Subtle.Render(" " + t.lastTool)
-		} else if t.toolUses > 0 {
-			suffix = a.styles.Subtle.Render(fmt.Sprintf(" (%d tools)", t.toolUses))
-		}
-
-		lines = append(lines, prefix+icon+" "+desc+suffix)
+		lines = append(lines, line)
+	}
+	if overflow > 0 {
+		overflowLine := fmt.Sprintf("  └─ %s", a.styles.Subtle.Render(fmt.Sprintf("+%d more", overflow)))
+		lines = append(lines, overflowLine)
 	}
 
 	return strings.Join(lines, "\n")
 }
+
 
 func (a *App) renderTaskEntryIcon(t *taskEntry, offset int) string {
 	if !t.local {
@@ -2472,15 +2579,26 @@ func (a *App) enterExpandView() {
 	a.expandContent = content
 	a.expandLines = strings.Split(a.expandContent, "\n")
 	a.expandOffset = 0
+	a.expandSearch.Close() // reset any previous search
 	a.state = StateExpand
 }
 
 func (a *App) handleExpandKey(msg tea.KeyMsg) tea.Cmd {
+	// If expand search is active, delegate to it first
+	if a.expandSearch.Visible() {
+		return a.handleExpandSearchKey(msg)
+	}
+
 	maxOffset := len(a.expandLines) - a.height + 2 // +2 for status bar
 	if maxOffset < 0 {
 		maxOffset = 0
 	}
 	switch {
+	case msg.Type == tea.KeyCtrlF:
+		// Open search within expand view
+		a.expandSearch.Show()
+		a.expandSearch.UpdateMatches(a.expandLines)
+		return nil
 	case msg.String() == "esc" || msg.Type == tea.KeyCtrlO:
 		a.state = StateChat
 		return nil
@@ -2521,8 +2639,67 @@ func (a *App) handleExpandKey(msg tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
+// handleExpandSearchKey processes key events when the search bar within the
+// expand view is active.
+func (a *App) handleExpandSearchKey(msg tea.KeyMsg) tea.Cmd {
+	prevQuery := a.expandSearch.Query()
+	scrollToLine, dismissed, cmd := a.expandSearch.HandleKey(msg)
+
+	if dismissed {
+		// Esc closes search bar, not the expand view
+		return cmd
+	}
+
+	// If query changed, re-run search
+	if a.expandSearch.Query() != prevQuery {
+		a.expandSearch.UpdateMatches(a.expandLines)
+		// Auto-scroll to first match
+		if m := a.expandSearch.CurrentMatch(); m != nil {
+			a.scrollExpandToLine(m.LineIndex)
+		}
+	}
+
+	// If navigation produced a scroll target, scroll to it
+	if scrollToLine >= 0 {
+		a.scrollExpandToLine(scrollToLine)
+	}
+
+	return cmd
+}
+
+// scrollExpandToLine scrolls the expand view so that the given line is visible,
+// preferably centered in the viewport.
+func (a *App) scrollExpandToLine(lineIdx int) {
+	viewHeight := a.height - 2 // account for status bar and search bar
+	if viewHeight < 1 {
+		viewHeight = 1
+	}
+	maxOffset := len(a.expandLines) - viewHeight
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+
+	// Center the target line in the viewport
+	target := lineIdx - viewHeight/2
+	if target < 0 {
+		target = 0
+	}
+	if target > maxOffset {
+		target = maxOffset
+	}
+	a.expandOffset = target
+}
+
 func (a *App) renderExpandView() string {
-	viewHeight := a.height - 1 // -1 for status bar at bottom
+	// Reserve space for status bar (1 line) and search bar (1 line if visible)
+	reservedLines := 1 // status bar
+	searchBar := ""
+	if a.expandSearch.Visible() {
+		searchBar = a.expandSearch.Render(a.width)
+		reservedLines++ // search bar takes 1 line
+	}
+
+	viewHeight := a.height - reservedLines
 	if viewHeight < 1 {
 		viewHeight = 1
 	}
@@ -2538,24 +2715,44 @@ func (a *App) renderExpandView() string {
 	}
 
 	visible := a.expandLines[start:end]
-	// Pad to fill viewport
-	padded := make([]string, viewHeight)
-	copy(padded, visible)
 
-	content := strings.Join(padded, "\n")
+	// Apply search highlighting to visible lines
+	highlighted := make([]string, viewHeight)
+	for i, line := range visible {
+		if a.expandSearch.Visible() && a.expandSearch.Query() != "" {
+			highlighted[i] = a.expandSearch.HighlightLine(line, start+i)
+		} else {
+			highlighted[i] = line
+		}
+	}
+
+	content := strings.Join(highlighted, "\n")
 
 	// Status bar
 	total := len(a.expandLines)
 	pos := ""
 	if total > viewHeight {
-		pct := (a.expandOffset * 100) / (total - viewHeight)
-		pos = fmt.Sprintf(" %d%% ", pct)
+		maxOff := total - viewHeight
+		if maxOff > 0 {
+			pct := (a.expandOffset * 100) / maxOff
+			pos = fmt.Sprintf(" %d%% ", pct)
+		}
 	}
-	status := a.styles.Subtle.Render(
-		"  ↑/↓ scroll • PgUp/PgDn page • Esc/q exit expand view" + pos,
-	)
+	statusHint := "  ↑/↓ scroll • PgUp/PgDn page • Ctrl+F search • Esc exit"
+	if a.expandSearch.Visible() {
+		statusHint = "  ↑/↓ scroll • PgUp/PgDn page • Esc close search"
+	}
+	status := a.styles.Subtle.Render(statusHint + pos)
 
-	return content + "\n" + status
+	// Compose: search bar (if visible) + content + status bar
+	var parts []string
+	if searchBar != "" {
+		parts = append(parts, searchBar)
+	}
+	parts = append(parts, content)
+	parts = append(parts, status)
+
+	return strings.Join(parts, "\n")
 }
 
 // --- Task Panel ---
