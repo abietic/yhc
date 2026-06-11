@@ -251,6 +251,16 @@ func (h *HelpOverlay) keybindingCategories() []helpCategory {
 				{key: "esc", desc: "Deny and dismiss"},
 			},
 		},
+		{
+			title: "Expand View (ctrl+o)",
+			entries: []helpEntry{
+				{key: "↑/↓ or j/k", desc: "Scroll line by line"},
+				{key: "PgUp / PgDn", desc: "Scroll by page"},
+				{key: "ctrl+f", desc: "Search within expanded content"},
+				{key: "esc", desc: "Close search / exit expand view"},
+				{key: "q", desc: "Exit expand view"},
+			},
+		},
 	}
 }
 
