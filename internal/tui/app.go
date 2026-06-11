@@ -49,6 +49,7 @@ const (
 	StateMCPApproval   // MCP server approval dialog
 	StateMessageSelect // message selection mode for rewrite/branch
 	StateModelPicker   // model picker overlay for browsing/selecting models
+	StateBackgroundTasks   // background tasks management panel (Ctrl+B)
 )
 
 type InputMode int
@@ -88,6 +89,7 @@ type App struct {
 	msgSelector *MessageSelector
 	mcpApproval *MCPApprovalDialog
 	modelPicker *ModelPicker
+	backgroundTasks *BackgroundTasksPanel
 
 	// Engine
 	engine    *engine.QueryEngine
@@ -210,6 +212,7 @@ func New(cfg Config) *App {
 		msgSelector:     NewMessageSelector(styles),
 		mcpApproval:     NewMCPApprovalDialog(styles),
 		modelPicker:     NewModelPicker(styles),
+		backgroundTasks: NewBackgroundTasksPanel(styles),
 		expandSearch:    NewExpandSearchOverlay(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
@@ -423,6 +426,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 
+
+	case bgTaskTickMsg:
+		if a.state == StateBackgroundTasks {
+			a.backgroundTasks.Refresh()
+			return a, bgTaskTickCmd()
+		}
+		return a, nil
 	case shellResultMsg:
 		if msg.isError {
 			a.chat.UpdateToolError(msg.toolID, "Bash", msg.result)
@@ -537,6 +547,8 @@ func (a *App) View() string {
 		view = a.mcpApproval.Overlay(view, a.width, a.height)
 	} else if a.state == StateModelPicker {
 		view = a.modelPicker.Overlay(view, a.width, a.height)
+	} else if a.state == StateBackgroundTasks {
+		view = a.backgroundTasks.Overlay(view, a.width, a.height)
 	}
 
 	return view
@@ -711,6 +723,14 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// Task panel handles its own keys
 	if a.state == StateTaskPanel {
 		return a.handleTaskPanelKey(msg)
+	}
+
+	// Background tasks panel handles its own keys
+	if a.state == StateBackgroundTasks {
+		if dismissed := a.backgroundTasks.HandleKey(msg, a.height); dismissed {
+			a.state = StateChat
+		}
+		return nil
 	}
 
 	// Cost warning dialog — dismiss with any key
@@ -907,6 +927,10 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 	case msg.Type == tea.KeyCtrlT:
 		a.enterTaskPanel()
 		return nil
+
+	case key.Matches(msg, a.keyMap.BackgroundTasks):
+		a.enterBackgroundTasks()
+		return bgTaskTickCmd()
 
 	case msg.Type == tea.KeyCtrlF:
 		a.openSearch()
@@ -3013,6 +3037,12 @@ func (a *App) renderExpandView() string {
 }
 
 // --- Task Panel ---
+
+
+func (a *App) enterBackgroundTasks() {
+	a.backgroundTasks.Show()
+	a.state = StateBackgroundTasks
+}
 
 func (a *App) enterTaskPanel() {
 	a.taskPanelLines = a.buildTaskPanelLines()
