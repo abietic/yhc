@@ -77,7 +77,7 @@ func TestThinkingMessageCollapsesAfterFinish(t *testing.T) {
 }
 
 func TestCommandModeShowsHintsInEditor(t *testing.T) {
-	app := New(Config{Model: "test-model"})
+	app := New(Config{Model: "test-model", Resumed: true})
 	app.width = 100
 	app.height = 30
 	app.updateLayout()
@@ -129,7 +129,7 @@ func TestBareSlashCommandModeDoesNotPanic(t *testing.T) {
 }
 
 func TestTaskProgressEventUpdatesTaskTree(t *testing.T) {
-	app := New(Config{Model: "test-model"})
+	app := New(Config{Model: "test-model", Resumed: true})
 	app.width = 100
 	app.height = 30
 	app.running = true
@@ -347,7 +347,7 @@ func TestTaskPanelLongNarrowRenderingTruncatesSafely(t *testing.T) {
 func newTaskPanelTestApp(t *testing.T, width, height int) (*App, *engine.QueryEngine) {
 	t.Helper()
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{CWD: t.TempDir()})
-	app := New(Config{Engine: eng, Model: "test-model"})
+	app := New(Config{Engine: eng, Model: "test-model", Resumed: true})
 	app.width = width
 	app.height = height
 	app.updateLayout()

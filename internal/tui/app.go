@@ -36,7 +36,8 @@ const (
 type AppState int
 
 const (
-	StateChat AppState = iota
+	StateWelcome AppState = iota // initial welcome/logo screen (fresh sessions only)
+	StateChat
 	StatePermission
 	StateResume
 	StateExpand      // dedicated scrollable expand view
@@ -140,6 +141,7 @@ type Config struct {
 	Model          string
 	Theme          string         // theme name (dark, light, dark-ansi, etc.); empty = auto-detect
 	StatusLineHook StatusLineFunc // optional hook to customize status bar content
+	Resumed        bool           // true if resuming a session (skip welcome screen)
 }
 
 // New creates a new App with the given configuration.
@@ -162,9 +164,15 @@ func New(cfg Config) *App {
 	cmdReg := commands.NewRegistry()
 	commands.RegisterDefaults(cmdReg)
 
+	// Determine initial state: show welcome on fresh sessions only
+	initialState := StateWelcome
+	if cfg.Resumed {
+		initialState = StateChat
+	}
+
 	app := &App{
 		focus:           FocusEditor,
-		state:           StateChat,
+		state:           initialState,
 		inputMode:       InputNormal,
 		permMode:        permission.ModeDefault,
 		commandHintIdx:  -1,
@@ -412,6 +420,11 @@ func (a *App) View() string {
 		return "Initializing..."
 	}
 
+	// Welcome screen: full-screen logo on fresh sessions
+	if a.state == StateWelcome {
+		return a.renderWelcomeView()
+	}
+
 	var sections []string
 
 	if a.state == StateExpand {
@@ -480,6 +493,10 @@ func (a *App) View() string {
 func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// Always allow ctrl+c to interrupt, even during permission dialog
 	if key.Matches(msg, a.keyMap.ForceQuit) {
+		// Dismiss welcome screen on Ctrl+C (transition to chat, then handle normally)
+		if a.state == StateWelcome {
+			a.state = StateChat
+		}
 		if a.state == StatePermission {
 			a.dialog.ForceClose()
 			a.state = StateChat
@@ -507,6 +524,19 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		a.lastCtrlC = time.Now()
 		a.showToast("Press Ctrl+C again to exit")
+		return nil
+	}
+
+	// Welcome screen: dismiss on any key press and transition to chat
+	if a.state == StateWelcome {
+		a.state = StateChat
+		// If user typed a printable character, pass it to the editor
+		if msg.Type == tea.KeyRunes {
+			var cmd tea.Cmd
+			a.textarea, cmd = a.textarea.Update(msg)
+			a.syncInputModeFromText()
+			return cmd
+		}
 		return nil
 	}
 
@@ -2077,6 +2107,17 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				// If description provided, also send as prompt.
 				if desc, ok := result.Data["description"].(string); ok && desc != "" {
 					return a.startEngineRequest(desc)
+				}
+				return nil
+			}
+			if result.Action == commands.ActionExport {
+				filename, _ := result.Data["filename"].(string)
+				outPath, err := a.exportConversation(filename)
+				if err != nil {
+					a.chat.AppendSystem(err.Error())
+				} else {
+					a.showToast("Exported to: " + outPath)
+					a.chat.AppendSystem("Conversation exported to: " + outPath)
 				}
 				return nil
 			}
