@@ -48,6 +48,7 @@ const (
 	StateBypassConfirm // bypass permissions confirmation dialog
 	StateMCPApproval   // MCP server approval dialog
 	StateMessageSelect // message selection mode for rewrite/branch
+	StateModelPicker   // model picker overlay for browsing/selecting models
 )
 
 type InputMode int
@@ -86,6 +87,7 @@ type App struct {
 	search   *SearchOverlay
 	msgSelector *MessageSelector
 	mcpApproval *MCPApprovalDialog
+	modelPicker *ModelPicker
 
 	// Engine
 	engine    *engine.QueryEngine
@@ -207,6 +209,7 @@ func New(cfg Config) *App {
 		search:          NewSearchOverlay(styles),
 		msgSelector:     NewMessageSelector(styles),
 		mcpApproval:     NewMCPApprovalDialog(styles),
+		modelPicker:     NewModelPicker(styles),
 		expandSearch:    NewExpandSearchOverlay(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
@@ -532,6 +535,8 @@ func (a *App) View() string {
 		view = a.bypassConfirmOverlay(view)
 	} else if a.state == StateMCPApproval {
 		view = a.mcpApproval.Overlay(view, a.width, a.height)
+	} else if a.state == StateModelPicker {
+		view = a.modelPicker.Overlay(view, a.width, a.height)
 	}
 
 	return view
@@ -591,6 +596,11 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		if a.state == StateResume {
 			a.resume.Close()
+			a.state = StateChat
+			return nil
+		}
+		if a.state == StateModelPicker {
+			a.modelPicker.Close()
 			a.state = StateChat
 			return nil
 		}
@@ -670,6 +680,18 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 
+
+	// Model picker overlay handles its own keys
+	if a.state == StateModelPicker {
+		selectedModel, dismissed := a.modelPicker.HandleKey(msg)
+		if dismissed {
+			a.state = StateChat
+			if selectedModel != "" {
+				a.applyModelSelection(selectedModel)
+			}
+		}
+		return nil
+	}
 
 	// Search overlay handles its own keys
 	if a.state == StateSearch {
@@ -892,6 +914,10 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 
 	case msg.Type == tea.KeyCtrlR:
 		a.openMessageSelector()
+		return nil
+
+	case msg.String() == "ctrl+m":
+		a.openModelPicker()
 		return nil
 	}
 
@@ -2405,6 +2431,12 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				}
 				return nil
 			}
+			if result.Action == commands.ActionChangeModel {
+				if newModel, ok := result.Data["model"].(string); ok && newModel != "" {
+					a.applyModelSelection(newModel)
+				}
+				return nil
+			}
 			if result.Action == commands.ActionSetEffort {
 				if level, ok := result.Data["level"].(string); ok && a.engine != nil {
 					tb := a.engine.GetTokenBudget()
@@ -2416,6 +2448,11 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			// Styled help overlay rendering
 			if strings.TrimPrefix(value, "/") == "help" {
 				a.openHelpOverlay()
+				return nil
+			}
+			// Model picker overlay: /model without args opens the picker
+			if strings.TrimPrefix(value, "/") == "model" {
+				a.openModelPicker()
 				return nil
 			}
 			if result.Output != "" {
@@ -2494,6 +2531,31 @@ func (a *App) openResumeSelector() tea.Cmd {
 func (a *App) openHelpOverlay() {
 	a.help.Show(a.commandRegistry)
 	a.state = StateHelp
+}
+
+// openModelPicker opens the model picker overlay.
+func (a *App) openModelPicker() {
+	if a.engine == nil {
+		a.showToast("No engine configured")
+		return
+	}
+	registry := a.engine.GetModelRegistry()
+	currentModel := a.model
+	if currentModel == "" && a.engine != nil {
+		currentModel = a.engine.GetModelName()
+	}
+	a.modelPicker.Show(registry, currentModel)
+	a.state = StateModelPicker
+}
+
+// applyModelSelection switches the active model after the user picks one from the overlay.
+func (a *App) applyModelSelection(modelID string) {
+	if a.engine != nil {
+		a.engine.SetModel(modelID)
+	}
+	a.model = modelID
+	a.showToast("Model switched to: " + modelID)
+	a.chat.AppendSystem("Model switched to: " + modelID)
 }
 
 // openSearch opens the search overlay for finding text in conversation history.

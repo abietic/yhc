@@ -1,0 +1,413 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	modelcaps "github.com/abietic/yhc/engine/model"
+)
+
+// modelPickerItem represents a single selectable row in the model picker.
+// Provider headers are non-selectable separators; models are selectable.
+type modelPickerItem struct {
+	isHeader bool   // true for provider group header (non-selectable)
+	provider string // provider name (for headers)
+	entry    modelcaps.RegistryEntry
+}
+
+// ModelPicker renders a modal overlay for browsing and selecting models.
+// Models are grouped by provider. The current model is marked with a check.
+// Navigation skips non-selectable provider headers.
+type ModelPicker struct {
+	visible      bool
+	styles       Styles
+	items        []modelPickerItem
+	cursor       int    // index into items (always points to a selectable item)
+	currentModel string // currently active model ID for highlighting
+	offset       int    // scroll offset for when list exceeds viewport
+}
+
+// NewModelPicker creates a new model picker overlay.
+func NewModelPicker(styles Styles) *ModelPicker {
+	return &ModelPicker{styles: styles}
+}
+
+// Show makes the picker visible with the given registry data and current model.
+func (p *ModelPicker) Show(registry *modelcaps.ModelRegistry, currentModel string) {
+	p.visible = true
+	p.currentModel = currentModel
+	p.offset = 0
+	p.items = p.buildItems(registry)
+	p.cursor = p.findFirstSelectable()
+	// Try to position cursor on the current model
+	if idx := p.findModel(currentModel); idx >= 0 {
+		p.cursor = idx
+	}
+}
+
+// Close hides the picker without making a selection.
+func (p *ModelPicker) Close() {
+	p.visible = false
+}
+
+// Visible returns whether the picker is currently shown.
+func (p *ModelPicker) Visible() bool {
+	return p.visible
+}
+
+// HandleKey processes key events for the model picker.
+// Returns the selected model ID (non-empty on confirm) and whether the overlay was dismissed.
+func (p *ModelPicker) HandleKey(msg tea.KeyMsg) (selectedModel string, dismissed bool) {
+	switch msg.String() {
+	case "esc", "q", "ctrl+c":
+		p.Close()
+		return "", true
+
+	case "enter":
+		if p.cursor >= 0 && p.cursor < len(p.items) && !p.items[p.cursor].isHeader {
+			selected := p.items[p.cursor].entry.ModelID
+			p.Close()
+			return selected, true
+		}
+
+	case "up", "k":
+		p.moveCursor(-1)
+
+	case "down", "j":
+		p.moveCursor(1)
+
+	case "pgup":
+		for i := 0; i < 5; i++ {
+			p.moveCursor(-1)
+		}
+
+	case "pgdown":
+		for i := 0; i < 5; i++ {
+			p.moveCursor(1)
+		}
+
+	case "home", "g":
+		p.cursor = p.findFirstSelectable()
+
+	case "end", "G":
+		p.cursor = p.findLastSelectable()
+	}
+
+	return "", false
+}
+
+// Overlay renders the model picker dialog on top of the base view.
+func (p *ModelPicker) Overlay(base string, width, height int) string {
+	if !p.visible {
+		return base
+	}
+
+	dialogWidth := width - 6
+	if dialogWidth > 70 {
+		dialogWidth = 70
+	}
+	if dialogWidth < 44 {
+		dialogWidth = 44
+	}
+
+	// Compute visible area height
+	maxContentHeight := height - 8 // room for title, footer, borders
+	if maxContentHeight < 5 {
+		maxContentHeight = 5
+	}
+
+	// Render all item lines
+	allLines := p.renderItems(dialogWidth)
+
+	// Adjust scroll offset to keep cursor visible
+	cursorLine := p.cursorToLine()
+	if cursorLine < p.offset {
+		p.offset = cursorLine
+	}
+	if cursorLine >= p.offset+maxContentHeight {
+		p.offset = cursorLine - maxContentHeight + 1
+	}
+	if p.offset < 0 {
+		p.offset = 0
+	}
+
+	// Slice visible lines
+	end := p.offset + maxContentHeight
+	if end > len(allLines) {
+		end = len(allLines)
+	}
+	visibleLines := allLines[p.offset:end]
+
+	// Build dialog content
+	var parts []string
+
+	// Title
+	title := p.styles.DialogTitle.Render("  Select Model")
+	parts = append(parts, title)
+	parts = append(parts, "")
+
+	// Content lines
+	parts = append(parts, visibleLines...)
+
+	// Scroll indicator
+	scrollInfo := ""
+	if len(allLines) > maxContentHeight {
+		pct := 0
+		denom := len(allLines) - maxContentHeight
+		if denom > 0 {
+			pct = (p.offset * 100) / denom
+		}
+		scrollInfo = fmt.Sprintf(" (%d%%)", pct)
+	}
+
+	// Footer
+	parts = append(parts, "")
+	parts = append(parts, strings.Repeat("\u2500", dialogWidth-4))
+	helpText := p.styles.DialogHelp.Render(
+		"  \u2191\u2193 navigate  Enter select  Esc cancel" + scrollInfo,
+	)
+	parts = append(parts, helpText)
+
+	dialog := p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
+	return overlayCentered(base, dialog, width, height)
+}
+
+// buildItems constructs the flat list of display items from grouped providers.
+func (p *ModelPicker) buildItems(registry *modelcaps.ModelRegistry) []modelPickerItem {
+	groups := registry.GroupedByProvider()
+	var items []modelPickerItem
+
+	for i, group := range groups {
+		// Add blank separator line between groups (except the first)
+		if i > 0 {
+			items = append(items, modelPickerItem{isHeader: true, provider: ""})
+		}
+		// Provider header
+		items = append(items, modelPickerItem{isHeader: true, provider: group.Provider})
+		// Models in group
+		for _, entry := range group.Models {
+			items = append(items, modelPickerItem{isHeader: false, entry: entry})
+		}
+	}
+
+	return items
+}
+
+// renderItems generates styled lines for all items.
+func (p *ModelPicker) renderItems(dialogWidth int) []string {
+	lines := make([]string, 0, len(p.items))
+
+	// Styling
+	providerStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#B1B9F9"))
+	activeStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#67C27E")).Bold(true)
+	capStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#888888"))
+	tierStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#E4B35C"))
+	cursorStyle := lipgloss.NewStyle().Reverse(true)
+
+	for i, item := range p.items {
+		if item.isHeader {
+			if item.provider == "" {
+				// Blank separator
+				lines = append(lines, "")
+			} else {
+				// Provider header
+				lines = append(lines, "  "+providerStyle.Render(item.provider))
+			}
+			continue
+		}
+
+		// Model row
+		entry := item.entry
+		isCurrent := strings.EqualFold(entry.ModelID, p.currentModel)
+		isCursor := i == p.cursor
+
+		// Marker: check for current, space otherwise
+		marker := "  "
+		if isCurrent {
+			marker = activeStyle.Render("* ")
+		}
+
+		// Display name (left-aligned)
+		name := entry.DisplayName
+		if name == "" {
+			name = entry.ModelID
+		}
+
+		// Capability icons
+		caps := p.renderCapabilities(entry)
+
+		// Token limit
+		tokens := formatTokens(entry.MaxContextTokens)
+
+		// Cost tier indicator
+		tier := renderCostTier(entry.CostTier)
+
+		// Compose the line
+		// Layout: "  [marker] name   [caps] [tokens] [tier]"
+		nameWidth := dialogWidth - 24 // leave room for caps, tokens, tier, padding
+		if nameWidth < 16 {
+			nameWidth = 16
+		}
+		if len(name) > nameWidth {
+			name = name[:nameWidth-1] + "\u2026"
+		}
+
+		capsStr := capStyle.Render(caps)
+		tokensStr := capStyle.Render(tokens)
+		tierStr := tierStyle.Render(tier)
+
+		// Pad name to fixed width for alignment
+		padded := name + strings.Repeat(" ", max(0, nameWidth-len(name)))
+
+		line := fmt.Sprintf("    %s%s %s %s %s", marker, padded, capsStr, tokensStr, tierStr)
+
+		if isCursor {
+			// Highlight the entire line for the cursor
+			line = cursorStyle.Render(line)
+		}
+
+		lines = append(lines, line)
+	}
+
+	return lines
+}
+
+// renderCapabilities renders capability icons for a model entry.
+func (p *ModelPicker) renderCapabilities(entry modelcaps.RegistryEntry) string {
+	var icons []string
+	if entry.SupportsToolCalls {
+		icons = append(icons, "T")
+	}
+	if entry.SupportsThinking {
+		icons = append(icons, "R")
+	}
+	if entry.SupportsMedia {
+		icons = append(icons, "V")
+	}
+	if len(icons) == 0 {
+		return "   "
+	}
+	return strings.Join(icons, "")
+}
+
+// moveCursor moves the cursor by delta, skipping non-selectable headers.
+func (p *ModelPicker) moveCursor(delta int) {
+	if len(p.items) == 0 {
+		return
+	}
+
+	step := 1
+	if delta < 0 {
+		step = -1
+	}
+
+	next := p.cursor
+	for {
+		next += step
+		if next < 0 || next >= len(p.items) {
+			// Wrap or clamp
+			if next < 0 {
+				next = len(p.items) - 1
+			} else {
+				next = 0
+			}
+		}
+		if next == p.cursor {
+			break // wrapped around completely
+		}
+		if !p.items[next].isHeader {
+			p.cursor = next
+			return
+		}
+	}
+}
+
+// findFirstSelectable returns the index of the first selectable item.
+func (p *ModelPicker) findFirstSelectable() int {
+	for i, item := range p.items {
+		if !item.isHeader {
+			return i
+		}
+	}
+	return 0
+}
+
+// findLastSelectable returns the index of the last selectable item.
+func (p *ModelPicker) findLastSelectable() int {
+	for i := len(p.items) - 1; i >= 0; i-- {
+		if !p.items[i].isHeader {
+			return i
+		}
+	}
+	return 0
+}
+
+// findModel returns the index of the item matching the given model ID, or -1.
+func (p *ModelPicker) findModel(modelID string) int {
+	normalized := strings.ToLower(strings.TrimSpace(modelID))
+	for i, item := range p.items {
+		if !item.isHeader && strings.ToLower(item.entry.ModelID) == normalized {
+			return i
+		}
+	}
+	return -1
+}
+
+// cursorToLine maps the current cursor position to a line index in rendered output.
+// This accounts for blank separator lines (each item = 1 line).
+func (p *ModelPicker) cursorToLine() int {
+	// Since each item maps to exactly one rendered line, cursor == line index.
+	if p.cursor < 0 {
+		return 0
+	}
+	if p.cursor >= len(p.items) {
+		return len(p.items) - 1
+	}
+	return p.cursor
+}
+
+// formatTokens formats a token count into a short human-readable string.
+func formatTokens(tokens int) string {
+	if tokens <= 0 {
+		return "  -"
+	}
+	if tokens >= 1000000 {
+		m := float64(tokens) / 1000000.0
+		if m == float64(int(m)) {
+			return fmt.Sprintf("%dM", int(m))
+		}
+		return fmt.Sprintf("%.1fM", m)
+	}
+	if tokens >= 1000 {
+		k := tokens / 1000
+		return fmt.Sprintf("%dk", k)
+	}
+	return fmt.Sprintf("%d", tokens)
+}
+
+// renderCostTier renders a cost tier as a short label.
+func renderCostTier(tier modelcaps.CostTier) string {
+	switch tier {
+	case modelcaps.CostTierPremium:
+		return "$$$"
+	case modelcaps.CostTierStandard:
+		return "$$"
+	case modelcaps.CostTierBudget:
+		return "$"
+	case modelcaps.CostTierFree:
+		return "free"
+	default:
+		return ""
+	}
+}
+
+// max returns the maximum of two ints.
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
