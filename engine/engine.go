@@ -377,6 +377,12 @@ func (e *QueryEngine) SubmitMessage(
 				ModelName:                 e.config.Model,
 				SuppressFollowUpQuestions: true,
 			}
+			// Pass custom instructions from command data if provided.
+			if data := processed.CommandResult.Data; data != nil {
+				if ci, ok := data["custom_instructions"].(string); ok && ci != "" {
+					opts.CustomInstructions = ci
+				}
+			}
 			if len(msgs) == 0 {
 				processed.CommandResult.Output = "Nothing to compact."
 			} else if result, err := compact.BuildLLMAutoCompact(ctx, msgs, preTokens, opts); err != nil {
@@ -1434,6 +1440,25 @@ func (e *QueryEngine) GetModelName() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.config.Model
+}
+
+// GetModelRegistry returns the global model capability registry for TUI display.
+// The registry is pre-populated with well-known models grouped by provider.
+func (e *QueryEngine) GetModelRegistry() *modelcaps.ModelRegistry {
+	return modelcaps.DefaultRegistry()
+}
+
+// SetModel switches the active model used for subsequent queries.
+// This updates the engine's model configuration string. It does NOT recreate
+// the underlying ChatModel — that is the responsibility of the caller if the
+// provider needs to change. This method is intended for the TUI model picker
+// to update the active model selection.
+func (e *QueryEngine) SetModel(modelID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.config.Model = modelID
+	// Update deprecation warning for the new model.
+	e.deprecationWarning = modelcaps.CheckDeprecation(modelID)
 }
 
 // GetCWD returns the engine's configured working directory.
