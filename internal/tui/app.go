@@ -40,16 +40,18 @@ const (
 	StateChat
 	StatePermission
 	StateResume
-	StateExpand      // dedicated scrollable expand view
-	StateTaskPanel   // scrollable task panel (all tasks from AppState)
-	StateCostWarning // cost threshold warning dialog
-	StateHelp        // help overlay showing keybindings and commands
-	StateSearch      // search overlay for finding text in conversation
-	StateBypassConfirm // bypass permissions confirmation dialog
-	StateMCPApproval   // MCP server approval dialog
-	StateMessageSelect // message selection mode for rewrite/branch
-	StateModelPicker   // model picker overlay for browsing/selecting models
-	StateBackgroundTasks   // background tasks management panel (Ctrl+B)
+	StateExpand          // dedicated scrollable expand view
+	StateTaskPanel       // scrollable task panel (all tasks from AppState)
+	StateCostWarning     // cost threshold warning dialog
+	StateHelp            // help overlay showing keybindings and commands
+	StateSearch          // search overlay for finding text in conversation
+	StateBypassConfirm   // bypass permissions confirmation dialog
+	StateMCPApproval     // MCP server approval dialog
+	StateMessageSelect   // message selection mode for rewrite/branch
+	StateModelPicker     // model picker overlay for browsing/selecting models
+	StateBackgroundTasks // background tasks management panel (Ctrl+B)
+	StateMCPSettings     // MCP servers settings/browser panel (/mcp)
+	StateAgentWizard     // agent creation/edit wizard overlay
 )
 
 type InputMode int
@@ -80,16 +82,18 @@ type App struct {
 	styles          Styles
 
 	// Components
-	textarea textarea.Model
-	chat     *ChatView
-	dialog   *PermissionDialog
-	resume   *ResumeDialog
-	help     *HelpOverlay
-	search   *SearchOverlay
-	msgSelector *MessageSelector
-	mcpApproval *MCPApprovalDialog
-	modelPicker *ModelPicker
+	textarea        textarea.Model
+	chat            *ChatView
+	dialog          *PermissionDialog
+	resume          *ResumeDialog
+	help            *HelpOverlay
+	search          *SearchOverlay
+	msgSelector     *MessageSelector
+	mcpApproval     *MCPApprovalDialog
+	modelPicker     *ModelPicker
 	backgroundTasks *BackgroundTasksPanel
+	agentWizard     *AgentWizard
+	mcpSettings     *MCPSettingsPanel
 
 	// Engine
 	engine    *engine.QueryEngine
@@ -132,7 +136,6 @@ type App struct {
 	toastMsg  string
 	toastTime time.Time // when toast was shown; auto-clears after toastDuration
 
-
 	// Idle tracking (welcome-back notification on return from idle)
 	idle *idleTracker
 	// Cost threshold dialog (one-shot per session)
@@ -142,9 +145,9 @@ type App struct {
 	bypassConfirmIdx int // 0 = "Yes, I accept", 1 = "No, go back"
 
 	// Expand view state
-	expandContent string   // full expanded content
-	expandLines   []string // pre-split lines
-	expandOffset  int      // scroll offset (line index)
+	expandContent string               // full expanded content
+	expandLines   []string             // pre-split lines
+	expandOffset  int                  // scroll offset (line index)
 	expandSearch  *ExpandSearchOverlay // search within expand view
 
 	// Task panel state
@@ -213,6 +216,8 @@ func New(cfg Config) *App {
 		mcpApproval:     NewMCPApprovalDialog(styles),
 		modelPicker:     NewModelPicker(styles),
 		backgroundTasks: NewBackgroundTasksPanel(styles),
+		mcpSettings:     NewMCPSettingsPanel(styles),
+		agentWizard:     NewAgentWizard(styles),
 		expandSearch:    NewExpandSearchOverlay(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
@@ -426,7 +431,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 
-
 	case bgTaskTickMsg:
 		if a.state == StateBackgroundTasks {
 			a.backgroundTasks.Refresh()
@@ -484,15 +488,14 @@ func (a *App) View() string {
 		// Header line: product name · model · cwd
 		sections = append(sections, a.renderHeader())
 
-
-			// Search bar (when active, renders between header and chat)
-			if a.state == StateSearch {
-				sections = append(sections, a.search.Render(a.layout.width))
-			}
-			// Message selector hint bar
-			if a.state == StateMessageSelect {
-				sections = append(sections, a.msgSelector.RenderHintBar(a.layout.width))
-			}
+		// Search bar (when active, renders between header and chat)
+		if a.state == StateSearch {
+			sections = append(sections, a.search.Render(a.layout.width))
+		}
+		// Message selector hint bar
+		if a.state == StateMessageSelect {
+			sections = append(sections, a.msgSelector.RenderHintBar(a.layout.width))
+		}
 		// Chat area
 		sections = append(sections, a.chat.Render(a.layout.width, a.layout.chatHeight))
 
@@ -549,6 +552,10 @@ func (a *App) View() string {
 		view = a.modelPicker.Overlay(view, a.width, a.height)
 	} else if a.state == StateBackgroundTasks {
 		view = a.backgroundTasks.Overlay(view, a.width, a.height)
+	} else if a.state == StateAgentWizard {
+		view = a.agentWizard.Overlay(view, a.width, a.height)
+	} else if a.state == StateMCPSettings {
+		view = a.mcpSettings.Overlay(view, a.width, a.height)
 	}
 
 	return view
@@ -613,6 +620,11 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		if a.state == StateModelPicker {
 			a.modelPicker.Close()
+			a.state = StateChat
+			return nil
+		}
+		if a.state == StateAgentWizard {
+			a.agentWizard.Close()
 			a.state = StateChat
 			return nil
 		}
@@ -692,7 +704,6 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 
-
 	// Model picker overlay handles its own keys
 	if a.state == StateModelPicker {
 		selectedModel, dismissed := a.modelPicker.HandleKey(msg)
@@ -700,6 +711,18 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 			a.state = StateChat
 			if selectedModel != "" {
 				a.applyModelSelection(selectedModel)
+			}
+		}
+		return nil
+	}
+
+	// Agent wizard overlay handles its own keys
+	if a.state == StateAgentWizard {
+		result, dismissed := a.agentWizard.HandleKey(msg)
+		if dismissed {
+			a.state = StateChat
+			if result != nil {
+				a.saveAgentFromWizard(result)
 			}
 		}
 		return nil
@@ -728,6 +751,15 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// Background tasks panel handles its own keys
 	if a.state == StateBackgroundTasks {
 		if dismissed := a.backgroundTasks.HandleKey(msg, a.height); dismissed {
+			a.state = StateChat
+		}
+		return nil
+	}
+
+	// MCP settings panel handles its own keys
+	if a.state == StateMCPSettings {
+		dismissed, _ := a.mcpSettings.HandleKey(msg, a.height)
+		if dismissed {
 			a.state = StateChat
 		}
 		return nil
@@ -1922,7 +1954,6 @@ func (a *App) renderTaskTree() string {
 	return strings.Join(lines, "\n")
 }
 
-
 func (a *App) renderTaskEntryIcon(t *taskEntry, offset int) string {
 	if !t.local {
 		return a.styles.ToolRunning.Render(spinnerFrame(a.spinnerCount + offset))
@@ -2364,7 +2395,6 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		}
 	}
 
-
 	// Handle /search locally — opens the search overlay
 	if value == "/search" || strings.HasPrefix(value, "/search ") {
 		a.openSearch()
@@ -2461,6 +2491,16 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				}
 				return nil
 			}
+			if result.Action == commands.ActionAgentCreate {
+				a.openAgentWizard()
+				return nil
+			}
+			if result.Action == commands.ActionAgentEdit {
+				if name, ok := result.Data["name"].(string); ok && name != "" {
+					a.openAgentWizardEdit(name)
+				}
+				return nil
+			}
 			if result.Action == commands.ActionSetEffort {
 				if level, ok := result.Data["level"].(string); ok && a.engine != nil {
 					tb := a.engine.GetTokenBudget()
@@ -2512,6 +2552,11 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			// Model picker overlay: /model without args opens the picker
 			if strings.TrimPrefix(value, "/") == "model" {
 				a.openModelPicker()
+				return nil
+			}
+			// MCP settings panel: /mcp without args opens the browser
+			if strings.TrimPrefix(value, "/") == "mcp" {
+				a.openMCPSettings()
 				return nil
 			}
 			if result.Output != "" {
@@ -2592,6 +2637,12 @@ func (a *App) openHelpOverlay() {
 	a.state = StateHelp
 }
 
+// openMCPSettings opens the MCP servers settings/browser panel.
+func (a *App) openMCPSettings() {
+	a.mcpSettings.Show()
+	a.state = StateMCPSettings
+}
+
 // openModelPicker opens the model picker overlay.
 func (a *App) openModelPicker() {
 	if a.engine == nil {
@@ -2615,6 +2666,50 @@ func (a *App) applyModelSelection(modelID string) {
 	a.model = modelID
 	a.showToast("Model switched to: " + modelID)
 	a.chat.AppendSystem("Model switched to: " + modelID)
+}
+
+// openAgentWizard opens the agent creation wizard.
+func (a *App) openAgentWizard() {
+	a.agentWizard.Show()
+	a.state = StateAgentWizard
+}
+
+// openAgentWizardEdit opens the agent wizard pre-filled with an existing definition.
+func (a *App) openAgentWizardEdit(name string) {
+	defs, _ := engine.LoadAgentDefinitions(a.cwd())
+	def, ok := defs[name]
+	if !ok {
+		// Case-insensitive lookup
+		for k, v := range defs {
+			if strings.EqualFold(k, name) {
+				def = v
+				ok = true
+				break
+			}
+		}
+	}
+	if !ok {
+		a.showToast("Agent not found: " + name)
+		return
+	}
+	tools := strings.Join(def.Tools, ", ")
+	a.agentWizard.ShowEdit(def.Name, def.WhenToUse, def.Model, def.SystemPrompt, tools)
+	a.state = StateAgentWizard
+}
+
+// saveAgentFromWizard persists the wizard result to disk.
+func (a *App) saveAgentFromWizard(result *AgentWizardResult) {
+	filePath, err := SaveAgentDefinition(result)
+	if err != nil {
+		a.showToast("Error: " + err.Error())
+		return
+	}
+	mode := "Created"
+	if a.agentWizard.mode == WizardModeEdit {
+		mode = "Updated"
+	}
+	a.showToast(fmt.Sprintf("%s agent %q (saved to %s)", mode, result.Name, filepath.Base(filePath)))
+	a.chat.AppendSystem(fmt.Sprintf("%s agent definition: %s", mode, result.Name))
 }
 
 // openSearch opens the search overlay for finding text in conversation history.
@@ -3037,7 +3132,6 @@ func (a *App) renderExpandView() string {
 }
 
 // --- Task Panel ---
-
 
 func (a *App) enterBackgroundTasks() {
 	a.backgroundTasks.Show()

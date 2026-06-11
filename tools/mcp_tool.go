@@ -367,6 +367,46 @@ func (m *MCPToolManager) ServerStatus(name string) (mcp.ServerStatus, error) {
 	return client.Status(), nil
 }
 
+// ListConnectedServerNames returns the names of all servers tracked by the manager.
+func (m *MCPToolManager) ListConnectedServerNames() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	names := make([]string, 0, len(m.clients))
+	for name := range m.clients {
+		names = append(names, name)
+	}
+	return names
+}
+
+// ServerToolCount returns the number of tools provided by the named server.
+func (m *MCPToolManager) ServerToolCount(name string) int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	count := 0
+	for _, info := range m.tools {
+		if info.ServerName == name {
+			count++
+		}
+	}
+	return count
+}
+
+// ServerTools returns all tools provided by the named server.
+func (m *MCPToolManager) ServerTools(name string) []*MCPToolInfo {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var result []*MCPToolInfo
+	for _, info := range m.tools {
+		if info.ServerName == name {
+			result = append(result, info)
+		}
+	}
+	return result
+}
+
 // ListMcpResourcesTool returns a tool that lists resources from connected MCP servers.
 // Mirrors reference ListMcpResourcesTool.
 func ListMcpResourcesTool() ToolImpl {
