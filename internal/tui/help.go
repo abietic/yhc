@@ -228,6 +228,7 @@ func (h *HelpOverlay) keybindingCategories() []helpCategory {
 				{key: "ctrl+o", desc: "Expand / verbose view"},
 				{key: "ctrl+t", desc: "Task panel"},
 				{key: "ctrl+f", desc: "Search conversation"},
+				{key: "ctrl+k", desc: "Command palette"},
 			},
 		},
 		{

@@ -53,6 +53,7 @@ const (
 	StateMCPSettings     // MCP servers settings/browser panel (/mcp)
 	StateAgentWizard     // agent creation/edit wizard overlay
 	StateTeams           // team members panel (/team)
+	StateCommandPalette  // command palette overlay (Ctrl+K)
 )
 
 type InputMode int
@@ -96,6 +97,7 @@ type App struct {
 	agentWizard     *AgentWizard
 	mcpSettings     *MCPSettingsPanel
 	teamsPanel      *TeamsPanel
+	commandPalette  *CommandPalette
 
 	// Engine
 	engine    *engine.QueryEngine
@@ -221,6 +223,7 @@ func New(cfg Config) *App {
 		mcpSettings:     NewMCPSettingsPanel(styles),
 		agentWizard:     NewAgentWizard(styles),
 		teamsPanel:      NewTeamsPanel(styles),
+		commandPalette:  NewCommandPalette(styles),
 		expandSearch:    NewExpandSearchOverlay(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
@@ -568,6 +571,8 @@ func (a *App) View() string {
 		view = a.mcpSettings.Overlay(view, a.width, a.height)
 	} else if a.state == StateTeams {
 		view = a.teamsPanel.Overlay(view, a.width, a.height)
+	} else if a.state == StateCommandPalette {
+		view = a.commandPalette.Overlay(view, a.width, a.height)
 	}
 
 	return view
@@ -642,6 +647,11 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		if a.state == StateTeams {
 			a.teamsPanel.Close()
+			a.state = StateChat
+			return nil
+		}
+		if a.state == StateCommandPalette {
+			a.commandPalette.Close()
 			a.state = StateChat
 			return nil
 		}
@@ -786,6 +796,21 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		dismissed, _ := a.mcpSettings.HandleKey(msg, a.height)
 		if dismissed {
 			a.state = StateChat
+		}
+		return nil
+	}
+
+	// Command palette handles its own keys
+	if a.state == StateCommandPalette {
+		selected, dismissed := a.commandPalette.HandleKey(msg)
+		if dismissed {
+			a.state = StateChat
+			if selected != "" {
+				// Insert the command into the input and execute it
+				a.textarea.SetValue("/" + selected)
+				a.inputMode = InputCommand
+				return a.sendMessage()
+			}
 		}
 		return nil
 	}
@@ -999,6 +1024,10 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 
 	case msg.String() == "ctrl+m":
 		a.openModelPicker()
+		return nil
+
+	case msg.String() == "ctrl+k":
+		a.openCommandPalette()
 		return nil
 	}
 
@@ -1454,6 +1483,17 @@ func (a *App) renderHeader() string {
 		modelPart = a.model
 	}
 
+	// Mode indicator — shown when not in default/normal mode
+	var modePart string
+	switch {
+	case a.inputMode == InputShell:
+		modePart = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E4B35C")).Render("[SHELL]")
+	case a.permMode == permission.ModePlan:
+		modePart = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#B1B9F9")).Render("[PLAN]")
+	case a.permMode == permission.ModeBypassPermissions:
+		modePart = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ED6971")).Render("[YOLO]")
+	}
+
 	// CWD with ~ abbreviation
 	var cwdPart string
 	if dir := a.cwd(); dir != "" {
@@ -1466,6 +1506,9 @@ func (a *App) renderHeader() string {
 
 	sep := a.styles.Dim.Render(" · ")
 	parts := []string{title + ver}
+	if modePart != "" {
+		parts = append(parts, modePart)
+	}
 	if modelPart != "" {
 		parts = append(parts, a.styles.Dim.Render(modelPart))
 	}
@@ -2665,6 +2708,12 @@ func (a *App) openResumeSelector() tea.Cmd {
 func (a *App) openHelpOverlay() {
 	a.help.Show(a.commandRegistry)
 	a.state = StateHelp
+}
+
+// openCommandPalette opens the searchable command palette overlay (Ctrl+K).
+func (a *App) openCommandPalette() {
+	a.commandPalette.Show(a.commandRegistry)
+	a.state = StateCommandPalette
 }
 
 // openMCPSettings opens the MCP servers settings/browser panel.

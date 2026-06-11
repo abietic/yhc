@@ -1,0 +1,253 @@
+package tui
+
+import (
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/abietic/yhc/engine/commands"
+)
+
+func testRegistry() *commands.Registry {
+	r := commands.NewRegistry()
+	r.Register(&commands.Command{
+		Name:        "help",
+		Description: "Show help",
+		Execute: func(ctx *commands.CommandContext, args string) (*commands.CommandResult, error) {
+			return &commands.CommandResult{Output: "help"}, nil
+		},
+	})
+	r.Register(&commands.Command{
+		Name:        "clear",
+		Aliases:     []string{"reset"},
+		Description: "Clear conversation",
+		Execute: func(ctx *commands.CommandContext, args string) (*commands.CommandResult, error) {
+			return &commands.CommandResult{Output: "cleared"}, nil
+		},
+	})
+	r.Register(&commands.Command{
+		Name:        "compact",
+		Description: "Compact history",
+		Execute: func(ctx *commands.CommandContext, args string) (*commands.CommandResult, error) {
+			return &commands.CommandResult{Output: "compacted"}, nil
+		},
+	})
+	r.Register(&commands.Command{
+		Name:        "model",
+		Description: "Change model",
+		Execute: func(ctx *commands.CommandContext, args string) (*commands.CommandResult, error) {
+			return &commands.CommandResult{Output: "model"}, nil
+		},
+	})
+	r.Register(&commands.Command{
+		Name:        "resume",
+		Description: "Resume a session",
+		Execute: func(ctx *commands.CommandContext, args string) (*commands.CommandResult, error) {
+			return &commands.CommandResult{Output: "resume"}, nil
+		},
+	})
+	return r
+}
+
+func TestCommandPaletteShow(t *testing.T) {
+	styles := defaultStyles()
+	p := NewCommandPalette(styles)
+
+	if p.Visible() {
+		t.Fatal("palette should not be visible before Show()")
+	}
+
+	reg := testRegistry()
+	p.Show(reg)
+
+	if !p.Visible() {
+		t.Fatal("palette should be visible after Show()")
+	}
+
+	// All commands should be shown when query is empty
+	if len(p.filtered) != 5 {
+		t.Fatalf("expected 5 filtered items with empty query, got %d", len(p.filtered))
+	}
+
+	// Cursor should be at 0
+	if p.cursor != 0 {
+		t.Fatalf("expected cursor at 0, got %d", p.cursor)
+	}
+}
+
+func TestCommandPaletteFilterExactPrefix(t *testing.T) {
+	styles := defaultStyles()
+	p := NewCommandPalette(styles)
+	p.Show(testRegistry())
+
+	// Type "cl" - should match "clear" and "compact" (both have "c" prefix)
+	p.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("cl")})
+
+	// Should filter down to "clear" (prefix match) only
+	found := false
+	for _, item := range p.filtered {
+		if item.command.Name == "clear" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("expected 'clear' in filtered results for query 'cl'")
+	}
+}
+
+func TestCommandPaletteFilterNoMatches(t *testing.T) {
+	styles := defaultStyles()
+	p := NewCommandPalette(styles)
+	p.Show(testRegistry())
+
+	// Type something that matches nothing
+	p.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("zzz")})
+
+	if len(p.filtered) != 0 {
+		t.Fatalf("expected 0 filtered items for 'zzz', got %d", len(p.filtered))
+	}
+}
+
+func TestCommandPaletteNavigate(t *testing.T) {
+	styles := defaultStyles()
+	p := NewCommandPalette(styles)
+	p.Show(testRegistry())
+
+	// Initially at 0
+	if p.cursor != 0 {
+		t.Fatalf("expected cursor at 0, got %d", p.cursor)
+	}
+
+	// Move down
+	p.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	if p.cursor != 1 {
+		t.Fatalf("expected cursor at 1 after down, got %d", p.cursor)
+	}
+
+	// Move up wraps to end
+	p.HandleKey(tea.KeyMsg{Type: tea.KeyUp})
+	if p.cursor != 0 {
+		t.Fatalf("expected cursor at 0 after up from 1, got %d", p.cursor)
+	}
+
+	// Move up from 0 wraps to end
+	p.HandleKey(tea.KeyMsg{Type: tea.KeyUp})
+	expected := len(p.filtered) - 1
+	if p.cursor != expected {
+		t.Fatalf("expected cursor at %d after wrap, got %d", expected, p.cursor)
+	}
+}
+
+func TestCommandPaletteSelectCommand(t *testing.T) {
+	styles := defaultStyles()
+	p := NewCommandPalette(styles)
+	p.Show(testRegistry())
+
+	// Select first item with Enter
+	selected, dismissed := p.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if !dismissed {
+		t.Fatal("expected dismissed after Enter")
+	}
+	if selected == "" {
+		t.Fatal("expected non-empty selected command")
+	}
+	if p.Visible() {
+		t.Fatal("palette should be hidden after selection")
+	}
+}
+
+func TestCommandPaletteEscDismiss(t *testing.T) {
+	styles := defaultStyles()
+	p := NewCommandPalette(styles)
+	p.Show(testRegistry())
+
+	selected, dismissed := p.HandleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	if !dismissed {
+		t.Fatal("expected dismissed after Esc")
+	}
+	if selected != "" {
+		t.Fatalf("expected empty selection on Esc, got %q", selected)
+	}
+	if p.Visible() {
+		t.Fatal("palette should be hidden after Esc")
+	}
+}
+
+func TestCommandPaletteBackspace(t *testing.T) {
+	styles := defaultStyles()
+	p := NewCommandPalette(styles)
+	p.Show(testRegistry())
+
+	// Type "hel"
+	p.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hel")})
+	if p.query != "hel" {
+		t.Fatalf("expected query 'hel', got %q", p.query)
+	}
+
+	// Backspace
+	p.HandleKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	if p.query != "he" {
+		t.Fatalf("expected query 'he' after backspace, got %q", p.query)
+	}
+}
+
+func TestCommandPaletteFuzzyMatchAlias(t *testing.T) {
+	styles := defaultStyles()
+	p := NewCommandPalette(styles)
+	p.Show(testRegistry())
+
+	// Type "reset" — should match "clear" via its alias
+	p.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("reset")})
+
+	found := false
+	for _, item := range p.filtered {
+		if item.command.Name == "clear" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("expected 'clear' in filtered results for query 'reset' (via alias)")
+	}
+}
+
+func TestCommandPaletteOverlayRender(t *testing.T) {
+	styles := defaultStyles()
+	p := NewCommandPalette(styles)
+	p.Show(testRegistry())
+
+	// Just verify it doesn't panic and returns non-empty output
+	base := "base view content\nsecond line"
+	result := p.Overlay(base, 80, 24)
+	if result == "" {
+		t.Fatal("expected non-empty overlay result")
+	}
+}
+
+func TestFuzzyScore(t *testing.T) {
+	tests := []struct {
+		target string
+		query  string
+		want   bool // true if score > 0 expected
+	}{
+		{"help", "help", true},     // exact
+		{"help", "hel", true},      // prefix
+		{"help", "lp", true},       // contains
+		{"compact", "cpt", true},   // fuzzy sequence
+		{"model", "xyz", false},    // no match
+		{"clear", "", true},        // empty query always matches
+		{"history", "hst", true},   // fuzzy
+		{"history", "xyz", false},  // no match
+	}
+
+	for _, tt := range tests {
+		score := fuzzyScore(tt.target, tt.query)
+		if tt.want && score == 0 {
+			t.Errorf("fuzzyScore(%q, %q) = 0, want > 0", tt.target, tt.query)
+		}
+		if !tt.want && score > 0 {
+			t.Errorf("fuzzyScore(%q, %q) = %d, want 0", tt.target, tt.query, score)
+		}
+	}
+}

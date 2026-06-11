@@ -223,6 +223,12 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 		}
 	}
 	helpText := "↑/↓ navigate  type to filter  Ctrl+B branch filter  Enter resume  Esc cancel"
+	// Session detail panel: show metadata for the focused session
+	if !d.loading && d.err == "" && d.selected >= 0 && d.selected < len(d.filtered) {
+		lines = append(lines, strings.Repeat("─", dialogWidth-4))
+		detailLines := d.renderSessionDetail(d.filtered[d.selected], dialogWidth)
+		lines = append(lines, detailLines...)
+	}
 	lines = append(lines, strings.Repeat("─", dialogWidth-4), d.styles.DialogHelp.Render(helpText))
 	dialog := d.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(lines, "\n"))
 	return overlayCentered(base, dialog, width, height)
@@ -294,6 +300,92 @@ func (d *ResumeDialog) renderDialogTitle() string {
 		title += "  " + d.styles.Subtle.Render("⎇ "+d.currentBranch)
 	}
 	return title
+}
+
+// renderSessionDetail renders a compact detail panel for the focused session.
+func (d *ResumeDialog) renderSessionDetail(info session.SessionInfo, dialogWidth int) []string {
+	var details []string
+
+	// Row 1: session ID (truncated) + created time
+	idStr := info.SessionID
+	if len(idStr) > 12 {
+		idStr = idStr[:12] + "…"
+	}
+	var row1Parts []string
+	row1Parts = append(row1Parts, d.styles.Subtle.Render("ID: ")+idStr)
+	if !info.CreatedAt.IsZero() {
+		row1Parts = append(row1Parts, d.styles.Subtle.Render("Created: ")+info.CreatedAt.Format("2006-01-02 15:04"))
+	}
+	// Duration (if we have both created and last modified)
+	if !info.CreatedAt.IsZero() && !info.LastModified.IsZero() {
+		dur := info.LastModified.Sub(info.CreatedAt)
+		if dur > 0 {
+			row1Parts = append(row1Parts, d.styles.Subtle.Render("Duration: ")+formatDuration(dur))
+		}
+	}
+	details = append(details, "  "+strings.Join(row1Parts, "  "))
+
+	// Row 2: branch + CWD + tag
+	var row2Parts []string
+	if info.GitBranch != "" {
+		row2Parts = append(row2Parts, d.styles.Subtle.Render("⎇ ")+info.GitBranch)
+	}
+	if info.CWD != "" {
+		cwd := info.CWD
+		if len(cwd) > 30 {
+			cwd = "…" + cwd[len(cwd)-29:]
+		}
+		row2Parts = append(row2Parts, d.styles.Subtle.Render("Dir: ")+cwd)
+	}
+	if info.Tag != "" {
+		row2Parts = append(row2Parts, d.styles.Subtle.Render("#")+info.Tag)
+	}
+	if len(row2Parts) > 0 {
+		details = append(details, "  "+strings.Join(row2Parts, "  "))
+	}
+
+	// Row 3: file size as rough message count indicator
+	if info.FileSize > 0 {
+		// Rough estimate: ~500 bytes per message entry average
+		msgEstimate := info.FileSize / 500
+		if msgEstimate < 1 {
+			msgEstimate = 1
+		}
+		details = append(details, "  "+d.styles.Subtle.Render(fmt.Sprintf("~%d messages  (%s)", msgEstimate, formatFileSize(info.FileSize))))
+	}
+
+	return details
+}
+
+// formatDuration formats a duration as a human-readable string.
+func formatDuration(d time.Duration) string {
+	if d < time.Minute {
+		return "<1m"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	hours := int(d.Hours())
+	mins := int(d.Minutes()) - hours*60
+	if hours < 24 {
+		if mins > 0 {
+			return fmt.Sprintf("%dh%dm", hours, mins)
+		}
+		return fmt.Sprintf("%dh", hours)
+	}
+	days := hours / 24
+	return fmt.Sprintf("%dd%dh", days, hours-days*24)
+}
+
+// formatFileSize formats bytes into a human-readable size.
+func formatFileSize(bytes int64) string {
+	if bytes < 1024 {
+		return fmt.Sprintf("%dB", bytes)
+	}
+	if bytes < 1024*1024 {
+		return fmt.Sprintf("%.1fKB", float64(bytes)/1024)
+	}
+	return fmt.Sprintf("%.1fMB", float64(bytes)/(1024*1024))
 }
 
 // detectGitBranch returns the current git branch name, or empty string on failure.
