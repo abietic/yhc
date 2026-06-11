@@ -123,3 +123,53 @@ func sortedAgentKeys(m map[string]AgentInfo) []string {
 	sort.Strings(keys)
 	return keys
 }
+
+// ActionAgentCreate signals the TUI to open the agent creation wizard.
+const ActionAgentCreate CommandAction = "agent_create"
+
+// ActionAgentEdit signals the TUI to open the agent edit wizard.
+const ActionAgentEdit CommandAction = "agent_edit"
+
+// executeAgent implements /agent — manage custom agent definitions.
+//
+// Usage:
+//
+//	/agent create          → open wizard to create a new agent
+//	/agent list            → list existing agent definitions
+//	/agent edit <name>     → open wizard to edit an existing agent
+func executeAgent(ctx *CommandContext, args string) (*CommandResult, error) {
+	parts := strings.Fields(args)
+	if len(parts) == 0 {
+		return &CommandResult{
+			Output: "Usage:\n  /agent create        - Create a new agent definition\n  /agent list          - List agent definitions\n  /agent edit <name>   - Edit an existing agent definition",
+		}, nil
+	}
+
+	subcmd := strings.ToLower(parts[0])
+	switch subcmd {
+	case "create", "new":
+		return &CommandResult{
+			Action: ActionAgentCreate,
+		}, nil
+
+	case "list", "ls":
+		// Delegate to the existing /agents list logic
+		return executeAgents(ctx, "")
+
+	case "edit":
+		if len(parts) < 2 {
+			return &CommandResult{
+				Output: "Usage: /agent edit <name>",
+			}, nil
+		}
+		name := strings.Join(parts[1:], " ")
+		return &CommandResult{
+			Action: ActionAgentEdit,
+			Data:   map[string]any{"name": name},
+		}, nil
+
+	default:
+		// Treat as a name lookup (like /agents <name>)
+		return executeAgents(ctx, args)
+	}
+}
