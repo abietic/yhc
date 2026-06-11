@@ -46,6 +46,7 @@ const (
 	StateHelp        // help overlay showing keybindings and commands
 	StateSearch      // search overlay for finding text in conversation
 	StateBypassConfirm // bypass permissions confirmation dialog
+	StateMCPApproval   // MCP server approval dialog
 	StateMessageSelect // message selection mode for rewrite/branch
 )
 
@@ -84,6 +85,7 @@ type App struct {
 	help     *HelpOverlay
 	search   *SearchOverlay
 	msgSelector *MessageSelector
+	mcpApproval *MCPApprovalDialog
 
 	// Engine
 	engine    *engine.QueryEngine
@@ -204,6 +206,7 @@ func New(cfg Config) *App {
 		help:            NewHelpOverlay(styles),
 		search:          NewSearchOverlay(styles),
 		msgSelector:     NewMessageSelector(styles),
+		mcpApproval:     NewMCPApprovalDialog(styles),
 		expandSearch:    NewExpandSearchOverlay(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
@@ -398,6 +401,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.dialog.Show(msg.tool, msg.input, msg.sessionScope, msg.responseCh)
 		return a, nil
 
+	case mcpApprovalRequestMsg:
+		a.state = StateMCPApproval
+		a.mcpApproval.Show(msg.request, msg.responseCh)
+		return a, nil
+
 	case resumeSessionsLoadedMsg:
 		if a.state == StateResume {
 			a.resume.SetSessions(msg.sessions, msg.err)
@@ -522,6 +530,8 @@ func (a *App) View() string {
 		view = a.help.Overlay(view, a.width, a.height)
 	} else if a.state == StateBypassConfirm {
 		view = a.bypassConfirmOverlay(view)
+	} else if a.state == StateMCPApproval {
+		view = a.mcpApproval.Overlay(view, a.width, a.height)
 	}
 
 	return view
@@ -569,6 +579,10 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		if a.state == StatePermission {
 			a.dialog.ForceClose()
+			a.state = StateChat
+		}
+		if a.state == StateMCPApproval {
+			a.mcpApproval.ForceClose()
 			a.state = StateChat
 		}
 		if a.state == StateBypassConfirm {
@@ -623,6 +637,15 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 			if fb := a.dialog.Feedback(); fb != "" {
 				a.chat.AppendSystem("User feedback: " + fb)
 			}
+		}
+		return cmd
+	}
+
+	// MCP approval dialog handles keys when active
+	if a.state == StateMCPApproval {
+		done, cmd := a.mcpApproval.HandleKey(msg)
+		if done {
+			a.state = StateChat
 		}
 		return cmd
 	}
