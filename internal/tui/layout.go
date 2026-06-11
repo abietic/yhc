@@ -16,6 +16,10 @@ const (
 	statusLines = 1 // compact single-line footer
 	editorMin   = 3 // 1 content + 2 border
 	editorMax   = 10
+
+	// Minimum terminal dimensions below which the "window too small" screen is shown.
+	minTermWidth  = 40
+	minTermHeight = 10
 )
 
 func calculateLayout(totalWidth, totalHeight, editorContentLines, hintLines int, spinnerVisible bool) layout {
