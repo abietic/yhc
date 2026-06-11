@@ -3,6 +3,9 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/permission"
@@ -251,5 +254,132 @@ func TestTaskLifecycleEventRendersLocalTaskListEntry(t *testing.T) {
 	}
 	if len(app.activeTasks) != 0 {
 		t.Fatalf("expected terminal cleanup of local task entries, got %#v", app.activeTasks)
+	}
+}
+
+func TestTaskPanelCtrlTRendersAppStateTasks(t *testing.T) {
+	app, eng := newTaskPanelTestApp(t, 80, 24)
+	addAppStateTask(eng, "1", "Inspect AppState task", "pending", time.Now())
+
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyCtrlT})
+
+	if app.state != StateTaskPanel {
+		t.Fatalf("expected ctrl+t to open task panel, state=%v", app.state)
+	}
+	plain := stripANSIForTest(app.renderTaskPanel())
+	if !strings.Contains(plain, "Inspect AppState task") {
+		t.Fatalf("expected task panel to render AppState task, got %q", plain)
+	}
+}
+
+func TestTaskPanelOrdersActivePendingRecentAndOlderCompletedWithinBudget(t *testing.T) {
+	app, eng := newTaskPanelTestApp(t, 80, 17) // TaskListV2-style budget: 3 entries.
+	now := time.Now()
+	addAppStateTask(eng, "4", "older completed", "completed", now.Add(-time.Minute))
+	addAppStateTask(eng, "2", "pending task", "pending", now.Add(-20*time.Second))
+	addAppStateTask(eng, "3", "recent completed", "completed", now.Add(-5*time.Second))
+	addAppStateTask(eng, "1", "active task", "in_progress", now.Add(-30*time.Second))
+
+	plain := stripANSIForTest(app.buildTaskPanelViewForTest())
+	assertContainsInOrder(t, plain, "active task", "pending task", "recent completed")
+	if strings.Contains(plain, "older completed") {
+		t.Fatalf("expected older completed task hidden when visible budget is exceeded, got %q", plain)
+	}
+}
+
+func TestTaskPanelHiddenSummaryWhenTasksExceedVisibleBudget(t *testing.T) {
+	app, eng := newTaskPanelTestApp(t, 80, 17) // TaskListV2-style budget: 3 entries.
+	now := time.Now()
+	addAppStateTask(eng, "1", "active task", "in_progress", now)
+	addAppStateTask(eng, "2", "pending task", "pending", now)
+	addAppStateTask(eng, "3", "visible completed", "completed", now)
+	addAppStateTask(eng, "4", "hidden pending", "pending", now)
+	addAppStateTask(eng, "5", "hidden completed", "completed", now.Add(-time.Minute))
+
+	plain := stripANSIForTest(app.buildTaskPanelViewForTest())
+	if !strings.Contains(plain, "+") || !strings.Contains(plain, "pending") || !strings.Contains(plain, "completed") {
+		t.Fatalf("expected hidden summary with hidden task counts, got %q", plain)
+	}
+}
+
+func TestTaskPanelScrollAndCloseKeysRemainStable(t *testing.T) {
+	app, eng := newTaskPanelTestApp(t, 80, 12)
+	for i := 1; i <= 8; i++ {
+		id := string(rune('0' + i))
+		addAppStateTask(eng, id, "task "+id, "pending", time.Now())
+	}
+	app.enterTaskPanel()
+
+	app.handleTaskPanelKey(tea.KeyMsg{Type: tea.KeyDown})
+	if app.taskPanelOffset != 1 {
+		t.Fatalf("expected down to increment task panel offset, got %d", app.taskPanelOffset)
+	}
+	app.handleTaskPanelKey(tea.KeyMsg{Type: tea.KeyUp})
+	if app.taskPanelOffset != 0 {
+		t.Fatalf("expected up to decrement task panel offset, got %d", app.taskPanelOffset)
+	}
+	app.handleTaskPanelKey(tea.KeyMsg{Type: tea.KeyCtrlT})
+	if app.state != StateChat {
+		t.Fatalf("expected ctrl+t to close task panel, state=%v", app.state)
+	}
+}
+
+func TestTaskPanelLongNarrowRenderingTruncatesSafely(t *testing.T) {
+	app, eng := newTaskPanelTestApp(t, 12, 12)
+	long := strings.Repeat("very-long-subject-", 8) + "终端"
+	addAppStateTask(eng, "1", long, "in_progress", time.Now())
+	eng.ObserveAppStateEvent(engine.QueryEvent{
+		Type: engine.EventTaskProgress,
+		TaskProgress: &engine.TaskProgressEvent{
+			TaskID:      "agent-long",
+			Description: long,
+			Summary:     strings.Repeat("summary-", 12) + "完成",
+			Usage:       engine.TaskProgressUsage{ToolUses: 2, TotalTokens: 1200, DurationMS: 2000},
+		},
+	})
+
+	plain := stripANSIForTest(app.buildTaskPanelViewForTest())
+	if !strings.Contains(plain, "...") {
+		t.Fatalf("expected narrow task panel to truncate long content safely, got %q", plain)
+	}
+}
+
+func newTaskPanelTestApp(t *testing.T, width, height int) (*App, *engine.QueryEngine) {
+	t.Helper()
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{CWD: t.TempDir()})
+	app := New(Config{Engine: eng, Model: "test-model"})
+	app.width = width
+	app.height = height
+	app.updateLayout()
+	return app, eng
+}
+
+func addAppStateTask(eng *engine.QueryEngine, id, subject, status string, updatedAt time.Time) {
+	eng.ObserveAppStateEvent(engine.QueryEvent{
+		Type: engine.EventTaskLifecycle,
+		TaskLifecycle: &engine.TaskLifecycleEvent{
+			Phase:     "updated",
+			TaskID:    id,
+			Subject:   subject,
+			Status:    status,
+			UpdatedAt: updatedAt,
+		},
+	})
+}
+
+func (a *App) buildTaskPanelViewForTest() string {
+	a.enterTaskPanel()
+	return a.renderTaskPanel()
+}
+
+func assertContainsInOrder(t *testing.T, s string, parts ...string) {
+	t.Helper()
+	pos := 0
+	for _, part := range parts {
+		idx := strings.Index(s[pos:], part)
+		if idx < 0 {
+			t.Fatalf("expected %q after offset %d in %q", part, pos, s)
+		}
+		pos += idx + len(part)
 	}
 }
