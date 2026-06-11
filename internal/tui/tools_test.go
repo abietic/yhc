@@ -93,13 +93,20 @@ func TestCommandModeShowsHintsInEditor(t *testing.T) {
 func TestTogglePlanModeUpdatesEngine(t *testing.T) {
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{CWD: t.TempDir()})
 	app := New(Config{Engine: eng, Model: "test-model"})
+	app.state = StateChat
 	app.togglePlanMode() // default → plan
 	if app.permMode != permission.ModePlan || eng.PermissionMode() != permission.ModePlan {
 		t.Fatalf("expected plan mode on, app=%v engine=%q", app.permMode, eng.PermissionMode())
 	}
-	app.togglePlanMode() // plan → bypassPermissions
+	app.togglePlanMode() // plan → shows bypass confirmation dialog
+	if app.state != StateBypassConfirm {
+		t.Fatalf("expected bypass confirm dialog, got state=%v", app.state)
+	}
+	// Simulate user accepting the confirmation
+	app.bypassConfirmIdx = 1 // "Yes, I accept the risks"
+	app.resolveBypassConfirm()
 	if app.permMode != permission.ModeBypassPermissions || eng.PermissionMode() != permission.ModeBypassPermissions {
-		t.Fatalf("expected bypass mode, app=%v engine=%q", app.permMode, eng.PermissionMode())
+		t.Fatalf("expected bypass mode after confirm, app=%v engine=%q", app.permMode, eng.PermissionMode())
 	}
 	app.togglePlanMode() // bypassPermissions → default
 	if app.permMode != permission.ModeDefault || eng.PermissionMode() != permission.ModeDefault {
