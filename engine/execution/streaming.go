@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -19,6 +20,13 @@ type StreamingToolExecutorConfig struct {
 	// GetInterruptBehavior returns "cancel" or "block" for a given tool name.
 	// If nil, all tools default to "cancel" on interrupt (current behavior).
 	GetInterruptBehavior func(toolName string) string
+	// ExecuteWithContext is the context-aware variant of Execute. When set, it
+	// is preferred over Execute and receives a context that is cancelled on
+	// sibling abort. This enables running tools to detect cancellation early.
+	ExecuteWithContext func(ctx context.Context, toolCall *schema.ToolCall) *ToolResult
+	// Ctx is the parent context for tool execution. Required for sibling
+	// cancellation to propagate. If nil, context.Background() is used.
+	Ctx context.Context
 }
 
 // StreamingToolExecutor tracks tool_use blocks observed during streaming and,
@@ -31,6 +39,7 @@ type StreamingToolExecutor struct {
 	index          map[string]int
 	discard        bool
 	execute        func(toolCall *schema.ToolCall) *ToolResult
+	executeWithCtx func(ctx context.Context, toolCall *schema.ToolCall) *ToolResult
 	isSafe         func(toolCall *schema.ToolCall) bool
 	maxConcurrency int
 	// bashErrored tracks whether a Bash tool has errored, triggering sibling abort.
@@ -39,6 +48,10 @@ type StreamingToolExecutor struct {
 	// getInterruptBehavior returns "cancel" or "block" for a tool.
 	// "block" tools complete naturally on interrupt; "cancel" tools get synthesized.
 	getInterruptBehavior func(toolName string) string
+	// siblingCtx is cancelled when a Bash sibling errors. All executing tools
+	// share this context so they can detect sibling cancellation.
+	siblingCtx    context.Context
+	siblingCancel context.CancelFunc
 }
 
 type toolStatus string
@@ -57,6 +70,10 @@ type trackedTool struct {
 	Result            *ToolResult
 	Status            toolStatus
 	IsConcurrencySafe bool
+	// cancelFunc cancels the context for an executing tool. Used for sibling
+	// cancellation so that running tools receive context.Canceled rather than
+	// running to completion when a Bash sibling errors.
+	cancelFunc context.CancelFunc
 }
 
 // ToolResult holds a completed tool execution result and related emitted
@@ -82,13 +99,21 @@ func NewStreamingToolExecutor(configs ...StreamingToolExecutorConfig) *Streaming
 	if maxConcurrency <= 0 {
 		maxConcurrency = maxStreamingToolUseConcurrency()
 	}
+	parentCtx := cfg.Ctx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	siblingCtx, siblingCancel := context.WithCancel(parentCtx)
 	exec := &StreamingToolExecutor{
 		tools:                make([]*trackedTool, 0),
 		index:                make(map[string]int),
 		execute:              cfg.Execute,
+		executeWithCtx:       cfg.ExecuteWithContext,
 		isSafe:               cfg.IsConcurrencySafe,
 		maxConcurrency:       maxConcurrency,
 		getInterruptBehavior: cfg.GetInterruptBehavior,
+		siblingCtx:           siblingCtx,
+		siblingCancel:        siblingCancel,
 	}
 	exec.cond = sync.NewCond(&exec.mu)
 	return exec
@@ -180,7 +205,7 @@ func (e *StreamingToolExecutor) GetRemainingResults(ctxDone bool) []*ToolResult 
 		}
 		return e.collectReadyResultsLocked(true)
 	}
-	if e.execute == nil {
+	if e.execute == nil && e.executeWithCtx == nil {
 		return e.collectReadyResultsLocked(true)
 	}
 	for {
@@ -298,7 +323,7 @@ func (e *StreamingToolExecutor) toolConcurrencySafe(toolCall *schema.ToolCall) b
 }
 
 func (e *StreamingToolExecutor) startRunnableLocked(force bool) {
-	if e.discard || e.execute == nil {
+	if e.discard || (e.execute == nil && e.executeWithCtx == nil) {
 		return
 	}
 	for _, tracked := range e.tools {
@@ -348,11 +373,23 @@ func (e *StreamingToolExecutor) startToolLocked(tracked *trackedTool) {
 	tracked.Status = toolStatusExecuting
 	toolID := tracked.ID
 	toolCall := cloneToolCall(tracked.ToolCall)
+
+	// Create a per-tool context derived from the sibling context so that
+	// cancelling siblingCtx propagates to all executing tools.
+	toolCtx, toolCancel := context.WithCancel(e.siblingCtx)
+	tracked.cancelFunc = toolCancel
+
 	go func() {
-		result := e.execute(toolCall)
+		var result *ToolResult
+		if e.executeWithCtx != nil {
+			result = e.executeWithCtx(toolCtx, toolCall)
+		} else if e.execute != nil {
+			result = e.execute(toolCall)
+		}
 		if result == nil {
 			result = newToolResult(toolID, toolCall.Function.Name, "tool execution returned no result", true)
 		}
+		toolCancel() // clean up per-tool context
 		e.finish(toolID, result)
 	}()
 }
@@ -378,10 +415,14 @@ func (e *StreamingToolExecutor) finish(toolID string, result *ToolResult) {
 	}
 	tracked.Result = normalizeToolResult(toolID, tracked.ToolCall, result)
 	tracked.Status = toolStatusCompleted
-	// Sibling abort on Bash error: cancel queued siblings when Bash fails.
+	tracked.cancelFunc = nil // context already cancelled in goroutine
+	// Sibling abort on Bash error: cancel queued siblings and signal executing
+	// siblings via siblingCtx cancellation when Bash fails.
 	// Only Bash errors trigger this (mirrors TS StreamingToolExecutor.ts:359-364).
 	if tracked.Result.IsError && tracked.Result.ToolName == "Bash" && !e.bashErrored {
 		e.bashErrored = true
+		// Cancel the shared sibling context — executing tools that check ctx will observe cancellation.
+		e.siblingCancel()
 		e.synthesizeQueuedSiblingsLocked(tracked.Result.ToolName)
 	}
 	e.cond.Broadcast()
@@ -490,6 +531,15 @@ func (e *StreamingToolExecutor) Discard() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.discard = true
+	// Cancel sibling context to signal all executing tools.
+	e.siblingCancel()
+	// Cancel any individual tool contexts still active.
+	for _, tracked := range e.tools {
+		if tracked != nil && tracked.cancelFunc != nil {
+			tracked.cancelFunc()
+			tracked.cancelFunc = nil
+		}
+	}
 	e.tools = nil
 	e.index = make(map[string]int)
 	e.cond.Broadcast()
