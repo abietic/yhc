@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textarea"
@@ -38,8 +39,9 @@ const (
 	StateChat AppState = iota
 	StatePermission
 	StateResume
-	StateExpand    // dedicated scrollable expand view
-	StateTaskPanel // scrollable task panel (all tasks from AppState)
+	StateExpand      // dedicated scrollable expand view
+	StateTaskPanel   // scrollable task panel (all tasks from AppState)
+	StateCostWarning // cost threshold warning dialog
 )
 
 type InputMode int
@@ -62,7 +64,7 @@ type App struct {
 	inputMode       InputMode
 	permMode        permission.Mode
 	commandHints    []*commands.Command
-	commandHintIdx  int // -1 = no selection, 0..len-1 = selected hint
+	commandHintIdx  int      // -1 = no selection, 0..len-1 = selected hint
 	fileHints       []string // file path completions
 	fileHintIdx     int      // -1 = no selection
 	commandRegistry *commands.Registry
@@ -88,9 +90,9 @@ type App struct {
 	pendingCommandAction commands.CommandAction
 
 	// Spinner
-	spinnerCount int
-	spinnerState SpinnerState
-	hookStatus   string // non-empty when a hook is running (shown as spinner text)
+	spinnerCount       int
+	spinnerState       SpinnerState
+	hookStatus         string // non-empty when a hook is running (shown as spinner text)
 	classifierChecking string // non-empty when auto-classifier is evaluating (tool name)
 
 	// Task tree (sub-agent progress)
@@ -111,6 +113,9 @@ type App struct {
 	// Notification toast
 	toastMsg  string
 	toastTime time.Time // when toast was shown; auto-clears after toastDuration
+
+	// Cost threshold dialog (one-shot per session)
+	costDialogShown bool
 
 	// Expand view state
 	expandContent string   // full expanded content
@@ -353,6 +358,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.eventChan = nil
 		a.cancelFn = nil
 		a.chat.FinishAssistant()
+		a.checkCostThreshold()
 		return a, nil
 
 	case permissionRequestMsg:
@@ -459,6 +465,8 @@ func (a *App) View() string {
 		view = a.dialog.Overlay(view, a.width, a.height)
 	} else if a.state == StateResume {
 		view = a.resume.Overlay(view, a.width, a.height)
+	} else if a.state == StateCostWarning {
+		view = a.costDialogOverlay(view)
 	}
 
 	return view
@@ -530,6 +538,12 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// Task panel handles its own keys
 	if a.state == StateTaskPanel {
 		return a.handleTaskPanelKey(msg)
+	}
+
+	// Cost warning dialog — dismiss with any key
+	if a.state == StateCostWarning {
+		a.state = StateChat
+		return nil
 	}
 
 	switch {
@@ -1395,6 +1409,78 @@ func (a *App) sessionCost() string {
 	return fmt.Sprintf("$%.2f", cost)
 }
 
+// costThresholdUSD is the session cost at which a warning dialog is shown.
+const costThresholdUSD = 5.0
+
+// checkCostThreshold shows the cost warning dialog if the session cost
+// exceeds the threshold and the dialog hasn't been shown yet this session.
+func (a *App) checkCostThreshold() {
+	if a.costDialogShown || a.engine == nil {
+		return
+	}
+	cost := a.sessionCostUSD()
+	if cost >= costThresholdUSD {
+		a.costDialogShown = true
+		a.state = StateCostWarning
+	}
+}
+
+// sessionCostUSD returns the estimated session cost in USD (same formula as sessionCost).
+func (a *App) sessionCostUSD() float64 {
+	if a.engine == nil {
+		return 0
+	}
+	input, output := a.engine.GetTotalUsage()
+	if input == 0 && output == 0 {
+		msgs := a.engine.GetMessages()
+		var inputChars, outputChars int
+		for _, msg := range msgs {
+			if msg == nil {
+				continue
+			}
+			switch msg.Role {
+			case "user", "system", "tool":
+				inputChars += len(msg.Content)
+			case "assistant":
+				outputChars += len(msg.Content)
+				for _, tc := range msg.ToolCalls {
+					outputChars += len(tc.Function.Arguments) + len(tc.Function.Name)
+				}
+			}
+		}
+		input = (inputChars + 3) / 4
+		output = (outputChars + 3) / 4
+	}
+	return float64(input)*3.0/1_000_000 + float64(output)*15.0/1_000_000
+}
+
+// costDialogOverlay renders the cost threshold warning as a centered overlay.
+func (a *App) costDialogOverlay(base string) string {
+	dialogWidth := a.width - 10
+	if dialogWidth > 60 {
+		dialogWidth = 60
+	}
+	if dialogWidth < 40 {
+		dialogWidth = 40
+	}
+
+	cost := a.sessionCost()
+	lines := []string{
+		a.styles.DialogTitle.Render("Cost Warning"),
+		"",
+		fmt.Sprintf("You've spent %s on API calls this session.", cost),
+		"",
+		a.styles.Subtle.Render("Monitor your spending and set budget limits"),
+		a.styles.Subtle.Render("with the /cost command."),
+		"",
+		strings.Repeat("─", dialogWidth-4),
+		a.styles.DialogHelp.Render("Press any key to dismiss"),
+	}
+
+	dialog := a.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(lines, "\n"))
+	return overlayCentered(base, dialog, a.width, a.height)
+}
+
 // backgroundTaskCount returns the number of non-done active tasks (sub-agents).
 func (a *App) backgroundTaskCount() int {
 	count := 0
@@ -2258,42 +2344,14 @@ func (a *App) buildTaskPanelLines() []string {
 	lines = append(lines, a.styles.Bold.Render("  Task Panel")+" "+a.styles.Subtle.Render("(ctrl+t to close)"))
 	lines = append(lines, "")
 
-	// Pull tasks from engine AppState
-	var tasks []engine.AppStateTask
+	// Pull tasks from engine AppState as the task panel's source of truth.
+	// TUI-local activeTasks continue to drive the inline task tree only; the
+	// dedicated Ctrl+T panel intentionally remains a read-only AppState view.
+	tasks := make([]engine.AppStateTask, 0)
 	if a.engine != nil {
 		snap := a.engine.AppStateSnapshot()
 		for _, id := range sortedTaskIDs(snap.Tasks) {
 			tasks = append(tasks, snap.Tasks[id])
-		}
-	}
-
-	// Also include TUI-local activeTasks not yet in AppState
-	for _, entry := range a.activeTasks {
-		found := false
-		for _, t := range tasks {
-			if t.SourceID == entry.taskID {
-				found = true
-				break
-			}
-		}
-		if !found {
-			tasks = append(tasks, engine.AppStateTask{
-				ID:          entry.taskID,
-				Kind:        engine.AppStateTaskLocalAgent,
-				SourceID:    entry.taskID,
-				Subject:     entry.description,
-				ActiveForm:  entry.activeForm,
-				Status:      entry.status,
-				Owner:       entry.owner,
-				ToolUseID:   entry.toolUseID,
-				Progress: engine.AppStateTaskProgress{
-					ToolUses:     entry.toolUses,
-					TotalTokens:  entry.totalTokens,
-					DurationMS:   entry.durationMS,
-					LastToolName: entry.lastTool,
-					Summary:      entry.summary,
-				},
-			})
 		}
 	}
 
@@ -2302,41 +2360,34 @@ func (a *App) buildTaskPanelLines() []string {
 		return lines
 	}
 
-	// Group by status: running/in_progress first, then pending, then completed
-	var running, pending, completed []engine.AppStateTask
-	for _, t := range tasks {
-		switch t.Status {
-		case "running", "in_progress":
-			running = append(running, t)
-		case "pending", "":
-			pending = append(pending, t)
-		default:
-			completed = append(completed, t)
-		}
-	}
+	visible, hidden := boundedTaskPanelTasks(tasks, taskPanelVisibleBudget(a.height), time.Now())
+	sections := taskPanelSections(visible)
 
-	if len(running) > 0 {
-		lines = append(lines, a.styles.ToolRunning.Render("  ● Active")+" "+a.styles.Subtle.Render(fmt.Sprintf("(%d)", len(running))))
+	if len(sections.active) > 0 {
+		lines = append(lines, a.styles.ToolRunning.Render("  ● Active")+" "+a.styles.Subtle.Render(fmt.Sprintf("(%d)", len(sections.active))))
 		lines = append(lines, "")
-		for _, t := range running {
+		for _, t := range sections.active {
 			lines = append(lines, a.renderTaskPanelEntry(t)...)
 		}
 	}
 
-	if len(pending) > 0 {
-		lines = append(lines, a.styles.Subtle.Render("  ○ Pending")+" "+a.styles.Subtle.Render(fmt.Sprintf("(%d)", len(pending))))
+	if len(sections.pending) > 0 {
+		lines = append(lines, a.styles.Subtle.Render("  ○ Pending")+" "+a.styles.Subtle.Render(fmt.Sprintf("(%d)", len(sections.pending))))
 		lines = append(lines, "")
-		for _, t := range pending {
+		for _, t := range sections.pending {
 			lines = append(lines, a.renderTaskPanelEntry(t)...)
 		}
 	}
 
-	if len(completed) > 0 {
-		lines = append(lines, a.styles.ToolSuccess.Render("  ✓ Completed")+" "+a.styles.Subtle.Render(fmt.Sprintf("(%d)", len(completed))))
+	if len(sections.terminal) > 0 {
+		lines = append(lines, a.styles.ToolSuccess.Render("  ✓ Terminal")+" "+a.styles.Subtle.Render(fmt.Sprintf("(%d)", len(sections.terminal))))
 		lines = append(lines, "")
-		for _, t := range completed {
+		for _, t := range sections.terminal {
 			lines = append(lines, a.renderTaskPanelEntry(t)...)
 		}
+	}
+	if summary := hiddenTaskPanelSummary(hidden); summary != "" {
+		lines = append(lines, a.styles.Subtle.Render(truncateTaskPanelText("  "+summary, a.layout.width)))
 	}
 
 	return lines
@@ -2377,7 +2428,8 @@ func (a *App) renderTaskPanelEntry(t engine.AppStateTask) []string {
 		kindLabel = a.styles.Subtle.Render("[task] ")
 	}
 
-	lines = append(lines, fmt.Sprintf("    %s %s%s", icon, kindLabel, subject))
+	entryWidth := a.taskPanelContentWidth()
+	lines = append(lines, truncateTaskPanelText(fmt.Sprintf("    %s %s%s", icon, kindLabel, subject), entryWidth))
 
 	// Progress details
 	var details []string
@@ -2399,19 +2451,219 @@ func (a *App) renderTaskPanelEntry(t engine.AppStateTask) []string {
 	}
 
 	if len(details) > 0 {
-		lines = append(lines, a.styles.Subtle.Render("      "+strings.Join(details, " · ")))
+		detail := truncateTaskPanelText("      "+strings.Join(details, " · "), entryWidth)
+		lines = append(lines, a.styles.Subtle.Render(detail))
 	}
 	if t.Progress.Summary != "" {
-		summary := t.Progress.Summary
-		maxLen := a.layout.width - 8
-		if maxLen > 0 && len(summary) > maxLen {
-			summary = summary[:maxLen-3] + "..."
-		}
-		lines = append(lines, a.styles.Subtle.Render("      "+summary))
+		summary := truncateTaskPanelText("      "+t.Progress.Summary, entryWidth)
+		lines = append(lines, a.styles.Subtle.Render(summary))
 	}
 
 	lines = append(lines, "") // blank line between entries
 	return lines
+}
+
+const taskPanelRecentCompletedTTL = 30 * time.Second
+
+type taskPanelSectionGroups struct {
+	active   []engine.AppStateTask
+	pending  []engine.AppStateTask
+	terminal []engine.AppStateTask
+}
+
+func taskPanelVisibleBudget(height int) int {
+	if height <= 10 {
+		return 0
+	}
+	budget := height - 14
+	if budget < 3 {
+		budget = 3
+	}
+	if budget > 10 {
+		budget = 10
+	}
+	return budget
+}
+
+func boundedTaskPanelTasks(tasks []engine.AppStateTask, visibleBudget int, now time.Time) ([]engine.AppStateTask, []engine.AppStateTask) {
+	ordered := append([]engine.AppStateTask(nil), tasks...)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return compareTaskPanelPriority(ordered[i], ordered[j], now) < 0
+	})
+	if visibleBudget <= 0 {
+		return nil, ordered
+	}
+	if len(ordered) <= visibleBudget {
+		return ordered, nil
+	}
+	return ordered[:visibleBudget], ordered[visibleBudget:]
+}
+
+func compareTaskPanelPriority(a, b engine.AppStateTask, now time.Time) int {
+	if pa, pb := taskPanelPriority(a, now), taskPanelPriority(b, now); pa != pb {
+		return pa - pb
+	}
+	return compareAppStateTaskID(a, b)
+}
+
+func taskPanelPriority(t engine.AppStateTask, now time.Time) int {
+	switch {
+	case isActiveTaskPanelStatus(t.Status):
+		return 0
+	case isPendingTaskPanelStatus(t.Status):
+		return 1
+	case isRecentCompletedTaskPanelTask(t, now):
+		return 2
+	case isTerminalTaskPanelStatus(t.Status):
+		return 3
+	default:
+		return 4
+	}
+}
+
+func taskPanelSections(tasks []engine.AppStateTask) taskPanelSectionGroups {
+	var sections taskPanelSectionGroups
+	for _, task := range tasks {
+		switch {
+		case isActiveTaskPanelStatus(task.Status):
+			sections.active = append(sections.active, task)
+		case isPendingTaskPanelStatus(task.Status):
+			sections.pending = append(sections.pending, task)
+		default:
+			sections.terminal = append(sections.terminal, task)
+		}
+	}
+	return sections
+}
+
+func hiddenTaskPanelSummary(tasks []engine.AppStateTask) string {
+	if len(tasks) == 0 {
+		return ""
+	}
+	var active, pending, terminal int
+	for _, task := range tasks {
+		switch {
+		case isActiveTaskPanelStatus(task.Status):
+			active++
+		case isPendingTaskPanelStatus(task.Status):
+			pending++
+		default:
+			terminal++
+		}
+	}
+	parts := make([]string, 0, 3)
+	if active > 0 {
+		parts = append(parts, fmt.Sprintf("%d in progress", active))
+	}
+	if pending > 0 {
+		parts = append(parts, fmt.Sprintf("%d pending", pending))
+	}
+	if terminal > 0 {
+		parts = append(parts, fmt.Sprintf("%d completed", terminal))
+	}
+	return "… +" + strings.Join(parts, ", ")
+}
+
+func compareAppStateTaskID(a, b engine.AppStateTask) int {
+	aID := firstTaskPanelNonEmpty(a.SourceID, a.ID)
+	bID := firstTaskPanelNonEmpty(b.SourceID, b.ID)
+	if ai, aOK := parseTaskPanelNumericID(aID); aOK {
+		if bi, bOK := parseTaskPanelNumericID(bID); bOK {
+			if ai < bi {
+				return -1
+			}
+			if ai > bi {
+				return 1
+			}
+		}
+	}
+	return strings.Compare(aID, bID)
+}
+
+func parseTaskPanelNumericID(id string) (int, bool) {
+	var value int
+	if id == "" {
+		return 0, false
+	}
+	for _, r := range id {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+		value = value*10 + int(r-'0')
+	}
+	return value, true
+}
+
+func isActiveTaskPanelStatus(status string) bool {
+	switch strings.TrimSpace(status) {
+	case "running", "in_progress":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPendingTaskPanelStatus(status string) bool {
+	switch strings.TrimSpace(status) {
+	case "", "pending":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTerminalTaskPanelStatus(status string) bool {
+	switch strings.TrimSpace(status) {
+	case "completed", "failed", "aborted", "killed":
+		return true
+	default:
+		return false
+	}
+}
+
+func isRecentCompletedTaskPanelTask(t engine.AppStateTask, now time.Time) bool {
+	if strings.TrimSpace(t.Status) != "completed" {
+		return false
+	}
+	completedAt := t.CompletedAt
+	if completedAt.IsZero() {
+		completedAt = t.UpdatedAt
+	}
+	if completedAt.IsZero() {
+		return false
+	}
+	return now.Sub(completedAt) < taskPanelRecentCompletedTTL
+}
+
+func firstTaskPanelNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+func (a *App) taskPanelContentWidth() int {
+	width := a.layout.width
+	if width <= 0 {
+		width = a.width
+	}
+	if width <= 0 {
+		return 20
+	}
+	return width
+}
+
+func truncateTaskPanelText(s string, max int) string {
+	if max <= 0 || utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	if max <= 3 {
+		return strings.Repeat(".", max)
+	}
+	runes := []rune(s)
+	return string(runes[:max-3]) + "..."
 }
 
 func (a *App) handleTaskPanelKey(msg tea.KeyMsg) tea.Cmd {
