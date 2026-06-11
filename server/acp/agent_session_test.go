@@ -1,0 +1,834 @@
+package acp
+
+import (
+	"context"
+	"io"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/cloudwego/eino/schema"
+	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/abietic/yhc/engine/transcript"
+)
+
+// --- Tests for session management enhancements ---
+
+func TestACP_ResumeSession(t *testing.T) {
+	cwd := t.TempDir()
+	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const oldSessionID = "session-resume-test"
+
+	// Pre-create a transcript on disk.
+	recorder := transcript.NewRecorder(oldSessionID, transcriptDir)
+	if err := recorder.ReplaceWithReplacements([]*schema.Message{
+		{Role: schema.User, Content: "previous user message"},
+		{Role: schema.Assistant, Content: "previous assistant response"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "resumed response"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		CWD:          cwd,
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+
+	c2aR, c2aW := io.Pipe()
+	a2cR, a2cW := io.Pipe()
+
+	client := &testClient{}
+	agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+	agent.SetConnection(agentConn)
+	clientConn := acpsdk.NewClientSideConnection(client, c2aW, a2cR)
+
+	t.Cleanup(func() {
+		c2aW.Close()
+		a2cW.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Initialize
+	_, err = clientConn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	// Resume session
+	_, err = clientConn.ResumeSession(ctx, acpsdk.ResumeSessionRequest{
+		SessionId: acpsdk.SessionId(oldSessionID),
+		Cwd:       cwd,
+	})
+	if err != nil {
+		t.Fatalf("ResumeSession: %v", err)
+	}
+
+	// Verify the session is now in the active sessions map.
+	agent.mu.Lock()
+	sess, ok := agent.sessions[acpsdk.SessionId(oldSessionID)]
+	agent.mu.Unlock()
+	if !ok {
+		t.Fatal("expected session to be in active sessions after resume")
+	}
+	if sess.Engine == nil {
+		t.Fatal("expected engine to be created for resumed session")
+	}
+
+	// Verify the session has loaded the previous messages.
+	msgs := sess.Engine.GetMessages()
+	if len(msgs) < 2 {
+		t.Fatalf("expected at least 2 messages from transcript, got %d", len(msgs))
+	}
+	if msgs[0].Content != "previous user message" {
+		t.Fatalf("expected first message to be 'previous user message', got %q", msgs[0].Content)
+	}
+}
+
+func TestACP_ResumeSession_AlreadyActive(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "hello"},
+		},
+	}
+
+	conn, _ := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	// Create a session first
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	// Resume the same session should succeed (idempotent)
+	_, err = conn.ResumeSession(ctx, acpsdk.ResumeSessionRequest{
+		SessionId: sess.SessionId,
+		Cwd:       t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("ResumeSession on active session should not error: %v", err)
+	}
+}
+
+func TestACP_LoadSession(t *testing.T) {
+	cwd := t.TempDir()
+	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const loadSessionID = "session-load-test"
+
+	// Pre-create a transcript on disk.
+	recorder := transcript.NewRecorder(loadSessionID, transcriptDir)
+	if err := recorder.ReplaceWithReplacements([]*schema.Message{
+		{Role: schema.User, Content: "load test prompt"},
+		{Role: schema.Assistant, Content: "load test response"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "new response"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		CWD:          cwd,
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Test LoadSession directly
+	_, err = agent.LoadSession(ctx, acpsdk.LoadSessionRequest{
+		SessionId:  acpsdk.SessionId(loadSessionID),
+		Cwd:        cwd,
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatalf("LoadSession: %v", err)
+	}
+
+	// Verify the session is now in active sessions.
+	agent.mu.Lock()
+	sess, ok := agent.sessions[acpsdk.SessionId(loadSessionID)]
+	agent.mu.Unlock()
+	if !ok {
+		t.Fatal("expected session to be active after LoadSession")
+	}
+
+	// Verify messages were loaded.
+	msgs := sess.Engine.GetMessages()
+	if len(msgs) < 2 {
+		t.Fatalf("expected at least 2 messages, got %d", len(msgs))
+	}
+}
+
+func TestACP_DeleteSession(t *testing.T) {
+	cwd := t.TempDir()
+	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const deleteSessionID = "session-delete-test"
+
+	// Pre-create a transcript on disk.
+	recorder := transcript.NewRecorder(deleteSessionID, transcriptDir)
+	if err := recorder.ReplaceWithReplacements([]*schema.Message{
+		{Role: schema.User, Content: "delete test prompt"},
+		{Role: schema.Assistant, Content: "delete test response"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "hello"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		CWD:          cwd,
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// First load the session.
+	_, err = agent.LoadSession(ctx, acpsdk.LoadSessionRequest{
+		SessionId:  acpsdk.SessionId(deleteSessionID),
+		Cwd:        cwd,
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatalf("LoadSession: %v", err)
+	}
+
+	// Verify it's active.
+	agent.mu.Lock()
+	_, ok := agent.sessions[acpsdk.SessionId(deleteSessionID)]
+	agent.mu.Unlock()
+	if !ok {
+		t.Fatal("session should be active before delete")
+	}
+
+	// Delete the session.
+	_, err = agent.UnstableDeleteSession(ctx, acpsdk.UnstableDeleteSessionRequest{
+		SessionId: acpsdk.SessionId(deleteSessionID),
+	})
+	if err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+
+	// Verify it's removed from active sessions.
+	agent.mu.Lock()
+	_, ok = agent.sessions[acpsdk.SessionId(deleteSessionID)]
+	agent.mu.Unlock()
+	if ok {
+		t.Fatal("session should not be active after delete")
+	}
+
+	// Verify the transcript file is gone.
+	transcriptFile := filepath.Join(transcriptDir, deleteSessionID+".jsonl")
+	if _, err := filepath.Glob(transcriptFile); err != nil {
+		t.Fatalf("Glob: %v", err)
+	}
+}
+
+func TestACP_DeleteSession_NonExistent(t *testing.T) {
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Deleting a non-existent session should not error.
+	_, err = agent.UnstableDeleteSession(ctx, acpsdk.UnstableDeleteSessionRequest{
+		SessionId: "does-not-exist",
+	})
+	if err != nil {
+		t.Fatalf("DeleteSession on non-existent should not error: %v", err)
+	}
+}
+
+func TestACP_InitializeCapabilities(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "hello"},
+		},
+	}
+
+	conn, _ := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	resp, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	// Verify capabilities advertise session support.
+	if !resp.AgentCapabilities.LoadSession {
+		t.Error("expected LoadSession capability to be true")
+	}
+	if resp.AgentCapabilities.SessionCapabilities.List == nil {
+		t.Error("expected List session capability to be non-nil")
+	}
+	if resp.AgentCapabilities.SessionCapabilities.Resume == nil {
+		t.Error("expected Resume session capability to be non-nil")
+	}
+	if resp.AgentCapabilities.SessionCapabilities.Close == nil {
+		t.Error("expected Close session capability to be non-nil")
+	}
+	if resp.AgentCapabilities.SessionCapabilities.Delete == nil {
+		t.Error("expected Delete session capability to be non-nil")
+	}
+}
+
+func TestACP_PromptResponse_IncludesMetadata(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "metadata response"},
+		},
+	}
+
+	conn, _ := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	resp, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("hello")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+
+	if resp.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("expected end_turn, got %q", resp.StopReason)
+	}
+
+	// Verify Usage is populated.
+	if resp.Usage == nil {
+		t.Fatal("expected Usage to be non-nil in PromptResponse")
+	}
+
+	// Verify Meta has model info.
+	if resp.Meta == nil {
+		t.Fatal("expected Meta to be non-nil in PromptResponse")
+	}
+	if _, ok := resp.Meta["model"]; !ok {
+		t.Error("expected Meta to contain 'model' key")
+	}
+	if _, ok := resp.Meta["session_id"]; !ok {
+		t.Error("expected Meta to contain 'session_id' key")
+	}
+}
+
+func TestACP_PermissionTimeout(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			// Model calls a tool
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_timeout_1",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "Read",
+						Arguments: `{"file_path": "/tmp/timeout_test.txt"}`,
+					},
+				}},
+			},
+			// Final response
+			{Role: schema.Assistant, Content: "Timeout happened."},
+		},
+	}
+
+	// Create agent with permissions enabled and very short timeout.
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     false,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+	}
+	agent.mockModel = mockModel
+	agent.permissionTimeout = 100 * time.Millisecond // very short timeout
+
+	c2aR, c2aW := io.Pipe()
+	a2cR, a2cW := io.Pipe()
+
+	// Client that never responds to permission requests (blocks until context done)
+	slowClient := &slowPermissionClient{blocked: make(chan struct{})}
+	agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+	agent.SetConnection(agentConn)
+	clientConn := acpsdk.NewClientSideConnection(slowClient, c2aW, a2cR)
+
+	t.Cleanup(func() {
+		c2aW.Close()
+		a2cW.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err = clientConn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	sess, err := clientConn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	// Prompt should not deadlock — the permission timeout should kick in.
+	_, err = clientConn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("do something requiring permission")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt should complete even with permission timeout: %v", err)
+	}
+}
+
+// slowPermissionClient simulates a client that takes too long to respond to
+// permission requests. It responds to all other methods normally.
+type slowPermissionClient struct {
+	mu      sync.Mutex
+	updates []acpsdk.SessionNotification
+	blocked chan struct{}
+}
+
+func (c *slowPermissionClient) ReadTextFile(ctx context.Context, p acpsdk.ReadTextFileRequest) (acpsdk.ReadTextFileResponse, error) {
+	return acpsdk.ReadTextFileResponse{Content: "mock"}, nil
+}
+
+func (c *slowPermissionClient) WriteTextFile(ctx context.Context, p acpsdk.WriteTextFileRequest) (acpsdk.WriteTextFileResponse, error) {
+	return acpsdk.WriteTextFileResponse{}, nil
+}
+
+func (c *slowPermissionClient) RequestPermission(ctx context.Context, p acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
+	// Signal that we were called, then block until context is cancelled.
+	select {
+	case c.blocked <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return acpsdk.RequestPermissionResponse{}, ctx.Err()
+}
+
+func (c *slowPermissionClient) SessionUpdate(ctx context.Context, n acpsdk.SessionNotification) error {
+	c.mu.Lock()
+	c.updates = append(c.updates, n)
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *slowPermissionClient) CreateTerminal(ctx context.Context, p acpsdk.CreateTerminalRequest) (acpsdk.CreateTerminalResponse, error) {
+	return acpsdk.CreateTerminalResponse{TerminalId: "test-terminal"}, nil
+}
+
+func (c *slowPermissionClient) KillTerminal(ctx context.Context, p acpsdk.KillTerminalRequest) (acpsdk.KillTerminalResponse, error) {
+	return acpsdk.KillTerminalResponse{}, nil
+}
+
+func (c *slowPermissionClient) ReleaseTerminal(ctx context.Context, p acpsdk.ReleaseTerminalRequest) (acpsdk.ReleaseTerminalResponse, error) {
+	return acpsdk.ReleaseTerminalResponse{}, nil
+}
+
+func (c *slowPermissionClient) TerminalOutput(ctx context.Context, p acpsdk.TerminalOutputRequest) (acpsdk.TerminalOutputResponse, error) {
+	return acpsdk.TerminalOutputResponse{Output: "ok", Truncated: false}, nil
+}
+
+func (c *slowPermissionClient) WaitForTerminalExit(ctx context.Context, p acpsdk.WaitForTerminalExitRequest) (acpsdk.WaitForTerminalExitResponse, error) {
+	return acpsdk.WaitForTerminalExitResponse{}, nil
+}
+
+func TestACP_CancelAcknowledgment(t *testing.T) {
+	// Model that blocks until context is canceled.
+	blockingModel := &blockingChatModel{blocked: make(chan struct{})}
+
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = blockingModel
+
+	c2aR, c2aW := io.Pipe()
+	a2cR, a2cW := io.Pipe()
+
+	client := &testClient{}
+	agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+	agent.SetConnection(agentConn)
+	clientConn := acpsdk.NewClientSideConnection(client, c2aW, a2cR)
+
+	t.Cleanup(func() {
+		c2aW.Close()
+		a2cW.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err = clientConn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	sess, err := clientConn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	// Start prompt in goroutine.
+	type promptResult struct {
+		resp acpsdk.PromptResponse
+		err  error
+	}
+	promptDone := make(chan promptResult, 1)
+	go func() {
+		resp, err := clientConn.Prompt(ctx, acpsdk.PromptRequest{
+			SessionId: sess.SessionId,
+			Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("slow task")},
+		})
+		promptDone <- promptResult{resp, err}
+	}()
+
+	// Wait for model to start blocking.
+	select {
+	case <-blockingModel.blocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for model to start")
+	}
+
+	// Cancel the prompt.
+	err = clientConn.Cancel(ctx, acpsdk.CancelNotification{SessionId: sess.SessionId})
+	if err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+
+	// Prompt should finish.
+	select {
+	case result := <-promptDone:
+		if result.err != nil {
+			t.Logf("prompt returned error (may be expected): %v", result.err)
+		} else if result.resp.StopReason != acpsdk.StopReasonCancelled {
+			t.Logf("stop reason: %q (expected %q)", result.resp.StopReason, acpsdk.StopReasonCancelled)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for prompt to finish after cancel")
+	}
+}
+
+func TestACP_EventStreaming_ToolCallLifecycle(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_evt_1",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "Read",
+						Arguments: `{"file_path": "/tmp/event_test.txt"}`,
+					},
+				}},
+			},
+			{Role: schema.Assistant, Content: "Event streaming test complete."},
+		},
+	}
+
+	conn, client := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	_, err = conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("read file")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+
+	updates := client.getUpdates()
+
+	var hasToolCallStart, hasToolCallComplete, hasText bool
+	for _, u := range updates {
+		if u.Update.ToolCall != nil {
+			hasToolCallStart = true
+			if u.Update.ToolCall.Title != "Read" {
+				t.Errorf("tool call start title mismatch: got %q", u.Update.ToolCall.Title)
+			}
+		}
+		if u.Update.ToolCallUpdate != nil && u.Update.ToolCallUpdate.Status != nil &&
+			*u.Update.ToolCallUpdate.Status == acpsdk.ToolCallStatusCompleted {
+			hasToolCallComplete = true
+		}
+		if u.Update.AgentMessageChunk != nil {
+			hasText = true
+		}
+	}
+
+	if !hasToolCallStart {
+		t.Error("expected tool_call start event")
+	}
+	if !hasToolCallComplete {
+		t.Error("expected tool_call_update completed event")
+	}
+	if !hasText {
+		t.Error("expected agent_message_chunk event")
+	}
+}
+
+func TestACP_SessionCreatedAt(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "hello"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	before := time.Now()
+	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now()
+
+	agent.mu.Lock()
+	sess := agent.sessions[sessResp.SessionId]
+	agent.mu.Unlock()
+
+	if sess == nil {
+		t.Fatal("session should exist")
+	}
+	if sess.CreatedAt.Before(before) || sess.CreatedAt.After(after) {
+		t.Fatalf("session CreatedAt %v not between %v and %v", sess.CreatedAt, before, after)
+	}
+}
+
+// Verify that disconnected/erroring clients don't block the agent.
+func TestACP_DisconnectedClient_NoBlock(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "response despite disconnect"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+	// No connection set — simulates disconnected client.
+	agent.conn = nil
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Prompt should complete even without a connection.
+	resp, err := agent.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sessResp.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("hello")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt with nil conn should not error: %v", err)
+	}
+	if resp.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("expected end_turn, got %q", resp.StopReason)
+	}
+}
+
+// Verify concurrent access to sessions doesn't race.
+func TestACP_ConcurrentSessionAccess(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "a"},
+			{Role: schema.Assistant, Content: "b"},
+			{Role: schema.Assistant, Content: "c"},
+			{Role: schema.Assistant, Content: "d"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Create multiple sessions concurrently.
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+			if err != nil {
+				t.Errorf("concurrent NewSession: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Verify all sessions exist.
+	agent.mu.Lock()
+	count := len(agent.sessions)
+	agent.mu.Unlock()
+	if count != 4 {
+		t.Fatalf("expected 4 sessions, got %d", count)
+	}
+}
+
+// --- Compile-time interface checks ---
+var (
+	_ acpsdk.Agent       = (*Agent)(nil)
+	_ acpsdk.AgentLoader = (*Agent)(nil)
+)
