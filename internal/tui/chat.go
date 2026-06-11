@@ -487,6 +487,23 @@ func (c *ChatView) ScrollToBottom() {
 	c.viewDirty = true
 }
 
+// ScrollToItem scrolls the view so that the item at the given index is visible.
+func (c *ChatView) ScrollToItem(idx int) {
+	if idx < 0 || idx >= len(c.items) {
+		return
+	}
+	c.follow = false
+	c.offsetIdx = idx
+	c.offsetLine = 0
+	c.scrollAwayCount = len(c.items)
+	c.viewDirty = true
+}
+
+// Items returns the chat items slice for external iteration (e.g. search).
+func (c *ChatView) Items() []ChatItem {
+	return c.items
+}
+
 // ToggleExpand toggles expansion of the last tool item.
 func (c *ChatView) ToggleExpand() {
 	for i := len(c.items) - 1; i >= 0; i-- {

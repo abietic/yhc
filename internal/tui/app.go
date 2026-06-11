@@ -44,6 +44,7 @@ const (
 	StateTaskPanel   // scrollable task panel (all tasks from AppState)
 	StateCostWarning // cost threshold warning dialog
 	StateHelp        // help overlay showing keybindings and commands
+	StateSearch      // search overlay for finding text in conversation
 )
 
 type InputMode int
@@ -79,6 +80,7 @@ type App struct {
 	dialog   *PermissionDialog
 	resume   *ResumeDialog
 	help     *HelpOverlay
+	search   *SearchOverlay
 
 	// Engine
 	engine    *engine.QueryEngine
@@ -186,6 +188,7 @@ func New(cfg Config) *App {
 		dialog:          NewPermissionDialog(styles),
 		resume:          NewResumeDialog(styles),
 		help:            NewHelpOverlay(styles),
+		search:          NewSearchOverlay(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
 		activeTasks:     make(map[string]*taskEntry),
@@ -420,6 +423,11 @@ func (a *App) View() string {
 		return "Initializing..."
 	}
 
+	// Terminal too small — show a styled message instead of the normal view.
+	if a.width < minTermWidth || a.height < minTermHeight {
+		return a.renderWindowTooSmall()
+	}
+
 	// Welcome screen: full-screen logo on fresh sessions
 	if a.state == StateWelcome {
 		return a.renderWelcomeView()
@@ -437,6 +445,11 @@ func (a *App) View() string {
 		// Header line: product name · model · cwd
 		sections = append(sections, a.renderHeader())
 
+
+			// Search bar (when active, renders between header and chat)
+			if a.state == StateSearch {
+				sections = append(sections, a.search.Render(a.layout.width))
+			}
 		// Chat area
 		sections = append(sections, a.chat.Render(a.layout.width, a.layout.chatHeight))
 
@@ -488,6 +501,34 @@ func (a *App) View() string {
 	}
 
 	return view
+}
+
+// renderWindowTooSmall renders a styled message when the terminal dimensions
+// are below the minimum required for the normal layout.
+func (a *App) renderWindowTooSmall() string {
+	title := a.styles.Warning.Bold(true).Render("Terminal too small")
+	current := fmt.Sprintf("Current: %d x %d", a.width, a.height)
+	minimum := fmt.Sprintf("Minimum: %d x %d", minTermWidth, minTermHeight)
+	hint := a.styles.Subtle.Render("Please resize your terminal window.")
+
+	// Build the content block
+	lines := []string{
+		"",
+		title,
+		"",
+		current,
+		minimum,
+		"",
+		hint,
+		"",
+	}
+	content := strings.Join(lines, "\n")
+
+	// Center the content in the available terminal space
+	return lipgloss.Place(a.width, a.height,
+		lipgloss.Center, lipgloss.Center,
+		content,
+	)
 }
 
 func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
@@ -573,6 +614,11 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 
+
+	// Search overlay handles its own keys
+	if a.state == StateSearch {
+		return a.handleSearchKey(msg)
+	}
 	// Expand view handles its own keys
 	if a.state == StateExpand {
 		return a.handleExpandKey(msg)
@@ -771,6 +817,10 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 
 	case msg.Type == tea.KeyCtrlT:
 		a.enterTaskPanel()
+		return nil
+
+	case msg.Type == tea.KeyCtrlF:
+		a.openSearch()
 		return nil
 	}
 
@@ -2055,6 +2105,12 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		}
 	}
 
+
+	// Handle /search locally — opens the search overlay
+	if value == "/search" || strings.HasPrefix(value, "/search ") {
+		a.openSearch()
+		return nil
+	}
 	// Try local command dispatch first
 	if a.commandRegistry != nil {
 		cmdCtx := &commands.CommandContext{
@@ -2210,6 +2266,41 @@ func (a *App) openResumeSelector() tea.Cmd {
 func (a *App) openHelpOverlay() {
 	a.help.Show(a.commandRegistry)
 	a.state = StateHelp
+}
+
+// openSearch opens the search overlay for finding text in conversation history.
+func (a *App) openSearch() {
+	a.search.Show()
+	a.state = StateSearch
+	// Run initial search with empty query (no results)
+	a.search.UpdateMatches(a.chat.Items())
+}
+
+// handleSearchKey processes key events when the search overlay is active.
+func (a *App) handleSearchKey(msg tea.KeyMsg) tea.Cmd {
+	prevQuery := a.search.Query()
+	scrollTo, dismissed, cmd := a.search.HandleKey(msg)
+
+	if dismissed {
+		a.state = StateChat
+		return cmd
+	}
+
+	// If query changed, re-run search
+	if a.search.Query() != prevQuery {
+		a.search.UpdateMatches(a.chat.Items())
+		// Auto-scroll to first match
+		if m := a.search.CurrentMatch(); m != nil {
+			a.chat.ScrollToItem(m.ItemIndex)
+		}
+	}
+
+	// If navigation produced a scroll target, scroll to it
+	if scrollTo >= 0 {
+		a.chat.ScrollToItem(scrollTo)
+	}
+
+	return cmd
 }
 
 func (a *App) reloadChatFromEngine() {

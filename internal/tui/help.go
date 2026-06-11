@@ -227,6 +227,7 @@ func (h *HelpOverlay) keybindingCategories() []helpCategory {
 				{key: "PgUp / PgDn", desc: "Scroll chat by page"},
 				{key: "ctrl+o", desc: "Expand / verbose view"},
 				{key: "ctrl+t", desc: "Task panel"},
+				{key: "ctrl+f", desc: "Search conversation"},
 			},
 		},
 		{
