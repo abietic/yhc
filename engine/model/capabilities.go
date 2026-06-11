@@ -15,6 +15,9 @@ type ModelCapabilities struct {
 	SupportsImages     bool
 	SupportsPDFs       bool
 	SupportsThinking   bool
+	SupportsTools      bool    // supports function/tool calling
+	SupportsStreaming  bool    // supports streaming responses
+	SupportsSystemPrompt bool  // supports system-level messages
 	IsFirstParty       bool    // Anthropic model
 	CostPerInputToken  float64 // USD per token (for budget tracking)
 	CostPerOutputToken float64 // USD per token
@@ -196,505 +199,633 @@ const (
 
 // Default capabilities for unknown models.
 var defaultCapabilities = ModelCapabilities{
-	Name:               "unknown",
-	ContextWindow:      200000,
-	MaxOutputTokens:    32000,
-	SupportsImages:     true,
-	SupportsPDFs:       false,
-	SupportsThinking:   false,
-	IsFirstParty:       false,
-	CostPerInputToken:  0.000005,  // $5/Mtok
-	CostPerOutputToken: 0.000025,  // $25/Mtok
+	Name:                 "unknown",
+	ContextWindow:        200000,
+	MaxOutputTokens:      32000,
+	SupportsImages:       true,
+	SupportsPDFs:         false,
+	SupportsThinking:     false,
+	SupportsTools:        true,
+	SupportsStreaming:    true,
+	SupportsSystemPrompt: true,
+	IsFirstParty:         false,
+	CostPerInputToken:    0.000005,  // $5/Mtok
+	CostPerOutputToken:   0.000025,  // $25/Mtok
 }
 
 // modelTable is the comprehensive capability registry.
 // Pricing is in USD per token (derived from per-million-token rates).
+// All models listed here support tools, streaming, and system prompts unless
+// noted otherwise. The fields are set explicitly for clarity.
 var modelTable = map[string]*ModelCapabilities{
 	// =========================================================================
 	// Anthropic Claude — Opus family
 	// =========================================================================
 	"claude-opus-4-6": {
-		Name:               "claude-opus-4-6",
-		ContextWindow:      200000,
-		MaxOutputTokens:    128000,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   true,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000005,  // $5/Mtok
-		CostPerOutputToken: 0.000025,  // $25/Mtok
+		Name:                 "claude-opus-4-6",
+		ContextWindow:        200000,
+		MaxOutputTokens:      128000,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000005,  // $5/Mtok
+		CostPerOutputToken:   0.000025,  // $25/Mtok
 	},
 	"claude-opus-4-5-20251101": {
-		Name:               "claude-opus-4-5-20251101",
-		ContextWindow:      200000,
-		MaxOutputTokens:    64000,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   true,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000005,  // $5/Mtok
-		CostPerOutputToken: 0.000025,  // $25/Mtok
+		Name:                 "claude-opus-4-5-20251101",
+		ContextWindow:        200000,
+		MaxOutputTokens:      64000,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000005,  // $5/Mtok
+		CostPerOutputToken:   0.000025,  // $25/Mtok
 	},
 	"claude-opus-4-1-20250805": {
-		Name:               "claude-opus-4-1-20250805",
-		ContextWindow:      200000,
-		MaxOutputTokens:    32000,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   true,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000015,  // $15/Mtok
-		CostPerOutputToken: 0.000075,  // $75/Mtok
+		Name:                 "claude-opus-4-1-20250805",
+		ContextWindow:        200000,
+		MaxOutputTokens:      32000,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000015,  // $15/Mtok
+		CostPerOutputToken:   0.000075,  // $75/Mtok
 	},
 	"claude-opus-4-20250514": {
-		Name:               "claude-opus-4-20250514",
-		ContextWindow:      200000,
-		MaxOutputTokens:    32000,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   true,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000015,  // $15/Mtok
-		CostPerOutputToken: 0.000075,  // $75/Mtok
+		Name:                 "claude-opus-4-20250514",
+		ContextWindow:        200000,
+		MaxOutputTokens:      32000,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000015,  // $15/Mtok
+		CostPerOutputToken:   0.000075,  // $75/Mtok
 	},
 
 	// =========================================================================
 	// Anthropic Claude — Sonnet family
 	// =========================================================================
 	"claude-sonnet-4-6": {
-		Name:               "claude-sonnet-4-6",
-		ContextWindow:      200000,
-		MaxOutputTokens:    128000,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   true,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000003,  // $3/Mtok
-		CostPerOutputToken: 0.000015,  // $15/Mtok
+		Name:                 "claude-sonnet-4-6",
+		ContextWindow:        200000,
+		MaxOutputTokens:      128000,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000003,  // $3/Mtok
+		CostPerOutputToken:   0.000015,  // $15/Mtok
 	},
 	"claude-sonnet-4-5-20250929": {
-		Name:               "claude-sonnet-4-5-20250929",
-		ContextWindow:      200000,
-		MaxOutputTokens:    64000,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   true,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000003,  // $3/Mtok
-		CostPerOutputToken: 0.000015,  // $15/Mtok
+		Name:                 "claude-sonnet-4-5-20250929",
+		ContextWindow:        200000,
+		MaxOutputTokens:      64000,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000003,  // $3/Mtok
+		CostPerOutputToken:   0.000015,  // $15/Mtok
 	},
 	"claude-sonnet-4-20250514": {
-		Name:               "claude-sonnet-4-20250514",
-		ContextWindow:      200000,
-		MaxOutputTokens:    64000,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   true,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000003,  // $3/Mtok
-		CostPerOutputToken: 0.000015,  // $15/Mtok
+		Name:                 "claude-sonnet-4-20250514",
+		ContextWindow:        200000,
+		MaxOutputTokens:      64000,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000003,  // $3/Mtok
+		CostPerOutputToken:   0.000015,  // $15/Mtok
 	},
 	"claude-3-7-sonnet-20250219": {
-		Name:               "claude-3-7-sonnet-20250219",
-		ContextWindow:      200000,
-		MaxOutputTokens:    64000,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   true,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000003,  // $3/Mtok
-		CostPerOutputToken: 0.000015,  // $15/Mtok
+		Name:                 "claude-3-7-sonnet-20250219",
+		ContextWindow:        200000,
+		MaxOutputTokens:      64000,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000003,  // $3/Mtok
+		CostPerOutputToken:   0.000015,  // $15/Mtok
 	},
 	"claude-3-5-sonnet-20241022": {
-		Name:               "claude-3-5-sonnet-20241022",
-		ContextWindow:      200000,
-		MaxOutputTokens:    8192,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   false,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000003,  // $3/Mtok
-		CostPerOutputToken: 0.000015,  // $15/Mtok
+		Name:                 "claude-3-5-sonnet-20241022",
+		ContextWindow:        200000,
+		MaxOutputTokens:      8192,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000003,  // $3/Mtok
+		CostPerOutputToken:   0.000015,  // $15/Mtok
 	},
 	"claude-3-5-sonnet-20240620": {
-		Name:               "claude-3-5-sonnet-20240620",
-		ContextWindow:      200000,
-		MaxOutputTokens:    8192,
-		SupportsImages:     true,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000003,  // $3/Mtok
-		CostPerOutputToken: 0.000015,  // $15/Mtok
+		Name:                 "claude-3-5-sonnet-20240620",
+		ContextWindow:        200000,
+		MaxOutputTokens:      8192,
+		SupportsImages:       true,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000003,  // $3/Mtok
+		CostPerOutputToken:   0.000015,  // $15/Mtok
 	},
 
 	// =========================================================================
 	// Anthropic Claude — Haiku family
 	// =========================================================================
 	"claude-haiku-4-5-20251001": {
-		Name:               "claude-haiku-4-5-20251001",
-		ContextWindow:      200000,
-		MaxOutputTokens:    64000,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   true,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000001,  // $1/Mtok
-		CostPerOutputToken: 0.000005,  // $5/Mtok
+		Name:                 "claude-haiku-4-5-20251001",
+		ContextWindow:        200000,
+		MaxOutputTokens:      64000,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000001,  // $1/Mtok
+		CostPerOutputToken:   0.000005,  // $5/Mtok
 	},
 	"claude-3-5-haiku-20241022": {
-		Name:               "claude-3-5-haiku-20241022",
-		ContextWindow:      200000,
-		MaxOutputTokens:    8192,
-		SupportsImages:     true,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.0000008, // $0.80/Mtok
-		CostPerOutputToken: 0.000004,  // $4/Mtok
+		Name:                 "claude-3-5-haiku-20241022",
+		ContextWindow:        200000,
+		MaxOutputTokens:      8192,
+		SupportsImages:       true,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.0000008, // $0.80/Mtok
+		CostPerOutputToken:   0.000004,  // $4/Mtok
 	},
 
 	// =========================================================================
 	// Anthropic Claude — Legacy 3.x family
 	// =========================================================================
 	"claude-3-opus-20240229": {
-		Name:               "claude-3-opus-20240229",
-		ContextWindow:      200000,
-		MaxOutputTokens:    4096,
-		SupportsImages:     true,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000015,  // $15/Mtok
-		CostPerOutputToken: 0.000075,  // $75/Mtok
+		Name:                 "claude-3-opus-20240229",
+		ContextWindow:        200000,
+		MaxOutputTokens:      4096,
+		SupportsImages:       true,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000015,  // $15/Mtok
+		CostPerOutputToken:   0.000075,  // $75/Mtok
 	},
 	"claude-3-sonnet-20240229": {
-		Name:               "claude-3-sonnet-20240229",
-		ContextWindow:      200000,
-		MaxOutputTokens:    4096,
-		SupportsImages:     true,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.000003,  // $3/Mtok
-		CostPerOutputToken: 0.000015,  // $15/Mtok
+		Name:                 "claude-3-sonnet-20240229",
+		ContextWindow:        200000,
+		MaxOutputTokens:      4096,
+		SupportsImages:       true,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.000003,  // $3/Mtok
+		CostPerOutputToken:   0.000015,  // $15/Mtok
 	},
 	"claude-3-haiku-20240307": {
-		Name:               "claude-3-haiku-20240307",
-		ContextWindow:      200000,
-		MaxOutputTokens:    4096,
-		SupportsImages:     true,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       true,
-		CostPerInputToken:  0.00000025, // $0.25/Mtok
-		CostPerOutputToken: 0.00000125, // $1.25/Mtok
+		Name:                 "claude-3-haiku-20240307",
+		ContextWindow:        200000,
+		MaxOutputTokens:      4096,
+		SupportsImages:       true,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         true,
+		CostPerInputToken:    0.00000025, // $0.25/Mtok
+		CostPerOutputToken:   0.00000125, // $1.25/Mtok
 	},
 
 	// =========================================================================
 	// OpenAI — GPT-4 family
 	// =========================================================================
 	"gpt-4": {
-		Name:               "gpt-4",
-		ContextWindow:      8192,
-		MaxOutputTokens:    8192,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00003,   // $30/Mtok
-		CostPerOutputToken: 0.00006,   // $60/Mtok
+		Name:                 "gpt-4",
+		ContextWindow:        8192,
+		MaxOutputTokens:      8192,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00003,   // $30/Mtok
+		CostPerOutputToken:   0.00006,   // $60/Mtok
 	},
 	"gpt-4-turbo": {
-		Name:               "gpt-4-turbo",
-		ContextWindow:      128000,
-		MaxOutputTokens:    4096,
-		SupportsImages:     true,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00001,   // $10/Mtok
-		CostPerOutputToken: 0.00003,   // $30/Mtok
+		Name:                 "gpt-4-turbo",
+		ContextWindow:        128000,
+		MaxOutputTokens:      4096,
+		SupportsImages:       true,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00001,   // $10/Mtok
+		CostPerOutputToken:   0.00003,   // $30/Mtok
 	},
 	"gpt-4-turbo-preview": {
-		Name:               "gpt-4-turbo-preview",
-		ContextWindow:      128000,
-		MaxOutputTokens:    4096,
-		SupportsImages:     true,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00001,   // $10/Mtok
-		CostPerOutputToken: 0.00003,   // $30/Mtok
+		Name:                 "gpt-4-turbo-preview",
+		ContextWindow:        128000,
+		MaxOutputTokens:      4096,
+		SupportsImages:       true,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00001,   // $10/Mtok
+		CostPerOutputToken:   0.00003,   // $30/Mtok
 	},
 	"gpt-4o": {
-		Name:               "gpt-4o",
-		ContextWindow:      128000,
-		MaxOutputTokens:    16384,
-		SupportsImages:     true,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.0000025, // $2.50/Mtok
-		CostPerOutputToken: 0.00001,   // $10/Mtok
+		Name:                 "gpt-4o",
+		ContextWindow:        128000,
+		MaxOutputTokens:      16384,
+		SupportsImages:       true,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.0000025, // $2.50/Mtok
+		CostPerOutputToken:   0.00001,   // $10/Mtok
 	},
 	"gpt-4o-mini": {
-		Name:               "gpt-4o-mini",
-		ContextWindow:      128000,
-		MaxOutputTokens:    16384,
-		SupportsImages:     true,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00000015, // $0.15/Mtok
-		CostPerOutputToken: 0.0000006,  // $0.60/Mtok
+		Name:                 "gpt-4o-mini",
+		ContextWindow:        128000,
+		MaxOutputTokens:      16384,
+		SupportsImages:       true,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00000015, // $0.15/Mtok
+		CostPerOutputToken:   0.0000006,  // $0.60/Mtok
 	},
 
 	// =========================================================================
 	// OpenAI — o-series (reasoning models)
 	// =========================================================================
 	"o1": {
-		Name:               "o1",
-		ContextWindow:      200000,
-		MaxOutputTokens:    100000,
-		SupportsImages:     true,
-		SupportsPDFs:       false,
-		SupportsThinking:   true,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.000015,  // $15/Mtok
-		CostPerOutputToken: 0.00006,   // $60/Mtok
+		Name:                 "o1",
+		ContextWindow:        200000,
+		MaxOutputTokens:      100000,
+		SupportsImages:       true,
+		SupportsPDFs:         false,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.000015,  // $15/Mtok
+		CostPerOutputToken:   0.00006,   // $60/Mtok
 	},
 	"o1-mini": {
-		Name:               "o1-mini",
-		ContextWindow:      128000,
-		MaxOutputTokens:    65536,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   true,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.000003,  // $3/Mtok
-		CostPerOutputToken: 0.000012,  // $12/Mtok
+		Name:                 "o1-mini",
+		ContextWindow:        128000,
+		MaxOutputTokens:      65536,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.000003,  // $3/Mtok
+		CostPerOutputToken:   0.000012,  // $12/Mtok
 	},
 	"o3": {
-		Name:               "o3",
-		ContextWindow:      200000,
-		MaxOutputTokens:    100000,
-		SupportsImages:     true,
-		SupportsPDFs:       false,
-		SupportsThinking:   true,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00001,   // $10/Mtok
-		CostPerOutputToken: 0.00004,   // $40/Mtok
+		Name:                 "o3",
+		ContextWindow:        200000,
+		MaxOutputTokens:      100000,
+		SupportsImages:       true,
+		SupportsPDFs:         false,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00001,   // $10/Mtok
+		CostPerOutputToken:   0.00004,   // $40/Mtok
 	},
 	"o3-mini": {
-		Name:               "o3-mini",
-		ContextWindow:      200000,
-		MaxOutputTokens:    100000,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   true,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.0000011, // $1.10/Mtok
-		CostPerOutputToken: 0.0000044, // $4.40/Mtok
+		Name:                 "o3-mini",
+		ContextWindow:        200000,
+		MaxOutputTokens:      100000,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.0000011, // $1.10/Mtok
+		CostPerOutputToken:   0.0000044, // $4.40/Mtok
 	},
 	"o4-mini": {
-		Name:               "o4-mini",
-		ContextWindow:      200000,
-		MaxOutputTokens:    100000,
-		SupportsImages:     true,
-		SupportsPDFs:       false,
-		SupportsThinking:   true,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.0000011, // $1.10/Mtok
-		CostPerOutputToken: 0.0000044, // $4.40/Mtok
+		Name:                 "o4-mini",
+		ContextWindow:        200000,
+		MaxOutputTokens:      100000,
+		SupportsImages:       true,
+		SupportsPDFs:         false,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.0000011, // $1.10/Mtok
+		CostPerOutputToken:   0.0000044, // $4.40/Mtok
 	},
 
 	// =========================================================================
 	// Google Gemini
 	// =========================================================================
 	"gemini-2.5-pro": {
-		Name:               "gemini-2.5-pro",
-		ContextWindow:      1000000,
-		MaxOutputTokens:    65536,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   true,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00000125, // $1.25/Mtok
-		CostPerOutputToken: 0.00001,    // $10/Mtok
+		Name:                 "gemini-2.5-pro",
+		ContextWindow:        1000000,
+		MaxOutputTokens:      65536,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00000125, // $1.25/Mtok
+		CostPerOutputToken:   0.00001,    // $10/Mtok
 	},
 	"gemini-2.5-flash": {
-		Name:               "gemini-2.5-flash",
-		ContextWindow:      1000000,
-		MaxOutputTokens:    65536,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   true,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00000015, // $0.15/Mtok
-		CostPerOutputToken: 0.0000006,  // $0.60/Mtok
+		Name:                 "gemini-2.5-flash",
+		ContextWindow:        1000000,
+		MaxOutputTokens:      65536,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00000015, // $0.15/Mtok
+		CostPerOutputToken:   0.0000006,  // $0.60/Mtok
 	},
 	"gemini-2.0-flash": {
-		Name:               "gemini-2.0-flash",
-		ContextWindow:      1000000,
-		MaxOutputTokens:    8192,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.0000001,  // $0.10/Mtok
-		CostPerOutputToken: 0.0000004,  // $0.40/Mtok
+		Name:                 "gemini-2.0-flash",
+		ContextWindow:        1000000,
+		MaxOutputTokens:      8192,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.0000001,  // $0.10/Mtok
+		CostPerOutputToken:   0.0000004,  // $0.40/Mtok
 	},
 	"gemini-1.5-pro": {
-		Name:               "gemini-1.5-pro",
-		ContextWindow:      1000000,
-		MaxOutputTokens:    8192,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00000125, // $1.25/Mtok
-		CostPerOutputToken: 0.000005,   // $5/Mtok
+		Name:                 "gemini-1.5-pro",
+		ContextWindow:        1000000,
+		MaxOutputTokens:      8192,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00000125, // $1.25/Mtok
+		CostPerOutputToken:   0.000005,   // $5/Mtok
 	},
 	"gemini-1.5-flash": {
-		Name:               "gemini-1.5-flash",
-		ContextWindow:      1000000,
-		MaxOutputTokens:    8192,
-		SupportsImages:     true,
-		SupportsPDFs:       true,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.000000075, // $0.075/Mtok
-		CostPerOutputToken: 0.0000003,   // $0.30/Mtok
+		Name:                 "gemini-1.5-flash",
+		ContextWindow:        1000000,
+		MaxOutputTokens:      8192,
+		SupportsImages:       true,
+		SupportsPDFs:         true,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.000000075, // $0.075/Mtok
+		CostPerOutputToken:   0.0000003,   // $0.30/Mtok
 	},
 
 	// =========================================================================
 	// DeepSeek
 	// =========================================================================
 	"deepseek-v4-pro": {
-		Name:               "deepseek-v4-pro",
-		ContextWindow:      1000000,
-		MaxOutputTokens:    384000,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   true,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.000000435, // $0.435/Mtok cache miss
-		CostPerOutputToken: 0.00000087,  // $0.87/Mtok
+		Name:                 "deepseek-v4-pro",
+		ContextWindow:        1000000,
+		MaxOutputTokens:      384000,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.000000435, // $0.435/Mtok cache miss
+		CostPerOutputToken:   0.00000087,  // $0.87/Mtok
 	},
 	"deepseek-v4-flash": {
-		Name:               "deepseek-v4-flash",
-		ContextWindow:      1000000,
-		MaxOutputTokens:    384000,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   true,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00000014, // $0.14/Mtok cache miss
-		CostPerOutputToken: 0.00000028, // $0.28/Mtok
+		Name:                 "deepseek-v4-flash",
+		ContextWindow:        1000000,
+		MaxOutputTokens:      384000,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     true,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00000014, // $0.14/Mtok cache miss
+		CostPerOutputToken:   0.00000028, // $0.28/Mtok
 	},
 	"deepseek-v3": {
-		Name:               "deepseek-v3",
-		ContextWindow:      128000,
-		MaxOutputTokens:    8192,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00000027, // $0.27/Mtok
-		CostPerOutputToken: 0.0000011,  // $1.10/Mtok
+		Name:                 "deepseek-v3",
+		ContextWindow:        128000,
+		MaxOutputTokens:      8192,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00000027, // $0.27/Mtok
+		CostPerOutputToken:   0.0000011,  // $1.10/Mtok
 	},
 	"deepseek-chat": {
-		Name:               "deepseek-chat",
-		ContextWindow:      128000,
-		MaxOutputTokens:    8192,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00000027, // $0.27/Mtok
-		CostPerOutputToken: 0.0000011,  // $1.10/Mtok
+		Name:                 "deepseek-chat",
+		ContextWindow:        128000,
+		MaxOutputTokens:      8192,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00000027, // $0.27/Mtok
+		CostPerOutputToken:   0.0000011,  // $1.10/Mtok
 	},
 	"deepseek-r1": {
-		Name:               "deepseek-r1",
-		ContextWindow:      128000,
-		MaxOutputTokens:    8192,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   true,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00000055, // $0.55/Mtok
-		CostPerOutputToken: 0.00000219, // $2.19/Mtok
+		Name:                 "deepseek-r1",
+		ContextWindow:        128000,
+		MaxOutputTokens:      8192,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     true,
+		SupportsTools:        false, // R1 does not support tool calling
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00000055, // $0.55/Mtok
+		CostPerOutputToken:   0.00000219, // $2.19/Mtok
 	},
 	"deepseek-reasoner": {
-		Name:               "deepseek-reasoner",
-		ContextWindow:      128000,
-		MaxOutputTokens:    8192,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   true,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.00000055, // $0.55/Mtok
-		CostPerOutputToken: 0.00000219, // $2.19/Mtok
+		Name:                 "deepseek-reasoner",
+		ContextWindow:        128000,
+		MaxOutputTokens:      8192,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     true,
+		SupportsTools:        false, // Reasoner does not support tool calling
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.00000055, // $0.55/Mtok
+		CostPerOutputToken:   0.00000219, // $2.19/Mtok
 	},
 
 	// =========================================================================
 	// Qwen (Alibaba)
 	// =========================================================================
 	"qwen-max": {
-		Name:               "qwen-max",
-		ContextWindow:      32000,
-		MaxOutputTokens:    8192,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.0000016,  // $1.60/Mtok
-		CostPerOutputToken: 0.0000064,  // $6.40/Mtok
+		Name:                 "qwen-max",
+		ContextWindow:        32000,
+		MaxOutputTokens:      8192,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.0000016,  // $1.60/Mtok
+		CostPerOutputToken:   0.0000064,  // $6.40/Mtok
 	},
 	"qwen-plus": {
-		Name:               "qwen-plus",
-		ContextWindow:      131072,
-		MaxOutputTokens:    8192,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.0000004, // $0.40/Mtok
-		CostPerOutputToken: 0.0000012, // $1.20/Mtok
+		Name:                 "qwen-plus",
+		ContextWindow:        131072,
+		MaxOutputTokens:      8192,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.0000004, // $0.40/Mtok
+		CostPerOutputToken:   0.0000012, // $1.20/Mtok
 	},
 	"qwen-turbo": {
-		Name:               "qwen-turbo",
-		ContextWindow:      131072,
-		MaxOutputTokens:    8192,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.0000002, // $0.20/Mtok
-		CostPerOutputToken: 0.0000006, // $0.60/Mtok
+		Name:                 "qwen-turbo",
+		ContextWindow:        131072,
+		MaxOutputTokens:      8192,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.0000002, // $0.20/Mtok
+		CostPerOutputToken:   0.0000006, // $0.60/Mtok
 	},
 	"qwen2.5-72b-instruct": {
-		Name:               "qwen2.5-72b-instruct",
-		ContextWindow:      131072,
-		MaxOutputTokens:    8192,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.0000004, // $0.40/Mtok
-		CostPerOutputToken: 0.0000012, // $1.20/Mtok
+		Name:                 "qwen2.5-72b-instruct",
+		ContextWindow:        131072,
+		MaxOutputTokens:      8192,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.0000004, // $0.40/Mtok
+		CostPerOutputToken:   0.0000012, // $1.20/Mtok
 	},
 	"qwen2.5-coder-32b-instruct": {
-		Name:               "qwen2.5-coder-32b-instruct",
-		ContextWindow:      131072,
-		MaxOutputTokens:    8192,
-		SupportsImages:     false,
-		SupportsPDFs:       false,
-		SupportsThinking:   false,
-		IsFirstParty:       false,
-		CostPerInputToken:  0.0000002, // $0.20/Mtok
-		CostPerOutputToken: 0.0000006, // $0.60/Mtok
+		Name:                 "qwen2.5-coder-32b-instruct",
+		ContextWindow:        131072,
+		MaxOutputTokens:      8192,
+		SupportsImages:       false,
+		SupportsPDFs:         false,
+		SupportsThinking:     false,
+		SupportsTools:        true,
+		SupportsStreaming:    true,
+		SupportsSystemPrompt: true,
+		IsFirstParty:         false,
+		CostPerInputToken:    0.0000002, // $0.20/Mtok
+		CostPerOutputToken:   0.0000006, // $0.60/Mtok
 	},
 }
 
