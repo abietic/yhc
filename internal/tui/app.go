@@ -2445,6 +2445,41 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 					}
 				}
 			}
+			// Branch: create a checkpoint branch of the current conversation.
+			if result.Action == commands.ActionBranch {
+				branchName, _ := result.Data["branch_name"].(string)
+				a.showToast("Branch created: " + branchName)
+				if result.Output != "" {
+					a.chat.AppendSystem(result.Output)
+				}
+				return nil
+			}
+			// Fork: create a branch and switch to it (resume the new session).
+			if result.Action == commands.ActionFork {
+				newSessionID, _ := result.Data["new_session_id"].(string)
+				branchName, _ := result.Data["branch_name"].(string)
+				if newSessionID != "" && a.engine != nil {
+					a.showToast("Forked: " + branchName)
+					a.pendingCommandAction = commands.ActionResume
+					if result.Output != "" {
+						a.chat.AppendSystem(result.Output)
+					}
+					return a.startEngineRequest("/resume " + newSessionID)
+				}
+				if result.Output != "" {
+					a.chat.AppendSystem(result.Output)
+				}
+				return nil
+			}
+			// Undo: rewind conversation turns (truncation already happened in the command).
+			if result.Action == commands.ActionUndo {
+				a.showToast(result.Output)
+				// Reset the chat view and show a system message about the undo.
+				// The engine messages are already truncated; next query will use them.
+				a.chat.Reset()
+				a.chat.AppendSystem(result.Output)
+				return nil
+			}
 			// Styled help overlay rendering
 			if strings.TrimPrefix(value, "/") == "help" {
 				a.openHelpOverlay()

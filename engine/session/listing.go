@@ -34,16 +34,18 @@ const maxSanitizedLength = 200
 // SessionInfo holds metadata about a session extracted from stat + head/tail reads.
 // Mirrors the reference SessionInfo type from listSessionsImpl.ts.
 type SessionInfo struct {
-	SessionID    string
-	Summary      string
-	LastModified time.Time
-	FileSize     int64
-	CustomTitle  string
-	FirstPrompt  string
-	GitBranch    string
-	CWD          string
-	Tag          string
-	CreatedAt    time.Time
+	SessionID       string
+	Summary         string
+	LastModified    time.Time
+	FileSize        int64
+	CustomTitle     string
+	FirstPrompt     string
+	GitBranch       string
+	CWD             string
+	Tag             string
+	CreatedAt       time.Time
+	ParentSessionID string // Set when this session was branched from another.
+	BranchName      string // Human-readable branch name (if set).
 }
 
 // ListOptions configures session listing behavior.
@@ -318,6 +320,17 @@ func parseSessionInfo(head, tail string, stat os.FileInfo) *SessionInfo {
 	// Extract tag (scoped to {"type":"tag"} lines to avoid collision).
 	info.Tag = extractTagFromLines(tail)
 
+	// Extract branch lineage metadata (parent_session_id and branch_name).
+	// These are stored as metadata entries: {"kind":"metadata","meta_key":"parent_session_id","meta_value":"..."}
+	info.ParentSessionID = extractMetaValue(head, "parent_session_id")
+	if info.ParentSessionID == "" {
+		info.ParentSessionID = extractMetaValue(tail, "parent_session_id")
+	}
+	info.BranchName = extractMetaValue(head, "branch_name")
+	if info.BranchName == "" {
+		info.BranchName = extractMetaValue(tail, "branch_name")
+	}
+
 	return info
 }
 
@@ -331,6 +344,28 @@ func extractTagFromLines(text string) string {
 				return tag
 			}
 		}
+	}
+	return ""
+}
+
+// extractMetaValue extracts the value of a metadata entry from JSONL text.
+// Metadata entries use the format: {"kind":"metadata","meta_key":"<key>","meta_value":"<value>"}
+func extractMetaValue(text, metaKey string) string {
+	// Look for the pattern: "meta_key":"<metaKey>","meta_value":"<value>"
+	// or with spaces: "meta_key": "<metaKey>", "meta_value": "<value>"
+	patterns := []string{
+		fmt.Sprintf(`"meta_key":"%s","meta_value":"`, metaKey),
+		fmt.Sprintf(`"meta_key": "%s", "meta_value": "`, metaKey),
+		fmt.Sprintf(`"meta_key":"%s", "meta_value":"`, metaKey),
+		fmt.Sprintf(`"meta_key": "%s","meta_value": "`, metaKey),
+	}
+	for _, pattern := range patterns {
+		idx := strings.Index(text, pattern)
+		if idx < 0 {
+			continue
+		}
+		valueStart := idx + len(pattern)
+		return extractQuotedValue(text, valueStart)
 	}
 	return ""
 }

@@ -124,7 +124,7 @@ func (d *ResumeDialog) applyFilter() {
 				continue
 			}
 		}
-		haystack := strings.ToLower(strings.Join([]string{info.SessionID, info.Summary, info.CustomTitle, info.FirstPrompt, info.GitBranch, info.CWD, info.Tag}, " "))
+		haystack := strings.ToLower(strings.Join([]string{info.SessionID, info.Summary, info.CustomTitle, info.FirstPrompt, info.GitBranch, info.CWD, info.Tag, info.BranchName, info.ParentSessionID}, " "))
 		if query == "" || strings.Contains(haystack, query) {
 			d.filtered = append(d.filtered, info)
 		}
@@ -186,17 +186,25 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 				summary = info.SessionID
 			}
 			age := formatRelativeTime(info.LastModified, time.Now())
-			// Branch indicator suffix
+			// Branch indicator: show tree prefix for branched sessions
+			branchPrefix := ""
+			if info.ParentSessionID != "" {
+				branchPrefix = "↳ "
+				if info.BranchName != "" {
+					branchPrefix = "↳ [" + info.BranchName + "] "
+				}
+			}
+			// Git branch indicator suffix
 			branchTag := ""
 			if info.GitBranch != "" && !d.branchFilter {
 				branchTag = " ⎇ " + info.GitBranch
 			}
-			available := dialogWidth - len(age) - len(branchTag) - 9
+			available := dialogWidth - len(age) - len(branchTag) - len(branchPrefix) - 9
 			if available < 12 {
 				available = 12
 			}
 			summary = truncateRunes(summary, available)
-			line := fmt.Sprintf("  %-*s%s  %s", available, summary, d.styles.Subtle.Render(branchTag), age)
+			line := fmt.Sprintf("  %s%-*s%s  %s", branchPrefix, available, summary, d.styles.Subtle.Render(branchTag), age)
 			if i == d.selected {
 				line = d.styles.Selected.Render("> " + strings.TrimPrefix(line, "  "))
 			}
@@ -204,7 +212,11 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 			// Show first prompt preview as dim second line
 			if info.FirstPrompt != "" {
 				preview := strings.Join(strings.Fields(info.FirstPrompt), " ")
-				preview = truncateRunes(preview, available-2)
+				previewAvail := available + len(branchPrefix) - 2
+				if previewAvail < 12 {
+					previewAvail = 12
+				}
+				preview = truncateRunes(preview, previewAvail)
 				previewLine := "    " + d.styles.Subtle.Render(preview)
 				lines = append(lines, previewLine)
 			}
