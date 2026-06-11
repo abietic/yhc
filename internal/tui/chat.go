@@ -129,6 +129,17 @@ func (c *ChatView) AppendCompactBoundary(stats string) {
 	c.viewDirty = true
 }
 
+// AppendCompactBoundaryWithStats adds a compact boundary marker with structured metrics.
+func (c *ChatView) AppendCompactBoundaryWithStats(messagesCompacted, tokensBefore, tokensAfter, contextPercent int) {
+	c.items = append(c.items, &CompactBoundaryMessage{
+		messagesCompacted: messagesCompacted,
+		tokensBefore:      tokensBefore,
+		tokensAfter:       tokensAfter,
+		contextPercent:    contextPercent,
+	})
+	c.viewDirty = true
+}
+
 // AppendInterruption adds a styled interruption marker.
 func (c *ChatView) AppendInterruption() {
 	c.items = append(c.items, &InterruptionMessage{})
@@ -989,24 +1000,85 @@ func (m *SystemMessage) Finished() bool  { return true }
 func (m *SystemMessage) Version() uint64 { return 1 }
 
 // CompactBoundaryMessage represents a compaction boundary with dedicated styling.
-// Rendered as: ✻ Conversation compacted (ctrl+o for history)
+// Renders a visually distinctive summary when context compaction occurs, showing
+// key metrics: messages removed, tokens freed, and post-compact context usage.
 type CompactBoundaryMessage struct {
-	stats string // optional stats like "42 messages compacted"
+	stats string // optional stats string (used for manual /compact command result)
+
+	// Structured compaction metadata (populated by auto-compact events).
+	messagesCompacted int // number of messages removed by compaction
+	tokensBefore      int // estimated tokens before compaction (0 = unknown)
+	tokensAfter       int // estimated tokens after compaction (0 = unknown)
+	contextPercent    int // post-compact context usage percentage (0 = unknown)
 }
 
 func (m *CompactBoundaryMessage) Render(width int, styles Styles) string {
-	icon := styles.SystemMessage.Render("✻")
-	text := styles.Dim.Render("Conversation compacted")
-	hint := styles.Subtle.Render("(ctrl+o for history)")
-	line := icon + " " + text + " " + hint
-	if m.stats != "" {
-		line += "\n  " + styles.Dim.Render(m.stats)
+	// Build the separator line to available width.
+	sepWidth := width
+	if sepWidth > 50 {
+		sepWidth = 50
 	}
-	return line
+	if sepWidth < 10 {
+		sepWidth = 10
+	}
+	sep := styles.Dim.Render(strings.Repeat("\u2500", sepWidth))
+
+	// Title line.
+	icon := styles.SystemMessage.Render("\u2726")
+	title := styles.Bold.Render("Context compacted")
+	hint := styles.Subtle.Render("(ctrl+o for history)")
+	header := icon + " " + title + " " + hint
+
+	// Build detail line with available metrics.
+	var parts []string
+	if m.messagesCompacted > 0 {
+		parts = append(parts, fmt.Sprintf("%d messages removed", m.messagesCompacted))
+	}
+	if m.tokensBefore > 0 && m.tokensAfter > 0 {
+		freed := m.tokensBefore - m.tokensAfter
+		if freed > 0 {
+			parts = append(parts, fmt.Sprintf("~%s tokens freed", formatTokensShort(freed)))
+		}
+	}
+	if m.contextPercent > 0 {
+		parts = append(parts, fmt.Sprintf("context now %d%%", m.contextPercent))
+	}
+
+	// Fallback to the raw stats string if no structured data.
+	detail := strings.Join(parts, " \u00b7 ")
+	if detail == "" && m.stats != "" {
+		detail = m.stats
+	}
+
+	var sb strings.Builder
+	sb.WriteString(sep)
+	sb.WriteByte('\n')
+	sb.WriteString(header)
+	if detail != "" {
+		sb.WriteString("\n  ")
+		sb.WriteString(styles.Dim.Render(detail))
+	}
+	sb.WriteByte('\n')
+	sb.WriteString(sep)
+	return sb.String()
 }
 
 func (m *CompactBoundaryMessage) Finished() bool  { return true }
 func (m *CompactBoundaryMessage) Version() uint64 { return 1 }
+
+// formatTokensShort formats a token count compactly for display (e.g., "12k", "1.2M").
+func formatTokensShort(n int) string {
+	if n >= 1_000_000 {
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	}
+	if n >= 10_000 {
+		return fmt.Sprintf("%dk", n/1000)
+	}
+	if n >= 1000 {
+		return fmt.Sprintf("%.1fk", float64(n)/1000)
+	}
+	return fmt.Sprintf("%d", n)
+}
 
 // InterruptionMessage represents a user-initiated interruption with dedicated styling.
 // Rendered as: ⏎ Request interrupted.
