@@ -59,12 +59,28 @@ type SessionMetadata struct {
 	LastActiveAt time.Time
 	// Model is the model identifier if recoverable from messages (empty if unknown).
 	Model string
+	// Provider is the model provider (e.g., "openai", "claude", "ark"). Empty if unknown.
+	Provider string
 	// TurnCount is the number of user/assistant turn pairs.
 	TurnCount int
 	// CompactCount is the number of compaction boundaries found in the transcript.
 	CompactCount int
+	// MessageCount is the total number of messages in the transcript.
+	MessageCount int
 	// ProjectDir is the project directory associated with this session.
 	ProjectDir string
+	// ParentSessionID is set when this session was branched from another.
+	ParentSessionID string
+	// BranchPoint is the message index where the branch occurred (0 if not a branch).
+	BranchPoint int
+	// IsLeaf is true if no other sessions have branched from this one.
+	IsLeaf bool
+	// TokenUsage is the estimated total token count for the session.
+	TokenUsage int
+	// GitBranch is the git branch associated with this session.
+	GitBranch string
+	// CWD is the working directory associated with this session.
+	CWD string
 }
 
 // ResumeSession loads and rebuilds session state for continuation.
@@ -104,8 +120,8 @@ func ResumeSession(ctx context.Context, opts ResumeOptions) (*ResumedSession, er
 		warnings = ValidateMessageHistory(messages)
 	}
 
-	// Step 4: Rebuild session metadata from messages.
-	metadata := rebuildMetadata(messages, transcriptPath, opts.ProjectDir)
+	// Step 4: Rebuild session metadata from messages and transcript metadata.
+	metadata := rebuildMetadata(messages, loadResult, transcriptPath, opts.ProjectDir)
 
 	// Step 5: Apply MaxMessages limit (truncate from the front, keeping newest).
 	truncatedAt := 0
@@ -328,10 +344,13 @@ func inferSessionIDFromDir(dir string) (string, error) {
 	return bestID, nil
 }
 
-// rebuildMetadata extracts session metadata from messages and file stat.
-func rebuildMetadata(messages []*schema.Message, transcriptPath, projectDir string) SessionMetadata {
+// rebuildMetadata extracts session metadata from messages, transcript metadata,
+// and file stat.
+func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResult, transcriptPath, projectDir string) SessionMetadata {
 	meta := SessionMetadata{
-		ProjectDir: projectDir,
+		ProjectDir:   projectDir,
+		MessageCount: len(messages),
+		IsLeaf:       true, // Default to leaf until we discover otherwise.
 	}
 
 	// Extract timing from file stat.
@@ -381,18 +400,84 @@ func rebuildMetadata(messages []*schema.Message, transcriptPath, projectDir stri
 		meta.CreatedAt = meta.LastActiveAt
 	}
 
-	// Try to extract model from messages (look for model field in extra).
+	// Try to extract model and provider from messages (look for model/provider fields in extra).
 	for i := len(messages) - 1; i >= 0; i-- {
 		msg := messages[i]
 		if msg == nil || msg.Extra == nil {
 			continue
 		}
-		if model, ok := msg.Extra["model"]; ok {
-			if s, ok := model.(string); ok && s != "" {
-				meta.Model = s
-				break
+		if meta.Model == "" {
+			if model, ok := msg.Extra["model"]; ok {
+				if s, ok := model.(string); ok && s != "" {
+					meta.Model = s
+				}
 			}
 		}
+		if meta.Provider == "" {
+			if provider, ok := msg.Extra["provider"]; ok {
+				if s, ok := provider.(string); ok && s != "" {
+					meta.Provider = s
+				}
+			}
+		}
+		if meta.Model != "" && meta.Provider != "" {
+			break
+		}
+	}
+
+	// Extract metadata from transcript metadata entries.
+	if loadResult != nil {
+		for _, m := range loadResult.Metadata {
+			switch m.Key {
+			case "parent_session_id":
+				meta.ParentSessionID = m.Value
+			case "branch_point":
+				fmt.Sscanf(m.Value, "%d", &meta.BranchPoint)
+			case "model":
+				if meta.Model == "" {
+					meta.Model = m.Value
+				}
+			case "provider":
+				if meta.Provider == "" {
+					meta.Provider = m.Value
+				}
+			case "git_branch":
+				meta.GitBranch = m.Value
+			case "cwd":
+				meta.CWD = m.Value
+			}
+		}
+
+		// Check for full metadata entry (last-wins).
+		if full := ReadSessionMetadataFull(loadResult); full != nil {
+			if meta.ParentSessionID == "" {
+				meta.ParentSessionID = full.ParentSessionID
+			}
+			if meta.BranchPoint == 0 {
+				meta.BranchPoint = full.BranchPoint
+			}
+			if meta.Model == "" {
+				meta.Model = full.Model
+			}
+			if meta.Provider == "" {
+				meta.Provider = full.Provider
+			}
+			if meta.GitBranch == "" {
+				meta.GitBranch = full.GitBranch
+			}
+			if meta.CWD == "" {
+				meta.CWD = full.CWD
+			}
+			meta.IsLeaf = full.IsLeaf
+			if full.TokenUsage > 0 {
+				meta.TokenUsage = full.TokenUsage
+			}
+		}
+	}
+
+	// Estimate token usage if not already set from metadata.
+	if meta.TokenUsage == 0 {
+		meta.TokenUsage = compact.EstimateTokenCount(messages)
 	}
 
 	return meta
