@@ -46,6 +46,7 @@ const (
 	StateHelp        // help overlay showing keybindings and commands
 	StateSearch      // search overlay for finding text in conversation
 	StateBypassConfirm // bypass permissions confirmation dialog
+	StateMessageSelect // message selection mode for rewrite/branch
 )
 
 type InputMode int
@@ -82,6 +83,7 @@ type App struct {
 	resume   *ResumeDialog
 	help     *HelpOverlay
 	search   *SearchOverlay
+	msgSelector *MessageSelector
 
 	// Engine
 	engine    *engine.QueryEngine
@@ -201,6 +203,7 @@ func New(cfg Config) *App {
 		resume:          NewResumeDialog(styles),
 		help:            NewHelpOverlay(styles),
 		search:          NewSearchOverlay(styles),
+		msgSelector:     NewMessageSelector(styles),
 		expandSearch:    NewExpandSearchOverlay(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
@@ -465,6 +468,10 @@ func (a *App) View() string {
 			if a.state == StateSearch {
 				sections = append(sections, a.search.Render(a.layout.width))
 			}
+			// Message selector hint bar
+			if a.state == StateMessageSelect {
+				sections = append(sections, a.msgSelector.RenderHintBar(a.layout.width))
+			}
 		// Chat area
 		sections = append(sections, a.chat.Render(a.layout.width, a.layout.chatHeight))
 
@@ -645,6 +652,12 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 	if a.state == StateSearch {
 		return a.handleSearchKey(msg)
 	}
+
+	// Message selector handles its own keys
+	if a.state == StateMessageSelect {
+		return a.handleMessageSelectKey(msg)
+	}
+
 	// Expand view handles its own keys
 	if a.state == StateExpand {
 		return a.handleExpandKey(msg)
@@ -852,6 +865,10 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 
 	case msg.Type == tea.KeyCtrlF:
 		a.openSearch()
+		return nil
+
+	case msg.Type == tea.KeyCtrlR:
+		a.openMessageSelector()
 		return nil
 	}
 
@@ -2280,6 +2297,11 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		a.openSearch()
 		return nil
 	}
+	// Handle /rewrite locally — opens message selector mode
+	if value == "/rewrite" || value == "/retry" {
+		a.openMessageSelector()
+		return nil
+	}
 	// Try local command dispatch first
 	if a.commandRegistry != nil {
 		cmdCtx := &commands.CommandContext{
@@ -2484,6 +2506,121 @@ func (a *App) handleSearchKey(msg tea.KeyMsg) tea.Cmd {
 	}
 
 	return cmd
+}
+
+// openMessageSelector enters message selection mode for rewriting a prior message.
+func (a *App) openMessageSelector() {
+	if a.running {
+		a.showToast("Cannot rewrite while a request is running")
+		return
+	}
+	items := a.chat.Items()
+	// Check if there are any user messages to select
+	hasUserMsg := false
+	for _, item := range items {
+		if _, ok := item.(*UserMessage); ok {
+			hasUserMsg = true
+			break
+		}
+	}
+	if !hasUserMsg {
+		a.showToast("No messages to rewrite")
+		return
+	}
+	a.msgSelector.Show(items)
+	a.state = StateMessageSelect
+	// Scroll to the selected message
+	if idx := a.msgSelector.SelectedItemIndex(); idx >= 0 {
+		a.chat.ScrollToItem(idx)
+	}
+}
+
+// handleMessageSelectKey processes key events when in message selection mode.
+func (a *App) handleMessageSelectKey(msg tea.KeyMsg) tea.Cmd {
+	selected, dismissed, cmd := a.msgSelector.HandleKey(msg)
+
+	if dismissed {
+		a.state = StateChat
+		a.chat.ResetFollow()
+		return cmd
+	}
+
+	if selected {
+		// Get the selected message content
+		content := a.msgSelector.SelectedContent(a.chat.Items())
+		selectedIdx := a.msgSelector.SelectedItemIndex()
+		a.msgSelector.Close()
+		a.state = StateChat
+
+		if content != "" {
+			// Truncate engine messages to the point before the selected message.
+			// We need to find the corresponding engine message index.
+			a.truncateAndLoadForRewrite(content, selectedIdx)
+		}
+		return cmd
+	}
+
+	// Navigation: scroll to keep selected item visible
+	if idx := a.msgSelector.SelectedItemIndex(); idx >= 0 {
+		a.chat.ScrollToItem(idx)
+	}
+
+	return cmd
+}
+
+// truncateAndLoadForRewrite truncates the conversation at the given chat item
+// index and loads the selected message text into the editor for rewriting.
+func (a *App) truncateAndLoadForRewrite(content string, chatItemIdx int) {
+	// Find the engine message index corresponding to this chat item.
+	// We count user messages in the engine's message list to find the match.
+	if a.engine != nil {
+		msgs := a.engine.GetMessages()
+		// Count user messages in chat items up to and including chatItemIdx
+		userMsgOrdinal := 0
+		for i, item := range a.chat.Items() {
+			if _, ok := item.(*UserMessage); ok {
+				userMsgOrdinal++
+				if i == chatItemIdx {
+					break
+				}
+			}
+		}
+
+		// Find the Nth user message in engine messages
+		engineIdx := -1
+		count := 0
+		for i, msg := range msgs {
+			if msg.Role == schema.User && (msg.Extra == nil || msg.Extra["is_meta"] != true) {
+				count++
+				if count == userMsgOrdinal {
+					engineIdx = i
+					break
+				}
+			}
+		}
+
+		// Truncate engine messages to just before this message
+		if engineIdx >= 0 {
+			if err := a.engine.TruncateToMessage(engineIdx); err == nil {
+				// Also truncate the chat view to match
+				a.truncateChatView(chatItemIdx)
+			}
+		}
+	}
+
+	// Load the message content into the editor
+	a.textarea.SetValue(content)
+	a.textarea.CursorEnd()
+	a.chat.ResetFollow()
+}
+
+// truncateChatView removes all chat items from the given index onward.
+func (a *App) truncateChatView(fromIdx int) {
+	items := a.chat.Items()
+	if fromIdx < 0 || fromIdx >= len(items) {
+		return
+	}
+	a.chat.TruncateFrom(fromIdx)
 }
 
 func (a *App) reloadChatFromEngine() {

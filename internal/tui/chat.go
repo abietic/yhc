@@ -515,6 +515,27 @@ func (c *ChatView) Items() []ChatItem {
 	return c.items
 }
 
+// TruncateFrom removes all items from the given index onward.
+// Used by the rewrite feature to truncate the visible conversation.
+func (c *ChatView) TruncateFrom(fromIdx int) {
+	if fromIdx < 0 || fromIdx >= len(c.items) {
+		return
+	}
+	// Clean up render cache for removed items
+	for i := fromIdx; i < len(c.items); i++ {
+		delete(c.renderCache, c.items[i])
+		// Also remove from toolsByID if it's a tool message
+		if tm, ok := c.items[i].(*ToolMessage); ok && tm.toolCallID != "" {
+			delete(c.toolsByID, tm.toolCallID)
+		}
+	}
+	c.items = c.items[:fromIdx]
+	c.currentAssistant = nil
+	c.currentThinking = nil
+	c.follow = true
+	c.viewDirty = true
+}
+
 // ToggleExpand toggles expansion of the last tool item.
 func (c *ChatView) ToggleExpand() {
 	for i := len(c.items) - 1; i >= 0; i-- {

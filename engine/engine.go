@@ -1211,6 +1211,21 @@ func (e *QueryEngine) SetResumedMessages(messages []*schema.Message) {
 	}
 }
 
+// TruncateToMessage truncates the conversation history to include only messages
+// up to (but not including) the message at the given index. This effectively
+// branches the conversation by removing all messages from that point forward,
+// allowing the user to resubmit from an earlier point.
+// Used by the /rewrite feature to edit and resubmit a prior user message.
+func (e *QueryEngine) TruncateToMessage(messageIndex int) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if messageIndex < 0 || messageIndex > len(e.messages) {
+		return fmt.Errorf("message index %d out of range [0, %d]", messageIndex, len(e.messages))
+	}
+	e.messages = append([]*schema.Message(nil), e.messages[:messageIndex]...)
+	return nil
+}
+
 // ResumeLastSession loads the most recent session from the transcript directory and
 // restores its messages into the engine. Returns the resumed session metadata or an error.
 // Mirrors the reference session resume flow: locate session → load → validate → set messages
