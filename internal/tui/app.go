@@ -52,6 +52,7 @@ const (
 	StateBackgroundTasks // background tasks management panel (Ctrl+B)
 	StateMCPSettings     // MCP servers settings/browser panel (/mcp)
 	StateAgentWizard     // agent creation/edit wizard overlay
+	StateTeams           // team members panel (/team)
 )
 
 type InputMode int
@@ -94,6 +95,7 @@ type App struct {
 	backgroundTasks *BackgroundTasksPanel
 	agentWizard     *AgentWizard
 	mcpSettings     *MCPSettingsPanel
+	teamsPanel      *TeamsPanel
 
 	// Engine
 	engine    *engine.QueryEngine
@@ -218,6 +220,7 @@ func New(cfg Config) *App {
 		backgroundTasks: NewBackgroundTasksPanel(styles),
 		mcpSettings:     NewMCPSettingsPanel(styles),
 		agentWizard:     NewAgentWizard(styles),
+		teamsPanel:      NewTeamsPanel(styles),
 		expandSearch:    NewExpandSearchOverlay(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
@@ -437,6 +440,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, bgTaskTickCmd()
 		}
 		return a, nil
+
+	case teamsTickMsg:
+		if a.state == StateTeams {
+			a.teamsPanel.Refresh()
+			return a, teamsTickCmd()
+		}
+		return a, nil
 	case shellResultMsg:
 		if msg.isError {
 			a.chat.UpdateToolError(msg.toolID, "Bash", msg.result)
@@ -556,6 +566,8 @@ func (a *App) View() string {
 		view = a.agentWizard.Overlay(view, a.width, a.height)
 	} else if a.state == StateMCPSettings {
 		view = a.mcpSettings.Overlay(view, a.width, a.height)
+	} else if a.state == StateTeams {
+		view = a.teamsPanel.Overlay(view, a.width, a.height)
 	}
 
 	return view
@@ -625,6 +637,11 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		if a.state == StateAgentWizard {
 			a.agentWizard.Close()
+			a.state = StateChat
+			return nil
+		}
+		if a.state == StateTeams {
+			a.teamsPanel.Close()
 			a.state = StateChat
 			return nil
 		}
@@ -751,6 +768,14 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// Background tasks panel handles its own keys
 	if a.state == StateBackgroundTasks {
 		if dismissed := a.backgroundTasks.HandleKey(msg, a.height); dismissed {
+			a.state = StateChat
+		}
+		return nil
+	}
+
+	// Teams panel handles its own keys
+	if a.state == StateTeams {
+		if dismissed := a.teamsPanel.HandleKey(msg, a.height); dismissed {
 			a.state = StateChat
 		}
 		return nil
@@ -2559,6 +2584,11 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				a.openMCPSettings()
 				return nil
 			}
+			// Teams panel: /team opens the team members view
+			if strings.TrimPrefix(value, "/") == "team" || strings.TrimPrefix(value, "/") == "teams" {
+				a.enterTeams()
+				return teamsTickCmd()
+			}
 			if result.Output != "" {
 				a.chat.AppendSystem(result.Output)
 			}
@@ -3136,6 +3166,11 @@ func (a *App) renderExpandView() string {
 func (a *App) enterBackgroundTasks() {
 	a.backgroundTasks.Show()
 	a.state = StateBackgroundTasks
+}
+
+func (a *App) enterTeams() {
+	a.teamsPanel.Show()
+	a.state = StateTeams
 }
 
 func (a *App) enterTaskPanel() {
