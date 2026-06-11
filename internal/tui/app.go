@@ -45,6 +45,7 @@ const (
 	StateCostWarning // cost threshold warning dialog
 	StateHelp        // help overlay showing keybindings and commands
 	StateSearch      // search overlay for finding text in conversation
+	StateBypassConfirm // bypass permissions confirmation dialog
 )
 
 type InputMode int
@@ -119,8 +120,14 @@ type App struct {
 	toastMsg  string
 	toastTime time.Time // when toast was shown; auto-clears after toastDuration
 
+
+	// Idle tracking (welcome-back notification on return from idle)
+	idle *idleTracker
 	// Cost threshold dialog (one-shot per session)
 	costDialogShown bool
+
+	// Bypass permissions confirmation dialog
+	bypassConfirmIdx int // 0 = "Yes, I accept", 1 = "No, go back"
 
 	// Expand view state
 	expandContent string   // full expanded content
@@ -192,6 +199,7 @@ func New(cfg Config) *App {
 		engine:          cfg.Engine,
 		model:           cfg.Model,
 		activeTasks:     make(map[string]*taskEntry),
+		idle:            newIdleTracker(),
 	}
 
 	// Load persisted history
@@ -498,6 +506,8 @@ func (a *App) View() string {
 		view = a.costDialogOverlay(view)
 	} else if a.state == StateHelp {
 		view = a.help.Overlay(view, a.width, a.height)
+	} else if a.state == StateBypassConfirm {
+		view = a.bypassConfirmOverlay(view)
 	}
 
 	return view
@@ -532,6 +542,11 @@ func (a *App) renderWindowTooSmall() string {
 }
 
 func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
+	// Track idle state: show welcome-back toast when returning from idle
+	if idleDur, wasIdle := a.idle.recordInput(); wasIdle {
+		a.showToast(idleReturnMessage(idleDur))
+	}
+
 	// Always allow ctrl+c to interrupt, even during permission dialog
 	if key.Matches(msg, a.keyMap.ForceQuit) {
 		// Dismiss welcome screen on Ctrl+C (transition to chat, then handle normally)
@@ -541,6 +556,10 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		if a.state == StatePermission {
 			a.dialog.ForceClose()
 			a.state = StateChat
+		}
+		if a.state == StateBypassConfirm {
+			a.state = StateChat
+			return nil
 		}
 		if a.state == StateResume {
 			a.resume.Close()
@@ -633,6 +652,11 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 	if a.state == StateCostWarning {
 		a.state = StateChat
 		return nil
+	}
+
+	// Bypass permissions confirmation dialog
+	if a.state == StateBypassConfirm {
+		return a.handleBypassConfirmKey(msg)
 	}
 
 	switch {
@@ -1049,7 +1073,45 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		}
 
 	case engine.EventCompactBoundary:
-		a.chat.AppendCompactBoundary("")
+		// Only render the visual boundary for the first "compact_boundary" subtype
+		// event. The engine emits multiple EventCompactBoundary events per compaction
+		// batch (boundary marker, summary, preserved tail); we show a single rich
+		// summary marker and suppress duplicates.
+		msg := evt.CompactBoundaryMessage
+		if msg == nil {
+			break
+		}
+		subtype, _ := msg.Extra["subtype"].(string)
+		if subtype != "compact_boundary" {
+			// Skip summary and preserved-tail boundary events.
+			break
+		}
+
+		// Gather pre-compact stats: count chat items as proxy for compacted messages.
+		messagesCompacted := len(a.chat.items)
+
+		// Token estimates: the engine's history observer has already processed
+		// this event (reset messages to the compact batch), so GetContextUsage
+		// now reflects post-compact state. We use the pre-event chat item count
+		// as a heuristic for the old size and engine state for the new size.
+		contextPercent, tokensAfter := 0, 0
+		if a.engine != nil {
+			contextPercent, tokensAfter = a.engine.GetContextUsage()
+		}
+
+		// Rough pre-compact token estimate: scale from message count ratio.
+		// This is approximate since the TUI doesn't track tokens directly.
+		tokensBefore := 0
+		if tokensAfter > 0 && messagesCompacted > 0 {
+			// The preserved tail is typically a small fraction of the original.
+			// Use the engine's post-compact tokens + a proportional estimate.
+			postMsgCount := len(a.engine.GetMessages())
+			if postMsgCount > 0 && postMsgCount < messagesCompacted {
+				tokensBefore = tokensAfter * messagesCompacted / postMsgCount
+			}
+		}
+
+		a.chat.AppendCompactBoundaryWithStats(messagesCompacted, tokensBefore, tokensAfter, contextPercent)
 		a.showToast("Context compacted")
 
 	case engine.EventUserInterruption:
@@ -2166,6 +2228,20 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				}
 				return nil
 			}
+			if result.Action == commands.ActionBypassMode {
+				enable, _ := result.Data["enable"].(bool)
+				if enable {
+					// Show confirmation dialog before activating bypass mode
+					a.showBypassConfirm()
+				} else {
+					// Deactivate bypass mode
+					a.deactivateBypassMode()
+				}
+				if result.Output != "" {
+					a.chat.AppendSystem(result.Output)
+				}
+				return nil
+			}
 			if result.Action == commands.ActionExport {
 				filename, _ := result.Data["filename"].(string)
 				outPath, err := a.exportConversation(filename)
@@ -2350,7 +2426,9 @@ func (a *App) reloadChatFromEngine() {
 func (a *App) togglePlanMode() {
 	switch a.permMode {
 	case permission.ModePlan:
-		a.permMode = permission.ModeBypassPermissions
+		// Transitioning to bypass mode requires confirmation
+		a.showBypassConfirm()
+		return
 	case permission.ModeBypassPermissions:
 		a.permMode = permission.ModeDefault
 	default:
