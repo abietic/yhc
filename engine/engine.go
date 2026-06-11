@@ -1413,3 +1413,37 @@ func (e *QueryEngine) PersistPermissionRule(toolName string, input map[string]an
 	e.permissionRules = permission.NewRulesEngine(rules)
 	return nil
 }
+
+// GetModelName returns the currently configured model name.
+func (e *QueryEngine) GetModelName() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.config.Model
+}
+
+// GetCWD returns the engine's configured working directory.
+func (e *QueryEngine) GetCWD() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.config.CWD
+}
+
+// GetTranscriptDir returns the engine's transcript storage directory.
+func (e *QueryEngine) GetTranscriptDir() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.config.TranscriptDir
+}
+
+// GetToolNames returns the names of all registered tools.
+func (e *QueryEngine) GetToolNames() []string {
+	if e.toolRegistry == nil {
+		return nil
+	}
+	infos := e.toolRegistry.List()
+	names := make([]string, 0, len(infos))
+	for _, info := range infos {
+		names = append(names, info.Name)
+	}
+	return names
+}
