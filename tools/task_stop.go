@@ -8,34 +8,109 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
+// TaskStopTool stops a running background task by ID.
+// Mirrors src/tools/TaskStopTool/TaskStopTool.ts from the reference.
+//
+// Key behavioral contracts:
+//   - accepts task_id (primary) and shell_id (deprecated KillShell compat)
+//   - validates task exists and is in a stoppable state
+//   - transitions task to "killed" status
+//   - returns structured JSON output with task_id, task_type, and message
+//   - handles "already stopped" gracefully (task in terminal state)
 func TaskStopTool() ToolImpl {
 	return ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "TaskStop",
-			Desc: "Stop a running background task by ID.",
+			Desc: "Stop a running background task by ID",
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
-				"task_id":  {Type: schema.String, Desc: "The ID of the task to stop", Required: true},
-				"shell_id": {Type: schema.String, Desc: "Deprecated alias for task_id"},
+				"task_id": {
+					Type:     schema.String,
+					Desc:     "The ID of the background task to stop",
+					Required: true,
+				},
+				"shell_id": {
+					Type: schema.String,
+					Desc: "Deprecated: use task_id instead",
+				},
 			}),
 		},
-		Execute: func(input string) (string, error) {
-			var params struct {
-				TaskID  string `json:"task_id"`
-				TaskId  string `json:"taskId"`
-				ShellID string `json:"shell_id"`
+		Execute: executeTaskStop,
+	}
+}
+
+func executeTaskStop(input string) (string, error) {
+	var params struct {
+		TaskID  string `json:"task_id"`
+		TaskId  string `json:"taskId"`
+		ShellID string `json:"shell_id"`
+	}
+	if err := json.Unmarshal([]byte(input), &params); err != nil {
+		return "", fmt.Errorf("task stop: invalid params: %w", err)
+	}
+
+	// Support both task_id and shell_id (deprecated KillShell compat).
+	id := firstNonEmpty(params.TaskID, params.TaskId, params.ShellID)
+	if strings.TrimSpace(id) == "" {
+		return "", fmt.Errorf("task stop: missing required parameter: task_id")
+	}
+	id = strings.TrimSpace(id)
+
+	manager := DefaultTaskManager()
+
+	// Look up the task first to validate it exists.
+	task, ok := manager.Get(id)
+	if !ok {
+		// Also try the AgentRunner for background agent tasks.
+		if DefaultAgentRunner != nil {
+			if _, agentFound := DefaultAgentRunner.GetAgent(id); agentFound {
+				if err := DefaultAgentRunner.AbortAgent(id); err != nil {
+					return "", fmt.Errorf("task stop: %s", err.Error())
+				}
+				return formatStopResult(id, "local_agent", ""), nil
 			}
-			if err := json.Unmarshal([]byte(input), &params); err != nil {
-				return "", fmt.Errorf("task stop: invalid params: %w", err)
-			}
-			id := firstNonEmpty(params.TaskID, params.TaskId, params.ShellID)
-			if strings.TrimSpace(id) == "" {
-				return "", fmt.Errorf("task stop: task_id is required")
-			}
-			task, err := DefaultTaskManager().Stop(id)
-			if err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("Successfully stopped task: %s (%s)", task.ID, task.Subject), nil
-		},
+		}
+		return "", fmt.Errorf("task stop: no task found with ID: %s", id)
+	}
+
+	// Check if task is already in a terminal state — handle gracefully.
+	if isTerminalLocalTaskStatus(task.Status) {
+		return formatStopResult(task.ID, "local_task", task.Subject), nil
+	}
+
+	// Validate the task is in a stoppable state.
+	if task.Status != TaskStatusInProgress && task.Status != TaskStatusRunning && task.Status != TaskStatusPending {
+		return "", fmt.Errorf("task stop: task %s is not running (status: %s)", id, task.Status)
+	}
+
+	// Perform the stop via TaskManager — transitions to "killed" status.
+	stoppedTask, err := manager.Stop(id)
+	if err != nil {
+		return "", fmt.Errorf("task stop: %s", err.Error())
+	}
+
+	return formatStopResult(stoppedTask.ID, "local_task", stoppedTask.Subject), nil
+}
+
+// formatStopResult builds the structured stop result matching the reference's
+// output format: { message, task_id, task_type, command }.
+func formatStopResult(taskID, taskType, command string) string {
+	description := command
+	if description == "" {
+		description = taskID
+	}
+	return fmt.Sprintf(
+		"Successfully stopped task: %s (%s)\ntask_id: %s\ntask_type: %s",
+		taskID, description, taskID, taskType,
+	)
+}
+
+// isTerminalLocalTaskStatus returns true if the local task status represents
+// a completed lifecycle, matching the reference check.
+func isTerminalLocalTaskStatus(status TaskStatus) bool {
+	switch status {
+	case TaskStatusCompleted, TaskStatusFailed, TaskStatusKilled:
+		return true
+	default:
+		return false
 	}
 }
