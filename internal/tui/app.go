@@ -42,6 +42,7 @@ const (
 	StateExpand      // dedicated scrollable expand view
 	StateTaskPanel   // scrollable task panel (all tasks from AppState)
 	StateCostWarning // cost threshold warning dialog
+	StateHelp        // help overlay showing keybindings and commands
 )
 
 type InputMode int
@@ -76,6 +77,7 @@ type App struct {
 	chat     *ChatView
 	dialog   *PermissionDialog
 	resume   *ResumeDialog
+	help     *HelpOverlay
 
 	// Engine
 	engine    *engine.QueryEngine
@@ -175,6 +177,7 @@ func New(cfg Config) *App {
 		chat:            NewChatView(),
 		dialog:          NewPermissionDialog(styles),
 		resume:          NewResumeDialog(styles),
+		help:            NewHelpOverlay(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
 		activeTasks:     make(map[string]*taskEntry),
@@ -467,6 +470,8 @@ func (a *App) View() string {
 		view = a.resume.Overlay(view, a.width, a.height)
 	} else if a.state == StateCostWarning {
 		view = a.costDialogOverlay(view)
+	} else if a.state == StateHelp {
+		view = a.help.Overlay(view, a.width, a.height)
 	}
 
 	return view
@@ -530,6 +535,14 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return cmd
 	}
 
+	// Help overlay handles its own keys
+	if a.state == StateHelp {
+		if a.help.HandleKey(msg, a.height) {
+			a.state = StateChat
+		}
+		return nil
+	}
+
 	// Expand view handles its own keys
 	if a.state == StateExpand {
 		return a.handleExpandKey(msg)
@@ -573,6 +586,9 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 			a.textarea.SetValue("")
 			a.textarea.Prompt = "" // prompt rendered externally in renderEditor()
 			a.updateCommandHints()
+			return nil
+		case "?":
+			a.openHelpOverlay()
 			return nil
 		}
 	}
@@ -2072,13 +2088,9 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 					}
 				}
 			}
-			// Styled help menu rendering
-			if strings.TrimPrefix(value, "/") == "help" && a.commandRegistry != nil {
-				var entries []HelpEntry
-				for _, cmd := range a.commandRegistry.List() {
-					entries = append(entries, HelpEntry{Name: cmd.Name, Desc: cmd.Description})
-				}
-				a.chat.AppendHelp(entries)
+			// Styled help overlay rendering
+			if strings.TrimPrefix(value, "/") == "help" {
+				a.openHelpOverlay()
 				return nil
 			}
 			if result.Output != "" {
@@ -2151,6 +2163,12 @@ func (a *App) openResumeSelector() tea.Cmd {
 		sessions, err := eng.ListResumableSessions(100)
 		return resumeSessionsLoadedMsg{sessions: sessions, err: err}
 	}
+}
+
+// openHelpOverlay opens the help modal overlay showing keybindings and commands.
+func (a *App) openHelpOverlay() {
+	a.help.Show(a.commandRegistry)
+	a.state = StateHelp
 }
 
 func (a *App) reloadChatFromEngine() {
