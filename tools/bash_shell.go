@@ -496,7 +496,6 @@ func killShell(shell *PersistentShell) error {
 
 	// Kill the process group
 	killProcessGroup(shell.cmd)
-	}
 
 	// Wait for the process to exit (with a short timeout)
 	done := make(chan error, 1)
