@@ -347,7 +347,6 @@ var readOnlyTools = map[string]bool{
 	"ReadMcpResource":  true,
 	"LSP":              true,
 	"EnterPlanMode":    true,
-	"ExitPlanMode":     true,
 	"ScheduleWakeup":   true,
 }
 
@@ -374,6 +373,7 @@ var permissionRequiredTools = map[string]bool{
 	"TeamDelete":     true,
 	"SendMessage":    true,
 	"Config":         true,
+	"ExitPlanMode":   true,
 }
 
 // destructiveTools lists tools that perform irreversible actions.

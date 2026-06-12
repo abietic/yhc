@@ -416,16 +416,16 @@ func TestContractSendMessageTool(t *testing.T) {
 	})
 
 	t.Run("required_params", func(t *testing.T) {
-		assertRequiredFields(t, info, []string{"recipient", "content"})
+		assertRequiredFields(t, info, []string{"to", "message"})
 	})
 
 	t.Run("missing_required_returns_error", func(t *testing.T) {
-		assertValidationRejectsEmpty(t, info, []string{"recipient", "content"})
+		assertValidationRejectsEmpty(t, info, []string{"to", "message"})
 	})
 
 	t.Run("wrong_type_returns_error", func(t *testing.T) {
-		assertValidationRejectsWrongType(t, info, "recipient", 42.0)
-		assertValidationRejectsWrongType(t, info, "content", []any{})
+		assertValidationRejectsWrongType(t, info, "to", 42.0)
+		assertValidationRejectsWrongType(t, info, "message", []any{})
 	})
 }
 

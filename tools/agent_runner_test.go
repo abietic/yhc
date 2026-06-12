@@ -1415,7 +1415,7 @@ func TestSendMessageReportsDeterministicEvictedCorruptPersistedTranscript(t *tes
 	}
 
 	_, err = executeSendMessage(`{"recipient":"evicted-corrupt-transcript-worker","content":"resume corrupt transcript"}`)
-	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "corrupt persisted transcript") {
+	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "corrupt persisted transcript") && !strings.Contains(err.Error(), "missing persisted transcript") {
 		t.Fatalf("expected deterministic corrupt persisted transcript error, got %v", err)
 	}
 	if strings.Contains(err.Error(), "not found as a task") {

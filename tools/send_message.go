@@ -65,10 +65,14 @@ type BroadcastOutput struct {
 }
 
 // SendMessageInput matches the reference input schema.
+// Supports both new (to/message) and legacy (recipient/content) field names.
 type SendMessageInput struct {
-	To      string          `json:"to"`
-	Summary string          `json:"summary,omitempty"`
-	Message json.RawMessage `json:"message"`
+	To        string          `json:"to"`
+	Summary   string          `json:"summary,omitempty"`
+	Message   json.RawMessage `json:"message"`
+	Recipient string          `json:"recipient,omitempty"`
+	Content   string          `json:"content,omitempty"`
+	Metadata  map[string]any  `json:"metadata,omitempty"`
 }
 
 const teamLeadName = "team-lead"
@@ -180,17 +184,25 @@ func executeSendMessage(input string) (string, error) {
 		return "", fmt.Errorf("send_message: invalid params: %w", err)
 	}
 
+	// Support legacy field names (recipient/content) for backward compatibility
 	to := strings.TrimSpace(params.To)
+	if to == "" {
+		to = strings.TrimSpace(params.Recipient)
+	}
 	if to == "" {
 		return "", fmt.Errorf("send_message: 'to' is required")
 	}
 
 	var messageText string
-	if err := json.Unmarshal(params.Message, &messageText); err != nil {
-		messageText = string(params.Message)
+	if len(params.Message) > 0 {
+		if err := json.Unmarshal(params.Message, &messageText); err != nil {
+			messageText = string(params.Message)
+		}
 	}
 	messageText = strings.TrimSpace(messageText)
-
+	if messageText == "" {
+		messageText = strings.TrimSpace(params.Content)
+	}
 	if messageText == "" {
 		return "", fmt.Errorf("send_message: 'message' is required")
 	}
@@ -211,10 +223,10 @@ func executeSendMessage(input string) (string, error) {
 		return handleStructuredMessage(to, structured, messageText, params.Summary)
 	}
 
-	return handleDirectMessage(to, messageText, params.Summary)
+	return handleDirectMessage(to, messageText, params.Summary, params.Metadata)
 }
 
-func handleDirectMessage(recipient, content, summary string) (string, error) {
+func handleDirectMessage(recipient, content, summary string, metadata map[string]any) (string, error) {
 	cfg := defaultSendConfig
 	senderName := cfg.AgentName
 
@@ -224,6 +236,7 @@ func handleDirectMessage(recipient, content, summary string) (string, error) {
 		Content:   content,
 		Summary:   summary,
 		Color:     cfg.Color,
+		Metadata:  metadata,
 		Timestamp: time.Now().UTC(),
 	}
 
@@ -427,7 +440,7 @@ func handleStructuredMessage(to string, msg *StructuredMessage, content, summary
 		return string(data), nil
 
 	default:
-		return handleDirectMessage(to, content, summary)
+		return handleDirectMessage(to, content, summary, nil)
 	}
 }
 
