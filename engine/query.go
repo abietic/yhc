@@ -23,6 +23,12 @@ import (
 	"github.com/abietic/yhc/tools"
 )
 
+// queryEventValidator is an optional event order validator attached to a query
+// execution. When non-nil, the yield wrapper will validate event ordering.
+// This is package-level state for test introspection only; production code
+// uses the validator embedded in queryLoop via the composable helpers.
+var debugEventValidator *EventOrderValidator
+
 // Query runs the agent loop. Events are yielded via the callback.
 // Returns a Terminal when the loop ends.
 // Mirrors query.ts:219-239.
@@ -123,6 +129,32 @@ func queryLoop(
 	var taskBudgetRemaining *int
 	var compactTracking *compact.CompactTracking
 
+	// --- Composable helpers initialization ---
+	// TurnTracker: manages turn counting and max-turn enforcement.
+	var turnTrackerMaxTurns int
+	if maxTurns != nil {
+		turnTrackerMaxTurns = *maxTurns
+	}
+	turnTracker := NewTurnTracker(turnTrackerMaxTurns)
+
+	// RecoveryManager: bounded retry cascades per error category.
+	recoveryMgr := NewRecoveryManager()
+
+	// CancellationChain: hierarchical context cancellation for tool execution.
+	// Created fresh per turn inside the loop.
+	var cancellationChain *CancellationChain
+
+	// EventOrderValidator: validates event emission ordering (advisory, non-blocking).
+	eventValidator := NewEventOrderValidator()
+	debugEventValidator = eventValidator // expose for test introspection
+
+	// validatedYield wraps the yield function to observe event ordering.
+	originalYield := yield
+	yield = func(evt QueryEvent) {
+		eventValidator.Observe(evt)
+		originalYield(evt)
+	}
+
 	// Main loop — mirrors query.ts:307-1728
 	for {
 		// Destructure state
@@ -134,6 +166,11 @@ func queryLoop(
 		stopHookActive := state.StopHookActive
 		toolUseContext := state.ToolUseContext
 		var queryTracking *QueryTracking
+
+		// --- Per-turn composable helper setup ---
+		// CancellationChain: create fresh chain for this turn's tool executions.
+		cancellationChain = NewCancellationChain(ctx)
+		_ = cancellationChain // used below in tool execution context
 
 		// 1. Skill discovery prefetch (per-iteration, non-blocking)
 		skillPrefetch := &prefetch.SkillPrefetch{}
@@ -353,6 +390,11 @@ func queryLoop(
 			modelCtx := ctx
 			if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Ctx != nil {
 				modelCtx = toolUseContext.AbortController.Ctx
+			} else if cancellationChain != nil {
+				// Wire CancellationChain: use chain's model context for in-flight model calls
+				// when no explicit AbortController is configured. This allows cancelling
+				// the model call on interruption without affecting tools.
+				modelCtx = cancellationChain.ModelContext()
 			}
 
 			callOpts := execution.CallModelOptions{
@@ -472,6 +514,15 @@ func queryLoop(
 						if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Ctx != nil {
 							execCtx = toolUseContext.AbortController.Ctx
 						}
+						// Wire CancellationChain: derive per-tool context from the chain.
+						// This allows individual tool cancellation without affecting others.
+						toolUseID := ""
+						if toolCall != nil {
+							toolUseID = toolCall.ID
+						}
+						if toolUseID != "" && cancellationChain != nil {
+							execCtx = cancellationChain.ToolContext(toolUseID)
+						}
 						// Inject progress callback so tools can stream incremental updates.
 						execCtx = tools.WithProgressFn(execCtx, func(evt tools.ToolProgressEvent) {
 							yield(QueryEvent{
@@ -485,6 +536,10 @@ func queryLoop(
 							})
 						})
 						outcome := executeToolCall(execCtx, params, hookExecutor, toolUseContext, toolCall, yield)
+						// Release tool context from chain after completion.
+						if toolUseID != "" && cancellationChain != nil {
+							cancellationChain.ReleaseTool(toolUseID)
+						}
 						if outcome == nil {
 							return nil
 						}
@@ -559,6 +614,10 @@ func queryLoop(
 
 		// 9. Abort handling (streaming path)
 		if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Aborted() {
+			// Wire CancellationChain: cancel on interruption to propagate to all scopes.
+			if cancellationChain != nil {
+				cancellationChain.Cancel("abort_streaming")
+			}
 			for _, completed := range drainStreamingToolResults(streamingExecutor, true) {
 				shouldPreventContinuation = shouldPreventContinuation || completed.PreventContinuation
 				emitStreamingToolResult(yield, &toolResults, completed)
@@ -595,6 +654,16 @@ func queryLoop(
 			if withheldError != nil {
 				switch withheldReason {
 				case "413":
+					// Wire RecoveryManager: consult before attempting PTL recovery.
+					recoveryPlan := recoveryMgr.TryRecover(RecoveryCategoryPTL)
+					if recoveryPlan.Action == RecoveryActionSurface {
+						// Exhausted PTL retries — surface error immediately.
+						yield(QueryEvent{Type: EventAssistant, AssistantMessage: withheldError})
+						hookExecutor.ExecuteStopFailure(withheldError)
+						return Terminal{Reason: TerminalPromptTooLong}
+					}
+					recoveryMgr.RecordAttempt(RecoveryCategoryPTL)
+
 					// PreviousTransition must be cast: ContinueReason -> recovery.RecoveryReason
 					ptlResult := recovery.TryPTLRecovery(
 						withheldError,
@@ -668,6 +737,9 @@ func queryLoop(
 					}
 
 				case "max_output_tokens":
+					// Wire RecoveryManager: track max-tokens recovery attempts.
+					recoveryMgr.RecordAttempt(RecoveryCategoryMaxTokens)
+
 					maxResult := recovery.TryMaxTokensRecovery(
 						maxOutputTokensRecoveryCount,
 						maxOutputTokensOverride,
@@ -765,7 +837,12 @@ func queryLoop(
 			emitTaskLifecycleEvents(yield, params.TaskLifecycleDrainer)
 		} else {
 			for _, batch := range partitionToolCalls(toolUseBlocks, params.ToolRegistry) {
-				outcomes := executeToolBatch(ctx, params, hookExecutor, toolUseContext, batch, yield)
+				// Wire CancellationChain: use chain's root context for batch tool execution.
+				batchCtx := ctx
+				if cancellationChain != nil {
+					batchCtx = cancellationChain.RootContext()
+				}
+				outcomes := executeToolBatch(batchCtx, params, hookExecutor, toolUseContext, batch, yield)
 				for _, outcome := range outcomes {
 					if outcome == nil {
 						continue
@@ -801,6 +878,10 @@ func queryLoop(
 
 		// 14. Abort handling (tools path)
 		if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Aborted() {
+			// Wire CancellationChain: cancel on tool-path interruption.
+			if cancellationChain != nil {
+				cancellationChain.Cancel("abort_tools")
+			}
 			abortReason := toolUseContext.AbortController.Reason
 			if abortReason != "interrupt" {
 				yield(QueryEvent{Type: EventUserInterruption, InterruptionToolUse: true})
@@ -905,20 +986,29 @@ func queryLoop(
 		}
 
 		// 21. Max turns check
+		// Wire TurnTracker: advance the tracker and use it for exhaustion check.
+		turnAdvance := turnTracker.Advance()
 		nextTurnCount := turnCount + 1
-		if maxTurns != nil && nextTurnCount > *maxTurns {
-			yield(QueryEvent{
-				Type: EventMaxTurnsReached,
-				MaxTurnsInfo: &MaxTurnsInfo{
+		if !turnAdvance.Allowed || (maxTurns != nil && nextTurnCount > *maxTurns) {
+			maxTurnsInfo := turnAdvance.ToMaxTurnsInfo()
+			if maxTurnsInfo == nil {
+				// Fallback to inline calculation if tracker didn't catch it
+				maxTurnsInfo = &MaxTurnsInfo{
 					MaxTurns:  *maxTurns,
 					TurnCount: nextTurnCount,
-				},
+				}
+			}
+			yield(QueryEvent{
+				Type:         EventMaxTurnsReached,
+				MaxTurnsInfo: maxTurnsInfo,
 			})
+			// Mark turn ending in event validator before terminal.
+			eventValidator.MarkTurnEnding()
 			// Notify via hooks that max turns was reached.
 			hookExecutor.ExecuteNotification(ctx, "warning",
-				fmt.Sprintf("Max turns reached (%d/%d)", nextTurnCount, *maxTurns),
-				map[string]any{"max_turns": *maxTurns, "turn_count": nextTurnCount})
-			return Terminal{Reason: TerminalMaxTurns, TurnCount: nextTurnCount, MaxTurns: *maxTurns}
+				fmt.Sprintf("Max turns reached (%d/%d)", maxTurnsInfo.TurnCount, maxTurnsInfo.MaxTurns),
+				map[string]any{"max_turns": maxTurnsInfo.MaxTurns, "turn_count": maxTurnsInfo.TurnCount})
+			return Terminal{Reason: TerminalMaxTurns, TurnCount: maxTurnsInfo.TurnCount, MaxTurns: maxTurnsInfo.MaxTurns}
 		}
 
 		// 22. Tool refresh between turns (mirrors query.ts:1660-1671)
@@ -946,6 +1036,11 @@ func queryLoop(
 		// UUIDs are accumulated in consumedCommandUUIDs across the full query lifecycle.
 
 		// 25. State transition -> continue loop
+		// Wire RecoveryManager: reset counters on successful turn completion.
+		recoveryMgr.ResetAll()
+		// Wire EventOrderValidator: mark turn ending before next iteration.
+		eventValidator.MarkTurnEnding()
+
 		newMessages := make([]*schema.Message, 0)
 		newMessages = append(newMessages, messagesForQuery...)
 		newMessages = append(newMessages, assistantMessages...)
