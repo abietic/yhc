@@ -99,6 +99,13 @@ type App struct {
 	teamsPanel      *TeamsPanel
 	commandPalette  *CommandPalette
 
+	// Streaming & Progress integration
+	streamingCtx *ChatStreamingContext
+	permQueue    *PermissionQueue
+	multiline    *MultilineState
+	thinkingInd  *ThinkingIndicator
+	toolProgress *ToolProgressDisplay
+
 	// Engine
 	engine    *engine.QueryEngine
 	model     string
@@ -230,6 +237,11 @@ func New(cfg Config) *App {
 		activeTasks:     make(map[string]*taskEntry),
 		activeTools:     make(map[string]*inlineToolEntry),
 		idle:            newIdleTracker(),
+		streamingCtx:    NewChatStreamingContext(),
+		permQueue:       NewPermissionQueue(styles),
+		multiline:       NewMultilineState(),
+		thinkingInd:     NewThinkingIndicator(),
+		toolProgress:    NewToolProgressDisplay(),
 	}
 
 	// Load persisted history
@@ -411,12 +423,17 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.cancelFn = nil
 		a.chat.FinishAssistant()
 		a.checkCostThreshold()
+		a.streamingCtx.EndStreaming()
+		a.toolProgress.Reset()
 		return a, nil
 
 	case permissionRequestMsg:
 		a.state = StatePermission
+		// Show permission dialog (primary handler)
 		a.dialog.Show(msg.tool, msg.input, msg.sessionScope, msg.responseCh)
-		return a, nil
+		// Track in permission queue for pending count display
+		// Note: the queue tracks state but dialog owns the responseCh
+		return a, permissionTimeoutTick()
 
 	case mcpApprovalRequestMsg:
 		a.state = StateMCPApproval
@@ -433,6 +450,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.running {
 			a.spinnerCount++
 			a.chat.SetSpinnerCount(a.spinnerCount)
+			// Advance streaming cursor and thinking indicator animations
+			a.streamingCtx.Tick()
+			a.thinkingInd.Tick()
+			// Check permission prompt timeout
+			if a.permQueue.IsActive() {
+				if a.permQueue.Prompt().Tick() {
+					// Timeout expired — advance queue
+					if !a.permQueue.AdvanceQueue() {
+						a.state = StateChat
+					}
+				}
+			}
 			return a, spinnerTick()
 		}
 		return a, nil
@@ -455,6 +484,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.chat.UpdateToolError(msg.toolID, "Bash", msg.result)
 		} else {
 			a.chat.UpdateToolResult(msg.toolID, "Bash", msg.result)
+		}
+		return a, nil
+
+	case permissionTimeoutTickMsg:
+		if a.state == StatePermission {
+			return a, permissionTimeoutTick()
 		}
 		return a, nil
 	}
@@ -614,10 +649,6 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 
 	// Always allow ctrl+c to interrupt, even during permission dialog
 	if key.Matches(msg, a.keyMap.ForceQuit) {
-		// Dismiss welcome screen on Ctrl+C (transition to chat, then handle normally)
-		if a.state == StateWelcome {
-			a.state = StateChat
-		}
 		if a.state == StatePermission {
 			a.dialog.ForceClose()
 			a.state = StateChat
@@ -673,19 +704,6 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		a.lastCtrlC = time.Now()
 		a.showToast("Press Ctrl+C again to exit")
-		return nil
-	}
-
-	// Welcome screen: dismiss on any key press and transition to chat
-	if a.state == StateWelcome {
-		a.state = StateChat
-		// If user typed a printable character, pass it to the editor
-		if msg.Type == tea.KeyRunes {
-			var cmd tea.Cmd
-			a.textarea, cmd = a.textarea.Update(msg)
-			a.syncInputModeFromText()
-			return cmd
-		}
 		return nil
 	}
 
@@ -960,6 +978,11 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 
 	case key.Matches(msg, a.keyMap.Send):
+		// In multiline mode, Enter inserts newline; Ctrl+Enter submits
+		if a.multiline.IsMultiline() && msg.String() == "enter" {
+			a.textarea.InsertRune('\n')
+			return nil
+		}
 		return a.sendMessage()
 
 	case key.Matches(msg, a.keyMap.HistoryUp):
@@ -1074,6 +1097,9 @@ func (a *App) sendMessage() tea.Cmd {
 	}
 
 	// Snap chat to bottom and add user message
+	if a.state == StateWelcome {
+		a.state = StateChat
+	}
 	a.chat.ResetFollow()
 	a.chat.AppendUser(value)
 	a.clearInputAfterSubmit()
@@ -1104,7 +1130,11 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 			a.spinnerState.RecordEvent()
 			if evt.AssistantMessage.ReasoningContent != "" {
 				a.chat.StreamThinkingDelta(evt.AssistantMessage.ReasoningContent)
+				if !a.thinkingInd.IsActive() {
+					a.thinkingInd.Start()
+				}
 				a.chat.FinishThinking()
+				a.thinkingInd.Stop()
 			}
 			if evt.AssistantMessage.Content != "" {
 				a.spinnerState.Mode = SpinnerResponding
@@ -1112,6 +1142,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 			}
 			if len(evt.AssistantMessage.ToolCalls) > 0 {
 				a.chat.FinishThinking()
+				a.thinkingInd.Stop()
 				for _, tc := range evt.AssistantMessage.ToolCalls {
 					a.spinnerState.Mode = SpinnerToolUse
 					a.spinnerState.ToolName = tc.Function.Name
@@ -1124,13 +1155,22 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 			a.spinnerState.RecordEvent()
 			if evt.Message.ReasoningContent != "" {
 				a.chat.StreamThinkingDelta(evt.Message.ReasoningContent)
+				if !a.thinkingInd.IsActive() {
+					a.thinkingInd.Start()
+				}
 			}
 			if evt.Message.Content != "" {
 				a.spinnerState.Mode = SpinnerResponding
+				// Wire streaming context
+				if !a.streamingCtx.IsStreaming() {
+					a.streamingCtx.BeginStreaming()
+				}
+				a.streamingCtx.OnStreamDelta(evt.Message.Content)
 				a.chat.StreamAssistantDelta(evt.Message.Content)
 			}
 			if len(evt.Message.ToolCalls) > 0 {
 				a.chat.FinishThinking()
+				a.thinkingInd.Stop()
 				for _, tc := range evt.Message.ToolCalls {
 					a.spinnerState.Mode = SpinnerToolUse
 					a.spinnerState.ToolName = tc.Function.Name
@@ -1145,10 +1185,17 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 			a.spinnerState.RecordEvent()
 			if evt.StreamEvent.ReasoningContent != "" {
 				a.chat.StreamThinkingDelta(evt.StreamEvent.ReasoningContent)
+				if !a.thinkingInd.IsActive() {
+					a.thinkingInd.Start()
+				}
 			}
 			if evt.StreamEvent.Content != "" {
 				a.spinnerState.Mode = SpinnerResponding
 				a.chat.StreamAssistantDelta(evt.StreamEvent.Content)
+				if !a.streamingCtx.IsStreaming() {
+					a.streamingCtx.BeginStreaming()
+				}
+				a.streamingCtx.OnStreamDelta(evt.StreamEvent.Content)
 			}
 		}
 
@@ -1188,6 +1235,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		// Show streaming progress on running tools (e.g., Bash stdout)
 		if evt.ToolProgress != nil && !evt.ToolProgress.IsFinal {
 			a.chat.UpdateToolProgress(evt.ToolProgress.ToolUseID, evt.ToolProgress.ToolName, evt.ToolProgress.Content)
+			a.toolProgress.UpdateProgress(evt.ToolProgress.ToolUseID, evt.ToolProgress.Content)
 		}
 
 	case engine.EventTaskProgress:
@@ -1519,6 +1567,9 @@ func (a *App) renderHeader() string {
 }
 
 func (a *App) renderEditor() string {
+	// Update multiline state
+	a.multiline.Update(a.textarea.Value())
+
 	// Prompt character: ❯ in normal/command mode, $ in shell mode
 	// Dims when model is running (reference behavior)
 	promptChar := "❯"
@@ -1532,6 +1583,11 @@ func (a *App) renderEditor() string {
 	prompt := promptStyle.Render(promptChar)
 	content := a.textarea.View()
 	inner := prompt + " " + content
+
+	// Multiline indicator: show line count when input spans multiple lines
+	if lineInd := a.multiline.RenderLineIndicator(a.styles); lineInd != "" {
+		inner += " " + lineInd
+	}
 
 	// Apply border - width adjusted for border chars
 	borderWidth := a.layout.width - 2 // -2 for left+right border chars
@@ -1568,7 +1624,11 @@ func (a *App) renderStatus() string {
 		case InputShell:
 			parts = append(parts, "enter run · esc cancel")
 		default:
-			parts = append(parts, "/ cmd · ! shell · shift+tab mode")
+			if a.multiline.IsMultiline() {
+				parts = append(parts, "ctrl+enter send · shift+enter newline · shift+tab mode")
+			} else {
+				parts = append(parts, "/ cmd · ! shell · shift+enter newline · shift+tab mode")
+			}
 		}
 	}
 
@@ -1902,6 +1962,12 @@ func (a *App) trackToolStart(toolCallID, name, input string) {
 	}
 	a.activeTools[toolCallID] = entry
 	a.activeToolsOrder = append(a.activeToolsOrder, toolCallID)
+	// Also track in tool progress display
+	a.toolProgress.StartTool(toolCallID, name, input)
+	// End streaming when tools start (model output is done)
+	if a.streamingCtx.IsStreaming() {
+		a.streamingCtx.EndStreaming()
+	}
 }
 
 // trackToolComplete marks a tool call as finished and removes it from the tree.
@@ -1920,8 +1986,9 @@ func (a *App) trackToolComplete(toolCallID string, status ToolStatus) {
 			break
 		}
 	}
+	// Also complete in tool progress display
+	a.toolProgress.CompleteTool(toolCallID, status)
 }
-
 // maxInlineTreeItems is the maximum number of items shown in the inline tree
 // before overflow is indicated with "+N more".
 const maxInlineTreeItems = 5
@@ -1948,6 +2015,11 @@ func (a *App) renderTaskTree() string {
 		desc := entry.name
 		if entry.description != "" {
 			desc = entry.name + " " + a.styles.Subtle.Render(entry.description)
+		}
+		// Show elapsed time for running tools
+		elapsed := time.Since(entry.startTime)
+		if elapsed >= time.Second {
+			desc += " " + a.styles.Dim.Render(fmt.Sprintf("%ds", int(elapsed.Seconds())))
 		}
 		items = append(items, treeItem{icon: icon, desc: desc})
 	}
@@ -2450,6 +2522,9 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		a.quitting = true
 		return nil
 	}
+	if a.state == StateWelcome {
+		a.state = StateChat
+	}
 	a.chat.AppendUser(value)
 	a.clearInputAfterSubmit()
 	if a.running {
@@ -2644,6 +2719,9 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 }
 
 func (a *App) sendShellCommand(command string) tea.Cmd {
+	if a.state == StateWelcome {
+		a.state = StateChat
+	}
 	a.chat.AppendUser("!" + command)
 	a.clearInputAfterSubmit()
 	toolID := fmt.Sprintf("shell_%d", time.Now().UnixNano())
@@ -2676,6 +2754,10 @@ func (a *App) startEngineRequest(prompt string) tea.Cmd {
 	}
 	a.running = true
 	a.spinnerCount = 0
+	// Reset streaming and progress state for new query
+	a.streamingCtx.Reset()
+	a.thinkingInd.Stop()
+	a.toolProgress.Reset()
 	a.spinnerState = SpinnerState{
 		Mode:      SpinnerThinking,
 		StartTime: time.Now(),
@@ -2961,6 +3043,7 @@ func (a *App) reloadChatFromEngine() {
 			if msg.ReasoningContent != "" {
 				a.chat.StreamThinkingDelta(msg.ReasoningContent)
 				a.chat.FinishThinking()
+				a.thinkingInd.Stop()
 			}
 			if msg.Content != "" {
 				a.chat.AppendOrUpdateAssistant(msg.Content)
