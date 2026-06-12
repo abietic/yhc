@@ -1,0 +1,1295 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/cloudwego/eino/schema"
+	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/abietic/yhc/engine/transcript"
+)
+
+// --- Streaming Tests ---
+
+func TestStreamBuffer_BasicWriteAndFlush(t *testing.T) {
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+
+	c2aR, c2aW := io.Pipe()
+	a2cR, a2cW := io.Pipe()
+
+	client := &testClient{}
+	agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+	agent.SetConnection(agentConn)
+	_ = acpsdk.NewClientSideConnection(client, c2aW, a2cR)
+
+	t.Cleanup(func() {
+		c2aW.Close()
+		a2cW.Close()
+	})
+
+	sessionID := acpsdk.SessionId("test-stream-session")
+	buf := NewStreamBuffer(sessionID, agentConn, 1024)
+
+	buf.Write("Hello ")
+	buf.Write("World")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	err = buf.Flush(ctx)
+	if err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	// Wait briefly for notifications to arrive at client
+	time.Sleep(50 * time.Millisecond)
+
+	// Verify updates were sent - collect all text content
+	updates := client.getUpdates()
+	if len(updates) == 0 {
+		t.Fatal("expected at least one update after flush")
+	}
+
+	var allText string
+	for _, u := range updates {
+		if u.Update.AgentMessageChunk != nil && u.Update.AgentMessageChunk.Content.Text != nil {
+			allText += u.Update.AgentMessageChunk.Content.Text.Text
+		}
+	}
+	if allText != "Hello World" {
+		t.Fatalf("expected combined text 'Hello World', got %q", allText)
+	}
+}
+
+func TestStreamBuffer_Backpressure(t *testing.T) {
+	sessionID := acpsdk.SessionId("test-backpressure")
+	// Small buffer size of 20 bytes
+	buf := NewStreamBuffer(sessionID, nil, 20)
+
+	// Write chunks that exceed the buffer
+	buf.Write("aaaaaaaaaa") // 10 bytes
+	buf.Write("bbbbbbbbbb") // 10 bytes - now at 20
+	buf.Write("cccccccccc") // 10 bytes - triggers backpressure
+
+	dropped := buf.Stats()
+	if dropped == 0 {
+		t.Fatal("expected at least one dropped chunk due to backpressure")
+	}
+}
+
+func TestStreamBuffer_CloseDiscardsWrites(t *testing.T) {
+	sessionID := acpsdk.SessionId("test-close")
+	buf := NewStreamBuffer(sessionID, nil, 1024)
+
+	buf.Write("before close")
+	buf.Close()
+	buf.Write("after close")
+
+	// Only "before close" should be in the buffer
+	buf.mu.Lock()
+	count := len(buf.buffer)
+	buf.mu.Unlock()
+	if count != 1 {
+		t.Fatalf("expected 1 buffered item after close, got %d", count)
+	}
+}
+
+func TestStreamBuffer_FlushWithNilConn(t *testing.T) {
+	sessionID := acpsdk.SessionId("test-nil-conn")
+	buf := NewStreamBuffer(sessionID, nil, 1024)
+
+	buf.Write("some data")
+
+	ctx := context.Background()
+	err := buf.Flush(ctx)
+	if err != nil {
+		t.Fatalf("Flush with nil conn should not error: %v", err)
+	}
+}
+
+func TestStreamBuffer_FlushEmptyBuffer(t *testing.T) {
+	sessionID := acpsdk.SessionId("test-empty")
+	buf := NewStreamBuffer(sessionID, nil, 1024)
+
+	ctx := context.Background()
+	err := buf.Flush(ctx)
+	if err != nil {
+		t.Fatalf("Flush on empty buffer should not error: %v", err)
+	}
+}
+
+// --- Tool Approval Flow Tests ---
+
+func TestToolApprovalManager_RequestAndResolve(t *testing.T) {
+	tam := NewToolApprovalManager(5 * time.Second)
+	sessionID := acpsdk.SessionId("approval-session")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	resultCh := tam.RequestApproval(ctx, sessionID, "call_1", "Read", map[string]any{"path": "/tmp/test"})
+
+	// Should have pending
+	if !tam.HasPending(sessionID) {
+		t.Fatal("expected pending approval")
+	}
+
+	// Resolve
+	ok := tam.Resolve(sessionID, true, "user approved")
+	if !ok {
+		t.Fatal("Resolve should return true for pending request")
+	}
+
+	// Should no longer be pending
+	if tam.HasPending(sessionID) {
+		t.Fatal("should not have pending after resolve")
+	}
+
+	// Read result
+	select {
+	case result := <-resultCh:
+		if !result.Approved {
+			t.Fatal("expected approved")
+		}
+		if result.Reason != "user approved" {
+			t.Fatalf("unexpected reason: %q", result.Reason)
+		}
+		if result.TimedOut {
+			t.Fatal("should not be timed out")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for result")
+	}
+}
+
+func TestToolApprovalManager_Timeout(t *testing.T) {
+	tam := NewToolApprovalManager(100 * time.Millisecond)
+	sessionID := acpsdk.SessionId("timeout-session")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	resultCh := tam.RequestApproval(ctx, sessionID, "call_1", "Write", nil)
+
+	// Wait for timeout
+	select {
+	case result := <-resultCh:
+		if result.Approved {
+			t.Fatal("expected denial on timeout")
+		}
+		if !result.TimedOut {
+			t.Fatal("expected TimedOut to be true")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for timeout result")
+	}
+
+	// Should no longer be pending
+	if tam.HasPending(sessionID) {
+		t.Fatal("should not have pending after timeout")
+	}
+}
+
+func TestToolApprovalManager_ContextCancel(t *testing.T) {
+	tam := NewToolApprovalManager(60 * time.Second)
+	sessionID := acpsdk.SessionId("cancel-session")
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	resultCh := tam.RequestApproval(ctx, sessionID, "call_1", "Bash", nil)
+
+	// Cancel context
+	cancel()
+
+	select {
+	case result := <-resultCh:
+		if result.Approved {
+			t.Fatal("expected denial on context cancel")
+		}
+		if result.Reason != "context cancelled" {
+			t.Fatalf("unexpected reason: %q", result.Reason)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for cancel result")
+	}
+}
+
+func TestToolApprovalManager_DenyResolve(t *testing.T) {
+	tam := NewToolApprovalManager(5 * time.Second)
+	sessionID := acpsdk.SessionId("deny-session")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	resultCh := tam.RequestApproval(ctx, sessionID, "call_1", "Write", nil)
+
+	// Deny
+	ok := tam.Resolve(sessionID, false, "user denied")
+	if !ok {
+		t.Fatal("Resolve should return true")
+	}
+
+	select {
+	case result := <-resultCh:
+		if result.Approved {
+			t.Fatal("expected denial")
+		}
+		if result.Reason != "user denied" {
+			t.Fatalf("unexpected reason: %q", result.Reason)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for denial result")
+	}
+}
+
+func TestToolApprovalManager_ResolveNonExistent(t *testing.T) {
+	tam := NewToolApprovalManager(5 * time.Second)
+
+	ok := tam.Resolve("nonexistent", true, "")
+	if ok {
+		t.Fatal("Resolve should return false for non-existent session")
+	}
+}
+
+func TestToolApprovalManager_DoubleResolve(t *testing.T) {
+	tam := NewToolApprovalManager(5 * time.Second)
+	sessionID := acpsdk.SessionId("double-session")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_ = tam.RequestApproval(ctx, sessionID, "call_1", "Read", nil)
+
+	// First resolve
+	ok1 := tam.Resolve(sessionID, true, "first")
+	if !ok1 {
+		t.Fatal("first resolve should succeed")
+	}
+
+	// Second resolve should fail
+	ok2 := tam.Resolve(sessionID, false, "second")
+	if ok2 {
+		t.Fatal("second resolve should fail")
+	}
+}
+
+// --- Session Migration Tests ---
+
+func TestSessionMigration_ExportImport(t *testing.T) {
+	cwd := t.TempDir()
+	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const sessionID = "migrate-session-1"
+
+	// Pre-create transcript
+	recorder := transcript.NewRecorder(sessionID, transcriptDir)
+	if err := recorder.ReplaceWithReplacements([]*schema.Message{
+		{Role: schema.User, Content: "migration test prompt"},
+		{Role: schema.Assistant, Content: "migration test response"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "after migration"},
+		},
+	}
+
+	// Create source agent and load session
+	srcAgent, err := NewAgent(Config{
+		CWD:          cwd,
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcAgent.mockModel = mockModel
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Load the session
+	_, err = srcAgent.LoadSession(ctx, acpsdk.LoadSessionRequest{
+		SessionId:  acpsdk.SessionId(sessionID),
+		Cwd:        cwd,
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatalf("LoadSession: %v", err)
+	}
+
+	// Export the session
+	token, err := srcAgent.ExportSession(ctx, acpsdk.SessionId(sessionID))
+	if err != nil {
+		t.Fatalf("ExportSession: %v", err)
+	}
+
+	if token.SessionID != sessionID {
+		t.Fatalf("token session ID mismatch: got %q", token.SessionID)
+	}
+	if token.MessageCount != 2 {
+		t.Fatalf("token message count: expected 2, got %d", token.MessageCount)
+	}
+	if token.Checksum == "" {
+		t.Fatal("token checksum should not be empty")
+	}
+	if token.CWD != cwd {
+		t.Fatalf("token CWD mismatch: got %q, want %q", token.CWD, cwd)
+	}
+
+	// Close session on source to allow import on destination
+	_, _ = srcAgent.CloseSession(ctx, acpsdk.CloseSessionRequest{SessionId: acpsdk.SessionId(sessionID)})
+
+	// Create destination agent and import
+	dstAgent, err := NewAgent(Config{
+		CWD:          cwd,
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstAgent.mockModel = mockModel
+
+	err = dstAgent.ImportSession(ctx, token)
+	if err != nil {
+		t.Fatalf("ImportSession: %v", err)
+	}
+
+	// Verify the session is now active on the destination
+	dstAgent.mu.Lock()
+	sess, ok := dstAgent.sessions[acpsdk.SessionId(sessionID)]
+	dstAgent.mu.Unlock()
+	if !ok {
+		t.Fatal("session should be active on destination after import")
+	}
+
+	msgs := sess.Engine.GetMessages()
+	if len(msgs) < 2 {
+		t.Fatalf("expected at least 2 messages after import, got %d", len(msgs))
+	}
+}
+
+func TestSessionMigration_ConflictError(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "hello"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Create a session
+	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Try to import with the same session ID
+	token := &SessionMigrationToken{
+		SessionID:    string(sessResp.SessionId),
+		CWD:          t.TempDir(),
+		CreatedAt:    time.Now(),
+		ExportedAt:   time.Now(),
+		MessageCount: 0,
+	}
+	token.Checksum = computeMigrationChecksum(token.SessionID, token.ExportedAt)
+
+	err = agent.ImportSession(ctx, token)
+	if err == nil {
+		t.Fatal("expected conflict error")
+	}
+	if _, ok := err.(*SessionConflictError); !ok {
+		t.Fatalf("expected SessionConflictError, got %T: %v", err, err)
+	}
+}
+
+func TestSessionMigration_InvalidChecksum(t *testing.T) {
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+
+	ctx := context.Background()
+	token := &SessionMigrationToken{
+		SessionID:    "bad-checksum-session",
+		CWD:          t.TempDir(),
+		CreatedAt:    time.Now(),
+		ExportedAt:   time.Now(),
+		MessageCount: 0,
+		Checksum:     "invalid",
+	}
+
+	err = agent.ImportSession(ctx, token)
+	if err == nil {
+		t.Fatal("expected error for invalid checksum")
+	}
+}
+
+func TestSessionMigration_NilToken(t *testing.T) {
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+
+	err = agent.ImportSession(context.Background(), nil)
+	if err == nil {
+		t.Fatal("expected error for nil token")
+	}
+}
+
+func TestSessionMigration_ExportNonExistent(t *testing.T) {
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+
+	_, err = agent.ExportSession(context.Background(), "nonexistent")
+	if err == nil {
+		t.Fatal("expected error for non-existent session export")
+	}
+}
+
+// --- Protocol Error Tests ---
+
+func TestProtocolErrors_Codes(t *testing.T) {
+	tests := []struct {
+		name     string
+		err      *ProtocolError
+		wantCode int
+	}{
+		{"session not found", NewSessionNotFoundError("test"), CodeSessionNotFound},
+		{"session conflict", NewSessionConflictError("test"), CodeSessionConflict},
+		{"migration failed", NewMigrationFailedError("bad"), CodeMigrationFailed},
+		{"approval timeout", NewApprovalTimeoutError("Read"), CodeApprovalTimeout},
+		{"protocol mismatch", NewProtocolMismatchError(1, 2), CodeProtocolMismatch},
+		{"invalid params", NewInvalidParamsError("missing field"), CodeInvalidParams},
+		{"internal error", NewInternalProtocolError("oops"), CodeInternalError},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.err.Code != tt.wantCode {
+				t.Fatalf("code = %d, want %d", tt.err.Code, tt.wantCode)
+			}
+			if tt.err.Error() == "" {
+				t.Fatal("Error() should not return empty string")
+			}
+		})
+	}
+}
+
+func TestProtocolError_JSONSerialization(t *testing.T) {
+	err := NewSessionNotFoundError("session-123")
+	data, jsonErr := json.Marshal(err)
+	if jsonErr != nil {
+		t.Fatalf("Marshal: %v", jsonErr)
+	}
+
+	var decoded ProtocolError
+	if jsonErr := json.Unmarshal(data, &decoded); jsonErr != nil {
+		t.Fatalf("Unmarshal: %v", jsonErr)
+	}
+
+	if decoded.Code != CodeSessionNotFound {
+		t.Fatalf("decoded code = %d, want %d", decoded.Code, CodeSessionNotFound)
+	}
+	if decoded.Message != "Session not found" {
+		t.Fatalf("decoded message = %q", decoded.Message)
+	}
+}
+
+// --- Extension Method Handler Tests ---
+
+func TestExtensionHandler_SessionExport(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "hello"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Create a session
+	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Call extension method
+	params, _ := json.Marshal(sessionExportParams{SessionID: string(sessResp.SessionId)})
+	result, err := agent.HandleExtensionMethod(ctx, "_session/export", params)
+	if err != nil {
+		t.Fatalf("HandleExtensionMethod: %v", err)
+	}
+
+	token, ok := result.(*SessionMigrationToken)
+	if !ok {
+		t.Fatalf("expected *SessionMigrationToken, got %T", result)
+	}
+	if token.SessionID != string(sessResp.SessionId) {
+		t.Fatalf("token session ID mismatch: %q", token.SessionID)
+	}
+}
+
+func TestExtensionHandler_SessionStatus(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "hello"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Create a session
+	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Call extension method
+	params, _ := json.Marshal(sessionStatusParams{SessionID: string(sessResp.SessionId)})
+	result, err := agent.HandleExtensionMethod(ctx, "_session/status", params)
+	if err != nil {
+		t.Fatalf("HandleExtensionMethod: %v", err)
+	}
+
+	status, ok := result.(*sessionStatusResponse)
+	if !ok {
+		t.Fatalf("expected *sessionStatusResponse, got %T", result)
+	}
+	if !status.Active {
+		t.Fatal("expected session to be active")
+	}
+	if status.Model != "mock-model" {
+		t.Fatalf("expected model 'mock-model', got %q", status.Model)
+	}
+}
+
+func TestExtensionHandler_UnknownMethod(t *testing.T) {
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+
+	_, err = agent.HandleExtensionMethod(context.Background(), "_unknown/method", nil)
+	if err == nil {
+		t.Fatal("expected error for unknown extension method")
+	}
+}
+
+func TestExtensionHandler_SessionStatusNonExistent(t *testing.T) {
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+
+	params, _ := json.Marshal(sessionStatusParams{SessionID: "nonexistent"})
+	_, err = agent.HandleExtensionMethod(context.Background(), "_session/status", params)
+	if err == nil {
+		t.Fatal("expected error for non-existent session status")
+	}
+}
+
+// --- Fork Session Tests ---
+
+func TestForkSession(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "original response"},
+			{Role: schema.Assistant, Content: "forked response"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Create original session
+	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Send a prompt to populate history
+	_, err = agent.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sessResp.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("hello")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+
+	// Fork the session
+	forkResp, err := agent.UnstableForkSession(ctx, acpsdk.UnstableForkSessionRequest{
+		SessionId: sessResp.SessionId,
+		Cwd:       t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("UnstableForkSession: %v", err)
+	}
+
+	if forkResp.SessionId == "" {
+		t.Fatal("fork should return a new session ID")
+	}
+	if forkResp.SessionId == sessResp.SessionId {
+		t.Fatal("fork should create a different session ID")
+	}
+
+	// Verify forked session has the messages from original
+	agent.mu.Lock()
+	forkedSess, ok := agent.sessions[forkResp.SessionId]
+	agent.mu.Unlock()
+	if !ok {
+		t.Fatal("forked session should exist")
+	}
+
+	msgs := forkedSess.Engine.GetMessages()
+	if len(msgs) == 0 {
+		t.Fatal("forked session should have messages from original")
+	}
+}
+
+func TestForkSession_NonExistentSource(t *testing.T) {
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+
+	ctx := context.Background()
+	_, err = agent.UnstableForkSession(ctx, acpsdk.UnstableForkSessionRequest{
+		SessionId: "nonexistent",
+		Cwd:       t.TempDir(),
+	})
+	if err == nil {
+		t.Fatal("expected error when forking non-existent session")
+	}
+}
+
+// --- Streaming Round-trip Test ---
+
+func TestACP_StreamingRoundTrip(t *testing.T) {
+	// Model returns multiple token-like responses
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "streaming token 1"},
+			{Role: schema.Assistant, Content: "streaming token 2"},
+		},
+	}
+
+	conn, client := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	resp, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("stream tokens")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+
+	if resp.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("expected end_turn, got %q", resp.StopReason)
+	}
+
+	// Verify we got at least one text update
+	updates := client.getUpdates()
+	var textCount int
+	for _, u := range updates {
+		if u.Update.AgentMessageChunk != nil && u.Update.AgentMessageChunk.Content.Text != nil {
+			textCount++
+		}
+	}
+	if textCount == 0 {
+		t.Fatal("expected at least one streaming text update")
+	}
+}
+
+// --- Tool Approval Flow Integration Test ---
+
+func TestACP_ToolApprovalFlow_Approve(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_approval_1",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "Read",
+						Arguments: `{"file_path": "/tmp/approval_test.txt"}`,
+					},
+				}},
+			},
+			{Role: schema.Assistant, Content: "Tool approved and executed."},
+		},
+	}
+
+	// Use permission-enabled agent with auto-approving client
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     false,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+
+	c2aR, c2aW := io.Pipe()
+	a2cR, a2cW := io.Pipe()
+
+	approvalClient := &permissionTrackingClient{}
+	agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+	agent.SetConnection(agentConn)
+	clientConn := acpsdk.NewClientSideConnection(approvalClient, c2aW, a2cR)
+
+	t.Cleanup(func() {
+		c2aW.Close()
+		a2cW.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err = clientConn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	sess, err := clientConn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	resp, err := clientConn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("read a file with approval")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+
+	if resp.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("expected end_turn, got %q", resp.StopReason)
+	}
+
+	// Verify permission was requested and approved
+	approvalClient.mu.Lock()
+	count := approvalClient.permRequestCount
+	approvalClient.mu.Unlock()
+	if count == 0 {
+		t.Fatal("expected at least one permission request")
+	}
+}
+
+func TestACP_ToolApprovalFlow_Deny(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_deny_1",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "Write",
+						Arguments: `{"file_path": "/tmp/deny_test.txt", "content": "x"}`,
+					},
+				}},
+			},
+			{Role: schema.Assistant, Content: "Permission was denied."},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     false,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+
+	c2aR, c2aW := io.Pipe()
+	a2cR, a2cW := io.Pipe()
+
+	denyClient := &denyingPermissionClient{}
+	agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+	agent.SetConnection(agentConn)
+	clientConn := acpsdk.NewClientSideConnection(denyClient, c2aW, a2cR)
+
+	t.Cleanup(func() {
+		c2aW.Close()
+		a2cW.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err = clientConn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	sess, err := clientConn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	// This should complete without error even though permission was denied
+	resp, err := clientConn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("write a file (should be denied)")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt should complete on deny: %v", err)
+	}
+	_ = resp
+}
+
+// denyingPermissionClient always denies permission requests.
+type denyingPermissionClient struct {
+	mu      sync.Mutex
+	updates []acpsdk.SessionNotification
+}
+
+func (c *denyingPermissionClient) ReadTextFile(ctx context.Context, p acpsdk.ReadTextFileRequest) (acpsdk.ReadTextFileResponse, error) {
+	return acpsdk.ReadTextFileResponse{Content: "mock"}, nil
+}
+
+func (c *denyingPermissionClient) WriteTextFile(ctx context.Context, p acpsdk.WriteTextFileRequest) (acpsdk.WriteTextFileResponse, error) {
+	return acpsdk.WriteTextFileResponse{}, nil
+}
+
+func (c *denyingPermissionClient) RequestPermission(ctx context.Context, p acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
+	// Find the reject option
+	for _, opt := range p.Options {
+		if opt.Kind == acpsdk.PermissionOptionKindRejectOnce {
+			return acpsdk.RequestPermissionResponse{
+				Outcome: acpsdk.RequestPermissionOutcome{
+					Selected: &acpsdk.RequestPermissionOutcomeSelected{OptionId: opt.OptionId},
+				},
+			}, nil
+		}
+	}
+	return acpsdk.RequestPermissionResponse{
+		Outcome: acpsdk.RequestPermissionOutcome{Cancelled: &acpsdk.RequestPermissionOutcomeCancelled{}},
+	}, nil
+}
+
+func (c *denyingPermissionClient) SessionUpdate(ctx context.Context, n acpsdk.SessionNotification) error {
+	c.mu.Lock()
+	c.updates = append(c.updates, n)
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *denyingPermissionClient) CreateTerminal(ctx context.Context, p acpsdk.CreateTerminalRequest) (acpsdk.CreateTerminalResponse, error) {
+	return acpsdk.CreateTerminalResponse{TerminalId: "test-terminal"}, nil
+}
+
+func (c *denyingPermissionClient) KillTerminal(ctx context.Context, p acpsdk.KillTerminalRequest) (acpsdk.KillTerminalResponse, error) {
+	return acpsdk.KillTerminalResponse{}, nil
+}
+
+func (c *denyingPermissionClient) ReleaseTerminal(ctx context.Context, p acpsdk.ReleaseTerminalRequest) (acpsdk.ReleaseTerminalResponse, error) {
+	return acpsdk.ReleaseTerminalResponse{}, nil
+}
+
+func (c *denyingPermissionClient) TerminalOutput(ctx context.Context, p acpsdk.TerminalOutputRequest) (acpsdk.TerminalOutputResponse, error) {
+	return acpsdk.TerminalOutputResponse{Output: "ok", Truncated: false}, nil
+}
+
+func (c *denyingPermissionClient) WaitForTerminalExit(ctx context.Context, p acpsdk.WaitForTerminalExitRequest) (acpsdk.WaitForTerminalExitResponse, error) {
+	return acpsdk.WaitForTerminalExitResponse{}, nil
+}
+
+// --- Concurrent Session Access Tests ---
+
+func TestACP_ConcurrentPrompts_DifferentSessions(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "response 1"},
+			{Role: schema.Assistant, Content: "response 2"},
+			{Role: schema.Assistant, Content: "response 3"},
+			{Role: schema.Assistant, Content: "response 4"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Create multiple sessions
+	var sessions []acpsdk.SessionId
+	for i := 0; i < 4; i++ {
+		resp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+		if err != nil {
+			t.Fatalf("NewSession %d: %v", i, err)
+		}
+		sessions = append(sessions, resp.SessionId)
+	}
+
+	// Prompt all sessions concurrently
+	var wg sync.WaitGroup
+	errors := make([]error, 4)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			_, err := agent.Prompt(ctx, acpsdk.PromptRequest{
+				SessionId: sessions[idx],
+				Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("concurrent prompt")},
+			})
+			errors[idx] = err
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range errors {
+		if err != nil {
+			t.Errorf("session %d prompt error: %v", i, err)
+		}
+	}
+}
+
+// --- Error Handling: Malformed Request Test ---
+
+func TestACP_MalformedPromptContent(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "should not reach"},
+		},
+	}
+
+	conn, _ := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	// Prompt with nil content — the ACP SDK validates that prompt is required,
+	// so this should return an error (invalid params).
+	_, err = conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    nil, // nil prompt triggers SDK validation
+	})
+	if err == nil {
+		t.Fatal("expected error for nil prompt content (SDK validates prompt is required)")
+	}
+
+	// Prompt with empty content blocks (empty text results in end_turn)
+	resp, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{}, // empty slice is valid
+	})
+	if err != nil {
+		t.Fatalf("Prompt with empty content blocks should not fail: %v", err)
+	}
+	if resp.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("expected end_turn for empty prompt, got %q", resp.StopReason)
+	}
+}
+
+// --- Protocol Version Verification ---
+
+func TestACP_Initialize_ReturnsProtocolVersion(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "hello"},
+		},
+	}
+
+	conn, _ := setupTestACP(t, mockModel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	resp, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	if resp.ProtocolVersion != acpsdk.ProtocolVersionNumber {
+		t.Fatalf("protocol version = %d, want %d", resp.ProtocolVersion, acpsdk.ProtocolVersionNumber)
+	}
+}
+
+// --- Disconnect Handling Test ---
+
+// TestACP_ClientDisconnectCleanup verifies that when a client disconnects
+// (nil connection), the agent processes prompts without blocking or panicking.
+// This complements TestACP_DisconnectedClient_NoBlock by verifying with a model
+// that returns normally after the connection is gone.
+func TestACP_ClientDisconnectCleanup(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "response despite disconnect"},
+			{Role: schema.Assistant, Content: "second response"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = mockModel
+	// No connection — simulates disconnected client
+	agent.conn = nil
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Multiple prompts should all succeed without connection
+	for i := 0; i < 2; i++ {
+		resp, err := agent.Prompt(ctx, acpsdk.PromptRequest{
+			SessionId: sessResp.SessionId,
+			Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock(fmt.Sprintf("prompt %d", i))},
+		})
+		if err != nil {
+			t.Fatalf("Prompt %d should succeed with nil conn: %v", i, err)
+		}
+		if resp.StopReason != acpsdk.StopReasonEndTurn {
+			t.Fatalf("Prompt %d: expected end_turn, got %q", i, resp.StopReason)
+		}
+	}
+}
+
+// --- Compute Checksum Test ---
+
+func TestComputeMigrationChecksum_Deterministic(t *testing.T) {
+	fixedTime := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	c1 := computeMigrationChecksum("session-1", fixedTime)
+	c2 := computeMigrationChecksum("session-1", fixedTime)
+	c3 := computeMigrationChecksum("session-2", fixedTime)
+
+	if c1 != c2 {
+		t.Fatal("same inputs should produce same checksum")
+	}
+	if c1 == c3 {
+		t.Fatal("different inputs should produce different checksums")
+	}
+	if c1 == "" {
+		t.Fatal("checksum should not be empty")
+	}
+}
+
+// --- ToolApprovalManager Concurrent Access ---
+
+func TestToolApprovalManager_ConcurrentAccess(t *testing.T) {
+	tam := NewToolApprovalManager(5 * time.Second)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			sessionID := acpsdk.SessionId(fmt.Sprintf("concurrent-%d", idx))
+			resultCh := tam.RequestApproval(ctx, sessionID, acpsdk.ToolCallId(fmt.Sprintf("call_%d", idx)), "Read", nil)
+			// Resolve immediately
+			tam.Resolve(sessionID, true, "ok")
+			select {
+			case <-resultCh:
+			case <-time.After(2 * time.Second):
+				t.Errorf("timeout on concurrent approval %d", idx)
+			}
+		}(i)
+	}
+	wg.Wait()
+}
