@@ -242,6 +242,13 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		eng.mu.Unlock()
 	}
 
+	// Fire agent start hooks.
+	hookExec.ExecuteAgentStart(ctx, &hooks.AgentHookContext{
+		AgentID:   opts.AgentID,
+		AgentType: opts.SubagentType,
+		Event:     hooks.AgentHookEventStart,
+	})
+
 	// Run the sub-agent query loop.
 	events, _ := eng.SubmitMessage(ctx, opts.Task)
 
@@ -277,6 +284,12 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	}
 
 	messages := eng.GetMessages()
+
+	// Record sub-agent transcript for resume support.
+	if eng.transcript != nil {
+		eng.transcript.Flush()
+	}
+
 	result := resultBuilder.String()
 	if result == "" {
 		// Fall back to last assistant message from the engine.

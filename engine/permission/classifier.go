@@ -417,3 +417,102 @@ func (sc *SpeculativeClassifier) Cancel(command string) {
 	delete(sc.pending, command)
 	sc.mu.Unlock()
 }
+
+// ClassifierCache provides LRU caching for classifier decisions to avoid
+// redundant model calls for identical tool invocations.
+//
+// Reference: yoloClassifier.ts uses request caching to avoid re-classifying
+// the same tool+input combination.
+type ClassifierCache struct {
+	mu      sync.Mutex
+	entries map[string]classifierCacheEntry
+	maxSize int
+	order   []string
+}
+
+type classifierCacheEntry struct {
+	decision  ClassifierDecision
+	createdAt time.Time
+}
+
+// NewClassifierCache creates a cache with the given max size.
+func NewClassifierCache(maxSize int) *ClassifierCache {
+	if maxSize <= 0 {
+		maxSize = 100
+	}
+	return &ClassifierCache{
+		entries: make(map[string]classifierCacheEntry),
+		maxSize: maxSize,
+	}
+}
+
+func classifierCacheKey(toolName string, toolInput map[string]any) string {
+	inputJSON, _ := json.Marshal(toolInput)
+	return toolName + ":" + string(inputJSON)
+}
+
+// Get returns a cached decision if available and not expired.
+func (c *ClassifierCache) Get(toolName string, toolInput map[string]any) (ClassifierDecision, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	key := classifierCacheKey(toolName, toolInput)
+	entry, ok := c.entries[key]
+	if !ok {
+		return "", false
+	}
+	// Expire after 5 minutes
+	if time.Since(entry.createdAt) > 5*time.Minute {
+		delete(c.entries, key)
+		return "", false
+	}
+	return entry.decision, true
+}
+
+// Put stores a classifier decision in the cache.
+func (c *ClassifierCache) Put(toolName string, toolInput map[string]any, decision ClassifierDecision) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	key := classifierCacheKey(toolName, toolInput)
+	if _, exists := c.entries[key]; !exists {
+		c.order = append(c.order, key)
+	}
+	c.entries[key] = classifierCacheEntry{
+		decision:  decision,
+		createdAt: time.Now(),
+	}
+
+	// Evict oldest if over capacity
+	for len(c.entries) > c.maxSize && len(c.order) > 0 {
+		oldest := c.order[0]
+		c.order = c.order[1:]
+		delete(c.entries, oldest)
+	}
+}
+
+// ClassifyToolUseWithCache wraps ClassifyToolUse with LRU caching.
+func ClassifyToolUseWithCache(
+	ctx context.Context,
+	cfg *ClassifierConfig,
+	cache *ClassifierCache,
+	toolName string,
+	toolInput map[string]any,
+	conversationContext []*schema.Message,
+) (ClassifierDecision, error) {
+	if cache != nil {
+		if cached, ok := cache.Get(toolName, toolInput); ok {
+			return cached, nil
+		}
+	}
+
+	decision, err := ClassifyToolUse(ctx, cfg, toolName, toolInput, conversationContext)
+	if err != nil {
+		return decision, err
+	}
+
+	if cache != nil {
+		cache.Put(toolName, toolInput, decision)
+	}
+	return decision, nil
+}
