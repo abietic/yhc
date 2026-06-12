@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"sync/atomic"
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
@@ -161,10 +162,10 @@ func TestStreamingToolExecutorBashErrorCancelsSiblings(t *testing.T) {
 }
 
 func TestStreamingToolExecutorNonBashErrorDoesNotCancelSiblings(t *testing.T) {
-	callCount := 0
+	var callCount int32
 	exec := NewStreamingToolExecutor(StreamingToolExecutorConfig{
 		Execute: func(tc *schema.ToolCall) *ToolResult {
-			callCount++
+			atomic.AddInt32(&callCount, 1)
 			if tc.Function.Name == "Read" {
 				return &ToolResult{
 					ToolCallID: tc.ID,
@@ -191,8 +192,8 @@ func TestStreamingToolExecutorNonBashErrorDoesNotCancelSiblings(t *testing.T) {
 		t.Fatalf("expected 2 results, got %d", len(results))
 	}
 	// Both should have been executed (no cancellation).
-	if callCount < 2 {
-		t.Errorf("expected both tools to execute, but only %d executed", callCount)
+	if atomic.LoadInt32(&callCount) < 2 {
+		t.Errorf("expected both tools to execute, but only %d executed", atomic.LoadInt32(&callCount))
 	}
 	// Second result should NOT be cancelled.
 	if results[1].Result == "Cancelled: parallel tool call Read errored" {
