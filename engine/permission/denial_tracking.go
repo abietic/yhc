@@ -59,6 +59,8 @@ func NewDenialTrackingState() *DenialTrackingState {
 // RecordDenial increments both consecutive and total denial counters
 // and appends a record to the denial history.
 func (s *DenialTrackingState) RecordDenial() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.ConsecutiveDenials++
 	s.TotalDenials++
 }
@@ -97,11 +99,15 @@ func (s *DenialTrackingState) RecordDenialWithDetails(toolName string, input map
 
 // RecordSuccess resets the consecutive denial counter (total remains).
 func (s *DenialTrackingState) RecordSuccess() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.ConsecutiveDenials = 0
 }
 
 // ShouldFallbackToPrompting returns true when denial counts exceed thresholds.
 func (s *DenialTrackingState) ShouldFallbackToPrompting() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.ConsecutiveDenials >= DenialLimits.MaxConsecutive ||
 		s.TotalDenials >= DenialLimits.MaxTotal
 }
