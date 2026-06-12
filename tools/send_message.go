@@ -15,9 +15,63 @@ type MessagePayload struct {
 	From      string         `json:"from"`
 	To        string         `json:"to"`
 	Content   string         `json:"content"`
+	Summary   string         `json:"summary,omitempty"`
 	Metadata  map[string]any `json:"metadata,omitempty"`
 	Timestamp time.Time      `json:"timestamp"`
+	Color     string         `json:"color,omitempty"`
 }
+
+// StructuredMessageType identifies the kind of structured message.
+type StructuredMessageType string
+
+const (
+	StructuredShutdownRequest     StructuredMessageType = "shutdown_request"
+	StructuredShutdownResponse    StructuredMessageType = "shutdown_response"
+	StructuredPlanApprovalResponse StructuredMessageType = "plan_approval_response"
+)
+
+// StructuredMessage represents a typed control message between agents.
+type StructuredMessage struct {
+	Type      StructuredMessageType `json:"type"`
+	RequestID string                `json:"request_id,omitempty"`
+	Approve   *bool                 `json:"approve,omitempty"`
+	Reason    string                `json:"reason,omitempty"`
+	Feedback  string                `json:"feedback,omitempty"`
+}
+
+// MessageRouting carries sender/receiver context for UI rendering.
+type MessageRouting struct {
+	Sender      string `json:"sender"`
+	SenderColor string `json:"senderColor,omitempty"`
+	Target      string `json:"target"`
+	TargetColor string `json:"targetColor,omitempty"`
+	Summary     string `json:"summary,omitempty"`
+	Content     string `json:"content,omitempty"`
+}
+
+// MessageOutput is the result of a direct message send.
+type MessageOutput struct {
+	Success bool           `json:"success"`
+	Message string         `json:"message"`
+	Routing *MessageRouting `json:"routing,omitempty"`
+}
+
+// BroadcastOutput is the result of a broadcast to all teammates.
+type BroadcastOutput struct {
+	Success    bool           `json:"success"`
+	Message    string         `json:"message"`
+	Recipients []string       `json:"recipients"`
+	Routing    *MessageRouting `json:"routing,omitempty"`
+}
+
+// SendMessageInput matches the reference input schema.
+type SendMessageInput struct {
+	To      string          `json:"to"`
+	Summary string          `json:"summary,omitempty"`
+	Message json.RawMessage `json:"message"`
+}
+
+const teamLeadName = "team-lead"
 
 // Message queue infrastructure for inter-agent communication.
 var (
@@ -57,17 +111,63 @@ func PeekMessages(recipient string) []MessagePayload {
 	return out
 }
 
+// SendMessageTeamContext provides team info for message routing.
+// Uses the existing TeamMember type from team.go.
+type SendMessageTeamContext struct {
+	TeamName string
+	Members  []SendMessageTeamMember
+}
+
+// SendMessageTeamMember represents a teammate for message routing.
+type SendMessageTeamMember struct {
+	Name    string `json:"name"`
+	AgentID string `json:"agentId,omitempty"`
+	Color   string `json:"color,omitempty"`
+}
+
+// SendMessageConfig configures the SendMessage tool.
+type SendMessageConfig struct {
+	AgentName string
+	AgentID   string
+	Color     string
+	GetTeam   func() *SendMessageTeamContext
+}
+
+var defaultSendConfig = &SendMessageConfig{
+	AgentName: "assistant",
+}
+
+// SetSendMessageConfig sets the global send message configuration.
+func SetSendMessageConfig(cfg *SendMessageConfig) {
+	defaultSendConfig = cfg
+}
+
 // SendMessageTool returns a tool that sends messages to other agents or tasks
 // for inter-agent communication in multi-agent workflows.
+//
+// Reference: src/tools/SendMessageTool/SendMessageTool.ts (917 lines)
 func SendMessageTool() ToolImpl {
 	return ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "SendMessage",
-			Desc: "Sends a message to another agent or task. Use for inter-agent communication in multi-agent workflows. The recipient must be a valid task ID or agent name.",
+			Desc: `Send a message to a previously spawned background agent to continue its work with additional context or instructions. The agent resumes with full context from its prior run.
+
+Note: This only works for agents launched with run_in_background=true. Foreground agents are automatically shut down after returning their result and cannot receive further messages.`,
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
-				"recipient": {Type: "string", Desc: "The task ID or agent name to send the message to", Required: true},
-				"content":   {Type: "string", Desc: "The message content to send", Required: true},
-				"metadata":  {Type: "object", Desc: "Optional metadata to attach to the message"},
+				"to": {
+					Type:     "string",
+					Desc:     `Recipient: agent name or ID, or "*" for broadcast to all teammates`,
+					Required: true,
+				},
+				"message": {
+					Type:     "string",
+					Desc:     "The message content to send. Can be plain text or a structured message.",
+					Required: true,
+				},
+				"summary": {
+					Type: "string",
+					Desc: "A 5-10 word summary shown as a preview in the UI",
+				},
 			}),
 		},
 		Execute: executeSendMessage,
@@ -75,53 +175,260 @@ func SendMessageTool() ToolImpl {
 }
 
 func executeSendMessage(input string) (string, error) {
-	var params struct {
-		Recipient string         `json:"recipient"`
-		Content   string         `json:"content"`
-		Metadata  map[string]any `json:"metadata"`
-	}
+	var params SendMessageInput
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
 		return "", fmt.Errorf("send_message: invalid params: %w", err)
 	}
 
-	recipient := strings.TrimSpace(params.Recipient)
-	if recipient == "" {
-		return "", fmt.Errorf("send_message: recipient is required")
+	to := strings.TrimSpace(params.To)
+	if to == "" {
+		return "", fmt.Errorf("send_message: 'to' is required")
 	}
 
-	content := strings.TrimSpace(params.Content)
-	if content == "" {
-		return "", fmt.Errorf("send_message: content is required")
+	var messageText string
+	if err := json.Unmarshal(params.Message, &messageText); err != nil {
+		messageText = string(params.Message)
 	}
+	messageText = strings.TrimSpace(messageText)
+
+	if messageText == "" {
+		return "", fmt.Errorf("send_message: 'message' is required")
+	}
+
+	var structured *StructuredMessage
+	if strings.HasPrefix(strings.TrimSpace(string(params.Message)), "{") {
+		var sm StructuredMessage
+		if err := json.Unmarshal(params.Message, &sm); err == nil && sm.Type != "" {
+			structured = &sm
+		}
+	}
+
+	if to == "*" {
+		return handleBroadcast(messageText, params.Summary)
+	}
+
+	if structured != nil {
+		return handleStructuredMessage(to, structured, messageText, params.Summary)
+	}
+
+	return handleDirectMessage(to, messageText, params.Summary)
+}
+
+func handleDirectMessage(recipient, content, summary string) (string, error) {
+	cfg := defaultSendConfig
+	senderName := cfg.AgentName
 
 	msg := MessagePayload{
-		From:      "current_agent",
+		From:      senderName,
 		To:        recipient,
 		Content:   content,
-		Metadata:  params.Metadata,
+		Summary:   summary,
+		Color:     cfg.Color,
 		Timestamp: time.Now().UTC(),
 	}
 
 	if DefaultAgentRunner != nil {
 		if agentID, disposition, err := DefaultAgentRunner.SendOrResumeAgentMessage(recipient, msg); err == nil {
-			if disposition == "resumed" {
-				return fmt.Sprintf("Agent %q was stopped; resumed %q in the background with your message.", recipient, agentID), nil
+			result := MessageOutput{
+				Success: true,
+				Message: fmt.Sprintf("Message delivered to %q.", agentID),
+				Routing: &MessageRouting{
+					Sender:  senderName,
+					Target:  fmt.Sprintf("@%s", recipient),
+					Summary: summary,
+					Content: content,
+				},
 			}
-			return fmt.Sprintf("Message delivered to %q successfully.", agentID), nil
+			if disposition == "resumed" {
+				result.Message = fmt.Sprintf("Agent %q was stopped; resumed in the background with your message.", agentID)
+			}
+			data, _ := json.Marshal(result)
+			return string(data), nil
 		} else if !isAgentNotFoundError(err) {
 			return "", fmt.Errorf("send_message: %w", err)
 		}
 	}
 
-	// Check if the recipient exists as a task in the task store.
 	_, found := DefaultTaskManager().Get(recipient)
 	if !found {
-		return "", fmt.Errorf("send_message: recipient %q not found as a task ID or agent name", recipient)
+		EnqueueMessage(recipient, msg)
+		result := MessageOutput{
+			Success: true,
+			Message: fmt.Sprintf("Message queued for %q (agent/task not currently running).", recipient),
+			Routing: &MessageRouting{
+				Sender:  senderName,
+				Target:  fmt.Sprintf("@%s", recipient),
+				Summary: summary,
+				Content: content,
+			},
+		}
+		data, _ := json.Marshal(result)
+		return string(data), nil
 	}
 
 	EnqueueMessage(recipient, msg)
+	result := MessageOutput{
+		Success: true,
+		Message: fmt.Sprintf("Message delivered to %q.", recipient),
+		Routing: &MessageRouting{
+			Sender:  senderName,
+			Target:  fmt.Sprintf("@%s", recipient),
+			Summary: summary,
+			Content: content,
+		},
+	}
+	data, _ := json.Marshal(result)
+	return string(data), nil
+}
 
-	return fmt.Sprintf("Message delivered to %q successfully.", recipient), nil
+func handleBroadcast(content, summary string) (string, error) {
+	cfg := defaultSendConfig
+	senderName := cfg.AgentName
+
+	var getTeam func() *SendMessageTeamContext
+	if cfg.GetTeam != nil {
+		getTeam = cfg.GetTeam
+	}
+
+	if getTeam == nil {
+		return "", fmt.Errorf("send_message: not in a team context. Create a team first.")
+	}
+
+	team := getTeam()
+	if team == nil {
+		return "", fmt.Errorf("send_message: team context unavailable")
+	}
+
+	var recipients []string
+	for _, member := range team.Members {
+		if strings.EqualFold(member.Name, senderName) {
+			continue
+		}
+		recipients = append(recipients, member.Name)
+	}
+
+	if len(recipients) == 0 {
+		result := BroadcastOutput{
+			Success:    true,
+			Message:    "No teammates to broadcast to (you are the only team member)",
+			Recipients: []string{},
+		}
+		data, _ := json.Marshal(result)
+		return string(data), nil
+	}
+
+	for _, recipientName := range recipients {
+		msg := MessagePayload{
+			From:      senderName,
+			To:        recipientName,
+			Content:   content,
+			Summary:   summary,
+			Color:     cfg.Color,
+			Timestamp: time.Now().UTC(),
+		}
+		EnqueueMessage(recipientName, msg)
+	}
+
+	result := BroadcastOutput{
+		Success:    true,
+		Message:    fmt.Sprintf("Message broadcast to %d teammate(s): %s", len(recipients), strings.Join(recipients, ", ")),
+		Recipients: recipients,
+		Routing: &MessageRouting{
+			Sender:  senderName,
+			Target:  "@team",
+			Summary: summary,
+			Content: content,
+		},
+	}
+	data, _ := json.Marshal(result)
+	return string(data), nil
+}
+
+func handleStructuredMessage(to string, msg *StructuredMessage, content, summary string) (string, error) {
+	cfg := defaultSendConfig
+	senderName := cfg.AgentName
+
+	switch msg.Type {
+	case StructuredShutdownRequest:
+		payload := MessagePayload{
+			From:    senderName,
+			To:      to,
+			Content: content,
+			Summary: "Shutdown request",
+			Metadata: map[string]any{
+				"type":      string(StructuredShutdownRequest),
+				"reason":    msg.Reason,
+			},
+			Timestamp: time.Now().UTC(),
+		}
+		EnqueueMessage(to, payload)
+		result := map[string]any{
+			"success": true,
+			"message": fmt.Sprintf("Shutdown request sent to %s.", to),
+			"target":  to,
+		}
+		data, _ := json.Marshal(result)
+		return string(data), nil
+
+	case StructuredShutdownResponse:
+		approve := msg.Approve != nil && *msg.Approve
+		payload := MessagePayload{
+			From:    senderName,
+			To:      teamLeadName,
+			Content: content,
+			Summary: fmt.Sprintf("Shutdown %s", map[bool]string{true: "approved", false: "rejected"}[approve]),
+			Metadata: map[string]any{
+				"type":       string(StructuredShutdownResponse),
+				"request_id": msg.RequestID,
+				"approve":    approve,
+				"reason":     msg.Reason,
+			},
+			Timestamp: time.Now().UTC(),
+		}
+		EnqueueMessage(teamLeadName, payload)
+		action := "rejected"
+		if approve {
+			action = "approved"
+		}
+		result := map[string]any{
+			"success":    true,
+			"message":    fmt.Sprintf("Shutdown %s response sent.", action),
+			"request_id": msg.RequestID,
+		}
+		data, _ := json.Marshal(result)
+		return string(data), nil
+
+	case StructuredPlanApprovalResponse:
+		approve := msg.Approve != nil && *msg.Approve
+		payload := MessagePayload{
+			From:    senderName,
+			To:      to,
+			Content: content,
+			Summary: fmt.Sprintf("Plan %s", map[bool]string{true: "approved", false: "rejected"}[approve]),
+			Metadata: map[string]any{
+				"type":       string(StructuredPlanApprovalResponse),
+				"request_id": msg.RequestID,
+				"approve":    approve,
+				"feedback":   msg.Feedback,
+			},
+			Timestamp: time.Now().UTC(),
+		}
+		EnqueueMessage(to, payload)
+		action := "rejected"
+		if approve {
+			action = "approved"
+		}
+		result := map[string]any{
+			"success":    true,
+			"message":    fmt.Sprintf("Plan approval %s sent to %s.", action, to),
+			"request_id": msg.RequestID,
+		}
+		data, _ := json.Marshal(result)
+		return string(data), nil
+
+	default:
+		return handleDirectMessage(to, content, summary)
+	}
 }
 
 func isAgentNotFoundError(err error) bool {
