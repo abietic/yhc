@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"os"
+	"sync"
 	"strings"
 	"time"
 )
@@ -200,8 +201,10 @@ type PromptSuggestionModelFn func(ctx context.Context, conversation []string) (s
 //
 // Reference: src/services/PromptSuggestion/promptSuggestion.ts + speculation.ts
 type PromptSuggester struct {
-	modelFn PromptSuggestionModelFn
-	enabled bool
+	mu                sync.Mutex
+	modelFn           PromptSuggestionModelFn
+	enabled           bool
+	speculativeResult string
 }
 
 // NewPromptSuggester creates a prompt suggestion service.
@@ -224,4 +227,39 @@ func (p *PromptSuggester) GenerateSuggestion(ctx context.Context, conversation [
 		return ""
 	}
 	return strings.TrimSpace(result)
+}
+
+// Speculation pre-computes the likely next prompt while the user reads the
+// response. This reduces perceived latency when suggestions are enabled.
+//
+// Reference: src/services/PromptSuggestion/speculation.ts
+
+// StartSpeculation begins computing a suggestion in the background.
+// Call after the model produces a response. Returns a cancel function.
+func (p *PromptSuggester) StartSpeculation(ctx context.Context, conversation []string) context.CancelFunc {
+	if !p.enabled || p.modelFn == nil {
+		return func() {}
+	}
+
+	specCtx, cancel := context.WithCancel(ctx)
+	go func() {
+		result, err := p.modelFn(specCtx, conversation)
+		if err != nil || specCtx.Err() != nil {
+			return
+		}
+		p.mu.Lock()
+		p.speculativeResult = strings.TrimSpace(result)
+		p.mu.Unlock()
+	}()
+	return cancel
+}
+
+// GetSpeculativeResult returns the pre-computed suggestion if available.
+// Clears the result after retrieval (one-shot).
+func (p *PromptSuggester) GetSpeculativeResult() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	result := p.speculativeResult
+	p.speculativeResult = ""
+	return result
 }

@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/cloudwego/eino/components/model"
@@ -17,6 +18,9 @@ func TestNewChatModelUnknownProvider(t *testing.T) {
 }
 
 func TestNewChatModelMissingAPIKey(t *testing.T) {
+	// Clear env vars so we test the "no key" path, not an ambient PROV_API_KEY.
+	os.Unsetenv("PROV_API_KEY")
+	os.Unsetenv("PROV_MODEL")
 	ctx := context.Background()
 	providers := []Provider{
 		ProviderAgenticDeepSeek,
@@ -37,6 +41,7 @@ func TestNewChatModelMissingAPIKey(t *testing.T) {
 }
 
 func TestNewChatModelDefaultProvider(t *testing.T) {
+	os.Unsetenv("PROV_API_KEY")
 	ctx := context.Background()
 	// Default is agenticdeepseek — should fail without API key
 	_, err := NewChatModel(ctx, Config{Model: "test-model"})

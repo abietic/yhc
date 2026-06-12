@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -493,7 +492,7 @@ func (t *ShellTask) Start(ctx context.Context) error {
 
 		cmd := exec.CommandContext(execCtx, "sh", "-c", t.Command)
 		// Create a new process group so Kill() can SIGKILL the entire tree.
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		setProcessGroup(cmd)
 		if t.WorkDir != "" {
 			cmd.Dir = t.WorkDir
 		}
@@ -582,7 +581,7 @@ func (t *ShellTask) Kill() error {
 
 	// Send SIGKILL to the process group (negative PID = process group).
 	if cmd != nil && cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		killProcessGroup(cmd)
 	}
 
 	// Cancel the context to unblock cmd.Wait().

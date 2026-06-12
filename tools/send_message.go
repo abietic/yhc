@@ -219,6 +219,16 @@ func executeSendMessage(input string) (string, error) {
 		return handleBroadcast(messageText, params.Summary)
 	}
 
+	// UDS peer routing: "uds:<socket-path>"
+	if strings.HasPrefix(to, "uds:") {
+		return handleUDSMessage(to[4:], messageText, params.Summary)
+	}
+
+	// Bridge routing: "bridge:<session-id>"
+	if strings.HasPrefix(to, "bridge:") {
+		return handleBridgeMessage(to[7:], messageText, params.Summary)
+	}
+
 	if structured != nil {
 		return handleStructuredMessage(to, structured, messageText, params.Summary)
 	}
@@ -450,4 +460,66 @@ func isAgentNotFoundError(err error) bool {
 	}
 	errText := err.Error()
 	return strings.HasPrefix(errText, "agent_runner: agent ") && strings.HasSuffix(errText, " not found")
+}
+
+// UDS message handler — sends via Unix Domain Socket to a peer process.
+// Reference: SendMessageTool.ts routes "uds:<socket-path>" to local peers.
+var UDSSender func(socketPath, message string) error
+
+func handleUDSMessage(socketPath, content, summary string) (string, error) {
+	if UDSSender == nil {
+		return "", fmt.Errorf("send_message: UDS transport not configured")
+	}
+	payload := map[string]string{
+		"from":    defaultSendConfig.AgentName,
+		"content": content,
+		"summary": summary,
+	}
+	data, _ := json.Marshal(payload)
+	if err := UDSSender(socketPath, string(data)); err != nil {
+		return "", fmt.Errorf("send_message: UDS send failed: %w", err)
+	}
+	result := MessageOutput{
+		Success: true,
+		Message: fmt.Sprintf("Message sent via UDS to %s", socketPath),
+		Routing: &MessageRouting{
+			Sender:  defaultSendConfig.AgentName,
+			Target:  "uds:" + socketPath,
+			Summary: summary,
+			Content: content,
+		},
+	}
+	out, _ := json.Marshal(result)
+	return string(out), nil
+}
+
+// Bridge message handler — sends via bridge transport to a remote session.
+// Reference: SendMessageTool.ts routes "bridge:<session-id>" to Remote Control peers.
+var BridgeSender func(sessionID, message string) error
+
+func handleBridgeMessage(sessionID, content, summary string) (string, error) {
+	if BridgeSender == nil {
+		return "", fmt.Errorf("send_message: bridge transport not configured")
+	}
+	payload := map[string]string{
+		"from":    defaultSendConfig.AgentName,
+		"content": content,
+		"summary": summary,
+	}
+	data, _ := json.Marshal(payload)
+	if err := BridgeSender(sessionID, string(data)); err != nil {
+		return "", fmt.Errorf("send_message: bridge send failed: %w", err)
+	}
+	result := MessageOutput{
+		Success: true,
+		Message: fmt.Sprintf("Message sent via bridge to session %s", sessionID),
+		Routing: &MessageRouting{
+			Sender:  defaultSendConfig.AgentName,
+			Target:  "bridge:" + sessionID,
+			Summary: summary,
+			Content: content,
+		},
+	}
+	out, _ := json.Marshal(result)
+	return string(out), nil
 }

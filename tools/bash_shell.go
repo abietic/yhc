@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -141,7 +140,7 @@ func (m *ShellManager) GetOrCreate(id string) (*PersistentShell, error) {
 // startShell spawns a new bash process and wires up its stdin/stdout/stderr.
 func (m *ShellManager) startShell(id string) (*PersistentShell, error) {
 	cmd := exec.Command("bash", "--noediting", "--noprofile", "--norc")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setProcessGroup(cmd)
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
@@ -496,9 +495,7 @@ func killShell(shell *PersistentShell) error {
 	_ = shell.stdin.Close()
 
 	// Kill the process group
-	if shell.cmd.Process != nil {
-		// Kill the process group to ensure all children are terminated
-		_ = syscall.Kill(-shell.cmd.Process.Pid, syscall.SIGKILL)
+	killProcessGroup(shell.cmd)
 	}
 
 	// Wait for the process to exit (with a short timeout)
