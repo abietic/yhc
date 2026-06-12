@@ -89,6 +89,7 @@ func TestExpandPastedTextRefsSkipsImages(t *testing.T) {
 func TestManagerAddAndGetHistory(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(dir, "/project/test", "session-1")
+	t.Cleanup(func() { m.Flush() })
 
 	m.AddSimple("hello world")
 	m.AddSimple("second command")
@@ -107,6 +108,7 @@ func TestManagerAddAndGetHistory(t *testing.T) {
 
 func TestManagerSessionOrdering(t *testing.T) {
 	dir := t.TempDir()
+
 
 	m1 := NewManager(dir, "/project/test", "session-A")
 	m1.AddSimple("from A")
@@ -131,6 +133,7 @@ func TestManagerSessionOrdering(t *testing.T) {
 func TestManagerRemoveLast(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(dir, "/project/test", "sess")
+	t.Cleanup(func() { m.Flush() })
 
 	m.AddSimple("keep this")
 	m.AddSimple("remove this")
@@ -195,6 +198,7 @@ func TestManagerProjectScoping(t *testing.T) {
 
 	m2 := NewManager(dir, "/project/B", "sess")
 	m2.AddSimple("project B")
+	m2.Flush()
 	entries, err := m2.GetHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -209,10 +213,12 @@ func TestManagerProjectScoping(t *testing.T) {
 func TestManagerGetDisplayHistory(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(dir, "/project/test", "sess")
+	t.Cleanup(func() { m.Flush() })
 
 	m.AddSimple("first")
 	m.AddSimple("second")
 	m.AddSimple("first") // duplicate
+	m.Flush()
 
 	display := m.GetDisplayHistory()
 	if len(display) != 2 {
@@ -223,10 +229,12 @@ func TestManagerGetDisplayHistory(t *testing.T) {
 func TestManagerMaxHistoryItems(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(dir, "/project/test", "sess")
+	t.Cleanup(func() { m.Flush() })
 
 	for i := 0; i < MaxHistoryItems+20; i++ {
 		m.AddSimple(strings.Repeat("x", i+1))
 	}
+	m.Flush()
 
 	entries, err := m.GetHistory()
 	if err != nil {

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"os"
 	"strings"
 	"time"
 )
@@ -150,7 +151,7 @@ func (m *MagicDocsManager) Start(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				// Update cycle would call modelFn for each magic doc
+				m.updateDocs(ctx)
 			}
 		}
 	}()
@@ -160,6 +161,35 @@ func (m *MagicDocsManager) Start(ctx context.Context) {
 func (m *MagicDocsManager) Stop() {
 	if m.cancel != nil {
 		m.cancel()
+	}
+}
+
+func (m *MagicDocsManager) updateDocs(ctx context.Context) {
+	if m.modelFn == nil {
+		return
+	}
+	for _, path := range m.docPaths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		content := string(data)
+		if !IsMagicDoc(content) {
+			continue
+		}
+		callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		prompt := "Update this MAGIC DOC with any new information from the conversation. " +
+			"Keep the existing structure. Only add genuinely new information.\n\n" +
+			"Current document:\n" + content
+		updated, err := m.modelFn(callCtx, prompt, nil)
+		cancel()
+		if err != nil || strings.TrimSpace(updated) == "" {
+			continue
+		}
+		if !strings.HasPrefix(strings.TrimSpace(updated), magicDocHeader) {
+			continue
+		}
+		os.WriteFile(path, []byte(updated), 0644)
 	}
 }
 

@@ -69,6 +69,14 @@ func (e *HTTPHookExecutor) Execute(ctx context.Context, hook *HookCommand, jsonI
 			OK:    false,
 			Error: "HTTP hook URL is empty",
 		}
+
+	// SSRF guard: validate URL does not target private/link-local addresses.
+	if err := ValidateHookURL(hook.URL); err != nil {
+		return &HTTPHookResult{
+			OK:    false,
+			Error: err.Error(),
+		}
+	}
 	}
 
 	// Determine timeout.

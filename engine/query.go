@@ -248,7 +248,10 @@ func queryLoop(
 				compactTracking,
 				snipTokensFreed,
 				modelName,
-				nil, // LLM compaction params (nil = deterministic fallback for now)
+				&compact.AutoCompactParams{
+					Ctx:       ctx,
+					ChatModel: params.SummaryModel,
+				},
 			)
 			compactTracking = updatedTrackingLocal
 			if consecutiveFailures >= 3 && compactResult == nil {
@@ -913,7 +916,7 @@ func queryLoop(
 		// Mirrors query.ts:1547-1643.
 		isMainThread := toolUseContext == nil || toolUseContext.AgentID == ""
 		agentID := getAgentID(toolUseContext)
-		sleepRan := false // no sleep tool in current port
+		sleepRan := checkSleepRan(toolResults)
 		drained := queueManager.Drain(queue.PriorityNext, isMainThread, agentID, sleepRan)
 		if isMainThread && params.AgentNotificationDrainer != nil {
 			drained = append(drained, drainAgentNotificationsAsCommands(
@@ -1806,4 +1809,14 @@ func ensureToolCallResultPairing(messages []*schema.Message) []*schema.Message {
 		}
 	}
 	return out
+}
+
+// checkSleepRan returns true if any tool result in this turn was from the Sleep tool.
+func checkSleepRan(toolResults []*schema.Message) bool {
+	for _, msg := range toolResults {
+		if msg != nil && msg.ToolName == "Sleep" {
+			return true
+		}
+	}
+	return false
 }

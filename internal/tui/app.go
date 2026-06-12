@@ -563,20 +563,8 @@ func (a *App) View() string {
 		}
 
 		// Command/file hints above editor (reference: suggestions overlay above input)
-		if hints := a.renderCommandHints(); hints != "" {
-			boxStyle := a.styles.HintBorder
-			boxWidth := a.layout.width - 2
-			if boxWidth < 20 {
-				boxWidth = 20
-			}
-			sections = append(sections, boxStyle.Width(boxWidth).Render(hints))
-		} else if hints := a.renderFileHints(); hints != "" {
-			boxStyle := a.styles.HintBorder
-			boxWidth := a.layout.width - 2
-			if boxWidth < 20 {
-				boxWidth = 20
-			}
-			sections = append(sections, boxStyle.Width(boxWidth).Render(hints))
+		if hints := a.renderHintSection(); hints != "" {
+			sections = append(sections, hints)
 		}
 
 		// Editor (bordered input box)
@@ -616,6 +604,23 @@ func (a *App) View() string {
 	}
 
 	return view
+}
+
+func (a *App) renderHintSection() string {
+	var hints string
+	if hints = a.renderCommandHints(); hints == "" {
+		hints = a.renderFileHints()
+	}
+	if hints == "" {
+		return ""
+	}
+
+	boxStyle := a.styles.HintBorder
+	boxWidth := a.layout.width - 2
+	if boxWidth < 20 {
+		boxWidth = 20
+	}
+	return boxStyle.Width(boxWidth).Render(hints)
 }
 
 // renderWindowTooSmall renders a styled message when the terminal dimensions
@@ -2062,6 +2067,7 @@ func (a *App) trackToolComplete(toolCallID string, status ToolStatus) {
 	// Also complete in tool progress display
 	a.toolProgress.CompleteTool(toolCallID, status)
 }
+
 // maxInlineTreeItems is the maximum number of items shown in the inline tree
 // before overflow is indicated with "+N more".
 const maxInlineTreeItems = 5

@@ -53,6 +53,8 @@ type QueryEngine struct {
 	deprecationWarning      string
 	settingsWatcher         *enginecfg.SettingsWatcher
 	appStateTasks           *AppStateTaskStore
+	sessionState            *session.StateMachine
+	activityTracker          *session.ActivityTracker
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
@@ -117,6 +119,8 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		approvalTracker:         permission.NewApprovalTracker(),
 		resultStorage:           storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
 		appStateTasks:           NewAppStateTaskStore(),
+		sessionState:            session.NewStateMachine(),
+		activityTracker:         session.NewActivityTracker(),
 	}
 	if eng.skillRegistry == nil {
 		eng.skillRegistry, _ = skills.LoadDefaultSkills(config.CWD)
@@ -299,6 +303,10 @@ func (e *QueryEngine) SubmitMessage(
 		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionResume {
 			go func() {
 				defer close(events)
+		e.sessionState.TransitionToRunning()
+		e.activityTracker.Start(session.ActivityAPICall)
+		defer e.sessionState.TransitionToIdle()
+		defer e.activityTracker.Stop(session.ActivityAPICall)
 				sessionID := ""
 				if processed.CommandResult.Data != nil {
 					sessionID, _ = processed.CommandResult.Data["session_id"].(string)
@@ -409,6 +417,10 @@ func (e *QueryEngine) SubmitMessage(
 
 		go func() {
 			defer close(events)
+		e.sessionState.TransitionToRunning()
+		e.activityTracker.Start(session.ActivityAPICall)
+		defer e.sessionState.TransitionToIdle()
+		defer e.activityTracker.Stop(session.ActivityAPICall)
 			output := ""
 			if processed.CommandError != nil {
 				output = processed.CommandError.Error()
@@ -449,6 +461,10 @@ func (e *QueryEngine) SubmitMessage(
 
 	go func() {
 		defer close(events)
+		e.sessionState.TransitionToRunning()
+		e.activityTracker.Start(session.ActivityAPICall)
+		defer e.sessionState.TransitionToIdle()
+		defer e.activityTracker.Stop(session.ActivityAPICall)
 
 		userMsg := &schema.Message{
 			Role:    schema.User,

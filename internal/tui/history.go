@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	historyPkg "github.com/abietic/yhc/engine/history"
 )
 
 const (
@@ -18,8 +20,18 @@ func historyFilePath() string {
 }
 
 // loadHistory reads the history file and returns entries (newest last).
-// Returns nil if the file does not exist.
+// Falls back to the legacy plain-text format if no JSONL history manager
+// is available, then tries the engine history manager for JSONL entries.
 func loadHistory() []string {
+	// Try engine history manager first (JSONL, project-scoped)
+	configDir := filepath.Join(os.Getenv("HOME"), ".claude")
+	cwd, _ := os.Getwd()
+	mgr := historyPkg.NewManager(configDir, cwd, "")
+	if display := mgr.GetDisplayHistory(); len(display) > 0 {
+		return display
+	}
+
+	// Fall back to legacy plain-text format
 	f, err := os.Open(historyFilePath())
 	if err != nil {
 		return nil
@@ -31,7 +43,6 @@ func loadHistory() []string {
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
-		// Unescape: \\\\ -> \\, \\n -> \n
 		entry := strings.ReplaceAll(line, "\\n", "\n")
 		entry = strings.ReplaceAll(entry, "\\\\", "\\")
 		entries = append(entries, entry)
@@ -42,9 +53,16 @@ func loadHistory() []string {
 	return entries
 }
 
-// saveHistoryEntry appends a single entry to the history file.
-// Creates the directory and file if they don't exist.
+// saveHistoryEntry saves to both the engine JSONL history and legacy format.
 func saveHistoryEntry(entry string) error {
+	// Save to engine JSONL history (project-scoped, session-aware)
+	configDir := filepath.Join(os.Getenv("HOME"), ".claude")
+	cwd, _ := os.Getwd()
+	mgr := historyPkg.NewManager(configDir, cwd, "")
+	mgr.AddSimple(entry)
+	mgr.Flush()
+
+	// Also save to legacy format for backward compatibility
 	path := historyFilePath()
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
@@ -54,7 +72,6 @@ func saveHistoryEntry(entry string) error {
 		return err
 	}
 	defer f.Close()
-	// Escape: \\ -> \\\\, \n -> \\n
 	escaped := strings.ReplaceAll(entry, "\\", "\\\\")
 	escaped = strings.ReplaceAll(escaped, "\n", "\\n")
 	_, err = f.WriteString(escaped + "\n")

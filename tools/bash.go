@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -97,10 +98,62 @@ func BashTool() ToolImpl {
 				Content:  fmt.Sprintf("exit code: %d", result.ExitCode),
 			})
 
+			// Track git operations for session metadata
+			if result.ExitCode == 0 && DefaultGitTracker != nil {
+				trackGitOperation(params.Command, result.Stdout, DefaultGitTracker)
+			}
+
 			return formatShellResult(params.Command, result), nil
 		},
 	}
 }
+
+// trackGitOperation detects git commands and records them.
+func trackGitOperation(command, stdout string, tracker *GitOperationTracker) {
+	cmd := strings.TrimSpace(command)
+	if !strings.HasPrefix(cmd, "git ") {
+		return
+	}
+	parts := strings.Fields(cmd)
+	if len(parts) < 2 {
+		return
+	}
+	subCmd := parts[1]
+	switch subCmd {
+	case "commit":
+		commitID := extractCommitID(stdout)
+		tracker.Record(GitOperation{Type: GitOpCommit, CommitID: commitID})
+	case "push":
+		tracker.Record(GitOperation{Type: GitOpPush})
+	case "checkout":
+		branch := ""
+		if len(parts) >= 3 {
+			branch = parts[2]
+		}
+		tracker.Record(GitOperation{Type: GitOpCheckout, Branch: branch})
+	case "rebase":
+		tracker.Record(GitOperation{Type: GitOpRebase})
+	case "merge":
+		tracker.Record(GitOperation{Type: GitOpMerge})
+	case "stash":
+		tracker.Record(GitOperation{Type: GitOpStash})
+	case "reset":
+		tracker.Record(GitOperation{Type: GitOpReset})
+	}
+}
+
+func extractCommitID(stdout string) string {
+	// git commit output: "[branch abc1234] commit message"
+	re := regexp.MustCompile(`\[[\w/.-]+ ([0-9a-f]{7,40})\]`)
+	m := re.FindStringSubmatch(stdout)
+	if len(m) >= 2 {
+		return m[1]
+	}
+	return ""
+}
+
+// DefaultGitTracker is the global git operation tracker.
+var DefaultGitTracker *GitOperationTracker
 
 // BashOutputTool returns a tool that reads output from a background shell.
 func BashOutputTool() ToolImpl {

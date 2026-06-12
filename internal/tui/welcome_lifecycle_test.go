@@ -1,11 +1,21 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+func prepareViewSizedApp(app *App) *App {
+	app.width = 100
+	app.height = 30
+	app.updateLayout()
+	return app
+}
 
 func TestWelcomeStateRetainsPreSubmitEditingNavigationAndControl(t *testing.T) {
 	t.Run("rune editing stays on welcome", func(t *testing.T) {
@@ -160,6 +170,105 @@ func TestWelcomeFirstShellSubmitTransitionsToChat(t *testing.T) {
 	user, ok := app.chat.items[0].(*UserMessage)
 	if !ok || user.content != "!pwd" {
 		t.Fatalf("first chat item = %#v", app.chat.items[0])
+	}
+}
+
+func TestWelcomeHintsRenderNavigateAndStayOnWelcome(t *testing.T) {
+	app := prepareViewSizedApp(New(Config{}))
+
+	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	if app.state != StateWelcome {
+		t.Fatalf("state after slash trigger = %v, want welcome", app.state)
+	}
+	if len(app.commandHints) == 0 {
+		t.Fatal("expected slash trigger to populate command hints")
+	}
+
+	view := stripANSIForTest(app.View())
+	if !strings.Contains(view, "/help") || !strings.Contains(view, "List available commands") {
+		t.Fatalf("expected visible command hints in welcome view, got %q", view)
+	}
+
+	app.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+	if app.state != StateWelcome {
+		t.Fatalf("state after hint navigation = %v, want welcome", app.state)
+	}
+	if app.commandHintIdx != 0 {
+		t.Fatalf("command hint index after down = %d, want 0", app.commandHintIdx)
+	}
+
+	view = stripANSIForTest(app.View())
+	if !strings.Contains(view, "/help") {
+		t.Fatalf("expected command hints to remain visible after navigation, got %q", view)
+	}
+
+	selected := app.commandHints[app.commandHintIdx].Name
+	app.handleKey(tea.KeyMsg{Type: tea.KeyTab})
+	if app.state != StateWelcome {
+		t.Fatalf("state after accepting hint = %v, want welcome", app.state)
+	}
+	if got := app.textarea.Value(); got != "/"+selected+" " {
+		t.Fatalf("textarea after accepting hint = %q, want %q", got, "/"+selected+" ")
+	}
+	if len(app.chat.items) != 0 {
+		t.Fatalf("chat items after accepting hint = %d, want 0", len(app.chat.items))
+	}
+}
+
+func TestWelcomeFileHintsRenderAfterCommandSelection(t *testing.T) {
+	app := prepareViewSizedApp(New(Config{}))
+	commands := app.commandRegistry.List()
+	if len(commands) == 0 {
+		t.Fatal("expected command registry entries")
+	}
+
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tmp, "alpha.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.Chdir(wd); err != nil {
+			t.Fatalf("restore cwd: %v", err)
+		}
+	}()
+
+	app.inputMode = InputCommand
+	app.textarea.SetValue("/" + commands[0].Name + " a")
+	app.updateCommandHints()
+
+	if app.state != StateWelcome {
+		t.Fatalf("state before rendering file hints = %v, want welcome", app.state)
+	}
+	if len(app.fileHints) == 0 {
+		t.Fatal("expected file hints after valid command plus space")
+	}
+
+	view := stripANSIForTest(app.View())
+	if !strings.Contains(view, "alpha.txt") {
+		t.Fatalf("expected visible file hints in welcome view, got %q", view)
+	}
+}
+
+func TestChatCommandHintsStillRenderOutsideWelcome(t *testing.T) {
+	app := prepareViewSizedApp(New(Config{Resumed: true}))
+	app.inputMode = InputCommand
+	app.textarea.SetValue("/h")
+	app.updateCommandHints()
+
+	if app.state != StateChat {
+		t.Fatalf("state before chat hint render = %v, want chat", app.state)
+	}
+
+	view := stripANSIForTest(app.View())
+	if !strings.Contains(view, "/help") || !strings.Contains(view, "List available commands") {
+		t.Fatalf("expected visible command hints in chat view, got %q", view)
 	}
 }
 

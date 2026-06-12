@@ -335,6 +335,12 @@ type autoCompactCheckpointModel struct {
 }
 
 func (m *autoCompactCheckpointModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	// Check if this is a compact summarization call
+	for _, msg := range input {
+		if msg.Role == schema.System && strings.Contains(msg.Content, "summar") {
+			return &schema.Message{Role: schema.Assistant, Content: "[Summary of conversation so far]"}, nil
+		}
+	}
 	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
 }
 

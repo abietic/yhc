@@ -154,7 +154,7 @@ func (m *Manager) pasteStorePath() string {
 	return filepath.Join(m.configDir, pasteStoreDir)
 }
 
-// Add adds a history entry. The write to disk is async (batched).
+// Add adds a history entry. The write is deferred to Flush().
 func (m *Manager) Add(entry HistoryEntry) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -194,8 +194,6 @@ func (m *Manager) Add(entry HistoryEntry) {
 	}
 	m.pendingEntries = append(m.pendingEntries, le)
 	m.lastAddedEntry = le
-
-	go m.flush(0)
 }
 
 // AddSimple adds a simple text-only history entry.

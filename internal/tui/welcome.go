@@ -173,6 +173,10 @@ func (a *App) renderWelcomeView() string {
 	// Welcome content
 	sections = append(sections, a.renderWelcome())
 
+	if hints := a.renderHintSection(); hints != "" {
+		sections = append(sections, hints)
+	}
+
 	// Editor (same as normal view)
 	sections = append(sections, a.renderEditor())
 
