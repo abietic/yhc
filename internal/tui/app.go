@@ -143,12 +143,15 @@ type App struct {
 	// Status line hook
 	statusLineHook StatusLineFunc
 
-	// Notification toast
-	toastMsg  string
-	toastTime time.Time // when toast was shown; auto-clears after toastDuration
+	// Notification stack (replaces simple toast)
+	notifications *NotificationStack
+	toastMsg      string    // legacy single-toast (delegation target for activeToast)
+	toastTime     time.Time // when toast was shown; auto-clears after toastDuration
 
 	// Idle tracking (welcome-back notification on return from idle)
 	idle *idleTracker
+	// Session start time (for elapsed display in status bar)
+	sessionStart time.Time
 	// Cost threshold dialog (one-shot per session)
 	costDialogShown bool
 
@@ -237,6 +240,8 @@ func New(cfg Config) *App {
 		activeTasks:     make(map[string]*taskEntry),
 		activeTools:     make(map[string]*inlineToolEntry),
 		idle:            newIdleTracker(),
+		sessionStart:    time.Now(),
+		notifications:   NewNotificationStack(),
 		streamingCtx:    NewChatStreamingContext(),
 		permQueue:       NewPermissionQueue(styles),
 		multiline:       NewMultilineState(),
@@ -1025,6 +1030,14 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		a.chat.ScrollDown(a.layout.chatHeight)
 		return nil
 
+	case key.Matches(msg, a.keyMap.Home):
+		a.chat.ScrollToTop()
+		return nil
+
+	case key.Matches(msg, a.keyMap.End):
+		a.chat.ScrollToBottom()
+		return nil
+
 	case msg.Type == tea.KeyCtrlO:
 		a.enterExpandView()
 		return nil
@@ -1347,7 +1360,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		}
 
 		a.chat.AppendCompactBoundaryWithStats(messagesCompacted, tokensBefore, tokensAfter, contextPercent)
-		a.showToast("Context compacted")
+		a.showNotification("Context compacted", NotifySuccess)
 
 	case engine.EventUserInterruption:
 		a.chat.FinishAssistant()
@@ -1611,6 +1624,17 @@ func (a *App) renderStatus() string {
 			parts = append(parts, a.styles.ToolRunning.Render("⏸")+" plan")
 		case permission.ModeBypassPermissions:
 			parts = append(parts, a.styles.Error.Render("⏵⏵")+" yolo")
+		default:
+			// Show default mode indicator only when not running
+			parts = append(parts, a.styles.Subtle.Render("●")+" default")
+		}
+	}
+
+	// Scroll position indicator (when user has scrolled up)
+	if !a.chat.follow && len(a.chat.items) > 0 {
+		scrollInfo := a.chatScrollInfo()
+		if scrollInfo != "" {
+			parts = append(parts, a.styles.Subtle.Render(scrollInfo))
 		}
 	}
 
@@ -1635,12 +1659,24 @@ func (a *App) renderStatus() string {
 	left := "  " + strings.Join(parts, " · ")
 	// Show toast notification if active (overrides left hints)
 	if toast := a.activeToast(); toast != "" {
-		left = "  " + a.styles.Subtle.Render(toast)
+		left = "  " + toast
 	}
 	right := "⬡ " + a.model
+	// Append session elapsed time
+	if elapsed := a.sessionElapsed(); elapsed != "" {
+		right += " · " + a.styles.Dim.Render(elapsed)
+	}
 	// Append session cost estimate
 	if cost := a.sessionCost(); cost != "" {
 		right += " · " + a.styles.Subtle.Render(cost)
+	}
+	// Append tool count
+	if toolCount := a.connectedToolCount(); toolCount > 0 {
+		label := fmt.Sprintf("%d tools", toolCount)
+		if toolCount == 1 {
+			label = "1 tool"
+		}
+		right += " · " + a.styles.Subtle.Render(label)
 	}
 	// Append background task count
 	if count := a.backgroundTaskCount(); count > 0 {
@@ -1915,6 +1951,43 @@ func (a *App) backgroundTaskCount() int {
 		}
 	}
 	return count
+}
+
+// connectedToolCount returns the number of registered tools in the engine.
+func (a *App) connectedToolCount() int {
+	if a.engine == nil {
+		return 0
+	}
+	return len(a.engine.GetToolNames())
+}
+
+// sessionElapsed returns a formatted string of the elapsed session time.
+func (a *App) sessionElapsed() string {
+	if a.sessionStart.IsZero() {
+		return ""
+	}
+	d := time.Since(a.sessionStart)
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
+	}
+	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
+}
+
+// chatScrollInfo returns a scroll position description when the user has scrolled up.
+// e.g. "viewing 3/12" indicating item 3 of 12 total messages.
+func (a *App) chatScrollInfo() string {
+	total := len(a.chat.items)
+	if total == 0 {
+		return ""
+	}
+	current := a.chat.offsetIdx + 1
+	if current > total {
+		current = total
+	}
+	return fmt.Sprintf("scroll %d/%d", current, total)
 }
 
 // taskEntry tracks the state of a running sub-agent/task for the task tree.
@@ -2623,7 +2696,7 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				if err != nil {
 					a.chat.AppendSystem(err.Error())
 				} else {
-					a.showToast("Exported to: " + outPath)
+					a.showNotification("Exported to: "+outPath, NotifySuccess)
 					a.chat.AppendSystem("Conversation exported to: " + outPath)
 				}
 				return nil
@@ -2655,7 +2728,7 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			// Branch: create a checkpoint branch of the current conversation.
 			if result.Action == commands.ActionBranch {
 				branchName, _ := result.Data["branch_name"].(string)
-				a.showToast("Branch created: " + branchName)
+				a.showNotification("Branch created: "+branchName, NotifySuccess)
 				if result.Output != "" {
 					a.chat.AppendSystem(result.Output)
 				}
@@ -2666,7 +2739,7 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				newSessionID, _ := result.Data["new_session_id"].(string)
 				branchName, _ := result.Data["branch_name"].(string)
 				if newSessionID != "" && a.engine != nil {
-					a.showToast("Forked: " + branchName)
+					a.showNotification("Forked: "+branchName, NotifySuccess)
 					a.pendingCommandAction = commands.ActionResume
 					if result.Output != "" {
 						a.chat.AppendSystem(result.Output)
@@ -2807,7 +2880,7 @@ func (a *App) openMCPSettings() {
 // openModelPicker opens the model picker overlay.
 func (a *App) openModelPicker() {
 	if a.engine == nil {
-		a.showToast("No engine configured")
+		a.showNotification("No engine configured", NotifyWarning)
 		return
 	}
 	registry := a.engine.GetModelRegistry()
@@ -2825,7 +2898,7 @@ func (a *App) applyModelSelection(modelID string) {
 		a.engine.SetModel(modelID)
 	}
 	a.model = modelID
-	a.showToast("Model switched to: " + modelID)
+	a.showNotification("Model switched to: "+modelID, NotifySuccess)
 	a.chat.AppendSystem("Model switched to: " + modelID)
 }
 
@@ -2850,7 +2923,7 @@ func (a *App) openAgentWizardEdit(name string) {
 		}
 	}
 	if !ok {
-		a.showToast("Agent not found: " + name)
+		a.showNotification("Agent not found: "+name, NotifyWarning)
 		return
 	}
 	tools := strings.Join(def.Tools, ", ")
@@ -2862,14 +2935,14 @@ func (a *App) openAgentWizardEdit(name string) {
 func (a *App) saveAgentFromWizard(result *AgentWizardResult) {
 	filePath, err := SaveAgentDefinition(result)
 	if err != nil {
-		a.showToast("Error: " + err.Error())
+		a.showNotification("Error: "+err.Error(), NotifyError)
 		return
 	}
 	mode := "Created"
 	if a.agentWizard.mode == WizardModeEdit {
 		mode = "Updated"
 	}
-	a.showToast(fmt.Sprintf("%s agent %q (saved to %s)", mode, result.Name, filepath.Base(filePath)))
+	a.showNotification(fmt.Sprintf("%s agent %q (saved to %s)", mode, result.Name, filepath.Base(filePath)), NotifySuccess)
 	a.chat.AppendSystem(fmt.Sprintf("%s agent definition: %s", mode, result.Name))
 }
 
@@ -2911,7 +2984,7 @@ func (a *App) handleSearchKey(msg tea.KeyMsg) tea.Cmd {
 // openMessageSelector enters message selection mode for rewriting a prior message.
 func (a *App) openMessageSelector() {
 	if a.running {
-		a.showToast("Cannot rewrite while a request is running")
+		a.showNotification("Cannot rewrite while a request is running", NotifyWarning)
 		return
 	}
 	items := a.chat.Items()
@@ -2924,7 +2997,7 @@ func (a *App) openMessageSelector() {
 		}
 	}
 	if !hasUserMsg {
-		a.showToast("No messages to rewrite")
+		a.showNotification("No messages to rewrite", NotifyWarning)
 		return
 	}
 	a.msgSelector.Show(items)
@@ -3763,16 +3836,31 @@ func (a *App) renderGoodbye() string {
 }
 
 // toastDuration is how long a toast notification stays visible.
-const toastDuration = 4 * time.Second
+const toastDuration = 5 * time.Second
 
 // showToast displays a transient notification that auto-clears.
+// Uses the notification stack with Info severity.
 func (a *App) showToast(msg string) {
+	a.notifications.Push(msg, NotifyInfo)
+	// Keep legacy fields in sync for any code that reads them directly
+	a.toastMsg = msg
+	a.toastTime = time.Now()
+}
+
+// showNotification adds a notification with a specific severity level.
+func (a *App) showNotification(msg string, severity NotificationSeverity) {
+	a.notifications.Push(msg, severity)
 	a.toastMsg = msg
 	a.toastTime = time.Now()
 }
 
 // activeToast returns the current toast message if still within duration, else "".
+// Reads from the notification stack for compatibility.
 func (a *App) activeToast() string {
+	if ns := a.notifications.RenderSingleLine(a.styles, a.width-10); ns != "" {
+		return ns
+	}
+	// Legacy fallback
 	if a.toastMsg == "" {
 		return ""
 	}
