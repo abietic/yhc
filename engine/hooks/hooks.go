@@ -143,6 +143,17 @@ type Executor struct {
 	turnStartHooks    []TurnStartHook
 	turnEndHooks      []TurnEndHook
 
+	// Prompt hooks (modify system prompt before model call).
+	promptHooks []PromptHook
+
+	// Agent lifecycle hooks (sub-agent start/complete/fail).
+	agentStartHooks    []AgentStartHook
+	agentCompleteHooks []AgentCompleteHook
+	agentFailHooks     []AgentFailHook
+
+	// Lifecycle ordering enforcer (optional, for validation).
+	orderEnforcer *LifecycleOrderEnforcer
+
 	// Shell hooks loaded from .claude/hooks.json.
 	shellHookConfig *ShellHookConfig
 }
