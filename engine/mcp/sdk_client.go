@@ -37,15 +37,22 @@ type MCPClient struct {
 
 	// done is closed when the session-monitor goroutine exits.
 	done chan struct{}
+
+	// notifications dispatches server notifications to registered handlers.
+	notifications *NotificationDispatcher
+
+	// reconnManager handles automatic reconnection with backoff.
+	reconnManager *reconnectionManager
 }
 
 // NewMCPClient creates a new MCPClient for the given server configuration.
 // The client is not connected until Connect is called.
 func NewMCPClient(cfg ServerConfig) *MCPClient {
 	return &MCPClient{
-		config: cfg,
-		status: StatusDisconnected,
-		done:   make(chan struct{}),
+		config:        cfg,
+		status:        StatusDisconnected,
+		done:          make(chan struct{}),
+		notifications: NewNotificationDispatcher(),
 	}
 }
 
@@ -66,6 +73,26 @@ func (c *MCPClient) Connect(ctx context.Context) error {
 			if c.onToolsChanged != nil {
 				c.onToolsChanged()
 			}
+		},
+		ProgressNotificationHandler: func(ctx context.Context, req *sdkmcp.ProgressNotificationClientRequest) {
+			c.notifications.Dispatch(ctx, NotificationProgress, &ProgressNotification{
+				ProgressToken: req.Params.ProgressToken,
+				Progress:      req.Params.Progress,
+				Total:         req.Params.Total,
+				Message:       req.Params.Message,
+			})
+		},
+		ResourceUpdatedHandler: func(ctx context.Context, req *sdkmcp.ResourceUpdatedNotificationRequest) {
+			c.notifications.Dispatch(ctx, NotificationResourceUpdated, &ResourceUpdatedNotification{
+				URI: req.Params.URI,
+			})
+		},
+		LoggingMessageHandler: func(ctx context.Context, req *sdkmcp.LoggingMessageRequest) {
+			c.notifications.Dispatch(ctx, NotificationLogging, &LoggingNotification{
+				Level:  string(req.Params.Level),
+				Logger: req.Params.Logger,
+				Data:   req.Params.Data,
+			})
 		},
 	}
 
@@ -140,10 +167,16 @@ func (c *MCPClient) monitorSession() {
 	c.connected = false
 	c.status = StatusFailed
 	onClose := c.onClose
+	reconnManager := c.reconnManager
 	c.mu.Unlock()
 
 	if wasConnected && onClose != nil {
 		onClose()
+	}
+
+	// Trigger automatic reconnection if enabled.
+	if wasConnected && reconnManager != nil && reconnManager.IsActive() {
+		reconnManager.TriggerReconnect(context.Background(), fmt.Errorf("session closed unexpectedly"))
 	}
 }
 
@@ -179,9 +212,16 @@ func (c *MCPClient) Status() ServerStatus {
 
 // Reconnect disconnects and re-connects to the server.
 func (c *MCPClient) Reconnect(ctx context.Context) error {
+	c.mu.Lock()
+	done := c.done
+	hadSession := c.session != nil
+	c.mu.Unlock()
+
 	_ = c.Disconnect()
-	// Wait for monitor goroutine to finish.
-	<-c.done
+	// Wait for monitor goroutine to finish only if a session was active.
+	if hadSession {
+		<-done
+	}
 	return c.Connect(ctx)
 }
 
@@ -533,8 +573,22 @@ func sdkResultToToolResult(result *sdkmcp.CallToolResult) *ToolResult {
 		case *sdkmcp.TextContent:
 			tr.Content = append(tr.Content, ContentBlock{Type: "text", Text: ct.Text})
 		case *sdkmcp.ImageContent:
-			// Store as text placeholder for now.
-			tr.Content = append(tr.Content, ContentBlock{Type: "image", Text: "[image data]"})
+			// Encode binary image data as base64 content block.
+			bc, err := EncodeBinaryContent(ct.Data, ct.MIMEType)
+			if err != nil {
+				// If encoding fails (e.g., too large), include error description.
+				tr.Content = append(tr.Content, ContentBlock{Type: "text", Text: fmt.Sprintf("[image error: %v]", err)})
+			} else {
+				tr.Content = append(tr.Content, ContentBlock{Type: "image", Text: bc.Base64})
+			}
+		case *sdkmcp.AudioContent:
+			// Encode binary audio data as base64 content block.
+			bc, err := EncodeBinaryContent(ct.Data, ct.MIMEType)
+			if err != nil {
+				tr.Content = append(tr.Content, ContentBlock{Type: "text", Text: fmt.Sprintf("[audio error: %v]", err)})
+			} else {
+				tr.Content = append(tr.Content, ContentBlock{Type: "resource", Text: bc.Base64})
+			}
 		default:
 			// Unknown content type, try to get text representation.
 			data, _ := json.Marshal(c)
@@ -599,4 +653,112 @@ func getToolTimeout() time.Duration {
 		}
 	}
 	return defaultToolTimeout
+}
+
+// --- Notification helpers ---
+
+// Notifications returns the notification dispatcher for this client.
+// Use it to register handlers for server notifications.
+func (c *MCPClient) Notifications() *NotificationDispatcher {
+	return c.notifications
+}
+
+// --- Ping / Subscribe helpers ---
+
+// Ping sends a ping request to the server to check connectivity.
+func (c *MCPClient) Ping(ctx context.Context) error {
+	c.mu.Lock()
+	if !c.connected || c.session == nil {
+		c.mu.Unlock()
+		return fmt.Errorf("mcp: client is not connected")
+	}
+	session := c.session
+	c.mu.Unlock()
+
+	return session.Ping(ctx, &sdkmcp.PingParams{})
+}
+
+// Subscribe subscribes to resource update notifications for the given URI.
+func (c *MCPClient) Subscribe(ctx context.Context, uri string) error {
+	c.mu.Lock()
+	if !c.connected || c.session == nil {
+		c.mu.Unlock()
+		return fmt.Errorf("mcp: client is not connected")
+	}
+	session := c.session
+	c.mu.Unlock()
+
+	err := session.Subscribe(ctx, &sdkmcp.SubscribeParams{URI: uri})
+	if err != nil {
+		return fmt.Errorf("mcp: resources/subscribe failed: %w", err)
+	}
+
+	// Track subscription for reconnection state restoration.
+	if c.reconnManager != nil {
+		c.reconnManager.AddSubscription(uri)
+	}
+	return nil
+}
+
+// Unsubscribe unsubscribes from resource update notifications for the given URI.
+func (c *MCPClient) Unsubscribe(ctx context.Context, uri string) error {
+	c.mu.Lock()
+	if !c.connected || c.session == nil {
+		c.mu.Unlock()
+		return fmt.Errorf("mcp: client is not connected")
+	}
+	session := c.session
+	c.mu.Unlock()
+
+	err := session.Unsubscribe(ctx, &sdkmcp.UnsubscribeParams{URI: uri})
+	if err != nil {
+		return fmt.Errorf("mcp: resources/unsubscribe failed: %w", err)
+	}
+
+	// Remove from tracked subscriptions.
+	if c.reconnManager != nil {
+		c.reconnManager.RemoveSubscription(uri)
+	}
+	return nil
+}
+
+// --- Reconnection helpers ---
+
+// EnableReconnect enables automatic reconnection with the given configuration.
+// Must be called after a successful Connect. The reconnection manager will
+// monitor connection health and attempt to reconnect on failure.
+func (c *MCPClient) EnableReconnect(ctx context.Context, config ReconnectConfig) {
+	c.mu.Lock()
+	if c.reconnManager != nil {
+		c.reconnManager.Stop()
+	}
+	c.reconnManager = newReconnectionManager(c, config)
+	c.mu.Unlock()
+
+	c.reconnManager.Start(ctx)
+}
+
+// DisableReconnect stops automatic reconnection behavior.
+func (c *MCPClient) DisableReconnect() {
+	c.mu.Lock()
+	rm := c.reconnManager
+	c.mu.Unlock()
+
+	if rm != nil {
+		rm.Stop()
+	}
+}
+
+// ReconnectState returns the current reconnection state, or nil if
+// reconnection is not enabled.
+func (c *MCPClient) ReconnectState() *ReconnectState {
+	c.mu.Lock()
+	rm := c.reconnManager
+	c.mu.Unlock()
+
+	if rm == nil {
+		return nil
+	}
+	state := rm.State()
+	return &state
 }
