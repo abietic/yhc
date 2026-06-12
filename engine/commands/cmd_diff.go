@@ -14,13 +14,25 @@ func executeDiff(ctx *CommandContext, args string) (*CommandResult, error) {
 		return &CommandResult{Output: "Not a git repository."}, nil
 	}
 
-	showFull := strings.TrimSpace(strings.ToLower(args)) == "full"
+	mode := strings.TrimSpace(strings.ToLower(args))
 
+	switch mode {
+	case "staged", "cached":
+		return diffStaged(ctx.CWD)
+	case "full":
+		return diffFull(ctx.CWD)
+	default:
+		return diffSummary(ctx.CWD)
+	}
+}
+
+// diffSummary shows the numstat summary of uncommitted changes.
+func diffSummary(cwd string) (*CommandResult, error) {
 	// Get numstat summary (always)
-	numstat := runGit(ctx.CWD, "diff", "HEAD", "--numstat")
+	numstat := runGit(cwd, "diff", "HEAD", "--numstat")
 	if strings.TrimSpace(numstat) == "" {
 		// Also check for untracked files
-		untracked := runGit(ctx.CWD, "ls-files", "--others", "--exclude-standard")
+		untracked := runGit(cwd, "ls-files", "--others", "--exclude-standard")
 		if strings.TrimSpace(untracked) == "" {
 			return &CommandResult{Output: "No uncommitted changes."}, nil
 		}
@@ -62,21 +74,65 @@ func executeDiff(ctx *CommandContext, args string) (*CommandResult, error) {
 		}
 	}
 	sb.WriteString(fmt.Sprintf("\n%d file(s) changed, +%d -%d\n", len(lines), totalAdd, totalDel))
+	sb.WriteString("\nUse /diff full to see the complete diff.")
+	sb.WriteString("\nUse /diff staged to see only staged changes.")
 
-	// Show full diff if requested
-	if showFull {
-		patch := runGit(ctx.CWD, "diff", "HEAD")
-		patchLines := strings.Split(patch, "\n")
-		sb.WriteString("\n")
-		if len(patchLines) > maxDiffLines {
-			sb.WriteString(strings.Join(patchLines[:maxDiffLines], "\n"))
-			sb.WriteString(fmt.Sprintf("\n\n... truncated (%d more lines)", len(patchLines)-maxDiffLines))
-		} else {
-			sb.WriteString(patch)
-		}
-	} else {
-		sb.WriteString("\nUse /diff full to see the complete diff.")
+	return &CommandResult{Output: sb.String()}, nil
+}
+
+// diffFull shows the full patch diff (truncated).
+func diffFull(cwd string) (*CommandResult, error) {
+	patch := runGit(cwd, "diff", "HEAD")
+	if strings.TrimSpace(patch) == "" {
+		return &CommandResult{Output: "No uncommitted changes."}, nil
 	}
+
+	var sb strings.Builder
+	sb.WriteString("Full diff (git diff HEAD):\n\n")
+
+	patchLines := strings.Split(patch, "\n")
+	if len(patchLines) > maxDiffLines {
+		sb.WriteString(strings.Join(patchLines[:maxDiffLines], "\n"))
+		sb.WriteString(fmt.Sprintf("\n\n... truncated (%d more lines)", len(patchLines)-maxDiffLines))
+	} else {
+		sb.WriteString(patch)
+	}
+
+	return &CommandResult{Output: sb.String()}, nil
+}
+
+// diffStaged shows only the staged changes.
+func diffStaged(cwd string) (*CommandResult, error) {
+	numstat := runGit(cwd, "diff", "--cached", "--numstat")
+	if strings.TrimSpace(numstat) == "" {
+		return &CommandResult{Output: "No staged changes."}, nil
+	}
+
+	var sb strings.Builder
+	lines := strings.Split(strings.TrimSpace(numstat), "\n")
+	totalAdd, totalDel := 0, 0
+	sb.WriteString("Staged changes (git diff --cached):\n\n")
+	for _, line := range lines {
+		parts := strings.Fields(line)
+		if len(parts) < 3 {
+			continue
+		}
+		added, deleted, file := parts[0], parts[1], parts[2]
+		if added == "-" {
+			added = "bin"
+		}
+		if deleted == "-" {
+			deleted = "bin"
+		}
+		sb.WriteString(fmt.Sprintf("  %-50s +%-6s -%s\n", file, added, deleted))
+		if a := parseInt(added); a >= 0 {
+			totalAdd += a
+		}
+		if d := parseInt(deleted); d >= 0 {
+			totalDel += d
+		}
+	}
+	sb.WriteString(fmt.Sprintf("\n%d file(s) staged, +%d -%d\n", len(lines), totalAdd, totalDel))
 
 	return &CommandResult{Output: sb.String()}, nil
 }

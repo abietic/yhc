@@ -1,15 +1,26 @@
 package commands
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 func executeInit(ctx *CommandContext, args string) (*CommandResult, error) {
+	force := strings.Contains(strings.ToLower(args), "--force")
+
+	// Ensure .claude/ directory exists with default settings
+	claudeDir := filepath.Join(ctx.CWD, ".claude")
+	if err := ensureClaudeDir(claudeDir); err != nil {
+		// Non-fatal: log but continue
+		_ = err
+	}
+
 	// Check if CLAUDE.md already exists
 	claudeMDPath := filepath.Join(ctx.CWD, "CLAUDE.md")
-	if _, err := os.Stat(claudeMDPath); err == nil {
+	if _, err := os.Stat(claudeMDPath); err == nil && !force {
 		return &CommandResult{
 			Output: initPromptUpdate(ctx.CWD),
 			Action: ActionPrompt,
@@ -20,6 +31,35 @@ func executeInit(ctx *CommandContext, args string) (*CommandResult, error) {
 		Output: initPromptCreate(ctx.CWD),
 		Action: ActionPrompt,
 	}, nil
+}
+
+// ensureClaudeDir creates the .claude/ directory with default settings if it does not exist.
+func ensureClaudeDir(claudeDir string) error {
+	if _, err := os.Stat(claudeDir); err == nil {
+		return nil // already exists
+	}
+
+	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
+		return fmt.Errorf("failed to create .claude directory: %w", err)
+	}
+
+	// Create default settings.json
+	settingsPath := filepath.Join(claudeDir, "settings.json")
+	defaultSettings := map[string]any{
+		"permissions": map[string]any{
+			"allow": []string{},
+			"deny":  []string{},
+		},
+	}
+	data, err := json.MarshalIndent(defaultSettings, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(settingsPath, append(data, '\n'), 0o644); err != nil {
+		return fmt.Errorf("failed to write settings.json: %w", err)
+	}
+
+	return nil
 }
 
 func initPromptCreate(cwd string) string {
