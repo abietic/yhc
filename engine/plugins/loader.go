@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/mcp"
 	"github.com/abietic/yhc/engine/skills"
@@ -39,6 +40,7 @@ type PluginSkill struct {
 type PluginCommand struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	FilePath    string `json:"filePath,omitempty"`
 }
 
 // PluginHook is a hook contributed by a plugin.
@@ -396,4 +398,78 @@ func cloneStringMap(in map[string]string) map[string]string {
 		out[k] = v
 	}
 	return out
+}
+
+// RegisterCommands registers enabled plugin-contributed prompt commands into
+// the command registry. The command action is ActionPrompt and the output
+// contains either the declared command markdown file body or the command
+// description as a bounded prompt payload.
+func (l *Loader) RegisterCommands(registry *commands.Registry) error {
+	if l == nil || registry == nil {
+		return nil
+	}
+	for _, plugin := range l.plugins {
+		if plugin == nil || !plugin.Enabled {
+			continue
+		}
+		for _, pluginCommand := range plugin.Commands {
+			cmd, err := pluginCommandToCommand(plugin, pluginCommand)
+			if err != nil {
+				return err
+			}
+			if cmd != nil {
+				registry.Register(cmd)
+			}
+		}
+	}
+	return nil
+}
+
+func pluginCommandToCommand(plugin *Plugin, pluginCommand PluginCommand) (*commands.Command, error) {
+	name := strings.TrimSpace(pluginCommand.Name)
+	if name == "" {
+		return nil, fmt.Errorf("plugins: command in plugin %s is missing name", plugin.Name)
+	}
+	content := strings.TrimSpace(pluginCommand.Description)
+	if pluginCommand.FilePath != "" {
+		path := pluginCommand.FilePath
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(plugin.Directory, path)
+		}
+		if !isPathWithin(path, plugin.Directory) {
+			return nil, fmt.Errorf("plugins: command path %q escapes plugin directory", pluginCommand.FilePath)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("plugins: read command file %s: %w", path, err)
+		}
+		content = strings.TrimSpace(string(data))
+	}
+	if content == "" {
+		content = fmt.Sprintf("Run plugin command %s from plugin %s.", name, plugin.Name)
+	}
+	description := pluginCommand.Description
+	if description == "" {
+		description = "Plugin command from " + plugin.Name
+	}
+	qualifiedName := plugin.Name + ":" + name
+	return &commands.Command{
+		Name:        qualifiedName,
+		Description: description,
+		Usage:       "/" + qualifiedName + " [arguments]",
+		Execute: func(ctx *commands.CommandContext, args string) (*commands.CommandResult, error) {
+			output := content
+			if strings.TrimSpace(args) != "" {
+				output += "\n\nArguments: " + strings.TrimSpace(args)
+			}
+			return &commands.CommandResult{
+				Output: output,
+				Action: commands.ActionPrompt,
+				Data: map[string]any{
+					"plugin":  plugin.Name,
+					"command": name,
+				},
+			}, nil
+		},
+	}, nil
 }

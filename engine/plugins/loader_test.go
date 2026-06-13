@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/mcp"
 	"github.com/abietic/yhc/engine/skills"
@@ -419,5 +420,90 @@ func TestLoaderRegisterMCPServersRequiresName(t *testing.T) {
 	err := loader.RegisterMCPServers(&mcp.MCPConfig{})
 	if err == nil || !strings.Contains(err.Error(), "missing name") {
 		t.Fatalf("expected missing MCP server name error, got %v", err)
+	}
+}
+
+func TestLoaderRegisterCommandsDispatchesPromptAction(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "command-plugin")
+	writePluginManifest(t, pluginDir, `{
+		"name": "command-plugin",
+		"version": "1.0.0",
+		"commands": [
+			{"name":"review","description":"Review code","filePath":"commands/review.md"},
+			{"name":"describe","description":"Describe current task"}
+		]
+	}`)
+	if err := os.MkdirAll(filepath.Join(pluginDir, "commands"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "commands", "review.md"), []byte("Review these files carefully."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	registry := commands.NewRegistry()
+	if err := loader.RegisterCommands(registry); err != nil {
+		t.Fatalf("RegisterCommands failed: %v", err)
+	}
+
+	result, err := registry.Dispatch(&commands.CommandContext{}, "/command-plugin:review src/main.go")
+	if err != nil {
+		t.Fatalf("dispatch plugin command failed: %v", err)
+	}
+	if result.Action != commands.ActionPrompt || !strings.Contains(result.Output, "Review these files carefully.") || !strings.Contains(result.Output, "Arguments: src/main.go") {
+		t.Fatalf("unexpected plugin command result: %#v", result)
+	}
+	if result.Data["plugin"] != "command-plugin" || result.Data["command"] != "review" {
+		t.Fatalf("unexpected plugin command metadata: %#v", result.Data)
+	}
+
+	fallback, err := registry.Dispatch(&commands.CommandContext{}, "/command-plugin:describe")
+	if err != nil {
+		t.Fatalf("dispatch description command failed: %v", err)
+	}
+	if fallback.Action != commands.ActionPrompt || fallback.Output != "Describe current task" {
+		t.Fatalf("unexpected description command result: %#v", fallback)
+	}
+}
+
+func TestLoaderRegisterCommandsSkipsDisabledPlugins(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "disabled-command-plugin")
+	writePluginManifest(t, pluginDir, `{"name":"disabled-command-plugin","version":"1.0.0","commands":[{"name":"skip","description":"Skip"}]}`)
+
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	loader.Disable("disabled-command-plugin")
+	registry := commands.NewRegistry()
+	if err := loader.RegisterCommands(registry); err != nil {
+		t.Fatalf("RegisterCommands failed: %v", err)
+	}
+	if got := registry.Get("disabled-command-plugin:skip"); got != nil {
+		t.Fatalf("disabled plugin command should not be registered: %#v", got)
+	}
+}
+
+func TestLoaderRegisterCommandsRejectsEscapingFilePath(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(root, "outside.md")
+	if err := os.WriteFile(outside, []byte("outside"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pluginDir := filepath.Join(root, "bad-command-plugin")
+	writePluginManifest(t, pluginDir, `{"name":"bad-command-plugin","version":"1.0.0","commands":[{"name":"escape","filePath":"../outside.md"}]}`)
+
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	err := loader.RegisterCommands(commands.NewRegistry())
+	if err == nil || !strings.Contains(err.Error(), "escapes plugin directory") {
+		t.Fatalf("expected escaping command path error, got %v", err)
 	}
 }
