@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/skills"
 )
 
@@ -40,8 +42,13 @@ type PluginCommand struct {
 
 // PluginHook is a hook contributed by a plugin.
 type PluginHook struct {
-	Event string `json:"event"`
-	Type  string `json:"type"` // "command", "http", "prompt"
+	Event         string `json:"event"`
+	Type          string `json:"type"` // "command", "http", "prompt"
+	Command       string `json:"command,omitempty"`
+	Matcher       string `json:"matcher,omitempty"`
+	Timeout       int    `json:"timeout,omitempty"` // seconds
+	Async         bool   `json:"async,omitempty"`
+	StatusMessage string `json:"statusMessage,omitempty"`
 }
 
 // PluginMCPServer is an MCP server contributed by a plugin.
@@ -256,4 +263,69 @@ func loadSkillPath(path string, registry *skills.SkillRegistry) error {
 	}
 	registry.Register(skill)
 	return nil
+}
+
+// RegisterShellHooks appends enabled plugin command hooks into a shell hook
+// configuration. Only runtime-facing shell hook phases supported by the Go
+// shell hook runner are wired here.
+func (l *Loader) RegisterShellHooks(config *hooks.ShellHookConfig) error {
+	if l == nil || config == nil {
+		return nil
+	}
+	for _, plugin := range l.plugins {
+		if plugin == nil || !plugin.Enabled {
+			continue
+		}
+		for _, pluginHook := range plugin.Hooks {
+			shellHook, err := pluginHookToShellHook(plugin, pluginHook)
+			if err != nil {
+				return err
+			}
+			if shellHook == nil {
+				continue
+			}
+			switch hooks.HookEvent(pluginHook.Event) {
+			case hooks.HookEventPreToolUse:
+				config.PreToolHooks = append(config.PreToolHooks, *shellHook)
+			case hooks.HookEventPostToolUse:
+				config.PostToolHooks = append(config.PostToolHooks, *shellHook)
+			case hooks.HookEventUserPromptSubmit:
+				config.UserPromptHooks = append(config.UserPromptHooks, *shellHook)
+			}
+		}
+	}
+	return nil
+}
+
+func pluginHookToShellHook(plugin *Plugin, pluginHook PluginHook) (*hooks.ShellHook, error) {
+	if pluginHook.Type != "" && pluginHook.Type != string(hooks.HookCommandTypeCommand) {
+		return nil, nil
+	}
+	event := hooks.HookEvent(pluginHook.Event)
+	switch event {
+	case hooks.HookEventPreToolUse, hooks.HookEventPostToolUse, hooks.HookEventUserPromptSubmit:
+	default:
+		return nil, nil
+	}
+	if pluginHook.Command == "" {
+		return nil, fmt.Errorf("plugins: hook for plugin %s event %s is missing command", plugin.Name, pluginHook.Event)
+	}
+	timeout := hooks.DefaultShellHookTimeout
+	if pluginHook.Timeout > 0 {
+		timeout = time.Duration(pluginHook.Timeout) * time.Second
+	}
+	phase := "pre"
+	if event == hooks.HookEventPostToolUse {
+		phase = "post"
+	} else if event == hooks.HookEventUserPromptSubmit {
+		phase = "user_prompt"
+	}
+	return &hooks.ShellHook{
+		Command:       pluginHook.Command,
+		Timeout:       timeout,
+		Phase:         phase,
+		ToolPattern:   pluginHook.Matcher,
+		Async:         pluginHook.Async,
+		StatusMessage: pluginHook.StatusMessage,
+	}, nil
 }

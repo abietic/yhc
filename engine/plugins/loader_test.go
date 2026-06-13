@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/skills"
 )
 
@@ -265,5 +267,80 @@ func TestLoaderRegisterSkillsRejectsEscapingSkillPath(t *testing.T) {
 	err := loader.RegisterSkills(skills.NewSkillRegistry())
 	if err == nil || !strings.Contains(err.Error(), "escapes plugin directory") {
 		t.Fatalf("expected escaping skill path error, got %v", err)
+	}
+}
+
+func TestLoaderRegisterShellHooksFromEnabledPlugins(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "hook-plugin")
+	writePluginManifest(t, pluginDir, `{
+		"name": "hook-plugin",
+		"version": "1.0.0",
+		"hooks": [
+			{"event":"PreToolUse","type":"command","command":"echo pre","matcher":"Bash","timeout":3,"async":true,"statusMessage":"running pre"},
+			{"event":"PostToolUse","type":"command","command":"echo post","matcher":"Read"},
+			{"event":"UserPromptSubmit","type":"command","command":"echo prompt"},
+			{"event":"Stop","type":"command","command":"echo unsupported"},
+			{"event":"PreToolUse","type":"http","command":"ignored"}
+		]
+	}`)
+
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	cfg := &hooks.ShellHookConfig{}
+	if err := loader.RegisterShellHooks(cfg); err != nil {
+		t.Fatalf("RegisterShellHooks failed: %v", err)
+	}
+
+	if len(cfg.PreToolHooks) != 1 || cfg.PreToolHooks[0].Command != "echo pre" {
+		t.Fatalf("unexpected pre hooks: %#v", cfg.PreToolHooks)
+	}
+	if cfg.PreToolHooks[0].ToolPattern != "Bash" || !cfg.PreToolHooks[0].Async || cfg.PreToolHooks[0].StatusMessage != "running pre" {
+		t.Fatalf("unexpected pre hook metadata: %#v", cfg.PreToolHooks[0])
+	}
+	if cfg.PreToolHooks[0].Timeout != 3*time.Second {
+		t.Fatalf("unexpected pre hook timeout: %v", cfg.PreToolHooks[0].Timeout)
+	}
+	if len(cfg.PostToolHooks) != 1 || cfg.PostToolHooks[0].Command != "echo post" || cfg.PostToolHooks[0].Phase != "post" {
+		t.Fatalf("unexpected post hooks: %#v", cfg.PostToolHooks)
+	}
+	if len(cfg.UserPromptHooks) != 1 || cfg.UserPromptHooks[0].Command != "echo prompt" || cfg.UserPromptHooks[0].Phase != "user_prompt" {
+		t.Fatalf("unexpected user prompt hooks: %#v", cfg.UserPromptHooks)
+	}
+}
+
+func TestLoaderRegisterShellHooksSkipsDisabledPlugins(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "disabled-hook-plugin")
+	writePluginManifest(t, pluginDir, `{"name":"disabled-hook-plugin","version":"1.0.0","hooks":[{"event":"PreToolUse","type":"command","command":"echo nope"}]}`)
+
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	loader.Disable("disabled-hook-plugin")
+	cfg := &hooks.ShellHookConfig{}
+	if err := loader.RegisterShellHooks(cfg); err != nil {
+		t.Fatalf("RegisterShellHooks failed: %v", err)
+	}
+	if len(cfg.PreToolHooks) != 0 {
+		t.Fatalf("disabled plugin hook should not be registered: %#v", cfg.PreToolHooks)
+	}
+}
+
+func TestLoaderRegisterShellHooksRequiresCommandForSupportedEvents(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "bad-hook-plugin")
+	writePluginManifest(t, pluginDir, `{"name":"bad-hook-plugin","version":"1.0.0","hooks":[{"event":"PreToolUse","type":"command"}]}`)
+
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	err := loader.RegisterShellHooks(&hooks.ShellHookConfig{})
+	if err == nil || !strings.Contains(err.Error(), "missing command") {
+		t.Fatalf("expected missing command error, got %v", err)
 	}
 }
