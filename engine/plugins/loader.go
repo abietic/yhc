@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/mcp"
 	"github.com/abietic/yhc/engine/skills"
 )
 
@@ -53,8 +54,15 @@ type PluginHook struct {
 
 // PluginMCPServer is an MCP server contributed by a plugin.
 type PluginMCPServer struct {
-	Name    string `json:"name"`
-	Command string `json:"command"`
+	Name    string            `json:"name"`
+	Command string            `json:"command,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	CWD     string            `json:"cwd,omitempty"`
+	Enabled *bool             `json:"enabled,omitempty"`
+	Type    string            `json:"type,omitempty"`
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 // PluginManifest is the plugin.json file format.
@@ -328,4 +336,64 @@ func pluginHookToShellHook(plugin *Plugin, pluginHook PluginHook) (*hooks.ShellH
 		Async:         pluginHook.Async,
 		StatusMessage: pluginHook.StatusMessage,
 	}, nil
+}
+
+// RegisterMCPServers merges enabled plugin-contributed MCP server declarations
+// into cfg. This covers inline plugin.json MCP server declarations only; MCPB
+// files, marketplace config, and user option substitution remain higher-level
+// plugin workflows.
+func (l *Loader) RegisterMCPServers(cfg *mcp.MCPConfig) error {
+	if l == nil || cfg == nil {
+		return nil
+	}
+	if cfg.Servers == nil {
+		cfg.Servers = make(map[string]*mcp.MCPServerConfig)
+	}
+	for _, plugin := range l.plugins {
+		if plugin == nil || !plugin.Enabled {
+			continue
+		}
+		for _, server := range plugin.MCPServers {
+			if strings.TrimSpace(server.Name) == "" {
+				return fmt.Errorf("plugins: MCP server in plugin %s is missing name", plugin.Name)
+			}
+			cfg.Servers[server.Name] = pluginMCPServerToConfig(plugin, server)
+		}
+	}
+	return nil
+}
+
+func pluginMCPServerToConfig(plugin *Plugin, server PluginMCPServer) *mcp.MCPServerConfig {
+	enabled := true
+	if server.Enabled != nil {
+		enabled = *server.Enabled
+	}
+	cwd := server.CWD
+	if cwd == "" {
+		cwd = plugin.Directory
+	} else if !filepath.IsAbs(cwd) {
+		cwd = filepath.Join(plugin.Directory, cwd)
+	}
+	return &mcp.MCPServerConfig{
+		Name:    server.Name,
+		Command: server.Command,
+		Args:    append([]string(nil), server.Args...),
+		Env:     cloneStringMap(server.Env),
+		CWD:     cwd,
+		Enabled: enabled,
+		Type:    server.Type,
+		URL:     server.URL,
+		Headers: cloneStringMap(server.Headers),
+	}
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }

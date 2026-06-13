@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/mcp"
 	"github.com/abietic/yhc/engine/skills"
 )
 
@@ -342,5 +343,81 @@ func TestLoaderRegisterShellHooksRequiresCommandForSupportedEvents(t *testing.T)
 	err := loader.RegisterShellHooks(&hooks.ShellHookConfig{})
 	if err == nil || !strings.Contains(err.Error(), "missing command") {
 		t.Fatalf("expected missing command error, got %v", err)
+	}
+}
+
+func TestLoaderRegisterMCPServersFromEnabledPlugins(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "mcp-plugin")
+	writePluginManifest(t, pluginDir, `{
+		"name": "mcp-plugin",
+		"version": "1.0.0",
+		"mcpServers": [
+			{"name":"docs","command":"docs-mcp","args":["--stdio"],"env":{"TOKEN":"abc"},"cwd":"server","type":"stdio"},
+			{"name":"remote","type":"http","url":"https://example.com/mcp","headers":{"X-Test":"yes"},"enabled":false}
+		]
+	}`)
+
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	cfg := &mcp.MCPConfig{Servers: map[string]*mcp.MCPServerConfig{
+		"docs": {Name: "docs", Command: "old-command", Enabled: true},
+	}}
+	if err := loader.RegisterMCPServers(cfg); err != nil {
+		t.Fatalf("RegisterMCPServers failed: %v", err)
+	}
+
+	docs := cfg.Servers["docs"]
+	if docs == nil || docs.Command != "docs-mcp" || docs.Args[0] != "--stdio" || docs.Env["TOKEN"] != "abc" {
+		t.Fatalf("unexpected docs MCP config: %#v", docs)
+	}
+	if docs.CWD != filepath.Join(pluginDir, "server") || !docs.Enabled || docs.Type != "stdio" {
+		t.Fatalf("unexpected docs CWD/enabled/type: %#v", docs)
+	}
+	remote := cfg.Servers["remote"]
+	if remote == nil || remote.Type != "http" || remote.URL != "https://example.com/mcp" || remote.Headers["X-Test"] != "yes" || remote.Enabled {
+		t.Fatalf("unexpected remote MCP config: %#v", remote)
+	}
+
+	// Ensure env map was cloned.
+	docs.Env["TOKEN"] = "mutated"
+	if plugin, _ := loader.Get("mcp-plugin"); plugin.MCPServers[0].Env["TOKEN"] != "abc" {
+		t.Fatal("plugin env should not be mutated through MCP config")
+	}
+}
+
+func TestLoaderRegisterMCPServersSkipsDisabledPlugins(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "disabled-mcp-plugin")
+	writePluginManifest(t, pluginDir, `{"name":"disabled-mcp-plugin","version":"1.0.0","mcpServers":[{"name":"disabled","command":"nope"}]}`)
+
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	loader.Disable("disabled-mcp-plugin")
+	cfg := &mcp.MCPConfig{}
+	if err := loader.RegisterMCPServers(cfg); err != nil {
+		t.Fatalf("RegisterMCPServers failed: %v", err)
+	}
+	if len(cfg.Servers) != 0 {
+		t.Fatalf("disabled plugin MCP server should not be registered: %#v", cfg.Servers)
+	}
+}
+
+func TestLoaderRegisterMCPServersRequiresName(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "bad-mcp-plugin")
+	writePluginManifest(t, pluginDir, `{"name":"bad-mcp-plugin","version":"1.0.0","mcpServers":[{"command":"missing-name"}]}`)
+
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	err := loader.RegisterMCPServers(&mcp.MCPConfig{})
+	if err == nil || !strings.Contains(err.Error(), "missing name") {
+		t.Fatalf("expected missing MCP server name error, got %v", err)
 	}
 }
