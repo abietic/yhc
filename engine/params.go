@@ -57,34 +57,39 @@ type QueryDeps struct {
 // ToolExecutor executes a tool by name with the given JSON input and returns the result.
 type ToolExecutor func(ctx context.Context, toolName string, jsonInput string) (string, error)
 
+// PermissionModeTransition updates the authoritative engine mode and the
+// current turn's snapshotted tool context together.
+type PermissionModeTransition func(toolCtx *ToolUseContext, mode permission.Mode)
+
 // QueryParams holds immutable parameters for a single query() call.
 // Mirrors query.ts:181-199.
 type QueryParams struct {
-	Messages                []*schema.Message
-	SystemPrompt            *schema.Message
-	SessionID               string
-	UserContext             map[string]string
-	SystemContext           map[string]string
-	CanUseTool              CanUseToolFn
-	ToolUseContext          *ToolUseContext
-	FallbackModel           string
-	QuerySource             QuerySource
-	MaxOutputTokensOverride *int
-	MaxTurns                *int
-	SkipCacheWrite          bool
-	TaskBudget              *TaskBudget
-	TokenBudgetTracker      *budget.TokenBudget
-	Deps                    *QueryDeps
-	ChatModel               model.BaseChatModel
-	SummaryModel            model.BaseChatModel // small/fast model for tool use summaries (e.g. Haiku)
-	EmitToolUseSummaries    bool                // feature gate for tool use summary generation
-	QueueManager            *queue.Manager      // external queue for inter-turn command injection
-	ToolRegistry            *tools.Registry
-	ToolExecutor            ToolExecutor
-	HookExecutor            *hooks.Executor
-	PermissionPrompter      *permission.PermissionPrompter
-	ResultStorage           *storage.ResultStorage
-	MemoryStore             *compact.MemoryStore // session memory for prefetch injection
+	Messages                 []*schema.Message
+	SystemPrompt             *schema.Message
+	SessionID                string
+	UserContext              map[string]string
+	SystemContext            map[string]string
+	CanUseTool               CanUseToolFn
+	ToolUseContext           *ToolUseContext
+	FallbackModel            string
+	QuerySource              QuerySource
+	MaxOutputTokensOverride  *int
+	MaxTurns                 *int
+	SkipCacheWrite           bool
+	TaskBudget               *TaskBudget
+	TokenBudgetTracker       *budget.TokenBudget
+	Deps                     *QueryDeps
+	ChatModel                model.BaseChatModel
+	SummaryModel             model.BaseChatModel // small/fast model for tool use summaries (e.g. Haiku)
+	EmitToolUseSummaries     bool                // feature gate for tool use summary generation
+	QueueManager             *queue.Manager      // external queue for inter-turn command injection
+	ToolRegistry             *tools.Registry
+	ToolExecutor             ToolExecutor
+	TransitionPermissionMode PermissionModeTransition
+	HookExecutor             *hooks.Executor
+	PermissionPrompter       *permission.PermissionPrompter
+	ResultStorage            *storage.ResultStorage
+	MemoryStore              *compact.MemoryStore // session memory for prefetch injection
 	// AgentPendingMessageDrainer drains SendMessage payloads queued on a running
 	// local/background agent. Query injects them at tool-round boundaries as
 	// queued_command attachments, matching the reference LocalAgentTask handoff.

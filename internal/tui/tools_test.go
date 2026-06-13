@@ -114,6 +114,34 @@ func TestTogglePlanModeUpdatesEngine(t *testing.T) {
 	}
 }
 
+func TestEnginePlanModeInitializesAndDrivesHeader(t *testing.T) {
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{CWD: t.TempDir(), PermissionMode: permission.ModePlan})
+	app := New(Config{Engine: eng, Model: "test-model", Resumed: true})
+	if app.permMode != permission.ModePlan {
+		t.Fatalf("initial TUI mode = %q, want plan", app.permMode)
+	}
+	if header := stripANSIForTest(app.renderHeader()); !strings.Contains(header, "[PLAN]") {
+		t.Fatalf("plan mode missing from header: %q", header)
+	}
+
+	eng.SetPermissionMode(permission.ModeDefault)
+	if header := stripANSIForTest(app.renderHeader()); strings.Contains(header, "[PLAN]") {
+		t.Fatalf("header did not derive mode from engine: %q", header)
+	}
+}
+
+func TestShiftTabIgnoredWhileQueryRunning(t *testing.T) {
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{CWD: t.TempDir(), PermissionMode: permission.ModeDefault})
+	app := New(Config{Engine: eng, Model: "test-model", Resumed: true})
+	app.running = true
+
+	app.handleKey(tea.KeyMsg{Type: tea.KeyShiftTab})
+
+	if app.permissionMode() != permission.ModeDefault || eng.PermissionMode() != permission.ModeDefault {
+		t.Fatalf("Shift-Tab changed mode while running: app=%q engine=%q", app.permissionMode(), eng.PermissionMode())
+	}
+}
+
 func TestShellResultUpdatesBashTool(t *testing.T) {
 	app := New(Config{Model: "test-model"})
 	app.chat.SetSize(100, 20)

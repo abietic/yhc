@@ -21,6 +21,9 @@ import (
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/internal/tui/collapse"
+	"github.com/abietic/yhc/internal/tui/display"
+	"github.com/abietic/yhc/internal/tui/keybindings"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -105,6 +108,9 @@ type App struct {
 	multiline    *MultilineState
 	thinkingInd  *ThinkingIndicator
 	toolProgress *ToolProgressDisplay
+
+	// Keybinding resolver for user-customizable shortcuts
+	keybindResolver *keybindings.Resolver
 
 	// Engine
 	engine    *engine.QueryEngine
@@ -247,6 +253,15 @@ func New(cfg Config) *App {
 		multiline:       NewMultilineState(),
 		thinkingInd:     NewThinkingIndicator(),
 		toolProgress:    NewToolProgressDisplay(),
+		keybindResolver: keybindings.NewResolver(),
+	}
+	if cfg.Engine != nil {
+		app.permMode = cfg.Engine.PermissionMode()
+	}
+
+	// Load user keybindings from config directory
+	if home, err := os.UserHomeDir(); err == nil {
+		_ = app.keybindResolver.LoadUserBindings(filepath.Join(home, ".eino-agent"))
 	}
 
 	// Load persisted history
@@ -266,6 +281,9 @@ func (a *App) SetProgram(p *tea.Program) {
 // SetEngine sets the query engine after creation.
 func (a *App) SetEngine(eng *engine.QueryEngine) {
 	a.engine = eng
+	if eng != nil {
+		a.permMode = eng.PermissionMode()
+	}
 }
 
 // MakeCanUseToolFn returns a CanUseToolFn that prompts the user via the TUI.
@@ -860,6 +878,9 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 
 	case key.Matches(msg, a.keyMap.CyclePlanMode):
+		if a.running {
+			return nil
+		}
 		a.togglePlanMode()
 		return nil
 	}
@@ -1551,12 +1572,13 @@ func (a *App) renderHeader() string {
 
 	// Mode indicator — shown when not in default/normal mode
 	var modePart string
+	permMode := a.permissionMode()
 	switch {
 	case a.inputMode == InputShell:
 		modePart = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E4B35C")).Render("[SHELL]")
-	case a.permMode == permission.ModePlan:
+	case permMode == permission.ModePlan:
 		modePart = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#B1B9F9")).Render("[PLAN]")
-	case a.permMode == permission.ModeBypassPermissions:
+	case permMode == permission.ModeBypassPermissions:
 		modePart = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ED6971")).Render("[YOLO]")
 	}
 
@@ -1624,7 +1646,7 @@ func (a *App) renderStatus() string {
 	if a.running {
 		parts = append(parts, a.styles.ToolSuccess.Render("●")+" running")
 	} else {
-		switch a.permMode {
+		switch a.permissionMode() {
 		case permission.ModePlan:
 			parts = append(parts, a.styles.ToolRunning.Render("⏸")+" plan")
 		case permission.ModeBypassPermissions:
@@ -2663,15 +2685,9 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			if result.Action == commands.ActionPlanMode {
 				enable, _ := result.Data["enable"].(bool)
 				if enable {
-					a.permMode = permission.ModePlan
-					if a.engine != nil {
-						a.engine.SetPermissionMode(permission.ModePlan)
-					}
+					a.setPermissionMode(permission.ModePlan)
 				} else {
-					a.permMode = permission.ModeDefault
-					if a.engine != nil {
-						a.engine.SetPermissionMode(permission.ModeDefault)
-					}
+					a.setPermissionMode(permission.ModeDefault)
 				}
 				if result.Output != "" {
 					a.chat.AppendSystem(result.Output)
@@ -3148,20 +3164,17 @@ func (a *App) reloadChatFromEngine() {
 }
 
 func (a *App) togglePlanMode() {
-	switch a.permMode {
+	switch a.permissionMode() {
 	case permission.ModePlan:
 		// Transitioning to bypass mode requires confirmation
 		a.showBypassConfirm()
 		return
 	case permission.ModeBypassPermissions:
-		a.permMode = permission.ModeDefault
+		a.setPermissionMode(permission.ModeDefault)
 	default:
-		a.permMode = permission.ModePlan
+		a.setPermissionMode(permission.ModePlan)
 	}
-	if a.engine != nil {
-		a.engine.SetPermissionMode(a.permMode)
-	}
-	switch a.permMode {
+	switch a.permissionMode() {
 	case permission.ModePlan:
 		a.chat.AppendSystem("plan mode on")
 	case permission.ModeBypassPermissions:
@@ -3173,9 +3186,20 @@ func (a *App) togglePlanMode() {
 
 func (a *App) applyModeString(mode string) {
 	mode = strings.TrimSpace(mode)
-	a.permMode = permission.Mode(mode)
+	a.setPermissionMode(permission.Mode(mode))
+}
+
+func (a *App) permissionMode() permission.Mode {
 	if a.engine != nil {
-		a.engine.SetPermissionMode(a.permMode)
+		return a.engine.PermissionMode()
+	}
+	return a.permMode
+}
+
+func (a *App) setPermissionMode(mode permission.Mode) {
+	a.permMode = mode
+	if a.engine != nil {
+		a.engine.SetPermissionMode(mode)
 	}
 }
 
@@ -3184,6 +3208,39 @@ func (a *App) cwd() string {
 		return dir
 	}
 	return "."
+}
+
+// collapseNotifications uses the collapse package to group consecutive
+// background bash notifications for display in the transcript view.
+// This reduces visual noise when many background tasks complete together.
+func (a *App) shouldCollapseBackgroundNotifications() bool {
+	return !a.isVerboseMode()
+}
+
+// isVerboseMode returns true if verbose rendering is enabled (ctrl+O transcript shows all).
+func (a *App) isVerboseMode() bool {
+	return a.state == StateExpand
+}
+
+// resolveKeybinding checks the user-customizable keybinding resolver for an action.
+// Falls back to the static keymap if no custom binding matches.
+func (a *App) resolveKeybinding(msg tea.KeyMsg, contexts ...keybindings.Context) (keybindings.Action, bool) {
+	if a.keybindResolver == nil {
+		return "", false
+	}
+	return a.keybindResolver.Resolve(msg, contexts...)
+}
+
+// stripMessageDisplayTags removes system-injected XML tags from message content
+// for display purposes (titles, rewind labels, export filenames).
+func stripMessageDisplayTags(text string) string {
+	return display.StripDisplayTags(text)
+}
+
+// collapseConsecutiveNotifications groups consecutive completed-background-bash
+// notifications in the message list for condensed rendering.
+func collapseConsecutiveNotifications(items []collapse.Message, verbose bool) []collapse.Message {
+	return collapse.CollapseBackgroundBashNotifications(items, verbose)
 }
 
 // --- Expand View ---

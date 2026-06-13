@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cloudwego/eino/schema"
@@ -79,7 +80,7 @@ func executeToolCall(
 
 			// Plan-mode filtering: block non-read-only tools when in plan mode.
 			// Mirrors TS enterPlanMode tool filtering behavior.
-			if toolCtx != nil && toolCtx.PlanMode && !impl.IsReadOnly {
+			if toolCtx != nil && toolCtx.PlanMode && !impl.IsReadOnly && !impl.IsPlanModeTransition {
 				return &toolExecutionOutcome{
 					Result: newToolResultMessage(toolCall,
 						fmt.Sprintf("tool %s is not available in plan mode (it modifies state). Use ExitPlanMode first, then retry.", toolName), true),
@@ -292,7 +293,33 @@ func executeToolCall(
 	}
 
 	outcome.Result = newToolResultMessage(toolCall, finalResult, false)
+	if mode, ok := planModeTransition(toolName); ok {
+		var once sync.Once
+		var modified *ToolUseContext
+		outcome.ContextModifier = func(current *ToolUseContext) *ToolUseContext {
+			once.Do(func() {
+				if params.TransitionPermissionMode != nil {
+					params.TransitionPermissionMode(current, mode)
+				} else {
+					applyPermissionModeToToolContext(current, mode)
+				}
+				modified = current
+			})
+			return modified
+		}
+	}
 	return outcome
+}
+
+func planModeTransition(toolName string) (permission.Mode, bool) {
+	switch toolName {
+	case "EnterPlanMode":
+		return permission.ModePlan, true
+	case "ExitPlanMode":
+		return permission.ModeDefault, true
+	default:
+		return "", false
+	}
 }
 
 func newClassifierStatusEvent(toolName, toolUseID string, phase ClassifierStatusPhase, result permission.PermissionResult) QueryEvent {

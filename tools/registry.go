@@ -15,13 +15,13 @@ type RegistryHook func(name string, impl ToolImpl)
 
 // ToolMetadata tracks runtime statistics for a registered tool.
 type ToolMetadata struct {
-	Name           string
-	RegisteredAt   time.Time
-	CallCount      int64
+	Name            string
+	RegisteredAt    time.Time
+	CallCount       int64
 	TotalDurationNs int64 // total execution time in nanoseconds
-	LastError      string
-	LastErrorAt    time.Time
-	Enabled        bool
+	LastError       string
+	LastErrorAt     time.Time
+	Enabled         bool
 }
 
 // AverageDuration returns the average execution duration for this tool.
@@ -36,11 +36,11 @@ func (m *ToolMetadata) AverageDuration() time.Duration {
 
 // Registry maps tool names to their implementations and preserves registration order.
 type Registry struct {
-	mu             sync.RWMutex
-	tools          map[string]ToolImpl
-	order          []string
-	disabled       map[string]bool
-	metadata       map[string]*ToolMetadata
+	mu                sync.RWMutex
+	tools             map[string]ToolImpl
+	order             []string
+	disabled          map[string]bool
+	metadata          map[string]*ToolMetadata
 	onRegisterHooks   []RegistryHook
 	onUnregisterHooks []RegistryHook
 }
@@ -55,11 +55,12 @@ type ToolImpl struct {
 	Aliases           []string // alternative names this tool can be looked up by
 
 	// Contract fields mirroring Tool.ts behavioral metadata.
-	IsReadOnly       bool                           // safe in plan mode; does not modify state
-	NeedsPermissions bool                           // requires permission check before execution
-	IsHidden         bool                           // not exposed to the model in tool list
-	IsDestructive    bool                           // destructive action (rm, drop, force-push)
-	ValidateInput    func(input map[string]any) error // pre-execution input validation
+	IsReadOnly           bool                             // safe in plan mode; does not modify state
+	IsPlanModeTransition bool                             // changes plan mode and may pass the plan-mode write guard
+	NeedsPermissions     bool                             // requires permission check before execution
+	IsHidden             bool                             // not exposed to the model in tool list
+	IsDestructive        bool                             // destructive action (rm, drop, force-push)
+	ValidateInput        func(input map[string]any) error // pre-execution input validation
 	// InterruptBehavior is "cancel" or "block" (default "block").
 	// "cancel" tools are aborted on user interrupt; "block" tools complete naturally.
 	// Mirrors Tool.ts interruptBehavior().
@@ -350,30 +351,35 @@ var readOnlyTools = map[string]bool{
 	"ScheduleWakeup":   true,
 }
 
+var planModeTransitionTools = map[string]bool{
+	"EnterPlanMode": true,
+	"ExitPlanMode":  true,
+}
+
 // permissionRequiredTools lists tools that require permission checks.
 var permissionRequiredTools = map[string]bool{
-	"Bash":           true,
-	"BashOutput":     true,
-	"KillShell":      true,
-	"Edit":           true,
-	"Write":          true,
-	"NotebookEdit":   true,
-	"TodoWrite":      true,
-	"EnterWorktree":  true,
-	"ExitWorktree":   true,
-	"MCP":            true,
-	"McpAuth":        true,
-	"ScheduleCron":   true,
-	"Agent":          true,
-	"Task":           true,
-	"TaskCreate":     true,
-	"TaskUpdate":     true,
-	"TaskStop":       true,
-	"TeamCreate":     true,
-	"TeamDelete":     true,
-	"SendMessage":    true,
-	"Config":         true,
-	"ExitPlanMode":   true,
+	"Bash":          true,
+	"BashOutput":    true,
+	"KillShell":     true,
+	"Edit":          true,
+	"Write":         true,
+	"NotebookEdit":  true,
+	"TodoWrite":     true,
+	"EnterWorktree": true,
+	"ExitWorktree":  true,
+	"MCP":           true,
+	"McpAuth":       true,
+	"ScheduleCron":  true,
+	"Agent":         true,
+	"Task":          true,
+	"TaskCreate":    true,
+	"TaskUpdate":    true,
+	"TaskStop":      true,
+	"TeamCreate":    true,
+	"TeamDelete":    true,
+	"SendMessage":   true,
+	"Config":        true,
+	"ExitPlanMode":  true,
 }
 
 // destructiveTools lists tools that perform irreversible actions.
@@ -394,6 +400,9 @@ func applyToolContracts(r *Registry) {
 		}
 		if readOnlyTools[name] {
 			impl.IsReadOnly = true
+		}
+		if planModeTransitionTools[name] {
+			impl.IsPlanModeTransition = true
 		}
 		if permissionRequiredTools[name] {
 			impl.NeedsPermissions = true

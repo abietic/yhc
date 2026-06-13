@@ -80,10 +80,7 @@ func (a *App) resolveBypassConfirm() tea.Cmd {
 
 	switch selected.value {
 	case "accept":
-		a.permMode = permission.ModeBypassPermissions
-		if a.engine != nil {
-			a.engine.SetPermissionMode(permission.ModeBypassPermissions)
-		}
+		a.setPermissionMode(permission.ModeBypassPermissions)
 		a.chat.AppendSystem("accept all tools on — bypassing permissions")
 	case "decline":
 		a.chat.AppendSystem("bypass mode canceled")
@@ -156,9 +153,6 @@ func (a *App) bypassConfirmOverlay(base string) string {
 // deactivateBypassMode turns off bypass mode and returns to default mode.
 // Used when /bypass is called while already in bypass mode (toggle off).
 func (a *App) deactivateBypassMode() {
-	a.permMode = permission.ModeDefault
-	if a.engine != nil {
-		a.engine.SetPermissionMode(permission.ModeDefault)
-	}
+	a.setPermissionMode(permission.ModeDefault)
 	a.chat.AppendSystem("bypass mode off — returning to default mode")
 }

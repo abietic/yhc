@@ -54,7 +54,7 @@ type QueryEngine struct {
 	settingsWatcher         *enginecfg.SettingsWatcher
 	appStateTasks           *AppStateTaskStore
 	sessionState            *session.StateMachine
-	activityTracker          *session.ActivityTracker
+	activityTracker         *session.ActivityTracker
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
@@ -303,10 +303,10 @@ func (e *QueryEngine) SubmitMessage(
 		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionResume {
 			go func() {
 				defer close(events)
-		e.sessionState.TransitionToRunning()
-		e.activityTracker.Start(session.ActivityAPICall)
-		defer e.sessionState.TransitionToIdle()
-		defer e.activityTracker.Stop(session.ActivityAPICall)
+				e.sessionState.TransitionToRunning()
+				e.activityTracker.Start(session.ActivityAPICall)
+				defer e.sessionState.TransitionToIdle()
+				defer e.activityTracker.Stop(session.ActivityAPICall)
 				sessionID := ""
 				if processed.CommandResult.Data != nil {
 					sessionID, _ = processed.CommandResult.Data["session_id"].(string)
@@ -417,10 +417,10 @@ func (e *QueryEngine) SubmitMessage(
 
 		go func() {
 			defer close(events)
-		e.sessionState.TransitionToRunning()
-		e.activityTracker.Start(session.ActivityAPICall)
-		defer e.sessionState.TransitionToIdle()
-		defer e.activityTracker.Stop(session.ActivityAPICall)
+			e.sessionState.TransitionToRunning()
+			e.activityTracker.Start(session.ActivityAPICall)
+			defer e.sessionState.TransitionToIdle()
+			defer e.activityTracker.Stop(session.ActivityAPICall)
 			output := ""
 			if processed.CommandError != nil {
 				output = processed.CommandError.Error()
@@ -528,28 +528,29 @@ func (e *QueryEngine) SubmitMessage(
 		}
 
 		params := QueryParams{
-			Messages:             baseMessages,
-			SystemPrompt:         systemPrompt,
-			SessionID:            e.config.SessionID,
-			UserContext:          userContext,
-			SystemContext:        systemContext,
-			CanUseTool:           e.wrappedCanUseTool,
-			ToolUseContext:       toolCtx,
-			FallbackModel:        e.config.FallbackModel,
-			QuerySource:          querySource,
-			MaxTurns:             &maxTurns,
-			TaskBudget:           e.config.TaskBudget,
-			TokenBudgetTracker:   e.config.TokenBudgetTracker,
-			ChatModel:            e.config.ChatModel,
-			SummaryModel:         e.config.SummaryModel,
-			EmitToolUseSummaries: e.config.EmitToolUseSummaries,
-			QueueManager:         e.config.QueueManager,
-			ToolRegistry:         e.toolRegistry,
-			ToolExecutor:         e.toolExecutor,
-			HookExecutor:         e.config.HookExecutor,
-			PermissionPrompter:   e.permissionPrompter,
-			ResultStorage:        e.resultStorage,
-			MemoryStore:          compact.NewMemoryStore(filepath.Join(e.config.TranscriptDir, e.config.SessionID), 100),
+			Messages:                 baseMessages,
+			SystemPrompt:             systemPrompt,
+			SessionID:                e.config.SessionID,
+			UserContext:              userContext,
+			SystemContext:            systemContext,
+			CanUseTool:               e.wrappedCanUseTool,
+			ToolUseContext:           toolCtx,
+			FallbackModel:            e.config.FallbackModel,
+			QuerySource:              querySource,
+			MaxTurns:                 &maxTurns,
+			TaskBudget:               e.config.TaskBudget,
+			TokenBudgetTracker:       e.config.TokenBudgetTracker,
+			ChatModel:                e.config.ChatModel,
+			SummaryModel:             e.config.SummaryModel,
+			EmitToolUseSummaries:     e.config.EmitToolUseSummaries,
+			QueueManager:             e.config.QueueManager,
+			ToolRegistry:             e.toolRegistry,
+			ToolExecutor:             e.toolExecutor,
+			TransitionPermissionMode: e.TransitionPermissionMode,
+			HookExecutor:             e.config.HookExecutor,
+			PermissionPrompter:       e.permissionPrompter,
+			ResultStorage:            e.resultStorage,
+			MemoryStore:              compact.NewMemoryStore(filepath.Join(e.config.TranscriptDir, e.config.SessionID), 100),
 			AgentPendingMessageDrainer: func(agentID string) []tools.MessagePayload {
 				if tools.DefaultAgentRunner == nil || agentID == "" {
 					return nil
@@ -796,6 +797,22 @@ func (e *QueryEngine) SetPermissionMode(mode permission.Mode) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.config.PermissionMode = mode
+}
+
+// TransitionPermissionMode updates future turns and the active turn together.
+func (e *QueryEngine) TransitionPermissionMode(toolCtx *ToolUseContext, mode permission.Mode) {
+	applyPermissionModeToToolContext(toolCtx, mode)
+	e.SetPermissionMode(mode)
+}
+
+func applyPermissionModeToToolContext(toolCtx *ToolUseContext, mode permission.Mode) {
+	if toolCtx == nil {
+		return
+	}
+	toolCtx.PlanMode = mode == permission.ModePlan
+	if toolCtx.Options != nil {
+		toolCtx.Options.PermissionMode = mode
+	}
 }
 
 // GetPermissionDenials returns the permission denials recorded for the current/last turn.

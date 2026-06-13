@@ -87,6 +87,7 @@ type ToolResult struct {
 	BeforeMessages      []*schema.Message
 	AfterMessages       []*schema.Message
 	PreventContinuation bool
+	ContextModifier     func()
 }
 
 // NewStreamingToolExecutor creates a new executor.

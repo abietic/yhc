@@ -74,6 +74,12 @@ func TestExitPlanModeToolCreation(t *testing.T) {
 	if tool.NeedsPermissions != true {
 		t.Error("ExitPlanMode should require permissions")
 	}
+	if tool.IsReadOnly {
+		t.Error("ExitPlanMode should not be classified as generally read-only")
+	}
+	if !tool.IsPlanModeTransition {
+		t.Error("ExitPlanMode should be classified as a plan-mode transition")
+	}
 }
 
 func TestExitPlanModeExecuteEmptyPlan(t *testing.T) {
@@ -133,6 +139,9 @@ func TestEnterPlanModeToolCreation(t *testing.T) {
 	}
 	if !tool.IsReadOnly {
 		t.Error("EnterPlanMode should be read-only")
+	}
+	if !tool.IsPlanModeTransition {
+		t.Error("EnterPlanMode should be classified as a plan-mode transition")
 	}
 }
 

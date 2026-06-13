@@ -546,10 +546,18 @@ func queryLoop(
 						if outcome == nil {
 							return nil
 						}
+						if outcome.ContextModifier != nil {
+							toolUseContext = outcome.ContextModifier(toolUseContext)
+						}
 						result := &execution.ToolResult{
 							BeforeMessages:      append([]*schema.Message(nil), outcome.BeforeResults...),
 							AfterMessages:       append([]*schema.Message(nil), outcome.AfterResults...),
 							PreventContinuation: outcome.PreventContinuation,
+							ContextModifier: func() {
+								if outcome.ContextModifier != nil {
+									toolUseContext = outcome.ContextModifier(toolUseContext)
+								}
+							},
 						}
 						if outcome.Result != nil {
 							result.Message = outcome.Result
@@ -988,7 +996,6 @@ func queryLoop(
 			toolResults = append(toolResults, s)
 		}
 
-
 		// 20.5. Structured output retry limit check
 		// Reference: QueryEngine.ts:1004-1048
 		if params.JSONSchema != nil {
@@ -1147,6 +1154,9 @@ func buildSkipToolNames(toolInfos []*schema.ToolInfo, registry *tools.Registry) 
 func emitStreamingToolResult(yield func(QueryEvent), toolResults *[]*schema.Message, completed *execution.ToolResult) {
 	if completed == nil {
 		return
+	}
+	if completed.ContextModifier != nil {
+		completed.ContextModifier()
 	}
 	for _, msg := range completed.BeforeMessages {
 		if msg == nil {

@@ -12,17 +12,20 @@ import (
 
 // --- Display Tags (src/utils/displayTags.ts) ---
 
-// xmlTagBlockPattern matches lowercase XML-like <tag>…</tag> blocks.
-var xmlTagBlockPattern = regexp.MustCompile(`<([a-z][\w-]*)(?:\s[^>]*)?>[\s\S]*?</\1>\n?`)
+// xmlTagOpenPattern matches opening tags to find tag names for stripping.
+var xmlTagOpenPattern = regexp.MustCompile(`<([a-z][\w-]*)(?:\s[^>]*)?>`)
 
-// ideContextTagsPattern matches IDE-injected context tags.
-var ideContextTagsPattern = regexp.MustCompile(`<(ide_opened_file|ide_selection)(?:\s[^>]*)?>[\s\S]*?</\1>\n?`)
+// ideContextTagNames are the IDE-injected tags to strip.
+var ideContextTagNames = map[string]bool{
+	"ide_opened_file": true,
+	"ide_selection":   true,
+}
 
 // StripDisplayTags strips XML-like tag blocks from text for use in UI titles.
 // System-injected context arrives wrapped in tags and should never surface as a title.
 // If stripping would result in empty text, returns the original unchanged.
 func StripDisplayTags(text string) string {
-	result := strings.TrimSpace(xmlTagBlockPattern.ReplaceAllString(text, ""))
+	result := strings.TrimSpace(stripAllTagBlocks(text))
 	if result == "" {
 		return text
 	}
@@ -32,13 +35,78 @@ func StripDisplayTags(text string) string {
 // StripDisplayTagsAllowEmpty is like StripDisplayTags but returns empty string
 // when all content is tags. Used to detect command-only prompts.
 func StripDisplayTagsAllowEmpty(text string) string {
-	return strings.TrimSpace(xmlTagBlockPattern.ReplaceAllString(text, ""))
+	return strings.TrimSpace(stripAllTagBlocks(text))
 }
 
 // StripIdeContextTags strips only IDE-injected context tags (ide_opened_file, ide_selection).
 // Used by text resubmit so UP-arrow resubmit preserves user-typed content.
 func StripIdeContextTags(text string) string {
-	return strings.TrimSpace(ideContextTagsPattern.ReplaceAllString(text, ""))
+	return strings.TrimSpace(stripTagBlocksByName(text, ideContextTagNames))
+}
+
+// stripAllTagBlocks removes all <tag>...</tag> blocks where tag is lowercase.
+func stripAllTagBlocks(text string) string {
+	result := text
+	for {
+		matches := xmlTagOpenPattern.FindStringIndex(result)
+		if matches == nil {
+			break
+		}
+		// Extract tag name
+		submatch := xmlTagOpenPattern.FindStringSubmatch(result[matches[0]:])
+		if len(submatch) < 2 {
+			break
+		}
+		tagName := submatch[0]
+		_ = tagName
+		name := submatch[1]
+		closeTag := "</" + name + ">"
+		closeIdx := strings.Index(result[matches[1]:], closeTag)
+		if closeIdx < 0 {
+			break
+		}
+		end := matches[1] + closeIdx + len(closeTag)
+		// Remove trailing newline if present
+		if end < len(result) && result[end] == '\n' {
+			end++
+		}
+		result = result[:matches[0]] + result[end:]
+	}
+	return result
+}
+
+// stripTagBlocksByName removes only <tag>...</tag> blocks with specific tag names.
+func stripTagBlocksByName(text string, names map[string]bool) string {
+	result := text
+	for {
+		matches := xmlTagOpenPattern.FindStringIndex(result)
+		if matches == nil {
+			break
+		}
+		submatch := xmlTagOpenPattern.FindStringSubmatch(result[matches[0]:])
+		if len(submatch) < 2 {
+			break
+		}
+		name := submatch[1]
+		if !names[name] {
+			// Skip this tag, advance past it
+			result = result[:matches[0]] + "\x00" + result[matches[0]+1:]
+			continue
+		}
+		closeTag := "</" + name + ">"
+		closeIdx := strings.Index(result[matches[1]:], closeTag)
+		if closeIdx < 0 {
+			break
+		}
+		end := matches[1] + closeIdx + len(closeTag)
+		if end < len(result) && result[end] == '\n' {
+			end++
+		}
+		result = result[:matches[0]] + result[end:]
+	}
+	// Restore any sentinel chars
+	result = strings.ReplaceAll(result, "\x00", "<")
+	return result
 }
 
 // --- Connector Text (src/types/connectorText.ts) ---
