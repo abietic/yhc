@@ -188,7 +188,14 @@ func BashOutputTool() ToolImpl {
 			_ = bgEntry // Used for metadata if needed
 
 			// Get stderr output accumulated for this shell.
-			stderr := getStderrBuffer(params.BashID)
+			stderr := ""
+			mgr := getDefaultShellManager()
+			mgr.mu.RLock()
+			shell := mgr.shells[params.BashID]
+			mgr.mu.RUnlock()
+			if shell != nil {
+				stderr = shell.getStderrBuffer()
+			}
 
 			var sb strings.Builder
 			sb.WriteString(fmt.Sprintf("Background shell: %s\n", params.BashID))
@@ -309,6 +316,8 @@ func formatShellResult(command string, result *ShellResult) string {
 
 	if result.TimedOut {
 		sb.WriteString("[timeout]\n")
+	} else if result.Canceled {
+		sb.WriteString("[canceled]\n")
 	} else if result.ExitCode != 0 {
 		sb.WriteString(fmt.Sprintf("[exit code: %d]\n", result.ExitCode))
 	}

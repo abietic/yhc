@@ -21,6 +21,7 @@ type ShellResult struct {
 	CWD      string
 	Duration time.Duration
 	TimedOut bool
+	Canceled bool
 }
 
 // ShellInfo provides metadata about a running shell session.
@@ -44,6 +45,7 @@ type PersistentShell struct {
 	running   bool
 	shellID   string
 	startedAt time.Time
+	stderrBuf *stderrBuffer
 }
 
 // UpdateCWD sends a pwd command to the shell and returns the current directory.
@@ -115,7 +117,7 @@ func (m *ShellManager) GetOrCreate(id string) (*PersistentShell, error) {
 	}
 
 	m.mu.RLock()
-	if shell, ok := m.shells[id]; ok && shell.running {
+	if shell, ok := m.shells[id]; ok {
 		m.mu.RUnlock()
 		return shell, nil
 	}
@@ -125,7 +127,7 @@ func (m *ShellManager) GetOrCreate(id string) (*PersistentShell, error) {
 	defer m.mu.Unlock()
 
 	// Double-check after acquiring write lock
-	if shell, ok := m.shells[id]; ok && shell.running {
+	if shell, ok := m.shells[id]; ok {
 		return shell, nil
 	}
 
@@ -171,6 +173,7 @@ func (m *ShellManager) startShell(id string) (*PersistentShell, error) {
 		running:   true,
 		shellID:   id,
 		startedAt: time.Now(),
+		stderrBuf: &stderrBuffer{},
 	}
 
 	// Drain stderr in background to prevent blocking
@@ -237,16 +240,12 @@ func (b *stderrBuffer) drain() string {
 	return result
 }
 
-var shellStderrBuffers sync.Map // shellID -> *stderrBuffer
-
 // drainStderr reads stderr in background to prevent pipe blocking.
 func (s *PersistentShell) drainStderr() {
-	buf := &stderrBuffer{}
-	shellStderrBuffers.Store(s.shellID, buf)
 	for {
 		line, err := s.stderr.ReadString('\n')
 		if line != "" {
-			buf.append(strings.TrimRight(line, "\n\r"))
+			s.stderrBuf.append(strings.TrimRight(line, "\n\r"))
 		}
 		if err != nil {
 			break
@@ -255,11 +254,8 @@ func (s *PersistentShell) drainStderr() {
 }
 
 // getStderrBuffer returns collected stderr for a shell.
-func getStderrBuffer(shellID string) string {
-	if val, ok := shellStderrBuffers.Load(shellID); ok {
-		return val.(*stderrBuffer).drain()
-	}
-	return ""
+func (s *PersistentShell) getStderrBuffer() string {
+	return s.stderrBuf.drain()
 }
 
 // Execute runs a command in the specified shell and returns the result.
@@ -269,17 +265,21 @@ func (m *ShellManager) Execute(ctx context.Context, shellID string, command stri
 		shellID = m.defaultShell
 	}
 
-	shell, err := m.GetOrCreate(shellID)
-	if err != nil {
-		return nil, err
-	}
+	var shell *PersistentShell
+	for {
+		var err error
+		shell, err = m.GetOrCreate(shellID)
+		if err != nil {
+			return nil, err
+		}
 
-	shell.mu.Lock()
+		shell.mu.Lock()
+		if shell.running && m.isCurrent(shellID, shell) {
+			break
+		}
+		shell.mu.Unlock()
+	}
 	defer shell.mu.Unlock()
-
-	if !shell.running {
-		return nil, fmt.Errorf("shell %q is not running", shellID)
-	}
 
 	// Create a context with timeout if specified
 	if timeout > 0 {
@@ -296,16 +296,16 @@ func (m *ShellManager) Execute(ctx context.Context, shellID string, command stri
 	endMarker := fmt.Sprintf("___SENTINEL_END_%s_", sentinel)
 
 	// Drain any existing stderr before our command
-	getStderrBuffer(shellID)
+	shell.getStderrBuffer()
 
 	// Write the command wrapped in sentinels
 	// The end sentinel includes the exit code of the command
 	wrappedCmd := fmt.Sprintf("echo '%s'; %s 2>&1; echo '%s'\"$?\"'___'\n",
 		startMarker, command, endMarker)
 
-	_, err = io.WriteString(shell.stdin, wrappedCmd)
+	_, err := io.WriteString(shell.stdin, wrappedCmd)
 	if err != nil {
-		shell.running = false
+		m.retireLocked(shellID, shell)
 		return nil, fmt.Errorf("write to shell: %w", err)
 	}
 
@@ -325,9 +325,9 @@ func (m *ShellManager) Execute(ctx context.Context, shellID string, command stri
 		var output strings.Builder
 		inOutput := false
 		exitCode := 0
-		var recentLines []string      // ring buffer of last 5 lines
-		lineCount := 0                // total lines seen
-		lastEmit := time.Now()        // throttle progress emission
+		var recentLines []string // ring buffer of last 5 lines
+		lineCount := 0           // total lines seen
+		lastEmit := time.Now()   // throttle progress emission
 		const emitInterval = 500 * time.Millisecond
 		const maxRecent = 5
 
@@ -382,14 +382,22 @@ func (m *ShellManager) Execute(ctx context.Context, shellID string, command stri
 	var output string
 	exitCode := 0
 	timedOut := false
+	canceled := false
 
 	select {
 	case <-ctx.Done():
-		timedOut = true
-		output = "(command timed out)"
+		if ctx.Err() == context.DeadlineExceeded {
+			timedOut = true
+			output = "(command timed out)"
+		} else {
+			canceled = true
+			output = "(command canceled)"
+		}
+		m.retireLocked(shellID, shell)
+		<-resultCh
 	case res := <-resultCh:
 		if res.err != nil {
-			shell.running = false
+			m.retireLocked(shellID, shell)
 			return nil, fmt.Errorf("read from shell: %w", res.err)
 		}
 		output = res.output
@@ -406,7 +414,7 @@ func (m *ShellManager) Execute(ctx context.Context, shellID string, command stri
 	}
 
 	// Collect stderr
-	stderr := getStderrBuffer(shellID)
+	stderr := shell.getStderrBuffer()
 
 	return &ShellResult{
 		Stdout:   output,
@@ -415,7 +423,33 @@ func (m *ShellManager) Execute(ctx context.Context, shellID string, command stri
 		CWD:      cwd,
 		Duration: duration,
 		TimedOut: timedOut,
+		Canceled: canceled,
 	}, nil
+}
+
+// isCurrent reports whether shell is still the manager's active generation for id.
+func (m *ShellManager) isCurrent(id string, shell *PersistentShell) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.shells[id] == shell
+}
+
+// retireLocked removes and terminates a shell generation. The caller must hold
+// shell.mu so no other command can use the process while it is being retired.
+func (m *ShellManager) retireLocked(id string, shell *PersistentShell) {
+	m.mu.Lock()
+	if m.shells[id] == shell {
+		delete(m.shells, id)
+	}
+	m.mu.Unlock()
+
+	if !shell.running {
+		return
+	}
+	shell.running = false
+	_ = shell.stdin.Close()
+	killProcessGroup(shell.cmd)
+	_ = shell.cmd.Wait()
 }
 
 // parseExitCode extracts the exit code from the end sentinel line.
@@ -497,24 +531,7 @@ func killShell(shell *PersistentShell) error {
 	// Kill the process group
 	killProcessGroup(shell.cmd)
 
-	// Wait for the process to exit (with a short timeout)
-	done := make(chan error, 1)
-	go func() {
-		done <- shell.cmd.Wait()
-	}()
-
-	select {
-	case <-done:
-		// Process exited
-	case <-time.After(5 * time.Second):
-		// Force kill if wait times out
-		if shell.cmd.Process != nil {
-			_ = shell.cmd.Process.Kill()
-		}
-	}
-
-	// Cleanup stderr buffer
-	shellStderrBuffers.Delete(shell.shellID)
+	_ = shell.cmd.Wait()
 
 	return nil
 }
@@ -522,16 +539,22 @@ func killShell(shell *PersistentShell) error {
 // ListShells returns metadata about all active shell sessions.
 func (m *ShellManager) ListShells() []ShellInfo {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	infos := make([]ShellInfo, 0, len(m.shells))
+	shells := make([]*PersistentShell, 0, len(m.shells))
 	for _, shell := range m.shells {
+		shells = append(shells, shell)
+	}
+	m.mu.RUnlock()
+
+	infos := make([]ShellInfo, 0, len(shells))
+	for _, shell := range shells {
+		shell.mu.Lock()
 		infos = append(infos, ShellInfo{
 			ID:        shell.shellID,
 			CWD:       shell.cwd,
 			Running:   shell.running,
 			StartedAt: shell.startedAt,
 		})
+		shell.mu.Unlock()
 	}
 	return infos
 }
