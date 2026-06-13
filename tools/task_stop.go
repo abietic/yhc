@@ -8,20 +8,22 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
+const taskStopPrompt = `Stops a running background task (shell or agent) by its ID.
+
+- For shell tasks: terminates the running process.
+- For agent tasks: sends a shutdown signal to the agent.
+- Takes a task_id parameter identifying the task to stop.
+- Returns a success or failure status with the task kind.
+- Use this tool when you need to terminate a long-running background shell or agent.
+- Has no effect on tasks that have already finished.`
+
 // TaskStopTool stops a running background task by ID.
 // Mirrors src/tools/TaskStopTool/TaskStopTool.ts from the reference.
-//
-// Key behavioral contracts:
-//   - accepts task_id (primary) and shell_id (deprecated KillShell compat)
-//   - validates task exists and is in a stoppable state
-//   - transitions task to "killed" status
-//   - returns structured JSON output with task_id, task_type, and message
-//   - handles "already stopped" gracefully (task in terminal state)
 func TaskStopTool() ToolImpl {
 	return ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "TaskStop",
-			Desc: "Stop a running background task by ID",
+			Desc: taskStopPrompt,
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"task_id": {
 					Type:     schema.String,

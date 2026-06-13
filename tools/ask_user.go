@@ -22,27 +22,27 @@ type QuestionOption struct {
 	Description string `json:"description,omitempty"`
 }
 
-// AskUserQuestionTool returns a tool that asks the user questions during execution
-// via an interactive popup UI. It supports multiple-choice questions with optional
-// multi-select mode and option descriptions. The user always has an implicit "Other"
-// option for custom text input.
+const askUserQuestionPrompt = `Use this tool when you need to ask the user questions during execution. This allows you to:
+1. Gather user preferences or requirements
+2. Clarify ambiguous instructions
+3. Get decisions on implementation choices as you work
+4. Offer choices to the user about what direction to take.
+
+Usage notes:
+- Users will always be able to select "Other" to provide custom text input
+- Use multiSelect: true to allow multiple answers to be selected for a question
+- If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label
+
+Plan mode note: In plan mode, use this tool to clarify requirements or choose between approaches BEFORE finalizing your plan. Do NOT use this tool to ask "Is my plan ready?" or "Should I proceed?" - use ExitPlanMode for plan approval. IMPORTANT: Do not reference "the plan" in your questions (e.g., "Do you have feedback about the plan?", "Does the plan look good?") because the user cannot see the plan in the UI until you call ExitPlanMode. If you need plan approval, use ExitPlanMode instead.
+`
+
+// AskUserQuestionTool returns a tool that asks the user questions during execution.
+// Mirrors src/tools/AskUserQuestionTool from the reference.
 func AskUserQuestionTool() ToolImpl {
 	return ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "AskUserQuestion",
-			Desc: `Use this tool to ask the user questions during execution via an interactive popup UI.
-
-This tool allows you to:
-1. Gather user preferences or requirements
-2. Clarify ambiguous instructions
-3. Get decisions on implementation choices as you work
-4. Offer choices to the user about what direction to take
-
-Usage notes:
-- NEVER include "Other" options, that will be provided automatically
-- Users will always be able to select "Other" to provide custom text input
-- Use multiSelect: true to allow multiple answers to be selected for a question
-- If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label`,
+			Desc: askUserQuestionPrompt,
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"questions": {
 					Type: schema.Array,
