@@ -161,6 +161,9 @@ type App struct {
 	// Cost threshold dialog (one-shot per session)
 	costDialogShown bool
 
+	// Mascot animation
+	mascotAnim *MascotAnimator
+
 	// Bypass permissions confirmation dialog
 	bypassConfirmIdx int // 0 = "Yes, I accept", 1 = "No, go back"
 
