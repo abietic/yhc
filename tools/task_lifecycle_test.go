@@ -694,12 +694,12 @@ func TestTaskToolSchemas(t *testing.T) {
 		{
 			name:       "TaskCreate",
 			tool:       TaskCreateTool(),
-			descPrefix: "Create a new task",
+			descPrefix: "Use this tool to create a structured task list",
 		},
 		{
 			name:       "TaskStop",
 			tool:       TaskStopTool(),
-			descPrefix: "Stop a running background task",
+			descPrefix: "Stops a running background task",
 		},
 		{
 			name:       "TaskOutput",
@@ -709,7 +709,7 @@ func TestTaskToolSchemas(t *testing.T) {
 		{
 			name:       "TaskList",
 			tool:       TaskListTool(),
-			descPrefix: "List all tasks",
+			descPrefix: "Use this tool to list all tasks",
 		},
 	}
 
