@@ -94,40 +94,59 @@ type BuiltInAgentDef struct {
 var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 	"Explore": {
 		Name: "Explore",
-		WhenToUse: "Fast agent specialized for exploring codebases. Use this to quickly find files " +
-			"by patterns, search code for keywords, or answer questions about the codebase. " +
-			"Specify thoroughness level: \"quick\" (1-3 searches), \"medium\" (3-5 searches), " +
-			"or \"very thorough\" (5+ comprehensive searches).",
+		WhenToUse: "Fast agent specialized for exploring codebases. Use this when you need to quickly find files " +
+			"by patterns (eg. \"src/components/**/*.tsx\"), search code for keywords (eg. \"API endpoints\"), " +
+			"or answer questions about the codebase. When calling, specify thoroughness: " +
+			"\"quick\" for basic searches, \"medium\" for moderate exploration, " +
+			"or \"very thorough\" for comprehensive analysis across multiple locations and naming conventions.",
 		Tools:           []string{"Read", "Glob", "Grep", "LS", "Bash"},
-		DisallowedTools: []string{"Edit", "Write", "Agent"},
+		DisallowedTools: []string{"Agent", "ExitPlanMode", "Edit", "Write", "NotebookEdit"},
 		OmitClaudeMd:    true,
 		MaxTurns:        24,
 		ReadOnly:        true,
 		Source:          agentSourceBuiltIn,
+		SystemPrompt:    exploreAgentSystemPrompt,
 	},
 	"Plan": {
 		Name: "Plan",
-		WhenToUse: "Software architect agent for designing implementation plans. Use this when " +
-			"you need to plan the implementation strategy for a task. Returns step-by-step plans, " +
-			"identifies critical files, and considers architectural trade-offs.",
+		WhenToUse: "Software architect agent for designing implementation plans. Use this when you need to plan " +
+			"the implementation strategy for a task. Returns step-by-step plans, identifies critical files, " +
+			"and considers architectural trade-offs.",
 		Tools:           []string{"Read", "Glob", "Grep", "LS", "Bash"},
-		DisallowedTools: []string{"Edit", "Write", "Agent"},
+		DisallowedTools: []string{"Agent", "ExitPlanMode", "Edit", "Write", "NotebookEdit"},
 		OmitClaudeMd:    true,
 		MaxTurns:        32,
 		ReadOnly:        true,
 		Source:          agentSourceBuiltIn,
+		SystemPrompt:    planAgentSystemPrompt,
 	},
 	"general-purpose": {
 		Name: "general-purpose",
 		WhenToUse: "General-purpose agent for researching complex questions, searching for code, " +
 			"and executing multi-step tasks. When you are searching for a keyword or file and are " +
-			"not confident that you will find the right match in the first few tries use this agent.",
+			"not confident that you will find the right match in the first few tries use this agent " +
+			"to perform the search for you.",
 		Tools:           nil, // all tools
 		DisallowedTools: []string{"Agent"},
 		OmitClaudeMd:    false,
 		MaxTurns:        50,
 		ReadOnly:        false,
 		Source:          agentSourceBuiltIn,
+		SystemPrompt:    generalPurposeAgentSystemPrompt,
+	},
+	"verification": {
+		Name: "verification",
+		WhenToUse: "Use this agent to verify that implementation work is correct before reporting completion. " +
+			"Invoke after non-trivial tasks (3+ file edits, backend/API changes, infrastructure changes). " +
+			"Pass the ORIGINAL user task description, list of files changed, and approach taken. " +
+			"The agent runs builds, tests, linters, and checks to produce a PASS/FAIL/PARTIAL verdict with evidence.",
+		Tools:           nil, // all tools
+		DisallowedTools: []string{"Agent", "ExitPlanMode", "Edit", "Write", "NotebookEdit"},
+		OmitClaudeMd:    false,
+		MaxTurns:        50,
+		ReadOnly:        true,
+		Source:          agentSourceBuiltIn,
+		SystemPrompt:    verificationAgentSystemPrompt,
 	},
 }
 
