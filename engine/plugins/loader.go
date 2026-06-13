@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/abietic/yhc/engine/skills"
 )
 
 // Plugin represents a loaded plugin with its metadata and capabilities.
@@ -188,5 +190,70 @@ func Validate(dir string) error {
 	if manifest.Name == "" {
 		return fmt.Errorf("plugin name is required")
 	}
+	return nil
+}
+
+// RegisterSkills loads enabled plugin-contributed skills into the provided
+// skill registry. It supports both explicit manifest skill file paths and the
+// conventional plugin-local skills/ directory.
+func (l *Loader) RegisterSkills(registry *skills.SkillRegistry) error {
+	if l == nil || registry == nil {
+		return nil
+	}
+	for _, plugin := range l.plugins {
+		if plugin == nil || !plugin.Enabled {
+			continue
+		}
+		if err := registerPluginSkills(plugin, registry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func registerPluginSkills(plugin *Plugin, registry *skills.SkillRegistry) error {
+	loaded := make(map[string]bool)
+	for _, declared := range plugin.Skills {
+		if declared.FilePath == "" {
+			continue
+		}
+		path := declared.FilePath
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(plugin.Directory, path)
+		}
+		if !isPathWithin(path, plugin.Directory) {
+			return fmt.Errorf("plugins: skill path %q escapes plugin directory", declared.FilePath)
+		}
+		if err := loadSkillPath(path, registry); err != nil {
+			return err
+		}
+		loaded[filepath.Clean(path)] = true
+	}
+
+	defaultSkillsDir := filepath.Join(plugin.Directory, "skills")
+	if info, err := os.Stat(defaultSkillsDir); err == nil && info.IsDir() && !loaded[filepath.Clean(defaultSkillsDir)] {
+		if err := registry.LoadFromDirectory(defaultSkillsDir); err != nil {
+			return fmt.Errorf("plugins: load skills directory for %s: %w", plugin.Name, err)
+		}
+	}
+	return nil
+}
+
+func loadSkillPath(path string, registry *skills.SkillRegistry) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("plugins: stat skill path %s: %w", path, err)
+	}
+	if info.IsDir() {
+		if err := registry.LoadFromDirectory(path); err != nil {
+			return fmt.Errorf("plugins: load skill directory %s: %w", path, err)
+		}
+		return nil
+	}
+	skill, err := skills.ParseSkillFile(path)
+	if err != nil {
+		return fmt.Errorf("plugins: parse skill file %s: %w", path, err)
+	}
+	registry.Register(skill)
 	return nil
 }

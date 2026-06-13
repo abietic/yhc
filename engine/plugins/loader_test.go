@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/abietic/yhc/engine/skills"
 )
 
 func writePluginManifest(t *testing.T, dir string, content string) {
@@ -174,5 +176,94 @@ func TestValidateManifestFailuresAndSuccess(t *testing.T) {
 	writePluginManifest(t, valid, `{"name":"valid","version":"1.0.0"}`)
 	if err := Validate(valid); err != nil {
 		t.Fatalf("Validate valid manifest failed: %v", err)
+	}
+}
+
+func TestLoaderRegisterSkillsFromManifestAndDefaultDirectory(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "skill-plugin")
+	writePluginManifest(t, pluginDir, `{
+		"name": "skill-plugin",
+		"version": "1.0.0",
+		"skills": [{"name": "declared", "filePath": "custom/declared.md"}]
+	}`)
+	if err := os.MkdirAll(filepath.Join(pluginDir, "custom"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "custom", "declared.md"), []byte("---\nname: declared\ndescription: Declared skill\n---\nDeclared {{thing}}."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(pluginDir, "skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "skills", "default.md"), []byte("---\nname: default-skill\ndescription: Default skill\n---\nDefault body."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	registry := skills.NewSkillRegistry()
+	if err := loader.RegisterSkills(registry); err != nil {
+		t.Fatalf("RegisterSkills failed: %v", err)
+	}
+
+	declared, ok := registry.Get("declared")
+	if !ok || declared.Description != "Declared skill" {
+		t.Fatalf("expected declared plugin skill, got %#v ok=%v", declared, ok)
+	}
+	expanded, err := registry.Invoke("declared", map[string]string{"thing": "value"})
+	if err != nil {
+		t.Fatalf("invoke declared skill: %v", err)
+	}
+	if !strings.Contains(expanded, "Declared value.") {
+		t.Fatalf("unexpected declared skill body: %q", expanded)
+	}
+	if _, ok := registry.Get("default-skill"); !ok {
+		t.Fatal("expected conventional skills/ directory skill to be registered")
+	}
+}
+
+func TestLoaderRegisterSkillsSkipsDisabledPlugins(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "disabled-plugin")
+	writePluginManifest(t, pluginDir, `{"name":"disabled-plugin","version":"1.0.0","skills":[{"name":"disabled","filePath":"skill.md"}]}`)
+	if err := os.WriteFile(filepath.Join(pluginDir, "skill.md"), []byte("---\nname: disabled\n---\nNope"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if !loader.Disable("disabled-plugin") {
+		t.Fatal("expected disable to succeed")
+	}
+	registry := skills.NewSkillRegistry()
+	if err := loader.RegisterSkills(registry); err != nil {
+		t.Fatalf("RegisterSkills failed: %v", err)
+	}
+	if _, ok := registry.Get("disabled"); ok {
+		t.Fatal("disabled plugin skill should not be registered")
+	}
+}
+
+func TestLoaderRegisterSkillsRejectsEscapingSkillPath(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(root, "outside.md")
+	if err := os.WriteFile(outside, []byte("---\nname: outside\n---\nOutside"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pluginDir := filepath.Join(root, "bad-plugin")
+	writePluginManifest(t, pluginDir, `{"name":"bad-plugin","version":"1.0.0","skills":[{"name":"escape","filePath":"../outside.md"}]}`)
+
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	err := loader.RegisterSkills(skills.NewSkillRegistry())
+	if err == nil || !strings.Contains(err.Error(), "escapes plugin directory") {
+		t.Fatalf("expected escaping skill path error, got %v", err)
 	}
 }
