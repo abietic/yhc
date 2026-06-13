@@ -81,6 +81,7 @@ type WebSocketTransport struct {
 	connected bool
 	readCh    chan *TransportMessage
 	doneCh    chan struct{}
+	doneOnce  sync.Once
 }
 
 // NewWebSocketTransport creates a new WebSocketTransport that will connect to
@@ -128,7 +129,7 @@ func (t *WebSocketTransport) readLoop() {
 			t.mu.Lock()
 			t.connected = false
 			t.mu.Unlock()
-			close(t.doneCh)
+			t.closeDone()
 			return
 		}
 		select {
@@ -195,11 +196,7 @@ func (t *WebSocketTransport) Close() error {
 	t.connected = false
 
 	// Signal readLoop to stop.
-	select {
-	case <-t.doneCh:
-	default:
-		close(t.doneCh)
-	}
+	t.closeDone()
 
 	return t.conn.Close()
 }
@@ -209,6 +206,12 @@ func (t *WebSocketTransport) IsConnected() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.connected
+}
+
+func (t *WebSocketTransport) closeDone() {
+	t.doneOnce.Do(func() {
+		close(t.doneCh)
+	})
 }
 
 // --------------------------------------------------------------------------
