@@ -19,16 +19,17 @@ const (
 type TerminalReason string
 
 const (
-	TerminalCompleted         TerminalReason = "completed"
-	TerminalBlockingLimit     TerminalReason = "blocking_limit"
-	TerminalImageError        TerminalReason = "image_error"
-	TerminalPromptTooLong     TerminalReason = "prompt_too_long"
-	TerminalAbortedStreaming  TerminalReason = "aborted_streaming"
-	TerminalAbortedTools      TerminalReason = "aborted_tools"
-	TerminalMaxTurns          TerminalReason = "max_turns"
-	TerminalModelError        TerminalReason = "model_error"
-	TerminalStopHookPrevented TerminalReason = "stop_hook_prevented"
-	TerminalHookStopped       TerminalReason = "hook_stopped"
+	TerminalCompleted                  TerminalReason = "completed"
+	TerminalBlockingLimit              TerminalReason = "blocking_limit"
+	TerminalImageError                 TerminalReason = "image_error"
+	TerminalPromptTooLong              TerminalReason = "prompt_too_long"
+	TerminalAbortedStreaming            TerminalReason = "aborted_streaming"
+	TerminalAbortedTools               TerminalReason = "aborted_tools"
+	TerminalMaxTurns                   TerminalReason = "max_turns"
+	TerminalModelError                 TerminalReason = "model_error"
+	TerminalStopHookPrevented          TerminalReason = "stop_hook_prevented"
+	TerminalHookStopped                TerminalReason = "hook_stopped"
+	TerminalMaxStructuredOutputRetries TerminalReason = "error_max_structured_output_retries"
 )
 
 // Terminal is returned when the query loop ends.

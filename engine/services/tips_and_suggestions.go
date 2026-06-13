@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"os"
-	"sync"
 	"strings"
 	"time"
 )
@@ -194,72 +193,11 @@ func (m *MagicDocsManager) updateDocs(ctx context.Context) {
 	}
 }
 
-// PromptSuggestionModelFn generates prompt suggestions.
-type PromptSuggestionModelFn func(ctx context.Context, conversation []string) (string, error)
+// PromptSuggester is deprecated — use PromptSuggestionService from prompt_suggestion.go.
+// This type alias preserves backwards compatibility for any external callers.
+type PromptSuggester = PromptSuggestionService
 
-// PromptSuggester generates next-turn prompt suggestions for the user.
-//
-// Reference: src/services/PromptSuggestion/promptSuggestion.ts + speculation.ts
-type PromptSuggester struct {
-	mu                sync.Mutex
-	modelFn           PromptSuggestionModelFn
-	enabled           bool
-	speculativeResult string
-}
-
-// NewPromptSuggester creates a prompt suggestion service.
+// NewPromptSuggester is deprecated — use NewPromptSuggestionService.
 func NewPromptSuggester(modelFn PromptSuggestionModelFn) *PromptSuggester {
-	return &PromptSuggester{modelFn: modelFn, enabled: true}
-}
-
-// SetEnabled enables or disables prompt suggestions.
-func (p *PromptSuggester) SetEnabled(enabled bool) {
-	p.enabled = enabled
-}
-
-// GenerateSuggestion produces a suggested next prompt.
-func (p *PromptSuggester) GenerateSuggestion(ctx context.Context, conversation []string) string {
-	if !p.enabled || p.modelFn == nil || len(conversation) == 0 {
-		return ""
-	}
-	result, err := p.modelFn(ctx, conversation)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(result)
-}
-
-// Speculation pre-computes the likely next prompt while the user reads the
-// response. This reduces perceived latency when suggestions are enabled.
-//
-// Reference: src/services/PromptSuggestion/speculation.ts
-
-// StartSpeculation begins computing a suggestion in the background.
-// Call after the model produces a response. Returns a cancel function.
-func (p *PromptSuggester) StartSpeculation(ctx context.Context, conversation []string) context.CancelFunc {
-	if !p.enabled || p.modelFn == nil {
-		return func() {}
-	}
-
-	specCtx, cancel := context.WithCancel(ctx)
-	go func() {
-		result, err := p.modelFn(specCtx, conversation)
-		if err != nil || specCtx.Err() != nil {
-			return
-		}
-		p.mu.Lock()
-		p.speculativeResult = strings.TrimSpace(result)
-		p.mu.Unlock()
-	}()
-	return cancel
-}
-
-// GetSpeculativeResult returns the pre-computed suggestion if available.
-// Clears the result after retrieval (one-shot).
-func (p *PromptSuggester) GetSpeculativeResult() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	result := p.speculativeResult
-	p.speculativeResult = ""
-	return result
+	return NewPromptSuggestionService(modelFn)
 }

@@ -988,6 +988,21 @@ func queryLoop(
 			toolResults = append(toolResults, s)
 		}
 
+
+		// 20.5. Structured output retry limit check
+		// Reference: QueryEngine.ts:1004-1048
+		if params.JSONSchema != nil {
+			maxRetries := params.MaxStructuredOutputRetries
+			if maxRetries <= 0 {
+				maxRetries = 5
+			}
+			calls := countSyntheticOutputCalls(messages)
+			if calls >= maxRetries {
+				terminal := Terminal{Reason: TerminalMaxStructuredOutputRetries}
+				yield(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
+				return terminal
+			}
+		}
 		// 21. Max turns check
 		// Wire TurnTracker: advance the tracker and use it for exhaustion check.
 		turnAdvance := turnTracker.Advance()
@@ -1819,4 +1834,22 @@ func checkSleepRan(toolResults []*schema.Message) bool {
 		}
 	}
 	return false
+}
+
+// countSyntheticOutputCalls counts how many times the SyntheticOutput tool
+// was called across all messages. Used for the structured output retry limit.
+// Reference: QueryEngine.ts:1004-1010 (countToolCalls with SYNTHETIC_OUTPUT_TOOL_NAME)
+func countSyntheticOutputCalls(messages []*schema.Message) int {
+	count := 0
+	for _, msg := range messages {
+		if msg == nil {
+			continue
+		}
+		for _, tc := range msg.ToolCalls {
+			if tc.Function.Name == "SyntheticOutput" {
+				count++
+			}
+		}
+	}
+	return count
 }

@@ -100,6 +100,12 @@ type QueryParams struct {
 	// TaskLifecycleDrainer drains local TaskCreate/TaskUpdate/TaskStop mutations
 	// after tool execution so the engine/TUI lifecycle can observe task-list state.
 	TaskLifecycleDrainer func() []tools.TaskLifecycleEvent
+	// JSONSchema when set, indicates this query requires structured output via
+	// SyntheticOutput tool. The loop terminates if the model exceeds
+	// MaxStructuredOutputRetries without producing valid output.
+	// Reference: QueryEngine.ts:1004-1048.
+	JSONSchema                 map[string]any
+	MaxStructuredOutputRetries int
 }
 
 // ToolUseContext carries tool execution context through the loop.
