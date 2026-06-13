@@ -43,6 +43,31 @@ func (m *queryEnginePermissionModel) Stream(ctx context.Context, input []*schema
 	}}), nil
 }
 
+func TestExecuteToolCallCarriesEffectivePermissionMode(t *testing.T) {
+	var inherited string
+	outcome := executeToolCall(context.Background(), QueryParams{
+		ToolExecutor: func(ctx context.Context, toolName, input string) (string, error) {
+			inherited = tools.InheritedPermissionModeFromContext(ctx)
+			return "ok", nil
+		},
+	}, nil, &ToolUseContext{Options: &ToolUseOptions{
+		PermissionMode: permission.ModeBypassPermissions,
+	}}, &schema.ToolCall{
+		ID: "tool-use-id",
+		Function: schema.FunctionCall{
+			Name:      "Agent",
+			Arguments: `{}`,
+		},
+	}, nil)
+
+	if outcome == nil || outcome.Result == nil {
+		t.Fatal("executeToolCall returned no result")
+	}
+	if inherited != string(permission.ModeBypassPermissions) {
+		t.Fatalf("inherited permission mode = %q, want %q", inherited, permission.ModeBypassPermissions)
+	}
+}
+
 func TestQueryEngineTracksPermissionDenialsPerTurn(t *testing.T) {
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)

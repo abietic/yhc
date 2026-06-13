@@ -25,22 +25,43 @@ type AgentExecutor interface {
 
 // AgentExecOptions holds the parameters for spawning a sub-agent execution.
 type AgentExecOptions struct {
-	Task               string   // The prompt/task description for the sub-agent
-	Description        string   // Short human-readable lifecycle description
-	Model              string   // Model override (empty uses default)
-	MaxTurns           int      // Maximum conversation turns (0 uses default)
-	AllowedTools       []string // Scoped tool list (nil means all available)
-	SystemPromptSuffix string   // Additional text appended to the system prompt
-	ParentSessionID    string   // Links to the spawning session for tracking
-	ToolUseID          string   // Tool use ID that spawned this agent, if available
-	SubagentType       string   // The type of specialized agent (e.g., "Explore", "Plan")
-	AgentID            string   // Runtime-assigned local/background agent ID
-	Name               string   // Addressable name for SendMessage
-	TeamName           string   // Team context for spawning
-	Mode               string   // Permission mode (e.g., "plan")
-	Isolation          string   // Isolation mode (e.g., "worktree")
-	CWD                string   // Working directory override
-	ResumeMessages     []*schema.Message
+	Task                    string   // The prompt/task description for the sub-agent
+	Description             string   // Short human-readable lifecycle description
+	Model                   string   // Model override (empty uses default)
+	MaxTurns                int      // Maximum conversation turns (0 uses default)
+	AllowedTools            []string // Scoped tool list (nil means all available)
+	SystemPromptSuffix      string   // Additional text appended to the system prompt
+	ParentSessionID         string   // Links to the spawning session for tracking
+	ToolUseID               string   // Tool use ID that spawned this agent, if available
+	SubagentType            string   // The type of specialized agent (e.g., "Explore", "Plan")
+	AgentID                 string   // Runtime-assigned local/background agent ID
+	Name                    string   // Addressable name for SendMessage
+	TeamName                string   // Team context for spawning
+	Mode                    string   // Permission mode (e.g., "plan")
+	InheritedPermissionMode string   // Effective permission mode inherited from the spawning parent turn
+	Isolation               string   // Isolation mode (e.g., "worktree")
+	CWD                     string   // Working directory override
+	ResumeMessages          []*schema.Message
+}
+
+type inheritedPermissionModeContextKey struct{}
+
+// WithInheritedPermissionMode carries the effective parent turn permission mode
+// through context-aware Agent tool execution.
+func WithInheritedPermissionMode(ctx context.Context, mode string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, inheritedPermissionModeContextKey{}, mode)
+}
+
+// InheritedPermissionModeFromContext returns the effective parent turn mode.
+func InheritedPermissionModeFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	mode, _ := ctx.Value(inheritedPermissionModeContextKey{}).(string)
+	return mode
 }
 
 // AgentExecResult holds the output of a sub-agent execution.

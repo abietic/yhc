@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/tools"
 )
 
 func TestLoadAgentDefinitionsLoadsProjectAgent(t *testing.T) {
@@ -58,6 +61,52 @@ You are a verification specialist. Report evidence for every conclusion.
 	if got := exec.agentTypeDescription("verifier"); got != def.SystemPrompt {
 		t.Fatalf("agentTypeDescription = %q, want custom prompt", got)
 	}
+}
+
+func TestSubAgentPermissionModePrecedence(t *testing.T) {
+	exec := &SubAgentExecutor{
+		PermissionMode: permission.ModeDefault,
+		AgentDefinitions: map[string]BuiltInAgentDef{
+			"defined": {PermissionMode: "plan"},
+		},
+	}
+
+	tests := []struct {
+		name string
+		opts tools.AgentExecOptions
+		want permission.Mode
+	}{
+		{
+			name: "runtime parent transition is inherited",
+			opts: tools.AgentExecOptions{InheritedPermissionMode: "bypassPermissions"},
+			want: permission.ModeBypassPermissions,
+		},
+		{
+			name: "agent definition overrides inherited mode",
+			opts: tools.AgentExecOptions{SubagentType: "defined", InheritedPermissionMode: "bypassPermissions"},
+			want: permission.ModePlan,
+		},
+		{
+			name: "explicit spawn mode overrides definition and inherited mode",
+			opts: tools.AgentExecOptions{SubagentType: "defined", Mode: "auto", InheritedPermissionMode: "bypassPermissions"},
+			want: permission.ModeAuto,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := exec.resolvePermissionMode(tt.opts); got != tt.want {
+				t.Fatalf("resolvePermissionMode() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	t.Run("startup bypass fallback remains inherited", func(t *testing.T) {
+		exec.PermissionMode = permission.ModeBypassPermissions
+		if got := exec.resolvePermissionMode(tools.AgentExecOptions{}); got != permission.ModeBypassPermissions {
+			t.Fatalf("resolvePermissionMode() = %q, want %q", got, permission.ModeBypassPermissions)
+		}
+	})
 }
 
 func TestLoadAgentDefinitionsProjectOverridesBuiltIn(t *testing.T) {

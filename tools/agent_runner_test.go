@@ -1535,6 +1535,26 @@ func TestAgentToolBackgroundResponseIncludesAgentIDAndOutputFile(t *testing.T) {
 	waitForAgentStatus(t, runner, agentID, "completed")
 }
 
+func TestAgentToolCarriesInheritedPermissionMode(t *testing.T) {
+	oldRunner := DefaultAgentRunner
+	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
+
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		if opts.InheritedPermissionMode != "bypassPermissions" {
+			t.Fatalf("InheritedPermissionMode = %q, want bypassPermissions", opts.InheritedPermissionMode)
+		}
+		return &AgentExecResult{Result: "done"}, nil
+	}})
+	DefaultAgentRunner = runner
+
+	ctx := WithInheritedPermissionMode(context.Background(), "bypassPermissions")
+	if _, err := AgentTool().ExecuteCtx(ctx, `{"description":"inherit mode","prompt":"inspect"}`); err != nil {
+		t.Fatalf("AgentTool ExecuteCtx returned error: %v", err)
+	}
+}
+
 func onlyTrackedAgent(t *testing.T, runner *AgentRunner) *RunningAgent {
 	t.Helper()
 	runner.mu.RLock()

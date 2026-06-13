@@ -203,17 +203,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	queueMgr := queue.NewManager()
 	hookExec := hooks.NewExecutor()
 
-	// Resolve permission mode.
-	permMode := e.PermissionMode
-	if opts.Mode != "" {
-		if parsed, ok := parsePermissionMode(opts.Mode); ok {
-			permMode = parsed
-		}
-	} else if def, ok := e.lookupAgentDefinition(opts.SubagentType); ok && def.PermissionMode != "" {
-		if parsed, valid := parsePermissionMode(def.PermissionMode); valid {
-			permMode = parsed
-		}
-	}
+	permMode := e.resolvePermissionMode(opts)
 
 	// Wire the parent's CanUseTool so permission denials propagate back.
 	var canUseTool CanUseToolFn
@@ -330,6 +320,28 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		ToolsUsed: usedList,
 		Messages:  messages,
 	}, nil
+}
+
+func (e *SubAgentExecutor) resolvePermissionMode(opts tools.AgentExecOptions) permission.Mode {
+	if opts.Mode != "" {
+		if parsed, ok := parsePermissionMode(opts.Mode); ok {
+			return parsed
+		}
+	}
+	if def, ok := e.lookupAgentDefinition(opts.SubagentType); ok && def.PermissionMode != "" {
+		if parsed, valid := parsePermissionMode(def.PermissionMode); valid {
+			return parsed
+		}
+	}
+	if opts.InheritedPermissionMode != "" {
+		if parsed, ok := parsePermissionMode(opts.InheritedPermissionMode); ok {
+			return parsed
+		}
+	}
+	if e.PermissionMode != "" {
+		return e.PermissionMode
+	}
+	return permission.ModeDefault
 }
 
 // buildScopedTools returns the filtered tool list based on allowed tool names,

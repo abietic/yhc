@@ -219,6 +219,9 @@ func executeToolCall(
 		outcome.Result = newToolResultMessage(toolCall, "tool executor not configured", true)
 		return outcome
 	}
+	if toolCtx != nil && toolCtx.Options != nil && toolCtx.Options.PermissionMode != "" {
+		ctx = tools.WithInheritedPermissionMode(ctx, string(toolCtx.Options.PermissionMode))
+	}
 
 	result, execErr := params.ToolExecutor(ctx, toolName, jsonInput)
 	if execErr != nil {
