@@ -12,14 +12,14 @@ type layout struct {
 }
 
 const (
-	headerLines = 1 // condensed logo line
+	headerLines = 3 // CondensedLogo: 3-line header with mascot icon
 	statusLines = 1 // compact single-line footer
 	editorMin   = 3 // 1 content + 2 border
 	editorMax   = 10
 
 	// Minimum terminal dimensions below which the "window too small" screen is shown.
 	minTermWidth  = 40
-	minTermHeight = 10
+	minTermHeight = 12
 )
 
 func calculateLayout(totalWidth, totalHeight, editorContentLines, hintLines int, spinnerVisible bool) layout {

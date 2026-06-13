@@ -255,10 +255,16 @@ func (m *MultilineState) RenderSubmitHint(styles Styles) string {
 // --- Thinking Indicator ---
 // ThinkingIndicator provides an animated thinking/reasoning indicator
 // displayed during extended model reasoning (thinking tokens).
+// Matches reference Spinner.tsx: shows "Thinking..." while active,
+// then "Thought for Xs" for minimum 2s after completion.
 type ThinkingIndicator struct {
 	active    bool
 	startTime time.Time
 	tick      int
+	// Post-thinking display: shows duration after thinking finishes
+	showingResult  bool
+	resultDuration time.Duration
+	resultShownAt  time.Time
 
 	// Animation frames for thinking (matches reference ellipsis animation)
 	frames []string
@@ -276,16 +282,37 @@ func (t *ThinkingIndicator) Start() {
 	t.active = true
 	t.startTime = time.Now()
 	t.tick = 0
+	t.showingResult = false
 }
 
-// Stop ends the thinking animation.
+// Stop ends the thinking animation and transitions to showing duration.
+// The duration display persists for minimum 2s (matching reference).
 func (t *ThinkingIndicator) Stop() {
+	if t.active {
+		t.resultDuration = time.Since(t.startTime)
+		t.resultShownAt = time.Now()
+		t.showingResult = true
+	}
 	t.active = false
 }
 
-// IsActive returns whether the indicator is currently showing.
+// IsActive returns whether the indicator is actively thinking.
 func (t *ThinkingIndicator) IsActive() bool {
 	return t.active
+}
+
+// IsVisible returns whether anything should be rendered (active or post-result).
+func (t *ThinkingIndicator) IsVisible() bool {
+	if t.active {
+		return true
+	}
+	if t.showingResult {
+		if time.Since(t.resultShownAt) < 2*time.Second {
+			return true
+		}
+		t.showingResult = false
+	}
+	return false
 }
 
 // Tick advances the animation frame.
@@ -301,13 +328,29 @@ func (t *ThinkingIndicator) Elapsed() time.Duration {
 	if t.startTime.IsZero() {
 		return 0
 	}
-	return time.Since(t.startTime)
+	if t.active {
+		return time.Since(t.startTime)
+	}
+	return t.resultDuration
 }
 
 // Render renders the thinking indicator with animation and elapsed time.
+// During thinking: "* Thinking... Xs"
+// After thinking: "\u2713 Thought for Xs" (persists 2s)
 func (t *ThinkingIndicator) Render(styles Styles) string {
-	if !t.active {
+	if !t.active && !t.showingResult {
 		return ""
+	}
+
+	if t.showingResult {
+		if time.Since(t.resultShownAt) >= 2*time.Second {
+			t.showingResult = false
+			return ""
+		}
+		icon := styles.ToolSuccess.Render("\u2713")
+		durStr := formatDurationShort(t.resultDuration)
+		text := styles.Subtle.Render("Thought for " + durStr)
+		return "  " + icon + " " + text
 	}
 
 	frame := t.frames[t.tick%len(t.frames)]

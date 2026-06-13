@@ -1558,52 +1558,65 @@ func (a *App) updateLayout() {
 // Version is set at build time via -ldflags. Falls back to "dev".
 var Version = "dev"
 
-func (a *App) renderHeader() string {
-	// Reference condensed logo: "Claude Code v1.2.3" bold + dim version,
-	// then model + effort, then cwd — separated by " · ".
-	title := a.styles.Header.Render("Eino Agent")
-	ver := a.styles.Dim.Render(" v" + Version)
+// Eino Agent mascot icon (2 rows, 9 cols — matches reference Clawd layout).
+// Uses block-drawing characters for a compact terminal-friendly mascot.
+var mascotRow1 = " ▐▛███▜▌"
+var mascotRow2 = " ▝▜███▛▘"
 
-	// Model with optional effort suffix
-	var modelPart string
+func (a *App) renderHeader() string {
+	// Reference CondensedLogo: multi-line layout with mascot on left:
+	//   [icon] Eino Agent v1.2.3
+	//          model · [MODE]
+	//          ~/path/to/cwd
+
+	title := a.styles.Header.Render("Eino Agent")
+	ver := a.styles.Dim.Render(" v" + getVersion())
+
+	// Model line with optional effort suffix and mode indicator
+	var modelLine string
 	if a.model != "" {
-		modelPart = a.model
+		modelLine = a.model
+	}
+	effortSuffix := a.effortSuffix()
+	if effortSuffix != "" {
+		modelLine += " " + effortSuffix
 	}
 
-	// Mode indicator — shown when not in default/normal mode
-	var modePart string
+	// Mode indicator
 	permMode := a.permissionMode()
 	switch {
 	case a.inputMode == InputShell:
-		modePart = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E4B35C")).Render("[SHELL]")
+		modelLine += " " + lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E4B35C")).Render("[SHELL]")
 	case permMode == permission.ModePlan:
-		modePart = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#B1B9F9")).Render("[PLAN]")
+		modelLine += " " + lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#B1B9F9")).Render("[PLAN]")
 	case permMode == permission.ModeBypassPermissions:
-		modePart = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ED6971")).Render("[YOLO]")
+		modelLine += " " + lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ED6971")).Render("[YOLO]")
 	}
 
 	// CWD with ~ abbreviation
-	var cwdPart string
+	var cwdLine string
 	if dir := a.cwd(); dir != "" {
 		home, _ := os.UserHomeDir()
 		if home != "" && strings.HasPrefix(dir, home) {
 			dir = "~" + dir[len(home):]
 		}
-		cwdPart = dir
+		cwdLine = dir
 	}
 
-	sep := a.styles.Dim.Render(" · ")
-	parts := []string{title + ver}
-	if modePart != "" {
-		parts = append(parts, modePart)
-	}
-	if modelPart != "" {
-		parts = append(parts, a.styles.Dim.Render(modelPart))
-	}
-	if cwdPart != "" {
-		parts = append(parts, a.styles.Dim.Render(cwdPart))
-	}
-	return " " + strings.Join(parts, sep)
+	// Build multi-line header matching reference CondensedLogo
+	iconColor := lipgloss.NewStyle().Foreground(lipgloss.Color("#E4B35C"))
+	iconR1 := iconColor.Render(mascotRow1)
+	iconR2 := iconColor.Render(mascotRow2)
+
+	// Line 1: icon row1 + title + version
+	line1 := iconR1 + " " + title + ver
+	// Line 2: icon row2 + model info (dim)
+	line2 := iconR2 + " " + a.styles.Dim.Render(modelLine)
+	// Line 3: spaces(icon width) + cwd (dim)
+	iconPad := strings.Repeat(" ", 10) // icon is ~9 chars + 1 space
+	line3 := iconPad + a.styles.Dim.Render(cwdLine)
+
+	return line1 + "\n" + line2 + "\n" + line3
 }
 
 func (a *App) renderEditor() string {
@@ -1785,12 +1798,14 @@ func (a *App) renderSpinner() string {
 		return "  " + line
 	}
 
-	// Shimmer: smooth color gradient between amber and shimmer orange
+	// Shimmer: per-character glimmer sweep matching reference ShimmerChar.tsx
+	// The glimmer highlight sweeps from right to left across the verb text.
 	shimmerColor := a.spinnerState.ShimmerColor()
-	verbStyle := lipgloss.NewStyle().Foreground(shimmerColor)
+	baseColor := lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", shimmerColorBase[0], shimmerColorBase[1], shimmerColorBase[2]))
 
 	icon := lipgloss.NewStyle().Foreground(shimmerColor).Render(frame)
-	line := icon + " " + verbStyle.Render(verb)
+	verbRendered := RenderShimmerText(verb, a.spinnerCount, baseColor, shimmerColor)
+	line := icon + " " + verbRendered
 	if effortSuffix != "" {
 		line += " " + a.styles.Subtle.Render(effortSuffix)
 	}

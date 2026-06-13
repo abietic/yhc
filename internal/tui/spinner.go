@@ -162,3 +162,83 @@ func (s *SpinnerState) ShimmerColor() lipgloss.Color {
 	b := shimmerColorBase[2] + uint8(float64(int(shimmerColorPeak[2])-int(shimmerColorBase[2]))*t)
 	return lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", r, g, b))
 }
+
+// computeGlimmerIndex computes which character position the glimmer highlight
+// is at for the given tick and message width.
+// Mirrors src/bridge/bridgeStatusUtil.ts computeGlimmerIndex.
+// The glimmer sweeps from right to left across the text and wraps.
+func computeGlimmerIndex(tick int, messageWidth int) int {
+	cycleLength := messageWidth + 20
+	if cycleLength <= 0 {
+		return -1
+	}
+	return messageWidth + 10 - (tick % cycleLength)
+}
+
+// ShimmerSegments holds the three segments of text split by the glimmer position.
+type ShimmerSegments struct {
+	Before  string
+	Shimmer string
+	After   string
+}
+
+// ComputeShimmerSegments splits text into before/shimmer/after segments
+// based on a glimmer index. The shimmer is a 3-character-wide highlight.
+// Mirrors src/bridge/bridgeStatusUtil.ts computeShimmerSegments.
+func ComputeShimmerSegments(text string, glimmerIndex int) ShimmerSegments {
+	runes := []rune(text)
+	messageWidth := len(runes)
+	shimmerStart := glimmerIndex - 1
+	shimmerEnd := glimmerIndex + 1
+
+	// When shimmer is offscreen, return all text as "before"
+	if shimmerStart >= messageWidth || shimmerEnd < 0 {
+		return ShimmerSegments{Before: text}
+	}
+
+	clampedStart := shimmerStart
+	if clampedStart < 0 {
+		clampedStart = 0
+	}
+
+	var before, shimmer, after []rune
+	for i, r := range runes {
+		if i < clampedStart {
+			before = append(before, r)
+		} else if i > shimmerEnd {
+			after = append(after, r)
+		} else {
+			shimmer = append(shimmer, r)
+		}
+	}
+
+	return ShimmerSegments{
+		Before:  string(before),
+		Shimmer: string(shimmer),
+		After:   string(after),
+	}
+}
+
+// RenderShimmerText renders text with a per-character glimmer highlight.
+// The glimmer position is determined by the tick counter.
+// messageColor is the base color, shimmerColor is the highlight.
+func RenderShimmerText(text string, tick int, messageColor, shimmerColor lipgloss.Color) string {
+	runes := []rune(text)
+	glimmerIdx := computeGlimmerIndex(tick, len(runes))
+	segments := ComputeShimmerSegments(text, glimmerIdx)
+
+	baseStyle := lipgloss.NewStyle().Foreground(messageColor)
+	highlightStyle := lipgloss.NewStyle().Foreground(shimmerColor)
+
+	result := ""
+	if segments.Before != "" {
+		result += baseStyle.Render(segments.Before)
+	}
+	if segments.Shimmer != "" {
+		result += highlightStyle.Render(segments.Shimmer)
+	}
+	if segments.After != "" {
+		result += baseStyle.Render(segments.After)
+	}
+	return result
+}
