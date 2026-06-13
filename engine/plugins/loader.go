@@ -102,7 +102,7 @@ func (l *Loader) Load() error {
 			if err != nil {
 				continue
 			}
-			l.plugins[plugin.Name] = plugin
+			l.plugins[pluginKey(plugin.Name)] = plugin
 		}
 	}
 	return nil
@@ -139,7 +139,7 @@ func (l *Loader) loadPlugin(dir string) (*Plugin, error) {
 
 // Get returns a plugin by name.
 func (l *Loader) Get(name string) (*Plugin, bool) {
-	p, ok := l.plugins[strings.ToLower(name)]
+	p, ok := l.plugins[pluginKey(name)]
 	return p, ok
 }
 
@@ -154,7 +154,7 @@ func (l *Loader) List() []*Plugin {
 
 // Enable enables a plugin by name.
 func (l *Loader) Enable(name string) bool {
-	if p, ok := l.plugins[strings.ToLower(name)]; ok {
+	if p, ok := l.plugins[pluginKey(name)]; ok {
 		p.Enabled = true
 		return true
 	}
@@ -163,11 +163,15 @@ func (l *Loader) Enable(name string) bool {
 
 // Disable disables a plugin by name.
 func (l *Loader) Disable(name string) bool {
-	if p, ok := l.plugins[strings.ToLower(name)]; ok {
+	if p, ok := l.plugins[pluginKey(name)]; ok {
 		p.Enabled = false
 		return true
 	}
 	return false
+}
+
+func pluginKey(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
 }
 
 // Validate checks a plugin manifest for correctness.
