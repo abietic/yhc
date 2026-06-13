@@ -2,186 +2,302 @@ package tui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	xansi "github.com/charmbracelet/x/ansi"
 )
 
-// condensedWelcomeThreshold is the terminal width below which we use the condensed version.
-const condensedWelcomeThreshold = 60
+var welcomeGreetings = []string{
+	"Welcome back. What are we building?",
+	"Ready when you are.",
+	"Let's turn an idea into working code.",
+}
 
-// getVersion returns the version string from build info or the linker-set Version variable.
+var welcomeTips = []string{
+	"Use /commands for available slash commands",
+	"Press ? for keybinding help",
+	"Use ! to run a shell command",
+	"Press shift+tab to change permission mode",
+}
+
 func getVersion() string {
 	if Version != "" && Version != "dev" {
 		return Version
 	}
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		if bi.Main.Version != "" && bi.Main.Version != "(devel)" {
-			return bi.Main.Version
-		}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
 	}
 	return "dev"
 }
 
-// logo is the ASCII art for eino-agent (compact, 6 lines tall).
-var logo = []string{
-	`███████╗██╗███╗   ██╗ ██████╗        █████╗  ██████╗ ███████╗███╗   ██╗████████╗`,
-	`██╔════╝██║████╗  ██║██╔═══██╗      ██╔══██╗██╔════╝ ██╔════╝████╗  ██║╚══██╔══╝`,
-	`█████╗  ██║██╔██╗ ██║██║   ██║█████╗███████║██║  ███╗█████╗  ██╔██╗ ██║   ██║   `,
-	`██╔══╝  ██║██║╚██╗██║██║   ██║╚════╝██╔══██║██║   ██║██╔══╝  ██║╚██╗██║   ██║   `,
-	`███████╗██║██║ ╚████║╚██████╔╝      ██║  ██║╚██████╔╝███████╗██║ ╚████║   ██║   `,
-	`╚══════╝╚═╝╚═╝  ╚═══╝ ╚═════╝       ╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═══╝   ╚═╝   `,
+type welcomeTier int
+
+const (
+	welcomeTooSmall welcomeTier = iota
+	welcomeCompactText
+	welcomeCondensedMascot
+	welcomeFullBordered
+)
+
+func welcomeTierFor(width, height int) welcomeTier {
+	if width < 40 || height < 12 {
+		return welcomeTooSmall
+	}
+	if width <= 56 {
+		return welcomeCompactText
+	}
+	if width <= 69 {
+		return welcomeCondensedMascot
+	}
+	return welcomeFullBordered
 }
 
-// condensedLogo is a shorter version for narrow terminals.
-var condensedLogo = []string{
-	`█████ ███ █   █  ███         ███   ████ █████ █   █ █████`,
-	`█      █  ██  █ █   █       █   █ █     █     ██  █   █`,
-	`████   █  █ █ █ █   █ █████ █████ █ ███ ████  █ █ █   █`,
-	`█      █  █  ██ █   █       █   █ █   █ █     █  ██   █`,
-	`█      █  █   █ █   █       █   █ █   █ █     █   █   █`,
-	`█████ ███ █   █  ███        █   █  ████ █████ █   █   █`,
+func (a *App) mascotVisible() bool {
+	return a.state == StateWelcome && welcomeTierFor(a.width, a.height) >= welcomeCondensedMascot
 }
 
-// usageTips are the helpful tips shown on the welcome screen.
-var usageTips = []string{
-	"Type your question or task to get started",
-	"Use /commands for available slash commands",
-	"Press ? for keybinding help",
-	"Press Esc to interrupt a running query",
-	"Use Ctrl+C twice to exit",
+func (a *App) mascotFrameLines() [MascotHeight]string {
+	frame := Frame{Pose: PoseDefault}
+	if a.mascotAnim != nil {
+		frame = a.mascotAnim.CurrentFrame()
+	}
+	art := renderMascotStyled(frame.Pose, a.styles.ClawdBody, a.styles.ClawdFill)
+	if frame.Offset == 0 {
+		return art
+	}
+	return [MascotHeight]string{"", art[0], art[1]}
 }
 
-// renderWelcome renders the welcome/logo screen for a fresh session.
-// It uses the full logo if the terminal is wide enough, otherwise the condensed version.
+func (a *App) welcomeMode() string {
+	if a.inputMode == InputShell {
+		return "shell input"
+	}
+	if a.inputMode == InputCommand {
+		return "command input"
+	}
+	switch a.permissionMode() {
+	case "plan":
+		return "plan mode"
+	case "bypassPermissions":
+		return "bypass permissions"
+	default:
+		return "default permissions"
+	}
+}
+
+func (a *App) welcomeModel() string {
+	if a.model == "" {
+		return "model not configured"
+	}
+	return a.model
+}
+
 func (a *App) renderWelcome() string {
+	return a.renderWelcomeBudget(100)
+}
+
+func (a *App) renderWelcomeBudget(maxLines int) string {
+	if maxLines <= 0 {
+		return ""
+	}
 	width := a.width
 	if width == 0 {
 		width = 80
 	}
 
-	ver := getVersion()
+	title := a.styles.Header.Render("Eino Agent") + a.styles.Dim.Render(" v"+getVersion())
+	details := a.styles.Dim.Render(truncateDisplay(a.welcomeModel()+" · "+a.welcomeMode(), max(10, width-4)))
+	dimensions := a.styles.Dim.Render(fmt.Sprintf("%dx%d", a.width, a.height))
+	dimWidth := lipgloss.Width(dimensions)
+	cwd := a.styles.Dim.Render(truncatePathDisplay(a.cwdShort(), max(10, width-4-dimWidth-3)))
+		tip := a.styles.Subtle.Render("Tip: " + a.welcomeTip)
 
-	var sb strings.Builder
-
-	// Choose logo based on terminal width
-	selectedLogo := logo
-	if width < condensedWelcomeThreshold {
-		selectedLogo = condensedLogo
+	var lines []string
+	switch welcomeTierFor(width, a.height) {
+	case welcomeCompactText:
+		lines = []string{
+			centerLine(title, width),
+			centerLine(truncateDisplay(a.welcomeGreeting, width-4), width),
+			centerLine(details, width),
+			centerLine(cwd+" · "+dimensions, width),
+			centerLine(truncateDisplay(tip, width-2), width),
+		}
+	case welcomeCondensedMascot:
+		art := a.mascotFrameLines()
+		textWidth := width - MascotWidth - 3
+		text := []string{
+			title,
+			a.styles.Dim.Render(truncateDisplay(a.welcomeModel()+" · "+a.welcomeMode(), textWidth)),
+			a.styles.Dim.Render(truncatePathDisplay(a.cwdShort(), textWidth)) + " " + dimensions,
+		}
+		blockWidth := MascotWidth + 2 + maxLineWidth(text)
+		left := max(0, (width-blockWidth)/2)
+		for i := range art {
+			lines = append(lines, strings.Repeat(" ", left)+art[i]+"  "+text[i])
+		}
+		lines = append(lines, centerLine(truncateDisplay(tip, width-2), width))
+	case welcomeFullBordered:
+		art := a.mascotFrameLines()
+		boxWidth := min(width-4, 76)
+		innerWidth := boxWidth - 2
+		textWidth := innerWidth - MascotWidth - 3
+		text := []string{
+			title + "  " + a.styles.Bold.Render(truncateDisplay(a.welcomeGreeting, max(8, textWidth-lipgloss.Width(title)-2))),
+			a.styles.Dim.Render(truncateDisplay(a.welcomeModel()+" · "+a.welcomeMode(), textWidth)),
+			a.styles.Dim.Render(truncatePathDisplay(a.cwdShort(), max(8, textWidth-8))) + "  " + dimensions,
+		}
+		content := make([]string, 0, MascotHeight)
+		for i := range art {
+			content = append(content, art[i]+"  "+truncateDisplay(text[i], textWidth))
+		}
+		box := lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(a.styles.ClawdBody.GetForeground()).
+			Padding(0, 1).
+			Width(innerWidth).
+			Render(strings.Join(content, "\n"))
+		for _, line := range strings.Split(box, "\n") {
+			lines = append(lines, centerLine(line, width))
+		}
+		lines = append(lines, centerLine(truncateDisplay(tip, width-2), width))
+	default:
+		return ""
 	}
 
-	// Top padding
-	sb.WriteString("\n")
-
-	// Render logo centered with brand color
-	logoStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("")).Bold(true)
-	for _, line := range selectedLogo {
-		rendered := logoStyle.Render(line)
-		centered := centerString(rendered, line, width)
-		sb.WriteString(centered)
-		sb.WriteString("\n")
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
 	}
-
-	sb.WriteString("\n")
-
-	// Title + version line
-	titleLine := a.styles.Header.Render("Eino Agent") + " " + a.styles.Dim.Render("v"+ver)
-	sb.WriteString(centerStringStyled(titleLine, len("Eino Agent v"+ver), width))
-	sb.WriteString("\n\n")
-
-	// Separator
-	sepWidth := 40
-	if width < 50 {
-		sepWidth = width - 10
-	}
-	if sepWidth < 10 {
-		sepWidth = 10
-	}
-	sep := a.styles.Dim.Render(strings.Repeat("─", sepWidth))
-	sb.WriteString(centerStringStyled(sep, sepWidth, width))
-	sb.WriteString("\n\n")
-
-	// Usage tips
-	bulletStyle := a.styles.Subtle
-	for _, tip := range usageTips {
-		bullet := bulletStyle.Render("  → ") + tip
-		sb.WriteString(centerString(bullet, "  → "+tip, width))
-		sb.WriteString("\n")
-	}
-
-	sb.WriteString("\n")
-
-	// Bottom separator
-	sb.WriteString(centerStringStyled(sep, sepWidth, width))
-	sb.WriteString("\n\n")
-
-	// CWD info
-	cwdInfo := a.styles.Dim.Render(fmt.Sprintf("cwd: %s", a.cwdShort()))
-	sb.WriteString(centerStringStyled(cwdInfo, len(fmt.Sprintf("cwd: %s", a.cwdShort())), width))
-	sb.WriteString("\n")
-
-	// Model info
-	if a.model != "" {
-		modelInfo := a.styles.Dim.Render(fmt.Sprintf("model: %s", a.model))
-		sb.WriteString(centerStringStyled(modelInfo, len(fmt.Sprintf("model: %s", a.model)), width))
-		sb.WriteString("\n")
-	}
-
-	return sb.String()
+	return strings.Join(lines, "\n")
 }
 
-// cwdShort returns a shortened CWD with ~ for home directory.
 func (a *App) cwdShort() string {
 	dir := a.cwd()
+	if home, err := os.UserHomeDir(); err == nil && home != "" && (dir == home || strings.HasPrefix(dir, home+string(filepath.Separator))) {
+		return "~" + strings.TrimPrefix(dir, home)
+	}
 	if dir == "" {
 		return "."
 	}
 	return dir
 }
 
-// centerString centers a rendered string (with ANSI codes) using lipgloss.Width for measurement.
-func centerString(rendered string, _ string, totalWidth int) string {
-	visibleLen := lipgloss.Width(rendered)
-	if visibleLen >= totalWidth {
-		return rendered
+func truncateDisplay(value string, width int) string {
+	if width <= 0 {
+		return ""
 	}
-	pad := (totalWidth - visibleLen) / 2
-	if pad < 0 {
-		pad = 0
+	if xansi.StringWidth(value) <= width {
+		return value
 	}
-	return strings.Repeat(" ", pad) + rendered
+	return xansi.Truncate(value, width, "…")
 }
 
-// centerStringStyled centers a styled string given the approximate visual width.
-func centerStringStyled(styled string, visualWidth int, totalWidth int) string {
-	if visualWidth >= totalWidth {
-		return styled
+func truncatePathDisplay(path string, width int) string {
+	if xansi.StringWidth(path) <= width {
+		return path
 	}
-	pad := (totalWidth - visualWidth) / 2
-	if pad < 0 {
-		pad = 0
+	sep := string(filepath.Separator)
+	last := filepath.Base(path)
+	prefix := "…" + sep
+	if strings.HasPrefix(path, "~"+sep) {
+		prefix = "~" + sep + "…" + sep
 	}
-	return strings.Repeat(" ", pad) + styled
+	remaining := width - xansi.StringWidth(prefix)
+	if remaining <= 0 {
+		return truncateDisplay(prefix, width)
+	}
+	return prefix + truncateDisplay(last, remaining)
 }
 
-// renderWelcomeView renders the full welcome screen with the editor at the bottom.
-// This combines the welcome content with the input editor so users see where to type.
+func centerLine(line string, width int) string {
+	lineWidth := lipgloss.Width(line)
+	if lineWidth >= width {
+		return line
+	}
+	return strings.Repeat(" ", (width-lineWidth)/2) + line
+}
+
+func maxLineWidth(lines []string) int {
+	w := 0
+	for _, line := range lines {
+		w = max(w, lipgloss.Width(line))
+	}
+	return w
+}
+
+func lineCount(s string) int {
+	if s == "" {
+		return 0
+	}
+	return strings.Count(s, "\n") + 1
+}
+
+func firstLines(s string, n int) string {
+	if n <= 0 || s == "" {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) > n {
+		lines = lines[:n]
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (a *App) renderWelcomeView() string {
-	var sections []string
+	editor := a.renderEditor()
+	status := a.renderStatus()
+	hints := a.renderHintSection()
 
-	// Welcome content
-	sections = append(sections, a.renderWelcome())
+	// Keep the editor and status visible even when hints expand in a short terminal.
+	maxHintLines := max(0, a.height-lineCount(editor)-lineCount(status)-3)
+	hints = firstLines(hints, maxHintLines)
+	fixed := lineCount(editor) + lineCount(status) + lineCount(hints)
+	sectionCount := 2
+	if hints != "" {
+		sectionCount++
+	}
+	welcomeBudget := max(0, a.height-fixed-sectionCount)
+	welcome := a.renderWelcomeBudget(welcomeBudget)
 
-	if hints := a.renderHintSection(); hints != "" {
+	sections := make([]string, 0, 4)
+	if welcome != "" {
+		sections = append(sections, welcome)
+	}
+	if hints != "" {
 		sections = append(sections, hints)
 	}
-
-	// Editor (same as normal view)
-	sections = append(sections, a.renderEditor())
-
-	// Status bar
-	sections = append(sections, a.renderStatus())
-
+	sections = append(sections, editor, status)
 	return strings.Join(sections, "\n")
+}
+
+type mascotBounds struct{ x, y, width, height int }
+
+func (a *App) welcomeMascotBounds() (mascotBounds, bool) {
+	if !a.mascotVisible() {
+		return mascotBounds{}, false
+	}
+	lines := strings.Split(xansi.Strip(a.renderWelcome()), "\n")
+	for y, line := range lines {
+		for _, marker := range []string{" ▐", "▗▟"} {
+			if x := strings.Index(line, marker); x >= 0 {
+				return mascotBounds{x: xansi.StringWidth(line[:x]), y: y, width: MascotWidth, height: MascotHeight}, true
+			}
+		}
+	}
+	return mascotBounds{}, false
+}
+
+func (a *App) handleMascotMouse(msg tea.MouseMsg) tea.Cmd {
+	if msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionPress || !a.fullscreen || !a.mouseEnabled || a.reducedMotion {
+		return nil
+	}
+	bounds, ok := a.welcomeMascotBounds()
+	if !ok || msg.X < bounds.x || msg.X >= bounds.x+bounds.width || msg.Y < bounds.y || msg.Y >= bounds.y+bounds.height {
+		return nil
+	}
+	return a.mascotAnim.TriggerAnimation()
 }

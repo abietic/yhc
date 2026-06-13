@@ -37,6 +37,8 @@ type ShellInfo struct {
 type PersistentShell struct {
 	cmd       *exec.Cmd
 	stdin     io.WriteCloser
+	stdoutRC  io.ReadCloser
+	stderrRC  io.ReadCloser
 	stdout    *bufio.Reader
 	stderr    *bufio.Reader
 	mu        sync.Mutex
@@ -166,6 +168,8 @@ func (m *ShellManager) startShell(id string) (*PersistentShell, error) {
 	shell := &PersistentShell{
 		cmd:       cmd,
 		stdin:     stdinPipe,
+		stdoutRC:  stdoutPipe,
+		stderrRC:  stderrPipe,
 		stdout:    bufio.NewReaderSize(stdoutPipe, 64*1024),
 		stderr:    bufio.NewReaderSize(stderrPipe, 64*1024),
 		cwd:       "",
@@ -449,6 +453,8 @@ func (m *ShellManager) retireLocked(id string, shell *PersistentShell) {
 	shell.running = false
 	_ = shell.stdin.Close()
 	killProcessGroup(shell.cmd)
+	_ = shell.stdoutRC.Close()
+	_ = shell.stderrRC.Close()
 	_ = shell.cmd.Wait()
 }
 
@@ -530,6 +536,8 @@ func killShell(shell *PersistentShell) error {
 
 	// Kill the process group
 	killProcessGroup(shell.cmd)
+	_ = shell.stdoutRC.Close()
+	_ = shell.stderrRC.Close()
 
 	_ = shell.cmd.Wait()
 

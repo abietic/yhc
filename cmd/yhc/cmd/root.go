@@ -108,8 +108,10 @@ func runTUI(ctx context.Context) error {
 	}
 
 	app := tui.New(tui.Config{
-		Model: string(provCfg.Provider) + ":" + provCfg.Model,
-		Theme: appCfg.Theme,
+		Model:        string(provCfg.Provider) + ":" + provCfg.Model,
+		Theme:        appCfg.Theme,
+		Fullscreen:   true,
+		MouseEnabled: mouseFlag,
 	})
 
 	engineCfg.CanUseTool = app.MakeCanUseToolFn()

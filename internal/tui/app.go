@@ -162,7 +162,12 @@ type App struct {
 	costDialogShown bool
 
 	// Mascot animation
-	mascotAnim *MascotAnimator
+	mascotAnim      *MascotAnimator
+	fullscreen      bool
+	mouseEnabled    bool
+	reducedMotion   bool
+	welcomeGreeting string
+	welcomeTip      string
 
 	// Bypass permissions confirmation dialog
 	bypassConfirmIdx int // 0 = "Yes, I accept", 1 = "No, go back"
@@ -190,6 +195,10 @@ type Config struct {
 	Theme          string         // theme name (dark, light, dark-ansi, etc.); empty = auto-detect
 	StatusLineHook StatusLineFunc // optional hook to customize status bar content
 	Resumed        bool           // true if resuming a session (skip welcome screen)
+	Fullscreen     bool           // alternate-screen/fullscreen rendering is enabled
+	MouseEnabled   bool           // Bubble Tea mouse tracking is enabled
+	ReducedMotion  bool           // disable non-essential animation
+	Chooser        ChoiceFunc     // optional stable chooser for session content/tests
 }
 
 // New creates a new App with the given configuration.
@@ -218,6 +227,10 @@ func New(cfg Config) *App {
 		initialState = StateChat
 	}
 
+	chooser := cfg.Chooser
+	if chooser == nil {
+		chooser = randomChoice()
+	}
 	app := &App{
 		focus:           FocusEditor,
 		state:           initialState,
@@ -257,7 +270,15 @@ func New(cfg Config) *App {
 		thinkingInd:     NewThinkingIndicator(),
 		toolProgress:    NewToolProgressDisplay(),
 		keybindResolver: keybindings.NewResolver(),
+		fullscreen:      cfg.Fullscreen,
+		mouseEnabled:    cfg.MouseEnabled,
+		reducedMotion:   cfg.ReducedMotion,
+		welcomeGreeting: welcomeGreetings[chooseIndex(chooser, len(welcomeGreetings))],
+		welcomeTip:      welcomeTips[chooseIndex(chooser, len(welcomeTips))],
 	}
+
+	app.mascotAnim = NewMascotAnimator(chooser)
+
 	if cfg.Engine != nil {
 		app.permMode = cfg.Engine.PermissionMode()
 	}
@@ -377,6 +398,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.width = msg.Width
 		a.height = msg.Height
 		a.updateLayout()
+		if !a.mascotVisible() {
+			a.mascotAnim.Stop()
+		}
 		return a, nil
 
 	case tea.KeyMsg:
@@ -391,6 +415,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, tea.Batch(cmds...)
 
 	case tea.MouseMsg:
+		if cmd := a.handleMascotMouse(msg); cmd != nil {
+			return a, cmd
+		}
 		switch msg.Button {
 		case tea.MouseButtonWheelUp:
 			a.chat.ScrollUp(3)
@@ -398,6 +425,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.chat.ScrollDown(3)
 		}
 		return a, nil
+
+	case mascotTickMsg:
+		if !a.mascotVisible() {
+			a.mascotAnim.Stop()
+			return a, nil
+		}
+		return a, a.mascotAnim.Tick()
 
 	case engineEventMsg:
 		if msg.queryID != a.queryID {
@@ -1561,11 +1595,6 @@ func (a *App) updateLayout() {
 // Version is set at build time via -ldflags. Falls back to "dev".
 var Version = "dev"
 
-// Eino Agent mascot icon (2 rows, 9 cols — matches reference Clawd layout).
-// Uses block-drawing characters for a compact terminal-friendly mascot.
-var mascotRow1 = " ▐▛███▜▌"
-var mascotRow2 = " ▝▜███▛▘"
-
 func (a *App) renderHeader() string {
 	// Reference CondensedLogo: multi-line layout with mascot on left:
 	//   [icon] Eino Agent v1.2.3
@@ -1606,18 +1635,25 @@ func (a *App) renderHeader() string {
 		cwdLine = dir
 	}
 
-	// Build multi-line header matching reference CondensedLogo
-	iconColor := lipgloss.NewStyle().Foreground(lipgloss.Color("#E4B35C"))
-	iconR1 := iconColor.Render(mascotRow1)
-	iconR2 := iconColor.Render(mascotRow2)
+	// Build the reference CondensedLogo footprint with the shared 9x3 Clawd.
+	icon := renderMascotStyled(PoseDefault, a.styles.ClawdBody, a.styles.ClawdFill)
+	headerWidth := a.layout.width
+	if headerWidth <= 0 {
+		headerWidth = 80
+	}
+	textWidth := headerWidth - MascotWidth - 1
+	if textWidth < 10 {
+		textWidth = 10
+	}
+	modelLine = truncateDisplay(modelLine, textWidth)
+	cwdLine = truncatePathDisplay(cwdLine, textWidth)
 
 	// Line 1: icon row1 + title + version
-	line1 := iconR1 + " " + title + ver
+	line1 := icon[0] + " " + title + ver
 	// Line 2: icon row2 + model info (dim)
-	line2 := iconR2 + " " + a.styles.Dim.Render(modelLine)
-	// Line 3: spaces(icon width) + cwd (dim)
-	iconPad := strings.Repeat(" ", 10) // icon is ~9 chars + 1 space
-	line3 := iconPad + a.styles.Dim.Render(cwdLine)
+	line2 := icon[1] + " " + a.styles.Dim.Render(modelLine)
+	// Line 3: feet + cwd (dim)
+	line3 := icon[2] + " " + a.styles.Dim.Render(cwdLine)
 
 	return line1 + "\n" + line2 + "\n" + line3
 }
@@ -1754,7 +1790,8 @@ func (a *App) renderStatus() string {
 			}
 		}
 	}
-	return a.styles.StatusBar.Render(alignStatusLine(left, right, a.layout.width))
+	// StatusBar contributes one column of left padding.
+	return a.styles.StatusBar.Render(alignStatusLine(left, right, max(1, a.layout.width-1)))
 }
 
 // renderSpinner renders the contextual spinner line between chat and editor.
@@ -2260,14 +2297,17 @@ func min(a, b int) int {
 }
 
 func alignStatusLine(left, right string, width int) string {
-	if width <= 0 || right == "" {
-		return left
+	if width <= 0 {
+		return ""
+	}
+	if right == "" {
+		return truncateDisplay(left, width)
 	}
 	leftWidth := lipgloss.Width(left)
 	rightWidth := lipgloss.Width(right)
 	gap := width - leftWidth - rightWidth
 	if gap < 1 {
-		return left
+		return truncateDisplay(left, width)
 	}
 	return left + strings.Repeat(" ", gap) + right
 }
@@ -3222,6 +3262,11 @@ func (a *App) setPermissionMode(mode permission.Mode) {
 }
 
 func (a *App) cwd() string {
+	if a.engine != nil {
+		if dir := a.engine.GetCWD(); dir != "" {
+			return dir
+		}
+	}
 	if dir, err := os.Getwd(); err == nil {
 		return dir
 	}

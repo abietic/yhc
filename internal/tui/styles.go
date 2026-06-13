@@ -14,7 +14,7 @@ type Styles struct {
 	UserMessageBlock lipgloss.Style // background tint for user messages
 	AssistantPrefix  lipgloss.Style
 	AssistantContent lipgloss.Style
-	SystemMessage   lipgloss.Style
+	SystemMessage    lipgloss.Style
 
 	// Tools
 	ToolHeader  lipgloss.Style
@@ -41,6 +41,8 @@ type Styles struct {
 	Warning     lipgloss.Style
 	HintBorder  lipgloss.Style // command hint overlay border
 	Placeholder lipgloss.Style // empty-state placeholder text
+	ClawdBody   lipgloss.Style // semantic Clawd body/limb color
+	ClawdFill   lipgloss.Style // body color on the semantic terminal background
 
 	// Spinner shimmer colors (for interpolation in renderSpinner)
 	SpinnerShimmer lipgloss.Style // brighter variant for shimmer pulse
@@ -77,11 +79,11 @@ func defaultStyles() Styles {
 
 	// Diff colors — reference: theme.ts dark theme
 	diffAddedBg := lipgloss.Color("#225C2B")      // rgb(34,92,43)
-	diffRemovedBg := lipgloss.Color("#7A2936")     // rgb(122,41,54)
-	diffAddedDimBg := lipgloss.Color("#47584A")    // rgb(71,88,74)
-	diffRemovedDimBg := lipgloss.Color("#69484D")  // rgb(105,72,77)
-	diffAddedWordC := lipgloss.Color("#38A660")    // rgb(56,166,96)
-	diffRemovedWordC := lipgloss.Color("#B3596B")  // rgb(179,89,107)
+	diffRemovedBg := lipgloss.Color("#7A2936")    // rgb(122,41,54)
+	diffAddedDimBg := lipgloss.Color("#47584A")   // rgb(71,88,74)
+	diffRemovedDimBg := lipgloss.Color("#69484D") // rgb(105,72,77)
+	diffAddedWordC := lipgloss.Color("#38A660")   // rgb(56,166,96)
+	diffRemovedWordC := lipgloss.Color("#B3596B") // rgb(179,89,107)
 
 	return Styles{
 		Header: lipgloss.NewStyle().
@@ -142,8 +144,8 @@ func defaultStyles() Styles {
 		DialogHelp: lipgloss.NewStyle().
 			Foreground(inactive),
 
-		Subtle: lipgloss.NewStyle().Foreground(subtle),
-		Dim:    lipgloss.NewStyle().Foreground(inactive).Faint(true),
+		Subtle:  lipgloss.NewStyle().Foreground(subtle),
+		Dim:     lipgloss.NewStyle().Foreground(inactive).Faint(true),
 		Bold:    lipgloss.NewStyle().Bold(true),
 		Error:   lipgloss.NewStyle().Foreground(red),
 		Warning: lipgloss.NewStyle().Foreground(warning),
