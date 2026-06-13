@@ -144,17 +144,19 @@ func (t *ActivityTracker) Close() {
 
 func (t *ActivityTracker) startHeartbeat() {
 	t.stopIdleTimer()
-	t.heartbeatTicker = time.NewTicker(activityIntervalDuration)
-	t.heartbeatDone = make(chan struct{})
+	ticker := time.NewTicker(activityIntervalDuration)
+	done := make(chan struct{})
+	t.heartbeatTicker = ticker
+	t.heartbeatDone = done
 	cb := t.callback
 	go func() {
 		for {
 			select {
-			case <-t.heartbeatTicker.C:
+			case <-ticker.C:
 				if cb != nil {
 					cb()
 				}
-			case <-t.heartbeatDone:
+			case <-done:
 				return
 			}
 		}
