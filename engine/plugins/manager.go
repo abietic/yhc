@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const managedSourceFileName = ".eino-plugin-source"
+
 // Manager provides bounded local plugin install/uninstall workflows.
 // It intentionally covers local directory installs only; marketplace clone,
 // update/reconcile, trust UI, and plugin data cleanup remain higher-level
@@ -31,6 +33,14 @@ type UninstallResult struct {
 	Name      string
 	TargetDir string
 	Removed   bool
+}
+
+// ReconcileResult describes a local plugin reconcile operation.
+type ReconcileResult struct {
+	Name      string
+	SourceDir string
+	TargetDir string
+	Updated   bool
 }
 
 // NewManager creates a plugin manager rooted at installDir. The loader scans
@@ -88,6 +98,9 @@ func (m *Manager) InstallLocal(sourceDir string) (*InstallResult, error) {
 	if err := copyDir(sourceDir, targetDir); err != nil {
 		return nil, fmt.Errorf("plugins: copy local plugin: %w", err)
 	}
+	if err := writeManagedSource(targetDir, sourceDir); err != nil {
+		return nil, err
+	}
 	if err := m.Load(); err != nil {
 		return nil, err
 	}
@@ -129,6 +142,39 @@ func (m *Manager) Uninstall(name string) (*UninstallResult, error) {
 		return nil, err
 	}
 	return &UninstallResult{Name: plugin.Name, TargetDir: targetDir, Removed: true}, nil
+}
+
+// ReconcileLocal refreshes an installed local plugin from the source directory
+// recorded during InstallLocal.
+func (m *Manager) ReconcileLocal(name string) (*ReconcileResult, error) {
+	if m == nil || m.installDir == "" {
+		return nil, fmt.Errorf("plugins: install directory not configured")
+	}
+	if err := m.Load(); err != nil {
+		return nil, err
+	}
+	plugin, ok := m.loader.Get(name)
+	if !ok {
+		return nil, fmt.Errorf("plugins: plugin %q not installed", name)
+	}
+	targetDir := plugin.Directory
+	if !isPathWithin(targetDir, m.installDir) {
+		return nil, fmt.Errorf("plugins: plugin %q is not managed by install directory", name)
+	}
+	sourceDir, err := readManagedSource(targetDir)
+	if err != nil {
+		return nil, err
+	}
+	result, err := m.InstallLocal(sourceDir)
+	if err != nil {
+		return nil, err
+	}
+	return &ReconcileResult{
+		Name:      result.Name,
+		SourceDir: result.SourceDir,
+		TargetDir: result.TargetDir,
+		Updated:   true,
+	}, nil
 }
 
 func loadPluginFromDir(dir string) (*Plugin, error) {
@@ -207,6 +253,32 @@ func copyDir(src string, dst string) error {
 		}
 		return copyFile(path, target, info.Mode().Perm())
 	})
+}
+
+func writeManagedSource(targetDir, sourceDir string) error {
+	abs, err := filepath.Abs(sourceDir)
+	if err != nil {
+		return fmt.Errorf("plugins: resolve source path: %w", err)
+	}
+	return os.WriteFile(filepath.Join(targetDir, managedSourceFileName), []byte(abs), 0o644)
+}
+
+func readManagedSource(targetDir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(targetDir, managedSourceFileName))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("plugins: managed source metadata missing")
+		}
+		return "", fmt.Errorf("plugins: read managed source metadata: %w", err)
+	}
+	sourceDir := strings.TrimSpace(string(data))
+	if sourceDir == "" {
+		return "", fmt.Errorf("plugins: managed source metadata empty")
+	}
+	if err := Validate(sourceDir); err != nil {
+		return "", fmt.Errorf("plugins: validate managed source: %w", err)
+	}
+	return sourceDir, nil
 }
 
 func copyFile(src string, dst string, mode os.FileMode) error {

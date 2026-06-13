@@ -103,6 +103,67 @@ func TestManagerInstallLocalReplacesExistingManagedPlugin(t *testing.T) {
 	}
 }
 
+func TestManagerReconcileLocalRefreshesFromRecordedSource(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "source")
+	writePluginManifest(t, source, `{"name":"RefreshMe","version":"1.0.0"}`)
+	if err := os.WriteFile(filepath.Join(source, "payload.txt"), []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := NewManager(t.TempDir())
+	installed, err := manager.InstallLocal(source)
+	if err != nil {
+		t.Fatalf("install failed: %v", err)
+	}
+	sourceData, err := os.ReadFile(filepath.Join(installed.TargetDir, managedSourceFileName))
+	if err != nil {
+		t.Fatalf("expected managed source metadata: %v", err)
+	}
+	if strings.TrimSpace(string(sourceData)) != source {
+		t.Fatalf("unexpected managed source metadata: %q", string(sourceData))
+	}
+
+	writePluginManifest(t, source, `{"name":"RefreshMe","version":"2.0.0"}`)
+	if err := os.WriteFile(filepath.Join(source, "payload.txt"), []byte("v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reconciled, err := manager.ReconcileLocal("refreshme")
+	if err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+	if !reconciled.Updated || reconciled.Name != "RefreshMe" || reconciled.SourceDir != source {
+		t.Fatalf("unexpected reconcile result: %#v", reconciled)
+	}
+	plugin, ok := manager.Loader().Get("refreshme")
+	if !ok || plugin.Version != "2.0.0" {
+		t.Fatalf("expected refreshed plugin version, got %#v ok=%v", plugin, ok)
+	}
+	payload, err := os.ReadFile(filepath.Join(reconciled.TargetDir, "payload.txt"))
+	if err != nil {
+		t.Fatalf("read payload: %v", err)
+	}
+	if string(payload) != "v2" {
+		t.Fatalf("expected refreshed payload, got %q", string(payload))
+	}
+}
+
+func TestManagerReconcileLocalRequiresManagedSourceMetadata(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "source")
+	writePluginManifest(t, source, `{"name":"NoSource","version":"1.0.0"}`)
+
+	manager := NewManager(t.TempDir())
+	installed, err := manager.InstallLocal(source)
+	if err != nil {
+		t.Fatalf("install failed: %v", err)
+	}
+	if err := os.Remove(filepath.Join(installed.TargetDir, managedSourceFileName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.ReconcileLocal("nosource"); err == nil || !strings.Contains(err.Error(), "managed source metadata missing") {
+		t.Fatalf("expected missing source metadata error, got %v", err)
+	}
+}
+
 func TestManagerInstallLocalValidationAndConfigurationErrors(t *testing.T) {
 	source := t.TempDir()
 	manager := NewManager(t.TempDir())
