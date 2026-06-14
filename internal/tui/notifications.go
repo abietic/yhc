@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -173,4 +174,37 @@ func notificationStyle(styles Styles, severity NotificationSeverity) (string, li
 	default: // NotifyInfo
 		return styles.Subtle.Render("\u2022"), styles.Subtle
 	}
+}
+
+// TUINotificationHandler implements engine/notify.NotificationHandler
+// to bridge engine notifications into the TUI notification stack.
+type TUINotificationHandler struct {
+	stack *NotificationStack
+}
+
+// NewTUINotificationHandler creates a handler that feeds into the given stack.
+func NewTUINotificationHandler(stack *NotificationStack) *TUINotificationHandler {
+	return &TUINotificationHandler{stack: stack}
+}
+
+// Notify receives an engine notification and displays it as a TUI toast.
+func (h *TUINotificationHandler) Notify(_ context.Context, title, body string, severity string) error {
+	var sev NotificationSeverity
+	switch severity {
+	case "success":
+		sev = NotifySuccess
+	case "warning":
+		sev = NotifyWarning
+	case "error":
+		sev = NotifyError
+	default:
+		sev = NotifyInfo
+	}
+
+	msg := title
+	if body != "" {
+		msg = title + ": " + body
+	}
+	h.stack.Push(msg, sev)
+	return nil
 }
