@@ -60,11 +60,10 @@ func toolCategoryBg(name string) string {
 func toolIcon(styles Styles, status ToolStatus, spinnerCount int) string {
 	switch status {
 	case ToolRunning:
-		// Reference: blinking dot — alternate between ● and space
 		if spinnerCount%2 == 0 {
 			return styles.ToolRunning.Render("●")
 		}
-		return " "
+		return styles.ToolRunning.Render(" ")
 	case ToolSuccess:
 		return styles.ToolSuccess.Render("●")
 	case ToolError:
@@ -251,7 +250,8 @@ func renderToolBody(styles Styles, name, output string, expanded bool, status To
 	if output == "" {
 		return ""
 	}
-	bodyWidth := width - 6 // account for "  ⎿  " prefix (5 visible chars + margin)
+	output = expandTabsForRender(output, 4)
+	bodyWidth := width - 5 // account for "  ⎿  " prefix (5 visible chars)
 	if bodyWidth < 10 {
 		bodyWidth = 10
 	}
@@ -259,11 +259,36 @@ func renderToolBody(styles Styles, name, output string, expanded bool, status To
 	return renderIndentedResult(styles, formatted, bodyWidth, status)
 }
 
+func expandTabsForRender(s string, tabWidth int) string {
+	if !strings.Contains(s, "\t") {
+		return s
+	}
+	var b strings.Builder
+	col := 0
+	for _, ch := range s {
+		switch ch {
+		case '\t':
+			spaces := tabWidth - (col % tabWidth)
+			for j := 0; j < spaces; j++ {
+				b.WriteByte(' ')
+			}
+			col += spaces
+		case '\n':
+			b.WriteByte('\n')
+			col = 0
+		default:
+			b.WriteRune(ch)
+			col++
+		}
+	}
+	return b.String()
+}
+
 func renderIndentedResult(styles Styles, content string, width int, status ToolStatus) string {
 	lines := strings.Split(content, "\n")
 	out := make([]string, 0, len(lines))
-	gutter := styles.Subtle.Render("  ⎿  ")
-	indent := "     " // 5 spaces to match gutter width
+	gutter := "  " + styles.Subtle.Render("⎿") + "  "
+	indent := "     " // 5 spaces to match gutter visual width
 	for i, line := range lines {
 		if ansi.StringWidth(line) > width {
 			line = ansi.Truncate(line, width, "")
@@ -463,28 +488,47 @@ func renderHighlightedRead(tStyles Styles, input, output string, expanded bool, 
 	if ext == "" {
 		return ""
 	}
-	highlighted := highlightCode(strings.Join(lines, "\n"), params.FilePath)
+
+	// Strip line-number prefixes (e.g. "     1→") before highlighting
+	prefixes := make([]string, len(lines))
+	codeLines := make([]string, len(lines))
+	for i, line := range lines {
+		if idx := strings.Index(line, "→"); idx >= 0 && idx <= 7 {
+			prefixes[i] = line[:idx+len("→")]
+			codeLines[i] = line[idx+len("→"):]
+		} else {
+			codeLines[i] = line
+		}
+	}
+
+	highlighted := highlightCode(strings.Join(codeLines, "\n"), params.FilePath)
 	if highlighted == "" {
 		return ""
 	}
 
 	// Render with gutter (like renderIndentedResult but pre-styled)
-	bodyWidth := width - 6
+	bodyWidth := width - 5
 	if bodyWidth < 10 {
 		bodyWidth = 10
 	}
 	hLines := strings.Split(highlighted, "\n")
 	out := make([]string, 0, len(hLines))
-	gutter := tStyles.Subtle.Render("  ⎿  ")
+	gutter := "  " + tStyles.Subtle.Render("⎿") + "  "
 	indent := "     "
 	for i, line := range hLines {
-		if ansi.StringWidth(line) > bodyWidth {
-			line = ansi.Truncate(line, bodyWidth, "")
+		// Re-prepend the line-number prefix with subtle styling
+		var prefix string
+		if i < len(prefixes) && prefixes[i] != "" {
+			prefix = tStyles.Subtle.Render(prefixes[i])
+		}
+		fullLine := prefix + line
+		if ansi.StringWidth(fullLine) > bodyWidth {
+			fullLine = ansi.Truncate(fullLine, bodyWidth, "")
 		}
 		if i == 0 {
-			out = append(out, gutter+line)
+			out = append(out, gutter+fullLine)
 		} else {
-			out = append(out, indent+line)
+			out = append(out, indent+fullLine)
 		}
 	}
 	return strings.Join(out, "\n")

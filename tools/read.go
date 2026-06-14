@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	maxLinesToRead       = 2000 // hard maximum for any single read call
-	defaultLineLimit     = 250  // default limit when no limit/offset specified; mirrors TS FileReadTool
-	maxCharsPerLine      = 2000 // per-line truncation
-	lineNumberPadWidth   = 6   // right-align line numbers to this width
+	maxLinesToRead     = 2000 // hard maximum for any single read call
+	defaultLineLimit   = 250  // default limit when no limit/offset specified; mirrors TS FileReadTool
+	maxCharsPerLine    = 2000 // per-line truncation
+	lineNumberPadWidth = 6    // right-align line numbers to this width
 )
 
 // blockedDevicePaths are device files that should never be read (infinite output, blocking, etc.).
@@ -201,6 +201,9 @@ func formatReadResult(path string, startLine int, lines []string) string {
 		lineNum := startLine + i + 1
 		numStr := strconv.Itoa(lineNum)
 
+		// Expand tabs to spaces for consistent terminal rendering.
+		line = expandTabs(line, 4)
+
 		// Truncate long lines.
 		if len(line) > maxCharsPerLine {
 			line = line[:maxCharsPerLine] + "..."
@@ -218,6 +221,27 @@ func formatReadResult(path string, startLine int, lines []string) string {
 		b.WriteString("→")
 		b.WriteString(line)
 		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func expandTabs(s string, tabWidth int) string {
+	if !strings.Contains(s, "\t") {
+		return s
+	}
+	var b strings.Builder
+	col := 0
+	for _, ch := range s {
+		if ch == '\t' {
+			spaces := tabWidth - (col % tabWidth)
+			for j := 0; j < spaces; j++ {
+				b.WriteByte(' ')
+			}
+			col += spaces
+		} else {
+			b.WriteRune(ch)
+			col++
+		}
 	}
 	return b.String()
 }
