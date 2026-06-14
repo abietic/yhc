@@ -183,6 +183,86 @@ func TestAgentRunnerMarksLifecycleCompletedOnSuccess(t *testing.T) {
 	}
 }
 
+func TestAgentRunnerWorktreeIsolationSetsExecutorCWDAndCleansCleanWorktree(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	git := &mockGitOperator{repoRoot: "/repo", headCommit: "abc123"}
+	runner.SetWorktreeManager(NewWorktreeManagerWithGit(git))
+
+	var seen AgentExecOptions
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		seen = opts
+		return &AgentExecResult{Result: "done"}, nil
+	}})
+
+	result, err := RunAgent(context.Background(), runner, AgentExecOptions{
+		Task:        "isolate",
+		Description: "Isolated worker",
+		Name:        "feature worker",
+		Isolation:   "worktree",
+		CWD:         "/repo/subdir",
+	})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+	if len(git.addCalls) != 1 {
+		t.Fatalf("expected one worktree add call, got %d", len(git.addCalls))
+	}
+	worktreePath := filepath.Join("/repo", ".claude", "worktrees", "feature-worker")
+	if git.addCalls[0].WorktreePath != worktreePath || git.addCalls[0].Branch != "worktree-feature-worker" {
+		t.Fatalf("unexpected worktree add call: %#v", git.addCalls[0])
+	}
+	if seen.CWD != worktreePath {
+		t.Fatalf("executor CWD = %q, want worktree %q", seen.CWD, worktreePath)
+	}
+	if result.WorktreePath != "" || result.WorktreeBranch != "" {
+		t.Fatalf("clean worktree should be cleaned and omitted from result, got %#v", result)
+	}
+	if len(git.removeCalls) != 1 || git.removeCalls[0] != worktreePath {
+		t.Fatalf("expected clean worktree removal, got %#v", git.removeCalls)
+	}
+	if len(git.branchDelCalls) != 1 || git.branchDelCalls[0] != "worktree-feature-worker" {
+		t.Fatalf("expected worktree branch deletion, got %#v", git.branchDelCalls)
+	}
+	agent := onlyTrackedAgent(t, runner)
+	if agent.WorktreePath != "" || agent.WorktreeBranch != "" {
+		t.Fatalf("cleaned worktree should not remain in lifecycle metadata: %#v", agent)
+	}
+}
+
+func TestAgentRunnerWorktreeIsolationPreservesChangedWorktreeInResult(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	git := &mockGitOperator{repoRoot: "/repo", headCommit: "abc123", statusOutput: "M file.go"}
+	runner.SetWorktreeManager(NewWorktreeManagerWithGit(git))
+
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		return &AgentExecResult{Result: "changed"}, nil
+	}})
+
+	result, err := RunAgent(context.Background(), runner, AgentExecOptions{
+		AgentID:     "agent-worktree",
+		Task:        "isolate",
+		Description: "Changed worker",
+		Isolation:   "worktree",
+		CWD:         "/repo",
+	})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+	wantPath := filepath.Join("/repo", ".claude", "worktrees", "Changed-worker")
+	if result.WorktreePath != wantPath || result.WorktreeBranch != "worktree-Changed-worker" {
+		t.Fatalf("changed worktree should be returned, got path=%q branch=%q", result.WorktreePath, result.WorktreeBranch)
+	}
+	if len(git.removeCalls) != 0 || len(git.branchDelCalls) != 0 {
+		t.Fatalf("changed worktree should be kept, remove=%#v branchDelete=%#v", git.removeCalls, git.branchDelCalls)
+	}
+	agent := onlyTrackedAgent(t, runner)
+	if agent.WorktreePath != wantPath || agent.WorktreeBranch != "worktree-Changed-worker" {
+		t.Fatalf("changed worktree should remain in lifecycle metadata: %#v", agent)
+	}
+}
+
 func TestAgentRunnerMarksLifecycleFailedOnExecutorError(t *testing.T) {
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())

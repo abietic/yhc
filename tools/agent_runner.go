@@ -66,11 +66,13 @@ func InheritedPermissionModeFromContext(ctx context.Context) string {
 
 // AgentExecResult holds the output of a sub-agent execution.
 type AgentExecResult struct {
-	Result     string   // Final assistant response
-	TurnCount  int      // Number of turns consumed
-	TokensUsed int      // Approximate token usage
-	ToolsUsed  []string // Names of tools invoked during execution
-	Messages   []*schema.Message
+	Result         string   // Final assistant response
+	TurnCount      int      // Number of turns consumed
+	TokensUsed     int      // Approximate token usage
+	ToolsUsed      []string // Names of tools invoked during execution
+	Messages       []*schema.Message
+	WorktreePath   string
+	WorktreeBranch string
 }
 
 // ToolActivity describes the most recent visible activity from a background
@@ -150,24 +152,29 @@ type RunningAgent struct {
 	OutputOffset        int64     // Current persisted output byte offset
 	Notified            bool      // Whether completion has been surfaced to the model/user
 	Options             AgentExecOptions
+	WorktreePath        string
+	WorktreeBranch      string
 	cancel              context.CancelFunc
 	runGeneration       int64
+	worktreeManager     *WorktreeManager
 	mu                  *sync.Mutex
 }
 
 type persistedAgentMetadata struct {
-	AgentID       string           `json:"agent_id"`
-	Name          string           `json:"name,omitempty"`
-	Description   string           `json:"description,omitempty"`
-	Task          string           `json:"task,omitempty"`
-	ToolUseID     string           `json:"tool_use_id,omitempty"`
-	Status        string           `json:"status,omitempty"`
-	StartedAt     time.Time        `json:"started_at,omitempty"`
-	CompletedAt   time.Time        `json:"completed_at,omitempty"`
-	OutputFile    string           `json:"output_file,omitempty"`
-	TranscriptDir string           `json:"transcript_dir"`
-	SessionID     string           `json:"session_id"`
-	Options       AgentExecOptions `json:"options"`
+	AgentID        string           `json:"agent_id"`
+	Name           string           `json:"name,omitempty"`
+	Description    string           `json:"description,omitempty"`
+	Task           string           `json:"task,omitempty"`
+	ToolUseID      string           `json:"tool_use_id,omitempty"`
+	Status         string           `json:"status,omitempty"`
+	StartedAt      time.Time        `json:"started_at,omitempty"`
+	CompletedAt    time.Time        `json:"completed_at,omitempty"`
+	OutputFile     string           `json:"output_file,omitempty"`
+	WorktreePath   string           `json:"worktree_path,omitempty"`
+	WorktreeBranch string           `json:"worktree_branch,omitempty"`
+	TranscriptDir  string           `json:"transcript_dir"`
+	SessionID      string           `json:"session_id"`
+	Options        AgentExecOptions `json:"options"`
 }
 
 // AgentRunner manages the lifecycle of sub-agent executions.
@@ -182,6 +189,7 @@ type AgentRunner struct {
 	maxAgents                int
 	outputDir                string
 	afterResumeLookupForTest func()
+	worktreeManager          *WorktreeManager
 }
 
 // NewAgentRunner creates an AgentRunner with the specified concurrency limit.
@@ -190,11 +198,12 @@ func NewAgentRunner(maxAgents int) *AgentRunner {
 		maxAgents = 4
 	}
 	return &AgentRunner{
-		activeAgents:  make(map[string]*RunningAgent),
-		nameRegistry:  make(map[string]string),
-		evictedAgents: make(map[string]string),
-		maxAgents:     maxAgents,
-		outputDir:     defaultAgentOutputDir(),
+		activeAgents:    make(map[string]*RunningAgent),
+		nameRegistry:    make(map[string]string),
+		evictedAgents:   make(map[string]string),
+		maxAgents:       maxAgents,
+		outputDir:       defaultAgentOutputDir(),
+		worktreeManager: NewWorktreeManager(),
 	}
 }
 
@@ -224,6 +233,75 @@ func (r *AgentRunner) SetExecutor(executor AgentExecutor) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.executor = executor
+}
+
+func (r *AgentRunner) SetWorktreeManager(manager *WorktreeManager) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.worktreeManager = manager
+}
+
+func prepareAgentWorktree(manager *WorktreeManager, opts AgentExecOptions, agentID string) (string, string, error) {
+	if strings.TrimSpace(opts.Isolation) != "worktree" {
+		return "", "", nil
+	}
+	if manager == nil {
+		return "", "", fmt.Errorf("agent_runner: worktree isolation requested but no worktree manager is configured")
+	}
+	cwd := strings.TrimSpace(opts.CWD)
+	if cwd == "" {
+		if current, err := os.Getwd(); err == nil {
+			cwd = current
+		}
+	}
+	slug := firstNonEmpty(opts.Name, opts.Description, agentID)
+	slug = sanitizeWorktreeSlug(slug, agentID)
+	info, err := manager.CreateForAgent(cwd, agentID, slug)
+	if err != nil {
+		return "", "", fmt.Errorf("agent_runner: create worktree isolation: %w", err)
+	}
+	return info.WorktreePath, info.WorktreeBranch, nil
+}
+
+func sanitizeWorktreeSlug(raw string, fallback string) string {
+	var b strings.Builder
+	lastSlash := false
+	for _, r := range strings.TrimSpace(raw) {
+		switch {
+		case r >= 'a' && r <= 'z',
+			r >= 'A' && r <= 'Z',
+			r >= '0' && r <= '9',
+			r == '.', r == '_', r == '-':
+			b.WriteRune(r)
+			lastSlash = false
+		case r == '/' || r == '\\':
+			if b.Len() > 0 && !lastSlash {
+				b.WriteByte('/')
+				lastSlash = true
+			}
+		case r == ' ':
+			if b.Len() > 0 && !lastSlash {
+				b.WriteByte('-')
+				lastSlash = false
+			}
+		default:
+			if b.Len() > 0 && !lastSlash {
+				b.WriteByte('-')
+				lastSlash = false
+			}
+		}
+	}
+	slug := strings.Trim(b.String(), "/-.")
+	if slug == "" {
+		slug = fallback
+	}
+	if len(slug) > maxWorktreeSlugLength {
+		slug = strings.Trim(slug[:maxWorktreeSlugLength], "/-.")
+	}
+	if slug == "" {
+		return fallback
+	}
+	return slug
 }
 
 // HasExecutor reports whether an executor has been registered.
@@ -307,22 +385,21 @@ func (r *AgentRunner) activeCountLockedWithAgentStatus(lockedAgent *RunningAgent
 // completion, and returns the result. The execution is synchronous within
 // the caller's goroutine (the parent tool call blocks until the sub-agent finishes).
 func RunAgent(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (*AgentExecResult, error) {
-	running, executor, agentCtx, cancel, err := runner.launchAgent(ctx, opts)
+	running, executor, agentCtx, cancel, execOpts, err := runner.launchAgent(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
 	running.mu.Lock()
 	generation := running.runGeneration
 	running.mu.Unlock()
-	opts.AgentID = running.ID
-	result, err := executor.ExecuteAgent(agentCtx, opts)
+	result, err := executor.ExecuteAgent(agentCtx, execOpts)
 	return finishAgentExecution(running, generation, agentCtx, cancel, result, err)
 }
 
 // RunAgentBackground registers a sub-agent lifecycle entry, starts execution in
 // a goroutine, and returns the registered lifecycle metadata immediately.
 func RunAgentBackground(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (RunningAgent, error) {
-	running, executor, agentCtx, cancel, err := runner.launchAgent(ctx, opts)
+	running, executor, agentCtx, cancel, execOpts, err := runner.launchAgent(ctx, opts)
 	if err != nil {
 		return RunningAgent{}, err
 	}
@@ -332,39 +409,48 @@ func RunAgentBackground(ctx context.Context, runner *AgentRunner, opts AgentExec
 	snapshot, _ := runner.GetAgentSnapshot(running.ID)
 
 	go func() {
-		opts.AgentID = running.ID
-		result, execErr := executor.ExecuteAgent(agentCtx, opts)
+		result, execErr := executor.ExecuteAgent(agentCtx, execOpts)
 		_, _ = finishAgentExecution(running, generation, agentCtx, cancel, result, execErr)
 	}()
 
 	return snapshot, nil
 }
 
-func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*RunningAgent, AgentExecutor, context.Context, context.CancelFunc, error) {
+func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*RunningAgent, AgentExecutor, context.Context, context.CancelFunc, AgentExecOptions, error) {
 	if r == nil {
-		return nil, nil, nil, nil, fmt.Errorf("agent_runner: runner is nil")
+		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf("agent_runner: runner is nil")
 	}
 
 	r.mu.Lock()
 	executor := r.executor
 	if executor == nil {
 		r.mu.Unlock()
-		return nil, nil, nil, nil, fmt.Errorf("agent_runner: no executor registered")
+		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf("agent_runner: no executor registered")
 	}
 
 	if r.activeCountLocked() >= r.maxAgents {
 		r.mu.Unlock()
-		return nil, nil, nil, nil, fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
+		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
 	}
 	if err := os.MkdirAll(r.outputDir, 0o700); err != nil {
 		r.mu.Unlock()
-		return nil, nil, nil, nil, fmt.Errorf("agent_runner: prepare output dir: %w", err)
+		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf("agent_runner: prepare output dir: %w", err)
 	}
 
 	agentCtx, cancel := context.WithCancel(ctx)
 	agentID := opts.AgentID
 	if agentID == "" {
 		agentID = uuid.New().String()
+	}
+	worktreeManager := r.worktreeManager
+	worktreePath, worktreeBranch, err := prepareAgentWorktree(worktreeManager, opts, agentID)
+	if err != nil {
+		cancel()
+		r.mu.Unlock()
+		return nil, nil, nil, nil, AgentExecOptions{}, err
+	}
+	if worktreePath != "" {
+		opts.CWD = worktreePath
 	}
 	initialMessages := append([]*schema.Message(nil), opts.ResumeMessages...)
 	initialMessages = append(initialMessages, &schema.Message{
@@ -375,20 +461,23 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	storedOpts.AgentID = agentID
 	storedOpts.ResumeMessages = nil
 	running := &RunningAgent{
-		ID:            agentID,
-		Type:          "local_agent",
-		Task:          opts.Task,
-		Description:   firstNonEmpty(opts.Description, opts.Task),
-		Name:          opts.Name,
-		ToolUseID:     opts.ToolUseID,
-		Status:        "running",
-		Messages:      initialMessages,
-		StartedAt:     time.Now(),
-		OutputFile:    filepath.Join(r.outputDir, agentID+".out"),
-		Options:       storedOpts,
-		cancel:        cancel,
-		runGeneration: 1,
-		mu:            &sync.Mutex{},
+		ID:              agentID,
+		Type:            "local_agent",
+		Task:            opts.Task,
+		Description:     firstNonEmpty(opts.Description, opts.Task),
+		Name:            opts.Name,
+		ToolUseID:       opts.ToolUseID,
+		Status:          "running",
+		Messages:        initialMessages,
+		StartedAt:       time.Now(),
+		OutputFile:      filepath.Join(r.outputDir, agentID+".out"),
+		Options:         storedOpts,
+		WorktreePath:    worktreePath,
+		WorktreeBranch:  worktreeBranch,
+		cancel:          cancel,
+		runGeneration:   1,
+		worktreeManager: worktreeManager,
+		mu:              &sync.Mutex{},
 	}
 
 	r.activeAgents[agentID] = running
@@ -398,7 +487,9 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	}
 	r.mu.Unlock()
 
-	return running, executor, agentCtx, cancel, nil
+	execOpts := cloneAgentExecOptions(opts)
+	execOpts.AgentID = agentID
+	return running, executor, agentCtx, cancel, execOpts, nil
 }
 
 func finishAgentExecution(running *RunningAgent, generation int64, agentCtx context.Context, cancel context.CancelFunc, result *AgentExecResult, err error) (*AgentExecResult, error) {
@@ -445,6 +536,7 @@ func finishAgentExecution(running *RunningAgent, generation int64, agentCtx cont
 					Content: result.Result,
 				})
 			}
+			finalizeAgentWorktreeLocked(running, result)
 			if persistErr := running.persistDurableState(); persistErr != nil {
 				err = persistErr
 				running.Status = "failed"
@@ -461,6 +553,29 @@ func finishAgentExecution(running *RunningAgent, generation int64, agentCtx cont
 		return nil, fmt.Errorf("agent_runner: sub-agent execution failed: %w", err)
 	}
 	return result, nil
+}
+
+func finalizeAgentWorktreeLocked(running *RunningAgent, result *AgentExecResult) {
+	if running == nil || running.worktreeManager == nil || running.WorktreePath == "" {
+		return
+	}
+	info, err := running.worktreeManager.CleanupForAgent(running.ID)
+	if err != nil {
+		result.WorktreePath = running.WorktreePath
+		result.WorktreeBranch = running.WorktreeBranch
+		return
+	}
+	if info != nil && info.HasChanges {
+		running.WorktreePath = info.WorktreePath
+		running.WorktreeBranch = info.WorktreeBranch
+		result.WorktreePath = info.WorktreePath
+		result.WorktreeBranch = info.WorktreeBranch
+		return
+	}
+	running.WorktreePath = ""
+	running.WorktreeBranch = ""
+	result.WorktreePath = ""
+	result.WorktreeBranch = ""
 }
 
 // UpdateAgentProgress updates the pollable progress state for a running agent.
@@ -743,20 +858,22 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 	storedOpts := cloneAgentExecOptions(resumeOpts)
 	storedOpts.ResumeMessages = nil
 	running := &RunningAgent{
-		ID:            agentID,
-		Type:          "local_agent",
-		Task:          resumeOpts.Task,
-		Description:   firstNonEmpty(resumeOpts.Description, metadata.Description, resumeOpts.Task),
-		Name:          resumeOpts.Name,
-		ToolUseID:     firstNonEmpty(resumeOpts.ToolUseID, metadata.ToolUseID),
-		Status:        "running",
-		Messages:      append(cloneSchemaMessages(resumeMessages), &schema.Message{Role: schema.User, Content: resumeOpts.Task}),
-		StartedAt:     now,
-		OutputFile:    firstNonEmpty(metadata.OutputFile, r.agentOutputPathLocked(agentID)),
-		Options:       storedOpts,
-		cancel:        cancel,
-		runGeneration: 1,
-		mu:            &sync.Mutex{},
+		ID:             agentID,
+		Type:           "local_agent",
+		Task:           resumeOpts.Task,
+		Description:    firstNonEmpty(resumeOpts.Description, metadata.Description, resumeOpts.Task),
+		Name:           resumeOpts.Name,
+		ToolUseID:      firstNonEmpty(resumeOpts.ToolUseID, metadata.ToolUseID),
+		Status:         "running",
+		Messages:       append(cloneSchemaMessages(resumeMessages), &schema.Message{Role: schema.User, Content: resumeOpts.Task}),
+		StartedAt:      now,
+		OutputFile:     firstNonEmpty(metadata.OutputFile, r.agentOutputPathLocked(agentID)),
+		Options:        storedOpts,
+		WorktreePath:   metadata.WorktreePath,
+		WorktreeBranch: metadata.WorktreeBranch,
+		cancel:         cancel,
+		runGeneration:  1,
+		mu:             &sync.Mutex{},
 	}
 	r.activeAgents[agentID] = running
 	delete(r.evictedAgents, agentID)
@@ -991,18 +1108,20 @@ func (a *RunningAgent) persistDurableState() error {
 		return fmt.Errorf("persist agent transcript: flush: %w", err)
 	}
 	metadata := persistedAgentMetadata{
-		AgentID:       a.ID,
-		Name:          a.Name,
-		Description:   a.Description,
-		Task:          a.Task,
-		ToolUseID:     a.ToolUseID,
-		Status:        a.Status,
-		StartedAt:     a.StartedAt,
-		CompletedAt:   a.CompletedAt,
-		OutputFile:    a.OutputFile,
-		TranscriptDir: transcriptDir,
-		SessionID:     a.ID,
-		Options:       cloneAgentExecOptions(a.Options),
+		AgentID:        a.ID,
+		Name:           a.Name,
+		Description:    a.Description,
+		Task:           a.Task,
+		ToolUseID:      a.ToolUseID,
+		Status:         a.Status,
+		StartedAt:      a.StartedAt,
+		CompletedAt:    a.CompletedAt,
+		OutputFile:     a.OutputFile,
+		WorktreePath:   a.WorktreePath,
+		WorktreeBranch: a.WorktreeBranch,
+		TranscriptDir:  transcriptDir,
+		SessionID:      a.ID,
+		Options:        cloneAgentExecOptions(a.Options),
 	}
 	metadata.Options.ResumeMessages = nil
 	data, err := json.MarshalIndent(metadata, "", "  ")
