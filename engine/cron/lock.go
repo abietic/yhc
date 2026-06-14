@@ -24,6 +24,9 @@ func TryAcquireSchedulerLock(projectDir string) (bool, error) {
 
 	// Check existing lock
 	if info, err := readLock(lockPath); err == nil {
+		if info.PID == os.Getpid() {
+			return true, nil
+		}
 		// Check if the process is still alive
 		if isProcessAlive(info.PID) {
 			// Lock is held by a live process
