@@ -224,6 +224,7 @@ func MergeConsecutiveMessages(messages []*schema.Message) []*schema.Message {
 			} else if msg.Content != "" {
 				last.Content = msg.Content
 			}
+			mergeExtra(last, msg)
 			// Merge reasoning content.
 			if msg.ReasoningContent != "" {
 				if last.ReasoningContent != "" {
@@ -238,6 +239,18 @@ func MergeConsecutiveMessages(messages []*schema.Message) []*schema.Message {
 	}
 
 	return result
+}
+
+func mergeExtra(dst *schema.Message, src *schema.Message) {
+	if dst == nil || src == nil || len(src.Extra) == 0 {
+		return
+	}
+	if dst.Extra == nil {
+		dst.Extra = make(map[string]any, len(src.Extra))
+	}
+	for k, v := range src.Extra {
+		dst.Extra[k] = v
+	}
 }
 
 // TruncateMessageContent returns a new message with Content truncated to
