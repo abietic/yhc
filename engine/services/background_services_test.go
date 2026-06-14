@@ -38,15 +38,11 @@ func TestSessionMemoryServiceThresholdsAndPersistence(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		service.RecordToolCall(context.Background(), []string{"msg"})
 	}
-	waitForCondition(t, time.Second, func() bool { return service.GetContent() == "updated notes" })
-
-	data, err := os.ReadFile(filepath.Join(dir, "session-memory-session-1.md"))
-	if err != nil {
-		t.Fatalf("expected session memory file: %v", err)
-	}
-	if string(data) != "updated notes" {
-		t.Fatalf("unexpected persisted memory: %q", string(data))
-	}
+	memoryPath := filepath.Join(dir, "session-memory-session-1.md")
+	waitForCondition(t, time.Second, func() bool {
+		data, err := os.ReadFile(memoryPath)
+		return err == nil && string(data) == "updated notes"
+	})
 }
 
 func TestExtractMemoriesServiceWritesDailyAutoMemory(t *testing.T) {
