@@ -59,7 +59,7 @@ func TestScenarioAgentFullLifecycle(t *testing.T) {
 		ToolUseID:   "toolu_lifecycle",
 	})
 	if err != nil {
-		t.Fatalf("RunAgent failed: %v", err)
+		t.Fatalf("RunAgent failed: %v", err); return
 	}
 	if result.Result != "Task completed successfully. Found 3 issues in the codebase." {
 		t.Fatalf("unexpected result: %q", result.Result)
@@ -72,7 +72,7 @@ func TestScenarioAgentFullLifecycle(t *testing.T) {
 	}
 
 	// Phase 2: Verify lifecycle state.
-	snapshot, ok := runner.GetAgentSnapshot(result.Result[:0] + "")
+	_, _ = runner.GetAgentSnapshot(result.Result[:0] + "")
 	// Look up by name since IDs are auto-generated.
 	runner.mu.RLock()
 	var agentID string
@@ -81,7 +81,7 @@ func TestScenarioAgentFullLifecycle(t *testing.T) {
 	}
 	runner.mu.RUnlock()
 
-	snapshot, ok = runner.GetAgentSnapshot(agentID)
+	snapshot, ok := runner.GetAgentSnapshot(agentID)
 	if !ok {
 		t.Fatal("expected agent to be tracked after completion")
 	}
@@ -99,7 +99,7 @@ func TestScenarioAgentFullLifecycle(t *testing.T) {
 	accessor := NewAgentTranscriptAccess(runner)
 	view, err := accessor.GetTranscript(agentID)
 	if err != nil {
-		t.Fatalf("GetTranscript failed: %v", err)
+		t.Fatalf("GetTranscript failed: %v", err); return
 	}
 	if view.Status != "completed" {
 		t.Fatalf("expected completed in transcript view, got %q", view.Status)
@@ -114,7 +114,7 @@ func TestScenarioAgentFullLifecycle(t *testing.T) {
 	// Phase 4: Export as markdown.
 	md, err := accessor.ExportMarkdown(agentID)
 	if err != nil {
-		t.Fatalf("ExportMarkdown failed: %v", err)
+		t.Fatalf("ExportMarkdown failed: %v", err); return
 	}
 	if !strings.Contains(md, "# Agent Transcript: Fix TODOs") {
 		t.Fatalf("expected markdown header, got:\n%s", md)
@@ -154,7 +154,7 @@ func TestScenarioBackgroundForegroundTransition(t *testing.T) {
 		Name:        "analyzer",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground failed: %v", err)
+		t.Fatalf("RunAgentBackground failed: %v", err); return
 	}
 
 	select {
@@ -176,7 +176,7 @@ func TestScenarioBackgroundForegroundTransition(t *testing.T) {
 
 	// Phase 3: Move to background.
 	if err := displayState.MoveToBackground(agent.ID); err != nil {
-		t.Fatalf("MoveToBackground failed: %v", err)
+		t.Fatalf("MoveToBackground failed: %v", err); return
 	}
 	if displayState.IsForeground(agent.ID) {
 		t.Fatal("expected agent to no longer be in foreground")
@@ -209,7 +209,7 @@ func TestScenarioBackgroundForegroundTransition(t *testing.T) {
 
 	// Phase 6: Move back to foreground.
 	if err := displayState.MoveToForeground(agent.ID); err != nil {
-		t.Fatalf("MoveToForeground failed: %v", err)
+		t.Fatalf("MoveToForeground failed: %v", err); return
 	}
 	if !displayState.IsForeground(agent.ID) {
 		t.Fatal("expected agent back in foreground")
@@ -218,7 +218,7 @@ func TestScenarioBackgroundForegroundTransition(t *testing.T) {
 	// Phase 7: Subscribe to progress stream (late-joining gets buffer).
 	listener := progressStream.Subscribe(agent.ID, 50)
 	if listener == nil {
-		t.Fatal("expected non-nil listener")
+		t.Fatal("expected non-nil listener"); return
 	}
 	defer listener.Close()
 
@@ -289,7 +289,7 @@ func TestScenarioTeamParallelExecution(t *testing.T) {
 
 	result, err := teamRunner.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam failed: %v", err)
+		t.Fatalf("RunTeam failed: %v", err); return
 	}
 
 	// Verify all members completed.
@@ -356,7 +356,7 @@ func TestScenarioAgentFailureAndRetry(t *testing.T) {
 		Name:        "retry-1",
 	})
 	if err == nil {
-		t.Fatal("expected first attempt to fail")
+		t.Fatal("expected first attempt to fail"); return
 	}
 	if !strings.Contains(err.Error(), "transient error on attempt 1") {
 		t.Fatalf("unexpected error: %v", err)
@@ -376,7 +376,7 @@ func TestScenarioAgentFailureAndRetry(t *testing.T) {
 
 	view, err := accessor.GetTranscript(failedID)
 	if err != nil {
-		t.Fatalf("GetTranscript for failed agent: %v", err)
+		t.Fatalf("GetTranscript for failed agent: %v", err); return
 	}
 	if view.Status != "failed" {
 		t.Fatalf("expected failed status in transcript, got %q", view.Status)
@@ -389,7 +389,7 @@ func TestScenarioAgentFailureAndRetry(t *testing.T) {
 		Name:        "retry-2",
 	})
 	if err == nil {
-		t.Fatal("expected second attempt to fail")
+		t.Fatal("expected second attempt to fail"); return
 	}
 
 	// Attempt 3: Succeeds.
@@ -399,7 +399,7 @@ func TestScenarioAgentFailureAndRetry(t *testing.T) {
 		Name:        "retry-3",
 	})
 	if err != nil {
-		t.Fatalf("expected third attempt to succeed, got: %v", err)
+		t.Fatalf("expected third attempt to succeed, got: %v", err); return
 	}
 	if result.Result != "Success after retries" {
 		t.Fatalf("unexpected result: %q", result.Result)
@@ -454,7 +454,7 @@ func TestScenarioAgentSteeringFullCycle(t *testing.T) {
 		Name:        "steered-agent",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground failed: %v", err)
+		t.Fatalf("RunAgentBackground failed: %v", err); return
 	}
 
 	select {
@@ -478,7 +478,7 @@ func TestScenarioAgentSteeringFullCycle(t *testing.T) {
 
 	// Pause the agent.
 	if err := steering.Pause(agent.ID); err != nil {
-		t.Fatalf("Pause failed: %v", err)
+		t.Fatalf("Pause failed: %v", err); return
 	}
 	if !steering.IsPaused(agent.ID) {
 		t.Fatal("expected paused state")
@@ -495,7 +495,7 @@ func TestScenarioAgentSteeringFullCycle(t *testing.T) {
 	// Check status.
 	status, err := steering.AgentStatus(agent.ID, runner)
 	if err != nil {
-		t.Fatalf("AgentStatus failed: %v", err)
+		t.Fatalf("AgentStatus failed: %v", err); return
 	}
 	if status.SteeringState != SteeringStatePaused {
 		t.Fatalf("expected paused steering state, got %q", status.SteeringState)
@@ -503,7 +503,7 @@ func TestScenarioAgentSteeringFullCycle(t *testing.T) {
 
 	// Resume the agent.
 	if err := steering.Resume(agent.ID); err != nil {
-		t.Fatalf("Resume failed: %v", err)
+		t.Fatalf("Resume failed: %v", err); return
 	}
 	if steering.IsPaused(agent.ID) {
 		t.Fatal("expected not paused after resume")
@@ -565,7 +565,7 @@ func TestScenarioProgressStreamMultipleListeners(t *testing.T) {
 	// Subscribe listener 1 (late-joiner should get buffered events).
 	l1 := stream.Subscribe(agentID, 50)
 	if l1 == nil {
-		t.Fatal("expected non-nil listener 1")
+		t.Fatal("expected non-nil listener 1"); return
 	}
 	defer l1.Close()
 
@@ -578,7 +578,7 @@ func TestScenarioProgressStreamMultipleListeners(t *testing.T) {
 	// Subscribe listener 2 (also gets buffer).
 	l2 := stream.Subscribe(agentID, 50)
 	if l2 == nil {
-		t.Fatal("expected non-nil listener 2")
+		t.Fatal("expected non-nil listener 2"); return
 	}
 	defer l2.Close()
 
@@ -659,7 +659,7 @@ func TestScenarioTranscriptAccessWhileRunning(t *testing.T) {
 		Name:        "running-agent",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground failed: %v", err)
+		t.Fatalf("RunAgentBackground failed: %v", err); return
 	}
 
 	select {
@@ -672,7 +672,7 @@ func TestScenarioTranscriptAccessWhileRunning(t *testing.T) {
 	accessor := NewAgentTranscriptAccess(runner)
 	view, err := accessor.GetTranscript(agent.ID)
 	if err != nil {
-		t.Fatalf("GetTranscript while running failed: %v", err)
+		t.Fatalf("GetTranscript while running failed: %v", err); return
 	}
 	if !view.IsRunning {
 		t.Fatal("expected IsRunning=true while agent is executing")
@@ -688,7 +688,7 @@ func TestScenarioTranscriptAccessWhileRunning(t *testing.T) {
 	// Export markdown while running.
 	md, err := accessor.ExportMarkdown(agent.ID)
 	if err != nil {
-		t.Fatalf("ExportMarkdown while running failed: %v", err)
+		t.Fatalf("ExportMarkdown while running failed: %v", err); return
 	}
 	if !strings.Contains(md, "Agent is still running") {
 		t.Fatalf("expected running note in markdown, got:\n%s", md)
@@ -700,7 +700,7 @@ func TestScenarioTranscriptAccessWhileRunning(t *testing.T) {
 	// Access transcript after completion.
 	finalView, err := accessor.GetTranscript(agent.ID)
 	if err != nil {
-		t.Fatalf("GetTranscript after completion failed: %v", err)
+		t.Fatalf("GetTranscript after completion failed: %v", err); return
 	}
 	if finalView.IsRunning {
 		t.Fatal("expected IsRunning=false after completion")
@@ -740,7 +740,7 @@ func TestScenarioDisplayStateMultipleAgents(t *testing.T) {
 
 	// Move agent-1 to foreground (agent-3 goes to background).
 	if err := state.MoveToForeground("agent-1"); err != nil {
-		t.Fatalf("MoveToForeground agent-1 failed: %v", err)
+		t.Fatalf("MoveToForeground agent-1 failed: %v", err); return
 	}
 	if state.ForegroundAgent() != "agent-1" {
 		t.Fatalf("expected agent-1 as new foreground, got %q", state.ForegroundAgent())
@@ -752,7 +752,7 @@ func TestScenarioDisplayStateMultipleAgents(t *testing.T) {
 
 	// Move agent-1 to background.
 	if err := state.MoveToBackground("agent-1"); err != nil {
-		t.Fatalf("MoveToBackground agent-1 failed: %v", err)
+		t.Fatalf("MoveToBackground agent-1 failed: %v", err); return
 	}
 	if state.ForegroundAgent() != "" {
 		t.Fatalf("expected no foreground agent, got %q", state.ForegroundAgent())
@@ -760,12 +760,12 @@ func TestScenarioDisplayStateMultipleAgents(t *testing.T) {
 
 	// MoveToBackground on already-background is idempotent.
 	if err := state.MoveToBackground("agent-2"); err != nil {
-		t.Fatalf("MoveToBackground on background agent should be idempotent: %v", err)
+		t.Fatalf("MoveToBackground on background agent should be idempotent: %v", err); return
 	}
 
 	// Error for unknown agent.
 	if err := state.MoveToForeground("unknown"); err == nil {
-		t.Fatal("expected error for unknown agent")
+		t.Fatal("expected error for unknown agent"); return
 	}
 }
 
@@ -803,7 +803,7 @@ func TestScenarioProgressStreamBufferEviction(t *testing.T) {
 	// Late-joiner listener should receive last 5 buffered events.
 	listener := stream.Subscribe(agentID, 50)
 	if listener == nil {
-		t.Fatal("expected non-nil listener")
+		t.Fatal("expected non-nil listener"); return
 	}
 	defer listener.Close()
 
@@ -848,7 +848,7 @@ func TestScenarioTeamStopOnFailure(t *testing.T) {
 
 	result, err := teamRunner.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam failed: %v", err)
+		t.Fatalf("RunTeam failed: %v", err); return
 	}
 
 	if result.Status != "partial" {

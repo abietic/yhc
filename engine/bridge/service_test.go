@@ -22,12 +22,12 @@ func TestServiceRegistry_RegisterAndGet(t *testing.T) {
 
 	err := r.Register("test-svc", "1.0.0", []string{"cap-a", "cap-b"})
 	if err != nil {
-		t.Fatalf("Register failed: %v", err)
+		t.Fatalf("Register failed: %v", err); return
 	}
 
 	info := r.Get("test-svc")
 	if info == nil {
-		t.Fatal("Get returned nil for registered service")
+		t.Fatal("Get returned nil for registered service"); return
 	}
 	if info.Name != "test-svc" {
 		t.Errorf("Name = %q, want %q", info.Name, "test-svc")
@@ -49,7 +49,7 @@ func TestServiceRegistry_RegisterDuplicate(t *testing.T) {
 
 	err := r.Register("dup", "2.0", nil)
 	if err == nil {
-		t.Fatal("expected error on duplicate register")
+		t.Fatal("expected error on duplicate register"); return
 	}
 }
 
@@ -59,7 +59,7 @@ func TestServiceRegistry_Unregister(t *testing.T) {
 
 	err := r.Unregister("svc")
 	if err != nil {
-		t.Fatalf("Unregister failed: %v", err)
+		t.Fatalf("Unregister failed: %v", err); return
 	}
 
 	if r.Has("svc") {
@@ -74,7 +74,7 @@ func TestServiceRegistry_UnregisterRunning(t *testing.T) {
 
 	err := r.Unregister("svc")
 	if err == nil {
-		t.Fatal("expected error unregistering running service")
+		t.Fatal("expected error unregistering running service"); return
 	}
 }
 
@@ -82,7 +82,7 @@ func TestServiceRegistry_UnregisterNotFound(t *testing.T) {
 	r := NewServiceRegistry()
 	err := r.Unregister("nonexistent")
 	if err == nil {
-		t.Fatal("expected error unregistering non-existent service")
+		t.Fatal("expected error unregistering non-existent service"); return
 	}
 }
 
@@ -254,12 +254,12 @@ func TestPluginManager_RegisterAndStart(t *testing.T) {
 
 	p := &testPlugin{name: "test-plugin", version: "1.0.0", capabilities: []string{"test"}}
 	if err := pm.Register(p); err != nil {
-		t.Fatalf("Register failed: %v", err)
+		t.Fatalf("Register failed: %v", err); return
 	}
 
 	ctx := context.Background()
 	if err := pm.StartAll(ctx); err != nil {
-		t.Fatalf("StartAll failed: %v", err)
+		t.Fatalf("StartAll failed: %v", err); return
 	}
 
 	if p.startCalled.Load() != 1 {
@@ -437,7 +437,7 @@ func TestPluginManager_DependencyCycle(t *testing.T) {
 	ctx := context.Background()
 	err := pm.StartAll(ctx)
 	if err == nil {
-		t.Fatal("expected error for dependency cycle")
+		t.Fatal("expected error for dependency cycle"); return
 	}
 }
 
@@ -503,7 +503,7 @@ func TestPluginManager_RegisterDuplicate(t *testing.T) {
 
 	err := pm.Register(p)
 	if err == nil {
-		t.Fatal("expected error on duplicate plugin registration")
+		t.Fatal("expected error on duplicate plugin registration"); return
 	}
 }
 
@@ -519,7 +519,7 @@ func TestPluginManager_Unregister(t *testing.T) {
 	// Can unregister in registered state.
 	err := pm.Unregister("removable")
 	if err != nil {
-		t.Fatalf("Unregister failed: %v", err)
+		t.Fatalf("Unregister failed: %v", err); return
 	}
 
 	if pm.Registry().Has("removable") {
@@ -536,7 +536,7 @@ func TestPluginManager_Hooks(t *testing.T) {
 	handler := func() {}
 	err := pm.RegisterHook("hooker", HookTypePreTool, handler)
 	if err != nil {
-		t.Fatalf("RegisterHook failed: %v", err)
+		t.Fatalf("RegisterHook failed: %v", err); return
 	}
 
 	hooks := pm.Hooks(HookTypePreTool)
@@ -558,7 +558,7 @@ func TestPluginManager_HookUnregisteredPlugin(t *testing.T) {
 
 	err := pm.RegisterHook("nonexistent", HookTypePreTool, nil)
 	if err == nil {
-		t.Fatal("expected error registering hook for non-existent plugin")
+		t.Fatal("expected error registering hook for non-existent plugin"); return
 	}
 }
 
@@ -666,7 +666,7 @@ func TestDiscoverPlugins_InvalidJSON(t *testing.T) {
 
 	err := os.WriteFile(filepath.Join(dir, "bad.json"), []byte("not valid json{{{"), 0644)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	result := DiscoverPlugins(DiscoveryConfig{
@@ -882,13 +882,13 @@ func TestDiscoveryToPluginManager_Integration(t *testing.T) {
 
 	for _, m := range result.Manifests {
 		if err := pm.Register(NewManifestPlugin(m)); err != nil {
-			t.Fatalf("Register(%s) failed: %v", m.Name, err)
+			t.Fatalf("Register(%s) failed: %v", m.Name, err); return
 		}
 	}
 
 	ctx := context.Background()
 	if err := pm.StartAll(ctx); err != nil {
-		t.Fatalf("StartAll failed: %v", err)
+		t.Fatalf("StartAll failed: %v", err); return
 	}
 
 	for _, name := range []string{"base", "ext"} {
@@ -899,7 +899,7 @@ func TestDiscoveryToPluginManager_Integration(t *testing.T) {
 	}
 
 	if err := pm.StopAll(ctx); err != nil {
-		t.Fatalf("StopAll failed: %v", err)
+		t.Fatalf("StopAll failed: %v", err); return
 	}
 
 	for _, name := range []string{"base", "ext"} {
@@ -918,10 +918,10 @@ func writeManifest(t *testing.T, dir, filename string, m PluginManifest) {
 	t.Helper()
 	data, err := json.Marshal(m)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(dir, filename), data, 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 }
 
@@ -937,9 +937,9 @@ func writeManifestWithEnabled(t *testing.T, dir, filename string, m PluginManife
 	}
 	data, err := json.Marshal(raw)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(dir, filename), data, 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 }

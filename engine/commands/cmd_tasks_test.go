@@ -19,10 +19,10 @@ func (f fakeRuntimeSnapshotEngine) RuntimeTaskSnapshot() tools.RuntimeTaskSnapsh
 func TestExecuteTasksReportsEmptyRuntimeSnapshot(t *testing.T) {
 	result, err := executeTasks(&CommandContext{Engine: fakeRuntimeSnapshotEngine{}}, "")
 	if err != nil {
-		t.Fatalf("executeTasks returned error: %v", err)
+		t.Fatalf("executeTasks returned error: %v", err); return
 	}
 	if result == nil {
-		t.Fatal("expected command result")
+		t.Fatal("expected command result"); return
 	}
 	if !strings.Contains(result.Output, "No runtime-visible tasks.") {
 		t.Fatalf("expected empty runtime snapshot output, got %q", result.Output)
@@ -59,7 +59,7 @@ func TestExecuteTasksReportsRuntimeAgentAndLocalTaskRecords(t *testing.T) {
 		}},
 	}}}, "")
 	if err != nil {
-		t.Fatalf("executeTasks returned error: %v", err)
+		t.Fatalf("executeTasks returned error: %v", err); return
 	}
 
 	output := result.Output

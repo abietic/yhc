@@ -14,7 +14,7 @@ func TestCompactionLogRecordAndQuery(t *testing.T) {
 		t.Fatalf("expected 0 events initially, got %d", log.Count())
 	}
 	if log.Last() != nil {
-		t.Fatal("expected nil Last() on empty log")
+		t.Fatal("expected nil Last() on empty log"); return
 	}
 	if log.TotalTokensSaved() != 0 {
 		t.Fatalf("expected 0 total tokens saved, got %d", log.TotalTokensSaved())
@@ -76,7 +76,7 @@ func TestCompactionLogRecordAndQuery(t *testing.T) {
 	// Query methods
 	last := log.Last()
 	if last == nil {
-		t.Fatal("expected non-nil Last()")
+		t.Fatal("expected non-nil Last()"); return
 	}
 	if last.ID != 3 {
 		t.Fatalf("expected last event ID=3, got %d", last.ID)
@@ -220,7 +220,7 @@ func TestCompactionLogMarshalJSON(t *testing.T) {
 
 	data, err := log.MarshalJSON()
 	if err != nil {
-		t.Fatalf("MarshalJSON error: %v", err)
+		t.Fatalf("MarshalJSON error: %v", err); return
 	}
 
 	var decoded struct {
@@ -228,7 +228,7 @@ func TestCompactionLogMarshalJSON(t *testing.T) {
 		Count  int               `json:"count"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("unmarshal error: %v", err)
+		t.Fatalf("unmarshal error: %v", err); return
 	}
 	if decoded.Count != 1 {
 		t.Fatalf("expected count=1, got %d", decoded.Count)

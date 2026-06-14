@@ -13,7 +13,7 @@ func TestCheckConnectivity_Reachable(t *testing.T) {
 	// Create a mock server that returns 200 OK.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"models":[]}`))
+		_, _ = w.Write([]byte(`{"models":[]}`))
 	}))
 	defer server.Close()
 
@@ -42,7 +42,7 @@ func TestCheckConnectivity_Reachable(t *testing.T) {
 func TestCheckConnectivity_AuthFailed(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte(`{"error":"invalid_api_key"}`))
+		_, _ = w.Write([]byte(`{"error":"invalid_api_key"}`))
 	}))
 	defer server.Close()
 

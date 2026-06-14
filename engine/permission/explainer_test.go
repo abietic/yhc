@@ -73,10 +73,10 @@ func TestGenerateExplanationUsesForcedStructuredToolCall(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("GenerateExplanation returned error: %v", err)
+		t.Fatalf("GenerateExplanation returned error: %v", err); return
 	}
 	if explanation == nil {
-		t.Fatal("expected explanation result")
+		t.Fatal("expected explanation result"); return
 	}
 	if explanation.RiskLevel != RiskLevelLow {
 		t.Fatalf("expected LOW risk level, got %#v", explanation)
@@ -123,13 +123,13 @@ func TestGenerateExplanationUsesForcedStructuredToolCall(t *testing.T) {
 
 	common := model.GetCommonOptions(nil, chatModel.streamOptions...)
 	if common.Model == nil || *common.Model != "main-loop-model" {
-		t.Fatalf("expected helper model override, got %#v", common.Model)
+		t.Fatalf("expected helper model override, got %#v", common.Model); return
 	}
 	if common.MaxTokens == nil || *common.MaxTokens != defaultExplainerMaxTokens {
-		t.Fatalf("expected default explainer max tokens, got %#v", common.MaxTokens)
+		t.Fatalf("expected default explainer max tokens, got %#v", common.MaxTokens); return
 	}
 	if common.ToolChoice == nil || *common.ToolChoice != schema.ToolChoiceForced {
-		t.Fatalf("expected forced tool choice, got %#v", common.ToolChoice)
+		t.Fatalf("expected forced tool choice, got %#v", common.ToolChoice); return
 	}
 	if len(common.AllowedToolNames) != 1 || common.AllowedToolNames[0] != explainCommandToolName {
 		t.Fatalf("expected named tool forcing for explainer tool, got %#v", common.AllowedToolNames)
@@ -155,10 +155,10 @@ func TestGenerateExplanationRejectsInvalidStructuredOutput(t *testing.T) {
 		ToolInput: map[string]any{"command": "pwd"},
 	})
 	if err == nil {
-		t.Fatal("expected invalid structured output error")
+		t.Fatal("expected invalid structured output error"); return
 	}
 	if explanation != nil {
-		t.Fatalf("expected nil explanation on invalid output, got %#v", explanation)
+		t.Fatalf("expected nil explanation on invalid output, got %#v", explanation); return
 	}
 	if !strings.Contains(err.Error(), "invalid risk level") {
 		t.Fatalf("unexpected error: %v", err)

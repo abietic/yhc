@@ -25,7 +25,7 @@ func TestExecuteTool_WithExecuteFunc(t *testing.T) {
 		},
 		Execute: func(input string) (string, error) {
 			var args map[string]string
-			json.Unmarshal([]byte(input), &args)
+			_ = json.Unmarshal([]byte(input), &args)
 			return "echo: " + args["text"], nil
 		},
 	}
@@ -39,7 +39,7 @@ func TestExecuteTool_WithExecuteFunc(t *testing.T) {
 
 	result, err := executeTool(context.Background(), impl, req)
 	if err != nil {
-		t.Fatalf("executeTool returned error: %v", err)
+		t.Fatalf("executeTool returned error: %v", err); return
 	}
 	if result.IsError {
 		t.Fatal("expected successful result")
@@ -81,7 +81,7 @@ func TestExecuteTool_WithExecuteCtxFunc(t *testing.T) {
 
 	result, err := executeTool(context.Background(), impl, req)
 	if err != nil {
-		t.Fatalf("executeTool returned error: %v", err)
+		t.Fatalf("executeTool returned error: %v", err); return
 	}
 	if result.IsError {
 		t.Fatal("expected successful result")
@@ -109,7 +109,7 @@ func TestExecuteTool_NoExecuteFunction(t *testing.T) {
 
 	result, err := executeTool(context.Background(), impl, req)
 	if err != nil {
-		t.Fatalf("executeTool returned unexpected error: %v", err)
+		t.Fatalf("executeTool returned unexpected error: %v", err); return
 	}
 	if !result.IsError {
 		t.Fatal("expected IsError for tool without execute function")
@@ -141,7 +141,7 @@ func TestExecuteTool_ExecuteReturnsError(t *testing.T) {
 
 	result, err := executeTool(context.Background(), impl, req)
 	if err != nil {
-		t.Fatalf("executeTool should not return error from tool failures: %v", err)
+		t.Fatalf("executeTool should not return error from tool failures: %v", err); return
 	}
 	if !result.IsError {
 		t.Fatal("expected IsError when tool returns error")
@@ -170,7 +170,7 @@ func TestExecuteTool_NilArguments(t *testing.T) {
 
 	result, err := executeTool(context.Background(), impl, req)
 	if err != nil {
-		t.Fatalf("executeTool returned error: %v", err)
+		t.Fatalf("executeTool returned error: %v", err); return
 	}
 	if result.IsError {
 		t.Fatal("expected successful result")
@@ -206,7 +206,7 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 			var args struct {
 				Text string `json:"text"`
 			}
-			json.Unmarshal([]byte(input), &args)
+			_ = json.Unmarshal([]byte(input), &args)
 			return "echo: " + args.Text, nil
 		},
 	})
@@ -265,7 +265,7 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 		}
 
 		if info.ParamsOneOf != nil {
-			jsonSchema, err := info.ParamsOneOf.ToJSONSchema()
+			jsonSchema, err := info.ToJSONSchema()
 			if err == nil && jsonSchema != nil {
 				data, err := json.Marshal(jsonSchema)
 				if err == nil {
@@ -306,7 +306,7 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 
 	_, err := server.Connect(context.Background(), serverTransport, nil)
 	if err != nil {
-		t.Fatalf("server connect failed: %v", err)
+		t.Fatalf("server connect failed: %v", err); return
 	}
 
 	client := sdkmcp.NewClient(&sdkmcp.Implementation{
@@ -316,16 +316,16 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 
 	session, err := client.Connect(context.Background(), clientTransport, nil)
 	if err != nil {
-		t.Fatalf("client connect failed: %v", err)
+		t.Fatalf("client connect failed: %v", err); return
 	}
-	defer session.Close()
+	defer session.Close() //nolint:errcheck
 
 	// Test: List tools — hidden tool should not appear
 	t.Run("ListTools_ExcludesHidden", func(t *testing.T) {
 		var toolNames []string
 		for tool, err := range session.Tools(context.Background(), &sdkmcp.ListToolsParams{}) {
 			if err != nil {
-				t.Fatalf("tools/list failed: %v", err)
+				t.Fatalf("tools/list failed: %v", err); return
 			}
 			toolNames = append(toolNames, tool.Name)
 		}
@@ -357,7 +357,7 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 			Arguments: map[string]any{"text": "world"},
 		})
 		if err != nil {
-			t.Fatalf("CallTool failed: %v", err)
+			t.Fatalf("CallTool failed: %v", err); return
 		}
 		if result.IsError {
 			t.Fatal("expected successful result")
@@ -381,7 +381,7 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 			Name: "test_read",
 		})
 		if err != nil {
-			t.Fatalf("CallTool failed: %v", err)
+			t.Fatalf("CallTool failed: %v", err); return
 		}
 		if result.IsError {
 			t.Fatal("expected successful result")
@@ -398,7 +398,7 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 			Name: "test_delete",
 		})
 		if err != nil {
-			t.Fatalf("CallTool failed: %v", err)
+			t.Fatalf("CallTool failed: %v", err); return
 		}
 		if result.IsError {
 			t.Fatal("expected successful result")
@@ -414,7 +414,7 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 		var echoTool *sdkmcp.Tool
 		for tool, err := range session.Tools(context.Background(), &sdkmcp.ListToolsParams{}) {
 			if err != nil {
-				t.Fatalf("tools/list failed: %v", err)
+				t.Fatalf("tools/list failed: %v", err); return
 			}
 			if tool.Name == "test_echo" {
 				echoTool = tool
@@ -423,14 +423,14 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 		}
 
 		if echoTool == nil {
-			t.Fatal("test_echo tool not found")
+			t.Fatal("test_echo tool not found"); return
 		}
 		if echoTool.Description != "Echoes the provided text" {
 			t.Fatalf("unexpected description: %q", echoTool.Description)
 		}
 		// The input schema should have been set
 		if echoTool.InputSchema == nil {
-			t.Fatal("expected InputSchema to be set for test_echo")
+			t.Fatal("expected InputSchema to be set for test_echo"); return
 		}
 	})
 
@@ -440,7 +440,7 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 		var deleteTool *sdkmcp.Tool
 		for tool, err := range session.Tools(context.Background(), &sdkmcp.ListToolsParams{}) {
 			if err != nil {
-				t.Fatalf("tools/list failed: %v", err)
+				t.Fatalf("tools/list failed: %v", err); return
 			}
 			switch tool.Name {
 			case "test_read":
@@ -451,21 +451,21 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 		}
 
 		if readTool == nil || deleteTool == nil {
-			t.Fatal("expected both test_read and test_delete tools")
+			t.Fatal("expected both test_read and test_delete tools"); return
 		}
 
 		if readTool.Annotations == nil {
-			t.Fatal("expected annotations on test_read")
+			t.Fatal("expected annotations on test_read"); return
 		}
 		if !readTool.Annotations.ReadOnlyHint {
 			t.Fatal("expected ReadOnlyHint=true on test_read")
 		}
 
 		if deleteTool.Annotations == nil {
-			t.Fatal("expected annotations on test_delete")
+			t.Fatal("expected annotations on test_delete"); return
 		}
 		if deleteTool.Annotations.DestructiveHint == nil || !*deleteTool.Annotations.DestructiveHint {
-			t.Fatal("expected DestructiveHint=true on test_delete")
+			t.Fatal("expected DestructiveHint=true on test_delete"); return
 		}
 	})
 }

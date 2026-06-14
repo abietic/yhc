@@ -15,7 +15,7 @@ import (
 func TestNewNotificationDispatcher(t *testing.T) {
 	d := NewNotificationDispatcher()
 	if d == nil {
-		t.Fatal("expected non-nil dispatcher")
+		t.Fatal("expected non-nil dispatcher"); return
 	}
 	if d.HasHandlers(NotificationProgress) {
 		t.Fatal("expected no handlers initially")
@@ -310,7 +310,7 @@ func TestMCPClient_Notifications_ReturnsDispatcher(t *testing.T) {
 
 	dispatcher := client.Notifications()
 	if dispatcher == nil {
-		t.Fatal("expected non-nil notification dispatcher")
+		t.Fatal("expected non-nil notification dispatcher"); return
 	}
 
 	// Should be the same instance on repeated calls.

@@ -61,7 +61,7 @@ func TestExecuteToolCallCarriesEffectivePermissionMode(t *testing.T) {
 	}, nil)
 
 	if outcome == nil || outcome.Result == nil {
-		t.Fatal("executeToolCall returned no result")
+		t.Fatal("executeToolCall returned no result"); return
 	}
 	if inherited != string(permission.ModeBypassPermissions) {
 		t.Fatalf("inherited permission mode = %q, want %q", inherited, permission.ModeBypassPermissions)
@@ -634,14 +634,14 @@ func TestQueryEngineEmitsClassifierStatusOnlyWhenAutoModeClassifierReports(t *te
 	}, func(evt QueryEvent) {
 		if evt.Type == EventClassifierStatus && evt.ClassifierStatus != nil {
 			if evt.ClassifierStatus.ToolUseID != "call_classifier_1" || evt.ClassifierStatus.ToolName != "Bash" {
-				t.Fatalf("unexpected classifier status identity: %#v", evt.ClassifierStatus)
+				t.Fatalf("unexpected classifier status identity: %#v", evt.ClassifierStatus); return
 			}
 			statuses = append(statuses, *evt.ClassifierStatus)
 		}
 	})
 
 	if outcome == nil || outcome.Result == nil {
-		t.Fatalf("expected tool outcome, got %#v", outcome)
+		t.Fatalf("expected tool outcome, got %#v", outcome); return
 	}
 	want := []ClassifierStatusPhase{ClassifierStatusChecking, ClassifierStatusCompleted, ClassifierStatusCleared}
 	if len(statuses) != len(want) {
@@ -690,7 +690,7 @@ func TestQueryEngineDoesNotEmitClassifierStatusForGenericAutoModeCallback(t *tes
 	})
 
 	if outcome == nil || outcome.Result == nil {
-		t.Fatalf("expected tool outcome, got %#v", outcome)
+		t.Fatalf("expected tool outcome, got %#v", outcome); return
 	}
 	if classifierEvents != 0 {
 		t.Fatalf("expected generic permission callback to emit no classifier status, got %d", classifierEvents)
@@ -724,7 +724,7 @@ func TestQueryEngineDoesNotEmitClassifierStatusForAutoModeFastPaths(t *testing.T
 	})
 
 	if outcome == nil || outcome.Result == nil {
-		t.Fatalf("expected tool outcome, got %#v", outcome)
+		t.Fatalf("expected tool outcome, got %#v", outcome); return
 	}
 	if classifierEvents != 0 {
 		t.Fatalf("expected no classifier status events on safe fast path, got %d", classifierEvents)

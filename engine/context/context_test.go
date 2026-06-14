@@ -37,7 +37,7 @@ func TestComposeBaseSystemPromptOmitsRuntimeContext(t *testing.T) {
 func TestAppendSystemContextAppendsInlineContext(t *testing.T) {
 	msg := AppendSystemContext(&schema.Message{Role: schema.System, Content: "Base prompt."}, map[string]string{"gitStatus": "clean", "shell": "bash"})
 	if msg == nil {
-		t.Fatal("expected system prompt")
+		t.Fatal("expected system prompt"); return
 	}
 	for _, want := range []string{"Base prompt.", "gitStatus: clean", "shell: bash"} {
 		if !strings.Contains(msg.Content, want) {
@@ -57,7 +57,7 @@ func TestPrependUserContextPrependsMetaReminderOutsideTestEnv(t *testing.T) {
 		t.Fatalf("expected prepended reminder to be user-role, got %#v", withContext[0])
 	}
 	if withContext[0].Extra == nil || withContext[0].Extra["is_meta"] != true {
-		t.Fatalf("expected prepended reminder to be meta, got %#v", withContext[0].Extra)
+		t.Fatalf("expected prepended reminder to be meta, got %#v", withContext[0].Extra); return
 	}
 	for _, want := range []string{"<system-reminder>", "# cwd", "/tmp/project"} {
 		if !strings.Contains(withContext[0].Content, want) {

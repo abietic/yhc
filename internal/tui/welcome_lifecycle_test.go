@@ -101,7 +101,7 @@ func TestWelcomeEmptySubmitDoesNotDismiss(t *testing.T) {
 
 	cmd := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd != nil {
-		t.Fatal("empty enter returned unexpected command")
+		t.Fatal("empty enter returned unexpected command"); return
 	}
 	if app.state != StateWelcome {
 		t.Fatalf("state after empty enter = %v, want welcome", app.state)
@@ -117,7 +117,7 @@ func TestWelcomeFirstNormalSubmitTransitionsToChat(t *testing.T) {
 
 	cmd := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd != nil {
-		t.Fatal("normal submit should not return a command without an engine")
+		t.Fatal("normal submit should not return a command without an engine"); return
 	}
 	if app.state != StateChat {
 		t.Fatalf("state after normal submit = %v, want chat", app.state)
@@ -138,7 +138,7 @@ func TestWelcomeFirstSlashSubmitTransitionsToChat(t *testing.T) {
 
 	cmd := app.sendMessage()
 	if cmd != nil {
-		t.Fatal("slash submit should not return a command without an engine")
+		t.Fatal("slash submit should not return a command without an engine"); return
 	}
 	if app.state != StateChat {
 		t.Fatalf("state after slash submit = %v, want chat", app.state)
@@ -159,7 +159,7 @@ func TestWelcomeFirstShellSubmitTransitionsToChat(t *testing.T) {
 
 	cmd := app.sendMessage()
 	if cmd == nil {
-		t.Fatal("shell submit did not return shell command")
+		t.Fatal("shell submit did not return shell command"); return
 	}
 	if app.state != StateChat {
 		t.Fatalf("state after shell submit = %v, want chat", app.state)
@@ -224,18 +224,18 @@ func TestWelcomeFileHintsRenderAfterCommandSelection(t *testing.T) {
 
 	wd, err := os.Getwd()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	tmp := t.TempDir()
 	if err := os.WriteFile(filepath.Join(tmp, "alpha.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.Chdir(tmp); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	defer func() {
 		if err := os.Chdir(wd); err != nil {
-			t.Fatalf("restore cwd: %v", err)
+			t.Fatalf("restore cwd: %v", err); return
 		}
 	}()
 

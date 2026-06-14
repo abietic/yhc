@@ -19,8 +19,8 @@ func TestNewChatModelUnknownProvider(t *testing.T) {
 
 func TestNewChatModelMissingAPIKey(t *testing.T) {
 	// Clear env vars so we test the "no key" path, not an ambient PROV_API_KEY.
-	os.Unsetenv("PROV_API_KEY")
-	os.Unsetenv("PROV_MODEL")
+	_ = os.Unsetenv("PROV_API_KEY")
+	_ = os.Unsetenv("PROV_MODEL")
 	ctx := context.Background()
 	providers := []Provider{
 		ProviderAgenticDeepSeek,
@@ -41,7 +41,7 @@ func TestNewChatModelMissingAPIKey(t *testing.T) {
 }
 
 func TestNewChatModelDefaultProvider(t *testing.T) {
-	os.Unsetenv("PROV_API_KEY")
+	_ = os.Unsetenv("PROV_API_KEY")
 	ctx := context.Background()
 	// Default is agenticdeepseek — should fail without API key
 	_, err := NewChatModel(ctx, Config{Model: "test-model"})
@@ -342,7 +342,7 @@ func TestAssistantReasoningRoundTripPreservesMultiContent(t *testing.T) {
 		t.Fatalf("expected first output part to be reasoning, got %q", roundTrip.AssistantGenMultiContent[0].Type)
 	}
 	if roundTrip.AssistantGenMultiContent[0].Reasoning == nil || roundTrip.AssistantGenMultiContent[0].Reasoning.Signature != "sig_123" {
-		t.Fatalf("expected reasoning signature to survive round trip, got %#v", roundTrip.AssistantGenMultiContent[0].Reasoning)
+		t.Fatalf("expected reasoning signature to survive round trip, got %#v", roundTrip.AssistantGenMultiContent[0].Reasoning); return
 	}
 	if roundTrip.AssistantGenMultiContent[1].Type != schema.ChatMessagePartTypeText || roundTrip.AssistantGenMultiContent[1].Text != "Final answer" {
 		t.Fatalf("expected text output part to survive round trip, got %#v", roundTrip.AssistantGenMultiContent[1])
@@ -356,10 +356,10 @@ func TestNormalizeAgenticOptionsConvertsGenericToolChoice(t *testing.T) {
 	opts := normalizeAgenticOptions([]model.Option{model.WithToolChoice(schema.ToolChoiceForced)})
 	common := model.GetCommonOptions(nil, opts...)
 	if common.ToolChoice != nil {
-		t.Fatalf("expected generic tool-choice option to be replaced for agentic providers, got %#v", common.ToolChoice)
+		t.Fatalf("expected generic tool-choice option to be replaced for agentic providers, got %#v", common.ToolChoice); return
 	}
 	if common.AgenticToolChoice == nil || common.AgenticToolChoice.Type != schema.ToolChoiceForced {
-		t.Fatalf("expected forced agentic tool choice, got %#v", common.AgenticToolChoice)
+		t.Fatalf("expected forced agentic tool choice, got %#v", common.AgenticToolChoice); return
 	}
 	if len(common.AllowedToolNames) != 0 {
 		t.Fatalf("expected allowed tool names to be cleared after conversion, got %#v", common.AllowedToolNames)
@@ -370,16 +370,16 @@ func TestNormalizeAgenticOptionsConvertsNamedToolChoiceConstraint(t *testing.T) 
 	opts := normalizeAgenticOptions([]model.Option{model.WithToolChoice(schema.ToolChoiceForced, "explain_command")})
 	common := model.GetCommonOptions(nil, opts...)
 	if common.AgenticToolChoice == nil || common.AgenticToolChoice.Type != schema.ToolChoiceForced {
-		t.Fatalf("expected forced agentic tool choice, got %#v", common.AgenticToolChoice)
+		t.Fatalf("expected forced agentic tool choice, got %#v", common.AgenticToolChoice); return
 	}
 	if common.AgenticToolChoice.Forced == nil || len(common.AgenticToolChoice.Forced.Tools) != 1 {
-		t.Fatalf("expected single forced allowed-tool entry, got %#v", common.AgenticToolChoice)
+		t.Fatalf("expected single forced allowed-tool entry, got %#v", common.AgenticToolChoice); return
 	}
 	if common.AgenticToolChoice.Forced.Tools[0].FunctionName != "explain_command" {
 		t.Fatalf("expected forced tool explain_command, got %#v", common.AgenticToolChoice.Forced.Tools[0])
 	}
 	if common.ToolChoice != nil || len(common.AllowedToolNames) != 0 {
-		t.Fatalf("expected chat-model tool-choice options to be stripped after conversion, got toolChoice=%#v allowed=%#v", common.ToolChoice, common.AllowedToolNames)
+		t.Fatalf("expected chat-model tool-choice options to be stripped after conversion, got toolChoice=%#v allowed=%#v", common.ToolChoice, common.AllowedToolNames); return
 	}
 }
 
@@ -394,6 +394,6 @@ func TestNormalizeAgenticOptionsPreservesExistingAgenticToolChoice(t *testing.T)
 		t.Fatalf("expected existing agentic tool choice to win, got %#v", common.AgenticToolChoice)
 	}
 	if common.ToolChoice == nil || *common.ToolChoice != schema.ToolChoiceForced {
-		t.Fatalf("expected original chat-model tool choice to remain when agentic choice already exists, got %#v", common.ToolChoice)
+		t.Fatalf("expected original chat-model tool choice to remain when agentic choice already exists, got %#v", common.ToolChoice); return
 	}
 }

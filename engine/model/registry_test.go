@@ -165,7 +165,7 @@ func TestDefaultRegistry_Lookup(t *testing.T) {
 				return
 			}
 			if entry == nil {
-				t.Fatalf("Lookup(%q) returned nil", tt.modelID)
+				t.Fatalf("Lookup(%q) returned nil", tt.modelID); return
 			}
 			if entry.DisplayName != tt.wantDisplay {
 				t.Errorf("Lookup(%q).DisplayName = %q, want %q", tt.modelID, entry.DisplayName, tt.wantDisplay)
@@ -179,7 +179,7 @@ func TestDefaultRegistry_Lookup_Alias(t *testing.T) {
 	// "claude-opus-4" is an alias for "claude-opus-4-20250514"
 	entry := reg.Lookup("claude-opus-4")
 	if entry == nil {
-		t.Fatal("Lookup via alias should find the model")
+		t.Fatal("Lookup via alias should find the model"); return
 	}
 	if entry.ModelID != "claude-opus-4-20250514" {
 		t.Errorf("expected modelID claude-opus-4-20250514, got %q", entry.ModelID)
@@ -206,7 +206,7 @@ func TestDefaultRegistry_EntryCapabilities(t *testing.T) {
 	// Verify a specific known model's capabilities.
 	entry := reg.Lookup("claude-opus-4-6")
 	if entry == nil {
-		t.Fatal("claude-opus-4-6 not found")
+		t.Fatal("claude-opus-4-6 not found"); return
 	}
 	if !entry.SupportsThinking {
 		t.Error("claude-opus-4-6 should support thinking")

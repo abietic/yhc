@@ -46,10 +46,10 @@ func TestRunPreHooksPermissionRulesDenyAndAskBlockBeforeHooks(t *testing.T) {
 				ToolInput: map[string]any{"command": "rm -rf /tmp/project"},
 			})
 			if err != nil {
-				t.Fatalf("RunPreHooks returned error: %v", err)
+				t.Fatalf("RunPreHooks returned error: %v", err); return
 			}
 			if result == nil || result.Allowed {
-				t.Fatalf("expected blocked result, got %#v", result)
+				t.Fatalf("expected blocked result, got %#v", result); return
 			}
 			if result.Reason != tt.wantReason {
 				t.Fatalf("reason = %q, want %q", result.Reason, tt.wantReason)
@@ -88,10 +88,10 @@ func TestRunPreHooksChainsModifiedInputAndSkipExecution(t *testing.T) {
 		ToolInput: map[string]any{"command": "original"},
 	})
 	if err != nil {
-		t.Fatalf("RunPreHooks returned error: %v", err)
+		t.Fatalf("RunPreHooks returned error: %v", err); return
 	}
 	if result == nil || !result.Allowed || !result.SkipExecution {
-		t.Fatalf("expected allowed skip result, got %#v", result)
+		t.Fatalf("expected allowed skip result, got %#v", result); return
 	}
 	if secondSaw != "echo from first hook" {
 		t.Fatalf("second hook saw %q", secondSaw)
@@ -118,10 +118,10 @@ func TestRunPreHooksDenyWinsAndPreservesPreviousModification(t *testing.T) {
 		ToolInput: map[string]any{"file_path": "/tmp/original"},
 	})
 	if err != nil {
-		t.Fatalf("RunPreHooks returned error: %v", err)
+		t.Fatalf("RunPreHooks returned error: %v", err); return
 	}
 	if result == nil || result.Allowed || result.Reason != "blocked by policy" {
-		t.Fatalf("unexpected deny result: %#v", result)
+		t.Fatalf("unexpected deny result: %#v", result); return
 	}
 	if got := result.ModifiedInput["file_path"]; got != "/tmp/safe" {
 		t.Fatalf("expected prior modified input to be preserved, got %#v", result.ModifiedInput)
@@ -136,7 +136,7 @@ func TestRunPreHooksPropagatesHookError(t *testing.T) {
 
 	_, err := runner.RunPreHooks(context.Background(), &ToolHookContext{ToolName: "Read"})
 	if err == nil || !strings.Contains(err.Error(), "pre-hook error: hook exploded") {
-		t.Fatalf("expected wrapped pre-hook error, got %v", err)
+		t.Fatalf("expected wrapped pre-hook error, got %v", err); return
 	}
 }
 
@@ -161,10 +161,10 @@ func TestRunPostHooksChainsOutputAndAbort(t *testing.T) {
 
 	result, err := runner.RunPostHooks(context.Background(), &ToolHookContext{ToolName: "Read"}, "raw output")
 	if err != nil {
-		t.Fatalf("RunPostHooks returned error: %v", err)
+		t.Fatalf("RunPostHooks returned error: %v", err); return
 	}
 	if result == nil || result.ModifiedOutput != "final output" || !result.ShouldAbort || result.AbortReason != "post hook requested stop" {
-		t.Fatalf("unexpected post-hook result: %#v", result)
+		t.Fatalf("unexpected post-hook result: %#v", result); return
 	}
 }
 
@@ -176,20 +176,20 @@ func TestRunPostHooksPropagatesHookError(t *testing.T) {
 
 	_, err := runner.RunPostHooks(context.Background(), &ToolHookContext{ToolName: "Bash"}, "output")
 	if err == nil || !strings.Contains(err.Error(), "post-hook error: post failed") {
-		t.Fatalf("expected wrapped post-hook error, got %v", err)
+		t.Fatalf("expected wrapped post-hook error, got %v", err); return
 	}
 }
 
 func TestTryParseModifiedInput(t *testing.T) {
 	parsed := tryParseModifiedInput(`{"command":"echo hi","timeout":3}`)
 	if parsed == nil || parsed["command"] != "echo hi" || parsed["timeout"].(float64) != 3 {
-		t.Fatalf("unexpected parsed input: %#v", parsed)
+		t.Fatalf("unexpected parsed input: %#v", parsed); return
 	}
 
 	if got := tryParseModifiedInput("not json"); got != nil {
-		t.Fatalf("expected non-JSON output to be ignored, got %#v", got)
+		t.Fatalf("expected non-JSON output to be ignored, got %#v", got); return
 	}
 	if got := tryParseModifiedInput(`["not","object"]`); got != nil {
-		t.Fatalf("expected non-object JSON output to be ignored, got %#v", got)
+		t.Fatalf("expected non-object JSON output to be ignored, got %#v", got); return
 	}
 }

@@ -94,7 +94,7 @@ func TestScenarioMultiTurnConversationWithToolCalls(t *testing.T) {
 
 	// Verify TurnTracker was used (via debugEventValidator turn count)
 	if debugEventValidator == nil {
-		t.Fatal("expected debugEventValidator to be set")
+		t.Fatal("expected debugEventValidator to be set"); return
 	}
 	if debugEventValidator.TurnCount() != 4 {
 		t.Errorf("expected event validator to observe 4 turns, got %d", debugEventValidator.TurnCount())
@@ -374,7 +374,7 @@ func TestScenarioMaxTurnsReachedEmitsNotificationAndStops(t *testing.T) {
 	}
 	// Max turns event should have been emitted
 	if maxTurnsEvent == nil {
-		t.Fatal("expected max_turns_reached event to be emitted")
+		t.Fatal("expected max_turns_reached event to be emitted"); return
 	}
 	if maxTurnsEvent.MaxTurns != 3 {
 		t.Errorf("expected MaxTurns=3, got %d", maxTurnsEvent.MaxTurns)
@@ -526,7 +526,7 @@ func TestScenarioEventOrderValidatorNoViolationsOnNormalRun(t *testing.T) {
 
 	// The event validator should have observed events without violations
 	if debugEventValidator == nil {
-		t.Fatal("expected debugEventValidator to be set after query")
+		t.Fatal("expected debugEventValidator to be set after query"); return
 	}
 	if debugEventValidator.HasViolations() {
 		for _, v := range debugEventValidator.Violations() {
@@ -556,10 +556,10 @@ func TestScenarioCancellationChainProvidesIsolatedToolContexts(t *testing.T) {
 
 	// Both should be active
 	if tool1Ctx.Err() != nil {
-		t.Fatal("expected tool-1 context to be active")
+		t.Fatal("expected tool-1 context to be active"); return
 	}
 	if tool2Ctx.Err() != nil {
-		t.Fatal("expected tool-2 context to be active")
+		t.Fatal("expected tool-2 context to be active"); return
 	}
 
 	// Cancel tool-1 only
@@ -646,7 +646,7 @@ func TestScenarioTurnTrackerStateAfterMultiTurnQuery(t *testing.T) {
 	// ToMaxTurnsInfo should return info for blocked advance
 	info := result3.ToMaxTurnsInfo()
 	if info == nil {
-		t.Fatal("expected ToMaxTurnsInfo to return non-nil for blocked advance")
+		t.Fatal("expected ToMaxTurnsInfo to return non-nil for blocked advance"); return
 	}
 	if info.MaxTurns != 3 {
 		t.Errorf("expected MaxTurns=3, got %d", info.MaxTurns)

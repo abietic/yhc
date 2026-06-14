@@ -40,7 +40,7 @@ func TestProcessStreamAggregatesToolCallChunks(t *testing.T) {
 		yielded++
 	})
 	if err != nil {
-		t.Fatalf("ProcessStream returned error: %v", err)
+		t.Fatalf("ProcessStream returned error: %v", err); return
 	}
 	if yielded != 4 {
 		t.Fatalf("expected 4 yielded chunks, got %d", yielded)
@@ -93,7 +93,7 @@ func TestProcessStreamAggregatesAssistantMultiContent(t *testing.T) {
 
 	result, err := ProcessStream(context.Background(), sr, nil, func(QueryEvent) {})
 	if err != nil {
-		t.Fatalf("ProcessStream returned error: %v", err)
+		t.Fatalf("ProcessStream returned error: %v", err); return
 	}
 	if len(result.AssistantMessages) != 1 {
 		t.Fatalf("expected 1 finalized assistant message, got %d", len(result.AssistantMessages))
@@ -109,7 +109,7 @@ func TestProcessStreamAggregatesAssistantMultiContent(t *testing.T) {
 		t.Fatalf("expected 2 assistant output parts, got %d", len(final.AssistantGenMultiContent))
 	}
 	if final.AssistantGenMultiContent[0].Reasoning == nil || final.AssistantGenMultiContent[0].Reasoning.Signature != "sig" {
-		t.Fatalf("expected reasoning signature to survive stream aggregation, got %#v", final.AssistantGenMultiContent[0])
+		t.Fatalf("expected reasoning signature to survive stream aggregation, got %#v", final.AssistantGenMultiContent[0]); return
 	}
 }
 
@@ -155,7 +155,7 @@ func TestProcessStreamTracksAndDrainsStreamingToolResultsInOrder(t *testing.T) {
 		}
 	})
 	if err != nil {
-		t.Fatalf("ProcessStream returned error: %v", err)
+		t.Fatalf("ProcessStream returned error: %v", err); return
 	}
 	if len(yieldedToolResults) != 2 {
 		t.Fatalf("expected 2 streamed tool results, got %d", len(yieldedToolResults))
@@ -193,7 +193,7 @@ func TestProcessStreamAbortDrainsSyntheticToolResults(t *testing.T) {
 		}
 	})
 	if err != nil {
-		t.Fatalf("ProcessStream returned error: %v", err)
+		t.Fatalf("ProcessStream returned error: %v", err); return
 	}
 	if len(yieldedToolResults) != 1 {
 		t.Fatalf("expected 1 synthetic tool result, got %d", len(yieldedToolResults))
@@ -202,7 +202,7 @@ func TestProcessStreamAbortDrainsSyntheticToolResults(t *testing.T) {
 		t.Fatalf("expected interruption content, got %q", yieldedToolResults[0].Content)
 	}
 	if yieldedToolResults[0].Extra == nil || yieldedToolResults[0].Extra["is_error"] != true {
-		t.Fatalf("expected interrupted tool result to be marked as error, got %#v", yieldedToolResults[0].Extra)
+		t.Fatalf("expected interrupted tool result to be marked as error, got %#v", yieldedToolResults[0].Extra); return
 	}
 	if len(result.ToolResults) != 1 {
 		t.Fatalf("expected 1 collected synthetic tool result, got %d", len(result.ToolResults))

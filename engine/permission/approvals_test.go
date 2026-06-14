@@ -19,11 +19,11 @@ func TestSessionApprovalsAreNotPersisted(t *testing.T) {
 	tracker.Approve(ApprovalKey{ToolName: "Bash", CommandPattern: "go test ./...", ExactCommand: true}, "user", true)
 	path := filepath.Join(t.TempDir(), "approvals.json")
 	if err := tracker.SaveTo(path); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if string(data) != "null" {
 		t.Fatalf("session approval leaked to disk: %s", data)

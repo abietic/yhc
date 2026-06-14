@@ -38,7 +38,7 @@ func TestConfigLoadingJSONToRegistration(t *testing.T) {
 
 	cfg, err := ParseHooksConfig([]byte(configJSON))
 	if err != nil {
-		t.Fatalf("ParseHooksConfig: %v", err)
+		t.Fatalf("ParseHooksConfig: %v", err); return
 	}
 
 	if len(cfg.Events) != 2 {
@@ -65,7 +65,7 @@ func TestConfigLoadingSkipsUnknownEvents(t *testing.T) {
 
 	cfg, err := ParseHooksConfig([]byte(configJSON))
 	if err != nil {
-		t.Fatalf("ParseHooksConfig: %v", err)
+		t.Fatalf("ParseHooksConfig: %v", err); return
 	}
 
 	// Unknown events should be skipped, only PreToolUse remains
@@ -125,10 +125,10 @@ func TestHTTPExecutorPostWithPayload(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		receivedContentType = r.Header.Get("Content-Type")
 		body := make([]byte, r.ContentLength)
-		r.Body.Read(body)
+		_, _ = r.Body.Read(body)
 		receivedBody = string(body)
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status": "ok"}`))
+		_, _ = w.Write([]byte(`{"status": "ok"}`))
 	}))
 	defer srv.Close()
 
@@ -150,7 +150,7 @@ func TestHTTPExecutorPostWithPayload(t *testing.T) {
 
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(receivedBody), &parsed); err != nil {
-		t.Fatalf("received body is not valid JSON: %v", err)
+		t.Fatalf("received body is not valid JSON: %v", err); return
 	}
 	if parsed["tool"] != "Bash" {
 		t.Fatalf("expected tool=Bash in payload, got %v", parsed["tool"])
@@ -158,8 +158,8 @@ func TestHTTPExecutorPostWithPayload(t *testing.T) {
 }
 
 func TestHTTPExecutorEnvVarInterpolation(t *testing.T) {
-	os.Setenv("TEST_HOOK_TOKEN", "secret123")
-	defer os.Unsetenv("TEST_HOOK_TOKEN")
+	_ = os.Setenv("TEST_HOOK_TOKEN", "secret123")
+	defer os.Unsetenv("TEST_HOOK_TOKEN") //nolint:errcheck
 
 	var receivedAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -211,13 +211,13 @@ func TestAsyncRegistryFireAndForgetParity(t *testing.T) {
 		return nil, nil
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync: %v", err)
+		t.Fatalf("ExecuteAsync: %v", err); return
 	}
 
 	// Wait for completion
 	_, err = future.Wait(context.Background())
 	if err != nil {
-		t.Fatalf("Wait: %v", err)
+		t.Fatalf("Wait: %v", err); return
 	}
 	if !executed.Load() {
 		t.Fatal("hook should have executed")
@@ -232,7 +232,7 @@ func TestAsyncRegistryFireAndCollect(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		val := i
-		reg.ExecuteAsync(context.Background(), "collect", func(ctx context.Context) (any, error) {
+		_, _ = reg.ExecuteAsync(context.Background(), "collect", func(ctx context.Context) (any, error) {
 			return val, nil
 		})
 	}
@@ -247,7 +247,7 @@ func TestAsyncRegistryShutdownSemantics(t *testing.T) {
 	reg := NewAsyncRegistry()
 
 	// Dispatch a slow hook
-	reg.ExecuteAsync(context.Background(), "slow", func(ctx context.Context) (any, error) {
+	_, _ = reg.ExecuteAsync(context.Background(), "slow", func(ctx context.Context) (any, error) {
 		select {
 		case <-time.After(50 * time.Millisecond):
 			return "done", nil
@@ -261,7 +261,7 @@ func TestAsyncRegistryShutdownSemantics(t *testing.T) {
 	defer cancel()
 	err := reg.Shutdown(ctx)
 	if err != nil {
-		t.Fatalf("Shutdown should succeed with sufficient timeout: %v", err)
+		t.Fatalf("Shutdown should succeed with sufficient timeout: %v", err); return
 	}
 
 	// After shutdown, new dispatches should fail
@@ -269,7 +269,7 @@ func TestAsyncRegistryShutdownSemantics(t *testing.T) {
 		return nil, nil
 	})
 	if err == nil {
-		t.Fatal("expected error dispatching after shutdown")
+		t.Fatal("expected error dispatching after shutdown"); return
 	}
 }
 
@@ -416,16 +416,16 @@ func TestOrderingEnforcerPreBeforePost(t *testing.T) {
 
 	// Normal flow: pre(0) → pre(1) → post(0) → post(1)
 	if v := enforcer.RecordPre("tool:Bash", 0); v != nil {
-		t.Fatalf("unexpected violation: %v", v)
+		t.Fatalf("unexpected violation: %v", v); return
 	}
 	if v := enforcer.RecordPre("tool:Bash", 1); v != nil {
-		t.Fatalf("unexpected violation: %v", v)
+		t.Fatalf("unexpected violation: %v", v); return
 	}
 	if v := enforcer.RecordPost("tool:Bash", 0); v != nil {
-		t.Fatalf("unexpected violation: %v", v)
+		t.Fatalf("unexpected violation: %v", v); return
 	}
 	if v := enforcer.RecordPost("tool:Bash", 1); v != nil {
-		t.Fatalf("unexpected violation: %v", v)
+		t.Fatalf("unexpected violation: %v", v); return
 	}
 
 	if enforcer.HasViolations() {
@@ -439,7 +439,7 @@ func TestOrderingEnforcerViolationDetection(t *testing.T) {
 	// Fire post without any pre — violation
 	v := enforcer.RecordPost("tool:Read", 0)
 	if v == nil {
-		t.Fatal("expected violation for post without pre")
+		t.Fatal("expected violation for post without pre"); return
 	}
 	if enforcer.ViolationCount() != 1 {
 		t.Fatalf("expected 1 violation, got %d", enforcer.ViolationCount())
@@ -462,7 +462,7 @@ func TestOrderingEnforcerNestedScope(t *testing.T) {
 	// Validate nesting before outer post
 	v := enforcer.ValidateNesting("query", "tool:Bash")
 	if v != nil {
-		t.Fatalf("expected no nesting violation, got: %v", v)
+		t.Fatalf("expected no nesting violation, got: %v", v); return
 	}
 
 	// Outer scope completes

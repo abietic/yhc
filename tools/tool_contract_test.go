@@ -30,7 +30,7 @@ func getSchemaRequired(t *testing.T, info *schema.ToolInfo) []string {
 	if info == nil || info.ParamsOneOf == nil {
 		return nil
 	}
-	jsonSchema, err := info.ParamsOneOf.ToJSONSchema()
+	jsonSchema, err := info.ToJSONSchema()
 	if err != nil || jsonSchema == nil {
 		return nil
 	}
@@ -60,7 +60,7 @@ func getSchemaProperties(t *testing.T, info *schema.ToolInfo) map[string]map[str
 	if info == nil || info.ParamsOneOf == nil {
 		return nil
 	}
-	jsonSchema, err := info.ParamsOneOf.ToJSONSchema()
+	jsonSchema, err := info.ToJSONSchema()
 	if err != nil || jsonSchema == nil {
 		return nil
 	}
@@ -231,7 +231,7 @@ func TestContractWriteTool(t *testing.T) {
 		path := dir + "/contract_test.txt"
 		result, err := tool.Execute(`{"file_path": "` + path + `", "content": "contract test"}`)
 		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
+			t.Fatalf("unexpected error: %v", err); return
 		}
 		if result == "" {
 			t.Error("expected non-empty result on success")
@@ -357,7 +357,7 @@ func TestContractGlobTool(t *testing.T) {
 		dir := t.TempDir()
 		result, err := tool.Execute(`{"pattern": "*.go", "path": "` + dir + `"}`)
 		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
+			t.Fatalf("unexpected error: %v", err); return
 		}
 		// Empty dir returns no matches, but no error.
 		_ = result
@@ -397,7 +397,7 @@ func TestContractAgentTool(t *testing.T) {
 		// Without a registered executor, Agent returns a fallback message.
 		result, err := tool.Execute(`{"description": "test task", "prompt": "do something"}`)
 		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
+			t.Fatalf("unexpected error: %v", err); return
 		}
 		if !strings.Contains(result, "not available") {
 			t.Errorf("expected fallback message about executor not available, got: %s", result)
@@ -540,7 +540,7 @@ func TestValidateToolInputCatchesMissingRequired(t *testing.T) {
 	// Missing both required fields.
 	err := ValidateToolInput(info, map[string]any{})
 	if err == nil {
-		t.Fatal("expected error for missing required fields")
+		t.Fatal("expected error for missing required fields"); return
 	}
 	if !strings.Contains(err.Error(), "name") {
 		t.Error("error should mention missing 'name'")
@@ -569,7 +569,7 @@ func TestValidateToolInputCatchesWrongTypes(t *testing.T) {
 	// Wrong type for count: string instead of integer.
 	err := ValidateToolInput(info, map[string]any{"count": "not_a_number"})
 	if err == nil {
-		t.Fatal("expected error for wrong type on 'count'")
+		t.Fatal("expected error for wrong type on 'count'"); return
 	}
 	if !strings.Contains(err.Error(), "count") {
 		t.Error("error should mention 'count'")
@@ -578,13 +578,13 @@ func TestValidateToolInputCatchesWrongTypes(t *testing.T) {
 	// Wrong type for flag: number instead of boolean.
 	err = ValidateToolInput(info, map[string]any{"count": float64(1), "flag": float64(1)})
 	if err == nil {
-		t.Fatal("expected error for wrong type on 'flag'")
+		t.Fatal("expected error for wrong type on 'flag'"); return
 	}
 
 	// Wrong type for items: string instead of array.
 	err = ValidateToolInput(info, map[string]any{"count": float64(1), "items": "not_array"})
 	if err == nil {
-		t.Fatal("expected error for wrong type on 'items'")
+		t.Fatal("expected error for wrong type on 'items'"); return
 	}
 }
 

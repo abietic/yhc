@@ -14,12 +14,12 @@ func TestDiscoverClaudeMds_ProjectRoot(t *testing.T) {
 	// Create CLAUDE.md in the project root
 	claudeMd := filepath.Join(tmp, "CLAUDE.md")
 	if err := os.WriteFile(claudeMd, []byte("# Project Rules\nUse Go."), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	files, err := DiscoverClaudeMdsWithCache(tmp, NewClaudeMdCache())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	found := false
@@ -42,16 +42,16 @@ func TestDiscoverClaudeMds_DotClaudeDir(t *testing.T) {
 	// Create .claude/CLAUDE.md
 	dotClaude := filepath.Join(tmp, ".claude")
 	if err := os.MkdirAll(dotClaude, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	claudeMd := filepath.Join(dotClaude, "CLAUDE.md")
 	if err := os.WriteFile(claudeMd, []byte("dot-claude rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	files, err := DiscoverClaudeMdsWithCache(tmp, NewClaudeMdCache())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	found := false
@@ -74,11 +74,11 @@ func TestDiscoverClaudeMds_UserHome(t *testing.T) {
 	// Create a fake home directory
 	fakeHome := filepath.Join(tmp, "fakehome")
 	if err := os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	userClaudeMd := filepath.Join(fakeHome, ".claude", "CLAUDE.md")
 	if err := os.WriteFile(userClaudeMd, []byte("user global rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Override HOME for this test
@@ -86,12 +86,12 @@ func TestDiscoverClaudeMds_UserHome(t *testing.T) {
 
 	projectDir := filepath.Join(tmp, "project")
 	if err := os.MkdirAll(projectDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	files, err := DiscoverClaudeMdsWithCache(projectDir, NewClaudeMdCache())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	found := false
@@ -116,23 +116,23 @@ func TestDiscoverClaudeMds_ParentDirectories(t *testing.T) {
 	// tmp/packages/myapp/ (cwd)
 	parentClaudeMd := filepath.Join(tmp, "CLAUDE.md")
 	if err := os.WriteFile(parentClaudeMd, []byte("monorepo root rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	projectDir := filepath.Join(tmp, "packages", "myapp")
 	if err := os.MkdirAll(projectDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Also create project-level CLAUDE.md
 	projectClaudeMd := filepath.Join(projectDir, "CLAUDE.md")
 	if err := os.WriteFile(projectClaudeMd, []byte("myapp rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	files, err := DiscoverClaudeMdsWithCache(projectDir, NewClaudeMdCache())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Should find both parent and project
@@ -160,37 +160,37 @@ func TestDiscoverClaudeMds_PriorityOrder(t *testing.T) {
 	// Set up fake home
 	fakeHome := filepath.Join(tmp, "fakehome")
 	if err := os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	t.Setenv("HOME", fakeHome)
 	if err := os.WriteFile(filepath.Join(fakeHome, ".claude", "CLAUDE.md"), []byte("user"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Create parent dir with CLAUDE.md
 	parentDir := filepath.Join(tmp, "repo")
 	if err := os.MkdirAll(parentDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(parentDir, "CLAUDE.md"), []byte("parent"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Create project dir
 	projectDir := filepath.Join(parentDir, "packages", "app")
 	if err := os.MkdirAll(filepath.Join(projectDir, ".claude"), 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(projectDir, ".claude", "CLAUDE.md"), []byte("dot-claude"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(projectDir, "CLAUDE.md"), []byte("project"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	files, err := DiscoverClaudeMdsWithCache(projectDir, NewClaudeMdCache())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Priority order (lowest to highest): user, parent, project-dot-claude, project
@@ -216,7 +216,7 @@ func TestDiscoverClaudeMds_MissingFilesGraceful(t *testing.T) {
 	// Empty directory — no CLAUDE.md files anywhere meaningful
 	projectDir := filepath.Join(tmp, "empty-project")
 	if err := os.MkdirAll(projectDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Override HOME to avoid picking up real user files
@@ -224,7 +224,7 @@ func TestDiscoverClaudeMds_MissingFilesGraceful(t *testing.T) {
 
 	files, err := DiscoverClaudeMdsWithCache(projectDir, NewClaudeMdCache())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Should not error, just return empty
@@ -240,12 +240,12 @@ func TestDiscoverClaudeMds_EmptyFileSkipped(t *testing.T) {
 	// Create an empty CLAUDE.md
 	claudeMd := filepath.Join(tmp, "CLAUDE.md")
 	if err := os.WriteFile(claudeMd, []byte("   \n  "), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	files, err := DiscoverClaudeMdsWithCache(tmp, NewClaudeMdCache())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Empty/whitespace-only files should be skipped
@@ -259,24 +259,24 @@ func TestDiscoverAgentsMds(t *testing.T) {
 
 	agentsDir := filepath.Join(tmp, ".claude", "agents")
 	if err := os.MkdirAll(agentsDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Create agent definition files
 	if err := os.WriteFile(filepath.Join(agentsDir, "coder.md"), []byte("---\nname: coder\n---\nYou are a coder."), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(agentsDir, "reviewer.md"), []byte("---\nname: reviewer\n---\nYou review code."), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	// Non-md files should be skipped
 	if err := os.WriteFile(filepath.Join(agentsDir, "notes.txt"), []byte("not an agent"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	files, err := DiscoverAgentsMdsWithCache(tmp, NewClaudeMdCache())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	if len(files) != 2 {
@@ -299,7 +299,7 @@ func TestDiscoverAgentsMds_MissingDir(t *testing.T) {
 	// No .claude/agents/ directory
 	files, err := DiscoverAgentsMdsWithCache(tmp, NewClaudeMdCache())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if len(files) != 0 {
 		t.Fatalf("expected 0 files, got %d", len(files))
@@ -312,12 +312,12 @@ func TestLoadClaudeMdContent(t *testing.T) {
 
 	// Create CLAUDE.md
 	if err := os.WriteFile(filepath.Join(tmp, "CLAUDE.md"), []byte("Always use gofmt."), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	content, err := LoadClaudeMdContentWithCache(tmp, NewClaudeMdCache())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	if !strings.Contains(content, "Always use gofmt.") {
@@ -334,7 +334,7 @@ func TestLoadClaudeMdContent_Empty(t *testing.T) {
 
 	content, err := LoadClaudeMdContentWithCache(tmp, NewClaudeMdCache())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if content != "" {
 		t.Fatalf("expected empty content, got %q", content)
@@ -398,7 +398,7 @@ func TestComposeSystemPromptWithClaudeMd(t *testing.T) {
 	if baseIdx == -1 || claudeIdx == -1 || userIdx == -1 || sysIdx == -1 || appendIdx == -1 {
 		t.Fatalf("missing expected sections in result: %q", result)
 	}
-	if !(baseIdx < claudeIdx && claudeIdx < userIdx && userIdx < sysIdx && sysIdx < appendIdx) {
+	if baseIdx >= claudeIdx || claudeIdx >= userIdx || userIdx >= sysIdx || sysIdx >= appendIdx {
 		t.Fatalf("sections not in expected order: base=%d, claude=%d, user=%d, sys=%d, append=%d",
 			baseIdx, claudeIdx, userIdx, sysIdx, appendIdx)
 	}
@@ -410,7 +410,7 @@ func TestClaudeMdCache_BasicGetSet(t *testing.T) {
 
 	filePath := filepath.Join(tmp, "test.md")
 	if err := os.WriteFile(filePath, []byte("hello"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Not in cache yet
@@ -438,7 +438,7 @@ func TestClaudeMdCache_InvalidatesOnModTime(t *testing.T) {
 
 	filePath := filepath.Join(tmp, "test.md")
 	if err := os.WriteFile(filePath, []byte("v1"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	cache.Set(filePath, "v1")
@@ -452,7 +452,7 @@ func TestClaudeMdCache_InvalidatesOnModTime(t *testing.T) {
 	// Modify file (change both content and modtime)
 	time.Sleep(10 * time.Millisecond)
 	if err := os.WriteFile(filePath, []byte("v2-longer"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Should be stale now (size changed)
@@ -468,14 +468,14 @@ func TestClaudeMdCache_InvalidatesOnDelete(t *testing.T) {
 
 	filePath := filepath.Join(tmp, "test.md")
 	if err := os.WriteFile(filePath, []byte("hello"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	cache.Set(filePath, "hello")
 
 	// Delete file
 	if err := os.Remove(filePath); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Should return cache miss
@@ -491,7 +491,7 @@ func TestClaudeMdCache_Clear(t *testing.T) {
 
 	filePath := filepath.Join(tmp, "test.md")
 	if err := os.WriteFile(filePath, []byte("hello"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	cache.Set(filePath, "hello")
@@ -509,7 +509,7 @@ func TestClaudeMdCache_Invalidate(t *testing.T) {
 
 	filePath := filepath.Join(tmp, "test.md")
 	if err := os.WriteFile(filePath, []byte("hello"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	cache.Set(filePath, "hello")
@@ -567,7 +567,7 @@ func TestDiscoverClaudeMds_CacheReuse(t *testing.T) {
 
 	filePath := filepath.Join(tmp, "CLAUDE.md")
 	if err := os.WriteFile(filePath, []byte("cached content"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	cache := NewClaudeMdCache()
@@ -575,7 +575,7 @@ func TestDiscoverClaudeMds_CacheReuse(t *testing.T) {
 	// First call populates cache
 	files1, err := DiscoverClaudeMdsWithCache(tmp, cache)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if len(files1) != 1 {
 		t.Fatalf("expected 1 file, got %d", len(files1))
@@ -584,7 +584,7 @@ func TestDiscoverClaudeMds_CacheReuse(t *testing.T) {
 	// Second call should use cache
 	files2, err := DiscoverClaudeMdsWithCache(tmp, cache)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if len(files2) != 1 {
 		t.Fatalf("expected 1 file, got %d", len(files2))

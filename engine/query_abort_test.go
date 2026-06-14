@@ -179,7 +179,7 @@ func TestQueryAbortDuringToolsWithMaxTurnsEmitsMaxTurnsWarning(t *testing.T) {
 		if e.Type == EventMaxTurnsReached {
 			hasMaxTurns = true
 			if e.MaxTurnsInfo == nil {
-				t.Fatal("expected MaxTurnsInfo to be non-nil")
+				t.Fatal("expected MaxTurnsInfo to be non-nil"); return
 			}
 			if e.MaxTurnsInfo.MaxTurns != 1 {
 				t.Errorf("expected MaxTurns=1, got %d", e.MaxTurnsInfo.MaxTurns)

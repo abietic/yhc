@@ -193,13 +193,13 @@ func TestSessionStorePersistRoundTrip(t *testing.T) {
 	})
 
 	if err := store.SaveTo(path); err != nil {
-		t.Fatalf("SaveTo: %v", err)
+		t.Fatalf("SaveTo: %v", err); return
 	}
 
 	// Load into fresh store.
 	store2 := NewSessionStore()
 	if err := store2.LoadFrom(path); err != nil {
-		t.Fatalf("LoadFrom: %v", err)
+		t.Fatalf("LoadFrom: %v", err); return
 	}
 
 	list := store2.List()
@@ -224,7 +224,7 @@ func TestSessionStoreLoadFromMissingFile(t *testing.T) {
 	store := NewSessionStore()
 	err := store.LoadFrom("/nonexistent/path/decisions.json")
 	if err != nil {
-		t.Fatalf("expected nil error for missing file, got: %v", err)
+		t.Fatalf("expected nil error for missing file, got: %v", err); return
 	}
 	if len(store.List()) != 0 {
 		t.Fatal("expected empty store for missing file")
@@ -236,12 +236,12 @@ func TestSessionStoreLoadFromCorruptFile(t *testing.T) {
 	path := filepath.Join(dir, "decisions.json")
 
 	// Write corrupt JSON.
-	os.WriteFile(path, []byte("{invalid json"), 0o644)
+	_ = os.WriteFile(path, []byte("{invalid json"), 0o644)
 
 	store := NewSessionStore()
 	err := store.LoadFrom(path)
 	if err != nil {
-		t.Fatalf("expected nil error for corrupt file (lenient), got: %v", err)
+		t.Fatalf("expected nil error for corrupt file (lenient), got: %v", err); return
 	}
 	if len(store.List()) != 0 {
 		t.Fatal("expected empty store for corrupt file")
@@ -252,12 +252,12 @@ func TestSessionStoreLoadFromEmptyFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "decisions.json")
 
-	os.WriteFile(path, []byte(""), 0o644)
+	_ = os.WriteFile(path, []byte(""), 0o644)
 
 	store := NewSessionStore()
 	err := store.LoadFrom(path)
 	if err != nil {
-		t.Fatalf("expected nil error for empty file, got: %v", err)
+		t.Fatalf("expected nil error for empty file, got: %v", err); return
 	}
 }
 
@@ -274,11 +274,11 @@ func TestSessionStoreLoadSkipsInvalidDecisions(t *testing.T) {
     {"tool_name": "Write", "action": "deny", "scope": "global", "created_at": "2024-01-01T00:00:00Z"}
   ]
 }`
-	os.WriteFile(path, []byte(content), 0o644)
+	_ = os.WriteFile(path, []byte(content), 0o644)
 
 	store := NewSessionStore()
 	if err := store.LoadFrom(path); err != nil {
-		t.Fatalf("LoadFrom: %v", err)
+		t.Fatalf("LoadFrom: %v", err); return
 	}
 
 	// Only the valid Write decision should survive.

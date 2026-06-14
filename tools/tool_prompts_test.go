@@ -48,7 +48,7 @@ func TestWithPromptHelper(t *testing.T) {
 	fn := func() string { return "test prompt" }
 	result := withPrompt(impl, fn)
 	if result.Prompt == nil {
-		t.Fatal("Prompt should not be nil after withPrompt")
+		t.Fatal("Prompt should not be nil after withPrompt"); return
 	}
 	if result.Prompt() != "test prompt" {
 		t.Errorf("Prompt() = %q", result.Prompt())

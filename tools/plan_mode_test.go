@@ -29,7 +29,7 @@ func TestSaveAndGetPlan(t *testing.T) {
 
 	err := SavePlan(dir, "", content)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	got := GetPlan(dir, "")
@@ -52,7 +52,7 @@ func TestSaveAndGetPlanWithAgent(t *testing.T) {
 
 	err := SavePlan(dir, "explore-agent", content)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	got := GetPlan(dir, "explore-agent")
@@ -86,7 +86,7 @@ func TestExitPlanModeExecuteEmptyPlan(t *testing.T) {
 	tool := ExitPlanModeTool()
 	result, err := tool.Execute("{}")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if !strings.Contains(result, "approved exiting plan mode") {
 		t.Errorf("empty plan result = %q", result)
@@ -95,14 +95,14 @@ func TestExitPlanModeExecuteEmptyPlan(t *testing.T) {
 
 func TestExitPlanModeExecuteWithPlan(t *testing.T) {
 	dir := t.TempDir()
-	os.Chdir(dir)
+	_ = os.Chdir(dir)
 
-	SavePlan(dir, "", "## Plan\n\n- Do the thing")
+	_ = SavePlan(dir, "", "## Plan\n\n- Do the thing")
 
 	tool := ExitPlanModeTool()
 	result, err := tool.Execute("{}")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if !strings.Contains(result, "Approved Plan") {
 		t.Errorf("result should contain approved plan, got %q", result)
@@ -114,15 +114,15 @@ func TestExitPlanModeExecuteWithPlan(t *testing.T) {
 
 func TestExitPlanModeWithAllowedPrompts(t *testing.T) {
 	dir := t.TempDir()
-	os.Chdir(dir)
+	_ = os.Chdir(dir)
 
-	SavePlan(dir, "", "## Plan\n\nRun tests")
+	_ = SavePlan(dir, "", "## Plan\n\nRun tests")
 
 	tool := ExitPlanModeTool()
 	input := `{"allowedPrompts":[{"tool":"Bash","prompt":"run tests"}]}`
 	result, err := tool.Execute(input)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if !strings.Contains(result, "Granted Permissions") {
 		t.Errorf("result should contain granted permissions section, got %q", result)
@@ -173,9 +173,9 @@ func TestExitPlanModeValidateInput(t *testing.T) {
 
 func TestExitPlanModeTeammateFlow(t *testing.T) {
 	dir := t.TempDir()
-	os.Chdir(dir)
+	_ = os.Chdir(dir)
 
-	SavePlan(dir, "", "## Teammate Plan\n\nDo the work")
+	_ = SavePlan(dir, "", "## Teammate Plan\n\nDo the work")
 
 	// Set mailbox dir to a known location for test verification
 	mailboxTestDir := filepath.Join(dir, "mailbox")
@@ -189,7 +189,7 @@ func TestExitPlanModeTeammateFlow(t *testing.T) {
 	tool := ExitPlanModeTool()
 	result, err := tool.Execute("{}")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if !strings.Contains(result, "submitted to the team lead") {
 		t.Errorf("teammate flow should mention team lead submission, got %q", result)
@@ -204,7 +204,7 @@ func TestExitPlanModeTeammateFlow(t *testing.T) {
 	// Verify mailbox was written
 	messages, err := ReadMailbox("team-lead", "my-team")
 	if err != nil {
-		t.Fatalf("reading mailbox: %v", err)
+		t.Fatalf("reading mailbox: %v", err); return
 	}
 	if len(messages) == 0 {
 		t.Error("mailbox should have at least one message")
@@ -220,7 +220,7 @@ func TestExitPlanModeTeammateFlow(t *testing.T) {
 
 func TestExitPlanModeTeammateNoPlan(t *testing.T) {
 	dir := t.TempDir()
-	os.Chdir(dir)
+	_ = os.Chdir(dir)
 
 	// No plan saved — teammate should get an error
 	t.Setenv("CLAUDE_CODE_AGENT_NAME", "worker-1")
@@ -238,9 +238,9 @@ func TestExitPlanModeTeammateNoPlan(t *testing.T) {
 
 func TestExitPlanModeHasTaskToolHint(t *testing.T) {
 	dir := t.TempDir()
-	os.Chdir(dir)
+	_ = os.Chdir(dir)
 
-	SavePlan(dir, "", "## Plan\n\nMulti-step work")
+	_ = SavePlan(dir, "", "## Plan\n\nMulti-step work")
 
 	// Initialize default registry with tools so hasToolInRegistry works
 	r := NewRegistry()
@@ -249,7 +249,7 @@ func TestExitPlanModeHasTaskToolHint(t *testing.T) {
 	tool := ExitPlanModeTool()
 	result, err := tool.Execute("{}")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if !strings.Contains(result, "TeamCreate") {
 		t.Errorf("should include team hint when Agent tool is in registry, got %q", result)
@@ -308,7 +308,7 @@ func TestPlanFilePathCreatesDir(t *testing.T) {
 	path := filepath.Join(dir, "subdir", ".claude", "PLAN.md")
 	err := os.MkdirAll(filepath.Dir(path), 0755)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if _, err := os.Stat(filepath.Dir(path)); os.IsNotExist(err) {
 		t.Error("directory should exist after MkdirAll")
@@ -319,7 +319,7 @@ func TestAllowedPromptParsing(t *testing.T) {
 	input := `{"allowedPrompts":[{"tool":"Bash","prompt":"run tests"},{"tool":"Bash","prompt":"install deps"}]}`
 	var parsed ExitPlanModeInput
 	if err := json.Unmarshal([]byte(input), &parsed); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if len(parsed.AllowedPrompts) != 2 {
 		t.Fatalf("got %d prompts, want 2", len(parsed.AllowedPrompts))

@@ -15,12 +15,12 @@ func TestGlobToolBasicPattern(t *testing.T) {
 
 	glob := GlobTool()
 	if glob.Execute == nil {
-		t.Fatal("GlobTool has no Execute function")
+		t.Fatal("GlobTool has no Execute function"); return
 	}
 
 	result, err := glob.Execute(`{"pattern": "*.go", "path": "` + dir + `"}`)
 	if err != nil {
-		t.Fatalf("GlobTool failed: %v", err)
+		t.Fatalf("GlobTool failed: %v", err); return
 	}
 	if !strings.Contains(result, "hello.go") {
 		t.Errorf("expected result to contain hello.go, got: %s", result)
@@ -44,7 +44,7 @@ func TestGlobToolRecursivePattern(t *testing.T) {
 
 	result, err := glob.Execute(`{"pattern": "**/*.go", "path": "` + dir + `"}`)
 	if err != nil {
-		t.Fatalf("GlobTool recursive failed: %v", err)
+		t.Fatalf("GlobTool recursive failed: %v", err); return
 	}
 	if !strings.Contains(result, "top.go") {
 		t.Errorf("expected result to contain top.go, got: %s", result)
@@ -62,7 +62,7 @@ func TestGlobToolNoMatches(t *testing.T) {
 
 	result, err := glob.Execute(`{"pattern": "*.xyz", "path": "` + dir + `"}`)
 	if err != nil {
-		t.Fatalf("GlobTool no matches should not error: %v", err)
+		t.Fatalf("GlobTool no matches should not error: %v", err); return
 	}
 	if !strings.Contains(result, "No files found") {
 		t.Errorf("expected 'No files found', got: %s", result)
@@ -88,7 +88,7 @@ func TestGlobToolInvalidPath(t *testing.T) {
 func TestGlobToolNotADirectory(t *testing.T) {
 	f, err := os.CreateTemp("", "eino-agent-glob-test-*.txt")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
 	_ = f.Close()
@@ -110,7 +110,7 @@ func TestGlobToolSortedOutput(t *testing.T) {
 
 	result, err := glob.Execute(`{"pattern": "*.go", "path": "` + dir + `"}`)
 	if err != nil {
-		t.Fatalf("GlobTool sorted failed: %v", err)
+		t.Fatalf("GlobTool sorted failed: %v", err); return
 	}
 
 	lines := strings.Split(strings.TrimSpace(result), "\n")
@@ -146,7 +146,7 @@ func TestGlobToolExcludesGitDir(t *testing.T) {
 
 	result, err := glob.Execute(`{"pattern": "**/*", "path": "` + dir + `"}`)
 	if err != nil {
-		t.Fatalf("GlobTool git exclusion failed: %v", err)
+		t.Fatalf("GlobTool git exclusion failed: %v", err); return
 	}
 	if strings.Contains(result, ".git") {
 		t.Errorf("should not contain .git files, got: %s", result)

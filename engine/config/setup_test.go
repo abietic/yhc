@@ -18,15 +18,15 @@ func TestGenerateDefaultConfig_ValidJSON(t *testing.T) {
 	// Verify it's valid JSON.
 	var cfg Config
 	if err := json.Unmarshal([]byte(output), &cfg); err != nil {
-		t.Fatalf("GenerateDefaultConfig() produced invalid JSON: %v", err)
+		t.Fatalf("GenerateDefaultConfig() produced invalid JSON: %v", err); return
 	}
 
 	// Verify expected defaults.
 	if cfg.Model == "" {
 		t.Error("expected non-empty model in default config")
 	}
-	if cfg.MaxTurns < 1 {
-		t.Errorf("expected positive max_turns, got %d", cfg.MaxTurns)
+	if cfg.MaxTurns != 0 {
+		t.Errorf("expected unlimited max_turns (0), got %d", cfg.MaxTurns)
 	}
 	if cfg.PermissionMode == "" {
 		t.Error("expected non-empty permission_mode")
@@ -173,18 +173,18 @@ func TestWriteDefaultConfig_CreatesFile(t *testing.T) {
 	configPath := filepath.Join(tmpDir, ".claude", "settings.json")
 
 	if err := WriteDefaultConfig(configPath); err != nil {
-		t.Fatalf("WriteDefaultConfig() error: %v", err)
+		t.Fatalf("WriteDefaultConfig() error: %v", err); return
 	}
 
 	// Verify file exists and is valid JSON.
 	data, err := os.ReadFile(configPath)
 	if err != nil {
-		t.Fatalf("reading config file: %v", err)
+		t.Fatalf("reading config file: %v", err); return
 	}
 
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		t.Fatalf("config file is not valid JSON: %v", err)
+		t.Fatalf("config file is not valid JSON: %v", err); return
 	}
 
 	if cfg.Model == "" {
@@ -198,7 +198,7 @@ func TestWriteDefaultConfig_DoesNotOverwrite(t *testing.T) {
 
 	// Create existing file.
 	if err := os.WriteFile(configPath, []byte(`{"model":"existing"}`), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	err := WriteDefaultConfig(configPath)

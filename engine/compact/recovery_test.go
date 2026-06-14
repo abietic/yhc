@@ -37,7 +37,7 @@ func TestCompactWithRecoverySuccess(t *testing.T) {
 		t.Fatalf("expected success, got error: %v", result.Error)
 	}
 	if result.Messages == nil {
-		t.Fatal("expected non-nil messages on success")
+		t.Fatal("expected non-nil messages on success"); return
 	}
 	if result.Attempts != 1 {
 		t.Fatalf("expected 1 attempt, got %d", result.Attempts)
@@ -125,7 +125,7 @@ func TestCompactWithRecoveryDeterministicFallback(t *testing.T) {
 		t.Fatalf("expected RecoveryDeterministic strategy, got %d", result.Strategy)
 	}
 	if result.Messages == nil {
-		t.Fatal("expected non-nil messages from deterministic fallback")
+		t.Fatal("expected non-nil messages from deterministic fallback"); return
 	}
 
 	// Check that the result has proper structure (boundary + summary + preserved tail)
@@ -176,10 +176,10 @@ func TestCompactWithRecoveryPreserveOriginal(t *testing.T) {
 		t.Fatalf("expected RecoveryPreserveOriginal strategy, got %d", result.Strategy)
 	}
 	if result.Messages != nil {
-		t.Fatal("expected nil messages on total failure (caller keeps original)")
+		t.Fatal("expected nil messages on total failure (caller keeps original)"); return
 	}
 	if result.Error == nil {
-		t.Fatal("expected non-nil error on failure")
+		t.Fatal("expected non-nil error on failure"); return
 	}
 }
 
@@ -192,7 +192,7 @@ func TestCompactWithRecoveryEmptyMessages(t *testing.T) {
 		t.Fatal("expected failure for empty messages")
 	}
 	if result.Error == nil {
-		t.Fatal("expected error for empty messages")
+		t.Fatal("expected error for empty messages"); return
 	}
 }
 
@@ -311,7 +311,7 @@ func TestShrinkForRetryDropsGroups(t *testing.T) {
 
 	result := shrinkForRetry(messages, 0.3)
 	if result == nil {
-		t.Fatal("expected non-nil shrunk result")
+		t.Fatal("expected non-nil shrunk result"); return
 	}
 	if len(result) >= len(messages) {
 		t.Fatalf("expected fewer messages after shrink, got %d vs original %d", len(result), len(messages))
@@ -324,7 +324,7 @@ func TestShrinkForRetryReturnsNilForSingleGroup(t *testing.T) {
 	}
 	result := shrinkForRetry(messages, 0.3)
 	if result != nil {
-		t.Fatal("expected nil for single-group input")
+		t.Fatal("expected nil for single-group input"); return
 	}
 }
 
@@ -338,7 +338,7 @@ func TestShrinkForRetryEnsuresUserFirst(t *testing.T) {
 
 	result := shrinkForRetry(messages, 0.5)
 	if result == nil {
-		t.Fatal("expected non-nil result")
+		t.Fatal("expected non-nil result"); return
 	}
 	if result[0].Role != schema.User && result[0].Role != schema.System {
 		t.Fatalf("expected user or system message first, got %v", result[0].Role)

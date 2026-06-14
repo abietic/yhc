@@ -77,7 +77,7 @@ func TestResolvePrecedenceWithWinnerSpecificity(t *testing.T) {
 		t.Fatal("expected matched=true")
 	}
 	if winner == nil {
-		t.Fatal("expected non-nil winner")
+		t.Fatal("expected non-nil winner"); return
 	}
 	if winner.Source != "specific" {
 		t.Fatalf("expected specific rule to win, got source=%q", winner.Source)

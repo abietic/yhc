@@ -17,17 +17,17 @@ func TestLoadFull_HandlesEmptyFile(t *testing.T) {
 	dir := t.TempDir()
 	sessionDir := filepath.Join(dir, "sessions")
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	// Create an empty file.
 	if err := os.WriteFile(filepath.Join(sessionDir, "empty.jsonl"), nil, 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	rec := NewRecorder("empty", sessionDir)
 	result, err := rec.LoadFull()
 	if err != nil {
-		t.Fatalf("LoadFull on empty file should not error: %v", err)
+		t.Fatalf("LoadFull on empty file should not error: %v", err); return
 	}
 	if len(result.Messages) != 0 {
 		t.Fatalf("expected 0 messages, got %d", len(result.Messages))
@@ -41,7 +41,7 @@ func TestLoadFull_HandlesTruncatedJSON(t *testing.T) {
 	dir := t.TempDir()
 	sessionDir := filepath.Join(dir, "sessions")
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Write a valid line followed by a truncated line (simulating crash mid-write).
@@ -54,13 +54,13 @@ func TestLoadFull_HandlesTruncatedJSON(t *testing.T) {
 	content := string(validJSON) + "\n" + `{"timestamp":"2026-01-01T00:00:00Z","kind":"assistant","message":{"role":"ass` + "\n"
 
 	if err := os.WriteFile(filepath.Join(sessionDir, "truncated.jsonl"), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	rec := NewRecorder("truncated", sessionDir)
 	result, err := rec.LoadFull()
 	if err != nil {
-		t.Fatalf("LoadFull should not return hard error on truncated JSON: %v", err)
+		t.Fatalf("LoadFull should not return hard error on truncated JSON: %v", err); return
 	}
 	if len(result.Messages) != 1 {
 		t.Fatalf("expected 1 valid message, got %d", len(result.Messages))
@@ -80,7 +80,7 @@ func TestLoadFull_HandlesNullBytes(t *testing.T) {
 	dir := t.TempDir()
 	sessionDir := filepath.Join(dir, "sessions")
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Write valid lines with a null-byte garbage line in between.
@@ -99,13 +99,13 @@ func TestLoadFull_HandlesNullBytes(t *testing.T) {
 	content := string(json1) + "\n" + "\x00\x00\x00garbage\x00\n" + string(json2) + "\n"
 
 	if err := os.WriteFile(filepath.Join(sessionDir, "nullbytes.jsonl"), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	rec := NewRecorder("nullbytes", sessionDir)
 	result, err := rec.LoadFull()
 	if err != nil {
-		t.Fatalf("LoadFull should not error on null bytes: %v", err)
+		t.Fatalf("LoadFull should not error on null bytes: %v", err); return
 	}
 	if len(result.Messages) != 2 {
 		t.Fatalf("expected 2 valid messages, got %d", len(result.Messages))
@@ -122,7 +122,7 @@ func TestLoadFull_HandlesInvalidJSONLines(t *testing.T) {
 	dir := t.TempDir()
 	sessionDir := filepath.Join(dir, "sessions")
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Write a mix of valid and invalid lines.
@@ -138,13 +138,13 @@ func TestLoadFull_HandlesInvalidJSONLines(t *testing.T) {
 		`{"timestamp":"bad","kind":"user","message":null}` + "\n" // invalid timestamp causes unmarshal error
 
 	if err := os.WriteFile(filepath.Join(sessionDir, "invalid.jsonl"), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	rec := NewRecorder("invalid", sessionDir)
 	result, err := rec.LoadFull()
 	if err != nil {
-		t.Fatalf("LoadFull should not error on invalid JSON lines: %v", err)
+		t.Fatalf("LoadFull should not error on invalid JSON lines: %v", err); return
 	}
 	// Only the first line has a valid message.
 	if len(result.Messages) != 1 {
@@ -160,18 +160,18 @@ func TestLoadFull_HandlesCompletelyCorruptFile(t *testing.T) {
 	dir := t.TempDir()
 	sessionDir := filepath.Join(dir, "sessions")
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	content := "this is not json\nneither is this\n\x00\x01\x02\n"
 	if err := os.WriteFile(filepath.Join(sessionDir, "corrupt.jsonl"), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	rec := NewRecorder("corrupt", sessionDir)
 	result, err := rec.LoadFull()
 	if err != nil {
-		t.Fatalf("LoadFull should not panic/error even on fully corrupt file: %v", err)
+		t.Fatalf("LoadFull should not panic/error even on fully corrupt file: %v", err); return
 	}
 	if len(result.Messages) != 0 {
 		t.Fatalf("expected 0 messages, got %d", len(result.Messages))
@@ -185,7 +185,7 @@ func TestLoadFull_RecoversMostMessagesFromPartialCorruption(t *testing.T) {
 	dir := t.TempDir()
 	sessionDir := filepath.Join(dir, "sessions")
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// 10 valid messages with 2 corrupt lines interspersed.
@@ -205,13 +205,13 @@ func TestLoadFull_RecoversMostMessagesFromPartialCorruption(t *testing.T) {
 	content := strings.Join(lines, "\n") + "\n"
 
 	if err := os.WriteFile(filepath.Join(sessionDir, "partial.jsonl"), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	rec := NewRecorder("partial", sessionDir)
 	result, err := rec.LoadFull()
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if len(result.Messages) != 10 {
 		t.Fatalf("expected 10 recovered messages, got %d", len(result.Messages))
@@ -235,23 +235,23 @@ func TestBranch_CreatesNewSessionFromPrefix(t *testing.T) {
 			role = schema.Assistant
 		}
 		if err := rec.Record([]*schema.Message{{Role: role, Content: strings.Repeat("msg", i+1)}}, i%2 == 1); err != nil {
-			t.Fatal(err)
+			t.Fatal(err); return
 		}
 	}
 	if err := rec.Flush(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Branch at message 3 (first 3 messages).
 	newRec, err := rec.Branch("branch-session", 3)
 	if err != nil {
-		t.Fatalf("branch failed: %v", err)
+		t.Fatalf("branch failed: %v", err); return
 	}
 
 	// Load the branch and verify.
 	branchResult, err := newRec.LoadFull()
 	if err != nil {
-		t.Fatalf("load branch: %v", err)
+		t.Fatalf("load branch: %v", err); return
 	}
 	if len(branchResult.Messages) != 3 {
 		t.Fatalf("expected 3 messages in branch, got %d", len(branchResult.Messages))
@@ -278,7 +278,7 @@ func TestBranch_CreatesNewSessionFromPrefix(t *testing.T) {
 	// Verify original session is unchanged.
 	origResult, err := rec.LoadFull()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if len(origResult.Messages) != 5 {
 		t.Fatalf("original session should still have 5 messages, got %d", len(origResult.Messages))
@@ -293,22 +293,22 @@ func TestBranch_MessageCountExceedsAvailable(t *testing.T) {
 	rec := NewRecorder("small-session", sessionDir)
 	for i := 0; i < 3; i++ {
 		if err := rec.Record([]*schema.Message{{Role: schema.User, Content: "x"}}, false); err != nil {
-			t.Fatal(err)
+			t.Fatal(err); return
 		}
 	}
 	if err := rec.Flush(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Branch asking for 100 messages (more than available).
 	newRec, err := rec.Branch("over-branch", 100)
 	if err != nil {
-		t.Fatalf("branch should succeed with clamped count: %v", err)
+		t.Fatalf("branch should succeed with clamped count: %v", err); return
 	}
 
 	result, err := newRec.LoadFull()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	// Should copy all 3 available messages.
 	if len(result.Messages) != 3 {
@@ -320,18 +320,18 @@ func TestBranch_EmptySourceFails(t *testing.T) {
 	dir := t.TempDir()
 	sessionDir := filepath.Join(dir, "sessions")
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Create an empty session file.
 	if err := os.WriteFile(filepath.Join(sessionDir, "empty-src.jsonl"), nil, 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	rec := NewRecorder("empty-src", sessionDir)
 	_, err := rec.Branch("new-branch", 5)
 	if err == nil {
-		t.Fatal("expected error branching from empty session")
+		t.Fatal("expected error branching from empty session"); return
 	}
 }
 
@@ -344,13 +344,13 @@ func TestBranch_InvalidInputs(t *testing.T) {
 	// Empty new session ID.
 	_, err := rec.Branch("", 5)
 	if err == nil {
-		t.Fatal("expected error for empty new session ID")
+		t.Fatal("expected error for empty new session ID"); return
 	}
 
 	// Negative message count.
 	_, err = rec.Branch("new-id", -1)
 	if err == nil {
-		t.Fatal("expected error for negative message count")
+		t.Fatal("expected error for negative message count"); return
 	}
 }
 
@@ -361,16 +361,16 @@ func TestBranch_AtomicOnDisk(t *testing.T) {
 	// Create source with messages.
 	rec := NewRecorder("atomic-src", sessionDir)
 	if err := rec.Record([]*schema.Message{{Role: schema.User, Content: "data"}}, false); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := rec.Flush(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Branch and verify no .tmp file remains.
 	_, err := rec.Branch("atomic-dest", 1)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Check no .tmp file exists.

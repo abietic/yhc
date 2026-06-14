@@ -38,16 +38,16 @@ func TestTokenStore_SaveAndLoad(t *testing.T) {
 	// Save token.
 	err := store.Save("server-a", token)
 	if err != nil {
-		t.Fatalf("Save failed: %v", err)
+		t.Fatalf("Save failed: %v", err); return
 	}
 
 	// Load token.
 	loaded, err := store.Load("server-a")
 	if err != nil {
-		t.Fatalf("Load failed: %v", err)
+		t.Fatalf("Load failed: %v", err); return
 	}
 	if loaded == nil {
-		t.Fatal("expected non-nil token")
+		t.Fatal("expected non-nil token"); return
 	}
 	if loaded.AccessToken != "access-123" {
 		t.Fatalf("expected access token %q, got %q", "access-123", loaded.AccessToken)
@@ -69,10 +69,10 @@ func TestTokenStore_LoadNonExistent(t *testing.T) {
 
 	token, err := store.Load("nonexistent")
 	if err != nil {
-		t.Fatalf("Load failed: %v", err)
+		t.Fatalf("Load failed: %v", err); return
 	}
 	if token != nil {
-		t.Fatal("expected nil token for nonexistent key")
+		t.Fatal("expected nil token for nonexistent key"); return
 	}
 }
 
@@ -83,8 +83,8 @@ func TestTokenStore_MultipleServers(t *testing.T) {
 	token1 := &OAuthToken{AccessToken: "token-server-1", ExpiresAt: time.Now().Add(1 * time.Hour).Unix()}
 	token2 := &OAuthToken{AccessToken: "token-server-2", ExpiresAt: time.Now().Add(2 * time.Hour).Unix()}
 
-	store.Save("server-1", token1)
-	store.Save("server-2", token2)
+	_ = store.Save("server-1", token1)
+	_ = store.Save("server-2", token2)
 
 	loaded1, _ := store.Load("server-1")
 	loaded2, _ := store.Load("server-2")
@@ -101,16 +101,16 @@ func TestTokenStore_Delete(t *testing.T) {
 	dir := t.TempDir()
 	store := NewTokenStore(filepath.Join(dir, "tokens.json"))
 
-	store.Save("to-delete", &OAuthToken{AccessToken: "temp"})
+	_ = store.Save("to-delete", &OAuthToken{AccessToken: "temp"})
 
 	err := store.Delete("to-delete")
 	if err != nil {
-		t.Fatalf("Delete failed: %v", err)
+		t.Fatalf("Delete failed: %v", err); return
 	}
 
 	token, _ := store.Load("to-delete")
 	if token != nil {
-		t.Fatal("expected nil token after delete")
+		t.Fatal("expected nil token after delete"); return
 	}
 }
 
@@ -118,13 +118,13 @@ func TestTokenStore_List(t *testing.T) {
 	dir := t.TempDir()
 	store := NewTokenStore(filepath.Join(dir, "tokens.json"))
 
-	store.Save("alpha", &OAuthToken{AccessToken: "a"})
-	store.Save("beta", &OAuthToken{AccessToken: "b"})
-	store.Save("gamma", &OAuthToken{AccessToken: "c"})
+	_ = store.Save("alpha", &OAuthToken{AccessToken: "a"})
+	_ = store.Save("beta", &OAuthToken{AccessToken: "b"})
+	_ = store.Save("gamma", &OAuthToken{AccessToken: "c"})
 
 	keys, err := store.List()
 	if err != nil {
-		t.Fatalf("List failed: %v", err)
+		t.Fatalf("List failed: %v", err); return
 	}
 	if len(keys) != 3 {
 		t.Fatalf("expected 3 keys, got %d", len(keys))
@@ -146,11 +146,11 @@ func TestTokenStore_FilePermissions(t *testing.T) {
 	filePath := filepath.Join(dir, "secure", "tokens.json")
 	store := NewTokenStore(filePath)
 
-	store.Save("test", &OAuthToken{AccessToken: "secret"})
+	_ = store.Save("test", &OAuthToken{AccessToken: "secret"})
 
 	info, err := os.Stat(filePath)
 	if err != nil {
-		t.Fatalf("Stat failed: %v", err)
+		t.Fatalf("Stat failed: %v", err); return
 	}
 
 	perm := info.Mode().Perm()
@@ -166,7 +166,7 @@ func TestTokenStore_CreatesDirectory(t *testing.T) {
 
 	err := store.Save("test", &OAuthToken{AccessToken: "val"})
 	if err != nil {
-		t.Fatalf("Save failed: %v", err)
+		t.Fatalf("Save failed: %v", err); return
 	}
 
 	if _, err := os.Stat(filePath); os.IsNotExist(err) {
@@ -178,8 +178,8 @@ func TestTokenStore_Overwrite(t *testing.T) {
 	dir := t.TempDir()
 	store := NewTokenStore(filepath.Join(dir, "tokens.json"))
 
-	store.Save("server", &OAuthToken{AccessToken: "old-token"})
-	store.Save("server", &OAuthToken{AccessToken: "new-token"})
+	_ = store.Save("server", &OAuthToken{AccessToken: "old-token"})
+	_ = store.Save("server", &OAuthToken{AccessToken: "new-token"})
 
 	loaded, _ := store.Load("server")
 	if loaded.AccessToken != "new-token" {
@@ -197,8 +197,8 @@ func TestTokenStore_ConcurrentAccess(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			key := fmt.Sprintf("server-%d", idx)
-			store.Save(key, &OAuthToken{AccessToken: fmt.Sprintf("token-%d", idx)})
-			store.Load(key)
+			_ = store.Save(key, &OAuthToken{AccessToken: fmt.Sprintf("token-%d", idx)})
+			_, _ = store.Load(key)
 		}(i)
 	}
 	wg.Wait()
@@ -206,7 +206,7 @@ func TestTokenStore_ConcurrentAccess(t *testing.T) {
 	// Verify no corruption.
 	keys, err := store.List()
 	if err != nil {
-		t.Fatalf("List after concurrent access failed: %v", err)
+		t.Fatalf("List after concurrent access failed: %v", err); return
 	}
 	if len(keys) != 20 {
 		t.Fatalf("expected 20 keys after concurrent writes, got %d", len(keys))
@@ -279,7 +279,7 @@ func TestOAuthToken_IsExpired(t *testing.T) {
 func TestGeneratePKCE(t *testing.T) {
 	pkce, err := GeneratePKCE()
 	if err != nil {
-		t.Fatalf("GeneratePKCE failed: %v", err)
+		t.Fatalf("GeneratePKCE failed: %v", err); return
 	}
 
 	if pkce.CodeVerifier == "" {
@@ -315,7 +315,7 @@ func TestGeneratePKCE_Uniqueness(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		pkce, err := GeneratePKCE()
 		if err != nil {
-			t.Fatalf("GeneratePKCE failed: %v", err)
+			t.Fatalf("GeneratePKCE failed: %v", err); return
 		}
 		if seen[pkce.CodeVerifier] {
 			t.Fatal("generated duplicate code verifier")
@@ -358,7 +358,7 @@ func TestDoTokenRefresh_Success(t *testing.T) {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token":  "new-access-token",
 			"refresh_token": "new-refresh-token",
 			"expires_in":    3600,
@@ -375,7 +375,7 @@ func TestDoTokenRefresh_Success(t *testing.T) {
 
 	token, err := doTokenRefresh(context.Background(), "old-refresh-token", cfg)
 	if err != nil {
-		t.Fatalf("doTokenRefresh failed: %v", err)
+		t.Fatalf("doTokenRefresh failed: %v", err); return
 	}
 
 	if token.AccessToken != "new-access-token" {
@@ -395,7 +395,7 @@ func TestDoTokenRefresh_Success(t *testing.T) {
 func TestDoTokenRefresh_ServerError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{
+		_ = json.NewEncoder(w).Encode(map[string]string{
 			"error":             "invalid_grant",
 			"error_description": "refresh token expired",
 		})
@@ -409,7 +409,7 @@ func TestDoTokenRefresh_ServerError(t *testing.T) {
 
 	_, err := doTokenRefresh(context.Background(), "expired-refresh", cfg)
 	if err == nil {
-		t.Fatal("expected error for server error response")
+		t.Fatal("expected error for server error response"); return
 	}
 	if !strings.Contains(err.Error(), "status 400") {
 		t.Fatalf("expected status 400 error, got: %v", err)
@@ -424,7 +424,7 @@ func TestDoTokenRefresh_WithClientSecret(t *testing.T) {
 		receivedSecret = params["client_secret"]
 
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "tok",
 			"expires_in":   3600,
 		})
@@ -439,7 +439,7 @@ func TestDoTokenRefresh_WithClientSecret(t *testing.T) {
 
 	_, err := doTokenRefresh(context.Background(), "refresh", cfg)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if receivedSecret != "secret-value" {
 		t.Fatalf("expected client_secret=%q, got %q", "secret-value", receivedSecret)
@@ -451,7 +451,7 @@ func TestDoTokenRefresh_NoTokenURL(t *testing.T) {
 
 	_, err := doTokenRefresh(context.Background(), "refresh", cfg)
 	if err == nil {
-		t.Fatal("expected error for empty token URL")
+		t.Fatal("expected error for empty token URL"); return
 	}
 	if !strings.Contains(err.Error(), "token URL is required") {
 		t.Fatalf("expected 'token URL is required' error, got: %v", err)
@@ -462,7 +462,7 @@ func TestDoTokenRefresh_DefaultExpiresIn(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		// No expires_in field.
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "tok",
 		})
 	}))
@@ -472,7 +472,7 @@ func TestDoTokenRefresh_DefaultExpiresIn(t *testing.T) {
 
 	token, err := doTokenRefresh(context.Background(), "refresh", cfg)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 
 	// Should default to 1 hour.
@@ -497,11 +497,11 @@ func TestOAuthManager_GetValidToken_Fresh(t *testing.T) {
 		ExpiresAt:   time.Now().Add(1 * time.Hour).Unix(),
 		TokenType:   "Bearer",
 	}
-	store.Save("server-key", freshToken)
+	_ = store.Save("server-key", freshToken)
 
 	token, err := manager.GetValidToken(context.Background(), "server-key", nil)
 	if err != nil {
-		t.Fatalf("GetValidToken failed: %v", err)
+		t.Fatalf("GetValidToken failed: %v", err); return
 	}
 	if token.AccessToken != "fresh-token" {
 		t.Fatalf("expected fresh token, got %q", token.AccessToken)
@@ -512,7 +512,7 @@ func TestOAuthManager_GetValidToken_Expired_WithRefresh(t *testing.T) {
 	// Mock token endpoint.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token":  "refreshed-token",
 			"refresh_token": "new-refresh",
 			"expires_in":    3600,
@@ -531,7 +531,7 @@ func TestOAuthManager_GetValidToken_Expired_WithRefresh(t *testing.T) {
 		ExpiresAt:    time.Now().Add(-10 * time.Minute).Unix(),
 		TokenType:    "Bearer",
 	}
-	store.Save("server-key", expiredToken)
+	_ = store.Save("server-key", expiredToken)
 
 	cfg := &OAuthConfig{
 		ClientID: "client",
@@ -540,7 +540,7 @@ func TestOAuthManager_GetValidToken_Expired_WithRefresh(t *testing.T) {
 
 	token, err := manager.GetValidToken(context.Background(), "server-key", cfg)
 	if err != nil {
-		t.Fatalf("GetValidToken failed: %v", err)
+		t.Fatalf("GetValidToken failed: %v", err); return
 	}
 	if token.AccessToken != "refreshed-token" {
 		t.Fatalf("expected refreshed token, got %q", token.AccessToken)
@@ -554,10 +554,10 @@ func TestOAuthManager_GetValidToken_NoToken(t *testing.T) {
 
 	token, err := manager.GetValidToken(context.Background(), "unknown", nil)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if token != nil {
-		t.Fatal("expected nil token for unknown server")
+		t.Fatal("expected nil token for unknown server"); return
 	}
 }
 
@@ -569,7 +569,7 @@ func TestOAuthManager_ConcurrentRefresh(t *testing.T) {
 		// Simulate slow refresh.
 		time.Sleep(100 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "shared-refresh-result",
 			"expires_in":   3600,
 		})
@@ -581,7 +581,7 @@ func TestOAuthManager_ConcurrentRefresh(t *testing.T) {
 	manager := NewOAuthManager(store)
 
 	// Save an expired token.
-	store.Save("concurrent-key", &OAuthToken{
+	_ = store.Save("concurrent-key", &OAuthToken{
 		AccessToken:  "expired",
 		RefreshToken: "refresh-tok",
 		ExpiresAt:    time.Now().Add(-10 * time.Minute).Unix(),
@@ -605,7 +605,7 @@ func TestOAuthManager_ConcurrentRefresh(t *testing.T) {
 	// All should have gotten the same refreshed token.
 	for i, tok := range results {
 		if tok == nil || tok.AccessToken != "shared-refresh-result" {
-			t.Fatalf("result[%d]: expected 'shared-refresh-result', got %v", i, tok)
+			t.Fatalf("result[%d]: expected 'shared-refresh-result', got %v", i, tok); return
 		}
 	}
 
@@ -625,7 +625,7 @@ func TestOAuthTransport_InjectsBearer(t *testing.T) {
 	manager := NewOAuthManager(store)
 
 	// Save a valid token.
-	store.Save("server-key", &OAuthToken{
+	_ = store.Save("server-key", &OAuthToken{
 		AccessToken: "my-bearer-token",
 		ExpiresAt:   time.Now().Add(1 * time.Hour).Unix(),
 		TokenType:   "Bearer",
@@ -650,9 +650,9 @@ func TestOAuthTransport_InjectsBearer(t *testing.T) {
 
 	resp, err := client.Get(target.URL)
 	if err != nil {
-		t.Fatalf("request failed: %v", err)
+		t.Fatalf("request failed: %v", err); return
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	if receivedAuth != "Bearer my-bearer-token" {
 		t.Fatalf("expected 'Bearer my-bearer-token', got %q", receivedAuth)
@@ -665,7 +665,7 @@ func TestOAuthTransport_401TriggersRefresh(t *testing.T) {
 	manager := NewOAuthManager(store)
 
 	// Save a token that will get 401'd.
-	store.Save("server-key", &OAuthToken{
+	_ = store.Save("server-key", &OAuthToken{
 		AccessToken:  "old-token",
 		RefreshToken: "my-refresh",
 		ExpiresAt:    time.Now().Add(1 * time.Hour).Unix(),
@@ -675,7 +675,7 @@ func TestOAuthTransport_401TriggersRefresh(t *testing.T) {
 	// Token refresh server.
 	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "fresh-token",
 			"expires_in":   3600,
 		})
@@ -693,7 +693,7 @@ func TestOAuthTransport_401TriggersRefresh(t *testing.T) {
 		}
 		if auth == "Bearer fresh-token" {
 			w.WriteHeader(http.StatusOK)
-			w.Write([]byte("success"))
+			_, _ = w.Write([]byte("success"))
 			return
 		}
 		w.WriteHeader(http.StatusForbidden)
@@ -711,9 +711,9 @@ func TestOAuthTransport_401TriggersRefresh(t *testing.T) {
 
 	resp, err := client.Get(target.URL)
 	if err != nil {
-		t.Fatalf("request failed: %v", err)
+		t.Fatalf("request failed: %v", err); return
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() //nolint:errcheck
 
 	body, _ := io.ReadAll(resp.Body)
 	if string(body) != "success" {
@@ -745,7 +745,7 @@ func TestAuthorizationCodeFlow_Success(t *testing.T) {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token":  "new-access",
 			"refresh_token": "new-refresh",
 			"expires_in":    7200,
@@ -783,11 +783,11 @@ func TestAuthorizationCodeFlow_Success(t *testing.T) {
 
 	result, err := AuthorizationCodeFlow(context.Background(), opts)
 	if err != nil {
-		t.Fatalf("AuthorizationCodeFlow failed: %v", err)
+		t.Fatalf("AuthorizationCodeFlow failed: %v", err); return
 	}
 
 	if result == nil || result.Token == nil {
-		t.Fatal("expected non-nil result with token")
+		t.Fatal("expected non-nil result with token"); return
 	}
 	if result.Token.AccessToken != "new-access" {
 		t.Fatalf("expected access token %q, got %q", "new-access", result.Token.AccessToken)
@@ -813,7 +813,7 @@ func TestAuthorizationCodeFlow_Success(t *testing.T) {
 	// Verify token was persisted.
 	persisted, _ := store.Load("test-server")
 	if persisted == nil || persisted.AccessToken != "new-access" {
-		t.Fatal("expected token to be persisted in store")
+		t.Fatal("expected token to be persisted in store"); return
 	}
 }
 
@@ -833,7 +833,7 @@ func TestAuthorizationCodeFlow_Timeout(t *testing.T) {
 
 	_, err := AuthorizationCodeFlow(context.Background(), opts)
 	if err == nil {
-		t.Fatal("expected timeout error")
+		t.Fatal("expected timeout error"); return
 	}
 	if !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("expected timeout error, got: %v", err)
@@ -862,7 +862,7 @@ func TestAuthorizationCodeFlow_ContextCancellation(t *testing.T) {
 
 	_, err := AuthorizationCodeFlow(ctx, opts)
 	if err == nil {
-		t.Fatal("expected context cancellation error")
+		t.Fatal("expected context cancellation error"); return
 	}
 }
 
@@ -882,7 +882,7 @@ func TestAuthorizationCodeFlow_MissingConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := AuthorizationCodeFlow(context.Background(), AuthFlowOptions{Config: tc.cfg})
 			if err == nil {
-				t.Fatal("expected error")
+				t.Fatal("expected error"); return
 			}
 			if !strings.Contains(err.Error(), tc.err) {
 				t.Fatalf("expected error containing %q, got: %v", tc.err, err)
@@ -1073,7 +1073,7 @@ func TestExchangeCodeForToken_Success(t *testing.T) {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token":  "exchanged-access",
 			"refresh_token": "exchanged-refresh",
 			"expires_in":    1800,
@@ -1089,7 +1089,7 @@ func TestExchangeCodeForToken_Success(t *testing.T) {
 
 	token, err := exchangeCodeForToken(context.Background(), "the-auth-code", "http://localhost:12345/callback", "my-verifier", cfg)
 	if err != nil {
-		t.Fatalf("exchangeCodeForToken failed: %v", err)
+		t.Fatalf("exchangeCodeForToken failed: %v", err); return
 	}
 
 	if token.AccessToken != "exchanged-access" {
@@ -1103,7 +1103,7 @@ func TestExchangeCodeForToken_Success(t *testing.T) {
 func TestExchangeCodeForToken_ErrorResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{
+		_ = json.NewEncoder(w).Encode(map[string]string{
 			"error":             "invalid_grant",
 			"error_description": "code has expired",
 		})
@@ -1117,7 +1117,7 @@ func TestExchangeCodeForToken_ErrorResponse(t *testing.T) {
 
 	_, err := exchangeCodeForToken(context.Background(), "expired-code", "http://localhost/cb", "verifier", cfg)
 	if err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected error"); return
 	}
 	if !strings.Contains(err.Error(), "invalid_grant") {
 		t.Fatalf("expected error with 'invalid_grant', got: %v", err)
@@ -1142,7 +1142,7 @@ func TestBuildAuthorizationURL(t *testing.T) {
 
 	authURL, err := buildAuthorizationURL(cfg, "http://localhost:8080/callback", "my-state", pkce)
 	if err != nil {
-		t.Fatalf("buildAuthorizationURL failed: %v", err)
+		t.Fatalf("buildAuthorizationURL failed: %v", err); return
 	}
 
 	if !strings.HasPrefix(authURL, "https://auth.example.com/authorize?") {
@@ -1181,7 +1181,7 @@ func TestBuildAuthorizationURL_NoScopes(t *testing.T) {
 
 	authURL, err := buildAuthorizationURL(cfg, "http://localhost/cb", "state", pkce)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if strings.Contains(authURL, "scope=") {
 		t.Fatal("should not include scope when none specified")
@@ -1263,7 +1263,7 @@ func TestNewOAuthHTTPClient(t *testing.T) {
 
 	client := NewOAuthHTTPClient(manager, "key", &OAuthConfig{ClientID: "c"})
 	if client == nil {
-		t.Fatal("expected non-nil client")
+		t.Fatal("expected non-nil client"); return
 	}
 	transport, ok := client.Transport.(*OAuthTransport)
 	if !ok {
@@ -1317,7 +1317,7 @@ func simulateCallback(t *testing.T, authURL string) {
 		t.Errorf("callback request failed: %v", err)
 		return
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 }
 
 // parseFormBody parses a URL-encoded form body into a map.

@@ -7,7 +7,6 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
-	enginecfg "github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -28,10 +27,10 @@ func writeTranscriptMessages(t *testing.T, dir, sessionID string, messages []*sc
 	t.Helper()
 	rec := transcript.NewRecorder(sessionID, filepath.Join(dir, "transcripts"))
 	if err := rec.Replace(messages); err != nil {
-		t.Fatalf("replace transcript: %v", err)
+		t.Fatalf("replace transcript: %v", err); return
 	}
 	if err := rec.Flush(); err != nil {
-		t.Fatalf("flush transcript: %v", err)
+		t.Fatalf("flush transcript: %v", err); return
 	}
 }
 
@@ -73,7 +72,7 @@ func TestQueryEngineReloadRepairsMissingToolResult(t *testing.T) {
 		t.Fatalf("expected synthetic placeholder content, got %q", msgs[2].Content)
 	}
 	if msgs[2].Extra == nil || msgs[2].Extra["is_error"] != true {
-		t.Fatalf("expected synthesized tool result to be marked error, got %#v", msgs[2].Extra)
+		t.Fatalf("expected synthesized tool result to be marked error, got %#v", msgs[2].Extra); return
 	}
 	// Continuation prompt injected because last real message was a tool result (interrupted turn)
 	if msgs[3].Role != schema.User || msgs[3].Content != ContinuationPrompt {
@@ -261,8 +260,8 @@ func TestMaxTurnsRepairsLiveHistoryBeforeNextTurn(t *testing.T) {
 
 func TestQueryEngineUsesDefaultMaxTurnsWhenUnset(t *testing.T) {
 	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir()})
-	if eng.config.MaxTurns != enginecfg.DefaultMaxTurns {
-		t.Fatalf("MaxTurns = %d, want default %d", eng.config.MaxTurns, enginecfg.DefaultMaxTurns)
+	if eng.config.MaxTurns != 0 {
+		t.Fatalf("MaxTurns = %d, want unlimited (0)", eng.config.MaxTurns)
 	}
 }
 

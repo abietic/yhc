@@ -87,9 +87,9 @@ func TestQueryEngineReloadsCompactedTranscriptShape(t *testing.T) {
 		t.Fatalf("expected compacted transcript shape, got %#v", msgs)
 	}
 	if msgs[0].Extra == nil || msgs[0].Extra["subtype"] != "compact_boundary" {
-		t.Fatalf("expected compact boundary first after reload, got %#v", msgs[0])
+		t.Fatalf("expected compact boundary first after reload, got %#v", msgs[0]); return
 	}
 	if msgs[1].Extra == nil || msgs[1].Extra["subtype"] != "compact_summary" {
-		t.Fatalf("expected compact summary second after reload, got %#v", msgs[1])
+		t.Fatalf("expected compact summary second after reload, got %#v", msgs[1]); return
 	}
 }

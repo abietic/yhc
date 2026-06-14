@@ -11,7 +11,7 @@ import (
 func TestStreamingMarkdownRenderCorrectness(t *testing.T) {
 	content, err := os.ReadFile("testdata/render_test.md")
 	if err != nil {
-		t.Fatalf("failed to read test file: %v", err)
+		t.Fatalf("failed to read test file: %v", err); return
 	}
 	src := string(content)
 
@@ -69,7 +69,7 @@ func TestStreamingMarkdownStreamingSimulation(t *testing.T) {
 		if end > len(content) {
 			end = len(content)
 		}
-		lastResult = sm.Render(content[:end], width)
+		_ = sm.Render(content[:end], width)
 	}
 	// Final render with full content
 	lastResult = sm.Render(content, width)

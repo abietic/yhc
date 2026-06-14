@@ -47,10 +47,10 @@ func TestCallModelForwardsModelAndMaxTokensIntoStreamOptions(t *testing.T) {
 		MaxOutputTokens: &maxTokens,
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 	if result == nil || result.StreamReader == nil {
-		t.Fatal("expected stream reader result")
+		t.Fatal("expected stream reader result"); return
 	}
 	if result.Model != "fallback-model" {
 		t.Fatalf("expected result model to mirror call options, got %q", result.Model)
@@ -67,10 +67,10 @@ func TestCallModelForwardsModelAndMaxTokensIntoStreamOptions(t *testing.T) {
 
 	common := model.GetCommonOptions(nil, chatModel.streamOptions...)
 	if common.Model == nil || *common.Model != "fallback-model" {
-		t.Fatalf("expected model option to be forwarded, got %#v", common.Model)
+		t.Fatalf("expected model option to be forwarded, got %#v", common.Model); return
 	}
 	if common.MaxTokens == nil || *common.MaxTokens != 2048 {
-		t.Fatalf("expected max-tokens option to be forwarded, got %#v", common.MaxTokens)
+		t.Fatalf("expected max-tokens option to be forwarded, got %#v", common.MaxTokens); return
 	}
 }
 
@@ -81,15 +81,15 @@ func TestCallModelOmitsEmptyModelAndUnsetMaxTokens(t *testing.T) {
 		Model:        "   ",
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	common := model.GetCommonOptions(nil, chatModel.streamOptions...)
 	if common.Model != nil {
-		t.Fatalf("expected empty model name to be omitted, got %#v", common.Model)
+		t.Fatalf("expected empty model name to be omitted, got %#v", common.Model); return
 	}
 	if common.MaxTokens != nil {
-		t.Fatalf("expected unset max tokens to be omitted, got %#v", common.MaxTokens)
+		t.Fatalf("expected unset max tokens to be omitted, got %#v", common.MaxTokens); return
 	}
 }
 
@@ -115,18 +115,18 @@ func TestCallModelForwardsGenericToolChoiceIntoStreamOptions(t *testing.T) {
 				ToolChoice:   tc.raw,
 			})
 			if err != nil {
-				t.Fatalf("CallModel returned error: %v", err)
+				t.Fatalf("CallModel returned error: %v", err); return
 			}
 
 			common := model.GetCommonOptions(nil, chatModel.streamOptions...)
 			if !tc.present {
 				if common.ToolChoice != nil {
-					t.Fatalf("expected tool choice to be omitted, got %#v", *common.ToolChoice)
+					t.Fatalf("expected tool choice to be omitted, got %#v", *common.ToolChoice); return
 				}
 				return
 			}
 			if common.ToolChoice == nil || *common.ToolChoice != tc.want {
-				t.Fatalf("expected tool choice %q, got %#v", tc.want, common.ToolChoice)
+				t.Fatalf("expected tool choice %q, got %#v", tc.want, common.ToolChoice); return
 			}
 		})
 	}
@@ -140,12 +140,12 @@ func TestCallModelForwardsForcedToolNameIntoStreamOptions(t *testing.T) {
 		ForcedToolName: " Read ",
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	common := model.GetCommonOptions(nil, chatModel.streamOptions...)
 	if common.ToolChoice == nil || *common.ToolChoice != schema.ToolChoiceForced {
-		t.Fatalf("expected forced tool choice when a named tool is provided, got %#v", common.ToolChoice)
+		t.Fatalf("expected forced tool choice when a named tool is provided, got %#v", common.ToolChoice); return
 	}
 	if len(common.AllowedToolNames) != 1 || common.AllowedToolNames[0] != "Read" {
 		t.Fatalf("expected named tool forcing to constrain allowed tools, got %#v", common.AllowedToolNames)
@@ -159,7 +159,7 @@ func TestCallModelDoesNotSetAllowedToolNamesForGenericToolChoice(t *testing.T) {
 		ToolChoice:   "forced",
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	common := model.GetCommonOptions(nil, chatModel.streamOptions...)
@@ -180,12 +180,12 @@ func TestCallModelForwardsTaskBudgetIntoClaudeSpecificOptions(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	common := model.GetCommonOptions(nil, chatModel.streamOptions...)
 	if common.Model != nil || common.MaxTokens != nil || common.ToolChoice != nil || common.AgenticToolChoice != nil {
-		t.Fatalf("expected task-budget forwarding to use impl-specific provider options only, got common=%#v", common)
+		t.Fatalf("expected task-budget forwarding to use impl-specific provider options only, got common=%#v", common); return
 	}
 
 	var headers map[string]string
@@ -204,14 +204,14 @@ func TestCallModelForwardsTaskBudgetIntoClaudeSpecificOptions(t *testing.T) {
 	}
 
 	if headers == nil {
-		t.Fatal("expected Claude custom-header option to be forwarded")
+		t.Fatal("expected Claude custom-header option to be forwarded"); return
 	}
 	if headers[claudeAnthropicBetaHeader] != claudeTaskBudgetsBetaHeader {
 		t.Fatalf("expected task-budget beta header %q, got %#v", claudeTaskBudgetsBetaHeader, headers)
 	}
 
 	if extraFields == nil {
-		t.Fatal("expected Claude extra-fields option to be forwarded")
+		t.Fatal("expected Claude extra-fields option to be forwarded"); return
 	}
 	want := buildClaudeExtraFields(CallModelOptions{
 		TaskBudget: &TaskBudget{Total: 4096, Remaining: &remaining},
@@ -233,7 +233,7 @@ func TestCallModelForwardsClaudeMetadataIntoExtraFields(t *testing.T) {
 		SessionID:    "session-123",
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
@@ -252,7 +252,7 @@ func TestCallModelForwardsClaudeMetadataIntoExtraFields(t *testing.T) {
 
 	var payload map[string]any
 	if err := json.Unmarshal([]byte(encoded), &payload); err != nil {
-		t.Fatalf("expected metadata.user_id to be JSON, got error: %v", err)
+		t.Fatalf("expected metadata.user_id to be JSON, got error: %v", err); return
 	}
 	if payload["session_id"] != "session-123" {
 		t.Fatalf("expected metadata session_id, got %#v", payload)
@@ -276,7 +276,7 @@ func TestCallModelMergesClaudeMetadataAndTaskBudgetExtraFields(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, headers, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
@@ -328,7 +328,7 @@ func TestBuildClaudeMetadataOmitsInvalidExtraMetadataJSON(t *testing.T) {
 
 	var payload map[string]any
 	if err := json.Unmarshal([]byte(metadata), &payload); err != nil {
-		t.Fatalf("expected metadata.user_id to be JSON, got error: %v", err)
+		t.Fatalf("expected metadata.user_id to be JSON, got error: %v", err); return
 	}
 	if len(payload) != 1 || payload["session_id"] != "session-invalid" {
 		t.Fatalf("expected only session_id in payload, got %#v", payload)
@@ -358,7 +358,7 @@ func TestCallModelForwardsThinkingAdaptiveIntoExtraFields(t *testing.T) {
 		ThinkingConfig: &ThinkingConfig{Type: "adaptive"},
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
@@ -385,7 +385,7 @@ func TestCallModelForwardsThinkingEnabledWithBudgetIntoExtraFields(t *testing.T)
 		ThinkingConfig: &ThinkingConfig{Type: "enabled", BudgetTokens: &budget},
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
@@ -411,13 +411,13 @@ func TestCallModelOmitsThinkingForDisabledMode(t *testing.T) {
 		ThinkingConfig: &ThinkingConfig{Type: "disabled"},
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
 	if ok && extraFields != nil {
 		if _, hasThinking := extraFields["thinking"]; hasThinking {
-			t.Fatalf("expected no thinking field for disabled mode, got %#v", extraFields)
+			t.Fatalf("expected no thinking field for disabled mode, got %#v", extraFields); return
 		}
 	}
 }
@@ -428,13 +428,13 @@ func TestCallModelOmitsThinkingWhenConfigNil(t *testing.T) {
 		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
 	if ok && extraFields != nil {
 		if _, hasThinking := extraFields["thinking"]; hasThinking {
-			t.Fatalf("expected no thinking field when config is nil, got %#v", extraFields)
+			t.Fatalf("expected no thinking field when config is nil, got %#v", extraFields); return
 		}
 	}
 }
@@ -446,7 +446,7 @@ func TestCallModelForwardsEffortValueIntoExtraFields(t *testing.T) {
 		EffortValue:  "high",
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
@@ -469,7 +469,7 @@ func TestCallModelOmitsEffortWhenEmpty(t *testing.T) {
 		EffortValue:  "",
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
@@ -494,7 +494,7 @@ func TestCallModelEffortCoexistsWithTaskBudget(t *testing.T) {
 		EffortValue:  "low",
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
@@ -510,7 +510,7 @@ func TestCallModelEffortCoexistsWithTaskBudget(t *testing.T) {
 		t.Fatalf("expected effort=low, got %#v", outputConfig)
 	}
 	if outputConfig["task_budget"] == nil {
-		t.Fatalf("expected task_budget to coexist with effort, got %#v", outputConfig)
+		t.Fatalf("expected task_budget to coexist with effort, got %#v", outputConfig); return
 	}
 }
 
@@ -521,7 +521,7 @@ func TestCallModelForwardsFastModeAsSpeedField(t *testing.T) {
 		FastMode:     true,
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
@@ -540,13 +540,13 @@ func TestCallModelOmitsSpeedWhenFastModeFalse(t *testing.T) {
 		FastMode:     false,
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, _, extraFields, ok := findClaudeExtraFields(chatModel.streamOptions)
 	if ok && extraFields != nil {
 		if _, hasSpeed := extraFields["speed"]; hasSpeed {
-			t.Fatalf("expected no speed field when fast mode is false, got %#v", extraFields)
+			t.Fatalf("expected no speed field when fast mode is false, got %#v", extraFields); return
 		}
 	}
 }
@@ -623,12 +623,12 @@ func TestCallModelAlwaysSendsXAppHeader(t *testing.T) {
 		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, headers, _, ok := findClaudeExtraFields(chatModel.streamOptions)
 	if !ok || headers == nil {
-		t.Fatal("expected Claude custom-header option to be forwarded")
+		t.Fatal("expected Claude custom-header option to be forwarded"); return
 	}
 	if headers["x-app"] != "cli" {
 		t.Fatalf("expected x-app=cli, got %q", headers["x-app"])
@@ -642,12 +642,12 @@ func TestCallModelSendsSessionIDHeader(t *testing.T) {
 		SessionID:    "test-session-42",
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, headers, _, ok := findClaudeExtraFields(chatModel.streamOptions)
 	if !ok || headers == nil {
-		t.Fatal("expected Claude custom-header option to be forwarded")
+		t.Fatal("expected Claude custom-header option to be forwarded"); return
 	}
 	if headers["X-Claude-Code-Session-Id"] != "test-session-42" {
 		t.Fatalf("expected X-Claude-Code-Session-Id=test-session-42, got %q", headers["X-Claude-Code-Session-Id"])
@@ -661,12 +661,12 @@ func TestCallModelOmitsSessionIDHeaderWhenEmpty(t *testing.T) {
 		SessionID:    "",
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, headers, _, ok := findClaudeExtraFields(chatModel.streamOptions)
 	if !ok || headers == nil {
-		t.Fatal("expected Claude custom-header option to be forwarded")
+		t.Fatal("expected Claude custom-header option to be forwarded"); return
 	}
 	if _, has := headers["X-Claude-Code-Session-Id"]; has {
 		t.Fatalf("expected no X-Claude-Code-Session-Id header when SessionID is empty, got %q", headers["X-Claude-Code-Session-Id"])
@@ -679,12 +679,12 @@ func TestCallModelSendsClientRequestIDHeader(t *testing.T) {
 		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, headers, _, ok := findClaudeExtraFields(chatModel.streamOptions)
 	if !ok || headers == nil {
-		t.Fatal("expected Claude custom-header option to be forwarded")
+		t.Fatal("expected Claude custom-header option to be forwarded"); return
 	}
 	requestID := headers["x-client-request-id"]
 	if requestID == "" {
@@ -726,12 +726,12 @@ func TestCallModelHeadersIncludeBetaWhenTaskBudgetSet(t *testing.T) {
 		TaskBudget:   &TaskBudget{Total: 2000, Remaining: &remaining},
 	})
 	if err != nil {
-		t.Fatalf("CallModel returned error: %v", err)
+		t.Fatalf("CallModel returned error: %v", err); return
 	}
 
 	_, headers, _, ok := findClaudeExtraFields(chatModel.streamOptions)
 	if !ok || headers == nil {
-		t.Fatal("expected Claude custom-header option to be forwarded")
+		t.Fatal("expected Claude custom-header option to be forwarded"); return
 	}
 	// All attribution headers should be present alongside the beta header
 	if headers["x-app"] != "cli" {

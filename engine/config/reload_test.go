@@ -15,7 +15,7 @@ func TestConfigReloader_Start_LoadsInitialConfig(t *testing.T) {
 	// Write a valid config file.
 	configDir := filepath.Join(tmpDir, ".claude")
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	cfg := &Config{
 		Model:    "gpt-4o",
@@ -23,20 +23,20 @@ func TestConfigReloader_Start_LoadsInitialConfig(t *testing.T) {
 	}
 	data, _ := json.Marshal(cfg)
 	if err := os.WriteFile(filepath.Join(configDir, "settings.json"), data, 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	t.Setenv("OPENAI_API_KEY", "sk-test")
 
 	reloader := NewConfigReloader(tmpDir, 100*time.Millisecond)
 	if err := reloader.Start(); err != nil {
-		t.Fatalf("Start() error: %v", err)
+		t.Fatalf("Start() error: %v", err); return
 	}
 	defer reloader.Stop()
 
 	settings := reloader.CurrentSettings()
 	if settings == nil {
-		t.Fatal("expected non-nil settings after Start()")
+		t.Fatal("expected non-nil settings after Start()"); return
 	}
 	if settings.Model != "gpt-4o" {
 		t.Errorf("expected model=gpt-4o, got %q", settings.Model)
@@ -50,7 +50,7 @@ func TestConfigReloader_DetectsFileChange(t *testing.T) {
 	tmpDir := t.TempDir()
 	configDir := filepath.Join(tmpDir, ".claude")
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	configPath := filepath.Join(configDir, "settings.json")
@@ -59,7 +59,7 @@ func TestConfigReloader_DetectsFileChange(t *testing.T) {
 	cfg1 := &Config{Model: "gpt-4o", MaxTurns: 30}
 	data1, _ := json.Marshal(cfg1)
 	if err := os.WriteFile(configPath, data1, 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	t.Setenv("OPENAI_API_KEY", "sk-test")
@@ -75,7 +75,7 @@ func TestConfigReloader_DetectsFileChange(t *testing.T) {
 	})
 
 	if err := reloader.Start(); err != nil {
-		t.Fatalf("Start() error: %v", err)
+		t.Fatalf("Start() error: %v", err); return
 	}
 	defer reloader.Stop()
 
@@ -85,7 +85,7 @@ func TestConfigReloader_DetectsFileChange(t *testing.T) {
 	cfg2 := &Config{Model: "gpt-4o", MaxTurns: 100}
 	data2, _ := json.Marshal(cfg2)
 	if err := os.WriteFile(configPath, data2, 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Wait for the change to be detected.
@@ -122,7 +122,7 @@ func TestConfigReloader_InvalidConfigKeepsPrevious(t *testing.T) {
 	tmpDir := t.TempDir()
 	configDir := filepath.Join(tmpDir, ".claude")
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	configPath := filepath.Join(configDir, "settings.json")
@@ -131,14 +131,14 @@ func TestConfigReloader_InvalidConfigKeepsPrevious(t *testing.T) {
 	cfg := &Config{Model: "gpt-4o", MaxTurns: 30}
 	data, _ := json.Marshal(cfg)
 	if err := os.WriteFile(configPath, data, 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	t.Setenv("OPENAI_API_KEY", "sk-test")
 
 	reloader := NewConfigReloader(tmpDir, 50*time.Millisecond)
 	if err := reloader.Start(); err != nil {
-		t.Fatalf("Start() error: %v", err)
+		t.Fatalf("Start() error: %v", err); return
 	}
 	defer reloader.Stop()
 
@@ -148,12 +148,12 @@ func TestConfigReloader_InvalidConfigKeepsPrevious(t *testing.T) {
 		t.Fatalf("expected initial max_turns=30, got %d", initial.MaxTurns)
 	}
 
-	// Write invalid config (max_turns=0 triggers validation error).
+	// Write invalid config (negative max_turns triggers validation error).
 	time.Sleep(100 * time.Millisecond)
 	invalidCfg := &Config{Model: "gpt-4o", MaxTurns: -1}
 	invalidData, _ := json.Marshal(invalidCfg)
 	if err := os.WriteFile(configPath, invalidData, 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Wait for detection.
@@ -170,21 +170,21 @@ func TestConfigReloader_ExplicitReload(t *testing.T) {
 	tmpDir := t.TempDir()
 	configDir := filepath.Join(tmpDir, ".claude")
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	configPath := filepath.Join(configDir, "settings.json")
 	cfg := &Config{Model: "gpt-4o", MaxTurns: 50}
 	data, _ := json.Marshal(cfg)
 	if err := os.WriteFile(configPath, data, 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	t.Setenv("OPENAI_API_KEY", "sk-test")
 
 	reloader := NewConfigReloader(tmpDir, 1*time.Hour) // Long interval — won't auto-detect.
 	if err := reloader.Start(); err != nil {
-		t.Fatalf("Start() error: %v", err)
+		t.Fatalf("Start() error: %v", err); return
 	}
 	defer reloader.Stop()
 
@@ -192,13 +192,13 @@ func TestConfigReloader_ExplicitReload(t *testing.T) {
 	cfg.MaxTurns = 75
 	data, _ = json.Marshal(cfg)
 	if err := os.WriteFile(configPath, data, 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Explicitly reload.
 	newSettings, vr, err := reloader.ReloadConfig()
 	if err != nil {
-		t.Fatalf("ReloadConfig() error: %v", err)
+		t.Fatalf("ReloadConfig() error: %v", err); return
 	}
 	if vr.HasErrors() {
 		t.Fatalf("unexpected validation errors: %s", vr.String())
@@ -217,21 +217,21 @@ func TestConfigReloader_ExplicitReload_InvalidConfig(t *testing.T) {
 	tmpDir := t.TempDir()
 	configDir := filepath.Join(tmpDir, ".claude")
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	configPath := filepath.Join(configDir, "settings.json")
 	cfg := &Config{Model: "gpt-4o", MaxTurns: 50}
 	data, _ := json.Marshal(cfg)
 	if err := os.WriteFile(configPath, data, 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	t.Setenv("OPENAI_API_KEY", "sk-test")
 
 	reloader := NewConfigReloader(tmpDir, 1*time.Hour)
 	if err := reloader.Start(); err != nil {
-		t.Fatalf("Start() error: %v", err)
+		t.Fatalf("Start() error: %v", err); return
 	}
 	defer reloader.Stop()
 
@@ -239,13 +239,13 @@ func TestConfigReloader_ExplicitReload_InvalidConfig(t *testing.T) {
 	invalidCfg := &Config{Model: "gpt-4o", MaxTurns: -5}
 	invalidData, _ := json.Marshal(invalidCfg)
 	if err := os.WriteFile(configPath, invalidData, 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Explicit reload should return previous settings when new config has errors.
 	settings, vr, err := reloader.ReloadConfig()
 	if err != nil {
-		t.Fatalf("ReloadConfig() error: %v", err)
+		t.Fatalf("ReloadConfig() error: %v", err); return
 	}
 	if !vr.HasErrors() {
 		t.Error("expected validation errors for invalid config")
@@ -260,14 +260,14 @@ func TestConfigReloader_MultipleListeners(t *testing.T) {
 	tmpDir := t.TempDir()
 	configDir := filepath.Join(tmpDir, ".claude")
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	configPath := filepath.Join(configDir, "settings.json")
 	cfg := &Config{Model: "gpt-4o", MaxTurns: 50}
 	data, _ := json.Marshal(cfg)
 	if err := os.WriteFile(configPath, data, 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	t.Setenv("OPENAI_API_KEY", "sk-test")
@@ -288,12 +288,12 @@ func TestConfigReloader_MultipleListeners(t *testing.T) {
 	})
 
 	if err := reloader.Start(); err != nil {
-		t.Fatalf("Start() error: %v", err)
+		t.Fatalf("Start() error: %v", err); return
 	}
 	defer reloader.Stop()
 
 	// Trigger explicit reload.
-	reloader.ReloadConfig()
+	_, _, _ = reloader.ReloadConfig()
 
 	mu.Lock()
 	if !called1 {
@@ -308,7 +308,7 @@ func TestConfigReloader_MultipleListeners(t *testing.T) {
 func TestConfigReloader_StopIsIdempotent(t *testing.T) {
 	reloader := NewConfigReloader("", 1*time.Hour)
 	if err := reloader.Start(); err != nil {
-		t.Fatalf("Start() error: %v", err)
+		t.Fatalf("Start() error: %v", err); return
 	}
 
 	// Stop multiple times should not panic.

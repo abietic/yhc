@@ -16,35 +16,35 @@ func TestResultStorageStoreRetrievePreviewStatsAndCleanup(t *testing.T) {
 		t.Fatal("result at inline threshold should remain inline")
 	}
 	if stored, err := storage.Store("Read", small); err != nil || stored != nil {
-		t.Fatalf("small result should not be stored, stored=%#v err=%v", stored, err)
+		t.Fatalf("small result should not be stored, stored=%#v err=%v", stored, err); return
 	}
 
 	large := strings.Repeat("a", DefaultMaxPreviewSize/2) + "\n" + strings.Repeat("b", DefaultMaxInlineSize)
 	stored, err := storage.Store("Grep", large)
 	if err != nil {
-		t.Fatalf("Store failed: %v", err)
+		t.Fatalf("Store failed: %v", err); return
 	}
 	if stored == nil || stored.ToolName != "Grep" || stored.FullSize != len(large) {
-		t.Fatalf("unexpected stored result: %#v", stored)
+		t.Fatalf("unexpected stored result: %#v", stored); return
 	}
 	if filepath.Dir(stored.FilePath) != filepath.Join(sessionDir, toolResultsSubdir) {
 		t.Fatalf("unexpected storage path: %q", stored.FilePath)
 	}
 	content, err := os.ReadFile(stored.FilePath)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if string(content) != large {
 		t.Fatal("stored file content mismatch")
 	}
 	if got, err := storage.Retrieve(stored.ID); err != nil || got != large {
-		t.Fatalf("Retrieve = len %d err=%v", len(got), err)
+		t.Fatalf("Retrieve = len %d err=%v", len(got), err); return
 	}
 	if preview, ok := storage.GetPreview(stored.ID); !ok || preview != stored.Preview {
 		t.Fatalf("GetPreview = %q ok=%v want %q", preview, ok, stored.Preview)
 	}
 	if _, err := storage.Retrieve("missing"); err == nil {
-		t.Fatal("missing retrieve should fail")
+		t.Fatal("missing retrieve should fail"); return
 	}
 
 	stats := storage.Stats()
@@ -55,7 +55,7 @@ func TestResultStorageStoreRetrievePreviewStatsAndCleanup(t *testing.T) {
 	storage.results[stored.ID].CreatedAt = time.Now().Add(-2 * time.Hour)
 	storage.mu.Unlock()
 	if err := storage.Cleanup(time.Hour); err != nil {
-		t.Fatalf("Cleanup failed: %v", err)
+		t.Fatalf("Cleanup failed: %v", err); return
 	}
 	if _, err := os.Stat(stored.FilePath); !os.IsNotExist(err) {
 		t.Fatalf("stored file should be removed, err=%v", err)
@@ -79,13 +79,13 @@ func TestGeneratePreviewBreaksAtLineBoundary(t *testing.T) {
 func TestToolResultHandlerProcessFormatAndTruncate(t *testing.T) {
 	handler := NewToolResultHandler(t.TempDir(), 2)
 	if got, err := handler.ProcessResult("Read", "small"); err != nil || got != "small" {
-		t.Fatalf("small ProcessResult = %q err=%v", got, err)
+		t.Fatalf("small ProcessResult = %q err=%v", got, err); return
 	}
 
 	large := "alpha\n" + strings.Repeat("beta\n", DefaultMaxInlineSize/charsPerToken*charsPerToken)
 	processed, err := handler.ProcessResult("Read", large)
 	if err != nil {
-		t.Fatalf("ProcessResult failed: %v", err)
+		t.Fatalf("ProcessResult failed: %v", err); return
 	}
 	for _, want := range []string{"[Result stored - showing preview]", "alpha", "more characters stored on disk"} {
 		if !strings.Contains(processed, want) {
@@ -131,27 +131,27 @@ func TestProcessToolOutputDefaultAndFallback(t *testing.T) {
 	dir := t.TempDir()
 	InitToolResultHandler(dir)
 	if DefaultToolResultHandler == nil {
-		t.Fatal("InitToolResultHandler did not initialize handler")
+		t.Fatal("InitToolResultHandler did not initialize handler"); return
 	}
 	out := ProcessToolOutput("Read", large)
 	if !strings.Contains(out, "[Result stored - showing preview]") {
 		t.Fatalf("initialized handler should store large output, got prefix %q", out[:min(len(out), 80)])
 	}
 	if entries, err := os.ReadDir(filepath.Join(dir, toolResultsSubdir)); err != nil || len(entries) != 1 {
-		t.Fatalf("expected one stored output, entries=%#v err=%v", entries, err)
+		t.Fatalf("expected one stored output, entries=%#v err=%v", entries, err); return
 	}
 }
 
 func TestProcessResultFallsBackToTruncationWhenStorageFails(t *testing.T) {
 	fileAsDir := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(fileAsDir, []byte("file"), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	handler := NewToolResultHandler(fileAsDir, 1)
 	large := strings.Repeat("line1\n", DefaultMaxInlineSize/charsPerToken*charsPerToken)
 	out, err := handler.ProcessResult("Read", large)
 	if err != nil {
-		t.Fatalf("ProcessResult should absorb storage errors, got %v", err)
+		t.Fatalf("ProcessResult should absorb storage errors, got %v", err); return
 	}
 	if !strings.Contains(out, defaultTruncateMessage) {
 		t.Fatalf("storage failure should fall back to truncation, got %q", out)

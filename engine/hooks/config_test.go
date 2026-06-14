@@ -19,10 +19,10 @@ import (
 func TestLoadHooksConfig_FileNotExist(t *testing.T) {
 	cfg, err := LoadHooksConfig("/nonexistent/path/hooks.json")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if cfg == nil {
-		t.Fatal("expected non-nil config")
+		t.Fatal("expected non-nil config"); return
 	}
 	if len(cfg.Events) != 0 {
 		t.Fatalf("expected empty events, got %d", len(cfg.Events))
@@ -83,12 +83,12 @@ func TestLoadHooksConfig_ValidJSON(t *testing.T) {
 	}`
 
 	if err := os.WriteFile(configPath, []byte(configJSON), 0644); err != nil {
-		t.Fatalf("write test config: %v", err)
+		t.Fatalf("write test config: %v", err); return
 	}
 
 	cfg, err := LoadHooksConfig(configPath)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 
 	// Check PreToolUse event.
@@ -151,12 +151,12 @@ func TestLoadHooksConfig_InvalidJSON(t *testing.T) {
 	configPath := filepath.Join(dir, "hooks.json")
 
 	if err := os.WriteFile(configPath, []byte("not json"), 0644); err != nil {
-		t.Fatalf("write test config: %v", err)
+		t.Fatalf("write test config: %v", err); return
 	}
 
 	_, err := LoadHooksConfig(configPath)
 	if err == nil {
-		t.Fatal("expected error for invalid JSON")
+		t.Fatal("expected error for invalid JSON"); return
 	}
 }
 
@@ -170,12 +170,12 @@ func TestLoadHooksConfig_UnknownEventsIgnored(t *testing.T) {
 	}`
 
 	if err := os.WriteFile(configPath, []byte(configJSON), 0644); err != nil {
-		t.Fatalf("write test config: %v", err)
+		t.Fatalf("write test config: %v", err); return
 	}
 
 	cfg, err := LoadHooksConfig(configPath)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 
 	if _, ok := cfg.Events["UnknownEvent"]; ok {
@@ -190,14 +190,14 @@ func TestLoadHooksConfigFromDir(t *testing.T) {
 	dir := t.TempDir()
 	claudeDir := filepath.Join(dir, ".claude")
 	if err := os.MkdirAll(claudeDir, 0755); err != nil {
-		t.Fatalf("mkdir: %v", err)
+		t.Fatalf("mkdir: %v", err); return
 	}
 
 	hooksJSON := `{
 		"PreToolUse": [{"matcher": "Read", "hooks": [{"type": "command", "command": "echo read"}]}]
 	}`
 	if err := os.WriteFile(filepath.Join(claudeDir, "hooks.json"), []byte(hooksJSON), 0644); err != nil {
-		t.Fatalf("write hooks.json: %v", err)
+		t.Fatalf("write hooks.json: %v", err); return
 	}
 
 	settingsJSON := `{
@@ -206,12 +206,12 @@ func TestLoadHooksConfigFromDir(t *testing.T) {
 		}
 	}`
 	if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(settingsJSON), 0644); err != nil {
-		t.Fatalf("write settings.json: %v", err)
+		t.Fatalf("write settings.json: %v", err); return
 	}
 
 	cfg, err := LoadHooksConfigFromDir(dir)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 
 	if len(cfg.Events[HookEventPreToolUse]) != 1 {
@@ -240,12 +240,12 @@ func TestHooksConfigManager_LoadAndResolve(t *testing.T) {
 		]
 	}`
 	if err := os.WriteFile(configPath, []byte(configJSON), 0644); err != nil {
-		t.Fatalf("write: %v", err)
+		t.Fatalf("write: %v", err); return
 	}
 
 	mgr := NewHooksConfigManager()
 	if err := mgr.LoadFromPath(HookSourceUser, configPath); err != nil {
-		t.Fatalf("load: %v", err)
+		t.Fatalf("load: %v", err); return
 	}
 
 	snapshot := mgr.GetSnapshot()
@@ -528,7 +528,7 @@ func TestHTTPHookExecutor_Success(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		receivedBody = string(body)
 		w.WriteHeader(200)
-		w.Write([]byte(`{"ok": true}`))
+		_, _ = w.Write([]byte(`{"ok": true}`))
 	}))
 	defer server.Close()
 
@@ -566,7 +566,7 @@ func TestHTTPHookExecutor_WithHeaders(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		receivedAuth = r.Header.Get("Authorization")
 		w.WriteHeader(200)
-		w.Write([]byte("ok"))
+		_, _ = w.Write([]byte("ok"))
 	}))
 	defer server.Close()
 
@@ -622,7 +622,7 @@ func TestHTTPHookExecutor_HeaderEnvVarNotAllowed(t *testing.T) {
 func TestHTTPHookExecutor_NonSuccess(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
-		w.Write([]byte("forbidden"))
+		_, _ = w.Write([]byte("forbidden"))
 	}))
 	defer server.Close()
 
@@ -769,7 +769,7 @@ func TestHTTPHookExecutor_ExecuteWithPayload(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		receivedBody = string(body)
 		w.WriteHeader(200)
-		w.Write([]byte("ok"))
+		_, _ = w.Write([]byte("ok"))
 	}))
 	defer server.Close()
 
@@ -792,7 +792,7 @@ func TestHTTPHookExecutor_ExecuteWithPayload(t *testing.T) {
 	// Verify the payload was correctly serialized.
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(receivedBody), &parsed); err != nil {
-		t.Fatalf("parse received body: %v", err)
+		t.Fatalf("parse received body: %v", err); return
 	}
 	if parsed["tool_name"] != "Bash" {
 		t.Fatalf("expected tool_name=Bash, got %v", parsed["tool_name"])

@@ -157,7 +157,7 @@ func TestGetProviderEnvConfig(t *testing.T) {
 				return
 			}
 			if cfg == nil {
-				t.Fatalf("expected non-nil config for provider %q", tt.provider)
+				t.Fatalf("expected non-nil config for provider %q", tt.provider); return
 			}
 			if len(cfg.APIKeyEnvVars) == 0 {
 				t.Errorf("provider %q has no API key env vars", tt.provider)
@@ -204,7 +204,7 @@ func TestAllProviderEnvConfigs(t *testing.T) {
 func TestDetectProviderForConfig(t *testing.T) {
 	cfg := DetectProviderForConfig("gpt-4o")
 	if cfg == nil {
-		t.Fatal("expected non-nil config for gpt-4o")
+		t.Fatal("expected non-nil config for gpt-4o"); return
 	}
 	if cfg.Provider != ProviderOpenAI {
 		t.Errorf("expected OpenAI provider, got %q", cfg.Provider)

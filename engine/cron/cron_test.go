@@ -10,7 +10,7 @@ import (
 func TestParseCronExpressionAndHumanDescriptions(t *testing.T) {
 	expr, err := ParseCronExpression("*/15 9-17 * * 1,2")
 	if err != nil {
-		t.Fatalf("ParseCronExpression failed: %v", err)
+		t.Fatalf("ParseCronExpression failed: %v", err); return
 	}
 	if len(expr.Minute.Values) != 4 || expr.Minute.Values[1] != 15 {
 		t.Fatalf("unexpected minute values: %#v", expr.Minute.Values)
@@ -24,7 +24,7 @@ func TestParseCronExpressionAndHumanDescriptions(t *testing.T) {
 
 	for _, bad := range []string{"* * * *", "60 * * * *", "*/0 * * * *", "* 24 * * *"} {
 		if _, err := ParseCronExpression(bad); err == nil {
-			t.Fatalf("expected invalid cron %q to fail", bad)
+			t.Fatalf("expected invalid cron %q to fail", bad); return
 		}
 	}
 
@@ -42,7 +42,7 @@ func TestParseCronExpressionAndHumanDescriptions(t *testing.T) {
 func TestComputeNextCronRunAndMissedTasks(t *testing.T) {
 	expr, err := ParseCronExpression("30 9 * * *")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	loc := time.Local
 	start := time.Date(2026, 6, 13, 9, 29, 0, 0, loc)
@@ -70,22 +70,22 @@ func TestTaskPersistenceCreateRemoveAndMarkFired(t *testing.T) {
 
 	oneShot, err := CreateTask(dir, "* * * * *", "one shot", false)
 	if err != nil {
-		t.Fatalf("CreateTask one-shot failed: %v", err)
+		t.Fatalf("CreateTask one-shot failed: %v", err); return
 	}
 	recurring, err := CreateTask(dir, "*/5 * * * *", "repeat", true)
 	if err != nil {
-		t.Fatalf("CreateTask recurring failed: %v", err)
+		t.Fatalf("CreateTask recurring failed: %v", err); return
 	}
 	if !HasTasks(dir) {
 		t.Fatal("expected tasks after create")
 	}
 	tasks, err := ReadTasks(dir)
 	if err != nil || len(tasks) != 2 {
-		t.Fatalf("expected two tasks, got %#v err=%v", tasks, err)
+		t.Fatalf("expected two tasks, got %#v err=%v", tasks, err); return
 	}
 
 	if err := MarkFired(dir, oneShot.ID); err != nil {
-		t.Fatalf("MarkFired one-shot failed: %v", err)
+		t.Fatalf("MarkFired one-shot failed: %v", err); return
 	}
 	tasks, _ = ReadTasks(dir)
 	if len(tasks) != 1 || tasks[0].ID != recurring.ID {
@@ -93,15 +93,15 @@ func TestTaskPersistenceCreateRemoveAndMarkFired(t *testing.T) {
 	}
 
 	if err := MarkFired(dir, recurring.ID); err != nil {
-		t.Fatalf("MarkFired recurring failed: %v", err)
+		t.Fatalf("MarkFired recurring failed: %v", err); return
 	}
 	tasks, _ = ReadTasks(dir)
 	if len(tasks) != 1 || tasks[0].LastFiredAt == nil {
-		t.Fatalf("expected recurring last fired timestamp, got %#v", tasks)
+		t.Fatalf("expected recurring last fired timestamp, got %#v", tasks); return
 	}
 
 	if err := RemoveTasks(dir, []string{recurring.ID}); err != nil {
-		t.Fatalf("RemoveTasks failed: %v", err)
+		t.Fatalf("RemoveTasks failed: %v", err); return
 	}
 	tasks, _ = ReadTasks(dir)
 	if len(tasks) != 0 {
@@ -112,22 +112,22 @@ func TestTaskPersistenceCreateRemoveAndMarkFired(t *testing.T) {
 func TestReadTasksSkipsMalformedAndInvalidCron(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Dir(GetCronFilePath(dir)), 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(GetCronFilePath(dir), []byte(`{"tasks":[{"id":"ok","cron":"* * * * *","prompt":"ok"},{"id":"bad","cron":"bad","prompt":"bad"}]}`), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	tasks, err := ReadTasks(dir)
 	if err != nil || len(tasks) != 1 || tasks[0].ID != "ok" {
-		t.Fatalf("expected only valid task, got %#v err=%v", tasks, err)
+		t.Fatalf("expected only valid task, got %#v err=%v", tasks, err); return
 	}
 
 	if err := os.WriteFile(GetCronFilePath(dir), []byte(`not-json`), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	tasks, err = ReadTasks(dir)
 	if err != nil || len(tasks) != 0 {
-		t.Fatalf("malformed file should return empty tasks, got %#v err=%v", tasks, err)
+		t.Fatalf("malformed file should return empty tasks, got %#v err=%v", tasks, err); return
 	}
 }
 
@@ -153,11 +153,11 @@ func TestSchedulerSessionTasksAndLockLifecycle(t *testing.T) {
 
 	acquired, err := TryAcquireSchedulerLock(dir)
 	if err != nil || !acquired {
-		t.Fatalf("expected lock acquired, acquired=%v err=%v", acquired, err)
+		t.Fatalf("expected lock acquired, acquired=%v err=%v", acquired, err); return
 	}
 	acquiredAgain, err := TryAcquireSchedulerLock(dir)
 	if err != nil {
-		t.Fatalf("second lock acquisition errored: %v", err)
+		t.Fatalf("second lock acquisition errored: %v", err); return
 	}
 	if !acquiredAgain {
 		t.Fatal("same live process should reacquire lock idempotently")

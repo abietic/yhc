@@ -20,11 +20,11 @@ tools:
 ---
 You are an exploration agent. Search the codebase to answer questions.
 `
-	os.WriteFile(filepath.Join(dir, "explore.md"), []byte(agentContent), 0644)
+	_ = os.WriteFile(filepath.Join(dir, "explore.md"), []byte(agentContent), 0644)
 
 	loader := NewAgentLoader(dir)
 	if err := loader.Load(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	agent, ok := loader.Get("explore")
@@ -65,10 +65,10 @@ func TestLoadJSONAgents(t *testing.T) {
     "prompt": "You create implementation plans"
   }
 }`
-	os.WriteFile(filepath.Join(dir, "agents.json"), []byte(jsonContent), 0644)
+	_ = os.WriteFile(filepath.Join(dir, "agents.json"), []byte(jsonContent), 0644)
 
 	loader := NewAgentLoader(dir)
-	loader.Load()
+	_ = loader.Load()
 
 	if _, ok := loader.Get("reviewer"); !ok {
 		t.Error("reviewer not found")
@@ -90,11 +90,11 @@ func TestAgentLoaderRejectsNegativeMaxTurns(t *testing.T) {
 	dir := t.TempDir()
 	content := "---\ndescription: invalid\nmaxTurns: -1\n---\nprompt\n"
 	if err := os.WriteFile(filepath.Join(dir, "invalid.md"), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	loader := NewAgentLoader(dir)
 	if err := loader.Load(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if _, ok := loader.Get("invalid"); ok {
 		t.Fatal("agent with negative maxTurns was loaded")
@@ -105,11 +105,11 @@ func TestLoadMultipleDirectories(t *testing.T) {
 	dir1 := t.TempDir()
 	dir2 := t.TempDir()
 
-	os.WriteFile(filepath.Join(dir1, "agent1.md"), []byte("---\ndescription: First\n---\nPrompt 1"), 0644)
-	os.WriteFile(filepath.Join(dir2, "agent2.md"), []byte("---\ndescription: Second\n---\nPrompt 2"), 0644)
+	_ = os.WriteFile(filepath.Join(dir1, "agent1.md"), []byte("---\ndescription: First\n---\nPrompt 1"), 0644)
+	_ = os.WriteFile(filepath.Join(dir2, "agent2.md"), []byte("---\ndescription: Second\n---\nPrompt 2"), 0644)
 
 	loader := NewAgentLoader(dir1, dir2)
-	loader.Load()
+	_ = loader.Load()
 
 	names := loader.Names()
 	if len(names) != 2 {
@@ -119,10 +119,10 @@ func TestLoadMultipleDirectories(t *testing.T) {
 
 func TestCaseInsensitiveLookup(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "MyAgent.md"), []byte("---\ndescription: Test\n---\nPrompt"), 0644)
+	_ = os.WriteFile(filepath.Join(dir, "MyAgent.md"), []byte("---\ndescription: Test\n---\nPrompt"), 0644)
 
 	loader := NewAgentLoader(dir)
-	loader.Load()
+	_ = loader.Load()
 
 	if _, ok := loader.Get("myagent"); !ok {
 		t.Error("case-insensitive lookup failed")
@@ -136,7 +136,7 @@ func TestParseFrontmatter(t *testing.T) {
 	content := "---\nkey: value\nnum: 42\n---\nBody text here"
 	fm, body := parseFrontmatter(content)
 	if fm == nil {
-		t.Fatal("frontmatter should not be nil")
+		t.Fatal("frontmatter should not be nil"); return
 	}
 	if fm["key"] != "value" {
 		t.Errorf("key = %v", fm["key"])
@@ -160,7 +160,7 @@ func TestParseFrontmatterNone(t *testing.T) {
 func TestEmptyDirectory(t *testing.T) {
 	dir := t.TempDir()
 	loader := NewAgentLoader(dir)
-	loader.Load()
+	_ = loader.Load()
 
 	if len(loader.List()) != 0 {
 		t.Error("empty dir should produce no agents")
@@ -169,8 +169,8 @@ func TestEmptyDirectory(t *testing.T) {
 
 func TestDefaultAgentDirs(t *testing.T) {
 	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, ".claude", "agents"), 0755)
-	os.MkdirAll(filepath.Join(dir, ".agents"), 0755)
+	_ = os.MkdirAll(filepath.Join(dir, ".claude", "agents"), 0755)
+	_ = os.MkdirAll(filepath.Join(dir, ".agents"), 0755)
 
 	dirs := DefaultAgentDirs(dir, "")
 	if len(dirs) != 2 {
@@ -202,10 +202,10 @@ skills:
 ---
 Full prompt body.
 `
-	os.WriteFile(filepath.Join(dir, "full.md"), []byte(content), 0644)
+	_ = os.WriteFile(filepath.Join(dir, "full.md"), []byte(content), 0644)
 
 	loader := NewAgentLoader(dir)
-	loader.Load()
+	_ = loader.Load()
 
 	a, ok := loader.Get("full")
 	if !ok {
@@ -265,12 +265,12 @@ model: custom-model
 ---
 My custom explore prompt`
 
-	os.MkdirAll(dir, 0755)
-	os.WriteFile(filepath.Join(dir, "explore.md"), []byte(agentContent), 0644)
+	_ = os.MkdirAll(dir, 0755)
+	_ = os.WriteFile(filepath.Join(dir, "explore.md"), []byte(agentContent), 0644)
 
 	loader := NewAgentLoader(dir)
 	if err := loader.LoadWithBuiltIns(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Custom should override built-in
@@ -301,11 +301,11 @@ description: A bar agent
 ---
 Bar prompt`
 
-	os.WriteFile(filepath.Join(dir, "foo.md"), []byte(content), 0644)
+	_ = os.WriteFile(filepath.Join(dir, "foo.md"), []byte(content), 0644)
 
 	loader := NewAgentLoader(dir)
 	if err := loader.Load(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Should be findable by frontmatter name
@@ -332,11 +332,11 @@ mcpServers:
 ---
 MCP prompt`
 
-	os.WriteFile(filepath.Join(dir, "mcp-agent.md"), []byte(content), 0644)
+	_ = os.WriteFile(filepath.Join(dir, "mcp-agent.md"), []byte(content), 0644)
 
 	loader := NewAgentLoader(dir)
 	if err := loader.Load(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	agent, ok := loader.Get("mcp-agent")

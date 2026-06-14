@@ -20,16 +20,16 @@ func TestStreamAccumulator_NormalFlow(t *testing.T) {
 	acc := NewStreamAccumulator(StreamAccumulatorConfig{})
 
 	if err := acc.AppendChunk("call_1", "Read", "hello "); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if err := acc.AppendChunk("call_1", "Read", "world"); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	acc.MarkCompleted("call_1")
 
 	content, isEmpty, overflowed, err := acc.GetResult("call_1")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if isEmpty {
 		t.Error("expected non-empty")
@@ -50,7 +50,7 @@ func TestStreamAccumulator_EmptyStream(t *testing.T) {
 
 	content, isEmpty, overflowed, err := acc.GetResult("call_1")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if !isEmpty {
 		t.Error("expected empty")
@@ -68,7 +68,7 @@ func TestStreamAccumulator_NonexistentTool(t *testing.T) {
 
 	content, isEmpty, overflowed, err := acc.GetResult("nonexistent")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if !isEmpty {
 		t.Error("expected empty for nonexistent tool")
@@ -93,13 +93,13 @@ func TestStreamAccumulator_MidStreamFailure(t *testing.T) {
 		},
 	})
 
-	acc.AppendChunk("call_1", "Read", "partial ")
-	acc.AppendChunk("call_1", "Read", "data")
+	_ = acc.AppendChunk("call_1", "Read", "partial ")
+	_ = acc.AppendChunk("call_1", "Read", "data")
 	acc.MarkFailed("call_1", fmt.Errorf("connection reset"))
 
 	content, isEmpty, _, err := acc.GetResult("call_1")
 	if err == nil {
-		t.Fatal("expected error for failed stream")
+		t.Fatal("expected error for failed stream"); return
 	}
 	if err.Error() != "connection reset" {
 		t.Errorf("expected 'connection reset', got %q", err.Error())
@@ -123,12 +123,12 @@ func TestStreamAccumulator_MidStreamFailure_NoPreserve(t *testing.T) {
 		PreservePartialOnFailure: false,
 	})
 
-	acc.AppendChunk("call_1", "Read", "partial data")
+	_ = acc.AppendChunk("call_1", "Read", "partial data")
 	acc.MarkFailed("call_1", fmt.Errorf("timeout"))
 
 	content, isEmpty, _, err := acc.GetResult("call_1")
 	if err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected error"); return
 	}
 	if !isEmpty {
 		t.Error("expected empty when PreservePartialOnFailure is false")
@@ -149,13 +149,13 @@ func TestStreamAccumulator_Overflow(t *testing.T) {
 
 	// Add 5 chunks to a buffer of 3.
 	for i := 0; i < 5; i++ {
-		acc.AppendChunk("call_1", "Read", fmt.Sprintf("chunk%d ", i))
+		_ = acc.AppendChunk("call_1", "Read", fmt.Sprintf("chunk%d ", i))
 	}
 	acc.MarkCompleted("call_1")
 
 	content, isEmpty, overflowed, err := acc.GetResult("call_1")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if isEmpty {
 		t.Error("expected non-empty")
@@ -183,7 +183,7 @@ func TestStreamAccumulator_ConcurrentCancellation(t *testing.T) {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
-			acc.AppendChunk("call_1", "Read", fmt.Sprintf("chunk%d", n))
+			_ = acc.AppendChunk("call_1", "Read", fmt.Sprintf("chunk%d", n))
 		}(i)
 	}
 	wg.Wait()
@@ -205,7 +205,7 @@ func TestStreamAccumulator_ConcurrentCancellation(t *testing.T) {
 func TestStreamAccumulator_ClosePreventsFurtherWrites(t *testing.T) {
 	acc := NewStreamAccumulator(StreamAccumulatorConfig{})
 
-	acc.AppendChunk("call_1", "Read", "before close")
+	_ = acc.AppendChunk("call_1", "Read", "before close")
 	acc.Close()
 
 	err := acc.AppendChunk("call_1", "Read", "after close")
@@ -220,7 +220,7 @@ func TestStreamAccumulator_ClosePreventsFurtherWrites(t *testing.T) {
 func TestStreamAccumulator_AppendAfterCompleted(t *testing.T) {
 	acc := NewStreamAccumulator(StreamAccumulatorConfig{})
 
-	acc.AppendChunk("call_1", "Read", "data")
+	_ = acc.AppendChunk("call_1", "Read", "data")
 	acc.MarkCompleted("call_1")
 
 	err := acc.AppendChunk("call_1", "Read", "more data")
@@ -235,7 +235,7 @@ func TestStreamAccumulator_AppendAfterCompleted(t *testing.T) {
 func TestStreamAccumulator_AppendAfterFailed(t *testing.T) {
 	acc := NewStreamAccumulator(StreamAccumulatorConfig{})
 
-	acc.AppendChunk("call_1", "Read", "data")
+	_ = acc.AppendChunk("call_1", "Read", "data")
 	acc.MarkFailed("call_1", fmt.Errorf("oops"))
 
 	err := acc.AppendChunk("call_1", "Read", "more data")
@@ -257,7 +257,7 @@ func TestStreamAccumulator_ConcurrentAccess(t *testing.T) {
 		go func(id string) {
 			defer wg.Done()
 			for i := 0; i < 20; i++ {
-				acc.AppendChunk(id, "Read", fmt.Sprintf("chunk%d", i))
+				_ = acc.AppendChunk(id, "Read", fmt.Sprintf("chunk%d", i))
 			}
 			acc.MarkCompleted(id)
 		}(toolID)
@@ -280,8 +280,8 @@ func TestStreamAccumulator_ConcurrentAccess(t *testing.T) {
 func TestStreamAccumulator_GetStatus(t *testing.T) {
 	acc := NewStreamAccumulator(StreamAccumulatorConfig{})
 
-	acc.AppendChunk("call_1", "Read", "hello")
-	acc.AppendChunk("call_1", "Read", " world")
+	_ = acc.AppendChunk("call_1", "Read", "hello")
+	_ = acc.AppendChunk("call_1", "Read", " world")
 
 	chunks, totalSize, completed, failed := acc.GetStatus("call_1")
 	if chunks != 2 {
@@ -414,10 +414,10 @@ func TestScenario_RetryThenSuccess(t *testing.T) {
 	)
 
 	if err != nil {
-		t.Fatalf("expected success after retries, got error: %v", err)
+		t.Fatalf("expected success after retries, got error: %v", err); return
 	}
 	if result == nil {
-		t.Fatal("expected non-nil result")
+		t.Fatal("expected non-nil result"); return
 	}
 	if result.Model != "test-model" {
 		t.Errorf("expected test-model, got %q", result.Model)
@@ -445,7 +445,7 @@ func TestScenario_FallbackTriggered(t *testing.T) {
 	)
 
 	if err == nil {
-		t.Fatal("expected fallback error")
+		t.Fatal("expected fallback error"); return
 	}
 
 	fallbackErr, ok := err.(*FallbackTriggeredError)
@@ -913,7 +913,7 @@ func TestScenario_RetryExhausted(t *testing.T) {
 	)
 
 	if err == nil {
-		t.Fatal("expected error after exhausting retries")
+		t.Fatal("expected error after exhausting retries"); return
 	}
 	if !strings.Contains(err.Error(), "rate_limit_error") {
 		t.Errorf("expected rate limit error, got %v", err)
@@ -941,7 +941,7 @@ func TestScenario_NonTransientErrorNoRetry(t *testing.T) {
 	)
 
 	if err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected error"); return
 	}
 	if attempts != 1 {
 		t.Errorf("expected 1 attempt (no retry for non-transient), got %d", attempts)

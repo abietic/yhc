@@ -16,13 +16,13 @@ func TestCreatePivotMessageBasic(t *testing.T) {
 	})
 
 	if pivot == nil {
-		t.Fatal("expected non-nil pivot")
+		t.Fatal("expected non-nil pivot"); return
 	}
 	if pivot.Boundary == nil {
-		t.Fatal("expected non-nil boundary")
+		t.Fatal("expected non-nil boundary"); return
 	}
 	if pivot.Summary == nil {
-		t.Fatal("expected non-nil summary")
+		t.Fatal("expected non-nil summary"); return
 	}
 
 	// Boundary should be a system message with proper metadata
@@ -30,7 +30,7 @@ func TestCreatePivotMessageBasic(t *testing.T) {
 		t.Fatalf("expected system role for boundary, got %v", pivot.Boundary.Role)
 	}
 	if pivot.Boundary.Extra == nil || pivot.Boundary.Extra["subtype"] != "compact_boundary" {
-		t.Fatal("expected compact_boundary subtype on boundary")
+		t.Fatal("expected compact_boundary subtype on boundary"); return
 	}
 	if pivot.Boundary.Extra["trigger"] != "auto" {
 		t.Fatalf("expected trigger 'auto', got %v", pivot.Boundary.Extra["trigger"])
@@ -58,7 +58,7 @@ func TestCreatePivotMessageWithContinuation(t *testing.T) {
 	})
 
 	if pivot.Continuation == nil {
-		t.Fatal("expected continuation message when IncludeContinuation is true")
+		t.Fatal("expected continuation message when IncludeContinuation is true"); return
 	}
 	if pivot.Continuation.Role != schema.System {
 		t.Fatalf("expected system role for continuation, got %v", pivot.Continuation.Role)
@@ -67,7 +67,7 @@ func TestCreatePivotMessageWithContinuation(t *testing.T) {
 		t.Fatalf("expected auto-compact continuation text, got %q", pivot.Continuation.Content)
 	}
 	if pivot.Continuation.Extra == nil || pivot.Continuation.Extra["subtype"] != "continuation_marker" {
-		t.Fatal("expected continuation_marker subtype")
+		t.Fatal("expected continuation_marker subtype"); return
 	}
 }
 
@@ -78,7 +78,7 @@ func TestCreatePivotMessageWithoutContinuation(t *testing.T) {
 	})
 
 	if pivot.Continuation != nil {
-		t.Fatal("expected nil continuation when IncludeContinuation is false")
+		t.Fatal("expected nil continuation when IncludeContinuation is false"); return
 	}
 }
 
@@ -248,7 +248,7 @@ func TestExtractPivotMetadata(t *testing.T) {
 
 	meta := ExtractPivotMetadata(msg)
 	if meta == nil {
-		t.Fatal("expected metadata from pivot boundary")
+		t.Fatal("expected metadata from pivot boundary"); return
 	}
 	if _, hasSubtype := meta["subtype"]; hasSubtype {
 		t.Fatal("subtype should be excluded from metadata")
@@ -263,6 +263,6 @@ func TestExtractPivotMetadata(t *testing.T) {
 	// Non-boundary message returns nil
 	nonBoundary := &schema.Message{Role: schema.User, Content: "hello"}
 	if ExtractPivotMetadata(nonBoundary) != nil {
-		t.Fatal("expected nil for non-boundary message")
+		t.Fatal("expected nil for non-boundary message"); return
 	}
 }

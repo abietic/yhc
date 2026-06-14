@@ -64,7 +64,7 @@ func TestQueryStreamingToolResultsPopulateTypedEventFields(t *testing.T) {
 		t.Fatal("expected a tool result event from streaming execution")
 	}
 	if toolMsg == nil {
-		t.Fatal("expected typed ToolResultMessage to be populated")
+		t.Fatal("expected typed ToolResultMessage to be populated"); return
 	}
 	if toolMsg.ToolCallID != "call_stream_1" || toolMsg.ToolName != "Bash" || toolMsg.Content != "ok" {
 		t.Fatalf("unexpected tool result message: %#v", toolMsg)

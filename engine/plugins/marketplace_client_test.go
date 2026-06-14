@@ -26,14 +26,14 @@ func TestMarketplaceClientSearch(t *testing.T) {
 			Page:       1,
 			PageSize:   20,
 		}
-		json.NewEncoder(w).Encode(resp)
+		_ = json.NewEncoder(w).Encode(resp)
 	}))
 	defer srv.Close()
 
 	client := NewMarketplaceClient(srv.URL)
 	result, err := client.Search(context.Background(), "git", 1, 20)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if len(result.Plugins) != 1 {
 		t.Fatalf("got %d plugins, want 1", len(result.Plugins))
@@ -52,7 +52,7 @@ func TestMarketplaceClientGetPlugin(t *testing.T) {
 		resp := MarketplaceSearchResult{
 			Name: "my-plugin", Version: "2.1.0", Description: "A test plugin",
 		}
-		json.NewEncoder(w).Encode(resp)
+		_ = json.NewEncoder(w).Encode(resp)
 	}))
 	defer srv.Close()
 
@@ -61,7 +61,7 @@ func TestMarketplaceClientGetPlugin(t *testing.T) {
 	// Found
 	result, err := client.GetPlugin(context.Background(), "my-plugin")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if result.Version != "2.1.0" {
 		t.Errorf("version = %q", result.Version)
@@ -77,7 +77,7 @@ func TestMarketplaceClientGetPlugin(t *testing.T) {
 func TestMarketplaceClientHTTPError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte("server error"))
+		_, _ = w.Write([]byte("server error"))
 	}))
 	defer srv.Close()
 

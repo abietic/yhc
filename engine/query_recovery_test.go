@@ -91,13 +91,13 @@ func TestQueryBlockingLimitReturnsPreflightError(t *testing.T) {
 	last := events[len(events)-1]
 	lastMsg := assistantEventMessage(last)
 	if last.Type != EventAssistant || lastMsg == nil {
-		t.Fatalf("expected final assistant api error event, got %#v", last)
+		t.Fatalf("expected final assistant api error event, got %#v", last); return
 	}
 	if lastMsg.Content != "Prompt is too long" {
 		t.Fatalf("unexpected blocking limit error content: %q", lastMsg.Content)
 	}
 	if lastMsg.Extra == nil || lastMsg.Extra["api_error"] != true {
-		t.Fatalf("expected api_error assistant message, got %#v", lastMsg.Extra)
+		t.Fatalf("expected api_error assistant message, got %#v", lastMsg.Extra); return
 	}
 }
 
@@ -131,14 +131,14 @@ func TestQueryMaxOutputTokensEscalatesThenInjectsRecoveryMessage(t *testing.T) {
 		t.Fatalf("expected 3 captured inputs, got %d", len(model.inputs))
 	}
 	if got := model.inputs[1][len(model.inputs[1])-1]; got.Extra != nil && got.Extra["is_meta"] == true {
-		t.Fatal("did not expect recovery meta message on escalated retry")
+		t.Fatal("did not expect recovery meta message on escalated retry"); return
 	}
 	thirdInput := model.inputs[2][len(model.inputs[2])-1]
 	if thirdInput.Role != schema.User {
 		t.Fatalf("expected recovery message to be a user meta message, got role %q", thirdInput.Role)
 	}
 	if thirdInput.Extra == nil || thirdInput.Extra["is_meta"] != true {
-		t.Fatalf("expected recovery message to be marked meta, got %#v", thirdInput.Extra)
+		t.Fatalf("expected recovery message to be marked meta, got %#v", thirdInput.Extra); return
 	}
 	if !strings.Contains(thirdInput.Content, "Output token limit hit") {
 		t.Fatalf("unexpected recovery prompt: %q", thirdInput.Content)
@@ -148,7 +148,7 @@ func TestQueryMaxOutputTokensEscalatesThenInjectsRecoveryMessage(t *testing.T) {
 	}
 	finalAssistant := assistantEventMessage(events[len(events)-1])
 	if finalAssistant == nil || finalAssistant.Content != "finished" {
-		t.Fatalf("expected final assistant success payload, got %#v", finalAssistant)
+		t.Fatalf("expected final assistant success payload, got %#v", finalAssistant); return
 	}
 }
 
@@ -194,7 +194,7 @@ func TestQueryMaxOutputTokensExhaustionSurfacesErrorAndCompletes(t *testing.T) {
 		}
 	}
 	if surfaced == nil {
-		t.Fatal("expected surfaced api error after recovery exhaustion")
+		t.Fatal("expected surfaced api error after recovery exhaustion"); return
 	}
 	if surfaced.Content != "limit 5" {
 		t.Fatalf("expected final exhausted error to surface, got %q", surfaced.Content)
@@ -202,7 +202,7 @@ func TestQueryMaxOutputTokensExhaustionSurfacesErrorAndCompletes(t *testing.T) {
 	select {
 	case got := <-stopFailureCalled:
 		if got == nil || got.Content != "limit 5" {
-			t.Fatalf("unexpected stop-failure payload: %#v", got)
+			t.Fatalf("unexpected stop-failure payload: %#v", got); return
 		}
 	case <-time.After(300 * time.Millisecond):
 		t.Fatal("expected stop-failure hook to fire for exhausted max_output_tokens")
@@ -246,12 +246,12 @@ func TestQueryGenericAPIErrorSkipsStopHooksAndCompletes(t *testing.T) {
 		}
 	}
 	if surfaced == nil || surfaced.Content != "upstream failed" {
-		t.Fatalf("expected surfaced api error assistant message, got %#v", surfaced)
+		t.Fatalf("expected surfaced api error assistant message, got %#v", surfaced); return
 	}
 	select {
 	case got := <-stopFailureCalled:
 		if got == nil || got.Content != "upstream failed" {
-			t.Fatalf("unexpected stop-failure payload: %#v", got)
+			t.Fatalf("unexpected stop-failure payload: %#v", got); return
 		}
 	case <-time.After(300 * time.Millisecond):
 		t.Fatal("expected stop-failure hook to fire for generic api error")

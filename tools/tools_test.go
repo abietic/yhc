@@ -9,7 +9,7 @@ import (
 func TestReadTool(t *testing.T) {
 	f, err := os.CreateTemp("", "eino-agent-test-read-*.txt")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
 	_, _ = f.WriteString("line 1\nline 2\nline 3\n")
@@ -17,12 +17,12 @@ func TestReadTool(t *testing.T) {
 
 	read := ReadTool()
 	if read.Execute == nil {
-		t.Fatal("ReadTool has no Execute function")
+		t.Fatal("ReadTool has no Execute function"); return
 	}
 
 	result, err := read.Execute(`{"file_path": "` + f.Name() + `"}`)
 	if err != nil {
-		t.Fatalf("ReadTool failed: %v", err)
+		t.Fatalf("ReadTool failed: %v", err); return
 	}
 	if result == "" {
 		t.Error("expected non-empty result")
@@ -35,12 +35,12 @@ func TestWriteTool(t *testing.T) {
 
 	write := WriteTool()
 	if write.Execute == nil {
-		t.Fatal("WriteTool has no Execute function")
+		t.Fatal("WriteTool has no Execute function"); return
 	}
 
 	result, err := write.Execute(`{"file_path": "` + path + `", "content": "hello world"}`)
 	if err != nil {
-		t.Fatalf("WriteTool failed: %v", err)
+		t.Fatalf("WriteTool failed: %v", err); return
 	}
 	if result == "" {
 		t.Error("expected non-empty result")
@@ -62,12 +62,12 @@ func TestEditTool(t *testing.T) {
 
 	edit := EditTool()
 	if edit.Execute == nil {
-		t.Fatal("EditTool has no Execute function")
+		t.Fatal("EditTool has no Execute function"); return
 	}
 
 	result, err := edit.Execute(`{"file_path": "` + path + `", "old_string": "world", "new_string": "golang"}`)
 	if err != nil {
-		t.Fatalf("EditTool failed: %v", err)
+		t.Fatalf("EditTool failed: %v", err); return
 	}
 	if result == "" {
 		t.Error("expected non-empty result")
@@ -97,7 +97,7 @@ func TestEditToolDuplicateFails(t *testing.T) {
 func TestBashTool(t *testing.T) {
 	bash := BashTool()
 	if bash.Execute == nil && bash.ExecuteCtx == nil {
-		t.Fatal("BashTool has no Execute function")
+		t.Fatal("BashTool has no Execute function"); return
 	}
 
 	var result string
@@ -108,7 +108,7 @@ func TestBashTool(t *testing.T) {
 		result, err = bash.Execute(`{"command": "echo hello"}`)
 	}
 	if err != nil {
-		t.Fatalf("BashTool failed: %v", err)
+		t.Fatalf("BashTool failed: %v", err); return
 	}
 	if result == "" {
 		t.Error("expected non-empty result")

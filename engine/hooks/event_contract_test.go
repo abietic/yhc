@@ -313,7 +313,7 @@ func TestAsyncHooksDoNotBlockMainPath(t *testing.T) {
 		return "done", nil
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync: %v", err)
+		t.Fatalf("ExecuteAsync: %v", err); return
 	}
 
 	// The dispatch should return immediately (well under 100ms).
@@ -546,27 +546,27 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// Pre hooks in order.
 		v := enforcer.RecordPre("tool:Bash", 0)
 		if v != nil {
-			t.Fatalf("unexpected violation: %s", v)
+			t.Fatalf("unexpected violation: %s", v); return
 		}
 		v = enforcer.RecordPre("tool:Bash", 1)
 		if v != nil {
-			t.Fatalf("unexpected violation: %s", v)
+			t.Fatalf("unexpected violation: %s", v); return
 		}
 
 		// Post hooks in order.
 		v = enforcer.RecordPost("tool:Bash", 0)
 		if v != nil {
-			t.Fatalf("unexpected violation: %s", v)
+			t.Fatalf("unexpected violation: %s", v); return
 		}
 		v = enforcer.RecordPost("tool:Bash", 1)
 		if v != nil {
-			t.Fatalf("unexpected violation: %s", v)
+			t.Fatalf("unexpected violation: %s", v); return
 		}
 
 		// End scope cleanly.
 		v = enforcer.EndScope("tool:Bash")
 		if v != nil {
-			t.Fatalf("unexpected violation on EndScope: %s", v)
+			t.Fatalf("unexpected violation on EndScope: %s", v); return
 		}
 
 		if enforcer.HasViolations() {
@@ -583,7 +583,7 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// Pre after post: violation.
 		v := enforcer.RecordPre("tool:Read", 1)
 		if v == nil {
-			t.Fatal("expected violation for pre-hook after post-hooks")
+			t.Fatal("expected violation for pre-hook after post-hooks"); return
 		}
 		if !strings.Contains(v.Description, "pre-hook fired after post-hooks") {
 			t.Fatalf("violation = %q, want pre-after-post description", v.Description)
@@ -596,7 +596,7 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// Post without any pre: violation.
 		v := enforcer.RecordPost("tool:Write", 0)
 		if v == nil {
-			t.Fatal("expected violation for post-hook without pre-hook")
+			t.Fatal("expected violation for post-hook without pre-hook"); return
 		}
 		if !strings.Contains(v.Description, "post-hook fired without preceding pre-hook") {
 			t.Fatalf("violation = %q", v.Description)
@@ -611,7 +611,7 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// Lower index after higher index: violation.
 		v := enforcer.RecordPre("tool:Edit", 0)
 		if v == nil {
-			t.Fatal("expected violation for out-of-order pre-hook")
+			t.Fatal("expected violation for out-of-order pre-hook"); return
 		}
 		if !strings.Contains(v.Description, "out of registration order") {
 			t.Fatalf("violation = %q", v.Description)
@@ -627,7 +627,7 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// End scope without post-hooks: violation.
 		v := enforcer.EndScope("query")
 		if v == nil {
-			t.Fatal("expected violation for scope without post-hooks")
+			t.Fatal("expected violation for scope without post-hooks"); return
 		}
 		if !strings.Contains(v.Description, "scope ended without any post-hooks") {
 			t.Fatalf("violation = %q", v.Description)
@@ -648,7 +648,7 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// Validate nesting before outer posts (inner not completed).
 		v := enforcer.ValidateNesting("query", "tool:Bash")
 		if v == nil {
-			t.Fatal("expected nesting violation (inner not completed)")
+			t.Fatal("expected nesting violation (inner not completed)"); return
 		}
 		if !strings.Contains(v.Description, "inner scope not completed") {
 			t.Fatalf("violation = %q", v.Description)
@@ -661,14 +661,14 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// Now nesting should be valid.
 		v = enforcer.ValidateNesting("query", "tool:Bash")
 		if v != nil {
-			t.Fatalf("unexpected violation after inner scope completed: %s", v)
+			t.Fatalf("unexpected violation after inner scope completed: %s", v); return
 		}
 
 		// Complete outer scope.
 		enforcer.RecordPost("query", 0)
 		v = enforcer.EndScope("query")
 		if v != nil {
-			t.Fatalf("unexpected violation on outer EndScope: %s", v)
+			t.Fatalf("unexpected violation on outer EndScope: %s", v); return
 		}
 	})
 
@@ -754,12 +754,7 @@ func TestPromptHookContextCancellation(t *testing.T) {
 
 	result := executor.ExecutePromptHooks(ctx, "test", nil)
 
-	// With cancelled context, hooks should get errors.
-	if len(result.Errors) == 0 && result.HooksExecuted == 0 {
-		// Either the hook got an error or it didn't execute.
-		// Both are acceptable for cancelled context.
-	}
-
+	// With cancelled context, hooks may get errors or not execute — both acceptable.
 	// The system should not crash regardless.
 	if result.FinalPrompt == "" {
 		// Should have at least the original prompt as fallback.

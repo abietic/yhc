@@ -63,7 +63,7 @@ func TestAllToolSchemasProduceValidJSON(t *testing.T) {
 		if impl.Info == nil || impl.Info.ParamsOneOf == nil {
 			continue // Some tools (like EnterPlanMode) may have empty schemas
 		}
-		jsonSchema, err := impl.Info.ParamsOneOf.ToJSONSchema()
+		jsonSchema, err := impl.Info.ToJSONSchema()
 		if err != nil {
 			t.Errorf("tool %q: ParamsOneOf.ToJSONSchema() error: %v", name, err)
 			continue
@@ -228,7 +228,7 @@ func TestRegistryRecordCallUpdatesMetadata(t *testing.T) {
 
 	meta := reg.GetMetadata("TestTool")
 	if meta == nil {
-		t.Fatal("expected metadata for TestTool")
+		t.Fatal("expected metadata for TestTool"); return
 	}
 	if meta.CallCount != 3 {
 		t.Errorf("expected 3 calls, got %d", meta.CallCount)
@@ -254,7 +254,7 @@ func TestRegistryRecordCallTracksErrors(t *testing.T) {
 
 	meta := reg.GetMetadata("ErrTool")
 	if meta == nil {
-		t.Fatal("expected metadata")
+		t.Fatal("expected metadata"); return
 	}
 	if meta.LastError != "something failed" {
 		t.Errorf("expected last error 'something failed', got %q", meta.LastError)

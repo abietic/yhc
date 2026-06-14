@@ -58,18 +58,18 @@ func TestExtractMemoriesServiceWritesDailyAutoMemory(t *testing.T) {
 	}, dir)
 
 	if err := service.Extract(context.Background(), []string{"one", "two"}); err != nil {
-		t.Fatalf("short extract should not error: %v", err)
+		t.Fatalf("short extract should not error: %v", err); return
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Fatalf("short extract should not write files: %#v", entries)
 	}
 
 	if err := service.Extract(context.Background(), []string{"one", "two", "three"}); err != nil {
-		t.Fatalf("extract failed: %v", err)
+		t.Fatalf("extract failed: %v", err); return
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "auto-"+time.Now().Format("2006-01-02")+".md"))
 	if err != nil {
-		t.Fatalf("expected auto memory file: %v", err)
+		t.Fatalf("expected auto memory file: %v", err); return
 	}
 	if !strings.Contains(string(data), "project pattern: use gomock") {
 		t.Fatalf("unexpected auto memory content: %q", string(data))
@@ -94,7 +94,7 @@ func TestAutoDreamServiceGatesAndPersists(t *testing.T) {
 		t.Fatal("should not dream before minimum sessions")
 	}
 	if err := service.RunDream(context.Background(), []string{"too early"}); err != nil {
-		t.Fatalf("too-early dream should not error: %v", err)
+		t.Fatalf("too-early dream should not error: %v", err); return
 	}
 	if calls.Load() != 0 {
 		t.Fatalf("model called before gates met")
@@ -105,7 +105,7 @@ func TestAutoDreamServiceGatesAndPersists(t *testing.T) {
 		t.Fatal("should dream after five sessions")
 	}
 	if err := service.RunDream(context.Background(), []string{"s1", "s2"}); err != nil {
-		t.Fatalf("dream failed: %v", err)
+		t.Fatalf("dream failed: %v", err); return
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("expected one dream model call, got %d", calls.Load())
@@ -115,7 +115,7 @@ func TestAutoDreamServiceGatesAndPersists(t *testing.T) {
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "consolidated-"+time.Now().Format("2006-01-02")+".md"))
 	if err != nil {
-		t.Fatalf("expected consolidated memory file: %v", err)
+		t.Fatalf("expected consolidated memory file: %v", err); return
 	}
 	if string(data) != "consolidated memory" {
 		t.Fatalf("unexpected consolidated memory: %q", string(data))

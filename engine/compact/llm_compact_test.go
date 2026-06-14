@@ -99,9 +99,9 @@ func TestStripImagesFromMessagesReplacesImages(t *testing.T) {
 	messages := []*schema.Message{
 		{
 			Role: schema.User,
-			MultiContent: []schema.ChatMessagePart{
+			MultiContent: []schema.ChatMessagePart{ //nolint:staticcheck
 				{Type: schema.ChatMessagePartTypeText, Text: "Look at this"},
-				{Type: schema.ChatMessagePartTypeImageURL, ImageURL: &schema.ChatMessageImageURL{URL: "http://example.com/img.png"}},
+				{Type: schema.ChatMessagePartTypeImageURL, ImageURL: &schema.ChatMessageImageURL{URL: "http://example.com/img.png"}}, //nolint:staticcheck
 			},
 		},
 		{
@@ -220,7 +220,7 @@ func TestTruncateHeadForPTLRetryDropsGroups(t *testing.T) {
 	// tokenGap=0 triggers 20% fallback (drops 1 of 2 groups)
 	result := TruncateHeadForPTLRetry(messages, 0)
 	if result == nil {
-		t.Fatal("expected truncated result")
+		t.Fatal("expected truncated result"); return
 	}
 	// Should have dropped the first group, kept the second
 	if len(result) < 2 {
@@ -234,7 +234,7 @@ func TestTruncateHeadForPTLRetryReturnsNilForSingleGroup(t *testing.T) {
 	}
 	result := TruncateHeadForPTLRetry(messages, 1000)
 	if result != nil {
-		t.Fatal("expected nil when only one group exists")
+		t.Fatal("expected nil when only one group exists"); return
 	}
 }
 
@@ -249,7 +249,7 @@ func TestTruncateHeadForPTLRetryStripsMarker(t *testing.T) {
 
 	result := TruncateHeadForPTLRetry(messages, 0)
 	if result == nil {
-		t.Fatal("expected truncated result after stripping marker")
+		t.Fatal("expected truncated result after stripping marker"); return
 	}
 }
 
@@ -308,7 +308,7 @@ Thinking about the conversation...
 	})
 
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if !strings.Contains(result.Summary, "build a CLI tool") {
 		t.Fatalf("expected summary to contain request, got %q", result.Summary)
@@ -334,7 +334,7 @@ func TestRunLLMCompactError(t *testing.T) {
 	})
 
 	if err == nil {
-		t.Fatal("expected error when model fails")
+		t.Fatal("expected error when model fails"); return
 	}
 }
 
@@ -343,7 +343,7 @@ func TestRunLLMCompactEmptyMessages(t *testing.T) {
 		ChatModel: &mockCompactModel{},
 	})
 	if err == nil || !strings.Contains(err.Error(), "not enough messages") {
-		t.Fatalf("expected 'not enough messages' error, got %v", err)
+		t.Fatalf("expected 'not enough messages' error, got %v", err); return
 	}
 }
 
@@ -352,7 +352,7 @@ func TestRunLLMCompactNilModel(t *testing.T) {
 		{Role: schema.User, Content: "hello"},
 	}, LLMCompactOptions{})
 	if err == nil || !strings.Contains(err.Error(), "chat model is required") {
-		t.Fatalf("expected 'chat model is required' error, got %v", err)
+		t.Fatalf("expected 'chat model is required' error, got %v", err); return
 	}
 }
 
@@ -379,7 +379,7 @@ func TestAutoCompactWithLLMModel(t *testing.T) {
 	})
 
 	if result == nil {
-		t.Fatal("expected LLM auto-compact result")
+		t.Fatal("expected LLM auto-compact result"); return
 	}
 	if failures != 0 {
 		t.Fatalf("expected 0 failures, got %d", failures)
@@ -419,7 +419,7 @@ func TestAutoCompactFallsToDeterministicOnLLMFailure(t *testing.T) {
 	})
 
 	if result == nil {
-		t.Fatal("expected deterministic fallback result after LLM failure")
+		t.Fatal("expected deterministic fallback result after LLM failure"); return
 	}
 	if !tracking.Compacted {
 		t.Fatal("expected tracking.Compacted = true from deterministic fallback")

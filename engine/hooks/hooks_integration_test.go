@@ -120,7 +120,7 @@ func TestPreToolShellHooksPatternAndConditionFiltering(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			results, err := RunPreToolHooks(context.Background(), &ShellHookConfig{PreToolHooks: tc.hooks}, tc.toolName, tc.input)
 			if err != nil {
-				t.Fatalf("RunPreToolHooks returned error: %v", err)
+				t.Fatalf("RunPreToolHooks returned error: %v", err); return
 			}
 			var got []string
 			for _, result := range results {
@@ -222,7 +222,7 @@ func TestAsyncPreToolShellHookFiresAndDoesNotContributeResult(t *testing.T) {
 
 	results, err := RunPreToolHooks(context.Background(), config, "Bash", map[string]any{"command": "pwd"})
 	if err != nil {
-		t.Fatalf("RunPreToolHooks returned error: %v", err)
+		t.Fatalf("RunPreToolHooks returned error: %v", err); return
 	}
 	if len(results) != 0 {
 		t.Fatalf("async hook contributed %d result(s), want none", len(results))
@@ -253,7 +253,7 @@ func TestHookStatusEmitterInvokedAroundShellHook(t *testing.T) {
 	}
 	_, err := RunPreToolHooks(context.Background(), &ShellHookConfig{PreToolHooks: []ShellHook{hook}}, "Bash", map[string]any{"command": "pwd"})
 	if err != nil {
-		t.Fatalf("RunPreToolHooks returned error: %v", err)
+		t.Fatalf("RunPreToolHooks returned error: %v", err); return
 	}
 
 	want := []string{
@@ -369,7 +369,7 @@ func TestStopHooksExtractMemoriesAndContinueOnToolError(t *testing.T) {
 		FinalResponse: "There are remaining next steps after that.",
 	})
 	if err != nil {
-		t.Fatalf("RunStopHooks returned error: %v", err)
+		t.Fatalf("RunStopHooks returned error: %v", err); return
 	}
 	if !result.ShouldContinue {
 		t.Fatal("ShouldContinue = false, want tool error retry")

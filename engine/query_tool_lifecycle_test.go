@@ -86,10 +86,10 @@ func TestQueryPermissionDeniedSkipsToolExecutor(t *testing.T) {
 		}
 	}
 	if toolMsg == nil {
-		t.Fatal("expected a tool_result event for denied permission")
+		t.Fatal("expected a tool_result event for denied permission"); return
 	}
 	if toolMsg.Extra == nil || toolMsg.Extra["is_error"] != true {
-		t.Fatalf("expected denied tool result to be marked error, got %#v", toolMsg.Extra)
+		t.Fatalf("expected denied tool result to be marked error, got %#v", toolMsg.Extra); return
 	}
 	if !strings.Contains(toolMsg.Content, "permission denied") || !strings.Contains(toolMsg.Content, "policy rejected") {
 		t.Fatalf("unexpected denial content: %q", toolMsg.Content)
@@ -169,10 +169,10 @@ func TestQueryMalformedToolArgsYieldsErrorToolResult(t *testing.T) {
 		}
 	}
 	if toolMsg == nil {
-		t.Fatal("expected a tool_result event")
+		t.Fatal("expected a tool_result event"); return
 	}
 	if toolMsg.Extra == nil || toolMsg.Extra["is_error"] != true {
-		t.Fatalf("expected malformed args result to be error, got %#v", toolMsg.Extra)
+		t.Fatalf("expected malformed args result to be error, got %#v", toolMsg.Extra); return
 	}
 	if !strings.Contains(toolMsg.Content, "invalid tool input JSON") {
 		t.Fatalf("unexpected malformed args message: %q", toolMsg.Content)
@@ -232,7 +232,7 @@ func TestQueryPreAndPostToolHooksWrapExecution(t *testing.T) {
 		}
 	}
 	if toolMsg == nil {
-		t.Fatal("expected a tool_result event")
+		t.Fatal("expected a tool_result event"); return
 	}
 	if toolMsg.Content != "tool-ok-post" {
 		t.Fatalf("expected post-hook rewritten result, got %q", toolMsg.Content)
@@ -276,7 +276,7 @@ func TestQueryPreToolHookBlockingSkipsExecutor(t *testing.T) {
 		}
 	}
 	if toolMsg == nil || toolMsg.Content != "blocked by pre-hook" {
-		t.Fatalf("expected pre-hook denial tool result, got %#v", toolMsg)
+		t.Fatalf("expected pre-hook denial tool result, got %#v", toolMsg); return
 	}
 }
 
@@ -318,7 +318,7 @@ func TestQueryPostToolFailureHookRunsAfterError(t *testing.T) {
 		}
 	}
 	if toolMsg == nil || toolMsg.Content != "boom" {
-		t.Fatalf("expected tool error result, got %#v", toolMsg)
+		t.Fatalf("expected tool error result, got %#v", toolMsg); return
 	}
 }
 
@@ -359,10 +359,10 @@ func TestQueryPreToolPreventContinuationEmitsHookStoppedAttachment(t *testing.T)
 		}
 	}
 	if toolMsg == nil || toolMsg.Content != "ok" {
-		t.Fatalf("expected tool result before hook-stopped attachment, got %#v", toolMsg)
+		t.Fatalf("expected tool result before hook-stopped attachment, got %#v", toolMsg); return
 	}
 	if attachment == nil {
-		t.Fatal("expected hook-stopped continuation attachment")
+		t.Fatal("expected hook-stopped continuation attachment"); return
 	}
 	if attachment.Content != "pre stop reason" {
 		t.Fatalf("expected pre-tool stop reason, got %#v", attachment)
@@ -409,10 +409,10 @@ func TestQueryPostToolPreventContinuationEmitsHookStoppedAttachment(t *testing.T
 		}
 	}
 	if toolMsg == nil || toolMsg.Content != "ok" {
-		t.Fatalf("expected tool result before hook-stopped attachment, got %#v", toolMsg)
+		t.Fatalf("expected tool result before hook-stopped attachment, got %#v", toolMsg); return
 	}
 	if attachment == nil {
-		t.Fatal("expected hook-stopped continuation attachment")
+		t.Fatal("expected hook-stopped continuation attachment"); return
 	}
 	if attachment.Content != "post stop reason" {
 		t.Fatalf("expected post-tool stop reason, got %#v", attachment)
@@ -489,7 +489,7 @@ func TestQueryEmptyToolResultInjection(t *testing.T) {
 		}
 	}
 	if toolMsg == nil {
-		t.Fatal("expected a tool result event")
+		t.Fatal("expected a tool result event"); return
 	}
 	if !strings.Contains(toolMsg.Content, "completed with no output") {
 		t.Errorf("expected empty result injection, got %q", toolMsg.Content)
@@ -526,7 +526,7 @@ func TestQueryUnknownToolError(t *testing.T) {
 		}
 	}
 	if toolMsg == nil {
-		t.Fatal("expected a tool result event for unknown tool")
+		t.Fatal("expected a tool result event for unknown tool"); return
 	}
 	if !strings.Contains(toolMsg.Content, "No such tool available") {
 		t.Errorf("expected unknown tool error message, got %q", toolMsg.Content)

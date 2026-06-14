@@ -15,7 +15,7 @@ func TestGetContextBreakdown(t *testing.T) {
 	// Empty conversation
 	b := eng.GetContextBreakdown()
 	if b == nil {
-		t.Fatal("GetContextBreakdown returned nil")
+		t.Fatal("GetContextBreakdown returned nil"); return
 	}
 	if b.Model != "claude-sonnet-4-20250514" {
 		t.Errorf("Model = %q, want %q", b.Model, "claude-sonnet-4-20250514")

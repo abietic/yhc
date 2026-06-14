@@ -93,7 +93,7 @@ func TestQueryEmitsToolUseSummaryBetweenTurns(t *testing.T) {
 		}
 	}
 	if summaryEvt == nil {
-		t.Fatal("expected tool use summary event to be emitted")
+		t.Fatal("expected tool use summary event to be emitted"); return
 	}
 	if summaryEvt.Summary != "Ran echo command" {
 		t.Fatalf("expected summary text from model, got %q", summaryEvt.Summary)

@@ -34,7 +34,7 @@ func TestSendMessageBuildsRequestHeadersAndParsesResponse(t *testing.T) {
 		captured.Headers = r.Header.Clone()
 		captured.Path = r.URL.Path
 		if err := json.NewDecoder(r.Body).Decode(&captured.Body); err != nil {
-			t.Fatalf("decode request: %v", err)
+			t.Fatalf("decode request: %v", err); return
 		}
 		w.Header().Set("content-type", "application/json")
 		_, _ = w.Write([]byte(`{
@@ -65,7 +65,7 @@ func TestSendMessageBuildsRequestHeadersAndParsesResponse(t *testing.T) {
 		Stream:    false,
 	})
 	if err != nil {
-		t.Fatalf("SendMessage failed: %v", err)
+		t.Fatalf("SendMessage failed: %v", err); return
 	}
 	if captured.Path != messagesPath {
 		t.Fatalf("path = %q", captured.Path)
@@ -107,7 +107,7 @@ func TestSendMessageParsesAPIErrorAndDoesNotRetryNonRetryable(t *testing.T) {
 	client := NewClient(ClientConfig{BaseURL: server.URL, MaxRetries: 3})
 	_, err := client.SendMessage(context.Background(), &MessageRequest{Model: "claude", MaxTokens: 1})
 	if err == nil {
-		t.Fatal("expected API error")
+		t.Fatal("expected API error"); return
 	}
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
@@ -141,7 +141,7 @@ func TestSendMessageRetriesRetryableErrors(t *testing.T) {
 	client := NewClient(ClientConfig{BaseURL: server.URL, MaxRetries: 1})
 	resp, err := client.SendMessage(context.Background(), &MessageRequest{Model: "claude", MaxTokens: 1})
 	if err != nil {
-		t.Fatalf("retry should eventually succeed: %v", err)
+		t.Fatalf("retry should eventually succeed: %v", err); return
 	}
 	if calls != 2 || resp.ID != "msg_retry" {
 		t.Fatalf("unexpected retry result calls=%d resp=%#v", calls, resp)

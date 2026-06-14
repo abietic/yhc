@@ -164,7 +164,7 @@ func TestQueryEngineStoresAssistantReasoningHistory(t *testing.T) {
 		t.Fatal("expected assistant multi-content in history")
 	}
 	if assistant.AssistantGenMultiContent[0].Reasoning == nil || assistant.AssistantGenMultiContent[0].Reasoning.Signature != "sig_abc" {
-		t.Fatalf("expected reasoning signature in history, got %#v", assistant.AssistantGenMultiContent[0])
+		t.Fatalf("expected reasoning signature in history, got %#v", assistant.AssistantGenMultiContent[0]); return
 	}
 }
 
@@ -197,10 +197,10 @@ func TestConversationHistoryReplacesMessagesAtCompactBoundary(t *testing.T) {
 		t.Fatalf("expected compacted history only, got %#v", msgs)
 	}
 	if msgs[0].Extra == nil || msgs[0].Extra["subtype"] != "compact_boundary" {
-		t.Fatalf("expected compact boundary first, got %#v", msgs[0])
+		t.Fatalf("expected compact boundary first, got %#v", msgs[0]); return
 	}
 	if msgs[1].Extra == nil || msgs[1].Extra["subtype"] != "compact_summary" {
-		t.Fatalf("expected compact summary second, got %#v", msgs[1])
+		t.Fatalf("expected compact summary second, got %#v", msgs[1]); return
 	}
 	if msgs[2].Content != "latest question" {
 		t.Fatalf("expected preserved message tail, got %#v", msgs[2])

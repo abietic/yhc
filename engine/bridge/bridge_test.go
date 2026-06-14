@@ -10,7 +10,7 @@ import (
 func TestNewStateStore(t *testing.T) {
 	store := NewStateStore()
 	if store == nil {
-		t.Fatal("NewStateStore returned nil")
+		t.Fatal("NewStateStore returned nil"); return
 	}
 	if store.Version() != 0 {
 		t.Errorf("initial version = %d, want 0", store.Version())
@@ -454,7 +454,7 @@ func TestClientRegistry_RegisterUnregister(t *testing.T) {
 	})
 
 	if client == nil {
-		t.Fatal("RegisterClient returned nil")
+		t.Fatal("RegisterClient returned nil"); return
 	}
 	if client.ID != "client-1" {
 		t.Errorf("client.ID = %q, want %q", client.ID, "client-1")
@@ -474,7 +474,7 @@ func TestClientRegistry_RegisterUnregister(t *testing.T) {
 
 	// Verify the client has an observer.
 	if client.Observer() == nil {
-		t.Fatal("client.Observer() is nil")
+		t.Fatal("client.Observer() is nil"); return
 	}
 
 	// Unregister.

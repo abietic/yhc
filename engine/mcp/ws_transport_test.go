@@ -22,7 +22,7 @@ func TestWebSocketTransportConnectSendReceive(t *testing.T) {
 			t.Logf("upgrade error: %v", err)
 			return
 		}
-		defer conn.Close()
+		defer conn.Close() //nolint:errcheck
 
 		// Echo back any message received
 		for {
@@ -31,7 +31,7 @@ func TestWebSocketTransportConnectSendReceive(t *testing.T) {
 				return
 			}
 			received <- msg
-			conn.WriteMessage(websocket.TextMessage, msg)
+			_ = conn.WriteMessage(websocket.TextMessage, msg)
 		}
 	}))
 	defer srv.Close()
@@ -43,14 +43,14 @@ func TestWebSocketTransportConnectSendReceive(t *testing.T) {
 	defer cancel()
 
 	if err := transport.Connect(ctx); err != nil {
-		t.Fatalf("Connect: %v", err)
+		t.Fatalf("Connect: %v", err); return
 	}
-	defer transport.Close()
+	defer transport.Close() //nolint:errcheck
 
 	// Send a message
 	msg := json.RawMessage(`{"jsonrpc":"2.0","method":"test","id":1}`)
 	if err := transport.Send(msg); err != nil {
-		t.Fatalf("Send: %v", err)
+		t.Fatalf("Send: %v", err); return
 	}
 
 	// Verify server received it
@@ -81,7 +81,7 @@ func TestWebSocketTransportClose(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer conn.Close() //nolint:errcheck
 		for {
 			if _, _, err := conn.ReadMessage(); err != nil {
 				return
@@ -95,12 +95,12 @@ func TestWebSocketTransportClose(t *testing.T) {
 
 	ctx := context.Background()
 	if err := transport.Connect(ctx); err != nil {
-		t.Fatalf("Connect: %v", err)
+		t.Fatalf("Connect: %v", err); return
 	}
 
 	// Close should succeed
 	if err := transport.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
+		t.Fatalf("Close: %v", err); return
 	}
 
 	// Send after close should fail
@@ -110,7 +110,7 @@ func TestWebSocketTransportClose(t *testing.T) {
 
 	// Double close should be safe
 	if err := transport.Close(); err != nil {
-		t.Fatalf("double Close: %v", err)
+		t.Fatalf("double Close: %v", err); return
 	}
 }
 
@@ -123,7 +123,7 @@ func TestWebSocketTransportHeaders(t *testing.T) {
 		if err != nil {
 			return
 		}
-		conn.Close()
+		_ = conn.Close()
 	}))
 	defer srv.Close()
 
@@ -135,9 +135,9 @@ func TestWebSocketTransportHeaders(t *testing.T) {
 
 	ctx := context.Background()
 	if err := transport.Connect(ctx); err != nil {
-		t.Fatalf("Connect: %v", err)
+		t.Fatalf("Connect: %v", err); return
 	}
-	defer transport.Close()
+	defer transport.Close() //nolint:errcheck
 
 	select {
 	case h := <-gotHeaders:

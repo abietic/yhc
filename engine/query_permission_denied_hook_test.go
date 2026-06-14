@@ -101,7 +101,7 @@ func TestPermissionDeniedHookNoRetrySkipsMetaMessage(t *testing.T) {
 	for _, evt := range events {
 		if evt.Type == EventAttachment && evt.AttachmentMessage != nil {
 			if kind, _ := evt.AttachmentMessage.Extra["attachment_kind"].(string); kind == "permission_denied_retry" {
-				t.Fatal("should not emit retry message when hook says Retry=false")
+				t.Fatal("should not emit retry message when hook says Retry=false"); return
 			}
 		}
 	}
@@ -155,7 +155,7 @@ func TestPermissionDeniedHookReceivesCorrectParams(t *testing.T) {
 		t.Fatalf("expected reason='no access', got %q", capturedReason)
 	}
 	if capturedInput == nil || capturedInput["command"] != "pwd" {
-		t.Fatalf("expected input with command=pwd, got %v", capturedInput)
+		t.Fatalf("expected input with command=pwd, got %v", capturedInput); return
 	}
 }
 

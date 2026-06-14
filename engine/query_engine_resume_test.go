@@ -322,7 +322,7 @@ func TestQueryEngineCheckpointsPostToolAttachmentsBeforeTurnFinishes(t *testing.
 		t.Fatalf("expected checkpointed post-tool attachment, got %#v", msgs[3])
 	}
 	if msgs[3].Extra == nil || msgs[3].Extra["attachment_kind"] != "hook" {
-		t.Fatalf("expected attachment metadata to survive checkpoint reload, got %#v", msgs[3])
+		t.Fatalf("expected attachment metadata to survive checkpoint reload, got %#v", msgs[3]); return
 	}
 
 	close(model.release)
@@ -394,10 +394,10 @@ func TestQueryEngineCheckpointsCompactBoundaryBatchBeforePartialAssistant(t *tes
 		t.Fatalf("expected compact batch checkpoint to persist boundary, summary, and preserved tail, got %#v", msgs)
 	}
 	if msgs[0].Extra == nil || msgs[0].Extra["subtype"] != "compact_boundary" {
-		t.Fatalf("expected compact boundary at checkpoint start, got %#v", msgs[0])
+		t.Fatalf("expected compact boundary at checkpoint start, got %#v", msgs[0]); return
 	}
 	if msgs[1].Extra == nil || msgs[1].Extra["subtype"] != "compact_summary" {
-		t.Fatalf("expected compact summary after boundary, got %#v", msgs[1])
+		t.Fatalf("expected compact summary after boundary, got %#v", msgs[1]); return
 	}
 	if msgs[2].Role != schema.Assistant || msgs[2].Content != "latest answer" {
 		t.Fatalf("expected preserved assistant tail in compact checkpoint, got %#v", msgs[2])
@@ -407,7 +407,7 @@ func TestQueryEngineCheckpointsCompactBoundaryBatchBeforePartialAssistant(t *tes
 	}
 	for _, msg := range msgs {
 		if msg != nil && msg.Content == "partial after compact" {
-			t.Fatalf("did not expect partial assistant content in compact checkpoint: %#v", msgs)
+			t.Fatalf("did not expect partial assistant content in compact checkpoint: %#v", msgs); return
 		}
 	}
 
@@ -477,7 +477,7 @@ func TestQueryEngineCheckpointsMaxOutputRecoveryMessageBeforeContinuationFinishe
 		return evt.Type == EventAttachment && evt.AttachmentMessage != nil && strings.Contains(evt.AttachmentMessage.Content, "Output token limit hit")
 	}, "timed out waiting for max-output-token recovery message")
 	if recoveryEvt.AttachmentMessage.Extra == nil || recoveryEvt.AttachmentMessage.Extra["is_meta"] != true {
-		t.Fatalf("expected recovery message to be meta, got %#v", recoveryEvt.AttachmentMessage)
+		t.Fatalf("expected recovery message to be meta, got %#v", recoveryEvt.AttachmentMessage); return
 	}
 
 	reloaded := NewQueryEngine(QueryEngineConfig{
@@ -494,7 +494,7 @@ func TestQueryEngineCheckpointsMaxOutputRecoveryMessageBeforeContinuationFinishe
 		t.Fatalf("unexpected persisted initial user message: %#v", msgs[0])
 	}
 	if msgs[1].Extra == nil || msgs[1].Extra["is_meta"] != true {
-		t.Fatalf("expected persisted recovery message to remain meta, got %#v", msgs[1])
+		t.Fatalf("expected persisted recovery message to remain meta, got %#v", msgs[1]); return
 	}
 	if !strings.Contains(msgs[1].Content, "Output token limit hit") {
 		t.Fatalf("expected persisted recovery prompt after reload, got %#v", msgs[1])
@@ -561,7 +561,7 @@ func TestQueryEngineCheckpointsTokenBudgetNudgeBeforeContinuationFinishes(t *tes
 		return evt.Type == EventAttachment && evt.AttachmentMessage != nil && evt.AttachmentMessage.Content == "Output token budget consumed. Break remaining work into smaller pieces."
 	}, "timed out waiting for token-budget nudge")
 	if nudgeEvt.AttachmentMessage.Extra == nil || nudgeEvt.AttachmentMessage.Extra["attachment_kind"] != "token_budget_continuation" {
-		t.Fatalf("expected token-budget nudge metadata, got %#v", nudgeEvt.AttachmentMessage)
+		t.Fatalf("expected token-budget nudge metadata, got %#v", nudgeEvt.AttachmentMessage); return
 	}
 	select {
 	case <-model.secondCall:
@@ -586,7 +586,7 @@ func TestQueryEngineCheckpointsTokenBudgetNudgeBeforeContinuationFinishes(t *tes
 		t.Fatalf("expected first assistant before continuation, got %#v", msgs[1])
 	}
 	if msgs[2].Extra == nil || msgs[2].Extra["attachment_kind"] != "token_budget_continuation" {
-		t.Fatalf("expected token-budget continuation metadata after reload, got %#v", msgs[2])
+		t.Fatalf("expected token-budget continuation metadata after reload, got %#v", msgs[2]); return
 	}
 	if msgs[2].Content != "Output token budget consumed. Break remaining work into smaller pieces." {
 		t.Fatalf("expected persisted token-budget nudge after reload, got %#v", msgs[2])
@@ -686,7 +686,7 @@ func TestQueryEngineCheckpointsStopHookBlockingMessagesBeforeRetryTurnFinishes(t
 		t.Fatalf("expected stop-hook blocking marker after assistant, got %#v", msgs[2])
 	}
 	if msgs[2].Extra == nil || msgs[2].Extra["attachment_kind"] != "stop_hook_blocking" {
-		t.Fatalf("expected stop-hook metadata to survive reload, got %#v", msgs[2])
+		t.Fatalf("expected stop-hook metadata to survive reload, got %#v", msgs[2]); return
 	}
 
 	close(model.release)
@@ -745,7 +745,7 @@ func TestQueryEngineCheckpointsHookStoppedContinuationAttachmentBeforeTurnEnds(t
 		t.Fatalf("expected checkpointed tool result before hook-stopped attachment, got %#v", msgs[2])
 	}
 	if msgs[3].Extra == nil || msgs[3].Extra["attachment_kind"] != "hook_stopped_continuation" {
-		t.Fatalf("expected hook-stopped metadata after reload, got %#v", msgs[3])
+		t.Fatalf("expected hook-stopped metadata after reload, got %#v", msgs[3]); return
 	}
 	if msgs[3].Extra["hook_name"] != "PostToolUse:Bash" || msgs[3].Extra["hook_event"] != "PostToolUse" || msgs[3].Extra["tool_use_id"] != "call_checkpoint_1" {
 		t.Fatalf("expected hook-stopped metadata to survive reload, got %#v", msgs[3].Extra)
@@ -837,7 +837,7 @@ func TestQueryEngineReloadPersistsMaxTurnsAttachmentState(t *testing.T) {
 		t.Fatalf("expected checkpointed tool result before max-turns marker, got %#v", msgs[2])
 	}
 	if msgs[3].Extra == nil || msgs[3].Extra["attachment_kind"] != "max_turns_reached" {
-		t.Fatalf("expected max-turns marker metadata after reload, got %#v", msgs[3])
+		t.Fatalf("expected max-turns marker metadata after reload, got %#v", msgs[3]); return
 	}
 	if !numericExtraEquals(msgs[3].Extra["max_turns"], 1) || !numericExtraEquals(msgs[3].Extra["turn_count"], 2) {
 		t.Fatalf("expected max-turns metadata to survive reload, got %#v", msgs[3].Extra)

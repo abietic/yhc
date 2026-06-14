@@ -11,7 +11,7 @@ func TestCancellationChainModelContextCancelled(t *testing.T) {
 
 	modelCtx := chain.ModelContext()
 	if modelCtx.Err() != nil {
-		t.Fatal("model context should not be cancelled initially")
+		t.Fatal("model context should not be cancelled initially"); return
 	}
 
 	chain.Cancel("user_abort")
@@ -30,7 +30,7 @@ func TestCancellationChainToolContextCancelled(t *testing.T) {
 
 	toolCtx := chain.ToolContext("tool_001")
 	if toolCtx.Err() != nil {
-		t.Fatal("tool context should not be cancelled initially")
+		t.Fatal("tool context should not be cancelled initially"); return
 	}
 
 	chain.Cancel("interrupt")
@@ -61,12 +61,12 @@ func TestCancellationChainCancelToolIndependently(t *testing.T) {
 
 	// tool 2 should still be active
 	if tool2Ctx.Err() != nil {
-		t.Fatal("tool_002 should NOT be cancelled")
+		t.Fatal("tool_002 should NOT be cancelled"); return
 	}
 
 	// Model context should still be active
 	if chain.ModelContext().Err() != nil {
-		t.Fatal("model context should NOT be cancelled")
+		t.Fatal("model context should NOT be cancelled"); return
 	}
 }
 
@@ -87,7 +87,7 @@ func TestCancellationChainCancelModelOnly(t *testing.T) {
 
 	// Tool should still be active
 	if toolCtx.Err() != nil {
-		t.Fatal("tool context should NOT be cancelled when only model is cancelled")
+		t.Fatal("tool context should NOT be cancelled when only model is cancelled"); return
 	}
 }
 
@@ -165,7 +165,7 @@ func TestCancellationChainReset(t *testing.T) {
 
 	// New model context should be fresh
 	if newModelCtx.Err() != nil {
-		t.Fatal("new model context should not be cancelled")
+		t.Fatal("new model context should not be cancelled"); return
 	}
 }
 
@@ -178,7 +178,7 @@ func TestCancellationChainResetAfterCancel(t *testing.T) {
 
 	// Model context should still be cancelled (chain is cancelled)
 	if chain.ModelContext().Err() == nil {
-		t.Fatal("model context should remain cancelled after chain-level cancel + Reset")
+		t.Fatal("model context should remain cancelled after chain-level cancel + Reset"); return
 	}
 }
 

@@ -26,7 +26,7 @@ func TestActivityTrackerRefcountReasonsAndTimers(t *testing.T) {
 		t.Fatalf("expected api_call reason count 1, got %#v", tracker.activeReasons)
 	}
 	if tracker.heartbeatTicker == nil || tracker.heartbeatDone == nil {
-		t.Fatal("expected heartbeat to start after first activity with callback")
+		t.Fatal("expected heartbeat to start after first activity with callback"); return
 	}
 	if !tracker.idleTimerStopped() {
 		t.Fatal("idle timer should be stopped while active")
@@ -50,7 +50,7 @@ func TestActivityTrackerRefcountReasonsAndTimers(t *testing.T) {
 		t.Fatalf("expected api_call reason removed, got %#v", tracker.activeReasons)
 	}
 	if tracker.heartbeatTicker == nil {
-		t.Fatal("heartbeat should remain active while refcount > 0")
+		t.Fatal("heartbeat should remain active while refcount > 0"); return
 	}
 
 	tracker.Stop(ActivityToolExec)
@@ -61,7 +61,7 @@ func TestActivityTrackerRefcountReasonsAndTimers(t *testing.T) {
 		t.Fatalf("expected no active reasons, got %#v", tracker.activeReasons)
 	}
 	if tracker.heartbeatTicker != nil || tracker.heartbeatDone != nil {
-		t.Fatal("heartbeat should stop when refcount reaches zero")
+		t.Fatal("heartbeat should stop when refcount reaches zero"); return
 	}
 	if tracker.idleTimerStopped() {
 		t.Fatal("expected idle timer to start after refcount reaches zero with callback")
@@ -69,7 +69,7 @@ func TestActivityTrackerRefcountReasonsAndTimers(t *testing.T) {
 
 	tracker.Close()
 	if tracker.heartbeatTicker != nil || tracker.idleTimer != nil || tracker.callback != nil {
-		t.Fatalf("close should clear timers and callback: heartbeat=%v idle=%v callbackSet=%v", tracker.heartbeatTicker, tracker.idleTimer, tracker.callback != nil)
+		t.Fatalf("close should clear timers and callback: heartbeat=%v idle=%v callbackSet=%v", tracker.heartbeatTicker, tracker.idleTimer, tracker.callback != nil); return
 	}
 }
 
@@ -79,17 +79,17 @@ func TestActivityTrackerRegisterCallbackWhileActiveStartsHeartbeat(t *testing.T)
 
 	tracker.Start(ActivityToolExec)
 	if tracker.heartbeatTicker != nil {
-		t.Fatal("heartbeat should not start before callback is registered")
+		t.Fatal("heartbeat should not start before callback is registered"); return
 	}
 
 	tracker.RegisterCallback(func() {})
 	if tracker.heartbeatTicker == nil || tracker.heartbeatDone == nil {
-		t.Fatal("registering callback while active should start heartbeat")
+		t.Fatal("registering callback while active should start heartbeat"); return
 	}
 
 	tracker.UnregisterCallback()
 	if tracker.heartbeatTicker != nil || tracker.idleTimer != nil || tracker.callback != nil {
-		t.Fatalf("unregister should clear timers and callback: heartbeat=%v idle=%v callbackSet=%v", tracker.heartbeatTicker, tracker.idleTimer, tracker.callback != nil)
+		t.Fatalf("unregister should clear timers and callback: heartbeat=%v idle=%v callbackSet=%v", tracker.heartbeatTicker, tracker.idleTimer, tracker.callback != nil); return
 	}
 	if !tracker.IsActive() || tracker.Refcount() != 1 {
 		t.Fatalf("unregister should not change activity refcount, active=%v refcount=%d", tracker.IsActive(), tracker.Refcount())

@@ -71,7 +71,7 @@ func TestRequiresActionDetails(t *testing.T) {
 	})
 
 	if capturedDetails == nil {
-		t.Fatal("details should not be nil")
+		t.Fatal("details should not be nil"); return
 	}
 	if capturedDetails.ToolName != "Edit" {
 		t.Errorf("ToolName = %q, want Edit", capturedDetails.ToolName)

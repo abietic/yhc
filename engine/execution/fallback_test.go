@@ -18,7 +18,7 @@ func TestSynthesizeMissingToolResults_BackfillsMissingToolCallID(t *testing.T) {
 	})
 
 	if result == nil {
-		t.Fatal("expected a synthetic tool result")
+		t.Fatal("expected a synthetic tool result"); return
 	}
 	if result.ToolCallID != "Read" {
 		t.Fatalf("ToolCallID = %q, want fallback ID %q", result.ToolCallID, "Read")

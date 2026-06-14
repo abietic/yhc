@@ -27,13 +27,13 @@ func TestCredentialStoreEncryptionRoundTrip(t *testing.T) {
 
 	// Save to disk
 	if err := store.Save(); err != nil {
-		t.Fatalf("Save: %v", err)
+		t.Fatalf("Save: %v", err); return
 	}
 
 	// Verify file exists and is not plaintext
 	data, err := os.ReadFile(storePath)
 	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
+		t.Fatalf("ReadFile: %v", err); return
 	}
 	if strings.Contains(string(data), "sk-openai-test-key") {
 		t.Fatal("credential file contains plaintext API key — encryption failed")
@@ -42,7 +42,7 @@ func TestCredentialStoreEncryptionRoundTrip(t *testing.T) {
 	// Load in a new store instance with same passphrase
 	store2 := NewCredentialStoreWithPath(storePath, passphrase)
 	if err := store2.Load(); err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatalf("Load: %v", err); return
 	}
 
 	// Verify round-trip
@@ -94,8 +94,8 @@ func TestCredentialStoreEnvFallback(t *testing.T) {
 	// Don't set any credentials in the store
 
 	// Set env var
-	os.Setenv("OPENAI_API_KEY", "env-key-1234")
-	defer os.Unsetenv("OPENAI_API_KEY")
+	_ = os.Setenv("OPENAI_API_KEY", "env-key-1234")
+	defer os.Unsetenv("OPENAI_API_KEY") //nolint:errcheck
 
 	key := store.ResolveAPIKey(model.ProviderOpenAI)
 	if key != "env-key-1234" {
@@ -111,14 +111,14 @@ func TestCredentialStoreWrongPassphrase(t *testing.T) {
 	store := NewCredentialStoreWithPath(storePath, "correct-password")
 	store.Set(model.ProviderOpenAI, "secret-key")
 	if err := store.Save(); err != nil {
-		t.Fatalf("Save: %v", err)
+		t.Fatalf("Save: %v", err); return
 	}
 
 	// Try to load with wrong passphrase
 	store2 := NewCredentialStoreWithPath(storePath, "wrong-password")
 	err := store2.Load()
 	if err == nil {
-		t.Fatal("expected error when loading with wrong passphrase")
+		t.Fatal("expected error when loading with wrong passphrase"); return
 	}
 }
 
@@ -131,9 +131,9 @@ func TestConfigReloadCallbackFired(t *testing.T) {
 
 	// Create initial settings file
 	settingsDir := filepath.Join(tmpDir, ".claude")
-	os.MkdirAll(settingsDir, 0o755)
+	_ = os.MkdirAll(settingsDir, 0o755)
 	settingsFile := filepath.Join(settingsDir, "settings.json")
-	os.WriteFile(settingsFile, []byte(`{"model": "claude-sonnet-4-6"}`), 0o644)
+	_ = os.WriteFile(settingsFile, []byte(`{"model": "claude-sonnet-4-6"}`), 0o644)
 
 	reloader := NewConfigReloader(tmpDir, 50*time.Millisecond)
 
@@ -151,7 +151,7 @@ func TestConfigReloadCallbackFired(t *testing.T) {
 	// Explicit reload should fire callback
 	_, _, err := reloader.ReloadConfig()
 	if err != nil {
-		t.Fatalf("ReloadConfig: %v", err)
+		t.Fatalf("ReloadConfig: %v", err); return
 	}
 
 	mu.Lock()
@@ -170,36 +170,36 @@ func TestConfigReloadCallbackFired(t *testing.T) {
 func TestConfigReloadPreservesOldOnInvalid(t *testing.T) {
 	tmpDir := t.TempDir()
 	settingsDir := filepath.Join(tmpDir, ".claude")
-	os.MkdirAll(settingsDir, 0o755)
+	_ = os.MkdirAll(settingsDir, 0o755)
 
 	// Write valid settings first
 	settingsFile := filepath.Join(settingsDir, "settings.json")
-	os.WriteFile(settingsFile, []byte(`{"model": "claude-sonnet-4-6"}`), 0o644)
+	_ = os.WriteFile(settingsFile, []byte(`{"model": "claude-sonnet-4-6"}`), 0o644)
 
 	reloader := NewConfigReloader(tmpDir, 100*time.Millisecond)
 	if err := reloader.Start(); err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("Start: %v", err); return
 	}
 	defer reloader.Stop()
 
 	original := reloader.CurrentSettings()
 	if original == nil {
-		t.Fatal("expected non-nil initial settings")
+		t.Fatal("expected non-nil initial settings"); return
 	}
 
 	// Write invalid settings (empty model triggers error)
-	os.WriteFile(settingsFile, []byte(`{"model": ""}`), 0o644)
+	_ = os.WriteFile(settingsFile, []byte(`{"model": ""}`), 0o644)
 
 	// Force explicit reload
 	settings, vr, err := reloader.ReloadConfig()
 	if err != nil {
-		t.Fatalf("ReloadConfig: %v", err)
+		t.Fatalf("ReloadConfig: %v", err); return
 	}
 
 	// Invalid config (empty model is an error) — old config should be preserved
 	if vr != nil && vr.HasErrors() {
 		if settings.Model != "claude-sonnet-4-6" {
-			t.Fatalf("expected old model preserved on invalid reload, got %q", settings.Model)
+			t.Fatalf("expected old model preserved on invalid reload, got %q", settings.Model); return
 		}
 	}
 }

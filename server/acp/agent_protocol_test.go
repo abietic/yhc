@@ -27,7 +27,7 @@ func TestStreamBuffer_BasicWriteAndFlush(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = &mockChatModel{}
 
@@ -40,8 +40,8 @@ func TestStreamBuffer_BasicWriteAndFlush(t *testing.T) {
 	_ = acpsdk.NewClientSideConnection(client, c2aW, a2cR)
 
 	t.Cleanup(func() {
-		c2aW.Close()
-		a2cW.Close()
+		_ = c2aW.Close()
+		_ = a2cW.Close()
 	})
 
 	sessionID := acpsdk.SessionId("test-stream-session")
@@ -55,7 +55,7 @@ func TestStreamBuffer_BasicWriteAndFlush(t *testing.T) {
 
 	err = buf.Flush(ctx)
 	if err != nil {
-		t.Fatalf("Flush: %v", err)
+		t.Fatalf("Flush: %v", err); return
 	}
 
 	// Wait briefly for notifications to arrive at client
@@ -120,7 +120,7 @@ func TestStreamBuffer_FlushWithNilConn(t *testing.T) {
 	ctx := context.Background()
 	err := buf.Flush(ctx)
 	if err != nil {
-		t.Fatalf("Flush with nil conn should not error: %v", err)
+		t.Fatalf("Flush with nil conn should not error: %v", err); return
 	}
 }
 
@@ -131,7 +131,7 @@ func TestStreamBuffer_FlushEmptyBuffer(t *testing.T) {
 	ctx := context.Background()
 	err := buf.Flush(ctx)
 	if err != nil {
-		t.Fatalf("Flush on empty buffer should not error: %v", err)
+		t.Fatalf("Flush on empty buffer should not error: %v", err); return
 	}
 }
 
@@ -303,10 +303,10 @@ func TestSessionMigration_ExportImport(t *testing.T) {
 		{Role: schema.User, Content: "migration test prompt"},
 		{Role: schema.Assistant, Content: "migration test response"},
 	}, nil); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := recorder.Flush(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	mockModel := &mockChatModel{
@@ -325,7 +325,7 @@ func TestSessionMigration_ExportImport(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	srcAgent.mockModel = mockModel
 
@@ -339,13 +339,13 @@ func TestSessionMigration_ExportImport(t *testing.T) {
 		McpServers: []acpsdk.McpServer{},
 	})
 	if err != nil {
-		t.Fatalf("LoadSession: %v", err)
+		t.Fatalf("LoadSession: %v", err); return
 	}
 
 	// Export the session
 	token, err := srcAgent.ExportSession(ctx, acpsdk.SessionId(sessionID))
 	if err != nil {
-		t.Fatalf("ExportSession: %v", err)
+		t.Fatalf("ExportSession: %v", err); return
 	}
 
 	if token.SessionID != sessionID {
@@ -374,13 +374,13 @@ func TestSessionMigration_ExportImport(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	dstAgent.mockModel = mockModel
 
 	err = dstAgent.ImportSession(ctx, token)
 	if err != nil {
-		t.Fatalf("ImportSession: %v", err)
+		t.Fatalf("ImportSession: %v", err); return
 	}
 
 	// Verify the session is now active on the destination
@@ -413,7 +413,7 @@ func TestSessionMigration_ConflictError(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = mockModel
 
@@ -423,7 +423,7 @@ func TestSessionMigration_ConflictError(t *testing.T) {
 	// Create a session
 	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Try to import with the same session ID
@@ -438,7 +438,7 @@ func TestSessionMigration_ConflictError(t *testing.T) {
 
 	err = agent.ImportSession(ctx, token)
 	if err == nil {
-		t.Fatal("expected conflict error")
+		t.Fatal("expected conflict error"); return
 	}
 	if _, ok := err.(*SessionConflictError); !ok {
 		t.Fatalf("expected SessionConflictError, got %T: %v", err, err)
@@ -455,7 +455,7 @@ func TestSessionMigration_InvalidChecksum(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = &mockChatModel{}
 
@@ -471,7 +471,7 @@ func TestSessionMigration_InvalidChecksum(t *testing.T) {
 
 	err = agent.ImportSession(ctx, token)
 	if err == nil {
-		t.Fatal("expected error for invalid checksum")
+		t.Fatal("expected error for invalid checksum"); return
 	}
 }
 
@@ -484,13 +484,13 @@ func TestSessionMigration_NilToken(t *testing.T) {
 		YoloMode:     true,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = &mockChatModel{}
 
 	err = agent.ImportSession(context.Background(), nil)
 	if err == nil {
-		t.Fatal("expected error for nil token")
+		t.Fatal("expected error for nil token"); return
 	}
 }
 
@@ -503,13 +503,13 @@ func TestSessionMigration_ExportNonExistent(t *testing.T) {
 		YoloMode:     true,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = &mockChatModel{}
 
 	_, err = agent.ExportSession(context.Background(), "nonexistent")
 	if err == nil {
-		t.Fatal("expected error for non-existent session export")
+		t.Fatal("expected error for non-existent session export"); return
 	}
 }
 
@@ -546,12 +546,12 @@ func TestProtocolError_JSONSerialization(t *testing.T) {
 	err := NewSessionNotFoundError("session-123")
 	data, jsonErr := json.Marshal(err)
 	if jsonErr != nil {
-		t.Fatalf("Marshal: %v", jsonErr)
+		t.Fatalf("Marshal: %v", jsonErr); return
 	}
 
 	var decoded ProtocolError
 	if jsonErr := json.Unmarshal(data, &decoded); jsonErr != nil {
-		t.Fatalf("Unmarshal: %v", jsonErr)
+		t.Fatalf("Unmarshal: %v", jsonErr); return
 	}
 
 	if decoded.Code != CodeSessionNotFound {
@@ -580,7 +580,7 @@ func TestExtensionHandler_SessionExport(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = mockModel
 
@@ -590,14 +590,14 @@ func TestExtensionHandler_SessionExport(t *testing.T) {
 	// Create a session
 	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Call extension method
 	params, _ := json.Marshal(sessionExportParams{SessionID: string(sessResp.SessionId)})
 	result, err := agent.HandleExtensionMethod(ctx, "_session/export", params)
 	if err != nil {
-		t.Fatalf("HandleExtensionMethod: %v", err)
+		t.Fatalf("HandleExtensionMethod: %v", err); return
 	}
 
 	token, ok := result.(*SessionMigrationToken)
@@ -625,7 +625,7 @@ func TestExtensionHandler_SessionStatus(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = mockModel
 
@@ -635,14 +635,14 @@ func TestExtensionHandler_SessionStatus(t *testing.T) {
 	// Create a session
 	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Call extension method
 	params, _ := json.Marshal(sessionStatusParams{SessionID: string(sessResp.SessionId)})
 	result, err := agent.HandleExtensionMethod(ctx, "_session/status", params)
 	if err != nil {
-		t.Fatalf("HandleExtensionMethod: %v", err)
+		t.Fatalf("HandleExtensionMethod: %v", err); return
 	}
 
 	status, ok := result.(*sessionStatusResponse)
@@ -666,13 +666,13 @@ func TestExtensionHandler_UnknownMethod(t *testing.T) {
 		YoloMode:     true,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = &mockChatModel{}
 
 	_, err = agent.HandleExtensionMethod(context.Background(), "_unknown/method", nil)
 	if err == nil {
-		t.Fatal("expected error for unknown extension method")
+		t.Fatal("expected error for unknown extension method"); return
 	}
 }
 
@@ -685,14 +685,14 @@ func TestExtensionHandler_SessionStatusNonExistent(t *testing.T) {
 		YoloMode:     true,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = &mockChatModel{}
 
 	params, _ := json.Marshal(sessionStatusParams{SessionID: "nonexistent"})
 	_, err = agent.HandleExtensionMethod(context.Background(), "_session/status", params)
 	if err == nil {
-		t.Fatal("expected error for non-existent session status")
+		t.Fatal("expected error for non-existent session status"); return
 	}
 }
 
@@ -715,7 +715,7 @@ func TestForkSession(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = mockModel
 
@@ -725,7 +725,7 @@ func TestForkSession(t *testing.T) {
 	// Create original session
 	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Send a prompt to populate history
@@ -734,7 +734,7 @@ func TestForkSession(t *testing.T) {
 		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("hello")},
 	})
 	if err != nil {
-		t.Fatalf("Prompt: %v", err)
+		t.Fatalf("Prompt: %v", err); return
 	}
 
 	// Fork the session
@@ -743,7 +743,7 @@ func TestForkSession(t *testing.T) {
 		Cwd:       t.TempDir(),
 	})
 	if err != nil {
-		t.Fatalf("UnstableForkSession: %v", err)
+		t.Fatalf("UnstableForkSession: %v", err); return
 	}
 
 	if forkResp.SessionId == "" {
@@ -777,7 +777,7 @@ func TestForkSession_NonExistentSource(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = &mockChatModel{}
 
@@ -787,7 +787,7 @@ func TestForkSession_NonExistentSource(t *testing.T) {
 		Cwd:       t.TempDir(),
 	})
 	if err == nil {
-		t.Fatal("expected error when forking non-existent session")
+		t.Fatal("expected error when forking non-existent session"); return
 	}
 }
 
@@ -812,12 +812,12 @@ func TestACP_StreamingRoundTrip(t *testing.T) {
 		ClientCapabilities: acpsdk.ClientCapabilities{},
 	})
 	if err != nil {
-		t.Fatalf("Initialize: %v", err)
+		t.Fatalf("Initialize: %v", err); return
 	}
 
 	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatalf("NewSession: %v", err)
+		t.Fatalf("NewSession: %v", err); return
 	}
 
 	resp, err := conn.Prompt(ctx, acpsdk.PromptRequest{
@@ -825,7 +825,7 @@ func TestACP_StreamingRoundTrip(t *testing.T) {
 		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("stream tokens")},
 	})
 	if err != nil {
-		t.Fatalf("Prompt: %v", err)
+		t.Fatalf("Prompt: %v", err); return
 	}
 
 	if resp.StopReason != acpsdk.StopReasonEndTurn {
@@ -875,7 +875,7 @@ func TestACP_ToolApprovalFlow_Approve(t *testing.T) {
 		CWD:          t.TempDir(),
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = mockModel
 
@@ -888,8 +888,8 @@ func TestACP_ToolApprovalFlow_Approve(t *testing.T) {
 	clientConn := acpsdk.NewClientSideConnection(approvalClient, c2aW, a2cR)
 
 	t.Cleanup(func() {
-		c2aW.Close()
-		a2cW.Close()
+		_ = c2aW.Close()
+		_ = a2cW.Close()
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -900,12 +900,12 @@ func TestACP_ToolApprovalFlow_Approve(t *testing.T) {
 		ClientCapabilities: acpsdk.ClientCapabilities{},
 	})
 	if err != nil {
-		t.Fatalf("Initialize: %v", err)
+		t.Fatalf("Initialize: %v", err); return
 	}
 
 	sess, err := clientConn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatalf("NewSession: %v", err)
+		t.Fatalf("NewSession: %v", err); return
 	}
 
 	resp, err := clientConn.Prompt(ctx, acpsdk.PromptRequest{
@@ -913,7 +913,7 @@ func TestACP_ToolApprovalFlow_Approve(t *testing.T) {
 		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("read a file with approval")},
 	})
 	if err != nil {
-		t.Fatalf("Prompt: %v", err)
+		t.Fatalf("Prompt: %v", err); return
 	}
 
 	if resp.StopReason != acpsdk.StopReasonEndTurn {
@@ -956,7 +956,7 @@ func TestACP_ToolApprovalFlow_Deny(t *testing.T) {
 		CWD:          t.TempDir(),
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = mockModel
 
@@ -969,8 +969,8 @@ func TestACP_ToolApprovalFlow_Deny(t *testing.T) {
 	clientConn := acpsdk.NewClientSideConnection(denyClient, c2aW, a2cR)
 
 	t.Cleanup(func() {
-		c2aW.Close()
-		a2cW.Close()
+		_ = c2aW.Close()
+		_ = a2cW.Close()
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -981,12 +981,12 @@ func TestACP_ToolApprovalFlow_Deny(t *testing.T) {
 		ClientCapabilities: acpsdk.ClientCapabilities{},
 	})
 	if err != nil {
-		t.Fatalf("Initialize: %v", err)
+		t.Fatalf("Initialize: %v", err); return
 	}
 
 	sess, err := clientConn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatalf("NewSession: %v", err)
+		t.Fatalf("NewSession: %v", err); return
 	}
 
 	// This should complete without error even though permission was denied
@@ -995,7 +995,7 @@ func TestACP_ToolApprovalFlow_Deny(t *testing.T) {
 		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("write a file (should be denied)")},
 	})
 	if err != nil {
-		t.Fatalf("Prompt should complete on deny: %v", err)
+		t.Fatalf("Prompt should complete on deny: %v", err); return
 	}
 	_ = resp
 }
@@ -1078,7 +1078,7 @@ func TestACP_ConcurrentPrompts_DifferentSessions(t *testing.T) {
 		CWD:          t.TempDir(),
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = mockModel
 
@@ -1090,7 +1090,7 @@ func TestACP_ConcurrentPrompts_DifferentSessions(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		resp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 		if err != nil {
-			t.Fatalf("NewSession %d: %v", i, err)
+			t.Fatalf("NewSession %d: %v", i, err); return
 		}
 		sessions = append(sessions, resp.SessionId)
 	}
@@ -1137,12 +1137,12 @@ func TestACP_MalformedPromptContent(t *testing.T) {
 		ClientCapabilities: acpsdk.ClientCapabilities{},
 	})
 	if err != nil {
-		t.Fatalf("Initialize: %v", err)
+		t.Fatalf("Initialize: %v", err); return
 	}
 
 	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatalf("NewSession: %v", err)
+		t.Fatalf("NewSession: %v", err); return
 	}
 
 	// Prompt with nil content — the ACP SDK validates that prompt is required,
@@ -1152,7 +1152,7 @@ func TestACP_MalformedPromptContent(t *testing.T) {
 		Prompt:    nil, // nil prompt triggers SDK validation
 	})
 	if err == nil {
-		t.Fatal("expected error for nil prompt content (SDK validates prompt is required)")
+		t.Fatal("expected error for nil prompt content (SDK validates prompt is required)"); return
 	}
 
 	// Prompt with empty content blocks (empty text results in end_turn)
@@ -1161,7 +1161,7 @@ func TestACP_MalformedPromptContent(t *testing.T) {
 		Prompt:    []acpsdk.ContentBlock{}, // empty slice is valid
 	})
 	if err != nil {
-		t.Fatalf("Prompt with empty content blocks should not fail: %v", err)
+		t.Fatalf("Prompt with empty content blocks should not fail: %v", err); return
 	}
 	if resp.StopReason != acpsdk.StopReasonEndTurn {
 		t.Fatalf("expected end_turn for empty prompt, got %q", resp.StopReason)
@@ -1187,7 +1187,7 @@ func TestACP_Initialize_ReturnsProtocolVersion(t *testing.T) {
 		ClientCapabilities: acpsdk.ClientCapabilities{},
 	})
 	if err != nil {
-		t.Fatalf("Initialize: %v", err)
+		t.Fatalf("Initialize: %v", err); return
 	}
 
 	if resp.ProtocolVersion != acpsdk.ProtocolVersionNumber {
@@ -1218,7 +1218,7 @@ func TestACP_ClientDisconnectCleanup(t *testing.T) {
 		CWD:          t.TempDir(),
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agent.mockModel = mockModel
 	// No connection — simulates disconnected client
@@ -1229,7 +1229,7 @@ func TestACP_ClientDisconnectCleanup(t *testing.T) {
 
 	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Multiple prompts should all succeed without connection
@@ -1239,7 +1239,7 @@ func TestACP_ClientDisconnectCleanup(t *testing.T) {
 			Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock(fmt.Sprintf("prompt %d", i))},
 		})
 		if err != nil {
-			t.Fatalf("Prompt %d should succeed with nil conn: %v", i, err)
+			t.Fatalf("Prompt %d should succeed with nil conn: %v", i, err); return
 		}
 		if resp.StopReason != acpsdk.StopReasonEndTurn {
 			t.Fatalf("Prompt %d: expected end_turn, got %q", i, resp.StopReason)

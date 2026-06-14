@@ -43,23 +43,23 @@ func TestAutoCompactCompactsWhenAboveThreshold(t *testing.T) {
 
 	result, failures, updated := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result == nil {
-		t.Fatal("expected auto-compact result when above threshold")
+		t.Fatal("expected auto-compact result when above threshold"); return
 	}
 	if failures != 0 {
 		t.Fatalf("expected zero failures after successful compaction, got %d", failures)
 	}
 	if updated == nil || !updated.Compacted {
-		t.Fatalf("expected tracking to mark compaction, got %#v", updated)
+		t.Fatalf("expected tracking to mark compaction, got %#v", updated); return
 	}
 	post := BuildPostCompactMessages(result)
 	if len(post) < 3 {
 		t.Fatalf("expected boundary, summary, and preserved tail, got %#v", post)
 	}
 	if post[0].Extra == nil || post[0].Extra["subtype"] != "compact_boundary" {
-		t.Fatalf("expected boundary marker first, got %#v", post[0])
+		t.Fatalf("expected boundary marker first, got %#v", post[0]); return
 	}
 	if post[1].Extra == nil || post[1].Extra["subtype"] != "compact_summary" {
-		t.Fatalf("expected compact summary second, got %#v", post[1])
+		t.Fatalf("expected compact summary second, got %#v", post[1]); return
 	}
 	if post[2].Content != "latest question" {
 		t.Fatalf("expected preserved tail after summary, got %#v", post)
@@ -75,10 +75,10 @@ func TestAutoCompactSkipsCompactQuerySource(t *testing.T) {
 	messages := []*schema.Message{{Role: schema.User, Content: strings.Repeat("context ", 400)}}
 	result, _, updated := AutoCompact(messages, "compact", &CompactTracking{}, 0, "", nil)
 	if result != nil {
-		t.Fatalf("expected no compaction for compact query source, got %#v", result)
+		t.Fatalf("expected no compaction for compact query source, got %#v", result); return
 	}
 	if updated == nil || updated.Compacted {
-		t.Fatalf("expected tracking to remain uncompacted, got %#v", updated)
+		t.Fatalf("expected tracking to remain uncompacted, got %#v", updated); return
 	}
 }
 
@@ -89,13 +89,13 @@ func TestAutoCompactCircuitBreakerSkipsAfterFailures(t *testing.T) {
 	tracking := &CompactTracking{ConsecutiveFailures: 3}
 	result, failures, updated := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result != nil {
-		t.Fatalf("expected circuit breaker to skip compaction, got %#v", result)
+		t.Fatalf("expected circuit breaker to skip compaction, got %#v", result); return
 	}
 	if failures != 3 {
 		t.Fatalf("expected failure count to be preserved, got %d", failures)
 	}
 	if updated == nil || updated.Compacted {
-		t.Fatalf("expected tracking to remain uncompacted, got %#v", updated)
+		t.Fatalf("expected tracking to remain uncompacted, got %#v", updated); return
 	}
 }
 
@@ -110,7 +110,7 @@ func TestAutoCompactUsesModelContextWindow(t *testing.T) {
 	// Default 200k window: should NOT compact (tokens way below threshold)
 	result, _, _ := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result != nil {
-		t.Fatal("expected no compaction with default 200k window for small messages")
+		t.Fatal("expected no compaction with default 200k window for small messages"); return
 	}
 
 	// Now use env override to simulate a small window where these messages DO exceed
@@ -121,7 +121,7 @@ func TestAutoCompactUsesModelContextWindow(t *testing.T) {
 	tracking2 := &CompactTracking{}
 	result2, _, updated2 := AutoCompact(messages, "sdk", tracking2, 0, "gpt-4", nil)
 	if result2 == nil {
-		t.Fatal("expected compaction when model window is small and messages exceed threshold")
+		t.Fatal("expected compaction when model window is small and messages exceed threshold"); return
 	}
 	if !updated2.Compacted {
 		t.Fatal("expected tracking to mark compaction")

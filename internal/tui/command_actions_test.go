@@ -26,7 +26,7 @@ func runSlashCommandForTest(t *testing.T, app *App, command string) {
 	t.Helper()
 	cmd := app.sendSlashCommand(command)
 	if cmd == nil {
-		t.Fatalf("%s did not start engine action", command)
+		t.Fatalf("%s did not start engine action", command); return
 	}
 	started, ok := cmd().(engineStartMsg)
 	if !ok {
@@ -45,7 +45,7 @@ func TestClearCommandClearsEngineViewAndTranscript(t *testing.T) {
 	t.Cleanup(eng.Close)
 	eng.SetResumedMessages([]*schema.Message{{Role: schema.User, Content: "old question"}})
 	if err := eng.GetTranscript().ReplaceWithReplacements(eng.GetMessages(), nil); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	app := New(Config{Engine: eng})
@@ -60,7 +60,7 @@ func TestClearCommandClearsEngineViewAndTranscript(t *testing.T) {
 	}
 	loaded, err := eng.GetTranscript().LoadFull()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if len(loaded.Messages) != 0 {
 		t.Fatalf("persisted transcript was not cleared: %#v", loaded.Messages)
@@ -84,7 +84,7 @@ func TestCompactCommandRunsEngineCompactionAndReportsCompletion(t *testing.T) {
 
 	messages := eng.GetMessages()
 	if len(messages) < 2 || messages[0].Extra == nil || messages[0].Extra["subtype"] != "compact_boundary" {
-		t.Fatalf("manual compaction did not replace engine history: %#v", messages)
+		t.Fatalf("manual compaction did not replace engine history: %#v", messages); return
 	}
 	last, ok := app.chat.items[len(app.chat.items)-1].(*CompactBoundaryMessage)
 	if !ok {
@@ -104,10 +104,10 @@ func TestResumeCommandReloadsEngineAndVisibleTranscript(t *testing.T) {
 		{Role: schema.Assistant, Content: "restored answer"},
 	}
 	if err := recorder.ReplaceWithReplacements(want, nil); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := recorder.Flush(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{

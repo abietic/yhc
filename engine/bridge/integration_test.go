@@ -173,7 +173,7 @@ func TestTUIBridge_WithSnapshot(t *testing.T) {
 	select {
 	case msg := <-msgCh:
 		if msg.Snapshot == nil {
-			t.Fatal("expected snapshot to be included")
+			t.Fatal("expected snapshot to be included"); return
 		}
 		if msg.Snapshot.GetString(FieldSessionID) != "sess-existing" {
 			t.Errorf("snapshot should contain existing state, got %q", msg.Snapshot.GetString(FieldSessionID))
@@ -271,7 +271,7 @@ func TestPersistence_SaveAndLoad(t *testing.T) {
 
 	// Save.
 	if err := persistence.Save(store); err != nil {
-		t.Fatalf("Save failed: %v", err)
+		t.Fatalf("Save failed: %v", err); return
 	}
 
 	if !persistence.Exists() {
@@ -281,7 +281,7 @@ func TestPersistence_SaveAndLoad(t *testing.T) {
 	// Load into a fresh store.
 	newStore := NewStateStore()
 	if err := persistence.Load(newStore); err != nil {
-		t.Fatalf("Load failed: %v", err)
+		t.Fatalf("Load failed: %v", err); return
 	}
 
 	// Verify restored values.
@@ -315,7 +315,7 @@ func TestPersistence_MissingFile(t *testing.T) {
 	store := NewStateStore()
 	// Load with no file should succeed without error.
 	if err := persistence.Load(store); err != nil {
-		t.Fatalf("Load with missing file should not error: %v", err)
+		t.Fatalf("Load with missing file should not error: %v", err); return
 	}
 
 	// Store should be empty.
@@ -331,13 +331,13 @@ func TestPersistence_CorruptFile(t *testing.T) {
 	// Write corrupt data.
 	targetPath := filepath.Join(dir, "bridge_state.json")
 	if err := os.WriteFile(targetPath, []byte("not valid json{{{"), 0o644); err != nil {
-		t.Fatalf("failed to write corrupt file: %v", err)
+		t.Fatalf("failed to write corrupt file: %v", err); return
 	}
 
 	store := NewStateStore()
 	err := persistence.Load(store)
 	if err == nil {
-		t.Fatal("Load with corrupt file should return error")
+		t.Fatal("Load with corrupt file should return error"); return
 	}
 
 	// Corrupt file should be removed.
@@ -353,12 +353,12 @@ func TestPersistence_EmptyFile(t *testing.T) {
 	// Write empty file.
 	targetPath := filepath.Join(dir, "bridge_state.json")
 	if err := os.WriteFile(targetPath, []byte(""), 0o644); err != nil {
-		t.Fatalf("failed to write empty file: %v", err)
+		t.Fatalf("failed to write empty file: %v", err); return
 	}
 
 	store := NewStateStore()
 	if err := persistence.Load(store); err != nil {
-		t.Fatalf("Load with empty file should not error: %v", err)
+		t.Fatalf("Load with empty file should not error: %v", err); return
 	}
 }
 
@@ -370,10 +370,10 @@ func TestPersistence_DisabledWhenDirEmpty(t *testing.T) {
 
 	// All ops should be no-ops.
 	if err := persistence.Save(store); err != nil {
-		t.Fatalf("Save should be no-op: %v", err)
+		t.Fatalf("Save should be no-op: %v", err); return
 	}
 	if err := persistence.Load(store); err != nil {
-		t.Fatalf("Load should be no-op: %v", err)
+		t.Fatalf("Load should be no-op: %v", err); return
 	}
 	if persistence.Exists() {
 		t.Error("Exists should be false when disabled")
@@ -389,14 +389,14 @@ func TestPersistence_Remove(t *testing.T) {
 
 	store := NewStateStore()
 	store.Set(FieldCurrentModel, "model")
-	persistence.Save(store)
+	_ = persistence.Save(store)
 
 	if !persistence.Exists() {
 		t.Fatal("file should exist after Save")
 	}
 
 	if err := persistence.Remove(); err != nil {
-		t.Fatalf("Remove failed: %v", err)
+		t.Fatalf("Remove failed: %v", err); return
 	}
 
 	if persistence.Exists() {
@@ -405,7 +405,7 @@ func TestPersistence_Remove(t *testing.T) {
 
 	// Remove again should not error.
 	if err := persistence.Remove(); err != nil {
-		t.Fatalf("double Remove should not error: %v", err)
+		t.Fatalf("double Remove should not error: %v", err); return
 	}
 }
 
@@ -415,15 +415,15 @@ func TestPersistence_AtomicWrite(t *testing.T) {
 
 	store := NewStateStore()
 	store.Set(FieldCurrentModel, "first")
-	persistence.Save(store)
+	_ = persistence.Save(store)
 
 	// Update and save again.
 	store.Set(FieldCurrentModel, "second")
-	persistence.Save(store)
+	_ = persistence.Save(store)
 
 	// Load should get the latest.
 	newStore := NewStateStore()
-	persistence.Load(newStore)
+	_ = persistence.Load(newStore)
 	if got := newStore.GetString(FieldCurrentModel); got != "second" {
 		t.Errorf("expected 'second', got %q", got)
 	}
@@ -446,7 +446,7 @@ func TestPersistence_CustomFilename(t *testing.T) {
 
 	store := NewStateStore()
 	store.Set(FieldCurrentModel, "model")
-	persistence.Save(store)
+	_ = persistence.Save(store)
 
 	expected := filepath.Join(dir, "custom_state.json")
 	if persistence.Path() != expected {
@@ -472,7 +472,7 @@ func TestPluginEventHooks_Subscribe(t *testing.T) {
 	}, TopicModel)
 
 	if err != nil {
-		t.Fatalf("Subscribe failed: %v", err)
+		t.Fatalf("Subscribe failed: %v", err); return
 	}
 
 	// Give dispatch goroutine time to start.
@@ -499,7 +499,7 @@ func TestPluginEventHooks_TopicFiltering(t *testing.T) {
 	defer hooks.UnsubscribeAll()
 
 	received := make(chan StateChange, 10)
-	hooks.Subscribe("my-plugin", func(change StateChange) {
+	_ = hooks.Subscribe("my-plugin", func(change StateChange) {
 		received <- change
 	}, TopicModel)
 
@@ -576,7 +576,7 @@ func TestPluginEventHooks_Bidirectional(t *testing.T) {
 
 	// Plugin A subscribes to all topics (including plugin-emitted).
 	pluginAReceived := make(chan StateChange, 10)
-	hooks.Subscribe("plugin-a", func(change StateChange) {
+	_ = hooks.Subscribe("plugin-a", func(change StateChange) {
 		pluginAReceived <- change
 	})
 
@@ -607,7 +607,7 @@ func TestPluginEventHooks_Unsubscribe(t *testing.T) {
 	hooks := NewPluginEventHooks(store)
 
 	var callCount atomic.Int32
-	hooks.Subscribe("my-plugin", func(change StateChange) {
+	_ = hooks.Subscribe("my-plugin", func(change StateChange) {
 		callCount.Add(1)
 	}, TopicModel)
 
@@ -638,7 +638,7 @@ func TestPluginEventHooks_PanicRecovery(t *testing.T) {
 	defer hooks.UnsubscribeAll()
 
 	// A handler that panics.
-	hooks.Subscribe("panicky-plugin", func(change StateChange) {
+	_ = hooks.Subscribe("panicky-plugin", func(change StateChange) {
 		panic("plugin bug!")
 	}, TopicModel)
 
@@ -684,11 +684,11 @@ func TestPluginEventHooks_MultipleHandlers(t *testing.T) {
 
 	var count1, count2 atomic.Int32
 
-	hooks.Subscribe("multi-plugin", func(change StateChange) {
+	_ = hooks.Subscribe("multi-plugin", func(change StateChange) {
 		count1.Add(1)
 	}, TopicModel)
 
-	hooks.Subscribe("multi-plugin", func(change StateChange) {
+	_ = hooks.Subscribe("multi-plugin", func(change StateChange) {
 		count2.Add(1)
 	}, TopicModel)
 
@@ -865,13 +865,13 @@ func TestIntegration_PersistenceRoundTrip(t *testing.T) {
 
 	persistence := NewStatePersistence(PersistenceConfig{Dir: dir})
 	if err := persistence.Save(store1); err != nil {
-		t.Fatalf("Save failed: %v", err)
+		t.Fatalf("Save failed: %v", err); return
 	}
 
 	// Session 2: load into fresh store.
 	store2 := NewStateStore()
 	if err := persistence.Load(store2); err != nil {
-		t.Fatalf("Load failed: %v", err)
+		t.Fatalf("Load failed: %v", err); return
 	}
 
 	if got := store2.GetString(FieldCurrentModel); got != "claude-3" {
@@ -904,7 +904,7 @@ func TestIntegration_PluginHooksWithObservers(t *testing.T) {
 
 	// Plugin subscribes to model changes and emits its own state in response.
 	writer := hooks.Writer("responder-plugin")
-	hooks.Subscribe("responder-plugin", func(change StateChange) {
+	_ = hooks.Subscribe("responder-plugin", func(change StateChange) {
 		if change.Field == FieldCurrentModel {
 			writer.Set("last_model_seen", change.NewValue)
 		}
@@ -992,7 +992,7 @@ func TestIntegration_ConcurrentStress(t *testing.T) {
 	var pluginCalls atomic.Int64
 	for p := 0; p < numPlugins; p++ {
 		name := fmt.Sprintf("stress-plugin-%d", p)
-		hooks.Subscribe(name, func(change StateChange) {
+		_ = hooks.Subscribe(name, func(change StateChange) {
 			pluginCalls.Add(1)
 		}, TopicConversation)
 	}
@@ -1066,7 +1066,7 @@ func TestIntegration_BridgeManagerFullFlow(t *testing.T) {
 	defer hooks.UnsubscribeAll()
 
 	var pluginNotified atomic.Bool
-	hooks.Subscribe("test-plugin", func(change StateChange) {
+	_ = hooks.Subscribe("test-plugin", func(change StateChange) {
 		if change.Field == FieldConversationStatus {
 			pluginNotified.Store(true)
 		}

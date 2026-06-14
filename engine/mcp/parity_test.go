@@ -40,16 +40,16 @@ func TestParity_TokenStore_CRUD(t *testing.T) {
 
 	// Create
 	if err := store.Save("server-1", token); err != nil {
-		t.Fatalf("Save failed: %v", err)
+		t.Fatalf("Save failed: %v", err); return
 	}
 
 	// Read
 	loaded, err := store.Load("server-1")
 	if err != nil {
-		t.Fatalf("Load failed: %v", err)
+		t.Fatalf("Load failed: %v", err); return
 	}
 	if loaded == nil {
-		t.Fatal("expected non-nil token")
+		t.Fatal("expected non-nil token"); return
 	}
 	if loaded.AccessToken != "access-abc" {
 		t.Errorf("expected access token 'access-abc', got %q", loaded.AccessToken)
@@ -64,7 +64,7 @@ func TestParity_TokenStore_CRUD(t *testing.T) {
 	// Update
 	token.AccessToken = "access-updated"
 	if err := store.Save("server-1", token); err != nil {
-		t.Fatalf("Save (update) failed: %v", err)
+		t.Fatalf("Save (update) failed: %v", err); return
 	}
 	loaded, _ = store.Load("server-1")
 	if loaded.AccessToken != "access-updated" {
@@ -73,7 +73,7 @@ func TestParity_TokenStore_CRUD(t *testing.T) {
 
 	// Delete
 	if err := store.Delete("server-1"); err != nil {
-		t.Fatalf("Delete failed: %v", err)
+		t.Fatalf("Delete failed: %v", err); return
 	}
 	loaded, _ = store.Load("server-1")
 	if loaded != nil {
@@ -95,13 +95,13 @@ func TestParity_TokenStore_FilePermissions(t *testing.T) {
 	}
 
 	if err := store.Save("srv", token); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Verify file has restricted permissions (0600)
 	info, err := os.Stat(storePath)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	perm := info.Mode().Perm()
 	if perm != 0600 {
@@ -118,8 +118,8 @@ func TestParity_TokenStore_MultiServerIsolation(t *testing.T) {
 	tokenA := &OAuthToken{AccessToken: "token-a", ExpiresAt: time.Now().Add(1 * time.Hour).Unix(), TokenType: "Bearer"}
 	tokenB := &OAuthToken{AccessToken: "token-b", ExpiresAt: time.Now().Add(2 * time.Hour).Unix(), TokenType: "Bearer"}
 
-	store.Save("server-alpha", tokenA)
-	store.Save("server-beta", tokenB)
+	_ = store.Save("server-alpha", tokenA)
+	_ = store.Save("server-beta", tokenB)
 
 	loadedA, _ := store.Load("server-alpha")
 	loadedB, _ := store.Load("server-beta")
@@ -132,7 +132,7 @@ func TestParity_TokenStore_MultiServerIsolation(t *testing.T) {
 	}
 
 	// Delete one should not affect the other
-	store.Delete("server-alpha")
+	_ = store.Delete("server-alpha")
 	loadedB, _ = store.Load("server-beta")
 	if loadedB == nil || loadedB.AccessToken != "token-b" {
 		t.Error("deleting server-alpha should not affect server-beta")
@@ -153,7 +153,7 @@ func TestParity_PKCE_Uniqueness(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		pkce, err := GeneratePKCE()
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal(err); return
 		}
 		if seen[pkce.CodeVerifier] {
 			t.Fatalf("duplicate code_verifier at iteration %d", i)
@@ -178,10 +178,10 @@ func TestParity_OAuth_CodeExchange(t *testing.T) {
 	// Simulate an OAuth token endpoint
 	var receivedParams string
 	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.ParseForm()
+		_ = r.ParseForm()
 		receivedParams = r.Form.Encode()
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"access_token":"new-token","refresh_token":"new-refresh","expires_in":3600,"token_type":"Bearer"}`)
+		_, _ = fmt.Fprintf(w, `{"access_token":"new-token","refresh_token":"new-refresh","expires_in":3600,"token_type":"Bearer"}`)
 	}))
 	defer tokenServer.Close()
 
@@ -193,7 +193,7 @@ func TestParity_OAuth_CodeExchange(t *testing.T) {
 
 	token, err := exchangeCodeForToken(context.Background(), "auth-code-123", "http://localhost/callback", "verifier-abc", cfg)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	if token.AccessToken != "new-token" {
@@ -317,7 +317,7 @@ func TestParity_BinaryContent_RoundTrip(t *testing.T) {
 			// Encode
 			encoded, err := EncodeBinaryContent(tc.data, "")
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(err); return
 			}
 			if encoded.MIMEType != tc.wantMIME {
 				t.Errorf("expected MIME %q, got %q", tc.wantMIME, encoded.MIMEType)
@@ -329,7 +329,7 @@ func TestParity_BinaryContent_RoundTrip(t *testing.T) {
 			// Decode round-trip
 			decoded, err := DecodeBinaryContent(encoded.Base64, "")
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(err); return
 			}
 			if len(decoded.Data) != len(tc.data) {
 				t.Errorf("round-trip data length mismatch: %d vs %d", len(decoded.Data), len(tc.data))
@@ -354,14 +354,14 @@ func TestParity_BinaryContent_SizeLimitEnforcement(t *testing.T) {
 	smallData := make([]byte, 1024)
 	_, err := EncodeBinaryContent(smallData, "application/octet-stream")
 	if err != nil {
-		t.Fatalf("expected small data to encode successfully: %v", err)
+		t.Fatalf("expected small data to encode successfully: %v", err); return
 	}
 
 	// Data exceeding limit should fail
 	largeData := make([]byte, 1025)
 	_, err = EncodeBinaryContent(largeData, "application/octet-stream")
 	if err == nil {
-		t.Fatal("expected error for data exceeding size limit")
+		t.Fatal("expected error for data exceeding size limit"); return
 	}
 	if !strings.Contains(err.Error(), "exceeds maximum") {
 		t.Errorf("expected 'exceeds maximum' error, got: %v", err)
@@ -371,7 +371,7 @@ func TestParity_BinaryContent_SizeLimitEnforcement(t *testing.T) {
 	encoded := base64.StdEncoding.EncodeToString(largeData)
 	_, err = DecodeBinaryContent(encoded, "")
 	if err == nil {
-		t.Fatal("expected error for decoded data exceeding size limit")
+		t.Fatal("expected error for decoded data exceeding size limit"); return
 	}
 }
 
@@ -488,13 +488,13 @@ func TestParity_Config_ProjectConfigMerging(t *testing.T) {
 
 	// Create user-level config
 	userDir := filepath.Join(dir, "home", ".claude")
-	os.MkdirAll(userDir, 0755)
+	_ = os.MkdirAll(userDir, 0755)
 	userConfig := `{"mcpServers":{"server-user":{"command":"user-cmd","args":["--user"]}}}`
-	os.WriteFile(filepath.Join(userDir, mcpServersFileName), []byte(userConfig), 0644)
+	_ = os.WriteFile(filepath.Join(userDir, mcpServersFileName), []byte(userConfig), 0644)
 
 	// Create project-level .mcp.json
 	projectConfig := `{"mcpServers":{"server-user":{"command":"project-cmd","args":["--project"]},"server-project":{"command":"extra-cmd"}}}`
-	os.WriteFile(filepath.Join(dir, mcpProjectFileName), []byte(projectConfig), 0644)
+	_ = os.WriteFile(filepath.Join(dir, mcpProjectFileName), []byte(projectConfig), 0644)
 
 	// Merge: project should override user for "server-user"
 	userCfg, _ := loadMCPConfigFile(filepath.Join(userDir, mcpServersFileName))
@@ -502,7 +502,7 @@ func TestParity_Config_ProjectConfigMerging(t *testing.T) {
 
 	merged := mergeMCPFileConfigs(userCfg, projectCfg)
 	if merged == nil {
-		t.Fatal("merged config is nil")
+		t.Fatal("merged config is nil"); return
 	}
 
 	// server-user should have project's command

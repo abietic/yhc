@@ -10,10 +10,10 @@ import (
 func writeMarketplace(t *testing.T, path string, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 }
 
@@ -31,7 +31,7 @@ func TestLoadMarketplaceFileParsesReferenceShapeAndSortsPlugins(t *testing.T) {
 
 	marketplace, err := LoadMarketplaceFile(path)
 	if err != nil {
-		t.Fatalf("LoadMarketplaceFile failed: %v", err)
+		t.Fatalf("LoadMarketplaceFile failed: %v", err); return
 	}
 	if marketplace.Name != "local-market" || marketplace.Owner.Name != "Team" || marketplace.Metadata.PluginRoot != "plugins" || marketplace.SourcePath != path {
 		t.Fatalf("unexpected marketplace metadata: %#v", marketplace)
@@ -63,7 +63,7 @@ func TestLoadMarketplaceFileValidatesRequiredFieldsAndSources(t *testing.T) {
 			path := filepath.Join(dir, name+".json")
 			writeMarketplace(t, path, body)
 			if _, err := LoadMarketplaceFile(path); err == nil {
-				t.Fatal("expected validation error")
+				t.Fatal("expected validation error"); return
 			}
 		})
 	}
@@ -80,7 +80,7 @@ func TestDiscoverMarketplacesSupportsFilesAndCachedDirectories(t *testing.T) {
 
 	marketplaces, err := DiscoverMarketplaces(fileSource, directDir, nestedDir)
 	if err != nil {
-		t.Fatalf("DiscoverMarketplaces failed: %v", err)
+		t.Fatalf("DiscoverMarketplaces failed: %v", err); return
 	}
 	if len(marketplaces) != 3 {
 		t.Fatalf("expected three marketplaces, got %#v", marketplaces)
@@ -103,7 +103,7 @@ func TestDiscoverMarketplacesReturnsPartialResultsWithErrors(t *testing.T) {
 
 	marketplaces, err := DiscoverMarketplaces(good, bad, filepath.Join(root, "missing"))
 	if err == nil || !strings.Contains(err.Error(), "marketplace discovery errors") {
-		t.Fatalf("expected discovery errors, got %v", err)
+		t.Fatalf("expected discovery errors, got %v", err); return
 	}
 	if len(marketplaces) != 1 || marketplaces[0].Name != "good" {
 		t.Fatalf("expected partial good marketplace result, got %#v", marketplaces)

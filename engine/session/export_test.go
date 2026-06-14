@@ -24,13 +24,13 @@ func TestExportSession_Markdown_Basic(t *testing.T) {
 		{Role: schema.Assistant, Content: "It was created at Google."},
 	}
 	if err := rec.Record(msgs[:2], false); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := rec.Record(msgs[2:], false); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := rec.Flush(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	result, err := ExportSession(ExportOptions{
@@ -41,7 +41,7 @@ func TestExportSession_Markdown_Basic(t *testing.T) {
 		IncludeMetadata:  false,
 	})
 	if err != nil {
-		t.Fatalf("export: %v", err)
+		t.Fatalf("export: %v", err); return
 	}
 
 	if result.Format != ExportMarkdown {
@@ -74,13 +74,13 @@ func TestExportSession_Markdown_WithMetadata(t *testing.T) {
 
 	rec := transcript.NewRecorder("export-meta-md", dir)
 	if err := rec.Record([]*schema.Message{{Role: schema.User, Content: "hello"}}, false); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := rec.RecordMetadata("git_branch", "main"); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := rec.RecordMetadata("cwd", "/project"); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	metaFull := &SessionMetadataFull{
 		SessionID: "export-meta-md",
@@ -90,10 +90,10 @@ func TestExportSession_Markdown_WithMetadata(t *testing.T) {
 		CWD:       "/project",
 	}
 	if err := WriteSessionMetadata(rec, metaFull); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := rec.Flush(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	result, err := ExportSession(ExportOptions{
@@ -103,7 +103,7 @@ func TestExportSession_Markdown_WithMetadata(t *testing.T) {
 		IncludeMetadata: true,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Verify metadata header.
@@ -134,10 +134,10 @@ func TestExportSession_Markdown_WithToolCalls(t *testing.T) {
 		{Role: schema.Assistant, Content: "The file contains: file contents here"},
 	}
 	if err := rec.Record(msgs, false); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := rec.Flush(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Export without tool calls.
@@ -148,7 +148,7 @@ func TestExportSession_Markdown_WithToolCalls(t *testing.T) {
 		IncludeToolCalls: false,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	// Should not include tool-only messages.
 	if strings.Contains(result.Content, "Tool Result") {
@@ -167,7 +167,7 @@ func TestExportSession_Markdown_WithToolCalls(t *testing.T) {
 		IncludeToolCalls: true,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if !strings.Contains(resultWithTools.Content, "Tool Call:") {
 		t.Fatal("tool calls should appear when IncludeToolCalls=true")
@@ -186,10 +186,10 @@ func TestExportSession_JSON_Basic(t *testing.T) {
 		{Role: schema.Assistant, Content: "world"},
 	}
 	if err := rec.Record(msgs, false); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := rec.Flush(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	result, err := ExportSession(ExportOptions{
@@ -199,7 +199,7 @@ func TestExportSession_JSON_Basic(t *testing.T) {
 		IncludeMetadata: true,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	if result.Format != ExportJSON {
@@ -209,7 +209,7 @@ func TestExportSession_JSON_Basic(t *testing.T) {
 	// Verify valid JSON.
 	var exported ExportedSession
 	if err := json.Unmarshal([]byte(result.Content), &exported); err != nil {
-		t.Fatalf("export is not valid JSON: %v", err)
+		t.Fatalf("export is not valid JSON: %v", err); return
 	}
 
 	if exported.SessionID != "export-json-test" {
@@ -234,7 +234,7 @@ func TestExportSession_JSON_WithMetadata(t *testing.T) {
 
 	rec := transcript.NewRecorder("export-json-meta", dir)
 	if err := rec.Record([]*schema.Message{{Role: schema.User, Content: "test"}}, false); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	metaFull := &SessionMetadataFull{
 		SessionID: "export-json-meta",
@@ -244,10 +244,10 @@ func TestExportSession_JSON_WithMetadata(t *testing.T) {
 		CWD:       "/workspace",
 	}
 	if err := WriteSessionMetadata(rec, metaFull); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := rec.Flush(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	result, err := ExportSession(ExportOptions{
@@ -257,16 +257,16 @@ func TestExportSession_JSON_WithMetadata(t *testing.T) {
 		IncludeMetadata: true,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	var exported ExportedSession
 	if err := json.Unmarshal([]byte(result.Content), &exported); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	if exported.Metadata == nil {
-		t.Fatal("metadata should be present")
+		t.Fatal("metadata should be present"); return
 	}
 	if exported.Metadata.Model != "gpt-4" {
 		t.Fatalf("model: %q", exported.Metadata.Model)
@@ -283,7 +283,7 @@ func TestExportSession_NonExistent(t *testing.T) {
 	dir := t.TempDir()
 	_, err := ExportSession(ExportOptions{SessionID: "ghost", Dir: dir})
 	if err == nil {
-		t.Fatal("expected error for non-existent session")
+		t.Fatal("expected error for non-existent session"); return
 	}
 }
 
@@ -291,7 +291,7 @@ func TestExportSession_EmptyID(t *testing.T) {
 	dir := t.TempDir()
 	_, err := ExportSession(ExportOptions{Dir: dir})
 	if err == nil {
-		t.Fatal("expected error for empty session ID")
+		t.Fatal("expected error for empty session ID"); return
 	}
 }
 
@@ -308,10 +308,10 @@ func TestExportSession_JSON_WithToolCalls(t *testing.T) {
 		{Role: schema.Assistant, Content: "Here is the file content."},
 	}
 	if err := rec.Record(msgs, false); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := rec.Flush(); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// With tool calls included.
@@ -322,12 +322,12 @@ func TestExportSession_JSON_WithToolCalls(t *testing.T) {
 		IncludeToolCalls: true,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	var exported ExportedSession
 	if err := json.Unmarshal([]byte(result.Content), &exported); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if len(exported.Messages) != 4 {
 		t.Fatalf("expected 4 messages with tools, got %d", len(exported.Messages))

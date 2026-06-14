@@ -133,7 +133,7 @@ func TestErrorDisplay_AddAndRetrieve(t *testing.T) {
 
 	last := ed.LastError()
 	if last == nil {
-		t.Fatal("expected non-nil last error")
+		t.Fatal("expected non-nil last error"); return
 	}
 	if last.Title != "Test Error" {
 		t.Fatalf("expected title 'Test Error', got '%s'", last.Title)

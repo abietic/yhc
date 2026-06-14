@@ -22,7 +22,7 @@ func TestCallModelWithRetry_SuccessOnFirstAttempt(t *testing.T) {
 		nil,
 	)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if result.Model != "claude-sonnet-4-20250514" {
 		t.Fatalf("unexpected model: %s", result.Model)
@@ -47,10 +47,10 @@ func TestCallModelWithRetry_SuccessAfterTransientError(t *testing.T) {
 		nil,
 	)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if result == nil {
-		t.Fatal("expected non-nil result")
+		t.Fatal("expected non-nil result"); return
 	}
 	if calls != 3 {
 		t.Fatalf("expected 3 calls, got %d", calls)
@@ -69,7 +69,7 @@ func TestCallModelWithRetry_MaxRetriesExhausted(t *testing.T) {
 		nil,
 	)
 	if err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected error"); return
 	}
 	// MaxRetries=3 means attempts 0,1,2,3 = 4 total calls
 	if calls != 4 {
@@ -94,7 +94,7 @@ func TestCallModelWithRetry_Consecutive529TriggersFallback(t *testing.T) {
 		nil,
 	)
 	if err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected error"); return
 	}
 	var fallbackErr *FallbackTriggeredError
 	if !errors.As(err, &fallbackErr) {
@@ -129,7 +129,7 @@ func TestCallModelWithRetry_NoFallbackWithoutFallbackModel(t *testing.T) {
 		nil,
 	)
 	if err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected error"); return
 	}
 	var fallbackErr *FallbackTriggeredError
 	if errors.As(err, &fallbackErr) {
@@ -162,7 +162,7 @@ func TestCallModelWithRetry_429Resets529Counter(t *testing.T) {
 		nil,
 	)
 	if err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected error"); return
 	}
 	// Should NOT trigger fallback because 429 resets the consecutive 529 counter
 	var fallbackErr *FallbackTriggeredError
@@ -187,7 +187,7 @@ func TestCallModelWithRetry_NonTransientErrorNotRetried(t *testing.T) {
 		nil,
 	)
 	if err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected error"); return
 	}
 	if calls != 1 {
 		t.Fatalf("expected 1 call (no retry for non-transient error), got %d", calls)
@@ -213,7 +213,7 @@ func TestCallModelWithRetry_ContextCancellation(t *testing.T) {
 		nil,
 	)
 	if err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected error"); return
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got: %v", err)
@@ -259,8 +259,8 @@ func TestCallModelWithRetry_OnRetryWaitCalled(t *testing.T) {
 }
 
 func TestCallModelWithRetry_PersistentMode(t *testing.T) {
-	os.Setenv("CLAUDE_CODE_UNATTENDED_RETRY", "true")
-	defer os.Unsetenv("CLAUDE_CODE_UNATTENDED_RETRY")
+	_ = os.Setenv("CLAUDE_CODE_UNATTENDED_RETRY", "true")
+	defer os.Unsetenv("CLAUDE_CODE_UNATTENDED_RETRY") //nolint:errcheck
 
 	calls := 0
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -285,8 +285,8 @@ func TestCallModelWithRetry_PersistentMode(t *testing.T) {
 }
 
 func TestCallModelWithRetry_EnvMaxRetries(t *testing.T) {
-	os.Setenv("CLAUDE_CODE_MAX_RETRIES", "1")
-	defer os.Unsetenv("CLAUDE_CODE_MAX_RETRIES")
+	_ = os.Setenv("CLAUDE_CODE_MAX_RETRIES", "1")
+	defer os.Unsetenv("CLAUDE_CODE_MAX_RETRIES") //nolint:errcheck
 
 	calls := 0
 	_, _ = CallModelWithRetry(
@@ -387,7 +387,7 @@ func TestFormatRetryMessage(t *testing.T) {
 		t.Fatal("expected non-empty message")
 	}
 	if !contains(msg, "overloaded") && !contains(msg, "Overloaded") {
-		// Accept case-insensitive
+		t.Fatal("expected message to contain overloaded/Overloaded")
 	}
 
 	msg429 := FormatRetryMessage(RetryWaitInfo{

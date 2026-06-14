@@ -70,7 +70,7 @@ func TestStreamingToolExecutorUpdatesExistingToolCall(t *testing.T) {
 		t.Fatalf("expected 1 tracked tool after update, got %d", len(exec.tools))
 	}
 	if exec.tools[0].ToolCall == nil || exec.tools[0].ToolCall.Function.Arguments != `{"command":"pwd"}` {
-		t.Fatalf("expected updated arguments to be preserved, got %#v", exec.tools[0].ToolCall)
+		t.Fatalf("expected updated arguments to be preserved, got %#v", exec.tools[0].ToolCall); return
 	}
 }
 
@@ -95,7 +95,7 @@ func TestStreamingToolExecutorGetRemainingOnAbort(t *testing.T) {
 		t.Errorf("expected 'Interrupted by user', got %q", results[1].Result)
 	}
 	if results[1].Message.Extra == nil || results[1].Message.Extra["is_error"] != true {
-		t.Fatalf("expected abort result to be marked as error, got %#v", results[1].Message.Extra)
+		t.Fatalf("expected abort result to be marked as error, got %#v", results[1].Message.Extra); return
 	}
 }
 

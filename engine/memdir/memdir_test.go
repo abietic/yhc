@@ -14,10 +14,10 @@ func withEnv(t *testing.T, key, value string) {
 	old, hadOld := os.LookupEnv(key)
 	if value == "" {
 		if err := os.Unsetenv(key); err != nil {
-			t.Fatal(err)
+			t.Fatal(err); return
 		}
 	} else if err := os.Setenv(key, value); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	t.Cleanup(func() {
 		if hadOld {
@@ -101,10 +101,10 @@ func TestDailyAndAgentMemoryPaths(t *testing.T) {
 	withProjectRoot(t, project)
 	oldCwd, err := os.Getwd()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.Chdir(project); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	t.Cleanup(func() { _ = os.Chdir(oldCwd) })
 
@@ -138,23 +138,23 @@ func TestDailyAndAgentMemoryPaths(t *testing.T) {
 func TestScanMemoryFilesFrontmatterSortingAndLimit(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("index"), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "nested"), 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	writeMemory := func(name, body string, mod time.Time) {
 		t.Helper()
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
+			t.Fatal(err); return
 		}
 		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
+			t.Fatal(err); return
 		}
 		if err := os.Chtimes(path, mod, mod); err != nil {
-			t.Fatal(err)
+			t.Fatal(err); return
 		}
 	}
 	old := time.Now().Add(-2 * time.Hour)
@@ -165,7 +165,7 @@ func TestScanMemoryFilesFrontmatterSortingAndLimit(t *testing.T) {
 
 	headers, err := ScanMemoryFiles(dir)
 	if err != nil {
-		t.Fatalf("ScanMemoryFiles failed: %v", err)
+		t.Fatalf("ScanMemoryFiles failed: %v", err); return
 	}
 	if len(headers) != 2 {
 		t.Fatalf("expected two memory headers, got %#v", headers)
@@ -179,21 +179,21 @@ func TestScanMemoryFilesFrontmatterSortingAndLimit(t *testing.T) {
 
 	many := filepath.Join(t.TempDir(), "many")
 	if err := os.MkdirAll(many, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	for i := 0; i < MaxMemoryFiles+5; i++ {
 		path := filepath.Join(many, fmt.Sprintf("%03d.md", i))
 		if err := os.WriteFile(path, []byte("---\ntype: feedback\n---\n"), 0o644); err != nil {
-			t.Fatal(err)
+			t.Fatal(err); return
 		}
 		mod := time.Now().Add(time.Duration(i) * time.Second)
 		if err := os.Chtimes(path, mod, mod); err != nil {
-			t.Fatal(err)
+			t.Fatal(err); return
 		}
 	}
 	headers, err = ScanMemoryFiles(many)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if len(headers) != MaxMemoryFiles {
 		t.Fatalf("expected cap at %d, got %d", MaxMemoryFiles, len(headers))
@@ -234,17 +234,17 @@ func TestEntrypointTruncationAndPromptLoading(t *testing.T) {
 	withEnv(t, "EINO_AGENT_DISABLE_AUTO_MEMORY", "")
 
 	if err := EnsureMemoryDirExists(); err != nil {
-		t.Fatalf("EnsureMemoryDirExists failed: %v", err)
+		t.Fatalf("EnsureMemoryDirExists failed: %v", err); return
 	}
 	if _, err := os.Stat(memPath); err != nil {
-		t.Fatalf("expected memory dir created: %v", err)
+		t.Fatalf("expected memory dir created: %v", err); return
 	}
 
 	if got := BuildMemoryPrompt(); got != "" {
 		t.Fatalf("missing MEMORY.md should produce empty prompt, got %q", got)
 	}
 	if err := os.WriteFile(GetAutoMemEntrypoint(), []byte("  remembered fact  \n"), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if got := BuildMemoryPrompt(); got != "remembered fact" {
 		t.Fatalf("prompt should trim entrypoint content, got %q", got)
@@ -280,19 +280,19 @@ func TestListMemoryFilesIncludesMarkdownFiles(t *testing.T) {
 	memPath := filepath.Join(t.TempDir(), "memory")
 	withEnv(t, "EINO_AGENT_MEMORY_PATH_OVERRIDE", memPath)
 	if files, err := ListMemoryFiles(); err != nil || files != nil {
-		t.Fatalf("missing memory dir should return nil files, got %#v err=%v", files, err)
+		t.Fatalf("missing memory dir should return nil files, got %#v err=%v", files, err); return
 	}
 	if err := os.MkdirAll(filepath.Join(memPath, "nested"), 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	for _, name := range []string{"MEMORY.md", "nested/topic.md", "ignore.txt"} {
 		if err := os.WriteFile(filepath.Join(memPath, name), []byte(name), 0o644); err != nil {
-			t.Fatal(err)
+			t.Fatal(err); return
 		}
 	}
 	files, err := ListMemoryFiles()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if len(files) != 2 {
 		t.Fatalf("expected two markdown files including entrypoint, got %#v", files)

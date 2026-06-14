@@ -47,7 +47,7 @@ func TestTerminalModelError(t *testing.T) {
 		t.Fatalf("expected TerminalModelError, got %q", terminal.Reason)
 	}
 	if terminal.Err == nil {
-		t.Fatal("expected non-nil error in terminal")
+		t.Fatal("expected non-nil error in terminal"); return
 	}
 	if !strings.Contains(terminal.Err.Error(), "connection refused") {
 		t.Fatalf("expected error to contain 'connection refused', got %q", terminal.Err.Error())
@@ -508,7 +508,7 @@ func TestTerminalMaxTurnsEventData(t *testing.T) {
 		t.Fatalf("expected TerminalMaxTurns, got %q", terminal.Reason)
 	}
 	if maxTurnsEvt == nil {
-		t.Fatal("expected MaxTurnsReached event to be emitted")
+		t.Fatal("expected MaxTurnsReached event to be emitted"); return
 	}
 	if maxTurnsEvt.MaxTurns != 2 {
 		t.Errorf("expected MaxTurns=2, got %d", maxTurnsEvt.MaxTurns)
@@ -585,7 +585,7 @@ func TestTurnCounterMatchesModelCalls(t *testing.T) {
 
 	// 4 tool turns + 1 final text turn = 5 model calls = 5 turns observed
 	if debugEventValidator == nil {
-		t.Fatal("expected debugEventValidator to be set")
+		t.Fatal("expected debugEventValidator to be set"); return
 	}
 	if debugEventValidator.TurnCount() != 5 {
 		t.Errorf("expected 5 turns, got %d", debugEventValidator.TurnCount())
@@ -650,7 +650,7 @@ func TestEventValidatorNoViolationsOnCleanRun(t *testing.T) {
 	})
 
 	if debugEventValidator == nil {
-		t.Fatal("expected debugEventValidator")
+		t.Fatal("expected debugEventValidator"); return
 	}
 	if debugEventValidator.HasViolations() {
 		for _, v := range debugEventValidator.Violations() {

@@ -22,7 +22,7 @@ func TestRecoverFromOverflowStagesCollapsedSummary(t *testing.T) {
 		t.Fatalf("expected collapse summary plus preserved tail, got %d messages", len(got.Messages))
 	}
 	if got.Messages[0].Extra == nil || got.Messages[0].Extra["subtype"] != "collapse_staged" {
-		t.Fatalf("expected first message to be staged collapse summary, got %#v", got.Messages[0])
+		t.Fatalf("expected first message to be staged collapse summary, got %#v", got.Messages[0]); return
 	}
 	if got.Messages[1].Content != "latest question" || got.Messages[2].Content != "latest answer" {
 		t.Fatalf("expected preserved tail after summary, got %#v", got.Messages)

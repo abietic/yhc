@@ -163,12 +163,12 @@ func TestQueryPromptTooLongSecondFailureSurfacesTerminalError(t *testing.T) {
 		}
 	}
 	if surfaced == nil {
-		t.Fatal("expected final prompt-too-long error to surface")
+		t.Fatal("expected final prompt-too-long error to surface"); return
 	}
 	select {
 	case got := <-stopFailureCalled:
 		if got == nil || !strings.Contains(got.Content, "still too long") {
-			t.Fatalf("unexpected stop-failure payload: %#v", got)
+			t.Fatalf("unexpected stop-failure payload: %#v", got); return
 		}
 	case <-time.After(300 * time.Millisecond):
 		t.Fatal("expected stop-failure hook for surfaced prompt-too-long")

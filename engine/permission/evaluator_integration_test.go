@@ -137,7 +137,7 @@ func TestEvaluatorIntegrationModeTransitionAffectsDecisions(t *testing.T) {
 	// Transition to plan mode
 	_, err := mgr.TransitionTo(ModePlan)
 	if err != nil {
-		t.Fatalf("transition to plan failed: %v", err)
+		t.Fatalf("transition to plan failed: %v", err); return
 	}
 
 	// In plan mode: npm still allowed by rule, but unknown bash is now denied
@@ -154,7 +154,7 @@ func TestEvaluatorIntegrationModeTransitionAffectsDecisions(t *testing.T) {
 	// Transition to bypass mode
 	_, err = mgr.TransitionTo(ModeBypassPermissions)
 	if err != nil {
-		t.Fatalf("transition to bypass failed: %v", err)
+		t.Fatalf("transition to bypass failed: %v", err); return
 	}
 
 	// In bypass mode: everything is allowed
@@ -511,7 +511,7 @@ func TestEvaluatorIntegrationStaleSessionCleanupOnModeChange(t *testing.T) {
 	// Leaving bypass should clear all decisions
 	result, err := mgr.TransitionTo(ModeDefault)
 	if err != nil {
-		t.Fatalf("transition failed: %v", err)
+		t.Fatalf("transition failed: %v", err); return
 	}
 	if result.SessionDecisionsCleared != 3 {
 		t.Fatalf("expected 3 decisions cleared, got %d", result.SessionDecisionsCleared)

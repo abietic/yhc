@@ -34,7 +34,7 @@ func TestNotificationManagerSendDispatchesSupportedHandlers(t *testing.T) {
 
 	n := &Notification{Type: NotificationCompletion, Title: "Done", Body: "ok", SessionID: "s1"}
 	if err := mgr.Send(context.Background(), n); err != nil {
-		t.Fatalf("Send failed: %v", err)
+		t.Fatalf("Send failed: %v", err); return
 	}
 	if len(unsupported.seen) != 0 {
 		t.Fatalf("unsupported handler should be skipped, got %#v", unsupported.seen)
@@ -57,7 +57,7 @@ func TestNotificationManagerDisabledAndFirstError(t *testing.T) {
 
 	mgr.Disable()
 	if err := mgr.Send(context.Background(), &Notification{Title: "skip"}); err != nil {
-		t.Fatalf("disabled Send should be nil, got %v", err)
+		t.Fatalf("disabled Send should be nil, got %v", err); return
 	}
 	if len(first.seen) != 0 || len(second.seen) != 0 {
 		t.Fatal("disabled manager should not call handlers")
@@ -77,9 +77,9 @@ func TestLogHandlerWritesFormattedNotification(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notify.log")
 	handler, err := NewLogHandler(path)
 	if err != nil {
-		t.Fatalf("NewLogHandler failed: %v", err)
+		t.Fatalf("NewLogHandler failed: %v", err); return
 	}
-	defer handler.Close()
+	defer handler.Close() //nolint:errcheck
 
 	n := &Notification{
 		Type:      NotificationError,
@@ -90,14 +90,14 @@ func TestLogHandlerWritesFormattedNotification(t *testing.T) {
 		SessionID: "session-1",
 	}
 	if err := handler.Notify(context.Background(), n); err != nil {
-		t.Fatalf("Notify failed: %v", err)
+		t.Fatalf("Notify failed: %v", err); return
 	}
 	if !handler.IsSupported() {
 		t.Fatal("log handler should always be supported")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read log file: %v", err)
+		t.Fatalf("read log file: %v", err); return
 	}
 	line := string(data)
 	for _, want := range []string{"2026-06-13T12:00:00Z", "error", "Error", "boom", "session=session-1", "urgent=true"} {

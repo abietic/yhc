@@ -13,11 +13,11 @@ func TestLoadAgentDefinitionsLoadsProjectAgent(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agentsDir := filepath.Join(root, ".claude", "agents")
 	if err := os.MkdirAll(agentsDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	content := `---
 name: verifier
@@ -33,7 +33,7 @@ You are a verification specialist. Report evidence for every conclusion.
 `
 	path := filepath.Join(agentsDir, "verifier.md")
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	defs, errs := LoadAgentDefinitions(root)
@@ -60,6 +60,14 @@ You are a verification specialist. Report evidence for every conclusion.
 	}
 	if got := exec.agentTypeDescription("verifier"); got != def.SystemPrompt {
 		t.Fatalf("agentTypeDescription = %q, want custom prompt", got)
+	}
+}
+
+func TestBuiltInAgentDefinitionsDefaultUnlimited(t *testing.T) {
+	for name, def := range BuiltInAgentDefs {
+		if def.MaxTurns != 0 {
+			t.Errorf("%s MaxTurns = %d, want unlimited (0)", name, def.MaxTurns)
+		}
 	}
 }
 
@@ -113,11 +121,11 @@ func TestLoadAgentDefinitionsProjectOverridesBuiltIn(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agentsDir := filepath.Join(root, ".claude", "agents")
 	if err := os.MkdirAll(agentsDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	content := `---
 name: Explore
@@ -127,7 +135,7 @@ maxTurns: 40
 Use the project's exploration procedure.
 `
 	if err := os.WriteFile(filepath.Join(agentsDir, "explore.md"), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	defs, errs := LoadAgentDefinitions(root)
@@ -143,18 +151,18 @@ func TestLoadAgentDefinitionsSkipsDocumentationAndReportsMalformedAgent(t *testi
 	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	agentsDir := filepath.Join(root, ".claude", "agents")
 	if err := os.MkdirAll(agentsDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(agentsDir, "README.md"), []byte("not frontmatter"), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	bad := "---\nname: bad\n---\nprompt\n"
 	if err := os.WriteFile(filepath.Join(agentsDir, "bad.md"), []byte(bad), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	defs, errs := LoadAgentDefinitions(root)

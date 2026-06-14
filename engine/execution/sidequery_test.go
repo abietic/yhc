@@ -69,10 +69,10 @@ func TestSideQueryReturnsMergedAssistantMessageAndNamedToolChoice(t *testing.T) 
 		QuerySource:     "permission_explainer",
 	})
 	if err != nil {
-		t.Fatalf("SideQuery returned error: %v", err)
+		t.Fatalf("SideQuery returned error: %v", err); return
 	}
 	if msg == nil {
-		t.Fatal("expected assistant message")
+		t.Fatal("expected assistant message"); return
 	}
 	if len(msg.ToolCalls) != 1 {
 		t.Fatalf("expected one merged tool call, got %#v", msg.ToolCalls)
@@ -95,13 +95,13 @@ func TestSideQueryReturnsMergedAssistantMessageAndNamedToolChoice(t *testing.T) 
 
 	common := model.GetCommonOptions(nil, chatModel.streamOptions...)
 	if common.Model == nil || *common.Model != "mini-model" {
-		t.Fatalf("expected side query model override, got %#v", common.Model)
+		t.Fatalf("expected side query model override, got %#v", common.Model); return
 	}
 	if common.MaxTokens == nil || *common.MaxTokens != 321 {
-		t.Fatalf("expected side query max tokens, got %#v", common.MaxTokens)
+		t.Fatalf("expected side query max tokens, got %#v", common.MaxTokens); return
 	}
 	if common.ToolChoice == nil || *common.ToolChoice != schema.ToolChoiceForced {
-		t.Fatalf("expected forced tool choice, got %#v", common.ToolChoice)
+		t.Fatalf("expected forced tool choice, got %#v", common.ToolChoice); return
 	}
 	if len(common.AllowedToolNames) != 1 || common.AllowedToolNames[0] != "explain_command" {
 		t.Fatalf("expected named tool constraint, got %#v", common.AllowedToolNames)
@@ -122,7 +122,7 @@ func TestSideQueryReturnsErrorForWithheldAPIMessage(t *testing.T) {
 		Messages: []*schema.Message{{Role: schema.User, Content: "hi"}},
 	})
 	if err == nil {
-		t.Fatal("expected withheld api error")
+		t.Fatal("expected withheld api error"); return
 	}
 	if !strings.Contains(err.Error(), "invalid_request") || !strings.Contains(err.Error(), "Prompt is too long") {
 		t.Fatalf("unexpected side query error: %v", err)
@@ -169,7 +169,7 @@ func TestSideQueryWithRetry_SuccessOnFirstAttempt(t *testing.T) {
 		Messages: []*schema.Message{{Role: schema.User, Content: "hi"}},
 	}, &SideQueryRetryConfig{BaseDelay: time.Millisecond})
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if msg.Content != "hello" {
 		t.Fatalf("expected 'hello', got %q", msg.Content)
@@ -189,7 +189,7 @@ func TestSideQueryWithRetry_RetriesTransientThenSucceeds(t *testing.T) {
 		Messages: []*schema.Message{{Role: schema.User, Content: "hi"}},
 	}, &SideQueryRetryConfig{BaseDelay: time.Millisecond})
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if msg.Content != "ok" {
 		t.Fatalf("expected 'ok', got %q", msg.Content)
@@ -209,7 +209,7 @@ func TestSideQueryWithRetry_MaxRetriesExhausted(t *testing.T) {
 		Messages: []*schema.Message{{Role: schema.User, Content: "hi"}},
 	}, &SideQueryRetryConfig{MaxRetries: 2, BaseDelay: time.Millisecond})
 	if err == nil {
-		t.Fatal("expected error after exhausting retries")
+		t.Fatal("expected error after exhausting retries"); return
 	}
 	if !strings.Contains(err.Error(), "rate_limit_error") {
 		t.Fatalf("expected rate limit error, got: %v", err)
@@ -236,7 +236,7 @@ func TestSideQueryWithRetry_NonTransientErrorNotRetried(t *testing.T) {
 		Messages: []*schema.Message{{Role: schema.User, Content: "hi"}},
 	}, &SideQueryRetryConfig{BaseDelay: time.Millisecond})
 	if err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected error"); return
 	}
 	if !strings.Contains(err.Error(), "invalid_request") {
 		t.Fatalf("expected non-transient error, got: %v", err)
@@ -256,10 +256,10 @@ func TestSideQueryWithRetry_ContextCancellation(t *testing.T) {
 		Messages: []*schema.Message{{Role: schema.User, Content: "hi"}},
 	}, &SideQueryRetryConfig{BaseDelay: time.Millisecond})
 	if err == nil {
-		t.Fatal("expected context cancellation error")
+		t.Fatal("expected context cancellation error"); return
 	}
 	if ctx.Err() == nil {
-		t.Fatal("expected context to be cancelled")
+		t.Fatal("expected context to be cancelled"); return
 	}
 }
 
@@ -273,7 +273,7 @@ func TestSideQueryWithRetry_DefaultConfig(t *testing.T) {
 		Messages: []*schema.Message{{Role: schema.User, Content: "hi"}},
 	}, nil)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if msg.Content != "ok" {
 		t.Fatalf("expected 'ok', got %q", msg.Content)
@@ -291,7 +291,7 @@ func TestSideQueryWithRetry_DefaultMaxRetries(t *testing.T) {
 		Messages: []*schema.Message{{Role: schema.User, Content: "hi"}},
 	}, &SideQueryRetryConfig{BaseDelay: time.Millisecond})
 	if err == nil {
-		t.Fatal("expected error after exhausting default retries")
+		t.Fatal("expected error after exhausting default retries"); return
 	}
 	if mdl.calls != 4 {
 		t.Fatalf("expected 4 calls with default 3 retries, got %d", mdl.calls)
@@ -308,7 +308,7 @@ func TestSideQueryWithRetry_529Errors(t *testing.T) {
 		Messages: []*schema.Message{{Role: schema.User, Content: "hi"}},
 	}, &SideQueryRetryConfig{BaseDelay: time.Millisecond})
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if msg.Content != "recovered" {
 		t.Fatalf("expected 'recovered', got %q", msg.Content)

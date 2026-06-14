@@ -15,7 +15,7 @@ func TestEncodeBinaryContent_Basic(t *testing.T) {
 	data := []byte("hello world")
 	bc, err := EncodeBinaryContent(data, "text/plain")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if bc.MIMEType != "text/plain" {
 		t.Fatalf("expected MIME type %q, got %q", "text/plain", bc.MIMEType)
@@ -27,7 +27,7 @@ func TestEncodeBinaryContent_Basic(t *testing.T) {
 	// Verify base64 encoding.
 	decoded, err := base64.StdEncoding.DecodeString(bc.Base64)
 	if err != nil {
-		t.Fatalf("failed to decode base64: %v", err)
+		t.Fatalf("failed to decode base64: %v", err); return
 	}
 	if string(decoded) != "hello world" {
 		t.Fatalf("decoded data mismatch: %q", string(decoded))
@@ -39,7 +39,7 @@ func TestEncodeBinaryContent_AutoDetectPNG(t *testing.T) {
 	pngData := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00}
 	bc, err := EncodeBinaryContent(pngData, "")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if bc.MIMEType != "image/png" {
 		t.Fatalf("expected auto-detected MIME type %q, got %q", "image/png", bc.MIMEType)
@@ -51,7 +51,7 @@ func TestEncodeBinaryContent_AutoDetectJPEG(t *testing.T) {
 	jpegData := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10}
 	bc, err := EncodeBinaryContent(jpegData, "")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if bc.MIMEType != "image/jpeg" {
 		t.Fatalf("expected auto-detected MIME type %q, got %q", "image/jpeg", bc.MIMEType)
@@ -63,7 +63,7 @@ func TestEncodeBinaryContent_AutoDetectGIF(t *testing.T) {
 	gifData := []byte{'G', 'I', 'F', '8', '9', 'a', 0x00, 0x00}
 	bc, err := EncodeBinaryContent(gifData, "")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if bc.MIMEType != "image/gif" {
 		t.Fatalf("expected auto-detected MIME type %q, got %q", "image/gif", bc.MIMEType)
@@ -75,7 +75,7 @@ func TestEncodeBinaryContent_AutoDetectWebP(t *testing.T) {
 	webpData := []byte{'R', 'I', 'F', 'F', 0x00, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P', 0x00}
 	bc, err := EncodeBinaryContent(webpData, "")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if bc.MIMEType != "image/webp" {
 		t.Fatalf("expected auto-detected MIME type %q, got %q", "image/webp", bc.MIMEType)
@@ -86,7 +86,7 @@ func TestEncodeBinaryContent_AutoDetectPDF(t *testing.T) {
 	pdfData := []byte("%PDF-1.4 some content")
 	bc, err := EncodeBinaryContent(pdfData, "")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if bc.MIMEType != "application/pdf" {
 		t.Fatalf("expected auto-detected MIME type %q, got %q", "application/pdf", bc.MIMEType)
@@ -94,13 +94,13 @@ func TestEncodeBinaryContent_AutoDetectPDF(t *testing.T) {
 }
 
 func TestEncodeBinaryContent_ExceedsSizeLimit(t *testing.T) {
-	os.Setenv(envMaxBinarySize, "100")
-	defer os.Unsetenv(envMaxBinarySize)
+	_ = os.Setenv(envMaxBinarySize, "100")
+	defer os.Unsetenv(envMaxBinarySize) //nolint:errcheck
 
 	data := make([]byte, 200)
 	_, err := EncodeBinaryContent(data, "application/octet-stream")
 	if err == nil {
-		t.Fatal("expected error for oversized content")
+		t.Fatal("expected error for oversized content"); return
 	}
 	if !strings.Contains(err.Error(), "exceeds maximum") {
 		t.Fatalf("expected 'exceeds maximum' error, got: %v", err)
@@ -110,7 +110,7 @@ func TestEncodeBinaryContent_ExceedsSizeLimit(t *testing.T) {
 func TestEncodeBinaryContent_EmptyData(t *testing.T) {
 	bc, err := EncodeBinaryContent([]byte{}, "application/octet-stream")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if bc.Base64 != "" {
 		t.Fatalf("expected empty base64, got %q", bc.Base64)
@@ -122,7 +122,7 @@ func TestEncodeBinaryContent_ExplicitMIMEType(t *testing.T) {
 	pngData := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
 	bc, err := EncodeBinaryContent(pngData, "application/custom")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if bc.MIMEType != "application/custom" {
 		t.Fatalf("expected explicit MIME type, got %q", bc.MIMEType)
@@ -139,7 +139,7 @@ func TestDecodeBinaryContent_Basic(t *testing.T) {
 
 	bc, err := DecodeBinaryContent(encoded, "application/octet-stream")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if string(bc.Data) != "test binary data" {
 		t.Fatalf("expected decoded data %q, got %q", "test binary data", string(bc.Data))
@@ -159,7 +159,7 @@ func TestDecodeBinaryContent_AutoDetect(t *testing.T) {
 
 	bc, err := DecodeBinaryContent(encoded, "")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 	if bc.MIMEType != "image/png" {
 		t.Fatalf("expected auto-detected MIME %q, got %q", "image/png", bc.MIMEType)
@@ -169,7 +169,7 @@ func TestDecodeBinaryContent_AutoDetect(t *testing.T) {
 func TestDecodeBinaryContent_InvalidBase64(t *testing.T) {
 	_, err := DecodeBinaryContent("not-valid-base64!!!", "text/plain")
 	if err == nil {
-		t.Fatal("expected error for invalid base64")
+		t.Fatal("expected error for invalid base64"); return
 	}
 	if !strings.Contains(err.Error(), "failed to decode") {
 		t.Fatalf("expected decode error, got: %v", err)
@@ -177,15 +177,15 @@ func TestDecodeBinaryContent_InvalidBase64(t *testing.T) {
 }
 
 func TestDecodeBinaryContent_ExceedsSizeLimit(t *testing.T) {
-	os.Setenv(envMaxBinarySize, "50")
-	defer os.Unsetenv(envMaxBinarySize)
+	_ = os.Setenv(envMaxBinarySize, "50")
+	defer os.Unsetenv(envMaxBinarySize) //nolint:errcheck
 
 	data := make([]byte, 100)
 	encoded := base64.StdEncoding.EncodeToString(data)
 
 	_, err := DecodeBinaryContent(encoded, "application/octet-stream")
 	if err == nil {
-		t.Fatal("expected error for oversized decoded content")
+		t.Fatal("expected error for oversized decoded content"); return
 	}
 	if !strings.Contains(err.Error(), "exceeds maximum") {
 		t.Fatalf("expected 'exceeds maximum' error, got: %v", err)
@@ -294,7 +294,7 @@ func TestBinaryContentFromBlock_Image(t *testing.T) {
 	bc := BinaryContentFromBlock(block, "image/png")
 
 	if bc == nil {
-		t.Fatal("expected non-nil BinaryContent")
+		t.Fatal("expected non-nil BinaryContent"); return
 	}
 	if string(bc.Data) != "test data" {
 		t.Fatalf("expected decoded data, got %q", string(bc.Data))
@@ -309,7 +309,7 @@ func TestBinaryContentFromBlock_TextType(t *testing.T) {
 	bc := BinaryContentFromBlock(block, "")
 
 	if bc != nil {
-		t.Fatal("expected nil for text-type block")
+		t.Fatal("expected nil for text-type block"); return
 	}
 }
 
@@ -318,7 +318,7 @@ func TestBinaryContentFromBlock_EmptyText(t *testing.T) {
 	bc := BinaryContentFromBlock(block, "")
 
 	if bc != nil {
-		t.Fatal("expected nil for empty text")
+		t.Fatal("expected nil for empty text"); return
 	}
 }
 
@@ -327,7 +327,7 @@ func TestBinaryContentFromBlock_InvalidBase64(t *testing.T) {
 	bc := BinaryContentFromBlock(block, "")
 
 	if bc != nil {
-		t.Fatal("expected nil for invalid base64")
+		t.Fatal("expected nil for invalid base64"); return
 	}
 }
 
@@ -338,17 +338,17 @@ func TestBinaryContentFromBlock_InvalidBase64(t *testing.T) {
 func TestValidateBinarySize_WithinLimit(t *testing.T) {
 	err := ValidateBinarySize(100)
 	if err != nil {
-		t.Fatalf("unexpected error for small size: %v", err)
+		t.Fatalf("unexpected error for small size: %v", err); return
 	}
 }
 
 func TestValidateBinarySize_ExceedsLimit(t *testing.T) {
-	os.Setenv(envMaxBinarySize, "50")
-	defer os.Unsetenv(envMaxBinarySize)
+	_ = os.Setenv(envMaxBinarySize, "50")
+	defer os.Unsetenv(envMaxBinarySize) //nolint:errcheck
 
 	err := ValidateBinarySize(100)
 	if err == nil {
-		t.Fatal("expected error for oversized content")
+		t.Fatal("expected error for oversized content"); return
 	}
 	if !strings.Contains(err.Error(), "exceeds maximum") {
 		t.Fatalf("expected size error, got: %v", err)
@@ -356,18 +356,18 @@ func TestValidateBinarySize_ExceedsLimit(t *testing.T) {
 }
 
 func TestValidateBinarySize_DefaultLimit(t *testing.T) {
-	os.Unsetenv(envMaxBinarySize)
+	_ = os.Unsetenv(envMaxBinarySize)
 
 	// Default is 10MB, so 5MB should be fine.
 	err := ValidateBinarySize(5 * 1024 * 1024)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error: %v", err); return
 	}
 
 	// 11MB should exceed.
 	err = ValidateBinarySize(11 * 1024 * 1024)
 	if err == nil {
-		t.Fatal("expected error for >10MB content")
+		t.Fatal("expected error for >10MB content"); return
 	}
 }
 
@@ -376,7 +376,7 @@ func TestValidateBinarySize_DefaultLimit(t *testing.T) {
 // =============================================================================
 
 func TestGetMaxBinarySize_Default(t *testing.T) {
-	os.Unsetenv(envMaxBinarySize)
+	_ = os.Unsetenv(envMaxBinarySize)
 
 	size := getMaxBinarySize()
 	if size != defaultMaxBinarySize {
@@ -385,8 +385,8 @@ func TestGetMaxBinarySize_Default(t *testing.T) {
 }
 
 func TestGetMaxBinarySize_EnvOverride(t *testing.T) {
-	os.Setenv(envMaxBinarySize, "5242880")
-	defer os.Unsetenv(envMaxBinarySize)
+	_ = os.Setenv(envMaxBinarySize, "5242880")
+	defer os.Unsetenv(envMaxBinarySize) //nolint:errcheck
 
 	size := getMaxBinarySize()
 	if size != 5242880 {
@@ -395,8 +395,8 @@ func TestGetMaxBinarySize_EnvOverride(t *testing.T) {
 }
 
 func TestGetMaxBinarySize_InvalidEnv(t *testing.T) {
-	os.Setenv(envMaxBinarySize, "invalid")
-	defer os.Unsetenv(envMaxBinarySize)
+	_ = os.Setenv(envMaxBinarySize, "invalid")
+	defer os.Unsetenv(envMaxBinarySize) //nolint:errcheck
 
 	size := getMaxBinarySize()
 	if size != defaultMaxBinarySize {
@@ -415,7 +415,7 @@ func TestBinaryContent_RoundTrip(t *testing.T) {
 	// Encode.
 	encoded, err := EncodeBinaryContent(original, "image/png")
 	if err != nil {
-		t.Fatalf("encode failed: %v", err)
+		t.Fatalf("encode failed: %v", err); return
 	}
 
 	// Convert to content block.
@@ -427,7 +427,7 @@ func TestBinaryContent_RoundTrip(t *testing.T) {
 	// Decode back.
 	decoded, err := DecodeBinaryContent(block.Text, "image/png")
 	if err != nil {
-		t.Fatalf("decode failed: %v", err)
+		t.Fatalf("decode failed: %v", err); return
 	}
 
 	// Verify data integrity.

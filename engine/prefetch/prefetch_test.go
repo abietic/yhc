@@ -73,26 +73,26 @@ func TestPrefetchRunnerCachesGitMemoryAndSkills(t *testing.T) {
 	runGit(t, dir, "config", "user.email", "test@example.com")
 	runGit(t, dir, "config", "user.name", "Test")
 	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("tracked"), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	runGit(t, dir, "add", "tracked.txt")
 	runGit(t, dir, "commit", "-m", "init")
 	if err := os.WriteFile(filepath.Join(dir, "dirty.txt"), []byte("dirty"), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("project memory\n"), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "skills"), 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(dir, "skills", "writer.md"), []byte("skill"), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	runner := NewPrefetchRunner(dir)
 	if err := runner.RunPrefetch(context.Background()); err != nil {
-		t.Fatalf("RunPrefetch failed: %v", err)
+		t.Fatalf("RunPrefetch failed: %v", err); return
 	}
 	results := runner.GetResults()
 	byKey := map[string]*PrefetchItem{}
@@ -100,16 +100,16 @@ func TestPrefetchRunnerCachesGitMemoryAndSkills(t *testing.T) {
 		byKey[item.Source] = item
 	}
 	if byKey["git status --porcelain"] == nil || !strings.Contains(byKey["git status --porcelain"].Content, "dirty.txt") {
-		t.Fatalf("git status not cached: %#v", results)
+		t.Fatalf("git status not cached: %#v", results); return
 	}
 	if byKey["git rev-parse --abbrev-ref HEAD"] == nil || byKey["git rev-parse --abbrev-ref HEAD"].Content == "" {
-		t.Fatalf("git branch not cached: %#v", results)
+		t.Fatalf("git branch not cached: %#v", results); return
 	}
 	if byKey[filepath.Join(dir, "CLAUDE.md")] == nil || byKey[filepath.Join(dir, "CLAUDE.md")].Content != "project memory" {
-		t.Fatalf("memory file not cached: %#v", results)
+		t.Fatalf("memory file not cached: %#v", results); return
 	}
 	if byKey[filepath.Join(dir, "skills")] == nil || !strings.Contains(byKey[filepath.Join(dir, "skills")].Content, "writer.md") {
-		t.Fatalf("skill metadata not cached: %#v", results)
+		t.Fatalf("skill metadata not cached: %#v", results); return
 	}
 	if len(results) < 4 || results[0].Priority < results[len(results)-1].Priority {
 		t.Fatalf("results should be priority sorted: %#v", results)
@@ -120,7 +120,7 @@ func TestPrefetchRunnerSkipsMissingSourcesAndHonorsCanceledContext(t *testing.T)
 	dir := t.TempDir()
 	runner := NewPrefetchRunner(dir)
 	if err := runner.RunPrefetch(context.Background()); err != nil {
-		t.Fatalf("missing git/memory/skills should be skipped, got %v", err)
+		t.Fatalf("missing git/memory/skills should be skipped, got %v", err); return
 	}
 	if len(runner.GetResults()) != 0 {
 		t.Fatalf("empty project should have no results: %#v", runner.GetResults())
@@ -129,7 +129,7 @@ func TestPrefetchRunnerSkipsMissingSourcesAndHonorsCanceledContext(t *testing.T)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := runner.RunPrefetch(ctx); err == nil || !strings.Contains(err.Error(), "memory: context canceled") {
-		t.Fatalf("canceled context should surface memory prefetch error, got %v", err)
+		t.Fatalf("canceled context should surface memory prefetch error, got %v", err); return
 	}
 }
 
@@ -142,7 +142,7 @@ func TestMemoryPrefetchCollectsRecentEntriesWithMetadata(t *testing.T) {
 	}
 	for _, entry := range entries {
 		if err := store.Add(entry); err != nil {
-			t.Fatal(err)
+			t.Fatal(err); return
 		}
 	}
 
@@ -167,12 +167,12 @@ func TestMemoryPrefetchCollectsRecentEntriesWithMetadata(t *testing.T) {
 
 func TestMemoryPrefetchNilEmptyBudgetAndZeroValue(t *testing.T) {
 	if got := (&MemoryPrefetch{}).Collect(); got != nil {
-		t.Fatalf("zero-value collect should be nil, got %#v", got)
+		t.Fatalf("zero-value collect should be nil, got %#v", got); return
 	}
 	nilStore := NewMemoryPrefetch(nil, 0)
 	nilStore.Start(nil)
 	if got := nilStore.Collect(); got != nil {
-		t.Fatalf("nil store should produce no result, got %#v", got)
+		t.Fatalf("nil store should produce no result, got %#v", got); return
 	}
 
 	store := compact.NewMemoryStore(t.TempDir(), 10)
@@ -180,7 +180,7 @@ func TestMemoryPrefetchNilEmptyBudgetAndZeroValue(t *testing.T) {
 	prefetch := NewMemoryPrefetch(store, 1)
 	prefetch.Start(nil)
 	if got := prefetch.Collect(); got != nil {
-		t.Fatalf("budget too small for any memory line should produce nil, got %#v", got)
+		t.Fatalf("budget too small for any memory line should produce nil, got %#v", got); return
 	}
 }
 
@@ -188,7 +188,7 @@ func TestSkillPrefetchNilRegistryIsNoop(t *testing.T) {
 	p := NewSkillPrefetch(nil)
 	p.Start([]*schema.Message{{Role: schema.User, Content: "ignored"}})
 	if got := p.Collect(); got != nil {
-		t.Fatalf("SkillPrefetch with nil registry should be no-op, got %#v", got)
+		t.Fatalf("SkillPrefetch with nil registry should be no-op, got %#v", got); return
 	}
 }
 
@@ -197,6 +197,6 @@ func runGit(t *testing.T, dir string, args ...string) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		t.Fatalf("git %v failed: %v\n%s", args, err, out); return
 	}
 }

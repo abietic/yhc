@@ -18,13 +18,13 @@ func TestInstructionDiscovery_BasicAGENTSmd(t *testing.T) {
 	// Create AGENTS.md in the project root
 	agentsMd := filepath.Join(tmp, "AGENTS.md")
 	if err := os.WriteFile(agentsMd, []byte("# Project Rules\nUse Go."), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(tmp)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	found := false
@@ -53,16 +53,16 @@ func TestInstructionDiscovery_BothAGENTSandCLAUDE(t *testing.T) {
 
 	// Create both AGENTS.md and CLAUDE.md
 	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("agents rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(tmp, "CLAUDE.md"), []byte("claude rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(tmp)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	foundAgents := false
@@ -91,21 +91,21 @@ func TestInstructionDiscovery_DeeperTakesPrecedence(t *testing.T) {
 	// tmp/AGENTS.md (shallow = lower priority)
 	// tmp/packages/myapp/AGENTS.md (deeper = higher priority)
 	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("root rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	projectDir := filepath.Join(tmp, "packages", "myapp")
 	if err := os.MkdirAll(projectDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(projectDir, "AGENTS.md"), []byte("myapp rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(projectDir)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Files should be in priority order: shallowest first, deepest last.
@@ -145,16 +145,16 @@ func TestInstructionDiscovery_DotClaudeSubdir(t *testing.T) {
 	// Create .claude/AGENTS.md
 	dotClaude := filepath.Join(tmp, ".claude")
 	if err := os.MkdirAll(dotClaude, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(dotClaude, "AGENTS.md"), []byte("dot-claude agents"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(tmp)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	found := false
@@ -176,13 +176,13 @@ func TestInstructionDiscovery_EmptyFileSkipped(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("   \n  \t  "), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(tmp)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	for _, f := range files {
@@ -198,13 +198,13 @@ func TestInstructionDiscovery_MissingFilesGraceful(t *testing.T) {
 
 	projectDir := filepath.Join(tmp, "empty-project")
 	if err := os.MkdirAll(projectDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(projectDir)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if len(files) != 0 {
 		t.Fatalf("expected 0 files for empty project, got %d: %+v", len(files), files)
@@ -218,17 +218,17 @@ func TestInstructionDiscovery_PermissionErrors(t *testing.T) {
 	// Create a file then make it unreadable
 	agentsMd := filepath.Join(tmp, "AGENTS.md")
 	if err := os.WriteFile(agentsMd, []byte("secret rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.Chmod(agentsMd, 0000); err != nil {
 		t.Skip("cannot change file permissions on this platform")
 	}
-	defer os.Chmod(agentsMd, 0644) // restore for cleanup
+	defer os.Chmod(agentsMd, 0644) //nolint:errcheck // restore for cleanup
 
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(tmp)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Should gracefully skip unreadable files
@@ -244,13 +244,13 @@ func TestInstructionDiscovery_CLAUDELocalMd(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	if err := os.WriteFile(filepath.Join(tmp, "CLAUDE.local.md"), []byte("local overrides"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(tmp)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	found := false
@@ -277,20 +277,20 @@ func TestInstructionDiscovery_FilesForPath(t *testing.T) {
 	// tmp/AGENTS.md (scope: tmp/)
 	// tmp/packages/myapp/AGENTS.md (scope: tmp/packages/myapp/)
 	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("root rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	myappDir := filepath.Join(tmp, "packages", "myapp")
 	if err := os.MkdirAll(myappDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(myappDir, "AGENTS.md"), []byte("myapp rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(myappDir); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// A file in myapp/src/ should be covered by both AGENTS.md files
@@ -324,12 +324,12 @@ func TestInstructionDiscovery_FilesForPath_ExactScopeRoot(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(tmp); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// A file exactly at the scope root should match
@@ -352,12 +352,12 @@ func TestInstructionDiscovery_HasChanged_NoChange(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(tmp); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	if d.HasChanged() {
@@ -371,18 +371,18 @@ func TestInstructionDiscovery_HasChanged_FileModified(t *testing.T) {
 
 	agentsMd := filepath.Join(tmp, "AGENTS.md")
 	if err := os.WriteFile(agentsMd, []byte("v1"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(tmp); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Modify the file (change size to ensure different stat)
 	time.Sleep(10 * time.Millisecond)
 	if err := os.WriteFile(agentsMd, []byte("v2-updated-content"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	if !d.HasChanged() {
@@ -396,16 +396,16 @@ func TestInstructionDiscovery_HasChanged_FileDeleted(t *testing.T) {
 
 	agentsMd := filepath.Join(tmp, "AGENTS.md")
 	if err := os.WriteFile(agentsMd, []byte("rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(tmp); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	if err := os.Remove(agentsMd); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	if !d.HasChanged() {
@@ -419,17 +419,17 @@ func TestInstructionDiscovery_HasChanged_NewFileCreated(t *testing.T) {
 
 	// Start with just CLAUDE.md
 	if err := os.WriteFile(filepath.Join(tmp, "CLAUDE.md"), []byte("claude"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(tmp); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Now create AGENTS.md
 	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("agents"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	if !d.HasChanged() {
@@ -443,18 +443,18 @@ func TestInstructionDiscovery_Refresh(t *testing.T) {
 
 	agentsMd := filepath.Join(tmp, "AGENTS.md")
 	if err := os.WriteFile(agentsMd, []byte("v1"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(tmp); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// No change — refresh should return false.
 	changed, err := d.Refresh("")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if changed {
 		t.Fatal("expected no refresh when nothing changed")
@@ -463,13 +463,13 @@ func TestInstructionDiscovery_Refresh(t *testing.T) {
 	// Modify file
 	time.Sleep(10 * time.Millisecond)
 	if err := os.WriteFile(agentsMd, []byte("v2-new-content"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Refresh should detect the change and reload.
 	changed, err = d.Refresh("")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if !changed {
 		t.Fatal("expected refresh to detect change")
@@ -498,26 +498,26 @@ func TestInstructionDiscovery_Refresh_WithExplicitCWD(t *testing.T) {
 	// Initial discover in subdir
 	subdir := filepath.Join(tmp, "sub")
 	if err := os.MkdirAll(subdir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(subdir, "AGENTS.md"), []byte("sub rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(subdir); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Modify and refresh with explicit CWD
 	time.Sleep(10 * time.Millisecond)
 	if err := os.WriteFile(filepath.Join(subdir, "AGENTS.md"), []byte("updated sub rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	changed, err := d.Refresh(subdir)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if !changed {
 		t.Fatal("expected refresh to detect change")
@@ -531,12 +531,12 @@ func TestAssemblePrompt_BasicAssembly(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("project rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(tmp); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	assembly := AssemblePrompt("You are an AI assistant.", d, "Always be concise.")
@@ -559,12 +559,12 @@ func TestAssemblePrompt_PriorityOrder(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("INSTRUCTION_MARKER"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(tmp); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	assembly := AssemblePrompt("BASE_MARKER", d, "CUSTOM_MARKER")
@@ -579,7 +579,7 @@ func TestAssemblePrompt_PriorityOrder(t *testing.T) {
 	}
 
 	// Order should be: base < instructions < custom
-	if !(baseIdx < instrIdx && instrIdx < customIdx) {
+	if baseIdx >= instrIdx || instrIdx >= customIdx {
 		t.Fatalf("expected priority order base(%d) < instructions(%d) < custom(%d)", baseIdx, instrIdx, customIdx)
 	}
 }
@@ -608,20 +608,20 @@ func TestAssemblePromptForPath_FiltersByScope(t *testing.T) {
 
 	// Create hierarchy with two AGENTS.md at different levels
 	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("root rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	subDir := filepath.Join(tmp, "subproject")
 	if err := os.MkdirAll(subDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(subDir, "AGENTS.md"), []byte("sub rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(subDir); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// File in subproject should see both
@@ -650,12 +650,12 @@ func TestAssemblePrompt_RenderWithHeader(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(tmp); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	assembly := AssemblePrompt("Base.", d, "")
@@ -683,12 +683,12 @@ func TestAssemblePrompt_Labels(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	if _, err := d.Discover(tmp); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	assembly := AssemblePrompt("Base.", d, "Custom.")
@@ -777,11 +777,11 @@ func TestInstructionDiscovery_FullHierarchy(t *testing.T) {
 	// Set up fake home
 	fakeHome := filepath.Join(tmp, "fakehome")
 	if err := os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	t.Setenv("HOME", fakeHome)
 	if err := os.WriteFile(filepath.Join(fakeHome, ".claude", "CLAUDE.md"), []byte("user global"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Create a realistic repo structure:
@@ -791,22 +791,22 @@ func TestInstructionDiscovery_FullHierarchy(t *testing.T) {
 	repoRoot := filepath.Join(tmp, "repo")
 	pkgDir := filepath.Join(repoRoot, "packages", "lib")
 	if err := os.MkdirAll(pkgDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(repoRoot, "AGENTS.md"), []byte("monorepo agents"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(repoRoot, "CLAUDE.md"), []byte("monorepo claude"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(pkgDir, "AGENTS.md"), []byte("package agents"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(pkgDir)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Should find: user CLAUDE.md, repo AGENTS.md, repo CLAUDE.md, package AGENTS.md
@@ -833,23 +833,23 @@ func TestInstructionDiscovery_RulesDir(t *testing.T) {
 	// Create .claude/rules/ with multiple .md files
 	rulesDir := filepath.Join(tmp, ".claude", "rules")
 	if err := os.MkdirAll(rulesDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(rulesDir, "01-style.md"), []byte("style rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(rulesDir, "02-testing.md"), []byte("testing rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	// Non-md files should be skipped
 	if err := os.WriteFile(filepath.Join(rulesDir, "notes.txt"), []byte("ignore me"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(tmp)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	ruleCount := 0
@@ -870,16 +870,16 @@ func TestInstructionDiscovery_Symlinks(t *testing.T) {
 	// Create a real file and a symlink to it
 	realDir := filepath.Join(tmp, "real")
 	if err := os.MkdirAll(realDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	if err := os.WriteFile(filepath.Join(realDir, "AGENTS.md"), []byte("real rules"), 0644); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Create symlink
 	linkDir := filepath.Join(tmp, "linked")
 	if err := os.MkdirAll(linkDir, 0755); err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 	linkPath := filepath.Join(linkDir, "AGENTS.md")
 	if err := os.Symlink(filepath.Join(realDir, "AGENTS.md"), linkPath); err != nil {
@@ -889,7 +889,7 @@ func TestInstructionDiscovery_Symlinks(t *testing.T) {
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(linkDir)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	found := false
@@ -916,13 +916,13 @@ func TestInstructionDiscovery_DeeplyNestedRepo(t *testing.T) {
 	for i, level := range levels {
 		currentPath = filepath.Join(currentPath, level)
 		if err := os.MkdirAll(currentPath, 0755); err != nil {
-			t.Fatal(err)
+			t.Fatal(err); return
 		}
 		// Put AGENTS.md at levels 0, 2, 4
 		if i%2 == 0 {
 			content := fmt.Sprintf("level %d rules", i)
 			if err := os.WriteFile(filepath.Join(currentPath, "AGENTS.md"), []byte(content), 0644); err != nil {
-				t.Fatal(err)
+				t.Fatal(err); return
 			}
 		}
 	}
@@ -930,7 +930,7 @@ func TestInstructionDiscovery_DeeplyNestedRepo(t *testing.T) {
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(currentPath)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(err); return
 	}
 
 	// Should find AGENTS.md files at levels 0, 2, 4 (3 files)

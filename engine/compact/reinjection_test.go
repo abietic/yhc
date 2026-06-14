@@ -46,7 +46,7 @@ func TestCreatePostCompactFileAttachmentsExcluded(t *testing.T) {
 func TestCreatePostCompactFileAttachmentsEmpty(t *testing.T) {
 	result := CreatePostCompactFileAttachments(nil, 5, nil)
 	if result != nil {
-		t.Fatalf("expected nil for empty state, got %v", result)
+		t.Fatalf("expected nil for empty state, got %v", result); return
 	}
 }
 
@@ -71,11 +71,11 @@ func TestCreatePlanAttachmentIfNeeded(t *testing.T) {
 	// Create temp plan file
 	dir := t.TempDir()
 	planPath := filepath.Join(dir, "plan.md")
-	os.WriteFile(planPath, []byte("# My Plan\n- Step 1\n- Step 2"), 0644)
+	_ = os.WriteFile(planPath, []byte("# My Plan\n- Step 1\n- Step 2"), 0644)
 
 	result := CreatePlanAttachmentIfNeeded(planPath)
 	if result == nil {
-		t.Fatal("expected plan attachment")
+		t.Fatal("expected plan attachment"); return
 	}
 	if !strings.Contains(result.Content, "My Plan") {
 		t.Fatal("expected plan content in attachment")
@@ -88,14 +88,14 @@ func TestCreatePlanAttachmentIfNeeded(t *testing.T) {
 func TestCreatePlanAttachmentIfNeededNoFile(t *testing.T) {
 	result := CreatePlanAttachmentIfNeeded("/nonexistent/plan.md")
 	if result != nil {
-		t.Fatal("expected nil for nonexistent plan file")
+		t.Fatal("expected nil for nonexistent plan file"); return
 	}
 }
 
 func TestCreatePlanAttachmentIfNeededEmptyPath(t *testing.T) {
 	result := CreatePlanAttachmentIfNeeded("")
 	if result != nil {
-		t.Fatal("expected nil for empty path")
+		t.Fatal("expected nil for empty path"); return
 	}
 }
 
@@ -107,7 +107,7 @@ func TestCreateSkillAttachmentIfNeeded(t *testing.T) {
 
 	result := CreateSkillAttachmentIfNeeded(skills)
 	if result == nil {
-		t.Fatal("expected skill attachment")
+		t.Fatal("expected skill attachment"); return
 	}
 	if !strings.Contains(result.Content, "test-skill") {
 		t.Fatal("expected skill name in attachment")
@@ -126,7 +126,7 @@ func TestCreateSkillAttachmentIfNeeded(t *testing.T) {
 func TestCreateSkillAttachmentIfNeededEmpty(t *testing.T) {
 	result := CreateSkillAttachmentIfNeeded(nil)
 	if result != nil {
-		t.Fatal("expected nil for empty skills")
+		t.Fatal("expected nil for empty skills"); return
 	}
 }
 

@@ -42,7 +42,7 @@ func TestTeamRunnerSequentialExecutionParity(t *testing.T) {
 
 	result, err := tr.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam: %v", err)
+		t.Fatalf("RunTeam: %v", err); return
 	}
 
 	if result.Status != "completed" {
@@ -91,7 +91,7 @@ func TestTeamRunnerParallelExecutionParity(t *testing.T) {
 
 	result, err := tr.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam: %v", err)
+		t.Fatalf("RunTeam: %v", err); return
 	}
 
 	if result.Status != "completed" {
@@ -142,7 +142,7 @@ func TestTeamRunnerStopOnFailureParity(t *testing.T) {
 
 	result, err := tr.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam: %v", err)
+		t.Fatalf("RunTeam: %v", err); return
 	}
 
 	if result.Status != "partial" {
@@ -205,13 +205,13 @@ func TestWorktreeManagerIdempotentCreate(t *testing.T) {
 	// First create
 	info1, err := wm.CreateForAgent("/repo", "agent-1", "feature-x")
 	if err != nil {
-		t.Fatalf("first CreateForAgent: %v", err)
+		t.Fatalf("first CreateForAgent: %v", err); return
 	}
 
 	// Second create for same agent — should be idempotent
 	info2, err := wm.CreateForAgent("/repo", "agent-1", "feature-x")
 	if err != nil {
-		t.Fatalf("second CreateForAgent: %v", err)
+		t.Fatalf("second CreateForAgent: %v", err); return
 	}
 
 	if info1.WorktreePath != info2.WorktreePath {
@@ -232,12 +232,12 @@ func TestWorktreeManagerCleanupWithChangesParity(t *testing.T) {
 
 	_, err := wm.CreateForAgent("/repo", "agent-1", "feature-y")
 	if err != nil {
-		t.Fatalf("CreateForAgent: %v", err)
+		t.Fatalf("CreateForAgent: %v", err); return
 	}
 
 	info, err := wm.CleanupForAgent("agent-1")
 	if err != nil {
-		t.Fatalf("CleanupForAgent: %v", err)
+		t.Fatalf("CleanupForAgent: %v", err); return
 	}
 
 	// Should not remove worktree because there are changes
@@ -262,7 +262,7 @@ func TestAgentSteeringPriorityField(t *testing.T) {
 		t.Fatalf("expected default priority PriorityNormal (%d), got %d", PriorityNormal, info.Priority)
 	}
 
-	s.SetPriority("agent-1", PriorityHigh)
+	_ = s.SetPriority("agent-1", PriorityHigh)
 	info, _ = s.GetInfo("agent-1")
 	if info.Priority != PriorityHigh {
 		t.Fatalf("expected priority PriorityHigh (%d), got %d", PriorityHigh, info.Priority)
@@ -274,7 +274,7 @@ func TestAgentSteeringForceStopParity(t *testing.T) {
 	s.Register("agent-1")
 
 	if err := s.ForceStop("agent-1", nil); err != nil {
-		t.Fatalf("ForceStop: %v", err)
+		t.Fatalf("ForceStop: %v", err); return
 	}
 
 	info, ok := s.GetInfo("agent-1")
