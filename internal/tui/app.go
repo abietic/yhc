@@ -1435,7 +1435,18 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 			}
 		}
 		if evt.TerminalInfo != nil && evt.TerminalInfo.Err != nil && !strings.HasPrefix(evt.TerminalInfo.Err.Error(), "command:") {
-			a.chat.AppendSystem("Error: " + evt.TerminalInfo.Err.Error())
+			errMsg := evt.TerminalInfo.Err.Error()
+			entry := ClassifyError(errMsg)
+			var displayMsg string
+			if entry.Title != "" && entry.Title != errMsg {
+				displayMsg = fmt.Sprintf("[%s] %s: %s", entry.Category, entry.Title, errMsg)
+			} else {
+				displayMsg = fmt.Sprintf("[%s] %s", entry.Category, errMsg)
+			}
+			if len(entry.Suggestions) > 0 {
+				displayMsg += "\n  Suggestion: " + entry.Suggestions[0].Label
+			}
+			a.chat.AppendSystem(displayMsg)
 		}
 		a.pendingCommandAction = commands.ActionNone
 		return nil
@@ -4008,4 +4019,9 @@ func (a *App) activeToast() string {
 		return ""
 	}
 	return a.toastMsg
+}
+
+// ShowNotification adds a notification to the TUI stack (exported for external wiring).
+func (a *App) ShowNotification(msg string, severity NotificationSeverity) {
+	a.notifications.Push(msg, severity)
 }

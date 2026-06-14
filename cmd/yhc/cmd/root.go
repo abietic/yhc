@@ -130,6 +130,12 @@ func runTUI(ctx context.Context) error {
 
 	app.SetEngine(eng)
 
+	// Wire TUI notification handler into engine NotifyManager.
+	if engineCfg.NotifyManager != nil {
+		engineCfg.NotifyManager.AddHandler(&tuiNotifyAdapter{app: app})
+	}
+
+
 	p := tea.NewProgram(app, tuiProgramOptions(mouseFlag)...)
 	app.SetProgram(p)
 
@@ -564,4 +570,34 @@ func mustCwd() string {
 		return "/tmp"
 	}
 	return d
+}
+
+// tuiNotifyAdapter bridges engine/notify.NotificationHandler to the TUI App.
+type tuiNotifyAdapter struct {
+	app *tui.App
+}
+
+func (a *tuiNotifyAdapter) IsSupported() bool { return true }
+
+func (a *tuiNotifyAdapter) Notify(_ context.Context, n *notify.Notification) error {
+	if a.app == nil || n == nil {
+		return nil
+	}
+	var sev tui.NotificationSeverity
+	switch {
+	case n.Type == notify.NotificationError:
+		sev = tui.NotifyError
+	case n.Type == notify.NotificationCompletion:
+		sev = tui.NotifySuccess
+	case n.Urgent:
+		sev = tui.NotifyWarning
+	default:
+		sev = tui.NotifyInfo
+	}
+	msg := n.Title
+	if n.Body != "" {
+		msg += ": " + n.Body
+	}
+	a.app.ShowNotification(msg, sev)
+	return nil
 }
