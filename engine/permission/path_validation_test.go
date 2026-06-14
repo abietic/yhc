@@ -57,6 +57,25 @@ func TestValidateFilePathSensitivePatternsByOperation(t *testing.T) {
 	}
 }
 
+func TestValidateFilePathSensitivePatternsAreCaseInsensitive(t *testing.T) {
+	cwd := filepath.Clean("/tmp/project")
+
+	env := ValidateFilePath(".ENV.Production", "read", cwd)
+	if env.Allowed || !env.RequiresAsk || !strings.Contains(env.Reason, "Environment file variant") {
+		t.Fatalf("expected mixed-case .env read to be sensitive, got %#v", env)
+	}
+
+	settings := ValidateFilePath(".cLauDe/Settings.locaL.json", "write", cwd)
+	if settings.Allowed || !settings.RequiresAsk || !strings.Contains(settings.Reason, "Claude") {
+		t.Fatalf("expected mixed-case Claude settings write to be sensitive, got %#v", settings)
+	}
+
+	gitHook := ValidateFilePath(".GIT/Hooks/pre-commit", "delete", cwd)
+	if gitHook.Allowed || !gitHook.RequiresAsk || !strings.Contains(gitHook.Reason, "Git hooks") {
+		t.Fatalf("expected mixed-case git hook delete to be sensitive, got %#v", gitHook)
+	}
+}
+
 func TestIsOutsideProjectHandlesSiblingPrefixSafely(t *testing.T) {
 	cwd := filepath.Clean("/tmp/project")
 	if IsOutsideProject("/tmp/project-other/file.go", cwd) {

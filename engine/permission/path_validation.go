@@ -41,6 +41,7 @@ var sensitivePathPatterns = []sensitivePathPattern{
 	{".git/config", "Git config (may contain tokens)", []string{"write"}},
 	{".git/hooks/*", "Git hooks (code execution)", []string{"write"}},
 	{".claude/settings.json", "Claude settings", []string{"write"}},
+	{".claude/settings.local.json", "Claude local settings", []string{"write"}},
 }
 
 // systemPaths contains directory prefixes that belong to the operating system
@@ -194,16 +195,20 @@ func operationBlocked(blockedOps []string, operation string) bool {
 // matchSensitivePattern checks if a path matches a sensitive pattern.
 // Supports glob-style matching against both the full path and the base name.
 func matchSensitivePattern(pattern, fullPath, baseName string) bool {
+	comparePattern := strings.ToLower(pattern)
+	comparePath := strings.ToLower(fullPath)
+	compareBase := strings.ToLower(baseName)
+
 	// If pattern contains a path separator, match against path components.
 	if strings.Contains(pattern, "/") {
 		// Check if the pattern appears as a suffix in the full path.
 		// e.g., ".git/config" matches "/project/.git/config"
-		patternClean := filepath.Clean(pattern)
-		if strings.HasSuffix(fullPath, string(filepath.Separator)+patternClean) {
+		patternClean := filepath.Clean(comparePattern)
+		if strings.HasSuffix(comparePath, string(filepath.Separator)+patternClean) {
 			return true
 		}
 		// Also try glob matching against the full path's tail.
-		parts := strings.Split(fullPath, string(filepath.Separator))
+		parts := strings.Split(comparePath, string(filepath.Separator))
 		patternParts := strings.Split(patternClean, string(filepath.Separator))
 		if len(parts) >= len(patternParts) {
 			tail := strings.Join(parts[len(parts)-len(patternParts):], string(filepath.Separator))
@@ -215,14 +220,14 @@ func matchSensitivePattern(pattern, fullPath, baseName string) bool {
 	}
 
 	// Pattern without separator — match against the base name.
-	if matched, _ := filepath.Match(pattern, baseName); matched {
+	if matched, _ := filepath.Match(comparePattern, compareBase); matched {
 		return true
 	}
 
 	// Special handling for ".env.*" style patterns: also check if the base
 	// name starts with the prefix before the wildcard.
-	if strings.HasPrefix(pattern, ".env") {
-		if matched, _ := filepath.Match(pattern, baseName); matched {
+	if strings.HasPrefix(comparePattern, ".env") {
+		if matched, _ := filepath.Match(comparePattern, compareBase); matched {
 			return true
 		}
 	}
