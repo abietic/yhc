@@ -1652,10 +1652,6 @@ func normalizeMessagesForAPI(messages []*schema.Message) []*schema.Message {
 		if msg.Role == schema.Assistant && msg.Content == "" && len(msg.ToolCalls) == 0 {
 			continue
 		}
-		// messages left by compaction or fallback retry).
-		if msg.Role == schema.Assistant && msg.Content == "" && msg.ReasoningContent == "" && len(msg.ToolCalls) == 0 {
-			continue
-		}
 
 		// Step 5: Merge consecutive user messages (required by Bedrock,
 		// harmless for 1P API which merges automatically).
