@@ -25,6 +25,7 @@ type AgentDefinition struct {
 	Tools           []string `json:"tools,omitempty" yaml:"tools,omitempty"`
 	DisallowedTools []string `json:"disallowedTools,omitempty" yaml:"disallowedTools,omitempty"`
 	Skills          []string `json:"skills,omitempty" yaml:"skills,omitempty"`
+	McpServers      []string `json:"mcpServers,omitempty" yaml:"mcpServers,omitempty"`
 	Model           string   `json:"model,omitempty" yaml:"model,omitempty"`
 	PermissionMode  string   `json:"permissionMode,omitempty" yaml:"permissionMode,omitempty"`
 	MaxTurns        int      `json:"maxTurns,omitempty" yaml:"maxTurns,omitempty"`
@@ -168,6 +169,11 @@ func (l *AgentLoader) loadMarkdownAgent(path, baseDir string) error {
 	}
 
 	if frontmatter != nil {
+		// Reference: frontmatter 'name' takes priority over filename
+		if fmName, ok := frontmatter["name"].(string); ok && fmName != "" {
+			def.Name = fmName
+			name = fmName
+		}
 		if desc, ok := frontmatter["description"].(string); ok {
 			def.Description = desc
 		}
@@ -212,10 +218,16 @@ func (l *AgentLoader) loadMarkdownAgent(path, baseDir string) error {
 		if skills, ok := frontmatter["skills"]; ok {
 			def.Skills = toStringSlice(skills)
 		}
+		if mcpServers, ok := frontmatter["mcpServers"]; ok {
+			def.McpServers = toStringSlice(mcpServers)
+		}
 	}
 
 	if def.Description == "" {
 		def.Description = fmt.Sprintf("Agent: %s", name)
+	}
+	if def.MaxTurns < 0 {
+		return fmt.Errorf("agent %s: maxTurns must be zero (unlimited) or positive", name)
 	}
 
 	l.agents[strings.ToLower(name)] = def
@@ -237,6 +249,9 @@ func (l *AgentLoader) loadJSONAgents(path, baseDir string) error {
 		if single.Name == "" {
 			single.Name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 		}
+		if single.MaxTurns < 0 {
+			return fmt.Errorf("agent %s: maxTurns must be zero (unlimited) or positive", single.Name)
+		}
 		single.BaseDir = baseDir
 		single.Source = "filesystem"
 		l.agents[strings.ToLower(single.Name)] = &single
@@ -246,6 +261,9 @@ func (l *AgentLoader) loadJSONAgents(path, baseDir string) error {
 	for name, raw := range agents {
 		var def AgentDefinition
 		if err := json.Unmarshal(raw, &def); err != nil {
+			continue
+		}
+		if def.MaxTurns < 0 {
 			continue
 		}
 		def.Name = name
@@ -301,6 +319,62 @@ func toStringSlice(v interface{}) []string {
 			}
 		}
 		return result
+	}
+	return nil
+}
+
+
+// BuiltInAgents returns the default built-in agent definitions.
+// Reference: src/tools/AgentTool/builtInAgents.ts
+func BuiltInAgents() []*AgentDefinition {
+	return []*AgentDefinition{
+		{
+			Name:        "general-purpose",
+			AgentType:   "general-purpose",
+			Description: "General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks.",
+			WhenToUse:   "When you are searching for a keyword or file and are not confident that you will find the right match in the first few tries.",
+			Source:      "built-in",
+			BaseDir:     "built-in",
+		},
+		{
+			Name:        "Explore",
+			AgentType:   "Explore",
+			Description: "Fast read-only search agent for locating code.",
+			WhenToUse:   "Use it to find files by pattern, grep for symbols or keywords, or answer where is X defined / which files reference Y.",
+			Source:      "built-in",
+			BaseDir:     "built-in",
+			Tools:       []string{"Read", "Grep", "Glob", "WebFetch", "WebSearch"},
+		},
+		{
+			Name:        "Plan",
+			AgentType:   "Plan",
+			Description: "Software architect agent for designing implementation plans.",
+			WhenToUse:   "Use this when you need to plan the implementation strategy for a task. Returns step-by-step plans.",
+			Source:      "built-in",
+			BaseDir:     "built-in",
+			Tools:       []string{"Read", "Grep", "Glob", "WebFetch", "WebSearch"},
+		},
+	}
+}
+
+// LoadWithBuiltIns loads agent definitions from directories and prepends built-in agents.
+// Later-loaded agents override earlier ones with the same name (last-wins).
+func (l *AgentLoader) LoadWithBuiltIns() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.agents = make(map[string]*AgentDefinition)
+
+	// Load built-in agents first (can be overridden by user/project agents)
+	for _, agent := range BuiltInAgents() {
+		l.agents[strings.ToLower(agent.Name)] = agent
+	}
+
+	// Then load from directories (overrides built-ins with same name)
+	for _, dir := range l.dirs {
+		if err := l.loadDir(dir); err != nil {
+			continue
+		}
 	}
 	return nil
 }

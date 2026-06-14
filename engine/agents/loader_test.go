@@ -86,6 +86,21 @@ func TestLoadJSONAgents(t *testing.T) {
 	}
 }
 
+func TestAgentLoaderRejectsNegativeMaxTurns(t *testing.T) {
+	dir := t.TempDir()
+	content := "---\ndescription: invalid\nmaxTurns: -1\n---\nprompt\n"
+	if err := os.WriteFile(filepath.Join(dir, "invalid.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loader := NewAgentLoader(dir)
+	if err := loader.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := loader.Get("invalid"); ok {
+		t.Fatal("agent with negative maxTurns was loaded")
+	}
+}
+
 func TestLoadMultipleDirectories(t *testing.T) {
 	dir1 := t.TempDir()
 	dir2 := t.TempDir()
@@ -213,5 +228,125 @@ Full prompt body.
 	}
 	if len(a.Skills) != 2 {
 		t.Errorf("skills = %v", a.Skills)
+	}
+}
+
+func TestBuiltInAgents(t *testing.T) {
+	agents := BuiltInAgents()
+	if len(agents) < 3 {
+		t.Fatalf("expected at least 3 built-in agents, got %d", len(agents))
+	}
+
+	names := make(map[string]bool)
+	for _, a := range agents {
+		names[a.Name] = true
+		if a.Source != "built-in" {
+			t.Errorf("agent %q source = %q, want built-in", a.Name, a.Source)
+		}
+	}
+	if !names["general-purpose"] {
+		t.Error("missing general-purpose built-in agent")
+	}
+	if !names["Explore"] {
+		t.Error("missing Explore built-in agent")
+	}
+	if !names["Plan"] {
+		t.Error("missing Plan built-in agent")
+	}
+}
+
+func TestLoadWithBuiltIns(t *testing.T) {
+	dir := t.TempDir()
+	// Write a custom agent that overrides Explore
+	agentContent := `---
+name: Explore
+description: Custom explore agent
+model: custom-model
+---
+My custom explore prompt`
+
+	os.MkdirAll(dir, 0755)
+	os.WriteFile(filepath.Join(dir, "explore.md"), []byte(agentContent), 0644)
+
+	loader := NewAgentLoader(dir)
+	if err := loader.LoadWithBuiltIns(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Custom should override built-in
+	agent, ok := loader.Get("explore")
+	if !ok {
+		t.Fatal("explore agent not found")
+	}
+	if agent.Model != "custom-model" {
+		t.Errorf("model = %q, want custom-model (override)", agent.Model)
+	}
+
+	// Built-in general-purpose should still be present
+	gp, ok := loader.Get("general-purpose")
+	if !ok {
+		t.Fatal("general-purpose agent not found after LoadWithBuiltIns")
+	}
+	if gp.Source != "built-in" {
+		t.Errorf("general-purpose source = %q, want built-in", gp.Source)
+	}
+}
+
+func TestNameFromFrontmatter(t *testing.T) {
+	dir := t.TempDir()
+	// File named "foo.md" but frontmatter says name: "bar"
+	content := `---
+name: bar
+description: A bar agent
+---
+Bar prompt`
+
+	os.WriteFile(filepath.Join(dir, "foo.md"), []byte(content), 0644)
+
+	loader := NewAgentLoader(dir)
+	if err := loader.Load(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Should be findable by frontmatter name
+	agent, ok := loader.Get("bar")
+	if !ok {
+		t.Fatal("agent should be findable by frontmatter name 'bar'")
+	}
+	if agent.Name != "bar" {
+		t.Errorf("name = %q, want bar", agent.Name)
+	}
+	if agent.Filename != "foo" {
+		t.Errorf("filename = %q, want foo", agent.Filename)
+	}
+}
+
+func TestMcpServersField(t *testing.T) {
+	dir := t.TempDir()
+	content := `---
+name: mcp-agent
+description: Agent with MCP
+mcpServers:
+  - slack
+  - github
+---
+MCP prompt`
+
+	os.WriteFile(filepath.Join(dir, "mcp-agent.md"), []byte(content), 0644)
+
+	loader := NewAgentLoader(dir)
+	if err := loader.Load(); err != nil {
+		t.Fatal(err)
+	}
+
+	agent, ok := loader.Get("mcp-agent")
+	if !ok {
+		t.Fatal("mcp-agent not found")
+	}
+	if len(agent.McpServers) != 2 {
+		t.Fatalf("mcpServers = %v, want 2 entries", agent.McpServers)
+	}
+	if agent.McpServers[0] != "slack" || agent.McpServers[1] != "github" {
+		t.Errorf("mcpServers = %v", agent.McpServers)
 	}
 }
