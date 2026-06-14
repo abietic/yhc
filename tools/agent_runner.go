@@ -514,6 +514,7 @@ func finishAgentExecution(running *RunningAgent, generation int64, agentCtx cont
 		if agentCtx.Err() != nil || wasAborted {
 			running.Status = "aborted"
 		}
+		finalizeAgentWorktreeLocked(running, result)
 	} else {
 		if result == nil {
 			err = fmt.Errorf("agent_runner: sub-agent returned nil result")
@@ -561,21 +562,27 @@ func finalizeAgentWorktreeLocked(running *RunningAgent, result *AgentExecResult)
 	}
 	info, err := running.worktreeManager.CleanupForAgent(running.ID)
 	if err != nil {
-		result.WorktreePath = running.WorktreePath
-		result.WorktreeBranch = running.WorktreeBranch
+		if result != nil {
+			result.WorktreePath = running.WorktreePath
+			result.WorktreeBranch = running.WorktreeBranch
+		}
 		return
 	}
 	if info != nil && info.HasChanges {
 		running.WorktreePath = info.WorktreePath
 		running.WorktreeBranch = info.WorktreeBranch
-		result.WorktreePath = info.WorktreePath
-		result.WorktreeBranch = info.WorktreeBranch
+		if result != nil {
+			result.WorktreePath = info.WorktreePath
+			result.WorktreeBranch = info.WorktreeBranch
+		}
 		return
 	}
 	running.WorktreePath = ""
 	running.WorktreeBranch = ""
-	result.WorktreePath = ""
-	result.WorktreeBranch = ""
+	if result != nil {
+		result.WorktreePath = ""
+		result.WorktreeBranch = ""
+	}
 }
 
 // UpdateAgentProgress updates the pollable progress state for a running agent.
