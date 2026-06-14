@@ -1,0 +1,300 @@
+package memdir
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func withEnv(t *testing.T, key, value string) {
+	t.Helper()
+	old, hadOld := os.LookupEnv(key)
+	if value == "" {
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.Setenv(key, value); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if hadOld {
+			_ = os.Setenv(key, old)
+		} else {
+			_ = os.Unsetenv(key)
+		}
+	})
+}
+
+func withProjectRoot(t *testing.T, root string) {
+	t.Helper()
+	old := GetProjectRoot()
+	SetProjectRoot(root)
+	t.Cleanup(func() { SetProjectRoot(old) })
+}
+
+func TestAutoMemoryPathResolutionAndGuards(t *testing.T) {
+	base := t.TempDir()
+	project := filepath.Join(t.TempDir(), "repo with spaces")
+	withEnv(t, "EINO_AGENT_CONFIG_DIR", filepath.Join(base, "config"))
+	withEnv(t, "EINO_AGENT_REMOTE_MEMORY_DIR", filepath.Join(base, "remote"))
+	withEnv(t, "EINO_AGENT_MEMORY_PATH_OVERRIDE", "")
+	withEnv(t, "EINO_AGENT_DISABLE_AUTO_MEMORY", "")
+	withEnv(t, "EINO_AGENT_SIMPLE", "")
+	withProjectRoot(t, project)
+
+	if !IsAutoMemoryEnabled() {
+		t.Fatal("auto memory should be enabled by default")
+	}
+	withEnv(t, "EINO_AGENT_DISABLE_AUTO_MEMORY", "true")
+	if IsAutoMemoryEnabled() {
+		t.Fatal("disable env should turn auto memory off")
+	}
+	_ = os.Unsetenv("EINO_AGENT_DISABLE_AUTO_MEMORY")
+	withEnv(t, "EINO_AGENT_SIMPLE", "1")
+	if IsAutoMemoryEnabled() {
+		t.Fatal("simple mode should turn auto memory off")
+	}
+	_ = os.Unsetenv("EINO_AGENT_SIMPLE")
+
+	autoPath := GetAutoMemPath()
+	if !strings.HasPrefix(autoPath, filepath.Join(base, "remote", "projects")) {
+		t.Fatalf("auto memory path did not use remote base: %q", autoPath)
+	}
+	if !strings.HasSuffix(autoPath, string(filepath.Separator)) {
+		t.Fatalf("auto memory path should have trailing separator: %q", autoPath)
+	}
+	if strings.Contains(filepath.Base(filepath.Dir(autoPath)), " ") {
+		t.Fatalf("project key should be sanitized: %q", autoPath)
+	}
+	if GetAutoMemEntrypoint() != filepath.Join(autoPath, EntrypointName) {
+		t.Fatalf("unexpected entrypoint: %q", GetAutoMemEntrypoint())
+	}
+	if !IsAutoMemPath(filepath.Join(autoPath, "topic.md")) {
+		t.Fatal("file under memory dir should be recognized")
+	}
+	if IsAutoMemPath(filepath.Join(base, "remote", "projects-other", "topic.md")) {
+		t.Fatal("unrelated prefix should not be recognized as memory path")
+	}
+
+	override := filepath.Join(base, "override")
+	withEnv(t, "EINO_AGENT_MEMORY_PATH_OVERRIDE", override)
+	if !HasAutoMemPathOverride() {
+		t.Fatal("valid absolute override should be accepted")
+	}
+	if got := GetAutoMemPath(); got != override+string(filepath.Separator) {
+		t.Fatalf("override path = %q", got)
+	}
+	_ = os.Setenv("EINO_AGENT_MEMORY_PATH_OVERRIDE", "relative")
+	if HasAutoMemPathOverride() {
+		t.Fatal("relative override should be rejected")
+	}
+}
+
+func TestDailyAndAgentMemoryPaths(t *testing.T) {
+	base := t.TempDir()
+	project := t.TempDir()
+	withEnv(t, "EINO_AGENT_REMOTE_MEMORY_DIR", base)
+	withEnv(t, "EINO_AGENT_MEMORY_PATH_OVERRIDE", "")
+	withProjectRoot(t, project)
+	oldCwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(project); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldCwd) })
+
+	if got := GetAutoMemDailyLogPath("2026-06-13"); got != filepath.Join(GetAutoMemPath(), "logs", "2026", "06", "2026-06-13.md") {
+		t.Fatalf("daily path = %q", got)
+	}
+	if got := GetAutoMemDailyLogPath("bad-date"); got != filepath.Join(GetAutoMemPath(), "logs", "bad-date.md") {
+		t.Fatalf("fallback daily path = %q", got)
+	}
+
+	userDir := GetAgentMemoryDir("writer:go", ScopeUser)
+	if want := filepath.Join(base, "agent-memory", "writer-go") + string(filepath.Separator); userDir != want {
+		t.Fatalf("user agent dir = %q want %q", userDir, want)
+	}
+	projectDir := GetAgentMemoryDir("writer:go", ScopeProject)
+	if want := filepath.Join(project, ".eino-agent", "agent-memory", "writer-go") + string(filepath.Separator); projectDir != want {
+		t.Fatalf("project agent dir = %q want %q", projectDir, want)
+	}
+	localDir := GetAgentMemoryDir("writer:go", ScopeLocal)
+	if wantPrefix := filepath.Join(base, "projects"); !strings.HasPrefix(localDir, wantPrefix) || !strings.Contains(localDir, "agent-memory-local") {
+		t.Fatalf("local remote agent dir = %q", localDir)
+	}
+	if !IsAgentMemoryPath(filepath.Join(userDir, "note.md")) {
+		t.Fatal("user agent memory path should be recognized")
+	}
+	if !IsAgentMemoryPath(filepath.Join(projectDir, "note.md")) {
+		t.Fatal("project agent memory path should be recognized")
+	}
+}
+
+func TestScanMemoryFilesFrontmatterSortingAndLimit(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	writeMemory := func(name, body string, mod time.Time) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	newer := time.Now().Add(-1 * time.Hour)
+	writeMemory("older.md", "---\ndescription: old memory\ntype: project\n---\nbody", old)
+	writeMemory("nested/newer.md", "---\ndescription: \"new memory\"\ntype: user\n---\nbody", newer)
+	writeMemory("not-md.txt", "---\ndescription: ignored\n---\n", time.Now())
+
+	headers, err := ScanMemoryFiles(dir)
+	if err != nil {
+		t.Fatalf("ScanMemoryFiles failed: %v", err)
+	}
+	if len(headers) != 2 {
+		t.Fatalf("expected two memory headers, got %#v", headers)
+	}
+	if headers[0].Filename != filepath.Join("nested", "newer.md") || headers[0].Description != "new memory" || headers[0].Type != MemoryTypeUser {
+		t.Fatalf("unexpected newest header: %#v", headers[0])
+	}
+	if headers[1].Filename != "older.md" || headers[1].Description != "old memory" || headers[1].Type != MemoryTypeProject {
+		t.Fatalf("unexpected older header: %#v", headers[1])
+	}
+
+	many := filepath.Join(t.TempDir(), "many")
+	if err := os.MkdirAll(many, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < MaxMemoryFiles+5; i++ {
+		path := filepath.Join(many, fmt.Sprintf("%03d.md", i))
+		if err := os.WriteFile(path, []byte("---\ntype: feedback\n---\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mod := time.Now().Add(time.Duration(i) * time.Second)
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	headers, err = ScanMemoryFiles(many)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(headers) != MaxMemoryFiles {
+		t.Fatalf("expected cap at %d, got %d", MaxMemoryFiles, len(headers))
+	}
+	if headers[0].Filename != fmt.Sprintf("%03d.md", MaxMemoryFiles+4) {
+		t.Fatalf("expected newest file first, got %q", headers[0].Filename)
+	}
+}
+
+func TestMemoryAgeAndTypeParsing(t *testing.T) {
+	if got := MemoryAge(time.Now().UnixMilli()); got != "today" {
+		t.Fatalf("today age = %q", got)
+	}
+	if got := MemoryAge(time.Now().Add(-25 * time.Hour).UnixMilli()); got != "yesterday" {
+		t.Fatalf("yesterday age = %q", got)
+	}
+	if got := MemoryAge(time.Now().Add(-72 * time.Hour).UnixMilli()); got != "3 days ago" {
+		t.Fatalf("older age = %q", got)
+	}
+	if got := MemoryAgeDays(time.Now().Add(24 * time.Hour).UnixMilli()); got != 0 {
+		t.Fatalf("future age should clamp to zero, got %d", got)
+	}
+
+	for _, typ := range ValidMemoryTypes {
+		if got := ParseMemoryType(string(typ)); got != typ {
+			t.Fatalf("ParseMemoryType(%q) = %q", typ, got)
+		}
+	}
+	if got := ParseMemoryType("other"); got != "" {
+		t.Fatalf("invalid type should return empty string, got %q", got)
+	}
+}
+
+func TestEntrypointTruncationAndPromptLoading(t *testing.T) {
+	base := t.TempDir()
+	memPath := filepath.Join(base, "memory")
+	withEnv(t, "EINO_AGENT_MEMORY_PATH_OVERRIDE", memPath)
+	withEnv(t, "EINO_AGENT_DISABLE_AUTO_MEMORY", "")
+
+	if err := EnsureMemoryDirExists(); err != nil {
+		t.Fatalf("EnsureMemoryDirExists failed: %v", err)
+	}
+	if _, err := os.Stat(memPath); err != nil {
+		t.Fatalf("expected memory dir created: %v", err)
+	}
+
+	if got := BuildMemoryPrompt(); got != "" {
+		t.Fatalf("missing MEMORY.md should produce empty prompt, got %q", got)
+	}
+	if err := os.WriteFile(GetAutoMemEntrypoint(), []byte("  remembered fact  \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := BuildMemoryPrompt(); got != "remembered fact" {
+		t.Fatalf("prompt should trim entrypoint content, got %q", got)
+	}
+	withEnv(t, "EINO_AGENT_DISABLE_AUTO_MEMORY", "1")
+	if got := BuildMemoryPrompt(); got != "" {
+		t.Fatalf("disabled memory should produce empty prompt, got %q", got)
+	}
+
+	var lines []string
+	for i := 0; i < MaxEntrypointLines+1; i++ {
+		lines = append(lines, fmt.Sprintf("line-%03d", i))
+	}
+	truncated := TruncateEntrypointContent(strings.Join(lines, "\n"))
+	if !truncated.WasLineTruncated || truncated.WasByteTruncated {
+		t.Fatalf("expected line-only truncation, got %#v", truncated)
+	}
+	if !strings.Contains(truncated.Content, "WARNING: MEMORY.md is") {
+		t.Fatalf("warning missing from truncated content: %q", truncated.Content)
+	}
+
+	longLine := strings.Repeat("x", MaxEntrypointBytes+1)
+	byteTruncated := TruncateEntrypointContent(longLine)
+	if !byteTruncated.WasByteTruncated || byteTruncated.WasLineTruncated {
+		t.Fatalf("expected byte-only truncation, got %#v", byteTruncated)
+	}
+	if len(byteTruncated.Content) <= MaxEntrypointBytes {
+		t.Fatalf("warning should be appended after byte truncation")
+	}
+}
+
+func TestListMemoryFilesIncludesMarkdownFiles(t *testing.T) {
+	memPath := filepath.Join(t.TempDir(), "memory")
+	withEnv(t, "EINO_AGENT_MEMORY_PATH_OVERRIDE", memPath)
+	if files, err := ListMemoryFiles(); err != nil || files != nil {
+		t.Fatalf("missing memory dir should return nil files, got %#v err=%v", files, err)
+	}
+	if err := os.MkdirAll(filepath.Join(memPath, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"MEMORY.md", "nested/topic.md", "ignore.txt"} {
+		if err := os.WriteFile(filepath.Join(memPath, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := ListMemoryFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 {
+		t.Fatalf("expected two markdown files including entrypoint, got %#v", files)
+	}
+}
