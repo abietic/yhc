@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
+	"os"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/abietic/yhc/tools"
@@ -15,15 +17,29 @@ type Config struct {
 	CWD string
 }
 
+// permissionPolicy determines tool execution permission behavior.
+// "open" (default) allows all tools; "strict" only allows read-only tools.
+func permissionPolicy() string {
+	if p := os.Getenv("MCP_PERMISSION_MODE"); p != "" {
+		return p
+	}
+	return "open"
+}
+
 // Serve starts an MCP server over stdio, exposing all registered tools.
 // It blocks until the context is cancelled or the client disconnects.
 // Tools execute in the process CWD (cfg.CWD), which provides the session
-// context for file operations. Permission checks are not applied because
-// MCP server mode assumes a trusted local client.
+// context for file operations.
+//
+// Permission policy is controlled by MCP_PERMISSION_MODE env var:
+//   - "open" (default): all tools are allowed
+//   - "strict": only read-only tools are allowed; write tools return an error
 func Serve(ctx context.Context, cfg Config) error {
 	// Build tool registry with all defaults.
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
+
+	policy := permissionPolicy()
 
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "eino-agent",
@@ -74,8 +90,9 @@ func Serve(ctx context.Context, cfg Config) error {
 
 		// Capture impl for closure.
 		toolImpl := impl
+		toolName := info.Name
 		server.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			return executeTool(ctx, toolImpl, req)
+			return executeTool(ctx, toolImpl, toolName, policy, req)
 		})
 	}
 
@@ -83,7 +100,22 @@ func Serve(ctx context.Context, cfg Config) error {
 }
 
 // executeTool dispatches a CallToolRequest to the appropriate tool implementation.
-func executeTool(ctx context.Context, impl tools.ToolImpl, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+// It enforces the permission policy and logs tool invocations.
+func executeTool(ctx context.Context, impl tools.ToolImpl, toolName, policy string, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+	// Enforce permission policy.
+	if policy == "strict" && !impl.IsReadOnly {
+		log.Printf("[mcp] denied %s (strict mode: write tools not allowed)", toolName)
+		return &sdkmcp.CallToolResult{
+			IsError: true,
+			Content: []sdkmcp.Content{
+				&sdkmcp.TextContent{Text: fmt.Sprintf("tool %q is not allowed in strict permission mode (read-only tools only)", toolName)},
+			},
+		}, nil
+	}
+
+	// Log tool execution for audit.
+	log.Printf("[mcp] executing %s", toolName)
+
 	// Marshal arguments back to JSON string for the tool executor.
 	var input string
 	if req.Params.Arguments != nil {

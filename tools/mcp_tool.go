@@ -23,12 +23,32 @@ type MCPToolInfo struct {
 	InputSchema map[string]any
 }
 
+// MCPApprovalResponse represents the user's decision on a new MCP server.
+type MCPApprovalResponse int
+
+const (
+	MCPApprovalAllow       MCPApprovalResponse = iota // Allow for this session
+	MCPApprovalAllowAlways                            // Always allow (persist)
+	MCPApprovalDeny                                   // Deny connection
+)
+
+// MCPApprovalRequest contains information about a server requesting approval.
+type MCPApprovalRequest struct {
+	ServerName string
+	Source     string   // command or URL
+	Tools      []string // tool names discovered
+}
+
 // MCPToolManager manages connections to MCP servers and provides a unified
 // interface for discovering and invoking their tools.
 type MCPToolManager struct {
 	mu      sync.RWMutex
 	clients map[string]*mcp.MCPClient
 	tools   map[string]*MCPToolInfo // toolName -> info
+
+	// ApprovalFn is called before registering tools from a newly connected server.
+	// If nil, all servers are auto-approved.
+	ApprovalFn func(req MCPApprovalRequest) MCPApprovalResponse
 }
 
 // DefaultMCPManager is the global MCP tool manager instance used by MCPTool.
@@ -59,6 +79,27 @@ func (m *MCPToolManager) ConnectServer(ctx context.Context, name string, config 
 	if err != nil {
 		_ = client.Disconnect()
 		return fmt.Errorf("mcp_tool: failed to list tools from server %q: %w", name, err)
+	}
+
+	// Check approval before registering tools.
+	if m.ApprovalFn != nil {
+		toolNames := make([]string, 0, len(tools))
+		for _, t := range tools {
+			toolNames = append(toolNames, t.Name)
+		}
+		req := MCPApprovalRequest{
+			ServerName: name,
+			Source:     config.Command,
+			Tools:      toolNames,
+		}
+		if config.URL != "" {
+			req.Source = config.URL
+		}
+		response := m.ApprovalFn(req)
+		if response == MCPApprovalDeny {
+			_ = client.Disconnect()
+			return fmt.Errorf("mcp_tool: server %q denied by user", name)
+		}
 	}
 
 	m.mu.Lock()

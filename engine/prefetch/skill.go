@@ -63,27 +63,53 @@ func (p *SkillPrefetch) findMatchingSkills(userMsg string) []*schema.Message {
 		if skill == nil || skill.Name == "" {
 			continue
 		}
-		if strings.Contains(lower, strings.ToLower(skill.Name)) {
-			content, err := p.registry.Invoke(skill.Name, nil)
-			if err != nil || strings.TrimSpace(content) == "" {
-				continue
-			}
-			if len(content) > 4000 {
-				content = content[:4000] + "\n...(truncated)"
-			}
-			matches = append(matches, &schema.Message{
-				Role:    schema.User,
-				Content: content,
-				Extra: map[string]any{
-					"is_meta":         true,
-					"attachment_kind": "skill_prefetch",
-					"skill_name":      skill.Name,
-				},
-			})
-			if len(matches) >= 2 {
-				break
-			}
+		if !p.skillMatchesMessage(skill, lower) {
+			continue
+		}
+		content, err := p.registry.Invoke(skill.Name, nil)
+		if err != nil || strings.TrimSpace(content) == "" {
+			continue
+		}
+		if len(content) > 4000 {
+			content = content[:4000] + "\n...(truncated)"
+		}
+		matches = append(matches, &schema.Message{
+			Role:    schema.User,
+			Content: content,
+			Extra: map[string]any{
+				"is_meta":         true,
+				"attachment_kind": "skill_prefetch",
+				"skill_name":      skill.Name,
+			},
+		})
+		if len(matches) >= 2 {
+			break
 		}
 	}
 	return matches
+}
+
+// skillMatchesMessage checks if a skill matches the user message by name, tags,
+// or description keywords.
+func (p *SkillPrefetch) skillMatchesMessage(skill *skills.Skill, lowerMsg string) bool {
+	// Match on skill name.
+	if strings.Contains(lowerMsg, strings.ToLower(skill.Name)) {
+		return true
+	}
+	// Match on tags.
+	for _, tag := range skill.Tags {
+		if tag != "" && strings.Contains(lowerMsg, strings.ToLower(tag)) {
+			return true
+		}
+	}
+	// Match on description keywords (words >= 4 chars for relevance).
+	if skill.Description != "" {
+		for _, word := range strings.Fields(skill.Description) {
+			word = strings.ToLower(strings.Trim(word, ".,;:!?()"))
+			if len(word) >= 4 && strings.Contains(lowerMsg, word) {
+				return true
+			}
+		}
+	}
+	return false
 }

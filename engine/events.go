@@ -83,7 +83,10 @@ const (
 	EventToolProgress       QueryEventType = "tool_progress"
 	EventTaskProgress       QueryEventType = "task_progress"
 	EventTaskLifecycle      QueryEventType = "task_lifecycle"
-	EventPermissionRequest  QueryEventType = "permission_request"
+	// EventPermissionRequest is reserved for async permission consumers (ACP).
+	// Normal TUI/CLI use the synchronous CanUseTool callback bridge.
+	// Only emitted when no CanUseTool callback is installed.
+	EventPermissionRequest QueryEventType = "permission_request"
 	EventTerminal           QueryEventType = "terminal"
 	EventHookStatus         QueryEventType = "hook_status"
 	EventClassifierStatus   QueryEventType = "classifier_status"

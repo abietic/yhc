@@ -37,7 +37,7 @@ func TestExecuteTool_WithExecuteFunc(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, req)
+	result, err := executeTool(context.Background(), impl, "TestTool", "open", req)
 	if err != nil {
 		t.Fatalf("executeTool returned error: %v", err); return
 	}
@@ -79,7 +79,7 @@ func TestExecuteTool_WithExecuteCtxFunc(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, req)
+	result, err := executeTool(context.Background(), impl, "TestTool", "open", req)
 	if err != nil {
 		t.Fatalf("executeTool returned error: %v", err); return
 	}
@@ -107,7 +107,7 @@ func TestExecuteTool_NoExecuteFunction(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, req)
+	result, err := executeTool(context.Background(), impl, "TestTool", "open", req)
 	if err != nil {
 		t.Fatalf("executeTool returned unexpected error: %v", err); return
 	}
@@ -139,7 +139,7 @@ func TestExecuteTool_ExecuteReturnsError(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, req)
+	result, err := executeTool(context.Background(), impl, "TestTool", "open", req)
 	if err != nil {
 		t.Fatalf("executeTool should not return error from tool failures: %v", err); return
 	}
@@ -168,7 +168,7 @@ func TestExecuteTool_NilArguments(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, req)
+	result, err := executeTool(context.Background(), impl, "TestTool", "open", req)
 	if err != nil {
 		t.Fatalf("executeTool returned error: %v", err); return
 	}
@@ -297,7 +297,7 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 
 		toolImpl := impl
 		server.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			return executeTool(ctx, toolImpl, req)
+			return executeTool(ctx, toolImpl, "TestTool", "open", req)
 		})
 	}
 

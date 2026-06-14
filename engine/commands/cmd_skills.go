@@ -15,10 +15,18 @@ import (
 //
 //	/skills            → list all skills
 //	/skills <query>    → search skills by name/description
+//	/skills <name>     → show detail for exact skill name match
 func executeSkills(ctx *CommandContext, args string) (*CommandResult, error) {
 	registry := getSkillRegistry(ctx)
 	if registry == nil {
 		return &CommandResult{Output: "No skill registry available."}, nil
+	}
+
+	// If args match an exact skill name, show detail view.
+	if args != "" {
+		if detail, ok := registry.Get(args); ok && detail != nil {
+			return &CommandResult{Output: formatSkillDetail(detail)}, nil
+		}
 	}
 
 	var skillList []*skills.Skill
@@ -33,6 +41,11 @@ func executeSkills(ctx *CommandContext, args string) (*CommandResult, error) {
 			return &CommandResult{Output: fmt.Sprintf("No skills matching %q.", args)}, nil
 		}
 		return &CommandResult{Output: "No skills registered.\n\nAdd skills in .claude/skills/ as .md files with YAML frontmatter."}, nil
+	}
+
+	// If search returns exactly one result, show detail.
+	if len(skillList) == 1 {
+		return &CommandResult{Output: formatSkillDetail(skillList[0])}, nil
 	}
 
 	// Sort by name for stable output.
@@ -59,7 +72,43 @@ func executeSkills(ctx *CommandContext, args string) (*CommandResult, error) {
 	}
 
 	sb.WriteString("\nSkills are invoked automatically by the agent through the Skill tool.")
+	sb.WriteString("\nUse /skills <name> to see details for a specific skill.")
 	return &CommandResult{Output: sb.String()}, nil
+}
+
+func formatSkillDetail(s *skills.Skill) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Skill: %s\n", s.Name)
+	if s.Description != "" {
+		fmt.Fprintf(&sb, "Description: %s\n", s.Description)
+	}
+	if len(s.Tags) > 0 {
+		fmt.Fprintf(&sb, "Tags: %s\n", strings.Join(s.Tags, ", "))
+	}
+	if s.FilePath != "" {
+		fmt.Fprintf(&sb, "File: %s\n", s.FilePath)
+	}
+	if len(s.Args) > 0 {
+		sb.WriteString("Arguments:\n")
+		for _, arg := range s.Args {
+			req := ""
+			if arg.Required {
+				req = " (required)"
+			}
+			fmt.Fprintf(&sb, "  {{%s}}%s", arg.Name, req)
+			if arg.Description != "" {
+				fmt.Fprintf(&sb, " — %s", arg.Description)
+			}
+			sb.WriteString("\n")
+		}
+	}
+	sb.WriteString("\nContent preview:\n")
+	content := s.Content
+	if len(content) > 500 {
+		content = content[:500] + "\n...(truncated, use Skill tool for full content)"
+	}
+	sb.WriteString(content)
+	return sb.String()
 }
 
 // getSkillRegistry tries to get the skill registry from the engine or falls back

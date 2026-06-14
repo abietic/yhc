@@ -19,6 +19,7 @@ import (
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
+	"github.com/abietic/yhc/engine/onboarding"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/internal/tui/keybindings"
@@ -276,6 +277,11 @@ func New(cfg Config) *App {
 	}
 
 	app.mascotAnim = NewMascotAnimator(chooser)
+
+	// Show first-run guidance if this is a new installation.
+	if state := onboarding.CheckOnboardingNeeded(); state.IsFirstRun {
+		app.welcomeTip = "First run! Key commands: /help, /model, /mode. Configure API key in env or config."
+	}
 
 	if cfg.Engine != nil {
 		app.permMode = cfg.Engine.PermissionMode()
@@ -1469,17 +1475,42 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 		// Informational - no-op
 
 	case engine.EventCommandLifecycle:
-		// Informational - no-op
+		if evt.CommandLifecycle != nil {
+			if evt.CommandLifecycle.Phase == "started" {
+				a.hookStatus = "Processing queued command..."
+			} else if evt.CommandLifecycle.Phase == "completed" {
+				a.hookStatus = ""
+			}
+		}
 
 	case engine.EventStreamRequestStart:
 		// Model call starting - no-op
 
 	case engine.EventAttachment:
-		if evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil &&
-			evt.AttachmentMessage.Extra["attachment_kind"] == "session_resumed" {
-			msgCount := len(a.engine.GetMessages())
-			a.reloadChatFromEngine()
-			a.chat.AppendCompactSummary(msgCount)
+		if evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil {
+			kind, _ := evt.AttachmentMessage.Extra["attachment_kind"].(string)
+			switch kind {
+			case "session_resumed":
+				msgCount := len(a.engine.GetMessages())
+				a.reloadChatFromEngine()
+				a.chat.AppendCompactSummary(msgCount)
+			case "image", "file", "pdf":
+				name, _ := evt.AttachmentMessage.Extra["filename"].(string)
+				if name == "" {
+					name = kind
+				}
+				a.chat.AppendSystem(fmt.Sprintf("[Attached: %s]", name))
+			case "skill_prefetch", "memory", "context":
+				src, _ := evt.AttachmentMessage.Extra["source"].(string)
+				if src == "" {
+					src = kind
+				}
+				a.chat.AppendSystem(fmt.Sprintf("[Context loaded: %s]", src))
+			default:
+				if kind != "" {
+					a.chat.AppendSystem(fmt.Sprintf("[Attached: %s]", kind))
+				}
+			}
 		}
 
 	case engine.EventTombstone:
