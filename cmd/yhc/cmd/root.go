@@ -157,6 +157,26 @@ func runPlainREPL(ctx context.Context) error {
 		return err
 	}
 
+	// Install a simple stdin-based permission callback for interactive use.
+	stdinReader := bufio.NewReader(os.Stdin)
+	engineCfg.CanUseTool = func(_ context.Context, toolName string, input map[string]any, _ *engine.ToolUseContext) (bool, string) {
+		desc := toolName
+		if cmd, ok := input["command"].(string); ok && cmd != "" {
+			desc = toolName + ": " + cmd
+		}
+		fmt.Printf("Allow %s? (y/n/a=always): ", desc)
+		line, _ := stdinReader.ReadString('\n')
+		line = strings.TrimSpace(strings.ToLower(line))
+		switch line {
+		case "y", "yes":
+			return true, ""
+		case "a", "always":
+			return true, "session_approve"
+		default:
+			return false, "user denied"
+		}
+	}
+
 	eng := engine.NewQueryEngine(engineCfg)
 	defer eng.Close()
 	defer printResumeHint(os.Stderr, eng)
@@ -197,38 +217,21 @@ func runPlainREPL(ctx context.Context) error {
 			result, err := cmdRegistry.Dispatch(cmdCtx, input)
 			if err != nil {
 				fmt.Printf("Command error: %v\n", err)
-			} else if result != nil {
+				continue
+			}
+			if result == nil {
+				continue
+			}
+			if result.Output != "" {
 				fmt.Println(result.Output)
-				if result.Action == commands.ActionQuit {
-					return nil
-				}
-				if result.Action == commands.ActionPlanMode {
-					enable, _ := result.Data["enable"].(bool)
-					if enable {
-						eng.SetPermissionMode("plan")
-					} else {
-						eng.SetPermissionMode("default")
-					}
-					fmt.Println(result.Output)
-					if desc, ok := result.Data["description"].(string); ok && desc != "" {
-						input = desc
-					} else {
-						continue
-					}
-				} else if result.Action == commands.ActionPrompt {
-					// Feed the output back as a user prompt for the AI
-					input = result.Output
-					// Fall through to engine submission below
-				} else if result.Action == commands.ActionSetEffort {
-					if level, ok := result.Data["level"].(string); ok {
-						if tb := eng.GetTokenBudget(); tb != nil {
-							tb.SetBudgetLevel(level)
-						}
-					}
-					continue
-				} else {
-					continue
-				}
+			}
+			action := plainREPLHandleAction(ctx, eng, result)
+			if action == "quit" {
+				return nil
+			}
+			if action == "prompt" {
+				input = result.Output
+				// Fall through to engine submission below
 			} else {
 				continue
 			}
@@ -263,6 +266,12 @@ func runPlainREPL(ctx context.Context) error {
 				}
 			case engine.EventCompactBoundary:
 				fmt.Print("\n[compacting context...]\n")
+			case engine.EventMaxTurnsReached:
+				fmt.Fprintf(os.Stderr, "\n[max turns reached]\n")
+			case engine.EventTerminal:
+				if evt.TerminalInfo != nil && evt.TerminalInfo.Reason != "" {
+					fmt.Fprintf(os.Stderr, "\n[session ended: %s]\n", evt.TerminalInfo.Reason)
+				}
 			default:
 				// Skip other events
 			}
@@ -271,6 +280,117 @@ func runPlainREPL(ctx context.Context) error {
 	}
 	return nil
 }
+
+// plainREPLHandleAction processes a command action result in the plain REPL.
+// Returns "quit" to exit, "prompt" to feed result.Output as a prompt, or "" to continue.
+func plainREPLHandleAction(ctx context.Context, eng *engine.QueryEngine, result *commands.CommandResult) string {
+	switch result.Action {
+	case commands.ActionQuit:
+		return "quit"
+	case commands.ActionPrompt:
+		return "prompt"
+	case commands.ActionPlanMode:
+		enable, _ := result.Data["enable"].(bool)
+		if enable {
+			eng.SetPermissionMode("plan")
+		} else {
+			eng.SetPermissionMode("default")
+		}
+		if desc, ok := result.Data["description"].(string); ok && desc != "" {
+			result.Output = desc
+			return "prompt"
+		}
+	case commands.ActionSetEffort:
+		if level, ok := result.Data["level"].(string); ok {
+			if tb := eng.GetTokenBudget(); tb != nil {
+				tb.SetBudgetLevel(level)
+			}
+			fmt.Printf("Effort level set to: %s\n", level)
+		}
+	case commands.ActionChangeModel:
+		if newModel, ok := result.Data["model"].(string); ok && newModel != "" {
+			eng.SetModel(newModel)
+			fmt.Printf("Model changed to: %s\n", newModel)
+		}
+	case commands.ActionChangeMode:
+		if mode, ok := result.Data["mode"].(string); ok {
+			eng.SetPermissionMode(permission.Mode(mode))
+			fmt.Printf("Permission mode: %s\n", mode)
+		}
+	case commands.ActionClear:
+		eng.SetResumedMessages(nil)
+		fmt.Println("Conversation cleared.")
+	case commands.ActionExport:
+		fmt.Printf("Session ID: %s\n", eng.SessionID())
+		fmt.Println("Export available via: eino-agent resume " + eng.SessionID())
+	case commands.ActionSetFastMode:
+		enabled, _ := result.Data["enabled"].(bool)
+		if enabled {
+			fmt.Println("Fast mode enabled.")
+		} else {
+			fmt.Println("Fast mode disabled.")
+		}
+	case commands.ActionResume:
+		sessionID, _ := result.Data["session_id"].(string)
+		if sessionID != "" {
+			resumed, err := eng.ResumeSession(ctx, sessionID)
+			if err != nil {
+				fmt.Printf("Resume failed: %v\n", err)
+			} else {
+				fmt.Printf("Resumed session %s (%d messages)\n", resumed.SessionID, len(resumed.Messages))
+			}
+		} else {
+			sessions, _ := eng.ListResumableSessions(10)
+			if len(sessions) == 0 {
+				fmt.Println("No sessions to resume.")
+			} else {
+				fmt.Println("Recent sessions:")
+				for _, s := range sessions {
+					fmt.Printf("  %s  %s\n", s.SessionID, s.Summary)
+				}
+				fmt.Println("Use: /resume <session-id>")
+			}
+		}
+	case commands.ActionBranch:
+		fmt.Println("Branch created.")
+	case commands.ActionFork:
+		sessionID, _ := result.Data["session_id"].(string)
+		if sessionID != "" {
+			if _, err := eng.ResumeSession(ctx, sessionID); err != nil {
+				fmt.Printf("Fork resume failed: %v\n", err)
+			} else {
+				fmt.Println("Forked and resumed new branch.")
+			}
+		}
+	case commands.ActionUndo:
+		count, _ := result.Data["count"].(int)
+		if count <= 0 {
+			count = 1
+		}
+		msgs := eng.GetMessages()
+		targetIdx := len(msgs) - count*2
+		if targetIdx < 0 {
+			targetIdx = 0
+		}
+		if err := eng.TruncateToMessage(targetIdx); err != nil {
+			fmt.Printf("Undo failed: %v\n", err)
+		} else {
+			fmt.Printf("Undid %d turn(s).\n", count)
+		}
+	case commands.ActionAddDir:
+		if dir, ok := result.Data["path"].(string); ok && dir != "" {
+			eng.AddWorkingDirectory(dir)
+			fmt.Printf("Added working directory: %s\n", dir)
+		}
+	case commands.ActionToggleVim, commands.ActionChangeTheme, commands.ActionTagSession,
+		commands.ActionBypassMode, commands.ActionAgentCreate, commands.ActionAgentEdit:
+		fmt.Println("This command requires the TUI. Run without --plain.")
+	case commands.ActionLogout:
+		fmt.Println("Logout: clear your API key from the environment or config file.")
+	}
+	return ""
+}
+
 
 // --- Helpers ---
 

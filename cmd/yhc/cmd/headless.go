@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/permission"
 )
+
+var errMaxTurnsReached = errors.New("max turns reached")
 
 func runHeadless(ctx context.Context, prompt string) error {
 	// If no prompt arg, read from stdin
@@ -30,14 +33,12 @@ func runHeadless(ctx context.Context, prompt string) error {
 	}
 
 	// In headless mode without yolo, auto-deny all permission requests
-	// (there's no UI to prompt the user).
-	// With yolo, the engine's permission mode already auto-allows.
+	// and log the denial to stderr for diagnostic visibility.
 	if !resolvePermissionMode(nil).IsBypassMode() {
-		engineCfg.CanUseTool = func(_ context.Context, _ string, _ map[string]any, _ *engine.ToolUseContext) (bool, string) {
+		engineCfg.CanUseTool = func(_ context.Context, toolName string, _ map[string]any, _ *engine.ToolUseContext) (bool, string) {
+			fmt.Fprintf(os.Stderr, "[permission denied: %s] headless mode (use -y to auto-allow)\n", toolName)
 			return false, "headless mode: no interactive permission prompt available (use -y to auto-allow)"
 		}
-		// Override: if yolo was set via resolvePermissionMode in buildEngineConfig,
-		// the ShouldAutoAllow check in the engine will bypass CanUseTool anyway.
 	}
 	if engineCfg.PermissionMode == permission.ModeBypassPermissions {
 		engineCfg.CanUseTool = func(_ context.Context, _ string, _ map[string]any, _ *engine.ToolUseContext) (bool, string) {
@@ -52,6 +53,7 @@ func runHeadless(ctx context.Context, prompt string) error {
 		return err
 	}
 
+	var terminalErr error
 	events, _ := eng.SubmitMessage(ctx, prompt)
 	for evt := range events {
 		switch evt.Type {
@@ -62,7 +64,6 @@ func runHeadless(ctx context.Context, prompt string) error {
 				fmt.Print(evt.Message.Content)
 			}
 		case engine.EventToolResult:
-			// Print tool results to stderr so stdout is clean agent output
 			if evt.ToolResultMessage != nil {
 				name := evt.ToolResultMessage.ToolName
 				if name == "" {
@@ -75,11 +76,19 @@ func runHeadless(ctx context.Context, prompt string) error {
 				fmt.Fprintf(os.Stderr, "[%s] %s\n", name, content)
 			}
 		case engine.EventCompactBoundary:
-			fmt.Fprintf(os.Stderr, "[compacting context...]\n")
+			fmt.Fprintf(os.Stderr, "--- context compacted ---\n")
+		case engine.EventMaxTurnsReached:
+			fmt.Fprintf(os.Stderr, "[max turns reached]\n")
+			terminalErr = errMaxTurnsReached
+		case engine.EventTerminal:
+			if evt.TerminalInfo != nil && evt.TerminalInfo.Err != nil {
+				fmt.Fprintf(os.Stderr, "[error: %v]\n", evt.TerminalInfo.Err)
+				terminalErr = evt.TerminalInfo.Err
+			}
 		default:
 			// Skip other events
 		}
 	}
 	fmt.Println() // Final newline
-	return nil
+	return terminalErr
 }
