@@ -241,19 +241,16 @@ func TestNormalizeMergeAssistantReasoningNotLast(t *testing.T) {
 
 func TestNormalizeStripTrailingThinkingNoContent(t *testing.T) {
 	// Last assistant with reasoning but no content and no tool calls.
+	// Step 4 now filters out such messages entirely because after
+	// stripping reasoning they would be empty, causing the API to
+	// reject with: "Invalid assistant message: content or tool_calls must be set".
 	msgs := []*schema.Message{
 		{Role: schema.User, Content: "hello"},
 		{Role: schema.Assistant, Content: "", ReasoningContent: "deep thought"},
 	}
-	// The empty-content filter would normally remove this, but it has ReasoningContent
-	// so it survives the empty filter. Then trailing thinking strip removes reasoning.
-	// Actually this message has ReasoningContent != "" so it doesn't match the empty filter.
 	result := normalizeMessagesForAPI(msgs)
-	if len(result) != 2 {
-		t.Fatalf("expected 2 messages, got %d", len(result))
-	}
-	if result[1].ReasoningContent != "" {
-		t.Fatalf("expected trailing reasoning stripped, got %q", result[1].ReasoningContent)
+	if len(result) != 1 {
+		t.Fatalf("expected 1 message (thinking-only assistant filtered), got %d", len(result))
 	}
 }
 
