@@ -84,12 +84,18 @@ func (s *SpinnerState) IsStalled() bool {
 }
 
 // Text returns the contextual verb string for the current mode.
+// Spinner verb rotation lists (reference: src/constants/spinnerVerbs.ts)
+var thinkingVerbs = []string{"Thinking", "Analyzing", "Reasoning", "Considering", "Evaluating"}
+var respondingVerbs = []string{"Responding", "Writing", "Composing", "Crafting", "Generating"}
+
 func (s *SpinnerState) Text() string {
 	switch s.Mode {
 	case SpinnerThinking:
-		return "Thinking…"
+		idx := int(time.Since(s.StartTime).Seconds()/6) % len(thinkingVerbs)
+		return thinkingVerbs[idx] + "…"
 	case SpinnerResponding:
-		return "Responding…"
+		idx := int(time.Since(s.StartTime).Seconds()/5) % len(respondingVerbs)
+		return respondingVerbs[idx] + "…"
 	case SpinnerToolUse:
 		if s.ToolName != "" {
 			return s.ToolName + "…"
