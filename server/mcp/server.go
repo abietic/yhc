@@ -17,6 +17,9 @@ type Config struct {
 
 // Serve starts an MCP server over stdio, exposing all registered tools.
 // It blocks until the context is cancelled or the client disconnects.
+// Tools execute in the process CWD (cfg.CWD), which provides the session
+// context for file operations. Permission checks are not applied because
+// MCP server mode assumes a trusted local client.
 func Serve(ctx context.Context, cfg Config) error {
 	// Build tool registry with all defaults.
 	reg := tools.NewRegistry()
@@ -31,6 +34,10 @@ func Serve(ctx context.Context, cfg Config) error {
 	for _, info := range reg.List() {
 		impl, ok := reg.Get(info.Name)
 		if !ok || impl.IsHidden {
+			continue
+		}
+		// Skip tools that require runtime context (no local executor).
+		if impl.Execute == nil && impl.ExecuteCtx == nil {
 			continue
 		}
 

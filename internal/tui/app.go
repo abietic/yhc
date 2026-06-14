@@ -1491,6 +1491,11 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 	case engine.EventTombstone:
 		// Message removal - no-op
 
+	case engine.EventPermissionRequest:
+		// Permission requests are handled through the synchronous CanUseTool callback
+		// bridge (MakeCanUseToolFn). This event path exists for async UIs but is
+		// intentionally not the primary consumer in the Bubble Tea TUI.
+
 	default:
 		// Unknown event type - continue consuming
 	}
@@ -2843,6 +2848,17 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			// Vim toggle: switch input mode.
 			if result.Action == commands.ActionToggleVim {
 				a.showNotification("Vim mode is not yet implemented", NotifyWarning)
+				return nil
+			}
+			// Add directory: expand engine working scope.
+			if result.Action == commands.ActionAddDir {
+				if dirPath, ok := result.Data["path"].(string); ok && dirPath != "" && a.engine != nil {
+					a.engine.AddWorkingDirectory(dirPath)
+					a.showNotification("Added directory: "+dirPath, NotifySuccess)
+				}
+				if result.Output != "" {
+					a.chat.AppendSystem(result.Output)
+				}
 				return nil
 			}
 			// Branch: create a checkpoint branch of the current conversation.

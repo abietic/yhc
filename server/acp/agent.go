@@ -71,6 +71,9 @@ type Session struct {
 
 // NewAgent creates a new ACP agent with the given configuration.
 func NewAgent(cfg Config) (*Agent, error) {
+	if cfg.MaxTurns < 0 {
+		return nil, fmt.Errorf("max turns must be zero (unlimited) or positive")
+	}
 	return &Agent{
 		sessions: make(map[acpsdk.SessionId]*Session),
 		config:   cfg,
@@ -338,13 +341,52 @@ func (a *Agent) ListSessions(ctx context.Context, p acpsdk.ListSessionsRequest) 
 	}, nil
 }
 
-// SetSessionConfigOption handles config changes (no-op for now).
+// SetSessionConfigOption handles config changes from the ACP client.
 func (a *Agent) SetSessionConfigOption(ctx context.Context, p acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
+	var sessionID acpsdk.SessionId
+	var configID string
+
+	if p.Boolean != nil {
+		sessionID = p.Boolean.SessionId
+		configID = string(p.Boolean.ConfigId)
+	} else if p.ValueId != nil {
+		sessionID = p.ValueId.SessionId
+		configID = string(p.ValueId.ConfigId)
+	}
+
+	a.mu.Lock()
+	sess, ok := a.sessions[sessionID]
+	a.mu.Unlock()
+	if !ok {
+		return acpsdk.SetSessionConfigOptionResponse{}, fmt.Errorf("session not found: %s", sessionID)
+	}
+
+	switch configID {
+	case "model":
+		if p.ValueId != nil {
+			sess.Engine.SetModel(string(p.ValueId.Value))
+		}
+	case "effort":
+		if p.ValueId != nil {
+			if tb := sess.Engine.GetTokenBudget(); tb != nil {
+				tb.SetBudgetLevel(string(p.ValueId.Value))
+			}
+		}
+	}
+
 	return acpsdk.SetSessionConfigOptionResponse{}, nil
 }
 
-// SetSessionMode handles mode changes (no-op for now).
+// SetSessionMode handles permission mode changes from the ACP client.
 func (a *Agent) SetSessionMode(ctx context.Context, p acpsdk.SetSessionModeRequest) (acpsdk.SetSessionModeResponse, error) {
+	a.mu.Lock()
+	sess, ok := a.sessions[p.SessionId]
+	a.mu.Unlock()
+	if !ok {
+		return acpsdk.SetSessionModeResponse{}, fmt.Errorf("session not found: %s", p.SessionId)
+	}
+
+	sess.Engine.SetPermissionMode(permission.Mode(p.ModeId))
 	return acpsdk.SetSessionModeResponse{}, nil
 }
 
@@ -397,16 +439,11 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId) (*engine.QueryEngine, e
 
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
+	_ = tools.InitSkills(cwd)
+	tools.WebFetchSideModel = chatModel
 
 	permMode := a.resolvePermissionMode(appConfig)
 	maxTurns := a.config.MaxTurns
-	if maxTurns == 0 {
-		if appConfig.MaxTurns > 0 {
-			maxTurns = appConfig.MaxTurns
-		} else {
-			maxTurns = 50
-		}
-	}
 
 	systemPrompt := "You are a helpful AI assistant with access to tools. Use the available tools to accomplish tasks. When a tool would help answer a question or complete a task, call it directly rather than describing what you would do."
 	if appConfig.CustomSystemPrompt != "" {
@@ -593,6 +630,33 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 	case engine.EventUserInterruption:
 		return a.streamStatusEvent(ctx, sessionID, "interrupted", "User interrupted")
 
+
+	case engine.EventTaskProgress:
+		if evt.TaskProgress != nil {
+			return a.streamStatusEvent(ctx, sessionID, "task_progress",
+				fmt.Sprintf("Agent %s: %s", evt.TaskProgress.TaskID, evt.TaskProgress.Description))
+		}
+
+	case engine.EventTaskLifecycle:
+		if evt.TaskLifecycle != nil {
+			return a.streamStatusEvent(ctx, sessionID, "task_lifecycle",
+				fmt.Sprintf("Task %s: %s (%s)", evt.TaskLifecycle.TaskID, evt.TaskLifecycle.Subject, evt.TaskLifecycle.Status))
+		}
+
+	case engine.EventClassifierStatus:
+		if evt.ClassifierStatus != nil && evt.ClassifierStatus.Phase == engine.ClassifierStatusChecking {
+			return a.streamStatusEvent(ctx, sessionID, "classifier_checking",
+				fmt.Sprintf("Checking permission for: %s", evt.ClassifierStatus.ToolName))
+		}
+
+	case engine.EventAttachment:
+		if evt.AttachmentMessage != nil && evt.AttachmentMessage.Content != "" {
+			content := evt.AttachmentMessage.Content
+			if len(content) > 500 {
+				content = content[:500] + "..."
+			}
+			return a.streamStatusEvent(ctx, sessionID, "attachment", content)
+		}
 	case engine.EventTerminal:
 		// Terminal events are captured in the Prompt handler for the response.
 		// Emit an error-class status if the terminal reason indicates failure.
@@ -782,16 +846,11 @@ func (a *Agent) createEngineForSession(sessionID string, cwd string) (*engine.Qu
 
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
+	_ = tools.InitSkills(cwd)
+	tools.WebFetchSideModel = chatModel
 
 	permMode := a.resolvePermissionMode(appConfig)
 	maxTurns := a.config.MaxTurns
-	if maxTurns == 0 {
-		if appConfig.MaxTurns > 0 {
-			maxTurns = appConfig.MaxTurns
-		} else {
-			maxTurns = 50
-		}
-	}
 
 	systemPrompt := "You are a helpful AI assistant with access to tools. Use the available tools to accomplish tasks. When a tool would help answer a question or complete a task, call it directly rather than describing what you would do."
 	if appConfig.CustomSystemPrompt != "" {

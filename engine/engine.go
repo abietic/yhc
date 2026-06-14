@@ -25,6 +25,7 @@ import (
 	"github.com/abietic/yhc/engine/storage"
 	"github.com/abietic/yhc/engine/tasks"
 	"github.com/abietic/yhc/engine/transcript"
+	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -55,6 +56,7 @@ type QueryEngine struct {
 	appStateTasks           *AppStateTaskStore
 	sessionState            *session.StateMachine
 	activityTracker         *session.ActivityTracker
+	backgroundServices      *services.BackgroundServices
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
@@ -85,6 +87,7 @@ type QueryEngineConfig struct {
 	NotifyManager        *notify.NotificationManager // notification dispatcher
 	SkillRegistry        *skills.SkillRegistry
 	AgentID              string // non-empty when this engine is running a local/background sub-agent
+	AdditionalDirs       []string // extra working directories added via /add-dir
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -100,8 +103,8 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	if config.TranscriptDir == "" {
 		config.TranscriptDir = filepath.Join(config.CWD, ".eino-agent", "transcripts")
 	}
-	if config.MaxTurns <= 0 {
-		config.MaxTurns = enginecfg.DefaultMaxTurns
+	if config.MaxTurns < 0 {
+		panic("engine: MaxTurns must be zero (unlimited) or positive")
 	}
 
 	eng := &QueryEngine{
@@ -246,8 +249,8 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 			return result.Result, nil
 		}
 
-		// Wire LLM-powered memory extraction.
-		hooks.MemoryExtractModelFn = func(ctx context.Context, prompt string) (string, error) {
+		// Wire LLM-powered memory extraction and storage as one callback pair.
+		hooks.SetMemoryHooks(func(ctx context.Context, prompt string) (string, error) {
 			msgs := []*schema.Message{
 				{Role: schema.User, Content: prompt},
 			}
@@ -259,10 +262,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 				return "", fmt.Errorf("memory extraction model returned nil response")
 			}
 			return resp.Content, nil
-		}
-
-		// Wire LLM memory store callback.
-		hooks.LLMMemoryStoreFn = func(sessionID string, entries []hooks.MemoryEntry) {
+		}, func(sessionID string, entries []hooks.MemoryEntry) {
 			store := compact.NewMemoryStore(filepath.Join(config.TranscriptDir, sessionID), 100)
 			for _, entry := range entries {
 				_ = store.Add(compact.MemoryEntry{
@@ -272,7 +272,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 					CreatedAt: entry.Timestamp,
 				})
 			}
-		}
+		})
 	}
 
 	// Wire hook status emitter so hooks can report spinner text.
@@ -284,6 +284,25 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		}
 	}
 
+
+	// Start background services (session memory, auto-dream).
+	if config.ChatModel != nil {
+		eng.backgroundServices = services.NewBackgroundServices(services.BackgroundServicesConfig{
+			ModelFn: func(ctx context.Context, systemPrompt string, messages []string) (string, error) {
+				msgs := []*schema.Message{{Role: schema.System, Content: systemPrompt}}
+				for _, m := range messages {
+					msgs = append(msgs, &schema.Message{Role: schema.User, Content: m})
+				}
+				resp, err := config.ChatModel.Generate(ctx, msgs)
+				if err != nil { return "", err }
+				if resp == nil { return "", nil }
+				return resp.Content, nil
+			},
+			MemoryDir: filepath.Join(config.TranscriptDir, config.SessionID),
+			SessionID: config.SessionID,
+		})
+		eng.backgroundServices.Start()
+	}
 	return eng
 }
 
@@ -461,6 +480,22 @@ func (e *QueryEngine) SubmitMessage(
 
 	go func() {
 		defer close(events)
+		// Wire HookStatusEmitter to emit into this query's event channel.
+		prevEmitter := hooks.HookStatusEmitter
+		hooks.HookStatusEmitter = func(hookCommand string, statusMessage string, phase string) {
+			select {
+			case events <- QueryEvent{
+				Type: EventHookStatus,
+				HookStatus: &HookStatusEvent{
+					HookName:      hookCommand,
+					StatusMessage: statusMessage,
+					Phase:         phase,
+				},
+			}:
+			case <-ctx.Done():
+			}
+		}
+		defer func() { hooks.HookStatusEmitter = prevEmitter }()
 		e.sessionState.TransitionToRunning()
 		e.activityTracker.Start(session.ActivityAPICall)
 		defer e.sessionState.TransitionToIdle()
@@ -708,6 +743,9 @@ func (e *QueryEngine) Interrupt() {
 func (e *QueryEngine) Close() {
 	if e.settingsWatcher != nil {
 		e.settingsWatcher.Stop()
+	}
+	if e.backgroundServices != nil {
+		e.backgroundServices.Stop()
 	}
 }
 
@@ -1499,6 +1537,28 @@ func (e *QueryEngine) GetCWD() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.config.CWD
+}
+
+// AddWorkingDirectory adds an additional directory to the engine's working scope.
+// The added directory is treated as an allowed read/search path alongside CWD.
+func (e *QueryEngine) AddWorkingDirectory(dir string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, existing := range e.config.AdditionalDirs {
+		if existing == dir {
+			return
+		}
+	}
+	e.config.AdditionalDirs = append(e.config.AdditionalDirs, dir)
+}
+
+// GetWorkingDirectories returns all working directories (CWD + additional).
+func (e *QueryEngine) GetWorkingDirectories() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	dirs := []string{e.config.CWD}
+	dirs = append(dirs, e.config.AdditionalDirs...)
+	return dirs
 }
 
 // GetTranscriptDir returns the engine's transcript storage directory.

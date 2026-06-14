@@ -173,7 +173,7 @@ func queryLoop(
 		_ = cancellationChain // used below in tool execution context
 
 		// 1. Skill discovery prefetch (per-iteration, non-blocking)
-		skillPrefetch := &prefetch.SkillPrefetch{}
+		skillPrefetch := prefetch.NewSkillPrefetch(tools.DefaultSkillRegistry)
 		skillPrefetch.Start(messages)
 
 		// 2. Yield stream_request_start
@@ -898,7 +898,7 @@ func queryLoop(
 				yield(QueryEvent{Type: EventUserInterruption, InterruptionToolUse: true})
 			}
 			nextTurnCount := turnCount + 1
-			if maxTurns != nil && nextTurnCount > *maxTurns {
+			if maxTurns != nil && *maxTurns > 0 && nextTurnCount > *maxTurns {
 				yield(QueryEvent{
 					Type: EventMaxTurnsReached,
 					MaxTurnsInfo: &MaxTurnsInfo{
@@ -1014,7 +1014,7 @@ func queryLoop(
 		// Wire TurnTracker: advance the tracker and use it for exhaustion check.
 		turnAdvance := turnTracker.Advance()
 		nextTurnCount := turnCount + 1
-		if !turnAdvance.Allowed || (maxTurns != nil && nextTurnCount > *maxTurns) {
+		if !turnAdvance.Allowed || (maxTurns != nil && *maxTurns > 0 && nextTurnCount > *maxTurns) {
 			maxTurnsInfo := turnAdvance.ToMaxTurnsInfo()
 			if maxTurnsInfo == nil {
 				// Fallback to inline calculation if tracker didn't catch it

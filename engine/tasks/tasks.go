@@ -22,12 +22,15 @@ import (
 // DreamModelFn is the function signature for the model call used by DreamTask.
 // It takes a context, prompt, and model name, and returns the model's response.
 // This is set at startup to avoid circular imports between tasks and engine.
+// DreamModelFn is set by engine construction. Protected by GlobalCallbackMu.
 var DreamModelFn func(ctx context.Context, prompt string, model string) (string, error)
+var GlobalCallbackMu sync.Mutex
 
 // AgentExecutorFn is the function signature for sub-agent execution used by AgentTask.
 // It takes a context, prompt, model, max turns, and allowed tools, and returns
 // the agent's output. This is set at startup to avoid circular imports.
 // Mirrors LocalAgentTask execution from the reference implementation.
+// AgentExecutorFn is set by engine construction. Protected by GlobalCallbackMu.
 var AgentExecutorFn func(ctx context.Context, prompt string, model string, maxTurns int, allowedTools []string) (string, error)
 
 // TaskType identifies the kind of task being executed.
@@ -620,7 +623,7 @@ func NewAgentTask(prompt string, model string) *AgentTask {
 		BaseTask:    newBaseTask(TaskTypeAgent),
 		AgentPrompt: prompt,
 		Model:       model,
-		MaxTurns:    50,
+		MaxTurns:    0,
 	}
 }
 

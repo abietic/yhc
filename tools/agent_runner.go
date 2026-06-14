@@ -28,7 +28,7 @@ type AgentExecOptions struct {
 	Task                    string   // The prompt/task description for the sub-agent
 	Description             string   // Short human-readable lifecycle description
 	Model                   string   // Model override (empty uses default)
-	MaxTurns                int      // Maximum conversation turns (0 uses default)
+	MaxTurns                int      // Maximum conversation turns (0 is unlimited)
 	AllowedTools            []string // Scoped tool list (nil means all available)
 	SystemPromptSuffix      string   // Additional text appended to the system prompt
 	ParentSessionID         string   // Links to the spawning session for tracking
@@ -1320,11 +1320,16 @@ func cloneSchemaMessages(in []*schema.Message) []*schema.Message {
 }
 
 // DefaultAgentRunner is the package-level singleton used by the Agent tool.
+// Protected by globalRunnerMu for safe concurrent engine creation.
 var DefaultAgentRunner *AgentRunner
+var globalRunnerMu sync.Mutex
 
 // RegisterAgentExecutor registers an executor on the default runner, enabling
 // the Agent tool to spawn real sub-agent query loops.
+// Thread-safe: protected by globalRunnerMu.
 func RegisterAgentExecutor(executor AgentExecutor) {
+	globalRunnerMu.Lock()
+	defer globalRunnerMu.Unlock()
 	if DefaultAgentRunner == nil {
 		return
 	}

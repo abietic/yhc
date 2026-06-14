@@ -233,3 +233,71 @@ Remove duplicates and outdated information.`
 	}
 	return nil
 }
+
+// BackgroundServices manages the lifecycle of all background services.
+// It starts with the engine and stops on engine close.
+type BackgroundServices struct {
+	mu       sync.Mutex
+	ctx      context.Context
+	cancel   context.CancelFunc
+	memory   *SessionMemoryService
+	dream    *AutoDreamService
+	running  bool
+}
+
+// BackgroundServicesConfig holds configuration for background services.
+type BackgroundServicesConfig struct {
+	ModelFn    SessionMemoryModelFn
+	MemoryDir  string
+	SessionID  string
+}
+
+// NewBackgroundServices creates a new background services manager.
+func NewBackgroundServices(cfg BackgroundServicesConfig) *BackgroundServices {
+	ctx, cancel := context.WithCancel(context.Background())
+	bs := &BackgroundServices{
+		ctx:    ctx,
+		cancel: cancel,
+	}
+	if cfg.ModelFn != nil {
+		bs.memory = NewSessionMemoryService(cfg.ModelFn, cfg.MemoryDir, cfg.SessionID)
+		bs.dream = NewAutoDreamService(cfg.ModelFn, cfg.MemoryDir)
+	}
+	return bs
+}
+
+// Start begins background service operation.
+func (bs *BackgroundServices) Start() {
+	bs.mu.Lock()
+	defer bs.mu.Unlock()
+	if bs.running {
+		return
+	}
+	bs.running = true
+	if bs.dream != nil {
+		bs.dream.RecordSession()
+	}
+}
+
+// Stop shuts down all background services.
+func (bs *BackgroundServices) Stop() {
+	bs.mu.Lock()
+	defer bs.mu.Unlock()
+	if !bs.running {
+		return
+	}
+	bs.running = false
+	bs.cancel()
+}
+
+// RecordToolCall notifies the session memory service of a tool execution.
+func (bs *BackgroundServices) RecordToolCall(messages []string) {
+	bs.mu.Lock()
+	mem := bs.memory
+	running := bs.running
+	bs.mu.Unlock()
+	if !running || mem == nil {
+		return
+	}
+	mem.RecordToolCall(bs.ctx, messages)
+}

@@ -32,7 +32,9 @@ type MCPToolManager struct {
 }
 
 // DefaultMCPManager is the global MCP tool manager instance used by MCPTool.
+// Protected by globalMCPMu for safe concurrent engine creation.
 var DefaultMCPManager *MCPToolManager
+var globalMCPMu sync.Mutex
 
 // NewMCPToolManager creates a new MCPToolManager with empty state.
 func NewMCPToolManager() *MCPToolManager {
@@ -642,7 +644,9 @@ func InitMCP(ctx context.Context, projectDir string, registry *Registry) error {
 		}
 	}
 
+	globalMCPMu.Lock()
 	DefaultMCPManager = manager
+	globalMCPMu.Unlock()
 
 	// Register MCP tools as first-class registry entries so they go through
 	// the normal permission check path in tool_execution.go.

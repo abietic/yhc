@@ -184,11 +184,11 @@ func TestMemoryPrefetchNilEmptyBudgetAndZeroValue(t *testing.T) {
 	}
 }
 
-func TestSkillPrefetchNoop(t *testing.T) {
-	p := &SkillPrefetch{}
+func TestSkillPrefetchNilRegistryIsNoop(t *testing.T) {
+	p := NewSkillPrefetch(nil)
 	p.Start([]*schema.Message{{Role: schema.User, Content: "ignored"}})
 	if got := p.Collect(); got != nil {
-		t.Fatalf("SkillPrefetch is currently a no-op, got %#v", got)
+		t.Fatalf("SkillPrefetch with nil registry should be no-op, got %#v", got)
 	}
 }
 
