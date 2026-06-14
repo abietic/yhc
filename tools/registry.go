@@ -65,6 +65,9 @@ type ToolImpl struct {
 	// "cancel" tools are aborted on user interrupt; "block" tools complete naturally.
 	// Mirrors Tool.ts interruptBehavior().
 	InterruptBehavior string
+	// Prompt returns tool-specific system prompt content injected into model context.
+	// Reference: each tool directory has prompt.ts that contributes to the system prompt.
+	Prompt func() string
 }
 
 // NewRegistry creates an empty tool registry.
@@ -282,12 +285,12 @@ func RegisterDefaults(r *Registry) {
 	for _, impl := range []ToolImpl{
 		AgentTool(),
 		TaskOutputTool(),
-		BashTool(),
-		GrepTool(),
+		withPrompt(BashTool(), bashToolPrompt),
+		withPrompt(GrepTool(), grepToolPrompt),
 		GlobTool(),
-		ReadTool(),
-		EditTool(),
-		WriteTool(),
+		withPrompt(ReadTool(), readToolPrompt),
+		withPrompt(EditTool(), editToolPrompt),
+		withPrompt(WriteTool(), writeToolPromptSection),
 		WebFetchTool(),
 		WebSearchTool(),
 		AskUserQuestionTool(),
@@ -326,6 +329,21 @@ func RegisterDefaults(r *Registry) {
 	}
 	applyToolContracts(r)
 	DefaultRegistry = r
+}
+
+// GetToolPrompts returns all non-empty tool prompt sections for system context.
+func (r *Registry) GetToolPrompts() map[string]string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	result := make(map[string]string)
+	for name, impl := range r.tools {
+		if impl.Prompt != nil {
+			if p := impl.Prompt(); p != "" {
+				result[name] = p
+			}
+		}
+	}
+	return result
 }
 
 // readOnlyTools lists tools that only read state and are safe in plan mode.
