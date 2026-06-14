@@ -10,56 +10,157 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
+// SupportedConfigSettings lists the known config settings with their types.
+// Reference: src/tools/ConfigTool/supportedSettings.ts
+var SupportedConfigSettings = map[string]ConfigSettingDef{
+	"model":                    {Type: "string", Desc: "The default model to use"},
+	"theme":                    {Type: "string", Desc: "UI theme", Options: []string{"dark", "light", "auto"}},
+	"permissions.defaultMode":  {Type: "string", Desc: "Default permission mode", Options: []string{"default", "acceptEdits", "bypassPermissions", "plan", "auto"}},
+	"permissions.allow":        {Type: "array", Desc: "Allowed permission rules"},
+	"permissions.deny":         {Type: "array", Desc: "Denied permission rules"},
+	"compact.threshold":        {Type: "number", Desc: "Token threshold for auto-compaction"},
+	"compact.strategy":         {Type: "string", Desc: "Compaction strategy", Options: []string{"auto", "manual"}},
+	"hooks.preToolUse":         {Type: "array", Desc: "Pre-tool-use hook commands"},
+	"hooks.postToolUse":        {Type: "array", Desc: "Post-tool-use hook commands"},
+	"memory.enabled":           {Type: "boolean", Desc: "Enable memory system"},
+	"provider":                 {Type: "string", Desc: "LLM provider name"},
+	"provider.apiKey":          {Type: "string", Desc: "Provider API key"},
+	"provider.baseURL":         {Type: "string", Desc: "Provider base URL"},
+}
+
+// ConfigSettingDef describes a known config setting.
+type ConfigSettingDef struct {
+	Type    string   // "string", "boolean", "number", "array"
+	Desc    string
+	Options []string // Valid values (empty = any value)
+}
+
 // ConfigTool returns a tool that reads and writes agent configuration settings.
-// Mirrors the reference ConfigTool — lets the model adjust user settings programmatically.
+//
+// Reference: src/tools/ConfigTool/ConfigTool.ts (467 lines)
+// Supports both the reference schema (setting/value) and legacy schema (action/key/value).
 func ConfigTool() ToolImpl {
 	return ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "Config",
-			Desc: "Read or write agent configuration settings. " +
-				"Supports get, set, and list operations on settings.json and related config files.",
+			Desc: `Read or write agent configuration settings. Provide a setting key to get its current value. Provide both setting and value to change it.
+
+Supported settings: model, theme, permissions.defaultMode, permissions.allow, permissions.deny, compact.threshold, compact.strategy, hooks.preToolUse, hooks.postToolUse, memory.enabled, provider, provider.apiKey, provider.baseURL`,
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
-				"action": {Type: schema.String, Desc: "The action to perform: 'get', 'set', or 'list'", Required: true},
-				"key":    {Type: schema.String, Desc: "The config key (e.g., 'model', 'permissions.allow')"},
-				"value":  {Type: schema.String, Desc: "The value to set (required for 'set' action)"},
+				"setting": {Type: schema.String, Desc: "The setting key (e.g., 'model', 'permissions.defaultMode')", Required: true},
+				"value":   {Type: schema.String, Desc: "The new value. Omit to get current value."},
 			}),
 		},
-		Execute: executeConfig,
+		ValidateInput: validateConfigInput,
+		Execute:       executeConfig,
 	}
+}
+
+func validateConfigInput(input map[string]any) error {
+	setting, _ := input["setting"].(string)
+	if setting == "" {
+		// Try legacy 'key' field
+		setting, _ = input["key"].(string)
+	}
+	if strings.TrimSpace(setting) == "" {
+		return fmt.Errorf("'setting' is required")
+	}
+	return nil
 }
 
 func executeConfig(input string) (string, error) {
 	var params struct {
+		Setting string `json:"setting"`
+		Value   *json.RawMessage `json:"value,omitempty"`
+		// Legacy fields
 		Action string `json:"action"`
 		Key    string `json:"key"`
-		Value  string `json:"value"`
 	}
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
 		return "", fmt.Errorf("invalid Config input: %w", err)
 	}
 
+	// Support legacy action/key schema
+	setting := params.Setting
+	if setting == "" {
+		setting = params.Key
+	}
+
 	configDir := resolveConfigDir()
 
-	switch params.Action {
-	case "list":
+	// Legacy "list" action
+	if params.Action == "list" {
 		return listConfig(configDir)
-	case "get":
-		if params.Key == "" {
-			return "", fmt.Errorf("key is required for 'get' action")
-		}
-		return getConfig(configDir, params.Key)
-	case "set":
-		if params.Key == "" {
-			return "", fmt.Errorf("key is required for 'set' action")
-		}
-		return setConfig(configDir, params.Key, params.Value)
-	default:
-		return "", fmt.Errorf("unknown action %q (must be 'get', 'set', or 'list')", params.Action)
 	}
+
+	if setting == "" {
+		return "", fmt.Errorf("'setting' is required")
+	}
+
+	// GET operation (no value provided)
+	if params.Value == nil && params.Action != "set" {
+		val, err := getConfigValue(configDir, setting)
+		if err != nil {
+			return "", err
+		}
+		result := map[string]any{
+			"success":   true,
+			"operation": "get",
+			"setting":   setting,
+			"value":     val,
+		}
+		data, _ := json.MarshalIndent(result, "", "  ")
+		return string(data), nil
+	}
+
+	// SET operation
+	var valueStr string
+	if params.Value != nil {
+		valueStr = string(*params.Value)
+		// Unquote string values
+		var s string
+		if err := json.Unmarshal(*params.Value, &s); err == nil {
+			valueStr = s
+		}
+	}
+
+	// Validate against known settings
+	if def, known := SupportedConfigSettings[setting]; known {
+		if def.Type == "boolean" {
+			lower := strings.ToLower(strings.TrimSpace(valueStr))
+			if lower != "true" && lower != "false" {
+				return "", fmt.Errorf("%s requires true or false", setting)
+			}
+		}
+		if len(def.Options) > 0 {
+			valid := false
+			for _, opt := range def.Options {
+				if strings.EqualFold(opt, valueStr) {
+					valid = true
+					break
+				}
+			}
+			if !valid {
+				return "", fmt.Errorf("invalid value %q for %s. Options: %s", valueStr, setting, strings.Join(def.Options, ", "))
+			}
+		}
+	}
+
+	result, err := setConfigValue(configDir, setting, valueStr)
+	if err != nil {
+		return "", err
+	}
+	output := map[string]any{
+		"success":   true,
+		"operation": "set",
+		"setting":   setting,
+		"newValue":  result,
+	}
+	data, _ := json.MarshalIndent(output, "", "  ")
+	return string(data), nil
 }
 
 func resolveConfigDir() string {
-	// Prefer .eino-agent/ in CWD, fall back to ~/.eino-agent/
 	if _, err := os.Stat(".eino-agent"); err == nil {
 		return ".eino-agent"
 	}
@@ -76,8 +177,6 @@ func listConfig(configDir string) (string, error) {
 		}
 		return "", fmt.Errorf("read settings: %w", err)
 	}
-
-	// Pretty-print the JSON
 	var raw map[string]any
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return string(data), nil
@@ -86,44 +185,31 @@ func listConfig(configDir string) (string, error) {
 	return string(pretty), nil
 }
 
-func getConfig(configDir, key string) (string, error) {
+func getConfigValue(configDir, key string) (any, error) {
 	settingsPath := filepath.Join(configDir, "settings.json")
 	data, err := os.ReadFile(settingsPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", fmt.Errorf("key %q not found (no settings file)", key)
+			return nil, fmt.Errorf("key %q not found (no settings file)", key)
 		}
-		return "", fmt.Errorf("read settings: %w", err)
+		return nil, fmt.Errorf("read settings: %w", err)
 	}
-
 	var raw map[string]any
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return "", fmt.Errorf("parse settings: %w", err)
+		return nil, fmt.Errorf("parse settings: %w", err)
 	}
-
-	// Support dotted keys (e.g., "permissions.allow")
 	val := getNestedValue(raw, strings.Split(key, "."))
 	if val == nil {
-		return "", fmt.Errorf("key %q not found", key)
+		return nil, fmt.Errorf("key %q not found", key)
 	}
-
-	switch v := val.(type) {
-	case string:
-		return v, nil
-	default:
-		encoded, _ := json.MarshalIndent(v, "", "  ")
-		return string(encoded), nil
-	}
+	return val, nil
 }
 
-func setConfig(configDir, key, value string) (string, error) {
+func setConfigValue(configDir, key, value string) (any, error) {
 	settingsPath := filepath.Join(configDir, "settings.json")
-
-	// Ensure config directory exists
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
-		return "", fmt.Errorf("create config dir: %w", err)
+		return nil, fmt.Errorf("create config dir: %w", err)
 	}
-
 	var raw map[string]any
 	data, err := os.ReadFile(settingsPath)
 	if err == nil {
@@ -134,25 +220,21 @@ func setConfig(configDir, key, value string) (string, error) {
 		raw = make(map[string]any)
 	}
 
-	// Try to parse value as JSON first, fall back to string
 	var parsedValue any
 	if err := json.Unmarshal([]byte(value), &parsedValue); err != nil {
 		parsedValue = value
 	}
 
-	// Set nested value
 	setNestedValue(raw, strings.Split(key, "."), parsedValue)
 
-	// Write back
 	encoded, err := json.MarshalIndent(raw, "", "  ")
 	if err != nil {
-		return "", fmt.Errorf("encode settings: %w", err)
+		return nil, fmt.Errorf("encode settings: %w", err)
 	}
 	if err := os.WriteFile(settingsPath, encoded, 0o644); err != nil {
-		return "", fmt.Errorf("write settings: %w", err)
+		return nil, fmt.Errorf("write settings: %w", err)
 	}
-
-	return fmt.Sprintf("Set %s = %v", key, parsedValue), nil
+	return parsedValue, nil
 }
 
 func getNestedValue(m map[string]any, keys []string) any {
