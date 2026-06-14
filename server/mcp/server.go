@@ -49,7 +49,7 @@ func Serve(ctx context.Context, cfg Config) error {
 
 		// Convert InputSchema from ParamsOneOf to map[string]any.
 		if info.ParamsOneOf != nil {
-			jsonSchema, err := info.ParamsOneOf.ToJSONSchema()
+			jsonSchema, err := info.ToJSONSchema()
 			if err == nil && jsonSchema != nil {
 				data, err := json.Marshal(jsonSchema)
 				if err == nil {

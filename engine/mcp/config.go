@@ -277,20 +277,10 @@ func buildMCPConfig(file *mcpConfigFileJSON) *MCPConfig {
 		}
 
 		// Resolve args.
-		if len(srv.Args) > 0 {
-			serverCfg.Args = make([]string, len(srv.Args))
-			for i, arg := range srv.Args {
-				serverCfg.Args[i] = ResolveEnvVars(arg)
-			}
-		}
+		serverCfg.Args = resolveEnvSlice(srv.Args)
 
 		// Resolve env values.
-		if len(srv.Env) > 0 {
-			serverCfg.Env = make(map[string]string, len(srv.Env))
-			for k, v := range srv.Env {
-				serverCfg.Env[k] = ResolveEnvVars(v)
-			}
-		}
+		serverCfg.Env = resolveEnvMap(srv.Env)
 
 		// Resolve CWD.
 		if srv.CWD != "" {

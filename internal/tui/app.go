@@ -21,8 +21,6 @@ import (
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
-	"github.com/abietic/yhc/internal/tui/collapse"
-	"github.com/abietic/yhc/internal/tui/display"
 	"github.com/abietic/yhc/internal/tui/keybindings"
 	"github.com/abietic/yhc/tools"
 )
@@ -586,7 +584,7 @@ func (a *App) View() string {
 
 	var sections []string
 
-	if a.state == StateExpand {
+	if a.state == StateExpand { //nolint:staticcheck
 		// Dedicated expand view — full screen scrollable content
 		sections = append(sections, a.renderExpandView())
 	} else if a.state == StateTaskPanel {
@@ -632,7 +630,7 @@ func (a *App) View() string {
 	view := strings.Join(sections, "\n")
 
 	// Overlay dialog if in permission state
-	if a.state == StatePermission {
+	if a.state == StatePermission { //nolint:staticcheck
 		view = a.dialog.Overlay(view, a.width, a.height)
 	} else if a.state == StateResume {
 		view = a.resume.Overlay(view, a.width, a.height)
@@ -1177,21 +1175,6 @@ func (a *App) sendMessage() tea.Cmd {
 	return a.startEngineRequest(value)
 }
 
-func (a *App) submitToEngine(prompt string) tea.Cmd {
-	eng := a.engine
-	if eng == nil {
-		a.chat.AppendSystem("Error: no engine configured")
-		a.running = false
-		return nil
-	}
-	qid := a.queryID
-	ctx, cancel := contextPkg.WithCancel(contextPkg.Background())
-	a.cancelFn = cancel
-	return func() tea.Msg {
-		events, _ := eng.SubmitMessage(ctx, prompt)
-		return engineStartMsg{events: events, queryID: qid}
-	}
-}
 
 func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 	switch evt.Type {
@@ -2947,7 +2930,7 @@ func (a *App) sendShellCommand(command string) tea.Cmd {
 		} else if bash.Execute != nil {
 			result, err = bash.Execute(string(inputJSON))
 		} else {
-			err = fmt.Errorf("Bash tool is unavailable")
+			err = fmt.Errorf("bash tool is unavailable")
 		}
 		if err != nil {
 			return shellResultMsg{toolID: toolID, command: command, result: err.Error(), isError: true}
@@ -3335,38 +3318,6 @@ func (a *App) cwd() string {
 	return "."
 }
 
-// collapseNotifications uses the collapse package to group consecutive
-// background bash notifications for display in the transcript view.
-// This reduces visual noise when many background tasks complete together.
-func (a *App) shouldCollapseBackgroundNotifications() bool {
-	return !a.isVerboseMode()
-}
-
-// isVerboseMode returns true if verbose rendering is enabled (ctrl+O transcript shows all).
-func (a *App) isVerboseMode() bool {
-	return a.state == StateExpand
-}
-
-// resolveKeybinding checks the user-customizable keybinding resolver for an action.
-// Falls back to the static keymap if no custom binding matches.
-func (a *App) resolveKeybinding(msg tea.KeyMsg, contexts ...keybindings.Context) (keybindings.Action, bool) {
-	if a.keybindResolver == nil {
-		return "", false
-	}
-	return a.keybindResolver.Resolve(msg, contexts...)
-}
-
-// stripMessageDisplayTags removes system-injected XML tags from message content
-// for display purposes (titles, rewind labels, export filenames).
-func stripMessageDisplayTags(text string) string {
-	return display.StripDisplayTags(text)
-}
-
-// collapseConsecutiveNotifications groups consecutive completed-background-bash
-// notifications in the message list for condensed rendering.
-func collapseConsecutiveNotifications(items []collapse.Message, verbose bool) []collapse.Message {
-	return collapse.CollapseBackgroundBashNotifications(items, verbose)
-}
 
 // --- Expand View ---
 
@@ -3656,7 +3607,7 @@ func (a *App) renderTaskPanelEntry(t engine.AppStateTask) []string {
 	}
 
 	kindLabel := ""
-	if t.Kind == engine.AppStateTaskLocalAgent {
+	if t.Kind == engine.AppStateTaskLocalAgent { //nolint:staticcheck
 		kindLabel = a.styles.Subtle.Render("[agent] ")
 	} else if t.Kind == engine.AppStateTaskLocalTask {
 		kindLabel = a.styles.Subtle.Render("[task] ")

@@ -1024,12 +1024,6 @@ func (r *AgentRunner) Cleanup(maxAge time.Duration) {
 	}
 }
 
-func (r *AgentRunner) agentOutputPath(agentID string) string {
-	r.mu.RLock()
-	outputDir := r.outputDir
-	r.mu.RUnlock()
-	return filepath.Join(outputDir, agentID+".out")
-}
 
 func (r *AgentRunner) agentOutputPathLocked(agentID string) string {
 	return filepath.Join(r.outputDir, agentID+".out")
@@ -1194,7 +1188,7 @@ func buildAgentProgressEventLocked(agent *RunningAgent, now time.Time) AgentProg
 func buildAgentNotificationLocked(agent *RunningAgent) AgentNotification {
 	status := notificationStatus(agent.Status)
 	summary := fmt.Sprintf("Agent %q completed", agent.Description)
-	if status == "failed" {
+	if status == "failed" { //nolint:staticcheck
 		errorText := "Unknown error"
 		if agent.Error != nil {
 			errorText = agent.Error.Error()
@@ -1206,22 +1200,22 @@ func buildAgentNotificationLocked(agent *RunningAgent) AgentNotification {
 
 	var sb strings.Builder
 	sb.WriteString("<task-notification>\n")
-	sb.WriteString(fmt.Sprintf("<task-id>%s</task-id>\n", agent.ID))
+	fmt.Fprintf(&sb, "<task-id>%s</task-id>\n", agent.ID)
 	if agent.ToolUseID != "" {
-		sb.WriteString(fmt.Sprintf("<tool-use-id>%s</tool-use-id>\n", agent.ToolUseID))
+		fmt.Fprintf(&sb, "<tool-use-id>%s</tool-use-id>\n", agent.ToolUseID)
 	}
-	sb.WriteString(fmt.Sprintf("<output-file>%s</output-file>\n", agent.OutputFile))
-	sb.WriteString(fmt.Sprintf("<status>%s</status>\n", status))
-	sb.WriteString(fmt.Sprintf("<summary>%s</summary>", summary))
+	fmt.Fprintf(&sb, "<output-file>%s</output-file>\n", agent.OutputFile)
+	fmt.Fprintf(&sb, "<status>%s</status>\n", status)
+	fmt.Fprintf(&sb, "<summary>%s</summary>", summary)
 	if agent.Result != "" {
-		sb.WriteString(fmt.Sprintf("\n<result>%s</result>", agent.Result))
+		fmt.Fprintf(&sb, "\n<result>%s</result>", agent.Result)
 	}
 	if agent.Progress.TokenCount > 0 || agent.Progress.ToolUseCount > 0 || !agent.StartedAt.IsZero() {
 		durationMs := int64(0)
 		if !agent.StartedAt.IsZero() && !agent.CompletedAt.IsZero() {
 			durationMs = agent.CompletedAt.Sub(agent.StartedAt).Milliseconds()
 		}
-		sb.WriteString(fmt.Sprintf("\n<usage><total_tokens>%d</total_tokens><tool_uses>%d</tool_uses><duration_ms>%d</duration_ms></usage>", agent.Progress.TokenCount, agent.Progress.ToolUseCount, durationMs))
+		fmt.Fprintf(&sb, "\n<usage><total_tokens>%d</total_tokens><tool_uses>%d</tool_uses><duration_ms>%d</duration_ms></usage>", agent.Progress.TokenCount, agent.Progress.ToolUseCount, durationMs)
 	}
 	sb.WriteString("\n</task-notification>")
 

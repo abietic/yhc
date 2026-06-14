@@ -33,6 +33,10 @@ var debugEventValidator *EventOrderValidator
 // Returns a Terminal when the loop ends.
 // Mirrors query.ts:219-239.
 func Query(ctx context.Context, params QueryParams, yieldFn func(QueryEvent)) Terminal {
+	if params.MaxTurns != nil && *params.MaxTurns < 0 {
+		panic("engine: MaxTurns must be zero (unlimited) or positive")
+	}
+
 	deps := params.Deps
 	defaults := defaultDeps()
 	if deps == nil {
@@ -343,11 +347,11 @@ func queryLoop(
 				if !hasAttemptedReactiveCompact {
 					reactiveResult := compact.TryReactiveCompact(messagesForQuery, string(querySource), "blocking_limit")
 					if reactiveResult != nil && len(reactiveResult.Messages) > 0 {
-						messagesForQuery = reactiveResult.Messages
+						messagesForQuery = reactiveResult.Messages //nolint:ineffassign,staticcheck // preserved via state.Messages
 						state.Messages = reactiveResult.Messages
 						state.HasAttemptedReactiveCompact = true
 						state.Transition = ContinueReactiveCompactRetry
-						hasAttemptedReactiveCompact = true
+						hasAttemptedReactiveCompact = true //nolint:ineffassign // preserved via state
 						continue
 					}
 				}
@@ -1639,7 +1643,15 @@ func normalizeMessagesForAPI(messages []*schema.Message) []*schema.Message {
 			continue
 		}
 
-		// Step 4: Filter empty-content assistant messages (orphaned thinking-only
+		// Step 4: Filter assistant messages with no Content and no ToolCalls.
+		// These are orphaned thinking-only messages left by compaction,
+		// fallback retry, or stream interruptions. An assistant message
+		// with only ReasoningContent is illegal for the API — stripping
+		// reasoning in Step 7 would leave an empty message that causes:
+		// "Invalid assistant message: content or tool_calls must be set".
+		if msg.Role == schema.Assistant && msg.Content == "" && len(msg.ToolCalls) == 0 {
+			continue
+		}
 		// messages left by compaction or fallback retry).
 		if msg.Role == schema.Assistant && msg.Content == "" && msg.ReasoningContent == "" && len(msg.ToolCalls) == 0 {
 			continue

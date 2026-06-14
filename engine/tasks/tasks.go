@@ -319,7 +319,7 @@ func (t *BaseTask) AppendOutput(data []byte) error {
 	if err != nil {
 		return fmt.Errorf("open output file: %w", err)
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck
 	n, err := f.Write(data)
 	t.outputOffset += int64(n)
 	if err != nil {
@@ -479,7 +479,7 @@ func (t *ShellTask) Start(ctx context.Context) error {
 	t.mu.Unlock()
 
 	go func() {
-		execCtx := ctx
+		var execCtx context.Context
 		var cancelTimeout context.CancelFunc
 		if t.Timeout > 0 {
 			execCtx, cancelTimeout = context.WithTimeout(ctx, t.Timeout)

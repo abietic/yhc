@@ -26,7 +26,6 @@ type SessionMemoryService struct {
 	updateThreshold int
 	initialized     bool
 	lastContent     string
-	cancel          context.CancelFunc
 }
 
 // NewSessionMemoryService creates a session memory service.
@@ -93,9 +92,9 @@ Keep it concise (5-15 lines). Update previous notes if provided.`
 	s.mu.Unlock()
 
 	if s.memoryDir != "" {
-		os.MkdirAll(s.memoryDir, 0755)
+		_ = os.MkdirAll(s.memoryDir, 0755)
 		path := filepath.Join(s.memoryDir, "session-memory-"+s.sessionID+".md")
-		os.WriteFile(path, []byte(result), 0644)
+		_ = os.WriteFile(path, []byte(result), 0644)
 	}
 }
 
@@ -147,14 +146,14 @@ Return a concise list of key-value learnings. If nothing notable, return empty.`
 	}
 
 	if s.memoryDir != "" {
-		os.MkdirAll(s.memoryDir, 0755)
+		_ = os.MkdirAll(s.memoryDir, 0755)
 		path := filepath.Join(s.memoryDir, "auto-"+time.Now().Format("2006-01-02")+".md")
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		f.WriteString("\n---\n" + result + "\n")
+		defer f.Close() //nolint:errcheck
+		_, _ = f.WriteString("\n---\n" + result + "\n")
 	}
 	return nil
 }
@@ -227,9 +226,9 @@ Remove duplicates and outdated information.`
 	s.mu.Unlock()
 
 	if s.memoryDir != "" && strings.TrimSpace(result) != "" {
-		os.MkdirAll(s.memoryDir, 0755)
+		_ = os.MkdirAll(s.memoryDir, 0755)
 		path := filepath.Join(s.memoryDir, "consolidated-"+time.Now().Format("2006-01-02")+".md")
-		os.WriteFile(path, []byte(result), 0644)
+		_ = os.WriteFile(path, []byte(result), 0644)
 	}
 	return nil
 }
