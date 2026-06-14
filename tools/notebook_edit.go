@@ -212,10 +212,6 @@ func sourceToLines(source string) []string {
 	return result
 }
 
-// linesToSource joins notebook source lines into a single string.
-func linesToSource(lines []string) string {
-	return strings.Join(lines, "")
-}
 
 // isValidCellType checks whether the given cell type is valid.
 func isValidCellType(ct string) bool {

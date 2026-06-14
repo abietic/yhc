@@ -206,36 +206,6 @@ func TestQueryContextModifierPropagatesFromToolOutcome(t *testing.T) {
 	}
 }
 
-// memPrefetchModel issues one tool call then completes — used to test memory prefetch injection.
-type memPrefetchModel struct {
-	callCount int
-}
-
-func (m *memPrefetchModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
-	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
-}
-
-func (m *memPrefetchModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	m.callCount++
-	if m.callCount == 1 {
-		return schema.StreamReaderFromArray([]*schema.Message{{
-			Role: schema.Assistant,
-			ToolCalls: []schema.ToolCall{{
-				ID:   "call_mem",
-				Type: "function",
-				Function: schema.FunctionCall{
-					Name:      "Read",
-					Arguments: `{"file_path":"/tmp/test"}`,
-				},
-			}},
-		}}), nil
-	}
-	return schema.StreamReaderFromArray([]*schema.Message{{
-		Role:    schema.Assistant,
-		Content: "done",
-	}}), nil
-}
-
 func TestQueryToolUseSummaryAsyncResolvedOnNextTurn(t *testing.T) {
 	ctx := context.Background()
 	// Use a model that does 2 tool-use turns

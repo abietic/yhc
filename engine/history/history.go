@@ -21,8 +21,6 @@ const (
 	MaxPastedContentLength   = 1024
 	historyFileName          = "history.jsonl"
 	pasteStoreDir            = "paste-store"
-	flushRetryMax            = 5
-	flushRetryDelay          = 500 * time.Millisecond
 	lockStaleTimeout         = 10 * time.Second
 )
 
@@ -132,8 +130,6 @@ type Manager struct {
 	pendingEntries    []*logEntry
 	lastAddedEntry    *logEntry
 	skippedTimestamps map[int64]bool
-	flushing          bool
-	cleanupDone       bool
 }
 
 // NewManager creates a history manager.
@@ -329,35 +325,6 @@ func (m *Manager) Flush() error {
 	return m.writeEntries(entries)
 }
 
-func (m *Manager) flush(retries int) {
-	m.mu.Lock()
-	if m.flushing || len(m.pendingEntries) == 0 || retries > flushRetryMax {
-		m.mu.Unlock()
-		return
-	}
-	m.flushing = true
-	entries := m.pendingEntries
-	m.pendingEntries = nil
-	m.mu.Unlock()
-
-	err := m.writeEntries(entries)
-
-	m.mu.Lock()
-	m.flushing = false
-	hasMore := len(m.pendingEntries) > 0
-	m.mu.Unlock()
-
-	if err != nil || hasMore {
-		if err != nil {
-			m.mu.Lock()
-			m.pendingEntries = append(entries, m.pendingEntries...)
-			m.mu.Unlock()
-		}
-		time.Sleep(flushRetryDelay)
-		m.flush(retries + 1)
-	}
-}
-
 func (m *Manager) writeEntries(entries []*logEntry) error {
 	path := m.historyPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -375,15 +342,15 @@ func (m *Manager) writeEntries(entries []*logEntry) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck
 
 	for _, e := range entries {
 		data, err := json.Marshal(e)
 		if err != nil {
 			continue
 		}
-		f.Write(data)
-		f.Write([]byte("\n"))
+		_, _ = f.Write(data)
+		_, _ = f.Write([]byte("\n"))
 	}
 	return nil
 }
@@ -397,7 +364,7 @@ func (m *Manager) readLogEntries() ([]*logEntry, error) {
 		}
 		return nil, err
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck
 
 	var all []*logEntry
 	scanner := bufio.NewScanner(f)
@@ -467,9 +434,9 @@ func hashPastedText(text string) string {
 
 func (m *Manager) storePastedText(hash, content string) {
 	dir := m.pasteStorePath()
-	os.MkdirAll(dir, 0700)
+	_ = os.MkdirAll(dir, 0700)
 	path := filepath.Join(dir, hash)
-	os.WriteFile(path, []byte(content), 0600)
+	_ = os.WriteFile(path, []byte(content), 0600)
 }
 
 func (m *Manager) retrievePastedText(hash string) (string, error) {
@@ -487,9 +454,9 @@ func acquireFileLock(lockPath string, staleTimeout time.Duration) (func(), error
 	for retries := 0; retries < 3; retries++ {
 		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err == nil {
-			f.Write([]byte(fmt.Sprintf("%d", os.Getpid())))
-			f.Close()
-			return func() { os.Remove(lockPath) }, nil
+			_, _ = fmt.Fprintf(f, "%d", os.Getpid())
+			_ = f.Close()
+			return func() { _ = os.Remove(lockPath) }, nil
 		}
 		if !os.IsExist(err) {
 			return nil, err
@@ -499,16 +466,16 @@ func acquireFileLock(lockPath string, staleTimeout time.Duration) (func(), error
 			continue
 		}
 		if time.Since(info.ModTime()) > staleTimeout {
-			os.Remove(lockPath)
+			_ = os.Remove(lockPath)
 			continue
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	os.Remove(lockPath)
+	_ = os.Remove(lockPath)
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return func() {}, nil
 	}
-	f.Close()
-	return func() { os.Remove(lockPath) }, nil
+	_ = f.Close()
+	return func() { _ = os.Remove(lockPath) }, nil
 }

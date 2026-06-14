@@ -237,25 +237,6 @@ func (e *StreamingToolExecutor) collectReadyResultsLocked(stopOnPending bool) []
 	return results
 }
 
-func (e *StreamingToolExecutor) synthesizePendingLocked(message string) {
-	for _, tracked := range e.tools {
-		if tracked == nil || tracked.Status == toolStatusYielded || tracked.Result != nil {
-			continue
-		}
-		toolName := ""
-		toolCallID := tracked.ID
-		if tracked.ToolCall != nil {
-			toolName = tracked.ToolCall.Function.Name
-			if tracked.ToolCall.ID != "" {
-				toolCallID = tracked.ToolCall.ID
-			}
-		}
-		tracked.Result = newToolResult(toolCallID, toolName, message, true)
-		tracked.Status = toolStatusCompleted
-	}
-	e.cond.Broadcast()
-}
-
 // synthesizeCancelBehaviorLocked synthesizes interrupt results only for tools
 // whose interrupt behavior is "cancel" (or when no behavior lookup is configured).
 // Tools with "block" behavior are left to complete naturally.
@@ -316,8 +297,8 @@ func (e *StreamingToolExecutor) toolConcurrencySafe(toolCall *schema.ToolCall) b
 		return false
 	}
 	defer func() {
-		if recover() != nil {
-			// caller falls back to false via named return in wrapper below
+		if recover() != nil { //nolint:staticcheck // intentional empty recover
+			// intentionally empty: caller falls back to false via named return
 		}
 	}()
 	return e.isSafe(toolCall)

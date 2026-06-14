@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -241,30 +240,4 @@ func extractHost(rawURL string) string {
 		return url
 	}
 	return host
-}
-
-// extractHostPort parses "host:port" from a URL, needed for reconnecting
-// to the validated IP.
-func extractHostPort(rawURL string) (string, string) {
-	url := rawURL
-	if idx := strings.Index(url, "://"); idx >= 0 {
-		url = url[idx+3:]
-	}
-	if idx := strings.IndexAny(url, "/?#"); idx >= 0 {
-		url = url[:idx]
-	}
-	if idx := strings.LastIndex(url, "@"); idx >= 0 {
-		url = url[idx+1:]
-	}
-	host, port, err := net.SplitHostPort(url)
-	if err != nil {
-		return url, ""
-	}
-	return host, port
-}
-
-// Helper to parse port string
-func parsePort(s string) int {
-	n, _ := strconv.Atoi(s)
-	return n
 }

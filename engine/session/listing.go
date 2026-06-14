@@ -344,7 +344,7 @@ func ReadSessionLite(filePath string) (*SessionInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck
 
 	stat, err := f.Stat()
 	if err != nil {
@@ -716,14 +716,6 @@ func djb2Hash(s string) uint32 {
 	return hash
 }
 
-// isValidUUID checks if a string looks like a valid UUID (v4 format).
-var uuidRegex = regexp.MustCompile(
-	`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`,
-)
-
-func isValidUUID(s string) bool {
-	return uuidRegex.MatchString(strings.ToLower(s))
-}
 
 // nonAlphanumericRe matches any character that is not alphanumeric.
 var nonAlphanumericRe = regexp.MustCompile(`[^a-zA-Z0-9]`)

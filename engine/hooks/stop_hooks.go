@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cloudwego/eino/schema"
@@ -19,9 +20,11 @@ import (
 // extraction when nil.
 // ---------------------------------------------------------------------------
 
-// MemoryExtractModelFn takes context, a prompt, and returns the model response.
-// Set at startup to avoid circular imports.
-var MemoryExtractModelFn func(ctx context.Context, prompt string) (string, error)
+// MemoryExtractModelFunc takes context and a prompt and returns the model response.
+type MemoryExtractModelFunc func(ctx context.Context, prompt string) (string, error)
+
+// MemoryExtractModelFn is retained for compatibility with direct configuration.
+var MemoryExtractModelFn MemoryExtractModelFunc
 
 // memoryExtractionPrompt is sent to the model for LLM-powered memory extraction.
 const memoryExtractionPrompt = `Extract key facts, decisions, and important context from this conversation turn that should be remembered for future sessions.
@@ -146,8 +149,9 @@ func RunStopHooks(ctx context.Context, hookCtx *StopHookContext) (*RunStopHooksR
 	result.MemoryEntries = ExtractMemoriesFromTurn(hookCtx.Messages)
 
 	// 1b. If LLM extraction is available, fire it in background to supplement.
-	if MemoryExtractModelFn != nil && len(hookCtx.Messages) > 0 {
-		go extractMemoriesWithLLM(hookCtx.Messages, hookCtx.SessionID)
+	extractFn, storeFn := memoryHooks()
+	if extractFn != nil && len(hookCtx.Messages) > 0 {
+		go extractMemoriesWithLLM(hookCtx.Messages, hookCtx.SessionID, extractFn, storeFn)
 	}
 
 	// 2. Determine if continuation is warranted.
@@ -309,8 +313,8 @@ func ExtractMemoriesFromTurn(messages []*schema.Message) []MemoryEntry {
 // extractMemoriesWithLLM uses the configured model to extract higher-quality
 // memories from the turn. Runs as a fire-and-forget goroutine — does not block
 // the main loop. Results are stored via LLMMemoryStoreFn if set.
-func extractMemoriesWithLLM(messages []*schema.Message, sessionID string) {
-	if MemoryExtractModelFn == nil {
+func extractMemoriesWithLLM(messages []*schema.Message, sessionID string, extractFn MemoryExtractModelFunc, storeFn LLMMemoryStoreFunc) {
+	if extractFn == nil {
 		return
 	}
 
@@ -363,7 +367,7 @@ func extractMemoriesWithLLM(messages []*schema.Message, sessionID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	response, err := MemoryExtractModelFn(ctx, prompt)
+	response, err := extractFn(ctx, prompt)
 	if err != nil || response == "" {
 		return
 	}
@@ -386,14 +390,33 @@ func extractMemoriesWithLLM(messages []*schema.Message, sessionID string) {
 	}
 
 	// Store via the callback if configured.
-	if LLMMemoryStoreFn != nil && len(entries) > 0 {
-		LLMMemoryStoreFn(sessionID, entries)
+	if storeFn != nil && len(entries) > 0 {
+		storeFn(sessionID, entries)
 	}
 }
 
-// LLMMemoryStoreFn is called to persist LLM-extracted memories.
-// Set at startup alongside MemoryExtractModelFn.
-var LLMMemoryStoreFn func(sessionID string, entries []MemoryEntry)
+// LLMMemoryStoreFunc persists LLM-extracted memories.
+type LLMMemoryStoreFunc func(sessionID string, entries []MemoryEntry)
+
+var memoryHooksMu sync.RWMutex
+
+// LLMMemoryStoreFn is retained for compatibility with callers that configure
+// hooks directly. Engine wiring uses SetMemoryHooks for race-free updates.
+var LLMMemoryStoreFn LLMMemoryStoreFunc
+
+// SetMemoryHooks atomically replaces the extraction and storage callback pair.
+func SetMemoryHooks(extractFn MemoryExtractModelFunc, storeFn LLMMemoryStoreFunc) {
+	memoryHooksMu.Lock()
+	MemoryExtractModelFn = extractFn
+	LLMMemoryStoreFn = storeFn
+	memoryHooksMu.Unlock()
+}
+
+func memoryHooks() (MemoryExtractModelFunc, LLMMemoryStoreFunc) {
+	memoryHooksMu.RLock()
+	defer memoryHooksMu.RUnlock()
+	return MemoryExtractModelFn, LLMMemoryStoreFn
+}
 
 // ---------------------------------------------------------------------------
 // Helper functions
@@ -424,7 +447,6 @@ func extractFilePaths(args string) []string {
 }
 
 // testResultPattern matches common test result summaries.
-var testResultPattern = regexp.MustCompile(`(?m)(?:PASS|FAIL|ok|---\s+(?:PASS|FAIL)).*?(?:\d+\s+(?:passed|failed|tests?))`)
 
 // testPassPattern matches passing test output.
 var testPassPattern = regexp.MustCompile(`(?m)(?:PASS|ok\s+\S+|(\d+)\s+passed)`)
@@ -674,7 +696,7 @@ func buildDreamPrompt(hookCtx *StopHookContext) string {
 		case schema.User:
 			content := truncateContent(msg.Content, 300)
 			if content != "" {
-				sb.WriteString(fmt.Sprintf("User: %s\n\n", content))
+				fmt.Fprintf(&sb, "User: %s\n\n", content)
 			}
 		case schema.Assistant:
 			content := msg.Content
@@ -689,12 +711,12 @@ func buildDreamPrompt(hookCtx *StopHookContext) string {
 			}
 			content = truncateContent(content, 300)
 			if content != "" {
-				sb.WriteString(fmt.Sprintf("Assistant: %s\n\n", content))
+				fmt.Fprintf(&sb, "Assistant: %s\n\n", content)
 			}
 		case schema.Tool:
 			content := truncateContent(msg.Content, 150)
 			if content != "" {
-				sb.WriteString(fmt.Sprintf("Tool(%s): %s\n\n", msg.ToolName, content))
+				fmt.Fprintf(&sb, "Tool(%s): %s\n\n", msg.ToolName, content)
 			}
 		}
 	}

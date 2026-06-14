@@ -10,7 +10,6 @@ const defaultIdleThreshold = 5 * time.Minute
 
 // idleReturnDuration is how long the "welcome back" toast stays visible.
 // Shorter than normal toasts since it's purely informational.
-const idleReturnDuration = 3 * time.Second
 
 // idleTracker manages idle-state detection and the return notification.
 // It records the last time the user pressed a key and, when input resumes

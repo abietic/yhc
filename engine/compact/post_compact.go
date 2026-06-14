@@ -164,10 +164,6 @@ var fileArgPathRe = regexp.MustCompile(`"(?:file_path|path|filename|file|old_str
 // This identifies the "active working set" of files the model was operating on.
 // Mirrors the file-state tracking in the reference createPostCompactFileAttachments.
 func ExtractActiveFiles(messages []*schema.Message) []string {
-	type fileRef struct {
-		path  string
-		index int // position in messages (higher = more recent)
-	}
 
 	pathIndex := make(map[string]int) // path → most recent index
 

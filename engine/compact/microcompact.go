@@ -1,7 +1,6 @@
 package compact
 
 import (
-	"encoding/json"
 	"os"
 	"regexp"
 	"strconv"
@@ -534,104 +533,4 @@ func TimeBasedMicrocompact(messages []*schema.Message, querySource string) *Micr
 		TokensFreed: tokensSaved,
 		Applied:     true,
 	}
-}
-
-// extractToolCallIDFromToolResult tries to get a tool_call_id from a tool result
-// message. In the TS reference, tool results have a tool_use_id field.
-func extractToolCallIDFromToolResult(msg *schema.Message) string {
-	if msg.ToolCallID != "" {
-		return msg.ToolCallID
-	}
-	if msg.Extra == nil {
-		return ""
-	}
-	if id, ok := msg.Extra["tool_use_id"].(string); ok {
-		return id
-	}
-	if id, ok := msg.Extra["tool_call_id"].(string); ok {
-		return id
-	}
-	return ""
-}
-
-// extractToolName extracts the tool name from a tool_result message's Extra
-// metadata or from a preceding assistant tool_call.
-func extractToolName(msg *schema.Message) string {
-	if msg.Extra == nil {
-		return ""
-	}
-	if name, ok := msg.Extra["tool_name"].(string); ok {
-		return name
-	}
-	return ""
-}
-
-// findToolCallName searches messages for the tool_call with the given ID
-// and returns its function name.
-func findToolCallName(messages []*schema.Message, toolCallID string) string {
-	if toolCallID == "" {
-		return ""
-	}
-	for _, msg := range messages {
-		if msg == nil || msg.Role != schema.Assistant {
-			continue
-		}
-		for _, tc := range msg.ToolCalls {
-			if tc.ID == toolCallID {
-				return tc.Function.Name
-			}
-		}
-	}
-	return ""
-}
-
-// parseToolCallIDsFromAssistant extracts all tool_call IDs from assistant
-// messages that reference compactable tools. Used for batch lookups.
-func parseToolCallIDsFromAssistant(messages []*schema.Message) map[string]string {
-	result := make(map[string]string)
-	for _, msg := range messages {
-		if msg == nil || msg.Role != schema.Assistant {
-			continue
-		}
-		for _, tc := range msg.ToolCalls {
-			result[tc.ID] = tc.Function.Name
-		}
-	}
-	return result
-}
-
-// isCompactableToolResult checks whether a tool result message's corresponding
-// tool_call is for a compactable tool. Uses Extra metadata first, falls back
-// to searching messages for the tool_call ID.
-func isCompactableToolResult(msg *schema.Message, toolNamesByID map[string]string) bool {
-	if msg.Role != schema.Tool {
-		return false
-	}
-	toolCallID := extractToolCallIDFromToolResult(msg)
-	if toolCallID == "" {
-		return false
-	}
-	name, ok := toolNamesByID[toolCallID]
-	if !ok {
-		// Also check Extra.
-		name = extractToolName(msg)
-	}
-	return compactableTools[name]
-}
-
-// parseJSONToolInput tries to parse JSON input and extract a field value.
-func parseJSONToolInput(input string, field string) string {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(input), &m); err != nil {
-		return ""
-	}
-	raw, ok := m[field]
-	if !ok {
-		return ""
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return ""
-	}
-	return s
 }

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 )
 
 // PromptSuggestionModelFn generates prompt suggestions.
@@ -297,19 +296,4 @@ func (p *PromptSuggestionService) AbortSpeculation() {
 		p.speculativeCancel = nil
 	}
 	p.speculativeResult = ""
-}
-
-// countWords counts whitespace-separated words.
-func countWords(s string) int {
-	count := 0
-	inWord := false
-	for _, r := range s {
-		if unicode.IsSpace(r) {
-			inWord = false
-		} else if !inWord {
-			inWord = true
-			count++
-		}
-	}
-	return count
 }

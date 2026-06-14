@@ -23,7 +23,6 @@ const (
 	WizardStepReview                              // Step 5: Review and confirm
 )
 
-const wizardTotalSteps = 5
 
 // AgentWizardMode distinguishes create from edit.
 type AgentWizardMode int
@@ -546,13 +545,13 @@ func SaveAgentDefinition(result *AgentWizardResult) (string, error) {
 	// Build the markdown content with YAML frontmatter
 	var sb strings.Builder
 	sb.WriteString("---\n")
-	sb.WriteString(fmt.Sprintf("name: %s\n", result.Name))
-	sb.WriteString(fmt.Sprintf("description: %s\n", result.Description))
+	fmt.Fprintf(&sb, "name: %s\n", result.Name)
+	fmt.Fprintf(&sb, "description: %s\n", result.Description)
 	if result.Model != "" {
-		sb.WriteString(fmt.Sprintf("model: %s\n", result.Model))
+		fmt.Fprintf(&sb, "model: %s\n", result.Model)
 	}
 	if len(result.Tools) > 0 {
-		sb.WriteString(fmt.Sprintf("tools: %s\n", strings.Join(result.Tools, ", ")))
+		fmt.Fprintf(&sb, "tools: %s\n", strings.Join(result.Tools, ", "))
 	}
 	sb.WriteString("---\n\n")
 	sb.WriteString(result.Instructions)
