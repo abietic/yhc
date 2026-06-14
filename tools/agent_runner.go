@@ -152,7 +152,7 @@ type RunningAgent struct {
 	Options             AgentExecOptions
 	cancel              context.CancelFunc
 	runGeneration       int64
-	mu                  sync.Mutex
+	mu                  *sync.Mutex
 }
 
 type persistedAgentMetadata struct {
@@ -261,7 +261,7 @@ func (r *AgentRunner) GetAgentSnapshot(id string) (RunningAgent, bool) {
 	snapshot.PendingMessages = cloneMessagePayloads(agent.PendingMessages)
 	snapshot.PendingMessageCount = len(snapshot.PendingMessages)
 	snapshot.cancel = nil
-	snapshot.mu = sync.Mutex{}
+	snapshot.mu = nil
 	return snapshot, true
 }
 
@@ -388,6 +388,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		Options:       storedOpts,
 		cancel:        cancel,
 		runGeneration: 1,
+		mu:            &sync.Mutex{},
 	}
 
 	r.activeAgents[agentID] = running
@@ -755,6 +756,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 		Options:       storedOpts,
 		cancel:        cancel,
 		runGeneration: 1,
+		mu:            &sync.Mutex{},
 	}
 	r.activeAgents[agentID] = running
 	delete(r.evictedAgents, agentID)

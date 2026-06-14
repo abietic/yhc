@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -30,6 +31,7 @@ func TestRuntimeTaskSnapshotListsBoundedAgentAndLocalTaskState(t *testing.T) {
 		StartedAt:           started,
 		OutputFile:          "/tmp/agent-1.out",
 		PendingMessageCount: 2,
+		mu:                  &sync.Mutex{},
 		Progress: AgentProgress{
 			ToolUseCount: 3,
 			TokenCount:   42,
