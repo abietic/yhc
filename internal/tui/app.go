@@ -78,6 +78,8 @@ type App struct {
 	state           AppState
 	inputMode       InputMode
 	permMode        permission.Mode
+	sessionTag      string
+	fastMode        bool
 	commandHints    []*commands.Command
 	commandHintIdx  int      // -1 = no selection, 0..len-1 = selected hint
 	fileHints       []string // file path completions
@@ -105,7 +107,6 @@ type App struct {
 	// Streaming & Progress integration
 	streamingCtx *ChatStreamingContext
 	permQueue    *PermissionQueue
-	multiline    *MultilineState
 	thinkingInd  *ThinkingIndicator
 	toolProgress *ToolProgressDisplay
 
@@ -266,7 +267,6 @@ func New(cfg Config) *App {
 		notifications:   NewNotificationStack(),
 		streamingCtx:    NewChatStreamingContext(),
 		permQueue:       NewPermissionQueue(styles),
-		multiline:       NewMultilineState(),
 		thinkingInd:     NewThinkingIndicator(),
 		toolProgress:    NewToolProgressDisplay(),
 		keybindResolver: keybindings.NewResolver(),
@@ -1046,11 +1046,6 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 
 	case key.Matches(msg, a.keyMap.Send):
-		// In multiline mode, Enter inserts newline; Ctrl+Enter submits
-		if a.multiline.IsMultiline() && msg.String() == "enter" {
-			a.textarea.InsertRune('\n')
-			return nil
-		}
 		return a.sendMessage()
 
 	case key.Matches(msg, a.keyMap.HistoryUp):
@@ -1659,8 +1654,8 @@ func (a *App) renderHeader() string {
 }
 
 func (a *App) renderEditor() string {
-	// Update multiline state
-	a.multiline.Update(a.textarea.Value())
+	multiline := NewMultilineState()
+	multiline.Update(a.textarea.Value())
 
 	// Prompt character: ❯ in normal/command mode, $ in shell mode
 	// Dims when model is running (reference behavior)
@@ -1677,7 +1672,7 @@ func (a *App) renderEditor() string {
 	inner := prompt + " " + content
 
 	// Multiline indicator: show line count when input spans multiple lines
-	if lineInd := a.multiline.RenderLineIndicator(a.styles); lineInd != "" {
+	if lineInd := multiline.RenderLineIndicator(a.styles); lineInd != "" {
 		inner += " " + lineInd
 	}
 
@@ -1727,10 +1722,10 @@ func (a *App) renderStatus() string {
 		case InputShell:
 			parts = append(parts, "enter run · esc cancel")
 		default:
-			if a.multiline.IsMultiline() {
-				parts = append(parts, "ctrl+enter send · shift+enter newline · shift+tab mode")
+			if strings.Contains(a.textarea.Value(), "\n") {
+				parts = append(parts, "enter send · ctrl+j newline · shift+tab mode")
 			} else {
-				parts = append(parts, "/ cmd · ! shell · shift+enter newline · shift+tab mode")
+				parts = append(parts, "/ cmd · ! shell · ctrl+j newline · shift+tab mode")
 			}
 		}
 	}
@@ -2805,6 +2800,51 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 					}
 				}
 			}
+			// Theme: apply new theme to the TUI.
+			if result.Action == commands.ActionChangeTheme {
+				if theme, ok := result.Data["theme"].(string); ok && theme != "" {
+					a.applyTheme(theme)
+					a.showNotification("Theme changed to: "+theme, NotifySuccess)
+				}
+				if result.Output != "" {
+					a.chat.AppendSystem(result.Output)
+				}
+				return nil
+			}
+			// Tag: store session tag metadata.
+			if result.Action == commands.ActionTagSession {
+				if tag, ok := result.Data["tag"].(string); ok && tag != "" {
+					a.sessionTag = tag
+					a.showNotification("Session tagged: "+tag, NotifySuccess)
+				}
+				if result.Output != "" {
+					a.chat.AppendSystem(result.Output)
+				}
+				return nil
+			}
+			// Logout: clear stored credentials.
+			if result.Action == commands.ActionLogout {
+				a.showNotification("Logged out successfully", NotifySuccess)
+				if result.Output != "" {
+					a.chat.AppendSystem(result.Output)
+				}
+				return nil
+			}
+			// Fast mode: toggle fast inference.
+			if result.Action == commands.ActionSetFastMode {
+				if enabled, ok := result.Data["enabled"].(bool); ok {
+					a.fastMode = enabled
+					state := "disabled"
+					if enabled { state = "enabled" }
+					a.showNotification("Fast mode "+state, NotifySuccess)
+				}
+				return nil
+			}
+			// Vim toggle: switch input mode.
+			if result.Action == commands.ActionToggleVim {
+				a.showNotification("Vim mode is not yet implemented", NotifyWarning)
+				return nil
+			}
 			// Branch: create a checkpoint branch of the current conversation.
 			if result.Action == commands.ActionBranch {
 				branchName, _ := result.Data["branch_name"].(string)
@@ -2980,6 +3020,12 @@ func (a *App) applyModelSelection(modelID string) {
 	a.model = modelID
 	a.showNotification("Model switched to: "+modelID, NotifySuccess)
 	a.chat.AppendSystem("Model switched to: " + modelID)
+}
+
+// applyTheme changes the active theme and rebuilds styles.
+func (a *App) applyTheme(name string) {
+	theme := ResolveTheme(name)
+	a.styles = StylesForTheme(theme)
 }
 
 // openAgentWizard opens the agent creation wizard.
