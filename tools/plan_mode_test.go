@@ -124,11 +124,169 @@ func TestExitPlanModeWithAllowedPrompts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(result, "Allowed Actions") {
-		t.Errorf("result should contain allowed actions section")
+	if !strings.Contains(result, "Granted Permissions") {
+		t.Errorf("result should contain granted permissions section, got %q", result)
 	}
 	if !strings.Contains(result, "run tests") {
 		t.Errorf("result should contain the allowed prompt")
+	}
+}
+
+func TestExitPlanModeValidateInput(t *testing.T) {
+	tool := ExitPlanModeTool()
+
+	// Valid empty input
+	if err := tool.ValidateInput(map[string]any{}); err != nil {
+		t.Errorf("empty input should be valid: %v", err)
+	}
+
+	// Valid allowedPrompts
+	validInput := map[string]any{
+		"allowedPrompts": []any{
+			map[string]any{"tool": "Bash", "prompt": "run tests"},
+		},
+	}
+	if err := tool.ValidateInput(validInput); err != nil {
+		t.Errorf("valid allowedPrompts should pass: %v", err)
+	}
+
+	// Invalid: missing tool field
+	invalidInput := map[string]any{
+		"allowedPrompts": []any{
+			map[string]any{"tool": "", "prompt": "run tests"},
+		},
+	}
+	if err := tool.ValidateInput(invalidInput); err == nil {
+		t.Error("allowedPrompts with empty tool should fail validation")
+	}
+
+	// Invalid: missing prompt field
+	invalidInput2 := map[string]any{
+		"allowedPrompts": []any{
+			map[string]any{"tool": "Bash", "prompt": ""},
+		},
+	}
+	if err := tool.ValidateInput(invalidInput2); err == nil {
+		t.Error("allowedPrompts with empty prompt should fail validation")
+	}
+}
+
+func TestExitPlanModeTeammateFlow(t *testing.T) {
+	dir := t.TempDir()
+	os.Chdir(dir)
+
+	SavePlan(dir, "", "## Teammate Plan\n\nDo the work")
+
+	// Set mailbox dir to a known location for test verification
+	mailboxTestDir := filepath.Join(dir, "mailbox")
+	SetMailboxDir(mailboxTestDir)
+	defer SetMailboxDir("")
+
+	// Set teammate env vars
+	t.Setenv("CLAUDE_CODE_AGENT_NAME", "worker-1")
+	t.Setenv("CLAUDE_CODE_TEAM_NAME", "my-team")
+
+	tool := ExitPlanModeTool()
+	result, err := tool.Execute("{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result, "submitted to the team lead") {
+		t.Errorf("teammate flow should mention team lead submission, got %q", result)
+	}
+	if !strings.Contains(result, "Do NOT proceed until you receive approval") {
+		t.Errorf("teammate flow should warn not to proceed")
+	}
+	if !strings.Contains(result, "Request ID:") {
+		t.Errorf("teammate flow should include request ID")
+	}
+
+	// Verify mailbox was written
+	messages, err := ReadMailbox("team-lead", "my-team")
+	if err != nil {
+		t.Fatalf("reading mailbox: %v", err)
+	}
+	if len(messages) == 0 {
+		t.Error("mailbox should have at least one message")
+	} else {
+		if !strings.Contains(messages[0].Text, "plan_approval_request") {
+			t.Errorf("mailbox message should be plan_approval_request, got %q", messages[0].Text)
+		}
+		if messages[0].From != "worker-1" {
+			t.Errorf("mailbox message from = %q, want worker-1", messages[0].From)
+		}
+	}
+}
+
+func TestExitPlanModeTeammateNoPlan(t *testing.T) {
+	dir := t.TempDir()
+	os.Chdir(dir)
+
+	// No plan saved — teammate should get an error
+	t.Setenv("CLAUDE_CODE_AGENT_NAME", "worker-1")
+	t.Setenv("CLAUDE_CODE_TEAM_NAME", "my-team")
+
+	tool := ExitPlanModeTool()
+	_, err := tool.Execute("{}")
+	if err == nil {
+		t.Error("teammate with no plan should get an error")
+	}
+	if !strings.Contains(err.Error(), "no plan file found") {
+		t.Errorf("error should mention missing plan file, got: %v", err)
+	}
+}
+
+func TestExitPlanModeHasTaskToolHint(t *testing.T) {
+	dir := t.TempDir()
+	os.Chdir(dir)
+
+	SavePlan(dir, "", "## Plan\n\nMulti-step work")
+
+	// Initialize default registry with tools so hasToolInRegistry works
+	r := NewRegistry()
+	RegisterDefaults(r)
+
+	tool := ExitPlanModeTool()
+	result, err := tool.Execute("{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result, "TeamCreate") {
+		t.Errorf("should include team hint when Agent tool is in registry, got %q", result)
+	}
+}
+
+func TestIsTeammateMode(t *testing.T) {
+	// Not teammate by default
+	t.Setenv("CLAUDE_CODE_AGENT_NAME", "")
+	t.Setenv("CLAUDE_CODE_TEAM_NAME", "")
+	if IsTeammateMode() {
+		t.Error("should not be teammate when env vars are empty")
+	}
+
+	// Only agent name
+	t.Setenv("CLAUDE_CODE_AGENT_NAME", "worker")
+	t.Setenv("CLAUDE_CODE_TEAM_NAME", "")
+	if IsTeammateMode() {
+		t.Error("should not be teammate with only agent name")
+	}
+
+	// Both set
+	t.Setenv("CLAUDE_CODE_AGENT_NAME", "worker")
+	t.Setenv("CLAUDE_CODE_TEAM_NAME", "team")
+	if !IsTeammateMode() {
+		t.Error("should be teammate when both env vars set")
+	}
+}
+
+func TestGeneratePlanRequestID(t *testing.T) {
+	id1 := generatePlanRequestID("agent-1")
+	id2 := generatePlanRequestID("agent-1")
+	if id1 == id2 {
+		t.Error("request IDs should be unique")
+	}
+	if !strings.Contains(id1, "plan_approval_agent-1") {
+		t.Errorf("request ID should contain agent name, got %q", id1)
 	}
 }
 
