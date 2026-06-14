@@ -24,7 +24,7 @@ type TurnTracker struct {
 }
 
 // NewTurnTracker creates a TurnTracker with the given max turns limit.
-// A maxTurns value of 0 or negative means unlimited turns.
+// A maxTurns value of 0 means unlimited turns. Callers reject negative values.
 func NewTurnTracker(maxTurns int) *TurnTracker {
 	return &TurnTracker{
 		current:  1,

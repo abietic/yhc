@@ -324,11 +324,14 @@ func pluginHookToShellHook(plugin *Plugin, pluginHook PluginHook) (*hooks.ShellH
 	if pluginHook.Timeout > 0 {
 		timeout = time.Duration(pluginHook.Timeout) * time.Second
 	}
-	phase := "pre"
-	if event == hooks.HookEventPostToolUse {
+	var phase string
+	switch event {
+	case hooks.HookEventPostToolUse:
 		phase = "post"
-	} else if event == hooks.HookEventUserPromptSubmit {
+	case hooks.HookEventUserPromptSubmit:
 		phase = "user_prompt"
+	default:
+		phase = "pre"
 	}
 	return &hooks.ShellHook{
 		Command:       pluginHook.Command,

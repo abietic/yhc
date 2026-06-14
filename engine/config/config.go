@@ -20,7 +20,7 @@ type Config struct {
 	// Model is the default model to use
 	Model string `json:"model,omitempty"`
 	// MaxTurns is the maximum turns per interaction
-	MaxTurns int `json:"max_turns,omitempty"`
+	MaxTurns int `json:"max_turns"`
 	// CustomSystemPrompt overrides the default system prompt
 	CustomSystemPrompt string `json:"custom_system_prompt,omitempty"`
 	// PermissionMode is the default permission mode
@@ -39,6 +39,8 @@ type Config struct {
 	Theme string `json:"theme,omitempty"`
 	// Verbose enables verbose output
 	Verbose bool `json:"verbose,omitempty"`
+
+	maxTurnsSet bool
 }
 
 // MCPServerConfig describes how to connect to an MCP tool server.
@@ -50,11 +52,9 @@ type MCPServerConfig struct {
 	Transport string            `json:"transport,omitempty"`
 }
 
-// DefaultMaxTurns is deliberately high enough for multi-step coding tasks while
-// still providing a finite guard against runaway model/tool loops. The
-// reference runtime leaves ordinary agents uncapped and only gives forked
-// subagents an explicit 200-turn ceiling.
-const DefaultMaxTurns = 50
+// DefaultMaxTurns leaves agent loops unlimited. Independent cancellation,
+// context, token, prompt, retry, and recursion controls remain in force.
+const DefaultMaxTurns = 0
 
 // DefaultConfig returns the default configuration.
 func DefaultConfig() *Config {
@@ -161,7 +161,7 @@ func applyOverrides(dst, src *Config) {
 	if src.Model != "" {
 		dst.Model = src.Model
 	}
-	if src.MaxTurns != 0 {
+	if src.maxTurnsSet || src.MaxTurns != 0 {
 		dst.MaxTurns = src.MaxTurns
 	}
 	if src.CustomSystemPrompt != "" {
@@ -240,4 +240,21 @@ func loadConfigFromPath(path string) (*Config, error) {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+// UnmarshalJSON records whether max_turns was present so an explicit zero can
+// override a finite value from a lower-priority settings file.
+func (c *Config) UnmarshalJSON(data []byte) error {
+	type configAlias Config
+	var decoded configAlias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	*c = Config(decoded)
+	_, c.maxTurnsSet = fields["max_turns"]
+	return nil
 }

@@ -59,7 +59,7 @@ func memoryList(cwd string, files []promptctx.ClaudeMdFile) *CommandResult {
 			displayPath = "./" + rel
 		}
 		lines := strings.Count(f.Content, "\n")
-		sb.WriteString(fmt.Sprintf("  %d. [%s] %s (%d lines)\n", i+1, f.Source, displayPath, lines))
+		fmt.Fprintf(&sb, "  %d. [%s] %s (%d lines)\n", i+1, f.Source, displayPath, lines)
 	}
 	sb.WriteString("\nUse /memory edit <path> to edit a file, or /memory user|project for shortcuts.")
 	return &CommandResult{Output: sb.String()}

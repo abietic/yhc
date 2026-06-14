@@ -129,7 +129,7 @@ func (e *HTTPHookExecutor) Execute(ctx context.Context, hook *HookCommand, jsonI
 			Error: fmt.Sprintf("http request failed: %s", err.Error()),
 		}
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() //nolint:errcheck
 
 	// Read response body (capped at 1MB to prevent OOM).
 	const maxBodySize = 1 << 20 // 1MB

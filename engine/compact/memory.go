@@ -86,11 +86,11 @@ func (m *SessionMemory) FormatForReinjection() string {
 		if i > 0 {
 			sb.WriteString("\n\n")
 		}
-		sb.WriteString(fmt.Sprintf("## %s\n", strings.Title(cat)))
+		fmt.Fprintf(&sb, "## %s\n", strings.Title(cat)) //nolint:staticcheck
 		for _, entry := range grouped[cat] {
-			sb.WriteString(fmt.Sprintf("- %s", entry.Content))
+			fmt.Fprintf(&sb, "- %s", entry.Content)
 			if entry.Source != "" {
-				sb.WriteString(fmt.Sprintf(" [source: %s]", entry.Source))
+				fmt.Fprintf(&sb, " [source: %s]", entry.Source)
 			}
 			sb.WriteString("\n")
 		}
@@ -285,7 +285,7 @@ Conversation to extract memories from:
 		}
 		switch msg.Role {
 		case schema.User:
-			sb.WriteString(fmt.Sprintf("\nUser: %s\n", truncateForPrompt(msg.Content, 500)))
+			fmt.Fprintf(&sb, "\nUser: %s\n", truncateForPrompt(msg.Content, 500))
 		case schema.Assistant:
 			content := msg.Content
 			if content == "" && len(msg.ToolCalls) > 0 {
@@ -297,9 +297,9 @@ Conversation to extract memories from:
 				}
 				content = fmt.Sprintf("[Tool calls: %s]", strings.Join(toolNames, ", "))
 			}
-			sb.WriteString(fmt.Sprintf("\nAssistant: %s\n", truncateForPrompt(content, 500)))
+			fmt.Fprintf(&sb, "\nAssistant: %s\n", truncateForPrompt(content, 500))
 		case schema.Tool:
-			sb.WriteString(fmt.Sprintf("\nTool (%s): %s\n", msg.ToolName, truncateForPrompt(msg.Content, 200)))
+			fmt.Fprintf(&sb, "\nTool (%s): %s\n", msg.ToolName, truncateForPrompt(msg.Content, 200))
 		}
 	}
 

@@ -58,22 +58,22 @@ func executeAgents(ctx *CommandContext, args string) (*CommandResult, error) {
 		}
 
 		var sb strings.Builder
-		sb.WriteString(fmt.Sprintf("Agent: %s\n\n", def.Name))
-		sb.WriteString(fmt.Sprintf("When to use:\n  %s\n\n", def.WhenToUse))
+		fmt.Fprintf(&sb, "Agent: %s\n\n", def.Name)
+		fmt.Fprintf(&sb, "When to use:\n  %s\n\n", def.WhenToUse)
 		if len(def.Tools) > 0 {
-			sb.WriteString(fmt.Sprintf("Tools: %s\n", strings.Join(def.Tools, ", ")))
+			fmt.Fprintf(&sb, "Tools: %s\n", strings.Join(def.Tools, ", "))
 		} else {
 			sb.WriteString("Tools: all (minus disallowed)\n")
 		}
 		if len(def.DisallowedTools) > 0 {
-			sb.WriteString(fmt.Sprintf("Disallowed: %s\n", strings.Join(def.DisallowedTools, ", ")))
+			fmt.Fprintf(&sb, "Disallowed: %s\n", strings.Join(def.DisallowedTools, ", "))
 		}
-		sb.WriteString(fmt.Sprintf("Max turns: %d\n", def.MaxTurns))
+		fmt.Fprintf(&sb, "Max turns: %d\n", def.MaxTurns)
 		if def.Source != "" {
-			sb.WriteString(fmt.Sprintf("Source: %s\n", def.Source))
+			fmt.Fprintf(&sb, "Source: %s\n", def.Source)
 		}
 		if def.FilePath != "" {
-			sb.WriteString(fmt.Sprintf("File: %s\n", def.FilePath))
+			fmt.Fprintf(&sb, "File: %s\n", def.FilePath)
 		}
 		if def.ReadOnly {
 			sb.WriteString("Access: read-only\n")
@@ -85,7 +85,7 @@ func executeAgents(ctx *CommandContext, args string) (*CommandResult, error) {
 	names := sortedAgentKeys(defs)
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Available agent types (%d):\n\n", len(names)))
+	fmt.Fprintf(&sb, "Available agent types (%d):\n\n", len(names))
 	for _, name := range names {
 		def := defs[name]
 		desc := def.WhenToUse
@@ -101,7 +101,7 @@ func executeAgents(ctx *CommandContext, args string) (*CommandResult, error) {
 		if def.Source != "" && def.Source != "built-in" {
 			source = " [" + def.Source + "]"
 		}
-		sb.WriteString(fmt.Sprintf("  %-20s %s%s%s\n", name, desc, readOnly, source))
+		fmt.Fprintf(&sb, "  %-20s %s%s%s\n", name, desc, readOnly, source)
 	}
 	sb.WriteString("\nDetails: /agents <name>")
 	return &CommandResult{Output: sb.String()}, nil

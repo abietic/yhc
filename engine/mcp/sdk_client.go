@@ -550,7 +550,7 @@ func sdkToolToMCPTool(t *sdkmcp.Tool, serverName string) MCPTool {
 	}
 
 	// Extract _meta fields (searchHint, alwaysLoad).
-	meta := t.Meta.GetMeta()
+	meta := t.GetMeta()
 	if meta != nil {
 		if hint, ok := meta["anthropic/searchHint"].(string); ok {
 			tool.SearchHint = hint

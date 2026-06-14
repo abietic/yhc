@@ -136,7 +136,7 @@ func SplitCommands(command string) []string {
 			i++
 			depth++
 			for i < n && depth > 0 {
-				if command[i] == '(' {
+				if command[i] == '(' { //nolint:staticcheck
 					depth++
 				} else if command[i] == ')' {
 					depth--
@@ -192,7 +192,7 @@ func SplitCommands(command string) []string {
 			current.WriteByte(ch)
 			i++
 			for i < n && depth > 0 {
-				if command[i] == '(' {
+				if command[i] == '(' { //nolint:staticcheck
 					depth++
 				} else if command[i] == ')' {
 					depth--
@@ -576,7 +576,7 @@ func detectPipesQuoteAware(command string) bool {
 			}
 			// Check it's not |&
 			if i+1 < n && command[i+1] == '&' {
-				i += 2
+				// pipe with stderr detected
 				// Still a pipe (with stderr), so return true
 				return true
 			}
@@ -809,7 +809,7 @@ func DetectCommandSubstitution(command string) *CommandSubstitutionResult {
 			i += 2
 			depth := 1
 			for i < n && depth > 0 {
-				if command[i] == '(' {
+				if command[i] == '(' { //nolint:staticcheck
 					depth++
 				} else if command[i] == ')' {
 					depth--
@@ -864,7 +864,7 @@ func DetectCommandSubstitution(command string) *CommandSubstitutionResult {
 			i += 2
 			depth := 1
 			for i < n && depth > 0 {
-				if command[i] == '(' {
+				if command[i] == '(' { //nolint:staticcheck
 					depth++
 				} else if command[i] == ')' {
 					depth--
@@ -884,7 +884,7 @@ func DetectCommandSubstitution(command string) *CommandSubstitutionResult {
 			i += 2
 			depth := 1
 			for i < n && depth > 0 {
-				if command[i] == '(' {
+				if command[i] == '(' { //nolint:staticcheck
 					depth++
 				} else if command[i] == ')' {
 					depth--
@@ -915,7 +915,7 @@ func extractBalancedParen(command string, pos int) string {
 	start := pos + 1
 	i := pos
 	for i < len(command) {
-		if command[i] == '(' {
+		if command[i] == '(' { //nolint:staticcheck
 			depth++
 		} else if command[i] == ')' {
 			depth--
@@ -1409,11 +1409,11 @@ func isValidEnvVarName(s string) bool {
 	}
 	for i, ch := range s {
 		if i == 0 {
-			if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_') {
+			if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_') { //nolint:staticcheck
 				return false
 			}
 		} else {
-			if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_') {
+			if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_') { //nolint:staticcheck
 				return false
 			}
 		}

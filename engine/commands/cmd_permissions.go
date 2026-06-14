@@ -58,19 +58,19 @@ func permissionsList(cwd string) (*CommandResult, error) {
 	writeRuleSection(&sb, "Deny", deny)
 	writeRuleSection(&sb, "Ask", ask)
 
-	sb.WriteString(fmt.Sprintf("Total: %d rule(s)\n", len(rules)))
+	fmt.Fprintf(&sb, "Total: %d rule(s)\n", len(rules))
 
 	return &CommandResult{Output: sb.String()}, nil
 }
 
 func writeRuleSection(sb *strings.Builder, label string, rules []permission.PermissionRule) {
-	sb.WriteString(fmt.Sprintf("%s (%d):\n", label, len(rules)))
+	fmt.Fprintf(sb, "%s (%d):\n", label, len(rules))
 	if len(rules) == 0 {
 		sb.WriteString("  (none)\n")
 	}
 	for _, r := range rules {
 		ruleStr := permission.FormatRuleString(r.ToolName, r.InputPattern)
-		sb.WriteString(fmt.Sprintf("  %-40s [%s]\n", ruleStr, sourceLabel(r.Source)))
+		fmt.Fprintf(sb, "  %-40s [%s]\n", ruleStr, sourceLabel(r.Source))
 	}
 	sb.WriteString("\n")
 }
@@ -170,7 +170,7 @@ func parsePermAction(s string) (permission.PermissionAction, error) {
 	case "ask":
 		return permission.ActionAsk, nil
 	default:
-		return "", fmt.Errorf("Invalid action %q. Must be: allow, deny, or ask.", s)
+		return "", fmt.Errorf("invalid action %q; must be: allow, deny, or ask", s)
 	}
 }
 

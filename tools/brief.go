@@ -49,10 +49,10 @@ func executeBrief(input string) (string, error) {
 	for _, filePath := range params.Attachments {
 		data, err := os.ReadFile(filePath)
 		if err != nil {
-			b.WriteString(fmt.Sprintf("\n\n--- %s ---\n[Error reading file: %v]", filePath, err))
+			fmt.Fprintf(&b, "\n\n--- %s ---\n[Error reading file: %v]", filePath, err)
 			continue
 		}
-		b.WriteString(fmt.Sprintf("\n\n--- %s ---\n%s", filePath, string(data)))
+		fmt.Fprintf(&b, "\n\n--- %s ---\n%s", filePath, string(data))
 	}
 
 	return b.String(), nil

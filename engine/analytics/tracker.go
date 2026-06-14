@@ -219,9 +219,9 @@ func (t *Tracker) Summary() string {
 
 	var b strings.Builder
 	b.WriteString("Session Summary:\n")
-	b.WriteString(fmt.Sprintf("  Duration: %s\n", formatDuration(duration)))
-	b.WriteString(fmt.Sprintf("  Turns: %d\n", t.stats.TurnCount))
-	b.WriteString(fmt.Sprintf("  Tool calls: %d", t.stats.ToolCallCount))
+	fmt.Fprintf(&b, "  Duration: %s\n", formatDuration(duration))
+	fmt.Fprintf(&b, "  Turns: %d\n", t.stats.TurnCount)
+	fmt.Fprintf(&b, "  Tool calls: %d", t.stats.ToolCallCount)
 
 	if len(t.stats.ToolCallsByName) > 0 {
 		b.WriteString(" (")
@@ -230,10 +230,10 @@ func (t *Tracker) Summary() string {
 	}
 	b.WriteString("\n")
 
-	b.WriteString(fmt.Sprintf("  Tokens: %s input / %s output\n",
-		formatNumber(t.stats.InputTokens), formatNumber(t.stats.OutputTokens)))
-	b.WriteString(fmt.Sprintf("  Compactions: %d\n", t.stats.CompactionCount))
-	b.WriteString(fmt.Sprintf("  Errors: %d\n", t.stats.ErrorCount))
+	fmt.Fprintf(&b, "  Tokens: %s input / %s output\n",
+		formatNumber(t.stats.InputTokens), formatNumber(t.stats.OutputTokens))
+	fmt.Fprintf(&b, "  Compactions: %d\n", t.stats.CompactionCount)
+	fmt.Fprintf(&b, "  Errors: %d\n", t.stats.ErrorCount)
 
 	return b.String()
 }

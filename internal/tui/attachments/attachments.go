@@ -79,7 +79,7 @@ close access fp`, tmpPath)
 	if err != nil {
 		return ImagePasteResult{HasImage: true, Error: err}
 	}
-	os.Remove(tmpPath)
+	_ = os.Remove(tmpPath)
 
 	return ImagePasteResult{
 		HasImage: true,
@@ -142,7 +142,7 @@ $img.Save("%s")
 	if err != nil {
 		return ImagePasteResult{HasImage: true, Error: err}
 	}
-	os.Remove(tmpPath)
+	_ = os.Remove(tmpPath)
 
 	return ImagePasteResult{
 		HasImage: true,

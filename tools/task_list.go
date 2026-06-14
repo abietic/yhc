@@ -92,16 +92,16 @@ func executeTaskList(input string) (string, error) {
 // formatTaskListEntry formats a single task entry for the list output.
 func formatTaskListEntry(task *TaskRecord) string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("#%s [%s] %s", task.ID, task.Status, task.Subject))
+	fmt.Fprintf(&sb, "#%s [%s] %s", task.ID, task.Status, task.Subject)
 
 	if task.Owner != "" {
-		sb.WriteString(fmt.Sprintf(" (%s)", task.Owner))
+		fmt.Fprintf(&sb, " (%s)", task.Owner)
 	}
 	if len(task.BlockedBy) > 0 {
-		sb.WriteString(fmt.Sprintf(" [blocked by %s]", withTaskHashes(task.BlockedBy)))
+		fmt.Fprintf(&sb, " [blocked by %s]", withTaskHashes(task.BlockedBy))
 	}
 	if task.ActiveForm != "" && task.Status == TaskStatusInProgress {
-		sb.WriteString(fmt.Sprintf(" — %s", task.ActiveForm))
+		fmt.Fprintf(&sb, " — %s", task.ActiveForm)
 	}
 
 	return sb.String()

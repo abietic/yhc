@@ -155,13 +155,13 @@ func formatPivotSummary(rawSummary string, config PivotConfig) string {
 	if len(config.PreservedFacts) > 0 {
 		b.WriteString("\n\n## Key Facts Preserved Across Compaction\n")
 		for _, fact := range config.PreservedFacts {
-			b.WriteString(fmt.Sprintf("- %s\n", fact))
+			fmt.Fprintf(&b, "- %s\n", fact)
 		}
 	}
 
 	// Transcript reference
 	if config.TranscriptPath != "" {
-		b.WriteString(fmt.Sprintf("\n\nIf you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: %s", config.TranscriptPath))
+		fmt.Fprintf(&b, "\n\nIf you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: %s", config.TranscriptPath)
 	}
 
 	// Recent messages preserved notice

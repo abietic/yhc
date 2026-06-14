@@ -41,7 +41,7 @@ func diffSummary(cwd string) (*CommandResult, error) {
 		sb.WriteString("Untracked files:\n")
 		for _, f := range strings.Split(strings.TrimSpace(untracked), "\n") {
 			if f != "" {
-				sb.WriteString(fmt.Sprintf("  %s\n", f))
+				fmt.Fprintf(&sb, "  %s\n", f)
 			}
 		}
 		return &CommandResult{Output: sb.String()}, nil
@@ -65,7 +65,7 @@ func diffSummary(cwd string) (*CommandResult, error) {
 		if deleted == "-" {
 			deleted = "bin"
 		}
-		sb.WriteString(fmt.Sprintf("  %-50s +%-6s -%s\n", file, added, deleted))
+		fmt.Fprintf(&sb, "  %-50s +%-6s -%s\n", file, added, deleted)
 		if a := parseInt(added); a >= 0 {
 			totalAdd += a
 		}
@@ -73,7 +73,7 @@ func diffSummary(cwd string) (*CommandResult, error) {
 			totalDel += d
 		}
 	}
-	sb.WriteString(fmt.Sprintf("\n%d file(s) changed, +%d -%d\n", len(lines), totalAdd, totalDel))
+	fmt.Fprintf(&sb, "\n%d file(s) changed, +%d -%d\n", len(lines), totalAdd, totalDel)
 	sb.WriteString("\nUse /diff full to see the complete diff.")
 	sb.WriteString("\nUse /diff staged to see only staged changes.")
 
@@ -93,7 +93,7 @@ func diffFull(cwd string) (*CommandResult, error) {
 	patchLines := strings.Split(patch, "\n")
 	if len(patchLines) > maxDiffLines {
 		sb.WriteString(strings.Join(patchLines[:maxDiffLines], "\n"))
-		sb.WriteString(fmt.Sprintf("\n\n... truncated (%d more lines)", len(patchLines)-maxDiffLines))
+		fmt.Fprintf(&sb, "\n\n... truncated (%d more lines)", len(patchLines)-maxDiffLines)
 	} else {
 		sb.WriteString(patch)
 	}
@@ -124,7 +124,7 @@ func diffStaged(cwd string) (*CommandResult, error) {
 		if deleted == "-" {
 			deleted = "bin"
 		}
-		sb.WriteString(fmt.Sprintf("  %-50s +%-6s -%s\n", file, added, deleted))
+		fmt.Fprintf(&sb, "  %-50s +%-6s -%s\n", file, added, deleted)
 		if a := parseInt(added); a >= 0 {
 			totalAdd += a
 		}
@@ -132,7 +132,7 @@ func diffStaged(cwd string) (*CommandResult, error) {
 			totalDel += d
 		}
 	}
-	sb.WriteString(fmt.Sprintf("\n%d file(s) staged, +%d -%d\n", len(lines), totalAdd, totalDel))
+	fmt.Fprintf(&sb, "\n%d file(s) staged, +%d -%d\n", len(lines), totalAdd, totalDel)
 
 	return &CommandResult{Output: sb.String()}, nil
 }

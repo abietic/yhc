@@ -327,7 +327,7 @@ func (c *Client) doRequest(ctx context.Context, req *MessageRequest) (*MessageRe
 	if err != nil {
 		return nil, fmt.Errorf("execute request: %w", err)
 	}
-	defer httpResp.Body.Close()
+	defer httpResp.Body.Close() //nolint:errcheck
 
 	// Read the response body.
 	respBody, err := io.ReadAll(httpResp.Body)

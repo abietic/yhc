@@ -241,7 +241,7 @@ func SubstituteArguments(content string, args string, appendIfNoPlaceholder bool
 	})
 
 	// Replace shorthand indexed arguments ($0, $1, etc.)
-	shorthandPattern := regexp.MustCompile(`\$(\d+)(?!\w)`)
+	shorthandPattern := regexp.MustCompile(`\$(\d+)`)
 	content = shorthandPattern.ReplaceAllStringFunc(content, func(match string) string {
 		submatch := shorthandPattern.FindStringSubmatch(match)
 		if len(submatch) < 2 {

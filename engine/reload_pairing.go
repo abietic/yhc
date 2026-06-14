@@ -232,7 +232,7 @@ func cloneMessage(msg *schema.Message) *schema.Message {
 	}
 	cloned := *msg
 	if len(msg.MultiContent) > 0 {
-		cloned.MultiContent = append([]schema.ChatMessagePart(nil), msg.MultiContent...)
+		cloned.MultiContent = append([]schema.ChatMessagePart(nil), msg.MultiContent...) //nolint:staticcheck
 	}
 	if len(msg.UserInputMultiContent) > 0 {
 		cloned.UserInputMultiContent = append([]schema.MessageInputPart(nil), msg.UserInputMultiContent...)

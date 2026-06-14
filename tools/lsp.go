@@ -150,7 +150,7 @@ func extractSymbolAtPosition(filePath string, line, char int) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("lsp: cannot open file: %w", err)
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck
 
 	scanner := bufio.NewScanner(f)
 	currentLine := 0
@@ -384,7 +384,7 @@ func parseLocationFromLine(line string) *LSPLocation {
 
 	file := parts[0]
 	lineNum := 0
-	fmt.Sscanf(parts[1], "%d", &lineNum)
+	_, _ = fmt.Sscanf(parts[1], "%d", &lineNum)
 	if lineNum == 0 {
 		return nil
 	}
@@ -411,7 +411,7 @@ func parseSymbolFromLine(line string, cwd string) *LSPSymbol {
 
 	file := parts[0]
 	lineNum := 0
-	fmt.Sscanf(parts[1], "%d", &lineNum)
+	_, _ = fmt.Sscanf(parts[1], "%d", &lineNum)
 	if lineNum == 0 {
 		return nil
 	}
@@ -484,7 +484,7 @@ func getFileContext(filePath string, line int, contextLines int) (string, string
 	if err != nil {
 		return "", ""
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck
 
 	scanner := bufio.NewScanner(f)
 	var lines []string

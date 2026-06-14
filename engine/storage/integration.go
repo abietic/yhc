@@ -75,7 +75,7 @@ func (h *ToolResultHandler) ProcessResult(toolName string, result string) (strin
 	var b strings.Builder
 	b.WriteString("[Result stored - showing preview]\n")
 	b.WriteString(stored.Preview)
-	b.WriteString(fmt.Sprintf("\n[...%d more characters stored on disk]", remaining))
+	fmt.Fprintf(&b, "\n[...%d more characters stored on disk]", remaining)
 	return b.String(), nil
 }
 
@@ -116,7 +116,7 @@ func (h *ToolResultHandler) FormatToolResult(toolName string, result string, isE
 	// benefits from knowing which tool produced it.
 	isLarge := estimateTokens(result) > h.maxInlineTokens/4
 	if isLarge && toolName != "" {
-		b.WriteString(fmt.Sprintf("[%s]\n", toolName))
+		fmt.Fprintf(&b, "[%s]\n", toolName)
 	}
 
 	b.WriteString(result)

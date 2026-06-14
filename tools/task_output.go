@@ -183,15 +183,15 @@ func formatLocalTaskOutputWithStatus(task *TaskRecord, retrievalStatus string) s
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("<retrieval_status>%s</retrieval_status>\n\n", retrievalStatus))
-	sb.WriteString(fmt.Sprintf("<task_id>%s</task_id>\n\n", task.ID))
-	sb.WriteString(fmt.Sprintf("<task_type>local_task</task_type>\n\n"))
-	sb.WriteString(fmt.Sprintf("<status>%s</status>", task.Status))
+	fmt.Fprintf(&sb, "<retrieval_status>%s</retrieval_status>\n\n", retrievalStatus)
+	fmt.Fprintf(&sb, "<task_id>%s</task_id>\n\n", task.ID)
+	sb.WriteString("<task_type>local_task</task_type>\n\n")
+	fmt.Fprintf(&sb, "<status>%s</status>", task.Status)
 
 	output := strings.TrimSpace(task.Output)
 	if output != "" {
 		formatted := truncateTaskOutput(output, task.ID)
-		sb.WriteString(fmt.Sprintf("\n\n<output>\n%s\n</output>", formatted))
+		fmt.Fprintf(&sb, "\n\n<output>\n%s\n</output>", formatted)
 	}
 
 	return sb.String()
@@ -214,20 +214,20 @@ func formatAgentOutputWithStatus(agent *RunningAgent, retrievalStatus string) st
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("<retrieval_status>%s</retrieval_status>\n\n", status))
-	sb.WriteString(fmt.Sprintf("<task_id>%s</task_id>\n\n", agent.ID))
-	sb.WriteString(fmt.Sprintf("<task_type>local_agent</task_type>\n\n"))
-	sb.WriteString(fmt.Sprintf("<status>%s</status>", agent.Status))
+	fmt.Fprintf(&sb, "<retrieval_status>%s</retrieval_status>\n\n", status)
+	fmt.Fprintf(&sb, "<task_id>%s</task_id>\n\n", agent.ID)
+	sb.WriteString("<task_type>local_agent</task_type>\n\n")
+	fmt.Fprintf(&sb, "<status>%s</status>", agent.Status)
 
 	// For agents, prefer the clean result over raw output.
 	output := strings.TrimSpace(agent.Result)
 	if output != "" {
 		formatted := truncateTaskOutput(output, agent.ID)
-		sb.WriteString(fmt.Sprintf("\n\n<output>\n%s\n</output>", formatted))
+		fmt.Fprintf(&sb, "\n\n<output>\n%s\n</output>", formatted)
 	}
 
 	if agent.Error != nil {
-		sb.WriteString(fmt.Sprintf("\n\n<error>%s</error>", agent.Error.Error()))
+		fmt.Fprintf(&sb, "\n\n<error>%s</error>", agent.Error.Error())
 	}
 
 	return sb.String()
@@ -236,7 +236,7 @@ func formatAgentOutputWithStatus(agent *RunningAgent, retrievalStatus string) st
 func formatTimeoutOutput(taskID string) string {
 	var sb strings.Builder
 	sb.WriteString("<retrieval_status>timeout</retrieval_status>\n\n")
-	sb.WriteString(fmt.Sprintf("<task_id>%s</task_id>", taskID))
+	fmt.Fprintf(&sb, "<task_id>%s</task_id>", taskID)
 	return sb.String()
 }
 

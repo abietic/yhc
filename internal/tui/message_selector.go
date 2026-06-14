@@ -162,7 +162,7 @@ func (ms *MessageSelector) RenderHintBar(width int) string {
 	if len(ms.userIndices) > 0 {
 		pos := ms.selectedPos + 1
 		total := len(ms.userIndices)
-		count = ms.styles.Dim.Render(
+		_ = ms.styles.Dim.Render(
 			strings.Repeat(" ", 1) +
 				lipgloss.NewStyle().Foreground(lipgloss.Color("#D77757")).Render("message") +
 				ms.styles.Dim.Render(" ") +

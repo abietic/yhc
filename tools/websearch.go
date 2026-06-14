@@ -82,11 +82,11 @@ func executeWebSearch(input string) (string, error) {
 
 	// Format results as a numbered list.
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Search results for: %s\n\n", params.Query))
+	fmt.Fprintf(&sb, "Search results for: %s\n\n", params.Query)
 	for i, r := range results {
-		sb.WriteString(fmt.Sprintf("%d. [%s](%s)\n", i+1, r.Title, r.URL))
+		fmt.Fprintf(&sb, "%d. [%s](%s)\n", i+1, r.Title, r.URL)
 		if r.Snippet != "" {
-			sb.WriteString(fmt.Sprintf("   %s\n", r.Snippet))
+			fmt.Fprintf(&sb, "   %s\n", r.Snippet)
 		}
 		sb.WriteString("\n")
 	}
@@ -124,7 +124,7 @@ func fetchSearchPage(searchURL string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode >= 400 {
 		return "", fmt.Errorf("HTTP %d %s", resp.StatusCode, resp.Status)

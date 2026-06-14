@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -33,6 +34,7 @@ var (
 	yoloFlag           bool
 	permissionModeFlag string
 	maxTurnsFlag       int
+	maxTurnsFlagSet    bool
 	printFlag          bool
 	plainFlag          bool
 	mouseFlag          bool
@@ -44,7 +46,10 @@ var rootCmd = &cobra.Command{
 	Short: "Eino Agent — AI coding assistant",
 	Long:  "An AI coding assistant with access to tools. Starts an interactive TUI by default, use -p for headless mode.",
 	Args:  cobra.MaximumNArgs(1),
-	RunE:  runRoot,
+	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		maxTurnsFlagSet = cmd.Flags().Changed("max-turns")
+	},
+	RunE: runRoot,
 }
 
 var resumeCmd = &cobra.Command{
@@ -64,7 +69,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&apiKeyFlag, "api-key", "", "API key")
 	rootCmd.PersistentFlags().BoolVarP(&yoloFlag, "yolo", "y", false, "Bypass all permission checks")
 	rootCmd.PersistentFlags().StringVar(&permissionModeFlag, "permission-mode", "", "Permission mode (default, plan, acceptEdits, bypassPermissions)")
-	rootCmd.PersistentFlags().IntVar(&maxTurnsFlag, "max-turns", 0, "Max conversation turns (0 = use config default)")
+	rootCmd.PersistentFlags().IntVar(&maxTurnsFlag, "max-turns", 0, "Max conversation turns (0 = unlimited)")
 
 	// Root-only flags
 	rootCmd.Flags().BoolVarP(&printFlag, "print", "p", false, "Headless mode: process prompt and exit")
@@ -312,13 +317,20 @@ func resolvePermissionMode(appConfig *config.Config) permission.Mode {
 }
 
 func resolveMaxTurns(appConfig *config.Config) int {
-	if maxTurnsFlag > 0 {
+	if maxTurnsFlag != 0 || maxTurnsFlagSet {
 		return maxTurnsFlag
 	}
-	if appConfig != nil && appConfig.MaxTurns > 0 {
+	if value := os.Getenv("CLAUDE_MAX_TURNS"); value != "" {
+		maxTurns, err := strconv.Atoi(value)
+		if err != nil {
+			return -1
+		}
+		return maxTurns
+	}
+	if appConfig != nil {
 		return appConfig.MaxTurns
 	}
-	return 50
+	return 0
 }
 
 func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, *config.Config, error) {
@@ -328,6 +340,10 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, *config.Con
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: failed to load config: %v\n", err)
 		appConfig = config.DefaultConfig()
+	}
+	maxTurns := resolveMaxTurns(appConfig)
+	if maxTurns < 0 {
+		return engine.QueryEngineConfig{}, provider.Config{}, appConfig, fmt.Errorf("max turns must be zero (unlimited) or positive")
 	}
 
 	provCfg := resolveProviderConfig(appConfig)
@@ -348,7 +364,6 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, *config.Con
 	tools.RegisterDefaults(reg)
 
 	permMode := resolvePermissionMode(appConfig)
-	maxTurns := resolveMaxTurns(appConfig)
 
 	systemPrompt := "You are a helpful AI assistant with access to tools. Use the available tools to accomplish tasks. When a tool would help answer a question or complete a task, call it directly rather than describing what you would do."
 	if appConfig.CustomSystemPrompt != "" {
@@ -420,7 +435,7 @@ func printResumeHint(w io.Writer, eng *engine.QueryEngine) {
 	if w == nil || eng == nil || eng.SessionID() == "" {
 		return
 	}
-	fmt.Fprintf(w, "\nResume this session with:\n  eino-agent resume %s\n", eng.SessionID())
+	_, _ = fmt.Fprintf(w, "\nResume this session with:\n  eino-agent resume %s\n", eng.SessionID())
 }
 
 func mustCwd() string {

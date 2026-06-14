@@ -32,13 +32,13 @@ func (ts *TerminalState) Restore() {
 		return
 	}
 	// Exit alternate screen buffer
-	fmt.Fprint(os.Stdout, "\x1b[?1049l")
+	_, _ = fmt.Fprint(os.Stdout, "\x1b[?1049l")
 	// Show cursor (in case it was hidden)
-	fmt.Fprint(os.Stdout, "\x1b[?25h")
+	_, _ = fmt.Fprint(os.Stdout, "\x1b[?25h")
 	// Disable mouse tracking (in case it was enabled)
-	fmt.Fprint(os.Stdout, "\x1b[?1003l\x1b[?1006l")
+	_, _ = fmt.Fprint(os.Stdout, "\x1b[?1003l\x1b[?1006l")
 	// Reset text attributes
-	fmt.Fprint(os.Stdout, "\x1b[0m")
+	_, _ = fmt.Fprint(os.Stdout, "\x1b[0m")
 	// Restore terminal state (cooked mode, echo, etc.)
 	_ = term.Restore(ts.fd, ts.state)
 }

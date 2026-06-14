@@ -18,7 +18,7 @@ func ValidateToolInput(info *schema.ToolInfo, input map[string]any) error {
 		return nil
 	}
 
-	jsonSchema, err := info.ParamsOneOf.ToJSONSchema()
+	jsonSchema, err := info.ToJSONSchema()
 	if err != nil || jsonSchema == nil {
 		return nil
 	}
@@ -66,7 +66,7 @@ func ValidateToolInput(info *schema.ToolInfo, input map[string]any) error {
 	if len(errs) == 0 {
 		return nil
 	}
-	return fmt.Errorf("tool input validation errors:\n- %s\nPlease fix the input and try again.", strings.Join(errs, "\n- "))
+	return fmt.Errorf("tool input validation errors:\n- %s\nplease fix the input and try again", strings.Join(errs, "\n- "))
 }
 
 // validateValue checks a single value against its property schema.
@@ -155,7 +155,7 @@ func CoerceToolInput(info *schema.ToolInfo, input map[string]any) map[string]any
 		return input
 	}
 
-	jsonSchema, err := info.ParamsOneOf.ToJSONSchema()
+	jsonSchema, err := info.ToJSONSchema()
 	if err != nil || jsonSchema == nil {
 		return input
 	}

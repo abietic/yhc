@@ -36,7 +36,7 @@ func loadHistory() []string {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck
 
 	var entries []string
 	scanner := bufio.NewScanner(f)
@@ -60,7 +60,7 @@ func saveHistoryEntry(entry string) error {
 	cwd, _ := os.Getwd()
 	mgr := historyPkg.NewManager(configDir, cwd, "")
 	mgr.AddSimple(entry)
-	mgr.Flush()
+	_ = mgr.Flush()
 
 	// Also save to legacy format for backward compatibility
 	path := historyFilePath()
@@ -71,7 +71,7 @@ func saveHistoryEntry(entry string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck
 	escaped := strings.ReplaceAll(entry, "\\", "\\\\")
 	escaped = strings.ReplaceAll(escaped, "\n", "\\n")
 	_, err = f.WriteString(escaped + "\n")

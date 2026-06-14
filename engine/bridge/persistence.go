@@ -122,23 +122,23 @@ func (p *StatePersistence) Save(store *StateStore) error {
 
 	// Write data and sync to disk.
 	if _, err := tmpFile.Write(data); err != nil {
-		tmpFile.Close()
-		os.Remove(tmpPath)
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("failed to write state: %w", err)
 	}
 	if err := tmpFile.Sync(); err != nil {
-		tmpFile.Close()
-		os.Remove(tmpPath)
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("failed to sync state file: %w", err)
 	}
 	if err := tmpFile.Close(); err != nil {
-		os.Remove(tmpPath)
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("failed to close temp file: %w", err)
 	}
 
 	// Atomic rename.
 	if err := os.Rename(tmpPath, targetPath); err != nil {
-		os.Remove(tmpPath)
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("failed to rename state file: %w", err)
 	}
 
@@ -179,7 +179,7 @@ func (p *StatePersistence) Load(store *StateStore) error {
 	var state persistedState
 	if err := json.Unmarshal(data, &state); err != nil {
 		// Corrupt file — remove it and return an error describing the issue.
-		os.Remove(targetPath)
+		_ = os.Remove(targetPath)
 		return fmt.Errorf("corrupt state file (removed): %w", err)
 	}
 

@@ -19,7 +19,7 @@ func executeVersion(ctx *CommandContext, args string) (*CommandResult, error) {
 	sb.WriteString("==============================\n\n")
 
 	// Core version
-	sb.WriteString(fmt.Sprintf("  Version:    v%s\n", Version))
+	fmt.Fprintf(&sb, "  Version:    v%s\n", Version)
 
 	// Build info from debug.ReadBuildInfo
 	commit := "unknown"
@@ -43,14 +43,14 @@ func executeVersion(ctx *CommandContext, args string) (*CommandResult, error) {
 		}
 	}
 
-	sb.WriteString(fmt.Sprintf("  Commit:     %s", commit))
+	fmt.Fprintf(&sb, "  Commit:     %s", commit)
 	if dirty {
 		sb.WriteString(" (dirty)")
 	}
 	sb.WriteString("\n")
-	sb.WriteString(fmt.Sprintf("  Built:      %s\n", commitTime))
-	sb.WriteString(fmt.Sprintf("  Go:         %s\n", goVersion))
-	sb.WriteString(fmt.Sprintf("  Platform:   %s/%s\n", runtime.GOOS, runtime.GOARCH))
+	fmt.Fprintf(&sb, "  Built:      %s\n", commitTime)
+	fmt.Fprintf(&sb, "  Go:         %s\n", goVersion)
+	fmt.Fprintf(&sb, "  Platform:   %s/%s\n", runtime.GOOS, runtime.GOARCH)
 
 	// Key dependencies
 	if bi, ok := debug.ReadBuildInfo(); ok {
@@ -63,7 +63,7 @@ func executeVersion(ctx *CommandContext, args string) (*CommandResult, error) {
 		for _, dep := range deps {
 			for _, mod := range bi.Deps {
 				if mod.Path == dep {
-					sb.WriteString(fmt.Sprintf("    %-40s %s\n", mod.Path, mod.Version))
+					fmt.Fprintf(&sb, "    %-40s %s\n", mod.Path, mod.Version)
 					break
 				}
 			}

@@ -180,7 +180,7 @@ func GetSessionLineage(sessionID, dir string) (*SessionLineage, error) {
 		case "parent_session_id":
 			lineage.ParentSessionID = meta.Value
 		case "branch_point":
-			fmt.Sscanf(meta.Value, "%d", &lineage.BranchPoint)
+			_, _ = fmt.Sscanf(meta.Value, "%d", &lineage.BranchPoint)
 		}
 		if lineage.CreatedAt.IsZero() {
 			lineage.CreatedAt = meta.Timestamp
@@ -207,7 +207,7 @@ func readFileHead(path string, maxBytes int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck
 
 	buf := make([]byte, maxBytes)
 	n, err := f.Read(buf)

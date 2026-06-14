@@ -30,7 +30,7 @@ func (m *EnvVarManager) Set(key, value string) {
 		m.original[key] = os.Getenv(key)
 	}
 	m.vars[key] = value
-	os.Setenv(key, value)
+	_ = os.Setenv(key, value)
 }
 
 // Get returns a session env var value.
@@ -45,9 +45,9 @@ func (m *EnvVarManager) Get(key string) string {
 func (m *EnvVarManager) Restore() {
 	for key, orig := range m.original {
 		if orig == "" {
-			os.Unsetenv(key)
+			_ = os.Unsetenv(key)
 		} else {
-			os.Setenv(key, orig)
+			_ = os.Setenv(key, orig)
 		}
 	}
 	m.vars = make(map[string]string)

@@ -42,19 +42,19 @@ func executeSkills(ctx *CommandContext, args string) (*CommandResult, error) {
 
 	var sb strings.Builder
 	if args != "" {
-		sb.WriteString(fmt.Sprintf("Skills matching %q (%d):\n\n", args, len(skillList)))
+		fmt.Fprintf(&sb, "Skills matching %q (%d):\n\n", args, len(skillList))
 	} else {
-		sb.WriteString(fmt.Sprintf("Available skills (%d):\n\n", len(skillList)))
+		fmt.Fprintf(&sb, "Available skills (%d):\n\n", len(skillList))
 	}
 
 	for _, s := range skillList {
-		sb.WriteString(fmt.Sprintf("  %-20s", s.Name))
+		fmt.Fprintf(&sb, "  %-20s", s.Name)
 		if s.Description != "" {
 			sb.WriteString("  " + s.Description)
 		}
 		sb.WriteString("\n")
 		if len(s.Tags) > 0 {
-			sb.WriteString(fmt.Sprintf("  %-20s  tags: %s\n", "", strings.Join(s.Tags, ", ")))
+			fmt.Fprintf(&sb, "  %-20s  tags: %s\n", "", strings.Join(s.Tags, ", "))
 		}
 	}
 

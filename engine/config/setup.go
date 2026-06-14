@@ -57,8 +57,8 @@ func GenerateDefaultConfigWithComments() string {
   // The model to use for inference. Supports: claude-*, gpt-*, gemini-*, deepseek-*, qwen-*
   "model": "claude-sonnet-4-20250514",
 
-  // Maximum number of agent turns per interaction (1-500)
-  "max_turns": 50,
+	  // Maximum number of agent turns per interaction (0 = unlimited)
+	  "max_turns": 0,
 
   // Permission mode: "default", "plan", "bypass", or "auto"
   "permission_mode": "default",
@@ -194,14 +194,14 @@ func ProviderSetupSummary() string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Detected %d configured provider(s):\n", len(detected)))
+	fmt.Fprintf(&sb, "Detected %d configured provider(s):\n", len(detected))
 	for _, d := range detected {
-		sb.WriteString(fmt.Sprintf("  - %s (via %s, default model: %s)\n", d.Provider, d.EnvVar, d.DefaultModel))
+		fmt.Fprintf(&sb, "  - %s (via %s, default model: %s)\n", d.Provider, d.EnvVar, d.DefaultModel)
 	}
 
 	suggested, suggestedModel := SuggestProvider()
 	if suggested != model.ProviderUnknown {
-		sb.WriteString(fmt.Sprintf("\nRecommended: %s with model %s\n", suggested, suggestedModel))
+		fmt.Fprintf(&sb, "\nRecommended: %s with model %s\n", suggested, suggestedModel)
 	}
 
 	return sb.String()

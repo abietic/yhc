@@ -61,25 +61,25 @@ func executeTasks(ctx *CommandContext, args string) (*CommandResult, error) {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Background Tasks (%d total)\n", len(allTasks)))
+	fmt.Fprintf(&sb, "Background Tasks (%d total)\n", len(allTasks))
 	sb.WriteString(strings.Repeat("─", 40) + "\n")
 
 	if len(running) > 0 {
-		sb.WriteString(fmt.Sprintf("\nRunning (%d):\n", len(running)))
+		fmt.Fprintf(&sb, "\nRunning (%d):\n", len(running))
 		for _, t := range running {
 			writeTaskLine(&sb, t)
 		}
 	}
 
 	if len(completed) > 0 {
-		sb.WriteString(fmt.Sprintf("\nCompleted (%d):\n", len(completed)))
+		fmt.Fprintf(&sb, "\nCompleted (%d):\n", len(completed))
 		for _, t := range completed {
 			writeTaskLine(&sb, t)
 		}
 	}
 
 	if len(other) > 0 {
-		sb.WriteString(fmt.Sprintf("\nOther (%d):\n", len(other)))
+		fmt.Fprintf(&sb, "\nOther (%d):\n", len(other))
 		for _, t := range other {
 			writeTaskLine(&sb, t)
 		}
@@ -114,14 +114,14 @@ func formatRuntimeTaskSnapshot(snapshot tools.RuntimeTaskSnapshot) string {
 	sb.WriteString(strings.Repeat("─", 40) + "\n")
 
 	if len(snapshot.Agents) > 0 {
-		sb.WriteString(fmt.Sprintf("\nBackground agents (%d):\n", len(snapshot.Agents)))
+		fmt.Fprintf(&sb, "\nBackground agents (%d):\n", len(snapshot.Agents))
 		for _, agent := range snapshot.Agents {
 			writeRuntimeAgentLine(&sb, agent)
 		}
 	}
 
 	if len(snapshot.LocalTasks) > 0 {
-		sb.WriteString(fmt.Sprintf("\nLocal task records (%d):\n", len(snapshot.LocalTasks)))
+		fmt.Fprintf(&sb, "\nLocal task records (%d):\n", len(snapshot.LocalTasks))
 		for _, task := range snapshot.LocalTasks {
 			writeLocalTaskLine(&sb, task)
 		}
@@ -136,7 +136,7 @@ func writeRuntimeAgentLine(sb *strings.Builder, agent tools.RuntimeAgentSnapshot
 	if agent.Name != "" {
 		nameSuffix = fmt.Sprintf(" (@%s)", agent.Name)
 	}
-	sb.WriteString(fmt.Sprintf("  %s [%s] %s %s %s%s\n", runtimeStatusIcon(agent.Status), agent.ID, firstNonEmpty(agent.Type, "local_agent"), agent.Status, label, nameSuffix))
+	fmt.Fprintf(sb, "  %s [%s] %s %s %s%s\n", runtimeStatusIcon(agent.Status), agent.ID, firstNonEmpty(agent.Type, "local_agent"), agent.Status, label, nameSuffix)
 
 	details := make([]string, 0, 5)
 	if agent.LastToolName != "" {
@@ -155,7 +155,7 @@ func writeRuntimeAgentLine(sb *strings.Builder, agent tools.RuntimeAgentSnapshot
 		details = append(details, fmt.Sprintf("summary=%s", truncateTaskText(agent.Summary, 80)))
 	}
 	if len(details) > 0 {
-		sb.WriteString(fmt.Sprintf("      %s\n", strings.Join(details, " ")))
+		fmt.Fprintf(sb, "      %s\n", strings.Join(details, " "))
 	}
 }
 
@@ -168,7 +168,7 @@ func writeLocalTaskLine(sb *strings.Builder, task tools.LocalTaskSnapshot) {
 	if task.Owner != "" {
 		ownerSuffix = fmt.Sprintf(" (owner: %s)", task.Owner)
 	}
-	sb.WriteString(fmt.Sprintf("  %s [%s] %s %s%s\n", localTaskStatusIcon(task.Status), task.ID, task.Status, truncateTaskText(label, 100), ownerSuffix))
+	fmt.Fprintf(sb, "  %s [%s] %s %s%s\n", localTaskStatusIcon(task.Status), task.ID, task.Status, truncateTaskText(label, 100), ownerSuffix)
 }
 
 func runtimeStatusIcon(status string) string {
@@ -255,7 +255,7 @@ func writeTaskLine(sb *strings.Builder, t tasks.Task) {
 		statusIcon = "⊘"
 	}
 
-	sb.WriteString(fmt.Sprintf("  %s [%s] %s %s\n", statusIcon, t.ID(), t.Type(), desc))
+	fmt.Fprintf(sb, "  %s [%s] %s %s\n", statusIcon, t.ID(), t.Type(), desc)
 }
 
 // getTaskManager extracts the TaskManager from the engine via interface assertion.

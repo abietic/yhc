@@ -157,7 +157,7 @@ func (cs *CredentialStore) Save() error {
 		return fmt.Errorf("writing credential store: %w", err)
 	}
 	if err := os.Rename(tmpPath, cs.storePath); err != nil {
-		os.Remove(tmpPath)
+		_ = os.Remove(tmpPath) // best-effort cleanup
 		return fmt.Errorf("renaming credential store: %w", err)
 	}
 

@@ -221,7 +221,7 @@ func (h *PluginEventHooks) dispatchLoop(sub *pluginSubscription) {
 // safeCall invokes a handler with panic recovery.
 func (h *PluginEventHooks) safeCall(handler PluginStateHandler, change StateChange) {
 	defer func() {
-		recover() // Swallow panics from plugin handlers to prevent cascade.
+		_ = recover() // Swallow panics from plugin handlers to prevent cascade.
 	}()
 	handler(change)
 }

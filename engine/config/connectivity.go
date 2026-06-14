@@ -123,7 +123,7 @@ func CheckConnectivity(provider model.ProviderID, apiKey string, opts *Connectiv
 			Latency:  latency,
 		}
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() //nolint:errcheck
 
 	return interpretResponse(provider, resp, latency)
 }

@@ -213,7 +213,7 @@ func (h *HelpOverlay) keybindingCategories() []helpCategory {
 			title: "Input",
 			entries: []helpEntry{
 				{key: "enter", desc: "Send message"},
-				{key: "shift+enter", desc: "Insert newline"},
+				{key: "ctrl+j", desc: "Insert newline"},
 				{key: "/", desc: "Enter command mode"},
 				{key: "!", desc: "Enter shell mode"},
 				{key: "esc", desc: "Cancel / clear input"},

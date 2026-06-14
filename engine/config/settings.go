@@ -17,7 +17,7 @@ import (
 type Settings struct {
 	// Model is the model identifier to use for inference.
 	Model string `json:"model,omitempty"`
-	// MaxTurns is the maximum number of agent turns per interaction.
+	// MaxTurns is the maximum number of agent turns per interaction. Zero is unlimited.
 	MaxTurns int `json:"max_turns,omitempty"`
 	// MaxTokens is the maximum output tokens per model call.
 	MaxTokens int `json:"max_tokens,omitempty"`
@@ -101,7 +101,9 @@ func LoadSettings(projectDir string) (*Settings, error) {
 	}
 
 	// Apply environment variable overrides (highest priority).
-	s.applyEnvOverrides()
+	if err := s.applyEnvOverrides(); err != nil {
+		return nil, err
+	}
 
 	return s, nil
 }
@@ -115,8 +117,8 @@ func ValidateSettings(s *Settings) []string {
 		warnings = append(warnings, "model is empty; no model will be used for inference")
 	}
 
-	if s.MaxTurns < 1 {
-		warnings = append(warnings, fmt.Sprintf("max_turns is %d; must be at least 1", s.MaxTurns))
+	if s.MaxTurns < 0 {
+		warnings = append(warnings, fmt.Sprintf("max_turns is %d; must be zero (unlimited) or positive", s.MaxTurns))
 	}
 
 	if s.MaxTokens < 1 {
@@ -157,9 +159,7 @@ func (s *Settings) MergeFrom(other *Settings) {
 	if other.Model != "" {
 		s.Model = other.Model
 	}
-	if other.MaxTurns != 0 {
-		s.MaxTurns = other.MaxTurns
-	}
+	s.MaxTurns = other.MaxTurns
 	if other.MaxTokens != 0 {
 		s.MaxTokens = other.MaxTokens
 	}
@@ -206,7 +206,7 @@ func (s *Settings) applyConfig(cfg *Config) {
 	if cfg.Model != "" {
 		s.Model = cfg.Model
 	}
-	if cfg.MaxTurns != 0 {
+	if cfg.maxTurnsSet || cfg.MaxTurns != 0 {
 		s.MaxTurns = cfg.MaxTurns
 	}
 	if cfg.CustomSystemPrompt != "" {
@@ -239,14 +239,16 @@ func (s *Settings) applyConfig(cfg *Config) {
 //   - CLAUDE_MAX_TOKENS → MaxTokens
 //   - CLAUDE_PERMISSION_MODE → PermissionMode
 //   - CLAUDE_CUSTOM_INSTRUCTIONS → CustomInstructions
-func (s *Settings) applyEnvOverrides() {
+func (s *Settings) applyEnvOverrides() error {
 	if v := os.Getenv("CLAUDE_MODEL"); v != "" {
 		s.Model = v
 	}
 	if v := os.Getenv("CLAUDE_MAX_TURNS"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			s.MaxTurns = n
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return fmt.Errorf("CLAUDE_MAX_TURNS must be zero (unlimited) or positive")
 		}
+		s.MaxTurns = n
 	}
 	if v := os.Getenv("CLAUDE_MAX_TOKENS"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -259,6 +261,7 @@ func (s *Settings) applyEnvOverrides() {
 	if v := os.Getenv("CLAUDE_CUSTOM_INSTRUCTIONS"); v != "" {
 		s.CustomInstructions = v
 	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------

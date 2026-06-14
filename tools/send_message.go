@@ -372,7 +372,7 @@ func handleBroadcast(content, summary string) (string, error) {
 	}
 
 	if getTeam == nil {
-		return "", fmt.Errorf("send_message: not in a team context. Create a team first.")
+		return "", fmt.Errorf("send_message: not in a team context, create a team first")
 	}
 
 	team := getTeam()

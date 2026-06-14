@@ -63,7 +63,7 @@ func (t *SSETransport) Connect(ctx context.Context) error {
 		return fmt.Errorf("sse transport: connect: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return fmt.Errorf("sse transport: unexpected status %d", resp.StatusCode)
 	}
 
@@ -72,7 +72,7 @@ func (t *SSETransport) Connect(ctx context.Context) error {
 }
 
 func (t *SSETransport) readStream(ctx context.Context, body io.ReadCloser) {
-	defer body.Close()
+	defer body.Close() //nolint:errcheck
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1*1024*1024)
 
@@ -136,7 +136,7 @@ func (t *SSETransport) Send(ctx context.Context, method string, params any) (jso
 	if err != nil {
 		return nil, fmt.Errorf("sse transport: send: %w", err)
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() //nolint:errcheck
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -220,7 +220,7 @@ func (t *StreamableHTTPTransport) Send(ctx context.Context, method string, param
 	if err != nil {
 		return nil, fmt.Errorf("streamable http: %w", err)
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() //nolint:errcheck
 
 	// Capture session ID from response
 	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" {
@@ -259,6 +259,6 @@ func (t *StreamableHTTPTransport) Close() error {
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	return nil
 }

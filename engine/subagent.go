@@ -102,7 +102,7 @@ var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 		Tools:           []string{"Read", "Glob", "Grep", "LS", "Bash"},
 		DisallowedTools: []string{"Agent", "ExitPlanMode", "Edit", "Write", "NotebookEdit"},
 		OmitClaudeMd:    true,
-		MaxTurns:        24,
+		MaxTurns:        0,
 		ReadOnly:        true,
 		Source:          agentSourceBuiltIn,
 		SystemPrompt:    exploreAgentSystemPrompt,
@@ -115,7 +115,7 @@ var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 		Tools:           []string{"Read", "Glob", "Grep", "LS", "Bash"},
 		DisallowedTools: []string{"Agent", "ExitPlanMode", "Edit", "Write", "NotebookEdit"},
 		OmitClaudeMd:    true,
-		MaxTurns:        32,
+		MaxTurns:        0,
 		ReadOnly:        true,
 		Source:          agentSourceBuiltIn,
 		SystemPrompt:    planAgentSystemPrompt,
@@ -129,7 +129,7 @@ var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 		Tools:           nil, // all tools
 		DisallowedTools: []string{"Agent"},
 		OmitClaudeMd:    false,
-		MaxTurns:        50,
+		MaxTurns:        0,
 		ReadOnly:        false,
 		Source:          agentSourceBuiltIn,
 		SystemPrompt:    generalPurposeAgentSystemPrompt,
@@ -143,7 +143,7 @@ var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 		Tools:           nil, // all tools
 		DisallowedTools: []string{"Agent", "ExitPlanMode", "Edit", "Write", "NotebookEdit"},
 		OmitClaudeMd:    false,
-		MaxTurns:        50,
+		MaxTurns:        0,
 		ReadOnly:        true,
 		Source:          agentSourceBuiltIn,
 		SystemPrompt:    verificationAgentSystemPrompt,
@@ -189,7 +189,10 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 
 	// Resolve max turns with defaults per agent specialization.
 	maxTurns := opts.MaxTurns
-	if maxTurns <= 0 {
+	if maxTurns < 0 {
+		return nil, fmt.Errorf("sub-agent max turns must be zero (unlimited) or positive")
+	}
+	if maxTurns == 0 {
 		maxTurns = e.defaultMaxTurns(opts.SubagentType)
 	}
 
@@ -296,7 +299,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 
 	// Record sub-agent transcript for resume support.
 	if eng.transcript != nil {
-		eng.transcript.Flush()
+		_ = eng.transcript.Flush()
 	}
 
 	result := resultBuilder.String()
@@ -452,9 +455,9 @@ func (e *SubAgentExecutor) buildSystemPrompt(agentType, suffix, cwd string, tool
 	var sb strings.Builder
 	sb.WriteString(roleDesc)
 	sb.WriteString("\n\n")
-	sb.WriteString(fmt.Sprintf("Working directory: %s\n", cwd))
+	fmt.Fprintf(&sb, "Working directory: %s\n", cwd)
 	if len(toolNames) > 0 {
-		sb.WriteString(fmt.Sprintf("Available tools: %s\n", strings.Join(toolNames, ", ")))
+		fmt.Fprintf(&sb, "Available tools: %s\n", strings.Join(toolNames, ", "))
 	}
 
 	// Check if this agent type should skip CLAUDE.md injection.
@@ -511,10 +514,10 @@ func (e *SubAgentExecutor) isReadOnlyAgentType(agentType string) bool {
 // defaultMaxTurns returns the default max turns for a given agent type.
 // Consults BuiltInAgentDefs first, then falls back to hardcoded defaults.
 func (e *SubAgentExecutor) defaultMaxTurns(agentType string) int {
-	if def, ok := e.lookupAgentDefinition(agentType); ok && def.MaxTurns > 0 {
+	if def, ok := e.lookupAgentDefinition(agentType); ok {
 		return def.MaxTurns
 	}
-	return 10
+	return 0
 }
 
 func (e *SubAgentExecutor) lookupAgentDefinition(agentType string) (BuiltInAgentDef, bool) {

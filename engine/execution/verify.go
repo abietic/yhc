@@ -203,7 +203,7 @@ func verifyContentBlockOutput(toolName string, result string) []string {
 // formatVerificationError creates a tool error message that includes violation details.
 func formatVerificationError(toolName string, originalResult string, violations []string) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("Output verification failed for %s:\n", toolName))
+	fmt.Fprintf(&b, "Output verification failed for %s:\n", toolName)
 	for _, v := range violations {
 		b.WriteString("- ")
 		b.WriteString(v)

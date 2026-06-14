@@ -612,8 +612,8 @@ func ApplyHookJSON(output *HookJSONOutput) *PreToolHookResult {
 		result.DenyReason = reason
 	}
 
-	if output.Decision == "approve" {
-		// approve → no deny, allow execution
+	if output.Decision == "approve" { //nolint:staticcheck // intentionally empty
+
 	}
 
 	if output.SystemMessage != "" {

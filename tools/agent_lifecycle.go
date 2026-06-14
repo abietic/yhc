@@ -440,20 +440,20 @@ func (a *AgentTranscriptAccess) ExportMarkdown(agentID string) (string, error) {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("# Agent Transcript: %s\n\n", view.Description))
-	sb.WriteString(fmt.Sprintf("- **Agent ID:** %s\n", view.AgentID))
-	sb.WriteString(fmt.Sprintf("- **Status:** %s\n", view.Status))
+	fmt.Fprintf(&sb, "# Agent Transcript: %s\n\n", view.Description)
+	fmt.Fprintf(&sb, "- **Agent ID:** %s\n", view.AgentID)
+	fmt.Fprintf(&sb, "- **Status:** %s\n", view.Status)
 	if !view.StartedAt.IsZero() {
-		sb.WriteString(fmt.Sprintf("- **Started:** %s\n", view.StartedAt.Format(time.RFC3339)))
+		fmt.Fprintf(&sb, "- **Started:** %s\n", view.StartedAt.Format(time.RFC3339))
 	}
 	if !view.CompletedAt.IsZero() {
-		sb.WriteString(fmt.Sprintf("- **Completed:** %s\n", view.CompletedAt.Format(time.RFC3339)))
+		fmt.Fprintf(&sb, "- **Completed:** %s\n", view.CompletedAt.Format(time.RFC3339))
 	}
 	if view.TurnCount > 0 {
-		sb.WriteString(fmt.Sprintf("- **Tool Uses:** %d\n", view.TurnCount))
+		fmt.Fprintf(&sb, "- **Tool Uses:** %d\n", view.TurnCount)
 	}
 	if view.TokenCount > 0 {
-		sb.WriteString(fmt.Sprintf("- **Tokens:** %d\n", view.TokenCount))
+		fmt.Fprintf(&sb, "- **Tokens:** %d\n", view.TokenCount)
 	}
 	if view.IsRunning {
 		sb.WriteString("- **Note:** Agent is still running; this is a snapshot.\n")
@@ -473,9 +473,9 @@ func (a *AgentTranscriptAccess) ExportMarkdown(agentID string) (string, error) {
 			sb.WriteString("## Assistant\n\n")
 			if len(msg.ToolCalls) > 0 {
 				for _, tc := range msg.ToolCalls {
-					sb.WriteString(fmt.Sprintf("**Tool Call:** `%s`\n", tc.Function.Name))
+					fmt.Fprintf(&sb, "**Tool Call:** `%s`\n", tc.Function.Name)
 					if tc.Function.Arguments != "" {
-						sb.WriteString(fmt.Sprintf("```json\n%s\n```\n", tc.Function.Arguments))
+						fmt.Fprintf(&sb, "```json\n%s\n```\n", tc.Function.Arguments)
 					}
 					sb.WriteString("\n")
 				}
@@ -485,7 +485,7 @@ func (a *AgentTranscriptAccess) ExportMarkdown(agentID string) (string, error) {
 				sb.WriteString("\n\n")
 			}
 		case schema.Tool:
-			sb.WriteString(fmt.Sprintf("## Tool Result (`%s`)\n\n", msg.ToolName))
+			fmt.Fprintf(&sb, "## Tool Result (`%s`)\n\n", msg.ToolName)
 			if len(msg.Content) > 500 {
 				sb.WriteString(msg.Content[:500])
 				sb.WriteString("\n... (truncated)\n\n")

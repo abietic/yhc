@@ -636,7 +636,7 @@ func readContextFile(path string) (string, bool) {
 		if err != nil {
 			return "", false
 		}
-		defer f.Close()
+		defer f.Close() //nolint:errcheck
 
 		data = make([]byte, maxContextFileSize)
 		n, err := f.Read(data)

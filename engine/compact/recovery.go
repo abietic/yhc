@@ -133,7 +133,7 @@ func CompactWithRecovery(ctx context.Context, messages []*schema.Message, opts L
 		for attempt := 0; attempt < config.MaxRetries; attempt++ {
 			// Shrink the input by dropping oldest groups
 			shrunk := shrinkForRetry(currentMessages, config.ShrinkFactor)
-			if shrunk == nil || len(shrunk) == 0 {
+			if len(shrunk) == 0 {
 				break // Can't shrink further
 			}
 			currentMessages = shrunk

@@ -154,10 +154,7 @@ func IsAgentMemoryPath(absolutePath string) bool {
 		return true
 	}
 	cwd, _ := os.Getwd()
-	if strings.HasPrefix(normalized, filepath.Join(cwd, ".eino-agent", "agent-memory")+string(filepath.Separator)) {
-		return true
-	}
-	return false
+	return strings.HasPrefix(normalized, filepath.Join(cwd, ".eino-agent", "agent-memory")+string(filepath.Separator))
 }
 
 func getLocalAgentMemoryDir(dirName string) string {

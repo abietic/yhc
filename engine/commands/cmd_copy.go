@@ -44,12 +44,12 @@ func executeCopy(ctx *CommandContext, args string) (*CommandResult, error) {
 
 	var sb strings.Builder
 	if clipErr == nil {
-		sb.WriteString(fmt.Sprintf("Copied to clipboard (%d chars, %d lines)", chars, lines))
+		fmt.Fprintf(&sb, "Copied to clipboard (%d chars, %d lines)", chars, lines)
 	} else {
-		sb.WriteString(fmt.Sprintf("Could not copy to clipboard: %v", clipErr))
+		fmt.Fprintf(&sb, "Could not copy to clipboard: %v", clipErr)
 	}
 	if tmpPath != "" {
-		sb.WriteString(fmt.Sprintf("\nWritten to %s", tmpPath))
+		fmt.Fprintf(&sb, "\nWritten to %s", tmpPath)
 	}
 
 	return &CommandResult{Output: sb.String()}, nil

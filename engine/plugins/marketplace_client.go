@@ -78,7 +78,7 @@ func (c *MarketplaceClient) Search(ctx context.Context, query string, page, page
 	if err != nil {
 		return nil, fmt.Errorf("marketplace: request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
@@ -105,7 +105,7 @@ func (c *MarketplaceClient) GetPlugin(ctx context.Context, name string) (*Market
 	if err != nil {
 		return nil, fmt.Errorf("marketplace: request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, fmt.Errorf("marketplace: plugin %q not found", name)

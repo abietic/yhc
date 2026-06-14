@@ -257,8 +257,8 @@ func buildToolResultPreview(content string, originalSize int) string {
 
 	var b strings.Builder
 	b.WriteString("<tool-result-budget-exceeded>\n")
-	b.WriteString(fmt.Sprintf("Output too large (%s). Showing preview (first %s):\n\n",
-		formatByteSize(originalSize), formatByteSize(toolResultPreviewSize)))
+	fmt.Fprintf(&b, "Output too large (%s). Showing preview (first %s):\n\n",
+		formatByteSize(originalSize), formatByteSize(toolResultPreviewSize))
 	b.WriteString(preview)
 	if hasMore {
 		b.WriteString("\n...\n")

@@ -432,7 +432,9 @@ func (pm *PluginManager) resolveDependencyOrder() ([]string, error) {
 		for _, dep := range graph[name] {
 			// Only count in-degree for known plugins.
 			if _, exists := pm.plugins[dep]; exists {
-				inDegree[dep] = inDegree[dep] // ensure key exists
+				if _, exists := inDegree[dep]; !exists {
+					inDegree[dep] = 0
+				}
 			}
 		}
 	}

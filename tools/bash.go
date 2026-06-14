@@ -198,9 +198,9 @@ func BashOutputTool() ToolImpl {
 			}
 
 			var sb strings.Builder
-			sb.WriteString(fmt.Sprintf("Background shell: %s\n", params.BashID))
+			fmt.Fprintf(&sb, "Background shell: %s\n", params.BashID)
 			if stderr != "" {
-				sb.WriteString(fmt.Sprintf("Output:\n%s\n", stderr))
+				fmt.Fprintf(&sb, "Output:\n%s\n", stderr)
 			} else {
 				sb.WriteString("(no new output captured)\n")
 			}
@@ -267,10 +267,10 @@ func runBackgroundCommand(mgr *ShellManager, command, description string) (strin
 	}()
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Command started in background.\n"))
-	sb.WriteString(fmt.Sprintf("Shell ID: %s\n", shellID))
+	sb.WriteString("Command started in background.\n")
+	fmt.Fprintf(&sb, "Shell ID: %s\n", shellID)
 	if description != "" {
-		sb.WriteString(fmt.Sprintf("Description: %s\n", description))
+		fmt.Fprintf(&sb, "Description: %s\n", description)
 	}
 	sb.WriteString("Use BashOutput with this ID to check output later.")
 	return sb.String(), nil
@@ -319,7 +319,7 @@ func formatShellResult(command string, result *ShellResult) string {
 	} else if result.Canceled {
 		sb.WriteString("[canceled]\n")
 	} else if result.ExitCode != 0 {
-		sb.WriteString(fmt.Sprintf("[exit code: %d]\n", result.ExitCode))
+		fmt.Fprintf(&sb, "[exit code: %d]\n", result.ExitCode)
 	}
 
 	// Sed-edit detection: warn when `sed -i` detected, suggest Edit tool.

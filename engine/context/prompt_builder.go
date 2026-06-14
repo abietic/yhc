@@ -69,9 +69,9 @@ func BuildToolDescriptions(tools []ToolInfo) string {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(fmt.Sprintf("## %s\n", tool.Name))
+		fmt.Fprintf(&b, "## %s\n", tool.Name)
 		if tool.Description != "" {
-			b.WriteString(fmt.Sprintf("\n%s\n", tool.Description))
+			fmt.Fprintf(&b, "\n%s\n", tool.Description)
 		}
 
 		if len(tool.Parameters) > 0 {
@@ -81,9 +81,9 @@ func BuildToolDescriptions(tools []ToolInfo) string {
 				if param.Required {
 					requiredMarker = " (required)"
 				}
-				b.WriteString(fmt.Sprintf("- %s: %s%s", param.Name, param.Type, requiredMarker))
+				fmt.Fprintf(&b, "- %s: %s%s", param.Name, param.Type, requiredMarker)
 				if param.Description != "" {
-					b.WriteString(fmt.Sprintf(" — %s", param.Description))
+					fmt.Fprintf(&b, " — %s", param.Description)
 				}
 				b.WriteByte('\n')
 			}
@@ -348,7 +348,7 @@ func BuildIdentityBlock(model string) string {
 	b.WriteString(BaseIdentityPrompt)
 
 	if model != "" {
-		b.WriteString(fmt.Sprintf("\n\nYou are powered by %s.", model))
+		fmt.Fprintf(&b, "\n\nYou are powered by %s.", model)
 	}
 
 	return b.String()
@@ -361,18 +361,18 @@ func BuildEnvironmentBlock(cwd string) string {
 
 	var b strings.Builder
 	b.WriteString("# Environment\n\n")
-	b.WriteString(fmt.Sprintf("- Operating System: %s/%s\n", runtime.GOOS, runtime.GOARCH))
+	fmt.Fprintf(&b, "- Operating System: %s/%s\n", runtime.GOOS, runtime.GOARCH)
 
 	if cwd != "" {
-		b.WriteString(fmt.Sprintf("- Working Directory: %s\n", cwd))
+		fmt.Fprintf(&b, "- Working Directory: %s\n", cwd)
 	}
 
-	b.WriteString(fmt.Sprintf("- Current Date: %s\n", now.Format("2006-01-02 15:04:05 MST")))
+	fmt.Fprintf(&b, "- Current Date: %s\n", now.Format("2006-01-02 15:04:05 MST"))
 
 	// Detect shell
 	shell := detectShell()
 	if shell != "" {
-		b.WriteString(fmt.Sprintf("- Shell: %s\n", shell))
+		fmt.Fprintf(&b, "- Shell: %s\n", shell)
 	}
 
 	return b.String()
@@ -387,7 +387,7 @@ func BuildCapabilitiesBlock(toolNames []string, maxTurns int) string {
 	if len(toolNames) > 0 {
 		b.WriteString("You have access to the following tools:\n")
 		for _, name := range toolNames {
-			b.WriteString(fmt.Sprintf("- %s\n", name))
+			fmt.Fprintf(&b, "- %s\n", name)
 		}
 		b.WriteByte('\n')
 	} else {
@@ -401,7 +401,7 @@ func BuildCapabilitiesBlock(toolNames []string, maxTurns int) string {
 	b.WriteString("- Always verify changes after making them.\n")
 
 	if maxTurns > 0 {
-		b.WriteString(fmt.Sprintf("\nYou have a maximum of %d turns to complete the task.", maxTurns))
+		fmt.Fprintf(&b, "\nYou have a maximum of %d turns to complete the task.", maxTurns)
 	}
 
 	return b.String()
@@ -459,11 +459,11 @@ func buildNonInteractiveBlock(sessionID string, maxTurns int) string {
 	b.WriteString("- If you cannot complete a task, explain what is blocking you.\n")
 
 	if sessionID != "" {
-		b.WriteString(fmt.Sprintf("\nSession ID: %s\n", sessionID))
+		fmt.Fprintf(&b, "\nSession ID: %s\n", sessionID)
 	}
 
 	if maxTurns > 0 {
-		b.WriteString(fmt.Sprintf("Maximum turns: %d\n", maxTurns))
+		fmt.Fprintf(&b, "Maximum turns: %d\n", maxTurns)
 	}
 
 	return b.String()

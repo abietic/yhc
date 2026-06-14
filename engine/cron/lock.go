@@ -45,7 +45,7 @@ func TryAcquireSchedulerLock(projectDir string) (bool, error) {
 // ReleaseSchedulerLock releases the scheduler lock.
 func ReleaseSchedulerLock(projectDir string) {
 	lockPath := filepath.Join(projectDir, lockFileName)
-	os.Remove(lockPath)
+	_ = os.Remove(lockPath) // best-effort cleanup
 }
 
 func readLock(path string) (*LockInfo, error) {

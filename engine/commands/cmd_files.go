@@ -12,7 +12,7 @@ import (
 // executeFiles lists all files referenced in the conversation via tool calls.
 // Mirrors reference commands/files/index.ts.
 func executeFiles(ctx *CommandContext, args string) (*CommandResult, error) {
-	if ctx.Messages == nil || len(ctx.Messages) == 0 {
+	if len(ctx.Messages) == 0 {
 		return &CommandResult{Output: "No files in context."}, nil
 	}
 
@@ -24,9 +24,9 @@ func executeFiles(ctx *CommandContext, args string) (*CommandResult, error) {
 	sort.Strings(files)
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Files in context (%d):\n", len(files)))
+	fmt.Fprintf(&sb, "Files in context (%d):\n", len(files))
 	for _, f := range files {
-		sb.WriteString(fmt.Sprintf("  %s\n", f))
+		fmt.Fprintf(&sb, "  %s\n", f)
 	}
 	return &CommandResult{Output: sb.String()}, nil
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/coder/acp-go-sdk"
 	"github.com/spf13/cobra"
 
+	"github.com/abietic/yhc/engine/config"
 	acpserver "github.com/abietic/yhc/server/acp"
 )
 
@@ -19,6 +20,14 @@ var serveACPCmd = &cobra.Command{
 
 func runServeACP(cmd *cobra.Command, args []string) error {
 	cwd := mustCwd()
+	appConfig, err := config.LoadEffectiveConfig(cwd)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	maxTurns := resolveMaxTurns(appConfig)
+	if maxTurns < 0 {
+		return fmt.Errorf("max turns must be zero (unlimited) or positive")
+	}
 
 	agent, err := acpserver.NewAgent(acpserver.Config{
 		ProviderFlag:       providerFlag,
@@ -26,7 +35,7 @@ func runServeACP(cmd *cobra.Command, args []string) error {
 		APIKeyFlag:         apiKeyFlag,
 		PermissionModeFlag: permissionModeFlag,
 		YoloMode:           yoloFlag,
-		MaxTurns:           resolveMaxTurns(nil),
+		MaxTurns:           maxTurns,
 		CWD:                cwd,
 	})
 	if err != nil {

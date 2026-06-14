@@ -92,7 +92,7 @@ func (vr *ValidationResults) String() string {
 		if i > 0 {
 			sb.WriteString("\n")
 		}
-		sb.WriteString(fmt.Sprintf("[%s] %s: %s", r.Severity, r.Field, r.Message))
+		fmt.Fprintf(&sb, "[%s] %s: %s", r.Severity, r.Field, r.Message)
 	}
 	return sb.String()
 }
@@ -213,10 +213,10 @@ func validateProviderConfig(s *Settings, vr *ValidationResults) {
 
 // validateNumericSettings checks that numeric settings are within acceptable ranges.
 func validateNumericSettings(s *Settings, vr *ValidationResults) {
-	if s.MaxTurns < 1 {
+	if s.MaxTurns < 0 {
 		vr.Results = append(vr.Results, ValidationResult{
 			Field:    "max_turns",
-			Message:  fmt.Sprintf("max_turns is %d; must be at least 1", s.MaxTurns),
+			Message:  fmt.Sprintf("max_turns is %d; must be zero (unlimited) or positive", s.MaxTurns),
 			Severity: SeverityError,
 		})
 	} else if s.MaxTurns > 500 {

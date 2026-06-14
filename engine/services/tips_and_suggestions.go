@@ -189,7 +189,7 @@ func (m *MagicDocsManager) updateDocs(ctx context.Context) {
 		if !strings.HasPrefix(strings.TrimSpace(updated), magicDocHeader) {
 			continue
 		}
-		os.WriteFile(path, []byte(updated), 0644)
+		_ = os.WriteFile(path, []byte(updated), 0644)
 	}
 }
 

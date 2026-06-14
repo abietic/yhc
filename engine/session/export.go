@@ -203,7 +203,7 @@ func buildExportMetadata(loadResult *transcript.LoadResult, messages []*schema.M
 		case "parent_session_id":
 			meta.ParentSessionID = m.Value
 		case "branch_point":
-			fmt.Sscanf(m.Value, "%d", &meta.BranchPoint)
+			_, _ = fmt.Sscanf(m.Value, "%d", &meta.BranchPoint)
 		case "git_branch":
 			meta.GitBranch = m.Value
 		case "cwd":
@@ -313,8 +313,8 @@ func formatMarkdown(sessionID string, metadata *ExportedMetadata, messages []*sc
 			sb.WriteString(metadata.ParentSessionID)
 			sb.WriteString("\n")
 		}
-		sb.WriteString(fmt.Sprintf("messages: %d\n", metadata.MessageCount))
-		sb.WriteString(fmt.Sprintf("turns: %d\n", metadata.TurnCount))
+		fmt.Fprintf(&sb, "messages: %d\n", metadata.MessageCount)
+		fmt.Fprintf(&sb, "turns: %d\n", metadata.TurnCount)
 		sb.WriteString("---\n\n")
 	}
 
@@ -338,9 +338,9 @@ func formatMarkdown(sessionID string, metadata *ExportedMetadata, messages []*sc
 			// Include tool calls if present and requested.
 			if includeToolCalls {
 				for _, tc := range msg.ToolCalls {
-					sb.WriteString(fmt.Sprintf("**Tool Call:** `%s`", tc.Function.Name))
+					fmt.Fprintf(&sb, "**Tool Call:** `%s`", tc.Function.Name)
 					if tc.ID != "" {
-						sb.WriteString(fmt.Sprintf(" (id: %s)", tc.ID))
+						fmt.Fprintf(&sb, " (id: %s)", tc.ID)
 					}
 					sb.WriteString("\n")
 					if tc.Function.Arguments != "" {
@@ -354,7 +354,7 @@ func formatMarkdown(sessionID string, metadata *ExportedMetadata, messages []*sc
 		case schema.Tool:
 			sb.WriteString("## Tool Result")
 			if msg.ToolCallID != "" {
-				sb.WriteString(fmt.Sprintf(" (for: %s)", msg.ToolCallID))
+				fmt.Fprintf(&sb, " (for: %s)", msg.ToolCallID)
 			}
 			sb.WriteString("\n\n")
 			if msg.Content != "" {

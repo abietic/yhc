@@ -120,7 +120,7 @@ func AuthorizationCodeFlow(ctx context.Context, opts AuthFlowOptions) (*AuthFlow
 	if err != nil {
 		return nil, fmt.Errorf("oauth: failed to start callback server: %w", err)
 	}
-	defer listener.Close()
+	defer listener.Close() //nolint:errcheck
 
 	callbackPort := listener.Addr().(*net.TCPAddr).Port
 	redirectURI := fmt.Sprintf("http://localhost:%d/callback", callbackPort)
@@ -178,21 +178,21 @@ func AuthorizationCodeFlow(ctx context.Context, opts AuthFlowOptions) (*AuthFlow
 	case code = <-codeCh:
 		// Success - received authorization code.
 	case err := <-errCh:
-		server.Close()
+		_ = server.Close()
 		wg.Wait()
 		return nil, err
 	case <-time.After(timeout):
-		server.Close()
+		_ = server.Close()
 		wg.Wait()
 		return nil, fmt.Errorf("oauth: authorization flow timed out after %v", timeout)
 	case <-ctx.Done():
-		server.Close()
+		_ = server.Close()
 		wg.Wait()
 		return nil, ctx.Err()
 	}
 
 	// Shutdown callback server.
-	server.Close()
+	_ = server.Close()
 	wg.Wait()
 
 	// Exchange authorization code for tokens.
@@ -257,7 +257,7 @@ func exchangeCodeForToken(ctx context.Context, code, redirectURI, codeVerifier s
 	if err != nil {
 		return nil, fmt.Errorf("oauth: token exchange request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
@@ -294,7 +294,7 @@ func (h *callbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.errCh <- fmt.Errorf("oauth: authorization denied: %s", errDesc)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
-			fmt.Fprint(w, authFailureHTML)
+			_, _ = fmt.Fprint(w, authFailureHTML)
 			return
 		}
 
@@ -304,7 +304,7 @@ func (h *callbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.errCh <- fmt.Errorf("oauth: state mismatch (possible CSRF attack)")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusBadRequest)
-			fmt.Fprint(w, authFailureHTML)
+			_, _ = fmt.Fprint(w, authFailureHTML)
 			return
 		}
 
@@ -314,7 +314,7 @@ func (h *callbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.errCh <- fmt.Errorf("oauth: no authorization code in callback")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusBadRequest)
-			fmt.Fprint(w, authFailureHTML)
+			_, _ = fmt.Fprint(w, authFailureHTML)
 			return
 		}
 
@@ -322,7 +322,7 @@ func (h *callbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.codeCh <- code
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		fmt.Fprint(w, authSuccessHTML)
+		_, _ = fmt.Fprint(w, authSuccessHTML)
 	})
 }
 

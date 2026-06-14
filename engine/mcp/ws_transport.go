@@ -97,11 +97,11 @@ func (t *WebSocketTransport) Close() error {
 		t.cancel()
 	}
 	if t.conn != nil {
-		t.conn.WriteMessage(
+		_ = t.conn.WriteMessage(
 			websocket.CloseMessage,
 			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
 		)
-		t.conn.Close()
+		_ = t.conn.Close()
 	}
 	close(t.done)
 	return nil

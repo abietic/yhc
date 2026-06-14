@@ -1195,7 +1195,7 @@ func (m *ToolGroupMessage) Render(width int, styles Styles) string {
 	for _, name := range []string{"Read", "Grep", "Glob"} {
 		if n, ok := counts[name]; ok {
 			unit := "file"
-			if name == "Grep" {
+			if name == "Grep" { //nolint:staticcheck
 				unit = "pattern"
 			} else if name == "Glob" {
 				unit = "pattern"

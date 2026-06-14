@@ -90,7 +90,7 @@ func executeEnterWorktree(input string) (string, error) {
 	// Create the worktree
 	cmd := exec.Command("git", "worktree", "add", "-b", params.Branch, worktreeDir, params.Base)
 	cmd.Dir = rootDir
-	output, err := cmd.CombinedOutput()
+	output, err := cmd.CombinedOutput() //nolint:ineffassign,staticcheck // output used in retry path
 	if err != nil {
 		// If branch already exists, try without -b
 		cmd = exec.Command("git", "worktree", "add", worktreeDir, params.Branch)

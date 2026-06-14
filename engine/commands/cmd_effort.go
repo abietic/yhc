@@ -36,10 +36,10 @@ func executeEffort(ctx *CommandContext, args string) (*CommandResult, error) {
 			current = describeBudgetLevel(tb)
 		}
 		var sb strings.Builder
-		sb.WriteString(fmt.Sprintf("Current effort level: %s\n\n", current))
+		fmt.Fprintf(&sb, "Current effort level: %s\n\n", current)
 		sb.WriteString("Available levels:\n")
 		for _, lvl := range levels {
-			sb.WriteString(fmt.Sprintf("  %-8s %d thinking tokens\n", lvl, levelTokens[lvl]))
+			fmt.Fprintf(&sb, "  %-8s %d thinking tokens\n", lvl, levelTokens[lvl])
 		}
 		sb.WriteString("\nUsage: /effort <level>")
 		return &CommandResult{Output: sb.String()}, nil

@@ -68,27 +68,27 @@ func FormatTodoList(items []TodoItem) string {
 	if len(inProgress) > 0 {
 		sb.WriteString("\n## In Progress\n")
 		for _, item := range inProgress {
-			sb.WriteString(fmt.Sprintf("  [~] %s\n", item.Content))
+			fmt.Fprintf(&sb, "  [~] %s\n", item.Content)
 		}
 	}
 
 	if len(pending) > 0 {
 		sb.WriteString("\n## Pending\n")
 		for _, item := range pending {
-			sb.WriteString(fmt.Sprintf("  [ ] %s\n", item.Content))
+			fmt.Fprintf(&sb, "  [ ] %s\n", item.Content)
 		}
 	}
 
 	if len(completed) > 0 {
 		sb.WriteString("\n## Completed\n")
 		for _, item := range completed {
-			sb.WriteString(fmt.Sprintf("  [x] %s\n", item.Content))
+			fmt.Fprintf(&sb, "  [x] %s\n", item.Content)
 		}
 	}
 
 	total := len(items)
 	doneCount := len(completed)
-	sb.WriteString(fmt.Sprintf("\nProgress: %d/%d completed", doneCount, total))
+	fmt.Fprintf(&sb, "\nProgress: %d/%d completed", doneCount, total)
 
 	return sb.String()
 }

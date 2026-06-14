@@ -54,7 +54,7 @@ func WriteToMailbox(recipientName string, msg MailboxMessage, teamName string) e
 	if err != nil {
 		return fmt.Errorf("mailbox: open %s: %w", path, err)
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck
 
 	data, err := json.Marshal(msg)
 	if err != nil {
@@ -87,7 +87,7 @@ func ReadMailbox(recipientName, teamName string) ([]MailboxMessage, error) {
 		return nil, err
 	}
 
-	os.Remove(path)
+	_ = os.Remove(path)
 
 	var messages []MailboxMessage
 	for _, line := range strings.Split(string(data), "\n") {

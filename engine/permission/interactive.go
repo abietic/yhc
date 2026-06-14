@@ -97,11 +97,14 @@ func (h *InteractiveHandler) HandlePermission(ctx context.Context, toolName, too
 		delete(h.Prompter.pending, toolUseID)
 		h.Prompter.mu.Unlock()
 
-		source := ApprovalSourceUser
-		if result.Reason == ReasonClassifier {
+		var source ApprovalSource
+		switch result.Reason {
+		case ReasonClassifier:
 			source = ApprovalSourceClassifier
-		} else if result.Reason == ReasonHook {
+		case ReasonHook:
 			source = ApprovalSourceHook
+		default:
+			source = ApprovalSourceUser
 		}
 		return InteractiveResult{
 			PermissionResult: result,

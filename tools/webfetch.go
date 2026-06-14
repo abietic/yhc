@@ -179,7 +179,7 @@ func fetchPage(fetchURL string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode >= 400 {
 		return "", "", fmt.Errorf("HTTP %d %s", resp.StatusCode, resp.Status)

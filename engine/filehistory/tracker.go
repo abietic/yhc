@@ -228,7 +228,7 @@ func (t *FileTracker) Summary() string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("File changes (%d total):\n", len(t.changes)))
+	fmt.Fprintf(&sb, "File changes (%d total):\n", len(t.changes))
 
 	// Group changes by file.
 	byFile := make(map[string][]FileChange)
@@ -248,7 +248,7 @@ func (t *FileTracker) Summary() string {
 		for _, c := range changes {
 			ops = append(ops, c.Operation)
 		}
-		sb.WriteString(fmt.Sprintf("  %s: %s (via %s)\n", path, strings.Join(ops, ", "), changes[len(changes)-1].ToolName))
+		fmt.Fprintf(&sb, "  %s: %s (via %s)\n", path, strings.Join(ops, ", "), changes[len(changes)-1].ToolName)
 	}
 
 	return sb.String()

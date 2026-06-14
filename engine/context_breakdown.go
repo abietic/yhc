@@ -218,45 +218,45 @@ func FormatContextBreakdown(b *ContextBreakdown) string {
 	var sb strings.Builder
 	border := strings.Repeat("\u2500", 48)
 
-	sb.WriteString(fmt.Sprintf("\u2500\u2500\u2500 Context Usage %s\n", border[:33]))
+	fmt.Fprintf(&sb, "\u2500\u2500\u2500 Context Usage %s\n", border[:33])
 	sb.WriteString("\n")
 
 	// Model and summary line
-	sb.WriteString(fmt.Sprintf("  Model: %s\n", b.Model))
-	sb.WriteString(fmt.Sprintf("  Context: %s / %s tokens (%d%%)\n",
+	fmt.Fprintf(&sb, "  Model: %s\n", b.Model)
+	fmt.Fprintf(&sb, "  Context: %s / %s tokens (%d%%)\n",
 		formatTokenCount(b.TotalTokens),
 		formatTokenCount(b.MaxContextTokens),
-		b.UsagePercent))
+		b.UsagePercent)
 	sb.WriteString("\n")
 
 	// Category header
-	sb.WriteString(fmt.Sprintf("  %-22s %8s %5s  %s\n", "Category", "Tokens", "%", "Usage"))
-	sb.WriteString(fmt.Sprintf("  %s\n", strings.Repeat("\u2500", 55)))
+	fmt.Fprintf(&sb, "  %-22s %8s %5s  %s\n", "Category", "Tokens", "%", "Usage")
+	fmt.Fprintf(&sb, "  %s\n", strings.Repeat("\u2500", 55))
 
 	// Category rows
 	for _, cat := range b.Categories {
 		bar := renderBar(cat.Percentage, 10)
-		sb.WriteString(fmt.Sprintf("  %-22s %8s %4.0f%%  %s\n",
+		fmt.Fprintf(&sb, "  %-22s %8s %4.0f%%  %s\n",
 			cat.Name,
 			formatTokenCount(cat.Tokens),
 			cat.Percentage,
-			bar))
+			bar)
 	}
 
-	sb.WriteString(fmt.Sprintf("  %s\n", strings.Repeat("\u2500", 55)))
+	fmt.Fprintf(&sb, "  %s\n", strings.Repeat("\u2500", 55))
 
 	// Total and available
-	sb.WriteString(fmt.Sprintf("  %-22s %8s / %s (%d%%)\n",
+	fmt.Fprintf(&sb, "  %-22s %8s / %s (%d%%)\n",
 		"Total",
 		formatTokenCount(b.TotalTokens),
 		formatTokenCount(b.MaxContextTokens),
-		b.UsagePercent))
-	sb.WriteString(fmt.Sprintf("  %-22s %8s tokens\n",
+		b.UsagePercent)
+	fmt.Fprintf(&sb, "  %-22s %8s tokens\n",
 		"Available",
-		formatTokenCount(b.AvailableTokens)))
+		formatTokenCount(b.AvailableTokens))
 
 	sb.WriteString("\n")
-	sb.WriteString(fmt.Sprintf("%s\n", border))
+	fmt.Fprintf(&sb, "%s\n", border)
 
 	return sb.String()
 }

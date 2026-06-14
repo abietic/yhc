@@ -432,7 +432,7 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 			case "parent_session_id":
 				meta.ParentSessionID = m.Value
 			case "branch_point":
-				fmt.Sscanf(m.Value, "%d", &meta.BranchPoint)
+				_, _ = fmt.Sscanf(m.Value, "%d", &meta.BranchPoint)
 			case "model":
 				if meta.Model == "" {
 					meta.Model = m.Value

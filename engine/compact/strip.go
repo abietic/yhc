@@ -29,13 +29,13 @@ func stripImageBlocks(msg *schema.Message) *schema.Message {
 	}
 
 	multiChanged := false
-	var newMulti []schema.ChatMessagePart
+	var newMulti []schema.ChatMessagePart //nolint:staticcheck
 	if len(msg.MultiContent) > 0 {
-		newMulti = make([]schema.ChatMessagePart, 0, len(msg.MultiContent))
+		newMulti = make([]schema.ChatMessagePart, 0, len(msg.MultiContent)) //nolint:staticcheck
 		for _, part := range msg.MultiContent {
 			if part.Type == schema.ChatMessagePartTypeImageURL {
 				multiChanged = true
-				newMulti = append(newMulti, schema.ChatMessagePart{
+				newMulti = append(newMulti, schema.ChatMessagePart{ //nolint:staticcheck
 					Type: schema.ChatMessagePartTypeText,
 					Text: "[image]",
 				})

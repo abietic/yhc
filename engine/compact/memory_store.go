@@ -241,9 +241,9 @@ func (s *MemoryStore) BuildContext() string {
 		if i > 0 {
 			sb.WriteString("\n")
 		}
-		sb.WriteString(fmt.Sprintf("## %s\n", cat))
+		fmt.Fprintf(&sb, "## %s\n", cat)
 		for _, entry := range grouped[cat] {
-			sb.WriteString(fmt.Sprintf("- %s\n", entry.Content))
+			fmt.Fprintf(&sb, "- %s\n", entry.Content)
 		}
 	}
 

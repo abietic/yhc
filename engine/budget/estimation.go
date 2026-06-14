@@ -122,7 +122,7 @@ func (e *TokenEstimator) textTokens(text string) int {
 }
 
 // estimateMultiContentPart estimates tokens for a deprecated ChatMessagePart.
-func (e *TokenEstimator) estimateMultiContentPart(part schema.ChatMessagePart) int {
+func (e *TokenEstimator) estimateMultiContentPart(part schema.ChatMessagePart) int { //nolint:staticcheck
 	switch part.Type {
 	case schema.ChatMessagePartTypeText:
 		return e.textTokens(part.Text)

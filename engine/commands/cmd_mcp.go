@@ -169,7 +169,7 @@ func executeMCPList(ctx *CommandContext, filter string) (*CommandResult, error) 
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("MCP Servers (%d connected, %d tools total):\n\n", len(byServer), len(allTools)))
+	fmt.Fprintf(&sb, "MCP Servers (%d connected, %d tools total):\n\n", len(byServer), len(allTools))
 
 	for _, server := range servers {
 		serverTools := byServer[server]
@@ -177,13 +177,13 @@ func executeMCPList(ctx *CommandContext, filter string) (*CommandResult, error) 
 			return serverTools[i].ToolName < serverTools[j].ToolName
 		})
 
-		sb.WriteString(fmt.Sprintf("  %s (%d tools):\n", server, len(serverTools)))
+		fmt.Fprintf(&sb, "  %s (%d tools):\n", server, len(serverTools))
 		for _, t := range serverTools {
 			desc := t.Description
 			if len(desc) > 60 {
 				desc = desc[:57] + "..."
 			}
-			sb.WriteString(fmt.Sprintf("    %-30s %s\n", t.ToolName, desc))
+			fmt.Fprintf(&sb, "    %-30s %s\n", t.ToolName, desc)
 		}
 		sb.WriteString("\n")
 	}

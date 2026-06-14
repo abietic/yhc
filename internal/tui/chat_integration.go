@@ -203,8 +203,6 @@ type MultilineState struct {
 	isMultiline bool
 	// Number of lines in the current input
 	lineCount int
-	// Whether to use Ctrl+Enter to submit (true when multiline)
-	ctrlEnterSubmit bool
 }
 
 // NewMultilineState creates a new multiline input state tracker.
@@ -216,7 +214,6 @@ func NewMultilineState() *MultilineState {
 func (m *MultilineState) Update(value string) {
 	m.lineCount = strings.Count(value, "\n") + 1
 	m.isMultiline = m.lineCount > 1
-	m.ctrlEnterSubmit = m.isMultiline
 }
 
 // IsMultiline returns whether the input currently spans multiple lines.
@@ -229,10 +226,9 @@ func (m *MultilineState) LineCount() int {
 	return m.lineCount
 }
 
-// ShouldSubmitOnEnter returns true if Enter should submit (single line mode).
-// When multiline, Enter inserts a newline and Ctrl+Enter submits.
+// ShouldSubmitOnEnter reports the editor's Enter behavior.
 func (m *MultilineState) ShouldSubmitOnEnter() bool {
-	return !m.ctrlEnterSubmit
+	return true
 }
 
 // RenderLineIndicator renders the line count indicator for the editor.
@@ -244,11 +240,8 @@ func (m *MultilineState) RenderLineIndicator(styles Styles) string {
 	return styles.Subtle.Render(fmt.Sprintf("[%d lines]", m.lineCount))
 }
 
-// RenderSubmitHint returns the submit key hint based on current mode.
+// RenderSubmitHint returns the submit key hint.
 func (m *MultilineState) RenderSubmitHint(styles Styles) string {
-	if m.ctrlEnterSubmit {
-		return styles.Subtle.Render("ctrl+enter send")
-	}
 	return styles.Subtle.Render("enter send")
 }
 

@@ -310,7 +310,7 @@ func doTokenRefresh(ctx context.Context, refreshToken string, cfg *OAuthConfig) 
 	if err != nil {
 		return nil, fmt.Errorf("oauth: refresh request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("oauth: refresh failed with status %d", resp.StatusCode)
@@ -399,7 +399,7 @@ func (t *OAuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	// Handle 401 by attempting token refresh and retrying.
 	if resp.StatusCode == http.StatusUnauthorized && token != nil && token.RefreshToken != "" {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 
 		// Force a refresh.
 		refreshed, err := t.Manager.refreshToken(req.Context(), t.ServerKey, token, t.Config)

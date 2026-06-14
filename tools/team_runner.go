@@ -159,11 +159,11 @@ func (tc *TeamContext) Summary() string {
 	}
 	var sb strings.Builder
 	sb.WriteString("## Team Context\n\n")
-	sb.WriteString(fmt.Sprintf("Goal: %s\n\n", tc.goal))
+	fmt.Fprintf(&sb, "Goal: %s\n\n", tc.goal)
 	for name, findings := range tc.findings {
-		sb.WriteString(fmt.Sprintf("### Findings from %s:\n", name))
+		fmt.Fprintf(&sb, "### Findings from %s:\n", name)
 		for _, f := range findings {
-			sb.WriteString(fmt.Sprintf("- %s\n", f))
+			fmt.Fprintf(&sb, "- %s\n", f)
 		}
 		sb.WriteString("\n")
 	}
@@ -445,8 +445,10 @@ func (tr *TeamRunner) executeMember(ctx context.Context, member TeamMemberConfig
 	}
 
 	agentID := ""
+	var resultText string
 	if result != nil {
 		agentID = opts.AgentID
+		resultText = result.Result
 	}
 
 	return TeamMemberResult{
@@ -454,7 +456,7 @@ func (tr *TeamRunner) executeMember(ctx context.Context, member TeamMemberConfig
 		Role:      member.Role,
 		AgentID:   agentID,
 		Status:    "completed",
-		Result:    result.Result,
+		Result:    resultText,
 		Duration:  duration,
 		StartedAt: startedAt,
 	}
@@ -464,7 +466,7 @@ func (tr *TeamRunner) buildMemberPrompt(member TeamMemberConfig, teamCtx *TeamCo
 	var sb strings.Builder
 
 	// Role header.
-	sb.WriteString(fmt.Sprintf("You are acting as a %s in a team working toward this goal: %s\n\n", member.Role, teamCtx.Goal()))
+	fmt.Fprintf(&sb, "You are acting as a %s in a team working toward this goal: %s\n\n", member.Role, teamCtx.Goal())
 
 	// Include previous findings if available.
 	summary := teamCtx.Summary()

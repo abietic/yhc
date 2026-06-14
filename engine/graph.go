@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"math"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/compose"
@@ -73,9 +75,14 @@ func BuildQueryGraph(
 	_ = g.AddEdge("pre_model", "chat_model")
 	_ = g.AddEdge("tools", "pre_model") // loop back
 
-	maxSteps := 20
+	maxSteps := math.MaxInt
+	if config != nil && config.MaxTurns < 0 {
+		return nil, fmt.Errorf("max turns must be zero (unlimited) or positive")
+	}
 	if config != nil && config.MaxTurns > 0 {
-		maxSteps = config.MaxTurns + 10
+		if config.MaxTurns <= math.MaxInt-10 {
+			maxSteps = config.MaxTurns + 10
+		}
 	}
 
 	_, err := g.Compile(ctx,

@@ -94,13 +94,13 @@ func generateToolUseSummary(
 		if tc == nil {
 			continue
 		}
-		sb.WriteString(fmt.Sprintf("Tool: %s\n", tc.Function.Name))
-		sb.WriteString(fmt.Sprintf("Input: %s\n", truncateString(tc.Function.Arguments, 300)))
+		fmt.Fprintf(&sb, "Tool: %s\n", tc.Function.Name)
+		fmt.Fprintf(&sb, "Input: %s\n", truncateString(tc.Function.Arguments, 300))
 		output := resultByID[tc.ID]
 		if output == "" {
 			output = "(no output)"
 		}
-		sb.WriteString(fmt.Sprintf("Output: %s\n\n", output))
+		fmt.Fprintf(&sb, "Output: %s\n\n", output)
 	}
 	sb.WriteString("Label:")
 

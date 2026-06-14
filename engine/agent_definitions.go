@@ -138,7 +138,7 @@ func parseCustomAgentDefinition(path, source string) (BuiltInAgentDef, error) {
 		return BuiltInAgentDef{}, fmt.Errorf("parse agent %s: prompt body is empty", path)
 	}
 	if meta.MaxTurns < 0 {
-		return BuiltInAgentDef{}, fmt.Errorf("parse agent %s: maxTurns must be positive", path)
+		return BuiltInAgentDef{}, fmt.Errorf("parse agent %s: maxTurns must be zero (unlimited) or positive", path)
 	}
 
 	readOnly := inferReadOnlyAgent(meta.Tools, meta.DisallowedTools)
