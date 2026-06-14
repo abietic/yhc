@@ -25,8 +25,8 @@ type MessagePayload struct {
 type StructuredMessageType string
 
 const (
-	StructuredShutdownRequest     StructuredMessageType = "shutdown_request"
-	StructuredShutdownResponse    StructuredMessageType = "shutdown_response"
+	StructuredShutdownRequest      StructuredMessageType = "shutdown_request"
+	StructuredShutdownResponse     StructuredMessageType = "shutdown_response"
 	StructuredPlanApprovalResponse StructuredMessageType = "plan_approval_response"
 )
 
@@ -51,16 +51,16 @@ type MessageRouting struct {
 
 // MessageOutput is the result of a direct message send.
 type MessageOutput struct {
-	Success bool           `json:"success"`
-	Message string         `json:"message"`
+	Success bool            `json:"success"`
+	Message string          `json:"message"`
 	Routing *MessageRouting `json:"routing,omitempty"`
 }
 
 // BroadcastOutput is the result of a broadcast to all teammates.
 type BroadcastOutput struct {
-	Success    bool           `json:"success"`
-	Message    string         `json:"message"`
-	Recipients []string       `json:"recipients"`
+	Success    bool            `json:"success"`
+	Message    string          `json:"message"`
+	Recipients []string        `json:"recipients"`
 	Routing    *MessageRouting `json:"routing,omitempty"`
 }
 
@@ -160,7 +160,7 @@ Note: This only works for agents launched with run_in_background=true. Foregroun
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"to": {
 					Type:     "string",
-					Desc:     `Recipient: agent name or ID, or "*" for broadcast to all teammates`,
+					Desc:     `Recipient: agent name or ID, "*" for broadcast, "uds:<socket-path>" for a local peer, or "bridge:<session-id>" for a Remote Control peer`,
 					Required: true,
 				},
 				"message": {
@@ -170,12 +170,70 @@ Note: This only works for agents launched with run_in_background=true. Foregroun
 				},
 				"summary": {
 					Type: "string",
-					Desc: "A 5-10 word summary shown as a preview in the UI",
+					Desc: "A 5-10 word summary shown as a preview in the UI (required when message is a string)",
 				},
 			}),
 		},
-		Execute: executeSendMessage,
+		ValidateInput: validateSendMessageInput,
+		Execute:       executeSendMessage,
 	}
+}
+
+// validateSendMessageInput validates the input before execution.
+// Reference: SendMessageTool.ts validateInput (lines 604-718)
+func validateSendMessageInput(input map[string]any) error {
+	to, _ := input["to"].(string)
+	to = strings.TrimSpace(to)
+	if to == "" {
+		return fmt.Errorf("'to' must not be empty")
+	}
+	if strings.Contains(to, "@") {
+		return fmt.Errorf("to must be a bare teammate name or star — there is only one team per session")
+	}
+
+	if strings.HasPrefix(to, "uds:") && strings.TrimSpace(to[4:]) == "" {
+		return fmt.Errorf("address target must not be empty")
+	}
+	if strings.HasPrefix(to, "bridge:") && strings.TrimSpace(to[7:]) == "" {
+		return fmt.Errorf("address target must not be empty")
+	}
+
+	msg := input["message"]
+	switch v := msg.(type) {
+	case string:
+		if strings.HasPrefix(to, "bridge:") || strings.HasPrefix(to, "uds:") {
+			return nil
+		}
+		summary, _ := input["summary"].(string)
+		if to != "*" && strings.TrimSpace(summary) == "" {
+			return fmt.Errorf("'summary' is required when message is a string")
+		}
+	case map[string]any:
+		if to == "*" {
+			return fmt.Errorf("structured messages cannot be broadcast to all")
+		}
+		if strings.HasPrefix(to, "bridge:") || strings.HasPrefix(to, "uds:") {
+			return fmt.Errorf("structured messages cannot be sent cross-session — only plain text")
+		}
+		msgType, _ := v["type"].(string)
+		if msgType == "shutdown_response" && to != teamLeadName {
+			return fmt.Errorf("shutdown_response must be sent to %q", teamLeadName)
+		}
+		if msgType == "shutdown_response" {
+			approve, _ := v["approve"].(bool)
+			if !approve {
+				reason, _ := v["reason"].(string)
+				if strings.TrimSpace(reason) == "" {
+					return fmt.Errorf("'reason' is required when rejecting a shutdown request")
+				}
+			}
+		}
+	case nil:
+		return fmt.Errorf("'message' is required")
+	default:
+		_ = v
+	}
+	return nil
 }
 
 func executeSendMessage(input string) (string, error) {
@@ -379,8 +437,8 @@ func handleStructuredMessage(to string, msg *StructuredMessage, content, summary
 			Content: content,
 			Summary: "Shutdown request",
 			Metadata: map[string]any{
-				"type":      string(StructuredShutdownRequest),
-				"reason":    msg.Reason,
+				"type":   string(StructuredShutdownRequest),
+				"reason": msg.Reason,
 			},
 			Timestamp: time.Now().UTC(),
 		}
