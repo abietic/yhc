@@ -115,6 +115,25 @@ func QueryEventToSDKMessage(evt QueryEvent) *SDKMessage {
 			Timestamp: now,
 		}
 
+	case EventToolUseSummary:
+		toolName := ""
+		toolInput := ""
+		toolID := ""
+		if evt.ToolUseSummary != nil {
+			toolName = "ToolUseSummary"
+			toolID = evt.ToolUseSummary.UUID
+		}
+		return &SDKMessage{
+			Type:      SDKMessageToolUse,
+			ToolName:  toolName,
+			ToolInput: toolInput,
+			ToolUseID: toolID,
+			Timestamp: now,
+		}
+
+	case EventToolProgress:
+		return nil // Progress events are streaming-only, not surfaced to SDK
+
 	default:
 		return &SDKMessage{
 			Type:      SDKMessageSystem,
