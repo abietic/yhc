@@ -76,6 +76,7 @@ type PluginManifest struct {
 	Commands    []PluginCommand   `json:"commands,omitempty"`
 	Hooks       []PluginHook      `json:"hooks,omitempty"`
 	MCPServers  []PluginMCPServer `json:"mcpServers,omitempty"`
+	Options     []PluginOption    `json:"options,omitempty"`
 }
 
 // Loader discovers and loads plugins from configured directories.
