@@ -71,7 +71,7 @@ func NewInstructionDiscovery(cache *ClaudeMdCache) *InstructionDiscovery {
 		cache = NewClaudeMdCache()
 	}
 	return &InstructionDiscovery{
-		cache:              cache,
+		cache:               cache,
 		recognizedFilenames: DefaultInstructionFilenames,
 	}
 }

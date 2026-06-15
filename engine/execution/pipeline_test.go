@@ -508,7 +508,6 @@ func TestExecuteToolBatch_ResultOrder(t *testing.T) {
 	// regardless of completion order.
 	items := make([]ToolBatchItem, 5)
 	for i := 0; i < 5; i++ {
-		i := i
 		items[i] = ToolBatchItem{
 			ToolCall: &schema.ToolCall{
 				ID:   fmt.Sprintf("call_%d", i),

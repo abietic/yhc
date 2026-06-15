@@ -12,10 +12,10 @@ import (
 // Mirrors the rough heuristic approach in tokenEstimation.ts:roughTokenCountEstimation
 // with provider-specific tuning for chars-per-token ratios and overhead costs.
 type TokenEstimator struct {
-	provider         string
-	charsPerToken    float64
+	provider           string
+	charsPerToken      float64
 	overheadPerMessage int
-	toolCallOverhead int
+	toolCallOverhead   int
 }
 
 // NewTokenEstimator creates a TokenEstimator with provider-specific defaults.
@@ -28,24 +28,24 @@ func NewTokenEstimator(provider string) *TokenEstimator {
 	switch strings.ToLower(provider) {
 	case "claude":
 		return &TokenEstimator{
-			provider:         "claude",
-			charsPerToken:    3.5,
+			provider:           "claude",
+			charsPerToken:      3.5,
 			overheadPerMessage: 8,
-			toolCallOverhead: 12,
+			toolCallOverhead:   12,
 		}
 	case "openai":
 		return &TokenEstimator{
-			provider:         "openai",
-			charsPerToken:    4.0,
+			provider:           "openai",
+			charsPerToken:      4.0,
 			overheadPerMessage: 4,
-			toolCallOverhead: 8,
+			toolCallOverhead:   8,
 		}
 	default:
 		return &TokenEstimator{
-			provider:         provider,
-			charsPerToken:    4.0,
+			provider:           provider,
+			charsPerToken:      4.0,
 			overheadPerMessage: 6,
-			toolCallOverhead: 10,
+			toolCallOverhead:   10,
 		}
 	}
 }
@@ -204,7 +204,7 @@ func NewDiminishingReturnsTracker() *DiminishingReturnsTracker {
 
 // RecordTurn records a turn's cumulative token usage. The delta from the
 // previous turn is computed automatically.
-func (d *DiminishingReturnsTracker) RecordTurn(turnNumber int, totalTokens int) {
+func (d *DiminishingReturnsTracker) RecordTurn(turnNumber, totalTokens int) {
 	delta := totalTokens
 	if len(d.history) > 0 {
 		delta = totalTokens - d.history[len(d.history)-1].TokensUsed

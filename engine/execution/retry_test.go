@@ -22,7 +22,8 @@ func TestCallModelWithRetry_SuccessOnFirstAttempt(t *testing.T) {
 		nil,
 	)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if result.Model != "claude-sonnet-4-20250514" {
 		t.Fatalf("unexpected model: %s", result.Model)
@@ -47,10 +48,12 @@ func TestCallModelWithRetry_SuccessAfterTransientError(t *testing.T) {
 		nil,
 	)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if result == nil {
-		t.Fatal("expected non-nil result"); return
+		t.Fatal("expected non-nil result")
+		return
 	}
 	if calls != 3 {
 		t.Fatalf("expected 3 calls, got %d", calls)
@@ -69,7 +72,8 @@ func TestCallModelWithRetry_MaxRetriesExhausted(t *testing.T) {
 		nil,
 	)
 	if err == nil {
-		t.Fatal("expected error"); return
+		t.Fatal("expected error")
+		return
 	}
 	// MaxRetries=3 means attempts 0,1,2,3 = 4 total calls
 	if calls != 4 {
@@ -94,7 +98,8 @@ func TestCallModelWithRetry_Consecutive529TriggersFallback(t *testing.T) {
 		nil,
 	)
 	if err == nil {
-		t.Fatal("expected error"); return
+		t.Fatal("expected error")
+		return
 	}
 	var fallbackErr *FallbackTriggeredError
 	if !errors.As(err, &fallbackErr) {
@@ -129,7 +134,8 @@ func TestCallModelWithRetry_NoFallbackWithoutFallbackModel(t *testing.T) {
 		nil,
 	)
 	if err == nil {
-		t.Fatal("expected error"); return
+		t.Fatal("expected error")
+		return
 	}
 	var fallbackErr *FallbackTriggeredError
 	if errors.As(err, &fallbackErr) {
@@ -162,7 +168,8 @@ func TestCallModelWithRetry_429Resets529Counter(t *testing.T) {
 		nil,
 	)
 	if err == nil {
-		t.Fatal("expected error"); return
+		t.Fatal("expected error")
+		return
 	}
 	// Should NOT trigger fallback because 429 resets the consecutive 529 counter
 	var fallbackErr *FallbackTriggeredError
@@ -187,7 +194,8 @@ func TestCallModelWithRetry_NonTransientErrorNotRetried(t *testing.T) {
 		nil,
 	)
 	if err == nil {
-		t.Fatal("expected error"); return
+		t.Fatal("expected error")
+		return
 	}
 	if calls != 1 {
 		t.Fatalf("expected 1 call (no retry for non-transient error), got %d", calls)
@@ -213,7 +221,8 @@ func TestCallModelWithRetry_ContextCancellation(t *testing.T) {
 		nil,
 	)
 	if err == nil {
-		t.Fatal("expected error"); return
+		t.Fatal("expected error")
+		return
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got: %v", err)

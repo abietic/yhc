@@ -65,7 +65,7 @@ func memoryList(cwd string, files []promptctx.ClaudeMdFile) *CommandResult {
 	return &CommandResult{Output: sb.String()}
 }
 
-func memoryEdit(cwd, target string, files []promptctx.ClaudeMdFile) (*CommandResult, error) {
+func memoryEdit(cwd, target string, _ []promptctx.ClaudeMdFile) (*CommandResult, error) {
 	if target == "" {
 		// Default to project CLAUDE.md.
 		target = filepath.Join(cwd, "CLAUDE.md")

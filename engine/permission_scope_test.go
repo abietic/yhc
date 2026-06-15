@@ -13,7 +13,8 @@ func TestDefaultModeAllowsWorkingDirectoryReadsAndSearches(t *testing.T) {
 	cwd := t.TempDir()
 	file := filepath.Join(cwd, "main.go")
 	if err := os.WriteFile(file, []byte("package main"), 0o600); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	prompted := false
@@ -49,7 +50,8 @@ func TestDefaultModePromptsForReadOutsideWorkingDirectory(t *testing.T) {
 	cwd := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "secret.txt")
 	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	prompts := 0
@@ -71,11 +73,13 @@ func TestDefaultModeRejectsSymlinkEscapeFromWorkingDirectory(t *testing.T) {
 	outsideDir := t.TempDir()
 	outside := filepath.Join(outsideDir, "secret.txt")
 	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	link := filepath.Join(cwd, "secret.txt")
 	if err := os.Symlink(outside, link); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	prompted := false
@@ -96,14 +100,17 @@ func TestExplicitAskRuleOverridesWorkingDirectoryRead(t *testing.T) {
 	cwd := t.TempDir()
 	settingsDir := filepath.Join(cwd, ".claude")
 	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), []byte(`{"permissions":{"ask":["Read"]}}`), 0o600); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	file := filepath.Join(cwd, "main.go")
 	if err := os.WriteFile(file, []byte("package main"), 0o600); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	prompted := false
@@ -124,14 +131,17 @@ func TestExplicitDenyRuleBlocksWorkingDirectoryRead(t *testing.T) {
 	cwd := t.TempDir()
 	settingsDir := filepath.Join(cwd, ".claude")
 	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), []byte(`{"permissions":{"deny":["Read"]}}`), 0o600); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	file := filepath.Join(cwd, "main.go")
 	if err := os.WriteFile(file, []byte("package main"), 0o600); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	prompted := false
@@ -157,7 +167,8 @@ func TestSessionApprovalIsParameterScoped(t *testing.T) {
 	})
 	approved := map[string]any{"command": "go test ./..."}
 	if err := eng.ApproveForSession("Bash", approved); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	allowed, _ := eng.wrappedCanUseTool(context.Background(), "Bash", approved, nil)
@@ -181,7 +192,8 @@ func TestSessionFileApprovalDoesNotApproveOtherFiles(t *testing.T) {
 		},
 	})
 	if err := eng.ApproveForSession("Write", map[string]any{"file_path": first, "content": "one"}); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if allowed, _ := eng.wrappedCanUseTool(context.Background(), "Write", map[string]any{"file_path": first, "content": "changed"}, nil); !allowed {
 		t.Fatal("same file path should retain session approval")

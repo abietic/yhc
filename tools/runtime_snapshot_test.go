@@ -45,7 +45,8 @@ func TestRuntimeTaskSnapshotListsBoundedAgentAndLocalTaskState(t *testing.T) {
 	owner := "executor"
 	status := TaskStatusInProgress
 	if _, _, err := manager.Update(TaskUpdate{TaskID: task.ID, Status: &status, Owner: &owner}); err != nil {
-		t.Fatalf("update local task: %v", err); return
+		t.Fatalf("update local task: %v", err)
+		return
 	}
 
 	snapshot := RuntimeTaskSnapshotFrom(runner, manager)

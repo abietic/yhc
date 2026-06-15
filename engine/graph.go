@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -55,7 +56,7 @@ func BuildQueryGraph(
 	_ = g.AddBranch("chat_model", compose.NewStreamGraphBranch(
 		func(ctx context.Context, sr *schema.StreamReader[*schema.Message]) (string, error) {
 			msg, err := sr.Recv()
-			if err != nil && err != io.EOF {
+			if err != nil && !errors.Is(err, io.EOF) {
 				return "", err
 			}
 			sr.Close()

@@ -44,7 +44,8 @@ func TestParity_Discovery_AllFileVariants(t *testing.T) {
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(tmp)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Collect discovered filenames
@@ -89,7 +90,8 @@ func TestParity_Precedence_DeeperFileWins(t *testing.T) {
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(deepest)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Filter to just the AGENTS.md files we created
@@ -141,7 +143,8 @@ func TestParity_ScopeFiltering_PathRestriction(t *testing.T) {
 	d := NewInstructionDiscovery(nil)
 	_, err := d.Discover(pkgDir)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Files for a path under pkg should include both root and pkg instructions
@@ -173,7 +176,8 @@ func TestParity_Refresher_DetectsFileChanges(t *testing.T) {
 		BasePrompt: "base",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Initial prompt should contain original content
@@ -189,7 +193,8 @@ func TestParity_Refresher_DetectsFileChanges(t *testing.T) {
 	// Refresh should detect the change
 	changed, err := r.Refresh()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if !changed {
 		t.Fatal("expected Refresh() to report change after file modification")
@@ -218,7 +223,8 @@ func TestParity_Refresher_MemoryContextLoadsMdFiles(t *testing.T) {
 		MemoryDir:  memoryDir,
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	entries := r.GetMemoryEntries()
@@ -244,12 +250,14 @@ func TestParity_Refresher_DynamicContextPersistsAcrossRefresh(t *testing.T) {
 		BasePrompt: "base",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Add dynamic context
 	if err := r.AddContext(dynamicFile); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Verify it's present
@@ -261,7 +269,8 @@ func TestParity_Refresher_DynamicContextPersistsAcrossRefresh(t *testing.T) {
 	// Trigger refresh — dynamic context should persist
 	_, err := r.Refresh()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	listed = r.ListContext()
@@ -308,7 +317,8 @@ func TestParity_PromptAssembly_CorrectOrdering(t *testing.T) {
 	r.SetTools([]ToolInfo{{Name: "TestTool", Description: "TOOL_DESC"}})
 
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	prompt := r.GetPrompt()
@@ -354,10 +364,11 @@ func TestParity_EdgeCase_PermissionDeniedFilesSkipped(t *testing.T) {
 	// Create an unreadable AGENTS.md
 	unreadable := filepath.Join(tmp, "AGENTS.md")
 	writeFile(t, unreadable, "secret")
-	if err := os.Chmod(unreadable, 0000); err != nil {
-		t.Fatal(err); return
+	if err := os.Chmod(unreadable, 0o000); err != nil {
+		t.Fatal(err)
+		return
 	}
-	t.Cleanup(func() { _ = os.Chmod(unreadable, 0644) })
+	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o644) })
 
 	// Create a readable CLAUDE.md
 	writeFile(t, filepath.Join(tmp, "CLAUDE.md"), "readable content")
@@ -365,7 +376,8 @@ func TestParity_EdgeCase_PermissionDeniedFilesSkipped(t *testing.T) {
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(tmp)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Should find CLAUDE.md but not the unreadable AGENTS.md
@@ -385,8 +397,9 @@ func TestParity_EdgeCase_BinaryFilesSkippedInDynamicContext(t *testing.T) {
 	// Create a binary file (contains null bytes)
 	binaryFile := filepath.Join(tmp, "binary.dat")
 	binaryData := []byte{0x00, 0x01, 0x02, 0xFF, 0x00, 0x03}
-	if err := os.WriteFile(binaryFile, binaryData, 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(binaryFile, binaryData, 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -394,13 +407,15 @@ func TestParity_EdgeCase_BinaryFilesSkippedInDynamicContext(t *testing.T) {
 		BasePrompt: "base",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Adding a binary file should fail
 	err := r.AddContext(binaryFile)
 	if err == nil {
-		t.Fatal("expected error when adding binary file to context"); return
+		t.Fatal("expected error when adding binary file to context")
+		return
 	}
 	if !strings.Contains(err.Error(), "binary") && !strings.Contains(err.Error(), "empty") {
 		t.Errorf("expected error about binary/empty file, got: %v", err)
@@ -423,13 +438,15 @@ func TestParity_EdgeCase_LargeFileTruncated(t *testing.T) {
 		BasePrompt: "base",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Add the large file as dynamic context
 	err := r.AddContext(largeFile)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	listed := r.ListContext()
@@ -461,7 +478,8 @@ func TestParity_HasChanged_DetectsNewFiles(t *testing.T) {
 	d := NewInstructionDiscovery(nil)
 	_, err := d.Discover(tmp)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	if d.HasChanged() {
@@ -488,7 +506,8 @@ func TestParity_HasChanged_DetectsFileDeletion(t *testing.T) {
 	d := NewInstructionDiscovery(nil)
 	_, err := d.Discover(tmp)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	if d.HasChanged() {
@@ -544,7 +563,8 @@ func TestParity_AssemblePromptForPath_ScopeFilter(t *testing.T) {
 	d := NewInstructionDiscovery(nil)
 	_, err := d.Discover(subDir)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Assemble for a path under sub/ — should include both
@@ -582,7 +602,8 @@ func TestParity_EmptyFilesSkipped(t *testing.T) {
 	d := NewInstructionDiscovery(nil)
 	files, err := d.Discover(tmp)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Only CLAUDE.local.md with real content should be found
@@ -613,14 +634,16 @@ func TestParity_EmptyFilesSkipped(t *testing.T) {
 
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-		t.Fatalf("failed to write %s: %v", path, err); return
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("failed to write %s: %v", path, err)
+		return
 	}
 }
 
 func mustMkdirAll(t *testing.T, path string) {
 	t.Helper()
-	if err := os.MkdirAll(path, 0755); err != nil {
-		t.Fatalf("failed to mkdir %s: %v", path, err); return
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatalf("failed to mkdir %s: %v", path, err)
+		return
 	}
 }

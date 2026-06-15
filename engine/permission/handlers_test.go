@@ -49,7 +49,8 @@ func TestSpeculativeClassifierNilSafe(t *testing.T) {
 	}
 	ch := sc.Consume("echo")
 	if ch != nil {
-		t.Fatal("expected nil classifier Consume to return nil"); return
+		t.Fatal("expected nil classifier Consume to return nil")
+		return
 	}
 	sc.Cancel("echo") // should not panic
 }
@@ -67,7 +68,8 @@ func TestSpeculativeClassifierConsume(t *testing.T) {
 
 	ch := sc.Consume("pwd")
 	if ch == nil {
-		t.Fatal("expected Consume to return non-nil channel"); return
+		t.Fatal("expected Consume to return non-nil channel")
+		return
 	}
 
 	// Should receive the result.
@@ -83,7 +85,8 @@ func TestSpeculativeClassifierConsume(t *testing.T) {
 	// Second consume for same command should return nil (already consumed).
 	ch2 := sc.Consume("pwd")
 	if ch2 != nil {
-		t.Fatal("expected second Consume to return nil"); return
+		t.Fatal("expected second Consume to return nil")
+		return
 	}
 }
 
@@ -214,7 +217,8 @@ func TestCoordinatorHandlerHookResolves(t *testing.T) {
 
 	result := handler.HandleAsk(context.Background(), req, nil)
 	if result == nil {
-		t.Fatal("expected non-nil result from hook"); return
+		t.Fatal("expected non-nil result from hook")
+		return
 	}
 	if result.Decision != DecisionAllow || result.Reason != ReasonHook {
 		t.Errorf("expected hook allow, got %+v", result)
@@ -241,7 +245,8 @@ func TestCoordinatorHandlerClassifierResolves(t *testing.T) {
 
 	result := handler.HandleAsk(context.Background(), req, sc)
 	if result == nil {
-		t.Fatal("expected non-nil result from classifier"); return
+		t.Fatal("expected non-nil result from classifier")
+		return
 	}
 	if result.Decision != DecisionAllow || result.Reason != ReasonClassifier {
 		t.Errorf("expected classifier allow, got %+v", result)
@@ -285,7 +290,8 @@ func TestSwarmWorkerHandlerClassifierApproves(t *testing.T) {
 
 	result := handler.HandleAsk(context.Background(), req, sc)
 	if result == nil {
-		t.Fatal("expected non-nil result"); return
+		t.Fatal("expected non-nil result")
+		return
 	}
 	if result.Decision != DecisionAllow {
 		t.Errorf("expected allow, got %q", result.Decision)
@@ -315,7 +321,8 @@ func TestSwarmWorkerHandlerMailboxDelegation(t *testing.T) {
 
 	result := handler.HandleAsk(context.Background(), req, nil)
 	if result == nil {
-		t.Fatal("expected non-nil result from mailbox"); return
+		t.Fatal("expected non-nil result from mailbox")
+		return
 	}
 	if result.Decision != DecisionAllow {
 		t.Errorf("expected allow from leader, got %q", result.Decision)

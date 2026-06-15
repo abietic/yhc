@@ -25,7 +25,8 @@ func TestNewMCPClient_DefaultState(t *testing.T) {
 
 	client := NewMCPClient(cfg)
 	if client == nil {
-		t.Fatal("expected non-nil client"); return
+		t.Fatal("expected non-nil client")
+		return
 	}
 	if client.Status() != StatusDisconnected {
 		t.Fatalf("expected status %q, got %q", StatusDisconnected, client.Status())
@@ -67,7 +68,8 @@ func TestMCPClient_ListTools_NotConnected(t *testing.T) {
 
 	_, err := client.ListTools(context.Background())
 	if err == nil {
-		t.Fatal("expected error when listing tools on disconnected client"); return
+		t.Fatal("expected error when listing tools on disconnected client")
+		return
 	}
 	if !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("expected 'not connected' error, got: %v", err)
@@ -79,7 +81,8 @@ func TestMCPClient_CallTool_NotConnected(t *testing.T) {
 
 	_, err := client.CallTool(context.Background(), "some-tool", map[string]any{"arg": "value"})
 	if err == nil {
-		t.Fatal("expected error when calling tool on disconnected client"); return
+		t.Fatal("expected error when calling tool on disconnected client")
+		return
 	}
 	if !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("expected 'not connected' error, got: %v", err)
@@ -91,7 +94,8 @@ func TestMCPClient_ListResources_NotConnected(t *testing.T) {
 
 	_, err := client.ListResources(context.Background())
 	if err == nil {
-		t.Fatal("expected error when listing resources on disconnected client"); return
+		t.Fatal("expected error when listing resources on disconnected client")
+		return
 	}
 	if !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("expected 'not connected' error, got: %v", err)
@@ -103,7 +107,8 @@ func TestMCPClient_ListResourceTemplates_NotConnected(t *testing.T) {
 
 	_, err := client.ListResourceTemplates(context.Background())
 	if err == nil {
-		t.Fatal("expected error when listing resource templates on disconnected client"); return
+		t.Fatal("expected error when listing resource templates on disconnected client")
+		return
 	}
 	if !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("expected 'not connected' error, got: %v", err)
@@ -115,7 +120,8 @@ func TestMCPClient_ListPrompts_NotConnected(t *testing.T) {
 
 	_, err := client.ListPrompts(context.Background())
 	if err == nil {
-		t.Fatal("expected error when listing prompts on disconnected client"); return
+		t.Fatal("expected error when listing prompts on disconnected client")
+		return
 	}
 	if !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("expected 'not connected' error, got: %v", err)
@@ -127,7 +133,8 @@ func TestMCPClient_GetPrompt_NotConnected(t *testing.T) {
 
 	_, err := client.GetPrompt(context.Background(), "prompt-name", nil)
 	if err == nil {
-		t.Fatal("expected error when getting prompt on disconnected client"); return
+		t.Fatal("expected error when getting prompt on disconnected client")
+		return
 	}
 	if !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("expected 'not connected' error, got: %v", err)
@@ -139,7 +146,8 @@ func TestMCPClient_ReadResource_NotConnected(t *testing.T) {
 
 	_, err := client.ReadResource(context.Background(), "file:///test.txt")
 	if err == nil {
-		t.Fatal("expected error when reading resource on disconnected client"); return
+		t.Fatal("expected error when reading resource on disconnected client")
+		return
 	}
 	if !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("expected 'not connected' error, got: %v", err)
@@ -158,7 +166,8 @@ func TestMCPClient_Connect_StdioNoCommand(t *testing.T) {
 
 	err := client.Connect(context.Background())
 	if err == nil {
-		t.Fatal("expected error when connecting with no command"); return
+		t.Fatal("expected error when connecting with no command")
+		return
 	}
 	if !strings.Contains(err.Error(), "requires a command") {
 		t.Fatalf("expected 'requires a command' error, got: %v", err)
@@ -176,7 +185,8 @@ func TestMCPClient_Connect_HTTPNoURL(t *testing.T) {
 
 	err := client.Connect(context.Background())
 	if err == nil {
-		t.Fatal("expected error when connecting with http type but no URL"); return
+		t.Fatal("expected error when connecting with http type but no URL")
+		return
 	}
 	if !strings.Contains(err.Error(), "requires a URL") {
 		t.Fatalf("expected 'requires a URL' error, got: %v", err)
@@ -194,7 +204,8 @@ func TestMCPClient_Connect_SSENoURL(t *testing.T) {
 
 	err := client.Connect(context.Background())
 	if err == nil {
-		t.Fatal("expected error when connecting with sse type but no URL"); return
+		t.Fatal("expected error when connecting with sse type but no URL")
+		return
 	}
 	if !strings.Contains(err.Error(), "requires a URL") {
 		t.Fatalf("expected 'requires a URL' error, got: %v", err)
@@ -209,7 +220,8 @@ func TestMCPClient_Connect_UnsupportedTransport(t *testing.T) {
 
 	err := client.Connect(context.Background())
 	if err == nil {
-		t.Fatal("expected error when connecting with unsupported transport type"); return
+		t.Fatal("expected error when connecting with unsupported transport type")
+		return
 	}
 	if !strings.Contains(err.Error(), "unsupported transport type") {
 		t.Fatalf("expected 'unsupported transport type' error, got: %v", err)
@@ -256,7 +268,8 @@ func TestMCPClient_SetAPIKey(t *testing.T) {
 
 	err := client.SetAPIKey("test-key-123")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 
 	client.mu.Lock()
@@ -275,10 +288,12 @@ func TestMCPClient_SetAPIKey_NilEnv(t *testing.T) {
 
 	err := client.SetAPIKey("key")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if client.config.Env == nil {
-		t.Fatal("expected env map to be created"); return
+		t.Fatal("expected env map to be created")
+		return
 	}
 	if client.config.Env["MCP_API_KEY"] != "key" {
 		t.Fatalf("expected key in env, got %v", client.config.Env)
@@ -290,7 +305,8 @@ func TestMCPClient_InitiateOAuth_NotImplemented(t *testing.T) {
 
 	_, err := client.InitiateOAuth()
 	if err == nil {
-		t.Fatal("expected error from unimplemented OAuth"); return
+		t.Fatal("expected error from unimplemented OAuth")
+		return
 	}
 	if !strings.Contains(err.Error(), "not yet implemented") {
 		t.Fatalf("expected 'not yet implemented' error, got: %v", err)
@@ -310,7 +326,8 @@ func TestMCPClient_Disconnect_WhenNotConnected(t *testing.T) {
 	// Disconnect on a not-connected client should succeed without error
 	err := client.Disconnect()
 	if err != nil {
-		t.Fatalf("unexpected error disconnecting idle client: %v", err); return
+		t.Fatalf("unexpected error disconnecting idle client: %v", err)
+		return
 	}
 	if client.Status() != StatusDisconnected {
 		t.Fatalf("expected %q status, got %q", StatusDisconnected, client.Status())
@@ -328,7 +345,8 @@ func TestMCPClient_Connect_AlreadyConnected(t *testing.T) {
 	// Should return nil immediately without re-connecting
 	err := client.Connect(context.Background())
 	if err != nil {
-		t.Fatalf("expected nil error for already-connected client, got: %v", err); return
+		t.Fatalf("expected nil error for already-connected client, got: %v", err)
+		return
 	}
 }
 
@@ -387,7 +405,8 @@ func TestMCPClient_Integration_ListToolsAndCallTool(t *testing.T) {
 	// Connect server
 	_, err := server.Connect(context.Background(), serverTransport, nil)
 	if err != nil {
-		t.Fatalf("failed to connect server: %v", err); return
+		t.Fatalf("failed to connect server: %v", err)
+		return
 	}
 
 	// Manually connect the MCPClient by wiring in the in-memory transport
@@ -401,7 +420,8 @@ func TestMCPClient_Integration_ListToolsAndCallTool(t *testing.T) {
 
 	session, err := sdkClient.Connect(context.Background(), clientTransport, nil)
 	if err != nil {
-		t.Fatalf("failed to connect client: %v", err); return
+		t.Fatalf("failed to connect client: %v", err)
+		return
 	}
 	defer session.Close() //nolint:errcheck
 
@@ -417,7 +437,8 @@ func TestMCPClient_Integration_ListToolsAndCallTool(t *testing.T) {
 	t.Run("ListTools", func(t *testing.T) {
 		tools, err := mcpClient.ListTools(context.Background())
 		if err != nil {
-			t.Fatalf("ListTools failed: %v", err); return
+			t.Fatalf("ListTools failed: %v", err)
+			return
 		}
 		if len(tools) != 2 {
 			t.Fatalf("expected 2 tools, got %d", len(tools))
@@ -443,7 +464,8 @@ func TestMCPClient_Integration_ListToolsAndCallTool(t *testing.T) {
 	t.Run("CallTool_Success", func(t *testing.T) {
 		result, err := mcpClient.CallTool(context.Background(), "echo", map[string]any{"text": "hello world"})
 		if err != nil {
-			t.Fatalf("CallTool failed: %v", err); return
+			t.Fatalf("CallTool failed: %v", err)
+			return
 		}
 		if result.IsError {
 			t.Fatal("expected success result, got error")
@@ -460,7 +482,8 @@ func TestMCPClient_Integration_ListToolsAndCallTool(t *testing.T) {
 	t.Run("CallTool_ToolError", func(t *testing.T) {
 		result, err := mcpClient.CallTool(context.Background(), "fail", map[string]any{})
 		if err != nil {
-			t.Fatalf("CallTool failed unexpectedly: %v", err); return
+			t.Fatalf("CallTool failed unexpectedly: %v", err)
+			return
 		}
 		if !result.IsError {
 			t.Fatal("expected IsError to be true")
@@ -497,14 +520,16 @@ func TestMCPClient_Integration_ListResources(t *testing.T) {
 
 	_, err := server.Connect(context.Background(), serverTransport, nil)
 	if err != nil {
-		t.Fatalf("failed to connect server: %v", err); return
+		t.Fatalf("failed to connect server: %v", err)
+		return
 	}
 
 	mcpClient := NewMCPClient(ServerConfig{Name: "resource-server"})
 	sdkClient := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test", Version: "1.0.0"}, nil)
 	session, err := sdkClient.Connect(context.Background(), clientTransport, nil)
 	if err != nil {
-		t.Fatalf("failed to connect client: %v", err); return
+		t.Fatalf("failed to connect client: %v", err)
+		return
 	}
 	defer session.Close() //nolint:errcheck
 
@@ -518,7 +543,8 @@ func TestMCPClient_Integration_ListResources(t *testing.T) {
 	// Test ListResources
 	resources, err := mcpClient.ListResources(context.Background())
 	if err != nil {
-		t.Fatalf("ListResources failed: %v", err); return
+		t.Fatalf("ListResources failed: %v", err)
+		return
 	}
 	if len(resources) != 1 {
 		t.Fatalf("expected 1 resource, got %d", len(resources))
@@ -536,7 +562,8 @@ func TestMCPClient_Integration_ListResources(t *testing.T) {
 	// Test ReadResource
 	contents, err := mcpClient.ReadResource(context.Background(), "file:///test.txt")
 	if err != nil {
-		t.Fatalf("ReadResource failed: %v", err); return
+		t.Fatalf("ReadResource failed: %v", err)
+		return
 	}
 	if len(contents) != 1 {
 		t.Fatalf("expected 1 content entry, got %d", len(contents))
@@ -571,14 +598,16 @@ func TestMCPClient_Integration_ListPrompts(t *testing.T) {
 	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()
 	_, err := server.Connect(context.Background(), serverTransport, nil)
 	if err != nil {
-		t.Fatalf("failed to connect server: %v", err); return
+		t.Fatalf("failed to connect server: %v", err)
+		return
 	}
 
 	mcpClient := NewMCPClient(ServerConfig{Name: "prompt-server"})
 	sdkClient := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test", Version: "1.0.0"}, nil)
 	session, err := sdkClient.Connect(context.Background(), clientTransport, nil)
 	if err != nil {
-		t.Fatalf("failed to connect client: %v", err); return
+		t.Fatalf("failed to connect client: %v", err)
+		return
 	}
 	defer session.Close() //nolint:errcheck
 
@@ -592,7 +621,8 @@ func TestMCPClient_Integration_ListPrompts(t *testing.T) {
 	// Test ListPrompts
 	prompts, err := mcpClient.ListPrompts(context.Background())
 	if err != nil {
-		t.Fatalf("ListPrompts failed: %v", err); return
+		t.Fatalf("ListPrompts failed: %v", err)
+		return
 	}
 	if len(prompts) != 1 {
 		t.Fatalf("expected 1 prompt, got %d", len(prompts))
@@ -613,7 +643,8 @@ func TestMCPClient_Integration_ListPrompts(t *testing.T) {
 	// Test GetPrompt
 	promptResult, err := mcpClient.GetPrompt(context.Background(), "greeting", map[string]string{"name": "World"})
 	if err != nil {
-		t.Fatalf("GetPrompt failed: %v", err); return
+		t.Fatalf("GetPrompt failed: %v", err)
+		return
 	}
 	if promptResult.Description != "A greeting prompt" {
 		t.Fatalf("expected description %q, got %q", "A greeting prompt", promptResult.Description)
@@ -633,7 +664,8 @@ func TestMCPClient_Integration_ListPrompts(t *testing.T) {
 func TestTruncateToolResult_NilInput(t *testing.T) {
 	result := TruncateToolResult(nil)
 	if result != nil {
-		t.Fatal("expected nil result for nil input"); return
+		t.Fatal("expected nil result for nil input")
+		return
 	}
 }
 
@@ -844,10 +876,12 @@ func TestLoadMCPConfig_NoFiles(t *testing.T) {
 
 	config, err := LoadMCPConfig(subdir)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if config == nil {
-		t.Fatal("expected non-nil config"); return
+		t.Fatal("expected non-nil config")
+		return
 	}
 	if !config.IsEmpty() {
 		t.Fatal("expected empty config")
@@ -876,14 +910,16 @@ func TestLoadMCPConfig_ProjectLevelMCPJSON(t *testing.T) {
 			}
 		}
 	}`
-	err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(mcpJSON), 0644)
+	err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(mcpJSON), 0o644)
 	if err != nil {
-		t.Fatalf("failed to write config: %v", err); return
+		t.Fatalf("failed to write config: %v", err)
+		return
 	}
 
 	config, err := LoadMCPConfig(dir)
 	if err != nil {
-		t.Fatalf("LoadMCPConfig failed: %v", err); return
+		t.Fatalf("LoadMCPConfig failed: %v", err)
+		return
 	}
 	if config.IsEmpty() {
 		t.Fatal("expected non-empty config")
@@ -925,11 +961,12 @@ func TestLoadMCPConfig_DisabledServer(t *testing.T) {
 			}
 		}
 	}`
-	_ = os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(mcpJSON), 0644)
+	_ = os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(mcpJSON), 0o644)
 
 	config, err := LoadMCPConfig(dir)
 	if err != nil {
-		t.Fatalf("LoadMCPConfig failed: %v", err); return
+		t.Fatalf("LoadMCPConfig failed: %v", err)
+		return
 	}
 
 	srv, ok := config.Servers["disabled-srv"]
@@ -944,7 +981,7 @@ func TestLoadMCPConfig_DisabledServer(t *testing.T) {
 func TestLoadMCPConfig_MergeUserAndProject(t *testing.T) {
 	dir := t.TempDir()
 	fakeHome := filepath.Join(dir, "home")
-	_ = os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0755)
+	_ = os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0o755)
 
 	origHome := os.Getenv("HOME")
 	_ = os.Setenv("HOME", fakeHome)
@@ -957,7 +994,7 @@ func TestLoadMCPConfig_MergeUserAndProject(t *testing.T) {
 			"shared-server": {"command": "user-version"}
 		}
 	}`
-	_ = os.WriteFile(filepath.Join(fakeHome, ".claude", "mcp_servers.json"), []byte(userJSON), 0644)
+	_ = os.WriteFile(filepath.Join(fakeHome, ".claude", "mcp_servers.json"), []byte(userJSON), 0o644)
 
 	// Project-level .mcp.json (overrides shared-server)
 	projectJSON := `{
@@ -966,11 +1003,12 @@ func TestLoadMCPConfig_MergeUserAndProject(t *testing.T) {
 			"project-only": {"command": "project-cmd"}
 		}
 	}`
-	_ = os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(projectJSON), 0644)
+	_ = os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(projectJSON), 0o644)
 
 	config, err := LoadMCPConfig(dir)
 	if err != nil {
-		t.Fatalf("LoadMCPConfig failed: %v", err); return
+		t.Fatalf("LoadMCPConfig failed: %v", err)
+		return
 	}
 
 	// user-server should exist from user config
@@ -1003,11 +1041,12 @@ func TestLoadMCPConfig_GlobalTimeout(t *testing.T) {
 		},
 		"globalTimeout": 90
 	}`
-	_ = os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(mcpJSON), 0644)
+	_ = os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(mcpJSON), 0o644)
 
 	config, err := LoadMCPConfig(dir)
 	if err != nil {
-		t.Fatalf("LoadMCPConfig failed: %v", err); return
+		t.Fatalf("LoadMCPConfig failed: %v", err)
+		return
 	}
 	if config.GlobalTimeout != 90*time.Second {
 		t.Fatalf("expected global timeout 90s, got %v", config.GlobalTimeout)
@@ -1078,7 +1117,8 @@ func TestValidateServerName_Valid(t *testing.T) {
 	validNames := []string{"my-server", "server_1", "ABC", "a-b_c"}
 	for _, name := range validNames {
 		if err := ValidateServerName(name); err != nil {
-			t.Fatalf("expected valid name %q, got error: %v", name, err); return
+			t.Fatalf("expected valid name %q, got error: %v", name, err)
+			return
 		}
 	}
 }
@@ -1088,7 +1128,8 @@ func TestValidateServerName_Invalid(t *testing.T) {
 	for _, name := range invalidNames {
 		err := ValidateServerName(name)
 		if err == nil {
-			t.Fatalf("expected error for invalid name %q", name); return
+			t.Fatalf("expected error for invalid name %q", name)
+			return
 		}
 	}
 }
@@ -1199,18 +1240,21 @@ func TestAddServerToProjectConfig_CreatesFile(t *testing.T) {
 
 	err := AddServerToProjectConfig(dir, "new-server", "my-binary", []string{"--port", "9090"}, map[string]string{"KEY": "val"})
 	if err != nil {
-		t.Fatalf("AddServerToProjectConfig failed: %v", err); return
+		t.Fatalf("AddServerToProjectConfig failed: %v", err)
+		return
 	}
 
 	// Verify the file was created
 	data, err := os.ReadFile(filepath.Join(dir, ".mcp.json"))
 	if err != nil {
-		t.Fatalf("failed to read created config: %v", err); return
+		t.Fatalf("failed to read created config: %v", err)
+		return
 	}
 
 	var cfg mcpConfigFileJSON
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		t.Fatalf("failed to parse config: %v", err); return
+		t.Fatalf("failed to parse config: %v", err)
+		return
 	}
 
 	srv, ok := cfg.MCPServers["new-server"]
@@ -1228,13 +1272,15 @@ func TestAddServerToProjectConfig_DuplicateError(t *testing.T) {
 	// Add first
 	err := AddServerToProjectConfig(dir, "srv", "cmd", nil, nil)
 	if err != nil {
-		t.Fatalf("first add failed: %v", err); return
+		t.Fatalf("first add failed: %v", err)
+		return
 	}
 
 	// Add duplicate should fail
 	err = AddServerToProjectConfig(dir, "srv", "cmd2", nil, nil)
 	if err == nil {
-		t.Fatal("expected error for duplicate server"); return
+		t.Fatal("expected error for duplicate server")
+		return
 	}
 	if !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("expected 'already exists' error, got: %v", err)
@@ -1246,7 +1292,8 @@ func TestAddServerToProjectConfig_InvalidName(t *testing.T) {
 
 	err := AddServerToProjectConfig(dir, "invalid name!", "cmd", nil, nil)
 	if err == nil {
-		t.Fatal("expected error for invalid server name"); return
+		t.Fatal("expected error for invalid server name")
+		return
 	}
 }
 
@@ -1259,7 +1306,8 @@ func TestRemoveServerFromProjectConfig(t *testing.T) {
 	// Remove it
 	err := RemoveServerFromProjectConfig(dir, "to-remove")
 	if err != nil {
-		t.Fatalf("RemoveServerFromProjectConfig failed: %v", err); return
+		t.Fatalf("RemoveServerFromProjectConfig failed: %v", err)
+		return
 	}
 
 	// Verify it's gone
@@ -1276,7 +1324,8 @@ func TestRemoveServerFromProjectConfig_NotFound(t *testing.T) {
 
 	err := RemoveServerFromProjectConfig(dir, "nonexistent")
 	if err == nil {
-		t.Fatal("expected error for non-existent server"); return
+		t.Fatal("expected error for non-existent server")
+		return
 	}
 	if !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("expected 'not found' error, got: %v", err)
@@ -1290,7 +1339,8 @@ func TestRemoveServerFromProjectConfig_NotFound(t *testing.T) {
 func TestValidateConfig_NilConfig(t *testing.T) {
 	warnings := ValidateConfig(nil)
 	if warnings != nil {
-		t.Fatalf("expected nil warnings for nil config, got %v", warnings); return
+		t.Fatalf("expected nil warnings for nil config, got %v", warnings)
+		return
 	}
 }
 
@@ -1340,7 +1390,7 @@ func TestValidateConfig_DisabledServer(t *testing.T) {
 
 func TestFindMCPJSONFile_InCurrentDir(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(`{"mcpServers":{}}`), 0644)
+	_ = os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(`{"mcpServers":{}}`), 0o644)
 
 	found := findMCPJSONFile(dir)
 	if found != filepath.Join(dir, ".mcp.json") {
@@ -1351,8 +1401,8 @@ func TestFindMCPJSONFile_InCurrentDir(t *testing.T) {
 func TestFindMCPJSONFile_InParentDir(t *testing.T) {
 	parent := t.TempDir()
 	child := filepath.Join(parent, "subdir")
-	_ = os.MkdirAll(child, 0755)
-	_ = os.WriteFile(filepath.Join(parent, ".mcp.json"), []byte(`{"mcpServers":{}}`), 0644)
+	_ = os.MkdirAll(child, 0o755)
+	_ = os.WriteFile(filepath.Join(parent, ".mcp.json"), []byte(`{"mcpServers":{}}`), 0o644)
 
 	found := findMCPJSONFile(child)
 	if found != filepath.Join(parent, ".mcp.json") {
@@ -1363,7 +1413,7 @@ func TestFindMCPJSONFile_InParentDir(t *testing.T) {
 func TestFindMCPJSONFile_NotFound(t *testing.T) {
 	dir := t.TempDir()
 	child := filepath.Join(dir, "deep", "nested")
-	_ = os.MkdirAll(child, 0755)
+	_ = os.MkdirAll(child, 0o755)
 
 	found := findMCPJSONFile(child)
 	if found != "" {
@@ -1383,7 +1433,8 @@ func TestHTTPClientWithHeaders(t *testing.T) {
 
 	client := httpClientWithHeaders(headers)
 	if client == nil {
-		t.Fatal("expected non-nil HTTP client"); return
+		t.Fatal("expected non-nil HTTP client")
+		return
 	}
 
 	ht, ok := client.Transport.(*headerTransport)

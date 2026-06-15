@@ -183,7 +183,8 @@ func TestTaskProgressEventUpdatesTaskTree(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	plain := stripANSIForTest(app.View())
@@ -210,7 +211,8 @@ func TestTaskProgressTreeFallsBackToUsageWhenLastToolMissing(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	plain := stripANSIForTest(app.renderTaskTree())
@@ -234,7 +236,8 @@ func TestTaskProgressClearsOnTerminalInterruptionAndMaxTurns(t *testing.T) {
 			app.running = true
 
 			if err := app.handleEngineEvent(tc.evt); err != nil {
-				t.Fatal(err); return
+				t.Fatal(err)
+				return
 			}
 			if len(app.activeTasks) != 0 {
 				t.Fatalf("expected active tasks cleared after %s, got %#v", tc.name, app.activeTasks)
@@ -260,7 +263,8 @@ func TestTaskLifecycleEventRendersLocalTaskListEntry(t *testing.T) {
 			Status:     "pending",
 		},
 	}); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	plain := stripANSIForTest(app.renderTaskTree())
 	if !strings.Contains(plain, "Add focused tests") || !strings.Contains(plain, "[pending]") {
@@ -277,7 +281,8 @@ func TestTaskLifecycleEventRendersLocalTaskListEntry(t *testing.T) {
 			Status:     "in_progress",
 		},
 	}); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	plain = stripANSIForTest(app.renderTaskTree())
 	if !strings.Contains(plain, "Writing focused tests") || !strings.Contains(plain, "[in_progress]") {
@@ -285,7 +290,8 @@ func TestTaskLifecycleEventRendersLocalTaskListEntry(t *testing.T) {
 	}
 
 	if err := app.handleEngineEvent(engine.QueryEvent{Type: engine.EventTerminal}); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if len(app.activeTasks) != 0 {
 		t.Fatalf("expected terminal cleanup of local task entries, got %#v", app.activeTasks)

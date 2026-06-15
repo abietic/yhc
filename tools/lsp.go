@@ -3,6 +3,7 @@ package tools
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -260,7 +261,7 @@ func getHoverWithGrep(filePath string, line, char int, cwd string) (*LSPHoverInf
 }
 
 // findSymbolsWithGrep searches for symbol declarations matching a query.
-func findSymbolsWithGrep(query string, cwd string) ([]LSPSymbol, error) {
+func findSymbolsWithGrep(query, cwd string) ([]LSPSymbol, error) { //nolint:unparam
 	// Build patterns for declarations
 	patterns := []string{
 		// Go
@@ -283,7 +284,8 @@ func findSymbolsWithGrep(query string, cwd string) ([]LSPSymbol, error) {
 	cmd := exec.Command(rgPath, args...)
 	output, err := cmd.Output()
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return []LSPSymbol{}, nil
 		}
 		// Return empty on other errors
@@ -310,14 +312,15 @@ func findSymbolsWithGrep(query string, cwd string) ([]LSPSymbol, error) {
 }
 
 // grepForLocations runs ripgrep and parses file:line:content output into LSPLocations.
-func grepForLocations(pattern string, cwd string, symbol string) ([]LSPLocation, error) {
+func grepForLocations(pattern, cwd, _ string) ([]LSPLocation, error) {
 	args := buildRgArgs(pattern, cwd)
 	args = append(args, "-n") // line numbers
 
 	cmd := exec.Command(rgPath, args...)
 	output, err := cmd.Output()
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return []LSPLocation{}, nil
 		}
 		return []LSPLocation{}, nil
@@ -343,7 +346,7 @@ func grepForLocations(pattern string, cwd string, symbol string) ([]LSPLocation,
 }
 
 // buildRgArgs creates common ripgrep arguments for LSP searches.
-func buildRgArgs(pattern string, searchPath string) []string {
+func buildRgArgs(pattern, searchPath string) []string {
 	args := []string{"--hidden"}
 
 	// Exclude VCS directories
@@ -403,7 +406,7 @@ func parseLocationFromLine(line string) *LSPLocation {
 }
 
 // parseSymbolFromLine parses a ripgrep output line into an LSPSymbol.
-func parseSymbolFromLine(line string, cwd string) *LSPSymbol {
+func parseSymbolFromLine(line, _ string) *LSPSymbol {
 	parts := strings.SplitN(line, ":", 3)
 	if len(parts) < 3 {
 		return nil
@@ -433,7 +436,7 @@ func parseSymbolFromLine(line string, cwd string) *LSPSymbol {
 }
 
 // classifySymbol determines the kind and name of a symbol from a source line.
-func classifySymbol(line string) (kind string, name string) {
+func classifySymbol(line string) (kind, name string) {
 	line = strings.TrimSpace(line)
 
 	// Go patterns
@@ -479,7 +482,7 @@ func classifySymbol(line string) (kind string, name string) {
 }
 
 // getFileContext reads lines around a given line number from a file.
-func getFileContext(filePath string, line int, contextLines int) (string, string) {
+func getFileContext(filePath string, line, contextLines int) (string, string) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return "", ""

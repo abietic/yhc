@@ -19,7 +19,7 @@ type StreamAccumulatorConfig struct {
 
 	// OnMidStreamFailure is called when a tool fails mid-stream. Receives the
 	// tool call ID and the partial result accumulated so far.
-	OnMidStreamFailure func(toolCallID string, partialResult string, err error)
+	OnMidStreamFailure func(toolCallID, partialResult string, err error)
 
 	// PreservePartialOnFailure when true keeps partial results available even
 	// when the stream terminates with an error. Default (false) discards partial
@@ -165,7 +165,7 @@ func (a *StreamAccumulator) MarkCompleted(toolCallID string) {
 // Returns the assembled content, whether the stream was empty, whether it
 // overflowed, and any failure error.
 // Thread-safe.
-func (a *StreamAccumulator) GetResult(toolCallID string) (content string, isEmpty bool, overflowed bool, err error) {
+func (a *StreamAccumulator) GetResult(toolCallID string) (content string, isEmpty, overflowed bool, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -185,7 +185,7 @@ func (a *StreamAccumulator) GetResult(toolCallID string) (content string, isEmpt
 
 // GetStatus returns the current status of a tool's accumulation buffer.
 // Thread-safe.
-func (a *StreamAccumulator) GetStatus(toolCallID string) (chunks int, totalSize int, completed bool, failed bool) {
+func (a *StreamAccumulator) GetStatus(toolCallID string) (chunks, totalSize int, completed, failed bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 

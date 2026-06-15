@@ -27,7 +27,7 @@ func ParseToolPreset(preset string) ToolPreset {
 // For "default", returns all enabled (non-hidden) tools from the registry.
 func GetToolsForPreset(r *Registry, preset ToolPreset) []string {
 	if preset == "" {
-		preset = PresetDefault //nolint:ineffassign // currently only one preset
+		preset = PresetDefault //nolint:ineffassign,wastedassign // currently only one preset
 	}
 
 	r.mu.RLock()

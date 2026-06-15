@@ -61,7 +61,7 @@ func GetConfigHomeDir() string {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return filepath.Join("/tmp", ".eino-agent")
+		return filepath.Join(os.TempDir(), ".eino-agent")
 	}
 	return filepath.Join(home, ".eino-agent")
 }

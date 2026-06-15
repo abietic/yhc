@@ -37,7 +37,8 @@ func TestTeamRunnerSequentialExecution(t *testing.T) {
 
 	result, err := tr.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam returned error: %v", err); return
+		t.Fatalf("RunTeam returned error: %v", err)
+		return
 	}
 
 	if result.Status != "completed" {
@@ -149,7 +150,8 @@ func TestTeamRunnerMemberFailureGraceful(t *testing.T) {
 
 	result, err := tr.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam returned error: %v", err); return
+		t.Fatalf("RunTeam returned error: %v", err)
+		return
 	}
 
 	if result.Status != "partial" {
@@ -192,7 +194,8 @@ func TestTeamRunnerStopOnFailure(t *testing.T) {
 
 	result, err := tr.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam returned error: %v", err); return
+		t.Fatalf("RunTeam returned error: %v", err)
+		return
 	}
 
 	if result.Members[0].Status != "failed" {
@@ -267,14 +270,16 @@ func TestTeamRunnerCancelTeam(t *testing.T) {
 	<-started
 
 	if err := tr.CancelTeam("team-cancel"); err != nil {
-		t.Fatalf("CancelTeam returned error: %v", err); return
+		t.Fatalf("CancelTeam returned error: %v", err)
+		return
 	}
 
 	select {
 	case result := <-done:
 		// The blocker should be failed/cancelled.
 		if result == nil {
-			t.Fatal("expected non-nil result"); return
+			t.Fatal("expected non-nil result")
+			return
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for cancellation")
@@ -304,7 +309,8 @@ func TestTeamRunnerDependencies(t *testing.T) {
 
 	result, err := tr.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam returned error: %v", err); return
+		t.Fatalf("RunTeam returned error: %v", err)
+		return
 	}
 
 	if result.Members[0].Status != "completed" {
@@ -345,7 +351,8 @@ func TestTeamRunnerMaxDuration(t *testing.T) {
 
 	result, err := tr.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam returned error: %v", err); return
+		t.Fatalf("RunTeam returned error: %v", err)
+		return
 	}
 
 	if result.Duration > 2*time.Second {

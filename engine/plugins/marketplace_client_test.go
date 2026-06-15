@@ -33,7 +33,8 @@ func TestMarketplaceClientSearch(t *testing.T) {
 	client := NewMarketplaceClient(srv.URL)
 	result, err := client.Search(context.Background(), "git", 1, 20)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if len(result.Plugins) != 1 {
 		t.Fatalf("got %d plugins, want 1", len(result.Plugins))
@@ -61,7 +62,8 @@ func TestMarketplaceClientGetPlugin(t *testing.T) {
 	// Found
 	result, err := client.GetPlugin(context.Background(), "my-plugin")
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if result.Version != "2.1.0" {
 		t.Errorf("version = %q", result.Version)

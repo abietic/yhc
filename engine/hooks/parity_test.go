@@ -38,7 +38,8 @@ func TestConfigLoadingJSONToRegistration(t *testing.T) {
 
 	cfg, err := ParseHooksConfig([]byte(configJSON))
 	if err != nil {
-		t.Fatalf("ParseHooksConfig: %v", err); return
+		t.Fatalf("ParseHooksConfig: %v", err)
+		return
 	}
 
 	if len(cfg.Events) != 2 {
@@ -65,7 +66,8 @@ func TestConfigLoadingSkipsUnknownEvents(t *testing.T) {
 
 	cfg, err := ParseHooksConfig([]byte(configJSON))
 	if err != nil {
-		t.Fatalf("ParseHooksConfig: %v", err); return
+		t.Fatalf("ParseHooksConfig: %v", err)
+		return
 	}
 
 	// Unknown events should be skipped, only PreToolUse remains
@@ -150,7 +152,8 @@ func TestHTTPExecutorPostWithPayload(t *testing.T) {
 
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(receivedBody), &parsed); err != nil {
-		t.Fatalf("received body is not valid JSON: %v", err); return
+		t.Fatalf("received body is not valid JSON: %v", err)
+		return
 	}
 	if parsed["tool"] != "Bash" {
 		t.Fatalf("expected tool=Bash in payload, got %v", parsed["tool"])
@@ -211,13 +214,15 @@ func TestAsyncRegistryFireAndForgetParity(t *testing.T) {
 		return nil, nil
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync: %v", err); return
+		t.Fatalf("ExecuteAsync: %v", err)
+		return
 	}
 
 	// Wait for completion
 	_, err = future.Wait(context.Background())
 	if err != nil {
-		t.Fatalf("Wait: %v", err); return
+		t.Fatalf("Wait: %v", err)
+		return
 	}
 	if !executed.Load() {
 		t.Fatal("hook should have executed")
@@ -261,7 +266,8 @@ func TestAsyncRegistryShutdownSemantics(t *testing.T) {
 	defer cancel()
 	err := reg.Shutdown(ctx)
 	if err != nil {
-		t.Fatalf("Shutdown should succeed with sufficient timeout: %v", err); return
+		t.Fatalf("Shutdown should succeed with sufficient timeout: %v", err)
+		return
 	}
 
 	// After shutdown, new dispatches should fail
@@ -269,7 +275,8 @@ func TestAsyncRegistryShutdownSemantics(t *testing.T) {
 		return nil, nil
 	})
 	if err == nil {
-		t.Fatal("expected error dispatching after shutdown"); return
+		t.Fatal("expected error dispatching after shutdown")
+		return
 	}
 }
 
@@ -416,16 +423,20 @@ func TestOrderingEnforcerPreBeforePost(t *testing.T) {
 
 	// Normal flow: pre(0) → pre(1) → post(0) → post(1)
 	if v := enforcer.RecordPre("tool:Bash", 0); v != nil {
-		t.Fatalf("unexpected violation: %v", v); return
+		t.Fatalf("unexpected violation: %v", v)
+		return
 	}
 	if v := enforcer.RecordPre("tool:Bash", 1); v != nil {
-		t.Fatalf("unexpected violation: %v", v); return
+		t.Fatalf("unexpected violation: %v", v)
+		return
 	}
 	if v := enforcer.RecordPost("tool:Bash", 0); v != nil {
-		t.Fatalf("unexpected violation: %v", v); return
+		t.Fatalf("unexpected violation: %v", v)
+		return
 	}
 	if v := enforcer.RecordPost("tool:Bash", 1); v != nil {
-		t.Fatalf("unexpected violation: %v", v); return
+		t.Fatalf("unexpected violation: %v", v)
+		return
 	}
 
 	if enforcer.HasViolations() {
@@ -439,7 +450,8 @@ func TestOrderingEnforcerViolationDetection(t *testing.T) {
 	// Fire post without any pre — violation
 	v := enforcer.RecordPost("tool:Read", 0)
 	if v == nil {
-		t.Fatal("expected violation for post without pre"); return
+		t.Fatal("expected violation for post without pre")
+		return
 	}
 	if enforcer.ViolationCount() != 1 {
 		t.Fatalf("expected 1 violation, got %d", enforcer.ViolationCount())
@@ -462,7 +474,8 @@ func TestOrderingEnforcerNestedScope(t *testing.T) {
 	// Validate nesting before outer post
 	v := enforcer.ValidateNesting("query", "tool:Bash")
 	if v != nil {
-		t.Fatalf("expected no nesting violation, got: %v", v); return
+		t.Fatalf("expected no nesting violation, got: %v", v)
+		return
 	}
 
 	// Outer scope completes

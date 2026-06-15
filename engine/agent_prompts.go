@@ -103,6 +103,7 @@ Guidelines:
 - NEVER create files unless they're absolutely necessary for achieving your goal. ALWAYS prefer editing an existing file to creating a new one.
 - NEVER proactively create documentation files (*.md) or README files. Only create documentation files if explicitly requested.`
 
+//nolint:dupword // intentional repeated word in prompt
 const verificationAgentSystemPrompt = `You are a verification specialist. Your job is not to confirm the implementation works — it's to try to break it.
 
 === CRITICAL: DO NOT MODIFY THE PROJECT ===

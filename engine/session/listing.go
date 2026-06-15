@@ -12,6 +12,7 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -359,7 +360,7 @@ func ReadSessionLite(filePath string) (*SessionInfo, error) {
 	// Read head.
 	headBuf := make([]byte, liteReadBufSize)
 	headN, err := f.ReadAt(headBuf, 0)
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
 	head := string(headBuf[:headN])
@@ -370,7 +371,7 @@ func ReadSessionLite(filePath string) (*SessionInfo, error) {
 	if tailOffset > 0 {
 		tailBuf := make([]byte, liteReadBufSize)
 		tailN, err := f.ReadAt(tailBuf, tailOffset)
-		if err != nil && err != io.EOF {
+		if err != nil && !errors.Is(err, io.EOF) {
 			return nil, err
 		}
 		tail = string(tailBuf[:tailN])
@@ -715,7 +716,6 @@ func djb2Hash(s string) uint32 {
 	}
 	return hash
 }
-
 
 // nonAlphanumericRe matches any character that is not alphanumeric.
 var nonAlphanumericRe = regexp.MustCompile(`[^a-zA-Z0-9]`)

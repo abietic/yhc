@@ -135,7 +135,6 @@ func runTUI(ctx context.Context) error {
 		engineCfg.NotifyManager.AddHandler(&tuiNotifyAdapter{app: app})
 	}
 
-
 	p := tea.NewProgram(app, tuiProgramOptions(mouseFlag)...)
 	app.SetProgram(p)
 
@@ -397,7 +396,6 @@ func plainREPLHandleAction(ctx context.Context, eng *engine.QueryEngine, result 
 	return ""
 }
 
-
 // --- Helpers ---
 
 func resolveProviderConfig(appConfig *config.Config) provider.Config {
@@ -527,7 +525,7 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, *config.Con
 	tools.WebFetchSideModel = chatModel
 
 	// Wire dream task model function for background thinking/consolidation.
-	tasks.DreamModelFn = func(ctx context.Context, prompt string, modelName string) (string, error) {
+	tasks.DreamModelFn = func(ctx context.Context, prompt, modelName string) (string, error) {
 		msgs := []*schema.Message{
 			{Role: schema.System, Content: "You are a background thinking agent. Analyze the provided context and produce a concise summary or insight."},
 			{Role: schema.User, Content: prompt},

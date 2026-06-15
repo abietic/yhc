@@ -205,7 +205,7 @@ func sanitizePluginDirName(name string) string {
 	return out
 }
 
-func isPathWithin(path string, root string) bool {
+func isPathWithin(path, root string) bool {
 	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
 	if err != nil {
 		return false
@@ -213,7 +213,7 @@ func isPathWithin(path string, root string) bool {
 	return rel == "." || (rel != "" && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != "..")
 }
 
-func copyDir(src string, dst string) error {
+func copyDir(src, dst string) error {
 	info, err := os.Stat(src)
 	if err != nil {
 		return err
@@ -281,7 +281,7 @@ func readManagedSource(targetDir string) (string, error) {
 	return sourceDir, nil
 }
 
-func copyFile(src string, dst string, mode os.FileMode) error {
+func copyFile(src, dst string, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}

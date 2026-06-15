@@ -348,7 +348,7 @@ func CollectDefaultAttachments(projectDir string) (*AttachmentCollector, error) 
 // This preserves the reference implementation's positioning where attachments
 // appear as meta user messages between the system context and the actual
 // conversation history.
-func InjectAttachments(messages []*schema.Message, attachments []*schema.Message) []*schema.Message {
+func InjectAttachments(messages, attachments []*schema.Message) []*schema.Message {
 	if len(attachments) == 0 {
 		return messages
 	}

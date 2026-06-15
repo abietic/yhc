@@ -40,16 +40,19 @@ func TestParity_TokenStore_CRUD(t *testing.T) {
 
 	// Create
 	if err := store.Save("server-1", token); err != nil {
-		t.Fatalf("Save failed: %v", err); return
+		t.Fatalf("Save failed: %v", err)
+		return
 	}
 
 	// Read
 	loaded, err := store.Load("server-1")
 	if err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	if loaded == nil {
-		t.Fatal("expected non-nil token"); return
+		t.Fatal("expected non-nil token")
+		return
 	}
 	if loaded.AccessToken != "access-abc" {
 		t.Errorf("expected access token 'access-abc', got %q", loaded.AccessToken)
@@ -64,7 +67,8 @@ func TestParity_TokenStore_CRUD(t *testing.T) {
 	// Update
 	token.AccessToken = "access-updated"
 	if err := store.Save("server-1", token); err != nil {
-		t.Fatalf("Save (update) failed: %v", err); return
+		t.Fatalf("Save (update) failed: %v", err)
+		return
 	}
 	loaded, _ = store.Load("server-1")
 	if loaded.AccessToken != "access-updated" {
@@ -73,7 +77,8 @@ func TestParity_TokenStore_CRUD(t *testing.T) {
 
 	// Delete
 	if err := store.Delete("server-1"); err != nil {
-		t.Fatalf("Delete failed: %v", err); return
+		t.Fatalf("Delete failed: %v", err)
+		return
 	}
 	loaded, _ = store.Load("server-1")
 	if loaded != nil {
@@ -95,16 +100,18 @@ func TestParity_TokenStore_FilePermissions(t *testing.T) {
 	}
 
 	if err := store.Save("srv", token); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Verify file has restricted permissions (0600)
 	info, err := os.Stat(storePath)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	perm := info.Mode().Perm()
-	if perm != 0600 {
+	if perm != 0o600 {
 		t.Errorf("expected file permissions 0600, got %o", perm)
 	}
 }
@@ -153,7 +160,8 @@ func TestParity_PKCE_Uniqueness(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		pkce, err := GeneratePKCE()
 		if err != nil {
-			t.Fatal(err); return
+			t.Fatal(err)
+			return
 		}
 		if seen[pkce.CodeVerifier] {
 			t.Fatalf("duplicate code_verifier at iteration %d", i)
@@ -193,7 +201,8 @@ func TestParity_OAuth_CodeExchange(t *testing.T) {
 
 	token, err := exchangeCodeForToken(context.Background(), "auth-code-123", "http://localhost/callback", "verifier-abc", cfg)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	if token.AccessToken != "new-token" {
@@ -317,7 +326,8 @@ func TestParity_BinaryContent_RoundTrip(t *testing.T) {
 			// Encode
 			encoded, err := EncodeBinaryContent(tc.data, "")
 			if err != nil {
-				t.Fatal(err); return
+				t.Fatal(err)
+				return
 			}
 			if encoded.MIMEType != tc.wantMIME {
 				t.Errorf("expected MIME %q, got %q", tc.wantMIME, encoded.MIMEType)
@@ -329,7 +339,8 @@ func TestParity_BinaryContent_RoundTrip(t *testing.T) {
 			// Decode round-trip
 			decoded, err := DecodeBinaryContent(encoded.Base64, "")
 			if err != nil {
-				t.Fatal(err); return
+				t.Fatal(err)
+				return
 			}
 			if len(decoded.Data) != len(tc.data) {
 				t.Errorf("round-trip data length mismatch: %d vs %d", len(decoded.Data), len(tc.data))
@@ -354,14 +365,16 @@ func TestParity_BinaryContent_SizeLimitEnforcement(t *testing.T) {
 	smallData := make([]byte, 1024)
 	_, err := EncodeBinaryContent(smallData, "application/octet-stream")
 	if err != nil {
-		t.Fatalf("expected small data to encode successfully: %v", err); return
+		t.Fatalf("expected small data to encode successfully: %v", err)
+		return
 	}
 
 	// Data exceeding limit should fail
 	largeData := make([]byte, 1025)
 	_, err = EncodeBinaryContent(largeData, "application/octet-stream")
 	if err == nil {
-		t.Fatal("expected error for data exceeding size limit"); return
+		t.Fatal("expected error for data exceeding size limit")
+		return
 	}
 	if !strings.Contains(err.Error(), "exceeds maximum") {
 		t.Errorf("expected 'exceeds maximum' error, got: %v", err)
@@ -371,7 +384,8 @@ func TestParity_BinaryContent_SizeLimitEnforcement(t *testing.T) {
 	encoded := base64.StdEncoding.EncodeToString(largeData)
 	_, err = DecodeBinaryContent(encoded, "")
 	if err == nil {
-		t.Fatal("expected error for decoded data exceeding size limit"); return
+		t.Fatal("expected error for decoded data exceeding size limit")
+		return
 	}
 }
 
@@ -488,13 +502,13 @@ func TestParity_Config_ProjectConfigMerging(t *testing.T) {
 
 	// Create user-level config
 	userDir := filepath.Join(dir, "home", ".claude")
-	_ = os.MkdirAll(userDir, 0755)
+	_ = os.MkdirAll(userDir, 0o755)
 	userConfig := `{"mcpServers":{"server-user":{"command":"user-cmd","args":["--user"]}}}`
-	_ = os.WriteFile(filepath.Join(userDir, mcpServersFileName), []byte(userConfig), 0644)
+	_ = os.WriteFile(filepath.Join(userDir, mcpServersFileName), []byte(userConfig), 0o644)
 
 	// Create project-level .mcp.json
 	projectConfig := `{"mcpServers":{"server-user":{"command":"project-cmd","args":["--project"]},"server-project":{"command":"extra-cmd"}}}`
-	_ = os.WriteFile(filepath.Join(dir, mcpProjectFileName), []byte(projectConfig), 0644)
+	_ = os.WriteFile(filepath.Join(dir, mcpProjectFileName), []byte(projectConfig), 0o644)
 
 	// Merge: project should override user for "server-user"
 	userCfg, _ := loadMCPConfigFile(filepath.Join(userDir, mcpServersFileName))
@@ -502,7 +516,8 @@ func TestParity_Config_ProjectConfigMerging(t *testing.T) {
 
 	merged := mergeMCPFileConfigs(userCfg, projectCfg)
 	if merged == nil {
-		t.Fatal("merged config is nil"); return
+		t.Fatal("merged config is nil")
+		return
 	}
 
 	// server-user should have project's command

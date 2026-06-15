@@ -12,7 +12,7 @@ import (
 
 // refreshTrackingModel issues tool calls for multiple turns to verify tool refresh.
 type refreshTrackingModel struct {
-	callCount int
+	callCount  int
 	totalCalls int
 }
 
@@ -67,7 +67,7 @@ func TestQueryToolRefreshBetweenTurns(t *testing.T) {
 				},
 			},
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "content", nil
 		},
 	})
@@ -104,7 +104,7 @@ func TestQueryToolRefreshNilReturnKeepsExistingTools(t *testing.T) {
 				},
 			},
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "ok", nil
 		},
 	})
@@ -187,7 +187,7 @@ func TestQueryContextModifierPropagatesFromToolOutcome(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
 		ToolRegistry: reg,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			toolResultEvents = append(toolResultEvents, toolName)
 			return "ok", nil
 		},
@@ -225,7 +225,7 @@ func TestQueryToolUseSummaryAsyncResolvedOnNextTurn(t *testing.T) {
 		ChatModel:            mdl,
 		SummaryModel:         summaryMdl,
 		EmitToolUseSummaries: true,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "content", nil
 		},
 	}, func(evt QueryEvent) {

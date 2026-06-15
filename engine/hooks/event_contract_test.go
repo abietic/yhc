@@ -313,7 +313,8 @@ func TestAsyncHooksDoNotBlockMainPath(t *testing.T) {
 		return "done", nil
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync: %v", err); return
+		t.Fatalf("ExecuteAsync: %v", err)
+		return
 	}
 
 	// The dispatch should return immediately (well under 100ms).
@@ -546,27 +547,32 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// Pre hooks in order.
 		v := enforcer.RecordPre("tool:Bash", 0)
 		if v != nil {
-			t.Fatalf("unexpected violation: %s", v); return
+			t.Fatalf("unexpected violation: %s", v)
+			return
 		}
 		v = enforcer.RecordPre("tool:Bash", 1)
 		if v != nil {
-			t.Fatalf("unexpected violation: %s", v); return
+			t.Fatalf("unexpected violation: %s", v)
+			return
 		}
 
 		// Post hooks in order.
 		v = enforcer.RecordPost("tool:Bash", 0)
 		if v != nil {
-			t.Fatalf("unexpected violation: %s", v); return
+			t.Fatalf("unexpected violation: %s", v)
+			return
 		}
 		v = enforcer.RecordPost("tool:Bash", 1)
 		if v != nil {
-			t.Fatalf("unexpected violation: %s", v); return
+			t.Fatalf("unexpected violation: %s", v)
+			return
 		}
 
 		// End scope cleanly.
 		v = enforcer.EndScope("tool:Bash")
 		if v != nil {
-			t.Fatalf("unexpected violation on EndScope: %s", v); return
+			t.Fatalf("unexpected violation on EndScope: %s", v)
+			return
 		}
 
 		if enforcer.HasViolations() {
@@ -583,7 +589,8 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// Pre after post: violation.
 		v := enforcer.RecordPre("tool:Read", 1)
 		if v == nil {
-			t.Fatal("expected violation for pre-hook after post-hooks"); return
+			t.Fatal("expected violation for pre-hook after post-hooks")
+			return
 		}
 		if !strings.Contains(v.Description, "pre-hook fired after post-hooks") {
 			t.Fatalf("violation = %q, want pre-after-post description", v.Description)
@@ -596,7 +603,8 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// Post without any pre: violation.
 		v := enforcer.RecordPost("tool:Write", 0)
 		if v == nil {
-			t.Fatal("expected violation for post-hook without pre-hook"); return
+			t.Fatal("expected violation for post-hook without pre-hook")
+			return
 		}
 		if !strings.Contains(v.Description, "post-hook fired without preceding pre-hook") {
 			t.Fatalf("violation = %q", v.Description)
@@ -611,7 +619,8 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// Lower index after higher index: violation.
 		v := enforcer.RecordPre("tool:Edit", 0)
 		if v == nil {
-			t.Fatal("expected violation for out-of-order pre-hook"); return
+			t.Fatal("expected violation for out-of-order pre-hook")
+			return
 		}
 		if !strings.Contains(v.Description, "out of registration order") {
 			t.Fatalf("violation = %q", v.Description)
@@ -627,7 +636,8 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// End scope without post-hooks: violation.
 		v := enforcer.EndScope("query")
 		if v == nil {
-			t.Fatal("expected violation for scope without post-hooks"); return
+			t.Fatal("expected violation for scope without post-hooks")
+			return
 		}
 		if !strings.Contains(v.Description, "scope ended without any post-hooks") {
 			t.Fatalf("violation = %q", v.Description)
@@ -648,7 +658,8 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// Validate nesting before outer posts (inner not completed).
 		v := enforcer.ValidateNesting("query", "tool:Bash")
 		if v == nil {
-			t.Fatal("expected nesting violation (inner not completed)"); return
+			t.Fatal("expected nesting violation (inner not completed)")
+			return
 		}
 		if !strings.Contains(v.Description, "inner scope not completed") {
 			t.Fatalf("violation = %q", v.Description)
@@ -661,14 +672,16 @@ func TestLifecycleOrderingEnforcement(t *testing.T) {
 		// Now nesting should be valid.
 		v = enforcer.ValidateNesting("query", "tool:Bash")
 		if v != nil {
-			t.Fatalf("unexpected violation after inner scope completed: %s", v); return
+			t.Fatalf("unexpected violation after inner scope completed: %s", v)
+			return
 		}
 
 		// Complete outer scope.
 		enforcer.RecordPost("query", 0)
 		v = enforcer.EndScope("query")
 		if v != nil {
-			t.Fatalf("unexpected violation on outer EndScope: %s", v); return
+			t.Fatalf("unexpected violation on outer EndScope: %s", v)
+			return
 		}
 	})
 
@@ -1018,13 +1031,13 @@ func TestPostToolHookAggregation(t *testing.T) {
 	executor := NewExecutor()
 	ctx := context.Background()
 
-	executor.RegisterPostTool(func(_ context.Context, _ string, _ string, _ map[string]any, result string) *PostToolHookResult {
+	executor.RegisterPostTool(func(_ context.Context, _, _ string, _ map[string]any, result string) *PostToolHookResult {
 		return &PostToolHookResult{
 			UpdatedResult: result + " [sanitized]",
 			ReplaceResult: true,
 		}
 	})
-	executor.RegisterPostTool(func(_ context.Context, _ string, _ string, _ map[string]any, result string) *PostToolHookResult {
+	executor.RegisterPostTool(func(_ context.Context, _, _ string, _ map[string]any, result string) *PostToolHookResult {
 		// Receives the already-modified result.
 		return &PostToolHookResult{
 			Attachments: []*schema.Message{{Role: schema.User, Content: "audit: result was " + result}},

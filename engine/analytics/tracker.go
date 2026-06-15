@@ -56,7 +56,7 @@ type Tracker struct {
 }
 
 // NewTracker creates a new analytics tracker for the given session.
-func NewTracker(sessionID string, model string) *Tracker {
+func NewTracker(sessionID, model string) *Tracker {
 	now := time.Now()
 	return &Tracker{
 		events: make([]AnalyticsEvent, 0),
@@ -203,7 +203,7 @@ func (t *Tracker) Export(path string) error {
 		return fmt.Errorf("marshal analytics: %w", err)
 	}
 
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return fmt.Errorf("write analytics file: %w", err)
 	}
 

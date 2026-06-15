@@ -139,12 +139,12 @@ func (a *BridgeAdapter) HandleEvent(event EngineEvent) {
 
 // handleStreamStart sets conversation status to "thinking" when a new model
 // request begins.
-func (a *BridgeAdapter) handleStreamStart(event EngineEvent) {
+func (a *BridgeAdapter) handleStreamStart(_ EngineEvent) {
 	a.store.Set(FieldConversationStatus, StatusThinking)
 }
 
 // handleTerminal sets conversation status to "idle" when the query loop ends.
-func (a *BridgeAdapter) handleTerminal(event EngineEvent) {
+func (a *BridgeAdapter) handleTerminal(_ EngineEvent) {
 	a.store.Update(map[StateField]any{
 		FieldConversationStatus: StatusIdle,
 		FieldIsCompacting:       false,

@@ -59,7 +59,7 @@ func EncodeBinaryContent(data []byte, mimeType string) (*BinaryContent, error) {
 
 // DecodeBinaryContent decodes a base64-encoded string into a BinaryContent structure.
 // Returns an error if decoding fails or the decoded data exceeds size limits.
-func DecodeBinaryContent(encoded string, mimeType string) (*BinaryContent, error) {
+func DecodeBinaryContent(encoded, mimeType string) (*BinaryContent, error) {
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return nil, fmt.Errorf("mcp: failed to decode base64 content: %w", err)

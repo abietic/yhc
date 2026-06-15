@@ -465,7 +465,7 @@ func newPermissionDeniedRetryMessage(toolName, toolUseID string) *schema.Message
 // preview message. If the result is small enough or storage is nil, returns
 // the original result unchanged.
 // Mirrors processToolResultBlock → maybePersistLargeToolResult from the reference.
-func maybeOffloadToolResult(rs *storage.ResultStorage, toolName string, result string) string {
+func maybeOffloadToolResult(rs *storage.ResultStorage, toolName, result string) string {
 	if rs == nil || !rs.ShouldStore(result) {
 		return result
 	}

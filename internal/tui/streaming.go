@@ -22,11 +22,11 @@ import (
 // with cursor, auto-scroll, and partial markdown handling.
 type StreamingRenderer struct {
 	// State tracking
-	streaming    bool
-	startTime    time.Time
-	lastDelta    time.Time
-	charCount    int
-	wordCount    int
+	streaming     bool
+	startTime     time.Time
+	lastDelta     time.Time
+	charCount     int
+	wordCount     int
 	tokenEstimate int // rough token estimate (~4 chars per token)
 
 	// Cursor animation
@@ -34,7 +34,7 @@ type StreamingRenderer struct {
 	cursorBlink   int // incremented by spinner tick
 
 	// Content tracking for partial markdown detection
-	inCodeBlock    bool // currently inside an unclosed fenced code block
+	inCodeBlock    bool   // currently inside an unclosed fenced code block
 	codeBlockFence string // the fence string (e.g., "```" or "~~~")
 }
 
@@ -238,11 +238,11 @@ func formatStreamingDuration(d time.Duration) string {
 // that includes cursor indicator, partial markdown handling, and statistics.
 // It implements ChatItem so it can be placed directly in the chat view.
 type StreamingMessage struct {
-	content   string
-	renderer  *StreamingRenderer
-	styles    Styles
-	version   uint64
-	finished  bool
+	content  string
+	renderer *StreamingRenderer
+	styles   Styles
+	version  uint64
+	finished bool
 
 	// Underlying markdown renderer with prefix caching
 	streamingMd StreamingMarkdown
@@ -335,7 +335,7 @@ func (m *StreamingMessage) RenderLines(width int, styles Styles) []string {
 	// Append cursor to last line if streaming
 	if m.renderer.IsStreaming() && len(result) > 0 {
 		lastIdx := len(result) - 1
-		result[lastIdx] = result[lastIdx] + m.renderer.RenderCursor(styles)
+		result[lastIdx] += m.renderer.RenderCursor(styles)
 	}
 
 	// Append streaming indicator line
@@ -374,7 +374,7 @@ func RenderAssistantWithCursor(lines []string, streaming *StreamingRenderer, sty
 	result := make([]string, len(lines))
 	copy(result, lines)
 	lastIdx := len(result) - 1
-	result[lastIdx] = result[lastIdx] + streaming.RenderCursor(styles)
+	result[lastIdx] += streaming.RenderCursor(styles)
 
 	// Add streaming indicator as an extra line
 	if indicator := streaming.RenderStreamingIndicator(styles, 120); indicator != "" {

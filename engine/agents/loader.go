@@ -323,7 +323,6 @@ func toStringSlice(v interface{}) []string {
 	return nil
 }
 
-
 // BuiltInAgents returns the default built-in agent definitions.
 // Reference: src/tools/AgentTool/builtInAgents.ts
 func BuiltInAgents() []*AgentDefinition {

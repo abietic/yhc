@@ -266,8 +266,8 @@ func TestEventOrderValidatorIntegrationWithQueryLoop(t *testing.T) {
 	// Turn 1: model responds with tool call, tool executes
 	events := []QueryEvent{
 		{Type: EventStreamRequestStart},
-		{Type: EventAssistant}, // model starts responding
-		{Type: EventAssistant}, // streaming content
+		{Type: EventAssistant},  // model starts responding
+		{Type: EventAssistant},  // streaming content
 		{Type: EventToolResult}, // tool executed
 		{Type: EventAttachment}, // attachment injected
 	}

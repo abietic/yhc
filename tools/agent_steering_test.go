@@ -13,7 +13,8 @@ func TestAgentSteeringPauseResume(t *testing.T) {
 
 	// Pause.
 	if err := s.Pause("agent-1"); err != nil {
-		t.Fatalf("Pause failed: %v", err); return
+		t.Fatalf("Pause failed: %v", err)
+		return
 	}
 
 	info, ok := s.GetInfo("agent-1")
@@ -26,7 +27,8 @@ func TestAgentSteeringPauseResume(t *testing.T) {
 
 	// Resume.
 	if err := s.Resume("agent-1"); err != nil {
-		t.Fatalf("Resume failed: %v", err); return
+		t.Fatalf("Resume failed: %v", err)
+		return
 	}
 
 	info, _ = s.GetInfo("agent-1")
@@ -46,11 +48,13 @@ func TestAgentSteeringPauseIdempotent(t *testing.T) {
 	s.Register("agent-1")
 
 	if err := s.Pause("agent-1"); err != nil {
-		t.Fatalf("first pause failed: %v", err); return
+		t.Fatalf("first pause failed: %v", err)
+		return
 	}
 	// Second pause should be idempotent.
 	if err := s.Pause("agent-1"); err != nil {
-		t.Fatalf("second pause should be idempotent, got: %v", err); return
+		t.Fatalf("second pause should be idempotent, got: %v", err)
+		return
 	}
 }
 
@@ -60,7 +64,8 @@ func TestAgentSteeringResumeIdempotent(t *testing.T) {
 
 	// Resume when already running should be idempotent.
 	if err := s.Resume("agent-1"); err != nil {
-		t.Fatalf("resume when running should be idempotent, got: %v", err); return
+		t.Fatalf("resume when running should be idempotent, got: %v", err)
+		return
 	}
 }
 
@@ -68,7 +73,8 @@ func TestAgentSteeringPauseNotFound(t *testing.T) {
 	s := NewAgentSteering()
 
 	if err := s.Pause("nonexistent"); err == nil {
-		t.Fatal("expected error for nonexistent agent"); return
+		t.Fatal("expected error for nonexistent agent")
+		return
 	}
 }
 
@@ -77,7 +83,8 @@ func TestAgentSteeringSetPriority(t *testing.T) {
 	s.Register("agent-1")
 
 	if err := s.SetPriority("agent-1", PriorityHigh); err != nil {
-		t.Fatalf("SetPriority failed: %v", err); return
+		t.Fatalf("SetPriority failed: %v", err)
+		return
 	}
 
 	info, _ := s.GetInfo("agent-1")
@@ -105,7 +112,8 @@ func TestAgentSteeringForceStop(t *testing.T) {
 		Description: "Long task",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground failed: %v", err); return
+		t.Fatalf("RunAgentBackground failed: %v", err)
+		return
 	}
 
 	<-entered
@@ -114,7 +122,8 @@ func TestAgentSteeringForceStop(t *testing.T) {
 
 	// Force stop.
 	if err := s.ForceStop(snapshot.ID, runner); err != nil {
-		t.Fatalf("ForceStop failed: %v", err); return
+		t.Fatalf("ForceStop failed: %v", err)
+		return
 	}
 
 	info, _ := s.GetInfo(snapshot.ID)
@@ -131,11 +140,13 @@ func TestAgentSteeringForceStopIdempotent(t *testing.T) {
 	s.Register("agent-1")
 
 	if err := s.ForceStop("agent-1", nil); err != nil {
-		t.Fatalf("first ForceStop failed: %v", err); return
+		t.Fatalf("first ForceStop failed: %v", err)
+		return
 	}
 	// Second should be idempotent.
 	if err := s.ForceStop("agent-1", nil); err != nil {
-		t.Fatalf("second ForceStop should be idempotent, got: %v", err); return
+		t.Fatalf("second ForceStop should be idempotent, got: %v", err)
+		return
 	}
 }
 
@@ -146,7 +157,8 @@ func TestAgentSteeringWaitIfPaused(t *testing.T) {
 	// Not paused: should return immediately.
 	wasPaused, err := s.WaitIfPaused("agent-1")
 	if err != nil {
-		t.Fatalf("WaitIfPaused failed: %v", err); return
+		t.Fatalf("WaitIfPaused failed: %v", err)
+		return
 	}
 	if wasPaused {
 		t.Fatal("expected wasPaused=false when not paused")
@@ -154,7 +166,8 @@ func TestAgentSteeringWaitIfPaused(t *testing.T) {
 
 	// Pause, then resume from another goroutine.
 	if err := s.Pause("agent-1"); err != nil {
-		t.Fatalf("Pause failed: %v", err); return
+		t.Fatalf("Pause failed: %v", err)
+		return
 	}
 
 	done := make(chan bool, 1)
@@ -167,7 +180,8 @@ func TestAgentSteeringWaitIfPaused(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 
 	if err := s.Resume("agent-1"); err != nil {
-		t.Fatalf("Resume failed: %v", err); return
+		t.Fatalf("Resume failed: %v", err)
+		return
 	}
 
 	select {
@@ -286,14 +300,16 @@ func TestAgentSteeringAgentStatus(t *testing.T) {
 		Description: "Status test agent",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground failed: %v", err); return
+		t.Fatalf("RunAgentBackground failed: %v", err)
+		return
 	}
 	<-entered
 	s.Register(snapshot.ID)
 
 	status, err := s.AgentStatus(snapshot.ID, runner)
 	if err != nil {
-		t.Fatalf("AgentStatus failed: %v", err); return
+		t.Fatalf("AgentStatus failed: %v", err)
+		return
 	}
 	if status.SteeringState != SteeringStateRunning {
 		t.Fatalf("expected running steering state, got %q", status.SteeringState)
@@ -327,19 +343,22 @@ func TestAgentSteeringForceStopWhilePaused(t *testing.T) {
 		Description: "Pause then stop",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground failed: %v", err); return
+		t.Fatalf("RunAgentBackground failed: %v", err)
+		return
 	}
 	<-entered
 	s.Register(snapshot.ID)
 
 	// Pause first.
 	if err := s.Pause(snapshot.ID); err != nil {
-		t.Fatalf("Pause failed: %v", err); return
+		t.Fatalf("Pause failed: %v", err)
+		return
 	}
 
 	// Force stop while paused.
 	if err := s.ForceStop(snapshot.ID, runner); err != nil {
-		t.Fatalf("ForceStop while paused failed: %v", err); return
+		t.Fatalf("ForceStop while paused failed: %v", err)
+		return
 	}
 
 	info, _ := s.GetInfo(snapshot.ID)

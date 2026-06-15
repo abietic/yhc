@@ -347,9 +347,9 @@ func (p *ModelPicker) findLastSelectable() int {
 
 // findModel returns the index of the item matching the given model ID, or -1.
 func (p *ModelPicker) findModel(modelID string) int {
-	normalized := strings.ToLower(strings.TrimSpace(modelID))
+	normalized := strings.TrimSpace(modelID)
 	for i, item := range p.items {
-		if !item.isHeader && strings.ToLower(item.entry.ModelID) == normalized {
+		if !item.isHeader && strings.EqualFold(item.entry.ModelID, normalized) {
 			return i
 		}
 	}
@@ -402,12 +402,4 @@ func renderCostTier(tier modelcaps.CostTier) string {
 	default:
 		return ""
 	}
-}
-
-// max returns the maximum of two ints.
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }

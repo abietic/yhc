@@ -459,7 +459,8 @@ func TestNormalizeFullPipeline(t *testing.T) {
 func TestNormalizeEmptyInput(t *testing.T) {
 	result := normalizeMessagesForAPI(nil)
 	if result != nil {
-		t.Fatalf("expected nil for nil input, got %v", result); return
+		t.Fatalf("expected nil for nil input, got %v", result)
+		return
 	}
 
 	result = normalizeMessagesForAPI([]*schema.Message{})

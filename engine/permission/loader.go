@@ -87,7 +87,7 @@ func LoadPermissionRules(projectDir string) ([]PermissionRule, error) {
 
 // loadRulesFromFile reads a single settings.json file and converts its permission
 // entries to PermissionRule structs. Returns (nil, nil) if the file does not exist.
-func loadRulesFromFile(path string, source string) ([]PermissionRule, error) {
+func loadRulesFromFile(path, source string) ([]PermissionRule, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {

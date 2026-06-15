@@ -18,10 +18,10 @@ import (
 
 // OnboardingState captures the current setup status of the user's environment.
 type OnboardingState struct {
-	IsFirstRun  bool
-	HasAPIKey   bool
-	HasConfig   bool
-	ConfigDir   string
+	IsFirstRun bool
+	HasAPIKey  bool
+	HasConfig  bool
+	ConfigDir  string
 	NeedsSetup []string // list of things that need configuration
 }
 

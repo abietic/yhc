@@ -57,7 +57,7 @@ type OutputVerificationConfig struct {
 	// OnViolation is called when a verification violation is detected.
 	// Receives the tool name, the violation description, and whether it was
 	// treated as an error (vs warning). Used for logging/monitoring.
-	OnViolation func(toolName string, violation string, isError bool)
+	OnViolation func(toolName, violation string, isError bool)
 }
 
 // OutputVerificationResult holds the outcome of output verification.
@@ -77,7 +77,7 @@ type OutputVerificationResult struct {
 // configured mode.
 //
 // This function is safe for concurrent use — it does not mutate any shared state.
-func VerifyToolOutput(toolName string, result string, isError bool, config OutputVerificationConfig) OutputVerificationResult {
+func VerifyToolOutput(toolName, result string, isError bool, config OutputVerificationConfig) OutputVerificationResult {
 	if config.Mode == VerifyModeOff {
 		return OutputVerificationResult{Valid: true}
 	}
@@ -145,7 +145,7 @@ func resolveOutputSchema(toolName string, config OutputVerificationConfig) *Outp
 }
 
 // verifyJSONOutput checks that the result is valid JSON and contains required fields.
-func verifyJSONOutput(toolName string, result string, schema *OutputSchema) []string {
+func verifyJSONOutput(toolName, result string, schema *OutputSchema) []string {
 	violations := make([]string, 0)
 
 	if !json.Valid([]byte(result)) {
@@ -172,7 +172,7 @@ func verifyJSONOutput(toolName string, result string, schema *OutputSchema) []st
 
 // verifyContentBlockOutput checks that the result follows content-block format.
 // Content blocks are expected to be JSON arrays of objects with a "type" field.
-func verifyContentBlockOutput(toolName string, result string) []string {
+func verifyContentBlockOutput(toolName, result string) []string {
 	violations := make([]string, 0)
 
 	if !json.Valid([]byte(result)) {
@@ -201,7 +201,7 @@ func verifyContentBlockOutput(toolName string, result string) []string {
 }
 
 // formatVerificationError creates a tool error message that includes violation details.
-func formatVerificationError(toolName string, originalResult string, violations []string) string {
+func formatVerificationError(toolName, originalResult string, violations []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Output verification failed for %s:\n", toolName)
 	for _, v := range violations {
@@ -226,7 +226,7 @@ func formatVerificationError(toolName string, originalResult string, violations 
 // When verification fails in "error" mode, the result is replaced with a
 // verification error message and marked as an error. In "warn" mode, the
 // original result passes through to normalization unchanged.
-func VerifyAndNormalize(toolName string, result string, isError bool, verifyConfig OutputVerificationConfig, normConfig ResultNormalizationConfig) NormalizedResult {
+func VerifyAndNormalize(toolName, result string, isError bool, verifyConfig OutputVerificationConfig, normConfig ResultNormalizationConfig) NormalizedResult {
 	if verifyConfig.Mode != VerifyModeOff {
 		vr := VerifyToolOutput(toolName, result, isError, verifyConfig)
 		if !vr.Valid && verifyConfig.Mode == VerifyModeError {

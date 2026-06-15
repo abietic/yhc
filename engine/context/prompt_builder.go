@@ -425,7 +425,7 @@ func BuildModeBlock(mode string) string {
 // BuildInstructionsBlock loads CLAUDE.md content for the given working directory
 // and appends any custom instructions. This integrates with the existing
 // DiscoverClaudeMds/LoadClaudeMdContent infrastructure.
-func BuildInstructionsBlock(cwd string, customInstructions string) string {
+func BuildInstructionsBlock(cwd, customInstructions string) string {
 	var parts []string
 
 	// Load project instructions from CLAUDE.md files

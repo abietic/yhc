@@ -69,8 +69,8 @@ func TestEvaluator_RulePrecedenceWinsOverModeDefault(t *testing.T) {
 	// A specific "allow" rule should win over mode's default "ask" behavior
 	eval := NewEvaluator(EvaluatorConfig{
 		Rules: []PermissionRule{
-			{ToolName: "*", Action: ActionAsk, Source: "global"},                                // broad rule
-			{ToolName: "Bash", InputPattern: "git*", Action: ActionAllow, Source: "project"},    // specific rule
+			{ToolName: "*", Action: ActionAsk, Source: "global"},                             // broad rule
+			{ToolName: "Bash", InputPattern: "git*", Action: ActionAllow, Source: "project"}, // specific rule
 		},
 		Mode: ModeDefault,
 	})
@@ -240,9 +240,9 @@ func TestEvaluator_FullPipelineFlow(t *testing.T) {
 	})
 
 	tests := []struct {
-		name     string
-		tool     string
-		input    map[string]any
+		name         string
+		tool         string
+		input        map[string]any
 		wantDecision PermissionAction
 		wantSource   EvaluationSource
 	}{
@@ -395,7 +395,8 @@ func TestModeTransition_SameModeNoOp(t *testing.T) {
 
 	result, err := mgr.TransitionTo(ModeDefault)
 	if err != nil {
-		t.Fatalf("same mode should not error: %v", err); return
+		t.Fatalf("same mode should not error: %v", err)
+		return
 	}
 	if result.PreviousMode != ModeDefault || result.NewMode != ModeDefault {
 		t.Fatalf("expected no-op, got %+v", result)
@@ -423,7 +424,8 @@ func TestModeTransition_DefaultToPlan(t *testing.T) {
 
 	result, err := mgr.TransitionTo(ModePlan)
 	if err != nil {
-		t.Fatalf("default→plan should succeed: %v", err); return
+		t.Fatalf("default→plan should succeed: %v", err)
+		return
 	}
 	if result.NewMode != ModePlan {
 		t.Fatalf("expected plan mode, got %s", result.NewMode)
@@ -453,21 +455,24 @@ func TestModeTransition_ToBypassRequiresConfirmation(t *testing.T) {
 	mgr := NewModeManager(eval, nil)
 	_, err := mgr.TransitionTo(ModeBypassPermissions)
 	if err == nil {
-		t.Fatal("bypass without confirmation should fail"); return
+		t.Fatal("bypass without confirmation should fail")
+		return
 	}
 
 	// Confirm returns false → rejected
 	mgr = NewModeManager(eval, func() bool { return false })
 	_, err = mgr.TransitionTo(ModeBypassPermissions)
 	if err == nil {
-		t.Fatal("bypass with rejected confirmation should fail"); return
+		t.Fatal("bypass with rejected confirmation should fail")
+		return
 	}
 
 	// Confirm returns true → accepted
 	mgr = NewModeManager(eval, func() bool { return true })
 	result, err := mgr.TransitionTo(ModeBypassPermissions)
 	if err != nil {
-		t.Fatalf("bypass with confirmation should succeed: %v", err); return
+		t.Fatalf("bypass with confirmation should succeed: %v", err)
+		return
 	}
 	if result.NewMode != ModeBypassPermissions {
 		t.Fatalf("expected bypass mode, got %s", result.NewMode)
@@ -488,7 +493,8 @@ func TestModeTransition_LeavingBypassClearsAllDecisions(t *testing.T) {
 
 	result, err := mgr.TransitionTo(ModeDefault)
 	if err != nil {
-		t.Fatalf("bypass→default should succeed: %v", err); return
+		t.Fatalf("bypass→default should succeed: %v", err)
+		return
 	}
 	if result.SessionDecisionsCleared != 3 {
 		t.Fatalf("expected 3 decisions cleared, got %d", result.SessionDecisionsCleared)
@@ -507,12 +513,14 @@ func TestModeTransition_InvalidTargetMode(t *testing.T) {
 
 	_, err := mgr.TransitionTo(ModeAuto)
 	if err == nil {
-		t.Fatal("transition to internal mode should fail"); return
+		t.Fatal("transition to internal mode should fail")
+		return
 	}
 
 	_, err = mgr.TransitionTo(ModeBubble)
 	if err == nil {
-		t.Fatal("transition to internal mode should fail"); return
+		t.Fatal("transition to internal mode should fail")
+		return
 	}
 }
 
@@ -531,7 +539,8 @@ func TestModeTransition_ClearsRateLimits(t *testing.T) {
 	// Transition should clear rate limits
 	result, err := mgr.TransitionTo(ModeDontAsk)
 	if err != nil {
-		t.Fatalf("transition should succeed: %v", err); return
+		t.Fatalf("transition should succeed: %v", err)
+		return
 	}
 	if !result.RateLimitsCleared {
 		t.Fatal("expected rate limits cleared")
@@ -561,7 +570,8 @@ func TestModeTransition_PlanModeBlocksWrites(t *testing.T) {
 	// Transition to plan mode
 	_, err := mgr.TransitionTo(ModePlan)
 	if err != nil {
-		t.Fatalf("transition should succeed: %v", err); return
+		t.Fatalf("transition should succeed: %v", err)
+		return
 	}
 
 	// Write rule still matches (allow) but plan mode doesn't transform allow rules
@@ -684,7 +694,8 @@ func TestScenario_ModeTransitionClearsWritePermissions(t *testing.T) {
 	// Transition to plan mode
 	transResult, err := mgr.TransitionTo(ModePlan)
 	if err != nil {
-		t.Fatalf("transition failed: %v", err); return
+		t.Fatalf("transition failed: %v", err)
+		return
 	}
 
 	// Write and Edit and Bash decisions should be cleared (they are write tools)
@@ -847,19 +858,22 @@ func TestScenario_ConcurrentAccess(t *testing.T) {
 func TestValidateTransition_InternalModesRejected(t *testing.T) {
 	_, err := ValidateTransition(ModeDefault, ModeAuto)
 	if err == nil {
-		t.Fatal("should reject transition to auto"); return
+		t.Fatal("should reject transition to auto")
+		return
 	}
 
 	_, err = ValidateTransition(ModeDefault, ModeBubble)
 	if err == nil {
-		t.Fatal("should reject transition to bubble"); return
+		t.Fatal("should reject transition to bubble")
+		return
 	}
 }
 
 func TestValidateTransition_BypassRequiresConfirmation(t *testing.T) {
 	v, err := ValidateTransition(ModeDefault, ModeBypassPermissions)
 	if err != nil {
-		t.Fatalf("validation should succeed: %v", err); return
+		t.Fatalf("validation should succeed: %v", err)
+		return
 	}
 	if !v.RequiresConfirmation {
 		t.Fatal("bypass should require confirmation")
@@ -869,7 +883,8 @@ func TestValidateTransition_BypassRequiresConfirmation(t *testing.T) {
 func TestValidateTransition_PlanClearsWriteDecisions(t *testing.T) {
 	v, err := ValidateTransition(ModeDefault, ModePlan)
 	if err != nil {
-		t.Fatalf("validation should succeed: %v", err); return
+		t.Fatalf("validation should succeed: %v", err)
+		return
 	}
 	if !v.ClearsWriteDecisions {
 		t.Fatal("plan transition should clear write decisions")
@@ -879,7 +894,8 @@ func TestValidateTransition_PlanClearsWriteDecisions(t *testing.T) {
 func TestValidateTransition_LeavingBypassClearsAll(t *testing.T) {
 	v, err := ValidateTransition(ModeBypassPermissions, ModeDefault)
 	if err != nil {
-		t.Fatalf("validation should succeed: %v", err); return
+		t.Fatalf("validation should succeed: %v", err)
+		return
 	}
 	if !v.ClearsAllDecisions {
 		t.Fatal("leaving bypass should clear all decisions")

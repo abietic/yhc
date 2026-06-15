@@ -18,13 +18,13 @@ import (
 //
 // Reference: src/services/mcp/client.ts uses SSEClientTransport from MCP SDK
 type SSETransport struct {
-	mu       sync.Mutex
-	baseURL  string
-	client   *http.Client
-	headers  map[string]string
-	eventCh  chan SSEEvent
-	cancel   context.CancelFunc
-	closed   bool
+	mu      sync.Mutex
+	baseURL string
+	client  *http.Client
+	headers map[string]string
+	eventCh chan SSEEvent
+	cancel  context.CancelFunc
+	closed  bool
 }
 
 // SSEEvent represents a server-sent event.
@@ -175,9 +175,9 @@ func (t *SSETransport) Close() error {
 //
 // Reference: src/services/mcp/client.ts uses StreamableHTTPClientTransport
 type StreamableHTTPTransport struct {
-	baseURL string
-	client  *http.Client
-	headers map[string]string
+	baseURL   string
+	client    *http.Client
+	headers   map[string]string
 	sessionID string
 }
 
@@ -185,7 +185,7 @@ type StreamableHTTPTransport struct {
 func NewStreamableHTTPTransport(baseURL string, headers map[string]string) *StreamableHTTPTransport {
 	return &StreamableHTTPTransport{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		client: &http.Client{Timeout: 5 * time.Minute},
+		client:  &http.Client{Timeout: 5 * time.Minute},
 		headers: headers,
 	}
 }

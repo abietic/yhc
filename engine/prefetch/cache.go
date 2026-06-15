@@ -12,7 +12,7 @@ type PrefetchItem struct {
 	Content  string        // The prefetched content
 	Priority int           // Higher priority items are returned first
 	Source   string        // Origin identifier (e.g. file path, skill name)
-	CachedAt time.Time    // When this item was cached
+	CachedAt time.Time     // When this item was cached
 	TTL      time.Duration // How long this item remains valid
 }
 

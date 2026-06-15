@@ -231,14 +231,14 @@ func TestFuzzyScore(t *testing.T) {
 		query  string
 		want   bool // true if score > 0 expected
 	}{
-		{"help", "help", true},     // exact
-		{"help", "hel", true},      // prefix
-		{"help", "lp", true},       // contains
-		{"compact", "cpt", true},   // fuzzy sequence
-		{"model", "xyz", false},    // no match
-		{"clear", "", true},        // empty query always matches
-		{"history", "hst", true},   // fuzzy
-		{"history", "xyz", false},  // no match
+		{"help", "help", true},    // exact
+		{"help", "hel", true},     // prefix
+		{"help", "lp", true},      // contains
+		{"compact", "cpt", true},  // fuzzy sequence
+		{"model", "xyz", false},   // no match
+		{"clear", "", true},       // empty query always matches
+		{"history", "hst", true},  // fuzzy
+		{"history", "xyz", false}, // no match
 	}
 
 	for _, tt := range tests {

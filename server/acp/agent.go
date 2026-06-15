@@ -630,7 +630,6 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 	case engine.EventUserInterruption:
 		return a.streamStatusEvent(ctx, sessionID, "interrupted", "User interrupted")
 
-
 	case engine.EventTaskProgress:
 		if evt.TaskProgress != nil {
 			return a.streamStatusEvent(ctx, sessionID, "task_progress",
@@ -802,7 +801,7 @@ func (a *Agent) streamStatusEvent(ctx context.Context, sessionID acpsdk.SessionI
 // createEngineForSession creates a QueryEngine pre-configured to load an
 // existing session's transcript from disk. This is used by both ResumeSession
 // and LoadSession.
-func (a *Agent) createEngineForSession(sessionID string, cwd string) (*engine.QueryEngine, error) {
+func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngine, error) {
 	appConfig, err := config.LoadEffectiveConfig(cwd)
 	if err != nil {
 		appConfig = config.DefaultConfig()

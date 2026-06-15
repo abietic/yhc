@@ -330,7 +330,7 @@ func collectParentDirs(absCwd string) []string {
 
 // readClaudeMdFile attempts to read a single CLAUDE.md file. Returns nil if the
 // file does not exist or is empty. Uses the cache when available.
-func readClaudeMdFile(path string, source string, cache *ClaudeMdCache) *ClaudeMdFile {
+func readClaudeMdFile(path, source string, cache *ClaudeMdCache) *ClaudeMdFile {
 	if cache != nil {
 		if content, ok := cache.Get(path); ok {
 			if strings.TrimSpace(content) == "" {
@@ -406,7 +406,7 @@ const maxIncludeDepth = 5
 // the content of the referenced file. Handles recursion up to maxIncludeDepth
 // levels and detects cycles via the visited set.
 // Mirrors the reference implementation's @include handling in CLAUDE.md files.
-func processIncludes(content string, baseDir string, visited map[string]bool, depth int) string {
+func processIncludes(content, baseDir string, visited map[string]bool, depth int) string {
 	if depth >= maxIncludeDepth {
 		return content
 	}
@@ -488,7 +488,7 @@ func resolveIncludePath(includePath, baseDir string) string {
 // loadRulesDir loads all .md files from a rules directory in alphabetical order.
 // Each file becomes a separate ClaudeMdFile entry. Mirrors the reference
 // implementation's .claude/rules/ loading.
-func loadRulesDir(dir string, source string, cache *ClaudeMdCache) []ClaudeMdFile {
+func loadRulesDir(dir, source string, cache *ClaudeMdCache) []ClaudeMdFile {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil

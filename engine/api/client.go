@@ -221,7 +221,7 @@ func IsOverloaded(err error) bool {
 func IsRateLimited(err error) bool {
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
-		return apiErr.StatusCode == 429
+		return apiErr.StatusCode == http.StatusTooManyRequests
 	}
 	return false
 }

@@ -67,12 +67,12 @@ func (t *ApprovalTracker) Approve(key ApprovalKey, reason string, sessionScoped 
 // IsApproved checks if there's a matching approval for the given tool invocation.
 // For bash commands: matches if the command starts with an approved command prefix.
 // For file operations: matches if the path is under an approved directory.
-func (t *ApprovalTracker) IsApproved(toolName string, command string, path string) bool {
+func (t *ApprovalTracker) IsApproved(toolName, command, path string) bool {
 	return t.IsApprovedInvocation(toolName, command, path, "")
 }
 
 // IsApprovedInvocation checks a complete, parameter-scoped tool invocation.
-func (t *ApprovalTracker) IsApprovedInvocation(toolName string, command string, path string, inputFingerprint string) bool {
+func (t *ApprovalTracker) IsApprovedInvocation(toolName, command, path, inputFingerprint string) bool {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
@@ -257,7 +257,7 @@ func (t *ApprovalTracker) LoadFrom(path string) error {
 // matchCommandPrefix returns true if the command starts with the given prefix.
 // Matches either an exact match or a prefix followed by a space (i.e. the prefix
 // is the command name and additional args follow).
-func matchCommandPrefix(pattern string, command string) bool {
+func matchCommandPrefix(pattern, command string) bool {
 	if command == pattern {
 		return true
 	}
@@ -266,7 +266,7 @@ func matchCommandPrefix(pattern string, command string) bool {
 
 // matchPathPattern returns true if path is equal to or is a child of the pattern directory.
 // Handles both exact file paths and parent directory matching.
-func matchPathPattern(pattern string, path string) bool {
+func matchPathPattern(pattern, path string) bool {
 	// Clean both paths for consistent comparison.
 	cleanPattern := filepath.Clean(pattern)
 	cleanPath := filepath.Clean(path)

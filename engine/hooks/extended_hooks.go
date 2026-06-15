@@ -135,11 +135,11 @@ type SkillImprovementHook struct {
 
 // SkillFeedback captures the outcome of a skill invocation.
 type SkillFeedback struct {
-	SkillName string    `json:"skillName"`
-	Success   bool      `json:"success"`
+	SkillName string        `json:"skillName"`
+	Success   bool          `json:"success"`
 	Duration  time.Duration `json:"duration"`
-	Error     string    `json:"error,omitempty"`
-	Timestamp time.Time `json:"timestamp"`
+	Error     string        `json:"error,omitempty"`
+	Timestamp time.Time     `json:"timestamp"`
 }
 
 // NewSkillImprovementHook creates a skill improvement tracker.

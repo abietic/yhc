@@ -73,7 +73,8 @@ func TestQueryAutoCompactUsesPostCompactMessages(t *testing.T) {
 		t.Fatalf("expected boundary/summary/tail subsequence in model input, got %#v", input)
 	}
 	if input[compactStart+1].Extra == nil || input[compactStart+1].Extra["subtype"] != "compact_summary" {
-		t.Fatalf("expected summary after boundary in model input, got %#v", input[compactStart+1]); return
+		t.Fatalf("expected summary after boundary in model input, got %#v", input[compactStart+1])
+		return
 	}
 	if input[compactStart+2].Content != "latest question" || input[compactStart+3].Content != "latest answer" {
 		t.Fatalf("expected preserved tail after summary, got %#v", input)
@@ -89,9 +90,11 @@ func TestQueryAutoCompactUsesPostCompactMessages(t *testing.T) {
 		t.Fatalf("expected compact boundary events for emitted post-compact messages, got %#v", compactBoundaryEvents)
 	}
 	if compactBoundaryEvents[0].Extra == nil || compactBoundaryEvents[0].Extra["subtype"] != "compact_boundary" {
-		t.Fatalf("expected first compact event to be boundary marker, got %#v", compactBoundaryEvents[0]); return
+		t.Fatalf("expected first compact event to be boundary marker, got %#v", compactBoundaryEvents[0])
+		return
 	}
 	if compactBoundaryEvents[1].Extra == nil || compactBoundaryEvents[1].Extra["subtype"] != "compact_summary" {
-		t.Fatalf("expected second compact event to be summary, got %#v", compactBoundaryEvents[1]); return
+		t.Fatalf("expected second compact event to be summary, got %#v", compactBoundaryEvents[1])
+		return
 	}
 }

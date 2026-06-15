@@ -62,7 +62,7 @@ func TestQueryExecutesMergedStreamToolCallOnce(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			calls = append(calls, toolName+":"+jsonInput)
 			return "ok", nil
 		},

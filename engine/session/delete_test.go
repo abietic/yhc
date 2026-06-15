@@ -20,21 +20,25 @@ func TestDeleteSession_Success(t *testing.T) {
 	// Create a session.
 	rec := transcript.NewRecorder("delete-me", dir)
 	if err := rec.Record([]*schema.Message{{Role: schema.User, Content: "hello"}}, false); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := rec.Flush(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Verify it exists.
 	if _, err := os.Stat(filepath.Join(dir, "delete-me.jsonl")); err != nil {
-		t.Fatalf("session file should exist: %v", err); return
+		t.Fatalf("session file should exist: %v", err)
+		return
 	}
 
 	// Delete it.
 	result, err := DeleteSession(DeleteOptions{SessionID: "delete-me", Dir: dir})
 	if err != nil {
-		t.Fatalf("delete failed: %v", err); return
+		t.Fatalf("delete failed: %v", err)
+		return
 	}
 	if !result.TranscriptRemoved {
 		t.Fatal("expected transcript to be removed")
@@ -53,7 +57,8 @@ func TestDeleteSession_NonExistent(t *testing.T) {
 	dir := t.TempDir()
 	_, err := DeleteSession(DeleteOptions{SessionID: "ghost", Dir: dir})
 	if err == nil {
-		t.Fatal("expected error for non-existent session"); return
+		t.Fatal("expected error for non-existent session")
+		return
 	}
 }
 
@@ -61,7 +66,8 @@ func TestDeleteSession_EmptyID(t *testing.T) {
 	dir := t.TempDir()
 	_, err := DeleteSession(DeleteOptions{Dir: dir})
 	if err == nil {
-		t.Fatal("expected error for empty session ID"); return
+		t.Fatal("expected error for empty session ID")
+		return
 	}
 }
 
@@ -73,22 +79,26 @@ func TestDeleteSession_UpdatesParentLineage(t *testing.T) {
 	if err := parentRec.Record([]*schema.Message{
 		{Role: schema.User, Content: "parent msg"},
 	}, false); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := parentRec.Flush(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Create a branch from parent.
 	_, err := parentRec.Branch("child-session", 1)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Verify parent has a child.
 	branches, err := ListBranches("parent-session", dir)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if len(branches) != 1 {
 		t.Fatalf("expected 1 branch, got %d", len(branches))
@@ -97,7 +107,8 @@ func TestDeleteSession_UpdatesParentLineage(t *testing.T) {
 	// Delete the child.
 	result, err := DeleteSession(DeleteOptions{SessionID: "child-session", Dir: dir})
 	if err != nil {
-		t.Fatalf("delete child: %v", err); return
+		t.Fatalf("delete child: %v", err)
+		return
 	}
 	if !result.ParentUpdated {
 		t.Fatal("expected parent to be updated (became leaf)")
@@ -106,7 +117,8 @@ func TestDeleteSession_UpdatesParentLineage(t *testing.T) {
 	// Verify parent now has no children.
 	branches, err = ListBranches("parent-session", dir)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if len(branches) != 0 {
 		t.Fatalf("expected 0 branches after delete, got %d", len(branches))
@@ -119,21 +131,25 @@ func TestDeleteSession_RemovesTmpFile(t *testing.T) {
 	// Create session with a leftover .tmp file.
 	rec := transcript.NewRecorder("with-tmp", dir)
 	if err := rec.Record([]*schema.Message{{Role: schema.User, Content: "msg"}}, false); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := rec.Flush(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	// Create a fake .tmp file.
 	tmpPath := filepath.Join(dir, "with-tmp.jsonl.tmp")
 	if err := os.WriteFile(tmpPath, []byte("partial"), 0o644); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Delete session.
 	_, err := DeleteSession(DeleteOptions{SessionID: "with-tmp", Dir: dir})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Verify .tmp is also gone.
@@ -151,10 +167,12 @@ func TestBulkDeleteSessions_ByAge(t *testing.T) {
 	for _, id := range []string{"old-session", "new-session"} {
 		rec := transcript.NewRecorder(id, dir)
 		if err := rec.Record([]*schema.Message{{Role: schema.User, Content: "msg from " + id}}, false); err != nil {
-			t.Fatal(err); return
+			t.Fatal(err)
+			return
 		}
 		if err := rec.Flush(); err != nil {
-			t.Fatal(err); return
+			t.Fatal(err)
+			return
 		}
 	}
 
@@ -162,7 +180,8 @@ func TestBulkDeleteSessions_ByAge(t *testing.T) {
 	oldPath := filepath.Join(dir, "old-session.jsonl")
 	oldTime := time.Now().Add(-30 * 24 * time.Hour) // 30 days ago
 	if err := os.Chtimes(oldPath, oldTime, oldTime); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Bulk delete sessions older than 7 days.
@@ -172,7 +191,8 @@ func TestBulkDeleteSessions_ByAge(t *testing.T) {
 		OlderThan: cutoff,
 	})
 	if err != nil {
-		t.Fatalf("bulk delete: %v", err); return
+		t.Fatalf("bulk delete: %v", err)
+		return
 	}
 
 	if len(result.Deleted) != 1 || result.Deleted[0] != "old-session" {
@@ -186,7 +206,8 @@ func TestBulkDeleteSessions_ByAge(t *testing.T) {
 
 	// Verify new session still exists.
 	if _, err := os.Stat(filepath.Join(dir, "new-session.jsonl")); err != nil {
-		t.Fatal("new-session should still exist"); return
+		t.Fatal("new-session should still exist")
+		return
 	}
 }
 
@@ -202,7 +223,8 @@ func TestBulkDeleteSessions_ByGitBranch(t *testing.T) {
 		GitBranch: "feature/foo",
 	})
 	if err != nil {
-		t.Fatalf("bulk delete: %v", err); return
+		t.Fatalf("bulk delete: %v", err)
+		return
 	}
 
 	if len(result.Deleted) != 1 || result.Deleted[0] != "feature-session" {
@@ -214,7 +236,8 @@ func TestBulkDeleteSessions_RequiresFilter(t *testing.T) {
 	dir := t.TempDir()
 	_, err := BulkDeleteSessions(BulkDeleteOptions{Dir: dir})
 	if err == nil {
-		t.Fatal("expected error when no filter criteria specified"); return
+		t.Fatal("expected error when no filter criteria specified")
+		return
 	}
 }
 
@@ -223,10 +246,12 @@ func createSessionWithGitBranch(t *testing.T, dir, sessionID, gitBranch string) 
 	t.Helper()
 	rec := transcript.NewRecorder(sessionID, dir)
 	if err := rec.Record([]*schema.Message{{Role: schema.User, Content: "msg"}}, false); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := rec.RecordMetadata("git_branch", gitBranch); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Also write the git branch in a format ReadSessionLite can find via the
@@ -239,7 +264,8 @@ func createSessionWithGitBranch(t *testing.T, dir, sessionID, gitBranch string) 
 	// Append it manually to the file.
 	f, err := os.OpenFile(filepath.Join(dir, sessionID+".jsonl"), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	_, _ = f.Write(append(data, '\n'))
 	_ = f.Close()

@@ -18,33 +18,33 @@ import (
 type HookEvent string
 
 const (
-	HookEventPreToolUse        HookEvent = "PreToolUse"
-	HookEventPostToolUse       HookEvent = "PostToolUse"
+	HookEventPreToolUse         HookEvent = "PreToolUse"
+	HookEventPostToolUse        HookEvent = "PostToolUse"
 	HookEventPostToolUseFailure HookEvent = "PostToolUseFailure"
-	HookEventNotification      HookEvent = "Notification"
-	HookEventUserPromptSubmit  HookEvent = "UserPromptSubmit"
-	HookEventSessionStart      HookEvent = "SessionStart"
-	HookEventSessionEnd        HookEvent = "SessionEnd"
-	HookEventStop              HookEvent = "Stop"
-	HookEventStopFailure       HookEvent = "StopFailure"
-	HookEventSubagentStart     HookEvent = "SubagentStart"
-	HookEventSubagentStop      HookEvent = "SubagentStop"
-	HookEventPreCompact        HookEvent = "PreCompact"
-	HookEventPostCompact       HookEvent = "PostCompact"
-	HookEventPermissionRequest HookEvent = "PermissionRequest"
-	HookEventPermissionDenied  HookEvent = "PermissionDenied"
-	HookEventSetup             HookEvent = "Setup"
-	HookEventTeammateIdle      HookEvent = "TeammateIdle"
-	HookEventTaskCreated       HookEvent = "TaskCreated"
-	HookEventTaskCompleted     HookEvent = "TaskCompleted"
-	HookEventElicitation       HookEvent = "Elicitation"
-	HookEventElicitationResult HookEvent = "ElicitationResult"
-	HookEventConfigChange      HookEvent = "ConfigChange"
-	HookEventWorktreeCreate    HookEvent = "WorktreeCreate"
-	HookEventWorktreeRemove    HookEvent = "WorktreeRemove"
+	HookEventNotification       HookEvent = "Notification"
+	HookEventUserPromptSubmit   HookEvent = "UserPromptSubmit"
+	HookEventSessionStart       HookEvent = "SessionStart"
+	HookEventSessionEnd         HookEvent = "SessionEnd"
+	HookEventStop               HookEvent = "Stop"
+	HookEventStopFailure        HookEvent = "StopFailure"
+	HookEventSubagentStart      HookEvent = "SubagentStart"
+	HookEventSubagentStop       HookEvent = "SubagentStop"
+	HookEventPreCompact         HookEvent = "PreCompact"
+	HookEventPostCompact        HookEvent = "PostCompact"
+	HookEventPermissionRequest  HookEvent = "PermissionRequest"
+	HookEventPermissionDenied   HookEvent = "PermissionDenied"
+	HookEventSetup              HookEvent = "Setup"
+	HookEventTeammateIdle       HookEvent = "TeammateIdle"
+	HookEventTaskCreated        HookEvent = "TaskCreated"
+	HookEventTaskCompleted      HookEvent = "TaskCompleted"
+	HookEventElicitation        HookEvent = "Elicitation"
+	HookEventElicitationResult  HookEvent = "ElicitationResult"
+	HookEventConfigChange       HookEvent = "ConfigChange"
+	HookEventWorktreeCreate     HookEvent = "WorktreeCreate"
+	HookEventWorktreeRemove     HookEvent = "WorktreeRemove"
 	HookEventInstructionsLoaded HookEvent = "InstructionsLoaded"
-	HookEventCwdChanged        HookEvent = "CwdChanged"
-	HookEventFileChanged       HookEvent = "FileChanged"
+	HookEventCwdChanged         HookEvent = "CwdChanged"
+	HookEventFileChanged        HookEvent = "FileChanged"
 )
 
 // AllHookEvents is the list of all recognized hook events.
@@ -283,11 +283,11 @@ func LoadHooksConfigFromDir(dir string) (*HooksConfig, error) {
 
 	// Try .claude/hooks.json (standalone hooks file).
 	hooksPath := filepath.Join(dir, ".claude", "hooks.json")
-	if cfg, err := LoadHooksConfig(hooksPath); err != nil {
+	cfg, err := LoadHooksConfig(hooksPath)
+	if err != nil {
 		return nil, err
-	} else {
-		mergeHooksConfig(merged, cfg)
 	}
+	mergeHooksConfig(merged, cfg)
 
 	// Try .claude/settings.json "hooks" key.
 	settingsPath := filepath.Join(dir, ".claude", "settings.json")

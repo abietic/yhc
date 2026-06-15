@@ -92,7 +92,7 @@ func (ms *MessageSelector) UserMessageCount() int {
 //   - selected: true if user pressed Enter (message was selected for rewrite)
 //   - dismissed: true if user pressed Esc (mode was cancelled)
 //   - cmd: any tea.Cmd to execute
-func (ms *MessageSelector) HandleKey(msg tea.KeyMsg) (selected bool, dismissed bool, cmd tea.Cmd) {
+func (ms *MessageSelector) HandleKey(msg tea.KeyMsg) (selected, dismissed bool, cmd tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		ms.Close()
@@ -167,7 +167,7 @@ func (ms *MessageSelector) RenderHintBar(width int) string {
 				lipgloss.NewStyle().Foreground(lipgloss.Color("#D77757")).Render("message") +
 				ms.styles.Dim.Render(" ") +
 				lipgloss.NewStyle().Bold(true).Render(
-					string(rune('0'+pos/10)) + string(rune('0'+pos%10)),
+					string(rune('0'+pos/10))+string(rune('0'+pos%10)),
 				),
 		)
 		// Simpler: just show "N/M"

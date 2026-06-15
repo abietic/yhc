@@ -10,7 +10,7 @@ import (
 // and hooks. The first to claim via ResolveOnce wins.
 // Mirrors interactiveHandler.ts multi-racer pattern.
 type InteractiveHandler struct {
-	Prompter   *PermissionPrompter
+	Prompter    *PermissionPrompter
 	Speculative *SpeculativeClassifier
 	// GraceDelay is the minimum time before the classifier can auto-approve,
 	// preventing UI flicker when the user is about to interact.
@@ -41,7 +41,7 @@ type InteractiveResult struct {
 // If specCmd is non-empty and a speculative check was started for it,
 // the classifier races against the user's response.
 // Mirrors interactiveHandler.ts handleInteractivePermission.
-func (h *InteractiveHandler) HandlePermission(ctx context.Context, toolName, toolUseID string, input map[string]any, message string, specCmd string) InteractiveResult {
+func (h *InteractiveHandler) HandlePermission(ctx context.Context, toolName, toolUseID string, input map[string]any, message, specCmd string) InteractiveResult {
 	if h == nil || h.Prompter == nil {
 		return InteractiveResult{
 			PermissionResult: PermissionResult{

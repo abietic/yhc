@@ -121,7 +121,7 @@ func TestQueryAbortDuringToolExecutionYieldsAbortedToolsTerminal(t *testing.T) {
 		ToolUseContext: &ToolUseContext{
 			AbortController: ac,
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			// Fire abort during tool execution
 			ac.Abort()
 			return "partial result", nil
@@ -163,7 +163,7 @@ func TestQueryAbortDuringToolsWithMaxTurnsEmitsMaxTurnsWarning(t *testing.T) {
 		ToolUseContext: &ToolUseContext{
 			AbortController: ac,
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			ac.Abort()
 			return "ok", nil
 		},
@@ -179,7 +179,8 @@ func TestQueryAbortDuringToolsWithMaxTurnsEmitsMaxTurnsWarning(t *testing.T) {
 		if e.Type == EventMaxTurnsReached {
 			hasMaxTurns = true
 			if e.MaxTurnsInfo == nil {
-				t.Fatal("expected MaxTurnsInfo to be non-nil"); return
+				t.Fatal("expected MaxTurnsInfo to be non-nil")
+				return
 			}
 			if e.MaxTurnsInfo.MaxTurns != 1 {
 				t.Errorf("expected MaxTurns=1, got %d", e.MaxTurnsInfo.MaxTurns)
@@ -279,7 +280,7 @@ func TestQueryAbortMidTurnPreservesPreviousTurnResults(t *testing.T) {
 		ToolUseContext: &ToolUseContext{
 			AbortController: ac,
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			toolResultCount++
 			if toolResultCount == 2 {
 				// Abort during second tool execution

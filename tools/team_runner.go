@@ -12,12 +12,12 @@ import (
 type TeamRole string
 
 const (
-	TeamRoleImplementer  TeamRole = "implementer"
-	TeamRoleReviewer     TeamRole = "reviewer"
-	TeamRoleTester       TeamRole = "tester"
-	TeamRoleArchitect    TeamRole = "architect"
-	TeamRoleCoordinator  TeamRole = "coordinator"
-	TeamRoleCustom       TeamRole = "custom"
+	TeamRoleImplementer TeamRole = "implementer"
+	TeamRoleReviewer    TeamRole = "reviewer"
+	TeamRoleTester      TeamRole = "tester"
+	TeamRoleArchitect   TeamRole = "architect"
+	TeamRoleCoordinator TeamRole = "coordinator"
+	TeamRoleCustom      TeamRole = "custom"
 )
 
 // TeamExecutionMode determines how team members execute.
@@ -78,7 +78,7 @@ type TeamContext struct {
 	teamID   string
 	goal     string
 	findings map[string][]string // member name -> findings
-	shared   map[string]any     // shared key-value store
+	shared   map[string]any      // shared key-value store
 }
 
 // NewTeamContext creates a new shared context for a team run.

@@ -247,7 +247,7 @@ func normalizeTaskStatus(status TaskStatus) TaskStatus {
 	case TaskStatusPending, TaskStatusInProgress, TaskStatusCompleted, TaskStatusFailed, TaskStatusKilled:
 		return status
 	default:
-		return TaskStatus(status)
+		return status
 	}
 }
 

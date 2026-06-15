@@ -28,9 +28,9 @@ type BackgroundTasksPanel struct {
 	subView bgTaskSubView
 
 	// List view state
-	items    []bgTaskItem // flat list of tasks
-	cursor   int          // currently highlighted item index
-	offset   int          // scroll offset for list view
+	items  []bgTaskItem // flat list of tasks
+	cursor int          // currently highlighted item index
+	offset int          // scroll offset for list view
 
 	// Output view state (expanded)
 	outputLines  []string

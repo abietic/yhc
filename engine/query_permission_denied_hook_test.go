@@ -35,7 +35,7 @@ func TestPermissionDeniedHookRetryEmitsMetaMessage(t *testing.T) {
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			return false, "dangerous command"
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			t.Fatal("tool should not execute on denial")
 			return "", nil
 		},
@@ -93,7 +93,7 @@ func TestPermissionDeniedHookNoRetrySkipsMetaMessage(t *testing.T) {
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			return false, "blocked"
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "", nil
 		},
 	})
@@ -101,7 +101,8 @@ func TestPermissionDeniedHookNoRetrySkipsMetaMessage(t *testing.T) {
 	for _, evt := range events {
 		if evt.Type == EventAttachment && evt.AttachmentMessage != nil {
 			if kind, _ := evt.AttachmentMessage.Extra["attachment_kind"].(string); kind == "permission_denied_retry" {
-				t.Fatal("should not emit retry message when hook says Retry=false"); return
+				t.Fatal("should not emit retry message when hook says Retry=false")
+				return
 			}
 		}
 	}
@@ -140,7 +141,7 @@ func TestPermissionDeniedHookReceivesCorrectParams(t *testing.T) {
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			return false, "no access"
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "", nil
 		},
 	})
@@ -155,7 +156,8 @@ func TestPermissionDeniedHookReceivesCorrectParams(t *testing.T) {
 		t.Fatalf("expected reason='no access', got %q", capturedReason)
 	}
 	if capturedInput == nil || capturedInput["command"] != "pwd" {
-		t.Fatalf("expected input with command=pwd, got %v", capturedInput); return
+		t.Fatalf("expected input with command=pwd, got %v", capturedInput)
+		return
 	}
 }
 
@@ -190,7 +192,7 @@ func TestPermissionDeniedHookAttachmentsEmitted(t *testing.T) {
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			return false, "blocked"
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "", nil
 		},
 	})

@@ -68,10 +68,9 @@ func (r *ModelRegistry) All() []RegistryEntry {
 
 // ByProvider returns all models for the given provider (case-insensitive match).
 func (r *ModelRegistry) ByProvider(provider string) []RegistryEntry {
-	target := strings.ToLower(provider)
 	var result []RegistryEntry
 	for _, e := range r.entries {
-		if strings.ToLower(e.Provider) == target {
+		if strings.EqualFold(e.Provider, provider) {
 			result = append(result, e)
 		}
 	}
@@ -159,16 +158,16 @@ func (r *ModelRegistry) GroupedByProvider() []ProviderGroup {
 
 // Lookup returns the registry entry for a model ID, or nil if not found.
 func (r *ModelRegistry) Lookup(modelID string) *RegistryEntry {
-	normalized := strings.ToLower(strings.TrimSpace(modelID))
+	normalized := strings.TrimSpace(modelID)
 	for i := range r.entries {
-		if strings.ToLower(r.entries[i].ModelID) == normalized {
+		if strings.EqualFold(r.entries[i].ModelID, normalized) {
 			return &r.entries[i]
 		}
 	}
 	// Try alias resolution.
-	if canonical, ok := aliases[normalized]; ok {
+	if canonical, ok := aliases[strings.ToLower(normalized)]; ok {
 		for i := range r.entries {
-			if strings.ToLower(r.entries[i].ModelID) == canonical {
+			if strings.EqualFold(r.entries[i].ModelID, canonical) {
 				return &r.entries[i]
 			}
 		}
@@ -246,7 +245,7 @@ func buildDefaultEntries() []RegistryEntry {
 			Provider:          def.provider,
 			ModelID:           def.modelID,
 			DisplayName:       def.displayName,
-			SupportsStreaming:  def.streaming,
+			SupportsStreaming: def.streaming,
 			SupportsToolCalls: def.toolCalls,
 			SupportsThinking:  cap.SupportsThinking,
 			SupportsMedia:     cap.SupportsImages,

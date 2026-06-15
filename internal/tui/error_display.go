@@ -13,9 +13,9 @@ import (
 type ErrorSeverity int
 
 const (
-	SeverityInfo     ErrorSeverity = iota // Informational (rate limits with timer, etc.)
-	SeverityWarning                       // Recoverable errors (retry possible)
-	SeverityError                         // Fatal errors (configuration, auth, etc.)
+	SeverityInfo    ErrorSeverity = iota // Informational (rate limits with timer, etc.)
+	SeverityWarning                      // Recoverable errors (retry possible)
+	SeverityError                        // Fatal errors (configuration, auth, etc.)
 )
 
 // String returns a human-readable severity string.
@@ -79,10 +79,10 @@ type SuggestedAction struct {
 type ErrorEntry struct {
 	Severity    ErrorSeverity
 	Category    ErrorCategory
-	Title       string   // Short error title
-	Message     string   // Full error message
-	Context     string   // Additional context (tool name, file path, etc.)
-	Details     string   // Verbose details (stack trace, response body, etc.)
+	Title       string // Short error title
+	Message     string // Full error message
+	Context     string // Additional context (tool name, file path, etc.)
+	Details     string // Verbose details (stack trace, response body, etc.)
 	Suggestions []SuggestedAction
 	Timestamp   time.Time
 	Retryable   bool
@@ -415,13 +415,13 @@ func renderErrorEntry(entry ErrorEntry, expanded bool, width int, styles Styles)
 // NewRateLimitError creates a structured error entry for rate limit situations.
 func NewRateLimitError(retryAfter time.Duration, message string) ErrorEntry {
 	return ErrorEntry{
-		Severity:    SeverityInfo,
-		Category:    CategoryRateLimit,
-		Title:       "Rate Limited",
-		Message:     message,
-		RetryAfter:  retryAfter,
-		RetryAt:     time.Now().Add(retryAfter),
-		Retryable:   true,
+		Severity:   SeverityInfo,
+		Category:   CategoryRateLimit,
+		Title:      "Rate Limited",
+		Message:    message,
+		RetryAfter: retryAfter,
+		RetryAt:    time.Now().Add(retryAfter),
+		Retryable:  true,
 		Suggestions: []SuggestedAction{
 			{Label: "Wait and retry", Description: fmt.Sprintf("The request will be retried after %s", formatRetryDuration(retryAfter))},
 			{Label: "Change model", Command: "/model", Description: "Switch to a different model that may not be rate limited"},
@@ -432,10 +432,10 @@ func NewRateLimitError(retryAfter time.Duration, message string) ErrorEntry {
 // NewNetworkError creates a structured error entry for network failures.
 func NewNetworkError(message string) ErrorEntry {
 	return ErrorEntry{
-		Severity: SeverityWarning,
-		Category: CategoryNetwork,
-		Title:    "Network Error",
-		Message:  message,
+		Severity:  SeverityWarning,
+		Category:  CategoryNetwork,
+		Title:     "Network Error",
+		Message:   message,
 		Retryable: true,
 		Suggestions: []SuggestedAction{
 			{Label: "Retry the request", Command: "/retry", Description: "Attempt the request again"},
@@ -447,10 +447,10 @@ func NewNetworkError(message string) ErrorEntry {
 // NewAuthError creates a structured error entry for authentication failures.
 func NewAuthError(message string) ErrorEntry {
 	return ErrorEntry{
-		Severity: SeverityError,
-		Category: CategoryAuth,
-		Title:    "Authentication Failed",
-		Message:  message,
+		Severity:  SeverityError,
+		Category:  CategoryAuth,
+		Title:     "Authentication Failed",
+		Message:   message,
 		Retryable: false,
 		Suggestions: []SuggestedAction{
 			{Label: "Check API key", Description: "Verify your API key is valid and not expired"},
@@ -462,10 +462,10 @@ func NewAuthError(message string) ErrorEntry {
 // NewModelError creates a structured error entry for model-related issues.
 func NewModelError(title, message string) ErrorEntry {
 	return ErrorEntry{
-		Severity: SeverityWarning,
-		Category: CategoryModel,
-		Title:    title,
-		Message:  message,
+		Severity:  SeverityWarning,
+		Category:  CategoryModel,
+		Title:     title,
+		Message:   message,
 		Retryable: true,
 		Suggestions: []SuggestedAction{
 			{Label: "Compact context", Command: "/compact", Description: "Reduce context size by summarizing earlier messages"},
@@ -478,12 +478,12 @@ func NewModelError(title, message string) ErrorEntry {
 // NewToolError creates a structured error entry for tool execution failures.
 func NewToolError(toolName, message, details string) ErrorEntry {
 	return ErrorEntry{
-		Severity: SeverityWarning,
-		Category: CategoryTool,
-		Title:    fmt.Sprintf("Tool Failed: %s", toolName),
-		Message:  message,
-		Context:  toolName,
-		Details:  details,
+		Severity:  SeverityWarning,
+		Category:  CategoryTool,
+		Title:     fmt.Sprintf("Tool Failed: %s", toolName),
+		Message:   message,
+		Context:   toolName,
+		Details:   details,
 		Retryable: true,
 		Suggestions: []SuggestedAction{
 			{Label: "The agent will retry with a different approach"},
@@ -494,10 +494,10 @@ func NewToolError(toolName, message, details string) ErrorEntry {
 // NewConfigError creates a structured error entry for configuration issues.
 func NewConfigError(message string) ErrorEntry {
 	return ErrorEntry{
-		Severity: SeverityError,
-		Category: CategoryConfig,
-		Title:    "Configuration Error",
-		Message:  message,
+		Severity:  SeverityError,
+		Category:  CategoryConfig,
+		Title:     "Configuration Error",
+		Message:   message,
 		Retryable: false,
 		Suggestions: []SuggestedAction{
 			{Label: "Check configuration", Command: "/config", Description: "Review and update settings"},

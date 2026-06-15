@@ -15,7 +15,7 @@ import (
 // generateLongConversation creates a conversation with the specified number of turns.
 // Each turn consists of a user message and an assistant reply (with optional tool calls).
 // Messages are sized to approximate realistic token counts.
-func generateLongConversation(turns int, avgContentLen int) []*schema.Message {
+func generateLongConversation(turns, avgContentLen int) []*schema.Message {
 	messages := make([]*schema.Message, 0, turns*3)
 	for i := 0; i < turns; i++ {
 		// User message
@@ -69,12 +69,13 @@ func generateLongConversation(turns int, avgContentLen int) []*schema.Message {
 	return messages
 }
 
-
 // --- Long-session behavioral tests ---
 
 // setWindowForTokenCount calculates and sets the context window env var so that
 // the given token count falls in the valid auto-compact band:
-//   threshold (window - 13000) <= tokenCount < blocking (window - 3000)
+//
+//	threshold (window - 13000) <= tokenCount < blocking (window - 3000)
+//
 // Returns the window size used.
 func setWindowForTokenCount(t *testing.T, tokenCount int) int {
 	t.Helper()
@@ -98,7 +99,8 @@ func TestLongSessionAutoCompactTriggersCorrectly(t *testing.T) {
 
 	result, failures, updated := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result == nil {
-		t.Fatalf("expected auto-compact to trigger for 50-turn conversation (%d tokens)", tokensBefore); return
+		t.Fatalf("expected auto-compact to trigger for 50-turn conversation (%d tokens)", tokensBefore)
+		return
 	}
 	if failures != 0 {
 		t.Fatalf("expected 0 failures, got %d", failures)
@@ -130,7 +132,8 @@ func TestLongSessionTokenCountStaysWithinLimitsAfterCompaction(t *testing.T) {
 
 	result, _, _ := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result == nil {
-		t.Fatalf("expected compaction to trigger (tokens=%d)", tokensBefore); return
+		t.Fatalf("expected compaction to trigger (tokens=%d)", tokensBefore)
+		return
 	}
 
 	// The result's PostCompactTokenCount should be reported accurately
@@ -168,7 +171,8 @@ func TestLongSessionKeyContextSurvivesCompaction(t *testing.T) {
 
 	result, _, _ := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result == nil {
-		t.Fatalf("expected compaction to trigger (tokens=%d)", tokensBefore); return
+		t.Fatalf("expected compaction to trigger (tokens=%d)", tokensBefore)
+		return
 	}
 
 	// Check that the preserved tail contains recent messages
@@ -198,7 +202,8 @@ func TestLongSessionContinuationAfterCompaction(t *testing.T) {
 
 	result, _, _ := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result == nil {
-		t.Fatalf("expected compaction to trigger (tokens=%d)", tokensBefore); return
+		t.Fatalf("expected compaction to trigger (tokens=%d)", tokensBefore)
+		return
 	}
 
 	// Build post-compact messages (what the model would see)
@@ -213,7 +218,8 @@ func TestLongSessionContinuationAfterCompaction(t *testing.T) {
 		t.Fatalf("expected first post-compact message to be system (boundary), got %s", postMessages[0].Role)
 	}
 	if postMessages[0].Extra == nil || postMessages[0].Extra["subtype"] != "compact_boundary" {
-		t.Fatal("expected first message to be compact_boundary"); return
+		t.Fatal("expected first message to be compact_boundary")
+		return
 	}
 
 	// 2. Summary should follow boundary
@@ -222,7 +228,8 @@ func TestLongSessionContinuationAfterCompaction(t *testing.T) {
 	}
 	summaryMsg := postMessages[1]
 	if summaryMsg.Extra == nil || summaryMsg.Extra["subtype"] != "compact_summary" {
-		t.Fatalf("expected second message to be compact_summary, got %v", summaryMsg.Extra); return
+		t.Fatalf("expected second message to be compact_summary, got %v", summaryMsg.Extra)
+		return
 	}
 
 	// 3. Summary should contain meaningful content (not empty)
@@ -258,7 +265,8 @@ func TestLongSessionMultipleCompactionsStackCorrectly(t *testing.T) {
 
 	result1, _, tracking := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result1 == nil {
-		t.Fatalf("expected first compaction to trigger (tokens=%d)", tokensBefore); return
+		t.Fatalf("expected first compaction to trigger (tokens=%d)", tokensBefore)
+		return
 	}
 	log.Record(CompactionEvent{
 		Reason:            CompactionReasonAuto,
@@ -289,7 +297,8 @@ func TestLongSessionMultipleCompactionsStackCorrectly(t *testing.T) {
 	// Second compaction
 	result2, _, _ := AutoCompact(combined, "sdk", tracking, 0, "", nil)
 	if result2 == nil {
-		t.Fatalf("expected second compaction to trigger (tokens=%d)", combinedTokens); return
+		t.Fatalf("expected second compaction to trigger (tokens=%d)", combinedTokens)
+		return
 	}
 	log.Record(CompactionEvent{
 		Reason:            CompactionReasonAuto,
@@ -347,7 +356,8 @@ func TestLongSessionThirdCompactionAfterTwoStacksCorrectly(t *testing.T) {
 
 		result, _, newTracking := AutoCompact(currentMessages, "sdk", tracking, 0, "", nil)
 		if result == nil {
-			t.Fatalf("iteration %d: expected compaction to trigger (tokens=%d)", iteration, tokens); return
+			t.Fatalf("iteration %d: expected compaction to trigger (tokens=%d)", iteration, tokens)
+			return
 		}
 		tracking = newTracking
 
@@ -413,7 +423,8 @@ func TestLongSessionCompactionPreservesRecentToolResults(t *testing.T) {
 
 	result, _, _ := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result == nil {
-		t.Fatalf("expected compaction to trigger (tokens=%d)", tokensBefore); return
+		t.Fatalf("expected compaction to trigger (tokens=%d)", tokensBefore)
+		return
 	}
 
 	// The preserved tail should contain the recent tool interaction
@@ -465,7 +476,8 @@ func TestLongSessionCompactionWithBranchFromCompactedHistory(t *testing.T) {
 
 	result, _, _ := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result == nil {
-		t.Fatalf("expected compaction to trigger (tokens=%d)", tokensBefore); return
+		t.Fatalf("expected compaction to trigger (tokens=%d)", tokensBefore)
+		return
 	}
 
 	postMessages := BuildPostCompactMessages(result)
@@ -509,7 +521,8 @@ func TestLongSessionCompactionDoesNotTriggerBelowThreshold(t *testing.T) {
 
 	result, _, updated := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result != nil {
-		t.Fatal("expected no compaction for small conversation under default 200k window"); return
+		t.Fatal("expected no compaction for small conversation under default 200k window")
+		return
 	}
 	if updated.Compacted {
 		t.Fatal("expected tracking.Compacted to remain false")
@@ -532,7 +545,8 @@ func TestLongSessionCompactionHistoryAndTranscriptIntegration(t *testing.T) {
 
 	result1, _, tracking := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result1 == nil {
-		t.Fatalf("expected first compaction (tokens=%d)", tokensBefore); return
+		t.Fatalf("expected first compaction (tokens=%d)", tokensBefore)
+		return
 	}
 
 	// Record in history log
@@ -554,7 +568,8 @@ func TestLongSessionCompactionHistoryAndTranscriptIntegration(t *testing.T) {
 	transcriptEntry := BuildTranscriptCompactionEntry(event1, result1.Summary)
 	err := RecordCompactionInTranscript(recorder, transcriptEntry)
 	if err != nil {
-		t.Fatalf("RecordCompactionInTranscript error: %v", err); return
+		t.Fatalf("RecordCompactionInTranscript error: %v", err)
+		return
 	}
 
 	// Second compaction
@@ -567,7 +582,8 @@ func TestLongSessionCompactionHistoryAndTranscriptIntegration(t *testing.T) {
 
 	result2, _, _ := AutoCompact(combined, "sdk", tracking, 0, "", nil)
 	if result2 == nil {
-		t.Fatalf("expected second compaction (tokens=%d)", combinedTokens); return
+		t.Fatalf("expected second compaction (tokens=%d)", combinedTokens)
+		return
 	}
 
 	event2 := CompactionEvent{
@@ -587,7 +603,8 @@ func TestLongSessionCompactionHistoryAndTranscriptIntegration(t *testing.T) {
 	transcriptEntry2 := BuildTranscriptCompactionEntry(event2, result2.Summary)
 	err = RecordCompactionInTranscript(recorder, transcriptEntry2)
 	if err != nil {
-		t.Fatalf("RecordCompactionInTranscript error: %v", err); return
+		t.Fatalf("RecordCompactionInTranscript error: %v", err)
+		return
 	}
 
 	// Verify: transcript has 2 compaction metadata entries
@@ -604,7 +621,8 @@ func TestLongSessionCompactionHistoryAndTranscriptIntegration(t *testing.T) {
 		t.Fatalf("expected 2 compaction boundaries, got %d", resumeState.CompactionCount)
 	}
 	if resumeState.LastCompaction == nil {
-		t.Fatal("expected non-nil LastCompaction"); return
+		t.Fatal("expected non-nil LastCompaction")
+		return
 	}
 	if !resumeState.MessagesHaveBoundaryMarker {
 		t.Fatal("expected messages to have boundary marker")
@@ -630,7 +648,8 @@ func TestLongSessionCompactionCircuitBreakerPreventsInfiniteLoop(t *testing.T) {
 
 	result, failures, updated := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result != nil {
-		t.Fatal("expected circuit breaker to prevent compaction"); return
+		t.Fatal("expected circuit breaker to prevent compaction")
+		return
 	}
 	if failures != maxConsecutiveAutoCompactFailures {
 		t.Fatalf("expected failure count preserved at %d, got %d",
@@ -654,7 +673,8 @@ func TestLongSessionCompactionResetsTurnCounter(t *testing.T) {
 
 	result, _, updated := AutoCompact(messages, "sdk", tracking, 0, "", nil)
 	if result == nil {
-		t.Fatalf("expected compaction (tokens=%d)", tokensBefore); return
+		t.Fatalf("expected compaction (tokens=%d)", tokensBefore)
+		return
 	}
 
 	// Successful compaction should reset turn counter and failures
@@ -749,7 +769,8 @@ func TestAnalyzeResumeCompactionState(t *testing.T) {
 		t.Fatalf("expected CompactionCount=1, got %d", state.CompactionCount)
 	}
 	if state.LastCompaction == nil {
-		t.Fatal("expected non-nil LastCompaction"); return
+		t.Fatal("expected non-nil LastCompaction")
+		return
 	}
 	if !state.MessagesHaveBoundaryMarker {
 		t.Fatal("expected MessagesHaveBoundaryMarker=true")
@@ -805,7 +826,8 @@ func TestRecordCompactionInTranscriptNilRecorder(t *testing.T) {
 	// Should not panic with nil recorder
 	err := RecordCompactionInTranscript(nil, TranscriptCompactionEntry{})
 	if err != nil {
-		t.Fatalf("expected nil error for nil recorder, got %v", err); return
+		t.Fatalf("expected nil error for nil recorder, got %v", err)
+		return
 	}
 }
 
@@ -825,7 +847,8 @@ func TestRecordCompactionInTranscriptWritesCorrectly(t *testing.T) {
 
 	err := RecordCompactionInTranscript(recorder, entry)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 
 	if len(entries) != 1 {
@@ -838,7 +861,8 @@ func TestRecordCompactionInTranscriptWritesCorrectly(t *testing.T) {
 	// Parse the value back
 	var parsed TranscriptCompactionEntry
 	if err := parseJSON(entries[0].Value, &parsed); err != nil {
-		t.Fatalf("failed to parse recorded value: %v", err); return
+		t.Fatalf("failed to parse recorded value: %v", err)
+		return
 	}
 	if parsed.Reason != CompactionReasonManual {
 		t.Fatalf("expected reason=manual, got %s", parsed.Reason)

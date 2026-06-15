@@ -38,16 +38,19 @@ func TestTokenStore_SaveAndLoad(t *testing.T) {
 	// Save token.
 	err := store.Save("server-a", token)
 	if err != nil {
-		t.Fatalf("Save failed: %v", err); return
+		t.Fatalf("Save failed: %v", err)
+		return
 	}
 
 	// Load token.
 	loaded, err := store.Load("server-a")
 	if err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	if loaded == nil {
-		t.Fatal("expected non-nil token"); return
+		t.Fatal("expected non-nil token")
+		return
 	}
 	if loaded.AccessToken != "access-123" {
 		t.Fatalf("expected access token %q, got %q", "access-123", loaded.AccessToken)
@@ -69,10 +72,12 @@ func TestTokenStore_LoadNonExistent(t *testing.T) {
 
 	token, err := store.Load("nonexistent")
 	if err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	if token != nil {
-		t.Fatal("expected nil token for nonexistent key"); return
+		t.Fatal("expected nil token for nonexistent key")
+		return
 	}
 }
 
@@ -105,12 +110,14 @@ func TestTokenStore_Delete(t *testing.T) {
 
 	err := store.Delete("to-delete")
 	if err != nil {
-		t.Fatalf("Delete failed: %v", err); return
+		t.Fatalf("Delete failed: %v", err)
+		return
 	}
 
 	token, _ := store.Load("to-delete")
 	if token != nil {
-		t.Fatal("expected nil token after delete"); return
+		t.Fatal("expected nil token after delete")
+		return
 	}
 }
 
@@ -124,7 +131,8 @@ func TestTokenStore_List(t *testing.T) {
 
 	keys, err := store.List()
 	if err != nil {
-		t.Fatalf("List failed: %v", err); return
+		t.Fatalf("List failed: %v", err)
+		return
 	}
 	if len(keys) != 3 {
 		t.Fatalf("expected 3 keys, got %d", len(keys))
@@ -150,11 +158,12 @@ func TestTokenStore_FilePermissions(t *testing.T) {
 
 	info, err := os.Stat(filePath)
 	if err != nil {
-		t.Fatalf("Stat failed: %v", err); return
+		t.Fatalf("Stat failed: %v", err)
+		return
 	}
 
 	perm := info.Mode().Perm()
-	if perm != 0600 {
+	if perm != 0o600 {
 		t.Fatalf("expected file permissions 0600, got %04o", perm)
 	}
 }
@@ -166,7 +175,8 @@ func TestTokenStore_CreatesDirectory(t *testing.T) {
 
 	err := store.Save("test", &OAuthToken{AccessToken: "val"})
 	if err != nil {
-		t.Fatalf("Save failed: %v", err); return
+		t.Fatalf("Save failed: %v", err)
+		return
 	}
 
 	if _, err := os.Stat(filePath); os.IsNotExist(err) {
@@ -206,7 +216,8 @@ func TestTokenStore_ConcurrentAccess(t *testing.T) {
 	// Verify no corruption.
 	keys, err := store.List()
 	if err != nil {
-		t.Fatalf("List after concurrent access failed: %v", err); return
+		t.Fatalf("List after concurrent access failed: %v", err)
+		return
 	}
 	if len(keys) != 20 {
 		t.Fatalf("expected 20 keys after concurrent writes, got %d", len(keys))
@@ -279,7 +290,8 @@ func TestOAuthToken_IsExpired(t *testing.T) {
 func TestGeneratePKCE(t *testing.T) {
 	pkce, err := GeneratePKCE()
 	if err != nil {
-		t.Fatalf("GeneratePKCE failed: %v", err); return
+		t.Fatalf("GeneratePKCE failed: %v", err)
+		return
 	}
 
 	if pkce.CodeVerifier == "" {
@@ -315,7 +327,8 @@ func TestGeneratePKCE_Uniqueness(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		pkce, err := GeneratePKCE()
 		if err != nil {
-			t.Fatalf("GeneratePKCE failed: %v", err); return
+			t.Fatalf("GeneratePKCE failed: %v", err)
+			return
 		}
 		if seen[pkce.CodeVerifier] {
 			t.Fatal("generated duplicate code verifier")
@@ -375,7 +388,8 @@ func TestDoTokenRefresh_Success(t *testing.T) {
 
 	token, err := doTokenRefresh(context.Background(), "old-refresh-token", cfg)
 	if err != nil {
-		t.Fatalf("doTokenRefresh failed: %v", err); return
+		t.Fatalf("doTokenRefresh failed: %v", err)
+		return
 	}
 
 	if token.AccessToken != "new-access-token" {
@@ -409,7 +423,8 @@ func TestDoTokenRefresh_ServerError(t *testing.T) {
 
 	_, err := doTokenRefresh(context.Background(), "expired-refresh", cfg)
 	if err == nil {
-		t.Fatal("expected error for server error response"); return
+		t.Fatal("expected error for server error response")
+		return
 	}
 	if !strings.Contains(err.Error(), "status 400") {
 		t.Fatalf("expected status 400 error, got: %v", err)
@@ -439,7 +454,8 @@ func TestDoTokenRefresh_WithClientSecret(t *testing.T) {
 
 	_, err := doTokenRefresh(context.Background(), "refresh", cfg)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if receivedSecret != "secret-value" {
 		t.Fatalf("expected client_secret=%q, got %q", "secret-value", receivedSecret)
@@ -451,7 +467,8 @@ func TestDoTokenRefresh_NoTokenURL(t *testing.T) {
 
 	_, err := doTokenRefresh(context.Background(), "refresh", cfg)
 	if err == nil {
-		t.Fatal("expected error for empty token URL"); return
+		t.Fatal("expected error for empty token URL")
+		return
 	}
 	if !strings.Contains(err.Error(), "token URL is required") {
 		t.Fatalf("expected 'token URL is required' error, got: %v", err)
@@ -472,7 +489,8 @@ func TestDoTokenRefresh_DefaultExpiresIn(t *testing.T) {
 
 	token, err := doTokenRefresh(context.Background(), "refresh", cfg)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 
 	// Should default to 1 hour.
@@ -501,7 +519,8 @@ func TestOAuthManager_GetValidToken_Fresh(t *testing.T) {
 
 	token, err := manager.GetValidToken(context.Background(), "server-key", nil)
 	if err != nil {
-		t.Fatalf("GetValidToken failed: %v", err); return
+		t.Fatalf("GetValidToken failed: %v", err)
+		return
 	}
 	if token.AccessToken != "fresh-token" {
 		t.Fatalf("expected fresh token, got %q", token.AccessToken)
@@ -540,7 +559,8 @@ func TestOAuthManager_GetValidToken_Expired_WithRefresh(t *testing.T) {
 
 	token, err := manager.GetValidToken(context.Background(), "server-key", cfg)
 	if err != nil {
-		t.Fatalf("GetValidToken failed: %v", err); return
+		t.Fatalf("GetValidToken failed: %v", err)
+		return
 	}
 	if token.AccessToken != "refreshed-token" {
 		t.Fatalf("expected refreshed token, got %q", token.AccessToken)
@@ -554,10 +574,12 @@ func TestOAuthManager_GetValidToken_NoToken(t *testing.T) {
 
 	token, err := manager.GetValidToken(context.Background(), "unknown", nil)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if token != nil {
-		t.Fatal("expected nil token for unknown server"); return
+		t.Fatal("expected nil token for unknown server")
+		return
 	}
 }
 
@@ -605,7 +627,8 @@ func TestOAuthManager_ConcurrentRefresh(t *testing.T) {
 	// All should have gotten the same refreshed token.
 	for i, tok := range results {
 		if tok == nil || tok.AccessToken != "shared-refresh-result" {
-			t.Fatalf("result[%d]: expected 'shared-refresh-result', got %v", i, tok); return
+			t.Fatalf("result[%d]: expected 'shared-refresh-result', got %v", i, tok)
+			return
 		}
 	}
 
@@ -650,7 +673,8 @@ func TestOAuthTransport_InjectsBearer(t *testing.T) {
 
 	resp, err := client.Get(target.URL)
 	if err != nil {
-		t.Fatalf("request failed: %v", err); return
+		t.Fatalf("request failed: %v", err)
+		return
 	}
 	_ = resp.Body.Close()
 
@@ -711,7 +735,8 @@ func TestOAuthTransport_401TriggersRefresh(t *testing.T) {
 
 	resp, err := client.Get(target.URL)
 	if err != nil {
-		t.Fatalf("request failed: %v", err); return
+		t.Fatalf("request failed: %v", err)
+		return
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
@@ -783,11 +808,13 @@ func TestAuthorizationCodeFlow_Success(t *testing.T) {
 
 	result, err := AuthorizationCodeFlow(context.Background(), opts)
 	if err != nil {
-		t.Fatalf("AuthorizationCodeFlow failed: %v", err); return
+		t.Fatalf("AuthorizationCodeFlow failed: %v", err)
+		return
 	}
 
 	if result == nil || result.Token == nil {
-		t.Fatal("expected non-nil result with token"); return
+		t.Fatal("expected non-nil result with token")
+		return
 	}
 	if result.Token.AccessToken != "new-access" {
 		t.Fatalf("expected access token %q, got %q", "new-access", result.Token.AccessToken)
@@ -813,7 +840,8 @@ func TestAuthorizationCodeFlow_Success(t *testing.T) {
 	// Verify token was persisted.
 	persisted, _ := store.Load("test-server")
 	if persisted == nil || persisted.AccessToken != "new-access" {
-		t.Fatal("expected token to be persisted in store"); return
+		t.Fatal("expected token to be persisted in store")
+		return
 	}
 }
 
@@ -833,7 +861,8 @@ func TestAuthorizationCodeFlow_Timeout(t *testing.T) {
 
 	_, err := AuthorizationCodeFlow(context.Background(), opts)
 	if err == nil {
-		t.Fatal("expected timeout error"); return
+		t.Fatal("expected timeout error")
+		return
 	}
 	if !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("expected timeout error, got: %v", err)
@@ -862,7 +891,8 @@ func TestAuthorizationCodeFlow_ContextCancellation(t *testing.T) {
 
 	_, err := AuthorizationCodeFlow(ctx, opts)
 	if err == nil {
-		t.Fatal("expected context cancellation error"); return
+		t.Fatal("expected context cancellation error")
+		return
 	}
 }
 
@@ -882,7 +912,8 @@ func TestAuthorizationCodeFlow_MissingConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := AuthorizationCodeFlow(context.Background(), AuthFlowOptions{Config: tc.cfg})
 			if err == nil {
-				t.Fatal("expected error"); return
+				t.Fatal("expected error")
+				return
 			}
 			if !strings.Contains(err.Error(), tc.err) {
 				t.Fatalf("expected error containing %q, got: %v", tc.err, err)
@@ -1089,7 +1120,8 @@ func TestExchangeCodeForToken_Success(t *testing.T) {
 
 	token, err := exchangeCodeForToken(context.Background(), "the-auth-code", "http://localhost:12345/callback", "my-verifier", cfg)
 	if err != nil {
-		t.Fatalf("exchangeCodeForToken failed: %v", err); return
+		t.Fatalf("exchangeCodeForToken failed: %v", err)
+		return
 	}
 
 	if token.AccessToken != "exchanged-access" {
@@ -1117,7 +1149,8 @@ func TestExchangeCodeForToken_ErrorResponse(t *testing.T) {
 
 	_, err := exchangeCodeForToken(context.Background(), "expired-code", "http://localhost/cb", "verifier", cfg)
 	if err == nil {
-		t.Fatal("expected error"); return
+		t.Fatal("expected error")
+		return
 	}
 	if !strings.Contains(err.Error(), "invalid_grant") {
 		t.Fatalf("expected error with 'invalid_grant', got: %v", err)
@@ -1142,7 +1175,8 @@ func TestBuildAuthorizationURL(t *testing.T) {
 
 	authURL, err := buildAuthorizationURL(cfg, "http://localhost:8080/callback", "my-state", pkce)
 	if err != nil {
-		t.Fatalf("buildAuthorizationURL failed: %v", err); return
+		t.Fatalf("buildAuthorizationURL failed: %v", err)
+		return
 	}
 
 	if !strings.HasPrefix(authURL, "https://auth.example.com/authorize?") {
@@ -1181,7 +1215,8 @@ func TestBuildAuthorizationURL_NoScopes(t *testing.T) {
 
 	authURL, err := buildAuthorizationURL(cfg, "http://localhost/cb", "state", pkce)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if strings.Contains(authURL, "scope=") {
 		t.Fatal("should not include scope when none specified")
@@ -1263,7 +1298,8 @@ func TestNewOAuthHTTPClient(t *testing.T) {
 
 	client := NewOAuthHTTPClient(manager, "key", &OAuthConfig{ClientID: "c"})
 	if client == nil {
-		t.Fatal("expected non-nil client"); return
+		t.Fatal("expected non-nil client")
+		return
 	}
 	transport, ok := client.Transport.(*OAuthTransport)
 	if !ok {

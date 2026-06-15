@@ -75,7 +75,7 @@ func (r *PrefetchRunner) GetResults() []*PrefetchItem {
 }
 
 // prefetchGitStatus runs git status and caches the result.
-func (r *PrefetchRunner) prefetchGitStatus(ctx context.Context) error {
+func (r *PrefetchRunner) prefetchGitStatus(ctx context.Context) error { //nolint:unparam
 	cmd := exec.CommandContext(ctx, "git", "status", "--porcelain")
 	cmd.Dir = r.projectDir
 

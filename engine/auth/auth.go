@@ -17,7 +17,7 @@ import (
 // Credential represents a single authentication credential for an API provider
 // or MCP server.
 type Credential struct {
-	Provider  string            `json:"provider"`            // "anthropic", "openai", "mcp_server", etc.
+	Provider  string            `json:"provider"` // "anthropic", "openai", "mcp_server", etc.
 	Key       string            `json:"key"`
 	ExpiresAt time.Time         `json:"expires_at,omitempty"`
 	Scopes    []string          `json:"scopes,omitempty"`

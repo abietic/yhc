@@ -76,7 +76,8 @@ func TestQueryPassesExpandedCallModelOptions(t *testing.T) {
 		t.Fatalf("expected user context to be forwarded, got %#v", capturedOpts.UserContext)
 	}
 	if capturedOpts.ThinkingConfig == nil || capturedOpts.ThinkingConfig.Type != "enabled" {
-		t.Fatalf("expected thinking config to be forwarded, got %#v", capturedOpts.ThinkingConfig); return
+		t.Fatalf("expected thinking config to be forwarded, got %#v", capturedOpts.ThinkingConfig)
+		return
 	}
 	if capturedOpts.Model != "main-model" {
 		t.Fatalf("expected main-loop model to be forwarded, got %q", capturedOpts.Model)
@@ -97,7 +98,8 @@ func TestQueryPassesExpandedCallModelOptions(t *testing.T) {
 		t.Fatalf("expected query source to be forwarded, got %q", capturedOpts.QuerySource)
 	}
 	if capturedOpts.QueryTracking == nil {
-		t.Fatal("expected query tracking to be forwarded"); return
+		t.Fatal("expected query tracking to be forwarded")
+		return
 	}
 	if capturedOpts.QueryTracking.ChainID != "chain-1" || capturedOpts.QueryTracking.Depth != 0 {
 		t.Fatalf("expected query tracking chain-1/depth-0, got %#v", capturedOpts.QueryTracking)

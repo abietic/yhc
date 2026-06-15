@@ -51,7 +51,7 @@ func TaskOutputTool() ToolImpl {
 func executeTaskOutput(input string) (string, error) {
 	var params struct {
 		TaskID  string   `json:"task_id"`
-		TaskId  string   `json:"taskId"`
+		TaskId  string   `json:"taskId"` //nolint:revive // JSON compat alias
 		Block   *bool    `json:"block"`
 		Timeout *float64 `json:"timeout"`
 	}
@@ -242,7 +242,7 @@ func formatTimeoutOutput(taskID string) string {
 
 // truncateTaskOutput truncates output that exceeds the maximum length,
 // keeping the tail (most recent output). Mirrors the reference's formatTaskOutput.
-func truncateTaskOutput(output, taskID string) string {
+func truncateTaskOutput(output, _ string) string {
 	if len(output) <= TaskOutputMaxLength {
 		return output
 	}

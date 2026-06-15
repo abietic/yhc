@@ -13,13 +13,15 @@ import (
 	"github.com/abietic/yhc/engine/skills"
 )
 
-func writePluginManifest(t *testing.T, dir string, content string) {
+func writePluginManifest(t *testing.T, dir, content string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatalf("mkdir plugin dir: %v", err); return
+		t.Fatalf("mkdir plugin dir: %v", err)
+		return
 	}
 	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(content), 0o644); err != nil {
-		t.Fatalf("write plugin manifest: %v", err); return
+		t.Fatalf("write plugin manifest: %v", err)
+		return
 	}
 }
 
@@ -37,7 +39,8 @@ func TestLoaderLoadParsesManifestCapabilitiesAndLookup(t *testing.T) {
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 
 	plugin, ok := loader.Get("exampleplugin")
@@ -93,7 +96,8 @@ func TestLoaderPrecedenceUsesLaterDirectories(t *testing.T) {
 
 	loader := NewLoader(first, second)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 
 	plugin, ok := loader.Get("shared")
@@ -110,12 +114,14 @@ func TestLoaderSkipsInvalidAndNonDirectoryEntries(t *testing.T) {
 	writePluginManifest(t, filepath.Join(root, "valid"), `{"name":"valid","version":"1.0.0"}`)
 	writePluginManifest(t, filepath.Join(root, "invalid-json"), `{not-json`)
 	if err := os.WriteFile(filepath.Join(root, "not-a-dir"), []byte("ignored"), 0o644); err != nil {
-		t.Fatalf("write file entry: %v", err); return
+		t.Fatalf("write file entry: %v", err)
+		return
 	}
 
 	loader := NewLoader(root, filepath.Join(root, "missing"))
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load should ignore invalid/missing plugin dirs, got: %v", err); return
+		t.Fatalf("Load should ignore invalid/missing plugin dirs, got: %v", err)
+		return
 	}
 	plugins := loader.List()
 	if len(plugins) != 1 || plugins[0].Name != "valid" {
@@ -131,7 +137,8 @@ func TestLoadPluginDefaultsNameToDirectory(t *testing.T) {
 	loader := NewLoader(root)
 	plugin, err := loader.loadPlugin(pluginDir)
 	if err != nil {
-		t.Fatalf("loadPlugin failed: %v", err); return
+		t.Fatalf("loadPlugin failed: %v", err)
+		return
 	}
 	if plugin.Name != "DirectoryName" || !plugin.Enabled {
 		t.Fatalf("expected directory name fallback and enabled plugin, got %#v", plugin)
@@ -150,7 +157,8 @@ func TestDefaultPluginDirsOnlyIncludesExistingProjectPlugins(t *testing.T) {
 
 	projectPlugins := filepath.Join(cwd, ".claude", "plugins")
 	if err := os.MkdirAll(projectPlugins, 0o755); err != nil {
-		t.Fatalf("create project plugins dir: %v", err); return
+		t.Fatalf("create project plugins dir: %v", err)
+		return
 	}
 	dirs = DefaultPluginDirs(configDir, cwd)
 	if len(dirs) != 2 || dirs[1] != projectPlugins {
@@ -161,25 +169,29 @@ func TestDefaultPluginDirsOnlyIncludesExistingProjectPlugins(t *testing.T) {
 func TestValidateManifestFailuresAndSuccess(t *testing.T) {
 	root := t.TempDir()
 	if err := Validate(root); err == nil || err.Error() != "missing plugin.json" {
-		t.Fatalf("expected missing plugin.json error, got %v", err); return
+		t.Fatalf("expected missing plugin.json error, got %v", err)
+		return
 	}
 
 	invalidJSON := filepath.Join(root, "invalid")
 	writePluginManifest(t, invalidJSON, `{not-json`)
 	if err := Validate(invalidJSON); err == nil || !strings.Contains(err.Error(), "invalid plugin.json") {
-		t.Fatalf("expected invalid plugin.json error, got %v", err); return
+		t.Fatalf("expected invalid plugin.json error, got %v", err)
+		return
 	}
 
 	missingName := filepath.Join(root, "missing-name")
 	writePluginManifest(t, missingName, `{"version":"1.0.0"}`)
 	if err := Validate(missingName); err == nil || err.Error() != "plugin name is required" {
-		t.Fatalf("expected required-name error, got %v", err); return
+		t.Fatalf("expected required-name error, got %v", err)
+		return
 	}
 
 	valid := filepath.Join(root, "valid")
 	writePluginManifest(t, valid, `{"name":"valid","version":"1.0.0"}`)
 	if err := Validate(valid); err != nil {
-		t.Fatalf("Validate valid manifest failed: %v", err); return
+		t.Fatalf("Validate valid manifest failed: %v", err)
+		return
 	}
 }
 
@@ -192,25 +204,31 @@ func TestLoaderRegisterSkillsFromManifestAndDefaultDirectory(t *testing.T) {
 		"skills": [{"name": "declared", "filePath": "custom/declared.md"}]
 	}`)
 	if err := os.MkdirAll(filepath.Join(pluginDir, "custom"), 0o755); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := os.WriteFile(filepath.Join(pluginDir, "custom", "declared.md"), []byte("---\nname: declared\ndescription: Declared skill\n---\nDeclared {{thing}}."), 0o644); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := os.MkdirAll(filepath.Join(pluginDir, "skills"), 0o755); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := os.WriteFile(filepath.Join(pluginDir, "skills", "default.md"), []byte("---\nname: default-skill\ndescription: Default skill\n---\nDefault body."), 0o644); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	registry := skills.NewSkillRegistry()
 	if err := loader.RegisterSkills(registry); err != nil {
-		t.Fatalf("RegisterSkills failed: %v", err); return
+		t.Fatalf("RegisterSkills failed: %v", err)
+		return
 	}
 
 	declared, ok := registry.Get("declared")
@@ -219,7 +237,8 @@ func TestLoaderRegisterSkillsFromManifestAndDefaultDirectory(t *testing.T) {
 	}
 	expanded, err := registry.Invoke("declared", map[string]string{"thing": "value"})
 	if err != nil {
-		t.Fatalf("invoke declared skill: %v", err); return
+		t.Fatalf("invoke declared skill: %v", err)
+		return
 	}
 	if !strings.Contains(expanded, "Declared value.") {
 		t.Fatalf("unexpected declared skill body: %q", expanded)
@@ -234,19 +253,22 @@ func TestLoaderRegisterSkillsSkipsDisabledPlugins(t *testing.T) {
 	pluginDir := filepath.Join(root, "disabled-plugin")
 	writePluginManifest(t, pluginDir, `{"name":"disabled-plugin","version":"1.0.0","skills":[{"name":"disabled","filePath":"skill.md"}]}`)
 	if err := os.WriteFile(filepath.Join(pluginDir, "skill.md"), []byte("---\nname: disabled\n---\nNope"), 0o644); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	if !loader.Disable("disabled-plugin") {
 		t.Fatal("expected disable to succeed")
 	}
 	registry := skills.NewSkillRegistry()
 	if err := loader.RegisterSkills(registry); err != nil {
-		t.Fatalf("RegisterSkills failed: %v", err); return
+		t.Fatalf("RegisterSkills failed: %v", err)
+		return
 	}
 	if _, ok := registry.Get("disabled"); ok {
 		t.Fatal("disabled plugin skill should not be registered")
@@ -257,18 +279,21 @@ func TestLoaderRegisterSkillsRejectsEscapingSkillPath(t *testing.T) {
 	root := t.TempDir()
 	outside := filepath.Join(root, "outside.md")
 	if err := os.WriteFile(outside, []byte("---\nname: outside\n---\nOutside"), 0o644); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	pluginDir := filepath.Join(root, "bad-plugin")
 	writePluginManifest(t, pluginDir, `{"name":"bad-plugin","version":"1.0.0","skills":[{"name":"escape","filePath":"../outside.md"}]}`)
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	err := loader.RegisterSkills(skills.NewSkillRegistry())
 	if err == nil || !strings.Contains(err.Error(), "escapes plugin directory") {
-		t.Fatalf("expected escaping skill path error, got %v", err); return
+		t.Fatalf("expected escaping skill path error, got %v", err)
+		return
 	}
 }
 
@@ -289,11 +314,13 @@ func TestLoaderRegisterShellHooksFromEnabledPlugins(t *testing.T) {
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	cfg := &hooks.ShellHookConfig{}
 	if err := loader.RegisterShellHooks(cfg); err != nil {
-		t.Fatalf("RegisterShellHooks failed: %v", err); return
+		t.Fatalf("RegisterShellHooks failed: %v", err)
+		return
 	}
 
 	if len(cfg.PreToolHooks) != 1 || cfg.PreToolHooks[0].Command != "echo pre" {
@@ -320,12 +347,14 @@ func TestLoaderRegisterShellHooksSkipsDisabledPlugins(t *testing.T) {
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	loader.Disable("disabled-hook-plugin")
 	cfg := &hooks.ShellHookConfig{}
 	if err := loader.RegisterShellHooks(cfg); err != nil {
-		t.Fatalf("RegisterShellHooks failed: %v", err); return
+		t.Fatalf("RegisterShellHooks failed: %v", err)
+		return
 	}
 	if len(cfg.PreToolHooks) != 0 {
 		t.Fatalf("disabled plugin hook should not be registered: %#v", cfg.PreToolHooks)
@@ -339,11 +368,13 @@ func TestLoaderRegisterShellHooksRequiresCommandForSupportedEvents(t *testing.T)
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	err := loader.RegisterShellHooks(&hooks.ShellHookConfig{})
 	if err == nil || !strings.Contains(err.Error(), "missing command") {
-		t.Fatalf("expected missing command error, got %v", err); return
+		t.Fatalf("expected missing command error, got %v", err)
+		return
 	}
 }
 
@@ -361,25 +392,29 @@ func TestLoaderRegisterMCPServersFromEnabledPlugins(t *testing.T) {
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	cfg := &mcp.MCPConfig{Servers: map[string]*mcp.MCPServerConfig{
 		"docs": {Name: "docs", Command: "old-command", Enabled: true},
 	}}
 	if err := loader.RegisterMCPServers(cfg); err != nil {
-		t.Fatalf("RegisterMCPServers failed: %v", err); return
+		t.Fatalf("RegisterMCPServers failed: %v", err)
+		return
 	}
 
 	docs := cfg.Servers["docs"]
 	if docs == nil || docs.Command != "docs-mcp" || docs.Args[0] != "--stdio" || docs.Env["TOKEN"] != "abc" {
-		t.Fatalf("unexpected docs MCP config: %#v", docs); return
+		t.Fatalf("unexpected docs MCP config: %#v", docs)
+		return
 	}
 	if docs.CWD != filepath.Join(pluginDir, "server") || !docs.Enabled || docs.Type != "stdio" {
 		t.Fatalf("unexpected docs CWD/enabled/type: %#v", docs)
 	}
 	remote := cfg.Servers["remote"]
 	if remote == nil || remote.Type != "http" || remote.URL != "https://example.com/mcp" || remote.Headers["X-Test"] != "yes" || remote.Enabled {
-		t.Fatalf("unexpected remote MCP config: %#v", remote); return
+		t.Fatalf("unexpected remote MCP config: %#v", remote)
+		return
 	}
 
 	// Ensure env map was cloned.
@@ -396,12 +431,14 @@ func TestLoaderRegisterMCPServersSkipsDisabledPlugins(t *testing.T) {
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	loader.Disable("disabled-mcp-plugin")
 	cfg := &mcp.MCPConfig{}
 	if err := loader.RegisterMCPServers(cfg); err != nil {
-		t.Fatalf("RegisterMCPServers failed: %v", err); return
+		t.Fatalf("RegisterMCPServers failed: %v", err)
+		return
 	}
 	if len(cfg.Servers) != 0 {
 		t.Fatalf("disabled plugin MCP server should not be registered: %#v", cfg.Servers)
@@ -415,11 +452,13 @@ func TestLoaderRegisterMCPServersRequiresName(t *testing.T) {
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	err := loader.RegisterMCPServers(&mcp.MCPConfig{})
 	if err == nil || !strings.Contains(err.Error(), "missing name") {
-		t.Fatalf("expected missing MCP server name error, got %v", err); return
+		t.Fatalf("expected missing MCP server name error, got %v", err)
+		return
 	}
 }
 
@@ -435,24 +474,29 @@ func TestLoaderRegisterCommandsDispatchesPromptAction(t *testing.T) {
 		]
 	}`)
 	if err := os.MkdirAll(filepath.Join(pluginDir, "commands"), 0o755); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := os.WriteFile(filepath.Join(pluginDir, "commands", "review.md"), []byte("Review these files carefully."), 0o644); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	registry := commands.NewRegistry()
 	if err := loader.RegisterCommands(registry); err != nil {
-		t.Fatalf("RegisterCommands failed: %v", err); return
+		t.Fatalf("RegisterCommands failed: %v", err)
+		return
 	}
 
 	result, err := registry.Dispatch(&commands.CommandContext{}, "/command-plugin:review src/main.go")
 	if err != nil {
-		t.Fatalf("dispatch plugin command failed: %v", err); return
+		t.Fatalf("dispatch plugin command failed: %v", err)
+		return
 	}
 	if result.Action != commands.ActionPrompt || !strings.Contains(result.Output, "Review these files carefully.") || !strings.Contains(result.Output, "Arguments: src/main.go") {
 		t.Fatalf("unexpected plugin command result: %#v", result)
@@ -463,7 +507,8 @@ func TestLoaderRegisterCommandsDispatchesPromptAction(t *testing.T) {
 
 	fallback, err := registry.Dispatch(&commands.CommandContext{}, "/command-plugin:describe")
 	if err != nil {
-		t.Fatalf("dispatch description command failed: %v", err); return
+		t.Fatalf("dispatch description command failed: %v", err)
+		return
 	}
 	if fallback.Action != commands.ActionPrompt || fallback.Output != "Describe current task" {
 		t.Fatalf("unexpected description command result: %#v", fallback)
@@ -477,15 +522,18 @@ func TestLoaderRegisterCommandsSkipsDisabledPlugins(t *testing.T) {
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	loader.Disable("disabled-command-plugin")
 	registry := commands.NewRegistry()
 	if err := loader.RegisterCommands(registry); err != nil {
-		t.Fatalf("RegisterCommands failed: %v", err); return
+		t.Fatalf("RegisterCommands failed: %v", err)
+		return
 	}
 	if got := registry.Get("disabled-command-plugin:skip"); got != nil {
-		t.Fatalf("disabled plugin command should not be registered: %#v", got); return
+		t.Fatalf("disabled plugin command should not be registered: %#v", got)
+		return
 	}
 }
 
@@ -493,17 +541,20 @@ func TestLoaderRegisterCommandsRejectsEscapingFilePath(t *testing.T) {
 	root := t.TempDir()
 	outside := filepath.Join(root, "outside.md")
 	if err := os.WriteFile(outside, []byte("outside"), 0o644); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	pluginDir := filepath.Join(root, "bad-command-plugin")
 	writePluginManifest(t, pluginDir, `{"name":"bad-command-plugin","version":"1.0.0","commands":[{"name":"escape","filePath":"../outside.md"}]}`)
 
 	loader := NewLoader(root)
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	err := loader.RegisterCommands(commands.NewRegistry())
 	if err == nil || !strings.Contains(err.Error(), "escapes plugin directory") {
-		t.Fatalf("expected escaping command path error, got %v", err); return
+		t.Fatalf("expected escaping command path error, got %v", err)
+		return
 	}
 }

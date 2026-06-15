@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -38,9 +39,9 @@ var vcsDirectoriesToExclude = []string{
 }
 
 const (
-	defaultHeadLimit    = 250
-	maxOutputCharsGrep  = 20000
-	defaultOutputMode   = "files_with_matches"
+	defaultHeadLimit   = 250
+	maxOutputCharsGrep = 20000
+	defaultOutputMode  = "files_with_matches"
 )
 
 func GrepTool() ToolImpl {
@@ -77,20 +78,20 @@ Usage:
 		},
 		Execute: func(input string) (string, error) {
 			var params struct {
-				Pattern       string `json:"pattern"`
-				Path          string `json:"path"`
-				Glob          string `json:"glob"`
-				OutputMode    string `json:"output_mode"`
-				Before        *int   `json:"-B"`
-				After         *int   `json:"-A"`
-				ContextC      *int   `json:"-C"`
-				ContextAlias  *int   `json:"context"`
-				LineNums      *bool  `json:"-n"`
-				CaseInsens    *bool  `json:"-i"`
-				Type          string `json:"type"`
-				HeadLimit     *int   `json:"head_limit"`
-				Offset        *int   `json:"offset"`
-				Multiline     *bool  `json:"multiline"`
+				Pattern      string `json:"pattern"`
+				Path         string `json:"path"`
+				Glob         string `json:"glob"`
+				OutputMode   string `json:"output_mode"`
+				Before       *int   `json:"-B"`
+				After        *int   `json:"-A"`
+				ContextC     *int   `json:"-C"`
+				ContextAlias *int   `json:"context"`
+				LineNums     *bool  `json:"-n"`
+				CaseInsens   *bool  `json:"-i"`
+				Type         string `json:"type"`
+				HeadLimit    *int   `json:"head_limit"`
+				Offset       *int   `json:"offset"`
+				Multiline    *bool  `json:"multiline"`
 			}
 			if err := json.Unmarshal([]byte(input), &params); err != nil {
 				return "", fmt.Errorf("grep: invalid params: %w", err)
@@ -212,10 +213,10 @@ Usage:
 			// Execute ripgrep
 			cmd := exec.Command(rgPath, args...)
 			output, err := cmd.Output()
-
 			// rg exit code 1 means no matches (not an error)
 			if err != nil {
-				if exitErr, ok := err.(*exec.ExitError); ok {
+				var exitErr *exec.ExitError
+				if errors.As(err, &exitErr) {
 					if exitErr.ExitCode() == 1 {
 						// No matches
 						return formatGrepNoMatches(outputMode), nil
@@ -299,7 +300,7 @@ func formatGrepNoMatches(mode string) string {
 	}
 }
 
-func formatGrepResult(mode string, lines []string, truncated bool, limit int, offset int) string {
+func formatGrepResult(mode string, lines []string, truncated bool, limit, offset int) string {
 	var b strings.Builder
 
 	switch mode {

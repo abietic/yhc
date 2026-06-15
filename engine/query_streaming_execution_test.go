@@ -57,7 +57,7 @@ func TestQueryStreamingExecutionRunsToolOnlyOnce(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			atomic.AddInt32(&callCount, 1)
 			return "ok", nil
 		},
@@ -120,7 +120,7 @@ func TestQueryStreamingConcurrentSafeToolsRunInParallelAndKeepOrder(t *testing.T
 			MaxTurns:     &maxTurns,
 			ChatModel:    model,
 			ToolRegistry: reg,
-			ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+			ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 				if toolName != "Read" {
 					return "", fmt.Errorf("unexpected tool %s", toolName)
 				}
@@ -207,7 +207,7 @@ func TestQueryStreamingWaitsForPatchedToolCallBeforeExecuting(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			atomic.AddInt32(&executed, 1)
 			if jsonInput != `{"command":"pwd"}` {
 				t.Fatalf("expected finalized arguments, got %q", jsonInput)

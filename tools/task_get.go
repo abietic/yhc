@@ -43,7 +43,7 @@ func TaskGetTool() ToolImpl {
 		Execute: func(input string) (string, error) {
 			var params struct {
 				TaskID string `json:"task_id"`
-				TaskId string `json:"taskId"`
+				TaskId string `json:"taskId"` //nolint:revive // backward compat JSON key
 			}
 			if err := json.Unmarshal([]byte(input), &params); err != nil {
 				return "", fmt.Errorf("task get: invalid params: %w", err)

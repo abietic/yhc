@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -73,7 +74,7 @@ func DetermineRecovery(ctx *RecoveryContext) *RecoveryDecision {
 	}
 
 	switch ctx.StatusCode {
-	case 413:
+	case http.StatusRequestEntityTooLarge:
 		// Request too large — try compaction first, fall back to truncation
 		if ctx.TokenCount > 0 && len(ctx.Messages) > 3 {
 			return &RecoveryDecision{
@@ -86,7 +87,7 @@ func DetermineRecovery(ctx *RecoveryContext) *RecoveryDecision {
 			Reason: "request too large (413), truncating conversation",
 		}
 
-	case 429:
+	case http.StatusTooManyRequests:
 		// Rate limit — retry with backoff
 		delay := retryBackoff(ctx.AttemptCount)
 		// Use longer delays for rate limits
@@ -97,7 +98,7 @@ func DetermineRecovery(ctx *RecoveryContext) *RecoveryDecision {
 			RetryAfter: delay,
 		}
 
-	case 500, 502, 503:
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable:
 		// Server errors — retry with standard backoff
 		delay := retryBackoff(ctx.AttemptCount)
 		return &RecoveryDecision{
@@ -106,7 +107,7 @@ func DetermineRecovery(ctx *RecoveryContext) *RecoveryDecision {
 			RetryAfter: delay,
 		}
 
-	case 400:
+	case http.StatusBadRequest:
 		// Bad request — check if it's a message format issue
 		if isMessageFormatError(ctx.Error) {
 			return &RecoveryDecision{
@@ -252,7 +253,7 @@ func IsRecoverableError(err error) bool {
 	switch statusCode {
 	case 413, 429, 500, 502, 503, 529:
 		return true
-	case 400:
+	case http.StatusBadRequest:
 		return isMessageFormatError(err)
 	default:
 		return statusCode >= 500
@@ -432,7 +433,7 @@ func roughTextTokens(text string) int {
 // repairToolCallPairs ensures that the kept messages don't start with orphaned
 // tool results (role=Tool without a preceding assistant tool call) and don't
 // end with an assistant tool call without its results.
-func repairToolCallPairs(kept []*schema.Message, allNonSystem []*schema.Message) []*schema.Message {
+func repairToolCallPairs(kept, allNonSystem []*schema.Message) []*schema.Message {
 	if len(kept) == 0 {
 		return kept
 	}

@@ -209,7 +209,7 @@ func projectAgentDirs(cwd string) []string {
 	return dirs
 }
 
-func inferReadOnlyAgent(tools, disallowed []string) bool {
+func inferReadOnlyAgent(tools, _ []string) bool {
 	if len(tools) == 0 {
 		return false
 	}

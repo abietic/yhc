@@ -63,9 +63,9 @@ type PivotConfig struct {
 
 // CreatePivotMessage constructs the structured pivot that separates compacted
 // history from the live conversation. The pivot consists of:
-//   1. A boundary marker (system message with compaction metadata)
-//   2. A summary message (user message with the compaction summary + continuation semantics)
-//   3. An optional continuation marker (system message for long-session context)
+//  1. A boundary marker (system message with compaction metadata)
+//  2. A summary message (user message with the compaction summary + continuation semantics)
+//  3. An optional continuation marker (system message for long-session context)
 //
 // Mirrors the reference's createCompactBoundaryMessage + getCompactUserSummaryMessage
 // from compact/compact.ts.
@@ -76,10 +76,10 @@ func CreatePivotMessage(summary string, config PivotConfig) *PivotMessage {
 
 	// 1. Build the boundary marker
 	boundaryExtra := map[string]any{
-		"subtype":                "compact_boundary",
-		"trigger":               config.Trigger,
-		"pre_compact_tokens":    config.PreCompactTokenCount,
-		"compaction_timestamp":  time.Now().UTC().Format(time.RFC3339),
+		"subtype":              "compact_boundary",
+		"trigger":              config.Trigger,
+		"pre_compact_tokens":   config.PreCompactTokenCount,
+		"compaction_timestamp": time.Now().UTC().Format(time.RFC3339),
 	}
 	if config.LastMessageUUID != "" {
 		boundaryExtra["last_message_uuid"] = config.LastMessageUUID

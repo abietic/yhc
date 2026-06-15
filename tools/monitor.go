@@ -23,7 +23,7 @@ type BackgroundProcess struct {
 
 var (
 	backgroundProcesses = make(map[string]*BackgroundProcess)
-	bgMu               sync.RWMutex
+	bgMu                sync.RWMutex
 )
 
 // RegisterBackgroundProcess registers a background process for monitoring.
@@ -44,7 +44,7 @@ func GetBackgroundProcess(id string) *BackgroundProcess {
 }
 
 // AppendProcessOutput appends an output line to a background process.
-func AppendProcessOutput(id string, line string) {
+func AppendProcessOutput(id, line string) {
 	bgMu.Lock()
 	defer bgMu.Unlock()
 	if p, ok := backgroundProcesses[id]; ok {

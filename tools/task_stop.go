@@ -43,7 +43,7 @@ func TaskStopTool() ToolImpl {
 func executeTaskStop(input string) (string, error) {
 	var params struct {
 		TaskID  string `json:"task_id"`
-		TaskId  string `json:"taskId"`
+		TaskId  string `json:"taskId"` //nolint:revive // backward compat JSON key
 		ShellID string `json:"shell_id"`
 	}
 	if err := json.Unmarshal([]byte(input), &params); err != nil {

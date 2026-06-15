@@ -33,7 +33,7 @@ func generateToolUseSummaryAsync(
 	toolUseBlocks []*schema.ToolCall,
 	toolResults []*schema.Message,
 	assistantMessages []*schema.Message,
-	deps *QueryDeps,
+	_ *QueryDeps,
 ) *ToolUseSummaryPromise {
 	// Collect tool use IDs
 	toolUseIDs := make([]string, 0, len(toolUseBlocks))

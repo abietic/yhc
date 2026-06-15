@@ -26,13 +26,15 @@ func TestNormalizeMessagesForAPIStripsInternalMetadataAndReordersToolResults(t *
 		t.Fatalf("expected merged user message, got %#v", got[0])
 	}
 	if got[0].Extra["is_meta"] != nil || got[0].Extra["keep"] != "yes" {
-		t.Fatalf("expected internal metadata stripped and API metadata preserved, got %#v", got[0].Extra); return
+		t.Fatalf("expected internal metadata stripped and API metadata preserved, got %#v", got[0].Extra)
+		return
 	}
 	if got[1].Role != schema.Assistant || len(got[1].ToolCalls) != 1 {
 		t.Fatalf("expected assistant tool call second, got %#v", got[1])
 	}
 	if got[1].Extra["subtype"] != nil || got[1].Extra["api"] != "ok" {
-		t.Fatalf("expected assistant metadata stripped/preserved, got %#v", got[1].Extra); return
+		t.Fatalf("expected assistant metadata stripped/preserved, got %#v", got[1].Extra)
+		return
 	}
 	if got[2].Role != schema.Tool || got[2].ToolCallID != "call-1" {
 		t.Fatalf("expected matching tool result after assistant call, got %#v", got[2])
@@ -99,10 +101,12 @@ func TestExtractToolCallsFindToolResultAndTruncate(t *testing.T) {
 	}
 	result := FindToolResult(messages, "call-1")
 	if result == nil || result.Content != "read result" {
-		t.Fatalf("unexpected tool result: %#v", result); return
+		t.Fatalf("unexpected tool result: %#v", result)
+		return
 	}
 	if got := FindToolResult(messages, "missing"); got != nil {
-		t.Fatalf("expected nil for missing tool result, got %#v", got); return
+		t.Fatalf("expected nil for missing tool result, got %#v", got)
+		return
 	}
 
 	original := CreateAssistantMessage("abcdef")

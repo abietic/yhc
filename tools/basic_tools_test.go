@@ -168,12 +168,14 @@ func TestMailboxWriteAndRead(t *testing.T) {
 		Timestamp: "2024-01-01T00:00:00Z",
 	}
 	if err := WriteToMailbox("team-lead", msg, "my-team"); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	messages, err := ReadMailbox("team-lead", "my-team")
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if len(messages) != 1 {
 		t.Fatalf("got %d messages, want 1", len(messages))
@@ -191,8 +193,6 @@ func TestMailboxWriteAndRead(t *testing.T) {
 		t.Errorf("second read should be empty, got %d", len(messages2))
 	}
 }
-
-
 
 func TestSyntheticOutputToolCreation(t *testing.T) {
 	tool := SyntheticOutputTool()

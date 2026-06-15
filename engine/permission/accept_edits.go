@@ -82,7 +82,7 @@ func AcceptEditsCheck(toolName string, input map[string]any, cwd string) (allowe
 
 // isPathInWorkingDir checks if the given path is within the working directory.
 // Mirrors filesystem.ts pathInAllowedWorkingPath.
-func isPathInWorkingDir(path string, cwd string) bool {
+func isPathInWorkingDir(path, cwd string) bool {
 	// Resolve to absolute path
 	absPath := path
 	if !filepath.IsAbs(path) {

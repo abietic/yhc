@@ -100,12 +100,13 @@ func TestTurnTrackerToMaxTurnsInfo(t *testing.T) {
 	tracker := NewTurnTracker(2)
 
 	// Advance until blocked
-	tracker.Advance() // turn 2 allowed
+	tracker.Advance()           // turn 2 allowed
 	result := tracker.Advance() // turn 3 blocked
 
 	info := result.ToMaxTurnsInfo()
 	if info == nil {
-		t.Fatal("expected non-nil MaxTurnsInfo for blocked advance"); return
+		t.Fatal("expected non-nil MaxTurnsInfo for blocked advance")
+		return
 	}
 	if info.MaxTurns != 2 {
 		t.Fatalf("expected MaxTurns=2, got %d", info.MaxTurns)
@@ -118,7 +119,8 @@ func TestTurnTrackerToMaxTurnsInfo(t *testing.T) {
 	tracker2 := NewTurnTracker(10)
 	result2 := tracker2.Advance()
 	if result2.ToMaxTurnsInfo() != nil {
-		t.Fatal("expected nil MaxTurnsInfo for allowed advance"); return
+		t.Fatal("expected nil MaxTurnsInfo for allowed advance")
+		return
 	}
 }
 
@@ -126,7 +128,7 @@ func TestTurnTrackerSetMaxTurns(t *testing.T) {
 	tracker := NewTurnTracker(100)
 	tracker.SetMaxTurns(2)
 
-	tracker.Advance() // turn 2 allowed
+	tracker.Advance()           // turn 2 allowed
 	result := tracker.Advance() // turn 3 blocked
 
 	if result.Allowed {

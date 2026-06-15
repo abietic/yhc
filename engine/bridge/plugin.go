@@ -54,14 +54,14 @@ type PluginContext struct {
 type HookType string
 
 const (
-	HookTypePreQuery      HookType = "pre_query"
-	HookTypePostQuery     HookType = "post_query"
-	HookTypePreTool       HookType = "pre_tool"
-	HookTypePostTool      HookType = "post_tool"
-	HookTypeSessionStart  HookType = "session_start"
-	HookTypeSessionEnd    HookType = "session_end"
-	HookTypeTurnStart     HookType = "turn_start"
-	HookTypeTurnEnd       HookType = "turn_end"
+	HookTypePreQuery     HookType = "pre_query"
+	HookTypePostQuery    HookType = "post_query"
+	HookTypePreTool      HookType = "pre_tool"
+	HookTypePostTool     HookType = "post_tool"
+	HookTypeSessionStart HookType = "session_start"
+	HookTypeSessionEnd   HookType = "session_end"
+	HookTypeTurnStart    HookType = "turn_start"
+	HookTypeTurnEnd      HookType = "turn_end"
 )
 
 // PluginHook represents a namespaced hook registration from a plugin.
@@ -97,8 +97,8 @@ type PluginManager struct {
 	registry *ServiceRegistry
 
 	mu      sync.RWMutex
-	plugins map[string]Plugin     // name -> plugin instance
-	order   []string              // registration order (for reverse shutdown)
+	plugins map[string]Plugin        // name -> plugin instance
+	order   []string                 // registration order (for reverse shutdown)
 	hooks   map[string][]*PluginHook // plugin name -> registered hooks
 
 	started bool

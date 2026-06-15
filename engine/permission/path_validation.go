@@ -62,7 +62,7 @@ var systemPaths = []string{
 //
 // Operation should be one of: "read", "write", "create", "delete".
 // Returns a PathValidationResult indicating whether the operation is allowed.
-func ValidateFilePath(path string, operation string, cwd string) PathValidationResult {
+func ValidateFilePath(path, operation, cwd string) PathValidationResult {
 	if path == "" {
 		return PathValidationResult{
 			Allowed: false,
@@ -114,7 +114,7 @@ func ValidateFilePath(path string, operation string, cwd string) PathValidationR
 
 // IsOutsideProject checks if a path resolves to a location outside
 // the project working directory.
-func IsOutsideProject(path string, cwd string) bool {
+func IsOutsideProject(path, cwd string) bool {
 	if cwd == "" {
 		return false
 	}
@@ -134,7 +134,7 @@ func IsOutsideProject(path string, cwd string) bool {
 
 // IsSensitivePath checks if a path matches any sensitive patterns.
 // Returns whether the path is sensitive and a description of the matching pattern.
-func IsSensitivePath(path string, operation string) (bool, string) {
+func IsSensitivePath(path, operation string) (bool, string) {
 	// Get the base name and relative components for matching.
 	base := filepath.Base(path)
 
@@ -164,7 +164,7 @@ func IsSystemPath(path string) bool {
 // NormalizePath resolves a path relative to cwd and cleans it.
 // If path is already absolute, it is simply cleaned.
 // If path is relative, it is joined with cwd and then cleaned.
-func NormalizePath(path string, cwd string) string {
+func NormalizePath(path, cwd string) string {
 	if filepath.IsAbs(path) {
 		return filepath.Clean(path)
 	}

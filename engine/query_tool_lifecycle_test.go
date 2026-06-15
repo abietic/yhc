@@ -66,7 +66,7 @@ func TestQueryPermissionDeniedSkipsToolExecutor(t *testing.T) {
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			return false, "policy rejected"
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			executed = true
 			return "ok", nil
 		},
@@ -86,10 +86,12 @@ func TestQueryPermissionDeniedSkipsToolExecutor(t *testing.T) {
 		}
 	}
 	if toolMsg == nil {
-		t.Fatal("expected a tool_result event for denied permission"); return
+		t.Fatal("expected a tool_result event for denied permission")
+		return
 	}
 	if toolMsg.Extra == nil || toolMsg.Extra["is_error"] != true {
-		t.Fatalf("expected denied tool result to be marked error, got %#v", toolMsg.Extra); return
+		t.Fatalf("expected denied tool result to be marked error, got %#v", toolMsg.Extra)
+		return
 	}
 	if !strings.Contains(toolMsg.Content, "permission denied") || !strings.Contains(toolMsg.Content, "policy rejected") {
 		t.Fatalf("unexpected denial content: %q", toolMsg.Content)
@@ -117,7 +119,7 @@ func TestQueryPermissionAllowExecutesToolOnce(t *testing.T) {
 			}
 			return true, ""
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			calls++
 			if jsonInput != `{"command":"pwd"}` {
 				t.Fatalf("unexpected tool json: %q", jsonInput)
@@ -149,7 +151,7 @@ func TestQueryMalformedToolArgsYieldsErrorToolResult(t *testing.T) {
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			return true, ""
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			executed = true
 			return "ok", nil
 		},
@@ -169,10 +171,12 @@ func TestQueryMalformedToolArgsYieldsErrorToolResult(t *testing.T) {
 		}
 	}
 	if toolMsg == nil {
-		t.Fatal("expected a tool_result event"); return
+		t.Fatal("expected a tool_result event")
+		return
 	}
 	if toolMsg.Extra == nil || toolMsg.Extra["is_error"] != true {
-		t.Fatalf("expected malformed args result to be error, got %#v", toolMsg.Extra); return
+		t.Fatalf("expected malformed args result to be error, got %#v", toolMsg.Extra)
+		return
 	}
 	if !strings.Contains(toolMsg.Content, "invalid tool input JSON") {
 		t.Fatalf("unexpected malformed args message: %q", toolMsg.Content)
@@ -185,7 +189,7 @@ func TestQueryPreAndPostToolHooksWrapExecution(t *testing.T) {
 	maxTurns := 4
 	order := make([]string, 0)
 	hookExec := hooks.NewExecutor()
-	hookExec.RegisterPreTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any) *hooks.PreToolHookResult {
+	hookExec.RegisterPreTool(func(ctx context.Context, toolName, toolUseID string, input map[string]any) *hooks.PreToolHookResult {
 		order = append(order, "pre")
 		updated := make(map[string]any, len(input)+1)
 		for k, v := range input {
@@ -194,7 +198,7 @@ func TestQueryPreAndPostToolHooksWrapExecution(t *testing.T) {
 		updated["command"] = "echo from-hook"
 		return &hooks.PreToolHookResult{UpdatedInput: updated}
 	})
-	hookExec.RegisterPostTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any, result string) *hooks.PostToolHookResult {
+	hookExec.RegisterPostTool(func(ctx context.Context, toolName, toolUseID string, input map[string]any, result string) *hooks.PostToolHookResult {
 		order = append(order, "post")
 		if result != "tool-ok" {
 			t.Fatalf("unexpected raw post-tool result: %q", result)
@@ -209,7 +213,7 @@ func TestQueryPreAndPostToolHooksWrapExecution(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
 		HookExecutor: hookExec,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			order = append(order, "exec:"+jsonInput)
 			if jsonInput != `{"command":"echo from-hook"}` {
 				t.Fatalf("expected pre-hook mutated input, got %q", jsonInput)
@@ -232,7 +236,8 @@ func TestQueryPreAndPostToolHooksWrapExecution(t *testing.T) {
 		}
 	}
 	if toolMsg == nil {
-		t.Fatal("expected a tool_result event"); return
+		t.Fatal("expected a tool_result event")
+		return
 	}
 	if toolMsg.Content != "tool-ok-post" {
 		t.Fatalf("expected post-hook rewritten result, got %q", toolMsg.Content)
@@ -245,7 +250,7 @@ func TestQueryPreToolHookBlockingSkipsExecutor(t *testing.T) {
 	maxTurns := 4
 	var executed bool
 	hookExec := hooks.NewExecutor()
-	hookExec.RegisterPreTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any) *hooks.PreToolHookResult {
+	hookExec.RegisterPreTool(func(ctx context.Context, toolName, toolUseID string, input map[string]any) *hooks.PreToolHookResult {
 		return &hooks.PreToolHookResult{DenyReason: "blocked by pre-hook"}
 	})
 
@@ -256,7 +261,7 @@ func TestQueryPreToolHookBlockingSkipsExecutor(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
 		HookExecutor: hookExec,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			executed = true
 			return "ok", nil
 		},
@@ -276,7 +281,8 @@ func TestQueryPreToolHookBlockingSkipsExecutor(t *testing.T) {
 		}
 	}
 	if toolMsg == nil || toolMsg.Content != "blocked by pre-hook" {
-		t.Fatalf("expected pre-hook denial tool result, got %#v", toolMsg); return
+		t.Fatalf("expected pre-hook denial tool result, got %#v", toolMsg)
+		return
 	}
 }
 
@@ -286,7 +292,7 @@ func TestQueryPostToolFailureHookRunsAfterError(t *testing.T) {
 	maxTurns := 4
 	order := make([]string, 0)
 	hookExec := hooks.NewExecutor()
-	hookExec.RegisterPostToolFailure(func(ctx context.Context, toolName string, toolUseID string, input map[string]any, err error) *hooks.PostToolFailureHookResult {
+	hookExec.RegisterPostToolFailure(func(ctx context.Context, toolName, toolUseID string, input map[string]any, err error) *hooks.PostToolFailureHookResult {
 		order = append(order, "failure:"+err.Error())
 		return nil
 	})
@@ -298,7 +304,7 @@ func TestQueryPostToolFailureHookRunsAfterError(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
 		HookExecutor: hookExec,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			order = append(order, "exec")
 			return "", errors.New("boom")
 		},
@@ -318,7 +324,8 @@ func TestQueryPostToolFailureHookRunsAfterError(t *testing.T) {
 		}
 	}
 	if toolMsg == nil || toolMsg.Content != "boom" {
-		t.Fatalf("expected tool error result, got %#v", toolMsg); return
+		t.Fatalf("expected tool error result, got %#v", toolMsg)
+		return
 	}
 }
 
@@ -327,7 +334,7 @@ func TestQueryPreToolPreventContinuationEmitsHookStoppedAttachment(t *testing.T)
 	model := &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`}
 	maxTurns := 4
 	hookExec := hooks.NewExecutor()
-	hookExec.RegisterPreTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any) *hooks.PreToolHookResult {
+	hookExec.RegisterPreTool(func(ctx context.Context, toolName, toolUseID string, input map[string]any) *hooks.PreToolHookResult {
 		return &hooks.PreToolHookResult{PreventContinuation: true, StopReason: "pre stop reason"}
 	})
 
@@ -338,7 +345,7 @@ func TestQueryPreToolPreventContinuationEmitsHookStoppedAttachment(t *testing.T)
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
 		HookExecutor: hookExec,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "ok", nil
 		},
 	})
@@ -359,10 +366,12 @@ func TestQueryPreToolPreventContinuationEmitsHookStoppedAttachment(t *testing.T)
 		}
 	}
 	if toolMsg == nil || toolMsg.Content != "ok" {
-		t.Fatalf("expected tool result before hook-stopped attachment, got %#v", toolMsg); return
+		t.Fatalf("expected tool result before hook-stopped attachment, got %#v", toolMsg)
+		return
 	}
 	if attachment == nil {
-		t.Fatal("expected hook-stopped continuation attachment"); return
+		t.Fatal("expected hook-stopped continuation attachment")
+		return
 	}
 	if attachment.Content != "pre stop reason" {
 		t.Fatalf("expected pre-tool stop reason, got %#v", attachment)
@@ -377,7 +386,7 @@ func TestQueryPostToolPreventContinuationEmitsHookStoppedAttachment(t *testing.T
 	model := &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`}
 	maxTurns := 4
 	hookExec := hooks.NewExecutor()
-	hookExec.RegisterPostTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any, result string) *hooks.PostToolHookResult {
+	hookExec.RegisterPostTool(func(ctx context.Context, toolName, toolUseID string, input map[string]any, result string) *hooks.PostToolHookResult {
 		return &hooks.PostToolHookResult{PreventContinuation: true, StopReason: "post stop reason"}
 	})
 
@@ -388,7 +397,7 @@ func TestQueryPostToolPreventContinuationEmitsHookStoppedAttachment(t *testing.T
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
 		HookExecutor: hookExec,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "ok", nil
 		},
 	})
@@ -409,10 +418,12 @@ func TestQueryPostToolPreventContinuationEmitsHookStoppedAttachment(t *testing.T
 		}
 	}
 	if toolMsg == nil || toolMsg.Content != "ok" {
-		t.Fatalf("expected tool result before hook-stopped attachment, got %#v", toolMsg); return
+		t.Fatalf("expected tool result before hook-stopped attachment, got %#v", toolMsg)
+		return
 	}
 	if attachment == nil {
-		t.Fatal("expected hook-stopped continuation attachment"); return
+		t.Fatal("expected hook-stopped continuation attachment")
+		return
 	}
 	if attachment.Content != "post stop reason" {
 		t.Fatalf("expected post-tool stop reason, got %#v", attachment)
@@ -473,7 +484,7 @@ func TestQueryEmptyToolResultInjection(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "", nil // empty result
 		},
 	})
@@ -489,7 +500,8 @@ func TestQueryEmptyToolResultInjection(t *testing.T) {
 		}
 	}
 	if toolMsg == nil {
-		t.Fatal("expected a tool result event"); return
+		t.Fatal("expected a tool result event")
+		return
 	}
 	if !strings.Contains(toolMsg.Content, "completed with no output") {
 		t.Errorf("expected empty result injection, got %q", toolMsg.Content)
@@ -509,7 +521,7 @@ func TestQueryUnknownToolError(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
 		ToolRegistry: registry,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			t.Fatal("should not execute unknown tool")
 			return "", nil
 		},
@@ -526,7 +538,8 @@ func TestQueryUnknownToolError(t *testing.T) {
 		}
 	}
 	if toolMsg == nil {
-		t.Fatal("expected a tool result event for unknown tool"); return
+		t.Fatal("expected a tool result event for unknown tool")
+		return
 	}
 	if !strings.Contains(toolMsg.Content, "No such tool available") {
 		t.Errorf("expected unknown tool error message, got %q", toolMsg.Content)

@@ -180,7 +180,8 @@ func TestMetadataRegisteredAtSet(t *testing.T) {
 
 	meta := reg.GetMetadata("Meta")
 	if meta == nil {
-		t.Fatal("metadata should exist after register"); return
+		t.Fatal("metadata should exist after register")
+		return
 	}
 	if meta.RegisteredAt.Before(before) || meta.RegisteredAt.After(after) {
 		t.Errorf("RegisteredAt %v not between %v and %v", meta.RegisteredAt, before, after)
@@ -205,7 +206,8 @@ func TestRecordCallUpdatesMetadata(t *testing.T) {
 
 	meta := reg.GetMetadata("Counter")
 	if meta == nil {
-		t.Fatal("metadata should exist"); return
+		t.Fatal("metadata should exist")
+		return
 	}
 	if meta.CallCount != 2 {
 		t.Errorf("expected CallCount=2, got %d", meta.CallCount)
@@ -230,7 +232,8 @@ func TestRecordCallWithError(t *testing.T) {
 
 	meta := reg.GetMetadata("Errs")
 	if meta == nil {
-		t.Fatal("metadata should exist"); return
+		t.Fatal("metadata should exist")
+		return
 	}
 	if meta.LastError != "something failed" {
 		t.Errorf("expected LastError='something failed', got %q", meta.LastError)

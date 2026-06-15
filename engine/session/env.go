@@ -10,7 +10,8 @@ import (
 // of the session and are inherited by subprocesses.
 //
 // Reference: src/utils/sessionEnvVars.ts (22 lines) +
-//            src/utils/sessionEnvironment.ts (166 lines)
+//
+//	src/utils/sessionEnvironment.ts (166 lines)
 type EnvVarManager struct {
 	vars     map[string]string
 	original map[string]string

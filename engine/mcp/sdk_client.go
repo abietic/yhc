@@ -453,7 +453,7 @@ func (c *MCPClient) GetPrompt(ctx context.Context, name string, args map[string]
 		Description: result.Description,
 	}
 	for _, msg := range result.Messages {
-		text := ""
+		var text string
 		if tc, ok := msg.Content.(*sdkmcp.TextContent); ok {
 			text = tc.Text
 		} else {

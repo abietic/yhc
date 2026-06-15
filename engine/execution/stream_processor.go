@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"io"
 
 	"github.com/cloudwego/eino/schema"
@@ -41,7 +42,7 @@ func ProcessStream(
 
 	for {
 		msg, err := sr.Recv()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -123,7 +124,7 @@ func appendCompletedToolResult(result *StreamResult, completed *ToolResult, yiel
 	}
 }
 
-func mergeAssistantChunk(dst *schema.Message, chunk *schema.Message, toolOrder *[]string, toolIndex map[string]int) {
+func mergeAssistantChunk(dst, chunk *schema.Message, toolOrder *[]string, toolIndex map[string]int) {
 	if dst == nil || chunk == nil {
 		return
 	}

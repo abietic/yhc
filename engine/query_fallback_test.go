@@ -73,7 +73,8 @@ func TestQueryRetriesWithFallbackModelOnFallbackTriggeredError(t *testing.T) {
 		}
 	}
 	if warning == nil {
-		t.Fatal("expected model-fallback warning attachment"); return
+		t.Fatal("expected model-fallback warning attachment")
+		return
 	}
 	if warning.Extra["level"] != "warning" {
 		t.Fatalf("expected warning level metadata, got %#v", warning.Extra)
@@ -85,7 +86,8 @@ func TestQueryRetriesWithFallbackModelOnFallbackTriggeredError(t *testing.T) {
 		t.Fatalf("unexpected fallback warning content: %q", warning.Content)
 	}
 	if finalAssistant == nil || finalAssistant.Content != "done on fallback" {
-		t.Fatalf("expected final fallback assistant response, got %#v", finalAssistant); return
+		t.Fatalf("expected final fallback assistant response, got %#v", finalAssistant)
+		return
 	}
 }
 
@@ -211,7 +213,8 @@ func TestConversationHistoryDropsPendingAssistantOnTombstone(t *testing.T) {
 func TestQueryFallbackWarningMessageDefaultsOriginalModelLabel(t *testing.T) {
 	msg := newFallbackWarningMessage(&execution.FallbackTriggeredError{FallbackModel: "fallback-model"}, "fallback-model")
 	if msg.Extra == nil || msg.Extra["attachment_kind"] != "model_fallback" {
-		t.Fatalf("expected model fallback attachment metadata, got %#v", msg.Extra); return
+		t.Fatalf("expected model fallback attachment metadata, got %#v", msg.Extra)
+		return
 	}
 	if msg.Content != "Switched to fallback-model due to high demand for the original model" {
 		t.Fatalf("unexpected fallback warning content: %q", msg.Content)

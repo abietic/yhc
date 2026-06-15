@@ -7,17 +7,17 @@ import (
 
 // mockGitOperator implements GitOperator for testing without real git.
 type mockGitOperator struct {
-	repoRoot      string
-	headCommit    string
-	addErr        error
-	removeErr     error
-	branchDelErr  error
-	statusOutput  string
-	statusErr     error
-	revListCount  int
-	revListErr    error
-	addCalls      []mockWorktreeAddCall
-	removeCalls   []string
+	repoRoot       string
+	headCommit     string
+	addErr         error
+	removeErr      error
+	branchDelErr   error
+	statusOutput   string
+	statusErr      error
+	revListCount   int
+	revListErr     error
+	addCalls       []mockWorktreeAddCall
+	removeCalls    []string
 	branchDelCalls []string
 }
 
@@ -74,7 +74,8 @@ func TestWorktreeManagerCreateSuccess(t *testing.T) {
 
 	info, err := wm.CreateForAgent("/repo", "agent-1", "feature-branch")
 	if err != nil {
-		t.Fatalf("CreateForAgent failed: %v", err); return
+		t.Fatalf("CreateForAgent failed: %v", err)
+		return
 	}
 
 	if info.AgentID != "agent-1" {
@@ -103,12 +104,14 @@ func TestWorktreeManagerCreateIdempotent(t *testing.T) {
 
 	info1, err := wm.CreateForAgent("/repo", "agent-1", "feature-branch")
 	if err != nil {
-		t.Fatalf("first create failed: %v", err); return
+		t.Fatalf("first create failed: %v", err)
+		return
 	}
 
 	info2, err := wm.CreateForAgent("/repo", "agent-1", "feature-branch")
 	if err != nil {
-		t.Fatalf("second create failed: %v", err); return
+		t.Fatalf("second create failed: %v", err)
+		return
 	}
 
 	// Should return the same info without calling git again.
@@ -128,7 +131,8 @@ func TestWorktreeManagerCreateNotGitRepo(t *testing.T) {
 
 	_, err := wm.CreateForAgent("/some/dir", "agent-1", "branch")
 	if err == nil {
-		t.Fatal("expected error for non-git repo"); return
+		t.Fatal("expected error for non-git repo")
+		return
 	}
 	if !contains(err.Error(), "not in a git repository") {
 		t.Fatalf("expected 'not in a git repository' error, got: %v", err)
@@ -157,7 +161,8 @@ func TestWorktreeManagerCreateInvalidSlug(t *testing.T) {
 	for _, tt := range tests {
 		_, err := wm.CreateForAgent("/repo", "agent-test", tt.slug)
 		if err == nil {
-			t.Fatalf("slug %q: expected error", tt.slug); return
+			t.Fatalf("slug %q: expected error", tt.slug)
+			return
 		}
 		if !contains(err.Error(), tt.wantErr) {
 			t.Fatalf("slug %q: expected error containing %q, got: %v", tt.slug, tt.wantErr, err)
@@ -169,19 +174,21 @@ func TestWorktreeManagerCleanupNoChanges(t *testing.T) {
 	git := &mockGitOperator{
 		repoRoot:     "/repo",
 		headCommit:   "abc123",
-		statusOutput: "",    // No dirty files.
-		revListCount: 0,     // No new commits.
+		statusOutput: "", // No dirty files.
+		revListCount: 0,  // No new commits.
 	}
 	wm := NewWorktreeManagerWithGit(git)
 
 	_, err := wm.CreateForAgent("/repo", "agent-1", "cleanup-test")
 	if err != nil {
-		t.Fatalf("CreateForAgent failed: %v", err); return
+		t.Fatalf("CreateForAgent failed: %v", err)
+		return
 	}
 
 	info, err := wm.CleanupForAgent("agent-1")
 	if err != nil {
-		t.Fatalf("CleanupForAgent failed: %v", err); return
+		t.Fatalf("CleanupForAgent failed: %v", err)
+		return
 	}
 
 	if info.HasChanges {
@@ -205,12 +212,14 @@ func TestWorktreeManagerCleanupWithChanges(t *testing.T) {
 
 	_, err := wm.CreateForAgent("/repo", "agent-1", "changes-test")
 	if err != nil {
-		t.Fatalf("CreateForAgent failed: %v", err); return
+		t.Fatalf("CreateForAgent failed: %v", err)
+		return
 	}
 
 	info, err := wm.CleanupForAgent("agent-1")
 	if err != nil {
-		t.Fatalf("CleanupForAgent failed: %v", err); return
+		t.Fatalf("CleanupForAgent failed: %v", err)
+		return
 	}
 
 	if !info.HasChanges {
@@ -225,19 +234,21 @@ func TestWorktreeManagerCleanupWithNewCommits(t *testing.T) {
 	git := &mockGitOperator{
 		repoRoot:     "/repo",
 		headCommit:   "abc123",
-		statusOutput: "",  // Clean working tree.
-		revListCount: 2,   // 2 new commits.
+		statusOutput: "", // Clean working tree.
+		revListCount: 2,  // 2 new commits.
 	}
 	wm := NewWorktreeManagerWithGit(git)
 
 	_, err := wm.CreateForAgent("/repo", "agent-1", "commits-test")
 	if err != nil {
-		t.Fatalf("CreateForAgent failed: %v", err); return
+		t.Fatalf("CreateForAgent failed: %v", err)
+		return
 	}
 
 	info, err := wm.CleanupForAgent("agent-1")
 	if err != nil {
-		t.Fatalf("CleanupForAgent failed: %v", err); return
+		t.Fatalf("CleanupForAgent failed: %v", err)
+		return
 	}
 
 	if !info.HasChanges {
@@ -251,7 +262,8 @@ func TestWorktreeManagerCleanupNotFound(t *testing.T) {
 
 	_, err := wm.CleanupForAgent("nonexistent")
 	if err == nil {
-		t.Fatal("expected error for nonexistent agent"); return
+		t.Fatal("expected error for nonexistent agent")
+		return
 	}
 }
 
@@ -297,7 +309,8 @@ func TestValidateSlug(t *testing.T) {
 	}
 	for _, slug := range valid {
 		if err := validateSlug(slug); err != nil {
-			t.Fatalf("slug %q should be valid, got error: %v", slug, err); return
+			t.Fatalf("slug %q should be valid, got error: %v", slug, err)
+			return
 		}
 	}
 }

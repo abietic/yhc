@@ -26,7 +26,8 @@ func TestTryPTLRecoveryCascade(t *testing.T) {
 		)
 
 		if result == nil || !result.Retry || !result.Continue || result.Terminal {
-			t.Fatalf("expected retry continuation, got %#v", result); return
+			t.Fatalf("expected retry continuation, got %#v", result)
+			return
 		}
 		if result.Reason != string(ReasonCollapseDrainRetry) {
 			t.Fatalf("expected collapse retry reason, got %q", result.Reason)
@@ -52,7 +53,8 @@ func TestTryPTLRecoveryCascade(t *testing.T) {
 			t.Fatal("did not expect collapse drain after collapse retry transition")
 		}
 		if result == nil || !result.Retry || !result.Continue || result.Terminal {
-			t.Fatalf("expected reactive compact retry, got %#v", result); return
+			t.Fatalf("expected reactive compact retry, got %#v", result)
+			return
 		}
 		if result.Reason != string(ReasonReactiveCompactRetry) {
 			t.Fatalf("expected reactive compact retry reason, got %q", result.Reason)
@@ -69,7 +71,8 @@ func TestTryPTLRecoveryCascade(t *testing.T) {
 		)
 
 		if result == nil || !result.Terminal || result.Retry || result.Continue {
-			t.Fatalf("expected terminal PTL result, got %#v", result); return
+			t.Fatalf("expected terminal PTL result, got %#v", result)
+			return
 		}
 		if result.Reason != "prompt_too_long" {
 			t.Fatalf("expected prompt_too_long reason, got %q", result.Reason)
@@ -87,7 +90,8 @@ func TestTryMediaRecovery(t *testing.T) {
 		return []*schema.Message{{Role: schema.User, Content: "stripped"}}
 	})
 	if result == nil || !result.Retry || !result.Continue || result.Terminal {
-		t.Fatalf("expected media reactive compact retry, got %#v", result); return
+		t.Fatalf("expected media reactive compact retry, got %#v", result)
+		return
 	}
 	if result.Reason != "reactive_compact_retry" {
 		t.Fatalf("unexpected media retry reason %q", result.Reason)
@@ -98,32 +102,39 @@ func TestTryMediaRecovery(t *testing.T) {
 		return got
 	})
 	if exhausted == nil || !exhausted.Terminal || exhausted.Reason != "image_error" {
-		t.Fatalf("expected terminal image_error, got %#v", exhausted); return
+		t.Fatalf("expected terminal image_error, got %#v", exhausted)
+		return
 	}
 }
 
 func TestTryMaxTokensRecoveryStages(t *testing.T) {
 	escalated := TryMaxTokensRecovery(0, nil, true)
 	if escalated == nil || !escalated.Retry || !escalated.Continue || escalated.Terminal {
-		t.Fatalf("expected max-token escalation retry, got %#v", escalated); return
+		t.Fatalf("expected max-token escalation retry, got %#v", escalated)
+		return
 	}
 	if escalated.MaxOutputTokensOverride == nil || *escalated.MaxOutputTokensOverride != escalatedMaxTokens {
-		t.Fatalf("expected 64k override, got %#v", escalated.MaxOutputTokensOverride); return
+		t.Fatalf("expected 64k override, got %#v", escalated.MaxOutputTokensOverride)
+		return
 	}
 	if escalated.RecoveryMessage != nil {
-		t.Fatalf("did not expect recovery message during escalation, got %#v", escalated.RecoveryMessage); return
+		t.Fatalf("did not expect recovery message during escalation, got %#v", escalated.RecoveryMessage)
+		return
 	}
 
 	override := escalatedMaxTokens
 	recovery := TryMaxTokensRecovery(1, &override, true)
 	if recovery == nil || !recovery.Retry || !recovery.Continue || recovery.Terminal {
-		t.Fatalf("expected recovery-message retry, got %#v", recovery); return
+		t.Fatalf("expected recovery-message retry, got %#v", recovery)
+		return
 	}
 	if recovery.RecoveryMessage == nil || recovery.RecoveryMessage.Role != schema.User {
-		t.Fatalf("expected user recovery message, got %#v", recovery.RecoveryMessage); return
+		t.Fatalf("expected user recovery message, got %#v", recovery.RecoveryMessage)
+		return
 	}
 	if recovery.RecoveryMessage.Extra == nil || recovery.RecoveryMessage.Extra["is_meta"] != true {
-		t.Fatalf("expected recovery message to be marked meta, got %#v", recovery.RecoveryMessage.Extra); return
+		t.Fatalf("expected recovery message to be marked meta, got %#v", recovery.RecoveryMessage.Extra)
+		return
 	}
 	if !strings.Contains(recovery.RecoveryMessage.Content, "Output token limit hit") {
 		t.Fatalf("unexpected recovery prompt %q", recovery.RecoveryMessage.Content)
@@ -131,7 +142,8 @@ func TestTryMaxTokensRecoveryStages(t *testing.T) {
 
 	terminal := TryMaxTokensRecovery(maxOutputTokensRecoveryLimit, &override, true)
 	if terminal == nil || !terminal.Terminal || terminal.Reason != "model_error" {
-		t.Fatalf("expected terminal model_error, got %#v", terminal); return
+		t.Fatalf("expected terminal model_error, got %#v", terminal)
+		return
 	}
 }
 
@@ -153,11 +165,13 @@ func TestDetermineAndApplyRecovery(t *testing.T) {
 		MaxAttempts:  3,
 	})
 	if compact == nil || compact.Action != ActionCompact {
-		t.Fatalf("expected compact decision for large 413, got %#v", compact); return
+		t.Fatalf("expected compact decision for large 413, got %#v", compact)
+		return
 	}
 	applied, err := ApplyRecovery(compact, messages)
 	if err != nil {
-		t.Fatalf("unexpected compact application error: %v", err); return
+		t.Fatalf("unexpected compact application error: %v", err)
+		return
 	}
 	if len(applied) >= len(messages) {
 		t.Fatalf("expected compact/truncate to reduce messages, got %d >= %d", len(applied), len(messages))
@@ -173,11 +187,13 @@ func TestDetermineAndApplyRecovery(t *testing.T) {
 		MaxAttempts:  3,
 	})
 	if skip == nil || skip.Action != ActionSkip {
-		t.Fatalf("expected skip decision for message-format 400, got %#v", skip); return
+		t.Fatalf("expected skip decision for message-format 400, got %#v", skip)
+		return
 	}
 	afterSkip, err := ApplyRecovery(skip, messages)
 	if err != nil {
-		t.Fatalf("unexpected skip application error: %v", err); return
+		t.Fatalf("unexpected skip application error: %v", err)
+		return
 	}
 	if len(afterSkip) != len(messages)-1 || afterSkip[len(afterSkip)-1].Content != "new user" {
 		t.Fatalf("expected last non-system message to be skipped, got %#v", afterSkip)
@@ -190,10 +206,12 @@ func TestDetermineAndApplyRecovery(t *testing.T) {
 		MaxAttempts:  3,
 	})
 	if abort == nil || abort.Action != ActionAbort {
-		t.Fatalf("expected max-attempt abort, got %#v", abort); return
+		t.Fatalf("expected max-attempt abort, got %#v", abort)
+		return
 	}
 	if _, err := ApplyRecovery(abort, messages); err == nil {
-		t.Fatal("expected abort recovery application to fail"); return
+		t.Fatal("expected abort recovery application to fail")
+		return
 	}
 }
 

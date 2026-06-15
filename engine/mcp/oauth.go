@@ -167,7 +167,7 @@ func (s *TokenStore) readLocked() (*tokenStoreFile, error) {
 func (s *TokenStore) writeLocked(store *tokenStoreFile) error {
 	// Ensure parent directory exists.
 	dir := filepath.Dir(s.filePath)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("oauth: failed to create token store directory: %w", err)
 	}
 
@@ -177,7 +177,7 @@ func (s *TokenStore) writeLocked(store *tokenStoreFile) error {
 	}
 
 	// Write with restricted permissions (0600 - owner read/write only).
-	if err := os.WriteFile(s.filePath, data, 0600); err != nil {
+	if err := os.WriteFile(s.filePath, data, 0o600); err != nil {
 		return fmt.Errorf("oauth: failed to write token store: %w", err)
 	}
 	return nil

@@ -38,7 +38,7 @@ func CreateAssistantMessage(content string) *schema.Message {
 
 // CreateToolResultMessage constructs a tool-role message representing the result
 // of a tool call. When isError is true, the Extra["is_error"] flag is set.
-func CreateToolResultMessage(toolCallID string, content string, isError bool) *schema.Message {
+func CreateToolResultMessage(toolCallID, content string, isError bool) *schema.Message {
 	msg := &schema.Message{
 		Role:       schema.Tool,
 		Content:    content,
@@ -241,7 +241,7 @@ func MergeConsecutiveMessages(messages []*schema.Message) []*schema.Message {
 	return result
 }
 
-func mergeExtra(dst *schema.Message, src *schema.Message) {
+func mergeExtra(dst, src *schema.Message) {
 	if dst == nil || src == nil || len(src.Extra) == 0 {
 		return
 	}

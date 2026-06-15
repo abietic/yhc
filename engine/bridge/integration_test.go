@@ -173,7 +173,8 @@ func TestTUIBridge_WithSnapshot(t *testing.T) {
 	select {
 	case msg := <-msgCh:
 		if msg.Snapshot == nil {
-			t.Fatal("expected snapshot to be included"); return
+			t.Fatal("expected snapshot to be included")
+			return
 		}
 		if msg.Snapshot.GetString(FieldSessionID) != "sess-existing" {
 			t.Errorf("snapshot should contain existing state, got %q", msg.Snapshot.GetString(FieldSessionID))
@@ -258,12 +259,12 @@ func TestPersistence_SaveAndLoad(t *testing.T) {
 
 	store := NewStateStore()
 	store.Update(map[StateField]any{
-		FieldCurrentModel:  "claude-3",
-		FieldSessionID:     "sess-123",
-		FieldSessionCWD:    "/home/user/project",
-		FieldInputTokens:   5000,
-		FieldOutputTokens:  2000,
-		FieldTurnCount:     10,
+		FieldCurrentModel:   "claude-3",
+		FieldSessionID:      "sess-123",
+		FieldSessionCWD:     "/home/user/project",
+		FieldInputTokens:    5000,
+		FieldOutputTokens:   2000,
+		FieldTurnCount:      10,
 		FieldPermissionMode: "default",
 	})
 
@@ -271,7 +272,8 @@ func TestPersistence_SaveAndLoad(t *testing.T) {
 
 	// Save.
 	if err := persistence.Save(store); err != nil {
-		t.Fatalf("Save failed: %v", err); return
+		t.Fatalf("Save failed: %v", err)
+		return
 	}
 
 	if !persistence.Exists() {
@@ -281,7 +283,8 @@ func TestPersistence_SaveAndLoad(t *testing.T) {
 	// Load into a fresh store.
 	newStore := NewStateStore()
 	if err := persistence.Load(newStore); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 
 	// Verify restored values.
@@ -315,7 +318,8 @@ func TestPersistence_MissingFile(t *testing.T) {
 	store := NewStateStore()
 	// Load with no file should succeed without error.
 	if err := persistence.Load(store); err != nil {
-		t.Fatalf("Load with missing file should not error: %v", err); return
+		t.Fatalf("Load with missing file should not error: %v", err)
+		return
 	}
 
 	// Store should be empty.
@@ -331,13 +335,15 @@ func TestPersistence_CorruptFile(t *testing.T) {
 	// Write corrupt data.
 	targetPath := filepath.Join(dir, "bridge_state.json")
 	if err := os.WriteFile(targetPath, []byte("not valid json{{{"), 0o644); err != nil {
-		t.Fatalf("failed to write corrupt file: %v", err); return
+		t.Fatalf("failed to write corrupt file: %v", err)
+		return
 	}
 
 	store := NewStateStore()
 	err := persistence.Load(store)
 	if err == nil {
-		t.Fatal("Load with corrupt file should return error"); return
+		t.Fatal("Load with corrupt file should return error")
+		return
 	}
 
 	// Corrupt file should be removed.
@@ -353,12 +359,14 @@ func TestPersistence_EmptyFile(t *testing.T) {
 	// Write empty file.
 	targetPath := filepath.Join(dir, "bridge_state.json")
 	if err := os.WriteFile(targetPath, []byte(""), 0o644); err != nil {
-		t.Fatalf("failed to write empty file: %v", err); return
+		t.Fatalf("failed to write empty file: %v", err)
+		return
 	}
 
 	store := NewStateStore()
 	if err := persistence.Load(store); err != nil {
-		t.Fatalf("Load with empty file should not error: %v", err); return
+		t.Fatalf("Load with empty file should not error: %v", err)
+		return
 	}
 }
 
@@ -370,10 +378,12 @@ func TestPersistence_DisabledWhenDirEmpty(t *testing.T) {
 
 	// All ops should be no-ops.
 	if err := persistence.Save(store); err != nil {
-		t.Fatalf("Save should be no-op: %v", err); return
+		t.Fatalf("Save should be no-op: %v", err)
+		return
 	}
 	if err := persistence.Load(store); err != nil {
-		t.Fatalf("Load should be no-op: %v", err); return
+		t.Fatalf("Load should be no-op: %v", err)
+		return
 	}
 	if persistence.Exists() {
 		t.Error("Exists should be false when disabled")
@@ -396,7 +406,8 @@ func TestPersistence_Remove(t *testing.T) {
 	}
 
 	if err := persistence.Remove(); err != nil {
-		t.Fatalf("Remove failed: %v", err); return
+		t.Fatalf("Remove failed: %v", err)
+		return
 	}
 
 	if persistence.Exists() {
@@ -405,7 +416,8 @@ func TestPersistence_Remove(t *testing.T) {
 
 	// Remove again should not error.
 	if err := persistence.Remove(); err != nil {
-		t.Fatalf("double Remove should not error: %v", err); return
+		t.Fatalf("double Remove should not error: %v", err)
+		return
 	}
 }
 
@@ -470,9 +482,9 @@ func TestPluginEventHooks_Subscribe(t *testing.T) {
 	err := hooks.Subscribe("my-plugin", func(change StateChange) {
 		received <- change
 	}, TopicModel)
-
 	if err != nil {
-		t.Fatalf("Subscribe failed: %v", err); return
+		t.Fatalf("Subscribe failed: %v", err)
+		return
 	}
 
 	// Give dispatch goroutine time to start.
@@ -551,8 +563,8 @@ func TestPluginEventHooks_WriterBatch(t *testing.T) {
 
 	writer := hooks.Writer("metrics")
 	changes := writer.Update(map[string]any{
-		"requests":  100,
-		"errors":    5,
+		"requests":   100,
+		"errors":     5,
 		"latency_ms": 42,
 	})
 
@@ -865,13 +877,15 @@ func TestIntegration_PersistenceRoundTrip(t *testing.T) {
 
 	persistence := NewStatePersistence(PersistenceConfig{Dir: dir})
 	if err := persistence.Save(store1); err != nil {
-		t.Fatalf("Save failed: %v", err); return
+		t.Fatalf("Save failed: %v", err)
+		return
 	}
 
 	// Session 2: load into fresh store.
 	store2 := NewStateStore()
 	if err := persistence.Load(store2); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 
 	if got := store2.GetString(FieldCurrentModel); got != "claude-3" {
@@ -945,11 +959,11 @@ func TestIntegration_ConcurrentStress(t *testing.T) {
 	defer hooks.UnsubscribeAll()
 
 	const (
-		numWriters     = 5
-		numObservers   = 10
-		numPlugins     = 3
-		numIterations  = 100
-		numReconnects  = 5
+		numWriters    = 5
+		numObservers  = 10
+		numPlugins    = 3
+		numIterations = 100
+		numReconnects = 5
 	)
 
 	var wg sync.WaitGroup

@@ -127,17 +127,17 @@ type WorktreeInfo struct {
 // It creates worktrees for agents, tracks them, and cleans up when done.
 // Operations are idempotent: creating the same worktree twice is a no-op.
 type WorktreeManager struct {
-	mu         sync.Mutex
-	git        GitOperator
-	worktrees  map[string]*WorktreeInfo // keyed by agent ID
-	worktreeDir string                  // base directory for worktrees (e.g., .claude/worktrees)
+	mu          sync.Mutex
+	git         GitOperator
+	worktrees   map[string]*WorktreeInfo // keyed by agent ID
+	worktreeDir string                   // base directory for worktrees (e.g., .claude/worktrees)
 }
 
 // NewWorktreeManager creates a WorktreeManager with the default git operator.
 func NewWorktreeManager() *WorktreeManager {
 	return &WorktreeManager{
-		git:        &defaultGitOperator{},
-		worktrees:  make(map[string]*WorktreeInfo),
+		git:         &defaultGitOperator{},
+		worktrees:   make(map[string]*WorktreeInfo),
 		worktreeDir: ".claude/worktrees",
 	}
 }
@@ -146,8 +146,8 @@ func NewWorktreeManager() *WorktreeManager {
 // Used by tests to mock git operations.
 func NewWorktreeManagerWithGit(git GitOperator) *WorktreeManager {
 	return &WorktreeManager{
-		git:        git,
-		worktrees:  make(map[string]*WorktreeInfo),
+		git:         git,
+		worktrees:   make(map[string]*WorktreeInfo),
 		worktreeDir: ".claude/worktrees",
 	}
 }

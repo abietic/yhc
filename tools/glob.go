@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -160,7 +161,7 @@ func extractGlobBaseDir(pattern string) (string, string) {
 
 // globWithRipgrep uses ripgrep's --files mode with a glob pattern.
 // This mirrors the reference implementation.
-func globWithRipgrep(dir string, pattern string) ([]string, error) {
+func globWithRipgrep(dir, pattern string) ([]string, error) {
 	args := []string{
 		"--files",
 		"--glob", pattern,
@@ -176,9 +177,9 @@ func globWithRipgrep(dir string, pattern string) ([]string, error) {
 
 	cmd := exec.Command(rgPath, args...)
 	output, err := cmd.Output()
-
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
 			// Exit code 1 = no matches (normal)
 			if exitErr.ExitCode() == 1 {
 				return nil, nil
@@ -207,7 +208,7 @@ func globWithRipgrep(dir string, pattern string) ([]string, error) {
 
 // globWithWalk is a fallback that uses Go's filepath.Walk for glob matching.
 // It supports ** patterns via manual recursive matching.
-func globWithWalk(dir string, pattern string) ([]string, error) {
+func globWithWalk(dir, pattern string) ([]string, error) {
 	var results []string
 
 	// Common directories to skip

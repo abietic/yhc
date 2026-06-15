@@ -85,7 +85,7 @@ func NewShellError(command string, exitCode int, stderr string) *AgentError {
 }
 
 // NewToolError creates an error for a tool execution failure.
-func NewToolError(toolName string, message string, cause error) *AgentError {
+func NewToolError(toolName, message string, cause error) *AgentError {
 	return &AgentError{
 		Code:       CodeToolError,
 		Message:    fmt.Sprintf("tool %q: %s", toolName, message),
@@ -97,7 +97,7 @@ func NewToolError(toolName string, message string, cause error) *AgentError {
 
 // NewPermissionError creates an error indicating permission was denied for a
 // tool invocation.
-func NewPermissionError(toolName string, message string) *AgentError {
+func NewPermissionError(toolName, message string) *AgentError {
 	return &AgentError{
 		Code:       CodePermission,
 		Message:    fmt.Sprintf("tool %q: %s", toolName, message),

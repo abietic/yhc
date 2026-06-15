@@ -115,7 +115,7 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 	dimensions := a.styles.Dim.Render(fmt.Sprintf("%dx%d", a.width, a.height))
 	dimWidth := lipgloss.Width(dimensions)
 	cwd := a.styles.Dim.Render(truncatePathDisplay(a.cwdShort(), max(10, width-4-dimWidth-3)))
-		tip := a.styles.Subtle.Render("Tip: " + a.welcomeTip)
+	tip := a.styles.Subtle.Render("Tip: " + a.welcomeTip)
 
 	var lines []string
 	switch welcomeTierFor(width, a.height) {

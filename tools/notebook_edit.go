@@ -212,7 +212,6 @@ func sourceToLines(source string) []string {
 	return result
 }
 
-
 // isValidCellType checks whether the given cell type is valid.
 func isValidCellType(ct string) bool {
 	return ct == "code" || ct == "markdown" || ct == "raw"

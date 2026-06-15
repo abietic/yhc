@@ -13,7 +13,8 @@ func TestBridgeAdapter_NewAdapter(t *testing.T) {
 	adapter := NewBridgeAdapter(store)
 
 	if adapter == nil {
-		t.Fatal("NewBridgeAdapter returned nil"); return
+		t.Fatal("NewBridgeAdapter returned nil")
+		return
 	}
 	if adapter.IsRunning() {
 		t.Error("adapter should not be running before Start()")
@@ -440,7 +441,8 @@ func TestBridgeManager_NewManager(t *testing.T) {
 	})
 
 	if mgr == nil {
-		t.Fatal("NewBridgeManager returned nil"); return
+		t.Fatal("NewBridgeManager returned nil")
+		return
 	}
 	if mgr.Store() == nil {
 		t.Error("Store() returned nil")
@@ -542,7 +544,8 @@ func TestBridgeManager_ClientIntegration(t *testing.T) {
 	})
 
 	if client == nil {
-		t.Fatal("RegisterClient returned nil"); return
+		t.Fatal("RegisterClient returned nil")
+		return
 	}
 
 	// Emit a model change — client should observe it.

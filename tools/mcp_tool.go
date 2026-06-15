@@ -53,8 +53,10 @@ type MCPToolManager struct {
 
 // DefaultMCPManager is the global MCP tool manager instance used by MCPTool.
 // Protected by globalMCPMu for safe concurrent engine creation.
-var DefaultMCPManager *MCPToolManager
-var globalMCPMu sync.Mutex
+var (
+	DefaultMCPManager *MCPToolManager
+	globalMCPMu       sync.Mutex
+)
 
 // NewMCPToolManager creates a new MCPToolManager with empty state.
 func NewMCPToolManager() *MCPToolManager {
@@ -760,7 +762,7 @@ func executeMcpAuth(input string) (string, error) {
 	case "oauth":
 		// Initiate OAuth flow — returns the authorization URL for the user to visit
 		authURL, err := client.InitiateOAuth() //nolint:staticcheck
-		if err != nil { //nolint:staticcheck // InitiateOAuth is a stub that always errors
+		if err != nil {                        //nolint:staticcheck // InitiateOAuth is a stub that always errors
 			return "", fmt.Errorf("failed to initiate OAuth for %q: %w", params.ServerName, err)
 		}
 		if authURL == "" { //nolint:staticcheck // InitiateOAuth is a stub; will be meaningful once implemented

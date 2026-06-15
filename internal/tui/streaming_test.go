@@ -190,28 +190,28 @@ func TestStreamingMessage_PartialMarkdown(t *testing.T) {
 
 func TestPreparePartialMarkdown(t *testing.T) {
 	tests := []struct {
-		name     string
-		input    string
+		name      string
+		input     string
 		wantFence bool
 	}{
 		{
-			name:     "no code blocks",
-			input:    "Hello world",
+			name:      "no code blocks",
+			input:     "Hello world",
 			wantFence: false,
 		},
 		{
-			name:     "closed code block",
-			input:    "```go\ncode\n```",
+			name:      "closed code block",
+			input:     "```go\ncode\n```",
 			wantFence: false,
 		},
 		{
-			name:     "unclosed code block",
-			input:    "text\n```go\ncode",
+			name:      "unclosed code block",
+			input:     "text\n```go\ncode",
 			wantFence: true,
 		},
 		{
-			name:     "tilde fence unclosed",
-			input:    "text\n~~~python\ncode",
+			name:      "tilde fence unclosed",
+			input:     "text\n~~~python\ncode",
 			wantFence: true,
 		},
 	}
@@ -242,7 +242,7 @@ func TestExtractFence(t *testing.T) {
 		{"```go", "```"},
 		{"````", "````"},
 		{"~~~python", "~~~"},
-		{"``", ""},      // too short
+		{"``", ""}, // too short
 		{"not a fence", ""},
 		{"```", "```"},
 	}

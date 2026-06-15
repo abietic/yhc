@@ -50,7 +50,8 @@ func TestQueryShapesSystemAndUserContextForModelCall(t *testing.T) {
 		t.Fatalf("expected completed terminal, got %q", terminal.Reason)
 	}
 	if capturedSystemPrompt == nil {
-		t.Fatal("expected shaped system prompt to be passed to call model"); return
+		t.Fatal("expected shaped system prompt to be passed to call model")
+		return
 	}
 	for _, want := range []string{"Base prompt.", "gitStatus: clean"} {
 		if !strings.Contains(capturedSystemPrompt.Content, want) {
@@ -64,7 +65,8 @@ func TestQueryShapesSystemAndUserContextForModelCall(t *testing.T) {
 		t.Fatalf("expected prepended message to be user-role, got %#v", capturedMessages[0])
 	}
 	if capturedMessages[0].Extra == nil || capturedMessages[0].Extra["is_meta"] != true {
-		t.Fatalf("expected prepended message to be meta, got %#v", capturedMessages[0].Extra); return
+		t.Fatalf("expected prepended message to be meta, got %#v", capturedMessages[0].Extra)
+		return
 	}
 	for _, want := range []string{"<system-reminder>", "# cwd", "/tmp/project"} {
 		if !strings.Contains(capturedMessages[0].Content, want) {

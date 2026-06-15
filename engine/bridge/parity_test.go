@@ -176,7 +176,8 @@ func TestClientRegistryLifecycle(t *testing.T) {
 		Type: ClientTypeTUI,
 	})
 	if client == nil {
-		t.Fatal("expected non-nil client"); return
+		t.Fatal("expected non-nil client")
+		return
 	}
 	if client.ID != "client-1" {
 		t.Fatalf("expected client ID 'client-1', got %q", client.ID)
@@ -212,13 +213,15 @@ func TestPluginManagerLifecycle(t *testing.T) {
 
 	// Register
 	if err := pm.Register(p); err != nil {
-		t.Fatalf("Register: %v", err); return
+		t.Fatalf("Register: %v", err)
+		return
 	}
 
 	// Verify registered state
 	info := pm.Registry().Get("test-plugin")
 	if info == nil {
-		t.Fatal("expected non-nil service info"); return
+		t.Fatal("expected non-nil service info")
+		return
 	}
 	if info.State != ServiceStateRegistered {
 		t.Fatalf("expected 'registered' state, got %q", info.State)
@@ -226,7 +229,8 @@ func TestPluginManagerLifecycle(t *testing.T) {
 
 	// Start
 	if err := pm.StartAll(context.Background()); err != nil {
-		t.Fatalf("StartAll: %v", err); return
+		t.Fatalf("StartAll: %v", err)
+		return
 	}
 	if !p.started {
 		t.Fatal("expected plugin to be started")
@@ -238,7 +242,8 @@ func TestPluginManagerLifecycle(t *testing.T) {
 
 	// Stop
 	if err := pm.StopAll(context.Background()); err != nil {
-		t.Fatalf("StopAll: %v", err); return
+		t.Fatalf("StopAll: %v", err)
+		return
 	}
 	if !p.stopped {
 		t.Fatal("expected plugin to be stopped")
@@ -255,10 +260,12 @@ func TestPluginManagerDuplicateRegister(t *testing.T) {
 	p2 := &parityTestPlugin{name: "dup", version: "2.0"}
 
 	if err := pm.Register(p1); err != nil {
-		t.Fatalf("first register: %v", err); return
+		t.Fatalf("first register: %v", err)
+		return
 	}
 	if err := pm.Register(p2); err == nil {
-		t.Fatal("expected error for duplicate register"); return
+		t.Fatal("expected error for duplicate register")
+		return
 	}
 }
 
@@ -271,13 +278,15 @@ func TestServiceRegistryRegisterQueryUnregister(t *testing.T) {
 
 	err := reg.Register("svc-1", "1.0", []string{"chat", "tools"})
 	if err != nil {
-		t.Fatalf("Register: %v", err); return
+		t.Fatalf("Register: %v", err)
+		return
 	}
 
 	// Query by name
 	info := reg.Get("svc-1")
 	if info == nil {
-		t.Fatal("expected non-nil service info"); return
+		t.Fatal("expected non-nil service info")
+		return
 	}
 	if info.Version != "1.0" {
 		t.Fatalf("expected version '1.0', got %q", info.Version)
@@ -300,7 +309,8 @@ func TestServiceRegistryRegisterQueryUnregister(t *testing.T) {
 
 	// Unregister
 	if err := reg.Unregister("svc-1"); err != nil {
-		t.Fatalf("Unregister: %v", err); return
+		t.Fatalf("Unregister: %v", err)
+		return
 	}
 
 	// Verify gone
@@ -316,7 +326,8 @@ func TestServiceRegistryCannotUnregisterRunning(t *testing.T) {
 
 	err := reg.Unregister("svc-1")
 	if err == nil {
-		t.Fatal("expected error when unregistering a running service"); return
+		t.Fatal("expected error when unregistering a running service")
+		return
 	}
 }
 
@@ -341,7 +352,8 @@ func TestPersistenceSaveLoadRoundTrip(t *testing.T) {
 
 	// Save
 	if err := persistence.Save(store); err != nil {
-		t.Fatalf("Save: %v", err); return
+		t.Fatalf("Save: %v", err)
+		return
 	}
 
 	// Verify file exists
@@ -352,7 +364,8 @@ func TestPersistenceSaveLoadRoundTrip(t *testing.T) {
 	// Load into fresh store
 	store2 := NewStateStore()
 	if err := persistence.Load(store2); err != nil {
-		t.Fatalf("Load: %v", err); return
+		t.Fatalf("Load: %v", err)
+		return
 	}
 
 	if store2.GetString(FieldCurrentModel) != "claude-sonnet-4-6" {
@@ -377,7 +390,8 @@ func TestPersistenceCorruptFileHandling(t *testing.T) {
 	store := NewStateStore()
 	err := persistence.Load(store)
 	if err == nil {
-		t.Fatal("expected error for corrupt state file"); return
+		t.Fatal("expected error for corrupt state file")
+		return
 	}
 
 	// Corrupt file should be removed
@@ -397,7 +411,8 @@ func TestPersistenceEmptyFileIsIgnored(t *testing.T) {
 	store := NewStateStore()
 	err := persistence.Load(store)
 	if err != nil {
-		t.Fatalf("expected nil error for empty file, got: %v", err); return
+		t.Fatalf("expected nil error for empty file, got: %v", err)
+		return
 	}
 }
 
@@ -432,10 +447,12 @@ func TestStateStoreSelectiveTopicSnapshot(t *testing.T) {
 	}
 	// Token and session fields should NOT be in a model-only snapshot
 	if snap.Get(FieldInputTokens) != nil {
-		t.Fatal("expected no token field in model-topic snapshot"); return
+		t.Fatal("expected no token field in model-topic snapshot")
+		return
 	}
 	if snap.Get(FieldSessionID) != nil {
-		t.Fatal("expected no session field in model-topic snapshot"); return
+		t.Fatal("expected no session field in model-topic snapshot")
+		return
 	}
 }
 
@@ -483,14 +500,15 @@ type parityTestPlugin struct {
 	stopped bool
 }
 
-func (p *parityTestPlugin) Name() string         { return p.name }
-func (p *parityTestPlugin) Version() string      { return p.version }
+func (p *parityTestPlugin) Name() string           { return p.name }
+func (p *parityTestPlugin) Version() string        { return p.version }
 func (p *parityTestPlugin) Capabilities() []string { return []string{"test"} }
 func (p *parityTestPlugin) Dependencies() []string { return nil }
 func (p *parityTestPlugin) Start(ctx context.Context) error {
 	p.started = true
 	return nil
 }
+
 func (p *parityTestPlugin) Stop(ctx context.Context) error {
 	p.stopped = true
 	return nil
@@ -512,12 +530,14 @@ func TestPersistedStateJSON(t *testing.T) {
 
 	data, err := json.Marshal(state)
 	if err != nil {
-		t.Fatalf("Marshal: %v", err); return
+		t.Fatalf("Marshal: %v", err)
+		return
 	}
 
 	var loaded persistedState
 	if err := json.Unmarshal(data, &loaded); err != nil {
-		t.Fatalf("Unmarshal: %v", err); return
+		t.Fatalf("Unmarshal: %v", err)
+		return
 	}
 
 	if loaded.Model != "test-model" {

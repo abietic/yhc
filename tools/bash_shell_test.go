@@ -13,13 +13,15 @@ func TestShellManagerTimeoutRetiresShellAndRecovers(t *testing.T) {
 
 	original, err := mgr.GetOrCreate("")
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	start := time.Now()
 	result, err := mgr.Execute(context.Background(), "", "sleep 10", 50*time.Millisecond)
 	if err != nil {
-		t.Fatalf("timed command failed: %v", err); return
+		t.Fatalf("timed command failed: %v", err)
+		return
 	}
 	if !result.TimedOut || result.Canceled {
 		t.Fatalf("unexpected cancellation flags: timed_out=%v canceled=%v", result.TimedOut, result.Canceled)
@@ -35,7 +37,8 @@ func TestShellManagerTimeoutRetiresShellAndRecovers(t *testing.T) {
 
 	replacement, err := mgr.GetOrCreate("")
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if replacement == original {
 		t.Fatal("timed-out shell was reused")
@@ -50,7 +53,8 @@ func TestShellManagerContextCancellationRetiresShell(t *testing.T) {
 	cancel()
 	result, err := mgr.Execute(ctx, "", "sleep 10", 10*time.Second)
 	if err != nil {
-		t.Fatalf("canceled command failed: %v", err); return
+		t.Fatalf("canceled command failed: %v", err)
+		return
 	}
 	if result.TimedOut || !result.Canceled {
 		t.Fatalf("unexpected cancellation flags: timed_out=%v canceled=%v", result.TimedOut, result.Canceled)
@@ -69,7 +73,8 @@ func TestShellManagerRepeatedTimeoutRecovery(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		result, err := mgr.Execute(context.Background(), "", "sleep 10", 30*time.Millisecond)
 		if err != nil {
-			t.Fatalf("cycle %d timeout failed: %v", i, err); return
+			t.Fatalf("cycle %d timeout failed: %v", i, err)
+			return
 		}
 		if !result.TimedOut {
 			t.Fatalf("cycle %d did not time out", i)
@@ -102,12 +107,14 @@ func TestShellManagerWaitingCallerUsesReplacementShell(t *testing.T) {
 	}()
 
 	if err := <-timedOut; err != nil {
-		t.Fatalf("timed command failed: %v", err); return
+		t.Fatalf("timed command failed: %v", err)
+		return
 	}
 	select {
 	case err := <-recovered:
 		if err != nil {
-			t.Fatalf("waiting caller did not recover: %v", err); return
+			t.Fatalf("waiting caller did not recover: %v", err)
+			return
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("waiting caller hung on retired shell")
@@ -120,19 +127,22 @@ func TestShellManagerSuccessfulCommandsReuseShell(t *testing.T) {
 
 	before, err := mgr.GetOrCreate("")
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	assertShellCommandCompletes(t, mgr, "export EINO_BASH_REUSE=preserved")
 	result, err := mgr.Execute(context.Background(), "", "echo \"$EINO_BASH_REUSE\"", time.Second)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if result.Stdout != "preserved" {
 		t.Fatalf("persistent state was not preserved: %q", result.Stdout)
 	}
 	after, err := mgr.GetOrCreate("")
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if after != before {
 		t.Fatal("successful command replaced the persistent shell")
@@ -144,7 +154,8 @@ func assertShellCommandCompletes(t *testing.T, mgr *ShellManager, command string
 	start := time.Now()
 	result, err := mgr.Execute(context.Background(), "", command, time.Second)
 	if err != nil {
-		t.Fatalf("command %q failed: %v", command, err); return
+		t.Fatalf("command %q failed: %v", command, err)
+		return
 	}
 	if result.TimedOut || result.Canceled || result.ExitCode != 0 {
 		t.Fatalf("command %q did not complete: %+v", command, result)

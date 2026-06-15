@@ -19,17 +19,20 @@ func TestManagerInstallLocalLoadsCapabilitiesAndUninstall(t *testing.T) {
 		"mcpServers": [{"name": "local-mcp", "command": "local-mcp-server"}]
 	}`)
 	if err := os.MkdirAll(filepath.Join(source, "skills"), 0o755); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := os.WriteFile(filepath.Join(source, "skills", "local.md"), []byte("# Local skill"), 0o644); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	installDir := t.TempDir()
 	manager := NewManager(installDir)
 	result, err := manager.InstallLocal(source)
 	if err != nil {
-		t.Fatalf("InstallLocal failed: %v", err); return
+		t.Fatalf("InstallLocal failed: %v", err)
+		return
 	}
 	if result.Name != "Local Plugin" || result.Version != "1.0.0" || result.Replaced {
 		t.Fatalf("unexpected install result: %#v", result)
@@ -38,7 +41,8 @@ func TestManagerInstallLocalLoadsCapabilitiesAndUninstall(t *testing.T) {
 		t.Fatalf("target %q should be under install dir %q", result.TargetDir, installDir)
 	}
 	if _, err := os.Stat(filepath.Join(result.TargetDir, "skills", "local.md")); err != nil {
-		t.Fatalf("expected nested skill file copied: %v", err); return
+		t.Fatalf("expected nested skill file copied: %v", err)
+		return
 	}
 
 	plugin, ok := manager.Loader().Get("local plugin")
@@ -60,7 +64,8 @@ func TestManagerInstallLocalLoadsCapabilitiesAndUninstall(t *testing.T) {
 
 	uninstalled, err := manager.Uninstall("LOCAL PLUGIN")
 	if err != nil {
-		t.Fatalf("Uninstall failed: %v", err); return
+		t.Fatalf("Uninstall failed: %v", err)
+		return
 	}
 	if uninstalled.Name != "Local Plugin" || !uninstalled.Removed {
 		t.Fatalf("unexpected uninstall result: %#v", uninstalled)
@@ -80,16 +85,19 @@ func TestManagerInstallLocalReplacesExistingManagedPlugin(t *testing.T) {
 	manager := NewManager(t.TempDir())
 	first, err := manager.InstallLocal(source)
 	if err != nil {
-		t.Fatalf("first install failed: %v", err); return
+		t.Fatalf("first install failed: %v", err)
+		return
 	}
 	if err := os.WriteFile(filepath.Join(first.TargetDir, "stale.txt"), []byte("stale"), 0o644); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	writePluginManifest(t, source, `{"name":"ReplaceMe","version":"2.0.0"}`)
 	second, err := manager.InstallLocal(source)
 	if err != nil {
-		t.Fatalf("second install failed: %v", err); return
+		t.Fatalf("second install failed: %v", err)
+		return
 	}
 	if !second.Replaced {
 		t.Fatalf("expected replacement result, got %#v", second)
@@ -107,17 +115,20 @@ func TestManagerReconcileLocalRefreshesFromRecordedSource(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "source")
 	writePluginManifest(t, source, `{"name":"RefreshMe","version":"1.0.0"}`)
 	if err := os.WriteFile(filepath.Join(source, "payload.txt"), []byte("v1"), 0o644); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	manager := NewManager(t.TempDir())
 	installed, err := manager.InstallLocal(source)
 	if err != nil {
-		t.Fatalf("install failed: %v", err); return
+		t.Fatalf("install failed: %v", err)
+		return
 	}
 	sourceData, err := os.ReadFile(filepath.Join(installed.TargetDir, managedSourceFileName))
 	if err != nil {
-		t.Fatalf("expected managed source metadata: %v", err); return
+		t.Fatalf("expected managed source metadata: %v", err)
+		return
 	}
 	if strings.TrimSpace(string(sourceData)) != source {
 		t.Fatalf("unexpected managed source metadata: %q", string(sourceData))
@@ -125,11 +136,13 @@ func TestManagerReconcileLocalRefreshesFromRecordedSource(t *testing.T) {
 
 	writePluginManifest(t, source, `{"name":"RefreshMe","version":"2.0.0"}`)
 	if err := os.WriteFile(filepath.Join(source, "payload.txt"), []byte("v2"), 0o644); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	reconciled, err := manager.ReconcileLocal("refreshme")
 	if err != nil {
-		t.Fatalf("reconcile failed: %v", err); return
+		t.Fatalf("reconcile failed: %v", err)
+		return
 	}
 	if !reconciled.Updated || reconciled.Name != "RefreshMe" || reconciled.SourceDir != source {
 		t.Fatalf("unexpected reconcile result: %#v", reconciled)
@@ -140,7 +153,8 @@ func TestManagerReconcileLocalRefreshesFromRecordedSource(t *testing.T) {
 	}
 	payload, err := os.ReadFile(filepath.Join(reconciled.TargetDir, "payload.txt"))
 	if err != nil {
-		t.Fatalf("read payload: %v", err); return
+		t.Fatalf("read payload: %v", err)
+		return
 	}
 	if string(payload) != "v2" {
 		t.Fatalf("expected refreshed payload, got %q", string(payload))
@@ -154,13 +168,16 @@ func TestManagerReconcileLocalRequiresManagedSourceMetadata(t *testing.T) {
 	manager := NewManager(t.TempDir())
 	installed, err := manager.InstallLocal(source)
 	if err != nil {
-		t.Fatalf("install failed: %v", err); return
+		t.Fatalf("install failed: %v", err)
+		return
 	}
 	if err := os.Remove(filepath.Join(installed.TargetDir, managedSourceFileName)); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if _, err := manager.ReconcileLocal("nosource"); err == nil || !strings.Contains(err.Error(), "managed source metadata missing") {
-		t.Fatalf("expected missing source metadata error, got %v", err); return
+		t.Fatalf("expected missing source metadata error, got %v", err)
+		return
 	}
 }
 
@@ -169,16 +186,19 @@ func TestManagerInstallLocalValidationAndConfigurationErrors(t *testing.T) {
 	manager := NewManager(t.TempDir())
 
 	if _, err := manager.InstallLocal(source); err == nil || !strings.Contains(err.Error(), "missing plugin.json") {
-		t.Fatalf("expected missing manifest validation error, got %v", err); return
+		t.Fatalf("expected missing manifest validation error, got %v", err)
+		return
 	}
 
 	if _, err := (*Manager)(nil).InstallLocal(source); err == nil || !strings.Contains(err.Error(), "install directory not configured") {
-		t.Fatalf("expected nil manager configuration error, got %v", err); return
+		t.Fatalf("expected nil manager configuration error, got %v", err)
+		return
 	}
 
 	noInstallDir := NewManager("")
 	if _, err := noInstallDir.Uninstall("anything"); err == nil || !strings.Contains(err.Error(), "install directory not configured") {
-		t.Fatalf("expected uninstall configuration error, got %v", err); return
+		t.Fatalf("expected uninstall configuration error, got %v", err)
+		return
 	}
 }
 
@@ -189,10 +209,12 @@ func TestManagerUninstallRejectsUnmanagedPlugin(t *testing.T) {
 
 	manager := NewManager(managed, external)
 	if err := manager.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	if _, err := manager.Uninstall("external"); err == nil || !strings.Contains(err.Error(), "not managed by install directory") {
-		t.Fatalf("expected unmanaged uninstall rejection, got %v", err); return
+		t.Fatalf("expected unmanaged uninstall rejection, got %v", err)
+		return
 	}
 }
 

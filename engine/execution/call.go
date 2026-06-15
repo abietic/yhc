@@ -271,7 +271,7 @@ func parseClaudeExtraMetadataEnv(raw string) map[string]any {
 	return object
 }
 
-func mergeExtraFields(dst map[string]any, src map[string]any) map[string]any {
+func mergeExtraFields(dst, src map[string]any) map[string]any {
 	if len(src) == 0 {
 		return dst
 	}
@@ -297,7 +297,7 @@ func mergeExtraFields(dst map[string]any, src map[string]any) map[string]any {
 	return dst
 }
 
-func resolveToolChoice(raw string, forcedToolName string) (schema.ToolChoice, []string, bool) {
+func resolveToolChoice(raw, forcedToolName string) (schema.ToolChoice, []string, bool) {
 	if name := strings.TrimSpace(forcedToolName); name != "" {
 		return schema.ToolChoiceForced, []string{name}, true
 	}

@@ -242,7 +242,7 @@ func TestVerifyToolOutput_WarnModeCallsOnViolation(t *testing.T) {
 		Schemas: map[string]OutputSchema{
 			"Read": {Type: "json"},
 		},
-		OnViolation: func(toolName string, violation string, isError bool) {
+		OnViolation: func(toolName, violation string, isError bool) {
 			mu.Lock()
 			defer mu.Unlock()
 			violations = append(violations, violation)
@@ -370,7 +370,7 @@ func TestVerifyToolOutput_ConcurrentSafety(t *testing.T) {
 			"Read": {Type: "json"},
 			"Bash": {Type: "text"},
 		},
-		OnViolation: func(toolName string, violation string, isError bool) {
+		OnViolation: func(toolName, violation string, isError bool) {
 			// no-op — just verifying concurrent access doesn't panic
 		},
 	}

@@ -77,7 +77,7 @@ func TaskUpdateTool() ToolImpl {
 		Execute: func(input string) (string, error) {
 			var params struct {
 				TaskID       string         `json:"task_id"`
-				TaskId       string         `json:"taskId"`
+				TaskId       string         `json:"taskId"` //nolint:revive // backward compat JSON key
 				Subject      *string        `json:"subject"`
 				Description  *string        `json:"description"`
 				ActiveForm   *string        `json:"active_form"`

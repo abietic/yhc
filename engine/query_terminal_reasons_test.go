@@ -47,7 +47,8 @@ func TestTerminalModelError(t *testing.T) {
 		t.Fatalf("expected TerminalModelError, got %q", terminal.Reason)
 	}
 	if terminal.Err == nil {
-		t.Fatal("expected non-nil error in terminal"); return
+		t.Fatal("expected non-nil error in terminal")
+		return
 	}
 	if !strings.Contains(terminal.Err.Error(), "connection refused") {
 		t.Fatalf("expected error to contain 'connection refused', got %q", terminal.Err.Error())
@@ -159,7 +160,7 @@ func TestTerminalStopHookPrevented(t *testing.T) {
 	mdl := &simpleTextModel{text: "I want to stop here."}
 
 	hookExec := hooks.NewExecutor()
-	hookExec.RegisterStop(func(messagesForQuery []*schema.Message, assistantMessages []*schema.Message, stopHookActive bool) *hooks.StopHookResult {
+	hookExec.RegisterStop(func(messagesForQuery, assistantMessages []*schema.Message, stopHookActive bool) *hooks.StopHookResult {
 		return &hooks.StopHookResult{PreventContinuation: true}
 	})
 
@@ -217,7 +218,7 @@ func TestTerminalCompletedAfterStopHookBlocking(t *testing.T) {
 	hookCallCount := 0
 
 	hookExec := hooks.NewExecutor()
-	hookExec.RegisterStop(func(messagesForQuery []*schema.Message, assistantMessages []*schema.Message, stopHookActive bool) *hooks.StopHookResult {
+	hookExec.RegisterStop(func(messagesForQuery, assistantMessages []*schema.Message, stopHookActive bool) *hooks.StopHookResult {
 		hookCallCount++
 		if hookCallCount == 1 {
 			// First call: inject a blocking error (model will retry)
@@ -310,7 +311,7 @@ func TestFullMessageLifecycle(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
-		ToolExecutor: func(ctx context.Context, tn string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, tn, jsonInput string) (string, error) {
 			toolExecuted = true
 			toolName = tn
 			return "file content here", nil
@@ -493,7 +494,7 @@ func TestTerminalMaxTurnsEventData(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "content", nil
 		},
 	})
@@ -508,7 +509,8 @@ func TestTerminalMaxTurnsEventData(t *testing.T) {
 		t.Fatalf("expected TerminalMaxTurns, got %q", terminal.Reason)
 	}
 	if maxTurnsEvt == nil {
-		t.Fatal("expected MaxTurnsReached event to be emitted"); return
+		t.Fatal("expected MaxTurnsReached event to be emitted")
+		return
 	}
 	if maxTurnsEvt.MaxTurns != 2 {
 		t.Errorf("expected MaxTurns=2, got %d", maxTurnsEvt.MaxTurns)
@@ -574,7 +576,7 @@ func TestTurnCounterMatchesModelCalls(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "content", nil
 		},
 	})
@@ -585,7 +587,8 @@ func TestTurnCounterMatchesModelCalls(t *testing.T) {
 
 	// 4 tool turns + 1 final text turn = 5 model calls = 5 turns observed
 	if debugEventValidator == nil {
-		t.Fatal("expected debugEventValidator to be set"); return
+		t.Fatal("expected debugEventValidator to be set")
+		return
 	}
 	if debugEventValidator.TurnCount() != 5 {
 		t.Errorf("expected 5 turns, got %d", debugEventValidator.TurnCount())
@@ -603,7 +606,7 @@ func TestHookNotificationOnMaxTurns(t *testing.T) {
 
 	var hookNotified bool
 	hookExec := hooks.NewExecutor()
-	hookExec.RegisterNotification(func(ctx context.Context, level string, message string, data map[string]any) {
+	hookExec.RegisterNotification(func(ctx context.Context, level, message string, data map[string]any) {
 		if strings.Contains(message, "Max turns reached") {
 			hookNotified = true
 		}
@@ -616,7 +619,7 @@ func TestHookNotificationOnMaxTurns(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
 		HookExecutor: hookExec,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "ok", nil
 		},
 	})
@@ -644,13 +647,14 @@ func TestEventValidatorNoViolationsOnCleanRun(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "ok", nil
 		},
 	})
 
 	if debugEventValidator == nil {
-		t.Fatal("expected debugEventValidator"); return
+		t.Fatal("expected debugEventValidator")
+		return
 	}
 	if debugEventValidator.HasViolations() {
 		for _, v := range debugEventValidator.Violations() {
@@ -682,7 +686,7 @@ func TestAbortDuringToolsFiresInterruptionEvent(t *testing.T) {
 		ToolUseContext: &ToolUseContext{
 			AbortController: ac,
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			ac.Abort()
 			return "interrupted", nil
 		},
@@ -782,7 +786,7 @@ func TestStreamRequestStartEmittedPerModelCall(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "ok", nil
 		},
 	})

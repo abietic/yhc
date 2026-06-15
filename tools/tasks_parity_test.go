@@ -42,7 +42,8 @@ func TestTeamRunnerSequentialExecutionParity(t *testing.T) {
 
 	result, err := tr.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam: %v", err); return
+		t.Fatalf("RunTeam: %v", err)
+		return
 	}
 
 	if result.Status != "completed" {
@@ -91,7 +92,8 @@ func TestTeamRunnerParallelExecutionParity(t *testing.T) {
 
 	result, err := tr.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam: %v", err); return
+		t.Fatalf("RunTeam: %v", err)
+		return
 	}
 
 	if result.Status != "completed" {
@@ -142,7 +144,8 @@ func TestTeamRunnerStopOnFailureParity(t *testing.T) {
 
 	result, err := tr.RunTeam(context.Background(), config)
 	if err != nil {
-		t.Fatalf("RunTeam: %v", err); return
+		t.Fatalf("RunTeam: %v", err)
+		return
 	}
 
 	if result.Status != "partial" {
@@ -176,12 +179,12 @@ func TestWorktreeManagerSlugValidation(t *testing.T) {
 		{"valid-slug", false},
 		{"my_feature.v2", false},
 		{"nested/slug", false},
-		{"", true},                                                              // empty
-		{"../traversal", true},                                                  // path traversal
-		{"a/../../escape", true},                                                // path traversal
-		{string(make([]byte, 65)), true},                                        // too long
-		{"invalid slug with spaces", true},                                      // spaces
-		{"a/./b", true},                                                          // dot segment
+		{"", true},                         // empty
+		{"../traversal", true},             // path traversal
+		{"a/../../escape", true},           // path traversal
+		{string(make([]byte, 65)), true},   // too long
+		{"invalid slug with spaces", true}, // spaces
+		{"a/./b", true},                    // dot segment
 	}
 
 	for _, tc := range cases {
@@ -205,13 +208,15 @@ func TestWorktreeManagerIdempotentCreate(t *testing.T) {
 	// First create
 	info1, err := wm.CreateForAgent("/repo", "agent-1", "feature-x")
 	if err != nil {
-		t.Fatalf("first CreateForAgent: %v", err); return
+		t.Fatalf("first CreateForAgent: %v", err)
+		return
 	}
 
 	// Second create for same agent — should be idempotent
 	info2, err := wm.CreateForAgent("/repo", "agent-1", "feature-x")
 	if err != nil {
-		t.Fatalf("second CreateForAgent: %v", err); return
+		t.Fatalf("second CreateForAgent: %v", err)
+		return
 	}
 
 	if info1.WorktreePath != info2.WorktreePath {
@@ -232,12 +237,14 @@ func TestWorktreeManagerCleanupWithChangesParity(t *testing.T) {
 
 	_, err := wm.CreateForAgent("/repo", "agent-1", "feature-y")
 	if err != nil {
-		t.Fatalf("CreateForAgent: %v", err); return
+		t.Fatalf("CreateForAgent: %v", err)
+		return
 	}
 
 	info, err := wm.CleanupForAgent("agent-1")
 	if err != nil {
-		t.Fatalf("CleanupForAgent: %v", err); return
+		t.Fatalf("CleanupForAgent: %v", err)
+		return
 	}
 
 	// Should not remove worktree because there are changes
@@ -274,7 +281,8 @@ func TestAgentSteeringForceStopParity(t *testing.T) {
 	s.Register("agent-1")
 
 	if err := s.ForceStop("agent-1", nil); err != nil {
-		t.Fatalf("ForceStop: %v", err); return
+		t.Fatalf("ForceStop: %v", err)
+		return
 	}
 
 	info, ok := s.GetInfo("agent-1")
@@ -351,12 +359,12 @@ func (m *mockAgentExecutor) ExecuteAgent(ctx context.Context, opts AgentExecOpti
 }
 
 type mockGitOp struct {
-	revParseTopLevel   string
-	revParseHEAD       string
-	statusOutput       string
-	worktreeAddCount   int
+	revParseTopLevel    string
+	revParseHEAD        string
+	statusOutput        string
+	worktreeAddCount    int
 	worktreeRemoveCount int
-	mu                 sync.Mutex
+	mu                  sync.Mutex
 }
 
 func (m *mockGitOp) RevParseShowToplevel(cwd string) (string, error) {

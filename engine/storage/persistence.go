@@ -75,7 +75,7 @@ func (s *ResultStorage) ShouldStore(result string) bool {
 // than maxInlineSize, it returns (nil, nil) indicating the result should
 // remain inline. Otherwise it writes the full content to a file with a
 // UUID-based filename and returns a StoredResult with a generated preview.
-func (s *ResultStorage) Store(toolName string, result string) (*StoredResult, error) {
+func (s *ResultStorage) Store(toolName, result string) (*StoredResult, error) {
 	if !s.ShouldStore(result) {
 		return nil, nil
 	}

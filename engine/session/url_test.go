@@ -5,7 +5,8 @@ import "testing"
 func TestParseSessionIdentifierUUID(t *testing.T) {
 	result := ParseSessionIdentifier("550e8400-e29b-41d4-a716-446655440000")
 	if result == nil {
-		t.Fatal("expected non-nil"); return
+		t.Fatal("expected non-nil")
+		return
 	}
 	if result.SessionID != "550e8400-e29b-41d4-a716-446655440000" {
 		t.Errorf("got session ID %q", result.SessionID)
@@ -18,7 +19,8 @@ func TestParseSessionIdentifierUUID(t *testing.T) {
 func TestParseSessionIdentifierJSONL(t *testing.T) {
 	result := ParseSessionIdentifier("/tmp/session.jsonl")
 	if result == nil {
-		t.Fatal("expected non-nil"); return
+		t.Fatal("expected non-nil")
+		return
 	}
 	if !result.IsJSONLFile {
 		t.Error("should be JSONL file")
@@ -34,7 +36,8 @@ func TestParseSessionIdentifierJSONL(t *testing.T) {
 func TestParseSessionIdentifierURL(t *testing.T) {
 	result := ParseSessionIdentifier("https://api.example.com/v1/session/abc123")
 	if result == nil {
-		t.Fatal("expected non-nil"); return
+		t.Fatal("expected non-nil")
+		return
 	}
 	if !result.IsURL {
 		t.Error("should be URL")

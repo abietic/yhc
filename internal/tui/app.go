@@ -1181,8 +1181,7 @@ func (a *App) sendMessage() tea.Cmd {
 	return a.startEngineRequest(value)
 }
 
-
-func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
+func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unparam
 	switch evt.Type {
 	case engine.EventAssistant:
 		if evt.AssistantMessage != nil {
@@ -2314,13 +2313,6 @@ func sortTaskEntries(tasks []*taskEntry) {
 	}
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 func alignStatusLine(left, right string, width int) string {
 	if width <= 0 {
 		return ""
@@ -2865,7 +2857,9 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				if enabled, ok := result.Data["enabled"].(bool); ok {
 					a.fastMode = enabled
 					state := "disabled"
-					if enabled { state = "enabled" }
+					if enabled {
+						state = "enabled"
+					}
 					a.showNotification("Fast mode "+state, NotifySuccess)
 				}
 				return nil
@@ -3359,7 +3353,6 @@ func (a *App) cwd() string {
 	}
 	return "."
 }
-
 
 // --- Expand View ---
 

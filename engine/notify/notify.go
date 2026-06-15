@@ -136,7 +136,7 @@ type LogHandler struct {
 
 // NewLogHandler creates a LogHandler that appends to the given file path.
 func NewLogHandler(path string) (*LogHandler, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("notify: open log file: %w", err)
 	}
@@ -257,7 +257,7 @@ func (m *NotificationManager) SetMinLevel(level NotificationType) {
 // ---------------------------------------------------------------------------
 
 // NotifyCompletion sends a completion notification for the given session.
-func NotifyCompletion(mgr *NotificationManager, sessionID string, summary string) {
+func NotifyCompletion(mgr *NotificationManager, sessionID, summary string) {
 	if mgr == nil {
 		return
 	}
@@ -287,7 +287,7 @@ func NotifyError(mgr *NotificationManager, sessionID string, err error) {
 }
 
 // NotifyPermissionNeeded sends a permission-needed notification for the given session.
-func NotifyPermissionNeeded(mgr *NotificationManager, sessionID string, toolName string) {
+func NotifyPermissionNeeded(mgr *NotificationManager, sessionID, toolName string) {
 	if mgr == nil {
 		return
 	}

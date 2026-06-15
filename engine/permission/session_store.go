@@ -13,12 +13,12 @@ import (
 // that survives across sessions. Mirrors the reference's addRules + persistence behavior
 // in PermissionUpdate.ts and permissionsLoader.ts.
 type SessionDecision struct {
-	ToolName     string          `json:"tool_name"`
-	InputPattern string          `json:"input_pattern,omitempty"`
+	ToolName     string           `json:"tool_name"`
+	InputPattern string           `json:"input_pattern,omitempty"`
 	Action       PermissionAction `json:"action"`
-	Scope        DecisionScope   `json:"scope"`
-	CreatedAt    time.Time       `json:"created_at"`
-	Reason       string          `json:"reason,omitempty"`
+	Scope        DecisionScope    `json:"scope"`
+	CreatedAt    time.Time        `json:"created_at"`
+	Reason       string           `json:"reason,omitempty"`
 }
 
 // DecisionScope determines where a persisted decision applies.

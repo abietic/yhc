@@ -71,7 +71,8 @@ func TestRequiresActionDetails(t *testing.T) {
 	})
 
 	if capturedDetails == nil {
-		t.Fatal("details should not be nil"); return
+		t.Fatal("details should not be nil")
+		return
 	}
 	if capturedDetails.ToolName != "Edit" {
 		t.Errorf("ToolName = %q, want Edit", capturedDetails.ToolName)
@@ -87,9 +88,9 @@ func TestMetadataListenerOnRequiresAction(t *testing.T) {
 	})
 
 	sm.TransitionToRequiresAction(RequiresActionDetails{
-		ToolName:    "Bash",
-		ToolUseID:   "tu-3",
-		RequestID:   "req-3",
+		ToolName:  "Bash",
+		ToolUseID: "tu-3",
+		RequestID: "req-3",
 	})
 	if len(metadataUpdates) != 1 {
 		t.Fatalf("got %d metadata updates, want 1", len(metadataUpdates))

@@ -55,7 +55,7 @@ type QueryDeps struct {
 }
 
 // ToolExecutor executes a tool by name with the given JSON input and returns the result.
-type ToolExecutor func(ctx context.Context, toolName string, jsonInput string) (string, error)
+type ToolExecutor func(ctx context.Context, toolName, jsonInput string) (string, error)
 
 // PermissionModeTransition updates the authoritative engine mode and the
 // current turn's snapshotted tool context together.

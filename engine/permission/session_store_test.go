@@ -193,13 +193,15 @@ func TestSessionStorePersistRoundTrip(t *testing.T) {
 	})
 
 	if err := store.SaveTo(path); err != nil {
-		t.Fatalf("SaveTo: %v", err); return
+		t.Fatalf("SaveTo: %v", err)
+		return
 	}
 
 	// Load into fresh store.
 	store2 := NewSessionStore()
 	if err := store2.LoadFrom(path); err != nil {
-		t.Fatalf("LoadFrom: %v", err); return
+		t.Fatalf("LoadFrom: %v", err)
+		return
 	}
 
 	list := store2.List()
@@ -224,7 +226,8 @@ func TestSessionStoreLoadFromMissingFile(t *testing.T) {
 	store := NewSessionStore()
 	err := store.LoadFrom("/nonexistent/path/decisions.json")
 	if err != nil {
-		t.Fatalf("expected nil error for missing file, got: %v", err); return
+		t.Fatalf("expected nil error for missing file, got: %v", err)
+		return
 	}
 	if len(store.List()) != 0 {
 		t.Fatal("expected empty store for missing file")
@@ -241,7 +244,8 @@ func TestSessionStoreLoadFromCorruptFile(t *testing.T) {
 	store := NewSessionStore()
 	err := store.LoadFrom(path)
 	if err != nil {
-		t.Fatalf("expected nil error for corrupt file (lenient), got: %v", err); return
+		t.Fatalf("expected nil error for corrupt file (lenient), got: %v", err)
+		return
 	}
 	if len(store.List()) != 0 {
 		t.Fatal("expected empty store for corrupt file")
@@ -257,7 +261,8 @@ func TestSessionStoreLoadFromEmptyFile(t *testing.T) {
 	store := NewSessionStore()
 	err := store.LoadFrom(path)
 	if err != nil {
-		t.Fatalf("expected nil error for empty file, got: %v", err); return
+		t.Fatalf("expected nil error for empty file, got: %v", err)
+		return
 	}
 }
 
@@ -278,7 +283,8 @@ func TestSessionStoreLoadSkipsInvalidDecisions(t *testing.T) {
 
 	store := NewSessionStore()
 	if err := store.LoadFrom(path); err != nil {
-		t.Fatalf("LoadFrom: %v", err); return
+		t.Fatalf("LoadFrom: %v", err)
+		return
 	}
 
 	// Only the valid Write decision should survive.

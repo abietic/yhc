@@ -36,7 +36,7 @@ func RemovePermissionRules(projectDir string, rules []string, action PermissionA
 // FormatRuleString serializes a tool name and input pattern into the rule string
 // format used in settings.json, e.g. "Bash(npm *)" or "Read(/home/user/*)".
 // This is the inverse of parseRuleValueString in loader.go.
-func FormatRuleString(toolName string, inputPattern string) string {
+func FormatRuleString(toolName, inputPattern string) string {
 	if inputPattern == "" {
 		return toolName
 	}

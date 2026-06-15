@@ -21,8 +21,10 @@ type MailboxMessage struct {
 	Color     string `json:"color,omitempty"`
 }
 
-var mailboxDir string
-var mailboxMu sync.Mutex
+var (
+	mailboxDir string
+	mailboxMu  sync.Mutex
+)
 
 // SetMailboxDir sets the directory for teammate mailbox files.
 func SetMailboxDir(dir string) {
@@ -45,12 +47,12 @@ func WriteToMailbox(recipientName string, msg MailboxMessage, teamName string) e
 		dir = filepath.Join(dir, teamName)
 	}
 
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("mailbox: mkdir %s: %w", dir, err)
 	}
 
 	path := filepath.Join(dir, strings.ToLower(recipientName)+".jsonl")
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return fmt.Errorf("mailbox: open %s: %w", path, err)
 	}

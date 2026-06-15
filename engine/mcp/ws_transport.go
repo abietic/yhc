@@ -55,7 +55,10 @@ func (t *WebSocketTransport) Connect(ctx context.Context) error {
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 30 * time.Second,
 	}
-	conn, _, err := dialer.DialContext(ctx, t.url, header)
+	conn, resp, err := dialer.DialContext(ctx, t.url, header)
+	if resp != nil && resp.Body != nil {
+		defer resp.Body.Close() //nolint:errcheck
+	}
 	if err != nil {
 		return fmt.Errorf("websocket connect: %w", err)
 	}

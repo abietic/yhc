@@ -136,18 +136,19 @@ func SplitCommands(command string) []string {
 			i++
 			depth++
 			for i < n && depth > 0 {
-				if command[i] == '(' { //nolint:staticcheck
+				switch command[i] {
+				case '(':
 					depth++
-				} else if command[i] == ')' {
+				case ')':
 					depth--
-				} else if command[i] == '\'' {
+				case '\'':
 					current.WriteByte(command[i])
 					i++
 					for i < n && command[i] != '\'' {
 						current.WriteByte(command[i])
 						i++
 					}
-				} else if command[i] == '"' {
+				case '"':
 					current.WriteByte(command[i])
 					i++
 					for i < n && command[i] != '"' {
@@ -192,18 +193,19 @@ func SplitCommands(command string) []string {
 			current.WriteByte(ch)
 			i++
 			for i < n && depth > 0 {
-				if command[i] == '(' { //nolint:staticcheck
+				switch command[i] {
+				case '(':
 					depth++
-				} else if command[i] == ')' {
+				case ')':
 					depth--
-				} else if command[i] == '\'' {
+				case '\'':
 					current.WriteByte(command[i])
 					i++
 					for i < n && command[i] != '\'' {
 						current.WriteByte(command[i])
 						i++
 					}
-				} else if command[i] == '"' {
+				case '"':
 					current.WriteByte(command[i])
 					i++
 					for i < n && command[i] != '"' {
@@ -719,11 +721,11 @@ func collectAllRedirectTargets(command string) []string {
 
 // CommandSubstitutionResult holds details about detected command substitutions.
 type CommandSubstitutionResult struct {
-	HasDollarParen      bool     // $(...)
-	HasBacktick         bool     // `...`
-	HasProcessSubIn     bool     // <(...)
-	HasProcessSubOut    bool     // >(...)
-	Substitutions       []string // extracted substitution contents
+	HasDollarParen   bool     // $(...)
+	HasBacktick      bool     // `...`
+	HasProcessSubIn  bool     // <(...)
+	HasProcessSubOut bool     // >(...)
+	Substitutions    []string // extracted substitution contents
 }
 
 // DetectCommandSubstitution scans a shell command for command substitution
@@ -947,15 +949,15 @@ func extractBacktickContent(command string, pos int) string {
 
 // DangerousPatternResult holds details about detected dangerous shell patterns.
 type DangerousPatternResult struct {
-	HasEval         bool   // eval with dynamic argument
-	HasSource       bool   // source/. with dynamic argument
-	HasExec         bool   // exec with dynamic argument
-	HasPipeToShell  bool   // | sh, | bash, | zsh, etc.
-	HasCurlPipe     bool   // curl ... | sh (or wget)
-	HasChmod        bool   // chmod +x or chmod 777
-	HasSudo         bool   // sudo usage
-	HasDDWrite      bool   // dd writing to device/file
-	Reasons         []string
+	HasEval        bool // eval with dynamic argument
+	HasSource      bool // source/. with dynamic argument
+	HasExec        bool // exec with dynamic argument
+	HasPipeToShell bool // | sh, | bash, | zsh, etc.
+	HasCurlPipe    bool // curl ... | sh (or wget)
+	HasChmod       bool // chmod +x or chmod 777
+	HasSudo        bool // sudo usage
+	HasDDWrite     bool // dd writing to device/file
+	Reasons        []string
 }
 
 // dangerousExecPatterns matches dangerous command patterns.
@@ -1056,10 +1058,10 @@ func (r *DangerousPatternResult) HasAnyDanger() bool {
 
 // SedWriteResult holds details about sed write operations detected.
 type SedWriteResult struct {
-	HasInPlace    bool   // sed -i (in-place edit)
-	HasWriteCmd   bool   // sed w command (write to file)
-	TargetFile    string // the file being written (if detectable)
-	Hint          string // suggestion for the user
+	HasInPlace  bool   // sed -i (in-place edit)
+	HasWriteCmd bool   // sed w command (write to file)
+	TargetFile  string // the file being written (if detectable)
+	Hint        string // suggestion for the user
 }
 
 // sedInPlacePattern matches sed -i or sed --in-place flags.
@@ -1204,7 +1206,7 @@ var writeCommands = map[string]bool{
 	"cargo": true, "go install": true, "go get": true,
 	"docker": true, "podman": true, "kubectl": true,
 	"systemctl": true, "service": true,
-	"crontab": true,
+	"crontab":  true,
 	"git push": true, "git commit": true, "git merge": true,
 	"git rebase": true, "git reset": true, "git checkout": true,
 	"git stash": true, "git cherry-pick": true, "git revert": true,
@@ -1491,4 +1493,3 @@ func IsWriteToSensitivePath(path string) bool {
 
 	return false
 }
-

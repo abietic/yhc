@@ -29,17 +29,17 @@ type ToolBatchConfig struct {
 	// The hook receives the tool name and tool call ID.
 	// If it returns a non-nil error, that error message becomes the tool result
 	// and execution is skipped. Hook panics are recovered and logged.
-	PreToolHook func(ctx context.Context, toolName string, toolCallID string) error
+	PreToolHook func(ctx context.Context, toolName, toolCallID string) error
 
 	// PostToolHook is called after each tool completes execution.
 	// It receives the tool name, tool call ID, the result, and whether it errored.
 	// Hook panics are recovered. Hook errors do not prevent the result from being
 	// returned (they are reported via OnHookError if configured).
-	PostToolHook func(ctx context.Context, toolName string, toolCallID string, result string, isError bool)
+	PostToolHook func(ctx context.Context, toolName, toolCallID, result string, isError bool)
 
 	// OnHookError is called when a hook panics or returns an unexpected error.
 	// If nil, hook errors are silently swallowed.
-	OnHookError func(hookPhase string, toolName string, err error)
+	OnHookError func(hookPhase, toolName string, err error)
 }
 
 // ToolBatchItem represents a single tool call in a batch to be executed.
@@ -108,7 +108,7 @@ func ExecuteToolBatch(ctx context.Context, items []ToolBatchItem, config ToolBat
 	var cancelReasonMu sync.Mutex
 
 	for i, item := range items {
-		i, item := i, item // capture loop variables
+
 		wg.Add(1)
 
 		go func() {

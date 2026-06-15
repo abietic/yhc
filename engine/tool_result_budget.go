@@ -205,7 +205,7 @@ func collectToolResultCandidates(messages []*schema.Message, skipToolNames map[s
 
 // selectFreshToReplace picks the largest fresh candidates to bring total under budget.
 // Mirrors toolResultStorage.ts:675-692.
-func selectFreshToReplace(fresh []toolResultCandidate, frozenSize int, limit int) []toolResultCandidate {
+func selectFreshToReplace(fresh []toolResultCandidate, frozenSize, limit int) []toolResultCandidate {
 	// Sort descending by size (largest first)
 	sorted := make([]toolResultCandidate, len(fresh))
 	copy(sorted, fresh)

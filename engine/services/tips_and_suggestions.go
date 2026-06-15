@@ -118,10 +118,10 @@ type MagicDocsModelFn func(ctx context.Context, systemPrompt string, messages []
 //
 // Reference: src/services/MagicDocs/magicDocs.ts (~200 lines)
 type MagicDocsManager struct {
-	modelFn     MagicDocsModelFn
-	docPaths    []string
-	interval    time.Duration
-	cancel      context.CancelFunc
+	modelFn  MagicDocsModelFn
+	docPaths []string
+	interval time.Duration
+	cancel   context.CancelFunc
 }
 
 const magicDocHeader = "# MAGIC DOC:"
@@ -189,7 +189,7 @@ func (m *MagicDocsManager) updateDocs(ctx context.Context) {
 		if !strings.HasPrefix(strings.TrimSpace(updated), magicDocHeader) {
 			continue
 		}
-		_ = os.WriteFile(path, []byte(updated), 0644)
+		_ = os.WriteFile(path, []byte(updated), 0o644)
 	}
 }
 

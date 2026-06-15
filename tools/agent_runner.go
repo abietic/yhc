@@ -263,7 +263,7 @@ func prepareAgentWorktree(manager *WorktreeManager, opts AgentExecOptions, agent
 	return info.WorktreePath, info.WorktreeBranch, nil
 }
 
-func sanitizeWorktreeSlug(raw string, fallback string) string {
+func sanitizeWorktreeSlug(raw, fallback string) string {
 	var b strings.Builder
 	lastSlash := false
 	for _, r := range strings.TrimSpace(raw) {
@@ -393,7 +393,7 @@ func RunAgent(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (
 	generation := running.runGeneration
 	running.mu.Unlock()
 	result, err := executor.ExecuteAgent(agentCtx, execOpts)
-	return finishAgentExecution(running, generation, agentCtx, cancel, result, err)
+	return finishAgentExecution(agentCtx, running, generation, cancel, result, err)
 }
 
 // RunAgentBackground registers a sub-agent lifecycle entry, starts execution in
@@ -410,7 +410,7 @@ func RunAgentBackground(ctx context.Context, runner *AgentRunner, opts AgentExec
 
 	go func() {
 		result, execErr := executor.ExecuteAgent(agentCtx, execOpts)
-		_, _ = finishAgentExecution(running, generation, agentCtx, cancel, result, execErr)
+		_, _ = finishAgentExecution(agentCtx, running, generation, cancel, result, execErr)
 	}()
 
 	return snapshot, nil
@@ -492,7 +492,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	return running, executor, agentCtx, cancel, execOpts, nil
 }
 
-func finishAgentExecution(running *RunningAgent, generation int64, agentCtx context.Context, cancel context.CancelFunc, result *AgentExecResult, err error) (*AgentExecResult, error) {
+func finishAgentExecution(agentCtx context.Context, running *RunningAgent, generation int64, cancel context.CancelFunc, result *AgentExecResult, err error) (*AgentExecResult, error) {
 	running.mu.Lock()
 	if generation != running.runGeneration {
 		running.mu.Unlock()
@@ -806,7 +806,7 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 
 	go func() {
 		result, execErr := executor.ExecuteAgent(agentCtx, resumeOpts)
-		_, _ = finishAgentExecution(agent, generation, agentCtx, cancel, result, execErr)
+		_, _ = finishAgentExecution(agentCtx, agent, generation, cancel, result, execErr)
 	}()
 	return resumeOpts.AgentID, "resumed", nil
 }
@@ -892,7 +892,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 
 	go func() {
 		result, execErr := executor.ExecuteAgent(agentCtx, resumeOpts)
-		_, _ = finishAgentExecution(running, generation, agentCtx, cancel, result, execErr)
+		_, _ = finishAgentExecution(agentCtx, running, generation, cancel, result, execErr)
 	}()
 	return agentID, "resumed", nil
 }
@@ -1023,7 +1023,6 @@ func (r *AgentRunner) Cleanup(maxAge time.Duration) {
 		}
 	}
 }
-
 
 func (r *AgentRunner) agentOutputPathLocked(agentID string) string {
 	return filepath.Join(r.outputDir, agentID+".out")
@@ -1315,8 +1314,10 @@ func cloneSchemaMessages(in []*schema.Message) []*schema.Message {
 
 // DefaultAgentRunner is the package-level singleton used by the Agent tool.
 // Protected by globalRunnerMu for safe concurrent engine creation.
-var DefaultAgentRunner *AgentRunner
-var globalRunnerMu sync.Mutex
+var (
+	DefaultAgentRunner *AgentRunner
+	globalRunnerMu     sync.Mutex
+)
 
 // RegisterAgentExecutor registers an executor on the default runner, enabling
 // the Agent tool to spawn real sub-agent query loops.

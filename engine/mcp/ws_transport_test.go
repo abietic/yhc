@@ -43,14 +43,16 @@ func TestWebSocketTransportConnectSendReceive(t *testing.T) {
 	defer cancel()
 
 	if err := transport.Connect(ctx); err != nil {
-		t.Fatalf("Connect: %v", err); return
+		t.Fatalf("Connect: %v", err)
+		return
 	}
 	defer transport.Close() //nolint:errcheck
 
 	// Send a message
 	msg := json.RawMessage(`{"jsonrpc":"2.0","method":"test","id":1}`)
 	if err := transport.Send(msg); err != nil {
-		t.Fatalf("Send: %v", err); return
+		t.Fatalf("Send: %v", err)
+		return
 	}
 
 	// Verify server received it
@@ -95,12 +97,14 @@ func TestWebSocketTransportClose(t *testing.T) {
 
 	ctx := context.Background()
 	if err := transport.Connect(ctx); err != nil {
-		t.Fatalf("Connect: %v", err); return
+		t.Fatalf("Connect: %v", err)
+		return
 	}
 
 	// Close should succeed
 	if err := transport.Close(); err != nil {
-		t.Fatalf("Close: %v", err); return
+		t.Fatalf("Close: %v", err)
+		return
 	}
 
 	// Send after close should fail
@@ -110,7 +114,8 @@ func TestWebSocketTransportClose(t *testing.T) {
 
 	// Double close should be safe
 	if err := transport.Close(); err != nil {
-		t.Fatalf("double Close: %v", err); return
+		t.Fatalf("double Close: %v", err)
+		return
 	}
 }
 
@@ -135,7 +140,8 @@ func TestWebSocketTransportHeaders(t *testing.T) {
 
 	ctx := context.Background()
 	if err := transport.Connect(ctx); err != nil {
-		t.Fatalf("Connect: %v", err); return
+		t.Fatalf("Connect: %v", err)
+		return
 	}
 	defer transport.Close() //nolint:errcheck
 

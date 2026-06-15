@@ -120,7 +120,8 @@ func TestPreToolShellHooksPatternAndConditionFiltering(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			results, err := RunPreToolHooks(context.Background(), &ShellHookConfig{PreToolHooks: tc.hooks}, tc.toolName, tc.input)
 			if err != nil {
-				t.Fatalf("RunPreToolHooks returned error: %v", err); return
+				t.Fatalf("RunPreToolHooks returned error: %v", err)
+				return
 			}
 			var got []string
 			for _, result := range results {
@@ -222,7 +223,8 @@ func TestAsyncPreToolShellHookFiresAndDoesNotContributeResult(t *testing.T) {
 
 	results, err := RunPreToolHooks(context.Background(), config, "Bash", map[string]any{"command": "pwd"})
 	if err != nil {
-		t.Fatalf("RunPreToolHooks returned error: %v", err); return
+		t.Fatalf("RunPreToolHooks returned error: %v", err)
+		return
 	}
 	if len(results) != 0 {
 		t.Fatalf("async hook contributed %d result(s), want none", len(results))
@@ -242,7 +244,7 @@ func TestHookStatusEmitterInvokedAroundShellHook(t *testing.T) {
 	defer func() { HookStatusEmitter = previous }()
 
 	var events []string
-	HookStatusEmitter = func(hookCommand string, statusMessage string, phase string) {
+	HookStatusEmitter = func(hookCommand, statusMessage, phase string) {
 		events = append(events, fmt.Sprintf("%s|%s|%s", hookCommand, statusMessage, phase))
 	}
 
@@ -253,7 +255,8 @@ func TestHookStatusEmitterInvokedAroundShellHook(t *testing.T) {
 	}
 	_, err := RunPreToolHooks(context.Background(), &ShellHookConfig{PreToolHooks: []ShellHook{hook}}, "Bash", map[string]any{"command": "pwd"})
 	if err != nil {
-		t.Fatalf("RunPreToolHooks returned error: %v", err); return
+		t.Fatalf("RunPreToolHooks returned error: %v", err)
+		return
 	}
 
 	want := []string{
@@ -332,10 +335,10 @@ func TestLifecycleHookAggregation(t *testing.T) {
 	}
 
 	var observed []string
-	executor.RegisterSessionEnd(func(_ context.Context, sessionID string, reason string) {
+	executor.RegisterSessionEnd(func(_ context.Context, sessionID, reason string) {
 		observed = append(observed, "sessionEnd:"+sessionID+":"+reason)
 	})
-	executor.RegisterNotification(func(_ context.Context, level string, message string, data map[string]any) {
+	executor.RegisterNotification(func(_ context.Context, level, message string, data map[string]any) {
 		observed = append(observed, fmt.Sprintf("notification:%s:%s:%v", level, message, data["code"]))
 	})
 	executor.RegisterTurnEnd(func(_ context.Context, turnNumber int, assistantMessage string) {
@@ -369,7 +372,8 @@ func TestStopHooksExtractMemoriesAndContinueOnToolError(t *testing.T) {
 		FinalResponse: "There are remaining next steps after that.",
 	})
 	if err != nil {
-		t.Fatalf("RunStopHooks returned error: %v", err); return
+		t.Fatalf("RunStopHooks returned error: %v", err)
+		return
 	}
 	if !result.ShouldContinue {
 		t.Fatal("ShouldContinue = false, want tool error retry")

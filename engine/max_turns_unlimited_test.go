@@ -101,7 +101,8 @@ func TestBuiltInSubagentsDefaultUnlimitedAndExceedOldCaps(t *testing.T) {
 				SubagentType: agentType,
 			})
 			if err != nil {
-				t.Fatalf("ExecuteAgent: %v", err); return
+				t.Fatalf("ExecuteAgent: %v", err)
+				return
 			}
 			if result.TurnCount != 102 || result.Result != "deterministic final response" {
 				t.Fatalf("result = %#v", result)
@@ -113,14 +114,16 @@ func TestBuiltInSubagentsDefaultUnlimitedAndExceedOldCaps(t *testing.T) {
 func TestSubagentNegativeMaxTurnsRejected(t *testing.T) {
 	exec := &SubAgentExecutor{}
 	if _, err := exec.ExecuteAgent(context.Background(), tools.AgentExecOptions{Task: "x", MaxTurns: -1}); err == nil {
-		t.Fatal("negative max turns was accepted"); return
+		t.Fatal("negative max turns was accepted")
+		return
 	}
 }
 
 func TestNewQueryEngineNegativeMaxTurnsRejected(t *testing.T) {
 	defer func() {
 		if recover() == nil {
-			t.Fatal("negative MaxTurns did not panic"); return
+			t.Fatal("negative MaxTurns did not panic")
+			return
 		}
 	}()
 	_ = NewQueryEngine(QueryEngineConfig{MaxTurns: -1})

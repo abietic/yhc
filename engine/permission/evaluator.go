@@ -336,4 +336,3 @@ func actionPriority(a PermissionAction) int {
 		return 0
 	}
 }
-

@@ -49,7 +49,7 @@ type NormalizedResult struct {
 //   - toolResultStorage.ts (persistence and truncation)
 //   - toolErrors.ts (error formatting)
 //   - toolExecution.ts (empty result handling)
-func NormalizeToolResult(toolName string, result string, isError bool, cfg ...ResultNormalizationConfig) NormalizedResult {
+func NormalizeToolResult(toolName, result string, isError bool, cfg ...ResultNormalizationConfig) NormalizedResult {
 	config := DefaultResultNormalizationConfig()
 	if len(cfg) > 0 {
 		config = cfg[0]
@@ -96,7 +96,7 @@ func NormalizeToolResult(toolName string, result string, isError bool, cfg ...Re
 
 // normalizeErrorResult formats an error result with truncation for long errors.
 // Mirrors TS utils/toolErrors.ts formatError().
-func normalizeErrorResult(toolName string, errMsg string, originalSize int, config ResultNormalizationConfig) NormalizedResult {
+func normalizeErrorResult(_, errMsg string, originalSize int, _ ResultNormalizationConfig) NormalizedResult {
 	// Error-specific limit: 10000 chars with head/tail of 5000 each.
 	// Mirrors TS MAX_ERROR_LENGTH / halfToolErrorLength.
 	const maxErrorLength = 10000
@@ -150,6 +150,6 @@ func normalizeTruncatedResult(result string, originalSize int, config ResultNorm
 
 // NormalizeToolError is a convenience wrapper for normalizing error-only results.
 // It delegates to NormalizeToolResult with isError=true.
-func NormalizeToolError(toolName string, errMsg string, cfg ...ResultNormalizationConfig) NormalizedResult {
+func NormalizeToolError(toolName, errMsg string, cfg ...ResultNormalizationConfig) NormalizedResult {
 	return NormalizeToolResult(toolName, errMsg, true, cfg...)
 }

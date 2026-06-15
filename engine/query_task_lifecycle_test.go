@@ -47,7 +47,7 @@ func TestQueryEmitsTaskLifecycleEventsAfterTaskToolExecution(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			if toolName != "TaskCreate" {
 				t.Fatalf("unexpected tool: %s", toolName)
 			}
@@ -89,7 +89,7 @@ func TestQueryEngineAppStateTasksTrackLocalTaskLifecycle(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			task := manager.Create("Add tests", "", "Writing tests", nil)
 			return "Task #" + task.ID + " created successfully: " + task.Subject, nil
 		},

@@ -702,7 +702,7 @@ func permissionToolTitle(toolName string) string {
 }
 
 // buildPromptOptions constructs the list of selectable options.
-func buildPromptOptions(toolName, sessionScope string) []PermissionPromptOption {
+func buildPromptOptions(_, sessionScope string) []PermissionPromptOption {
 	opts := []PermissionPromptOption{
 		{Label: "Allow Once", Shortcut: "a", Response: PermissionAllow},
 	}

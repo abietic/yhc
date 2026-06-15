@@ -30,7 +30,8 @@ func TestPlanModeToolTransitionsCurrentAndFutureState(t *testing.T) {
 
 	enter := executeToolCall(context.Background(), params, nil, toolCtx, toolCall("enter", "EnterPlanMode"), nil)
 	if enter.ContextModifier == nil {
-		t.Fatal("EnterPlanMode did not return a context modifier"); return
+		t.Fatal("EnterPlanMode did not return a context modifier")
+		return
 	}
 	toolCtx = enter.ContextModifier(toolCtx)
 	if !toolCtx.PlanMode || toolCtx.Options.PermissionMode != permission.ModePlan || eng.PermissionMode() != permission.ModePlan {
@@ -39,12 +40,14 @@ func TestPlanModeToolTransitionsCurrentAndFutureState(t *testing.T) {
 
 	blockedWrite := executeToolCall(context.Background(), params, nil, toolCtx, toolCallWithArgs("blocked", "Write", `{"file_path":"blocked.txt","content":"blocked"}`), nil)
 	if blockedWrite == nil || blockedWrite.Result == nil || !blockedWrite.Result.Extra["is_error"].(bool) {
-		t.Fatal("Write should be blocked while the active turn is in plan mode"); return
+		t.Fatal("Write should be blocked while the active turn is in plan mode")
+		return
 	}
 
 	exit := executeToolCall(context.Background(), params, nil, toolCtx, toolCall("exit", "ExitPlanMode"), nil)
 	if exit.ContextModifier == nil {
-		t.Fatal("approved ExitPlanMode did not return a context modifier"); return
+		t.Fatal("approved ExitPlanMode did not return a context modifier")
+		return
 	}
 	toolCtx = exit.ContextModifier(toolCtx)
 	if toolCtx.PlanMode || toolCtx.Options.PermissionMode != permission.ModeDefault || eng.PermissionMode() != permission.ModeDefault {
@@ -76,7 +79,8 @@ func TestDeniedExitPlanModeKeepsPlanMode(t *testing.T) {
 
 	outcome := executeToolCall(context.Background(), params, nil, toolCtx, toolCall("exit", "ExitPlanMode"), nil)
 	if outcome.ContextModifier != nil {
-		t.Fatal("denied ExitPlanMode must not transition mode"); return
+		t.Fatal("denied ExitPlanMode must not transition mode")
+		return
 	}
 	if !toolCtx.PlanMode || eng.PermissionMode() != permission.ModePlan {
 		t.Fatalf("denied exit changed mode: ctx=%v engine=%q", toolCtx.PlanMode, eng.PermissionMode())

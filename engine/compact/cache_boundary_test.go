@@ -125,14 +125,16 @@ func TestFindCacheSafeSplitPointsTooFewMessages(t *testing.T) {
 	}
 	splits := FindCacheSafeSplitPoints(messages, 0.5)
 	if splits != nil {
-		t.Fatalf("expected nil for single message, got %v", splits); return
+		t.Fatalf("expected nil for single message, got %v", splits)
+		return
 	}
 }
 
 func TestFindCacheSafeSplitPointsEmptyHistory(t *testing.T) {
 	splits := FindCacheSafeSplitPoints(nil, 0.5)
 	if splits != nil {
-		t.Fatalf("expected nil for nil messages, got %v", splits); return
+		t.Fatalf("expected nil for nil messages, got %v", splits)
+		return
 	}
 }
 
@@ -146,7 +148,8 @@ func TestFindCacheSafeSplitPointsSingleGroup(t *testing.T) {
 	}
 	splits := FindCacheSafeSplitPoints(messages, 0.5)
 	if splits != nil {
-		t.Fatalf("expected nil for single group, got %v", splits); return
+		t.Fatalf("expected nil for single group, got %v", splits)
+		return
 	}
 }
 
@@ -161,12 +164,14 @@ func TestFindCacheSafeSplitPointsRatioClamping(t *testing.T) {
 	// Extreme ratios should be clamped and still produce valid results
 	splits1 := FindCacheSafeSplitPoints(messages, 0.0)
 	if splits1 == nil {
-		t.Fatal("expected split points even with ratio 0 (clamped to 0.2)"); return
+		t.Fatal("expected split points even with ratio 0 (clamped to 0.2)")
+		return
 	}
 
 	splits2 := FindCacheSafeSplitPoints(messages, 1.0)
 	if splits2 == nil {
-		t.Fatal("expected split points even with ratio 1.0 (clamped to 0.9)"); return
+		t.Fatal("expected split points even with ratio 1.0 (clamped to 0.9)")
+		return
 	}
 }
 
@@ -187,7 +192,8 @@ func TestFindCacheSafeSplitPointsAllToolCalls(t *testing.T) {
 
 	splits := FindCacheSafeSplitPoints(messages, 0.5)
 	if splits == nil {
-		t.Fatal("expected split points for multi-round tool conversation"); return
+		t.Fatal("expected split points for multi-round tool conversation")
+		return
 	}
 
 	// Validate that all returned splits are actually safe

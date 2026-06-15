@@ -47,7 +47,7 @@ func TestQueryHookStopPreventsContinuation(t *testing.T) {
 	maxTurns := 5
 
 	hookExec := hooks.NewExecutor()
-	hookExec.RegisterStop(func(messagesForQuery []*schema.Message, assistantMessages []*schema.Message, stopHookActive bool) *hooks.StopHookResult {
+	hookExec.RegisterStop(func(messagesForQuery, assistantMessages []*schema.Message, stopHookActive bool) *hooks.StopHookResult {
 		return &hooks.StopHookResult{PreventContinuation: true}
 	})
 
@@ -58,7 +58,7 @@ func TestQueryHookStopPreventsContinuation(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
 		HookExecutor: hookExec,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "content", nil
 		},
 	})
@@ -76,7 +76,7 @@ func TestQueryHookStoppedFromToolOutcomePreventContinuation(t *testing.T) {
 	mdl := &singleToolCallModel{toolName: "Bash", args: `{"command":"echo"}`}
 
 	hookExec := hooks.NewExecutor()
-	hookExec.RegisterPostTool(func(ctx context.Context, toolName string, toolUseID string, input map[string]any, result string) *hooks.PostToolHookResult {
+	hookExec.RegisterPostTool(func(ctx context.Context, toolName, toolUseID string, input map[string]any, result string) *hooks.PostToolHookResult {
 		return &hooks.PostToolHookResult{PreventContinuation: true}
 	})
 
@@ -87,7 +87,7 @@ func TestQueryHookStoppedFromToolOutcomePreventContinuation(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
 		HookExecutor: hookExec,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "ok", nil
 		},
 	})
@@ -120,7 +120,7 @@ func TestQueryQueueDrainInjectsCommandsBetweenTurns(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
 		QueueManager: qm,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "ok", nil
 		},
 	}, func(evt QueryEvent) {
@@ -173,7 +173,7 @@ func TestQueryQueueDrainMainThreadOnly(t *testing.T) {
 		ToolUseContext: &ToolUseContext{
 			AgentID: "sub-agent-1",
 		},
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "ok", nil
 		},
 	}, func(evt QueryEvent) {
@@ -234,7 +234,7 @@ func TestQueryTurnCountIncrementsProperly(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "content", nil
 		},
 	})
@@ -261,7 +261,7 @@ func TestQueryStreamRequestStartEmittedEveryTurn(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "ok", nil
 		},
 	}, func(evt QueryEvent) {

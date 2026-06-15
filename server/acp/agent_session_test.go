@@ -26,10 +26,12 @@ func TestACP_ResumeSession(t *testing.T) {
 		{Role: schema.User, Content: "previous user message"},
 		{Role: schema.Assistant, Content: "previous assistant response"},
 	}, nil); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := recorder.Flush(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	mockModel := &mockChatModel{
@@ -47,7 +49,8 @@ func TestACP_ResumeSession(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	agent.mockModel = mockModel
 
@@ -73,7 +76,8 @@ func TestACP_ResumeSession(t *testing.T) {
 		ClientCapabilities: acpsdk.ClientCapabilities{},
 	})
 	if err != nil {
-		t.Fatalf("Initialize: %v", err); return
+		t.Fatalf("Initialize: %v", err)
+		return
 	}
 
 	// Resume session
@@ -82,7 +86,8 @@ func TestACP_ResumeSession(t *testing.T) {
 		Cwd:       cwd,
 	})
 	if err != nil {
-		t.Fatalf("ResumeSession: %v", err); return
+		t.Fatalf("ResumeSession: %v", err)
+		return
 	}
 
 	// Verify the session is now in the active sessions map.
@@ -93,7 +98,8 @@ func TestACP_ResumeSession(t *testing.T) {
 		t.Fatal("expected session to be in active sessions after resume")
 	}
 	if sess.Engine == nil {
-		t.Fatal("expected engine to be created for resumed session"); return
+		t.Fatal("expected engine to be created for resumed session")
+		return
 	}
 
 	// Verify the session has loaded the previous messages.
@@ -123,13 +129,15 @@ func TestACP_ResumeSession_AlreadyActive(t *testing.T) {
 		ClientCapabilities: acpsdk.ClientCapabilities{},
 	})
 	if err != nil {
-		t.Fatalf("Initialize: %v", err); return
+		t.Fatalf("Initialize: %v", err)
+		return
 	}
 
 	// Create a session first
 	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatalf("NewSession: %v", err); return
+		t.Fatalf("NewSession: %v", err)
+		return
 	}
 
 	// Resume the same session should succeed (idempotent)
@@ -138,7 +146,8 @@ func TestACP_ResumeSession_AlreadyActive(t *testing.T) {
 		Cwd:       t.TempDir(),
 	})
 	if err != nil {
-		t.Fatalf("ResumeSession on active session should not error: %v", err); return
+		t.Fatalf("ResumeSession on active session should not error: %v", err)
+		return
 	}
 }
 
@@ -153,10 +162,12 @@ func TestACP_LoadSession(t *testing.T) {
 		{Role: schema.User, Content: "load test prompt"},
 		{Role: schema.Assistant, Content: "load test response"},
 	}, nil); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := recorder.Flush(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	mockModel := &mockChatModel{
@@ -174,7 +185,8 @@ func TestACP_LoadSession(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	agent.mockModel = mockModel
 
@@ -188,7 +200,8 @@ func TestACP_LoadSession(t *testing.T) {
 		McpServers: []acpsdk.McpServer{},
 	})
 	if err != nil {
-		t.Fatalf("LoadSession: %v", err); return
+		t.Fatalf("LoadSession: %v", err)
+		return
 	}
 
 	// Verify the session is now in active sessions.
@@ -217,10 +230,12 @@ func TestACP_DeleteSession(t *testing.T) {
 		{Role: schema.User, Content: "delete test prompt"},
 		{Role: schema.Assistant, Content: "delete test response"},
 	}, nil); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := recorder.Flush(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	mockModel := &mockChatModel{
@@ -238,7 +253,8 @@ func TestACP_DeleteSession(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	agent.mockModel = mockModel
 
@@ -252,7 +268,8 @@ func TestACP_DeleteSession(t *testing.T) {
 		McpServers: []acpsdk.McpServer{},
 	})
 	if err != nil {
-		t.Fatalf("LoadSession: %v", err); return
+		t.Fatalf("LoadSession: %v", err)
+		return
 	}
 
 	// Verify it's active.
@@ -268,7 +285,8 @@ func TestACP_DeleteSession(t *testing.T) {
 		SessionId: acpsdk.SessionId(deleteSessionID),
 	})
 	if err != nil {
-		t.Fatalf("DeleteSession: %v", err); return
+		t.Fatalf("DeleteSession: %v", err)
+		return
 	}
 
 	// Verify it's removed from active sessions.
@@ -282,7 +300,8 @@ func TestACP_DeleteSession(t *testing.T) {
 	// Verify the transcript file is gone.
 	transcriptFile := filepath.Join(transcriptDir, deleteSessionID+".jsonl")
 	if _, err := filepath.Glob(transcriptFile); err != nil {
-		t.Fatalf("Glob: %v", err); return
+		t.Fatalf("Glob: %v", err)
+		return
 	}
 }
 
@@ -295,7 +314,8 @@ func TestACP_DeleteSession_NonExistent(t *testing.T) {
 		YoloMode:     true,
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	agent.mockModel = &mockChatModel{}
 
@@ -307,7 +327,8 @@ func TestACP_DeleteSession_NonExistent(t *testing.T) {
 		SessionId: "does-not-exist",
 	})
 	if err != nil {
-		t.Fatalf("DeleteSession on non-existent should not error: %v", err); return
+		t.Fatalf("DeleteSession on non-existent should not error: %v", err)
+		return
 	}
 }
 
@@ -328,7 +349,8 @@ func TestACP_InitializeCapabilities(t *testing.T) {
 		ClientCapabilities: acpsdk.ClientCapabilities{},
 	})
 	if err != nil {
-		t.Fatalf("Initialize: %v", err); return
+		t.Fatalf("Initialize: %v", err)
+		return
 	}
 
 	// Verify capabilities advertise session support.
@@ -366,12 +388,14 @@ func TestACP_PromptResponse_IncludesMetadata(t *testing.T) {
 		ClientCapabilities: acpsdk.ClientCapabilities{},
 	})
 	if err != nil {
-		t.Fatalf("Initialize: %v", err); return
+		t.Fatalf("Initialize: %v", err)
+		return
 	}
 
 	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatalf("NewSession: %v", err); return
+		t.Fatalf("NewSession: %v", err)
+		return
 	}
 
 	resp, err := conn.Prompt(ctx, acpsdk.PromptRequest{
@@ -379,7 +403,8 @@ func TestACP_PromptResponse_IncludesMetadata(t *testing.T) {
 		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("hello")},
 	})
 	if err != nil {
-		t.Fatalf("Prompt: %v", err); return
+		t.Fatalf("Prompt: %v", err)
+		return
 	}
 
 	if resp.StopReason != acpsdk.StopReasonEndTurn {
@@ -388,12 +413,14 @@ func TestACP_PromptResponse_IncludesMetadata(t *testing.T) {
 
 	// Verify Usage is populated.
 	if resp.Usage == nil {
-		t.Fatal("expected Usage to be non-nil in PromptResponse"); return
+		t.Fatal("expected Usage to be non-nil in PromptResponse")
+		return
 	}
 
 	// Verify Meta has model info.
 	if resp.Meta == nil {
-		t.Fatal("expected Meta to be non-nil in PromptResponse"); return
+		t.Fatal("expected Meta to be non-nil in PromptResponse")
+		return
 	}
 	if _, ok := resp.Meta["model"]; !ok {
 		t.Error("expected Meta to contain 'model' key")
@@ -433,7 +460,8 @@ func TestACP_PermissionTimeout(t *testing.T) {
 		CWD:          t.TempDir(),
 	})
 	if err != nil {
-		t.Fatalf("NewAgent: %v", err); return
+		t.Fatalf("NewAgent: %v", err)
+		return
 	}
 	agent.mockModel = mockModel
 	agent.permissionTimeout = 100 * time.Millisecond // very short timeout
@@ -460,12 +488,14 @@ func TestACP_PermissionTimeout(t *testing.T) {
 		ClientCapabilities: acpsdk.ClientCapabilities{},
 	})
 	if err != nil {
-		t.Fatalf("Initialize: %v", err); return
+		t.Fatalf("Initialize: %v", err)
+		return
 	}
 
 	sess, err := clientConn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatalf("NewSession: %v", err); return
+		t.Fatalf("NewSession: %v", err)
+		return
 	}
 
 	// Prompt should not deadlock — the permission timeout should kick in.
@@ -474,7 +504,8 @@ func TestACP_PermissionTimeout(t *testing.T) {
 		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("do something requiring permission")},
 	})
 	if err != nil {
-		t.Fatalf("Prompt should complete even with permission timeout: %v", err); return
+		t.Fatalf("Prompt should complete even with permission timeout: %v", err)
+		return
 	}
 }
 
@@ -544,7 +575,8 @@ func TestACP_CancelAcknowledgment(t *testing.T) {
 		CWD:          t.TempDir(),
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	agent.mockModel = blockingModel
 
@@ -569,12 +601,14 @@ func TestACP_CancelAcknowledgment(t *testing.T) {
 		ClientCapabilities: acpsdk.ClientCapabilities{},
 	})
 	if err != nil {
-		t.Fatalf("Initialize: %v", err); return
+		t.Fatalf("Initialize: %v", err)
+		return
 	}
 
 	sess, err := clientConn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatalf("NewSession: %v", err); return
+		t.Fatalf("NewSession: %v", err)
+		return
 	}
 
 	// Start prompt in goroutine.
@@ -601,7 +635,8 @@ func TestACP_CancelAcknowledgment(t *testing.T) {
 	// Cancel the prompt.
 	err = clientConn.Cancel(ctx, acpsdk.CancelNotification{SessionId: sess.SessionId})
 	if err != nil {
-		t.Fatalf("Cancel: %v", err); return
+		t.Fatalf("Cancel: %v", err)
+		return
 	}
 
 	// Prompt should finish.
@@ -645,12 +680,14 @@ func TestACP_EventStreaming_ToolCallLifecycle(t *testing.T) {
 		ClientCapabilities: acpsdk.ClientCapabilities{},
 	})
 	if err != nil {
-		t.Fatalf("Initialize: %v", err); return
+		t.Fatalf("Initialize: %v", err)
+		return
 	}
 
 	sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatalf("NewSession: %v", err); return
+		t.Fatalf("NewSession: %v", err)
+		return
 	}
 
 	_, err = conn.Prompt(ctx, acpsdk.PromptRequest{
@@ -658,7 +695,8 @@ func TestACP_EventStreaming_ToolCallLifecycle(t *testing.T) {
 		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("read file")},
 	})
 	if err != nil {
-		t.Fatalf("Prompt: %v", err); return
+		t.Fatalf("Prompt: %v", err)
+		return
 	}
 
 	updates := client.getUpdates()
@@ -707,7 +745,8 @@ func TestACP_SessionCreatedAt(t *testing.T) {
 		CWD:          t.TempDir(),
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	agent.mockModel = mockModel
 
@@ -717,7 +756,8 @@ func TestACP_SessionCreatedAt(t *testing.T) {
 	before := time.Now()
 	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	after := time.Now()
 
@@ -726,7 +766,8 @@ func TestACP_SessionCreatedAt(t *testing.T) {
 	agent.mu.Unlock()
 
 	if sess == nil {
-		t.Fatal("session should exist"); return
+		t.Fatal("session should exist")
+		return
 	}
 	if sess.CreatedAt.Before(before) || sess.CreatedAt.After(after) {
 		t.Fatalf("session CreatedAt %v not between %v and %v", sess.CreatedAt, before, after)
@@ -750,7 +791,8 @@ func TestACP_DisconnectedClient_NoBlock(t *testing.T) {
 		CWD:          t.TempDir(),
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	agent.mockModel = mockModel
 	// No connection set — simulates disconnected client.
@@ -761,7 +803,8 @@ func TestACP_DisconnectedClient_NoBlock(t *testing.T) {
 
 	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Prompt should complete even without a connection.
@@ -770,7 +813,8 @@ func TestACP_DisconnectedClient_NoBlock(t *testing.T) {
 		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("hello")},
 	})
 	if err != nil {
-		t.Fatalf("Prompt with nil conn should not error: %v", err); return
+		t.Fatalf("Prompt with nil conn should not error: %v", err)
+		return
 	}
 	if resp.StopReason != acpsdk.StopReasonEndTurn {
 		t.Fatalf("expected end_turn, got %q", resp.StopReason)
@@ -797,7 +841,8 @@ func TestACP_ConcurrentSessionAccess(t *testing.T) {
 		CWD:          t.TempDir(),
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	agent.mockModel = mockModel
 

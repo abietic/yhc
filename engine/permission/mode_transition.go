@@ -7,9 +7,9 @@ import (
 
 // ModeTransitionError is returned when a mode transition is invalid.
 type ModeTransitionError struct {
-	From    Mode
-	To      Mode
-	Reason  string
+	From   Mode
+	To     Mode
+	Reason string
 }
 
 func (e *ModeTransitionError) Error() string {

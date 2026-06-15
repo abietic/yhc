@@ -30,7 +30,8 @@ func TestParity_SessionLifecycle_CreateAndClose(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	agent.mockModel = &mockChatModel{responses: nil}
 
@@ -39,7 +40,8 @@ func TestParity_SessionLifecycle_CreateAndClose(t *testing.T) {
 	// Create a new session
 	resp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{})
 	if err != nil {
-		t.Fatalf("NewSession: %v", err); return
+		t.Fatalf("NewSession: %v", err)
+		return
 	}
 	if resp.SessionId == "" {
 		t.Fatal("expected non-empty session ID")
@@ -56,7 +58,8 @@ func TestParity_SessionLifecycle_CreateAndClose(t *testing.T) {
 	// Close the session
 	_, err = agent.CloseSession(ctx, acpsdk.CloseSessionRequest{SessionId: resp.SessionId})
 	if err != nil {
-		t.Fatalf("CloseSession: %v", err); return
+		t.Fatalf("CloseSession: %v", err)
+		return
 	}
 
 	// Verify session is removed
@@ -80,7 +83,8 @@ func TestParity_SessionLifecycle_MultipleSessions(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	agent.mockModel = &mockChatModel{responses: nil}
 
@@ -89,11 +93,13 @@ func TestParity_SessionLifecycle_MultipleSessions(t *testing.T) {
 	// Create two sessions
 	resp1, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	resp2, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	if resp1.SessionId == resp2.SessionId {
@@ -261,7 +267,8 @@ func TestParity_Migration_ExportImport(t *testing.T) {
 		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	agent.mockModel = &mockChatModel{responses: nil}
 	ctx := context.Background()
@@ -269,13 +276,15 @@ func TestParity_Migration_ExportImport(t *testing.T) {
 	// Create a session
 	resp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Export
 	token, err := agent.ExportSession(ctx, resp.SessionId)
 	if err != nil {
-		t.Fatalf("ExportSession: %v", err); return
+		t.Fatalf("ExportSession: %v", err)
+		return
 	}
 	if token.SessionID != string(resp.SessionId) {
 		t.Errorf("expected session ID %q in token, got %q", resp.SessionId, token.SessionID)
@@ -298,7 +307,8 @@ func TestParity_Migration_ExportImport(t *testing.T) {
 	// Import
 	err = agent2.ImportSession(ctx, token)
 	if err != nil {
-		t.Fatalf("ImportSession: %v", err); return
+		t.Fatalf("ImportSession: %v", err)
+		return
 	}
 
 	// Verify session exists in agent2
@@ -334,7 +344,8 @@ func TestParity_Migration_ChecksumMismatchRejected(t *testing.T) {
 
 	err := agent.ImportSession(ctx, token)
 	if err == nil {
-		t.Fatal("expected error for checksum mismatch"); return
+		t.Fatal("expected error for checksum mismatch")
+		return
 	}
 	if err.Error() != "migration token checksum mismatch" {
 		t.Errorf("unexpected error: %v", err)
@@ -364,7 +375,8 @@ func TestParity_Migration_ConflictDetection(t *testing.T) {
 	// Try to import into the same agent (conflict)
 	err := agent.ImportSession(ctx, token)
 	if err == nil {
-		t.Fatal("expected conflict error"); return
+		t.Fatal("expected conflict error")
+		return
 	}
 	var conflictErr *SessionConflictError
 	if _, ok := err.(*SessionConflictError); !ok {
@@ -420,7 +432,8 @@ func TestParity_ProtocolErrors_MalformedRequest(t *testing.T) {
 	// Test extension method with invalid JSON
 	_, err := agent.HandleExtensionMethod(ctx, "_session/export", json.RawMessage(`{invalid`))
 	if err == nil {
-		t.Fatal("expected error for malformed JSON"); return
+		t.Fatal("expected error for malformed JSON")
+		return
 	}
 	protErr, ok := err.(*ProtocolError)
 	if !ok {
@@ -447,7 +460,8 @@ func TestParity_ProtocolErrors_UnknownMethod(t *testing.T) {
 
 	_, err := agent.HandleExtensionMethod(ctx, "_session/nonexistent", json.RawMessage(`{}`))
 	if err == nil {
-		t.Fatal("expected error for unknown method"); return
+		t.Fatal("expected error for unknown method")
+		return
 	}
 }
 

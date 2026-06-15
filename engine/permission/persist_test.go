@@ -13,18 +13,21 @@ func TestPersistRulesToNewFile(t *testing.T) {
 
 	err := addRulesToSettingsFile(filePath, []string{"Bash(npm *)", "Read"}, ActionAllow)
 	if err != nil {
-		t.Fatalf("addRulesToSettingsFile: %v", err); return
+		t.Fatalf("addRulesToSettingsFile: %v", err)
+		return
 	}
 
 	// Verify file contents.
 	data, err := os.ReadFile(filePath)
 	if err != nil {
-		t.Fatalf("ReadFile: %v", err); return
+		t.Fatalf("ReadFile: %v", err)
+		return
 	}
 
 	var settings map[string]any
 	if err := json.Unmarshal(data, &settings); err != nil {
-		t.Fatalf("Unmarshal: %v", err); return
+		t.Fatalf("Unmarshal: %v", err)
+		return
 	}
 
 	perms, ok := settings["permissions"].(map[string]any)
@@ -57,7 +60,8 @@ func TestPersistRulesToExistingFile(t *testing.T) {
 
 	err := addRulesToSettingsFile(filePath, []string{"Bash(go test *)"}, ActionAllow)
 	if err != nil {
-		t.Fatalf("addRulesToSettingsFile: %v", err); return
+		t.Fatalf("addRulesToSettingsFile: %v", err)
+		return
 	}
 
 	// Read back and verify.
@@ -87,13 +91,15 @@ func TestPersistDuplicateRule(t *testing.T) {
 	// Add a rule.
 	err := addRulesToSettingsFile(filePath, []string{"Bash(npm *)"}, ActionAllow)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Add the same rule again.
 	err = addRulesToSettingsFile(filePath, []string{"Bash(npm *)"}, ActionAllow)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Should still have only one.
@@ -114,13 +120,15 @@ func TestRemoveRules(t *testing.T) {
 	// Seed with rules.
 	err := addRulesToSettingsFile(filePath, []string{"Bash(npm *)", "Read", "Edit"}, ActionAllow)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Remove one rule.
 	err = removeRulesFromSettingsFile(filePath, []string{"Read"}, ActionAllow)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	data, _ := os.ReadFile(filePath)

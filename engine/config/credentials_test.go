@@ -21,13 +21,15 @@ func TestCredentialStore_EncryptDecryptRoundTrip(t *testing.T) {
 
 	// Save to disk.
 	if err := store.Save(); err != nil {
-		t.Fatalf("Save() error: %v", err); return
+		t.Fatalf("Save() error: %v", err)
+		return
 	}
 
 	// Verify the file exists and is not plaintext.
 	data, err := os.ReadFile(storePath)
 	if err != nil {
-		t.Fatalf("reading store file: %v", err); return
+		t.Fatalf("reading store file: %v", err)
+		return
 	}
 	if len(data) == 0 {
 		t.Fatal("store file is empty")
@@ -42,7 +44,8 @@ func TestCredentialStore_EncryptDecryptRoundTrip(t *testing.T) {
 	// Load into a new store instance.
 	store2 := NewCredentialStoreWithPath(storePath, passphrase)
 	if err := store2.Load(); err != nil {
-		t.Fatalf("Load() error: %v", err); return
+		t.Fatalf("Load() error: %v", err)
+		return
 	}
 
 	// Verify all credentials round-tripped correctly.
@@ -82,14 +85,16 @@ func TestCredentialStore_WrongPassphrase(t *testing.T) {
 	store := NewCredentialStoreWithPath(storePath, "correct-passphrase")
 	store.Set(model.ProviderOpenAI, "sk-secret")
 	if err := store.Save(); err != nil {
-		t.Fatalf("Save() error: %v", err); return
+		t.Fatalf("Save() error: %v", err)
+		return
 	}
 
 	// Try to load with wrong passphrase.
 	store2 := NewCredentialStoreWithPath(storePath, "wrong-passphrase")
 	err := store2.Load()
 	if err == nil {
-		t.Fatal("expected error when loading with wrong passphrase"); return
+		t.Fatal("expected error when loading with wrong passphrase")
+		return
 	}
 }
 
@@ -101,7 +106,8 @@ func TestCredentialStore_NonExistentFile(t *testing.T) {
 	err := store.Load()
 	// Should succeed (empty store) when file doesn't exist.
 	if err != nil {
-		t.Fatalf("Load() should return nil for nonexistent file, got: %v", err); return
+		t.Fatalf("Load() should return nil for nonexistent file, got: %v", err)
+		return
 	}
 	if !store.IsLoaded() {
 		t.Error("expected IsLoaded() = true after loading nonexistent file")
@@ -117,7 +123,8 @@ func TestCredentialStore_EmptyPassphrase(t *testing.T) {
 
 	err := store.Save()
 	if err == nil {
-		t.Fatal("expected error when saving with empty passphrase"); return
+		t.Fatal("expected error when saving with empty passphrase")
+		return
 	}
 }
 
@@ -201,7 +208,7 @@ func TestEncryptDecrypt_DataIntegrity(t *testing.T) {
 		"",
 		"short",
 		"medium length test data for encryption verification",
-		string(make([]byte, 1024)), // 1KB
+		string(make([]byte, 1024)),  // 1KB
 		string(make([]byte, 10240)), // 10KB
 	}
 
@@ -209,12 +216,14 @@ func TestEncryptDecrypt_DataIntegrity(t *testing.T) {
 	for i, plaintext := range testCases {
 		encrypted, err := encryptData([]byte(plaintext), passphrase)
 		if err != nil {
-			t.Fatalf("case %d: encryptData error: %v", i, err); return
+			t.Fatalf("case %d: encryptData error: %v", i, err)
+			return
 		}
 
 		decrypted, err := decryptData(encrypted, passphrase)
 		if err != nil {
-			t.Fatalf("case %d: decryptData error: %v", i, err); return
+			t.Fatalf("case %d: decryptData error: %v", i, err)
+			return
 		}
 
 		if string(decrypted) != plaintext {
@@ -230,11 +239,13 @@ func TestEncryptDecrypt_DifferentCiphertextsPerCall(t *testing.T) {
 
 	ct1, err := encryptData(plaintext, passphrase)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	ct2, err := encryptData(plaintext, passphrase)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	if string(ct1) == string(ct2) {

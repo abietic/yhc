@@ -7,13 +7,15 @@ import (
 	"testing"
 )
 
-func writeSkill(t *testing.T, path string, content string) {
+func writeSkill(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 }
 
@@ -34,7 +36,8 @@ Review with focus on {{focus}}.
 
 	skill, err := ParseSkillFile(path)
 	if err != nil {
-		t.Fatalf("ParseSkillFile failed: %v", err); return
+		t.Fatalf("ParseSkillFile failed: %v", err)
+		return
 	}
 	if skill.Name != "code-review" || skill.Description != "Review code changes" {
 		t.Fatalf("unexpected skill metadata: %#v", skill)
@@ -53,7 +56,8 @@ Review with focus on {{focus}}.
 	writeSkill(t, noFrontmatter, "Plain body")
 	plain, err := ParseSkillFile(noFrontmatter)
 	if err != nil {
-		t.Fatalf("ParseSkillFile without frontmatter failed: %v", err); return
+		t.Fatalf("ParseSkillFile without frontmatter failed: %v", err)
+		return
 	}
 	if plain.Name != "plain" || plain.Content != "Plain body" {
 		t.Fatalf("unexpected fallback skill: %#v", plain)
@@ -78,7 +82,8 @@ Run {{mode}} checks for {{target}} and {{extra}}.
 
 	registry := NewSkillRegistry()
 	if err := registry.LoadFromDirectory(dir); err != nil {
-		t.Fatalf("LoadFromDirectory failed: %v", err); return
+		t.Fatalf("LoadFromDirectory failed: %v", err)
+		return
 	}
 	if _, ok := registry.Get("bad"); ok {
 		t.Fatal("malformed skill should be skipped")
@@ -88,11 +93,13 @@ Run {{mode}} checks for {{target}} and {{extra}}.
 		t.Fatalf("unexpected search results: %#v", found)
 	}
 	if _, err := registry.Invoke("test-skill", map[string]string{}); err == nil || !strings.Contains(err.Error(), "required argument") {
-		t.Fatalf("expected required argument error, got %v", err); return
+		t.Fatalf("expected required argument error, got %v", err)
+		return
 	}
 	content, err := registry.Invoke("test-skill", map[string]string{"target": "repo", "extra": "report"})
 	if err != nil {
-		t.Fatalf("Invoke failed: %v", err); return
+		t.Fatalf("Invoke failed: %v", err)
+		return
 	}
 	if !strings.Contains(content, "Run quick checks for repo and report.") {
 		t.Fatalf("unexpected invoked content: %q", content)
@@ -118,7 +125,8 @@ project body`)
 
 	registry, err := LoadDefaultSkills(project)
 	if err != nil {
-		t.Fatalf("LoadDefaultSkills failed: %v", err); return
+		t.Fatalf("LoadDefaultSkills failed: %v", err)
+		return
 	}
 	skill, ok := registry.Get("same")
 	if !ok {
@@ -139,6 +147,7 @@ func TestLoadFromDirectoryErrorsOnFilePath(t *testing.T) {
 	filePath := filepath.Join(dir, "file.md")
 	writeSkill(t, filePath, "body")
 	if err := NewSkillRegistry().LoadFromDirectory(filePath); err == nil || !strings.Contains(err.Error(), "not a directory") {
-		t.Fatalf("expected not-a-directory error, got %v", err); return
+		t.Fatalf("expected not-a-directory error, got %v", err)
+		return
 	}
 }

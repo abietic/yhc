@@ -264,7 +264,7 @@ func (s *PersistentShell) getStderrBuffer() string {
 
 // Execute runs a command in the specified shell and returns the result.
 // It uses sentinel markers to delimit command output and extract the exit code.
-func (m *ShellManager) Execute(ctx context.Context, shellID string, command string, timeout time.Duration) (*ShellResult, error) {
+func (m *ShellManager) Execute(ctx context.Context, shellID, command string, timeout time.Duration) (*ShellResult, error) {
 	if shellID == "" {
 		shellID = m.defaultShell
 	}
@@ -328,7 +328,7 @@ func (m *ShellManager) Execute(ctx context.Context, shellID string, command stri
 	go func() {
 		var output strings.Builder
 		inOutput := false
-		exitCode := 0
+		var exitCode int
 		var recentLines []string // ring buffer of last 5 lines
 		lineCount := 0           // total lines seen
 		lastEmit := time.Now()   // throttle progress emission
@@ -384,7 +384,7 @@ func (m *ShellManager) Execute(ctx context.Context, shellID string, command stri
 
 	// Wait for either result or context cancellation.
 	var output string
-	exitCode := 0
+	var exitCode int
 	timedOut := false
 	canceled := false
 

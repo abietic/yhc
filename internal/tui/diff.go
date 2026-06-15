@@ -108,7 +108,7 @@ func computeEditScript(old, new []string) []editOp {
 }
 
 // groupIntoHunks groups edit operations into hunks with context lines.
-func groupIntoHunks(ops []editOp, old, new []string, ctx int) []diffHunk {
+func groupIntoHunks(ops []editOp, _, _ []string, ctx int) []diffHunk {
 	if len(ops) == 0 {
 		return nil
 	}
@@ -174,7 +174,7 @@ func groupIntoHunks(ops []editOp, old, new []string, ctx int) []diffHunk {
 }
 
 // buildHunk constructs a diffHunk from a slice of edit operations.
-func buildHunk(spanOps []editOp, allOps []editOp, startIdx int) diffHunk {
+func buildHunk(spanOps, _ []editOp, _ int) diffHunk {
 	var lines []diffHunkLine
 	var oldStart, newStart int
 	oldCount, newCount := 0, 0
@@ -254,7 +254,7 @@ func buildHunk(spanOps []editOp, allOps []editOp, startIdx int) diffHunk {
 	}
 }
 
-func findNextNewStart(ops []editOp, ref editOp) int {
+func findNextNewStart(ops []editOp, _ editOp) int {
 	for _, op := range ops {
 		if op.newIdx >= 0 {
 			return op.newIdx + 1
@@ -263,7 +263,7 @@ func findNextNewStart(ops []editOp, ref editOp) int {
 	return 1
 }
 
-func findNextOldStart(ops []editOp, ref editOp) int {
+func findNextOldStart(ops []editOp, _ editOp) int {
 	for _, op := range ops {
 		if op.oldIdx >= 0 {
 			return op.oldIdx + 1
@@ -283,7 +283,7 @@ func splitDiffInput(text string) []string {
 
 // renderStructuredDiff renders a complete structured diff output with file header,
 // hunk headers, line numbers, and colored content.
-func renderStructuredDiff(s Styles, filePath string, oldText, newText string, width int) string {
+func renderStructuredDiff(s Styles, filePath, oldText, newText string, width int) string {
 	hunks := computeUnifiedDiff(oldText, newText, contextLines)
 	if len(hunks) == 0 {
 		return ""

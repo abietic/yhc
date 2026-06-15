@@ -320,7 +320,7 @@ func NewSpeculativeClassifier(cfg *ClassifierConfig) *SpeculativeClassifier {
 // Non-blocking — the result is stored for later retrieval via Peek/Consume.
 // If the command is already being checked, this is a no-op.
 // Mirrors toolExecution.ts:734-752 startSpeculativeClassifierCheck.
-func (sc *SpeculativeClassifier) Start(ctx context.Context, toolName string, command string, messages []*schema.Message) {
+func (sc *SpeculativeClassifier) Start(ctx context.Context, toolName, command string, messages []*schema.Message) {
 	if sc == nil || sc.cfg == nil || sc.cfg.ChatModel == nil {
 		return
 	}

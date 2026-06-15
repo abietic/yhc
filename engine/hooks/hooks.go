@@ -124,14 +124,14 @@ type PermissionDeniedHook func(
 
 // Executor manages hook execution.
 type Executor struct {
-	postSamplingHooks      []PostSamplingHook
-	preToolHooks           []PreToolHook
-	postToolHooks          []PostToolHook
-	postToolFailureHooks   []PostToolFailureHook
-	stopHooks              []StopHook
-	stopFailureHooks       []StopFailureHook
-	permissionDeniedHooks  []PermissionDeniedHook
-	userPromptSubmitHooks  []UserPromptSubmitHook
+	postSamplingHooks     []PostSamplingHook
+	preToolHooks          []PreToolHook
+	postToolHooks         []PostToolHook
+	postToolFailureHooks  []PostToolFailureHook
+	stopHooks             []StopHook
+	stopFailureHooks      []StopFailureHook
+	permissionDeniedHooks []PermissionDeniedHook
+	userPromptSubmitHooks []UserPromptSubmitHook
 
 	// Lifecycle hooks
 	sessionStartHooks []SessionStartHook
@@ -242,7 +242,7 @@ func (e *Executor) ExecutePreTool(
 }
 
 // mergePreToolResult merges a single PreToolHookResult into an aggregate result.
-func mergePreToolResult(result *PreToolHookResult, r *PreToolHookResult, currentInput *map[string]any) {
+func mergePreToolResult(result, r *PreToolHookResult, currentInput *map[string]any) {
 	if r.UpdatedInput != nil {
 		*currentInput = r.UpdatedInput
 		result.UpdatedInput = r.UpdatedInput
@@ -374,7 +374,7 @@ func (e *Executor) ExecutePostTool(
 }
 
 // mergePostToolResult merges a single PostToolHookResult into an aggregate result.
-func mergePostToolResult(result *PostToolHookResult, r *PostToolHookResult, currentResult *string) {
+func mergePostToolResult(result, r *PostToolHookResult, currentResult *string) {
 	if r.ReplaceResult {
 		*currentResult = r.UpdatedResult
 		result.UpdatedResult = r.UpdatedResult

@@ -85,8 +85,10 @@ func (s *SpinnerState) IsStalled() bool {
 
 // Text returns the contextual verb string for the current mode.
 // Spinner verb rotation lists (reference: src/constants/spinnerVerbs.ts)
-var thinkingVerbs = []string{"Thinking", "Analyzing", "Reasoning", "Considering", "Evaluating"}
-var respondingVerbs = []string{"Responding", "Writing", "Composing", "Crafting", "Generating"}
+var (
+	thinkingVerbs   = []string{"Thinking", "Analyzing", "Reasoning", "Considering", "Evaluating"}
+	respondingVerbs = []string{"Responding", "Writing", "Composing", "Crafting", "Generating"}
+)
 
 func (s *SpinnerState) Text() string {
 	switch s.Mode {
@@ -155,8 +157,10 @@ func (s *SpinnerState) StallIntensity() float64 {
 
 // shimmerColorHex are the two endpoint colors for the shimmer gradient.
 // Base: warning/amber (#E4B35C), Peak: shimmer orange (#FFA078).
-var shimmerColorBase = [3]uint8{228, 179, 92}  // #E4B35C
-var shimmerColorPeak = [3]uint8{255, 160, 120} // #FFA078
+var (
+	shimmerColorBase = [3]uint8{228, 179, 92}  // #E4B35C
+	shimmerColorPeak = [3]uint8{255, 160, 120} // #FFA078
+)
 
 // ShimmerColor returns an interpolated lipgloss.Color between base (amber) and
 // peak (shimmer orange) based on the current ShimmerPhase (0..1).
@@ -173,7 +177,7 @@ func (s *SpinnerState) ShimmerColor() lipgloss.Color {
 // is at for the given tick and message width.
 // Mirrors src/bridge/bridgeStatusUtil.ts computeGlimmerIndex.
 // The glimmer sweeps from right to left across the text and wraps.
-func computeGlimmerIndex(tick int, messageWidth int) int {
+func computeGlimmerIndex(tick, messageWidth int) int {
 	cycleLength := messageWidth + 20
 	if cycleLength <= 0 {
 		return -1

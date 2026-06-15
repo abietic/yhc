@@ -224,7 +224,7 @@ func (e *LifecycleOrderEnforcer) RecordPost(scope string, hookIndex int) *Orderi
 
 // BeginScope marks the start of a nested scope. The nested scope must
 // complete (all post-hooks fire) before the parent scope's post-hooks.
-func (e *LifecycleOrderEnforcer) BeginScope(scope string, parentScope string) {
+func (e *LifecycleOrderEnforcer) BeginScope(scope, parentScope string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -272,7 +272,7 @@ func (e *LifecycleOrderEnforcer) EndScope(scope string) *OrderingViolation {
 
 // ValidateNesting checks that an inner scope completed before the outer
 // scope's post-hooks fire. Call this before firing outer post-hooks.
-func (e *LifecycleOrderEnforcer) ValidateNesting(outerScope string, innerScope string) *OrderingViolation {
+func (e *LifecycleOrderEnforcer) ValidateNesting(outerScope, innerScope string) *OrderingViolation {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 

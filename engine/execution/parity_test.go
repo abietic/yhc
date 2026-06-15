@@ -158,7 +158,8 @@ func TestStreamingExecutorContextPropagation(t *testing.T) {
 
 	ctxMu.Lock()
 	if receivedCtx == nil {
-		t.Fatal("expected ExecuteWithContext to receive a context"); return
+		t.Fatal("expected ExecuteWithContext to receive a context")
+		return
 	}
 	ctxMu.Unlock()
 }
@@ -252,7 +253,8 @@ func TestConcurrentExecutorAbortByID(t *testing.T) {
 
 	err := executor.AbortByID("victim")
 	if err != nil {
-		t.Fatalf("AbortByID failed: %v", err); return
+		t.Fatalf("AbortByID failed: %v", err)
+		return
 	}
 
 	close(blocker)
@@ -276,7 +278,8 @@ func TestConcurrentExecutorErrorPropagation(t *testing.T) {
 	results := executor.Wait()
 	call := results["err1"]
 	if call == nil {
-		t.Fatal("expected result for err1"); return
+		t.Fatal("expected result for err1")
+		return
 	}
 	if call.Status != "errored" {
 		t.Errorf("expected 'errored', got %q", call.Status)
@@ -306,7 +309,8 @@ func TestConcurrentExecutorContextCancelPropagation(t *testing.T) {
 	results := executor.Wait()
 	call := results["ctx_test"]
 	if call == nil {
-		t.Fatal("expected result for ctx_test"); return
+		t.Fatal("expected result for ctx_test")
+		return
 	}
 	if call.Status != "aborted" {
 		t.Errorf("expected 'aborted' on context cancel, got %q", call.Status)
@@ -371,7 +375,8 @@ func TestConcurrentExecutorSubmitAfterAbort(t *testing.T) {
 	results := executor.Wait()
 	call := results["late"]
 	if call == nil {
-		t.Fatal("expected result for late submission"); return
+		t.Fatal("expected result for late submission")
+		return
 	}
 	if call.Status != "aborted" {
 		t.Errorf("expected 'aborted' for post-abort submit, got %q", call.Status)

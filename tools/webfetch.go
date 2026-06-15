@@ -168,7 +168,7 @@ func fetchPage(fetchURL string) (string, string, error) {
 		},
 	}
 
-	req, err := http.NewRequest(http.MethodGet, fetchURL, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, fetchURL, nil)
 	if err != nil {
 		return "", "", err
 	}

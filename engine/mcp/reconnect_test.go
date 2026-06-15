@@ -170,7 +170,8 @@ func TestReconnectionManager_State(t *testing.T) {
 		t.Fatal("expected not connected initially")
 	}
 	if state.LastError != nil {
-		t.Fatal("expected nil error initially"); return
+		t.Fatal("expected nil error initially")
+		return
 	}
 }
 
@@ -344,7 +345,8 @@ func TestMCPClient_EnableDisableReconnect(t *testing.T) {
 
 	state := client.ReconnectState()
 	if state == nil {
-		t.Fatal("expected non-nil reconnect state"); return
+		t.Fatal("expected non-nil reconnect state")
+		return
 	}
 
 	client.DisableReconnect()
@@ -354,7 +356,8 @@ func TestMCPClient_EnableDisableReconnect(t *testing.T) {
 	client.mu.Unlock()
 
 	if rm == nil {
-		t.Fatal("reconnManager should still exist, just stopped"); return
+		t.Fatal("reconnManager should still exist, just stopped")
+		return
 	}
 	if rm.IsActive() {
 		t.Fatal("expected reconnManager to be inactive after disable")
@@ -366,7 +369,8 @@ func TestMCPClient_ReconnectState_NilWhenDisabled(t *testing.T) {
 
 	state := client.ReconnectState()
 	if state != nil {
-		t.Fatal("expected nil state when reconnection not enabled"); return
+		t.Fatal("expected nil state when reconnection not enabled")
+		return
 	}
 }
 
@@ -375,7 +379,8 @@ func TestMCPClient_Ping_NotConnected(t *testing.T) {
 
 	err := client.Ping(context.Background())
 	if err == nil {
-		t.Fatal("expected error when pinging disconnected client"); return
+		t.Fatal("expected error when pinging disconnected client")
+		return
 	}
 	if err.Error() != "mcp: client is not connected" {
 		t.Fatalf("unexpected error: %v", err)
@@ -387,7 +392,8 @@ func TestMCPClient_Subscribe_NotConnected(t *testing.T) {
 
 	err := client.Subscribe(context.Background(), "file:///test.txt")
 	if err == nil {
-		t.Fatal("expected error when subscribing on disconnected client"); return
+		t.Fatal("expected error when subscribing on disconnected client")
+		return
 	}
 	if err.Error() != "mcp: client is not connected" {
 		t.Fatalf("unexpected error: %v", err)
@@ -399,7 +405,8 @@ func TestMCPClient_Unsubscribe_NotConnected(t *testing.T) {
 
 	err := client.Unsubscribe(context.Background(), "file:///test.txt")
 	if err == nil {
-		t.Fatal("expected error when unsubscribing on disconnected client"); return
+		t.Fatal("expected error when unsubscribing on disconnected client")
+		return
 	}
 	if err.Error() != "mcp: client is not connected" {
 		t.Fatalf("unexpected error: %v", err)

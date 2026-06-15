@@ -18,7 +18,8 @@ func TestCommandHelpListsAllNonHidden(t *testing.T) {
 	ctx := &CommandContext{Model: "claude-sonnet-4-6"}
 	result, err := reg.Dispatch(ctx, "/help")
 	if err != nil {
-		t.Fatalf("dispatch /help: %v", err); return
+		t.Fatalf("dispatch /help: %v", err)
+		return
 	}
 
 	if result.Output == "" {
@@ -43,7 +44,8 @@ func TestCommandHelpForSpecificCommand(t *testing.T) {
 	ctx := &CommandContext{Model: "claude-sonnet-4-6"}
 	result, err := reg.Dispatch(ctx, "/help bug")
 	if err != nil {
-		t.Fatalf("dispatch /help bug: %v", err); return
+		t.Fatalf("dispatch /help bug: %v", err)
+		return
 	}
 
 	// Should show detailed help: description, usage, args, examples
@@ -74,7 +76,8 @@ func TestArgumentValidationRequired(t *testing.T) {
 	// Missing required arg
 	err := cmd.ValidateArgs([]string{})
 	if err == nil {
-		t.Fatal("expected error for missing required argument"); return
+		t.Fatal("expected error for missing required argument")
+		return
 	}
 	if !strings.Contains(err.Error(), "missing required") {
 		t.Fatalf("expected 'missing required' in error, got %q", err.Error())
@@ -93,7 +96,8 @@ func TestArgumentValidationWrongType(t *testing.T) {
 	// Wrong type
 	err := cmd.ValidateArgs([]string{"not_a_number"})
 	if err == nil {
-		t.Fatal("expected error for wrong type"); return
+		t.Fatal("expected error for wrong type")
+		return
 	}
 	if !strings.Contains(err.Error(), "expected integer") {
 		t.Fatalf("expected 'expected integer' in error, got %q", err.Error())
@@ -134,7 +138,8 @@ func TestCommandDispatchAliasResolution(t *testing.T) {
 	// /exit is an alias for /quit
 	result, err := reg.Dispatch(ctx, "/exit")
 	if err != nil {
-		t.Fatalf("dispatch /exit: %v", err); return
+		t.Fatalf("dispatch /exit: %v", err)
+		return
 	}
 	if result.Action != ActionQuit {
 		t.Fatalf("expected ActionQuit for /exit, got %q", result.Action)
@@ -143,7 +148,8 @@ func TestCommandDispatchAliasResolution(t *testing.T) {
 	// /reset is an alias for /clear
 	result, err = reg.Dispatch(ctx, "/reset")
 	if err != nil {
-		t.Fatalf("dispatch /reset: %v", err); return
+		t.Fatalf("dispatch /reset: %v", err)
+		return
 	}
 	if result.Action != ActionClear {
 		t.Fatalf("expected ActionClear for /reset, got %q", result.Action)
@@ -157,7 +163,8 @@ func TestCommandDispatchUnknownCommand(t *testing.T) {
 	ctx := &CommandContext{Model: "claude-sonnet-4-6"}
 	_, err := reg.Dispatch(ctx, "/nonexistent")
 	if err == nil {
-		t.Fatal("expected error for unknown command"); return
+		t.Fatal("expected error for unknown command")
+		return
 	}
 	if !strings.Contains(err.Error(), "unknown command") {
 		t.Fatalf("expected 'unknown command' in error, got %q", err.Error())
@@ -171,7 +178,8 @@ func TestCommandDispatchNotACommand(t *testing.T) {
 	ctx := &CommandContext{}
 	_, err := reg.Dispatch(ctx, "not a command")
 	if err == nil {
-		t.Fatal("expected error for non-command input"); return
+		t.Fatal("expected error for non-command input")
+		return
 	}
 }
 
@@ -183,7 +191,8 @@ func TestCommandDispatchCaseInsensitive(t *testing.T) {
 	// Command names should be normalized to lowercase
 	result, err := reg.Dispatch(ctx, "/HELP")
 	if err != nil {
-		t.Fatalf("dispatch /HELP: %v", err); return
+		t.Fatalf("dispatch /HELP: %v", err)
+		return
 	}
 	if result.Output == "" {
 		t.Fatal("expected output for /HELP")
@@ -237,7 +246,8 @@ func TestCommandDispatcherHandlerRouting(t *testing.T) {
 	cmdCtx := &CommandContext{Model: "test"}
 	result, err := dispatcher.Dispatch(context.Background(), "/model gpt-4o", cmdCtx)
 	if err != nil {
-		t.Fatalf("dispatch: %v", err); return
+		t.Fatalf("dispatch: %v", err)
+		return
 	}
 	if !customCalled {
 		t.Fatal("expected custom handler to be called")
@@ -257,7 +267,8 @@ func TestCommandDispatcherFallsBackToRegistry(t *testing.T) {
 	cmdCtx := &CommandContext{Model: "test"}
 	result, err := dispatcher.Dispatch(context.Background(), "/help", cmdCtx)
 	if err != nil {
-		t.Fatalf("dispatch: %v", err); return
+		t.Fatalf("dispatch: %v", err)
+		return
 	}
 	if result.Output == "" {
 		t.Fatal("expected non-empty output from registry fallback")
@@ -309,7 +320,8 @@ func TestCommandModelShowAndSwitch(t *testing.T) {
 	ctx := &CommandContext{Model: "claude-sonnet-4-6"}
 	result, err := reg.Dispatch(ctx, "/model")
 	if err != nil {
-		t.Fatalf("dispatch /model: %v", err); return
+		t.Fatalf("dispatch /model: %v", err)
+		return
 	}
 	if !strings.Contains(result.Output, "claude-sonnet-4-6") {
 		t.Fatalf("expected current model in output, got %q", result.Output)
@@ -318,7 +330,8 @@ func TestCommandModelShowAndSwitch(t *testing.T) {
 	// /model with arg — switch
 	result, err = reg.Dispatch(ctx, "/model gpt-4o")
 	if err != nil {
-		t.Fatalf("dispatch /model gpt-4o: %v", err); return
+		t.Fatalf("dispatch /model gpt-4o: %v", err)
+		return
 	}
 	if result.Action != ActionChangeModel {
 		t.Fatalf("expected ActionChangeModel, got %q", result.Action)
@@ -335,7 +348,8 @@ func TestCommandBugReportStructure(t *testing.T) {
 	}
 	result, err := reg.Dispatch(ctx, "/bug something is broken")
 	if err != nil {
-		t.Fatalf("dispatch /bug: %v", err); return
+		t.Fatalf("dispatch /bug: %v", err)
+		return
 	}
 
 	// Bug report should include system info sections
@@ -354,7 +368,8 @@ func TestCommandVersionOutput(t *testing.T) {
 	ctx := &CommandContext{Model: "test"}
 	result, err := reg.Dispatch(ctx, "/version")
 	if err != nil {
-		t.Fatalf("dispatch /version: %v", err); return
+		t.Fatalf("dispatch /version: %v", err)
+		return
 	}
 
 	if result.Output == "" {
@@ -412,7 +427,8 @@ func TestCommandInitCreatesClaudeDir(t *testing.T) {
 
 	result, err := reg.Dispatch(ctx, "/init")
 	if err != nil {
-		t.Fatalf("dispatch /init: %v", err); return
+		t.Fatalf("dispatch /init: %v", err)
+		return
 	}
 
 	// /init should produce output about what it created/found

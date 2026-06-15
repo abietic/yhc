@@ -23,7 +23,6 @@ const (
 	WizardStepReview                              // Step 5: Review and confirm
 )
 
-
 // AgentWizardMode distinguishes create from edit.
 type AgentWizardMode int
 

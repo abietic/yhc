@@ -24,7 +24,7 @@ type SessionStartHook func(ctx context.Context, sessionID string, isResume bool)
 type SessionEndHookResult struct{}
 
 // SessionEndHook fires when a session ends.
-type SessionEndHook func(ctx context.Context, sessionID string, reason string)
+type SessionEndHook func(ctx context.Context, sessionID, reason string)
 
 // ---------------------------------------------------------------------------
 // Compaction hooks
@@ -37,7 +37,7 @@ type PreCompactHookResult struct {
 }
 
 // PreCompactHook fires before compaction runs.
-type PreCompactHook func(ctx context.Context, messageCount int, tokenCount int) *PreCompactHookResult
+type PreCompactHook func(ctx context.Context, messageCount, tokenCount int) *PreCompactHookResult
 
 // PostCompactHookResult is the aggregated result from post-compaction hooks.
 type PostCompactHookResult struct {
@@ -52,7 +52,7 @@ type PostCompactHook func(ctx context.Context, tokensBefore, tokensAfter int) *P
 // ---------------------------------------------------------------------------
 
 // NotificationHook fires for runtime notifications (info, warning, error, etc.).
-type NotificationHook func(ctx context.Context, level string, message string, data map[string]any)
+type NotificationHook func(ctx context.Context, level, message string, data map[string]any)
 
 // ---------------------------------------------------------------------------
 // Command hook
@@ -65,7 +65,7 @@ type CommandHookResult struct {
 }
 
 // CommandHook fires when a slash command is issued.
-type CommandHook func(ctx context.Context, command string, args string) *CommandHookResult
+type CommandHook func(ctx context.Context, command, args string) *CommandHookResult
 
 // ---------------------------------------------------------------------------
 // Turn lifecycle hooks
@@ -150,14 +150,14 @@ func (e *Executor) ExecuteSessionStart(ctx context.Context, sessionID string, is
 }
 
 // ExecuteSessionEnd runs all session-end hooks.
-func (e *Executor) ExecuteSessionEnd(ctx context.Context, sessionID string, reason string) {
+func (e *Executor) ExecuteSessionEnd(ctx context.Context, sessionID, reason string) {
 	for _, h := range e.sessionEndHooks {
 		h(ctx, sessionID, reason)
 	}
 }
 
 // ExecutePreCompact runs all pre-compaction hooks and returns the aggregated result.
-func (e *Executor) ExecutePreCompact(ctx context.Context, messageCount int, tokenCount int) *PreCompactHookResult {
+func (e *Executor) ExecutePreCompact(ctx context.Context, messageCount, tokenCount int) *PreCompactHookResult {
 	result := &PreCompactHookResult{}
 	for _, h := range e.preCompactHooks {
 		r := h(ctx, messageCount, tokenCount)
@@ -186,7 +186,7 @@ func (e *Executor) ExecutePostCompact(ctx context.Context, tokensBefore, tokensA
 }
 
 // ExecuteNotification runs all notification hooks.
-func (e *Executor) ExecuteNotification(ctx context.Context, level string, message string, data map[string]any) {
+func (e *Executor) ExecuteNotification(ctx context.Context, level, message string, data map[string]any) {
 	for _, h := range e.notificationHooks {
 		h(ctx, level, message, data)
 	}
@@ -194,7 +194,7 @@ func (e *Executor) ExecuteNotification(ctx context.Context, level string, messag
 
 // ExecuteCommand runs all command hooks and returns the aggregated result.
 // The first hook that sets Handled=true wins; subsequent hooks are not called.
-func (e *Executor) ExecuteCommand(ctx context.Context, command string, args string) *CommandHookResult {
+func (e *Executor) ExecuteCommand(ctx context.Context, command, args string) *CommandHookResult {
 	result := &CommandHookResult{}
 	for _, h := range e.commandHooks {
 		r := h(ctx, command, args)

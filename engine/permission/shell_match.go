@@ -74,7 +74,7 @@ func ParseShellRule(rule string) ShellRule {
 // path separators), since shell commands are flat strings rather than paths.
 //
 // Mirrors shellRuleMatching.ts:matchWildcardPattern + parsePermissionRule.
-func MatchShellRule(pattern string, command string) bool {
+func MatchShellRule(pattern, command string) bool {
 	rule := ParseShellRule(pattern)
 
 	switch rule.Type {
@@ -99,7 +99,7 @@ func MatchShellRule(pattern string, command string) bool {
 // ** is treated identically to * (both match any character sequence).
 //
 // Mirrors shellRuleMatching.ts:matchWildcardPattern.
-func matchWildcardPattern(pattern string, command string) bool {
+func matchWildcardPattern(pattern, command string) bool {
 	trimmed := strings.TrimSpace(pattern)
 
 	// Phase 1: Process escape sequences and replace with sentinels.

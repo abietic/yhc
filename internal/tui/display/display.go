@@ -186,7 +186,7 @@ func ParseArgumentNames(input string) []string {
 }
 
 // GenerateProgressiveArgumentHint shows remaining unfilled args.
-func GenerateProgressiveArgumentHint(argNames []string, typedArgs []string) string {
+func GenerateProgressiveArgumentHint(argNames, typedArgs []string) string {
 	remaining := argNames[len(typedArgs):]
 	if len(remaining) == 0 {
 		return ""
@@ -205,7 +205,7 @@ func GenerateProgressiveArgumentHint(argNames []string, typedArgs []string) stri
 //   - $ARGUMENTS[0], $ARGUMENTS[1], etc. - replaced with individual indexed arguments
 //   - $0, $1, etc. - shorthand for indexed arguments
 //   - Named arguments (e.g., $foo, $bar) - when argument names are defined
-func SubstituteArguments(content string, args string, appendIfNoPlaceholder bool, argumentNames []string) string {
+func SubstituteArguments(content, args string, appendIfNoPlaceholder bool, argumentNames []string) string {
 	if args == "" {
 		return content
 	}

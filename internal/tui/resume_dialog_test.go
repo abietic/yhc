@@ -25,7 +25,8 @@ func TestResumeCommandOpensSessionPicker(t *testing.T) {
 	app := New(Config{Engine: eng})
 	cmd := app.sendSlashCommand("/resume")
 	if cmd == nil || app.state != StateResume {
-		t.Fatalf("/resume did not open picker: state=%v", app.state); return
+		t.Fatalf("/resume did not open picker: state=%v", app.state)
+		return
 	}
 	loaded, ok := cmd().(resumeSessionsLoadedMsg)
 	if !ok {
@@ -44,7 +45,8 @@ func TestResumeCommandOpensSessionPicker(t *testing.T) {
 	}
 	resumeCmd := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
 	if resumeCmd == nil {
-		t.Fatal("selecting a session did not start resume"); return
+		t.Fatal("selecting a session did not start resume")
+		return
 	}
 	started, ok := resumeCmd().(engineStartMsg)
 	if !ok {
@@ -84,12 +86,15 @@ func writePickerSession(t *testing.T, dir, id, prompt string, modified time.Time
 		{Role: schema.User, Content: prompt},
 		{Role: schema.Assistant, Content: "answer"},
 	}, nil); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := recorder.Flush(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := os.Chtimes(recorder.Path(), modified, modified); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 }

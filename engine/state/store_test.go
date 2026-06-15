@@ -21,7 +21,8 @@ func TestAppStateDefaultsAndBasicMutations(t *testing.T) {
 		t.Fatalf("unexpected initial modes: permission=%q plan=%v", state.GetPermissionMode(), state.GetPlanMode())
 	}
 	if state.StartTime.IsZero() || state.DisabledTools == nil || state.ActiveAgents == nil || state.Extra == nil {
-		t.Fatalf("initial maps/start time not initialized: %#v", state); return
+		t.Fatalf("initial maps/start time not initialized: %#v", state)
+		return
 	}
 
 	state.SetModel("claude-new")

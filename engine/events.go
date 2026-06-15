@@ -87,9 +87,9 @@ const (
 	// Normal TUI/CLI use the synchronous CanUseTool callback bridge.
 	// Only emitted when no CanUseTool callback is installed.
 	EventPermissionRequest QueryEventType = "permission_request"
-	EventTerminal           QueryEventType = "terminal"
-	EventHookStatus         QueryEventType = "hook_status"
-	EventClassifierStatus   QueryEventType = "classifier_status"
+	EventTerminal          QueryEventType = "terminal"
+	EventHookStatus        QueryEventType = "hook_status"
+	EventClassifierStatus  QueryEventType = "classifier_status"
 )
 
 // ClassifierStatusPhase is the bounded lifecycle emitted while auto-mode

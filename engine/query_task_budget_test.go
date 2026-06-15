@@ -65,13 +65,15 @@ func TestQueryPassesTaskBudgetWithoutCompaction(t *testing.T) {
 		t.Fatalf("expected 1 captured model call, got %d", len(captured))
 	}
 	if captured[0].TaskBudget == nil {
-		t.Fatal("expected task budget to be passed to model call"); return
+		t.Fatal("expected task budget to be passed to model call")
+		return
 	}
 	if captured[0].TaskBudget.Total != 4096 {
 		t.Fatalf("expected task budget total 4096, got %d", captured[0].TaskBudget.Total)
 	}
 	if captured[0].TaskBudget.Remaining != nil {
-		t.Fatalf("expected nil remaining before compaction, got %d", *captured[0].TaskBudget.Remaining); return
+		t.Fatalf("expected nil remaining before compaction, got %d", *captured[0].TaskBudget.Remaining)
+		return
 	}
 }
 
@@ -112,10 +114,12 @@ func TestQueryPassesReducedTaskBudgetAfterAutoCompact(t *testing.T) {
 		t.Fatalf("expected 1 captured model call, got %d", len(captured))
 	}
 	if captured[0].TaskBudget == nil {
-		t.Fatal("expected task budget to be passed to model call"); return
+		t.Fatal("expected task budget to be passed to model call")
+		return
 	}
 	if captured[0].TaskBudget.Remaining == nil {
-		t.Fatal("expected remaining budget after auto-compact"); return
+		t.Fatal("expected remaining budget after auto-compact")
+		return
 	}
 	remaining := *captured[0].TaskBudget.Remaining
 	if remaining < 0 || remaining >= 5000 {

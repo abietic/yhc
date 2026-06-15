@@ -306,7 +306,7 @@ func (p *MCPSettingsPanel) enterToolList() {
 	p.toolItems = items
 }
 
-func (p *MCPSettingsPanel) removeSelectedServer() tea.Cmd {
+func (p *MCPSettingsPanel) removeSelectedServer() tea.Cmd { //nolint:unparam
 	if p.cursor >= len(p.servers) {
 		return nil
 	}
@@ -322,7 +322,7 @@ func (p *MCPSettingsPanel) removeSelectedServer() tea.Cmd {
 	return nil
 }
 
-func (p *MCPSettingsPanel) restartSelectedServer() tea.Cmd {
+func (p *MCPSettingsPanel) restartSelectedServer() tea.Cmd { //nolint:unparam
 	if p.cursor >= len(p.servers) {
 		return nil
 	}

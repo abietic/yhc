@@ -20,12 +20,12 @@ import (
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/queue"
+	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/engine/storage"
 	"github.com/abietic/yhc/engine/tasks"
 	"github.com/abietic/yhc/engine/transcript"
-	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -86,7 +86,7 @@ type QueryEngineConfig struct {
 	QueueManager         *queue.Manager              // external queue for inter-turn command injection
 	NotifyManager        *notify.NotificationManager // notification dispatcher
 	SkillRegistry        *skills.SkillRegistry
-	AgentID              string // non-empty when this engine is running a local/background sub-agent
+	AgentID              string   // non-empty when this engine is running a local/background sub-agent
 	AdditionalDirs       []string // extra working directories added via /add-dir
 }
 
@@ -212,7 +212,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 
 	// Wire DreamTask model function so dream tasks can actually call the model.
 	if config.ChatModel != nil {
-		tasks.DreamModelFn = func(ctx context.Context, prompt string, modelName string) (string, error) {
+		tasks.DreamModelFn = func(ctx context.Context, prompt, modelName string) (string, error) {
 			dreamSystem := &schema.Message{
 				Role:    schema.System,
 				Content: "You are a background thinking agent. Consolidate and summarize the information provided. Be concise and focus on key insights, decisions, and actionable items.",
@@ -233,7 +233,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 
 		// Wire AgentExecutorFn so tasks.AgentTask can call through to the
 		// real SubAgentExecutor path.
-		tasks.AgentExecutorFn = func(ctx context.Context, prompt string, modelName string, maxTurns int, allowedTools []string) (string, error) {
+		tasks.AgentExecutorFn = func(ctx context.Context, prompt, modelName string, maxTurns int, allowedTools []string) (string, error) {
 			if tools.DefaultAgentRunner == nil || !tools.DefaultAgentRunner.HasExecutor() {
 				return "", fmt.Errorf("agent executor not registered")
 			}
@@ -279,11 +279,10 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	// Consumers (TUI, server) can override hooks.HookStatusEmitter after
 	// engine creation to route these into their own event stream.
 	if hooks.HookStatusEmitter == nil {
-		hooks.HookStatusEmitter = func(hookCommand string, statusMessage string, phase string) {
+		hooks.HookStatusEmitter = func(hookCommand, statusMessage, phase string) {
 			// Default no-op. Consumers should override to emit EventHookStatus.
 		}
 	}
-
 
 	// Start background services (session memory, auto-dream).
 	if config.ChatModel != nil {
@@ -294,8 +293,12 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 					msgs = append(msgs, &schema.Message{Role: schema.User, Content: m})
 				}
 				resp, err := config.ChatModel.Generate(ctx, msgs)
-				if err != nil { return "", err }
-				if resp == nil { return "", nil }
+				if err != nil {
+					return "", err
+				}
+				if resp == nil {
+					return "", nil
+				}
 				return resp.Content, nil
 			},
 			MemoryDir: filepath.Join(config.TranscriptDir, config.SessionID),
@@ -482,7 +485,7 @@ func (e *QueryEngine) SubmitMessage(
 		defer close(events)
 		// Wire HookStatusEmitter to emit into this query's event channel.
 		prevEmitter := hooks.HookStatusEmitter
-		hooks.HookStatusEmitter = func(hookCommand string, statusMessage string, phase string) {
+		hooks.HookStatusEmitter = func(hookCommand, statusMessage, phase string) {
 			select {
 			case events <- QueryEvent{
 				Type: EventHookStatus,
@@ -711,7 +714,7 @@ func (e *QueryEngine) replacementRecords() []transcript.Replacement {
 	return records
 }
 
-func (e *QueryEngine) toolExecutor(ctx context.Context, toolName string, jsonInput string) (string, error) {
+func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput string) (string, error) {
 	if e.toolRegistry == nil {
 		return "tool registry not configured", nil
 	}
@@ -1016,10 +1019,8 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 			if mode.IsDenialTrackingEnabled() {
 				e.denialTracking.RecordDenial()
 			}
-		} else {
-			if mode.IsDenialTrackingEnabled() {
-				e.denialTracking.RecordSuccess()
-			}
+		} else if mode.IsDenialTrackingEnabled() {
+			e.denialTracking.RecordSuccess()
 		}
 		e.mu.Unlock()
 		return allowed, reason
@@ -1195,7 +1196,7 @@ func isCompactBoundaryStart(msg *schema.Message) bool {
 	return subtype == "compact_boundary"
 }
 
-func mergeAssistantChunk(dst *schema.Message, chunk *schema.Message) {
+func mergeAssistantChunk(dst, chunk *schema.Message) {
 	if dst == nil || chunk == nil {
 		return
 	}
@@ -1406,7 +1407,7 @@ func (e *QueryEngine) GetTotalUsage() (promptTokens, completionTokens int) {
 
 // GetContextUsage returns the estimated context window usage as a percentage (0-100)
 // and the estimated token count. Returns 0,0 if no messages or model info.
-func (e *QueryEngine) GetContextUsage() (percent int, tokens int) {
+func (e *QueryEngine) GetContextUsage() (percent, tokens int) {
 	e.mu.Lock()
 	msgs := make([]*schema.Message, len(e.messages))
 	copy(msgs, e.messages)

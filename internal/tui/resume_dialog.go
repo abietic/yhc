@@ -13,16 +13,16 @@ import (
 )
 
 type ResumeDialog struct {
-	visible      bool
-	loading      bool
-	err          string
-	query        string
-	selected     int
-	sessions     []session.SessionInfo
-	filtered     []session.SessionInfo
-	currentID    string
-	styles       Styles
-	branchFilter bool   // Ctrl+B toggle: filter to current git branch
+	visible       bool
+	loading       bool
+	err           string
+	query         string
+	selected      int
+	sessions      []session.SessionInfo
+	filtered      []session.SessionInfo
+	currentID     string
+	styles        Styles
+	branchFilter  bool   // Ctrl+B toggle: filter to current git branch
 	currentBranch string // cached current git branch name
 }
 
@@ -303,7 +303,7 @@ func (d *ResumeDialog) renderDialogTitle() string {
 }
 
 // renderSessionDetail renders a compact detail panel for the focused session.
-func (d *ResumeDialog) renderSessionDetail(info session.SessionInfo, dialogWidth int) []string {
+func (d *ResumeDialog) renderSessionDetail(info session.SessionInfo, _ int) []string {
 	var details []string
 
 	// Row 1: session ID (truncated) + created time

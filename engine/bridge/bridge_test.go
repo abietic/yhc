@@ -10,7 +10,8 @@ import (
 func TestNewStateStore(t *testing.T) {
 	store := NewStateStore()
 	if store == nil {
-		t.Fatal("NewStateStore returned nil"); return
+		t.Fatal("NewStateStore returned nil")
+		return
 	}
 	if store.Version() != 0 {
 		t.Errorf("initial version = %d, want 0", store.Version())
@@ -335,7 +336,7 @@ func TestObserver_MultipleTopics(t *testing.T) {
 	obs := store.Subscribe(TopicModel, TopicTokens)
 	defer obs.Close()
 
-	store.Set(FieldCurrentModel, "m1")   // TopicModel - should receive
+	store.Set(FieldCurrentModel, "m1")    // TopicModel - should receive
 	store.Set(FieldTurnCount, 1)          // TopicConversation - should NOT receive
 	store.Set(FieldInputTokens, 100)      // TopicTokens - should receive
 	store.Set(FieldPermissionMode, "ask") // TopicPermission - should NOT receive
@@ -454,7 +455,8 @@ func TestClientRegistry_RegisterUnregister(t *testing.T) {
 	})
 
 	if client == nil {
-		t.Fatal("RegisterClient returned nil"); return
+		t.Fatal("RegisterClient returned nil")
+		return
 	}
 	if client.ID != "client-1" {
 		t.Errorf("client.ID = %q, want %q", client.ID, "client-1")
@@ -474,7 +476,8 @@ func TestClientRegistry_RegisterUnregister(t *testing.T) {
 
 	// Verify the client has an observer.
 	if client.Observer() == nil {
-		t.Fatal("client.Observer() is nil"); return
+		t.Fatal("client.Observer() is nil")
+		return
 	}
 
 	// Unregister.

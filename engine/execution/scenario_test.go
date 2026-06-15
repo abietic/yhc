@@ -20,16 +20,19 @@ func TestStreamAccumulator_NormalFlow(t *testing.T) {
 	acc := NewStreamAccumulator(StreamAccumulatorConfig{})
 
 	if err := acc.AppendChunk("call_1", "Read", "hello "); err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if err := acc.AppendChunk("call_1", "Read", "world"); err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	acc.MarkCompleted("call_1")
 
 	content, isEmpty, overflowed, err := acc.GetResult("call_1")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if isEmpty {
 		t.Error("expected non-empty")
@@ -50,7 +53,8 @@ func TestStreamAccumulator_EmptyStream(t *testing.T) {
 
 	content, isEmpty, overflowed, err := acc.GetResult("call_1")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if !isEmpty {
 		t.Error("expected empty")
@@ -68,7 +72,8 @@ func TestStreamAccumulator_NonexistentTool(t *testing.T) {
 
 	content, isEmpty, overflowed, err := acc.GetResult("nonexistent")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if !isEmpty {
 		t.Error("expected empty for nonexistent tool")
@@ -99,7 +104,8 @@ func TestStreamAccumulator_MidStreamFailure(t *testing.T) {
 
 	content, isEmpty, _, err := acc.GetResult("call_1")
 	if err == nil {
-		t.Fatal("expected error for failed stream"); return
+		t.Fatal("expected error for failed stream")
+		return
 	}
 	if err.Error() != "connection reset" {
 		t.Errorf("expected 'connection reset', got %q", err.Error())
@@ -128,7 +134,8 @@ func TestStreamAccumulator_MidStreamFailure_NoPreserve(t *testing.T) {
 
 	content, isEmpty, _, err := acc.GetResult("call_1")
 	if err == nil {
-		t.Fatal("expected error"); return
+		t.Fatal("expected error")
+		return
 	}
 	if !isEmpty {
 		t.Error("expected empty when PreservePartialOnFailure is false")
@@ -155,7 +162,8 @@ func TestStreamAccumulator_Overflow(t *testing.T) {
 
 	content, isEmpty, overflowed, err := acc.GetResult("call_1")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if isEmpty {
 		t.Error("expected non-empty")
@@ -412,12 +420,13 @@ func TestScenario_RetryThenSuccess(t *testing.T) {
 			}
 		},
 	)
-
 	if err != nil {
-		t.Fatalf("expected success after retries, got error: %v", err); return
+		t.Fatalf("expected success after retries, got error: %v", err)
+		return
 	}
 	if result == nil {
-		t.Fatal("expected non-nil result"); return
+		t.Fatal("expected non-nil result")
+		return
 	}
 	if result.Model != "test-model" {
 		t.Errorf("expected test-model, got %q", result.Model)
@@ -445,7 +454,8 @@ func TestScenario_FallbackTriggered(t *testing.T) {
 	)
 
 	if err == nil {
-		t.Fatal("expected fallback error"); return
+		t.Fatal("expected fallback error")
+		return
 	}
 
 	fallbackErr, ok := err.(*FallbackTriggeredError)
@@ -913,7 +923,8 @@ func TestScenario_RetryExhausted(t *testing.T) {
 	)
 
 	if err == nil {
-		t.Fatal("expected error after exhausting retries"); return
+		t.Fatal("expected error after exhausting retries")
+		return
 	}
 	if !strings.Contains(err.Error(), "rate_limit_error") {
 		t.Errorf("expected rate limit error, got %v", err)
@@ -941,7 +952,8 @@ func TestScenario_NonTransientErrorNoRetry(t *testing.T) {
 	)
 
 	if err == nil {
-		t.Fatal("expected error"); return
+		t.Fatal("expected error")
+		return
 	}
 	if attempts != 1 {
 		t.Errorf("expected 1 attempt (no retry for non-transient), got %d", attempts)
@@ -960,7 +972,7 @@ func TestScenario_ConcurrentExecutorBatchLifecycle(t *testing.T) {
 			Name:      "Read",
 			Arguments: fmt.Sprintf(`{"file_path":"/tmp/file_%d"}`, i),
 		}
-		exec.Submit(call, func(ctx context.Context, name string, args string) (string, error) {
+		exec.Submit(call, func(ctx context.Context, name, args string) (string, error) {
 			time.Sleep(10 * time.Millisecond)
 			return "result for " + args, nil
 		})
@@ -996,7 +1008,7 @@ func TestScenario_ConcurrentExecutorAbort(t *testing.T) {
 			Name:      "Read",
 			Arguments: fmt.Sprintf(`{"n":%d}`, i),
 		}
-		exec.Submit(call, func(ctx context.Context, name string, args string) (string, error) {
+		exec.Submit(call, func(ctx context.Context, name, args string) (string, error) {
 			select {
 			case <-ctx.Done():
 				return "", ctx.Err()

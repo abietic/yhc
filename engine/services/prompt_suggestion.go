@@ -46,7 +46,7 @@ Reply with ONLY the suggestion, no quotes or explanation.`
 // should be suppressed, or empty string if allowed.
 //
 // Reference: src/services/PromptSuggestion/promptSuggestion.ts getSuggestionSuppressReason
-func SuggestionSuppressReason(enabled bool, inPlanMode bool, hasPendingPermission bool) string {
+func SuggestionSuppressReason(enabled, inPlanMode, hasPendingPermission bool) string {
 	if !enabled {
 		return "disabled"
 	}

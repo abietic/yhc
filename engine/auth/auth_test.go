@@ -25,7 +25,8 @@ func isolateHome(t *testing.T) string {
 		_ = os.Unsetenv(key)
 	}
 	if err := os.Setenv("HOME", home); err != nil {
-		t.Fatal(err); return ""
+		t.Fatal(err)
+		return ""
 	}
 	t.Cleanup(func() {
 		if hadHome {
@@ -48,21 +49,26 @@ func TestCredentialStoreLoadSaveListAndDelete(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "credentials.json")
 	store := NewCredentialStore(path)
 	if err := store.Load(); err != nil {
-		t.Fatalf("missing file load should succeed: %v", err); return
+		t.Fatalf("missing file load should succeed: %v", err)
+		return
 	}
 	if err := store.Set(nil); err == nil {
-		t.Fatal("nil credential should fail"); return
+		t.Fatal("nil credential should fail")
+		return
 	}
 	if err := store.Set(&Credential{Key: "missing-provider"}); err == nil {
-		t.Fatal("empty provider should fail"); return
+		t.Fatal("empty provider should fail")
+		return
 	}
 
 	expiry := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	if err := store.Set(&Credential{Provider: "openai", Key: "openai-key"}); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := store.Set(&Credential{Provider: "anthropic", Key: "anthropic-key", ExpiresAt: expiry, Scopes: []string{"profile"}, Meta: map[string]string{"org": "test"}}); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if got := store.List(); !reflect.DeepEqual(got, []string{"anthropic", "openai"}) {
 		t.Fatalf("providers not sorted: %#v", got)
@@ -71,26 +77,31 @@ func TestCredentialStoreLoadSaveListAndDelete(t *testing.T) {
 		t.Fatal("future or missing credentials should not be expired")
 	}
 	if err := store.Save(); err != nil {
-		t.Fatalf("Save failed: %v", err); return
+		t.Fatalf("Save failed: %v", err)
+		return
 	}
 	if info, err := os.Stat(path); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	} else if info.Mode().Perm() != 0o600 {
 		t.Fatalf("credential file mode = %o", info.Mode().Perm())
 	}
 	if info, err := os.Stat(filepath.Dir(path)); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	} else if info.Mode().Perm() != 0o700 {
 		t.Fatalf("credential dir mode = %o", info.Mode().Perm())
 	}
 
 	reloaded := NewCredentialStore(path)
 	if err := reloaded.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err); return
+		t.Fatalf("Load failed: %v", err)
+		return
 	}
 	cred := reloaded.Get("anthropic")
 	if cred == nil || cred.Key != "anthropic-key" || cred.Meta["org"] != "test" || len(cred.Scopes) != 1 {
-		t.Fatalf("credential did not round trip: %#v", cred); return
+		t.Fatalf("credential did not round trip: %#v", cred)
+		return
 	}
 
 	reloaded.Delete("openai")
@@ -103,18 +114,22 @@ func TestCredentialStoreLoadMalformedAndNilMap(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "credentials.json")
 	if err := os.WriteFile(path, []byte("{bad json"), 0o600); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := NewCredentialStore(path).Load(); err == nil {
-		t.Fatal("malformed credentials should fail"); return
+		t.Fatal("malformed credentials should fail")
+		return
 	}
 
 	if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	store := NewCredentialStore(path)
 	if err := store.Load(); err != nil {
-		t.Fatalf("null map should load as empty store: %v", err); return
+		t.Fatalf("null map should load as empty store: %v", err)
+		return
 	}
 	if got := store.List(); len(got) != 0 {
 		t.Fatalf("expected empty store, got %#v", got)
@@ -127,27 +142,34 @@ func TestResolveAPIKeyPrecedenceAndProviderDetection(t *testing.T) {
 		t.Fatalf("DefaultCredentialPath = %q", got)
 	}
 	if _, err := ResolveAPIKey(); err == nil || !strings.Contains(err.Error(), "no API key found") {
-		t.Fatalf("expected missing key error, got %v", err); return
+		t.Fatalf("expected missing key error, got %v", err)
+		return
 	}
 
 	if err := os.MkdirAll(filepath.Dir(DefaultCredentialPath()), 0o700); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	store := NewCredentialStore(DefaultCredentialPath())
 	if err := store.Set(&Credential{Provider: "anthropic", Key: "stored-anthropic"}); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if err := store.Save(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if got, err := ResolveAPIKey(); err != nil || got != "stored-anthropic" {
-		t.Fatalf("ResolveAPIKey stored = %q err=%v", got, err); return
+		t.Fatalf("ResolveAPIKey stored = %q err=%v", got, err)
+		return
 	}
 	if err := os.Setenv("ANTHROPIC_API_KEY", "env-anthropic"); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if got, err := ResolveAPIKey(); err != nil || got != "env-anthropic" {
-		t.Fatalf("ResolveAPIKey env = %q err=%v", got, err); return
+		t.Fatalf("ResolveAPIKey env = %q err=%v", got, err)
+		return
 	}
 
 	cases := map[string]string{
@@ -180,11 +202,13 @@ func TestResolveModelAPIKeyProviderEnvAndStoreFallback(t *testing.T) {
 	}
 	for _, tc := range envCases {
 		if err := os.Setenv(tc.env, tc.value); err != nil {
-			t.Fatal(err); return
+			t.Fatal(err)
+			return
 		}
 		got, err := ResolveModelAPIKey(tc.model)
 		if err != nil || got != tc.value {
-			t.Fatalf("ResolveModelAPIKey(%q) env = %q err=%v", tc.model, got, err); return
+			t.Fatalf("ResolveModelAPIKey(%q) env = %q err=%v", tc.model, got, err)
+			return
 		}
 		_ = os.Unsetenv(tc.env)
 	}
@@ -196,23 +220,29 @@ func TestResolveModelAPIKeyProviderEnvAndStoreFallback(t *testing.T) {
 		"deepseek": "deepseek-stored",
 	} {
 		if err := store.Set(&Credential{Provider: provider, Key: key}); err != nil {
-			t.Fatal(err); return
+			t.Fatal(err)
+			return
 		}
 	}
 	if err := store.Save(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if got, err := ResolveModelAPIKey("gpt-4o"); err != nil || got != "openai-stored" {
-		t.Fatalf("stored openai key = %q err=%v", got, err); return
+		t.Fatalf("stored openai key = %q err=%v", got, err)
+		return
 	}
 	if got, err := ResolveModelAPIKey("gemini-pro"); err != nil || got != "google-stored" {
-		t.Fatalf("stored google key = %q err=%v", got, err); return
+		t.Fatalf("stored google key = %q err=%v", got, err)
+		return
 	}
 	if got, err := ResolveModelAPIKey("deepseek-chat"); err != nil || got != "deepseek-stored" {
-		t.Fatalf("stored deepseek key = %q err=%v", got, err); return
+		t.Fatalf("stored deepseek key = %q err=%v", got, err)
+		return
 	}
 	if _, err := ResolveModelAPIKey("claude-sonnet"); err == nil || !strings.Contains(err.Error(), "ANTHROPIC_API_KEY") {
-		t.Fatalf("missing anthropic key should mention env guidance, got %v", err); return
+		t.Fatalf("missing anthropic key should mention env guidance, got %v", err)
+		return
 	}
 }
 
@@ -237,7 +267,8 @@ func TestCredentialWireShape(t *testing.T) {
 	}
 	data, err := json.Marshal(cred)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	for _, want := range []string{`"provider":"anthropic"`, `"key":"key"`, `"scopes":["profile"]`, `"meta":{"source":"test"}`} {
 		if !strings.Contains(string(data), want) {

@@ -11,7 +11,8 @@ import (
 func TestStreamingMarkdownRenderCorrectness(t *testing.T) {
 	content, err := os.ReadFile("testdata/render_test.md")
 	if err != nil {
-		t.Fatalf("failed to read test file: %v", err); return
+		t.Fatalf("failed to read test file: %v", err)
+		return
 	}
 	src := string(content)
 
@@ -223,15 +224,15 @@ func TestEmojiAwareWidth(t *testing.T) {
 		want  int
 	}{
 		{"plain ASCII", "hello", 5},
-		{"bare tag emoji", "🏷", 2},    // U+1F3F7, xansi=1, should be 2
-		{"tag with VS16", "🏷️", 2},     // with VS16, already 2
-		{"checkmark", "✅", 2},          // U+2705, already 2
-		{"clock", "⏰", 2},              // U+23F0, xansi=2
-		{"hourglass", "⏳", 2},          // U+23F3, xansi=2
-		{"warning bare", "⚠", 2},       // U+26A0 in misc symbols range
-		{"cross mark", "❌", 2},         // U+274C in dingbats range
-		{"flag", "🇺🇸", 2},              // flag emoji
-		{"mixed", "hi🏷ok", 6},          // h(1)+i(1)+🏷(2)+o(1)+k(1) = 6
+		{"bare tag emoji", "🏷", 2}, // U+1F3F7, xansi=1, should be 2
+		{"tag with VS16", "🏷️", 2}, // with VS16, already 2
+		{"checkmark", "✅", 2},      // U+2705, already 2
+		{"clock", "⏰", 2},          // U+23F0, xansi=2
+		{"hourglass", "⏳", 2},      // U+23F3, xansi=2
+		{"warning bare", "⚠", 2},   // U+26A0 in misc symbols range
+		{"cross mark", "❌", 2},     // U+274C in dingbats range
+		{"flag", "🇺🇸", 2},          // flag emoji
+		{"mixed", "hi🏷ok", 6},      // h(1)+i(1)+🏷(2)+o(1)+k(1) = 6
 	}
 
 	for _, tt := range tests {

@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -23,15 +24,17 @@ import (
 // It takes a context, prompt, and model name, and returns the model's response.
 // This is set at startup to avoid circular imports between tasks and engine.
 // DreamModelFn is set by engine construction. Protected by GlobalCallbackMu.
-var DreamModelFn func(ctx context.Context, prompt string, model string) (string, error)
-var GlobalCallbackMu sync.Mutex
+var (
+	DreamModelFn     func(ctx context.Context, prompt, model string) (string, error)
+	GlobalCallbackMu sync.Mutex
+)
 
 // AgentExecutorFn is the function signature for sub-agent execution used by AgentTask.
 // It takes a context, prompt, model, max turns, and allowed tools, and returns
 // the agent's output. This is set at startup to avoid circular imports.
 // Mirrors LocalAgentTask execution from the reference implementation.
 // AgentExecutorFn is set by engine construction. Protected by GlobalCallbackMu.
-var AgentExecutorFn func(ctx context.Context, prompt string, model string, maxTurns int, allowedTools []string) (string, error)
+var AgentExecutorFn func(ctx context.Context, prompt, model string, maxTurns int, allowedTools []string) (string, error)
 
 // TaskType identifies the kind of task being executed.
 // Mirrors the reference implementation's task type discriminators.
@@ -378,7 +381,7 @@ type DreamTask struct {
 }
 
 // NewDreamTask creates a new dream (background thinking) task.
-func NewDreamTask(prompt string, model string) *DreamTask {
+func NewDreamTask(prompt, model string) *DreamTask {
 	return &DreamTask{
 		BaseTask: newBaseTask(TaskTypeDream),
 		Prompt:   prompt,
@@ -459,7 +462,7 @@ type ShellTask struct {
 }
 
 // NewShellTask creates a new shell command task.
-func NewShellTask(command string, workDir string) *ShellTask {
+func NewShellTask(command, workDir string) *ShellTask {
 	return &ShellTask{
 		BaseTask: newBaseTask(TaskTypeShell),
 		Command:  command,
@@ -514,7 +517,8 @@ func (t *ShellTask) Start(ctx context.Context) error {
 		err := cmd.Run()
 		exitCode := 0
 		if err != nil {
-			if exitErr, ok := err.(*exec.ExitError); ok {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
 				exitCode = exitErr.ExitCode()
 			} else {
 				exitCode = -1
@@ -618,7 +622,7 @@ type AgentTask struct {
 }
 
 // NewAgentTask creates a new sub-agent task.
-func NewAgentTask(prompt string, model string) *AgentTask {
+func NewAgentTask(prompt, model string) *AgentTask {
 	return &AgentTask{
 		BaseTask:    newBaseTask(TaskTypeAgent),
 		AgentPrompt: prompt,

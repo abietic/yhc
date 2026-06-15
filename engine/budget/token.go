@@ -145,7 +145,7 @@ func ParseTokenBudget(text string) int {
 // GetBudgetContinuationMessage returns the nudge message injected when
 // auto-continuing under a token budget.
 // Mirrors reference utils/tokenBudget.ts getBudgetContinuationMessage.
-func GetBudgetContinuationMessage(pct int, turnTokens, budget int) string {
+func GetBudgetContinuationMessage(pct, turnTokens, budget int) string {
 	return fmt.Sprintf(
 		"Stopped at %d%% of token target (%s / %s). Keep working — do not summarize.",
 		pct, formatTokenCount(turnTokens), formatTokenCount(budget),

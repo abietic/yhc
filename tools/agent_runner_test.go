@@ -38,7 +38,8 @@ func TestForegroundAndBackgroundAgentsPreserveUnlimitedMaxTurns(t *testing.T) {
 	defer cancel()
 	foreground, err := RunAgent(ctx, runner, AgentExecOptions{Task: "foreground"})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if foreground.TurnCount != 101 {
 		t.Fatalf("foreground turns = %d, want 101", foreground.TurnCount)
@@ -46,7 +47,8 @@ func TestForegroundAndBackgroundAgentsPreserveUnlimitedMaxTurns(t *testing.T) {
 
 	background, err := RunAgentBackground(ctx, runner, AgentExecOptions{Task: "background"})
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	completed := waitForAgentStatus(t, runner, background.ID, "completed")
 	if completed.Status != "completed" {
@@ -123,7 +125,8 @@ func TestAgentRunnerRegistersLifecycleForSyncExecution(t *testing.T) {
 
 	close(release)
 	if err := <-done; err != nil {
-		t.Fatalf("RunAgent returned error: %v", err); return
+		t.Fatalf("RunAgent returned error: %v", err)
+		return
 	}
 }
 
@@ -145,7 +148,8 @@ func TestAgentRunnerRejectsInvalidOutputDirectoryBeforeExecution(t *testing.T) {
 	root := t.TempDir()
 	blockingFile := filepath.Join(root, "eino-agent")
 	if err := os.WriteFile(blockingFile, []byte("binary"), 0o755); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	runner := NewAgentRunner(1)
@@ -158,7 +162,8 @@ func TestAgentRunnerRejectsInvalidOutputDirectoryBeforeExecution(t *testing.T) {
 
 	_, err := RunAgent(context.Background(), runner, AgentExecOptions{Task: "inspect"})
 	if err == nil || !strings.Contains(err.Error(), "prepare output dir") {
-		t.Fatalf("RunAgent error = %v, want output directory preparation error", err); return
+		t.Fatalf("RunAgent error = %v, want output directory preparation error", err)
+		return
 	}
 	if executed {
 		t.Fatal("executor ran before output directory validation")
@@ -192,7 +197,8 @@ func TestAgentRunnerMarksLifecycleCompletedOnSuccess(t *testing.T) {
 
 	result, err := RunAgent(context.Background(), runner, AgentExecOptions{Task: "do work", Description: "Do work"})
 	if err != nil {
-		t.Fatalf("RunAgent returned error: %v", err); return
+		t.Fatalf("RunAgent returned error: %v", err)
+		return
 	}
 	if result.Result != "successful result" {
 		t.Fatalf("unexpected result: %q", result.Result)
@@ -206,7 +212,8 @@ func TestAgentRunnerMarksLifecycleCompletedOnSuccess(t *testing.T) {
 		t.Fatalf("expected stored result, got %q", agent.Result)
 	}
 	if agent.Error != nil {
-		t.Fatalf("expected no stored error, got %v", agent.Error); return
+		t.Fatalf("expected no stored error, got %v", agent.Error)
+		return
 	}
 	if agent.CompletedAt.IsZero() || agent.CompletedAt.Before(agent.StartedAt) {
 		t.Fatalf("expected completed time after start, start=%v completed=%v", agent.StartedAt, agent.CompletedAt)
@@ -245,7 +252,8 @@ func TestAgentRunnerWorktreeIsolationSetsExecutorCWDAndCleansCleanWorktree(t *te
 		CWD:         "/repo/subdir",
 	})
 	if err != nil {
-		t.Fatalf("RunAgent returned error: %v", err); return
+		t.Fatalf("RunAgent returned error: %v", err)
+		return
 	}
 	if len(git.addCalls) != 1 {
 		t.Fatalf("expected one worktree add call, got %d", len(git.addCalls))
@@ -290,7 +298,8 @@ func TestAgentRunnerWorktreeIsolationPreservesChangedWorktreeInResult(t *testing
 		CWD:         "/repo",
 	})
 	if err != nil {
-		t.Fatalf("RunAgent returned error: %v", err); return
+		t.Fatalf("RunAgent returned error: %v", err)
+		return
 	}
 	wantPath := filepath.Join("/repo", ".claude", "worktrees", "Changed-worker")
 	if result.WorktreePath != wantPath || result.WorktreeBranch != "worktree-Changed-worker" {
@@ -322,7 +331,8 @@ func TestAgentRunnerWorktreeIsolationCleansOnExecutorError(t *testing.T) {
 		CWD:         "/repo",
 	})
 	if err == nil || !strings.Contains(err.Error(), "boom") {
-		t.Fatalf("expected executor error, got %v", err); return
+		t.Fatalf("expected executor error, got %v", err)
+		return
 	}
 	worktreePath := filepath.Join("/repo", ".claude", "worktrees", "Error-worker")
 	if len(git.removeCalls) != 1 || git.removeCalls[0] != worktreePath {
@@ -344,7 +354,8 @@ func TestAgentRunnerMarksLifecycleFailedOnExecutorError(t *testing.T) {
 
 	_, err := RunAgent(context.Background(), runner, AgentExecOptions{Task: "fail work", Description: "Fail work"})
 	if err == nil || !strings.Contains(err.Error(), "executor failed") {
-		t.Fatalf("expected wrapped executor error, got %v", err); return
+		t.Fatalf("expected wrapped executor error, got %v", err)
+		return
 	}
 
 	agent := onlyTrackedAgent(t, runner)
@@ -371,7 +382,8 @@ func TestAgentRunnerPersistsAgentOutputForTaskOutput(t *testing.T) {
 
 	_, err := RunAgent(context.Background(), runner, AgentExecOptions{Task: "persist output", Description: "Persist output"})
 	if err != nil {
-		t.Fatalf("RunAgent returned error: %v", err); return
+		t.Fatalf("RunAgent returned error: %v", err)
+		return
 	}
 
 	agent := onlyTrackedAgent(t, runner)
@@ -380,7 +392,8 @@ func TestAgentRunnerPersistsAgentOutputForTaskOutput(t *testing.T) {
 	}
 	data, err := os.ReadFile(agent.OutputFile)
 	if err != nil {
-		t.Fatalf("read output file: %v", err); return
+		t.Fatalf("read output file: %v", err)
+		return
 	}
 	if string(data) != "persist me" {
 		t.Fatalf("unexpected persisted output: %q", string(data))
@@ -408,7 +421,8 @@ func TestAgentRunnerRunAgentBackgroundRegistersLifecycleState(t *testing.T) {
 		ToolUseID:   "toolu_background",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	if agent.ID == "" {
 		t.Fatal("expected stable background agent id")
@@ -453,13 +467,15 @@ func TestAgentRunnerRunAgentBackgroundPersistsFinalOutput(t *testing.T) {
 
 	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{Task: "persist", Description: "Persist"})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	snapshot := waitForAgentStatus(t, runner, agent.ID, "completed")
 
 	data, err := os.ReadFile(snapshot.OutputFile)
 	if err != nil {
-		t.Fatalf("read output file: %v", err); return
+		t.Fatalf("read output file: %v", err)
+		return
 	}
 	if string(data) != "persisted background output" {
 		t.Fatalf("unexpected persisted background output: %q", string(data))
@@ -482,7 +498,8 @@ func TestAgentRunnerRunAgentBackgroundMarksFailedOnExecutorError(t *testing.T) {
 
 	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{Task: "fail", Description: "Fail"})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned launch error: %v", err); return
+		t.Fatalf("RunAgentBackground returned launch error: %v", err)
+		return
 	}
 	snapshot := waitForAgentStatus(t, runner, agent.ID, "failed")
 	if !errors.Is(snapshot.Error, executorErr) {
@@ -510,7 +527,8 @@ func TestAgentRunnerProgressUpdatesAreVisibleInSnapshots(t *testing.T) {
 
 	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{Task: "track progress", Description: "Track progress"})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	select {
 	case <-entered:
@@ -524,7 +542,8 @@ func TestAgentRunnerProgressUpdatesAreVisibleInSnapshots(t *testing.T) {
 		LastActivity: &ToolActivity{ToolName: "Read", ActivityDescription: "Reading README.md"},
 		Summary:      "Reading project docs",
 	}); err != nil {
-		t.Fatalf("UpdateAgentProgress returned error: %v", err); return
+		t.Fatalf("UpdateAgentProgress returned error: %v", err)
+		return
 	}
 
 	snapshot, ok := runner.GetAgentSnapshot(agent.ID)
@@ -535,7 +554,8 @@ func TestAgentRunnerProgressUpdatesAreVisibleInSnapshots(t *testing.T) {
 		t.Fatalf("unexpected progress snapshot: %#v", snapshot.Progress)
 	}
 	if snapshot.Progress.LastActivity == nil || snapshot.Progress.LastActivity.ActivityDescription != "Reading README.md" {
-		t.Fatalf("expected last activity to be copied into snapshot, got %#v", snapshot.Progress.LastActivity); return
+		t.Fatalf("expected last activity to be copied into snapshot, got %#v", snapshot.Progress.LastActivity)
+		return
 	}
 	if snapshot.Progress.Summary != "Reading project docs" {
 		t.Fatalf("expected progress summary to be preserved, got %q", snapshot.Progress.Summary)
@@ -569,7 +589,8 @@ func TestAgentRunnerPollsRunningProgressWithReferenceShape(t *testing.T) {
 		ToolUseID:   "toolu_progress",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	select {
 	case <-entered:
@@ -583,7 +604,8 @@ func TestAgentRunnerPollsRunningProgressWithReferenceShape(t *testing.T) {
 		LastActivity: &ToolActivity{ToolName: "Read", ActivityDescription: "Reading README.md"},
 		Summary:      "Reading project docs",
 	}); err != nil {
-		t.Fatalf("UpdateAgentProgress returned error: %v", err); return
+		t.Fatalf("UpdateAgentProgress returned error: %v", err)
+		return
 	}
 
 	progressEvents := runner.PollAgentProgress()
@@ -641,7 +663,8 @@ func TestAgentRunnerPollProgressSkipsUnknownNoProgressAndTerminalAgents(t *testi
 		Description: "No progress yet",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	select {
 	case <-entered:
@@ -653,7 +676,8 @@ func TestAgentRunnerPollProgressSkipsUnknownNoProgressAndTerminalAgents(t *testi
 		t.Fatalf("expected running agent without progress to emit no event, got %#v", got)
 	}
 	if err := runner.UpdateAgentProgress(agent.ID, AgentProgress{Summary: "now has progress"}); err != nil {
-		t.Fatalf("UpdateAgentProgress returned error: %v", err); return
+		t.Fatalf("UpdateAgentProgress returned error: %v", err)
+		return
 	}
 	if got := runner.PollAgentProgress(); len(got) != 1 || got[0].Summary != "now has progress" {
 		t.Fatalf("expected summary-only progress to emit deterministically, got %#v", got)
@@ -679,7 +703,8 @@ func TestAgentRunnerPollsTerminalNotificationsOnceWithFailureStatus(t *testing.T
 		ToolUseID:   "toolu_notify",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned launch error: %v", err); return
+		t.Fatalf("RunAgentBackground returned launch error: %v", err)
+		return
 	}
 	waitForAgentStatus(t, runner, agent.ID, "failed")
 
@@ -746,7 +771,8 @@ func TestSendMessageQueuesForRunningBackgroundAgentByName(t *testing.T) {
 		Name:        "worker-one",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	select {
 	case <-entered:
@@ -756,7 +782,8 @@ func TestSendMessageQueuesForRunningBackgroundAgentByName(t *testing.T) {
 
 	resp, err := executeSendMessage(`{"recipient":"worker-one","content":"please continue","metadata":{"command_uuid":"send-uuid-1","origin":"coordinator","priority":"next"}}`)
 	if err != nil {
-		t.Fatalf("executeSendMessage returned error: %v", err); return
+		t.Fatalf("executeSendMessage returned error: %v", err)
+		return
 	}
 	if !strings.Contains(resp, "Message delivered") {
 		t.Fatalf("unexpected SendMessage response: %q", resp)
@@ -770,7 +797,8 @@ func TestSendMessageQueuesForRunningBackgroundAgentByName(t *testing.T) {
 	}
 	drained, err := runner.DrainAgentMessages(agent.ID)
 	if err != nil {
-		t.Fatalf("DrainAgentMessages returned error: %v", err); return
+		t.Fatalf("DrainAgentMessages returned error: %v", err)
+		return
 	}
 	if len(drained) != 1 || drained[0].Content != "please continue" || drained[0].To != agent.ID {
 		t.Fatalf("unexpected drained agent messages: %#v", drained)
@@ -795,13 +823,15 @@ func TestAgentRunnerQueueAgentMessageRejectsTerminalAgentDeterministically(t *te
 		Name:        "terminal-worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 
 	_, err = runner.QueueAgentMessage("terminal-worker", MessagePayload{Content: "too late"})
 	if err == nil || !strings.Contains(err.Error(), "is not running (status: completed)") {
-		t.Fatalf("expected deterministic terminal QueueAgentMessage rejection, got %v", err); return
+		t.Fatalf("expected deterministic terminal QueueAgentMessage rejection, got %v", err)
+		return
 	}
 }
 
@@ -848,13 +878,15 @@ func TestSendMessageResumesStoppedBackgroundAgentWithPriorMessages(t *testing.T)
 		Name:        "stopped-worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 
 	resp, err := executeSendMessage(`{"recipient":"stopped-worker","content":"resume with this"}`)
 	if err != nil {
-		t.Fatalf("executeSendMessage returned error for stopped agent resume: %v", err); return
+		t.Fatalf("executeSendMessage returned error for stopped agent resume: %v", err)
+		return
 	}
 	if !strings.Contains(resp, "resumed") || !strings.Contains(resp, agent.ID) {
 		t.Fatalf("expected stopped resume response with agent id, got %q", resp)
@@ -877,14 +909,16 @@ func TestSendMessageResumesStoppedBackgroundAgentWithPriorMessages(t *testing.T)
 
 	queuedResp, err := executeSendMessage(`{"recipient":"stopped-worker","content":"queued after resume"}`)
 	if err != nil {
-		t.Fatalf("executeSendMessage returned error while resumed agent running: %v", err); return
+		t.Fatalf("executeSendMessage returned error while resumed agent running: %v", err)
+		return
 	}
 	if !strings.Contains(queuedResp, "Message delivered") {
 		t.Fatalf("expected running resumed agent delivery response, got %q", queuedResp)
 	}
 	drained, err := runner.DrainAgentMessages(agent.ID)
 	if err != nil {
-		t.Fatalf("DrainAgentMessages returned error: %v", err); return
+		t.Fatalf("DrainAgentMessages returned error: %v", err)
+		return
 	}
 	if len(drained) != 1 || drained[0].Content != "queued after resume" {
 		t.Fatalf("expected FIFO pending message after resume, got %#v", drained)
@@ -926,7 +960,8 @@ func TestAgentRunnerConcurrentStoppedResumeStartsOnlyOneExecution(t *testing.T) 
 		Name:        "concurrent-resume-worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 
@@ -1029,7 +1064,8 @@ func TestAgentRunnerConcurrentDifferentStoppedResumesRespectGlobalMaxAgents(t *t
 			Name:        name,
 		})
 		if err != nil {
-			t.Fatalf("RunAgentBackground %d returned error: %v", i, err); return
+			t.Fatalf("RunAgentBackground %d returned error: %v", i, err)
+			return
 		}
 		waitForAgentStatus(t, runner, agent.ID, "completed")
 		agents = append(agents, agent)
@@ -1043,7 +1079,6 @@ func TestAgentRunnerConcurrentDifferentStoppedResumesRespectGlobalMaxAgents(t *t
 	}
 	results := make(chan sendResult, stoppedAgents)
 	for _, name := range names {
-		name := name
 		go func() {
 			<-start
 			_, disposition, err := runner.SendOrResumeAgentMessage(name, MessagePayload{Content: "resume " + name})
@@ -1121,7 +1156,8 @@ func TestSendMessageSurfacesKnownStoppedAgentMaxConcurrencyError(t *testing.T) {
 		Name:        "known-stopped-worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground stopped returned error: %v", err); return
+		t.Fatalf("RunAgentBackground stopped returned error: %v", err)
+		return
 	}
 	waitForAgentStatus(t, runner, stopped.ID, "completed")
 
@@ -1131,7 +1167,8 @@ func TestSendMessageSurfacesKnownStoppedAgentMaxConcurrencyError(t *testing.T) {
 		Name:        "busy-worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground busy returned error: %v", err); return
+		t.Fatalf("RunAgentBackground busy returned error: %v", err)
+		return
 	}
 	select {
 	case <-entered:
@@ -1141,7 +1178,8 @@ func TestSendMessageSurfacesKnownStoppedAgentMaxConcurrencyError(t *testing.T) {
 
 	_, err = executeSendMessage(`{"recipient":"known-stopped-worker","content":"resume should be rejected"}`)
 	if err == nil || !strings.Contains(err.Error(), "max concurrent agents reached (1)") {
-		t.Fatalf("expected known stopped agent max-concurrency error to surface, got %v", err); return
+		t.Fatalf("expected known stopped agent max-concurrency error to surface, got %v", err)
+		return
 	}
 	if strings.Contains(err.Error(), "not found as a task") {
 		t.Fatalf("expected runner error, got task fallback masking error: %v", err)
@@ -1190,7 +1228,8 @@ func TestAgentRunnerAbortResumeIgnoresStaleOriginalFinish(t *testing.T) {
 		Name:        "abort-resume-worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	select {
 	case <-originalEntered:
@@ -1198,12 +1237,14 @@ func TestAgentRunnerAbortResumeIgnoresStaleOriginalFinish(t *testing.T) {
 		t.Fatal("original executor was not entered")
 	}
 	if err := runner.AbortAgent(agent.ID); err != nil {
-		t.Fatalf("AbortAgent returned error: %v", err); return
+		t.Fatalf("AbortAgent returned error: %v", err)
+		return
 	}
 
 	_, disposition, err := runner.SendOrResumeAgentMessage("abort-resume-worker", MessagePayload{Content: "resume after abort"})
 	if err != nil {
-		t.Fatalf("SendOrResumeAgentMessage returned error: %v", err); return
+		t.Fatalf("SendOrResumeAgentMessage returned error: %v", err)
+		return
 	}
 	if disposition != "resumed" {
 		t.Fatalf("expected aborted agent to resume for regression exercise, got %q", disposition)
@@ -1257,7 +1298,8 @@ func TestAgentRunnerCleanupDuringResumeCannotUnregisterResumedAgent(t *testing.T
 		Name:        "cleanup-race-worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 
@@ -1266,7 +1308,8 @@ func TestAgentRunnerCleanupDuringResumeCannotUnregisterResumedAgent(t *testing.T
 	}
 	_, disposition, err := runner.SendOrResumeAgentMessage("cleanup-race-worker", MessagePayload{Content: "resume through cleanup"})
 	if err != nil {
-		t.Fatalf("SendOrResumeAgentMessage returned error: %v", err); return
+		t.Fatalf("SendOrResumeAgentMessage returned error: %v", err)
+		return
 	}
 	if disposition != "resumed" {
 		t.Fatalf("expected resume disposition, got %q", disposition)
@@ -1280,7 +1323,8 @@ func TestAgentRunnerCleanupDuringResumeCannotUnregisterResumedAgent(t *testing.T
 		t.Fatalf("cleanup unregistered resumed agent %q", agent.ID)
 	}
 	if _, err := runner.QueueAgentMessage("cleanup-race-worker", MessagePayload{Content: "still addressable"}); err != nil {
-		t.Fatalf("expected resumed agent to remain addressable by name, got %v", err); return
+		t.Fatalf("expected resumed agent to remain addressable by name, got %v", err)
+		return
 	}
 
 	close(resumeRelease)
@@ -1331,14 +1375,16 @@ func TestSendMessageResumesEvictedBackgroundAgentFromPersistedTranscriptByName(t
 		SubagentType: "general-purpose",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 	runner.Cleanup(-time.Second)
 
 	resp, err := executeSendMessage(`{"recipient":"evicted-worker","content":"resume from disk"}`)
 	if err != nil {
-		t.Fatalf("executeSendMessage returned error for evicted persisted resume: %v", err); return
+		t.Fatalf("executeSendMessage returned error for evicted persisted resume: %v", err)
+		return
 	}
 	if !strings.Contains(resp, "resumed") || !strings.Contains(resp, agent.ID) {
 		t.Fatalf("expected evicted resume response with agent id, got %q", resp)
@@ -1361,14 +1407,16 @@ func TestSendMessageResumesEvictedBackgroundAgentFromPersistedTranscriptByName(t
 
 	queuedResp, err := executeSendMessage(`{"recipient":"evicted-worker","content":"queued after evicted resume"}`)
 	if err != nil {
-		t.Fatalf("executeSendMessage returned error while evicted-resumed agent running: %v", err); return
+		t.Fatalf("executeSendMessage returned error while evicted-resumed agent running: %v", err)
+		return
 	}
 	if !strings.Contains(queuedResp, "Message delivered") {
 		t.Fatalf("expected running evicted-resumed agent delivery response, got %q", queuedResp)
 	}
 	drained, err := runner.DrainAgentMessages(agent.ID)
 	if err != nil {
-		t.Fatalf("DrainAgentMessages returned error: %v", err); return
+		t.Fatalf("DrainAgentMessages returned error: %v", err)
+		return
 	}
 	if len(drained) != 1 || drained[0].Content != "queued after evicted resume" {
 		t.Fatalf("expected FIFO pending message after evicted resume, got %#v", drained)
@@ -1409,14 +1457,16 @@ func TestSendMessageResumesEvictedBackgroundAgentFromPersistedTranscriptByRawID(
 		Name:        "raw-evicted-worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 	runner.Cleanup(-time.Second)
 
 	_, disposition, err := runner.SendOrResumeAgentMessage(agent.ID, MessagePayload{Content: "raw id resume"})
 	if err != nil {
-		t.Fatalf("SendOrResumeAgentMessage returned error for raw-id evicted resume: %v", err); return
+		t.Fatalf("SendOrResumeAgentMessage returned error for raw-id evicted resume: %v", err)
+		return
 	}
 	if disposition != "resumed" {
 		t.Fatalf("expected raw-id evicted resume disposition, got %q", disposition)
@@ -1447,17 +1497,20 @@ func TestSendMessageReportsDeterministicEvictedMissingPersistedData(t *testing.T
 		Name:        "evicted-missing-data-worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 	runner.Cleanup(-time.Second)
 	if err := os.Remove(filepath.Join(runner.outputDir, "agents", agent.ID+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("remove metadata: %v", err); return
+		t.Fatalf("remove metadata: %v", err)
+		return
 	}
 
 	_, err = executeSendMessage(`{"recipient":"evicted-missing-data-worker","content":"resume missing data"}`)
 	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "missing persisted metadata") {
-		t.Fatalf("expected deterministic missing persisted metadata error, got %v", err); return
+		t.Fatalf("expected deterministic missing persisted metadata error, got %v", err)
+		return
 	}
 	if strings.Contains(err.Error(), "not found as a task") {
 		t.Fatalf("expected runner error, got task fallback masking error: %v", err)
@@ -1481,21 +1534,25 @@ func TestSendMessageReportsDeterministicEvictedCorruptPersistedData(t *testing.T
 		Name:        "evicted-corrupt-data-worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 	runner.Cleanup(-time.Second)
 	metadataPath := filepath.Join(runner.outputDir, "agents", agent.ID+".json")
 	if err := os.MkdirAll(filepath.Dir(metadataPath), 0o755); err != nil {
-		t.Fatalf("create metadata dir: %v", err); return
+		t.Fatalf("create metadata dir: %v", err)
+		return
 	}
 	if err := os.WriteFile(metadataPath, []byte(`{"agent_id":`), 0o644); err != nil {
-		t.Fatalf("corrupt metadata: %v", err); return
+		t.Fatalf("corrupt metadata: %v", err)
+		return
 	}
 
 	_, err = executeSendMessage(`{"recipient":"evicted-corrupt-data-worker","content":"resume corrupt data"}`)
 	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "corrupt persisted metadata") {
-		t.Fatalf("expected deterministic corrupt persisted metadata error, got %v", err); return
+		t.Fatalf("expected deterministic corrupt persisted metadata error, got %v", err)
+		return
 	}
 }
 
@@ -1519,17 +1576,20 @@ func TestSendMessageReportsDeterministicEvictedMissingPersistedTranscript(t *tes
 		Name:        "evicted-missing-transcript-worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 	runner.Cleanup(-time.Second)
 	if err := os.Remove(filepath.Join(runner.outputDir, "transcripts", agent.ID+".jsonl")); err != nil {
-		t.Fatalf("remove transcript: %v", err); return
+		t.Fatalf("remove transcript: %v", err)
+		return
 	}
 
 	_, err = executeSendMessage(`{"recipient":"evicted-missing-transcript-worker","content":"resume missing transcript"}`)
 	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "missing persisted transcript") {
-		t.Fatalf("expected deterministic missing persisted transcript error, got %v", err); return
+		t.Fatalf("expected deterministic missing persisted transcript error, got %v", err)
+		return
 	}
 	if strings.Contains(err.Error(), "not found as a task") {
 		t.Fatalf("expected runner error, got task fallback masking error: %v", err)
@@ -1556,18 +1616,21 @@ func TestSendMessageReportsDeterministicEvictedCorruptPersistedTranscript(t *tes
 		Name:        "evicted-corrupt-transcript-worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground returned error: %v", err); return
+		t.Fatalf("RunAgentBackground returned error: %v", err)
+		return
 	}
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 	runner.Cleanup(-time.Second)
 	transcriptPath := filepath.Join(runner.outputDir, "transcripts", agent.ID+".jsonl")
 	if err := os.WriteFile(transcriptPath, []byte(`{"timestamp":`), 0o644); err != nil {
-		t.Fatalf("corrupt transcript: %v", err); return
+		t.Fatalf("corrupt transcript: %v", err)
+		return
 	}
 
 	_, err = executeSendMessage(`{"recipient":"evicted-corrupt-transcript-worker","content":"resume corrupt transcript"}`)
 	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "corrupt persisted transcript") && !strings.Contains(err.Error(), "missing persisted transcript") {
-		t.Fatalf("expected deterministic corrupt persisted transcript error, got %v", err); return
+		t.Fatalf("expected deterministic corrupt persisted transcript error, got %v", err)
+		return
 	}
 	if strings.Contains(err.Error(), "not found as a task") {
 		t.Fatalf("expected runner error, got task fallback masking error: %v", err)
@@ -1595,7 +1658,8 @@ func TestSendMessageRoutesDuplicateNamesToLatestBackgroundAgent(t *testing.T) {
 		Name:        "worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground first returned error: %v", err); return
+		t.Fatalf("RunAgentBackground first returned error: %v", err)
+		return
 	}
 	second, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
 		Task:        "second worker",
@@ -1603,7 +1667,8 @@ func TestSendMessageRoutesDuplicateNamesToLatestBackgroundAgent(t *testing.T) {
 		Name:        "worker",
 	})
 	if err != nil {
-		t.Fatalf("RunAgentBackground second returned error: %v", err); return
+		t.Fatalf("RunAgentBackground second returned error: %v", err)
+		return
 	}
 	for i := 0; i < 2; i++ {
 		select {
@@ -1615,7 +1680,8 @@ func TestSendMessageRoutesDuplicateNamesToLatestBackgroundAgent(t *testing.T) {
 
 	resp, err := executeSendMessage(`{"recipient":"worker","content":"latest only"}`)
 	if err != nil {
-		t.Fatalf("executeSendMessage returned error: %v", err); return
+		t.Fatalf("executeSendMessage returned error: %v", err)
+		return
 	}
 	if !strings.Contains(resp, second.ID) {
 		t.Fatalf("expected SendMessage response to identify latest agent %q, got %q", second.ID, resp)
@@ -1658,7 +1724,8 @@ func TestAgentToolBackgroundResponseIncludesAgentIDAndOutputFile(t *testing.T) {
 
 	resp, err := AgentTool().Execute(`{"description":"Tool background","prompt":"run in background","run_in_background":true}`)
 	if err != nil {
-		t.Fatalf("AgentTool background Execute returned error: %v", err); return
+		t.Fatalf("AgentTool background Execute returned error: %v", err)
+		return
 	}
 	agentID := responseValue(t, resp, "Agent ID")
 	outputFile := responseValue(t, resp, "Output file")
@@ -1702,7 +1769,8 @@ func TestAgentToolCarriesInheritedPermissionMode(t *testing.T) {
 
 	ctx := WithInheritedPermissionMode(context.Background(), "bypassPermissions")
 	if _, err := AgentTool().ExecuteCtx(ctx, `{"description":"inherit mode","prompt":"inspect"}`); err != nil {
-		t.Fatalf("AgentTool ExecuteCtx returned error: %v", err); return
+		t.Fatalf("AgentTool ExecuteCtx returned error: %v", err)
+		return
 	}
 }
 

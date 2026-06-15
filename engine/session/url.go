@@ -12,10 +12,10 @@ import (
 //
 // Reference: src/utils/sessionUrl.ts (64 lines)
 type ParsedSessionURL struct {
-	SessionID  string
-	IngressURL string
-	IsURL      bool
-	JSONLFile  string
+	SessionID   string
+	IngressURL  string
+	IsURL       bool
+	JSONLFile   string
 	IsJSONLFile bool
 }
 

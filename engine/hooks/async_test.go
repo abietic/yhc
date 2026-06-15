@@ -21,10 +21,12 @@ func TestAsyncRegistryBasicExecution(t *testing.T) {
 		return "hello", nil
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync: %v", err); return
+		t.Fatalf("ExecuteAsync: %v", err)
+		return
 	}
 	if future == nil {
-		t.Fatal("expected non-nil future"); return
+		t.Fatal("expected non-nil future")
+		return
 	}
 	if future.ID == "" {
 		t.Fatal("expected non-empty future ID")
@@ -36,16 +38,19 @@ func TestAsyncRegistryBasicExecution(t *testing.T) {
 	// Wait for completion.
 	result, err := future.Wait(context.Background())
 	if err != nil {
-		t.Fatalf("Wait: %v", err); return
+		t.Fatalf("Wait: %v", err)
+		return
 	}
 	if result == nil {
-		t.Fatal("expected non-nil result"); return
+		t.Fatal("expected non-nil result")
+		return
 	}
 	if result.Output != "hello" {
 		t.Fatalf("Output = %v, want %q", result.Output, "hello")
 	}
 	if result.Error != nil {
-		t.Fatalf("Error = %v, want nil", result.Error); return
+		t.Fatalf("Error = %v, want nil", result.Error)
+		return
 	}
 	if result.Duration <= 0 {
 		t.Fatalf("Duration = %v, want positive", result.Duration)
@@ -68,7 +73,8 @@ func TestAsyncRegistryFutureWaitWithContext(t *testing.T) {
 		return nil, ctx.Err()
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync: %v", err); return
+		t.Fatalf("ExecuteAsync: %v", err)
+		return
 	}
 
 	// Wait with a very short timeout.
@@ -82,7 +88,8 @@ func TestAsyncRegistryFutureWaitWithContext(t *testing.T) {
 
 	// Result should be nil since the hook is still running.
 	if future.Result() != nil {
-		t.Fatal("expected nil result while hook is running"); return
+		t.Fatal("expected nil result while hook is running")
+		return
 	}
 	if future.IsDone() {
 		t.Fatal("expected IsDone=false while hook is running")
@@ -106,12 +113,14 @@ func TestAsyncRegistryFutureNonBlockingResult(t *testing.T) {
 		return "done", nil
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync: %v", err); return
+		t.Fatalf("ExecuteAsync: %v", err)
+		return
 	}
 
 	// Result should be nil before completion.
 	if future.Result() != nil {
-		t.Fatal("expected nil result before completion"); return
+		t.Fatal("expected nil result before completion")
+		return
 	}
 
 	// Unblock the hook.
@@ -120,7 +129,8 @@ func TestAsyncRegistryFutureNonBlockingResult(t *testing.T) {
 	// Wait for completion.
 	result, err := future.Wait(context.Background())
 	if err != nil {
-		t.Fatalf("Wait: %v", err); return
+		t.Fatalf("Wait: %v", err)
+		return
 	}
 	if result.Output != "done" {
 		t.Fatalf("Output = %v, want %q", result.Output, "done")
@@ -128,7 +138,8 @@ func TestAsyncRegistryFutureNonBlockingResult(t *testing.T) {
 
 	// Now Result() should be available.
 	if future.Result() == nil {
-		t.Fatal("expected non-nil result after completion"); return
+		t.Fatal("expected non-nil result after completion")
+		return
 	}
 }
 
@@ -176,15 +187,18 @@ func TestAsyncRegistryHookError(t *testing.T) {
 		return nil, expectedErr
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync: %v", err); return
+		t.Fatalf("ExecuteAsync: %v", err)
+		return
 	}
 
 	result, err := future.Wait(context.Background())
 	if err != nil {
-		t.Fatalf("Wait: %v", err); return
+		t.Fatalf("Wait: %v", err)
+		return
 	}
 	if result.Error == nil {
-		t.Fatal("expected non-nil error in result"); return
+		t.Fatal("expected non-nil error in result")
+		return
 	}
 	if result.Error.Error() != expectedErr.Error() {
 		t.Fatalf("Error = %v, want %v", result.Error, expectedErr)
@@ -205,15 +219,18 @@ func TestAsyncRegistryPanicRecovery(t *testing.T) {
 		panic("something went wrong")
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync: %v", err); return
+		t.Fatalf("ExecuteAsync: %v", err)
+		return
 	}
 
 	result, err := future.Wait(context.Background())
 	if err != nil {
-		t.Fatalf("Wait: %v", err); return
+		t.Fatalf("Wait: %v", err)
+		return
 	}
 	if result.Error == nil {
-		t.Fatal("expected panic to be recorded as error"); return
+		t.Fatal("expected panic to be recorded as error")
+		return
 	}
 	if result.Error.Error() != "hook panicked: something went wrong" {
 		t.Fatalf("Error = %q, want panic message", result.Error.Error())
@@ -239,7 +256,8 @@ func TestAsyncRegistryCancelAll(t *testing.T) {
 			return nil, ctx.Err()
 		})
 		if err != nil {
-			t.Fatalf("ExecuteAsync[%d]: %v", i, err); return
+			t.Fatalf("ExecuteAsync[%d]: %v", i, err)
+			return
 		}
 		futures[i] = f
 	}
@@ -261,10 +279,12 @@ func TestAsyncRegistryCancelAll(t *testing.T) {
 	for i, f := range futures {
 		result, err := f.Wait(ctx)
 		if err != nil {
-			t.Fatalf("Wait[%d]: %v", i, err); return
+			t.Fatalf("Wait[%d]: %v", i, err)
+			return
 		}
 		if result.Error == nil {
-			t.Fatalf("future[%d]: expected error after cancel", i); return
+			t.Fatalf("future[%d]: expected error after cancel", i)
+			return
 		}
 		if f.Status() != HookFutureStatusCancelled {
 			t.Fatalf("future[%d]: Status = %v, want %v", i, f.Status(), HookFutureStatusCancelled)
@@ -291,7 +311,8 @@ func TestAsyncRegistryShutdown(t *testing.T) {
 			return "ok", nil
 		})
 		if err != nil {
-			t.Fatalf("ExecuteAsync[%d]: %v", i, err); return
+			t.Fatalf("ExecuteAsync[%d]: %v", i, err)
+			return
 		}
 	}
 
@@ -301,7 +322,8 @@ func TestAsyncRegistryShutdown(t *testing.T) {
 
 	err := reg.Shutdown(ctx)
 	if err != nil {
-		t.Fatalf("Shutdown: %v", err); return
+		t.Fatalf("Shutdown: %v", err)
+		return
 	}
 
 	// All should be completed.
@@ -314,7 +336,8 @@ func TestAsyncRegistryShutdown(t *testing.T) {
 		return nil, nil
 	})
 	if err == nil {
-		t.Fatal("expected error dispatching after shutdown"); return
+		t.Fatal("expected error dispatching after shutdown")
+		return
 	}
 }
 
@@ -331,7 +354,8 @@ func TestAsyncRegistryShutdownTimeout(t *testing.T) {
 		return nil, ctx.Err()
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync: %v", err); return
+		t.Fatalf("ExecuteAsync: %v", err)
+		return
 	}
 
 	// Shutdown with very short timeout.
@@ -364,7 +388,8 @@ func TestAsyncRegistryCollectAll(t *testing.T) {
 			return val, nil
 		})
 		if err != nil {
-			t.Fatalf("ExecuteAsync[%d]: %v", i, err); return
+			t.Fatalf("ExecuteAsync[%d]: %v", i, err)
+			return
 		}
 	}
 
@@ -380,7 +405,8 @@ func TestAsyncRegistryCollectAll(t *testing.T) {
 	// Verify all completed without error.
 	for i, r := range results {
 		if r.Error != nil {
-			t.Fatalf("result[%d]: unexpected error: %v", i, r.Error); return
+			t.Fatalf("result[%d]: unexpected error: %v", i, r.Error)
+			return
 		}
 	}
 }
@@ -427,7 +453,8 @@ func TestAsyncRegistryConcurrentStress(t *testing.T) {
 
 	err := reg.Shutdown(ctx)
 	if err != nil {
-		t.Fatalf("Shutdown: %v", err); return
+		t.Fatalf("Shutdown: %v", err)
+		return
 	}
 
 	// All hooks should have completed.
@@ -547,16 +574,19 @@ func TestAsyncRegistryHookTimeout(t *testing.T) {
 		return nil, ctx.Err()
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync: %v", err); return
+		t.Fatalf("ExecuteAsync: %v", err)
+		return
 	}
 
 	// Wait for it to finish.
 	result, err := future.Wait(context.Background())
 	if err != nil {
-		t.Fatalf("Wait: %v", err); return
+		t.Fatalf("Wait: %v", err)
+		return
 	}
 	if result.Error == nil {
-		t.Fatal("expected timeout error"); return
+		t.Fatal("expected timeout error")
+		return
 	}
 	if future.Status() != HookFutureStatusCancelled {
 		t.Fatalf("Status = %v, want %v", future.Status(), HookFutureStatusCancelled)
@@ -577,7 +607,8 @@ func TestAsyncRegistryFireAndForget(t *testing.T) {
 		return nil, nil
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync: %v", err); return
+		t.Fatalf("ExecuteAsync: %v", err)
+		return
 	}
 
 	// Shutdown ensures all hooks complete.
@@ -607,7 +638,8 @@ func TestAsyncRegistryMultiplePanicsDontCorruptState(t *testing.T) {
 			panic(errors.New("panic " + string(rune('A'+idx))))
 		})
 		if err != nil {
-			t.Fatalf("ExecuteAsync[%d]: %v", i, err); return
+			t.Fatalf("ExecuteAsync[%d]: %v", i, err)
+			return
 		}
 		futures[i] = f
 	}
@@ -619,10 +651,12 @@ func TestAsyncRegistryMultiplePanicsDontCorruptState(t *testing.T) {
 	for i, f := range futures {
 		result, err := f.Wait(ctx)
 		if err != nil {
-			t.Fatalf("Wait[%d]: %v", i, err); return
+			t.Fatalf("Wait[%d]: %v", i, err)
+			return
 		}
 		if result.Error == nil {
-			t.Fatalf("future[%d]: expected error from panic", i); return
+			t.Fatalf("future[%d]: expected error from panic", i)
+			return
 		}
 		if f.Status() != HookFutureStatusFailed {
 			t.Fatalf("future[%d]: Status = %v, want %v", i, f.Status(), HookFutureStatusFailed)
@@ -634,7 +668,8 @@ func TestAsyncRegistryMultiplePanicsDontCorruptState(t *testing.T) {
 		return "still works", nil
 	})
 	if err != nil {
-		t.Fatalf("ExecuteAsync after panics: %v", err); return
+		t.Fatalf("ExecuteAsync after panics: %v", err)
+		return
 	}
 	result, _ := f.Wait(context.Background())
 	if result.Output != "still works" {

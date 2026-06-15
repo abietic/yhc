@@ -194,7 +194,8 @@ func TestWaitForBackoffRespectsContext(t *testing.T) {
 
 	err := WaitForBackoff(ctx, 10*time.Second)
 	if err == nil {
-		t.Fatal("expected error from cancelled context"); return
+		t.Fatal("expected error from cancelled context")
+		return
 	}
 	if err != context.Canceled {
 		t.Fatalf("expected context.Canceled, got %v", err)
@@ -204,7 +205,8 @@ func TestWaitForBackoffRespectsContext(t *testing.T) {
 func TestWaitForBackoffZeroDelay(t *testing.T) {
 	err := WaitForBackoff(context.Background(), 0)
 	if err != nil {
-		t.Fatalf("expected nil error for zero delay, got %v", err); return
+		t.Fatalf("expected nil error for zero delay, got %v", err)
+		return
 	}
 }
 

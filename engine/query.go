@@ -303,7 +303,7 @@ func queryLoop(
 				} else {
 					remaining = params.TaskBudget.Total
 				}
-				remaining = remaining - compactResult.PreCompactTokenCount
+				remaining -= compactResult.PreCompactTokenCount
 				if remaining < 0 {
 					remaining = 0
 				}
@@ -347,11 +347,11 @@ func queryLoop(
 				if !hasAttemptedReactiveCompact {
 					reactiveResult := compact.TryReactiveCompact(messagesForQuery, string(querySource), "blocking_limit")
 					if reactiveResult != nil && len(reactiveResult.Messages) > 0 {
-						messagesForQuery = reactiveResult.Messages //nolint:ineffassign,staticcheck // preserved via state.Messages
+						messagesForQuery = reactiveResult.Messages //nolint:ineffassign,staticcheck,wastedassign // preserved via state.Messages
 						state.Messages = reactiveResult.Messages
 						state.HasAttemptedReactiveCompact = true
 						state.Transition = ContinueReactiveCompactRetry
-						hasAttemptedReactiveCompact = true //nolint:ineffassign // preserved via state
+						hasAttemptedReactiveCompact = true //nolint:ineffassign,wastedassign // preserved via state
 						continue
 					}
 				}
@@ -455,9 +455,9 @@ func queryLoop(
 
 			for {
 				assistantMessages = nil
-				toolUseBlocks = nil
+				toolUseBlocks = nil //nolint:wastedassign
 				toolResults = nil
-				needsFollowUp = false
+				needsFollowUp = false //nolint:wastedassign
 				shouldPreventContinuation = state.ShouldPreventContinuation
 				withheldError = nil
 				withheldReason = ""
@@ -623,7 +623,7 @@ func queryLoop(
 
 		// 8. Post-sampling hooks
 		if len(assistantMessages) > 0 {
-			allMessages := append(messagesForQuery, assistantMessages...)
+			allMessages := append(append([]*schema.Message{}, messagesForQuery...), assistantMessages...)
 			hookExecutor.ExecutePostSampling(allMessages)
 		}
 
@@ -1199,7 +1199,7 @@ func toEngineQueryEvent(evt execution.QueryEvent) QueryEvent {
 	return engineEvt
 }
 
-func resolveFallbackRetry(err error, currentModel string, configuredFallback string) (*execution.FallbackTriggeredError, string, bool) {
+func resolveFallbackRetry(err error, currentModel, configuredFallback string) (*execution.FallbackTriggeredError, string, bool) {
 	if err == nil {
 		return nil, "", false
 	}
@@ -1272,7 +1272,7 @@ func newFallbackWarningMessage(fallbackErr *execution.FallbackTriggeredError, re
 	}
 }
 
-func newAPIErrorMessage(content string, errorType string) *schema.Message {
+func newAPIErrorMessage(content, errorType string) *schema.Message {
 	msg := &schema.Message{
 		Role:    schema.Assistant,
 		Content: content,

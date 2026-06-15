@@ -43,7 +43,7 @@ type CredentialEntry struct {
 
 // credentialFileData is the plaintext JSON structure that gets encrypted.
 type credentialFileData struct {
-	Version int                              `json:"version"`
+	Version int                                  `json:"version"`
 	Entries map[model.ProviderID]CredentialEntry `json:"entries"`
 }
 

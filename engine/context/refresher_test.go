@@ -16,8 +16,9 @@ func TestContextRefresher_Initialize(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	// Create AGENTS.md
-	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("project rules"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("project rules"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -26,7 +27,8 @@ func TestContextRefresher_Initialize(t *testing.T) {
 	})
 
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	prompt := r.GetPrompt()
@@ -45,8 +47,9 @@ func TestContextRefresher_CachedPromptNoRebuild(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
-	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("rules"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("rules"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -54,7 +57,8 @@ func TestContextRefresher_CachedPromptNoRebuild(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	firstTime := r.LastAssemblyTime()
@@ -62,7 +66,8 @@ func TestContextRefresher_CachedPromptNoRebuild(t *testing.T) {
 	// Refresh without changes should not rebuild.
 	changed, err := r.Refresh()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if changed {
 		t.Fatal("expected no rebuild when nothing changed")
@@ -77,8 +82,9 @@ func TestContextRefresher_RefreshDetectsInstructionChange(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	agentsMd := filepath.Join(tmp, "AGENTS.md")
-	if err := os.WriteFile(agentsMd, []byte("v1"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(agentsMd, []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -86,7 +92,8 @@ func TestContextRefresher_RefreshDetectsInstructionChange(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	if !strings.Contains(r.GetPrompt(), "v1") {
@@ -95,13 +102,15 @@ func TestContextRefresher_RefreshDetectsInstructionChange(t *testing.T) {
 
 	// Modify file
 	time.Sleep(10 * time.Millisecond)
-	if err := os.WriteFile(agentsMd, []byte("v2-updated"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(agentsMd, []byte("v2-updated"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	changed, err := r.Refresh()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if !changed {
 		t.Fatal("expected refresh to detect change")
@@ -116,8 +125,9 @@ func TestContextRefresher_HasChanged(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	agentsMd := filepath.Join(tmp, "AGENTS.md")
-	if err := os.WriteFile(agentsMd, []byte("rules"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(agentsMd, []byte("rules"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -125,7 +135,8 @@ func TestContextRefresher_HasChanged(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	if r.HasChanged() {
@@ -134,8 +145,9 @@ func TestContextRefresher_HasChanged(t *testing.T) {
 
 	// Modify
 	time.Sleep(10 * time.Millisecond)
-	if err := os.WriteFile(agentsMd, []byte("rules v2 changed"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(agentsMd, []byte("rules v2 changed"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	if !r.HasChanged() {
@@ -151,18 +163,22 @@ func TestContextRefresher_MemoryContext(t *testing.T) {
 
 	// Create memory directory with files
 	memDir := filepath.Join(tmp, ".claude", "memory")
-	if err := os.MkdirAll(memDir, 0755); err != nil {
-		t.Fatal(err); return
+	if err := os.MkdirAll(memDir, 0o755); err != nil {
+		t.Fatal(err)
+		return
 	}
-	if err := os.WriteFile(filepath.Join(memDir, "preferences.md"), []byte("Use tabs for indentation."), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(memDir, "preferences.md"), []byte("Use tabs for indentation."), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
-	if err := os.WriteFile(filepath.Join(memDir, "context.md"), []byte("Working on project X."), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(memDir, "context.md"), []byte("Working on project X."), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 	// Non-md files should be ignored
-	if err := os.WriteFile(filepath.Join(memDir, "notes.txt"), []byte("ignore me"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(memDir, "notes.txt"), []byte("ignore me"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -171,7 +187,8 @@ func TestContextRefresher_MemoryContext(t *testing.T) {
 		MemoryDir:  memDir,
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	prompt := r.GetPrompt()
@@ -197,11 +214,13 @@ func TestContextRefresher_MemoryContextRefresh(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	memDir := filepath.Join(tmp, "memory")
-	if err := os.MkdirAll(memDir, 0755); err != nil {
-		t.Fatal(err); return
+	if err := os.MkdirAll(memDir, 0o755); err != nil {
+		t.Fatal(err)
+		return
 	}
-	if err := os.WriteFile(filepath.Join(memDir, "note.md"), []byte("initial note"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(memDir, "note.md"), []byte("initial note"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -210,18 +229,21 @@ func TestContextRefresher_MemoryContextRefresh(t *testing.T) {
 		MemoryDir:  memDir,
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Add new memory file
 	time.Sleep(10 * time.Millisecond)
-	if err := os.WriteFile(filepath.Join(memDir, "new.md"), []byte("new memory"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(memDir, "new.md"), []byte("new memory"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	changed, err := r.Refresh()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if !changed {
 		t.Fatal("expected refresh to detect new memory file")
@@ -241,7 +263,8 @@ func TestContextRefresher_NoMemoryDir(t *testing.T) {
 		MemoryDir:  "", // No memory directory
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Should work without memory
@@ -264,7 +287,8 @@ func TestContextRefresher_SkillContext(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Set skills
@@ -307,7 +331,8 @@ func TestContextRefresher_ToolContext(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Set tools
@@ -338,8 +363,9 @@ func TestContextRefresher_DynamicContextAdd(t *testing.T) {
 
 	// Create a file to add as context
 	contextFile := filepath.Join(tmp, "extra.md")
-	if err := os.WriteFile(contextFile, []byte("Extra context content."), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(contextFile, []byte("Extra context content."), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -347,12 +373,14 @@ func TestContextRefresher_DynamicContextAdd(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Add context
 	if err := r.AddContext(contextFile); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Force rebuild
@@ -380,8 +408,9 @@ func TestContextRefresher_DynamicContextRemove(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	contextFile := filepath.Join(tmp, "extra.md")
-	if err := os.WriteFile(contextFile, []byte("Extra content."), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(contextFile, []byte("Extra content."), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -389,11 +418,13 @@ func TestContextRefresher_DynamicContextRemove(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	if err := r.AddContext(contextFile); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Remove
@@ -421,8 +452,9 @@ func TestContextRefresher_DynamicContextClear(t *testing.T) {
 
 	for i := 0; i < 3; i++ {
 		f := filepath.Join(tmp, fmt.Sprintf("ctx%d.md", i))
-		if err := os.WriteFile(f, []byte(fmt.Sprintf("content %d", i)), 0644); err != nil {
-			t.Fatal(err); return
+		if err := os.WriteFile(f, []byte(fmt.Sprintf("content %d", i)), 0o644); err != nil {
+			t.Fatal(err)
+			return
 		}
 	}
 
@@ -431,12 +463,14 @@ func TestContextRefresher_DynamicContextClear(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	for i := 0; i < 3; i++ {
 		if err := r.AddContext(filepath.Join(tmp, fmt.Sprintf("ctx%d.md", i))); err != nil {
-			t.Fatal(err); return
+			t.Fatal(err)
+			return
 		}
 	}
 
@@ -460,12 +494,14 @@ func TestContextRefresher_DynamicContextNonexistentFile(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	err := r.AddContext(filepath.Join(tmp, "nonexistent.md"))
 	if err == nil {
-		t.Fatal("expected error for nonexistent file"); return
+		t.Fatal("expected error for nonexistent file")
+		return
 	}
 	if !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("expected 'not found' error, got: %v", err)
@@ -477,8 +513,9 @@ func TestContextRefresher_DynamicContextEmptyFile(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	emptyFile := filepath.Join(tmp, "empty.md")
-	if err := os.WriteFile(emptyFile, []byte(""), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(emptyFile, []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -486,12 +523,14 @@ func TestContextRefresher_DynamicContextEmptyFile(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	err := r.AddContext(emptyFile)
 	if err == nil {
-		t.Fatal("expected error for empty file"); return
+		t.Fatal("expected error for empty file")
+		return
 	}
 	if !strings.Contains(err.Error(), "empty or binary") {
 		t.Fatalf("expected 'empty or binary' error, got: %v", err)
@@ -505,23 +544,27 @@ func TestContextRefresher_PromptOrdering(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	// Create project instructions
-	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("PROJECT_MARKER"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("PROJECT_MARKER"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	// Create memory dir
 	memDir := filepath.Join(tmp, "memory")
-	if err := os.MkdirAll(memDir, 0755); err != nil {
-		t.Fatal(err); return
+	if err := os.MkdirAll(memDir, 0o755); err != nil {
+		t.Fatal(err)
+		return
 	}
-	if err := os.WriteFile(filepath.Join(memDir, "mem.md"), []byte("MEMORY_MARKER"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(memDir, "mem.md"), []byte("MEMORY_MARKER"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	// Create context file
 	ctxFile := filepath.Join(tmp, "dynamic.md")
-	if err := os.WriteFile(ctxFile, []byte("DYNAMIC_MARKER"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(ctxFile, []byte("DYNAMIC_MARKER"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -531,7 +574,8 @@ func TestContextRefresher_PromptOrdering(t *testing.T) {
 		MemoryDir:          memDir,
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Set skills and tools
@@ -540,7 +584,8 @@ func TestContextRefresher_PromptOrdering(t *testing.T) {
 
 	// Add dynamic context
 	if err := r.AddContext(ctxFile); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Rebuild
@@ -592,11 +637,13 @@ func TestEdgeCase_NoGitRepo(t *testing.T) {
 
 	// Create a project without any git repo
 	projectDir := filepath.Join(tmp, "plain-project")
-	if err := os.MkdirAll(projectDir, 0755); err != nil {
-		t.Fatal(err); return
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatal(err)
+		return
 	}
-	if err := os.WriteFile(filepath.Join(projectDir, "AGENTS.md"), []byte("no git rules"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(projectDir, "AGENTS.md"), []byte("no git rules"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -606,7 +653,8 @@ func TestEdgeCase_NoGitRepo(t *testing.T) {
 
 	// Should not panic or error
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	prompt := r.GetPrompt()
@@ -623,14 +671,16 @@ func TestEdgeCase_DeeplyNested(t *testing.T) {
 	current := tmp
 	for i := 0; i < 12; i++ {
 		current = filepath.Join(current, fmt.Sprintf("level%d", i))
-		if err := os.MkdirAll(current, 0755); err != nil {
-			t.Fatal(err); return
+		if err := os.MkdirAll(current, 0o755); err != nil {
+			t.Fatal(err)
+			return
 		}
 		// Put AGENTS.md at every 3rd level
 		if i%3 == 0 {
 			content := fmt.Sprintf("rules at level %d", i)
-			if err := os.WriteFile(filepath.Join(current, "AGENTS.md"), []byte(content), 0644); err != nil {
-				t.Fatal(err); return
+			if err := os.WriteFile(filepath.Join(current, "AGENTS.md"), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+				return
 			}
 		}
 	}
@@ -642,7 +692,8 @@ func TestEdgeCase_DeeplyNested(t *testing.T) {
 
 	// Should not panic
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	prompt := r.GetPrompt()
@@ -662,8 +713,9 @@ func TestEdgeCase_SymlinkLoop(t *testing.T) {
 	// Create a symlink loop: a -> b -> a
 	dirA := filepath.Join(tmp, "a")
 	dirB := filepath.Join(tmp, "b")
-	if err := os.MkdirAll(dirA, 0755); err != nil {
-		t.Fatal(err); return
+	if err := os.MkdirAll(dirA, 0o755); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	// Create symlink loop: b -> a
@@ -691,22 +743,25 @@ func TestEdgeCase_PermissionDenied(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	// Create a readable AGENTS.md and an unreadable one
-	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("readable"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("readable"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	unreadableDir := filepath.Join(tmp, "restricted")
-	if err := os.MkdirAll(unreadableDir, 0755); err != nil {
-		t.Fatal(err); return
+	if err := os.MkdirAll(unreadableDir, 0o755); err != nil {
+		t.Fatal(err)
+		return
 	}
 	unreadableFile := filepath.Join(unreadableDir, "secret.md")
-	if err := os.WriteFile(unreadableFile, []byte("secret"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(unreadableFile, []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
-	if err := os.Chmod(unreadableFile, 0000); err != nil {
+	if err := os.Chmod(unreadableFile, 0o000); err != nil {
 		t.Skip("cannot change file permissions")
 	}
-	defer os.Chmod(unreadableFile, 0644) //nolint:errcheck // cleanup
+	defer os.Chmod(unreadableFile, 0o644) //nolint:errcheck // cleanup
 
 	r := NewContextRefresher(ContextRefresherConfig{
 		CWD:        tmp,
@@ -715,7 +770,8 @@ func TestEdgeCase_PermissionDenied(t *testing.T) {
 
 	// Should not panic
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Should still have readable content
@@ -727,7 +783,8 @@ func TestEdgeCase_PermissionDenied(t *testing.T) {
 	// Adding unreadable file as dynamic context should fail gracefully
 	err := r.AddContext(unreadableFile)
 	if err == nil {
-		t.Fatal("expected error when adding unreadable file"); return
+		t.Fatal("expected error when adding unreadable file")
+		return
 	}
 }
 
@@ -738,8 +795,9 @@ func TestEdgeCase_VeryLargeFile(t *testing.T) {
 	// Create a file larger than 1MB
 	largeContent := strings.Repeat("This is a line of content.\n", 50000) // ~1.3MB
 	largeFile := filepath.Join(tmp, "large.md")
-	if err := os.WriteFile(largeFile, []byte(largeContent), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(largeFile, []byte(largeContent), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -747,12 +805,14 @@ func TestEdgeCase_VeryLargeFile(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Add as dynamic context
 	if err := r.AddContext(largeFile); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	entries := r.ListContext()
@@ -779,12 +839,14 @@ func TestEdgeCase_EmptyInstructionFile(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	// Empty file should be skipped
-	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte(""), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 	// Whitespace-only file should also be skipped
-	if err := os.WriteFile(filepath.Join(tmp, "CLAUDE.md"), []byte("   \n\t  \n  "), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(tmp, "CLAUDE.md"), []byte("   \n\t  \n  "), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -792,7 +854,8 @@ func TestEdgeCase_EmptyInstructionFile(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	prompt := r.GetPrompt()
@@ -809,8 +872,9 @@ func TestEdgeCase_BinaryFile(t *testing.T) {
 	// Create a binary file (contains null bytes)
 	binaryContent := []byte("hello\x00world\x00binary\x00data")
 	binaryFile := filepath.Join(tmp, "binary.md")
-	if err := os.WriteFile(binaryFile, binaryContent, 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(binaryFile, binaryContent, 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -818,13 +882,15 @@ func TestEdgeCase_BinaryFile(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Trying to add binary file as context should fail
 	err := r.AddContext(binaryFile)
 	if err == nil {
-		t.Fatal("expected error for binary file"); return
+		t.Fatal("expected error for binary file")
+		return
 	}
 	if !strings.Contains(err.Error(), "empty or binary") {
 		t.Fatalf("expected 'empty or binary' error, got: %v", err)
@@ -837,8 +903,9 @@ func TestEdgeCase_SymlinkToValidFile(t *testing.T) {
 
 	// Create a real file and symlink to it
 	realFile := filepath.Join(tmp, "real.md")
-	if err := os.WriteFile(realFile, []byte("real content"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(realFile, []byte("real content"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	linkFile := filepath.Join(tmp, "link.md")
@@ -851,12 +918,14 @@ func TestEdgeCase_SymlinkToValidFile(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Adding symlink to valid file should work
 	if err := r.AddContext(linkFile); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	entries := r.ListContext()
@@ -873,8 +942,9 @@ func TestEdgeCase_FileDeletedDuringSession(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	ctxFile := filepath.Join(tmp, "volatile.md")
-	if err := os.WriteFile(ctxFile, []byte("volatile content"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(ctxFile, []byte("volatile content"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -882,16 +952,19 @@ func TestEdgeCase_FileDeletedDuringSession(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	if err := r.AddContext(ctxFile); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Delete the file
 	if err := os.Remove(ctxFile); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Dynamic context change detection should detect this
@@ -906,7 +979,8 @@ func TestEdgeCase_FileDeletedDuringSession(t *testing.T) {
 	// Refresh should remove the entry gracefully
 	refreshed, err := r.Refresh()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if !refreshed {
 		t.Fatal("expected refresh to detect deletion")
@@ -924,8 +998,9 @@ func TestEdgeCase_UnicodeFilenames(t *testing.T) {
 
 	// Create a file with unicode in the name
 	unicodeFile := filepath.Join(tmp, "说明.md")
-	if err := os.WriteFile(unicodeFile, []byte("Unicode content"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(unicodeFile, []byte("Unicode content"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -933,12 +1008,14 @@ func TestEdgeCase_UnicodeFilenames(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Adding unicode-named file should work
 	if err := r.AddContext(unicodeFile); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	entries := r.ListContext()
@@ -952,8 +1029,9 @@ func TestEdgeCase_DirectoryAsContext(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	dirPath := filepath.Join(tmp, "adir")
-	if err := os.MkdirAll(dirPath, 0755); err != nil {
-		t.Fatal(err); return
+	if err := os.MkdirAll(dirPath, 0o755); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -961,13 +1039,15 @@ func TestEdgeCase_DirectoryAsContext(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Adding a directory should fail
 	err := r.AddContext(dirPath)
 	if err == nil {
-		t.Fatal("expected error when adding directory as context"); return
+		t.Fatal("expected error when adding directory as context")
+		return
 	}
 }
 
@@ -976,8 +1056,9 @@ func TestEdgeCase_DirectoryAsContext(t *testing.T) {
 func TestReadContextFile_Normal(t *testing.T) {
 	tmp := t.TempDir()
 	f := filepath.Join(tmp, "test.md")
-	if err := os.WriteFile(f, []byte("hello world"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(f, []byte("hello world"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	content, truncated := readContextFile(f)
@@ -992,8 +1073,9 @@ func TestReadContextFile_Normal(t *testing.T) {
 func TestReadContextFile_Empty(t *testing.T) {
 	tmp := t.TempDir()
 	f := filepath.Join(tmp, "empty.md")
-	if err := os.WriteFile(f, []byte(""), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(f, []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	content, _ := readContextFile(f)
@@ -1005,8 +1087,9 @@ func TestReadContextFile_Empty(t *testing.T) {
 func TestReadContextFile_Binary(t *testing.T) {
 	tmp := t.TempDir()
 	f := filepath.Join(tmp, "bin.dat")
-	if err := os.WriteFile(f, []byte{0x00, 0x01, 0x02, 0xFF}, 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(f, []byte{0x00, 0x01, 0x02, 0xFF}, 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	content, _ := readContextFile(f)
@@ -1028,8 +1111,9 @@ func TestReadContextFile_LargeFile(t *testing.T) {
 
 	// Create a 2MB file
 	large := strings.Repeat("x", 2*1024*1024)
-	if err := os.WriteFile(f, []byte(large), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(f, []byte(large), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	content, truncated := readContextFile(f)
@@ -1084,7 +1168,8 @@ func TestContextRefresher_SetMemoryDir(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Initially no memory
@@ -1094,11 +1179,13 @@ func TestContextRefresher_SetMemoryDir(t *testing.T) {
 
 	// Create memory dir and set it
 	memDir := filepath.Join(tmp, "mem")
-	if err := os.MkdirAll(memDir, 0755); err != nil {
-		t.Fatal(err); return
+	if err := os.MkdirAll(memDir, 0o755); err != nil {
+		t.Fatal(err)
+		return
 	}
-	if err := os.WriteFile(filepath.Join(memDir, "note.md"), []byte("a note"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(memDir, "note.md"), []byte("a note"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r.SetMemoryDir(memDir)
@@ -1118,8 +1205,9 @@ func TestContextRefresher_ConcurrentAccess(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
-	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("rules"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("rules"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	r := NewContextRefresher(ContextRefresherConfig{
@@ -1127,7 +1215,8 @@ func TestContextRefresher_ConcurrentAccess(t *testing.T) {
 		BasePrompt: "Base.",
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Hammer it from multiple goroutines
@@ -1158,17 +1247,20 @@ func TestContextRefresher_FullWorkflow(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(tmp, "no-home"))
 
 	// Setup project
-	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("project rules"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("project rules"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	// Setup memory
 	memDir := filepath.Join(tmp, ".claude", "memory")
-	if err := os.MkdirAll(memDir, 0755); err != nil {
-		t.Fatal(err); return
+	if err := os.MkdirAll(memDir, 0o755); err != nil {
+		t.Fatal(err)
+		return
 	}
-	if err := os.WriteFile(filepath.Join(memDir, "prefs.md"), []byte("prefer Go"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(memDir, "prefs.md"), []byte("prefer Go"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	// Create refresher
@@ -1179,7 +1271,8 @@ func TestContextRefresher_FullWorkflow(t *testing.T) {
 		MemoryDir:          memDir,
 	})
 	if err := r.Initialize(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Set skills and tools
@@ -1188,11 +1281,13 @@ func TestContextRefresher_FullWorkflow(t *testing.T) {
 
 	// Add dynamic context
 	ctxFile := filepath.Join(tmp, "spec.md")
-	if err := os.WriteFile(ctxFile, []byte("The spec says X."), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(ctxFile, []byte("The spec says X."), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 	if err := r.AddContext(ctxFile); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Rebuild to include skills/tools/dynamic
@@ -1225,7 +1320,8 @@ func TestContextRefresher_FullWorkflow(t *testing.T) {
 	// Simulate turn: no changes -> no rebuild
 	changed, err := r.Refresh()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if changed {
 		t.Fatal("expected no change on first refresh")
@@ -1233,14 +1329,16 @@ func TestContextRefresher_FullWorkflow(t *testing.T) {
 
 	// Simulate file change mid-session
 	time.Sleep(10 * time.Millisecond)
-	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("updated project rules"), 0644); err != nil {
-		t.Fatal(err); return
+	if err := os.WriteFile(filepath.Join(tmp, "AGENTS.md"), []byte("updated project rules"), 0o644); err != nil {
+		t.Fatal(err)
+		return
 	}
 
 	// Next refresh detects the change
 	changed, err = r.Refresh()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if !changed {
 		t.Fatal("expected change detected")

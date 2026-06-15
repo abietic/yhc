@@ -4,13 +4,13 @@ import "testing"
 
 func TestGetCapabilities_KnownModel(t *testing.T) {
 	tests := []struct {
-		name              string
-		model             string
-		wantContext       int
-		wantMaxOutput     int
-		wantImages        bool
-		wantThinking      bool
-		wantFirstParty    bool
+		name           string
+		model          string
+		wantContext    int
+		wantMaxOutput  int
+		wantImages     bool
+		wantThinking   bool
+		wantFirstParty bool
 	}{
 		{
 			name:           "claude-sonnet-4-20250514",

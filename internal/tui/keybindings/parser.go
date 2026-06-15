@@ -61,7 +61,7 @@ func (kp KeyPattern) MatchesKeyMsg(msg tea.KeyMsg) bool {
 			return false
 		}
 		if len(msgRunes) == 1 {
-			return strings.ToLower(string(msgRunes)) == kp.Key
+			return strings.EqualFold(string(msgRunes), kp.Key)
 		}
 		return keyTypeName(msgType) == kp.Key
 	}

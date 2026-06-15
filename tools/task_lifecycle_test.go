@@ -18,7 +18,8 @@ func TestTaskCreate_HappyPath(t *testing.T) {
 		"description": "Port the authentication module from reference"
 	}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "Task #1 created successfully: Implement feature X") {
 		t.Fatalf("unexpected output: %q", result)
@@ -50,7 +51,8 @@ func TestTaskCreate_WithActiveFormAndMetadata(t *testing.T) {
 		"metadata": {"priority": "high", "module": "auth"}
 	}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "Task #1 created successfully") {
 		t.Fatalf("unexpected output: %q", result)
@@ -73,7 +75,8 @@ func TestTaskCreate_MissingSubject(t *testing.T) {
 
 	_, err := TaskCreateTool().Execute(`{"description": "some description"}`)
 	if err == nil {
-		t.Fatal("expected error for missing subject"); return
+		t.Fatal("expected error for missing subject")
+		return
 	}
 	if !strings.Contains(err.Error(), "subject is required") {
 		t.Fatalf("unexpected error: %v", err)
@@ -85,7 +88,8 @@ func TestTaskCreate_EmptySubject(t *testing.T) {
 
 	_, err := TaskCreateTool().Execute(`{"subject": "   ", "description": "desc"}`)
 	if err == nil {
-		t.Fatal("expected error for whitespace-only subject"); return
+		t.Fatal("expected error for whitespace-only subject")
+		return
 	}
 	if !strings.Contains(err.Error(), "subject is required") {
 		t.Fatalf("unexpected error: %v", err)
@@ -97,7 +101,8 @@ func TestTaskCreate_MissingDescription(t *testing.T) {
 
 	_, err := TaskCreateTool().Execute(`{"subject": "Fix bug"}`)
 	if err == nil {
-		t.Fatal("expected error for missing description"); return
+		t.Fatal("expected error for missing description")
+		return
 	}
 	if !strings.Contains(err.Error(), "description is required") {
 		t.Fatalf("unexpected error: %v", err)
@@ -109,7 +114,8 @@ func TestTaskCreate_InvalidJSON(t *testing.T) {
 
 	_, err := TaskCreateTool().Execute(`not valid json`)
 	if err == nil {
-		t.Fatal("expected error for invalid JSON"); return
+		t.Fatal("expected error for invalid JSON")
+		return
 	}
 	if !strings.Contains(err.Error(), "invalid params") {
 		t.Fatalf("unexpected error: %v", err)
@@ -125,7 +131,8 @@ func TestTaskCreate_IncrementalIDs(t *testing.T) {
 			"description": "desc"
 		}`)
 		if err != nil {
-			t.Fatalf("task %d: unexpected error: %v", i, err); return
+			t.Fatalf("task %d: unexpected error: %v", i, err)
+			return
 		}
 		expected := "Task #" + string(rune('0'+i)) + " created successfully"
 		if !strings.Contains(result, expected) {
@@ -148,7 +155,8 @@ func TestTaskStop_HappyPath(t *testing.T) {
 
 	result, err := TaskStopTool().Execute(`{"task_id": "` + task.ID + `"}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "Successfully stopped task") {
 		t.Fatalf("unexpected output: %q", result)
@@ -173,7 +181,8 @@ func TestTaskStop_DeprecatedShellID(t *testing.T) {
 
 	result, err := TaskStopTool().Execute(`{"shell_id": "` + task.ID + `"}`)
 	if err != nil {
-		t.Fatalf("expected no error with shell_id, got: %v", err); return
+		t.Fatalf("expected no error with shell_id, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "Successfully stopped task") {
 		t.Fatalf("unexpected output: %q", result)
@@ -185,7 +194,8 @@ func TestTaskStop_MissingTaskID(t *testing.T) {
 
 	_, err := TaskStopTool().Execute(`{}`)
 	if err == nil {
-		t.Fatal("expected error for missing task_id"); return
+		t.Fatal("expected error for missing task_id")
+		return
 	}
 	if !strings.Contains(err.Error(), "task_id") {
 		t.Fatalf("unexpected error: %v", err)
@@ -197,7 +207,8 @@ func TestTaskStop_TaskNotFound(t *testing.T) {
 
 	_, err := TaskStopTool().Execute(`{"task_id": "nonexistent"}`)
 	if err == nil {
-		t.Fatal("expected error for nonexistent task"); return
+		t.Fatal("expected error for nonexistent task")
+		return
 	}
 	if !strings.Contains(err.Error(), "no task found with ID") {
 		t.Fatalf("unexpected error: %v", err)
@@ -214,7 +225,8 @@ func TestTaskStop_AlreadyCompleted(t *testing.T) {
 	// Should handle gracefully — not error, just acknowledge.
 	result, err := TaskStopTool().Execute(`{"task_id": "` + task.ID + `"}`)
 	if err != nil {
-		t.Fatalf("expected graceful handling of already-completed task, got error: %v", err); return
+		t.Fatalf("expected graceful handling of already-completed task, got error: %v", err)
+		return
 	}
 	if !strings.Contains(result, "Successfully stopped task") {
 		t.Fatalf("unexpected output: %q", result)
@@ -229,7 +241,8 @@ func TestTaskStop_PendingTask(t *testing.T) {
 	// Pending tasks should also be stoppable.
 	result, err := TaskStopTool().Execute(`{"task_id": "` + task.ID + `"}`)
 	if err != nil {
-		t.Fatalf("expected no error stopping pending task, got: %v", err); return
+		t.Fatalf("expected no error stopping pending task, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "Successfully stopped task") {
 		t.Fatalf("unexpected output: %q", result)
@@ -241,7 +254,8 @@ func TestTaskStop_InvalidJSON(t *testing.T) {
 
 	_, err := TaskStopTool().Execute(`invalid`)
 	if err == nil {
-		t.Fatal("expected error for invalid JSON"); return
+		t.Fatal("expected error for invalid JSON")
+		return
 	}
 	if !strings.Contains(err.Error(), "invalid params") {
 		t.Fatalf("unexpected error: %v", err)
@@ -261,7 +275,8 @@ func TestTaskOutput_HappyPath(t *testing.T) {
 
 	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": false}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "<retrieval_status>") {
 		t.Fatalf("expected structured output, got: %q", result)
@@ -284,7 +299,8 @@ func TestTaskOutput_CompletedTask(t *testing.T) {
 
 	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": true}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "<retrieval_status>success</retrieval_status>") {
 		t.Fatalf("expected success status: %q", result)
@@ -304,7 +320,8 @@ func TestTaskOutput_NoOutputYet(t *testing.T) {
 
 	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": false}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "<retrieval_status>") {
 		t.Fatalf("expected structured output: %q", result)
@@ -320,7 +337,8 @@ func TestTaskOutput_MissingTaskID(t *testing.T) {
 
 	_, err := TaskOutputTool().Execute(`{}`)
 	if err == nil {
-		t.Fatal("expected error for missing task_id"); return
+		t.Fatal("expected error for missing task_id")
+		return
 	}
 	if !strings.Contains(err.Error(), "task_id is required") {
 		t.Fatalf("unexpected error: %v", err)
@@ -332,7 +350,8 @@ func TestTaskOutput_TaskNotFound(t *testing.T) {
 
 	_, err := TaskOutputTool().Execute(`{"task_id": "nonexistent"}`)
 	if err == nil {
-		t.Fatal("expected error for nonexistent task"); return
+		t.Fatal("expected error for nonexistent task")
+		return
 	}
 	if !strings.Contains(err.Error(), "no task found with ID") {
 		t.Fatalf("unexpected error: %v", err)
@@ -349,7 +368,8 @@ func TestTaskOutput_NonBlockingRunningTask(t *testing.T) {
 
 	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": false}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "<status>in_progress</status>") {
 		t.Fatalf("expected in_progress status: %q", result)
@@ -376,7 +396,8 @@ func TestTaskOutput_BlockingWithQuickCompletion(t *testing.T) {
 
 	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": true, "timeout": 5000}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "<retrieval_status>success</retrieval_status>") {
 		t.Fatalf("expected success after blocking: %q", result)
@@ -396,7 +417,8 @@ func TestTaskOutput_BlockingTimeout(t *testing.T) {
 	// Use a very short timeout to force timeout behavior.
 	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": true, "timeout": 200}`)
 	if err != nil {
-		t.Fatalf("expected no error on timeout, got: %v", err); return
+		t.Fatalf("expected no error on timeout, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "<retrieval_status>timeout</retrieval_status>") {
 		t.Fatalf("expected timeout retrieval status: %q", result)
@@ -415,7 +437,8 @@ func TestTaskOutput_DefaultBlockIsTrue(t *testing.T) {
 	// because task is already completed.
 	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `"}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "<retrieval_status>success</retrieval_status>") {
 		t.Fatalf("expected success: %q", result)
@@ -427,7 +450,8 @@ func TestTaskOutput_InvalidJSON(t *testing.T) {
 
 	_, err := TaskOutputTool().Execute(`not json`)
 	if err == nil {
-		t.Fatal("expected error for invalid JSON"); return
+		t.Fatal("expected error for invalid JSON")
+		return
 	}
 	if !strings.Contains(err.Error(), "invalid params") {
 		t.Fatalf("unexpected error: %v", err)
@@ -444,7 +468,8 @@ func TestTaskOutput_OutputTruncation(t *testing.T) {
 
 	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": false}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "Truncated") {
 		t.Fatalf("expected truncation marker in output: %q", result[:200])
@@ -460,7 +485,8 @@ func TestTaskList_EmptyList(t *testing.T) {
 
 	result, err := TaskListTool().Execute(`{}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if result != "No tasks found" {
 		t.Fatalf("unexpected output: %q", result)
@@ -474,7 +500,8 @@ func TestTaskList_MultipleTasks(t *testing.T) {
 
 	result, err := TaskListTool().Execute(`{}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "#1 [pending] First task") {
 		t.Fatalf("expected first task in output: %q", result)
@@ -493,7 +520,8 @@ func TestTaskList_FilterByStatus(t *testing.T) {
 
 	result, err := TaskListTool().Execute(`{"status": "in_progress"}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "Running task") {
 		t.Fatalf("expected running task in filtered output: %q", result)
@@ -509,7 +537,8 @@ func TestTaskList_FilterNoMatch(t *testing.T) {
 
 	result, err := TaskListTool().Execute(`{"status": "completed"}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "No tasks found with status: completed") {
 		t.Fatalf("unexpected output: %q", result)
@@ -524,7 +553,8 @@ func TestTaskList_ShowsOwner(t *testing.T) {
 
 	result, err := TaskListTool().Execute(`{}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "(agent-1)") {
 		t.Fatalf("expected owner in output: %q", result)
@@ -539,7 +569,8 @@ func TestTaskList_ShowsBlockedBy(t *testing.T) {
 
 	result, err := TaskListTool().Execute(`{}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "[blocked by") {
 		t.Fatalf("expected blocked-by info in output: %q", result)
@@ -554,7 +585,8 @@ func TestTaskList_ShowsActiveFormForInProgress(t *testing.T) {
 
 	result, err := TaskListTool().Execute(`{}`)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "Executing tests") {
 		t.Fatalf("expected activeForm in output for in_progress task: %q", result)
@@ -568,7 +600,8 @@ func TestTaskList_EmptyInput(t *testing.T) {
 	// Even with empty string input, should work.
 	result, err := TaskListTool().Execute(``)
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err); return
+		t.Fatalf("expected no error, got: %v", err)
+		return
 	}
 	if !strings.Contains(result, "A task") {
 		t.Fatalf("unexpected output: %q", result)
@@ -589,7 +622,8 @@ func TestFullTaskLifecycle_CreateUpdateOutputStop(t *testing.T) {
 		"activeForm": "Building project"
 	}`)
 	if err != nil {
-		t.Fatalf("create: %v", err); return
+		t.Fatalf("create: %v", err)
+		return
 	}
 	if !strings.Contains(createResult, "Task #1 created successfully") {
 		t.Fatalf("create unexpected: %q", createResult)
@@ -598,19 +632,22 @@ func TestFullTaskLifecycle_CreateUpdateOutputStop(t *testing.T) {
 	// 2. Update to in_progress
 	_, err = TaskUpdateTool().Execute(`{"task_id": "1", "status": "in_progress"}`)
 	if err != nil {
-		t.Fatalf("update to in_progress: %v", err); return
+		t.Fatalf("update to in_progress: %v", err)
+		return
 	}
 
 	// 3. Add output
 	_, err = TaskUpdateTool().Execute(`{"task_id": "1", "output": "compiling main.go...\ncompiling utils.go..."}`)
 	if err != nil {
-		t.Fatalf("add output: %v", err); return
+		t.Fatalf("add output: %v", err)
+		return
 	}
 
 	// 4. Get output
 	outputResult, err := TaskOutputTool().Execute(`{"task_id": "1", "block": false}`)
 	if err != nil {
-		t.Fatalf("output: %v", err); return
+		t.Fatalf("output: %v", err)
+		return
 	}
 	if !strings.Contains(outputResult, "compiling main.go") {
 		t.Fatalf("output expected compilation text: %q", outputResult)
@@ -619,7 +656,8 @@ func TestFullTaskLifecycle_CreateUpdateOutputStop(t *testing.T) {
 	// 5. List shows in_progress
 	listResult, err := TaskListTool().Execute(`{}`)
 	if err != nil {
-		t.Fatalf("list: %v", err); return
+		t.Fatalf("list: %v", err)
+		return
 	}
 	if !strings.Contains(listResult, "[in_progress]") {
 		t.Fatalf("list expected in_progress status: %q", listResult)
@@ -631,7 +669,8 @@ func TestFullTaskLifecycle_CreateUpdateOutputStop(t *testing.T) {
 	// 6. Stop
 	stopResult, err := TaskStopTool().Execute(`{"task_id": "1"}`)
 	if err != nil {
-		t.Fatalf("stop: %v", err); return
+		t.Fatalf("stop: %v", err)
+		return
 	}
 	if !strings.Contains(stopResult, "Successfully stopped task") {
 		t.Fatalf("stop unexpected: %q", stopResult)
@@ -650,7 +689,8 @@ func TestCombinedTaskTool_AllActions(t *testing.T) {
 	// Create via combined tool.
 	result, err := TaskTool().Execute(`{"action":"create","subject":"Test","description":"A test task"}`)
 	if err != nil {
-		t.Fatalf("combined create: %v", err); return
+		t.Fatalf("combined create: %v", err)
+		return
 	}
 	if !strings.Contains(result, "Task #1 created successfully") {
 		t.Fatalf("combined create unexpected: %q", result)
@@ -659,7 +699,8 @@ func TestCombinedTaskTool_AllActions(t *testing.T) {
 	// List via combined tool.
 	result, err = TaskTool().Execute(`{"action":"list"}`)
 	if err != nil {
-		t.Fatalf("combined list: %v", err); return
+		t.Fatalf("combined list: %v", err)
+		return
 	}
 	if !strings.Contains(result, "#1 [pending] Test") {
 		t.Fatalf("combined list unexpected: %q", result)
@@ -668,7 +709,8 @@ func TestCombinedTaskTool_AllActions(t *testing.T) {
 	// Output via combined tool.
 	result, err = TaskTool().Execute(`{"action":"output","task_id":"1","block":false}`)
 	if err != nil {
-		t.Fatalf("combined output: %v", err); return
+		t.Fatalf("combined output: %v", err)
+		return
 	}
 	if !strings.Contains(result, "<task_id>1</task_id>") {
 		t.Fatalf("combined output unexpected: %q", result)
@@ -677,7 +719,8 @@ func TestCombinedTaskTool_AllActions(t *testing.T) {
 	// Stop via combined tool.
 	result, err = TaskTool().Execute(`{"action":"stop","task_id":"1"}`)
 	if err != nil {
-		t.Fatalf("combined stop: %v", err); return
+		t.Fatalf("combined stop: %v", err)
+		return
 	}
 	if !strings.Contains(result, "Successfully stopped task") {
 		t.Fatalf("combined stop unexpected: %q", result)
@@ -687,9 +730,9 @@ func TestCombinedTaskTool_AllActions(t *testing.T) {
 // Verify tool schemas have correct names, descriptions, and execute functions.
 func TestTaskToolSchemas(t *testing.T) {
 	tools := []struct {
-		name        string
-		tool        ToolImpl
-		descPrefix  string
+		name       string
+		tool       ToolImpl
+		descPrefix string
 	}{
 		{
 			name:       "TaskCreate",
@@ -716,13 +759,15 @@ func TestTaskToolSchemas(t *testing.T) {
 	for _, tc := range tools {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.tool.Info == nil {
-				t.Fatal("tool info is nil"); return
+				t.Fatal("tool info is nil")
+				return
 			}
 			if tc.tool.Info.Name != tc.name {
 				t.Fatalf("expected name %q, got %q", tc.name, tc.tool.Info.Name)
 			}
 			if tc.tool.Execute == nil {
-				t.Fatal("execute function is nil"); return
+				t.Fatal("execute function is nil")
+				return
 			}
 			if !strings.Contains(tc.tool.Info.Desc, tc.descPrefix) {
 				t.Fatalf("expected description to contain %q, got %q", tc.descPrefix, tc.tool.Info.Desc)

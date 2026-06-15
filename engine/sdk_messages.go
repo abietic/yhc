@@ -24,7 +24,7 @@ const (
 // SDKMessage is a normalized message format for SDK consumers (ACP, headless).
 // Mirrors the reference SDK message types from QueryEngine.ts.
 type SDKMessage struct {
-	Type      SDKMessageType `json:"type"`
+	Type      SDKMessageType  `json:"type"`
 	Message   *schema.Message `json:"message,omitempty"`
 	Timestamp time.Time       `json:"timestamp"`
 
@@ -38,9 +38,9 @@ type SDKMessage struct {
 	TurnCount  int    `json:"turn_count,omitempty"`
 
 	// For system_init
-	Model       string   `json:"model,omitempty"`
-	Tools       []string `json:"tools,omitempty"`
-	SessionID   string   `json:"session_id,omitempty"`
+	Model     string   `json:"model,omitempty"`
+	Tools     []string `json:"tools,omitempty"`
+	SessionID string   `json:"session_id,omitempty"`
 
 	// Raw JSON for extension
 	Extra json.RawMessage `json:"extra,omitempty"`

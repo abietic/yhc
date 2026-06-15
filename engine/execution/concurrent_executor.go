@@ -32,7 +32,7 @@ type PendingToolCall struct {
 type ConcurrentExecutor struct {
 	mu              sync.Mutex
 	pendingCalls    map[string]*PendingToolCall
-	queuedExecutors map[string]func(ctx context.Context, name string, args string) (string, error)
+	queuedExecutors map[string]func(ctx context.Context, name, args string) (string, error)
 	queue           []string // ordered IDs of calls waiting for a slot
 	maxConcurrent   int
 	activeCalls     int
@@ -50,7 +50,7 @@ func NewConcurrentExecutor(ctx context.Context, maxConcurrent int) *ConcurrentEx
 	childCtx, childCancel := context.WithCancel(ctx)
 	return &ConcurrentExecutor{
 		pendingCalls:    make(map[string]*PendingToolCall),
-		queuedExecutors: make(map[string]func(ctx context.Context, name string, args string) (string, error)),
+		queuedExecutors: make(map[string]func(ctx context.Context, name, args string) (string, error)),
 		queue:           make([]string, 0),
 		maxConcurrent:   maxConcurrent,
 		ctx:             childCtx,
@@ -60,7 +60,7 @@ func NewConcurrentExecutor(ctx context.Context, maxConcurrent int) *ConcurrentEx
 
 // Submit adds a tool call to the executor. If a concurrency slot is available,
 // execution starts immediately; otherwise the call is queued.
-func (s *ConcurrentExecutor) Submit(call *PendingToolCall, executor func(ctx context.Context, name string, args string) (string, error)) {
+func (s *ConcurrentExecutor) Submit(call *PendingToolCall, executor func(ctx context.Context, name, args string) (string, error)) {
 	if call == nil || call.ID == "" {
 		return
 	}
@@ -160,7 +160,7 @@ func (s *ConcurrentExecutor) Wait() map[string]*PendingToolCall {
 }
 
 // Progress returns the current counts of running, pending, and completed calls.
-func (s *ConcurrentExecutor) Progress() (running int, pending int, completed int) {
+func (s *ConcurrentExecutor) Progress() (running, pending, completed int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -179,7 +179,7 @@ func (s *ConcurrentExecutor) Progress() (running int, pending int, completed int
 
 // startCallLocked starts execution of a tool call in a goroutine.
 // Must be called with s.mu held.
-func (s *ConcurrentExecutor) startCallLocked(call *PendingToolCall, executor func(ctx context.Context, name string, args string) (string, error)) {
+func (s *ConcurrentExecutor) startCallLocked(call *PendingToolCall, executor func(ctx context.Context, name, args string) (string, error)) {
 	callCtx, callCancel := context.WithCancel(s.ctx)
 	call.cancel = callCancel
 	call.Status = "running"

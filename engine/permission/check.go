@@ -38,14 +38,14 @@ const (
 // PermissionResult is the discriminated union return from permission checks.
 // Mirrors reference types/permissions.ts PermissionResult.
 type PermissionResult struct {
-	Decision       PermissionDecision
-	Reason         PermissionReason
-	Message        string            // human-readable explanation
-	UpdatedInput   map[string]any    // optionally modified input from hooks
-	RuleName       string            // which rule matched, if any
-	IsBypassed     bool              // true if bypassPermissions mode
-	ToolName       string            // the tool that was checked
-	SubResults     []PermissionResult // for subcommand-level results
+	Decision     PermissionDecision
+	Reason       PermissionReason
+	Message      string             // human-readable explanation
+	UpdatedInput map[string]any     // optionally modified input from hooks
+	RuleName     string             // which rule matched, if any
+	IsBypassed   bool               // true if bypassPermissions mode
+	ToolName     string             // the tool that was checked
+	SubResults   []PermissionResult // for subcommand-level results
 }
 
 // IsAllowed returns whether the result permits tool execution.
@@ -148,7 +148,7 @@ type PermissionRequest struct {
 type PermissionPrompter struct {
 	mu       sync.Mutex
 	pending  map[string]*PermissionRequest // keyed by toolUseID
-	onChange func(*PermissionRequest)       // called when a new request arrives
+	onChange func(*PermissionRequest)      // called when a new request arrives
 }
 
 // NewPermissionPrompter creates a new prompter.

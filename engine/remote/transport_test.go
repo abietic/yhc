@@ -32,7 +32,8 @@ func TestStdioTransportSendReceiveCloseAndCancel(t *testing.T) {
 
 	received, err := transport.Receive(context.Background())
 	if err != nil {
-		t.Fatalf("Receive failed: %v", err); return
+		t.Fatalf("Receive failed: %v", err)
+		return
 	}
 	if received.Type != MsgTypeUserMessage || received.Content != "hi" || received.ID != "msg-1" {
 		t.Fatalf("unexpected received message: %#v", received)
@@ -45,11 +46,13 @@ func TestStdioTransportSendReceiveCloseAndCancel(t *testing.T) {
 		ID:        "msg-2",
 		Timestamp: time.Date(2026, 6, 13, 0, 0, 0, 0, time.UTC),
 	}); err != nil {
-		t.Fatalf("Send failed: %v", err); return
+		t.Fatalf("Send failed: %v", err)
+		return
 	}
 	var sent TransportMessage
 	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &sent); err != nil {
-		t.Fatalf("decode sent message: %v; raw=%q", err, out.String()); return
+		t.Fatalf("decode sent message: %v; raw=%q", err, out.String())
+		return
 	}
 	if sent.Type != MsgTypeAssistantChunk || sent.Content != "chunk" || sent.SessionID != "session-1" {
 		t.Fatalf("unexpected sent message: %#v", sent)
@@ -65,20 +68,23 @@ func TestStdioTransportSendReceiveCloseAndCancel(t *testing.T) {
 		t.Fatal("transport should be connected before Close")
 	}
 	if err := transport.Close(); err != nil {
-		t.Fatalf("Close failed: %v", err); return
+		t.Fatalf("Close failed: %v", err)
+		return
 	}
 	if transport.IsConnected() {
 		t.Fatal("transport should be disconnected after Close")
 	}
 	if err := transport.Send(context.Background(), NewTransportMessage(MsgTypePing, "")); err == nil {
-		t.Fatal("expected send on closed transport to fail"); return
+		t.Fatal("expected send on closed transport to fail")
+		return
 	}
 }
 
 func TestWebSocketTransportSendReceiveAndClose(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("listen failed: %v", err); return
+		t.Fatalf("listen failed: %v", err)
+		return
 	}
 	defer listener.Close() //nolint:errcheck
 
@@ -92,7 +98,8 @@ func TestWebSocketTransportSendReceiveAndClose(t *testing.T) {
 
 	transport := NewWebSocketTransport(listener.Addr().String())
 	if err := transport.Connect(context.Background()); err != nil {
-		t.Fatalf("connect failed: %v", err); return
+		t.Fatalf("connect failed: %v", err)
+		return
 	}
 	if !transport.IsConnected() {
 		t.Fatal("transport should be connected")
@@ -112,13 +119,15 @@ func TestWebSocketTransportSendReceiveAndClose(t *testing.T) {
 		ID:        "client-msg",
 		Timestamp: time.Date(2026, 6, 13, 0, 0, 0, 0, time.UTC),
 	}); err != nil {
-		t.Fatalf("send failed: %v", err); return
+		t.Fatalf("send failed: %v", err)
+		return
 	}
 	buf := make([]byte, 512)
 	_ = serverConn.SetReadDeadline(time.Now().Add(time.Second))
 	n, err := serverConn.Read(buf)
 	if err != nil {
-		t.Fatalf("server read failed: %v", err); return
+		t.Fatalf("server read failed: %v", err)
+		return
 	}
 	if got := string(buf[:n]); !strings.Contains(got, `"type":"tool_result"`) || !strings.Contains(got, `"content":"result"`) {
 		t.Fatalf("unexpected wire message: %q", got)
@@ -132,20 +141,23 @@ func TestWebSocketTransportSendReceiveAndClose(t *testing.T) {
 	}
 	encoded, _ := json.Marshal(serverMsg)
 	if _, err := serverConn.Write(append(encoded, '\n')); err != nil {
-		t.Fatalf("server write failed: %v", err); return
+		t.Fatalf("server write failed: %v", err)
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	got, err := transport.Receive(ctx)
 	if err != nil {
-		t.Fatalf("receive failed: %v", err); return
+		t.Fatalf("receive failed: %v", err)
+		return
 	}
 	if got.Type != MsgTypeAssistantChunk || got.Content != "from server" || got.ID != "server-msg" {
 		t.Fatalf("unexpected received websocket message: %#v", got)
 	}
 
 	if err := transport.Close(); err != nil {
-		t.Fatalf("close failed: %v", err); return
+		t.Fatalf("close failed: %v", err)
+		return
 	}
 	if transport.IsConnected() {
 		t.Fatal("transport should be disconnected after close")
@@ -187,7 +199,8 @@ func TestSessionServerRegisterBroadcastAndUnregister(t *testing.T) {
 		t.Fatal("expected unregister to close transport")
 	}
 	if server.GetTransport("s1") != nil {
-		t.Fatal("expected s1 to be removed"); return
+		t.Fatal("expected s1 to be removed")
+		return
 	}
 }
 

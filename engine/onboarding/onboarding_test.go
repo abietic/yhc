@@ -16,10 +16,12 @@ func isolateHome(t *testing.T) string {
 	oldHome, hadHome := os.LookupEnv("HOME")
 	oldAPIKey, hadAPIKey := os.LookupEnv("ANTHROPIC_API_KEY")
 	if err := os.Setenv("HOME", home); err != nil {
-		t.Fatal(err); return ""
+		t.Fatal(err)
+		return ""
 	}
 	if err := os.Unsetenv("ANTHROPIC_API_KEY"); err != nil {
-		t.Fatal(err); return ""
+		t.Fatal(err)
+		return ""
 	}
 	t.Cleanup(func() {
 		if hadHome {
@@ -63,13 +65,16 @@ func TestCheckOnboardingNeededAndSteps(t *testing.T) {
 	}
 
 	if err := SetupConfigDirectory(); err != nil {
-		t.Fatalf("SetupConfigDirectory failed: %v", err); return
+		t.Fatalf("SetupConfigDirectory failed: %v", err)
+		return
 	}
 	if err := SetupAPIKey("sk-ant-" + strings.Repeat("a", 24)); err != nil {
-		t.Fatalf("SetupAPIKey failed: %v", err); return
+		t.Fatalf("SetupAPIKey failed: %v", err)
+		return
 	}
 	if err := SetupDefaultModel("claude-test-model"); err != nil {
-		t.Fatalf("SetupDefaultModel failed: %v", err); return
+		t.Fatalf("SetupDefaultModel failed: %v", err)
+		return
 	}
 	state = CheckOnboardingNeeded()
 	if state.IsFirstRun || !state.HasAPIKey || !state.HasConfig || len(state.NeedsSetup) != 0 {
@@ -85,13 +90,15 @@ func TestAPIKeyValidationStorageAndPrecedence(t *testing.T) {
 	isolateHome(t)
 	for _, bad := range []string{"", "sk-ant-short", "sk-other-" + strings.Repeat("a", 20)} {
 		if err := ValidateAPIKey(bad); err == nil {
-			t.Fatalf("expected invalid API key %q to fail", bad); return
+			t.Fatalf("expected invalid API key %q to fail", bad)
+			return
 		}
 	}
 
 	key := "sk-ant-" + strings.Repeat("b", 24)
 	if err := SetupAPIKey(key); err != nil {
-		t.Fatalf("SetupAPIKey failed: %v", err); return
+		t.Fatalf("SetupAPIKey failed: %v", err)
+		return
 	}
 	if got := GetAPIKey(); got != key {
 		t.Fatalf("GetAPIKey from credentials = %q", got)
@@ -100,18 +107,21 @@ func TestAPIKeyValidationStorageAndPrecedence(t *testing.T) {
 	credPath := filepath.Join(config.UserConfigDir(), "credentials.json")
 	info, err := os.Stat(credPath)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if mode := info.Mode().Perm(); mode != 0o600 {
 		t.Fatalf("credentials mode = %o", mode)
 	}
 	data, err := os.ReadFile(credPath)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	var creds map[string]string
 	if err := json.Unmarshal(data, &creds); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if creds["anthropic_api_key"] != key {
 		t.Fatalf("unexpected credentials JSON: %#v", creds)
@@ -119,7 +129,8 @@ func TestAPIKeyValidationStorageAndPrecedence(t *testing.T) {
 
 	envKey := "sk-ant-" + strings.Repeat("e", 24)
 	if err := os.Setenv("ANTHROPIC_API_KEY", envKey); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if got := GetAPIKey(); got != envKey {
 		t.Fatalf("env key should take precedence, got %q", got)
@@ -129,14 +140,17 @@ func TestAPIKeyValidationStorageAndPrecedence(t *testing.T) {
 func TestModelAndPermissionSetupPersistUserConfig(t *testing.T) {
 	isolateHome(t)
 	if err := SetupDefaultModel(""); err == nil {
-		t.Fatal("empty model should fail"); return
+		t.Fatal("empty model should fail")
+		return
 	}
 	if err := SetupDefaultModel("claude-custom"); err != nil {
-		t.Fatalf("SetupDefaultModel failed: %v", err); return
+		t.Fatalf("SetupDefaultModel failed: %v", err)
+		return
 	}
 	cfg, err := config.LoadUserConfig()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if cfg.Model != "claude-custom" {
 		t.Fatalf("model not persisted: %#v", cfg)
@@ -144,15 +158,18 @@ func TestModelAndPermissionSetupPersistUserConfig(t *testing.T) {
 
 	for _, mode := range []string{"", "danger"} {
 		if err := SetupPermissionMode(mode); err == nil {
-			t.Fatalf("permission mode %q should fail", mode); return
+			t.Fatalf("permission mode %q should fail", mode)
+			return
 		}
 	}
 	if err := SetupPermissionMode("strict"); err != nil {
-		t.Fatalf("SetupPermissionMode failed: %v", err); return
+		t.Fatalf("SetupPermissionMode failed: %v", err)
+		return
 	}
 	cfg, err = config.LoadUserConfig()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if cfg.Model != "claude-custom" || cfg.PermissionMode != "strict" {
 		t.Fatalf("permission setup should preserve existing model and set mode: %#v", cfg)
@@ -162,15 +179,18 @@ func TestModelAndPermissionSetupPersistUserConfig(t *testing.T) {
 func TestCreateClaudeMdTemplate(t *testing.T) {
 	project := t.TempDir()
 	if err := CreateClaudeMdTemplate(""); err == nil {
-		t.Fatal("empty project dir should fail"); return
+		t.Fatal("empty project dir should fail")
+		return
 	}
 	if err := CreateClaudeMdTemplate(project); err != nil {
-		t.Fatalf("CreateClaudeMdTemplate failed: %v", err); return
+		t.Fatalf("CreateClaudeMdTemplate failed: %v", err)
+		return
 	}
 	path := filepath.Join(project, "CLAUDE.md")
 	content, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	text := string(content)
 	for _, section := range []string{"# CLAUDE.md", "## Project Overview", "## Code Style", "go test ./..."} {
@@ -179,7 +199,8 @@ func TestCreateClaudeMdTemplate(t *testing.T) {
 		}
 	}
 	if err := CreateClaudeMdTemplate(project); err == nil {
-		t.Fatal("existing CLAUDE.md should not be overwritten"); return
+		t.Fatal("existing CLAUDE.md should not be overwritten")
+		return
 	}
 }
 

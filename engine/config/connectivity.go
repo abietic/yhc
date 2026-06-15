@@ -207,15 +207,15 @@ func interpretResponse(provider model.ProviderID, resp *http.Response, latency t
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		result.Status = StatusReachable
 		result.Message = fmt.Sprintf("provider %s is reachable (HTTP %d, latency %s)", provider, resp.StatusCode, latency.Round(time.Millisecond))
-	case resp.StatusCode == 401 || resp.StatusCode == 403:
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		result.Status = StatusAuthFailed
 		result.Message = fmt.Sprintf("authentication failed for provider %s (HTTP %d): check your API key", provider, resp.StatusCode)
-	case resp.StatusCode == 404:
+	case resp.StatusCode == http.StatusNotFound:
 		// A 404 often means the endpoint exists but the specific path doesn't.
 		// This still indicates the provider is reachable.
 		result.Status = StatusReachable
 		result.Message = fmt.Sprintf("provider %s is reachable (HTTP %d — endpoint exists but path not found)", provider, resp.StatusCode)
-	case resp.StatusCode == 429:
+	case resp.StatusCode == http.StatusTooManyRequests:
 		// Rate limited — still reachable, just throttled.
 		result.Status = StatusReachable
 		result.Message = fmt.Sprintf("provider %s is reachable but rate limited (HTTP 429)", provider)

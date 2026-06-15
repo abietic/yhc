@@ -195,7 +195,7 @@ func ReadTool() ToolImpl {
 	}
 }
 
-func formatReadResult(path string, startLine int, lines []string) string {
+func formatReadResult(_ string, startLine int, lines []string) string {
 	var b strings.Builder
 	for i, line := range lines {
 		lineNum := startLine + i + 1

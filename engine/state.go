@@ -23,7 +23,7 @@ const (
 	TerminalBlockingLimit              TerminalReason = "blocking_limit"
 	TerminalImageError                 TerminalReason = "image_error"
 	TerminalPromptTooLong              TerminalReason = "prompt_too_long"
-	TerminalAbortedStreaming            TerminalReason = "aborted_streaming"
+	TerminalAbortedStreaming           TerminalReason = "aborted_streaming"
 	TerminalAbortedTools               TerminalReason = "aborted_tools"
 	TerminalMaxTurns                   TerminalReason = "max_turns"
 	TerminalModelError                 TerminalReason = "model_error"

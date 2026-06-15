@@ -116,7 +116,7 @@ func RunLLMCompact(ctx context.Context, messages []*schema.Message, opts LLMComp
 }
 
 // callCompactModel performs the actual model call for summarization.
-func callCompactModel(ctx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, compactPrompt string, modelName string) (string, error) {
+func callCompactModel(ctx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, compactPrompt, modelName string) (string, error) {
 	// Build the messages to send: conversation + compact prompt as last user message
 	apiMessages := make([]*schema.Message, 0, len(messages)+1)
 	apiMessages = append(apiMessages, messages...)
@@ -219,7 +219,7 @@ func PartialCompact(ctx context.Context, messages []*schema.Message, pivot int, 
 }
 
 // partialCompactUpTo compacts messages before the pivot; messages after pivot are kept verbatim.
-func partialCompactUpTo(ctx context.Context, messages []*schema.Message, pivot int, preCompactTokens int, opts LLMCompactOptions) (*AutoCompactResult, error) {
+func partialCompactUpTo(ctx context.Context, messages []*schema.Message, pivot, preCompactTokens int, opts LLMCompactOptions) (*AutoCompactResult, error) {
 	toCompact := messages[:pivot]
 	toKeep := messages[pivot:]
 
@@ -264,7 +264,7 @@ func partialCompactUpTo(ctx context.Context, messages []*schema.Message, pivot i
 }
 
 // partialCompactFrom compacts messages from the pivot onward; messages before pivot are kept.
-func partialCompactFrom(ctx context.Context, messages []*schema.Message, pivot int, preCompactTokens int, opts LLMCompactOptions) (*AutoCompactResult, error) {
+func partialCompactFrom(ctx context.Context, messages []*schema.Message, pivot, preCompactTokens int, opts LLMCompactOptions) (*AutoCompactResult, error) {
 	toKeep := messages[:pivot]
 	toCompact := messages[pivot:]
 

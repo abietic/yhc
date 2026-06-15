@@ -36,8 +36,8 @@ type NotificationStack struct {
 }
 
 const (
-	defaultNotificationTTL     = 5 * time.Second
-	defaultMaxVisibleNotify    = 3
+	defaultNotificationTTL  = 5 * time.Second
+	defaultMaxVisibleNotify = 3
 )
 
 // NewNotificationStack creates a notification stack with default settings.
@@ -188,7 +188,7 @@ func NewTUINotificationHandler(stack *NotificationStack) *TUINotificationHandler
 }
 
 // Notify receives an engine notification and displays it as a TUI toast.
-func (h *TUINotificationHandler) Notify(_ context.Context, title, body string, severity string) error {
+func (h *TUINotificationHandler) Notify(_ context.Context, title, body, severity string) error {
 	var sev NotificationSeverity
 	switch severity {
 	case "success":

@@ -19,10 +19,12 @@ import (
 func TestLoadHooksConfig_FileNotExist(t *testing.T) {
 	cfg, err := LoadHooksConfig("/nonexistent/path/hooks.json")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 	if cfg == nil {
-		t.Fatal("expected non-nil config"); return
+		t.Fatal("expected non-nil config")
+		return
 	}
 	if len(cfg.Events) != 0 {
 		t.Fatalf("expected empty events, got %d", len(cfg.Events))
@@ -82,13 +84,15 @@ func TestLoadHooksConfig_ValidJSON(t *testing.T) {
 		]
 	}`
 
-	if err := os.WriteFile(configPath, []byte(configJSON), 0644); err != nil {
-		t.Fatalf("write test config: %v", err); return
+	if err := os.WriteFile(configPath, []byte(configJSON), 0o644); err != nil {
+		t.Fatalf("write test config: %v", err)
+		return
 	}
 
 	cfg, err := LoadHooksConfig(configPath)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 
 	// Check PreToolUse event.
@@ -150,13 +154,15 @@ func TestLoadHooksConfig_InvalidJSON(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "hooks.json")
 
-	if err := os.WriteFile(configPath, []byte("not json"), 0644); err != nil {
-		t.Fatalf("write test config: %v", err); return
+	if err := os.WriteFile(configPath, []byte("not json"), 0o644); err != nil {
+		t.Fatalf("write test config: %v", err)
+		return
 	}
 
 	_, err := LoadHooksConfig(configPath)
 	if err == nil {
-		t.Fatal("expected error for invalid JSON"); return
+		t.Fatal("expected error for invalid JSON")
+		return
 	}
 }
 
@@ -169,13 +175,15 @@ func TestLoadHooksConfig_UnknownEventsIgnored(t *testing.T) {
 		"Stop": [{"hooks": [{"type": "command", "command": "echo stop"}]}]
 	}`
 
-	if err := os.WriteFile(configPath, []byte(configJSON), 0644); err != nil {
-		t.Fatalf("write test config: %v", err); return
+	if err := os.WriteFile(configPath, []byte(configJSON), 0o644); err != nil {
+		t.Fatalf("write test config: %v", err)
+		return
 	}
 
 	cfg, err := LoadHooksConfig(configPath)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 
 	if _, ok := cfg.Events["UnknownEvent"]; ok {
@@ -189,15 +197,17 @@ func TestLoadHooksConfig_UnknownEventsIgnored(t *testing.T) {
 func TestLoadHooksConfigFromDir(t *testing.T) {
 	dir := t.TempDir()
 	claudeDir := filepath.Join(dir, ".claude")
-	if err := os.MkdirAll(claudeDir, 0755); err != nil {
-		t.Fatalf("mkdir: %v", err); return
+	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+		return
 	}
 
 	hooksJSON := `{
 		"PreToolUse": [{"matcher": "Read", "hooks": [{"type": "command", "command": "echo read"}]}]
 	}`
-	if err := os.WriteFile(filepath.Join(claudeDir, "hooks.json"), []byte(hooksJSON), 0644); err != nil {
-		t.Fatalf("write hooks.json: %v", err); return
+	if err := os.WriteFile(filepath.Join(claudeDir, "hooks.json"), []byte(hooksJSON), 0o644); err != nil {
+		t.Fatalf("write hooks.json: %v", err)
+		return
 	}
 
 	settingsJSON := `{
@@ -205,13 +215,15 @@ func TestLoadHooksConfigFromDir(t *testing.T) {
 			"PostToolUse": [{"matcher": "Write", "hooks": [{"type": "command", "command": "echo write"}]}]
 		}
 	}`
-	if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(settingsJSON), 0644); err != nil {
-		t.Fatalf("write settings.json: %v", err); return
+	if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(settingsJSON), 0o644); err != nil {
+		t.Fatalf("write settings.json: %v", err)
+		return
 	}
 
 	cfg, err := LoadHooksConfigFromDir(dir)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err); return
+		t.Fatalf("unexpected error: %v", err)
+		return
 	}
 
 	if len(cfg.Events[HookEventPreToolUse]) != 1 {
@@ -239,13 +251,15 @@ func TestHooksConfigManager_LoadAndResolve(t *testing.T) {
 			{"hooks": [{"type": "command", "command": "echo stop"}]}
 		]
 	}`
-	if err := os.WriteFile(configPath, []byte(configJSON), 0644); err != nil {
-		t.Fatalf("write: %v", err); return
+	if err := os.WriteFile(configPath, []byte(configJSON), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+		return
 	}
 
 	mgr := NewHooksConfigManager()
 	if err := mgr.LoadFromPath(HookSourceUser, configPath); err != nil {
-		t.Fatalf("load: %v", err); return
+		t.Fatalf("load: %v", err)
+		return
 	}
 
 	snapshot := mgr.GetSnapshot()
@@ -792,7 +806,8 @@ func TestHTTPHookExecutor_ExecuteWithPayload(t *testing.T) {
 	// Verify the payload was correctly serialized.
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(receivedBody), &parsed); err != nil {
-		t.Fatalf("parse received body: %v", err); return
+		t.Fatalf("parse received body: %v", err)
+		return
 	}
 	if parsed["tool_name"] != "Bash" {
 		t.Fatalf("expected tool_name=Bash, got %v", parsed["tool_name"])

@@ -19,7 +19,7 @@ type BasicReactiveResult struct {
 // TryReactiveCompact builds a reduced post-recovery context after a real API
 // overflow/media failure. The Go port currently uses a deterministic summary +
 // preserved tail in place of the reference implementation's LLM summarization.
-func TryReactiveCompact(messages []*schema.Message, querySource string, reason string) *BasicReactiveResult {
+func TryReactiveCompact(messages []*schema.Message, querySource, reason string) *BasicReactiveResult {
 	if querySource == "compact" {
 		return nil
 	}
@@ -279,12 +279,12 @@ func ReactiveCompact(ctx context.Context, messages []*schema.Message, req *React
 		}
 
 		llmOpts := LLMCompactOptions{
-			ChatModel:                opts.ChatModel,
-			ModelName:                opts.ModelName,
-			CustomInstructions:       customInstr,
+			ChatModel:                 opts.ChatModel,
+			ModelName:                 opts.ModelName,
+			CustomInstructions:        customInstr,
 			SuppressFollowUpQuestions: opts.SuppressFollowUpQuestions,
-			TranscriptPath:           opts.TranscriptPath,
-			IsAutoCompact:            false,
+			TranscriptPath:            opts.TranscriptPath,
+			IsAutoCompact:             false,
 		}
 
 		llmResult, err := RunLLMCompact(ctx, toCompact, llmOpts)
@@ -422,7 +422,7 @@ func HandleOverflowCompact(ctx context.Context, messages []*schema.Message, opts
 // those to keep. It ensures tool call/result pairs aren't split across the
 // boundary — if a tool result is in the preserved set, its corresponding
 // assistant message with the tool call is also preserved.
-func buildReactiveCompactPreserved(messages []*schema.Message, preserveCount int) (toCompact []*schema.Message, toKeep []*schema.Message) {
+func buildReactiveCompactPreserved(messages []*schema.Message, preserveCount int) (toCompact, toKeep []*schema.Message) {
 	if len(messages) == 0 {
 		return nil, nil
 	}

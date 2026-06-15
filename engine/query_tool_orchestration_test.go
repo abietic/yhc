@@ -133,7 +133,7 @@ func TestQueryConcurrentSafeToolsRunInParallelPreserveOrder(t *testing.T) {
 			MaxTurns:     &maxTurns,
 			ChatModel:    model,
 			ToolRegistry: reg,
-			ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+			ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 				if toolName != "Read" {
 					return "", fmt.Errorf("unexpected tool %s", toolName)
 				}
@@ -228,7 +228,7 @@ func TestQueryUnsafeToolsRunSerially(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
 		ToolRegistry: reg,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			inFlight := atomic.AddInt32(&current, 1)
 			defer atomic.AddInt32(&current, -1)
 			for {

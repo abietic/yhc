@@ -219,7 +219,7 @@ func (e *StreamingToolExecutor) GetRemainingResults(ctxDone bool) []*ToolResult 
 	return e.collectReadyResultsLocked(true)
 }
 
-func (e *StreamingToolExecutor) collectReadyResultsLocked(stopOnPending bool) []*ToolResult {
+func (e *StreamingToolExecutor) collectReadyResultsLocked(stopOnPending bool) []*ToolResult { //nolint:unparam
 	results := make([]*ToolResult, 0)
 	for _, tracked := range e.tools {
 		if tracked == nil || tracked.Status == toolStatusYielded {

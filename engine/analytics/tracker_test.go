@@ -86,25 +86,29 @@ func TestExportWritesStatsAndEventsJSON(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "analytics.json")
 	if err := tracker.Export(path); err != nil {
-		t.Fatalf("Export failed: %v", err); return
+		t.Fatalf("Export failed: %v", err)
+		return
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if info.Mode().Perm() != 0o644 {
 		t.Fatalf("export file mode = %o", info.Mode().Perm())
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	var payload struct {
 		Stats  SessionStats     `json:"stats"`
 		Events []AnalyticsEvent `json:"events"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
-		t.Fatalf("export is not valid JSON: %v", err); return
+		t.Fatalf("export is not valid JSON: %v", err)
+		return
 	}
 	if payload.Stats.SessionID != "session-export" || payload.Stats.ToolCallCount != 1 || payload.Stats.InputTokens != 1000 {
 		t.Fatalf("unexpected exported stats: %#v", payload.Stats)

@@ -41,7 +41,7 @@ type JitterConfig struct {
 // DefaultJitterConfig is the default jitter configuration.
 var DefaultJitterConfig = JitterConfig{
 	MinJitterMs:       0,
-	MaxJitterMs:       60_000, // 1 minute max jitter
+	MaxJitterMs:       60_000,                  // 1 minute max jitter
 	RecurringMaxAgeMs: 7 * 24 * 60 * 60 * 1000, // 7 days
 }
 
@@ -144,7 +144,7 @@ func RemoveTasks(projectDir string, ids []string) error {
 }
 
 // MarkFired updates lastFiredAt for recurring tasks and removes one-shot tasks.
-func MarkFired(projectDir string, taskID string) error {
+func MarkFired(projectDir, taskID string) error {
 	tasks, err := ReadTasks(projectDir)
 	if err != nil {
 		return err
@@ -168,7 +168,7 @@ func MarkFired(projectDir string, taskID string) error {
 }
 
 // IsRecurringTaskAged returns true when a recurring task has exceeded its max age.
-func IsRecurringTaskAged(t Task, nowMs int64, maxAgeMs int64) bool {
+func IsRecurringTaskAged(t Task, nowMs, maxAgeMs int64) bool {
 	if maxAgeMs == 0 {
 		return false
 	}
@@ -238,11 +238,11 @@ type CronField struct {
 
 // CronExpression represents a parsed 5-field cron expression.
 type CronExpression struct {
-	Minute    CronField
-	Hour      CronField
-	DayMonth  CronField
-	Month     CronField
-	DayWeek   CronField
+	Minute   CronField
+	Hour     CronField
+	DayMonth CronField
+	Month    CronField
+	DayWeek  CronField
 }
 
 // ParseCronExpression parses a 5-field cron expression string.

@@ -5,6 +5,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -111,10 +112,10 @@ func (sb *StreamBuffer) Stats() (dropped int) {
 // ToolApprovalRequest represents a pending tool approval request that pauses
 // streaming until the client responds.
 type ToolApprovalRequest struct {
-	SessionID  acpsdk.SessionId
-	ToolCallID acpsdk.ToolCallId
-	ToolName   string
-	Input      map[string]any
+	SessionID   acpsdk.SessionId
+	ToolCallID  acpsdk.ToolCallId
+	ToolName    string
+	Input       map[string]any
 	RequestedAt time.Time
 	// result is set when the client responds
 	result   chan ToolApprovalResult
@@ -132,9 +133,9 @@ type ToolApprovalResult struct {
 // ToolApprovalManager tracks pending tool approval requests per session,
 // supporting the pause/resume streaming flow.
 type ToolApprovalManager struct {
-	mu       sync.Mutex
-	pending  map[acpsdk.SessionId]*ToolApprovalRequest
-	timeout  time.Duration
+	mu      sync.Mutex
+	pending map[acpsdk.SessionId]*ToolApprovalRequest
+	timeout time.Duration
 }
 
 // NewToolApprovalManager creates a new approval manager with the given timeout.
@@ -248,14 +249,14 @@ func (tam *ToolApprovalManager) HasPending(sessionID acpsdk.SessionId) bool {
 // SessionMigrationToken represents a portable session state that can be
 // transferred between clients (e.g., terminal to IDE).
 type SessionMigrationToken struct {
-	SessionID   string    `json:"session_id"`
-	CWD         string    `json:"cwd"`
-	CreatedAt   time.Time `json:"created_at"`
-	ExportedAt  time.Time `json:"exported_at"`
-	MessageCount int      `json:"message_count"`
-	Model       string    `json:"model,omitempty"`
+	SessionID    string    `json:"session_id"`
+	CWD          string    `json:"cwd"`
+	CreatedAt    time.Time `json:"created_at"`
+	ExportedAt   time.Time `json:"exported_at"`
+	MessageCount int       `json:"message_count"`
+	Model        string    `json:"model,omitempty"`
 	// Checksum is a simple integrity check (hash of session ID + export time).
-	Checksum    string    `json:"checksum"`
+	Checksum string `json:"checksum"`
 }
 
 // ExportSession exports a session's state as a portable migration token.
@@ -367,13 +368,13 @@ const (
 	CodeInternalError  = -32603
 
 	// ACP-specific error codes
-	CodeRequestCancelled   = -32800
-	CodeAuthRequired       = -32000
-	CodeSessionNotFound    = -32001
-	CodeSessionConflict    = -32002
-	CodeMigrationFailed    = -32003
-	CodeApprovalTimeout    = -32004
-	CodeProtocolMismatch   = -32005
+	CodeRequestCancelled = -32800
+	CodeAuthRequired     = -32000
+	CodeSessionNotFound  = -32001
+	CodeSessionConflict  = -32002
+	CodeMigrationFailed  = -32003
+	CodeApprovalTimeout  = -32004
+	CodeProtocolMismatch = -32005
 )
 
 // ProtocolError represents a structured JSON-RPC protocol error with code and data.
@@ -514,7 +515,8 @@ func (a *Agent) handleSessionImport(ctx context.Context, params json.RawMessage)
 	}
 
 	if err := a.ImportSession(ctx, &p.Token); err != nil {
-		if _, ok := err.(*SessionConflictError); ok {
+		var conflictErr *SessionConflictError
+		if errors.As(err, &conflictErr) {
 			return nil, NewSessionConflictError(p.Token.SessionID)
 		}
 		return nil, NewMigrationFailedError(err.Error())
@@ -522,7 +524,7 @@ func (a *Agent) handleSessionImport(ctx context.Context, params json.RawMessage)
 	return map[string]any{"status": "imported", "sessionId": p.Token.SessionID}, nil
 }
 
-func (a *Agent) handleSessionStatus(ctx context.Context, params json.RawMessage) (any, error) {
+func (a *Agent) handleSessionStatus(_ context.Context, params json.RawMessage) (any, error) {
 	var p sessionStatusParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &ProtocolError{Code: CodeInvalidParams, Message: "invalid params", Data: map[string]any{"error": err.Error()}}

@@ -47,7 +47,7 @@ func TestQueryStreamingToolResultsPopulateTypedEventFields(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) {
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "ok", nil
 		},
 	}, func(evt QueryEvent) {
@@ -64,7 +64,8 @@ func TestQueryStreamingToolResultsPopulateTypedEventFields(t *testing.T) {
 		t.Fatal("expected a tool result event from streaming execution")
 	}
 	if toolMsg == nil {
-		t.Fatal("expected typed ToolResultMessage to be populated"); return
+		t.Fatal("expected typed ToolResultMessage to be populated")
+		return
 	}
 	if toolMsg.ToolCallID != "call_stream_1" || toolMsg.ToolName != "Bash" || toolMsg.Content != "ok" {
 		t.Fatalf("unexpected tool result message: %#v", toolMsg)

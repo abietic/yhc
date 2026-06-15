@@ -9,18 +9,18 @@ import "strings"
 
 // ModelCapabilities describes the known capabilities and limits of an LLM.
 type ModelCapabilities struct {
-	Name               string
-	ContextWindow      int     // max input tokens
-	MaxOutputTokens    int     // max output tokens (upper limit)
-	SupportsImages     bool
-	SupportsPDFs       bool
-	SupportsThinking   bool
-	SupportsTools      bool    // supports function/tool calling
-	SupportsStreaming  bool    // supports streaming responses
-	SupportsSystemPrompt bool  // supports system-level messages
-	IsFirstParty       bool    // Anthropic model
-	CostPerInputToken  float64 // USD per token (for budget tracking)
-	CostPerOutputToken float64 // USD per token
+	Name                 string
+	ContextWindow        int // max input tokens
+	MaxOutputTokens      int // max output tokens (upper limit)
+	SupportsImages       bool
+	SupportsPDFs         bool
+	SupportsThinking     bool
+	SupportsTools        bool    // supports function/tool calling
+	SupportsStreaming    bool    // supports streaming responses
+	SupportsSystemPrompt bool    // supports system-level messages
+	IsFirstParty         bool    // Anthropic model
+	CostPerInputToken    float64 // USD per token (for budget tracking)
+	CostPerOutputToken   float64 // USD per token
 	// DeprecatedAt indicates when this model was deprecated (zero = not deprecated).
 	DeprecatedAt string
 	// Successor is the recommended replacement model when deprecated.
@@ -36,7 +36,7 @@ func (c *ModelCapabilities) IsDeprecated() bool {
 // Read-only agents (Explore, Plan) use Haiku by default; others use the parent model.
 // If the agent def specifies a model, it's validated via AliasMatchesParentTier
 // to prevent accidental downgrades.
-func SubagentModelFor(parentModel string, agentType string) string {
+func SubagentModelFor(parentModel, agentType string) string {
 	switch strings.ToLower(agentType) {
 	case "explore", "plan":
 		// Prefer the cheapest capable model for read-only agents.
@@ -130,7 +130,7 @@ func GetModelTier(modelName string) ModelTier {
 // the parent model's tier. Returns true if the alias is acceptable (no downgrade).
 // Unknown models are allowed through (don't block custom/new models).
 // Mirrors the reference's aliasMatchesParentTier() in src/agent/agentTypes.ts.
-func AliasMatchesParentTier(agentModel string, parentModel string) bool {
+func AliasMatchesParentTier(agentModel, parentModel string) bool {
 	if agentModel == "" {
 		return true // inherit = always ok
 	}
@@ -148,7 +148,7 @@ func AliasMatchesParentTier(agentModel string, parentModel string) bool {
 // ResolveSubagentModel picks the appropriate model for a sub-agent, preventing
 // downgrades. If the agent definition specifies a model that would be a downgrade
 // from the parent, the parent model is used instead.
-func ResolveSubagentModel(defModel string, parentModel string, agentType string) string {
+func ResolveSubagentModel(defModel, parentModel, agentType string) string {
 	// If definition doesn't specify a model, use the standard routing.
 	if defModel == "" {
 		return SubagentModelFor(parentModel, agentType)
@@ -187,14 +187,14 @@ func CheckDeprecation(modelName string) string {
 
 // API limits from the Anthropic API reference.
 const (
-	MaxImageBase64Size    = 5 * 1024 * 1024  // 5MB base64 encoded
-	MaxImageRawSize       = 3750 * 1024      // ~3.75MB raw (base64 overhead)
-	MaxImageDimensionPx   = 2000
-	MaxPDFRawSize         = 20 * 1024 * 1024 // 20MB raw PDF target size
-	MaxPDFPages           = 100
-	MaxMediaPerRequest    = 100
-	PDFExtractThreshold   = 3 * 1024 * 1024  // 3MB — above this, extract pages
-	PDFMaxExtractSize     = 100 * 1024 * 1024 // 100MB absolute max for extraction
+	MaxImageBase64Size  = 5 * 1024 * 1024 // 5MB base64 encoded
+	MaxImageRawSize     = 3750 * 1024     // ~3.75MB raw (base64 overhead)
+	MaxImageDimensionPx = 2000
+	MaxPDFRawSize       = 20 * 1024 * 1024 // 20MB raw PDF target size
+	MaxPDFPages         = 100
+	MaxMediaPerRequest  = 100
+	PDFExtractThreshold = 3 * 1024 * 1024   // 3MB — above this, extract pages
+	PDFMaxExtractSize   = 100 * 1024 * 1024 // 100MB absolute max for extraction
 )
 
 // Default capabilities for unknown models.
@@ -209,8 +209,8 @@ var defaultCapabilities = ModelCapabilities{
 	SupportsStreaming:    true,
 	SupportsSystemPrompt: true,
 	IsFirstParty:         false,
-	CostPerInputToken:    0.000005,  // $5/Mtok
-	CostPerOutputToken:   0.000025,  // $25/Mtok
+	CostPerInputToken:    0.000005, // $5/Mtok
+	CostPerOutputToken:   0.000025, // $25/Mtok
 }
 
 // modelTable is the comprehensive capability registry.
@@ -232,8 +232,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000005,  // $5/Mtok
-		CostPerOutputToken:   0.000025,  // $25/Mtok
+		CostPerInputToken:    0.000005, // $5/Mtok
+		CostPerOutputToken:   0.000025, // $25/Mtok
 	},
 	"claude-opus-4-5-20251101": {
 		Name:                 "claude-opus-4-5-20251101",
@@ -246,8 +246,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000005,  // $5/Mtok
-		CostPerOutputToken:   0.000025,  // $25/Mtok
+		CostPerInputToken:    0.000005, // $5/Mtok
+		CostPerOutputToken:   0.000025, // $25/Mtok
 	},
 	"claude-opus-4-1-20250805": {
 		Name:                 "claude-opus-4-1-20250805",
@@ -260,8 +260,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000015,  // $15/Mtok
-		CostPerOutputToken:   0.000075,  // $75/Mtok
+		CostPerInputToken:    0.000015, // $15/Mtok
+		CostPerOutputToken:   0.000075, // $75/Mtok
 	},
 	"claude-opus-4-20250514": {
 		Name:                 "claude-opus-4-20250514",
@@ -274,8 +274,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000015,  // $15/Mtok
-		CostPerOutputToken:   0.000075,  // $75/Mtok
+		CostPerInputToken:    0.000015, // $15/Mtok
+		CostPerOutputToken:   0.000075, // $75/Mtok
 	},
 
 	// =========================================================================
@@ -292,8 +292,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000003,  // $3/Mtok
-		CostPerOutputToken:   0.000015,  // $15/Mtok
+		CostPerInputToken:    0.000003, // $3/Mtok
+		CostPerOutputToken:   0.000015, // $15/Mtok
 	},
 	"claude-sonnet-4-5-20250929": {
 		Name:                 "claude-sonnet-4-5-20250929",
@@ -306,8 +306,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000003,  // $3/Mtok
-		CostPerOutputToken:   0.000015,  // $15/Mtok
+		CostPerInputToken:    0.000003, // $3/Mtok
+		CostPerOutputToken:   0.000015, // $15/Mtok
 	},
 	"claude-sonnet-4-20250514": {
 		Name:                 "claude-sonnet-4-20250514",
@@ -320,8 +320,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000003,  // $3/Mtok
-		CostPerOutputToken:   0.000015,  // $15/Mtok
+		CostPerInputToken:    0.000003, // $3/Mtok
+		CostPerOutputToken:   0.000015, // $15/Mtok
 	},
 	"claude-3-7-sonnet-20250219": {
 		Name:                 "claude-3-7-sonnet-20250219",
@@ -334,8 +334,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000003,  // $3/Mtok
-		CostPerOutputToken:   0.000015,  // $15/Mtok
+		CostPerInputToken:    0.000003, // $3/Mtok
+		CostPerOutputToken:   0.000015, // $15/Mtok
 	},
 	"claude-3-5-sonnet-20241022": {
 		Name:                 "claude-3-5-sonnet-20241022",
@@ -348,8 +348,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000003,  // $3/Mtok
-		CostPerOutputToken:   0.000015,  // $15/Mtok
+		CostPerInputToken:    0.000003, // $3/Mtok
+		CostPerOutputToken:   0.000015, // $15/Mtok
 	},
 	"claude-3-5-sonnet-20240620": {
 		Name:                 "claude-3-5-sonnet-20240620",
@@ -362,8 +362,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000003,  // $3/Mtok
-		CostPerOutputToken:   0.000015,  // $15/Mtok
+		CostPerInputToken:    0.000003, // $3/Mtok
+		CostPerOutputToken:   0.000015, // $15/Mtok
 	},
 
 	// =========================================================================
@@ -380,8 +380,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000001,  // $1/Mtok
-		CostPerOutputToken:   0.000005,  // $5/Mtok
+		CostPerInputToken:    0.000001, // $1/Mtok
+		CostPerOutputToken:   0.000005, // $5/Mtok
 	},
 	"claude-3-5-haiku-20241022": {
 		Name:                 "claude-3-5-haiku-20241022",
@@ -412,8 +412,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000015,  // $15/Mtok
-		CostPerOutputToken:   0.000075,  // $75/Mtok
+		CostPerInputToken:    0.000015, // $15/Mtok
+		CostPerOutputToken:   0.000075, // $75/Mtok
 	},
 	"claude-3-sonnet-20240229": {
 		Name:                 "claude-3-sonnet-20240229",
@@ -426,8 +426,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         true,
-		CostPerInputToken:    0.000003,  // $3/Mtok
-		CostPerOutputToken:   0.000015,  // $15/Mtok
+		CostPerInputToken:    0.000003, // $3/Mtok
+		CostPerOutputToken:   0.000015, // $15/Mtok
 	},
 	"claude-3-haiku-20240307": {
 		Name:                 "claude-3-haiku-20240307",
@@ -458,8 +458,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         false,
-		CostPerInputToken:    0.00003,   // $30/Mtok
-		CostPerOutputToken:   0.00006,   // $60/Mtok
+		CostPerInputToken:    0.00003, // $30/Mtok
+		CostPerOutputToken:   0.00006, // $60/Mtok
 	},
 	"gpt-4-turbo": {
 		Name:                 "gpt-4-turbo",
@@ -472,8 +472,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         false,
-		CostPerInputToken:    0.00001,   // $10/Mtok
-		CostPerOutputToken:   0.00003,   // $30/Mtok
+		CostPerInputToken:    0.00001, // $10/Mtok
+		CostPerOutputToken:   0.00003, // $30/Mtok
 	},
 	"gpt-4-turbo-preview": {
 		Name:                 "gpt-4-turbo-preview",
@@ -486,8 +486,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         false,
-		CostPerInputToken:    0.00001,   // $10/Mtok
-		CostPerOutputToken:   0.00003,   // $30/Mtok
+		CostPerInputToken:    0.00001, // $10/Mtok
+		CostPerOutputToken:   0.00003, // $30/Mtok
 	},
 	"gpt-4o": {
 		Name:                 "gpt-4o",
@@ -532,8 +532,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         false,
-		CostPerInputToken:    0.000015,  // $15/Mtok
-		CostPerOutputToken:   0.00006,   // $60/Mtok
+		CostPerInputToken:    0.000015, // $15/Mtok
+		CostPerOutputToken:   0.00006,  // $60/Mtok
 	},
 	"o1-mini": {
 		Name:                 "o1-mini",
@@ -546,8 +546,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         false,
-		CostPerInputToken:    0.000003,  // $3/Mtok
-		CostPerOutputToken:   0.000012,  // $12/Mtok
+		CostPerInputToken:    0.000003, // $3/Mtok
+		CostPerOutputToken:   0.000012, // $12/Mtok
 	},
 	"o3": {
 		Name:                 "o3",
@@ -560,8 +560,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         false,
-		CostPerInputToken:    0.00001,   // $10/Mtok
-		CostPerOutputToken:   0.00004,   // $40/Mtok
+		CostPerInputToken:    0.00001, // $10/Mtok
+		CostPerOutputToken:   0.00004, // $40/Mtok
 	},
 	"o3-mini": {
 		Name:                 "o3-mini",
@@ -634,8 +634,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         false,
-		CostPerInputToken:    0.0000001,  // $0.10/Mtok
-		CostPerOutputToken:   0.0000004,  // $0.40/Mtok
+		CostPerInputToken:    0.0000001, // $0.10/Mtok
+		CostPerOutputToken:   0.0000004, // $0.40/Mtok
 	},
 	"gemini-1.5-pro": {
 		Name:                 "gemini-1.5-pro",
@@ -768,8 +768,8 @@ var modelTable = map[string]*ModelCapabilities{
 		SupportsStreaming:    true,
 		SupportsSystemPrompt: true,
 		IsFirstParty:         false,
-		CostPerInputToken:    0.0000016,  // $1.60/Mtok
-		CostPerOutputToken:   0.0000064,  // $6.40/Mtok
+		CostPerInputToken:    0.0000016, // $1.60/Mtok
+		CostPerOutputToken:   0.0000064, // $6.40/Mtok
 	},
 	"qwen-plus": {
 		Name:                 "qwen-plus",
@@ -837,17 +837,17 @@ var aliases = map[string]string{
 	"claude-opus-4-5": "claude-opus-4-5-20251101",
 
 	// Claude Sonnet aliases
-	"claude-sonnet-4":     "claude-sonnet-4-20250514",
-	"claude-sonnet-4-5":   "claude-sonnet-4-5-20250929",
-	"claude-3-7-sonnet":   "claude-3-7-sonnet-20250219",
-	"claude-3-5-sonnet":   "claude-3-5-sonnet-20241022",
+	"claude-sonnet-4":   "claude-sonnet-4-20250514",
+	"claude-sonnet-4-5": "claude-sonnet-4-5-20250929",
+	"claude-3-7-sonnet": "claude-3-7-sonnet-20250219",
+	"claude-3-5-sonnet": "claude-3-5-sonnet-20241022",
 
 	// Claude Haiku aliases
-	"claude-haiku-4-5":  "claude-haiku-4-5-20251001",
-	"claude-3-5-haiku":  "claude-3-5-haiku-20241022",
-	"claude-3-opus":     "claude-3-opus-20240229",
-	"claude-3-sonnet":   "claude-3-sonnet-20240229",
-	"claude-3-haiku":    "claude-3-haiku-20240307",
+	"claude-haiku-4-5": "claude-haiku-4-5-20251001",
+	"claude-3-5-haiku": "claude-3-5-haiku-20241022",
+	"claude-3-opus":    "claude-3-opus-20240229",
+	"claude-3-sonnet":  "claude-3-sonnet-20240229",
+	"claude-3-haiku":   "claude-3-haiku-20240307",
 
 	// Convenience short names
 	"deepseek": "deepseek-v3",

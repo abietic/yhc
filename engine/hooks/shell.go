@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -22,7 +23,7 @@ const DefaultShellHookTimeout = 10 * time.Minute
 // HookStatusEmitter is called when a hook with a StatusMessage starts or completes.
 // The engine sets this to emit EventHookStatus events to the UI.
 // Parameters: hookCommand, statusMessage, phase ("running"|"completed").
-var HookStatusEmitter func(hookCommand string, statusMessage string, phase string)
+var HookStatusEmitter func(hookCommand, statusMessage, phase string)
 
 // ShellHook represents a user-defined shell command that executes at a
 // specific hook point. Mirrors the HookCommand type from the reference.
@@ -131,9 +132,9 @@ func extractFilePathFromInput(toolInput map[string]any) string {
 // ShellHookConfig holds all shell-based hooks loaded from configuration.
 // Mirrors the hooks settings structure from the reference.
 type ShellHookConfig struct {
-	PreToolHooks        []ShellHook `json:"pre_tool_hooks"`
-	PostToolHooks       []ShellHook `json:"post_tool_hooks"`
-	UserPromptHooks     []ShellHook `json:"user_prompt_hooks"`
+	PreToolHooks    []ShellHook `json:"pre_tool_hooks"`
+	PostToolHooks   []ShellHook `json:"post_tool_hooks"`
+	UserPromptHooks []ShellHook `json:"user_prompt_hooks"`
 }
 
 // ShellHookResult captures the outcome of a shell hook execution.
@@ -308,7 +309,8 @@ func ExecuteShellHook(ctx context.Context, hook *ShellHook, env map[string]strin
 	}
 
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
 			result.ExitCode = exitErr.ExitCode()
 			return result, nil
 		}
@@ -613,7 +615,6 @@ func ApplyHookJSON(output *HookJSONOutput) *PreToolHookResult {
 	}
 
 	if output.Decision == "approve" { //nolint:staticcheck // intentionally empty
-
 	}
 
 	if output.SystemMessage != "" {

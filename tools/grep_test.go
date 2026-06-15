@@ -15,13 +15,15 @@ func TestGrepToolBasicSearch(t *testing.T) {
 
 	grep := GrepTool()
 	if grep.Execute == nil {
-		t.Fatal("GrepTool has no Execute function"); return
+		t.Fatal("GrepTool has no Execute function")
+		return
 	}
 
 	// Test files_with_matches mode (default)
 	result, err := grep.Execute(`{"pattern": "func", "path": "` + dir + `"}`)
 	if err != nil {
-		t.Fatalf("GrepTool failed: %v", err); return
+		t.Fatalf("GrepTool failed: %v", err)
+		return
 	}
 	if !strings.Contains(result, "hello.go") {
 		t.Errorf("expected result to contain hello.go, got: %s", result)
@@ -39,7 +41,8 @@ func TestGrepToolContentMode(t *testing.T) {
 
 	result, err := grep.Execute(`{"pattern": "two", "path": "` + dir + `", "output_mode": "content"}`)
 	if err != nil {
-		t.Fatalf("GrepTool content mode failed: %v", err); return
+		t.Fatalf("GrepTool content mode failed: %v", err)
+		return
 	}
 	if !strings.Contains(result, "two") {
 		t.Errorf("expected result to contain 'two', got: %s", result)
@@ -54,7 +57,8 @@ func TestGrepToolCountMode(t *testing.T) {
 
 	result, err := grep.Execute(`{"pattern": "apple", "path": "` + dir + `", "output_mode": "count"}`)
 	if err != nil {
-		t.Fatalf("GrepTool count mode failed: %v", err); return
+		t.Fatalf("GrepTool count mode failed: %v", err)
+		return
 	}
 	if !strings.Contains(result, "3") {
 		t.Errorf("expected result to contain count '3', got: %s", result)
@@ -69,7 +73,8 @@ func TestGrepToolNoMatches(t *testing.T) {
 
 	result, err := grep.Execute(`{"pattern": "nonexistent_xyz", "path": "` + dir + `"}`)
 	if err != nil {
-		t.Fatalf("GrepTool no matches should not error: %v", err); return
+		t.Fatalf("GrepTool no matches should not error: %v", err)
+		return
 	}
 	if !strings.Contains(result, "No files found") {
 		t.Errorf("expected 'No files found', got: %s", result)
@@ -85,7 +90,8 @@ func TestGrepToolCaseInsensitive(t *testing.T) {
 	// Case sensitive - should not match
 	result, err := grep.Execute(`{"pattern": "hello", "path": "` + dir + `"}`)
 	if err != nil {
-		t.Fatalf("GrepTool failed: %v", err); return
+		t.Fatalf("GrepTool failed: %v", err)
+		return
 	}
 	if strings.Contains(result, "test.txt") {
 		t.Errorf("case-sensitive search should not match 'Hello' with 'hello'")
@@ -94,7 +100,8 @@ func TestGrepToolCaseInsensitive(t *testing.T) {
 	// Case insensitive - should match
 	result, err = grep.Execute(`{"pattern": "hello", "path": "` + dir + `", "-i": true}`)
 	if err != nil {
-		t.Fatalf("GrepTool case-insensitive failed: %v", err); return
+		t.Fatalf("GrepTool case-insensitive failed: %v", err)
+		return
 	}
 	if !strings.Contains(result, "test.txt") {
 		t.Errorf("case-insensitive search should match 'Hello' with 'hello', got: %s", result)
@@ -110,7 +117,8 @@ func TestGrepToolGlobFilter(t *testing.T) {
 
 	result, err := grep.Execute(`{"pattern": "func", "path": "` + dir + `", "glob": "*.go"}`)
 	if err != nil {
-		t.Fatalf("GrepTool glob filter failed: %v", err); return
+		t.Fatalf("GrepTool glob filter failed: %v", err)
+		return
 	}
 	if !strings.Contains(result, "hello.go") {
 		t.Errorf("expected hello.go in results, got: %s", result)
@@ -148,7 +156,8 @@ func TestGrepToolHeadLimit(t *testing.T) {
 
 	result, err := grep.Execute(`{"pattern": "searchterm", "path": "` + dir + `", "head_limit": 3}`)
 	if err != nil {
-		t.Fatalf("GrepTool head_limit failed: %v", err); return
+		t.Fatalf("GrepTool head_limit failed: %v", err)
+		return
 	}
 	// Count file entries in result
 	lines := strings.Split(strings.TrimSpace(result), "\n")

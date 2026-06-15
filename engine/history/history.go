@@ -17,11 +17,11 @@ import (
 )
 
 const (
-	MaxHistoryItems          = 100
-	MaxPastedContentLength   = 1024
-	historyFileName          = "history.jsonl"
-	pasteStoreDir            = "paste-store"
-	lockStaleTimeout         = 10 * time.Second
+	MaxHistoryItems        = 100
+	MaxPastedContentLength = 1024
+	historyFileName        = "history.jsonl"
+	pasteStoreDir          = "paste-store"
+	lockStaleTimeout       = 10 * time.Second
 )
 
 // PastedContent represents a paste entry with full content available.
@@ -45,17 +45,17 @@ type StoredPastedContent struct {
 
 // HistoryEntry is the user-facing history item with resolved content.
 type HistoryEntry struct {
-	Display        string                   `json:"display"`
-	PastedContents map[int]*PastedContent   `json:"pastedContents,omitempty"`
+	Display        string                 `json:"display"`
+	PastedContents map[int]*PastedContent `json:"pastedContents,omitempty"`
 }
 
 // logEntry is the on-disk JSONL format.
 type logEntry struct {
-	Display        string                        `json:"display"`
-	PastedContents map[int]*StoredPastedContent   `json:"pastedContents"`
-	Timestamp      int64                          `json:"timestamp"`
-	Project        string                         `json:"project"`
-	SessionID      string                         `json:"sessionId,omitempty"`
+	Display        string                       `json:"display"`
+	PastedContents map[int]*StoredPastedContent `json:"pastedContents"`
+	Timestamp      int64                        `json:"timestamp"`
+	Project        string                       `json:"project"`
+	SessionID      string                       `json:"sessionId,omitempty"`
 }
 
 // PasteReference is a parsed reference found in input text.
@@ -327,7 +327,7 @@ func (m *Manager) Flush() error {
 
 func (m *Manager) writeEntries(entries []*logEntry) error {
 	path := m.historyPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 
@@ -338,7 +338,7 @@ func (m *Manager) writeEntries(entries []*logEntry) error {
 	}
 	defer unlock()
 
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -350,7 +350,7 @@ func (m *Manager) writeEntries(entries []*logEntry) error {
 			continue
 		}
 		_, _ = f.Write(data)
-		_, _ = f.Write([]byte("\n"))
+		_, _ = f.WriteString("\n")
 	}
 	return nil
 }
@@ -434,9 +434,9 @@ func hashPastedText(text string) string {
 
 func (m *Manager) storePastedText(hash, content string) {
 	dir := m.pasteStorePath()
-	_ = os.MkdirAll(dir, 0700)
+	_ = os.MkdirAll(dir, 0o700)
 	path := filepath.Join(dir, hash)
-	_ = os.WriteFile(path, []byte(content), 0600)
+	_ = os.WriteFile(path, []byte(content), 0o600)
 }
 
 func (m *Manager) retrievePastedText(hash string) (string, error) {
@@ -452,7 +452,7 @@ func (m *Manager) retrievePastedText(hash string) (string, error) {
 
 func acquireFileLock(lockPath string, staleTimeout time.Duration) (func(), error) {
 	for retries := 0; retries < 3; retries++ {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
 			_, _ = fmt.Fprintf(f, "%d", os.Getpid())
 			_ = f.Close()
@@ -472,7 +472,7 @@ func acquireFileLock(lockPath string, staleTimeout time.Duration) (func(), error
 		time.Sleep(50 * time.Millisecond)
 	}
 	_ = os.Remove(lockPath)
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return func() {}, nil
 	}

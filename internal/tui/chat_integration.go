@@ -450,7 +450,7 @@ func (d *ToolProgressDisplay) Reset() {
 }
 
 // Render renders the tool progress display with elapsed times and live output.
-func (d *ToolProgressDisplay) Render(styles Styles, spinnerCount int, width int) string {
+func (d *ToolProgressDisplay) Render(styles Styles, spinnerCount, width int) string {
 	if len(d.entries) == 0 {
 		return ""
 	}

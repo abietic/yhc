@@ -49,7 +49,7 @@ func (h *ToolResultHandler) maxInlineChars() int {
 // ProcessResult checks whether the result exceeds the inline token budget.
 // If it fits, it is returned unchanged. Otherwise the full result is stored
 // to disk and a preview with a reference note is returned.
-func (h *ToolResultHandler) ProcessResult(toolName string, result string) (string, error) {
+func (h *ToolResultHandler) ProcessResult(toolName, result string) (string, error) {
 	if estimateTokens(result) <= h.maxInlineTokens {
 		return result, nil
 	}
@@ -105,7 +105,7 @@ func (h *ToolResultHandler) TruncateResult(result string, maxTokens int) string 
 // FormatToolResult formats a tool result for inclusion in conversation
 // messages. Large results get a tool-name header for context; errors are
 // prefixed with an error marker.
-func (h *ToolResultHandler) FormatToolResult(toolName string, result string, isError bool) string {
+func (h *ToolResultHandler) FormatToolResult(toolName, result string, isError bool) string {
 	var b strings.Builder
 
 	if isError {
@@ -137,7 +137,7 @@ func InitToolResultHandler(sessionDir string) {
 // ProcessToolOutput is a convenience function that processes a tool result
 // using DefaultToolResultHandler. If the handler has not been initialized,
 // it falls back to simple truncation based on the default token budget.
-func ProcessToolOutput(toolName string, result string) string {
+func ProcessToolOutput(toolName, result string) string {
 	if DefaultToolResultHandler == nil {
 		// Fallback: simple character-based truncation without disk storage.
 		maxChars := defaultMaxInlineTokens * charsPerToken

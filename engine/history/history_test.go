@@ -96,7 +96,8 @@ func TestManagerAddAndGetHistory(t *testing.T) {
 
 	entries, err := m.GetHistory()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if len(entries) < 2 {
 		t.Fatalf("got %d entries, want >= 2", len(entries))
@@ -109,7 +110,6 @@ func TestManagerAddAndGetHistory(t *testing.T) {
 func TestManagerSessionOrdering(t *testing.T) {
 	dir := t.TempDir()
 
-
 	m1 := NewManager(dir, "/project/test", "session-A")
 	m1.AddSimple("from A")
 	_ = m1.Flush()
@@ -120,7 +120,8 @@ func TestManagerSessionOrdering(t *testing.T) {
 
 	entries, err := m2.GetHistory()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if len(entries) < 2 {
 		t.Fatalf("got %d entries, want >= 2", len(entries))
@@ -141,7 +142,8 @@ func TestManagerRemoveLast(t *testing.T) {
 
 	entries, err := m.GetHistory()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if len(entries) != 1 {
 		t.Fatalf("got %d entries after RemoveLast, want 1", len(entries))
@@ -160,7 +162,8 @@ func TestManagerClearPending(t *testing.T) {
 
 	entries, err := m.GetHistory()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if len(entries) != 0 {
 		t.Fatalf("got %d entries after ClearPending, want 0", len(entries))
@@ -173,13 +176,15 @@ func TestManagerFlushAndRead(t *testing.T) {
 
 	m.AddSimple("flushed entry")
 	if err := m.Flush(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	m2 := NewManager(dir, "/project/test", "sess")
 	entries, err := m2.GetHistory()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if len(entries) != 1 {
 		t.Fatalf("got %d entries from disk, want 1", len(entries))
@@ -201,7 +206,8 @@ func TestManagerProjectScoping(t *testing.T) {
 	_ = m2.Flush()
 	entries, err := m2.GetHistory()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	for _, e := range entries {
 		if e.Display == "project A" {
@@ -238,7 +244,8 @@ func TestManagerMaxHistoryItems(t *testing.T) {
 
 	entries, err := m.GetHistory()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if len(entries) > MaxHistoryItems {
 		t.Errorf("got %d entries, max should be %d", len(entries), MaxHistoryItems)
@@ -258,7 +265,8 @@ func TestManagerPasteStore(t *testing.T) {
 	})
 
 	if err := m.Flush(); err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Wait for paste store write
@@ -277,7 +285,8 @@ func TestManagerPasteStore(t *testing.T) {
 	m2 := NewManager(dir, "/project/test", "sess")
 	entries, err := m2.GetHistory()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if len(entries) == 0 {
 		t.Fatal("no entries after reload")
@@ -342,7 +351,8 @@ func TestRemoveLastAfterFlush(t *testing.T) {
 
 	entries, err := m.GetHistory()
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	for _, e := range entries {
 		if e.Display == "will be removed" {
@@ -357,7 +367,8 @@ func TestFileLocking(t *testing.T) {
 
 	unlock, err := acquireFileLock(lockPath, 5*time.Second)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	defer unlock()
 
@@ -376,13 +387,14 @@ func TestStaleLockRecovery(t *testing.T) {
 	dir := t.TempDir()
 	lockPath := filepath.Join(dir, "stale.lock")
 
-	_ = os.WriteFile(lockPath, []byte("old-pid"), 0600)
+	_ = os.WriteFile(lockPath, []byte("old-pid"), 0o600)
 	past := time.Now().Add(-20 * time.Second)
 	_ = os.Chtimes(lockPath, past, past)
 
 	unlock, err := acquireFileLock(lockPath, 10*time.Second)
 	if err != nil {
-		t.Fatal("should recover stale lock:", err); return
+		t.Fatal("should recover stale lock:", err)
+		return
 	}
 	unlock()
 }

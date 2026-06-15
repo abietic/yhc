@@ -13,24 +13,24 @@ import (
 // SupportedConfigSettings lists the known config settings with their types.
 // Reference: src/tools/ConfigTool/supportedSettings.ts
 var SupportedConfigSettings = map[string]ConfigSettingDef{
-	"model":                    {Type: "string", Desc: "The default model to use"},
-	"theme":                    {Type: "string", Desc: "UI theme", Options: []string{"dark", "light", "auto"}},
-	"permissions.defaultMode":  {Type: "string", Desc: "Default permission mode", Options: []string{"default", "acceptEdits", "bypassPermissions", "plan", "auto"}},
-	"permissions.allow":        {Type: "array", Desc: "Allowed permission rules"},
-	"permissions.deny":         {Type: "array", Desc: "Denied permission rules"},
-	"compact.threshold":        {Type: "number", Desc: "Token threshold for auto-compaction"},
-	"compact.strategy":         {Type: "string", Desc: "Compaction strategy", Options: []string{"auto", "manual"}},
-	"hooks.preToolUse":         {Type: "array", Desc: "Pre-tool-use hook commands"},
-	"hooks.postToolUse":        {Type: "array", Desc: "Post-tool-use hook commands"},
-	"memory.enabled":           {Type: "boolean", Desc: "Enable memory system"},
-	"provider":                 {Type: "string", Desc: "LLM provider name"},
-	"provider.apiKey":          {Type: "string", Desc: "Provider API key"},
-	"provider.baseURL":         {Type: "string", Desc: "Provider base URL"},
+	"model":                   {Type: "string", Desc: "The default model to use"},
+	"theme":                   {Type: "string", Desc: "UI theme", Options: []string{"dark", "light", "auto"}},
+	"permissions.defaultMode": {Type: "string", Desc: "Default permission mode", Options: []string{"default", "acceptEdits", "bypassPermissions", "plan", "auto"}},
+	"permissions.allow":       {Type: "array", Desc: "Allowed permission rules"},
+	"permissions.deny":        {Type: "array", Desc: "Denied permission rules"},
+	"compact.threshold":       {Type: "number", Desc: "Token threshold for auto-compaction"},
+	"compact.strategy":        {Type: "string", Desc: "Compaction strategy", Options: []string{"auto", "manual"}},
+	"hooks.preToolUse":        {Type: "array", Desc: "Pre-tool-use hook commands"},
+	"hooks.postToolUse":       {Type: "array", Desc: "Post-tool-use hook commands"},
+	"memory.enabled":          {Type: "boolean", Desc: "Enable memory system"},
+	"provider":                {Type: "string", Desc: "LLM provider name"},
+	"provider.apiKey":         {Type: "string", Desc: "Provider API key"},
+	"provider.baseURL":        {Type: "string", Desc: "Provider base URL"},
 }
 
 // ConfigSettingDef describes a known config setting.
 type ConfigSettingDef struct {
-	Type    string   // "string", "boolean", "number", "array"
+	Type    string // "string", "boolean", "number", "array"
 	Desc    string
 	Options []string // Valid values (empty = any value)
 }
@@ -70,7 +70,7 @@ func validateConfigInput(input map[string]any) error {
 
 func executeConfig(input string) (string, error) {
 	var params struct {
-		Setting string `json:"setting"`
+		Setting string           `json:"setting"`
 		Value   *json.RawMessage `json:"value,omitempty"`
 		// Legacy fields
 		Action string `json:"action"`

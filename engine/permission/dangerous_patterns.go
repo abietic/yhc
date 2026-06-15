@@ -33,15 +33,15 @@ const (
 
 // Category constants for DangerousPattern.
 const (
-	CategoryDestructive   = "destructive"
-	CategoryNetwork       = "network"
-	CategoryPrivilege     = "privilege"
-	CategoryExfiltration  = "exfiltration"
-	CategoryGit           = "git"
-	CategoryProcess       = "process"
-	CategoryPackage       = "package"
-	CategoryDatabase      = "database"
-	CategoryCredential    = "credential"
+	CategoryDestructive  = "destructive"
+	CategoryNetwork      = "network"
+	CategoryPrivilege    = "privilege"
+	CategoryExfiltration = "exfiltration"
+	CategoryGit          = "git"
+	CategoryProcess      = "process"
+	CategoryPackage      = "package"
+	CategoryDatabase     = "database"
+	CategoryCredential   = "credential"
 )
 
 // DefaultDangerousPatterns contains the built-in set of dangerous command patterns.

@@ -15,7 +15,8 @@ func decodeOutput(t *testing.T, buf *bytes.Buffer) OutputMessage {
 	t.Helper()
 	var out OutputMessage
 	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &out); err != nil {
-		t.Fatalf("decode output: %v; raw=%q", err, buf.String()); return OutputMessage{}
+		t.Fatalf("decode output: %v; raw=%q", err, buf.String())
+		return OutputMessage{}
 	}
 	buf.Reset()
 	return out
@@ -28,7 +29,8 @@ func TestStructuredIOReadWriteRoundTrip(t *testing.T) {
 
 	msg, err := sio.ReadMessage()
 	if err != nil {
-		t.Fatalf("ReadMessage failed: %v", err); return
+		t.Fatalf("ReadMessage failed: %v", err)
+		return
 	}
 	if !msg.IsControl() || msg.Content != "interrupt" || msg.Meta["reason"] != "user" {
 		t.Fatalf("unexpected input message: %#v", msg)
@@ -38,7 +40,8 @@ func TestStructuredIOReadWriteRoundTrip(t *testing.T) {
 	}
 
 	if err := sio.WriteToolUse("Read", "toolu_1", map[string]any{"file_path": "README.md"}); err != nil {
-		t.Fatalf("WriteToolUse failed: %v", err); return
+		t.Fatalf("WriteToolUse failed: %v", err)
+		return
 	}
 	toolUse := decodeOutput(t, &output)
 	if toolUse.Type != "tool_use" || toolUse.ToolName != "Read" || toolUse.ToolID != "toolu_1" {
@@ -49,7 +52,8 @@ func TestStructuredIOReadWriteRoundTrip(t *testing.T) {
 	}
 
 	if err := sio.WriteError(errors.New("boom")); err != nil {
-		t.Fatalf("WriteError failed: %v", err); return
+		t.Fatalf("WriteError failed: %v", err)
+		return
 	}
 	errMsg := decodeOutput(t, &output)
 	if errMsg.Type != "error" || errMsg.Content != "boom" {
@@ -65,7 +69,8 @@ func TestStreamAdapterMapsQueryEvents(t *testing.T) {
 		Type:             engine.EventAssistant,
 		AssistantMessage: &schema.Message{Role: schema.Assistant, Content: "hello"},
 	}); err != nil {
-		t.Fatalf("assistant event failed: %v", err); return
+		t.Fatalf("assistant event failed: %v", err)
+		return
 	}
 	assistant := decodeOutput(t, &output)
 	if assistant.Type != "assistant" || assistant.Content != "hello" {
@@ -76,7 +81,8 @@ func TestStreamAdapterMapsQueryEvents(t *testing.T) {
 		Type:        engine.EventStream,
 		StreamEvent: &schema.Message{Role: schema.Assistant, Content: "chunk"},
 	}); err != nil {
-		t.Fatalf("stream event failed: %v", err); return
+		t.Fatalf("stream event failed: %v", err)
+		return
 	}
 	stream := decodeOutput(t, &output)
 	if stream.Type != "assistant" || stream.Content != "chunk" || stream.Meta["streaming"] != true {
@@ -87,7 +93,8 @@ func TestStreamAdapterMapsQueryEvents(t *testing.T) {
 		Type:              engine.EventToolResult,
 		ToolResultMessage: &schema.Message{Role: schema.Tool, Content: "tool result"},
 	}); err != nil {
-		t.Fatalf("tool result event failed: %v", err); return
+		t.Fatalf("tool result event failed: %v", err)
+		return
 	}
 	result := decodeOutput(t, &output)
 	if result.Type != "result" || result.Content != "tool result" {
@@ -98,7 +105,8 @@ func TestStreamAdapterMapsQueryEvents(t *testing.T) {
 		Type:         engine.EventTerminal,
 		TerminalInfo: &engine.Terminal{Reason: engine.TerminalCompleted, TurnCount: 3},
 	}); err != nil {
-		t.Fatalf("terminal event failed: %v", err); return
+		t.Fatalf("terminal event failed: %v", err)
+		return
 	}
 	terminal := decodeOutput(t, &output)
 	if terminal.Type != "status" || terminal.Content != "terminal" {
@@ -109,6 +117,7 @@ func TestStreamAdapterMapsQueryEvents(t *testing.T) {
 	}
 
 	if err := adapter.HandleEvent("not a query event"); err == nil {
-		t.Fatal("expected unsupported event type error"); return
+		t.Fatal("expected unsupported event type error")
+		return
 	}
 }

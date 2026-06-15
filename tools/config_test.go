@@ -32,7 +32,7 @@ func TestConfigValidateInput(t *testing.T) {
 func TestConfigGetSet(t *testing.T) {
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, ".eino-agent")
-	_ = os.MkdirAll(configDir, 0755)
+	_ = os.MkdirAll(configDir, 0o755)
 	_ = os.Chdir(dir)
 
 	tool := ConfigTool()
@@ -41,7 +41,8 @@ func TestConfigGetSet(t *testing.T) {
 	input := `{"setting":"model","value":"gpt-4o"}`
 	result, err := tool.Execute(input)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if !strings.Contains(result, "gpt-4o") {
 		t.Errorf("set result should contain value, got %q", result)
@@ -51,7 +52,8 @@ func TestConfigGetSet(t *testing.T) {
 	input = `{"setting":"model"}`
 	result, err = tool.Execute(input)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if !strings.Contains(result, "gpt-4o") {
 		t.Errorf("get result should contain value, got %q", result)
@@ -61,7 +63,7 @@ func TestConfigGetSet(t *testing.T) {
 func TestConfigNestedKey(t *testing.T) {
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, ".eino-agent")
-	_ = os.MkdirAll(configDir, 0755)
+	_ = os.MkdirAll(configDir, 0o755)
 	_ = os.Chdir(dir)
 
 	tool := ConfigTool()
@@ -69,7 +71,8 @@ func TestConfigNestedKey(t *testing.T) {
 	input := `{"setting":"permissions.defaultMode","value":"acceptEdits"}`
 	_, err := tool.Execute(input)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 
 	// Verify nested structure
@@ -89,7 +92,7 @@ func TestConfigNestedKey(t *testing.T) {
 func TestConfigValidationOptions(t *testing.T) {
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, ".eino-agent")
-	_ = os.MkdirAll(configDir, 0755)
+	_ = os.MkdirAll(configDir, 0o755)
 	_ = os.Chdir(dir)
 
 	tool := ConfigTool()
@@ -115,7 +118,7 @@ func TestConfigValidationOptions(t *testing.T) {
 func TestConfigBooleanValidation(t *testing.T) {
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, ".eino-agent")
-	_ = os.MkdirAll(configDir, 0755)
+	_ = os.MkdirAll(configDir, 0o755)
 	_ = os.Chdir(dir)
 
 	tool := ConfigTool()
@@ -138,8 +141,8 @@ func TestConfigBooleanValidation(t *testing.T) {
 func TestConfigList(t *testing.T) {
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, ".eino-agent")
-	_ = os.MkdirAll(configDir, 0755)
-	_ = os.WriteFile(filepath.Join(configDir, "settings.json"), []byte(`{"model":"test"}`), 0644)
+	_ = os.MkdirAll(configDir, 0o755)
+	_ = os.WriteFile(filepath.Join(configDir, "settings.json"), []byte(`{"model":"test"}`), 0o644)
 	_ = os.Chdir(dir)
 
 	tool := ConfigTool()
@@ -148,7 +151,8 @@ func TestConfigList(t *testing.T) {
 	input := `{"action":"list","setting":"_"}`
 	result, err := tool.Execute(input)
 	if err != nil {
-		t.Fatal(err); return
+		t.Fatal(err)
+		return
 	}
 	if !strings.Contains(result, "model") {
 		t.Errorf("list should show settings, got %q", result)

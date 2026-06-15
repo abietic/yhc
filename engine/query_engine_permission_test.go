@@ -61,7 +61,8 @@ func TestExecuteToolCallCarriesEffectivePermissionMode(t *testing.T) {
 	}, nil)
 
 	if outcome == nil || outcome.Result == nil {
-		t.Fatal("executeToolCall returned no result"); return
+		t.Fatal("executeToolCall returned no result")
+		return
 	}
 	if inherited != string(permission.ModeBypassPermissions) {
 		t.Fatalf("inherited permission mode = %q, want %q", inherited, permission.ModeBypassPermissions)
@@ -623,7 +624,7 @@ func TestQueryEngineEmitsClassifierStatusOnlyWhenAutoModeClassifierReports(t *te
 	var statuses []ClassifierStatusEvent
 	outcome := executeToolCall(context.Background(), QueryParams{
 		CanUseTool:   eng.wrappedCanUseTool,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) { return "ok", nil },
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) { return "ok", nil },
 	}, nil, &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}, &schema.ToolCall{
 		ID:   "call_classifier_1",
 		Type: "function",
@@ -634,14 +635,16 @@ func TestQueryEngineEmitsClassifierStatusOnlyWhenAutoModeClassifierReports(t *te
 	}, func(evt QueryEvent) {
 		if evt.Type == EventClassifierStatus && evt.ClassifierStatus != nil {
 			if evt.ClassifierStatus.ToolUseID != "call_classifier_1" || evt.ClassifierStatus.ToolName != "Bash" {
-				t.Fatalf("unexpected classifier status identity: %#v", evt.ClassifierStatus); return
+				t.Fatalf("unexpected classifier status identity: %#v", evt.ClassifierStatus)
+				return
 			}
 			statuses = append(statuses, *evt.ClassifierStatus)
 		}
 	})
 
 	if outcome == nil || outcome.Result == nil {
-		t.Fatalf("expected tool outcome, got %#v", outcome); return
+		t.Fatalf("expected tool outcome, got %#v", outcome)
+		return
 	}
 	want := []ClassifierStatusPhase{ClassifierStatusChecking, ClassifierStatusCompleted, ClassifierStatusCleared}
 	if len(statuses) != len(want) {
@@ -675,7 +678,7 @@ func TestQueryEngineDoesNotEmitClassifierStatusForGenericAutoModeCallback(t *tes
 	var classifierEvents int
 	outcome := executeToolCall(context.Background(), QueryParams{
 		CanUseTool:   eng.wrappedCanUseTool,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) { return "ok", nil },
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) { return "ok", nil },
 	}, nil, &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}, &schema.ToolCall{
 		ID:   "call_generic_permission_1",
 		Type: "function",
@@ -690,7 +693,8 @@ func TestQueryEngineDoesNotEmitClassifierStatusForGenericAutoModeCallback(t *tes
 	})
 
 	if outcome == nil || outcome.Result == nil {
-		t.Fatalf("expected tool outcome, got %#v", outcome); return
+		t.Fatalf("expected tool outcome, got %#v", outcome)
+		return
 	}
 	if classifierEvents != 0 {
 		t.Fatalf("expected generic permission callback to emit no classifier status, got %d", classifierEvents)
@@ -709,7 +713,7 @@ func TestQueryEngineDoesNotEmitClassifierStatusForAutoModeFastPaths(t *testing.T
 	var classifierEvents int
 	outcome := executeToolCall(context.Background(), QueryParams{
 		CanUseTool:   eng.wrappedCanUseTool,
-		ToolExecutor: func(ctx context.Context, toolName string, jsonInput string) (string, error) { return "ok", nil },
+		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) { return "ok", nil },
 	}, nil, &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}, &schema.ToolCall{
 		ID:   "call_fast_path_1",
 		Type: "function",
@@ -724,7 +728,8 @@ func TestQueryEngineDoesNotEmitClassifierStatusForAutoModeFastPaths(t *testing.T
 	})
 
 	if outcome == nil || outcome.Result == nil {
-		t.Fatalf("expected tool outcome, got %#v", outcome); return
+		t.Fatalf("expected tool outcome, got %#v", outcome)
+		return
 	}
 	if classifierEvents != 0 {
 		t.Fatalf("expected no classifier status events on safe fast path, got %d", classifierEvents)

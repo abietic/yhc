@@ -344,7 +344,7 @@ func formatReadOutput(output string, expanded bool) string {
 	return fmt.Sprintf("Read %d %s (ctrl+o to expand)", n, label)
 }
 
-func formatWriteOutput(output string, expanded bool, width int) string {
+func formatWriteOutput(output string, expanded bool, _ int) string {
 	lines := splitOutputLines(output)
 	n := len(lines)
 	if expanded {
@@ -535,6 +535,6 @@ func renderHighlightedRead(tStyles Styles, input, output string, expanded bool, 
 }
 
 // getToolDescription is retained for compatibility with existing ToolMessage state.
-func getToolDescription(toolName, input string, status ToolStatus) string {
+func getToolDescription(toolName, input string, _ ToolStatus) string {
 	return formatToolArgs(toolName, input)
 }
