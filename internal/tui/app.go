@@ -1519,9 +1519,31 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		// Message removal - no-op
 
 	case engine.EventPermissionRequest:
-		// Permission requests are handled through the synchronous CanUseTool callback
-		// bridge (MakeCanUseToolFn). This event path exists for async UIs but is
-		// intentionally not the primary consumer in the Bubble Tea TUI.
+		// Event-based permission path: when EventPermissionRequest is emitted
+		// (e.g. no CanUseTool callback installed), consume it in the TUI event
+		// loop and show the same permission dialog. Resolution calls
+		// engine.ResolvePermission().
+		if evt.PermissionRequest != nil {
+			req := evt.PermissionRequest
+			inputJSON, _ := jsonPkg.Marshal(req.Input)
+			respCh := make(chan PermissionResponse, 1)
+			a.program.Send(permissionRequestMsg{
+				tool:       req.ToolName,
+				input:      string(inputJSON),
+				responseCh: respCh,
+			})
+			// Resolve asynchronously when the user responds.
+			go func() {
+				resp := <-respCh
+				if a.engine != nil {
+					decision := permission.DecisionDeny
+					if resp == PermissionAllow || resp == PermissionAllowSession || resp == PermissionAllowAlways {
+						decision = permission.DecisionAllow
+					}
+					a.engine.ResolvePermission(req.ToolUseID, decision, "")
+				}
+			}()
+		}
 
 	default:
 		// Unknown event type - continue consuming
