@@ -24,6 +24,7 @@ import (
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/internal/tui/keybindings"
 	"github.com/abietic/yhc/tools"
+	"github.com/abietic/yhc/internal/tui/vim"
 )
 
 // Focus is retained for API compatibility but always FocusEditor in the
@@ -79,6 +80,7 @@ type App struct {
 	permMode        permission.Mode
 	sessionTag      string
 	fastMode        bool
+	vimModel        vim.Model
 	commandHints    []*commands.Command
 	commandHintIdx  int      // -1 = no selection, 0..len-1 = selected hint
 	fileHints       []string // file path completions
@@ -269,6 +271,7 @@ func New(cfg Config) *App {
 		thinkingInd:     NewThinkingIndicator(),
 		toolProgress:    NewToolProgressDisplay(),
 		keybindResolver: keybindings.NewResolver(),
+		vimModel:        vim.New(),
 		fullscreen:      cfg.Fullscreen,
 		mouseEnabled:    cfg.MouseEnabled,
 		reducedMotion:   cfg.ReducedMotion,
@@ -2866,7 +2869,13 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			}
 			// Vim toggle: switch input mode.
 			if result.Action == commands.ActionToggleVim {
-				a.showNotification("Vim mode is not yet implemented", NotifyWarning)
+				if a.vimModel.IsEnabled() {
+					a.vimModel.Disable()
+					a.showNotification("Vim mode disabled", NotifyInfo)
+				} else {
+					a.vimModel.Enable()
+					a.showNotification("Vim mode enabled (Normal mode)", NotifyInfo)
+				}
 				return nil
 			}
 			// Add directory: expand engine working scope.
