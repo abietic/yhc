@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/abietic/yhc/tools"
@@ -37,7 +39,7 @@ func TestExecuteTool_WithExecuteFunc(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, "TestTool", "open", req)
+	result, err := executeTool(context.Background(), impl, "TestTool", "open", DefaultMCPToolHook{}, req)
 	if err != nil {
 		t.Fatalf("executeTool returned error: %v", err)
 		return
@@ -80,7 +82,7 @@ func TestExecuteTool_WithExecuteCtxFunc(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, "TestTool", "open", req)
+	result, err := executeTool(context.Background(), impl, "TestTool", "open", DefaultMCPToolHook{}, req)
 	if err != nil {
 		t.Fatalf("executeTool returned error: %v", err)
 		return
@@ -109,7 +111,7 @@ func TestExecuteTool_NoExecuteFunction(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, "TestTool", "open", req)
+	result, err := executeTool(context.Background(), impl, "TestTool", "open", DefaultMCPToolHook{}, req)
 	if err != nil {
 		t.Fatalf("executeTool returned unexpected error: %v", err)
 		return
@@ -142,7 +144,7 @@ func TestExecuteTool_ExecuteReturnsError(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, "TestTool", "open", req)
+	result, err := executeTool(context.Background(), impl, "TestTool", "open", DefaultMCPToolHook{}, req)
 	if err != nil {
 		t.Fatalf("executeTool should not return error from tool failures: %v", err)
 		return
@@ -172,7 +174,7 @@ func TestExecuteTool_NilArguments(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, "TestTool", "open", req)
+	result, err := executeTool(context.Background(), impl, "TestTool", "open", DefaultMCPToolHook{}, req)
 	if err != nil {
 		t.Fatalf("executeTool returned error: %v", err)
 		return
@@ -302,7 +304,7 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 
 		toolImpl := impl
 		server.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			return executeTool(ctx, toolImpl, "TestTool", "open", req)
+			return executeTool(ctx, toolImpl, "TestTool", "open", DefaultMCPToolHook{}, req)
 		})
 	}
 
@@ -497,5 +499,244 @@ func TestConfig_Fields(t *testing.T) {
 	cfg := Config{CWD: "/workspace"}
 	if cfg.CWD != "/workspace" {
 		t.Fatalf("expected CWD %q, got %q", "/workspace", cfg.CWD)
+	}
+}
+
+// =============================================================================
+// Tool Hook Tests
+// =============================================================================
+
+type recordingHook struct {
+	mu       sync.Mutex
+	preCalls []hookPreCall
+	postCalls []hookPostCall
+}
+
+type hookPreCall struct {
+	ToolName  string
+	Arguments string
+}
+
+type hookPostCall struct {
+	ToolName  string
+	ResultLen int
+	Duration  time.Duration
+	Err       error
+}
+
+func (h *recordingHook) PreToolCall(_ context.Context, toolName string, arguments string) {
+	h.mu.Lock()
+	h.preCalls = append(h.preCalls, hookPreCall{ToolName: toolName, Arguments: arguments})
+	h.mu.Unlock()
+}
+
+func (h *recordingHook) PostToolCall(_ context.Context, toolName string, resultLen int, duration time.Duration, err error) {
+	h.mu.Lock()
+	h.postCalls = append(h.postCalls, hookPostCall{ToolName: toolName, ResultLen: resultLen, Duration: duration, Err: err})
+	h.mu.Unlock()
+}
+
+func TestMCPServerPrePostToolHooks(t *testing.T) {
+	hook := &recordingHook{}
+
+	impl := tools.ToolImpl{
+		Info: &schema.ToolInfo{
+			Name: "hook-test",
+			Desc: "Tests hooks",
+		},
+		Execute: func(input string) (string, error) {
+			time.Sleep(5 * time.Millisecond)
+			return "hook result", nil
+		},
+	}
+
+	req := &sdkmcp.CallToolRequest{
+		Params: &sdkmcp.CallToolParamsRaw{
+			Name:      "hook-test",
+			Arguments: json.RawMessage(`{"key":"val"}`),
+		},
+	}
+
+	result, err := executeTool(context.Background(), impl, "hook-test", "open", hook, req)
+	if err != nil {
+		t.Fatalf("executeTool error: %v", err)
+	}
+	if result.IsError {
+		t.Fatal("expected success")
+	}
+
+	hook.mu.Lock()
+	defer hook.mu.Unlock()
+
+	if len(hook.preCalls) != 1 {
+		t.Fatalf("expected 1 pre-call, got %d", len(hook.preCalls))
+	}
+	if hook.preCalls[0].ToolName != "hook-test" {
+		t.Errorf("pre-call tool name: got %q want %q", hook.preCalls[0].ToolName, "hook-test")
+	}
+	if hook.preCalls[0].Arguments != `{"key":"val"}` {
+		t.Errorf("pre-call arguments: got %q", hook.preCalls[0].Arguments)
+	}
+
+	if len(hook.postCalls) != 1 {
+		t.Fatalf("expected 1 post-call, got %d", len(hook.postCalls))
+	}
+	if hook.postCalls[0].ToolName != "hook-test" {
+		t.Errorf("post-call tool name: got %q want %q", hook.postCalls[0].ToolName, "hook-test")
+	}
+	if hook.postCalls[0].ResultLen != len("hook result") {
+		t.Errorf("post-call result len: got %d want %d", hook.postCalls[0].ResultLen, len("hook result"))
+	}
+	if hook.postCalls[0].Duration < 5*time.Millisecond {
+		t.Errorf("post-call duration too short: %v", hook.postCalls[0].Duration)
+	}
+	if hook.postCalls[0].Err != nil {
+		t.Errorf("post-call unexpected error: %v", hook.postCalls[0].Err)
+	}
+}
+
+func TestMCPServerPrePostToolHooks_Error(t *testing.T) {
+	hook := &recordingHook{}
+
+	impl := tools.ToolImpl{
+		Info: &schema.ToolInfo{
+			Name: "fail-tool",
+			Desc: "Fails",
+		},
+		Execute: func(input string) (string, error) {
+			return "", fmt.Errorf("intentional failure")
+		},
+	}
+
+	req := &sdkmcp.CallToolRequest{
+		Params: &sdkmcp.CallToolParamsRaw{
+			Name:      "fail-tool",
+			Arguments: json.RawMessage(`{}`),
+		},
+	}
+
+	result, err := executeTool(context.Background(), impl, "fail-tool", "open", hook, req)
+	if err != nil {
+		t.Fatalf("executeTool error: %v", err)
+	}
+	if !result.IsError {
+		t.Fatal("expected error result")
+	}
+
+	hook.mu.Lock()
+	defer hook.mu.Unlock()
+
+	if len(hook.postCalls) != 1 {
+		t.Fatalf("expected 1 post-call, got %d", len(hook.postCalls))
+	}
+	if hook.postCalls[0].Err == nil {
+		t.Error("expected post-call to report error")
+	}
+	if hook.postCalls[0].Err.Error() != "intentional failure" {
+		t.Errorf("unexpected error: %v", hook.postCalls[0].Err)
+	}
+}
+
+func TestMCPServerToolAnnotationsComplete(t *testing.T) {
+	reg := tools.NewRegistry()
+
+	reg.Register(tools.ToolImpl{
+		Info:             &schema.ToolInfo{Name: "perm-tool", Desc: "Needs permissions"},
+		NeedsPermissions: true,
+		Execute:          func(string) (string, error) { return "", nil },
+	})
+	reg.Register(tools.ToolImpl{
+		Info:              &schema.ToolInfo{Name: "concurrent-tool", Desc: "Concurrency safe"},
+		IsConcurrencySafe: func(map[string]any) bool { return true },
+		Execute:           func(string) (string, error) { return "", nil },
+	})
+	reg.Register(tools.ToolImpl{
+		Info:         &schema.ToolInfo{Name: "read-tool", Desc: "Read only"},
+		IsReadOnly:   true,
+		Execute:      func(string) (string, error) { return "", nil },
+	})
+	reg.Register(tools.ToolImpl{
+		Info:          &schema.ToolInfo{Name: "destroy-tool", Desc: "Destructive"},
+		IsDestructive: true,
+		Execute:       func(string) (string, error) { return "", nil },
+	})
+
+	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "test", Version: "1.0.0"}, nil)
+	for _, info := range reg.List() {
+		impl, ok := reg.Get(info.Name)
+		if !ok || impl.IsHidden {
+			continue
+		}
+		tool := &sdkmcp.Tool{
+			Name:        info.Name,
+			Description: info.Desc,
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		}
+		ann := &sdkmcp.ToolAnnotations{ReadOnlyHint: impl.IsReadOnly}
+		if impl.IsDestructive {
+			d := true
+			ann.DestructiveHint = &d
+		}
+		if impl.NeedsPermissions {
+			o := true
+			ann.OpenWorldHint = &o
+		}
+		if impl.IsConcurrencySafe != nil {
+			ann.IdempotentHint = impl.IsConcurrencySafe(nil)
+		}
+		tool.Annotations = ann
+
+		toolImpl := impl
+		server.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			return executeTool(ctx, toolImpl, info.Name, "open", DefaultMCPToolHook{}, req)
+		})
+	}
+
+	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()
+	_, err := server.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
+	session, err := client.Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer session.Close() //nolint:errcheck
+
+	toolMap := map[string]*sdkmcp.Tool{}
+	for tool, err := range session.Tools(context.Background(), &sdkmcp.ListToolsParams{}) {
+		if err != nil {
+			t.Fatalf("tools/list: %v", err)
+		}
+		toolMap[tool.Name] = tool
+	}
+
+	// perm-tool: OpenWorldHint=true
+	if pt := toolMap["perm-tool"]; pt == nil {
+		t.Fatal("perm-tool not found")
+	} else if pt.Annotations == nil || pt.Annotations.OpenWorldHint == nil || !*pt.Annotations.OpenWorldHint {
+		t.Error("perm-tool: expected OpenWorldHint=true")
+	}
+
+	// concurrent-tool: IdempotentHint=true
+	if ct := toolMap["concurrent-tool"]; ct == nil {
+		t.Fatal("concurrent-tool not found")
+	} else if ct.Annotations == nil || !ct.Annotations.IdempotentHint {
+		t.Error("concurrent-tool: expected IdempotentHint=true")
+	}
+
+	// read-tool: ReadOnlyHint=true
+	if rt := toolMap["read-tool"]; rt == nil {
+		t.Fatal("read-tool not found")
+	} else if rt.Annotations == nil || !rt.Annotations.ReadOnlyHint {
+		t.Error("read-tool: expected ReadOnlyHint=true")
+	}
+
+	// destroy-tool: DestructiveHint=true
+	if dt := toolMap["destroy-tool"]; dt == nil {
+		t.Fatal("destroy-tool not found")
+	} else if dt.Annotations == nil || dt.Annotations.DestructiveHint == nil || !*dt.Annotations.DestructiveHint {
+		t.Error("destroy-tool: expected DestructiveHint=true")
 	}
 }

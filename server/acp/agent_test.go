@@ -13,6 +13,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -46,8 +47,14 @@ func (m *mockChatModel) next() *schema.Message {
 // --- Mock ACP Client (IDE side) ---
 
 type testClient struct {
-	mu      sync.Mutex
-	updates []acpsdk.SessionNotification
+	mu         sync.Mutex
+	updates    []acpsdk.SessionNotification
+	extensions []extensionNotification
+}
+
+type extensionNotification struct {
+	Method string
+	Params json.RawMessage
 }
 
 func (c *testClient) ReadTextFile(ctx context.Context, p acpsdk.ReadTextFileRequest) (acpsdk.ReadTextFileResponse, error) {
@@ -104,6 +111,21 @@ func (c *testClient) getUpdates() []acpsdk.SessionNotification {
 	defer c.mu.Unlock()
 	out := make([]acpsdk.SessionNotification, len(c.updates))
 	copy(out, c.updates)
+	return out
+}
+
+func (c *testClient) HandleExtensionMethod(_ context.Context, method string, params json.RawMessage) (any, error) {
+	c.mu.Lock()
+	c.extensions = append(c.extensions, extensionNotification{Method: method, Params: params})
+	c.mu.Unlock()
+	return nil, nil
+}
+
+func (c *testClient) getExtensions() []extensionNotification {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]extensionNotification, len(c.extensions))
+	copy(out, c.extensions)
 	return out
 }
 
@@ -1003,5 +1025,102 @@ func TestACP_MultipleToolCalls(t *testing.T) {
 	}
 	if len(toolCallUpdates) != 2 {
 		t.Fatalf("expected 2 tool call updates (completions), got %d: %v", len(toolCallUpdates), toolCallUpdates)
+	}
+}
+
+func TestACPHookStatusExtensionEvents(t *testing.T) {
+	mockModel := &mockChatModel{
+		responses: []*schema.Message{
+			{Role: schema.Assistant, Content: "done"},
+		},
+	}
+
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+		return
+	}
+	agent.mockModel = mockModel
+
+	c2aR, c2aW := io.Pipe()
+	a2cR, a2cW := io.Pipe()
+
+	client := &testClient{}
+
+	agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+	agent.SetConnection(agentConn)
+
+	clientConn := acpsdk.NewClientSideConnection(client, c2aW, a2cR)
+
+	t.Cleanup(func() {
+		_ = c2aW.Close()
+		_ = a2cW.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err = clientConn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	})
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+		return
+	}
+
+	sess, err := clientConn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+		return
+	}
+
+	_, err = clientConn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: sess.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("hello")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+		return
+	}
+
+	// Directly invoke streamEvent with a hook status event to verify the mapping.
+	err = agent.streamEvent(ctx, sess.SessionId, engine.QueryEvent{
+		Type: engine.EventHookStatus,
+		HookStatus: &engine.HookStatusEvent{
+			HookName:      "pre_tool_use: echo checking",
+			StatusMessage: "Running lint check...",
+			Phase:         "running",
+		},
+	})
+	if err != nil {
+		t.Fatalf("streamEvent(EventHookStatus): %v", err)
+	}
+
+	time.Sleep(100 * time.Millisecond)
+
+	exts := client.getExtensions()
+	var found bool
+	for _, ext := range exts {
+		if ext.Method == "_session/status" {
+			var payload map[string]any
+			if json.Unmarshal(ext.Params, &payload) == nil {
+				if status, _ := payload["status"].(string); status == "hook_running" {
+					if msg, _ := payload["message"].(string); msg == "Running lint check..." {
+						found = true
+					}
+				}
+			}
+		}
+	}
+	if !found {
+		t.Errorf("expected _session/status extension with status=hook_running and message='Running lint check...', got extensions: %+v", exts)
 	}
 }

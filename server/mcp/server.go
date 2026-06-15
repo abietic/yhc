@@ -6,15 +6,45 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/abietic/yhc/tools"
 )
 
+// MCPToolHook provides an extension point for observing tool execution in
+// the MCP server. Implementations can log, meter, or audit tool calls.
+type MCPToolHook interface {
+	PreToolCall(ctx context.Context, toolName string, arguments string)
+	PostToolCall(ctx context.Context, toolName string, resultLen int, duration time.Duration, err error)
+}
+
+// DefaultMCPToolHook logs tool calls and results to the standard logger.
+type DefaultMCPToolHook struct{}
+
+func (h DefaultMCPToolHook) PreToolCall(_ context.Context, toolName string, arguments string) {
+	argPreview := arguments
+	if len(argPreview) > 200 {
+		argPreview = argPreview[:200] + "..."
+	}
+	log.Printf("[mcp] pre-tool: %s args=%s", toolName, argPreview)
+}
+
+func (h DefaultMCPToolHook) PostToolCall(_ context.Context, toolName string, resultLen int, duration time.Duration, err error) {
+	if err != nil {
+		log.Printf("[mcp] post-tool: %s error=%v duration=%v", toolName, err, duration)
+	} else {
+		log.Printf("[mcp] post-tool: %s result_len=%d duration=%v", toolName, resultLen, duration)
+	}
+}
+
 // Config holds configuration for the MCP server mode.
 type Config struct {
 	// CWD is the working directory for tool execution.
 	CWD string
+	// ToolHook is an optional hook for observing tool execution.
+	// If nil, DefaultMCPToolHook is used.
+	ToolHook MCPToolHook
 }
 
 // permissionPolicy determines tool execution permission behavior.
@@ -40,6 +70,11 @@ func Serve(ctx context.Context, cfg Config) error {
 	tools.RegisterDefaults(reg)
 
 	policy := permissionPolicy()
+
+	hook := cfg.ToolHook
+	if hook == nil {
+		hook = DefaultMCPToolHook{}
+	}
 
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "eino-agent",
@@ -77,22 +112,28 @@ func Serve(ctx context.Context, cfg Config) error {
 			}
 		}
 
-		// Set annotations.
-		if impl.IsReadOnly || impl.IsDestructive {
-			tool.Annotations = &sdkmcp.ToolAnnotations{
-				ReadOnlyHint: impl.IsReadOnly,
-			}
-			if impl.IsDestructive {
-				destructive := true
-				tool.Annotations.DestructiveHint = &destructive
-			}
+		// Set annotations from tool contract metadata.
+		ann := &sdkmcp.ToolAnnotations{
+			ReadOnlyHint: impl.IsReadOnly,
 		}
+		if impl.IsDestructive {
+			destructive := true
+			ann.DestructiveHint = &destructive
+		}
+		if impl.NeedsPermissions {
+			openWorld := true
+			ann.OpenWorldHint = &openWorld
+		}
+		if impl.IsConcurrencySafe != nil {
+			ann.IdempotentHint = impl.IsConcurrencySafe(nil)
+		}
+		tool.Annotations = ann
 
 		// Capture impl for closure.
 		toolImpl := impl
 		toolName := info.Name
 		server.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			return executeTool(ctx, toolImpl, toolName, policy, req)
+			return executeTool(ctx, toolImpl, toolName, policy, hook, req)
 		})
 	}
 
@@ -101,7 +142,7 @@ func Serve(ctx context.Context, cfg Config) error {
 
 // executeTool dispatches a CallToolRequest to the appropriate tool implementation.
 // It enforces the permission policy and logs tool invocations.
-func executeTool(ctx context.Context, impl tools.ToolImpl, toolName, policy string, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+func executeTool(ctx context.Context, impl tools.ToolImpl, toolName, policy string, hook MCPToolHook, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 	// Enforce permission policy.
 	if policy == "strict" && !impl.IsReadOnly {
 		log.Printf("[mcp] denied %s (strict mode: write tools not allowed)", toolName)
@@ -113,9 +154,6 @@ func executeTool(ctx context.Context, impl tools.ToolImpl, toolName, policy stri
 		}, nil
 	}
 
-	// Log tool execution for audit.
-	log.Printf("[mcp] executing %s", toolName)
-
 	// Marshal arguments back to JSON string for the tool executor.
 	var input string
 	if req.Params.Arguments != nil {
@@ -123,6 +161,10 @@ func executeTool(ctx context.Context, impl tools.ToolImpl, toolName, policy stri
 	} else {
 		input = "{}"
 	}
+
+	// Pre-tool hook.
+	hook.PreToolCall(ctx, toolName, input)
+	start := time.Now()
 
 	// Execute the tool.
 	var result string
@@ -132,6 +174,7 @@ func executeTool(ctx context.Context, impl tools.ToolImpl, toolName, policy stri
 	} else if impl.Execute != nil {
 		result, err = impl.Execute(input)
 	} else {
+		hook.PostToolCall(ctx, toolName, 0, time.Since(start), fmt.Errorf("no execute function"))
 		return &sdkmcp.CallToolResult{
 			IsError: true,
 			Content: []sdkmcp.Content{
@@ -139,6 +182,9 @@ func executeTool(ctx context.Context, impl tools.ToolImpl, toolName, policy stri
 			},
 		}, nil
 	}
+
+	// Post-tool hook.
+	hook.PostToolCall(ctx, toolName, len(result), time.Since(start), err)
 
 	if err != nil {
 		return &sdkmcp.CallToolResult{
