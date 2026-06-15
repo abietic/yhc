@@ -26,8 +26,15 @@ func loadHistory() []string {
 	// Try engine history manager first (JSONL, project-scoped)
 	configDir := filepath.Join(os.Getenv("HOME"), ".claude")
 	cwd, _ := os.Getwd()
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = resolved
+	}
 	mgr := historyPkg.NewManager(configDir, cwd, "")
 	if display := mgr.GetDisplayHistory(); len(display) > 0 {
+		// GetDisplayHistory returns newest-first; callers expect newest-last.
+		for i, j := 0, len(display)-1; i < j; i, j = i+1, j-1 {
+			display[i], display[j] = display[j], display[i]
+		}
 		return display
 	}
 
@@ -58,6 +65,9 @@ func saveHistoryEntry(entry string) error {
 	// Save to engine JSONL history (project-scoped, session-aware)
 	configDir := filepath.Join(os.Getenv("HOME"), ".claude")
 	cwd, _ := os.Getwd()
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = resolved
+	}
 	mgr := historyPkg.NewManager(configDir, cwd, "")
 	mgr.AddSimple(entry)
 	_ = mgr.Flush()
