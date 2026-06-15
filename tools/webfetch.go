@@ -25,6 +25,22 @@ const (
 // Set this at startup to enable AI summarization of fetched content.
 var WebFetchSideModel model.BaseChatModel
 
+type webFetchModelCtxKey struct{}
+
+// WithWebFetchModel returns a context carrying the WebFetch side model.
+func WithWebFetchModel(ctx context.Context, m model.BaseChatModel) context.Context {
+	return context.WithValue(ctx, webFetchModelCtxKey{}, m)
+}
+
+// WebFetchModelFromCtx returns the per-engine WebFetch model from context,
+// falling back to WebFetchSideModel if not set.
+func WebFetchModelFromCtx(ctx context.Context) model.BaseChatModel {
+	if m, ok := ctx.Value(webFetchModelCtxKey{}).(model.BaseChatModel); ok && m != nil {
+		return m
+	}
+	return WebFetchSideModel
+}
+
 func WebFetchTool() ToolImpl {
 	return ToolImpl{
 		Info: &schema.ToolInfo{

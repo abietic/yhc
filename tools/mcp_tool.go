@@ -58,6 +58,22 @@ var (
 	globalMCPMu       sync.Mutex
 )
 
+type mcpManagerCtxKey struct{}
+
+// WithMCPManager returns a context carrying the given MCPToolManager.
+func WithMCPManager(ctx context.Context, m *MCPToolManager) context.Context {
+	return context.WithValue(ctx, mcpManagerCtxKey{}, m)
+}
+
+// MCPManagerFromCtx returns the per-engine MCPToolManager from context,
+// falling back to DefaultMCPManager if not set.
+func MCPManagerFromCtx(ctx context.Context) *MCPToolManager {
+	if m, ok := ctx.Value(mcpManagerCtxKey{}).(*MCPToolManager); ok && m != nil {
+		return m
+	}
+	return DefaultMCPManager
+}
+
 // NewMCPToolManager creates a new MCPToolManager with empty state.
 func NewMCPToolManager() *MCPToolManager {
 	return &MCPToolManager{

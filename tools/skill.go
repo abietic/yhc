@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -13,6 +14,22 @@ import (
 // DefaultSkillRegistry is the global skill registry that tools can reference.
 // Set by InitSkills during initialization.
 var DefaultSkillRegistry *skills.SkillRegistry
+
+type skillRegistryCtxKey struct{}
+
+// WithSkillRegistry returns a context carrying the given SkillRegistry.
+func WithSkillRegistry(ctx context.Context, r *skills.SkillRegistry) context.Context {
+	return context.WithValue(ctx, skillRegistryCtxKey{}, r)
+}
+
+// SkillRegistryFromCtx returns the per-engine SkillRegistry from context,
+// falling back to DefaultSkillRegistry if not set.
+func SkillRegistryFromCtx(ctx context.Context) *skills.SkillRegistry {
+	if r, ok := ctx.Value(skillRegistryCtxKey{}).(*skills.SkillRegistry); ok && r != nil {
+		return r
+	}
+	return DefaultSkillRegistry
+}
 
 // InitSkills initializes the default skill registry by loading skills from disk.
 // It loads from standard locations: <projectDir>/.claude/skills/ and ~/.claude/skills/.

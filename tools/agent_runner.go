@@ -1319,6 +1319,22 @@ var (
 	globalRunnerMu     sync.Mutex
 )
 
+type agentRunnerCtxKey struct{}
+
+// WithAgentRunner returns a context carrying the given AgentRunner.
+func WithAgentRunner(ctx context.Context, r *AgentRunner) context.Context {
+	return context.WithValue(ctx, agentRunnerCtxKey{}, r)
+}
+
+// AgentRunnerFromCtx returns the per-engine AgentRunner from context,
+// falling back to DefaultAgentRunner if not set.
+func AgentRunnerFromCtx(ctx context.Context) *AgentRunner {
+	if r, ok := ctx.Value(agentRunnerCtxKey{}).(*AgentRunner); ok && r != nil {
+		return r
+	}
+	return DefaultAgentRunner
+}
+
 // RegisterAgentExecutor registers an executor on the default runner, enabling
 // the Agent tool to spawn real sub-agent query loops.
 // Thread-safe: protected by globalRunnerMu.

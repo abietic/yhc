@@ -57,6 +57,9 @@ type QueryEngine struct {
 	sessionState            *session.StateMachine
 	activityTracker         *session.ActivityTracker
 	backgroundServices      *services.BackgroundServices
+	agentRunner             *tools.AgentRunner
+	mcpManager              *tools.MCPToolManager
+	webFetchModel           model.BaseChatModel
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
@@ -131,6 +134,9 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	if eng.skillRegistry != nil {
 		tools.DefaultSkillRegistry = eng.skillRegistry
 	}
+	eng.agentRunner = tools.DefaultAgentRunner
+	eng.mcpManager = tools.DefaultMCPManager
+	eng.webFetchModel = tools.WebFetchSideModel
 	rules, _ := permission.LoadPermissionRules(config.CWD)
 	eng.permissionRules = permission.NewRulesEngine(rules)
 	// Load persisted approvals from disk.
@@ -721,6 +727,17 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	impl, ok := e.toolRegistry.Get(toolName)
 	if !ok {
 		return "tool not found: " + toolName, nil
+	}
+	// Inject per-engine singletons into tool execution context.
+	ctx = tools.WithAgentRunner(ctx, e.agentRunner)
+	if e.mcpManager != nil {
+		ctx = tools.WithMCPManager(ctx, e.mcpManager)
+	}
+	if e.skillRegistry != nil {
+		ctx = tools.WithSkillRegistry(ctx, e.skillRegistry)
+	}
+	if e.webFetchModel != nil {
+		ctx = tools.WithWebFetchModel(ctx, e.webFetchModel)
 	}
 	// Prefer context-aware execution when available (supports progress streaming).
 	if impl.ExecuteCtx != nil {
