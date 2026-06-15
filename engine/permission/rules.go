@@ -3,7 +3,6 @@ package permission
 import (
 	"encoding/json"
 	"fmt"
-	"path"
 	"strings"
 )
 
@@ -115,11 +114,12 @@ func matchRule(rule *PermissionRule, toolName string, toolInput map[string]any) 
 	return matchPattern(rule.InputPattern, inputStr)
 }
 
-// matchPattern performs glob-style pattern matching.
-// Supports "*" as wildcard and standard path.Match patterns.
+// matchPattern performs wildcard pattern matching.
+// Wildcards (*) match any sequence of characters (including path separators).
+// Use \* to match a literal asterisk. Use \\ to match a literal backslash.
 // Also supports MCP server-level matching: rule "mcp__server" matches "mcp__server__tool".
+// Mirrors shellRuleMatching.ts matchWildcardPattern behavior.
 func matchPattern(pattern, value string) bool {
-	// Exact wildcard matches everything
 	if pattern == "*" {
 		return true
 	}
@@ -128,14 +128,11 @@ func matchPattern(pattern, value string) bool {
 	if strings.HasPrefix(pattern, "mcp__") && strings.HasPrefix(value, "mcp__") {
 		patternParts := strings.SplitN(pattern, "__", 3)
 		valueParts := strings.SplitN(value, "__", 3)
-		// pattern is server-level if it has exactly 2 parts (mcp, servername)
 		if len(patternParts) == 2 && len(valueParts) == 3 {
-			// Server names must match
 			if patternParts[1] == valueParts[1] {
 				return true
 			}
 		}
-		// pattern is "mcp__server__*" wildcard form
 		if len(patternParts) == 3 && patternParts[2] == "*" && len(valueParts) == 3 {
 			if patternParts[1] == valueParts[1] {
 				return true
@@ -143,25 +140,7 @@ func matchPattern(pattern, value string) bool {
 		}
 	}
 
-	// Try glob match using path.Match (supports *, ?, [])
-	matched, err := path.Match(pattern, value)
-	if err == nil && matched {
-		return true
-	}
-
-	// Also try prefix-based wildcard for patterns like "rm*"
-	// path.Match requires the pattern to match the entire string,
-	// but users often expect "rm*" to match "rm -rf /tmp".
-	// Handle this by checking if the pattern has a trailing * and doing prefix match.
-	if strings.HasSuffix(pattern, "*") && !strings.Contains(pattern[:len(pattern)-1], "*") {
-		prefix := pattern[:len(pattern)-1]
-		if strings.HasPrefix(value, prefix) {
-			return true
-		}
-	}
-
-	// Exact match as fallback
-	return pattern == value
+	return matchWildcardPattern(pattern, value)
 }
 
 // extractInputString extracts the relevant string from tool input for pattern matching.

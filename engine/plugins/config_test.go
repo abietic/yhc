@@ -150,9 +150,9 @@ func TestValidateOption(t *testing.T) {
 
 func TestSubstituteVars(t *testing.T) {
 	resolved := map[string]any{
-		"api_key":  "sk-secret",
-		"port":     8080,
-		"debug":    true,
+		"api_key": "sk-secret",
+		"port":    8080,
+		"debug":   true,
 	}
 
 	input := "curl -H 'Authorization: ${PLUGIN_CONFIG:api_key}' http://localhost:${PLUGIN_CONFIG:port}"

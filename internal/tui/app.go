@@ -23,8 +23,8 @@ import (
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/internal/tui/keybindings"
-	"github.com/abietic/yhc/tools"
 	"github.com/abietic/yhc/internal/tui/vim"
+	"github.com/abietic/yhc/tools"
 )
 
 // Focus is retained for API compatibility but always FocusEditor in the

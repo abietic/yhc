@@ -507,8 +507,8 @@ func TestConfig_Fields(t *testing.T) {
 // =============================================================================
 
 type recordingHook struct {
-	mu       sync.Mutex
-	preCalls []hookPreCall
+	mu        sync.Mutex
+	preCalls  []hookPreCall
 	postCalls []hookPostCall
 }
 
@@ -651,9 +651,9 @@ func TestMCPServerToolAnnotationsComplete(t *testing.T) {
 		Execute:           func(string) (string, error) { return "", nil },
 	})
 	reg.Register(tools.ToolImpl{
-		Info:         &schema.ToolInfo{Name: "read-tool", Desc: "Read only"},
-		IsReadOnly:   true,
-		Execute:      func(string) (string, error) { return "", nil },
+		Info:       &schema.ToolInfo{Name: "read-tool", Desc: "Read only"},
+		IsReadOnly: true,
+		Execute:    func(string) (string, error) { return "", nil },
 	})
 	reg.Register(tools.ToolImpl{
 		Info:          &schema.ToolInfo{Name: "destroy-tool", Desc: "Destructive"},

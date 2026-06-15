@@ -10,11 +10,11 @@ import (
 
 // PluginOption defines a configurable option declared by a plugin.
 type PluginOption struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Type        string `json:"type"` // "string", "boolean", "number", "select"
-	Default     any    `json:"default,omitempty"`
-	Required    bool   `json:"required,omitempty"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Type        string   `json:"type"` // "string", "boolean", "number", "select"
+	Default     any      `json:"default,omitempty"`
+	Required    bool     `json:"required,omitempty"`
 	Choices     []string `json:"choices,omitempty"` // for "select" type
 }
 
