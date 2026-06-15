@@ -260,7 +260,7 @@ func wrapCell(text string, width int, hardWrap bool) []string {
 
 // padAlignedCell pads text to the given width with the specified alignment.
 func padAlignedCell(text string, width int, align string) string {
-	textW := xansi.StringWidth(text)
+	textW := emojiAwareWidth(text)
 	if textW >= width {
 		return text
 	}
@@ -452,7 +452,7 @@ func sumInts(s []int) int {
 	return total
 }
 
-const tablePlaceholderPrefix = "<!-- EINO_TABLE_"
+const tablePlaceholderPrefix = "EINO_TABLE_PLACEHOLDER_"
 
 // stripTables extracts markdown table blocks from content, replaces them with
 // unique placeholders, and returns the modified content plus a map of
@@ -473,7 +473,7 @@ func stripTables(content string) (string, map[string]string) {
 				i++
 			}
 			block := strings.Join(lines[start:i], "\n")
-			placeholder := fmt.Sprintf("%s%d -->", tablePlaceholderPrefix, tableIdx)
+			placeholder := fmt.Sprintf("%s%d", tablePlaceholderPrefix, tableIdx)
 			tables[placeholder] = block
 			result = append(result, placeholder)
 			tableIdx++
@@ -490,9 +490,8 @@ func stripTables(content string) (string, map[string]string) {
 }
 
 // spliceTables replaces table placeholders in rendered output with
-// custom-rendered tables. The placeholders survive glamour rendering as
-// HTML comments (glamour passes them through as-is or strips them — we
-// search for partial matches to handle both cases).
+// custom-rendered tables. Glamour renders the placeholder as a styled
+// paragraph with ANSI codes; we use ANSI-stripped comparison to find it.
 func spliceTables(rendered string, tables map[string]string, width int) string {
 	if len(tables) == 0 {
 		return rendered
@@ -505,22 +504,15 @@ func spliceTables(rendered string, tables map[string]string, width int) string {
 		} else {
 			replacement = block
 		}
-		// Glamour may render the placeholder on its own line or strip it.
-		// Try exact placeholder first; if not found, try the marker text
-		// without HTML comment delimiters.
-		before := rendered
-		rendered = strings.Replace(rendered, placeholder, replacement, 1)
-		if rendered == before {
-			marker := fmt.Sprintf("EINO_TABLE_%d", extractTableIdx(placeholder))
-			rendered = strings.Replace(rendered, marker, replacement, 1)
+		lines := strings.Split(rendered, "\n")
+		for li, line := range lines {
+			plain := strings.TrimSpace(xansi.Strip(line))
+			if plain == placeholder {
+				lines[li] = replacement
+				break
+			}
 		}
+		rendered = strings.Join(lines, "\n")
 	}
 	return rendered
-}
-
-func extractTableIdx(placeholder string) int {
-	// placeholder format: "<!-- EINO_TABLE_N -->"
-	var idx int
-	_, _ = fmt.Sscanf(placeholder, tablePlaceholderPrefix+"%d", &idx)
-	return idx
 }

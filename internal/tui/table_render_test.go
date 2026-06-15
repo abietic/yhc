@@ -142,13 +142,13 @@ And more text.`
 	}
 
 	// Stripped content should have the placeholder
-	if !strings.Contains(stripped, "EINO_TABLE_0") {
+	if !strings.Contains(stripped, "EINO_TABLE_PLACEHOLDER_0") {
 		t.Errorf("stripped content missing placeholder:\n%s", stripped)
 	}
 
 	// Splice should replace placeholder with rendered table
 	spliced := spliceTables(stripped, tables, 80)
-	if strings.Contains(spliced, "EINO_TABLE_0") {
+	if strings.Contains(spliced, "EINO_TABLE_PLACEHOLDER_0") {
 		t.Errorf("spliced output still has placeholder:\n%s", spliced)
 	}
 	// Should contain box-drawing characters from rendered table
