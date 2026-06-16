@@ -79,15 +79,11 @@ func executeToolCall(
 			}
 
 			// Plan-mode filtering: block non-read-only tools when in plan mode.
-			// Allow writes to the plan file (in ~/.claude/plans/) so the agent
-			// can create and modify its plan during planning.
 			// Mirrors TS enterPlanMode tool filtering behavior.
 			if toolCtx != nil && toolCtx.PlanMode && !impl.IsReadOnly && !impl.IsPlanModeTransition {
-				if !isPlanFileWrite(toolName, input) {
-					return &toolExecutionOutcome{
-						Result: newToolResultMessage(toolCall,
-							fmt.Sprintf("tool %s is not available in plan mode (it modifies state). Use ExitPlanMode first, then retry.", toolName), true),
-					}
+				return &toolExecutionOutcome{
+					Result: newToolResultMessage(toolCall,
+						fmt.Sprintf("tool %s is not available in plan mode (it modifies state). Use ExitPlanMode first, then retry.", toolName), true),
 				}
 			}
 		}
@@ -580,19 +576,4 @@ func maybeRecordFileState(toolName string, input map[string]any, toolCtx *ToolUs
 	}
 
 	_ = deps.Transcript.RecordFileHistorySnapshot(snapshot)
-}
-
-// isPlanFileWrite returns true if the tool call is a Write or Edit targeting
-// a file in the plans directory (~/.claude/plans/). These are allowed in plan
-// mode so the agent can write its plan file.
-func isPlanFileWrite(toolName string, input map[string]any) bool {
-	if toolName != "Write" && toolName != "Edit" {
-		return false
-	}
-	filePath, _ := input["file_path"].(string)
-	if filePath == "" {
-		return false
-	}
-	plansDir := tools.GetPlansDirPath()
-	return strings.HasPrefix(filePath, plansDir)
 }
