@@ -369,7 +369,6 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 			a.program.Send(askUserQuestionMsg{
 				input:      inputJSON,
 				responseCh: responseCh,
-				ctx:        ctx,
 			})
 		default:
 			a.program.Send(permissionRequestMsg{
@@ -2449,7 +2448,6 @@ type planApprovalMsg struct {
 type askUserQuestionMsg struct {
 	input      string
 	responseCh chan<- PermissionResponse
-	ctx        contextPkg.Context
 }
 
 type resumeSessionsLoadedMsg struct {
