@@ -984,6 +984,13 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 			return true, ""
 		}
 
+		// In plan mode, auto-allow writes to the plan file without prompting.
+		// The model is instructed to write its plan there, and the path is
+		// already whitelisted at the tool_execution level.
+		if mode == permission.ModePlan && isPlanFileWrite(toolName, input) {
+			return true, ""
+		}
+
 		// In acceptEdits mode, auto-allow file writes/edits in cwd and
 		// allowed bash filesystem commands (mkdir, touch, rm, etc.).
 		// Mirrors filesystem.ts:1360-1375 and modeValidation.ts:7-49.

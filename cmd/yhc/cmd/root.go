@@ -153,6 +153,12 @@ func tuiProgramOptions(enableMouse bool) []tea.ProgramOption {
 	if os.Getenv("EINO_AGENT_DISABLE_MOUSE") == "1" {
 		enableMouse = false
 	}
+	// In SSH sessions, disable mouse by default for native text selection.
+	// Shift+drag bypass is unreliable in many SSH terminal combinations.
+	// Override with EINO_AGENT_ENABLE_MOUSE=1 to force mouse on in SSH.
+	if os.Getenv("SSH_CONNECTION") != "" && os.Getenv("EINO_AGENT_ENABLE_MOUSE") != "1" {
+		enableMouse = false
+	}
 	if enableMouse {
 		options = append(options, tea.WithMouseCellMotion())
 	}
