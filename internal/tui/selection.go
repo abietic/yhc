@@ -32,7 +32,14 @@ func (s *Selection) HasSelection() bool {
 
 // HandleMouse processes mouse events for text selection.
 // Returns true if the event was consumed (caller should not process further).
+// Shift+click/drag is NOT intercepted — it's passed through to the terminal
+// for native text selection in terminals that support it.
 func (s *Selection) HandleMouse(msg tea.MouseMsg) bool {
+	// Let Shift+mouse through for native terminal selection bypass.
+	if msg.Shift {
+		return false
+	}
+
 	switch {
 	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
 		s.startSelection(msg.X, msg.Y)
