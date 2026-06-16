@@ -171,6 +171,7 @@ type App struct {
 	mascotAnim      *MascotAnimator
 	fullscreen      bool
 	mouseEnabled    bool
+	selection       *Selection
 	reducedMotion   bool
 	welcomeGreeting string
 	welcomeTip      string
@@ -280,6 +281,7 @@ func New(cfg Config) *App {
 		vimModel:        vim.New(),
 		fullscreen:      cfg.Fullscreen,
 		mouseEnabled:    cfg.MouseEnabled,
+		selection:       &Selection{},
 		reducedMotion:   cfg.ReducedMotion,
 		welcomeGreeting: welcomeGreetings[chooseIndex(chooser, len(welcomeGreetings))],
 		welcomeTip:      welcomeTips[chooseIndex(chooser, len(welcomeTips))],
@@ -463,10 +465,24 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cmd := a.handleMascotMouse(msg); cmd != nil {
 			return a, cmd
 		}
+		// Text selection: handle drag events for copy-on-select.
+		if a.selection.HandleMouse(msg) {
+			// On drag finish, copy selected text to clipboard.
+			if !a.selection.isDragging && a.selection.HasSelection() {
+				screenLines := strings.Split(a.chat.RenderedContent(), "\n")
+				text := a.selection.ExtractText(screenLines)
+				if text != "" {
+					CopyToClipboard(text)
+				}
+			}
+			return a, nil
+		}
 		switch msg.Button {
 		case tea.MouseButtonWheelUp:
+			a.selection.Clear()
 			a.chat.ScrollUp(3)
 		case tea.MouseButtonWheelDown:
+			a.selection.Clear()
 			a.chat.ScrollDown(3)
 		}
 		return a, nil

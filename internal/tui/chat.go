@@ -59,6 +59,11 @@ type ChatView struct {
 	spinnerCount int
 }
 
+// RenderedContent returns the last rendered view content for text extraction.
+func (c *ChatView) RenderedContent() string {
+	return c.viewCache
+}
+
 func NewChatView() *ChatView {
 	return &ChatView{
 		follow:      true,
