@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,60 +11,62 @@ import (
 )
 
 func TestGetPlanFilePath(t *testing.T) {
-	cwd := "/project"
-	got := GetPlanFilePath(cwd, "")
-	want := filepath.Join("/project", ".claude", "PLAN.md")
+	plansDir := GetPlansDirPath()
+
+	got := GetPlanFilePath("test-session", "")
+	want := filepath.Join(plansDir, "test-session.md")
 	if got != want {
-		t.Errorf("GetPlanFilePath(%q, %q) = %q, want %q", cwd, "", got, want)
+		t.Errorf("GetPlanFilePath(%q, %q) = %q, want %q", "test-session", "", got, want)
 	}
 
-	gotAgent := GetPlanFilePath(cwd, "agent-1")
-	wantAgent := filepath.Join("/project", ".claude", "plan-agent-1.md")
+	gotAgent := GetPlanFilePath("test-session", "agent-1")
+	wantAgent := filepath.Join(plansDir, "test-session-agent-agent-1.md")
 	if gotAgent != wantAgent {
 		t.Errorf("GetPlanFilePath with agent = %q, want %q", gotAgent, wantAgent)
 	}
 }
 
 func TestSaveAndGetPlan(t *testing.T) {
-	dir := t.TempDir()
+	sessionID := fmt.Sprintf("test-%d", os.Getpid())
 	content := "## My Plan\n\n1. Step one\n2. Step two"
 
-	err := SavePlan(dir, "", content)
+	err := SavePlan(sessionID, "", content)
 	if err != nil {
 		t.Fatal(err)
 		return
 	}
+	defer os.Remove(GetPlanFilePath(sessionID, ""))
 
-	got := GetPlan(dir, "")
+	got := GetPlan(sessionID, "")
 	if got != content {
 		t.Errorf("GetPlan = %q, want %q", got, content)
 	}
 }
 
 func TestGetPlanMissing(t *testing.T) {
-	dir := t.TempDir()
-	got := GetPlan(dir, "")
+	got := GetPlan("nonexistent-session-id", "")
 	if got != "" {
 		t.Errorf("GetPlan on missing file = %q, want empty", got)
 	}
 }
 
 func TestSaveAndGetPlanWithAgent(t *testing.T) {
-	dir := t.TempDir()
+	sessionID := fmt.Sprintf("test-agent-%d", os.Getpid())
 	content := "Agent-specific plan"
 
-	err := SavePlan(dir, "explore-agent", content)
+	err := SavePlan(sessionID, "explore-agent", content)
 	if err != nil {
 		t.Fatal(err)
 		return
 	}
+	defer os.Remove(GetPlanFilePath(sessionID, "explore-agent"))
 
-	got := GetPlan(dir, "explore-agent")
+	got := GetPlan(sessionID, "explore-agent")
 	if got != content {
 		t.Errorf("GetPlan with agent = %q, want %q", got, content)
 	}
 
-	mainPlan := GetPlan(dir, "")
+	mainPlan := GetPlan(sessionID, "")
 	if mainPlan != "" {
 		t.Error("main plan should be empty when only agent plan saved")
 	}
@@ -86,8 +89,9 @@ func TestExitPlanModeToolCreation(t *testing.T) {
 }
 
 func TestExitPlanModeExecuteEmptyPlan(t *testing.T) {
+	ctx := WithSessionID(context.Background(), fmt.Sprintf("empty-plan-%d", os.Getpid()))
 	tool := ExitPlanModeTool()
-	result, err := tool.ExecuteCtx(context.Background(), "{}")
+	result, err := tool.ExecuteCtx(ctx, "{}")
 	if err != nil {
 		t.Fatal(err)
 		return
@@ -98,13 +102,13 @@ func TestExitPlanModeExecuteEmptyPlan(t *testing.T) {
 }
 
 func TestExitPlanModeExecuteWithPlan(t *testing.T) {
-	dir := t.TempDir()
-	_ = os.Chdir(dir)
+	sid := fmt.Sprintf("test-exit-%d", os.Getpid())
+	_ = SavePlan(sid, "", "## Plan\n\n- Do the thing")
+	defer os.Remove(GetPlanFilePath(sid, ""))
 
-	_ = SavePlan(dir, "", "## Plan\n\n- Do the thing")
-
+	ctx := WithSessionID(context.Background(), sid)
 	tool := ExitPlanModeTool()
-	result, err := tool.ExecuteCtx(context.Background(), "{}")
+	result, err := tool.ExecuteCtx(ctx, "{}")
 	if err != nil {
 		t.Fatal(err)
 		return
@@ -118,14 +122,14 @@ func TestExitPlanModeExecuteWithPlan(t *testing.T) {
 }
 
 func TestExitPlanModeWithAllowedPrompts(t *testing.T) {
-	dir := t.TempDir()
-	_ = os.Chdir(dir)
+	sid := fmt.Sprintf("test-prompts-%d", os.Getpid())
+	_ = SavePlan(sid, "", "## Plan\n\nRun tests")
+	defer os.Remove(GetPlanFilePath(sid, ""))
 
-	_ = SavePlan(dir, "", "## Plan\n\nRun tests")
-
+	ctx := WithSessionID(context.Background(), sid)
 	tool := ExitPlanModeTool()
 	input := `{"allowedPrompts":[{"tool":"Bash","prompt":"run tests"}]}`
-	result, err := tool.ExecuteCtx(context.Background(), input)
+	result, err := tool.ExecuteCtx(ctx, input)
 	if err != nil {
 		t.Fatal(err)
 		return
@@ -178,13 +182,13 @@ func TestExitPlanModeValidateInput(t *testing.T) {
 }
 
 func TestExitPlanModeTeammateFlow(t *testing.T) {
-	dir := t.TempDir()
-	_ = os.Chdir(dir)
+	sid := fmt.Sprintf("test-teammate-%d", os.Getpid())
 
-	_ = SavePlan(dir, "", "## Teammate Plan\n\nDo the work")
+	_ = SavePlan(sid, "", "## Teammate Plan\n\nDo the work")
+	defer os.Remove(GetPlanFilePath(sid, ""))
 
 	// Set mailbox dir to a known location for test verification
-	mailboxTestDir := filepath.Join(dir, "mailbox")
+	mailboxTestDir := filepath.Join(t.TempDir(), "mailbox")
 	SetMailboxDir(mailboxTestDir)
 	defer SetMailboxDir("")
 
@@ -193,7 +197,8 @@ func TestExitPlanModeTeammateFlow(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_TEAM_NAME", "my-team")
 
 	tool := ExitPlanModeTool()
-	result, err := tool.ExecuteCtx(context.Background(), "{}")
+	ctx := WithSessionID(context.Background(), sid)
+	result, err := tool.ExecuteCtx(ctx, "{}")
 	if err != nil {
 		t.Fatal(err)
 		return
@@ -235,7 +240,7 @@ func TestExitPlanModeTeammateNoPlan(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_TEAM_NAME", "my-team")
 
 	tool := ExitPlanModeTool()
-	_, err := tool.ExecuteCtx(context.Background(), "{}")
+	_, err := tool.ExecuteCtx(WithSessionID(context.Background(), fmt.Sprintf("noplan-%d", os.Getpid())), "{}")
 	if err == nil {
 		t.Error("teammate with no plan should get an error")
 	}

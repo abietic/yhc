@@ -729,6 +729,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 		return "tool not found: " + toolName, nil
 	}
 	// Inject per-engine singletons into tool execution context.
+	ctx = tools.WithSessionID(ctx, e.config.SessionID)
 	if e.config.AgentID != "" {
 		ctx = tools.WithAgentID(ctx, e.config.AgentID)
 	}

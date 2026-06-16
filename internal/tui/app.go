@@ -364,11 +364,13 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 		// Route ExitPlanMode and AskUserQuestion to specialized dialogs.
 		switch toolName {
 		case "ExitPlanMode":
+			sessionID := ""
 			agentID := ""
 			if toolCtx != nil {
 				agentID = toolCtx.AgentID
+				sessionID = toolCtx.SessionID
 			}
-			a.program.Send(planApprovalMsg{agentID: agentID, responseCh: responseCh})
+			a.program.Send(planApprovalMsg{sessionID: sessionID, agentID: agentID, responseCh: responseCh})
 		case "AskUserQuestion":
 			a.program.Send(askUserQuestionMsg{
 				input:      inputJSON,
@@ -540,7 +542,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case planApprovalMsg:
 		a.state = StatePlanApproval
-		a.planDialog.Show(msg.agentID, msg.responseCh)
+		a.planDialog.Show(msg.sessionID, msg.agentID, msg.responseCh)
 		return a, nil
 
 	case planEditorFinishedMsg:
@@ -2462,6 +2464,7 @@ type permissionRequestMsg struct {
 }
 
 type planApprovalMsg struct {
+	sessionID  string
 	agentID    string
 	responseCh chan<- PermissionResponse
 }
