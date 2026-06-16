@@ -857,6 +857,9 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		done, cmd := a.planDialog.HandleKey(msg)
 		if done {
 			a.state = StateChat
+			if fb := a.planDialog.Feedback(); fb != "" {
+				a.chat.AppendSystem("User feedback on plan: " + fb)
+			}
 		}
 		return cmd
 	}
