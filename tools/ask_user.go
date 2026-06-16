@@ -94,7 +94,7 @@ func AskUserQuestionTool() ToolImpl {
 func executeAskUserQuestion(input string) (string, error) {
 	var params struct {
 		Questions []UserQuestion    `json:"questions"`
-		Answers  map[string]string `json:"answers,omitempty"`
+		Answers   map[string]string `json:"answers,omitempty"`
 	}
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
 		return "", fmt.Errorf("ask_user: invalid params: %w", err)

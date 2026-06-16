@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -86,7 +87,7 @@ func TestExitPlanModeToolCreation(t *testing.T) {
 
 func TestExitPlanModeExecuteEmptyPlan(t *testing.T) {
 	tool := ExitPlanModeTool()
-	result, err := tool.Execute("{}")
+	result, err := tool.ExecuteCtx(context.Background(), "{}")
 	if err != nil {
 		t.Fatal(err)
 		return
@@ -103,7 +104,7 @@ func TestExitPlanModeExecuteWithPlan(t *testing.T) {
 	_ = SavePlan(dir, "", "## Plan\n\n- Do the thing")
 
 	tool := ExitPlanModeTool()
-	result, err := tool.Execute("{}")
+	result, err := tool.ExecuteCtx(context.Background(), "{}")
 	if err != nil {
 		t.Fatal(err)
 		return
@@ -124,7 +125,7 @@ func TestExitPlanModeWithAllowedPrompts(t *testing.T) {
 
 	tool := ExitPlanModeTool()
 	input := `{"allowedPrompts":[{"tool":"Bash","prompt":"run tests"}]}`
-	result, err := tool.Execute(input)
+	result, err := tool.ExecuteCtx(context.Background(), input)
 	if err != nil {
 		t.Fatal(err)
 		return
@@ -192,7 +193,7 @@ func TestExitPlanModeTeammateFlow(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_TEAM_NAME", "my-team")
 
 	tool := ExitPlanModeTool()
-	result, err := tool.Execute("{}")
+	result, err := tool.ExecuteCtx(context.Background(), "{}")
 	if err != nil {
 		t.Fatal(err)
 		return
@@ -234,7 +235,7 @@ func TestExitPlanModeTeammateNoPlan(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_TEAM_NAME", "my-team")
 
 	tool := ExitPlanModeTool()
-	_, err := tool.Execute("{}")
+	_, err := tool.ExecuteCtx(context.Background(), "{}")
 	if err == nil {
 		t.Error("teammate with no plan should get an error")
 	}
@@ -254,7 +255,7 @@ func TestExitPlanModeHasTaskToolHint(t *testing.T) {
 	RegisterDefaults(r)
 
 	tool := ExitPlanModeTool()
-	result, err := tool.Execute("{}")
+	result, err := tool.ExecuteCtx(context.Background(), "{}")
 	if err != nil {
 		t.Fatal(err)
 		return

@@ -729,6 +729,9 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 		return "tool not found: " + toolName, nil
 	}
 	// Inject per-engine singletons into tool execution context.
+	if e.config.AgentID != "" {
+		ctx = tools.WithAgentID(ctx, e.config.AgentID)
+	}
 	ctx = tools.WithAgentRunner(ctx, e.agentRunner)
 	if e.mcpManager != nil {
 		ctx = tools.WithMCPManager(ctx, e.mcpManager)
@@ -1418,6 +1421,11 @@ func (e *QueryEngine) resumeSession(ctx context.Context, sessionID string) (*ses
 // SessionID returns the engine's session identifier.
 func (e *QueryEngine) SessionID() string {
 	return e.config.SessionID
+}
+
+// AgentID returns the engine's agent ID (non-empty for sub-agents).
+func (e *QueryEngine) AgentID() string {
+	return e.config.AgentID
 }
 
 // GetTranscript returns the engine's transcript recorder.
