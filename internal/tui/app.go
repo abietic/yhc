@@ -412,6 +412,13 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 				}
 				return true, ""
 			default:
+				// For ExitPlanMode, include feedback text so the model sees it.
+				if toolName == "ExitPlanMode" {
+					if fb := a.planDialog.Feedback(); fb != "" {
+						return false, "User rejected the plan with feedback: " + fb
+					}
+					return false, "User rejected the plan."
+				}
 				return false, "user denied permission"
 			}
 		case <-ctx.Done():
@@ -534,6 +541,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case planApprovalMsg:
 		a.state = StatePlanApproval
 		a.planDialog.Show(msg.agentID, msg.responseCh)
+		return a, nil
+
+	case planEditorFinishedMsg:
+		if a.state == StatePlanApproval {
+			a.planDialog.ReloadPlan()
+		}
 		return a, nil
 
 	case askUserQuestionMsg:
