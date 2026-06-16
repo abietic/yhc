@@ -372,15 +372,7 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 				agentID = toolCtx.AgentID
 				sessionID = toolCtx.SessionID
 			}
-			// Extract plan content from tool input so dialog can show it
-			// before Execute runs (CanUseTool is called before Execute).
-			planContent := ""
-			if p, ok := input["plan"]; ok {
-				if s, ok := p.(string); ok {
-					planContent = s
-				}
-			}
-			a.program.Send(planApprovalMsg{sessionID: sessionID, agentID: agentID, planContent: planContent, responseCh: responseCh})
+			a.program.Send(planApprovalMsg{sessionID: sessionID, agentID: agentID, responseCh: responseCh})
 		case "AskUserQuestion":
 			a.program.Send(askUserQuestionMsg{
 				input:      inputJSON,
@@ -473,6 +465,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cmd := a.handleMascotMouse(msg); cmd != nil {
 			return a, cmd
 		}
+		// Plan dialog scroll with mouse wheel
+		if a.state == StatePlanApproval {
+			a.planDialog.HandleMouse(msg)
+			return a, nil
+		}
+
 		// Text selection: handle drag events for copy-on-select.
 		if a.selection.HandleMouse(msg) {
 			// On drag finish, copy selected text to clipboard.
@@ -566,7 +564,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case planApprovalMsg:
 		a.state = StatePlanApproval
-		a.planDialog.Show(msg.sessionID, msg.agentID, msg.planContent, msg.responseCh)
+		a.planDialog.Show(msg.sessionID, msg.agentID, msg.responseCh)
 		return a, nil
 
 	case planEditorFinishedMsg:
@@ -2488,10 +2486,9 @@ type permissionRequestMsg struct {
 }
 
 type planApprovalMsg struct {
-	sessionID   string
-	agentID     string
-	planContent string
-	responseCh  chan<- PermissionResponse
+	sessionID  string
+	agentID    string
+	responseCh chan<- PermissionResponse
 }
 
 type askUserQuestionMsg struct {
