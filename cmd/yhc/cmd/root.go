@@ -74,7 +74,7 @@ func init() {
 	// Root-only flags
 	rootCmd.Flags().BoolVarP(&printFlag, "print", "p", false, "Headless mode: process prompt and exit")
 	rootCmd.Flags().BoolVar(&plainFlag, "plain", false, "Plain text REPL (no TUI)")
-	rootCmd.PersistentFlags().BoolVar(&mouseFlag, "mouse", false, "Enable TUI mouse-wheel tracking (disables native drag selection)")
+	rootCmd.PersistentFlags().BoolVar(&mouseFlag, "mouse", true, "Enable mouse tracking for scroll (use Shift+drag for text selection, EINO_AGENT_DISABLE_MOUSE=1 to disable)")
 	rootCmd.Flags().StringVar(&resumeFlag, "resume", "", "Resume a previous session by ID")
 
 	rootCmd.AddCommand(serveCmd)
@@ -144,12 +144,15 @@ func runTUI(ctx context.Context) error {
 	return nil
 }
 
-// tuiProgramOptions keeps terminal-native text selection available by default.
-// Bubble Tea mouse tracking captures drag events before the terminal can create
-// a selection. The Go TUI does not yet implement the reference client's custom
-// fullscreen selection and clipboard layer, so mouse capture is opt-in.
+// tuiProgramOptions configures the tea.Program. Mouse tracking is enabled
+// by default for wheel scrolling. Set EINO_AGENT_DISABLE_MOUSE=1 or --mouse=false
+// to disable (restores native drag-to-select). Most modern terminals support
+// Shift+drag for native text selection even with mouse tracking enabled.
 func tuiProgramOptions(enableMouse bool) []tea.ProgramOption {
 	options := []tea.ProgramOption{tea.WithAltScreen()}
+	if os.Getenv("EINO_AGENT_DISABLE_MOUSE") == "1" {
+		enableMouse = false
+	}
 	if enableMouse {
 		options = append(options, tea.WithMouseCellMotion())
 	}

@@ -1151,9 +1151,9 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 
 	case msg.String() == "up":
-		// Up arrow in input: navigate history if empty or already navigating,
-		// otherwise pass to textarea for cursor movement.
-		if a.textarea.Value() == "" || a.historyIdx < len(a.history) {
+		// Up arrow: navigate history when cursor is on the first line
+		// (can't move up further) or already browsing history.
+		if a.textarea.Line() == 0 || a.historyIdx < len(a.history) {
 			a.navigateHistory(-1)
 		} else {
 			var cmd tea.Cmd
@@ -1163,11 +1163,11 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 
 	case msg.String() == "down":
-		// Down arrow in input: navigate history if currently browsing,
-		// otherwise pass to textarea for cursor movement.
+		// Down arrow: navigate history when browsing, or pass to textarea
+		// for cursor movement when not on the last line.
 		if a.historyIdx < len(a.history) {
 			a.navigateHistory(1)
-		} else {
+		} else if a.textarea.Line() < a.textarea.LineCount()-1 {
 			var cmd tea.Cmd
 			a.textarea, cmd = a.textarea.Update(msg)
 			return cmd
