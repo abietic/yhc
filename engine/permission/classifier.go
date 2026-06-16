@@ -39,11 +39,10 @@ var SafeToolAllowlist = map[string]bool{
 	"Glob":      true,
 	"WebFetch":  true,
 	"WebSearch": true,
-	// User interaction (inherently requires user involvement)
-	"AskUserQuestion": true,
-	// Plan mode transitions (no side effects)
+	// Plan mode entry (no side effects, auto-allowed like Shift+Tab)
 	"EnterPlanMode": true,
-	"ExitPlanMode":  true,
+	// NOTE: ExitPlanMode and AskUserQuestion are NOT in this list.
+	// They require interactive user dialogs (plan approval, question picker).
 	// Task management (metadata only, no execution)
 	"TaskCreate": true,
 	"TaskGet":    true,

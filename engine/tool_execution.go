@@ -145,11 +145,16 @@ func executeToolCall(
 		if yieldFn != nil {
 			permCtx = withClassifierStatusEmitter(permCtx, yieldFn)
 		}
+		var canUseUpdatedInput map[string]any
 		adapted := permission.SimpleCanUseTool(func(innerCtx context.Context, toolName string, input map[string]any) (bool, string) {
-			return params.CanUseTool(withToolUseID(innerCtx, toolUseID), toolName, input, toolCtx)
+			callCtx := withUpdatedInputPtr(withToolUseID(innerCtx, toolUseID), &canUseUpdatedInput)
+			return params.CanUseTool(callCtx, toolName, input, toolCtx)
 		})
 		checker := permission.NewChecker(adapted)
 		permResult := checker.Check(permCtx, toolName, toolUseID, cloneInputMap(currentInput))
+		if canUseUpdatedInput != nil && permResult.UpdatedInput == nil {
+			permResult.UpdatedInput = canUseUpdatedInput
+		}
 
 		// Handle DecisionAsk: block on the PermissionPrompter for interactive
 		// user approval. Emit EventPermissionRequest so the UI can display a prompt.

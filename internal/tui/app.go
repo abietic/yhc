@@ -57,6 +57,8 @@ const (
 	StateAgentWizard     // agent creation/edit wizard overlay
 	StateTeams           // team members panel (/team)
 	StateCommandPalette  // command palette overlay (Ctrl+K)
+	StatePlanApproval    // plan approval dialog (ExitPlanMode)
+	StateAskUser         // question picker dialog (AskUserQuestion)
 )
 
 type InputMode int
@@ -104,6 +106,8 @@ type App struct {
 	mcpSettings     *MCPSettingsPanel
 	teamsPanel      *TeamsPanel
 	commandPalette  *CommandPalette
+	planDialog      *PlanDialog
+	questionDialog  *QuestionDialog
 
 	// Streaming & Progress integration
 	streamingCtx *ChatStreamingContext
@@ -258,6 +262,8 @@ func New(cfg Config) *App {
 		agentWizard:     NewAgentWizard(styles),
 		teamsPanel:      NewTeamsPanel(styles),
 		commandPalette:  NewCommandPalette(styles),
+		planDialog:      NewPlanDialog(styles),
+		questionDialog:  NewQuestionDialog(styles),
 		expandSearch:    NewExpandSearchOverlay(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
@@ -354,17 +360,37 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 		}
 
 		responseCh := make(chan PermissionResponse, 1)
-		a.program.Send(permissionRequestMsg{
-			tool:         toolName,
-			input:        inputJSON,
-			sessionScope: sessionScope,
-			responseCh:   responseCh,
-		})
+
+		// Route ExitPlanMode and AskUserQuestion to specialized dialogs.
+		switch toolName {
+		case "ExitPlanMode":
+			a.program.Send(planApprovalMsg{responseCh: responseCh})
+		case "AskUserQuestion":
+			a.program.Send(askUserQuestionMsg{
+				input:      inputJSON,
+				responseCh: responseCh,
+				ctx:        ctx,
+			})
+		default:
+			a.program.Send(permissionRequestMsg{
+				tool:         toolName,
+				input:        inputJSON,
+				sessionScope: sessionScope,
+				responseCh:   responseCh,
+			})
+		}
 
 		select {
 		case resp := <-responseCh:
 			switch resp {
 			case PermissionAllow:
+				// For AskUserQuestion, inject user answers as UpdatedInput.
+				if toolName == "AskUserQuestion" && a.questionDialog.AnswerJSON() != "" {
+					var updatedInput map[string]any
+					if err := jsonPkg.Unmarshal([]byte(a.questionDialog.AnswerJSON()), &updatedInput); err == nil {
+						engine.SetUpdatedInput(ctx, updatedInput)
+					}
+				}
 				return true, ""
 			case PermissionAllowSession:
 				if a.engine == nil {
@@ -501,6 +527,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Track in permission queue for pending count display
 		// Note: the queue tracks state but dialog owns the responseCh
 		return a, permissionTimeoutTick()
+
+	case planApprovalMsg:
+		a.state = StatePlanApproval
+		a.planDialog.Show(msg.responseCh)
+		return a, nil
+
+	case askUserQuestionMsg:
+		a.state = StateAskUser
+		a.questionDialog.Show(msg.input, msg.responseCh)
+		return a, nil
 
 	case mcpApprovalRequestMsg:
 		a.state = StateMCPApproval
@@ -663,6 +699,10 @@ func (a *App) View() string {
 		view = a.teamsPanel.Overlay(view, a.width, a.height)
 	} else if a.state == StateCommandPalette {
 		view = a.commandPalette.Overlay(view, a.width, a.height)
+	} else if a.state == StatePlanApproval {
+		view = a.planDialog.Overlay(view, a.width, a.height)
+	} else if a.state == StateAskUser {
+		view = a.questionDialog.Overlay(view, a.width, a.height)
 	}
 
 	return view
@@ -727,6 +767,14 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		if a.state == StateMCPApproval {
 			a.mcpApproval.ForceClose()
+			a.state = StateChat
+		}
+		if a.state == StatePlanApproval {
+			a.planDialog.ForceClose()
+			a.state = StateChat
+		}
+		if a.state == StateAskUser {
+			a.questionDialog.ForceClose()
 			a.state = StateChat
 		}
 		if a.state == StateBypassConfirm {
@@ -795,6 +843,24 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// MCP approval dialog handles keys when active
 	if a.state == StateMCPApproval {
 		done, cmd := a.mcpApproval.HandleKey(msg)
+		if done {
+			a.state = StateChat
+		}
+		return cmd
+	}
+
+	// Plan approval dialog handles keys when active
+	if a.state == StatePlanApproval {
+		done, cmd := a.planDialog.HandleKey(msg)
+		if done {
+			a.state = StateChat
+		}
+		return cmd
+	}
+
+	// Question picker dialog handles keys when active
+	if a.state == StateAskUser {
+		done, cmd := a.questionDialog.HandleKey(msg)
 		if done {
 			a.state = StateChat
 		}
@@ -2374,6 +2440,16 @@ type permissionRequestMsg struct {
 	input        string
 	sessionScope string
 	responseCh   chan<- PermissionResponse
+}
+
+type planApprovalMsg struct {
+	responseCh chan<- PermissionResponse
+}
+
+type askUserQuestionMsg struct {
+	input      string
+	responseCh chan<- PermissionResponse
+	ctx        contextPkg.Context
 }
 
 type resumeSessionsLoadedMsg struct {

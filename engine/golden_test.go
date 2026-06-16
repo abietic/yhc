@@ -372,13 +372,14 @@ func TestGoldenToolRegistryHas41Tools(t *testing.T) {
 }
 
 func TestGoldenSafeToolAllowlist(t *testing.T) {
-	safes := []string{"Read", "Grep", "Glob", "WebFetch", "WebSearch", "AskUserQuestion"}
+	safes := []string{"Read", "Grep", "Glob", "WebFetch", "WebSearch", "EnterPlanMode"}
 	for _, name := range safes {
 		if !permission.IsSafeToolAllowlisted(name) {
 			t.Errorf("%s should be in safe tool allowlist", name)
 		}
 	}
-	unsafes := []string{"Bash", "Write", "Edit"}
+	// AskUserQuestion and ExitPlanMode require interactive dialogs.
+	unsafes := []string{"Bash", "Write", "Edit", "AskUserQuestion", "ExitPlanMode"}
 	for _, name := range unsafes {
 		if permission.IsSafeToolAllowlisted(name) {
 			t.Errorf("%s should NOT be in safe tool allowlist", name)

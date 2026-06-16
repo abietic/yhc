@@ -1089,6 +1089,24 @@ func currentToolUseID(ctx context.Context) string {
 	return ""
 }
 
+type updatedInputPtrKey struct{}
+
+// withUpdatedInputPtr stores a pointer to a map[string]any in the context.
+// The CanUseTool callback can write updated input through this pointer so the
+// engine picks it up as PermissionResult.UpdatedInput.
+func withUpdatedInputPtr(ctx context.Context, ptr *map[string]any) context.Context {
+	return context.WithValue(ctx, updatedInputPtrKey{}, ptr)
+}
+
+// SetUpdatedInput stores updated tool input via the context pointer.
+// Called by the TUI permission callback to pass modified input (e.g., user
+// answers for AskUserQuestion) back to the engine.
+func SetUpdatedInput(ctx context.Context, input map[string]any) {
+	if ptr, ok := ctx.Value(updatedInputPtrKey{}).(*map[string]any); ok && ptr != nil {
+		*ptr = input
+	}
+}
+
 // ResolvePermission delivers a user's permission decision for a pending
 // interactive permission request. Returns false if the request was already
 // resolved or not found. This is called by the UI layer in response to
