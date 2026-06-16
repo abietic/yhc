@@ -221,6 +221,17 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 	// FileEditPermissionRequest shows file path + diff, etc.
 	toolLines := d.renderToolContent(width)
 
+	// Cap content height to ensure options are always visible.
+	// Reserve space for: top border + title + blank + options + feedback + help + margins
+	maxContentLines := height - len(d.options) - 8
+	if maxContentLines < 3 {
+		maxContentLines = 3
+	}
+	if len(toolLines) > maxContentLines {
+		toolLines = toolLines[:maxContentLines-1]
+		toolLines = append(toolLines, d.styles.Subtle.Render("  ... (content truncated, approve to see full output)"))
+	}
+
 	// Render selectable options with ❯ indicator
 	optLines := make([]string, len(d.options))
 	for i, opt := range d.options {
