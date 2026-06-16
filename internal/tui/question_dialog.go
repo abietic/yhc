@@ -12,18 +12,30 @@ import (
 	"github.com/abietic/yhc/tools"
 )
 
-// QuestionDialog displays a question picker overlay for AskUserQuestion tool.
-// Shows questions with selectable options and an "Other" free-text option.
+// questionView tracks which view is active in the question dialog.
+type questionView int
+
+const (
+	viewQuestion questionView = iota
+	viewSubmit
+)
+
+// QuestionDialog displays a multi-question picker for AskUserQuestion.
+// Features a tab bar for navigating questions, a submit review screen,
+// and the ability to go back and change answers.
+// Mirrors AskUserQuestionPermissionRequest.tsx from the reference.
 type QuestionDialog struct {
 	visible    bool
 	questions  []tools.UserQuestion
 	answers    map[string]string
-	currentIdx int // current question index
-	optionIdx  int // selected option index within current question
+	currentIdx int          // current question/tab index
+	view       questionView // which view is active
+	optionIdx  int          // selected option index within current question
+	submitIdx  int          // selected option on submit screen (0=submit, 1=cancel)
 	otherText  string
 	inOther    bool // whether typing in "Other" text input
 	responseCh chan<- PermissionResponse
-	answerJSON string // formatted answers for the engine
+	answerJSON string
 	styles     Styles
 	width      int
 	height     int
@@ -42,8 +54,10 @@ func (d *QuestionDialog) Show(inputJSON string, responseCh chan<- PermissionResp
 	d.responseCh = responseCh
 	d.currentIdx = 0
 	d.optionIdx = 0
+	d.submitIdx = 0
 	d.otherText = ""
 	d.inOther = false
+	d.view = viewQuestion
 	d.answers = make(map[string]string)
 	d.answerJSON = ""
 
@@ -55,14 +69,17 @@ func (d *QuestionDialog) Show(inputJSON string, responseCh chan<- PermissionResp
 	}
 }
 
-// IsVisible returns whether the dialog is currently shown.
-func (d *QuestionDialog) IsVisible() bool {
-	return d.visible
-}
+func (d *QuestionDialog) IsVisible() bool { return d.visible }
 
-// AnswerJSON returns the formatted answer input to merge back as UpdatedInput.
-func (d *QuestionDialog) AnswerJSON() string {
-	return d.answerJSON
+func (d *QuestionDialog) AnswerJSON() string { return d.answerJSON }
+
+func (d *QuestionDialog) allAnswered() bool {
+	for _, q := range d.questions {
+		if _, ok := d.answers[q.Question]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // HandleKey processes key events.
@@ -72,12 +89,64 @@ func (d *QuestionDialog) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 		return true, nil
 	}
 
+	// Global: tab/arrow to navigate tabs
+	switch {
+	case key.Matches(msg, key.NewBinding(key.WithKeys("tab", "right"))):
+		if !d.inOther {
+			d.nextTab()
+			return false, nil
+		}
+	case key.Matches(msg, key.NewBinding(key.WithKeys("shift+tab", "left"))):
+		if !d.inOther {
+			d.prevTab()
+			return false, nil
+		}
+	}
+
+	if d.view == viewSubmit {
+		return d.handleSubmitKey(msg)
+	}
+
 	if d.inOther {
 		return d.handleOtherInput(msg)
 	}
 
+	return d.handleQuestionKey(msg)
+}
+
+func (d *QuestionDialog) nextTab() {
+	totalTabs := len(d.questions) + 1
+	d.currentIdx++
+	if d.currentIdx >= totalTabs {
+		d.currentIdx = 0
+	}
+	d.updateView()
+}
+
+func (d *QuestionDialog) prevTab() {
+	totalTabs := len(d.questions) + 1
+	d.currentIdx--
+	if d.currentIdx < 0 {
+		d.currentIdx = totalTabs - 1
+	}
+	d.updateView()
+}
+
+func (d *QuestionDialog) updateView() {
+	if d.currentIdx >= len(d.questions) {
+		d.view = viewSubmit
+		d.submitIdx = 0
+	} else {
+		d.view = viewQuestion
+		d.optionIdx = 0
+		d.otherText = ""
+		d.inOther = false
+	}
+}
+
+func (d *QuestionDialog) handleQuestionKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	q := d.questions[d.currentIdx]
-	numOptions := len(q.Options) + 1 // +1 for "Other"
+	numOptions := len(q.Options) + 2 // options + "Type something" + "Chat about this"
 
 	switch {
 	case key.Matches(msg, key.NewBinding(key.WithKeys("up", "k"))):
@@ -90,13 +159,26 @@ func (d *QuestionDialog) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 		}
 	case key.Matches(msg, key.NewBinding(key.WithKeys("enter"))):
 		if d.optionIdx < len(q.Options) {
-			// Selected a predefined option
 			d.answers[q.Question] = q.Options[d.optionIdx].Label
-			return d.advanceQuestion()
+			if d.currentIdx < len(d.questions)-1 {
+				d.currentIdx++
+				d.optionIdx = 0
+			} else {
+				d.currentIdx = len(d.questions) // go to submit
+				d.view = viewSubmit
+				d.submitIdx = 0
+			}
+			return false, nil
 		}
-		// Selected "Other"
-		d.inOther = true
-		d.otherText = ""
+		if d.optionIdx == len(q.Options) {
+			// "Type something"
+			d.inOther = true
+			d.otherText = ""
+			return false, nil
+		}
+		// "Chat about this" — reject with no feedback (user will type in chat)
+		d.respond(PermissionDeny)
+		return true, nil
 	case key.Matches(msg, key.NewBinding(key.WithKeys("esc"))):
 		d.respond(PermissionDeny)
 		return true, nil
@@ -110,17 +192,23 @@ func (d *QuestionDialog) handleOtherInput(msg tea.KeyMsg) (bool, tea.Cmd) {
 		if d.otherText != "" {
 			d.answers[d.questions[d.currentIdx].Question] = d.otherText
 			d.inOther = false
-			return d.advanceQuestion()
+			if d.currentIdx < len(d.questions)-1 {
+				d.currentIdx++
+				d.optionIdx = 0
+			} else {
+				d.currentIdx = len(d.questions)
+				d.view = viewSubmit
+				d.submitIdx = 0
+			}
 		}
 	case key.Matches(msg, key.NewBinding(key.WithKeys("esc"))):
 		d.inOther = false
-		return false, nil
 	case key.Matches(msg, key.NewBinding(key.WithKeys("backspace"))):
 		if len(d.otherText) > 0 {
 			d.otherText = d.otherText[:len(d.otherText)-1]
 		}
 	default:
-		if len(msg.String()) == 1 {
+		if msg.Type == tea.KeyRunes {
 			d.otherText += msg.String()
 		} else if msg.String() == " " {
 			d.otherText += " "
@@ -129,18 +217,30 @@ func (d *QuestionDialog) handleOtherInput(msg tea.KeyMsg) (bool, tea.Cmd) {
 	return false, nil
 }
 
-func (d *QuestionDialog) advanceQuestion() (bool, tea.Cmd) {
-	if d.currentIdx < len(d.questions)-1 {
-		d.currentIdx++
-		d.optionIdx = 0
-		d.otherText = ""
-		d.inOther = false
-		return false, nil
+func (d *QuestionDialog) handleSubmitKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+	switch {
+	case key.Matches(msg, key.NewBinding(key.WithKeys("up", "k"))):
+		if d.submitIdx > 0 {
+			d.submitIdx--
+		}
+	case key.Matches(msg, key.NewBinding(key.WithKeys("down", "j"))):
+		if d.submitIdx < 1 {
+			d.submitIdx++
+		}
+	case key.Matches(msg, key.NewBinding(key.WithKeys("enter"))):
+		if d.submitIdx == 0 && d.allAnswered() {
+			d.buildAnswerJSON()
+			d.respond(PermissionAllow)
+			return true, nil
+		}
+		// Cancel
+		d.respond(PermissionDeny)
+		return true, nil
+	case key.Matches(msg, key.NewBinding(key.WithKeys("esc"))):
+		d.respond(PermissionDeny)
+		return true, nil
 	}
-	// All questions answered — submit
-	d.buildAnswerJSON()
-	d.respond(PermissionAllow)
-	return true, nil
+	return false, nil
 }
 
 func (d *QuestionDialog) buildAnswerJSON() {
@@ -160,12 +260,11 @@ func (d *QuestionDialog) respond(resp PermissionResponse) {
 	d.visible = false
 }
 
-// ForceClose denies and closes the dialog.
 func (d *QuestionDialog) ForceClose() {
 	d.respond(PermissionDeny)
 }
 
-// Overlay renders the question dialog over the base view.
+// Overlay renders the question dialog as a full-width view.
 func (d *QuestionDialog) Overlay(base string, width, height int) string {
 	d.width = width
 	d.height = height
@@ -174,97 +273,183 @@ func (d *QuestionDialog) Overlay(base string, width, height int) string {
 		return base
 	}
 
-	dialogWidth := width - 4
-	if dialogWidth > 80 {
-		dialogWidth = 80
-	}
-	dialogHeight := height - 4
-	if dialogHeight > 30 {
-		dialogHeight = 30
+	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
+	contentWidth := width - 4
+
+	var lines []string
+
+	// Top separator
+	lines = append(lines, dim.Render(strings.Repeat("─", width)))
+
+	// Tab bar
+	lines = append(lines, d.renderTabBar())
+	lines = append(lines, "")
+
+	// Content area
+	if d.view == viewSubmit {
+		lines = append(lines, d.renderSubmitView(contentWidth)...)
+	} else {
+		lines = append(lines, d.renderQuestionView(contentWidth)...)
 	}
 
-	contentWidth := dialogWidth - 4
+	// Bottom separator + footer
+	lines = append(lines, dim.Render(strings.Repeat("─", width)))
+	if d.view == viewQuestion && d.currentIdx < len(d.questions) {
+		footer := "Enter to select · Tab/Arrow keys to navigate · Esc to cancel"
+		lines = append(lines, " "+dim.Render(footer))
+	}
+
+	result := strings.Join(lines, "\n")
+	resultLines := strings.Split(result, "\n")
+	for len(resultLines) < height {
+		resultLines = append(resultLines, "")
+	}
+	return strings.Join(resultLines[:height], "\n")
+}
+
+func (d *QuestionDialog) renderTabBar() string {
+	tabStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
+	activeTab := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("75"))
+	checkStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("86"))
+
+	var tabs []string
+	for i, q := range d.questions {
+		label := q.Header
+		if label == "" {
+			label = fmt.Sprintf("Q%d", i+1)
+		}
+
+		_, answered := d.answers[q.Question]
+		check := "☐"
+		if answered {
+			check = checkStyle.Render("☒")
+		}
+
+		if i == d.currentIdx && d.view == viewQuestion {
+			tabs = append(tabs, check+" "+activeTab.Render(label))
+		} else {
+			tabs = append(tabs, check+" "+tabStyle.Render(label))
+		}
+	}
+
+	// Submit tab
+	submitLabel := "Submit"
+	if d.view == viewSubmit {
+		tabs = append(tabs, checkStyle.Render("✔")+" "+activeTab.Render(submitLabel))
+	} else {
+		tabs = append(tabs, "✔"+" "+tabStyle.Render(submitLabel))
+	}
+
+	arrows := lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
+	return " " + arrows.Render("←") + "  " + strings.Join(tabs, "  ") + "  " + arrows.Render("→")
+}
+
+func (d *QuestionDialog) renderQuestionView(width int) []string {
 	q := d.questions[d.currentIdx]
+	bold := lipgloss.NewStyle().Bold(true)
+	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
+	selected := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("86"))
+	check := lipgloss.NewStyle().Foreground(lipgloss.Color("86"))
 
-	// Title with question counter
-	title := fmt.Sprintf("  Question %d/%d", d.currentIdx+1, len(d.questions))
-	titleRendered := lipgloss.NewStyle().
-		Bold(true).
-		Foreground(lipgloss.Color("75")).
-		Render(title)
+	var lines []string
 
-	// Header badge
-	var header string
-	if q.Header != "" {
-		header = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("243")).
-			Render("  [" + q.Header + "]")
+	// Question text
+	qLines := strings.Split(wrapText(q.Question, width-4), "\n")
+	for _, l := range qLines {
+		lines = append(lines, " "+bold.Render(l))
 	}
+	lines = append(lines, "")
 
-	// Question text (word-wrapped)
-	questionLines := strings.Split(wrapText(q.Question, contentWidth), "\n")
+	currentAnswer := d.answers[q.Question]
 
 	// Options
-	var optLines []string
 	for i, opt := range q.Options {
-		cursor := "  "
+		prefix := "  "
 		style := lipgloss.NewStyle()
 		if i == d.optionIdx && !d.inOther {
-			cursor = "> "
-			style = style.Bold(true).Foreground(lipgloss.Color("86"))
+			prefix = "❯ "
+			style = selected
 		}
-		label := style.Render(opt.Label)
-		optLines = append(optLines, cursor+label)
+
+		label := fmt.Sprintf("%d. %s", i+1, opt.Label)
+		if currentAnswer == opt.Label {
+			label += " " + check.Render("✔")
+		}
+		lines = append(lines, " "+prefix+style.Render(label))
+
 		if opt.Description != "" {
-			desc := lipgloss.NewStyle().Foreground(lipgloss.Color("243")).Render("    " + opt.Description)
-			optLines = append(optLines, desc)
+			lines = append(lines, "      "+dim.Render(opt.Description))
 		}
 	}
 
-	// "Other" option
-	otherCursor := "  "
+	// "Type something" option
+	otherIdx := len(q.Options)
+	otherPrefix := "  "
 	otherStyle := lipgloss.NewStyle()
-	if d.optionIdx == len(q.Options) && !d.inOther {
-		otherCursor = "> "
-		otherStyle = otherStyle.Bold(true).Foreground(lipgloss.Color("86"))
+	if d.optionIdx == otherIdx && !d.inOther {
+		otherPrefix = "❯ "
+		otherStyle = selected
 	}
-	optLines = append(optLines, otherCursor+otherStyle.Render("Other (type custom answer)"))
+	lines = append(lines, " "+otherPrefix+otherStyle.Render(fmt.Sprintf("%d. Type something.", otherIdx+1)))
 
-	// Other text input (if active)
+	// Other text input
 	if d.inOther {
 		inputStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("228"))
-		optLines = append(optLines, "")
-		optLines = append(optLines, "    "+inputStyle.Render(d.otherText+"_"))
+		lines = append(lines, "      "+inputStyle.Render(d.otherText+"▊"))
 	}
 
-	// Build content
-	var content strings.Builder
-	content.WriteString(titleRendered + "\n")
-	if header != "" {
-		content.WriteString(header + "\n")
+	// "Chat about this" option (below separator)
+	lines = append(lines, dim.Render(" "+strings.Repeat("─", width-2)))
+	chatIdx := otherIdx + 1
+	chatPrefix := "  "
+	chatStyle := lipgloss.NewStyle()
+	if d.optionIdx == chatIdx && !d.inOther {
+		chatPrefix = "❯ "
+		chatStyle = selected
 	}
-	content.WriteString(strings.Repeat("─", contentWidth) + "\n")
-	content.WriteString("\n")
-	for _, line := range questionLines {
-		content.WriteString("  " + line + "\n")
-	}
-	content.WriteString("\n")
-	for _, line := range optLines {
-		content.WriteString(line + "\n")
+	_ = chatIdx
+	lines = append(lines, " "+chatPrefix+chatStyle.Render(fmt.Sprintf("%d. Chat about this", otherIdx+2)))
+
+	return lines
+}
+
+func (d *QuestionDialog) renderSubmitView(width int) []string {
+	bold := lipgloss.NewStyle().Bold(true)
+	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
+	selected := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("86"))
+	answerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("75"))
+
+	var lines []string
+	lines = append(lines, " "+bold.Render("Review your answers"))
+	lines = append(lines, "")
+
+	for _, q := range d.questions {
+		qText := q.Question
+		if len(qText) > width-10 {
+			qText = qText[:width-13] + "..."
+		}
+		answer, ok := d.answers[q.Question]
+		if !ok {
+			answer = "(not answered)"
+		}
+		lines = append(lines, " "+dim.Render("● ")+bold.Render(qText))
+		lines = append(lines, "   → "+answerStyle.Render(answer))
 	}
 
-	// Footer
-	footerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
-	content.WriteString("\n")
-	content.WriteString(footerStyle.Render("  ↑↓ navigate • enter select • esc cancel"))
+	lines = append(lines, "")
+	lines = append(lines, " "+dim.Render("Ready to submit your answers?"))
+	lines = append(lines, "")
 
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("75")).
-		Padding(1, 2).
-		Width(dialogWidth).
-		MaxHeight(dialogHeight).
-		Render(content.String())
+	// Submit / Cancel options
+	for i, label := range []string{"Submit answers", "Cancel"} {
+		prefix := "  "
+		style := lipgloss.NewStyle()
+		if i == d.submitIdx {
+			prefix = "❯ "
+			style = selected
+		}
+		lines = append(lines, " "+prefix+style.Render(fmt.Sprintf("%d. %s", i+1, label)))
+	}
 
-	return placeOverlay(base, box, width, height)
+	return lines
 }
