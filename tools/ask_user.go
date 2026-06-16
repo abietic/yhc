@@ -93,13 +93,30 @@ func AskUserQuestionTool() ToolImpl {
 
 func executeAskUserQuestion(input string) (string, error) {
 	var params struct {
-		Questions []UserQuestion `json:"questions"`
+		Questions []UserQuestion    `json:"questions"`
+		Answers  map[string]string `json:"answers,omitempty"`
 	}
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
 		return "", fmt.Errorf("ask_user: invalid params: %w", err)
 	}
 	if len(params.Questions) == 0 {
 		return "", fmt.Errorf("ask_user: questions array is required and must not be empty")
+	}
+
+	// If answers are provided (from the interactive dialog), format as Q&A pairs.
+	if len(params.Answers) > 0 {
+		var result strings.Builder
+		for i, q := range params.Questions {
+			if i > 0 {
+				result.WriteString("\n")
+			}
+			answer := params.Answers[q.Question]
+			if answer == "" {
+				answer = "(no answer)"
+			}
+			fmt.Fprintf(&result, "%q = %q", q.Question, answer)
+		}
+		return result.String(), nil
 	}
 
 	var result strings.Builder
@@ -130,7 +147,7 @@ func executeAskUserQuestion(input string) (string, error) {
 			for j, opt := range q.Options {
 				fmt.Fprintf(&result, "  %d. %s", j+1, opt.Label)
 				if opt.Description != "" {
-					fmt.Fprintf(&result, " — %s", opt.Description)
+					fmt.Fprintf(&result, " \xe2\x80\x94 %s", opt.Description)
 				}
 				result.WriteString("\n")
 			}
