@@ -88,6 +88,21 @@ func (d *Driver) Start(ctx context.Context) error {
 		}
 	}()
 
+	// Drain emulator input responses (terminal query replies like OSC 10/11)
+	// and forward them back to the PTY so the application doesn't block.
+	go func() {
+		buf := make([]byte, 256)
+		for {
+			n, err := d.emu.emu.Read(buf)
+			if n > 0 {
+				d.ptmx.Write(buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
 	return nil
 }
 
