@@ -15,6 +15,7 @@ type ChatItem interface {
 	Render(width int, styles Styles) string
 	Finished() bool
 	Version() uint64 // monotonic mutation counter for cache invalidation
+	NoSelectPrefix() int // columns to exclude from selection (gutter, icons)
 }
 
 // renderCacheEntry holds a cached render result for one item.
@@ -57,11 +58,241 @@ type ChatView struct {
 
 	// Spinner count passed from app for tool animation
 	spinnerCount int
+
+	// Scroll animation state
+	scrollRemaining int // lines remaining to scroll in animation
 }
 
 // RenderedContent returns the last rendered view content for text extraction.
 func (c *ChatView) RenderedContent() string {
 	return c.viewCache
+}
+
+// ViewportTopRow returns the absolute row offset of the first visible line
+// in the full content. Used to convert viewport-relative coordinates to
+// absolute content coordinates for selection tracking across scrolls.
+func (c *ChatView) ViewportTopRow() int {
+	rw := c.renderWidth()
+	absRow := 0
+	for idx := 0; idx < c.offsetIdx && idx < len(c.items); idx++ {
+		entry := c.renderItem(c.items[idx], rw)
+		absRow += entry.height + 1 // +1 for gap between items
+	}
+	absRow += c.offsetLine
+	return absRow
+}
+
+// RenderAllLines renders all items into a flat line array for full-content
+// text extraction. This is used when the selection spans across scrolled
+// regions that are no longer visible in the viewport.
+func (c *ChatView) RenderAllLines() []string {
+	if len(c.items) == 0 {
+		return nil
+	}
+	rw := c.renderWidth()
+	var lines []string
+	for idx, item := range c.items {
+		entry := c.renderItem(item, rw)
+		lines = append(lines, entry.lines...)
+		if idx < len(c.items)-1 {
+			lines = append(lines, "") // gap
+		}
+	}
+	return lines
+}
+
+// Height returns the viewport height.
+func (c *ChatView) Height() int {
+	return c.height
+}
+
+// ViewportPosToItemPoint converts a viewport-relative (col, row) position
+// to an item-based coordinate. Returns nil if the position is outside content.
+func (c *ChatView) ViewportPosToItemPoint(col, row int) *selItemPoint {
+	if len(c.items) == 0 || row < 0 {
+		return nil
+	}
+	// Account for bottom-gravity padding at top of viewport.
+	contentH := c.visibleContentHeight()
+	if contentH < c.height {
+		row -= c.height - contentH
+		if row < 0 {
+			return nil // clicked on padding area
+		}
+	}
+	rw := c.renderWidth()
+	// Walk visible items from offsetIdx, accounting for offsetLine.
+	budget := row
+	for idx := c.offsetIdx; idx < len(c.items); idx++ {
+		entry := c.renderItem(c.items[idx], rw)
+		startLine := 0
+		if idx == c.offsetIdx {
+			startLine = c.offsetLine
+		}
+		avail := entry.height - startLine
+		if budget < avail {
+			lineInItem := startLine + budget
+			// Clamp col to line length
+			plain := ansi.Strip(entry.lines[lineInItem])
+			c := col
+			if c > len([]rune(plain)) {
+				c = len([]rune(plain))
+			}
+			if c < 0 {
+				c = 0
+			}
+			return &selItemPoint{itemIdx: idx, lineInItem: lineInItem, col: c}
+		}
+		budget -= avail
+		// Account for gap line between items
+		if idx < len(c.items)-1 {
+			if budget == 0 {
+				// On the gap line — attribute to end of current item
+				last := entry.height - 1
+				plain := ansi.Strip(entry.lines[last])
+				return &selItemPoint{itemIdx: idx, lineInItem: last, col: len([]rune(plain))}
+			}
+			budget--
+		}
+	}
+	// Past end — clamp to last item last line
+	if len(c.items) > 0 {
+		lastIdx := len(c.items) - 1
+		entry := c.renderItem(c.items[lastIdx], rw)
+		lastLine := entry.height - 1
+		plain := ansi.Strip(entry.lines[lastLine])
+		return &selItemPoint{itemIdx: lastIdx, lineInItem: lastLine, col: len([]rune(plain))}
+	}
+	return nil
+}
+
+// ItemPointToViewportRow converts an item-based coordinate to a viewport-relative
+// row. Returns negative if above viewport, >= height if below.
+func (c *ChatView) ItemPointToViewportRow(itemIdx, lineInItem int) int {
+	if itemIdx < c.offsetIdx {
+		return -1 // above viewport
+	}
+	rw := c.renderWidth()
+	row := 0
+	for idx := c.offsetIdx; idx <= itemIdx && idx < len(c.items); idx++ {
+		entry := c.renderItem(c.items[idx], rw)
+		startLine := 0
+		if idx == c.offsetIdx {
+			startLine = c.offsetLine
+		}
+		if idx == itemIdx {
+			row += lineInItem - startLine
+			break
+		}
+		row += entry.height - startLine + 1 // +1 for gap
+	}
+	// Account for bottom-gravity padding: when content is shorter than
+	// the viewport, empty lines are prepended (content shifts down).
+	contentHeight := c.visibleContentHeight()
+	if contentHeight < c.height {
+		row += c.height - contentHeight
+	}
+	return row
+}
+
+// visibleContentHeight returns the number of content lines visible from
+// the current scroll position (without padding).
+func (c *ChatView) visibleContentHeight() int {
+	rw := c.renderWidth()
+	total := 0
+	for idx := c.offsetIdx; idx < len(c.items); idx++ {
+		entry := c.renderItem(c.items[idx], rw)
+		startLine := 0
+		if idx == c.offsetIdx {
+			startLine = c.offsetLine
+		}
+		total += entry.height - startLine
+		if idx < len(c.items)-1 {
+			total++ // gap
+		}
+		if total >= c.height {
+			return c.height
+		}
+	}
+	return total
+}
+
+// GetItemLine returns a specific rendered line from an item.
+func (c *ChatView) GetItemLine(itemIdx, lineInItem int) string {
+	if itemIdx < 0 || itemIdx >= len(c.items) {
+		return ""
+	}
+	rw := c.renderWidth()
+	entry := c.renderItem(c.items[itemIdx], rw)
+	if lineInItem < 0 || lineInItem >= entry.height {
+		return ""
+	}
+	return entry.lines[lineInItem]
+}
+
+// RenderItemRange extracts text from the given item range, slicing at the
+// specified line/col boundaries.
+func (c *ChatView) RenderItemRange(startItem, startLine, startCol, endItem, endLine, endCol int) string {
+	if len(c.items) == 0 {
+		return ""
+	}
+	if startItem < 0 {
+		startItem = 0
+		startLine = 0
+		startCol = 0
+	}
+	if endItem >= len(c.items) {
+		endItem = len(c.items) - 1
+	}
+	rw := c.renderWidth()
+	var result strings.Builder
+	for idx := startItem; idx <= endItem; idx++ {
+		entry := c.renderItem(c.items[idx], rw)
+		nsp := c.items[idx].NoSelectPrefix()
+		fromLine := 0
+		if idx == startItem {
+			fromLine = startLine
+		}
+		toLine := entry.height - 1
+		if idx == endItem {
+			toLine = endLine
+		}
+		if fromLine < 0 {
+			fromLine = 0
+		}
+		if toLine >= entry.height {
+			toLine = entry.height - 1
+		}
+		for li := fromLine; li <= toLine; li++ {
+			plain := ansi.Strip(entry.lines[li])
+			runes := []rune(plain)
+			cs := nsp
+			ce := len(runes)
+			if idx == startItem && li == startLine {
+				cs = startCol
+				if cs < nsp {
+					cs = nsp
+				}
+			}
+			if idx == endItem && li == endLine {
+				ce = endCol
+			}
+			if cs < 0 {
+				cs = 0
+			}
+			if ce > len(runes) {
+				ce = len(runes)
+			}
+			if cs > ce {
+				cs = ce
+			}
+			if result.Len() > 0 {
+				result.WriteByte('\n')
+			}
+			result.WriteString(strings.TrimRight(string(runes[cs:ce]), " \t"))
+		}
+	}
+	return result.String()
 }
 
 func NewChatView() *ChatView {
@@ -503,6 +734,45 @@ func (c *ChatView) ScrollToBottom() {
 	c.viewDirty = true
 }
 
+// ScrollAnimated initiates an animated scroll over multiple frames.
+// Small scrolls (|n| <= 5) are applied immediately; larger ones animate.
+func (c *ChatView) ScrollAnimated(lines int) {
+	if lines > -6 && lines < 6 {
+		if lines > 0 {
+			c.ScrollDown(lines)
+		} else {
+			c.ScrollUp(-lines)
+		}
+		c.scrollRemaining = 0
+		return
+	}
+	c.scrollRemaining = lines
+}
+
+// AnimateStep advances the scroll animation by one frame step.
+// Returns true if animation is still in progress.
+func (c *ChatView) AnimateStep() bool {
+	if c.scrollRemaining == 0 {
+		return false
+	}
+	// Scroll a fraction per frame (ease-out feel: larger steps first)
+	step := c.scrollRemaining / 3
+	if step == 0 {
+		if c.scrollRemaining > 0 {
+			step = 1
+		} else {
+			step = -1
+		}
+	}
+	if step > 0 {
+		c.ScrollDown(step)
+	} else {
+		c.ScrollUp(-step)
+	}
+	c.scrollRemaining -= step
+	return c.scrollRemaining != 0
+}
+
 // ScrollToItem scrolls the view so that the item at the given index is visible.
 func (c *ChatView) ScrollToItem(idx int) {
 	if idx < 0 || idx >= len(c.items) {
@@ -633,10 +903,10 @@ func (c *ChatView) renderWidth() int {
 func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 	entry, ok := c.renderCache[item]
 	if ok && entry.frozen {
-		if entry.width == width && entry.version == item.Version() {
-			return entry // permanent cache hit until explicit version invalidation
+		if intAbs(entry.width-width) <= 2 && entry.version == item.Version() {
+			return entry // permanent cache hit — tolerate ±2 width jitter
 		}
-		// Width or explicit version changed — must re-render even frozen items.
+		// Width changed beyond tolerance or explicit version changed — must re-render even frozen items.
 	}
 
 	// When user has scrolled away, use stale cache for streaming items.
@@ -1345,3 +1615,15 @@ func wrapText(s string, width int) string {
 	}
 	return result.String()
 }
+
+// NoSelectPrefix implementations — tool messages exclude the 5-char gutter.
+func (m *UserMessage) NoSelectPrefix() int           { return 0 }
+func (m *ThinkingMessage) NoSelectPrefix() int       { return 0 }
+func (m *AssistantMessage) NoSelectPrefix() int      { return 0 }
+func (m *SystemMessage) NoSelectPrefix() int         { return 0 }
+func (m *CompactBoundaryMessage) NoSelectPrefix() int { return 0 }
+func (m *InterruptionMessage) NoSelectPrefix() int   { return 0 }
+func (m *CompactSummaryMessage) NoSelectPrefix() int { return 0 }
+func (m *HelpMessage) NoSelectPrefix() int           { return 0 }
+func (m *ToolGroupMessage) NoSelectPrefix() int      { return 5 }
+func (m *ToolMessage) NoSelectPrefix() int           { return 5 }
