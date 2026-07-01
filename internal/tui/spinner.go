@@ -35,6 +35,14 @@ func spinnerTick() tea.Cmd {
 	})
 }
 
+
+type scrollAnimTickMsg struct{}
+
+func scrollAnimTick() tea.Cmd {
+	return tea.Tick(50*time.Millisecond, func(time.Time) tea.Msg {
+		return scrollAnimTickMsg{}
+	})
+}
 // spinnerFrame returns the current frame based on a counter.
 func spinnerFrame(counter int) string {
 	n := len(spinnerFrames)
