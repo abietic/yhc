@@ -172,6 +172,7 @@ type App struct {
 	fullscreen      bool
 	mouseEnabled    bool
 	selection       *Selection
+	dialogStack     DialogStack
 	reducedMotion   bool
 	welcomeGreeting string
 	welcomeTip      string
@@ -215,13 +216,18 @@ func New(cfg Config) *App {
 	km := defaultKeyMap()
 
 	ta := textarea.New()
-	ta.Placeholder = "> Ask anything..."
+	ta.Placeholder = "Ask anything..."
 	ta.ShowLineNumbers = false
 	ta.CharLimit = 0
 	ta.SetWidth(80)
 	ta.SetHeight(1)
 	ta.Focus()
-	ta.Prompt = ""
+	ta.SetPromptFunc(2, func(lineIdx int) string {
+		if lineIdx == 0 {
+			return "❯ "
+		}
+		return "  "
+	})
 	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
 	ta.BlurredStyle.CursorLine = lipgloss.NewStyle()
 
@@ -427,6 +433,8 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 			}
 		case <-ctx.Done():
 			return false, "context canceled"
+		case <-time.After(5 * time.Minute):
+			return false, "permission request timed out"
 		}
 	}
 }
@@ -471,14 +479,74 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 
-		// Text selection: handle drag events for copy-on-select.
-		if a.selection.HandleMouse(msg) {
-			// On drag finish, copy selected text to clipboard.
+		// Expand view: handle selection and scroll
+		if a.state == StateExpand {
+			switch msg.Button {
+			case tea.MouseButtonWheelUp:
+				a.expandOffset -= 3
+				if a.expandOffset < 0 {
+					a.expandOffset = 0
+				}
+			case tea.MouseButtonWheelDown:
+				a.expandOffset += 3
+				max := len(a.expandLines) - a.height + 4
+				if max < 0 {
+					max = 0
+				}
+				if a.expandOffset > max {
+					a.expandOffset = max
+				}
+			default:
+				// Selection in expand view
+				absY := msg.Y + a.expandOffset
+				if a.selection.HandleExpandMouse(msg, msg.X, absY, a.expandLines) {
+					if !a.selection.isDragging && a.selection.HasExpandSelection() {
+						text := a.selection.ExtractExpandText(a.expandLines)
+						if text != "" {
+							CopyToClipboard(text)
+							a.showToast("Copied to clipboard")
+						}
+					}
+				}
+			}
+			return a, nil
+		}
+
+		// Compute the Y offset of the chat area from terminal top.
+		chatTopOffset := a.layout.headerHeight
+		if a.state == StateSearch {
+			chatTopOffset++
+		}
+		if a.state == StateMessageSelect {
+			chatTopOffset++
+		}
+
+		// Adjust mouse coordinates to be relative to chat viewport.
+		chatX := msg.X
+		chatY := msg.Y - chatTopOffset - 1
+
+		// Edge-scroll during drag: auto-scroll when dragging near/beyond edges.
+		if a.selection.IsDragging() && msg.Action == tea.MouseActionMotion {
+			if chatY <= 0 {
+				a.chat.ScrollUp(1)
+				a.selection.UpdateFocusForEdgeScroll(chatX, 0, a.chat)
+			} else if chatY >= a.layout.chatHeight-1 {
+				a.chat.ScrollDown(1)
+				a.selection.UpdateFocusForEdgeScroll(chatX, a.layout.chatHeight-1, a.chat)
+			} else {
+				a.selection.updateForChat(chatX, chatY, a.chat)
+			}
+			return a, nil
+		}
+
+		// Text selection: handle drag/multi-click events for copy-on-select.
+		if a.selection.HandleMouseForChat(msg, chatX, chatY, a.chat) {
+			// On drag finish or multi-click selection, copy selected text.
 			if !a.selection.isDragging && a.selection.HasSelection() {
-				screenLines := strings.Split(a.chat.RenderedContent(), "\n")
-				text := a.selection.ExtractText(screenLines)
+				text := a.selection.ExtractTextFromChat(a.chat)
 				if text != "" {
 					CopyToClipboard(text)
+					a.showToast("Copied to clipboard")
 				}
 			}
 			return a, nil
@@ -597,6 +665,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.streamingCtx.Tick()
 			a.thinkingInd.Tick()
 			// Check permission prompt timeout
+			// Advance scroll animation if active
+			a.chat.AnimateStep()
 			if a.permQueue.IsActive() {
 				if a.permQueue.Prompt().Tick() {
 					// Timeout expired — advance queue
@@ -606,6 +676,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			return a, spinnerTick()
+		}
+		return a, nil
+
+	case scrollAnimTickMsg:
+		if a.chat.AnimateStep() {
+			return a, scrollAnimTick()
 		}
 		return a, nil
 
@@ -671,15 +747,16 @@ func (a *App) View() string {
 
 	if a.state == StateExpand { //nolint:staticcheck
 		// Dedicated expand view — full screen scrollable content
-		sections = append(sections, a.renderExpandView())
+		expandRendered := a.renderExpandView()
+		if a.selection.HasExpandSelection() {
+			expandRendered = a.applyExpandHighlight(expandRendered)
+		}
+		sections = append(sections, expandRendered)
 	} else if a.state == StateTaskPanel {
 		// Dedicated task panel — full screen scrollable task list
 		sections = append(sections, a.renderTaskPanel())
 	} else {
-		// Header line: product name · model · cwd
-		sections = append(sections, a.renderHeader())
-
-		// Search bar (when active, renders between header and chat)
+		// Search bar (when active, renders above chat)
 		if a.state == StateSearch {
 			sections = append(sections, a.search.Render(a.layout.width))
 		}
@@ -687,8 +764,12 @@ func (a *App) View() string {
 		if a.state == StateMessageSelect {
 			sections = append(sections, a.msgSelector.RenderHintBar(a.layout.width))
 		}
-		// Chat area
-		sections = append(sections, a.chat.Render(a.layout.width, a.layout.chatHeight))
+		// Chat area with selection highlight overlay.
+		chatRendered := a.chat.Render(a.layout.width, a.layout.chatHeight)
+		if a.selection.HasSelection() {
+			chatRendered = a.applyViewportHighlight(chatRendered)
+		}
+		sections = append(sections, chatRendered)
 
 		// Spinner line between chat and editor (reference: SpinnerWithVerb above input)
 		if spinnerLine := a.renderSpinner(); spinnerLine != "" {
@@ -700,15 +781,18 @@ func (a *App) View() string {
 			sections = append(sections, taskTree)
 		}
 
-		// Command/file hints above editor (reference: suggestions overlay above input)
-		if hints := a.renderHintSection(); hints != "" {
-			sections = append(sections, hints)
+		// When scrolled up into history, hide the editor to maximize
+		// message viewing area (like popular agent TUIs).
+		if a.chat.follow {
+			// Command/file hints above editor
+			if hints := a.renderHintSection(); hints != "" {
+				sections = append(sections, hints)
+			}
+			// Editor (bordered input box)
+			sections = append(sections, a.renderEditor())
 		}
 
-		// Editor (bordered input box)
-		sections = append(sections, a.renderEditor())
-
-		// Status bar
+		// Status bar (always visible)
 		sections = append(sections, a.renderStatus())
 	}
 
@@ -1053,7 +1137,7 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		case "!", "$":
 			a.inputMode = InputShell
 			a.textarea.SetValue("")
-			a.textarea.Prompt = "" // prompt rendered externally in renderEditor()
+			a.setEditorPrompt("❯")
 			a.updateCommandHints()
 			return nil
 		case "?":
@@ -1064,7 +1148,7 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 	switch {
 	case msg.String() == "esc" && (a.inputMode == InputCommand || a.inputMode == InputShell):
 		a.textarea.Reset()
-		a.textarea.Prompt = ""
+		a.setEditorPrompt("❯")
 		a.inputMode = InputNormal
 		a.commandHints = nil
 		a.commandHintIdx = -1
@@ -1073,7 +1157,11 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 
 	case msg.String() == "esc" && a.inputMode == InputNormal:
-		// Normal mode: escape clears input (reference behavior)
+		// Clear selection first, then clear input.
+		if a.selection.HasSelection() {
+			a.selection.Clear()
+			return nil
+		}
 		if a.textarea.Value() != "" {
 			a.textarea.Reset()
 			return nil
@@ -1082,7 +1170,7 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 
 	case msg.String() == "backspace" && a.inputMode == InputShell && a.textarea.Value() == "":
 		a.textarea.Reset()
-		a.textarea.Prompt = ""
+		a.setEditorPrompt("❯")
 		a.inputMode = InputNormal
 		return nil
 
@@ -1172,10 +1260,26 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		a.navigateHistory(1)
 		return nil
 
+	case msg.String() == "shift+up":
+		if a.selection.HasSelection() {
+			a.selection.ExtendUp(a.chat)
+			return nil
+		}
+
+	case msg.String() == "shift+down":
+		if a.selection.HasSelection() {
+			a.selection.ExtendDown(a.chat)
+			return nil
+		}
+
 	case msg.String() == "up":
-		// Up arrow: navigate history when cursor is on the first line
-		// (can't move up further) or already browsing history.
-		if a.textarea.Line() == 0 || a.historyIdx < len(a.history) {
+		// Up arrow: first try to move within wrapped lines or between logical
+		// lines. Only navigate history when the cursor is on the very first
+		// display row (first logical line, first wrapped sub-line) or already
+		// browsing history.
+		li := a.textarea.LineInfo()
+		atTopDisplay := a.textarea.Line() == 0 && li.RowOffset == 0
+		if atTopDisplay || a.historyIdx < len(a.history) {
 			a.navigateHistory(-1)
 		} else {
 			var cmd tea.Cmd
@@ -1185,14 +1289,19 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 
 	case msg.String() == "down":
-		// Down arrow: navigate history when browsing, or pass to textarea
-		// for cursor movement when not on the last line.
+		// Down arrow: first try to move within wrapped lines or between
+		// logical lines. Only navigate history when browsing, or do nothing
+		// when the cursor is on the very last display row.
 		if a.historyIdx < len(a.history) {
 			a.navigateHistory(1)
-		} else if a.textarea.Line() < a.textarea.LineCount()-1 {
-			var cmd tea.Cmd
-			a.textarea, cmd = a.textarea.Update(msg)
-			return cmd
+		} else {
+			li := a.textarea.LineInfo()
+			atBottomDisplay := a.textarea.Line() == a.textarea.LineCount()-1 && li.RowOffset >= li.Height-1
+			if !atBottomDisplay {
+				var cmd tea.Cmd
+				a.textarea, cmd = a.textarea.Update(msg)
+				return cmd
+			}
 		}
 		return nil
 
@@ -1204,12 +1313,28 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		a.chat.ScrollDown(a.layout.chatHeight)
 		return nil
 
+	case key.Matches(msg, a.keyMap.HalfPageUp):
+		a.chat.ScrollUp(a.layout.chatHeight / 2)
+		return nil
+
+	case msg.String() == "y":
+		// Keyboard copy: copy current selection to clipboard (only when selection exists).
+		if a.selection.HasSelection() {
+			selected := a.selection.ExtractTextFromChat(a.chat)
+			if selected != "" {
+				CopyToClipboard(selected)
+				a.selection.Clear()
+				a.showToast("Selection copied")
+			}
+			return nil
+		}
+
 	case key.Matches(msg, a.keyMap.Home):
 		a.chat.ScrollToTop()
 		return nil
 
 	case key.Matches(msg, a.keyMap.End):
-		a.chat.ScrollToBottom()
+		a.chat.ResetFollow()
 		return nil
 
 	case msg.Type == tea.KeyCtrlO:
@@ -1722,8 +1847,32 @@ func (a *App) navigateHistory(direction int) {
 	}
 }
 
+// setEditorPrompt updates the textarea prompt character, showing it only
+// on the first display line with blank indent on continuation lines.
+func (a *App) setEditorPrompt(char string) {
+	a.textarea.SetPromptFunc(2, func(lineIdx int) string {
+		if lineIdx == 0 {
+			return char + " "
+		}
+		return "  "
+	})
+}
+
 func (a *App) updateLayout() {
-	lines := strings.Count(a.textarea.Value(), "\n") + 1
+	// Compute the editor width (border takes 2 chars on each side).
+	editorWidth := a.layout.width - 4
+	if editorWidth < 20 {
+		editorWidth = 20
+	}
+	a.textarea.SetWidth(editorWidth)
+	// Count visual lines using word-wrap simulation that matches the
+	// textarea's internal wrapping. The effective content width is
+	// editorWidth minus the prompt ("❯ " = 2 chars).
+	contentWidth := editorWidth - 2
+	if contentWidth < 10 {
+		contentWidth = 10
+	}
+	lines := countVisualLines(a.textarea.Value(), contentWidth)
 	hintLines := 0
 	if a.inputMode == InputCommand && len(a.commandHints) > 0 {
 		hintLines = len(a.commandHints)
@@ -1735,16 +1884,27 @@ func (a *App) updateLayout() {
 			hintLines += 2 // ↑ and ↓ indicators
 		}
 	}
-	a.layout = calculateLayout(a.width, a.height, lines, hintLines, a.running)
+	editorVisible := a.chat.follow
+	a.layout = calculateLayout(a.width, a.height, lines, hintLines, a.running, editorVisible)
 
 	// Resize components
 	// Border takes 2 chars on each side (border + padding)
-	editorWidth := a.layout.width - 4
+	editorWidth = a.layout.width - 4
 	if editorWidth < 20 {
 		editorWidth = 20
 	}
 	a.textarea.SetWidth(editorWidth)
-	a.textarea.SetHeight(a.layout.editorHeight - 2) // -2 for border top/bottom
+	newHeight := a.layout.editorHeight - 2 // -2 for border top/bottom
+	oldHeight := a.textarea.Height()
+	a.textarea.SetHeight(newHeight)
+	if newHeight > oldHeight {
+		// Height increased. Reset viewport to show all content from top.
+		// SetValue resets internal viewport offset to 0 and places cursor
+		// at the end, then repositionView ensures cursor stays visible.
+		val := a.textarea.Value()
+		a.textarea.SetValue(val)
+	}
+	a.textarea, _ = a.textarea.Update(nil)
 	a.chat.SetSize(a.layout.width, a.layout.chatHeight)
 }
 
@@ -1753,86 +1913,107 @@ func (a *App) updateLayout() {
 // Version is set at build time via -ldflags. Falls back to "dev".
 var Version = "dev"
 
-func (a *App) renderHeader() string {
-	// Reference CondensedLogo: multi-line layout with mascot on left:
-	//   [icon] Eino Agent v1.2.3
-	//          model · [MODE]
-	//          ~/path/to/cwd
-
-	title := a.styles.Header.Render("Eino Agent")
-	ver := a.styles.Dim.Render(" v" + getVersion())
-
-	// Model line with optional effort suffix and mode indicator
-	var modelLine string
-	if a.model != "" {
-		modelLine = a.model
+// applyViewportHighlight applies visual reverse-video highlighting to the
+// rendered chat output for the portion of the selection that is visible
+// in the current viewport. Uses item-based coordinates from Selection.
+func (a *App) applyViewportHighlight(rendered string) string {
+	if !a.selection.HasSelection() {
+		return rendered
 	}
-	effortSuffix := a.effortSuffix()
-	if effortSuffix != "" {
-		modelLine += " " + effortSuffix
+	startRow, _, endRow, _, ok := a.selection.GetViewportHighlightRange(a.chat)
+	if !ok {
+		return rendered
+	}
+	lines := strings.Split(rendered, "\n")
+	for row := startRow; row <= endRow && row < len(lines); row++ {
+		if row < 0 {
+			continue
+		}
+		// Use \x1b[7m (reverse) and \x1b[27m (disable reverse only) to avoid
+		// resetting all terminal attributes which causes white background bleed.
+		lines[row] = "\x1b[7m" + lines[row] + "\x1b[27m"
+	}
+	return strings.Join(lines, "\n")
+}
+
+// applyExpandHighlight applies selection highlighting to the expand view.
+func (a *App) applyExpandHighlight(rendered string) string {
+	if !a.selection.HasExpandSelection() {
+		return rendered
+	}
+	sr, _, er, _ := a.selection.GetExpandBounds()
+	// Translate to viewport-relative.
+	sr -= a.expandOffset
+	er -= a.expandOffset
+	viewH := a.height - 2
+	if er < 0 || sr >= viewH {
+		return rendered
+	}
+	if sr < 0 {
+		sr = 0
+	}
+	if er >= viewH {
+		er = viewH - 1
+	}
+	lines := strings.Split(rendered, "\n")
+	for row := sr; row <= er && row < len(lines); row++ {
+		if row < 0 {
+			continue
+		}
+		lines[row] = "\x1b[7m" + lines[row] + "\x1b[27m"
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (a *App) renderHeader() string {
+	// Single-line condensed header: title · model · mode · cwd
+	title := a.styles.Header.Render("Eino Agent")
+
+	var parts []string
+	parts = append(parts, title)
+
+	if a.model != "" {
+		modelStr := a.model
+		effortSuffix := a.effortSuffix()
+		if effortSuffix != "" {
+			modelStr += " " + effortSuffix
+		}
+		parts = append(parts, a.styles.Dim.Render(modelStr))
 	}
 
 	// Mode indicator
 	permMode := a.permissionMode()
 	switch {
 	case a.inputMode == InputShell:
-		modelLine += " " + lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E4B35C")).Render("[SHELL]")
+		parts = append(parts, lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E4B35C")).Render("[SHELL]"))
 	case permMode == permission.ModePlan:
-		modelLine += " " + lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#B1B9F9")).Render("[PLAN]")
+		parts = append(parts, lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#B1B9F9")).Render("[PLAN]"))
 	case permMode == permission.ModeBypassPermissions:
-		modelLine += " " + lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ED6971")).Render("[YOLO]")
+		parts = append(parts, lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ED6971")).Render("[YOLO]"))
 	}
 
-	// CWD with ~ abbreviation
-	var cwdLine string
+	// CWD
 	if dir := a.cwd(); dir != "" {
 		home, _ := os.UserHomeDir()
 		if home != "" && strings.HasPrefix(dir, home) {
 			dir = "~" + dir[len(home):]
 		}
-		cwdLine = dir
+		maxW := a.layout.width / 3
+		if len(dir) > maxW && maxW > 5 {
+			dir = "..." + dir[len(dir)-maxW+3:]
+		}
+		parts = append(parts, a.styles.Dim.Render(dir))
 	}
 
-	// Build the reference CondensedLogo footprint with the shared 9x3 Clawd.
-	icon := renderMascotStyled(PoseDefault, a.styles.ClawdBody, a.styles.ClawdFill)
-	headerWidth := a.layout.width
-	if headerWidth <= 0 {
-		headerWidth = 80
-	}
-	textWidth := headerWidth - MascotWidth - 1
-	if textWidth < 10 {
-		textWidth = 10
-	}
-	modelLine = truncateDisplay(modelLine, textWidth)
-	cwdLine = truncatePathDisplay(cwdLine, textWidth)
-
-	// Line 1: icon row1 + title + version
-	line1 := icon[0] + " " + title + ver
-	// Line 2: icon row2 + model info (dim)
-	line2 := icon[1] + " " + a.styles.Dim.Render(modelLine)
-	// Line 3: feet + cwd (dim)
-	line3 := icon[2] + " " + a.styles.Dim.Render(cwdLine)
-
-	return line1 + "\n" + line2 + "\n" + line3
+	return strings.Join(parts, " · ")
 }
 
 func (a *App) renderEditor() string {
 	multiline := NewMultilineState()
 	multiline.Update(a.textarea.Value())
 
-	// Prompt character: ❯ in normal/command mode, $ in shell mode
-	// Dims when model is running (reference behavior)
-	promptChar := "❯"
-	promptStyle := a.styles.EditorPrompt
-	if a.inputMode == InputShell {
-		promptChar = "$"
-	}
-	if a.running {
-		promptStyle = a.styles.Subtle
-	}
-	prompt := promptStyle.Render(promptChar)
 	content := a.textarea.View()
-	inner := prompt + " " + content
+	inner := content
 
 	// Multiline indicator: show line count when input spans multiple lines
 	if lineInd := multiline.RenderLineIndicator(a.styles); lineInd != "" {
@@ -1899,6 +2080,18 @@ func (a *App) renderStatus() string {
 		left = "  " + toast
 	}
 	right := "⬡ " + a.model
+	// Append CWD
+	if dir := a.cwd(); dir != "" {
+		home, _ := os.UserHomeDir()
+		if home != "" && strings.HasPrefix(dir, home) {
+			dir = "~" + dir[len(home):]
+		}
+		// Truncate long paths
+		if len(dir) > 25 {
+			dir = "..." + dir[len(dir)-22:]
+		}
+		right += " · " + a.styles.Dim.Render(dir)
+	}
 	// Append session elapsed time
 	if elapsed := a.sessionElapsed(); elapsed != "" {
 		right += " · " + a.styles.Dim.Render(elapsed)
@@ -2515,7 +2708,7 @@ func (a *App) syncInputModeFromText() {
 		// via esc or backspace-when-empty.
 		if a.inputMode != InputShell {
 			a.inputMode = InputNormal
-			a.textarea.Prompt = ""
+			a.setEditorPrompt("❯")
 		}
 		a.commandHints = nil
 		a.commandHintIdx = -1
@@ -2826,7 +3019,7 @@ func (a *App) clearInputAfterSubmit() {
 	a.draft = ""
 	_ = saveHistoryEntry(strings.TrimSpace(a.textarea.Value()))
 	a.textarea.Reset()
-	a.textarea.Prompt = ""
+	a.setEditorPrompt("❯")
 	a.inputMode = InputNormal
 	a.commandHints = nil
 	a.commandHintIdx = -1
