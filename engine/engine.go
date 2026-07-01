@@ -321,7 +321,7 @@ func (e *QueryEngine) SubmitMessage(
 	ctx context.Context,
 	prompt string,
 ) (<-chan QueryEvent, Terminal) {
-	events := make(chan QueryEvent, 32)
+	events := make(chan QueryEvent, 256)
 
 	// Process input through the pipeline (slash commands, overrides, budget).
 	processed := e.processUserInput(prompt)
