@@ -20,19 +20,6 @@ func updateAppSilent(app *App, msg tea.Msg) {
 	app.Update(msg)
 }
 
-func typeText(app *App, text string) {
-	for _, r := range text {
-		app.textarea.SetValue(app.textarea.Value() + string(r))
-	}
-	app.updateLayout()
-}
-
-func getEditorVisibleLines(app *App) int {
-	// Get the actual rendered editor and count visible content lines
-	view := app.textarea.View()
-	return strings.Count(view, "\n") + 1
-}
-
 func TestInputAreaInitialHeight(t *testing.T) {
 	app := newTestApp(80, 40)
 

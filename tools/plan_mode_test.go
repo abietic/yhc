@@ -250,17 +250,18 @@ func TestExitPlanModeTeammateNoPlan(t *testing.T) {
 }
 
 func TestExitPlanModeHasTaskToolHint(t *testing.T) {
-	dir := t.TempDir()
-	_ = os.Chdir(dir)
+	t.Setenv("HOME", t.TempDir())
 
-	_ = SavePlan(dir, "", "## Plan\n\nMulti-step work")
+	sessionID := fmt.Sprintf("test-task-hint-%d", os.Getpid())
+	_ = SavePlan(sessionID, "", "## Plan\n\nMulti-step work")
+	defer os.Remove(GetPlanFilePath(sessionID, ""))
 
 	// Initialize default registry with tools so hasToolInRegistry works
 	r := NewRegistry()
 	RegisterDefaults(r)
 
 	tool := ExitPlanModeTool()
-	result, err := tool.ExecuteCtx(context.Background(), "{}")
+	result, err := tool.ExecuteCtx(WithSessionID(context.Background(), sessionID), "{}")
 	if err != nil {
 		t.Fatal(err)
 		return

@@ -14,7 +14,7 @@ import (
 type ChatItem interface {
 	Render(width int, styles Styles) string
 	Finished() bool
-	Version() uint64 // monotonic mutation counter for cache invalidation
+	Version() uint64     // monotonic mutation counter for cache invalidation
 	NoSelectPrefix() int // columns to exclude from selection (gutter, icons)
 }
 
@@ -106,9 +106,9 @@ func (c *ChatView) Height() int {
 	return c.height
 }
 
-// ViewportPosToItemPoint converts a viewport-relative (col, row) position
+// viewportPosToItemPoint converts a viewport-relative (col, row) position
 // to an item-based coordinate. Returns nil if the position is outside content.
-func (c *ChatView) ViewportPosToItemPoint(col, row int) *selItemPoint {
+func (c *ChatView) viewportPosToItemPoint(col, row int) *selItemPoint {
 	if len(c.items) == 0 || row < 0 {
 		return nil
 	}
@@ -1617,13 +1617,13 @@ func wrapText(s string, width int) string {
 }
 
 // NoSelectPrefix implementations — tool messages exclude the 5-char gutter.
-func (m *UserMessage) NoSelectPrefix() int           { return 0 }
-func (m *ThinkingMessage) NoSelectPrefix() int       { return 0 }
-func (m *AssistantMessage) NoSelectPrefix() int      { return 0 }
-func (m *SystemMessage) NoSelectPrefix() int         { return 0 }
+func (m *UserMessage) NoSelectPrefix() int            { return 0 }
+func (m *ThinkingMessage) NoSelectPrefix() int        { return 0 }
+func (m *AssistantMessage) NoSelectPrefix() int       { return 0 }
+func (m *SystemMessage) NoSelectPrefix() int          { return 0 }
 func (m *CompactBoundaryMessage) NoSelectPrefix() int { return 0 }
-func (m *InterruptionMessage) NoSelectPrefix() int   { return 0 }
-func (m *CompactSummaryMessage) NoSelectPrefix() int { return 0 }
-func (m *HelpMessage) NoSelectPrefix() int           { return 0 }
-func (m *ToolGroupMessage) NoSelectPrefix() int      { return 5 }
-func (m *ToolMessage) NoSelectPrefix() int           { return 5 }
+func (m *InterruptionMessage) NoSelectPrefix() int    { return 0 }
+func (m *CompactSummaryMessage) NoSelectPrefix() int  { return 0 }
+func (m *HelpMessage) NoSelectPrefix() int            { return 0 }
+func (m *ToolGroupMessage) NoSelectPrefix() int       { return 5 }
+func (m *ToolMessage) NoSelectPrefix() int            { return 5 }

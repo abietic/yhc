@@ -192,11 +192,12 @@ func (a *BridgeAdapter) handleToolComplete(event EngineEvent) {
 // handleTokenUsage updates cumulative token counters atomically.
 func (a *BridgeAdapter) handleTokenUsage(event EngineEvent) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
+
 	a.inputTokens += event.InputTokens
 	a.outputTokens += event.OutputTokens
 	input := a.inputTokens
 	output := a.outputTokens
-	a.mu.Unlock()
 
 	a.store.Update(map[StateField]any{
 		FieldInputTokens:  input,

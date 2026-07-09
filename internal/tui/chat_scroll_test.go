@@ -135,7 +135,7 @@ func TestSelectionSurvivesScroll(t *testing.T) {
 
 	// Start a selection at item 2 (known to be visible after scroll to top)
 	s := &Selection{}
-	pt := chat.ViewportPosToItemPoint(3, 2)
+	pt := chat.viewportPosToItemPoint(3, 2)
 	if pt == nil {
 		t.Fatal("expected valid point")
 	}
@@ -155,7 +155,7 @@ func TestSelectionSurvivesScroll(t *testing.T) {
 	if !s.HasSelection() {
 		t.Error("selection should survive scrolling")
 	}
-	start, _ := s.GetItemBounds()
+	start, _ := s.getItemBounds()
 	if start.itemIdx != pt.itemIdx {
 		t.Errorf("anchor itemIdx changed after scroll: got %d, want %d", start.itemIdx, pt.itemIdx)
 	}

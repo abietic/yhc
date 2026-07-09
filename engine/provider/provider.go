@@ -55,6 +55,9 @@ func NewChatModel(ctx context.Context, cfg Config) (model.BaseChatModel, error) 
 	if cfg.Model == "" {
 		cfg.Model = os.Getenv("PROV_MODEL")
 	}
+	if cfg.BaseURL == "" {
+		cfg.BaseURL = os.Getenv("PROV_BASE_URL")
+	}
 
 	am, err := newAgenticModel(ctx, cfg)
 	if err != nil {
@@ -84,14 +87,21 @@ func newAgenticModel(ctx context.Context, cfg Config) (model.AgenticModel, error
 
 func newAgenticDeepSeek(ctx context.Context, cfg Config) (model.AgenticModel, error) {
 	if cfg.APIKey == "" {
-		return nil, fmt.Errorf("API key required for Agentic DeepSeek. Set PROV_API_KEY env var")
+		cfg.APIKey = os.Getenv("DEEPSEEK_API_KEY")
+	}
+	if cfg.APIKey == "" {
+		return nil, fmt.Errorf("API key required for Agentic DeepSeek. Set PROV_API_KEY or DEEPSEEK_API_KEY env var")
 	}
 	if cfg.Model == "" {
 		cfg.Model = "deepseek-chat"
 	}
+	if cfg.BaseURL == "" {
+		cfg.BaseURL = os.Getenv("DEEPSEEK_BASE_URL")
+	}
 	return agenticdeepseek.New(ctx, &agenticdeepseek.Config{
-		APIKey: cfg.APIKey,
-		Model:  cfg.Model,
+		BaseURL: cfg.BaseURL,
+		APIKey:  cfg.APIKey,
+		Model:   cfg.Model,
 	})
 }
 
@@ -138,14 +148,21 @@ func newAgenticGemini(ctx context.Context, cfg Config) (model.AgenticModel, erro
 
 func newAgenticOpenAI(ctx context.Context, cfg Config) (model.AgenticModel, error) {
 	if cfg.APIKey == "" {
-		return nil, fmt.Errorf("API key required for Agentic OpenAI. Set PROV_API_KEY env var")
+		cfg.APIKey = os.Getenv("OPENAI_API_KEY")
+	}
+	if cfg.APIKey == "" {
+		return nil, fmt.Errorf("API key required for Agentic OpenAI. Set PROV_API_KEY or OPENAI_API_KEY env var")
 	}
 	if cfg.Model == "" {
 		cfg.Model = "gpt-4o"
 	}
+	if cfg.BaseURL == "" {
+		cfg.BaseURL = os.Getenv("OPENAI_BASE_URL")
+	}
 	return agenticopenai.New(ctx, &agenticopenai.Config{
-		APIKey: cfg.APIKey,
-		Model:  cfg.Model,
+		BaseURL: cfg.BaseURL,
+		APIKey:  cfg.APIKey,
+		Model:   cfg.Model,
 	})
 }
 
@@ -167,14 +184,24 @@ func newAgenticArk(ctx context.Context, cfg Config) (model.AgenticModel, error) 
 
 func newAgenticQwen(ctx context.Context, cfg Config) (model.AgenticModel, error) {
 	if cfg.APIKey == "" {
-		return nil, fmt.Errorf("API key required for Agentic Qwen. Set PROV_API_KEY env var")
+		cfg.APIKey = os.Getenv("DASHSCOPE_API_KEY")
+	}
+	if cfg.APIKey == "" {
+		cfg.APIKey = os.Getenv("QWEN_API_KEY")
+	}
+	if cfg.APIKey == "" {
+		return nil, fmt.Errorf("API key required for Agentic Qwen. Set PROV_API_KEY, DASHSCOPE_API_KEY, or QWEN_API_KEY env var")
 	}
 	if cfg.Model == "" {
 		cfg.Model = "qwen-max"
 	}
+	if cfg.BaseURL == "" {
+		cfg.BaseURL = os.Getenv("QWEN_BASE_URL")
+	}
 	return agenticqwen.New(ctx, &agenticqwen.Config{
-		APIKey: cfg.APIKey,
-		Model:  cfg.Model,
+		BaseURL: cfg.BaseURL,
+		APIKey:  cfg.APIKey,
+		Model:   cfg.Model,
 	})
 }
 

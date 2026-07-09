@@ -212,9 +212,13 @@ func NewAgentRunner(maxAgents int) *AgentRunner {
 // when it is a file, creating /tmp/eino-agent/agent-output fails with ENOTDIR.
 // A stable cache path also keeps persisted agent metadata available for resume.
 func defaultAgentOutputDir() string {
-	root, err := os.UserCacheDir()
-	if err != nil || strings.TrimSpace(root) == "" {
-		root = os.TempDir()
+	root := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME"))
+	if root == "" {
+		var err error
+		root, err = os.UserCacheDir()
+		if err != nil || strings.TrimSpace(root) == "" {
+			root = os.TempDir()
+		}
 	}
 	return filepath.Join(root, "eino-agent", "agent-output")
 }

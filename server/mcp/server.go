@@ -15,14 +15,14 @@ import (
 // MCPToolHook provides an extension point for observing tool execution in
 // the MCP server. Implementations can log, meter, or audit tool calls.
 type MCPToolHook interface {
-	PreToolCall(ctx context.Context, toolName string, arguments string)
+	PreToolCall(ctx context.Context, toolName, arguments string)
 	PostToolCall(ctx context.Context, toolName string, resultLen int, duration time.Duration, err error)
 }
 
 // DefaultMCPToolHook logs tool calls and results to the standard logger.
 type DefaultMCPToolHook struct{}
 
-func (h DefaultMCPToolHook) PreToolCall(_ context.Context, toolName string, arguments string) {
+func (h DefaultMCPToolHook) PreToolCall(_ context.Context, toolName, arguments string) {
 	argPreview := arguments
 	if len(argPreview) > 200 {
 		argPreview = argPreview[:200] + "..."

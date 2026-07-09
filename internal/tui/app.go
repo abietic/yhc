@@ -172,7 +172,6 @@ type App struct {
 	fullscreen      bool
 	mouseEnabled    bool
 	selection       *Selection
-	dialogStack     DialogStack
 	reducedMotion   bool
 	welcomeGreeting string
 	welcomeTip      string
@@ -1137,7 +1136,7 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 		case "!", "$":
 			a.inputMode = InputShell
 			a.textarea.SetValue("")
-			a.setEditorPrompt("❯")
+			a.setEditorPrompt()
 			a.updateCommandHints()
 			return nil
 		case "?":
@@ -1148,7 +1147,7 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 	switch {
 	case msg.String() == "esc" && (a.inputMode == InputCommand || a.inputMode == InputShell):
 		a.textarea.Reset()
-		a.setEditorPrompt("❯")
+		a.setEditorPrompt()
 		a.inputMode = InputNormal
 		a.commandHints = nil
 		a.commandHintIdx = -1
@@ -1170,7 +1169,7 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 
 	case msg.String() == "backspace" && a.inputMode == InputShell && a.textarea.Value() == "":
 		a.textarea.Reset()
-		a.setEditorPrompt("❯")
+		a.setEditorPrompt()
 		a.inputMode = InputNormal
 		return nil
 
@@ -1849,10 +1848,10 @@ func (a *App) navigateHistory(direction int) {
 
 // setEditorPrompt updates the textarea prompt character, showing it only
 // on the first display line with blank indent on continuation lines.
-func (a *App) setEditorPrompt(char string) {
+func (a *App) setEditorPrompt() {
 	a.textarea.SetPromptFunc(2, func(lineIdx int) string {
 		if lineIdx == 0 {
-			return char + " "
+			return "❯ "
 		}
 		return "  "
 	})
@@ -2708,7 +2707,7 @@ func (a *App) syncInputModeFromText() {
 		// via esc or backspace-when-empty.
 		if a.inputMode != InputShell {
 			a.inputMode = InputNormal
-			a.setEditorPrompt("❯")
+			a.setEditorPrompt()
 		}
 		a.commandHints = nil
 		a.commandHintIdx = -1
@@ -3019,7 +3018,7 @@ func (a *App) clearInputAfterSubmit() {
 	a.draft = ""
 	_ = saveHistoryEntry(strings.TrimSpace(a.textarea.Value()))
 	a.textarea.Reset()
-	a.setEditorPrompt("❯")
+	a.setEditorPrompt()
 	a.inputMode = InputNormal
 	a.commandHints = nil
 	a.commandHintIdx = -1

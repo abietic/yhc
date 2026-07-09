@@ -65,9 +65,9 @@ func (s *Selection) Clear() {
 	s.isDragging = false
 }
 
-// GetItemBounds returns normalized selection bounds in item coordinates
+// getItemBounds returns normalized selection bounds in item coordinates
 // (start <= end in reading order).
-func (s *Selection) GetItemBounds() (start, end selItemPoint) {
+func (s *Selection) getItemBounds() (start, end selItemPoint) {
 	if s.anchor == nil || s.focus == nil {
 		return selItemPoint{}, selItemPoint{}
 	}
@@ -130,7 +130,7 @@ func (s *Selection) handlePressForChat(col, row int, chat *ChatView) {
 }
 
 func (s *Selection) startForChat(col, row int, chat *ChatView) {
-	pt := chat.ViewportPosToItemPoint(col, row)
+	pt := chat.viewportPosToItemPoint(col, row)
 	if pt == nil {
 		return
 	}
@@ -143,7 +143,7 @@ func (s *Selection) updateForChat(col, row int, chat *ChatView) {
 	if s.anchor == nil {
 		return
 	}
-	pt := chat.ViewportPosToItemPoint(col, row)
+	pt := chat.viewportPosToItemPoint(col, row)
 	if pt == nil {
 		return
 	}
@@ -159,14 +159,14 @@ func (s *Selection) finishForChat(col, row int, chat *ChatView) {
 		s.anchor = nil
 		return
 	}
-	pt := chat.ViewportPosToItemPoint(col, row)
+	pt := chat.viewportPosToItemPoint(col, row)
 	if pt != nil {
 		s.focus = pt
 	}
 }
 
 func (s *Selection) selectWordForChat(col, row int, chat *ChatView) {
-	pt := chat.ViewportPosToItemPoint(col, row)
+	pt := chat.viewportPosToItemPoint(col, row)
 	if pt == nil {
 		return
 	}
@@ -185,7 +185,7 @@ func (s *Selection) selectWordForChat(col, row int, chat *ChatView) {
 }
 
 func (s *Selection) selectLineForChat(row int, chat *ChatView) {
-	pt := chat.ViewportPosToItemPoint(0, row)
+	pt := chat.viewportPosToItemPoint(0, row)
 	if pt == nil {
 		return
 	}
@@ -202,7 +202,7 @@ func (s *Selection) UpdateFocusForEdgeScroll(col, clampedRow int, chat *ChatView
 	if s.anchor == nil {
 		return
 	}
-	pt := chat.ViewportPosToItemPoint(col, clampedRow)
+	pt := chat.viewportPosToItemPoint(col, clampedRow)
 	if pt != nil {
 		s.focus = pt
 	}
@@ -213,7 +213,7 @@ func (s *Selection) ExtractTextFromChat(chat *ChatView) string {
 	if !s.HasSelection() {
 		return ""
 	}
-	start, end := s.GetItemBounds()
+	start, end := s.getItemBounds()
 	return chat.RenderItemRange(start.itemIdx, start.lineInItem, start.col, end.itemIdx, end.lineInItem, end.col)
 }
 
@@ -223,7 +223,7 @@ func (s *Selection) GetViewportHighlightRange(chat *ChatView) (startRow, startCo
 	if !s.HasSelection() {
 		return 0, 0, 0, 0, false
 	}
-	start, end := s.GetItemBounds()
+	start, end := s.getItemBounds()
 
 	sr := chat.ItemPointToViewportRow(start.itemIdx, start.lineInItem)
 	er := chat.ItemPointToViewportRow(end.itemIdx, end.lineInItem)
@@ -283,7 +283,6 @@ func intAbs(x int) int {
 	}
 	return x
 }
-
 
 // --- Expand View (flat-line) selection support ---
 // The expand view uses simple absolute row coordinates since it is a flat
@@ -350,9 +349,15 @@ func (s *Selection) ExtractExpandText(lines []string) string {
 		if row == end.row {
 			ce = end.col
 		}
-		if cs < 0 { cs = 0 }
-		if ce > len(plain) { ce = len(plain) }
-		if cs > ce { cs = ce }
+		if cs < 0 {
+			cs = 0
+		}
+		if ce > len(plain) {
+			ce = len(plain)
+		}
+		if cs > ce {
+			cs = ce
+		}
 		if result.Len() > 0 {
 			result.WriteByte('\n')
 		}

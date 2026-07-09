@@ -173,7 +173,7 @@ func defaultStyles() Styles {
 		DiffRemovedDim:  lipgloss.NewStyle().Background(diffRemovedDimBg),
 		DiffAddedWord:   lipgloss.NewStyle().Foreground(diffAddedWordC),
 		DiffRemovedWord: lipgloss.NewStyle().Foreground(diffRemovedWordC),
-		ScrollThumb: lipgloss.Color("#888888"),
-		ScrollTrack: lipgloss.Color("#3A3A3A"),
+		ScrollThumb:     lipgloss.Color("#888888"),
+		ScrollTrack:     lipgloss.Color("#3A3A3A"),
 	}
 }

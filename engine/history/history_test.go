@@ -269,17 +269,10 @@ func TestManagerPasteStore(t *testing.T) {
 		return
 	}
 
-	// Wait for paste store write
 	hash := hashPastedText(largeContent)
 	pastePath := filepath.Join(dir, pasteStoreDir, hash)
-	for i := 0; i < 50; i++ {
-		if _, err := os.Stat(pastePath); err == nil {
-			break
-		}
-		// Small sleep for goroutine to complete
-		if i == 49 {
-			t.Skip("paste store write did not complete in time")
-		}
+	if _, err := os.Stat(pastePath); err != nil {
+		t.Fatalf("paste store write missing after flush: %v", err)
 	}
 
 	m2 := NewManager(dir, "/project/test", "sess")

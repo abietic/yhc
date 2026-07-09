@@ -128,6 +128,7 @@ type Manager struct {
 	projectRoot       string
 	sessionID         string
 	pendingEntries    []*logEntry
+	pendingPastes     map[string]string
 	lastAddedEntry    *logEntry
 	skippedTimestamps map[int64]bool
 }
@@ -138,6 +139,7 @@ func NewManager(configDir, projectRoot, sessionID string) *Manager {
 		configDir:         configDir,
 		projectRoot:       projectRoot,
 		sessionID:         sessionID,
+		pendingPastes:     make(map[string]string),
 		skippedTimestamps: make(map[int64]bool),
 	}
 }
@@ -177,7 +179,7 @@ func (m *Manager) Add(entry HistoryEntry) {
 				MediaType:   content.MediaType,
 				Filename:    content.Filename,
 			}
-			go m.storePastedText(hash, content.Content)
+			m.pendingPastes[hash] = content.Content
 		}
 	}
 
@@ -223,6 +225,7 @@ func (m *Manager) ClearPending() {
 	defer m.mu.Unlock()
 	m.pendingEntries = nil
 	m.lastAddedEntry = nil
+	m.pendingPastes = make(map[string]string)
 	m.skippedTimestamps = make(map[int64]bool)
 }
 
@@ -316,9 +319,14 @@ func (m *Manager) GetDisplayHistory() []string {
 func (m *Manager) Flush() error {
 	m.mu.Lock()
 	entries := m.pendingEntries
+	pastes := m.pendingPastes
 	m.pendingEntries = nil
+	m.pendingPastes = make(map[string]string)
 	m.mu.Unlock()
 
+	for hash, content := range pastes {
+		m.storePastedText(hash, content)
+	}
 	if len(entries) == 0 {
 		return nil
 	}

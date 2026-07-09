@@ -9,7 +9,7 @@ func TestSelectionItemBoundsNormalization(t *testing.T) {
 		anchor: &selItemPoint{itemIdx: 2, lineInItem: 3, col: 5},
 		focus:  &selItemPoint{itemIdx: 1, lineInItem: 1, col: 10},
 	}
-	start, end := s.GetItemBounds()
+	start, end := s.getItemBounds()
 	if start.itemIdx != 1 || start.lineInItem != 1 || start.col != 10 {
 		t.Errorf("start = %+v, want {1, 1, 10}", start)
 	}
@@ -84,7 +84,7 @@ func TestViewportPosToItemPoint(t *testing.T) {
 	chat.Render(80, 5)
 
 	// First item should be at row 0 (viewport fully filled, no padding)
-	pt := chat.ViewportPosToItemPoint(0, 0)
+	pt := chat.viewportPosToItemPoint(0, 0)
 	if pt == nil {
 		t.Fatal("expected non-nil point for row 0")
 	}

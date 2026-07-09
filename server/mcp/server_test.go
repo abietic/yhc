@@ -524,7 +524,7 @@ type hookPostCall struct {
 	Err       error
 }
 
-func (h *recordingHook) PreToolCall(_ context.Context, toolName string, arguments string) {
+func (h *recordingHook) PreToolCall(_ context.Context, toolName, arguments string) {
 	h.mu.Lock()
 	h.preCalls = append(h.preCalls, hookPreCall{ToolName: toolName, Arguments: arguments})
 	h.mu.Unlock()
