@@ -111,6 +111,11 @@ func TestDailyAndAgentMemoryPaths(t *testing.T) {
 		return
 	}
 	t.Cleanup(func() { _ = os.Chdir(oldCwd) })
+	projectCWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+		return
+	}
 
 	if got := GetAutoMemDailyLogPath("2026-06-13"); got != filepath.Join(GetAutoMemPath(), "logs", "2026", "06", "2026-06-13.md") {
 		t.Fatalf("daily path = %q", got)
@@ -124,7 +129,7 @@ func TestDailyAndAgentMemoryPaths(t *testing.T) {
 		t.Fatalf("user agent dir = %q want %q", userDir, want)
 	}
 	projectDir := GetAgentMemoryDir("writer:go", ScopeProject)
-	if want := filepath.Join(project, ".eino-agent", "agent-memory", "writer-go") + string(filepath.Separator); projectDir != want {
+	if want := filepath.Join(projectCWD, ".eino-agent", "agent-memory", "writer-go") + string(filepath.Separator); projectDir != want {
 		t.Fatalf("project agent dir = %q want %q", projectDir, want)
 	}
 	localDir := GetAgentMemoryDir("writer:go", ScopeLocal)

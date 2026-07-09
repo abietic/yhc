@@ -97,7 +97,8 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	referenceFiles, err := listReferenceFiles(m.ReferenceRepo)
+	referenceRepo := resolveRepoPath(root, m.ReferenceRepo)
+	referenceFiles, err := listReferenceFiles(referenceRepo)
 	if err != nil {
 		fatal(err)
 	}
@@ -181,6 +182,13 @@ func listReferenceFiles(repo string) ([]string, error) {
 	}
 	sort.Strings(files)
 	return files, nil
+}
+
+func resolveRepoPath(root, repo string) string {
+	if filepath.IsAbs(repo) {
+		return repo
+	}
+	return filepath.Join(root, filepath.FromSlash(repo))
 }
 
 func synchronize(m *Manifest, referenceFiles []string) (*Manifest, int, int) {
