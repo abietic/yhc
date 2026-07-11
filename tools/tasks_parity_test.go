@@ -65,16 +65,22 @@ func TestTeamRunnerSequentialExecutionParity(t *testing.T) {
 }
 
 func TestTeamRunnerParallelExecutionParity(t *testing.T) {
-	var mu sync.Mutex
-	startTimes := make(map[string]time.Time)
+	started := make(chan string, 2)
+	release := make(chan struct{})
 
 	mockRunner := NewAgentRunner(4)
 	mockRunner.SetExecutor(&mockAgentExecutor{
 		execFn: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
-			mu.Lock()
-			startTimes[opts.Name] = time.Now()
-			mu.Unlock()
-			time.Sleep(20 * time.Millisecond)
+			select {
+			case started <- opts.Name:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 			return &AgentExecResult{Result: "done: " + opts.Name}, nil
 		},
 	})
@@ -90,29 +96,41 @@ func TestTeamRunnerParallelExecutionParity(t *testing.T) {
 		},
 	}
 
-	result, err := tr.RunTeam(context.Background(), config)
+	type runResult struct {
+		result *TeamRunResult
+		err    error
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	resultCh := make(chan runResult, 1)
+	go func() {
+		result, err := tr.RunTeam(ctx, config)
+		resultCh <- runResult{result: result, err: err}
+	}()
+
+	seen := make(map[string]bool, 2)
+	for len(seen) < 2 {
+		select {
+		case name := <-started:
+			seen[name] = true
+		case <-ctx.Done():
+			close(release)
+			<-resultCh
+			t.Fatal("parallel members did not enter the executor concurrently")
+		}
+	}
+	close(release)
+	run := <-resultCh
+	result, err := run.result, run.err
 	if err != nil {
 		t.Fatalf("RunTeam: %v", err)
-		return
 	}
 
 	if result.Status != "completed" {
 		t.Fatalf("expected 'completed', got %q", result.Status)
 	}
-
-	// In parallel mode, both should have started within a tight window
-	mu.Lock()
-	defer mu.Unlock()
-	alphaStart := startTimes["alpha"]
-	betaStart := startTimes["beta"]
-	diff := betaStart.Sub(alphaStart)
-	if diff < 0 {
-		diff = -diff
-	}
-	// If truly parallel, start times should be within a few ms of each other
-	if diff > 15*time.Millisecond {
-		t.Fatalf("expected parallel start times (diff=%v), got alpha=%v beta=%v",
-			diff, alphaStart, betaStart)
+	if !seen["alpha"] || !seen["beta"] {
+		t.Fatalf("expected alpha and beta to start, got %v", seen)
 	}
 }
 
