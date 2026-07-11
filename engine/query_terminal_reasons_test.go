@@ -586,12 +586,12 @@ func TestTurnCounterMatchesModelCalls(t *testing.T) {
 	}
 
 	// 4 tool turns + 1 final text turn = 5 model calls = 5 turns observed
-	if debugEventValidator == nil {
+	eventValidator := debugEventValidator.Load()
+	if eventValidator == nil {
 		t.Fatal("expected debugEventValidator to be set")
-		return
 	}
-	if debugEventValidator.TurnCount() != 5 {
-		t.Errorf("expected 5 turns, got %d", debugEventValidator.TurnCount())
+	if eventValidator.TurnCount() != 5 {
+		t.Errorf("expected 5 turns, got %d", eventValidator.TurnCount())
 	}
 }
 
@@ -652,12 +652,12 @@ func TestEventValidatorNoViolationsOnCleanRun(t *testing.T) {
 		},
 	})
 
-	if debugEventValidator == nil {
+	eventValidator := debugEventValidator.Load()
+	if eventValidator == nil {
 		t.Fatal("expected debugEventValidator")
-		return
 	}
-	if debugEventValidator.HasViolations() {
-		for _, v := range debugEventValidator.Violations() {
+	if eventValidator.HasViolations() {
+		for _, v := range eventValidator.Violations() {
 			t.Errorf("violation: turn=%d phase=%s event=%s msg=%s",
 				v.Turn, v.Phase, v.EventType, v.Message)
 		}

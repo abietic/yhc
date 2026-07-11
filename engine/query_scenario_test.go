@@ -93,12 +93,12 @@ func TestScenarioMultiTurnConversationWithToolCalls(t *testing.T) {
 	}
 
 	// Verify TurnTracker was used (via debugEventValidator turn count)
-	if debugEventValidator == nil {
+	eventValidator := debugEventValidator.Load()
+	if eventValidator == nil {
 		t.Fatal("expected debugEventValidator to be set")
-		return
 	}
-	if debugEventValidator.TurnCount() != 4 {
-		t.Errorf("expected event validator to observe 4 turns, got %d", debugEventValidator.TurnCount())
+	if eventValidator.TurnCount() != 4 {
+		t.Errorf("expected event validator to observe 4 turns, got %d", eventValidator.TurnCount())
 	}
 }
 
@@ -294,8 +294,8 @@ func TestScenarioInterruptionDuringToolExecutionPropagatesCancellation(t *testin
 	}
 
 	// Verify event ordering was valid
-	if debugEventValidator != nil && debugEventValidator.HasViolations() {
-		for _, v := range debugEventValidator.Violations() {
+	if eventValidator := debugEventValidator.Load(); eventValidator != nil && eventValidator.HasViolations() {
+		for _, v := range eventValidator.Violations() {
 			t.Logf("event ordering violation: turn=%d phase=%s event=%s msg=%s",
 				v.Turn, v.Phase, v.EventType, v.Message)
 		}
@@ -394,8 +394,8 @@ func TestScenarioMaxTurnsReachedEmitsNotificationAndStops(t *testing.T) {
 	}
 
 	// Verify event ordering was valid (no violations)
-	if debugEventValidator != nil && debugEventValidator.HasViolations() {
-		for _, v := range debugEventValidator.Violations() {
+	if eventValidator := debugEventValidator.Load(); eventValidator != nil && eventValidator.HasViolations() {
+		for _, v := range eventValidator.Violations() {
 			t.Errorf("event ordering violation: turn=%d phase=%s event=%s msg=%s",
 				v.Turn, v.Phase, v.EventType, v.Message)
 		}
@@ -527,19 +527,19 @@ func TestScenarioEventOrderValidatorNoViolationsOnNormalRun(t *testing.T) {
 	})
 
 	// The event validator should have observed events without violations
-	if debugEventValidator == nil {
+	eventValidator := debugEventValidator.Load()
+	if eventValidator == nil {
 		t.Fatal("expected debugEventValidator to be set after query")
-		return
 	}
-	if debugEventValidator.HasViolations() {
-		for _, v := range debugEventValidator.Violations() {
+	if eventValidator.HasViolations() {
+		for _, v := range eventValidator.Violations() {
 			t.Errorf("unexpected violation: turn=%d phase=%s event=%s msg=%s",
 				v.Turn, v.Phase, v.EventType, v.Message)
 		}
 	}
 	// Should have observed 3 turns (2 tool + 1 final)
-	if debugEventValidator.TurnCount() != 3 {
-		t.Errorf("expected 3 turns observed, got %d", debugEventValidator.TurnCount())
+	if eventValidator.TurnCount() != 3 {
+		t.Errorf("expected 3 turns observed, got %d", eventValidator.TurnCount())
 	}
 }
 

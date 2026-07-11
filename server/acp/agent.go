@@ -32,6 +32,11 @@ import (
 // permission is denied to avoid blocking the engine indefinitely.
 const PermissionTimeout = 60 * time.Second
 
+// engineInitializationMu serializes the compatibility package globals wired by
+// tool registration and QueryEngine construction. Query execution remains
+// concurrent after each engine has captured its session-scoped dependencies.
+var engineInitializationMu sync.Mutex
+
 // Config holds the configuration for the ACP agent.
 type Config struct {
 	ProviderFlag       string
@@ -518,6 +523,9 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId) (*engine.QueryEngine, e
 		}
 	}
 
+	engineInitializationMu.Lock()
+	defer engineInitializationMu.Unlock()
+
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
 	_ = tools.InitSkills(cwd)
@@ -920,6 +928,9 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 			return nil, fmt.Errorf("model init: %w", err2)
 		}
 	}
+
+	engineInitializationMu.Lock()
+	defer engineInitializationMu.Unlock()
 
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)

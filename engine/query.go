@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cloudwego/eino/schema"
@@ -27,7 +28,7 @@ import (
 // execution. When non-nil, the yield wrapper will validate event ordering.
 // This is package-level state for test introspection only; production code
 // uses the validator embedded in queryLoop via the composable helpers.
-var debugEventValidator *EventOrderValidator
+var debugEventValidator atomic.Pointer[EventOrderValidator]
 
 // Query runs the agent loop. Events are yielded via the callback.
 // Returns a Terminal when the loop ends.
@@ -150,7 +151,7 @@ func queryLoop(
 
 	// EventOrderValidator: validates event emission ordering (advisory, non-blocking).
 	eventValidator := NewEventOrderValidator()
-	debugEventValidator = eventValidator // expose for test introspection
+	debugEventValidator.Store(eventValidator) // expose for test introspection
 
 	// validatedYield wraps the yield function to observe event ordering.
 	originalYield := yield
