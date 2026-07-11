@@ -163,6 +163,9 @@ type ShellHookConfig struct {
 // ShellHookResult captures the outcome of a shell hook execution.
 // Mirrors the exit-code / stdout / stderr protocol from the reference.
 type ShellHookResult struct {
+	// Command identifies the configured hook command that produced this result.
+	Command string
+
 	// ExitCode is the process exit code. 0 = success, 2 = blocking error.
 	ExitCode int
 
@@ -174,7 +177,19 @@ type ShellHookResult struct {
 
 	// TimedOut indicates whether the hook was killed due to timeout.
 	TimedOut bool
+
+	// Cancelled indicates whether the parent context cancelled the hook.
+	Cancelled bool
+
+	// StartFailed indicates that the shell process could not be started.
+	StartFailed bool
+
+	// TerminationEscalated indicates that graceful tree termination required a
+	// forced kill after the grace period.
+	TerminationEscalated bool
 }
+
+const shellHookTerminationGracePeriod = 250 * time.Millisecond
 
 // hooksJSON is the on-disk representation of .claude/hooks.json.
 // It uses string durations for timeout (e.g., "30s", "5m").
@@ -294,11 +309,17 @@ func ExecuteShellHook(ctx context.Context, hook *ShellHook, env map[string]strin
 		timeout = DefaultShellHookTimeout
 	}
 
-	// Create a child context with the hook timeout.
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	// Keep timeout ownership here instead of exec.CommandContext so cancellation
+	// can terminate the whole process tree rather than only the outer shell.
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "sh", "-c", hook.Command)
+	cmd := exec.Command("sh", "-c", hook.Command)
+	prepareShellProcess(cmd)
 
 	// Build environment: inherit current process env, then overlay hook env.
 	cmd.Env = os.Environ()
@@ -318,31 +339,74 @@ func ExecuteShellHook(ctx context.Context, hook *ShellHook, env map[string]strin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err = cmd.Run()
-
 	result := &ShellHookResult{
-		Stdout: stdout.String(),
-		Stderr: stderr.String(),
+		Command: hook.Command,
+		Stdout:  stdout.String(),
+		Stderr:  stderr.String(),
 	}
 
-	if ctx.Err() == context.DeadlineExceeded {
-		result.TimedOut = true
-		result.ExitCode = -1
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start hook command: %w", err)
+	}
+
+	wait := make(chan error, 1)
+	go func() {
+		wait <- cmd.Wait()
+	}()
+
+	var runErr error
+	select {
+	case runErr = <-wait:
+	case <-ctx.Done():
+		escalated := terminateShellProcessTree(cmd, wait, shellHookTerminationGracePeriod)
+		result.Stdout = stdout.String()
+		result.Stderr = stderr.String()
+		result.TerminationEscalated = escalated
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			result.TimedOut = true
+			result.ExitCode = 143
+			result.Stderr = prependHookStderr(fmt.Sprintf("Hook timed out after %s", timeout), result.Stderr)
+		} else {
+			result.Cancelled = true
+			result.ExitCode = 137
+			result.Stderr = prependHookStderr("Hook cancelled", result.Stderr)
+		}
 		return result, nil
 	}
 
-	if err != nil {
+	result.Stdout = stdout.String()
+	result.Stderr = stderr.String()
+	if runErr != nil {
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if errors.As(runErr, &exitErr) {
 			result.ExitCode = exitErr.ExitCode()
 			return result, nil
 		}
-		// Other errors (e.g., command not found) are returned as errors.
-		return nil, fmt.Errorf("execute hook command: %w", err)
+		return nil, fmt.Errorf("wait for hook command: %w", runErr)
 	}
 
 	result.ExitCode = 0
 	return result, nil
+}
+
+func prependHookStderr(prefix, stderr string) string {
+	if stderr == "" {
+		return prefix
+	}
+	return prefix + ": " + stderr
+}
+
+func failedShellHookResult(hook *ShellHook, err error) *ShellHookResult {
+	command := ""
+	if hook != nil {
+		command = hook.Command
+	}
+	return &ShellHookResult{
+		Command:     command,
+		ExitCode:    -1,
+		Stderr:      err.Error(),
+		StartFailed: true,
+	}
 }
 
 // RunPreToolHooks runs all pre-tool hooks that match the given tool name.
@@ -394,7 +458,8 @@ func RunPreToolHooks(
 		}
 
 		if err != nil {
-			return results, fmt.Errorf("pre-tool hook %q: %w", hook.Command, err)
+			results = append(results, failedShellHookResult(hook, err))
+			continue
 		}
 		results = append(results, result)
 	}
@@ -451,7 +516,8 @@ func RunPostToolHooks(
 		}
 
 		if err != nil {
-			return results, fmt.Errorf("post-tool hook %q: %w", hook.Command, err)
+			results = append(results, failedShellHookResult(hook, err))
+			continue
 		}
 		results = append(results, result)
 	}
@@ -768,7 +834,8 @@ func RunUserPromptHooks(
 			emitHookStatus(ctx, hook.Command, hook.StatusMessage, "completed")
 		}
 		if err != nil {
-			return result, fmt.Errorf("user-prompt hook %q: %w", hook.Command, err)
+			result.Attachments = append(result.Attachments, shellHookFailureAttachment(failedShellHookResult(hook, err)))
+			continue
 		}
 		if sr == nil {
 			continue
@@ -782,6 +849,10 @@ func RunUserPromptHooks(
 				result.RejectReason = "rejected by user-prompt-submit hook"
 			}
 			return result, nil
+		}
+		if sr.ExitCode != 0 {
+			result.Attachments = append(result.Attachments, shellHookFailureAttachment(sr))
+			continue
 		}
 
 		// Parse stdout for JSON protocol.
@@ -812,6 +883,14 @@ func RunUserPromptHooks(
 				result.RejectReason = parsed.JSON.Reason
 				if result.RejectReason == "" {
 					result.RejectReason = "blocked by user-prompt-submit hook"
+				}
+				return result, nil
+			}
+			if parsed.JSON.Continue != nil && !*parsed.JSON.Continue {
+				result.Reject = true
+				result.RejectReason = parsed.JSON.StopReason
+				if result.RejectReason == "" {
+					result.RejectReason = "stopped by user-prompt-submit hook"
 				}
 				return result, nil
 			}

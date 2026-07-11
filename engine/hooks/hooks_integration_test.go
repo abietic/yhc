@@ -454,3 +454,111 @@ func containsString(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestShellHookOutcomeMapping(t *testing.T) {
+	cases := []struct {
+		name   string
+		config *ShellHookConfig
+		act    func(*Executor) *ShellHookOutcomeResult
+		assert func(*testing.T, *ShellHookOutcomeResult)
+	}{
+		{
+			name: "ExecutePreTool_NonBlockingErrorThenSuccess",
+			config: &ShellHookConfig{PreToolHooks: []ShellHook{
+				{ToolPattern: "Bash", Command: "printf 'non-fatal warning' >&2; exit 1"},
+				{ToolPattern: "Bash", Command: shellPrintfJSONCommand(`{"hookSpecificOutput":{"updatedInput":{"second_hook_ran":"yes"}}}`)},
+			}},
+			act: func(executor *Executor) *ShellHookOutcomeResult {
+				return &ShellHookOutcomeResult{
+					PreToolResult: executor.ExecutePreTool(context.Background(), "Bash", "toolu_1", map[string]any{"command": "pwd"}),
+				}
+			},
+			assert: func(t *testing.T, r *ShellHookOutcomeResult) {
+				result := r.PreToolResult
+				if result.DenyReason != "" {
+					t.Fatalf("DenyReason = %q, want empty", result.DenyReason)
+				}
+				if result.PreventContinuation {
+					t.Fatal("PreventContinuation = true, want false")
+				}
+				if got := result.UpdatedInput["second_hook_ran"]; got != "yes" {
+					t.Fatalf("second hook did not run: UpdatedInput[second_hook_ran] = %v, want %q", got, "yes")
+				}
+				errs := attachmentsByKind(result.Attachments, "hook_non_blocking_error")
+				if len(errs) != 1 {
+					t.Fatalf("hook_non_blocking_error attachments = %d, want exactly 1", len(errs))
+				}
+				if errs[0].Content != "non-fatal warning" {
+					t.Fatalf("attachment content = %q, want %q", errs[0].Content, "non-fatal warning")
+				}
+			},
+		},
+		{
+			name: "ExecutePostTool_ExitCode2Blocking",
+			config: &ShellHookConfig{PostToolHooks: []ShellHook{{
+				ToolPattern: "Read",
+				Command:     "printf 'post tool blocked' >&2; exit 2",
+			}}},
+			act: func(executor *Executor) *ShellHookOutcomeResult {
+				return &ShellHookOutcomeResult{
+					PostToolResult: executor.ExecutePostTool(context.Background(), "Read", "toolu_1", map[string]any{"file_path": "a.txt"}, "result"),
+				}
+			},
+			assert: func(t *testing.T, r *ShellHookOutcomeResult) {
+				result := r.PostToolResult
+				if !result.PreventContinuation {
+					t.Fatal("PreventContinuation = false, want true")
+				}
+				if result.StopReason != "post tool blocked" {
+					t.Fatalf("StopReason = %q, want %q", result.StopReason, "post tool blocked")
+				}
+			},
+		},
+		{
+			name: "ExecuteUserPromptSubmit_ContinueFalse",
+			config: &ShellHookConfig{UserPromptHooks: []ShellHook{{
+				Command: shellPrintfJSONCommand(`{"continue":false,"stopReason":"prompt policy stop"}`),
+			}}},
+			act: func(executor *Executor) *ShellHookOutcomeResult {
+				return &ShellHookOutcomeResult{
+					UserPromptSubmitResult: executor.ExecuteUserPromptSubmit(context.Background(), "hello"),
+				}
+			},
+			assert: func(t *testing.T, r *ShellHookOutcomeResult) {
+				result := r.UserPromptSubmitResult
+				if !result.Reject {
+					t.Fatal("Reject = false, want true")
+				}
+				if result.RejectReason != "prompt policy stop" {
+					t.Fatalf("RejectReason = %q, want %q", result.RejectReason, "prompt policy stop")
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			executor := NewExecutor()
+			executor.RegisterShellHooks(tc.config)
+			tc.assert(t, tc.act(executor))
+		})
+	}
+}
+
+// ShellHookOutcomeResult is a small union carrier for the table-driven outcome
+// mapping tests above. Only the field relevant to the scenario under test is set.
+type ShellHookOutcomeResult struct {
+	PreToolResult          *PreToolHookResult
+	PostToolResult         *PostToolHookResult
+	UserPromptSubmitResult *UserPromptSubmitHookResult
+}
+
+func attachmentsByKind(messages []*schema.Message, kind string) []*schema.Message {
+	var matches []*schema.Message
+	for _, msg := range messages {
+		if msg.Extra["attachment_kind"] == kind {
+			matches = append(matches, msg)
+		}
+	}
+	return matches
+}

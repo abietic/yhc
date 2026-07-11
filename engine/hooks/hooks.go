@@ -2,6 +2,8 @@ package hooks
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -286,6 +288,9 @@ func shellPreToolResultToHookResult(sr *ShellHookResult) *PreToolHookResult {
 			DenyReason: reason,
 		}
 	}
+	if sr.ExitCode != 0 {
+		return &PreToolHookResult{Attachments: []*schema.Message{shellHookFailureAttachment(sr)}}
+	}
 
 	// Parse stdout for JSON protocol output.
 	parsed := ParseShellHookOutput(sr.Stdout)
@@ -395,6 +400,16 @@ func shellPostToolResultToHookResult(sr *ShellHookResult) *PostToolHookResult {
 	if sr == nil {
 		return nil
 	}
+	if sr.ExitCode == 2 {
+		reason := strings.TrimSpace(sr.Stderr)
+		if reason == "" {
+			reason = "blocked by post-tool shell hook (exit code 2)"
+		}
+		return &PostToolHookResult{PreventContinuation: true, StopReason: reason}
+	}
+	if sr.ExitCode != 0 {
+		return &PostToolHookResult{Attachments: []*schema.Message{shellHookFailureAttachment(sr)}}
+	}
 
 	// Parse stdout for JSON protocol output.
 	parsed := ParseShellHookOutput(sr.Stdout)
@@ -419,6 +434,31 @@ func shellPostToolResultToHookResult(sr *ShellHookResult) *PostToolHookResult {
 	}
 
 	return nil
+}
+
+func shellHookFailureAttachment(sr *ShellHookResult) *schema.Message {
+	if sr == nil {
+		return nil
+	}
+
+	detail := strings.TrimSpace(sr.Stderr)
+	if detail == "" {
+		detail = fmt.Sprintf("shell hook exited with status %d", sr.ExitCode)
+	}
+	return &schema.Message{
+		Role:    schema.User,
+		Content: detail,
+		Extra: map[string]any{
+			"is_meta":               true,
+			"attachment_kind":       "hook_non_blocking_error",
+			"hook_command":          sr.Command,
+			"exit_code":             sr.ExitCode,
+			"timed_out":             sr.TimedOut,
+			"cancelled":             sr.Cancelled,
+			"start_failed":          sr.StartFailed,
+			"termination_escalated": sr.TerminationEscalated,
+		},
+	}
 }
 
 // ExecutePostToolFailure runs all post-tool-failure hooks and aggregates the result.

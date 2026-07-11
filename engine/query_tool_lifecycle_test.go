@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -284,6 +285,50 @@ func TestQueryPreToolHookBlockingSkipsExecutor(t *testing.T) {
 		t.Fatalf("expected pre-hook denial tool result, got %#v", toolMsg)
 		return
 	}
+}
+
+func TestQueryPreToolShellHookTimeoutIsObservableAndNonBlocking(t *testing.T) {
+	model := &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`}
+	maxTurns := 4
+	var executed bool
+	hookExec := hooks.NewExecutor()
+	hookExec.RegisterShellHooks(&hooks.ShellHookConfig{PreToolHooks: []hooks.ShellHook{{
+		ToolPattern: "Bash",
+		Command:     "sleep 5",
+		Timeout:     50 * time.Millisecond,
+	}}})
+
+	events, terminal := collectEvents(context.Background(), QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "run pwd"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    model,
+		HookExecutor: hookExec,
+		ToolExecutor: func(context.Context, string, string) (string, error) {
+			executed = true
+			return "ok", nil
+		},
+	})
+
+	if terminal.Reason != TerminalCompleted {
+		t.Fatalf("terminal reason = %q, want completed", terminal.Reason)
+	}
+	if !executed {
+		t.Fatal("tool did not execute after non-blocking hook timeout")
+	}
+	for _, evt := range events {
+		if evt.Type != EventAttachment || evt.AttachmentMessage == nil || evt.AttachmentMessage.Extra == nil {
+			continue
+		}
+		if evt.AttachmentMessage.Extra["attachment_kind"] == "hook_non_blocking_error" {
+			if evt.AttachmentMessage.Extra["timed_out"] != true {
+				t.Fatalf("timeout attachment metadata = %#v", evt.AttachmentMessage.Extra)
+			}
+			return
+		}
+	}
+	t.Fatal("missing hook_non_blocking_error attachment event")
 }
 
 func TestQueryPostToolFailureHookRunsAfterError(t *testing.T) {
