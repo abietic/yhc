@@ -46,6 +46,8 @@ func NormalizeBranding(s string) string {
 		"Claude", "[AGENT]",
 		"claude-code", "[AGENT]",
 		"Claude Code", "[AGENT]",
+		"codex", "[AGENT]",
+		"Codex", "[AGENT]",
 	)
 	return replacer.Replace(s)
 }

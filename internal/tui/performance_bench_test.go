@@ -1,0 +1,217 @@
+package tui
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine"
+)
+
+func BenchmarkChatRender10KMessages(b *testing.B) {
+	chat := performanceLongChat(10_000)
+	chat.Render(120, 40)
+	b.ReportMetric(10_000, "messages")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		chat.viewDirty = true
+		chat.Render(120, 40)
+	}
+}
+
+func BenchmarkAgentThreadCatalog20(b *testing.B) {
+	app, _ := performanceAgentApp(20)
+	b.ReportMetric(20, "agents")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		entries := app.threadNavigationEntries()
+		app.agentPicker.Show(entries, app.activeThreadViewID(), app.leaderThreadViewID())
+		app.agentPicker.Overlay("", 100, 30)
+		app.agentPicker.Close()
+	}
+}
+
+func BenchmarkStreamBatch64(b *testing.B) {
+	app := performanceStreamApp()
+	events := performanceStreamEvents(64)
+	b.ReportMetric(64, "events/batch")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		app.chat.Reset()
+		app.queryID = 1
+		app.running = true
+		app.Update(engineBatchMsg{events: events, queryID: 1, done: true})
+		app.View()
+	}
+}
+
+func BenchmarkThreadSwitch20Agents(b *testing.B) {
+	app, threadIDs := performanceAgentApp(20)
+	b.ReportMetric(20, "agents")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for index := range b.N {
+		threadID := threadIDs[index%len(threadIDs)]
+		if err := app.switchThreadView(threadID, engine.ThreadModeLiveAttach); err != nil {
+			b.Fatal(err)
+		}
+		app.View()
+	}
+}
+
+func TestTUIHotPathPerformanceBudgets(t *testing.T) {
+	if streamBatchWindow < time.Second/30 {
+		t.Fatalf("stream batch window %s exceeds the 30fps redraw ceiling", streamBatchWindow)
+	}
+
+	chat := performanceLongChat(10_000)
+	chat.Render(120, 40)
+	assertPerformanceP95(t, "10K visible render", 50*time.Millisecond, 80, func() {
+		chat.viewDirty = true
+		chat.Render(120, 40)
+	})
+
+	agentApp, threadIDs := performanceAgentApp(20)
+	switchIndex := 0
+	assertPerformanceP95(t, "20-Agent in-memory thread switch", 100*time.Millisecond, 80, func() {
+		threadID := threadIDs[switchIndex%len(threadIDs)]
+		switchIndex++
+		if err := agentApp.switchThreadView(threadID, engine.ThreadModeLiveAttach); err != nil {
+			t.Fatal(err)
+		}
+		agentApp.View()
+	})
+
+	streamApp := performanceStreamApp()
+	streamEvents := performanceStreamEvents(64)
+	assertPerformanceP95(t, "64-event stream batch to frame", 500*time.Millisecond, 40, func() {
+		streamApp.chat.Reset()
+		streamApp.queryID = 1
+		streamApp.running = true
+		streamApp.Update(engineBatchMsg{events: streamEvents, queryID: 1, done: true})
+		streamApp.View()
+	})
+
+	progressApp := newTestApp(120, 40)
+	progressApp.running = true
+	progressEvent := engine.QueryEvent{Type: engine.EventTaskProgress, TaskProgress: &engine.TaskProgressEvent{
+		TaskID: "latency-agent", Description: "Visible progress budget", LastToolName: "Read",
+		Usage: engine.TaskProgressUsage{ToolUses: 1, TotalTokens: 100},
+	}}
+	assertPerformanceP95(t, "background event to visible progress", 500*time.Millisecond, 40, func() {
+		if err := progressApp.handleEngineEvent(progressEvent); err != nil {
+			t.Fatal(err)
+		}
+		progressApp.updateLayout()
+		progressApp.View()
+	})
+	if rendered := stripANSIForTest(progressApp.View()); !strings.Contains(rendered, "Visible progress budget") {
+		t.Fatalf("background progress did not reach the visible frame:\n%s", rendered)
+	}
+
+	keyApp := newTestApp(120, 40)
+	assertPerformanceP95(t, "ordinary key to frame", 50*time.Millisecond, 80, func() {
+		keyApp.textarea.Reset()
+		keyApp.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+		keyApp.View()
+	})
+}
+
+func performanceLongChat(messages int) *ChatView {
+	chat := NewChatView()
+	chat.SetSize(120, 40)
+	for index := 0; index < messages; index++ {
+		chat.AppendSystem(fmt.Sprintf("bounded transcript message %05d", index))
+	}
+	return chat
+}
+
+func performanceAgentApp(agentCount int) (*App, []string) {
+	app := newTestApp(120, 40)
+	app.rebindLeaderThreadView("leader-thread")
+	base := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
+	catalog := engine.RuntimeThreadCatalogSnapshot{
+		Revision: 1,
+		Threads: []engine.RuntimeThreadCatalogEntry{{
+			ThreadID: "leader-thread", Status: engine.RuntimeThreadRunning,
+			Mode: engine.ThreadModeLiveAttach, StartedAt: base,
+		}},
+	}
+	details := make(map[string]engine.AgentDetailSnapshot, agentCount)
+	threadIDs := make([]string, 0, agentCount+1)
+	threadIDs = append(threadIDs, "leader-thread")
+	for index := 0; index < agentCount; index++ {
+		agentID := fmt.Sprintf("agent-%02d", index)
+		threadID := fmt.Sprintf("thread-%02d", index)
+		catalog.Threads = append(catalog.Threads, engine.RuntimeThreadCatalogEntry{
+			ThreadID: threadID, AgentID: agentID, Name: agentID,
+			Status: engine.RuntimeThreadRunning, Mode: engine.ThreadModeLiveAttach,
+			StartedAt: base.Add(time.Duration(index+1) * time.Second),
+		})
+		details[agentID] = engine.AgentDetailSnapshot{
+			Revision: 1,
+			Agent:    engine.RuntimeAgentSnapshot{AgentID: agentID, ThreadID: threadID, Name: agentID, Status: "running"},
+			Thread:   engine.RuntimeThreadSnapshot{ThreadID: threadID, AgentID: agentID, Status: engine.RuntimeThreadRunning},
+			Messages: []engine.AgentDetailMessage{{ID: "message-1", Role: "assistant", Content: "working", Completed: true}},
+		}
+		threadIDs = append(threadIDs, threadID)
+	}
+	app.threadCatalogProvider = func() engine.RuntimeThreadCatalogSnapshot { return catalog }
+	app.agentDetailProvider = func(agentID string) (engine.AgentDetailSnapshot, bool) {
+		detail, ok := details[agentID]
+		return detail, ok
+	}
+	for _, threadID := range threadIDs[1:] {
+		if err := app.activateThreadByID(threadID); err != nil {
+			panic(err)
+		}
+	}
+	if err := app.activateThreadByID("leader-thread"); err != nil {
+		panic(err)
+	}
+	return app, threadIDs
+}
+
+func performanceStreamApp() *App {
+	app := newTestApp(120, 40)
+	app.reducedMotion = true
+	app.queryID = 1
+	return app
+}
+
+func performanceStreamEvents(count int) []engine.QueryEvent {
+	events := make([]engine.QueryEvent, count)
+	for index := range events {
+		events[index] = engine.QueryEvent{
+			Type: engine.EventStream,
+			StreamEvent: &schema.Message{
+				Role: schema.Assistant, Content: fmt.Sprintf("stream delta %02d ", index),
+			},
+		}
+	}
+	return events
+}
+
+func assertPerformanceP95(t *testing.T, name string, budget time.Duration, samples int, operation func()) {
+	t.Helper()
+	durations := make([]time.Duration, samples)
+	for index := range durations {
+		started := time.Now()
+		operation()
+		durations[index] = time.Since(started)
+	}
+	sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
+	p95 := durations[(len(durations)*95-1)/100]
+	if p95 > budget {
+		t.Fatalf("%s p95 = %s, budget %s", name, p95, budget)
+	}
+	t.Logf("%s p95=%s budget=%s", name, p95, budget)
+}

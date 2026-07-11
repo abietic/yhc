@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,7 +54,7 @@ func (d *Driver) Start(ctx context.Context) error {
 		d.cmd.Dir = d.config.WorkDir
 	}
 
-	d.cmd.Env = append(os.Environ(), d.config.Env...)
+	d.cmd.Env = parityEnvironment(os.Environ(), d.config.Env, d.config.UnsetEnv)
 	// Disable mouse to simplify output parsing
 	d.cmd.Env = append(d.cmd.Env, "EINO_AGENT_DISABLE_MOUSE=1")
 	// Force a known terminal size via COLUMNS/LINES
@@ -104,6 +105,21 @@ func (d *Driver) Start(ctx context.Context) error {
 	}()
 
 	return nil
+}
+
+func parityEnvironment(inherited, overrides, unset []string) []string {
+	blocked := make(map[string]struct{}, len(unset))
+	for _, key := range unset {
+		blocked[key] = struct{}{}
+	}
+	env := make([]string, 0, len(inherited)+len(overrides))
+	for _, entry := range inherited {
+		key, _, _ := strings.Cut(entry, "=")
+		if _, remove := blocked[key]; !remove {
+			env = append(env, entry)
+		}
+	}
+	return append(env, overrides...)
 }
 
 // SendText types literal text into the PTY stdin.

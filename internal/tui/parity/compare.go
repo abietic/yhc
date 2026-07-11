@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ func ComparePairwise(captures map[Project]*Capture) []ComparisonResult {
 	for p := range captures {
 		projects = append(projects, p)
 	}
+	sort.Slice(projects, func(i, j int) bool { return projects[i] < projects[j] })
 
 	for i := 0; i < len(projects); i++ {
 		for j := i + 1; j < len(projects); j++ {

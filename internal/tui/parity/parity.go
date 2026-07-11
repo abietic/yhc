@@ -11,6 +11,7 @@ const (
 	ProjectEinoAgent      Project = "eino-agent"
 	ProjectCrush          Project = "crush"
 	ProjectClaudeCodeRipe Project = "claude-code-ripe"
+	ProjectCodex          Project = "codex"
 )
 
 // BinaryConfig defines how to invoke a project's TUI binary.
@@ -19,8 +20,16 @@ type BinaryConfig struct {
 	Command  string
 	Args     []string
 	Env      []string
+	UnsetEnv []string // inherited variables removed before Env overrides
 	WorkDir  string
 	BuildCmd []string // optional: command to build the binary first
+}
+
+// SupportsScenario reports the deterministic interaction surface currently
+// claimed by each reference invocation. Codex runs with isolated, logged-out
+// state, so only its startup surface is comparable without network/model I/O.
+func SupportsScenario(project Project, scenario string) bool {
+	return project != ProjectCodex || scenario == "welcome_screen"
 }
 
 // Scenario defines a TUI interaction sequence to test.
