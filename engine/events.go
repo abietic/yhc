@@ -8,6 +8,8 @@ import (
 
 // QueryEvent is the union type for all events yielded by the query loop.
 type QueryEvent struct {
+	RuntimeEventEnvelope
+
 	Type QueryEventType
 
 	// Generic message field for assistant/tool_result/stream events
@@ -49,11 +51,17 @@ type QueryEvent struct {
 	// For local/background agent task progress snapshots
 	TaskProgress *TaskProgressEvent
 
+	// For local/background Agent launch and launch-failure metadata
+	AgentLifecycle *AgentLifecycleEvent
+
 	// For local TaskCreate/TaskUpdate/TaskStop task-list lifecycle snapshots
 	TaskLifecycle *TaskLifecycleEvent
 
 	// For permission requests requiring interactive user input
 	PermissionRequest *PermissionRequestEvent
+
+	// For permission decisions that resolve a prior interactive request
+	PermissionResolved *PermissionResolvedEvent
 
 	// For hook status updates (spinner text during hook execution)
 	HookStatus *HookStatusEvent
@@ -82,15 +90,94 @@ const (
 	EventCommandLifecycle   QueryEventType = "command_lifecycle"
 	EventToolProgress       QueryEventType = "tool_progress"
 	EventTaskProgress       QueryEventType = "task_progress"
+	EventAgentLifecycle     QueryEventType = "agent_lifecycle"
 	EventTaskLifecycle      QueryEventType = "task_lifecycle"
 	// EventPermissionRequest is reserved for async permission consumers (ACP).
 	// Normal TUI/CLI use the synchronous CanUseTool callback bridge.
 	// Only emitted when no CanUseTool callback is installed.
-	EventPermissionRequest QueryEventType = "permission_request"
-	EventTerminal          QueryEventType = "terminal"
-	EventHookStatus        QueryEventType = "hook_status"
-	EventClassifierStatus  QueryEventType = "classifier_status"
+	EventPermissionRequest  QueryEventType = "permission_request"
+	EventPermissionResolved QueryEventType = "permission_resolved"
+	EventTerminal           QueryEventType = "terminal"
+	EventHookStatus         QueryEventType = "hook_status"
+	EventClassifierStatus   QueryEventType = "classifier_status"
 )
+
+// RuntimeEventEnvelope identifies and orders an event independently of its
+// payload. It is embedded additively so existing QueryEvent consumers remain
+// source-compatible while runtime/TUI consumers can route and replay events.
+type RuntimeEventEnvelope struct {
+	SessionID       string
+	ThreadID        string
+	TurnID          string
+	AgentID         string
+	ParentSessionID string
+	ParentThreadID  string
+	ParentAgentID   string
+	ParentToolUseID string
+	Sequence        uint64
+	Timestamp       time.Time
+	CausationID     string
+}
+
+// RuntimeEventFamily groups the existing event vocabulary into stable reducer
+// families without replacing the more specific QueryEventType values.
+type RuntimeEventFamily string
+
+const (
+	RuntimeFamilyThread      RuntimeEventFamily = "thread"
+	RuntimeFamilyTurnMessage RuntimeEventFamily = "turn_message"
+	RuntimeFamilyTool        RuntimeEventFamily = "tool"
+	RuntimeFamilyAgent       RuntimeEventFamily = "agent"
+	RuntimeFamilyInteractive RuntimeEventFamily = "interactive"
+	RuntimeFamilyPlanUsage   RuntimeEventFamily = "plan_usage"
+	RuntimeFamilyTerminal    RuntimeEventFamily = "terminal"
+	RuntimeFamilyOther       RuntimeEventFamily = "other"
+)
+
+// Family returns the reducer family for an event type.
+func (e QueryEvent) Family() RuntimeEventFamily {
+	switch e.Type {
+	case EventStreamRequestStart:
+		return RuntimeFamilyThread
+	case EventAssistant, EventStream, EventAttachment, EventTombstone:
+		return RuntimeFamilyTurnMessage
+	case EventToolResult, EventToolProgress, EventToolUseSummary:
+		return RuntimeFamilyTool
+	case EventTaskProgress, EventAgentLifecycle, EventTaskLifecycle:
+		return RuntimeFamilyAgent
+	case EventPermissionRequest, EventPermissionResolved:
+		return RuntimeFamilyInteractive
+	case EventCompactBoundary, EventMaxTurnsReached:
+		return RuntimeFamilyPlanUsage
+	case EventTerminal, EventUserInterruption:
+		return RuntimeFamilyTerminal
+	default:
+		return RuntimeFamilyOther
+	}
+}
+
+// IsLosslessRuntimeEvent reports whether an event must never be coalesced or
+// dropped by runtime adapters. The engine emitter delivers these events even
+// after the request context has been cancelled.
+func IsLosslessRuntimeEvent(eventType QueryEventType) bool {
+	switch eventType {
+	case EventAgentLifecycle, EventPermissionRequest, EventPermissionResolved, EventTerminal:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsCoalescibleRuntimeEvent reports high-frequency events that projections may
+// replace with a newer event carrying the same identity/causation key.
+func IsCoalescibleRuntimeEvent(eventType QueryEventType) bool {
+	switch eventType {
+	case EventStream, EventToolProgress, EventTaskProgress, EventHookStatus, EventClassifierStatus:
+		return true
+	default:
+		return false
+	}
+}
 
 // ClassifierStatusPhase is the bounded lifecycle emitted while auto-mode
 // classifier work is in progress. Fast paths that skip classifier work do not
@@ -162,17 +249,49 @@ type TaskProgressUsage struct {
 	DurationMS  int64
 }
 
+// TaskProgressActivity is the bounded, input-free activity shape carried by
+// runtime events. Full tool input/output remains in tool/transcript storage.
+type TaskProgressActivity struct {
+	ToolName    string
+	Description string
+	IsSearch    bool
+	IsRead      bool
+}
+
+// AgentLifecycleEvent carries bounded launch metadata before the first model
+// response. Transcript/output fields are paths, never copied payloads.
+type AgentLifecycleEvent struct {
+	Phase          string
+	Name           string
+	Task           string
+	Description    string
+	AgentType      string
+	Model          string
+	PermissionMode string
+	Isolation      string
+	CWD            string
+	WorktreePath   string
+	WorktreeBranch string
+	TranscriptPath string
+	OutputFile     string
+	Status         string
+	Error          string
+	Generation     int64
+	StartedAt      time.Time
+}
+
 // TaskProgressEvent carries a reference-shaped SDK system task_progress event
 // for a running local/background agent.
 type TaskProgressEvent struct {
-	Type         string
-	Subtype      string
-	TaskID       string
-	ToolUseID    string
-	Description  string
-	Usage        TaskProgressUsage
-	LastToolName string
-	Summary      string
+	Type             string
+	Subtype          string
+	TaskID           string
+	ToolUseID        string
+	Description      string
+	Usage            TaskProgressUsage
+	LastToolName     string
+	Summary          string
+	RecentActivities []TaskProgressActivity
 }
 
 // TaskLifecycleEvent carries a bounded snapshot of local task-list mutations
@@ -198,6 +317,17 @@ type PermissionRequestEvent struct {
 	ToolUseID string         // the specific tool invocation ID
 	Input     map[string]any // the tool's input parameters
 	Message   string         // human-readable description of what the tool wants to do
+	Source    string         // callback or prompter; controls UI response routing
+}
+
+// PermissionResolvedEvent closes a previously emitted permission request.
+// Resolved requests remain in the bounded event ring for replay but are removed
+// from the runtime snapshot's unresolved-request projection.
+type PermissionResolvedEvent struct {
+	ToolUseID string
+	Decision  string
+	Reason    string
+	Message   string
 }
 
 // HookStatusEvent is emitted when a shell hook with a StatusMessage is executing.

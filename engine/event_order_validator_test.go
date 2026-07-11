@@ -243,6 +243,7 @@ func TestEventOrderValidatorInformationalEventsAlwaysAllowed(t *testing.T) {
 	informational := []QueryEventType{
 		EventCommandLifecycle,
 		EventTaskProgress,
+		EventAgentLifecycle,
 		EventTaskLifecycle,
 		EventHookStatus,
 	}

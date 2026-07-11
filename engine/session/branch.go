@@ -238,12 +238,31 @@ type SessionMetadataFull struct {
 	SessionID string `json:"session_id"`
 	// ParentSessionID is set when this session was branched from another.
 	ParentSessionID string `json:"parent_session_id,omitempty"`
+	ParentThreadID  string `json:"parent_thread_id,omitempty"`
+	ParentAgentID   string `json:"parent_agent_id,omitempty"`
 	// BranchPoint is the message index where the branch occurred.
 	BranchPoint int `json:"branch_point,omitempty"`
 	// Model is the model identifier used in this session.
 	Model string `json:"model,omitempty"`
 	// Provider is the model provider (e.g., "openai", "claude", "ark").
-	Provider string `json:"provider,omitempty"`
+	Provider       string `json:"provider,omitempty"`
+	ThreadID       string `json:"thread_id,omitempty"`
+	AgentID        string `json:"agent_id,omitempty"`
+	AgentName      string `json:"agent_name,omitempty"`
+	AgentRole      string `json:"agent_role,omitempty"`
+	Status         string `json:"status,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
+	WorktreePath   string `json:"worktree_path,omitempty"`
+	WorktreeBranch string `json:"worktree_branch,omitempty"`
+	// AdditionalDirs restores the explicitly expanded working scope.
+	AdditionalDirs []string `json:"additional_dirs,omitempty"`
+	// AgentIDs identifies child Agent records associated with this session.
+	AgentIDs []string `json:"agent_ids,omitempty"`
+	// PendingRequestIDs are diagnostic references only. Resume must intersect
+	// them with live runtime state and must never recreate requests from disk.
+	PendingRequestIDs []string `json:"pending_request_ids,omitempty"`
+	// RuntimeRevision identifies the runtime snapshot used by this checkpoint.
+	RuntimeRevision uint64 `json:"runtime_revision,omitempty"`
 	// CreatedAt is when the session was first created.
 	CreatedAt time.Time `json:"created_at"`
 	// UpdatedAt is the last modification time.

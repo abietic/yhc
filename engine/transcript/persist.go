@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -189,39 +190,7 @@ func (r *Recorder) Replace(messages []*schema.Message) error {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-
-	path := r.Path()
-	if path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	if r.file != nil {
-		_ = r.file.Close()
-		r.file = nil
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	r.file = f
-
-	enc := json.NewEncoder(r.file)
-	for _, msg := range messages {
-		if msg == nil {
-			continue
-		}
-		kind := messageKind(msg)
-		if err := enc.Encode(recordEntry{
-			Timestamp: time.Now().UTC(),
-			Kind:      kind,
-			Message:   msg,
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
+	return r.replaceLocked(messages, nil)
 }
 
 // Record appends messages to the transcript.
@@ -310,7 +279,10 @@ func (r *Recorder) ReplaceWithReplacements(messages []*schema.Message, replaceme
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.replaceLocked(messages, replacements)
+}
 
+func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Replacement) error {
 	path := r.Path()
 	if path == "" {
 		return nil
@@ -322,13 +294,18 @@ func (r *Recorder) ReplaceWithReplacements(messages []*schema.Message, replaceme
 		_ = r.file.Close()
 		r.file = nil
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}
-	r.file = f
+	tempPath := temp.Name()
+	defer os.Remove(tempPath) //nolint:errcheck
+	if err := temp.Chmod(0o644); err != nil {
+		_ = temp.Close()
+		return err
+	}
 
-	enc := json.NewEncoder(r.file)
+	enc := json.NewEncoder(temp)
 	for _, msg := range messages {
 		if msg == nil {
 			continue
@@ -339,6 +316,7 @@ func (r *Recorder) ReplaceWithReplacements(messages []*schema.Message, replaceme
 			Kind:      kind,
 			Message:   msg,
 		}); err != nil {
+			_ = temp.Close()
 			return err
 		}
 	}
@@ -350,11 +328,35 @@ func (r *Recorder) ReplaceWithReplacements(messages []*schema.Message, replaceme
 			Kind:         "content-replacement",
 			Replacements: replacements,
 		}); err != nil {
+			_ = temp.Close()
 			return err
 		}
 	}
 
-	return nil
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	if err := replaceTranscriptFile(tempPath, path); err != nil {
+		return err
+	}
+	r.file, err = os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	return err
+}
+
+func replaceTranscriptFile(source, destination string) error {
+	if err := os.Rename(source, destination); err == nil {
+		return nil
+	} else if runtime.GOOS != "windows" {
+		return err
+	}
+	if err := os.Remove(destination); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Rename(source, destination)
 }
 
 func messageKind(msg *schema.Message) string {
@@ -384,6 +386,28 @@ func (r *Recorder) Flush() error {
 		return nil
 	}
 	return r.file.Sync()
+}
+
+// Close flushes and releases the transcript file descriptor. Long-lived query
+// engines may keep a Recorder open; short-lived launch persistence should close
+// it explicitly.
+func (r *Recorder) Close() error {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.file == nil {
+		return nil
+	}
+	if err := r.file.Sync(); err != nil {
+		_ = r.file.Close()
+		r.file = nil
+		return err
+	}
+	err := r.file.Close()
+	r.file = nil
+	return err
 }
 
 // RecordMetadata appends a metadata key-value entry to the transcript.

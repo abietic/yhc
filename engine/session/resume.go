@@ -49,6 +49,20 @@ type ResumedSession struct {
 	TruncatedAt int
 	// Warnings collects non-fatal issues found during resume (e.g., validation warnings).
 	Warnings []string
+	// ActionableRequestIDs is the live-runtime intersection computed by the
+	// engine. IDs found only on disk are never actionable.
+	ActionableRequestIDs []string
+	// RestoredAgents describes child threads reattached to live runtime or
+	// reconstructed as replay-only transcript projections.
+	RestoredAgents []RestoredAgent
+}
+
+// RestoredAgent reports the attachment mode chosen while restoring one Agent.
+type RestoredAgent struct {
+	AgentID  string
+	ThreadID string
+	Mode     string
+	Status   string
 }
 
 // SessionMetadata holds metadata extracted or inferred from a resumed session's messages.
@@ -80,7 +94,19 @@ type SessionMetadata struct {
 	// GitBranch is the git branch associated with this session.
 	GitBranch string
 	// CWD is the working directory associated with this session.
-	CWD string
+	CWD               string
+	ThreadID          string
+	AgentID           string
+	ParentThreadID    string
+	ParentAgentID     string
+	PermissionMode    string
+	WorktreePath      string
+	WorktreeBranch    string
+	AdditionalDirs    []string
+	AgentIDs          []string
+	PendingRequestIDs []string
+	RuntimeRevision   uint64
+	Status            string
 }
 
 // ResumeSession loads and rebuilds session state for continuation.
@@ -468,6 +494,18 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 			if meta.CWD == "" {
 				meta.CWD = full.CWD
 			}
+			meta.ThreadID = full.ThreadID
+			meta.AgentID = full.AgentID
+			meta.ParentThreadID = full.ParentThreadID
+			meta.ParentAgentID = full.ParentAgentID
+			meta.PermissionMode = full.PermissionMode
+			meta.WorktreePath = full.WorktreePath
+			meta.WorktreeBranch = full.WorktreeBranch
+			meta.AdditionalDirs = append([]string(nil), full.AdditionalDirs...)
+			meta.AgentIDs = append([]string(nil), full.AgentIDs...)
+			meta.PendingRequestIDs = append([]string(nil), full.PendingRequestIDs...)
+			meta.RuntimeRevision = full.RuntimeRevision
+			meta.Status = full.Status
 			meta.IsLeaf = full.IsLeaf
 			if full.TokenUsage > 0 {
 				meta.TokenUsage = full.TokenUsage

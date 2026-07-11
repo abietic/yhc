@@ -811,6 +811,47 @@ func TestSendMessageQueuesForRunningBackgroundAgentByName(t *testing.T) {
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 }
 
+func TestAgentRunnerCancelAgentMessageRemovesPendingByCommandUUID(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
+		close(entered)
+		<-release
+		return &AgentExecResult{Result: "done"}, nil
+	}})
+	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
+		Task: "wait", Description: "Wait", Name: "cancel-message-worker",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("executor was not entered")
+	}
+	if _, err := runner.QueueAgentMessage(agent.ID, MessagePayload{
+		Content: "remove", Metadata: map[string]any{"command_uuid": "queued-1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := runner.CancelAgentMessage(agent.ID, "queued-1")
+	if err != nil || !cancelled {
+		t.Fatalf("cancel = %v, %v", cancelled, err)
+	}
+	snapshot, ok := runner.GetAgentSnapshot(agent.ID)
+	if !ok || snapshot.PendingMessageCount != 0 || len(snapshot.PendingMessages) != 0 {
+		t.Fatalf("pending snapshot = %#v", snapshot)
+	}
+	if cancelled, err := runner.CancelAgentMessage(agent.ID, "queued-1"); err != nil || cancelled {
+		t.Fatalf("second cancel = %v, %v", cancelled, err)
+	}
+	close(release)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+}
+
 func TestAgentRunnerQueueAgentMessageRejectsTerminalAgentDeterministically(t *testing.T) {
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())

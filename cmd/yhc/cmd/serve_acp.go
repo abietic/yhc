@@ -41,6 +41,7 @@ func runServeACP(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create ACP agent: %w", err)
 	}
+	defer agent.Close()
 
 	conn := acp.NewAgentSideConnection(agent, os.Stdout, os.Stdin)
 	agent.SetConnection(conn)

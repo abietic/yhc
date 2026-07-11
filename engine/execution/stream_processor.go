@@ -140,9 +140,40 @@ func mergeAssistantChunk(dst, chunk *schema.Message, toolOrder *[]string, toolIn
 	if len(chunk.AssistantGenMultiContent) > 0 {
 		dst.AssistantGenMultiContent = append(dst.AssistantGenMultiContent, chunk.AssistantGenMultiContent...)
 	}
+	mergeAssistantResponseMeta(dst, chunk)
 	for _, tc := range chunk.ToolCalls {
 		mergeToolCall(dst, tc, toolOrder, toolIndex)
 	}
+}
+
+func mergeAssistantResponseMeta(dst, chunk *schema.Message) {
+	if dst == nil || chunk == nil || chunk.ResponseMeta == nil {
+		return
+	}
+	if dst.ResponseMeta == nil {
+		dst.ResponseMeta = &schema.ResponseMeta{}
+	}
+	if chunk.ResponseMeta.FinishReason != "" {
+		dst.ResponseMeta.FinishReason = chunk.ResponseMeta.FinishReason
+	}
+	usage := chunk.ResponseMeta.Usage
+	if usage == nil {
+		return
+	}
+	if dst.ResponseMeta.Usage == nil {
+		copied := *usage
+		dst.ResponseMeta.Usage = &copied
+		return
+	}
+	current := dst.ResponseMeta.Usage
+	current.PromptTokens = max(current.PromptTokens, usage.PromptTokens)
+	current.CompletionTokens = max(current.CompletionTokens, usage.CompletionTokens)
+	current.TotalTokens = max(current.TotalTokens, usage.TotalTokens)
+	current.PromptTokenDetails.CachedTokens = max(current.PromptTokenDetails.CachedTokens, usage.PromptTokenDetails.CachedTokens)
+	current.CompletionTokensDetails.ReasoningTokens = max(
+		current.CompletionTokensDetails.ReasoningTokens,
+		usage.CompletionTokensDetails.ReasoningTokens,
+	)
 }
 
 func mergeToolCall(dst *schema.Message, incoming schema.ToolCall, toolOrder *[]string, toolIndex map[string]int) {

@@ -16,6 +16,12 @@ type fakeHandler struct {
 	seen      []*Notification
 }
 
+type fakeExternalHandler struct {
+	fakeHandler
+}
+
+func (h *fakeExternalHandler) IsExternalNotificationHandler() bool { return true }
+
 func (h *fakeHandler) Notify(ctx context.Context, n *Notification) error {
 	h.seen = append(h.seen, n)
 	return h.err
@@ -72,6 +78,31 @@ func TestNotificationManagerDisabledAndFirstError(t *testing.T) {
 	}
 	if len(first.seen) != 1 || len(second.seen) != 1 {
 		t.Fatalf("all supported handlers should be invoked even on error: first=%d second=%d", len(first.seen), len(second.seen))
+	}
+}
+
+func TestNotificationManagerExternalPolicyDoesNotSuppressInAppHandlers(t *testing.T) {
+	mgr := NewNotificationManager()
+	external := &fakeExternalHandler{fakeHandler: fakeHandler{supported: true}}
+	inApp := &fakeHandler{supported: true}
+	mgr.AddHandler(external)
+	mgr.AddHandler(inApp)
+
+	allowExternal := false
+	mgr.SetExternalPolicy(func() bool { return allowExternal })
+	if err := mgr.Send(context.Background(), &Notification{Title: "focused"}); err != nil {
+		t.Fatalf("Send while focused failed: %v", err)
+	}
+	if len(external.seen) != 0 || len(inApp.seen) != 1 {
+		t.Fatalf("focused delivery mismatch: external=%d in-app=%d", len(external.seen), len(inApp.seen))
+	}
+
+	allowExternal = true
+	if err := mgr.Send(context.Background(), &Notification{Title: "blurred"}); err != nil {
+		t.Fatalf("Send while blurred failed: %v", err)
+	}
+	if len(external.seen) != 1 || len(inApp.seen) != 2 {
+		t.Fatalf("blurred delivery mismatch: external=%d in-app=%d", len(external.seen), len(inApp.seen))
 	}
 }
 

@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -41,6 +43,9 @@ type SubAgentExecutor struct {
 	ParentAbort context.Context
 	// AgentDefinitions is the merged built-in, user, and project agent catalog.
 	AgentDefinitions map[string]BuiltInAgentDef
+	// RuntimeState is shared with the parent engine so child events reduce into
+	// the same canonical multi-thread snapshot.
+	RuntimeState *RuntimeStateStore
 }
 
 // NewSubAgentExecutor creates a SubAgentExecutor with the given dependencies.
@@ -52,6 +57,55 @@ func NewSubAgentExecutor(chatModel model.BaseChatModel, registry *tools.Registry
 		CWD:              cwd,
 		AgentDefinitions: defs,
 	}
+}
+
+// RecordAgentLaunch implements tools.AgentLaunchRecorder. AgentRunner calls it
+// synchronously before executor entry so runtime metadata exists before the
+// first child model response.
+func (e *SubAgentExecutor) RecordAgentLaunch(_ context.Context, launch tools.AgentLaunchSnapshot) error {
+	if e == nil || e.RuntimeState == nil {
+		return nil
+	}
+	timestamp := time.Now().UTC()
+	if launch.Phase == "launched" && !launch.StartedAt.IsZero() {
+		timestamp = launch.StartedAt.UTC()
+	}
+	event := QueryEvent{
+		RuntimeEventEnvelope: RuntimeEventEnvelope{
+			SessionID:       launch.SessionID,
+			ThreadID:        launch.ThreadID,
+			TurnID:          fmt.Sprintf("agent-launch:%s:%d", launch.AgentID, launch.Generation),
+			AgentID:         launch.AgentID,
+			ParentSessionID: launch.ParentSessionID,
+			ParentThreadID:  launch.ParentThreadID,
+			ParentAgentID:   launch.ParentAgentID,
+			ParentToolUseID: launch.ParentToolUseID,
+			Sequence:        e.RuntimeState.LastSequence(launch.ThreadID) + 1,
+			Timestamp:       timestamp,
+			CausationID:     launch.ParentToolUseID,
+		},
+		Type: EventAgentLifecycle,
+		AgentLifecycle: &AgentLifecycleEvent{
+			Phase:          launch.Phase,
+			Name:           launch.Name,
+			Task:           launch.Task,
+			Description:    launch.Description,
+			AgentType:      launch.AgentType,
+			Model:          launch.Model,
+			PermissionMode: launch.PermissionMode,
+			Isolation:      launch.Isolation,
+			CWD:            launch.CWD,
+			WorktreePath:   launch.WorktreePath,
+			WorktreeBranch: launch.WorktreeBranch,
+			TranscriptPath: launch.TranscriptPath,
+			OutputFile:     launch.OutputFile,
+			Status:         launch.Status,
+			Error:          launch.Error,
+			Generation:     launch.Generation,
+			StartedAt:      launch.StartedAt,
+		},
+	}
+	return e.RuntimeState.Apply(event)
 }
 
 // BuiltInAgentDef defines a built-in agent type with its capabilities and constraints.
@@ -224,8 +278,15 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 
 	// Create a minimal QueryEngineConfig for the sub-agent.
 	engineCfg := QueryEngineConfig{
+		SessionID:          opts.SessionID,
+		ThreadID:           opts.ThreadID,
+		ParentSessionID:    opts.ParentSessionID,
+		ParentThreadID:     opts.ParentThreadID,
+		ParentAgentID:      opts.ParentAgentID,
+		ParentToolUseID:    opts.ToolUseID,
 		CWD:                cwd,
 		AgentID:            opts.AgentID,
+		RuntimeState:       e.RuntimeState,
 		CustomSystemPrompt: systemPrompt,
 		MaxTurns:           maxTurns,
 		ChatModel:          chatModel,
@@ -240,9 +301,17 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 
 	// Create an isolated query engine for this sub-agent execution.
 	eng := NewQueryEngine(engineCfg)
+	eng.agentRunner = tools.AgentRunnerFromCtx(ctx)
+	defer eng.Close()
 	if len(opts.ResumeMessages) > 0 {
 		eng.SetResumedMessages(opts.ResumeMessages)
 	}
+	progress := eng.configureSubagentProgress(
+		opts.ResumeMessages,
+		firstNonEmptyString(opts.Description, opts.Task),
+		opts.ToolUseID,
+		func(snapshot tools.AgentProgress) { publishSubagentProgress(ctx, opts.AgentID, snapshot) },
+	)
 
 	// Fork parent file state into the sub-agent so it inherits read history.
 	if e.ParentFileState != nil {
@@ -261,13 +330,24 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		Event:     hooks.AgentHookEventStart,
 	})
 
-	// Run the sub-agent query loop.
-	events, _ := eng.SubmitMessage(ctx, opts.Task)
+	// Run the sub-agent query loop. Resumed detail input keeps the command UUID
+	// assigned at enqueue time so optimistic and persisted rows converge.
+	var events <-chan QueryEvent
+	if strings.TrimSpace(opts.MessageID) != "" {
+		events, _ = eng.SubmitMessageWithMetadata(ctx, opts.Task, map[string]any{
+			"command_uuid": opts.MessageID,
+			"command_mode": "prompt",
+			"provenance":   "send_message",
+		})
+	} else {
+		events, _ = eng.SubmitMessage(ctx, opts.Task)
+	}
 
 	// Collect results from the event stream.
 	var resultBuilder strings.Builder
 	turnCount := 0
 	toolsUsed := make(map[string]struct{})
+	var terminal *Terminal
 
 	for evt := range events {
 		switch evt.Type {
@@ -285,7 +365,10 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		case EventStreamRequestStart:
 			turnCount++
 		case EventTerminal:
-			// Loop ended.
+			if evt.TerminalInfo != nil {
+				captured := *evt.TerminalInfo
+				terminal = &captured
+			}
 		}
 	}
 
@@ -294,12 +377,23 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	for name := range toolsUsed {
 		usedList = append(usedList, name)
 	}
+	sort.Strings(usedList)
 
 	messages := eng.GetMessages()
 
 	// Record sub-agent transcript for resume support.
 	if eng.transcript != nil {
 		_ = eng.transcript.Flush()
+	}
+
+	if terminal != nil && terminal.Reason != TerminalCompleted && terminal.Reason != TerminalMaxTurns {
+		if terminal.Reason == TerminalAbortedStreaming || terminal.Reason == TerminalAbortedTools {
+			return nil, context.Canceled
+		}
+		if terminal.Err != nil {
+			return nil, fmt.Errorf("subagent: query ended with %s: %w", terminal.Reason, terminal.Err)
+		}
+		return nil, fmt.Errorf("subagent: query ended with %s", terminal.Reason)
 	}
 
 	result := resultBuilder.String()
@@ -318,10 +412,11 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	}
 
 	return &tools.AgentExecResult{
-		Result:    result,
-		TurnCount: turnCount,
-		ToolsUsed: usedList,
-		Messages:  messages,
+		Result:     result,
+		TurnCount:  turnCount,
+		TokensUsed: progress.TokenCount(),
+		ToolsUsed:  usedList,
+		Messages:   messages,
 	}, nil
 }
 

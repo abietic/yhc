@@ -33,39 +33,58 @@ import (
 // One QueryEngine per conversation. Each SubmitMessage() starts a new turn.
 // Mirrors QueryEngine.ts:184-1177.
 type QueryEngine struct {
-	config                  QueryEngineConfig
-	mu                      sync.Mutex
-	messages                []*schema.Message
-	totalUsage              *schema.TokenUsage
-	abortController         *AbortController
-	toolRegistry            *tools.Registry
-	transcript              *transcript.Recorder
-	permissionDenials       []permission.Denial
-	denialTracking          *permission.DenialTrackingState
-	wrappedCanUseTool       CanUseToolFn
-	contentReplacementState *ContentReplacementState
-	fileStateCache          *FileStateCache
-	commandRegistry         *commands.Registry
-	skillRegistry           *skills.SkillRegistry
-	approvalTracker         *permission.ApprovalTracker
-	permissionRules         *permission.RulesEngine
-	permissionPrompter      *permission.PermissionPrompter
-	resultStorage           *storage.ResultStorage
-	deprecationWarning      string
-	settingsWatcher         *enginecfg.SettingsWatcher
-	appStateTasks           *AppStateTaskStore
-	sessionState            *session.StateMachine
-	activityTracker         *session.ActivityTracker
-	backgroundServices      *services.BackgroundServices
-	agentRunner             *tools.AgentRunner
-	mcpManager              *tools.MCPToolManager
-	webFetchModel           model.BaseChatModel
+	config                      QueryEngineConfig
+	mu                          sync.Mutex
+	messages                    []*schema.Message
+	totalUsage                  *schema.TokenUsage
+	abortController             *AbortController
+	toolRegistry                *tools.Registry
+	transcript                  *transcript.Recorder
+	permissionDenials           []permission.Denial
+	denialTracking              *permission.DenialTrackingState
+	wrappedCanUseTool           CanUseToolFn
+	contentReplacementState     *ContentReplacementState
+	fileStateCache              *FileStateCache
+	commandRegistry             *commands.Registry
+	skillRegistry               *skills.SkillRegistry
+	approvalTracker             *permission.ApprovalTracker
+	permissionRules             *permission.RulesEngine
+	permissionPrompter          *permission.PermissionPrompter
+	resultStorage               *storage.ResultStorage
+	deprecationWarning          string
+	settingsWatcher             *enginecfg.SettingsWatcher
+	appStateTasks               *AppStateTaskStore
+	runtimeState                *RuntimeStateStore
+	runtimeMu                   sync.Mutex
+	runtimeSequences            map[string]uint64
+	runtimeStateErr             error
+	subagentProgress            *subagentProgressTracker
+	subagentProgressObserver    func(tools.AgentProgress)
+	subagentProgressDescription string
+	subagentProgressToolUseID   string
+	subagentProgressSeedPending bool
+	sessionState                *session.StateMachine
+	activityTracker             *session.ActivityTracker
+	backgroundServices          *services.BackgroundServices
+	agentRunner                 *tools.AgentRunner
+	mcpManager                  *tools.MCPToolManager
+	webFetchModel               model.BaseChatModel
+	subagentExecutor            *SubAgentExecutor
+	sessionStartedAt            time.Time
+	sessionGitBranch            string
+	sessionStatus               string
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
 type QueryEngineConfig struct {
 	SessionID            string
+	ThreadID             string
+	ParentSessionID      string
+	ParentThreadID       string
+	ParentAgentID        string
+	ParentToolUseID      string
 	TranscriptDir        string
+	SessionCatalogPath   string
 	CWD                  string
 	Tools                []*schema.ToolInfo
 	ToolRegistry         *tools.Registry
@@ -89,8 +108,11 @@ type QueryEngineConfig struct {
 	QueueManager         *queue.Manager              // external queue for inter-turn command injection
 	NotifyManager        *notify.NotificationManager // notification dispatcher
 	SkillRegistry        *skills.SkillRegistry
-	AgentID              string   // non-empty when this engine is running a local/background sub-agent
+	AgentID              string // non-empty when this engine is running a local/background sub-agent
+	RuntimeState         *RuntimeStateStore
 	AdditionalDirs       []string // extra working directories added via /add-dir
+	WorktreePath         string
+	WorktreeBranch       string
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -99,9 +121,15 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	if clock == nil {
 		clock = time.Now
 	}
+	if config.QueueManager == nil {
+		config.QueueManager = queue.NewManager()
+	}
 	config.Clock = clock
 	if config.SessionID == "" {
 		config.SessionID = fmt.Sprintf("session-%d", clock().UnixNano())
+	}
+	if config.ThreadID == "" {
+		config.ThreadID = config.SessionID
 	}
 	if config.TranscriptDir == "" {
 		config.TranscriptDir = filepath.Join(config.CWD, ".eino-agent", "transcripts")
@@ -110,6 +138,10 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		panic("engine: MaxTurns must be zero (unlimited) or positive")
 	}
 
+	runtimeState := config.RuntimeState
+	if runtimeState == nil {
+		runtimeState = NewRuntimeStateStore()
+	}
 	eng := &QueryEngine{
 		config:                  config,
 		messages:                make([]*schema.Message, 0),
@@ -125,8 +157,13 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		approvalTracker:         permission.NewApprovalTracker(),
 		resultStorage:           storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
 		appStateTasks:           NewAppStateTaskStore(),
+		runtimeState:            runtimeState,
+		runtimeSequences:        make(map[string]uint64),
 		sessionState:            session.NewStateMachine(),
 		activityTracker:         session.NewActivityTracker(),
+		sessionStartedAt:        clock().UTC(),
+		sessionGitBranch:        detectSessionGitBranch(config.CWD),
+		sessionStatus:           "idle",
 	}
 	if eng.skillRegistry == nil {
 		eng.skillRegistry, _ = skills.LoadDefaultSkills(config.CWD)
@@ -137,6 +174,14 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	eng.agentRunner = tools.DefaultAgentRunner
 	eng.mcpManager = tools.DefaultMCPManager
 	eng.webFetchModel = tools.WebFetchSideModel
+	if config.SessionCatalogPath != "" {
+		_ = session.RegisterSessionRoot(
+			config.SessionCatalogPath,
+			config.CWD,
+			config.TranscriptDir,
+			clock(),
+		)
+	}
 	rules, _ := permission.LoadPermissionRules(config.CWD)
 	eng.permissionRules = permission.NewRulesEngine(rules)
 	// Load persisted approvals from disk.
@@ -199,10 +244,12 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		subExec.ParentCanUseTool = eng.wrappedCanUseTool
 		subExec.ParentApprovals = eng.approvalTracker
 		subExec.ParentModelName = config.Model
+		subExec.RuntimeState = eng.runtimeState
 		if config.SubagentModel != nil {
 			subExec.SubagentModel = config.SubagentModel
 		}
 		tools.RegisterAgentExecutor(subExec)
+		eng.subagentExecutor = subExec
 
 		// Wire dynamic agent type descriptions into the Agent tool's prompt.
 		agentTypes := make([]tools.AgentTypeInfo, 0, len(subExec.AgentDefinitions))
@@ -281,15 +328,6 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		})
 	}
 
-	// Wire hook status emitter so hooks can report spinner text.
-	// Consumers (TUI, server) can override hooks.HookStatusEmitter after
-	// engine creation to route these into their own event stream.
-	if hooks.HookStatusEmitter == nil {
-		hooks.HookStatusEmitter = func(hookCommand, statusMessage, phase string) {
-			// Default no-op. Consumers should override to emit EventHookStatus.
-		}
-	}
-
 	// Start background services (session memory, auto-dream).
 	if config.ChatModel != nil {
 		eng.backgroundServices = services.NewBackgroundServices(services.BackgroundServicesConfig{
@@ -321,7 +359,48 @@ func (e *QueryEngine) SubmitMessage(
 	ctx context.Context,
 	prompt string,
 ) (<-chan QueryEvent, Terminal) {
+	return e.submitMessage(ctx, prompt, nil, nil)
+}
+
+// UserImage is an immutable image snapshot submitted with a user prompt.
+// Base64Data contains raw base64 without a data-URL prefix.
+type UserImage struct {
+	Name       string
+	Path       string
+	MIMEType   string
+	Base64Data string
+}
+
+// SubmitMessageWithImages submits a multimodal user turn while preserving the
+// string-only SubmitMessage API for all existing callers.
+func (e *QueryEngine) SubmitMessageWithImages(
+	ctx context.Context,
+	prompt string,
+	images []UserImage,
+) (<-chan QueryEvent, Terminal) {
+	return e.submitMessage(ctx, prompt, nil, images)
+}
+
+// SubmitMessageWithMetadata submits a user message with stable transport
+// metadata. Agent resume uses command_uuid to reconcile optimistic/replayed
+// transcript rows; ordinary callers should use SubmitMessage.
+func (e *QueryEngine) SubmitMessageWithMetadata(
+	ctx context.Context,
+	prompt string,
+	extra map[string]any,
+) (<-chan QueryEvent, Terminal) {
+	return e.submitMessage(ctx, prompt, extra, nil)
+}
+
+func (e *QueryEngine) submitMessage(
+	ctx context.Context,
+	prompt string,
+	extra map[string]any,
+	images []UserImage,
+) (<-chan QueryEvent, Terminal) {
 	events := make(chan QueryEvent, 256)
+	turnID := generateUUID()
+	emitter := newTurnEventEmitter(ctx, e, events, turnID)
 
 	// Process input through the pipeline (slash commands, overrides, budget).
 	processed := e.processUserInput(prompt)
@@ -331,6 +410,7 @@ func (e *QueryEngine) SubmitMessage(
 		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionResume {
 			go func() {
 				defer close(events)
+				defer emitter.Close()
 				e.sessionState.TransitionToRunning()
 				e.activityTracker.Start(session.ActivityAPICall)
 				defer e.sessionState.TransitionToIdle()
@@ -347,21 +427,21 @@ func (e *QueryEngine) SubmitMessage(
 					resumed, err = e.ResumeSession(ctx, sessionID)
 				}
 				if err != nil {
-					events <- QueryEvent{Type: EventTerminal, TerminalInfo: &Terminal{Reason: TerminalCompleted}, Message: &schema.Message{Role: schema.Assistant, Content: fmt.Sprintf("Resume failed: %v", err)}}
+					emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &Terminal{Reason: TerminalCompleted}, Message: &schema.Message{Role: schema.Assistant, Content: fmt.Sprintf("Resume failed: %v", err)}})
 					return
 				}
-				events <- QueryEvent{
+				emitter.Emit(QueryEvent{
 					Type: EventAttachment,
 					AttachmentMessage: &schema.Message{
 						Role:    schema.User,
 						Content: fmt.Sprintf("Resumed session %s (%d messages, ~%d tokens)", resumed.SessionID, len(resumed.Messages), resumed.TokenEstimate),
 						Extra:   map[string]any{"is_meta": true, "attachment_kind": "session_resumed"},
 					},
-				}
-				events <- QueryEvent{
+				})
+				emitter.Emit(QueryEvent{
 					Type:         EventTerminal,
 					TerminalInfo: &Terminal{Reason: TerminalCompleted},
-				}
+				})
 			}()
 			return events, Terminal{Reason: TerminalCompleted}
 		}
@@ -370,9 +450,7 @@ func (e *QueryEngine) SubmitMessage(
 		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionChangeModel {
 			if data := processed.CommandResult.Data; data != nil {
 				if newModel, ok := data["model"].(string); ok && newModel != "" {
-					e.mu.Lock()
-					e.config.Model = newModel
-					e.mu.Unlock()
+					e.SetModel(newModel)
 				}
 			}
 		}
@@ -381,9 +459,7 @@ func (e *QueryEngine) SubmitMessage(
 		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionChangeMode {
 			if data := processed.CommandResult.Data; data != nil {
 				if newMode, ok := data["mode"].(string); ok && newMode != "" {
-					e.mu.Lock()
-					e.config.PermissionMode = permission.Mode(newMode)
-					e.mu.Unlock()
+					e.SetPermissionMode(permission.Mode(newMode))
 				}
 			}
 		}
@@ -445,6 +521,7 @@ func (e *QueryEngine) SubmitMessage(
 
 		go func() {
 			defer close(events)
+			defer emitter.Close()
 			e.sessionState.TransitionToRunning()
 			e.activityTracker.Start(session.ActivityAPICall)
 			defer e.sessionState.TransitionToIdle()
@@ -455,11 +532,11 @@ func (e *QueryEngine) SubmitMessage(
 			} else if processed.CommandResult != nil {
 				output = processed.CommandResult.Output
 			}
-			events <- QueryEvent{
+			emitter.Emit(QueryEvent{
 				Type:         EventTerminal,
 				TerminalInfo: &Terminal{Reason: TerminalCompleted},
 				Message:      &schema.Message{Role: schema.Assistant, Content: output},
-			}
+			})
 		}()
 		action := commands.ActionNone
 		if processed.CommandResult != nil {
@@ -483,37 +560,29 @@ func (e *QueryEngine) SubmitMessage(
 
 	e.mu.Lock()
 	baseMessages := append([]*schema.Message(nil), e.messages...)
-	turnAbortController := newAbortController()
+	turnAbortController := newAbortControllerFromContext(ctx)
 	e.abortController = turnAbortController
 	e.mu.Unlock()
 
 	go func() {
 		defer close(events)
-		// Wire HookStatusEmitter to emit into this query's event channel.
-		prevEmitter := hooks.HookStatusEmitter
-		hooks.HookStatusEmitter = func(hookCommand, statusMessage, phase string) {
-			select {
-			case events <- QueryEvent{
+		defer emitter.Close()
+		queryCtx := hooks.WithHookStatusEmitter(ctx, func(hookCommand, statusMessage, phase string) {
+			emitter.Emit(QueryEvent{
 				Type: EventHookStatus,
 				HookStatus: &HookStatusEvent{
 					HookName:      hookCommand,
 					StatusMessage: statusMessage,
 					Phase:         phase,
 				},
-			}:
-			case <-ctx.Done():
-			}
-		}
-		defer func() { hooks.HookStatusEmitter = prevEmitter }()
+			})
+		})
 		e.sessionState.TransitionToRunning()
 		e.activityTracker.Start(session.ActivityAPICall)
 		defer e.sessionState.TransitionToIdle()
 		defer e.activityTracker.Stop(session.ActivityAPICall)
 
-		userMsg := &schema.Message{
-			Role:    schema.User,
-			Content: prompt,
-		}
+		userMsg := newUserMessage(prompt, extra, images)
 		baseMessages = append(baseMessages, userMsg)
 		history := newConversationHistory(baseMessages)
 
@@ -542,6 +611,7 @@ func (e *QueryEngine) SubmitMessage(
 		toolCtx := &ToolUseContext{
 			AgentID:   e.config.AgentID,
 			SessionID: e.config.SessionID,
+			ThreadID:  e.config.ThreadID,
 			PlanMode:  e.config.PermissionMode == permission.ModePlan,
 			Options: &ToolUseOptions{
 				Tools:              e.config.Tools,
@@ -596,10 +666,10 @@ func (e *QueryEngine) SubmitMessage(
 			ResultStorage:            e.resultStorage,
 			MemoryStore:              compact.NewMemoryStore(filepath.Join(e.config.TranscriptDir, e.config.SessionID), 100),
 			AgentPendingMessageDrainer: func(agentID string) []tools.MessagePayload {
-				if tools.DefaultAgentRunner == nil || agentID == "" {
+				if e.agentRunner == nil || agentID == "" {
 					return nil
 				}
-				payloads, err := tools.DefaultAgentRunner.DrainAgentMessages(agentID)
+				payloads, err := e.agentRunner.DrainAgentMessages(agentID)
 				if err != nil {
 					return nil
 				}
@@ -611,29 +681,31 @@ func (e *QueryEngine) SubmitMessage(
 				}
 				return messages
 			},
+			AgentPauseCheckpoint: e.waitAtAgentPauseCheckpoint,
 			AgentNotificationDrainer: func() []tools.AgentNotification {
-				if tools.DefaultAgentRunner == nil {
+				if e.agentRunner == nil {
 					return nil
 				}
-				return tools.DefaultAgentRunner.PollAgentNotifications()
+				return e.agentRunner.PollAgentNotifications()
 			},
 			AgentProgressDrainer: func() []tools.AgentProgressEvent {
-				if tools.DefaultAgentRunner == nil {
+				if e.agentRunner == nil {
 					return nil
 				}
-				return tools.DefaultAgentRunner.PollAgentProgress()
+				return e.agentRunner.PollAgentProgress()
 			},
 			TaskLifecycleDrainer: tools.DefaultTaskManager().DrainLifecycleEvents,
 			Deps:                 &QueryDeps{Transcript: e.transcript},
 		}
 
 		compactBoundaryCheckpointPending := false
-		terminal := Query(ctx, params, func(evt QueryEvent) {
+		terminal := Query(queryCtx, params, func(evt QueryEvent) {
 			e.ObserveAppStateEvent(evt)
 			if compactBoundaryCheckpointPending && evt.Type != EventCompactBoundary {
 				checkpointMessages := history.Messages()
 				_ = e.transcript.ReplaceWithReplacements(checkpointMessages, e.replacementRecords())
 				_ = e.transcript.Flush()
+				_ = e.persistSessionCheckpointMessages("running", checkpointMessages)
 				compactBoundaryCheckpointPending = false
 			}
 
@@ -644,16 +716,15 @@ func (e *QueryEngine) SubmitMessage(
 				checkpointMessages := history.Messages()
 				_ = e.transcript.ReplaceWithReplacements(checkpointMessages, e.replacementRecords())
 				_ = e.transcript.Flush()
+				_ = e.persistSessionCheckpointMessages("running", checkpointMessages)
 			}
-			select {
-			case events <- evt:
-			case <-ctx.Done():
-			}
+			emitter.Emit(evt)
 		})
 
 		finalMessages := history.Messages()
 		_ = e.transcript.ReplaceWithReplacements(finalMessages, e.replacementRecords())
 		_ = e.transcript.Flush()
+		_ = e.persistSessionCheckpointMessages(string(terminal.Reason), finalMessages)
 
 		e.mu.Lock()
 		e.messages = finalMessages
@@ -671,7 +742,7 @@ func (e *QueryEngine) SubmitMessage(
 		if last := lastAssistantContent(finalMessages); last != "" {
 			stopHookCtx.FinalResponse = last
 		}
-		if result, err := hooks.RunStopHooks(ctx, stopHookCtx); err == nil && result != nil {
+		if result, err := hooks.RunStopHooks(queryCtx, stopHookCtx); err == nil && result != nil {
 			// Persist extracted memories.
 			if len(result.MemoryEntries) > 0 {
 				memStore := compact.NewMemoryStore(
@@ -690,10 +761,7 @@ func (e *QueryEngine) SubmitMessage(
 		}
 
 		// Emit terminal as the final event so callers can observe why the loop ended.
-		select {
-		case events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}:
-		case <-ctx.Done():
-		}
+		emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
 
 		// Send completion notification.
 		if e.config.NotifyManager != nil {
@@ -730,6 +798,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	}
 	// Inject per-engine singletons into tool execution context.
 	ctx = tools.WithSessionID(ctx, e.config.SessionID)
+	ctx = tools.WithThreadID(ctx, e.config.ThreadID)
 	if e.config.AgentID != "" {
 		ctx = tools.WithAgentID(ctx, e.config.AgentID)
 	}
@@ -765,6 +834,10 @@ func (e *QueryEngine) Interrupt() {
 
 // Close releases resources owned by the engine (background watchers, etc.).
 func (e *QueryEngine) Close() {
+	_ = e.persistSessionCheckpoint("")
+	if e.transcript != nil {
+		_ = e.transcript.Close()
+	}
 	if e.settingsWatcher != nil {
 		e.settingsWatcher.Stop()
 	}
@@ -774,8 +847,26 @@ func (e *QueryEngine) Close() {
 }
 
 func newAbortController() *AbortController {
-	ctx, cancel := context.WithCancel(context.Background())
+	return newAbortControllerFromContext(context.Background())
+}
+
+func newAbortControllerFromContext(parent context.Context) *AbortController {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	return &AbortController{Ctx: ctx, Cancel: cancel}
+}
+
+func cloneMessageExtra(extra map[string]any) map[string]any {
+	if len(extra) == 0 {
+		return nil
+	}
+	cloned := make(map[string]any, len(extra))
+	for key, value := range extra {
+		cloned[key] = value
+	}
+	return cloned
 }
 
 func shouldCheckpointTranscript(evt QueryEvent) bool {
@@ -857,8 +948,12 @@ func (e *QueryEngine) PermissionMode() permission.Mode {
 // SetPermissionMode updates the engine's current permission mode.
 func (e *QueryEngine) SetPermissionMode(mode permission.Mode) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.config.PermissionMode = mode
+	if e.subagentExecutor != nil {
+		e.subagentExecutor.PermissionMode = mode
+	}
+	e.mu.Unlock()
+	_ = e.persistSessionCheckpoint("")
 }
 
 // TransitionPermissionMode updates future turns and the active turn together.
@@ -1100,6 +1195,12 @@ func currentToolUseID(ctx context.Context) string {
 	return ""
 }
 
+// ToolUseIDFromContext returns the stable tool call identity visible to
+// interactive adapters such as the TUI permission callback.
+func ToolUseIDFromContext(ctx context.Context) string {
+	return currentToolUseID(ctx)
+}
+
 type updatedInputPtrKey struct{}
 
 // withUpdatedInputPtr stores a pointer to a map[string]any in the context.
@@ -1258,9 +1359,40 @@ func mergeAssistantChunk(dst, chunk *schema.Message) {
 	if len(chunk.AssistantGenMultiContent) > 0 {
 		dst.AssistantGenMultiContent = append(dst.AssistantGenMultiContent, chunk.AssistantGenMultiContent...)
 	}
+	mergeAssistantResponseMeta(dst, chunk)
 	for _, tc := range chunk.ToolCalls {
 		mergeAssistantToolCall(dst, tc)
 	}
+}
+
+func mergeAssistantResponseMeta(dst, chunk *schema.Message) {
+	if dst == nil || chunk == nil || chunk.ResponseMeta == nil {
+		return
+	}
+	if dst.ResponseMeta == nil {
+		dst.ResponseMeta = &schema.ResponseMeta{}
+	}
+	if chunk.ResponseMeta.FinishReason != "" {
+		dst.ResponseMeta.FinishReason = chunk.ResponseMeta.FinishReason
+	}
+	usage := chunk.ResponseMeta.Usage
+	if usage == nil {
+		return
+	}
+	if dst.ResponseMeta.Usage == nil {
+		copied := *usage
+		dst.ResponseMeta.Usage = &copied
+		return
+	}
+	current := dst.ResponseMeta.Usage
+	current.PromptTokens = max(current.PromptTokens, usage.PromptTokens)
+	current.CompletionTokens = max(current.CompletionTokens, usage.CompletionTokens)
+	current.TotalTokens = max(current.TotalTokens, usage.TotalTokens)
+	current.PromptTokenDetails.CachedTokens = max(current.PromptTokenDetails.CachedTokens, usage.PromptTokenDetails.CachedTokens)
+	current.CompletionTokensDetails.ReasoningTokens = max(
+		current.CompletionTokensDetails.ReasoningTokens,
+		usage.CompletionTokensDetails.ReasoningTokens,
+	)
 }
 
 func mergeAssistantToolCall(dst *schema.Message, incoming schema.ToolCall) {
@@ -1368,11 +1500,37 @@ func (e *QueryEngine) ResumeSession(ctx context.Context, sessionID string) (*ses
 
 // ListResumableSessions returns saved sessions sorted by most recent activity.
 func (e *QueryEngine) ListResumableSessions(limit int) ([]session.SessionInfo, error) {
-	return session.ListSessions(session.ListOptions{
-		Dir:           e.config.CWD,
-		TranscriptDir: e.config.TranscriptDir,
-		Limit:         limit,
-	})
+	page, err := e.ListSessionPage(session.SessionQuery{Scope: session.SessionScopeCWD, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	return page.Sessions, nil
+}
+
+// ListSessionPage queries saved sessions through the bounded cursor API. The
+// current project root is refreshed before cross-project discovery.
+func (e *QueryEngine) ListSessionPage(query session.SessionQuery) (*session.SessionPage, error) {
+	if e == nil {
+		return nil, fmt.Errorf("query engine is nil")
+	}
+	if query.CWD == "" {
+		query.CWD = e.config.CWD
+	}
+	if query.TranscriptDir == "" {
+		query.TranscriptDir = e.config.TranscriptDir
+	}
+	if query.CatalogPath == "" {
+		query.CatalogPath = e.config.SessionCatalogPath
+	}
+	if err := session.RegisterSessionRoot(
+		query.CatalogPath,
+		query.CWD,
+		query.TranscriptDir,
+		e.config.Clock(),
+	); err != nil {
+		return nil, err
+	}
+	return session.QuerySessions(query)
 }
 
 func (e *QueryEngine) resumeSession(ctx context.Context, sessionID string) (*session.ResumedSession, error) {
@@ -1382,22 +1540,80 @@ func (e *QueryEngine) resumeSession(ctx context.Context, sessionID string) (*ses
 		ProjectDir:       e.config.CWD,
 		ValidateMessages: true,
 	}
+	return e.resumeSessionWithOptions(ctx, opts)
+}
+
+func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session.ResumeOptions) (*session.ResumedSession, error) {
 	resumed, err := session.ResumeSession(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-	e.SetResumedMessages(resumed.Messages)
-
-	e.mu.Lock()
-	// Update session ID to match the resumed session.
-	if resumed.SessionID != "" {
-		e.config.SessionID = resumed.SessionID
+	sourceDir := opts.SessionDir
+	if sourceDir == "" {
+		sourceDir = e.config.TranscriptDir
+	}
+	recorder := transcript.NewRecorder(resumed.SessionID, sourceDir)
+	loaded, loadErr := recorder.LoadFull()
+	if loadErr != nil {
+		return nil, fmt.Errorf("load resumed execution context: %w", loadErr)
 	}
 
-	// Reconstruct state from transcript data.
-	// Load the full transcript to get replacements, metadata, and file snapshots.
-	recorder := transcript.NewRecorder(resumed.SessionID, e.config.TranscriptDir)
-	if loaded, loadErr := recorder.LoadFull(); loadErr == nil {
+	// A persisted request ID is only actionable while the original callback is
+	// still present in this process. Compute this before any replay projection.
+	if e.runtimeState != nil {
+		resumed.ActionableRequestIDs = e.runtimeState.ActionableRequestIDs(
+			resumed.SessionID, resumed.Metadata.PendingRequestIDs,
+		)
+	}
+	if stale := len(resumed.Metadata.PendingRequestIDs) - len(resumed.ActionableRequestIDs); stale > 0 {
+		resumed.Warnings = append(resumed.Warnings, fmt.Sprintf(
+			"ignored %d persisted request reference(s) without a live runtime callback", stale,
+		))
+	}
+
+	restoreContext := e.resolveResumedExecutionContext(opts, resumed)
+	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
+	restoredStatus := firstSessionValue(resumed.Metadata.Status, "idle")
+	if restoredStatus == "running" && len(resumed.ActionableRequestIDs) == 0 {
+		restoredStatus = "interrupted"
+		resumed.Warnings = append(resumed.Warnings, "the previous process ended during an active turn; restored the durable checkpoint as interrupted")
+	}
+	restoredGitBranch := resumed.Metadata.GitBranch
+	if restoredGitBranch == "" {
+		restoredGitBranch = detectSessionGitBranch(restoreContext.cwd)
+	}
+
+	e.mu.Lock()
+	e.messages = append([]*schema.Message(nil), resumed.Messages...)
+	e.config.SessionID = resumed.SessionID
+	e.config.ThreadID = firstSessionValue(resumed.Metadata.ThreadID, resumed.SessionID)
+	e.config.AgentID = resumed.Metadata.AgentID
+	e.config.ParentSessionID = resumed.Metadata.ParentSessionID
+	e.config.ParentThreadID = resumed.Metadata.ParentThreadID
+	e.config.ParentAgentID = resumed.Metadata.ParentAgentID
+	e.config.Model = firstSessionValue(resumed.Metadata.Model, e.config.Model)
+	if resumed.Metadata.PermissionMode != "" {
+		e.config.PermissionMode = permission.ParseMode(resumed.Metadata.PermissionMode)
+	}
+	e.config.CWD = restoreContext.cwd
+	e.config.WorktreePath = restoreContext.worktreePath
+	e.config.WorktreeBranch = restoreContext.worktreeBranch
+	e.config.AdditionalDirs = restoreContext.additionalDirs
+	e.config.TranscriptDir = sourceDir
+	e.sessionStartedAt = resumed.Metadata.CreatedAt
+	if e.sessionStartedAt.IsZero() {
+		e.sessionStartedAt = e.config.Clock().UTC()
+	}
+	e.sessionGitBranch = restoredGitBranch
+	e.sessionStatus = restoredStatus
+	e.deprecationWarning = modelcaps.CheckDeprecation(e.config.Model)
+	if e.subagentExecutor != nil {
+		e.subagentExecutor.CWD = restoreContext.cwd
+		e.subagentExecutor.PermissionMode = e.config.PermissionMode
+		e.subagentExecutor.ParentModelName = e.config.Model
+	}
+
+	if loaded != nil {
 		// Reconstruct content replacement state from replacement records.
 		if len(loaded.Replacements) > 0 {
 			e.contentReplacementState = ReconstructContentReplacementState(
@@ -1408,20 +1624,23 @@ func (e *QueryEngine) resumeSession(ctx context.Context, sessionID string) (*ses
 		if len(loaded.FileSnapshots) > 0 {
 			e.reconstructFileStateCache(loaded.FileSnapshots)
 		}
-		// Apply model override from metadata entries.
-		for _, meta := range loaded.Metadata {
-			if meta.Key == "model" && meta.Value != "" {
-				e.config.Model = meta.Value
-			}
-		}
 	}
 
 	// Update result storage to point to the resumed session directory.
 	e.resultStorage = storage.NewResultStorage(
-		filepath.Join(e.config.TranscriptDir, resumed.SessionID),
+		filepath.Join(sourceDir, resumed.SessionID),
 	)
+	if e.transcript != nil && e.transcript != recorder {
+		_ = e.transcript.Close()
+	}
 	e.transcript = recorder
 	e.mu.Unlock()
+
+	e.reloadResumedExecutionContext(ctx, restoreContext.cwd)
+	restoredAgents, agentWarnings := e.restoreSessionAgents(resumed.SessionID, resumed.Metadata.AgentIDs)
+	resumed.RestoredAgents = restoredAgents
+	resumed.Warnings = append(resumed.Warnings, agentWarnings...)
+	_ = e.persistSessionCheckpoint("")
 
 	return resumed, nil
 }
@@ -1429,6 +1648,11 @@ func (e *QueryEngine) resumeSession(ctx context.Context, sessionID string) (*ses
 // SessionID returns the engine's session identifier.
 func (e *QueryEngine) SessionID() string {
 	return e.config.SessionID
+}
+
+// ThreadID returns the engine's stable runtime conversation identifier.
+func (e *QueryEngine) ThreadID() string {
+	return e.config.ThreadID
 }
 
 // AgentID returns the engine's agent ID (non-empty for sub-agents).
@@ -1578,10 +1802,14 @@ func (e *QueryEngine) GetModelRegistry() *modelcaps.ModelRegistry {
 // to update the active model selection.
 func (e *QueryEngine) SetModel(modelID string) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.config.Model = modelID
 	// Update deprecation warning for the new model.
 	e.deprecationWarning = modelcaps.CheckDeprecation(modelID)
+	if e.subagentExecutor != nil {
+		e.subagentExecutor.ParentModelName = modelID
+	}
+	e.mu.Unlock()
+	_ = e.persistSessionCheckpoint("")
 }
 
 // GetCWD returns the engine's configured working directory.

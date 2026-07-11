@@ -13,6 +13,10 @@ func TestProcessStreamAggregatesToolCallChunks(t *testing.T) {
 		{Role: schema.Assistant, Content: " check"},
 		{
 			Role: schema.Assistant,
+			ResponseMeta: &schema.ResponseMeta{
+				FinishReason: "tool_calls",
+				Usage:        &schema.TokenUsage{PromptTokens: 12, CompletionTokens: 4, TotalTokens: 16},
+			},
 			ToolCalls: []schema.ToolCall{{
 				ID:   "call_1",
 				Type: "function",
@@ -58,6 +62,9 @@ func TestProcessStreamAggregatesToolCallChunks(t *testing.T) {
 	}
 	if final.ToolCalls[0].Function.Arguments != `{"command":"pwd"}` {
 		t.Fatalf("expected finalized tool args, got %q", final.ToolCalls[0].Function.Arguments)
+	}
+	if final.ResponseMeta == nil || final.ResponseMeta.Usage == nil || final.ResponseMeta.Usage.TotalTokens != 16 || final.ResponseMeta.FinishReason != "tool_calls" {
+		t.Fatalf("expected response metadata to survive stream aggregation, got %#v", final.ResponseMeta)
 	}
 	if len(result.ToolUseBlocks) != 1 {
 		t.Fatalf("expected 1 tool use block, got %d", len(result.ToolUseBlocks))

@@ -49,6 +49,9 @@ type SDKMessage struct {
 // QueryEventToSDKMessage converts an internal QueryEvent to an SDK-compatible message.
 func QueryEventToSDKMessage(evt QueryEvent) *SDKMessage {
 	now := time.Now()
+	if !evt.Timestamp.IsZero() {
+		now = evt.Timestamp
+	}
 
 	switch evt.Type {
 	case EventAssistant:

@@ -37,6 +37,8 @@ type Config struct {
 	DisabledTools []string `json:"disabled_tools,omitempty"`
 	// Theme is the UI theme preference
 	Theme string `json:"theme,omitempty"`
+	// ReducedMotion disables non-essential TUI animation
+	ReducedMotion bool `json:"reduced_motion,omitempty"`
 	// Verbose enables verbose output
 	Verbose bool `json:"verbose,omitempty"`
 
@@ -198,6 +200,9 @@ func applyOverrides(dst, src *Config) {
 	}
 	if src.Theme != "" {
 		dst.Theme = src.Theme
+	}
+	if src.ReducedMotion {
+		dst.ReducedMotion = true
 	}
 	if src.Verbose {
 		dst.Verbose = true

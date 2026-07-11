@@ -148,6 +148,7 @@ func executeToolCall(
 		}
 		if yieldFn != nil {
 			permCtx = withClassifierStatusEmitter(permCtx, yieldFn)
+			permCtx = withPermissionPromptEmitter(permCtx, yieldFn)
 		}
 		var canUseUpdatedInput map[string]any
 		adapted := permission.SimpleCanUseTool(func(innerCtx context.Context, toolName string, input map[string]any) (bool, string) {
@@ -172,6 +173,7 @@ func executeToolCall(
 						ToolUseID: toolUseID,
 						Input:     cloneInputMap(currentInput),
 						Message:   permResult.Message,
+						Source:    "prompter",
 					},
 				})
 			}
@@ -179,6 +181,17 @@ func executeToolCall(
 			permResult = params.PermissionPrompter.RequestPermission(
 				permCtx, toolName, toolUseID, cloneInputMap(currentInput), permResult.Message,
 			)
+			if yieldFn != nil {
+				yieldFn(QueryEvent{
+					Type: EventPermissionResolved,
+					PermissionResolved: &PermissionResolvedEvent{
+						ToolUseID: toolUseID,
+						Decision:  string(permResult.Decision),
+						Reason:    string(permResult.Reason),
+						Message:   permResult.Message,
+					},
+				})
+			}
 		} else if permResult.NeedsAsk() {
 			// No prompter available — treat as deny in non-interactive mode.
 			permResult = permission.PermissionResult{
@@ -232,6 +245,7 @@ func executeToolCall(
 	if toolCtx != nil && toolCtx.Options != nil && toolCtx.Options.PermissionMode != "" {
 		ctx = tools.WithInheritedPermissionMode(ctx, string(toolCtx.Options.PermissionMode))
 	}
+	ctx = tools.WithToolUseID(ctx, toolUseID)
 
 	result, execErr := params.ToolExecutor(ctx, toolName, jsonInput)
 	if execErr != nil {
@@ -347,6 +361,61 @@ func newClassifierStatusEvent(toolName, toolUseID string, phase ClassifierStatus
 }
 
 type classifierStatusEmitterContextKey struct{}
+
+type permissionPromptEmitterContextKey struct{}
+
+func withPermissionPromptEmitter(ctx context.Context, yield func(QueryEvent)) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if yield == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, permissionPromptEmitterContextKey{}, yield)
+}
+
+// ReportPermissionPromptRequested records the exact point at which an
+// interactive adapter starts waiting for the user. Non-interactive permission
+// callbacks must not call this helper.
+func ReportPermissionPromptRequested(ctx context.Context, toolName string, input map[string]any, message string) {
+	if ctx == nil {
+		return
+	}
+	emit, _ := ctx.Value(permissionPromptEmitterContextKey{}).(func(QueryEvent))
+	toolUseID := currentToolUseID(ctx)
+	if emit == nil || strings.TrimSpace(toolUseID) == "" {
+		return
+	}
+	emit(QueryEvent{
+		Type: EventPermissionRequest,
+		PermissionRequest: &PermissionRequestEvent{
+			ToolName: toolName, ToolUseID: toolUseID, Input: cloneInputMap(input), Message: message, Source: "callback",
+		},
+	})
+}
+
+// ReportPermissionPromptResolved closes a callback-sourced interactive
+// request through the same ordered event stream as the request.
+func ReportPermissionPromptResolved(ctx context.Context, allowed bool, reason string) {
+	if ctx == nil {
+		return
+	}
+	emit, _ := ctx.Value(permissionPromptEmitterContextKey{}).(func(QueryEvent))
+	toolUseID := currentToolUseID(ctx)
+	if emit == nil || strings.TrimSpace(toolUseID) == "" {
+		return
+	}
+	decision := string(permission.DecisionDeny)
+	if allowed {
+		decision = string(permission.DecisionAllow)
+	}
+	emit(QueryEvent{
+		Type: EventPermissionResolved,
+		PermissionResolved: &PermissionResolvedEvent{
+			ToolUseID: toolUseID, Decision: decision, Reason: string(permission.ReasonPermissionPrompt), Message: reason,
+		},
+	})
+}
 
 func withClassifierStatusEmitter(ctx context.Context, yield func(QueryEvent)) context.Context {
 	if ctx == nil {

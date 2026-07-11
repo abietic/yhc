@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"time"
@@ -81,6 +82,11 @@ func (s *AgentSteering) Register(agentID string) {
 func (s *AgentSteering) Unregister(agentID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if entry, ok := s.agents[agentID]; ok && entry.info.State == SteeringStatePaused {
+		if ch := s.pauseCh[agentID]; ch != nil {
+			close(ch)
+		}
+	}
 	delete(s.agents, agentID)
 	delete(s.pauseCh, agentID)
 }
@@ -232,6 +238,15 @@ func (s *AgentSteering) GetInfo(agentID string) (AgentSteeringInfo, bool) {
 // Returns true if the agent was paused and then resumed, false if it was
 // not paused. Returns error if the agent is not registered.
 func (s *AgentSteering) WaitIfPaused(agentID string) (bool, error) {
+	return s.WaitIfPausedContext(context.Background(), agentID)
+}
+
+// WaitIfPausedContext is the cancellation-aware pause checkpoint used by the
+// query loop. Cancellation releases the waiter without mutating steering state.
+func (s *AgentSteering) WaitIfPausedContext(ctx context.Context, agentID string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.mu.Lock()
 	entry, ok := s.agents[agentID]
 	if !ok {
@@ -245,9 +260,16 @@ func (s *AgentSteering) WaitIfPaused(agentID string) (bool, error) {
 	ch := s.pauseCh[agentID]
 	s.mu.Unlock()
 
-	// Block until resumed (channel is closed).
-	<-ch
-	return true, nil
+	// Block until resumed (channel is closed) or the execution is cancelled.
+	select {
+	case <-ch:
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		return true, nil
+	case <-ctx.Done():
+		return true, ctx.Err()
+	}
 }
 
 // IsPaused returns whether an agent is currently paused.

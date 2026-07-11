@@ -59,6 +59,13 @@ type NotificationHandler interface {
 	IsSupported() bool
 }
 
+// ExternalNotificationHandler marks handlers that interrupt the user's
+// desktop or terminal outside the in-app notification surface.
+type ExternalNotificationHandler interface {
+	NotificationHandler
+	IsExternalNotificationHandler() bool
+}
+
 // ---------------------------------------------------------------------------
 // TerminalBellHandler
 // ---------------------------------------------------------------------------
@@ -80,6 +87,9 @@ func (h *TerminalBellHandler) IsSupported() bool {
 	}
 	return (info.Mode() & os.ModeCharDevice) != 0
 }
+
+// IsExternalNotificationHandler marks BEL as an external interruption.
+func (h *TerminalBellHandler) IsExternalNotificationHandler() bool { return true }
 
 // ---------------------------------------------------------------------------
 // OSNotifyHandler
@@ -121,6 +131,9 @@ func (h *OSNotifyHandler) IsSupported() bool {
 		return false
 	}
 }
+
+// IsExternalNotificationHandler marks OS notifications as external.
+func (h *OSNotifyHandler) IsExternalNotificationHandler() bool { return true }
 
 // ---------------------------------------------------------------------------
 // LogHandler
@@ -183,10 +196,11 @@ func (h *LogHandler) Close() error {
 
 // NotificationManager dispatches notifications to registered handlers.
 type NotificationManager struct {
-	handlers []NotificationHandler
-	mu       sync.RWMutex
-	enabled  bool
-	minLevel NotificationType
+	handlers       []NotificationHandler
+	mu             sync.RWMutex
+	enabled        bool
+	minLevel       NotificationType
+	externalPolicy func() bool
 }
 
 // NewNotificationManager creates a new enabled NotificationManager with no handlers.
@@ -212,7 +226,8 @@ func (m *NotificationManager) Send(ctx context.Context, n *Notification) error {
 		m.mu.RUnlock()
 		return nil
 	}
-	handlers := m.handlers
+	handlers := append([]NotificationHandler(nil), m.handlers...)
+	externalPolicy := m.externalPolicy
 	m.mu.RUnlock()
 
 	if n.Timestamp.IsZero() {
@@ -221,6 +236,10 @@ func (m *NotificationManager) Send(ctx context.Context, n *Notification) error {
 
 	var firstErr error
 	for _, h := range handlers {
+		if external, ok := h.(ExternalNotificationHandler); ok &&
+			external.IsExternalNotificationHandler() && externalPolicy != nil && !externalPolicy() {
+			continue
+		}
 		if !h.IsSupported() {
 			continue
 		}
@@ -229,6 +248,14 @@ func (m *NotificationManager) Send(ctx context.Context, n *Notification) error {
 		}
 	}
 	return firstErr
+}
+
+// SetExternalPolicy controls delivery to external handlers such as desktop
+// notifications and BEL. In-app and log handlers remain unaffected.
+func (m *NotificationManager) SetExternalPolicy(policy func() bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.externalPolicy = policy
 }
 
 // Enable enables notification delivery.

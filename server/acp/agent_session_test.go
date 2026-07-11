@@ -63,6 +63,7 @@ func TestACP_ResumeSession(t *testing.T) {
 	clientConn := acpsdk.NewClientSideConnection(client, c2aW, a2cR)
 
 	t.Cleanup(func() {
+		agent.Close()
 		_ = c2aW.Close()
 		_ = a2cW.Close()
 	})
@@ -476,6 +477,7 @@ func TestACP_PermissionTimeout(t *testing.T) {
 	clientConn := acpsdk.NewClientSideConnection(slowClient, c2aW, a2cR)
 
 	t.Cleanup(func() {
+		agent.Close()
 		_ = c2aW.Close()
 		_ = a2cW.Close()
 	})
@@ -589,6 +591,7 @@ func TestACP_CancelAcknowledgment(t *testing.T) {
 	clientConn := acpsdk.NewClientSideConnection(client, c2aW, a2cR)
 
 	t.Cleanup(func() {
+		agent.Close()
 		_ = c2aW.Close()
 		_ = a2cW.Close()
 	})

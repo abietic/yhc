@@ -17,20 +17,36 @@ type RuntimeTaskSnapshot struct {
 // Agent runtime entries.
 type RuntimeAgentSnapshot struct {
 	ID                  string
+	SessionID           string
+	ThreadID            string
+	ParentSessionID     string
+	ParentThreadID      string
+	ParentAgentID       string
 	Type                string
+	AgentType           string
+	Model               string
+	PermissionMode      string
+	Isolation           string
+	CWD                 string
+	WorktreePath        string
+	WorktreeBranch      string
 	Task                string
 	Description         string
 	Name                string
 	ToolUseID           string
 	Status              string
+	Error               string
+	Generation          int64
 	StartedAt           time.Time
 	CompletedAt         time.Time
 	OutputFile          string
+	TranscriptPath      string
 	PendingMessageCount int
 	ToolUseCount        int
 	TokenCount          int
 	LastToolName        string
 	Summary             string
+	RecentActivities    []ToolActivity
 }
 
 // LocalTaskSnapshot carries the bounded state needed to list local
@@ -82,20 +98,36 @@ func runtimeAgentSnapshots(runner *AgentRunner) []RuntimeAgentSnapshot {
 		}
 		snapshot := RuntimeAgentSnapshot{
 			ID:                  agent.ID,
+			SessionID:           agent.SessionID,
+			ThreadID:            agent.ThreadID,
+			ParentSessionID:     agent.ParentSessionID,
+			ParentThreadID:      agent.ParentThreadID,
+			ParentAgentID:       agent.ParentAgentID,
 			Type:                agent.Type,
+			AgentType:           agent.Options.SubagentType,
+			Model:               agent.Options.Model,
+			PermissionMode:      firstNonEmpty(agent.Options.Mode, agent.Options.InheritedPermissionMode),
+			Isolation:           agent.Options.Isolation,
+			CWD:                 agent.Options.CWD,
+			WorktreePath:        agent.WorktreePath,
+			WorktreeBranch:      agent.WorktreeBranch,
 			Task:                agent.Task,
 			Description:         agent.Description,
 			Name:                agent.Name,
 			ToolUseID:           agent.ToolUseID,
 			Status:              agent.Status,
+			Error:               agentErrorText(agent.Error),
+			Generation:          agent.runGeneration,
 			StartedAt:           agent.StartedAt,
 			CompletedAt:         agent.CompletedAt,
 			OutputFile:          agent.OutputFile,
+			TranscriptPath:      agent.TranscriptPath,
 			PendingMessageCount: agent.PendingMessageCount,
 			ToolUseCount:        agent.Progress.ToolUseCount,
 			TokenCount:          agent.Progress.TokenCount,
 			LastToolName:        lastToolName,
-			Summary:             agent.Progress.Summary,
+			Summary:             agent.Progress.DisplaySummary(),
+			RecentActivities:    cloneAgentProgress(agent.Progress).RecentActivities,
 		}
 		agent.mu.Unlock()
 		snapshots = append(snapshots, snapshot)

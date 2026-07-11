@@ -41,6 +41,7 @@ func TestStreamBuffer_BasicWriteAndFlush(t *testing.T) {
 	_ = acpsdk.NewClientSideConnection(client, c2aW, a2cR)
 
 	t.Cleanup(func() {
+		agent.Close()
 		_ = c2aW.Close()
 		_ = a2cW.Close()
 	})
@@ -930,6 +931,7 @@ func TestACP_ToolApprovalFlow_Approve(t *testing.T) {
 	clientConn := acpsdk.NewClientSideConnection(approvalClient, c2aW, a2cR)
 
 	t.Cleanup(func() {
+		agent.Close()
 		_ = c2aW.Close()
 		_ = a2cW.Close()
 	})
@@ -1015,6 +1017,7 @@ func TestACP_ToolApprovalFlow_Deny(t *testing.T) {
 	clientConn := acpsdk.NewClientSideConnection(denyClient, c2aW, a2cR)
 
 	t.Cleanup(func() {
+		agent.Close()
 		_ = c2aW.Close()
 		_ = a2cW.Close()
 	})

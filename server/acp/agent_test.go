@@ -163,6 +163,7 @@ func setupTestACP(t *testing.T, mockModel model.BaseChatModel) (*acpsdk.ClientSi
 	clientConn := acpsdk.NewClientSideConnection(client, c2aW, a2cR)
 
 	t.Cleanup(func() {
+		agent.Close()
 		_ = c2aW.Close()
 		_ = a2cW.Close()
 	})
@@ -816,6 +817,7 @@ func TestACP_PermissionDelegation(t *testing.T) {
 	clientConn := acpsdk.NewClientSideConnection(permClient, c2aW, a2cR)
 
 	t.Cleanup(func() {
+		agent.Close()
 		_ = c2aW.Close()
 		_ = a2cW.Close()
 	})
@@ -1060,6 +1062,7 @@ func TestACPHookStatusExtensionEvents(t *testing.T) {
 	clientConn := acpsdk.NewClientSideConnection(client, c2aW, a2cR)
 
 	t.Cleanup(func() {
+		agent.Close()
 		_ = c2aW.Close()
 		_ = a2cW.Close()
 	})

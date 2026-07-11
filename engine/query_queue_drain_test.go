@@ -137,6 +137,50 @@ func TestQueryDrainsQueueBetweenTurns(t *testing.T) {
 	}
 }
 
+func TestQueryDrainsUserInputEnqueuedDuringToolRound(t *testing.T) {
+	ctx := context.Background()
+	mdl := &queueDrainModel{}
+	manager := queue.NewManager()
+	maxTurns := 5
+	var lifecycle []*CommandLifecycleEvent
+	terminal := Query(ctx, QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "start"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "sys"},
+		ChatModel:    mdl,
+		QueueManager: manager,
+		MaxTurns:     &maxTurns,
+		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{
+			Tools: []*schema.ToolInfo{{Name: "noop"}},
+		}},
+		ToolExecutor: func(context.Context, string, string) (string, error) {
+			manager.Enqueue(&queue.Command{
+				UUID: "busy-user", Mode: "prompt", Source: queue.SourceUser,
+				Priority: queue.PriorityNext, Prompt: "steer during tool",
+			})
+			return "ok", nil
+		},
+		Deps: &QueryDeps{
+			UUID: func() string { return "uuid-1" },
+			CallModel: func(callCtx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, systemPrompt *schema.Message, tools []*schema.ToolInfo, opts execution.CallModelOptions) (*execution.CallModelResult, error) {
+				sr, err := chatModel.Stream(callCtx, messages)
+				return &execution.CallModelResult{StreamReader: sr}, err
+			},
+		},
+	}, func(event QueryEvent) {
+		if event.CommandLifecycle != nil {
+			lifecycle = append(lifecycle, event.CommandLifecycle)
+		}
+	})
+
+	if terminal.Reason != TerminalCompleted || manager.Len() != 0 || mdl.callCount != 2 {
+		t.Fatalf("terminal=%#v queue=%d calls=%d", terminal, manager.Len(), mdl.callCount)
+	}
+	if len(lifecycle) != 2 || lifecycle[0].CommandUUID != "busy-user" ||
+		lifecycle[0].Phase != CommandLifecycleStarted || lifecycle[1].Phase != CommandLifecycleCompleted {
+		t.Fatalf("lifecycle = %#v", lifecycle)
+	}
+}
+
 func TestQuerySkipsQueueDrainWhenNoCommands(t *testing.T) {
 	ctx := context.Background()
 	mdl := &queueDrainModel{}

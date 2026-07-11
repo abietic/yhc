@@ -194,6 +194,23 @@ func TestAgentSteeringWaitIfPaused(t *testing.T) {
 	}
 }
 
+func TestAgentSteeringWaitIfPausedContextReleasesOnCancellation(t *testing.T) {
+	s := NewAgentSteering()
+	s.Register("agent-1")
+	if err := s.Pause("agent-1"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	wasPaused, err := s.WaitIfPausedContext(ctx, "agent-1")
+	if !wasPaused || err != context.Canceled {
+		t.Fatalf("cancelled pause wait = paused:%v err:%v, want true/context.Canceled", wasPaused, err)
+	}
+	if !s.IsPaused("agent-1") {
+		t.Fatal("cancelled waiter mutated steering state")
+	}
+}
+
 func TestAgentSteeringConcurrentPauseResume(t *testing.T) {
 	s := NewAgentSteering()
 	s.Register("agent-1")

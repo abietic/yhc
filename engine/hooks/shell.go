@@ -25,6 +25,29 @@ const DefaultShellHookTimeout = 10 * time.Minute
 // Parameters: hookCommand, statusMessage, phase ("running"|"completed").
 var HookStatusEmitter func(hookCommand, statusMessage, phase string)
 
+type hookStatusEmitterContextKey struct{}
+
+// WithHookStatusEmitter scopes hook progress to one query/session. This avoids
+// cross-session routing through the legacy process-global emitter.
+func WithHookStatusEmitter(ctx context.Context, emitter func(hookCommand, statusMessage, phase string)) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, hookStatusEmitterContextKey{}, emitter)
+}
+
+func emitHookStatus(ctx context.Context, hookCommand, statusMessage, phase string) {
+	if ctx != nil {
+		if emitter, ok := ctx.Value(hookStatusEmitterContextKey{}).(func(string, string, string)); ok && emitter != nil {
+			emitter(hookCommand, statusMessage, phase)
+			return
+		}
+	}
+	if HookStatusEmitter != nil {
+		HookStatusEmitter(hookCommand, statusMessage, phase)
+	}
+}
+
 // ShellHook represents a user-defined shell command that executes at a
 // specific hook point. Mirrors the HookCommand type from the reference.
 type ShellHook struct {
@@ -360,14 +383,14 @@ func RunPreToolHooks(
 		}
 
 		// Emit status if configured.
-		if hook.StatusMessage != "" && HookStatusEmitter != nil {
-			HookStatusEmitter(hook.Command, hook.StatusMessage, "running")
+		if hook.StatusMessage != "" {
+			emitHookStatus(ctx, hook.Command, hook.StatusMessage, "running")
 		}
 
 		result, err := ExecuteShellHook(ctx, hook, env)
 
-		if hook.StatusMessage != "" && HookStatusEmitter != nil {
-			HookStatusEmitter(hook.Command, hook.StatusMessage, "completed")
+		if hook.StatusMessage != "" {
+			emitHookStatus(ctx, hook.Command, hook.StatusMessage, "completed")
 		}
 
 		if err != nil {
@@ -417,14 +440,14 @@ func RunPostToolHooks(
 		}
 
 		// Emit status if configured.
-		if hook.StatusMessage != "" && HookStatusEmitter != nil {
-			HookStatusEmitter(hook.Command, hook.StatusMessage, "running")
+		if hook.StatusMessage != "" {
+			emitHookStatus(ctx, hook.Command, hook.StatusMessage, "running")
 		}
 
 		result, err := ExecuteShellHook(ctx, hook, env)
 
-		if hook.StatusMessage != "" && HookStatusEmitter != nil {
-			HookStatusEmitter(hook.Command, hook.StatusMessage, "completed")
+		if hook.StatusMessage != "" {
+			emitHookStatus(ctx, hook.Command, hook.StatusMessage, "completed")
 		}
 
 		if err != nil {
@@ -735,14 +758,14 @@ func RunUserPromptHooks(
 		}
 
 		// Emit status if configured.
-		if hook.StatusMessage != "" && HookStatusEmitter != nil {
-			HookStatusEmitter(hook.Command, hook.StatusMessage, "running")
+		if hook.StatusMessage != "" {
+			emitHookStatus(ctx, hook.Command, hook.StatusMessage, "running")
 		}
 
 		sr, err := ExecuteShellHook(ctx, hook, env)
 
-		if hook.StatusMessage != "" && HookStatusEmitter != nil {
-			HookStatusEmitter(hook.Command, hook.StatusMessage, "completed")
+		if hook.StatusMessage != "" {
+			emitHookStatus(ctx, hook.Command, hook.StatusMessage, "completed")
 		}
 		if err != nil {
 			return result, fmt.Errorf("user-prompt hook %q: %w", hook.Command, err)

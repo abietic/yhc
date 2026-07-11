@@ -171,6 +171,22 @@ func queryLoop(
 		toolUseContext := state.ToolUseContext
 		var queryTracking *QueryTracking
 
+		// Pause only between completed query/tool rounds. The transition callback
+		// keeps acknowledgement and resume in the canonical child event stream.
+		if params.AgentPauseCheckpoint != nil && toolUseContext != nil && strings.TrimSpace(toolUseContext.AgentID) != "" {
+			_, pauseErr := params.AgentPauseCheckpoint(ctx, toolUseContext.AgentID, func(lifecycle AgentLifecycleEvent) {
+				transition := lifecycle
+				yield(QueryEvent{Type: EventAgentLifecycle, AgentLifecycle: &transition})
+			})
+			if pauseErr != nil {
+				if errors.Is(pauseErr, context.Canceled) || errors.Is(pauseErr, context.DeadlineExceeded) {
+					yield(QueryEvent{Type: EventUserInterruption, InterruptionToolUse: false})
+					return Terminal{Reason: TerminalAbortedStreaming, Err: pauseErr}
+				}
+				return Terminal{Reason: TerminalModelError, Err: pauseErr}
+			}
+		}
+
 		// --- Per-turn composable helper setup ---
 		// CancellationChain: create fresh chain for this turn's tool executions.
 		cancellationChain = NewCancellationChain(ctx)
@@ -1352,11 +1368,29 @@ func commandToAttachmentMessage(cmd *queue.Command) *schema.Message {
 	if cmd.TaskNotificationOutputFile != "" {
 		extra["task_notification_output_file"] = cmd.TaskNotificationOutputFile
 	}
-	return &schema.Message{
+	message := &schema.Message{
 		Role:    schema.User,
 		Content: content,
 		Extra:   extra,
 	}
+	if len(cmd.Images) > 0 {
+		parts := []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeText, Text: content}}
+		for _, image := range cmd.Images {
+			if image.Base64Data == "" || image.MIMEType == "" {
+				continue
+			}
+			data := image.Base64Data
+			parts = append(parts, schema.MessageInputPart{
+				Type: schema.ChatMessagePartTypeImageURL,
+				Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{
+					Base64Data: &data, MIMEType: image.MIMEType,
+				}},
+				Extra: map[string]any{"name": image.Name, "path": image.Path},
+			})
+		}
+		message.UserInputMultiContent = parts
+	}
+	return message
 }
 
 func drainAgentNotificationsAsCommands(
@@ -1439,6 +1473,15 @@ func drainAgentProgressEvents(drain func() []tools.AgentProgressEvent) []*TaskPr
 		if snapshot.Type != "system" || snapshot.Subtype != "task_progress" || strings.TrimSpace(snapshot.TaskID) == "" {
 			continue
 		}
+		recent := make([]TaskProgressActivity, 0, len(snapshot.RecentActivities))
+		for _, activity := range snapshot.RecentActivities {
+			recent = append(recent, TaskProgressActivity{
+				ToolName:    activity.ToolName,
+				Description: activity.ActivityDescription,
+				IsSearch:    activity.IsSearch,
+				IsRead:      activity.IsRead,
+			})
+		}
 		events = append(events, &TaskProgressEvent{
 			Type:        snapshot.Type,
 			Subtype:     snapshot.Subtype,
@@ -1450,8 +1493,9 @@ func drainAgentProgressEvents(drain func() []tools.AgentProgressEvent) []*TaskPr
 				ToolUses:    snapshot.Usage.ToolUses,
 				DurationMS:  snapshot.Usage.DurationMS,
 			},
-			LastToolName: snapshot.LastToolName,
-			Summary:      snapshot.Summary,
+			LastToolName:     snapshot.LastToolName,
+			Summary:          snapshot.Summary,
+			RecentActivities: recent,
 		})
 	}
 	return events

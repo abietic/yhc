@@ -64,9 +64,74 @@ type Agent struct {
 type Session struct {
 	ID        acpsdk.SessionId
 	Engine    *engine.QueryEngine
-	CancelFn  context.CancelFunc
 	CreatedAt time.Time
 	CWD       string
+
+	mu           sync.Mutex
+	CancelFn     context.CancelFunc
+	promptActive bool
+	closed       bool
+	promptWG     sync.WaitGroup
+	closeOnce    sync.Once
+}
+
+func (s *Session) beginPrompt(cancel context.CancelFunc) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.promptActive {
+		return false
+	}
+	s.promptActive = true
+	s.CancelFn = cancel
+	s.promptWG.Add(1)
+	return true
+}
+
+func (s *Session) endPrompt() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.CancelFn = nil
+	s.promptActive = false
+	s.mu.Unlock()
+	s.promptWG.Done()
+}
+
+func (s *Session) cancelPrompt() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	cancel := s.CancelFn
+	s.mu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
+}
+
+func (s *Session) close() {
+	if s == nil {
+		return
+	}
+	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		s.closed = true
+		cancel := s.CancelFn
+		s.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		s.promptWG.Wait()
+		if s.Engine != nil {
+			s.Engine.Close()
+		}
+	})
 }
 
 // NewAgent creates a new ACP agent with the given configuration.
@@ -83,6 +148,23 @@ func NewAgent(cfg Config) (*Agent, error) {
 // SetConnection stores the ACP connection for sending notifications to the client.
 func (a *Agent) SetConnection(conn *acpsdk.AgentSideConnection) {
 	a.conn = conn
+}
+
+// Close cancels and joins every active session before closing its engine.
+func (a *Agent) Close() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	sessions := make([]*Session, 0, len(a.sessions))
+	for id, active := range a.sessions {
+		sessions = append(sessions, active)
+		delete(a.sessions, id)
+	}
+	a.mu.Unlock()
+	for _, active := range sessions {
+		active.close()
+	}
 }
 
 // Initialize handles the ACP initialize handshake.
@@ -120,8 +202,8 @@ func (a *Agent) CloseSession(ctx context.Context, p acpsdk.CloseSessionRequest) 
 	}
 	a.mu.Unlock()
 
-	if ok && sess.CancelFn != nil {
-		sess.CancelFn()
+	if ok {
+		sess.close()
 	}
 	return acpsdk.CloseSessionResponse{}, nil
 }
@@ -210,11 +292,12 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 
 	// Create cancellable context for this prompt
 	promptCtx, cancel := context.WithCancel(ctx)
-	sess.CancelFn = cancel
-	defer func() {
-		sess.CancelFn = nil
+	if !sess.beginPrompt(cancel) {
 		cancel()
-	}()
+		return acpsdk.PromptResponse{}, fmt.Errorf("session %s is closed or already processing a prompt", p.SessionId)
+	}
+	defer sess.endPrompt()
+	defer cancel()
 
 	// Emit processing status event
 	_ = a.streamStatusEvent(ctx, p.SessionId, "processing", "Processing prompt...")
@@ -272,9 +355,7 @@ func (a *Agent) Cancel(ctx context.Context, p acpsdk.CancelNotification) error {
 	if !ok {
 		return nil
 	}
-	if sess.CancelFn != nil {
-		sess.CancelFn()
-	}
+	sess.cancelPrompt()
 	sess.Engine.Interrupt()
 
 	// Emit cancellation acknowledgment event
@@ -762,10 +843,7 @@ func (a *Agent) UnstableDeleteSession(ctx context.Context, p acpsdk.UnstableDele
 
 	// Cancel and close the engine if it was active.
 	if ok {
-		if sess.CancelFn != nil {
-			sess.CancelFn()
-		}
-		sess.Engine.Close()
+		sess.close()
 	}
 
 	// Delete transcript file from disk.

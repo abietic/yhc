@@ -29,7 +29,7 @@ func TestCommandHelpListsAllNonHidden(t *testing.T) {
 		t.Fatal("expected 'Available commands:' in /help output")
 	}
 	// Verify some expected commands appear
-	expected := []string{"/help", "/clear", "/model", "/bug", "/diff", "/init"}
+	expected := []string{"/help", "/clear", "/model", "/bug", "/diff", "/init", "/queue"}
 	for _, cmd := range expected {
 		if !strings.Contains(result.Output, cmd) {
 			t.Errorf("expected %q in /help output", cmd)

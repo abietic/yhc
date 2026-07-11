@@ -46,7 +46,34 @@ type SessionInfo struct {
 	Tag             string
 	CreatedAt       time.Time
 	ParentSessionID string // Set when this session was branched from another.
+	ParentThreadID  string // Parent runtime thread for Agent/sidechain sessions.
+	ParentAgentID   string // Parent Agent identity for nested Agent sessions.
 	BranchName      string // Human-readable branch name (if set).
+	Model           string // Model identifier when recoverable from metadata.
+	Provider        string // Model provider when recoverable from metadata.
+	ThreadID        string // Runtime thread identity when persisted.
+	AgentID         string // Local Agent identity when this is an Agent transcript.
+	AgentName       string // User-facing Agent name/nickname.
+	AgentRole       string // Agent role/type.
+	Status          string // Last persisted session/Agent status.
+	PermissionMode  string // Last persisted permission mode.
+	WorktreePath    string // Associated worktree path when present.
+	WorktreeBranch  string // Associated worktree branch when present.
+	TranscriptDir   string // Source store for cross-project resume.
+	TranscriptPath  string // Exact source file; not persisted into the transcript.
+}
+
+// StableKey identifies a picker row even when pages move because a transcript
+// receives new activity. Session IDs are normally unique, while the source path
+// disambiguates imported/copied transcripts.
+func (s SessionInfo) StableKey() string {
+	if s.TranscriptPath != "" {
+		return filepath.Clean(s.TranscriptPath)
+	}
+	if s.TranscriptDir != "" {
+		return filepath.Join(filepath.Clean(s.TranscriptDir), s.SessionID+".jsonl")
+	}
+	return s.SessionID
 }
 
 // SortOrder specifies how sessions are sorted in listing results.
@@ -189,6 +216,8 @@ func ListSessionsWithResult(opts ListOptions) (*ListResult, error) {
 		info.LastModified = c.mtime
 		info.FileSize = c.size
 		info.SessionID = c.sessionID
+		info.TranscriptDir = dir
+		info.TranscriptPath = c.path
 
 		// Apply content-based filters.
 		if opts.Filter != nil && !matchesFilter(info, opts.Filter) {
@@ -229,14 +258,11 @@ func ListSessionsWithResult(opts ListOptions) (*ListResult, error) {
 // matchesFilter checks if a session matches the content-based filter criteria.
 func matchesFilter(info *SessionInfo, filter *ListFilter) bool {
 	if filter.Model != "" {
-		// Substring match in summary/firstPrompt for model mentions, or in metadata fields.
-		// The model info is not directly in SessionInfo from lite reads, so we check
-		// the GitBranch field matches and search content. Model filtering requires
-		// examining the session content for model references.
-		// For now, we don't have direct model info in SessionInfo from lite reads,
-		// so this will match against the full metadata when available.
-		// This is a known limitation of the lite-read approach.
-		_ = filter.Model // Will be handled via extended metadata in future
+		model := strings.ToLower(filter.Model)
+		if !strings.Contains(strings.ToLower(info.Model), model) &&
+			!strings.Contains(strings.ToLower(info.Provider), model) {
+			return false
+		}
 	}
 
 	if filter.GitBranch != "" {
@@ -252,7 +278,14 @@ func matchesFilter(info *SessionInfo, filter *ListFilter) bool {
 		titleLower := strings.ToLower(info.CustomTitle)
 		if !strings.Contains(summaryLower, searchLower) &&
 			!strings.Contains(firstPromptLower, searchLower) &&
-			!strings.Contains(titleLower, searchLower) {
+			!strings.Contains(titleLower, searchLower) &&
+			!strings.Contains(strings.ToLower(info.SessionID), searchLower) &&
+			!strings.Contains(strings.ToLower(info.CWD), searchLower) &&
+			!strings.Contains(strings.ToLower(info.Tag), searchLower) &&
+			!strings.Contains(strings.ToLower(info.ParentSessionID), searchLower) &&
+			!strings.Contains(strings.ToLower(info.AgentName), searchLower) &&
+			!strings.Contains(strings.ToLower(info.AgentRole), searchLower) &&
+			!strings.Contains(strings.ToLower(info.WorktreeBranch), searchLower) {
 			return false
 		}
 	}
@@ -465,6 +498,47 @@ func parseSessionInfo(head, tail string, stat os.FileInfo) *SessionInfo {
 		info.CWD = extractMetaValue(tail, "cwd")
 	}
 
+	// Prefer the latest full metadata entry, then fall back to message extras.
+	full := extractSessionMetadataFull(tail)
+	if full == nil {
+		full = extractSessionMetadataFull(head)
+	}
+	if full != nil {
+		info.Model = full.Model
+		info.Provider = full.Provider
+		if full.CWD != "" {
+			info.CWD = full.CWD
+		}
+		if full.GitBranch != "" {
+			info.GitBranch = full.GitBranch
+		}
+		if full.ParentSessionID != "" {
+			info.ParentSessionID = full.ParentSessionID
+		}
+		info.ParentThreadID = full.ParentThreadID
+		info.ParentAgentID = full.ParentAgentID
+		info.ThreadID = full.ThreadID
+		info.AgentID = full.AgentID
+		info.AgentName = full.AgentName
+		info.AgentRole = full.AgentRole
+		info.Status = full.Status
+		info.PermissionMode = full.PermissionMode
+		info.WorktreePath = full.WorktreePath
+		info.WorktreeBranch = full.WorktreeBranch
+	}
+	if info.Model == "" {
+		info.Model = extractLastJSONStringField(tail, "model")
+	}
+	if info.Model == "" {
+		info.Model = extractLastJSONStringField(head, "model")
+	}
+	if info.Provider == "" {
+		info.Provider = extractLastJSONStringField(tail, "provider")
+	}
+	if info.Provider == "" {
+		info.Provider = extractLastJSONStringField(head, "provider")
+	}
+
 	// Extract tag (scoped to {"type":"tag"} lines to avoid collision).
 	info.Tag = extractTagFromLines(tail)
 
@@ -477,6 +551,9 @@ func parseSessionInfo(head, tail string, stat os.FileInfo) *SessionInfo {
 	info.BranchName = extractMetaValue(head, "branch_name")
 	if info.BranchName == "" {
 		info.BranchName = extractMetaValue(tail, "branch_name")
+	}
+	if info.Status == "" {
+		info.Status = extractMetaValue(tail, "status")
 	}
 
 	return info
@@ -516,6 +593,28 @@ func extractMetaValue(text, metaKey string) string {
 		return extractQuotedValue(text, valueStart)
 	}
 	return ""
+}
+
+func extractSessionMetadataFull(text string) *SessionMetadataFull {
+	lines := strings.Split(text, "\n")
+	for index := len(lines) - 1; index >= 0; index-- {
+		if !strings.Contains(lines[index], `"meta_key":"session_metadata_full"`) &&
+			!strings.Contains(lines[index], `"meta_key": "session_metadata_full"`) {
+			continue
+		}
+		var entry struct {
+			MetaKey   string `json:"meta_key"`
+			MetaValue string `json:"meta_value"`
+		}
+		if err := json.Unmarshal([]byte(lines[index]), &entry); err != nil || entry.MetaValue == "" {
+			continue
+		}
+		var metadata SessionMetadataFull
+		if err := json.Unmarshal([]byte(entry.MetaValue), &metadata); err == nil {
+			return &metadata
+		}
+	}
+	return nil
 }
 
 // extractFirstPromptFromHead extracts the first meaningful user prompt from

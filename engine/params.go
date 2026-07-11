@@ -61,6 +61,14 @@ type ToolExecutor func(ctx context.Context, toolName, jsonInput string) (string,
 // current turn's snapshotted tool context together.
 type PermissionModeTransition func(toolCtx *ToolUseContext, mode permission.Mode)
 
+// AgentPauseCheckpointFn blocks only at query/tool-round boundaries and emits
+// acknowledged steering transitions through the child query event stream.
+type AgentPauseCheckpointFn func(
+	ctx context.Context,
+	agentID string,
+	emit func(AgentLifecycleEvent),
+) (bool, error)
+
 // QueryParams holds immutable parameters for a single query() call.
 // Mirrors query.ts:181-199.
 type QueryParams struct {
@@ -94,6 +102,10 @@ type QueryParams struct {
 	// local/background agent. Query injects them at tool-round boundaries as
 	// queued_command attachments, matching the reference LocalAgentTask handoff.
 	AgentPendingMessageDrainer func(agentID string) []tools.MessagePayload
+	// AgentPauseCheckpoint acknowledges a requested pause before the next model
+	// request, then waits for resume or cancellation. It is never invoked in the
+	// middle of model streaming or tool execution.
+	AgentPauseCheckpoint AgentPauseCheckpointFn
 	// AgentNotificationDrainer drains terminal local/background agent notifications.
 	// Query injects them on the main thread as task-notification queued_command
 	// attachments so terminal task results re-enter the coordinator/model loop.
@@ -117,6 +129,7 @@ type QueryParams struct {
 type ToolUseContext struct {
 	AgentID                 string
 	SessionID               string
+	ThreadID                string
 	Options                 *ToolUseOptions
 	AbortController         *AbortController
 	ReadFileState           *FileStateCache

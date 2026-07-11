@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -23,6 +24,41 @@ type AgentExecutor interface {
 	ExecuteAgent(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error)
 }
 
+// AgentLaunchRecorder is an optional executor capability used by AgentRunner
+// to publish canonical launch metadata synchronously before execution starts.
+type AgentLaunchRecorder interface {
+	RecordAgentLaunch(ctx context.Context, launch AgentLaunchSnapshot) error
+}
+
+// AgentLaunchSnapshot is the immutable launch boundary shared with runtime
+// reducers. It contains references and metadata, never transcript/tool output.
+type AgentLaunchSnapshot struct {
+	Phase           string
+	AgentID         string
+	SessionID       string
+	ThreadID        string
+	ParentSessionID string
+	ParentThreadID  string
+	ParentAgentID   string
+	ParentToolUseID string
+	Name            string
+	Task            string
+	Description     string
+	AgentType       string
+	Model           string
+	PermissionMode  string
+	Isolation       string
+	CWD             string
+	WorktreePath    string
+	WorktreeBranch  string
+	TranscriptPath  string
+	OutputFile      string
+	Status          string
+	Error           string
+	Generation      int64
+	StartedAt       time.Time
+}
+
 // AgentExecOptions holds the parameters for spawning a sub-agent execution.
 type AgentExecOptions struct {
 	Task                    string   // The prompt/task description for the sub-agent
@@ -31,7 +67,11 @@ type AgentExecOptions struct {
 	MaxTurns                int      // Maximum conversation turns (0 is unlimited)
 	AllowedTools            []string // Scoped tool list (nil means all available)
 	SystemPromptSuffix      string   // Additional text appended to the system prompt
+	SessionID               string   // Child transcript session identity
+	ThreadID                string   // Child runtime conversation identity
 	ParentSessionID         string   // Links to the spawning session for tracking
+	ParentThreadID          string   // Links to the spawning runtime thread
+	ParentAgentID           string   // Links to the spawning Agent for nested Agents
 	ToolUseID               string   // Tool use ID that spawned this agent, if available
 	SubagentType            string   // The type of specialized agent (e.g., "Explore", "Plan")
 	AgentID                 string   // Runtime-assigned local/background agent ID
@@ -41,6 +81,7 @@ type AgentExecOptions struct {
 	InheritedPermissionMode string   // Effective permission mode inherited from the spawning parent turn
 	Isolation               string   // Isolation mode (e.g., "worktree")
 	CWD                     string   // Working directory override
+	MessageID               string   // Stable command UUID for optimistic/replay message dedupe
 	ResumeMessages          []*schema.Message
 }
 
@@ -93,7 +134,17 @@ type AgentProgress struct {
 	TokenCount       int
 	LastActivity     *ToolActivity
 	RecentActivities []ToolActivity
-	Summary          string
+	Summary          string // Periodic/model-generated summary; preserved across activity updates.
+	ActivitySummary  string // Deterministic fallback derived from the latest bounded activity.
+}
+
+// DisplaySummary returns the dedicated summary when present, otherwise the
+// deterministic latest-activity fallback.
+func (p AgentProgress) DisplaySummary() string {
+	if strings.TrimSpace(p.Summary) != "" {
+		return p.Summary
+	}
+	return p.ActivitySummary
 }
 
 // AgentNotification is a terminal lifecycle update surfaced to callers that
@@ -120,35 +171,42 @@ type AgentProgressUsage struct {
 // AgentProgressEvent is the SDK/runtime-visible non-terminal progress event
 // shape for a running local/background agent.
 type AgentProgressEvent struct {
-	Type         string             `json:"type"`
-	Subtype      string             `json:"subtype"`
-	TaskID       string             `json:"task_id"`
-	ToolUseID    string             `json:"tool_use_id,omitempty"`
-	Description  string             `json:"description"`
-	Usage        AgentProgressUsage `json:"usage"`
-	LastToolName string             `json:"last_tool_name,omitempty"`
-	Summary      string             `json:"summary,omitempty"`
+	Type             string             `json:"type"`
+	Subtype          string             `json:"subtype"`
+	TaskID           string             `json:"task_id"`
+	ToolUseID        string             `json:"tool_use_id,omitempty"`
+	Description      string             `json:"description"`
+	Usage            AgentProgressUsage `json:"usage"`
+	LastToolName     string             `json:"last_tool_name,omitempty"`
+	Summary          string             `json:"summary,omitempty"`
+	RecentActivities []ToolActivity     `json:"recent_activities,omitempty"`
 }
 
 // RunningAgent tracks a sub-agent that is currently executing or has completed.
 type RunningAgent struct {
-	ID          string            // Unique identifier
-	Type        string            // Reference-shaped task type, currently "local_agent"
-	Task        string            // The prompt/task description
-	Description string            // Short human-readable lifecycle description
-	Name        string            // Optional addressable name for SendMessage
-	ToolUseID   string            // Tool use ID that spawned this agent, if available
-	Status      string            // "running", "completed", "failed", "aborted"
-	Messages    []*schema.Message // Conversation history
-	Result      string            // Final result once completed
-	Error       error             // Error if status is "failed"
-	Progress    AgentProgress     // Pollable progress/summary state
+	ID              string            // Unique identifier
+	SessionID       string            // Child transcript session identity
+	ThreadID        string            // Child runtime conversation identity
+	ParentSessionID string            // Spawning session identity
+	ParentThreadID  string            // Spawning thread identity
+	ParentAgentID   string            // Spawning Agent identity for nested Agents
+	Type            string            // Reference-shaped task type, currently "local_agent"
+	Task            string            // The prompt/task description
+	Description     string            // Short human-readable lifecycle description
+	Name            string            // Optional addressable name for SendMessage
+	ToolUseID       string            // Tool use ID that spawned this agent, if available
+	Status          string            // "running", "completed", "failed", "aborted"
+	Messages        []*schema.Message // Conversation history
+	Result          string            // Final result once completed
+	Error           error             // Error if status is "failed"
+	Progress        AgentProgress     // Pollable progress/summary state
 	// PendingMessages holds SendMessage payloads queued while the agent is running.
 	PendingMessages     []MessagePayload
 	PendingMessageCount int
 	StartedAt           time.Time // When execution began
 	CompletedAt         time.Time // When execution finished
 	OutputFile          string    // Path where final output is persisted
+	TranscriptPath      string    // Durable transcript path available from launch
 	OutputOffset        int64     // Current persisted output byte offset
 	Notified            bool      // Whether completion has been surfaced to the model/user
 	Options             AgentExecOptions
@@ -161,20 +219,32 @@ type RunningAgent struct {
 }
 
 type persistedAgentMetadata struct {
-	AgentID        string           `json:"agent_id"`
-	Name           string           `json:"name,omitempty"`
-	Description    string           `json:"description,omitempty"`
-	Task           string           `json:"task,omitempty"`
-	ToolUseID      string           `json:"tool_use_id,omitempty"`
-	Status         string           `json:"status,omitempty"`
-	StartedAt      time.Time        `json:"started_at,omitempty"`
-	CompletedAt    time.Time        `json:"completed_at,omitempty"`
-	OutputFile     string           `json:"output_file,omitempty"`
-	WorktreePath   string           `json:"worktree_path,omitempty"`
-	WorktreeBranch string           `json:"worktree_branch,omitempty"`
-	TranscriptDir  string           `json:"transcript_dir"`
-	SessionID      string           `json:"session_id"`
-	Options        AgentExecOptions `json:"options"`
+	AgentID         string           `json:"agent_id"`
+	ThreadID        string           `json:"thread_id,omitempty"`
+	ParentSessionID string           `json:"parent_session_id,omitempty"`
+	ParentThreadID  string           `json:"parent_thread_id,omitempty"`
+	ParentAgentID   string           `json:"parent_agent_id,omitempty"`
+	Name            string           `json:"name,omitempty"`
+	Description     string           `json:"description,omitempty"`
+	Task            string           `json:"task,omitempty"`
+	ToolUseID       string           `json:"tool_use_id,omitempty"`
+	Status          string           `json:"status,omitempty"`
+	Error           string           `json:"error,omitempty"`
+	Generation      int64            `json:"generation,omitempty"`
+	StartedAt       time.Time        `json:"started_at,omitempty"`
+	CompletedAt     time.Time        `json:"completed_at,omitempty"`
+	OutputFile      string           `json:"output_file,omitempty"`
+	WorktreePath    string           `json:"worktree_path,omitempty"`
+	WorktreeBranch  string           `json:"worktree_branch,omitempty"`
+	Model           string           `json:"model,omitempty"`
+	AgentType       string           `json:"agent_type,omitempty"`
+	PermissionMode  string           `json:"permission_mode,omitempty"`
+	Isolation       string           `json:"isolation,omitempty"`
+	CWD             string           `json:"cwd,omitempty"`
+	TranscriptPath  string           `json:"transcript_path,omitempty"`
+	TranscriptDir   string           `json:"transcript_dir"`
+	SessionID       string           `json:"session_id"`
+	Options         AgentExecOptions `json:"options"`
 }
 
 // AgentRunner manages the lifecycle of sub-agent executions.
@@ -185,6 +255,7 @@ type AgentRunner struct {
 	activeAgents             map[string]*RunningAgent
 	nameRegistry             map[string]string
 	evictedAgents            map[string]string
+	steering                 *AgentSteering
 	mu                       sync.RWMutex
 	maxAgents                int
 	outputDir                string
@@ -201,6 +272,7 @@ func NewAgentRunner(maxAgents int) *AgentRunner {
 		activeAgents:    make(map[string]*RunningAgent),
 		nameRegistry:    make(map[string]string),
 		evictedAgents:   make(map[string]string),
+		steering:        NewAgentSteering(),
 		maxAgents:       maxAgents,
 		outputDir:       defaultAgentOutputDir(),
 		worktreeManager: NewWorktreeManager(),
@@ -340,6 +412,7 @@ func (r *AgentRunner) GetAgentSnapshot(id string) (RunningAgent, bool) {
 	snapshot := *agent
 	snapshot.Messages = append([]*schema.Message(nil), agent.Messages...)
 	snapshot.Progress = cloneAgentProgress(agent.Progress)
+	snapshot.Options = cloneAgentExecOptions(agent.Options)
 	snapshot.PendingMessages = cloneMessagePayloads(agent.PendingMessages)
 	snapshot.PendingMessageCount = len(snapshot.PendingMessages)
 	snapshot.cancel = nil
@@ -442,10 +515,24 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	}
 
 	agentCtx, cancel := context.WithCancel(ctx)
+	agentCtx = WithAgentRunner(agentCtx, r)
 	agentID := opts.AgentID
 	if agentID == "" {
 		agentID = uuid.New().String()
 	}
+	threadID := opts.ThreadID
+	if threadID == "" {
+		threadID = uuid.New().String()
+	}
+	sessionID := opts.SessionID
+	if sessionID == "" {
+		// Keep the historical transcript filename stable while treating session
+		// and Agent identity as separate fields in the runtime contract.
+		sessionID = agentID
+	}
+	opts.AgentID = agentID
+	opts.ThreadID = threadID
+	opts.SessionID = sessionID
 	worktreeManager := r.worktreeManager
 	worktreePath, worktreeBranch, err := prepareAgentWorktree(worktreeManager, opts, agentID)
 	if err != nil {
@@ -464,8 +551,14 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	storedOpts := cloneAgentExecOptions(opts)
 	storedOpts.AgentID = agentID
 	storedOpts.ResumeMessages = nil
+	transcriptPath := transcript.NewRecorder(sessionID, r.agentTranscriptDirLocked()).Path()
 	running := &RunningAgent{
 		ID:              agentID,
+		SessionID:       sessionID,
+		ThreadID:        threadID,
+		ParentSessionID: opts.ParentSessionID,
+		ParentThreadID:  opts.ParentThreadID,
+		ParentAgentID:   opts.ParentAgentID,
 		Type:            "local_agent",
 		Task:            opts.Task,
 		Description:     firstNonEmpty(opts.Description, opts.Task),
@@ -475,6 +568,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		Messages:        initialMessages,
 		StartedAt:       time.Now(),
 		OutputFile:      filepath.Join(r.outputDir, agentID+".out"),
+		TranscriptPath:  transcriptPath,
 		Options:         storedOpts,
 		WorktreePath:    worktreePath,
 		WorktreeBranch:  worktreeBranch,
@@ -483,17 +577,88 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		worktreeManager: worktreeManager,
 		mu:              &sync.Mutex{},
 	}
+	if err := r.prepareAgentLaunchLocked(agentCtx, executor, running); err != nil {
+		cancel()
+		if worktreeManager != nil && worktreePath != "" {
+			_, _ = worktreeManager.CleanupForAgent(agentID)
+		}
+		r.mu.Unlock()
+		return nil, nil, nil, nil, AgentExecOptions{}, err
+	}
 
 	r.activeAgents[agentID] = running
 	delete(r.evictedAgents, agentID)
 	if running.Name != "" {
 		r.nameRegistry[running.Name] = agentID
 	}
+	r.registerAgentSteeringLocked(agentID)
 	r.mu.Unlock()
 
 	execOpts := cloneAgentExecOptions(opts)
-	execOpts.AgentID = agentID
 	return running, executor, agentCtx, cancel, execOpts, nil
+}
+
+func (r *AgentRunner) prepareAgentLaunchLocked(ctx context.Context, executor AgentExecutor, running *RunningAgent) error {
+	if running == nil {
+		return fmt.Errorf("agent_runner: cannot prepare nil agent launch")
+	}
+	phase := "launched"
+	if running.runGeneration > 1 {
+		phase = "resumed"
+	}
+	launch := r.agentLaunchSnapshotLocked(running, phase, "")
+	recorder, recordsLaunch := executor.(AgentLaunchRecorder)
+	if recordsLaunch {
+		if err := recorder.RecordAgentLaunch(ctx, launch); err != nil {
+			return fmt.Errorf("agent_runner: record launch metadata: %w", err)
+		}
+	}
+	if err := running.persistDurableState(); err != nil {
+		if recordsLaunch {
+			failed := r.agentLaunchSnapshotLocked(running, "launch_failed", err.Error())
+			failed.Status = "failed"
+			_ = recorder.RecordAgentLaunch(ctx, failed)
+		}
+		return fmt.Errorf("agent_runner: persist launch metadata: %w", err)
+	}
+	return nil
+}
+
+func (r *AgentRunner) agentLaunchSnapshotLocked(running *RunningAgent, phase, errorText string) AgentLaunchSnapshot {
+	transcriptPath := ""
+	if running != nil {
+		transcriptPath = running.TranscriptPath
+		if transcriptPath == "" {
+			sessionID := firstNonEmpty(running.SessionID, running.ID)
+			transcriptPath = transcript.NewRecorder(sessionID, r.agentTranscriptDirLocked()).Path()
+		}
+	}
+	return AgentLaunchSnapshot{
+		Phase:           phase,
+		AgentID:         running.ID,
+		SessionID:       running.SessionID,
+		ThreadID:        running.ThreadID,
+		ParentSessionID: running.ParentSessionID,
+		ParentThreadID:  running.ParentThreadID,
+		ParentAgentID:   running.ParentAgentID,
+		ParentToolUseID: running.ToolUseID,
+		Name:            running.Name,
+		Task:            running.Task,
+		Description:     running.Description,
+		AgentType:       running.Options.SubagentType,
+		Model:           running.Options.Model,
+		PermissionMode:  firstNonEmpty(running.Options.Mode, running.Options.InheritedPermissionMode),
+		Isolation:       running.Options.Isolation,
+		CWD:             running.Options.CWD,
+		WorktreePath:    running.WorktreePath,
+		WorktreeBranch:  running.WorktreeBranch,
+		TranscriptPath:  transcriptPath,
+		OutputFile:      running.OutputFile,
+		Status:          running.Status,
+		Error:           errorText,
+		Generation:      running.runGeneration,
+		StartedAt:       running.StartedAt,
+	}
 }
 
 func finishAgentExecution(agentCtx context.Context, running *RunningAgent, generation int64, cancel context.CancelFunc, result *AgentExecResult, err error) (*AgentExecResult, error) {
@@ -542,17 +707,26 @@ func finishAgentExecution(agentCtx context.Context, running *RunningAgent, gener
 				})
 			}
 			finalizeAgentWorktreeLocked(running, result)
-			if persistErr := running.persistDurableState(); persistErr != nil {
-				err = persistErr
-				running.Status = "failed"
-				running.Error = persistErr
-			}
+		}
+	}
+	if persistErr := running.persistDurableState(); persistErr != nil {
+		if err == nil {
+			err = persistErr
+		} else {
+			err = errors.Join(err, persistErr)
+		}
+		running.Error = err
+		if running.Status != "aborted" {
+			running.Status = "failed"
 		}
 	}
 	running.mu.Unlock()
 
 	// Release the cancel func (no longer needed).
 	cancel()
+	if runner := AgentRunnerFromCtx(agentCtx); runner != nil {
+		runner.unregisterAgentSteeringGeneration(running.ID, generation)
+	}
 
 	if err != nil {
 		return nil, fmt.Errorf("agent_runner: sub-agent execution failed: %w", err)
@@ -603,10 +777,10 @@ func (r *AgentRunner) UpdateAgentProgress(id string, progress AgentProgress) err
 	if agent.Status != "running" {
 		return fmt.Errorf("agent_runner: agent %q is not running (status: %s)", id, agent.Status)
 	}
-	if progress.Summary == "" {
+	if agent.Progress.Summary != "" {
 		progress.Summary = agent.Progress.Summary
 	}
-	agent.Progress = cloneAgentProgress(progress)
+	agent.Progress = NormalizeAgentProgress(progress)
 	return nil
 }
 
@@ -701,10 +875,7 @@ func (r *AgentRunner) QueueAgentMessage(recipient string, msg MessagePayload) (s
 	if agent.Status != "running" {
 		return "", fmt.Errorf("agent_runner: agent %q is not running (status: %s)", recipient, agent.Status)
 	}
-	msg.To = agent.ID
-	if msg.Timestamp.IsZero() {
-		msg.Timestamp = time.Now().UTC()
-	}
+	msg = normalizeAgentMessagePayload(msg, agent.ID)
 	agent.PendingMessages = append(agent.PendingMessages, msg)
 	agent.PendingMessageCount = len(agent.PendingMessages)
 	return agent.ID, nil
@@ -729,6 +900,7 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	agent.mu.Lock()
 	status := agent.Status
 	agentID := agent.ID
+	msg = normalizeAgentMessagePayload(msg, agentID)
 	if registered, ok := r.activeAgents[agentID]; !ok || registered == agent {
 		r.activeAgents[agentID] = agent
 		delete(r.evictedAgents, agentID)
@@ -739,10 +911,6 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	executor := r.executor
 	activeCount := r.activeCountLockedWithAgentStatus(agent, status)
 	if status == "running" {
-		msg.To = agentID
-		if msg.Timestamp.IsZero() {
-			msg.Timestamp = time.Now().UTC()
-		}
 		agent.PendingMessages = append(agent.PendingMessages, msg)
 		agent.PendingMessageCount = len(agent.PendingMessages)
 		agent.mu.Unlock()
@@ -774,7 +942,14 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	if resumeOpts.AgentID == "" {
 		resumeOpts.AgentID = agentID
 	}
+	if resumeOpts.SessionID == "" {
+		resumeOpts.SessionID = firstNonEmpty(agent.SessionID, agentID)
+	}
+	if resumeOpts.ThreadID == "" {
+		resumeOpts.ThreadID = firstNonEmpty(agent.ThreadID, agentID)
+	}
 	resumeOpts.Task = msg.Content
+	resumeOpts.MessageID = agentMessageCommandUUID(msg)
 	resumeOpts.ResumeMessages = resumeMessages
 	if resumeOpts.Description == "" {
 		resumeOpts.Description = agent.Description
@@ -782,9 +957,14 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	if resumeOpts.Name == "" {
 		resumeOpts.Name = agent.Name
 	}
-	agentCtx, cancel := context.WithCancel(context.Background())
+	agentCtx, cancel := context.WithCancel(WithAgentRunner(context.Background(), r))
 	now := time.Now()
 	agent.Status = "running"
+	agent.SessionID = resumeOpts.SessionID
+	agent.ThreadID = resumeOpts.ThreadID
+	agent.ParentSessionID = resumeOpts.ParentSessionID
+	agent.ParentThreadID = resumeOpts.ParentThreadID
+	agent.ParentAgentID = resumeOpts.ParentAgentID
 	agent.Task = resumeOpts.Task
 	agent.Description = firstNonEmpty(resumeOpts.Description, agent.Description, resumeOpts.Task)
 	agent.Name = resumeOpts.Name
@@ -800,11 +980,22 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	agent.Messages = append(cloneSchemaMessages(resumeMessages), &schema.Message{
 		Role:    schema.User,
 		Content: resumeOpts.Task,
+		Extra:   agentMessageSchemaExtra(msg),
 	})
 	storedOpts := cloneAgentExecOptions(resumeOpts)
 	storedOpts.ResumeMessages = nil
 	agent.Options = storedOpts
 	agent.cancel = cancel
+	if err := r.prepareAgentLaunchLocked(agentCtx, executor, agent); err != nil {
+		agent.Status = "failed"
+		agent.Error = err
+		agent.CompletedAt = time.Now()
+		cancel()
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		return "", "", err
+	}
+	r.registerAgentSteeringLocked(agentID)
 	agent.mu.Unlock()
 	r.mu.Unlock()
 
@@ -821,13 +1012,10 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 	}
 
 	r.mu.Lock()
+	msg = normalizeAgentMessagePayload(msg, agentID)
 	if agent, ok := r.activeAgents[agentID]; ok {
 		agent.mu.Lock()
 		if agent.Status == "running" {
-			msg.To = agentID
-			if msg.Timestamp.IsZero() {
-				msg.Timestamp = time.Now().UTC()
-			}
 			agent.PendingMessages = append(agent.PendingMessages, msg)
 			agent.PendingMessageCount = len(agent.PendingMessages)
 			agent.mu.Unlock()
@@ -855,7 +1043,13 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 	}
 	resumeOpts := cloneAgentExecOptions(metadata.Options)
 	resumeOpts.AgentID = agentID
+	resumeOpts.SessionID = firstNonEmpty(resumeOpts.SessionID, metadata.SessionID, agentID)
+	resumeOpts.ThreadID = firstNonEmpty(resumeOpts.ThreadID, metadata.ThreadID, agentID)
+	resumeOpts.ParentSessionID = firstNonEmpty(resumeOpts.ParentSessionID, metadata.ParentSessionID)
+	resumeOpts.ParentThreadID = firstNonEmpty(resumeOpts.ParentThreadID, metadata.ParentThreadID)
+	resumeOpts.ParentAgentID = firstNonEmpty(resumeOpts.ParentAgentID, metadata.ParentAgentID)
 	resumeOpts.Task = msg.Content
+	resumeOpts.MessageID = agentMessageCommandUUID(msg)
 	resumeOpts.ResumeMessages = cloneSchemaMessages(resumeMessages)
 	if resumeOpts.Description == "" {
 		resumeOpts.Description = metadata.Description
@@ -864,33 +1058,47 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 		resumeOpts.Name = metadata.Name
 	}
 
-	agentCtx, cancel := context.WithCancel(context.Background())
+	agentCtx, cancel := context.WithCancel(WithAgentRunner(context.Background(), r))
 	now := time.Now()
 	storedOpts := cloneAgentExecOptions(resumeOpts)
 	storedOpts.ResumeMessages = nil
 	running := &RunningAgent{
-		ID:             agentID,
-		Type:           "local_agent",
-		Task:           resumeOpts.Task,
-		Description:    firstNonEmpty(resumeOpts.Description, metadata.Description, resumeOpts.Task),
-		Name:           resumeOpts.Name,
-		ToolUseID:      firstNonEmpty(resumeOpts.ToolUseID, metadata.ToolUseID),
-		Status:         "running",
-		Messages:       append(cloneSchemaMessages(resumeMessages), &schema.Message{Role: schema.User, Content: resumeOpts.Task}),
+		ID:              agentID,
+		SessionID:       resumeOpts.SessionID,
+		ThreadID:        resumeOpts.ThreadID,
+		ParentSessionID: resumeOpts.ParentSessionID,
+		ParentThreadID:  resumeOpts.ParentThreadID,
+		ParentAgentID:   resumeOpts.ParentAgentID,
+		Type:            "local_agent",
+		Task:            resumeOpts.Task,
+		Description:     firstNonEmpty(resumeOpts.Description, metadata.Description, resumeOpts.Task),
+		Name:            resumeOpts.Name,
+		ToolUseID:       firstNonEmpty(resumeOpts.ToolUseID, metadata.ToolUseID),
+		Status:          "running",
+		Messages: append(cloneSchemaMessages(resumeMessages), &schema.Message{
+			Role: schema.User, Content: resumeOpts.Task, Extra: agentMessageSchemaExtra(msg),
+		}),
 		StartedAt:      now,
 		OutputFile:     firstNonEmpty(metadata.OutputFile, r.agentOutputPathLocked(agentID)),
+		TranscriptPath: firstNonEmpty(metadata.TranscriptPath, transcript.NewRecorder(resumeOpts.SessionID, r.agentTranscriptDirLocked()).Path()),
 		Options:        storedOpts,
 		WorktreePath:   metadata.WorktreePath,
 		WorktreeBranch: metadata.WorktreeBranch,
 		cancel:         cancel,
-		runGeneration:  1,
+		runGeneration:  max(metadata.Generation+1, 1),
 		mu:             &sync.Mutex{},
+	}
+	if err := r.prepareAgentLaunchLocked(agentCtx, executor, running); err != nil {
+		cancel()
+		r.mu.Unlock()
+		return "", "", err
 	}
 	r.activeAgents[agentID] = running
 	delete(r.evictedAgents, agentID)
 	if running.Name != "" {
 		r.nameRegistry[running.Name] = agentID
 	}
+	r.registerAgentSteeringLocked(agentID)
 	generation := running.runGeneration
 	r.mu.Unlock()
 
@@ -917,6 +1125,29 @@ func (r *AgentRunner) DrainAgentMessages(id string) ([]MessagePayload, error) {
 	return msgs, nil
 }
 
+// CancelAgentMessage removes one still-pending message by command UUID.
+func (r *AgentRunner) CancelAgentMessage(recipient, commandUUID string) (bool, error) {
+	agent, err := r.lookupAgent(recipient)
+	if err != nil {
+		return false, err
+	}
+	commandUUID = strings.TrimSpace(commandUUID)
+	if commandUUID == "" {
+		return false, nil
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	for i, message := range agent.PendingMessages {
+		if agentMessageCommandUUID(message) != commandUUID {
+			continue
+		}
+		agent.PendingMessages = append(agent.PendingMessages[:i], agent.PendingMessages[i+1:]...)
+		agent.PendingMessageCount = len(agent.PendingMessages)
+		return true, nil
+	}
+	return false, nil
+}
+
 // AbortAgent cancels a running sub-agent by ID.
 func (r *AgentRunner) AbortAgent(id string) error {
 	agent, err := r.lookupAgent(id)
@@ -931,10 +1162,104 @@ func (r *AgentRunner) AbortAgent(id string) error {
 		return fmt.Errorf("agent_runner: agent %q is not running (status: %s)", id, agent.Status)
 	}
 
+	// Cancel first, then open a paused checkpoint. The context-aware gate keeps
+	// the query from starting another model request before terminal publication.
 	agent.cancel()
+	if r.steering != nil {
+		_ = r.steering.Resume(agent.ID)
+	}
 	agent.Status = "aborted"
 	agent.CompletedAt = time.Now()
 	return nil
+}
+
+// PauseAgent requests a pause at the next query/tool-round boundary.
+func (r *AgentRunner) PauseAgent(id string) error {
+	agent, err := r.lookupAgent(id)
+	if err != nil {
+		return err
+	}
+	agent.mu.Lock()
+	status := agent.Status
+	agentID := agent.ID
+	agent.mu.Unlock()
+	if status != "running" {
+		return fmt.Errorf("agent_runner: agent %q is not running (status: %s)", id, status)
+	}
+	if r.steering == nil {
+		return fmt.Errorf("agent_runner: steering is unavailable")
+	}
+	return r.steering.Pause(agentID)
+}
+
+// ResumeAgent releases a paused query/tool-round boundary.
+func (r *AgentRunner) ResumeAgent(id string) error {
+	agent, err := r.lookupAgent(id)
+	if err != nil {
+		return err
+	}
+	agent.mu.Lock()
+	status := agent.Status
+	agentID := agent.ID
+	agent.mu.Unlock()
+	if status != "running" {
+		return fmt.Errorf("agent_runner: agent %q is not running (status: %s)", id, status)
+	}
+	if r.steering == nil {
+		return fmt.Errorf("agent_runner: steering is unavailable")
+	}
+	return r.steering.Resume(agentID)
+}
+
+// AgentSteeringInfo returns a defensive steering snapshot for one Agent.
+func (r *AgentRunner) AgentSteeringInfo(id string) (AgentSteeringInfo, bool) {
+	if r == nil || r.steering == nil {
+		return AgentSteeringInfo{}, false
+	}
+	return r.steering.GetInfo(id)
+}
+
+// IsAgentPaused reports whether a pause request is awaiting or holding a safe
+// query/tool-round boundary.
+func (r *AgentRunner) IsAgentPaused(id string) bool {
+	return r != nil && r.steering != nil && r.steering.IsPaused(id)
+}
+
+// WaitIfAgentPaused blocks at a safe boundary until resume or cancellation.
+func (r *AgentRunner) WaitIfAgentPaused(ctx context.Context, id string) (bool, error) {
+	if r == nil || r.steering == nil {
+		return false, fmt.Errorf("agent_runner: steering is unavailable")
+	}
+	return r.steering.WaitIfPausedContext(ctx, id)
+}
+
+func (r *AgentRunner) registerAgentSteeringLocked(agentID string) {
+	if r.steering == nil {
+		r.steering = NewAgentSteering()
+	}
+	// A retained Agent may be resumed before an older executor goroutine has
+	// completed its final cleanup. Reset registration for the new generation.
+	r.steering.Unregister(agentID)
+	r.steering.Register(agentID)
+}
+
+func (r *AgentRunner) unregisterAgentSteeringGeneration(agentID string, generation int64) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	agent, ok := r.activeAgents[agentID]
+	if !ok {
+		return
+	}
+	agent.mu.Lock()
+	currentGeneration := agent.runGeneration
+	status := agent.Status
+	agent.mu.Unlock()
+	if currentGeneration == generation && status != "running" && r.steering != nil {
+		r.steering.Unregister(agentID)
+	}
 }
 
 func (r *AgentRunner) lookupAgent(idOrName string) (*RunningAgent, error) {
@@ -1059,8 +1384,26 @@ func (r *AgentRunner) loadEvictedAgentStateLocked(agentID string) (persistedAgen
 	if metadata.SessionID == "" {
 		metadata.SessionID = agentID
 	}
+	if metadata.ThreadID == "" {
+		metadata.ThreadID = firstNonEmpty(metadata.Options.ThreadID, agentID)
+	}
+	metadata.Options.AgentID = firstNonEmpty(metadata.Options.AgentID, agentID)
+	metadata.Options.SessionID = firstNonEmpty(metadata.Options.SessionID, metadata.SessionID)
+	metadata.Options.ThreadID = firstNonEmpty(metadata.Options.ThreadID, metadata.ThreadID)
+	metadata.Options.ParentSessionID = firstNonEmpty(metadata.Options.ParentSessionID, metadata.ParentSessionID)
+	metadata.Options.ParentThreadID = firstNonEmpty(metadata.Options.ParentThreadID, metadata.ParentThreadID)
+	metadata.Options.ParentAgentID = firstNonEmpty(metadata.Options.ParentAgentID, metadata.ParentAgentID)
+	metadata.Options.Model = firstNonEmpty(metadata.Options.Model, metadata.Model)
+	metadata.Options.SubagentType = firstNonEmpty(metadata.Options.SubagentType, metadata.AgentType)
+	metadata.Options.Mode = firstNonEmpty(metadata.Options.Mode, metadata.PermissionMode)
+	metadata.Options.Isolation = firstNonEmpty(metadata.Options.Isolation, metadata.Isolation)
+	metadata.Options.CWD = firstNonEmpty(metadata.Options.CWD, metadata.CWD)
 	if metadata.TranscriptDir == "" {
-		metadata.TranscriptDir = r.agentTranscriptDirLocked()
+		if metadata.TranscriptPath != "" {
+			metadata.TranscriptDir = filepath.Dir(metadata.TranscriptPath)
+		} else {
+			metadata.TranscriptDir = r.agentTranscriptDirLocked()
+		}
 	}
 	recorder := transcript.NewRecorder(metadata.SessionID, metadata.TranscriptDir)
 	if _, err := os.Stat(recorder.Path()); err != nil {
@@ -1079,15 +1422,53 @@ func (r *AgentRunner) loadEvictedAgentStateLocked(agentID string) (persistedAgen
 	return metadata, cloneSchemaMessages(loaded.Messages), nil
 }
 
+// LoadPersistedAgentSnapshot reads launch/terminal metadata and transcript from
+// disk without registering or resuming the Agent. A fresh runner can use this
+// after a process restart to inspect the pre-response launch boundary.
+func (r *AgentRunner) LoadPersistedAgentSnapshot(agentID string) (RunningAgent, error) {
+	if r == nil {
+		return RunningAgent{}, fmt.Errorf("agent_runner: runner is nil")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	metadata, messages, err := r.loadEvictedAgentStateLocked(agentID)
+	if err != nil {
+		return RunningAgent{}, fmt.Errorf("agent_runner: load persisted agent %q: %w", agentID, err)
+	}
+	options := cloneAgentExecOptions(metadata.Options)
+	options.ResumeMessages = nil
+	return RunningAgent{
+		ID:              firstNonEmpty(metadata.AgentID, agentID),
+		SessionID:       metadata.SessionID,
+		ThreadID:        metadata.ThreadID,
+		ParentSessionID: metadata.ParentSessionID,
+		ParentThreadID:  metadata.ParentThreadID,
+		ParentAgentID:   metadata.ParentAgentID,
+		Type:            "local_agent",
+		Task:            metadata.Task,
+		Description:     metadata.Description,
+		Name:            metadata.Name,
+		ToolUseID:       metadata.ToolUseID,
+		Status:          metadata.Status,
+		Error:           persistedAgentError(metadata.Error),
+		Messages:        cloneSchemaMessages(messages),
+		StartedAt:       metadata.StartedAt,
+		CompletedAt:     metadata.CompletedAt,
+		OutputFile:      metadata.OutputFile,
+		TranscriptPath:  firstNonEmpty(metadata.TranscriptPath, transcript.NewRecorder(metadata.SessionID, metadata.TranscriptDir).Path()),
+		Options:         options,
+		WorktreePath:    metadata.WorktreePath,
+		WorktreeBranch:  metadata.WorktreeBranch,
+		runGeneration:   metadata.Generation,
+	}, nil
+}
+
 func (a *RunningAgent) persistOutput(output string) error {
 	if a.OutputFile == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(a.OutputFile), 0o755); err != nil {
-		return fmt.Errorf("persist agent output: create output dir: %w", err)
-	}
 	data := []byte(output)
-	if err := os.WriteFile(a.OutputFile, data, 0o644); err != nil {
+	if err := writeAgentFileAtomic(a.OutputFile, data, 0o644); err != nil {
 		return fmt.Errorf("persist agent output: write output file: %w", err)
 	}
 	a.OutputOffset = int64(len(data))
@@ -1104,7 +1485,12 @@ func (a *RunningAgent) persistDurableState() error {
 	if err := os.MkdirAll(metadataDir, 0o755); err != nil {
 		return fmt.Errorf("persist agent metadata: create metadata dir: %w", err)
 	}
-	recorder := transcript.NewRecorder(a.ID, transcriptDir)
+	sessionID := firstNonEmpty(a.SessionID, a.ID)
+	recorder := transcript.NewRecorder(sessionID, transcriptDir)
+	defer recorder.Close() //nolint:errcheck
+	if a.TranscriptPath == "" {
+		a.TranscriptPath = recorder.Path()
+	}
 	if err := recorder.Replace(cloneSchemaMessages(a.Messages)); err != nil {
 		return fmt.Errorf("persist agent transcript: %w", err)
 	}
@@ -1112,28 +1498,99 @@ func (a *RunningAgent) persistDurableState() error {
 		return fmt.Errorf("persist agent transcript: flush: %w", err)
 	}
 	metadata := persistedAgentMetadata{
-		AgentID:        a.ID,
-		Name:           a.Name,
-		Description:    a.Description,
-		Task:           a.Task,
-		ToolUseID:      a.ToolUseID,
-		Status:         a.Status,
-		StartedAt:      a.StartedAt,
-		CompletedAt:    a.CompletedAt,
-		OutputFile:     a.OutputFile,
-		WorktreePath:   a.WorktreePath,
-		WorktreeBranch: a.WorktreeBranch,
-		TranscriptDir:  transcriptDir,
-		SessionID:      a.ID,
-		Options:        cloneAgentExecOptions(a.Options),
+		AgentID:         a.ID,
+		ThreadID:        a.ThreadID,
+		ParentSessionID: a.ParentSessionID,
+		ParentThreadID:  a.ParentThreadID,
+		ParentAgentID:   a.ParentAgentID,
+		Name:            a.Name,
+		Description:     a.Description,
+		Task:            a.Task,
+		ToolUseID:       a.ToolUseID,
+		Status:          a.Status,
+		Error:           agentErrorText(a.Error),
+		Generation:      a.runGeneration,
+		StartedAt:       a.StartedAt,
+		CompletedAt:     a.CompletedAt,
+		OutputFile:      a.OutputFile,
+		WorktreePath:    a.WorktreePath,
+		WorktreeBranch:  a.WorktreeBranch,
+		Model:           a.Options.Model,
+		AgentType:       a.Options.SubagentType,
+		PermissionMode:  firstNonEmpty(a.Options.Mode, a.Options.InheritedPermissionMode),
+		Isolation:       a.Options.Isolation,
+		CWD:             a.Options.CWD,
+		TranscriptPath:  a.TranscriptPath,
+		TranscriptDir:   transcriptDir,
+		SessionID:       a.SessionID,
+		Options:         cloneAgentExecOptions(a.Options),
 	}
 	metadata.Options.ResumeMessages = nil
 	data, err := json.MarshalIndent(metadata, "", "  ")
 	if err != nil {
 		return fmt.Errorf("persist agent metadata: marshal: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(metadataDir, a.ID+".json"), data, 0o644); err != nil {
+	if err := writeAgentFileAtomic(filepath.Join(metadataDir, a.ID+".json"), append(data, '\n'), 0o644); err != nil {
 		return fmt.Errorf("persist agent metadata: write: %w", err)
+	}
+	return nil
+}
+
+func agentErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func persistedAgentError(message string) error {
+	if strings.TrimSpace(message) == "" {
+		return nil
+	}
+	return errors.New(message)
+}
+
+func writeAgentFileAtomic(path string, data []byte, mode os.FileMode) (retErr error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tempPath := temp.Name()
+	defer func() {
+		if retErr != nil {
+			_ = os.Remove(tempPath)
+		}
+	}()
+	if err := temp.Chmod(mode); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		// Windows does not replace an existing destination with os.Rename.
+		if runtime.GOOS != "windows" {
+			return err
+		}
+		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			return errors.Join(err, removeErr)
+		}
+		if retryErr := os.Rename(tempPath, path); retryErr != nil {
+			return errors.Join(err, retryErr)
+		}
 	}
 	return nil
 }
@@ -1142,10 +1599,10 @@ func mergeResultProgress(progress *AgentProgress, result *AgentExecResult) {
 	if result == nil {
 		return
 	}
-	if result.TokensUsed > 0 {
+	if result.TokensUsed > progress.TokenCount {
 		progress.TokenCount = result.TokensUsed
 	}
-	if len(result.ToolsUsed) > 0 {
+	if len(result.ToolsUsed) > progress.ToolUseCount {
 		progress.ToolUseCount = len(result.ToolsUsed)
 	}
 }
@@ -1155,7 +1612,7 @@ func hasAgentProgressLocked(progress AgentProgress) bool {
 		progress.ToolUseCount > 0 ||
 		progress.LastActivity != nil ||
 		len(progress.RecentActivities) > 0 ||
-		strings.TrimSpace(progress.Summary) != ""
+		strings.TrimSpace(progress.DisplaySummary()) != ""
 }
 
 func buildAgentProgressEventLocked(agent *RunningAgent, now time.Time) AgentProgressEvent {
@@ -1183,8 +1640,9 @@ func buildAgentProgressEventLocked(agent *RunningAgent, now time.Time) AgentProg
 			ToolUses:    progress.ToolUseCount,
 			DurationMS:  durationMs,
 		},
-		LastToolName: lastToolName,
-		Summary:      progress.Summary,
+		LastToolName:     lastToolName,
+		Summary:          progress.DisplaySummary(),
+		RecentActivities: cloneAgentProgress(progress).RecentActivities,
 	}
 }
 
@@ -1245,27 +1703,11 @@ func isTerminalAgentStatus(status string) bool {
 }
 
 func cloneAgentProgress(in AgentProgress) AgentProgress {
-	out := in
-	if in.LastActivity != nil {
-		activity := cloneToolActivity(*in.LastActivity)
-		out.LastActivity = &activity
-	}
-	out.RecentActivities = make([]ToolActivity, len(in.RecentActivities))
-	for i, activity := range in.RecentActivities {
-		out.RecentActivities[i] = cloneToolActivity(activity)
-	}
-	return out
+	return NormalizeAgentProgress(in)
 }
 
 func cloneToolActivity(in ToolActivity) ToolActivity {
-	out := in
-	if in.Input != nil {
-		out.Input = make(map[string]any, len(in.Input))
-		for k, v := range in.Input {
-			out.Input[k] = v
-		}
-	}
-	return out
+	return normalizeToolActivity(in)
 }
 
 func cloneMessagePayloads(in []MessagePayload) []MessagePayload {
@@ -1283,6 +1725,39 @@ func cloneMessagePayloads(in []MessagePayload) []MessagePayload {
 		}
 	}
 	return out
+}
+
+func normalizeAgentMessagePayload(msg MessagePayload, agentID string) MessagePayload {
+	msg.To = agentID
+	if msg.Timestamp.IsZero() {
+		msg.Timestamp = time.Now().UTC()
+	}
+	metadata := make(map[string]any, len(msg.Metadata)+1)
+	for key, value := range msg.Metadata {
+		metadata[key] = value
+	}
+	if commandUUID, _ := metadata["command_uuid"].(string); strings.TrimSpace(commandUUID) == "" {
+		metadata["command_uuid"] = uuid.NewString()
+	}
+	msg.Metadata = metadata
+	return msg
+}
+
+func agentMessageSchemaExtra(msg MessagePayload) map[string]any {
+	commandUUID := agentMessageCommandUUID(msg)
+	if strings.TrimSpace(commandUUID) == "" {
+		return nil
+	}
+	return map[string]any{
+		"command_uuid": commandUUID,
+		"command_mode": "prompt",
+		"provenance":   "send_message",
+	}
+}
+
+func agentMessageCommandUUID(msg MessagePayload) string {
+	commandUUID, _ := msg.Metadata["command_uuid"].(string)
+	return strings.TrimSpace(commandUUID)
 }
 
 func cloneAgentExecOptions(in AgentExecOptions) AgentExecOptions {
