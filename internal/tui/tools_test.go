@@ -38,7 +38,7 @@ func TestRenderToolBodyExpandedPreview(t *testing.T) {
 	output := strings.Join([]string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}, "\n")
 	body := renderToolBody(defaultStyles(), "Read", output, true, ToolSuccess, 80)
 	plain := stripANSIForTest(body)
-	if strings.Contains(plain, "ctrl+o to expand") {
+	if strings.Contains(plain, "expand for details") {
 		t.Fatalf("expanded output should not include expand hint: %q", plain)
 	}
 	if !strings.Contains(plain, "nine") {
@@ -71,7 +71,7 @@ func TestThinkingMessageCollapsesAfterFinish(t *testing.T) {
 	}
 	chat.ToggleExpand()
 	expanded := stripANSIForTest(chat.Render(100, 20))
-	if !strings.Contains(expanded, "Looking at the code") || !strings.Contains(expanded, "ctrl+o to expand") {
+	if !strings.Contains(expanded, "Looking at the code") || !strings.Contains(expanded, "expand for details") {
 		t.Fatalf("expected expanded finished thinking, got %q", expanded)
 	}
 }
@@ -382,6 +382,96 @@ func TestTaskPanelLongNarrowRenderingTruncatesSafely(t *testing.T) {
 	plain := stripANSIForTest(app.buildTaskPanelViewForTest())
 	if !strings.Contains(plain, "...") {
 		t.Fatalf("expected narrow task panel to truncate long content safely, got %q", plain)
+	}
+}
+
+func TestTaskAgentViewsConvergeOnCanonicalRuntimeSelector(t *testing.T) {
+	runtimeState := engine.NewRuntimeStateStore()
+	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	progress := engine.QueryEvent{
+		RuntimeEventEnvelope: engine.RuntimeEventEnvelope{
+			SessionID:       "agent-session",
+			ThreadID:        "agent-thread",
+			TurnID:          "agent-turn",
+			AgentID:         "agent-selector",
+			ParentSessionID: "leader-session",
+			ParentThreadID:  "leader-thread",
+			ParentToolUseID: "spawn-selector",
+			Sequence:        1,
+			Timestamp:       now,
+		},
+		Type: engine.EventTaskProgress,
+		TaskProgress: &engine.TaskProgressEvent{
+			Type:             "system",
+			Subtype:          "task_progress",
+			TaskID:           "agent-selector",
+			ToolUseID:        "spawn-selector",
+			Description:      "Inspect selector convergence",
+			Usage:            engine.TaskProgressUsage{ToolUses: 2, TotalTokens: 512},
+			LastToolName:     "Read",
+			Summary:          "Reading selector.go",
+			RecentActivities: []engine.TaskProgressActivity{{ToolName: "Read", Description: "Reading selector.go", IsRead: true}},
+		},
+	}
+	if err := runtimeState.Apply(progress); err != nil {
+		t.Fatalf("apply progress: %v", err)
+	}
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:    "leader-session",
+		ThreadID:     "leader-thread",
+		CWD:          t.TempDir(),
+		RuntimeState: runtimeState,
+	})
+	defer eng.Close()
+	app := New(Config{Engine: eng, Model: "test-model", Resumed: true})
+	app.width = 100
+	app.height = 30
+	app.updateLayout()
+	app.activeTasks["stale-local-row"] = &taskEntry{taskID: "stale-local-row", description: "must not render"}
+
+	app.backgroundTasks.Refresh()
+	if len(app.backgroundTasks.items) != 1 {
+		t.Fatalf("Ctrl+B rows = %#v", app.backgroundTasks.items)
+	}
+	background := app.backgroundTasks.items[0]
+	if background.id != "agent-selector" || background.status != "running" || background.lastToolName != "Read" || background.toolUseCount != 2 {
+		t.Fatalf("Ctrl+B did not use canonical row: %#v", background)
+	}
+	app.teamsPanel.Refresh()
+	if len(app.teamsPanel.items) != 1 || app.teamsPanel.items[0].status != "active" || app.teamsPanel.items[0].lastToolName != "Read" {
+		t.Fatalf("/team did not use canonical row: %#v", app.teamsPanel.items)
+	}
+	taskPanel := stripANSIForTest(strings.Join(app.buildTaskPanelLines(), "\n"))
+	if !strings.Contains(taskPanel, "Inspect selector convergence") || !strings.Contains(taskPanel, "2 tools") || !strings.Contains(taskPanel, "last: Read") {
+		t.Fatalf("Ctrl+T did not use canonical row: %q", taskPanel)
+	}
+	inline := stripANSIForTest(app.renderTaskTree())
+	if !strings.Contains(inline, "Inspect selector convergence") || !strings.Contains(inline, "Read") || strings.Contains(inline, "must not render") {
+		t.Fatalf("inline status did not use canonical row: %q", inline)
+	}
+	if app.backgroundTaskCount() != 1 {
+		t.Fatalf("canonical background count = %d, want 1", app.backgroundTaskCount())
+	}
+
+	terminal := progress
+	terminal.Type = engine.EventTerminal
+	terminal.Sequence = 2
+	terminal.Timestamp = now.Add(time.Second)
+	terminal.TaskProgress = nil
+	terminal.TerminalInfo = &engine.Terminal{Reason: engine.TerminalCompleted}
+	if err := runtimeState.Apply(terminal); err != nil {
+		t.Fatalf("apply terminal: %v", err)
+	}
+	app.backgroundTasks.Refresh()
+	app.teamsPanel.Refresh()
+	if app.backgroundTasks.items[0].status != "completed" || app.teamsPanel.items[0].status != "completed" {
+		t.Fatalf("terminal rows diverged: background=%#v team=%#v", app.backgroundTasks.items[0], app.teamsPanel.items[0])
+	}
+	if inline := stripANSIForTest(app.renderTaskTree()); inline != "" {
+		t.Fatalf("terminal canonical row remained inline: %q", inline)
+	}
+	if app.backgroundTaskCount() != 0 {
+		t.Fatalf("terminal canonical background count = %d, want 0", app.backgroundTaskCount())
 	}
 }
 

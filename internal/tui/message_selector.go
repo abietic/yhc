@@ -82,6 +82,17 @@ func (ms *MessageSelector) SelectedContent(items []ChatItem) string {
 	return ""
 }
 
+func (ms *MessageSelector) selectedComposer(items []ChatItem) (string, []threadComposerElement) {
+	idx := ms.SelectedItemIndex()
+	if idx < 0 || idx >= len(items) {
+		return "", nil
+	}
+	if message, ok := items[idx].(*UserMessage); ok {
+		return message.content, cloneThreadComposerElements(message.composerElements)
+	}
+	return "", nil
+}
+
 // UserMessageCount returns the number of selectable user messages.
 func (ms *MessageSelector) UserMessageCount() int {
 	return len(ms.userIndices)

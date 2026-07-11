@@ -30,7 +30,11 @@ var spinnerFrames = func() []string {
 // spinnerTick returns a Cmd that sends a tick after a short delay.
 // 120ms matches the reference frame duration (SpinnerAnimationRow.tsx:131).
 func spinnerTick() tea.Cmd {
-	return tea.Tick(120*time.Millisecond, func(time.Time) tea.Msg {
+	return spinnerTickAfter(120 * time.Millisecond)
+}
+
+func spinnerTickAfter(delay time.Duration) tea.Cmd {
+	return tea.Tick(delay, func(time.Time) tea.Msg {
 		return spinnerTickMsg{}
 	})
 }
@@ -113,6 +117,23 @@ func (s *SpinnerState) Text() string {
 		return "Running tool…"
 	}
 	return "Working…"
+}
+
+// StaticText returns a non-rotating activity label for reduced-motion mode.
+func (s *SpinnerState) StaticText() string {
+	switch s.Mode {
+	case SpinnerThinking:
+		return "Thinking..."
+	case SpinnerResponding:
+		return "Responding..."
+	case SpinnerToolUse:
+		if s.ToolName != "" {
+			return s.ToolName + "..."
+		}
+		return "Running tool..."
+	default:
+		return "Working..."
+	}
 }
 
 // Duration returns a human-readable elapsed time string.

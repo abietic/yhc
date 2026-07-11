@@ -22,7 +22,7 @@ var welcomeTips = []string{
 	"Use /commands for available slash commands",
 	"Press ? for keybinding help",
 	"Use ! to run a shell command",
-	"Press shift+tab to change permission mode",
+	"Use /mode to change permission mode",
 }
 
 func getVersion() string {

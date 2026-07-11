@@ -2,12 +2,32 @@ package cmd
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
 )
+
+func TestEnvFlagEnabled(t *testing.T) {
+	const name = "EINO_AGENT_TEST_BOOLEAN"
+	t.Cleanup(func() { _ = os.Unsetenv(name) })
+	for _, value := range []string{"1", "true", "YES", "on"} {
+		if err := os.Setenv(name, value); err != nil {
+			t.Fatal(err)
+		}
+		if !envFlagEnabled(name) {
+			t.Fatalf("envFlagEnabled(%q) = false", value)
+		}
+	}
+	if err := os.Setenv(name, "false"); err != nil {
+		t.Fatal(err)
+	}
+	if envFlagEnabled(name) {
+		t.Fatal("envFlagEnabled(false) = true")
+	}
+}
 
 func TestPlainREPLHandleAction(t *testing.T) {
 	ctx := context.Background()

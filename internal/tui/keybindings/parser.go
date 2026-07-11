@@ -1,196 +1,175 @@
 package keybindings
 
 import (
+	"fmt"
 	"strings"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// KeyPattern represents a parsed key combination.
+// KeyPattern represents one keystroke in a possibly multi-step chord.
 type KeyPattern struct {
 	Key   string
 	Ctrl  bool
-	Alt   bool // meta
+	Alt   bool
 	Shift bool
-	Super bool // cmd on macOS
+	Super bool
 }
 
-// ParseKeyPattern parses a keystroke pattern string like "ctrl+shift+k" into a KeyPattern.
-// Mirrors src/keybindings/parser.ts parseKeystroke.
+// ParseKeyPattern preserves the original convenience API. Invalid patterns
+// return an empty value; config and resolver compilation use the strict parser.
 func ParseKeyPattern(pattern string) KeyPattern {
-	parts := strings.Split(strings.ToLower(strings.TrimSpace(pattern)), "+")
-	kp := KeyPattern{}
+	parsed, _ := ParseKeyPatternStrict(pattern)
+	return parsed
+}
 
-	for _, part := range parts {
+// ParseKeyPatternStrict parses one keystroke such as ctrl+shift+k.
+func ParseKeyPatternStrict(pattern string) (KeyPattern, error) {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" || strings.ContainsAny(pattern, " \t\r\n") {
+		return KeyPattern{}, fmt.Errorf("invalid keystroke %q", pattern)
+	}
+
+	var parsed KeyPattern
+	for _, raw := range strings.Split(strings.ToLower(pattern), "+") {
+		part := strings.TrimSpace(raw)
 		switch part {
-		case "ctrl":
-			kp.Ctrl = true
-		case "alt", "meta":
-			kp.Alt = true
+		case "ctrl", "control":
+			if parsed.Ctrl {
+				return KeyPattern{}, fmt.Errorf("duplicate ctrl modifier in %q", pattern)
+			}
+			parsed.Ctrl = true
+		case "alt", "meta", "opt", "option":
+			if parsed.Alt {
+				return KeyPattern{}, fmt.Errorf("duplicate alt modifier in %q", pattern)
+			}
+			parsed.Alt = true
 		case "shift":
-			kp.Shift = true
-		case "super", "cmd":
-			kp.Super = true
+			if parsed.Shift {
+				return KeyPattern{}, fmt.Errorf("duplicate shift modifier in %q", pattern)
+			}
+			parsed.Shift = true
+		case "super", "cmd", "command":
+			if parsed.Super {
+				return KeyPattern{}, fmt.Errorf("duplicate super modifier in %q", pattern)
+			}
+			parsed.Super = true
+		case "":
+			return KeyPattern{}, fmt.Errorf("empty key segment in %q", pattern)
 		default:
-			kp.Key = part
+			if parsed.Key != "" {
+				return KeyPattern{}, fmt.Errorf("multiple keys in keystroke %q", pattern)
+			}
+			parsed.Key = normalizeKeyName(part)
 		}
 	}
-	return kp
+	if parsed.Key == "" {
+		return KeyPattern{}, fmt.Errorf("keystroke %q has no key", pattern)
+	}
+	return parsed, nil
 }
 
-// MatchesKeyMsg returns true if this pattern matches the given Bubble Tea key message.
+// ParseChord parses a whitespace-separated key chord.
+func ParseChord(pattern string) ([]KeyPattern, error) {
+	steps := strings.Fields(strings.TrimSpace(pattern))
+	if len(steps) == 0 {
+		return nil, fmt.Errorf("empty key pattern")
+	}
+	parsed := make([]KeyPattern, 0, len(steps))
+	for _, step := range steps {
+		key, err := ParseKeyPatternStrict(step)
+		if err != nil {
+			return nil, err
+		}
+		parsed = append(parsed, key)
+	}
+	return parsed, nil
+}
+
+// NormalizeKeyPattern canonicalizes aliases and modifier order for comparison.
+func NormalizeKeyPattern(pattern string) (string, error) {
+	chord, err := ParseChord(pattern)
+	if err != nil {
+		return "", err
+	}
+	parts := make([]string, len(chord))
+	for i, step := range chord {
+		parts[i] = step.String()
+	}
+	return strings.Join(parts, " "), nil
+}
+
+// MatchesKeyMsg reports whether this single step matches a Bubble Tea event.
 func (kp KeyPattern) MatchesKeyMsg(msg tea.KeyMsg) bool {
-	msgType := msg.Type
-	msgRunes := msg.Runes
-	msgAlt := msg.Alt
-
-	// Handle special key types
-	switch {
-	case kp.Ctrl && kp.Key != "":
-		// ctrl+letter combinations
-		expected := ctrlKeyType(kp.Key)
-		if expected != tea.KeyNull {
-			return msgType == expected
-		}
-		// ctrl+special
-		if kp.Key == "c" && msgType == tea.KeyCtrlC {
-			return true
-		}
-	case kp.Alt && kp.Key != "":
-		if !msgAlt {
-			return false
-		}
-		if len(msgRunes) == 1 {
-			return strings.EqualFold(string(msgRunes), kp.Key)
-		}
-		return keyTypeName(msgType) == kp.Key
+	want := kp.String()
+	got := canonicalKeyMsg(msg)
+	if want == got {
+		return true
 	}
 
-	// Named keys
-	switch kp.Key {
-	case "enter":
-		return msgType == tea.KeyEnter
-	case "escape", "esc":
-		return msgType == tea.KeyEscape
-	case "tab":
-		if kp.Shift {
-			return msgType == tea.KeyShiftTab
-		}
-		return msgType == tea.KeyTab
-	case "space":
-		return msgType == tea.KeySpace || (len(msgRunes) == 1 && msgRunes[0] == ' ')
-	case "backspace":
-		return msgType == tea.KeyBackspace
-	case "delete":
-		return msgType == tea.KeyDelete
-	case "up":
-		if kp.Shift {
-			return msgType == tea.KeyShiftUp
-		}
-		if kp.Ctrl {
-			return msgType == tea.KeyCtrlUp
-		}
-		return msgType == tea.KeyUp
-	case "down":
-		if kp.Shift {
-			return msgType == tea.KeyShiftDown
-		}
-		if kp.Ctrl {
-			return msgType == tea.KeyCtrlDown
-		}
-		return msgType == tea.KeyDown
-	case "left":
-		if kp.Shift {
-			return msgType == tea.KeyShiftLeft
-		}
-		if kp.Ctrl {
-			return msgType == tea.KeyCtrlLeft
-		}
-		return msgType == tea.KeyLeft
-	case "right":
-		if kp.Shift {
-			return msgType == tea.KeyShiftRight
-		}
-		if kp.Ctrl {
-			return msgType == tea.KeyCtrlRight
-		}
-		return msgType == tea.KeyRight
-	case "home":
-		return msgType == tea.KeyHome
-	case "end":
-		return msgType == tea.KeyEnd
-	case "pageup", "pgup":
-		return msgType == tea.KeyPgUp
-	case "pagedown", "pgdn":
-		return msgType == tea.KeyPgDown
-	}
-
-	// Single character keys
-	if len(kp.Key) == 1 && !kp.Ctrl && !kp.Alt {
-		if len(msgRunes) == 1 {
-			actual := strings.ToLower(string(msgRunes))
-			return actual == kp.Key
-		}
-	}
-
-	return false
+	// Terminals commonly encode Ctrl+M and Enter identically.
+	return want == "enter" && (msg.Type == tea.KeyEnter || msg.Type == tea.KeyCtrlM)
 }
 
-// String returns the canonical string representation of the key pattern.
+// String returns the canonical representation of one keystroke.
 func (kp KeyPattern) String() string {
-	var parts []string
+	parts := make([]string, 0, 5)
 	if kp.Ctrl {
 		parts = append(parts, "ctrl")
 	}
 	if kp.Alt {
-		parts = append(parts, "meta")
+		parts = append(parts, "alt")
 	}
 	if kp.Shift {
 		parts = append(parts, "shift")
 	}
 	if kp.Super {
-		parts = append(parts, "cmd")
+		parts = append(parts, "super")
 	}
 	if kp.Key != "" {
-		parts = append(parts, kp.Key)
+		parts = append(parts, normalizeKeyName(kp.Key))
 	}
 	return strings.Join(parts, "+")
 }
 
-func ctrlKeyType(key string) tea.KeyType {
-	if len(key) != 1 {
-		return tea.KeyNull
+func canonicalKeyMsg(msg tea.KeyMsg) string {
+	if msg.Type == tea.KeyRunes && len(msg.Runes) == 1 {
+		r := msg.Runes[0]
+		parts := make([]string, 0, 3)
+		if msg.Alt {
+			parts = append(parts, "alt")
+		}
+		if unicode.IsUpper(r) {
+			parts = append(parts, "shift")
+			r = unicode.ToLower(r)
+		}
+		parts = append(parts, strings.ToLower(string(r)))
+		return strings.Join(parts, "+")
 	}
-	ch := key[0]
-	if ch >= 'a' && ch <= 'z' {
-		return tea.KeyType(int(tea.KeyCtrlA) + int(ch-'a'))
+
+	raw := strings.ToLower(strings.TrimSpace(msg.String()))
+	if raw == "" {
+		return ""
 	}
-	return tea.KeyNull
+	parsed, err := ParseKeyPatternStrict(raw)
+	if err == nil {
+		return parsed.String()
+	}
+	return normalizeKeyName(raw)
 }
 
-func keyTypeName(kt tea.KeyType) string {
-	switch kt {
-	case tea.KeyUp:
-		return "up"
-	case tea.KeyDown:
-		return "down"
-	case tea.KeyLeft:
-		return "left"
-	case tea.KeyRight:
-		return "right"
-	case tea.KeyEnter:
-		return "enter"
-	case tea.KeyEscape:
+func normalizeKeyName(key string) string {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "esc":
 		return "escape"
-	case tea.KeyTab:
-		return "tab"
-	case tea.KeySpace:
-		return "space"
-	case tea.KeyBackspace:
-		return "backspace"
-	case tea.KeyDelete:
-		return "delete"
+	case "pgup":
+		return "pageup"
+	case "pgdown", "pgdn":
+		return "pagedown"
+	case "return":
+		return "enter"
 	default:
-		return ""
+		return strings.ToLower(strings.TrimSpace(key))
 	}
 }

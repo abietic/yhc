@@ -22,8 +22,10 @@ import (
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/queue"
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/tasks"
 	"github.com/abietic/yhc/internal/tui"
+	"github.com/abietic/yhc/internal/tui/terminalcap"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -111,12 +113,20 @@ func runTUI(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	terminalCaps := terminalcap.Current(mouseFlag)
+	focusState := terminalcap.NewFocusState(terminalCaps.FocusReporting)
+	if engineCfg.NotifyManager != nil {
+		engineCfg.NotifyManager.SetExternalPolicy(focusState.ExternalNotificationsAllowed)
+	}
 
 	app := tui.New(tui.Config{
-		Model:        string(provCfg.Provider) + ":" + provCfg.Model,
-		Theme:        appCfg.Theme,
-		Fullscreen:   true,
-		MouseEnabled: mouseFlag,
+		Model:         string(provCfg.Provider) + ":" + provCfg.Model,
+		Theme:         appCfg.Theme,
+		Fullscreen:    true,
+		MouseEnabled:  terminalCaps.Mouse,
+		ReducedMotion: appCfg.ReducedMotion || envFlagEnabled("EINO_AGENT_REDUCED_MOTION") || envFlagEnabled("EINO_AGENT_ACCESSIBILITY"),
+		TerminalCaps:  &terminalCaps,
+		FocusState:    focusState,
 	})
 
 	engineCfg.CanUseTool = app.MakeCanUseToolFn()
@@ -135,7 +145,7 @@ func runTUI(ctx context.Context) error {
 		engineCfg.NotifyManager.AddHandler(&tuiNotifyAdapter{app: app})
 	}
 
-	p := tea.NewProgram(app, tuiProgramOptions(mouseFlag)...)
+	p := tea.NewProgram(app, tuiProgramOptions(terminalCaps)...)
 	app.SetProgram(p)
 
 	if _, err := p.Run(); err != nil {
@@ -144,22 +154,23 @@ func runTUI(ctx context.Context) error {
 	return nil
 }
 
-// tuiProgramOptions configures the tea.Program. Mouse tracking is enabled
-// by default for wheel scrolling. Set EINO_AGENT_DISABLE_MOUSE=1 or --mouse=false
-// to disable (restores native drag-to-select). Most modern terminals support
-// Shift+drag for native text selection even with mouse tracking enabled.
-func tuiProgramOptions(enableMouse bool) []tea.ProgramOption {
+// tuiProgramOptions configures terminal ownership from one capability snapshot.
+// Shift+drag remains available for native selection in most mouse-capable terminals.
+func tuiProgramOptions(caps terminalcap.Capabilities) []tea.ProgramOption {
 	options := []tea.ProgramOption{tea.WithAltScreen()}
-	if os.Getenv("EINO_AGENT_DISABLE_MOUSE") == "1" {
-		enableMouse = false
-	}
-	// Note: mouse is kept enabled in SSH for scroll support.
-	// Use EINO_AGENT_DISABLE_MOUSE=1 or --mouse=false if native
-	// text selection is preferred over mouse wheel scroll.
-	if enableMouse {
+	if caps.Mouse {
 		options = append(options, tea.WithMouseCellMotion())
 	}
 	return options
+}
+
+func envFlagEnabled(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 func runPlainREPL(ctx context.Context) error {
@@ -521,6 +532,7 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, *config.Con
 		QueueManager:       queueMgr,
 		NotifyManager:      notifyMgr,
 		SkillRegistry:      tools.DefaultSkillRegistry,
+		SessionCatalogPath: session.DefaultCatalogPath(),
 	}
 
 	// Wire sub-agent executor so the Agent tool can spawn nested query loops.

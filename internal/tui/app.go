@@ -8,13 +8,14 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine"
@@ -23,9 +24,12 @@ import (
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/internal/tui/keybindings"
+	"github.com/abietic/yhc/internal/tui/terminalcap"
 	"github.com/abietic/yhc/internal/tui/vim"
 	"github.com/abietic/yhc/tools"
 )
+
+const streamBatchWindow = time.Second / 30
 
 // Focus is retained for API compatibility but always FocusEditor in the
 // reference layout (no split focus — scroll via hotkeys while typing).
@@ -59,6 +63,7 @@ const (
 	StateCommandPalette  // command palette overlay (Ctrl+K)
 	StatePlanApproval    // plan approval dialog (ExitPlanMode)
 	StateAskUser         // question picker dialog (AskUserQuestion)
+	StateAgentPicker     // searchable leader/sub-agent thread picker
 )
 
 type InputMode int
@@ -78,6 +83,7 @@ type App struct {
 	// State
 	focus           Focus
 	state           AppState
+	dialogs         *appDialogStack
 	inputMode       InputMode
 	permMode        permission.Mode
 	sessionTag      string
@@ -87,8 +93,10 @@ type App struct {
 	commandHintIdx  int      // -1 = no selection, 0..len-1 = selected hint
 	fileHints       []string // file path completions
 	fileHintIdx     int      // -1 = no selection
+	mentionHints    []composerMentionHint
+	mentionHintIdx  int
+	mentionIndex    composerMentionIndex
 	commandRegistry *commands.Registry
-	keyMap          KeyMap
 	styles          Styles
 
 	// Components
@@ -108,12 +116,14 @@ type App struct {
 	commandPalette  *CommandPalette
 	planDialog      *PlanDialog
 	questionDialog  *QuestionDialog
+	agentPicker     *AgentThreadPicker
 
 	// Streaming & Progress integration
-	streamingCtx *ChatStreamingContext
-	permQueue    *PermissionQueue
-	thinkingInd  *ThinkingIndicator
-	toolProgress *ToolProgressDisplay
+	streamingCtx    *ChatStreamingContext
+	permQueue       *PermissionQueue
+	threadAttention *threadAttentionStore
+	thinkingInd     *ThinkingIndicator
+	toolProgress    *ToolProgressDisplay
 
 	// Keybinding resolver for user-customizable shortcuts
 	keybindResolver *keybindings.Resolver
@@ -144,9 +154,26 @@ type App struct {
 	activeToolsOrder []string                    // insertion-order list of toolCallIDs
 
 	// History
-	history    []string
-	historyIdx int
-	draft      string
+	history              []string
+	historyIdx           int
+	draft                string
+	draftElements        []threadComposerElement
+	richHistoryElements  map[int][]threadComposerElement
+	historySearch        composerHistorySearch
+	composerUndo         []composerUndoEntry
+	externalEditorActive bool
+
+	// View-only state keyed by the canonical runtime ThreadID. Engine facts are
+	// never copied into this store.
+	threadViews               *threadViewStore
+	composerElements          []threadComposerElement
+	nextComposerElementID     uint64
+	queuedInputPreview        []threadQueuedInput
+	threadDetailTab           agentDetailTab
+	threadAttentionResponses  sync.Map
+	sessionViewSaveGeneration uint64
+	sessionViewSaveError      string
+	sessionRestorePending     bool
 
 	// Quit
 	quitting  bool
@@ -173,6 +200,8 @@ type App struct {
 	mouseEnabled    bool
 	selection       *Selection
 	reducedMotion   bool
+	terminalCaps    terminalcap.Capabilities
+	focusState      *terminalcap.FocusState
 	welcomeGreeting string
 	welcomeTip      string
 
@@ -180,14 +209,25 @@ type App struct {
 	bypassConfirmIdx int // 0 = "Yes, I accept", 1 = "No, go back"
 
 	// Expand view state
-	expandContent string               // full expanded content
-	expandLines   []string             // pre-split lines
-	expandOffset  int                  // scroll offset (line index)
-	expandSearch  *ExpandSearchOverlay // search within expand view
+	expandContent      string               // full expanded content
+	expandLines        []string             // pre-split lines
+	expandOffset       int                  // scroll offset (line index)
+	expandSearch       *ExpandSearchOverlay // search within expand view
+	expandReturnDialog AppState
+	expandConversation bool
+	expandRaw          bool
 
 	// Task panel state
 	taskPanelLines  []string // pre-rendered task panel lines
 	taskPanelOffset int      // scroll offset
+
+	agentTraceProvider       func() []engine.AgentParentTraceSnapshot
+	threadCatalogProvider    func() engine.RuntimeThreadCatalogSnapshot
+	threadAttentionProvider  func() []engine.RuntimeThreadAttentionSnapshot
+	agentDetailProvider      func(string) (engine.AgentDetailSnapshot, bool)
+	agentSendProvider        func(string, string) (engine.AgentMessageResult, error)
+	agentCancelInputProvider func(string, string) (bool, error)
+	spinnerTickScheduled     bool
 }
 
 // StatusLineFunc is a hook that can customize the status line content.
@@ -206,13 +246,23 @@ type Config struct {
 	MouseEnabled   bool           // Bubble Tea mouse tracking is enabled
 	ReducedMotion  bool           // disable non-essential animation
 	Chooser        ChoiceFunc     // optional stable chooser for session content/tests
+	TerminalCaps   *terminalcap.Capabilities
+	FocusState     *terminalcap.FocusState
 }
 
 // New creates a new App with the given configuration.
 func New(cfg Config) *App {
-	theme := ResolveTheme(cfg.Theme)
+	caps := terminalcap.Current(cfg.MouseEnabled)
+	if cfg.TerminalCaps != nil {
+		caps = *cfg.TerminalCaps
+	}
+	focusState := cfg.FocusState
+	if focusState == nil {
+		focusState = terminalcap.NewFocusState(caps.FocusReporting)
+	}
+	theme := ResolveThemeForCapabilities(cfg.Theme, caps)
 	styles := StylesForTheme(theme)
-	km := defaultKeyMap()
+	resolver := keybindings.NewResolver()
 
 	ta := textarea.New()
 	ta.Placeholder = "Ask anything..."
@@ -246,19 +296,20 @@ func New(cfg Config) *App {
 	app := &App{
 		focus:           FocusEditor,
 		state:           initialState,
+		dialogs:         &appDialogStack{},
 		inputMode:       InputNormal,
 		permMode:        permission.ModeDefault,
 		commandHintIdx:  -1,
 		fileHintIdx:     -1,
+		mentionHintIdx:  -1,
 		commandRegistry: cmdReg,
-		keyMap:          km,
 		styles:          styles,
 		statusLineHook:  cfg.StatusLineHook,
 		textarea:        ta,
 		chat:            NewChatView(),
 		dialog:          NewPermissionDialog(styles),
 		resume:          NewResumeDialog(styles),
-		help:            NewHelpOverlay(styles),
+		help:            NewHelpOverlay(styles, resolver),
 		search:          NewSearchOverlay(styles),
 		msgSelector:     NewMessageSelector(styles),
 		mcpApproval:     NewMCPApprovalDialog(styles),
@@ -270,6 +321,7 @@ func New(cfg Config) *App {
 		commandPalette:  NewCommandPalette(styles),
 		planDialog:      NewPlanDialog(styles),
 		questionDialog:  NewQuestionDialog(styles),
+		agentPicker:     NewAgentThreadPicker(styles),
 		expandSearch:    NewExpandSearchOverlay(styles),
 		engine:          cfg.Engine,
 		model:           cfg.Model,
@@ -280,19 +332,23 @@ func New(cfg Config) *App {
 		notifications:   NewNotificationStack(),
 		streamingCtx:    NewChatStreamingContext(),
 		permQueue:       NewPermissionQueue(styles),
+		threadAttention: newThreadAttentionStore(defaultThreadAttentionLimit),
 		thinkingInd:     NewThinkingIndicator(),
 		toolProgress:    NewToolProgressDisplay(),
-		keybindResolver: keybindings.NewResolver(),
+		keybindResolver: resolver,
 		vimModel:        vim.New(),
 		fullscreen:      cfg.Fullscreen,
-		mouseEnabled:    cfg.MouseEnabled,
+		mouseEnabled:    cfg.MouseEnabled && (cfg.TerminalCaps == nil || caps.Mouse),
 		selection:       &Selection{},
 		reducedMotion:   cfg.ReducedMotion,
+		terminalCaps:    caps,
+		focusState:      focusState,
 		welcomeGreeting: welcomeGreetings[chooseIndex(chooser, len(welcomeGreetings))],
 		welcomeTip:      welcomeTips[chooseIndex(chooser, len(welcomeTips))],
 	}
 
 	app.mascotAnim = NewMascotAnimator(chooser)
+	app.bindTaskAgentSnapshotProvider()
 
 	// Show first-run guidance if this is a new installation.
 	if state := onboarding.CheckOnboardingNeeded(); state.IsFirstRun {
@@ -305,13 +361,25 @@ func New(cfg Config) *App {
 
 	// Load user keybindings from config directory
 	if home, err := os.UserHomeDir(); err == nil {
-		_ = app.keybindResolver.LoadUserBindings(filepath.Join(home, ".eino-agent"))
+		issues, loadErr := app.keybindResolver.LoadUserBindings(filepath.Join(home, ".eino-agent"))
+		switch {
+		case loadErr != nil:
+			app.chat.AppendSystem("Keybinding config ignored: " + loadErr.Error())
+		case len(issues) > 0:
+			app.chat.AppendSystem("Keybinding config diagnostics:\n" + keybindings.FormatValidationIssues(issues))
+		}
 	}
 
 	// Load persisted history
 	if hist := loadHistory(); len(hist) > 0 {
 		app.history = hist
 		app.historyIdx = len(hist)
+	}
+	app.initializeThreadViews()
+	if cfg.Resumed && cfg.Engine != nil {
+		if err := app.resetAndRestoreSessionViews(); err != nil {
+			app.chat.AppendSystem("Session view state was not restored: " + err.Error())
+		}
 	}
 
 	return app
@@ -326,34 +394,75 @@ func (a *App) SetProgram(p *tea.Program) {
 func (a *App) SetEngine(eng *engine.QueryEngine) {
 	a.engine = eng
 	if eng != nil {
+		a.rebindLeaderThreadView(eng.ThreadID())
+	}
+	a.bindTaskAgentSnapshotProvider()
+	if eng != nil {
 		a.permMode = eng.PermissionMode()
 	}
 }
 
-// MakeCanUseToolFn returns a CanUseToolFn that prompts the user via the TUI.
-// It blocks the calling goroutine until the user responds.
-// A channel-based semaphore serializes concurrent permission requests so only
-// one dialog is shown at a time — preventing response channel overwrites when
-// multiple tools run in parallel.
-func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (bool, string) {
-	// Semaphore ensures only one permission dialog is active at any time.
-	// Without this, concurrent tool goroutines would each send permissionRequestMsg,
-	// and the dialog would overwrite responseCh — deadlocking earlier requesters.
-	permSem := make(chan struct{}, 1)
+func (a *App) bindTaskAgentSnapshotProvider() {
+	var provider func() engine.AppStateSnapshot
+	var detailProvider func(string) (engine.AgentDetailSnapshot, bool)
+	var sendProvider func(string, string) (engine.AgentMessageResult, error)
+	var cancelInputProvider func(string, string) (bool, error)
+	var abortProvider func(string) error
+	var pauseProvider func(string) error
+	var resumeProvider func(string) error
+	var traceProvider func() []engine.AgentParentTraceSnapshot
+	if a != nil && a.engine != nil {
+		provider = a.engine.TaskAgentSnapshot
+		detailProvider = a.engine.AgentDetailSnapshot
+		sendProvider = a.engine.SendAgentMessage
+		cancelInputProvider = a.engine.CancelAgentQueuedInput
+		abortProvider = a.engine.AbortAgent
+		pauseProvider = a.engine.PauseAgent
+		resumeProvider = a.engine.ResumeAgent
+		traceProvider = a.engine.AgentParentTraceSnapshots
+	}
+	if a != nil {
+		a.agentTraceProvider = traceProvider
+		a.threadCatalogProvider = nil
+		a.threadAttentionProvider = nil
+		a.agentDetailProvider = detailProvider
+		a.agentSendProvider = sendProvider
+		a.agentCancelInputProvider = cancelInputProvider
+		if a.engine != nil {
+			a.threadCatalogProvider = a.engine.ThreadCatalogSnapshot
+			a.threadAttentionProvider = a.engine.ThreadAttentionSnapshots
+		}
+	}
+	if a != nil && a.backgroundTasks != nil {
+		a.backgroundTasks.SetSnapshotProvider(provider)
+		a.backgroundTasks.SetDetailProvider(detailProvider)
+		a.backgroundTasks.SetControlProviders(sendProvider, abortProvider)
+		a.backgroundTasks.SetSteeringProviders(pauseProvider, resumeProvider)
+	}
+	if a != nil && a.teamsPanel != nil {
+		a.teamsPanel.SetSnapshotProvider(provider)
+		a.teamsPanel.SetDetailProvider(detailProvider)
+		a.teamsPanel.SetControlProviders(sendProvider, abortProvider)
+		a.teamsPanel.SetSteeringProviders(pauseProvider, resumeProvider)
+	}
+}
 
-	return func(ctx contextPkg.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (bool, string) {
+func (a *App) taskAgentSnapshot() engine.AppStateSnapshot {
+	if a == nil || a.engine == nil {
+		return engine.AppStateSnapshot{Tasks: map[string]engine.AppStateTask{}}
+	}
+	return a.engine.TaskAgentSnapshot()
+}
+
+// MakeCanUseToolFn returns a CanUseToolFn that prompts the user via the TUI.
+// It blocks the calling goroutine until the owning thread's request is shown
+// and answered. The TUI attention store serializes presentation without
+// preventing requests on other threads from becoming visible.
+func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (bool, string) {
+	return func(ctx contextPkg.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (allowed bool, reason string) {
 		if a.program == nil {
 			return true, ""
 		}
-
-		// Acquire the permission semaphore (or bail on context cancel).
-		select {
-		case permSem <- struct{}{}:
-			// acquired
-		case <-ctx.Done():
-			return false, "context canceled"
-		}
-		defer func() { <-permSem }()
 
 		inputJSON := "{}"
 		if input != nil {
@@ -367,39 +476,44 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 		}
 
 		responseCh := make(chan PermissionResponse, 1)
+		requestID := engine.ToolUseIDFromContext(ctx)
+		threadID := a.leaderThreadViewID()
+		agentID := ""
+		sessionID := ""
+		if toolCtx != nil {
+			threadID = normalizeThreadViewID(toolCtx.ThreadID)
+			agentID = toolCtx.AgentID
+			sessionID = toolCtx.SessionID
+		}
+		engine.ReportPermissionPromptRequested(ctx, toolName, input, sessionScope)
+		defer func() { engine.ReportPermissionPromptResolved(ctx, allowed, reason) }()
 
 		// Route ExitPlanMode and AskUserQuestion to specialized dialogs.
 		switch toolName {
 		case "ExitPlanMode":
-			sessionID := ""
-			agentID := ""
-			if toolCtx != nil {
-				agentID = toolCtx.AgentID
-				sessionID = toolCtx.SessionID
-			}
-			a.program.Send(planApprovalMsg{sessionID: sessionID, agentID: agentID, responseCh: responseCh})
+			a.program.Send(planApprovalMsg{
+				requestID: requestID, threadID: threadID, sessionID: sessionID, agentID: agentID, responseCh: responseCh,
+			})
 		case "AskUserQuestion":
 			a.program.Send(askUserQuestionMsg{
-				input:      inputJSON,
-				responseCh: responseCh,
+				requestID: requestID, threadID: threadID, agentID: agentID, input: inputJSON, responseCh: responseCh,
 			})
 		default:
 			a.program.Send(permissionRequestMsg{
-				tool:         toolName,
-				input:        inputJSON,
-				sessionScope: sessionScope,
-				responseCh:   responseCh,
+				requestID: requestID, threadID: threadID, agentID: agentID,
+				tool: toolName, input: inputJSON, sessionScope: sessionScope, responseCh: responseCh,
 			})
 		}
 
 		select {
 		case resp := <-responseCh:
+			responseData := a.takeThreadAttentionResponse(requestID)
 			switch resp {
 			case PermissionAllow:
 				// For AskUserQuestion, inject user answers as UpdatedInput.
-				if toolName == "AskUserQuestion" && a.questionDialog.AnswerJSON() != "" {
+				if toolName == "AskUserQuestion" && responseData.answerJSON != "" {
 					var updatedInput map[string]any
-					if err := jsonPkg.Unmarshal([]byte(a.questionDialog.AnswerJSON()), &updatedInput); err == nil {
+					if err := jsonPkg.Unmarshal([]byte(responseData.answerJSON), &updatedInput); err == nil {
 						engine.SetUpdatedInput(ctx, updatedInput)
 					}
 				}
@@ -423,7 +537,7 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 			default:
 				// For ExitPlanMode, include feedback text so the model sees it.
 				if toolName == "ExitPlanMode" {
-					if fb := a.planDialog.Feedback(); fb != "" {
+					if fb := responseData.feedback; fb != "" {
 						return false, "User rejected the plan with feedback: " + fb
 					}
 					return false, "User rejected the plan."
@@ -431,8 +545,10 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 				return false, "user denied permission"
 			}
 		case <-ctx.Done():
+			a.program.Send(threadAttentionCanceledMsg{requestID: requestID})
 			return false, "context canceled"
 		case <-time.After(5 * time.Minute):
+			a.program.Send(threadAttentionCanceledMsg{requestID: requestID})
 			return false, "permission request timed out"
 		}
 	}
@@ -440,7 +556,14 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd {
-	return tea.Batch(tea.EnterAltScreen, textarea.Blink)
+	cmds := []tea.Cmd{tea.SetWindowTitle("eino-agent")}
+	if !a.reducedMotion {
+		cmds = append(cmds, textarea.Blink)
+	}
+	if a.terminalCaps.FocusReporting {
+		cmds = append(cmds, tea.EnableReportFocus)
+	}
+	return tea.Batch(cmds...)
 }
 
 // Update implements tea.Model.
@@ -448,6 +571,28 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
+	case tea.FocusMsg:
+		a.focusState.SetFocused(true)
+		if a.reducedMotion {
+			return a, nil
+		}
+		return a, textarea.Blink
+
+	case tea.BlurMsg:
+		a.focusState.SetFocused(false)
+		return a, nil
+
+	case tea.ResumeMsg:
+		a.focusState.Reset()
+		cmds = append(cmds, tea.ClearScreen)
+		if !a.reducedMotion {
+			cmds = append(cmds, textarea.Blink)
+		}
+		if a.terminalCaps.FocusReporting {
+			cmds = append(cmds, tea.EnableReportFocus)
+		}
+		return a, tea.Batch(cmds...)
+
 	case tea.WindowSizeMsg:
 		a.width = msg.Width
 		a.height = msg.Height
@@ -463,18 +608,41 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, cmd)
 		}
 		if a.quitting {
+			a.invalidateSessionViewSave()
+			_ = a.persistSessionViewState()
 			return a, tea.Quit
 		}
 		a.updateLayout() // recalc after editor keys may change content
+		if save := a.scheduleSessionViewSave(); save != nil {
+			cmds = append(cmds, save)
+		}
 		return a, tea.Batch(cmds...)
+
+	case sessionViewSaveDueMsg:
+		if msg.generation == a.sessionViewSaveGeneration && !a.sessionRestorePending {
+			if err := a.persistSessionViewState(); err != nil {
+				if err.Error() != a.sessionViewSaveError {
+					a.showNotification("Session view state was not saved: "+err.Error(), NotifyWarning)
+					a.sessionViewSaveError = err.Error()
+				}
+			} else {
+				a.sessionViewSaveError = ""
+			}
+		}
+		return a, nil
 
 	case tea.MouseMsg:
 		if cmd := a.handleMascotMouse(msg); cmd != nil {
 			return a, cmd
 		}
-		// Plan dialog scroll with mouse wheel
-		if a.state == StatePlanApproval {
-			a.planDialog.HandleMouse(msg)
+		// Modal layers own pointer input; never leak clicks to the chat below.
+		if dialogState, ok := a.activeDialogState(); ok {
+			if dialogState == StatePlanApproval {
+				a.planDialog.HandleMouse(msg)
+			}
+			return a, nil
+		}
+		if a.layout.sidebarRect.Width > 0 && msg.X >= a.layout.sidebarRect.X {
 			return a, nil
 		}
 
@@ -511,18 +679,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 
-		// Compute the Y offset of the chat area from terminal top.
-		chatTopOffset := a.layout.headerHeight
-		if a.state == StateSearch {
-			chatTopOffset++
-		}
-		if a.state == StateMessageSelect {
-			chatTopOffset++
-		}
-
 		// Adjust mouse coordinates to be relative to chat viewport.
 		chatX := msg.X
-		chatY := msg.Y - chatTopOffset - 1
+		chatY := msg.Y - a.layout.chatRect.Y
 
 		// Edge-scroll during drag: auto-scroll when dragging near/beyond edges.
 		if a.selection.IsDragging() && msg.Action == tea.MouseActionMotion {
@@ -547,6 +706,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					CopyToClipboard(text)
 					a.showToast("Copied to clipboard")
 				}
+			} else if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionRelease {
+				if agentID, ok := a.chat.AgentTraceTargetAtViewportRow(chatY); ok {
+					a.openAgentDetail(agentID)
+				}
 			}
 			return a, nil
 		}
@@ -561,7 +724,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case mascotTickMsg:
-		if !a.mascotVisible() {
+		if a.reducedMotion || !a.mascotVisible() {
 			a.mascotAnim.Stop()
 			return a, nil
 		}
@@ -579,6 +742,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.running {
 			cmds = append(cmds, a.waitForEvent())
 		}
+		a.updateLayout()
 		return a, tea.Batch(cmds...)
 
 	case engineBatchMsg:
@@ -596,8 +760,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.eventChan = nil
 			a.cancelFn = nil
 			a.chat.FinishAssistant()
+			a.updateLayout()
+			if next := a.scheduleNextQueuedInput(); next != nil {
+				cmds = append(cmds, next)
+			}
+			if save := a.scheduleSessionViewSave(); save != nil {
+				cmds = append(cmds, save)
+			}
 			return a, tea.Batch(cmds...)
 		}
+		a.updateLayout()
 		cmds = append(cmds, a.waitForEvent())
 		return a, tea.Batch(cmds...)
 
@@ -606,7 +778,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil // stale
 		}
 		a.eventChan = msg.events
-		return a, tea.Batch(a.waitForEvent(), spinnerTick())
+		return a, tea.Batch(a.waitForEvent(), a.ensureSpinnerTick())
 
 	case eventsDoneMsg:
 		if msg.queryID != a.queryID {
@@ -619,82 +791,233 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.checkCostThreshold()
 		a.streamingCtx.EndStreaming()
 		a.toolProgress.Reset()
-		return a, nil
+		a.updateLayout()
+		next := a.scheduleNextQueuedInput()
+		return a, tea.Batch(next, a.scheduleSessionViewSave())
 
 	case permissionRequestMsg:
-		a.state = StatePermission
-		// Show permission dialog (primary handler)
-		a.dialog.Show(msg.tool, msg.input, msg.sessionScope, msg.responseCh)
-		// Track in permission queue for pending count display
-		// Note: the queue tracks state but dialog owns the responseCh
-		return a, permissionTimeoutTick()
+		cmd := a.enqueueThreadAttention(threadAttentionRequest{
+			ID: msg.requestID, ThreadID: msg.threadID, AgentID: msg.agentID,
+			Kind: threadAttentionPermission, Tool: msg.tool, Input: msg.input,
+			SessionScope: msg.sessionScope, Source: "callback", responseCh: msg.responseCh,
+		})
+		return a, cmd
 
 	case planApprovalMsg:
-		a.state = StatePlanApproval
-		a.planDialog.Show(msg.sessionID, msg.agentID, msg.responseCh)
-		return a, nil
+		cmd := a.enqueueThreadAttention(threadAttentionRequest{
+			ID: msg.requestID, ThreadID: msg.threadID, AgentID: msg.agentID,
+			Kind: threadAttentionPlan, Tool: "ExitPlanMode", SessionID: msg.sessionID,
+			Source: "callback", responseCh: msg.responseCh,
+		})
+		return a, cmd
 
 	case planEditorFinishedMsg:
-		if a.state == StatePlanApproval {
+		if a.hasDialog(StatePlanApproval) {
 			a.planDialog.ReloadPlan()
 		}
 		return a, nil
 
-	case askUserQuestionMsg:
-		a.state = StateAskUser
-		a.questionDialog.Show(msg.input, msg.responseCh)
+	case composerEditorFinishedMsg:
+		a.applyComposerEditorResult(msg)
 		return a, nil
 
+	case askUserQuestionMsg:
+		cmd := a.enqueueThreadAttention(threadAttentionRequest{
+			ID: msg.requestID, ThreadID: msg.threadID, AgentID: msg.agentID,
+			Kind: threadAttentionQuestion, Tool: "AskUserQuestion", Input: msg.input,
+			Source: "callback", responseCh: msg.responseCh,
+		})
+		return a, cmd
+
+	case threadAttentionCanceledMsg:
+		cmd := a.cancelThreadAttention(msg.requestID)
+		return a, cmd
+
+	case threadAttentionAnsweredMsg:
+		cmd := a.resolveThreadAttention(msg.requestID, msg.response)
+		return a, cmd
+
 	case mcpApprovalRequestMsg:
-		a.state = StateMCPApproval
+		a.pushDialog(StateMCPApproval)
 		a.mcpApproval.Show(msg.request, msg.responseCh)
 		return a, nil
 
 	case resumeSessionsLoadedMsg:
-		if a.state == StateResume {
-			a.resume.SetSessions(msg.sessions, msg.err)
+		if a.hasDialog(StateResume) {
+			a.resume.SetPage(msg.page, msg.generation, msg.reset, msg.err)
+			var commands []tea.Cmd
+			if msg.err == nil && a.resume.hasMore && len(a.resume.filtered) == 0 {
+				query, generation := a.resume.beginPage(false)
+				if generation != 0 {
+					commands = append(commands, a.loadResumePage(query, generation, false))
+				}
+			}
+			commands = append(commands, a.resume.previewRequest())
+			if len(commands) == 1 {
+				return a, commands[0]
+			}
+			return a, tea.Batch(commands...)
 		}
 		return a, nil
 
+	case resumeSessionPageRequestMsg:
+		if a.hasDialog(StateResume) && msg.generation == a.resume.generation {
+			command := a.loadResumePage(msg.query, msg.generation, msg.reset)
+			return a, command
+		}
+		return a, nil
+
+	case resumeSessionPreviewRequestMsg:
+		if !a.hasDialog(StateResume) || msg.generation != a.resume.generation {
+			return a, nil
+		}
+		return a, func() tea.Msg {
+			result, err := session.InspectRecent(msg.info, 4)
+			return resumeSessionPreviewLoadedMsg{key: msg.key, generation: msg.generation, result: result, err: err}
+		}
+
+	case resumeSessionPreviewLoadedMsg:
+		if a.hasDialog(StateResume) {
+			a.resume.SetPreview(msg.key, msg.generation, msg.result, msg.err)
+		}
+		return a, nil
+
+	case resumeSessionTranscriptRequestMsg:
+		if !a.hasDialog(StateResume) || msg.generation != a.resume.generation {
+			return a, nil
+		}
+		return a, func() tea.Msg {
+			result, err := session.InspectFull(msg.info)
+			return resumeSessionTranscriptLoadedMsg{info: msg.info, key: msg.key, generation: msg.generation, result: result, err: err}
+		}
+
+	case resumeSessionTranscriptLoadedMsg:
+		if !a.hasDialog(StateResume) || msg.generation != a.resume.generation {
+			return a, nil
+		}
+		a.resume.transcriptLoading = false
+		if msg.err != nil {
+			a.resume.err = msg.err.Error()
+			return a, nil
+		}
+		a.popDialog(StateResume)
+		a.enterExpandContent(renderSessionTranscript(msg.info, msg.result), StateResume)
+		return a, nil
+
+	case resumeSessionActionFinishedMsg:
+		a.sessionRestorePending = false
+		if msg.err != nil {
+			a.resume.err = msg.err.Error()
+			a.resume.visible = true
+			if !a.hasDialog(StateResume) {
+				a.pushDialog(StateResume)
+			}
+			return a, nil
+		}
+		if a.engine != nil {
+			if err := a.resetAndRestoreSessionViews(); err != nil {
+				a.showNotification("Session view state was not restored: "+err.Error(), NotifyWarning)
+			}
+			a.chat.AppendCompactSummary(msg.count)
+		}
+		if len(msg.warnings) > 0 {
+			a.showNotification(fmt.Sprintf("Session restored with %d warning(s)", len(msg.warnings)), NotifyWarning)
+		}
+		if msg.selection.Mode == sessionPickerFork {
+			a.showNotification("Forked session "+msg.forkedID, NotifySuccess)
+		} else {
+			a.showNotification("Resumed session "+msg.resumedID, NotifySuccess)
+		}
+		save := a.scheduleSessionViewSave()
+		return a, save
+
+	case composerImageLoadedMsg:
+		a.handleComposerImageLoaded(msg)
+		a.updateLayout()
+		return a, nil
+
+	case composerMentionIndexLoadedMsg:
+		a.handleMentionIndexLoaded(msg)
+		a.updateLayout()
+		return a, nil
+
+	case composerMentionPayloadMsg:
+		a.handleMentionPayload(msg)
+		a.updateLayout()
+		return a, nil
+
+	case startQueuedInputMsg:
+		start := a.startNextQueuedInput()
+		return a, start
+
 	case spinnerTickMsg:
-		if a.running {
-			a.spinnerCount++
-			a.chat.SetSpinnerCount(a.spinnerCount)
-			// Advance streaming cursor and thinking indicator animations
-			a.streamingCtx.Tick()
-			a.thinkingInd.Tick()
-			// Check permission prompt timeout
-			// Advance scroll animation if active
-			a.chat.AnimateStep()
+		a.spinnerTickScheduled = false
+		attentionCmd := a.syncRuntimeThreadAttention()
+		agentRunning := a.syncAgentToolTraces()
+		threadRunning := a.refreshActiveThreadProjection()
+		if a.running || agentRunning || threadRunning {
+			if !a.reducedMotion {
+				a.spinnerCount++
+				a.chat.SetSpinnerCount(a.spinnerCount)
+				a.streamingCtx.Tick()
+				a.thinkingInd.Tick()
+				a.chat.AnimateStep()
+			} else {
+				a.chat.FinishScrollAnimation()
+			}
+			// Permission timeout and runtime polling remain functional.
 			if a.permQueue.IsActive() {
 				if a.permQueue.Prompt().Tick() {
 					// Timeout expired — advance queue
 					if !a.permQueue.AdvanceQueue() {
-						a.state = StateChat
+						a.popDialog(StatePermission)
 					}
 				}
 			}
-			return a, spinnerTick()
+			tick := a.ensureSpinnerTick()
+			return a, tea.Batch(tick, attentionCmd)
 		}
-		return a, nil
+		return a, attentionCmd
 
 	case scrollAnimTickMsg:
+		if a.reducedMotion {
+			a.chat.FinishScrollAnimation()
+			return a, nil
+		}
 		if a.chat.AnimateStep() {
 			return a, scrollAnimTick()
 		}
 		return a, nil
 
 	case bgTaskTickMsg:
-		if a.state == StateBackgroundTasks {
+		agentRunning := a.syncAgentToolTraces()
+		threadRunning := a.refreshActiveThreadProjection()
+		if a.hasDialog(StateBackgroundTasks) {
 			a.backgroundTasks.Refresh()
+			if agentRunning || threadRunning {
+				return a, tea.Batch(bgTaskTickCmd(), a.ensureSpinnerTick())
+			}
 			return a, bgTaskTickCmd()
+		}
+		if agentRunning || threadRunning {
+			tick := a.ensureSpinnerTick()
+			return a, tick
 		}
 		return a, nil
 
 	case teamsTickMsg:
-		if a.state == StateTeams {
+		agentRunning := a.syncAgentToolTraces()
+		threadRunning := a.refreshActiveThreadProjection()
+		if a.hasDialog(StateTeams) {
 			a.teamsPanel.Refresh()
+			if agentRunning || threadRunning {
+				return a, tea.Batch(teamsTickCmd(), a.ensureSpinnerTick())
+			}
 			return a, teamsTickCmd()
+		}
+		if agentRunning || threadRunning {
+			tick := a.ensureSpinnerTick()
+			return a, tick
 		}
 		return a, nil
 	case shellResultMsg:
@@ -703,10 +1026,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			a.chat.UpdateToolResult(msg.toolID, "Bash", msg.result)
 		}
+		a.updateLayout()
 		return a, nil
 
 	case permissionTimeoutTickMsg:
-		if a.state == StatePermission {
+		if a.hasDialog(StatePermission) {
 			return a, permissionTimeoutTick()
 		}
 		return a, nil
@@ -726,126 +1050,122 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // View implements tea.Model. Side-effect-free.
 func (a *App) View() string {
 	if a.quitting {
-		return a.renderGoodbye()
+		return a.finalizeView(a.renderGoodbye())
 	}
 	if a.width == 0 {
-		return "Initializing..."
+		return a.finalizeView("Initializing...")
 	}
 
 	// Terminal too small — show a styled message instead of the normal view.
 	if a.width < minTermWidth || a.height < minTermHeight {
-		return a.renderWindowTooSmall()
+		return a.finalizeView(a.renderWindowTooSmall())
 	}
 
-	// Welcome screen: full-screen logo on fresh sessions
-	if a.state == StateWelcome {
-		return a.renderWelcomeView()
-	}
-
-	var sections []string
-
-	if a.state == StateExpand { //nolint:staticcheck
+	baseState := a.baseState()
+	var view string
+	if baseState == StateWelcome {
+		view = a.renderWelcomeView()
+	} else if baseState == StateExpand { //nolint:staticcheck
 		// Dedicated expand view — full screen scrollable content
 		expandRendered := a.renderExpandView()
 		if a.selection.HasExpandSelection() {
 			expandRendered = a.applyExpandHighlight(expandRendered)
 		}
-		sections = append(sections, expandRendered)
-	} else if a.state == StateTaskPanel {
+		view = renderLayoutBands(a.width, a.height, layoutBand{
+			rect: a.layout.overlayRect, content: expandRendered,
+		})
+	} else if baseState == StateTaskPanel {
 		// Dedicated task panel — full screen scrollable task list
-		sections = append(sections, a.renderTaskPanel())
+		view = renderLayoutBands(a.width, a.height, layoutBand{
+			rect: a.layout.overlayRect, content: a.renderTaskPanel(),
+		})
 	} else {
-		// Search bar (when active, renders above chat)
-		if a.state == StateSearch {
-			sections = append(sections, a.search.Render(a.layout.width))
+		contextBar := ""
+		if baseState == StateSearch {
+			contextBar = a.search.Render(a.layout.headerRect.Width)
 		}
-		// Message selector hint bar
-		if a.state == StateMessageSelect {
-			sections = append(sections, a.msgSelector.RenderHintBar(a.layout.width))
+		if baseState == StateMessageSelect {
+			contextBar = a.msgSelector.RenderHintBar(a.layout.headerRect.Width)
 		}
+
 		// Chat area with selection highlight overlay.
-		chatRendered := a.chat.Render(a.layout.width, a.layout.chatHeight)
+		chatRendered := a.chat.Render(a.layout.chatRect.Width, a.layout.chatRect.Height)
 		if a.selection.HasSelection() {
 			chatRendered = a.applyViewportHighlight(chatRendered)
 		}
-		sections = append(sections, chatRendered)
 
-		// Spinner line between chat and editor (reference: SpinnerWithVerb above input)
+		var activity []string
 		if spinnerLine := a.renderSpinner(); spinnerLine != "" {
-			sections = append(sections, spinnerLine)
+			activity = append(activity, spinnerLine)
+		}
+		if taskTree := a.renderTaskTree(); taskTree != "" && a.layout.mode != layoutModeWide {
+			activity = append(activity, taskTree)
 		}
 
-		// Task tree (sub-agent progress) below spinner
-		if taskTree := a.renderTaskTree(); taskTree != "" {
-			sections = append(sections, taskTree)
-		}
-
-		// When scrolled up into history, hide the editor to maximize
-		// message viewing area (like popular agent TUIs).
+		hints := ""
+		editor := ""
 		if a.chat.follow {
-			// Command/file hints above editor
-			if hints := a.renderHintSection(); hints != "" {
-				sections = append(sections, hints)
-			}
-			// Editor (bordered input box)
-			sections = append(sections, a.renderEditor())
+			hints = a.renderHintSection()
+			editor = a.renderEditor()
 		}
 
-		// Status bar (always visible)
-		sections = append(sections, a.renderStatus())
+		main := renderLayoutBands(a.layout.width, a.height,
+			layoutBand{rect: a.layout.headerRect, content: contextBar},
+			layoutBand{rect: a.layout.chatRect, content: chatRendered, alignBottom: a.chat.follow},
+			layoutBand{rect: a.layout.activityRect, content: strings.Join(activity, "\n")},
+			layoutBand{rect: a.layout.hintRect, content: hints},
+			layoutBand{rect: a.layout.editorRect, content: editor},
+			layoutBand{rect: a.layout.statusRect, content: a.renderStatus()},
+		)
+		view = joinLayoutColumns(
+			main, a.renderWideSidebar(), a.layout.width,
+			a.layout.sidebarRect.Width, a.height,
+		)
 	}
 
-	view := strings.Join(sections, "\n")
+	view = a.renderActiveDialog(view)
 
-	// Overlay dialog if in permission state
-	if a.state == StatePermission { //nolint:staticcheck
-		view = a.dialog.Overlay(view, a.width, a.height)
-	} else if a.state == StateResume {
-		view = a.resume.Overlay(view, a.width, a.height)
-	} else if a.state == StateCostWarning {
-		view = a.costDialogOverlay(view)
-	} else if a.state == StateHelp {
-		view = a.help.Overlay(view, a.width, a.height)
-	} else if a.state == StateBypassConfirm {
-		view = a.bypassConfirmOverlay(view)
-	} else if a.state == StateMCPApproval {
-		view = a.mcpApproval.Overlay(view, a.width, a.height)
-	} else if a.state == StateModelPicker {
-		view = a.modelPicker.Overlay(view, a.width, a.height)
-	} else if a.state == StateBackgroundTasks {
-		view = a.backgroundTasks.Overlay(view, a.width, a.height)
-	} else if a.state == StateAgentWizard {
-		view = a.agentWizard.Overlay(view, a.width, a.height)
-	} else if a.state == StateMCPSettings {
-		view = a.mcpSettings.Overlay(view, a.width, a.height)
-	} else if a.state == StateTeams {
-		view = a.teamsPanel.Overlay(view, a.width, a.height)
-	} else if a.state == StateCommandPalette {
-		view = a.commandPalette.Overlay(view, a.width, a.height)
-	} else if a.state == StatePlanApproval {
-		view = a.planDialog.Overlay(view, a.width, a.height)
-	} else if a.state == StateAskUser {
-		view = a.questionDialog.Overlay(view, a.width, a.height)
+	return a.finalizeView(renderLayoutBands(a.width, a.height, layoutBand{
+		rect: a.layout.overlayRect, content: view,
+	}))
+}
+
+func (a *App) finalizeView(view string) string {
+	if a != nil && a.terminalCaps.Color == terminalcap.ColorNone {
+		return xansi.Strip(view)
 	}
-
 	return view
 }
 
 func (a *App) renderHintSection() string {
 	var hints string
-	if hints = a.renderCommandHints(); hints == "" {
-		hints = a.renderFileHints()
+	if hints = a.renderHistorySearch(); hints == "" {
+		hints = a.renderMentionHints()
 	}
 	if hints == "" {
+		hints = a.renderCommandHints()
+	}
+	if hints == "" {
+		hints = a.renderFileHints()
+	}
+	queued := a.renderQueuedInputRows()
+	content := queued
+	if hints != "" {
+		if content != "" {
+			content += "\n"
+		}
+		content += hints
+	}
+	if content == "" {
 		return ""
 	}
 
 	boxStyle := a.styles.HintBorder
-	boxWidth := a.layout.width - 2
+	boxWidth := a.width - 2
 	if boxWidth < 20 {
 		boxWidth = 20
 	}
-	return boxStyle.Width(boxWidth).Render(hints)
+	return boxStyle.Width(boxWidth).Render(content)
 }
 
 // renderWindowTooSmall renders a styled message when the terminal dimensions
@@ -882,163 +1202,28 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		a.showToast(idleReturnMessage(idleDur))
 	}
 
-	// Always allow ctrl+c to interrupt, even during permission dialog
-	if key.Matches(msg, a.keyMap.ForceQuit) {
-		if a.state == StatePermission {
-			a.dialog.ForceClose()
-			a.state = StateChat
-		}
-		if a.state == StateMCPApproval {
-			a.mcpApproval.ForceClose()
-			a.state = StateChat
-		}
-		if a.state == StatePlanApproval {
-			a.planDialog.ForceClose()
-			a.state = StateChat
-		}
-		if a.state == StateAskUser {
-			a.questionDialog.ForceClose()
-			a.state = StateChat
-		}
-		if a.state == StateBypassConfirm {
-			a.state = StateChat
+	// Ctrl+C remains non-rebindable. History search consumes it as local
+	// cancellation before the active-turn interrupt path.
+	if msg.Type == tea.KeyCtrlC {
+		if a.historySearch.Active {
+			a.cancelHistorySearch()
 			return nil
 		}
-		if a.state == StateResume {
-			a.resume.Close()
-			a.state = StateChat
-			return nil
-		}
-		if a.state == StateModelPicker {
-			a.modelPicker.Close()
-			a.state = StateChat
-			return nil
-		}
-		if a.state == StateAgentWizard {
-			a.agentWizard.Close()
-			a.state = StateChat
-			return nil
-		}
-		if a.state == StateTeams {
-			a.teamsPanel.Close()
-			a.state = StateChat
-			return nil
-		}
-		if a.state == StateCommandPalette {
-			a.commandPalette.Close()
-			a.state = StateChat
-			return nil
-		}
-		if a.running {
-			if a.cancelFn != nil {
-				a.cancelFn()
-				a.cancelFn = nil
-			}
-			a.running = false
-			a.eventChan = nil
-			a.chat.FinishAssistant()
-			a.chat.AppendInterruption()
-			return nil
-		}
-		// Double Ctrl+C to quit when idle (reference behavior)
-		if time.Since(a.lastCtrlC) < 500*time.Millisecond {
-			a.quitting = true
-			return nil
-		}
-		a.lastCtrlC = time.Now()
-		a.showToast("Press Ctrl+C again to exit")
-		return nil
+		return a.handleInterrupt()
+	}
+	if a.historySearch.Active {
+		return a.handleHistorySearchKey(msg)
 	}
 
-	// Permission dialog handles other keys when active
-	if a.state == StatePermission {
-		done, cmd := a.dialog.HandleKey(msg)
-		if done {
-			a.state = StateChat
-			// If user provided feedback text, queue it as instruction
-			if fb := a.dialog.Feedback(); fb != "" {
-				a.chat.AppendSystem("User feedback: " + fb)
-			}
-		}
+	if handled, cmd := a.handleActiveDialogKey(msg); handled {
 		return cmd
-	}
-
-	// MCP approval dialog handles keys when active
-	if a.state == StateMCPApproval {
-		done, cmd := a.mcpApproval.HandleKey(msg)
-		if done {
-			a.state = StateChat
-		}
-		return cmd
-	}
-
-	// Plan approval dialog handles keys when active
-	if a.state == StatePlanApproval {
-		done, cmd := a.planDialog.HandleKey(msg)
-		if done {
-			a.state = StateChat
-			if fb := a.planDialog.Feedback(); fb != "" {
-				a.chat.AppendSystem("User feedback on plan: " + fb)
-			}
-		}
-		return cmd
-	}
-
-	// Question picker dialog handles keys when active
-	if a.state == StateAskUser {
-		done, cmd := a.questionDialog.HandleKey(msg)
-		if done {
-			a.state = StateChat
-		}
-		return cmd
-	}
-
-	if a.state == StateResume {
-		sessionID, done, cmd := a.resume.HandleKey(msg)
-		if done {
-			a.state = StateChat
-			if sessionID != "" {
-				a.pendingCommandAction = commands.ActionResume
-				return a.startEngineRequest("/resume " + sessionID)
-			}
-		}
-		return cmd
-	}
-
-	// Help overlay handles its own keys
-	if a.state == StateHelp {
-		if a.help.HandleKey(msg, a.height) {
-			a.state = StateChat
-		}
-		return nil
-	}
-
-	// Model picker overlay handles its own keys
-	if a.state == StateModelPicker {
-		selectedModel, dismissed := a.modelPicker.HandleKey(msg)
-		if dismissed {
-			a.state = StateChat
-			if selectedModel != "" {
-				a.applyModelSelection(selectedModel)
-			}
-		}
-		return nil
-	}
-
-	// Agent wizard overlay handles its own keys
-	if a.state == StateAgentWizard {
-		result, dismissed := a.agentWizard.HandleKey(msg)
-		if dismissed {
-			a.state = StateChat
-			if result != nil {
-				a.saveAgentFromWizard(result)
-			}
-		}
-		return nil
 	}
 
 	// Search overlay handles its own keys
 	if a.state == StateSearch {
+		if handled, cmd := a.resolveKeyAction(msg); handled {
+			return cmd
+		}
 		return a.handleSearchKey(msg)
 	}
 
@@ -1057,85 +1242,29 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return a.handleTaskPanelKey(msg)
 	}
 
-	// Background tasks panel handles its own keys
-	if a.state == StateBackgroundTasks {
-		if dismissed := a.backgroundTasks.HandleKey(msg, a.height); dismissed {
-			a.state = StateChat
-		}
-		return nil
-	}
-
-	// Teams panel handles its own keys
-	if a.state == StateTeams {
-		if dismissed := a.teamsPanel.HandleKey(msg, a.height); dismissed {
-			a.state = StateChat
-		}
-		return nil
-	}
-
-	// MCP settings panel handles its own keys
-	if a.state == StateMCPSettings {
-		dismissed, _ := a.mcpSettings.HandleKey(msg, a.height)
-		if dismissed {
-			a.state = StateChat
-		}
-		return nil
-	}
-
-	// Command palette handles its own keys
-	if a.state == StateCommandPalette {
-		selected, dismissed := a.commandPalette.HandleKey(msg)
-		if dismissed {
-			a.state = StateChat
-			if selected != "" {
-				// Insert the command into the input and execute it
-				a.textarea.SetValue("/" + selected)
-				a.inputMode = InputCommand
-				return a.sendMessage()
-			}
-		}
-		return nil
-	}
-
-	// Cost warning dialog — dismiss with any key
-	if a.state == StateCostWarning {
-		a.state = StateChat
-		return nil
-	}
-
-	// Bypass permissions confirmation dialog
-	if a.state == StateBypassConfirm {
-		return a.handleBypassConfirmKey(msg)
-	}
-
-	switch {
-	case key.Matches(msg, a.keyMap.Quit):
-		a.quitting = true
-		return nil
-
-	case key.Matches(msg, a.keyMap.CyclePlanMode):
-		if a.running {
-			return nil
-		}
-		a.togglePlanMode()
-		return nil
-	}
-
 	// Always route to editor — no focus split (reference pattern)
 	return a.handleEditorKey(msg)
 }
 
 func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
+	if handled, cmd := a.handleComposerPaste(msg); handled {
+		return tea.Batch(cmd, a.ensureMentionIndex())
+	}
+	if handled, cmd := a.handleVimEditorKey(msg); handled {
+		return tea.Batch(cmd, a.ensureMentionIndex())
+	}
 	if a.textarea.Value() == "" {
 		switch msg.String() {
 		case "/":
 			a.inputMode = InputCommand
 			a.textarea.SetValue("/")
+			a.composerElements = nil
 			a.updateCommandHints()
 			return nil
 		case "!", "$":
 			a.inputMode = InputShell
 			a.textarea.SetValue("")
+			a.composerElements = nil
 			a.setEditorPrompt()
 			a.updateCommandHints()
 			return nil
@@ -1144,121 +1273,18 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 	}
-	switch {
-	case msg.String() == "esc" && (a.inputMode == InputCommand || a.inputMode == InputShell):
+	if msg.String() == "backspace" && a.inputMode == InputShell && a.textarea.Value() == "" {
 		a.textarea.Reset()
-		a.setEditorPrompt()
-		a.inputMode = InputNormal
-		a.commandHints = nil
-		a.commandHintIdx = -1
-		a.fileHints = nil
-		a.fileHintIdx = -1
-		return nil
-
-	case msg.String() == "esc" && a.inputMode == InputNormal:
-		// Clear selection first, then clear input.
-		if a.selection.HasSelection() {
-			a.selection.Clear()
-			return nil
-		}
-		if a.textarea.Value() != "" {
-			a.textarea.Reset()
-			return nil
-		}
-		return nil
-
-	case msg.String() == "backspace" && a.inputMode == InputShell && a.textarea.Value() == "":
-		a.textarea.Reset()
+		a.composerElements = nil
 		a.setEditorPrompt()
 		a.inputMode = InputNormal
 		return nil
-
-	default:
 	}
-
-	// Command hint navigation — intercept up/down/enter/tab when hints are visible
-	if a.inputMode == InputCommand && len(a.commandHints) > 0 {
-		switch msg.String() {
-		case "up":
-			if a.commandHintIdx <= 0 {
-				a.commandHintIdx = len(a.commandHints) - 1
-			} else {
-				a.commandHintIdx--
-			}
-			return nil
-		case "down":
-			if a.commandHintIdx >= len(a.commandHints)-1 {
-				a.commandHintIdx = 0
-			} else {
-				a.commandHintIdx++
-			}
-			return nil
-		case "tab":
-			if a.commandHintIdx >= 0 && a.commandHintIdx < len(a.commandHints) {
-				a.acceptCommandHint()
-				return nil
-			}
-		case "enter":
-			if a.commandHintIdx >= 0 && a.commandHintIdx < len(a.commandHints) {
-				a.acceptCommandHint()
-				return nil
-			}
-			// No selection → fall through to sendMessage()
-		}
-	}
-
-	// File hint navigation — intercept up/down/tab when file hints are visible
-	if a.inputMode == InputCommand && len(a.fileHints) > 0 {
-		switch msg.String() {
-		case "up":
-			if a.fileHintIdx <= 0 {
-				a.fileHintIdx = len(a.fileHints) - 1
-			} else {
-				a.fileHintIdx--
-			}
-			return nil
-		case "down":
-			if a.fileHintIdx >= len(a.fileHints)-1 {
-				a.fileHintIdx = 0
-			} else {
-				a.fileHintIdx++
-			}
-			return nil
-		case "tab":
-			if a.fileHintIdx >= 0 && a.fileHintIdx < len(a.fileHints) {
-				a.acceptFileHint()
-				return nil
-			}
-			// Tab with no selection: select first item
-			if len(a.fileHints) > 0 {
-				a.fileHintIdx = 0
-				return nil
-			}
-		case "enter":
-			if a.fileHintIdx >= 0 && a.fileHintIdx < len(a.fileHints) {
-				a.acceptFileHint()
-				return nil
-			}
-			// No selection → fall through to sendMessage()
-		}
+	if handled, cmd := a.resolveEditorKeyAction(msg); handled {
+		return cmd
 	}
 
 	switch {
-	case key.Matches(msg, a.keyMap.Newline):
-		a.textarea.InsertRune('\n')
-		return nil
-
-	case key.Matches(msg, a.keyMap.Send):
-		return a.sendMessage()
-
-	case key.Matches(msg, a.keyMap.HistoryUp):
-		a.navigateHistory(-1)
-		return nil
-
-	case key.Matches(msg, a.keyMap.HistoryDown):
-		a.navigateHistory(1)
-		return nil
-
 	case msg.String() == "shift+up":
 		if a.selection.HasSelection() {
 			a.selection.ExtendUp(a.chat)
@@ -1271,140 +1297,61 @@ func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 
-	case msg.String() == "up":
-		// Up arrow: first try to move within wrapped lines or between logical
-		// lines. Only navigate history when the cursor is on the very first
-		// display row (first logical line, first wrapped sub-line) or already
-		// browsing history.
-		li := a.textarea.LineInfo()
-		atTopDisplay := a.textarea.Line() == 0 && li.RowOffset == 0
-		if atTopDisplay || a.historyIdx < len(a.history) {
-			a.navigateHistory(-1)
-		} else {
-			var cmd tea.Cmd
-			a.textarea, cmd = a.textarea.Update(msg)
-			return cmd
-		}
-		return nil
-
-	case msg.String() == "down":
-		// Down arrow: first try to move within wrapped lines or between
-		// logical lines. Only navigate history when browsing, or do nothing
-		// when the cursor is on the very last display row.
-		if a.historyIdx < len(a.history) {
-			a.navigateHistory(1)
-		} else {
-			li := a.textarea.LineInfo()
-			atBottomDisplay := a.textarea.Line() == a.textarea.LineCount()-1 && li.RowOffset >= li.Height-1
-			if !atBottomDisplay {
-				var cmd tea.Cmd
-				a.textarea, cmd = a.textarea.Update(msg)
-				return cmd
-			}
-		}
-		return nil
-
-	case key.Matches(msg, a.keyMap.PageUp):
-		a.chat.ScrollUp(a.layout.chatHeight)
-		return nil
-
-	case key.Matches(msg, a.keyMap.PageDown):
-		a.chat.ScrollDown(a.layout.chatHeight)
-		return nil
-
-	case key.Matches(msg, a.keyMap.HalfPageUp):
-		a.chat.ScrollUp(a.layout.chatHeight / 2)
-		return nil
-
-	case msg.String() == "y":
-		// Keyboard copy: copy current selection to clipboard (only when selection exists).
-		if a.selection.HasSelection() {
-			selected := a.selection.ExtractTextFromChat(a.chat)
-			if selected != "" {
-				CopyToClipboard(selected)
-				a.selection.Clear()
-				a.showToast("Selection copied")
-			}
-			return nil
-		}
-
-	case key.Matches(msg, a.keyMap.Home):
-		a.chat.ScrollToTop()
-		return nil
-
-	case key.Matches(msg, a.keyMap.End):
-		a.chat.ResetFollow()
-		return nil
-
-	case msg.Type == tea.KeyCtrlO:
-		a.enterExpandView()
-		return nil
-
-	case msg.Type == tea.KeyCtrlT:
-		a.enterTaskPanel()
-		return nil
-
-	case key.Matches(msg, a.keyMap.BackgroundTasks):
-		a.enterBackgroundTasks()
-		return bgTaskTickCmd()
-
-	case msg.Type == tea.KeyCtrlF:
-		a.openSearch()
-		return nil
-
-	case msg.Type == tea.KeyCtrlR:
-		a.openMessageSelector()
-		return nil
-
-	case msg.String() == "ctrl+m":
-		a.openModelPicker()
-		return nil
-
-	case msg.String() == "ctrl+k":
-		a.openCommandPalette()
-		return nil
 	}
 
 	// Default: let textarea handle it
-	prevLen := len(a.textarea.Value())
+	before := a.captureComposerUndoEntry()
 	var cmd tea.Cmd
 	a.textarea, cmd = a.textarea.Update(msg)
+	a.reconcileComposerElements(before.Text, a.textarea.Value())
+	a.recordComposerUndo(before)
 	a.syncInputModeFromText()
-	// Paste detection: if content grew significantly with newlines, notify user
-	newVal := a.textarea.Value()
-	if delta := len(newVal) - prevLen; delta > 100 && strings.Count(newVal, "\n") >= 3 {
-		lines := strings.Count(newVal, "\n") + 1
-		a.showToast(fmt.Sprintf("Pasted %d lines (%d chars)", lines, len(newVal)))
-	}
-	return cmd
+	return tea.Batch(cmd, a.ensureMentionIndex())
 }
 
 func (a *App) sendMessage() tea.Cmd {
-	value := strings.TrimSpace(a.textarea.Value())
+	display, value, composerErr := a.composerSubmissionPrompt()
+	if composerErr != nil {
+		a.showNotification(composerErr.Error(), NotifyWarning)
+		return nil
+	}
+	images := a.composerSubmissionImages()
 	if value == "" {
 		return nil
 	}
 	if a.inputMode == InputShell {
+		if len(images) > 0 || a.hasComposerContextElements() {
+			a.showNotification("Attachments cannot be submitted in shell mode", NotifyWarning)
+			return nil
+		}
 		return a.sendShellCommand(value)
 	}
 	if a.inputMode == InputCommand || commands.IsCommand(value) {
+		if len(images) > 0 || a.hasComposerContextElements() {
+			a.showNotification("Attachments cannot be submitted with slash commands", NotifyWarning)
+			return nil
+		}
 		return a.sendSlashCommand(value)
 	}
 	if value == "/exit" || value == "/quit" || value == "exit" || value == "quit" {
 		a.quitting = true
 		return nil
 	}
-
-	// If a query is already running, interrupt it first
-	if a.running {
-		if a.cancelFn != nil {
-			a.cancelFn()
-			a.cancelFn = nil
+	if !a.isLeaderThreadView() {
+		if len(images) > 0 {
+			a.showNotification("Image input is available only in the leader thread", NotifyWarning)
+			return nil
 		}
-		a.running = false
-		a.eventChan = nil
-		a.chat.FinishAssistant()
-		a.chat.AppendInterruption()
+		return a.sendActiveAgentThreadMessage(value)
+	}
+	if len(images) > 0 && !a.currentModelSupportsImages() {
+		a.showNotification("The selected model does not support image input", NotifyWarning)
+		return nil
+	}
+
+	// Busy Enter queues/steers. Ctrl+C remains the explicit cancellation path.
+	if a.running {
+		return a.enqueueLeaderInput(display, value, images)
 	}
 
 	// Snap chat to bottom and add user message
@@ -1412,9 +1359,9 @@ func (a *App) sendMessage() tea.Cmd {
 		a.state = StateChat
 	}
 	a.chat.ResetFollow()
-	a.chat.AppendUser(value)
-	a.clearInputAfterSubmit()
-	return a.startEngineRequest(value)
+	a.chat.AppendUserWithComposer(display, a.composerDisplayElements())
+	a.clearInputAfterSubmit(value)
+	return a.startEngineRequestWithImages(value, images)
 }
 
 func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unparam
@@ -1534,6 +1481,9 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		}
 
 	case engine.EventTaskProgress:
+		if a.engine != nil {
+			break
+		}
 		if evt.TaskProgress != nil {
 			tp := evt.TaskProgress
 			if tp.Subtype == "done" || tp.Type == "done" {
@@ -1563,8 +1513,12 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 				entry.durationMS = tp.Usage.DurationMS
 			}
 		}
+		a.updateLayout()
 
 	case engine.EventTaskLifecycle:
+		if a.engine != nil {
+			break
+		}
 		if evt.TaskLifecycle != nil {
 			task := evt.TaskLifecycle
 			if task.TaskID == "" {
@@ -1582,6 +1536,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			entry.phase = task.Phase
 			entry.owner = task.Owner
 		}
+		a.updateLayout()
 
 	case engine.EventHookStatus:
 		if evt.HookStatus != nil {
@@ -1646,13 +1601,11 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 
 	case engine.EventUserInterruption:
 		a.chat.FinishAssistant()
-		a.chat.AppendInterruption()
-		a.running = false
-		a.cancelFn = nil
+		a.appendInterruptionOnce()
 		a.activeTasks = make(map[string]*taskEntry)
 		a.activeTools = make(map[string]*inlineToolEntry)
 		a.activeToolsOrder = nil
-		a.hookStatus = ""
+		a.hookStatus = "Cancelling..."
 		a.classifierChecking = ""
 		return nil
 
@@ -1690,7 +1643,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			a.chat.AppendSystem(displayMsg)
 		}
 		a.pendingCommandAction = commands.ActionNone
-		return nil
+		return a.scheduleNextQueuedInput()
 
 	case engine.EventMaxTurnsReached:
 		a.chat.FinishAssistant()
@@ -1699,8 +1652,6 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			info = fmt.Sprintf("max turns reached (%d/%d)", evt.MaxTurnsInfo.TurnCount, evt.MaxTurnsInfo.MaxTurns)
 		}
 		a.chat.AppendSystem(info)
-		a.running = false
-		a.cancelFn = nil
 		a.activeTasks = make(map[string]*taskEntry)
 		a.activeTools = make(map[string]*inlineToolEntry)
 		a.activeToolsOrder = nil
@@ -1713,6 +1664,11 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		if evt.CommandLifecycle != nil {
 			if evt.CommandLifecycle.Phase == "started" {
 				a.hookStatus = "Processing queued command..."
+				threadID := evt.ThreadID
+				if threadID == "" {
+					threadID = a.leaderThreadViewID()
+				}
+				a.handleQueuedCommandStarted(threadID, evt.CommandLifecycle.CommandUUID)
 			} else if evt.CommandLifecycle.Phase == "completed" {
 				a.hookStatus = ""
 			}
@@ -1726,6 +1682,9 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			kind, _ := evt.AttachmentMessage.Extra["attachment_kind"].(string)
 			switch kind {
 			case "session_resumed":
+				if a.engine != nil {
+					a.rebindLeaderThreadView(a.engine.ThreadID())
+				}
 				msgCount := len(a.engine.GetMessages())
 				a.reloadChatFromEngine()
 				a.chat.AppendCompactSummary(msgCount)
@@ -1741,6 +1700,9 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 					src = kind
 				}
 				a.chat.AppendSystem(fmt.Sprintf("[Context loaded: %s]", src))
+			case "queued_command":
+				// The command lifecycle promotes the matching queued row into a
+				// user message. Avoid a duplicate generic attachment marker.
 			default:
 				if kind != "" {
 					a.chat.AppendSystem(fmt.Sprintf("[Attached: %s]", kind))
@@ -1752,30 +1714,43 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		// Message removal - no-op
 
 	case engine.EventPermissionRequest:
-		// Event-based permission path: when EventPermissionRequest is emitted
-		// (e.g. no CanUseTool callback installed), consume it in the TUI event
-		// loop and show the same permission dialog. Resolution calls
-		// engine.ResolvePermission().
 		if evt.PermissionRequest != nil {
 			req := evt.PermissionRequest
 			inputJSON, _ := jsonPkg.Marshal(req.Input)
-			respCh := make(chan PermissionResponse, 1)
-			a.program.Send(permissionRequestMsg{
-				tool:       req.ToolName,
-				input:      string(inputJSON),
-				responseCh: respCh,
-			})
-			// Resolve asynchronously when the user responds.
-			go func() {
-				resp := <-respCh
-				if a.engine != nil {
-					decision := permission.DecisionDeny
-					if resp == PermissionAllow || resp == PermissionAllowSession || resp == PermissionAllowAlways {
-						decision = permission.DecisionAllow
+			kind := threadAttentionPermission
+			if req.ToolName == "AskUserQuestion" {
+				kind = threadAttentionQuestion
+			} else if req.ToolName == "ExitPlanMode" {
+				kind = threadAttentionPlan
+			}
+			var responseCh chan PermissionResponse
+			source := req.Source
+			if source == "" {
+				source = "prompter"
+			}
+			if source != "callback" {
+				responseCh = make(chan PermissionResponse, 1)
+				go func(toolUseID string) {
+					resp := <-responseCh
+					if a.engine != nil {
+						decision := permission.DecisionDeny
+						if resp == PermissionAllow || resp == PermissionAllowSession || resp == PermissionAllowAlways {
+							decision = permission.DecisionAllow
+						}
+						a.engine.ResolvePermission(toolUseID, decision, "")
 					}
-					a.engine.ResolvePermission(req.ToolUseID, decision, "")
-				}
-			}()
+				}(req.ToolUseID)
+			}
+			return a.enqueueThreadAttention(threadAttentionRequest{
+				ID: req.ToolUseID, ThreadID: evt.ThreadID, AgentID: evt.AgentID,
+				Kind: kind, Tool: req.ToolName, Input: string(inputJSON), SessionScope: req.Message,
+				SessionID: evt.SessionID, Source: source, responseCh: responseCh,
+			})
+		}
+
+	case engine.EventPermissionResolved:
+		if evt.PermissionResolved != nil {
+			return a.cancelThreadAttention(evt.PermissionResolved.ToolUseID)
 		}
 
 	default:
@@ -1797,10 +1772,10 @@ func (a *App) waitForEvent() tea.Cmd {
 		if !ok {
 			return eventsDoneMsg{queryID: qid}
 		}
-		// Batch: wait up to 33ms (30fps cap) to accumulate more events.
+		// Batch at an exact 30fps ceiling to accumulate fast stream deltas.
 		// This prevents >30 Update→View cycles per second during fast streaming.
 		batch := []engine.QueryEvent{evt}
-		timer := time.NewTimer(33 * time.Millisecond)
+		timer := time.NewTimer(streamBatchWindow)
 		defer timer.Stop()
 		for {
 			select {
@@ -1827,8 +1802,10 @@ func (a *App) navigateHistory(direction int) {
 	if len(a.history) == 0 {
 		return
 	}
+	before := a.captureComposerUndoEntry()
 	if a.historyIdx == len(a.history) {
 		a.draft = a.textarea.Value()
+		a.draftElements = cloneThreadComposerElements(a.composerElements)
 	}
 
 	a.historyIdx += direction
@@ -1840,10 +1817,12 @@ func (a *App) navigateHistory(direction int) {
 	}
 
 	if a.historyIdx == len(a.history) {
-		a.textarea.SetValue(a.draft)
+		a.restoreComposerHistoryEntry(a.draft, a.draftElements)
 	} else {
-		a.textarea.SetValue(a.history[a.historyIdx])
+		a.restoreComposerHistoryEntry(a.history[a.historyIdx], a.richHistoryElements[a.historyIdx])
 	}
+	a.recordComposerUndo(before)
+	a.syncInputModeFromText()
 }
 
 // setEditorPrompt updates the textarea prompt character, showing it only
@@ -1858,8 +1837,10 @@ func (a *App) setEditorPrompt() {
 }
 
 func (a *App) updateLayout() {
+	sidebarVisible := a.wideSidebarVisible()
+	_, mainWidth, _ := responsiveLayoutDimensions(a.width, a.height, sidebarVisible)
 	// Compute the editor width (border takes 2 chars on each side).
-	editorWidth := a.layout.width - 4
+	editorWidth := mainWidth - 4
 	if editorWidth < 20 {
 		editorWidth = 20
 	}
@@ -1872,19 +1853,30 @@ func (a *App) updateLayout() {
 		contentWidth = 10
 	}
 	lines := countVisualLines(a.textarea.Value(), contentWidth)
-	hintLines := 0
-	if a.inputMode == InputCommand && len(a.commandHints) > 0 {
-		hintLines = len(a.commandHints)
-		if hintLines > 10 {
-			hintLines = 10
-		}
-		// Account for scroll indicators
-		if len(a.commandHints) > 10 {
-			hintLines += 2 // ↑ and ↓ indicators
+	editorVisible := a.chat.follow
+	hintHeight := 0
+	if editorVisible {
+		if hints := a.renderHintSection(); hints != "" {
+			hintHeight = lipgloss.Height(hints)
 		}
 	}
-	editorVisible := a.chat.follow
-	a.layout = calculateLayout(a.width, a.height, lines, hintLines, a.running, editorVisible)
+	taskTreeHeight := 0
+	mode, _, _ := responsiveLayoutDimensions(a.width, a.height, sidebarVisible)
+	if tree := a.renderTaskTree(); tree != "" && mode != layoutModeWide {
+		taskTreeHeight = lipgloss.Height(tree)
+	}
+	contextHeight := 0
+	baseState := a.baseState()
+	if baseState == StateSearch || baseState == StateMessageSelect {
+		contextHeight = 1
+	}
+	a.layout = calculateLayout(layoutRequest{
+		totalWidth: a.width, totalHeight: a.height,
+		editorContentRows: lines, hintHeight: hintHeight,
+		taskTreeHeight: taskTreeHeight, contextHeight: contextHeight,
+		spinnerVisible: a.running, editorVisible: editorVisible,
+		sidebarVisible: sidebarVisible,
+	})
 
 	// Resize components
 	// Border takes 2 chars on each side (border + padding)
@@ -1893,7 +1885,7 @@ func (a *App) updateLayout() {
 		editorWidth = 20
 	}
 	a.textarea.SetWidth(editorWidth)
-	newHeight := a.layout.editorHeight - 2 // -2 for border top/bottom
+	newHeight := max(1, a.layout.editorHeight-2) // -2 for border top/bottom
 	oldHeight := a.textarea.Height()
 	a.textarea.SetHeight(newHeight)
 	if newHeight > oldHeight {
@@ -1970,6 +1962,7 @@ func (a *App) renderHeader() string {
 
 	var parts []string
 	parts = append(parts, title)
+	parts = append(parts, a.styles.Dim.Render(a.activeThreadDisplayLabel()))
 
 	if a.model != "" {
 		modelStr := a.model
@@ -1998,8 +1991,8 @@ func (a *App) renderHeader() string {
 			dir = "~" + dir[len(home):]
 		}
 		maxW := a.layout.width / 3
-		if len(dir) > maxW && maxW > 5 {
-			dir = "..." + dir[len(dir)-maxW+3:]
+		if width := xansi.StringWidth(dir); width > maxW && maxW > 5 {
+			dir = xansi.TruncateLeft(dir, width-(maxW-3), "...")
 		}
 		parts = append(parts, a.styles.Dim.Render(dir))
 	}
@@ -2033,7 +2026,9 @@ func (a *App) renderStatus() string {
 	var parts []string
 
 	// Mode indicator (left side)
-	if a.running {
+	if a.externalEditorActive {
+		parts = append(parts, a.styles.ToolRunning.Render("●")+" external editor")
+	} else if a.running {
 		parts = append(parts, a.styles.ToolSuccess.Render("●")+" running")
 	} else {
 		switch a.permissionMode() {
@@ -2046,6 +2041,10 @@ func (a *App) renderStatus() string {
 			parts = append(parts, a.styles.Subtle.Render("●")+" default")
 		}
 	}
+	parts = append(parts, a.styles.Subtle.Render(a.activeThreadDisplayLabel()))
+	if attention := a.threadAttentionStatus(); attention != "" {
+		parts = append(parts, a.styles.Warning.Render(attention))
+	}
 
 	// Scroll position indicator (when user has scrolled up)
 	if !a.chat.follow && len(a.chat.items) > 0 {
@@ -2057,18 +2056,36 @@ func (a *App) renderStatus() string {
 
 	// Key hints
 	if a.running {
-		parts = append(parts, "ctrl+c interrupt")
+		submitLabel := "queue"
+		if !a.isLeaderThreadView() {
+			submitLabel = "send"
+		}
+		parts = append(parts, joinKeyHints(
+			keyHint(a.shortcut(keybindings.ContextChat, keybindings.ActionChatSubmit, "enter"), submitLabel),
+			keyHint(a.shortcut(keybindings.ContextGlobal, keybindings.ActionAppInterrupt, "ctrl+c"), "interrupt"),
+		))
 	} else {
 		switch a.inputMode {
 		case InputCommand:
-			parts = append(parts, "↑↓ navigate · enter select · esc cancel")
+			parts = append(parts, joinKeyHints(
+				keyHint(a.shortcut(keybindings.ContextAutocomplete, keybindings.ActionAutocompletePrev, "up"), "previous"),
+				keyHint(a.shortcut(keybindings.ContextAutocomplete, keybindings.ActionAutocompleteNext, "down"), "next"),
+				keyHint(a.shortcut(keybindings.ContextAutocomplete, keybindings.ActionAutocompleteAccept, "enter"), "select"),
+				keyHint(a.shortcut(keybindings.ContextChat, keybindings.ActionChatCancel, "escape"), "cancel"),
+			))
 		case InputShell:
-			parts = append(parts, "enter run · esc cancel")
+			parts = append(parts, joinKeyHints(
+				keyHint(a.shortcut(keybindings.ContextChat, keybindings.ActionChatSubmit, "enter"), "run"),
+				keyHint(a.shortcut(keybindings.ContextChat, keybindings.ActionChatCancel, "escape"), "cancel"),
+			))
 		default:
+			submit := keyHint(a.shortcut(keybindings.ContextChat, keybindings.ActionChatSubmit, "enter"), "send")
+			newline := keyHint(a.shortcut(keybindings.ContextChat, keybindings.ActionChatNewline, "ctrl+j"), "newline")
+			mode := keyHint(a.shortcut(keybindings.ContextChat, keybindings.ActionChatCycleMode, "shift+tab"), "mode")
 			if strings.Contains(a.textarea.Value(), "\n") {
-				parts = append(parts, "enter send · ctrl+j newline · shift+tab mode")
+				parts = append(parts, joinKeyHints(submit, newline, mode))
 			} else {
-				parts = append(parts, "/ cmd · ! shell · ctrl+j newline · shift+tab mode")
+				parts = append(parts, joinKeyHints("/ cmd", "! shell", newline, mode))
 			}
 		}
 	}
@@ -2153,6 +2170,9 @@ func (a *App) renderSpinner() string {
 	frame := spinnerFrame(a.spinnerCount)
 
 	verb := a.spinnerState.Text()
+	if a.reducedMotion {
+		verb = a.spinnerState.StaticText()
+	}
 	if a.classifierChecking != "" {
 		verb = "Auto classifier checking " + a.classifierChecking + "…"
 	} else if a.hookStatus != "" {
@@ -2314,7 +2334,7 @@ func (a *App) checkCostThreshold() {
 	cost := a.sessionCostUSD()
 	if cost >= costThresholdUSD {
 		a.costDialogShown = true
-		a.state = StateCostWarning
+		a.pushDialog(StateCostWarning)
 	}
 }
 
@@ -2376,13 +2396,7 @@ func (a *App) costDialogOverlay(base string) string {
 
 // backgroundTaskCount returns the number of non-done active tasks (sub-agents).
 func (a *App) backgroundTaskCount() int {
-	count := 0
-	for _, t := range a.activeTasks {
-		if !t.done {
-			count++
-		}
-	}
-	return count
+	return len(a.activeTaskEntriesForView())
 }
 
 // connectedToolCount returns the number of registered tools in the engine.
@@ -2438,6 +2452,53 @@ type taskEntry struct {
 	durationMS  int64
 	done        bool
 	local       bool
+}
+
+func (a *App) activeTaskEntriesForView() []*taskEntry {
+	if a != nil && a.engine != nil {
+		snapshot := a.taskAgentSnapshot()
+		entries := make([]*taskEntry, 0, len(snapshot.Tasks))
+		for _, id := range sortedTaskIDs(snapshot.Tasks) {
+			row := snapshot.Tasks[id]
+			if isTerminalTaskPanelStatus(row.Status) {
+				continue
+			}
+			taskID := firstNonEmptyTUIText(row.SourceID, row.ID)
+			description := firstNonEmptyTUIText(row.Subject, row.Description, row.Task, row.Name)
+			entries = append(entries, &taskEntry{
+				taskID:      taskID,
+				description: description,
+				activeForm:  row.ActiveForm,
+				status:      row.Status,
+				owner:       row.Owner,
+				toolUseID:   row.ToolUseID,
+				lastTool:    row.Progress.LastToolName,
+				summary:     row.Progress.Summary,
+				toolUses:    row.Progress.ToolUses,
+				totalTokens: row.Progress.TotalTokens,
+				durationMS:  row.Progress.DurationMS,
+				local:       row.Kind == engine.AppStateTaskLocalTask,
+			})
+		}
+		return entries
+	}
+
+	entries := make([]*taskEntry, 0, len(a.activeTasks))
+	for _, task := range a.activeTasks {
+		if !task.done {
+			entries = append(entries, task)
+		}
+	}
+	return entries
+}
+
+func firstNonEmptyTUIText(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 // inlineToolEntry tracks an active tool call for the inline spinner tree.
@@ -2527,16 +2588,11 @@ func (a *App) renderTaskTree() string {
 		if elapsed >= time.Second {
 			desc += " " + a.styles.Dim.Render(fmt.Sprintf("%ds", int(elapsed.Seconds())))
 		}
-		items = append(items, treeItem{icon: icon, desc: desc})
+		items = append(items, treeItem{icon: icon, desc: desc, suffix: a.styles.Subtle.Render(" [running]")})
 	}
 
 	// Sub-agent tasks (non-done)
-	var tasks []*taskEntry
-	for _, t := range a.activeTasks {
-		if !t.done {
-			tasks = append(tasks, t)
-		}
-	}
+	tasks := a.activeTaskEntriesForView()
 	if len(tasks) > 0 {
 		sortTaskEntries(tasks)
 		for i, t := range tasks {
@@ -2555,9 +2611,11 @@ func (a *App) renderTaskTree() string {
 					suffix += a.styles.Subtle.Render(" " + t.owner)
 				}
 			} else if t.lastTool != "" {
-				suffix = a.styles.Subtle.Render(" " + t.lastTool)
+				suffix = a.styles.Subtle.Render(" [" + renderTaskEntryStatus(t) + "] " + t.lastTool)
 			} else if t.toolUses > 0 {
-				suffix = a.styles.Subtle.Render(fmt.Sprintf(" (%d tools)", t.toolUses))
+				suffix = a.styles.Subtle.Render(fmt.Sprintf(" [%s] (%d tools)", renderTaskEntryStatus(t), t.toolUses))
+			} else {
+				suffix = a.styles.Subtle.Render(" [" + renderTaskEntryStatus(t) + "]")
 			}
 			items = append(items, treeItem{icon: icon, desc: desc, suffix: suffix})
 		}
@@ -2671,6 +2729,9 @@ type eventsDoneMsg struct {
 }
 
 type permissionRequestMsg struct {
+	requestID    string
+	threadID     string
+	agentID      string
 	tool         string
 	input        string
 	sessionScope string
@@ -2678,19 +2739,41 @@ type permissionRequestMsg struct {
 }
 
 type planApprovalMsg struct {
+	requestID  string
+	threadID   string
 	sessionID  string
 	agentID    string
 	responseCh chan<- PermissionResponse
 }
 
 type askUserQuestionMsg struct {
+	requestID  string
+	threadID   string
+	agentID    string
 	input      string
 	responseCh chan<- PermissionResponse
 }
 
+type threadAttentionCanceledMsg struct {
+	requestID string
+}
+
+type threadAttentionAnsweredMsg struct {
+	requestID string
+	response  PermissionResponse
+}
+
 type resumeSessionsLoadedMsg struct {
-	sessions []session.SessionInfo
-	err      error
+	page       *session.SessionPage
+	generation uint64
+	reset      bool
+	err        error
+}
+
+type resumeSessionPageRequestMsg struct {
+	query      session.SessionQuery
+	generation uint64
+	reset      bool
 }
 
 // engineBatchMsg carries multiple events drained from the channel in one go.
@@ -2713,19 +2796,24 @@ func (a *App) syncInputModeFromText() {
 		a.commandHintIdx = -1
 		a.fileHints = nil
 		a.fileHintIdx = -1
+		a.dismissMentionHints()
 		return
 	}
 	if strings.HasPrefix(strings.TrimSpace(value), "/") {
+		a.dismissMentionHints()
 		a.inputMode = InputCommand
 		a.updateCommandHints()
 		return
 	}
 	if a.inputMode == InputCommand {
 		a.updateCommandHints()
+		return
 	}
+	a.updateMentionHints()
 }
 
 func (a *App) updateCommandHints() {
+	defer a.updateLayout()
 	if a.commandRegistry == nil || a.inputMode != InputCommand {
 		a.commandHints = nil
 		a.commandHintIdx = -1
@@ -2778,7 +2866,10 @@ func (a *App) updateCommandHints() {
 
 func (a *App) acceptCommandHint() {
 	cmd := a.commandHints[a.commandHintIdx]
+	before := a.captureComposerUndoEntry()
 	a.textarea.SetValue("/" + cmd.Name + " ")
+	a.reconcileComposerElements(before.Text, a.textarea.Value())
+	a.recordComposerUndo(before)
 	a.textarea.CursorEnd()
 	a.commandHintIdx = -1
 	a.updateCommandHints()
@@ -2867,7 +2958,10 @@ func (a *App) acceptFileHint() {
 	if !strings.HasSuffix(selected, "/") {
 		value += " "
 	}
+	before := a.captureComposerUndoEntry()
 	a.textarea.SetValue(value)
+	a.reconcileComposerElements(before.Text, a.textarea.Value())
+	a.recordComposerUndo(before)
 	a.textarea.CursorEnd()
 	a.fileHintIdx = -1
 	a.updateCommandHints()
@@ -2923,7 +3017,7 @@ func (a *App) renderCommandHints() string {
 	}
 
 	var sb strings.Builder
-	maxWidth := a.layout.width - 4 // account for border padding
+	maxWidth := a.width - 4 // account for border padding
 
 	// Show scroll indicator at top if not at beginning
 	if winStart > 0 {
@@ -2984,7 +3078,7 @@ func (a *App) renderFileHints() string {
 	}
 
 	var sb strings.Builder
-	maxWidth := a.layout.width - 4
+	maxWidth := a.width - 4
 
 	if winStart > 0 {
 		sb.WriteString(a.styles.Subtle.Render(fmt.Sprintf(" ↑ %d more", winStart)))
@@ -3012,18 +3106,26 @@ func (a *App) renderFileHints() string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
-func (a *App) clearInputAfterSubmit() {
-	a.history = append(a.history, strings.TrimSpace(a.textarea.Value()))
+func (a *App) clearInputAfterSubmit(expanded string) {
+	a.recordComposerHistory(expanded)
 	a.historyIdx = len(a.history)
 	a.draft = ""
-	_ = saveHistoryEntry(strings.TrimSpace(a.textarea.Value()))
+	a.draftElements = nil
+	a.composerUndo = nil
+	persisted := strings.TrimSpace(expandComposerElementsForPersistence(a.textarea.Value(), a.composerElements))
+	if persisted == "" {
+		persisted = strings.TrimSpace(expanded)
+	}
+	_ = saveHistoryEntry(persisted)
 	a.textarea.Reset()
+	a.composerElements = nil
 	a.setEditorPrompt()
 	a.inputMode = InputNormal
 	a.commandHints = nil
 	a.commandHintIdx = -1
 	a.fileHints = nil
 	a.fileHintIdx = -1
+	a.dismissMentionHints()
 	a.updateLayout()
 }
 
@@ -3038,8 +3140,26 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 	if a.state == StateWelcome {
 		a.state = StateChat
 	}
-	a.chat.AppendUser(value)
-	a.clearInputAfterSubmit()
+	display := strings.TrimSpace(a.textarea.Value())
+	if display == "" {
+		display = value
+	}
+	a.chat.AppendUserWithComposer(display, a.composerDisplayElements())
+	a.clearInputAfterSubmit(value)
+	// Runtime thread selection is always available, including while the leader
+	// query is running. Definition-management subcommands remain serialized.
+	if strings.TrimSpace(value) == "/agent" {
+		a.openAgentThreadPicker()
+		return nil
+	}
+	if strings.TrimSpace(value) == "/keybindings" {
+		a.chat.AppendSystem(a.keybindingSummary())
+		return nil
+	}
+	if value == "/queue" || strings.HasPrefix(value, "/queue ") {
+		a.handleQueueSlashCommand(value)
+		return nil
+	}
 	if a.running {
 		a.chat.AppendSystem("Cannot run command while a request is running.")
 		return nil
@@ -3068,6 +3188,10 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			Model:    a.model,
 			Messages: a.engineMessages(),
 			Engine:   a.engine,
+			Extra: map[string]any{
+				"terminal_capabilities": a.terminalCaps.Summary(a.focusState.Status()),
+				"interactive_tui":       true,
+			},
 		}
 		result, err := a.commandRegistry.Dispatch(cmdCtx, value)
 		if err == nil && result != nil {
@@ -3078,6 +3202,20 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			}
 			if result.Action == commands.ActionQuit {
 				a.quitting = true
+				return nil
+			}
+			if result.Action == commands.ActionSuspend {
+				switch {
+				case !a.terminalCaps.SuspendResume:
+					a.chat.AppendSystem("Suspend/resume is unavailable on this terminal or platform.")
+				case a.hasActiveSuspensionWork():
+					a.chat.AppendSystem("Cannot suspend while an Agent or task is active.")
+				default:
+					if result.Output != "" {
+						a.chat.AppendSystem(result.Output)
+					}
+					return tea.Suspend
+				}
 				return nil
 			}
 			switch result.Action {
@@ -3208,6 +3346,8 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 					a.showNotification("Vim mode disabled", NotifyInfo)
 				} else {
 					a.vimModel.Enable()
+					a.vimModel.SetValue(a.textarea.Value())
+					a.vimModel.SetCursor(utf8.RuneCountInString(a.textarea.Value()))
 					a.showNotification("Vim mode enabled (Normal mode)", NotifyInfo)
 				}
 				return nil
@@ -3293,8 +3433,12 @@ func (a *App) sendShellCommand(command string) tea.Cmd {
 	if a.state == StateWelcome {
 		a.state = StateChat
 	}
-	a.chat.AppendUser("!" + command)
-	a.clearInputAfterSubmit()
+	display := strings.TrimSpace(a.textarea.Value())
+	if display == "" {
+		display = command
+	}
+	a.chat.AppendUser("!" + display)
+	a.clearInputAfterSubmit(command)
 	toolID := fmt.Sprintf("shell_%d", time.Now().UnixNano())
 	input := map[string]any{"command": command}
 	inputJSON, _ := jsonPkg.Marshal(input)
@@ -3319,6 +3463,10 @@ func (a *App) sendShellCommand(command string) tea.Cmd {
 }
 
 func (a *App) startEngineRequest(prompt string) tea.Cmd {
+	return a.startEngineRequestWithImages(prompt, nil)
+}
+
+func (a *App) startEngineRequestWithImages(prompt string, images []engine.UserImage) tea.Cmd {
 	if a.engine == nil {
 		a.chat.AppendSystem("No engine configured.")
 		return nil
@@ -3338,7 +3486,12 @@ func (a *App) startEngineRequest(prompt string) tea.Cmd {
 	ctx, cancel := contextPkg.WithCancel(contextPkg.Background())
 	a.cancelFn = cancel
 	return func() tea.Msg {
-		events, _ := a.engine.SubmitMessage(ctx, prompt)
+		var events <-chan engine.QueryEvent
+		if len(images) > 0 {
+			events, _ = a.engine.SubmitMessageWithImages(ctx, prompt, images)
+		} else {
+			events, _ = a.engine.SubmitMessage(ctx, prompt)
+		}
 		return engineStartMsg{events: events, queryID: qid}
 	}
 }
@@ -3348,31 +3501,70 @@ func (a *App) openResumeSelector() tea.Cmd {
 		a.chat.AppendSystem("No engine configured.")
 		return nil
 	}
-	a.state = StateResume
+	a.pushDialog(StateResume)
 	a.resume.Show(a.engine.SessionID())
+	query, generation := a.resume.beginPage(true)
+	return a.loadResumePage(query, generation, true)
+}
+
+func (a *App) loadResumePage(query session.SessionQuery, generation uint64, reset bool) tea.Cmd {
 	eng := a.engine
 	return func() tea.Msg {
-		sessions, err := eng.ListResumableSessions(100)
-		return resumeSessionsLoadedMsg{sessions: sessions, err: err}
+		page, err := eng.ListSessionPage(query)
+		return resumeSessionsLoadedMsg{page: page, generation: generation, reset: reset, err: err}
+	}
+}
+
+func (a *App) applySessionPickerSelection(selection sessionPickerSelection) tea.Cmd {
+	a.invalidateSessionViewSave()
+	_ = a.persistSessionViewState()
+	a.sessionRestorePending = true
+	eng := a.engine
+	return func() tea.Msg {
+		if eng == nil {
+			return resumeSessionActionFinishedMsg{selection: selection, err: fmt.Errorf("no engine configured")}
+		}
+		ctx := contextPkg.Background()
+		if selection.Mode == sessionPickerFork {
+			resumed, forked, err := eng.ForkSessionInfo(ctx, selection.Info)
+			message := resumeSessionActionFinishedMsg{selection: selection, err: err}
+			if resumed != nil {
+				message.resumedID = resumed.SessionID
+				message.count = len(resumed.Messages)
+				message.warnings = append([]string(nil), resumed.Warnings...)
+			}
+			if forked != nil {
+				message.forkedID = forked.NewSessionID
+			}
+			return message
+		}
+		resumed, err := eng.ResumeSessionInfo(ctx, selection.Info)
+		message := resumeSessionActionFinishedMsg{selection: selection, err: err}
+		if resumed != nil {
+			message.resumedID = resumed.SessionID
+			message.count = len(resumed.Messages)
+			message.warnings = append([]string(nil), resumed.Warnings...)
+		}
+		return message
 	}
 }
 
 // openHelpOverlay opens the help modal overlay showing keybindings and commands.
 func (a *App) openHelpOverlay() {
 	a.help.Show(a.commandRegistry)
-	a.state = StateHelp
+	a.pushDialog(StateHelp)
 }
 
 // openCommandPalette opens the searchable command palette overlay (Ctrl+K).
 func (a *App) openCommandPalette() {
 	a.commandPalette.Show(a.commandRegistry)
-	a.state = StateCommandPalette
+	a.pushDialog(StateCommandPalette)
 }
 
 // openMCPSettings opens the MCP servers settings/browser panel.
 func (a *App) openMCPSettings() {
 	a.mcpSettings.Show()
-	a.state = StateMCPSettings
+	a.pushDialog(StateMCPSettings)
 }
 
 // openModelPicker opens the model picker overlay.
@@ -3387,7 +3579,7 @@ func (a *App) openModelPicker() {
 		currentModel = a.engine.GetModelName()
 	}
 	a.modelPicker.Show(registry, currentModel)
-	a.state = StateModelPicker
+	a.pushDialog(StateModelPicker)
 }
 
 // applyModelSelection switches the active model after the user picks one from the overlay.
@@ -3409,7 +3601,7 @@ func (a *App) applyTheme(name string) {
 // openAgentWizard opens the agent creation wizard.
 func (a *App) openAgentWizard() {
 	a.agentWizard.Show()
-	a.state = StateAgentWizard
+	a.pushDialog(StateAgentWizard)
 }
 
 // openAgentWizardEdit opens the agent wizard pre-filled with an existing definition.
@@ -3432,7 +3624,7 @@ func (a *App) openAgentWizardEdit(name string) {
 	}
 	tools := strings.Join(def.Tools, ", ")
 	a.agentWizard.ShowEdit(def.Name, def.WhenToUse, def.Model, def.SystemPrompt, tools)
-	a.state = StateAgentWizard
+	a.pushDialog(StateAgentWizard)
 }
 
 // saveAgentFromWizard persists the wizard result to disk.
@@ -3514,17 +3706,50 @@ func (a *App) openMessageSelector() {
 
 // handleMessageSelectKey processes key events when in message selection mode.
 func (a *App) handleMessageSelectKey(msg tea.KeyMsg) tea.Cmd {
-	selected, dismissed, cmd := a.msgSelector.HandleKey(msg)
+	resolution := a.keybindResolver.ResolveEvent(msg, keybindings.ContextMessageSelector)
+	if resolution.Kind == keybindings.ResolutionChordStarted || resolution.Kind == keybindings.ResolutionChordCancelled {
+		return nil
+	}
+	if resolution.Kind != keybindings.ResolutionMatch {
+		return nil
+	}
+
+	selected, dismissed := false, false
+	switch resolution.Action {
+	case keybindings.ActionMessageSelectorUp:
+		if a.msgSelector.selectedPos > 0 {
+			a.msgSelector.selectedPos--
+		}
+	case keybindings.ActionMessageSelectorDown:
+		if a.msgSelector.selectedPos < len(a.msgSelector.userIndices)-1 {
+			a.msgSelector.selectedPos++
+		}
+	case keybindings.ActionMessageSelectorTop:
+		a.msgSelector.selectedPos = 0
+	case keybindings.ActionMessageSelectorBottom:
+		if len(a.msgSelector.userIndices) > 0 {
+			a.msgSelector.selectedPos = len(a.msgSelector.userIndices) - 1
+		}
+	case keybindings.ActionMessageSelectorSelect:
+		selected = len(a.msgSelector.userIndices) > 0
+	case keybindings.ActionMessageSelectorCancel:
+		a.msgSelector.Close()
+		dismissed = true
+	default:
+		if handled, cmd := a.handleKeyAction(resolution.Action, msg); handled {
+			return cmd
+		}
+	}
 
 	if dismissed {
 		a.state = StateChat
 		a.chat.ResetFollow()
-		return cmd
+		return nil
 	}
 
 	if selected {
 		// Get the selected message content
-		content := a.msgSelector.SelectedContent(a.chat.Items())
+		content, elements := a.msgSelector.selectedComposer(a.chat.Items())
 		selectedIdx := a.msgSelector.SelectedItemIndex()
 		a.msgSelector.Close()
 		a.state = StateChat
@@ -3532,9 +3757,9 @@ func (a *App) handleMessageSelectKey(msg tea.KeyMsg) tea.Cmd {
 		if content != "" {
 			// Truncate engine messages to the point before the selected message.
 			// We need to find the corresponding engine message index.
-			a.truncateAndLoadForRewrite(content, selectedIdx)
+			a.truncateAndLoadForRewrite(content, elements, selectedIdx)
 		}
-		return cmd
+		return nil
 	}
 
 	// Navigation: scroll to keep selected item visible
@@ -3542,12 +3767,16 @@ func (a *App) handleMessageSelectKey(msg tea.KeyMsg) tea.Cmd {
 		a.chat.ScrollToItem(idx)
 	}
 
-	return cmd
+	return nil
 }
 
 // truncateAndLoadForRewrite truncates the conversation at the given chat item
 // index and loads the selected message text into the editor for rewriting.
-func (a *App) truncateAndLoadForRewrite(content string, chatItemIdx int) {
+func (a *App) truncateAndLoadForRewrite(
+	content string,
+	elements []threadComposerElement,
+	chatItemIdx int,
+) {
 	// Find the engine message index corresponding to this chat item.
 	// We count user messages in the engine's message list to find the match.
 	if a.engine != nil {
@@ -3587,6 +3816,7 @@ func (a *App) truncateAndLoadForRewrite(content string, chatItemIdx int) {
 
 	// Load the message content into the editor
 	a.textarea.SetValue(content)
+	a.composerElements = cloneThreadComposerElements(elements)
 	a.textarea.CursorEnd()
 	a.chat.ResetFollow()
 }
@@ -3642,6 +3872,7 @@ func (a *App) reloadChatFromEngine() {
 			}
 		}
 	}
+	a.syncAgentToolTraces()
 	a.chat.ResetFollow()
 }
 
@@ -3704,11 +3935,32 @@ func (a *App) enterExpandView() {
 	if strings.TrimSpace(content) == "" {
 		return // nothing to expand
 	}
+	a.enterExpandContent(content, 0)
+	a.expandConversation = true
+	a.expandRaw = false
+}
+
+func (a *App) enterExpandContent(content string, returnDialog AppState) {
 	a.expandContent = content
 	a.expandLines = strings.Split(a.expandContent, "\n")
 	a.expandOffset = 0
-	a.expandSearch.Close() // reset any previous search
+	a.expandSearch.Close()
+	a.expandReturnDialog = returnDialog
+	a.expandConversation = false
+	a.expandRaw = false
 	a.state = StateExpand
+}
+
+func (a *App) leaveExpandView() {
+	returnDialog := a.expandReturnDialog
+	a.expandReturnDialog = 0
+	a.expandConversation = false
+	a.expandRaw = false
+	a.state = StateChat
+	if returnDialog == StateResume {
+		a.resume.visible = true
+		a.pushDialog(StateResume)
+	}
 }
 
 func (a *App) handleExpandKey(msg tea.KeyMsg) tea.Cmd {
@@ -3721,50 +3973,78 @@ func (a *App) handleExpandKey(msg tea.KeyMsg) tea.Cmd {
 	if maxOffset < 0 {
 		maxOffset = 0
 	}
-	switch {
-	case msg.Type == tea.KeyCtrlF:
-		// Open search within expand view
+	resolution := a.keybindResolver.ResolveEvent(msg, keybindings.ContextTranscript, keybindings.ContextScroll)
+	if resolution.Kind == keybindings.ResolutionChordStarted || resolution.Kind == keybindings.ResolutionChordCancelled {
+		return nil
+	}
+	if resolution.Kind != keybindings.ResolutionMatch {
+		return nil
+	}
+	switch resolution.Action {
+	case keybindings.ActionTranscriptToggleRaw:
+		a.toggleExpandRawProjection()
+		return nil
+	case keybindings.ActionTranscriptSearch:
 		a.expandSearch.Show()
 		a.expandSearch.UpdateMatches(a.expandLines)
 		return nil
-	case msg.String() == "esc" || msg.Type == tea.KeyCtrlO:
-		a.state = StateChat
+	case keybindings.ActionTranscriptExit:
+		a.leaveExpandView()
 		return nil
-	case msg.String() == "q":
-		a.state = StateChat
-		return nil
-	case msg.String() == "up" || msg.String() == "k":
+	case keybindings.ActionScrollLineUp:
 		a.expandOffset--
 		if a.expandOffset < 0 {
 			a.expandOffset = 0
 		}
 		return nil
-	case msg.String() == "down" || msg.String() == "j":
+	case keybindings.ActionScrollLineDown:
 		a.expandOffset++
 		if a.expandOffset > maxOffset {
 			a.expandOffset = maxOffset
 		}
 		return nil
-	case key.Matches(msg, a.keyMap.PageUp):
+	case keybindings.ActionScrollPageUp, keybindings.ActionScrollHalfUp:
 		a.expandOffset -= a.height - 2
 		if a.expandOffset < 0 {
 			a.expandOffset = 0
 		}
 		return nil
-	case key.Matches(msg, a.keyMap.PageDown):
+	case keybindings.ActionScrollPageDown, keybindings.ActionScrollHalfDown:
 		a.expandOffset += a.height - 2
 		if a.expandOffset > maxOffset {
 			a.expandOffset = maxOffset
 		}
 		return nil
-	case key.Matches(msg, a.keyMap.Home):
+	case keybindings.ActionScrollTop:
 		a.expandOffset = 0
 		return nil
-	case key.Matches(msg, a.keyMap.End):
+	case keybindings.ActionScrollBottom:
 		a.expandOffset = maxOffset
 		return nil
+	default:
+		if handled, cmd := a.handleKeyAction(resolution.Action, msg); handled {
+			return cmd
+		}
 	}
 	return nil
+}
+
+func (a *App) toggleExpandRawProjection() {
+	if !a.expandConversation {
+		return
+	}
+	a.expandRaw = !a.expandRaw
+	if a.expandRaw {
+		a.expandContent = a.chat.RenderAllRaw(a.width)
+	} else {
+		a.expandContent = a.chat.RenderAllExpanded(a.width)
+	}
+	a.expandLines = strings.Split(a.expandContent, "\n")
+	maxOffset := max(0, len(a.expandLines)-max(1, a.height-2))
+	a.expandOffset = min(a.expandOffset, maxOffset)
+	if a.expandSearch.Visible() {
+		a.expandSearch.UpdateMatches(a.expandLines)
+	}
 }
 
 // handleExpandSearchKey processes key events when the search bar within the
@@ -3866,7 +4146,15 @@ func (a *App) renderExpandView() string {
 			pos = fmt.Sprintf(" %d%% ", pct)
 		}
 	}
-	statusHint := "  ↑/↓ scroll • PgUp/PgDn page • Ctrl+F search • Esc exit"
+	projection := "EXPANDED"
+	projectionHint := ""
+	if a.expandConversation {
+		projectionHint = " • R raw/expanded"
+		if a.expandRaw {
+			projection = "RAW"
+		}
+	}
+	statusHint := "  [" + projection + "] ↑/↓ scroll • PgUp/PgDn page • Ctrl+F search" + projectionHint + " • Esc exit"
 	if a.expandSearch.Visible() {
 		statusHint = "  ↑/↓ scroll • PgUp/PgDn page • Esc close search"
 	}
@@ -3886,13 +4174,53 @@ func (a *App) renderExpandView() string {
 // --- Task Panel ---
 
 func (a *App) enterBackgroundTasks() {
+	if agentID, ok := a.chat.LatestAgentTraceTarget(); ok && a.backgroundTasks.ShowAgent(agentID) {
+		a.backgroundTasks.detailTab = a.threadDetailTab
+		a.backgroundTasks.rebuildAgentDetailLines()
+		a.pushDialog(StateBackgroundTasks)
+		return
+	}
 	a.backgroundTasks.Show()
-	a.state = StateBackgroundTasks
+	a.pushDialog(StateBackgroundTasks)
+}
+
+func (a *App) openAgentDetail(agentID string) {
+	if a.backgroundTasks.ShowAgent(agentID) {
+		a.backgroundTasks.detailTab = a.threadDetailTab
+		a.backgroundTasks.rebuildAgentDetailLines()
+		a.pushDialog(StateBackgroundTasks)
+		return
+	}
+	a.showToast("Agent detail is no longer available")
+}
+
+func (a *App) syncAgentToolTraces() bool {
+	if a == nil || a.agentTraceProvider == nil || a.chat == nil {
+		return false
+	}
+	active := false
+	for _, snapshot := range a.agentTraceProvider() {
+		trace := agentToolTraceFromSnapshot(snapshot)
+		a.chat.UpdateAgentToolTrace(snapshot.ParentToolUseID, trace)
+		active = active || trace.active()
+	}
+	return active
+}
+
+func (a *App) ensureSpinnerTick() tea.Cmd {
+	if a == nil || a.spinnerTickScheduled {
+		return nil
+	}
+	a.spinnerTickScheduled = true
+	if a.reducedMotion {
+		return spinnerTickAfter(500 * time.Millisecond)
+	}
+	return spinnerTick()
 }
 
 func (a *App) enterTeams() {
 	a.teamsPanel.Show()
-	a.state = StateTeams
+	a.pushDialog(StateTeams)
 }
 
 func (a *App) enterTaskPanel() {
@@ -3904,15 +4232,18 @@ func (a *App) enterTaskPanel() {
 func (a *App) buildTaskPanelLines() []string {
 	var lines []string
 
-	lines = append(lines, a.styles.Bold.Render("  Task Panel")+" "+a.styles.Subtle.Render("(ctrl+t to close)"))
+	closeKey := a.shortcut(keybindings.ContextTask, keybindings.ActionTaskClose, "ctrl+t")
+	closeHint := ""
+	if closeKey != "" {
+		closeHint = " " + a.styles.Subtle.Render("("+closeKey+" to close)")
+	}
+	lines = append(lines, a.styles.Bold.Render("  Task Panel")+closeHint)
 	lines = append(lines, "")
 
-	// Pull tasks from engine AppState as the task panel's source of truth.
-	// TUI-local activeTasks continue to drive the inline task tree only; the
-	// dedicated Ctrl+T panel intentionally remains a read-only AppState view.
+	// Pull tasks from the shared runtime selector used by every task/Agent view.
 	tasks := make([]engine.AppStateTask, 0)
 	if a.engine != nil {
-		snap := a.engine.AppStateSnapshot()
+		snap := a.taskAgentSnapshot()
 		for _, id := range sortedTaskIDs(snap.Tasks) {
 			tasks = append(tasks, snap.Tasks[id])
 		}
@@ -3964,6 +4295,8 @@ func (a *App) renderTaskPanelEntry(t engine.AppStateTask) []string {
 	switch t.Status {
 	case "running", "in_progress":
 		icon = a.styles.ToolRunning.Render("⠋")
+	case "paused":
+		icon = a.styles.Subtle.Render("Ⅱ")
 	case "completed":
 		icon = a.styles.ToolSuccess.Render("✓")
 	case "failed", "aborted", "killed":
@@ -3996,6 +4329,9 @@ func (a *App) renderTaskPanelEntry(t engine.AppStateTask) []string {
 
 	// Progress details
 	var details []string
+	if t.Status == "paused" {
+		details = append(details, "paused at safe boundary")
+	}
 	if t.Owner != "" {
 		details = append(details, "owner: "+t.Owner)
 	}
@@ -4159,11 +4495,26 @@ func parseTaskPanelNumericID(id string) (int, bool) {
 
 func isActiveTaskPanelStatus(status string) bool {
 	switch strings.TrimSpace(status) {
-	case "running", "in_progress":
+	case "running", "in_progress", "paused":
 		return true
 	default:
 		return false
 	}
+}
+
+func (a *App) hasActiveSuspensionWork() bool {
+	if a == nil {
+		return false
+	}
+	if a.running {
+		return true
+	}
+	for _, task := range a.taskAgentSnapshot().Tasks {
+		if isActiveTaskPanelStatus(task.Status) {
+			return true
+		}
+	}
+	return false
 }
 
 func isPendingTaskPanelStatus(status string) bool {
@@ -4234,44 +4585,55 @@ func (a *App) handleTaskPanelKey(msg tea.KeyMsg) tea.Cmd {
 	if maxOffset < 0 {
 		maxOffset = 0
 	}
-	switch {
-	case msg.String() == "esc" || msg.Type == tea.KeyCtrlT || msg.String() == "q":
+	resolution := a.keybindResolver.ResolveEvent(msg, keybindings.ContextTask, keybindings.ContextScroll)
+	if resolution.Kind == keybindings.ResolutionChordStarted || resolution.Kind == keybindings.ResolutionChordCancelled {
+		return nil
+	}
+	if resolution.Kind != keybindings.ResolutionMatch {
+		return nil
+	}
+	switch resolution.Action {
+	case keybindings.ActionTaskClose:
 		a.state = StateChat
 		return nil
-	case msg.String() == "up" || msg.String() == "k":
+	case keybindings.ActionScrollLineUp:
 		a.taskPanelOffset--
 		if a.taskPanelOffset < 0 {
 			a.taskPanelOffset = 0
 		}
 		return nil
-	case msg.String() == "down" || msg.String() == "j":
+	case keybindings.ActionScrollLineDown:
 		a.taskPanelOffset++
 		if a.taskPanelOffset > maxOffset {
 			a.taskPanelOffset = maxOffset
 		}
 		return nil
-	case key.Matches(msg, a.keyMap.PageUp):
+	case keybindings.ActionScrollPageUp, keybindings.ActionScrollHalfUp:
 		a.taskPanelOffset -= a.height - 2
 		if a.taskPanelOffset < 0 {
 			a.taskPanelOffset = 0
 		}
 		return nil
-	case key.Matches(msg, a.keyMap.PageDown):
+	case keybindings.ActionScrollPageDown, keybindings.ActionScrollHalfDown:
 		a.taskPanelOffset += a.height - 2
 		if a.taskPanelOffset > maxOffset {
 			a.taskPanelOffset = maxOffset
 		}
 		return nil
-	case key.Matches(msg, a.keyMap.Home):
+	case keybindings.ActionScrollTop:
 		a.taskPanelOffset = 0
 		return nil
-	case key.Matches(msg, a.keyMap.End):
+	case keybindings.ActionScrollBottom:
 		a.taskPanelOffset = maxOffset
 		return nil
-	case msg.String() == "r":
+	case keybindings.ActionTaskRefresh:
 		// Refresh task panel content
 		a.taskPanelLines = a.buildTaskPanelLines()
 		return nil
+	default:
+		if handled, cmd := a.handleKeyAction(resolution.Action, msg); handled {
+			return cmd
+		}
 	}
 	return nil
 }
@@ -4307,9 +4669,13 @@ func (a *App) renderTaskPanel() string {
 		pct := (a.taskPanelOffset * 100) / (total - viewHeight)
 		pos = fmt.Sprintf(" %d%% ", pct)
 	}
-	status := a.styles.Subtle.Render(
-		"  ↑/↓ scroll • r refresh • Esc/ctrl+t/q close" + pos,
-	)
+	closeKey := a.shortcut(keybindings.ContextTask, keybindings.ActionTaskClose, "ctrl+t")
+	status := a.styles.Subtle.Render("  " + joinKeyHints(
+		keyHint(a.shortcut(keybindings.ContextTask, keybindings.ActionScrollLineUp, "up"), "up"),
+		keyHint(a.shortcut(keybindings.ContextTask, keybindings.ActionScrollLineDown, "down"), "down"),
+		keyHint(a.shortcut(keybindings.ContextTask, keybindings.ActionTaskRefresh, "r"), "refresh"),
+		keyHint(closeKey, "close"),
+	) + pos)
 
 	return content + "\n" + status
 }
@@ -4345,7 +4711,11 @@ func (a *App) renderGoodbye() string {
 	var sb strings.Builder
 	sb.WriteString(msg)
 	sb.WriteByte('\n')
-	if sid := a.engine.SessionID(); sid != "" {
+	sid := ""
+	if a.engine != nil {
+		sid = a.engine.SessionID()
+	}
+	if sid != "" {
 		hint := fmt.Sprintf("\nResume this session with:\n  eino-agent resume %s\n", sid)
 		sb.WriteString(a.styles.Dim.Render(hint))
 	}

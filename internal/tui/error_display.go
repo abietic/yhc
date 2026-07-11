@@ -206,6 +206,36 @@ func (m *ErrorMessage) Version() uint64 {
 	return m.version
 }
 
+func (m *ErrorMessage) NoSelectPrefix() int { return 0 }
+func (m *ErrorMessage) Selectable() bool    { return true }
+
+func (m *ErrorMessage) RenderRaw(ctx HistoryRenderContext) string {
+	return ansi.Strip(renderErrorEntry(m.entry, true, ctx.Width, ctx.Styles))
+}
+
+func (m *ErrorMessage) RenderExpanded(ctx HistoryRenderContext) string {
+	return renderErrorEntry(m.entry, true, ctx.Width, ctx.Styles)
+}
+
+func (m *ErrorMessage) Expanded() bool { return m.expanded }
+
+func (m *ErrorMessage) ToggleExpanded() bool {
+	m.ToggleExpand()
+	return m.expanded
+}
+
+func (m *ErrorMessage) ExpandedContent() (string, string) {
+	content := m.entry.Message
+	if m.entry.Details != "" {
+		content += "\n\n" + m.entry.Details
+	}
+	return m.entry.Title, content
+}
+
+func (m *ErrorMessage) RenderTranscript(ctx HistoryRenderContext) string {
+	return m.RenderRaw(ctx)
+}
+
 // --- Panel rendering (for /errors overlay) ---
 
 // ShowPanel opens the error history panel.
@@ -380,7 +410,7 @@ func renderErrorEntry(entry ErrorEntry, expanded bool, width int, styles Styles)
 				lines = append(lines, "      "+styles.Subtle.Render(dl))
 			}
 		} else {
-			lines = append(lines, "    "+styles.Subtle.Render("\u25b6 Details (ctrl+o to expand)")) // ▶
+			lines = append(lines, "    "+styles.Subtle.Render("\u25b6 Details (expand for details)")) // ▶
 		}
 	}
 

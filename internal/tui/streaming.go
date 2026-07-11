@@ -356,6 +356,17 @@ func (m *StreamingMessage) Version() uint64 {
 	return m.version
 }
 
+func (m *StreamingMessage) NoSelectPrefix() int { return 0 }
+func (m *StreamingMessage) Selectable() bool    { return true }
+
+func (m *StreamingMessage) RenderRaw(HistoryRenderContext) string {
+	return m.content
+}
+
+func (m *StreamingMessage) RenderTranscript(HistoryRenderContext) string {
+	return m.content
+}
+
 // --- Integration helpers for ChatView ---
 
 // RenderAssistantWithCursor augments an existing assistant message render

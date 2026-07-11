@@ -9,21 +9,35 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/transcript"
 )
 
 type ResumeDialog struct {
-	visible       bool
-	loading       bool
-	err           string
-	query         string
-	selected      int
-	sessions      []session.SessionInfo
-	filtered      []session.SessionInfo
-	currentID     string
-	styles        Styles
-	branchFilter  bool   // Ctrl+B toggle: filter to current git branch
-	currentBranch string // cached current git branch name
+	visible           bool
+	loading           bool
+	loadingMore       bool
+	err               string
+	query             string
+	selected          int
+	selectionKey      string
+	sessions          []session.SessionInfo
+	filtered          []session.SessionInfo
+	seen              map[string]int
+	currentID         string
+	styles            Styles
+	branchFilter      bool   // Ctrl+B toggle: filter to current git branch
+	currentBranch     string // cached current git branch name
+	scope             session.SessionScope
+	sort              session.SortOrder
+	nextCursor        string
+	hasMore           bool
+	generation        uint64
+	paged             bool
+	mode              sessionPickerMode
+	previews          map[string]sessionPreviewState
+	transcriptLoading bool
 }
 
 func NewResumeDialog(styles Styles) *ResumeDialog { return &ResumeDialog{styles: styles} }
@@ -32,12 +46,21 @@ func (d *ResumeDialog) Show(currentID string) {
 	d.visible, d.loading = true, true
 	d.err, d.query, d.currentID = "", "", currentID
 	d.selected, d.sessions, d.filtered = 0, nil, nil
+	d.selectionKey, d.nextCursor = "", ""
+	d.seen = make(map[string]int)
+	d.loadingMore, d.hasMore = false, false
 	d.branchFilter = false
 	d.currentBranch = detectGitBranch()
+	d.scope = session.SessionScopeRepository
+	d.sort = session.SortNewestFirst
+	d.mode = sessionPickerResume
+	d.previews = make(map[string]sessionPreviewState)
+	d.transcriptLoading = false
 }
 
 func (d *ResumeDialog) SetSessions(sessions []session.SessionInfo, err error) {
 	d.loading = false
+	d.paged = false
 	if err != nil {
 		d.err = err.Error()
 		return
@@ -46,17 +69,90 @@ func (d *ResumeDialog) SetSessions(sessions []session.SessionInfo, err error) {
 	d.applyFilter()
 }
 
+func (d *ResumeDialog) beginPage(reset bool) (session.SessionQuery, uint64) {
+	d.paged = true
+	if reset {
+		d.generation++
+		d.loading = true
+		d.loadingMore = false
+		d.err = ""
+		d.sessions = nil
+		d.filtered = nil
+		d.seen = make(map[string]int)
+		d.nextCursor = ""
+		d.hasMore = false
+	} else {
+		if d.loading || d.loadingMore || !d.hasMore || d.nextCursor == "" {
+			return session.SessionQuery{}, 0
+		}
+		d.loadingMore = true
+	}
+	filter := session.ListFilter{Search: strings.TrimSpace(d.query)}
+	if d.branchFilter && d.currentBranch != "" {
+		filter.GitBranch = d.currentBranch
+	}
+	return session.SessionQuery{
+		Scope:  d.scope,
+		Sort:   d.sort,
+		Filter: filter,
+		Limit:  25,
+		Cursor: d.nextCursor,
+	}, d.generation
+}
+
+func (d *ResumeDialog) SetPage(page *session.SessionPage, generation uint64, reset bool, err error) {
+	if generation != d.generation {
+		return
+	}
+	d.loading, d.loadingMore = false, false
+	if err != nil {
+		d.err = err.Error()
+		return
+	}
+	d.err = ""
+	if reset {
+		d.sessions = nil
+		d.filtered = nil
+		d.seen = make(map[string]int)
+	}
+	if page == nil {
+		d.nextCursor, d.hasMore = "", false
+		d.applyFilter()
+		return
+	}
+	for _, info := range page.Sessions {
+		key := info.StableKey()
+		if index, ok := d.seen[key]; ok {
+			d.sessions[index] = info
+			continue
+		}
+		d.seen[key] = len(d.sessions)
+		d.sessions = append(d.sessions, info)
+	}
+	d.nextCursor, d.hasMore = page.NextCursor, page.HasMore
+	d.applyFilter()
+	if d.selectionKey != "" {
+		for index := range d.filtered {
+			if d.filtered[index].StableKey() == d.selectionKey {
+				d.selected = index
+				break
+			}
+		}
+	}
+}
+
 func (d *ResumeDialog) Close() { d.visible = false }
 
-func (d *ResumeDialog) HandleKey(msg tea.KeyMsg) (string, bool, tea.Cmd) {
+func (d *ResumeDialog) handleKey(msg tea.KeyMsg) (sessionPickerSelection, bool, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "ctrl+c":
 		d.Close()
-		return "", true, nil
+		return sessionPickerSelection{}, true, nil
 	}
-	if d.loading {
-		return "", false, nil
+	if d.transcriptLoading {
+		return sessionPickerSelection{}, false, nil
 	}
+	var command tea.Cmd
 	switch msg.String() {
 	case "up", "k":
 		if len(d.filtered) > 0 {
@@ -64,39 +160,71 @@ func (d *ResumeDialog) HandleKey(msg tea.KeyMsg) (string, bool, tea.Cmd) {
 			if d.selected < 0 {
 				d.selected = len(d.filtered) - 1
 			}
+			d.captureSelection()
 		}
+		command = d.previewRequest()
 	case "down", "j":
 		if len(d.filtered) > 0 {
 			d.selected = (d.selected + 1) % len(d.filtered)
+			d.captureSelection()
 		}
+		command = tea.Batch(d.maybeLoadMore(), d.previewRequest())
 	case "pgup":
 		d.move(-8)
+		command = d.previewRequest()
 	case "pgdown":
 		d.move(8)
+		command = tea.Batch(d.maybeLoadMore(), d.previewRequest())
+	case "ctrl+f":
+		if d.mode == sessionPickerResume {
+			d.mode = sessionPickerFork
+		} else {
+			d.mode = sessionPickerResume
+		}
+	case "ctrl+t":
+		command = d.transcriptRequest()
+	case "tab":
+		d.scope = nextSessionScope(d.scope)
+		command = d.resetQueryAfter(0)
+	case "ctrl+s":
+		d.sort = nextSessionSort(d.sort)
+		command = d.resetQueryAfter(0)
 	case "ctrl+b":
 		if d.currentBranch != "" {
 			d.branchFilter = !d.branchFilter
-			d.applyFilter()
+			if d.paged {
+				command = d.resetQueryAfter(0)
+			} else {
+				d.applyFilter()
+			}
 		}
 	case "enter":
 		if d.selected >= 0 && d.selected < len(d.filtered) {
-			id := d.filtered[d.selected].SessionID
+			selection := sessionPickerSelection{Mode: d.mode, Info: d.filtered[d.selected]}
 			d.Close()
-			return id, true, nil
+			return selection, true, nil
 		}
 	case "backspace":
 		if d.query != "" {
 			runes := []rune(d.query)
 			d.query = string(runes[:len(runes)-1])
-			d.applyFilter()
+			if d.paged {
+				command = d.resetQueryAfter(120 * time.Millisecond)
+			} else {
+				d.applyFilter()
+			}
 		}
 	default:
 		if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
 			d.query += string(msg.Runes)
-			d.applyFilter()
+			if d.paged {
+				command = d.resetQueryAfter(120 * time.Millisecond)
+			} else {
+				d.applyFilter()
+			}
 		}
 	}
-	return "", false, nil
+	return sessionPickerSelection{}, false, command
 }
 
 func (d *ResumeDialog) move(delta int) {
@@ -108,6 +236,105 @@ func (d *ResumeDialog) move(delta int) {
 		d.selected = 0
 	} else if d.selected >= len(d.filtered) {
 		d.selected = len(d.filtered) - 1
+	}
+	d.captureSelection()
+}
+
+func (d *ResumeDialog) captureSelection() {
+	if d.selected >= 0 && d.selected < len(d.filtered) {
+		d.selectionKey = d.filtered[d.selected].StableKey()
+	}
+}
+
+func (d *ResumeDialog) resetQueryAfter(delay time.Duration) tea.Cmd {
+	query, generation := d.beginPage(true)
+	return tea.Tick(delay, func(time.Time) tea.Msg {
+		return resumeSessionPageRequestMsg{query: query, generation: generation, reset: true}
+	})
+}
+
+func (d *ResumeDialog) maybeLoadMore() tea.Cmd {
+	if len(d.filtered) == 0 || d.selected < len(d.filtered)-3 {
+		return nil
+	}
+	query, generation := d.beginPage(false)
+	if generation == 0 {
+		return nil
+	}
+	return func() tea.Msg {
+		return resumeSessionPageRequestMsg{query: query, generation: generation}
+	}
+}
+
+func (d *ResumeDialog) previewRequest() tea.Cmd {
+	if d.selected < 0 || d.selected >= len(d.filtered) {
+		return nil
+	}
+	info := d.filtered[d.selected]
+	key := info.StableKey()
+	if key == "" {
+		return nil
+	}
+	if _, exists := d.previews[key]; exists {
+		return nil
+	}
+	d.previews[key] = sessionPreviewState{loading: true}
+	generation := d.generation
+	return func() tea.Msg {
+		return resumeSessionPreviewRequestMsg{info: info, key: key, generation: generation}
+	}
+}
+
+func (d *ResumeDialog) SetPreview(key string, generation uint64, result *transcript.RecentResult, err error) {
+	if generation != d.generation || key == "" {
+		return
+	}
+	state := sessionPreviewState{}
+	if err != nil {
+		state.err = err.Error()
+	} else if result != nil {
+		state.messages = append([]*schema.Message(nil), result.Messages...)
+		state.truncated = result.Truncated
+		state.corruptions = result.Corruptions
+	}
+	d.previews[key] = state
+}
+
+func (d *ResumeDialog) transcriptRequest() tea.Cmd {
+	if d.selected < 0 || d.selected >= len(d.filtered) {
+		return nil
+	}
+	info := d.filtered[d.selected]
+	key := info.StableKey()
+	if key == "" {
+		return nil
+	}
+	d.transcriptLoading = true
+	generation := d.generation
+	return func() tea.Msg {
+		return resumeSessionTranscriptRequestMsg{info: info, key: key, generation: generation}
+	}
+}
+
+func nextSessionScope(scope session.SessionScope) session.SessionScope {
+	switch scope {
+	case session.SessionScopeCWD:
+		return session.SessionScopeRepository
+	case session.SessionScopeRepository:
+		return session.SessionScopeAll
+	default:
+		return session.SessionScopeCWD
+	}
+}
+
+func nextSessionSort(order session.SortOrder) session.SortOrder {
+	switch order {
+	case session.SortNewestFirst:
+		return session.SortOldestFirst
+	case session.SortOldestFirst:
+		return session.SortMostMessages
+	default:
+		return session.SortNewestFirst
 	}
 }
 
@@ -160,7 +387,9 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 		maxEntries = 3
 	}
 	lines := []string{d.renderDialogTitle(), d.styles.Subtle.Render("Search: ") + d.query + "█", strings.Repeat("─", dialogWidth-4)}
-	if d.loading {
+	if d.transcriptLoading {
+		lines = append(lines, "Loading full transcript...")
+	} else if d.loading {
 		lines = append(lines, "Loading saved sessions...")
 	} else if d.err != "" {
 		lines = append(lines, d.styles.Error.Render("Unable to list sessions: "+d.err))
@@ -221,13 +450,20 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 				lines = append(lines, previewLine)
 			}
 		}
+		if d.loadingMore {
+			lines = append(lines, d.styles.Subtle.Render("  Loading more sessions..."))
+		}
 	}
-	helpText := "↑/↓ navigate  type to filter  Ctrl+B branch filter  Enter resume  Esc cancel"
+	helpText := "↑/↓ navigate  type filter  Tab scope  Ctrl+F mode  Ctrl+T transcript  Enter"
 	// Session detail panel: show metadata for the focused session
 	if !d.loading && d.err == "" && d.selected >= 0 && d.selected < len(d.filtered) {
 		lines = append(lines, strings.Repeat("─", dialogWidth-4))
 		detailLines := d.renderSessionDetail(d.filtered[d.selected], dialogWidth)
 		lines = append(lines, detailLines...)
+		key := d.filtered[d.selected].StableKey()
+		if preview, ok := d.previews[key]; ok {
+			lines = append(lines, renderSessionPreviewLines(preview, dialogWidth)...)
+		}
 	}
 	lines = append(lines, strings.Repeat("─", dialogWidth-4), d.styles.DialogHelp.Render(helpText))
 	dialog := d.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(lines, "\n"))
@@ -295,11 +531,27 @@ func truncateRunes(value string, limit int) string {
 
 // renderDialogTitle shows the title with an optional branch filter indicator.
 func (d *ResumeDialog) renderDialogTitle() string {
-	title := d.styles.DialogTitle.Render("Resume a session")
+	action := "Resume"
+	if d.mode == sessionPickerFork {
+		action = "Fork"
+	}
+	title := d.styles.DialogTitle.Render(action+" a session") + "  " +
+		d.styles.Subtle.Render(string(d.scope)+" · "+sessionSortLabel(d.sort))
 	if d.branchFilter && d.currentBranch != "" {
 		title += "  " + d.styles.Subtle.Render("⎇ "+d.currentBranch)
 	}
 	return title
+}
+
+func sessionSortLabel(order session.SortOrder) string {
+	switch order {
+	case session.SortOldestFirst:
+		return "oldest"
+	case session.SortMostMessages:
+		return "largest"
+	default:
+		return "recent"
+	}
 }
 
 // renderSessionDetail renders a compact detail panel for the focused session.
@@ -340,8 +592,35 @@ func (d *ResumeDialog) renderSessionDetail(info session.SessionInfo, _ int) []st
 	if info.Tag != "" {
 		row2Parts = append(row2Parts, d.styles.Subtle.Render("#")+info.Tag)
 	}
+	if info.Model != "" {
+		model := info.Model
+		if info.Provider != "" {
+			model = info.Provider + ":" + model
+		}
+		row2Parts = append(row2Parts, d.styles.Subtle.Render("Model: ")+model)
+	}
 	if len(row2Parts) > 0 {
 		details = append(details, "  "+strings.Join(row2Parts, "  "))
+	}
+
+	var lineage []string
+	if info.ParentSessionID != "" {
+		lineage = append(lineage, "parent "+truncateRunes(info.ParentSessionID, 12))
+	}
+	if info.AgentID != "" {
+		agent := firstNonEmptyString(info.AgentName, info.AgentRole, info.AgentID)
+		lineage = append(lineage, "agent "+truncateRunes(agent, 20))
+	}
+	if info.Status != "" {
+		lineage = append(lineage, "status "+info.Status)
+	}
+	if info.WorktreeBranch != "" {
+		lineage = append(lineage, "worktree "+info.WorktreeBranch)
+	} else if info.WorktreePath != "" {
+		lineage = append(lineage, "worktree "+info.WorktreePath)
+	}
+	if len(lineage) > 0 {
+		details = append(details, "  "+d.styles.Subtle.Render(strings.Join(lineage, "  ")))
 	}
 
 	// Row 3: file size as rough message count indicator

@@ -23,7 +23,7 @@ var bypassConfirmOptions = []struct {
 // Called when the user attempts to enter bypass mode via shift+tab or /bypass.
 func (a *App) showBypassConfirm() {
 	a.bypassConfirmIdx = 0 // default to "No, go back" (safe default)
-	a.state = StateBypassConfirm
+	a.pushDialog(StateBypassConfirm)
 }
 
 // handleBypassConfirmKey processes key events while the bypass confirmation
@@ -55,7 +55,7 @@ func (a *App) handleBypassConfirmKey(msg tea.KeyMsg) tea.Cmd {
 
 	case "esc", "n":
 		// Cancel — return to previous mode without changes
-		a.state = StateChat
+		a.popDialog(StateBypassConfirm)
 		a.chat.AppendSystem("bypass mode canceled")
 		return nil
 
@@ -71,12 +71,12 @@ func (a *App) handleBypassConfirmKey(msg tea.KeyMsg) tea.Cmd {
 // resolveBypassConfirm applies the user's selection from the bypass confirm dialog.
 func (a *App) resolveBypassConfirm() tea.Cmd {
 	if a.bypassConfirmIdx < 0 || a.bypassConfirmIdx >= len(bypassConfirmOptions) {
-		a.state = StateChat
+		a.popDialog(StateBypassConfirm)
 		return nil
 	}
 
 	selected := bypassConfirmOptions[a.bypassConfirmIdx]
-	a.state = StateChat
+	a.popDialog(StateBypassConfirm)
 
 	switch selected.value {
 	case "accept":

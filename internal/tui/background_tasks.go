@@ -6,7 +6,9 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	xansi "github.com/charmbracelet/x/ansi"
 
+	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -36,6 +38,16 @@ type BackgroundTasksPanel struct {
 	outputLines  []string
 	outputOffset int
 	outputTitle  string // title for the output view (task description)
+	detail       engine.AgentDetailSnapshot
+	detailAgent  string
+	detailTab    agentDetailTab
+	detailLoaded bool
+	detailWidth  int
+	control      agentDetailControl
+
+	snapshotProvider func() engine.AppStateSnapshot
+	detailProvider   func(string) (engine.AgentDetailSnapshot, bool)
+	snapshotRevision uint64
 }
 
 // bgTaskItem represents a single task entry in the panel list.
@@ -62,7 +74,34 @@ type bgTaskItem struct {
 
 // NewBackgroundTasksPanel creates a new background tasks panel.
 func NewBackgroundTasksPanel(styles Styles) *BackgroundTasksPanel {
-	return &BackgroundTasksPanel{styles: styles}
+	return &BackgroundTasksPanel{styles: styles, control: newAgentDetailControl()}
+}
+
+// SetSnapshotProvider installs the canonical engine task/Agent selector.
+// A nil provider retains the bounded legacy fallback for standalone use.
+func (p *BackgroundTasksPanel) SetSnapshotProvider(provider func() engine.AppStateSnapshot) {
+	p.snapshotProvider = provider
+}
+
+// SetDetailProvider installs the engine-owned Agent detail reader.
+func (p *BackgroundTasksPanel) SetDetailProvider(provider func(string) (engine.AgentDetailSnapshot, bool)) {
+	p.detailProvider = provider
+}
+
+// SetControlProviders installs engine-scoped send/resume and abort actions.
+func (p *BackgroundTasksPanel) SetControlProviders(
+	send func(string, string) (engine.AgentMessageResult, error),
+	abort func(string) error,
+) {
+	p.control.setProviders(send, abort)
+}
+
+// SetSteeringProviders installs safe-boundary pause and resume actions.
+func (p *BackgroundTasksPanel) SetSteeringProviders(
+	pause func(string) error,
+	resume func(string) error,
+) {
+	p.control.setSteeringProviders(pause, resume)
 }
 
 // Show makes the panel visible and refreshes task data.
@@ -73,12 +112,33 @@ func (p *BackgroundTasksPanel) Show() {
 	p.offset = 0
 	p.outputLines = nil
 	p.outputOffset = 0
+	p.detail = engine.AgentDetailSnapshot{}
+	p.detailAgent = ""
+	p.detailTab = agentDetailOverview
+	p.detailLoaded = false
+	p.control.reset()
 	p.Refresh()
+}
+
+// ShowAgent opens one canonical Agent detail directly. Esc returns to the
+// background list, preserving Ctrl+B as the broader task entrypoint.
+func (p *BackgroundTasksPanel) ShowAgent(agentID string) bool {
+	p.Show()
+	for i, item := range p.items {
+		if item.kind == "agent" && item.id == agentID {
+			p.cursor = i
+			p.enterOutputView()
+			return true
+		}
+	}
+	p.Close()
+	return false
 }
 
 // Close hides the panel.
 func (p *BackgroundTasksPanel) Close() {
 	p.visible = false
+	p.control.reset()
 }
 
 // Visible returns whether the panel is currently shown.
@@ -88,7 +148,13 @@ func (p *BackgroundTasksPanel) Visible() bool {
 
 // Refresh reloads task data from the runtime snapshot.
 func (p *BackgroundTasksPanel) Refresh() {
-	snapshot := tools.RuntimeTaskSnapshotCurrent()
+	var snapshot engine.AppStateSnapshot
+	if p.snapshotProvider != nil {
+		snapshot = p.snapshotProvider()
+	} else {
+		snapshot = engine.SelectTaskAgentSnapshot(engine.RuntimeSnapshot{}, engine.AppStateSnapshot{}, tools.RuntimeTaskSnapshotCurrent())
+	}
+	p.snapshotRevision = snapshot.Revision
 	p.items = p.buildItems(snapshot)
 
 	// Clamp cursor
@@ -98,15 +164,34 @@ func (p *BackgroundTasksPanel) Refresh() {
 	if p.cursor < 0 {
 		p.cursor = 0
 	}
+	if p.subView == bgTaskViewOutput && p.detailAgent != "" {
+		p.refreshAgentDetail(false)
+	}
 }
 
 // HandleKey processes key events for the background tasks panel.
 // Returns true if the panel was dismissed (should return to StateChat).
 func (p *BackgroundTasksPanel) HandleKey(msg tea.KeyMsg, viewHeight int) (dismissed bool) {
-	if p.subView == bgTaskViewOutput {
-		return p.handleOutputKey(msg, viewHeight)
+	dismissed, _ = p.HandleKeyWithCmd(msg, viewHeight)
+	return dismissed
+}
+
+// HandleKeyWithCmd preserves text-input cursor commands for the App event loop.
+func (p *BackgroundTasksPanel) HandleKeyWithCmd(msg tea.KeyMsg, viewHeight int) (dismissed bool, cmd tea.Cmd) {
+	if p.subView == bgTaskViewOutput && p.detailAgent != "" {
+		handled, changed, controlCmd := p.control.handleKey(p.detailAgent, p.detail.Agent.Status, p.detail.SteeringState, msg)
+		if handled {
+			if changed {
+				p.refreshAgentDetail(true)
+			}
+			return false, controlCmd
+		}
 	}
-	return p.handleListKey(msg, viewHeight)
+	if p.subView == bgTaskViewOutput {
+		p.handleOutputKey(msg, viewHeight)
+		return false, nil
+	}
+	return p.handleListKey(msg, viewHeight), nil
 }
 
 func (p *BackgroundTasksPanel) handleListKey(msg tea.KeyMsg, viewHeight int) bool {
@@ -186,7 +271,7 @@ func (p *BackgroundTasksPanel) handleListKey(msg tea.KeyMsg, viewHeight int) boo
 	return false
 }
 
-func (p *BackgroundTasksPanel) handleOutputKey(msg tea.KeyMsg, viewHeight int) bool {
+func (p *BackgroundTasksPanel) handleOutputKey(msg tea.KeyMsg, viewHeight int) {
 	maxLines := viewHeight - 8
 	if maxLines < 3 {
 		maxLines = 3
@@ -201,46 +286,69 @@ func (p *BackgroundTasksPanel) handleOutputKey(msg tea.KeyMsg, viewHeight int) b
 		p.subView = bgTaskViewList
 		p.outputLines = nil
 		p.outputOffset = 0
-		return false
+		p.detailAgent = ""
+		p.detailLoaded = false
+		p.control.reset()
+		return
+
+	case "left", "h", "shift+tab":
+		if p.detailAgent != "" {
+			p.detailTab = p.detailTab.previous()
+			p.outputOffset = 0
+			p.rebuildAgentDetailLines()
+		}
+		return
+
+	case "right", "l", "tab":
+		if p.detailAgent != "" {
+			p.detailTab = p.detailTab.next()
+			p.outputOffset = 0
+			p.rebuildAgentDetailLines()
+		}
+		return
+
+	case "r":
+		if p.detailAgent != "" {
+			p.refreshAgentDetail(true)
+		}
+		return
 
 	case "up", "k":
 		p.outputOffset--
 		if p.outputOffset < 0 {
 			p.outputOffset = 0
 		}
-		return false
+		return
 
 	case "down", "j":
 		p.outputOffset++
 		if p.outputOffset > maxOffset {
 			p.outputOffset = maxOffset
 		}
-		return false
+		return
 
 	case "pgup":
 		p.outputOffset -= maxLines
 		if p.outputOffset < 0 {
 			p.outputOffset = 0
 		}
-		return false
+		return
 
 	case "pgdown":
 		p.outputOffset += maxLines
 		if p.outputOffset > maxOffset {
 			p.outputOffset = maxOffset
 		}
-		return false
+		return
 
 	case "home", "g":
 		p.outputOffset = 0
-		return false
+		return
 
 	case "end", "G":
 		p.outputOffset = maxOffset
-		return false
+		return
 	}
-
-	return false
 }
 
 func (p *BackgroundTasksPanel) adjustListScroll(maxVisible int) {
@@ -254,6 +362,7 @@ func (p *BackgroundTasksPanel) adjustListScroll(maxVisible int) {
 
 func (p *BackgroundTasksPanel) enterOutputView() {
 	item := p.items[p.cursor]
+	p.control.reset()
 	p.subView = bgTaskViewOutput
 	p.outputOffset = 0
 	p.outputTitle = item.description
@@ -261,41 +370,75 @@ func (p *BackgroundTasksPanel) enterOutputView() {
 		p.outputTitle = fmt.Sprintf("Task %s", item.id)
 	}
 
+	p.detailAgent = ""
+	p.detailLoaded = false
+	p.detailTab = agentDetailOverview
 	// Get output based on task kind
 	var output string
 	if item.kind == "agent" {
-		// Try to get agent output from runner
-		if tools.DefaultAgentRunner != nil {
-			snapshot, ok := tools.DefaultAgentRunner.GetAgentSnapshot(item.id)
-			if ok && snapshot.Progress.Summary != "" {
-				output = snapshot.Progress.Summary
-			}
-		}
-		if output == "" && item.summary != "" {
-			output = item.summary
-		}
-		if output == "" {
-			output = fmt.Sprintf("Agent %s — Status: %s", item.id, item.status)
-			if item.toolUseCount > 0 {
-				output += fmt.Sprintf("\nTool uses: %d", item.toolUseCount)
-			}
-			if item.tokenCount > 0 {
-				output += fmt.Sprintf("\nTokens: %d", item.tokenCount)
-			}
-			if item.lastToolName != "" {
-				output += fmt.Sprintf("\nLast tool: %s", item.lastToolName)
-			}
-		}
-	} else {
-		// Local task — use Output field
-		if item.output != "" {
-			output = item.output
+		p.detailAgent = item.id
+		if p.detailProvider != nil {
+			p.refreshAgentDetail(true)
 		} else {
-			output = fmt.Sprintf("Task %s — Status: %s\nNo output available.", item.id, item.status)
+			p.detail = engine.AgentDetailSnapshot{
+				Revision: p.snapshotRevision,
+				Storage:  "compatibility",
+				Agent: engine.RuntimeAgentSnapshot{
+					AgentID:     item.id,
+					Task:        item.description,
+					Description: item.description,
+					Status:      item.status,
+					StartedAt:   item.startedAt,
+					CompletedAt: item.completedAt,
+					Progress: engine.RuntimeAgentProgressSnapshot{
+						ToolUses:     item.toolUseCount,
+						TotalTokens:  item.tokenCount,
+						LastToolName: item.lastToolName,
+						Summary:      item.summary,
+					},
+				},
+			}
+			p.detailLoaded = true
+			p.rebuildAgentDetailLines()
 		}
+		return
+	}
+	// Local task — use Output field.
+	if item.output != "" {
+		output = item.output
+	} else {
+		output = fmt.Sprintf("Task %s — Status: %s\nNo output available.", item.id, item.status)
 	}
 
 	p.outputLines = strings.Split(output, "\n")
+}
+
+func (p *BackgroundTasksPanel) refreshAgentDetail(force bool) {
+	if p.detailAgent == "" || p.detailProvider == nil {
+		return
+	}
+	if !force && p.detailLoaded && p.detail.Revision == p.snapshotRevision {
+		return
+	}
+	detail, ok := p.detailProvider(p.detailAgent)
+	if !ok {
+		p.detail = engine.AgentDetailSnapshot{Revision: p.snapshotRevision, LoadError: "Agent detail is no longer available"}
+	} else {
+		p.detail = detail
+	}
+	p.detailLoaded = true
+	p.rebuildAgentDetailLines()
+}
+
+func (p *BackgroundTasksPanel) rebuildAgentDetailLines() {
+	if p.detailAgent == "" {
+		return
+	}
+	width := p.detailWidth
+	if width <= 0 {
+		width = 68
+	}
+	p.outputLines = buildAgentDetailLines(p.detail, p.detailTab, width, time.Now())
 }
 
 func (p *BackgroundTasksPanel) stopSelectedTask() {
@@ -334,13 +477,7 @@ func (p *BackgroundTasksPanel) Overlay(base string, width, height int) string {
 	// Refresh items on every render for live updates
 	p.Refresh()
 
-	dialogWidth := width - 6
-	if dialogWidth > 80 {
-		dialogWidth = 80
-	}
-	if dialogWidth < 44 {
-		dialogWidth = 44
-	}
+	dialogWidth := agentPanelDialogWidth(width)
 
 	var dialog string
 	if p.subView == bgTaskViewOutput {
@@ -416,6 +553,14 @@ func (p *BackgroundTasksPanel) renderListView(dialogWidth, height int) string {
 
 func (p *BackgroundTasksPanel) renderOutputView(dialogWidth, height int) string {
 	maxContentHeight := height - 8
+	if p.detailAgent != "" {
+		maxContentHeight -= 2
+		if p.control.visible() {
+			maxContentHeight -= 2
+		}
+		p.detailWidth = max(12, dialogWidth-6)
+		p.rebuildAgentDetailLines()
+	}
 	if maxContentHeight < 5 {
 		maxContentHeight = 5
 	}
@@ -425,6 +570,9 @@ func (p *BackgroundTasksPanel) renderOutputView(dialogWidth, height int) string 
 	// Title
 	title := p.styles.DialogTitle.Render("  " + truncateBgTaskText(p.outputTitle, dialogWidth-8))
 	parts = append(parts, title)
+	if p.detailAgent != "" {
+		parts = append(parts, renderAgentDetailTabs(p.styles, p.detailTab, dialogWidth-4))
+	}
 	parts = append(parts, "")
 
 	// Output content
@@ -441,10 +589,7 @@ func (p *BackgroundTasksPanel) renderOutputView(dialogWidth, height int) string 
 		}
 
 		for _, line := range p.outputLines[start:end] {
-			// Truncate long lines to fit dialog
-			if len(line) > dialogWidth-6 {
-				line = line[:dialogWidth-9] + "..."
-			}
+			line = truncateBgTaskText(line, dialogWidth-6)
 			parts = append(parts, "  "+line)
 		}
 
@@ -459,12 +604,20 @@ func (p *BackgroundTasksPanel) renderOutputView(dialogWidth, height int) string 
 		}
 	}
 
+	if p.detailAgent != "" {
+		if controlView := p.control.view(p.styles, dialogWidth-6); controlView != "" {
+			parts = append(parts, "", "  "+controlView)
+		}
+	}
+
 	// Footer
 	parts = append(parts, "")
 	parts = append(parts, strings.Repeat("\u2500", dialogWidth-4))
-	helpText := p.styles.DialogHelp.Render(
-		"  \u2191\u2193 scroll \u00b7 Esc back to list",
-	)
+	help := "  \u2191\u2193 scroll \u00b7 Esc back to list"
+	if p.detailAgent != "" {
+		help = agentDetailControlHelp(p.detail, dialogWidth-4)
+	}
+	helpText := p.styles.DialogHelp.Render(help)
 	parts = append(parts, helpText)
 
 	return p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
@@ -519,6 +672,8 @@ func (p *BackgroundTasksPanel) statusIcon(status string) string {
 	switch status {
 	case "running":
 		return p.styles.ToolRunning.Render("\u2847") // braille spinner char
+	case "paused":
+		return p.styles.Subtle.Render("\u2016") // pause mark
 	case "completed":
 		return p.styles.ToolSuccess.Render("\u2713") // checkmark
 	case "failed":
@@ -533,9 +688,12 @@ func (p *BackgroundTasksPanel) statusIcon(status string) string {
 }
 
 func (p *BackgroundTasksPanel) formatTimeInfo(item bgTaskItem, now time.Time) string {
-	if item.status == "running" {
+	if item.status == "running" || item.status == "paused" {
 		if !item.startedAt.IsZero() {
 			elapsed := now.Sub(item.startedAt)
+			if item.status == "paused" {
+				return fmt.Sprintf("(paused \u00b7 %s)", formatDurationShort(elapsed))
+			}
 			return fmt.Sprintf("(%s)", formatDurationShort(elapsed))
 		}
 		return ""
@@ -553,6 +711,8 @@ func (p *BackgroundTasksPanel) formatTimeInfo(item bgTaskItem, now time.Time) st
 
 func (p *BackgroundTasksPanel) formatDetail(item bgTaskItem) string {
 	switch {
+	case item.status == "paused":
+		return "Paused at safe boundary"
 	case item.status == "running" && item.lastToolName != "":
 		return fmt.Sprintf("Last: %s", item.lastToolName)
 	case item.status == "running" && item.activeForm != "":
@@ -571,11 +731,15 @@ func (p *BackgroundTasksPanel) formatDetail(item bgTaskItem) string {
 	return ""
 }
 
-func (p *BackgroundTasksPanel) buildItems(snapshot tools.RuntimeTaskSnapshot) []bgTaskItem {
+func (p *BackgroundTasksPanel) buildItems(snapshot engine.AppStateSnapshot) []bgTaskItem {
 	var items []bgTaskItem
 
 	// Background agents first (typically more interesting)
-	for _, agent := range snapshot.Agents {
+	for _, id := range sortedTaskIDs(snapshot.Tasks) {
+		agent := snapshot.Tasks[id]
+		if agent.Kind != engine.AppStateTaskLocalAgent {
+			continue
+		}
 		desc := agent.Description
 		if desc == "" {
 			desc = agent.Task
@@ -584,50 +748,52 @@ func (p *BackgroundTasksPanel) buildItems(snapshot tools.RuntimeTaskSnapshot) []
 			desc = agent.Name
 		}
 		if desc == "" {
-			desc = fmt.Sprintf("agent %s", agent.ID)
+			desc = fmt.Sprintf("agent %s", agent.SourceID)
 		}
 
 		items = append(items, bgTaskItem{
-			id:           agent.ID,
+			id:           agent.SourceID,
 			kind:         "agent",
 			description:  desc,
 			status:       agent.Status,
 			startedAt:    agent.StartedAt,
 			completedAt:  agent.CompletedAt,
-			lastToolName: agent.LastToolName,
-			toolUseCount: agent.ToolUseCount,
-			tokenCount:   agent.TokenCount,
-			summary:      agent.Summary,
+			lastToolName: agent.Progress.LastToolName,
+			toolUseCount: agent.Progress.ToolUses,
+			tokenCount:   agent.Progress.TotalTokens,
+			summary:      agent.Progress.Summary,
 		})
 	}
 
 	// Local tasks
-	for _, task := range snapshot.LocalTasks {
+	for _, id := range sortedTaskIDs(snapshot.Tasks) {
+		task := snapshot.Tasks[id]
+		if task.Kind != engine.AppStateTaskLocalTask {
+			continue
+		}
 		desc := task.Subject
 		if desc == "" {
 			desc = task.Description
 		}
 		if desc == "" {
-			desc = fmt.Sprintf("task %s", task.ID)
+			desc = fmt.Sprintf("task %s", task.SourceID)
 		}
-
-		status := mapLocalTaskStatus(task.Status)
 
 		// Get output from TaskManager
 		var output string
 		mgr := tools.DefaultTaskManager()
 		if mgr != nil {
-			record, ok := mgr.Get(task.ID)
+			record, ok := mgr.Get(task.SourceID)
 			if ok && record != nil {
 				output = record.Output
 			}
 		}
 
 		items = append(items, bgTaskItem{
-			id:          task.ID,
+			id:          task.SourceID,
 			kind:        "task",
 			description: desc,
-			status:      status,
+			status:      task.Status,
 			startedAt:   task.CreatedAt,
 			completedAt: task.UpdatedAt,
 			activeForm:  task.ActiveForm,
@@ -639,33 +805,12 @@ func (p *BackgroundTasksPanel) buildItems(snapshot tools.RuntimeTaskSnapshot) []
 	return items
 }
 
-// mapLocalTaskStatus converts tools.TaskStatus to a normalized string for display.
-func mapLocalTaskStatus(status tools.TaskStatus) string {
-	switch status {
-	case tools.TaskStatusInProgress, tools.TaskStatusRunning:
-		return "running"
-	case tools.TaskStatusCompleted:
-		return "completed"
-	case tools.TaskStatusFailed:
-		return "failed"
-	case tools.TaskStatusKilled:
-		return "killed"
-	case tools.TaskStatusPending:
-		return "pending"
-	default:
-		return string(status)
-	}
-}
-
 // truncateBgTaskText truncates text to maxLen with ellipsis.
 func truncateBgTaskText(text string, maxLen int) string {
-	if maxLen <= 0 || len(text) <= maxLen {
+	if maxLen <= 0 || xansi.StringWidth(text) <= maxLen {
 		return text
 	}
-	if maxLen <= 3 {
-		return text[:maxLen]
-	}
-	return text[:maxLen-3] + "..."
+	return xansi.Truncate(text, maxLen, "...")
 }
 
 // bgTaskTickMsg is sent periodically to refresh the panel while visible.

@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/abietic/yhc/internal/tui/terminalcap"
 )
 
 // ThemeName identifies a color theme.
@@ -225,6 +227,12 @@ func getPalette(name ThemeName) colorPalette {
 //
 // Priority: 1) EINO_THEME env var, 2) config theme setting, 3) auto-detection.
 func ResolveTheme(configTheme string) ThemeName {
+	return ResolveThemeForCapabilities(configTheme, terminalcap.Current(false))
+}
+
+// ResolveThemeForCapabilities selects a theme from an already-probed terminal
+// snapshot, avoiding independent color heuristics across TUI components.
+func ResolveThemeForCapabilities(configTheme string, caps terminalcap.Capabilities) ThemeName {
 	// Env var override
 	if env := os.Getenv("EINO_THEME"); env != "" {
 		return ThemeName(strings.ToLower(env))
@@ -236,35 +244,10 @@ func ResolveTheme(configTheme string) ThemeName {
 	}
 
 	// Auto-detect: check if terminal supports truecolor
-	if !termSupportsTruecolor() {
+	if caps.Color != terminalcap.ColorTrueColor && caps.Color != terminalcap.ColorANSI256 {
 		return ThemeDarkAnsi
 	}
 	return ThemeDark
-}
-
-// termSupportsTruecolor detects whether the terminal supports 24-bit color.
-func termSupportsTruecolor() bool {
-	// COLORTERM=truecolor or COLORTERM=24bit → truecolor
-	ct := os.Getenv("COLORTERM")
-	if ct == "truecolor" || ct == "24bit" {
-		return true
-	}
-	// Many modern terminals set COLORTERM; if absent, check TERM
-	term := os.Getenv("TERM")
-	// xterm-256color, screen-256color, etc. support 256 colors (close enough)
-	if strings.Contains(term, "256color") {
-		return true
-	}
-	// If COLORTERM is set at all (even empty), most terminals are modern
-	if _, set := os.LookupEnv("COLORTERM"); set {
-		return true
-	}
-	// Fallback: assume truecolor for common terminals
-	if strings.HasPrefix(term, "xterm") || strings.HasPrefix(term, "screen") || strings.HasPrefix(term, "tmux") {
-		return true
-	}
-	// Conservative: no truecolor detected
-	return false
 }
 
 // stylesFromPalette builds a Styles struct from a color palette.

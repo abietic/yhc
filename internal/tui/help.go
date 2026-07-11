@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/abietic/yhc/engine/commands"
+	"github.com/abietic/yhc/internal/tui/keybindings"
 )
 
 // helpCategory groups keybindings or commands by logical section.
@@ -30,11 +31,12 @@ type HelpOverlay struct {
 	lines      []string // pre-rendered content lines
 	offset     int      // scroll offset
 	totalLines int
+	resolver   *keybindings.Resolver
 }
 
 // NewHelpOverlay creates a new help overlay.
-func NewHelpOverlay(styles Styles) *HelpOverlay {
-	return &HelpOverlay{styles: styles}
+func NewHelpOverlay(styles Styles, resolver *keybindings.Resolver) *HelpOverlay {
+	return &HelpOverlay{styles: styles, resolver: resolver}
 }
 
 // Show makes the help overlay visible and builds its content.
@@ -63,34 +65,43 @@ func (h *HelpOverlay) HandleKey(msg tea.KeyMsg, viewHeight int) (dismissed bool)
 		maxOffset = 0
 	}
 
+	if h.resolver != nil {
+		resolution := h.resolver.ResolveEvent(msg, keybindings.ContextHelp, keybindings.ContextScroll)
+		switch resolution.Kind {
+		case keybindings.ResolutionChordStarted, keybindings.ResolutionChordCancelled:
+			return false
+		case keybindings.ResolutionMatch:
+			switch resolution.Action {
+			case keybindings.ActionHelpDismiss:
+				h.Close()
+				return true
+			case keybindings.ActionScrollLineUp:
+				h.offset--
+			case keybindings.ActionScrollLineDown:
+				h.offset++
+			case keybindings.ActionScrollPageUp, keybindings.ActionScrollHalfUp:
+				h.offset -= viewHeight - 2
+			case keybindings.ActionScrollPageDown, keybindings.ActionScrollHalfDown:
+				h.offset += viewHeight - 2
+			case keybindings.ActionScrollTop:
+				h.offset = 0
+			case keybindings.ActionScrollBottom:
+				h.offset = maxOffset
+			}
+			if h.offset < 0 {
+				h.offset = 0
+			}
+			if h.offset > maxOffset {
+				h.offset = maxOffset
+			}
+			return false
+		}
+	}
+
 	switch msg.String() {
-	case "esc", "q", "?":
+	case "q", "?":
 		h.Close()
 		return true
-	case "up", "k":
-		h.offset--
-		if h.offset < 0 {
-			h.offset = 0
-		}
-	case "down", "j":
-		h.offset++
-		if h.offset > maxOffset {
-			h.offset = maxOffset
-		}
-	case "pgup":
-		h.offset -= viewHeight - 2
-		if h.offset < 0 {
-			h.offset = 0
-		}
-	case "pgdown":
-		h.offset += viewHeight - 2
-		if h.offset > maxOffset {
-			h.offset = maxOffset
-		}
-	case "home", "g":
-		h.offset = 0
-	case "end", "G":
-		h.offset = maxOffset
 	}
 	return false
 }
@@ -149,9 +160,17 @@ func (h *HelpOverlay) Overlay(base string, width, height int) string {
 
 	parts = append(parts, "")
 	parts = append(parts, strings.Repeat("─", dialogWidth-4))
-	helpText := h.styles.DialogHelp.Render(
-		"  esc/q dismiss  j/k scroll  PgUp/PgDn page" + scrollInfo,
-	)
+	helpText := h.styles.DialogHelp.Render("  " + h.actionKeys(
+		keybindings.ContextHelp, keybindings.ActionHelpDismiss, "esc",
+	) + "/q dismiss  " + h.actionKeys(
+		keybindings.ContextHelp, keybindings.ActionScrollLineDown, "j",
+	) + "/" + h.actionKeys(
+		keybindings.ContextHelp, keybindings.ActionScrollLineUp, "k",
+	) + " scroll  " + h.actionKeys(
+		keybindings.ContextScroll, keybindings.ActionScrollPageUp, "PgUp",
+	) + "/" + h.actionKeys(
+		keybindings.ContextScroll, keybindings.ActionScrollPageDown, "PgDn",
+	) + " page" + scrollInfo)
 	parts = append(parts, helpText)
 
 	dialog := h.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
@@ -212,31 +231,37 @@ func (h *HelpOverlay) keybindingCategories() []helpCategory {
 		{
 			title: "Input",
 			entries: []helpEntry{
-				{key: "enter", desc: "Send message"},
-				{key: "ctrl+j", desc: "Insert newline"},
+				{key: h.actionKeys(keybindings.ContextChat, keybindings.ActionChatSubmit, "enter"), desc: "Send message"},
+				{key: h.actionKeys(keybindings.ContextChat, keybindings.ActionChatNewline, "ctrl+j"), desc: "Insert newline"},
+				{key: h.actionKeys(keybindings.ContextChat, keybindings.ActionChatImagePaste, "ctrl+v"), desc: "Paste image"},
 				{key: "/", desc: "Enter command mode"},
 				{key: "!", desc: "Enter shell mode"},
-				{key: "esc", desc: "Cancel / clear input"},
-				{key: "ctrl+p", desc: "Previous history"},
-				{key: "ctrl+n", desc: "Next history"},
+				{key: h.actionKeys(keybindings.ContextChat, keybindings.ActionChatCancel, "esc"), desc: "Cancel / clear input"},
+				{key: h.actionKeys(keybindings.ContextChat, keybindings.ActionHistoryPrevious, "ctrl+p"), desc: "Previous history"},
+				{key: h.actionKeys(keybindings.ContextChat, keybindings.ActionHistoryNext, "ctrl+n"), desc: "Next history"},
+				{key: h.actionKeys(keybindings.ContextChat, keybindings.ActionHistorySearch, "ctrl+r"), desc: "Reverse history search"},
+				{key: h.actionKeys(keybindings.ContextChat, keybindings.ActionChatExternalEditor, "ctrl+g"), desc: "Open external editor"},
+				{key: h.actionKeys(keybindings.ContextChat, keybindings.ActionChatUndo, "ctrl+z"), desc: "Undo composer edit"},
 			},
 		},
 		{
 			title: "Navigation",
 			entries: []helpEntry{
-				{key: "PgUp / PgDn", desc: "Scroll chat by page"},
-				{key: "ctrl+o", desc: "Expand / verbose view"},
-				{key: "ctrl+t", desc: "Task panel"},
-				{key: "ctrl+f", desc: "Search conversation"},
-				{key: "ctrl+k", desc: "Command palette"},
+				{key: h.actionKeys(keybindings.ContextScroll, keybindings.ActionScrollPageUp, "PgUp") + " / " + h.actionKeys(keybindings.ContextScroll, keybindings.ActionScrollPageDown, "PgDn"), desc: "Scroll chat by page"},
+				{key: h.actionKeys(keybindings.ContextGlobal, keybindings.ActionAppToggleTranscript, "ctrl+o"), desc: "Expand / verbose view"},
+				{key: h.actionKeys(keybindings.ContextGlobal, keybindings.ActionAppToggleTodos, "ctrl+t"), desc: "Task panel"},
+				{key: h.actionKeys(keybindings.ContextGlobal, keybindings.ActionAppGlobalSearch, "ctrl+f"), desc: "Search conversation"},
+				{key: h.actionKeys(keybindings.ContextGlobal, keybindings.ActionAppQuickOpen, "ctrl+k"), desc: "Command palette"},
+				{key: h.actionKeys(keybindings.ContextChat, keybindings.ActionTaskBackground, "ctrl+b"), desc: "Agent / background tasks"},
+				{key: h.actionKeys(keybindings.ContextChat, keybindings.ActionChatPreviousAgent, "alt+left") + " / " + h.actionKeys(keybindings.ContextChat, keybindings.ActionChatNextAgent, "alt+right"), desc: "Switch Agent thread"},
 			},
 		},
 		{
 			title: "Mode & Control",
 			entries: []helpEntry{
-				{key: "shift+tab", desc: "Cycle permission mode"},
-				{key: "ctrl+c", desc: "Interrupt / double to quit"},
-				{key: "ctrl+d", desc: "Quit"},
+				{key: h.actionKeys(keybindings.ContextChat, keybindings.ActionChatCycleMode, "shift+tab"), desc: "Cycle permission mode"},
+				{key: h.actionKeys(keybindings.ContextGlobal, keybindings.ActionAppInterrupt, "ctrl+c"), desc: "Interrupt / double to quit"},
+				{key: h.actionKeys(keybindings.ContextGlobal, keybindings.ActionAppExit, "ctrl+d"), desc: "Quit"},
 			},
 		},
 		{
@@ -253,16 +278,31 @@ func (h *HelpOverlay) keybindingCategories() []helpCategory {
 			},
 		},
 		{
-			title: "Expand View (ctrl+o)",
+			title: "Expand View (" + h.actionKeys(keybindings.ContextGlobal, keybindings.ActionAppToggleTranscript, "ctrl+o") + ")",
 			entries: []helpEntry{
-				{key: "↑/↓ or j/k", desc: "Scroll line by line"},
-				{key: "PgUp / PgDn", desc: "Scroll by page"},
-				{key: "ctrl+f", desc: "Search within expanded content"},
-				{key: "esc", desc: "Close search / exit expand view"},
+				{key: h.actionKeys(keybindings.ContextTranscript, keybindings.ActionScrollLineUp, "up") + " / " + h.actionKeys(keybindings.ContextTranscript, keybindings.ActionScrollLineDown, "down"), desc: "Scroll line by line"},
+				{key: h.actionKeys(keybindings.ContextScroll, keybindings.ActionScrollPageUp, "PgUp") + " / " + h.actionKeys(keybindings.ContextScroll, keybindings.ActionScrollPageDown, "PgDn"), desc: "Scroll by page"},
+				{key: h.actionKeys(keybindings.ContextTranscript, keybindings.ActionTranscriptSearch, "ctrl+f"), desc: "Search within expanded content"},
+				{key: h.actionKeys(keybindings.ContextTranscript, keybindings.ActionTranscriptToggleRaw, "r"), desc: "Toggle raw / expanded history"},
+				{key: h.actionKeys(keybindings.ContextTranscript, keybindings.ActionTranscriptExit, "esc"), desc: "Exit expand view"},
 				{key: "q", desc: "Exit expand view"},
 			},
 		},
 	}
+}
+
+func (h *HelpOverlay) actionKeys(context keybindings.Context, action keybindings.Action, fallback string) string {
+	if h.resolver == nil {
+		return fallback
+	}
+	keys := h.resolver.GetKeysForAction(context, action)
+	if len(keys) == 0 {
+		return "unbound"
+	}
+	if len(keys) > 2 {
+		keys = keys[:2]
+	}
+	return strings.Join(keys, " / ")
 }
 
 // renderCategory renders a single category with title and entries.

@@ -10,7 +10,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// ChatItem represents a renderable item in the chat.
+// ChatItem is the legacy render contract retained while M4 migrates message
+// families to HistoryItem. ChatView adapts every ChatItem before rendering.
 type ChatItem interface {
 	Render(width int, styles Styles) string
 	Finished() bool
@@ -42,8 +43,13 @@ type ChatView struct {
 	// New messages pill: track item count at scroll-away point
 	scrollAwayCount int // item count when user first scrolled away; 0 = not tracking
 
-	// Render cache: keyed by item pointer identity
-	renderCache map[ChatItem]*renderCacheEntry
+	// Semantic item registry and render cache. The registry preserves legacy
+	// pointer lookup while the cache itself uses explicit HistoryItem identity.
+	historyItems     map[ChatItem]HistoryItem
+	historyCacheKeys map[ChatItem]string
+	historyKeyOwners map[string]ChatItem
+	historySequence  uint64
+	renderCache      map[string]*renderCacheEntry
 
 	// Viewport cache — avoids re-assembly when nothing changed between View() calls
 	viewDirty bool
@@ -297,10 +303,13 @@ func (c *ChatView) RenderItemRange(startItem, startLine, startCol, endItem, endL
 
 func NewChatView() *ChatView {
 	return &ChatView{
-		follow:      true,
-		styles:      defaultStyles(),
-		toolsByID:   make(map[string]*ToolMessage),
-		renderCache: make(map[ChatItem]*renderCacheEntry),
+		follow:           true,
+		styles:           defaultStyles(),
+		toolsByID:        make(map[string]*ToolMessage),
+		historyItems:     make(map[ChatItem]HistoryItem),
+		historyCacheKeys: make(map[ChatItem]string),
+		historyKeyOwners: make(map[string]ChatItem),
+		renderCache:      make(map[string]*renderCacheEntry),
 	}
 }
 
@@ -341,33 +350,118 @@ func (c *ChatView) Reset() {
 	c.currentAssistant = nil
 	c.currentThinking = nil
 	c.toolsByID = make(map[string]*ToolMessage)
-	c.renderCache = make(map[ChatItem]*renderCacheEntry)
+	c.historyItems = make(map[ChatItem]HistoryItem)
+	c.historyCacheKeys = make(map[ChatItem]string)
+	c.historyKeyOwners = make(map[string]ChatItem)
+	c.historySequence = 0
+	c.renderCache = make(map[string]*renderCacheEntry)
 	c.viewDirty = true
 	c.viewCache = ""
 }
 
+// AppendHistoryItem adds a native semantic item. Existing message families use
+// appendChatItem until their dedicated M4 renderer is ported.
+func (c *ChatView) AppendHistoryItem(item HistoryItem) {
+	if item == nil {
+		return
+	}
+	legacy := &semanticChatItem{item: item}
+	c.items = append(c.items, legacy)
+	c.registerHistoryItem(legacy, item)
+	c.viewDirty = true
+}
+
+func (c *ChatView) appendChatItem(item ChatItem) {
+	if item == nil {
+		return
+	}
+	c.items = append(c.items, item)
+	c.registerHistoryItem(item, nil)
+}
+
+func (c *ChatView) registerHistoryItem(item ChatItem, semantic HistoryItem) HistoryItem {
+	if existing := c.historyItems[item]; existing != nil {
+		return existing
+	}
+	if semantic == nil {
+		c.historySequence++
+		id := fmt.Sprintf("history:%d", c.historySequence)
+		if tool, ok := item.(*ToolMessage); ok && tool.toolCallID != "" {
+			id = "tool:" + tool.toolCallID
+		}
+		semantic = adaptChatItem(id, item)
+	}
+
+	key := semantic.ID()
+	if key == "" {
+		c.historySequence++
+		key = fmt.Sprintf("history:%d", c.historySequence)
+	}
+	if owner, exists := c.historyKeyOwners[key]; exists && owner != item {
+		base := key
+		for {
+			c.historySequence++
+			key = fmt.Sprintf("%s#%d", base, c.historySequence)
+			if _, duplicate := c.historyKeyOwners[key]; !duplicate {
+				break
+			}
+		}
+	}
+	c.historyItems[item] = semantic
+	c.historyCacheKeys[item] = key
+	c.historyKeyOwners[key] = item
+	return semantic
+}
+
+func (c *ChatView) historyItem(item ChatItem) HistoryItem {
+	return c.registerHistoryItem(item, nil)
+}
+
+func (c *ChatView) historyCacheKey(item ChatItem) string {
+	c.historyItem(item)
+	return c.historyCacheKeys[item]
+}
+
+func (c *ChatView) forgetHistoryItem(item ChatItem) {
+	key := c.historyCacheKeys[item]
+	delete(c.renderCache, key)
+	delete(c.historyItems, item)
+	delete(c.historyCacheKeys, item)
+	if c.historyKeyOwners[key] == item {
+		delete(c.historyKeyOwners, key)
+	}
+}
+
 // AppendUser adds a user message to the chat.
 func (c *ChatView) AppendUser(content string) {
-	c.items = append(c.items, &UserMessage{content: content})
+	c.appendChatItem(&UserMessage{content: content})
+	c.retireCurrentAssistant()
+	c.viewDirty = true
+}
+
+func (c *ChatView) AppendUserWithComposer(content string, elements []threadComposerElement) {
+	c.appendChatItem(&UserMessage{
+		content: content, composerElements: cloneThreadComposerElements(elements),
+	})
 	c.retireCurrentAssistant()
 	c.viewDirty = true
 }
 
 // AppendSystem adds a system/info message.
 func (c *ChatView) AppendSystem(content string) {
-	c.items = append(c.items, &SystemMessage{content: content})
+	c.appendChatItem(&SystemMessage{content: content})
 	c.viewDirty = true
 }
 
 // AppendCompactBoundary adds a compact boundary marker with dedicated styling.
 func (c *ChatView) AppendCompactBoundary(stats string) {
-	c.items = append(c.items, &CompactBoundaryMessage{stats: stats})
+	c.appendChatItem(&CompactBoundaryMessage{stats: stats})
 	c.viewDirty = true
 }
 
 // AppendCompactBoundaryWithStats adds a compact boundary marker with structured metrics.
 func (c *ChatView) AppendCompactBoundaryWithStats(messagesCompacted, tokensBefore, tokensAfter, contextPercent int) {
-	c.items = append(c.items, &CompactBoundaryMessage{
+	c.appendChatItem(&CompactBoundaryMessage{
 		messagesCompacted: messagesCompacted,
 		tokensBefore:      tokensBefore,
 		tokensAfter:       tokensAfter,
@@ -378,28 +472,28 @@ func (c *ChatView) AppendCompactBoundaryWithStats(messagesCompacted, tokensBefor
 
 // AppendInterruption adds a styled interruption marker.
 func (c *ChatView) AppendInterruption() {
-	c.items = append(c.items, &InterruptionMessage{})
+	c.appendChatItem(&InterruptionMessage{})
 	c.viewDirty = true
 }
 
 // AppendCompactSummary adds a structured summary message for resumed sessions.
 func (c *ChatView) AppendCompactSummary(messageCount int) {
-	c.items = append(c.items, &CompactSummaryMessage{messageCount: messageCount})
+	c.appendChatItem(&CompactSummaryMessage{messageCount: messageCount})
 	c.viewDirty = true
 }
 
 // AppendHelp adds a styled help menu to the chat.
 func (c *ChatView) AppendHelp(entries []HelpEntry) {
-	c.items = append(c.items, &HelpMessage{entries: entries})
+	c.appendChatItem(&HelpMessage{entries: entries})
 	c.viewDirty = true
 }
 
 // FinishAssistant marks the current assistant message as finished.
 func (c *ChatView) FinishAssistant() {
 	if c.currentAssistant != nil {
-		c.currentAssistant.finished = true
-		c.currentAssistant.version++
-		c.viewDirty = true
+		if c.currentAssistant.Finalize() {
+			c.viewDirty = true
+		}
 	}
 	c.FinishThinking()
 }
@@ -420,22 +514,18 @@ func (c *ChatView) FinishThinking() {
 func (c *ChatView) retireCurrentAssistant() {
 	c.FinishThinking()
 	if c.currentAssistant != nil && c.currentAssistant.content != "" {
-		if !c.currentAssistant.finished {
-			c.currentAssistant.finished = true
-			c.currentAssistant.version++
-		}
+		c.currentAssistant.Finalize()
 	}
 	c.currentAssistant = nil
 }
 
 // AppendOrUpdateAssistant sets the full assistant message content.
 func (c *ChatView) AppendOrUpdateAssistant(content string) {
-	if c.currentAssistant == nil {
+	if c.currentAssistant == nil || c.currentAssistant.finished {
 		c.currentAssistant = &AssistantMessage{version: 1}
-		c.items = append(c.items, c.currentAssistant)
+		c.appendChatItem(c.currentAssistant)
 	}
-	c.currentAssistant.content = content
-	c.currentAssistant.version++
+	c.currentAssistant.ReplaceContent(content)
 	c.viewDirty = true
 }
 
@@ -446,7 +536,7 @@ func (c *ChatView) StreamThinkingDelta(delta string) {
 	}
 	if c.currentThinking == nil || c.currentThinking.finished {
 		c.currentThinking = &ThinkingMessage{startedAt: time.Now(), expanded: true, version: 1}
-		c.items = append(c.items, c.currentThinking)
+		c.appendChatItem(c.currentThinking)
 	}
 	c.currentThinking.AppendDelta(delta)
 	c.viewDirty = true
@@ -455,9 +545,9 @@ func (c *ChatView) StreamThinkingDelta(delta string) {
 // StreamAssistantDelta appends streaming content to the current assistant message.
 func (c *ChatView) StreamAssistantDelta(delta string) {
 	c.FinishThinking()
-	if c.currentAssistant == nil {
+	if c.currentAssistant == nil || c.currentAssistant.finished {
 		c.currentAssistant = &AssistantMessage{version: 1}
-		c.items = append(c.items, c.currentAssistant)
+		c.appendChatItem(c.currentAssistant)
 	}
 	c.currentAssistant.AppendDelta(delta)
 	c.viewDirty = true
@@ -506,7 +596,7 @@ func (c *ChatView) AppendOrUpdateTool(toolCallID, toolName, input string) {
 		version:    1,
 	}
 	tool.updateDescription()
-	c.items = append(c.items, tool)
+	c.appendChatItem(tool)
 	if toolCallID != "" {
 		c.toolsByID[toolCallID] = tool
 	}
@@ -524,7 +614,7 @@ func (c *ChatView) AppendToolStart(toolCallID, toolName, input string) {
 		version:    1,
 	}
 	tool.updateDescription()
-	c.items = append(c.items, tool)
+	c.appendChatItem(tool)
 	if toolCallID != "" {
 		c.toolsByID[toolCallID] = tool
 	}
@@ -565,7 +655,7 @@ func (c *ChatView) UpdateToolResult(toolCallID, toolName, result string) {
 			version:    1,
 		}
 		newTool.updateDescription()
-		c.items = append(c.items, newTool)
+		c.appendChatItem(newTool)
 		if toolCallID != "" {
 			c.toolsByID[toolCallID] = newTool
 		}
@@ -586,6 +676,51 @@ func (c *ChatView) UpdateToolProgress(toolCallID, toolName, content string) {
 	}
 }
 
+// UpdateAgentToolTrace attaches one bounded child runtime summary to the
+// spawning Agent tool item. Full transcript content stays in Agent detail.
+func (c *ChatView) UpdateAgentToolTrace(toolCallID string, trace agentToolTrace) bool {
+	tool := c.findTool(toolCallID, "Agent")
+	if tool == nil || tool.name != "Agent" {
+		return false
+	}
+	cloned := cloneAgentToolTrace(trace)
+	if equalAgentToolTrace(tool.agentTrace, &cloned) {
+		return false
+	}
+	tool.agentTrace = &cloned
+	tool.version++
+	c.viewDirty = true
+	return true
+}
+
+// LatestAgentTraceTarget returns the newest child represented in parent chat.
+func (c *ChatView) LatestAgentTraceTarget() (string, bool) {
+	for i := len(c.items) - 1; i >= 0; i-- {
+		if tool, ok := c.items[i].(*ToolMessage); ok && tool.agentTrace != nil && tool.agentTrace.AgentID != "" {
+			return tool.agentTrace.AgentID, true
+		}
+	}
+	return "", false
+}
+
+// AgentTraceTargetAtViewportRow resolves clicks on the final underlined link
+// line without making the whole tool output consume selection clicks.
+func (c *ChatView) AgentTraceTargetAtViewportRow(row int) (string, bool) {
+	point := c.viewportPosToItemPoint(0, row)
+	if point == nil || point.itemIdx < 0 || point.itemIdx >= len(c.items) {
+		return "", false
+	}
+	tool, ok := c.items[point.itemIdx].(*ToolMessage)
+	if !ok || tool.agentTrace == nil || tool.agentTrace.AgentID == "" {
+		return "", false
+	}
+	entry := c.renderItem(tool, c.renderWidth())
+	if point.lineInItem != entry.height-1 {
+		return "", false
+	}
+	return tool.agentTrace.AgentID, true
+}
+
 // UpdateToolError marks a tool as failed.
 func (c *ChatView) UpdateToolError(toolCallID, toolName, errMsg string) {
 	tool := c.findTool(toolCallID, toolName)
@@ -602,7 +737,7 @@ func (c *ChatView) UpdateToolError(toolCallID, toolName, errMsg string) {
 			version:    1,
 		}
 		newTool.updateDescription()
-		c.items = append(c.items, newTool)
+		c.appendChatItem(newTool)
 		if toolCallID != "" {
 			c.toolsByID[toolCallID] = newTool
 		}
@@ -629,7 +764,8 @@ func (c *ChatView) tryCollapseTools() {
 		group.tools = append(group.tools, lastTool)
 		group.version++
 		// Remove old render cache for the group (version changed)
-		delete(c.renderCache, group)
+		delete(c.renderCache, c.historyCacheKey(group))
+		c.forgetHistoryItem(lastTool)
 		// Remove the last item (absorbed into group)
 		c.items = c.items[:len(c.items)-1]
 		return
@@ -647,10 +783,11 @@ func (c *ChatView) tryCollapseTools() {
 		version: 1,
 	}
 	// Remove both individual items, add the group
-	c.items = append(c.items[:len(c.items)-2], group)
+	c.items = c.items[:len(c.items)-2]
+	c.appendChatItem(group)
 	// Clean up render cache for replaced items
-	delete(c.renderCache, prevTool)
-	delete(c.renderCache, lastTool)
+	c.forgetHistoryItem(prevTool)
+	c.forgetHistoryItem(lastTool)
 }
 
 // --- Scrolling ---
@@ -773,6 +910,17 @@ func (c *ChatView) AnimateStep() bool {
 	return c.scrollRemaining != 0
 }
 
+// FinishScrollAnimation applies the remaining scroll immediately.
+func (c *ChatView) FinishScrollAnimation() {
+	remaining := c.scrollRemaining
+	c.scrollRemaining = 0
+	if remaining > 0 {
+		c.ScrollDown(remaining)
+	} else if remaining < 0 {
+		c.ScrollUp(-remaining)
+	}
+}
+
 // ScrollToItem scrolls the view so that the item at the given index is visible.
 func (c *ChatView) ScrollToItem(idx int) {
 	if idx < 0 || idx >= len(c.items) {
@@ -790,6 +938,16 @@ func (c *ChatView) Items() []ChatItem {
 	return c.items
 }
 
+// HistoryItems returns the semantic projection in transcript order. The slice
+// is defensive; individual items remain owned by ChatView/runtime adapters.
+func (c *ChatView) HistoryItems() []HistoryItem {
+	items := make([]HistoryItem, 0, len(c.items))
+	for _, item := range c.items {
+		items = append(items, c.historyItem(item))
+	}
+	return items
+}
+
 // TruncateFrom removes all items from the given index onward.
 // Used by the rewrite feature to truncate the visible conversation.
 func (c *ChatView) TruncateFrom(fromIdx int) {
@@ -798,7 +956,7 @@ func (c *ChatView) TruncateFrom(fromIdx int) {
 	}
 	// Clean up render cache for removed items
 	for i := fromIdx; i < len(c.items); i++ {
-		delete(c.renderCache, c.items[i])
+		c.forgetHistoryItem(c.items[i])
 		// Also remove from toolsByID if it's a tool message
 		if tm, ok := c.items[i].(*ToolMessage); ok && tm.toolCallID != "" {
 			delete(c.toolsByID, tm.toolCallID)
@@ -811,21 +969,16 @@ func (c *ChatView) TruncateFrom(fromIdx int) {
 	c.viewDirty = true
 }
 
-// ToggleExpand toggles expansion of the last tool item.
+// ToggleExpand toggles the newest item that exposes semantic expansion.
 func (c *ChatView) ToggleExpand() {
 	for i := len(c.items) - 1; i >= 0; i-- {
-		switch item := c.items[i].(type) {
-		case *ToolMessage:
-			item.expanded = !item.expanded
-			item.version++
-			c.viewDirty = true
-			return
-		case *ThinkingMessage:
-			item.expanded = !item.expanded
-			item.version++
-			c.viewDirty = true
-			return
+		item, ok := historyCapabilitySource(c.items[i]).(HistoryExpandedItem)
+		if !ok {
+			continue
 		}
+		item.ToggleExpanded()
+		c.viewDirty = true
+		return
 	}
 }
 
@@ -833,12 +986,12 @@ func (c *ChatView) ToggleExpand() {
 // tool or thinking item for the dedicated expand view.
 func (c *ChatView) GetLastExpandableContent() (title, content string, ok bool) {
 	for i := len(c.items) - 1; i >= 0; i-- {
-		switch item := c.items[i].(type) {
-		case *ToolMessage:
-			return "Tool: " + item.name, item.output, true
-		case *ThinkingMessage:
-			return "Thinking", item.content, true
+		item, supported := historyCapabilitySource(c.items[i]).(HistoryExpandedItem)
+		if !supported {
+			continue
 		}
+		title, content = item.ExpandedContent()
+		return title, content, true
 	}
 	return "", "", false
 }
@@ -846,6 +999,21 @@ func (c *ChatView) GetLastExpandableContent() (title, content string, ok bool) {
 // RenderAllExpanded renders the full chat history with all tool results and
 // thinking blocks expanded. Used for the dedicated expand view.
 func (c *ChatView) RenderAllExpanded(width int) string {
+	return c.renderAllHistory(width, HistoryRenderExpanded)
+}
+
+// RenderAllRaw returns copy-friendly history without ANSI control sequences.
+func (c *ChatView) RenderAllRaw(width int) string {
+	return c.renderAllHistory(width, HistoryRenderRaw)
+}
+
+// RenderAllTranscript returns the semantic transcript projection. Items that
+// do not specialize it fall back to their raw projection.
+func (c *ChatView) RenderAllTranscript(width int) string {
+	return c.renderAllHistory(width, HistoryRenderTranscript)
+}
+
+func (c *ChatView) renderAllHistory(width int, mode HistoryRenderMode) string {
 	if len(c.items) == 0 {
 		return ""
 	}
@@ -859,29 +1027,12 @@ func (c *ChatView) RenderAllExpanded(width int) string {
 
 	var parts []string
 	for _, item := range c.items {
-		// Temporarily force expansion on tool/thinking items
-		switch m := item.(type) {
-		case *ToolMessage:
-			old := m.expanded
-			m.expanded = true
-			parts = append(parts, m.Render(rw, c.styles))
-			m.expanded = old
-		case *ToolGroupMessage:
-			// Expand each tool in the group individually
-			for _, t := range m.tools {
-				old := t.expanded
-				t.expanded = true
-				parts = append(parts, t.Render(rw, c.styles))
-				t.expanded = old
-			}
-		case *ThinkingMessage:
-			old := m.expanded
-			m.expanded = true
-			parts = append(parts, m.Render(rw, c.styles))
-			m.expanded = old
-		default:
-			parts = append(parts, item.Render(rw, c.styles))
-		}
+		semantic := c.historyItem(item)
+		parts = append(parts, renderHistoryItem(semantic, HistoryRenderContext{
+			Width:  rw,
+			Styles: c.styles,
+			Mode:   mode,
+		}))
 	}
 	return strings.Join(parts, "\n\n")
 }
@@ -901,9 +1052,11 @@ func (c *ChatView) renderWidth() int {
 }
 
 func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
-	entry, ok := c.renderCache[item]
+	semantic := c.historyItem(item)
+	cacheKey := c.historyCacheKey(item)
+	entry, ok := c.renderCache[cacheKey]
 	if ok && entry.frozen {
-		if intAbs(entry.width-width) <= 2 && entry.version == item.Version() {
+		if intAbs(entry.width-width) <= 2 && entry.version == semantic.Version() {
 			return entry // permanent cache hit — tolerate ±2 width jitter
 		}
 		// Width changed beyond tolerance or explicit version changed — must re-render even frozen items.
@@ -911,31 +1064,33 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 
 	// When user has scrolled away, use stale cache for streaming items.
 	// This makes scroll O(1) during active streaming.
-	if !c.follow && !item.Finished() && ok && entry.width == width {
+	if !c.follow && !semantic.Finished() && ok && entry.width == width {
 		return entry
 	}
 
-	ver := item.Version()
-	// For running tools, incorporate spinner count to animate
-	if tm, isTool := item.(*ToolMessage); isTool && tm.status == ToolRunning {
-		ver += uint64(c.spinnerCount)
+	ver := semantic.Version()
+	if animated, ok := historyCapabilitySource(item).(HistoryAnimatableItem); ok {
+		ver = animated.HistoryAnimationVersion(uint64(c.spinnerCount))
 	}
 
 	if ok && entry.version == ver && entry.width == width {
 		return entry // cache hit
 	}
 
-	// Cache miss — render
-	// Set spinnerCount on tool messages before rendering so they animate
-	if tm, isTool := item.(*ToolMessage); isTool {
-		tm.spinnerCount = c.spinnerCount
+	// Cache miss — prepare only the item whose animation version changed.
+	if animated, ok := historyCapabilitySource(item).(HistoryAnimatableItem); ok {
+		animated.PrepareHistoryAnimation(uint64(c.spinnerCount))
 	}
 	// Use RenderLines for AssistantMessage to avoid Join→Split roundtrip
 	var lines []string
 	if am, isAssistant := item.(*AssistantMessage); isAssistant {
 		lines = am.RenderLines(width, c.styles)
 	} else {
-		rendered := item.Render(width, c.styles)
+		rendered := renderHistoryItem(semantic, HistoryRenderContext{
+			Width:  width,
+			Styles: c.styles,
+			Mode:   HistoryRenderRich,
+		})
 		lines = strings.Split(rendered, "\n")
 		// Truncate lines that overflow due to emoji/wide-char width issues.
 		for i, line := range lines {
@@ -946,7 +1101,7 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 	}
 
 	// Only freeze if the item is truly done rendering
-	canFreeze := item.Finished()
+	canFreeze := semantic.Finished()
 
 	entry = &renderCacheEntry{
 		version: ver,
@@ -955,7 +1110,7 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 		height:  len(lines),
 		frozen:  canFreeze,
 	}
-	c.renderCache[item] = entry
+	c.renderCache[cacheKey] = entry
 	return entry
 }
 
@@ -1120,7 +1275,8 @@ func (c *ChatView) computeFollowOffset(width, height int) {
 
 // UserMessage represents a user input.
 type UserMessage struct {
-	content string
+	content          string
+	composerElements []threadComposerElement
 }
 
 func (m *UserMessage) Render(width int, styles Styles) string {
@@ -1148,6 +1304,8 @@ func (m *UserMessage) Render(width int, styles Styles) string {
 func (m *UserMessage) Finished() bool  { return true }
 func (m *UserMessage) Version() uint64 { return 1 }
 
+func (m *UserMessage) RenderRaw(HistoryRenderContext) string { return m.content }
+
 // ThinkingMessage represents streamed model reasoning content.
 type ThinkingMessage struct {
 	builder    strings.Builder
@@ -1166,6 +1324,10 @@ func (m *ThinkingMessage) AppendDelta(delta string) {
 }
 
 func (m *ThinkingMessage) Render(width int, styles Styles) string {
+	return m.render(width, styles, m.expanded)
+}
+
+func (m *ThinkingMessage) render(width int, styles Styles, expanded bool) string {
 	if m.startedAt.IsZero() {
 		m.startedAt = time.Now()
 	}
@@ -1177,7 +1339,7 @@ func (m *ThinkingMessage) Render(width int, styles Styles) string {
 		elapsed = 0
 	}
 	summary := fmt.Sprintf("  Thinking (%s)", formatDurationShort(elapsed))
-	if m.finished && !m.expanded {
+	if m.finished && !expanded {
 		return styles.Subtle.Render(summary)
 	}
 
@@ -1195,13 +1357,37 @@ func (m *ThinkingMessage) Render(width int, styles Styles) string {
 		lines[i] = "    " + styles.Subtle.Render(line)
 	}
 	if m.finished {
-		lines = append(lines, "    "+styles.Subtle.Render("(ctrl+o to expand)"))
+		lines = append(lines, "    "+styles.Subtle.Render("(expand for details)"))
 	}
 	return header + "\n" + strings.Join(lines, "\n")
 }
 
 func (m *ThinkingMessage) Finished() bool  { return m.finished }
 func (m *ThinkingMessage) Version() uint64 { return m.version }
+
+func (m *ThinkingMessage) RenderRaw(HistoryRenderContext) string {
+	return m.content
+}
+
+func (m *ThinkingMessage) RenderExpanded(ctx HistoryRenderContext) string {
+	return m.render(ctx.Width, ctx.Styles, true)
+}
+
+func (m *ThinkingMessage) Expanded() bool { return m.expanded }
+
+func (m *ThinkingMessage) ToggleExpanded() bool {
+	m.expanded = !m.expanded
+	m.version++
+	return m.expanded
+}
+
+func (m *ThinkingMessage) ExpandedContent() (string, string) {
+	return "Thinking", m.content
+}
+
+func (m *ThinkingMessage) RenderTranscript(HistoryRenderContext) string {
+	return m.content
+}
 
 func formatDurationShort(d time.Duration) string {
 	if d < time.Second {
@@ -1234,6 +1420,29 @@ func (m *AssistantMessage) AppendDelta(delta string) {
 	m.builder.WriteString(delta)
 	m.content = m.builder.String()
 	m.version++
+}
+
+// ReplaceContent applies an authoritative full-message snapshot while keeping
+// subsequent deltas consistent with the same source buffer.
+func (m *AssistantMessage) ReplaceContent(content string) {
+	m.builder.Reset()
+	m.builder.WriteString(content)
+	m.content = content
+	m.finished = false
+	m.streamingMd.Reset()
+	m.version++
+}
+
+// Finalize seals the append-only stream and invalidates stitched Markdown
+// fragments so the terminal item is rendered canonically from m.content.
+func (m *AssistantMessage) Finalize() bool {
+	if m.finished {
+		return false
+	}
+	m.finished = true
+	m.streamingMd.Finalize(m.content)
+	m.version++
+	return true
 }
 
 func (m *AssistantMessage) Render(width int, styles Styles) string {
@@ -1283,6 +1492,10 @@ func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
 func (m *AssistantMessage) Finished() bool  { return m.finished }
 func (m *AssistantMessage) Version() uint64 { return m.version }
 
+func (m *AssistantMessage) RenderRaw(HistoryRenderContext) string {
+	return m.content
+}
+
 // SystemMessage represents an informational message.
 type SystemMessage struct {
 	content string
@@ -1294,6 +1507,8 @@ func (m *SystemMessage) Render(width int, styles Styles) string {
 
 func (m *SystemMessage) Finished() bool  { return true }
 func (m *SystemMessage) Version() uint64 { return 1 }
+
+func (m *SystemMessage) RenderRaw(HistoryRenderContext) string { return m.content }
 
 // CompactBoundaryMessage represents a compaction boundary with dedicated styling.
 // Renders a visually distinctive summary when context compaction occurs, showing
@@ -1322,7 +1537,7 @@ func (m *CompactBoundaryMessage) Render(width int, styles Styles) string {
 	// Title line.
 	icon := styles.SystemMessage.Render("\u2726")
 	title := styles.Bold.Render("Context compacted")
-	hint := styles.Subtle.Render("(ctrl+o for history)")
+	hint := styles.Subtle.Render("(expand for history)")
 	header := icon + " " + title + " " + hint
 
 	// Build detail line with available metrics.
@@ -1399,7 +1614,7 @@ func (m *CompactSummaryMessage) Render(width int, styles Styles) string {
 	header := icon + " " + title
 	detail := fmt.Sprintf("Summarized %d messages up to this point", m.messageCount)
 	body := "  ⎿  " + styles.Subtle.Render(detail) + "\n" +
-		"     " + styles.Subtle.Render("(ctrl+o expand history)")
+		"     " + styles.Subtle.Render("(expand for history)")
 	return header + "\n" + body
 }
 
@@ -1452,13 +1667,24 @@ func (m *HelpMessage) Version() uint64 { return 1 }
 // into a single summary line when collapsed, or shows individual items when expanded.
 // Reference: CollapsedReadSearchContent.tsx
 type ToolGroupMessage struct {
-	tools   []*ToolMessage
-	version uint64
+	tools    []*ToolMessage
+	expanded bool
+	version  uint64
 }
 
 func (m *ToolGroupMessage) Render(width int, styles Styles) string {
+	if m.expanded {
+		return m.renderExpanded(width, styles)
+	}
+	return m.renderCompact(styles)
+}
+
+func (m *ToolGroupMessage) renderCompact(styles Styles) string {
 	if len(m.tools) == 0 {
 		return ""
+	}
+	if isReadSearchToolGroup(m.tools) {
+		return renderReadSearchGroupSummary(m.tools, styles)
 	}
 	// Build summary: count by tool name
 	counts := make(map[string]int)
@@ -1491,8 +1717,65 @@ func (m *ToolGroupMessage) Render(width int, styles Styles) string {
 	return fmt.Sprintf("%s %s", icon, summary)
 }
 
+func (m *ToolGroupMessage) renderExpanded(width int, styles Styles) string {
+	parts := make([]string, 0, len(m.tools))
+	for _, tool := range m.tools {
+		parts = append(parts, tool.render(width, styles, true))
+	}
+	return strings.Join(parts, "\n\n")
+}
+
 func (m *ToolGroupMessage) Finished() bool  { return true }
 func (m *ToolGroupMessage) Version() uint64 { return m.version }
+
+func (m *ToolGroupMessage) RenderRaw(ctx HistoryRenderContext) string {
+	return m.RenderTranscript(ctx)
+}
+
+func (m *ToolGroupMessage) RenderCompact(ctx HistoryRenderContext) string {
+	return m.renderCompact(ctx.Styles)
+}
+
+func (m *ToolGroupMessage) RenderExpanded(ctx HistoryRenderContext) string {
+	return m.renderExpanded(ctx.Width, ctx.Styles)
+}
+
+func (m *ToolGroupMessage) Expanded() bool { return m.expanded }
+
+func (m *ToolGroupMessage) ToggleExpanded() bool {
+	m.expanded = !m.expanded
+	m.version++
+	return m.expanded
+}
+
+func (m *ToolGroupMessage) ExpandedContent() (string, string) {
+	parts := make([]string, 0, len(m.tools))
+	for _, tool := range m.tools {
+		_, content := tool.ExpandedContent()
+		parts = append(parts, content)
+	}
+	return "Grouped tools", strings.Join(parts, "\n\n")
+}
+
+func (m *ToolGroupMessage) RenderTranscript(ctx HistoryRenderContext) string {
+	parts := make([]string, 0, len(m.tools))
+	for _, tool := range m.tools {
+		parts = append(parts, tool.RenderTranscript(ctx))
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func (m *ToolGroupMessage) NestedHistoryItems() []HistoryItem {
+	items := make([]HistoryItem, 0, len(m.tools))
+	for i, tool := range m.tools {
+		id := fmt.Sprintf("group-tool:%d", i)
+		if tool.toolCallID != "" {
+			id = fmt.Sprintf("group-tool:%s:%d", tool.toolCallID, i)
+		}
+		items = append(items, adaptChatItem(id, tool))
+	}
+	return items
+}
 
 // isCollapsibleTool returns true for tools that can be grouped into a collapsed summary.
 func isCollapsibleTool(name string) bool {
@@ -1524,34 +1807,115 @@ type ToolMessage struct {
 	description  string // cached description (parsed from input JSON once)
 	version      uint64
 	spinnerCount int // set by ChatView before rendering
+	agentTrace   *agentToolTrace
 }
 
 func (m *ToolMessage) Render(width int, styles Styles) string {
-	header := renderToolHeader(styles, m.name, m.status, m.input, m.spinnerCount)
-	if m.output == "" {
-		return header
-	}
-	// Edit tool: show structured diff with hunk headers and line numbers on success
-	if m.name == "Edit" && m.status == ToolSuccess {
-		if diff := renderStructuredEditDiff(styles, m.input, width); diff != "" {
-			return header + "\n" + diff
-		}
-	}
-	// Read tool: syntax-highlighted output
-	if m.name == "Read" && m.status == ToolSuccess {
-		if highlighted := renderHighlightedRead(styles, m.input, m.output, m.expanded, width); highlighted != "" {
-			return header + "\n" + highlighted
-		}
-	}
-	body := renderToolBody(styles, m.name, m.output, m.expanded, m.status, width)
-	return header + "\n" + body
+	return m.render(width, styles, m.expanded)
+}
+
+func (m *ToolMessage) render(width int, styles Styles, expanded bool) string {
+	return m.renderHistory(HistoryRenderContext{
+		Width:  width,
+		Styles: styles,
+		Mode:   HistoryRenderRich,
+	}, expanded)
+}
+
+func (m *ToolMessage) renderHistory(ctx HistoryRenderContext, expanded bool) string {
+	return toolHistoryRendererFor(m.name).Render(toolHistoryRenderState{
+		Context:       ctx,
+		Name:          m.name,
+		Input:         m.input,
+		Output:        m.output,
+		Status:        m.status,
+		DisplayStatus: m.displayStatus(),
+		Expanded:      expanded,
+		SpinnerCount:  m.spinnerCount,
+		AgentTrace:    m.agentTrace,
+	})
 }
 
 func (m *ToolMessage) Finished() bool {
+	if m.agentTrace != nil && m.agentTrace.active() {
+		return false
+	}
 	return m.status == ToolSuccess || m.status == ToolError
 }
 
+func (m *ToolMessage) visuallyRunning() bool {
+	if m.agentTrace != nil {
+		return m.agentTrace.Status == "running" || m.agentTrace.Status == "waiting_input"
+	}
+	return m.status == ToolRunning
+}
+
+func (m *ToolMessage) displayStatus() ToolStatus {
+	if m.agentTrace == nil {
+		return m.status
+	}
+	switch m.agentTrace.Status {
+	case "running", "waiting_input":
+		return ToolRunning
+	case "paused":
+		return ToolPending
+	case "failed", "aborted", "killed":
+		return ToolError
+	case "completed":
+		return ToolSuccess
+	default:
+		return m.status
+	}
+}
+
 func (m *ToolMessage) Version() uint64 {
+	return m.version
+}
+
+func (m *ToolMessage) RenderRaw(ctx HistoryRenderContext) string {
+	ctx.Mode = HistoryRenderRaw
+	return m.renderHistory(ctx, true)
+}
+
+func (m *ToolMessage) RenderCompact(ctx HistoryRenderContext) string {
+	ctx.Mode = HistoryRenderCompact
+	return m.renderHistory(ctx, false)
+}
+
+func (m *ToolMessage) RenderExpanded(ctx HistoryRenderContext) string {
+	ctx.Mode = HistoryRenderExpanded
+	return m.renderHistory(ctx, true)
+}
+
+func (m *ToolMessage) Expanded() bool { return m.expanded }
+
+func (m *ToolMessage) ToggleExpanded() bool {
+	m.expanded = !m.expanded
+	m.version++
+	return m.expanded
+}
+
+func (m *ToolMessage) ExpandedContent() (string, string) {
+	return "Tool: " + m.name, m.output
+}
+
+func (m *ToolMessage) RenderTranscript(ctx HistoryRenderContext) string {
+	ctx.Mode = HistoryRenderTranscript
+	return m.renderHistory(ctx, true)
+}
+
+func (m *ToolMessage) NestedHistoryItems() []HistoryItem {
+	return agentNestedHistoryItems(m)
+}
+
+func (m *ToolMessage) PrepareHistoryAnimation(frame uint64) {
+	m.spinnerCount = int(frame)
+}
+
+func (m *ToolMessage) HistoryAnimationVersion(frame uint64) uint64 {
+	if m.visuallyRunning() {
+		return m.version + frame
+	}
 	return m.version
 }
 
@@ -1627,3 +1991,14 @@ func (m *CompactSummaryMessage) NoSelectPrefix() int  { return 0 }
 func (m *HelpMessage) NoSelectPrefix() int            { return 0 }
 func (m *ToolGroupMessage) NoSelectPrefix() int       { return 5 }
 func (m *ToolMessage) NoSelectPrefix() int            { return 5 }
+
+func (m *UserMessage) Selectable() bool            { return true }
+func (m *ThinkingMessage) Selectable() bool        { return true }
+func (m *AssistantMessage) Selectable() bool       { return true }
+func (m *SystemMessage) Selectable() bool          { return true }
+func (m *CompactBoundaryMessage) Selectable() bool { return true }
+func (m *InterruptionMessage) Selectable() bool    { return true }
+func (m *CompactSummaryMessage) Selectable() bool  { return true }
+func (m *HelpMessage) Selectable() bool            { return true }
+func (m *ToolGroupMessage) Selectable() bool       { return true }
+func (m *ToolMessage) Selectable() bool            { return true }

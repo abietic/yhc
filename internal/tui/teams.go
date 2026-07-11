@@ -6,7 +6,9 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	xansi "github.com/charmbracelet/x/ansi"
 
+	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -36,6 +38,16 @@ type TeamsPanel struct {
 	detailLines  []string
 	detailOffset int
 	detailTitle  string // title for the detail view (member name)
+	detail       engine.AgentDetailSnapshot
+	detailAgent  string
+	detailTab    agentDetailTab
+	detailLoaded bool
+	detailWidth  int
+	control      agentDetailControl
+
+	snapshotProvider func() engine.AppStateSnapshot
+	detailProvider   func(string) (engine.AgentDetailSnapshot, bool)
+	snapshotRevision uint64
 }
 
 // teamMemberItem represents a single team member entry in the panel list.
@@ -57,7 +69,33 @@ type teamMemberItem struct {
 
 // NewTeamsPanel creates a new teams panel.
 func NewTeamsPanel(styles Styles) *TeamsPanel {
-	return &TeamsPanel{styles: styles}
+	return &TeamsPanel{styles: styles, control: newAgentDetailControl()}
+}
+
+// SetSnapshotProvider installs the canonical engine task/Agent selector.
+func (p *TeamsPanel) SetSnapshotProvider(provider func() engine.AppStateSnapshot) {
+	p.snapshotProvider = provider
+}
+
+// SetDetailProvider installs the same engine-owned detail reader as Ctrl+B.
+func (p *TeamsPanel) SetDetailProvider(provider func(string) (engine.AgentDetailSnapshot, bool)) {
+	p.detailProvider = provider
+}
+
+// SetControlProviders installs engine-scoped send/resume and abort actions.
+func (p *TeamsPanel) SetControlProviders(
+	send func(string, string) (engine.AgentMessageResult, error),
+	abort func(string) error,
+) {
+	p.control.setProviders(send, abort)
+}
+
+// SetSteeringProviders installs safe-boundary pause and resume actions.
+func (p *TeamsPanel) SetSteeringProviders(
+	pause func(string) error,
+	resume func(string) error,
+) {
+	p.control.setSteeringProviders(pause, resume)
 }
 
 // Show makes the panel visible and refreshes team member data.
@@ -68,12 +106,18 @@ func (p *TeamsPanel) Show() {
 	p.offset = 0
 	p.detailLines = nil
 	p.detailOffset = 0
+	p.detail = engine.AgentDetailSnapshot{}
+	p.detailAgent = ""
+	p.detailTab = agentDetailOverview
+	p.detailLoaded = false
+	p.control.reset()
 	p.Refresh()
 }
 
 // Close hides the panel.
 func (p *TeamsPanel) Close() {
 	p.visible = false
+	p.control.reset()
 }
 
 // Visible returns whether the panel is currently shown.
@@ -83,7 +127,13 @@ func (p *TeamsPanel) Visible() bool {
 
 // Refresh reloads team member data from the runtime snapshot.
 func (p *TeamsPanel) Refresh() {
-	snapshot := tools.RuntimeTaskSnapshotCurrent()
+	var snapshot engine.AppStateSnapshot
+	if p.snapshotProvider != nil {
+		snapshot = p.snapshotProvider()
+	} else {
+		snapshot = engine.SelectTaskAgentSnapshot(engine.RuntimeSnapshot{}, engine.AppStateSnapshot{}, tools.RuntimeTaskSnapshotCurrent())
+	}
+	p.snapshotRevision = snapshot.Revision
 	p.items = p.buildItems(snapshot)
 
 	// Clamp cursor
@@ -93,15 +143,34 @@ func (p *TeamsPanel) Refresh() {
 	if p.cursor < 0 {
 		p.cursor = 0
 	}
+	if p.subView == teamsViewDetail && p.detailAgent != "" {
+		p.refreshAgentDetail(false)
+	}
 }
 
 // HandleKey processes key events for the teams panel.
 // Returns true if the panel was dismissed (should return to StateChat).
 func (p *TeamsPanel) HandleKey(msg tea.KeyMsg, viewHeight int) (dismissed bool) {
-	if p.subView == teamsViewDetail {
-		return p.handleDetailKey(msg, viewHeight)
+	dismissed, _ = p.HandleKeyWithCmd(msg, viewHeight)
+	return dismissed
+}
+
+// HandleKeyWithCmd preserves text-input cursor commands for the App event loop.
+func (p *TeamsPanel) HandleKeyWithCmd(msg tea.KeyMsg, viewHeight int) (dismissed bool, cmd tea.Cmd) {
+	if p.subView == teamsViewDetail && p.detailAgent != "" {
+		handled, changed, controlCmd := p.control.handleKey(p.detailAgent, p.detail.Agent.Status, p.detail.SteeringState, msg)
+		if handled {
+			if changed {
+				p.refreshAgentDetail(true)
+			}
+			return false, controlCmd
+		}
 	}
-	return p.handleListKey(msg, viewHeight)
+	if p.subView == teamsViewDetail {
+		p.handleDetailKey(msg, viewHeight)
+		return false, nil
+	}
+	return p.handleListKey(msg, viewHeight), nil
 }
 
 func (p *TeamsPanel) handleListKey(msg tea.KeyMsg, viewHeight int) bool {
@@ -181,7 +250,7 @@ func (p *TeamsPanel) handleListKey(msg tea.KeyMsg, viewHeight int) bool {
 	return false
 }
 
-func (p *TeamsPanel) handleDetailKey(msg tea.KeyMsg, viewHeight int) bool {
+func (p *TeamsPanel) handleDetailKey(msg tea.KeyMsg, viewHeight int) {
 	maxLines := viewHeight - 8
 	if maxLines < 3 {
 		maxLines = 3
@@ -196,46 +265,63 @@ func (p *TeamsPanel) handleDetailKey(msg tea.KeyMsg, viewHeight int) bool {
 		p.subView = teamsViewList
 		p.detailLines = nil
 		p.detailOffset = 0
-		return false
+		p.detailAgent = ""
+		p.detailLoaded = false
+		p.control.reset()
+		return
+
+	case "left", "h", "shift+tab":
+		p.detailTab = p.detailTab.previous()
+		p.detailOffset = 0
+		p.rebuildAgentDetailLines()
+		return
+
+	case "right", "l", "tab":
+		p.detailTab = p.detailTab.next()
+		p.detailOffset = 0
+		p.rebuildAgentDetailLines()
+		return
+
+	case "r":
+		p.refreshAgentDetail(true)
+		return
 
 	case "up", "k":
 		p.detailOffset--
 		if p.detailOffset < 0 {
 			p.detailOffset = 0
 		}
-		return false
+		return
 
 	case "down", "j":
 		p.detailOffset++
 		if p.detailOffset > maxOffset {
 			p.detailOffset = maxOffset
 		}
-		return false
+		return
 
 	case "pgup":
 		p.detailOffset -= maxLines
 		if p.detailOffset < 0 {
 			p.detailOffset = 0
 		}
-		return false
+		return
 
 	case "pgdown":
 		p.detailOffset += maxLines
 		if p.detailOffset > maxOffset {
 			p.detailOffset = maxOffset
 		}
-		return false
+		return
 
 	case "home", "g":
 		p.detailOffset = 0
-		return false
+		return
 
 	case "end", "G":
 		p.detailOffset = maxOffset
-		return false
+		return
 	}
-
-	return false
 }
 
 func (p *TeamsPanel) adjustListScroll(maxVisible int) {
@@ -249,6 +335,7 @@ func (p *TeamsPanel) adjustListScroll(maxVisible int) {
 
 func (p *TeamsPanel) enterDetailView() {
 	item := p.items[p.cursor]
+	p.control.reset()
 	p.subView = teamsViewDetail
 	p.detailOffset = 0
 	p.detailTitle = item.name
@@ -256,67 +343,62 @@ func (p *TeamsPanel) enterDetailView() {
 		p.detailTitle = fmt.Sprintf("Member %s", item.id)
 	}
 
-	// Build detail content
-	var lines []string
-
-	// Header info
-	lines = append(lines, fmt.Sprintf("Name: @%s", item.name))
-	if item.description != "" {
-		lines = append(lines, fmt.Sprintf("Role: %s", item.description))
-	}
-	lines = append(lines, fmt.Sprintf("Status: %s", item.status))
-	lines = append(lines, "")
-
-	// Timing
-	if !item.startedAt.IsZero() {
-		elapsed := time.Since(item.startedAt)
-		lines = append(lines, fmt.Sprintf("Running for: %s", formatDurationShort(elapsed)))
-	}
-	if !item.completedAt.IsZero() && item.status != "active" {
-		lines = append(lines, fmt.Sprintf("Completed: %s", formatRelativeTime(item.completedAt, time.Now())))
-	}
-	lines = append(lines, "")
-
-	// Activity
-	if item.task != "" {
-		lines = append(lines, fmt.Sprintf("Task: %s", item.task))
-	}
-	if item.lastToolName != "" {
-		lines = append(lines, fmt.Sprintf("Last tool: %s", item.lastToolName))
-	}
-	if item.toolUseCount > 0 {
-		lines = append(lines, fmt.Sprintf("Tool uses: %d", item.toolUseCount))
-	}
-	if item.tokenCount > 0 {
-		lines = append(lines, fmt.Sprintf("Tokens: %d", item.tokenCount))
-	}
-	lines = append(lines, "")
-
-	// Summary / output
-	if item.summary != "" {
-		lines = append(lines, "Output:")
-		for _, sl := range strings.Split(item.summary, "\n") {
-			lines = append(lines, "  "+sl)
+	p.detailAgent = item.id
+	p.detailTab = agentDetailOverview
+	p.detailLoaded = false
+	if p.detailProvider != nil {
+		p.refreshAgentDetail(true)
+	} else {
+		p.detail = engine.AgentDetailSnapshot{
+			Revision: p.snapshotRevision,
+			Storage:  "compatibility",
+			Agent: engine.RuntimeAgentSnapshot{
+				AgentID:     item.id,
+				Name:        item.name,
+				Task:        item.task,
+				Description: item.description,
+				Status:      item.status,
+				StartedAt:   item.startedAt,
+				CompletedAt: item.completedAt,
+				Progress: engine.RuntimeAgentProgressSnapshot{
+					ToolUses:     item.toolUseCount,
+					TotalTokens:  item.tokenCount,
+					LastToolName: item.lastToolName,
+					Summary:      item.summary,
+				},
+			},
 		}
+		p.detailLoaded = true
+		p.rebuildAgentDetailLines()
 	}
+}
 
-	// Try to get richer output from the agent runner
-	if tools.DefaultAgentRunner != nil {
-		snapshot, ok := tools.DefaultAgentRunner.GetAgentSnapshot(item.id)
-		if ok && snapshot.Progress.Summary != "" && snapshot.Progress.Summary != item.summary {
-			lines = append(lines, "")
-			lines = append(lines, "Progress:")
-			for _, sl := range strings.Split(snapshot.Progress.Summary, "\n") {
-				lines = append(lines, "  "+sl)
-			}
-		}
+func (p *TeamsPanel) refreshAgentDetail(force bool) {
+	if p.detailAgent == "" || p.detailProvider == nil {
+		return
 	}
-
-	if len(lines) == 0 {
-		lines = append(lines, "(no detail available)")
+	if !force && p.detailLoaded && p.detail.Revision == p.snapshotRevision {
+		return
 	}
+	detail, ok := p.detailProvider(p.detailAgent)
+	if !ok {
+		p.detail = engine.AgentDetailSnapshot{Revision: p.snapshotRevision, LoadError: "Agent detail is no longer available"}
+	} else {
+		p.detail = detail
+	}
+	p.detailLoaded = true
+	p.rebuildAgentDetailLines()
+}
 
-	p.detailLines = lines
+func (p *TeamsPanel) rebuildAgentDetailLines() {
+	if p.detailAgent == "" {
+		return
+	}
+	width := p.detailWidth
+	if width <= 0 {
+		width = 68
+	}
+	p.detailLines = buildAgentDetailLines(p.detail, p.detailTab, width, time.Now())
 }
 
 func (p *TeamsPanel) stopSelectedMember() {
@@ -347,13 +429,7 @@ func (p *TeamsPanel) Overlay(base string, width, height int) string {
 	// Refresh items on every render for live updates
 	p.Refresh()
 
-	dialogWidth := width - 6
-	if dialogWidth > 80 {
-		dialogWidth = 80
-	}
-	if dialogWidth < 44 {
-		dialogWidth = 44
-	}
+	dialogWidth := agentPanelDialogWidth(width)
 
 	var dialog string
 	if p.subView == teamsViewDetail {
@@ -427,16 +503,22 @@ func (p *TeamsPanel) renderListView(dialogWidth, height int) string {
 }
 
 func (p *TeamsPanel) renderDetailView(dialogWidth, height int) string {
-	maxContentHeight := height - 8
+	maxContentHeight := height - 10
+	if p.control.visible() {
+		maxContentHeight -= 2
+	}
 	if maxContentHeight < 5 {
 		maxContentHeight = 5
 	}
+	p.detailWidth = max(12, dialogWidth-6)
+	p.rebuildAgentDetailLines()
 
 	var parts []string
 
 	// Title
 	title := p.styles.DialogTitle.Render("  @" + truncateTeamsText(p.detailTitle, dialogWidth-8))
 	parts = append(parts, title)
+	parts = append(parts, renderAgentDetailTabs(p.styles, p.detailTab, dialogWidth-4))
 	parts = append(parts, "")
 
 	// Detail content
@@ -453,10 +535,7 @@ func (p *TeamsPanel) renderDetailView(dialogWidth, height int) string {
 		}
 
 		for _, line := range p.detailLines[start:end] {
-			// Truncate long lines to fit dialog
-			if len(line) > dialogWidth-6 {
-				line = line[:dialogWidth-9] + "..."
-			}
+			line = truncateTeamsText(line, dialogWidth-6)
 			parts = append(parts, "  "+line)
 		}
 
@@ -471,12 +550,15 @@ func (p *TeamsPanel) renderDetailView(dialogWidth, height int) string {
 		}
 	}
 
+	if controlView := p.control.view(p.styles, dialogWidth-6); controlView != "" {
+		parts = append(parts, "", "  "+controlView)
+	}
+
 	// Footer
 	parts = append(parts, "")
 	parts = append(parts, strings.Repeat("\u2500", dialogWidth-4))
-	helpText := p.styles.DialogHelp.Render(
-		"  \u2191\u2193 scroll \u00b7 Esc back to list",
-	)
+	help := agentDetailControlHelp(p.detail, dialogWidth-4)
+	helpText := p.styles.DialogHelp.Render(help)
 	parts = append(parts, helpText)
 
 	return p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
@@ -531,6 +613,8 @@ func (p *TeamsPanel) statusIcon(status string) string {
 	switch status {
 	case "active":
 		return p.styles.ToolRunning.Render("\u25cf") // filled circle (green)
+	case "paused":
+		return p.styles.Subtle.Render("\u2016") // pause mark
 	case "completed":
 		return p.styles.ToolSuccess.Render("\u2713") // checkmark
 	case "failed":
@@ -543,9 +627,12 @@ func (p *TeamsPanel) statusIcon(status string) string {
 }
 
 func (p *TeamsPanel) formatTimeInfo(item teamMemberItem, now time.Time) string {
-	if item.status == "active" {
+	if item.status == "active" || item.status == "paused" {
 		if !item.startedAt.IsZero() {
 			elapsed := now.Sub(item.startedAt)
+			if item.status == "paused" {
+				return fmt.Sprintf("(paused \u00b7 %s)", formatDurationShort(elapsed))
+			}
 			return fmt.Sprintf("(%s)", formatDurationShort(elapsed))
 		}
 		return ""
@@ -580,14 +667,18 @@ func (p *TeamsPanel) formatMemberDetail(item teamMemberItem) string {
 	return ""
 }
 
-func (p *TeamsPanel) buildItems(snapshot tools.RuntimeTaskSnapshot) []teamMemberItem {
+func (p *TeamsPanel) buildItems(snapshot engine.AppStateSnapshot) []teamMemberItem {
 	var items []teamMemberItem
 
 	// Only include agents (sub-agents are "team members")
-	for _, agent := range snapshot.Agents {
+	for _, id := range sortedTaskIDs(snapshot.Tasks) {
+		agent := snapshot.Tasks[id]
+		if agent.Kind != engine.AppStateTaskLocalAgent {
+			continue
+		}
 		name := agent.Name
 		if name == "" {
-			name = agent.ID
+			name = agent.SourceID
 		}
 
 		desc := agent.Description
@@ -600,16 +691,16 @@ func (p *TeamsPanel) buildItems(snapshot tools.RuntimeTaskSnapshot) []teamMember
 		status := mapAgentToTeamStatus(agent.Status)
 
 		items = append(items, teamMemberItem{
-			id:           agent.ID,
+			id:           agent.SourceID,
 			name:         name,
 			description:  desc,
 			status:       status,
 			startedAt:    agent.StartedAt,
 			completedAt:  agent.CompletedAt,
-			lastToolName: agent.LastToolName,
-			toolUseCount: agent.ToolUseCount,
-			tokenCount:   agent.TokenCount,
-			summary:      agent.Summary,
+			lastToolName: agent.Progress.LastToolName,
+			toolUseCount: agent.Progress.ToolUses,
+			tokenCount:   agent.Progress.TotalTokens,
+			summary:      agent.Progress.Summary,
 			task:         task,
 		})
 	}
@@ -622,6 +713,8 @@ func mapAgentToTeamStatus(status string) string {
 	switch status {
 	case "running":
 		return "active"
+	case "paused":
+		return "paused"
 	case "completed":
 		return "completed"
 	case "failed":
@@ -637,13 +730,10 @@ func mapAgentToTeamStatus(status string) string {
 
 // truncateTeamsText truncates text to maxLen with ellipsis.
 func truncateTeamsText(text string, maxLen int) string {
-	if maxLen <= 0 || len(text) <= maxLen {
+	if maxLen <= 0 || xansi.StringWidth(text) <= maxLen {
 		return text
 	}
-	if maxLen <= 3 {
-		return text[:maxLen]
-	}
-	return text[:maxLen-3] + "..."
+	return xansi.Truncate(text, maxLen, "...")
 }
 
 // teamsTickMsg is sent periodically to refresh the panel while visible.

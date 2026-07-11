@@ -25,6 +25,22 @@ type permOption struct {
 	response PermissionResponse
 }
 
+type permissionKeyMap struct {
+	allow        key.Binding
+	deny         key.Binding
+	allowSession key.Binding
+	allowAlways  key.Binding
+}
+
+func defaultPermissionKeyMap() permissionKeyMap {
+	return permissionKeyMap{
+		allow:        key.NewBinding(key.WithKeys("a", "y")),
+		deny:         key.NewBinding(key.WithKeys("d", "n", "esc")),
+		allowSession: key.NewBinding(key.WithKeys("s")),
+		allowAlways:  key.NewBinding(key.WithKeys("A")),
+	}
+}
+
 // PermissionDialog renders a permission prompt overlay with arrow-key selection.
 type PermissionDialog struct {
 	visible      bool
@@ -33,7 +49,7 @@ type PermissionDialog struct {
 	sessionScope string
 	responseCh   chan<- PermissionResponse
 	styles       Styles
-	keyMap       KeyMap
+	keyMap       permissionKeyMap
 
 	options     []permOption
 	selectedIdx int
@@ -46,7 +62,7 @@ type PermissionDialog struct {
 func NewPermissionDialog(styles Styles) *PermissionDialog {
 	return &PermissionDialog{
 		styles: styles,
-		keyMap: defaultKeyMap(),
+		keyMap: defaultPermissionKeyMap(),
 	}
 }
 
@@ -156,16 +172,16 @@ func (d *PermissionDialog) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 		return false, nil
 
 	// Single-key accelerators (kept for power users)
-	case key.Matches(msg, d.keyMap.PermAllow):
+	case key.Matches(msg, d.keyMap.allow):
 		d.respond(PermissionAllow)
 		return true, nil
-	case key.Matches(msg, d.keyMap.PermDeny):
+	case key.Matches(msg, d.keyMap.deny):
 		d.respond(PermissionDeny)
 		return true, nil
-	case key.Matches(msg, d.keyMap.PermAllowSession):
+	case key.Matches(msg, d.keyMap.allowSession):
 		d.respond(PermissionAllowSession)
 		return true, nil
-	case key.Matches(msg, d.keyMap.PermAllowAlways):
+	case key.Matches(msg, d.keyMap.allowAlways):
 		d.respond(PermissionAllowAlways)
 		return true, nil
 	}

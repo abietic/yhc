@@ -426,3 +426,24 @@ func renderStructuredEditDiff(styles Styles, input string, width int) string {
 
 	return renderStructuredDiff(styles, params.FilePath, params.OldString, params.NewString, width)
 }
+
+// renderStructuredDiffBounded keeps the first and last semantic diff rows in
+// the normal viewport. Expanded and transcript projections pass maxRows <= 0
+// and retain the complete stored diff.
+func renderStructuredDiffBounded(styles Styles, filePath, oldText, newText string, width, maxRows int) string {
+	rendered := renderStructuredDiff(styles, filePath, oldText, newText, width)
+	if rendered == "" || maxRows <= 0 {
+		return rendered
+	}
+	lines := strings.Split(rendered, "\n")
+	if len(lines) <= maxRows || maxRows < 3 {
+		return rendered
+	}
+	head := (maxRows - 1) / 2
+	tail := maxRows - head - 1
+	bounded := make([]string, 0, maxRows)
+	bounded = append(bounded, lines[:head]...)
+	bounded = append(bounded, "     "+styles.Subtle.Render(fmt.Sprintf("… +%d diff lines (expand for details)", len(lines)-head-tail)))
+	bounded = append(bounded, lines[len(lines)-tail:]...)
+	return strings.Join(bounded, "\n")
+}

@@ -5,15 +5,21 @@ package attachments
 import (
 	"encoding/base64"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 )
 
 // PasteThreshold is the character count for considering text a "large paste".
 const PasteThreshold = 800
+
+// MaxAttachmentBytes bounds clipboard and composer payloads retained in memory.
+// It matches the practical limit used by modern coding-agent attachment flows.
+const MaxAttachmentBytes = 5 * 1024 * 1024
 
 // ImageMaxWidth and ImageMaxHeight are the maximum dimensions for pasted images.
 const (
@@ -189,6 +195,9 @@ func ResolveAttachment(path string) (*Attachment, error) {
 			Size: 0,
 		}, nil
 	}
+	if info.Size() > MaxAttachmentBytes {
+		return nil, fmt.Errorf("attachment is too large (maximum 5 MiB): %s", path)
+	}
 
 	// Check if it's an image
 	ext := strings.ToLower(filepath.Ext(absPath))
@@ -227,7 +236,29 @@ func ResolveAttachment(path string) (*Attachment, error) {
 	}, nil
 }
 
+// NormalizePastedImagePath recognizes a single pasted local image path without
+// touching the filesystem. Resolution and file I/O can then run asynchronously.
+func NormalizePastedImagePath(text string) (string, bool) {
+	path := strings.TrimSpace(text)
+	path = strings.Trim(path, "\"'")
+	path = strings.ReplaceAll(path, `\ `, " ")
+	if strings.HasPrefix(path, "file://") {
+		parsed, err := url.Parse(path)
+		if err != nil {
+			return "", false
+		}
+		path = parsed.Path
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
+		return path, path != ""
+	default:
+		return "", false
+	}
+}
+
 // IsLargePaste returns true if the text exceeds the paste threshold.
 func IsLargePaste(text string) bool {
-	return len(text) > PasteThreshold
+	return utf8.RuneCountInString(text) > PasteThreshold
 }

@@ -42,15 +42,23 @@ func toolNameStyled(styles Styles, name string) string {
 // Reference: each tool category gets a distinct dark bg color for its badge.
 func toolCategoryBg(name string) string {
 	switch name {
-	case "Bash":
+	case "Bash", "BashOutput", "KillShell", "Shell":
 		return "#3B2E2A" // warm brown-tinted
 	case "Read", "Write", "Edit":
 		return "#2A3B2E" // green-tinted
-	case "Grep", "Glob", "LS":
+	case "Grep", "Glob", "LS", "Explore":
 		return "#2A2E3B" // blue-tinted
 	case "Agent":
 		return "#3B2A3B" // purple-tinted
-	case "WebFetch", "WebSearch":
+	case "Plan":
+		return "#3B2A3B" // purple-tinted
+	case "Task":
+		return "#2A2E3B" // blue-tinted
+	case "To-Do":
+		return "#2A3B2E" // green-tinted
+	case "MCP":
+		return "#3B342A" // amber-tinted
+	case "Web", "WebFetch", "WebSearch":
 		return "#2A3B3B" // teal-tinted
 	default:
 		return "" // no background for unknown tools
@@ -176,16 +184,17 @@ func formatKeyValueArgs(toolName string, params map[string]any) string {
 		if !ok || value == nil {
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("%s: %s", key, formatArgValue(value)))
+		rendered := "[redacted]"
+		redactConfigValue := key == "value" && mcpHistorySensitiveKey(fmt.Sprint(params["key"]))
+		if !mcpHistorySensitiveKey(key) && !redactConfigValue {
+			rendered = formatArgValue(value)
+		}
+		parts = append(parts, fmt.Sprintf("%s: %s", key, rendered))
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	result := strings.Join(parts, ", ")
-	if len(result) > 120 {
-		return result[:117] + "…"
-	}
-	return result
+	return truncateSingleLine(strings.Join(parts, ", "), 120)
 }
 
 func orderedToolArgs(toolName string, params map[string]any) []string {
@@ -325,7 +334,7 @@ func formatToolOutput(toolName, output string, expanded bool, width int) string 
 		return formatAgentOutput(output, expanded)
 	default:
 		if !expanded && len(output) > 500 {
-			return truncate(output, 500) + "\n... (truncated, ctrl+o to expand)"
+			return truncate(output, 500) + "\n... (truncated, expand for details)"
 		}
 		return formatCollapsedLines(output, expanded, 8, "line(s)")
 	}
@@ -341,7 +350,7 @@ func formatReadOutput(output string, expanded bool) string {
 	if n == 1 {
 		label = "line"
 	}
-	return fmt.Sprintf("Read %d %s (ctrl+o to expand)", n, label)
+	return fmt.Sprintf("Read %d %s (expand for details)", n, label)
 }
 
 func formatWriteOutput(output string, expanded bool, _ int) string {
@@ -360,7 +369,7 @@ func formatWriteOutput(output string, expanded bool, _ int) string {
 	if plusLines == 1 {
 		label = "line"
 	}
-	visible = append(visible, fmt.Sprintf("… +%d %s (ctrl+o to expand)", plusLines, label))
+	visible = append(visible, fmt.Sprintf("… +%d %s (expand for details)", plusLines, label))
 	return strings.Join(visible, "\n")
 }
 
@@ -377,7 +386,7 @@ func formatSearchOutput(output string, expanded bool, unit string) string {
 	} else {
 		label = strings.Replace(label, "(s)", "s", 1)
 	}
-	return fmt.Sprintf("Found %d %s (ctrl+o to expand)", n, label)
+	return fmt.Sprintf("Found %d %s (expand for details)", n, label)
 }
 
 func formatCollapsedLines(output string, expanded bool, maxLines int, unit string) string {
@@ -387,7 +396,7 @@ func formatCollapsedLines(output string, expanded bool, maxLines int, unit strin
 	}
 	visible := append([]string(nil), lines[:maxLines]...)
 	hidden := len(lines) - maxLines
-	visible = append(visible, fmt.Sprintf("... (+%d %s) (ctrl+o to expand)", hidden, unit))
+	visible = append(visible, fmt.Sprintf("... (+%d %s) (expand for details)", hidden, unit))
 	return strings.Join(visible, "\n")
 }
 
@@ -407,10 +416,10 @@ func formatAgentOutput(output string, expanded bool) string {
 	toolUses := countToolUseMentions(output)
 	bytes := humanBytes(len(output))
 	if toolUses > 0 {
-		return fmt.Sprintf("Done (%d tool uses, ↓ %s) (ctrl+o to expand)", toolUses, bytes)
+		return fmt.Sprintf("Done (%d tool uses, ↓ %s) (expand for details)", toolUses, bytes)
 	}
 	if len(lines) > 4 {
-		return fmt.Sprintf("Done (↓ %s) (ctrl+o to expand)", bytes)
+		return fmt.Sprintf("Done (↓ %s) (expand for details)", bytes)
 	}
 	return strings.Join(lines, "\n")
 }

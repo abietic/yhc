@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/abietic/yhc/internal/tui/keybindings"
 )
 
 func updateApp(t *testing.T, app *App, msg tea.Msg) {
@@ -123,8 +125,9 @@ func TestAppUpdateWhitespaceEnterRemainsNoOp(t *testing.T) {
 	}
 }
 
-func TestDefaultKeyMapRetainsDistinguishableShiftEnterCompatibility(t *testing.T) {
-	for _, keyName := range defaultKeyMap().Newline.Keys() {
+func TestDefaultResolverRetainsDistinguishableShiftEnterCompatibility(t *testing.T) {
+	resolver := keybindings.NewResolver()
+	for _, keyName := range resolver.GetKeysForAction(keybindings.ContextChat, keybindings.ActionChatNewline) {
 		if keyName == "shift+enter" {
 			return
 		}

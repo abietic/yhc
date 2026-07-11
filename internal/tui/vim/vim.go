@@ -81,6 +81,17 @@ func (m *Model) SetValue(s string) {
 // Cursor returns the current cursor position.
 func (m Model) Cursor() int { return m.cursor }
 
+// SetCursor moves the logical rune cursor, clamped to the current buffer.
+func (m *Model) SetCursor(position int) {
+	if position < 0 {
+		position = 0
+	}
+	if position > len(m.buffer) {
+		position = len(m.buffer)
+	}
+	m.cursor = position
+}
+
 // Update processes a key message and returns the updated model and any
 // commands to execute. Returns true if the key was consumed.
 func (m *Model) Update(msg tea.KeyMsg) (consumed bool, cmd tea.Cmd) {

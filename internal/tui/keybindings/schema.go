@@ -99,6 +99,9 @@ const (
 	ActionChatStash          Action = "chat:stash"
 	ActionChatImagePaste     Action = "chat:imagePaste"
 	ActionChatMessageActions Action = "chat:messageActions"
+	ActionChatRewriteMessage Action = "chat:rewriteMessage"
+	ActionChatPreviousAgent  Action = "chat:previousAgent"
+	ActionChatNextAgent      Action = "chat:nextAgent"
 )
 
 // Autocomplete actions
@@ -131,7 +134,9 @@ const (
 // Transcript actions
 const (
 	ActionTranscriptToggleShowAll Action = "transcript:toggleShowAll"
+	ActionTranscriptToggleRaw     Action = "transcript:toggleRaw"
 	ActionTranscriptExit          Action = "transcript:exit"
+	ActionTranscriptSearch        Action = "transcript:search"
 )
 
 // History search actions
@@ -145,6 +150,8 @@ const (
 // Task actions
 const (
 	ActionTaskBackground Action = "task:background"
+	ActionTaskClose      Action = "task:close"
+	ActionTaskRefresh    Action = "task:refresh"
 )
 
 // Theme picker actions
@@ -161,6 +168,8 @@ const (
 const (
 	ActionScrollPageUp   Action = "scroll:pageUp"
 	ActionScrollPageDown Action = "scroll:pageDown"
+	ActionScrollHalfUp   Action = "scroll:halfPageUp"
+	ActionScrollHalfDown Action = "scroll:halfPageDown"
 	ActionScrollLineUp   Action = "scroll:lineUp"
 	ActionScrollLineDown Action = "scroll:lineDown"
 	ActionScrollTop      Action = "scroll:top"
@@ -194,6 +203,7 @@ const (
 	ActionMessageSelectorTop    Action = "messageSelector:top"
 	ActionMessageSelectorBottom Action = "messageSelector:bottom"
 	ActionMessageSelectorSelect Action = "messageSelector:select"
+	ActionMessageSelectorCancel Action = "messageSelector:cancel"
 )
 
 // Diff dialog actions
@@ -243,3 +253,71 @@ const (
 const (
 	ActionVoicePushToTalk Action = "voice:pushToTalk"
 )
+
+// SupportedActionContexts is the product-reachable configurable surface. The
+// schema keeps additional reference actions above for staged migration, but an
+// action is not user-configurable until the App has a real handler for it.
+var SupportedActionContexts = map[Action][]Context{
+	ActionAppInterrupt:          {ContextGlobal},
+	ActionAppExit:               {ContextGlobal},
+	ActionAppToggleTodos:        {ContextGlobal},
+	ActionAppToggleTranscript:   {ContextGlobal},
+	ActionAppRedraw:             {ContextGlobal},
+	ActionAppGlobalSearch:       {ContextGlobal},
+	ActionAppQuickOpen:          {ContextGlobal},
+	ActionHistoryPrevious:       {ContextChat},
+	ActionHistoryNext:           {ContextChat},
+	ActionHistorySearch:         {ContextChat},
+	ActionHistorySearchNext:     {ContextHistorySearch},
+	ActionHistorySearchAccept:   {ContextHistorySearch},
+	ActionHistorySearchCancel:   {ContextHistorySearch},
+	ActionHistorySearchExecute:  {ContextHistorySearch},
+	ActionChatCancel:            {ContextChat},
+	ActionChatCycleMode:         {ContextChat},
+	ActionChatModelPicker:       {ContextChat},
+	ActionChatSubmit:            {ContextChat},
+	ActionChatNewline:           {ContextChat},
+	ActionChatUndo:              {ContextChat},
+	ActionChatExternalEditor:    {ContextChat},
+	ActionChatImagePaste:        {ContextChat},
+	ActionChatRewriteMessage:    {ContextChat},
+	ActionChatPreviousAgent:     {ContextChat},
+	ActionChatNextAgent:         {ContextChat},
+	ActionAutocompleteAccept:    {ContextAutocomplete},
+	ActionAutocompleteDismiss:   {ContextAutocomplete},
+	ActionAutocompletePrev:      {ContextAutocomplete},
+	ActionAutocompleteNext:      {ContextAutocomplete},
+	ActionTranscriptExit:        {ContextTranscript},
+	ActionTranscriptSearch:      {ContextTranscript},
+	ActionTranscriptToggleRaw:   {ContextTranscript},
+	ActionTaskBackground:        {ContextChat},
+	ActionTaskClose:             {ContextTask},
+	ActionTaskRefresh:           {ContextTask},
+	ActionHelpDismiss:           {ContextHelp},
+	ActionScrollPageUp:          {ContextScroll},
+	ActionScrollPageDown:        {ContextScroll},
+	ActionScrollHalfUp:          {ContextScroll},
+	ActionScrollHalfDown:        {ContextScroll},
+	ActionScrollLineUp:          {ContextScroll, ContextHelp, ContextTranscript, ContextTask},
+	ActionScrollLineDown:        {ContextScroll, ContextHelp, ContextTranscript, ContextTask},
+	ActionScrollTop:             {ContextScroll},
+	ActionScrollBottom:          {ContextScroll},
+	ActionSelectionCopy:         {ContextScroll},
+	ActionMessageSelectorUp:     {ContextMessageSelector},
+	ActionMessageSelectorDown:   {ContextMessageSelector},
+	ActionMessageSelectorTop:    {ContextMessageSelector},
+	ActionMessageSelectorBottom: {ContextMessageSelector},
+	ActionMessageSelectorSelect: {ContextMessageSelector},
+	ActionMessageSelectorCancel: {ContextMessageSelector},
+}
+
+// SupportsAction reports whether an action is implemented in the requested
+// context. This prevents config from making a scaffold look reachable.
+func SupportsAction(context Context, action Action) bool {
+	for _, supported := range SupportedActionContexts[action] {
+		if supported == context {
+			return true
+		}
+	}
+	return false
+}

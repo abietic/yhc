@@ -1,80 +1,75 @@
 package tui
 
 import (
+	"fmt"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// DialogAction is the result of a dialog handling a key event.
+// DialogAction is the result of a stackable dialog handling a key event.
 type DialogAction interface {
 	dialogAction()
 }
 
-// DialogActionNone means the dialog consumed the key but took no action.
 type DialogActionNone struct{}
 
 func (DialogActionNone) dialogAction() {}
 
-// DialogActionClose requests that the front dialog be closed.
 type DialogActionClose struct{}
 
 func (DialogActionClose) dialogAction() {}
 
-// DialogActionResult carries a result string from the dialog.
 type DialogActionResult struct {
 	Value string
 }
 
 func (DialogActionResult) dialogAction() {}
 
-// StackableDialog is the interface for dialogs that can participate in the
-// dialog stack. Existing dialogs are NOT required to implement this — the
-// stack is opt-in and coexists with the legacy visibility-flag system.
+type dialogActionDelegate struct {
+	state AppState
+}
+
+func (dialogActionDelegate) dialogAction() {}
+
+// StackableDialog is the common focus and overlay boundary for modal layers.
 type StackableDialog interface {
 	DialogID() string
 	HandleDialogKey(msg tea.KeyMsg) DialogAction
 	RenderOverlay(base string, width, height int) string
 }
 
-// DialogStack manages a stack of StackableDialog instances.
-// The front (last) dialog receives key events first.
+// DialogStack owns modal ordering. Only Front receives keyboard input while
+// rendering applies layers back-to-front.
 type DialogStack struct {
 	stack     []StackableDialog
-	graceTime time.Time // grace period: absorb keys until this time
+	graceTime time.Time
 }
 
-// Push adds a dialog to the top of the stack.
-func (ds *DialogStack) Push(d StackableDialog) {
-	ds.stack = append(ds.stack, d)
+func (ds *DialogStack) Push(dialog StackableDialog) {
+	ds.stack = append(ds.stack, dialog)
 }
 
-// PushWithGrace pushes a dialog and starts a 200ms grace period during
-// which keystrokes are absorbed (prevents in-flight keys from accidentally
-// triggering the new dialog).
-func (ds *DialogStack) PushWithGrace(d StackableDialog) {
-	ds.stack = append(ds.stack, d)
+func (ds *DialogStack) PushWithGrace(dialog StackableDialog) {
+	ds.stack = append(ds.stack, dialog)
 	ds.graceTime = time.Now().Add(200 * time.Millisecond)
 }
 
-// Pop removes the front (topmost) dialog.
 func (ds *DialogStack) Pop() {
 	if len(ds.stack) > 0 {
 		ds.stack = ds.stack[:len(ds.stack)-1]
 	}
 }
 
-// PopByID removes the dialog with the given ID.
 func (ds *DialogStack) PopByID(id string) {
-	for i, d := range ds.stack {
-		if d.DialogID() == id {
+	for i, dialog := range ds.stack {
+		if dialog.DialogID() == id {
 			ds.stack = append(ds.stack[:i], ds.stack[i+1:]...)
 			return
 		}
 	}
 }
 
-// Front returns the topmost dialog, or nil if empty.
 func (ds *DialogStack) Front() StackableDialog {
 	if len(ds.stack) == 0 {
 		return nil
@@ -82,29 +77,21 @@ func (ds *DialogStack) Front() StackableDialog {
 	return ds.stack[len(ds.stack)-1]
 }
 
-// IsEmpty returns true if no dialogs are on the stack.
-func (ds *DialogStack) IsEmpty() bool {
-	return len(ds.stack) == 0
-}
+func (ds *DialogStack) IsEmpty() bool { return len(ds.stack) == 0 }
 
-// Contains checks if a dialog with the given ID is on the stack.
 func (ds *DialogStack) Contains(id string) bool {
-	for _, d := range ds.stack {
-		if d.DialogID() == id {
+	for _, dialog := range ds.stack {
+		if dialog.DialogID() == id {
 			return true
 		}
 	}
 	return false
 }
 
-// HandleKey dispatches a key event to the front dialog.
-// Returns the action and true if consumed, or nil and false if stack is empty.
-// During the grace period, keys are absorbed (returns DialogActionNone, true).
 func (ds *DialogStack) HandleKey(msg tea.KeyMsg) (DialogAction, bool) {
 	if len(ds.stack) == 0 {
 		return nil, false
 	}
-	// Grace period: absorb keystrokes
 	if !ds.graceTime.IsZero() && time.Now().Before(ds.graceTime) {
 		return DialogActionNone{}, true
 	}
@@ -112,16 +99,447 @@ func (ds *DialogStack) HandleKey(msg tea.KeyMsg) (DialogAction, bool) {
 	return ds.Front().HandleDialogKey(msg), true
 }
 
-// RenderOverlays applies all dialog overlays back-to-front on the base view.
 func (ds *DialogStack) RenderOverlays(base string, width, height int) string {
 	result := base
-	for _, d := range ds.stack {
-		result = d.RenderOverlay(result, width, height)
+	for _, dialog := range ds.stack {
+		result = dialog.RenderOverlay(result, width, height)
 	}
 	return result
 }
 
-// Len returns the number of dialogs on the stack.
-func (ds *DialogStack) Len() int {
-	return len(ds.stack)
+func (ds *DialogStack) Len() int { return len(ds.stack) }
+
+type dialogFrame struct {
+	state       AppState
+	returnState AppState
+}
+
+type appDialogStack struct {
+	DialogStack
+	frames []dialogFrame
+}
+
+func (s *appDialogStack) topFrame() (dialogFrame, bool) {
+	if s == nil || len(s.frames) == 0 {
+		return dialogFrame{}, false
+	}
+	return s.frames[len(s.frames)-1], true
+}
+
+func (s *appDialogStack) pushFrame(app *App, frame dialogFrame) {
+	s.frames = append(s.frames, frame)
+	s.DialogStack.Push(&appDialogLayer{app: app, state: frame.state})
+}
+
+func (s *appDialogStack) popFrame() (dialogFrame, bool) {
+	frame, ok := s.topFrame()
+	if !ok {
+		return dialogFrame{}, false
+	}
+	s.frames = s.frames[:len(s.frames)-1]
+	s.DialogStack.Pop()
+	return frame, true
+}
+
+type appDialogLayer struct {
+	app   *App
+	state AppState
+}
+
+func (d *appDialogLayer) DialogID() string { return dialogStateID(d.state) }
+
+func (d *appDialogLayer) HandleDialogKey(tea.KeyMsg) DialogAction {
+	return dialogActionDelegate{state: d.state}
+}
+
+func (d *appDialogLayer) RenderOverlay(base string, _, _ int) string {
+	return d.app.renderDialogState(d.state, base)
+}
+
+func dialogStateID(state AppState) string {
+	return "app-state-" + fmt.Sprint(int(state))
+}
+
+func isDialogState(state AppState) bool {
+	switch state {
+	case StatePermission, StateResume, StateCostWarning, StateHelp,
+		StateBypassConfirm, StateMCPApproval, StateModelPicker,
+		StateBackgroundTasks, StateMCPSettings, StateAgentWizard, StateTeams,
+		StateCommandPalette, StatePlanApproval, StateAskUser, StateAgentPicker:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *App) pushDialog(state AppState) {
+	if a == nil || !isDialogState(state) {
+		return
+	}
+	if a.dialogs == nil {
+		a.dialogs = &appDialogStack{}
+	}
+	if top, ok := a.dialogs.topFrame(); ok && top.state == state {
+		a.state = state
+		return
+	}
+	returnState := a.state
+	if isDialogState(returnState) {
+		if _, ok := a.dialogs.topFrame(); !ok {
+			returnState = StateChat
+		}
+	}
+	a.dialogs.pushFrame(a, dialogFrame{state: state, returnState: returnState})
+	a.state = state
+}
+
+func (a *App) popDialog(expected AppState) bool {
+	if a == nil {
+		return false
+	}
+	if a.dialogs != nil {
+		if top, ok := a.dialogs.topFrame(); ok {
+			if expected != top.state {
+				return false
+			}
+			frame, _ := a.dialogs.popFrame()
+			a.state = frame.returnState
+			return true
+		}
+	}
+	if a.state == expected && isDialogState(expected) {
+		a.state = StateChat
+		return true
+	}
+	return false
+}
+
+func (a *App) removeDialog(expected AppState) bool {
+	if a == nil || a.dialogs == nil {
+		return a.popDialog(expected)
+	}
+	for i := len(a.dialogs.frames) - 1; i >= 0; i-- {
+		frame := a.dialogs.frames[i]
+		if frame.state != expected {
+			continue
+		}
+		wasTop := i == len(a.dialogs.frames)-1
+		if i+1 < len(a.dialogs.frames) {
+			a.dialogs.frames[i+1].returnState = frame.returnState
+		}
+		a.dialogs.frames = append(a.dialogs.frames[:i], a.dialogs.frames[i+1:]...)
+		a.dialogs.DialogStack.stack = append(
+			a.dialogs.DialogStack.stack[:i], a.dialogs.DialogStack.stack[i+1:]...,
+		)
+		if wasTop {
+			a.state = frame.returnState
+		}
+		return true
+	}
+	return a.popDialog(expected)
+}
+
+func (a *App) activeDialogState() (AppState, bool) {
+	if a != nil && a.dialogs != nil {
+		if top, ok := a.dialogs.topFrame(); ok {
+			return top.state, true
+		}
+	}
+	if a != nil && isDialogState(a.state) {
+		return a.state, true
+	}
+	return StateChat, false
+}
+
+func (a *App) hasDialog(state AppState) bool {
+	if a != nil && a.dialogs != nil {
+		for _, frame := range a.dialogs.frames {
+			if frame.state == state {
+				return true
+			}
+		}
+	}
+	return a != nil && a.state == state && isDialogState(state)
+}
+
+func (a *App) baseState() AppState {
+	if a != nil && a.dialogs != nil && len(a.dialogs.frames) > 0 {
+		return a.dialogs.frames[0].returnState
+	}
+	if a != nil && !isDialogState(a.state) {
+		return a.state
+	}
+	return StateChat
+}
+
+func (a *App) renderActiveDialog(base string) string {
+	if a != nil && a.dialogs != nil && len(a.dialogs.frames) > 0 {
+		return a.dialogs.DialogStack.RenderOverlays(
+			base, a.layout.overlayRect.Width, a.layout.overlayRect.Height,
+		)
+	}
+	state, ok := a.activeDialogState()
+	if !ok {
+		return base
+	}
+	return a.renderDialogState(state, base)
+}
+
+func (a *App) renderDialogState(state AppState, base string) string {
+	switch state {
+	case StatePermission:
+		return a.dialog.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	case StateResume:
+		return a.resume.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	case StateCostWarning:
+		return a.costDialogOverlay(base)
+	case StateHelp:
+		return a.help.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	case StateBypassConfirm:
+		return a.bypassConfirmOverlay(base)
+	case StateMCPApproval:
+		return a.mcpApproval.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	case StateModelPicker:
+		return a.modelPicker.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	case StateBackgroundTasks:
+		return a.backgroundTasks.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	case StateAgentWizard:
+		return a.agentWizard.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	case StateMCPSettings:
+		return a.mcpSettings.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	case StateTeams:
+		return a.teamsPanel.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	case StateCommandPalette:
+		return a.commandPalette.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	case StatePlanApproval:
+		return a.planDialog.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	case StateAskUser:
+		return a.questionDialog.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	case StateAgentPicker:
+		return a.agentPicker.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
+	default:
+		return base
+	}
+}
+
+func (a *App) handleActiveDialogKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+	state, ok := a.activeDialogState()
+	if !ok {
+		return false, nil
+	}
+	if a.dialogs != nil && len(a.dialogs.frames) > 0 {
+		action, consumed := a.dialogs.DialogStack.HandleKey(msg)
+		if !consumed {
+			return false, nil
+		}
+		switch action := action.(type) {
+		case DialogActionNone:
+			return true, nil
+		case DialogActionClose:
+			a.popDialog(state)
+			return true, nil
+		case DialogActionResult:
+			a.popDialog(state)
+			return true, nil
+		case dialogActionDelegate:
+			state = action.state
+		default:
+			return true, nil
+		}
+	}
+	switch state {
+	case StatePermission:
+		done, cmd := a.dialog.HandleKey(msg)
+		if done {
+			a.popDialog(state)
+			if feedback := a.dialog.Feedback(); feedback != "" {
+				a.chat.AppendSystem("User feedback: " + feedback)
+			}
+		}
+		return true, cmd
+	case StateMCPApproval:
+		done, cmd := a.mcpApproval.HandleKey(msg)
+		if done {
+			a.popDialog(state)
+		}
+		return true, cmd
+	case StatePlanApproval:
+		done, cmd := a.planDialog.HandleKey(msg)
+		if done {
+			a.popDialog(state)
+			if feedback := a.planDialog.Feedback(); feedback != "" {
+				a.chat.AppendSystem("User feedback on plan: " + feedback)
+			}
+		}
+		return true, cmd
+	case StateAskUser:
+		done, cmd := a.questionDialog.HandleKey(msg)
+		if done {
+			a.popDialog(state)
+		}
+		return true, cmd
+	case StateResume:
+		selection, done, cmd := a.resume.handleKey(msg)
+		if done {
+			a.popDialog(state)
+			if selection.valid() {
+				return true, a.applySessionPickerSelection(selection)
+			}
+		}
+		return true, cmd
+	case StateHelp:
+		if a.help.HandleKey(msg, a.height) {
+			a.popDialog(state)
+		}
+		return true, nil
+	case StateModelPicker:
+		selectedModel, dismissed := a.modelPicker.HandleKey(msg)
+		if dismissed {
+			a.popDialog(state)
+			if selectedModel != "" {
+				a.applyModelSelection(selectedModel)
+			}
+		}
+		return true, nil
+	case StateAgentWizard:
+		result, dismissed := a.agentWizard.HandleKey(msg)
+		if dismissed {
+			a.popDialog(state)
+			if result != nil {
+				a.saveAgentFromWizard(result)
+			}
+		}
+		return true, nil
+	case StateAgentPicker:
+		threadID, selected, dismissed, cmd := a.agentPicker.HandleKey(msg)
+		if dismissed {
+			a.popDialog(state)
+		}
+		if selected {
+			if err := a.activateThreadByID(threadID); err != nil {
+				a.showNotification(err.Error(), NotifyError)
+			}
+			return true, tea.Batch(cmd, a.ensureSpinnerTick())
+		}
+		return true, cmd
+	case StateBackgroundTasks:
+		return true, a.handleBackgroundTasksDialogKey(msg)
+	case StateTeams:
+		return true, a.handleTeamsDialogKey(msg)
+	case StateMCPSettings:
+		dismissed, _ := a.mcpSettings.HandleKey(msg, a.height)
+		if dismissed {
+			a.popDialog(state)
+		}
+		return true, nil
+	case StateCommandPalette:
+		selected, dismissed := a.commandPalette.HandleKey(msg)
+		if dismissed {
+			a.popDialog(state)
+			if selected != "" {
+				a.textarea.SetValue("/" + selected)
+				a.composerElements = nil
+				a.inputMode = InputCommand
+				return true, a.sendMessage()
+			}
+		}
+		return true, nil
+	case StateCostWarning:
+		a.popDialog(state)
+		return true, nil
+	case StateBypassConfirm:
+		return true, a.handleBypassConfirmKey(msg)
+	default:
+		return false, nil
+	}
+}
+
+func (a *App) handleBackgroundTasksDialogKey(msg tea.KeyMsg) tea.Cmd {
+	wasDetail := a.backgroundTasks.subView == bgTaskViewOutput && a.backgroundTasks.detailAgent != ""
+	previousTab := a.backgroundTasks.detailTab
+	dismissed, cmd := a.backgroundTasks.HandleKeyWithCmd(msg, a.height)
+	isDetail := a.backgroundTasks.subView == bgTaskViewOutput && a.backgroundTasks.detailAgent != ""
+	switch {
+	case wasDetail && isDetail:
+		a.threadDetailTab = a.backgroundTasks.detailTab
+	case wasDetail:
+		a.threadDetailTab = previousTab
+	case isDetail:
+		a.backgroundTasks.detailTab = a.threadDetailTab
+		a.backgroundTasks.rebuildAgentDetailLines()
+	}
+	if dismissed {
+		a.popDialog(StateBackgroundTasks)
+	}
+	if a.syncAgentToolTraces() {
+		return tea.Batch(cmd, a.ensureSpinnerTick())
+	}
+	return cmd
+}
+
+func (a *App) handleTeamsDialogKey(msg tea.KeyMsg) tea.Cmd {
+	wasDetail := a.teamsPanel.subView == teamsViewDetail && a.teamsPanel.detailAgent != ""
+	previousTab := a.teamsPanel.detailTab
+	dismissed, cmd := a.teamsPanel.HandleKeyWithCmd(msg, a.height)
+	isDetail := a.teamsPanel.subView == teamsViewDetail && a.teamsPanel.detailAgent != ""
+	switch {
+	case wasDetail && isDetail:
+		a.threadDetailTab = a.teamsPanel.detailTab
+	case wasDetail:
+		a.threadDetailTab = previousTab
+	case isDetail:
+		a.teamsPanel.detailTab = a.threadDetailTab
+		a.teamsPanel.rebuildAgentDetailLines()
+	}
+	if dismissed {
+		a.popDialog(StateTeams)
+	}
+	if a.syncAgentToolTraces() {
+		return tea.Batch(cmd, a.ensureSpinnerTick())
+	}
+	return cmd
+}
+
+// closeActiveDialog handles Ctrl+C. Runtime interaction dialogs continue into
+// the normal interrupt path after responding; passive overlays stop here.
+func (a *App) closeActiveDialog() (handled, continueInterrupt bool) {
+	state, ok := a.activeDialogState()
+	if !ok {
+		return false, false
+	}
+	switch state {
+	case StatePermission:
+		a.dialog.ForceClose()
+		continueInterrupt = true
+	case StateMCPApproval:
+		a.mcpApproval.ForceClose()
+		continueInterrupt = true
+	case StatePlanApproval:
+		a.planDialog.ForceClose()
+		continueInterrupt = true
+	case StateAskUser:
+		a.questionDialog.ForceClose()
+		continueInterrupt = true
+	case StateResume:
+		a.resume.Close()
+	case StateHelp:
+		a.help.Close()
+	case StateModelPicker:
+		a.modelPicker.Close()
+	case StateBackgroundTasks:
+		a.backgroundTasks.Close()
+	case StateAgentWizard:
+		a.agentWizard.Close()
+	case StateMCPSettings:
+		a.mcpSettings.Close()
+	case StateTeams:
+		a.teamsPanel.Close()
+	case StateCommandPalette:
+		a.commandPalette.Close()
+	case StateAgentPicker:
+		a.agentPicker.Close()
+	case StateBypassConfirm, StateCostWarning:
+	}
+	a.popDialog(state)
+	return true, continueInterrupt
 }

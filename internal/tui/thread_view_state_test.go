@@ -1,0 +1,162 @@
+package tui
+
+import (
+	"testing"
+
+	"github.com/abietic/yhc/engine"
+)
+
+func TestThreadViewSwitchPreservesConversationViewState(t *testing.T) {
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{SessionID: "leader-thread", CWD: t.TempDir()})
+	t.Cleanup(eng.Close)
+	app := New(Config{Engine: eng, Resumed: true})
+	app.width = 80
+	app.height = 24
+	app.updateLayout()
+
+	for i := 0; i < 12; i++ {
+		app.chat.AppendSystem("leader history")
+	}
+	app.chat.Render(80, 6)
+	app.chat.ScrollToTop()
+	app.chat.ScrollDown(2)
+	leaderChat := app.chat
+	leaderOffset := app.chat.offsetIdx
+	leaderOffsetLine := app.chat.offsetLine
+
+	app.textarea.SetValue("first line\nsecond line\nthird line")
+	app.textarea.CursorUp()
+	app.textarea.SetCursor(3)
+	app.history = []string{"old prompt"}
+	app.historyIdx = 0
+	app.draft = "history draft"
+	app.composerElements = []threadComposerElement{{ID: "file-1", Kind: "file", Label: "main.go", Value: "main.go"}}
+	app.queuedInputPreview = []threadQueuedInput{{ID: "queued-1", Content: "run tests after this"}}
+	app.threadDetailTab = agentDetailTranscript
+	app.selection.anchor = &selItemPoint{itemIdx: 0, lineInItem: 0, col: 1}
+	app.selection.focus = &selItemPoint{itemIdx: 1, lineInItem: 0, col: 4}
+	app.search.Show()
+	app.search.input.SetValue("leader")
+	app.search.query = "leader"
+	app.search.UpdateMatches(app.chat.Items())
+	app.state = StateSearch
+
+	if err := app.switchThreadView("child-thread", engine.ThreadModeReplayOnly); err != nil {
+		t.Fatal(err)
+	}
+	if got := app.activeThreadViewID(); got != "child-thread" {
+		t.Fatalf("active thread = %q", got)
+	}
+	if app.chat == leaderChat || len(app.chat.Items()) != 0 || app.textarea.Value() != "" {
+		t.Fatalf("new child view reused leader state: chat=%p leader=%p items=%d draft=%q", app.chat, leaderChat, len(app.chat.Items()), app.textarea.Value())
+	}
+	if app.state != StateChat || app.search.Visible() || app.selection.HasSelection() {
+		t.Fatalf("new child surface inherited leader overlay state")
+	}
+
+	app.chat.AppendSystem("child history")
+	app.textarea.SetValue("child draft")
+	app.threadDetailTab = agentDetailOutput
+	if err := app.switchThreadView("leader-thread", engine.ThreadModeLiveAttach); err != nil {
+		t.Fatal(err)
+	}
+	if app.chat != leaderChat || len(app.chat.Items()) != 12 {
+		t.Fatalf("leader chat was not restored: chat=%p leader=%p items=%d", app.chat, leaderChat, len(app.chat.Items()))
+	}
+	if app.chat.follow || app.chat.offsetIdx != leaderOffset || app.chat.offsetLine != leaderOffsetLine {
+		t.Fatalf("leader scroll = follow:%v offset:%d/%d, want false %d/%d", app.chat.follow, app.chat.offsetIdx, app.chat.offsetLine, leaderOffset, leaderOffsetLine)
+	}
+	if got := app.textarea.Value(); got != "first line\nsecond line\nthird line" {
+		t.Fatalf("leader draft = %q", got)
+	}
+	lineInfo := app.textarea.LineInfo()
+	if app.textarea.Line() != 1 || lineInfo.StartColumn+lineInfo.ColumnOffset != 3 {
+		t.Fatalf("leader cursor = line %d col %d", app.textarea.Line(), lineInfo.StartColumn+lineInfo.ColumnOffset)
+	}
+	if app.historyIdx != 0 || app.draft != "history draft" {
+		t.Fatalf("history state = %d %q", app.historyIdx, app.draft)
+	}
+	if len(app.composerElements) != 1 || app.composerElements[0].ID != "file-1" ||
+		len(app.queuedInputPreview) != 1 || app.queuedInputPreview[0].ID != "queued-1" {
+		t.Fatalf("composer state = %#v queue=%#v", app.composerElements, app.queuedInputPreview)
+	}
+	if !app.selection.HasSelection() || !app.search.Visible() || app.search.Query() != "leader" || app.state != StateSearch {
+		t.Fatalf("selection/search state was not restored")
+	}
+	if app.threadDetailTab != agentDetailTranscript {
+		t.Fatalf("detail tab = %v", app.threadDetailTab)
+	}
+}
+
+func TestThreadViewReplayNeverAutoDispatchesQueuedInput(t *testing.T) {
+	app := New(Config{Resumed: true})
+	if err := app.switchThreadView("child-thread", engine.ThreadModeReplayOnly); err != nil {
+		t.Fatal(err)
+	}
+	app.queuedInputPreview = []threadQueuedInput{{ID: "queued-1", Content: "do not replay"}}
+	if len(app.queuedInputPreview) != 1 {
+		t.Fatalf("replay queue was mutated: %#v", app.queuedInputPreview)
+	}
+
+	if err := app.switchThreadView(fallbackLeaderThreadID, engine.ThreadModeLiveAttach); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.switchThreadView("child-thread", engine.ThreadModeLiveAttach); err != nil {
+		t.Fatal(err)
+	}
+	if len(app.queuedInputPreview) != 1 {
+		t.Fatalf("activation auto-dispatched queue: %#v", app.queuedInputPreview)
+	}
+}
+
+func TestThreadViewStoreEvictsOnlyCleanReplayViews(t *testing.T) {
+	store := newThreadViewStore(2, "leader", defaultStyles())
+	if _, err := store.activate("replay-1", engine.ThreadModeReplayOnly); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.activate("leader", engine.ThreadModeLiveAttach); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.activate("replay-2", engine.ThreadModeEvictedTranscript); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.views["replay-1"]; ok {
+		t.Fatal("old clean replay view was not evicted")
+	}
+
+	store = newThreadViewStore(2, "leader", defaultStyles())
+	protected, err := store.activate("replay-1", engine.ThreadModeReplayOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protected.Editor.Draft = "unsent work"
+	if _, err := store.activate("leader", engine.ThreadModeLiveAttach); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.activate("replay-2", engine.ThreadModeReplayOnly); err == nil {
+		t.Fatal("capacity accepted by silently evicting an unsent draft")
+	}
+	if _, ok := store.views["replay-1"]; !ok {
+		t.Fatal("protected replay view was evicted")
+	}
+}
+
+func TestThreadViewLeaderRebindPreservesDefaultView(t *testing.T) {
+	app := New(Config{Resumed: true})
+	app.textarea.SetValue("leader draft")
+	app.chat.AppendSystem("leader history")
+	app.rebindLeaderThreadView("session-thread")
+
+	if app.activeThreadViewID() != "session-thread" || app.threadViews.leaderThreadID != "session-thread" {
+		t.Fatalf("leader IDs = active:%q leader:%q", app.activeThreadViewID(), app.threadViews.leaderThreadID)
+	}
+	if err := app.switchThreadView("child-thread", engine.ThreadModeLiveAttach); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.switchThreadView("session-thread", engine.ThreadModeLiveAttach); err != nil {
+		t.Fatal(err)
+	}
+	if app.textarea.Value() != "leader draft" || len(app.chat.Items()) != 1 {
+		t.Fatalf("rebound leader state = draft:%q items:%d", app.textarea.Value(), len(app.chat.Items()))
+	}
+}

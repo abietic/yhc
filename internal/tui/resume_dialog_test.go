@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,13 +49,15 @@ func TestResumeCommandOpensSessionPicker(t *testing.T) {
 		t.Fatal("selecting a session did not start resume")
 		return
 	}
-	started, ok := resumeCmd().(engineStartMsg)
+	finished, ok := resumeCmd().(resumeSessionActionFinishedMsg)
 	if !ok {
 		t.Fatal("selection returned unexpected command")
+		return
 	}
-	for event := range started.events {
-		app.handleEngineEvent(event)
+	if finished.err != nil {
+		t.Fatalf("picker action failed: %v", finished.err)
 	}
+	app.Update(finished)
 	if eng.SessionID() != "session-newer" {
 		t.Fatalf("picker resumed %q, want session-newer", eng.SessionID())
 	}
@@ -69,13 +72,232 @@ func TestResumePickerFiltersAndSelectsSession(t *testing.T) {
 		{SessionID: "session-two", Summary: "MCP transport"},
 	}, nil)
 
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("mcp")})
+	dialog.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("mcp")})
 	if len(dialog.filtered) != 1 || dialog.filtered[0].SessionID != "session-two" {
 		t.Fatalf("unexpected filtered sessions: %#v", dialog.filtered)
 	}
-	id, done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
-	if !done || id != "session-two" {
-		t.Fatalf("selection = %q, done=%v", id, done)
+	selection, done, _ := dialog.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if !done || selection.Info.SessionID != "session-two" || selection.Mode != sessionPickerResume {
+		t.Fatalf("selection = %#v, done=%v", selection, done)
+	}
+}
+
+func TestResumePickerMergesMovingPagesAndPreservesSelection(t *testing.T) {
+	dialog := NewResumeDialog(defaultStyles())
+	dialog.Show("current")
+	_, generation := dialog.beginPage(true)
+	dialog.SetPage(&session.SessionPage{
+		Sessions: []session.SessionInfo{
+			{SessionID: "one", TranscriptPath: "/tmp/one.jsonl", Summary: "one"},
+			{SessionID: "two", TranscriptPath: "/tmp/two.jsonl", Summary: "two"},
+		},
+		NextCursor: "next",
+		HasMore:    true,
+	}, generation, true, nil)
+	dialog.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+	if dialog.selectionKey != "/tmp/two.jsonl" {
+		t.Fatalf("selection key = %q", dialog.selectionKey)
+	}
+
+	dialog.SetPage(&session.SessionPage{Sessions: []session.SessionInfo{
+		{SessionID: "two", TranscriptPath: "/tmp/two.jsonl", Summary: "two updated"},
+		{SessionID: "three", TranscriptPath: "/tmp/three.jsonl", Summary: "three"},
+	}}, generation, false, nil)
+	if len(dialog.sessions) != 3 {
+		t.Fatalf("merged sessions = %#v", dialog.sessions)
+	}
+	if dialog.sessions[1].Summary != "two updated" {
+		t.Fatalf("moving row was not updated: %#v", dialog.sessions[1])
+	}
+	if dialog.selected != 1 || dialog.filtered[dialog.selected].SessionID != "two" {
+		t.Fatalf("selection moved: selected=%d rows=%#v", dialog.selected, dialog.filtered)
+	}
+}
+
+func TestResumePickerRapidSearchRejectsStaleGeneration(t *testing.T) {
+	dialog := NewResumeDialog(defaultStyles())
+	dialog.Show("current")
+	_, generation := dialog.beginPage(true)
+	dialog.SetPage(&session.SessionPage{}, generation, true, nil)
+
+	_, _, firstCommand := dialog.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	_, _, secondCommand := dialog.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
+	if firstCommand == nil || secondCommand == nil || dialog.query != "ab" {
+		t.Fatalf("rapid query = %q, commands nil=%v/%v", dialog.query, firstCommand == nil, secondCommand == nil)
+	}
+	first := firstCommand().(resumeSessionPageRequestMsg)
+	second := secondCommand().(resumeSessionPageRequestMsg)
+	if first.generation >= second.generation || second.query.Filter.Search != "ab" {
+		t.Fatalf("requests = %#v then %#v", first, second)
+	}
+	dialog.SetPage(&session.SessionPage{Sessions: []session.SessionInfo{{SessionID: "stale"}}}, first.generation, true, nil)
+	if len(dialog.sessions) != 0 {
+		t.Fatalf("stale page was applied: %#v", dialog.sessions)
+	}
+}
+
+func TestResumePickerScopeAndSortProduceFreshQueries(t *testing.T) {
+	dialog := NewResumeDialog(defaultStyles())
+	dialog.Show("current")
+	_, generation := dialog.beginPage(true)
+	dialog.SetPage(&session.SessionPage{}, generation, true, nil)
+
+	_, _, scopeCommand := dialog.handleKey(tea.KeyMsg{Type: tea.KeyTab})
+	scopeRequest := scopeCommand().(resumeSessionPageRequestMsg)
+	if scopeRequest.query.Scope != session.SessionScopeAll || !scopeRequest.reset {
+		t.Fatalf("scope request = %#v", scopeRequest)
+	}
+	dialog.SetPage(&session.SessionPage{}, scopeRequest.generation, true, nil)
+	_, _, sortCommand := dialog.handleKey(tea.KeyMsg{Type: tea.KeyCtrlS})
+	sortRequest := sortCommand().(resumeSessionPageRequestMsg)
+	if sortRequest.query.Sort != session.SortOldestFirst || sortRequest.generation <= scopeRequest.generation {
+		t.Fatalf("sort request = %#v", sortRequest)
+	}
+}
+
+func TestResumeCommandLoadsAdditionalPageNearEnd(t *testing.T) {
+	dir := t.TempDir()
+	transcriptDir := filepath.Join(dir, "transcripts")
+	base := time.Now().Add(-time.Hour)
+	for index := 0; index < 30; index++ {
+		id := fmt.Sprintf("session-%02d", index)
+		writePickerSession(t, transcriptDir, id, "prompt "+id, base.Add(time.Duration(index)*time.Minute))
+	}
+
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{SessionID: "current", TranscriptDir: transcriptDir, CWD: dir})
+	t.Cleanup(eng.Close)
+	app := New(Config{Engine: eng})
+	loaded := app.openResumeSelector()().(resumeSessionsLoadedMsg)
+	app.Update(loaded)
+	if len(app.resume.sessions) != 25 || !app.resume.hasMore {
+		t.Fatalf("first page = %d, hasMore=%v", len(app.resume.sessions), app.resume.hasMore)
+	}
+	app.resume.selected = len(app.resume.filtered) - 3
+	_, _, requestCommand := app.resume.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+	batch := requestCommand().(tea.BatchMsg)
+	var request resumeSessionPageRequestMsg
+	for _, command := range batch {
+		if candidate, ok := command().(resumeSessionPageRequestMsg); ok {
+			request = candidate
+			break
+		}
+	}
+	if request.generation == 0 {
+		t.Fatal("near-end navigation did not request another page")
+	}
+	_, loadCommand := app.Update(request)
+	second := loadCommand().(resumeSessionsLoadedMsg)
+	app.Update(second)
+	if len(app.resume.sessions) != 30 || app.resume.hasMore {
+		t.Fatalf("merged page = %d, hasMore=%v", len(app.resume.sessions), app.resume.hasMore)
+	}
+}
+
+func TestResumePickerLoadsRecentPreviewLazily(t *testing.T) {
+	dir := t.TempDir()
+	transcriptDir := filepath.Join(dir, "transcripts")
+	writePickerSession(t, transcriptDir, "selected", "recent question", time.Now())
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{SessionID: "current", TranscriptDir: transcriptDir, CWD: dir})
+	t.Cleanup(eng.Close)
+	app := New(Config{Engine: eng})
+
+	firstPage := app.openResumeSelector()().(resumeSessionsLoadedMsg)
+	_, previewBatch := app.Update(firstPage)
+	if previewBatch == nil {
+		t.Fatal("initial page did not schedule a lazy preview")
+	}
+	var previewRequest resumeSessionPreviewRequestMsg
+	scheduled := previewBatch()
+	if request, ok := scheduled.(resumeSessionPreviewRequestMsg); ok {
+		previewRequest = request
+	}
+	if batch, ok := scheduled.(tea.BatchMsg); ok {
+		for _, command := range batch {
+			if request, ok := command().(resumeSessionPreviewRequestMsg); ok {
+				previewRequest = request
+			}
+		}
+	}
+	if previewRequest.key == "" {
+		t.Fatal("preview request missing")
+	}
+	_, load := app.Update(previewRequest)
+	loaded := load().(resumeSessionPreviewLoadedMsg)
+	app.Update(loaded)
+	view := stripANSIForTest(app.resume.Overlay("", 100, 34))
+	if !strings.Contains(view, "recent question") || !strings.Contains(view, "answer") {
+		t.Fatalf("lazy preview not rendered: %q", view)
+	}
+}
+
+func TestResumePickerFullTranscriptSearchReturnsToPicker(t *testing.T) {
+	dir := t.TempDir()
+	transcriptDir := filepath.Join(dir, "transcripts")
+	writePickerSession(t, transcriptDir, "selected", "needle transcript", time.Now())
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{SessionID: "current", TranscriptDir: transcriptDir, CWD: dir})
+	t.Cleanup(eng.Close)
+	app := New(Config{Engine: eng})
+	app.Update(tea.WindowSizeMsg{Width: 100, Height: 34})
+	app.Update(app.openResumeSelector()().(resumeSessionsLoadedMsg))
+
+	requestCommand := app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlT})
+	request := requestCommand().(resumeSessionTranscriptRequestMsg)
+	_, load := app.Update(request)
+	loaded := load().(resumeSessionTranscriptLoadedMsg)
+	app.Update(loaded)
+	if app.state != StateExpand || app.hasDialog(StateResume) {
+		t.Fatalf("transcript state=%v resumeDialog=%v", app.state, app.hasDialog(StateResume))
+	}
+	if text := stripANSIForTest(app.expandContent); !strings.Contains(text, "needle transcript") {
+		t.Fatalf("transcript overlay = %q", text)
+	}
+	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlF})
+	for _, character := range "needle" {
+		app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{character}})
+	}
+	if !app.expandSearch.Visible() || app.expandSearch.MatchCount() == 0 {
+		t.Fatal("transcript search did not find content")
+	}
+	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	if !app.hasDialog(StateResume) || app.state != StateResume {
+		t.Fatalf("picker was not restored: state=%v dialog=%v", app.state, app.hasDialog(StateResume))
+	}
+}
+
+func TestResumePickerForkModeAndMetadataRendering(t *testing.T) {
+	dir := t.TempDir()
+	transcriptDir := filepath.Join(dir, "transcripts")
+	writePickerSession(t, transcriptDir, "parent", "fork source", time.Now())
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{SessionID: "current", TranscriptDir: transcriptDir, CWD: dir})
+	t.Cleanup(eng.Close)
+	app := New(Config{Engine: eng})
+	app.Update(app.openResumeSelector()().(resumeSessionsLoadedMsg))
+	app.resume.filtered[0].Model = "gpt-5"
+	app.resume.filtered[0].Provider = "openai"
+	app.resume.filtered[0].AgentID = "agent-1"
+	app.resume.filtered[0].AgentRole = "reviewer"
+	app.resume.filtered[0].Status = "completed"
+	app.resume.filtered[0].WorktreeBranch = "agent/review"
+	view := stripANSIForTest(app.resume.Overlay("", 110, 36))
+	for _, expected := range []string{"openai:gpt-5", "agent reviewer", "status completed", "worktree agent/review"} {
+		if !strings.Contains(view, expected) {
+			t.Fatalf("metadata %q missing from %q", expected, view)
+		}
+	}
+
+	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlF})
+	if app.resume.mode != sessionPickerFork {
+		t.Fatalf("picker mode = %q", app.resume.mode)
+	}
+	action := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	finished := action().(resumeSessionActionFinishedMsg)
+	if finished.err != nil || finished.forkedID == "" || finished.forkedID == "parent" {
+		t.Fatalf("fork action = %#v", finished)
+	}
+	app.Update(finished)
+	if eng.SessionID() != finished.forkedID {
+		t.Fatalf("engine session = %q, want %q", eng.SessionID(), finished.forkedID)
 	}
 }
 
