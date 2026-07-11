@@ -34,7 +34,16 @@ func SnipCompactIfNeeded(messages []*schema.Message) *SnipResult {
 	}
 
 	return &SnipResult{
-		Messages:    result.Messages,
+		Messages: result.Messages,
+		BoundaryMessage: &schema.Message{
+			Role:    schema.System,
+			Content: "Context history snipped",
+			Extra: map[string]any{
+				"subtype":      "snip_boundary",
+				"trigger":      "history_snip",
+				"tokens_freed": result.TokensFreed,
+			},
+		},
 		TokensFreed: result.TokensFreed,
 	}
 }

@@ -97,6 +97,31 @@ func TestCompactCommandRunsEngineCompactionAndReportsCompletion(t *testing.T) {
 	_ = last
 }
 
+func TestSnipBoundaryRendersLightweightHistoryMarker(t *testing.T) {
+	app := New(Config{})
+	app.handleEngineEvent(engine.QueryEvent{
+		Type: engine.EventCompactBoundary,
+		CompactBoundaryMessage: &schema.Message{
+			Role: schema.System,
+			Extra: map[string]any{
+				"subtype":      "snip_boundary",
+				"tokens_freed": 1250,
+			},
+		},
+	})
+
+	if len(app.chat.items) != 1 {
+		t.Fatalf("expected one history snip marker, got %d items", len(app.chat.items))
+	}
+	marker, ok := app.chat.items[0].(*CompactBoundaryMessage)
+	if !ok {
+		t.Fatalf("expected compact boundary marker, got %T", app.chat.items[0])
+	}
+	if marker.stats != "History snipped, ~1.2k tokens freed" {
+		t.Fatalf("unexpected history snip marker: %q", marker.stats)
+	}
+}
+
 func TestResumeCommandReloadsEngineAndVisibleTranscript(t *testing.T) {
 	dir := t.TempDir()
 	transcriptDir := filepath.Join(dir, "transcripts")

@@ -724,10 +724,10 @@ func queryLoop(
 							CompactBoundaryMessage: withheldError,
 						})
 						if ptlResult.Reason == "collapse_drain_retry" {
-							state.Messages = compact.RecoverFromOverflow(messagesForQuery, string(querySource)).Messages
+							state.Messages = ptlResult.Messages
 							state.Transition = ContinueCollapseDrainRetry
 						} else {
-							state.Messages = compact.TryReactiveCompact(messagesForQuery, string(querySource), "prompt_too_long").Messages
+							state.Messages = ptlResult.Messages
 							state.HasAttemptedReactiveCompact = true
 							state.Transition = ContinueReactiveCompactRetry
 						}
@@ -757,7 +757,7 @@ func queryLoop(
 							Type:                   EventCompactBoundary,
 							CompactBoundaryMessage: withheldError,
 						})
-						state.Messages = compact.TryReactiveCompact(messagesForQuery, string(querySource), "media_size").Messages
+						state.Messages = mediaResult.Messages
 						state.HasAttemptedReactiveCompact = true
 						state.Transition = ContinueReactiveCompactRetry
 						continue

@@ -8,6 +8,7 @@ type MediaResult struct {
 	Continue bool
 	Terminal bool
 	Reason   string
+	Messages []*schema.Message
 }
 
 // TryMediaRecovery attempts reactive compact strip-retry for media-size errors.
@@ -25,8 +26,13 @@ func TryMediaRecovery(
 
 	if tryReactiveCompact != nil {
 		compacted := tryReactiveCompact(messages, querySource)
-		if compacted != nil {
-			return &MediaResult{Retry: true, Continue: true, Reason: "reactive_compact_retry"}
+		if len(compacted) > 0 {
+			return &MediaResult{
+				Retry:    true,
+				Continue: true,
+				Reason:   "reactive_compact_retry",
+				Messages: compacted,
+			}
 		}
 	}
 

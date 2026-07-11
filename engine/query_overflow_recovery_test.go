@@ -43,6 +43,105 @@ func overflowAPIError(errorType, content string) *schema.Message {
 	}
 }
 
+func TestQueryRecoveryCascadeRunsPreparationAndOverflowStagesInOrder(t *testing.T) {
+	ctx := context.Background()
+	model := &scriptedOverflowModel{streams: [][]*schema.Message{
+		{overflowAPIError("413", "Prompt is too long")},
+		{overflowAPIError("413", "Prompt still too long after drain")},
+		{{Role: schema.Assistant, Content: "resumed after recovery"}},
+	}}
+	messages := make([]*schema.Message, 0, 41)
+	for i := 0; i < 40; i++ {
+		role := schema.User
+		if i%2 == 1 {
+			role = schema.Assistant
+		}
+		messages = append(messages, &schema.Message{Role: role, Content: "history"})
+	}
+	messages[1].ReasoningContent = strings.Repeat("reasoning ", 1200)
+	messages = append(messages, &schema.Message{Role: schema.User, Content: "latest question"})
+	maxTurns := 6
+
+	events, terminal := collectEvents(ctx, QueryParams{
+		Messages:     messages,
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    model,
+		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{
+			MainLoopModel: "claude-test",
+		}},
+	})
+
+	if terminal.Reason != TerminalCompleted || model.callCount != 3 {
+		t.Fatalf("terminal = %q, model calls = %d", terminal.Reason, model.callCount)
+	}
+	if !strings.Contains(model.inputs[0][2].ReasoningContent, "reasoning truncated") {
+		t.Fatalf("initial API input was not snipped before the first call: %#v", model.inputs[0][2])
+	}
+	if !hasMessageSubtype(model.inputs[1], "collapse_staged") {
+		t.Fatalf("second API input did not contain collapse drain: %#v", model.inputs[1])
+	}
+	if !hasMessageSubtype(model.inputs[2], "compact_boundary") || !hasMessageSubtype(model.inputs[2], "compact_summary") {
+		t.Fatalf("third API input did not contain reactive compact output: %#v", model.inputs[2])
+	}
+
+	boundarySubtypes := make([]string, 0, 3)
+	for _, evt := range events {
+		if evt.Type != EventCompactBoundary || evt.CompactBoundaryMessage == nil || evt.CompactBoundaryMessage.Extra == nil {
+			continue
+		}
+		if subtype, _ := evt.CompactBoundaryMessage.Extra["subtype"].(string); subtype != "" {
+			boundarySubtypes = append(boundarySubtypes, subtype)
+		}
+	}
+	if len(boundarySubtypes) == 0 || boundarySubtypes[0] != "snip_boundary" {
+		t.Fatalf("expected snip boundary before overflow recovery events, got %#v", boundarySubtypes)
+	}
+	if messages[1].ReasoningContent != strings.Repeat("reasoning ", 1200) {
+		t.Fatal("query preparation mutated the original history")
+	}
+}
+
+func TestQueryPreparationMicrocompactsBelowSnipThreshold(t *testing.T) {
+	model := &scriptedOverflowModel{}
+	messages := []*schema.Message{
+		{Role: schema.User, Content: "question"},
+		{Role: schema.Assistant, Content: "answer", ReasoningContent: strings.Repeat("thought ", 1200)},
+		{Role: schema.User, Content: "continue"},
+	}
+
+	events, terminal := collectEvents(context.Background(), QueryParams{
+		Messages:     messages,
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		QuerySource:  QuerySourceSDK,
+		ChatModel:    model,
+	})
+	if terminal.Reason != TerminalCompleted || model.callCount != 1 {
+		t.Fatalf("terminal = %q, model calls = %d", terminal.Reason, model.callCount)
+	}
+	if !strings.Contains(model.inputs[0][2].ReasoningContent, "reasoning truncated") {
+		t.Fatalf("expected pre-request microcompact, got %#v", model.inputs[0])
+	}
+	for _, evt := range events {
+		if evt.Type == EventCompactBoundary && evt.CompactBoundaryMessage != nil && evt.CompactBoundaryMessage.Extra["subtype"] == "snip_boundary" {
+			t.Fatal("did not expect snip below the history threshold")
+		}
+	}
+	if messages[1].ReasoningContent != strings.Repeat("thought ", 1200) {
+		t.Fatal("microcompact mutated the original message")
+	}
+}
+
+func hasMessageSubtype(messages []*schema.Message, want string) bool {
+	for _, msg := range messages {
+		if msg != nil && msg.Extra != nil && msg.Extra["subtype"] == want {
+			return true
+		}
+	}
+	return false
+}
+
 func TestQueryPromptTooLongRetriesWithReactiveCompact(t *testing.T) {
 	ctx := context.Background()
 	model := &scriptedOverflowModel{streams: [][]*schema.Message{
@@ -193,9 +292,10 @@ func TestQueryMediaSizeRetriesWithStrippedContext(t *testing.T) {
 			{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{}},
 		},
 	}
+	unrelated := &schema.Message{Role: schema.Assistant, Content: "keep me", Extra: map[string]any{"stable": true}}
 
 	terminal := Query(ctx, QueryParams{
-		Messages:     []*schema.Message{userWithMedia},
+		Messages:     []*schema.Message{unrelated, userWithMedia},
 		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
@@ -220,6 +320,12 @@ func TestQueryMediaSizeRetriesWithStrippedContext(t *testing.T) {
 	}
 	if !foundStripped {
 		t.Fatalf("expected stripped media marker in retry input, got %#v", secondInput)
+	}
+	if len(userWithMedia.UserInputMultiContent) != 2 || userWithMedia.UserInputMultiContent[1].File == nil {
+		t.Fatalf("media recovery mutated the original media message: %#v", userWithMedia)
+	}
+	if unrelated.Content != "keep me" || unrelated.Extra["stable"] != true {
+		t.Fatalf("media recovery mutated unrelated context: %#v", unrelated)
 	}
 }
 

@@ -16,6 +16,7 @@ type PTLResult struct {
 	Continue bool
 	Terminal bool
 	Reason   string
+	Messages []*schema.Message
 }
 
 // DrainResultT is (local type mirroring compact.DrainResult)
@@ -43,8 +44,13 @@ func TryPTLRecovery(
 	if previousTransition != ReasonCollapseDrainRetry {
 		if tryCollapseDrain != nil {
 			drained := tryCollapseDrain(messages, querySource)
-			if drained != nil && drained.Committed > 0 {
-				return &PTLResult{Retry: true, Continue: true, Reason: "collapse_drain_retry"}
+			if drained != nil && drained.Committed > 0 && len(drained.Messages) > 0 {
+				return &PTLResult{
+					Retry:    true,
+					Continue: true,
+					Reason:   "collapse_drain_retry",
+					Messages: drained.Messages,
+				}
 			}
 		}
 	}
@@ -53,8 +59,13 @@ func TryPTLRecovery(
 	if !hasAttemptedReactiveCompact {
 		if tryReactiveCompact != nil {
 			compacted := tryReactiveCompact(messages, querySource)
-			if compacted != nil {
-				return &PTLResult{Retry: true, Continue: true, Reason: "reactive_compact_retry"}
+			if len(compacted) > 0 {
+				return &PTLResult{
+					Retry:    true,
+					Continue: true,
+					Reason:   "reactive_compact_retry",
+					Messages: compacted,
+				}
 			}
 		}
 	}

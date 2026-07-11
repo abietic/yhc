@@ -44,6 +44,12 @@ func (m *mockChatModel) next() *schema.Message {
 	return &schema.Message{Role: schema.Assistant, Content: "done"}
 }
 
+func (m *mockChatModel) CallCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.callIdx
+}
+
 // --- Mock ACP Client (IDE side) ---
 
 type testClient struct {
@@ -135,6 +141,15 @@ func (c *testClient) getExtensions() []extensionNotification {
 // The agent uses a mock ChatModel so no real LLM is needed.
 func setupTestACP(t *testing.T, mockModel model.BaseChatModel) (*acpsdk.ClientSideConnection, *testClient) {
 	t.Helper()
+	conn, client, _ := setupTestACPWithAgent(t, mockModel)
+	return conn, client
+}
+
+// setupTestACPWithAgent creates an in-process ACP agent+client pair using io.Pipe()
+// and returns the connection, test client, and the underlying *Agent for white-box tests.
+// The agent uses a mock ChatModel so no real LLM is needed.
+func setupTestACPWithAgent(t *testing.T, mockModel model.BaseChatModel) (*acpsdk.ClientSideConnection, *testClient, *Agent) {
+	t.Helper()
 
 	agent, err := NewAgent(Config{
 		ProviderFlag: "mock",
@@ -146,7 +161,7 @@ func setupTestACP(t *testing.T, mockModel model.BaseChatModel) (*acpsdk.ClientSi
 	})
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	// Override createEngine to use our mock model
@@ -168,7 +183,7 @@ func setupTestACP(t *testing.T, mockModel model.BaseChatModel) (*acpsdk.ClientSi
 		_ = a2cW.Close()
 	})
 
-	return clientConn, client
+	return clientConn, client, agent
 }
 
 // --- Tests ---

@@ -1567,6 +1567,14 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			break
 		}
 		subtype, _ := msg.Extra["subtype"].(string)
+		if subtype == "snip_boundary" {
+			stats := "History snipped"
+			if tokensFreed, ok := msg.Extra["tokens_freed"].(int); ok && tokensFreed > 0 {
+				stats = fmt.Sprintf("History snipped, ~%s tokens freed", formatTokensShort(tokensFreed))
+			}
+			a.chat.AppendCompactBoundary(stats)
+			break
+		}
 		if subtype != "compact_boundary" {
 			// Skip summary and preserved-tail boundary events.
 			break

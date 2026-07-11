@@ -12,9 +12,10 @@ import (
 )
 
 type scriptedRecoveryModel struct {
-	streams   [][]*schema.Message
-	inputs    [][]*schema.Message
-	callCount int
+	streams         [][]*schema.Message
+	inputs          [][]*schema.Message
+	maxOutputTokens []int
+	callCount       int
 }
 
 func (m *scriptedRecoveryModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
@@ -24,6 +25,12 @@ func (m *scriptedRecoveryModel) Generate(ctx context.Context, input []*schema.Me
 func (m *scriptedRecoveryModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	copied := append([]*schema.Message(nil), input...)
 	m.inputs = append(m.inputs, copied)
+	common := model.GetCommonOptions(nil, opts...)
+	maxTokens := 0
+	if common.MaxTokens != nil {
+		maxTokens = *common.MaxTokens
+	}
+	m.maxOutputTokens = append(m.maxOutputTokens, maxTokens)
 
 	idx := m.callCount
 	m.callCount++
@@ -132,6 +139,9 @@ func TestQueryMaxOutputTokensEscalatesThenInjectsRecoveryMessage(t *testing.T) {
 	if len(model.inputs) != 3 {
 		t.Fatalf("expected 3 captured inputs, got %d", len(model.inputs))
 	}
+	if got := model.maxOutputTokens; len(got) != 3 || got[0] != 0 || got[1] != 64000 || got[2] != 0 {
+		t.Fatalf("max-output escalation sequence = %#v, want [0 64000 0]", got)
+	}
 	if got := model.inputs[1][len(model.inputs[1])-1]; got.Extra != nil && got.Extra["is_meta"] == true {
 		t.Fatal("did not expect recovery meta message on escalated retry")
 		return
@@ -190,6 +200,9 @@ func TestQueryMaxOutputTokensExhaustionSurfacesErrorAndCompletes(t *testing.T) {
 	}
 	if model.callCount != 5 {
 		t.Fatalf("expected 5 model calls through recovery exhaustion, got %d", model.callCount)
+	}
+	if got := model.maxOutputTokens; len(got) != 5 || got[0] != 0 || got[1] != 64000 || got[2] != 0 || got[3] != 0 || got[4] != 0 {
+		t.Fatalf("bounded max-output sequence = %#v", got)
 	}
 	var surfaced *schema.Message
 	for _, evt := range events {
