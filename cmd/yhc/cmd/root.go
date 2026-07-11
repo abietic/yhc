@@ -12,8 +12,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/config"
@@ -23,7 +21,6 @@ import (
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/engine/session"
-	"github.com/abietic/yhc/engine/tasks"
 	"github.com/abietic/yhc/internal/tui"
 	"github.com/abietic/yhc/internal/tui/terminalcap"
 	"github.com/abietic/yhc/tools"
@@ -33,6 +30,9 @@ var (
 	providerFlag       string
 	modelFlag          string
 	apiKeyFlag         string
+	baseURLFlag        string
+	fallbackModelFlag  string
+	providerPreflight  bool
 	yoloFlag           bool
 	permissionModeFlag string
 	maxTurnsFlag       int
@@ -69,9 +69,12 @@ var resumeCmd = &cobra.Command{
 
 func init() {
 	// Persistent flags (inherited by subcommands like "serve acp")
-	rootCmd.PersistentFlags().StringVar(&providerFlag, "provider", "", "Model provider (openai, claude, gemini, ark, deepseek)")
+	rootCmd.PersistentFlags().StringVar(&providerFlag, "provider", "", "Model provider (anthropic/claude, openai, google/gemini, deepseek, qwen, ark)")
 	rootCmd.PersistentFlags().StringVar(&modelFlag, "model", "", "Model name")
 	rootCmd.PersistentFlags().StringVar(&apiKeyFlag, "api-key", "", "API key")
+	rootCmd.PersistentFlags().StringVar(&baseURLFlag, "base-url", "", "Model provider base URL")
+	rootCmd.PersistentFlags().StringVar(&fallbackModelFlag, "fallback-model", "", "Fallback model used after bounded overload retries")
+	rootCmd.PersistentFlags().BoolVar(&providerPreflight, "provider-preflight", false, "Check provider connectivity and credentials during startup")
 	rootCmd.PersistentFlags().BoolVarP(&yoloFlag, "yolo", "y", false, "Bypass all permission checks")
 	rootCmd.PersistentFlags().StringVar(&permissionModeFlag, "permission-mode", "", "Permission mode (default, plan, acceptEdits, bypassPermissions)")
 	rootCmd.PersistentFlags().IntVar(&maxTurnsFlag, "max-turns", 0, "Max conversation turns (0 = unlimited)")
@@ -113,7 +116,7 @@ func runTUI(ctx context.Context) error {
 	termState := tui.SaveTerminalState()
 	defer tui.PanicRecovery(termState)
 
-	engineCfg, provCfg, appCfg, err := buildEngineConfig()
+	engineCfg, provCfg, appCfg, err := buildEngineConfig(ctx)
 	if err != nil {
 		return err
 	}
@@ -178,7 +181,7 @@ func envFlagEnabled(name string) bool {
 }
 
 func runPlainREPL(ctx context.Context) error {
-	engineCfg, provCfg, _, err := buildEngineConfig()
+	engineCfg, provCfg, _, err := buildEngineConfig(ctx)
 	if err != nil {
 		return err
 	}
@@ -419,33 +422,37 @@ func plainREPLHandleAction(ctx context.Context, eng *engine.QueryEngine, result 
 
 // --- Helpers ---
 
-func resolveProviderConfig(appConfig *config.Config) provider.Config {
-	cfg := provider.Config{
-		Provider: provider.Provider(providerFlag),
-		Model:    modelFlag,
-		APIKey:   apiKeyFlag,
+func resolveProviderInput(appConfig *config.Config) provider.ResolveInput {
+	input := provider.ResolveInput{
+		Explicit: provider.Config{
+			Provider: provider.Provider(providerFlag),
+			Model:    modelFlag,
+			APIKey:   apiKeyFlag,
+			BaseURL:  baseURLFlag,
+		},
 	}
-	// Env vars take priority over config file
-	if cfg.Provider == "" {
-		if envProv := os.Getenv("PROV"); envProv != "" {
-			cfg.Provider = provider.Provider(envProv)
+	if appConfig != nil {
+		input.Configured = provider.Config{
+			Provider:     provider.Provider(appConfig.Provider),
+			Model:        appConfig.Model,
+			BaseURL:      appConfig.APIBaseURL,
+			ModelAliases: appConfig.ModelAliases,
 		}
 	}
-	if cfg.APIKey == "" {
-		if envKey := os.Getenv("PROV_API_KEY"); envKey != "" {
-			cfg.APIKey = envKey
-		}
+	return input
+}
+
+func resolveFallbackModel(appConfig *config.Config) string {
+	if value := strings.TrimSpace(fallbackModelFlag); value != "" {
+		return value
 	}
-	if cfg.Model == "" {
-		if envModel := os.Getenv("PROV_MODEL"); envModel != "" {
-			cfg.Model = envModel
-		}
+	if value := strings.TrimSpace(os.Getenv("PROV_FALLBACK_MODEL")); value != "" {
+		return value
 	}
-	// Config file as final fallback
-	if cfg.Model == "" && appConfig != nil && appConfig.Model != "" {
-		cfg.Model = appConfig.Model
+	if appConfig != nil {
+		return strings.TrimSpace(appConfig.FallbackModel)
 	}
-	return cfg
+	return ""
 }
 
 func resolvePermissionMode(appConfig *config.Config) permission.Mode {
@@ -478,7 +485,7 @@ func resolveMaxTurns(appConfig *config.Config) int {
 	return 0
 }
 
-func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, *config.Config, error) {
+func buildEngineConfig(ctx context.Context) (engine.QueryEngineConfig, provider.ResolvedConfig, *config.Config, error) {
 	cwd := mustCwd()
 
 	appConfig, err := config.LoadEffectiveConfig(cwd)
@@ -488,18 +495,30 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, *config.Con
 	}
 	maxTurns := resolveMaxTurns(appConfig)
 	if maxTurns < 0 {
-		return engine.QueryEngineConfig{}, provider.Config{}, appConfig, fmt.Errorf("max turns must be zero (unlimited) or positive")
+		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, appConfig, fmt.Errorf("max turns must be zero (unlimited) or positive")
 	}
 
-	provCfg := resolveProviderConfig(appConfig)
-
-	ctx := context.Background()
-	chatModel, err := provider.NewChatModel(ctx, provCfg)
+	runtime, err := provider.NewRuntime(ctx, provider.RuntimeOptions{
+		Resolution: resolveProviderInput(appConfig),
+		Preflight:  providerPreflight || envFlagEnabled("EINO_AGENT_PROVIDER_PREFLIGHT"),
+	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Model init error: %v\n", err)
-		fmt.Fprintf(os.Stderr, "\nSupported providers: openai, claude, gemini, ark, openrouter, deepseek\n")
-		fmt.Fprintf(os.Stderr, "Set PROV, PROV_API_KEY, PROV_MODEL env vars or use --provider, --api-key, --model flags\n")
-		return engine.QueryEngineConfig{}, provCfg, appConfig, err
+		fmt.Fprintf(os.Stderr, "\nSupported providers: anthropic/claude, openai, google/gemini, deepseek, qwen, ark\n")
+		fmt.Fprintf(os.Stderr, "Set provider-specific variables or PROV, PROV_API_KEY, PROV_MODEL; flags have highest priority\n")
+		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, appConfig, err
+	}
+	provCfg := runtime.Main
+	chatModel := runtime.ChatModel
+	fallbackModel := resolveFallbackModel(appConfig)
+	if fallbackModel != "" {
+		fallbackConfig, prepareErr := runtime.PrepareModel(ctx, fallbackModel)
+		if prepareErr != nil {
+			return engine.QueryEngineConfig{}, provCfg, appConfig, fmt.Errorf("fallback model %q: %w", fallbackModel, prepareErr)
+		}
+		if fallbackConfig.Provider == provCfg.Provider && fallbackConfig.Model == provCfg.Model {
+			return engine.QueryEngineConfig{}, provCfg, appConfig, fmt.Errorf("fallback model cannot resolve to the same provider and model as the main model")
+		}
 	}
 
 	reg := tools.NewRegistry()
@@ -537,6 +556,7 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, *config.Con
 		ToolSelection:      toolSelection,
 		SimpleTools:        envFlagEnabled("EINO_AGENT_SIMPLE"),
 		Model:              provCfg.Model,
+		FallbackModel:      fallbackModel,
 		PermissionMode:     permMode,
 		HookExecutor:       hookExec,
 		QueueManager:       queueMgr,
@@ -551,22 +571,6 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, *config.Con
 
 	// Wire WebFetch AI processing model (reuses the main chat model).
 	tools.WebFetchSideModel = chatModel
-
-	// Wire dream task model function for background thinking/consolidation.
-	tasks.DreamModelFn = func(ctx context.Context, prompt, modelName string) (string, error) {
-		msgs := []*schema.Message{
-			{Role: schema.System, Content: "You are a background thinking agent. Analyze the provided context and produce a concise summary or insight."},
-			{Role: schema.User, Content: prompt},
-		}
-		resp, err := chatModel.Generate(ctx, msgs)
-		if err != nil {
-			return "", err
-		}
-		if resp == nil || resp.Content == "" {
-			return "(no output)", nil
-		}
-		return resp.Content, nil
-	}
 
 	return engineCfg, provCfg, appConfig, nil
 }

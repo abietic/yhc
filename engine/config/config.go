@@ -17,8 +17,16 @@ import (
 // ~/.claude/settings.json (user-level) and optionally overridden by
 // <project>/.claude/settings.json (project-level).
 type Config struct {
+	// Provider selects the model provider. Short and internal names are accepted.
+	Provider string `json:"provider,omitempty"`
 	// Model is the default model to use
 	Model string `json:"model,omitempty"`
+	// APIBaseURL overrides the selected provider endpoint.
+	APIBaseURL string `json:"api_base_url,omitempty"`
+	// FallbackModel is selected after bounded overload retries.
+	FallbackModel string `json:"fallback_model,omitempty"`
+	// ModelAliases maps user-facing model names to model identifiers.
+	ModelAliases map[string]string `json:"model_aliases,omitempty"`
 	// MaxTurns is the maximum turns per interaction
 	MaxTurns int `json:"max_turns"`
 	// CustomSystemPrompt overrides the default system prompt
@@ -61,7 +69,7 @@ const DefaultMaxTurns = 0
 // DefaultConfig returns the default configuration.
 func DefaultConfig() *Config {
 	return &Config{
-		Model:          "claude-sonnet-4-20250514",
+		Model:          "default",
 		MaxTurns:       DefaultMaxTurns,
 		PermissionMode: "default",
 		AutoCompact:    true,
@@ -160,8 +168,25 @@ func MergeConfigs(user, project *Config) *Config {
 
 // applyOverrides applies non-zero fields from src onto dst.
 func applyOverrides(dst, src *Config) {
+	if src.Provider != "" {
+		dst.Provider = src.Provider
+	}
 	if src.Model != "" {
 		dst.Model = src.Model
+	}
+	if src.APIBaseURL != "" {
+		dst.APIBaseURL = src.APIBaseURL
+	}
+	if src.FallbackModel != "" {
+		dst.FallbackModel = src.FallbackModel
+	}
+	if src.ModelAliases != nil {
+		if dst.ModelAliases == nil {
+			dst.ModelAliases = make(map[string]string)
+		}
+		for name, model := range src.ModelAliases {
+			dst.ModelAliases[name] = model
+		}
 	}
 	if src.maxTurnsSet || src.MaxTurns != 0 {
 		dst.MaxTurns = src.MaxTurns

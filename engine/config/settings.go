@@ -206,6 +206,9 @@ func (s *Settings) applyConfig(cfg *Config) {
 	if cfg.Model != "" {
 		s.Model = cfg.Model
 	}
+	if cfg.APIBaseURL != "" {
+		s.APIBaseURL = cfg.APIBaseURL
+	}
 	if cfg.maxTurnsSet || cfg.MaxTurns != 0 {
 		s.MaxTurns = cfg.MaxTurns
 	}

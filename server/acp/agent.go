@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,6 +43,9 @@ type Config struct {
 	ProviderFlag       string
 	ModelFlag          string
 	APIKeyFlag         string
+	BaseURLFlag        string
+	FallbackModelFlag  string
+	ProviderPreflight  bool
 	PermissionModeFlag string
 	YoloMode           bool
 	MaxTurns           int
@@ -481,6 +485,57 @@ func (a *Agent) SetSessionMode(ctx context.Context, p acpsdk.SetSessionModeReque
 
 // --- Internal helpers ---
 
+func (a *Agent) resolveModelRuntime(ctx context.Context, appConfig *config.Config) (model.BaseChatModel, string, string, error) {
+	fallbackModel := strings.TrimSpace(a.config.FallbackModelFlag)
+	if fallbackModel == "" {
+		fallbackModel = strings.TrimSpace(os.Getenv("PROV_FALLBACK_MODEL"))
+	}
+	if fallbackModel == "" && appConfig != nil {
+		fallbackModel = strings.TrimSpace(appConfig.FallbackModel)
+	}
+	if a.mockModel != nil {
+		modelName := strings.TrimSpace(a.config.ModelFlag)
+		if modelName == "" && appConfig != nil {
+			modelName = appConfig.Model
+		}
+		return a.mockModel, modelName, fallbackModel, nil
+	}
+
+	resolution := provider.ResolveInput{
+		Explicit: provider.Config{
+			Provider: provider.Provider(a.config.ProviderFlag),
+			Model:    a.config.ModelFlag,
+			APIKey:   a.config.APIKeyFlag,
+			BaseURL:  a.config.BaseURLFlag,
+		},
+	}
+	if appConfig != nil {
+		resolution.Configured = provider.Config{
+			Provider:     provider.Provider(appConfig.Provider),
+			Model:        appConfig.Model,
+			BaseURL:      appConfig.APIBaseURL,
+			ModelAliases: appConfig.ModelAliases,
+		}
+	}
+	runtime, err := provider.NewRuntime(ctx, provider.RuntimeOptions{
+		Resolution: resolution,
+		Preflight:  a.config.ProviderPreflight,
+	})
+	if err != nil {
+		return nil, "", "", err
+	}
+	if fallbackModel != "" {
+		fallbackConfig, prepareErr := runtime.PrepareModel(ctx, fallbackModel)
+		if prepareErr != nil {
+			return nil, "", "", fmt.Errorf("fallback model %q: %w", fallbackModel, prepareErr)
+		}
+		if fallbackConfig.Provider == runtime.Main.Provider && fallbackConfig.Model == runtime.Main.Model {
+			return nil, "", "", fmt.Errorf("fallback model cannot resolve to the same provider and model as the main model")
+		}
+	}
+	return runtime.ChatModel, runtime.Main.Model, fallbackModel, nil
+}
+
 func (a *Agent) createEngine(sessionID acpsdk.SessionId) (*engine.QueryEngine, error) {
 	cwd := a.config.CWD
 
@@ -489,41 +544,10 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId) (*engine.QueryEngine, e
 		appConfig = config.DefaultConfig()
 	}
 
-	provCfg := provider.Config{
-		Provider: provider.Provider(a.config.ProviderFlag),
-		Model:    a.config.ModelFlag,
-		APIKey:   a.config.APIKeyFlag,
-	}
-	// Env var fallbacks
-	if provCfg.Provider == "" {
-		if v := os.Getenv("PROV"); v != "" {
-			provCfg.Provider = provider.Provider(v)
-		}
-	}
-	if provCfg.APIKey == "" {
-		if v := os.Getenv("PROV_API_KEY"); v != "" {
-			provCfg.APIKey = v
-		}
-	}
-	if provCfg.Model == "" {
-		if v := os.Getenv("PROV_MODEL"); v != "" {
-			provCfg.Model = v
-		}
-	}
-	if provCfg.Model == "" && appConfig.Model != "" {
-		provCfg.Model = appConfig.Model
-	}
-
 	ctx := context.Background()
-	var chatModel model.BaseChatModel
-	if a.mockModel != nil {
-		chatModel = a.mockModel
-	} else {
-		var err2 error
-		chatModel, err2 = provider.NewChatModel(ctx, provCfg)
-		if err2 != nil {
-			return nil, fmt.Errorf("model init: %w", err2)
-		}
+	chatModel, modelName, fallbackModel, err := a.resolveModelRuntime(ctx, appConfig)
+	if err != nil {
+		return nil, fmt.Errorf("model init: %w", err)
 	}
 
 	engineInitializationMu.Lock()
@@ -551,7 +575,8 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId) (*engine.QueryEngine, e
 		ToolRegistry:       reg,
 		ToolSelection:      toolSelection,
 		SimpleTools:        a.config.SimpleTools,
-		Model:              provCfg.Model,
+		Model:              modelName,
+		FallbackModel:      fallbackModel,
 		PermissionMode:     permMode,
 		HookExecutor:       hooks.NewExecutor(),
 		QueueManager:       queue.NewManager(),
@@ -906,40 +931,10 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 		appConfig = config.DefaultConfig()
 	}
 
-	provCfg := provider.Config{
-		Provider: provider.Provider(a.config.ProviderFlag),
-		Model:    a.config.ModelFlag,
-		APIKey:   a.config.APIKeyFlag,
-	}
-	if provCfg.Provider == "" {
-		if v := os.Getenv("PROV"); v != "" {
-			provCfg.Provider = provider.Provider(v)
-		}
-	}
-	if provCfg.APIKey == "" {
-		if v := os.Getenv("PROV_API_KEY"); v != "" {
-			provCfg.APIKey = v
-		}
-	}
-	if provCfg.Model == "" {
-		if v := os.Getenv("PROV_MODEL"); v != "" {
-			provCfg.Model = v
-		}
-	}
-	if provCfg.Model == "" && appConfig.Model != "" {
-		provCfg.Model = appConfig.Model
-	}
-
 	ctx := context.Background()
-	var chatModel model.BaseChatModel
-	if a.mockModel != nil {
-		chatModel = a.mockModel
-	} else {
-		var err2 error
-		chatModel, err2 = provider.NewChatModel(ctx, provCfg)
-		if err2 != nil {
-			return nil, fmt.Errorf("model init: %w", err2)
-		}
+	chatModel, modelName, fallbackModel, err := a.resolveModelRuntime(ctx, appConfig)
+	if err != nil {
+		return nil, fmt.Errorf("model init: %w", err)
 	}
 
 	engineInitializationMu.Lock()
@@ -971,7 +966,8 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 		ToolRegistry:       reg,
 		ToolSelection:      toolSelection,
 		SimpleTools:        a.config.SimpleTools,
-		Model:              provCfg.Model,
+		Model:              modelName,
+		FallbackModel:      fallbackModel,
 		PermissionMode:     permMode,
 		HookExecutor:       hooks.NewExecutor(),
 		QueueManager:       queue.NewManager(),

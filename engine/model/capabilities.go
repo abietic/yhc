@@ -853,6 +853,23 @@ var aliases = map[string]string{
 	"deepseek": "deepseek-v3",
 }
 
+// ResolveModelAlias returns the canonical identifier for a built-in model
+// alias. Unknown names are returned unchanged. Explicit context suffixes are
+// preserved so routing and capability resolution see the same model identity.
+func ResolveModelAlias(name string) string {
+	trimmed := strings.TrimSpace(name)
+	normalized := strings.ToLower(trimmed)
+	suffix := ""
+	if idx := strings.LastIndex(normalized, "["); idx > 0 && strings.HasSuffix(normalized, "]") {
+		suffix = normalized[idx:]
+		normalized = normalized[:idx]
+	}
+	if canonical, ok := aliases[normalized]; ok {
+		return canonical + suffix
+	}
+	return trimmed
+}
+
 // GetCapabilities returns model capabilities for the given model name.
 // It tries exact match, alias resolution, and substring matching.
 // Returns a sensible default for unknown models.

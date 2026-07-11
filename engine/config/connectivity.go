@@ -49,6 +49,10 @@ type ConnectivityCheckOptions struct {
 	Timeout time.Duration
 	// HTTPClient is an optional custom HTTP client. If nil, a default client is used.
 	HTTPClient *http.Client
+	// Context cancels the check. Defaults to context.Background().
+	Context context.Context
+	// BaseURL overrides the provider default endpoint.
+	BaseURL string
 }
 
 // DefaultConnectivityTimeout is the default timeout for connectivity checks.
@@ -77,7 +81,10 @@ func CheckConnectivity(provider model.ProviderID, apiKey string, opts *Connectiv
 		}
 	}
 
-	baseURL := envCfg.DefaultBaseURL
+	baseURL := opts.BaseURL
+	if baseURL == "" {
+		baseURL = envCfg.DefaultBaseURL
+	}
 	checkURL := buildCheckURL(provider, baseURL)
 
 	client := opts.HTTPClient
@@ -87,7 +94,11 @@ func CheckConnectivity(provider model.ProviderID, apiKey string, opts *Connectiv
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), opts.Timeout)
+	parentCtx := opts.Context
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, opts.Timeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, checkURL, nil)

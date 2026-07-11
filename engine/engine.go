@@ -273,8 +273,11 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 			msgs := []*schema.Message{
 				{Role: schema.User, Content: prompt},
 			}
-			_ = dreamSystem // passed via Generate options if supported
-			resp, err := config.ChatModel.Generate(ctx, append([]*schema.Message{dreamSystem}, msgs...))
+			var opts []model.Option
+			if strings.TrimSpace(modelName) != "" {
+				opts = append(opts, model.WithModel(modelName))
+			}
+			resp, err := config.ChatModel.Generate(ctx, append([]*schema.Message{dreamSystem}, msgs...), opts...)
 			if err != nil {
 				return "", err
 			}
@@ -1907,10 +1910,8 @@ func (e *QueryEngine) GetModelRegistry() *modelcaps.ModelRegistry {
 }
 
 // SetModel switches the active model used for subsequent queries.
-// This updates the engine's model configuration string. It does NOT recreate
-// the underlying ChatModel — that is the responsibility of the caller if the
-// provider needs to change. This method is intended for the TUI model picker
-// to update the active model selection.
+// Provider-aware ChatModel implementations route the next call to the selected
+// provider lazily, so TUI and ACP model switches do not recreate the engine.
 func (e *QueryEngine) SetModel(modelID string) {
 	e.mu.Lock()
 	e.config.Model = modelID

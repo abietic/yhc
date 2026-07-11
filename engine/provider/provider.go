@@ -34,36 +34,21 @@ type Config struct {
 	Model    string
 	APIKey   string
 	BaseURL  string
+	// ModelAliases maps user-facing names to provider model identifiers.
+	ModelAliases map[string]string
 
 	// Claude-specific
 	MaxTokens int
 }
 
-// NewChatModel creates a BaseChatModel from the given config. All providers
-// are agentic-based and wrapped to expose the standard Message interface.
-// Provider is resolved from config, then env vars PROV and PROV_API_KEY.
+// NewChatModel creates a provider-aware BaseChatModel from the given explicit
+// config. Environment variables and stored credentials fill missing values.
 func NewChatModel(ctx context.Context, cfg Config) (model.BaseChatModel, error) {
-	if cfg.Provider == "" {
-		cfg.Provider = Provider(os.Getenv("PROV"))
-		if cfg.Provider == "" {
-			cfg.Provider = ProviderAgenticDeepSeek
-		}
-	}
-	if cfg.APIKey == "" {
-		cfg.APIKey = os.Getenv("PROV_API_KEY")
-	}
-	if cfg.Model == "" {
-		cfg.Model = os.Getenv("PROV_MODEL")
-	}
-	if cfg.BaseURL == "" {
-		cfg.BaseURL = os.Getenv("PROV_BASE_URL")
-	}
-
-	am, err := newAgenticModel(ctx, cfg)
+	runtime, err := NewRuntime(ctx, RuntimeOptions{Resolution: ResolveInput{Explicit: cfg}})
 	if err != nil {
 		return nil, err
 	}
-	return wrapAgenticModel(am), nil
+	return runtime.ChatModel, nil
 }
 
 func newAgenticModel(ctx context.Context, cfg Config) (model.AgenticModel, error) {
@@ -117,6 +102,7 @@ func newAgenticClaude(ctx context.Context, cfg Config) (model.AgenticModel, erro
 		maxTokens = 8192
 	}
 	return agenticclaude.New(ctx, &agenticclaude.Config{
+		BaseURL:   cfg.BaseURL,
 		APIKey:    cfg.APIKey,
 		Model:     cfg.Model,
 		MaxTokens: maxTokens,
@@ -136,7 +122,10 @@ func newAgenticGemini(ctx context.Context, cfg Config) (model.AgenticModel, erro
 	if cfg.Model == "" {
 		cfg.Model = "gemini-2.5-flash"
 	}
-	client, err := genai.NewClient(ctx, &genai.ClientConfig{APIKey: cfg.APIKey})
+	client, err := genai.NewClient(ctx, &genai.ClientConfig{
+		APIKey:      cfg.APIKey,
+		HTTPOptions: genai.HTTPOptions{BaseURL: cfg.BaseURL},
+	})
 	if err != nil {
 		return nil, fmt.Errorf("agenticgemini: create client: %w", err)
 	}
@@ -177,8 +166,9 @@ func newAgenticArk(ctx context.Context, cfg Config) (model.AgenticModel, error) 
 		cfg.Model = "doubao-1.5-pro-32k"
 	}
 	return agenticark.New(ctx, &agenticark.Config{
-		APIKey: cfg.APIKey,
-		Model:  cfg.Model,
+		BaseURL: cfg.BaseURL,
+		APIKey:  cfg.APIKey,
+		Model:   cfg.Model,
 	})
 }
 
@@ -219,8 +209,9 @@ func wrapAgenticModel(inner model.AgenticModel) *agenticChatModel {
 func (a *agenticChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
 	// Agentic models pass tools at request time via model.WithTools option,
 	// not via model-level binding. Store here for use in Generate/Stream.
-	a.tools = tools
-	return a, nil
+	clone := *a
+	clone.tools = append([]*schema.ToolInfo(nil), tools...)
+	return &clone, nil
 }
 
 func (a *agenticChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {

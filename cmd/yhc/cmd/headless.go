@@ -27,7 +27,7 @@ func runHeadless(ctx context.Context, prompt string) error {
 		return fmt.Errorf("no prompt provided (pass as argument or pipe to stdin)")
 	}
 
-	engineCfg, _, _, err := buildEngineConfig()
+	engineCfg, _, _, err := buildEngineConfig(ctx)
 	if err != nil {
 		return err
 	}

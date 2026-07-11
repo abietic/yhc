@@ -39,7 +39,7 @@ type DetectedProvider struct {
 // Returns the config as a formatted JSON string suitable for writing to a file.
 func GenerateDefaultConfig() string {
 	cfg := &Config{
-		Model:          "claude-sonnet-4-20250514",
+		Model:          "default",
 		MaxTurns:       DefaultMaxTurns,
 		PermissionMode: "default",
 		AutoCompact:    true,
@@ -54,11 +54,21 @@ func GenerateDefaultConfig() string {
 // explanatory comments suitable for a new user to understand each field.
 func GenerateDefaultConfigWithComments() string {
 	return `{
-  // The model to use for inference. Supports: claude-*, gpt-*, gemini-*, deepseek-*, qwen-*
-  "model": "claude-sonnet-4-20250514",
+  // Provider is inferred from the model or configured credentials when omitted.
+  // "provider": "anthropic",
 
-	  // Maximum number of agent turns per interaction (0 = unlimited)
-	  "max_turns": 0,
+  // "default" selects the provider's default model.
+  "model": "default",
+
+  // Optional overload fallback. Prefix cross-provider targets, e.g. "openai:gpt-4o".
+  // "fallback_model": "",
+
+  // Optional provider endpoint and local model aliases.
+  // "api_base_url": "",
+  // "model_aliases": {"fast": "openai:gpt-4o-mini"},
+
+  // Maximum number of agent turns per interaction (0 = unlimited)
+  "max_turns": 0,
 
   // Permission mode: "default", "plan", "bypass", or "auto"
   "permission_mode": "default",

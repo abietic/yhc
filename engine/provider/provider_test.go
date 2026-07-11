@@ -2,12 +2,42 @@ package provider
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
+
+// isolatedEnv sets HOME to a temp directory and clears all environment
+// variables that NewChatModel / ResolveConfig consult for provider, model,
+// API key, or base URL resolution. This keeps missing-key tests from passing
+// because of ambient credentials on the developer machine.
+func isolatedEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	for _, k := range []string{
+		"PROV",
+		"PROV_MODEL",
+		"PROV_API_KEY",
+		"PROV_BASE_URL",
+		"ANTHROPIC_API_KEY",
+		"ANTHROPIC_BASE_URL",
+		"OPENAI_API_KEY",
+		"OPENAI_BASE_URL",
+		"GOOGLE_API_KEY",
+		"GOOGLE_BASE_URL",
+		"GEMINI_API_KEY",
+		"DEEPSEEK_API_KEY",
+		"DEEPSEEK_BASE_URL",
+		"DASHSCOPE_API_KEY",
+		"QWEN_API_KEY",
+		"QWEN_BASE_URL",
+		"ARK_API_KEY",
+		"ARK_BASE_URL",
+	} {
+		t.Setenv(k, "")
+	}
+}
 
 func TestNewChatModelUnknownProvider(t *testing.T) {
 	ctx := context.Background()
@@ -19,8 +49,7 @@ func TestNewChatModelUnknownProvider(t *testing.T) {
 
 func TestNewChatModelMissingAPIKey(t *testing.T) {
 	// Clear env vars so we test the "no key" path, not an ambient PROV_API_KEY.
-	_ = os.Unsetenv("PROV_API_KEY")
-	_ = os.Unsetenv("PROV_MODEL")
+	isolatedEnv(t)
 	ctx := context.Background()
 	providers := []Provider{
 		ProviderAgenticDeepSeek,
@@ -41,7 +70,7 @@ func TestNewChatModelMissingAPIKey(t *testing.T) {
 }
 
 func TestNewChatModelDefaultProvider(t *testing.T) {
-	_ = os.Unsetenv("PROV_API_KEY")
+	isolatedEnv(t)
 	ctx := context.Background()
 	// Default is agenticdeepseek — should fail without API key
 	_, err := NewChatModel(ctx, Config{Model: "test-model"})

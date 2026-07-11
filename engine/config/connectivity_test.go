@@ -1,8 +1,10 @@
 package config
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,6 +38,32 @@ func TestCheckConnectivity_Reachable(t *testing.T) {
 	}
 	if result.HTTPStatus != 200 {
 		t.Errorf("expected HTTP 200, got %d", result.HTTPStatus)
+	}
+}
+
+func TestCheckConnectivityUsesCustomBaseURLAndContext(t *testing.T) {
+	requestPath := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	result := CheckConnectivity(model.ProviderOpenAI, "sk-test", &ConnectivityCheckOptions{
+		BaseURL: server.URL + "/custom/v1",
+	})
+	if !result.IsOK() || requestPath != "/custom/v1/models" {
+		t.Fatalf("custom base URL result = %#v, path = %q", result, requestPath)
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	result = CheckConnectivity(model.ProviderOpenAI, "sk-test", &ConnectivityCheckOptions{
+		Context: canceled,
+		BaseURL: server.URL + "/custom/v1",
+	})
+	if result.IsOK() || !strings.Contains(result.Message, "context canceled") {
+		t.Fatalf("canceled context result = %#v", result)
 	}
 }
 
