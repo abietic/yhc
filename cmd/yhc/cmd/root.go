@@ -37,6 +37,8 @@ var (
 	permissionModeFlag string
 	maxTurnsFlag       int
 	maxTurnsFlagSet    bool
+	toolsFlag          []string
+	toolsFlagSet       bool
 	printFlag          bool
 	plainFlag          bool
 	mouseFlag          bool
@@ -50,6 +52,7 @@ var rootCmd = &cobra.Command{
 	Args:  cobra.MaximumNArgs(1),
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		maxTurnsFlagSet = cmd.Flags().Changed("max-turns")
+		toolsFlagSet = cmd.Flags().Changed("tools")
 	},
 	RunE: runRoot,
 }
@@ -72,6 +75,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVarP(&yoloFlag, "yolo", "y", false, "Bypass all permission checks")
 	rootCmd.PersistentFlags().StringVar(&permissionModeFlag, "permission-mode", "", "Permission mode (default, plan, acceptEdits, bypassPermissions)")
 	rootCmd.PersistentFlags().IntVar(&maxTurnsFlag, "max-turns", 0, "Max conversation turns (0 = unlimited)")
+	rootCmd.PersistentFlags().StringSliceVar(&toolsFlag, "tools", nil, "Available built-in tools: empty disables all, default enables all, or provide a comma-separated list")
 
 	// Root-only flags
 	rootCmd.Flags().BoolVarP(&printFlag, "print", "p", false, "Headless mode: process prompt and exit")
@@ -503,6 +507,11 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, *config.Con
 		fmt.Fprintf(os.Stderr, "Warning: failed to load skills: %v\n", err)
 	}
 	tools.RegisterDefaults(reg)
+	var toolSelection *tools.ToolSelection
+	if toolsFlagSet {
+		parsed := tools.ParseToolSelection(toolsFlag)
+		toolSelection = &parsed
+	}
 
 	permMode := resolvePermissionMode(appConfig)
 
@@ -525,7 +534,8 @@ func buildEngineConfig() (engine.QueryEngineConfig, provider.Config, *config.Con
 		MaxTurns:           maxTurns,
 		ChatModel:          chatModel,
 		ToolRegistry:       reg,
-		Tools:              reg.List(),
+		ToolSelection:      toolSelection,
+		SimpleTools:        envFlagEnabled("EINO_AGENT_SIMPLE"),
 		Model:              provCfg.Model,
 		PermissionMode:     permMode,
 		HookExecutor:       hookExec,

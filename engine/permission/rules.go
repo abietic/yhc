@@ -97,6 +97,22 @@ func (e *RulesEngine) Evaluate(toolName string, toolInput map[string]any) Permis
 	return action
 }
 
+// IsToolBlanketDenied reports whether a deny rule removes the entire tool,
+// independent of invocation input. Input-scoped denies remain runtime checks
+// and must not hide the whole tool from the model.
+func (e *RulesEngine) IsToolBlanketDenied(toolName string) bool {
+	if e == nil {
+		return false
+	}
+	for i := range e.rules {
+		rule := &e.rules[i]
+		if rule.Action == ActionDeny && rule.InputPattern == "" && matchPattern(rule.ToolName, toolName) {
+			return true
+		}
+	}
+	return false
+}
+
 // matchRule checks whether a single rule matches the given tool invocation.
 func matchRule(rule *PermissionRule, toolName string, toolInput map[string]any) bool {
 	// Check tool name match

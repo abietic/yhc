@@ -46,6 +46,9 @@ type Config struct {
 	YoloMode           bool
 	MaxTurns           int
 	CWD                string
+	ToolsFlag          []string
+	ToolsFlagSet       bool
+	SimpleTools        bool
 }
 
 // Agent implements the acp.Agent interface, bridging ACP protocol
@@ -533,6 +536,7 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId) (*engine.QueryEngine, e
 
 	permMode := a.resolvePermissionMode(appConfig)
 	maxTurns := a.config.MaxTurns
+	toolSelection := a.toolSelection()
 
 	systemPrompt := "You are a helpful AI assistant with access to tools. Use the available tools to accomplish tasks. When a tool would help answer a question or complete a task, call it directly rather than describing what you would do."
 	if appConfig.CustomSystemPrompt != "" {
@@ -545,7 +549,8 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId) (*engine.QueryEngine, e
 		MaxTurns:           maxTurns,
 		ChatModel:          chatModel,
 		ToolRegistry:       reg,
-		Tools:              reg.List(),
+		ToolSelection:      toolSelection,
+		SimpleTools:        a.config.SimpleTools,
 		Model:              provCfg.Model,
 		PermissionMode:     permMode,
 		HookExecutor:       hooks.NewExecutor(),
@@ -576,6 +581,14 @@ func (a *Agent) resolvePermissionMode(appConfig *config.Config) permission.Mode 
 		return permission.Mode(appConfig.PermissionMode)
 	}
 	return permission.ModeDefault
+}
+
+func (a *Agent) toolSelection() *tools.ToolSelection {
+	if !a.config.ToolsFlagSet {
+		return nil
+	}
+	selection := tools.ParseToolSelection(a.config.ToolsFlag)
+	return &selection
 }
 
 func (a *Agent) makeACPCanUseTool(sessionID acpsdk.SessionId) func(ctx context.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (bool, string) {
@@ -939,6 +952,7 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 
 	permMode := a.resolvePermissionMode(appConfig)
 	maxTurns := a.config.MaxTurns
+	toolSelection := a.toolSelection()
 
 	systemPrompt := "You are a helpful AI assistant with access to tools. Use the available tools to accomplish tasks. When a tool would help answer a question or complete a task, call it directly rather than describing what you would do."
 	if appConfig.CustomSystemPrompt != "" {
@@ -955,7 +969,8 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 		MaxTurns:           maxTurns,
 		ChatModel:          chatModel,
 		ToolRegistry:       reg,
-		Tools:              reg.List(),
+		ToolSelection:      toolSelection,
+		SimpleTools:        a.config.SimpleTools,
 		Model:              provCfg.Model,
 		PermissionMode:     permMode,
 		HookExecutor:       hooks.NewExecutor(),

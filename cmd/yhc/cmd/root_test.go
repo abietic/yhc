@@ -5,9 +5,12 @@ import (
 	"os"
 	"testing"
 
+	"github.com/spf13/pflag"
+
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/tools"
 )
 
 func TestEnvFlagEnabled(t *testing.T) {
@@ -26,6 +29,22 @@ func TestEnvFlagEnabled(t *testing.T) {
 	}
 	if envFlagEnabled(name) {
 		t.Fatal("envFlagEnabled(false) = true")
+	}
+}
+
+func TestToolsFlagPreservesExplicitEmptySelection(t *testing.T) {
+	flags := pflag.NewFlagSet("tools", pflag.ContinueOnError)
+	var values []string
+	flags.StringSliceVar(&values, "tools", nil, "")
+	if err := flags.Parse([]string{"--tools="}); err != nil {
+		t.Fatal(err)
+	}
+	if !flags.Changed("tools") {
+		t.Fatal("expected explicit empty --tools flag to be marked changed")
+	}
+	selection := tools.ParseToolSelection(values)
+	if selection.Preset != "" || len(selection.Names) != 0 {
+		t.Fatalf("explicit empty --tools parsed as %#v", selection)
 	}
 }
 

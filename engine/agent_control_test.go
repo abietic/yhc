@@ -255,6 +255,18 @@ func TestAbortAgentReleasesPausedBoundary(t *testing.T) {
 	if aborted.Thread.LastTerminal == nil {
 		t.Fatalf("paused abort did not publish terminal state: %#v", aborted)
 	}
+	// Runtime terminal publication precedes the runner's durable-state flush.
+	// AbortAgent sets status eagerly, so wait for finishAgentExecution to attach
+	// the cancellation error before TempDir cleanup removes outputDir.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		settled, _ := runner.GetAgentSnapshot(started.ID)
+		if settled.Status == "aborted" && settled.Error != nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("paused abort did not finish durable runner cleanup")
 }
 
 func waitForAgentDetailGeneration(t *testing.T, eng *QueryEngine, agentID string, generation int64, status string, timeout time.Duration) AgentDetailSnapshot {

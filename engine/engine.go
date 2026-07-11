@@ -88,6 +88,8 @@ type QueryEngineConfig struct {
 	CWD                  string
 	Tools                []*schema.ToolInfo
 	ToolRegistry         *tools.Registry
+	ToolSelection        *tools.ToolSelection
+	SimpleTools          bool
 	ChatModel            model.BaseChatModel
 	CustomSystemPrompt   string
 	AppendSystemPrompt   string
@@ -182,8 +184,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 			clock(),
 		)
 	}
-	rules, _ := permission.LoadPermissionRules(config.CWD)
-	eng.permissionRules = permission.NewRulesEngine(rules)
+	eng.reloadPermissionRules()
 	// Load persisted approvals from disk.
 	approvalsPath := filepath.Join(config.CWD, ".eino-agent", "approvals.json")
 	_ = eng.approvalTracker.LoadFrom(approvalsPath)
@@ -230,10 +231,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	// Start settings hot-reload watcher.
 	eng.settingsWatcher = enginecfg.NewSettingsWatcher(config.CWD, 0, func(newSettings *enginecfg.Settings) {
 		// Reload permission rules on settings change.
-		rules, _ := permission.LoadPermissionRules(config.CWD)
-		eng.mu.Lock()
-		eng.permissionRules = permission.NewRulesEngine(rules)
-		eng.mu.Unlock()
+		eng.reloadPermissionRules()
 	})
 	eng.settingsWatcher.Start()
 
@@ -245,6 +243,8 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		subExec.ParentApprovals = eng.approvalTracker
 		subExec.ParentModelName = config.Model
 		subExec.RuntimeState = eng.runtimeState
+		subExec.ToolSelection = config.ToolSelection
+		subExec.SimpleTools = config.SimpleTools
 		if config.SubagentModel != nil {
 			subExec.SubagentModel = config.SubagentModel
 		}
@@ -614,10 +614,11 @@ func (e *QueryEngine) submitMessage(
 			ThreadID:  e.config.ThreadID,
 			PlanMode:  e.config.PermissionMode == permission.ModePlan,
 			Options: &ToolUseOptions{
-				Tools:              e.config.Tools,
+				Tools:              e.modelVisibleTools(),
 				MainLoopModel:      e.config.Model,
 				PermissionMode:     e.config.PermissionMode,
 				AppendSystemPrompt: e.config.AppendSystemPrompt,
+				RefreshTools:       e.modelVisibleTools,
 				MaxBudgetUSD: func(v float64) *float64 {
 					if v <= 0 {
 						return nil
@@ -1036,14 +1037,109 @@ func (e *QueryEngine) resetPermissionDenials() {
 	e.permissionDenials = e.permissionDenials[:0]
 }
 
+func (e *QueryEngine) reloadPermissionRules() {
+	rules, _ := permission.LoadPermissionRules(e.config.CWD)
+	rules = append(rules, toolSelectionDenyRules(e.toolRegistry, e.config.ToolSelection)...)
+	e.mu.Lock()
+	e.permissionRules = permission.NewRulesEngine(rules)
+	e.mu.Unlock()
+}
+
+func (e *QueryEngine) permissionRulesSnapshot() *permission.RulesEngine {
+	e.mu.Lock()
+	rules := e.permissionRules
+	e.mu.Unlock()
+	if rules == nil {
+		return permission.NewRulesEngine(nil)
+	}
+	return rules
+}
+
+// modelVisibleTools projects the complete runtime registry into the tool pool
+// supplied to the model. The projection is intentionally recomputed only at
+// query/turn boundaries through ToolUseOptions.RefreshTools.
+func (e *QueryEngine) modelVisibleTools() []*schema.ToolInfo {
+	if e.toolRegistry == nil {
+		return append([]*schema.ToolInfo(nil), e.config.Tools...)
+	}
+	return assembleModelVisibleTools(
+		e.toolRegistry,
+		e.config.Tools,
+		e.config.ToolSelection,
+		e.config.SimpleTools,
+		e.permissionRulesSnapshot(),
+	)
+}
+
+func assembleModelVisibleTools(
+	registry *tools.Registry,
+	scopedTools []*schema.ToolInfo,
+	selection *tools.ToolSelection,
+	simple bool,
+	rules *permission.RulesEngine,
+) []*schema.ToolInfo {
+	var allowedNames []string
+	if scopedTools != nil {
+		allowedNames = make([]string, 0, len(scopedTools))
+		for _, info := range scopedTools {
+			if info != nil && info.Name != "" {
+				allowedNames = append(allowedNames, info.Name)
+			}
+		}
+	}
+	var builtInNames []string
+	if selection != nil {
+		builtInNames = tools.ResolveToolSelection(registry, *selection)
+	}
+	return tools.AssembleToolPool(registry, tools.ToolPoolOptions{
+		AllowedNames: allowedNames,
+		BuiltInNames: builtInNames,
+		Simple:       simple,
+		BlanketDeniedFn: func(name string) bool {
+			return rules.IsToolBlanketDenied(name)
+		},
+	})
+}
+
+// toolSelectionDenyRules converts --tools into runtime blanket-deny rules for
+// unselected built-ins. MCP tools remain independently controlled, matching the
+// reference's base-tools semantics.
+func toolSelectionDenyRules(registry *tools.Registry, selection *tools.ToolSelection) []permission.PermissionRule {
+	if registry == nil || selection == nil {
+		return nil
+	}
+	selectedNames := tools.ResolveToolSelection(registry, *selection)
+	selected := make(map[string]struct{}, len(selectedNames))
+	for _, name := range selectedNames {
+		selected[strings.TrimSpace(name)] = struct{}{}
+	}
+
+	defaultNames := tools.GetToolsForPreset(registry, tools.PresetDefault)
+	rules := make([]permission.PermissionRule, 0, len(defaultNames))
+	for _, name := range defaultNames {
+		if _, ok := selected[name]; ok {
+			continue
+		}
+		rules = append(rules, permission.PermissionRule{
+			ToolName: name,
+			Action:   permission.ActionDeny,
+			Source:   "cli-tools",
+		})
+	}
+	return rules
+}
+
 func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 	if inner == nil {
 		return nil
 	}
 	return func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
+		if !e.toolAllowedBySelection(toolName) {
+			return false, "tool excluded by --tools selection"
+		}
 		// Explicit rules are evaluated before modes and defaults. A configured
 		// deny or ask must not be bypassed by cwd access or session approvals.
-		if action, matched := e.permissionRules.EvaluateMatch(toolName, input); matched {
+		if action, matched := e.permissionRulesSnapshot().EvaluateMatch(toolName, input); matched {
 			switch action {
 			case permission.ActionDeny:
 				return false, "permission rule denied tool use"
@@ -1148,6 +1244,22 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		e.mu.Unlock()
 		return allowed, reason
 	}
+}
+
+func (e *QueryEngine) toolAllowedBySelection(toolName string) bool {
+	selection := e.config.ToolSelection
+	if selection == nil || tools.IsMCPToolName(toolName) {
+		return true
+	}
+	if e.toolRegistry == nil && selection.Preset != "" {
+		return true
+	}
+	for _, selected := range tools.ResolveToolSelection(e.toolRegistry, *selection) {
+		if selected == toolName {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
@@ -1777,8 +1889,7 @@ func (e *QueryEngine) PersistPermissionRule(toolName string, input map[string]an
 		return err
 	}
 	// Reload rules in-memory so subsequent checks pass immediately.
-	rules, _ := permission.LoadPermissionRules(e.config.CWD)
-	e.permissionRules = permission.NewRulesEngine(rules)
+	e.reloadPermissionRules()
 	return nil
 }
 

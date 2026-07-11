@@ -46,6 +46,10 @@ type SubAgentExecutor struct {
 	// RuntimeState is shared with the parent engine so child events reduce into
 	// the same canonical multi-thread snapshot.
 	RuntimeState *RuntimeStateStore
+	// ToolSelection and SimpleTools preserve the parent's model-visible tool
+	// policy when a child QueryEngine is created.
+	ToolSelection *tools.ToolSelection
+	SimpleTools   bool
 }
 
 // NewSubAgentExecutor creates a SubAgentExecutor with the given dependencies.
@@ -252,9 +256,18 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 
 	// Build scoped tool list.
 	scopedTools := e.buildScopedTools(opts.AllowedTools, opts.SubagentType)
+	childRules, _ := permission.LoadPermissionRules(cwd)
+	childRules = append(childRules, toolSelectionDenyRules(e.ToolRegistry, e.ToolSelection)...)
+	promptTools := assembleModelVisibleTools(
+		e.ToolRegistry,
+		scopedTools,
+		e.ToolSelection,
+		e.SimpleTools,
+		permission.NewRulesEngine(childRules),
+	)
 
 	// Build system prompt for the sub-agent.
-	systemPrompt := e.buildSystemPrompt(opts.SubagentType, opts.SystemPromptSuffix, cwd, scopedTools)
+	systemPrompt := e.buildSystemPrompt(opts.SubagentType, opts.SystemPromptSuffix, cwd, promptTools)
 
 	// Create isolated queue and hooks for the sub-agent.
 	queueMgr := queue.NewManager()
@@ -293,6 +306,8 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		Model:              modelName,
 		ToolRegistry:       e.ToolRegistry,
 		Tools:              scopedTools,
+		ToolSelection:      e.ToolSelection,
+		SimpleTools:        e.SimpleTools,
 		HookExecutor:       hookExec,
 		QueueManager:       queueMgr,
 		PermissionMode:     permMode,

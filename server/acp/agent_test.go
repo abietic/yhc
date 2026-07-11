@@ -1127,3 +1127,20 @@ func TestACPHookStatusExtensionEvents(t *testing.T) {
 		t.Errorf("expected _session/status extension with status=hook_running and message='Running lint check...', got extensions: %+v", exts)
 	}
 }
+
+func TestAgentToolSelectionPreservesCLIState(t *testing.T) {
+	unset := (&Agent{config: Config{ToolsFlag: []string{"Read"}}}).toolSelection()
+	if unset != nil {
+		t.Fatalf("unset tools flag produced selection %#v", unset)
+	}
+
+	explicit := (&Agent{config: Config{ToolsFlag: []string{"Bash,Read"}, ToolsFlagSet: true}}).toolSelection()
+	if explicit == nil || len(explicit.Names) != 2 || explicit.Names[0] != "Bash" || explicit.Names[1] != "Read" {
+		t.Fatalf("explicit tools flag produced selection %#v", explicit)
+	}
+
+	empty := (&Agent{config: Config{ToolsFlag: []string{""}, ToolsFlagSet: true}}).toolSelection()
+	if empty == nil || empty.Preset != "" || len(empty.Names) != 0 {
+		t.Fatalf("explicit empty tools flag produced selection %#v", empty)
+	}
+}

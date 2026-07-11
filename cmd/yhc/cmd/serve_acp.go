@@ -37,6 +37,9 @@ func runServeACP(cmd *cobra.Command, args []string) error {
 		YoloMode:           yoloFlag,
 		MaxTurns:           maxTurns,
 		CWD:                cwd,
+		ToolsFlag:          append([]string(nil), toolsFlag...),
+		ToolsFlagSet:       toolsFlagSet,
+		SimpleTools:        envFlagEnabled("EINO_AGENT_SIMPLE"),
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create ACP agent: %w", err)
