@@ -56,11 +56,17 @@ type MCPSettingsPanel struct {
 
 	// Action feedback message (briefly shown after add/remove/restart)
 	feedback string
+	manager  *tools.MCPToolManager
 }
 
 // NewMCPSettingsPanel creates a new MCP settings panel.
 func NewMCPSettingsPanel(styles Styles) *MCPSettingsPanel {
 	return &MCPSettingsPanel{styles: styles}
+}
+
+// SetManager binds the panel to the current engine's MCP scope.
+func (p *MCPSettingsPanel) SetManager(manager *tools.MCPToolManager) {
+	p.manager = manager
 }
 
 // Show makes the panel visible and refreshes server data.
@@ -89,7 +95,7 @@ func (p *MCPSettingsPanel) Visible() bool {
 
 // Refresh reloads server data from the MCP tool manager.
 func (p *MCPSettingsPanel) Refresh() {
-	mgr := tools.DefaultMCPManager
+	mgr := p.manager
 	if mgr == nil {
 		p.servers = nil
 		return
@@ -285,7 +291,7 @@ func (p *MCPSettingsPanel) enterToolList() {
 	p.toolCursor = 0
 	p.toolOffset = 0
 
-	mgr := tools.DefaultMCPManager
+	mgr := p.manager
 	if mgr == nil {
 		p.toolItems = nil
 		return
@@ -312,7 +318,7 @@ func (p *MCPSettingsPanel) removeSelectedServer() tea.Cmd { //nolint:unparam
 	}
 	server := p.servers[p.cursor]
 
-	mgr := tools.DefaultMCPManager
+	mgr := p.manager
 	if mgr != nil {
 		_ = mgr.DisconnectServer(server.name)
 	}
@@ -328,7 +334,7 @@ func (p *MCPSettingsPanel) restartSelectedServer() tea.Cmd { //nolint:unparam
 	}
 	server := p.servers[p.cursor]
 
-	mgr := tools.DefaultMCPManager
+	mgr := p.manager
 	if mgr == nil {
 		p.feedback = "No MCP manager available"
 		return nil

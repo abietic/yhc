@@ -593,6 +593,8 @@ func maybeRecordFileState(toolName string, input map[string]any, toolCtx *ToolUs
 	}
 
 	fsc := toolCtx.ReadFileState
+	fsc.mu.Lock()
+	defer fsc.mu.Unlock()
 	changed := false
 
 	switch toolName {

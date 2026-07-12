@@ -100,17 +100,30 @@ func (e *QueryEngine) reloadResumedExecutionContext(ctx context.Context, cwd str
 	rules, _ := permission.LoadPermissionRules(cwd)
 	registry, _ := skills.LoadDefaultSkills(cwd)
 	definitions, _ := LoadAgentDefinitions(cwd)
+	var reloadedMCP *tools.MCPToolManager
+	if e.ownsMCPManager && e.toolRegistry != nil {
+		reloadedMCP, _ = tools.InitMCPManager(ctx, cwd, e.toolRegistry)
+	}
 
 	e.mu.Lock()
 	oldWatcher := e.settingsWatcher
+	oldMCP := e.mcpManager
 	e.permissionRules = permission.NewRulesEngine(rules)
 	if registry != nil {
 		e.skillRegistry = registry
-		tools.DefaultSkillRegistry = registry
+		if e.toolRegistry != nil {
+			e.toolRegistry.Register(tools.SkillToolForRegistry(registry))
+		}
+	}
+	if reloadedMCP != nil {
+		e.mcpManager = reloadedMCP
 	}
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.AgentDefinitions = definitions
 		e.subagentExecutor.ParentApprovals = e.approvalTracker
+		e.subagentExecutor.SkillRegistry = e.skillRegistry
+		e.subagentExecutor.MCPManager = e.mcpManager
+		e.subagentExecutor.ParentFileState = e.fileStateCache
 	}
 	watcher := enginecfg.NewSettingsWatcher(cwd, 0, func(*enginecfg.Settings) {
 		current := e.GetCWD()
@@ -120,7 +133,6 @@ func (e *QueryEngine) reloadResumedExecutionContext(ctx context.Context, cwd str
 		e.mu.Unlock()
 	})
 	e.settingsWatcher = watcher
-	toolRegistry := e.toolRegistry
 	catalogPath := e.config.SessionCatalogPath
 	transcriptDir := e.config.TranscriptDir
 	clock := e.config.Clock
@@ -129,11 +141,11 @@ func (e *QueryEngine) reloadResumedExecutionContext(ctx context.Context, cwd str
 	if oldWatcher != nil {
 		oldWatcher.Stop()
 	}
+	if reloadedMCP != nil && oldMCP != nil && oldMCP != reloadedMCP {
+		_ = oldMCP.DisconnectAll()
+	}
 	watcher.Start()
 	_ = e.approvalTracker.LoadFrom(filepath.Join(cwd, ".eino-agent", "approvals.json"))
-	if toolRegistry != nil {
-		_ = tools.InitMCP(ctx, cwd, toolRegistry)
-	}
 	_ = session.RegisterSessionRoot(catalogPath, cwd, transcriptDir, clock())
 }
 

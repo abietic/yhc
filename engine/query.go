@@ -202,7 +202,7 @@ func queryLoop(
 		_ = cancellationChain // used below in tool execution context
 
 		// 1. Skill discovery prefetch (per-iteration, non-blocking)
-		skillPrefetch := prefetch.NewSkillPrefetch(tools.DefaultSkillRegistry)
+		skillPrefetch := prefetch.NewSkillPrefetch(params.SkillRegistry)
 		skillPrefetch.Start(messages)
 
 		// 2. Yield stream_request_start

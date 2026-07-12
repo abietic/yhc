@@ -40,9 +40,8 @@ func TestAgentDetailSnapshotMergesRunningRetainedAndEvictedMessages(t *testing.T
 		t.Fatalf("queue running Agent input: action=%q err=%v", action, err)
 	}
 
-	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), RuntimeState: runtimeState})
+	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), RuntimeState: runtimeState, AgentRunner: runner})
 	t.Cleanup(eng.Close)
-	eng.agentRunner = runner
 	running, ok := eng.AgentDetailSnapshot(started.ID)
 	if !ok {
 		t.Fatal("running Agent detail was not found")

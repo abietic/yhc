@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -45,10 +46,17 @@ func TaskOutputTool() ToolImpl {
 			}),
 		},
 		Execute: executeTaskOutput,
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			return executeTaskOutputWithRunner(input, AgentRunnerFromCtx(ctx))
+		},
 	}
 }
 
 func executeTaskOutput(input string) (string, error) {
+	return executeTaskOutputWithRunner(input, DefaultAgentRunner)
+}
+
+func executeTaskOutputWithRunner(input string, runner *AgentRunner) (string, error) {
 	var params struct {
 		TaskID  string   `json:"task_id"`
 		TaskId  string   `json:"taskId"` //nolint:revive // JSON compat alias
@@ -90,10 +98,10 @@ func executeTaskOutput(input string) (string, error) {
 	}
 
 	// Try the agent runner for background agents.
-	if DefaultAgentRunner != nil {
-		snapshot, agentFound := DefaultAgentRunner.GetAgentSnapshot(id)
+	if runner != nil {
+		snapshot, agentFound := runner.GetAgentSnapshot(id)
 		if agentFound {
-			return resolveAgentTaskOutput(&snapshot, block, timeoutMs)
+			return resolveAgentTaskOutput(&snapshot, runner, block, timeoutMs)
 		}
 	}
 
@@ -136,7 +144,7 @@ func resolveLocalTaskOutput(task *TaskRecord, manager *TaskManager, id string, b
 }
 
 // resolveAgentTaskOutput handles output retrieval for background agent tasks.
-func resolveAgentTaskOutput(snapshot *RunningAgent, block bool, timeoutMs float64) (string, error) {
+func resolveAgentTaskOutput(snapshot *RunningAgent, runner *AgentRunner, block bool, timeoutMs float64) (string, error) {
 	id := snapshot.ID
 
 	if !block {
@@ -154,10 +162,10 @@ func resolveAgentTaskOutput(snapshot *RunningAgent, block bool, timeoutMs float6
 
 	for time.Now().Before(deadline) {
 		time.Sleep(pollInterval)
-		if DefaultAgentRunner == nil {
+		if runner == nil {
 			break
 		}
-		updated, found := DefaultAgentRunner.GetAgentSnapshot(id)
+		updated, found := runner.GetAgentSnapshot(id)
 		if !found {
 			break
 		}

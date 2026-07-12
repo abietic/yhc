@@ -412,8 +412,8 @@ func (p *TeamsPanel) stopSelectedMember() {
 		return
 	}
 
-	if tools.DefaultAgentRunner != nil {
-		_ = tools.DefaultAgentRunner.AbortAgent(item.id)
+	if p.control.abort != nil {
+		_ = p.control.abort(item.id)
 	}
 
 	// Refresh to show updated state

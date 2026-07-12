@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -37,10 +38,17 @@ func TaskStopTool() ToolImpl {
 			}),
 		},
 		Execute: executeTaskStop,
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			return executeTaskStopWithRunner(input, AgentRunnerFromCtx(ctx))
+		},
 	}
 }
 
 func executeTaskStop(input string) (string, error) {
+	return executeTaskStopWithRunner(input, DefaultAgentRunner)
+}
+
+func executeTaskStopWithRunner(input string, runner *AgentRunner) (string, error) {
 	var params struct {
 		TaskID  string `json:"task_id"`
 		TaskId  string `json:"taskId"` //nolint:revive // backward compat JSON key
@@ -63,9 +71,9 @@ func executeTaskStop(input string) (string, error) {
 	task, ok := manager.Get(id)
 	if !ok {
 		// Also try the AgentRunner for background agent tasks.
-		if DefaultAgentRunner != nil {
-			if _, agentFound := DefaultAgentRunner.GetAgent(id); agentFound {
-				if err := DefaultAgentRunner.AbortAgent(id); err != nil {
+		if runner != nil {
+			if _, agentFound := runner.GetAgent(id); agentFound {
+				if err := runner.AbortAgent(id); err != nil {
 					return "", fmt.Errorf("task stop: %s", err.Error())
 				}
 				return formatStopResult(id, "local_agent", ""), nil

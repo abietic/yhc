@@ -257,6 +257,8 @@ type AgentRunner struct {
 	evictedAgents            map[string]string
 	steering                 *AgentSteering
 	mu                       sync.RWMutex
+	executionWG              sync.WaitGroup
+	closed                   bool
 	maxAgents                int
 	outputDir                string
 	afterResumeLookupForTest func()
@@ -427,6 +429,44 @@ func (r *AgentRunner) ActiveCount() int {
 	return r.activeCountLocked()
 }
 
+// Shutdown prevents new launches, cancels every running generation, and waits
+// for their executors to return. The caller controls the maximum join time.
+func (r *AgentRunner) Shutdown(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	r.mu.Lock()
+	r.closed = true
+	cancels := make([]context.CancelFunc, 0, len(r.activeAgents))
+	for _, agent := range r.activeAgents {
+		agent.mu.Lock()
+		if agent.Status == "running" && agent.cancel != nil {
+			cancels = append(cancels, agent.cancel)
+		}
+		agent.mu.Unlock()
+	}
+	r.mu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
+	done := make(chan struct{})
+	go func() {
+		r.executionWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (r *AgentRunner) activeCountLocked() int {
 	count := 0
 	for _, a := range r.activeAgents {
@@ -499,7 +539,14 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	}
 
 	r.mu.Lock()
-	executor := r.executor
+	executor := AgentExecutorFromCtx(ctx)
+	if executor == nil {
+		executor = r.executor
+	}
+	if r.closed {
+		r.mu.Unlock()
+		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf("agent_runner: runner is closed")
+	}
 	if executor == nil {
 		r.mu.Unlock()
 		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf("agent_runner: no executor registered")
@@ -592,6 +639,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		r.nameRegistry[running.Name] = agentID
 	}
 	r.registerAgentSteeringLocked(agentID)
+	r.executionWG.Add(1)
 	r.mu.Unlock()
 
 	execOpts := cloneAgentExecOptions(opts)
@@ -662,6 +710,9 @@ func (r *AgentRunner) agentLaunchSnapshotLocked(running *RunningAgent, phase, er
 }
 
 func finishAgentExecution(agentCtx context.Context, running *RunningAgent, generation int64, cancel context.CancelFunc, result *AgentExecResult, err error) (*AgentExecResult, error) {
+	if runner := AgentRunnerFromCtx(agentCtx); runner != nil {
+		defer runner.executionWG.Done()
+	}
 	running.mu.Lock()
 	if generation != running.runGeneration {
 		running.mu.Unlock()
@@ -898,6 +949,11 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	}
 	r.mu.Lock()
 	agent.mu.Lock()
+	if r.closed {
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		return "", "", fmt.Errorf("agent_runner: runner is closed")
+	}
 	status := agent.Status
 	agentID := agent.ID
 	msg = normalizeAgentMessagePayload(msg, agentID)
@@ -996,6 +1052,7 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 		return "", "", err
 	}
 	r.registerAgentSteeringLocked(agentID)
+	r.executionWG.Add(1)
 	agent.mu.Unlock()
 	r.mu.Unlock()
 
@@ -1012,6 +1069,10 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 	}
 
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return "", "", fmt.Errorf("agent_runner: runner is closed")
+	}
 	msg = normalizeAgentMessagePayload(msg, agentID)
 	if agent, ok := r.activeAgents[agentID]; ok {
 		agent.mu.Lock()
@@ -1099,6 +1160,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 		r.nameRegistry[running.Name] = agentID
 	}
 	r.registerAgentSteeringLocked(agentID)
+	r.executionWG.Add(1)
 	generation := running.runGeneration
 	r.mu.Unlock()
 
@@ -1798,11 +1860,29 @@ var (
 	globalRunnerMu     sync.Mutex
 )
 
-type agentRunnerCtxKey struct{}
+type (
+	agentRunnerCtxKey   struct{}
+	agentExecutorCtxKey struct{}
+)
 
 // WithAgentRunner returns a context carrying the given AgentRunner.
 func WithAgentRunner(ctx context.Context, r *AgentRunner) context.Context {
 	return context.WithValue(ctx, agentRunnerCtxKey{}, r)
+}
+
+// WithAgentExecutor scopes nested Agent launches to the calling engine without
+// replacing the shared runner's fallback executor.
+func WithAgentExecutor(ctx context.Context, executor AgentExecutor) context.Context {
+	return context.WithValue(ctx, agentExecutorCtxKey{}, executor)
+}
+
+// AgentExecutorFromCtx returns the executor owned by the calling engine.
+func AgentExecutorFromCtx(ctx context.Context) AgentExecutor {
+	if ctx == nil {
+		return nil
+	}
+	executor, _ := ctx.Value(agentExecutorCtxKey{}).(AgentExecutor)
+	return executor
 }
 
 // AgentRunnerFromCtx returns the per-engine AgentRunner from context,

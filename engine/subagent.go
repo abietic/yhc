@@ -14,6 +14,7 @@ import (
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/queue"
+	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -50,6 +51,10 @@ type SubAgentExecutor struct {
 	// policy when a child QueryEngine is created.
 	ToolSelection *tools.ToolSelection
 	SimpleTools   bool
+	AgentRunner   *tools.AgentRunner
+	MCPManager    *tools.MCPToolManager
+	SkillRegistry *skills.SkillRegistry
+	WebFetchModel model.BaseChatModel
 }
 
 // NewSubAgentExecutor creates a SubAgentExecutor with the given dependencies.
@@ -290,6 +295,18 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	}
 
 	// Create a minimal QueryEngineConfig for the sub-agent.
+	agentRunner := e.AgentRunner
+	if agentRunner == nil {
+		agentRunner = tools.AgentRunnerFromCtx(ctx)
+	}
+	mcpManager := e.MCPManager
+	if mcpManager == nil {
+		mcpManager = tools.MCPManagerFromCtx(ctx)
+	}
+	skillRegistry := e.SkillRegistry
+	if skillRegistry == nil {
+		skillRegistry = tools.SkillRegistryFromCtx(ctx)
+	}
 	engineCfg := QueryEngineConfig{
 		SessionID:          opts.SessionID,
 		ThreadID:           opts.ThreadID,
@@ -312,11 +329,15 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		QueueManager:       queueMgr,
 		PermissionMode:     permMode,
 		CanUseTool:         canUseTool,
+		AgentRunner:        agentRunner,
+		MCPManager:         mcpManager,
+		SkillRegistry:      skillRegistry,
+		WebFetchModel:      e.WebFetchModel,
+		FileStateCache:     cloneFileStateCache(e.ParentFileState),
 	}
 
 	// Create an isolated query engine for this sub-agent execution.
 	eng := NewQueryEngine(engineCfg)
-	eng.agentRunner = tools.AgentRunnerFromCtx(ctx)
 	defer eng.Close()
 	if len(opts.ResumeMessages) > 0 {
 		eng.SetResumedMessages(opts.ResumeMessages)
@@ -327,16 +348,6 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		opts.ToolUseID,
 		func(snapshot tools.AgentProgress) { publishSubagentProgress(ctx, opts.AgentID, snapshot) },
 	)
-
-	// Fork parent file state into the sub-agent so it inherits read history.
-	if e.ParentFileState != nil {
-		eng.mu.Lock()
-		// Deep copy so mutations don't leak back to parent.
-		cloned := cloneFileStateCache(e.ParentFileState)
-		// The sub-agent engine stores this in its toolUseContext for wrapCanUseTool.
-		_ = cloned // Will be used by SubmitMessage via toolCtx below.
-		eng.mu.Unlock()
-	}
 
 	// Fire agent start hooks.
 	hookExec.ExecuteAgentStart(ctx, &hooks.AgentHookContext{
@@ -669,6 +680,8 @@ func cloneFileStateCache(src *FileStateCache) *FileStateCache {
 	if src == nil {
 		return nil
 	}
+	src.mu.RLock()
+	defer src.mu.RUnlock()
 	dst := &FileStateCache{
 		ReadFiles:  make(map[string]bool, len(src.ReadFiles)),
 		EditFiles:  make(map[string]bool, len(src.EditFiles)),

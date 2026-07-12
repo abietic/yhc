@@ -879,6 +879,24 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 				fmt.Sprintf("Permission needed: %s", evt.PermissionRequest.ToolName))
 		}
 
+	case engine.EventPermissionResolved:
+		if evt.PermissionResolved != nil {
+			resolved := evt.PermissionResolved
+			decision := strings.TrimSpace(resolved.Decision)
+			status := "permission_resolved"
+			if decision != "" {
+				status = "permission_" + decision
+			}
+			message := strings.TrimSpace(resolved.Message)
+			if message == "" {
+				message = strings.TrimSpace(resolved.Reason)
+			}
+			if message == "" {
+				message = "Permission resolved"
+			}
+			return a.streamStatusEvent(ctx, sessionID, status, message)
+		}
+
 	case engine.EventHookStatus:
 		if evt.HookStatus != nil {
 			return a.streamStatusEvent(ctx, sessionID, "hook_"+evt.HookStatus.Phase,

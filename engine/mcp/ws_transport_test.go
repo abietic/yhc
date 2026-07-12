@@ -76,6 +76,13 @@ func TestWebSocketTransportConnectSendReceive(t *testing.T) {
 	}
 }
 
+func TestWebSocketTransportUsesEnvironmentProxy(t *testing.T) {
+	dialer := newWebSocketDialer()
+	if dialer.Proxy == nil {
+		t.Fatal("WebSocket dialer must honor HTTP_PROXY, HTTPS_PROXY, and NO_PROXY")
+	}
+}
+
 func TestWebSocketTransportClose(t *testing.T) {
 	upgrader := websocket.Upgrader{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

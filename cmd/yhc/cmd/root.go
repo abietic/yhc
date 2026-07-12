@@ -523,9 +523,6 @@ func buildEngineConfig(ctx context.Context) (engine.QueryEngineConfig, provider.
 	}
 
 	reg := tools.NewRegistry()
-	if err := tools.InitSkills(cwd); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to load skills: %v\n", err)
-	}
 	tools.RegisterDefaults(reg)
 	var toolSelection *tools.ToolSelection
 	if toolsFlagSet {
@@ -562,16 +559,9 @@ func buildEngineConfig(ctx context.Context) (engine.QueryEngineConfig, provider.
 		HookExecutor:       hookExec,
 		QueueManager:       queueMgr,
 		NotifyManager:      notifyMgr,
-		SkillRegistry:      tools.DefaultSkillRegistry,
+		WebFetchModel:      chatModel,
 		SessionCatalogPath: session.DefaultCatalogPath(),
 	}
-
-	// Wire sub-agent executor so the Agent tool can spawn nested query loops.
-	subAgentExec := engine.NewSubAgentExecutor(chatModel, reg, cwd)
-	tools.RegisterAgentExecutor(subAgentExec)
-
-	// Wire WebFetch AI processing model (reuses the main chat model).
-	tools.WebFetchSideModel = chatModel
 
 	return engineCfg, provCfg, appConfig, nil
 }

@@ -45,16 +45,25 @@ func InitSkills(projectDir string) error {
 // SkillTool returns a tool implementation that allows the agent to invoke
 // registered skills by name with optional argument substitution.
 func SkillTool() ToolImpl {
+	return SkillToolForRegistry(DefaultSkillRegistry)
+}
+
+// SkillToolForRegistry builds the model-visible skill description for one
+// engine while execution still resolves the current registry from context.
+func SkillToolForRegistry(registry *skills.SkillRegistry) ToolImpl {
 	return ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "Skill",
-			Desc: skillToolDescription(DefaultSkillRegistry),
+			Desc: skillToolDescription(registry),
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"skill":     {Type: schema.String, Desc: "The name of the skill to invoke", Required: true},
 				"arguments": {Type: schema.Object, Desc: "Optional positional arguments for runtime placeholder substitution in skill content"},
 			}),
 		},
 		Execute: executeSkill,
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			return executeSkillWithRegistry(input, SkillRegistryFromCtx(ctx))
+		},
 		IsConcurrencySafe: func(input map[string]any) bool {
 			return true
 		},
@@ -86,6 +95,10 @@ func skillToolDescription(registry *skills.SkillRegistry) string {
 }
 
 func executeSkill(input string) (string, error) {
+	return executeSkillWithRegistry(input, DefaultSkillRegistry)
+}
+
+func executeSkillWithRegistry(input string, registry *skills.SkillRegistry) (string, error) {
 	var params struct {
 		Skill     string         `json:"skill"`
 		Arguments map[string]any `json:"arguments"`
@@ -97,7 +110,7 @@ func executeSkill(input string) (string, error) {
 		return "", fmt.Errorf("skill: skill parameter is required")
 	}
 
-	if DefaultSkillRegistry == nil {
+	if registry == nil {
 		return "", fmt.Errorf("skill: skill registry not initialized")
 	}
 
@@ -118,7 +131,7 @@ func executeSkill(input string) (string, error) {
 		}
 	}
 
-	content, err := DefaultSkillRegistry.Invoke(params.Skill, args)
+	content, err := registry.Invoke(params.Skill, args)
 	if err != nil {
 		return "", fmt.Errorf("skill: %w", err)
 	}

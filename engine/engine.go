@@ -26,7 +26,6 @@ import (
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/engine/storage"
-	"github.com/abietic/yhc/engine/tasks"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 )
@@ -72,6 +71,8 @@ type QueryEngine struct {
 	memoryStore                 *compact.MemoryStore
 	agentRunner                 *tools.AgentRunner
 	mcpManager                  *tools.MCPToolManager
+	ownsAgentRunner             bool
+	ownsMCPManager              bool
 	webFetchModel               model.BaseChatModel
 	subagentExecutor            *SubAgentExecutor
 	sessionStartedAt            time.Time
@@ -121,6 +122,10 @@ type QueryEngineConfig struct {
 	QueueManager              *queue.Manager              // external queue for inter-turn command injection
 	NotifyManager             *notify.NotificationManager // notification dispatcher
 	SkillRegistry             *skills.SkillRegistry
+	AgentRunner               *tools.AgentRunner
+	MCPManager                *tools.MCPToolManager
+	WebFetchModel             model.BaseChatModel
+	FileStateCache            *FileStateCache
 	AgentID                   string // non-empty when this engine is running a local/background sub-agent
 	RuntimeState              *RuntimeStateStore
 	AdditionalDirs            []string // extra working directories added via /add-dir
@@ -167,6 +172,23 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		memoryLimit = 500
 	}
 	memoryStore := compact.NewMemoryStore(memoryDir, memoryLimit)
+	fileStateCache := config.FileStateCache
+	if fileStateCache == nil {
+		fileStateCache = NewFileStateCache()
+	}
+	agentRunner := config.AgentRunner
+	ownsAgentRunner := agentRunner == nil
+	if agentRunner == nil {
+		agentRunner = tools.NewAgentRunner(4)
+	}
+	mcpManager := config.MCPManager
+	ownsMCPManager := mcpManager == nil
+	if mcpManager == nil {
+		mcpManager, _ = tools.InitMCPManager(context.Background(), config.CWD, config.ToolRegistry)
+	}
+	if mcpManager == nil {
+		mcpManager = tools.NewMCPToolManager()
+	}
 	eng := &QueryEngine{
 		config:                  config,
 		messages:                make([]*schema.Message, 0),
@@ -177,7 +199,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		permissionDenials:       make([]permission.Denial, 0),
 		denialTracking:          permission.NewDenialTrackingState(),
 		contentReplacementState: NewContentReplacementState(),
-		fileStateCache:          NewFileStateCache(),
+		fileStateCache:          fileStateCache,
 		skillRegistry:           config.SkillRegistry,
 		approvalTracker:         permission.NewApprovalTracker(),
 		resultStorage:           storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
@@ -187,6 +209,10 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		sessionState:            session.NewStateMachine(),
 		activityTracker:         session.NewActivityTracker(),
 		memoryStore:             memoryStore,
+		agentRunner:             agentRunner,
+		mcpManager:              mcpManager,
+		ownsAgentRunner:         ownsAgentRunner,
+		ownsMCPManager:          ownsMCPManager,
 		sessionStartedAt:        clock().UTC(),
 		sessionGitBranch:        detectSessionGitBranch(config.CWD),
 		sessionStatus:           "idle",
@@ -197,12 +223,13 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	if eng.skillRegistry == nil {
 		eng.skillRegistry, _ = skills.LoadDefaultSkills(config.CWD)
 	}
-	if eng.skillRegistry != nil {
-		tools.DefaultSkillRegistry = eng.skillRegistry
+	if eng.skillRegistry != nil && eng.toolRegistry != nil {
+		eng.toolRegistry.Register(tools.SkillToolForRegistry(eng.skillRegistry))
 	}
-	eng.agentRunner = tools.DefaultAgentRunner
-	eng.mcpManager = tools.DefaultMCPManager
-	eng.webFetchModel = tools.WebFetchSideModel
+	eng.webFetchModel = config.WebFetchModel
+	if eng.webFetchModel == nil {
+		eng.webFetchModel = tools.WebFetchSideModel
+	}
 	if config.SessionCatalogPath != "" {
 		_ = session.RegisterSessionRoot(
 			config.SessionCatalogPath,
@@ -251,14 +278,6 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	}
 	_, _ = eng.ReloadPluginCommands()
 
-	// Initialize MCP servers: load config, connect, and register tools.
-	// This wires MCP tools into the tool registry so they appear as first-class
-	// tools alongside built-ins. Non-fatal: individual server failures are logged
-	// but do not prevent engine startup.
-	if config.CWD != "" && config.ToolRegistry != nil {
-		_ = tools.InitMCP(context.Background(), config.CWD, config.ToolRegistry)
-	}
-
 	// Check for model deprecation and store warning for callers.
 	if config.Model != "" {
 		eng.deprecationWarning = modelcaps.CheckDeprecation(config.Model)
@@ -281,10 +300,17 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		subExec.RuntimeState = eng.runtimeState
 		subExec.ToolSelection = config.ToolSelection
 		subExec.SimpleTools = config.SimpleTools
+		subExec.AgentRunner = eng.agentRunner
+		subExec.MCPManager = eng.mcpManager
+		subExec.SkillRegistry = eng.skillRegistry
+		subExec.WebFetchModel = eng.webFetchModel
+		subExec.ParentFileState = eng.fileStateCache
 		if config.SubagentModel != nil {
 			subExec.SubagentModel = config.SubagentModel
 		}
-		tools.RegisterAgentExecutor(subExec)
+		if eng.ownsAgentRunner || !eng.agentRunner.HasExecutor() {
+			eng.agentRunner.SetExecutor(subExec)
+		}
 		eng.subagentExecutor = subExec
 
 		// Wire dynamic agent type descriptions into the Agent tool's prompt.
@@ -297,50 +323,6 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 			})
 		}
 		tools.SetAgentTypeDescriptions(agentTypes)
-	}
-
-	// Wire DreamTask model function so dream tasks can actually call the model.
-	if config.ChatModel != nil {
-		tasks.DreamModelFn = func(ctx context.Context, prompt, modelName string) (string, error) {
-			dreamSystem := &schema.Message{
-				Role:    schema.System,
-				Content: "You are a background thinking agent. Consolidate and summarize the information provided. Be concise and focus on key insights, decisions, and actionable items.",
-			}
-			msgs := []*schema.Message{
-				{Role: schema.User, Content: prompt},
-			}
-			var opts []model.Option
-			if strings.TrimSpace(modelName) != "" {
-				opts = append(opts, model.WithModel(modelName))
-			}
-			resp, err := config.ChatModel.Generate(ctx, append([]*schema.Message{dreamSystem}, msgs...), opts...)
-			if err != nil {
-				return "", err
-			}
-			if resp == nil {
-				return "", fmt.Errorf("dream model returned nil response")
-			}
-			return resp.Content, nil
-		}
-
-		// Wire AgentExecutorFn so tasks.AgentTask can call through to the
-		// real SubAgentExecutor path.
-		tasks.AgentExecutorFn = func(ctx context.Context, prompt, modelName string, maxTurns int, allowedTools []string) (string, error) {
-			if tools.DefaultAgentRunner == nil || !tools.DefaultAgentRunner.HasExecutor() {
-				return "", fmt.Errorf("agent executor not registered")
-			}
-			result, err := tools.RunAgent(ctx, tools.DefaultAgentRunner, tools.AgentExecOptions{
-				Task:         prompt,
-				Model:        modelName,
-				MaxTurns:     maxTurns,
-				AllowedTools: allowedTools,
-			})
-			if err != nil {
-				return "", err
-			}
-			return result.Result, nil
-		}
-
 	}
 
 	// Start background services (session memory, auto-dream).
@@ -468,6 +450,9 @@ func (e *QueryEngine) submitMessage(
 			e.messages = make([]*schema.Message, 0)
 			e.contentReplacementState = NewContentReplacementState()
 			e.fileStateCache = NewFileStateCache()
+			if e.subagentExecutor != nil {
+				e.subagentExecutor.ParentFileState = e.fileStateCache
+			}
 			e.mu.Unlock()
 			if err := e.transcript.ReplaceWithReplacements(nil, nil); err != nil {
 				processed.CommandResult.Output = fmt.Sprintf("Conversation cleared, but transcript reset failed: %v", err)
@@ -702,6 +687,7 @@ func (e *QueryEngine) submitMessage(
 			PermissionPrompter:       e.permissionPrompter,
 			ResultStorage:            e.resultStorage,
 			MemoryStore:              e.memoryStore,
+			SkillRegistry:            e.skillRegistry,
 			AgentPendingMessageDrainer: func(agentID string) []tools.MessagePayload {
 				if e.agentRunner == nil || agentID == "" {
 					return nil
@@ -849,6 +835,9 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 		ctx = tools.WithAgentID(ctx, e.config.AgentID)
 	}
 	ctx = tools.WithAgentRunner(ctx, e.agentRunner)
+	if e.subagentExecutor != nil {
+		ctx = tools.WithAgentExecutor(ctx, e.subagentExecutor)
+	}
 	if e.mcpManager != nil {
 		ctx = tools.WithMCPManager(ctx, e.mcpManager)
 	}
@@ -911,6 +900,14 @@ func (e *QueryEngine) Close() {
 		}
 		if e.settingsWatcher != nil {
 			e.settingsWatcher.Stop()
+		}
+		if e.ownsAgentRunner && e.agentRunner != nil {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = e.agentRunner.Shutdown(shutdownCtx)
+			cancel()
+		}
+		if e.ownsMCPManager && e.mcpManager != nil {
+			_ = e.mcpManager.DisconnectAll()
 		}
 	})
 }
@@ -1081,7 +1078,15 @@ func (e *QueryEngine) GetMessages() []*schema.Message {
 // this runtime: local/background Agent runner entries plus local task-list
 // records. It intentionally does not drain notifications or lifecycle events.
 func (e *QueryEngine) RuntimeTaskSnapshot() tools.RuntimeTaskSnapshot {
-	return tools.RuntimeTaskSnapshotCurrent()
+	return tools.RuntimeTaskSnapshotFrom(e.agentRunner, tools.DefaultTaskManager())
+}
+
+// GetMCPManager returns the MCP scope owned or borrowed by this engine.
+func (e *QueryEngine) GetMCPManager() *tools.MCPToolManager {
+	if e == nil {
+		return nil
+	}
+	return e.mcpManager
 }
 
 // GetDeprecationWarning returns a non-empty string if the configured model is deprecated.
@@ -1977,7 +1982,12 @@ func (e *QueryEngine) GetContextUsage() (percent, tokens int) {
 func (e *QueryEngine) reconstructFileStateCache(snapshots []map[string]transcript.FileState) {
 	if e.fileStateCache == nil {
 		e.fileStateCache = NewFileStateCache()
+		if e.subagentExecutor != nil {
+			e.subagentExecutor.ParentFileState = e.fileStateCache
+		}
 	}
+	e.fileStateCache.mu.Lock()
+	defer e.fileStateCache.mu.Unlock()
 	for _, snap := range snapshots {
 		for _, fs := range snap {
 			if fs.WasRead {

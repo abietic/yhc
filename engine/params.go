@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"sync"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -11,6 +12,7 @@ import (
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/queue"
+	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/engine/storage"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
@@ -98,6 +100,7 @@ type QueryParams struct {
 	PermissionPrompter       *permission.PermissionPrompter
 	ResultStorage            *storage.ResultStorage
 	MemoryStore              *compact.MemoryStore // session memory for prefetch injection
+	SkillRegistry            *skills.SkillRegistry
 	// AgentPendingMessageDrainer drains SendMessage payloads queued on a running
 	// local/background agent. Query injects them at tool-round boundaries as
 	// queued_command attachments, matching the reference LocalAgentTask handoff.
@@ -213,6 +216,7 @@ func (a *AbortController) Aborted() bool {
 
 // FileStateCache tracks which files the model has seen/edited.
 type FileStateCache struct {
+	mu         sync.RWMutex
 	ReadFiles  map[string]bool
 	EditFiles  map[string]bool
 	WriteFiles map[string]bool

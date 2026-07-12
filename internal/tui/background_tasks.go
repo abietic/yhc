@@ -453,8 +453,8 @@ func (p *BackgroundTasksPanel) stopSelectedTask() {
 	}
 
 	if item.kind == "agent" {
-		if tools.DefaultAgentRunner != nil {
-			_ = tools.DefaultAgentRunner.AbortAgent(item.id)
+		if p.control.abort != nil {
+			_ = p.control.abort(item.id)
 		}
 	} else {
 		// Local task — use Stop on the TaskManager

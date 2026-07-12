@@ -16,7 +16,6 @@ import (
 
 	enginemcp "github.com/abietic/yhc/engine/mcp"
 	"github.com/abietic/yhc/internal/tui/attachments"
-	"github.com/abietic/yhc/tools"
 )
 
 const (
@@ -213,11 +212,6 @@ func (a *App) ensureMentionIndex() tea.Cmd {
 	a.mentionIndex.loading = true
 	cwd := a.mentionCWD()
 	listMCP := a.mentionIndex.listMCP
-	if listMCP == nil && tools.DefaultMCPManager != nil {
-		listMCP = func(ctx context.Context) ([]enginemcp.MCPResource, error) {
-			return tools.DefaultMCPManager.ListResources(ctx, "")
-		}
-	}
 	return func() tea.Msg {
 		files, fileErr := buildMentionFileIndex(cwd)
 		var resources []enginemcp.MCPResource
@@ -368,9 +362,6 @@ func loadFileMention(elementID, path string) tea.Cmd {
 
 func (a *App) loadMCPResourceMention(elementID, server, uri string) tea.Cmd {
 	readMCP := a.mentionIndex.readMCP
-	if readMCP == nil && tools.DefaultMCPManager != nil {
-		readMCP = tools.DefaultMCPManager.ReadResource
-	}
 	return func() tea.Msg {
 		if readMCP == nil {
 			return composerMentionPayloadMsg{elementID: elementID, err: fmt.Errorf("MCP resource reader is unavailable")}

@@ -174,10 +174,7 @@ func TestResumeReattachesAgentStillOwnedByCurrentRunner(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	previous := tools.DefaultAgentRunner
-	tools.DefaultAgentRunner = runner
-	t.Cleanup(func() { tools.DefaultAgentRunner = previous })
-	query := NewQueryEngine(QueryEngineConfig{SessionID: "current", CWD: cwd, TranscriptDir: dir})
+	query := NewQueryEngine(QueryEngineConfig{SessionID: "current", CWD: cwd, TranscriptDir: dir, AgentRunner: runner})
 	t.Cleanup(query.Close)
 
 	resumed, err := query.ResumeSessionInfo(t.Context(), session.SessionInfo{
@@ -238,10 +235,7 @@ func TestResumeRestoresPersistedAgentAsReplayOnly(t *testing.T) {
 	}
 	fresh := tools.NewAgentRunner(1)
 	fresh.SetOutputDir(outputDir)
-	previous := tools.DefaultAgentRunner
-	tools.DefaultAgentRunner = fresh
-	t.Cleanup(func() { tools.DefaultAgentRunner = previous })
-	engine := NewQueryEngine(QueryEngineConfig{SessionID: "current", CWD: cwd, TranscriptDir: dir})
+	engine := NewQueryEngine(QueryEngineConfig{SessionID: "current", CWD: cwd, TranscriptDir: dir, AgentRunner: fresh})
 	t.Cleanup(engine.Close)
 
 	resumed, err := engine.ResumeSessionInfo(t.Context(), session.SessionInfo{

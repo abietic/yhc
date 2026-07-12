@@ -20,6 +20,7 @@ import (
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
+	enginemcp "github.com/abietic/yhc/engine/mcp"
 	"github.com/abietic/yhc/engine/onboarding"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
@@ -420,6 +421,7 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 	var pauseProvider func(string) error
 	var resumeProvider func(string) error
 	var traceProvider func() []engine.AgentParentTraceSnapshot
+	var mcpManager *tools.MCPToolManager
 	if a != nil && a.engine != nil {
 		provider = a.engine.TaskAgentSnapshot
 		detailProvider = a.engine.AgentDetailSnapshot
@@ -429,6 +431,7 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 		pauseProvider = a.engine.PauseAgent
 		resumeProvider = a.engine.ResumeAgent
 		traceProvider = a.engine.AgentParentTraceSnapshots
+		mcpManager = a.engine.GetMCPManager()
 	}
 	if a != nil {
 		a.agentTraceProvider = traceProvider
@@ -453,6 +456,20 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 		a.teamsPanel.SetDetailProvider(detailProvider)
 		a.teamsPanel.SetControlProviders(sendProvider, abortProvider)
 		a.teamsPanel.SetSteeringProviders(pauseProvider, resumeProvider)
+	}
+	if a != nil && a.mcpSettings != nil {
+		a.mcpSettings.SetManager(mcpManager)
+	}
+	if a != nil {
+		a.mentionIndex.listMCP = nil
+		a.mentionIndex.readMCP = nil
+		a.mentionIndex.loaded = false
+		if mcpManager != nil {
+			a.mentionIndex.listMCP = func(ctx contextPkg.Context) ([]enginemcp.MCPResource, error) {
+				return mcpManager.ListResources(ctx, "")
+			}
+			a.mentionIndex.readMCP = mcpManager.ReadResource
+		}
 	}
 }
 

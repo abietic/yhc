@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -176,6 +177,9 @@ Note: This only works for agents launched with run_in_background=true. Foregroun
 		},
 		ValidateInput: validateSendMessageInput,
 		Execute:       executeSendMessage,
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			return executeSendMessageWithRunner(input, AgentRunnerFromCtx(ctx))
+		},
 	}
 }
 
@@ -237,6 +241,10 @@ func validateSendMessageInput(input map[string]any) error {
 }
 
 func executeSendMessage(input string) (string, error) {
+	return executeSendMessageWithRunner(input, DefaultAgentRunner)
+}
+
+func executeSendMessageWithRunner(input string, runner *AgentRunner) (string, error) {
 	var params SendMessageInput
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
 		return "", fmt.Errorf("send_message: invalid params: %w", err)
@@ -288,13 +296,13 @@ func executeSendMessage(input string) (string, error) {
 	}
 
 	if structured != nil {
-		return handleStructuredMessage(to, structured, messageText, params.Summary)
+		return handleStructuredMessageWithRunner(to, structured, messageText, params.Summary, runner)
 	}
 
-	return handleDirectMessage(to, messageText, params.Summary, params.Metadata)
+	return handleDirectMessageWithRunner(to, messageText, params.Summary, params.Metadata, runner)
 }
 
-func handleDirectMessage(recipient, content, summary string, metadata map[string]any) (string, error) {
+func handleDirectMessageWithRunner(recipient, content, summary string, metadata map[string]any, runner *AgentRunner) (string, error) {
 	cfg := defaultSendConfig
 	senderName := cfg.AgentName
 
@@ -308,8 +316,8 @@ func handleDirectMessage(recipient, content, summary string, metadata map[string
 		Timestamp: time.Now().UTC(),
 	}
 
-	if DefaultAgentRunner != nil {
-		if agentID, disposition, err := DefaultAgentRunner.SendOrResumeAgentMessage(recipient, msg); err == nil {
+	if runner != nil {
+		if agentID, disposition, err := runner.SendOrResumeAgentMessage(recipient, msg); err == nil {
 			result := MessageOutput{
 				Success: true,
 				Message: fmt.Sprintf("Message delivered to %q.", agentID),
@@ -425,7 +433,7 @@ func handleBroadcast(content, summary string) (string, error) {
 	return string(data), nil
 }
 
-func handleStructuredMessage(to string, msg *StructuredMessage, content, summary string) (string, error) {
+func handleStructuredMessageWithRunner(to string, msg *StructuredMessage, content, summary string, runner *AgentRunner) (string, error) {
 	cfg := defaultSendConfig
 	senderName := cfg.AgentName
 
@@ -508,7 +516,7 @@ func handleStructuredMessage(to string, msg *StructuredMessage, content, summary
 		return string(data), nil
 
 	default:
-		return handleDirectMessage(to, content, summary, nil)
+		return handleDirectMessageWithRunner(to, content, summary, nil, runner)
 	}
 }
 

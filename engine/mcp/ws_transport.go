@@ -52,9 +52,7 @@ func (t *WebSocketTransport) Connect(ctx context.Context) error {
 		header.Set(k, v)
 	}
 
-	dialer := websocket.Dialer{
-		HandshakeTimeout: 30 * time.Second,
-	}
+	dialer := newWebSocketDialer()
 	conn, resp, err := dialer.DialContext(ctx, t.url, header)
 	if resp != nil && resp.Body != nil {
 		defer resp.Body.Close() //nolint:errcheck
@@ -66,6 +64,13 @@ func (t *WebSocketTransport) Connect(ctx context.Context) error {
 
 	go t.readLoop(ctx)
 	return nil
+}
+
+func newWebSocketDialer() *websocket.Dialer {
+	return &websocket.Dialer{
+		HandshakeTimeout: 30 * time.Second,
+		Proxy:            http.ProxyFromEnvironment,
+	}
 }
 
 // Send sends a JSON-RPC message over the WebSocket connection.

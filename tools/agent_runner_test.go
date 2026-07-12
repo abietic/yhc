@@ -66,6 +66,42 @@ func TestForegroundAndBackgroundAgentsPreserveUnlimitedMaxTurns(t *testing.T) {
 	}
 }
 
+func TestAgentRunnerShutdownCancelsJoinsAndRejectsLaunches(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	entered := make(chan struct{})
+	returned := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, _ AgentExecOptions) (*AgentExecResult, error) {
+		close(entered)
+		<-ctx.Done()
+		close(returned)
+		return nil, ctx.Err()
+	}})
+
+	started, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{Task: "wait for shutdown"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := runner.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	select {
+	case <-returned:
+	default:
+		t.Fatal("shutdown returned before executor joined")
+	}
+	snapshot, ok := runner.GetAgentSnapshot(started.ID)
+	if !ok || snapshot.Status != "aborted" {
+		t.Fatalf("shutdown Agent snapshot = %#v, found=%v", snapshot, ok)
+	}
+	if _, err := RunAgent(context.Background(), runner, AgentExecOptions{Task: "late launch"}); err == nil || !strings.Contains(err.Error(), "runner is closed") {
+		t.Fatalf("launch after shutdown error = %v", err)
+	}
+}
+
 func TestAgentRunnerRegistersLifecycleForSyncExecution(t *testing.T) {
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())

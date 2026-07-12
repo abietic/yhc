@@ -481,30 +481,37 @@ func ListMcpResourcesTool() ToolImpl {
 			}),
 		},
 		Execute: func(input string) (string, error) {
-			var params struct {
-				Server string `json:"server"`
-			}
-			if err := json.Unmarshal([]byte(input), &params); err != nil {
-				return "", fmt.Errorf("invalid params: %w", err)
-			}
-			if DefaultMCPManager == nil {
-				return "[]", nil
-			}
-			resources, err := DefaultMCPManager.ListResources(context.Background(), params.Server)
-			if err != nil {
-				return "", err
-			}
-			if len(resources) == 0 {
-				return "No resources found from connected MCP servers.", nil
-			}
-			out, err := json.Marshal(resources)
-			if err != nil {
-				return "", err
-			}
-			return string(out), nil
+			return executeListMCPResources(context.Background(), input, DefaultMCPManager)
+		},
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			return executeListMCPResources(ctx, input, MCPManagerFromCtx(ctx))
 		},
 		IsConcurrencySafe: func(input map[string]any) bool { return true },
 	}
+}
+
+func executeListMCPResources(ctx context.Context, input string, manager *MCPToolManager) (string, error) {
+	var params struct {
+		Server string `json:"server"`
+	}
+	if err := json.Unmarshal([]byte(input), &params); err != nil {
+		return "", fmt.Errorf("invalid params: %w", err)
+	}
+	if manager == nil {
+		return "[]", nil
+	}
+	resources, err := manager.ListResources(ctx, params.Server)
+	if err != nil {
+		return "", err
+	}
+	if len(resources) == 0 {
+		return "No resources found from connected MCP servers.", nil
+	}
+	out, err := json.Marshal(resources)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
 }
 
 // ReadMcpResourceTool returns a tool that reads a specific MCP resource.
@@ -522,34 +529,41 @@ func ReadMcpResourceTool() ToolImpl {
 			}),
 		},
 		Execute: func(input string) (string, error) {
-			var params struct {
-				Server string `json:"server"`
-				URI    string `json:"uri"`
-			}
-			if err := json.Unmarshal([]byte(input), &params); err != nil {
-				return "", fmt.Errorf("invalid params: %w", err)
-			}
-			if params.Server == "" {
-				return "", fmt.Errorf("server parameter is required")
-			}
-			if params.URI == "" {
-				return "", fmt.Errorf("uri parameter is required")
-			}
-			if DefaultMCPManager == nil {
-				return "", fmt.Errorf("MCP manager not initialized")
-			}
-			contents, err := DefaultMCPManager.ReadResource(context.Background(), params.Server, params.URI)
-			if err != nil {
-				return "", err
-			}
-			out, err := json.Marshal(map[string]any{"contents": contents})
-			if err != nil {
-				return "", err
-			}
-			return string(out), nil
+			return executeReadMCPResource(context.Background(), input, DefaultMCPManager)
+		},
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			return executeReadMCPResource(ctx, input, MCPManagerFromCtx(ctx))
 		},
 		IsConcurrencySafe: func(input map[string]any) bool { return true },
 	}
+}
+
+func executeReadMCPResource(ctx context.Context, input string, manager *MCPToolManager) (string, error) {
+	var params struct {
+		Server string `json:"server"`
+		URI    string `json:"uri"`
+	}
+	if err := json.Unmarshal([]byte(input), &params); err != nil {
+		return "", fmt.Errorf("invalid params: %w", err)
+	}
+	if params.Server == "" {
+		return "", fmt.Errorf("server parameter is required")
+	}
+	if params.URI == "" {
+		return "", fmt.Errorf("uri parameter is required")
+	}
+	if manager == nil {
+		return "", fmt.Errorf("MCP manager not initialized")
+	}
+	contents, err := manager.ReadResource(ctx, params.Server, params.URI)
+	if err != nil {
+		return "", err
+	}
+	out, err := json.Marshal(map[string]any{"contents": contents})
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
 }
 
 // MCPTool returns a ToolImpl that allows the agent to invoke tools provided
@@ -568,6 +582,9 @@ func MCPTool() ToolImpl {
 			}),
 		},
 		Execute: executeMCPTool,
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			return executeMCPToolWithManager(ctx, input, MCPManagerFromCtx(ctx))
+		},
 		IsConcurrencySafe: func(input map[string]any) bool {
 			return true
 		},
@@ -575,6 +592,10 @@ func MCPTool() ToolImpl {
 }
 
 func executeMCPTool(input string) (string, error) {
+	return executeMCPToolWithManager(context.Background(), input, DefaultMCPManager)
+}
+
+func executeMCPToolWithManager(ctx context.Context, input string, manager *MCPToolManager) (string, error) {
 	var params struct {
 		Server    string         `json:"server"`
 		Tool      string         `json:"tool"`
@@ -591,11 +612,11 @@ func executeMCPTool(input string) (string, error) {
 		params.Arguments = make(map[string]any)
 	}
 
-	if DefaultMCPManager == nil {
+	if manager == nil {
 		return "", fmt.Errorf("mcp_tool: MCP manager not initialized")
 	}
 
-	return DefaultMCPManager.CallTool(context.Background(), params.Tool, params.Arguments)
+	return manager.CallTool(ctx, params.Tool, params.Arguments)
 }
 
 // RegisterToolsInRegistry registers all discovered MCP tools as first-class
@@ -616,14 +637,14 @@ func (m *MCPToolManager) RegisterToolsInRegistry(registry *Registry) {
 				Desc: toolInfo.Description,
 			},
 			Execute: func(input string) (string, error) {
-				var args map[string]any
-				if err := json.Unmarshal([]byte(input), &args); err != nil {
-					return "", fmt.Errorf("mcp tool %s: invalid input: %w", registeredName, err)
+				return executeRegisteredMCPTool(context.Background(), input, registeredName, toolInfo, m)
+			},
+			ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+				manager := MCPManagerFromCtx(ctx)
+				if manager == nil {
+					manager = m
 				}
-				if DefaultMCPManager == nil {
-					return "", fmt.Errorf("mcp tool %s: MCP manager not initialized", registeredName)
-				}
-				return DefaultMCPManager.CallTool(context.Background(), toolInfo.ToolName, args)
+				return executeRegisteredMCPTool(ctx, input, registeredName, toolInfo, manager)
 			},
 			IsConcurrencySafe: func(input map[string]any) bool {
 				return true
@@ -677,21 +698,44 @@ func (m *MCPToolManager) RegisterToolsInRegistry(registry *Registry) {
 	}
 }
 
+func executeRegisteredMCPTool(ctx context.Context, input, registeredName string, toolInfo *MCPToolInfo, manager *MCPToolManager) (string, error) {
+	var args map[string]any
+	if err := json.Unmarshal([]byte(input), &args); err != nil {
+		return "", fmt.Errorf("mcp tool %s: invalid input: %w", registeredName, err)
+	}
+	if manager == nil {
+		return "", fmt.Errorf("mcp tool %s: MCP manager not initialized", registeredName)
+	}
+	return manager.CallTool(ctx, toolInfo.ToolName, args)
+}
+
 // InitMCP loads MCP configuration from the project directory, connects to all
 // enabled servers, and makes their tools available via DefaultMCPManager.
 // If registry is non-nil, discovered tools are also registered as first-class
 // entries with mcp__server__tool naming so they go through normal permission checks.
 func InitMCP(ctx context.Context, projectDir string, registry *Registry) error {
+	manager, err := InitMCPManager(ctx, projectDir, registry)
+	if err != nil {
+		return err
+	}
+	globalMCPMu.Lock()
+	DefaultMCPManager = manager
+	globalMCPMu.Unlock()
+	return nil
+}
+
+// InitMCPManager initializes an engine-scoped MCP manager without mutating the
+// process-wide compatibility singleton.
+func InitMCPManager(ctx context.Context, projectDir string, registry *Registry) (*MCPToolManager, error) {
+	manager := NewMCPToolManager()
 	cfg, err := mcp.LoadMCPConfig(projectDir)
 	if err != nil {
-		return fmt.Errorf("mcp_tool: failed to load config: %w", err)
+		return manager, fmt.Errorf("mcp_tool: failed to load config: %w", err)
 	}
 
 	if cfg == nil || cfg.IsEmpty() {
-		return nil
+		return manager, nil
 	}
-
-	manager := NewMCPToolManager()
 
 	enabledServers := cfg.EnabledServers()
 	for name, serverCfg := range enabledServers {
@@ -703,17 +747,13 @@ func InitMCP(ctx context.Context, projectDir string, registry *Registry) error {
 		}
 	}
 
-	globalMCPMu.Lock()
-	DefaultMCPManager = manager
-	globalMCPMu.Unlock()
-
 	// Register MCP tools as first-class registry entries so they go through
 	// the normal permission check path in tool_execution.go.
 	if registry != nil {
 		manager.RegisterToolsInRegistry(registry)
 	}
 
-	return nil
+	return manager, nil
 }
 
 // McpAuthTool returns a pseudo-tool surfaced when an MCP server needs OAuth
@@ -733,10 +773,17 @@ func McpAuthTool() ToolImpl {
 			}),
 		},
 		Execute: executeMcpAuth,
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			return executeMcpAuthWithManager(input, MCPManagerFromCtx(ctx))
+		},
 	}
 }
 
 func executeMcpAuth(input string) (string, error) {
+	return executeMcpAuthWithManager(input, DefaultMCPManager)
+}
+
+func executeMcpAuthWithManager(input string, manager *MCPToolManager) (string, error) {
 	var params struct {
 		ServerName  string `json:"server_name"`
 		AuthType    string `json:"auth_type"`
@@ -752,13 +799,13 @@ func executeMcpAuth(input string) (string, error) {
 		return "", fmt.Errorf("auth_type must be 'oauth' or 'api_key'")
 	}
 
-	if DefaultMCPManager == nil {
+	if manager == nil {
 		return "", fmt.Errorf("MCP manager not initialized")
 	}
 
-	DefaultMCPManager.mu.RLock()
-	client, exists := DefaultMCPManager.clients[params.ServerName]
-	DefaultMCPManager.mu.RUnlock()
+	manager.mu.RLock()
+	client, exists := manager.clients[params.ServerName]
+	manager.mu.RUnlock()
 
 	if !exists {
 		return "", fmt.Errorf("MCP server %q not found", params.ServerName)

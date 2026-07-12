@@ -55,9 +55,8 @@ func TestSendAgentMessageConvergesOptimisticInputAcrossQueueReplayAndResume(t *t
 	case <-time.After(2 * time.Second):
 		t.Fatal("Agent did not enter blocking tool")
 	}
-	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), RuntimeState: runtimeState})
+	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), RuntimeState: runtimeState, AgentRunner: runner})
 	t.Cleanup(eng.Close)
-	eng.agentRunner = runner
 
 	queued, err := eng.SendAgentMessage(started.ID, "please include queue behavior")
 	if err != nil {
@@ -113,9 +112,8 @@ func TestAbortAgentPublishesCanonicalTerminalState(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Agent did not enter blocking tool")
 	}
-	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), RuntimeState: runtimeState})
+	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), RuntimeState: runtimeState, AgentRunner: runner})
 	t.Cleanup(eng.Close)
-	eng.agentRunner = runner
 	if err := eng.AbortAgent(started.ID); err != nil {
 		t.Fatalf("abort Agent: %v", err)
 	}
@@ -179,9 +177,8 @@ func TestPauseAgentWaitsAtSafeToolRoundBoundary(t *testing.T) {
 		t.Fatal("Agent did not enter the first tool round")
 	}
 
-	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), RuntimeState: runtimeState})
+	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), RuntimeState: runtimeState, AgentRunner: runner})
 	t.Cleanup(eng.Close)
-	eng.agentRunner = runner
 	if err := eng.PauseAgent(started.ID); err != nil {
 		t.Fatalf("request Agent pause: %v", err)
 	}
@@ -240,9 +237,8 @@ func TestAbortAgentReleasesPausedBoundary(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Agent did not enter the first tool round")
 	}
-	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), RuntimeState: runtimeState})
+	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), RuntimeState: runtimeState, AgentRunner: runner})
 	t.Cleanup(eng.Close)
-	eng.agentRunner = runner
 	if err := eng.PauseAgent(started.ID); err != nil {
 		t.Fatal(err)
 	}
