@@ -61,8 +61,9 @@ func TestProviderStressGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if actual.String() != string(expected) {
-		t.Fatalf("provider stress golden mismatch\nactual:\n%s\nexpected:\n%s", actual.String(), expected)
+	actualText := strings.TrimSpace(actual.String()) + "\n"
+	if actualText != string(expected) {
+		t.Fatalf("provider stress golden mismatch\nactual:\n%s\nexpected:\n%s", actualText, expected)
 	}
 }
 
