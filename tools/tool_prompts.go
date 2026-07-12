@@ -30,6 +30,7 @@ func readToolPrompt() string {
 - When you already know which part of the file you need, only read that part using offset and limit.
 - Results are returned using cat -n format, with line numbers starting at 1.
 - This tool can read images (PNG, JPG, etc), PDFs, and Jupyter notebooks (.ipynb).
+- For PDFs over 10 pages, provide the pages parameter (for example, "1-5"). PDF pages are 1-indexed and one call is limited to 20 pages.
 - This tool can only read files, not directories. To read a directory, use ls via the Bash tool.
 - If you read a file that exists but has empty contents you will receive a system reminder warning.
 - Do NOT re-read a file you just edited to verify — Edit would have errored if the change failed.`

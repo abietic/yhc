@@ -443,6 +443,10 @@ type ToolProgressEvent struct {
 // progressKeyType is the context key for progress callbacks.
 type progressKeyType struct{}
 
+type attachmentKeyType struct{}
+
+type mediaSupportKeyType struct{}
+
 // WithProgressFn returns a context carrying a tool progress callback.
 func WithProgressFn(ctx context.Context, fn func(ToolProgressEvent)) context.Context {
 	return context.WithValue(ctx, progressKeyType{}, fn)
@@ -453,6 +457,36 @@ func EmitProgress(ctx context.Context, evt ToolProgressEvent) {
 	if fn, ok := ctx.Value(progressKeyType{}).(func(ToolProgressEvent)); ok && fn != nil {
 		fn(evt)
 	}
+}
+
+// WithAttachmentFn lets a tool add model-visible messages after its textual
+// tool result without widening the ToolExecutor signature.
+func WithAttachmentFn(ctx context.Context, fn func(*schema.Message)) context.Context {
+	return context.WithValue(ctx, attachmentKeyType{}, fn)
+}
+
+// EmitAttachment queues one supplemental tool message when the engine owns an
+// attachment collector. It reports whether the message can be delivered.
+func EmitAttachment(ctx context.Context, message *schema.Message) bool {
+	if message == nil {
+		return false
+	}
+	if fn, ok := ctx.Value(attachmentKeyType{}).(func(*schema.Message)); ok && fn != nil {
+		fn(message)
+		return true
+	}
+	return false
+}
+
+// WithMediaSupport records whether the active model accepts image inputs.
+func WithMediaSupport(ctx context.Context, supported bool) context.Context {
+	return context.WithValue(ctx, mediaSupportKeyType{}, supported)
+}
+
+// MediaSupported returns the active model's image-input capability.
+func MediaSupported(ctx context.Context) bool {
+	supported, _ := ctx.Value(mediaSupportKeyType{}).(bool)
+	return supported
 }
 
 // List returns all registered and enabled tool infos in registration order.

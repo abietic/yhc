@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -91,9 +92,11 @@ func ReadTool() ToolImpl {
 				"limit":     {Type: schema.Integer, Desc: "The number of lines to read. Only provide if the file is too large to read at once."},
 				"offset":    {Type: schema.Integer, Desc: "The line number to start reading from. Only provide if the file is too large to read at once"},
 				"line":      {Type: schema.Integer, Desc: "Jump to a specific line number, centering the view around that line"},
+				"pages":     {Type: schema.String, Desc: "Inclusive 1-indexed PDF page range such as 1-5 or 3; maximum 20 pages per request"},
 			}),
 		},
 		SkipResultBudget: true,
+		ValidateInput:    validatePDFPagesInput,
 		IsConcurrencySafe: func(input map[string]any) bool {
 			return true
 		},
@@ -103,6 +106,7 @@ func ReadTool() ToolImpl {
 				Limit    *int   `json:"limit"`
 				Offset   *int   `json:"offset"`
 				Line     *int   `json:"line"`
+				Pages    string `json:"pages"`
 			}
 			if err := json.Unmarshal([]byte(input), &params); err != nil {
 				return "", fmt.Errorf("read: invalid params: %w", err)
@@ -128,6 +132,14 @@ func ReadTool() ToolImpl {
 			// Binary file detection (allow images and PDFs).
 			if hasBinaryExtension(fullPath) && !isImageExtension(fullPath) && !isPDFExtension(fullPath) {
 				return "", fmt.Errorf("read: this tool cannot read binary files: %s", params.FilePath)
+			}
+			if isPDFExtension(fullPath) {
+				result, err := readPDFForTool(context.Background(), params.FilePath, fullPath, params.Pages, nil)
+				if err != nil {
+					return "", fmt.Errorf("read: %w", err)
+				}
+				RecordFileRead(fullPath, false)
+				return result, nil
 			}
 
 			data, err := os.ReadFile(fullPath)
@@ -191,6 +203,37 @@ func ReadTool() ToolImpl {
 			RecordFileRead(fullPath, isPartial)
 
 			return formatReadResult(params.FilePath, offset, lines), nil
+		},
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			var params struct {
+				FilePath string `json:"file_path"`
+				Pages    string `json:"pages"`
+			}
+			if err := json.Unmarshal([]byte(input), &params); err != nil {
+				return "", fmt.Errorf("read: invalid params: %w", err)
+			}
+			if params.FilePath == "" {
+				return "", fmt.Errorf("read: file_path is required")
+			}
+			fullPath := params.FilePath
+			if !filepath.IsAbs(fullPath) {
+				if wd, err := os.Getwd(); err == nil {
+					fullPath = filepath.Join(wd, fullPath)
+				}
+			}
+			fullPath = filepath.Clean(fullPath)
+			if isBlockedDevicePath(fullPath) {
+				return "", fmt.Errorf("read: blocked device path: %s", params.FilePath)
+			}
+			if isPDFExtension(fullPath) {
+				result, err := readPDFForTool(ctx, params.FilePath, fullPath, params.Pages, nil)
+				if err != nil {
+					return "", fmt.Errorf("read: %w", err)
+				}
+				RecordFileRead(fullPath, false)
+				return result, nil
+			}
+			return ReadTool().Execute(input)
 		},
 	}
 }

@@ -246,8 +246,26 @@ func executeToolCall(
 		ctx = tools.WithInheritedPermissionMode(ctx, string(toolCtx.Options.PermissionMode))
 	}
 	ctx = tools.WithToolUseID(ctx, toolUseID)
+	var attachmentMu sync.Mutex
+	toolAttachments := make([]*schema.Message, 0)
+	attachmentOpen := true
+	ctx = tools.WithAttachmentFn(ctx, func(message *schema.Message) {
+		if message == nil {
+			return
+		}
+		attachmentMu.Lock()
+		defer attachmentMu.Unlock()
+		if !attachmentOpen {
+			return
+		}
+		toolAttachments = append(toolAttachments, message)
+	})
 
 	result, execErr := params.ToolExecutor(ctx, toolName, jsonInput)
+	attachmentMu.Lock()
+	attachmentOpen = false
+	collectedAttachments := append([]*schema.Message(nil), toolAttachments...)
+	attachmentMu.Unlock()
 	if execErr != nil {
 		if hookExecutor != nil {
 			failureResult := hookExecutor.ExecutePostToolFailure(ctx, toolName, toolUseID, cloneInputMap(currentInput), execErr)
@@ -295,6 +313,7 @@ func executeToolCall(
 		}
 	}
 
+	outcome.AfterResults = append(outcome.AfterResults, collectedAttachments...)
 	if preToolPreventContinuation {
 		outcome.AfterResults = append(outcome.AfterResults, newHookStoppedContinuationMessage(
 			toolName,

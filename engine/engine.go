@@ -878,6 +878,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	if e.webFetchModel != nil {
 		ctx = tools.WithWebFetchModel(ctx, e.webFetchModel)
 	}
+	ctx = tools.WithMediaSupport(ctx, modelcaps.GetCapabilities(e.config.Model).SupportsImages)
 	// Prefer context-aware execution when available (supports progress streaming).
 	if impl.ExecuteCtx != nil {
 		return impl.ExecuteCtx(ctx, jsonInput)
