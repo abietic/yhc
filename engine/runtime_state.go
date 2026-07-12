@@ -331,7 +331,10 @@ func (s *RuntimeStateStore) Apply(evt QueryEvent) error {
 		s.threads[evt.ThreadID] = thread
 	}
 
-	if isRuntimeAgentLaunchBoundary(evt) {
+	if evt.Type == EventHookResponse && thread != nil {
+		// Background hook completion belongs to its launching turn but must not
+		// reopen a thread that has already reached a terminal state.
+	} else if isRuntimeAgentLaunchBoundary(evt) {
 		thread.ActiveTurnID = ""
 		thread.LiveMessage = nil
 		thread.CompletedAt = time.Time{}
@@ -736,7 +739,7 @@ func validateRuntimeTransition(thread *runtimeThreadState, evt QueryEvent) error
 		return fmt.Errorf("runtime state: thread %q started turn %q while turn %q is %s", evt.ThreadID, evt.TurnID, thread.ActiveTurnID, thread.Status)
 	}
 	if thread.ActiveTurnID == evt.TurnID && isRuntimeTerminalStatus(thread.Status) &&
-		evt.Type != EventTerminal && evt.Type != EventPermissionResolved {
+		evt.Type != EventTerminal && evt.Type != EventPermissionResolved && evt.Type != EventHookResponse {
 		return fmt.Errorf("runtime state: event %q follows terminal state for turn %q", evt.Type, evt.TurnID)
 	}
 	if evt.Type == EventPermissionResolved {
@@ -813,6 +816,8 @@ func runtimeEventSummary(evt QueryEvent) string {
 		return firstNonEmptyString(evt.TaskProgress.Summary, evt.TaskProgress.Description)
 	case evt.TaskLifecycle != nil:
 		return firstNonEmptyString(evt.TaskLifecycle.Subject, evt.TaskLifecycle.Description, evt.TaskLifecycle.Status)
+	case evt.HookResponse != nil:
+		return firstNonEmptyString(evt.HookResponse.StatusMessage, evt.HookResponse.Outcome, evt.HookResponse.HookName)
 	case evt.ToolResultMessage != nil:
 		return evt.ToolResultMessage.Content
 	case evt.AssistantMessage != nil:

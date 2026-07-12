@@ -164,6 +164,14 @@ func queryLoop(
 	for {
 		// Destructure state
 		messages := state.Messages
+		asyncHookMessages := drainAsyncHookMessages(hookExecutor)
+		for _, message := range asyncHookMessages {
+			if message == nil {
+				continue
+			}
+			messages = append(messages, message)
+		}
+		state.Messages = messages
 		turnCount := state.TurnCount
 		hasAttemptedReactiveCompact := state.HasAttemptedReactiveCompact
 		maxOutputTokensRecoveryCount := state.MaxOutputTokensRecoveryCount
@@ -199,6 +207,11 @@ func queryLoop(
 
 		// 2. Yield stream_request_start
 		yield(QueryEvent{Type: EventStreamRequestStart})
+		for _, message := range asyncHookMessages {
+			if message != nil {
+				yield(QueryEvent{Type: EventAttachment, AttachmentMessage: message})
+			}
+		}
 
 		// 3. Query tracking
 		if toolUseContext != nil && toolUseContext.QueryTracking == nil {

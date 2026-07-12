@@ -386,6 +386,19 @@ func TestLoaderRegisterShellHooksRequiresCommandForSupportedEvents(t *testing.T)
 	}
 }
 
+func TestPluginHookToShellHookAsyncRewakeImpliesAsync(t *testing.T) {
+	hook, err := pluginHookToShellHook(&Plugin{Name: "rewake-plugin"}, PluginHook{
+		Event: string(hooks.HookEventPostToolUse), Type: string(hooks.HookCommandTypeCommand),
+		Command: "check-policy", AsyncRewake: true,
+	})
+	if err != nil {
+		t.Fatalf("pluginHookToShellHook: %v", err)
+	}
+	if hook == nil || !hook.Async || !hook.AsyncRewake {
+		t.Fatalf("async rewake mapping = %#v", hook)
+	}
+}
+
 func TestLoaderRegisterMCPServersFromEnabledPlugins(t *testing.T) {
 	root := t.TempDir()
 	pluginDir := filepath.Join(root, "mcp-plugin")

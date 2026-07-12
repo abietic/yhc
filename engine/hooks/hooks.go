@@ -158,11 +158,60 @@ type Executor struct {
 
 	// Shell hooks loaded from .claude/hooks.json.
 	shellHookConfig *ShellHookConfig
+	asyncShell      *asyncShellRuntime
 }
 
 // NewExecutor creates a new hook executor.
 func NewExecutor() *Executor {
-	return &Executor{}
+	return &Executor{asyncShell: newAsyncShellRuntime()}
+}
+
+func (e *Executor) asyncShellContext(ctx context.Context) context.Context {
+	if e == nil || e.asyncShell == nil {
+		return ctx
+	}
+	turnID := hookTurnID(ctx)
+	return withAsyncShellHookDispatcher(ctx, func(event, toolName string, hook ShellHook, env map[string]string) {
+		e.asyncShell.dispatch(turnID, event, toolName, hook, env)
+	})
+}
+
+// SetAsyncShellCompletionHandler installs the engine-owned presentation sink.
+func (e *Executor) SetAsyncShellCompletionHandler(handler func(AsyncShellHookCompletion)) {
+	if e != nil && e.asyncShell != nil {
+		e.asyncShell.setHandler(handler)
+	}
+}
+
+// DrainAsyncShellMessages atomically claims completed model-visible results.
+func (e *Executor) DrainAsyncShellMessages() []*schema.Message {
+	if e == nil || e.asyncShell == nil {
+		return nil
+	}
+	return e.asyncShell.drainModelMessages()
+}
+
+// ClaimAsyncShellRewake claims one exit-code-2 asyncRewake notification.
+func (e *Executor) ClaimAsyncShellRewake() (*schema.Message, bool) {
+	if e == nil || e.asyncShell == nil {
+		return nil, false
+	}
+	return e.asyncShell.claimRewake()
+}
+
+// CancelAsyncShellHooks cancels all executor-owned asynchronous shell hooks.
+func (e *Executor) CancelAsyncShellHooks() {
+	if e != nil && e.asyncShell != nil {
+		e.asyncShell.cancelAll()
+	}
+}
+
+// ShutdownAsyncShellHooks stops accepting work and waits for owned hooks.
+func (e *Executor) ShutdownAsyncShellHooks(ctx context.Context) error {
+	if e == nil || e.asyncShell == nil {
+		return nil
+	}
+	return e.asyncShell.shutdown(ctx)
 }
 
 // RegisterShellHooks loads shell hook configuration into the executor.
@@ -230,7 +279,7 @@ func (e *Executor) ExecutePreTool(
 
 	// 2. Run shell hooks and parse their JSON output.
 	if e.shellHookConfig != nil {
-		shellResults, _ := RunPreToolHooks(ctx, e.shellHookConfig, toolName, currentInput)
+		shellResults, _ := RunPreToolHooks(e.asyncShellContext(ctx), e.shellHookConfig, toolName, currentInput)
 		for _, sr := range shellResults {
 			r := shellPreToolResultToHookResult(sr)
 			if r == nil {
@@ -365,7 +414,7 @@ func (e *Executor) ExecutePostTool(
 
 	// 2. Run shell hooks and parse their JSON output.
 	if e.shellHookConfig != nil {
-		shellResults, _ := RunPostToolHooks(ctx, e.shellHookConfig, toolName, input, currentResult)
+		shellResults, _ := RunPostToolHooks(e.asyncShellContext(ctx), e.shellHookConfig, toolName, input, currentResult)
 		for _, sr := range shellResults {
 			r := shellPostToolResultToHookResult(sr)
 			if r == nil {
@@ -605,7 +654,7 @@ func (e *Executor) ExecuteUserPromptSubmit(
 
 	// 2. Run shell hooks.
 	if e.shellHookConfig != nil {
-		shellResult, _ := RunUserPromptHooks(ctx, e.shellHookConfig, currentPrompt)
+		shellResult, _ := RunUserPromptHooks(e.asyncShellContext(ctx), e.shellHookConfig, currentPrompt)
 		if shellResult != nil {
 			if shellResult.Reject {
 				result.Reject = true

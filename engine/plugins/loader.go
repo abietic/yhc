@@ -53,6 +53,7 @@ type PluginHook struct {
 	Matcher       string `json:"matcher,omitempty"`
 	Timeout       int    `json:"timeout,omitempty"` // seconds
 	Async         bool   `json:"async,omitempty"`
+	AsyncRewake   bool   `json:"asyncRewake,omitempty"`
 	StatusMessage string `json:"statusMessage,omitempty"`
 }
 
@@ -360,7 +361,8 @@ func pluginHookToShellHook(plugin *Plugin, pluginHook PluginHook) (*hooks.ShellH
 		Timeout:       timeout,
 		Phase:         phase,
 		ToolPattern:   pluginHook.Matcher,
-		Async:         pluginHook.Async,
+		Async:         pluginHook.Async || pluginHook.AsyncRewake,
+		AsyncRewake:   pluginHook.AsyncRewake,
 		StatusMessage: pluginHook.StatusMessage,
 	}, nil
 }

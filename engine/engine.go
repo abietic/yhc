@@ -76,6 +76,13 @@ type QueryEngine struct {
 	sessionStartedAt            time.Time
 	sessionGitBranch            string
 	sessionStatus               string
+	asyncHookEvents             chan QueryEvent
+	asyncHookDone               chan struct{}
+	asyncHookMu                 sync.Mutex
+	asyncHookWG                 sync.WaitGroup
+	asyncHookClosed             bool
+	asyncHookSubscribed         bool
+	closeOnce                   sync.Once
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
@@ -130,6 +137,9 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	if config.QueueManager == nil {
 		config.QueueManager = queue.NewManager()
 	}
+	if config.HookExecutor == nil {
+		config.HookExecutor = hooks.NewExecutor()
+	}
 	config.Clock = clock
 	if config.SessionID == "" {
 		config.SessionID = fmt.Sprintf("session-%d", clock().UnixNano())
@@ -170,7 +180,10 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		sessionStartedAt:        clock().UTC(),
 		sessionGitBranch:        detectSessionGitBranch(config.CWD),
 		sessionStatus:           "idle",
+		asyncHookEvents:         make(chan QueryEvent, 64),
+		asyncHookDone:           make(chan struct{}),
 	}
+	config.HookExecutor.SetAsyncShellCompletionHandler(eng.handleAsyncShellHookCompletion)
 	if eng.skillRegistry == nil {
 		eng.skillRegistry, _ = skills.LoadDefaultSkills(config.CWD)
 	}
@@ -202,7 +215,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	// Load and register shell hooks from .claude/hooks.json (or .eino-agent/hooks.json).
 	if config.HookExecutor != nil {
 		shellCfg, _ := hooks.LoadShellHooks(config.CWD)
-		if shellCfg != nil && (len(shellCfg.PreToolHooks) > 0 || len(shellCfg.PostToolHooks) > 0) {
+		if shellCfg != nil && (len(shellCfg.PreToolHooks) > 0 || len(shellCfg.PostToolHooks) > 0 || len(shellCfg.UserPromptHooks) > 0) {
 			config.HookExecutor.RegisterShellHooks(shellCfg)
 		}
 	}
@@ -583,7 +596,8 @@ func (e *QueryEngine) submitMessage(
 	go func() {
 		defer close(events)
 		defer emitter.Close()
-		queryCtx := hooks.WithHookStatusEmitter(ctx, func(hookCommand, statusMessage, phase string) {
+		queryCtx := hooks.WithHookTurnID(ctx, turnID)
+		queryCtx = hooks.WithHookStatusEmitter(queryCtx, func(hookCommand, statusMessage, phase string) {
 			emitter.Emit(QueryEvent{
 				Type: EventHookStatus,
 				HookStatus: &HookStatusEvent{
@@ -598,12 +612,49 @@ func (e *QueryEngine) submitMessage(
 		defer e.sessionState.TransitionToIdle()
 		defer e.activityTracker.Stop(session.ActivityAPICall)
 
+		var promptHookAttachments []*schema.Message
+		var promptHookResult *hooks.UserPromptSubmitHookResult
+		if !isAsyncHookRewakeMetadata(extra) {
+			promptHookResult = e.config.HookExecutor.ExecuteUserPromptSubmit(queryCtx, prompt)
+		}
+		if hookResult := promptHookResult; hookResult != nil {
+			if hookResult.Reject {
+				reason := strings.TrimSpace(hookResult.RejectReason)
+				if reason == "" {
+					reason = "rejected by user-prompt-submit hook"
+				}
+				rejection := &schema.Message{Role: schema.User, Content: reason, Extra: map[string]any{
+					"is_meta": true, "attachment_kind": "user_prompt_hook_rejection",
+				}}
+				emitter.Emit(QueryEvent{Type: EventAttachment, AttachmentMessage: rejection})
+				terminal := &Terminal{Reason: TerminalHookStopped}
+				emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: terminal})
+				return
+			}
+			if strings.TrimSpace(hookResult.UpdatedPrompt) != "" {
+				prompt = hookResult.UpdatedPrompt
+			}
+			promptHookAttachments = append(promptHookAttachments, hookResult.Attachments...)
+			if strings.TrimSpace(hookResult.AdditionalContext) != "" {
+				promptHookAttachments = append(promptHookAttachments, &schema.Message{
+					Role: schema.User, Content: hookResult.AdditionalContext,
+					Extra: map[string]any{"is_meta": true, "attachment_kind": "user_prompt_hook_context"},
+				})
+			}
+		}
+
 		userMsg := newUserMessage(prompt, extra, images)
 		baseMessages = append(baseMessages, userMsg)
+		baseMessages = append(baseMessages, promptHookAttachments...)
 		history := newConversationHistory(baseMessages)
+		for _, attachment := range promptHookAttachments {
+			if attachment != nil {
+				emitter.Emit(QueryEvent{Type: EventAttachment, AttachmentMessage: attachment})
+			}
+		}
 
 		userContext := promptctx.BuildUserContext(e.config.CWD, e.config.Clock())
-		systemContext := promptctx.BuildSystemContext(ctx, e.config.CWD)
+		systemContext := promptctx.BuildSystemContext(queryCtx, e.config.CWD)
 
 		// Load CLAUDE.md content from project/user/managed paths.
 		// Mirrors reference prompts.ts getSystemPrompt() which includes CLAUDE.md
@@ -789,6 +840,12 @@ func (e *QueryEngine) submitMessage(
 	return events, Terminal{}
 }
 
+func isAsyncHookRewakeMetadata(extra map[string]any) bool {
+	kind, _ := extra["attachment_kind"].(string)
+	rewake, _ := extra["async_rewake"].(bool)
+	return kind == "async_hook_response" && rewake
+}
+
 // replacementRecords extracts all content replacement records from the engine's state
 // for inclusion in transcript checkpoints.
 func (e *QueryEngine) replacementRecords() []transcript.Replacement {
@@ -847,20 +904,41 @@ func (e *QueryEngine) Interrupt() {
 	if abortController != nil {
 		abortController.Abort()
 	}
+	if e.config.HookExecutor != nil {
+		e.config.HookExecutor.CancelAsyncShellHooks()
+	}
 }
 
 // Close releases resources owned by the engine (background watchers, etc.).
 func (e *QueryEngine) Close() {
-	_ = e.persistSessionCheckpoint("")
-	if e.transcript != nil {
-		_ = e.transcript.Close()
+	if e == nil {
+		return
 	}
-	if e.settingsWatcher != nil {
-		e.settingsWatcher.Stop()
-	}
-	if e.backgroundServices != nil {
-		e.backgroundServices.Stop()
-	}
+	e.closeOnce.Do(func() {
+		e.asyncHookMu.Lock()
+		e.asyncHookClosed = true
+		close(e.asyncHookDone)
+		e.asyncHookMu.Unlock()
+		if e.config.HookExecutor != nil {
+			e.config.HookExecutor.CancelAsyncShellHooks()
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = e.config.HookExecutor.ShutdownAsyncShellHooks(shutdownCtx)
+			cancel()
+			e.config.HookExecutor.SetAsyncShellCompletionHandler(nil)
+		}
+		e.asyncHookWG.Wait()
+		close(e.asyncHookEvents)
+		_ = e.persistSessionCheckpoint("")
+		if e.transcript != nil {
+			_ = e.transcript.Close()
+		}
+		if e.settingsWatcher != nil {
+			e.settingsWatcher.Stop()
+		}
+		if e.backgroundServices != nil {
+			e.backgroundServices.Stop()
+		}
+	})
 }
 
 func newAbortController() *AbortController {

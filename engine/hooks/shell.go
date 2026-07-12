@@ -25,7 +25,13 @@ const DefaultShellHookTimeout = 10 * time.Minute
 // Parameters: hookCommand, statusMessage, phase ("running"|"completed").
 var HookStatusEmitter func(hookCommand, statusMessage, phase string)
 
-type hookStatusEmitterContextKey struct{}
+type (
+	hookStatusEmitterContextKey        struct{}
+	hookTurnIDContextKey               struct{}
+	asyncShellHookDispatcherContextKey struct{}
+)
+
+type asyncShellHookDispatcher func(event, toolName string, hook ShellHook, env map[string]string)
 
 // WithHookStatusEmitter scopes hook progress to one query/session. This avoids
 // cross-session routing through the legacy process-global emitter.
@@ -34,6 +40,47 @@ func WithHookStatusEmitter(ctx context.Context, emitter func(hookCommand, status
 		ctx = context.Background()
 	}
 	return context.WithValue(ctx, hookStatusEmitterContextKey{}, emitter)
+}
+
+// WithHookTurnID associates asynchronously completed hooks with the turn that
+// launched them, even when completion occurs after the turn event stream ends.
+func WithHookTurnID(ctx context.Context, turnID string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, hookTurnIDContextKey{}, turnID)
+}
+
+func hookTurnID(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	turnID, _ := ctx.Value(hookTurnIDContextKey{}).(string)
+	return turnID
+}
+
+func withAsyncShellHookDispatcher(ctx context.Context, dispatcher asyncShellHookDispatcher) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, asyncShellHookDispatcherContextKey{}, dispatcher)
+}
+
+func dispatchAsyncShellHook(ctx context.Context, event, toolName string, hook *ShellHook, env map[string]string) {
+	if hook == nil {
+		return
+	}
+	if ctx != nil {
+		if dispatcher, ok := ctx.Value(asyncShellHookDispatcherContextKey{}).(asyncShellHookDispatcher); ok && dispatcher != nil {
+			dispatcher(event, toolName, *hook, env)
+			return
+		}
+	}
+	// Compatibility path for direct callers of Run*Hooks. Production engine
+	// execution installs an executor-owned dispatcher with bounded lifecycle.
+	go func(h ShellHook, e map[string]string) {
+		_, _ = ExecuteShellHook(context.Background(), &h, e)
+	}(*hook, env)
 }
 
 func emitHookStatus(ctx context.Context, hookCommand, statusMessage, phase string) {
@@ -75,6 +122,10 @@ type ShellHook struct {
 	// Async indicates the hook should run in a background goroutine.
 	// Async hooks cannot modify input/output (fire-and-forget).
 	Async bool `json:"async,omitempty"`
+
+	// AsyncRewake wakes an idle model only when the asynchronous command exits
+	// with code 2. It implies Async.
+	AsyncRewake bool `json:"asyncRewake,omitempty"`
 
 	// StatusMessage is displayed as spinner text while the hook executes.
 	StatusMessage string `json:"status_message,omitempty"`
@@ -209,6 +260,7 @@ type hookCommandJSON struct {
 	Timeout       int                 `json:"timeout"` // seconds, 0 means default
 	If            *ShellHookCondition `json:"if,omitempty"`
 	Async         bool                `json:"async,omitempty"`
+	AsyncRewake   bool                `json:"asyncRewake,omitempty"`
 	StatusMessage string              `json:"status_message,omitempty"`
 }
 
@@ -244,7 +296,8 @@ func LoadShellHooks(configDir string) (*ShellHookConfig, error) {
 				Phase:         "pre",
 				ToolPattern:   entry.Matcher,
 				If:            h.If,
-				Async:         h.Async,
+				Async:         h.Async || h.AsyncRewake,
+				AsyncRewake:   h.AsyncRewake,
 				StatusMessage: h.StatusMessage,
 			})
 		}
@@ -262,7 +315,8 @@ func LoadShellHooks(configDir string) (*ShellHookConfig, error) {
 				Phase:         "post",
 				ToolPattern:   entry.Matcher,
 				If:            h.If,
-				Async:         h.Async,
+				Async:         h.Async || h.AsyncRewake,
+				AsyncRewake:   h.AsyncRewake,
 				StatusMessage: h.StatusMessage,
 			})
 		}
@@ -280,7 +334,8 @@ func LoadShellHooks(configDir string) (*ShellHookConfig, error) {
 				Phase:         "user_prompt",
 				ToolPattern:   entry.Matcher,
 				If:            h.If,
-				Async:         h.Async,
+				Async:         h.Async || h.AsyncRewake,
+				AsyncRewake:   h.AsyncRewake,
 				StatusMessage: h.StatusMessage,
 			})
 		}
@@ -438,11 +493,9 @@ func RunPreToolHooks(
 
 		env := buildHookEnv("PreToolUse", toolName, toolInput, "")
 
-		// Async hooks: fire and forget.
-		if hook.Async {
-			go func(h *ShellHook, e map[string]string) {
-				_, _ = ExecuteShellHook(context.Background(), h, e)
-			}(hook, env)
+		// Async hooks transfer ownership to the engine's hook executor.
+		if hook.Async || hook.AsyncRewake {
+			dispatchAsyncShellHook(ctx, "PreToolUse", toolName, hook, env)
 			continue
 		}
 
@@ -496,11 +549,9 @@ func RunPostToolHooks(
 
 		env := buildHookEnv("PostToolUse", toolName, toolInput, toolResult)
 
-		// Async hooks: fire and forget.
-		if hook.Async {
-			go func(h *ShellHook, e map[string]string) {
-				_, _ = ExecuteShellHook(context.Background(), h, e)
-			}(hook, env)
+		// Async hooks transfer ownership to the engine's hook executor.
+		if hook.Async || hook.AsyncRewake {
+			dispatchAsyncShellHook(ctx, "PostToolUse", toolName, hook, env)
 			continue
 		}
 
@@ -815,11 +866,9 @@ func RunUserPromptHooks(
 			"USER_PROMPT": userPrompt,
 		}
 
-		// Async hooks: fire and forget.
-		if hook.Async {
-			go func(h *ShellHook, e map[string]string) {
-				_, _ = ExecuteShellHook(context.Background(), h, e)
-			}(hook, env)
+		// Async hooks transfer ownership to the engine's hook executor.
+		if hook.Async || hook.AsyncRewake {
+			dispatchAsyncShellHook(ctx, "UserPromptSubmit", "", hook, env)
 			continue
 		}
 

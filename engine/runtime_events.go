@@ -136,6 +136,8 @@ func runtimeEventCausationID(evt QueryEvent) string {
 		return evt.TaskLifecycle.TaskID
 	case evt.CommandLifecycle != nil:
 		return evt.CommandLifecycle.CommandUUID
+	case evt.HookResponse != nil:
+		return evt.HookResponse.HookID
 	case evt.ToolUseSummary != nil:
 		return evt.ToolUseSummary.UUID
 	case evt.TombstoneUUID != "":

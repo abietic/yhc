@@ -66,6 +66,9 @@ type QueryEvent struct {
 	// For hook status updates (spinner text during hook execution)
 	HookStatus *HookStatusEvent
 
+	// For asynchronously completed shell hook responses.
+	HookResponse *HookResponseEvent
+
 	// For auto-mode classifier lifecycle/progress status.
 	ClassifierStatus *ClassifierStatusEvent
 
@@ -99,6 +102,7 @@ const (
 	EventPermissionResolved QueryEventType = "permission_resolved"
 	EventTerminal           QueryEventType = "terminal"
 	EventHookStatus         QueryEventType = "hook_status"
+	EventHookResponse       QueryEventType = "hook_response"
 	EventClassifierStatus   QueryEventType = "classifier_status"
 )
 
@@ -336,4 +340,20 @@ type HookStatusEvent struct {
 	HookName      string // the hook identifier or command
 	StatusMessage string // the human-readable status text
 	Phase         string // "running" or "completed"
+}
+
+// HookResponseEvent is the bounded runtime projection of an asynchronously
+// completed shell hook. Full output remains in the model attachment rather
+// than the TUI event stream.
+type HookResponseEvent struct {
+	HookID        string
+	HookName      string
+	HookEvent     string
+	ToolName      string
+	StatusMessage string
+	Outcome       string
+	ExitCode      int
+	AsyncRewake   bool
+	Phase         string
+	DurationMS    int64
 }

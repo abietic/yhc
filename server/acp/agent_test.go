@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,6 +26,37 @@ type mockChatModel struct {
 	mu        sync.Mutex
 	responses []*schema.Message
 	callIdx   int
+}
+
+type asyncRewakeTrackingModel struct {
+	mu          sync.Mutex
+	rewakeCalls int
+}
+
+func (m *asyncRewakeTrackingModel) Generate(_ context.Context, input []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	return nil, fmt.Errorf("side-model generation disabled in async rewake test")
+}
+
+func (m *asyncRewakeTrackingModel) Stream(ctx context.Context, input []*schema.Message, _ ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	m.record(input)
+	return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "done"}}), nil
+}
+
+func (m *asyncRewakeTrackingModel) record(input []*schema.Message) {
+	for _, message := range input {
+		if message != nil && strings.Contains(message.Content, "<async-hook-response>") {
+			m.mu.Lock()
+			m.rewakeCalls++
+			m.mu.Unlock()
+			return
+		}
+	}
+}
+
+func (m *asyncRewakeTrackingModel) RewakeCalls() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rewakeCalls
 }
 
 func (m *mockChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
@@ -1121,25 +1155,119 @@ func TestACPHookStatusExtensionEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("streamEvent(EventHookStatus): %v", err)
 	}
+	err = agent.streamEvent(ctx, sess.SessionId, engine.QueryEvent{
+		Type: engine.EventHookResponse,
+		HookResponse: &engine.HookResponseEvent{
+			HookID: "async-hook-1", HookName: "lint", HookEvent: "PreToolUse",
+			StatusMessage: "Running lint check...", Phase: "completed", Outcome: "failed", ExitCode: 1,
+		},
+	})
+	if err != nil {
+		t.Fatalf("streamEvent(EventHookResponse): %v", err)
+	}
 
 	time.Sleep(100 * time.Millisecond)
 
 	exts := client.getExtensions()
-	var found bool
+	var foundRunning, foundFailed bool
 	for _, ext := range exts {
 		if ext.Method == "_session/status" {
 			var payload map[string]any
 			if json.Unmarshal(ext.Params, &payload) == nil {
 				if status, _ := payload["status"].(string); status == "hook_running" {
 					if msg, _ := payload["message"].(string); msg == "Running lint check..." {
-						found = true
+						foundRunning = true
+					}
+				}
+				if status, _ := payload["status"].(string); status == "hook_failed" {
+					if msg, _ := payload["message"].(string); msg == "Running lint check..." {
+						foundFailed = true
 					}
 				}
 			}
 		}
 	}
-	if !found {
+	if !foundRunning || !foundFailed {
 		t.Errorf("expected _session/status extension with status=hook_running and message='Running lint check...', got extensions: %+v", exts)
+	}
+}
+
+func TestACPAsyncRewakeCompletesAfterPromptAndStartsHiddenTurn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell hook assertion requires a POSIX shell")
+	}
+	model := &asyncRewakeTrackingModel{}
+	clientConn, client, agent := setupTestACPWithAgent(t, model)
+	releaseFile := filepath.Join(t.TempDir(), "release")
+	writeACPAsyncRewakeHook(t, agent.config.CWD, releaseFile)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := clientConn.Initialize(ctx, acpsdk.InitializeRequest{ProtocolVersion: acpsdk.ProtocolVersionNumber}); err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+	session, err := clientConn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: agent.config.CWD, McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	if _, err := clientConn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: session.SessionId, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock("hello")},
+	}); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	if calls := model.RewakeCalls(); calls != 0 {
+		t.Fatalf("rewake model calls before hook release = %d, want 0", calls)
+	}
+	if err := os.WriteFile(releaseFile, []byte("release"), 0o600); err != nil {
+		t.Fatalf("release hook: %v", err)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for model.RewakeCalls() < 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if calls := model.RewakeCalls(); calls != 1 {
+		t.Fatalf("rewake model calls after async completion = %d, want 1", calls)
+	}
+
+	wanted := map[string]bool{"hook_failed": false, "hook_rewake": false}
+	for _, extension := range client.getExtensions() {
+		if extension.Method != "_session/status" {
+			continue
+		}
+		var payload map[string]any
+		if json.Unmarshal(extension.Params, &payload) == nil {
+			if status, _ := payload["status"].(string); status != "" {
+				if _, ok := wanted[status]; ok {
+					wanted[status] = true
+				}
+			}
+		}
+	}
+	for status, found := range wanted {
+		if !found {
+			t.Errorf("missing ACP async hook status %q in %+v", status, client.getExtensions())
+		}
+	}
+}
+
+func writeACPAsyncRewakeHook(t *testing.T, cwd, releaseFile string) {
+	t.Helper()
+	hooksDir := filepath.Join(cwd, ".claude")
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll hooks: %v", err)
+	}
+	hookConfig := map[string]any{"UserPromptSubmit": []any{map[string]any{
+		"matcher": "*", "hooks": []any{map[string]any{
+			"command":     fmt.Sprintf("while [ ! -f %q ]; do sleep 0.01; done; printf 'rewake policy' >&2; exit 2", releaseFile),
+			"asyncRewake": true, "status_message": "Waiting for policy",
+		}},
+	}}}
+	data, err := json.Marshal(hookConfig)
+	if err != nil {
+		t.Fatalf("Marshal hook config: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(hooksDir, "hooks.json"), data, 0o600); err != nil {
+		t.Fatalf("WriteFile hooks: %v", err)
 	}
 }
 

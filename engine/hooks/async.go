@@ -58,6 +58,7 @@ type HookFuture struct {
 	mu     sync.RWMutex
 	status HookFutureStatus
 	result *HookFutureResult
+	retain bool
 }
 
 // Wait blocks until the hook completes or the provided context is cancelled.
@@ -106,11 +107,14 @@ func (f *HookFuture) IsDone() bool {
 
 // setResult sets the final result and closes the done channel.
 // Must only be called once.
-func (f *HookFuture) setResult(status HookFutureStatus, result *HookFutureResult) {
+func (f *HookFuture) setResult(status HookFutureStatus, result *HookFutureResult, beforeClose func()) {
 	f.mu.Lock()
 	f.status = status
 	f.result = result
 	f.mu.Unlock()
+	if beforeClose != nil {
+		beforeClose()
+	}
 	close(f.done)
 }
 
@@ -170,6 +174,17 @@ func NewAsyncRegistry() *AsyncRegistry {
 //
 // Returns a HookFuture that can be awaited, or an error if the registry is shut down.
 func (r *AsyncRegistry) ExecuteAsync(ctx context.Context, event string, fn AsyncHookFunc) (*HookFuture, error) {
+	return r.executeAsync(ctx, event, fn, true)
+}
+
+// ExecuteAsyncTransient dispatches a hook whose future is removed from the
+// registry immediately after completion. Callers must retain the returned
+// future themselves if they need to await it.
+func (r *AsyncRegistry) ExecuteAsyncTransient(ctx context.Context, event string, fn AsyncHookFunc) (*HookFuture, error) {
+	return r.executeAsync(ctx, event, fn, false)
+}
+
+func (r *AsyncRegistry) executeAsync(ctx context.Context, event string, fn AsyncHookFunc, retain bool) (*HookFuture, error) {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -186,6 +201,7 @@ func (r *AsyncRegistry) ExecuteAsync(ctx context.Context, event string, fn Async
 		done:      make(chan struct{}),
 		cancel:    cancel,
 		status:    HookFutureStatusPending,
+		retain:    retain,
 	}
 
 	r.futures = append(r.futures, future)
@@ -229,15 +245,32 @@ func (r *AsyncRegistry) runHook(ctx context.Context, future *HookFuture, fn Asyn
 
 	// Check context cancellation first: if the context was cancelled, the hook
 	// error is likely just ctx.Err() propagation, so classify as cancelled.
+	var status HookFutureStatus
 	if ctx.Err() != nil {
 		if result.Error == nil {
 			result.Error = ctx.Err()
 		}
-		future.setResult(HookFutureStatusCancelled, result)
+		status = HookFutureStatusCancelled
 	} else if err != nil {
-		future.setResult(HookFutureStatusFailed, result)
+		status = HookFutureStatusFailed
 	} else {
-		future.setResult(HookFutureStatusCompleted, result)
+		status = HookFutureStatusCompleted
+	}
+	var beforeClose func()
+	if !future.retain {
+		beforeClose = func() { r.removeFuture(future) }
+	}
+	future.setResult(status, result, beforeClose)
+}
+
+func (r *AsyncRegistry) removeFuture(target *HookFuture) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for index, future := range r.futures {
+		if future == target {
+			r.futures = append(r.futures[:index], r.futures[index+1:]...)
+			return
+		}
 	}
 }
 

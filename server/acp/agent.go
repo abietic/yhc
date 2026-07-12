@@ -84,7 +84,34 @@ type Session struct {
 	promptActive bool
 	closed       bool
 	promptWG     sync.WaitGroup
+	hookWG       sync.WaitGroup
+	hookCancel   context.CancelFunc
+	stateNotify  chan struct{}
+	rewakeNotify chan struct{}
 	closeOnce    sync.Once
+}
+
+func newSession(id acpsdk.SessionId, engine *engine.QueryEngine, cwd string) *Session {
+	return &Session{
+		ID: id, Engine: engine, CreatedAt: time.Now(), CWD: cwd,
+		stateNotify: make(chan struct{}, 1), rewakeNotify: make(chan struct{}, 1),
+	}
+}
+
+func (s *Session) ensureSignalsLocked() {
+	if s.stateNotify == nil {
+		s.stateNotify = make(chan struct{}, 1)
+	}
+	if s.rewakeNotify == nil {
+		s.rewakeNotify = make(chan struct{}, 1)
+	}
+}
+
+func signalSession(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Session) beginPrompt(cancel context.CancelFunc) bool {
@@ -92,13 +119,17 @@ func (s *Session) beginPrompt(cancel context.CancelFunc) bool {
 		return false
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.ensureSignalsLocked()
 	if s.closed || s.promptActive {
+		s.mu.Unlock()
 		return false
 	}
 	s.promptActive = true
 	s.CancelFn = cancel
 	s.promptWG.Add(1)
+	stateNotify := s.stateNotify
+	s.mu.Unlock()
+	signalSession(stateNotify)
 	return true
 }
 
@@ -107,10 +138,35 @@ func (s *Session) endPrompt() {
 		return
 	}
 	s.mu.Lock()
+	s.ensureSignalsLocked()
 	s.CancelFn = nil
 	s.promptActive = false
+	stateNotify := s.stateNotify
 	s.mu.Unlock()
 	s.promptWG.Done()
+	signalSession(stateNotify)
+}
+
+func (s *Session) waitUntilIdle(ctx context.Context) bool {
+	for {
+		s.mu.Lock()
+		s.ensureSignalsLocked()
+		closed := s.closed
+		active := s.promptActive
+		notify := s.stateNotify
+		s.mu.Unlock()
+		if closed {
+			return false
+		}
+		if !active {
+			return true
+		}
+		select {
+		case <-notify:
+		case <-ctx.Done():
+			return false
+		}
+	}
 }
 
 func (s *Session) cancelPrompt() bool {
@@ -133,17 +189,109 @@ func (s *Session) close() {
 	}
 	s.closeOnce.Do(func() {
 		s.mu.Lock()
+		s.ensureSignalsLocked()
 		s.closed = true
 		cancel := s.CancelFn
+		hookCancel := s.hookCancel
+		stateNotify := s.stateNotify
 		s.mu.Unlock()
+		signalSession(stateNotify)
 		if cancel != nil {
 			cancel()
 		}
+		if hookCancel != nil {
+			hookCancel()
+		}
 		s.promptWG.Wait()
+		s.hookWG.Wait()
 		if s.Engine != nil {
 			s.Engine.Close()
 		}
 	})
+}
+
+func (a *Agent) startSessionHookRuntime(session *Session) {
+	if a == nil || session == nil || session.Engine == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	session.mu.Lock()
+	session.ensureSignalsLocked()
+	if session.closed || session.hookCancel != nil {
+		session.mu.Unlock()
+		cancel()
+		return
+	}
+	session.hookCancel = cancel
+	rewakeNotify := session.rewakeNotify
+	session.hookWG.Add(2)
+	session.mu.Unlock()
+
+	hookEvents := session.Engine.SubscribeAsyncHookEvents()
+	go func() {
+		defer session.hookWG.Done()
+		for {
+			select {
+			case event, open := <-hookEvents:
+				if !open {
+					return
+				}
+				_ = a.streamEvent(ctx, session.ID, event)
+				if event.HookResponse != nil && event.HookResponse.Phase == "completed" &&
+					event.HookResponse.AsyncRewake && event.HookResponse.ExitCode == 2 {
+					signalSession(rewakeNotify)
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	go func() {
+		defer session.hookWG.Done()
+		for {
+			select {
+			case <-rewakeNotify:
+				for a.runNextSessionHookRewake(ctx, session) {
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+}
+
+func (a *Agent) runNextSessionHookRewake(ctx context.Context, session *Session) bool {
+	if !session.waitUntilIdle(ctx) {
+		return false
+	}
+	promptCtx, cancel := context.WithCancel(ctx)
+	if !session.beginPrompt(cancel) {
+		cancel()
+		return true
+	}
+	defer session.endPrompt()
+	defer cancel()
+	prompt, extra, ok := session.Engine.ClaimAsyncHookRewake()
+	if !ok {
+		return false
+	}
+
+	_ = a.streamStatusEvent(ctx, session.ID, "hook_rewake", "Background hook requested model attention")
+	events, _ := session.Engine.SubmitMessageWithMetadata(promptCtx, prompt, extra)
+	for {
+		select {
+		case event, open := <-events:
+			if !open {
+				_ = a.streamStatusEvent(ctx, session.ID, "completed", "Background hook turn complete")
+				return true
+			}
+			if err := a.streamEvent(ctx, session.ID, event); err != nil {
+				return true
+			}
+		case <-ctx.Done():
+			return false
+		}
+	}
 }
 
 // NewAgent creates a new ACP agent with the given configuration.
@@ -242,16 +390,12 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 		return acpsdk.ResumeSessionResponse{}, fmt.Errorf("failed to create engine for resume: %w", err)
 	}
 
-	sess := &Session{
-		ID:        sessionID,
-		Engine:    eng,
-		CreatedAt: time.Now(),
-		CWD:       cwd,
-	}
+	sess := newSession(sessionID, eng, cwd)
 
 	a.mu.Lock()
 	a.sessions[sessionID] = sess
 	a.mu.Unlock()
+	a.startSessionHookRuntime(sess)
 
 	return acpsdk.ResumeSessionResponse{}, nil
 }
@@ -270,16 +414,12 @@ func (a *Agent) NewSession(ctx context.Context, p acpsdk.NewSessionRequest) (acp
 		return acpsdk.NewSessionResponse{}, fmt.Errorf("failed to create engine: %w", err)
 	}
 
-	sess := &Session{
-		ID:        sessionID,
-		Engine:    eng,
-		CreatedAt: time.Now(),
-		CWD:       cwd,
-	}
+	sess := newSession(sessionID, eng, cwd)
 
 	a.mu.Lock()
 	a.sessions[sessionID] = sess
 	a.mu.Unlock()
+	a.startSessionHookRuntime(sess)
 
 	return acpsdk.NewSessionResponse{
 		SessionId: sessionID,
@@ -323,7 +463,6 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 			terminalReason = evt.TerminalInfo.Reason
 		}
 		if err := a.streamEvent(ctx, p.SessionId, evt); err != nil {
-			// Client disconnected or error — stop processing
 			break
 		}
 	}
@@ -745,6 +884,20 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 				evt.HookStatus.StatusMessage)
 		}
 
+	case engine.EventHookResponse:
+		if evt.HookResponse != nil {
+			response := evt.HookResponse
+			message := response.StatusMessage
+			if message == "" {
+				message = fmt.Sprintf("Hook %s: %s", response.HookName, response.Outcome)
+			}
+			status := response.Outcome
+			if response.Phase == "running" {
+				status = "running"
+			}
+			return a.streamStatusEvent(ctx, sessionID, "hook_"+status, message)
+		}
+
 	case engine.EventMaxTurnsReached:
 		if evt.MaxTurnsInfo != nil {
 			return a.streamStatusEvent(ctx, sessionID, "max_turns_reached",
@@ -860,16 +1013,12 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 		return acpsdk.LoadSessionResponse{}, fmt.Errorf("failed to load session: %w", err)
 	}
 
-	sess := &Session{
-		ID:        sessionID,
-		Engine:    eng,
-		CreatedAt: time.Now(),
-		CWD:       cwd,
-	}
+	sess := newSession(sessionID, eng, cwd)
 
 	a.mu.Lock()
 	a.sessions[sessionID] = sess
 	a.mu.Unlock()
+	a.startSessionHookRuntime(sess)
 
 	return acpsdk.LoadSessionResponse{}, nil
 }

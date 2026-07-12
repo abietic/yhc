@@ -144,6 +144,8 @@ type App struct {
 	spinnerCount       int
 	spinnerState       SpinnerState
 	hookStatus         string // non-empty when a hook is running (shown as spinner text)
+	asyncHookStatuses  map[string]string
+	asyncHookOrder     []string
 	classifierChecking string // non-empty when auto-classifier is evaluating (tool name)
 
 	// Task tree (sub-agent progress)
@@ -558,6 +560,9 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd {
 	cmds := []tea.Cmd{tea.SetWindowTitle("eino-agent")}
+	if wait := a.waitForAsyncHookEvent(); wait != nil {
+		cmds = append(cmds, wait)
+	}
 	if !a.reducedMotion {
 		cmds = append(cmds, textarea.Blink)
 	}
@@ -746,6 +751,21 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.updateLayout()
 		return a, tea.Batch(cmds...)
 
+	case asyncHookEventMsg:
+		if msg.open {
+			if cmd := a.handleEngineEvent(msg.event); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+			if wait := a.waitForAsyncHookEvent(); wait != nil {
+				cmds = append(cmds, wait)
+			}
+			if wake := a.schedulePendingAsyncHookRewake(); wake != nil {
+				cmds = append(cmds, wake)
+			}
+		}
+		a.updateLayout()
+		return a, tea.Batch(cmds...)
+
 	case engineBatchMsg:
 		if msg.queryID != a.queryID {
 			return a, nil
@@ -764,6 +784,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.updateLayout()
 			if next := a.scheduleNextQueuedInput(); next != nil {
 				cmds = append(cmds, next)
+			} else if wake := a.schedulePendingAsyncHookRewake(); wake != nil {
+				cmds = append(cmds, wake)
 			}
 			if save := a.scheduleSessionViewSave(); save != nil {
 				cmds = append(cmds, save)
@@ -794,6 +816,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.toolProgress.Reset()
 		a.updateLayout()
 		next := a.scheduleNextQueuedInput()
+		if next == nil {
+			next = a.schedulePendingAsyncHookRewake()
+		}
 		return a, tea.Batch(next, a.scheduleSessionViewSave())
 
 	case permissionRequestMsg:
@@ -1542,9 +1567,33 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 	case engine.EventHookStatus:
 		if evt.HookStatus != nil {
 			if evt.HookStatus.Phase == "completed" {
-				a.hookStatus = ""
+				a.refreshAsyncHookStatus()
 			} else {
 				a.hookStatus = evt.HookStatus.StatusMessage
+			}
+		}
+
+	case engine.EventHookResponse:
+		if evt.HookResponse != nil {
+			response := evt.HookResponse
+			label := strings.TrimSpace(response.StatusMessage)
+			if label == "" {
+				label = "Background hook"
+			}
+			if response.Phase == "running" {
+				if response.StatusMessage != "" {
+					a.setAsyncHookStatus(response.HookID, response.StatusMessage, true)
+				}
+				break
+			}
+			a.setAsyncHookStatus(response.HookID, "", false)
+			switch response.Outcome {
+			case "failed", "timed_out", "cancelled":
+				a.showNotification(fmt.Sprintf("%s %s (exit %d)", label, strings.ReplaceAll(response.Outcome, "_", " "), response.ExitCode), NotifyWarning)
+			default:
+				if response.StatusMessage != "" {
+					a.showToast(label + " completed")
+				}
 			}
 		}
 
@@ -1804,6 +1853,54 @@ func (a *App) waitForEvent() tea.Cmd {
 				return engineBatchMsg{events: batch, queryID: qid}
 			}
 		}
+	}
+}
+
+func (a *App) setAsyncHookStatus(hookID, status string, running bool) {
+	if a == nil || hookID == "" {
+		return
+	}
+	if a.asyncHookStatuses == nil {
+		a.asyncHookStatuses = make(map[string]string)
+	}
+	if running {
+		if _, exists := a.asyncHookStatuses[hookID]; !exists {
+			a.asyncHookOrder = append(a.asyncHookOrder, hookID)
+		}
+		a.asyncHookStatuses[hookID] = status
+	} else {
+		delete(a.asyncHookStatuses, hookID)
+		for index, id := range a.asyncHookOrder {
+			if id == hookID {
+				a.asyncHookOrder = append(a.asyncHookOrder[:index], a.asyncHookOrder[index+1:]...)
+				break
+			}
+		}
+	}
+	a.refreshAsyncHookStatus()
+}
+
+func (a *App) refreshAsyncHookStatus() {
+	a.hookStatus = ""
+	for index := len(a.asyncHookOrder) - 1; index >= 0; index-- {
+		if current := a.asyncHookStatuses[a.asyncHookOrder[index]]; current != "" {
+			a.hookStatus = current
+			break
+		}
+	}
+}
+
+func (a *App) waitForAsyncHookEvent() tea.Cmd {
+	if a == nil || a.engine == nil {
+		return nil
+	}
+	ch := a.engine.SubscribeAsyncHookEvents()
+	if ch == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		event, open := <-ch
+		return asyncHookEventMsg{event: event, open: open}
 	}
 }
 
@@ -2728,6 +2825,11 @@ type engineEventMsg struct {
 	queryID uint64
 }
 
+type asyncHookEventMsg struct {
+	event engine.QueryEvent
+	open  bool
+}
+
 type engineStartMsg struct {
 	events  <-chan engine.QueryEvent
 	queryID uint64
@@ -3476,6 +3578,10 @@ func (a *App) startEngineRequest(prompt string) tea.Cmd {
 }
 
 func (a *App) startEngineRequestWithImages(prompt string, images []engine.UserImage) tea.Cmd {
+	return a.startEngineRequestWithMetadata(prompt, images, nil)
+}
+
+func (a *App) startEngineRequestWithMetadata(prompt string, images []engine.UserImage, extra map[string]any) tea.Cmd {
 	if a.engine == nil {
 		a.chat.AppendSystem("No engine configured.")
 		return nil
@@ -3496,13 +3602,27 @@ func (a *App) startEngineRequestWithImages(prompt string, images []engine.UserIm
 	a.cancelFn = cancel
 	return func() tea.Msg {
 		var events <-chan engine.QueryEvent
-		if len(images) > 0 {
+		if len(extra) > 0 {
+			events, _ = a.engine.SubmitMessageWithMetadata(ctx, prompt, extra)
+		} else if len(images) > 0 {
 			events, _ = a.engine.SubmitMessageWithImages(ctx, prompt, images)
 		} else {
 			events, _ = a.engine.SubmitMessage(ctx, prompt)
 		}
 		return engineStartMsg{events: events, queryID: qid}
 	}
+}
+
+func (a *App) schedulePendingAsyncHookRewake() tea.Cmd {
+	if a == nil || a.engine == nil || a.running || len(a.engine.QueuedUserInputs()) > 0 {
+		return nil
+	}
+	prompt, extra, ok := a.engine.ClaimAsyncHookRewake()
+	if !ok {
+		return nil
+	}
+	a.showNotification("Background hook requested model attention", NotifyWarning)
+	return a.startEngineRequestWithMetadata(prompt, nil, extra)
 }
 
 func (a *App) openResumeSelector() tea.Cmd {
