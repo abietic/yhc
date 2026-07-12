@@ -324,3 +324,137 @@ func TestListMemoryFilesIncludesMarkdownFiles(t *testing.T) {
 		t.Fatalf("expected two markdown files including entrypoint, got %#v", files)
 	}
 }
+
+func TestTeamMemoryPathsRequireAutoMemoryAndSafeSharedRoot(t *testing.T) {
+	teamDir := filepath.Join(t.TempDir(), "team")
+	withEnv(t, teamMemoryDirEnv, teamDir)
+	withEnv(t, "EINO_AGENT_DISABLE_AUTO_MEMORY", "")
+	withEnv(t, "EINO_AGENT_SIMPLE", "")
+
+	if !IsTeamMemoryEnabled() {
+		t.Fatal("absolute shared root should enable team memory")
+	}
+	if got := GetTeamMemEntrypoint(); got != filepath.Join(teamDir, EntrypointName) {
+		t.Fatalf("team entrypoint = %q", got)
+	}
+	if !IsTeamMemPath(filepath.Join(teamDir, "nested", "topic.md")) {
+		t.Fatal("nested logical path should be recognized")
+	}
+	if _, err := ValidateTeamMemWritePath(filepath.Join(teamDir, "nested", "topic.md")); err != nil {
+		t.Fatalf("safe non-existent tail rejected: %v", err)
+	}
+
+	outside := t.TempDir()
+	if err := os.MkdirAll(teamDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(teamDir, "escape")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := ValidateTeamMemWritePath(filepath.Join(teamDir, "escape", "secret.md")); err == nil {
+		t.Fatal("symlink escape should fail closed")
+	}
+	if _, err := ValidateTeamMemWritePath(filepath.Join(teamDir, "..", "outside.md")); err == nil {
+		t.Fatal("lexical traversal should fail closed")
+	}
+
+	withEnv(t, "EINO_AGENT_DISABLE_AUTO_MEMORY", "1")
+	if IsTeamMemoryEnabled() {
+		t.Fatal("disabled auto memory must disable team memory")
+	}
+	withEnv(t, "EINO_AGENT_DISABLE_AUTO_MEMORY", "")
+	withEnv(t, teamMemoryDirEnv, "relative/path")
+	if IsTeamMemoryEnabled() {
+		t.Fatal("relative shared root must fail closed")
+	}
+	for _, invalid := range []string{"", string(filepath.Separator)} {
+		withEnv(t, teamMemoryDirEnv, invalid)
+		if IsTeamMemoryEnabled() {
+			t.Fatalf("invalid shared root %q must fail closed", invalid)
+		}
+	}
+	if got := validateMemoryPath("bad\x00path"); got != "" {
+		t.Fatalf("NUL-containing root must fail closed: %q", got)
+	}
+}
+
+func TestUnifiedMemoryPromptInjectsIndependentIndexes(t *testing.T) {
+	privateDir := filepath.Join(t.TempDir(), "private")
+	teamDir := filepath.Join(t.TempDir(), "team")
+	withEnv(t, "EINO_AGENT_MEMORY_PATH_OVERRIDE", privateDir)
+	withEnv(t, teamMemoryDirEnv, teamDir)
+	withEnv(t, "EINO_AGENT_DISABLE_AUTO_MEMORY", "")
+	withEnv(t, "EINO_AGENT_SIMPLE", "")
+
+	if err := os.MkdirAll(privateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(teamDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(privateDir, EntrypointName), []byte("private-index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(teamDir, EntrypointName), []byte("team-index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	prompt, err := BuildUnifiedMemoryPrompt(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateAt := strings.Index(prompt, "private-index")
+	teamAt := strings.Index(prompt, "team-index")
+	if privateAt < 0 || teamAt < 0 || privateAt >= teamAt {
+		t.Fatalf("indexes not injected private-before-team: %q", prompt)
+	}
+	for _, want := range []string{"private", "team", `<team-memory-content source="shared">`} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q", want)
+		}
+	}
+}
+
+func TestScanMemoryDirectoriesPreservesScope(t *testing.T) {
+	privateDir := filepath.Join(t.TempDir(), "private")
+	teamDir := filepath.Join(t.TempDir(), "team")
+	withEnv(t, "EINO_AGENT_MEMORY_PATH_OVERRIDE", privateDir)
+	withEnv(t, teamMemoryDirEnv, teamDir)
+	withEnv(t, "EINO_AGENT_DISABLE_AUTO_MEMORY", "")
+	withEnv(t, "EINO_AGENT_SIMPLE", "")
+	for _, item := range []struct {
+		path string
+		body string
+	}{
+		{filepath.Join(privateDir, "private.md"), "---\ndescription: private\ntype: user\n---\n"},
+		{filepath.Join(teamDir, "nested", "team.md"), "---\ndescription: shared\ntype: project\n---\n"},
+		{filepath.Join(teamDir, EntrypointName), "index"},
+	} {
+		if err := os.MkdirAll(filepath.Dir(item.path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(item.path, []byte(item.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	headers, err := ScanMemoryDirectories(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(headers) != 2 || headers[0].Scope != MemoryScopePrivate || headers[1].Scope != MemoryScopeTeam {
+		t.Fatalf("scoped headers = %#v", headers)
+	}
+	if headers[1].Filename != filepath.Join("nested", "team.md") {
+		t.Fatalf("team header = %#v", headers[1])
+	}
+}
+
+func TestTeamMemorySecretScannerIsBoundedAndDeduplicated(t *testing.T) {
+	labels := ScanForSecrets("token ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ and ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ")
+	if len(labels) != 1 || labels[0] != "GitHub token" {
+		t.Fatalf("labels = %#v", labels)
+	}
+	if labels := ScanForSecrets("ordinary prose mentioning api keys without a credential"); len(labels) != 0 {
+		t.Fatalf("generic prose should not match: %#v", labels)
+	}
+}

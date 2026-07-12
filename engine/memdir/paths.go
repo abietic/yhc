@@ -76,6 +76,12 @@ const (
 //  1. EINO_AGENT_MEMORY_PATH_OVERRIDE env var (full-path override)
 //  2. <memoryBase>/projects/<sanitized-project-root>/memory/
 func GetAutoMemPath() string {
+	return GetAutoMemPathForProject(GetProjectRoot())
+}
+
+// GetAutoMemPathForProject returns the auto-memory directory for a specific
+// project without mutating the process-wide compatibility root.
+func GetAutoMemPathForProject(root string) string {
 	if override := os.Getenv("EINO_AGENT_MEMORY_PATH_OVERRIDE"); override != "" {
 		validated := validateMemoryPath(override)
 		if validated != "" {
@@ -84,7 +90,6 @@ func GetAutoMemPath() string {
 	}
 
 	projectsDir := filepath.Join(GetMemoryBaseDir(), "projects")
-	root := GetProjectRoot()
 	if root == "" {
 		if cwd, err := os.Getwd(); err == nil {
 			root = cwd
@@ -96,6 +101,11 @@ func GetAutoMemPath() string {
 // GetAutoMemEntrypoint returns the path to MEMORY.md inside the auto-memory dir.
 func GetAutoMemEntrypoint() string {
 	return filepath.Join(GetAutoMemPath(), autoMemEntrypointName)
+}
+
+// GetAutoMemEntrypointForProject returns the project-specific MEMORY.md path.
+func GetAutoMemEntrypointForProject(root string) string {
+	return filepath.Join(GetAutoMemPathForProject(root), autoMemEntrypointName)
 }
 
 // GetAutoMemDailyLogPath returns the daily log file path for the given date string (YYYY-MM-DD).

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/memdir"
 )
 
 const writeToolPrompt = `Writes a file to the local filesystem.
@@ -48,6 +49,9 @@ func WriteTool() ToolImpl {
 				}
 			}
 			fullPath = filepath.Clean(fullPath)
+			if err := memdir.ValidateTeamMemoryContent(fullPath, params.Content); err != nil {
+				return "", fmt.Errorf("write: %w", err)
+			}
 
 			// File-read guard: if the file already exists, it must have been read first.
 			if _, err := os.Stat(fullPath); err == nil {

@@ -546,21 +546,23 @@ func buildEngineConfig(ctx context.Context) (engine.QueryEngineConfig, provider.
 	notifyMgr.AddHandler(&notify.OSNotifyHandler{})
 
 	engineCfg := engine.QueryEngineConfig{
-		CWD:                cwd,
-		CustomSystemPrompt: systemPrompt,
-		MaxTurns:           maxTurns,
-		ChatModel:          chatModel,
-		ToolRegistry:       reg,
-		ToolSelection:      toolSelection,
-		SimpleTools:        envFlagEnabled("EINO_AGENT_SIMPLE"),
-		Model:              provCfg.Model,
-		FallbackModel:      fallbackModel,
-		PermissionMode:     permMode,
-		HookExecutor:       hookExec,
-		QueueManager:       queueMgr,
-		NotifyManager:      notifyMgr,
-		WebFetchModel:      chatModel,
-		SessionCatalogPath: session.DefaultCatalogPath(),
+		CWD:                    cwd,
+		CustomSystemPrompt:     systemPrompt,
+		MaxTurns:               maxTurns,
+		ChatModel:              chatModel,
+		ToolRegistry:           reg,
+		ToolSelection:          toolSelection,
+		SimpleTools:            envFlagEnabled("EINO_AGENT_SIMPLE"),
+		MemoryProjectRoot:      cwd,
+		EnablePersistentMemory: !envFlagEnabled("EINO_AGENT_SIMPLE"),
+		Model:                  provCfg.Model,
+		FallbackModel:          fallbackModel,
+		PermissionMode:         permMode,
+		HookExecutor:           hookExec,
+		QueueManager:           queueMgr,
+		NotifyManager:          notifyMgr,
+		WebFetchModel:          chatModel,
+		SessionCatalogPath:     session.DefaultCatalogPath(),
 	}
 
 	return engineCfg, provCfg, appConfig, nil

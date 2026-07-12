@@ -17,6 +17,7 @@ import (
 	enginecfg "github.com/abietic/yhc/engine/config"
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/memdir"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
@@ -98,6 +99,8 @@ type QueryEngineConfig struct {
 	TranscriptDir             string
 	SessionCatalogPath        string
 	CWD                       string
+	MemoryProjectRoot         string // stable root shared by parent and child engines
+	EnablePersistentMemory    bool
 	Tools                     []*schema.ToolInfo
 	ToolRegistry              *tools.Registry
 	ToolSelection             *tools.ToolSelection
@@ -156,6 +159,9 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	}
 	if config.TranscriptDir == "" {
 		config.TranscriptDir = filepath.Join(config.CWD, ".eino-agent", "transcripts")
+	}
+	if config.MemoryProjectRoot == "" {
+		config.MemoryProjectRoot = config.CWD
 	}
 	if config.MaxTurns < 0 {
 		panic("engine: MaxTurns must be zero (unlimited) or positive")
@@ -293,6 +299,8 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	// Register the sub-agent executor so the Agent tool can spawn nested query engines.
 	if config.ChatModel != nil && config.ToolRegistry != nil {
 		subExec := NewSubAgentExecutor(config.ChatModel, config.ToolRegistry, config.CWD)
+		subExec.MemoryProjectRoot = config.MemoryProjectRoot
+		subExec.EnablePersistentMemory = config.EnablePersistentMemory
 		subExec.PermissionMode = config.PermissionMode
 		subExec.ParentCanUseTool = eng.wrappedCanUseTool
 		subExec.ParentApprovals = eng.approvalTracker
@@ -619,6 +627,11 @@ func (e *QueryEngine) submitMessage(
 			e.config.CustomSystemPrompt,
 			e.config.AppendSystemPrompt,
 		)
+		if e.config.EnablePersistentMemory {
+			if memoryPrompt, memoryErr := memdir.BuildUnifiedMemoryPrompt(e.config.MemoryProjectRoot); memoryErr == nil && strings.TrimSpace(memoryPrompt) != "" {
+				basePrompt += "\n\n" + memoryPrompt
+			}
+		}
 		// Insert CLAUDE.md content between base prompt and append prompt.
 		if claudeMdContent != "" {
 			basePrompt = basePrompt + "\n\n" + claudeMdContent
@@ -1326,6 +1339,9 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		if e.approvalTracker.IsApprovedInvocation(toolName, command, scopedPath, fingerprint) {
 			return true, ""
 		}
+		if isMemoryReadTool(toolName) && e.memoryPathAllowed(scopedPath) {
+			return true, ""
+		}
 
 		// The reference grants local filesystem reads and searches inside the
 		// working directory in normal modes. Outside paths still require a prompt.
@@ -1338,6 +1354,9 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		// The model is instructed to write its plan there, and the path is
 		// already whitelisted at the tool_execution level.
 		if mode == permission.ModePlan && isPlanFileWrite(toolName, input) {
+			return true, ""
+		}
+		if mode != permission.ModePlan && isMemoryWriteTool(toolName) && e.memoryPathAllowed(scopedPath) {
 			return true, ""
 		}
 
@@ -1438,6 +1457,31 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		}
 		e.mu.Unlock()
 		return allowed, reason
+	}
+}
+
+func (e *QueryEngine) memoryPathAllowed(path string) bool {
+	if !e.config.EnablePersistentMemory || strings.TrimSpace(path) == "" {
+		return false
+	}
+	return memdir.IsSafeAutoMemPathForProject(path, e.config.MemoryProjectRoot) || memdir.IsSafeTeamMemPath(path)
+}
+
+func isMemoryReadTool(toolName string) bool {
+	switch sdkCompatToolName(toolName) {
+	case "Read", "Grep", "Glob":
+		return true
+	default:
+		return false
+	}
+}
+
+func isMemoryWriteTool(toolName string) bool {
+	switch sdkCompatToolName(toolName) {
+	case "Write", "Edit":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -1903,6 +1947,7 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 		e.config.PermissionMode = permission.ParseMode(resumed.Metadata.PermissionMode)
 	}
 	e.config.CWD = restoreContext.cwd
+	e.config.MemoryProjectRoot = restoreContext.cwd
 	e.config.WorktreePath = restoreContext.worktreePath
 	e.config.WorktreeBranch = restoreContext.worktreeBranch
 	e.config.AdditionalDirs = restoreContext.additionalDirs
@@ -1916,6 +1961,7 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 	e.deprecationWarning = modelcaps.CheckDeprecation(e.config.Model)
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.CWD = restoreContext.cwd
+		e.subagentExecutor.MemoryProjectRoot = restoreContext.cwd
 		e.subagentExecutor.PermissionMode = e.config.PermissionMode
 		e.subagentExecutor.ParentModelName = e.config.Model
 	}

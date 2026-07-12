@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/memdir"
 )
 
 func EditTool() ToolImpl {
@@ -88,6 +89,9 @@ func EditTool() ToolImpl {
 				newContent = strings.ReplaceAll(content, params.OldString, params.NewString)
 			} else {
 				newContent = strings.Replace(content, params.OldString, params.NewString, 1)
+			}
+			if err := memdir.ValidateTeamMemoryContent(fullPath, newContent); err != nil {
+				return "", fmt.Errorf("edit: %w", err)
 			}
 
 			if err := os.WriteFile(fullPath, []byte(newContent), 0o644); err != nil {

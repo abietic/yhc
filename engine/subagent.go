@@ -22,10 +22,12 @@ import (
 // with isolated conversation state. The parent tool call blocks until the sub-agent
 // query loop completes (synchronous within the caller's goroutine).
 type SubAgentExecutor struct {
-	ChatModel      model.BaseChatModel
-	ToolRegistry   *tools.Registry
-	CWD            string
-	PermissionMode permission.Mode
+	ChatModel              model.BaseChatModel
+	ToolRegistry           *tools.Registry
+	CWD                    string
+	MemoryProjectRoot      string
+	EnablePersistentMemory bool
+	PermissionMode         permission.Mode
 	// SubagentModel is an optional smaller/cheaper model for read-only sub-agents.
 	// If nil, uses the same ChatModel as the parent.
 	SubagentModel model.BaseChatModel
@@ -61,10 +63,11 @@ type SubAgentExecutor struct {
 func NewSubAgentExecutor(chatModel model.BaseChatModel, registry *tools.Registry, cwd string) *SubAgentExecutor {
 	defs, _ := LoadAgentDefinitions(cwd)
 	return &SubAgentExecutor{
-		ChatModel:        chatModel,
-		ToolRegistry:     registry,
-		CWD:              cwd,
-		AgentDefinitions: defs,
+		ChatModel:         chatModel,
+		ToolRegistry:      registry,
+		CWD:               cwd,
+		MemoryProjectRoot: cwd,
+		AgentDefinitions:  defs,
 	}
 }
 
@@ -308,32 +311,34 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		skillRegistry = tools.SkillRegistryFromCtx(ctx)
 	}
 	engineCfg := QueryEngineConfig{
-		SessionID:          opts.SessionID,
-		ThreadID:           opts.ThreadID,
-		ParentSessionID:    opts.ParentSessionID,
-		ParentThreadID:     opts.ParentThreadID,
-		ParentAgentID:      opts.ParentAgentID,
-		ParentToolUseID:    opts.ToolUseID,
-		CWD:                cwd,
-		AgentID:            opts.AgentID,
-		RuntimeState:       e.RuntimeState,
-		CustomSystemPrompt: systemPrompt,
-		MaxTurns:           maxTurns,
-		ChatModel:          chatModel,
-		Model:              modelName,
-		ToolRegistry:       e.ToolRegistry,
-		Tools:              scopedTools,
-		ToolSelection:      e.ToolSelection,
-		SimpleTools:        e.SimpleTools,
-		HookExecutor:       hookExec,
-		QueueManager:       queueMgr,
-		PermissionMode:     permMode,
-		CanUseTool:         canUseTool,
-		AgentRunner:        agentRunner,
-		MCPManager:         mcpManager,
-		SkillRegistry:      skillRegistry,
-		WebFetchModel:      e.WebFetchModel,
-		FileStateCache:     cloneFileStateCache(e.ParentFileState),
+		SessionID:              opts.SessionID,
+		ThreadID:               opts.ThreadID,
+		ParentSessionID:        opts.ParentSessionID,
+		ParentThreadID:         opts.ParentThreadID,
+		ParentAgentID:          opts.ParentAgentID,
+		ParentToolUseID:        opts.ToolUseID,
+		CWD:                    cwd,
+		MemoryProjectRoot:      e.MemoryProjectRoot,
+		EnablePersistentMemory: e.EnablePersistentMemory,
+		AgentID:                opts.AgentID,
+		RuntimeState:           e.RuntimeState,
+		CustomSystemPrompt:     systemPrompt,
+		MaxTurns:               maxTurns,
+		ChatModel:              chatModel,
+		Model:                  modelName,
+		ToolRegistry:           e.ToolRegistry,
+		Tools:                  scopedTools,
+		ToolSelection:          e.ToolSelection,
+		SimpleTools:            e.SimpleTools,
+		HookExecutor:           hookExec,
+		QueueManager:           queueMgr,
+		PermissionMode:         permMode,
+		CanUseTool:             canUseTool,
+		AgentRunner:            agentRunner,
+		MCPManager:             mcpManager,
+		SkillRegistry:          skillRegistry,
+		WebFetchModel:          e.WebFetchModel,
+		FileStateCache:         cloneFileStateCache(e.ParentFileState),
 	}
 
 	// Create an isolated query engine for this sub-agent execution.
