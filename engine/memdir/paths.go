@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 var (
@@ -133,17 +134,32 @@ func HasAutoMemPathOverride() bool {
 
 // GetAgentMemoryDir returns the agent memory directory for a given agent type and scope.
 func GetAgentMemoryDir(agentType string, scope AgentMemoryScope) string {
+	return GetAgentMemoryDirForProject(agentType, scope, GetProjectRoot())
+}
+
+// GetAgentMemoryDirForProject resolves agent memory without relying on process
+// CWD, allowing parent and worktree child engines to share one stable root.
+func GetAgentMemoryDirForProject(agentType string, scope AgentMemoryScope, projectRoot string) string {
 	dirName := sanitizeAgentType(agentType)
+	root := GetAgentMemoryRootForProject(scope, projectRoot)
+	if root == "" {
+		root = GetAgentMemoryRootForProject(ScopeUser, projectRoot)
+	}
+	return filepath.Join(root, dirName) + string(filepath.Separator)
+}
+
+// GetAgentMemoryRootForProject returns the unsuffixed root for one persistence
+// scope, used by snapshot containment checks.
+func GetAgentMemoryRootForProject(scope AgentMemoryScope, projectRoot string) string {
 	switch scope {
 	case ScopeProject:
-		cwd, _ := os.Getwd()
-		return filepath.Join(cwd, ".eino-agent", "agent-memory", dirName) + string(filepath.Separator)
+		return filepath.Join(resolveProjectRoot(projectRoot), ".eino-agent", "agent-memory")
 	case ScopeLocal:
-		return getLocalAgentMemoryDir(dirName)
+		return getLocalAgentMemoryRootForProject(projectRoot)
 	case ScopeUser:
-		return filepath.Join(GetMemoryBaseDir(), "agent-memory", dirName) + string(filepath.Separator)
+		return filepath.Join(GetMemoryBaseDir(), "agent-memory")
 	default:
-		return filepath.Join(GetMemoryBaseDir(), "agent-memory", dirName) + string(filepath.Separator)
+		return ""
 	}
 }
 
@@ -167,20 +183,58 @@ func IsAgentMemoryPath(absolutePath string) bool {
 	return strings.HasPrefix(normalized, filepath.Join(cwd, ".eino-agent", "agent-memory")+string(filepath.Separator))
 }
 
-func getLocalAgentMemoryDir(dirName string) string {
+func getLocalAgentMemoryRootForProject(projectRoot string) string {
 	if dir := os.Getenv("EINO_AGENT_REMOTE_MEMORY_DIR"); dir != "" {
-		root := GetProjectRoot()
-		if root == "" {
-			root, _ = os.Getwd()
-		}
-		return filepath.Join(dir, "projects", sanitizePath(root), "agent-memory-local", dirName) + string(filepath.Separator)
+		root := resolveProjectRoot(projectRoot)
+		return filepath.Join(dir, "projects", sanitizePath(root), "agent-memory-local")
 	}
-	cwd, _ := os.Getwd()
-	return filepath.Join(cwd, ".eino-agent", "agent-memory-local", dirName) + string(filepath.Separator)
+	return filepath.Join(resolveProjectRoot(projectRoot), ".eino-agent", "agent-memory-local")
 }
 
 func sanitizeAgentType(agentType string) string {
-	return strings.ReplaceAll(agentType, ":", "-")
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(agentType) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	value := strings.Trim(b.String(), "-_")
+	if value == "" {
+		return "agent"
+	}
+	return value
+}
+
+// ParseAgentMemoryScope validates a custom-agent memory scope.
+func ParseAgentMemoryScope(raw string) AgentMemoryScope {
+	switch AgentMemoryScope(strings.ToLower(strings.TrimSpace(raw))) {
+	case ScopeUser:
+		return ScopeUser
+	case ScopeProject:
+		return ScopeProject
+	case ScopeLocal:
+		return ScopeLocal
+	default:
+		return ""
+	}
+}
+
+func resolveProjectRoot(root string) string {
+	if strings.TrimSpace(root) != "" {
+		if abs, err := filepath.Abs(root); err == nil {
+			if resolved, resolveErr := filepath.EvalSymlinks(abs); resolveErr == nil {
+				return resolved
+			}
+			return abs
+		}
+		return filepath.Clean(root)
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		return cwd
+	}
+	return os.TempDir()
 }
 
 func sanitizePath(p string) string {

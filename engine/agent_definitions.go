@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/abietic/yhc/engine/memdir"
 	"gopkg.in/yaml.v3"
 )
 
@@ -59,6 +60,7 @@ type customAgentFrontmatter struct {
 	MaxTurns        int             `yaml:"maxTurns"`
 	OmitClaudeMd    *bool           `yaml:"omitClaudeMd"`
 	ReadOnly        *bool           `yaml:"readOnly"`
+	Memory          string          `yaml:"memory"`
 }
 
 // LoadAgentDefinitions returns the active agent definitions for cwd. Definitions
@@ -141,7 +143,15 @@ func parseCustomAgentDefinition(path, source string) (BuiltInAgentDef, error) {
 		return BuiltInAgentDef{}, fmt.Errorf("parse agent %s: maxTurns must be zero (unlimited) or positive", path)
 	}
 
-	readOnly := inferReadOnlyAgent(meta.Tools, meta.DisallowedTools)
+	memoryScope := memdir.ParseAgentMemoryScope(meta.Memory)
+	if strings.TrimSpace(meta.Memory) != "" && memoryScope == "" {
+		return BuiltInAgentDef{}, fmt.Errorf("parse agent %s: unknown memory scope %q", path, meta.Memory)
+	}
+	tools := append([]string(nil), meta.Tools...)
+	if memoryScope != "" && len(tools) > 0 {
+		tools = appendMissingAgentMemoryTools(tools)
+	}
+	readOnly := inferReadOnlyAgent(tools, meta.DisallowedTools)
 	if meta.ReadOnly != nil {
 		readOnly = *meta.ReadOnly
 	}
@@ -157,7 +167,7 @@ func parseCustomAgentDefinition(path, source string) (BuiltInAgentDef, error) {
 	return BuiltInAgentDef{
 		Name:            meta.Name,
 		WhenToUse:       meta.Description,
-		Tools:           append([]string(nil), meta.Tools...),
+		Tools:           tools,
 		DisallowedTools: append([]string(nil), meta.DisallowedTools...),
 		Model:           modelName,
 		PermissionMode:  strings.TrimSpace(meta.PermissionMode),
@@ -167,7 +177,50 @@ func parseCustomAgentDefinition(path, source string) (BuiltInAgentDef, error) {
 		SystemPrompt:    body,
 		Source:          source,
 		FilePath:        path,
+		Memory:          memoryScope,
 	}, nil
+}
+
+func appendMissingAgentMemoryTools(tools []string) []string {
+	seen := make(map[string]struct{}, len(tools)+3)
+	for _, tool := range tools {
+		seen[strings.ToLower(strings.TrimSpace(tool))] = struct{}{}
+	}
+	for _, tool := range []string{"Read", "Edit", "Write"} {
+		if _, ok := seen[strings.ToLower(tool)]; !ok {
+			tools = append(tools, tool)
+		}
+	}
+	return tools
+}
+
+func initializeAgentMemorySnapshots(defs map[string]BuiltInAgentDef, projectRoot string) []error {
+	if !memdir.IsAutoMemoryEnabled() {
+		return nil
+	}
+	names := make([]string, 0, len(defs))
+	for name := range defs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var errs []error
+	for _, name := range names {
+		def := defs[name]
+		if def.Source == agentSourceBuiltIn || def.Memory != memdir.ScopeUser {
+			continue
+		}
+		status := memdir.CheckAgentMemorySnapshot(def.Name, def.Memory, projectRoot)
+		switch status.Action {
+		case memdir.AgentSnapshotInitialize:
+			if err := memdir.InitializeAgentMemoryFromSnapshot(def.Name, def.Memory, projectRoot, status.SnapshotTimestamp); err != nil {
+				errs = append(errs, fmt.Errorf("initialize memory snapshot for agent %s: %w", def.Name, err))
+			}
+		case memdir.AgentSnapshotPromptUpdate:
+			def.PendingSnapshotUpdate = &AgentSnapshotUpdate{SnapshotTimestamp: status.SnapshotTimestamp}
+			defs[name] = def
+		}
+	}
+	return errs
 }
 
 func splitAgentFrontmatter(content string) (string, string, error) {

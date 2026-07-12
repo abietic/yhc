@@ -45,6 +45,34 @@ func BuildUnifiedMemoryPrompt(projectRoot string) (string, error) {
 	return strings.Join(sections, "\n\n"), nil
 }
 
+// BuildAgentMemoryPrompt assembles one custom agent's scoped policy and
+// independently bounded MEMORY.md index.
+func BuildAgentMemoryPrompt(agentType string, scope AgentMemoryScope, projectRoot string) (string, error) {
+	if !IsAutoMemoryEnabled() || ParseAgentMemoryScope(string(scope)) == "" {
+		return "", nil
+	}
+	dir := GetAgentMemoryDirForProject(agentType, scope, projectRoot)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("creating agent memory directory: %w", err)
+	}
+	scopeGuidance := map[AgentMemoryScope]string{
+		ScopeUser:    "Keep learnings general because user-scope memory applies across projects.",
+		ScopeProject: "Tailor project-scope memory to this project; it may be shared through version control.",
+		ScopeLocal:   "Tailor local-scope memory to this project and machine; it is not intended for version control.",
+	}[scope]
+	policy := fmt.Sprintf(`# Persistent Agent Memory
+
+Agent %q has %s-scope persistent memory at %s. The directory already exists.
+
+%s Use one topic Markdown file per durable learning and maintain concise one-line pointers in MEMORY.md. Verify stale facts against current project state before acting on them.`, agentType, scope, dir, scopeGuidance)
+	return policy + "\n\n" + formatMemoryIndex(
+		"Agent memory index",
+		filepath.Join(dir, EntrypointName),
+		fmt.Sprintf("persistent %s-scope memory for agent %s", scope, agentType),
+		false,
+	), nil
+}
+
 func buildMemoryPolicy(privateDir, teamDir string, teamEnabled bool) string {
 	var b strings.Builder
 	b.WriteString("# Persistent Memory\n\n")

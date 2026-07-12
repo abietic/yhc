@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/memdir"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/queue"
@@ -57,6 +59,8 @@ type SubAgentExecutor struct {
 	MCPManager    *tools.MCPToolManager
 	SkillRegistry *skills.SkillRegistry
 	WebFetchModel model.BaseChatModel
+
+	agentDefinitionsMu sync.RWMutex
 }
 
 // NewSubAgentExecutor creates a SubAgentExecutor with the given dependencies.
@@ -152,6 +156,16 @@ type BuiltInAgentDef struct {
 	Source string
 	// FilePath is the source markdown path for custom definitions.
 	FilePath string
+	// Memory enables persistent custom-agent memory in one validated scope.
+	Memory memdir.AgentMemoryScope
+	// PendingSnapshotUpdate never overwrites local memory implicitly.
+	PendingSnapshotUpdate *AgentSnapshotUpdate
+}
+
+// AgentSnapshotUpdate describes a newer project seed awaiting a keep/replace
+// decision from an interactive caller.
+type AgentSnapshotUpdate struct {
+	SnapshotTimestamp string
 }
 
 // BuiltInAgentDefs maps agent type names to their definitions.
@@ -587,10 +601,8 @@ func (e *SubAgentExecutor) buildSystemPrompt(agentType, suffix, cwd string, tool
 	}
 
 	// Check if this agent type should skip CLAUDE.md injection.
-	omitClaudeMd := false
-	if def, ok := e.lookupAgentDefinition(agentType); ok {
-		omitClaudeMd = def.OmitClaudeMd
-	}
+	def, hasDef := e.lookupAgentDefinition(agentType)
+	omitClaudeMd := hasDef && def.OmitClaudeMd
 
 	var base string
 	if omitClaudeMd {
@@ -602,6 +614,11 @@ func (e *SubAgentExecutor) buildSystemPrompt(agentType, suffix, cwd string, tool
 
 	if suffix != "" {
 		base += "\n\n" + suffix
+	}
+	if hasDef && def.Memory != "" && e.EnablePersistentMemory {
+		if memoryPrompt, err := memdir.BuildAgentMemoryPrompt(def.Name, def.Memory, e.MemoryProjectRoot); err == nil && strings.TrimSpace(memoryPrompt) != "" {
+			base += "\n\n" + memoryPrompt
+		}
 	}
 	return base
 }
@@ -647,6 +664,12 @@ func (e *SubAgentExecutor) defaultMaxTurns(agentType string) int {
 }
 
 func (e *SubAgentExecutor) lookupAgentDefinition(agentType string) (BuiltInAgentDef, bool) {
+	e.agentDefinitionsMu.RLock()
+	defer e.agentDefinitionsMu.RUnlock()
+	return e.lookupAgentDefinitionLocked(agentType)
+}
+
+func (e *SubAgentExecutor) lookupAgentDefinitionLocked(agentType string) (BuiltInAgentDef, bool) {
 	defs := e.AgentDefinitions
 	if len(defs) == 0 {
 		defs = BuiltInAgentDefs
@@ -660,6 +683,88 @@ func (e *SubAgentExecutor) lookupAgentDefinition(agentType string) (BuiltInAgent
 		}
 	}
 	return BuiltInAgentDef{}, false
+}
+
+// InitializeAgentMemorySnapshots seeds empty user-scope memories and records
+// newer project snapshots as pending updates.
+func (e *SubAgentExecutor) InitializeAgentMemorySnapshots() []error {
+	if e == nil || !e.EnablePersistentMemory {
+		return nil
+	}
+	e.agentDefinitionsMu.Lock()
+	defer e.agentDefinitionsMu.Unlock()
+	return initializeAgentMemorySnapshots(e.AgentDefinitions, e.MemoryProjectRoot)
+}
+
+// AgentSnapshotResolution is an explicit non-merge decision for a pending
+// project snapshot.
+type AgentSnapshotResolution string
+
+const (
+	AgentSnapshotKeep    AgentSnapshotResolution = "keep"
+	AgentSnapshotReplace AgentSnapshotResolution = "replace"
+)
+
+// ResolveAgentMemorySnapshot applies one explicit keep/replace decision and
+// clears pending metadata only after durable success.
+func (e *SubAgentExecutor) ResolveAgentMemorySnapshot(agentType string, resolution AgentSnapshotResolution) error {
+	if e == nil {
+		return fmt.Errorf("subagent executor is unavailable")
+	}
+	e.agentDefinitionsMu.Lock()
+	defer e.agentDefinitionsMu.Unlock()
+	name, def, ok := e.agentDefinitionEntryLocked(agentType)
+	if !ok || def.Memory == "" {
+		return fmt.Errorf("agent %q has no persistent memory", agentType)
+	}
+	if def.PendingSnapshotUpdate == nil {
+		return fmt.Errorf("agent %q has no pending memory snapshot", agentType)
+	}
+	timestamp := def.PendingSnapshotUpdate.SnapshotTimestamp
+	var err error
+	switch resolution {
+	case AgentSnapshotKeep:
+		err = memdir.MarkAgentMemorySnapshotSynced(def.Name, def.Memory, e.MemoryProjectRoot, timestamp)
+	case AgentSnapshotReplace:
+		err = memdir.ReplaceAgentMemoryFromSnapshot(def.Name, def.Memory, e.MemoryProjectRoot, timestamp)
+	default:
+		return fmt.Errorf("unknown agent snapshot resolution %q", resolution)
+	}
+	if err != nil {
+		return err
+	}
+	def.PendingSnapshotUpdate = nil
+	e.AgentDefinitions[name] = def
+	return nil
+}
+
+// PendingAgentMemorySnapshots returns a defensive snapshot keyed by custom
+// agent name for TUI, ACP, or library presentation.
+func (e *SubAgentExecutor) PendingAgentMemorySnapshots() map[string]AgentSnapshotUpdate {
+	result := make(map[string]AgentSnapshotUpdate)
+	if e == nil {
+		return result
+	}
+	e.agentDefinitionsMu.RLock()
+	defer e.agentDefinitionsMu.RUnlock()
+	for name, def := range e.AgentDefinitions {
+		if def.PendingSnapshotUpdate != nil {
+			result[name] = *def.PendingSnapshotUpdate
+		}
+	}
+	return result
+}
+
+func (e *SubAgentExecutor) agentDefinitionEntryLocked(agentType string) (string, BuiltInAgentDef, bool) {
+	if def, ok := e.AgentDefinitions[agentType]; ok {
+		return agentType, def, true
+	}
+	for name, def := range e.AgentDefinitions {
+		if strings.EqualFold(name, agentType) {
+			return name, def, true
+		}
+	}
+	return "", BuiltInAgentDef{}, false
 }
 
 // parsePermissionMode converts a mode string to a permission.Mode.

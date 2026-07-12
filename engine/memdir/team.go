@@ -92,6 +92,22 @@ func IsSafeAutoMemPathForProject(path, projectRoot string) bool {
 	)
 }
 
+// IsSafeAgentMemoryPathForProject verifies all supported custom-agent memory
+// roots using the same filesystem alias contract.
+func IsSafeAgentMemoryPathForProject(path, projectRoot string) bool {
+	if !IsAutoMemoryEnabled() || strings.TrimSpace(path) == "" {
+		return false
+	}
+	resolution := permission.ResolvePermissionPath(path, projectRoot)
+	for _, scope := range []AgentMemoryScope{ScopeUser, ScopeProject, ScopeLocal} {
+		root := GetAgentMemoryRootForProject(scope, projectRoot)
+		if permission.PermissionPathsWithinRoots(resolution, []string{root}) {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateTeamMemWritePath verifies logical and filesystem-resolved
 // containment, including symlink chains and non-existent tails.
 func ValidateTeamMemWritePath(path string) (string, error) {

@@ -313,6 +313,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		subExec.SkillRegistry = eng.skillRegistry
 		subExec.WebFetchModel = eng.webFetchModel
 		subExec.ParentFileState = eng.fileStateCache
+		_ = subExec.InitializeAgentMemorySnapshots()
 		if config.SubagentModel != nil {
 			subExec.SubagentModel = config.SubagentModel
 		}
@@ -348,6 +349,23 @@ func (e *QueryEngine) SubmitMessage(
 	prompt string,
 ) (<-chan QueryEvent, Terminal) {
 	return e.submitMessage(ctx, prompt, nil, nil)
+}
+
+// PendingAgentMemorySnapshots returns custom-agent seed updates awaiting an
+// explicit keep or replace decision.
+func (e *QueryEngine) PendingAgentMemorySnapshots() map[string]AgentSnapshotUpdate {
+	if e == nil || e.subagentExecutor == nil {
+		return map[string]AgentSnapshotUpdate{}
+	}
+	return e.subagentExecutor.PendingAgentMemorySnapshots()
+}
+
+// ResolveAgentMemorySnapshot applies an explicit pending snapshot decision.
+func (e *QueryEngine) ResolveAgentMemorySnapshot(agentType string, resolution AgentSnapshotResolution) error {
+	if e == nil || e.subagentExecutor == nil {
+		return fmt.Errorf("agent memory snapshots are unavailable")
+	}
+	return e.subagentExecutor.ResolveAgentMemorySnapshot(agentType, resolution)
 }
 
 // UserImage is an immutable image snapshot submitted with a user prompt.
@@ -1464,7 +1482,9 @@ func (e *QueryEngine) memoryPathAllowed(path string) bool {
 	if !e.config.EnablePersistentMemory || strings.TrimSpace(path) == "" {
 		return false
 	}
-	return memdir.IsSafeAutoMemPathForProject(path, e.config.MemoryProjectRoot) || memdir.IsSafeTeamMemPath(path)
+	return memdir.IsSafeAutoMemPathForProject(path, e.config.MemoryProjectRoot) ||
+		memdir.IsSafeTeamMemPath(path) ||
+		memdir.IsSafeAgentMemoryPathForProject(path, e.config.MemoryProjectRoot)
 }
 
 func isMemoryReadTool(toolName string) bool {
