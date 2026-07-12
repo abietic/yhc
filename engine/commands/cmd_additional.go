@@ -1,6 +1,9 @@
 package commands
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // registerAdditionalCommands adds useful commands beyond the core set.
 // Reference: src/commands/ has ~101 command directories; these port useful
@@ -13,6 +16,25 @@ func registerAdditionalCommands(r *Registry) {
 		Execute: func(ctx *CommandContext, args string) (*CommandResult, error) {
 			return &CommandResult{
 				Output: "Plugin management:\n\n  /plugin list           Show installed plugins\n  /plugin install <path> Install from local directory\n  /plugin uninstall <name> Remove a plugin\n\nPlugins extend the agent with skills, hooks, MCP servers, and commands.",
+			}, nil
+		},
+	})
+
+	r.Register(&Command{
+		Name:        "reload-plugins",
+		Description: "Reload plugin commands for the current session",
+		Usage:       "/reload-plugins",
+		Execute: func(ctx *CommandContext, args string) (*CommandResult, error) {
+			reloader, ok := ctx.Engine.(PluginCommandReloader)
+			if !ok || reloader == nil {
+				return nil, fmt.Errorf("plugin reload is unavailable for this runtime")
+			}
+			result, err := reloader.ReloadPluginCommands()
+			if err != nil {
+				return nil, fmt.Errorf("reload plugins: %w", err)
+			}
+			return &CommandResult{
+				Output: fmt.Sprintf("Reloaded: %d plugins, %d commands", result.EnabledPlugins, result.Commands),
 			}, nil
 		},
 	})

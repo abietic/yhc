@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/abietic/yhc/engine/budget"
 	"github.com/abietic/yhc/engine/commands"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/skills"
 )
 
@@ -110,6 +112,46 @@ func (e *QueryEngine) ensureCommandRegistry() *commands.Registry {
 		commands.RegisterDefaults(e.commandRegistry)
 	}
 	return e.commandRegistry
+}
+
+// GetCommandRegistry returns the engine-owned command registry shared by all
+// entrypoint projections for this session.
+func (e *QueryEngine) GetCommandRegistry() *commands.Registry {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.ensureCommandRegistry()
+}
+
+// ReloadPluginCommands rebuilds plugin commands and atomically swaps them into
+// the engine-owned registry. A failed reload leaves the previous snapshot live.
+func (e *QueryEngine) ReloadPluginCommands() (commands.PluginReloadResult, error) {
+	if e == nil {
+		return commands.PluginReloadResult{}, fmt.Errorf("query engine is nil")
+	}
+
+	e.mu.Lock()
+	dirs := append([]string(nil), e.pluginDirs...)
+	registry := e.ensureCommandRegistry()
+	e.mu.Unlock()
+
+	loader := plugins.NewLoader(dirs...)
+	if err := loader.Load(); err != nil {
+		return commands.PluginReloadResult{}, err
+	}
+	pluginCommands, err := loader.Commands()
+	if err != nil {
+		return commands.PluginReloadResult{}, err
+	}
+	if err := registry.ReplacePluginCommands(pluginCommands); err != nil {
+		return commands.PluginReloadResult{}, err
+	}
+	return commands.PluginReloadResult{
+		EnabledPlugins: len(loader.List()),
+		Commands:       len(pluginCommands),
+	}, nil
 }
 
 // GetSkillRegistry returns the skills loaded for this engine.

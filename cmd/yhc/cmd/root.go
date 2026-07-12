@@ -213,8 +213,7 @@ func runPlainREPL(ctx context.Context) error {
 		return err
 	}
 
-	cmdRegistry := commands.NewRegistry()
-	commands.RegisterDefaults(cmdRegistry)
+	cmdRegistry := eng.GetCommandRegistry()
 
 	fmt.Printf("Model: %s:%s\n", provCfg.Provider, provCfg.Model)
 	fmt.Println("Type a prompt or /exit")

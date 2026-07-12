@@ -1,0 +1,121 @@
+package engine
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/abietic/yhc/engine/commands"
+)
+
+func TestQueryEnginePluginCommands(t *testing.T) {
+	pluginRoot := t.TempDir()
+	pluginDir := filepath.Join(pluginRoot, "runtime-plugin")
+	commandDir := filepath.Join(pluginDir, "commands")
+	mustWriteRuntimePluginFile(t, filepath.Join(commandDir, "greet.md"), "startup greeting")
+	mustWriteRuntimePluginFile(t, filepath.Join(commandDir, "obsolete.md"), "obsolete command")
+	mustWriteRuntimePluginFile(t, filepath.Join(pluginDir, "plugin.json"), `{
+		"name": "runtime-plugin",
+		"version": "1.0.0",
+		"commands": [
+			{"name": "greet", "filePath": "commands/greet.md"},
+			{"name": "obsolete", "filePath": "commands/obsolete.md"}
+		]
+	}`)
+
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD:           t.TempDir(),
+		TranscriptDir: t.TempDir(),
+		PluginDirs:    []string{pluginRoot},
+	})
+	t.Cleanup(eng.Close)
+
+	registry := eng.GetCommandRegistry()
+	result, err := registry.Dispatch(
+		&commands.CommandContext{CWD: eng.config.CWD, Engine: eng},
+		"/runtime-plugin:greet target.go",
+	)
+	if err != nil {
+		t.Fatalf("dispatch startup plugin command: %v", err)
+	}
+	if result.Action != commands.ActionPrompt {
+		t.Fatalf("startup command action = %q, want %q", result.Action, commands.ActionPrompt)
+	}
+	if result.Output != "startup greeting\n\nArguments: target.go" {
+		t.Fatalf("startup command output = %q", result.Output)
+	}
+	if result.Data["plugin"] != "runtime-plugin" || result.Data["command"] != "greet" {
+		t.Fatalf("startup command metadata = %#v", result.Data)
+	}
+	if registry.Get("runtime-plugin:obsolete") == nil {
+		t.Fatal("startup did not load the obsolete command")
+	}
+
+	mustWriteRuntimePluginFile(t, filepath.Join(commandDir, "greet.md"), "updated greeting")
+	mustWriteRuntimePluginFile(t, filepath.Join(pluginDir, "plugin.json"), `{
+		"name": "runtime-plugin",
+		"version": "1.0.0",
+		"commands": [
+			{"name": "greet", "filePath": "commands/greet.md"}
+		]
+	}`)
+
+	events, _ := eng.SubmitMessage(context.Background(), "/reload-plugins")
+	var reloadOutput string
+	for evt := range events {
+		if evt.Type == EventTerminal && evt.Message != nil {
+			reloadOutput = evt.Message.Content
+		}
+	}
+	if reloadOutput != "Reloaded: 1 plugins, 1 commands" {
+		t.Fatalf("reload command output = %q", reloadOutput)
+	}
+	if eng.GetCommandRegistry() != registry {
+		t.Fatal("reload replaced the engine-owned registry pointer")
+	}
+	updated, err := registry.Dispatch(&commands.CommandContext{Engine: eng}, "/runtime-plugin:greet")
+	if err != nil {
+		t.Fatalf("dispatch updated plugin command: %v", err)
+	}
+	if updated.Output != "updated greeting" {
+		t.Fatalf("updated command output = %q", updated.Output)
+	}
+	if registry.Get("runtime-plugin:obsolete") != nil {
+		t.Fatal("successful reload retained a removed plugin command")
+	}
+	if _, err := registry.Dispatch(&commands.CommandContext{Engine: eng}, "/runtime-plugin:obsolete"); err == nil {
+		t.Fatal("removed plugin command still dispatches")
+	}
+
+	mustWriteRuntimePluginFile(t, filepath.Join(pluginDir, "plugin.json"), `{
+		"name": "runtime-plugin",
+		"version": "1.0.0",
+		"commands": [
+			{"name": "greet", "filePath": "commands/missing.md"}
+		]
+	}`)
+	if _, err := eng.ReloadPluginCommands(); err == nil {
+		t.Fatal("reload with a missing command markdown file succeeded")
+	}
+	if eng.GetCommandRegistry() != registry {
+		t.Fatal("failed reload replaced the engine-owned registry pointer")
+	}
+	rolledBack, err := registry.Dispatch(&commands.CommandContext{Engine: eng}, "/runtime-plugin:greet")
+	if err != nil {
+		t.Fatalf("dispatch command after failed reload: %v", err)
+	}
+	if rolledBack.Output != "updated greeting" {
+		t.Fatalf("failed reload changed the live snapshot, output = %q", rolledBack.Output)
+	}
+}
+
+func mustWriteRuntimePluginFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("create plugin fixture directory: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write plugin fixture %s: %v", path, err)
+	}
+}

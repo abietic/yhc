@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/abietic/yhc/engine/commands"
@@ -82,6 +84,7 @@ type PluginManifest struct {
 // Loader discovers and loads plugins from configured directories.
 type Loader struct {
 	dirs    []string
+	mu      sync.RWMutex
 	plugins map[string]*Plugin
 }
 
@@ -108,10 +111,14 @@ func DefaultPluginDirs(configDir, cwd string) []string {
 
 // Load discovers and loads all plugins from configured directories.
 func (l *Loader) Load() error {
+	next := make(map[string]*Plugin)
 	for _, dir := range l.dirs {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			continue
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("plugins: read directory %s: %w", dir, err)
 		}
 		for _, entry := range entries {
 			if !entry.IsDir() {
@@ -120,11 +127,14 @@ func (l *Loader) Load() error {
 			pluginDir := filepath.Join(dir, entry.Name())
 			plugin, err := l.loadPlugin(pluginDir)
 			if err != nil {
-				continue
+				return fmt.Errorf("plugins: load %s: %w", pluginDir, err)
 			}
-			l.plugins[pluginKey(plugin.Name)] = plugin
+			next[pluginKey(plugin.Name)] = plugin
 		}
 	}
+	l.mu.Lock()
+	l.plugins = next
+	l.mu.Unlock()
 	return nil
 }
 
@@ -159,21 +169,30 @@ func (l *Loader) loadPlugin(dir string) (*Plugin, error) {
 
 // Get returns a plugin by name.
 func (l *Loader) Get(name string) (*Plugin, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	p, ok := l.plugins[pluginKey(name)]
 	return p, ok
 }
 
 // List returns all loaded plugins.
 func (l *Loader) List() []*Plugin {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	result := make([]*Plugin, 0, len(l.plugins))
 	for _, p := range l.plugins {
 		result = append(result, p)
 	}
+	sort.Slice(result, func(i, j int) bool {
+		return pluginKey(result[i].Name) < pluginKey(result[j].Name)
+	})
 	return result
 }
 
 // Enable enables a plugin by name.
 func (l *Loader) Enable(name string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if p, ok := l.plugins[pluginKey(name)]; ok {
 		p.Enabled = true
 		return true
@@ -183,6 +202,8 @@ func (l *Loader) Enable(name string) bool {
 
 // Disable disables a plugin by name.
 func (l *Loader) Disable(name string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if p, ok := l.plugins[pluginKey(name)]; ok {
 		p.Enabled = false
 		return true
@@ -218,7 +239,7 @@ func (l *Loader) RegisterSkills(registry *skills.SkillRegistry) error {
 	if l == nil || registry == nil {
 		return nil
 	}
-	for _, plugin := range l.plugins {
+	for _, plugin := range l.List() {
 		if plugin == nil || !plugin.Enabled {
 			continue
 		}
@@ -283,7 +304,7 @@ func (l *Loader) RegisterShellHooks(config *hooks.ShellHookConfig) error {
 	if l == nil || config == nil {
 		return nil
 	}
-	for _, plugin := range l.plugins {
+	for _, plugin := range l.List() {
 		if plugin == nil || !plugin.Enabled {
 			continue
 		}
@@ -355,7 +376,7 @@ func (l *Loader) RegisterMCPServers(cfg *mcp.MCPConfig) error {
 	if cfg.Servers == nil {
 		cfg.Servers = make(map[string]*mcp.MCPServerConfig)
 	}
-	for _, plugin := range l.plugins {
+	for _, plugin := range l.List() {
 		if plugin == nil || !plugin.Enabled {
 			continue
 		}
@@ -412,21 +433,38 @@ func (l *Loader) RegisterCommands(registry *commands.Registry) error {
 	if l == nil || registry == nil {
 		return nil
 	}
-	for _, plugin := range l.plugins {
+	pluginCommands, err := l.Commands()
+	if err != nil {
+		return err
+	}
+	return registry.ReplacePluginCommands(pluginCommands)
+}
+
+// Commands builds a deterministic snapshot of enabled plugin commands.
+func (l *Loader) Commands() ([]*commands.Command, error) {
+	if l == nil {
+		return nil, nil
+	}
+	var result []*commands.Command
+	for _, plugin := range l.List() {
 		if plugin == nil || !plugin.Enabled {
 			continue
 		}
-		for _, pluginCommand := range plugin.Commands {
+		pluginCommands := append([]PluginCommand(nil), plugin.Commands...)
+		sort.SliceStable(pluginCommands, func(i, j int) bool {
+			return strings.ToLower(pluginCommands[i].Name) < strings.ToLower(pluginCommands[j].Name)
+		})
+		for _, pluginCommand := range pluginCommands {
 			cmd, err := pluginCommandToCommand(plugin, pluginCommand)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if cmd != nil {
-				registry.Register(cmd)
+				result = append(result, cmd)
 			}
 		}
 	}
-	return nil
+	return result, nil
 }
 
 func pluginCommandToCommand(plugin *Plugin, pluginCommand PluginCommand) (*commands.Command, error) {
@@ -456,7 +494,7 @@ func pluginCommandToCommand(plugin *Plugin, pluginCommand PluginCommand) (*comma
 	if description == "" {
 		description = "Plugin command from " + plugin.Name
 	}
-	qualifiedName := plugin.Name + ":" + name
+	qualifiedName := pluginKey(plugin.Name) + ":" + strings.ToLower(name)
 	return &commands.Command{
 		Name:        qualifiedName,
 		Description: description,

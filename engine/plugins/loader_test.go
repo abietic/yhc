@@ -109,10 +109,9 @@ func TestLoaderPrecedenceUsesLaterDirectories(t *testing.T) {
 	}
 }
 
-func TestLoaderSkipsInvalidAndNonDirectoryEntries(t *testing.T) {
+func TestLoaderRejectsInvalidPluginAndPreservesPreviousSnapshot(t *testing.T) {
 	root := t.TempDir()
 	writePluginManifest(t, filepath.Join(root, "valid"), `{"name":"valid","version":"1.0.0"}`)
-	writePluginManifest(t, filepath.Join(root, "invalid-json"), `{not-json`)
 	if err := os.WriteFile(filepath.Join(root, "not-a-dir"), []byte("ignored"), 0o644); err != nil {
 		t.Fatalf("write file entry: %v", err)
 		return
@@ -120,12 +119,21 @@ func TestLoaderSkipsInvalidAndNonDirectoryEntries(t *testing.T) {
 
 	loader := NewLoader(root, filepath.Join(root, "missing"))
 	if err := loader.Load(); err != nil {
-		t.Fatalf("Load should ignore invalid/missing plugin dirs, got: %v", err)
+		t.Fatalf("initial Load failed: %v", err)
 		return
 	}
 	plugins := loader.List()
 	if len(plugins) != 1 || plugins[0].Name != "valid" {
 		t.Fatalf("expected only valid plugin to load, got %#v", plugins)
+	}
+
+	writePluginManifest(t, filepath.Join(root, "invalid-json"), `{not-json`)
+	if err := loader.Load(); err == nil || !strings.Contains(err.Error(), "invalid character") {
+		t.Fatalf("Load should reject an invalid discovered plugin, got: %v", err)
+	}
+	plugins = loader.List()
+	if len(plugins) != 1 || plugins[0].Name != "valid" {
+		t.Fatalf("failed reload changed the previous snapshot: %#v", plugins)
 	}
 }
 

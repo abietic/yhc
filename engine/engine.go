@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/engine/session"
@@ -46,6 +48,7 @@ type QueryEngine struct {
 	contentReplacementState     *ContentReplacementState
 	fileStateCache              *FileStateCache
 	commandRegistry             *commands.Registry
+	pluginDirs                  []string
 	skillRegistry               *skills.SkillRegistry
 	approvalTracker             *permission.ApprovalTracker
 	permissionRules             *permission.RulesEngine
@@ -113,6 +116,7 @@ type QueryEngineConfig struct {
 	AgentID              string // non-empty when this engine is running a local/background sub-agent
 	RuntimeState         *RuntimeStateStore
 	AdditionalDirs       []string // extra working directories added via /add-dir
+	PluginDirs           []string // explicit plugin roots; defaults to user and project plugin directories
 	WorktreePath         string
 	WorktreeBranch       string
 }
@@ -214,6 +218,15 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		}
 	}
 	eng.ensureCommandRegistry()
+	eng.pluginDirs = append([]string(nil), config.PluginDirs...)
+	if len(eng.pluginDirs) == 0 {
+		eng.pluginDirs = plugins.DefaultPluginDirs(enginecfg.UserConfigDir(), config.CWD)
+		projectPluginDir := filepath.Join(config.CWD, ".claude", "plugins")
+		if !slices.Contains(eng.pluginDirs, projectPluginDir) {
+			eng.pluginDirs = append(eng.pluginDirs, projectPluginDir)
+		}
+	}
+	_, _ = eng.ReloadPluginCommands()
 
 	// Initialize MCP servers: load config, connect, and register tools.
 	// This wires MCP tools into the tool registry so they appear as first-class

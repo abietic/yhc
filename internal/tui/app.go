@@ -394,6 +394,7 @@ func (a *App) SetProgram(p *tea.Program) {
 func (a *App) SetEngine(eng *engine.QueryEngine) {
 	a.engine = eng
 	if eng != nil {
+		a.commandRegistry = eng.GetCommandRegistry()
 		a.rebindLeaderThreadView(eng.ThreadID())
 	}
 	a.bindTaskAgentSnapshotProvider()
