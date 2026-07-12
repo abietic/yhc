@@ -707,18 +707,19 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId) (*engine.QueryEngine, e
 	}
 
 	engineCfg := engine.QueryEngineConfig{
-		CWD:                cwd,
-		CustomSystemPrompt: systemPrompt,
-		MaxTurns:           maxTurns,
-		ChatModel:          chatModel,
-		ToolRegistry:       reg,
-		ToolSelection:      toolSelection,
-		SimpleTools:        a.config.SimpleTools,
-		Model:              modelName,
-		FallbackModel:      fallbackModel,
-		PermissionMode:     permMode,
-		HookExecutor:       hooks.NewExecutor(),
-		QueueManager:       queue.NewManager(),
+		CWD:                       cwd,
+		CustomSystemPrompt:        systemPrompt,
+		MaxTurns:                  maxTurns,
+		ChatModel:                 chatModel,
+		ToolRegistry:              reg,
+		ToolSelection:             toolSelection,
+		SimpleTools:               a.config.SimpleTools,
+		Model:                     modelName,
+		FallbackModel:             fallbackModel,
+		PermissionMode:            permMode,
+		HookExecutor:              hooks.NewExecutor(),
+		QueueManager:              queue.NewManager(),
+		EnableLongSessionServices: true,
 	}
 
 	// Wire permission handling
@@ -1106,20 +1107,21 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
 
 	engineCfg := engine.QueryEngineConfig{
-		SessionID:          sessionID,
-		TranscriptDir:      transcriptDir,
-		CWD:                cwd,
-		CustomSystemPrompt: systemPrompt,
-		MaxTurns:           maxTurns,
-		ChatModel:          chatModel,
-		ToolRegistry:       reg,
-		ToolSelection:      toolSelection,
-		SimpleTools:        a.config.SimpleTools,
-		Model:              modelName,
-		FallbackModel:      fallbackModel,
-		PermissionMode:     permMode,
-		HookExecutor:       hooks.NewExecutor(),
-		QueueManager:       queue.NewManager(),
+		SessionID:                 sessionID,
+		TranscriptDir:             transcriptDir,
+		CWD:                       cwd,
+		CustomSystemPrompt:        systemPrompt,
+		MaxTurns:                  maxTurns,
+		ChatModel:                 chatModel,
+		ToolRegistry:              reg,
+		ToolSelection:             toolSelection,
+		SimpleTools:               a.config.SimpleTools,
+		Model:                     modelName,
+		FallbackModel:             fallbackModel,
+		PermissionMode:            permMode,
+		HookExecutor:              hooks.NewExecutor(),
+		QueueManager:              queue.NewManager(),
+		EnableLongSessionServices: true,
 	}
 
 	// Wire permission handling

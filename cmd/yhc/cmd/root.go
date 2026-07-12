@@ -120,6 +120,7 @@ func runTUI(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	engineCfg.EnableLongSessionServices = true
 	terminalCaps := terminalcap.Current(mouseFlag)
 	focusState := terminalcap.NewFocusState(terminalCaps.FocusReporting)
 	if engineCfg.NotifyManager != nil {
@@ -185,6 +186,7 @@ func runPlainREPL(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	engineCfg.EnableLongSessionServices = true
 
 	// Install a simple stdin-based permission callback for interactive use.
 	stdinReader := bufio.NewReader(os.Stdin)

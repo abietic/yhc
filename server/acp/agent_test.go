@@ -533,6 +533,9 @@ func TestACPResumeCommandAcceptsExplicitSessionID(t *testing.T) {
 		return
 	}
 	t.Cleanup(eng.Close)
+	if !eng.LongSessionServicesEnabled() {
+		t.Fatal("ACP interactive engine did not enable long-session services")
+	}
 	events, _ := eng.SubmitMessage(context.Background(), "/resume "+oldSessionID)
 	for range events {
 	}

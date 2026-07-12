@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/abietic/yhc/engine/compact"
 )
 
 func TestSessionMemoryServiceThresholdsAndPersistence(t *testing.T) {
@@ -125,6 +127,111 @@ func TestAutoDreamServiceGatesAndPersists(t *testing.T) {
 	}
 	if string(data) != "consolidated memory" {
 		t.Fatalf("unexpected consolidated memory: %q", string(data))
+	}
+}
+
+func TestAutoDreamUsesPersistentTranscriptEvidenceAcrossRestart(t *testing.T) {
+	transcriptDir := t.TempDir()
+	memoryDir := filepath.Join(transcriptDir, "memory")
+	store := compact.NewMemoryStore(memoryDir, 20)
+	for _, sessionID := range []string{"past-a", "past-b"} {
+		if err := os.WriteFile(filepath.Join(transcriptDir, sessionID+".jsonl"), []byte("transcript"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(transcriptDir, sessionID)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "session-memory-"+sessionID+".md"), []byte("summary "+sessionID), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var calls atomic.Int32
+	modelFn := func(ctx context.Context, systemPrompt string, messages []string) (string, error) {
+		calls.Add(1)
+		if len(messages) != 2 {
+			t.Fatalf("dream summaries = %#v, want two persisted sessions", messages)
+		}
+		return "persistent consolidation", nil
+	}
+	service := newAutoDreamService(modelFn, transcriptDir, memoryDir, "current", store)
+	service.minHoursSince = 24
+	service.minSessions = 2
+	service.scanInterval = 0
+	if err := service.RunIfDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("dream model calls = %d, want 1", calls.Load())
+	}
+
+	restarted := newAutoDreamService(modelFn, transcriptDir, memoryDir, "next", store)
+	restarted.minHoursSince = 24
+	restarted.minSessions = 2
+	if restarted.ShouldDream() {
+		t.Fatal("persisted last-consolidated time should suppress restart bias")
+	}
+	if got := store.GetRelevant("persistent consolidation", 1); len(got) != 1 || got[0].Category != "dream_consolidation" {
+		t.Fatalf("dream result was not stored for later relevance: %#v", got)
+	}
+}
+
+func TestAutoDreamExclusiveLockPreventsDuplicateModelCall(t *testing.T) {
+	transcriptDir := t.TempDir()
+	for _, sessionID := range []string{"past-a", "past-b"} {
+		if err := os.WriteFile(filepath.Join(transcriptDir, sessionID+".jsonl"), []byte("transcript"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(transcriptDir, ".auto-dream.lock"), []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	service := newAutoDreamService(func(context.Context, string, []string) (string, error) {
+		calls.Add(1)
+		return "unexpected", nil
+	}, transcriptDir, filepath.Join(transcriptDir, "memory"), "current", nil)
+	service.minSessions = 2
+	service.scanInterval = 0
+	if err := service.RunIfDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("exclusive lock allowed %d duplicate dream calls", calls.Load())
+	}
+}
+
+func TestBackgroundServicesShutdownCancelsAndJoinsMemoryUpdate(t *testing.T) {
+	started := make(chan struct{})
+	finished := make(chan struct{})
+	service := NewBackgroundServices(BackgroundServicesConfig{
+		ModelFn: func(ctx context.Context, _ string, _ []string) (string, error) {
+			close(started)
+			<-ctx.Done()
+			close(finished)
+			return "", ctx.Err()
+		},
+		MemoryDir: t.TempDir(), SessionID: "session",
+	})
+	service.Start()
+	for range 5 {
+		service.RecordToolCall([]string{"message"})
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("session-memory update did not start at threshold")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := service.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown did not join owned work: %v", err)
+	}
+	select {
+	case <-finished:
+	default:
+		t.Fatal("shutdown returned before model worker observed cancellation")
 	}
 }
 

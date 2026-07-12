@@ -2,8 +2,13 @@ package services
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -57,6 +62,12 @@ func (r *TipRegistry) AllTips() []*Tip {
 	for _, t := range r.tips {
 		result = append(result, t)
 	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Priority != result[j].Priority {
+			return result[i].Priority < result[j].Priority
+		}
+		return result[i].ID < result[j].ID
+	})
 	return result
 }
 
@@ -64,22 +75,91 @@ func (r *TipRegistry) AllTips() []*Tip {
 //
 // Reference: src/services/tips/tipHistory.ts
 type TipHistory struct {
-	shown map[string]int
+	mu       sync.Mutex
+	session  int
+	shown    map[string]tipHistoryEntry
+	filePath string
+}
+
+type tipHistoryEntry struct {
+	Count       int `json:"count"`
+	LastSession int `json:"last_session"`
+}
+
+type tipHistoryState struct {
+	Session int                        `json:"session"`
+	Shown   map[string]tipHistoryEntry `json:"shown"`
 }
 
 // NewTipHistory creates an empty history.
 func NewTipHistory() *TipHistory {
-	return &TipHistory{shown: make(map[string]int)}
+	return &TipHistory{session: 1, shown: make(map[string]tipHistoryEntry)}
+}
+
+// NewPersistentTipHistory advances one project-local session and preserves
+// which tip was least recently shown across process restarts.
+func NewPersistentTipHistory(path string) (*TipHistory, error) {
+	history := &TipHistory{filePath: path, shown: make(map[string]tipHistoryEntry)}
+	data, err := os.ReadFile(path)
+	if err == nil {
+		var state tipHistoryState
+		if json.Unmarshal(data, &state) == nil {
+			history.session = state.Session
+			if state.Shown != nil {
+				history.shown = state.Shown
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	history.session++
+	if err := history.saveLocked(); err != nil {
+		return nil, err
+	}
+	return history, nil
 }
 
 // MarkShown records that a tip was shown.
 func (h *TipHistory) MarkShown(tipID string) {
-	h.shown[tipID]++
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	entry := h.shown[tipID]
+	entry.Count++
+	entry.LastSession = h.session
+	h.shown[tipID] = entry
+	_ = h.saveLocked()
 }
 
 // TimesShown returns how many times a tip has been shown.
 func (h *TipHistory) TimesShown(tipID string) int {
-	return h.shown[tipID]
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.shown[tipID].Count
+}
+
+// SessionsSinceLastShown returns the rotation age for a tip.
+func (h *TipHistory) SessionsSinceLastShown(tipID string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	entry, ok := h.shown[tipID]
+	if !ok {
+		return int(^uint(0) >> 1)
+	}
+	return h.session - entry.LastSession
+}
+
+func (h *TipHistory) saveLocked() error {
+	if h.filePath == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(h.filePath), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(tipHistoryState{Session: h.session, Shown: h.shown}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(h.filePath, data, 0o644)
 }
 
 // TipScheduler determines which tip to show next.
@@ -88,22 +168,26 @@ func (h *TipHistory) TimesShown(tipID string) int {
 type TipScheduler struct {
 	registry *TipRegistry
 	history  *TipHistory
-	maxShows int
 }
 
-// NewTipScheduler creates a scheduler with default max-shows of 3.
+// NewTipScheduler creates a least-shown, least-recently-shown scheduler.
 func NewTipScheduler(registry *TipRegistry, history *TipHistory) *TipScheduler {
-	return &TipScheduler{registry: registry, history: history, maxShows: 3}
+	return &TipScheduler{registry: registry, history: history}
 }
 
 // NextTip returns the next tip to show, or nil if none are due.
 func (s *TipScheduler) NextTip() *Tip {
 	var best *Tip
 	for _, tip := range s.registry.AllTips() {
-		if s.history.TimesShown(tip.ID) >= s.maxShows {
+		if best == nil {
+			best = tip
 			continue
 		}
-		if best == nil || tip.Priority < best.Priority {
+		shown, bestShown := s.history.TimesShown(tip.ID), s.history.TimesShown(best.ID)
+		age, bestAge := s.history.SessionsSinceLastShown(tip.ID), s.history.SessionsSinceLastShown(best.ID)
+		if shown < bestShown ||
+			(shown == bestShown && age > bestAge) ||
+			(shown == bestShown && age == bestAge && tip.Priority < best.Priority) {
 			best = tip
 		}
 	}

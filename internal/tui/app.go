@@ -197,15 +197,17 @@ type App struct {
 	costDialogShown bool
 
 	// Mascot animation
-	mascotAnim      *MascotAnimator
-	fullscreen      bool
-	mouseEnabled    bool
-	selection       *Selection
-	reducedMotion   bool
-	terminalCaps    terminalcap.Capabilities
-	focusState      *terminalcap.FocusState
-	welcomeGreeting string
-	welcomeTip      string
+	mascotAnim            *MascotAnimator
+	fullscreen            bool
+	mouseEnabled          bool
+	selection             *Selection
+	reducedMotion         bool
+	terminalCaps          terminalcap.Capabilities
+	focusState            *terminalcap.FocusState
+	welcomeGreeting       string
+	welcomeTip            string
+	welcomeTipHistoryPath string
+	welcomeTipPinned      bool
 
 	// Bypass permissions confirmation dialog
 	bypassConfirmIdx int // 0 = "Yes, I accept", 1 = "No, go back"
@@ -355,6 +357,9 @@ func New(cfg Config) *App {
 	// Show first-run guidance if this is a new installation.
 	if state := onboarding.CheckOnboardingNeeded(); state.IsFirstRun {
 		app.welcomeTip = "First run! Key commands: /help, /model, /mode. Configure API key in env or config."
+		app.welcomeTipPinned = true
+	} else {
+		app.rotateWelcomeTip()
 	}
 
 	if cfg.Engine != nil {
@@ -403,6 +408,7 @@ func (a *App) SetEngine(eng *engine.QueryEngine) {
 	if eng != nil {
 		a.permMode = eng.PermissionMode()
 	}
+	a.rotateWelcomeTip()
 }
 
 func (a *App) bindTaskAgentSnapshotProvider() {

@@ -50,12 +50,12 @@ func (p *MemoryPrefetch) Start(messages []*schema.Message) {
 		if p.store == nil {
 			return
 		}
+		if err := p.store.Load(); err != nil {
+			return
+		}
 
-		// Load from disk if not already loaded.
-		_ = p.store.Load()
-
-		// Get recent entries, capped by token budget.
-		entries := p.store.GetRecent(50) // get up to 50 recent entries
+		query := latestUserQuery(messages)
+		entries := p.store.GetRelevant(query, 50)
 		if len(entries) == 0 {
 			return
 		}
@@ -66,8 +66,7 @@ func (p *MemoryPrefetch) Start(messages []*schema.Message) {
 		sb.WriteString("[Session Memory — context from previous interactions:]\n\n")
 		used := sb.Len()
 
-		for i := len(entries) - 1; i >= 0; i-- {
-			entry := entries[i]
+		for _, entry := range entries {
 			line := fmt.Sprintf("- [%s] %s\n", entry.Category, entry.Content)
 			if used+len(line) > charBudget {
 				break
@@ -94,6 +93,16 @@ func (p *MemoryPrefetch) Start(messages []*schema.Message) {
 		}
 		p.mu.Unlock()
 	}()
+}
+
+func latestUserQuery(messages []*schema.Message) string {
+	for index := len(messages) - 1; index >= 0; index-- {
+		message := messages[index]
+		if message != nil && message.Role == schema.User && strings.TrimSpace(message.Content) != "" {
+			return message.Content
+		}
+	}
+	return ""
 }
 
 // Collect returns prefetched results. Blocks until prefetch completes.

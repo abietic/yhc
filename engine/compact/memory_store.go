@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -31,7 +33,9 @@ type memoryFileEntry struct {
 type MemoryStore struct {
 	entries    []MemoryEntry
 	filePath   string
+	lockPath   string
 	maxEntries int
+	loaded     bool
 	mu         sync.RWMutex
 }
 
@@ -40,6 +44,7 @@ func NewMemoryStore(sessionDir string, maxEntries int) *MemoryStore {
 	return &MemoryStore{
 		entries:    make([]MemoryEntry, 0),
 		filePath:   filepath.Join(sessionDir, "memory.json"),
+		lockPath:   filepath.Join(sessionDir, ".memory.lock"),
 		maxEntries: maxEntries,
 	}
 }
@@ -49,6 +54,14 @@ func NewMemoryStore(sessionDir string, maxEntries int) *MemoryStore {
 func (s *MemoryStore) Add(entry MemoryEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.acquireFileLock()
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := s.loadLocked(); err != nil {
+		return err
+	}
 
 	s.entries = append(s.entries, entry)
 
@@ -60,16 +73,51 @@ func (s *MemoryStore) Add(entry MemoryEntry) error {
 	return s.saveLocked()
 }
 
+// AddAll adds memory entries and persists them in one write.
+func (s *MemoryStore) AddAll(entries []MemoryEntry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	release, err := s.acquireFileLock()
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := s.loadLocked(); err != nil {
+		return err
+	}
+	s.entries = append(s.entries, entries...)
+	if s.maxEntries > 0 && len(s.entries) > s.maxEntries {
+		s.entries = s.entries[len(s.entries)-s.maxEntries:]
+	}
+	return s.saveLocked()
+}
+
 // Load reads memory entries from the JSON file on disk.
 // If the file does not exist, this is a no-op (starts with empty entries).
 func (s *MemoryStore) Load() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, err := os.Stat(s.filePath); os.IsNotExist(err) {
+		s.entries = nil
+		s.loaded = true
+		return nil
+	}
+	release, err := s.acquireFileLock()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return s.loadLocked()
+}
 
+func (s *MemoryStore) loadLocked() error {
 	data, err := os.ReadFile(s.filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			// No file yet — start empty
+			s.loaded = true
 			return nil
 		}
 		return fmt.Errorf("reading memory file: %w", err)
@@ -89,15 +137,56 @@ func (s *MemoryStore) Load() error {
 			CreatedAt: fe.CreatedAt,
 		})
 	}
+	s.loaded = true
 
 	return nil
 }
 
+func (s *MemoryStore) ensureLoadedLocked() error {
+	if s.loaded {
+		return nil
+	}
+	return s.loadLocked()
+}
+
+func (s *MemoryStore) acquireFileLock() (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(s.lockPath), 0o755); err != nil {
+		return func() {}, fmt.Errorf("creating memory lock directory: %w", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		file, err := os.OpenFile(s.lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, _ = fmt.Fprintf(file, "%d", os.Getpid())
+			_ = file.Close()
+			return func() { _ = os.Remove(s.lockPath) }, nil
+		}
+		if !os.IsExist(err) {
+			return func() {}, fmt.Errorf("acquiring memory lock: %w", err)
+		}
+		if info, statErr := os.Stat(s.lockPath); statErr == nil && time.Since(info.ModTime()) > 10*time.Second {
+			_ = os.Remove(s.lockPath)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return func() {}, fmt.Errorf("acquiring memory lock: timed out")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // Save persists the current entries to disk in JSON format.
 func (s *MemoryStore) Save() error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	release, err := s.acquireFileLock()
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := s.ensureLoadedLocked(); err != nil {
+		return err
+	}
 	return s.saveLocked()
 }
 
@@ -188,6 +277,95 @@ func (s *MemoryStore) Search(query string) []MemoryEntry {
 	}
 
 	return results
+}
+
+// GetRelevant ranks memories against a query, then uses recency as a stable
+// fallback and tie-breaker. Relevant older entries therefore outrank recent
+// unrelated entries without making empty-query retrieval nondeterministic.
+func (s *MemoryStore) GetRelevant(query string, limit int) []MemoryEntry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if limit <= 0 || len(s.entries) == 0 {
+		return nil
+	}
+	type rankedEntry struct {
+		entry MemoryEntry
+		score int
+		index int
+	}
+	query = strings.TrimSpace(strings.ToLower(query))
+	terms := memoryQueryTerms(query)
+	ranked := make([]rankedEntry, 0, len(s.entries))
+	for index, entry := range s.entries {
+		content := strings.ToLower(entry.Content)
+		metadata := strings.ToLower(entry.Category + " " + entry.Source)
+		score := 0
+		if query != "" && strings.Contains(content, query) {
+			score += 1000
+		}
+		for _, term := range terms {
+			if strings.Contains(content, term) {
+				score += 100
+			} else if strings.Contains(metadata, term) {
+				score += 40
+			}
+		}
+		ranked = append(ranked, rankedEntry{entry: entry, score: score, index: index})
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		if ranked[i].score != ranked[j].score {
+			return ranked[i].score > ranked[j].score
+		}
+		if !ranked[i].entry.CreatedAt.Equal(ranked[j].entry.CreatedAt) {
+			return ranked[i].entry.CreatedAt.After(ranked[j].entry.CreatedAt)
+		}
+		return ranked[i].index > ranked[j].index
+	})
+	if limit > len(ranked) {
+		limit = len(ranked)
+	}
+	result := make([]MemoryEntry, limit)
+	for index := range limit {
+		result[index] = ranked[index].entry
+	}
+	return result
+}
+
+func memoryQueryTerms(query string) []string {
+	parts := strings.FieldsFunc(query, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	seen := make(map[string]struct{}, len(parts))
+	terms := make([]string, 0, len(parts))
+	add := func(term string) {
+		term = strings.TrimSpace(term)
+		if term == "" {
+			return
+		}
+		if _, ok := seen[term]; ok {
+			return
+		}
+		seen[term] = struct{}{}
+		terms = append(terms, term)
+	}
+	for _, part := range parts {
+		add(part)
+		runes := []rune(part)
+		containsCJK := false
+		for _, r := range runes {
+			if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) {
+				containsCJK = true
+				break
+			}
+		}
+		if containsCJK {
+			for index := 0; index+1 < len(runes); index++ {
+				add(string(runes[index : index+2]))
+			}
+		}
+	}
+	return terms
 }
 
 // Prune removes entries older than maxAge from the store.

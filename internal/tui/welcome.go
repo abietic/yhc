@@ -10,6 +10,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	xansi "github.com/charmbracelet/x/ansi"
+
+	"github.com/abietic/yhc/engine/services"
 )
 
 var welcomeGreetings = []string{
@@ -23,6 +25,27 @@ var welcomeTips = []string{
 	"Press ? for keybinding help",
 	"Use ! to run a shell command",
 	"Use /mode to change permission mode",
+}
+
+func (a *App) rotateWelcomeTip() {
+	if a == nil || a.engine == nil || a.welcomeTipPinned || !a.engine.LongSessionServicesEnabled() {
+		return
+	}
+	path := filepath.Join(a.engine.GetTranscriptDir(), "tip-history.json")
+	if path == a.welcomeTipHistoryPath {
+		return
+	}
+	history, err := services.NewPersistentTipHistory(path)
+	if err != nil {
+		return
+	}
+	tip := services.NewTipScheduler(services.NewTipRegistry(), history).NextTip()
+	if tip == nil {
+		return
+	}
+	history.MarkShown(tip.ID)
+	a.welcomeTip = tip.Content
+	a.welcomeTipHistoryPath = path
 }
 
 func getVersion() string {

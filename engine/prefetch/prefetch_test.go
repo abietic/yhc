@@ -178,6 +178,51 @@ func TestMemoryPrefetchCollectsRecentEntriesWithMetadata(t *testing.T) {
 	}
 }
 
+func TestMemoryPrefetchRanksLatestUserQueryBeforeRecency(t *testing.T) {
+	dir := t.TempDir()
+	store := compact.NewMemoryStore(dir, 10)
+	now := time.Now()
+	for _, entry := range []compact.MemoryEntry{
+		{Category: "architecture", Content: "parser recovery uses bounded retries", CreatedAt: now.Add(-24 * time.Hour)},
+		{Category: "recent", Content: "updated button colors", CreatedAt: now},
+	} {
+		if err := store.Add(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	p := NewMemoryPrefetch(store, 100)
+	p.Start([]*schema.Message{
+		{Role: schema.User, Content: "button colors"},
+		{Role: schema.Assistant, Content: "done"},
+		{Role: schema.User, Content: "fix parser recovery"},
+	})
+	result := p.Collect()
+	if len(result) != 1 {
+		t.Fatalf("expected one memory attachment, got %#v", result)
+	}
+	content := result[0].Content
+	relevant := strings.Index(content, "parser recovery")
+	unrelated := strings.Index(content, "button colors")
+	if relevant < 0 || unrelated < 0 || relevant > unrelated {
+		t.Fatalf("older relevant memory should precede recent unrelated memory:\n%s", content)
+	}
+}
+
+func TestMemoryPrefetchWithoutUserQueryFallsBackToRecency(t *testing.T) {
+	store := compact.NewMemoryStore(t.TempDir(), 10)
+	now := time.Now()
+	_ = store.Add(compact.MemoryEntry{Category: "old", Content: "older", CreatedAt: now.Add(-time.Hour)})
+	_ = store.Add(compact.MemoryEntry{Category: "new", Content: "newer", CreatedAt: now})
+
+	p := NewMemoryPrefetch(store, 100)
+	p.Start([]*schema.Message{{Role: schema.Assistant, Content: "no user query"}})
+	content := p.Collect()[0].Content
+	if strings.Index(content, "newer") > strings.Index(content, "older") {
+		t.Fatalf("empty query should use newest-first fallback:\n%s", content)
+	}
+}
+
 func TestMemoryPrefetchNilEmptyBudgetAndZeroValue(t *testing.T) {
 	if got := (&MemoryPrefetch{}).Collect(); got != nil {
 		t.Fatalf("zero-value collect should be nil, got %#v", got)

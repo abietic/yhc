@@ -69,6 +69,7 @@ type QueryEngine struct {
 	sessionState                *session.StateMachine
 	activityTracker             *session.ActivityTracker
 	backgroundServices          *services.BackgroundServices
+	memoryStore                 *compact.MemoryStore
 	agentRunner                 *tools.AgentRunner
 	mcpManager                  *tools.MCPToolManager
 	webFetchModel               model.BaseChatModel
@@ -87,45 +88,46 @@ type QueryEngine struct {
 
 // QueryEngineConfig holds configuration for the QueryEngine.
 type QueryEngineConfig struct {
-	SessionID            string
-	ThreadID             string
-	ParentSessionID      string
-	ParentThreadID       string
-	ParentAgentID        string
-	ParentToolUseID      string
-	TranscriptDir        string
-	SessionCatalogPath   string
-	CWD                  string
-	Tools                []*schema.ToolInfo
-	ToolRegistry         *tools.Registry
-	ToolSelection        *tools.ToolSelection
-	SimpleTools          bool
-	ChatModel            model.BaseChatModel
-	CustomSystemPrompt   string
-	AppendSystemPrompt   string
-	Model                string
-	FallbackModel        string
-	MaxTurns             int
-	MaxBudgetUSD         float64
-	TaskBudget           *TaskBudget
-	TokenBudgetTracker   *budget.TokenBudget
-	JSONSchema           map[string]any
-	Clock                func() time.Time
-	CanUseTool           CanUseToolFn
-	PermissionMode       permission.Mode
-	HookExecutor         *hooks.Executor
-	SummaryModel         model.BaseChatModel         // small/fast model for tool use summaries
-	SubagentModel        model.BaseChatModel         // smaller model for read-only sub-agents (explore, plan)
-	EmitToolUseSummaries bool                        // feature gate for tool use summary generation
-	QueueManager         *queue.Manager              // external queue for inter-turn command injection
-	NotifyManager        *notify.NotificationManager // notification dispatcher
-	SkillRegistry        *skills.SkillRegistry
-	AgentID              string // non-empty when this engine is running a local/background sub-agent
-	RuntimeState         *RuntimeStateStore
-	AdditionalDirs       []string // extra working directories added via /add-dir
-	PluginDirs           []string // explicit plugin roots; defaults to user and project plugin directories
-	WorktreePath         string
-	WorktreeBranch       string
+	SessionID                 string
+	ThreadID                  string
+	ParentSessionID           string
+	ParentThreadID            string
+	ParentAgentID             string
+	ParentToolUseID           string
+	TranscriptDir             string
+	SessionCatalogPath        string
+	CWD                       string
+	Tools                     []*schema.ToolInfo
+	ToolRegistry              *tools.Registry
+	ToolSelection             *tools.ToolSelection
+	SimpleTools               bool
+	ChatModel                 model.BaseChatModel
+	CustomSystemPrompt        string
+	AppendSystemPrompt        string
+	Model                     string
+	FallbackModel             string
+	MaxTurns                  int
+	MaxBudgetUSD              float64
+	TaskBudget                *TaskBudget
+	TokenBudgetTracker        *budget.TokenBudget
+	JSONSchema                map[string]any
+	Clock                     func() time.Time
+	CanUseTool                CanUseToolFn
+	PermissionMode            permission.Mode
+	HookExecutor              *hooks.Executor
+	SummaryModel              model.BaseChatModel         // small/fast model for tool use summaries
+	SubagentModel             model.BaseChatModel         // smaller model for read-only sub-agents (explore, plan)
+	EmitToolUseSummaries      bool                        // feature gate for tool use summary generation
+	QueueManager              *queue.Manager              // external queue for inter-turn command injection
+	NotifyManager             *notify.NotificationManager // notification dispatcher
+	SkillRegistry             *skills.SkillRegistry
+	AgentID                   string // non-empty when this engine is running a local/background sub-agent
+	RuntimeState              *RuntimeStateStore
+	AdditionalDirs            []string // extra working directories added via /add-dir
+	PluginDirs                []string // explicit plugin roots; defaults to user and project plugin directories
+	WorktreePath              string
+	WorktreeBranch            string
+	EnableLongSessionServices bool // interactive main-thread memory, extraction, and auto-dream
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -158,6 +160,13 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	if runtimeState == nil {
 		runtimeState = NewRuntimeStateStore()
 	}
+	memoryDir := filepath.Join(config.TranscriptDir, config.SessionID)
+	memoryLimit := 100
+	if config.EnableLongSessionServices {
+		memoryDir = filepath.Join(config.TranscriptDir, "memory")
+		memoryLimit = 500
+	}
+	memoryStore := compact.NewMemoryStore(memoryDir, memoryLimit)
 	eng := &QueryEngine{
 		config:                  config,
 		messages:                make([]*schema.Message, 0),
@@ -177,6 +186,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		runtimeSequences:        make(map[string]uint64),
 		sessionState:            session.NewStateMachine(),
 		activityTracker:         session.NewActivityTracker(),
+		memoryStore:             memoryStore,
 		sessionStartedAt:        clock().UTC(),
 		sessionGitBranch:        detectSessionGitBranch(config.CWD),
 		sessionStatus:           "idle",
@@ -331,52 +341,11 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 			return result.Result, nil
 		}
 
-		// Wire LLM-powered memory extraction and storage as one callback pair.
-		hooks.SetMemoryHooks(func(ctx context.Context, prompt string) (string, error) {
-			msgs := []*schema.Message{
-				{Role: schema.User, Content: prompt},
-			}
-			resp, err := config.ChatModel.Generate(ctx, msgs)
-			if err != nil {
-				return "", err
-			}
-			if resp == nil {
-				return "", fmt.Errorf("memory extraction model returned nil response")
-			}
-			return resp.Content, nil
-		}, func(sessionID string, entries []hooks.MemoryEntry) {
-			store := compact.NewMemoryStore(filepath.Join(config.TranscriptDir, sessionID), 100)
-			for _, entry := range entries {
-				_ = store.Add(compact.MemoryEntry{
-					Content:   entry.Content,
-					Category:  "llm_extraction",
-					Source:    entry.Source,
-					CreatedAt: entry.Timestamp,
-				})
-			}
-		})
 	}
 
 	// Start background services (session memory, auto-dream).
-	if config.ChatModel != nil {
-		eng.backgroundServices = services.NewBackgroundServices(services.BackgroundServicesConfig{
-			ModelFn: func(ctx context.Context, systemPrompt string, messages []string) (string, error) {
-				msgs := []*schema.Message{{Role: schema.System, Content: systemPrompt}}
-				for _, m := range messages {
-					msgs = append(msgs, &schema.Message{Role: schema.User, Content: m})
-				}
-				resp, err := config.ChatModel.Generate(ctx, msgs)
-				if err != nil {
-					return "", err
-				}
-				if resp == nil {
-					return "", nil
-				}
-				return resp.Content, nil
-			},
-			MemoryDir: filepath.Join(config.TranscriptDir, config.SessionID),
-			SessionID: config.SessionID,
-		})
+	if config.ChatModel != nil && config.AgentID == "" && config.EnableLongSessionServices {
+		eng.backgroundServices = newEngineBackgroundServices(config.ChatModel, config.TranscriptDir, config.SessionID, eng.memoryStore)
 		eng.backgroundServices.Start()
 	}
 	return eng
@@ -732,7 +701,7 @@ func (e *QueryEngine) submitMessage(
 			HookExecutor:             e.config.HookExecutor,
 			PermissionPrompter:       e.permissionPrompter,
 			ResultStorage:            e.resultStorage,
-			MemoryStore:              compact.NewMemoryStore(filepath.Join(e.config.TranscriptDir, e.config.SessionID), 100),
+			MemoryStore:              e.memoryStore,
 			AgentPendingMessageDrainer: func(agentID string) []tools.MessagePayload {
 				if e.agentRunner == nil || agentID == "" {
 					return nil
@@ -778,6 +747,9 @@ func (e *QueryEngine) submitMessage(
 			}
 
 			history.Observe(evt)
+			if evt.Type == EventToolResult && e.backgroundServices != nil {
+				e.backgroundServices.RecordToolCall(backgroundMessageStrings(history.Messages()))
+			}
 			if evt.Type == EventCompactBoundary {
 				compactBoundaryCheckpointPending = true
 			} else if shouldCheckpointTranscript(evt) {
@@ -813,19 +785,19 @@ func (e *QueryEngine) submitMessage(
 		if result, err := hooks.RunStopHooks(queryCtx, stopHookCtx); err == nil && result != nil {
 			// Persist extracted memories.
 			if len(result.MemoryEntries) > 0 {
-				memStore := compact.NewMemoryStore(
-					filepath.Join(e.config.TranscriptDir, e.config.SessionID), 100,
-				)
+				entries := make([]compact.MemoryEntry, 0, len(result.MemoryEntries))
 				for _, entry := range result.MemoryEntries {
-					_ = memStore.Add(compact.MemoryEntry{
+					entries = append(entries, compact.MemoryEntry{
 						Content:   entry.Content,
 						Source:    entry.Source,
 						CreatedAt: entry.Timestamp,
 					})
 				}
-				// Auto-dream if conversation was long enough.
-				hooks.TriggerAutoDream(stopHookCtx, memStore)
+				_ = e.memoryStore.AddAll(entries)
 			}
+		}
+		if e.backgroundServices != nil {
+			e.backgroundServices.RecordTurn(backgroundMessageStrings(finalMessages))
 		}
 
 		// Emit terminal as the final event so callers can observe why the loop ended.
@@ -915,6 +887,11 @@ func (e *QueryEngine) Close() {
 		return
 	}
 	e.closeOnce.Do(func() {
+		if e.backgroundServices != nil {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = e.backgroundServices.Shutdown(shutdownCtx)
+			cancel()
+		}
 		e.asyncHookMu.Lock()
 		e.asyncHookClosed = true
 		close(e.asyncHookDone)
@@ -934,9 +911,6 @@ func (e *QueryEngine) Close() {
 		}
 		if e.settingsWatcher != nil {
 			e.settingsWatcher.Stop()
-		}
-		if e.backgroundServices != nil {
-			e.backgroundServices.Stop()
 		}
 	})
 }
@@ -1001,11 +975,96 @@ func mapTerminalToStopReason(reason TerminalReason) hooks.StopReason {
 // in the slice, or "" if none exists.
 func lastAssistantContent(msgs []*schema.Message) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == schema.Assistant && msgs[i].Content != "" {
+		if msgs[i] != nil && msgs[i].Role == schema.Assistant && msgs[i].Content != "" {
 			return msgs[i].Content
 		}
 	}
 	return ""
+}
+
+func backgroundMessageStrings(messages []*schema.Message) []string {
+	const maxMessages = 80
+	if len(messages) > maxMessages {
+		messages = messages[len(messages)-maxMessages:]
+	}
+	result := make([]string, 0, len(messages))
+	for _, message := range messages {
+		if message == nil {
+			continue
+		}
+		content := strings.TrimSpace(message.Content)
+		if content == "" && len(message.ToolCalls) > 0 {
+			names := make([]string, 0, len(message.ToolCalls))
+			for _, call := range message.ToolCalls {
+				if call.Function.Name != "" {
+					names = append(names, call.Function.Name)
+				}
+			}
+			content = "tools: " + strings.Join(names, ", ")
+		}
+		if content == "" {
+			continue
+		}
+		if len(content) > 2000 {
+			content = content[:2000] + "..."
+		}
+		result = append(result, string(message.Role)+": "+content)
+	}
+	return result
+}
+
+func newEngineBackgroundServices(chatModel model.BaseChatModel, transcriptDir, sessionID string, store *compact.MemoryStore) *services.BackgroundServices {
+	return services.NewBackgroundServices(services.BackgroundServicesConfig{
+		ModelFn: func(ctx context.Context, systemPrompt string, messages []string) (string, error) {
+			modelMessages := []*schema.Message{{Role: schema.System, Content: systemPrompt}}
+			for _, message := range messages {
+				modelMessages = append(modelMessages, &schema.Message{Role: schema.User, Content: message})
+			}
+			response, err := chatModel.Generate(ctx, modelMessages)
+			if err != nil {
+				return "", err
+			}
+			if response == nil {
+				return "", nil
+			}
+			return response.Content, nil
+		},
+		MemoryDir: filepath.Join(transcriptDir, sessionID), TranscriptDir: transcriptDir,
+		SessionID: sessionID, MemoryStore: store,
+	})
+}
+
+func (e *QueryEngine) rebindLongSessionServices() {
+	e.mu.Lock()
+	oldServices := e.backgroundServices
+	e.backgroundServices = nil
+	transcriptDir := e.config.TranscriptDir
+	sessionID := e.config.SessionID
+	enabled := e.config.EnableLongSessionServices && e.config.AgentID == "" && e.config.ChatModel != nil
+	chatModel := e.config.ChatModel
+	e.mu.Unlock()
+
+	if oldServices != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = oldServices.Shutdown(ctx)
+		cancel()
+	}
+	memoryDir := filepath.Join(transcriptDir, sessionID)
+	memoryLimit := 100
+	if enabled {
+		memoryDir = filepath.Join(transcriptDir, "memory")
+		memoryLimit = 500
+	}
+	store := compact.NewMemoryStore(memoryDir, memoryLimit)
+	var background *services.BackgroundServices
+	if enabled {
+		background = newEngineBackgroundServices(chatModel, transcriptDir, sessionID, store)
+		background.Start()
+	}
+	e.mu.Lock()
+	e.memoryStore = store
+	e.backgroundServices = background
+	e.mu.Unlock()
 }
 
 // GetMessages returns the full conversation history.
@@ -1841,6 +1900,7 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 	}
 	e.transcript = recorder
 	e.mu.Unlock()
+	e.rebindLongSessionServices()
 
 	e.reloadResumedExecutionContext(ctx, restoreContext.cwd)
 	restoredAgents, agentWarnings := e.restoreSessionAgents(resumed.SessionID, resumed.Metadata.AgentIDs)
@@ -2049,6 +2109,17 @@ func (e *QueryEngine) GetTranscriptDir() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.config.TranscriptDir
+}
+
+// LongSessionServicesEnabled reports whether this interactive engine owns
+// project memory, extraction, auto-dream, and persisted tip rotation.
+func (e *QueryEngine) LongSessionServicesEnabled() bool {
+	if e == nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.config.EnableLongSessionServices
 }
 
 // GetToolNames returns the names of all registered tools.
