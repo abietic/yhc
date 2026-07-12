@@ -53,15 +53,19 @@ func runHeadless(ctx context.Context, prompt string) error {
 		return err
 	}
 
-	var terminalErr error
 	events, _ := eng.SubmitMessage(ctx, prompt)
+	return consumeHeadlessEvents(os.Stdout, os.Stderr, events)
+}
+
+func consumeHeadlessEvents(stdout, stderr io.Writer, events <-chan engine.QueryEvent) error {
+	var terminalErr error
 	for evt := range events {
 		switch evt.Type {
 		case engine.EventAssistant:
 			if evt.AssistantMessage != nil {
-				fmt.Print(evt.AssistantMessage.Content)
+				fmt.Fprint(stdout, evt.AssistantMessage.Content)
 			} else if evt.Message != nil {
-				fmt.Print(evt.Message.Content)
+				fmt.Fprint(stdout, evt.Message.Content)
 			}
 		case engine.EventToolResult:
 			if evt.ToolResultMessage != nil {
@@ -73,22 +77,22 @@ func runHeadless(ctx context.Context, prompt string) error {
 				if len(content) > 500 {
 					content = content[:500] + "..."
 				}
-				fmt.Fprintf(os.Stderr, "[%s] %s\n", name, content)
+				fmt.Fprintf(stderr, "[%s] %s\n", name, content)
 			}
 		case engine.EventCompactBoundary:
-			fmt.Fprintf(os.Stderr, "--- context compacted ---\n")
+			fmt.Fprintln(stderr, "--- context compacted ---")
 		case engine.EventMaxTurnsReached:
-			fmt.Fprintf(os.Stderr, "[max turns reached]\n")
+			fmt.Fprintln(stderr, "[max turns reached]")
 			terminalErr = errMaxTurnsReached
 		case engine.EventTerminal:
 			if evt.TerminalInfo != nil && evt.TerminalInfo.Err != nil {
-				fmt.Fprintf(os.Stderr, "[error: %v]\n", evt.TerminalInfo.Err)
+				fmt.Fprintf(stderr, "[error: %v]\n", evt.TerminalInfo.Err)
 				terminalErr = evt.TerminalInfo.Err
 			}
 		default:
 			// Skip other events
 		}
 	}
-	fmt.Println() // Final newline
+	fmt.Fprintln(stdout)
 	return terminalErr
 }

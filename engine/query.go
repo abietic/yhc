@@ -734,7 +734,7 @@ func queryLoop(
 					if ptlResult.Continue {
 						yield(QueryEvent{
 							Type:                   EventCompactBoundary,
-							CompactBoundaryMessage: withheldError,
+							CompactBoundaryMessage: newRecoveryBoundaryMessage(withheldError, ptlResult.Reason),
 						})
 						if ptlResult.Reason == "collapse_drain_retry" {
 							state.Messages = ptlResult.Messages
@@ -768,7 +768,7 @@ func queryLoop(
 					if mediaResult.Continue {
 						yield(QueryEvent{
 							Type:                   EventCompactBoundary,
-							CompactBoundaryMessage: withheldError,
+							CompactBoundaryMessage: newRecoveryBoundaryMessage(withheldError, mediaResult.Reason),
 						})
 						state.Messages = mediaResult.Messages
 						state.HasAttemptedReactiveCompact = true
@@ -1116,6 +1116,20 @@ func queryLoop(
 			Transition:                   ContinueNextTurn,
 		}
 	}
+}
+
+func newRecoveryBoundaryMessage(message *schema.Message, reason string) *schema.Message {
+	if message == nil {
+		return nil
+	}
+	cloned := *message
+	cloned.Extra = cloneMessageExtra(message.Extra)
+	if cloned.Extra == nil {
+		cloned.Extra = make(map[string]any)
+	}
+	cloned.Extra["subtype"] = "recovery_boundary"
+	cloned.Extra["recovery_reason"] = reason
+	return &cloned
 }
 
 func getAgentID(ctx *ToolUseContext) string {

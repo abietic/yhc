@@ -1648,6 +1648,17 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			a.chat.AppendCompactBoundary(stats)
 			break
 		}
+		if subtype == "recovery_boundary" {
+			stats := "Recovering context"
+			switch reason, _ := msg.Extra["recovery_reason"].(string); reason {
+			case "collapse_drain_retry":
+				stats = "Context overflow, retrying staged collapse"
+			case "reactive_compact_retry":
+				stats = "Context overflow, compacting history"
+			}
+			a.chat.AppendCompactBoundary(stats)
+			break
+		}
 		if subtype != "compact_boundary" {
 			// Skip summary and preserved-tail boundary events.
 			break
