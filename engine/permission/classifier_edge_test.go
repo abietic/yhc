@@ -43,6 +43,21 @@ func TestParseClassifierResponseEdgeCases(t *testing.T) {
 			msg:  nil,
 			want: ClassifierDeny,
 		},
+		{
+			name: "allow only inside thinking fails closed",
+			msg:  &schema.Message{Role: schema.Assistant, Content: "<thinking><allow/></thinking>"},
+			want: ClassifierDeny,
+		},
+		{
+			name: "thinking block does not override external allow",
+			msg:  &schema.Message{Role: schema.Assistant, Content: "<thinking><block/></thinking><allow/>"},
+			want: ClassifierAllow,
+		},
+		{
+			name: "unterminated thinking fails closed",
+			msg:  &schema.Message{Role: schema.Assistant, Content: "<thinking>maybe <allow/>"},
+			want: ClassifierDeny,
+		},
 	}
 
 	for _, tt := range tests {

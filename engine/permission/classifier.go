@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -259,7 +260,7 @@ func parseClassifierResponse(msg *schema.Message) ClassifierDecision {
 		return ClassifierDeny
 	}
 
-	content := strings.ToLower(strings.TrimSpace(msg.Content))
+	content := strings.ToLower(strings.TrimSpace(stripClassifierThinking(msg.Content)))
 	if content == "" {
 		return ClassifierDeny
 	}
@@ -276,6 +277,12 @@ func parseClassifierResponse(msg *schema.Message) ClassifierDecision {
 		// Ambiguous or missing tags — fail closed
 		return ClassifierDeny
 	}
+}
+
+var classifierThinkingPattern = regexp.MustCompile(`(?is)<thinking>[\s\S]*?</thinking>|<thinking>[\s\S]*$`)
+
+func stripClassifierThinking(content string) string {
+	return classifierThinkingPattern.ReplaceAllString(content, "")
 }
 
 // --- Speculative Bash Classifier ---

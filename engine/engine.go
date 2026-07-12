@@ -1369,6 +1369,42 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 			return true, ""
 		}
 
+		if mode == permission.ModeAuto && e.config.ChatModel != nil && !e.denialTracking.ShouldFallbackToPrompting() {
+			ReportClassifierStatusChecking(ctx, toolName)
+			decision, classifyErr := permission.ClassifyToolUse(ctx, &permission.ClassifierConfig{
+				ChatModel: e.config.ChatModel,
+			}, toolName, input, e.GetMessages())
+			if classifyErr != nil || decision == permission.ClassifierAsk {
+				ReportClassifierStatusCleared(ctx, toolName)
+			} else {
+				result := permission.PermissionResult{
+					ToolName: toolName,
+					Reason:   permission.ReasonClassifier,
+				}
+				switch decision {
+				case permission.ClassifierAllow:
+					result.Decision = permission.DecisionAllow
+					result.Message = "auto classifier approved"
+					ReportClassifierStatusCompleted(ctx, result)
+					e.denialTracking.RecordSuccess()
+					return true, ""
+				case permission.ClassifierDeny:
+					result.Decision = permission.DecisionDeny
+					result.Message = "auto classifier denied"
+					ReportClassifierStatusCompleted(ctx, result)
+					e.denialTracking.RecordDenialWithDetails(toolName, cloneInputMap(input), permission.ReasonClassifier, result.Message)
+					e.mu.Lock()
+					e.permissionDenials = append(e.permissionDenials, permission.Denial{
+						ToolName:  sdkCompatToolName(toolName),
+						ToolUseID: currentToolUseID(ctx),
+						Input:     cloneInputMap(input),
+					})
+					e.mu.Unlock()
+					return false, result.Message
+				}
+			}
+		}
+
 		// Fallback-to-prompting: when auto mode denial thresholds are exceeded,
 		// annotate the context so the inner callback knows to prompt the user
 		// interactively instead of auto-classifying.
