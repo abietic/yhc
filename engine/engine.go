@@ -1297,7 +1297,7 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		}
 		// Explicit rules are evaluated before modes and defaults. A configured
 		// deny or ask must not be bypassed by cwd access or session approvals.
-		if action, matched := e.permissionRulesSnapshot().EvaluateMatch(toolName, input); matched {
+		if action, matched := evaluatePermissionRules(e.permissionRulesSnapshot(), e.config.CWD, toolName, input); matched {
 			switch action {
 			case permission.ActionDeny:
 				return false, "permission rule denied tool use"
@@ -1329,7 +1329,8 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 
 		// The reference grants local filesystem reads and searches inside the
 		// working directory in normal modes. Outside paths still require a prompt.
-		if isWorkingDirectoryRead(e.config.CWD, toolName, input) {
+		workingDirs := e.GetWorkingDirectories()
+		if isAllowedWorkingDirectoryRead(workingDirs, toolName, input) {
 			return true, ""
 		}
 
@@ -1344,7 +1345,7 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		// allowed bash filesystem commands (mkdir, touch, rm, etc.).
 		// Mirrors filesystem.ts:1360-1375 and modeValidation.ts:7-49.
 		if mode == permission.ModeAcceptEdits {
-			if permission.AcceptEditsCheck(toolName, input, e.config.CWD) {
+			if permission.AcceptEditsCheck(toolName, input, e.config.CWD, workingDirs[1:]...) {
 				return true, ""
 			}
 		}
@@ -1356,7 +1357,7 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		// which would silently bypass the classifier).
 		// Mirrors permissions.ts:593-655.
 		if mode == permission.ModeAuto && toolName != "Agent" {
-			if permission.AcceptEditsCheck(toolName, input, e.config.CWD) {
+			if permission.AcceptEditsCheck(toolName, input, e.config.CWD, workingDirs[1:]...) {
 				return true, ""
 			}
 		}

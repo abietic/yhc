@@ -1,7 +1,6 @@
 package permission
 
 import (
-	"path/filepath"
 	"strings"
 )
 
@@ -54,7 +53,7 @@ var FileEditToolNames = map[string]bool{
 // under acceptEdits mode. Returns (true, "") if allowed, (false, "") if
 // the mode does not apply (should fall through to normal permission check).
 // Mirrors filesystem.ts:1360-1375 and modeValidation.ts:7-49.
-func AcceptEditsCheck(toolName string, input map[string]any, cwd string) (allowed bool) {
+func AcceptEditsCheck(toolName string, input map[string]any, cwd string, additionalDirs ...string) (allowed bool) {
 	if cwd == "" {
 		return false
 	}
@@ -65,7 +64,8 @@ func AcceptEditsCheck(toolName string, input map[string]any, cwd string) (allowe
 		if filePath == "" {
 			return false
 		}
-		return isPathInWorkingDir(filePath, cwd)
+		roots := append([]string{cwd}, additionalDirs...)
+		return PermissionPathsWithinRoots(ResolvePermissionPath(filePath, cwd), roots)
 	}
 
 	// Bash tool: auto-allow specific filesystem commands
@@ -83,24 +83,7 @@ func AcceptEditsCheck(toolName string, input map[string]any, cwd string) (allowe
 // isPathInWorkingDir checks if the given path is within the working directory.
 // Mirrors filesystem.ts pathInAllowedWorkingPath.
 func isPathInWorkingDir(path, cwd string) bool {
-	// Resolve to absolute path
-	absPath := path
-	if !filepath.IsAbs(path) {
-		absPath = filepath.Join(cwd, path)
-	}
-	absPath = filepath.Clean(absPath)
-	absCWD := filepath.Clean(cwd)
-
-	// Path must be equal to or under the cwd
-	if absPath == absCWD {
-		return true
-	}
-	// Use separator-terminated prefix to avoid /foo matching /foobar
-	prefix := absCWD
-	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
-		prefix += string(filepath.Separator)
-	}
-	return strings.HasPrefix(absPath, prefix)
+	return PermissionPathsWithinRoots(ResolvePermissionPath(path, cwd), []string{cwd})
 }
 
 // isBashFilesystemCommand checks if a bash command starts with one of the

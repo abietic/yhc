@@ -96,6 +96,119 @@ func TestDefaultModeRejectsSymlinkEscapeFromWorkingDirectory(t *testing.T) {
 	}
 }
 
+func TestResolvedDenyRuleBlocksSymlinkTarget(t *testing.T) {
+	cwd := t.TempDir()
+	outside := filepath.Join(t.TempDir(), `secret.txt`)
+	if err := os.WriteFile(outside, []byte(`secret`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(cwd, `secret.txt`)
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	settingsDir := filepath.Join(cwd, `.claude`)
+	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings := "{\"permissions\":{\"deny\":[\"Read(" + outside + ")\"]}}"
+	if err := os.WriteFile(filepath.Join(settingsDir, `settings.json`), []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	prompted := false
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD: cwd,
+		CanUseTool: func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
+			prompted = true
+			return true, ``
+		},
+	})
+	allowed, _ := eng.wrappedCanUseTool(context.Background(), `Read`, map[string]any{`file_path`: link}, nil)
+	if allowed || prompted {
+		t.Fatal(`deny rule on a resolved target must block without prompting`)
+	}
+}
+
+func TestResolvedAskRulePromptsForSymlinkTarget(t *testing.T) {
+	cwd := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(cwd, "secret.txt")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	settingsDir := filepath.Join(cwd, ".claude")
+	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings := "{\"permissions\":{\"ask\":[\"Read(" + outside + ")\"]}}"
+	if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	prompts := 0
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD: cwd,
+		CanUseTool: func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
+			prompts++
+			return false, "user denied"
+		},
+	})
+	allowed, _ := eng.wrappedCanUseTool(context.Background(), "Read", map[string]any{"file_path": link}, nil)
+	if allowed || prompts != 1 {
+		t.Fatalf("resolved ask rule allowed=%v prompts=%d", allowed, prompts)
+	}
+}
+
+func TestAdditionalWorkingDirectoryAllowsRead(t *testing.T) {
+	cwd := t.TempDir()
+	additional := t.TempDir()
+	file := filepath.Join(additional, `main.go`)
+	if err := os.WriteFile(file, []byte(`package main`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prompted := false
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD:            cwd,
+		AdditionalDirs: []string{additional},
+		CanUseTool: func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
+			prompted = true
+			return false, `prompted`
+		},
+	})
+	allowed, reason := eng.wrappedCanUseTool(context.Background(), `Read`, map[string]any{`file_path`: file}, nil)
+	if !allowed || reason != `` || prompted {
+		t.Fatalf(`additional-directory read allowed=%v reason=%q prompted=%v`, allowed, reason, prompted)
+	}
+}
+
+func TestAcceptEditsPromptsForCreateThroughSymlinkParent(t *testing.T) {
+	cwd := t.TempDir()
+	outside := t.TempDir()
+	linkDir := filepath.Join(cwd, `generated`)
+	if err := os.Symlink(outside, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	prompted := false
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD: cwd,
+		CanUseTool: func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
+			prompted = true
+			return false, `user denied`
+		},
+	})
+	toolCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAcceptEdits}}
+	allowed, _ := eng.wrappedCanUseTool(context.Background(), `Write`, map[string]any{
+		`file_path`: filepath.Join(linkDir, `new.txt`),
+		`content`:   `unsafe`,
+	}, toolCtx)
+	if allowed || !prompted {
+		t.Fatal(`acceptEdits must prompt for a create through an escaping symlink parent`)
+	}
+}
+
 func TestExplicitAskRuleOverridesWorkingDirectoryRead(t *testing.T) {
 	cwd := t.TempDir()
 	settingsDir := filepath.Join(cwd, ".claude")
