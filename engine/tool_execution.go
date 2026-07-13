@@ -41,6 +41,17 @@ func executeToolCall(
 
 	toolName := toolCall.Function.Name
 	toolUseID := toolCall.ID
+	ticket := repeatedToolTicket(toolCall)
+	if ticket == nil && params.repeatedToolGuard != nil {
+		ticket = params.repeatedToolGuard.reserve()
+	}
+	ticketReleased := false
+	defer func() {
+		if ticket != nil && !ticketReleased {
+			ticket.release(false)
+		}
+	}()
+	canonicalToolName := strings.TrimSpace(toolName)
 	input, originalJSON, parseErr := parseToolInput(toolCall.Function.Arguments)
 	if parseErr != nil {
 		return &toolExecutionOutcome{
@@ -59,6 +70,7 @@ func executeToolCall(
 			}
 		}
 		if impl.Info != nil {
+			canonicalToolName = strings.TrimSpace(impl.Info.Name)
 			// Semantic type coercion: fix model sending "true" for bool, "5" for int.
 			// Mirrors TS semanticNumber/semanticBoolean coercion.
 			input = tools.CoerceToolInput(impl.Info, input)
@@ -89,6 +101,77 @@ func executeToolCall(
 							fmt.Sprintf("tool %s is not available in plan mode (it modifies state). Use ExitPlanMode first, then retry.", toolName), true),
 					}
 				}
+			}
+		}
+	}
+
+	if ticket != nil {
+		fingerprint := repeatedToolCallFingerprint(canonicalToolName, input)
+		decision, attempt, err := ticket.await(ctx, fingerprint)
+		if err != nil {
+			// await owns deferred release when cancellation wins before the
+			// predecessor. Do not let the fallback defer bypass that ordering.
+			ticketReleased = true
+			return &toolExecutionOutcome{
+				Result: newToolResultMessage(toolCall, "Repeated identical tool call blocked while waiting for admission: "+err.Error(), true),
+			}
+		}
+		switch decision {
+		case repeatedToolAllow:
+			ticket.release(false)
+			ticketReleased = true
+		case repeatedToolRequestOverride:
+			message := "This is the third consecutive identical tool call. Run this call once, or stop and change strategy."
+			if yieldFn != nil {
+				yieldFn(QueryEvent{
+					Type: EventPermissionRequest,
+					PermissionRequest: &PermissionRequestEvent{
+						ToolName: canonicalToolName, ToolUseID: toolUseID, Message: message,
+						Source: "callback", Kind: "repeated_tool", Attempt: attempt,
+					},
+				})
+			}
+			allowed := false
+			reason := "no interactive one-call override is available"
+			if params.RepeatedToolCallPrompt != nil {
+				allowed, reason = params.RepeatedToolCallPrompt(ctx, canonicalToolName, toolUseID, attempt, toolCtx)
+			}
+			if yieldFn != nil {
+				resolvedMessage := reason
+				if strings.TrimSpace(resolvedMessage) == "" {
+					if allowed {
+						resolvedMessage = "one-call override granted"
+					} else {
+						resolvedMessage = "stop and change strategy"
+					}
+				}
+				resolvedDecision := "deny"
+				if allowed {
+					resolvedDecision = "allow"
+				}
+				yieldFn(QueryEvent{
+					Type: EventPermissionResolved,
+					PermissionResolved: &PermissionResolvedEvent{
+						ToolUseID: toolUseID, Decision: resolvedDecision,
+						Reason: "repeated_tool", Message: resolvedMessage, Kind: "repeated_tool", Attempt: attempt,
+					},
+				})
+			}
+			ticket.release(allowed)
+			ticketReleased = true
+			if !allowed {
+				if strings.TrimSpace(reason) == "" {
+					reason = "user chose to stop and change strategy"
+				}
+				return &toolExecutionOutcome{
+					Result: newToolResultMessage(toolCall, "Repeated identical tool call blocked: "+reason+". Change the tool or its input before retrying.", true),
+				}
+			}
+		case repeatedToolBlock:
+			ticket.release(false)
+			ticketReleased = true
+			return &toolExecutionOutcome{
+				Result: newToolResultMessage(toolCall, "Repeated identical tool call blocked after 3 consecutive attempts. Change the tool or its input before retrying.", true),
 			}
 		}
 	}

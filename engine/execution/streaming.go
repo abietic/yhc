@@ -17,6 +17,10 @@ type StreamingToolExecutorConfig struct {
 	Execute           func(toolCall *schema.ToolCall) *ToolResult
 	IsConcurrencySafe func(toolCall *schema.ToolCall) bool
 	MaxConcurrency    int
+	// PrepareForExecution runs synchronously in model-observation order before
+	// a tool goroutine starts. It may return an execution-only clone carrying
+	// admission metadata; implementations must not block.
+	PrepareForExecution func(toolCall *schema.ToolCall) *schema.ToolCall
 	// GetInterruptBehavior returns "cancel" or "block" for a given tool name.
 	// If nil, all tools default to "cancel" on interrupt (current behavior).
 	GetInterruptBehavior func(toolName string) string
@@ -40,6 +44,7 @@ type StreamingToolExecutor struct {
 	discard        bool
 	execute        func(toolCall *schema.ToolCall) *ToolResult
 	executeWithCtx func(ctx context.Context, toolCall *schema.ToolCall) *ToolResult
+	prepare        func(toolCall *schema.ToolCall) *schema.ToolCall
 	isSafe         func(toolCall *schema.ToolCall) bool
 	maxConcurrency int
 	// bashErrored tracks whether a Bash tool has errored, triggering sibling abort.
@@ -110,6 +115,7 @@ func NewStreamingToolExecutor(configs ...StreamingToolExecutorConfig) *Streaming
 		index:                make(map[string]int),
 		execute:              cfg.Execute,
 		executeWithCtx:       cfg.ExecuteWithContext,
+		prepare:              cfg.PrepareForExecution,
 		isSafe:               cfg.IsConcurrencySafe,
 		maxConcurrency:       maxConcurrency,
 		getInterruptBehavior: cfg.GetInterruptBehavior,
@@ -355,6 +361,11 @@ func (e *StreamingToolExecutor) startToolLocked(tracked *trackedTool) {
 	tracked.Status = toolStatusExecuting
 	toolID := tracked.ID
 	toolCall := cloneToolCall(tracked.ToolCall)
+	if e.prepare != nil {
+		if prepared := e.prepare(toolCall); prepared != nil {
+			toolCall = prepared
+		}
+	}
 
 	// Create a per-tool context derived from the sibling context so that
 	// cancelling siblingCtx propagates to all executing tools.

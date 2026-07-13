@@ -150,3 +150,34 @@ func TestBuildOptionsGeneric(t *testing.T) {
 		t.Fatalf("third option should be Deny, got %d", opts[2].response)
 	}
 }
+
+func TestPermissionDialogRepeatedToolHasOnlyOneCallChoices(t *testing.T) {
+	dialog := NewPermissionDialog(defaultStyles())
+	dialog.ShowRepeatedTool("Bash", "This is a repeated identical tool call.", 3, make(chan PermissionResponse, 1))
+	plain := stripANSIForTest(dialog.Overlay("", 100, 30))
+	for _, expected := range []string{"Repeated tool call", "Run this call once", "Stop and change strategy", "Attempt 3"} {
+		if !strings.Contains(plain, expected) {
+			t.Fatalf("repeated-tool dialog missing %q: %q", expected, plain)
+		}
+	}
+	if strings.Contains(plain, "don't ask again") {
+		t.Fatalf("repeated-tool dialog exposed persistent permission: %q", plain)
+	}
+}
+
+func TestPermissionDialogRepeatedToolRejectsSessionAndAlwaysShortcuts(t *testing.T) {
+	ch := make(chan PermissionResponse, 1)
+	dialog := NewPermissionDialog(defaultStyles())
+	dialog.ShowRepeatedTool("Bash", "repeated", 3, ch)
+	for _, msg := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune{'s'}}, {Type: tea.KeyRunes, Runes: []rune{'A'}}} {
+		done, _ := dialog.HandleKey(msg)
+		if done {
+			t.Fatalf("shortcut %q closed repeated-tool dialog", msg.String())
+		}
+	}
+	select {
+	case response := <-ch:
+		t.Fatalf("repeated-tool shortcut produced response %v", response)
+	default:
+	}
+}

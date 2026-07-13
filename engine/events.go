@@ -322,6 +322,8 @@ type PermissionRequestEvent struct {
 	Input     map[string]any // the tool's input parameters
 	Message   string         // human-readable description of what the tool wants to do
 	Source    string         // callback or prompter; controls UI response routing
+	Kind      string         // permission, question, repeated_tool, or an adapter-specific kind
+	Attempt   int            // repeated identical call attempt, when Kind is repeated_tool
 }
 
 // PermissionResolvedEvent closes a previously emitted permission request.
@@ -332,6 +334,8 @@ type PermissionResolvedEvent struct {
 	Decision  string
 	Reason    string
 	Message   string
+	Kind      string
+	Attempt   int
 }
 
 // HookStatusEvent is emitted when a shell hook with a StatusMessage is executing.

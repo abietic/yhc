@@ -733,6 +733,7 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId) (*engine.QueryEngine, e
 		// Delegate permission requests to the ACP client
 		engineCfg.CanUseTool = a.makeACPCanUseTool(sessionID)
 	}
+	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(sessionID)
 
 	return engine.NewQueryEngine(engineCfg), nil
 }
@@ -800,6 +801,54 @@ func (a *Agent) makeACPCanUseTool(sessionID acpsdk.SessionId) func(ctx context.C
 			}
 		}
 		return false, "user denied permission"
+	}
+}
+
+func (a *Agent) makeACPRepeatedToolCallPrompt(sessionID acpsdk.SessionId) engine.RepeatedToolCallPromptFn {
+	return func(ctx context.Context, toolName, toolUseID string, attempt int, toolCtx *engine.ToolUseContext) (bool, string) {
+		if a.conn == nil {
+			return false, "no ACP connection"
+		}
+		targetSessionID := sessionID
+		if toolCtx != nil && strings.TrimSpace(toolCtx.SessionID) != "" {
+			targetSessionID = acpsdk.SessionId(toolCtx.SessionID)
+		}
+		callID := acpsdk.ToolCallId(toolUseID)
+		if strings.TrimSpace(toolUseID) == "" {
+			callID = acpsdk.ToolCallId(fmt.Sprintf("call_%d", a.callID.Add(1)))
+		}
+		timeout := a.permissionTimeout
+		if timeout == 0 {
+			timeout = PermissionTimeout
+		}
+		promptCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+
+		response, err := a.conn.RequestPermission(promptCtx, acpsdk.RequestPermissionRequest{
+			SessionId: targetSessionID,
+			ToolCall: acpsdk.ToolCallUpdate{
+				ToolCallId: callID,
+				Title:      acpsdk.Ptr(fmt.Sprintf("Repeated tool call (%d): %s", attempt, toolName)),
+			},
+			Options: repeatedToolPermissionOptions(),
+		})
+		if err != nil {
+			if promptCtx.Err() != nil {
+				return false, "repeated tool override request timed out"
+			}
+			return false, fmt.Sprintf("repeated tool override request failed: %v", err)
+		}
+		if response.Outcome.Selected != nil && string(response.Outcome.Selected.OptionId) == "run_once" {
+			return true, "one-call override granted"
+		}
+		return false, "user chose to stop and change strategy"
+	}
+}
+
+func repeatedToolPermissionOptions() []acpsdk.PermissionOption {
+	return []acpsdk.PermissionOption{
+		{Kind: acpsdk.PermissionOptionKindAllowOnce, Name: "Run Once", OptionId: "run_once"},
+		{Kind: acpsdk.PermissionOptionKindRejectOnce, Name: "Stop and Change Strategy", OptionId: "stop"},
 	}
 }
 
@@ -877,6 +926,10 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 		// Permission requests are handled in the CanUseTool callback.
 		// Emit a status event so the client knows a permission is in progress.
 		if evt.PermissionRequest != nil {
+			if evt.PermissionRequest.Kind == "repeated_tool" {
+				return a.streamStatusEvent(ctx, sessionID, "waiting_for_repeated_tool_override",
+					fmt.Sprintf("Repeated tool call (%d): %s", evt.PermissionRequest.Attempt, evt.PermissionRequest.ToolName))
+			}
 			return a.streamStatusEvent(ctx, sessionID, "waiting_for_permission",
 				fmt.Sprintf("Permission needed: %s", evt.PermissionRequest.ToolName))
 		}
@@ -885,6 +938,17 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 		if evt.PermissionResolved != nil {
 			resolved := evt.PermissionResolved
 			decision := strings.TrimSpace(resolved.Decision)
+			if resolved.Kind == "repeated_tool" {
+				status := "repeated_tool_" + decision
+				if decision == "" {
+					status = "repeated_tool_resolved"
+				}
+				message := strings.TrimSpace(resolved.Message)
+				if message == "" {
+					message = "Repeated tool call resolved"
+				}
+				return a.streamStatusEvent(ctx, sessionID, status, message)
+			}
 			status := "permission_resolved"
 			if decision != "" {
 				status = "permission_" + decision
@@ -1154,6 +1218,7 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 	} else {
 		engineCfg.CanUseTool = a.makeACPCanUseTool(acpsdk.SessionId(sessionID))
 	}
+	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(acpsdk.SessionId(sessionID))
 
 	return engine.NewQueryEngine(engineCfg), nil
 }

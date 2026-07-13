@@ -89,6 +89,47 @@ func TestThreadAttentionMergesCanonicalCallbackBeforePresentation(t *testing.T) 
 	}
 }
 
+func TestRepeatedToolAttentionMergesCallbackAndEngineEventByID(t *testing.T) {
+	app := New(Config{Resumed: true})
+	app.rebindLeaderThreadView("leader-thread")
+	app.handleEngineEvent(engine.QueryEvent{Type: engine.EventPermissionRequest, PermissionRequest: &engine.PermissionRequestEvent{
+		ToolName: "Bash", ToolUseID: "repeat-1", Message: "engine repeated call", Source: "callback", Kind: "repeated_tool", Attempt: 3,
+	}})
+	if app.state == StatePermission {
+		t.Fatal("engine event without callback handle presented a dialog")
+	}
+	responseCh := make(chan PermissionResponse, 1)
+	app.enqueueThreadAttention(threadAttentionRequest{
+		ID: "repeat-1", ThreadID: "leader-thread", Kind: threadAttentionRepeatedTool, Tool: "Bash",
+		SessionScope: "This is the third consecutive identical tool call. Run this call once, or stop and change strategy.", Attempt: 3, Source: "callback", responseCh: responseCh,
+	})
+	if app.state != StatePermission || !app.dialog.repeatedTool || len(app.threadAttention.requests) != 1 {
+		t.Fatalf("repeated callback/event did not merge: state=%v repeated=%v requests=%d", app.state, app.dialog.repeatedTool, len(app.threadAttention.requests))
+	}
+	app.resolveThreadAttention("repeat-1", PermissionAllow)
+	if response := <-responseCh; response != PermissionAllow {
+		t.Fatalf("merged repeated-tool response = %v", response)
+	}
+}
+
+func TestRuntimeRepeatedToolAttentionUsesRepeatedToolDialog(t *testing.T) {
+	app := New(Config{Resumed: true})
+	app.rebindLeaderThreadView("leader-thread")
+	app.threadAttentionProvider = func() []engine.RuntimeThreadAttentionSnapshot {
+		return []engine.RuntimeThreadAttentionSnapshot{{ThreadID: "leader-thread", Requests: []engine.RuntimeInteractionSnapshot{{
+			ID: "repeat-runtime", Kind: "repeated_tool", ToolName: "Read", Message: "engine repeated call", Attempt: 3, Source: "runtime",
+			Input: map[string]any{"file_path": "do-not-render-this-input"},
+		}}}}
+	}
+	app.syncRuntimeThreadAttention()
+	if app.state != StatePermission || !app.dialog.repeatedTool || app.dialog.toolInput != "" {
+		t.Fatalf("runtime repeated-tool mapping failed: state=%v repeated=%v input=%q", app.state, app.dialog.repeatedTool, app.dialog.toolInput)
+	}
+	if plain := stripANSIForTest(app.dialog.Overlay("", 100, 30)); strings.Contains(plain, "do-not-render-this-input") {
+		t.Fatalf("repeated-tool dialog rendered raw tool input: %q", plain)
+	}
+}
+
 func TestThreadAttentionCancellationAndCanonicalResolutionDoNotReplay(t *testing.T) {
 	app, _, _ := newThreadNavigationTestApp(t)
 	app.enqueueThreadAttention(threadAttentionRequest{

@@ -37,6 +37,7 @@ func Query(ctx context.Context, params QueryParams, yieldFn func(QueryEvent)) Te
 	if params.MaxTurns != nil && *params.MaxTurns < 0 {
 		panic("engine: MaxTurns must be zero (unlimited) or positive")
 	}
+	params.repeatedToolGuard = newRepeatedToolCallGuard()
 
 	deps := params.Deps
 	defaults := defaultDeps()
@@ -546,6 +547,9 @@ func queryLoop(
 
 				// Process the stream
 				streamingExecutor = execution.NewStreamingToolExecutor(execution.StreamingToolExecutorConfig{
+					PrepareForExecution: func(toolCall *schema.ToolCall) *schema.ToolCall {
+						return reserveRepeatedToolCall(toolCall, params.repeatedToolGuard)
+					},
 					Execute: func(toolCall *schema.ToolCall) *execution.ToolResult {
 						execCtx := ctx
 						if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Ctx != nil {
@@ -881,7 +885,8 @@ func queryLoop(
 			}
 			emitTaskLifecycleEvents(yield, params.TaskLifecycleDrainer)
 		} else {
-			for _, batch := range partitionToolCalls(toolUseBlocks, params.ToolRegistry) {
+			reservedToolCalls := reserveRepeatedToolCalls(toolUseBlocks, params.repeatedToolGuard)
+			for _, batch := range partitionToolCalls(reservedToolCalls, params.ToolRegistry) {
 				// Wire CancellationChain: use chain's root context for batch tool execution.
 				batchCtx := ctx
 				if cancellationChain != nil {
@@ -991,6 +996,9 @@ func queryLoop(
 					PayloadTo:   msg.To,
 				})
 			}
+		}
+		if len(drained) > 0 {
+			params.repeatedToolGuard.reset()
 		}
 		for _, cmd := range drained {
 			// Emit lifecycle started

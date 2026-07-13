@@ -47,6 +47,8 @@ type PermissionDialog struct {
 	toolName     string
 	toolInput    string
 	sessionScope string
+	repeatedTool bool
+	message      string
 	responseCh   chan<- PermissionResponse
 	styles       Styles
 	keyMap       permissionKeyMap
@@ -103,8 +105,32 @@ func (d *PermissionDialog) Show(toolName, toolInput, sessionScope string, respon
 	d.toolName = toolName
 	d.toolInput = toolInput
 	d.sessionScope = sessionScope
+	d.repeatedTool = false
+	d.message = ""
 	d.responseCh = responseCh
 	d.options = buildOptions(toolName, sessionScope)
+	d.selectedIdx = 0
+	d.feedback = ""
+	d.feedbackMode = false
+}
+
+// ShowRepeatedTool displays a one-call override prompt for a repeated identical
+// tool call. Its choices intentionally cannot persist a permission rule.
+func (d *PermissionDialog) ShowRepeatedTool(toolName, message string, attempt int, responseCh chan<- PermissionResponse) {
+	d.visible = true
+	d.toolName = toolName
+	d.toolInput = ""
+	d.sessionScope = ""
+	d.repeatedTool = true
+	d.message = strings.TrimSpace(message)
+	if attempt > 0 {
+		d.message = fmt.Sprintf("Attempt %d: %s", attempt, d.message)
+	}
+	d.responseCh = responseCh
+	d.options = []permOption{
+		{label: "Run this call once", response: PermissionAllow},
+		{label: "Stop and change strategy", response: PermissionDeny},
+	}
 	d.selectedIdx = 0
 	d.feedback = ""
 	d.feedbackMode = false
@@ -178,10 +204,10 @@ func (d *PermissionDialog) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	case key.Matches(msg, d.keyMap.deny):
 		d.respond(PermissionDeny)
 		return true, nil
-	case key.Matches(msg, d.keyMap.allowSession):
+	case !d.repeatedTool && key.Matches(msg, d.keyMap.allowSession):
 		d.respond(PermissionAllowSession)
 		return true, nil
-	case key.Matches(msg, d.keyMap.allowAlways):
+	case !d.repeatedTool && key.Matches(msg, d.keyMap.allowAlways):
 		d.respond(PermissionAllowAlways)
 		return true, nil
 	}
@@ -230,7 +256,11 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 	// Build inline-style permission prompt (reference: top border only, permission color)
 	topBorder := d.styles.DialogTitle.Render(strings.Repeat("─", width))
 
-	title := d.styles.DialogTitle.Render("  " + dialogTitle(d.toolName))
+	titleText := dialogTitle(d.toolName)
+	if d.repeatedTool {
+		titleText = "Repeated tool call"
+	}
+	title := d.styles.DialogTitle.Render("  " + titleText)
 
 	// Tool-specific content display
 	// Reference: BashPermissionRequest shows full command,
@@ -310,6 +340,14 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 // Reference: BashPermissionRequest shows the full command prominently,
 // FileEditPermissionRequest shows file path, etc.
 func (d *PermissionDialog) renderToolContent(width int) []string {
+	if d.repeatedTool {
+		lines := []string{"  " + d.styles.ToolName.Render(d.toolName)}
+		if d.message != "" {
+			lines = append(lines, "    "+d.styles.Subtle.Render(d.message))
+		}
+		return lines
+	}
+
 	var params map[string]any
 	if d.toolInput != "" && d.toolInput != "{}" {
 		_ = json.Unmarshal([]byte(d.toolInput), &params)

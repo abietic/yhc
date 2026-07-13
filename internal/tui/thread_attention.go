@@ -13,9 +13,10 @@ const defaultThreadAttentionLimit = 64
 type threadAttentionKind string
 
 const (
-	threadAttentionPermission threadAttentionKind = "permission"
-	threadAttentionQuestion   threadAttentionKind = "question"
-	threadAttentionPlan       threadAttentionKind = "plan"
+	threadAttentionPermission   threadAttentionKind = "permission"
+	threadAttentionQuestion     threadAttentionKind = "question"
+	threadAttentionPlan         threadAttentionKind = "plan"
+	threadAttentionRepeatedTool threadAttentionKind = "repeated_tool"
 )
 
 type threadAttentionRequest struct {
@@ -27,6 +28,7 @@ type threadAttentionRequest struct {
 	Tool         string
 	Input        string
 	SessionScope string
+	Attempt      int
 	SessionID    string
 	Source       string
 	responseCh   chan<- PermissionResponse
@@ -119,6 +121,9 @@ func mergeThreadAttentionRequest(current *threadAttentionRequest, incoming threa
 	}
 	if incoming.SessionScope != "" {
 		current.SessionScope = incoming.SessionScope
+	}
+	if incoming.Attempt != 0 {
+		current.Attempt = incoming.Attempt
 	}
 	if incoming.SessionID != "" {
 		current.SessionID = incoming.SessionID
@@ -245,6 +250,10 @@ func (a *App) presentNextThreadAttention() tea.Cmd {
 	case threadAttentionPlan:
 		a.planDialog.Show(request.SessionID, request.AgentID, uiResponse)
 		a.pushDialog(StatePlanApproval)
+	case threadAttentionRepeatedTool:
+		a.dialog.ShowRepeatedTool(request.Tool, request.SessionScope, request.Attempt, uiResponse)
+		a.pushDialog(StatePermission)
+		return permissionTimeoutTick()
 	default:
 		a.dialog.Show(request.Tool, request.Input, request.SessionScope, uiResponse)
 		a.pushDialog(StatePermission)
@@ -339,7 +348,9 @@ func (a *App) syncRuntimeThreadAttention() tea.Cmd {
 			}
 			input, _ := jsonPkg.Marshal(interaction.Input)
 			kind := threadAttentionPermission
-			if interaction.Kind == "question" {
+			if interaction.Kind == "repeated_tool" {
+				kind = threadAttentionRepeatedTool
+			} else if interaction.Kind == "question" {
 				kind = threadAttentionQuestion
 			} else if interaction.ToolName == "ExitPlanMode" {
 				kind = threadAttentionPlan
@@ -347,7 +358,7 @@ func (a *App) syncRuntimeThreadAttention() tea.Cmd {
 			a.threadAttention.upsert(threadAttentionRequest{
 				ID: interaction.ID, ThreadID: thread.ThreadID, AgentID: thread.AgentID,
 				OwnerLabel: a.threadAttentionOwnerLabel(thread.ThreadID, thread.AgentID),
-				Kind:       kind, Tool: interaction.ToolName, Input: string(input), SessionScope: interaction.Message,
+				Kind:       kind, Tool: interaction.ToolName, Input: string(input), SessionScope: interaction.Message, Attempt: interaction.Attempt,
 				SessionID: thread.SessionID,
 				Source:    interaction.Source,
 			})

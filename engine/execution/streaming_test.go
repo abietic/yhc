@@ -1,6 +1,8 @@
 package execution
 
 import (
+	"reflect"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -72,6 +74,96 @@ func TestStreamingToolExecutorUpdatesExistingToolCall(t *testing.T) {
 	if exec.tools[0].ToolCall == nil || exec.tools[0].ToolCall.Function.Arguments != `{"command":"pwd"}` {
 		t.Fatalf("expected updated arguments to be preserved, got %#v", exec.tools[0].ToolCall)
 		return
+	}
+}
+
+func TestStreamingToolExecutorPreparesCallsInModelOrder(t *testing.T) {
+	const ordinalKey = "prepare_ordinal"
+	gate := make(chan struct{})
+	var mu sync.Mutex
+	preparedIDs := make([]string, 0, 3)
+	observedOrdinals := make(map[string]int, 3)
+
+	exec := NewStreamingToolExecutor(StreamingToolExecutorConfig{
+		IsConcurrencySafe: func(*schema.ToolCall) bool { return true },
+		MaxConcurrency:    3,
+		PrepareForExecution: func(toolCall *schema.ToolCall) *schema.ToolCall {
+			mu.Lock()
+			defer mu.Unlock()
+			preparedIDs = append(preparedIDs, toolCall.ID)
+			if toolCall.Extra == nil {
+				toolCall.Extra = map[string]any{}
+			}
+			toolCall.Extra[ordinalKey] = len(preparedIDs)
+			return toolCall
+		},
+		Execute: func(toolCall *schema.ToolCall) *ToolResult {
+			<-gate
+			mu.Lock()
+			observedOrdinals[toolCall.ID] = toolCall.Extra[ordinalKey].(int)
+			mu.Unlock()
+			return newToolResult(toolCall.ID, toolCall.Function.Name, "ok", false)
+		},
+	})
+
+	calls := []*schema.ToolCall{
+		makeToolCall("call_1", "Read", `{"file_path":"/tmp/a"}`),
+		makeToolCall("call_2", "Read", `{"file_path":"/tmp/b"}`),
+		makeToolCall("call_3", "Read", `{"file_path":"/tmp/c"}`),
+	}
+	for _, call := range calls {
+		exec.AddTool(call, &schema.Message{Role: schema.Assistant})
+	}
+
+	mu.Lock()
+	gotPrepared := append([]string(nil), preparedIDs...)
+	mu.Unlock()
+	if want := []string{"call_1", "call_2", "call_3"}; !reflect.DeepEqual(gotPrepared, want) {
+		t.Fatalf("prepare order = %v, want %v", gotPrepared, want)
+	}
+	for _, call := range calls {
+		if _, ok := call.Extra[ordinalKey]; ok {
+			t.Fatalf("prepare metadata leaked into original call %q: %#v", call.ID, call.Extra)
+		}
+	}
+
+	close(gate)
+	results := exec.GetRemainingResults(false)
+	if len(results) != len(calls) {
+		t.Fatalf("result count = %d, want %d", len(results), len(calls))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for i, call := range calls {
+		if got := observedOrdinals[call.ID]; got != i+1 {
+			t.Errorf("execution ordinal for %q = %d, want %d", call.ID, got, i+1)
+		}
+	}
+}
+
+func TestStreamingToolExecutorPreparesPartialCallOnceAfterFinalArguments(t *testing.T) {
+	var prepared []string
+	exec := NewStreamingToolExecutor(StreamingToolExecutorConfig{
+		PrepareForExecution: func(toolCall *schema.ToolCall) *schema.ToolCall {
+			prepared = append(prepared, toolCall.Function.Arguments)
+			return toolCall
+		},
+		Execute: func(toolCall *schema.ToolCall) *ToolResult {
+			return newToolResult(toolCall.ID, toolCall.Function.Name, "ok", false)
+		},
+	})
+	exec.AddTool(makeToolCall("partial", "Read", `{}`), nil)
+	exec.AddTool(makeToolCall("partial", "Read", `{"file_path":`), nil)
+	if len(prepared) != 0 {
+		t.Fatalf("prepare ran for incomplete arguments: %v", prepared)
+	}
+	exec.AddTool(makeToolCall("partial", "Read", `{"file_path":"/tmp/final"}`), nil)
+	results := exec.GetRemainingResults(false)
+	if len(results) != 1 || results[0].IsError {
+		t.Fatalf("results = %#v", results)
+	}
+	if want := []string{`{"file_path":"/tmp/final"}`}; !reflect.DeepEqual(prepared, want) {
+		t.Fatalf("prepared arguments = %v, want %v", prepared, want)
 	}
 }
 

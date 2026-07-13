@@ -1292,6 +1292,7 @@ func TestACP_ClientDisconnectCleanup(t *testing.T) {
 		t.Fatal(err)
 		return
 	}
+	t.Cleanup(agent.Close)
 
 	// Multiple prompts should all succeed without connection
 	for i := 0; i < 2; i++ {

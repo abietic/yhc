@@ -117,6 +117,7 @@ type QueryEngineConfig struct {
 	JSONSchema                map[string]any
 	Clock                     func() time.Time
 	CanUseTool                CanUseToolFn
+	RepeatedToolCallPrompt    RepeatedToolCallPromptFn
 	PermissionMode            permission.Mode
 	HookExecutor              *hooks.Executor
 	SummaryModel              model.BaseChatModel         // small/fast model for tool use summaries
@@ -303,6 +304,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		subExec.EnablePersistentMemory = config.EnablePersistentMemory
 		subExec.PermissionMode = config.PermissionMode
 		subExec.ParentCanUseTool = eng.wrappedCanUseTool
+		subExec.ParentRepeatedToolCallPrompt = config.RepeatedToolCallPrompt
 		subExec.ParentApprovals = eng.approvalTracker
 		subExec.ParentModelName = config.Model
 		subExec.RuntimeState = eng.runtimeState
@@ -701,6 +703,7 @@ func (e *QueryEngine) submitMessage(
 			UserContext:              userContext,
 			SystemContext:            systemContext,
 			CanUseTool:               e.wrappedCanUseTool,
+			RepeatedToolCallPrompt:   e.config.RepeatedToolCallPrompt,
 			ToolUseContext:           toolCtx,
 			FallbackModel:            e.config.FallbackModel,
 			QuerySource:              querySource,

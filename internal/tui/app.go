@@ -580,6 +580,44 @@ func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, i
 	}
 }
 
+// MakeRepeatedToolCallPromptFn returns a one-call-only repeated-tool override
+// prompt. Engine owns its corresponding request/resolved events, so this
+// callback must not report generic permission prompt events itself.
+func (a *App) MakeRepeatedToolCallPromptFn() engine.RepeatedToolCallPromptFn {
+	return func(ctx contextPkg.Context, toolName, toolUseID string, attempt int, toolCtx *engine.ToolUseContext) (bool, string) {
+		if a.program == nil {
+			return false, "interactive one-call override unavailable"
+		}
+
+		responseCh := make(chan PermissionResponse, 1)
+		threadID := a.leaderThreadViewID()
+		agentID := ""
+		if toolCtx != nil {
+			threadID = normalizeThreadViewID(toolCtx.ThreadID)
+			agentID = toolCtx.AgentID
+		}
+		a.program.Send(permissionRequestMsg{
+			requestID: toolUseID, threadID: threadID, agentID: agentID, tool: toolName,
+			sessionScope: "This is the third consecutive identical tool call. Run this call once, or stop and change strategy.", kind: threadAttentionRepeatedTool,
+			attempt: attempt, responseCh: responseCh,
+		})
+
+		select {
+		case response := <-responseCh:
+			if response == PermissionAllow {
+				return true, "one-call override granted"
+			}
+			return false, "user chose to stop and change strategy"
+		case <-ctx.Done():
+			a.program.Send(threadAttentionCanceledMsg{requestID: toolUseID})
+			return false, "context canceled"
+		case <-time.After(5 * time.Minute):
+			a.program.Send(threadAttentionCanceledMsg{requestID: toolUseID})
+			return false, "repeated tool-call prompt timed out"
+		}
+	}
+}
+
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd {
 	cmds := []tea.Cmd{tea.SetWindowTitle("eino-agent")}
@@ -845,10 +883,14 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, tea.Batch(next, a.scheduleSessionViewSave())
 
 	case permissionRequestMsg:
+		kind := msg.kind
+		if kind == "" {
+			kind = threadAttentionPermission
+		}
 		cmd := a.enqueueThreadAttention(threadAttentionRequest{
 			ID: msg.requestID, ThreadID: msg.threadID, AgentID: msg.agentID,
-			Kind: threadAttentionPermission, Tool: msg.tool, Input: msg.input,
-			SessionScope: msg.sessionScope, Source: "callback", responseCh: msg.responseCh,
+			Kind: kind, Tool: msg.tool, Input: msg.input,
+			SessionScope: msg.sessionScope, Attempt: msg.attempt, Source: "callback", responseCh: msg.responseCh,
 		})
 		return a, cmd
 
@@ -1810,7 +1852,9 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			req := evt.PermissionRequest
 			inputJSON, _ := jsonPkg.Marshal(req.Input)
 			kind := threadAttentionPermission
-			if req.ToolName == "AskUserQuestion" {
+			if req.Kind == "repeated_tool" {
+				kind = threadAttentionRepeatedTool
+			} else if req.ToolName == "AskUserQuestion" {
 				kind = threadAttentionQuestion
 			} else if req.ToolName == "ExitPlanMode" {
 				kind = threadAttentionPlan
@@ -1835,7 +1879,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			}
 			return a.enqueueThreadAttention(threadAttentionRequest{
 				ID: req.ToolUseID, ThreadID: evt.ThreadID, AgentID: evt.AgentID,
-				Kind: kind, Tool: req.ToolName, Input: string(inputJSON), SessionScope: req.Message,
+				Kind: kind, Tool: req.ToolName, Input: string(inputJSON), SessionScope: req.Message, Attempt: req.Attempt,
 				SessionID: evt.SessionID, Source: source, responseCh: responseCh,
 			})
 		}
@@ -2880,6 +2924,8 @@ type permissionRequestMsg struct {
 	tool         string
 	input        string
 	sessionScope string
+	kind         threadAttentionKind
+	attempt      int
 	responseCh   chan<- PermissionResponse
 }
 

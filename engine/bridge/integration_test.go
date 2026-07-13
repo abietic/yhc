@@ -967,12 +967,14 @@ func TestIntegration_ConcurrentStress(t *testing.T) {
 	)
 
 	var wg sync.WaitGroup
+	writersReady := make(chan struct{})
 
 	// Writers: pump events through the adapter.
 	wg.Add(numWriters)
 	for w := 0; w < numWriters; w++ {
 		go func(id int) {
 			defer wg.Done()
+			<-writersReady
 			for i := 0; i < numIterations; i++ {
 				adapter.HandleEvent(EventFromTokenUsage(1, 1))
 				adapter.HandleEvent(EventFromTurnCount(id*numIterations + i))
@@ -982,12 +984,15 @@ func TestIntegration_ConcurrentStress(t *testing.T) {
 
 	// Observers: consume changes.
 	var totalReceived atomic.Int64
+	var observersReady sync.WaitGroup
+	observersReady.Add(numObservers)
 	wg.Add(numObservers)
 	for o := 0; o < numObservers; o++ {
 		go func() {
 			defer wg.Done()
 			obs := store.Subscribe(TopicConversation, TopicTokens)
 			defer obs.Close()
+			observersReady.Done()
 			for i := 0; i < numIterations*numWriters; i++ {
 				select {
 				case _, ok := <-obs.Changes():
@@ -1010,6 +1015,8 @@ func TestIntegration_ConcurrentStress(t *testing.T) {
 			pluginCalls.Add(1)
 		}, TopicConversation)
 	}
+	observersReady.Wait()
+	close(writersReady)
 
 	// Client churn: register and unregister.
 	wg.Add(numReconnects)

@@ -76,6 +76,7 @@ type RuntimeInteractionSnapshot struct {
 	Message        string
 	Input          map[string]any
 	InputTruncated bool
+	Attempt        int
 	TurnID         string
 	Sequence       uint64
 	RequestedAt    time.Time
@@ -1045,8 +1046,11 @@ func (s *RuntimeStateStore) reduceInteractionLocked(thread *runtimeThreadState, 
 	}
 	switch evt.Type {
 	case EventPermissionRequest:
-		kind := "permission"
-		if strings.EqualFold(strings.TrimSpace(evt.PermissionRequest.ToolName), "AskUserQuestion") {
+		kind := strings.TrimSpace(evt.PermissionRequest.Kind)
+		if kind == "" {
+			kind = "permission"
+		}
+		if kind == "permission" && strings.EqualFold(strings.TrimSpace(evt.PermissionRequest.ToolName), "AskUserQuestion") {
 			kind = "question"
 		}
 		input, truncated := boundedRuntimeInput(evt.PermissionRequest.Input)
@@ -1058,6 +1062,7 @@ func (s *RuntimeStateStore) reduceInteractionLocked(thread *runtimeThreadState, 
 			Message:        truncateRuntimeText(evt.PermissionRequest.Message, maxRuntimeInteractionRunes),
 			Input:          input,
 			InputTruncated: truncated,
+			Attempt:        evt.PermissionRequest.Attempt,
 			TurnID:         evt.TurnID,
 			Sequence:       evt.Sequence,
 			RequestedAt:    evt.Timestamp,

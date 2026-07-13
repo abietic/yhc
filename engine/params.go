@@ -36,6 +36,16 @@ type CanUseToolFn func(
 	toolCtx *ToolUseContext,
 ) (allowed bool, reason string)
 
+// RepeatedToolCallPromptFn requests a one-call override for the third
+// consecutive identical tool call. It must never persist a permission rule.
+type RepeatedToolCallPromptFn func(
+	ctx context.Context,
+	toolName string,
+	toolUseID string,
+	attempt int,
+	toolCtx *ToolUseContext,
+) (allowed bool, reason string)
+
 // TaskBudget tracks the API task_budget across compaction boundaries.
 type TaskBudget struct {
 	Total     int
@@ -80,6 +90,7 @@ type QueryParams struct {
 	UserContext              map[string]string
 	SystemContext            map[string]string
 	CanUseTool               CanUseToolFn
+	RepeatedToolCallPrompt   RepeatedToolCallPromptFn
 	ToolUseContext           *ToolUseContext
 	FallbackModel            string
 	QuerySource              QuerySource
@@ -126,6 +137,7 @@ type QueryParams struct {
 	// Reference: QueryEngine.ts:1004-1048.
 	JSONSchema                 map[string]any
 	MaxStructuredOutputRetries int
+	repeatedToolGuard          *repeatedToolCallGuard
 }
 
 // ToolUseContext carries tool execution context through the loop.

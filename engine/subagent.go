@@ -44,6 +44,9 @@ type SubAgentExecutor struct {
 	// ParentCanUseTool is forwarded from the parent so permission denials
 	// propagate back to the parent's denial tracking.
 	ParentCanUseTool CanUseToolFn
+	// ParentRepeatedToolCallPrompt keeps the child guard query-local while
+	// routing a third-call override back to the owning interactive surface.
+	ParentRepeatedToolCallPrompt RepeatedToolCallPromptFn
 	// ParentAbort is the parent's context; if cancelled, the sub-agent aborts.
 	ParentAbort context.Context
 	// AgentDefinitions is the merged built-in, user, and project agent catalog.
@@ -348,6 +351,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		QueueManager:           queueMgr,
 		PermissionMode:         permMode,
 		CanUseTool:             canUseTool,
+		RepeatedToolCallPrompt: e.ParentRepeatedToolCallPrompt,
 		AgentRunner:            agentRunner,
 		MCPManager:             mcpManager,
 		SkillRegistry:          skillRegistry,

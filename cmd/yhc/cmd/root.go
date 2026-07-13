@@ -138,6 +138,7 @@ func runTUI(ctx context.Context) error {
 	})
 
 	engineCfg.CanUseTool = app.MakeCanUseToolFn()
+	engineCfg.RepeatedToolCallPrompt = app.MakeRepeatedToolCallPromptFn()
 	eng := engine.NewQueryEngine(engineCfg)
 	defer eng.Close()
 	defer printResumeHint(os.Stderr, eng)
