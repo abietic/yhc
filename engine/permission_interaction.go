@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
+
+	"github.com/abietic/yhc/engine/permission"
 )
 
 // PermissionInteractionDecision is the structured terminal decision returned
@@ -98,12 +101,20 @@ type permissionRequestKey struct {
 }
 
 type permissionPendingRequest struct {
-	request PermissionPromptRequest
-	result  chan PermissionInteractionResult
-	done    chan struct{}
-	cancel  context.CancelFunc
-	emit    func(QueryEvent)
-	commit  func(PermissionInteractionResult) PermissionInteractionResult
+	request     PermissionPromptRequest
+	result      chan PermissionInteractionResult
+	done        chan struct{}
+	cancel      context.CancelFunc
+	emit        func(QueryEvent)
+	commit      func(PermissionInteractionResult) PermissionInteractionResult
+	grantAllows func(permissionCoalescingGrant) bool
+}
+
+type permissionCoalescingGrant struct {
+	Decision      PermissionInteractionDecision
+	RootSessionID string
+	SessionKey    permission.ApprovalKey
+	AlwaysRule    permission.PermissionRule
 }
 
 // PermissionCoordinator owns live request identity and exactly-once terminal
@@ -208,6 +219,7 @@ func (c *PermissionCoordinator) request(
 	prompt PermissionPromptFn,
 	emit func(QueryEvent),
 	commit func(PermissionInteractionResult) PermissionInteractionResult,
+	grantAllows func(permissionCoalescingGrant) bool,
 ) PermissionInteractionResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -222,12 +234,13 @@ func (c *PermissionCoordinator) request(
 	key := permissionRequestKey{engineID: engineID, toolUseID: request.ToolUseID}
 	adapterCtx, adapterCancel := context.WithCancel(ctx)
 	pending := &permissionPendingRequest{
-		request: request,
-		result:  make(chan PermissionInteractionResult, 1),
-		done:    make(chan struct{}),
-		cancel:  adapterCancel,
-		emit:    emit,
-		commit:  commit,
+		request:     request,
+		result:      make(chan PermissionInteractionResult, 1),
+		done:        make(chan struct{}),
+		cancel:      adapterCancel,
+		emit:        emit,
+		commit:      commit,
+		grantAllows: grantAllows,
 	}
 
 	c.mu.Lock()
@@ -300,6 +313,15 @@ func normalizePermissionInteractionResult(result PermissionInteractionResult) Pe
 }
 
 func (c *PermissionCoordinator) settle(key permissionRequestKey, result PermissionInteractionResult, source string) bool {
+	return c.settleRequest(key, result, source, true)
+}
+
+func (c *PermissionCoordinator) settleRequest(
+	key permissionRequestKey,
+	result PermissionInteractionResult,
+	source string,
+	commitGrant bool,
+) bool {
 	if c == nil {
 		return false
 	}
@@ -316,7 +338,7 @@ func (c *PermissionCoordinator) settle(key permissionRequestKey, result Permissi
 	pending.cancel()
 
 	result = normalizePermissionInteractionResult(result)
-	if pending.commit != nil {
+	if commitGrant && pending.commit != nil {
 		if result.Decision == PermissionAllowAlways {
 			c.grantMu.Lock()
 			result = normalizePermissionInteractionResult(pending.commit(result))
@@ -325,6 +347,7 @@ func (c *PermissionCoordinator) settle(key permissionRequestKey, result Permissi
 			result = normalizePermissionInteractionResult(pending.commit(result))
 		}
 	}
+	grant, scan := c.coalescingGrant(pending, result, commitGrant)
 	if pending.emit != nil {
 		pending.emit(QueryEvent{
 			Type: EventPermissionResolved,
@@ -338,11 +361,100 @@ func (c *PermissionCoordinator) settle(key permissionRequestKey, result Permissi
 		})
 	}
 	pending.result <- result
+	if scan {
+		c.coalescePending(key, grant)
+	}
 	c.mu.Lock()
 	delete(c.settling, key)
 	close(pending.done)
 	c.mu.Unlock()
 	return true
+}
+
+func (c *PermissionCoordinator) coalescingGrant(
+	pending *permissionPendingRequest,
+	result PermissionInteractionResult,
+	commitGrant bool,
+) (permissionCoalescingGrant, bool) {
+	if c == nil || pending == nil || !commitGrant {
+		return permissionCoalescingGrant{}, false
+	}
+	grant := permissionCoalescingGrant{
+		Decision:      result.Decision,
+		RootSessionID: pending.request.RootSessionID,
+	}
+	switch result.Decision {
+	case PermissionAllowSession:
+		key, _, err := sessionApprovalKey(c.identity.Root, pending.request.ToolName, pending.request.Input)
+		if err != nil {
+			return permissionCoalescingGrant{}, false
+		}
+		grant.SessionKey = key
+	case PermissionAllowAlways:
+		ruleValue := permission.BuildRuleFromInvocation(pending.request.ToolName, pending.request.Input, c.identity.Root)
+		rule, err := permission.ParseRuleString(ruleValue + ":" + string(permission.ActionAllow))
+		if err != nil {
+			return permissionCoalescingGrant{}, false
+		}
+		rule.Source = "coalesced-grant"
+		grant.AlwaysRule = rule
+	default:
+		return permissionCoalescingGrant{}, false
+	}
+	return grant, true
+}
+
+func (c *PermissionCoordinator) coalescePending(sourceKey permissionRequestKey, grant permissionCoalescingGrant) {
+	type candidate struct {
+		key     permissionRequestKey
+		pending *permissionPendingRequest
+	}
+
+	c.mu.Lock()
+	candidates := make([]candidate, 0, len(c.pending))
+	for key, pending := range c.pending {
+		if key == sourceKey || pending == nil || pending.grantAllows == nil {
+			continue
+		}
+		if grant.Decision == PermissionAllowSession && pending.request.RootSessionID != grant.RootSessionID {
+			continue
+		}
+		candidates = append(candidates, candidate{key: key, pending: pending})
+	}
+	c.mu.Unlock()
+
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].key.engineID != candidates[j].key.engineID {
+			return candidates[i].key.engineID < candidates[j].key.engineID
+		}
+		return candidates[i].key.toolUseID < candidates[j].key.toolUseID
+	})
+
+	for _, candidate := range candidates {
+		if !candidateAllowsGrant(candidate.pending, grant) {
+			continue
+		}
+		message := "allowed by a newly committed session permission"
+		if grant.Decision == PermissionAllowAlways {
+			message = "allowed by a newly committed project permission"
+		}
+		c.settleRequest(candidate.key, PermissionInteractionResult{
+			Decision: grant.Decision,
+			Message:  message,
+		}, "coalesced", false)
+	}
+}
+
+func candidateAllowsGrant(pending *permissionPendingRequest, grant permissionCoalescingGrant) (allowed bool) {
+	if pending == nil || pending.grantAllows == nil {
+		return false
+	}
+	defer func() {
+		if recover() != nil {
+			allowed = false
+		}
+	}()
+	return pending.grantAllows(grant)
 }
 
 func (c *PermissionCoordinator) resolve(engineID, toolUseID string, result PermissionInteractionResult, source string) bool {

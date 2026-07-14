@@ -57,3 +57,37 @@ func TestCoordinatorPermissionEventDoesNotDuplicateAdapterDialog(t *testing.T) {
 		t.Fatalf("coordinator event duplicated adapter presentation: cmd=%v dialogs=%d attention=%d", cmd != nil, app.dialogs.Len(), len(app.threadAttention.requests))
 	}
 }
+
+func TestCoalescedPermissionResolutionClearsOnlyMatchingOwnerAttention(t *testing.T) {
+	app := New(Config{Resumed: true})
+	app.rebindLeaderThreadView("leader-thread")
+	app.enqueueThreadAttention(threadAttentionRequest{
+		ID: "leader-permission", ThreadID: "leader-thread", Kind: threadAttentionPermission,
+		Tool: "Bash", Source: "callback", responseCh: make(chan PermissionResponse, 1),
+	})
+	app.enqueueThreadAttention(threadAttentionRequest{
+		ID: "child-permission", ThreadID: "child-thread", AgentID: "child-agent", Kind: threadAttentionPermission,
+		Tool: "Bash", Source: "callback", responseCh: make(chan PermissionResponse, 1),
+	})
+
+	app.handleEngineEvent(engine.QueryEvent{
+		Type: engine.EventPermissionResolved,
+		RuntimeEventEnvelope: engine.RuntimeEventEnvelope{
+			ThreadID: "child-thread",
+			AgentID:  "child-agent",
+		},
+		PermissionResolved: &engine.PermissionResolvedEvent{
+			ToolUseID: "child-permission", Decision: string(engine.PermissionAllowSession), Reason: "coalesced",
+		},
+	})
+
+	if _, exists := app.threadAttention.get("child-permission"); exists {
+		t.Fatal("coalesced child attention remained visible")
+	}
+	if _, exists := app.threadAttention.get("leader-permission"); !exists {
+		t.Fatal("coalesced child resolution removed unrelated leader attention")
+	}
+	if len(app.threadAttention.requests) != 1 || app.state != StatePermission {
+		t.Fatalf("attention state = requests:%d state:%v", len(app.threadAttention.requests), app.state)
+	}
+}

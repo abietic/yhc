@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -93,6 +94,7 @@ type testClient struct {
 	extensions               []extensionNotification
 	permissionOptionID       string
 	permissionRequestCallIDs []acpsdk.ToolCallId
+	permissionHandler        func(context.Context, acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error)
 }
 
 type extensionNotification struct {
@@ -112,7 +114,11 @@ func (c *testClient) RequestPermission(ctx context.Context, p acpsdk.RequestPerm
 	c.mu.Lock()
 	c.permissionRequestCallIDs = append(c.permissionRequestCallIDs, p.ToolCall.ToolCallId)
 	selected := c.permissionOptionID
+	handler := c.permissionHandler
 	c.mu.Unlock()
+	if handler != nil {
+		return handler(ctx, p)
+	}
 	if selected != "" {
 		for _, option := range p.Options {
 			if string(option.OptionId) == selected {
@@ -330,6 +336,90 @@ func TestACP_AllowAlwaysPersistsRuleThroughEngineCoordinator(t *testing.T) {
 	}
 	if !reflect.DeepEqual(permissionStatuses, []string{"waiting_for_permission", "permission_allow_always"}) {
 		t.Fatalf("ACP permission status order = %#v", permissionStatuses)
+	}
+}
+
+func TestACP_AllowAlwaysCoalescesConcurrentMatchingPermissionRequests(t *testing.T) {
+	external := t.TempDir()
+	firstPath := filepath.Join(external, "first.txt")
+	secondPath := filepath.Join(external, "second.txt")
+	if err := os.WriteFile(firstPath, []byte("first"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secondPath, []byte("second"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	model := &mockChatModel{responses: []*schema.Message{
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{
+				{ID: "call-source", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: fmt.Sprintf(`{"file_path":%q}`, firstPath)}},
+				{ID: "call-follower", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: fmt.Sprintf(`{"file_path":%q}`, secondPath)}},
+			},
+		},
+		{Role: schema.Assistant, Content: "done"},
+	}}
+	conn, client, agent := setupTestACPWithAgent(t, model)
+	agent.config.YoloMode = false
+	followerEntered := make(chan struct{})
+	client.mu.Lock()
+	client.permissionHandler = func(ctx context.Context, request acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
+		switch request.ToolCall.ToolCallId {
+		case "call-follower":
+			close(followerEntered)
+			<-ctx.Done()
+			return acpsdk.RequestPermissionResponse{}, ctx.Err()
+		case "call-source":
+			select {
+			case <-followerEntered:
+			case <-ctx.Done():
+				return acpsdk.RequestPermissionResponse{}, ctx.Err()
+			}
+			for _, option := range request.Options {
+				if option.OptionId == "allow_always" {
+					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.RequestPermissionOutcome{
+						Selected: &acpsdk.RequestPermissionOutcomeSelected{OptionId: option.OptionId},
+					}}, nil
+				}
+			}
+			return acpsdk.RequestPermissionResponse{}, fmt.Errorf("allow_always option missing")
+		default:
+			return acpsdk.RequestPermissionResponse{}, fmt.Errorf("unexpected permission call %s", request.ToolCall.ToolCallId)
+		}
+	}
+	client.mu.Unlock()
+
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := conn.Initialize(ctx, acpsdk.InitializeRequest{ProtocolVersion: acpsdk.ProtocolVersionNumber}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: root, McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: session.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("read both files")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	client.mu.Lock()
+	callIDs := append([]acpsdk.ToolCallId(nil), client.permissionRequestCallIDs...)
+	client.mu.Unlock()
+	slices.Sort(callIDs)
+	if !reflect.DeepEqual(callIDs, []acpsdk.ToolCallId{"call-follower", "call-source"}) {
+		t.Fatalf("permission calls = %#v", callIDs)
+	}
+	settings, err := os.ReadFile(filepath.Join(root, ".claude", "settings.local.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRule := fmt.Sprintf(`"Read(%s/*)"`, external)
+	if strings.Count(string(settings), wantRule) != 1 {
+		t.Fatalf("settings = %s, want one %s", settings, wantRule)
 	}
 }
 

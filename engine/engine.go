@@ -1605,6 +1605,7 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 		func(winner PermissionInteractionResult) PermissionInteractionResult {
 			return e.commitPermissionInteraction(toolName, input, winner)
 		},
+		e.permissionGrantEvaluator(toolName, input, toolCtx),
 	)
 	if result.UpdatedInput != nil {
 		SetUpdatedInput(ctx, result.UpdatedInput)
@@ -1624,6 +1625,57 @@ func (e *QueryEngine) commitPermissionInteraction(toolName string, input map[str
 		}
 	}
 	return result
+}
+
+func (e *QueryEngine) permissionGrantEvaluator(
+	toolName string,
+	input map[string]any,
+	toolCtx *ToolUseContext,
+) func(permissionCoalescingGrant) bool {
+	candidateInput := cloneInputMap(input)
+	mode := e.activePermissionMode(toolCtx)
+	return func(grant permissionCoalescingGrant) bool {
+		if e == nil || !e.toolAllowedBySelection(toolName) {
+			return false
+		}
+
+		switch grant.Decision {
+		case PermissionAllowSession:
+			if mode == permission.ModeDontAsk {
+				return false
+			}
+			if action, matched := evaluatePermissionRules(
+				e.permissionRulesSnapshot(), e.config.PermissionProjectRoot, toolName, candidateInput,
+			); matched && action != permission.ActionAllow {
+				return false
+			}
+			command, scopedPath, fingerprint := permissionInvocation(
+				e.config.PermissionProjectRoot, toolName, candidateInput,
+			)
+			return grant.SessionKey.MatchesInvocation(toolName, command, scopedPath, fingerprint) &&
+				e.approvalTracker.IsApprovedInvocationForRootSession(
+					toolName, command, scopedPath, fingerprint, e.permissionRootSessionID,
+				)
+
+		case PermissionAllowAlways:
+			// The source commit is durable before the coordinator scans. Reloading
+			// here gives every candidate engine the same effective project rules.
+			e.reloadPermissionRules()
+			action, matched := evaluatePermissionRules(
+				e.permissionRulesSnapshot(), e.config.PermissionProjectRoot, toolName, candidateInput,
+			)
+			if !matched || action != permission.ActionAllow {
+				return false
+			}
+			sourceRule := permission.NewRulesEngine([]permission.PermissionRule{grant.AlwaysRule})
+			sourceAction, sourceMatched := evaluatePermissionRules(
+				sourceRule, e.config.PermissionProjectRoot, toolName, candidateInput,
+			)
+			return sourceMatched && sourceAction == permission.ActionAllow
+		default:
+			return false
+		}
+	}
 }
 
 // activePermissionMode returns the effective permission mode, preferring
@@ -2254,9 +2306,13 @@ func (e *QueryEngine) ApproveAndPersist(key permission.ApprovalKey, reason strin
 // and reloads the in-memory rules engine so it takes effect immediately.
 // This is the "Always allow" codepath triggered from the TUI.
 func (e *QueryEngine) PersistPermissionRule(toolName string, input map[string]any) error {
-	ruleStr := permission.BuildRuleFromInvocation(toolName, input, e.config.PermissionProjectRoot)
+	projectRoot := e.permissionProjectIdentity.Root
+	if projectRoot == "" {
+		projectRoot = e.config.PermissionProjectRoot
+	}
+	ruleStr := permission.BuildRuleFromInvocation(toolName, input, projectRoot)
 	if err := permission.PersistPermissionRules(
-		e.config.PermissionProjectRoot,
+		projectRoot,
 		[]string{ruleStr},
 		permission.ActionAllow,
 		permission.DestLocalSettings,

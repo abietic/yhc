@@ -102,29 +102,40 @@ func (t *ApprovalTracker) isApprovedInvocation(toolName, command, path, inputFin
 		if entry.SessionScoped && entry.RootSessionID != rootSessionID {
 			continue
 		}
-		if entry.Key.ToolName != toolName {
-			continue
-		}
-
-		// For bash-style tools: match command prefix
-		if entry.Key.CommandPattern != "" && command != "" {
-			if (entry.Key.ExactCommand && entry.Key.CommandPattern == command) ||
-				(!entry.Key.ExactCommand && matchCommandPrefix(entry.Key.CommandPattern, command)) {
-				return true
-			}
-		}
-
-		// For file operation tools: match path or parent directory
-		if entry.Key.PathPattern != "" && path != "" {
-			if (entry.Key.RecursivePath && matchPathPattern(entry.Key.PathPattern, path)) ||
-				(entry.Key.ExactPath && filepath.Clean(entry.Key.PathPattern) == filepath.Clean(path)) {
-				return true
-			}
-		}
-
-		if entry.Key.InputFingerprint != "" && entry.Key.InputFingerprint == inputFingerprint {
+		if entry.Key.MatchesInvocation(toolName, command, path, inputFingerprint) {
 			return true
 		}
+	}
+
+	return false
+}
+
+// MatchesInvocation reports whether this approval key matches the given tool
+// invocation. It matches only when the tool names are equal and one of the
+// key's command, path, or fingerprint constraints is satisfied.
+func (key ApprovalKey) MatchesInvocation(toolName, command, path, inputFingerprint string) bool {
+	if key.ToolName != toolName {
+		return false
+	}
+
+	// For bash-style tools: match command prefix
+	if key.CommandPattern != "" && command != "" {
+		if (key.ExactCommand && key.CommandPattern == command) ||
+			(!key.ExactCommand && matchCommandPrefix(key.CommandPattern, command)) {
+			return true
+		}
+	}
+
+	// For file operation tools: match path or parent directory
+	if key.PathPattern != "" && path != "" {
+		if (key.RecursivePath && matchPathPattern(key.PathPattern, path)) ||
+			(key.ExactPath && filepath.Clean(key.PathPattern) == filepath.Clean(path)) {
+			return true
+		}
+	}
+
+	if key.InputFingerprint != "" && key.InputFingerprint == inputFingerprint {
+		return true
 	}
 
 	return false

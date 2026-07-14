@@ -71,3 +71,95 @@ func TestSessionApprovalsRequireMatchingRootSession(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalKeyMatchesInvocation(t *testing.T) {
+	tests := []struct {
+		name             string
+		key              ApprovalKey
+		toolName         string
+		command          string
+		path             string
+		inputFingerprint string
+		want             bool
+	}{
+		{
+			name:     "exact command positive",
+			key:      ApprovalKey{ToolName: "Bash", CommandPattern: "go test ./...", ExactCommand: true},
+			toolName: "Bash",
+			command:  "go test ./...",
+			want:     true,
+		},
+		{
+			name:     "exact command near-miss with extra args",
+			key:      ApprovalKey{ToolName: "Bash", CommandPattern: "go test ./...", ExactCommand: true},
+			toolName: "Bash",
+			command:  "go test ./... -v",
+			want:     false,
+		},
+		{
+			name:     "recursive path positive child file",
+			key:      ApprovalKey{ToolName: "Read", PathPattern: "/tmp/project", RecursivePath: true},
+			toolName: "Read",
+			path:     "/tmp/project/sub/file.go",
+			want:     true,
+		},
+		{
+			name:     "recursive path sibling-prefix near-miss",
+			key:      ApprovalKey{ToolName: "Read", PathPattern: "/tmp/project", RecursivePath: true},
+			toolName: "Read",
+			path:     "/tmp/project-sibling/file.go",
+			want:     false,
+		},
+		{
+			name:     "exact path positive",
+			key:      ApprovalKey{ToolName: "Write", PathPattern: "/tmp/a.txt", ExactPath: true},
+			toolName: "Write",
+			path:     "/tmp/a.txt",
+			want:     true,
+		},
+		{
+			name:     "exact path canonical positive",
+			key:      ApprovalKey{ToolName: "Write", PathPattern: "/tmp/a.txt", ExactPath: true},
+			toolName: "Write",
+			path:     "/tmp//foo/../a.txt",
+			want:     true,
+		},
+		{
+			name:     "exact path near-miss",
+			key:      ApprovalKey{ToolName: "Write", PathPattern: "/tmp/a.txt", ExactPath: true},
+			toolName: "Write",
+			path:     "/tmp/b.txt",
+			want:     false,
+		},
+		{
+			name:             "input fingerprint positive",
+			key:              ApprovalKey{ToolName: "Edit", InputFingerprint: "fp-abc"},
+			toolName:         "Edit",
+			inputFingerprint: "fp-abc",
+			want:             true,
+		},
+		{
+			name:             "input fingerprint near-miss",
+			key:              ApprovalKey{ToolName: "Edit", InputFingerprint: "fp-abc"},
+			toolName:         "Edit",
+			inputFingerprint: "fp-abd",
+			want:             false,
+		},
+		{
+			name:     "tool-name mismatch",
+			key:      ApprovalKey{ToolName: "Bash", CommandPattern: "go test ./...", ExactCommand: true},
+			toolName: "Read",
+			command:  "go test ./...",
+			want:     false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.key.MatchesInvocation(tt.toolName, tt.command, tt.path, tt.inputFingerprint)
+			if got != tt.want {
+				t.Fatalf("MatchesInvocation() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

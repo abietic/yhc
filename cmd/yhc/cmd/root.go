@@ -8,7 +8,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
@@ -300,10 +299,21 @@ func runPlainREPL(ctx context.Context) error {
 }
 
 func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.PermissionPromptFn {
-	var promptMu sync.Mutex
-	return func(_ context.Context, request engine.PermissionPromptRequest) engine.PermissionInteractionResult {
-		promptMu.Lock()
-		defer promptMu.Unlock()
+	promptGate := make(chan struct{}, 1)
+	promptGate <- struct{}{}
+	return func(ctx context.Context, request engine.PermissionPromptRequest) engine.PermissionInteractionResult {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		select {
+		case <-ctx.Done():
+			return plainPermissionContextResult(ctx)
+		case <-promptGate:
+		}
+		defer func() { promptGate <- struct{}{} }()
+		if ctx.Err() != nil {
+			return plainPermissionContextResult(ctx)
+		}
 
 		desc := request.ToolName
 		if command, ok := request.Input["command"].(string); ok && command != "" {
@@ -325,6 +335,19 @@ func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.Pe
 		default:
 			return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: "user denied permission"}
 		}
+	}
+}
+
+func plainPermissionContextResult(ctx context.Context) engine.PermissionInteractionResult {
+	if ctx != nil && ctx.Err() == context.DeadlineExceeded {
+		return engine.PermissionInteractionResult{
+			Decision: engine.PermissionTimedOut,
+			Message:  "permission request timed out",
+		}
+	}
+	return engine.PermissionInteractionResult{
+		Decision: engine.PermissionCancelled,
+		Message:  "permission request cancelled",
 	}
 }
 

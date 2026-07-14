@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/spf13/pflag"
 
@@ -42,6 +45,80 @@ func TestPlainPermissionPromptUsesTruthfulGrantScopes(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestPlainPermissionPromptCancelsQueuedFollowerWithoutSecondPrompt(t *testing.T) {
+	reader, input := io.Pipe()
+	t.Cleanup(func() {
+		_ = reader.Close()
+		_ = input.Close()
+	})
+	writer := newSignalingWriter()
+	prompt := makePlainPermissionPrompt(bufio.NewReader(reader), writer)
+	sourceResult := make(chan engine.PermissionInteractionResult, 1)
+	go func() {
+		sourceResult <- prompt(context.Background(), engine.PermissionPromptRequest{
+			ToolName: "Bash", Input: map[string]any{"command": "npm test"},
+		})
+	}()
+	<-writer.firstWrite
+
+	followerCtx, cancelFollower := context.WithCancel(context.Background())
+	followerResult := make(chan engine.PermissionInteractionResult, 1)
+	go func() {
+		followerResult <- prompt(followerCtx, engine.PermissionPromptRequest{
+			ToolName: "Bash", Input: map[string]any{"command": "npm run lint"},
+		})
+	}()
+	cancelFollower()
+	select {
+	case result := <-followerResult:
+		if result.Decision != engine.PermissionCancelled {
+			t.Fatalf("follower result = %#v", result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued follower did not observe cancellation")
+	}
+
+	if _, err := io.WriteString(input, "a\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-sourceResult:
+		if result.Decision != engine.PermissionAllowAlways {
+			t.Fatalf("source result = %#v", result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("source prompt did not resolve")
+	}
+	if got := strings.Count(writer.String(), "Allow Bash"); got != 1 {
+		t.Fatalf("prompt count = %d, output %q", got, writer.String())
+	}
+}
+
+type signalingWriter struct {
+	mu         sync.Mutex
+	buffer     bytes.Buffer
+	firstWrite chan struct{}
+	once       sync.Once
+}
+
+func newSignalingWriter() *signalingWriter {
+	return &signalingWriter{firstWrite: make(chan struct{})}
+}
+
+func (w *signalingWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	written, err := w.buffer.Write(p)
+	w.mu.Unlock()
+	w.once.Do(func() { close(w.firstWrite) })
+	return written, err
+}
+
+func (w *signalingWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buffer.String()
 }
 
 func TestEnvFlagEnabled(t *testing.T) {
