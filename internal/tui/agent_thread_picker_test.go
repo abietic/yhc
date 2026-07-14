@@ -51,6 +51,13 @@ func TestAgentThreadPickerUsesStableSpawnOrderAndSearch(t *testing.T) {
 			t.Fatalf("narrow picker overlay line width = %d: %q", width, line)
 		}
 	}
+
+	picker.input.SetValue("main")
+	picker.refilter("")
+	selected, ok = picker.selectedItem()
+	if !ok || len(picker.filtered) != 1 || selected.ThreadID != "leader-thread" {
+		t.Fatalf("visible leader label was not searchable: filtered=%#v selected=%#v", picker.filtered, selected)
+	}
 }
 
 func TestAgentThreadNavigationRestoresLeaderAndProjectsClosedChild(t *testing.T) {

@@ -52,7 +52,7 @@ func TestTUIWorkflowPTY(t *testing.T) {
 		}
 	}()
 
-	waitPTYContains(t, command, output, "PTY workflow target line 20")
+	waitPTYContains(t, command, output, "PTY workflow target line 290")
 	writePTY(t, terminal, "\x1b[200~PTY_PASTE\nSECOND_LINE\x1b[201~")
 	waitPTYContains(t, command, output, "PTY_PASTE")
 	waitPTYContains(t, command, output, "SECOND_LINE")
@@ -75,13 +75,34 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	mark = output.size()
 	writePTY(t, terminal, "\x1b")
 	waitPTYContainsAfter(t, command, output, mark, "NOSEL EMPTY")
+	attentionStarted := time.Now()
 	writePTY(t, terminal, "/agent\r")
 	waitPTYContains(t, command, output, "Agent threads")
-	writePTY(t, terminal, "\x1b[B\r")
+	waitPTYContains(t, command, output, "beta builder")
+	writePTY(t, terminal, "alpha scout\r")
+	waitPTYContains(t, command, output, "inspect runtime")
 	waitPTYContains(t, command, output, "Bash command")
 	waitPTYContains(t, command, output, "make test")
+	t.Logf("attention locate and first transcript: actions=3 elapsed=%s", time.Since(attentionStarted))
 	writePTY(t, terminal, "a")
 	waitPTYContains(t, command, output, "thread:@alpha scout")
+	mark = output.size()
+	writePTY(t, terminal, "/agent\rmain\r")
+	waitPTYContainsAfter(t, command, output, mark, "thread:main")
+
+	evictedStarted := time.Now()
+	writePTY(t, terminal, "/agent\r")
+	waitPTYContains(t, command, output, "Agent threads")
+	writePTY(t, terminal, "gamma reviewer")
+	waitPTYContains(t, command, output, "failed")
+	waitPTYContains(t, command, output, "disk")
+	writePTY(t, terminal, "\r")
+	waitPTYContains(t, command, output, "failure explanation preserved in TUI")
+	waitPTYContains(t, command, output, "thread:@gamma reviewer")
+	t.Logf("failed evicted transcript retrieval: actions=3 elapsed=%s", time.Since(evictedStarted))
+	mark = output.size()
+	writePTY(t, terminal, "/agent\rmain\r")
+	waitPTYContainsAfter(t, command, output, mark, "thread:main")
 
 	writePTY(t, terminal, "\x03")
 	waitPTYContains(t, command, output, "Request interrupted")
@@ -128,14 +149,40 @@ func TestTUIWorkflowPTY(t *testing.T) {
 
 func runTUIWorkflowHelper(t *testing.T) {
 	t.Helper()
-	app, catalog, _ := newThreadNavigationTestApp(t)
+	app, catalog, details := newThreadNavigationTestApp(t)
 	for index := range catalog.Threads {
 		if catalog.Threads[index].ThreadID == "child-alpha" {
 			catalog.Threads[index].Mode = engine.ThreadModeLiveAttach
+			catalog.Threads[index].Status = engine.RuntimeThreadWaitingInput
 			catalog.Threads[index].PermissionCount = 1
 		}
 	}
-	for index := 0; index < 30; index++ {
+	alpha := details["agent-alpha"]
+	alpha.Agent.Status = "waiting_input"
+	alpha.Thread.Status = engine.RuntimeThreadWaitingInput
+	details["agent-alpha"] = alpha
+	startedAt := time.Date(2026, 7, 14, 1, 0, 0, 0, time.UTC)
+	catalog.Threads = append(catalog.Threads, engine.RuntimeThreadCatalogEntry{
+		ThreadID: "child-gamma", AgentID: "agent-gamma", Name: "gamma reviewer",
+		Status: engine.RuntimeThreadFailed, Mode: engine.ThreadModeEvictedTranscript,
+		StartedAt: startedAt,
+	})
+	details["agent-gamma"] = engine.AgentDetailSnapshot{
+		Revision: 1,
+		Agent: engine.RuntimeAgentSnapshot{
+			AgentID: "agent-gamma", ThreadID: "child-gamma", Name: "gamma reviewer", Status: "failed",
+			Error: "model request failed", TranscriptPath: "/tmp/agent-gamma.jsonl", OutputFile: "/tmp/agent-gamma.output",
+		},
+		Thread: engine.RuntimeThreadSnapshot{
+			ThreadID: "child-gamma", AgentID: "agent-gamma", Status: engine.RuntimeThreadFailed,
+			LastTerminal: &engine.RuntimeTerminalSnapshot{Reason: engine.TerminalModelError, Error: "model request failed"},
+		},
+		Messages: []engine.AgentDetailMessage{{
+			ID: "gamma-system", Role: "system", Content: "failure explanation preserved in TUI", Completed: true,
+		}},
+		Output: "bounded output tail remains available", Storage: "evicted",
+	}
+	for index := 0; index < 300; index++ {
 		app.chat.AppendSystem(fmt.Sprintf("PTY workflow target line %02d", index))
 	}
 	app.enqueueThreadAttention(threadAttentionRequest{

@@ -90,6 +90,40 @@ func TestTUIHotPathPerformanceBudgets(t *testing.T) {
 		agentApp.View()
 	})
 
+	workflowApp, _ := performanceAgentAppWithMessages(20, 256)
+	const attentionThreadID = "thread-17"
+	assertPerformanceP95(t, "20-Agent attention locate", 50*time.Millisecond, 80, func() {
+		workflowApp.agentPicker.Show(
+			workflowApp.threadNavigationEntries(),
+			workflowApp.activeThreadViewID(),
+			workflowApp.leaderThreadViewID(),
+		)
+		for _, value := range "agent-17" {
+			workflowApp.agentPicker.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{value}})
+		}
+		overlay := stripANSIForTest(workflowApp.agentPicker.Overlay("", 100, 30))
+		if !strings.Contains(overlay, "agent-17") || !strings.Contains(overlay, "!1") {
+			t.Fatalf("attention target missing from picker:\n%s", overlay)
+		}
+		workflowApp.agentPicker.Close()
+	})
+	assertPerformanceP95(t, "256-message first usable Agent transcript", 100*time.Millisecond, 80, func() {
+		if err := workflowApp.activateThreadByID("leader-thread"); err != nil {
+			t.Fatal(err)
+		}
+		if view := workflowApp.threadViews.views[attentionThreadID]; view != nil {
+			view.projectedRevision = 0
+			view.projectedAgentID = ""
+			view.Chat.Reset()
+		}
+		if err := workflowApp.activateThreadByID(attentionThreadID); err != nil {
+			t.Fatal(err)
+		}
+		if rendered := stripANSIForTest(workflowApp.View()); !strings.Contains(rendered, "usable transcript agent-17") {
+			t.Fatalf("first usable transcript did not reach the visible frame:\n%s", rendered)
+		}
+	})
+
 	streamApp := performanceStreamApp()
 	streamEvents := performanceStreamEvents(64)
 	assertPerformanceP95(t, "64-event stream batch to frame", 500*time.Millisecond, 40, func() {
@@ -135,6 +169,10 @@ func performanceLongChat(messages int) *ChatView {
 }
 
 func performanceAgentApp(agentCount int) (*App, []string) {
+	return performanceAgentAppWithMessages(agentCount, 1)
+}
+
+func performanceAgentAppWithMessages(agentCount, messageCount int) (*App, []string) {
 	app := newTestApp(120, 40)
 	app.rebindLeaderThreadView("leader-thread")
 	base := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
@@ -151,16 +189,33 @@ func performanceAgentApp(agentCount int) (*App, []string) {
 	for index := 0; index < agentCount; index++ {
 		agentID := fmt.Sprintf("agent-%02d", index)
 		threadID := fmt.Sprintf("thread-%02d", index)
-		catalog.Threads = append(catalog.Threads, engine.RuntimeThreadCatalogEntry{
+		entry := engine.RuntimeThreadCatalogEntry{
 			ThreadID: threadID, AgentID: agentID, Name: agentID,
 			Status: engine.RuntimeThreadRunning, Mode: engine.ThreadModeLiveAttach,
 			StartedAt: base.Add(time.Duration(index+1) * time.Second),
-		})
+		}
+		if index == 17 {
+			entry.Status = engine.RuntimeThreadWaitingInput
+			entry.PermissionCount = 1
+		}
+		catalog.Threads = append(catalog.Threads, entry)
+		messages := make([]engine.AgentDetailMessage, 0, max(1, messageCount))
+		boundedMessageCount := max(1, messageCount)
+		usableMessageIndex := max(0, boundedMessageCount-2)
+		for messageIndex := 0; messageIndex < boundedMessageCount; messageIndex++ {
+			content := fmt.Sprintf("bounded transcript %03d", messageIndex)
+			if index == 17 && messageIndex == usableMessageIndex {
+				content = "usable transcript agent-17"
+			}
+			messages = append(messages, engine.AgentDetailMessage{
+				ID: fmt.Sprintf("message-%03d", messageIndex), Role: "assistant", Content: content, Completed: true,
+			})
+		}
 		details[agentID] = engine.AgentDetailSnapshot{
 			Revision: 1,
 			Agent:    engine.RuntimeAgentSnapshot{AgentID: agentID, ThreadID: threadID, Name: agentID, Status: "running"},
 			Thread:   engine.RuntimeThreadSnapshot{ThreadID: threadID, AgentID: agentID, Status: engine.RuntimeThreadRunning},
-			Messages: []engine.AgentDetailMessage{{ID: "message-1", Role: "assistant", Content: "working", Completed: true}},
+			Messages: messages,
 		}
 		threadIDs = append(threadIDs, threadID)
 	}

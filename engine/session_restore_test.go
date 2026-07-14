@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,8 @@ import (
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 )
+
+const sessionRestartReplayHelperEnv = "EINO_AGENT_SESSION_RESTART_REPLAY_HELPER"
 
 func TestSessionCheckpointPersistsExecutionReferencesWithoutRequestPayloads(t *testing.T) {
 	cwd := t.TempDir()
@@ -256,5 +259,85 @@ func TestResumeRestoresPersistedAgentAsReplayOnly(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("replay Agent thread missing from catalog: %#v", catalog.Threads)
+	}
+}
+
+func TestProcessRestartRestoresAgentReplayAndLineage(t *testing.T) {
+	if cwd := os.Getenv(sessionRestartReplayHelperEnv); cwd != "" {
+		assertProcessRestartAgentReplay(t, cwd)
+		return
+	}
+
+	cwd := t.TempDir()
+	dir := filepath.Join(cwd, "transcripts")
+	outputDir := filepath.Join(cwd, "agent-output")
+	producer := tools.NewAgentRunner(1)
+	producer.SetOutputDir(outputDir)
+	started := make(chan struct{})
+	producer.SetExecutor(liveRestoreAgentExecutor{started: started})
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(func() {
+		cancel()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			snapshot, ok := producer.GetAgentSnapshot("agent-restart")
+			if !ok || snapshot.Status != "running" {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	})
+	if _, err := tools.RunAgentBackground(ctx, producer, tools.AgentExecOptions{
+		AgentID: "agent-restart", SessionID: "agent-session", ThreadID: "agent-thread",
+		ParentSessionID: "selected", ParentThreadID: "selected-thread", Task: "inspect after restart",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+
+	recorder := writeEngineSelectedSession(t, dir, "selected", "prompt")
+	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+		SessionID: "selected", ThreadID: "selected-thread", CWD: cwd,
+		AgentIDs: []string{"agent-restart"}, PendingRequestIDs: []string{"stale-permission"},
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), MessageCount: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	command := exec.Command(os.Args[0], "-test.run=^TestProcessRestartRestoresAgentReplayAndLineage$")
+	command.Env = append(os.Environ(), sessionRestartReplayHelperEnv+"="+cwd)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("restart helper failed: %v\n%s", err, output)
+	}
+}
+
+func assertProcessRestartAgentReplay(t *testing.T, cwd string) {
+	t.Helper()
+	dir := filepath.Join(cwd, "transcripts")
+	fresh := tools.NewAgentRunner(1)
+	fresh.SetOutputDir(filepath.Join(cwd, "agent-output"))
+	query := NewQueryEngine(QueryEngineConfig{
+		SessionID: "new-process", CWD: cwd, TranscriptDir: dir, AgentRunner: fresh,
+	})
+	t.Cleanup(query.Close)
+
+	resumed, err := query.ResumeSessionInfo(t.Context(), session.SessionInfo{
+		SessionID: "selected", CWD: cwd, TranscriptDir: dir,
+		TranscriptPath: transcript.NewRecorder("selected", dir).Path(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resumed.RestoredAgents) != 1 || resumed.RestoredAgents[0].Mode != string(ThreadModeReplayOnly) ||
+		resumed.RestoredAgents[0].Status != "aborted" || len(resumed.ActionableRequestIDs) != 0 ||
+		!containsSessionWarning(resumed.Warnings, "ignored 1 persisted request") {
+		t.Fatalf("restart restored Agents = %#v warnings=%#v", resumed.RestoredAgents, resumed.Warnings)
+	}
+	detail, ok := query.AgentDetailSnapshot("agent-restart")
+	if !ok || detail.Agent.ParentSessionID != "selected" || detail.Agent.ParentThreadID != "selected-thread" ||
+		detail.Agent.Status != "aborted" || detail.Thread.Status != RuntimeThreadAborted || len(detail.Messages) != 1 ||
+		detail.Messages[0].Role != string(schema.User) || detail.Messages[0].Content != "inspect after restart" ||
+		len(detail.Thread.PendingInteractions) != 0 {
+		t.Fatalf("restart detail = ok:%v %#v", ok, detail)
 	}
 }

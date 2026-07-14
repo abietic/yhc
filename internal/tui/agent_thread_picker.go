@@ -125,7 +125,7 @@ func (p *AgentThreadPicker) refilter(preferredThreadID string) {
 	preferred := -1
 	for index, item := range p.items {
 		haystack := strings.ToLower(strings.Join([]string{
-			item.ThreadID, item.AgentID, item.Name, item.Description, item.AgentType,
+			agentThreadLabel(item, p.leaderID), item.ThreadID, item.AgentID, item.Name, item.Description, item.AgentType,
 			string(item.Status), string(item.Mode),
 		}, "\n"))
 		if query != "" && !strings.Contains(haystack, query) {
