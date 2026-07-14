@@ -108,7 +108,6 @@ type QueryParams struct {
 	ToolExecutor             ToolExecutor
 	TransitionPermissionMode PermissionModeTransition
 	HookExecutor             *hooks.Executor
-	PermissionPrompter       *permission.PermissionPrompter
 	ResultStorage            *storage.ResultStorage
 	MemoryStore              *compact.MemoryStore // session memory for prefetch injection
 	SkillRegistry            *skills.SkillRegistry

@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"io"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -872,6 +873,75 @@ func TestACP_ConcurrentSessionAccess(t *testing.T) {
 	agent.mu.Unlock()
 	if count != 4 {
 		t.Fatalf("expected 4 sessions, got %d", count)
+	}
+}
+
+func TestACP_PermissionRegistryUsesActualSessionCWDAndCanonicalProjectIdentity(t *testing.T) {
+	configuredRoot := t.TempDir()
+	projectRoot := t.TempDir()
+	aliasParent := t.TempDir()
+	alias := filepath.Join(aliasParent, "project-alias")
+	if err := os.Symlink(projectRoot, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	otherRoot := t.TempDir()
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock", ModelFlag: "mock-model", APIKeyFlag: "mock-key",
+		YoloMode: true, CWD: configuredRoot,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+	t.Cleanup(agent.Close)
+
+	ctx := context.Background()
+	first, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: projectRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: alias})
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: otherRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	agent.mu.Lock()
+	firstEngine := agent.sessions[first.SessionId].Engine
+	secondEngine := agent.sessions[second.SessionId].Engine
+	agent.mu.Unlock()
+	if firstEngine.GetCWD() != projectRoot || secondEngine.GetCWD() != alias {
+		t.Fatalf("engine CWDs = %q and %q, want requested roots", firstEngine.GetCWD(), secondEngine.GetCWD())
+	}
+	shared, ok := agent.permissionRegistry.CoordinatorForProject(projectRoot)
+	if !ok || shared.EngineCount() != 2 {
+		count := 0
+		if shared != nil {
+			count = shared.EngineCount()
+		}
+		t.Fatalf("same-project coordinator = %#v, engines = %d", shared, count)
+	}
+	if aliasCoordinator, found := agent.permissionRegistry.CoordinatorForProject(alias); !found || aliasCoordinator != shared {
+		t.Fatal("canonical project alias did not reuse the coordinator")
+	}
+	if agent.permissionRegistry.ActiveProjectCount() != 2 {
+		t.Fatalf("project runtimes = %d, want 2", agent.permissionRegistry.ActiveProjectCount())
+	}
+
+	_, _ = agent.CloseSession(ctx, acpsdk.CloseSessionRequest{SessionId: first.SessionId})
+	if shared.EngineCount() != 1 || agent.permissionRegistry.ActiveProjectCount() != 2 {
+		t.Fatal("non-final session close released the shared project runtime")
+	}
+	_, _ = agent.CloseSession(ctx, acpsdk.CloseSessionRequest{SessionId: second.SessionId})
+	if _, found := agent.permissionRegistry.CoordinatorForProject(projectRoot); found {
+		t.Fatal("final same-project session close retained the coordinator")
+	}
+	_, _ = agent.CloseSession(ctx, acpsdk.CloseSessionRequest{SessionId: third.SessionId})
+	if agent.permissionRegistry.ActiveProjectCount() != 0 {
+		t.Fatalf("project runtimes after close = %d", agent.permissionRegistry.ActiveProjectCount())
 	}
 }
 

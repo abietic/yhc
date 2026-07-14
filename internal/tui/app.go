@@ -480,102 +480,139 @@ func (a *App) taskAgentSnapshot() engine.AppStateSnapshot {
 	return a.engine.TaskAgentSnapshot()
 }
 
-// MakeCanUseToolFn returns a CanUseToolFn that prompts the user via the TUI.
-// It blocks the calling goroutine until the owning thread's request is shown
-// and answered. The TUI attention store serializes presentation without
-// preventing requests on other threads from becoming visible.
-func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (bool, string) {
-	return func(ctx contextPkg.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (allowed bool, reason string) {
+// MakePermissionPromptFn returns a presentation-only permission adapter. The
+// engine owns persistence and the canonical request/resolved lifecycle.
+func (a *App) MakePermissionPromptFn() engine.PermissionPromptFn {
+	return func(ctx contextPkg.Context, request engine.PermissionPromptRequest) engine.PermissionInteractionResult {
 		if a.program == nil {
-			return true, ""
+			return engine.PermissionInteractionResult{
+				Decision: engine.PermissionCancelled,
+				Message:  "TUI permission prompt unavailable",
+			}
 		}
 
 		inputJSON := "{}"
-		if input != nil {
-			if b, err := jsonPkg.Marshal(input); err == nil {
+		if request.Input != nil {
+			if b, err := jsonPkg.Marshal(request.Input); err == nil {
 				inputJSON = string(b)
 			}
 		}
-		sessionScope := "this exact tool input"
-		if a.engine != nil {
-			sessionScope = a.engine.SessionApprovalDescription(toolName, input)
+		sessionScope := request.SessionScope
+		if sessionScope == "" {
+			sessionScope = "this exact tool input"
+		}
+		requestID := request.ToolUseID
+		if requestID == "" {
+			requestID = engine.ToolUseIDFromContext(ctx)
+		}
+		threadID := a.leaderThreadViewID()
+		if request.ThreadID != "" {
+			threadID = normalizeThreadViewID(request.ThreadID)
 		}
 
 		responseCh := make(chan PermissionResponse, 1)
-		requestID := engine.ToolUseIDFromContext(ctx)
-		threadID := a.leaderThreadViewID()
-		agentID := ""
-		sessionID := ""
-		if toolCtx != nil {
-			threadID = normalizeThreadViewID(toolCtx.ThreadID)
-			agentID = toolCtx.AgentID
-			sessionID = toolCtx.SessionID
-		}
-		engine.ReportPermissionPromptRequested(ctx, toolName, input, sessionScope)
-		defer func() { engine.ReportPermissionPromptResolved(ctx, allowed, reason) }()
-
-		// Route ExitPlanMode and AskUserQuestion to specialized dialogs.
-		switch toolName {
+		switch request.ToolName {
 		case "ExitPlanMode":
 			a.program.Send(planApprovalMsg{
-				requestID: requestID, threadID: threadID, sessionID: sessionID, agentID: agentID, responseCh: responseCh,
+				requestID: requestID, threadID: threadID, sessionID: request.SessionID,
+				agentID: request.AgentID, responseCh: responseCh,
 			})
 		case "AskUserQuestion":
 			a.program.Send(askUserQuestionMsg{
-				requestID: requestID, threadID: threadID, agentID: agentID, input: inputJSON, responseCh: responseCh,
+				requestID: requestID, threadID: threadID, agentID: request.AgentID,
+				input: inputJSON, responseCh: responseCh,
 			})
 		default:
 			a.program.Send(permissionRequestMsg{
-				requestID: requestID, threadID: threadID, agentID: agentID,
-				tool: toolName, input: inputJSON, sessionScope: sessionScope, responseCh: responseCh,
+				requestID: requestID, threadID: threadID, agentID: request.AgentID,
+				tool: request.ToolName, input: inputJSON, sessionScope: sessionScope, responseCh: responseCh,
 			})
 		}
 
 		select {
 		case resp := <-responseCh:
 			responseData := a.takeThreadAttentionResponse(requestID)
-			switch resp {
-			case PermissionAllow:
-				// For AskUserQuestion, inject user answers as UpdatedInput.
-				if toolName == "AskUserQuestion" && responseData.answerJSON != "" {
-					var updatedInput map[string]any
-					if err := jsonPkg.Unmarshal([]byte(responseData.answerJSON), &updatedInput); err == nil {
-						engine.SetUpdatedInput(ctx, updatedInput)
-					}
-				}
-				return true, ""
-			case PermissionAllowSession:
-				if a.engine == nil {
-					return false, "session approval unavailable"
-				}
-				if err := a.engine.ApproveForSession(toolName, input); err != nil {
-					return false, err.Error()
-				}
-				return true, ""
-			case PermissionAllowAlways:
-				if a.engine == nil {
-					return false, "always-allow unavailable"
-				}
-				if err := a.engine.PersistPermissionRule(toolName, input); err != nil {
-					return false, err.Error()
-				}
-				return true, ""
-			default:
-				// For ExitPlanMode, include feedback text so the model sees it.
-				if toolName == "ExitPlanMode" {
-					if fb := responseData.feedback; fb != "" {
-						return false, "User rejected the plan with feedback: " + fb
-					}
-					return false, "User rejected the plan."
-				}
-				return false, "user denied permission"
-			}
+			return permissionInteractionResult(request.ToolName, resp, responseData)
 		case <-ctx.Done():
 			a.program.Send(threadAttentionCanceledMsg{requestID: requestID})
-			return false, "context canceled"
+			return engine.PermissionInteractionResult{Decision: engine.PermissionCancelled, Message: "context canceled"}
 		case <-time.After(5 * time.Minute):
 			a.program.Send(threadAttentionCanceledMsg{requestID: requestID})
-			return false, "permission request timed out"
+			return engine.PermissionInteractionResult{Decision: engine.PermissionTimedOut, Message: "permission request timed out"}
+		}
+	}
+}
+
+func permissionInteractionResult(toolName string, response PermissionResponse, responseData threadAttentionResponseData) engine.PermissionInteractionResult {
+	switch response {
+	case PermissionAllow:
+		result := engine.PermissionInteractionResult{Decision: engine.PermissionAllowOnce}
+		if toolName == "AskUserQuestion" && responseData.answerJSON != "" {
+			_ = jsonPkg.Unmarshal([]byte(responseData.answerJSON), &result.UpdatedInput)
+		}
+		return result
+	case PermissionAllowSession:
+		return engine.PermissionInteractionResult{Decision: engine.PermissionAllowSession}
+	case PermissionAllowAlways:
+		return engine.PermissionInteractionResult{Decision: engine.PermissionAllowAlways}
+	default:
+		message := "user denied permission"
+		if toolName == "ExitPlanMode" {
+			message = "User rejected the plan."
+			if responseData.feedback != "" {
+				message = "User rejected the plan with feedback: " + responseData.feedback
+			}
+		}
+		return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: message}
+	}
+}
+
+// MakeCanUseToolFn preserves the legacy callback API for embedders that have
+// not adopted PermissionPromptFn yet.
+func (a *App) MakeCanUseToolFn() func(ctx contextPkg.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (bool, string) {
+	prompt := a.MakePermissionPromptFn()
+	return func(ctx contextPkg.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (allowed bool, reason string) {
+		request := engine.PermissionPromptRequest{
+			ToolName: toolName, ToolUseID: engine.ToolUseIDFromContext(ctx), Input: input,
+			SessionScope: "this exact tool input", ToolContext: toolCtx,
+		}
+		if a.engine != nil {
+			request.SessionScope = a.engine.SessionApprovalDescription(toolName, input)
+		}
+		if toolCtx != nil {
+			request.SessionID = toolCtx.SessionID
+			request.ThreadID = toolCtx.ThreadID
+			request.AgentID = toolCtx.AgentID
+		}
+
+		engine.ReportPermissionPromptRequested(ctx, toolName, input, request.SessionScope)
+		result := prompt(ctx, request)
+		defer func() { engine.ReportPermissionPromptResolved(ctx, allowed, reason) }()
+
+		switch result.Decision {
+		case engine.PermissionAllowOnce:
+			if len(result.UpdatedInput) > 0 {
+				engine.SetUpdatedInput(ctx, result.UpdatedInput)
+			}
+			return true, result.Message
+		case engine.PermissionAllowSession:
+			if a.engine == nil {
+				return false, "session approval unavailable"
+			}
+			if err := a.engine.ApproveForSession(toolName, input); err != nil {
+				return false, err.Error()
+			}
+			return true, result.Message
+		case engine.PermissionAllowAlways:
+			if a.engine == nil {
+				return false, "always-allow unavailable"
+			}
+			if err := a.engine.PersistPermissionRule(toolName, input); err != nil {
+				return false, err.Error()
+			}
+			return true, result.Message
+		default:
+			return false, result.Message
 		}
 	}
 }
@@ -1850,6 +1887,12 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 	case engine.EventPermissionRequest:
 		if evt.PermissionRequest != nil {
 			req := evt.PermissionRequest
+			// Structured PermissionPromptFn owns presentation. The matching
+			// coordinator event still updates runtime state and transcripts, but
+			// must not enqueue a second dialog for the same request.
+			if req.Source == "coordinator" {
+				return nil
+			}
 			inputJSON, _ := jsonPkg.Marshal(req.Input)
 			kind := threadAttentionPermission
 			if req.Kind == "repeated_tool" {

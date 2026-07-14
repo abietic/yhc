@@ -29,7 +29,8 @@ type ApprovalEntry struct {
 	Key           ApprovalKey
 	ApprovedAt    time.Time
 	Reason        string // "user", "classifier", "rule"
-	SessionScoped bool   // only valid for this session
+	SessionScoped bool   // only valid for one root-session lineage
+	RootSessionID string // empty for persistent and legacy session approvals
 }
 
 // ApprovalTracker tracks which tool invocations have been approved for auto-mode.
@@ -49,18 +50,29 @@ func NewApprovalTracker() *ApprovalTracker {
 
 // Approve records an approval for the given key.
 func (t *ApprovalTracker) Approve(key ApprovalKey, reason string, sessionScoped bool) {
+	t.approve(key, reason, sessionScoped, "")
+}
+
+// ApproveForRootSession records an in-memory approval scoped to one explicit
+// root-session lineage. Parent and child engines share the same root ID.
+func (t *ApprovalTracker) ApproveForRootSession(key ApprovalKey, reason, rootSessionID string) {
+	t.approve(key, reason, true, strings.TrimSpace(rootSessionID))
+}
+
+func (t *ApprovalTracker) approve(key ApprovalKey, reason string, sessionScoped bool, rootSessionID string) {
 	if !key.IsScoped() {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	k := makeKey(key)
+	k := makeKey(key, rootSessionID)
 	t.approvals[k] = &ApprovalEntry{
 		Key:           key,
 		ApprovedAt:    time.Now(),
 		Reason:        reason,
 		SessionScoped: sessionScoped,
+		RootSessionID: rootSessionID,
 	}
 }
 
@@ -73,10 +85,23 @@ func (t *ApprovalTracker) IsApproved(toolName, command, path string) bool {
 
 // IsApprovedInvocation checks a complete, parameter-scoped tool invocation.
 func (t *ApprovalTracker) IsApprovedInvocation(toolName, command, path, inputFingerprint string) bool {
+	return t.isApprovedInvocation(toolName, command, path, inputFingerprint, "")
+}
+
+// IsApprovedInvocationForRootSession checks persistent approvals plus session
+// approvals belonging to the given root-session lineage.
+func (t *ApprovalTracker) IsApprovedInvocationForRootSession(toolName, command, path, inputFingerprint, rootSessionID string) bool {
+	return t.isApprovedInvocation(toolName, command, path, inputFingerprint, strings.TrimSpace(rootSessionID))
+}
+
+func (t *ApprovalTracker) isApprovedInvocation(toolName, command, path, inputFingerprint, rootSessionID string) bool {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
 	for _, entry := range t.approvals {
+		if entry.SessionScoped && entry.RootSessionID != rootSessionID {
+			continue
+		}
 		if entry.Key.ToolName != toolName {
 			continue
 		}
@@ -151,9 +176,9 @@ func (t *ApprovalTracker) List() []ApprovalEntry {
 }
 
 // makeKey creates a string key for map lookup from an ApprovalKey.
-func makeKey(key ApprovalKey) string {
+func makeKey(key ApprovalKey, rootSessionID string) string {
 	// Use a separator unlikely to appear in tool names, commands, or paths.
-	return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%t\x00%t\x00%t", key.ToolName, key.CommandPattern, key.PathPattern, key.InputFingerprint, key.ExactCommand, key.ExactPath, key.RecursivePath)
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%t\x00%t\x00%t\x00%s", key.ToolName, key.CommandPattern, key.PathPattern, key.InputFingerprint, key.ExactCommand, key.ExactPath, key.RecursivePath, rootSessionID)
 }
 
 // persistedApproval is the JSON-serializable form of an approval entry.
@@ -244,7 +269,7 @@ func (t *ApprovalTracker) LoadFrom(path string) error {
 		if !key.IsScoped() {
 			continue
 		}
-		k := makeKey(key)
+		k := makeKey(key, "")
 		t.approvals[k] = &ApprovalEntry{
 			Key:        key,
 			ApprovedAt: approvedAt,

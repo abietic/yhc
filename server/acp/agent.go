@@ -58,11 +58,12 @@ type Config struct {
 // Agent implements the acp.Agent interface, bridging ACP protocol
 // to the eino-agent engine.
 type Agent struct {
-	mu       sync.Mutex
-	sessions map[acpsdk.SessionId]*Session
-	conn     *acpsdk.AgentSideConnection
-	config   Config
-	callID   atomic.Int64
+	mu                 sync.Mutex
+	sessions           map[acpsdk.SessionId]*Session
+	conn               *acpsdk.AgentSideConnection
+	config             Config
+	callID             atomic.Int64
+	permissionRegistry *engine.PermissionCoordinatorRegistry
 
 	// permissionTimeout overrides the default PermissionTimeout for testing.
 	permissionTimeout time.Duration
@@ -300,8 +301,9 @@ func NewAgent(cfg Config) (*Agent, error) {
 		return nil, fmt.Errorf("max turns must be zero (unlimited) or positive")
 	}
 	return &Agent{
-		sessions: make(map[acpsdk.SessionId]*Session),
-		config:   cfg,
+		sessions:           make(map[acpsdk.SessionId]*Session),
+		config:             cfg,
+		permissionRegistry: engine.NewPermissionCoordinatorRegistry(),
 	}, nil
 }
 
@@ -409,7 +411,7 @@ func (a *Agent) NewSession(ctx context.Context, p acpsdk.NewSessionRequest) (acp
 		cwd = a.config.CWD
 	}
 
-	eng, err := a.createEngine(sessionID)
+	eng, err := a.createEngine(sessionID, cwd)
 	if err != nil {
 		return acpsdk.NewSessionResponse{}, fmt.Errorf("failed to create engine: %w", err)
 	}
@@ -675,8 +677,11 @@ func (a *Agent) resolveModelRuntime(ctx context.Context, appConfig *config.Confi
 	return runtime.ChatModel, runtime.Main.Model, fallbackModel, nil
 }
 
-func (a *Agent) createEngine(sessionID acpsdk.SessionId) (*engine.QueryEngine, error) {
+func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string) (*engine.QueryEngine, error) {
 	cwd := a.config.CWD
+	if len(requestedCWD) > 0 && strings.TrimSpace(requestedCWD[0]) != "" {
+		cwd = requestedCWD[0]
+	}
 
 	appConfig, err := config.LoadEffectiveConfig(cwd)
 	if err != nil {
@@ -719,19 +724,16 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId) (*engine.QueryEngine, e
 		Model:                     modelName,
 		FallbackModel:             fallbackModel,
 		PermissionMode:            permMode,
+		PermissionRegistry:        a.permissionRegistry,
+		PermissionProjectRoot:     cwd,
+		RootSessionID:             string(sessionID),
 		HookExecutor:              hooks.NewExecutor(),
 		QueueManager:              queue.NewManager(),
 		EnableLongSessionServices: true,
 	}
 
-	// Wire permission handling
-	if permMode.IsBypassMode() {
-		engineCfg.CanUseTool = func(_ context.Context, _ string, _ map[string]any, _ *engine.ToolUseContext) (bool, string) {
-			return true, ""
-		}
-	} else {
-		// Delegate permission requests to the ACP client
-		engineCfg.CanUseTool = a.makeACPCanUseTool(sessionID)
+	if !permMode.IsBypassMode() {
+		engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(sessionID)
 	}
 	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(sessionID)
 
@@ -759,13 +761,16 @@ func (a *Agent) toolSelection() *tools.ToolSelection {
 	return &selection
 }
 
-func (a *Agent) makeACPCanUseTool(sessionID acpsdk.SessionId) func(ctx context.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (bool, string) {
-	return func(ctx context.Context, toolName string, input map[string]any, toolCtx *engine.ToolUseContext) (bool, string) {
+func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.PermissionPromptFn {
+	return func(ctx context.Context, request engine.PermissionPromptRequest) engine.PermissionInteractionResult {
 		if a.conn == nil {
-			return false, "no ACP connection"
+			return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: "no ACP connection"}
 		}
 
-		callID := acpsdk.ToolCallId(fmt.Sprintf("call_%d", a.callID.Add(1)))
+		callID := acpsdk.ToolCallId(request.ToolUseID)
+		if strings.TrimSpace(request.ToolUseID) == "" {
+			callID = acpsdk.ToolCallId(fmt.Sprintf("call_%d", a.callID.Add(1)))
+		}
 
 		// Apply permission timeout to avoid indefinite blocking.
 		timeout := a.permissionTimeout
@@ -779,7 +784,7 @@ func (a *Agent) makeACPCanUseTool(sessionID acpsdk.SessionId) func(ctx context.C
 			SessionId: sessionID,
 			ToolCall: acpsdk.ToolCallUpdate{
 				ToolCallId: callID,
-				Title:      acpsdk.Ptr(fmt.Sprintf("Execute: %s", toolName)),
+				Title:      acpsdk.Ptr(fmt.Sprintf("Execute: %s", request.ToolName)),
 			},
 			Options: []acpsdk.PermissionOption{
 				{Kind: acpsdk.PermissionOptionKindAllowOnce, Name: "Allow", OptionId: "allow"},
@@ -788,19 +793,28 @@ func (a *Agent) makeACPCanUseTool(sessionID acpsdk.SessionId) func(ctx context.C
 			},
 		})
 		if err != nil {
-			if permCtx.Err() != nil {
-				return false, "permission request timed out"
+			if ctx.Err() != nil {
+				return engine.PermissionInteractionResult{Decision: engine.PermissionCancelled, Message: "permission request cancelled"}
 			}
-			return false, fmt.Sprintf("permission request failed: %v", err)
+			if permCtx.Err() == context.DeadlineExceeded {
+				return engine.PermissionInteractionResult{Decision: engine.PermissionTimedOut, Message: "permission request timed out"}
+			}
+			return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: fmt.Sprintf("permission request failed: %v", err)}
 		}
 
 		if resp.Outcome.Selected != nil {
 			optID := string(resp.Outcome.Selected.OptionId)
-			if optID == "allow" || optID == "allow_always" {
-				return true, ""
+			switch optID {
+			case "allow":
+				return engine.PermissionInteractionResult{Decision: engine.PermissionAllowOnce}
+			case "allow_always":
+				return engine.PermissionInteractionResult{Decision: engine.PermissionAllowAlways}
 			}
 		}
-		return false, "user denied permission"
+		if resp.Outcome.Cancelled != nil {
+			return engine.PermissionInteractionResult{Decision: engine.PermissionCancelled, Message: "permission request cancelled"}
+		}
+		return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: "user denied permission"}
 	}
 }
 
@@ -1205,18 +1219,16 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 		Model:                     modelName,
 		FallbackModel:             fallbackModel,
 		PermissionMode:            permMode,
+		PermissionRegistry:        a.permissionRegistry,
+		PermissionProjectRoot:     cwd,
+		RootSessionID:             sessionID,
 		HookExecutor:              hooks.NewExecutor(),
 		QueueManager:              queue.NewManager(),
 		EnableLongSessionServices: true,
 	}
 
-	// Wire permission handling
-	if permMode.IsBypassMode() {
-		engineCfg.CanUseTool = func(_ context.Context, _ string, _ map[string]any, _ *engine.ToolUseContext) (bool, string) {
-			return true, ""
-		}
-	} else {
-		engineCfg.CanUseTool = a.makeACPCanUseTool(acpsdk.SessionId(sessionID))
+	if !permMode.IsBypassMode() {
+		engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(acpsdk.SessionId(sessionID))
 	}
 	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(acpsdk.SessionId(sessionID))
 

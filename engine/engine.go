@@ -52,7 +52,11 @@ type QueryEngine struct {
 	skillRegistry               *skills.SkillRegistry
 	approvalTracker             *permission.ApprovalTracker
 	permissionRules             *permission.RulesEngine
-	permissionPrompter          *permission.PermissionPrompter
+	permissionRegistry          *PermissionCoordinatorRegistry
+	permissionCoordinator       *PermissionCoordinator
+	permissionProjectIdentity   PermissionProjectIdentity
+	permissionEngineID          string
+	permissionRootSessionID     string
 	resultStorage               *storage.ResultStorage
 	deprecationWarning          string
 	settingsWatcher             *enginecfg.SettingsWatcher
@@ -117,6 +121,11 @@ type QueryEngineConfig struct {
 	JSONSchema                map[string]any
 	Clock                     func() time.Time
 	CanUseTool                CanUseToolFn
+	PermissionPrompt          PermissionPromptFn
+	PermissionRegistry        *PermissionCoordinatorRegistry
+	PermissionProjectRoot     string
+	RootSessionID             string
+	ApprovalTracker           *permission.ApprovalTracker
 	RepeatedToolCallPrompt    RepeatedToolCallPromptFn
 	PermissionMode            permission.Mode
 	HookExecutor              *hooks.Executor
@@ -158,6 +167,12 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	if config.ThreadID == "" {
 		config.ThreadID = config.SessionID
 	}
+	if config.RootSessionID == "" {
+		config.RootSessionID = config.SessionID
+	}
+	if config.PermissionProjectRoot == "" {
+		config.PermissionProjectRoot = config.CWD
+	}
 	if config.TranscriptDir == "" {
 		config.TranscriptDir = filepath.Join(config.CWD, ".eino-agent", "transcripts")
 	}
@@ -183,6 +198,17 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	if fileStateCache == nil {
 		fileStateCache = NewFileStateCache()
 	}
+	approvalTracker := config.ApprovalTracker
+	loadApprovalTracker := approvalTracker == nil
+	if approvalTracker == nil {
+		approvalTracker = permission.NewApprovalTracker()
+	}
+	permissionRegistry := config.PermissionRegistry
+	if permissionRegistry == nil {
+		permissionRegistry = defaultPermissionCoordinatorRegistry
+	}
+	config.ApprovalTracker = approvalTracker
+	config.PermissionRegistry = permissionRegistry
 	agentRunner := config.AgentRunner
 	ownsAgentRunner := agentRunner == nil
 	if agentRunner == nil {
@@ -208,7 +234,10 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		contentReplacementState: NewContentReplacementState(),
 		fileStateCache:          fileStateCache,
 		skillRegistry:           config.SkillRegistry,
-		approvalTracker:         permission.NewApprovalTracker(),
+		approvalTracker:         approvalTracker,
+		permissionRegistry:      permissionRegistry,
+		permissionEngineID:      generateUUID(),
+		permissionRootSessionID: config.RootSessionID,
 		resultStorage:           storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
 		appStateTasks:           NewAppStateTaskStore(),
 		runtimeState:            runtimeState,
@@ -226,6 +255,10 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		asyncHookEvents:         make(chan QueryEvent, 64),
 		asyncHookDone:           make(chan struct{}),
 	}
+	eng.permissionCoordinator, eng.permissionProjectIdentity = permissionRegistry.acquire(
+		config.PermissionProjectRoot,
+		eng.permissionEngineID,
+	)
 	config.HookExecutor.SetAsyncShellCompletionHandler(eng.handleAsyncShellHookCompletion)
 	if eng.skillRegistry == nil {
 		eng.skillRegistry, _ = skills.LoadDefaultSkills(config.CWD)
@@ -247,14 +280,11 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	}
 	eng.reloadPermissionRules()
 	// Load persisted approvals from disk.
-	approvalsPath := filepath.Join(config.CWD, ".eino-agent", "approvals.json")
-	_ = eng.approvalTracker.LoadFrom(approvalsPath)
+	if loadApprovalTracker {
+		approvalsPath := filepath.Join(config.PermissionProjectRoot, ".eino-agent", "approvals.json")
+		_ = eng.approvalTracker.LoadFrom(approvalsPath)
+	}
 	eng.wrappedCanUseTool = eng.wrapCanUseTool(config.CanUseTool)
-
-	// Create the permission prompter for interactive permission requests.
-	// The onChange callback is nil here — the UI wires its own via the
-	// EventPermissionRequest event emitted during tool execution.
-	eng.permissionPrompter = permission.NewPermissionPrompter(nil)
 
 	// Load and register shell hooks from .claude/hooks.json (or .eino-agent/hooks.json).
 	if config.HookExecutor != nil {
@@ -291,7 +321,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	}
 
 	// Start settings hot-reload watcher.
-	eng.settingsWatcher = enginecfg.NewSettingsWatcher(config.CWD, 0, func(newSettings *enginecfg.Settings) {
+	eng.settingsWatcher = enginecfg.NewSettingsWatcher(config.PermissionProjectRoot, 0, func(newSettings *enginecfg.Settings) {
 		// Reload permission rules on settings change.
 		eng.reloadPermissionRules()
 	})
@@ -303,9 +333,13 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		subExec.MemoryProjectRoot = config.MemoryProjectRoot
 		subExec.EnablePersistentMemory = config.EnablePersistentMemory
 		subExec.PermissionMode = config.PermissionMode
-		subExec.ParentCanUseTool = eng.wrappedCanUseTool
+		subExec.ParentCanUseTool = config.CanUseTool
+		subExec.ParentPermissionPrompt = config.PermissionPrompt
 		subExec.ParentRepeatedToolCallPrompt = config.RepeatedToolCallPrompt
 		subExec.ParentApprovals = eng.approvalTracker
+		subExec.PermissionRegistry = eng.permissionRegistry
+		subExec.PermissionProjectRoot = config.PermissionProjectRoot
+		subExec.RootSessionID = config.RootSessionID
 		subExec.ParentModelName = config.Model
 		subExec.RuntimeState = eng.runtimeState
 		subExec.ToolSelection = config.ToolSelection
@@ -718,7 +752,6 @@ func (e *QueryEngine) submitMessage(
 			ToolExecutor:             e.toolExecutor,
 			TransitionPermissionMode: e.TransitionPermissionMode,
 			HookExecutor:             e.config.HookExecutor,
-			PermissionPrompter:       e.permissionPrompter,
 			ResultStorage:            e.resultStorage,
 			MemoryStore:              e.memoryStore,
 			SkillRegistry:            e.skillRegistry,
@@ -911,6 +944,9 @@ func (e *QueryEngine) Close() {
 		return
 	}
 	e.closeOnce.Do(func() {
+		if e.permissionRegistry != nil {
+			e.permissionRegistry.release(e.permissionProjectIdentity, e.permissionEngineID)
+		}
 		if e.backgroundServices != nil {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = e.backgroundServices.Shutdown(shutdownCtx)
@@ -1231,7 +1267,7 @@ func (e *QueryEngine) resetPermissionDenials() {
 }
 
 func (e *QueryEngine) reloadPermissionRules() {
-	rules, _ := permission.LoadPermissionRules(e.config.CWD)
+	rules, _ := permission.LoadPermissionRules(e.config.PermissionProjectRoot)
 	rules = append(rules, toolSelectionDenyRules(e.toolRegistry, e.config.ToolSelection)...)
 	e.mu.Lock()
 	e.permissionRules = permission.NewRulesEngine(rules)
@@ -1323,7 +1359,7 @@ func toolSelectionDenyRules(registry *tools.Registry, selection *tools.ToolSelec
 }
 
 func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
-	if inner == nil {
+	if inner == nil && e.config.PermissionPrompt == nil {
 		return nil
 	}
 	return func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
@@ -1332,7 +1368,7 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		}
 		// Explicit rules are evaluated before modes and defaults. A configured
 		// deny or ask must not be bypassed by cwd access or session approvals.
-		if action, matched := evaluatePermissionRules(e.permissionRulesSnapshot(), e.config.CWD, toolName, input); matched {
+		if action, matched := evaluatePermissionRules(e.permissionRulesSnapshot(), e.config.PermissionProjectRoot, toolName, input); matched {
 			switch action {
 			case permission.ActionDeny:
 				return false, "permission rule denied tool use"
@@ -1357,8 +1393,10 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 			return false, "permission denied (dont-ask mode: no interactive prompting)"
 		}
 
-		command, scopedPath, fingerprint := permissionInvocation(e.config.CWD, toolName, input)
-		if e.approvalTracker.IsApprovedInvocation(toolName, command, scopedPath, fingerprint) {
+		command, scopedPath, fingerprint := permissionInvocation(e.config.PermissionProjectRoot, toolName, input)
+		if e.approvalTracker.IsApprovedInvocationForRootSession(
+			toolName, command, scopedPath, fingerprint, e.permissionRootSessionID,
+		) {
 			return true, ""
 		}
 		if isMemoryReadTool(toolName) && e.memoryPathAllowed(scopedPath) {
@@ -1526,10 +1564,66 @@ func (e *QueryEngine) toolAllowedBySelection(toolName string) bool {
 }
 
 func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
-	if inner == nil {
-		return false, "interactive permission prompting not available"
+	if e.config.PermissionPrompt == nil {
+		if inner == nil {
+			return false, "interactive permission prompting not available"
+		}
+		return inner(ctx, toolName, input, toolCtx)
 	}
-	return inner(ctx, toolName, input, toolCtx)
+	sessionID := e.config.SessionID
+	threadID := e.config.ThreadID
+	agentID := e.config.AgentID
+	if toolCtx != nil {
+		if strings.TrimSpace(toolCtx.SessionID) != "" {
+			sessionID = toolCtx.SessionID
+		}
+		if strings.TrimSpace(toolCtx.ThreadID) != "" {
+			threadID = toolCtx.ThreadID
+		}
+		if strings.TrimSpace(toolCtx.AgentID) != "" {
+			agentID = toolCtx.AgentID
+		}
+	}
+	result := e.permissionCoordinator.request(
+		ctx,
+		e.permissionEngineID,
+		PermissionPromptRequest{
+			ToolName:        toolName,
+			ToolUseID:       currentToolUseID(ctx),
+			Input:           cloneInputMap(input),
+			Message:         e.SessionApprovalDescription(toolName, input),
+			SessionScope:    e.SessionApprovalDescription(toolName, input),
+			ProjectIdentity: e.permissionProjectIdentity,
+			RootSessionID:   e.permissionRootSessionID,
+			SessionID:       sessionID,
+			ThreadID:        threadID,
+			AgentID:         agentID,
+			ToolContext:     toolCtx,
+		},
+		e.config.PermissionPrompt,
+		permissionPromptEmitter(ctx),
+		func(winner PermissionInteractionResult) PermissionInteractionResult {
+			return e.commitPermissionInteraction(toolName, input, winner)
+		},
+	)
+	if result.UpdatedInput != nil {
+		SetUpdatedInput(ctx, result.UpdatedInput)
+	}
+	return result.Allowed(), result.Message
+}
+
+func (e *QueryEngine) commitPermissionInteraction(toolName string, input map[string]any, result PermissionInteractionResult) PermissionInteractionResult {
+	switch result.Decision {
+	case PermissionAllowSession:
+		if err := e.ApproveForSession(toolName, input); err != nil {
+			return PermissionInteractionResult{Decision: PermissionDeny, Message: "session approval failed: " + err.Error()}
+		}
+	case PermissionAllowAlways:
+		if err := e.PersistPermissionRule(toolName, input); err != nil {
+			return PermissionInteractionResult{Decision: PermissionDeny, Message: "always-allow failed: " + err.Error()}
+		}
+	}
+	return result
 }
 
 // activePermissionMode returns the effective permission mode, preferring
@@ -1600,15 +1694,20 @@ func SetUpdatedInput(ctx context.Context, input map[string]any) {
 // an EventPermissionRequest event.
 // Mirrors the resolveOnce pattern from PermissionContext.ts.
 func (e *QueryEngine) ResolvePermission(toolUseID string, decision permission.PermissionDecision, reason string) bool {
-	if e.permissionPrompter == nil {
+	result := PermissionInteractionResult{Decision: PermissionDeny, Message: reason}
+	if decision == permission.DecisionAllow {
+		result.Decision = PermissionAllowOnce
+	}
+	return e.ResolvePermissionInteraction(toolUseID, result)
+}
+
+// ResolvePermissionInteraction resolves an event-driven request through the
+// same atomic terminal claim used by structured adapters.
+func (e *QueryEngine) ResolvePermissionInteraction(toolUseID string, result PermissionInteractionResult) bool {
+	if e == nil || e.permissionCoordinator == nil {
 		return false
 	}
-	result := permission.PermissionResult{
-		Decision: decision,
-		Reason:   permission.ReasonPermissionPrompt,
-		Message:  reason,
-	}
-	return e.permissionPrompter.Resolve(toolUseID, result)
+	return e.permissionCoordinator.resolve(e.permissionEngineID, toolUseID, result, "external")
 }
 
 type conversationHistory struct {
@@ -1972,6 +2071,8 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 	}
 	e.config.CWD = restoreContext.cwd
 	e.config.MemoryProjectRoot = restoreContext.cwd
+	e.config.PermissionProjectRoot = restoreContext.cwd
+	e.config.RootSessionID = resumed.SessionID
 	e.config.WorktreePath = restoreContext.worktreePath
 	e.config.WorktreeBranch = restoreContext.worktreeBranch
 	e.config.AdditionalDirs = restoreContext.additionalDirs
@@ -1986,6 +2087,8 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.CWD = restoreContext.cwd
 		e.subagentExecutor.MemoryProjectRoot = restoreContext.cwd
+		e.subagentExecutor.PermissionProjectRoot = restoreContext.cwd
+		e.subagentExecutor.RootSessionID = resumed.SessionID
 		e.subagentExecutor.PermissionMode = e.config.PermissionMode
 		e.subagentExecutor.ParentModelName = e.config.Model
 	}
@@ -2012,6 +2115,7 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 	}
 	e.transcript = recorder
 	e.mu.Unlock()
+	e.rebindPermissionRuntime(restoreContext.cwd, resumed.SessionID)
 	e.rebindLongSessionServices()
 
 	e.reloadResumedExecutionContext(ctx, restoreContext.cwd)
@@ -2118,17 +2222,17 @@ func (e *QueryEngine) GetApprovalTracker() *permission.ApprovalTracker {
 
 // ApproveForSession records the narrow parameter scope represented by this invocation.
 func (e *QueryEngine) ApproveForSession(toolName string, input map[string]any) error {
-	key, _, err := sessionApprovalKey(e.config.CWD, toolName, input)
+	key, _, err := sessionApprovalKey(e.config.PermissionProjectRoot, toolName, input)
 	if err != nil {
 		return err
 	}
-	e.approvalTracker.Approve(key, "user", true)
+	e.approvalTracker.ApproveForRootSession(key, "user", e.permissionRootSessionID)
 	return nil
 }
 
 // SessionApprovalDescription describes the scope used by ApproveForSession.
 func (e *QueryEngine) SessionApprovalDescription(toolName string, input map[string]any) string {
-	_, description, err := sessionApprovalKey(e.config.CWD, toolName, input)
+	_, description, err := sessionApprovalKey(e.config.PermissionProjectRoot, toolName, input)
 	if err != nil {
 		return "this exact tool input"
 	}
@@ -2142,7 +2246,7 @@ func (e *QueryEngine) ApproveAndPersist(key permission.ApprovalKey, reason strin
 		return fmt.Errorf("cannot persist an unscoped approval for %s", key.ToolName)
 	}
 	e.approvalTracker.Approve(key, reason, false)
-	approvalsPath := filepath.Join(e.config.CWD, ".eino-agent", "approvals.json")
+	approvalsPath := filepath.Join(e.config.PermissionProjectRoot, ".eino-agent", "approvals.json")
 	return e.approvalTracker.SaveTo(approvalsPath)
 }
 
@@ -2150,9 +2254,9 @@ func (e *QueryEngine) ApproveAndPersist(key permission.ApprovalKey, reason strin
 // and reloads the in-memory rules engine so it takes effect immediately.
 // This is the "Always allow" codepath triggered from the TUI.
 func (e *QueryEngine) PersistPermissionRule(toolName string, input map[string]any) error {
-	ruleStr := permission.BuildRuleFromInvocation(toolName, input, e.config.CWD)
+	ruleStr := permission.BuildRuleFromInvocation(toolName, input, e.config.PermissionProjectRoot)
 	if err := permission.PersistPermissionRules(
-		e.config.CWD,
+		e.config.PermissionProjectRoot,
 		[]string{ruleStr},
 		permission.ActionAllow,
 		permission.DestLocalSettings,

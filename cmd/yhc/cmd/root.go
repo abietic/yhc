@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
@@ -137,7 +138,7 @@ func runTUI(ctx context.Context) error {
 		FocusState:    focusState,
 	})
 
-	engineCfg.CanUseTool = app.MakeCanUseToolFn()
+	engineCfg.PermissionPrompt = app.MakePermissionPromptFn()
 	engineCfg.RepeatedToolCallPrompt = app.MakeRepeatedToolCallPromptFn()
 	eng := engine.NewQueryEngine(engineCfg)
 	defer eng.Close()
@@ -189,25 +190,8 @@ func runPlainREPL(ctx context.Context) error {
 	}
 	engineCfg.EnableLongSessionServices = true
 
-	// Install a simple stdin-based permission callback for interactive use.
 	stdinReader := bufio.NewReader(os.Stdin)
-	engineCfg.CanUseTool = func(_ context.Context, toolName string, input map[string]any, _ *engine.ToolUseContext) (bool, string) {
-		desc := toolName
-		if cmd, ok := input["command"].(string); ok && cmd != "" {
-			desc = toolName + ": " + cmd
-		}
-		fmt.Printf("Allow %s? (y/n/a=always): ", desc)
-		line, _ := stdinReader.ReadString('\n')
-		line = strings.TrimSpace(strings.ToLower(line))
-		switch line {
-		case "y", "yes":
-			return true, ""
-		case "a", "always":
-			return true, "session_approve"
-		default:
-			return false, "user denied"
-		}
-	}
+	engineCfg.PermissionPrompt = makePlainPermissionPrompt(stdinReader, os.Stdout)
 
 	eng := engine.NewQueryEngine(engineCfg)
 	defer eng.Close()
@@ -221,13 +205,16 @@ func runPlainREPL(ctx context.Context) error {
 	fmt.Printf("Model: %s:%s\n", provCfg.Provider, provCfg.Model)
 	fmt.Println("Type a prompt or /exit")
 
-	scanner := bufio.NewScanner(os.Stdin)
 	for {
 		fmt.Print("> ")
-		if !scanner.Scan() {
+		line, readErr := stdinReader.ReadString('\n')
+		if readErr != nil && readErr != io.EOF {
+			return fmt.Errorf("read plain REPL input: %w", readErr)
+		}
+		if len(line) == 0 && readErr == io.EOF {
 			break
 		}
-		input := strings.TrimSpace(scanner.Text())
+		input := strings.TrimSpace(line)
 		if input == "/exit" || input == "/quit" || input == "exit" {
 			fmt.Println("Goodbye.")
 			break
@@ -310,6 +297,35 @@ func runPlainREPL(ctx context.Context) error {
 		fmt.Println()
 	}
 	return nil
+}
+
+func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.PermissionPromptFn {
+	var promptMu sync.Mutex
+	return func(_ context.Context, request engine.PermissionPromptRequest) engine.PermissionInteractionResult {
+		promptMu.Lock()
+		defer promptMu.Unlock()
+
+		desc := request.ToolName
+		if command, ok := request.Input["command"].(string); ok && command != "" {
+			desc += ": " + command
+		}
+		fmt.Fprintf(writer, "Allow %s? [y] once / [s] session / [a] always / [n] deny: ", desc)
+		line, err := reader.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: err.Error()}
+		}
+
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "y", "yes", "once":
+			return engine.PermissionInteractionResult{Decision: engine.PermissionAllowOnce}
+		case "s", "session":
+			return engine.PermissionInteractionResult{Decision: engine.PermissionAllowSession}
+		case "a", "always":
+			return engine.PermissionInteractionResult{Decision: engine.PermissionAllowAlways}
+		default:
+			return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: "user denied permission"}
+		}
+	}
 }
 
 // plainREPLHandleAction processes a command action result in the plain REPL.

@@ -145,6 +145,7 @@ func (e *QueryEngine) reloadResumedExecutionContext(ctx context.Context, cwd str
 		_ = oldMCP.DisconnectAll()
 	}
 	watcher.Start()
+	e.approvalTracker.RevokeAll()
 	_ = e.approvalTracker.LoadFrom(filepath.Join(cwd, ".eino-agent", "approvals.json"))
 	_ = session.RegisterSessionRoot(catalogPath, cwd, transcriptDir, clock())
 }

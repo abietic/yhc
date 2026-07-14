@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -87,9 +88,11 @@ func (m *mockChatModel) CallCount() int {
 // --- Mock ACP Client (IDE side) ---
 
 type testClient struct {
-	mu         sync.Mutex
-	updates    []acpsdk.SessionNotification
-	extensions []extensionNotification
+	mu                       sync.Mutex
+	updates                  []acpsdk.SessionNotification
+	extensions               []extensionNotification
+	permissionOptionID       string
+	permissionRequestCallIDs []acpsdk.ToolCallId
 }
 
 type extensionNotification struct {
@@ -106,7 +109,22 @@ func (c *testClient) WriteTextFile(ctx context.Context, p acpsdk.WriteTextFileRe
 }
 
 func (c *testClient) RequestPermission(ctx context.Context, p acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
-	// Auto-approve
+	c.mu.Lock()
+	c.permissionRequestCallIDs = append(c.permissionRequestCallIDs, p.ToolCall.ToolCallId)
+	selected := c.permissionOptionID
+	c.mu.Unlock()
+	if selected != "" {
+		for _, option := range p.Options {
+			if string(option.OptionId) == selected {
+				return acpsdk.RequestPermissionResponse{
+					Outcome: acpsdk.RequestPermissionOutcome{
+						Selected: &acpsdk.RequestPermissionOutcomeSelected{OptionId: option.OptionId},
+					},
+				}, nil
+			}
+		}
+	}
+	// Auto-approve once by default.
 	if len(p.Options) > 0 {
 		return acpsdk.RequestPermissionResponse{
 			Outcome: acpsdk.RequestPermissionOutcome{
@@ -247,6 +265,71 @@ func TestACP_Initialize(t *testing.T) {
 	}
 	if resp.ProtocolVersion != acpsdk.ProtocolVersionNumber {
 		t.Fatalf("protocol version mismatch: got %d want %d", resp.ProtocolVersion, acpsdk.ProtocolVersionNumber)
+	}
+}
+
+func TestACP_AllowAlwaysPersistsRuleThroughEngineCoordinator(t *testing.T) {
+	model := &mockChatModel{responses: []*schema.Message{
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID: "call-always-1", Type: "function",
+				Function: schema.FunctionCall{Name: "Bash", Arguments: `{"command":"echo approved"}`},
+			}},
+		},
+		{Role: schema.Assistant, Content: "done"},
+	}}
+	conn, client, agent := setupTestACPWithAgent(t, model)
+	agent.config.YoloMode = false
+	client.mu.Lock()
+	client.permissionOptionID = "allow_always"
+	client.mu.Unlock()
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion: acpsdk.ProtocolVersionNumber,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: root, McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: session.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("run the command")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	settings, err := os.ReadFile(filepath.Join(root, ".claude", "settings.local.json"))
+	if err != nil {
+		t.Fatalf("read persisted permission rule: %v", err)
+	}
+	if !strings.Contains(string(settings), `"Bash(echo *)"`) {
+		t.Fatalf("always decision did not persist expected rule: %s", settings)
+	}
+	client.mu.Lock()
+	callIDs := append([]acpsdk.ToolCallId(nil), client.permissionRequestCallIDs...)
+	client.mu.Unlock()
+	if len(callIDs) != 1 || callIDs[0] != "call-always-1" {
+		t.Fatalf("ACP permission call IDs = %#v", callIDs)
+	}
+	var permissionStatuses []string
+	for _, extension := range client.getExtensions() {
+		if extension.Method != "_session/status" {
+			continue
+		}
+		var payload map[string]any
+		if json.Unmarshal(extension.Params, &payload) == nil {
+			if status, _ := payload["status"].(string); strings.HasPrefix(status, "permission_") || status == "waiting_for_permission" {
+				permissionStatuses = append(permissionStatuses, status)
+			}
+		}
+	}
+	if !reflect.DeepEqual(permissionStatuses, []string{"waiting_for_permission", "permission_allow_always"}) {
+		t.Fatalf("ACP permission status order = %#v", permissionStatuses)
 	}
 }
 

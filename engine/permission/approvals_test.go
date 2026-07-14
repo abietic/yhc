@@ -47,3 +47,27 @@ func TestExactAndRecursiveApprovalMatching(t *testing.T) {
 		t.Fatal("recursive path should match child")
 	}
 }
+
+func TestSessionApprovalsRequireMatchingRootSession(t *testing.T) {
+	tracker := NewApprovalTracker()
+	sessionKey := ApprovalKey{ToolName: "Bash", CommandPattern: "go test ./...", ExactCommand: true}
+	tracker.ApproveForRootSession(sessionKey, "user", "root-a")
+
+	if !tracker.IsApprovedInvocationForRootSession("Bash", "go test ./...", "", "", "root-a") {
+		t.Fatal("matching root session did not see its approval")
+	}
+	if tracker.IsApprovedInvocationForRootSession("Bash", "go test ./...", "", "", "root-b") {
+		t.Fatal("session approval crossed root-session lineage")
+	}
+	if tracker.IsApprovedInvocation("Bash", "go test ./...", "", "") {
+		t.Fatal("lineage-scoped approval leaked through the legacy unscoped lookup")
+	}
+
+	persistentKey := ApprovalKey{ToolName: "Bash", CommandPattern: "go vet ./...", ExactCommand: true}
+	tracker.Approve(persistentKey, "user", false)
+	for _, root := range []string{"root-a", "root-b"} {
+		if !tracker.IsApprovedInvocationForRootSession("Bash", "go vet ./...", "", "", root) {
+			t.Fatalf("persistent approval was hidden from %s", root)
+		}
+	}
+}

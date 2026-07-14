@@ -35,8 +35,8 @@ type SubAgentExecutor struct {
 	SubagentModel model.BaseChatModel
 	// ParentModelName is the name of the parent model (for routing decisions).
 	ParentModelName string
-	// ParentApprovals is cloned from the parent's approval tracker so the
-	// sub-agent inherits approved tool invocations.
+	// ParentApprovals is shared with the root session lineage so session-scoped
+	// grants apply consistently to parent and child engines.
 	ParentApprovals *permission.ApprovalTracker
 	// ParentFileState is cloned from the parent's file read/write history
 	// so the sub-agent inherits file access context.
@@ -44,6 +44,12 @@ type SubAgentExecutor struct {
 	// ParentCanUseTool is forwarded from the parent so permission denials
 	// propagate back to the parent's denial tracking.
 	ParentCanUseTool CanUseToolFn
+	// ParentPermissionPrompt routes child presentation through the same
+	// interactive surface while the child engine retains request ownership.
+	ParentPermissionPrompt PermissionPromptFn
+	PermissionRegistry     *PermissionCoordinatorRegistry
+	PermissionProjectRoot  string
+	RootSessionID          string
 	// ParentRepeatedToolCallPrompt keeps the child guard query-local while
 	// routing a third-call override back to the owning interactive surface.
 	ParentRepeatedToolCallPrompt RepeatedToolCallPromptFn
@@ -351,6 +357,11 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		QueueManager:           queueMgr,
 		PermissionMode:         permMode,
 		CanUseTool:             canUseTool,
+		PermissionPrompt:       e.ParentPermissionPrompt,
+		PermissionRegistry:     e.PermissionRegistry,
+		PermissionProjectRoot:  e.PermissionProjectRoot,
+		RootSessionID:          e.RootSessionID,
+		ApprovalTracker:        e.ParentApprovals,
 		RepeatedToolCallPrompt: e.ParentRepeatedToolCallPrompt,
 		AgentRunner:            agentRunner,
 		MCPManager:             mcpManager,

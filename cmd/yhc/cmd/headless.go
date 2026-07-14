@@ -32,19 +32,7 @@ func runHeadless(ctx context.Context, prompt string) error {
 		return err
 	}
 
-	// In headless mode without yolo, auto-deny all permission requests
-	// and log the denial to stderr for diagnostic visibility.
-	if !resolvePermissionMode(nil).IsBypassMode() {
-		engineCfg.CanUseTool = func(_ context.Context, toolName string, _ map[string]any, _ *engine.ToolUseContext) (bool, string) {
-			fmt.Fprintf(os.Stderr, "[permission denied: %s] headless mode (use -y to auto-allow)\n", toolName)
-			return false, "headless mode: no interactive permission prompt available (use -y to auto-allow)"
-		}
-	}
-	if engineCfg.PermissionMode == permission.ModeBypassPermissions {
-		engineCfg.CanUseTool = func(_ context.Context, _ string, _ map[string]any, _ *engine.ToolUseContext) (bool, string) {
-			return true, ""
-		}
-	}
+	configureHeadlessPermissions(&engineCfg, os.Stderr)
 
 	eng := engine.NewQueryEngine(engineCfg)
 	defer eng.Close()
@@ -55,6 +43,20 @@ func runHeadless(ctx context.Context, prompt string) error {
 
 	events, _ := eng.SubmitMessage(ctx, prompt)
 	return consumeHeadlessEvents(os.Stdout, os.Stderr, events)
+}
+
+func configureHeadlessPermissions(engineCfg *engine.QueryEngineConfig, stderr io.Writer) {
+	engineCfg.PermissionPrompt = nil
+	if engineCfg.PermissionMode == permission.ModeBypassPermissions {
+		engineCfg.CanUseTool = func(_ context.Context, _ string, _ map[string]any, _ *engine.ToolUseContext) (bool, string) {
+			return true, ""
+		}
+		return
+	}
+	engineCfg.CanUseTool = func(_ context.Context, toolName string, _ map[string]any, _ *engine.ToolUseContext) (bool, string) {
+		fmt.Fprintf(stderr, "[permission denied: %s] headless mode (use -y to auto-allow)\n", toolName)
+		return false, "headless mode: no interactive permission prompt available (use -y to auto-allow)"
+	}
 }
 
 func consumeHeadlessEvents(stdout, stderr io.Writer, events <-chan engine.QueryEvent) error {

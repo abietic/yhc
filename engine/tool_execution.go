@@ -244,39 +244,10 @@ func executeToolCall(
 			permResult.UpdatedInput = canUseUpdatedInput
 		}
 
-		// Handle DecisionAsk: block on the PermissionPrompter for interactive
-		// user approval. Emit EventPermissionRequest so the UI can display a prompt.
-		// Mirrors the Promise<PermissionDecision> pattern from useCanUseTool.tsx.
-		if permResult.NeedsAsk() && params.PermissionPrompter != nil {
-			if yieldFn != nil {
-				yieldFn(QueryEvent{
-					Type: EventPermissionRequest,
-					PermissionRequest: &PermissionRequestEvent{
-						ToolName:  toolName,
-						ToolUseID: toolUseID,
-						Input:     cloneInputMap(currentInput),
-						Message:   permResult.Message,
-						Source:    "prompter",
-					},
-				})
-			}
-			// Block until user resolves the permission request.
-			permResult = params.PermissionPrompter.RequestPermission(
-				permCtx, toolName, toolUseID, cloneInputMap(currentInput), permResult.Message,
-			)
-			if yieldFn != nil {
-				yieldFn(QueryEvent{
-					Type: EventPermissionResolved,
-					PermissionResolved: &PermissionResolvedEvent{
-						ToolUseID: toolUseID,
-						Decision:  string(permResult.Decision),
-						Reason:    string(permResult.Reason),
-						Message:   permResult.Message,
-					},
-				})
-			}
-		} else if permResult.NeedsAsk() {
-			// No prompter available — treat as deny in non-interactive mode.
+		if permResult.NeedsAsk() {
+			// Structured prompting is owned by QueryEngine before the legacy
+			// bool adapter returns. A raw ask at this boundary has no canonical
+			// live request and therefore fails closed.
 			permResult = permission.PermissionResult{
 				Decision: permission.DecisionDeny,
 				Reason:   permission.ReasonPermissionPrompt,
@@ -476,11 +447,19 @@ func withPermissionPromptEmitter(ctx context.Context, yield func(QueryEvent)) co
 	return context.WithValue(ctx, permissionPromptEmitterContextKey{}, yield)
 }
 
+func permissionPromptEmitter(ctx context.Context) func(QueryEvent) {
+	if ctx == nil {
+		return nil
+	}
+	emit, _ := ctx.Value(permissionPromptEmitterContextKey{}).(func(QueryEvent))
+	return emit
+}
+
 // ReportPermissionPromptRequested records the exact point at which an
 // interactive adapter starts waiting for the user. Non-interactive permission
 // callbacks must not call this helper.
 func ReportPermissionPromptRequested(ctx context.Context, toolName string, input map[string]any, message string) {
-	if ctx == nil {
+	if ctx == nil || isCoordinatorOwnedPermissionPrompt(ctx) {
 		return
 	}
 	emit, _ := ctx.Value(permissionPromptEmitterContextKey{}).(func(QueryEvent))
@@ -499,7 +478,7 @@ func ReportPermissionPromptRequested(ctx context.Context, toolName string, input
 // ReportPermissionPromptResolved closes a callback-sourced interactive
 // request through the same ordered event stream as the request.
 func ReportPermissionPromptResolved(ctx context.Context, allowed bool, reason string) {
-	if ctx == nil {
+	if ctx == nil || isCoordinatorOwnedPermissionPrompt(ctx) {
 		return
 	}
 	emit, _ := ctx.Value(permissionPromptEmitterContextKey{}).(func(QueryEvent))

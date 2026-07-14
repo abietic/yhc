@@ -1,8 +1,11 @@
 package cmd
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/spf13/pflag"
@@ -12,6 +15,34 @@ import (
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/tools"
 )
+
+func TestPlainPermissionPromptUsesTruthfulGrantScopes(t *testing.T) {
+	tests := []struct {
+		input string
+		want  engine.PermissionInteractionDecision
+	}{
+		{input: "y\n", want: engine.PermissionAllowOnce},
+		{input: "s\n", want: engine.PermissionAllowSession},
+		{input: "a\n", want: engine.PermissionAllowAlways},
+		{input: "n\n", want: engine.PermissionDeny},
+	}
+	for _, test := range tests {
+		var output bytes.Buffer
+		prompt := makePlainPermissionPrompt(bufio.NewReader(strings.NewReader(test.input)), &output)
+		result := prompt(context.Background(), engine.PermissionPromptRequest{
+			ToolName: "Bash",
+			Input:    map[string]any{"command": "make test"},
+		})
+		if result.Decision != test.want {
+			t.Fatalf("input %q decision = %q, want %q", test.input, result.Decision, test.want)
+		}
+		for _, label := range []string{"once", "session", "always", "deny"} {
+			if !strings.Contains(output.String(), label) {
+				t.Fatalf("prompt %q missing scope label %q", output.String(), label)
+			}
+		}
+	}
+}
 
 func TestEnvFlagEnabled(t *testing.T) {
 	const name = "EINO_AGENT_TEST_BOOLEAN"

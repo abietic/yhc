@@ -1,0 +1,461 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+// PermissionInteractionDecision is the structured terminal decision returned
+// by an interactive adapter. Policy allow/deny decisions remain separate in
+// engine/permission; these values describe how one user interaction ended.
+type PermissionInteractionDecision string
+
+const (
+	PermissionAllowOnce    PermissionInteractionDecision = "allow_once"
+	PermissionAllowSession PermissionInteractionDecision = "allow_session"
+	PermissionAllowAlways  PermissionInteractionDecision = "allow_always"
+	PermissionDeny         PermissionInteractionDecision = "deny"
+	PermissionCancelled    PermissionInteractionDecision = "cancelled"
+	PermissionTimedOut     PermissionInteractionDecision = "timed_out"
+)
+
+// PermissionInteractionResult is the terminal value delivered to the engine.
+// UpdatedInput is used by structured question adapters such as
+// AskUserQuestion.
+type PermissionInteractionResult struct {
+	Decision     PermissionInteractionDecision
+	Message      string
+	UpdatedInput map[string]any
+}
+
+// Allowed reports whether the terminal decision authorizes this invocation.
+func (r PermissionInteractionResult) Allowed() bool {
+	switch r.Decision {
+	case PermissionAllowOnce, PermissionAllowSession, PermissionAllowAlways:
+		return true
+	default:
+		return false
+	}
+}
+
+// PermissionPromptRequest is the presentation-safe request passed to TUI,
+// plain CLI, and ACP adapters. The engine retains canonical ownership of the
+// live waiter and terminal transition.
+type PermissionPromptRequest struct {
+	ToolName        string
+	ToolUseID       string
+	Input           map[string]any
+	Message         string
+	SessionScope    string
+	ProjectIdentity PermissionProjectIdentity
+	RootSessionID   string
+	SessionID       string
+	ThreadID        string
+	AgentID         string
+	ToolContext     *ToolUseContext
+}
+
+// PermissionPromptFn presents one request and returns a structured terminal
+// decision. It must not persist grants or emit permission lifecycle events.
+type PermissionPromptFn func(context.Context, PermissionPromptRequest) PermissionInteractionResult
+
+// PermissionProjectIdentity identifies one process-local project permission
+// runtime. Project-root discovery is intentionally not performed: the current
+// configured CWD remains the project root and is only canonicalized.
+type PermissionProjectIdentity struct {
+	Root       string
+	RulesScope string
+}
+
+func (i PermissionProjectIdentity) key() string {
+	return i.Root + "\x00" + i.RulesScope
+}
+
+// ResolvePermissionProjectIdentity canonicalizes the configured project root
+// and the directory that owns project/local permission settings.
+func ResolvePermissionProjectIdentity(projectRoot string) PermissionProjectIdentity {
+	abs, err := filepath.Abs(strings.TrimSpace(projectRoot))
+	if err != nil {
+		abs = filepath.Clean(projectRoot)
+	}
+	root := filepath.Clean(abs)
+	if resolved, resolveErr := filepath.EvalSymlinks(root); resolveErr == nil {
+		root = filepath.Clean(resolved)
+	}
+	return PermissionProjectIdentity{
+		Root:       root,
+		RulesScope: filepath.Join(root, ".claude"),
+	}
+}
+
+type permissionRequestKey struct {
+	engineID  string
+	toolUseID string
+}
+
+type permissionPendingRequest struct {
+	request PermissionPromptRequest
+	result  chan PermissionInteractionResult
+	done    chan struct{}
+	cancel  context.CancelFunc
+	emit    func(QueryEvent)
+	commit  func(PermissionInteractionResult) PermissionInteractionResult
+}
+
+// PermissionCoordinator owns live request identity and exactly-once terminal
+// settlement for one project runtime.
+type PermissionCoordinator struct {
+	identity PermissionProjectIdentity
+
+	mu       sync.Mutex
+	engines  map[string]struct{}
+	pending  map[permissionRequestKey]*permissionPendingRequest
+	settling map[permissionRequestKey]*permissionPendingRequest
+	grantMu  sync.Mutex
+}
+
+func newPermissionCoordinator(identity PermissionProjectIdentity) *PermissionCoordinator {
+	return &PermissionCoordinator{
+		identity: identity,
+		engines:  make(map[string]struct{}),
+		pending:  make(map[permissionRequestKey]*permissionPendingRequest),
+		settling: make(map[permissionRequestKey]*permissionPendingRequest),
+	}
+}
+
+// ProjectIdentity returns the canonical project identity owned by the
+// coordinator.
+func (c *PermissionCoordinator) ProjectIdentity() PermissionProjectIdentity {
+	if c == nil {
+		return PermissionProjectIdentity{}
+	}
+	return c.identity
+}
+
+// EngineCount returns the number of live engines registered in this project
+// runtime.
+func (c *PermissionCoordinator) EngineCount() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.engines)
+}
+
+// PendingCount returns the number of unresolved canonical requests.
+func (c *PermissionCoordinator) PendingCount() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.pending)
+}
+
+func (c *PermissionCoordinator) registerEngine(engineID string) {
+	c.mu.Lock()
+	c.engines[engineID] = struct{}{}
+	c.mu.Unlock()
+}
+
+func (c *PermissionCoordinator) unregisterEngine(engineID string) bool {
+	c.mu.Lock()
+	delete(c.engines, engineID)
+	c.mu.Unlock()
+
+	for {
+		c.mu.Lock()
+		keys := make([]permissionRequestKey, 0)
+		settling := make([]<-chan struct{}, 0)
+		for key := range c.pending {
+			if key.engineID == engineID {
+				keys = append(keys, key)
+			}
+		}
+		for key, request := range c.settling {
+			if key.engineID == engineID {
+				settling = append(settling, request.done)
+			}
+		}
+		if len(keys) == 0 && len(settling) == 0 {
+			idle := len(c.engines) == 0 && len(c.pending) == 0 && len(c.settling) == 0
+			c.mu.Unlock()
+			return idle
+		}
+		c.mu.Unlock()
+
+		for _, key := range keys {
+			c.settle(key, PermissionInteractionResult{
+				Decision: PermissionCancelled,
+				Message:  "permission request cancelled by engine shutdown",
+			}, "shutdown")
+		}
+		for _, done := range settling {
+			<-done
+		}
+	}
+}
+
+func (c *PermissionCoordinator) request(
+	ctx context.Context,
+	engineID string,
+	request PermissionPromptRequest,
+	prompt PermissionPromptFn,
+	emit func(QueryEvent),
+	commit func(PermissionInteractionResult) PermissionInteractionResult,
+) PermissionInteractionResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if c == nil || strings.TrimSpace(engineID) == "" || strings.TrimSpace(request.ToolUseID) == "" {
+		return PermissionInteractionResult{Decision: PermissionDeny, Message: "invalid permission request identity"}
+	}
+	if request.ProjectIdentity.Root != "" && request.ProjectIdentity.key() != c.identity.key() {
+		return PermissionInteractionResult{Decision: PermissionDeny, Message: "permission request project identity mismatch"}
+	}
+
+	key := permissionRequestKey{engineID: engineID, toolUseID: request.ToolUseID}
+	adapterCtx, adapterCancel := context.WithCancel(ctx)
+	pending := &permissionPendingRequest{
+		request: request,
+		result:  make(chan PermissionInteractionResult, 1),
+		done:    make(chan struct{}),
+		cancel:  adapterCancel,
+		emit:    emit,
+		commit:  commit,
+	}
+
+	c.mu.Lock()
+	if _, registered := c.engines[engineID]; !registered {
+		c.mu.Unlock()
+		adapterCancel()
+		return PermissionInteractionResult{Decision: PermissionCancelled, Message: "permission request owner is closed"}
+	}
+	if _, duplicate := c.pending[key]; duplicate {
+		c.mu.Unlock()
+		adapterCancel()
+		return PermissionInteractionResult{Decision: PermissionDeny, Message: "duplicate pending permission request"}
+	}
+	c.pending[key] = pending
+	if emit != nil {
+		emit(QueryEvent{
+			Type: EventPermissionRequest,
+			PermissionRequest: &PermissionRequestEvent{
+				ToolName: request.ToolName, ToolUseID: request.ToolUseID,
+				Input: cloneInputMap(request.Input), Message: request.Message,
+				Source: "coordinator", Kind: "permission",
+			},
+		})
+	}
+	c.mu.Unlock()
+
+	if prompt != nil {
+		go func() {
+			result := callPermissionPrompt(adapterCtx, prompt, request)
+			c.settle(key, result, "adapter")
+		}()
+	}
+
+	select {
+	case result := <-pending.result:
+		return result
+	case <-ctx.Done():
+		decision := PermissionCancelled
+		message := "permission request cancelled"
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			decision = PermissionTimedOut
+			message = "permission request timed out"
+		}
+		c.settle(key, PermissionInteractionResult{Decision: decision, Message: message}, "context")
+		return <-pending.result
+	}
+}
+
+func callPermissionPrompt(ctx context.Context, prompt PermissionPromptFn, request PermissionPromptRequest) (result PermissionInteractionResult) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = PermissionInteractionResult{
+				Decision: PermissionDeny,
+				Message:  fmt.Sprintf("permission adapter panicked: %v", recovered),
+			}
+		}
+		result = normalizePermissionInteractionResult(result)
+	}()
+	return prompt(withCoordinatorOwnedPermissionPrompt(ctx), request)
+}
+
+func normalizePermissionInteractionResult(result PermissionInteractionResult) PermissionInteractionResult {
+	switch result.Decision {
+	case PermissionAllowOnce, PermissionAllowSession, PermissionAllowAlways,
+		PermissionDeny, PermissionCancelled, PermissionTimedOut:
+		return result
+	default:
+		return PermissionInteractionResult{Decision: PermissionDeny, Message: "invalid permission adapter decision"}
+	}
+}
+
+func (c *PermissionCoordinator) settle(key permissionRequestKey, result PermissionInteractionResult, source string) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	pending, ok := c.pending[key]
+	if ok {
+		delete(c.pending, key)
+		c.settling[key] = pending
+	}
+	c.mu.Unlock()
+	if !ok {
+		return false
+	}
+	pending.cancel()
+
+	result = normalizePermissionInteractionResult(result)
+	if pending.commit != nil {
+		if result.Decision == PermissionAllowAlways {
+			c.grantMu.Lock()
+			result = normalizePermissionInteractionResult(pending.commit(result))
+			c.grantMu.Unlock()
+		} else {
+			result = normalizePermissionInteractionResult(pending.commit(result))
+		}
+	}
+	if pending.emit != nil {
+		pending.emit(QueryEvent{
+			Type: EventPermissionResolved,
+			PermissionResolved: &PermissionResolvedEvent{
+				ToolUseID: pending.request.ToolUseID,
+				Decision:  string(result.Decision),
+				Reason:    source,
+				Message:   result.Message,
+				Kind:      "permission",
+			},
+		})
+	}
+	pending.result <- result
+	c.mu.Lock()
+	delete(c.settling, key)
+	close(pending.done)
+	c.mu.Unlock()
+	return true
+}
+
+func (c *PermissionCoordinator) resolve(engineID, toolUseID string, result PermissionInteractionResult, source string) bool {
+	return c.settle(permissionRequestKey{engineID: engineID, toolUseID: toolUseID}, result, source)
+}
+
+// PermissionCoordinatorRegistry owns process-local coordinators for a runtime
+// host such as one CLI process or ACP Agent.
+type PermissionCoordinatorRegistry struct {
+	mu      sync.Mutex
+	entries map[string]*PermissionCoordinator
+}
+
+var defaultPermissionCoordinatorRegistry = NewPermissionCoordinatorRegistry()
+
+// NewPermissionCoordinatorRegistry creates an empty project runtime registry.
+func NewPermissionCoordinatorRegistry() *PermissionCoordinatorRegistry {
+	return &PermissionCoordinatorRegistry{entries: make(map[string]*PermissionCoordinator)}
+}
+
+func (r *PermissionCoordinatorRegistry) acquire(projectRoot, engineID string) (*PermissionCoordinator, PermissionProjectIdentity) {
+	if r == nil {
+		r = NewPermissionCoordinatorRegistry()
+	}
+	identity := ResolvePermissionProjectIdentity(projectRoot)
+	r.mu.Lock()
+	coordinator := r.entries[identity.key()]
+	if coordinator == nil {
+		coordinator = newPermissionCoordinator(identity)
+		r.entries[identity.key()] = coordinator
+	}
+	coordinator.registerEngine(engineID)
+	r.mu.Unlock()
+	return coordinator, identity
+}
+
+func (r *PermissionCoordinatorRegistry) release(identity PermissionProjectIdentity, engineID string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	coordinator := r.entries[identity.key()]
+	r.mu.Unlock()
+	if coordinator == nil || !coordinator.unregisterEngine(engineID) {
+		return
+	}
+	r.mu.Lock()
+	if r.entries[identity.key()] == coordinator && coordinator.isIdle() {
+		delete(r.entries, identity.key())
+	}
+	r.mu.Unlock()
+}
+
+func (c *PermissionCoordinator) isIdle() bool {
+	if c == nil {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.engines) == 0 && len(c.pending) == 0 && len(c.settling) == 0
+}
+
+// ActiveProjectCount returns the number of project runtimes with registered
+// engines or unresolved requests.
+func (r *PermissionCoordinatorRegistry) ActiveProjectCount() int {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.entries)
+}
+
+// CoordinatorForProject returns the live coordinator for a canonicalized
+// project root. It is intended for lifecycle diagnostics and focused tests.
+func (r *PermissionCoordinatorRegistry) CoordinatorForProject(projectRoot string) (*PermissionCoordinator, bool) {
+	if r == nil {
+		return nil, false
+	}
+	identity := ResolvePermissionProjectIdentity(projectRoot)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	coordinator, ok := r.entries[identity.key()]
+	return coordinator, ok
+}
+
+type coordinatorOwnedPermissionPromptKey struct{}
+
+func withCoordinatorOwnedPermissionPrompt(ctx context.Context) context.Context {
+	return context.WithValue(ctx, coordinatorOwnedPermissionPromptKey{}, true)
+}
+
+func isCoordinatorOwnedPermissionPrompt(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	owned, _ := ctx.Value(coordinatorOwnedPermissionPromptKey{}).(bool)
+	return owned
+}
+
+func (e *QueryEngine) rebindPermissionRuntime(projectRoot, rootSessionID string) {
+	if e == nil || e.permissionRegistry == nil {
+		return
+	}
+	identity := ResolvePermissionProjectIdentity(projectRoot)
+	if identity.key() == e.permissionProjectIdentity.key() {
+		e.permissionRootSessionID = rootSessionID
+		return
+	}
+	e.permissionRegistry.release(e.permissionProjectIdentity, e.permissionEngineID)
+	e.permissionCoordinator, e.permissionProjectIdentity = e.permissionRegistry.acquire(
+		projectRoot,
+		e.permissionEngineID,
+	)
+	e.permissionRootSessionID = rootSessionID
+}

@@ -95,9 +95,8 @@ const (
 	EventTaskProgress       QueryEventType = "task_progress"
 	EventAgentLifecycle     QueryEventType = "agent_lifecycle"
 	EventTaskLifecycle      QueryEventType = "task_lifecycle"
-	// EventPermissionRequest is reserved for async permission consumers (ACP).
-	// Normal TUI/CLI use the synchronous CanUseTool callback bridge.
-	// Only emitted when no CanUseTool callback is installed.
+	// Permission request/resolved events are emitted by the engine-owned
+	// interaction coordinator for every interactive entrypoint.
 	EventPermissionRequest  QueryEventType = "permission_request"
 	EventPermissionResolved QueryEventType = "permission_resolved"
 	EventTerminal           QueryEventType = "terminal"
@@ -312,16 +311,14 @@ type TaskLifecycleEvent struct {
 	UpdatedAt     time.Time
 }
 
-// PermissionRequestEvent is emitted when a tool requires interactive
-// permission approval. The UI should display a prompt and call
-// ResolvePermission on the QueryEngine to unblock the tool.
-// Mirrors the Promise-based permission prompt from useCanUseTool.tsx.
+// PermissionRequestEvent is emitted by the engine-owned coordinator when a
+// tool begins waiting for an interactive permission decision.
 type PermissionRequestEvent struct {
 	ToolName  string         // the tool requesting permission
 	ToolUseID string         // the specific tool invocation ID
 	Input     map[string]any // the tool's input parameters
 	Message   string         // human-readable description of what the tool wants to do
-	Source    string         // callback or prompter; controls UI response routing
+	Source    string         // coordinator or a specialized interaction owner
 	Kind      string         // permission, question, repeated_tool, or an adapter-specific kind
 	Attempt   int            // repeated identical call attempt, when Kind is repeated_tool
 }
