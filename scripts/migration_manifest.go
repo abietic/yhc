@@ -37,6 +37,15 @@ var validStatuses = map[string]bool{
 	"blocked":                true,
 }
 
+var retiredTUIPathMarkers = []string{
+	"internal/tui/collapse",
+	"internal/tui/components",
+	"internal/tui/input",
+	"internal/tui/rendering",
+	"internal/tui/state",
+	"internal/tui/ui",
+}
+
 type Manifest struct {
 	Version       int         `yaml:"version"`
 	Updated       string      `yaml:"updated"`
@@ -262,6 +271,21 @@ func validate(m *Manifest, repoRoot string, referenceFiles []string) error {
 		}
 		if entry.Status == "done" && (len(entry.Targets) == 0 || len(entry.Tests) == 0) {
 			problems = append(problems, entry.Path+": done entries require targets and tests")
+		}
+		for _, marker := range retiredTUIPathMarkers {
+			for _, target := range entry.Targets {
+				if strings.Contains(target, marker) {
+					problems = append(problems, fmt.Sprintf("%s: targets contains retired TUI path marker %q", entry.Path, marker))
+				}
+			}
+			for _, test := range entry.Tests {
+				if strings.Contains(test, marker) {
+					problems = append(problems, fmt.Sprintf("%s: tests contains retired TUI path marker %q", entry.Path, marker))
+				}
+			}
+			if strings.Contains(entry.Notes, marker) {
+				problems = append(problems, fmt.Sprintf("%s: notes contains retired TUI path marker %q", entry.Path, marker))
+			}
 		}
 		for _, path := range append(append([]string{}, entry.Targets...), entry.Tests...) {
 			if _, err := os.Stat(filepath.Join(repoRoot, filepath.FromSlash(path))); err != nil {

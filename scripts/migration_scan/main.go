@@ -9,14 +9,19 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -26,9 +31,32 @@ var (
 )
 
 type Report struct {
-	GoProject        GoStats        `json:"go_project"`
-	ReferenceProject ReferenceStats `json:"reference_project"`
-	TUI              TUIStats       `json:"tui"`
+	GoProject        GoStats         `json:"go_project"`
+	ReferenceProject ReferenceStats  `json:"reference_project"`
+	TUI              TUIStats        `json:"tui"`
+	Liveness         PackageLiveness `json:"package_liveness"`
+}
+
+type PackageLiveness struct {
+	Packages                  int                `json:"packages"`
+	ByPackage                 []PackageImporters `json:"by_package"`
+	ZeroProductionImportMain  []string           `json:"zero_production_import_main_entrypoints"`
+	ZeroProductionImportOther []string           `json:"zero_production_import_non_entrypoints"`
+}
+
+type PackageImporters struct {
+	Path                string   `json:"path"`
+	ProductionImporters []string `json:"production_importers"`
+	TestImporters       []string `json:"test_importers"`
+}
+
+type goListPackage struct {
+	Dir          string   `json:"Dir"`
+	ImportPath   string   `json:"ImportPath"`
+	Name         string   `json:"Name"`
+	Imports      []string `json:"Imports"`
+	TestImports  []string `json:"TestImports"`
+	XTestImports []string `json:"XTestImports"`
 }
 
 type GoStats struct {
@@ -68,10 +96,16 @@ func main() {
 		refPath = filepath.Join(root, filepath.FromSlash(refPath))
 	}
 
+	liveness, err := scanPackageLiveness(root)
+	if err != nil {
+		fatal(err)
+	}
+
 	report := Report{
 		GoProject:        scanGoProject(root),
 		ReferenceProject: scanReference(refPath),
 		TUI:              scanTUI(root),
+		Liveness:         liveness,
 	}
 
 	if *jsonOut {
@@ -201,6 +235,94 @@ func scanTUI(root string) TUIStats {
 	return s
 }
 
+func scanPackageLiveness(root string) (PackageLiveness, error) {
+	cmd := exec.Command("go", "list", "-json", "./...")
+	cmd.Dir = root
+	out, err := cmd.Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+			return PackageLiveness{}, fmt.Errorf("go list failed: %w\n%s", err, ee.Stderr)
+		}
+		return PackageLiveness{}, fmt.Errorf("go list failed: %w", err)
+	}
+
+	var pkgs []goListPackage
+	decoder := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var p goListPackage
+		if err := decoder.Decode(&p); err != nil {
+			if err == io.EOF {
+				break
+			}
+			return PackageLiveness{}, fmt.Errorf("parse go list output: %w", err)
+		}
+		pkgs = append(pkgs, p)
+	}
+
+	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i].ImportPath < pkgs[j].ImportPath })
+
+	inModule := make(map[string]bool, len(pkgs))
+	for _, p := range pkgs {
+		inModule[p.ImportPath] = true
+	}
+
+	prod := make(map[string][]string, len(pkgs))
+	test := make(map[string][]string, len(pkgs))
+	for _, p := range pkgs {
+		for _, imp := range p.Imports {
+			if inModule[imp] {
+				prod[imp] = append(prod[imp], p.ImportPath)
+			}
+		}
+		for _, imp := range p.TestImports {
+			if inModule[imp] {
+				test[imp] = append(test[imp], p.ImportPath)
+			}
+		}
+		for _, imp := range p.XTestImports {
+			if inModule[imp] {
+				test[imp] = append(test[imp], p.ImportPath)
+			}
+		}
+	}
+
+	liveness := PackageLiveness{
+		Packages:  len(pkgs),
+		ByPackage: make([]PackageImporters, 0, len(pkgs)),
+	}
+	for _, p := range pkgs {
+		prodImps := uniqueSorted(prod[p.ImportPath])
+		testImps := uniqueSorted(test[p.ImportPath])
+		liveness.ByPackage = append(liveness.ByPackage, PackageImporters{
+			Path:                p.ImportPath,
+			ProductionImporters: prodImps,
+			TestImporters:       testImps,
+		})
+		if len(prodImps) == 0 {
+			if p.Name == "main" {
+				liveness.ZeroProductionImportMain = append(liveness.ZeroProductionImportMain, p.ImportPath)
+			} else {
+				liveness.ZeroProductionImportOther = append(liveness.ZeroProductionImportOther, p.ImportPath)
+			}
+		}
+	}
+	return liveness, nil
+}
+
+func uniqueSorted(ss []string) []string {
+	sort.Strings(ss)
+	out := ss[:0]
+	var prev string
+	for _, s := range ss {
+		if len(out) == 0 || s != prev {
+			out = append(out, s)
+			prev = s
+		}
+	}
+	return out
+}
+
 func countToolFactories(root string) int {
 	return countGoFuncPatterns(filepath.Join(root, "tools"))
 }
@@ -323,6 +445,26 @@ func printMarkdown(r Report) {
 	fmt.Printf("| Test files | %d |\n", r.TUI.TestFiles)
 	fmt.Printf("| Test lines | %d |\n", r.TUI.TestLines)
 	fmt.Println()
+	fmt.Println("## Package Liveness")
+	fmt.Printf("| Metric | Value |\n|---|---:|\n")
+	fmt.Printf("| Go-list packages (including scripts) | %d |\n", r.Liveness.Packages)
+	fmt.Printf("| Zero-production-import main entrypoints | %d |\n", len(r.Liveness.ZeroProductionImportMain))
+	fmt.Printf("| Zero-production-import non-entrypoints | %d |\n", len(r.Liveness.ZeroProductionImportOther))
+	fmt.Println()
+	if len(r.Liveness.ZeroProductionImportMain) > 0 {
+		fmt.Println("### Zero-production-import main entrypoints")
+		for _, p := range r.Liveness.ZeroProductionImportMain {
+			fmt.Printf("- `%s`\n", p)
+		}
+		fmt.Println()
+	}
+	if len(r.Liveness.ZeroProductionImportOther) > 0 {
+		fmt.Println("### Zero-production-import non-entrypoints")
+		for _, p := range r.Liveness.ZeroProductionImportOther {
+			fmt.Printf("- `%s`\n", p)
+		}
+		fmt.Println()
+	}
 	fmt.Println("---")
 	fmt.Println("Compare these numbers against `docs/migration/STATUS.md`, then run `go run ./scripts/migration_manifest.go check` separately.")
 }
