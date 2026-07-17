@@ -2,98 +2,474 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
-	"math"
 
-	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/compose"
-	"github.com/cloudwego/eino/schema"
 )
 
-// QueryGraphConfig holds configuration for the query graph.
-type QueryGraphConfig struct {
-	MaxTurns int
+const (
+	projectGraphFreezeInputNode    = "freeze_input"
+	projectGraphPrepareRoundNode   = "prepare_round"
+	projectGraphModelRoundNode     = "model_round"
+	projectGraphToolRoundNode      = "tool_round"
+	projectGraphFinalizeNode       = "finalize"
+	projectGraphDefaultMaxRunSteps = 128
+)
+
+type projectGraphModelDecision string
+
+const (
+	projectGraphModelTerminal  projectGraphModelDecision = "terminal"
+	projectGraphModelToolCalls projectGraphModelDecision = "tool_calls"
+)
+
+type projectGraphAfterToolDecision string
+
+const (
+	projectGraphAfterToolContinue  projectGraphAfterToolDecision = "continue"
+	projectGraphAfterToolReturn    projectGraphAfterToolDecision = "return"
+	projectGraphAfterToolInterrupt projectGraphAfterToolDecision = "interrupt"
+)
+
+type projectGraphResultKind string
+
+const (
+	projectGraphResultTerminal  projectGraphResultKind = "terminal"
+	projectGraphResultReturned  projectGraphResultKind = "returned"
+	projectGraphResultInterrupt projectGraphResultKind = "interrupt"
+)
+
+// projectGraphKernelInput is plain invocation data. The first node copies all
+// reference-backed fields before any round hook can observe them, so downstream
+// execution never retains caller-owned slices.
+type projectGraphKernelInput struct {
+	RunID  string
+	Values []string
 }
 
-// BuildQueryGraph constructs the eino compose.Graph for the query loop.
-// Each iteration through the graph is one turn of the agent loop.
-func BuildQueryGraph(
+type projectGraphRound struct {
+	RunID  string
+	Number int
+	Values []string
+}
+
+type projectGraphPreparedRound struct {
+	Values []string
+}
+
+type projectGraphModelRound struct {
+	Decision projectGraphModelDecision
+	Value    string
+}
+
+type projectGraphToolRound struct {
+	Decision projectGraphAfterToolDecision
+	Value    string
+}
+
+type projectGraphNodeCalls struct {
+	Prepare int
+	Model   int
+	Tool    int
+}
+
+// projectGraphKernelResult is a fixture-only terminal value. Interrupt is
+// intentionally non-durable until P13.8 introduces Compose checkpoint/resume.
+type projectGraphKernelResult struct {
+	RunID       string
+	Kind        projectGraphResultKind
+	Value       string
+	InputValues []string
+	Trace       []string
+	Calls       projectGraphNodeCalls
+}
+
+type projectGraphKernelNodes struct {
+	prepare func(context.Context, projectGraphRound) (projectGraphPreparedRound, error)
+	model   func(context.Context, projectGraphRound) (projectGraphModelRound, error)
+	tool    func(context.Context, projectGraphRound) (projectGraphToolRound, error)
+}
+
+type projectGraphKernelConfig struct {
+	maxRunSteps int
+	nodes       projectGraphKernelNodes
+}
+
+// projectGraphKernelState is created once per Runnable invocation. It carries
+// only reconstructable plain data: no context, function, registry, hook, model,
+// tool, or other live runtime owner belongs here.
+type projectGraphKernelState struct {
+	input     projectGraphKernelInput
+	round     int
+	prepared  projectGraphPreparedRound
+	model     projectGraphModelRound
+	tool      projectGraphToolRound
+	trace     []string
+	nodeCalls projectGraphNodeCalls
+}
+
+type projectGraphStep struct {
+	modelDecision projectGraphModelDecision
+	toolDecision  projectGraphAfterToolDecision
+}
+
+// buildProjectGraphKernel replaces the disconnected BuildQueryGraph experiment
+// with an executable, fixture-only typed Compose Graph. Production selection
+// remains fixed to legacyQueryKernel until P13.6.
+func buildProjectGraphKernel(
 	ctx context.Context,
-	chatModel model.BaseChatModel,
-	toolsNode *compose.ToolsNode,
-	config *QueryGraphConfig,
-) (*compose.Graph[[]*schema.Message, *schema.Message], error) {
-	g := compose.NewGraph[[]*schema.Message, *schema.Message](
-		compose.WithGenLocalState(func(ctx context.Context) *QueryState {
-			return &QueryState{
-				Messages:  make([]*schema.Message, 0),
-				TurnCount: 1,
-			}
-		}),
-	)
-
-	// Node 1: Pre-model — pass-through (compaction will be added later)
-	_ = g.AddLambdaNode("pre_model",
-		compose.InvokableLambda(func(ctx context.Context, input []*schema.Message) ([]*schema.Message, error) {
-			return input, nil
-		}),
-		compose.WithNodeName("PreModel"),
-	)
-
-	// Node 2: ChatModel — streaming LLM call
-	_ = g.AddChatModelNode("chat_model", chatModel,
-		compose.WithNodeName("ChatModel"),
-	)
-
-	// Node 3: Tools — tool execution
-	_ = g.AddToolsNode("tools", toolsNode,
-		compose.WithNodeName("Tools"),
-	)
-
-	// Branch from chat_model: tool_use → tools, otherwise → END
-	_ = g.AddBranch("chat_model", compose.NewStreamGraphBranch(
-		func(ctx context.Context, sr *schema.StreamReader[*schema.Message]) (string, error) {
-			msg, err := sr.Recv()
-			if err != nil && !errors.Is(err, io.EOF) {
-				return "", err
-			}
-			sr.Close()
-			if msg != nil && len(msg.ToolCalls) > 0 {
-				return "tools", nil
-			}
-			return compose.END, nil
-		},
-		map[string]bool{
-			"tools":     true,
-			compose.END: true,
-		},
-	))
-
-	// Graph topology
-	_ = g.AddEdge(compose.START, "pre_model")
-	_ = g.AddEdge("pre_model", "chat_model")
-	_ = g.AddEdge("tools", "pre_model") // loop back
-
-	maxSteps := math.MaxInt
-	if config != nil && config.MaxTurns < 0 {
-		return nil, fmt.Errorf("max turns must be zero (unlimited) or positive")
-	}
-	if config != nil && config.MaxTurns > 0 {
-		if config.MaxTurns <= math.MaxInt-10 {
-			maxSteps = config.MaxTurns + 10
-		}
-	}
-
-	_, err := g.Compile(ctx,
-		compose.WithMaxRunSteps(maxSteps),
-		compose.WithNodeTriggerMode(compose.AnyPredecessor),
-		compose.WithGraphName("QueryLoop"),
-	)
-	if err != nil {
+	config projectGraphKernelConfig,
+) (compose.Runnable[projectGraphKernelInput, projectGraphKernelResult], error) {
+	if err := validateProjectGraphKernelConfig(config); err != nil {
 		return nil, err
 	}
 
-	return g, nil
+	maxRunSteps := config.maxRunSteps
+	if maxRunSteps == 0 {
+		maxRunSteps = projectGraphDefaultMaxRunSteps
+	}
+
+	graph := compose.NewGraph[projectGraphKernelInput, projectGraphKernelResult](
+		compose.WithGenLocalState(func(context.Context) *projectGraphKernelState {
+			return &projectGraphKernelState{}
+		}),
+	)
+
+	if err := graph.AddLambdaNode(
+		projectGraphFreezeInputNode,
+		compose.InvokableLambda(freezeProjectGraphInput),
+		compose.WithNodeName("FreezeProjectGraphInput"),
+	); err != nil {
+		return nil, fmt.Errorf("add %s node: %w", projectGraphFreezeInputNode, err)
+	}
+	if err := graph.AddLambdaNode(
+		projectGraphPrepareRoundNode,
+		compose.InvokableLambda(projectGraphPrepareRound(config.nodes.prepare)),
+		compose.WithNodeName("PrepareProjectGraphRound"),
+	); err != nil {
+		return nil, fmt.Errorf("add %s node: %w", projectGraphPrepareRoundNode, err)
+	}
+	if err := graph.AddLambdaNode(
+		projectGraphModelRoundNode,
+		compose.InvokableLambda(makeProjectGraphModelRoundNode(config.nodes.model)),
+		compose.WithNodeName("RunProjectGraphModelRound"),
+	); err != nil {
+		return nil, fmt.Errorf("add %s node: %w", projectGraphModelRoundNode, err)
+	}
+	if err := graph.AddLambdaNode(
+		projectGraphToolRoundNode,
+		compose.InvokableLambda(makeProjectGraphToolRoundNode(config.nodes.tool)),
+		compose.WithNodeName("RunProjectGraphToolRound"),
+	); err != nil {
+		return nil, fmt.Errorf("add %s node: %w", projectGraphToolRoundNode, err)
+	}
+	if err := graph.AddLambdaNode(
+		projectGraphFinalizeNode,
+		compose.InvokableLambda(finalizeProjectGraphResult),
+		compose.WithNodeName("FinalizeProjectGraphResult"),
+	); err != nil {
+		return nil, fmt.Errorf("add %s node: %w", projectGraphFinalizeNode, err)
+	}
+
+	if err := graph.AddEdge(compose.START, projectGraphFreezeInputNode); err != nil {
+		return nil, fmt.Errorf("add start edge: %w", err)
+	}
+	if err := graph.AddEdge(projectGraphFreezeInputNode, projectGraphPrepareRoundNode); err != nil {
+		return nil, fmt.Errorf("add freeze-to-prepare edge: %w", err)
+	}
+	if err := graph.AddEdge(projectGraphPrepareRoundNode, projectGraphModelRoundNode); err != nil {
+		return nil, fmt.Errorf("add prepare-to-model edge: %w", err)
+	}
+	if err := graph.AddBranch(
+		projectGraphModelRoundNode,
+		compose.NewGraphBranch(
+			projectGraphModelBranch,
+			map[string]bool{
+				projectGraphToolRoundNode: true,
+				projectGraphFinalizeNode:  true,
+			},
+		),
+	); err != nil {
+		return nil, fmt.Errorf("add model branch: %w", err)
+	}
+	if err := graph.AddBranch(
+		projectGraphToolRoundNode,
+		compose.NewGraphBranch(
+			projectGraphAfterToolBranch,
+			map[string]bool{
+				projectGraphPrepareRoundNode: true,
+				projectGraphFinalizeNode:     true,
+			},
+		),
+	); err != nil {
+		return nil, fmt.Errorf("add after-tool branch: %w", err)
+	}
+	if err := graph.AddEdge(projectGraphFinalizeNode, compose.END); err != nil {
+		return nil, fmt.Errorf("add final edge: %w", err)
+	}
+
+	runnable, err := graph.Compile(
+		ctx,
+		compose.WithMaxRunSteps(maxRunSteps),
+		compose.WithNodeTriggerMode(compose.AnyPredecessor),
+		compose.WithGraphName("ProjectQueryKernel"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("compile project graph kernel: %w", err)
+	}
+	return runnable, nil
+}
+
+func validateProjectGraphKernelConfig(config projectGraphKernelConfig) error {
+	if config.maxRunSteps < 0 {
+		return fmt.Errorf("project graph max run steps must be zero (default) or positive")
+	}
+	if config.nodes.prepare == nil {
+		return fmt.Errorf("project graph prepare node is required")
+	}
+	if config.nodes.model == nil {
+		return fmt.Errorf("project graph model node is required")
+	}
+	if config.nodes.tool == nil {
+		return fmt.Errorf("project graph tool node is required")
+	}
+	return nil
+}
+
+func freezeProjectGraphInput(
+	ctx context.Context,
+	input projectGraphKernelInput,
+) (projectGraphStep, error) {
+	frozen := cloneProjectGraphKernelInput(input)
+	err := compose.ProcessState[*projectGraphKernelState](
+		ctx,
+		func(_ context.Context, state *projectGraphKernelState) error {
+			state.input = frozen
+			return nil
+		},
+	)
+	if err != nil {
+		return projectGraphStep{}, fmt.Errorf("freeze project graph input: %w", err)
+	}
+	return projectGraphStep{}, nil
+}
+
+func projectGraphPrepareRound(
+	prepare func(context.Context, projectGraphRound) (projectGraphPreparedRound, error),
+) func(context.Context, projectGraphStep) (projectGraphStep, error) {
+	return func(ctx context.Context, step projectGraphStep) (projectGraphStep, error) {
+		var round projectGraphRound
+		err := compose.ProcessState[*projectGraphKernelState](
+			ctx,
+			func(_ context.Context, state *projectGraphKernelState) error {
+				state.round++
+				state.nodeCalls.Prepare++
+				state.trace = append(state.trace, projectGraphPrepareRoundNode)
+				round = projectGraphRound{
+					RunID:  state.input.RunID,
+					Number: state.round,
+					Values: cloneStrings(state.input.Values),
+				}
+				return nil
+			},
+		)
+		if err != nil {
+			return projectGraphStep{}, fmt.Errorf("load project graph prepare state: %w", err)
+		}
+
+		prepared, err := prepare(ctx, round)
+		if err != nil {
+			return projectGraphStep{}, fmt.Errorf("prepare project graph round %d: %w", round.Number, err)
+		}
+		prepared.Values = cloneStrings(prepared.Values)
+		err = compose.ProcessState[*projectGraphKernelState](
+			ctx,
+			func(_ context.Context, state *projectGraphKernelState) error {
+				state.prepared = prepared
+				return nil
+			},
+		)
+		if err != nil {
+			return projectGraphStep{}, fmt.Errorf("store project graph prepare state: %w", err)
+		}
+		return step, nil
+	}
+}
+
+func makeProjectGraphModelRoundNode(
+	model func(context.Context, projectGraphRound) (projectGraphModelRound, error),
+) func(context.Context, projectGraphStep) (projectGraphStep, error) {
+	return func(ctx context.Context, step projectGraphStep) (projectGraphStep, error) {
+		var round projectGraphRound
+		err := compose.ProcessState[*projectGraphKernelState](
+			ctx,
+			func(_ context.Context, state *projectGraphKernelState) error {
+				state.nodeCalls.Model++
+				state.trace = append(state.trace, projectGraphModelRoundNode)
+				round = projectGraphRound{
+					RunID:  state.input.RunID,
+					Number: state.round,
+					Values: cloneStrings(state.prepared.Values),
+				}
+				return nil
+			},
+		)
+		if err != nil {
+			return projectGraphStep{}, fmt.Errorf("load project graph model state: %w", err)
+		}
+
+		modelRound, err := model(ctx, round)
+		if err != nil {
+			return projectGraphStep{}, fmt.Errorf("run project graph model round %d: %w", round.Number, err)
+		}
+		if modelRound.Decision != projectGraphModelTerminal &&
+			modelRound.Decision != projectGraphModelToolCalls {
+			return projectGraphStep{}, fmt.Errorf(
+				"project graph model round %d returned invalid decision %q",
+				round.Number,
+				modelRound.Decision,
+			)
+		}
+		err = compose.ProcessState[*projectGraphKernelState](
+			ctx,
+			func(_ context.Context, state *projectGraphKernelState) error {
+				state.model = modelRound
+				return nil
+			},
+		)
+		if err != nil {
+			return projectGraphStep{}, fmt.Errorf("store project graph model state: %w", err)
+		}
+		step.modelDecision = modelRound.Decision
+		step.toolDecision = ""
+		return step, nil
+	}
+}
+
+func makeProjectGraphToolRoundNode(
+	tool func(context.Context, projectGraphRound) (projectGraphToolRound, error),
+) func(context.Context, projectGraphStep) (projectGraphStep, error) {
+	return func(ctx context.Context, step projectGraphStep) (projectGraphStep, error) {
+		var round projectGraphRound
+		err := compose.ProcessState[*projectGraphKernelState](
+			ctx,
+			func(_ context.Context, state *projectGraphKernelState) error {
+				state.nodeCalls.Tool++
+				state.trace = append(state.trace, projectGraphToolRoundNode)
+				round = projectGraphRound{
+					RunID:  state.input.RunID,
+					Number: state.round,
+					Values: cloneStrings(state.prepared.Values),
+				}
+				return nil
+			},
+		)
+		if err != nil {
+			return projectGraphStep{}, fmt.Errorf("load project graph tool state: %w", err)
+		}
+
+		toolRound, err := tool(ctx, round)
+		if err != nil {
+			return projectGraphStep{}, fmt.Errorf("run project graph tool round %d: %w", round.Number, err)
+		}
+		switch toolRound.Decision {
+		case projectGraphAfterToolContinue,
+			projectGraphAfterToolReturn,
+			projectGraphAfterToolInterrupt:
+		default:
+			return projectGraphStep{}, fmt.Errorf(
+				"project graph tool round %d returned invalid decision %q",
+				round.Number,
+				toolRound.Decision,
+			)
+		}
+		err = compose.ProcessState[*projectGraphKernelState](
+			ctx,
+			func(_ context.Context, state *projectGraphKernelState) error {
+				state.tool = toolRound
+				return nil
+			},
+		)
+		if err != nil {
+			return projectGraphStep{}, fmt.Errorf("store project graph tool state: %w", err)
+		}
+		step.toolDecision = toolRound.Decision
+		return step, nil
+	}
+}
+
+func projectGraphModelBranch(_ context.Context, step projectGraphStep) (string, error) {
+	switch step.modelDecision {
+	case projectGraphModelTerminal:
+		return projectGraphFinalizeNode, nil
+	case projectGraphModelToolCalls:
+		return projectGraphToolRoundNode, nil
+	default:
+		return "", fmt.Errorf("invalid project graph model branch decision %q", step.modelDecision)
+	}
+}
+
+func projectGraphAfterToolBranch(_ context.Context, step projectGraphStep) (string, error) {
+	switch step.toolDecision {
+	case projectGraphAfterToolContinue:
+		return projectGraphPrepareRoundNode, nil
+	case projectGraphAfterToolReturn, projectGraphAfterToolInterrupt:
+		return projectGraphFinalizeNode, nil
+	default:
+		return "", fmt.Errorf("invalid project graph after-tool branch decision %q", step.toolDecision)
+	}
+}
+
+func finalizeProjectGraphResult(
+	ctx context.Context,
+	step projectGraphStep,
+) (projectGraphKernelResult, error) {
+	var result projectGraphKernelResult
+	err := compose.ProcessState[*projectGraphKernelState](
+		ctx,
+		func(_ context.Context, state *projectGraphKernelState) error {
+			result = projectGraphKernelResult{
+				RunID:       state.input.RunID,
+				InputValues: cloneStrings(state.input.Values),
+				Trace:       cloneStrings(state.trace),
+				Calls:       state.nodeCalls,
+			}
+			switch {
+			case step.modelDecision == projectGraphModelTerminal:
+				result.Kind = projectGraphResultTerminal
+				result.Value = state.model.Value
+			case step.toolDecision == projectGraphAfterToolReturn:
+				result.Kind = projectGraphResultReturned
+				result.Value = state.tool.Value
+			case step.toolDecision == projectGraphAfterToolInterrupt:
+				result.Kind = projectGraphResultInterrupt
+				result.Value = state.tool.Value
+			default:
+				return fmt.Errorf(
+					"cannot finalize project graph result for model=%q tool=%q",
+					step.modelDecision,
+					step.toolDecision,
+				)
+			}
+			return nil
+		},
+	)
+	if err != nil {
+		return projectGraphKernelResult{}, fmt.Errorf("finalize project graph result: %w", err)
+	}
+	return result, nil
+}
+
+func cloneProjectGraphKernelInput(input projectGraphKernelInput) projectGraphKernelInput {
+	return projectGraphKernelInput{
+		RunID:  input.RunID,
+		Values: cloneStrings(input.Values),
+	}
+}
+
+func cloneStrings(values []string) []string {
+	if values == nil {
+		return nil
+	}
+	return append([]string(nil), values...)
 }
