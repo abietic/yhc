@@ -53,7 +53,12 @@ func Query(ctx context.Context, params QueryParams, yieldFn func(QueryEvent)) Te
 	}
 
 	consumedCommandUUIDs := make([]string, 0)
-	terminal := queryLoop(ctx, params, deps, &consumedCommandUUIDs, yieldFn)
+	terminal := productionQueryKernel().run(ctx, queryKernelRequest{
+		params:               params,
+		deps:                 deps,
+		consumedCommandUUIDs: &consumedCommandUUIDs,
+		yield:                yieldFn,
+	})
 
 	// Emit lifecycle completed for all commands consumed during this query.
 	// Moved from within the loop (step 24) to post-terminal to match
