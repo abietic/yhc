@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/cloudwego/eino-ext/components/model/agenticark"
 	"github.com/cloudwego/eino-ext/components/model/agenticclaude"
@@ -239,10 +240,14 @@ func (a *agenticChatModel) Stream(ctx context.Context, input []*schema.Message, 
 	}
 	acc := newToolCallAccumulator()
 	return schema.StreamReaderWithConvert(sr, func(am *schema.AgenticMessage) (*schema.Message, error) {
-		if am == nil || len(am.ContentBlocks) == 0 {
+		if am == nil {
 			return nil, nil
 		}
-		return acc.convertChunk(am), nil
+		converted := acc.convertChunk(am)
+		if converted.Content == "" && converted.ReasoningContent == "" && len(converted.AssistantGenMultiContent) == 0 && len(converted.ToolCalls) == 0 && converted.ResponseMeta == nil {
+			return nil, nil
+		}
+		return converted, nil
 	}), nil
 }
 
@@ -380,9 +385,7 @@ func agenticToMessage(am *schema.AgenticMessage) *schema.Message {
 	if am.Role == schema.AgenticRoleTypeUser {
 		msg.Role = schema.User
 	}
-	if am.ResponseMeta != nil {
-		msg.ResponseMeta = &schema.ResponseMeta{Usage: am.ResponseMeta.TokenUsage}
-	}
+	msg.ResponseMeta = legacyResponseMeta(am)
 
 	for _, b := range am.ContentBlocks {
 		switch b.Type {
@@ -545,9 +548,7 @@ func (a *toolCallAccumulator) convertChunk(am *schema.AgenticMessage) *schema.Me
 	if am.Role == schema.AgenticRoleTypeUser {
 		msg.Role = schema.User
 	}
-	if am.ResponseMeta != nil {
-		msg.ResponseMeta = &schema.ResponseMeta{Usage: am.ResponseMeta.TokenUsage}
-	}
+	msg.ResponseMeta = legacyResponseMeta(am)
 
 	for _, b := range am.ContentBlocks {
 		switch b.Type {
@@ -644,6 +645,88 @@ func (a *toolCallAccumulator) convertChunk(am *schema.AgenticMessage) *schema.Me
 	}
 
 	return msg
+}
+
+func legacyResponseMeta(am *schema.AgenticMessage) *schema.ResponseMeta {
+	if am == nil {
+		return nil
+	}
+	var usage *schema.TokenUsage
+	if am.ResponseMeta != nil {
+		usage = am.ResponseMeta.TokenUsage
+	}
+	finishReason := agenticFinishReason(am)
+	if usage == nil && finishReason == "" {
+		return nil
+	}
+	return &schema.ResponseMeta{
+		Usage:        usage,
+		FinishReason: finishReason,
+	}
+}
+
+func agenticFinishReason(am *schema.AgenticMessage) string {
+	if am == nil {
+		return ""
+	}
+	if meta := am.ResponseMeta; meta != nil {
+		if meta.ClaudeExtension != nil && meta.ClaudeExtension.StopReason != "" {
+			return meta.ClaudeExtension.StopReason
+		}
+		if meta.GeminiExtension != nil && meta.GeminiExtension.FinishReason != "" {
+			return meta.GeminiExtension.FinishReason
+		}
+		if meta.OpenAIExtension != nil {
+			incompleteReason := ""
+			if meta.OpenAIExtension.IncompleteDetails != nil {
+				incompleteReason = meta.OpenAIExtension.IncompleteDetails.Reason
+			}
+			if reason := finishReasonFromStatus(string(meta.OpenAIExtension.Status), incompleteReason, false); reason != "" {
+				return reason
+			}
+		}
+		if ext, ok := meta.Extension.(*agenticark.ResponseMetaExtension); ok && ext != nil {
+			incompleteReason := ""
+			if ext.IncompleteDetails != nil {
+				incompleteReason = ext.IncompleteDetails.Reason
+			}
+			if reason := finishReasonFromStatus(string(ext.Status), incompleteReason, ext.StreamingError != nil); reason != "" {
+				return reason
+			}
+		}
+	}
+	for _, value := range am.Extra {
+		switch ext := value.(type) {
+		case *agenticdeepseek.ResponseMetaExtension:
+			if ext != nil && ext.FinishReason != "" {
+				return ext.FinishReason
+			}
+		case *agenticqwen.ResponseMetaExtension:
+			if ext != nil && ext.FinishReason != "" {
+				return ext.FinishReason
+			}
+		}
+	}
+	return ""
+}
+
+func finishReasonFromStatus(status, incompleteReason string, streamingError bool) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "completed":
+		return "stop"
+	case "incomplete":
+		if reason := strings.TrimSpace(incompleteReason); reason != "" {
+			return reason
+		}
+		return "incomplete"
+	case "failed", "cancelled":
+		return strings.ToLower(strings.TrimSpace(status))
+	default:
+		if streamingError {
+			return "stream_error"
+		}
+		return ""
+	}
 }
 
 // defaultArgs ensures the arguments field is never empty (API rejects

@@ -33,15 +33,16 @@ type StreamingToolExecutorConfig struct {
 	Ctx context.Context
 }
 
-// StreamingToolExecutor tracks tool_use blocks observed during streaming and,
-// when configured, executes them as soon as they become runnable while
-// preserving original tool-call ordering for yielded results.
+// StreamingToolExecutor tracks tool_use blocks observed during streaming. It
+// releases the complete set only after ProcessStream commits the model turn,
+// then preserves the existing scheduler and yielded-result ordering.
 type StreamingToolExecutor struct {
 	mu             sync.Mutex
 	cond           *sync.Cond
 	tools          []*trackedTool
 	index          map[string]int
 	discard        bool
+	commitState    toolCommitState
 	execute        func(toolCall *schema.ToolCall) *ToolResult
 	executeWithCtx func(ctx context.Context, toolCall *schema.ToolCall) *ToolResult
 	prepare        func(toolCall *schema.ToolCall) *schema.ToolCall
@@ -58,6 +59,14 @@ type StreamingToolExecutor struct {
 	siblingCtx    context.Context
 	siblingCancel context.CancelFunc
 }
+
+type toolCommitState uint8
+
+const (
+	toolCommitPending toolCommitState = iota
+	toolCommitCommitted
+	toolCommitRejected
+)
 
 type toolStatus string
 
@@ -130,7 +139,7 @@ func NewStreamingToolExecutor(configs ...StreamingToolExecutorConfig) *Streaming
 func (e *StreamingToolExecutor) AddTool(toolCall *schema.ToolCall, assistantMessage *schema.Message) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.discard || toolCall == nil {
+	if e.discard || e.commitState != toolCommitPending || toolCall == nil {
 		return
 	}
 	id := toolCallKey(*toolCall)
@@ -150,7 +159,6 @@ func (e *StreamingToolExecutor) AddTool(toolCall *schema.ToolCall, assistantMess
 		if assistantMessage != nil {
 			tracked.Message = assistantMessage
 		}
-		e.startRunnableLocked(false)
 		return
 	}
 	e.index[id] = len(e.tools)
@@ -161,13 +169,65 @@ func (e *StreamingToolExecutor) AddTool(toolCall *schema.ToolCall, assistantMess
 		Status:            toolStatusQueued,
 		IsConcurrencySafe: e.toolConcurrencySafe(cloned),
 	})
+}
+
+// commit releases the complete streamed call set to the existing scheduler.
+// It is intentionally package-private so every production caller must pass
+// through ProcessStream's shared terminal classifier.
+func (e *StreamingToolExecutor) commit(ctx context.Context) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.discard || e.commitState == toolCommitRejected {
+		return false
+	}
+	if e.commitState == toolCommitCommitted {
+		return true
+	}
+	if ctx != nil && ctx.Err() != nil {
+		e.rejectPendingLocked("Interrupted by user")
+		return false
+	}
+	e.commitState = toolCommitCommitted
 	e.startRunnableLocked(false)
+	e.cond.Broadcast()
+	return true
+}
+
+// rejectPending converts every uncommitted call into a model-ordered error
+// result without crossing the tool side-effect boundary.
+func (e *StreamingToolExecutor) rejectPending(message string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.rejectPendingLocked(message)
+}
+
+func (e *StreamingToolExecutor) rejectPendingLocked(message string) bool {
+	if e.discard || e.commitState != toolCommitPending {
+		return false
+	}
+	e.commitState = toolCommitRejected
+	for _, tracked := range e.tools {
+		if tracked == nil || tracked.Status == toolStatusYielded {
+			continue
+		}
+		toolCallID := tracked.ID
+		if tracked.ToolCall != nil && tracked.ToolCall.ID != "" {
+			toolCallID = tracked.ToolCall.ID
+		}
+		tracked.Result = newToolResult(toolCallID, toolNameFromCall(tracked.ToolCall), message, true)
+		tracked.Status = toolStatusCompleted
+	}
+	e.cond.Broadcast()
+	return true
 }
 
 // Complete marks a tool as completed with its result.
 func (e *StreamingToolExecutor) Complete(toolCallID, result string, isError bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.discard || e.commitState == toolCommitRejected {
+		return
+	}
 	idx, ok := e.index[toolCallID]
 	if !ok {
 		return
@@ -191,18 +251,31 @@ func (e *StreamingToolExecutor) Complete(toolCallID, result string, isError bool
 func (e *StreamingToolExecutor) GetCompleted() []*ToolResult {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.commitState == toolCommitPending {
+		return nil
+	}
 	return e.collectReadyResultsLocked(true)
 }
 
-// GetRemainingResults returns all non-yielded results. On normal completion it
-// waits for queued/executing tools to settle; when ctxDone is true it generates
-// synthetic interruption results for pending tools with "cancel" interrupt
-// behavior and waits for "block" behavior tools to complete naturally.
+// GetRemainingResults returns all non-yielded results. An uncommitted set fails
+// closed. After commit, normal completion waits for queued/executing tools to
+// settle; when ctxDone is true it generates synthetic interruption results for
+// pending tools with "cancel" behavior and waits for "block" tools naturally.
 func (e *StreamingToolExecutor) GetRemainingResults(ctxDone bool) []*ToolResult {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.discard {
 		return nil
+	}
+	if e.commitState == toolCommitPending {
+		message := "Tool call rejected: model stream did not commit"
+		if ctxDone {
+			message = "Interrupted by user"
+		}
+		e.rejectPendingLocked(message)
+	}
+	if e.commitState == toolCommitRejected {
+		return e.collectReadyResultsLocked(true)
 	}
 	if ctxDone {
 		e.synthesizeCancelBehaviorLocked("Interrupted by user")
@@ -311,7 +384,7 @@ func (e *StreamingToolExecutor) toolConcurrencySafe(toolCall *schema.ToolCall) b
 }
 
 func (e *StreamingToolExecutor) startRunnableLocked(force bool) {
-	if e.discard || (e.execute == nil && e.executeWithCtx == nil) {
+	if e.discard || e.commitState != toolCommitCommitted || (e.execute == nil && e.executeWithCtx == nil) {
 		return
 	}
 	for _, tracked := range e.tools {
@@ -390,7 +463,7 @@ func (e *StreamingToolExecutor) startToolLocked(tracked *trackedTool) {
 func (e *StreamingToolExecutor) finish(toolID string, result *ToolResult) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.discard {
+	if e.discard || e.commitState != toolCommitCommitted {
 		return
 	}
 	idx, ok := e.index[toolID]

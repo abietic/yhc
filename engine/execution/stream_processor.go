@@ -39,14 +39,18 @@ func ProcessStream(
 	accumulated := &schema.Message{Role: schema.Assistant}
 	toolOrder := make([]string, 0)
 	toolIndex := make(map[string]int)
+	cleanEOF := false
+	var streamErr error
 
 	for {
 		msg, err := sr.Recv()
 		if errors.Is(err, io.EOF) {
+			cleanEOF = true
 			break
 		}
 		if err != nil {
-			return nil, err
+			streamErr = err
+			break
 		}
 
 		if msg == nil {
@@ -74,7 +78,6 @@ func ProcessStream(
 			}
 		}
 
-		_ = ctx
 	}
 
 	if accumulated.Content != "" || accumulated.ReasoningContent != "" || len(accumulated.AssistantGenMultiContent) > 0 || len(accumulated.ToolCalls) > 0 {
@@ -87,14 +90,46 @@ func ProcessStream(
 			}
 		}
 	}
+	if result.Withheld != nil {
+		result.NeedsFollowUp = false
+	}
 
-	if executor != nil && ctx.Err() != nil {
-		for _, completed := range executor.GetRemainingResults(ctx.Err() != nil) {
+	decision := classifyStreamTerminal(
+		assistantFinishReason(accumulated),
+		result.Withheld != nil,
+		result.WithheldReason,
+		cleanEOF,
+		streamErr,
+		ctx.Err(),
+	)
+	if executor != nil {
+		switch decision.Disposition {
+		case streamTerminalCommit:
+			if !executor.commit(ctx) && ctx.Err() != nil {
+				decision = streamTerminalDecision{
+					Disposition: streamTerminalCancel,
+					Err:         ctx.Err(),
+				}
+			}
+		case streamTerminalRejectTruncated, streamTerminalCancel, streamTerminalModelError:
+			executor.rejectPending(streamTerminalToolError(decision))
+		}
+		for _, completed := range executor.GetCompleted() {
 			appendCompletedToolResult(result, completed, yieldFn)
 		}
 	}
+	if decision.Disposition == streamTerminalModelError && result.Withheld == nil {
+		return nil, decision.Err
+	}
 
 	return result, nil
+}
+
+func assistantFinishReason(message *schema.Message) string {
+	if message == nil || message.ResponseMeta == nil {
+		return ""
+	}
+	return message.ResponseMeta.FinishReason
 }
 
 func appendCompletedToolResult(result *StreamResult, completed *ToolResult, yieldFn func(QueryEvent)) {

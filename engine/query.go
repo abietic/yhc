@@ -801,9 +801,10 @@ func queryLoop(
 						if maxResult.Reason == "max_output_tokens_recovery" {
 							state.MaxOutputTokensOverride = nil
 							state.MaxOutputTokensRecoveryCount = maxOutputTokensRecoveryCount + 1
-							nextMessages := make([]*schema.Message, 0, len(messagesForQuery)+len(assistantMessages)+1)
+							nextMessages := make([]*schema.Message, 0, len(messagesForQuery)+len(assistantMessages)+len(toolResults)+1)
 							nextMessages = append(nextMessages, messagesForQuery...)
 							nextMessages = append(nextMessages, assistantMessages...)
+							nextMessages = append(nextMessages, toolResults...)
 							if maxResult.RecoveryMessage != nil {
 								yield(QueryEvent{Type: EventAttachment, AttachmentMessage: maxResult.RecoveryMessage})
 								nextMessages = append(nextMessages, maxResult.RecoveryMessage)

@@ -634,6 +634,7 @@ func TestStreamingToolExecutor_SiblingCancellationViaContext(t *testing.T) {
 	// Add tools: Bash will error, Read should be cancelled via context.
 	exec.AddTool(makeToolCall("call_bash", "Bash", `{"command":"fail"}`), &schema.Message{Role: schema.Assistant})
 	exec.AddTool(makeToolCall("call_read", "Read", `{"file_path":"/tmp"}`), &schema.Message{Role: schema.Assistant})
+	exec.commit(context.Background())
 
 	// Wait for all results.
 	start := time.Now()
@@ -693,6 +694,7 @@ func TestStreamingToolExecutor_MaxConcurrencyRespected(t *testing.T) {
 		tc := makeToolCall(fmt.Sprintf("call_%d", i), "Read", `{"file_path":"/tmp"}`)
 		exec.AddTool(tc, &schema.Message{Role: schema.Assistant})
 	}
+	exec.commit(context.Background())
 
 	results := exec.GetRemainingResults(false)
 	if len(results) != numTools {

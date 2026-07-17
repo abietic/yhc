@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"context"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ func TestStreamingToolExecutorAddAndComplete(t *testing.T) {
 
 	tc := makeToolCall("call_1", "Read", `{"file_path":"/tmp/a"}`)
 	exec.AddTool(tc, &schema.Message{Role: schema.Assistant})
+	exec.commit(context.Background())
 
 	if len(exec.tools) != 1 {
 		t.Fatalf("expected 1 tracked tool, got %d", len(exec.tools))
@@ -47,6 +49,7 @@ func TestStreamingToolExecutorMaintainsOriginalOrder(t *testing.T) {
 	exec := NewStreamingToolExecutor()
 	exec.AddTool(makeToolCall("call_1", "Read", `{"file_path":"/tmp/a"}`), &schema.Message{Role: schema.Assistant})
 	exec.AddTool(makeToolCall("call_2", "Read", `{"file_path":"/tmp/b"}`), &schema.Message{Role: schema.Assistant})
+	exec.commit(context.Background())
 
 	exec.Complete("call_2", "second", false)
 	if got := exec.GetCompleted(); len(got) != 0 {
@@ -74,6 +77,32 @@ func TestStreamingToolExecutorUpdatesExistingToolCall(t *testing.T) {
 	if exec.tools[0].ToolCall == nil || exec.tools[0].ToolCall.Function.Arguments != `{"command":"pwd"}` {
 		t.Fatalf("expected updated arguments to be preserved, got %#v", exec.tools[0].ToolCall)
 		return
+	}
+}
+
+func TestStreamingToolExecutorCommitRechecksContext(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var executions atomic.Int32
+	exec := NewStreamingToolExecutor(StreamingToolExecutorConfig{
+		Execute: func(toolCall *schema.ToolCall) *ToolResult {
+			executions.Add(1)
+			return newToolResult(toolCall.ID, toolCall.Function.Name, "unexpected", false)
+		},
+	})
+	exec.AddTool(makeToolCall("call_1", "Write", `{"file_path":"/tmp/a","content":"a"}`), nil)
+	cancel()
+
+	if exec.commit(ctx) {
+		t.Fatal("commit succeeded after context cancellation")
+	}
+	if got := executions.Load(); got != 0 {
+		t.Fatalf("executions = %d, want 0", got)
+	}
+	results := exec.GetCompleted()
+	if len(results) != 1 || results[0].Result != "Interrupted by user" || !results[0].IsError {
+		t.Fatalf("results = %#v, want one interrupted error", results)
 	}
 }
 
@@ -118,6 +147,13 @@ func TestStreamingToolExecutorPreparesCallsInModelOrder(t *testing.T) {
 	mu.Lock()
 	gotPrepared := append([]string(nil), preparedIDs...)
 	mu.Unlock()
+	if len(gotPrepared) != 0 {
+		t.Fatalf("prepare ran before commit: %v", gotPrepared)
+	}
+	exec.commit(context.Background())
+	mu.Lock()
+	gotPrepared = append([]string(nil), preparedIDs...)
+	mu.Unlock()
 	if want := []string{"call_1", "call_2", "call_3"}; !reflect.DeepEqual(gotPrepared, want) {
 		t.Fatalf("prepare order = %v, want %v", gotPrepared, want)
 	}
@@ -158,6 +194,7 @@ func TestStreamingToolExecutorPreparesPartialCallOnceAfterFinalArguments(t *test
 		t.Fatalf("prepare ran for incomplete arguments: %v", prepared)
 	}
 	exec.AddTool(makeToolCall("partial", "Read", `{"file_path":"/tmp/final"}`), nil)
+	exec.commit(context.Background())
 	results := exec.GetRemainingResults(false)
 	if len(results) != 1 || results[0].IsError {
 		t.Fatalf("results = %#v", results)
@@ -174,6 +211,7 @@ func TestStreamingToolExecutorGetRemainingOnAbort(t *testing.T) {
 	exec.AddTool(tc, &schema.Message{Role: schema.Assistant})
 	tc2 := makeToolCall("call_2", "Write", `{"file_path":"/tmp/b","content":"x"}`)
 	exec.AddTool(tc2, &schema.Message{Role: schema.Assistant})
+	exec.commit(context.Background())
 
 	exec.Complete("call_1", "ok", false)
 	results := exec.GetRemainingResults(true)
@@ -236,6 +274,7 @@ func TestStreamingToolExecutorBashErrorCancelsSiblings(t *testing.T) {
 	exec.AddTool(makeToolCall("call_1", "Bash", `{"command":"bad"}`), &schema.Message{Role: schema.Assistant})
 	exec.AddTool(makeToolCall("call_2", "Read", `{"file_path":"/tmp/a"}`), &schema.Message{Role: schema.Assistant})
 	exec.AddTool(makeToolCall("call_3", "Grep", `{"pattern":"x"}`), &schema.Message{Role: schema.Assistant})
+	exec.commit(context.Background())
 
 	// Wait for all to settle.
 	results := exec.GetRemainingResults(false)
@@ -280,6 +319,7 @@ func TestStreamingToolExecutorNonBashErrorDoesNotCancelSiblings(t *testing.T) {
 
 	exec.AddTool(makeToolCall("call_1", "Read", `{"file_path":"/tmp/a"}`), &schema.Message{Role: schema.Assistant})
 	exec.AddTool(makeToolCall("call_2", "Grep", `{"pattern":"x"}`), &schema.Message{Role: schema.Assistant})
+	exec.commit(context.Background())
 
 	results := exec.GetRemainingResults(false)
 	if len(results) != 2 {
@@ -326,6 +366,7 @@ func TestStreamingToolExecutorInterruptRespectsBlockBehavior(t *testing.T) {
 
 	exec.AddTool(makeToolCall("call_1", "BlockTool", `{"x":"1"}`), &schema.Message{Role: schema.Assistant})
 	exec.AddTool(makeToolCall("call_2", "CancelTool", `{"x":"2"}`), &schema.Message{Role: schema.Assistant})
+	exec.commit(context.Background())
 
 	// Let the block tool complete after a short delay.
 	go func() {
@@ -350,7 +391,7 @@ func TestStreamingToolExecutorInterruptRespectsBlockBehavior(t *testing.T) {
 	}
 }
 
-func TestStreamingToolExecutorInterruptCancelBehavior(t *testing.T) {
+func TestStreamingToolExecutorInterruptBeforeCommitRejectsPendingCalls(t *testing.T) {
 	exec := NewStreamingToolExecutor(StreamingToolExecutorConfig{
 		GetInterruptBehavior: func(name string) string {
 			return "cancel"

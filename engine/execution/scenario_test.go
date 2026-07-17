@@ -727,6 +727,7 @@ func TestScenario_StreamingExecutorFullLifecycle(t *testing.T) {
 	exec.AddTool(makeToolCall("call_2", "Bash", `{"command":"ls"}`), &schema.Message{Role: schema.Assistant})
 	time.Sleep(2 * time.Millisecond)
 	exec.AddTool(makeToolCall("call_3", "Write", `{"file_path":"/tmp/b","content":"x"}`), &schema.Message{Role: schema.Assistant})
+	exec.commit(context.Background())
 
 	// Get all remaining results (blocks until all complete).
 	results := exec.GetRemainingResults(false)
@@ -791,6 +792,7 @@ func TestScenario_StreamingMidFailurePreservesPartial(t *testing.T) {
 	exec.AddTool(makeToolCall("call_1", "Read", `{"file_path":"/tmp/a"}`), &schema.Message{Role: schema.Assistant})
 	exec.AddTool(makeToolCall("call_2", "WebFetch", `{"url":"http://example.com"}`), &schema.Message{Role: schema.Assistant})
 	exec.AddTool(makeToolCall("call_3", "Grep", `{"pattern":"test"}`), &schema.Message{Role: schema.Assistant})
+	exec.commit(context.Background())
 
 	results := exec.GetRemainingResults(false)
 

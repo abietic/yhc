@@ -49,6 +49,7 @@ func TestStreamingExecutorFullLifecycle(t *testing.T) {
 		args := `{"x":"` + name + `"}`
 		exec.AddTool(makeToolCall("call_"+name, name, args), &schema.Message{Role: schema.Assistant})
 	}
+	exec.commit(context.Background())
 
 	// Get all remaining results
 	results := exec.GetRemainingResults(false)
@@ -107,6 +108,7 @@ func TestStreamingExecutorSiblingCancelOnBashError(t *testing.T) {
 	exec.AddTool(makeToolCall("bash_1", "Bash", `{"command":"bad"}`), &schema.Message{Role: schema.Assistant})
 	exec.AddTool(makeToolCall("read_1", "Read", `{"file_path":"/a"}`), &schema.Message{Role: schema.Assistant})
 	exec.AddTool(makeToolCall("grep_1", "Grep", `{"pattern":"x"}`), &schema.Message{Role: schema.Assistant})
+	exec.commit(context.Background())
 
 	results := exec.GetRemainingResults(false)
 	if len(results) != 3 {
@@ -154,6 +156,7 @@ func TestStreamingExecutorContextPropagation(t *testing.T) {
 	})
 
 	exec.AddTool(makeToolCall("call_1", "Read", `{"file_path":"/tmp/a"}`), &schema.Message{Role: schema.Assistant})
+	exec.commit(context.Background())
 	_ = exec.GetRemainingResults(false)
 
 	ctxMu.Lock()

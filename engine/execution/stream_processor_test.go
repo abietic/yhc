@@ -2,6 +2,9 @@ package execution
 
 import (
 	"context"
+	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
@@ -71,6 +74,272 @@ func TestProcessStreamAggregatesToolCallChunks(t *testing.T) {
 	}
 	if !result.NeedsFollowUp {
 		t.Fatal("expected NeedsFollowUp=true")
+	}
+}
+
+func TestProcessStreamRejectsTruncatedToolCallsWithoutExecution(t *testing.T) {
+	t.Parallel()
+
+	var executions atomic.Int32
+	exec := NewStreamingToolExecutor(StreamingToolExecutorConfig{
+		Execute: func(toolCall *schema.ToolCall) *ToolResult {
+			executions.Add(1)
+			return newToolResult(toolCall.ID, toolCall.Function.Name, "unexpected", false)
+		},
+		IsConcurrencySafe: func(*schema.ToolCall) bool { return true },
+	})
+	sr := schema.StreamReaderFromArray([]*schema.Message{
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{
+				*makeToolCall("call_1", "Write", `{"file_path":"/tmp/a","content":"a"}`),
+				*makeToolCall("call_2", "Bash", `{"command":"touch /tmp/b"}`),
+			},
+		},
+		{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{FinishReason: "length"}},
+	})
+
+	var yielded []*schema.Message
+	result, err := ProcessStream(context.Background(), sr, exec, func(event QueryEvent) {
+		if event.Type == QueryEventType("tool_result") {
+			yielded = append(yielded, event.Message)
+		}
+	})
+	if err != nil {
+		t.Fatalf("ProcessStream returned error: %v", err)
+	}
+	if got := executions.Load(); got != 0 {
+		t.Fatalf("executions = %d, want 0", got)
+	}
+	if len(yielded) != 2 || len(result.ToolResults) != 2 {
+		t.Fatalf("yielded/results = %d/%d, want 2/2", len(yielded), len(result.ToolResults))
+	}
+	for i, id := range []string{"call_1", "call_2"} {
+		if yielded[i].ToolCallID != id {
+			t.Fatalf("result[%d] id = %q, want %q", i, yielded[i].ToolCallID, id)
+		}
+		if yielded[i].Extra == nil || yielded[i].Extra["is_error"] != true || !strings.Contains(yielded[i].Content, "truncated") {
+			t.Fatalf("result[%d] is not a truncation error: %#v", i, yielded[i])
+		}
+	}
+}
+
+func TestProcessStreamWithheldTruncationOverridesCleanEOFCommit(t *testing.T) {
+	t.Parallel()
+
+	var executions atomic.Int32
+	exec := NewStreamingToolExecutor(StreamingToolExecutorConfig{
+		Execute: func(toolCall *schema.ToolCall) *ToolResult {
+			executions.Add(1)
+			return newToolResult(toolCall.ID, toolCall.Function.Name, "unexpected", false)
+		},
+	})
+	sr := schema.StreamReaderFromArray([]*schema.Message{
+		{
+			Role:      schema.Assistant,
+			ToolCalls: []schema.ToolCall{*makeToolCall("call_1", "Write", `{"file_path":"/tmp/a","content":"a"}`)},
+		},
+		{
+			Role:    schema.Assistant,
+			Content: "output limit",
+			Extra: map[string]any{
+				"api_error":  true,
+				"error_type": "max_output_tokens",
+			},
+		},
+	})
+
+	result, err := ProcessStream(context.Background(), sr, exec, func(QueryEvent) {})
+	if err != nil {
+		t.Fatalf("ProcessStream returned error: %v", err)
+	}
+	if got := executions.Load(); got != 0 {
+		t.Fatalf("executions = %d, want 0", got)
+	}
+	if result.Withheld == nil || result.WithheldReason != "max_output_tokens" || result.NeedsFollowUp {
+		t.Fatalf("withheld result = %#v, reason=%q, needsFollowUp=%v", result.Withheld, result.WithheldReason, result.NeedsFollowUp)
+	}
+	if len(result.ToolResults) != 1 || !strings.Contains(result.ToolResults[0].Content, "truncated") {
+		t.Fatalf("tool results = %#v, want one truncation rejection", result.ToolResults)
+	}
+}
+
+func TestProcessStreamWithheldWithoutErrorTypeFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	var executions atomic.Int32
+	exec := NewStreamingToolExecutor(StreamingToolExecutorConfig{
+		Execute: func(toolCall *schema.ToolCall) *ToolResult {
+			executions.Add(1)
+			return newToolResult(toolCall.ID, toolCall.Function.Name, "unexpected", false)
+		},
+	})
+	sr := schema.StreamReaderFromArray([]*schema.Message{
+		{
+			Role:      schema.Assistant,
+			ToolCalls: []schema.ToolCall{*makeToolCall("call_1", "Write", `{"file_path":"/tmp/a","content":"a"}`)},
+		},
+		{Role: schema.Assistant, Content: "provider error", Extra: map[string]any{"api_error": true}},
+	})
+
+	result, err := ProcessStream(context.Background(), sr, exec, func(QueryEvent) {})
+	if err != nil {
+		t.Fatalf("ProcessStream returned error: %v", err)
+	}
+	if got := executions.Load(); got != 0 {
+		t.Fatalf("executions = %d, want 0", got)
+	}
+	if result.Withheld == nil || result.WithheldReason != "" || result.NeedsFollowUp {
+		t.Fatalf("withheld result = %#v, reason=%q, needsFollowUp=%v", result.Withheld, result.WithheldReason, result.NeedsFollowUp)
+	}
+	if len(result.ToolResults) != 1 || !strings.Contains(result.ToolResults[0].Content, "api_error") {
+		t.Fatalf("tool results = %#v, want one api_error rejection", result.ToolResults)
+	}
+}
+
+func TestProcessStreamCommitsToolCallsOnceAfterCleanTerminal(t *testing.T) {
+	t.Parallel()
+
+	var executions atomic.Int32
+	exec := NewStreamingToolExecutor(StreamingToolExecutorConfig{
+		Execute: func(toolCall *schema.ToolCall) *ToolResult {
+			executions.Add(1)
+			return newToolResult(toolCall.ID, toolCall.Function.Name, "ok", false)
+		},
+	})
+	sr := schema.StreamReaderFromArray([]*schema.Message{
+		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{*makeToolCall("call_1", "Read", `{"file_path":"/tmp/a"}`)}},
+		{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{FinishReason: "tool_calls"}},
+	})
+
+	result, err := ProcessStream(context.Background(), sr, exec, func(event QueryEvent) {
+		if event.Type != QueryEventType("assistant") || event.Message == nil || len(event.Message.ToolCalls) == 0 {
+			return
+		}
+		exec.mu.Lock()
+		defer exec.mu.Unlock()
+		if exec.commitState != toolCommitPending || len(exec.tools) != 1 || exec.tools[0].Status != toolStatusQueued {
+			t.Fatalf("tool crossed commit boundary during streaming: state=%v tools=%#v", exec.commitState, exec.tools)
+		}
+	})
+	if err != nil {
+		t.Fatalf("ProcessStream returned error: %v", err)
+	}
+	if len(result.ToolUseBlocks) != 1 {
+		t.Fatalf("tool use blocks = %d, want 1", len(result.ToolUseBlocks))
+	}
+	results := exec.GetRemainingResults(false)
+	if got := executions.Load(); got != 1 {
+		t.Fatalf("executions = %d, want 1", got)
+	}
+	if len(results)+len(result.ToolResults) != 1 {
+		t.Fatalf("total tool results = %d, want 1", len(results)+len(result.ToolResults))
+	}
+	if exec.commit(context.Background()) != true || executions.Load() != 1 {
+		t.Fatal("repeated commit must be idempotent")
+	}
+}
+
+func TestProcessStreamErrorRejectsPendingToolCall(t *testing.T) {
+	t.Parallel()
+
+	streamFailure := errors.New("stream failed after tool call")
+	var executions atomic.Int32
+	exec := NewStreamingToolExecutor(StreamingToolExecutorConfig{
+		Execute: func(toolCall *schema.ToolCall) *ToolResult {
+			executions.Add(1)
+			return newToolResult(toolCall.ID, toolCall.Function.Name, "unexpected", false)
+		},
+	})
+	sr, sw := schema.Pipe[*schema.Message](2)
+	go func() {
+		defer sw.Close()
+		sw.Send(&schema.Message{
+			Role:      schema.Assistant,
+			ToolCalls: []schema.ToolCall{*makeToolCall("call_1", "Write", `{"file_path":"/tmp/a","content":"a"}`)},
+		}, nil)
+		sw.Send(nil, streamFailure)
+	}()
+
+	var yielded []*schema.Message
+	_, err := ProcessStream(context.Background(), sr, exec, func(event QueryEvent) {
+		if event.Type == QueryEventType("tool_result") {
+			yielded = append(yielded, event.Message)
+		}
+	})
+	if !errors.Is(err, streamFailure) {
+		t.Fatalf("error = %v, want %v", err, streamFailure)
+	}
+	if got := executions.Load(); got != 0 {
+		t.Fatalf("executions = %d, want 0", got)
+	}
+	if len(yielded) != 1 || yielded[0].Extra["is_error"] != true || !strings.Contains(yielded[0].Content, streamFailure.Error()) {
+		t.Fatalf("yielded = %#v, want one stream error result", yielded)
+	}
+}
+
+func TestProcessStreamUnknownFinishReasonFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	var executions atomic.Int32
+	exec := NewStreamingToolExecutor(StreamingToolExecutorConfig{
+		Execute: func(toolCall *schema.ToolCall) *ToolResult {
+			executions.Add(1)
+			return newToolResult(toolCall.ID, toolCall.Function.Name, "unexpected", false)
+		},
+	})
+	sr := schema.StreamReaderFromArray([]*schema.Message{{
+		Role:         schema.Assistant,
+		ResponseMeta: &schema.ResponseMeta{FinishReason: "content_filter"},
+		ToolCalls:    []schema.ToolCall{*makeToolCall("call_1", "Write", `{"file_path":"/tmp/a","content":"a"}`)},
+	}})
+
+	var yielded []*schema.Message
+	_, err := ProcessStream(context.Background(), sr, exec, func(event QueryEvent) {
+		if event.Type == QueryEventType("tool_result") {
+			yielded = append(yielded, event.Message)
+		}
+	})
+	if err == nil || !strings.Contains(err.Error(), "unsupported model finish reason") {
+		t.Fatalf("error = %v, want unsupported finish reason", err)
+	}
+	if got := executions.Load(); got != 0 {
+		t.Fatalf("executions = %d, want 0", got)
+	}
+	if len(yielded) != 1 || yielded[0].Extra["is_error"] != true {
+		t.Fatalf("yielded = %#v, want one error result", yielded)
+	}
+}
+
+func TestProcessStreamCancellationBeforeCommitRejectsToolCall(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var executions atomic.Int32
+	exec := NewStreamingToolExecutor(StreamingToolExecutorConfig{
+		Execute: func(toolCall *schema.ToolCall) *ToolResult {
+			executions.Add(1)
+			return newToolResult(toolCall.ID, toolCall.Function.Name, "unexpected", false)
+		},
+	})
+	sr := schema.StreamReaderFromArray([]*schema.Message{{
+		Role:      schema.Assistant,
+		ToolCalls: []schema.ToolCall{*makeToolCall("call_1", "Write", `{"file_path":"/tmp/a","content":"a"}`)},
+	}})
+
+	result, err := ProcessStream(ctx, sr, exec, func(event QueryEvent) {
+		if event.Type == QueryEventType("assistant") {
+			cancel()
+		}
+	})
+	if err != nil {
+		t.Fatalf("ProcessStream returned error: %v", err)
+	}
+	if got := executions.Load(); got != 0 {
+		t.Fatalf("executions = %d, want 0", got)
+	}
+	if len(result.ToolResults) != 1 || result.ToolResults[0].Content != "Interrupted by user" {
+		t.Fatalf("tool results = %#v, want interrupted result", result.ToolResults)
 	}
 }
 

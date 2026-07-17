@@ -2,10 +2,18 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"io"
 	"testing"
 
+	"github.com/cloudwego/eino-ext/components/model/agenticark"
+	"github.com/cloudwego/eino-ext/components/model/agenticdeepseek"
+	"github.com/cloudwego/eino-ext/components/model/agenticqwen"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	claudeschema "github.com/cloudwego/eino/schema/claude"
+	geminischema "github.com/cloudwego/eino/schema/gemini"
+	openaischema "github.com/cloudwego/eino/schema/openai"
 )
 
 // isolatedEnv sets HOME to a temp directory and clears all environment
@@ -102,6 +110,120 @@ func TestAgenticMessageConversion(t *testing.T) {
 	result := agenticToMessage(agentic[0])
 	if result.Role != schema.User {
 		t.Errorf("expected user role, got %q", result.Role)
+	}
+}
+
+func TestAgenticFinishReasonBridge(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		message *schema.AgenticMessage
+		want    string
+	}{
+		{
+			name: "claude stop reason",
+			message: &schema.AgenticMessage{ResponseMeta: &schema.AgenticResponseMeta{
+				ClaudeExtension: &claudeschema.ResponseMetaExtension{StopReason: "tool_use"},
+			}},
+			want: "tool_use",
+		},
+		{
+			name: "gemini finish reason",
+			message: &schema.AgenticMessage{ResponseMeta: &schema.AgenticResponseMeta{
+				GeminiExtension: &geminischema.ResponseMetaExtension{FinishReason: "MAX_TOKENS"},
+			}},
+			want: "MAX_TOKENS",
+		},
+		{
+			name: "openai completed",
+			message: &schema.AgenticMessage{ResponseMeta: &schema.AgenticResponseMeta{
+				OpenAIExtension: &openaischema.ResponseMetaExtension{Status: openaischema.ResponseStatusCompleted},
+			}},
+			want: "stop",
+		},
+		{
+			name: "openai incomplete max output",
+			message: &schema.AgenticMessage{ResponseMeta: &schema.AgenticResponseMeta{
+				OpenAIExtension: &openaischema.ResponseMetaExtension{
+					Status:            openaischema.ResponseStatusIncomplete,
+					IncompleteDetails: &openaischema.IncompleteDetails{Reason: "max_output_tokens"},
+				},
+			}},
+			want: "max_output_tokens",
+		},
+		{
+			name: "ark incomplete",
+			message: &schema.AgenticMessage{ResponseMeta: &schema.AgenticResponseMeta{
+				Extension: &agenticark.ResponseMetaExtension{
+					Status:            agenticark.ResponseStatusIncomplete,
+					IncompleteDetails: &agenticark.IncompleteDetails{Reason: "max_output_tokens"},
+				},
+			}},
+			want: "max_output_tokens",
+		},
+		{
+			name:    "deepseek finish reason",
+			message: &schema.AgenticMessage{Extra: map[string]any{"provider_meta": &agenticdeepseek.ResponseMetaExtension{FinishReason: "length"}}},
+			want:    "length",
+		},
+		{
+			name:    "qwen finish reason",
+			message: &schema.AgenticMessage{Extra: map[string]any{"provider_meta": &agenticqwen.ResponseMetaExtension{FinishReason: "stop"}}},
+			want:    "stop",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := agenticFinishReason(tt.message); got != tt.want {
+				t.Fatalf("finish reason = %q, want %q", got, tt.want)
+			}
+			legacy := legacyResponseMeta(tt.message)
+			if legacy == nil || legacy.FinishReason != tt.want {
+				t.Fatalf("legacy response meta = %#v, want finish reason %q", legacy, tt.want)
+			}
+		})
+	}
+}
+
+type metadataOnlyAgenticModel struct {
+	message *schema.AgenticMessage
+}
+
+func (m *metadataOnlyAgenticModel) Generate(context.Context, []*schema.AgenticMessage, ...model.Option) (*schema.AgenticMessage, error) {
+	return m.message, nil
+}
+
+func (m *metadataOnlyAgenticModel) Stream(context.Context, []*schema.AgenticMessage, ...model.Option) (*schema.StreamReader[*schema.AgenticMessage], error) {
+	return schema.StreamReaderFromArray([]*schema.AgenticMessage{m.message}), nil
+}
+
+func TestAgenticChatModelPreservesMetadataOnlyTerminalChunk(t *testing.T) {
+	t.Parallel()
+
+	wrapped := wrapAgenticModel(&metadataOnlyAgenticModel{message: &schema.AgenticMessage{
+		Role: schema.AgenticRoleTypeAssistant,
+		ResponseMeta: &schema.AgenticResponseMeta{OpenAIExtension: &openaischema.ResponseMetaExtension{
+			Status:            openaischema.ResponseStatusIncomplete,
+			IncompleteDetails: &openaischema.IncompleteDetails{Reason: "max_output_tokens"},
+		}},
+	}})
+	stream, err := wrapped.Stream(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("Stream returned error: %v", err)
+	}
+	message, err := stream.Recv()
+	if err != nil {
+		t.Fatalf("Recv returned error: %v", err)
+	}
+	if message == nil || message.ResponseMeta == nil || message.ResponseMeta.FinishReason != "max_output_tokens" {
+		t.Fatalf("message = %#v, want metadata-only truncation terminal", message)
+	}
+	_, err = stream.Recv()
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("second Recv error = %v, want EOF", err)
 	}
 }
 
