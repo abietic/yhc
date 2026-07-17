@@ -76,6 +76,9 @@ func TestTUITerminalRestorationPTY(t *testing.T) {
 }
 
 func runTerminalLifecycleHelper(mode string) {
+	state := tui.SaveTerminalState()
+	defer tui.PanicRecovery(state)
+
 	caps := terminalcap.Capabilities{
 		Platform:       "linux",
 		Terminal:       "wezterm",
@@ -88,8 +91,6 @@ func runTerminalLifecycleHelper(mode string) {
 	var model tea.Model
 	switch mode {
 	case "panic":
-		state := tui.SaveTerminalState()
-		defer tui.PanicRecovery(state)
 		model = panicLifecycleModel{}
 	default:
 		model = tui.New(tui.Config{
@@ -99,8 +100,14 @@ func runTerminalLifecycleHelper(mode string) {
 			TerminalCaps: &caps,
 		})
 	}
-	program := tea.NewProgram(model, tuiProgramOptions(caps)...)
-	if _, err := program.Run(); err != nil {
+	output, err := tui.NewTerminalOutput(os.Stdout)
+	if err != nil {
+		panic(err)
+	}
+	defer output.Close() //nolint:errcheck
+	options := append(tuiProgramOptions(caps), tea.WithOutput(output))
+	program := tea.NewProgram(model, options...)
+	if err := runTUIProgram(program, output, state.Restore); err != nil {
 		panic(err)
 	}
 }

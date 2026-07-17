@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -154,13 +155,20 @@ func runTUI(ctx context.Context) error {
 		engineCfg.NotifyManager.AddHandler(&tuiNotifyAdapter{app: app})
 	}
 
-	p := tea.NewProgram(app, tuiProgramOptions(terminalCaps)...)
+	terminalOutput, err := tui.NewTerminalOutput(os.Stdout)
+	if err != nil {
+		return err
+	}
+	defer terminalOutput.Close() //nolint:errcheck
+
+	options := append(
+		tuiProgramOptions(terminalCaps),
+		tea.WithOutput(terminalOutput),
+	)
+	p := tea.NewProgram(app, options...)
 	app.SetProgram(p)
 
-	if _, err := p.Run(); err != nil {
-		return fmt.Errorf("TUI error: %w", err)
-	}
-	return nil
+	return runTUIProgram(p, terminalOutput, termState.Restore)
 }
 
 // tuiProgramOptions configures terminal ownership from one capability snapshot.
@@ -171,6 +179,43 @@ func tuiProgramOptions(caps terminalcap.Capabilities) []tea.ProgramOption {
 		options = append(options, tea.WithMouseCellMotion())
 	}
 	return options
+}
+
+func runTUIProgram(
+	program *tea.Program,
+	output *tui.TerminalOutput,
+	restore func(),
+) error {
+	monitorDone := make(chan struct{})
+	monitorExited := make(chan struct{})
+	go func() {
+		defer close(monitorExited)
+		select {
+		case <-output.Failed():
+			program.Kill()
+		case <-monitorDone:
+		}
+	}()
+
+	_, runErr := program.Run()
+	close(monitorDone)
+	<-monitorExited
+
+	outputErr := output.Close()
+	if outputErr != nil {
+		if output.Stopped() && restore != nil {
+			restore()
+		}
+		terminalErr := fmt.Errorf("terminal output failed: %w", outputErr)
+		if runErr != nil && !errors.Is(runErr, tea.ErrProgramKilled) {
+			return errors.Join(fmt.Errorf("TUI error: %w", runErr), terminalErr)
+		}
+		return terminalErr
+	}
+	if runErr != nil {
+		return fmt.Errorf("TUI error: %w", runErr)
+	}
+	return nil
 }
 
 func envFlagEnabled(name string) bool {

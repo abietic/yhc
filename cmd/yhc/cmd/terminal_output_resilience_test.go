@@ -10,6 +10,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/abietic/yhc/internal/tui"
 )
 
 const (
@@ -113,6 +115,11 @@ func (w *p150BarrierWriter) Write(p []byte) (int, error) {
 
 func (w *p150BarrierWriter) Release() {
 	w.releaseOnce.Do(func() { close(w.release) })
+}
+
+func (w *p150BarrierWriter) Close() error {
+	w.Release()
+	return nil
 }
 
 func (w *p150BarrierWriter) Bytes() []byte {
@@ -470,5 +477,69 @@ func TestP150LateProgressAfterRestoreIsRejected(t *testing.T) {
 	}
 	if after := writer.Bytes(); !bytes.Equal(after, before) {
 		t.Fatalf("terminal output changed after restore:\nbefore=%q\nafter=%q", before, after)
+	}
+}
+
+func TestP151BlockedWriterFailsClosedAndRestoresAfterWriterStops(t *testing.T) {
+	model := newP150ProbeModel()
+	writer := newP150BarrierWriter(p150HeldFrame)
+	output, err := tui.NewTerminalOutputWriter(writer, tui.TerminalOutputConfig{
+		WriteTimeout:     20 * time.Millisecond,
+		DrainTimeout:     20 * time.Millisecond,
+		InterruptTimeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewTerminalOutputWriter: %v", err)
+	}
+	program := tea.NewProgram(
+		model,
+		tea.WithInput(bytes.NewReader(nil)),
+		tea.WithOutput(output),
+		tea.WithAltScreen(),
+		tea.WithFPS(120),
+		tea.WithoutSignals(),
+	)
+	t.Cleanup(func() {
+		writer.Release()
+		program.Kill()
+		_ = output.Close()
+	})
+
+	restoreSnapshot := make(chan []byte, 1)
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- runTUIProgram(program, output, func() {
+			restoreSnapshot <- writer.Bytes()
+		})
+	}()
+
+	waitP150Closed(t, model.started, "program start")
+	program.Send(p150SetFrameMsg(p150HeldFrame))
+	waitP150Value(t, model.updated, p150HeldFrame)
+	waitP150Closed(t, writer.entered, "blocked frame entry")
+
+	select {
+	case err := <-runDone:
+		if !errors.Is(err, tui.ErrTerminalOutputWriteTimeout) {
+			t.Fatalf("runTUIProgram error = %v, want terminal output timeout", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("bounded terminal output shutdown timed out")
+	}
+	var atRestore []byte
+	select {
+	case atRestore = <-restoreSnapshot:
+	default:
+		t.Fatal("fallback restore did not run after output failure")
+	}
+	if !output.Stopped() {
+		t.Fatal("fallback restore ran before the writer stopped")
+	}
+	if afterRestore := writer.Bytes(); !bytes.Equal(afterRestore, atRestore) {
+		t.Fatalf(
+			"writer emitted bytes after fallback restore:\nat restore=%q\nafter=%q",
+			atRestore,
+			afterRestore,
+		)
 	}
 }
