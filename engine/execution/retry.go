@@ -121,7 +121,7 @@ func CallModelWithRetry(
 		}
 
 		// Calculate backoff delay
-		delay := getRetryDelay(attempt, persistent, config.BaseDelay)
+		delay := RetryDelay(attempt, persistent, config.BaseDelay)
 
 		// Notify caller about the wait (for UI display)
 		if onRetryWait != nil {
@@ -145,9 +145,10 @@ func CallModelWithRetry(
 	}
 }
 
-// getRetryDelay calculates exponential backoff with jitter.
-// Mirrors withRetry.ts getRetryDelay.
-func getRetryDelay(attempt int, persistent bool, baseDelay time.Duration) time.Duration {
+// RetryDelay calculates the project-owned retry delay used by both the legacy
+// query loop and ADK compatibility adapters. It mirrors withRetry.ts
+// getRetryDelay.
+func RetryDelay(attempt int, persistent bool, baseDelay time.Duration) time.Duration {
 	base := float64(BaseDelayMS)
 	if baseDelay > 0 {
 		base = float64(baseDelay / time.Millisecond)

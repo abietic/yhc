@@ -357,9 +357,9 @@ func TestIsRateLimitError(t *testing.T) {
 
 func TestGetRetryDelay(t *testing.T) {
 	// Verify exponential growth with default base delay
-	d0 := getRetryDelay(0, false, 0)
-	d1 := getRetryDelay(1, false, 0)
-	d2 := getRetryDelay(2, false, 0)
+	d0 := RetryDelay(0, false, 0)
+	d1 := RetryDelay(1, false, 0)
+	d2 := RetryDelay(2, false, 0)
 
 	// With jitter, d1 should be roughly 2x d0, d2 roughly 4x d0
 	// Allow wide margin for jitter (±25% on each)
@@ -374,13 +374,13 @@ func TestGetRetryDelay(t *testing.T) {
 	}
 
 	// High attempt should be capped at 60s (non-persistent)
-	d10 := getRetryDelay(10, false, 0)
+	d10 := RetryDelay(10, false, 0)
 	if d10 > 80*time.Second { // 60s + 25% jitter
 		t.Fatalf("attempt 10 delay should be capped, got: %v", d10)
 	}
 
 	// Custom base delay
-	d0Custom := getRetryDelay(0, false, 10*time.Millisecond)
+	d0Custom := RetryDelay(0, false, 10*time.Millisecond)
 	if d0Custom > 20*time.Millisecond {
 		t.Fatalf("custom base delay should produce small delays, got: %v", d0Custom)
 	}

@@ -124,7 +124,7 @@ func SideQueryWithRetry(ctx context.Context, chatModel model.BaseChatModel, opts
 		}
 
 		// Calculate backoff delay
-		delay := getRetryDelay(attempt, false, retryConfig.BaseDelay)
+		delay := RetryDelay(attempt, false, retryConfig.BaseDelay)
 
 		// Wait with cancellation support
 		select {
