@@ -231,6 +231,22 @@ func containsImpl(s, substr string) bool {
 	return false
 }
 
+// PersistedPlanStateVersion is the latest additive Plan checkpoint schema.
+// Older readers ignore the nested record while newer readers can normalize
+// unsupported versions without treating an approval reference as authority.
+const PersistedPlanStateVersion = 1
+
+// PersistedPlanState is the durable, presentation-free Plan snapshot. It never
+// contains callback handles, terminal approval decisions, or permission grants.
+type PersistedPlanState struct {
+	Version           int    `json:"version"`
+	Phase             string `json:"phase"`
+	PlanFileIdentity  string `json:"plan_file_identity"`
+	ReturnMode        string `json:"return_mode"`
+	ApprovalRequestID string `json:"approval_request_id,omitempty"`
+	Revision          uint64 `json:"revision"`
+}
+
 // SessionMetadataFull holds extended metadata for a session including lineage info.
 // This is persisted as metadata entries in the transcript JSONL.
 type SessionMetadataFull struct {
@@ -252,8 +268,11 @@ type SessionMetadataFull struct {
 	AgentRole      string `json:"agent_role,omitempty"`
 	Status         string `json:"status,omitempty"`
 	PermissionMode string `json:"permission_mode,omitempty"`
-	WorktreePath   string `json:"worktree_path,omitempty"`
-	WorktreeBranch string `json:"worktree_branch,omitempty"`
+	// PlanState is additive and versioned independently from the outer session
+	// metadata so older binaries continue to read the existing fields.
+	PlanState      *PersistedPlanState `json:"plan_state,omitempty"`
+	WorktreePath   string              `json:"worktree_path,omitempty"`
+	WorktreeBranch string              `json:"worktree_branch,omitempty"`
 	// AdditionalDirs restores the explicitly expanded working scope.
 	AdditionalDirs []string `json:"additional_dirs,omitempty"`
 	// AgentIDs identifies child Agent records associated with this session.

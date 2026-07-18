@@ -349,6 +349,13 @@ func executeToolCall(
 	if toolCtx != nil && toolCtx.Options != nil && toolCtx.Options.PermissionMode != "" {
 		ctx = tools.WithInheritedPermissionMode(ctx, string(toolCtx.Options.PermissionMode))
 	}
+	if toolCtx != nil && toolCtx.Options != nil &&
+		strings.TrimSpace(toolCtx.Options.PlanFilePath) != "" {
+		ctx = tools.WithPlanFileIdentity(
+			ctx,
+			toolCtx.Options.PlanFilePath,
+		)
+	}
 	ctx = tools.WithToolUseID(ctx, toolUseID)
 	var attachmentMu sync.Mutex
 	toolAttachments := make([]*schema.Message, 0)

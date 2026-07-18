@@ -386,11 +386,18 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 	}
 	a.mu.Unlock()
 
-	// Create an engine configured to resume this session via the /resume command path.
-	eng, err := a.createEngineForSession(string(sessionID), cwd)
+	eng, resumed, err := a.restoreEngineForSession(
+		ctx,
+		sessionID,
+		cwd,
+	)
 	if err != nil {
-		return acpsdk.ResumeSessionResponse{}, fmt.Errorf("failed to create engine for resume: %w", err)
+		return acpsdk.ResumeSessionResponse{}, fmt.Errorf(
+			"failed to resume session: %w",
+			err,
+		)
 	}
+	cwd = eng.GetCWD()
 
 	sess := newSession(sessionID, eng, cwd)
 
@@ -398,6 +405,7 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 	a.sessions[sessionID] = sess
 	a.mu.Unlock()
 	a.startSessionHookRuntime(sess)
+	a.notifyRestoredSession(ctx, sessionID, eng.PlanState(), resumed.Warnings)
 
 	return acpsdk.ResumeSessionResponse{}, nil
 }
@@ -1181,11 +1189,15 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 	}
 	a.mu.Unlock()
 
-	// Create an engine configured to load this session's transcript.
-	eng, err := a.createEngineForSession(string(sessionID), cwd)
+	eng, resumed, err := a.restoreEngineForSession(
+		ctx,
+		sessionID,
+		cwd,
+	)
 	if err != nil {
 		return acpsdk.LoadSessionResponse{}, fmt.Errorf("failed to load session: %w", err)
 	}
+	cwd = eng.GetCWD()
 
 	sess := newSession(sessionID, eng, cwd)
 
@@ -1193,6 +1205,7 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 	a.sessions[sessionID] = sess
 	a.mu.Unlock()
 	a.startSessionHookRuntime(sess)
+	a.notifyRestoredSession(ctx, sessionID, eng.PlanState(), resumed.Warnings)
 
 	return acpsdk.LoadSessionResponse{}, nil
 }
@@ -1308,4 +1321,47 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(acpsdk.SessionId(sessionID))
 
 	return engine.NewQueryEngine(engineCfg), nil
+}
+
+func (a *Agent) restoreEngineForSession(
+	ctx context.Context,
+	sessionID acpsdk.SessionId,
+	cwd string,
+) (*engine.QueryEngine, *session.ResumedSession, error) {
+	// Resume is a read boundary. Validate the stored session before constructing
+	// an engine because QueryEngine.Close persists a checkpoint; closing an
+	// engine after a failed restore must not create or rewrite the requested
+	// transcript.
+	if _, err := session.ResumeSession(ctx, session.ResumeOptions{
+		SessionID:        string(sessionID),
+		SessionDir:       filepath.Join(cwd, ".eino-agent", "transcripts"),
+		ProjectDir:       cwd,
+		ValidateMessages: true,
+	}); err != nil {
+		return nil, nil, err
+	}
+
+	eng, err := a.createEngineForSession(string(sessionID), cwd)
+	if err != nil {
+		return nil, nil, err
+	}
+	resumed, err := eng.ResumeSession(ctx, string(sessionID))
+	if err != nil {
+		eng.Close()
+		return nil, nil, err
+	}
+	return eng, resumed, nil
+}
+
+func (a *Agent) notifyRestoredSession(
+	ctx context.Context,
+	sessionID acpsdk.SessionId,
+	planState engine.PlanState,
+	warnings []string,
+) {
+	message := "session restored; plan_phase=" + string(planState.Phase)
+	if len(warnings) > 0 {
+		message += fmt.Sprintf("; recovery_warnings=%d", len(warnings))
+	}
+	_ = a.streamStatusEvent(ctx, sessionID, "restored", message)
 }

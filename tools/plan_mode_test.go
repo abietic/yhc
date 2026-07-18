@@ -280,6 +280,40 @@ func TestExitPlanModeHasTaskToolHint(t *testing.T) {
 	}
 }
 
+func TestP172PlanToolsUseEngineOwnedExactFileIdentity(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CODE_AGENT_NAME", "")
+	t.Setenv("CLAUDE_CODE_TEAM_NAME", "")
+	exact := filepath.Join(t.TempDir(), ".claude", "plans", "resumed.md")
+	if err := os.MkdirAll(filepath.Dir(exact), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exact, []byte("## Restored Plan\n\nKeep identity."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithPlanFileIdentity(
+		WithSessionID(context.Background(), "different-session"),
+		exact,
+	)
+
+	enter, err := EnterPlanModeTool().ExecuteCtx(ctx, "{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(enter, exact) ||
+		strings.Contains(enter, GetPlanFilePath("different-session", "")) {
+		t.Fatalf("EnterPlanMode exact path output = %q", enter)
+	}
+	exit, err := ExitPlanModeTool().ExecuteCtx(ctx, "{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(exit, exact) ||
+		!strings.Contains(exit, "Keep identity.") {
+		t.Fatalf("ExitPlanMode exact path output = %q", exit)
+	}
+}
+
 func TestIsTeammateMode(t *testing.T) {
 	// Not teammate by default
 	t.Setenv("CLAUDE_CODE_AGENT_NAME", "")

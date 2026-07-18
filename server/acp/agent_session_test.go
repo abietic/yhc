@@ -11,6 +11,9 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -29,6 +32,34 @@ func TestACP_ResumeSession(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatal(err)
 		return
+	}
+	planRoot, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(
+		planRoot,
+		".claude",
+		"plans",
+		oldSessionID+".md",
+	)
+	if err := session.WriteSessionMetadata(
+		recorder,
+		&session.SessionMetadataFull{
+			SessionID: oldSessionID, ThreadID: oldSessionID, CWD: cwd,
+			PermissionMode: string(permission.ModePlan),
+			PlanState: &session.PersistedPlanState{
+				Version:          session.PersistedPlanStateVersion,
+				Phase:            string(engine.PlanPhaseActive),
+				PlanFileIdentity: planPath,
+				ReturnMode:       string(permission.ModeDefault),
+				Revision:         3,
+			},
+			CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+			MessageCount: 2,
+		},
+	); err != nil {
+		t.Fatal(err)
 	}
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
@@ -112,6 +143,11 @@ func TestACP_ResumeSession(t *testing.T) {
 	if msgs[0].Content != "previous user message" {
 		t.Fatalf("expected first message to be 'previous user message', got %q", msgs[0].Content)
 	}
+	if state := sess.Engine.PlanState(); state.Phase != engine.PlanPhaseActive ||
+		state.PlanFileIdentity != planPath || state.Revision != 3 ||
+		sess.Engine.PermissionMode() != permission.ModePlan {
+		t.Fatalf("ACP resumed Plan state = %#v mode=%q", state, sess.Engine.PermissionMode())
+	}
 }
 
 func TestACP_ResumeSession_AlreadyActive(t *testing.T) {
@@ -153,6 +189,47 @@ func TestACP_ResumeSession_AlreadyActive(t *testing.T) {
 	}
 }
 
+func TestP172ACPResumeMissingSessionDoesNotCreateCheckpoint(t *testing.T) {
+	cwd := t.TempDir()
+	const missingSessionID = "missing-session"
+
+	agent, err := NewAgent(Config{
+		CWD:          cwd,
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+	t.Cleanup(agent.Close)
+
+	_, err = agent.ResumeSession(context.Background(), acpsdk.ResumeSessionRequest{
+		SessionId: acpsdk.SessionId(missingSessionID),
+		Cwd:       cwd,
+	})
+	if err == nil {
+		t.Fatal("ResumeSession unexpectedly accepted a missing transcript")
+	}
+
+	transcriptPath := transcript.NewRecorder(
+		missingSessionID,
+		filepath.Join(cwd, ".eino-agent", "transcripts"),
+	).Path()
+	if _, statErr := os.Stat(transcriptPath); !os.IsNotExist(statErr) {
+		t.Fatalf("failed resume created transcript %q: %v", transcriptPath, statErr)
+	}
+
+	agent.mu.Lock()
+	_, active := agent.sessions[acpsdk.SessionId(missingSessionID)]
+	agent.mu.Unlock()
+	if active {
+		t.Fatal("failed resume registered an active ACP session")
+	}
+}
+
 func TestACP_LoadSession(t *testing.T) {
 	cwd := t.TempDir()
 	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
@@ -166,6 +243,35 @@ func TestACP_LoadSession(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatal(err)
 		return
+	}
+	planRoot, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(
+		planRoot,
+		".claude",
+		"plans",
+		loadSessionID+".md",
+	)
+	if err := session.WriteSessionMetadata(
+		recorder,
+		&session.SessionMetadataFull{
+			SessionID: loadSessionID, ThreadID: loadSessionID, CWD: cwd,
+			PermissionMode: string(permission.ModePlan),
+			PlanState: &session.PersistedPlanState{
+				Version:           session.PersistedPlanStateVersion,
+				Phase:             string(engine.PlanPhaseAwaitingApproval),
+				PlanFileIdentity:  planPath,
+				ReturnMode:        string(permission.ModeAcceptEdits),
+				ApprovalRequestID: "exit-old",
+				Revision:          8,
+			},
+			CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+			MessageCount: 2,
+		},
+	); err != nil {
+		t.Fatal(err)
 	}
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
@@ -218,6 +324,11 @@ func TestACP_LoadSession(t *testing.T) {
 	msgs := sess.Engine.GetMessages()
 	if len(msgs) < 2 {
 		t.Fatalf("expected at least 2 messages, got %d", len(msgs))
+	}
+	if state := sess.Engine.PlanState(); state.Phase != engine.PlanPhaseActive ||
+		state.ApprovalRequestID != "" || state.Revision != 9 ||
+		state.PlanFileIdentity != planPath {
+		t.Fatalf("ACP loaded normalized Plan state = %#v", state)
 	}
 }
 

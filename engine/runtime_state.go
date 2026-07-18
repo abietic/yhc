@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/session"
 )
 
 const (
@@ -79,6 +81,7 @@ type RuntimeInteractionSnapshot struct {
 	Attempt        int
 	PlanRevision   uint64
 	PlanFile       string
+	PlanReturnMode string
 	TurnID         string
 	Sequence       uint64
 	RequestedAt    time.Time
@@ -652,6 +655,81 @@ func (s *RuntimeStateStore) RestoreAgentSnapshot(agent RuntimeAgentSnapshot, mes
 	return nil
 }
 
+// RestorePlanSnapshot installs the durable Plan read model without replaying a
+// synthetic event or dispatching work. The caller invokes it only after proving
+// no Plan callback can survive resume, so reducer-only Plan interactions are
+// stale diagnostics and are removed before installing the canonical snapshot.
+func (s *RuntimeStateStore) RestorePlanSnapshot(
+	sessionID string,
+	threadID string,
+	agentID string,
+	state PlanState,
+	mode string,
+	updatedAt time.Time,
+) error {
+	if s == nil {
+		return nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	threadID = strings.TrimSpace(threadID)
+	if sessionID == "" || threadID == "" {
+		return fmt.Errorf("runtime state: restored Plan snapshot requires session and thread identity")
+	}
+	if state.Phase == "" || strings.TrimSpace(state.PlanFileIdentity) == "" {
+		return fmt.Errorf("runtime state: restored Plan snapshot is incomplete")
+	}
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	thread := s.threads[threadID]
+	if thread == nil {
+		if err := s.ensureThreadCapacityLocked(); err != nil {
+			return err
+		}
+		thread = &runtimeThreadState{RuntimeThreadSnapshot: RuntimeThreadSnapshot{
+			SessionID:           sessionID,
+			ThreadID:            threadID,
+			AgentID:             agentID,
+			Status:              RuntimeThreadCompleted,
+			StartedAt:           updatedAt,
+			UpdatedAt:           updatedAt,
+			Tools:               make(map[string]RuntimeToolSnapshot),
+			PendingInteractions: make(map[string]RuntimeInteractionSnapshot),
+		}}
+		s.threads[threadID] = thread
+	} else if thread.SessionID != sessionID {
+		return fmt.Errorf(
+			"runtime state: thread %q belongs to session %q, not %q",
+			threadID,
+			thread.SessionID,
+			sessionID,
+		)
+	}
+	for id, interaction := range thread.PendingInteractions {
+		if interaction.Kind == "plan_approval" ||
+			strings.EqualFold(interaction.ToolName, "ExitPlanMode") {
+			delete(thread.PendingInteractions, id)
+		}
+	}
+	thread.Plan = &RuntimePlanSnapshot{
+		Phase:             state.Phase,
+		PermissionMode:    mode,
+		PlanFileIdentity:  state.PlanFileIdentity,
+		ReturnMode:        string(state.ReturnMode),
+		ApprovalRequestID: state.ApprovalRequestID,
+		Revision:          state.Revision,
+		Sequence:          thread.LastSequence,
+		UpdatedAt:         updatedAt,
+	}
+	thread.UpdatedAt = updatedAt
+	thread.Revision++
+	s.revision++
+	return nil
+}
+
 // ActionableRequestIDs intersects persisted diagnostic IDs with unresolved
 // requests that still exist in this process for the same session.
 func (s *RuntimeStateStore) ActionableRequestIDs(sessionID string, persisted []string) []string {
@@ -683,6 +761,31 @@ func (s *RuntimeStateStore) ActionableRequestIDs(sessionID string, persisted []s
 	}
 	sort.Strings(out)
 	return out
+}
+
+// HasLivePlanApproval reports whether the reducer still owns the exact
+// unresolved Plan request referenced by a durable checkpoint.
+func (s *RuntimeStateStore) HasLivePlanApproval(
+	sessionID string,
+	threadID string,
+	record *session.PersistedPlanState,
+) bool {
+	if s == nil || record == nil ||
+		strings.TrimSpace(record.ApprovalRequestID) == "" {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	thread := s.threads[threadID]
+	if thread == nil || thread.SessionID != sessionID {
+		return false
+	}
+	request, ok := thread.PendingInteractions[record.ApprovalRequestID]
+	return ok &&
+		request.Kind == "plan_approval" &&
+		request.PlanRevision == record.Revision &&
+		request.PlanFile == record.PlanFileIdentity &&
+		request.PlanReturnMode == record.ReturnMode
 }
 
 // UnresolvedRequests returns unresolved requests in deterministic sequence
@@ -1129,9 +1232,13 @@ func (s *RuntimeStateStore) reduceInteractionLocked(thread *runtimeThreadState, 
 		input, truncated := boundedRuntimeInput(evt.PermissionRequest.Input)
 		var planRevision uint64
 		var planFile string
+		var planReturnMode string
 		if evt.PermissionRequest.PlanApproval != nil {
 			planRevision = evt.PermissionRequest.PlanApproval.PlanRevision
 			planFile = evt.PermissionRequest.PlanApproval.PlanFileIdentity
+			planReturnMode = string(
+				evt.PermissionRequest.PlanApproval.ReturnMode,
+			)
 		}
 		thread.PendingInteractions[evt.PermissionRequest.ToolUseID] = RuntimeInteractionSnapshot{
 			ID:             evt.PermissionRequest.ToolUseID,
@@ -1144,6 +1251,7 @@ func (s *RuntimeStateStore) reduceInteractionLocked(thread *runtimeThreadState, 
 			Attempt:        evt.PermissionRequest.Attempt,
 			PlanRevision:   planRevision,
 			PlanFile:       planFile,
+			PlanReturnMode: planReturnMode,
 			TurnID:         evt.TurnID,
 			Sequence:       evt.Sequence,
 			RequestedAt:    evt.Timestamp,

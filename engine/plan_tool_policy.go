@@ -13,13 +13,14 @@ import (
 )
 
 type planToolPolicyRequest struct {
-	Active     bool
-	Projection bool
-	ToolName   string
-	Input      map[string]any
-	SessionID  string
-	AgentID    string
-	Registry   *tools.Registry
+	Active           bool
+	Projection       bool
+	ToolName         string
+	Input            map[string]any
+	SessionID        string
+	AgentID          string
+	PlanFileIdentity string
+	Registry         *tools.Registry
 }
 
 type planToolPolicyDecision struct {
@@ -72,6 +73,7 @@ func evaluatePlanToolPolicy(
 			request.Input,
 			request.SessionID,
 			request.AgentID,
+			request.PlanFileIdentity,
 		)
 		return planToolPolicyDecision{Allowed: allowed, Reason: reason}
 	default:
@@ -149,12 +151,13 @@ func evaluateToolContextPlanPolicy(
 	input map[string]any,
 ) planToolPolicyDecision {
 	return evaluatePlanToolPolicy(planToolPolicyRequest{
-		Active:    toolContextPlanActive(toolCtx),
-		ToolName:  toolName,
-		Input:     input,
-		SessionID: toolContextSessionID(toolCtx, ""),
-		AgentID:   toolContextAgentID(toolCtx, ""),
-		Registry:  registry,
+		Active:           toolContextPlanActive(toolCtx),
+		ToolName:         toolName,
+		Input:            input,
+		SessionID:        toolContextSessionID(toolCtx, ""),
+		AgentID:          toolContextAgentID(toolCtx, ""),
+		PlanFileIdentity: toolContextPlanFileIdentity(toolCtx),
+		Registry:         registry,
 	})
 }
 
@@ -168,14 +171,24 @@ func toolContextAgentID(
 	return fallback
 }
 
+func toolContextPlanFileIdentity(toolCtx *ToolUseContext) string {
+	if toolCtx == nil || toolCtx.Options == nil {
+		return ""
+	}
+	return toolCtx.Options.PlanFilePath
+}
+
 func isExactPlanFileMutation(
 	input map[string]any,
 	sessionID string,
 	agentID string,
+	identities ...string,
 ) (bool, string) {
 	filePath, _ := input["file_path"].(string)
 	expected := filepath.Clean(tools.GetPlanFilePath(sessionID, agentID))
-	plansDir := filepath.Clean(tools.GetPlansDirPath())
+	if len(identities) > 0 && strings.TrimSpace(identities[0]) != "" {
+		expected = identities[0]
+	}
 	reason := fmt.Sprintf(
 		"plan mode permits only the exact session plan file %s",
 		expected,
@@ -187,7 +200,11 @@ func isExactPlanFileMutation(
 		filePath != filepath.Clean(filePath) {
 		return false, reason
 	}
-	if filepath.Dir(expected) != plansDir || filePath != expected {
+	if strings.TrimSpace(expected) == "" ||
+		expected != strings.TrimSpace(expected) ||
+		!filepath.IsAbs(expected) ||
+		expected != filepath.Clean(expected) ||
+		filePath != expected {
 		return false, reason
 	}
 

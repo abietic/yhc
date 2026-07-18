@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/session"
 )
 
 func TestRuntimeStateStoreDeterministicReplayAndDefensiveSnapshot(t *testing.T) {
@@ -423,4 +426,48 @@ func runtimeTestEvent(sequence uint64, turnID string, eventType QueryEventType, 
 		mutate(&evt)
 	}
 	return evt
+}
+
+func TestP172RuntimePlanApprovalRequiresExactDurableIdentity(t *testing.T) {
+	store := NewRuntimeStateStore()
+	event := runtimeTestEvent(
+		1,
+		"turn-plan",
+		EventPermissionRequest,
+		func(evt *QueryEvent) {
+			evt.PermissionRequest = &PermissionRequestEvent{
+				ToolName:  "ExitPlanMode",
+				ToolUseID: "exit-1",
+				Kind:      "plan_approval",
+				PlanApproval: &PlanApprovalRequest{
+					RequestID: "exit-1", PlanRevision: 4,
+					PlanFileIdentity: "/tmp/.claude/plans/session-1-agent-agent-1.md",
+					ReturnMode:       permission.ModeAcceptEdits,
+				},
+			}
+		},
+	)
+	if err := store.Apply(event); err != nil {
+		t.Fatal(err)
+	}
+	record := &session.PersistedPlanState{
+		Version:           session.PersistedPlanStateVersion,
+		Phase:             string(PlanPhaseAwaitingApproval),
+		PlanFileIdentity:  "/tmp/.claude/plans/session-1-agent-agent-1.md",
+		ReturnMode:        string(permission.ModeAcceptEdits),
+		ApprovalRequestID: "exit-1",
+		Revision:          4,
+	}
+	if !store.HasLivePlanApproval("session-1", "thread-1", record) {
+		t.Fatal("exact live Plan approval did not match")
+	}
+	record.Revision++
+	if store.HasLivePlanApproval("session-1", "thread-1", record) {
+		t.Fatal("revision-mismatched Plan approval matched")
+	}
+	record.Revision--
+	record.PlanFileIdentity += ".stale"
+	if store.HasLivePlanApproval("session-1", "thread-1", record) {
+		t.Fatal("file-mismatched Plan approval matched")
+	}
 }

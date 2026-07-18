@@ -107,6 +107,24 @@ func TestResumeIntersectsPersistedRequestsWithLiveRuntime(t *testing.T) {
 		SessionID: "current", CWD: cwd, TranscriptDir: dir, RuntimeState: store,
 	})
 	t.Cleanup(engine.Close)
+	liveKey := permissionRequestKey{
+		engineID:  engine.permissionEngineID,
+		toolUseID: "live",
+	}
+	engine.permissionCoordinator.mu.Lock()
+	engine.permissionCoordinator.pending[liveKey] = &permissionPendingRequest{
+		request: PermissionPromptRequest{
+			ToolUseID: "live",
+			SessionID: "selected",
+			ThreadID:  "selected-thread",
+		},
+	}
+	engine.permissionCoordinator.mu.Unlock()
+	t.Cleanup(func() {
+		engine.permissionCoordinator.mu.Lock()
+		delete(engine.permissionCoordinator.pending, liveKey)
+		engine.permissionCoordinator.mu.Unlock()
+	})
 	resumed, err := engine.ResumeSessionInfo(t.Context(), session.SessionInfo{
 		SessionID: "selected", CWD: cwd, TranscriptDir: dir, TranscriptPath: recorder.Path(),
 	})

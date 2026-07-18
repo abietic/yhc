@@ -2205,7 +2205,12 @@ func (e *QueryEngine) resumeSession(ctx context.Context, sessionID string) (*ses
 
 func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session.ResumeOptions) (*session.ResumedSession, error) {
 	e.planMu.Lock()
-	defer e.planMu.Unlock()
+	planLocked := true
+	defer func() {
+		if planLocked {
+			e.planMu.Unlock()
+		}
+	}()
 	if e.planActiveTurnID != "" {
 		return nil, fmt.Errorf(
 			"%w: turn %s owns the boundary",
@@ -2227,12 +2232,27 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 	if loadErr != nil {
 		return nil, fmt.Errorf("load resumed execution context: %w", loadErr)
 	}
+	restoredThreadID := firstSessionValue(
+		resumed.Metadata.ThreadID,
+		resumed.SessionID,
+	)
+	restoreContext := e.resolveResumedExecutionContext(opts, resumed)
+	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
+	samePermissionRuntime := e.permissionCoordinator != nil &&
+		e.permissionCoordinator.ProjectIdentity().key() ==
+			ResolvePermissionProjectIdentity(restoreContext.cwd).key()
 
 	// A persisted request ID is only actionable while the original callback is
-	// still present in this process. Compute this before any replay projection.
-	if e.runtimeState != nil {
-		resumed.ActionableRequestIDs = e.runtimeState.ActionableRequestIDs(
+	// still present in this process and the final restored project keeps the
+	// same coordinator. Compute this before any replay projection.
+	if samePermissionRuntime && e.runtimeState != nil {
+		runtimeActionable := e.runtimeState.ActionableRequestIDs(
 			resumed.SessionID, resumed.Metadata.PendingRequestIDs,
+		)
+		resumed.ActionableRequestIDs = e.permissionCoordinator.actionableRequestIDs(
+			e.permissionEngineID,
+			resumed.SessionID,
+			runtimeActionable,
 		)
 	}
 	if stale := len(resumed.Metadata.PendingRequestIDs) - len(resumed.ActionableRequestIDs); stale > 0 {
@@ -2241,8 +2261,6 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 		))
 	}
 
-	restoreContext := e.resolveResumedExecutionContext(opts, resumed)
-	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
 	restoredStatus := firstSessionValue(resumed.Metadata.Status, "idle")
 	if restoredStatus == "running" && len(resumed.ActionableRequestIDs) == 0 {
 		restoredStatus = "interrupted"
@@ -2252,19 +2270,57 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 	if restoredGitBranch == "" {
 		restoredGitBranch = detectSessionGitBranch(restoreContext.cwd)
 	}
+	e.mu.Lock()
+	fallbackPermissionMode := e.config.PermissionMode
+	e.mu.Unlock()
+	preserveLivePlanApproval := validLivePersistedPlanApproval(
+		resumed.Metadata.PlanState,
+		resumed.SessionID,
+		resumed.Metadata.AgentID,
+	) && samePermissionRuntime &&
+		e.runtimeState.HasLivePlanApproval(
+			resumed.SessionID,
+			restoredThreadID,
+			resumed.Metadata.PlanState,
+		) &&
+		e.permissionCoordinator.hasLivePlanApproval(
+			e.permissionEngineID,
+			resumed.SessionID,
+			restoredThreadID,
+			resumed.Metadata.PlanState,
+		)
+	if !preserveLivePlanApproval {
+		if cancelled := e.permissionCoordinator.cancelPlanApprovals(
+			e.permissionEngineID,
+			resumed.SessionID,
+			restoredThreadID,
+		); cancelled > 0 {
+			resumed.Warnings = append(resumed.Warnings, fmt.Sprintf(
+				"cancelled %d live Plan approval(s) that could not survive session restore",
+				cancelled,
+			))
+		}
+	}
+	restoredPlanState, restoredPermissionMode, planWarnings := restorePersistedPlanState(
+		resumed.Metadata.PlanState,
+		resumed.Metadata.PermissionMode,
+		resumed.SessionID,
+		resumed.Metadata.AgentID,
+		fallbackPermissionMode,
+		preserveLivePlanApproval,
+	)
+	resumed.Warnings = append(resumed.Warnings, planWarnings...)
 
 	e.mu.Lock()
 	e.messages = append([]*schema.Message(nil), resumed.Messages...)
 	e.config.SessionID = resumed.SessionID
-	e.config.ThreadID = firstSessionValue(resumed.Metadata.ThreadID, resumed.SessionID)
+	e.config.ThreadID = restoredThreadID
 	e.config.AgentID = resumed.Metadata.AgentID
 	e.config.ParentSessionID = resumed.Metadata.ParentSessionID
 	e.config.ParentThreadID = resumed.Metadata.ParentThreadID
 	e.config.ParentAgentID = resumed.Metadata.ParentAgentID
 	e.config.Model = firstSessionValue(resumed.Metadata.Model, e.config.Model)
-	if resumed.Metadata.PermissionMode != "" {
-		e.config.PermissionMode = permission.ParseMode(resumed.Metadata.PermissionMode)
-	}
+	e.config.PermissionMode = restoredPermissionMode
 	e.config.CWD = restoreContext.cwd
 	e.config.MemoryProjectRoot = restoreContext.cwd
 	e.config.PermissionProjectRoot = restoreContext.cwd
@@ -2310,16 +2366,33 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 		_ = e.transcript.Close()
 	}
 	e.transcript = recorder
-	e.planState = initialPlanState(e.config)
+	e.planState = restoredPlanState
 	e.planActiveTurnID = ""
 	e.mu.Unlock()
 	e.rebindPermissionRuntime(restoreContext.cwd, resumed.SessionID)
+	if !preserveLivePlanApproval {
+		if err := e.runtimeState.RestorePlanSnapshot(
+			resumed.SessionID,
+			restoredThreadID,
+			resumed.Metadata.AgentID,
+			restoredPlanState,
+			string(restoredPermissionMode),
+			resumed.Metadata.LastActiveAt,
+		); err != nil {
+			resumed.Warnings = append(
+				resumed.Warnings,
+				"could not rebuild the runtime Plan projection: "+err.Error(),
+			)
+		}
+	}
 	e.rebindLongSessionServices()
 
 	e.reloadResumedExecutionContext(ctx, restoreContext.cwd)
 	restoredAgents, agentWarnings := e.restoreSessionAgents(resumed.SessionID, resumed.Metadata.AgentIDs)
 	resumed.RestoredAgents = restoredAgents
 	resumed.Warnings = append(resumed.Warnings, agentWarnings...)
+	e.planMu.Unlock()
+	planLocked = false
 	_ = e.persistSessionCheckpoint("")
 
 	return resumed, nil

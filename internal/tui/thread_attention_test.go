@@ -155,6 +155,34 @@ func TestRuntimeRepeatedToolAttentionUsesRepeatedToolDialog(t *testing.T) {
 	}
 }
 
+func TestP172RuntimePlanAttentionReprojectsExactApprovalIdentity(t *testing.T) {
+	app := New(Config{Resumed: true})
+	app.rebindLeaderThreadView("leader-thread")
+	app.threadAttentionProvider = func() []engine.RuntimeThreadAttentionSnapshot {
+		return []engine.RuntimeThreadAttentionSnapshot{{
+			SessionID: "session-1",
+			ThreadID:  "leader-thread",
+			Requests: []engine.RuntimeInteractionSnapshot{{
+				ID: "exit-1", Kind: "plan_approval",
+				ToolName: "ExitPlanMode", Source: "runtime",
+				PlanRevision:   5,
+				PlanFile:       "/tmp/.claude/plans/session-1.md",
+				PlanReturnMode: string(permission.ModeBypassPermissions),
+			}},
+		}}
+	}
+	app.syncRuntimeThreadAttention()
+	request, ok := app.threadAttention.get("exit-1")
+	if !ok || request.PlanApproval == nil ||
+		request.PlanApproval.RequestID != "exit-1" ||
+		request.PlanApproval.PlanRevision != 5 ||
+		request.PlanApproval.PlanFileIdentity !=
+			"/tmp/.claude/plans/session-1.md" ||
+		request.PlanApproval.ReturnMode != permission.ModeBypassPermissions {
+		t.Fatalf("runtime Plan attention = %#v", request)
+	}
+}
+
 func TestThreadAttentionCancellationAndCanonicalResolutionDoNotReplay(t *testing.T) {
 	app, _, _ := newThreadNavigationTestApp(t)
 	app.enqueueThreadAttention(threadAttentionRequest{

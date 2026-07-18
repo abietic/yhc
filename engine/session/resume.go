@@ -100,6 +100,7 @@ type SessionMetadata struct {
 	ParentThreadID    string
 	ParentAgentID     string
 	PermissionMode    string
+	PlanState         *PersistedPlanState
 	WorktreePath      string
 	WorktreeBranch    string
 	AdditionalDirs    []string
@@ -499,6 +500,10 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 			meta.ParentThreadID = full.ParentThreadID
 			meta.ParentAgentID = full.ParentAgentID
 			meta.PermissionMode = full.PermissionMode
+			if full.PlanState != nil {
+				planState := *full.PlanState
+				meta.PlanState = &planState
+			}
 			meta.WorktreePath = full.WorktreePath
 			meta.WorktreeBranch = full.WorktreeBranch
 			meta.AdditionalDirs = append([]string(nil), full.AdditionalDirs...)

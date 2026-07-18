@@ -26,6 +26,11 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 	if e == nil {
 		return nil
 	}
+	// Plan transitions use planMu -> mu. Keep checkpoint sampling on the same
+	// lock order so the durable Plan record and permission mode are one
+	// coherent snapshot.
+	e.planMu.Lock()
+	planState := e.planState
 	e.mu.Lock()
 	if strings.TrimSpace(status) != "" {
 		e.sessionStatus = strings.TrimSpace(status)
@@ -46,6 +51,7 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 		AgentID:         e.config.AgentID,
 		Status:          e.sessionStatus,
 		PermissionMode:  string(e.config.PermissionMode),
+		PlanState:       persistedPlanState(planState),
 		WorktreePath:    e.config.WorktreePath,
 		WorktreeBranch:  e.config.WorktreeBranch,
 		AdditionalDirs:  append([]string(nil), e.config.AdditionalDirs...),
@@ -59,6 +65,7 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 	}
 	runtimeState := e.runtimeState
 	e.mu.Unlock()
+	e.planMu.Unlock()
 
 	if recorder == nil {
 		return nil
@@ -73,6 +80,17 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 		return err
 	}
 	return recorder.Flush()
+}
+
+func persistedPlanState(state PlanState) *session.PersistedPlanState {
+	return &session.PersistedPlanState{
+		Version:           session.PersistedPlanStateVersion,
+		Phase:             string(state.Phase),
+		PlanFileIdentity:  state.PlanFileIdentity,
+		ReturnMode:        string(state.ReturnMode),
+		ApprovalRequestID: state.ApprovalRequestID,
+		Revision:          state.Revision,
+	}
 }
 
 func relatedSessionAgentIDs(snapshot RuntimeSnapshot, sessionID string) []string {

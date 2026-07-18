@@ -367,12 +367,27 @@ func (a *App) syncRuntimeThreadAttention() tea.Cmd {
 			} else if interaction.ToolName == "ExitPlanMode" {
 				kind = threadAttentionPlan
 			}
+			var planApproval *engine.PlanApprovalRequest
+			if kind == threadAttentionPlan &&
+				interaction.ID != "" &&
+				interaction.PlanRevision > 0 &&
+				interaction.PlanFile != "" {
+				planApproval = &engine.PlanApprovalRequest{
+					RequestID:        interaction.ID,
+					PlanRevision:     interaction.PlanRevision,
+					PlanFileIdentity: interaction.PlanFile,
+					ReturnMode: permission.Mode(
+						interaction.PlanReturnMode,
+					),
+				}
+			}
 			a.threadAttention.upsert(threadAttentionRequest{
 				ID: interaction.ID, ThreadID: thread.ThreadID, AgentID: thread.AgentID,
 				OwnerLabel: a.threadAttentionOwnerLabel(thread.ThreadID, thread.AgentID),
 				Kind:       kind, Tool: interaction.ToolName, Input: string(input), SessionScope: interaction.Message, Attempt: interaction.Attempt,
-				SessionID: thread.SessionID,
-				Source:    interaction.Source,
+				SessionID:    thread.SessionID,
+				Source:       interaction.Source,
+				PlanApproval: planApproval,
 			})
 		}
 	}

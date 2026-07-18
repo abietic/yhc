@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/session"
 )
 
 // PermissionInteractionDecision is the structured terminal decision returned
@@ -190,6 +191,122 @@ func (c *PermissionCoordinator) PendingCount() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.pending)
+}
+
+func (c *PermissionCoordinator) actionableRequestIDs(
+	engineID string,
+	sessionID string,
+	candidates []string,
+) []string {
+	if c == nil || len(candidates) == 0 {
+		return nil
+	}
+	wanted := make(map[string]struct{}, len(candidates))
+	for _, candidate := range candidates {
+		if candidate = strings.TrimSpace(candidate); candidate != "" {
+			wanted[candidate] = struct{}{}
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	actionable := make([]string, 0, len(wanted))
+	for key, pending := range c.pending {
+		if key.engineID != engineID || pending == nil {
+			continue
+		}
+		requestSessionID := firstNonEmptyString(
+			pending.request.SessionID,
+			pending.request.RootSessionID,
+		)
+		if requestSessionID != sessionID {
+			continue
+		}
+		if _, ok := wanted[key.toolUseID]; ok {
+			actionable = append(actionable, key.toolUseID)
+		}
+	}
+	sort.Strings(actionable)
+	return actionable
+}
+
+func (c *PermissionCoordinator) hasLivePlanApproval(
+	engineID string,
+	sessionID string,
+	threadID string,
+	record *session.PersistedPlanState,
+) bool {
+	if c == nil || record == nil ||
+		strings.TrimSpace(record.ApprovalRequestID) == "" {
+		return false
+	}
+	key := permissionRequestKey{
+		engineID:  engineID,
+		toolUseID: strings.TrimSpace(record.ApprovalRequestID),
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pending := c.pending[key]
+	if pending == nil || pending.request.PlanApproval == nil {
+		return false
+	}
+	request := pending.request
+	approval := request.PlanApproval
+	return request.SessionID == sessionID &&
+		request.ThreadID == threadID &&
+		approval.RequestID == record.ApprovalRequestID &&
+		approval.PlanRevision == record.Revision &&
+		approval.PlanFileIdentity == record.PlanFileIdentity &&
+		string(approval.ReturnMode) == record.ReturnMode
+}
+
+func (c *PermissionCoordinator) cancelPlanApprovals(
+	engineID string,
+	sessionID string,
+	threadID string,
+) int {
+	if c == nil {
+		return 0
+	}
+	type cancellation struct {
+		key      permissionRequestKey
+		approval PlanApprovalRequest
+	}
+	c.mu.Lock()
+	cancellations := make([]cancellation, 0)
+	for key, pending := range c.pending {
+		if key.engineID != engineID || pending == nil ||
+			pending.request.PlanApproval == nil ||
+			pending.request.SessionID != sessionID ||
+			pending.request.ThreadID != threadID {
+			continue
+		}
+		cancellations = append(cancellations, cancellation{
+			key:      key,
+			approval: *pending.request.PlanApproval,
+		})
+	}
+	c.mu.Unlock()
+	sort.Slice(cancellations, func(i, j int) bool {
+		return cancellations[i].key.toolUseID <
+			cancellations[j].key.toolUseID
+	})
+	cancelled := 0
+	for _, candidate := range cancellations {
+		if c.settleRequest(candidate.key, PermissionInteractionResult{
+			Decision: PermissionCancelled,
+			Message:  "Plan approval cancelled by session restore",
+			PlanApproval: &PlanApprovalDecision{
+				RequestID:    candidate.approval.RequestID,
+				PlanRevision: candidate.approval.PlanRevision,
+				Approved:     false,
+				Confirmed:    false,
+				TargetMode:   candidate.approval.ReturnMode,
+			},
+		}, "resume", false) {
+			cancelled++
+		}
+	}
+	return cancelled
 }
 
 func (c *PermissionCoordinator) registerEngine(engineID string) {
