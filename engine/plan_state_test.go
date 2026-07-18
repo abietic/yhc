@@ -454,7 +454,7 @@ func TestP170ProjectGraphCancellationWinsNonCooperativePlanTransition(
 	if invocation.err != nil {
 		t.Fatalf("cancelled Graph Plan transition: %v", invocation.err)
 	}
-	if invocation.result.decision.Kind != adkAfterToolInterrupt ||
+	if invocation.result.decision.Kind != afterToolInterrupt ||
 		len(invocation.result.toolResults) != 1 ||
 		invocation.result.toolResults[0].Content != "Interrupted by user" {
 		t.Fatalf("cancelled Graph Plan result = %#v", invocation.result)

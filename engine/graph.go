@@ -440,15 +440,15 @@ func bindProjectGraphCanonicalToolRound(
 			Messages:       result.toolResults,
 		}
 		switch result.decision.Kind {
-		case adkAfterToolContinue:
+		case afterToolContinue:
 			toolRound.Decision = projectGraphAfterToolContinue
-		case adkAfterToolReturn:
+		case afterToolReturn:
 			toolRound.Decision = projectGraphAfterToolReturn
 			toolRound.Value = canonicalToolReturnValue(
 				result.outcomes,
 				result.decision.ReturnCallID,
 			)
-		case adkAfterToolInterrupt:
+		case afterToolInterrupt:
 			toolRound.Decision = projectGraphAfterToolInterrupt
 			toolRound.Value = result.decision.InterruptID
 		default:
@@ -462,7 +462,7 @@ func bindProjectGraphCanonicalToolRound(
 }
 
 func canonicalToolReturnValue(
-	outcomes []adkToolRoundOutcome,
+	outcomes []toolRoundOutcome,
 	callID string,
 ) string {
 	for _, outcome := range outcomes {

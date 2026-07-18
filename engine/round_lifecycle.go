@@ -745,7 +745,7 @@ type canonicalAfterToolInput struct {
 	queryTracking               *QueryTracking
 	cancellationChain           *CancellationChain
 	shouldPreventContinuation   bool
-	toolDecision                *adkAfterToolDecision
+	toolDecision                *afterToolDecision
 	yield                       func(QueryEvent)
 }
 
@@ -771,8 +771,8 @@ func runCanonicalAfterToolRound(
 	toolUseContext := input.toolUseContext
 	if input.toolDecision != nil {
 		switch input.toolDecision.Kind {
-		case adkAfterToolContinue:
-		case adkAfterToolReturn:
+		case afterToolContinue:
+		case afterToolReturn:
 			reason := input.toolDecision.TerminalReason
 			if reason == "" {
 				reason = TerminalHookStopped
@@ -782,7 +782,7 @@ func runCanonicalAfterToolRound(
 				action:   canonicalLoopTerminal,
 				terminal: &terminal,
 			}
-		case adkAfterToolInterrupt:
+		case afterToolInterrupt:
 			if toolUseContext != nil &&
 				toolUseContext.AbortController != nil &&
 				toolUseContext.AbortController.Reason != "interrupt" {

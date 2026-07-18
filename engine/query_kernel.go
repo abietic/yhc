@@ -8,7 +8,6 @@ type queryKernelKind string
 
 const (
 	queryKernelLegacy       queryKernelKind = "legacy"
-	queryKernelADK          queryKernelKind = "adk"
 	queryKernelProjectGraph queryKernelKind = "project_graph"
 )
 

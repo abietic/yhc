@@ -214,8 +214,8 @@ func runProjectGraphQueryToolRound(
 	}
 	if !runtime.model.toolCallsCommitted {
 		runtime.tool = canonicalToolRoundResult{
-			decision: adkAfterToolDecision{
-				Kind: adkAfterToolContinue,
+			decision: afterToolDecision{
+				Kind: afterToolContinue,
 			},
 			toolUseContext: runtime.model.toolUseContext,
 		}
@@ -246,15 +246,15 @@ func runProjectGraphQueryToolRound(
 		Messages:       runtime.tool.toolResults,
 	}
 	switch runtime.tool.decision.Kind {
-	case adkAfterToolContinue:
+	case afterToolContinue:
 		result.Decision = projectGraphAfterToolContinue
-	case adkAfterToolReturn:
+	case afterToolReturn:
 		result.Decision = projectGraphAfterToolReturn
 		result.Value = canonicalToolReturnValue(
 			runtime.tool.outcomes,
 			runtime.tool.decision.ReturnCallID,
 		)
-	case adkAfterToolInterrupt:
+	case afterToolInterrupt:
 		result.Decision = projectGraphAfterToolInterrupt
 		result.Value = runtime.tool.decision.InterruptID
 	default:

@@ -31,8 +31,8 @@ type canonicalToolRoundInput struct {
 // tagged control data into local state.
 type canonicalToolRoundResult struct {
 	toolResults    []*schema.Message
-	outcomes       []adkToolRoundOutcome
-	decision       adkAfterToolDecision
+	outcomes       []toolRoundOutcome
+	decision       afterToolDecision
 	toolUseContext *ToolUseContext
 }
 
@@ -57,7 +57,7 @@ func runCanonicalToolRound(
 		yield = func(QueryEvent) {}
 	}
 
-	schedule, err := newADKToolSchedule(
+	schedule, err := newToolSchedule(
 		input.toolCalls,
 		func(call *schema.ToolCall) bool {
 			return isToolConcurrencySafe(call, input.params.ToolRegistry)
@@ -66,7 +66,7 @@ func runCanonicalToolRound(
 	if err != nil {
 		return canonicalToolRoundResult{}, err
 	}
-	scheduledByID := make(map[string]adkToolScheduleCall, len(schedule.Calls))
+	scheduledByID := make(map[string]toolScheduleCall, len(schedule.Calls))
 	for _, call := range schedule.Calls {
 		scheduledByID[call.CallID] = call
 	}
@@ -84,7 +84,7 @@ func runCanonicalToolRound(
 	defer releaseExecution()
 
 	result := canonicalToolRoundResult{
-		outcomes:       make([]adkToolRoundOutcome, 0, len(schedule.Calls)),
+		outcomes:       make([]toolRoundOutcome, 0, len(schedule.Calls)),
 		toolResults:    make([]*schema.Message, 0, len(schedule.Calls)),
 		toolUseContext: input.toolUseContext,
 	}
@@ -125,7 +125,7 @@ func runCanonicalToolRound(
 				planned, ok := scheduledByID[toolCall.ID]
 				return ok &&
 					planned.ToolName == toolCall.Function.Name &&
-					planned.ArgumentsDigest == adkToolArgumentsDigest(
+					planned.ArgumentsDigest == toolArgumentsDigest(
 						toolCall.Function.Arguments,
 					) &&
 					planned.ConcurrencySafe
@@ -235,7 +235,7 @@ func runCanonicalToolRound(
 		if outcome == nil {
 			outcome = canonicalOutcomeFromExecutionResult(toolResult)
 		}
-		result.outcomes = append(result.outcomes, adkToolRoundOutcome{
+		result.outcomes = append(result.outcomes, toolRoundOutcome{
 			CallID:  planned.CallID,
 			Outcome: outcome,
 		})
@@ -243,7 +243,7 @@ func runCanonicalToolRound(
 	}
 	emitTaskLifecycleEvents(yield, input.params.TaskLifecycleDrainer)
 
-	decision, err := decideADKAfterTool(schedule, result.outcomes)
+	decision, err := decideAfterToolRound(schedule, result.outcomes)
 	if err != nil {
 		return canonicalToolRoundResult{}, err
 	}
@@ -259,8 +259,8 @@ func runCanonicalToolRound(
 		if interruptID == "" {
 			interruptID = "abort_tools"
 		}
-		decision = adkAfterToolDecision{
-			Kind:           adkAfterToolInterrupt,
+		decision = afterToolDecision{
+			Kind:           afterToolInterrupt,
 			InterruptID:    interruptID,
 			TerminalReason: TerminalAbortedTools,
 		}

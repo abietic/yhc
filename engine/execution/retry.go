@@ -146,7 +146,7 @@ func CallModelWithRetry(
 }
 
 // RetryDelay calculates the project-owned retry delay used by both the legacy
-// query loop and ADK compatibility adapters. It mirrors withRetry.ts
+// query loop and project Graph kernel. It mirrors withRetry.ts
 // getRetryDelay.
 func RetryDelay(attempt int, persistent bool, baseDelay time.Duration) time.Duration {
 	base := float64(BaseDelayMS)
