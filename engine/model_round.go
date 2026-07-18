@@ -232,7 +232,15 @@ func runCanonicalModelRound(
 			return result
 		}
 
-		if !input.deferToolExecution {
+		var streamingExecutor *execution.StreamingToolExecutor
+		if input.deferToolExecution {
+			streamingExecutor = execution.NewStreamingToolExecutor(
+				execution.StreamingToolExecutorConfig{
+					Ctx:            modelCtx,
+					DeferExecution: true,
+				},
+			)
+		} else {
 			result.streamingExecutor = execution.NewStreamingToolExecutor(
 				execution.StreamingToolExecutorConfig{
 					IsInterrupted: func() bool {
@@ -328,15 +336,19 @@ func runCanonicalModelRound(
 					},
 				},
 			)
+			streamingExecutor = result.streamingExecutor
 		}
 		streamResult, streamErr := execution.ProcessStream(
 			modelCtx,
 			callResult.StreamReader,
-			result.streamingExecutor,
+			streamingExecutor,
 			func(event execution.QueryEvent) {
 				input.yield(toEngineQueryEvent(event))
 			},
 		)
+		if input.deferToolExecution {
+			streamingExecutor.Discard()
+		}
 		if fallbackErr, retryModel, ok := resolveFallbackRetry(
 			streamErr,
 			currentModel,

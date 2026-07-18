@@ -2,11 +2,14 @@ package engine
 
 import "context"
 
+type fixtureQueryKernelContextKey struct{}
+
 type queryKernelKind string
 
 const (
-	queryKernelLegacy queryKernelKind = "legacy"
-	queryKernelADK    queryKernelKind = "adk"
+	queryKernelLegacy       queryKernelKind = "legacy"
+	queryKernelADK          queryKernelKind = "adk"
+	queryKernelProjectGraph queryKernelKind = "project_graph"
 )
 
 type queryKernelRequest struct {
@@ -17,7 +20,7 @@ type queryKernelRequest struct {
 }
 
 // queryKernel is the internal compatibility boundary for one query-loop owner.
-// Production selection is intentionally fixed to legacy until P13.6.
+// Production selection is intentionally fixed to legacy until P13.6a.
 type queryKernel interface {
 	kind() queryKernelKind
 	run(context.Context, queryKernelRequest) Terminal
@@ -41,4 +44,22 @@ func (legacyQueryKernel) run(ctx context.Context, request queryKernelRequest) Te
 
 func productionQueryKernel() queryKernel {
 	return legacyQueryKernel{}
+}
+
+// withFixtureQueryKernel is package-private deterministic test plumbing. It
+// does not add a QueryEngine configuration surface or permit a production
+// session to switch kernels.
+func withFixtureQueryKernel(
+	ctx context.Context,
+	kernel queryKernel,
+) context.Context {
+	return context.WithValue(ctx, fixtureQueryKernelContextKey{}, kernel)
+}
+
+func fixtureQueryKernelFromContext(ctx context.Context) queryKernel {
+	if ctx == nil {
+		return nil
+	}
+	kernel, _ := ctx.Value(fixtureQueryKernelContextKey{}).(queryKernel)
+	return kernel
 }

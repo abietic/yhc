@@ -370,6 +370,7 @@ func runCanonicalQuery(
 	fixture string,
 	params QueryParams,
 	configure func(*canonicalQueryRecorder),
+	kernel queryKernel,
 ) canonicalTrace {
 	t.Helper()
 	recorder := newCanonicalQueryRecorder(fixture, t.TempDir())
@@ -384,7 +385,12 @@ func runCanonicalQuery(
 		},
 		CallModel: recorder.callModel,
 	}
-	terminal := Query(context.Background(), params, recorder.recordEvent)
+	terminal := queryWithKernel(
+		context.Background(),
+		params,
+		recorder.recordEvent,
+		kernel,
+	)
 	return recorder.finish(terminal, params.MaxTurns)
 }
 
@@ -579,8 +585,8 @@ func TestCanonicalQueryCompatibilityTrace(t *testing.T) {
 	seenKinds := make(map[string]bool)
 	for _, fixture := range fixtures {
 		t.Run(fixture.name, func(t *testing.T) {
-			first := fixture.run(t)
-			second := fixture.run(t)
+			first := fixture.run(t, legacyQueryKernel{})
+			second := fixture.run(t, legacyQueryKernel{})
 			if diffs := diffCanonicalTraces(first, second); len(diffs) > 0 || !reflect.DeepEqual(first, second) {
 				t.Fatalf("fixture is not deterministic: diffs=%#v\nfirst=%#v\nsecond=%#v", diffs, first, second)
 			}
@@ -594,6 +600,31 @@ func TestCanonicalQueryCompatibilityTrace(t *testing.T) {
 		if !seenKinds[kind] {
 			t.Fatalf("canonical suite did not emit record kind %q", kind)
 		}
+	}
+}
+
+func TestP135c3ProjectGraphMatchesCanonicalQueryFixtures(t *testing.T) {
+	graphKernel, err := newProjectGraphFixtureQueryKernel(context.Background())
+	if err != nil {
+		t.Fatalf("build project graph query kernel: %v", err)
+	}
+	for _, fixture := range canonicalQueryFixtures() {
+		t.Run(fixture.name, func(t *testing.T) {
+			legacy := fixture.run(t, legacyQueryKernel{})
+			graph := fixture.run(t, graphKernel)
+			if diffs := diffCanonicalTraces(legacy, graph); len(diffs) > 0 ||
+				!reflect.DeepEqual(legacy, graph) {
+				t.Fatalf(
+					"project Graph drifted from Legacy: diffs=%#v\nlegacy=%#v\ngraph=%#v",
+					diffs,
+					legacy,
+					graph,
+				)
+			}
+		})
+	}
+	if got := productionQueryKernel().kind(); got != queryKernelLegacy {
+		t.Fatalf("production kernel = %q, want %q", got, queryKernelLegacy)
 	}
 }
 
@@ -655,7 +686,7 @@ func TestCanonicalTraceRecorderCorrelatesConcurrentSameNameCalls(t *testing.T) {
 
 type canonicalQueryFixture struct {
 	name string
-	run  func(*testing.T) canonicalTrace
+	run  func(*testing.T, queryKernel) canonicalTrace
 }
 
 func canonicalQueryFixtures() []canonicalQueryFixture {
@@ -701,7 +732,7 @@ func assertCanonicalGolden(t *testing.T, trace canonicalTrace) {
 	}
 }
 
-func canonicalFinalNoToolsTrace(t *testing.T) canonicalTrace {
+func canonicalFinalNoToolsTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 	maxTurns := 2
 	maxTokens := 2048
 	thinkingBudget := 512
@@ -732,18 +763,33 @@ func canonicalFinalNoToolsTrace(t *testing.T) canonicalTrace {
 			},
 			Tools: []*schema.ToolInfo{{Name: "Read", Desc: "read a file"}, {Name: "Bash", Desc: "run a command"}},
 		}},
-	}, nil)
+	}, nil, kernel)
 }
 
-func canonicalDeltaBridgeTrace(t *testing.T) canonicalTrace {
-	return canonicalStreamArgumentTrace(t, "stream_args_delta_bridge", []string{`{"value":`, `1}`})
+func canonicalDeltaBridgeTrace(t *testing.T, kernel queryKernel) canonicalTrace {
+	return canonicalStreamArgumentTrace(
+		t,
+		"stream_args_delta_bridge",
+		[]string{`{"value":`, `1}`},
+		kernel,
+	)
 }
 
-func canonicalCumulativeTrace(t *testing.T) canonicalTrace {
-	return canonicalStreamArgumentTrace(t, "stream_args_cumulative", []string{`{}`, `{"value":1}`})
+func canonicalCumulativeTrace(t *testing.T, kernel queryKernel) canonicalTrace {
+	return canonicalStreamArgumentTrace(
+		t,
+		"stream_args_cumulative",
+		[]string{`{}`, `{"value":1}`},
+		kernel,
+	)
 }
 
-func canonicalStreamArgumentTrace(t *testing.T, fixture string, argumentParts []string) canonicalTrace {
+func canonicalStreamArgumentTrace(
+	t *testing.T,
+	fixture string,
+	argumentParts []string,
+	kernel queryKernel,
+) canonicalTrace {
 	maxTurns := 4
 	accumulated := ""
 	chunks := make([]*schema.Message, 0, len(argumentParts)+1)
@@ -787,14 +833,14 @@ func canonicalStreamArgumentTrace(t *testing.T, fixture string, argumentParts []
 				return "trace-result", nil
 			})
 		},
-	}, func(value *canonicalQueryRecorder) { recorder = value })
+	}, func(value *canonicalQueryRecorder) { recorder = value }, kernel)
 	if model.callCount != 2 {
 		t.Fatalf("model calls = %d, want 2", model.callCount)
 	}
 	return trace
 }
 
-func canonicalSafeSerialTrace(t *testing.T) canonicalTrace {
+func canonicalSafeSerialTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 	maxTurns := 4
 	toolCalls := []schema.ToolCall{
 		canonicalNamedToolCall("safe-a", "SafeA", `{"value":1}`),
@@ -905,7 +951,7 @@ func canonicalSafeSerialTrace(t *testing.T) canonicalTrace {
 		for index, call := range toolCalls {
 			recorder.setToolFact(call.ID, facts[index])
 		}
-	})
+	}, kernel)
 	if executionCount.Load() != int32(len(toolCalls)) {
 		t.Fatalf("tool executions = %d, want %d", executionCount.Load(), len(toolCalls))
 	}
@@ -923,7 +969,7 @@ func canonicalSafeSerialTrace(t *testing.T) canonicalTrace {
 	return trace
 }
 
-func canonicalPermissionHookTrace(t *testing.T) canonicalTrace {
+func canonicalPermissionHookTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 	maxTurns := 4
 	toolCalls := []schema.ToolCall{
 		canonicalNamedToolCall("denied", "DeniedTool", `{"value":"deny"}`),
@@ -1001,7 +1047,7 @@ func canonicalPermissionHookTrace(t *testing.T) canonicalTrace {
 				return "executed:" + toolName, nil
 			})
 		},
-	}, func(value *canonicalQueryRecorder) { recorder = value })
+	}, func(value *canonicalQueryRecorder) { recorder = value }, kernel)
 	if traceTerminalReason(trace) != string(TerminalHookStopped) {
 		t.Fatalf("terminal = %q, want hook_stopped", traceTerminalReason(trace))
 	}
@@ -1017,7 +1063,7 @@ func canonicalPermissionHookTrace(t *testing.T) canonicalTrace {
 	return trace
 }
 
-func canonicalRetryFallbackTrace(t *testing.T) canonicalTrace {
+func canonicalRetryFallbackTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 	maxTurns := 3
 	retryModel := &canonicalScriptModel{}
 	var recorder *canonicalQueryRecorder
@@ -1052,7 +1098,7 @@ func canonicalRetryFallbackTrace(t *testing.T) canonicalTrace {
 				}, nil
 			}
 		}
-	})
+	}, kernel)
 	requests := traceModelRequests(trace)
 	if len(requests) != 5 || requests[0].Model != "primary-model" || requests[4].Model != "fallback-model" {
 		t.Fatalf("request route = %#v", requests)
@@ -1065,7 +1111,7 @@ func canonicalRetryFallbackTrace(t *testing.T) canonicalTrace {
 	return trace
 }
 
-func canonicalPromptTooLongTrace(t *testing.T) canonicalTrace {
+func canonicalPromptTooLongTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 	maxTurns := 5
 	model := &scriptedOverflowModel{streams: [][]*schema.Message{
 		{overflowAPIError("413", "Prompt is too long")},
@@ -1085,7 +1131,7 @@ func canonicalPromptTooLongTrace(t *testing.T) canonicalTrace {
 		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{
 			MainLoopModel: "primary-model",
 		}},
-	}, nil)
+	}, nil, kernel)
 	if model.callCount != 3 || traceTerminalReason(trace) != string(TerminalCompleted) {
 		t.Fatalf("prompt recovery calls=%d terminal=%q", model.callCount, traceTerminalReason(trace))
 	}
@@ -1095,7 +1141,7 @@ func canonicalPromptTooLongTrace(t *testing.T) canonicalTrace {
 	return trace
 }
 
-func canonicalQueueTrace(t *testing.T) canonicalTrace {
+func canonicalQueueTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 	recorder := newCanonicalQueryRecorder("queue_safe_boundary", t.TempDir())
 	manager := queue.NewManager()
 	manager.Enqueue(&queue.Command{UUID: "main-next", Priority: queue.PriorityNext, Prompt: "next input"})
@@ -1145,7 +1191,12 @@ func canonicalQueueTrace(t *testing.T) canonicalTrace {
 			return "slept", nil
 		})
 	}
-	mainTerminal := Query(context.Background(), mainParams, recorder.recordEvent)
+	mainTerminal := queryWithKernel(
+		context.Background(),
+		mainParams,
+		recorder.recordEvent,
+		kernel,
+	)
 	recorder.finish(mainTerminal, &maxTurns)
 
 	childModel := &canonicalScriptModel{responses: []canonicalModelResponse{
@@ -1178,7 +1229,12 @@ func canonicalQueueTrace(t *testing.T) canonicalTrace {
 			return "child result", nil
 		})
 	}
-	childTerminal := Query(context.Background(), childParams, recorder.recordEvent)
+	childTerminal := queryWithKernel(
+		context.Background(),
+		childParams,
+		recorder.recordEvent,
+		kernel,
+	)
 	trace := recorder.finish(childTerminal, &maxTurns)
 
 	for _, want := range []string{"main-now", "main-next", "main-later", "child-next"} {
@@ -1192,7 +1248,7 @@ func canonicalQueueTrace(t *testing.T) canonicalTrace {
 	return trace
 }
 
-func canonicalCancellationTrace(t *testing.T) canonicalTrace {
+func canonicalCancellationTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 	recorder := newCanonicalQueryRecorder("cancellation", t.TempDir())
 	registry := tools.NewRegistry()
 	registry.Register(tools.ToolImpl{Info: &schema.ToolInfo{Name: "BlockTool"}, IsConcurrencySafe: func(map[string]any) bool { return true }, InterruptBehavior: "block"})
@@ -1245,7 +1301,12 @@ func canonicalCancellationTrace(t *testing.T) canonicalTrace {
 			return "", errors.New("Interrupted by user")
 		},
 	}
-	terminal := Query(context.Background(), params, recorder.recordEvent)
+	terminal := queryWithKernel(
+		context.Background(),
+		params,
+		recorder.recordEvent,
+		kernel,
+	)
 	trace := recorder.finish(terminal, &maxTurns)
 	if terminal.Reason != TerminalAbortedTools {
 		t.Fatalf("terminal = %q, want aborted_tools", terminal.Reason)
@@ -1259,7 +1320,7 @@ func canonicalCancellationTrace(t *testing.T) canonicalTrace {
 	return trace
 }
 
-func canonicalTruncatedTrace(t *testing.T) canonicalTrace {
+func canonicalTruncatedTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 	model := &truncatedToolCallModel{}
 	maxTurns := 5
 	var executions atomic.Int32
@@ -1273,7 +1334,7 @@ func canonicalTruncatedTrace(t *testing.T) canonicalTrace {
 			executions.Add(1)
 			return "unexpected", nil
 		},
-	}, nil)
+	}, nil, kernel)
 	if executions.Load() != 0 {
 		t.Fatalf("truncated tool executed %d time(s)", executions.Load())
 	}
@@ -1283,19 +1344,25 @@ func canonicalTruncatedTrace(t *testing.T) canonicalTrace {
 		RecoveryCounters: map[string]int{"side_effects": 0},
 	}}
 	trace.Records = insertBeforeLastTerminal(trace.Records, barrier)
-	preH0 := cloneTraceWithoutTesting(trace)
-	for index := range preH0.Records {
-		if preH0.Records[index].Kind == "tool" && preH0.Records[index].Tool != nil {
-			preH0.Records[index].Tool.Admission = "allowed"
+	if kernel.kind() == queryKernelLegacy {
+		preH0 := cloneTraceWithoutTesting(trace)
+		for index := range preH0.Records {
+			if preH0.Records[index].Kind == "tool" &&
+				preH0.Records[index].Tool != nil {
+				preH0.Records[index].Tool.Admission = "allowed"
+			}
 		}
-	}
-	if !traceDiffContains(diffCanonicalTraces(trace, preH0), traceDiffToolOutcome) {
-		t.Fatal("P13.H0 difference was not categorized as a tool outcome")
+		if !traceDiffContains(
+			diffCanonicalTraces(trace, preH0),
+			traceDiffToolOutcome,
+		) {
+			t.Fatal("P13.H0 difference was not categorized as a tool outcome")
+		}
 	}
 	return trace
 }
 
-func canonicalMaxTurnsTrace(t *testing.T) canonicalTrace {
+func canonicalMaxTurnsTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 	recorder := newCanonicalQueryRecorder("max_turns", t.TempDir())
 	model := &canonicalScriptModel{responses: []canonicalModelResponse{{chunks: []*schema.Message{{
 		Role: schema.Assistant,
@@ -1332,7 +1399,12 @@ func canonicalMaxTurnsTrace(t *testing.T) canonicalTrace {
 			)
 		},
 	}
-	terminal := Query(context.Background(), params, recorder.recordEvent)
+	terminal := queryWithKernel(
+		context.Background(),
+		params,
+		recorder.recordEvent,
+		kernel,
+	)
 	trace := recorder.finish(terminal, &maxTurns)
 	if terminal.Reason != TerminalMaxTurns || terminal.TurnCount != 2 || model.callCount != 1 {
 		t.Fatalf(
@@ -1345,7 +1417,10 @@ func canonicalMaxTurnsTrace(t *testing.T) canonicalTrace {
 	return trace
 }
 
-func canonicalQueryEngineEntrypointTrace(t *testing.T) canonicalTrace {
+func canonicalQueryEngineEntrypointTrace(
+	t *testing.T,
+	kernel queryKernel,
+) canonicalTrace {
 	fixed := time.Date(2026, 7, 17, 10, 0, 0, 0, time.FixedZone("CST", 8*60*60))
 	dir := t.TempDir()
 	entryModel := &canonicalScriptModel{responses: []canonicalModelResponse{
@@ -1365,8 +1440,9 @@ func canonicalQueryEngineEntrypointTrace(t *testing.T) canonicalTrace {
 	})
 	defer engine.Close()
 	recorder := newCanonicalQueryRecorder("query_engine_entrypoint", dir)
+	ctx := withFixtureQueryKernel(context.Background(), kernel)
 	for _, prompt := range []string{"entry prompt one", "entry prompt two"} {
-		events, terminal := engine.SubmitMessage(context.Background(), prompt)
+		events, terminal := engine.SubmitMessage(ctx, prompt)
 		if terminal.Err != nil {
 			t.Fatalf("submit %q: %v", prompt, terminal.Err)
 		}

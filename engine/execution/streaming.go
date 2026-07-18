@@ -17,6 +17,9 @@ type StreamingToolExecutorConfig struct {
 	Execute           func(toolCall *schema.ToolCall) *ToolResult
 	IsConcurrencySafe func(toolCall *schema.ToolCall) bool
 	MaxConcurrency    int
+	// DeferExecution keeps stream commit/reject classification and rejected
+	// call results, but leaves committed calls for an external lifecycle owner.
+	DeferExecution bool
 	// PrepareForExecution runs synchronously in model-observation order before
 	// a tool goroutine starts. It may return an execution-only clone carrying
 	// admission metadata; implementations must not block.
@@ -56,6 +59,7 @@ type StreamingToolExecutor struct {
 	prepare        func(toolCall *schema.ToolCall) *schema.ToolCall
 	isSafe         func(toolCall *schema.ToolCall) bool
 	maxConcurrency int
+	deferExecution bool
 	// bashErrored tracks whether a Bash tool has errored, triggering sibling abort.
 	// Only Bash errors cascade to cancel queued siblings (mirrors TS StreamingToolExecutor.ts:359).
 	bashErrored bool
@@ -144,6 +148,7 @@ func NewStreamingToolExecutor(configs ...StreamingToolExecutorConfig) *Streaming
 		prepare:              cfg.PrepareForExecution,
 		isSafe:               cfg.IsConcurrencySafe,
 		maxConcurrency:       maxConcurrency,
+		deferExecution:       cfg.DeferExecution,
 		getInterruptBehavior: cfg.GetInterruptBehavior,
 		isInterrupted:        isInterrupted,
 		onInterrupt:          cfg.OnInterrupt,
@@ -237,7 +242,9 @@ func (e *StreamingToolExecutor) commit(ctx context.Context) bool {
 		return false
 	}
 	e.commitState = toolCommitCommitted
-	e.startRunnableLocked(false)
+	if !e.deferExecution {
+		e.startRunnableLocked(false)
+	}
 	e.cond.Broadcast()
 	return true
 }

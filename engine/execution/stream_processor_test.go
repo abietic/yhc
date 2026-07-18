@@ -317,6 +317,99 @@ func TestProcessStreamUnknownFinishReasonFailsClosed(t *testing.T) {
 	}
 }
 
+func TestProcessStreamDeferredExecutorClassifiesWithoutExecuting(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name              string
+		finishReason      string
+		wantCommitted     bool
+		wantResult        string
+		wantResultIsError bool
+	}{
+		{
+			name:          "committed call is left for external owner",
+			finishReason:  "tool_calls",
+			wantCommitted: true,
+		},
+		{
+			name:              "truncated call retains rejection result",
+			finishReason:      "max_tokens",
+			wantResult:        "Tool call rejected: model response was truncated before the assistant turn committed",
+			wantResultIsError: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var executions atomic.Int32
+			executor := NewStreamingToolExecutor(
+				StreamingToolExecutorConfig{
+					DeferExecution: true,
+					Execute: func(toolCall *schema.ToolCall) *ToolResult {
+						executions.Add(1)
+						return newToolResult(
+							toolCall.ID,
+							toolCall.Function.Name,
+							"unexpected",
+							false,
+						)
+					},
+				},
+			)
+			t.Cleanup(executor.Discard)
+			stream := schema.StreamReaderFromArray([]*schema.Message{{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{*makeToolCall(
+					"call_1",
+					"Write",
+					`{"file_path":"/tmp/a","content":"a"}`,
+				)},
+				ResponseMeta: &schema.ResponseMeta{
+					FinishReason: test.finishReason,
+				},
+			}})
+			result, err := ProcessStream(
+				context.Background(),
+				stream,
+				executor,
+				func(QueryEvent) {},
+			)
+			if err != nil {
+				t.Fatalf("ProcessStream returned error: %v", err)
+			}
+			if got := executions.Load(); got != 0 {
+				t.Fatalf("executions = %d, want 0", got)
+			}
+			if result.ToolCallsCommitted != test.wantCommitted {
+				t.Fatalf(
+					"committed = %v, want %v",
+					result.ToolCallsCommitted,
+					test.wantCommitted,
+				)
+			}
+			if test.wantResult == "" {
+				if len(result.ToolResults) != 0 {
+					t.Fatalf(
+						"committed deferred results = %#v, want none",
+						result.ToolResults,
+					)
+				}
+				return
+			}
+			if len(result.ToolResults) != 1 ||
+				result.ToolResults[0].Content != test.wantResult ||
+				result.ToolResults[0].Extra["is_error"] !=
+					test.wantResultIsError {
+				t.Fatalf(
+					"deferred rejection result = %#v",
+					result.ToolResults,
+				)
+			}
+		})
+	}
+}
+
 func TestProcessStreamCancellationBeforeCommitRejectsToolCall(t *testing.T) {
 	t.Parallel()
 
