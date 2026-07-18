@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/cloudwego/eino/compose"
+	"github.com/cloudwego/eino/schema"
 )
 
 const (
@@ -48,9 +50,10 @@ type projectGraphKernelInput struct {
 }
 
 type projectGraphRound struct {
-	RunID  string
-	Number int
-	Values []string
+	RunID     string
+	Number    int
+	Values    []string
+	ToolCalls []schema.ToolCall
 }
 
 type projectGraphPreparedRound struct {
@@ -58,13 +61,16 @@ type projectGraphPreparedRound struct {
 }
 
 type projectGraphModelRound struct {
-	Decision projectGraphModelDecision
-	Value    string
+	Decision  projectGraphModelDecision
+	Value     string
+	ToolCalls []schema.ToolCall
 }
 
 type projectGraphToolRound struct {
-	Decision projectGraphAfterToolDecision
-	Value    string
+	Decision       projectGraphAfterToolDecision
+	Value          string
+	TerminalReason TerminalReason
+	Messages       []*schema.Message
 }
 
 type projectGraphNodeCalls struct {
@@ -76,12 +82,14 @@ type projectGraphNodeCalls struct {
 // projectGraphKernelResult is a fixture-only terminal value. Interrupt is
 // intentionally non-durable until P13.8 introduces Compose checkpoint/resume.
 type projectGraphKernelResult struct {
-	RunID       string
-	Kind        projectGraphResultKind
-	Value       string
-	InputValues []string
-	Trace       []string
-	Calls       projectGraphNodeCalls
+	RunID          string
+	Kind           projectGraphResultKind
+	Value          string
+	TerminalReason TerminalReason
+	ToolMessages   []*schema.Message
+	InputValues    []string
+	Trace          []string
+	Calls          projectGraphNodeCalls
 }
 
 type projectGraphKernelNodes struct {
@@ -99,6 +107,11 @@ type projectGraphCanonicalModelInput func(
 	context.Context,
 	projectGraphRound,
 ) (canonicalModelRoundInput, error)
+
+type projectGraphCanonicalToolInput func(
+	context.Context,
+	projectGraphRound,
+) (canonicalToolRoundInput, error)
 
 // projectGraphModelRoundError keeps a canonical model terminal on the node
 // execution stack. Failures must not be reduced to a successful Graph terminal
@@ -303,9 +316,19 @@ func bindProjectGraphCanonicalModelRound(
 			}, nil
 		}
 		if result.needsFollowUp && result.toolCallsCommitted {
+			toolCalls, err := cloneProjectGraphToolCallPointers(
+				result.toolUseBlocks,
+			)
+			if err != nil {
+				return projectGraphModelRound{}, fmt.Errorf(
+					"freeze project graph model tool calls: %w",
+					err,
+				)
+			}
 			return projectGraphModelRound{
-				Decision: projectGraphModelToolCalls,
-				Value:    committedModelRoundValue(result),
+				Decision:  projectGraphModelToolCalls,
+				Value:     committedModelRoundValue(result),
+				ToolCalls: toolCalls,
 			}, nil
 		}
 		return projectGraphModelRound{
@@ -313,6 +336,68 @@ func bindProjectGraphCanonicalModelRound(
 			Value:    committedModelRoundValue(result),
 		}, nil
 	}
+}
+
+// bindProjectGraphCanonicalToolRound adapts the committed call set stored by
+// the model node to the canonical project tool boundary. Live dependencies are
+// constructed on the node stack; only cloned messages and tagged control data
+// enter Graph local state.
+func bindProjectGraphCanonicalToolRound(
+	buildInput projectGraphCanonicalToolInput,
+) func(context.Context, projectGraphRound) (projectGraphToolRound, error) {
+	return func(ctx context.Context, round projectGraphRound) (projectGraphToolRound, error) {
+		if buildInput == nil {
+			return projectGraphToolRound{}, fmt.Errorf(
+				"project graph canonical tool input builder is required",
+			)
+		}
+		input, err := buildInput(ctx, round)
+		if err != nil {
+			return projectGraphToolRound{}, err
+		}
+		input.toolCalls = projectGraphToolCallPointers(round.ToolCalls)
+		result, err := runCanonicalToolRound(ctx, input)
+		if err != nil {
+			return projectGraphToolRound{}, err
+		}
+		toolRound := projectGraphToolRound{
+			TerminalReason: result.decision.TerminalReason,
+			Messages:       result.toolResults,
+		}
+		switch result.decision.Kind {
+		case adkAfterToolContinue:
+			toolRound.Decision = projectGraphAfterToolContinue
+		case adkAfterToolReturn:
+			toolRound.Decision = projectGraphAfterToolReturn
+			toolRound.Value = canonicalToolReturnValue(
+				result.outcomes,
+				result.decision.ReturnCallID,
+			)
+		case adkAfterToolInterrupt:
+			toolRound.Decision = projectGraphAfterToolInterrupt
+			toolRound.Value = result.decision.InterruptID
+		default:
+			return projectGraphToolRound{}, fmt.Errorf(
+				"canonical tool round returned invalid decision %q",
+				result.decision.Kind,
+			)
+		}
+		return toolRound, nil
+	}
+}
+
+func canonicalToolReturnValue(
+	outcomes []adkToolRoundOutcome,
+	callID string,
+) string {
+	for _, outcome := range outcomes {
+		if outcome.CallID == callID &&
+			outcome.Outcome != nil &&
+			outcome.Outcome.Result != nil {
+			return outcome.Outcome.Result.Content
+		}
+	}
+	return ""
 }
 
 func committedModelRoundValue(result canonicalModelRoundResult) string {
@@ -421,6 +506,14 @@ func makeProjectGraphModelRoundNode(
 				modelRound.Decision,
 			)
 		}
+		modelRound, err = cloneProjectGraphModelRound(modelRound)
+		if err != nil {
+			return projectGraphStep{}, fmt.Errorf(
+				"freeze project graph model round %d: %w",
+				round.Number,
+				err,
+			)
+		}
 		err = compose.ProcessState[*projectGraphKernelState](
 			ctx,
 			func(_ context.Context, state *projectGraphKernelState) error {
@@ -445,12 +538,19 @@ func makeProjectGraphToolRoundNode(
 		err := compose.ProcessState[*projectGraphKernelState](
 			ctx,
 			func(_ context.Context, state *projectGraphKernelState) error {
+				toolCalls, cloneErr := cloneProjectGraphToolCalls(
+					state.model.ToolCalls,
+				)
+				if cloneErr != nil {
+					return cloneErr
+				}
 				state.nodeCalls.Tool++
 				state.trace = append(state.trace, projectGraphToolRoundNode)
 				round = projectGraphRound{
-					RunID:  state.input.RunID,
-					Number: state.round,
-					Values: cloneStrings(state.prepared.Values),
+					RunID:     state.input.RunID,
+					Number:    state.round,
+					Values:    cloneStrings(state.prepared.Values),
+					ToolCalls: toolCalls,
 				}
 				return nil
 			},
@@ -472,6 +572,14 @@ func makeProjectGraphToolRoundNode(
 				"project graph tool round %d returned invalid decision %q",
 				round.Number,
 				toolRound.Decision,
+			)
+		}
+		toolRound, err = cloneProjectGraphToolRound(toolRound)
+		if err != nil {
+			return projectGraphStep{}, fmt.Errorf(
+				"freeze project graph tool round %d: %w",
+				round.Number,
+				err,
 			)
 		}
 		err = compose.ProcessState[*projectGraphKernelState](
@@ -519,11 +627,19 @@ func finalizeProjectGraphResult(
 	err := compose.ProcessState[*projectGraphKernelState](
 		ctx,
 		func(_ context.Context, state *projectGraphKernelState) error {
+			toolMessages, cloneErr := cloneProjectGraphMessages(
+				state.tool.Messages,
+			)
+			if cloneErr != nil {
+				return cloneErr
+			}
 			result = projectGraphKernelResult{
-				RunID:       state.input.RunID,
-				InputValues: cloneStrings(state.input.Values),
-				Trace:       cloneStrings(state.trace),
-				Calls:       state.nodeCalls,
+				RunID:          state.input.RunID,
+				TerminalReason: state.tool.TerminalReason,
+				ToolMessages:   toolMessages,
+				InputValues:    cloneStrings(state.input.Values),
+				Trace:          cloneStrings(state.trace),
+				Calls:          state.nodeCalls,
 			}
 			switch {
 			case step.modelDecision == projectGraphModelTerminal:
@@ -556,6 +672,88 @@ func cloneProjectGraphKernelInput(input projectGraphKernelInput) projectGraphKer
 		RunID:  input.RunID,
 		Values: cloneStrings(input.Values),
 	}
+}
+
+func cloneProjectGraphModelRound(
+	round projectGraphModelRound,
+) (projectGraphModelRound, error) {
+	toolCalls, err := cloneProjectGraphToolCalls(round.ToolCalls)
+	if err != nil {
+		return projectGraphModelRound{}, err
+	}
+	round.ToolCalls = toolCalls
+	return round, nil
+}
+
+func cloneProjectGraphToolRound(
+	round projectGraphToolRound,
+) (projectGraphToolRound, error) {
+	messages, err := cloneProjectGraphMessages(round.Messages)
+	if err != nil {
+		return projectGraphToolRound{}, err
+	}
+	round.Messages = messages
+	return round, nil
+}
+
+func cloneProjectGraphToolCallPointers(
+	toolCalls []*schema.ToolCall,
+) ([]schema.ToolCall, error) {
+	values := make([]schema.ToolCall, 0, len(toolCalls))
+	for index, toolCall := range toolCalls {
+		if toolCall == nil {
+			return nil, fmt.Errorf("tool call %d is nil", index)
+		}
+		values = append(values, *toolCall)
+	}
+	return cloneProjectGraphToolCalls(values)
+}
+
+func projectGraphToolCallPointers(
+	toolCalls []schema.ToolCall,
+) []*schema.ToolCall {
+	pointers := make([]*schema.ToolCall, len(toolCalls))
+	for index := range toolCalls {
+		pointers[index] = &toolCalls[index]
+	}
+	return pointers
+}
+
+func cloneProjectGraphToolCalls(
+	toolCalls []schema.ToolCall,
+) ([]schema.ToolCall, error) {
+	if toolCalls == nil {
+		return nil, nil
+	}
+	var cloned []schema.ToolCall
+	if err := cloneProjectGraphJSON(toolCalls, &cloned); err != nil {
+		return nil, fmt.Errorf("clone tool calls: %w", err)
+	}
+	return cloned, nil
+}
+
+func cloneProjectGraphMessages(
+	messages []*schema.Message,
+) ([]*schema.Message, error) {
+	if messages == nil {
+		return nil, nil
+	}
+	var cloned []*schema.Message
+	if err := cloneProjectGraphJSON(messages, &cloned); err != nil {
+		return nil, fmt.Errorf("clone tool messages: %w", err)
+	}
+	return cloned, nil
+}
+
+func cloneProjectGraphJSON(value, target any) error {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(encoded, target); err != nil {
+		return err
+	}
+	return nil
 }
 
 func cloneStrings(values []string) []string {

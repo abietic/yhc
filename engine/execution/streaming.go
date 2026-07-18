@@ -135,6 +135,31 @@ func NewStreamingToolExecutor(configs ...StreamingToolExecutorConfig) *Streaming
 	return exec
 }
 
+// ExecuteCommittedToolCalls runs one already-classified complete call set
+// through the same stable scheduler used by streamed execution. The caller
+// must own the terminal commit decision; this helper never observes or
+// reclassifies a model stream.
+func ExecuteCommittedToolCalls(
+	ctx context.Context,
+	toolCalls []*schema.ToolCall,
+	config StreamingToolExecutorConfig,
+) []*ToolResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if config.Ctx == nil {
+		config.Ctx = ctx
+	}
+	executor := NewStreamingToolExecutor(config)
+	for _, toolCall := range toolCalls {
+		executor.AddTool(toolCall, nil)
+	}
+	if !executor.commit(ctx) {
+		return executor.GetRemainingResults(ctx.Err() != nil)
+	}
+	return executor.GetRemainingResultsContext(ctx)
+}
+
 // AddTool registers or updates a streamed tool call.
 func (e *StreamingToolExecutor) AddTool(toolCall *schema.ToolCall, assistantMessage *schema.Message) {
 	e.mu.Lock()
@@ -298,6 +323,91 @@ func (e *StreamingToolExecutor) GetRemainingResults(ctxDone bool) []*ToolResult 
 	return e.collectReadyResultsLocked(true)
 }
 
+// GetRemainingResultsContext waits for one committed call set while observing
+// cancellation that happens after commit. Cancel-behavior tools receive
+// synthetic interruption results, while block-behavior tools are allowed to
+// settle before the complete model-ordered result set is returned.
+func (e *StreamingToolExecutor) GetRemainingResultsContext(
+	ctx context.Context,
+) []*ToolResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	stop := context.AfterFunc(ctx, func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.interruptRemainingLocked()
+	})
+	defer stop()
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.discard {
+		return nil
+	}
+	if e.commitState == toolCommitPending {
+		if ctx.Err() != nil {
+			e.rejectPendingLocked("Interrupted by user")
+		} else {
+			e.rejectPendingLocked(
+				"Tool call rejected: model stream did not commit",
+			)
+		}
+	}
+	if e.commitState == toolCommitRejected {
+		return e.collectReadyResultsLocked(true)
+	}
+	if ctx.Err() != nil {
+		e.interruptRemainingLocked()
+	}
+	if e.execute == nil && e.executeWithCtx == nil {
+		return e.collectReadyResultsLocked(true)
+	}
+	for {
+		e.startRunnableLocked(true)
+		if e.allSettledLocked() {
+			break
+		}
+		e.cond.Wait()
+	}
+	return e.collectReadyResultsLocked(true)
+}
+
+func (e *StreamingToolExecutor) interruptRemainingLocked() {
+	if e.discard {
+		return
+	}
+	if e.commitState == toolCommitPending {
+		e.rejectPendingLocked("Interrupted by user")
+		return
+	}
+	if e.commitState != toolCommitCommitted {
+		return
+	}
+	// A call that never crossed the execution boundary has no natural
+	// completion to protect. Reject every queued call instead of starting new
+	// side effects after cancellation, regardless of its running-tool
+	// interrupt behavior.
+	for _, tracked := range e.tools {
+		if tracked == nil || tracked.Status != toolStatusQueued {
+			continue
+		}
+		toolCallID := tracked.ID
+		if tracked.ToolCall != nil && tracked.ToolCall.ID != "" {
+			toolCallID = tracked.ToolCall.ID
+		}
+		tracked.Result = newToolResult(
+			toolCallID,
+			toolNameFromCall(tracked.ToolCall),
+			"Interrupted by user",
+			true,
+		)
+		tracked.Status = toolStatusCompleted
+	}
+	e.synthesizeCancelBehaviorLocked("Interrupted by user")
+	e.cond.Broadcast()
+}
+
 func (e *StreamingToolExecutor) collectReadyResultsLocked(stopOnPending bool) []*ToolResult { //nolint:unparam
 	results := make([]*ToolResult, 0)
 	for _, tracked := range e.tools {
@@ -331,6 +441,10 @@ func (e *StreamingToolExecutor) synthesizeCancelBehaviorLocked(message string) {
 			if e.getInterruptBehavior(toolName) == "block" {
 				continue
 			}
+		}
+		if tracked.cancelFunc != nil {
+			tracked.cancelFunc()
+			tracked.cancelFunc = nil
 		}
 		toolCallID := tracked.ID
 		if tracked.ToolCall != nil && tracked.ToolCall.ID != "" {

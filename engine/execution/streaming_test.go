@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -18,6 +19,179 @@ func makeToolCall(id, name, args string) *schema.ToolCall {
 			Name:      name,
 			Arguments: args,
 		},
+	}
+}
+
+func TestExecuteCommittedToolCallsPreparesAndExecutesExactlyOnceInModelOrder(
+	t *testing.T,
+) {
+	t.Parallel()
+
+	calls := []*schema.ToolCall{
+		makeToolCall("first", "Read", `{"path":"a"}`),
+		makeToolCall("second", "Write", `{"path":"b"}`),
+		makeToolCall("third", "Grep", `{"pattern":"c"}`),
+	}
+	var mu sync.Mutex
+	prepared := make([]string, 0, len(calls))
+	executed := make(map[string]int, len(calls))
+	results := ExecuteCommittedToolCalls(
+		context.Background(),
+		calls,
+		StreamingToolExecutorConfig{
+			PrepareForExecution: func(call *schema.ToolCall) *schema.ToolCall {
+				mu.Lock()
+				prepared = append(prepared, call.ID)
+				mu.Unlock()
+				return call
+			},
+			IsConcurrencySafe: func(call *schema.ToolCall) bool {
+				return call.Function.Name != "Write"
+			},
+			ExecuteWithContext: func(
+				_ context.Context,
+				call *schema.ToolCall,
+			) *ToolResult {
+				mu.Lock()
+				executed[call.ID]++
+				mu.Unlock()
+				return &ToolResult{
+					ToolCallID: call.ID,
+					ToolName:   call.Function.Name,
+					Result:     "result:" + call.ID,
+				}
+			},
+		},
+	)
+
+	if got := []string{
+		results[0].ToolCallID,
+		results[1].ToolCallID,
+		results[2].ToolCallID,
+	}; !reflect.DeepEqual(got, []string{"first", "second", "third"}) {
+		t.Fatalf("result order = %#v", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !reflect.DeepEqual(prepared, []string{"first", "second", "third"}) {
+		t.Fatalf("prepared calls = %#v", prepared)
+	}
+	for _, call := range calls {
+		if executed[call.ID] != 1 {
+			t.Fatalf("executions for %q = %d, want 1", call.ID, executed[call.ID])
+		}
+	}
+}
+
+func TestExecuteCommittedToolCallsObservesPostCommitCancellation(
+	t *testing.T,
+) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelEntered := make(chan struct{})
+	cancelStopped := make(chan struct{})
+	blockEntered := make(chan struct{})
+	blockRelease := make(chan struct{})
+	results := make(chan []*ToolResult, 1)
+	go func() {
+		results <- ExecuteCommittedToolCalls(
+			ctx,
+			[]*schema.ToolCall{
+				makeToolCall("cancel", "CancelTool", `{"value":1}`),
+				makeToolCall("block", "BlockTool", `{"value":2}`),
+			},
+			StreamingToolExecutorConfig{
+				Ctx: context.Background(),
+				IsConcurrencySafe: func(*schema.ToolCall) bool {
+					return true
+				},
+				GetInterruptBehavior: func(name string) string {
+					if name == "CancelTool" {
+						return "cancel"
+					}
+					return "block"
+				},
+				ExecuteWithContext: func(
+					toolCtx context.Context,
+					call *schema.ToolCall,
+				) *ToolResult {
+					switch call.Function.Name {
+					case "CancelTool":
+						close(cancelEntered)
+						<-toolCtx.Done()
+						close(cancelStopped)
+						return &ToolResult{
+							ToolCallID: call.ID,
+							ToolName:   call.Function.Name,
+							Result:     toolCtx.Err().Error(),
+							IsError:    true,
+						}
+					case "BlockTool":
+						close(blockEntered)
+						select {
+						case <-blockRelease:
+							return &ToolResult{
+								ToolCallID: call.ID,
+								ToolName:   call.Function.Name,
+								Result:     "block completed",
+							}
+						case <-toolCtx.Done():
+							return &ToolResult{
+								ToolCallID: call.ID,
+								ToolName:   call.Function.Name,
+								Result:     "block context canceled",
+								IsError:    true,
+							}
+						}
+					default:
+						return nil
+					}
+				},
+			},
+		)
+	}()
+
+	select {
+	case <-cancelEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancel tool did not start")
+	}
+	select {
+	case <-blockEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("block tool did not start")
+	}
+	cancel()
+	select {
+	case result := <-results:
+		t.Fatalf("returned before block tool settled: %#v", result)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(blockRelease)
+	var completed []*ToolResult
+	select {
+	case completed = <-results:
+	case <-time.After(5 * time.Second):
+		t.Fatal("committed tool wait did not finish")
+	}
+	select {
+	case <-cancelStopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancel tool did not observe cancellation")
+	}
+	if len(completed) != 2 {
+		t.Fatalf("completed results = %#v", completed)
+	}
+	if completed[0].ToolCallID != "cancel" ||
+		completed[0].Result != "Interrupted by user" ||
+		!completed[0].IsError {
+		t.Fatalf("cancel result = %#v", completed[0])
+	}
+	if completed[1].ToolCallID != "block" ||
+		completed[1].Result != "block completed" ||
+		completed[1].IsError {
+		t.Fatalf("block result = %#v", completed[1])
 	}
 }
 
