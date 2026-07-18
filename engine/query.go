@@ -105,10 +105,8 @@ func queryLoop(
 	systemPrompt := params.SystemPrompt
 	userContext := params.UserContext
 	systemContext := params.SystemContext
-	fallbackModel := params.FallbackModel
 	querySource := params.QuerySource
 	maxTurns := params.MaxTurns
-	skipCacheWrite := params.SkipCacheWrite
 
 	// Initialize subsystems
 	hookExecutor := params.HookExecutor
@@ -401,264 +399,36 @@ func queryLoop(
 			toolUseContext.Messages = messagesForQuery
 		}
 
-		// 6. Call model
-		var assistantMessages []*schema.Message
-		var toolUseBlocks []*schema.ToolCall
-		var toolResults []*schema.Message
-		needsFollowUp := false
-		shouldPreventContinuation := state.ShouldPreventContinuation
-		var withheldError *schema.Message
-		var withheldReason string
-		var streamingExecutor *execution.StreamingToolExecutor
-
-		if params.ChatModel != nil {
-			// Build tool infos for the model
-			toolInfos := make([]*schema.ToolInfo, 0)
-			var thinkingConfig *ThinkingConfig
-			toolChoice := ""
-			forcedToolName := ""
-			currentModel := ""
-			isNonInteractive := false
-			effortValue := ""
-			if toolUseContext != nil && toolUseContext.Options != nil {
-				toolInfos = toolUseContext.Options.Tools
-				thinkingConfig = toolUseContext.Options.ThinkingConfig
-				toolChoice = toolUseContext.Options.ToolChoice
-				forcedToolName = toolUseContext.Options.ForcedToolName
-				currentModel = getRuntimeMainLoopModel(toolUseContext.Options, messagesForQuery)
-				isNonInteractive = toolUseContext.Options.IsNonInteractiveSession
-				effortValue = toolUseContext.Options.EffortValue
-			}
-
-			modelCtx := ctx
-			if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Ctx != nil {
-				modelCtx = toolUseContext.AbortController.Ctx
-			} else if cancellationChain != nil {
-				// Wire CancellationChain: use chain's model context for in-flight model calls
-				// when no explicit AbortController is configured. This allows cancelling
-				// the model call on interruption without affecting tools.
-				modelCtx = cancellationChain.ModelContext()
-			}
-
-			callOpts := execution.CallModelOptions{
-				SystemPrompt:     fullSystemPrompt,
-				UserContext:      userContext,
-				ThinkingConfig:   toExecutionThinkingConfig(thinkingConfig),
-				Tools:            toolInfos,
-				Signal:           modelCtx,
-				Model:            currentModel,
-				ToolChoice:       toolChoice,
-				ForcedToolName:   forcedToolName,
-				IsNonInteractive: isNonInteractive,
-				FallbackModel:    fallbackModel,
-				QuerySource:      string(querySource),
-				QueryTracking:    toExecutionQueryTracking(queryTracking),
-				AgentID:          getAgentID(toolUseContext),
-				SessionID:        getSessionID(params, toolUseContext),
-				SkipCacheWrite:   skipCacheWrite,
-				MaxOutputTokens:  maxOutputTokensOverride,
-				EffortValue:      effortValue,
-			}
-			if params.TaskBudget != nil {
-				callOpts.TaskBudget = &execution.TaskBudget{
-					Total: params.TaskBudget.Total,
-				}
-				if taskBudgetRemaining != nil {
-					callOpts.TaskBudget.Remaining = taskBudgetRemaining
-				}
-			}
-
-			// Apply tool result budget before model call (mirrors query.ts:379).
-			// This prevents oversized tool results from blowing up the context window.
-			if toolUseContext != nil && toolUseContext.ContentReplacementState != nil {
-				var skipTools map[string]bool
-				if toolUseContext.Options != nil {
-					skipTools = buildSkipToolNames(toolUseContext.Options.Tools, params.ToolRegistry)
-				}
-				budgetResult := ApplyToolResultBudget(messagesForQuery, toolUseContext.ContentReplacementState, skipTools)
-				messagesForQuery = budgetResult.Messages
-				// Persist newly-decided replacements to transcript (mirrors query.ts:384 recordContentReplacement)
-				if len(budgetResult.NewReplacements) > 0 && deps.Transcript != nil {
-					_ = deps.Transcript.RecordContentReplacements(budgetResult.NewReplacements)
-				}
-			}
-
-			preparedMessagesForCall := promptctx.PrependUserContext(messagesForQuery, userContext)
-
-			// Normalize messages before sending to API: merge consecutive roles,
-			// filter empty assistants, convert system→user, strip trailing thinking.
-			preparedMessagesForCall = normalizeMessagesForAPI(preparedMessagesForCall)
-
-			for {
-				assistantMessages = nil
-				toolUseBlocks = nil //nolint:wastedassign
-				toolResults = nil
-				needsFollowUp = false //nolint:wastedassign
-				shouldPreventContinuation = state.ShouldPreventContinuation
-				withheldError = nil
-				withheldReason = ""
-				streamingExecutor = nil
-
-				callOpts.Model = currentModel
-				retryConfig := execution.RetryConfig{
-					MaxRetries:    0, // use default
-					Model:         currentModel,
-					FallbackModel: fallbackModel,
-					QuerySource:   string(querySource),
-				}
-				callResult, callErr := execution.CallModelWithRetry(
-					modelCtx, retryConfig,
-					func(retryCtx context.Context, attempt int) (*execution.CallModelResult, error) {
-						return deps.CallModel(retryCtx, params.ChatModel,
-							preparedMessagesForCall, fullSystemPrompt, toolInfos, callOpts)
-					},
-					func(info execution.RetryWaitInfo) {
-						yield(QueryEvent{
-							Type: EventAttachment,
-							AttachmentMessage: &schema.Message{
-								Role:    schema.User,
-								Content: execution.FormatRetryMessage(info),
-								Extra: map[string]any{
-									"is_meta":         true,
-									"attachment_kind": "system_api_error",
-									"level":           "warning",
-									"attempt":         info.Attempt,
-									"is_429":          info.Is429,
-									"is_529":          info.Is529,
-								},
-							},
-						})
-					},
-				)
-				if fallbackErr, retryModel, ok := resolveFallbackRetry(callErr, currentModel, fallbackModel); ok {
-					currentModel = retryModel
-					handleFallbackRetry(yield, toolUseContext, assistantMessages, streamingExecutor, fallbackErr, retryModel, &preparedMessagesForCall)
-					continue
-				}
-				if callErr != nil {
-					// Backfill missing tool results for any orphaned tool_use blocks.
-					execution.YieldMissingToolResults(assistantMessages, callErr.Error(), func(evt execution.QueryEvent) {
-						yield(toEngineQueryEvent(evt))
-					})
-					// Model call error — yield error message and exit
-					errMsg := &schema.Message{
-						Role:    schema.Assistant,
-						Content: "Model error: " + callErr.Error(),
-						Extra:   map[string]any{"api_error": true},
-					}
-					yield(QueryEvent{Type: EventAssistant, AssistantMessage: errMsg})
-					return Terminal{Reason: TerminalModelError, Err: callErr}
-				}
-
-				// Process the stream
-				streamingExecutor = execution.NewStreamingToolExecutor(execution.StreamingToolExecutorConfig{
-					PrepareForExecution: func(toolCall *schema.ToolCall) *schema.ToolCall {
-						return reserveRepeatedToolCall(toolCall, params.repeatedToolGuard)
-					},
-					Execute: func(toolCall *schema.ToolCall) *execution.ToolResult {
-						execCtx := ctx
-						if toolUseContext != nil && toolUseContext.AbortController != nil && toolUseContext.AbortController.Ctx != nil {
-							execCtx = toolUseContext.AbortController.Ctx
-						}
-						// Wire CancellationChain: derive per-tool context from the chain.
-						// This allows individual tool cancellation without affecting others.
-						toolUseID := ""
-						if toolCall != nil {
-							toolUseID = toolCall.ID
-						}
-						if toolUseID != "" && cancellationChain != nil {
-							execCtx = cancellationChain.ToolContext(toolUseID)
-						}
-						// Inject progress callback so tools can stream incremental updates.
-						execCtx = tools.WithProgressFn(execCtx, func(evt tools.ToolProgressEvent) {
-							yield(QueryEvent{
-								Type: EventToolProgress,
-								ToolProgress: &ToolProgressEvent{
-									ToolName:  evt.ToolName,
-									ToolUseID: evt.ToolUseID,
-									Content:   evt.Content,
-									IsFinal:   evt.IsFinal,
-								},
-							})
-						})
-						outcome := executeToolCall(execCtx, params, hookExecutor, toolUseContext, toolCall, yield)
-						// Release tool context from chain after completion.
-						if toolUseID != "" && cancellationChain != nil {
-							cancellationChain.ReleaseTool(toolUseID)
-						}
-						if outcome == nil {
-							return nil
-						}
-						if outcome.ContextModifier != nil {
-							toolUseContext = outcome.ContextModifier(toolUseContext)
-						}
-						result := &execution.ToolResult{
-							BeforeMessages:      append([]*schema.Message(nil), outcome.BeforeResults...),
-							AfterMessages:       append([]*schema.Message(nil), outcome.AfterResults...),
-							PreventContinuation: outcome.PreventContinuation,
-							ContextModifier: func() {
-								if outcome.ContextModifier != nil {
-									toolUseContext = outcome.ContextModifier(toolUseContext)
-								}
-							},
-						}
-						if outcome.Result != nil {
-							result.Message = outcome.Result
-							result.Result = outcome.Result.Content
-							result.ToolCallID = outcome.Result.ToolCallID
-							result.ToolName = outcome.Result.ToolName
-							if outcome.Result.Extra != nil {
-								if isError, ok := outcome.Result.Extra["is_error"].(bool); ok && isError {
-									result.IsError = true
-								}
-							}
-						}
-						return result
-					},
-					IsConcurrencySafe: func(toolCall *schema.ToolCall) bool {
-						return isToolConcurrencySafe(toolCall, params.ToolRegistry)
-					},
-				})
-				streamResult, streamErr := execution.ProcessStream(modelCtx,
-					callResult.StreamReader, streamingExecutor,
-					func(evt execution.QueryEvent) {
-						yield(toEngineQueryEvent(evt))
-					})
-				if fallbackErr, retryModel, ok := resolveFallbackRetry(streamErr, currentModel, fallbackModel); ok {
-					currentModel = retryModel
-					handleFallbackRetry(yield, toolUseContext, assistantMessages, streamingExecutor, fallbackErr, retryModel, &preparedMessagesForCall)
-					continue
-				}
-				if streamErr != nil {
-					// Backfill missing tool results for any orphaned tool_use blocks.
-					execution.YieldMissingToolResults(assistantMessages, streamErr.Error(), func(evt execution.QueryEvent) {
-						yield(toEngineQueryEvent(evt))
-					})
-					errMsg := &schema.Message{
-						Role:    schema.Assistant,
-						Content: "Stream error: " + streamErr.Error(),
-					}
-					yield(QueryEvent{Type: EventAssistant, AssistantMessage: errMsg})
-					return Terminal{Reason: TerminalModelError, Err: streamErr}
-				}
-
-				assistantMessages = streamResult.AssistantMessages
-				toolUseBlocks = streamResult.ToolUseBlocks
-				toolResults = streamResult.ToolResults
-				needsFollowUp = streamResult.NeedsFollowUp
-				shouldPreventContinuation = shouldPreventContinuation || streamResult.PreventContinuation
-				if streamResult.Withheld != nil {
-					withheldError = streamResult.Withheld
-					withheldReason = streamResult.WithheldReason
-				}
-				break
-			}
-		} else {
-			// No model configured — complete immediately
-			assistantMessages = make([]*schema.Message, 0)
-			toolUseBlocks = make([]*schema.ToolCall, 0)
-			toolResults = make([]*schema.Message, 0)
+		// 6. Call the shared project model-round boundary. The fixture-only
+		// Compose Graph invokes the same function through its canonical adapter.
+		modelRound := runCanonicalModelRound(ctx, canonicalModelRoundInput{
+			params:                    params,
+			deps:                      deps,
+			messagesForQuery:          messagesForQuery,
+			fullSystemPrompt:          fullSystemPrompt,
+			userContext:               userContext,
+			queryTracking:             queryTracking,
+			taskBudgetRemaining:       taskBudgetRemaining,
+			maxOutputTokensOverride:   maxOutputTokensOverride,
+			toolUseContext:            toolUseContext,
+			cancellationChain:         cancellationChain,
+			hookExecutor:              hookExecutor,
+			shouldPreventContinuation: state.ShouldPreventContinuation,
+			yield:                     yield,
+		})
+		if modelRound.terminal != nil {
+			return *modelRound.terminal
 		}
+		messagesForQuery = modelRound.messagesForQuery
+		assistantMessages := modelRound.assistantMessages
+		toolUseBlocks := modelRound.toolUseBlocks
+		toolResults := modelRound.toolResults
+		needsFollowUp := modelRound.needsFollowUp
+		shouldPreventContinuation := modelRound.shouldPreventContinuation
+		withheldError := modelRound.withheldError
+		withheldReason := modelRound.withheldReason
+		streamingExecutor := modelRound.streamingExecutor
+		toolUseContext = modelRound.toolUseContext
 
 		// 8. Post-sampling hooks
 		if len(assistantMessages) > 0 {

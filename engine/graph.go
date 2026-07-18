@@ -95,6 +95,42 @@ type projectGraphKernelConfig struct {
 	nodes       projectGraphKernelNodes
 }
 
+type projectGraphCanonicalModelInput func(
+	context.Context,
+	projectGraphRound,
+) (canonicalModelRoundInput, error)
+
+// projectGraphModelRoundError keeps a canonical model terminal on the node
+// execution stack. Failures must not be reduced to a successful Graph terminal
+// value or stored in plain local state.
+type projectGraphModelRoundError struct {
+	terminal Terminal
+}
+
+func (failure *projectGraphModelRoundError) Error() string {
+	if failure == nil {
+		return "project graph model round failed"
+	}
+	if failure.terminal.Err != nil {
+		return fmt.Sprintf(
+			"project graph model round terminated with %q: %v",
+			failure.terminal.Reason,
+			failure.terminal.Err,
+		)
+	}
+	return fmt.Sprintf(
+		"project graph model round terminated with %q",
+		failure.terminal.Reason,
+	)
+}
+
+func (failure *projectGraphModelRoundError) Unwrap() error {
+	if failure == nil {
+		return nil
+	}
+	return failure.terminal.Err
+}
+
 // projectGraphKernelState is created once per Runnable invocation. It carries
 // only reconstructable plain data: no context, function, registry, hook, model,
 // tool, or other live runtime owner belongs here.
@@ -234,6 +270,61 @@ func validateProjectGraphKernelConfig(config projectGraphKernelConfig) error {
 		return fmt.Errorf("project graph tool node is required")
 	}
 	return nil
+}
+
+// bindProjectGraphCanonicalModelRound adapts the shared project model boundary
+// to the typed Graph node contract. The live request is constructed and
+// consumed on the node stack; only the committed decision and plain terminal
+// value are stored in Graph local state.
+func bindProjectGraphCanonicalModelRound(
+	buildInput projectGraphCanonicalModelInput,
+) func(context.Context, projectGraphRound) (projectGraphModelRound, error) {
+	return func(ctx context.Context, round projectGraphRound) (projectGraphModelRound, error) {
+		if buildInput == nil {
+			return projectGraphModelRound{}, fmt.Errorf(
+				"project graph canonical model input builder is required",
+			)
+		}
+		input, err := buildInput(ctx, round)
+		if err != nil {
+			return projectGraphModelRound{}, err
+		}
+		input.deferToolExecution = true
+		result := runCanonicalModelRound(ctx, input)
+		if result.terminal != nil {
+			if result.terminal.Err != nil {
+				return projectGraphModelRound{}, &projectGraphModelRoundError{
+					terminal: *result.terminal,
+				}
+			}
+			return projectGraphModelRound{
+				Decision: projectGraphModelTerminal,
+				Value:    string(result.terminal.Reason),
+			}, nil
+		}
+		if result.needsFollowUp && result.toolCallsCommitted {
+			return projectGraphModelRound{
+				Decision: projectGraphModelToolCalls,
+				Value:    committedModelRoundValue(result),
+			}, nil
+		}
+		return projectGraphModelRound{
+			Decision: projectGraphModelTerminal,
+			Value:    committedModelRoundValue(result),
+		}, nil
+	}
+}
+
+func committedModelRoundValue(result canonicalModelRoundResult) string {
+	if result.withheldReason != "" {
+		return result.withheldReason
+	}
+	for index := len(result.assistantMessages) - 1; index >= 0; index-- {
+		if result.assistantMessages[index] != nil {
+			return result.assistantMessages[index].Content
+		}
+	}
+	return ""
 }
 
 func freezeProjectGraphInput(

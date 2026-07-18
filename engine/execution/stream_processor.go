@@ -15,6 +15,7 @@ type StreamResult struct {
 	ToolUseBlocks       []*schema.ToolCall
 	ToolResults         []*schema.Message
 	NeedsFollowUp       bool
+	ToolCallsCommitted  bool
 	PreventContinuation bool
 	Withheld            *schema.Message
 	WithheldReason      string // "413", "max_output_tokens", "media_size"
@@ -118,6 +119,7 @@ func ProcessStream(
 			appendCompletedToolResult(result, completed, yieldFn)
 		}
 	}
+	result.ToolCallsCommitted = decision.Disposition == streamTerminalCommit
 	if decision.Disposition == streamTerminalModelError && result.Withheld == nil {
 		return nil, decision.Err
 	}

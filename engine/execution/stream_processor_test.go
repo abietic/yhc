@@ -159,6 +159,9 @@ func TestProcessStreamWithheldTruncationOverridesCleanEOFCommit(t *testing.T) {
 	if result.Withheld == nil || result.WithheldReason != "max_output_tokens" || result.NeedsFollowUp {
 		t.Fatalf("withheld result = %#v, reason=%q, needsFollowUp=%v", result.Withheld, result.WithheldReason, result.NeedsFollowUp)
 	}
+	if result.ToolCallsCommitted {
+		t.Fatal("withheld truncation must not report committed tool calls")
+	}
 	if len(result.ToolResults) != 1 || !strings.Contains(result.ToolResults[0].Content, "truncated") {
 		t.Fatalf("tool results = %#v, want one truncation rejection", result.ToolResults)
 	}
@@ -227,6 +230,9 @@ func TestProcessStreamCommitsToolCallsOnceAfterCleanTerminal(t *testing.T) {
 	}
 	if len(result.ToolUseBlocks) != 1 {
 		t.Fatalf("tool use blocks = %d, want 1", len(result.ToolUseBlocks))
+	}
+	if !result.ToolCallsCommitted {
+		t.Fatal("clean terminal must report committed tool calls")
 	}
 	results := exec.GetRemainingResults(false)
 	if got := executions.Load(); got != 1 {
@@ -340,6 +346,9 @@ func TestProcessStreamCancellationBeforeCommitRejectsToolCall(t *testing.T) {
 	}
 	if len(result.ToolResults) != 1 || result.ToolResults[0].Content != "Interrupted by user" {
 		t.Fatalf("tool results = %#v, want interrupted result", result.ToolResults)
+	}
+	if result.ToolCallsCommitted {
+		t.Fatal("cancelled terminal must not report committed tool calls")
 	}
 }
 

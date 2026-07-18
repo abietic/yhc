@@ -670,6 +670,7 @@ func canonicalQueryFixtures() []canonicalQueryFixture {
 		{name: "queue_safe_boundary", run: canonicalQueueTrace},
 		{name: "cancellation", run: canonicalCancellationTrace},
 		{name: "truncated_tool_call", run: canonicalTruncatedTrace},
+		{name: "max_turns", run: canonicalMaxTurnsTrace},
 		{name: "query_engine_entrypoint", run: canonicalQueryEngineEntrypointTrace},
 	}
 }
@@ -1285,6 +1286,56 @@ func canonicalTruncatedTrace(t *testing.T) canonicalTrace {
 	}
 	if !traceDiffContains(diffCanonicalTraces(trace, preH0), traceDiffToolOutcome) {
 		t.Fatal("P13.H0 difference was not categorized as a tool outcome")
+	}
+	return trace
+}
+
+func canonicalMaxTurnsTrace(t *testing.T) canonicalTrace {
+	recorder := newCanonicalQueryRecorder("max_turns", t.TempDir())
+	model := &canonicalScriptModel{responses: []canonicalModelResponse{{chunks: []*schema.Message{{
+		Role: schema.Assistant,
+		ToolCalls: []schema.ToolCall{{
+			ID:       "max-turn-call",
+			Type:     "function",
+			Function: schema.FunctionCall{Name: "Read", Arguments: `{"file_path":"/tmp/a"}`},
+		}},
+		ResponseMeta: &schema.ResponseMeta{FinishReason: "tool_calls"},
+	}}}}}
+	maxTurns := 1
+	params := QueryParams{
+		Messages:     []*schema.Message{{Role: schema.User, Content: "one turn only"}},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		ChatModel:    model,
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		Deps: &QueryDeps{
+			UUID:      func() string { return "max-turn-generated" },
+			CallModel: recorder.callModel,
+		},
+		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{
+			MainLoopModel: "primary-model",
+			Tools:         []*schema.ToolInfo{{Name: "Read"}},
+		}},
+		ToolExecutor: func(ctx context.Context, name, input string) (string, error) {
+			return recorder.observeToolExecution(
+				ctx,
+				name,
+				input,
+				func(context.Context, string, string) (string, error) {
+					return "read result", nil
+				},
+			)
+		},
+	}
+	terminal := Query(context.Background(), params, recorder.recordEvent)
+	trace := recorder.finish(terminal, &maxTurns)
+	if terminal.Reason != TerminalMaxTurns || terminal.TurnCount != 2 || model.callCount != 1 {
+		t.Fatalf(
+			"max-turn outcome reason=%q turn=%d requests=%d",
+			terminal.Reason,
+			terminal.TurnCount,
+			model.callCount,
+		)
 	}
 	return trace
 }
