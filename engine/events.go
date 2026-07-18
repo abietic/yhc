@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/permission"
 )
 
 // QueryEvent is the union type for all events yielded by the query loop.
@@ -72,6 +74,9 @@ type QueryEvent struct {
 	// For auto-mode classifier lifecycle/progress status.
 	ClassifierStatus *ClassifierStatusEvent
 
+	// For QueryEngine-owned Plan phase changes.
+	PlanStateTransition *PlanStateTransitionEvent
+
 	// For terminal (final event when the query loop ends)
 	TerminalInfo *Terminal
 }
@@ -97,12 +102,13 @@ const (
 	EventTaskLifecycle      QueryEventType = "task_lifecycle"
 	// Permission request/resolved events are emitted by the engine-owned
 	// interaction coordinator for every interactive entrypoint.
-	EventPermissionRequest  QueryEventType = "permission_request"
-	EventPermissionResolved QueryEventType = "permission_resolved"
-	EventTerminal           QueryEventType = "terminal"
-	EventHookStatus         QueryEventType = "hook_status"
-	EventHookResponse       QueryEventType = "hook_response"
-	EventClassifierStatus   QueryEventType = "classifier_status"
+	EventPermissionRequest   QueryEventType = "permission_request"
+	EventPermissionResolved  QueryEventType = "permission_resolved"
+	EventTerminal            QueryEventType = "terminal"
+	EventHookStatus          QueryEventType = "hook_status"
+	EventHookResponse        QueryEventType = "hook_response"
+	EventClassifierStatus    QueryEventType = "classifier_status"
+	EventPlanStateTransition QueryEventType = "plan_state_transition"
 )
 
 // RuntimeEventEnvelope identifies and orders an event independently of its
@@ -150,7 +156,7 @@ func (e QueryEvent) Family() RuntimeEventFamily {
 		return RuntimeFamilyAgent
 	case EventPermissionRequest, EventPermissionResolved:
 		return RuntimeFamilyInteractive
-	case EventCompactBoundary, EventMaxTurnsReached:
+	case EventCompactBoundary, EventMaxTurnsReached, EventPlanStateTransition:
 		return RuntimeFamilyPlanUsage
 	case EventTerminal, EventUserInterruption:
 		return RuntimeFamilyTerminal
@@ -164,11 +170,29 @@ func (e QueryEvent) Family() RuntimeEventFamily {
 // after the request context has been cancelled.
 func IsLosslessRuntimeEvent(eventType QueryEventType) bool {
 	switch eventType {
-	case EventAgentLifecycle, EventPermissionRequest, EventPermissionResolved, EventTerminal:
+	case EventAgentLifecycle,
+		EventPermissionRequest,
+		EventPermissionResolved,
+		EventPlanStateTransition,
+		EventTerminal:
 		return true
 	default:
 		return false
 	}
+}
+
+// PlanStateTransitionEvent is the structured, replayable projection of one
+// committed QueryEngine Plan-state transition.
+type PlanStateTransitionEvent struct {
+	FromPhase         PlanPhase
+	Phase             PlanPhase
+	PermissionMode    permission.Mode
+	PlanFileIdentity  string
+	ReturnMode        permission.Mode
+	ApprovalRequestID string
+	RequestID         string
+	Revision          uint64
+	Source            string
 }
 
 // IsCoalescibleRuntimeEvent reports high-frequency events that projections may

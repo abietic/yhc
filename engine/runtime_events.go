@@ -140,6 +140,8 @@ func runtimeEventCausationID(evt QueryEvent) string {
 		return evt.HookResponse.HookID
 	case evt.ToolUseSummary != nil:
 		return evt.ToolUseSummary.UUID
+	case evt.PlanStateTransition != nil:
+		return evt.PlanStateTransition.RequestID
 	case evt.TombstoneUUID != "":
 		return evt.TombstoneUUID
 	default:

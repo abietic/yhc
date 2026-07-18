@@ -69,9 +69,14 @@ type QueryDeps struct {
 // ToolExecutor executes a tool by name with the given JSON input and returns the result.
 type ToolExecutor func(ctx context.Context, toolName, jsonInput string) (string, error)
 
-// PermissionModeTransition updates the authoritative engine mode and the
-// current turn's snapshotted tool context together.
-type PermissionModeTransition func(toolCtx *ToolUseContext, mode permission.Mode)
+// PermissionModeTransition commits one successful Plan tool transition after
+// its canonical result is accepted. It returns a publication callback so the
+// structured state event follows the corresponding tool result.
+type PermissionModeTransition func(
+	toolCtx *ToolUseContext,
+	mode permission.Mode,
+	requestID string,
+) (*ToolUseContext, func(), error)
 
 // AgentPauseCheckpointFn blocks only at query/tool-round boundaries and emits
 // acknowledged steering transitions through the child query event stream.

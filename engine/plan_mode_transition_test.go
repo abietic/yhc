@@ -14,11 +14,28 @@ func TestPlanModeToolTransitionsCurrentAndFutureState(t *testing.T) {
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
 	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), PermissionMode: permission.ModeDefault})
+	turnID := "turn-plan-transition"
+	if _, err := eng.beginPlanTurn(turnID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { eng.endPlanTurn(turnID) })
 	toolCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeDefault}}
 	executed := 0
 	params := QueryParams{
-		ToolRegistry:             reg,
-		TransitionPermissionMode: eng.TransitionPermissionMode,
+		ToolRegistry: reg,
+		TransitionPermissionMode: func(
+			current *ToolUseContext,
+			mode permission.Mode,
+			requestID string,
+		) (*ToolUseContext, func(), error) {
+			return eng.transitionPermissionModeForTurn(
+				turnID,
+				nil,
+				current,
+				mode,
+				requestID,
+			)
+		},
 		CanUseTool: func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
 			return true, ""
 		},
@@ -33,7 +50,15 @@ func TestPlanModeToolTransitionsCurrentAndFutureState(t *testing.T) {
 		t.Fatal("EnterPlanMode did not return a context modifier")
 		return
 	}
-	toolCtx = enter.ContextModifier(toolCtx)
+	var publish func()
+	var err error
+	toolCtx, publish, err = enter.ContextModifier(toolCtx)
+	if err != nil {
+		t.Fatalf("commit EnterPlanMode: %v", err)
+	}
+	if publish != nil {
+		publish()
+	}
 	if !toolCtx.PlanMode || toolCtx.Options.PermissionMode != permission.ModePlan || eng.PermissionMode() != permission.ModePlan {
 		t.Fatalf("enter transition not synchronized: ctx=%+v options=%q engine=%q", toolCtx, toolCtx.Options.PermissionMode, eng.PermissionMode())
 	}
@@ -49,7 +74,13 @@ func TestPlanModeToolTransitionsCurrentAndFutureState(t *testing.T) {
 		t.Fatal("approved ExitPlanMode did not return a context modifier")
 		return
 	}
-	toolCtx = exit.ContextModifier(toolCtx)
+	toolCtx, publish, err = exit.ContextModifier(toolCtx)
+	if err != nil {
+		t.Fatalf("commit ExitPlanMode: %v", err)
+	}
+	if publish != nil {
+		publish()
+	}
 	if toolCtx.PlanMode || toolCtx.Options.PermissionMode != permission.ModeDefault || eng.PermissionMode() != permission.ModeDefault {
 		t.Fatalf("exit transition not synchronized: ctx=%+v options=%q engine=%q", toolCtx, toolCtx.Options.PermissionMode, eng.PermissionMode())
 	}
@@ -64,10 +95,27 @@ func TestDeniedExitPlanModeKeepsPlanMode(t *testing.T) {
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
 	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), PermissionMode: permission.ModePlan})
+	turnID := "turn-denied-exit"
+	if _, err := eng.beginPlanTurn(turnID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { eng.endPlanTurn(turnID) })
 	toolCtx := &ToolUseContext{PlanMode: true, Options: &ToolUseOptions{PermissionMode: permission.ModePlan}}
 	params := QueryParams{
-		ToolRegistry:             reg,
-		TransitionPermissionMode: eng.TransitionPermissionMode,
+		ToolRegistry: reg,
+		TransitionPermissionMode: func(
+			current *ToolUseContext,
+			mode permission.Mode,
+			requestID string,
+		) (*ToolUseContext, func(), error) {
+			return eng.transitionPermissionModeForTurn(
+				turnID,
+				nil,
+				current,
+				mode,
+				requestID,
+			)
+		},
 		CanUseTool: func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
 			return false, "denied"
 		},
@@ -132,9 +180,14 @@ func TestStreamingPlanModeTransitionsAffectSameQuery(t *testing.T) {
 		CanUseTool: func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
 			return true, ""
 		},
-		TransitionPermissionMode: func(ctx *ToolUseContext, next permission.Mode) {
+		TransitionPermissionMode: func(
+			ctx *ToolUseContext,
+			next permission.Mode,
+			_ string,
+		) (*ToolUseContext, func(), error) {
 			mode = next
 			applyPermissionModeToToolContext(ctx, next)
+			return ctx, nil, nil
 		},
 		ToolExecutor: func(_ context.Context, name, _ string) (string, error) {
 			executed = append(executed, name)

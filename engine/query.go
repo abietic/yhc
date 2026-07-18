@@ -673,6 +673,23 @@ func queryLoop(
 					if outcome == nil {
 						continue
 					}
+					var contextPublisher func()
+					if outcome.ContextModifier != nil {
+						updated, publish, transitionErr := outcome.ContextModifier(toolUseContext)
+						if transitionErr != nil {
+							failToolOutcomeTransition(
+								outcome,
+								transitionErr,
+							)
+						} else {
+							toolUseContext = updated
+							contextPublisher = publish
+							if toolUseContext != nil &&
+								queryTracking != nil {
+								toolUseContext.QueryTracking = queryTracking
+							}
+						}
+					}
 					for _, msg := range outcome.BeforeResults {
 						yield(QueryEvent{Type: EventAttachment, AttachmentMessage: msg})
 						toolResults = append(toolResults, msg)
@@ -688,14 +705,8 @@ func queryLoop(
 					if outcome.PreventContinuation {
 						shouldPreventContinuation = true
 					}
-					// Apply context modifier if present (serial tools only).
-					// Mirrors query.ts:1402-1407 newContext propagation.
-					if outcome.ContextModifier != nil && toolUseContext != nil {
-						toolUseContext = outcome.ContextModifier(toolUseContext)
-						// Preserve query tracking across context updates
-						if queryTracking != nil {
-							toolUseContext.QueryTracking = queryTracking
-						}
+					if contextPublisher != nil {
+						contextPublisher()
 					}
 				}
 				emitTaskLifecycleEvents(yield, params.TaskLifecycleDrainer)
@@ -987,9 +998,6 @@ func emitStreamingToolResult(yield func(QueryEvent), toolResults *[]*schema.Mess
 	if completed == nil {
 		return
 	}
-	if completed.ContextModifier != nil {
-		completed.ContextModifier()
-	}
 	for _, msg := range completed.BeforeMessages {
 		if msg == nil {
 			continue
@@ -1014,6 +1022,27 @@ func emitStreamingToolResult(yield func(QueryEvent), toolResults *[]*schema.Mess
 			*toolResults = append(*toolResults, msg)
 		}
 	}
+	if completed.ContextPublisher != nil {
+		completed.ContextPublisher()
+		completed.ContextPublisher = nil
+	}
+}
+
+func failToolOutcomeTransition(
+	outcome *toolExecutionOutcome,
+	err error,
+) {
+	if outcome == nil || err == nil {
+		return
+	}
+	if outcome.Result == nil {
+		outcome.Result = &schema.Message{Role: schema.Tool}
+	}
+	outcome.Result.Content = "tool state transition failed: " + err.Error()
+	if outcome.Result.Extra == nil {
+		outcome.Result.Extra = map[string]any{}
+	}
+	outcome.Result.Extra["is_error"] = true
 }
 
 func toEngineQueryEvent(evt execution.QueryEvent) QueryEvent {

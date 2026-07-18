@@ -97,6 +97,18 @@ func runCanonicalToolRound(
 		input.toolCalls,
 		execution.StreamingToolExecutorConfig{
 			Ctx: executionCtx,
+			IsInterrupted: func() bool {
+				if ctx.Err() != nil {
+					return true
+				}
+				if input.toolUseContext != nil &&
+					input.toolUseContext.AbortController != nil &&
+					input.toolUseContext.AbortController.Aborted() {
+					return true
+				}
+				return input.cancellationChain != nil &&
+					input.cancellationChain.RootContext().Err() != nil
+			},
 			PrepareForExecution: func(toolCall *schema.ToolCall) *schema.ToolCall {
 				return reserveRepeatedToolCall(toolCall, input.params.repeatedToolGuard)
 			},
@@ -160,23 +172,32 @@ func runCanonicalToolRound(
 				if outcome == nil {
 					return nil
 				}
-				if outcome.ContextModifier != nil {
-					toolContextMu.Lock()
-					result.toolUseContext = outcome.ContextModifier(
-						result.toolUseContext,
-					)
-					if result.toolUseContext != nil && input.queryTracking != nil {
-						result.toolUseContext.QueryTracking = input.queryTracking
-					}
-					toolContextMu.Unlock()
-				}
 				outcomesMu.Lock()
 				outcomeByID[toolCall.ID] = outcome
 				outcomesMu.Unlock()
-				return canonicalExecutionToolResult(
+				executionResult := canonicalExecutionToolResult(
 					toolCall,
 					outcome,
 				)
+				if outcome.ContextModifier != nil {
+					executionResult.ContextModifier = func() (func(), error) {
+						toolContextMu.Lock()
+						defer toolContextMu.Unlock()
+						updated, publish, transitionErr := outcome.ContextModifier(
+							result.toolUseContext,
+						)
+						if transitionErr != nil {
+							return nil, transitionErr
+						}
+						result.toolUseContext = updated
+						if result.toolUseContext != nil &&
+							input.queryTracking != nil {
+							result.toolUseContext.QueryTracking = input.queryTracking
+						}
+						return publish, nil
+					}
+				}
+				return executionResult
 			},
 		},
 	)
@@ -254,10 +275,13 @@ func canonicalToolInterruptBehavior(
 		return "block"
 	}
 	impl, ok := registry.Get(toolName)
-	if !ok || impl.InterruptBehavior != "cancel" {
+	if !ok {
 		return "block"
 	}
-	return "cancel"
+	if impl.IsPlanModeTransition || impl.InterruptBehavior == "cancel" {
+		return "cancel"
+	}
+	return "block"
 }
 
 func canonicalToolRoundContext(

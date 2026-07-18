@@ -24,7 +24,9 @@ type toolExecutionOutcome struct {
 	// ContextModifier optionally modifies the ToolUseContext after this tool
 	// completes. Only honored for tools that run serially (not concurrency-safe).
 	// Mirrors ToolResult.contextModifier from the reference.
-	ContextModifier func(*ToolUseContext) *ToolUseContext
+	ContextModifier func(
+		*ToolUseContext,
+	) (*ToolUseContext, func(), error)
 }
 
 func executeToolCall(
@@ -423,16 +425,24 @@ func executeToolCall(
 	if mode, ok := planModeTransition(toolName); ok {
 		var once sync.Once
 		var modified *ToolUseContext
-		outcome.ContextModifier = func(current *ToolUseContext) *ToolUseContext {
+		var publish func()
+		var transitionErr error
+		outcome.ContextModifier = func(
+			current *ToolUseContext,
+		) (*ToolUseContext, func(), error) {
 			once.Do(func() {
 				if params.TransitionPermissionMode != nil {
-					params.TransitionPermissionMode(current, mode)
+					modified, publish, transitionErr = params.TransitionPermissionMode(
+						current,
+						mode,
+						toolUseID,
+					)
 				} else {
 					applyPermissionModeToToolContext(current, mode)
+					modified = current
 				}
-				modified = current
 			})
-			return modified
+			return modified, publish, transitionErr
 		}
 	}
 	return outcome

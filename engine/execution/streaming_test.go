@@ -195,6 +195,74 @@ func TestExecuteCommittedToolCallsObservesPostCommitCancellation(
 	}
 }
 
+func TestExecuteCommittedToolCallsCancellationWinsNonCooperativeSuccessModifier(
+	t *testing.T,
+) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	results := make(chan []*ToolResult, 1)
+	var commits atomic.Int32
+	go func() {
+		results <- ExecuteCommittedToolCalls(
+			ctx,
+			[]*schema.ToolCall{
+				makeToolCall("transition", "EnterPlanMode", `{}`),
+			},
+			StreamingToolExecutorConfig{
+				Ctx: context.Background(),
+				GetInterruptBehavior: func(string) string {
+					return "cancel"
+				},
+				ExecuteWithContext: func(
+					_ context.Context,
+					call *schema.ToolCall,
+				) *ToolResult {
+					close(entered)
+					<-release
+					return &ToolResult{
+						ToolCallID: call.ID,
+						ToolName:   call.Function.Name,
+						Result:     "success after cancellation",
+						ContextModifier: func() (func(), error) {
+							commits.Add(1)
+							return func() {}, nil
+						},
+					}
+				},
+			},
+		)
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("non-cooperative tool did not start")
+	}
+	cancel()
+	close(release)
+
+	var completed []*ToolResult
+	select {
+	case completed = <-results:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled committed call did not settle")
+	}
+	if len(completed) != 1 ||
+		completed[0].Result != "Interrupted by user" ||
+		!completed[0].IsError {
+		t.Fatalf("cancellation winner result = %#v", completed)
+	}
+	if commits.Load() != 0 {
+		t.Fatalf("cancelled context modifier commits = %d", commits.Load())
+	}
+	if completed[0].ContextPublisher != nil {
+		t.Fatal("cancelled result retained a context publisher")
+	}
+}
+
 func TestStreamingToolExecutorAddAndComplete(t *testing.T) {
 	exec := NewStreamingToolExecutor()
 

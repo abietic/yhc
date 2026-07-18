@@ -130,6 +130,24 @@ func TestEnginePlanModeInitializesAndDrivesHeader(t *testing.T) {
 	}
 }
 
+func TestP170PlanStateEventProjectsWithoutSecondEngineMutation(t *testing.T) {
+	app := New(Config{Model: "test-model", Resumed: true})
+	app.permMode = permission.ModeDefault
+	app.handleEngineEvent(engine.QueryEvent{
+		Type: engine.EventPlanStateTransition,
+		PlanStateTransition: &engine.PlanStateTransitionEvent{
+			FromPhase:      engine.PlanPhaseInactive,
+			Phase:          engine.PlanPhaseActive,
+			PermissionMode: permission.ModePlan,
+			RequestID:      "enter",
+			Revision:       1,
+		},
+	})
+	if app.permMode != permission.ModePlan {
+		t.Fatalf("Plan event projection mode = %q", app.permMode)
+	}
+}
+
 func TestShiftTabIgnoredWhileQueryRunning(t *testing.T) {
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{CWD: t.TempDir(), PermissionMode: permission.ModeDefault})
 	app := New(Config{Engine: eng, Model: "test-model", Resumed: true})

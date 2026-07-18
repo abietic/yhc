@@ -119,6 +119,20 @@ type RuntimeToolSnapshot struct {
 	UpdatedAt       time.Time
 }
 
+// RuntimePlanSnapshot is the reducer-owned projection of the latest committed
+// Plan state. Replaying transition events reconstructs it without dispatch.
+type RuntimePlanSnapshot struct {
+	Phase             PlanPhase
+	PermissionMode    string
+	PlanFileIdentity  string
+	ReturnMode        string
+	ApprovalRequestID string
+	RequestID         string
+	Revision          uint64
+	Sequence          uint64
+	UpdatedAt         time.Time
+}
+
 // RuntimeAgentProgressSnapshot is the canonical bounded progress projection
 // used by future TUI selectors.
 type RuntimeAgentProgressSnapshot struct {
@@ -219,6 +233,7 @@ type RuntimeThreadSnapshot struct {
 	Tools               map[string]RuntimeToolSnapshot
 	ToolOrder           []string
 	PendingInteractions map[string]RuntimeInteractionSnapshot
+	Plan                *RuntimePlanSnapshot
 	LastTerminal        *RuntimeTerminalSnapshot
 }
 
@@ -332,7 +347,14 @@ func (s *RuntimeStateStore) Apply(evt QueryEvent) error {
 		s.threads[evt.ThreadID] = thread
 	}
 
-	if evt.Type == EventHookResponse && thread != nil {
+	if isExternalPlanStateTransition(evt) {
+		thread.ActiveTurnID = ""
+		thread.LiveMessage = nil
+		if thread.Status == "" || thread.Status == RuntimeThreadRunning {
+			thread.Status = RuntimeThreadCompleted
+			thread.CompletedAt = evt.Timestamp
+		}
+	} else if evt.Type == EventHookResponse && thread != nil {
 		// Background hook completion belongs to its launching turn but must not
 		// reopen a thread that has already reached a terminal state.
 	} else if isRuntimeAgentLaunchBoundary(evt) {
@@ -361,6 +383,7 @@ func (s *RuntimeStateStore) Apply(evt QueryEvent) error {
 	s.reduceMessageLocked(thread, evt)
 	s.reduceToolLocked(thread, evt)
 	s.reduceInteractionLocked(thread, evt)
+	s.reducePlanLocked(thread, evt)
 	s.reduceTerminalLocked(thread, evt)
 	s.reduceAgentLocked(thread, evt)
 	s.reduceTaskLocked(evt)
@@ -705,6 +728,16 @@ func validateRuntimeEventEnvelope(evt QueryEvent) error {
 		if evt.PermissionResolved == nil || strings.TrimSpace(evt.PermissionResolved.ToolUseID) == "" {
 			return fmt.Errorf("runtime state: permission resolution has no tool use ID")
 		}
+	case EventPlanStateTransition:
+		transition := evt.PlanStateTransition
+		if transition == nil ||
+			strings.TrimSpace(transition.RequestID) == "" ||
+			transition.Revision == 0 ||
+			transition.Phase == "" {
+			return fmt.Errorf(
+				"runtime state: Plan transition has incomplete identity",
+			)
+		}
 	case EventTerminal:
 		if evt.TerminalInfo == nil {
 			return fmt.Errorf("runtime state: terminal event has no terminal info")
@@ -736,11 +769,18 @@ func validateRuntimeTransition(thread *runtimeThreadState, evt QueryEvent) error
 	if evt.Sequence != wantSequence {
 		return fmt.Errorf("runtime state: thread %q sequence %d, want %d", evt.ThreadID, evt.Sequence, wantSequence)
 	}
-	if thread.ActiveTurnID != "" && thread.ActiveTurnID != evt.TurnID && !isRuntimeTerminalStatus(thread.Status) {
+	if thread.ActiveTurnID != "" &&
+		thread.ActiveTurnID != evt.TurnID &&
+		!isRuntimeTerminalStatus(thread.Status) &&
+		!isExternalPlanStateTransition(evt) {
 		return fmt.Errorf("runtime state: thread %q started turn %q while turn %q is %s", evt.ThreadID, evt.TurnID, thread.ActiveTurnID, thread.Status)
 	}
-	if thread.ActiveTurnID == evt.TurnID && isRuntimeTerminalStatus(thread.Status) &&
-		evt.Type != EventTerminal && evt.Type != EventPermissionResolved && evt.Type != EventHookResponse {
+	if thread.ActiveTurnID == evt.TurnID &&
+		isRuntimeTerminalStatus(thread.Status) &&
+		evt.Type != EventTerminal &&
+		evt.Type != EventPermissionResolved &&
+		evt.Type != EventHookResponse &&
+		!isExternalPlanStateTransition(evt) {
 		return fmt.Errorf("runtime state: event %q follows terminal state for turn %q", evt.Type, evt.TurnID)
 	}
 	if evt.Type == EventPermissionResolved {
@@ -794,6 +834,8 @@ func runtimeEventToolIdentity(evt QueryEvent) (string, string) {
 		return evt.PermissionRequest.ToolName, evt.PermissionRequest.ToolUseID
 	case evt.PermissionResolved != nil:
 		return "", evt.PermissionResolved.ToolUseID
+	case evt.PlanStateTransition != nil:
+		return "", evt.PlanStateTransition.RequestID
 	case evt.ClassifierStatus != nil:
 		return evt.ClassifierStatus.ToolName, evt.ClassifierStatus.ToolUseID
 	case evt.ToolResultMessage != nil:
@@ -811,6 +853,14 @@ func runtimeEventSummary(evt QueryEvent) string {
 		return evt.PermissionRequest.Message
 	case evt.PermissionResolved != nil:
 		return firstNonEmptyString(evt.PermissionResolved.Message, evt.PermissionResolved.Decision)
+	case evt.PlanStateTransition != nil:
+		return fmt.Sprintf(
+			"%s -> %s (%s, revision %d)",
+			evt.PlanStateTransition.FromPhase,
+			evt.PlanStateTransition.Phase,
+			evt.PlanStateTransition.PermissionMode,
+			evt.PlanStateTransition.Revision,
+		)
 	case evt.ToolProgress != nil:
 		return evt.ToolProgress.Content
 	case evt.TaskProgress != nil:
@@ -1074,6 +1124,34 @@ func (s *RuntimeStateStore) reduceInteractionLocked(thread *runtimeThreadState, 
 			thread.Status = RuntimeThreadRunning
 		}
 	}
+}
+
+func (s *RuntimeStateStore) reducePlanLocked(
+	thread *runtimeThreadState,
+	evt QueryEvent,
+) {
+	if evt.Type != EventPlanStateTransition ||
+		evt.PlanStateTransition == nil {
+		return
+	}
+	transition := evt.PlanStateTransition
+	thread.Plan = &RuntimePlanSnapshot{
+		Phase:             transition.Phase,
+		PermissionMode:    string(transition.PermissionMode),
+		PlanFileIdentity:  transition.PlanFileIdentity,
+		ReturnMode:        string(transition.ReturnMode),
+		ApprovalRequestID: transition.ApprovalRequestID,
+		RequestID:         transition.RequestID,
+		Revision:          transition.Revision,
+		Sequence:          evt.Sequence,
+		UpdatedAt:         evt.Timestamp,
+	}
+}
+
+func isExternalPlanStateTransition(evt QueryEvent) bool {
+	return evt.Type == EventPlanStateTransition &&
+		evt.PlanStateTransition != nil &&
+		evt.PlanStateTransition.Source == string(planTransitionExternal)
 }
 
 func (s *RuntimeStateStore) reduceTerminalLocked(thread *runtimeThreadState, evt QueryEvent) {
@@ -1372,6 +1450,10 @@ func cloneRuntimeThreadSnapshot(in RuntimeThreadSnapshot) RuntimeThreadSnapshot 
 	if in.LastTerminal != nil {
 		terminal := *in.LastTerminal
 		out.LastTerminal = &terminal
+	}
+	if in.Plan != nil {
+		plan := *in.Plan
+		out.Plan = &plan
 	}
 	return out
 }

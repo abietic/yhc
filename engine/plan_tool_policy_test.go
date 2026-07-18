@@ -73,6 +73,7 @@ func TestP17H0ModelVisiblePlanPolicyIsDeterministicAndFailClosed(
 	}
 
 	eng.config.PermissionMode = permission.ModePlan
+	eng.planState = PlanState{Phase: PlanPhaseActive}
 	wantActive := []string{
 		"AskUserQuestion",
 		"Edit",
@@ -107,6 +108,7 @@ func TestP17H0ModelVisiblePlanPolicyIsDeterministicAndFailClosed(
 				{Name: "ExitPlanMode"},
 			},
 		},
+		planState: PlanState{Phase: PlanPhaseActive},
 	}
 	if got := poolToolNames(noRegistry.modelVisibleTools()); !reflect.DeepEqual(
 		got,

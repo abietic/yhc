@@ -1601,6 +1601,11 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			a.trackToolComplete(toolCallID, ToolSuccess)
 		}
 
+	case engine.EventPlanStateTransition:
+		if evt.PlanStateTransition != nil {
+			a.permMode = evt.PlanStateTransition.PermissionMode
+		}
+
 	case engine.EventToolProgress:
 		// Show streaming progress on running tools (e.g., Bash stdout)
 		if evt.ToolProgress != nil && !evt.ToolProgress.IsFinal {
@@ -3468,10 +3473,15 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			}
 			if result.Action == commands.ActionPlanMode {
 				enable, _ := result.Data["enable"].(bool)
+				targetMode := permission.ModeDefault
 				if enable {
-					a.setPermissionMode(permission.ModePlan)
-				} else {
-					a.setPermissionMode(permission.ModeDefault)
+					targetMode = permission.ModePlan
+				}
+				if err := a.setPermissionMode(targetMode); err != nil {
+					a.chat.AppendSystem(
+						"mode change failed: " + err.Error(),
+					)
+					return nil
 				}
 				if result.Output != "" {
 					a.chat.AppendSystem(result.Output)
@@ -4135,9 +4145,15 @@ func (a *App) togglePlanMode() {
 		a.showBypassConfirm()
 		return
 	case permission.ModeBypassPermissions:
-		a.setPermissionMode(permission.ModeDefault)
+		if err := a.setPermissionMode(permission.ModeDefault); err != nil {
+			a.chat.AppendSystem("mode change failed: " + err.Error())
+			return
+		}
 	default:
-		a.setPermissionMode(permission.ModePlan)
+		if err := a.setPermissionMode(permission.ModePlan); err != nil {
+			a.chat.AppendSystem("mode change failed: " + err.Error())
+			return
+		}
 	}
 	switch a.permissionMode() {
 	case permission.ModePlan:
@@ -4151,7 +4167,9 @@ func (a *App) togglePlanMode() {
 
 func (a *App) applyModeString(mode string) {
 	mode = strings.TrimSpace(mode)
-	a.setPermissionMode(permission.Mode(mode))
+	if err := a.setPermissionMode(permission.Mode(mode)); err != nil {
+		a.chat.AppendSystem("mode change failed: " + err.Error())
+	}
 }
 
 func (a *App) permissionMode() permission.Mode {
@@ -4161,11 +4179,14 @@ func (a *App) permissionMode() permission.Mode {
 	return a.permMode
 }
 
-func (a *App) setPermissionMode(mode permission.Mode) {
-	a.permMode = mode
+func (a *App) setPermissionMode(mode permission.Mode) error {
 	if a.engine != nil {
-		a.engine.SetPermissionMode(mode)
+		if err := a.engine.SetPermissionMode(mode); err != nil {
+			return err
+		}
 	}
+	a.permMode = mode
+	return nil
 }
 
 func (a *App) cwd() string {

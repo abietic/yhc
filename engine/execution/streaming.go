@@ -31,6 +31,11 @@ type StreamingToolExecutorConfig struct {
 	// Ctx is the parent context for tool execution. Required for sibling
 	// cancellation to propagate. If nil, context.Background() is used.
 	Ctx context.Context
+	// IsInterrupted is evaluated under the scheduler lock when selecting the
+	// winning result. Cancel-behavior tools receive a synthetic interruption
+	// even when a non-cooperative executor returns success before the
+	// cancellation callback acquires that lock. If nil, Ctx.Err is used.
+	IsInterrupted func() bool
 }
 
 // StreamingToolExecutor tracks tool_use blocks observed during streaming. It
@@ -54,6 +59,7 @@ type StreamingToolExecutor struct {
 	// getInterruptBehavior returns "cancel" or "block" for a tool.
 	// "block" tools complete naturally on interrupt; "cancel" tools get synthesized.
 	getInterruptBehavior func(toolName string) string
+	isInterrupted        func() bool
 	// siblingCtx is cancelled when a Bash sibling errors. All executing tools
 	// share this context so they can detect sibling cancellation.
 	siblingCtx    context.Context
@@ -101,7 +107,8 @@ type ToolResult struct {
 	BeforeMessages      []*schema.Message
 	AfterMessages       []*schema.Message
 	PreventContinuation bool
-	ContextModifier     func()
+	ContextModifier     func() (func(), error)
+	ContextPublisher    func()
 }
 
 // NewStreamingToolExecutor creates a new executor.
@@ -118,6 +125,12 @@ func NewStreamingToolExecutor(configs ...StreamingToolExecutorConfig) *Streaming
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
+	isInterrupted := cfg.IsInterrupted
+	if isInterrupted == nil {
+		isInterrupted = func() bool {
+			return parentCtx.Err() != nil
+		}
+	}
 	siblingCtx, siblingCancel := context.WithCancel(parentCtx)
 	exec := &StreamingToolExecutor{
 		tools:                make([]*trackedTool, 0),
@@ -128,6 +141,7 @@ func NewStreamingToolExecutor(configs ...StreamingToolExecutorConfig) *Streaming
 		isSafe:               cfg.IsConcurrencySafe,
 		maxConcurrency:       maxConcurrency,
 		getInterruptBehavior: cfg.GetInterruptBehavior,
+		isInterrupted:        isInterrupted,
 		siblingCtx:           siblingCtx,
 		siblingCancel:        siblingCancel,
 	}
@@ -149,6 +163,11 @@ func ExecuteCommittedToolCalls(
 	}
 	if config.Ctx == nil {
 		config.Ctx = ctx
+	}
+	if config.IsInterrupted == nil {
+		config.IsInterrupted = func() bool {
+			return ctx.Err() != nil
+		}
 	}
 	executor := NewStreamingToolExecutor(config)
 	for _, toolCall := range toolCalls {
@@ -593,7 +612,18 @@ func (e *StreamingToolExecutor) finish(toolID string, result *ToolResult) {
 		e.cond.Broadcast()
 		return
 	}
+	if e.isInterrupted != nil && e.isInterrupted() {
+		// Observe cancellation while holding the same scheduler lock used by
+		// finish and the async interrupt callback. This makes cancellation the
+		// deterministic winner for cancel-behavior tools even when a
+		// non-cooperative executor returns success after ctx.Done().
+		e.interruptRemainingLocked()
+		if tracked.Result != nil {
+			return
+		}
+	}
 	tracked.Result = normalizeToolResult(toolID, tracked.ToolCall, result)
+	commitToolResultContextModifier(tracked.Result)
 	tracked.Status = toolStatusCompleted
 	tracked.cancelFunc = nil // context already cancelled in goroutine
 	// Sibling abort on Bash error: cancel queued siblings and signal executing
@@ -607,6 +637,33 @@ func (e *StreamingToolExecutor) finish(toolID string, result *ToolResult) {
 	}
 	e.cond.Broadcast()
 	e.startRunnableLocked(false)
+}
+
+func commitToolResultContextModifier(result *ToolResult) {
+	if result == nil || result.ContextModifier == nil {
+		return
+	}
+	publish, err := result.ContextModifier()
+	result.ContextModifier = nil
+	if err == nil {
+		result.ContextPublisher = publish
+		return
+	}
+	result.ContextPublisher = nil
+	result.IsError = true
+	result.Result = "tool state transition failed: " + err.Error()
+	if result.Message == nil {
+		result.Message = &schema.Message{
+			Role:       schema.Tool,
+			ToolCallID: result.ToolCallID,
+			ToolName:   result.ToolName,
+		}
+	}
+	result.Message.Content = result.Result
+	if result.Message.Extra == nil {
+		result.Message.Extra = map[string]any{}
+	}
+	result.Message.Extra["is_error"] = true
 }
 
 func normalizeToolResult(toolID string, toolCall *schema.ToolCall, result *ToolResult) *ToolResult {

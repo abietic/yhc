@@ -235,6 +235,9 @@ func runCanonicalModelRound(
 		if !input.deferToolExecution {
 			result.streamingExecutor = execution.NewStreamingToolExecutor(
 				execution.StreamingToolExecutorConfig{
+					IsInterrupted: func() bool {
+						return modelCtx.Err() != nil
+					},
 					PrepareForExecution: func(toolCall *schema.ToolCall) *schema.ToolCall {
 						return reserveRepeatedToolCall(toolCall, input.params.repeatedToolGuard)
 					},
@@ -277,17 +280,22 @@ func runCanonicalModelRound(
 						if outcome == nil {
 							return nil
 						}
-						if outcome.ContextModifier != nil {
-							result.toolUseContext = outcome.ContextModifier(result.toolUseContext)
-						}
 						toolResult := &execution.ToolResult{
 							BeforeMessages:      append([]*schema.Message(nil), outcome.BeforeResults...),
 							AfterMessages:       append([]*schema.Message(nil), outcome.AfterResults...),
 							PreventContinuation: outcome.PreventContinuation,
-							ContextModifier: func() {
+							ContextModifier: func() (func(), error) {
 								if outcome.ContextModifier != nil {
-									result.toolUseContext = outcome.ContextModifier(result.toolUseContext)
+									updated, publish, err := outcome.ContextModifier(
+										result.toolUseContext,
+									)
+									if err != nil {
+										return nil, err
+									}
+									result.toolUseContext = updated
+									return publish, nil
 								}
+								return nil, nil
 							},
 						}
 						if outcome.Result != nil {
@@ -305,6 +313,12 @@ func runCanonicalModelRound(
 					},
 					IsConcurrencySafe: func(toolCall *schema.ToolCall) bool {
 						return isToolConcurrencySafe(toolCall, input.params.ToolRegistry)
+					},
+					GetInterruptBehavior: func(toolName string) string {
+						return canonicalToolInterruptBehavior(
+							input.params.ToolRegistry,
+							toolName,
+						)
 					},
 				},
 			)

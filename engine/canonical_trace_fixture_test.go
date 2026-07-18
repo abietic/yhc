@@ -976,11 +976,16 @@ func canonicalPermissionHookTrace(t *testing.T) canonicalTrace {
 		ToolRegistry:   registry,
 		HookExecutor:   hookExecutor,
 		ToolUseContext: toolContext,
-		TransitionPermissionMode: func(current *ToolUseContext, next permission.Mode) {
+		TransitionPermissionMode: func(
+			current *ToolUseContext,
+			next permission.Mode,
+			_ string,
+		) (*ToolUseContext, func(), error) {
 			recorder.setToolFlags("enter-plan", func(flags *canonicalToolFlags) {
 				flags.contextModified = true
 			})
 			applyPermissionModeToToolContext(current, next)
+			return current, nil, nil
 		},
 		CanUseTool: func(_ context.Context, name string, _ map[string]any, _ *ToolUseContext) (bool, string) {
 			if name == "DeniedTool" {

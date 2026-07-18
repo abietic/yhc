@@ -406,10 +406,13 @@ func plainREPLHandleAction(ctx context.Context, eng *engine.QueryEngine, result 
 		return "prompt"
 	case commands.ActionPlanMode:
 		enable, _ := result.Data["enable"].(bool)
+		targetMode := permission.ModeDefault
 		if enable {
-			eng.SetPermissionMode("plan")
-		} else {
-			eng.SetPermissionMode("default")
+			targetMode = permission.ModePlan
+		}
+		if err := eng.SetPermissionMode(targetMode); err != nil {
+			fmt.Printf("Mode change failed: %v\n", err)
+			return ""
 		}
 		if desc, ok := result.Data["description"].(string); ok && desc != "" {
 			result.Output = desc
@@ -429,7 +432,12 @@ func plainREPLHandleAction(ctx context.Context, eng *engine.QueryEngine, result 
 		}
 	case commands.ActionChangeMode:
 		if mode, ok := result.Data["mode"].(string); ok {
-			eng.SetPermissionMode(permission.Mode(mode))
+			if err := eng.SetPermissionMode(
+				permission.Mode(mode),
+			); err != nil {
+				fmt.Printf("Mode change failed: %v\n", err)
+				return ""
+			}
 			fmt.Printf("Permission mode: %s\n", mode)
 		}
 	case commands.ActionClear:

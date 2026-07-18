@@ -37,6 +37,9 @@ import (
 type QueryEngine struct {
 	config                      QueryEngineConfig
 	mu                          sync.Mutex
+	planMu                      sync.Mutex
+	planState                   PlanState
+	planActiveTurnID            string
 	messages                    []*schema.Message
 	totalUsage                  *schema.TokenUsage
 	abortController             *AbortController
@@ -238,6 +241,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		permissionRegistry:      permissionRegistry,
 		permissionEngineID:      generateUUID(),
 		permissionRootSessionID: config.RootSessionID,
+		planState:               initialPlanState(config),
 		resultStorage:           storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
 		appStateTasks:           NewAppStateTaskStore(),
 		runtimeState:            runtimeState,
@@ -501,7 +505,14 @@ func (e *QueryEngine) submitMessage(
 		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionChangeMode {
 			if data := processed.CommandResult.Data; data != nil {
 				if newMode, ok := data["mode"].(string); ok && newMode != "" {
-					e.SetPermissionMode(permission.Mode(newMode))
+					if err := e.SetPermissionMode(
+						permission.Mode(newMode),
+					); err != nil {
+						processed.CommandResult.Output = fmt.Sprintf(
+							"Mode change failed: %v",
+							err,
+						)
+					}
 				}
 			}
 		}
@@ -603,6 +614,23 @@ func (e *QueryEngine) submitMessage(
 	// Use the processed prompt (with overrides stripped).
 	prompt = processed.Prompt
 
+	planTurn, planTurnErr := e.beginPlanTurn(turnID)
+	if planTurnErr != nil {
+		terminal := Terminal{
+			Reason: TerminalModelError,
+			Err:    planTurnErr,
+		}
+		go func() {
+			defer close(events)
+			defer emitter.Close()
+			emitter.Emit(QueryEvent{
+				Type:         EventTerminal,
+				TerminalInfo: &terminal,
+			})
+		}()
+		return events, terminal
+	}
+
 	e.mu.Lock()
 	baseMessages := append([]*schema.Message(nil), e.messages...)
 	turnAbortController := newAbortControllerFromContext(ctx)
@@ -612,6 +640,7 @@ func (e *QueryEngine) submitMessage(
 	go func() {
 		defer close(events)
 		defer emitter.Close()
+		defer e.endPlanTurn(turnID)
 		queryCtx := hooks.WithHookTurnID(ctx, turnID)
 		queryCtx = hooks.WithHookStatusEmitter(queryCtx, func(hookCommand, statusMessage, phase string) {
 			emitter.Emit(QueryEvent{
@@ -700,14 +729,14 @@ func (e *QueryEngine) submitMessage(
 			AgentID:   e.config.AgentID,
 			SessionID: e.config.SessionID,
 			ThreadID:  e.config.ThreadID,
-			PlanMode:  e.config.PermissionMode == permission.ModePlan,
+			PlanMode:  planTurn.State.Phase == PlanPhaseActive,
 			Options: &ToolUseOptions{
 				Tools:              e.modelVisibleTools(),
 				MainLoopModel:      e.config.Model,
-				PermissionMode:     e.config.PermissionMode,
+				PermissionMode:     planTurn.Mode,
 				AppendSystemPrompt: e.config.AppendSystemPrompt,
 				RefreshTools:       e.modelVisibleTools,
-				PlanFilePath:       tools.GetPlanFilePath(e.config.SessionID, e.config.AgentID),
+				PlanFilePath:       planTurn.State.PlanFileIdentity,
 				MaxBudgetUSD: func(v float64) *float64 {
 					if v <= 0 {
 						return nil
@@ -732,30 +761,42 @@ func (e *QueryEngine) submitMessage(
 		}
 
 		params := QueryParams{
-			Messages:                 baseMessages,
-			SystemPrompt:             systemPrompt,
-			SessionID:                e.config.SessionID,
-			UserContext:              userContext,
-			SystemContext:            systemContext,
-			CanUseTool:               e.wrappedCanUseTool,
-			RepeatedToolCallPrompt:   e.config.RepeatedToolCallPrompt,
-			ToolUseContext:           toolCtx,
-			FallbackModel:            e.config.FallbackModel,
-			QuerySource:              querySource,
-			MaxTurns:                 &maxTurns,
-			TaskBudget:               e.config.TaskBudget,
-			TokenBudgetTracker:       e.config.TokenBudgetTracker,
-			ChatModel:                e.config.ChatModel,
-			SummaryModel:             e.config.SummaryModel,
-			EmitToolUseSummaries:     e.config.EmitToolUseSummaries,
-			QueueManager:             e.config.QueueManager,
-			ToolRegistry:             e.toolRegistry,
-			ToolExecutor:             e.toolExecutor,
-			TransitionPermissionMode: e.TransitionPermissionMode,
-			HookExecutor:             e.config.HookExecutor,
-			ResultStorage:            e.resultStorage,
-			MemoryStore:              e.memoryStore,
-			SkillRegistry:            e.skillRegistry,
+			Messages:               baseMessages,
+			SystemPrompt:           systemPrompt,
+			SessionID:              e.config.SessionID,
+			UserContext:            userContext,
+			SystemContext:          systemContext,
+			CanUseTool:             e.wrappedCanUseTool,
+			RepeatedToolCallPrompt: e.config.RepeatedToolCallPrompt,
+			ToolUseContext:         toolCtx,
+			FallbackModel:          e.config.FallbackModel,
+			QuerySource:            querySource,
+			MaxTurns:               &maxTurns,
+			TaskBudget:             e.config.TaskBudget,
+			TokenBudgetTracker:     e.config.TokenBudgetTracker,
+			ChatModel:              e.config.ChatModel,
+			SummaryModel:           e.config.SummaryModel,
+			EmitToolUseSummaries:   e.config.EmitToolUseSummaries,
+			QueueManager:           e.config.QueueManager,
+			ToolRegistry:           e.toolRegistry,
+			ToolExecutor:           e.toolExecutor,
+			TransitionPermissionMode: func(
+				current *ToolUseContext,
+				mode permission.Mode,
+				requestID string,
+			) (*ToolUseContext, func(), error) {
+				return e.transitionPermissionModeForTurn(
+					turnID,
+					emitter.Emit,
+					current,
+					mode,
+					requestID,
+				)
+			},
+			HookExecutor:  e.config.HookExecutor,
+			ResultStorage: e.resultStorage,
+			MemoryStore:   e.memoryStore,
+			SkillRegistry: e.skillRegistry,
 			AgentPendingMessageDrainer: func(agentID string) []tools.MessagePayload {
 				if e.agentRunner == nil || agentID == "" {
 					return nil
@@ -1176,23 +1217,6 @@ func (e *QueryEngine) PermissionMode() permission.Mode {
 	return e.config.PermissionMode
 }
 
-// SetPermissionMode updates the engine's current permission mode.
-func (e *QueryEngine) SetPermissionMode(mode permission.Mode) {
-	e.mu.Lock()
-	e.config.PermissionMode = mode
-	if e.subagentExecutor != nil {
-		e.subagentExecutor.PermissionMode = mode
-	}
-	e.mu.Unlock()
-	_ = e.persistSessionCheckpoint("")
-}
-
-// TransitionPermissionMode updates future turns and the active turn together.
-func (e *QueryEngine) TransitionPermissionMode(toolCtx *ToolUseContext, mode permission.Mode) {
-	applyPermissionModeToToolContext(toolCtx, mode)
-	e.SetPermissionMode(mode)
-}
-
 func applyPermissionModeToToolContext(toolCtx *ToolUseContext, mode permission.Mode) {
 	if toolCtx == nil {
 		return
@@ -1289,7 +1313,7 @@ func (e *QueryEngine) permissionRulesSnapshot() *permission.RulesEngine {
 // supplied to the model. The projection is intentionally recomputed only at
 // query/turn boundaries through ToolUseOptions.RefreshTools.
 func (e *QueryEngine) modelVisibleTools() []*schema.ToolInfo {
-	active := e.PermissionMode() == permission.ModePlan
+	active := e.PlanState().Phase == PlanPhaseActive
 	if e.toolRegistry == nil {
 		return filterPlanModelVisibleTools(
 			append([]*schema.ToolInfo(nil), e.config.Tools...),
@@ -1707,13 +1731,13 @@ func (e *QueryEngine) permissionGrantEvaluator(
 // activePermissionMode returns the effective permission mode, preferring
 // the ToolUseContext options over the engine config default.
 func (e *QueryEngine) activePermissionMode(toolCtx *ToolUseContext) permission.Mode {
+	if e.PlanState().Phase == PlanPhaseActive {
+		return permission.ModePlan
+	}
 	if toolCtx != nil && toolCtx.Options != nil && toolCtx.Options.PermissionMode != "" {
 		return toolCtx.Options.PermissionMode
 	}
-	if e.config.PermissionMode != "" {
-		return e.config.PermissionMode
-	}
-	return permission.ModeDefault
+	return e.PermissionMode()
 }
 
 func sdkCompatToolName(name string) string {
@@ -2096,6 +2120,16 @@ func (e *QueryEngine) resumeSession(ctx context.Context, sessionID string) (*ses
 }
 
 func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session.ResumeOptions) (*session.ResumedSession, error) {
+	e.planMu.Lock()
+	defer e.planMu.Unlock()
+	if e.planActiveTurnID != "" {
+		return nil, fmt.Errorf(
+			"%w: turn %s owns the boundary",
+			ErrPlanTransitionInFlight,
+			e.planActiveTurnID,
+		)
+	}
+
 	resumed, err := session.ResumeSession(ctx, opts)
 	if err != nil {
 		return nil, err
@@ -2192,6 +2226,8 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 		_ = e.transcript.Close()
 	}
 	e.transcript = recorder
+	e.planState = initialPlanState(e.config)
+	e.planActiveTurnID = ""
 	e.mu.Unlock()
 	e.rebindPermissionRuntime(restoreContext.cwd, resumed.SessionID)
 	e.rebindLongSessionServices()

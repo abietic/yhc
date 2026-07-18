@@ -620,7 +620,11 @@ func (a *Agent) SetSessionMode(ctx context.Context, p acpsdk.SetSessionModeReque
 		return acpsdk.SetSessionModeResponse{}, fmt.Errorf("session not found: %s", p.SessionId)
 	}
 
-	sess.Engine.SetPermissionMode(permission.Mode(p.ModeId))
+	if err := sess.Engine.SetPermissionMode(
+		permission.Mode(p.ModeId),
+	); err != nil {
+		return acpsdk.SetSessionModeResponse{}, err
+	}
 	return acpsdk.SetSessionModeResponse{}, nil
 }
 
