@@ -90,18 +90,21 @@ func executeToolCall(
 				}
 			}
 
-			// Plan-mode filtering: block non-read-only tools when in plan mode.
-			// Allow Write/Edit to the plan file path (~/.claude/plans/) so the
-			// model can create and modify its plan during planning.
-			// Mirrors TS enterPlanMode tool filtering behavior.
-			if toolCtx != nil && toolCtx.PlanMode && !impl.IsReadOnly && !impl.IsPlanModeTransition {
-				if !isPlanFileWrite(toolName, input) {
-					return &toolExecutionOutcome{
-						Result: newToolResultMessage(toolCall,
-							fmt.Sprintf("tool %s is not available in plan mode (it modifies state). Use ExitPlanMode first, then retry.", toolName), true),
-					}
-				}
-			}
+		}
+	}
+	planDecision := evaluateToolContextPlanPolicy(
+		toolCtx,
+		params.ToolRegistry,
+		canonicalToolName,
+		input,
+	)
+	if !planDecision.Allowed {
+		return &toolExecutionOutcome{
+			Result: newToolResultMessage(
+				toolCall,
+				planDecision.Reason,
+				true,
+			),
 		}
 	}
 
@@ -220,6 +223,20 @@ func executeToolCall(
 			}
 		}
 	}
+	planDecision = evaluateToolContextPlanPolicy(
+		toolCtx,
+		params.ToolRegistry,
+		canonicalToolName,
+		currentInput,
+	)
+	if !planDecision.Allowed {
+		outcome.Result = newToolResultMessage(
+			toolCall,
+			planDecision.Reason,
+			true,
+		)
+		return outcome
+	}
 
 	if params.CanUseTool != nil {
 		// If hook says "allow", we still check rule-based deny but skip
@@ -280,6 +297,20 @@ func executeToolCall(
 			currentInput = cloneInputMap(permResult.UpdatedInput)
 			inputChanged = true
 		}
+	}
+	planDecision = evaluateToolContextPlanPolicy(
+		toolCtx,
+		params.ToolRegistry,
+		canonicalToolName,
+		currentInput,
+	)
+	if !planDecision.Allowed {
+		outcome.Result = newToolResultMessage(
+			toolCall,
+			planDecision.Reason,
+			true,
+		)
+		return outcome
 	}
 
 	jsonInput := originalJSON
@@ -732,19 +763,4 @@ func maybeRecordFileState(toolName string, input map[string]any, toolCtx *ToolUs
 	}
 
 	_ = deps.Transcript.RecordFileHistorySnapshot(snapshot)
-}
-
-// isPlanFileWrite returns true if the tool call is a Write or Edit targeting
-// a file in the plans directory (~/.claude/plans/). These are allowed in plan
-// mode so the agent can write its plan file.
-func isPlanFileWrite(toolName string, input map[string]any) bool {
-	if toolName != "Write" && toolName != "Edit" {
-		return false
-	}
-	filePath, _ := input["file_path"].(string)
-	if filePath == "" {
-		return false
-	}
-	plansDir := tools.GetPlansDirPath()
-	return strings.HasPrefix(filePath, plansDir)
 }

@@ -149,7 +149,9 @@ func TestPersistentMemoryPathsUseEngineOwnedPermissionFastPath(t *testing.T) {
 	allowed, reason := eng.wrappedCanUseTool(context.Background(), "Write", map[string]any{"file_path": teamPath}, &ToolUseContext{
 		Options: &ToolUseOptions{PermissionMode: permission.ModePlan},
 	})
-	if allowed || reason != "prompted" || prompts != 1 {
+	if allowed ||
+		!strings.Contains(reason, "exact session plan file") ||
+		prompts != 0 {
 		t.Fatalf("plan-mode memory write allowed=%v reason=%q prompts=%d", allowed, reason, prompts)
 	}
 }

@@ -11,6 +11,8 @@ import (
 )
 
 func TestGetPlanFilePath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	plansDir := GetPlansDirPath()
 
 	got := GetPlanFilePath("test-session", "")
@@ -23,6 +25,9 @@ func TestGetPlanFilePath(t *testing.T) {
 	wantAgent := filepath.Join(plansDir, "test-session-agent-agent-1.md")
 	if gotAgent != wantAgent {
 		t.Errorf("GetPlanFilePath with agent = %q, want %q", gotAgent, wantAgent)
+	}
+	if _, err := os.Stat(plansDir); !os.IsNotExist(err) {
+		t.Fatalf("GetPlanFilePath created plans directory: %v", err)
 	}
 }
 
@@ -134,8 +139,12 @@ func TestExitPlanModeWithAllowedPrompts(t *testing.T) {
 		t.Fatal(err)
 		return
 	}
-	if !strings.Contains(result, "Granted Permissions") {
-		t.Errorf("result should contain granted permissions section, got %q", result)
+	if strings.Contains(result, "Granted Permissions") {
+		t.Errorf("result must not claim semantic prompts were granted: %q", result)
+	}
+	if !strings.Contains(result, "Requested Implementation Capabilities (not granted)") ||
+		!strings.Contains(result, "do not grant runtime permission") {
+		t.Errorf("result should explain non-authoritative prompts, got %q", result)
 	}
 	if !strings.Contains(result, "run tests") {
 		t.Errorf("result should contain the allowed prompt")

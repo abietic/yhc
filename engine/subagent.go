@@ -284,17 +284,22 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	if maxTurns == 0 {
 		maxTurns = e.defaultMaxTurns(opts.SubagentType)
 	}
+	permMode := e.resolvePermissionMode(opts)
 
 	// Build scoped tool list.
 	scopedTools := e.buildScopedTools(opts.AllowedTools, opts.SubagentType)
 	childRules, _ := permission.LoadPermissionRules(cwd)
 	childRules = append(childRules, toolSelectionDenyRules(e.ToolRegistry, e.ToolSelection)...)
-	promptTools := assembleModelVisibleTools(
+	promptTools := filterPlanModelVisibleTools(
+		assembleModelVisibleTools(
+			e.ToolRegistry,
+			scopedTools,
+			e.ToolSelection,
+			e.SimpleTools,
+			permission.NewRulesEngine(childRules),
+		),
+		permMode == permission.ModePlan,
 		e.ToolRegistry,
-		scopedTools,
-		e.ToolSelection,
-		e.SimpleTools,
-		permission.NewRulesEngine(childRules),
 	)
 
 	// Build system prompt for the sub-agent.
@@ -303,8 +308,6 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	// Create isolated queue and hooks for the sub-agent.
 	queueMgr := queue.NewManager()
 	hookExec := hooks.NewExecutor()
-
-	permMode := e.resolvePermissionMode(opts)
 
 	// Wire the parent's CanUseTool so permission denials propagate back.
 	var canUseTool CanUseToolFn

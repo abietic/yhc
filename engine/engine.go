@@ -707,6 +707,7 @@ func (e *QueryEngine) submitMessage(
 				PermissionMode:     e.config.PermissionMode,
 				AppendSystemPrompt: e.config.AppendSystemPrompt,
 				RefreshTools:       e.modelVisibleTools,
+				PlanFilePath:       tools.GetPlanFilePath(e.config.SessionID, e.config.AgentID),
 				MaxBudgetUSD: func(v float64) *float64 {
 					if v <= 0 {
 						return nil
@@ -1288,16 +1289,22 @@ func (e *QueryEngine) permissionRulesSnapshot() *permission.RulesEngine {
 // supplied to the model. The projection is intentionally recomputed only at
 // query/turn boundaries through ToolUseOptions.RefreshTools.
 func (e *QueryEngine) modelVisibleTools() []*schema.ToolInfo {
+	active := e.PermissionMode() == permission.ModePlan
 	if e.toolRegistry == nil {
-		return append([]*schema.ToolInfo(nil), e.config.Tools...)
+		return filterPlanModelVisibleTools(
+			append([]*schema.ToolInfo(nil), e.config.Tools...),
+			active,
+			nil,
+		)
 	}
-	return assembleModelVisibleTools(
+	projected := assembleModelVisibleTools(
 		e.toolRegistry,
 		e.config.Tools,
 		e.config.ToolSelection,
 		e.config.SimpleTools,
 		e.permissionRulesSnapshot(),
 	)
+	return filterPlanModelVisibleTools(projected, active, e.toolRegistry)
 }
 
 func assembleModelVisibleTools(
@@ -1366,7 +1373,26 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		if !e.toolAllowedBySelection(toolName) {
 			return false, "tool excluded by --tools selection"
 		}
-		// Explicit rules are evaluated before modes and defaults. A configured
+		mode := e.activePermissionMode(toolCtx)
+		planActive := mode == permission.ModePlan ||
+			toolContextPlanActive(toolCtx)
+		canonicalToolName := canonicalPlanToolName(
+			e.toolRegistry,
+			toolName,
+		)
+		planDecision := evaluatePlanToolPolicy(planToolPolicyRequest{
+			Active:    planActive,
+			ToolName:  canonicalToolName,
+			Input:     input,
+			SessionID: toolContextSessionID(toolCtx, e.config.SessionID),
+			AgentID:   toolContextAgentID(toolCtx, e.config.AgentID),
+			Registry:  e.toolRegistry,
+		})
+		if !planDecision.Allowed {
+			return false, planDecision.Reason
+		}
+		// Plan containment is evaluated first. Within that boundary, explicit
+		// rules are evaluated before ordinary modes and defaults. A configured
 		// deny or ask must not be bypassed by cwd access or session approvals.
 		if action, matched := evaluatePermissionRules(e.permissionRulesSnapshot(), e.config.PermissionProjectRoot, toolName, input); matched {
 			switch action {
@@ -1381,7 +1407,6 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 
 		// In bypass mode, skip the inner permission check entirely and auto-allow.
 		// Mirrors permissions.ts step 2a.
-		mode := e.activePermissionMode(toolCtx)
 		if mode.ShouldAutoAllow() {
 			return true, ""
 		}
@@ -1413,7 +1438,8 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		// In plan mode, auto-allow writes to the plan file without prompting.
 		// The model is instructed to write its plan there, and the path is
 		// already whitelisted at the tool_execution level.
-		if mode == permission.ModePlan && isPlanFileWrite(toolName, input) {
+		if planActive &&
+			(canonicalToolName == "Write" || canonicalToolName == "Edit") {
 			return true, ""
 		}
 		if mode != permission.ModePlan && isMemoryWriteTool(toolName) && e.memoryPathAllowed(scopedPath) {
