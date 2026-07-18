@@ -16,11 +16,12 @@ type queryKernelRequest struct {
 	params               QueryParams
 	deps                 *QueryDeps
 	consumedCommandUUIDs *[]string
+	beforeModelRound     func(*ToolUseContext) error
 	yield                func(QueryEvent)
 }
 
 // queryKernel is the internal compatibility boundary for one query-loop owner.
-// Production selection is intentionally fixed to legacy until P13.6a.
+// Direct Query remains Legacy; QueryEngine may bind one session-pinned kernel.
 type queryKernel interface {
 	kind() queryKernelKind
 	run(context.Context, queryKernelRequest) Terminal

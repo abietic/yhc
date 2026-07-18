@@ -94,20 +94,23 @@ type SessionMetadata struct {
 	// GitBranch is the git branch associated with this session.
 	GitBranch string
 	// CWD is the working directory associated with this session.
-	CWD               string
-	ThreadID          string
-	AgentID           string
-	ParentThreadID    string
-	ParentAgentID     string
-	PermissionMode    string
-	PlanState         *PersistedPlanState
-	WorktreePath      string
-	WorktreeBranch    string
-	AdditionalDirs    []string
-	AgentIDs          []string
-	PendingRequestIDs []string
-	RuntimeRevision   uint64
-	Status            string
+	CWD                        string
+	ThreadID                   string
+	AgentID                    string
+	ParentThreadID             string
+	ParentAgentID              string
+	PermissionMode             string
+	QueryKernelVersion         string
+	QueryKernelCanaryStage     string
+	QueryKernelIncompatibility string
+	PlanState                  *PersistedPlanState
+	WorktreePath               string
+	WorktreeBranch             string
+	AdditionalDirs             []string
+	AgentIDs                   []string
+	PendingRequestIDs          []string
+	RuntimeRevision            uint64
+	Status                     string
 }
 
 // ResumeSession loads and rebuilds session state for continuation.
@@ -500,6 +503,9 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 			meta.ParentThreadID = full.ParentThreadID
 			meta.ParentAgentID = full.ParentAgentID
 			meta.PermissionMode = full.PermissionMode
+			meta.QueryKernelVersion = full.QueryKernelVersion
+			meta.QueryKernelCanaryStage = full.QueryKernelCanaryStage
+			meta.QueryKernelIncompatibility = full.QueryKernelIncompatibility
 			if full.PlanState != nil {
 				planState := *full.PlanState
 				meta.PlanState = &planState

@@ -211,9 +211,8 @@ type projectGraphStep struct {
 	terminalReason    TerminalReason
 }
 
-// buildProjectGraphKernel replaces the disconnected BuildQueryGraph experiment
-// with an executable, fixture-only typed Compose Graph. Production selection
-// remains fixed to legacyQueryKernel until P13.6a.
+// buildProjectGraphKernel compiles the internal typed Compose Graph shared by
+// deterministic fixtures and eligible session-pinned canary execution.
 func buildProjectGraphKernel(
 	ctx context.Context,
 	config projectGraphKernelConfig,

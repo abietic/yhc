@@ -18,10 +18,10 @@ func (*projectGraphQueryKernel) kind() queryKernelKind {
 	return queryKernelProjectGraph
 }
 
-// newProjectGraphFixtureQueryKernel compiles the project-owned Compose Graph
-// over the same canonical lifecycle boundaries as queryLoop. It is deliberately
-// absent from productionQueryKernel until P13.6a introduces an explicit canary.
-func newProjectGraphFixtureQueryKernel(
+// newProjectGraphQueryKernel compiles the project-owned Compose Graph over the
+// same canonical lifecycle boundaries as queryLoop. The returned Runnable is
+// stateless across invocations; every live owner remains in invocation context.
+func newProjectGraphQueryKernel(
 	ctx context.Context,
 ) (*projectGraphQueryKernel, error) {
 	nodes := projectGraphKernelNodes{
@@ -56,6 +56,7 @@ func (kernel *projectGraphQueryKernel) run(
 		request.consumedCommandUUIDs,
 		request.yield,
 	)
+	runtime.beforeModelRound = request.beforeModelRound
 	invokeCtx := context.WithValue(
 		ctx,
 		projectGraphQueryRuntimeContextKey{},
@@ -142,6 +143,22 @@ func runProjectGraphQueryModelRound(
 		return projectGraphModelRound{}, err
 	}
 	prepared := runtime.prepared
+	if runtime.beforeModelRound != nil {
+		if err := runtime.beforeModelRound(prepared.toolUseContext); err != nil {
+			runtime.model = canonicalModelRoundResult{
+				toolUseContext: prepared.toolUseContext,
+				terminal: &Terminal{
+					Reason: TerminalModelError,
+					Err:    err,
+				},
+			}
+			runtime.terminal = runtime.model.terminal
+			return projectGraphModelRound{
+				Decision: projectGraphModelTerminal,
+				Value:    string(TerminalModelError),
+			}, nil
+		}
+	}
 	runtime.model = runCanonicalModelRound(ctx, canonicalModelRoundInput{
 		params:                    runtime.params,
 		deps:                      runtime.deps,

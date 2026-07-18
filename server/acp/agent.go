@@ -724,6 +724,8 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string)
 	}
 
 	engineCfg := engine.QueryEngineConfig{
+		SessionID:                 string(sessionID),
+		ThreadID:                  string(sessionID),
 		CWD:                       cwd,
 		CustomSystemPrompt:        systemPrompt,
 		MaxTurns:                  maxTurns,

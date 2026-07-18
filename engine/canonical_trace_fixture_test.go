@@ -604,7 +604,7 @@ func TestCanonicalQueryCompatibilityTrace(t *testing.T) {
 }
 
 func TestP135c3ProjectGraphMatchesCanonicalQueryFixtures(t *testing.T) {
-	graphKernel, err := newProjectGraphFixtureQueryKernel(context.Background())
+	graphKernel, err := newProjectGraphQueryKernel(context.Background())
 	if err != nil {
 		t.Fatalf("build project graph query kernel: %v", err)
 	}

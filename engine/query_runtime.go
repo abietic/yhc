@@ -10,12 +10,13 @@ import (
 )
 
 // canonicalQueryRuntime owns the live, per-invocation resources shared by the
-// Legacy loop and the fixture-only Compose Graph. It must never be copied into
-// Graph local state or a durable checkpoint.
+// Legacy loop and Compose Graph. It must never be copied into Graph local state
+// or a durable checkpoint.
 type canonicalQueryRuntime struct {
 	params               QueryParams
 	deps                 *QueryDeps
 	consumedCommandUUIDs *[]string
+	beforeModelRound     func(*ToolUseContext) error
 
 	hookExecutor                *hooks.Executor
 	queueManager                *queue.Manager

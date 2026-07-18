@@ -126,7 +126,7 @@ func TestP135c3ProjectGraphQueryRuntimeIsolatesConcurrentInvocations(
 ) {
 	t.Parallel()
 
-	kernel, err := newProjectGraphFixtureQueryKernel(context.Background())
+	kernel, err := newProjectGraphQueryKernel(context.Background())
 	if err != nil {
 		t.Fatalf("build project graph query kernel: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestP135c3ProjectGraphQueryRuntimeIsolatesConcurrentInvocations(
 func TestP135c3ProjectGraphDoesNotAddAUserVisibleTurnLimit(t *testing.T) {
 	t.Parallel()
 
-	kernel, err := newProjectGraphFixtureQueryKernel(context.Background())
+	kernel, err := newProjectGraphQueryKernel(context.Background())
 	if err != nil {
 		t.Fatalf("build project graph query kernel: %v", err)
 	}

@@ -86,6 +86,7 @@ type QueryEngine struct {
 	sessionStartedAt            time.Time
 	sessionGitBranch            string
 	sessionStatus               string
+	queryKernelSelection        sessionQueryKernelSelection
 	asyncHookEvents             chan QueryEvent
 	asyncHookDone               chan struct{}
 	asyncHookMu                 sync.Mutex
@@ -153,6 +154,13 @@ type QueryEngineConfig struct {
 
 // NewQueryEngine creates a new QueryEngine.
 func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
+	return newQueryEngine(config, "")
+}
+
+func newQueryEngine(
+	config QueryEngineConfig,
+	queryKernelCanaryStageOverride string,
+) *QueryEngine {
 	clock := config.Clock
 	if clock == nil {
 		clock = time.Now
@@ -256,6 +264,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		sessionStartedAt:        clock().UTC(),
 		sessionGitBranch:        detectSessionGitBranch(config.CWD),
 		sessionStatus:           "idle",
+		queryKernelSelection:    legacySessionQueryKernelSelection(queryKernelCanaryOff, "canary_disabled"),
 		asyncHookEvents:         make(chan QueryEvent, 64),
 		asyncHookDone:           make(chan struct{}),
 	}
@@ -298,7 +307,9 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		}
 	}
 
+	var loadedTranscript *transcript.LoadResult
 	if loaded, err := eng.transcript.LoadFull(); err == nil {
+		loadedTranscript = loaded
 		if len(loaded.Messages) > 0 {
 			eng.messages, _ = repairLoadedMessagesWithInterruption(loaded.Messages)
 		}
@@ -379,6 +390,12 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 		eng.backgroundServices = newEngineBackgroundServices(config.ChatModel, config.TranscriptDir, config.SessionID, eng.memoryStore)
 		eng.backgroundServices.Start()
 	}
+	eng.queryKernelSelection = initialSessionQueryKernelSelection(
+		queryKernelCanaryStageOverride,
+		eng.modelVisibleTools(),
+		eng.toolRegistry,
+		loadedTranscript,
+	)
 	return eng
 }
 
@@ -630,6 +647,23 @@ func (e *QueryEngine) submitMessage(
 		}()
 		return events, terminal
 	}
+	turnKernel, kernelErr := e.queryKernelForTurn(ctx)
+	if kernelErr != nil {
+		terminal := Terminal{
+			Reason: TerminalModelError,
+			Err:    kernelErr,
+		}
+		go func() {
+			defer close(events)
+			defer emitter.Close()
+			defer e.endPlanTurn(turnID)
+			emitter.Emit(QueryEvent{
+				Type:         EventTerminal,
+				TerminalInfo: &terminal,
+			})
+		}()
+		return events, terminal
+	}
 
 	e.mu.Lock()
 	baseMessages := append([]*schema.Message(nil), e.messages...)
@@ -840,7 +874,7 @@ func (e *QueryEngine) submitMessage(
 		}
 
 		compactBoundaryCheckpointPending := false
-		terminal := Query(queryCtx, params, func(evt QueryEvent) {
+		terminal := queryWithKernel(queryCtx, params, func(evt QueryEvent) {
 			e.ObserveAppStateEvent(evt)
 			if compactBoundaryCheckpointPending && evt.Type != EventCompactBoundary {
 				checkpointMessages := history.Messages()
@@ -863,7 +897,7 @@ func (e *QueryEngine) submitMessage(
 				_ = e.persistSessionCheckpointMessages("running", checkpointMessages)
 			}
 			emitter.Emit(evt)
-		})
+		}, turnKernel)
 
 		finalMessages := history.Messages()
 		_ = e.transcript.ReplaceWithReplacements(finalMessages, e.replacementRecords())
@@ -2232,6 +2266,12 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 	if loadErr != nil {
 		return nil, fmt.Errorf("load resumed execution context: %w", loadErr)
 	}
+	restoredKernelSelection := resumedSessionQueryKernelSelection(
+		resumed.Metadata,
+	)
+	if restoredKernelSelection.err != nil {
+		return nil, restoredKernelSelection.err
+	}
 	restoredThreadID := firstSessionValue(
 		resumed.Metadata.ThreadID,
 		resumed.SessionID,
@@ -2335,6 +2375,7 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 	}
 	e.sessionGitBranch = restoredGitBranch
 	e.sessionStatus = restoredStatus
+	e.queryKernelSelection = restoredKernelSelection
 	e.deprecationWarning = modelcaps.CheckDeprecation(e.config.Model)
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.CWD = restoreContext.cwd

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"sort"
 	"strings"
@@ -41,32 +42,45 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 		messages = append([]*schema.Message(nil), e.messages...)
 	}
 	meta := session.SessionMetadataFull{
-		SessionID:       e.config.SessionID,
-		ParentSessionID: e.config.ParentSessionID,
-		ParentThreadID:  e.config.ParentThreadID,
-		ParentAgentID:   e.config.ParentAgentID,
-		Model:           e.config.Model,
-		Provider:        auth.DetectProvider(e.config.Model),
-		ThreadID:        e.config.ThreadID,
-		AgentID:         e.config.AgentID,
-		Status:          e.sessionStatus,
-		PermissionMode:  string(e.config.PermissionMode),
-		PlanState:       persistedPlanState(planState),
-		WorktreePath:    e.config.WorktreePath,
-		WorktreeBranch:  e.config.WorktreeBranch,
-		AdditionalDirs:  append([]string(nil), e.config.AdditionalDirs...),
-		CreatedAt:       e.sessionStartedAt,
-		UpdatedAt:       e.config.Clock().UTC(),
-		MessageCount:    len(messages),
-		TokenUsage:      compact.EstimateTokenCount(messages),
-		IsLeaf:          true,
-		GitBranch:       e.sessionGitBranch,
-		CWD:             e.config.CWD,
+		SessionID:          e.config.SessionID,
+		ParentSessionID:    e.config.ParentSessionID,
+		ParentThreadID:     e.config.ParentThreadID,
+		ParentAgentID:      e.config.ParentAgentID,
+		Model:              e.config.Model,
+		Provider:           auth.DetectProvider(e.config.Model),
+		ThreadID:           e.config.ThreadID,
+		AgentID:            e.config.AgentID,
+		Status:             e.sessionStatus,
+		PermissionMode:     string(e.config.PermissionMode),
+		QueryKernelVersion: e.queryKernelSelection.version,
+		QueryKernelCanaryStage: string(
+			e.queryKernelSelection.canaryStage,
+		),
+		QueryKernelIncompatibility: e.queryKernelSelection.
+			incompatibility,
+		PlanState:      persistedPlanState(planState),
+		WorktreePath:   e.config.WorktreePath,
+		WorktreeBranch: e.config.WorktreeBranch,
+		AdditionalDirs: append([]string(nil), e.config.AdditionalDirs...),
+		CreatedAt:      e.sessionStartedAt,
+		UpdatedAt:      e.config.Clock().UTC(),
+		MessageCount:   len(messages),
+		TokenUsage:     compact.EstimateTokenCount(messages),
+		IsLeaf:         true,
+		GitBranch:      e.sessionGitBranch,
+		CWD:            e.config.CWD,
 	}
 	runtimeState := e.runtimeState
+	kernelSelectionErr := e.queryKernelSelection.err
 	e.mu.Unlock()
 	e.planMu.Unlock()
 
+	if kernelSelectionErr != nil {
+		return fmt.Errorf(
+			"persist session with invalid query kernel selection: %w",
+			kernelSelectionErr,
+		)
+	}
 	if recorder == nil {
 		return nil
 	}

@@ -750,9 +750,9 @@ type canonicalAfterToolInput struct {
 }
 
 // runCanonicalAfterToolRound owns the between-round safe point shared by the
-// Legacy loop and the fixture-only project Graph. Live queue, prefetch, hook,
-// and context owners stay on the node stack; only the resulting QueryState is
-// eligible for the next Graph round.
+// Legacy loop and project Graph. Live queue, prefetch, hook, and context owners
+// stay on the node stack; only the resulting QueryState is eligible for the
+// next Graph round.
 func runCanonicalAfterToolRound(
 	ctx context.Context,
 	input canonicalAfterToolInput,

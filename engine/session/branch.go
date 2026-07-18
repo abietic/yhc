@@ -268,6 +268,12 @@ type SessionMetadataFull struct {
 	AgentRole      string `json:"agent_role,omitempty"`
 	Status         string `json:"status,omitempty"`
 	PermissionMode string `json:"permission_mode,omitempty"`
+	// QueryKernelVersion pins one query-loop owner for the lifetime of this
+	// session. Unknown versions must fail closed rather than reinterpret the
+	// transcript through another kernel.
+	QueryKernelVersion         string `json:"query_kernel_version,omitempty"`
+	QueryKernelCanaryStage     string `json:"query_kernel_canary_stage,omitempty"`
+	QueryKernelIncompatibility string `json:"query_kernel_incompatibility,omitempty"`
 	// PlanState is additive and versioned independently from the outer session
 	// metadata so older binaries continue to read the existing fields.
 	PlanState      *PersistedPlanState `json:"plan_state,omitempty"`
