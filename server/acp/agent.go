@@ -775,6 +775,20 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 		if strings.TrimSpace(request.ToolUseID) == "" {
 			callID = acpsdk.ToolCallId(fmt.Sprintf("call_%d", a.callID.Add(1)))
 		}
+		title := fmt.Sprintf("Execute: %s", request.ToolName)
+		options := []acpsdk.PermissionOption{
+			{Kind: acpsdk.PermissionOptionKindAllowOnce, Name: "Allow", OptionId: "allow"},
+			{Kind: acpsdk.PermissionOptionKindAllowAlways, Name: "Always Allow", OptionId: "allow_always"},
+			{Kind: acpsdk.PermissionOptionKindRejectOnce, Name: "Reject", OptionId: "reject"},
+		}
+		if request.PlanApproval != nil {
+			title = fmt.Sprintf(
+				"Approve plan revision %d: %s",
+				request.PlanApproval.PlanRevision,
+				request.PlanApproval.PlanFileIdentity,
+			)
+			options = acpPlanApprovalOptions()
+		}
 
 		// Apply permission timeout to avoid indefinite blocking.
 		timeout := a.permissionTimeout
@@ -788,13 +802,9 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 			SessionId: sessionID,
 			ToolCall: acpsdk.ToolCallUpdate{
 				ToolCallId: callID,
-				Title:      acpsdk.Ptr(fmt.Sprintf("Execute: %s", request.ToolName)),
+				Title:      acpsdk.Ptr(title),
 			},
-			Options: []acpsdk.PermissionOption{
-				{Kind: acpsdk.PermissionOptionKindAllowOnce, Name: "Allow", OptionId: "allow"},
-				{Kind: acpsdk.PermissionOptionKindAllowAlways, Name: "Always Allow", OptionId: "allow_always"},
-				{Kind: acpsdk.PermissionOptionKindRejectOnce, Name: "Reject", OptionId: "reject"},
-			},
+			Options: options,
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -808,6 +818,9 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 
 		if resp.Outcome.Selected != nil {
 			optID := string(resp.Outcome.Selected.OptionId)
+			if request.PlanApproval != nil {
+				return acpPlanApprovalResult(request.PlanApproval, optID)
+			}
 			switch optID {
 			case "allow":
 				return engine.PermissionInteractionResult{Decision: engine.PermissionAllowOnce}
@@ -820,6 +833,64 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 		}
 		return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: "user denied permission"}
 	}
+}
+
+func acpPlanApprovalOptions() []acpsdk.PermissionOption {
+	return []acpsdk.PermissionOption{
+		{
+			Kind: acpsdk.PermissionOptionKindAllowOnce,
+			Name: "Approve and manually review edits", OptionId: "plan_manual",
+		},
+		{
+			Kind: acpsdk.PermissionOptionKindAllowOnce,
+			Name: "Approve and auto-accept edits", OptionId: "plan_accept_edits",
+		},
+		{
+			Kind: acpsdk.PermissionOptionKindAllowOnce,
+			Name: "Approve and bypass permissions", OptionId: "plan_bypass",
+		},
+		{
+			Kind: acpsdk.PermissionOptionKindRejectOnce,
+			Name: "Reject and keep planning", OptionId: "plan_reject",
+		},
+	}
+}
+
+func acpPlanApprovalResult(
+	request *engine.PlanApprovalRequest,
+	optionID string,
+) engine.PermissionInteractionResult {
+	decision := &engine.PlanApprovalDecision{
+		RequestID:    request.RequestID,
+		PlanRevision: request.PlanRevision,
+		TargetMode:   permission.ModePlan,
+	}
+	result := engine.PermissionInteractionResult{
+		Decision:     engine.PermissionDeny,
+		Message:      "User rejected the plan.",
+		PlanApproval: decision,
+	}
+	switch optionID {
+	case "plan_manual":
+		decision.Approved = true
+		decision.Confirmed = true
+		decision.TargetMode = permission.ModeDefault
+		result.Decision = engine.PermissionAllowOnce
+		result.Message = ""
+	case "plan_accept_edits":
+		decision.Approved = true
+		decision.Confirmed = true
+		decision.TargetMode = permission.ModeAcceptEdits
+		result.Decision = engine.PermissionAllowOnce
+		result.Message = ""
+	case "plan_bypass":
+		decision.Approved = true
+		decision.Confirmed = true
+		decision.TargetMode = permission.ModeBypassPermissions
+		result.Decision = engine.PermissionAllowOnce
+		result.Message = ""
+	}
+	return result
 }
 
 func (a *Agent) makeACPRepeatedToolCallPrompt(sessionID acpsdk.SessionId) engine.RepeatedToolCallPromptFn {

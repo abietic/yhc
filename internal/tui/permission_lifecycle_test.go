@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/permission"
 )
 
 func TestPermissionInteractionResultPreservesStructuredDecisions(t *testing.T) {
@@ -31,7 +32,8 @@ func TestPermissionInteractionResultPreservesStructuredDecisions(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := permissionInteractionResult(test.toolName, test.response, test.data); !reflect.DeepEqual(got, test.want) {
+			request := engine.PermissionPromptRequest{ToolName: test.toolName}
+			if got := permissionInteractionResult(request, test.response, test.data); !reflect.DeepEqual(got, test.want) {
 				t.Fatalf("result = %#v, want %#v", got, test.want)
 			}
 		})
@@ -39,9 +41,35 @@ func TestPermissionInteractionResultPreservesStructuredDecisions(t *testing.T) {
 }
 
 func TestPermissionInteractionResultPreservesPlanFeedback(t *testing.T) {
-	got := permissionInteractionResult("ExitPlanMode", PermissionDeny, threadAttentionResponseData{feedback: "cover rollback"})
-	if got.Decision != engine.PermissionDeny || !strings.Contains(got.Message, "cover rollback") {
+	request := engine.PermissionPromptRequest{
+		ToolName: "ExitPlanMode",
+		PlanApproval: &engine.PlanApprovalRequest{
+			RequestID: "plan-1", PlanRevision: 3,
+		},
+	}
+	got := permissionInteractionResult(request, PermissionDeny, threadAttentionResponseData{feedback: "cover rollback"})
+	if got.Decision != engine.PermissionDeny || !strings.Contains(got.Message, "cover rollback") ||
+		got.PlanApproval == nil || got.PlanApproval.RequestID != "plan-1" ||
+		got.PlanApproval.PlanRevision != 3 || got.PlanApproval.Approved {
 		t.Fatalf("plan denial = %#v", got)
+	}
+}
+
+func TestPermissionInteractionResultPreservesExplicitPlanTarget(t *testing.T) {
+	request := engine.PermissionPromptRequest{
+		ToolName: "ExitPlanMode",
+		PlanApproval: &engine.PlanApprovalRequest{
+			RequestID: "plan-1", PlanRevision: 3,
+		},
+	}
+	got := permissionInteractionResult(request, PermissionAllow, threadAttentionResponseData{
+		planTarget: permission.ModeBypassPermissions, planConfirmed: true,
+	})
+	if got.Decision != engine.PermissionAllowOnce || got.PlanApproval == nil ||
+		!got.PlanApproval.Approved || !got.PlanApproval.Confirmed ||
+		got.PlanApproval.TargetMode != permission.ModeBypassPermissions ||
+		got.PlanApproval.RequestID != "plan-1" || got.PlanApproval.PlanRevision != 3 {
+		t.Fatalf("plan approval = %#v", got)
 	}
 }
 

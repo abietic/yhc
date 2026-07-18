@@ -729,7 +729,7 @@ func (e *QueryEngine) submitMessage(
 			AgentID:   e.config.AgentID,
 			SessionID: e.config.SessionID,
 			ThreadID:  e.config.ThreadID,
-			PlanMode:  planTurn.State.Phase == PlanPhaseActive,
+			PlanMode:  planPhaseRequiresContainment(planTurn.State.Phase),
 			Options: &ToolUseOptions{
 				Tools:              e.modelVisibleTools(),
 				MainLoopModel:      e.config.Model,
@@ -791,6 +791,15 @@ func (e *QueryEngine) submitMessage(
 					current,
 					mode,
 					requestID,
+				)
+			},
+			CancelToolInteraction: func(toolUseID string) bool {
+				return e.ResolvePermissionInteraction(
+					toolUseID,
+					PermissionInteractionResult{
+						Decision: PermissionCancelled,
+						Message:  "permission request cancelled",
+					},
 				)
 			},
 			HookExecutor:  e.config.HookExecutor,
@@ -1313,7 +1322,7 @@ func (e *QueryEngine) permissionRulesSnapshot() *permission.RulesEngine {
 // supplied to the model. The projection is intentionally recomputed only at
 // query/turn boundaries through ToolUseOptions.RefreshTools.
 func (e *QueryEngine) modelVisibleTools() []*schema.ToolInfo {
-	active := e.PlanState().Phase == PlanPhaseActive
+	active := planPhaseRequiresContainment(e.PlanState().Phase)
 	if e.toolRegistry == nil {
 		return filterPlanModelVisibleTools(
 			append([]*schema.ToolInfo(nil), e.config.Tools...),
@@ -1414,6 +1423,18 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		})
 		if !planDecision.Allowed {
 			return false, planDecision.Reason
+		}
+		if planActive && canonicalToolName == "ExitPlanMode" {
+			// Exit approval is never satisfied by a generic allow rule, a
+			// persisted grant, a hook allow, or an auto-allow mode. It requires
+			// one coordinator-owned typed decision for this exact Plan revision.
+			return e.promptForTool(
+				ctx,
+				nil,
+				toolName,
+				input,
+				toolCtx,
+			)
 		}
 		// Plan containment is evaluated first. Within that boundary, explicit
 		// rules are evaluated before ordinary modes and defaults. A configured
@@ -1614,11 +1635,28 @@ func (e *QueryEngine) toolAllowedBySelection(toolName string) bool {
 }
 
 func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
+	isPlanApproval := canonicalPlanToolName(
+		e.toolRegistry,
+		toolName,
+	) == "ExitPlanMode"
 	if e.config.PermissionPrompt == nil {
+		if isPlanApproval {
+			return false, "structured Plan approval prompting not available"
+		}
 		if inner == nil {
 			return false, "interactive permission prompting not available"
 		}
 		return inner(ctx, toolName, input, toolCtx)
+	}
+	emit := permissionPromptEmitter(ctx)
+	requestID := currentToolUseID(ctx)
+	var planApproval *PlanApprovalRequest
+	if isPlanApproval {
+		var approvalErr error
+		planApproval, approvalErr = e.beginPlanApproval(requestID, emit)
+		if approvalErr != nil {
+			return false, approvalErr.Error()
+		}
 	}
 	sessionID := e.config.SessionID
 	threadID := e.config.ThreadID
@@ -1633,6 +1671,12 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 		if strings.TrimSpace(toolCtx.AgentID) != "" {
 			agentID = toolCtx.AgentID
 		}
+	}
+	grantEvaluator := e.permissionGrantEvaluator(toolName, input, toolCtx)
+	if planApproval != nil {
+		// Plan approval is never a coalescing candidate. A grant committed by
+		// another ordinary permission request cannot answer this exact revision.
+		grantEvaluator = nil
 	}
 	result := e.permissionCoordinator.request(
 		ctx,
@@ -1649,14 +1693,28 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 			ThreadID:        threadID,
 			AgentID:         agentID,
 			ToolContext:     toolCtx,
+			PlanApproval:    planApproval,
 		},
 		e.config.PermissionPrompt,
-		permissionPromptEmitter(ctx),
+		emit,
 		func(winner PermissionInteractionResult) PermissionInteractionResult {
+			if planApproval != nil {
+				return e.settlePlanApproval(
+					planApproval,
+					winner,
+					emit,
+				)
+			}
 			return e.commitPermissionInteraction(toolName, input, winner)
 		},
-		e.permissionGrantEvaluator(toolName, input, toolCtx),
+		grantEvaluator,
 	)
+	if planApproval != nil {
+		result = e.ensurePlanApprovalSettled(planApproval, result, emit)
+		if result.PlanApproval != nil {
+			SetPlanApprovalDecision(ctx, result.PlanApproval)
+		}
+	}
 	if result.UpdatedInput != nil {
 		SetUpdatedInput(ctx, result.UpdatedInput)
 	}
@@ -1731,7 +1789,7 @@ func (e *QueryEngine) permissionGrantEvaluator(
 // activePermissionMode returns the effective permission mode, preferring
 // the ToolUseContext options over the engine config default.
 func (e *QueryEngine) activePermissionMode(toolCtx *ToolUseContext) permission.Mode {
-	if e.PlanState().Phase == PlanPhaseActive {
+	if planPhaseRequiresContainment(e.PlanState().Phase) {
 		return permission.ModePlan
 	}
 	if toolCtx != nil && toolCtx.Options != nil && toolCtx.Options.PermissionMode != "" {
@@ -1774,6 +1832,8 @@ func ToolUseIDFromContext(ctx context.Context) string {
 
 type updatedInputPtrKey struct{}
 
+type planApprovalDecisionPtrKey struct{}
+
 // withUpdatedInputPtr stores a pointer to a map[string]any in the context.
 // The CanUseTool callback can write updated input through this pointer so the
 // engine picks it up as PermissionResult.UpdatedInput.
@@ -1788,6 +1848,30 @@ func SetUpdatedInput(ctx context.Context, input map[string]any) {
 	if ptr, ok := ctx.Value(updatedInputPtrKey{}).(*map[string]any); ok && ptr != nil {
 		*ptr = input
 	}
+}
+
+func withPlanApprovalDecisionPtr(
+	ctx context.Context,
+	ptr **PlanApprovalDecision,
+) context.Context {
+	return context.WithValue(ctx, planApprovalDecisionPtrKey{}, ptr)
+}
+
+// SetPlanApprovalDecision delivers one coordinator-validated decision to the
+// canonical ExitPlanMode execution path without treating model-owned tool
+// input as approval authority.
+func SetPlanApprovalDecision(
+	ctx context.Context,
+	decision *PlanApprovalDecision,
+) {
+	if ctx == nil || decision == nil {
+		return
+	}
+	ptr, ok := ctx.Value(planApprovalDecisionPtrKey{}).(**PlanApprovalDecision)
+	if !ok || ptr == nil {
+		return
+	}
+	*ptr = clonePlanApprovalDecision(decision)
 }
 
 // ResolvePermission delivers a user's permission decision for a pending

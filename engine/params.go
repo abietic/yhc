@@ -112,6 +112,7 @@ type QueryParams struct {
 	ToolRegistry             *tools.Registry
 	ToolExecutor             ToolExecutor
 	TransitionPermissionMode PermissionModeTransition
+	CancelToolInteraction    func(toolUseID string) bool
 	HookExecutor             *hooks.Executor
 	ResultStorage            *storage.ResultStorage
 	MemoryStore              *compact.MemoryStore // session memory for prefetch injection

@@ -359,6 +359,9 @@ func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.Pe
 		if ctx.Err() != nil {
 			return plainPermissionContextResult(ctx)
 		}
+		if request.PlanApproval != nil {
+			return readPlainPlanApproval(reader, writer, request.PlanApproval)
+		}
 
 		desc := request.ToolName
 		if command, ok := request.Input["command"].(string); ok && command != "" {
@@ -381,6 +384,63 @@ func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.Pe
 			return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: "user denied permission"}
 		}
 	}
+}
+
+func readPlainPlanApproval(
+	reader *bufio.Reader,
+	writer io.Writer,
+	request *engine.PlanApprovalRequest,
+) engine.PermissionInteractionResult {
+	fmt.Fprintf(
+		writer,
+		"Approve plan revision %d (%s)? [m] manual edits / [e] auto-accept edits / [b] bypass permissions / [n] keep planning: ",
+		request.PlanRevision,
+		request.PlanFileIdentity,
+	)
+	line, err := reader.ReadString('\n')
+	if err != nil && err != io.EOF {
+		return engine.PermissionInteractionResult{
+			Decision: engine.PermissionDeny,
+			Message:  err.Error(),
+			PlanApproval: &engine.PlanApprovalDecision{
+				RequestID:    request.RequestID,
+				PlanRevision: request.PlanRevision,
+				TargetMode:   permission.ModePlan,
+			},
+		}
+	}
+
+	decision := &engine.PlanApprovalDecision{
+		RequestID:    request.RequestID,
+		PlanRevision: request.PlanRevision,
+		TargetMode:   permission.ModePlan,
+	}
+	result := engine.PermissionInteractionResult{
+		Decision:     engine.PermissionDeny,
+		Message:      "User rejected the plan.",
+		PlanApproval: decision,
+	}
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "m", "manual":
+		decision.Approved = true
+		decision.Confirmed = true
+		decision.TargetMode = permission.ModeDefault
+		result.Decision = engine.PermissionAllowOnce
+		result.Message = ""
+	case "e", "edits", "acceptedits":
+		decision.Approved = true
+		decision.Confirmed = true
+		decision.TargetMode = permission.ModeAcceptEdits
+		result.Decision = engine.PermissionAllowOnce
+		result.Message = ""
+	case "b", "bypass":
+		decision.Approved = true
+		decision.Confirmed = true
+		decision.TargetMode = permission.ModeBypassPermissions
+		result.Decision = engine.PermissionAllowOnce
+		result.Message = ""
+	}
+	return result
 }
 
 func plainPermissionContextResult(ctx context.Context) engine.PermissionInteractionResult {

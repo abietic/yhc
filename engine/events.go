@@ -338,25 +338,27 @@ type TaskLifecycleEvent struct {
 // PermissionRequestEvent is emitted by the engine-owned coordinator when a
 // tool begins waiting for an interactive permission decision.
 type PermissionRequestEvent struct {
-	ToolName  string         // the tool requesting permission
-	ToolUseID string         // the specific tool invocation ID
-	Input     map[string]any // the tool's input parameters
-	Message   string         // human-readable description of what the tool wants to do
-	Source    string         // coordinator or a specialized interaction owner
-	Kind      string         // permission, question, repeated_tool, or an adapter-specific kind
-	Attempt   int            // repeated identical call attempt, when Kind is repeated_tool
+	ToolName     string               // the tool requesting permission
+	ToolUseID    string               // the specific tool invocation ID
+	Input        map[string]any       // the tool's input parameters
+	Message      string               // human-readable description of what the tool wants to do
+	Source       string               // coordinator or a specialized interaction owner
+	Kind         string               // permission, question, plan_approval, repeated_tool, or an adapter-specific kind
+	Attempt      int                  // repeated identical call attempt, when Kind is repeated_tool
+	PlanApproval *PlanApprovalRequest // immutable Plan request identity, when Kind is plan_approval
 }
 
 // PermissionResolvedEvent closes a previously emitted permission request.
 // Resolved requests remain in the bounded event ring for replay but are removed
 // from the runtime snapshot's unresolved-request projection.
 type PermissionResolvedEvent struct {
-	ToolUseID string
-	Decision  string
-	Reason    string
-	Message   string
-	Kind      string
-	Attempt   int
+	ToolUseID    string
+	Decision     string
+	Reason       string
+	Message      string
+	Kind         string
+	Attempt      int
+	PlanApproval *PlanApprovalDecision
 }
 
 // HookStatusEvent is emitted when a shell hook with a StatusMessage is executing.

@@ -12,6 +12,9 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -888,6 +891,108 @@ func TestACP_StreamingRoundTrip(t *testing.T) {
 }
 
 // --- Tool Approval Flow Integration Test ---
+
+type planSelectingPermissionClient struct {
+	permissionTrackingClient
+	optionID string
+	request  acpsdk.RequestPermissionRequest
+}
+
+func (c *planSelectingPermissionClient) RequestPermission(
+	_ context.Context,
+	request acpsdk.RequestPermissionRequest,
+) (acpsdk.RequestPermissionResponse, error) {
+	c.mu.Lock()
+	c.permRequestCount++
+	c.request = request
+	c.mu.Unlock()
+	for _, option := range request.Options {
+		if string(option.OptionId) == c.optionID {
+			return acpsdk.RequestPermissionResponse{
+				Outcome: acpsdk.RequestPermissionOutcome{
+					Selected: &acpsdk.RequestPermissionOutcomeSelected{
+						OptionId: option.OptionId,
+					},
+				},
+			}, nil
+		}
+	}
+	return acpsdk.RequestPermissionResponse{
+		Outcome: acpsdk.RequestPermissionOutcome{
+			Selected: &acpsdk.RequestPermissionOutcomeSelected{OptionId: "unknown"},
+		},
+	}, nil
+}
+
+func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
+	tests := []struct {
+		optionID string
+		approved bool
+		target   permission.Mode
+	}{
+		{optionID: "plan_manual", approved: true, target: permission.ModeDefault},
+		{optionID: "plan_accept_edits", approved: true, target: permission.ModeAcceptEdits},
+		{optionID: "plan_bypass", approved: true, target: permission.ModeBypassPermissions},
+		{optionID: "plan_reject", target: permission.ModePlan},
+		{optionID: "unknown", target: permission.ModePlan},
+	}
+	for _, test := range tests {
+		t.Run(test.optionID, func(t *testing.T) {
+			agent := &Agent{permissionTimeout: time.Second}
+			client := &planSelectingPermissionClient{optionID: test.optionID}
+			c2aR, c2aW := io.Pipe()
+			a2cR, a2cW := io.Pipe()
+			agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+			agent.SetConnection(agentConn)
+			_ = acpsdk.NewClientSideConnection(client, c2aW, a2cR)
+			t.Cleanup(func() {
+				_ = c2aW.Close()
+				_ = a2cW.Close()
+				_ = c2aR.Close()
+				_ = a2cR.Close()
+			})
+
+			result := agent.makeACPPermissionPrompt("session-1")(
+				context.Background(),
+				engine.PermissionPromptRequest{
+					ToolName:  "ExitPlanMode",
+					ToolUseID: "plan-1",
+					PlanApproval: &engine.PlanApprovalRequest{
+						RequestID:        "plan-1",
+						PlanRevision:     5,
+						PlanFileIdentity: "/tmp/plan.md",
+					},
+				},
+			)
+			if result.PlanApproval == nil ||
+				result.PlanApproval.RequestID != "plan-1" ||
+				result.PlanApproval.PlanRevision != 5 ||
+				result.PlanApproval.Approved != test.approved ||
+				result.PlanApproval.TargetMode != test.target {
+				t.Fatalf("result = %#v", result)
+			}
+			if test.approved && (!result.PlanApproval.Confirmed ||
+				result.Decision != engine.PermissionAllowOnce) {
+				t.Fatalf("approved result = %#v", result)
+			}
+			if !test.approved && result.Decision != engine.PermissionDeny {
+				t.Fatalf("rejected result = %#v", result)
+			}
+
+			client.mu.Lock()
+			request := client.request
+			client.mu.Unlock()
+			if len(request.Options) != 4 {
+				t.Fatalf("options = %#v", request.Options)
+			}
+			for _, option := range request.Options {
+				if option.OptionId == "allow" || option.OptionId == "allow_always" {
+					t.Fatalf("generic grant option leaked into Plan approval: %#v", request.Options)
+				}
+			}
+		})
+	}
+}
 
 func TestACP_ToolApprovalFlow_Approve(t *testing.T) {
 	mockModel := &mockChatModel{

@@ -142,7 +142,7 @@ func TestExitPlanModeWithAllowedPrompts(t *testing.T) {
 	if strings.Contains(result, "Granted Permissions") {
 		t.Errorf("result must not claim semantic prompts were granted: %q", result)
 	}
-	if !strings.Contains(result, "Requested Implementation Capabilities (not granted)") ||
+	if !strings.Contains(result, "Model-provided Implementation Notes (not granted)") ||
 		!strings.Contains(result, "do not grant runtime permission") {
 		t.Errorf("result should explain non-authoritative prompts, got %q", result)
 	}

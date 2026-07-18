@@ -47,6 +47,60 @@ func TestPlainPermissionPromptUsesTruthfulGrantScopes(t *testing.T) {
 	}
 }
 
+func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
+	tests := []struct {
+		input     string
+		approved  bool
+		confirmed bool
+		target    permission.Mode
+	}{
+		{input: "m\n", approved: true, confirmed: true, target: permission.ModeDefault},
+		{input: "e\n", approved: true, confirmed: true, target: permission.ModeAcceptEdits},
+		{input: "b\n", approved: true, confirmed: true, target: permission.ModeBypassPermissions},
+		{input: "n\n", target: permission.ModePlan},
+		{input: "a\n", target: permission.ModePlan},
+	}
+	for _, test := range tests {
+		t.Run(strings.TrimSpace(test.input), func(t *testing.T) {
+			var output bytes.Buffer
+			prompt := makePlainPermissionPrompt(
+				bufio.NewReader(strings.NewReader(test.input)),
+				&output,
+			)
+			result := prompt(context.Background(), engine.PermissionPromptRequest{
+				ToolName: "ExitPlanMode",
+				PlanApproval: &engine.PlanApprovalRequest{
+					RequestID:        "plan-1",
+					PlanRevision:     7,
+					PlanFileIdentity: "/tmp/plan.md",
+				},
+			})
+			if result.PlanApproval == nil ||
+				result.PlanApproval.RequestID != "plan-1" ||
+				result.PlanApproval.PlanRevision != 7 ||
+				result.PlanApproval.Approved != test.approved ||
+				result.PlanApproval.Confirmed != test.confirmed ||
+				result.PlanApproval.TargetMode != test.target {
+				t.Fatalf("input %q result = %#v", test.input, result)
+			}
+			if test.approved && result.Decision != engine.PermissionAllowOnce {
+				t.Fatalf("input %q decision = %q", test.input, result.Decision)
+			}
+			if !test.approved && result.Decision != engine.PermissionDeny {
+				t.Fatalf("input %q decision = %q", test.input, result.Decision)
+			}
+			for _, label := range []string{"manual edits", "auto-accept edits", "bypass permissions", "keep planning"} {
+				if !strings.Contains(output.String(), label) {
+					t.Fatalf("prompt %q missing %q", output.String(), label)
+				}
+			}
+			if strings.Contains(output.String(), "always") || strings.Contains(output.String(), "session") {
+				t.Fatalf("plan prompt exposed generic grant scopes: %q", output.String())
+			}
+		})
+	}
+}
+
 func TestPlainPermissionPromptCancelsQueuedFollowerWithoutSecondPrompt(t *testing.T) {
 	reader, input := io.Pipe()
 	t.Cleanup(func() {

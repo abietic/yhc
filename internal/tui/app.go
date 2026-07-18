@@ -511,18 +511,18 @@ func (a *App) MakePermissionPromptFn() engine.PermissionPromptFn {
 		}
 
 		responseCh := make(chan PermissionResponse, 1)
-		switch request.ToolName {
-		case "ExitPlanMode":
+		if request.PlanApproval != nil {
+			planApproval := cloneTUIPlanApprovalRequest(request.PlanApproval)
 			a.program.Send(planApprovalMsg{
 				requestID: requestID, threadID: threadID, sessionID: request.SessionID,
-				agentID: request.AgentID, responseCh: responseCh,
+				agentID: request.AgentID, planApproval: planApproval, responseCh: responseCh,
 			})
-		case "AskUserQuestion":
+		} else if request.ToolName == "AskUserQuestion" {
 			a.program.Send(askUserQuestionMsg{
 				requestID: requestID, threadID: threadID, agentID: request.AgentID,
 				input: inputJSON, responseCh: responseCh,
 			})
-		default:
+		} else {
 			a.program.Send(permissionRequestMsg{
 				requestID: requestID, threadID: threadID, agentID: request.AgentID,
 				tool: request.ToolName, input: inputJSON, sessionScope: sessionScope, responseCh: responseCh,
@@ -532,7 +532,7 @@ func (a *App) MakePermissionPromptFn() engine.PermissionPromptFn {
 		select {
 		case resp := <-responseCh:
 			responseData := a.takeThreadAttentionResponse(requestID)
-			return permissionInteractionResult(request.ToolName, resp, responseData)
+			return permissionInteractionResult(request, resp, responseData)
 		case <-ctx.Done():
 			a.program.Send(threadAttentionCanceledMsg{requestID: requestID})
 			return engine.PermissionInteractionResult{Decision: engine.PermissionCancelled, Message: "context canceled"}
@@ -543,11 +543,49 @@ func (a *App) MakePermissionPromptFn() engine.PermissionPromptFn {
 	}
 }
 
-func permissionInteractionResult(toolName string, response PermissionResponse, responseData threadAttentionResponseData) engine.PermissionInteractionResult {
+func cloneTUIPlanApprovalRequest(request *engine.PlanApprovalRequest) *engine.PlanApprovalRequest {
+	if request == nil {
+		return nil
+	}
+	cloned := *request
+	return &cloned
+}
+
+func permissionInteractionResult(
+	request engine.PermissionPromptRequest,
+	response PermissionResponse,
+	responseData threadAttentionResponseData,
+) engine.PermissionInteractionResult {
+	if request.PlanApproval != nil {
+		approval := &engine.PlanApprovalDecision{
+			RequestID:    request.PlanApproval.RequestID,
+			PlanRevision: request.PlanApproval.PlanRevision,
+			TargetMode:   permission.ModePlan,
+			Feedback:     responseData.feedback,
+		}
+		if response == PermissionAllow {
+			approval.Approved = true
+			approval.Confirmed = responseData.planConfirmed
+			approval.TargetMode = responseData.planTarget
+			return engine.PermissionInteractionResult{
+				Decision:     engine.PermissionAllowOnce,
+				PlanApproval: approval,
+			}
+		}
+		message := "User rejected the plan."
+		if responseData.feedback != "" {
+			message = "User rejected the plan with feedback: " + responseData.feedback
+		}
+		return engine.PermissionInteractionResult{
+			Decision:     engine.PermissionDeny,
+			Message:      message,
+			PlanApproval: approval,
+		}
+	}
 	switch response {
 	case PermissionAllow:
 		result := engine.PermissionInteractionResult{Decision: engine.PermissionAllowOnce}
-		if toolName == "AskUserQuestion" && responseData.answerJSON != "" {
+		if request.ToolName == "AskUserQuestion" && responseData.answerJSON != "" {
 			_ = jsonPkg.Unmarshal([]byte(responseData.answerJSON), &result.UpdatedInput)
 		}
 		return result
@@ -556,14 +594,7 @@ func permissionInteractionResult(toolName string, response PermissionResponse, r
 	case PermissionAllowAlways:
 		return engine.PermissionInteractionResult{Decision: engine.PermissionAllowAlways}
 	default:
-		message := "user denied permission"
-		if toolName == "ExitPlanMode" {
-			message = "User rejected the plan."
-			if responseData.feedback != "" {
-				message = "User rejected the plan with feedback: " + responseData.feedback
-			}
-		}
-		return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: message}
+		return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: "user denied permission"}
 	}
 }
 
@@ -935,7 +966,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := a.enqueueThreadAttention(threadAttentionRequest{
 			ID: msg.requestID, ThreadID: msg.threadID, AgentID: msg.agentID,
 			Kind: threadAttentionPlan, Tool: "ExitPlanMode", SessionID: msg.sessionID,
-			Source: "callback", responseCh: msg.responseCh,
+			Source: "callback", PlanApproval: msg.planApproval, responseCh: msg.responseCh,
 		})
 		return a, cmd
 
@@ -2978,11 +3009,12 @@ type permissionRequestMsg struct {
 }
 
 type planApprovalMsg struct {
-	requestID  string
-	threadID   string
-	sessionID  string
-	agentID    string
-	responseCh chan<- PermissionResponse
+	requestID    string
+	threadID     string
+	sessionID    string
+	agentID      string
+	planApproval *engine.PlanApprovalRequest
+	responseCh   chan<- PermissionResponse
 }
 
 type askUserQuestionMsg struct {

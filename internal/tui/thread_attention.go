@@ -6,6 +6,9 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/permission"
 )
 
 const defaultThreadAttentionLimit = 64
@@ -31,13 +34,16 @@ type threadAttentionRequest struct {
 	Attempt      int
 	SessionID    string
 	Source       string
+	PlanApproval *engine.PlanApprovalRequest
 	responseCh   chan<- PermissionResponse
 	order        uint64
 }
 
 type threadAttentionResponseData struct {
-	answerJSON string
-	feedback   string
+	answerJSON    string
+	feedback      string
+	planTarget    permission.Mode
+	planConfirmed bool
 }
 
 type threadAttentionStore struct {
@@ -130,6 +136,10 @@ func mergeThreadAttentionRequest(current *threadAttentionRequest, incoming threa
 	}
 	if incoming.Source != "" {
 		current.Source = incoming.Source
+	}
+	if incoming.PlanApproval != nil {
+		approval := *incoming.PlanApproval
+		current.PlanApproval = &approval
 	}
 	if incoming.responseCh != nil {
 		current.responseCh = incoming.responseCh
@@ -248,7 +258,7 @@ func (a *App) presentNextThreadAttention() tea.Cmd {
 		a.questionDialog.Show(request.Input, uiResponse)
 		a.pushDialog(StateAskUser)
 	case threadAttentionPlan:
-		a.planDialog.Show(request.SessionID, request.AgentID, uiResponse)
+		a.planDialog.Show(request.SessionID, request.AgentID, request.PlanApproval, uiResponse)
 		a.pushDialog(StatePlanApproval)
 	case threadAttentionRepeatedTool:
 		a.dialog.ShowRepeatedTool(request.Tool, request.SessionScope, request.Attempt, uiResponse)
@@ -276,8 +286,10 @@ func (a *App) resolveThreadAttention(requestID string, response PermissionRespon
 		responseData.answerJSON = a.questionDialog.AnswerJSON()
 	case threadAttentionPlan:
 		responseData.feedback = a.planDialog.Feedback()
+		responseData.planTarget, responseData.planConfirmed = a.planDialog.ApprovalTarget()
 	}
-	if responseData.answerJSON != "" || responseData.feedback != "" {
+	if responseData.answerJSON != "" || responseData.feedback != "" ||
+		request.Kind == threadAttentionPlan {
 		a.threadAttentionResponses.Store(requestID, responseData)
 	}
 	if request.responseCh != nil {

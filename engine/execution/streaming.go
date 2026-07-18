@@ -36,6 +36,9 @@ type StreamingToolExecutorConfig struct {
 	// even when a non-cooperative executor returns success before the
 	// cancellation callback acquires that lock. If nil, Ctx.Err is used.
 	IsInterrupted func() bool
+	// OnInterrupt synchronously settles an engine-owned interaction before a
+	// cancel-behavior tool receives its synthetic interruption result.
+	OnInterrupt func(toolCall *schema.ToolCall)
 }
 
 // StreamingToolExecutor tracks tool_use blocks observed during streaming. It
@@ -60,6 +63,7 @@ type StreamingToolExecutor struct {
 	// "block" tools complete naturally on interrupt; "cancel" tools get synthesized.
 	getInterruptBehavior func(toolName string) string
 	isInterrupted        func() bool
+	onInterrupt          func(toolCall *schema.ToolCall)
 	// siblingCtx is cancelled when a Bash sibling errors. All executing tools
 	// share this context so they can detect sibling cancellation.
 	siblingCtx    context.Context
@@ -142,6 +146,7 @@ func NewStreamingToolExecutor(configs ...StreamingToolExecutorConfig) *Streaming
 		maxConcurrency:       maxConcurrency,
 		getInterruptBehavior: cfg.GetInterruptBehavior,
 		isInterrupted:        isInterrupted,
+		onInterrupt:          cfg.OnInterrupt,
 		siblingCtx:           siblingCtx,
 		siblingCancel:        siblingCancel,
 	}
@@ -461,6 +466,7 @@ func (e *StreamingToolExecutor) synthesizeCancelBehaviorLocked(message string) {
 				continue
 			}
 		}
+		e.notifyInterrupt(tracked.ToolCall)
 		if tracked.cancelFunc != nil {
 			tracked.cancelFunc()
 			tracked.cancelFunc = nil
@@ -473,6 +479,16 @@ func (e *StreamingToolExecutor) synthesizeCancelBehaviorLocked(message string) {
 		tracked.Status = toolStatusCompleted
 	}
 	e.cond.Broadcast()
+}
+
+func (e *StreamingToolExecutor) notifyInterrupt(toolCall *schema.ToolCall) {
+	if e == nil || e.onInterrupt == nil {
+		return
+	}
+	defer func() {
+		_ = recover()
+	}()
+	e.onInterrupt(cloneToolCall(toolCall))
 }
 
 // synthesizeQueuedSiblingsLocked cancels all queued (not-yet-started) sibling tools

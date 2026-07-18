@@ -109,6 +109,12 @@ func runCanonicalToolRound(
 				return input.cancellationChain != nil &&
 					input.cancellationChain.RootContext().Err() != nil
 			},
+			OnInterrupt: func(toolCall *schema.ToolCall) {
+				if toolCall != nil &&
+					input.params.CancelToolInteraction != nil {
+					input.params.CancelToolInteraction(toolCall.ID)
+				}
+			},
 			PrepareForExecution: func(toolCall *schema.ToolCall) *schema.ToolCall {
 				return reserveRepeatedToolCall(toolCall, input.params.repeatedToolGuard)
 			},

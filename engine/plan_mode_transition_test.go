@@ -36,15 +36,17 @@ func TestPlanModeToolTransitionsCurrentAndFutureState(t *testing.T) {
 				requestID,
 			)
 		},
-		CanUseTool: func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
-			return true, ""
-		},
+		CanUseTool: approvePlanExitForTest(
+			func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
+				return true, ""
+			},
+			permission.ModeDefault,
+		),
 		ToolExecutor: func(context.Context, string, string) (string, error) {
 			executed++
 			return "ok", nil
 		},
 	}
-
 	enter := executeToolCall(context.Background(), params, nil, toolCtx, toolCall("enter", "EnterPlanMode"), nil)
 	if enter.ContextModifier == nil {
 		t.Fatal("EnterPlanMode did not return a context modifier")
@@ -177,9 +179,12 @@ func TestStreamingPlanModeTransitionsAffectSameQuery(t *testing.T) {
 		ChatModel:      &planModeSequenceModel{},
 		ToolRegistry:   reg,
 		ToolUseContext: toolCtx,
-		CanUseTool: func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
-			return true, ""
-		},
+		CanUseTool: approvePlanExitForTest(
+			func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
+				return true, ""
+			},
+			permission.ModeDefault,
+		),
 		TransitionPermissionMode: func(
 			ctx *ToolUseContext,
 			next permission.Mode,
@@ -218,4 +223,30 @@ func toolCall(id, name string) *schema.ToolCall {
 
 func toolCallWithArgs(id, name, args string) *schema.ToolCall {
 	return &schema.ToolCall{ID: id, Type: "function", Function: schema.FunctionCall{Name: name, Arguments: args}}
+}
+
+func approvePlanExitForTest(
+	next CanUseToolFn,
+	target permission.Mode,
+) CanUseToolFn {
+	return func(
+		ctx context.Context,
+		toolName string,
+		input map[string]any,
+		toolCtx *ToolUseContext,
+	) (bool, string) {
+		if toolName == "ExitPlanMode" {
+			SetPlanApprovalDecision(ctx, &PlanApprovalDecision{
+				RequestID:    ToolUseIDFromContext(ctx),
+				PlanRevision: 1,
+				Approved:     true,
+				Confirmed:    true,
+				TargetMode:   target,
+			})
+		}
+		if next == nil {
+			return true, ""
+		}
+		return next(ctx, toolName, input, toolCtx)
+	}
 }

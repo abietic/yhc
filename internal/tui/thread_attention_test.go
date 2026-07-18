@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/permission"
 )
 
 func TestThreadAttentionWaitsForOwnerSwitchAndReplaysOnlyUnresolved(t *testing.T) {
@@ -86,6 +87,30 @@ func TestThreadAttentionMergesCanonicalCallbackBeforePresentation(t *testing.T) 
 		}
 	default:
 		t.Fatal("permission callback was not released")
+	}
+}
+
+func TestThreadAttentionPreservesPlanTargetBeforeCallbackRelease(t *testing.T) {
+	app := New(Config{Resumed: true})
+	responseCh := make(chan PermissionResponse, 1)
+	app.enqueueThreadAttention(threadAttentionRequest{
+		ID: "plan-1", ThreadID: app.activeThreadViewID(),
+		Kind: threadAttentionPlan, Tool: "ExitPlanMode", Source: "callback",
+		PlanApproval: &engine.PlanApprovalRequest{
+			RequestID: "plan-1", PlanRevision: 2,
+		},
+		responseCh: responseCh,
+	})
+	app.planDialog.selectedIdx = 2
+	app.resolveThreadAttention("plan-1", PermissionAllow)
+
+	responseData := app.takeThreadAttentionResponse("plan-1")
+	if responseData.planTarget != permission.ModeBypassPermissions ||
+		!responseData.planConfirmed {
+		t.Fatalf("plan response data = %#v", responseData)
+	}
+	if response := <-responseCh; response != PermissionAllow {
+		t.Fatalf("callback response = %v", response)
 	}
 }
 

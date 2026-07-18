@@ -184,6 +184,7 @@ func executeToolCall(
 	outcome := &toolExecutionOutcome{}
 	currentInput := cloneInputMap(input)
 	inputChanged := false
+	var planApprovalDecision *PlanApprovalDecision
 	preToolPreventContinuation := false
 	preToolStopReason := ""
 	hookPermBehavior := hooks.HookPermissionNone
@@ -254,7 +255,14 @@ func executeToolCall(
 		}
 		var canUseUpdatedInput map[string]any
 		adapted := permission.SimpleCanUseTool(func(innerCtx context.Context, toolName string, input map[string]any) (bool, string) {
-			callCtx := withUpdatedInputPtr(withToolUseID(innerCtx, toolUseID), &canUseUpdatedInput)
+			callCtx := withUpdatedInputPtr(
+				withToolUseID(innerCtx, toolUseID),
+				&canUseUpdatedInput,
+			)
+			callCtx = withPlanApprovalDecisionPtr(
+				callCtx,
+				&planApprovalDecision,
+			)
 			return params.CanUseTool(callCtx, toolName, input, toolCtx)
 		})
 		checker := permission.NewChecker(adapted)
@@ -299,6 +307,15 @@ func executeToolCall(
 			currentInput = cloneInputMap(permResult.UpdatedInput)
 			inputChanged = true
 		}
+	}
+	if canonicalToolName == "ExitPlanMode" &&
+		(planApprovalDecision == nil || !planApprovalDecision.Approved) {
+		outcome.Result = newToolResultMessage(
+			toolCall,
+			"ExitPlanMode requires a structured Plan approval decision",
+			true,
+		)
+		return outcome
 	}
 	planDecision = evaluateToolContextPlanPolicy(
 		toolCtx,
@@ -422,7 +439,7 @@ func executeToolCall(
 	}
 
 	outcome.Result = newToolResultMessage(toolCall, finalResult, false)
-	if mode, ok := planModeTransition(toolName); ok {
+	if mode, ok := planModeTransition(toolName, planApprovalDecision); ok {
 		var once sync.Once
 		var modified *ToolUseContext
 		var publish func()
@@ -448,12 +465,20 @@ func executeToolCall(
 	return outcome
 }
 
-func planModeTransition(toolName string) (permission.Mode, bool) {
+func planModeTransition(
+	toolName string,
+	planApproval *PlanApprovalDecision,
+) (permission.Mode, bool) {
 	switch toolName {
 	case "EnterPlanMode":
 		return permission.ModePlan, true
 	case "ExitPlanMode":
-		return permission.ModeDefault, true
+		if planApproval == nil ||
+			!planApproval.Approved ||
+			!knownPlanExitTargetMode(planApproval.TargetMode) {
+			return "", false
+		}
+		return planApproval.TargetMode, true
 	default:
 		return "", false
 	}

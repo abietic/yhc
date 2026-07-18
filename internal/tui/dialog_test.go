@@ -1,10 +1,15 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/permission"
 )
 
 func TestPermissionDialogDisplaysToolTitle(t *testing.T) {
@@ -179,5 +184,36 @@ func TestPermissionDialogRepeatedToolRejectsSessionAndAlwaysShortcuts(t *testing
 	case response := <-ch:
 		t.Fatalf("repeated-tool shortcut produced response %v", response)
 	default:
+	}
+}
+
+func TestPlanDialogUsesEngineIdentityAndExplicitTargets(t *testing.T) {
+	planPath := filepath.Join(t.TempDir(), "canonical-plan.md")
+	if err := os.WriteFile(planPath, []byte("# Canonical plan"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	responseCh := make(chan PermissionResponse, 1)
+	dialog := NewPlanDialog(defaultStyles())
+	dialog.Show("wrong-session", "wrong-agent", &engine.PlanApprovalRequest{
+		RequestID: "plan-1", PlanRevision: 4, PlanFileIdentity: planPath,
+	}, responseCh)
+
+	if dialog.planPath != planPath || dialog.plan != "# Canonical plan" {
+		t.Fatalf("dialog identity = path:%q plan:%q", dialog.planPath, dialog.plan)
+	}
+	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeDefault || !confirmed {
+		t.Fatalf("initial target = %q confirmed=%v", target, confirmed)
+	}
+	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeAcceptEdits || !confirmed {
+		t.Fatalf("accept-edits target = %q confirmed=%v", target, confirmed)
+	}
+	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeBypassPermissions || !confirmed {
+		t.Fatalf("bypass target = %q confirmed=%v", target, confirmed)
+	}
+	done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if !done || <-responseCh != PermissionAllow {
+		t.Fatal("explicit target did not approve once")
 	}
 }

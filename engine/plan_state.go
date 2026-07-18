@@ -40,8 +40,10 @@ var ErrPlanTransitionInFlight = errors.New(
 type planTransitionSource string
 
 const (
-	planTransitionTool     planTransitionSource = "tool"
-	planTransitionExternal planTransitionSource = "external"
+	planTransitionTool            planTransitionSource = "tool"
+	planTransitionExternal        planTransitionSource = "external"
+	planTransitionApprovalRequest planTransitionSource = "approval_request"
+	planTransitionApprovalResult  planTransitionSource = "approval_result"
 )
 
 type planTurnSnapshot struct {
@@ -103,7 +105,7 @@ func (e *QueryEngine) beginPlanTurn(turnID string) (planTurnSnapshot, error) {
 	if mode == "" {
 		mode = permission.ModeDefault
 	}
-	if e.planState.Phase == PlanPhaseActive {
+	if planPhaseRequiresContainment(e.planState.Phase) {
 		mode = permission.ModePlan
 	}
 	return planTurnSnapshot{State: e.planState, Mode: mode}, nil
@@ -197,7 +199,7 @@ func (e *QueryEngine) applyPlanTransition(
 				)
 			}
 		} else {
-			if request.Mode != permission.ModeDefault {
+			if !knownPlanExitTargetMode(request.Mode) {
 				e.mu.Unlock()
 				return nil, false, fmt.Errorf(
 					"tool Plan exit cannot target permission mode %q",
@@ -245,6 +247,237 @@ func (e *QueryEngine) applyPlanTransition(
 		Source:            string(request.Source),
 	}
 	return event, true, nil
+}
+
+func (e *QueryEngine) beginPlanApproval(
+	requestID string,
+	emit func(QueryEvent),
+) (*PlanApprovalRequest, error) {
+	if e == nil {
+		return nil, fmt.Errorf("nil QueryEngine")
+	}
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" {
+		return nil, fmt.Errorf("plan approval requires a request identity")
+	}
+
+	e.planMu.Lock()
+	if e.planActiveTurnID == "" {
+		e.planMu.Unlock()
+		return nil, fmt.Errorf(
+			"%w: Plan approval has no active turn owner",
+			ErrPlanTransitionInFlight,
+		)
+	}
+	if e.planState.Phase != PlanPhaseActive {
+		phase := e.planState.Phase
+		e.planMu.Unlock()
+		return nil, fmt.Errorf(
+			"ExitPlanMode approval requires active phase, got %s",
+			phase,
+		)
+	}
+	fromPhase := e.planState.Phase
+	next := e.planState
+	next.Phase = PlanPhaseAwaitingApproval
+	next.ApprovalRequestID = requestID
+	next.Revision++
+	e.planState = next
+	request := &PlanApprovalRequest{
+		RequestID:        requestID,
+		PlanRevision:     next.Revision,
+		PlanFileIdentity: next.PlanFileIdentity,
+		ReturnMode:       next.ReturnMode,
+	}
+	event := e.planTransitionEvent(
+		fromPhase,
+		next,
+		permission.ModePlan,
+		requestID,
+		planTransitionApprovalRequest,
+	)
+	e.planMu.Unlock()
+
+	emitPlanTransition(emit, event)
+	return request, nil
+}
+
+func (e *QueryEngine) settlePlanApproval(
+	request *PlanApprovalRequest,
+	result PermissionInteractionResult,
+	emit func(QueryEvent),
+) PermissionInteractionResult {
+	if e == nil || request == nil {
+		return PermissionInteractionResult{
+			Decision: PermissionDeny,
+			Message:  "invalid Plan approval request",
+		}
+	}
+
+	e.planMu.Lock()
+	if e.planState.Phase != PlanPhaseAwaitingApproval ||
+		e.planState.ApprovalRequestID != request.RequestID ||
+		e.planState.Revision != request.PlanRevision {
+		e.planMu.Unlock()
+		return PermissionInteractionResult{
+			Decision: PermissionDeny,
+			Message:  "stale Plan approval decision ignored",
+		}
+	}
+
+	result = normalizePlanApprovalDecision(request, result)
+	fromPhase := e.planState.Phase
+	next := e.planState
+	next.Phase = PlanPhaseActive
+	next.ApprovalRequestID = ""
+	next.Revision++
+	e.planState = next
+	event := e.planTransitionEvent(
+		fromPhase,
+		next,
+		permission.ModePlan,
+		request.RequestID,
+		planTransitionApprovalResult,
+	)
+	e.planMu.Unlock()
+
+	emitPlanTransition(emit, event)
+	return result
+}
+
+func (e *QueryEngine) ensurePlanApprovalSettled(
+	request *PlanApprovalRequest,
+	result PermissionInteractionResult,
+	emit func(QueryEvent),
+) PermissionInteractionResult {
+	if e == nil || request == nil {
+		return result
+	}
+	state := e.PlanState()
+	if state.Phase != PlanPhaseAwaitingApproval ||
+		state.ApprovalRequestID != request.RequestID ||
+		state.Revision != request.PlanRevision {
+		return result
+	}
+	return e.settlePlanApproval(request, result, emit)
+}
+
+func (e *QueryEngine) planTransitionEvent(
+	fromPhase PlanPhase,
+	next PlanState,
+	mode permission.Mode,
+	requestID string,
+	source planTransitionSource,
+) *PlanStateTransitionEvent {
+	return &PlanStateTransitionEvent{
+		FromPhase:         fromPhase,
+		Phase:             next.Phase,
+		PermissionMode:    mode,
+		PlanFileIdentity:  next.PlanFileIdentity,
+		ReturnMode:        next.ReturnMode,
+		ApprovalRequestID: next.ApprovalRequestID,
+		RequestID:         requestID,
+		Revision:          next.Revision,
+		Source:            string(source),
+	}
+}
+
+func emitPlanTransition(
+	emit func(QueryEvent),
+	transition *PlanStateTransitionEvent,
+) {
+	if emit == nil || transition == nil {
+		return
+	}
+	event := QueryEvent{
+		Type:                EventPlanStateTransition,
+		PlanStateTransition: transition,
+	}
+	event.CausationID = transition.RequestID
+	emit(event)
+}
+
+func normalizePlanApprovalDecision(
+	request *PlanApprovalRequest,
+	result PermissionInteractionResult,
+) PermissionInteractionResult {
+	decision := clonePlanApprovalDecision(result.PlanApproval)
+	if decision == nil {
+		decision = &PlanApprovalDecision{
+			RequestID:    request.RequestID,
+			PlanRevision: request.PlanRevision,
+			Approved:     false,
+			TargetMode:   permission.ModePlan,
+		}
+		result.PlanApproval = decision
+		if result.Allowed() {
+			result.Decision = PermissionDeny
+			result.Message = "structured Plan approval decision required"
+		} else if strings.TrimSpace(result.Message) == "" {
+			result.Message = "User rejected the plan."
+		}
+		return result
+	}
+	decision.Feedback = strings.TrimSpace(decision.Feedback)
+	if decision.RequestID != request.RequestID ||
+		decision.PlanRevision != request.PlanRevision {
+		return PermissionInteractionResult{
+			Decision: PermissionDeny,
+			Message:  "mismatched Plan approval identity",
+			PlanApproval: &PlanApprovalDecision{
+				RequestID:    request.RequestID,
+				PlanRevision: request.PlanRevision,
+				TargetMode:   permission.ModePlan,
+			},
+		}
+	}
+
+	if !decision.Approved || !result.Allowed() {
+		decision.Approved = false
+		decision.Confirmed = false
+		decision.TargetMode = permission.ModePlan
+		result.PlanApproval = decision
+		if result.Allowed() {
+			result.Decision = PermissionDeny
+		}
+		if strings.TrimSpace(result.Message) == "" {
+			result.Message = "User rejected the plan."
+			if decision.Feedback != "" {
+				result.Message = "User rejected the plan with feedback: " +
+					decision.Feedback
+			}
+		}
+		return result
+	}
+
+	if !knownPlanExitTargetMode(decision.TargetMode) {
+		return PermissionInteractionResult{
+			Decision: PermissionDeny,
+			Message:  "invalid Plan approval target mode",
+			PlanApproval: &PlanApprovalDecision{
+				RequestID:    request.RequestID,
+				PlanRevision: request.PlanRevision,
+				TargetMode:   permission.ModePlan,
+			},
+		}
+	}
+	if decision.TargetMode != permission.ModeDefault &&
+		!decision.Confirmed {
+		return PermissionInteractionResult{
+			Decision: PermissionDeny,
+			Message: "explicit confirmation is required for Plan " +
+				"permission expansion",
+			PlanApproval: &PlanApprovalDecision{
+				RequestID:    request.RequestID,
+				PlanRevision: request.PlanRevision,
+				TargetMode:   permission.ModePlan,
+			},
+		}
+	}
+	decision.Confirmed = true
+	result.Decision = PermissionAllowOnce
+	result.PlanApproval = decision
+	return result
 }
 
 func (e *QueryEngine) transitionPermissionModeForTurn(
@@ -335,4 +568,20 @@ func knownPermissionMode(mode permission.Mode) bool {
 	default:
 		return false
 	}
+}
+
+func knownPlanExitTargetMode(mode permission.Mode) bool {
+	switch mode {
+	case permission.ModeDefault,
+		permission.ModeAcceptEdits,
+		permission.ModeBypassPermissions:
+		return true
+	default:
+		return false
+	}
+}
+
+func planPhaseRequiresContainment(phase PlanPhase) bool {
+	return phase == PlanPhaseActive ||
+		phase == PlanPhaseAwaitingApproval
 }

@@ -33,6 +33,7 @@ type PermissionInteractionResult struct {
 	Decision     PermissionInteractionDecision
 	Message      string
 	UpdatedInput map[string]any
+	PlanApproval *PlanApprovalDecision
 }
 
 // Allowed reports whether the terminal decision authorizes this invocation.
@@ -60,6 +61,29 @@ type PermissionPromptRequest struct {
 	ThreadID        string
 	AgentID         string
 	ToolContext     *ToolUseContext
+	PlanApproval    *PlanApprovalRequest
+}
+
+// PlanApprovalRequest is the immutable engine-owned identity presented for one
+// ExitPlanMode approval. Adapters may render it, but cannot change its request
+// identity, revision, plan file, or return-mode context.
+type PlanApprovalRequest struct {
+	RequestID        string
+	PlanRevision     uint64
+	PlanFileIdentity string
+	ReturnMode       permission.Mode
+}
+
+// PlanApprovalDecision is the typed terminal response to one Plan approval.
+// Confirmed is required for permission-expanding target modes so a generic
+// allow response can never become a bypass or auto-accept grant.
+type PlanApprovalDecision struct {
+	RequestID    string
+	PlanRevision uint64
+	Approved     bool
+	Confirmed    bool
+	TargetMode   permission.Mode
+	Feedback     string
 }
 
 // PermissionPromptFn presents one request and returns a structured terminal
@@ -230,6 +254,7 @@ func (c *PermissionCoordinator) request(
 	if request.ProjectIdentity.Root != "" && request.ProjectIdentity.key() != c.identity.key() {
 		return PermissionInteractionResult{Decision: PermissionDeny, Message: "permission request project identity mismatch"}
 	}
+	request.PlanApproval = clonePlanApprovalRequest(request.PlanApproval)
 
 	key := permissionRequestKey{engineID: engineID, toolUseID: request.ToolUseID}
 	adapterCtx, adapterCancel := context.WithCancel(ctx)
@@ -261,7 +286,8 @@ func (c *PermissionCoordinator) request(
 			PermissionRequest: &PermissionRequestEvent{
 				ToolName: request.ToolName, ToolUseID: request.ToolUseID,
 				Input: cloneInputMap(request.Input), Message: request.Message,
-				Source: "coordinator", Kind: "permission",
+				Source: "coordinator", Kind: permissionInteractionKind(request),
+				PlanApproval: clonePlanApprovalRequest(request.PlanApproval),
 			},
 		})
 	}
@@ -303,6 +329,7 @@ func callPermissionPrompt(ctx context.Context, prompt PermissionPromptFn, reques
 }
 
 func normalizePermissionInteractionResult(result PermissionInteractionResult) PermissionInteractionResult {
+	result.PlanApproval = clonePlanApprovalDecision(result.PlanApproval)
 	switch result.Decision {
 	case PermissionAllowOnce, PermissionAllowSession, PermissionAllowAlways,
 		PermissionDeny, PermissionCancelled, PermissionTimedOut:
@@ -356,7 +383,10 @@ func (c *PermissionCoordinator) settleRequest(
 				Decision:  string(result.Decision),
 				Reason:    source,
 				Message:   result.Message,
-				Kind:      "permission",
+				Kind:      permissionInteractionKind(pending.request),
+				PlanApproval: clonePlanApprovalDecision(
+					result.PlanApproval,
+				),
 			},
 		})
 	}
@@ -369,6 +399,33 @@ func (c *PermissionCoordinator) settleRequest(
 	close(pending.done)
 	c.mu.Unlock()
 	return true
+}
+
+func permissionInteractionKind(request PermissionPromptRequest) string {
+	if request.PlanApproval != nil {
+		return "plan_approval"
+	}
+	return "permission"
+}
+
+func clonePlanApprovalRequest(
+	request *PlanApprovalRequest,
+) *PlanApprovalRequest {
+	if request == nil {
+		return nil
+	}
+	cloned := *request
+	return &cloned
+}
+
+func clonePlanApprovalDecision(
+	decision *PlanApprovalDecision,
+) *PlanApprovalDecision {
+	if decision == nil {
+		return nil
+	}
+	cloned := *decision
+	return &cloned
 }
 
 func (c *PermissionCoordinator) coalescingGrant(

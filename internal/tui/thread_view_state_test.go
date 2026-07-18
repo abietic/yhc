@@ -109,6 +109,49 @@ func TestThreadViewReplayNeverAutoDispatchesQueuedInput(t *testing.T) {
 	}
 }
 
+func TestThreadViewSwitchSettlesActivePlanApprovalExactlyOnce(t *testing.T) {
+	app := New(Config{Resumed: true})
+	responseCh := make(chan PermissionResponse, 2)
+	request := threadAttentionRequest{
+		ID:         "plan-request",
+		ThreadID:   app.activeThreadViewID(),
+		Kind:       threadAttentionPlan,
+		Tool:       "ExitPlanMode",
+		SessionID:  "session",
+		Source:     "callback",
+		responseCh: responseCh,
+	}
+	if cmd := app.enqueueThreadAttention(request); cmd != nil {
+		t.Fatal("plan approval unexpectedly scheduled a timeout")
+	}
+	if app.threadAttention.activeID != request.ID || !app.planDialog.IsVisible() {
+		t.Fatal("plan approval was not presented")
+	}
+
+	if err := app.switchThreadView("child-thread", engine.ThreadModeReplayOnly); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-responseCh; got != PermissionDeny {
+		t.Fatalf("thread switch response = %v, want deny", got)
+	}
+	if app.threadAttention.activeID != "" || app.planDialog.IsVisible() || app.hasDialog(StatePlanApproval) {
+		t.Fatal("thread switch left plan approval active")
+	}
+	if _, ok := app.threadAttention.get(request.ID); ok {
+		t.Fatal("thread switch left plan approval queued")
+	}
+	if _, ok := app.threadAttention.suppressed[request.ID]; !ok {
+		t.Fatal("thread switch did not suppress stale runtime reprojection")
+	}
+
+	app.resolveThreadAttention(request.ID, PermissionAllow)
+	select {
+	case duplicate := <-responseCh:
+		t.Fatalf("duplicate terminal response = %v", duplicate)
+	default:
+	}
+}
+
 func TestThreadViewStoreEvictsOnlyCleanReplayViews(t *testing.T) {
 	store := newThreadViewStore(2, "leader", defaultStyles())
 	if _, err := store.activate("replay-1", engine.ThreadModeReplayOnly); err != nil {

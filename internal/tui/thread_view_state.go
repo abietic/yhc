@@ -281,14 +281,45 @@ func (a *App) switchThreadView(threadID string, mode engine.ThreadAttachmentMode
 	if _, err := normalizeThreadAttachmentMode(mode); err != nil {
 		return err
 	}
+	previousThreadID := a.activeThreadViewID()
 	a.cancelHistorySearch()
 	a.captureActiveThreadView()
 	view, err := a.threadViews.activate(threadID, mode)
 	if err != nil {
 		return err
 	}
+	a.settlePlanApprovalOnThreadSwitch(previousThreadID, view.ThreadID)
 	a.restoreThreadView(view)
 	return nil
+}
+
+// settlePlanApprovalOnThreadSwitch rejects the exact plan request owned by the
+// view being left. A plan approval is a blocking runtime interaction, so merely
+// hiding its dialog would strand the coordinator in AwaitingApproval. Removing
+// the request first makes the dialog's asynchronous close response inert.
+func (a *App) settlePlanApprovalOnThreadSwitch(previousThreadID, nextThreadID string) {
+	if a == nil || a.threadAttention == nil ||
+		normalizeThreadViewID(previousThreadID) == normalizeThreadViewID(nextThreadID) {
+		return
+	}
+	requestID := a.threadAttention.activeID
+	request, ok := a.threadAttention.get(requestID)
+	if !ok || request.Kind != threadAttentionPlan ||
+		request.ThreadID != normalizeThreadViewID(previousThreadID) {
+		return
+	}
+	request = a.threadAttention.remove(requestID, true)
+	if request == nil {
+		return
+	}
+	a.planDialog.ForceClose()
+	if request.responseCh != nil {
+		select {
+		case request.responseCh <- PermissionDeny:
+		default:
+		}
+	}
+	a.removeDialog(StatePlanApproval)
 }
 
 func (a *App) restoreThreadView(view *threadViewState) {

@@ -77,6 +77,8 @@ type RuntimeInteractionSnapshot struct {
 	Input          map[string]any
 	InputTruncated bool
 	Attempt        int
+	PlanRevision   uint64
+	PlanFile       string
 	TurnID         string
 	Sequence       uint64
 	RequestedAt    time.Time
@@ -724,9 +726,30 @@ func validateRuntimeEventEnvelope(evt QueryEvent) error {
 		if evt.PermissionRequest == nil || strings.TrimSpace(evt.PermissionRequest.ToolUseID) == "" {
 			return fmt.Errorf("runtime state: permission request has no tool use ID")
 		}
+		if evt.PermissionRequest.Kind == "plan_approval" {
+			approval := evt.PermissionRequest.PlanApproval
+			if approval == nil ||
+				approval.RequestID != evt.PermissionRequest.ToolUseID ||
+				approval.PlanRevision == 0 ||
+				strings.TrimSpace(approval.PlanFileIdentity) == "" {
+				return fmt.Errorf(
+					"runtime state: Plan approval request has incomplete identity",
+				)
+			}
+		}
 	case EventPermissionResolved:
 		if evt.PermissionResolved == nil || strings.TrimSpace(evt.PermissionResolved.ToolUseID) == "" {
 			return fmt.Errorf("runtime state: permission resolution has no tool use ID")
+		}
+		if evt.PermissionResolved.Kind == "plan_approval" {
+			approval := evt.PermissionResolved.PlanApproval
+			if approval == nil ||
+				approval.RequestID != evt.PermissionResolved.ToolUseID ||
+				approval.PlanRevision == 0 {
+				return fmt.Errorf(
+					"runtime state: Plan approval resolution has incomplete identity",
+				)
+			}
 		}
 	case EventPlanStateTransition:
 		transition := evt.PlanStateTransition
@@ -1104,6 +1127,12 @@ func (s *RuntimeStateStore) reduceInteractionLocked(thread *runtimeThreadState, 
 			kind = "question"
 		}
 		input, truncated := boundedRuntimeInput(evt.PermissionRequest.Input)
+		var planRevision uint64
+		var planFile string
+		if evt.PermissionRequest.PlanApproval != nil {
+			planRevision = evt.PermissionRequest.PlanApproval.PlanRevision
+			planFile = evt.PermissionRequest.PlanApproval.PlanFileIdentity
+		}
 		thread.PendingInteractions[evt.PermissionRequest.ToolUseID] = RuntimeInteractionSnapshot{
 			ID:             evt.PermissionRequest.ToolUseID,
 			Kind:           kind,
@@ -1113,6 +1142,8 @@ func (s *RuntimeStateStore) reduceInteractionLocked(thread *runtimeThreadState, 
 			Input:          input,
 			InputTruncated: truncated,
 			Attempt:        evt.PermissionRequest.Attempt,
+			PlanRevision:   planRevision,
+			PlanFile:       planFile,
 			TurnID:         evt.TurnID,
 			Sequence:       evt.Sequence,
 			RequestedAt:    evt.Timestamp,

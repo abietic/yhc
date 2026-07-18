@@ -203,8 +203,10 @@ func TestExecuteCommittedToolCallsCancellationWinsNonCooperativeSuccessModifier(
 	ctx, cancel := context.WithCancel(context.Background())
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	settled := make(chan struct{})
 	results := make(chan []*ToolResult, 1)
 	var commits atomic.Int32
+	var settlements atomic.Int32
 	go func() {
 		results <- ExecuteCommittedToolCalls(
 			ctx,
@@ -215,6 +217,15 @@ func TestExecuteCommittedToolCallsCancellationWinsNonCooperativeSuccessModifier(
 				Ctx: context.Background(),
 				GetInterruptBehavior: func(string) string {
 					return "cancel"
+				},
+				OnInterrupt: func(call *schema.ToolCall) {
+					if call == nil || call.ID != "transition" {
+						t.Errorf("interrupted call = %#v", call)
+						return
+					}
+					if settlements.Add(1) == 1 {
+						close(settled)
+					}
 				},
 				ExecuteWithContext: func(
 					_ context.Context,
@@ -242,6 +253,11 @@ func TestExecuteCommittedToolCallsCancellationWinsNonCooperativeSuccessModifier(
 		t.Fatal("non-cooperative tool did not start")
 	}
 	cancel()
+	select {
+	case <-settled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("interaction did not settle before synthetic interruption")
+	}
 	close(release)
 
 	var completed []*ToolResult
@@ -257,6 +273,9 @@ func TestExecuteCommittedToolCallsCancellationWinsNonCooperativeSuccessModifier(
 	}
 	if commits.Load() != 0 {
 		t.Fatalf("cancelled context modifier commits = %d", commits.Load())
+	}
+	if settlements.Load() != 1 {
+		t.Fatalf("interaction settlements = %d, want 1", settlements.Load())
 	}
 	if completed[0].ContextPublisher != nil {
 		t.Fatal("cancelled result retained a context publisher")
