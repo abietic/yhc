@@ -6,16 +6,19 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/cloudwego/eino/schema"
 	"github.com/spf13/pflag"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -221,14 +224,12 @@ func TestPlainREPLHandleAction(t *testing.T) {
 	}{
 		{"quit returns quit", commands.ActionQuit, nil, "quit"},
 		{"prompt returns prompt", commands.ActionPrompt, nil, "prompt"},
-		{"clear returns empty", commands.ActionClear, nil, ""},
 		{"change_model returns empty", commands.ActionChangeModel, map[string]any{"model": "test"}, ""},
 		{"change_mode returns empty", commands.ActionChangeMode, map[string]any{"mode": "plan"}, ""},
 		{"set_effort returns empty", commands.ActionSetEffort, map[string]any{"level": "high"}, ""},
 		{"export returns empty", commands.ActionExport, nil, ""},
 		{"toggle_vim returns empty", commands.ActionToggleVim, nil, ""},
 		{"branch returns empty", commands.ActionBranch, nil, ""},
-		{"undo returns empty", commands.ActionUndo, map[string]any{"count": 1}, ""},
 		{"logout returns empty", commands.ActionLogout, nil, ""},
 		{"add_dir returns empty", commands.ActionAddDir, map[string]any{"path": "/tmp"}, ""},
 		{"set_fast_mode returns empty", commands.ActionSetFastMode, map[string]any{"enabled": true}, ""},
@@ -252,6 +253,134 @@ func TestPlainREPLHandleAction(t *testing.T) {
 				t.Errorf("plainREPLHandleAction(%s) = %q, want %q", tt.action, got, tt.wantReturn)
 			}
 		})
+	}
+}
+
+func TestPlainCommandRunsThroughEngine(t *testing.T) {
+	registry := commands.NewRegistry()
+	commands.RegisterDefaults(registry)
+
+	tests := []struct {
+		input string
+		want  bool
+	}{
+		{input: "/clear", want: true},
+		{input: "/reset", want: true},
+		{input: "/new", want: true},
+		{input: "/compact preserve decisions", want: true},
+		{input: "/help", want: false},
+		{input: "/unknown", want: false},
+	}
+	for _, test := range tests {
+		if got := plainCommandRunsThroughEngine(registry, test.input); got != test.want {
+			t.Fatalf("plainCommandRunsThroughEngine(%q) = %v, want %v", test.input, got, test.want)
+		}
+	}
+}
+
+func TestRunPlainEngineCommandClearsCanonicalState(t *testing.T) {
+	dir := t.TempDir()
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:     "plain-clear",
+		CWD:           dir,
+		TranscriptDir: filepath.Join(dir, "transcripts"),
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages([]*schema.Message{
+		{Role: schema.User, Content: "hello"},
+		{Role: schema.Assistant, Content: "hi"},
+	})
+
+	output, err := runPlainEngineCommand(context.Background(), eng, "/clear")
+	if err != nil {
+		t.Fatalf("run clear: %v", err)
+	}
+	if output != "Cleared 2 message(s) (~19 tokens)." {
+		t.Fatalf("clear output = %q", output)
+	}
+	if got := len(eng.GetMessages()); got != 0 {
+		t.Fatalf("message count after clear = %d", got)
+	}
+}
+
+func TestRunPlainEngineCommandCompactsCanonicalState(t *testing.T) {
+	const summary = "keep the accepted architecture decisions"
+	chatModel := &headlessRecoveryModel{responses: []*schema.Message{
+		{Role: schema.Assistant, Content: summary},
+	}}
+	dir := t.TempDir()
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:     "plain-compact",
+		CWD:           dir,
+		TranscriptDir: filepath.Join(dir, "transcripts"),
+		ChatModel:     chatModel,
+		Model:         "test-model",
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages([]*schema.Message{
+		{Role: schema.User, Content: "choose a graph design"},
+		{Role: schema.Assistant, Content: "use the project-owned graph"},
+		{Role: schema.User, Content: "preserve the decision"},
+		{Role: schema.Assistant, Content: "accepted"},
+	})
+
+	output, err := runPlainEngineCommand(
+		context.Background(),
+		eng,
+		"/compact preserve architecture decisions",
+	)
+	if err != nil {
+		t.Fatalf("run compact: %v", err)
+	}
+	if chatModel.calls() != 1 {
+		t.Fatalf("compact model calls = %d, want 1", chatModel.calls())
+	}
+	if !strings.Contains(output, "Conversation compacted") ||
+		!strings.Contains(output, summary) {
+		t.Fatalf("compact output = %q", output)
+	}
+	messages := eng.GetMessages()
+	if len(messages) < 2 ||
+		messages[0].Extra["subtype"] != "compact_boundary" ||
+		messages[1].Extra["subtype"] != "compact_summary" {
+		t.Fatalf("canonical compacted messages = %#v", messages)
+	}
+}
+
+func TestPlainForkSessionIDUsesCanonicalResultKey(t *testing.T) {
+	const forkSessionID = "22222222-2222-4222-8222-222222222222"
+	dir := t.TempDir()
+	transcriptDir := filepath.Join(dir, "transcripts")
+	recorder := transcript.NewRecorder(forkSessionID, transcriptDir)
+	if err := recorder.ReplaceWithReplacements([]*schema.Message{
+		{Role: schema.User, Content: "forked question"},
+		{Role: schema.Assistant, Content: "forked answer"},
+	}, nil); err != nil {
+		t.Fatalf("write fork transcript: %v", err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatalf("flush fork transcript: %v", err)
+	}
+
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:     "11111111-1111-4111-8111-111111111111",
+		CWD:           dir,
+		TranscriptDir: transcriptDir,
+	})
+	t.Cleanup(eng.Close)
+	result := &commands.CommandResult{
+		Action: commands.ActionFork,
+		Data: map[string]any{
+			"new_session_id": forkSessionID,
+			"session_id":     "legacy-wrong-key",
+		},
+	}
+	plainREPLHandleAction(context.Background(), eng, result)
+	if got := eng.SessionID(); got != forkSessionID {
+		t.Fatalf("active fork session ID = %q, want %q", got, forkSessionID)
+	}
+	if got := len(eng.GetMessages()); got != 2 {
+		t.Fatalf("forked message count = %d, want 2", got)
 	}
 }
 

@@ -81,6 +81,28 @@ func TestHeadlessRecoveryCascadeReportsCompactionAndAnswer(t *testing.T) {
 	}
 }
 
+func TestHeadlessCommandTerminalVisibilityRemainsDeferredToP163(t *testing.T) {
+	dir := t.TempDir()
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:     "headless-command-visibility",
+		CWD:           dir,
+		TranscriptDir: filepath.Join(dir, "transcripts"),
+	})
+	t.Cleanup(eng.Close)
+
+	events, _ := eng.SubmitMessage(context.Background(), "/undo")
+	var stdout, stderr bytes.Buffer
+	if err := consumeHeadlessEvents(&stdout, &stderr, events); err != nil {
+		t.Fatalf("consume command events: %v", err)
+	}
+	if stdout.String() != "\n" {
+		t.Fatalf("headless unexpectedly projected command terminal text: %q", stdout.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("headless command emitted unexpected error output: %q", stderr.String())
+	}
+}
+
 func headlessOverflowMessage(content string) *schema.Message {
 	return &schema.Message{
 		Role:    schema.Assistant,

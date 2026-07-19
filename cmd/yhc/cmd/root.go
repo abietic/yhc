@@ -269,6 +269,15 @@ func runPlainREPL(ctx context.Context) error {
 
 		// Slash command dispatch
 		if commands.IsCommand(input) {
+			if plainCommandRunsThroughEngine(cmdRegistry, input) {
+				output, err := runPlainEngineCommand(ctx, eng, input)
+				if err != nil {
+					fmt.Printf("Command error: %v\n", err)
+				} else if output != "" {
+					fmt.Println(output)
+				}
+				continue
+			}
 			cmdCtx := &commands.CommandContext{
 				SessionID: eng.SessionID(),
 				CWD:       mustCwd(),
@@ -341,6 +350,39 @@ func runPlainREPL(ctx context.Context) error {
 		fmt.Println()
 	}
 	return nil
+}
+
+func plainCommandRunsThroughEngine(registry *commands.Registry, input string) bool {
+	if registry == nil {
+		return false
+	}
+	name, _ := commands.ParseCommandInput(input)
+	cmd := registry.Get(name)
+	if cmd == nil {
+		return false
+	}
+	return cmd.Name == "clear" || cmd.Name == "compact"
+}
+
+func runPlainEngineCommand(
+	ctx context.Context,
+	eng *engine.QueryEngine,
+	input string,
+) (string, error) {
+	events, _ := eng.SubmitMessage(ctx, input)
+	var output string
+	for event := range events {
+		if event.Type != engine.EventTerminal {
+			continue
+		}
+		if event.Message != nil {
+			output = event.Message.Content
+		}
+		if event.TerminalInfo != nil && event.TerminalInfo.Err != nil {
+			return output, event.TerminalInfo.Err
+		}
+	}
+	return output, nil
 }
 
 func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.PermissionPromptFn {
@@ -500,9 +542,6 @@ func plainREPLHandleAction(ctx context.Context, eng *engine.QueryEngine, result 
 			}
 			fmt.Printf("Permission mode: %s\n", mode)
 		}
-	case commands.ActionClear:
-		eng.SetResumedMessages(nil)
-		fmt.Println("Conversation cleared.")
 	case commands.ActionExport:
 		fmt.Printf("Session ID: %s\n", eng.SessionID())
 		fmt.Println("Export available via: eino-agent resume " + eng.SessionID())
@@ -537,28 +576,13 @@ func plainREPLHandleAction(ctx context.Context, eng *engine.QueryEngine, result 
 	case commands.ActionBranch:
 		fmt.Println("Branch created.")
 	case commands.ActionFork:
-		sessionID, _ := result.Data["session_id"].(string)
+		sessionID := plainForkSessionID(result)
 		if sessionID != "" {
 			if _, err := eng.ResumeSession(ctx, sessionID); err != nil {
 				fmt.Printf("Fork resume failed: %v\n", err)
 			} else {
 				fmt.Println("Forked and resumed new branch.")
 			}
-		}
-	case commands.ActionUndo:
-		count, _ := result.Data["count"].(int)
-		if count <= 0 {
-			count = 1
-		}
-		msgs := eng.GetMessages()
-		targetIdx := len(msgs) - count*2
-		if targetIdx < 0 {
-			targetIdx = 0
-		}
-		if err := eng.TruncateToMessage(targetIdx); err != nil {
-			fmt.Printf("Undo failed: %v\n", err)
-		} else {
-			fmt.Printf("Undid %d turn(s).\n", count)
 		}
 	case commands.ActionAddDir:
 		if dir, ok := result.Data["path"].(string); ok && dir != "" {
@@ -572,6 +596,14 @@ func plainREPLHandleAction(ctx context.Context, eng *engine.QueryEngine, result 
 		fmt.Println("Logout: clear your API key from the environment or config file.")
 	}
 	return ""
+}
+
+func plainForkSessionID(result *commands.CommandResult) string {
+	if result == nil || result.Data == nil {
+		return ""
+	}
+	sessionID, _ := result.Data["new_session_id"].(string)
+	return sessionID
 }
 
 // --- Helpers ---

@@ -18,13 +18,12 @@ const ActionFork CommandAction = "fork"
 // ActionUndo signals the TUI to undo/rewind N conversation turns.
 const ActionUndo CommandAction = "undo"
 
-// branchEngine is the interface for engine methods used by branch/fork/undo commands.
+// branchEngine is the interface for engine methods used by branch and fork commands.
 type branchEngine interface {
 	SessionID() string
 	GetTranscriptDir() string
 	GetCWD() string
 	GetTranscript() *transcript.Recorder
-	TruncateToMessage(messageIndex int) error
 }
 
 // executeBranch implements /branch [name] — creates a named branch point at the current
@@ -165,69 +164,18 @@ func executeFork(ctx *CommandContext, args string) (*CommandResult, error) {
 	}, nil
 }
 
-// executeUndo implements /undo [N] — rewinds conversation by N turns (default 1).
-// A "turn" here is a user-assistant exchange (2 messages). This truncates the
-// conversation history in-place using the engine's TruncateToMessage API.
+// executeUndo reports the deliberately unavailable reversible-history contract.
+// Truncating the live message slice is not an undo operation: it cannot restore
+// transcript rows or other turn side effects, so it must not mutate state.
 //
 // Usage:
 //
-//	/undo             → undo last turn (rewind 1 turn)
-//	/undo 3           → undo last 3 turns
+//	/undo             → report that durable undo is unavailable
+//	/undo 3           → report that durable undo is unavailable
 func executeUndo(ctx *CommandContext, args string) (*CommandResult, error) {
-	eng, ok := ctx.Engine.(branchEngine)
-	if !ok || eng == nil {
-		return &CommandResult{Output: "Undo not available: engine does not support message truncation."}, nil
-	}
-
-	msgCount := 0
-	if ctx.Messages != nil {
-		msgCount = len(ctx.Messages)
-	}
-	if msgCount == 0 {
-		return &CommandResult{Output: "Nothing to undo: conversation is empty."}, nil
-	}
-
-	// Parse N (number of turns to rewind). Default is 1.
-	turnsToRewind := 1
-	arg := strings.TrimSpace(args)
-	if arg != "" {
-		n, err := strconv.Atoi(arg)
-		if err != nil || n <= 0 {
-			return &CommandResult{
-				Output: fmt.Sprintf("Invalid argument: %q. Usage: /undo [N] where N is a positive number of turns.", arg),
-			}, nil
-		}
-		turnsToRewind = n
-	}
-
-	// Calculate target message index.
-	// Each "turn" is typically 2 messages (user + assistant), but we count
-	// backwards from the end, skipping message pairs.
-	messagesToRemove := turnsToRewind * 2
-	if messagesToRemove > msgCount {
-		messagesToRemove = msgCount
-	}
-	targetIndex := msgCount - messagesToRemove
-	if targetIndex < 0 {
-		targetIndex = 0
-	}
-
-	// Perform the truncation.
-	if err := eng.TruncateToMessage(targetIndex); err != nil {
-		return &CommandResult{
-			Output: fmt.Sprintf("Undo failed: %v", err),
-		}, nil
-	}
-
-	remainingTurns := targetIndex / 2
 	return &CommandResult{
-		Output: fmt.Sprintf("Rewound %d turn(s) (now at turn %d)", turnsToRewind, remainingTurns),
-		Action: ActionUndo,
-		Data: map[string]any{
-			"turns_rewound":    turnsToRewind,
-			"messages_removed": messagesToRemove,
-			"remaining_index":  targetIndex,
-		},
+		Output: "Undo is unavailable: durable reversible turn history is not implemented, so no messages were changed.",
+		Action: ActionNone,
 	}, nil
 }
 

@@ -8,11 +8,13 @@ import (
 )
 
 func executePermissions(ctx *CommandContext, args string) (*CommandResult, error) {
-	args = strings.TrimSpace(args)
+	fields := append([]string(nil), ctx.Args...)
+	if len(fields) == 0 {
+		fields = tokenize(strings.TrimSpace(args))
+	}
 
 	// Subcommand dispatch
-	if args != "" {
-		fields := strings.Fields(args)
+	if len(fields) > 0 {
 		switch strings.ToLower(fields[0]) {
 		case "add":
 			return permissionsAdd(ctx.CWD, fields[1:])
