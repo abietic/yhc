@@ -3435,21 +3435,14 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		a.chat.AppendSystem("Cannot run command while a request is running.")
 		return nil
 	}
-	if strings.HasPrefix(value, "/mode ") {
-		fields := strings.Fields(value)
-		if len(fields) >= 2 {
-			a.applyModeString(fields[1])
-		}
+	if value == "/team" || value == "/teams" {
+		a.enterTeams()
+		return teamsTickCmd()
 	}
 
 	// Handle /search locally — opens the search overlay
 	if value == "/search" || strings.HasPrefix(value, "/search ") {
 		a.openSearch()
-		return nil
-	}
-	// Handle /rewrite locally — opens message selector mode
-	if value == "/rewrite" || value == "/retry" {
-		a.openMessageSelector()
 		return nil
 	}
 	// Try local command dispatch first
@@ -3688,11 +3681,6 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			if strings.TrimPrefix(value, "/") == "mcp" {
 				a.openMCPSettings()
 				return nil
-			}
-			// Teams panel: /team opens the team members view
-			if strings.TrimPrefix(value, "/") == "team" || strings.TrimPrefix(value, "/") == "teams" {
-				a.enterTeams()
-				return teamsTickCmd()
 			}
 			if result.Output != "" {
 				a.chat.AppendSystem(result.Output)
@@ -4194,13 +4182,6 @@ func (a *App) togglePlanMode() {
 		a.chat.AppendSystem("accept all tools on — bypassing permissions")
 	default:
 		a.chat.AppendSystem("default mode")
-	}
-}
-
-func (a *App) applyModeString(mode string) {
-	mode = strings.TrimSpace(mode)
-	if err := a.setPermissionMode(permission.Mode(mode)); err != nil {
-		a.chat.AppendSystem("mode change failed: " + err.Error())
 	}
 }
 

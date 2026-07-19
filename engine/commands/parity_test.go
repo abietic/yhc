@@ -28,11 +28,16 @@ func TestCommandHelpListsAllNonHidden(t *testing.T) {
 	if !strings.Contains(result.Output, "Available commands:") {
 		t.Fatal("expected 'Available commands:' in /help output")
 	}
-	// Verify some expected commands appear
-	expected := []string{"/help", "/clear", "/model", "/bug", "/diff", "/init", "/queue"}
+	// Verify retained commands appear and hidden commands do not.
+	expected := []string{"/help", "/clear", "/model", "/diff", "/init"}
 	for _, cmd := range expected {
 		if !strings.Contains(result.Output, cmd) {
 			t.Errorf("expected %q in /help output", cmd)
+		}
+	}
+	for _, hidden := range []string{"/bug", "/queue", "/undo", "/mode", "/plugin"} {
+		if strings.Contains(result.Output, "\n  "+hidden+" ") {
+			t.Errorf("hidden command %q appeared in /help output", hidden)
 		}
 	}
 }
@@ -48,15 +53,17 @@ func TestCommandHelpForSpecificCommand(t *testing.T) {
 		return
 	}
 
-	// Should show detailed help: description, usage, args, examples
+	// Hidden commands retain direct compatibility guidance without advertising
+	// their old behavior as available.
 	if !strings.Contains(result.Output, "/bug") {
 		t.Error("expected '/bug' in detailed help output")
 	}
 	if !strings.Contains(result.Output, "Usage:") {
 		t.Error("expected 'Usage:' in detailed help output")
 	}
-	if !strings.Contains(result.Output, "Examples:") {
-		t.Error("expected 'Examples:' in detailed help (DetailedHelp set)")
+	if !strings.Contains(result.Output, "Compatibility note:") ||
+		!strings.Contains(result.Output, "bug-delivery owner") {
+		t.Error("expected hidden-command compatibility note")
 	}
 }
 
@@ -338,7 +345,7 @@ func TestCommandModelShowAndSwitch(t *testing.T) {
 	}
 }
 
-func TestCommandBugReportStructure(t *testing.T) {
+func TestCommandBugReportIsUnavailableThroughRegistry(t *testing.T) {
 	reg := NewRegistry()
 	RegisterDefaults(reg)
 
@@ -352,12 +359,10 @@ func TestCommandBugReportStructure(t *testing.T) {
 		return
 	}
 
-	// Bug report should include system info sections
-	requiredSections := []string{"Bug Report", "Model", "System Information"}
-	for _, section := range requiredSections {
-		if !strings.Contains(result.Output, section) {
-			t.Errorf("expected %q section in bug report, not found", section)
-		}
+	if result.Action != ActionNone ||
+		!strings.Contains(result.Output, "/bug is unavailable") ||
+		!strings.Contains(result.Output, "bug-delivery owner") {
+		t.Fatalf("unexpected /bug result: %#v", result)
 	}
 }
 

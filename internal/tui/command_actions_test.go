@@ -9,6 +9,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -95,6 +96,54 @@ func TestCompactCommandRunsEngineCompactionAndReportsCompletion(t *testing.T) {
 		t.Fatalf("TUI did not report compaction completion: %#v", app.chat.items)
 	}
 	_ = last
+}
+
+func TestHiddenCommandsDoNotBypassRegistryInTUI(t *testing.T) {
+	dir := t.TempDir()
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:     "hidden-command-session",
+		TranscriptDir: filepath.Join(dir, "transcripts"),
+		CWD:           dir,
+	})
+	t.Cleanup(eng.Close)
+	app := New(Config{Engine: eng})
+	app.chat.AppendUser("prior question")
+
+	if cmd := app.sendSlashCommand("/mode plan"); cmd != nil {
+		t.Fatal("hidden /mode unexpectedly started engine work")
+	}
+	if eng.PermissionMode() != permission.ModeDefault {
+		t.Fatalf("hidden /mode changed permission mode to %q", eng.PermissionMode())
+	}
+
+	for _, input := range []string{"/rewrite", "/retry"} {
+		if cmd := app.sendSlashCommand(input); cmd != nil {
+			t.Fatalf("hidden %s unexpectedly started engine work", input)
+		}
+		if app.state == StateMessageSelect {
+			t.Fatalf("hidden %s opened the message selector", input)
+		}
+	}
+
+	var sawMode, sawRewrite, sawRetry bool
+	for _, item := range app.chat.items {
+		system, ok := item.(*SystemMessage)
+		if !ok {
+			continue
+		}
+		sawMode = sawMode || strings.Contains(system.content, "/mode is unavailable")
+		sawRewrite = sawRewrite || strings.Contains(system.content, "/rewrite is unavailable")
+		sawRetry = sawRetry || strings.Contains(system.content, "/retry is unavailable")
+	}
+	if !sawMode || !sawRewrite || !sawRetry {
+		t.Fatalf(
+			"missing compatibility output: mode=%v rewrite=%v retry=%v items=%#v",
+			sawMode,
+			sawRewrite,
+			sawRetry,
+			app.chat.items,
+		)
+	}
 }
 
 func TestSnipBoundaryRendersLightweightHistoryMarker(t *testing.T) {
