@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,16 @@ import (
 // Command Palette parity tests
 // ---------------------------------------------------------------------------
 
+func registerPaletteTestCommand(reg *commands.Registry, name, description string) {
+	_ = reg.Register(&commands.Command{
+		Name:        name,
+		Description: description,
+		Execute: func(context.Context, *commands.CommandContext) (*commands.CommandResult, error) {
+			return &commands.CommandResult{}, nil
+		},
+	})
+}
+
 func TestCommandPaletteOpenCloseLifecycle(t *testing.T) {
 	styles := StylesForTheme(ThemeDark)
 	palette := NewCommandPalette(styles)
@@ -23,8 +34,8 @@ func TestCommandPaletteOpenCloseLifecycle(t *testing.T) {
 	}
 
 	reg := commands.NewRegistry()
-	reg.Register(&commands.Command{Name: "help", Description: "Show help"})
-	reg.Register(&commands.Command{Name: "clear", Description: "Clear history"})
+	registerPaletteTestCommand(reg, "help", "Show help")
+	registerPaletteTestCommand(reg, "clear", "Clear history")
 
 	palette.Show(reg)
 	if !palette.Visible() {
@@ -47,9 +58,9 @@ func TestCommandPaletteFuzzyFilter(t *testing.T) {
 	palette := NewCommandPalette(styles)
 
 	reg := commands.NewRegistry()
-	reg.Register(&commands.Command{Name: "help", Description: "List commands"})
-	reg.Register(&commands.Command{Name: "history", Description: "List sessions"})
-	reg.Register(&commands.Command{Name: "model", Description: "Set model"})
+	registerPaletteTestCommand(reg, "help", "List commands")
+	registerPaletteTestCommand(reg, "history", "List sessions")
+	registerPaletteTestCommand(reg, "model", "Set model")
 
 	palette.Show(reg)
 
@@ -70,7 +81,7 @@ func TestCommandPaletteExecuteOnEnter(t *testing.T) {
 	palette := NewCommandPalette(styles)
 
 	reg := commands.NewRegistry()
-	reg.Register(&commands.Command{Name: "help", Description: "Show help"})
+	registerPaletteTestCommand(reg, "help", "Show help")
 
 	palette.Show(reg)
 
@@ -91,7 +102,7 @@ func TestCommandPaletteEscDismisses(t *testing.T) {
 	palette := NewCommandPalette(styles)
 
 	reg := commands.NewRegistry()
-	reg.Register(&commands.Command{Name: "help", Description: "Show help"})
+	registerPaletteTestCommand(reg, "help", "Show help")
 	palette.Show(reg)
 
 	selected, dismissed := palette.HandleKey(tea.KeyMsg{Type: tea.KeyEscape})

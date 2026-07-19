@@ -122,6 +122,7 @@ func runTUI(ctx context.Context) error {
 		return err
 	}
 	engineCfg.EnableLongSessionServices = true
+	engineCfg.CommandEntrypoint = commands.EntrypointTUI
 	terminalCaps := terminalcap.Current(mouseFlag)
 	focusState := terminalcap.NewFocusState(terminalCaps.FocusReporting)
 	if engineCfg.NotifyManager != nil {
@@ -233,6 +234,7 @@ func runPlainREPL(ctx context.Context) error {
 		return err
 	}
 	engineCfg.EnableLongSessionServices = true
+	engineCfg.CommandEntrypoint = commands.EntrypointPlain
 
 	stdinReader := bufio.NewReader(os.Stdin)
 	engineCfg.PermissionPrompt = makePlainPermissionPrompt(stdinReader, os.Stdout)
@@ -285,7 +287,7 @@ func runPlainREPL(ctx context.Context) error {
 				Messages:  eng.GetMessages(),
 				Engine:    eng,
 			}
-			result, err := cmdRegistry.Dispatch(cmdCtx, input)
+			result, err := cmdRegistry.Dispatch(ctx, commands.EntrypointPlain, cmdCtx, input)
 			if err != nil {
 				fmt.Printf("Command error: %v\n", err)
 				continue

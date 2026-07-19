@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -498,11 +499,17 @@ func pluginCommandToCommand(plugin *Plugin, pluginCommand PluginCommand) (*comma
 	}
 	qualifiedName := pluginKey(plugin.Name) + ":" + strings.ToLower(name)
 	return &commands.Command{
-		Name:        qualifiedName,
-		Description: description,
-		Usage:       "/" + qualifiedName + " [arguments]",
-		Execute: func(ctx *commands.CommandContext, args string) (*commands.CommandResult, error) {
+		Name:         qualifiedName,
+		Description:  description,
+		Usage:        "/" + qualifiedName + " [arguments]",
+		Kind:         commands.CommandKindPromptWorkflow,
+		Entrypoints:  commands.EntrypointsTUI | commands.EntrypointsPlain,
+		Availability: commands.AvailabilitySupported,
+		SideEffect:   commands.SideEffectNone,
+		ResultKind:   commands.ResultKindPrompt,
+		Execute: func(_ context.Context, ctx *commands.CommandContext) (*commands.CommandResult, error) {
 			output := content
+			args := strings.Join(ctx.Args, " ")
 			if strings.TrimSpace(args) != "" {
 				output += "\n\nArguments: " + strings.TrimSpace(args)
 			}

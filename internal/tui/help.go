@@ -194,7 +194,7 @@ func (h *HelpOverlay) buildContent(registry *commands.Registry) []string {
 	lines = append(lines, "")
 
 	if registry != nil {
-		cmdList := registry.List()
+		cmdList := registry.ListFor(commands.EntrypointTUI)
 		if len(cmdList) > 0 {
 			// Find longest command name for alignment
 			maxName := 0

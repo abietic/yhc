@@ -146,6 +146,44 @@ func TestHiddenCommandsDoNotBypassRegistryInTUI(t *testing.T) {
 	}
 }
 
+func TestTUILocalCommandsUseNormalizedRegistryNames(t *testing.T) {
+	for _, input := range []string{"/TEAM", "/TeAmS"} {
+		t.Run(input, func(t *testing.T) {
+			app := New(Config{})
+			if cmd := app.sendSlashCommand(input); cmd == nil {
+				t.Fatalf("%s did not return the teams refresh command", input)
+			}
+			if app.state != StateTeams {
+				t.Fatalf("%s state = %v, want teams", input, app.state)
+			}
+		})
+	}
+
+	t.Run("queue", func(t *testing.T) {
+		app := New(Config{})
+		if cmd := app.sendSlashCommand("/Queue LIST"); cmd != nil {
+			t.Fatal("queue list unexpectedly returned asynchronous work")
+		}
+		for _, item := range app.chat.items {
+			if system, ok := item.(*SystemMessage); ok &&
+				strings.Contains(system.content, "No queued input") {
+				return
+			}
+		}
+		t.Fatalf("normalized queue command did not use local projection: %#v", app.chat.items)
+	})
+
+	t.Run("search", func(t *testing.T) {
+		app := New(Config{})
+		if cmd := app.sendSlashCommand("/SEARCH term"); cmd != nil {
+			t.Fatal("search unexpectedly returned asynchronous work")
+		}
+		if app.state != StateSearch || !app.search.Visible() {
+			t.Fatalf("normalized search state = %v visible=%v", app.state, app.search.Visible())
+		}
+	})
+}
+
 func TestSnipBoundaryRendersLightweightHistoryMarker(t *testing.T) {
 	app := New(Config{})
 	app.handleEngineEvent(engine.QueryEvent{

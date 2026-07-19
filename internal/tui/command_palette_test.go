@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -10,39 +11,39 @@ import (
 
 func testRegistry() *commands.Registry {
 	r := commands.NewRegistry()
-	r.Register(&commands.Command{
+	_ = r.Register(&commands.Command{
 		Name:        "help",
 		Description: "Show help",
-		Execute: func(ctx *commands.CommandContext, args string) (*commands.CommandResult, error) {
+		Execute: func(context.Context, *commands.CommandContext) (*commands.CommandResult, error) {
 			return &commands.CommandResult{Output: "help"}, nil
 		},
 	})
-	r.Register(&commands.Command{
+	_ = r.Register(&commands.Command{
 		Name:        "clear",
 		Aliases:     []string{"reset"},
 		Description: "Clear conversation",
-		Execute: func(ctx *commands.CommandContext, args string) (*commands.CommandResult, error) {
+		Execute: func(context.Context, *commands.CommandContext) (*commands.CommandResult, error) {
 			return &commands.CommandResult{Output: "cleared"}, nil
 		},
 	})
-	r.Register(&commands.Command{
+	_ = r.Register(&commands.Command{
 		Name:        "compact",
 		Description: "Compact history",
-		Execute: func(ctx *commands.CommandContext, args string) (*commands.CommandResult, error) {
+		Execute: func(context.Context, *commands.CommandContext) (*commands.CommandResult, error) {
 			return &commands.CommandResult{Output: "compacted"}, nil
 		},
 	})
-	r.Register(&commands.Command{
+	_ = r.Register(&commands.Command{
 		Name:        "model",
 		Description: "Change model",
-		Execute: func(ctx *commands.CommandContext, args string) (*commands.CommandResult, error) {
+		Execute: func(context.Context, *commands.CommandContext) (*commands.CommandResult, error) {
 			return &commands.CommandResult{Output: "model"}, nil
 		},
 	})
-	r.Register(&commands.Command{
+	_ = r.Register(&commands.Command{
 		Name:        "resume",
 		Description: "Resume a session",
-		Execute: func(ctx *commands.CommandContext, args string) (*commands.CommandResult, error) {
+		Execute: func(context.Context, *commands.CommandContext) (*commands.CommandResult, error) {
 			return &commands.CommandResult{Output: "resume"}, nil
 		},
 	})

@@ -3100,7 +3100,7 @@ func (a *App) updateCommandHints() {
 	if (len(fields) >= 1 && strings.HasSuffix(value, " ")) || len(fields) >= 2 {
 		cmdName := strings.ToLower(fields[0])
 		// Check if this is a valid command that accepts file args
-		if a.commandRegistry.Get(cmdName) != nil {
+		if a.commandRegistry.GetFor(commands.EntrypointTUI, cmdName) != nil {
 			// Extract the partial path (everything after command name)
 			var partial string
 			if len(fields) >= 2 {
@@ -3119,7 +3119,7 @@ func (a *App) updateCommandHints() {
 		cmdQuery = strings.ToLower(fields[0])
 	}
 	var hints []*commands.Command
-	for _, cmd := range a.commandRegistry.List() {
+	for _, cmd := range a.commandRegistry.ListFor(commands.EntrypointTUI) {
 		if cmdQuery == "" || strings.HasPrefix(cmd.Name, cmdQuery) {
 			hints = append(hints, cmd)
 		}
@@ -3404,7 +3404,12 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 	if !strings.HasPrefix(value, "/") {
 		value = "/" + value
 	}
-	if value == "/exit" || value == "/quit" {
+	commandName, commandArgs := commands.ParseCommandInput(value)
+	tuiCommandAvailable := a.commandRegistry != nil &&
+		a.commandRegistry.GetFor(commands.EntrypointTUI, commandName) != nil
+	if tuiCommandAvailable &&
+		(commandName == "exit" || commandName == "quit") &&
+		len(commandArgs) == 0 {
 		a.quitting = true
 		return nil
 	}
@@ -3419,15 +3424,15 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 	a.clearInputAfterSubmit(value)
 	// Runtime thread selection is always available, including while the leader
 	// query is running. Definition-management subcommands remain serialized.
-	if strings.TrimSpace(value) == "/agent" {
+	if tuiCommandAvailable && commandName == "agent" && len(commandArgs) == 0 {
 		a.openAgentThreadPicker()
 		return nil
 	}
-	if strings.TrimSpace(value) == "/keybindings" {
+	if tuiCommandAvailable && commandName == "keybindings" && len(commandArgs) == 0 {
 		a.chat.AppendSystem(a.keybindingSummary())
 		return nil
 	}
-	if value == "/queue" || strings.HasPrefix(value, "/queue ") {
+	if tuiCommandAvailable && commandName == "queue" {
 		a.handleQueueSlashCommand(value)
 		return nil
 	}
@@ -3435,13 +3440,15 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		a.chat.AppendSystem("Cannot run command while a request is running.")
 		return nil
 	}
-	if value == "/team" || value == "/teams" {
+	if tuiCommandAvailable &&
+		(commandName == "team" || commandName == "teams") &&
+		len(commandArgs) == 0 {
 		a.enterTeams()
 		return teamsTickCmd()
 	}
 
 	// Handle /search locally — opens the search overlay
-	if value == "/search" || strings.HasPrefix(value, "/search ") {
+	if tuiCommandAvailable && commandName == "search" {
 		a.openSearch()
 		return nil
 	}
@@ -3457,7 +3464,12 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				"interactive_tui":       true,
 			},
 		}
-		result, err := a.commandRegistry.Dispatch(cmdCtx, value)
+		result, err := a.commandRegistry.Dispatch(
+			contextPkg.Background(),
+			commands.EntrypointTUI,
+			cmdCtx,
+			value,
+		)
 		if err == nil && result != nil {
 			if result.Action == commands.ActionPrompt {
 				// Inject as a prompt to the AI

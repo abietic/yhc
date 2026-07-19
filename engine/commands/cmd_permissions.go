@@ -10,7 +10,7 @@ import (
 func executePermissions(ctx *CommandContext, args string) (*CommandResult, error) {
 	fields := append([]string(nil), ctx.Args...)
 	if len(fields) == 0 {
-		fields = tokenize(strings.TrimSpace(args))
+		fields, _ = tokenize(strings.TrimSpace(args))
 	}
 
 	// Subcommand dispatch

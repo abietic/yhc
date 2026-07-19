@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
 )
 
@@ -33,6 +34,7 @@ func runHeadless(ctx context.Context, prompt string) error {
 	}
 
 	configureHeadlessPermissions(&engineCfg, os.Stderr)
+	engineCfg.CommandEntrypoint = commands.EntrypointHeadless
 
 	eng := engine.NewQueryEngine(engineCfg)
 	defer eng.Close()

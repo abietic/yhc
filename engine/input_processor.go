@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -61,7 +62,7 @@ var modelOverrideRe = regexp.MustCompile(`^@model:(\S+)\s*`)
 // processUserInput runs the input processing pipeline on raw user text.
 // It handles: slash commands, @model: overrides, token budget continuations.
 // Plain text without special syntax passes through unchanged.
-func (e *QueryEngine) processUserInput(input string) ProcessedInput {
+func (e *QueryEngine) processUserInput(ctx context.Context, input string) ProcessedInput {
 	input = strings.TrimSpace(input)
 	result := ProcessedInput{Prompt: input}
 
@@ -79,7 +80,12 @@ func (e *QueryEngine) processUserInput(input string) ProcessedInput {
 			Engine:    e,
 		}
 		if e.commandRegistry != nil {
-			cmdResult, cmdErr := e.commandRegistry.Dispatch(cmdCtx, input)
+			cmdResult, cmdErr := e.commandRegistry.Dispatch(
+				ctx,
+				e.config.CommandEntrypoint,
+				cmdCtx,
+				input,
+			)
 			result.IsCommand = true
 			result.CommandResult = cmdResult
 			result.CommandError = cmdErr

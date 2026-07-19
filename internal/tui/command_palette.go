@@ -44,7 +44,7 @@ func (p *CommandPalette) Show(registry *commands.Registry) {
 	p.filtered = nil
 
 	if registry != nil {
-		p.all = registry.List()
+		p.all = registry.ListFor(commands.EntrypointTUI)
 	}
 	p.applyFilter()
 }

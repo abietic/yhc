@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,9 +24,10 @@ func TestAppUsesEnginePluginCommandRegistry(t *testing.T) {
 	}`)
 
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
-		CWD:           t.TempDir(),
-		TranscriptDir: t.TempDir(),
-		PluginDirs:    []string{pluginRoot},
+		CWD:               t.TempDir(),
+		TranscriptDir:     t.TempDir(),
+		PluginDirs:        []string{pluginRoot},
+		CommandEntrypoint: commands.EntrypointTUI,
 	})
 	t.Cleanup(eng.Close)
 
@@ -36,6 +38,8 @@ func TestAppUsesEnginePluginCommandRegistry(t *testing.T) {
 		t.Fatal("SetEngine did not reuse the engine-owned command registry pointer")
 	}
 	startup, err := app.commandRegistry.Dispatch(
+		context.Background(),
+		commands.EntrypointTUI,
 		&commands.CommandContext{Engine: eng},
 		"/tui-plugin:show",
 	)
@@ -64,6 +68,8 @@ func TestAppUsesEnginePluginCommandRegistry(t *testing.T) {
 		t.Fatal("explicit reload changed the shared command registry pointer")
 	}
 	reloaded, err := app.commandRegistry.Dispatch(
+		context.Background(),
+		commands.EntrypointTUI,
 		&commands.CommandContext{Engine: eng},
 		"/tui-plugin:show",
 	)
@@ -74,6 +80,8 @@ func TestAppUsesEnginePluginCommandRegistry(t *testing.T) {
 		t.Fatalf("reloaded command output = %q", reloaded.Output)
 	}
 	added, err := app.commandRegistry.Dispatch(
+		context.Background(),
+		commands.EntrypointTUI,
 		&commands.CommandContext{Engine: eng},
 		"/tui-plugin:new",
 	)

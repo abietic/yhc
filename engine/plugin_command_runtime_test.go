@@ -25,14 +25,17 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	}`)
 
 	eng := NewQueryEngine(QueryEngineConfig{
-		CWD:           t.TempDir(),
-		TranscriptDir: t.TempDir(),
-		PluginDirs:    []string{pluginRoot},
+		CWD:               t.TempDir(),
+		TranscriptDir:     t.TempDir(),
+		PluginDirs:        []string{pluginRoot},
+		CommandEntrypoint: commands.EntrypointPlain,
 	})
 	t.Cleanup(eng.Close)
 
 	registry := eng.GetCommandRegistry()
 	result, err := registry.Dispatch(
+		context.Background(),
+		commands.EntrypointPlain,
 		&commands.CommandContext{CWD: eng.config.CWD, Engine: eng},
 		"/runtime-plugin:greet target.go",
 	)
@@ -74,7 +77,12 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	if eng.GetCommandRegistry() != registry {
 		t.Fatal("reload replaced the engine-owned registry pointer")
 	}
-	updated, err := registry.Dispatch(&commands.CommandContext{Engine: eng}, "/runtime-plugin:greet")
+	updated, err := registry.Dispatch(
+		context.Background(),
+		commands.EntrypointPlain,
+		&commands.CommandContext{Engine: eng},
+		"/runtime-plugin:greet",
+	)
 	if err != nil {
 		t.Fatalf("dispatch updated plugin command: %v", err)
 	}
@@ -84,7 +92,12 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	if registry.Get("runtime-plugin:obsolete") != nil {
 		t.Fatal("successful reload retained a removed plugin command")
 	}
-	if _, err := registry.Dispatch(&commands.CommandContext{Engine: eng}, "/runtime-plugin:obsolete"); err == nil {
+	if _, err := registry.Dispatch(
+		context.Background(),
+		commands.EntrypointPlain,
+		&commands.CommandContext{Engine: eng},
+		"/runtime-plugin:obsolete",
+	); err == nil {
 		t.Fatal("removed plugin command still dispatches")
 	}
 
@@ -101,7 +114,12 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	if eng.GetCommandRegistry() != registry {
 		t.Fatal("failed reload replaced the engine-owned registry pointer")
 	}
-	rolledBack, err := registry.Dispatch(&commands.CommandContext{Engine: eng}, "/runtime-plugin:greet")
+	rolledBack, err := registry.Dispatch(
+		context.Background(),
+		commands.EntrypointPlain,
+		&commands.CommandContext{Engine: eng},
+		"/runtime-plugin:greet",
+	)
 	if err != nil {
 		t.Fatalf("dispatch command after failed reload: %v", err)
 	}

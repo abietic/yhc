@@ -150,6 +150,7 @@ type QueryEngineConfig struct {
 	WorktreePath              string
 	WorktreeBranch            string
 	EnableLongSessionServices bool // interactive main-thread memory, extraction, and auto-dream
+	CommandEntrypoint         commands.Entrypoint
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -192,6 +193,9 @@ func newQueryEngine(
 	}
 	if config.MaxTurns < 0 {
 		panic("engine: MaxTurns must be zero (unlimited) or positive")
+	}
+	if config.CommandEntrypoint == "" {
+		config.CommandEntrypoint = commands.EntrypointHeadless
 	}
 
 	runtimeState := config.RuntimeState
@@ -466,7 +470,7 @@ func (e *QueryEngine) submitMessage(
 	emitter := newTurnEventEmitter(ctx, e, events, turnID)
 
 	// Process input through the pipeline (slash commands, overrides, budget).
-	processed := e.processUserInput(prompt)
+	processed := e.processUserInput(ctx, prompt)
 	if processed.IsCommand {
 		// Handle /resume specially — restore an explicit session when provided,
 		// otherwise preserve non-interactive behavior by selecting the latest.

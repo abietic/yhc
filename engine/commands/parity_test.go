@@ -16,7 +16,7 @@ func TestCommandHelpListsAllNonHidden(t *testing.T) {
 	RegisterDefaults(reg)
 
 	ctx := &CommandContext{Model: "claude-sonnet-4-6"}
-	result, err := reg.Dispatch(ctx, "/help")
+	result, err := dispatchCommand(reg, ctx, "/help")
 	if err != nil {
 		t.Fatalf("dispatch /help: %v", err)
 		return
@@ -29,13 +29,13 @@ func TestCommandHelpListsAllNonHidden(t *testing.T) {
 		t.Fatal("expected 'Available commands:' in /help output")
 	}
 	// Verify retained commands appear and hidden commands do not.
-	expected := []string{"/help", "/clear", "/model", "/diff", "/init"}
+	expected := []string{"/help", "/clear", "/model", "/diff", "/init", "/queue", "/search"}
 	for _, cmd := range expected {
 		if !strings.Contains(result.Output, cmd) {
 			t.Errorf("expected %q in /help output", cmd)
 		}
 	}
-	for _, hidden := range []string{"/bug", "/queue", "/undo", "/mode", "/plugin"} {
+	for _, hidden := range []string{"/bug", "/undo", "/mode", "/plugin"} {
 		if strings.Contains(result.Output, "\n  "+hidden+" ") {
 			t.Errorf("hidden command %q appeared in /help output", hidden)
 		}
@@ -47,23 +47,25 @@ func TestCommandHelpForSpecificCommand(t *testing.T) {
 	RegisterDefaults(reg)
 
 	ctx := &CommandContext{Model: "claude-sonnet-4-6"}
-	result, err := reg.Dispatch(ctx, "/help bug")
+	result, err := dispatchCommand(reg, ctx, "/help model")
 	if err != nil {
-		t.Fatalf("dispatch /help bug: %v", err)
+		t.Fatalf("dispatch /help model: %v", err)
 		return
 	}
 
-	// Hidden commands retain direct compatibility guidance without advertising
-	// their old behavior as available.
-	if !strings.Contains(result.Output, "/bug") {
-		t.Error("expected '/bug' in detailed help output")
+	if !strings.Contains(result.Output, "/model") {
+		t.Error("expected '/model' in detailed help output")
 	}
 	if !strings.Contains(result.Output, "Usage:") {
 		t.Error("expected 'Usage:' in detailed help output")
 	}
-	if !strings.Contains(result.Output, "Compatibility note:") ||
-		!strings.Contains(result.Output, "bug-delivery owner") {
-		t.Error("expected hidden-command compatibility note")
+
+	hidden, err := dispatchCommand(reg, ctx, "/help bug")
+	if err != nil {
+		t.Fatalf("dispatch /help bug: %v", err)
+	}
+	if !strings.Contains(hidden.Output, "Unknown command: /bug") {
+		t.Fatalf("hidden command leaked through detailed help: %q", hidden.Output)
 	}
 }
 
@@ -143,7 +145,7 @@ func TestCommandDispatchAliasResolution(t *testing.T) {
 	ctx := &CommandContext{Model: "claude-sonnet-4-6"}
 
 	// /exit is an alias for /quit
-	result, err := reg.Dispatch(ctx, "/exit")
+	result, err := dispatchCommand(reg, ctx, "/exit")
 	if err != nil {
 		t.Fatalf("dispatch /exit: %v", err)
 		return
@@ -153,7 +155,7 @@ func TestCommandDispatchAliasResolution(t *testing.T) {
 	}
 
 	// /reset is an alias for /clear
-	result, err = reg.Dispatch(ctx, "/reset")
+	result, err = dispatchCommand(reg, ctx, "/reset")
 	if err != nil {
 		t.Fatalf("dispatch /reset: %v", err)
 		return
@@ -168,7 +170,7 @@ func TestCommandDispatchUnknownCommand(t *testing.T) {
 	RegisterDefaults(reg)
 
 	ctx := &CommandContext{Model: "claude-sonnet-4-6"}
-	_, err := reg.Dispatch(ctx, "/nonexistent")
+	_, err := dispatchCommand(reg, ctx, "/nonexistent")
 	if err == nil {
 		t.Fatal("expected error for unknown command")
 		return
@@ -183,7 +185,7 @@ func TestCommandDispatchNotACommand(t *testing.T) {
 	RegisterDefaults(reg)
 
 	ctx := &CommandContext{}
-	_, err := reg.Dispatch(ctx, "not a command")
+	_, err := dispatchCommand(reg, ctx, "not a command")
 	if err == nil {
 		t.Fatal("expected error for non-command input")
 		return
@@ -196,7 +198,7 @@ func TestCommandDispatchCaseInsensitive(t *testing.T) {
 
 	ctx := &CommandContext{Model: "test"}
 	// Command names should be normalized to lowercase
-	result, err := reg.Dispatch(ctx, "/HELP")
+	result, err := dispatchCommand(reg, ctx, "/HELP")
 	if err != nil {
 		t.Fatalf("dispatch /HELP: %v", err)
 		return
@@ -234,51 +236,71 @@ func TestIsCommandDetection(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// CommandDispatcher with handlers parity tests
+// Canonical context-aware dispatch tests
 // ---------------------------------------------------------------------------
 
-func TestCommandDispatcherHandlerRouting(t *testing.T) {
+func TestRegistryDispatchPassesContextToCanonicalHandler(t *testing.T) {
 	reg := NewRegistry()
-	RegisterDefaults(reg)
+	type contextKey string
+	key := contextKey("dispatch")
+	if err := reg.Register(&Command{
+		Name: "probe",
+		Execute: func(ctx context.Context, cmdCtx *CommandContext) (*CommandResult, error) {
+			value, _ := ctx.Value(key).(string)
+			contextValue, _ := cmdCtx.Context.Value(key).(string)
+			return &CommandResult{
+				Output: value + ":" + contextValue + ":" +
+					string(cmdCtx.Entrypoint) + ":" + strings.Join(cmdCtx.Args, ","),
+			}, nil
+		},
+	}); err != nil {
+		t.Fatalf("register probe: %v", err)
+	}
 
-	dispatcher := NewCommandDispatcher(reg)
-
-	// Register a custom handler that overrides the registry
-	var customCalled bool
-	dispatcher.Register("model", func(ctx context.Context, cmdCtx *CommandContext) (*CommandResult, error) {
-		customCalled = true
-		return &CommandResult{Output: "custom model handler"}, nil
-	})
-
-	cmdCtx := &CommandContext{Model: "test"}
-	result, err := dispatcher.Dispatch(context.Background(), "/model gpt-4o", cmdCtx)
+	ctx := context.WithValue(context.Background(), key, "value")
+	result, err := reg.Dispatch(ctx, EntrypointTUI, &CommandContext{}, "/probe one two")
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
-		return
 	}
-	if !customCalled {
-		t.Fatal("expected custom handler to be called")
-	}
-	if result.Output != "custom model handler" {
-		t.Fatalf("expected custom output, got %q", result.Output)
+	if result.Output != "value:value:tui:one,two" {
+		t.Fatalf("canonical handler output = %q", result.Output)
 	}
 }
 
-func TestCommandDispatcherFallsBackToRegistry(t *testing.T) {
+func TestRegistryDispatchCancellationPreventsHandler(t *testing.T) {
+	reg := NewRegistry()
+	called := false
+	if err := reg.Register(&Command{
+		Name: "probe",
+		Execute: func(context.Context, *CommandContext) (*CommandResult, error) {
+			called = true
+			return &CommandResult{Output: "unexpected"}, nil
+		},
+	}); err != nil {
+		t.Fatalf("register probe: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := reg.Dispatch(ctx, EntrypointTUI, &CommandContext{}, "/probe")
+	if err == nil || !strings.Contains(err.Error(), "command canceled before dispatch") {
+		t.Fatalf("canceled dispatch error = %v", err)
+	}
+	if called {
+		t.Fatal("handler ran after cancellation")
+	}
+}
+
+func TestRegistryDispatchUsesRegisteredHelpHandler(t *testing.T) {
 	reg := NewRegistry()
 	RegisterDefaults(reg)
 
-	dispatcher := NewCommandDispatcher(reg)
-	// Do NOT register a custom handler for "help"
-
-	cmdCtx := &CommandContext{Model: "test"}
-	result, err := dispatcher.Dispatch(context.Background(), "/help", cmdCtx)
+	result, err := reg.Dispatch(context.Background(), EntrypointTUI, &CommandContext{}, "/help")
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
-		return
 	}
 	if result.Output == "" {
-		t.Fatal("expected non-empty output from registry fallback")
+		t.Fatal("expected non-empty output from registry")
 	}
 }
 
@@ -325,7 +347,7 @@ func TestCommandModelShowAndSwitch(t *testing.T) {
 
 	// /model with no args — show current
 	ctx := &CommandContext{Model: "claude-sonnet-4-6"}
-	result, err := reg.Dispatch(ctx, "/model")
+	result, err := dispatchCommand(reg, ctx, "/model")
 	if err != nil {
 		t.Fatalf("dispatch /model: %v", err)
 		return
@@ -335,7 +357,7 @@ func TestCommandModelShowAndSwitch(t *testing.T) {
 	}
 
 	// /model with arg — switch
-	result, err = reg.Dispatch(ctx, "/model gpt-4o")
+	result, err = dispatchCommand(reg, ctx, "/model gpt-4o")
 	if err != nil {
 		t.Fatalf("dispatch /model gpt-4o: %v", err)
 		return
@@ -353,7 +375,7 @@ func TestCommandBugReportIsUnavailableThroughRegistry(t *testing.T) {
 		Model: "claude-sonnet-4-6",
 		CWD:   "/tmp/project",
 	}
-	result, err := reg.Dispatch(ctx, "/bug something is broken")
+	result, err := dispatchCommand(reg, ctx, "/bug something is broken")
 	if err != nil {
 		t.Fatalf("dispatch /bug: %v", err)
 		return
@@ -371,7 +393,7 @@ func TestCommandVersionOutput(t *testing.T) {
 	RegisterDefaults(reg)
 
 	ctx := &CommandContext{Model: "test"}
-	result, err := reg.Dispatch(ctx, "/version")
+	result, err := dispatchCommand(reg, ctx, "/version")
 	if err != nil {
 		t.Fatalf("dispatch /version: %v", err)
 		return
@@ -430,7 +452,7 @@ func TestCommandInitCreatesClaudeDir(t *testing.T) {
 		CWD:   tmpDir,
 	}
 
-	result, err := reg.Dispatch(ctx, "/init")
+	result, err := dispatchCommand(reg, ctx, "/init")
 	if err != nil {
 		t.Fatalf("dispatch /init: %v", err)
 		return

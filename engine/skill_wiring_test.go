@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +29,12 @@ func TestQueryEngineLoadsProjectSkillsForCommands(t *testing.T) {
 		t.Fatal("project skill was not loaded into the engine registry")
 	}
 
-	result, err := eng.ensureCommandRegistry().Dispatch(&commands.CommandContext{CWD: dir, Engine: eng}, "/skills")
+	result, err := eng.ensureCommandRegistry().Dispatch(
+		context.Background(),
+		commands.EntrypointPlain,
+		&commands.CommandContext{CWD: dir, Engine: eng},
+		"/skills",
+	)
 	if err != nil {
 		t.Fatal(err)
 		return

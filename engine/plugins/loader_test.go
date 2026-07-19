@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -514,7 +515,12 @@ func TestLoaderRegisterCommandsDispatchesPromptAction(t *testing.T) {
 		return
 	}
 
-	result, err := registry.Dispatch(&commands.CommandContext{}, "/command-plugin:review src/main.go")
+	result, err := registry.Dispatch(
+		context.Background(),
+		commands.EntrypointTUI,
+		&commands.CommandContext{},
+		"/command-plugin:review src/main.go",
+	)
 	if err != nil {
 		t.Fatalf("dispatch plugin command failed: %v", err)
 		return
@@ -526,7 +532,12 @@ func TestLoaderRegisterCommandsDispatchesPromptAction(t *testing.T) {
 		t.Fatalf("unexpected plugin command metadata: %#v", result.Data)
 	}
 
-	fallback, err := registry.Dispatch(&commands.CommandContext{}, "/command-plugin:describe")
+	fallback, err := registry.Dispatch(
+		context.Background(),
+		commands.EntrypointTUI,
+		&commands.CommandContext{},
+		"/command-plugin:describe",
+	)
 	if err != nil {
 		t.Fatalf("dispatch description command failed: %v", err)
 		return

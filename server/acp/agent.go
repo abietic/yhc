@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
@@ -744,6 +745,7 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string)
 		HookExecutor:              hooks.NewExecutor(),
 		QueueManager:              queue.NewManager(),
 		EnableLongSessionServices: true,
+		CommandEntrypoint:         commands.EntrypointACP,
 	}
 
 	if !permMode.IsBypassMode() {
@@ -1315,6 +1317,7 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 		HookExecutor:              hooks.NewExecutor(),
 		QueueManager:              queue.NewManager(),
 		EnableLongSessionServices: true,
+		CommandEntrypoint:         commands.EntrypointACP,
 	}
 
 	if !permMode.IsBypassMode() {
