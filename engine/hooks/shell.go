@@ -206,6 +206,7 @@ func extractFilePathFromInput(toolInput map[string]any) string {
 // ShellHookConfig holds all shell-based hooks loaded from configuration.
 // Mirrors the hooks settings structure from the reference.
 type ShellHookConfig struct {
+	Source          string      `json:"-"`
 	PreToolHooks    []ShellHook `json:"pre_tool_hooks"`
 	PostToolHooks   []ShellHook `json:"post_tool_hooks"`
 	UserPromptHooks []ShellHook `json:"user_prompt_hooks"`
@@ -272,7 +273,7 @@ func LoadShellHooks(configDir string) (*ShellHookConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return &ShellHookConfig{}, nil
+			return &ShellHookConfig{Source: path}, nil
 		}
 		return nil, fmt.Errorf("read hooks config: %w", err)
 	}
@@ -282,7 +283,7 @@ func LoadShellHooks(configDir string) (*ShellHookConfig, error) {
 		return nil, fmt.Errorf("parse hooks config: %w", err)
 	}
 
-	cfg := &ShellHookConfig{}
+	cfg := &ShellHookConfig{Source: path}
 
 	for _, entry := range raw.PreToolUse {
 		for _, h := range entry.Hooks {

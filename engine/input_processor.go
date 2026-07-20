@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -10,28 +11,6 @@ import (
 	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/skills"
 )
-
-func init() {
-	// Wire the agent defs provider to break the import cycle between
-	// engine (which owns agent discovery) and commands (which displays the result).
-	commands.AgentDefsProvider = func(cwd string) map[string]commands.AgentInfo {
-		defs, _ := LoadAgentDefinitions(cwd)
-		result := make(map[string]commands.AgentInfo, len(defs))
-		for k, v := range defs {
-			result[k] = commands.AgentInfo{
-				Name:            v.Name,
-				WhenToUse:       v.WhenToUse,
-				Tools:           v.Tools,
-				DisallowedTools: v.DisallowedTools,
-				MaxTurns:        v.MaxTurns,
-				ReadOnly:        v.ReadOnly,
-				Source:          v.Source,
-				FilePath:        v.FilePath,
-			}
-		}
-		return result
-	}
-}
 
 // ProcessedInput is the result of processing raw user input through the
 // input pipeline. It detects slash commands, model overrides, token budget
@@ -113,23 +92,87 @@ func (e *QueryEngine) ReloadPluginCommands() (commands.PluginReloadResult, error
 	e.mu.Unlock()
 
 	loader := plugins.NewLoader(dirs...)
-	if err := loader.Load(); err != nil {
-		return commands.PluginReloadResult{}, err
-	}
-	pluginCommands, err := loader.Commands()
+	candidate, err := loader.BuildCommandGeneration()
 	if err != nil {
-		return commands.PluginReloadResult{}, err
+		return commands.PluginReloadResult{
+			Generation:  registry.PluginGeneration(),
+			Diagnostics: append([]commands.PluginDiagnostic(nil), candidate.Diagnostics...),
+		}, err
 	}
-	if err := registry.ReplacePluginCommands(pluginCommands); err != nil {
-		return commands.PluginReloadResult{}, err
+	generation, err := registry.ReplacePluginGeneration(candidate)
+	if err != nil {
+		diagnostics := append(
+			[]commands.PluginDiagnostic(nil),
+			candidate.Diagnostics...,
+		)
+		diagnostics = append(diagnostics, commands.PluginDiagnostic{
+			Severity: "error",
+			Code:     "registry_collision",
+			Message:  err.Error(),
+		})
+		return commands.PluginReloadResult{
+			Generation:  registry.PluginGeneration(),
+			Diagnostics: diagnostics,
+		}, err
 	}
 	return commands.PluginReloadResult{
-		EnabledPlugins: len(loader.List()),
-		Commands:       len(pluginCommands),
+		EnabledPlugins: len(generation.Sources),
+		Commands:       generation.Commands,
+		Generation:     generation,
+		Diagnostics:    append([]commands.PluginDiagnostic(nil), generation.Diagnostics...),
 	}, nil
 }
 
 // GetSkillRegistry returns the skills loaded for this engine.
 func (e *QueryEngine) GetSkillRegistry() *skills.SkillRegistry {
 	return e.skillRegistry
+}
+
+// RuntimeInspectionSnapshot returns the engine-owned read model used by
+// orchestration and extension inspection commands.
+func (e *QueryEngine) RuntimeInspectionSnapshot() commands.RuntimeInspectionSnapshot {
+	if e == nil {
+		return commands.RuntimeInspectionSnapshot{}
+	}
+	e.mu.Lock()
+	cwd := e.config.CWD
+	skillRegistry := e.skillRegistry
+	mcpManager := e.mcpManager
+	hookExecutor := e.config.HookExecutor
+	commandRegistry := e.ensureCommandRegistry()
+	e.mu.Unlock()
+
+	definitions, definitionErr := LoadAgentDefinitions(cwd)
+	agentDefinitions := make(map[string]commands.AgentInfo, len(definitions))
+	for key, definition := range definitions {
+		agentDefinitions[key] = commands.AgentInfo{
+			Name:            definition.Name,
+			WhenToUse:       definition.WhenToUse,
+			Tools:           append([]string(nil), definition.Tools...),
+			DisallowedTools: append([]string(nil), definition.DisallowedTools...),
+			MaxTurns:        definition.MaxTurns,
+			ReadOnly:        definition.ReadOnly,
+			Source:          definition.Source,
+			FilePath:        definition.FilePath,
+		}
+	}
+
+	snapshot := commands.RuntimeInspectionSnapshot{
+		Tasks:            e.RuntimeTaskSnapshot(),
+		AgentDefinitions: agentDefinitions,
+		Plugins:          commandRegistry.PluginGeneration(),
+	}
+	if len(definitionErr) > 0 {
+		snapshot.AgentDiagnostic = errors.Join(definitionErr...).Error()
+	}
+	if skillRegistry != nil {
+		snapshot.Skills = skillRegistry.Snapshot()
+	}
+	if mcpManager != nil {
+		snapshot.MCP = mcpManager.InventorySnapshot()
+	}
+	if hookExecutor != nil {
+		snapshot.Hooks = hookExecutor.ShellHookSnapshot()
+	}
+	return snapshot
 }

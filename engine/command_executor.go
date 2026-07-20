@@ -473,17 +473,88 @@ func (e *QueryEngine) applyCommandAction(
 	case commands.ActionReload:
 		reloaded, err := e.ReloadPluginCommands()
 		if err != nil {
-			return nil, "", fmt.Errorf("reload plugins: %w", err)
+			diagnostics := formatPluginDiagnostics(reloaded.Diagnostics)
+			if diagnostics != "" {
+				diagnostics = "; diagnostics: " + diagnostics
+			}
+			return nil, "", fmt.Errorf(
+				"reload plugins; live generation %d retained%s: %w",
+				reloaded.Generation.Revision,
+				diagnostics,
+				err,
+			)
 		}
-		result.Output = fmt.Sprintf(
-			"Reloaded: %d plugins, %d commands",
-			reloaded.EnabledPlugins,
-			reloaded.Commands,
-		)
+		result.Output = formatPluginReload(reloaded)
 		return nil, "", nil
 	default:
 		return nil, "", fmt.Errorf("engine does not own action %q", result.Action)
 	}
+}
+
+func formatPluginReload(reloaded commands.PluginReloadResult) string {
+	var builder strings.Builder
+	fmt.Fprintf(
+		&builder,
+		"Reloaded plugin generation %d: %d plugins, %d commands",
+		reloaded.Generation.Revision,
+		reloaded.EnabledPlugins,
+		reloaded.Commands,
+	)
+	if reloaded.Generation.Digest != "" {
+		digest := reloaded.Generation.Digest
+		if len(digest) > 12 {
+			digest = digest[:12]
+		}
+		fmt.Fprintf(&builder, " (digest %s)", digest)
+	}
+	for _, source := range reloaded.Generation.Sources {
+		version := source.Version
+		if version == "" {
+			version = "unknown"
+		}
+		health := source.Health
+		if health == "" {
+			health = "healthy"
+		}
+		fmt.Fprintf(
+			&builder,
+			"\n  %s@%s [%s]: commands=%d skills=%d hooks=%d mcp=%d source=%s",
+			source.Name,
+			version,
+			health,
+			source.Commands,
+			source.Skills,
+			source.Hooks,
+			source.MCPServers,
+			source.Directory,
+		)
+	}
+	if len(reloaded.Diagnostics) > 0 {
+		fmt.Fprintf(&builder, "\nDiagnostics: %s", formatPluginDiagnostics(reloaded.Diagnostics))
+	}
+	return builder.String()
+}
+
+func formatPluginDiagnostics(diagnostics []commands.PluginDiagnostic) string {
+	parts := make([]string, 0, len(diagnostics))
+	for _, diagnostic := range diagnostics {
+		source := diagnostic.Source
+		if source == "" {
+			source = diagnostic.Plugin
+		}
+		if source == "" {
+			source = "candidate"
+		}
+		code := diagnostic.Code
+		if code == "" {
+			code = diagnostic.Severity
+		}
+		parts = append(
+			parts,
+			fmt.Sprintf("%s[%s]: %s", source, code, diagnostic.Message),
+		)
+	}
+	return strings.Join(parts, "; ")
 }
 
 func formatSessionPage(page *session.SessionPage, currentID, search string) string {

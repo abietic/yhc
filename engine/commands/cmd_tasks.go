@@ -3,9 +3,7 @@ package commands
 import (
 	"fmt"
 	"strings"
-	"time"
 
-	"github.com/abietic/yhc/engine/tasks"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -13,95 +11,18 @@ import (
 // Lists all background tasks with their status, type, and description.
 // Mirrors src/commands/tasks/ — text-based listing instead of interactive dialog.
 func executeTasks(ctx *CommandContext, args string) (*CommandResult, error) {
-	snapshot, hasSnapshot := getRuntimeTaskSnapshot(ctx)
-	if strings.TrimSpace(args) == "" && hasSnapshot {
-		return &CommandResult{Output: formatRuntimeTaskSnapshot(snapshot)}, nil
-	}
-
-	// Get TaskManager from engine.
-	mgr := getTaskManager(ctx)
-	if mgr == nil && strings.TrimSpace(args) == "" {
-		return &CommandResult{Output: formatRuntimeTaskSnapshot(tools.RuntimeTaskSnapshotCurrent())}, nil
-	}
-	if mgr == nil {
-		return &CommandResult{Output: "No task manager available."}, nil
-	}
-
-	allTasks := mgr.List()
-	if len(allTasks) == 0 {
-		return &CommandResult{Output: "No background tasks."}, nil
-	}
-
-	// Handle /tasks kill <id>.
-	if strings.HasPrefix(args, "kill ") || strings.HasPrefix(args, "stop ") {
-		taskID := strings.TrimSpace(args[5:])
-		result, err := mgr.StopTask(taskID, 5*time.Second)
-		if err != nil {
-			return &CommandResult{Output: fmt.Sprintf("Error stopping task: %v", err)}, nil
-		}
-		if result == nil {
-			return &CommandResult{Output: fmt.Sprintf("Task %s already completed.", taskID)}, nil
-		}
+	if strings.TrimSpace(args) != "" {
 		return &CommandResult{
-			Output: fmt.Sprintf("Stopped task %s (%s)", result.TaskID, result.TaskType),
+			Output: "Task inspection is read-only. Use TaskStop through the canonical tool/runtime owner to stop a task.",
 		}, nil
 	}
-
-	// Group tasks by status.
-	var running, completed, other []tasks.Task
-	for _, t := range allTasks {
-		switch t.Status() {
-		case tasks.TaskStatusRunning, tasks.TaskStatusPending:
-			running = append(running, t)
-		case tasks.TaskStatusCompleted:
-			completed = append(completed, t)
-		default:
-			other = append(other, t)
-		}
+	snapshot, ok := runtimeInspectionSnapshot(ctx)
+	if !ok {
+		return &CommandResult{
+			Output: "Task inspection is unavailable for this runtime.",
+		}, nil
 	}
-
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "Background Tasks (%d total)\n", len(allTasks))
-	sb.WriteString(strings.Repeat("─", 40) + "\n")
-
-	if len(running) > 0 {
-		fmt.Fprintf(&sb, "\nRunning (%d):\n", len(running))
-		for _, t := range running {
-			writeTaskLine(&sb, t)
-		}
-	}
-
-	if len(completed) > 0 {
-		fmt.Fprintf(&sb, "\nCompleted (%d):\n", len(completed))
-		for _, t := range completed {
-			writeTaskLine(&sb, t)
-		}
-	}
-
-	if len(other) > 0 {
-		fmt.Fprintf(&sb, "\nOther (%d):\n", len(other))
-		for _, t := range other {
-			writeTaskLine(&sb, t)
-		}
-	}
-
-	if len(running) > 0 {
-		sb.WriteString("\nUse /tasks kill <id> to stop a running task.")
-	}
-
-	return &CommandResult{Output: sb.String()}, nil
-}
-
-func getRuntimeTaskSnapshot(ctx *CommandContext) (tools.RuntimeTaskSnapshot, bool) {
-	if ctx == nil || ctx.Engine == nil {
-		return tools.RuntimeTaskSnapshot{}, false
-	}
-	if eng, ok := ctx.Engine.(interface {
-		RuntimeTaskSnapshot() tools.RuntimeTaskSnapshot
-	}); ok {
-		return eng.RuntimeTaskSnapshot(), true
-	}
-	return tools.RuntimeTaskSnapshot{}, false
+	return &CommandResult{Output: formatRuntimeTaskSnapshot(snapshot.Tasks)}, nil
 }
 
 func formatRuntimeTaskSnapshot(snapshot tools.RuntimeTaskSnapshot) string {
@@ -218,53 +139,4 @@ func truncateTaskText(text string, maxLen int) string {
 		return text[:maxLen]
 	}
 	return text[:maxLen-3] + "..."
-}
-
-func writeTaskLine(sb *strings.Builder, t tasks.Task) {
-	desc := ""
-	switch tt := t.(type) {
-	case *tasks.ShellTask:
-		desc = tt.Command
-		if len(desc) > 60 {
-			desc = desc[:57] + "..."
-		}
-	case *tasks.AgentTask:
-		desc = tt.Description()
-		if desc == "" {
-			desc = tt.AgentPrompt
-		}
-		if len(desc) > 60 {
-			desc = desc[:57] + "..."
-		}
-	case *tasks.DreamTask:
-		desc = tt.Description()
-		if desc == "" {
-			desc = "dream"
-		}
-	}
-
-	statusIcon := "○"
-	switch t.Status() {
-	case tasks.TaskStatusRunning:
-		statusIcon = "●"
-	case tasks.TaskStatusCompleted:
-		statusIcon = "✓"
-	case tasks.TaskStatusFailed:
-		statusIcon = "✗"
-	case tasks.TaskStatusCancelled, tasks.TaskStatusKilled:
-		statusIcon = "⊘"
-	}
-
-	fmt.Fprintf(sb, "  %s [%s] %s %s\n", statusIcon, t.ID(), t.Type(), desc)
-}
-
-// getTaskManager extracts the TaskManager from the engine via interface assertion.
-func getTaskManager(ctx *CommandContext) *tasks.TaskManager {
-	if ctx.Engine == nil {
-		return nil
-	}
-	if eng, ok := ctx.Engine.(interface{ GetTaskManager() *tasks.TaskManager }); ok {
-		return eng.GetTaskManager()
-	}
-	return nil
 }

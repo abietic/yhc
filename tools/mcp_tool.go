@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -21,6 +22,22 @@ type MCPToolInfo struct {
 	Description string
 	// InputSchema is the JSON Schema describing the tool's parameters.
 	InputSchema map[string]any
+}
+
+// MCPServerSnapshot is a stable read-only view of one manager-owned server.
+type MCPServerSnapshot struct {
+	Name       string
+	Source     string
+	Status     string
+	Health     string
+	Diagnostic string
+	Tools      []*MCPToolInfo
+}
+
+// MCPInventorySnapshot is committed from one manager lock acquisition.
+type MCPInventorySnapshot struct {
+	Revision uint64
+	Servers  []MCPServerSnapshot
 }
 
 // MCPApprovalResponse represents the user's decision on a new MCP server.
@@ -42,9 +59,11 @@ type MCPApprovalRequest struct {
 // MCPToolManager manages connections to MCP servers and provides a unified
 // interface for discovering and invoking their tools.
 type MCPToolManager struct {
-	mu      sync.RWMutex
-	clients map[string]*mcp.MCPClient
-	tools   map[string]*MCPToolInfo // toolName -> info
+	mu       sync.RWMutex
+	clients  map[string]*mcp.MCPClient
+	tools    map[string]*MCPToolInfo // toolName -> info
+	failures map[string]string
+	revision uint64
 
 	// ApprovalFn is called before registering tools from a newly connected server.
 	// If nil, all servers are auto-approved.
@@ -77,8 +96,9 @@ func MCPManagerFromCtx(ctx context.Context) *MCPToolManager {
 // NewMCPToolManager creates a new MCPToolManager with empty state.
 func NewMCPToolManager() *MCPToolManager {
 	return &MCPToolManager{
-		clients: make(map[string]*mcp.MCPClient),
-		tools:   make(map[string]*MCPToolInfo),
+		clients:  make(map[string]*mcp.MCPClient),
+		tools:    make(map[string]*MCPToolInfo),
+		failures: make(map[string]string),
 	}
 }
 
@@ -90,12 +110,14 @@ func (m *MCPToolManager) ConnectServer(ctx context.Context, name string, config 
 	client := mcp.NewMCPClient(*config)
 
 	if err := client.Connect(ctx); err != nil {
+		m.recordFailure(name, "connect_failed")
 		return fmt.Errorf("mcp_tool: failed to connect to server %q: %w", name, err)
 	}
 
 	tools, err := client.ListTools(ctx)
 	if err != nil {
 		_ = client.Disconnect()
+		m.recordFailure(name, "tool_discovery_failed")
 		return fmt.Errorf("mcp_tool: failed to list tools from server %q: %w", name, err)
 	}
 
@@ -116,12 +138,14 @@ func (m *MCPToolManager) ConnectServer(ctx context.Context, name string, config 
 		response := m.ApprovalFn(req)
 		if response == MCPApprovalDeny {
 			_ = client.Disconnect()
+			m.recordFailure(name, "approval_denied")
 			return fmt.Errorf("mcp_tool: server %q denied by user", name)
 		}
 	}
 
 	m.mu.Lock()
 	m.clients[name] = client
+	delete(m.failures, name)
 	for _, t := range tools {
 		m.tools[t.Name] = &MCPToolInfo{
 			ServerName:  name,
@@ -130,6 +154,7 @@ func (m *MCPToolManager) ConnectServer(ctx context.Context, name string, config 
 			InputSchema: t.InputSchema,
 		}
 	}
+	m.revision++
 	m.mu.Unlock()
 
 	// Register notification handler for tools/list_changed.
@@ -146,10 +171,28 @@ func (m *MCPToolManager) ConnectServer(ctx context.Context, name string, config 
 				delete(m.tools, toolName)
 			}
 		}
+		if m.failures == nil {
+			m.failures = make(map[string]string)
+		}
+		m.failures[serverName] = "connection_closed"
+		m.revision++
 		m.mu.Unlock()
 	})
 
 	return nil
+}
+
+func (m *MCPToolManager) recordFailure(name, category string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.failures == nil {
+		m.failures = make(map[string]string)
+	}
+	m.failures[name] = category
+	m.revision++
+	m.mu.Unlock()
 }
 
 // DisconnectAll disconnects all connected MCP servers and clears state.
@@ -166,6 +209,8 @@ func (m *MCPToolManager) DisconnectAll() error {
 
 	m.clients = make(map[string]*mcp.MCPClient)
 	m.tools = make(map[string]*MCPToolInfo)
+	m.failures = make(map[string]string)
+	m.revision++
 
 	if len(errs) > 0 {
 		return fmt.Errorf("mcp_tool: disconnect errors: %s", strings.Join(errs, "; "))
@@ -185,6 +230,7 @@ func (m *MCPToolManager) DisconnectServer(name string) error {
 
 	err := client.Disconnect()
 	delete(m.clients, name)
+	delete(m.failures, name)
 
 	// Remove tools belonging to this server.
 	for toolName, info := range m.tools {
@@ -192,6 +238,7 @@ func (m *MCPToolManager) DisconnectServer(name string) error {
 			delete(m.tools, toolName)
 		}
 	}
+	m.revision++
 
 	return err
 }
@@ -206,6 +253,94 @@ func (m *MCPToolManager) ListAvailableTools() []*MCPToolInfo {
 		result = append(result, info)
 	}
 	return result
+}
+
+// InventorySnapshot returns manager inventory, health and tools under one
+// manager generation. Failed configured servers remain inspectable even when
+// they never reached the live client map.
+func (m *MCPToolManager) InventorySnapshot() MCPInventorySnapshot {
+	if m == nil {
+		return MCPInventorySnapshot{}
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	names := make(map[string]struct{}, len(m.clients)+len(m.failures))
+	for name := range m.clients {
+		names[name] = struct{}{}
+	}
+	for name := range m.failures {
+		names[name] = struct{}{}
+	}
+	ordered := make([]string, 0, len(names))
+	for name := range names {
+		ordered = append(ordered, name)
+	}
+	sort.Strings(ordered)
+
+	snapshot := MCPInventorySnapshot{
+		Revision: m.revision,
+		Servers:  make([]MCPServerSnapshot, 0, len(ordered)),
+	}
+	for _, name := range ordered {
+		server := MCPServerSnapshot{
+			Name:   name,
+			Source: "runtime-manager",
+			Status: "failed",
+			Health: "unavailable",
+		}
+		if client := m.clients[name]; client != nil {
+			server.Status = string(client.Status())
+			if client.IsConnected() {
+				server.Health = "healthy"
+			}
+		}
+		if failure := m.failures[name]; failure != "" {
+			server.Diagnostic = failure
+			if server.Health == "healthy" {
+				server.Health = "degraded"
+			}
+		}
+		for _, info := range m.tools {
+			if info.ServerName != name {
+				continue
+			}
+			cloned := *info
+			cloned.InputSchema = cloneMCPInputSchema(info.InputSchema)
+			server.Tools = append(server.Tools, &cloned)
+		}
+		sort.Slice(server.Tools, func(i, j int) bool {
+			return server.Tools[i].ToolName < server.Tools[j].ToolName
+		})
+		snapshot.Servers = append(snapshot.Servers, server)
+	}
+	return snapshot
+}
+
+func cloneMCPInputSchema(schema map[string]any) map[string]any {
+	if schema == nil {
+		return nil
+	}
+	cloned := make(map[string]any, len(schema))
+	for key, value := range schema {
+		cloned[key] = cloneMCPInputValue(value)
+	}
+	return cloned
+}
+
+func cloneMCPInputValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		return cloneMCPInputSchema(typed)
+	case []any:
+		cloned := make([]any, len(typed))
+		for i := range typed {
+			cloned[i] = cloneMCPInputValue(typed[i])
+		}
+		return cloned
+	default:
+		return value
+	}
 }
 
 // CallTool invokes the named tool on its owning MCP server with the given arguments.
@@ -347,6 +482,7 @@ func (m *MCPToolManager) refreshServerTools(name string) {
 
 	tools, err := client.ListTools(context.Background())
 	if err != nil {
+		m.recordFailure(name, "tool_refresh_failed")
 		return
 	}
 
@@ -368,6 +504,8 @@ func (m *MCPToolManager) refreshServerTools(name string) {
 			InputSchema: t.InputSchema,
 		}
 	}
+	delete(m.failures, name)
+	m.revision++
 }
 
 // ReconnectServer disconnects and reconnects a named server, re-discovering
@@ -381,12 +519,14 @@ func (m *MCPToolManager) ReconnectServer(ctx context.Context, name string) error
 	}
 
 	if err := client.Reconnect(ctx); err != nil {
+		m.recordFailure(name, "reconnect_failed")
 		return fmt.Errorf("mcp_tool: failed to reconnect to server %q: %w", name, err)
 	}
 
 	// Re-discover tools.
 	tools, err := client.ListTools(ctx)
 	if err != nil {
+		m.recordFailure(name, "tool_discovery_failed")
 		return fmt.Errorf("mcp_tool: failed to list tools after reconnect %q: %w", name, err)
 	}
 
@@ -406,6 +546,8 @@ func (m *MCPToolManager) ReconnectServer(ctx context.Context, name string) error
 			InputSchema: t.InputSchema,
 		}
 	}
+	delete(m.failures, name)
+	m.revision++
 	m.mu.Unlock()
 
 	// Re-register tools changed handler.

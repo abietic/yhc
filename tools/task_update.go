@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -75,49 +76,59 @@ func TaskUpdateTool() ToolImpl {
 			}),
 		},
 		Execute: func(input string) (string, error) {
-			var params struct {
-				TaskID       string         `json:"task_id"`
-				TaskId       string         `json:"taskId"` //nolint:revive // backward compat JSON key
-				Subject      *string        `json:"subject"`
-				Description  *string        `json:"description"`
-				ActiveForm   *string        `json:"active_form"`
-				Status       *string        `json:"status"`
-				Owner        *string        `json:"owner"`
-				AddBlocks    []string       `json:"add_blocks"`
-				AddBlockedBy []string       `json:"add_blocked_by"`
-				Metadata     map[string]any `json:"metadata"`
-				Output       *string        `json:"output"`
-			}
-			if err := json.Unmarshal([]byte(input), &params); err != nil {
-				return "", fmt.Errorf("task update: invalid params: %w", err)
-			}
-			id := firstNonEmpty(params.TaskID, params.TaskId)
-			if strings.TrimSpace(id) == "" {
-				return "", fmt.Errorf("task update: task_id is required")
-			}
-			update := TaskUpdate{
-				TaskID:       id,
-				Subject:      params.Subject,
-				Description:  params.Description,
-				ActiveForm:   params.ActiveForm,
-				Owner:        params.Owner,
-				AddBlocks:    params.AddBlocks,
-				AddBlockedBy: params.AddBlockedBy,
-				Metadata:     params.Metadata,
-				Output:       params.Output,
-			}
-			if params.Status != nil {
-				status := normalizeTaskStatus(TaskStatus(strings.ToLower(strings.TrimSpace(*params.Status))))
-				update.Status = &status
-			}
-			task, fields, err := DefaultTaskManager().Update(update)
-			if err != nil {
-				return "", err
-			}
-			if len(fields) == 0 {
-				return fmt.Sprintf("Task #%s unchanged", task.ID), nil
-			}
-			return fmt.Sprintf("Task #%s updated: %s", task.ID, strings.Join(fields, ", ")), nil
+			return executeTaskUpdateWithManager(input, DefaultTaskManager())
+		},
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			return executeTaskUpdateWithManager(input, TaskManagerFromCtx(ctx))
 		},
 	}
+}
+
+func executeTaskUpdateWithManager(
+	input string,
+	manager *TaskManager,
+) (string, error) {
+	var params struct {
+		TaskID       string         `json:"task_id"`
+		TaskId       string         `json:"taskId"` //nolint:revive // backward compat JSON key
+		Subject      *string        `json:"subject"`
+		Description  *string        `json:"description"`
+		ActiveForm   *string        `json:"active_form"`
+		Status       *string        `json:"status"`
+		Owner        *string        `json:"owner"`
+		AddBlocks    []string       `json:"add_blocks"`
+		AddBlockedBy []string       `json:"add_blocked_by"`
+		Metadata     map[string]any `json:"metadata"`
+		Output       *string        `json:"output"`
+	}
+	if err := json.Unmarshal([]byte(input), &params); err != nil {
+		return "", fmt.Errorf("task update: invalid params: %w", err)
+	}
+	id := firstNonEmpty(params.TaskID, params.TaskId)
+	if strings.TrimSpace(id) == "" {
+		return "", fmt.Errorf("task update: task_id is required")
+	}
+	update := TaskUpdate{
+		TaskID:       id,
+		Subject:      params.Subject,
+		Description:  params.Description,
+		ActiveForm:   params.ActiveForm,
+		Owner:        params.Owner,
+		AddBlocks:    params.AddBlocks,
+		AddBlockedBy: params.AddBlockedBy,
+		Metadata:     params.Metadata,
+		Output:       params.Output,
+	}
+	if params.Status != nil {
+		status := normalizeTaskStatus(TaskStatus(strings.ToLower(strings.TrimSpace(*params.Status))))
+		update.Status = &status
+	}
+	task, fields, err := manager.Update(update)
+	if err != nil {
+		return "", err
+	}
+	if len(fields) == 0 {
+		return fmt.Sprintf("Task #%s unchanged", task.ID), nil
+	}
+	return fmt.Sprintf("Task #%s updated: %s", task.ID, strings.Join(fields, ", ")), nil
 }

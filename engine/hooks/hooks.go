@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -157,6 +158,7 @@ type Executor struct {
 	orderEnforcer *LifecycleOrderEnforcer
 
 	// Shell hooks loaded from .claude/hooks.json.
+	shellHookMu     sync.RWMutex
 	shellHookConfig *ShellHookConfig
 	asyncShell      *asyncShellRuntime
 }
@@ -217,7 +219,47 @@ func (e *Executor) ShutdownAsyncShellHooks(ctx context.Context) error {
 // RegisterShellHooks loads shell hook configuration into the executor.
 // Shell hooks are run alongside programmatic hooks in ExecutePreTool/ExecutePostTool.
 func (e *Executor) RegisterShellHooks(config *ShellHookConfig) {
-	e.shellHookConfig = config
+	if e == nil {
+		return
+	}
+	e.shellHookMu.Lock()
+	e.shellHookConfig = cloneShellHookConfig(config)
+	e.shellHookMu.Unlock()
+}
+
+// ShellHookSnapshot returns the exact shell-hook generation used by this
+// executor. The returned config is detached from the live runtime.
+func (e *Executor) ShellHookSnapshot() *ShellHookConfig {
+	if e == nil {
+		return nil
+	}
+	e.shellHookMu.RLock()
+	defer e.shellHookMu.RUnlock()
+	return cloneShellHookConfig(e.shellHookConfig)
+}
+
+func cloneShellHookConfig(config *ShellHookConfig) *ShellHookConfig {
+	if config == nil {
+		return nil
+	}
+	return &ShellHookConfig{
+		Source:          config.Source,
+		PreToolHooks:    cloneShellHooks(config.PreToolHooks),
+		PostToolHooks:   cloneShellHooks(config.PostToolHooks),
+		UserPromptHooks: cloneShellHooks(config.UserPromptHooks),
+	}
+}
+
+func cloneShellHooks(source []ShellHook) []ShellHook {
+	result := make([]ShellHook, len(source))
+	for i := range source {
+		result[i] = source[i]
+		if source[i].If != nil {
+			condition := *source[i].If
+			result[i].If = &condition
+		}
+	}
+	return result
 }
 
 // RegisterPostSampling registers a post-sampling hook.
@@ -278,8 +320,13 @@ func (e *Executor) ExecutePreTool(
 	}
 
 	// 2. Run shell hooks and parse their JSON output.
-	if e.shellHookConfig != nil {
-		shellResults, _ := RunPreToolHooks(e.asyncShellContext(ctx), e.shellHookConfig, toolName, currentInput)
+	if shellHooks := e.ShellHookSnapshot(); shellHooks != nil {
+		shellResults, _ := RunPreToolHooks(
+			e.asyncShellContext(ctx),
+			shellHooks,
+			toolName,
+			currentInput,
+		)
 		for _, sr := range shellResults {
 			r := shellPreToolResultToHookResult(sr)
 			if r == nil {
@@ -413,8 +460,14 @@ func (e *Executor) ExecutePostTool(
 	}
 
 	// 2. Run shell hooks and parse their JSON output.
-	if e.shellHookConfig != nil {
-		shellResults, _ := RunPostToolHooks(e.asyncShellContext(ctx), e.shellHookConfig, toolName, input, currentResult)
+	if shellHooks := e.ShellHookSnapshot(); shellHooks != nil {
+		shellResults, _ := RunPostToolHooks(
+			e.asyncShellContext(ctx),
+			shellHooks,
+			toolName,
+			input,
+			currentResult,
+		)
 		for _, sr := range shellResults {
 			r := shellPostToolResultToHookResult(sr)
 			if r == nil {
@@ -653,8 +706,12 @@ func (e *Executor) ExecuteUserPromptSubmit(
 	}
 
 	// 2. Run shell hooks.
-	if e.shellHookConfig != nil {
-		shellResult, _ := RunUserPromptHooks(e.asyncShellContext(ctx), e.shellHookConfig, currentPrompt)
+	if shellHooks := e.ShellHookSnapshot(); shellHooks != nil {
+		shellResult, _ := RunUserPromptHooks(
+			e.asyncShellContext(ctx),
+			shellHooks,
+			currentPrompt,
+		)
 		if shellResult != nil {
 			if shellResult.Reject {
 				result.Reject = true

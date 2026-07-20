@@ -39,16 +39,28 @@ func TaskStopTool() ToolImpl {
 		},
 		Execute: executeTaskStop,
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			return executeTaskStopWithRunner(input, AgentRunnerFromCtx(ctx))
+			return executeTaskStopWithRuntime(
+				input,
+				AgentRunnerFromCtx(ctx),
+				TaskManagerFromCtx(ctx),
+			)
 		},
 	}
 }
 
 func executeTaskStop(input string) (string, error) {
-	return executeTaskStopWithRunner(input, DefaultAgentRunner)
+	return executeTaskStopWithRuntime(
+		input,
+		DefaultAgentRunner,
+		DefaultTaskManager(),
+	)
 }
 
-func executeTaskStopWithRunner(input string, runner *AgentRunner) (string, error) {
+func executeTaskStopWithRuntime(
+	input string,
+	runner *AgentRunner,
+	manager *TaskManager,
+) (string, error) {
 	var params struct {
 		TaskID  string `json:"task_id"`
 		TaskId  string `json:"taskId"` //nolint:revive // backward compat JSON key
@@ -64,8 +76,6 @@ func executeTaskStopWithRunner(input string, runner *AgentRunner) (string, error
 		return "", fmt.Errorf("task stop: missing required parameter: task_id")
 	}
 	id = strings.TrimSpace(id)
-
-	manager := DefaultTaskManager()
 
 	// Look up the task first to validate it exists.
 	task, ok := manager.Get(id)

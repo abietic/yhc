@@ -122,6 +122,7 @@ func (e *QueryEngine) reloadResumedExecutionContext(ctx context.Context, cwd str
 		e.subagentExecutor.AgentDefinitions = definitions
 		e.subagentExecutor.ParentApprovals = e.approvalTracker
 		e.subagentExecutor.SkillRegistry = e.skillRegistry
+		e.subagentExecutor.TaskManager = e.taskManager
 		e.subagentExecutor.MCPManager = e.mcpManager
 		e.subagentExecutor.ParentFileState = e.fileStateCache
 	}

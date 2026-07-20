@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,6 +136,80 @@ func TestLoaderRejectsInvalidPluginAndPreservesPreviousSnapshot(t *testing.T) {
 	plugins = loader.List()
 	if len(plugins) != 1 || plugins[0].Name != "valid" {
 		t.Fatalf("failed reload changed the previous snapshot: %#v", plugins)
+	}
+}
+
+func TestBuildCommandGenerationAggregatesDiagnosticsAndPreservesLiveLoader(t *testing.T) {
+	root := t.TempDir()
+	writePluginManifest(t, filepath.Join(root, "stable"), `{
+		"name": "stable",
+		"version": "1.0.0",
+		"commands": [{"name": "inspect", "description": "stable"}]
+	}`)
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatal(err)
+	}
+
+	writePluginManifest(t, filepath.Join(root, "bad-manifest"), `{not-json`)
+	writePluginManifest(t, filepath.Join(root, "bad-command"), `{
+		"name": "bad-command",
+		"commands": [{"name": "missing", "filePath": "missing.md"}]
+	}`)
+	candidate, err := loader.BuildCommandGeneration()
+	if err == nil {
+		t.Fatal("invalid candidate generation succeeded")
+	}
+	var generationErr *GenerationError
+	if !errors.As(err, &generationErr) {
+		t.Fatalf("generation error type = %T: %v", err, err)
+	}
+	errorCount := 0
+	codes := make(map[string]bool)
+	for _, diagnostic := range candidate.Diagnostics {
+		if diagnostic.Severity == "error" {
+			errorCount++
+			codes[diagnostic.Code] = true
+		}
+	}
+	if errorCount != 2 ||
+		!codes["load_manifest"] ||
+		!codes["invalid_command"] {
+		t.Fatalf("candidate diagnostics = %#v", candidate.Diagnostics)
+	}
+	live := loader.List()
+	if len(live) != 1 || live[0].Name != "stable" {
+		t.Fatalf("rejected candidate changed live loader: %#v", live)
+	}
+}
+
+func TestBuildCommandGenerationQualifiesAliases(t *testing.T) {
+	root := t.TempDir()
+	writePluginManifest(t, filepath.Join(root, "review"), `{
+		"name": "review",
+		"version": "1.0.0",
+		"commands": [{
+			"name": "security",
+			"aliases": ["sec"],
+			"description": "Review security"
+		}]
+	}`)
+	loader := NewLoader(root)
+	candidate, err := loader.BuildCommandGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidate.Commands) != 1 {
+		t.Fatalf("commands = %#v", candidate.Commands)
+	}
+	command := candidate.Commands[0]
+	if command.Name != "review:security" ||
+		len(command.Aliases) != 1 ||
+		command.Aliases[0] != "review:sec" {
+		t.Fatalf("qualified command = %#v", command)
+	}
+	if candidate.Digest == "" || len(candidate.Sources) != 1 {
+		t.Fatalf("candidate metadata = %#v", candidate)
 	}
 }
 

@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -41,9 +42,10 @@ type PluginSkill struct {
 
 // PluginCommand is a command contributed by a plugin.
 type PluginCommand struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	FilePath    string `json:"filePath,omitempty"`
+	Name        string   `json:"name"`
+	Aliases     []string `json:"aliases,omitempty"`
+	Description string   `json:"description"`
+	FilePath    string   `json:"filePath,omitempty"`
 }
 
 // PluginHook is a hook contributed by a plugin.
@@ -90,6 +92,40 @@ type Loader struct {
 	plugins map[string]*Plugin
 }
 
+// GenerationError reports every invalid source in a rejected candidate.
+// Callers must keep the prior live generation when this error is returned.
+type GenerationError struct {
+	Diagnostics []commands.PluginDiagnostic
+}
+
+func (e *GenerationError) Error() string {
+	if e == nil || len(e.Diagnostics) == 0 {
+		return "plugin generation rejected"
+	}
+	parts := make([]string, 0, len(e.Diagnostics))
+	for _, diagnostic := range e.Diagnostics {
+		if diagnostic.Severity != "error" {
+			continue
+		}
+		source := diagnostic.Source
+		if source == "" {
+			source = diagnostic.Plugin
+		}
+		if source == "" {
+			source = "plugin source"
+		}
+		parts = append(parts, source+": "+diagnostic.Message)
+	}
+	if len(parts) == 0 {
+		return "plugin generation rejected"
+	}
+	return fmt.Sprintf(
+		"plugin generation rejected with %d error(s): %s",
+		len(parts),
+		strings.Join(parts, "; "),
+	)
+}
+
 // NewLoader creates a plugin loader for the given directories.
 func NewLoader(dirs ...string) *Loader {
 	return &Loader{
@@ -113,14 +149,35 @@ func DefaultPluginDirs(configDir, cwd string) []string {
 
 // Load discovers and loads all plugins from configured directories.
 func (l *Loader) Load() error {
+	next, diagnostics := l.discover()
+	if hasDiagnosticErrors(diagnostics) {
+		return &GenerationError{Diagnostics: diagnostics}
+	}
+	l.mu.Lock()
+	l.plugins = next
+	l.mu.Unlock()
+	return nil
+}
+
+func (l *Loader) discover() (
+	map[string]*Plugin,
+	[]commands.PluginDiagnostic,
+) {
 	next := make(map[string]*Plugin)
+	var diagnostics []commands.PluginDiagnostic
 	for _, dir := range l.dirs {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return fmt.Errorf("plugins: read directory %s: %w", dir, err)
+			diagnostics = append(diagnostics, commands.PluginDiagnostic{
+				Source:   dir,
+				Severity: "error",
+				Code:     "read_source",
+				Message:  err.Error(),
+			})
+			continue
 		}
 		for _, entry := range entries {
 			if !entry.IsDir() {
@@ -129,15 +186,32 @@ func (l *Loader) Load() error {
 			pluginDir := filepath.Join(dir, entry.Name())
 			plugin, err := l.loadPlugin(pluginDir)
 			if err != nil {
-				return fmt.Errorf("plugins: load %s: %w", pluginDir, err)
+				diagnostics = append(diagnostics, commands.PluginDiagnostic{
+					Source:   pluginDir,
+					Plugin:   entry.Name(),
+					Severity: "error",
+					Code:     "load_manifest",
+					Message:  err.Error(),
+				})
+				continue
 			}
-			next[pluginKey(plugin.Name)] = plugin
+			key := pluginKey(plugin.Name)
+			if previous := next[key]; previous != nil {
+				diagnostics = append(diagnostics, commands.PluginDiagnostic{
+					Source:   pluginDir,
+					Plugin:   plugin.Name,
+					Severity: "info",
+					Code:     "source_override",
+					Message: fmt.Sprintf(
+						"source overrides %s by configured precedence",
+						previous.Directory,
+					),
+				})
+			}
+			next[key] = plugin
 		}
 	}
-	l.mu.Lock()
-	l.plugins = next
-	l.mu.Unlock()
-	return nil
+	return next, diagnostics
 }
 
 func (l *Loader) loadPlugin(dir string) (*Plugin, error) {
@@ -436,11 +510,100 @@ func (l *Loader) RegisterCommands(registry *commands.Registry) error {
 	if l == nil || registry == nil {
 		return nil
 	}
-	pluginCommands, err := l.Commands()
+	candidate, err := l.BuildCommandGeneration()
 	if err != nil {
 		return err
 	}
-	return registry.ReplacePluginCommands(pluginCommands)
+	_, err = registry.ReplacePluginGeneration(candidate)
+	return err
+}
+
+// BuildCommandGeneration validates every configured plugin source and prompt
+// command before publishing a complete candidate. It aggregates diagnostics
+// instead of stopping after the first malformed source.
+func (l *Loader) BuildCommandGeneration() (
+	commands.PluginGenerationCandidate,
+	error,
+) {
+	if l == nil {
+		return commands.PluginGenerationCandidate{}, nil
+	}
+
+	next, diagnostics := l.discover()
+	l.mu.RLock()
+	for key, current := range l.plugins {
+		if current != nil && !current.Enabled {
+			if candidate := next[key]; candidate != nil {
+				candidate.Enabled = false
+			}
+		}
+	}
+	l.mu.RUnlock()
+	plugins := sortedPlugins(next)
+	sources := make([]commands.PluginSourceSnapshot, 0, len(plugins))
+	var pluginCommands []*commands.Command
+	hasher := sha256.New()
+	for _, plugin := range plugins {
+		if plugin == nil || !plugin.Enabled {
+			continue
+		}
+		source := commands.PluginSourceSnapshot{
+			Name:       plugin.Name,
+			Version:    plugin.Version,
+			Directory:  plugin.Directory,
+			Commands:   len(plugin.Commands),
+			Skills:     len(plugin.Skills),
+			Hooks:      len(plugin.Hooks),
+			MCPServers: len(plugin.MCPServers),
+			Health:     "healthy",
+		}
+		pluginCommandSpecs := append([]PluginCommand(nil), plugin.Commands...)
+		sort.SliceStable(pluginCommandSpecs, func(i, j int) bool {
+			return strings.ToLower(pluginCommandSpecs[i].Name) <
+				strings.ToLower(pluginCommandSpecs[j].Name)
+		})
+		for _, pluginCommand := range pluginCommandSpecs {
+			cmd, material, err := buildPluginCommand(plugin, pluginCommand)
+			if err != nil {
+				source.Health = "invalid"
+				diagnostics = append(diagnostics, commands.PluginDiagnostic{
+					Source:   plugin.Directory,
+					Plugin:   plugin.Name,
+					Severity: "error",
+					Code:     "invalid_command",
+					Message:  err.Error(),
+				})
+				continue
+			}
+			if cmd != nil {
+				pluginCommands = append(pluginCommands, cmd)
+				_, _ = hasher.Write([]byte(pluginKey(plugin.Name)))
+				_, _ = hasher.Write([]byte{0})
+				_, _ = hasher.Write([]byte(plugin.Version))
+				_, _ = hasher.Write([]byte{0})
+				_, _ = hasher.Write([]byte(material))
+				_, _ = hasher.Write([]byte{0})
+			}
+		}
+		sources = append(sources, source)
+	}
+
+	candidate := commands.PluginGenerationCandidate{
+		Digest:      fmt.Sprintf("%x", hasher.Sum(nil)),
+		Commands:    pluginCommands,
+		Sources:     sources,
+		Diagnostics: diagnostics,
+	}
+	if hasDiagnosticErrors(diagnostics) {
+		return candidate, &GenerationError{
+			Diagnostics: append([]commands.PluginDiagnostic(nil), diagnostics...),
+		}
+	}
+
+	l.mu.Lock()
+	l.plugins = next
+	l.mu.Unlock()
+	return candidate, nil
 }
 
 // Commands builds a deterministic snapshot of enabled plugin commands.
@@ -458,7 +621,7 @@ func (l *Loader) Commands() ([]*commands.Command, error) {
 			return strings.ToLower(pluginCommands[i].Name) < strings.ToLower(pluginCommands[j].Name)
 		})
 		for _, pluginCommand := range pluginCommands {
-			cmd, err := pluginCommandToCommand(plugin, pluginCommand)
+			cmd, _, err := buildPluginCommand(plugin, pluginCommand)
 			if err != nil {
 				return nil, err
 			}
@@ -470,10 +633,36 @@ func (l *Loader) Commands() ([]*commands.Command, error) {
 	return result, nil
 }
 
-func pluginCommandToCommand(plugin *Plugin, pluginCommand PluginCommand) (*commands.Command, error) {
+func sortedPlugins(plugins map[string]*Plugin) []*Plugin {
+	result := make([]*Plugin, 0, len(plugins))
+	for _, plugin := range plugins {
+		result = append(result, plugin)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		return pluginKey(result[i].Name) < pluginKey(result[j].Name)
+	})
+	return result
+}
+
+func hasDiagnosticErrors(diagnostics []commands.PluginDiagnostic) bool {
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Severity == "error" {
+			return true
+		}
+	}
+	return false
+}
+
+func buildPluginCommand(
+	plugin *Plugin,
+	pluginCommand PluginCommand,
+) (*commands.Command, string, error) {
 	name := strings.TrimSpace(pluginCommand.Name)
 	if name == "" {
-		return nil, fmt.Errorf("plugins: command in plugin %s is missing name", plugin.Name)
+		return nil, "", fmt.Errorf(
+			"plugins: command in plugin %s is missing name",
+			plugin.Name,
+		)
 	}
 	content := strings.TrimSpace(pluginCommand.Description)
 	if pluginCommand.FilePath != "" {
@@ -482,11 +671,18 @@ func pluginCommandToCommand(plugin *Plugin, pluginCommand PluginCommand) (*comma
 			path = filepath.Join(plugin.Directory, path)
 		}
 		if !isPathWithin(path, plugin.Directory) {
-			return nil, fmt.Errorf("plugins: command path %q escapes plugin directory", pluginCommand.FilePath)
+			return nil, "", fmt.Errorf(
+				"plugins: command path %q escapes plugin directory",
+				pluginCommand.FilePath,
+			)
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("plugins: read command file %s: %w", path, err)
+			return nil, "", fmt.Errorf(
+				"plugins: read command file %s: %w",
+				path,
+				err,
+			)
 		}
 		content = strings.TrimSpace(string(data))
 	}
@@ -497,9 +693,34 @@ func pluginCommandToCommand(plugin *Plugin, pluginCommand PluginCommand) (*comma
 	if description == "" {
 		description = "Plugin command from " + plugin.Name
 	}
-	qualifiedName := pluginKey(plugin.Name) + ":" + strings.ToLower(name)
+	prefix := pluginKey(plugin.Name) + ":"
+	qualifiedName := prefix + strings.ToLower(name)
+	aliases := make([]string, 0, len(pluginCommand.Aliases))
+	for _, alias := range pluginCommand.Aliases {
+		alias = strings.TrimSpace(alias)
+		if alias == "" {
+			return nil, "", fmt.Errorf(
+				"plugins: command %s in plugin %s has an empty alias",
+				name,
+				plugin.Name,
+			)
+		}
+		aliases = append(aliases, prefix+strings.ToLower(alias))
+	}
+	materialBytes, _ := json.Marshal(struct {
+		Name        string
+		Aliases     []string
+		Description string
+		Content     string
+	}{
+		Name:        qualifiedName,
+		Aliases:     aliases,
+		Description: description,
+		Content:     content,
+	})
 	return &commands.Command{
 		Name:         qualifiedName,
+		Aliases:      aliases,
 		Description:  description,
 		Usage:        "/" + qualifiedName + " [arguments]",
 		Kind:         commands.CommandKindPromptWorkflow,
@@ -522,5 +743,5 @@ func pluginCommandToCommand(plugin *Plugin, pluginCommand PluginCommand) (*comma
 				},
 			}, nil
 		},
-	}, nil
+	}, string(materialBytes), nil
 }

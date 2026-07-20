@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -45,10 +46,20 @@ func TaskListTool() ToolImpl {
 			}),
 		},
 		Execute: executeTaskList,
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			return executeTaskListWithManager(input, TaskManagerFromCtx(ctx))
+		},
 	}
 }
 
 func executeTaskList(input string) (string, error) {
+	return executeTaskListWithManager(input, DefaultTaskManager())
+}
+
+func executeTaskListWithManager(
+	input string,
+	manager *TaskManager,
+) (string, error) {
 	var params struct {
 		Status string `json:"status"`
 	}
@@ -59,7 +70,7 @@ func executeTaskList(input string) (string, error) {
 		}
 	}
 
-	tasks := DefaultTaskManager().List()
+	tasks := manager.List()
 
 	// Apply status filter if specified.
 	statusFilter := strings.TrimSpace(strings.ToLower(params.Status))

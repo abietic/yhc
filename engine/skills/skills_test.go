@@ -142,6 +142,47 @@ project body`)
 	}
 }
 
+func TestSkillSnapshotRetainsSourceAndMalformedFileDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(
+		filepath.Join(dir, "valid.md"),
+		[]byte("---\nname: valid\ndescription: valid skill\n---\nbody"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(dir, "invalid.md"),
+		[]byte("---\nname: [\n---\nbody"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	registry := NewSkillRegistry()
+	if err := registry.LoadFromDirectoryWithSource(dir, "project"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := registry.Snapshot()
+	if len(snapshot.Skills) != 1 ||
+		snapshot.Skills[0].Name != "valid" ||
+		snapshot.Skills[0].Source != "project" ||
+		snapshot.Skills[0].Health != "available" {
+		t.Fatalf("skill snapshot = %#v", snapshot.Skills)
+	}
+	if len(snapshot.Diagnostics) != 1 ||
+		snapshot.Diagnostics[0].Source != "project" ||
+		!strings.HasSuffix(snapshot.Diagnostics[0].FilePath, "invalid.md") {
+		t.Fatalf("skill diagnostics = %#v", snapshot.Diagnostics)
+	}
+
+	snapshot.Skills[0].Name = "mutated"
+	again := registry.Snapshot()
+	if again.Skills[0].Name != "valid" {
+		t.Fatalf("snapshot mutated live skill: %#v", again.Skills)
+	}
+}
+
 func TestLoadFromDirectoryErrorsOnFilePath(t *testing.T) {
 	dir := t.TempDir()
 	filePath := filepath.Join(dir, "file.md")

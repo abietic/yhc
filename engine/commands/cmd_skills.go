@@ -17,35 +17,59 @@ import (
 //	/skills <query>    → search skills by name/description
 //	/skills <name>     → show detail for exact skill name match
 func executeSkills(ctx *CommandContext, args string) (*CommandResult, error) {
-	registry := getSkillRegistry(ctx)
-	if registry == nil {
-		return &CommandResult{Output: "No skill registry available."}, nil
+	snapshot, ok := runtimeInspectionSnapshot(ctx)
+	if !ok {
+		return &CommandResult{
+			Output: "Skill inspection is unavailable for this runtime.",
+		}, nil
 	}
 
 	// If args match an exact skill name, show detail view.
 	if args != "" {
-		if detail, ok := registry.Get(args); ok && detail != nil {
-			return &CommandResult{Output: formatSkillDetail(detail)}, nil
+		for _, detail := range snapshot.Skills.Skills {
+			if detail != nil && strings.EqualFold(detail.Name, args) {
+				return &CommandResult{
+					Output: formatSkillDetail(detail, snapshot.Skills.Diagnostics),
+				}, nil
+			}
 		}
 	}
 
-	var skillList []*skills.Skill
-	if args == "" {
-		skillList = registry.List()
-	} else {
-		skillList = registry.Search(args)
+	skillList := make([]*skills.Skill, 0, len(snapshot.Skills.Skills))
+	query := strings.ToLower(strings.TrimSpace(args))
+	for _, skill := range snapshot.Skills.Skills {
+		if skill == nil {
+			continue
+		}
+		if query == "" ||
+			strings.Contains(strings.ToLower(skill.Name), query) ||
+			strings.Contains(strings.ToLower(skill.Description), query) {
+			skillList = append(skillList, skill)
+		}
 	}
 
 	if len(skillList) == 0 {
 		if args != "" {
 			return &CommandResult{Output: fmt.Sprintf("No skills matching %q.", args)}, nil
 		}
-		return &CommandResult{Output: "No skills registered.\n\nAdd skills in .claude/skills/ as .md files with YAML frontmatter."}, nil
+		output := "No skills registered."
+		if len(snapshot.Skills.Diagnostics) > 0 {
+			output += fmt.Sprintf(
+				"\n\n%d skill source(s) failed validation.",
+				len(snapshot.Skills.Diagnostics),
+			)
+		}
+		return &CommandResult{Output: output}, nil
 	}
 
 	// If search returns exactly one result, show detail.
 	if len(skillList) == 1 {
-		return &CommandResult{Output: formatSkillDetail(skillList[0])}, nil
+		return &CommandResult{
+			Output: formatSkillDetail(
+				skillList[0],
+				snapshot.Skills.Diagnostics,
+			),
+		}, nil
 	}
 
 	// Sort by name for stable output.
@@ -69,16 +93,35 @@ func executeSkills(ctx *CommandContext, args string) (*CommandResult, error) {
 		if len(s.Tags) > 0 {
 			fmt.Fprintf(&sb, "  %-20s  tags: %s\n", "", strings.Join(s.Tags, ", "))
 		}
+		fmt.Fprintf(
+			&sb,
+			"  %-20s  source: %s; health: %s\n",
+			"",
+			firstNonEmpty(s.Source, "runtime"),
+			firstNonEmpty(s.Health, "available"),
+		)
 	}
 
+	if len(snapshot.Skills.Diagnostics) > 0 {
+		fmt.Fprintf(
+			&sb,
+			"\nDiagnostics: %d source(s) failed validation.\n",
+			len(snapshot.Skills.Diagnostics),
+		)
+	}
 	sb.WriteString("\nSkills are invoked automatically by the agent through the Skill tool.")
 	sb.WriteString("\nUse /skills <name> to see details for a specific skill.")
 	return &CommandResult{Output: sb.String()}, nil
 }
 
-func formatSkillDetail(s *skills.Skill) string {
+func formatSkillDetail(
+	s *skills.Skill,
+	diagnostics []skills.Diagnostic,
+) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Skill: %s\n", s.Name)
+	fmt.Fprintf(&sb, "Source: %s\n", firstNonEmpty(s.Source, "runtime"))
+	fmt.Fprintf(&sb, "Health: %s\n", firstNonEmpty(s.Health, "available"))
 	if s.Description != "" {
 		fmt.Fprintf(&sb, "Description: %s\n", s.Description)
 	}
@@ -108,24 +151,12 @@ func formatSkillDetail(s *skills.Skill) string {
 		content = content[:500] + "\n...(truncated, use Skill tool for full content)"
 	}
 	sb.WriteString(content)
+	if len(diagnostics) > 0 {
+		fmt.Fprintf(
+			&sb,
+			"\n\nRegistry diagnostics: %d invalid source(s).",
+			len(diagnostics),
+		)
+	}
 	return sb.String()
-}
-
-// getSkillRegistry tries to get the skill registry from the engine or falls back
-// to the global DefaultSkillRegistry in the tools package.
-func getSkillRegistry(ctx *CommandContext) *skills.SkillRegistry {
-	if ctx.Engine != nil {
-		if eng, ok := ctx.Engine.(interface{ GetSkillRegistry() *skills.SkillRegistry }); ok {
-			if r := eng.GetSkillRegistry(); r != nil {
-				return r
-			}
-		}
-	}
-	// Fallback: try the global registry used by the Skill tool.
-	if ctx.Extra != nil {
-		if r, ok := ctx.Extra["skill_registry"].(*skills.SkillRegistry); ok {
-			return r
-		}
-	}
-	return nil
 }

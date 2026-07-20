@@ -27,7 +27,7 @@ func (m *taskLifecycleModel) Stream(ctx context.Context, input []*schema.Message
 				Type: "function",
 				Function: schema.FunctionCall{
 					Name:      "TaskCreate",
-					Arguments: `{"subject":"Add tests","activeForm":"Writing tests"}`,
+					Arguments: `{"subject":"Add tests","description":"Write focused tests","activeForm":"Writing tests"}`,
 				},
 			}},
 		}}), nil
@@ -70,6 +70,66 @@ func TestQueryEmitsTaskLifecycleEventsAfterTaskToolExecution(t *testing.T) {
 	got := lifecycleEvents[0]
 	if got.Phase != "created" || got.TaskID != "1" || got.Subject != "Add tests" || got.Status != "pending" {
 		t.Fatalf("unexpected lifecycle event: %#v", got)
+	}
+}
+
+func TestChildTaskLifecycleReachesSharedRootProjectionExactlyOnce(t *testing.T) {
+	manager := tools.NewTaskManager()
+	runtimeState := NewRuntimeStateStore()
+	root := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "root-task-lineage",
+		ThreadID:      "root-task-lineage",
+		CWD:           t.TempDir(),
+		TranscriptDir: t.TempDir(),
+		TaskManager:   manager,
+		RuntimeState:  runtimeState,
+	})
+	t.Cleanup(root.Close)
+
+	registry := tools.NewRegistry()
+	registry.Register(tools.TaskCreateTool())
+	child := NewQueryEngine(QueryEngineConfig{
+		SessionID:       "child-task-lineage",
+		ThreadID:        "child-task-lineage",
+		ParentSessionID: "root-task-lineage",
+		ParentThreadID:  "root-task-lineage",
+		AgentID:         "agent-task-lineage",
+		CWD:             t.TempDir(),
+		TranscriptDir:   t.TempDir(),
+		ChatModel:       &taskLifecycleModel{},
+		Model:           "test-model",
+		MaxTurns:        3,
+		ToolRegistry:    registry,
+		Tools:           registry.List(),
+		TaskManager:     manager,
+		RuntimeState:    runtimeState,
+	})
+	t.Cleanup(child.Close)
+
+	events, terminal := child.SubmitMessage(context.Background(), "create a task")
+	if terminal.Err != nil {
+		t.Fatalf("submit child task: %v", terminal.Err)
+	}
+	lifecycleEvents := 0
+	for evt := range events {
+		if evt.Type == EventTaskLifecycle {
+			lifecycleEvents++
+		}
+	}
+	if lifecycleEvents != 1 {
+		t.Fatalf("child lifecycle events = %d, want 1", lifecycleEvents)
+	}
+	if pending := manager.DrainLifecycleEvents(); len(pending) != 0 {
+		t.Fatalf("child left duplicate lifecycle events: %#v", pending)
+	}
+
+	snapshot := root.TaskAgentSnapshot()
+	task, ok := snapshot.Tasks["local:1"]
+	if !ok {
+		t.Fatalf("root projection missed child task: %#v", snapshot.Tasks)
+	}
+	if task.Subject != "Add tests" || task.Status != "pending" {
+		t.Fatalf("root child-task projection = %#v", task)
 	}
 }
 

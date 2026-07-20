@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/abietic/yhc/engine/commands"
@@ -33,6 +34,12 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	t.Cleanup(eng.Close)
 
 	registry := eng.GetCommandRegistry()
+	startupGeneration := registry.PluginGeneration()
+	if startupGeneration.Revision != 1 ||
+		startupGeneration.Commands != 2 ||
+		len(startupGeneration.Sources) != 1 {
+		t.Fatalf("startup generation = %#v", startupGeneration)
+	}
 	result, err := registry.Dispatch(
 		context.Background(),
 		commands.EntrypointPlain,
@@ -71,7 +78,10 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 			reloadOutput = evt.CommandResult.Output
 		}
 	}
-	if reloadOutput != "Reloaded: 1 plugins, 1 commands" {
+	if !strings.Contains(
+		reloadOutput,
+		"Reloaded plugin generation 2: 1 plugins, 1 commands",
+	) || !strings.Contains(reloadOutput, "runtime-plugin@1.0.0 [healthy]") {
 		t.Fatalf("reload command output = %q", reloadOutput)
 	}
 	if eng.GetCommandRegistry() != registry {
@@ -108,8 +118,14 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 			{"name": "greet", "filePath": "commands/missing.md"}
 		]
 	}`)
-	if _, err := eng.ReloadPluginCommands(); err == nil {
+	rejected, err := eng.ReloadPluginCommands()
+	if err == nil {
 		t.Fatal("reload with a missing command markdown file succeeded")
+	}
+	if rejected.Generation.Revision != 2 ||
+		len(rejected.Diagnostics) != 1 ||
+		rejected.Diagnostics[0].Code != "invalid_command" {
+		t.Fatalf("rejected reload result = %#v", rejected)
 	}
 	if eng.GetCommandRegistry() != registry {
 		t.Fatal("failed reload replaced the engine-owned registry pointer")
@@ -125,6 +141,9 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	}
 	if rolledBack.Output != "updated greeting" {
 		t.Fatalf("failed reload changed the live snapshot, output = %q", rolledBack.Output)
+	}
+	if snapshot := eng.RuntimeInspectionSnapshot(); snapshot.Plugins.Revision != 2 {
+		t.Fatalf("runtime inspection generation = %#v", snapshot.Plugins)
 	}
 }
 

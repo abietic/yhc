@@ -2,6 +2,9 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -68,6 +71,98 @@ func TestMCPManagerIsolationBetweenEngines(t *testing.T) {
 	}
 }
 
+func TestTaskManagerIsolationBetweenEngines(t *testing.T) {
+	manager1 := tools.NewTaskManager()
+	manager2 := tools.NewTaskManager()
+
+	ctx := context.Background()
+	ctx1 := tools.WithTaskManager(ctx, manager1)
+	ctx2 := tools.WithTaskManager(ctx, manager2)
+
+	if tools.TaskManagerFromCtx(ctx1) != manager1 {
+		t.Error("ctx1 should return manager1")
+	}
+	if tools.TaskManagerFromCtx(ctx2) != manager2 {
+		t.Error("ctx2 should return manager2")
+	}
+	if tools.TaskManagerFromCtx(ctx1) == tools.TaskManagerFromCtx(ctx2) {
+		t.Error("task managers should be different instances")
+	}
+}
+
+func TestConcurrentTaskInspectionRemainsEngineScoped(t *testing.T) {
+	engine1 := NewQueryEngine(QueryEngineConfig{
+		CWD: t.TempDir(), TranscriptDir: t.TempDir(),
+	})
+	engine2 := NewQueryEngine(QueryEngineConfig{
+		CWD: t.TempDir(), TranscriptDir: t.TempDir(),
+	})
+	t.Cleanup(engine1.Close)
+	t.Cleanup(engine2.Close)
+
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	var writers sync.WaitGroup
+	writers.Add(2)
+	go func() {
+		defer writers.Done()
+		<-start
+		for i := range 64 {
+			engine1.GetTaskManager().Create(
+				fmt.Sprintf("engine-one-%d", i),
+				"private",
+				"",
+				nil,
+			)
+		}
+	}()
+	go func() {
+		defer writers.Done()
+		<-start
+		for i := range 64 {
+			engine2.GetTaskManager().Create(
+				fmt.Sprintf("engine-two-%d", i),
+				"private",
+				"",
+				nil,
+			)
+		}
+	}()
+
+	var readers sync.WaitGroup
+	readers.Add(2)
+	inspect := func(engine *QueryEngine, prefix string) {
+		defer readers.Done()
+		<-start
+		for range 64 {
+			for _, task := range engine.RuntimeInspectionSnapshot().Tasks.LocalTasks {
+				if !strings.HasPrefix(task.Subject, prefix) {
+					errs <- fmt.Errorf(
+						"%s inspection leaked task %q",
+						prefix,
+						task.Subject,
+					)
+					return
+				}
+			}
+		}
+	}
+	go inspect(engine1, "engine-one-")
+	go inspect(engine2, "engine-two-")
+
+	close(start)
+	writers.Wait()
+	readers.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+	if len(engine1.RuntimeInspectionSnapshot().Tasks.LocalTasks) != 64 ||
+		len(engine2.RuntimeInspectionSnapshot().Tasks.LocalTasks) != 64 {
+		t.Fatal("concurrent task writes were lost")
+	}
+}
+
 func TestSkillRegistryIsolationBetweenEngines(t *testing.T) {
 	reg1 := tools.SkillRegistryFromCtx(context.Background())
 	// Should fall back to DefaultSkillRegistry
@@ -89,8 +184,18 @@ func TestConcurrentEnginesOwnAndShutdownIndependentRuntimes(t *testing.T) {
 	engine2 := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), TranscriptDir: t.TempDir()})
 	t.Cleanup(engine1.Close)
 	t.Cleanup(engine2.Close)
-	if engine1.agentRunner == engine2.agentRunner || engine1.GetMCPManager() == engine2.GetMCPManager() {
+	if engine1.agentRunner == engine2.agentRunner ||
+		engine1.GetTaskManager() == engine2.GetTaskManager() ||
+		engine1.GetMCPManager() == engine2.GetMCPManager() {
 		t.Fatal("top-level engines unexpectedly share runtime dependencies")
+	}
+
+	engine1.GetTaskManager().Create("engine-one", "private task", "", nil)
+	if got := engine1.RuntimeInspectionSnapshot().Tasks.LocalTasks; len(got) != 1 {
+		t.Fatalf("engine1 local tasks = %#v", got)
+	}
+	if got := engine2.RuntimeInspectionSnapshot().Tasks.LocalTasks; len(got) != 0 {
+		t.Fatalf("engine2 leaked engine1 local tasks: %#v", got)
 	}
 
 	entered := make(chan string, 2)

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -59,5 +60,44 @@ func TestContextScopedTaskStopUsesInjectedRunner(t *testing.T) {
 	}
 	if otherAgent.Status != "running" {
 		t.Fatalf("default runner Agent status = %q, want running", otherAgent.Status)
+	}
+}
+
+func TestContextScopedTaskToolsUseInjectedManager(t *testing.T) {
+	injected := NewTaskManager()
+	other := NewTaskManager()
+	previous := defaultTaskManager
+	defaultTaskManager = other
+	t.Cleanup(func() { defaultTaskManager = previous })
+
+	ctx := WithTaskManager(context.Background(), injected)
+	createResult, err := TaskCreateTool().ExecuteCtx(
+		ctx,
+		`{"subject":"Scoped task","description":"private"}`,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if createResult == "" || len(injected.List()) != 1 {
+		t.Fatalf("injected manager create = %q tasks=%#v", createResult, injected.List())
+	}
+	if len(other.List()) != 0 {
+		t.Fatalf("default manager received scoped task: %#v", other.List())
+	}
+
+	listResult, err := TaskTool().ExecuteCtx(ctx, `{"action":"list"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(listResult, "Scoped task") {
+		t.Fatalf("combined Task tool ignored scoped manager: %q", listResult)
+	}
+
+	if _, err := TaskStopTool().ExecuteCtx(ctx, `{"task_id":"1"}`); err != nil {
+		t.Fatal(err)
+	}
+	task, _ := injected.Get("1")
+	if task.Status != TaskStatusKilled {
+		t.Fatalf("scoped task status = %q, want killed", task.Status)
 	}
 }

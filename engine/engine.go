@@ -83,6 +83,7 @@ type QueryEngine struct {
 	backgroundServices           *services.BackgroundServices
 	memoryStore                  *compact.MemoryStore
 	agentRunner                  *tools.AgentRunner
+	taskManager                  *tools.TaskManager
 	mcpManager                   *tools.MCPToolManager
 	ownsAgentRunner              bool
 	ownsMCPManager               bool
@@ -145,6 +146,7 @@ type QueryEngineConfig struct {
 	NotifyManager             *notify.NotificationManager // notification dispatcher
 	SkillRegistry             *skills.SkillRegistry
 	AgentRunner               *tools.AgentRunner
+	TaskManager               *tools.TaskManager
 	MCPManager                *tools.MCPToolManager
 	WebFetchModel             model.BaseChatModel
 	FileStateCache            *FileStateCache
@@ -234,6 +236,10 @@ func newQueryEngine(
 	if agentRunner == nil {
 		agentRunner = tools.NewAgentRunner(4)
 	}
+	taskManager := config.TaskManager
+	if taskManager == nil {
+		taskManager = tools.NewTaskManager()
+	}
 	mcpManager := config.MCPManager
 	ownsMCPManager := mcpManager == nil
 	if mcpManager == nil {
@@ -267,6 +273,7 @@ func newQueryEngine(
 		activityTracker:         session.NewActivityTracker(),
 		memoryStore:             memoryStore,
 		agentRunner:             agentRunner,
+		taskManager:             taskManager,
 		mcpManager:              mcpManager,
 		ownsAgentRunner:         ownsAgentRunner,
 		ownsMCPManager:          ownsMCPManager,
@@ -383,6 +390,7 @@ func newQueryEngine(
 		subExec.ToolSelection = config.ToolSelection
 		subExec.SimpleTools = config.SimpleTools
 		subExec.AgentRunner = eng.agentRunner
+		subExec.TaskManager = eng.taskManager
 		subExec.MCPManager = eng.mcpManager
 		subExec.SkillRegistry = eng.skillRegistry
 		subExec.WebFetchModel = eng.webFetchModel
@@ -822,7 +830,7 @@ func (e *QueryEngine) submitMessage(
 				}
 				return e.agentRunner.PollAgentProgress()
 			},
-			TaskLifecycleDrainer: tools.DefaultTaskManager().DrainLifecycleEvents,
+			TaskLifecycleDrainer: e.taskManager.DrainLifecycleEvents,
 			Deps:                 &QueryDeps{Transcript: e.transcript},
 		}
 
@@ -1080,6 +1088,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 		ctx = tools.WithAgentID(ctx, e.config.AgentID)
 	}
 	ctx = tools.WithAgentRunner(ctx, e.agentRunner)
+	ctx = tools.WithTaskManager(ctx, e.taskManager)
 	if e.subagentExecutor != nil {
 		ctx = tools.WithAgentExecutor(ctx, e.subagentExecutor)
 	}
@@ -1331,7 +1340,15 @@ func (e *QueryEngine) GetMessages() []*schema.Message {
 // this runtime: local/background Agent runner entries plus local task-list
 // records. It intentionally does not drain notifications or lifecycle events.
 func (e *QueryEngine) RuntimeTaskSnapshot() tools.RuntimeTaskSnapshot {
-	return tools.RuntimeTaskSnapshotFrom(e.agentRunner, tools.DefaultTaskManager())
+	return tools.RuntimeTaskSnapshotFrom(e.agentRunner, e.taskManager)
+}
+
+// GetTaskManager returns the task store owned by this root engine lineage.
+func (e *QueryEngine) GetTaskManager() *tools.TaskManager {
+	if e == nil {
+		return nil
+	}
+	return e.taskManager
 }
 
 // GetMCPManager returns the MCP scope owned or borrowed by this engine.

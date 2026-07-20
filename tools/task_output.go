@@ -47,16 +47,28 @@ func TaskOutputTool() ToolImpl {
 		},
 		Execute: executeTaskOutput,
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			return executeTaskOutputWithRunner(input, AgentRunnerFromCtx(ctx))
+			return executeTaskOutputWithRuntime(
+				input,
+				AgentRunnerFromCtx(ctx),
+				TaskManagerFromCtx(ctx),
+			)
 		},
 	}
 }
 
 func executeTaskOutput(input string) (string, error) {
-	return executeTaskOutputWithRunner(input, DefaultAgentRunner)
+	return executeTaskOutputWithRuntime(
+		input,
+		DefaultAgentRunner,
+		DefaultTaskManager(),
+	)
 }
 
-func executeTaskOutputWithRunner(input string, runner *AgentRunner) (string, error) {
+func executeTaskOutputWithRuntime(
+	input string,
+	runner *AgentRunner,
+	manager *TaskManager,
+) (string, error) {
 	var params struct {
 		TaskID  string   `json:"task_id"`
 		TaskId  string   `json:"taskId"` //nolint:revive // JSON compat alias
@@ -91,7 +103,6 @@ func executeTaskOutputWithRunner(input string, runner *AgentRunner) (string, err
 	}
 
 	// First try local task manager.
-	manager := DefaultTaskManager()
 	task, ok := manager.Get(id)
 	if ok {
 		return resolveLocalTaskOutput(task, manager, id, block, timeoutMs)

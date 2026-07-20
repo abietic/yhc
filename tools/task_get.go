@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -41,36 +42,46 @@ func TaskGetTool() ToolImpl {
 			}),
 		},
 		Execute: func(input string) (string, error) {
-			var params struct {
-				TaskID string `json:"task_id"`
-				TaskId string `json:"taskId"` //nolint:revive // backward compat JSON key
-			}
-			if err := json.Unmarshal([]byte(input), &params); err != nil {
-				return "", fmt.Errorf("task get: invalid params: %w", err)
-			}
-			id := firstNonEmpty(params.TaskID, params.TaskId)
-			if strings.TrimSpace(id) == "" {
-				return "", fmt.Errorf("task get: task_id is required")
-			}
-			task, ok := DefaultTaskManager().Get(id)
-			if !ok {
-				return "Task not found", nil
-			}
-			lines := []string{
-				fmt.Sprintf("Task #%s: %s", task.ID, task.Subject),
-				fmt.Sprintf("Status: %s", task.Status),
-				fmt.Sprintf("Description: %s", task.Description),
-			}
-			if len(task.BlockedBy) > 0 {
-				lines = append(lines, fmt.Sprintf("Blocked by: %s", withTaskHashes(task.BlockedBy)))
-			}
-			if len(task.Blocks) > 0 {
-				lines = append(lines, fmt.Sprintf("Blocks: %s", withTaskHashes(task.Blocks)))
-			}
-			if task.Owner != "" {
-				lines = append(lines, fmt.Sprintf("Owner: %s", task.Owner))
-			}
-			return strings.Join(lines, "\n"), nil
+			return executeTaskGetWithManager(input, DefaultTaskManager())
+		},
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			return executeTaskGetWithManager(input, TaskManagerFromCtx(ctx))
 		},
 	}
+}
+
+func executeTaskGetWithManager(
+	input string,
+	manager *TaskManager,
+) (string, error) {
+	var params struct {
+		TaskID string `json:"task_id"`
+		TaskId string `json:"taskId"` //nolint:revive // backward compat JSON key
+	}
+	if err := json.Unmarshal([]byte(input), &params); err != nil {
+		return "", fmt.Errorf("task get: invalid params: %w", err)
+	}
+	id := firstNonEmpty(params.TaskID, params.TaskId)
+	if strings.TrimSpace(id) == "" {
+		return "", fmt.Errorf("task get: task_id is required")
+	}
+	task, ok := manager.Get(id)
+	if !ok {
+		return "Task not found", nil
+	}
+	lines := []string{
+		fmt.Sprintf("Task #%s: %s", task.ID, task.Subject),
+		fmt.Sprintf("Status: %s", task.Status),
+		fmt.Sprintf("Description: %s", task.Description),
+	}
+	if len(task.BlockedBy) > 0 {
+		lines = append(lines, fmt.Sprintf("Blocked by: %s", withTaskHashes(task.BlockedBy)))
+	}
+	if len(task.Blocks) > 0 {
+		lines = append(lines, fmt.Sprintf("Blocks: %s", withTaskHashes(task.Blocks)))
+	}
+	if task.Owner != "" {
+		lines = append(lines, fmt.Sprintf("Owner: %s", task.Owner))
+	}
+	return strings.Join(lines, "\n"), nil
 }

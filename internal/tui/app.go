@@ -422,6 +422,7 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 	var resumeProvider func(string) error
 	var traceProvider func() []engine.AgentParentTraceSnapshot
 	var mcpManager *tools.MCPToolManager
+	var taskManager *tools.TaskManager
 	if a != nil && a.engine != nil {
 		provider = a.engine.TaskAgentSnapshot
 		detailProvider = a.engine.AgentDetailSnapshot
@@ -432,6 +433,7 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 		resumeProvider = a.engine.ResumeAgent
 		traceProvider = a.engine.AgentParentTraceSnapshots
 		mcpManager = a.engine.GetMCPManager()
+		taskManager = a.engine.GetTaskManager()
 	}
 	if a != nil {
 		a.agentTraceProvider = traceProvider
@@ -447,6 +449,7 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 	}
 	if a != nil && a.backgroundTasks != nil {
 		a.backgroundTasks.SetSnapshotProvider(provider)
+		a.backgroundTasks.SetTaskManager(taskManager)
 		a.backgroundTasks.SetDetailProvider(detailProvider)
 		a.backgroundTasks.SetControlProviders(sendProvider, abortProvider)
 		a.backgroundTasks.SetSteeringProviders(pauseProvider, resumeProvider)

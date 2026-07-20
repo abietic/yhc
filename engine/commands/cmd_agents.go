@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/abietic/yhc/tools"
 )
 
 // AgentInfo is a local representation of an active agent definition,
@@ -19,10 +21,6 @@ type AgentInfo struct {
 	FilePath        string
 }
 
-// AgentDefsProvider is a package-level function that returns agent definitions.
-// Set by the engine at initialization to avoid import cycles.
-var AgentDefsProvider func(cwd string) map[string]AgentInfo
-
 // executeAgents implements /agents — list active built-in and custom agent types.
 // Mirrors reference commands/agents.tsx.
 //
@@ -31,14 +29,25 @@ var AgentDefsProvider func(cwd string) map[string]AgentInfo
 //	/agents            → list all agent types with descriptions
 //	/agents <name>     → show details for a specific agent type
 func executeAgents(ctx *CommandContext, args string) (*CommandResult, error) {
-	defs := getAgentDefs(ctx)
-	if defs == nil {
-		return &CommandResult{Output: "No agent definitions available."}, nil
+	snapshot, ok := runtimeInspectionSnapshot(ctx)
+	if !ok {
+		return &CommandResult{
+			Output: "Agent inspection is unavailable for this runtime.",
+		}, nil
 	}
+	defs := snapshot.AgentDefinitions
 
 	if args != "" {
 		// Show specific agent.
 		name := strings.TrimSpace(args)
+		for _, active := range snapshot.Tasks.Agents {
+			if strings.EqualFold(active.ID, name) ||
+				strings.EqualFold(active.Name, name) {
+				return &CommandResult{
+					Output: formatActiveAgent(active),
+				}, nil
+			}
+		}
 		def, ok := defs[name]
 		if !ok {
 			// Case-insensitive lookup.
@@ -81,10 +90,36 @@ func executeAgents(ctx *CommandContext, args string) (*CommandResult, error) {
 		return &CommandResult{Output: sb.String()}, nil
 	}
 
-	// List all agents.
+	// List all active agents and available definitions from one engine-owned
+	// inspection snapshot.
 	names := sortedAgentKeys(defs)
 
 	var sb strings.Builder
+	if snapshot.AgentDiagnostic == "" {
+		sb.WriteString("Agent inspection health: healthy\n\n")
+	} else {
+		fmt.Fprintf(
+			&sb,
+			"Agent definition health: unavailable (%s)\n\n",
+			snapshot.AgentDiagnostic,
+		)
+	}
+	fmt.Fprintf(&sb, "Runtime agents (%d):\n", len(snapshot.Tasks.Agents))
+	if len(snapshot.Tasks.Agents) == 0 {
+		sb.WriteString("  none\n")
+	} else {
+		for _, active := range snapshot.Tasks.Agents {
+			label := firstNonEmpty(active.Description, active.Task, active.Name, "agent")
+			fmt.Fprintf(
+				&sb,
+				"  %-20s %-12s %s\n",
+				active.ID,
+				active.Status,
+				truncateTaskText(label, 100),
+			)
+		}
+	}
+	sb.WriteString("\n")
 	fmt.Fprintf(&sb, "Available agent types (%d):\n\n", len(names))
 	for _, name := range names {
 		def := defs[name]
@@ -103,16 +138,35 @@ func executeAgents(ctx *CommandContext, args string) (*CommandResult, error) {
 		}
 		fmt.Fprintf(&sb, "  %-20s %s%s%s\n", name, desc, readOnly, source)
 	}
-	sb.WriteString("\nDetails: /agents <name>")
+	sb.WriteString("\nDetails: /agents <runtime-id|type>")
 	return &CommandResult{Output: sb.String()}, nil
 }
 
-// getAgentDefs retrieves agent definitions via the package-level provider.
-func getAgentDefs(ctx *CommandContext) map[string]AgentInfo {
-	if AgentDefsProvider != nil {
-		return AgentDefsProvider(ctx.CWD)
+func formatActiveAgent(agent tools.RuntimeAgentSnapshot) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Runtime agent: %s\n", agent.ID)
+	if agent.Name != "" {
+		fmt.Fprintf(&sb, "Name: %s\n", agent.Name)
 	}
-	return nil
+	if agent.Type != "" {
+		fmt.Fprintf(&sb, "Type: %s\n", agent.Type)
+	}
+	fmt.Fprintf(&sb, "Status: %s\n", agent.Status)
+	if agent.Description != "" {
+		fmt.Fprintf(&sb, "Description: %s\n", agent.Description)
+	}
+	if agent.Task != "" {
+		fmt.Fprintf(&sb, "Task: %s\n", agent.Task)
+	}
+	if agent.LastToolName != "" {
+		fmt.Fprintf(&sb, "Last tool: %s\n", agent.LastToolName)
+	}
+	if agent.Summary != "" {
+		fmt.Fprintf(&sb, "Summary: %s\n", agent.Summary)
+	}
+	fmt.Fprintf(&sb, "Tool uses: %d\n", agent.ToolUseCount)
+	fmt.Fprintf(&sb, "Tokens: %d\n", agent.TokenCount)
+	return strings.TrimRight(sb.String(), "\n")
 }
 
 func sortedAgentKeys(m map[string]AgentInfo) []string {

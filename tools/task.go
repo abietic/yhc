@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -11,6 +12,26 @@ import (
 var defaultTaskManager = NewTaskManager()
 
 func DefaultTaskManager() *TaskManager { return defaultTaskManager }
+
+type taskManagerCtxKey struct{}
+
+// WithTaskManager returns a context carrying the task store owned by the
+// current root QueryEngine lineage.
+func WithTaskManager(ctx context.Context, manager *TaskManager) context.Context {
+	return context.WithValue(ctx, taskManagerCtxKey{}, manager)
+}
+
+// TaskManagerFromCtx returns the engine-scoped task store, falling back to the
+// package singleton only for compatibility callers outside QueryEngine.
+func TaskManagerFromCtx(ctx context.Context) *TaskManager {
+	if ctx != nil {
+		if manager, ok := ctx.Value(taskManagerCtxKey{}).(*TaskManager); ok &&
+			manager != nil {
+			return manager
+		}
+	}
+	return DefaultTaskManager()
+}
 
 func TaskTool() ToolImpl {
 	return ToolImpl{
@@ -28,11 +49,19 @@ func TaskTool() ToolImpl {
 				"output":      {Type: schema.String, Desc: "Append task output during update"},
 			}),
 		},
-		Execute: executeCombinedTaskTool,
+		Execute:    executeCombinedTaskTool,
+		ExecuteCtx: executeCombinedTaskToolWithContext,
 	}
 }
 
 func executeCombinedTaskTool(input string) (string, error) {
+	return executeCombinedTaskToolWithContext(context.Background(), input)
+}
+
+func executeCombinedTaskToolWithContext(
+	ctx context.Context,
+	input string,
+) (string, error) {
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(input), &raw); err != nil {
 		return "", fmt.Errorf("task: invalid params: %w", err)
@@ -47,20 +76,25 @@ func executeCombinedTaskTool(input string) (string, error) {
 		return "", fmt.Errorf("task: marshal params: %w", err)
 	}
 
+	var tool ToolImpl
 	switch action {
 	case "create":
-		return TaskCreateTool().Execute(string(encoded))
+		tool = TaskCreateTool()
 	case "get":
-		return TaskGetTool().Execute(string(encoded))
+		tool = TaskGetTool()
 	case "list":
-		return TaskListTool().Execute(string(encoded))
+		tool = TaskListTool()
 	case "update":
-		return TaskUpdateTool().Execute(string(encoded))
+		tool = TaskUpdateTool()
 	case "stop", "cancel":
-		return TaskStopTool().Execute(string(encoded))
+		tool = TaskStopTool()
 	case "output", "monitor":
-		return TaskOutputTool().Execute(string(encoded))
+		tool = TaskOutputTool()
 	default:
 		return "", fmt.Errorf("task: unsupported action %q", action)
 	}
+	if tool.ExecuteCtx != nil {
+		return tool.ExecuteCtx(ctx, string(encoded))
+	}
+	return tool.Execute(string(encoded))
 }

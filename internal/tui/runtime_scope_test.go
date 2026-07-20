@@ -7,21 +7,30 @@ import (
 	"github.com/abietic/yhc/tools"
 )
 
-func TestSetEngineBindsScopedMCPManager(t *testing.T) {
+func TestSetEngineBindsScopedRuntimeManagers(t *testing.T) {
 	scoped := tools.NewMCPToolManager()
+	scopedTasks := tools.NewTaskManager()
 	other := tools.NewMCPToolManager()
 	previous := tools.DefaultMCPManager
 	tools.DefaultMCPManager = other
 	t.Cleanup(func() { tools.DefaultMCPManager = previous })
 
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
-		CWD: t.TempDir(), TranscriptDir: t.TempDir(), MCPManager: scoped,
+		CWD: t.TempDir(), TranscriptDir: t.TempDir(),
+		MCPManager: scoped, TaskManager: scopedTasks,
 	})
 	t.Cleanup(eng.Close)
 	app := New(Config{Engine: eng})
 
 	if app.mcpSettings.manager != scoped {
 		t.Fatalf("MCP panel manager = %p, want scoped %p", app.mcpSettings.manager, scoped)
+	}
+	if app.backgroundTasks.taskManager != scopedTasks {
+		t.Fatalf(
+			"task panel manager = %p, want scoped %p",
+			app.backgroundTasks.taskManager,
+			scopedTasks,
+		)
 	}
 	if app.mentionIndex.listMCP == nil || app.mentionIndex.readMCP == nil {
 		t.Fatal("composer MCP providers were not bound from the engine")

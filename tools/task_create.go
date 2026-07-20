@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -78,10 +79,20 @@ func TaskCreateTool() ToolImpl {
 			}),
 		},
 		Execute: executeTaskCreate,
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			return executeTaskCreateWithManager(input, TaskManagerFromCtx(ctx))
+		},
 	}
 }
 
 func executeTaskCreate(input string) (string, error) {
+	return executeTaskCreateWithManager(input, DefaultTaskManager())
+}
+
+func executeTaskCreateWithManager(
+	input string,
+	manager *TaskManager,
+) (string, error) {
 	var params struct {
 		Subject     string         `json:"subject"`
 		Description string         `json:"description"`
@@ -101,7 +112,7 @@ func executeTaskCreate(input string) (string, error) {
 	}
 
 	// Create the task with initial "pending" status via TaskManager.
-	task := DefaultTaskManager().Create(
+	task := manager.Create(
 		strings.TrimSpace(params.Subject),
 		strings.TrimSpace(params.Description),
 		strings.TrimSpace(params.ActiveForm),

@@ -12,8 +12,8 @@ type fakeRuntimeSnapshotEngine struct {
 	snapshot tools.RuntimeTaskSnapshot
 }
 
-func (f fakeRuntimeSnapshotEngine) RuntimeTaskSnapshot() tools.RuntimeTaskSnapshot {
-	return f.snapshot
+func (f fakeRuntimeSnapshotEngine) RuntimeInspectionSnapshot() RuntimeInspectionSnapshot {
+	return RuntimeInspectionSnapshot{Tasks: f.snapshot}
 }
 
 func TestExecuteTasksReportsEmptyRuntimeSnapshot(t *testing.T) {
@@ -28,6 +28,20 @@ func TestExecuteTasksReportsEmptyRuntimeSnapshot(t *testing.T) {
 	}
 	if !strings.Contains(result.Output, "No runtime-visible tasks.") {
 		t.Fatalf("expected empty runtime snapshot output, got %q", result.Output)
+	}
+}
+
+func TestExecuteTasksRejectsMutationWithoutRuntimeSideEffect(t *testing.T) {
+	result, err := executeTasks(
+		&CommandContext{Engine: fakeRuntimeSnapshotEngine{}},
+		"kill task-1",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result == nil ||
+		!strings.Contains(result.Output, "Task inspection is read-only") {
+		t.Fatalf("read-only result = %#v", result)
 	}
 }
 

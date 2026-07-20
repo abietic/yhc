@@ -48,6 +48,7 @@ type BackgroundTasksPanel struct {
 	snapshotProvider func() engine.AppStateSnapshot
 	detailProvider   func(string) (engine.AgentDetailSnapshot, bool)
 	snapshotRevision uint64
+	taskManager      *tools.TaskManager
 }
 
 // bgTaskItem represents a single task entry in the panel list.
@@ -81,6 +82,12 @@ func NewBackgroundTasksPanel(styles Styles) *BackgroundTasksPanel {
 // A nil provider retains the bounded legacy fallback for standalone use.
 func (p *BackgroundTasksPanel) SetSnapshotProvider(provider func() engine.AppStateSnapshot) {
 	p.snapshotProvider = provider
+}
+
+// SetTaskManager installs the root QueryEngine task store used for local task
+// output and stop actions.
+func (p *BackgroundTasksPanel) SetTaskManager(manager *tools.TaskManager) {
+	p.taskManager = manager
 }
 
 // SetDetailProvider installs the engine-owned Agent detail reader.
@@ -458,7 +465,10 @@ func (p *BackgroundTasksPanel) stopSelectedTask() {
 		}
 	} else {
 		// Local task — use Stop on the TaskManager
-		mgr := tools.DefaultTaskManager()
+		mgr := p.taskManager
+		if mgr == nil {
+			mgr = tools.DefaultTaskManager()
+		}
 		if mgr != nil {
 			_, _ = mgr.Stop(item.id)
 		}
@@ -781,7 +791,10 @@ func (p *BackgroundTasksPanel) buildItems(snapshot engine.AppStateSnapshot) []bg
 
 		// Get output from TaskManager
 		var output string
-		mgr := tools.DefaultTaskManager()
+		mgr := p.taskManager
+		if mgr == nil {
+			mgr = tools.DefaultTaskManager()
+		}
 		if mgr != nil {
 			record, ok := mgr.Get(task.SourceID)
 			if ok && record != nil {

@@ -65,6 +65,7 @@ type SubAgentExecutor struct {
 	ToolSelection *tools.ToolSelection
 	SimpleTools   bool
 	AgentRunner   *tools.AgentRunner
+	TaskManager   *tools.TaskManager
 	MCPManager    *tools.MCPToolManager
 	SkillRegistry *skills.SkillRegistry
 	WebFetchModel model.BaseChatModel
@@ -328,6 +329,10 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	if agentRunner == nil {
 		agentRunner = tools.AgentRunnerFromCtx(ctx)
 	}
+	taskManager := e.TaskManager
+	if taskManager == nil {
+		taskManager = tools.TaskManagerFromCtx(ctx)
+	}
 	mcpManager := e.MCPManager
 	if mcpManager == nil {
 		mcpManager = tools.MCPManagerFromCtx(ctx)
@@ -367,6 +372,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		ApprovalTracker:        e.ParentApprovals,
 		RepeatedToolCallPrompt: e.ParentRepeatedToolCallPrompt,
 		AgentRunner:            agentRunner,
+		TaskManager:            taskManager,
 		MCPManager:             mcpManager,
 		SkillRegistry:          skillRegistry,
 		WebFetchModel:          e.WebFetchModel,

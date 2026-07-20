@@ -178,7 +178,11 @@ Note: This only works for agents launched with run_in_background=true. Foregroun
 		ValidateInput: validateSendMessageInput,
 		Execute:       executeSendMessage,
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			return executeSendMessageWithRunner(input, AgentRunnerFromCtx(ctx))
+			return executeSendMessageWithRuntime(
+				input,
+				AgentRunnerFromCtx(ctx),
+				TaskManagerFromCtx(ctx),
+			)
 		},
 	}
 }
@@ -241,10 +245,18 @@ func validateSendMessageInput(input map[string]any) error {
 }
 
 func executeSendMessage(input string) (string, error) {
-	return executeSendMessageWithRunner(input, DefaultAgentRunner)
+	return executeSendMessageWithRuntime(
+		input,
+		DefaultAgentRunner,
+		DefaultTaskManager(),
+	)
 }
 
-func executeSendMessageWithRunner(input string, runner *AgentRunner) (string, error) {
+func executeSendMessageWithRuntime(
+	input string,
+	runner *AgentRunner,
+	taskManager *TaskManager,
+) (string, error) {
 	var params SendMessageInput
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
 		return "", fmt.Errorf("send_message: invalid params: %w", err)
@@ -299,10 +311,41 @@ func executeSendMessageWithRunner(input string, runner *AgentRunner) (string, er
 		return handleStructuredMessageWithRunner(to, structured, messageText, params.Summary, runner)
 	}
 
-	return handleDirectMessageWithRunner(to, messageText, params.Summary, params.Metadata, runner)
+	return handleDirectMessageWithRuntime(
+		to,
+		messageText,
+		params.Summary,
+		params.Metadata,
+		runner,
+		taskManager,
+	)
 }
 
-func handleDirectMessageWithRunner(recipient, content, summary string, metadata map[string]any, runner *AgentRunner) (string, error) {
+func handleDirectMessageWithRunner(
+	recipient,
+	content,
+	summary string,
+	metadata map[string]any,
+	runner *AgentRunner,
+) (string, error) {
+	return handleDirectMessageWithRuntime(
+		recipient,
+		content,
+		summary,
+		metadata,
+		runner,
+		DefaultTaskManager(),
+	)
+}
+
+func handleDirectMessageWithRuntime(
+	recipient,
+	content,
+	summary string,
+	metadata map[string]any,
+	runner *AgentRunner,
+	taskManager *TaskManager,
+) (string, error) {
 	cfg := defaultSendConfig
 	senderName := cfg.AgentName
 
@@ -338,7 +381,7 @@ func handleDirectMessageWithRunner(recipient, content, summary string, metadata 
 		}
 	}
 
-	_, found := DefaultTaskManager().Get(recipient)
+	_, found := taskManager.Get(recipient)
 	if !found {
 		EnqueueMessage(recipient, msg)
 		result := MessageOutput{
