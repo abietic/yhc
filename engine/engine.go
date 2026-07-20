@@ -1051,6 +1051,9 @@ func snapshotFileStateCache(cache *FileStateCache) map[string]transcript.FileSta
 }
 
 func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput string) (string, error) {
+	if reason, unavailable := tools.UnavailableBuiltinToolReason(strings.TrimSpace(toolName)); unavailable {
+		return fmt.Sprintf("tool unavailable: %s: %s", strings.TrimSpace(toolName), reason), nil
+	}
 	if e.toolRegistry == nil {
 		return "tool registry not configured", nil
 	}
@@ -1439,21 +1442,38 @@ func (e *QueryEngine) permissionRulesSnapshot() *permission.RulesEngine {
 // query/turn boundaries through ToolUseOptions.RefreshTools.
 func (e *QueryEngine) modelVisibleTools() []*schema.ToolInfo {
 	active := planPhaseRequiresContainment(e.PlanState().Phase)
+	var projected []*schema.ToolInfo
 	if e.toolRegistry == nil {
-		return filterPlanModelVisibleTools(
+		projected = filterPlanModelVisibleTools(
 			append([]*schema.ToolInfo(nil), e.config.Tools...),
 			active,
 			nil,
 		)
+	} else {
+		projected = assembleModelVisibleTools(
+			e.toolRegistry,
+			e.config.Tools,
+			e.config.ToolSelection,
+			e.config.SimpleTools,
+			e.permissionRulesSnapshot(),
+		)
+		projected = filterPlanModelVisibleTools(projected, active, e.toolRegistry)
 	}
-	projected := assembleModelVisibleTools(
-		e.toolRegistry,
-		e.config.Tools,
-		e.config.ToolSelection,
-		e.config.SimpleTools,
-		e.permissionRulesSnapshot(),
-	)
-	return filterPlanModelVisibleTools(projected, active, e.toolRegistry)
+	return filterUnavailableBuiltinToolInfos(projected)
+}
+
+func filterUnavailableBuiltinToolInfos(infos []*schema.ToolInfo) []*schema.ToolInfo {
+	filtered := make([]*schema.ToolInfo, 0, len(infos))
+	for _, info := range infos {
+		if info == nil {
+			continue
+		}
+		if _, unavailable := tools.UnavailableBuiltinToolReason(strings.TrimSpace(info.Name)); unavailable {
+			continue
+		}
+		filtered = append(filtered, info)
+	}
+	return filtered
 }
 
 func assembleModelVisibleTools(

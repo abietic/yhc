@@ -96,3 +96,21 @@ func TestQueryEngineExplicitEmptyToolsStillAllowsMCP(t *testing.T) {
 		t.Fatalf("modelVisibleTools() = %v, want %v", got, want)
 	}
 }
+
+func TestQueryEngineRegistryFreeToolsExcludeUnavailableBuiltins(t *testing.T) {
+	eng := &QueryEngine{
+		config: QueryEngineConfig{
+			Tools: []*schema.ToolInfo{
+				{Name: "Read"},
+				{Name: "EnterWorktree"},
+				{Name: "ExitWorktree"},
+			},
+		},
+	}
+
+	got := poolToolNames(eng.modelVisibleTools())
+	want := []string{"Read"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("registry-free model tools = %v, want %v", got, want)
+	}
+}

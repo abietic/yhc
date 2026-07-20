@@ -590,3 +590,44 @@ func TestQueryUnknownToolError(t *testing.T) {
 		t.Errorf("expected unknown tool error message, got %q", toolMsg.Content)
 	}
 }
+
+func TestQueryRetiredWorktreeToolsFailBeforeExecution(t *testing.T) {
+	for _, toolName := range []string{"EnterWorktree", "ExitWorktree"} {
+		t.Run(toolName, func(t *testing.T) {
+			registry := tools.NewRegistry()
+			tools.RegisterDefaults(registry)
+			maxTurns := 4
+			events, terminal := collectEvents(context.Background(), QueryParams{
+				Messages:     []*schema.Message{{Role: schema.User, Content: "replay old tool call"}},
+				SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
+				QuerySource:  QuerySourceSDK,
+				MaxTurns:     &maxTurns,
+				ChatModel:    &singleToolCallModel{toolName: toolName, args: `{malformed-old-input`},
+				ToolRegistry: registry,
+				ToolExecutor: func(context.Context, string, string) (string, error) {
+					t.Fatal("retired worktree tool reached executor")
+					return "", nil
+				},
+			})
+			if terminal.Reason != TerminalCompleted {
+				t.Fatalf("terminal reason = %q, want completed", terminal.Reason)
+			}
+			var toolMessage *schema.Message
+			for _, event := range events {
+				if event.Type == EventToolResult {
+					toolMessage = event.ToolResultMessage
+					break
+				}
+			}
+			if toolMessage == nil || !strings.Contains(toolMessage.Content, "Tool unavailable: "+toolName) {
+				t.Fatalf("tool result = %#v, want explicit unavailable", toolMessage)
+			}
+
+			engine := &QueryEngine{toolRegistry: registry}
+			result, err := engine.toolExecutor(context.Background(), toolName, `{}`)
+			if err != nil || !strings.Contains(result, "tool unavailable: "+toolName) {
+				t.Fatalf("direct executor result = %q, err = %v", result, err)
+			}
+		})
+	}
+}

@@ -70,6 +70,19 @@ type ToolImpl struct {
 	Prompt func() string
 }
 
+const unavailableWorktreeToolReason = "top-level session worktree switching is unavailable; use Agent with isolation=\"worktree\""
+
+// UnavailableBuiltinToolReason reports whether name is permanently reserved by
+// a built-in compatibility boundary and cannot be registered or executed.
+func UnavailableBuiltinToolReason(name string) (string, bool) {
+	switch name {
+	case "EnterWorktree", "ExitWorktree":
+		return unavailableWorktreeToolReason, true
+	default:
+		return "", false
+	}
+}
+
 // NewRegistry creates an empty tool registry.
 func NewRegistry() *Registry {
 	return &Registry{
@@ -103,6 +116,14 @@ func (r *Registry) OnUnregister(hook RegistryHook) {
 func (r *Registry) Register(impl ToolImpl) {
 	if r == nil || impl.Info == nil || impl.Info.Name == "" {
 		return
+	}
+	if _, unavailable := UnavailableBuiltinToolReason(impl.Info.Name); unavailable {
+		return
+	}
+	for _, alias := range impl.Aliases {
+		if _, unavailable := UnavailableBuiltinToolReason(alias); unavailable {
+			return
+		}
 	}
 	r.mu.Lock()
 	name := impl.Info.Name
@@ -320,8 +341,6 @@ func RegisterDefaults(r *Registry) {
 		ListMcpResourcesTool(),
 		ReadMcpResourceTool(),
 		BriefTool(),
-		EnterWorktreeTool(),
-		ExitWorktreeTool(),
 		ConfigTool(),
 		McpAuthTool(),
 	} {
@@ -376,28 +395,26 @@ var planModeTransitionTools = map[string]bool{
 
 // permissionRequiredTools lists tools that require permission checks.
 var permissionRequiredTools = map[string]bool{
-	"Bash":          true,
-	"BashOutput":    true,
-	"KillShell":     true,
-	"Edit":          true,
-	"Write":         true,
-	"NotebookEdit":  true,
-	"TodoWrite":     true,
-	"EnterWorktree": true,
-	"ExitWorktree":  true,
-	"MCP":           true,
-	"McpAuth":       true,
-	"ScheduleCron":  true,
-	"Agent":         true,
-	"Task":          true,
-	"TaskCreate":    true,
-	"TaskUpdate":    true,
-	"TaskStop":      true,
-	"TeamCreate":    true,
-	"TeamDelete":    true,
-	"SendMessage":   true,
-	"Config":        true,
-	"ExitPlanMode":  true,
+	"Bash":         true,
+	"BashOutput":   true,
+	"KillShell":    true,
+	"Edit":         true,
+	"Write":        true,
+	"NotebookEdit": true,
+	"TodoWrite":    true,
+	"MCP":          true,
+	"McpAuth":      true,
+	"ScheduleCron": true,
+	"Agent":        true,
+	"Task":         true,
+	"TaskCreate":   true,
+	"TaskUpdate":   true,
+	"TaskStop":     true,
+	"TeamCreate":   true,
+	"TeamDelete":   true,
+	"SendMessage":  true,
+	"Config":       true,
+	"ExitPlanMode": true,
 }
 
 // destructiveTools lists tools that perform irreversible actions.

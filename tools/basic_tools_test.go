@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -123,14 +125,26 @@ func TestTeamDeleteToolCreation(t *testing.T) {
 	}
 }
 
-func TestWorktreeToolsCreation(t *testing.T) {
-	enter := EnterWorktreeTool()
-	if enter.Info.Name != "EnterWorktree" {
-		t.Errorf("enter name = %q", enter.Info.Name)
+func TestWorktreeCompatibilityStubsFailClosedWithoutChangingProcessCWD(t *testing.T) {
+	before, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
 	}
-	exit := ExitWorktreeTool()
-	if exit.Info.Name != "ExitWorktree" {
-		t.Errorf("exit name = %q", exit.Info.Name)
+	for _, tool := range []ToolImpl{EnterWorktreeTool(), ExitWorktreeTool()} {
+		if tool.Execute == nil {
+			t.Fatalf("%s compatibility stub has no executor", tool.Info.Name)
+		}
+		_, err := tool.Execute(`{"branch":"must-not-be-created","remove":true}`)
+		if err == nil || !strings.Contains(err.Error(), "unavailable") {
+			t.Fatalf("%s error = %v, want explicit unavailable", tool.Info.Name, err)
+		}
+		after, cwdErr := os.Getwd()
+		if cwdErr != nil {
+			t.Fatal(cwdErr)
+		}
+		if after != before {
+			t.Fatalf("%s changed process cwd from %q to %q", tool.Info.Name, before, after)
+		}
 	}
 }
 

@@ -98,6 +98,54 @@ func TestRegistryToolCountMatchesExpected(t *testing.T) {
 	}
 }
 
+func TestProcessGlobalWorktreeToolsCannotBeRegistered(t *testing.T) {
+	reg := NewRegistry()
+	RegisterDefaults(reg)
+
+	for _, name := range []string{"EnterWorktree", "ExitWorktree"} {
+		if _, ok := reg.Get(name); ok {
+			t.Fatalf("%s must not be in the default registry", name)
+		}
+		called := false
+		reg.Register(ToolImpl{
+			Info: &schema.ToolInfo{Name: name, Desc: "unsafe compatibility implementation"},
+			Execute: func(string) (string, error) {
+				called = true
+				return "unexpected", nil
+			},
+		})
+		if _, ok := reg.Get(name); ok {
+			t.Fatalf("%s reserved name was re-registered", name)
+		}
+		if called {
+			t.Fatalf("%s implementation executed during rejected registration", name)
+		}
+		reason, unavailable := UnavailableBuiltinToolReason(name)
+		if !unavailable || !strings.Contains(reason, "Agent") {
+			t.Fatalf("%s unavailable reason = %q, %v", name, reason, unavailable)
+		}
+
+		primary := "Safe" + name
+		reg.Register(ToolImpl{
+			Info:    &schema.ToolInfo{Name: primary, Desc: "alias bypass attempt"},
+			Aliases: []string{name},
+			Execute: func(string) (string, error) {
+				return "unexpected", nil
+			},
+		})
+		if _, ok := reg.Get(primary); ok {
+			t.Fatalf("%s registration with reserved alias must reject the whole tool", primary)
+		}
+		if _, ok := reg.Get(name); ok {
+			t.Fatalf("%s reserved alias was registered", name)
+		}
+	}
+
+	if _, ok := reg.Get("Agent"); !ok {
+		t.Fatal("Agent isolation tool must remain registered")
+	}
+}
+
 // TestToolExecuteOrExecuteCtxIsSet verifies every tool has at least one execute path.
 // Some tools (Agent, Task) may have deferred execution via registry-level hooks,
 // but they should still declare either Execute or ExecuteCtx.

@@ -43,6 +43,15 @@ func executeToolCall(
 
 	toolName := toolCall.Function.Name
 	toolUseID := toolCall.ID
+	if reason, unavailable := tools.UnavailableBuiltinToolReason(strings.TrimSpace(toolName)); unavailable {
+		return &toolExecutionOutcome{
+			Result: newToolResultMessage(
+				toolCall,
+				fmt.Sprintf("Error: Tool unavailable: %s: %s", strings.TrimSpace(toolName), reason),
+				true,
+			),
+		}
+	}
 	ticket := repeatedToolTicket(toolCall)
 	if ticket == nil && params.repeatedToolGuard != nil {
 		ticket = params.repeatedToolGuard.reserve()

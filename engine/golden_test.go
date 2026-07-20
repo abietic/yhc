@@ -363,12 +363,20 @@ func TestGoldenAllContinueReasonsExist(t *testing.T) {
 	}
 }
 
-func TestGoldenToolRegistryHas41Tools(t *testing.T) {
+func TestGoldenToolRegistryHas39ToolsAndNoProcessGlobalWorktree(t *testing.T) {
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
 	names := reg.Names()
-	if len(names) < 40 {
-		t.Errorf("expected at least 40 registered tools, got %d: %v", len(names), names)
+	if len(names) != 39 {
+		t.Fatalf("registered tools = %d, want 39: %v", len(names), names)
+	}
+	for _, unavailable := range []string{"EnterWorktree", "ExitWorktree"} {
+		if _, ok := reg.Get(unavailable); ok {
+			t.Fatalf("%s must not be registered", unavailable)
+		}
+	}
+	if _, ok := reg.Get("Agent"); !ok {
+		t.Fatal("Agent isolation tool must remain registered")
 	}
 }
 
