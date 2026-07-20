@@ -11,6 +11,10 @@ import (
 
 type startQueuedInputMsg struct{}
 
+type runtimeInputReadyMsg struct {
+	engine *engine.QueryEngine
+}
+
 func (a *App) enqueueLeaderInput(display, prompt string, images []engine.UserImage) tea.Cmd {
 	if a.engine == nil {
 		a.showNotification("Queue is unavailable without an engine", NotifyError)
@@ -33,7 +37,7 @@ func (a *App) enqueueLeaderInput(display, prompt string, images []engine.UserIma
 }
 
 func (a *App) scheduleNextQueuedInput() tea.Cmd {
-	if a.engine == nil || len(a.engine.QueuedUserInputs()) == 0 {
+	if a.engine == nil || len(a.engine.RuntimeItems()) == 0 {
 		return nil
 	}
 	return func() tea.Msg { return startQueuedInputMsg{} }
@@ -43,20 +47,76 @@ func (a *App) startNextQueuedInput() tea.Cmd {
 	if a.engine == nil || a.running {
 		return nil
 	}
-	queued, ok := a.engine.ClaimNextQueuedUserInput()
+	item, ok, err := a.engine.ClaimNextRuntimeItem()
+	if err != nil {
+		a.showNotification("Runtime input was not claimed: "+err.Error(), NotifyError)
+		return nil
+	}
 	if !ok {
 		return nil
 	}
-	preview, _ := a.consumeQueuedPreview(a.leaderThreadViewID(), queued.ID)
-	display := queued.Display
-	elements := []threadComposerElement(nil)
-	if preview.ID != "" {
-		display = preview.Content
-		elements = preview.Elements
+	if item.Kind == engine.RuntimeItemUserPrompt && item.UserPrompt != nil {
+		preview, _ := a.consumeQueuedPreview(a.leaderThreadViewID(), item.ID)
+		display := item.UserPrompt.Display
+		elements := []threadComposerElement(nil)
+		if preview.ID != "" {
+			display = preview.Content
+			elements = preview.Elements
+		}
+		a.appendQueuedUserToThread(a.leaderThreadViewID(), display, elements)
+		a.showToast("Starting queued input")
+	} else {
+		a.showNotification(runtimeInputNotice(item), NotifyWarning)
 	}
-	a.appendQueuedUserToThread(a.leaderThreadViewID(), display, elements)
-	a.showToast("Starting queued input")
-	return a.startEngineRequestWithImages(queued.Prompt, queued.Images)
+	return a.startEngineRuntimeItem(item)
+}
+
+func (a *App) waitForRuntimeInput() tea.Cmd {
+	if a == nil || a.engine == nil {
+		return nil
+	}
+	eng := a.engine
+	ready := eng.SubscribeRuntimeItems()
+	if ready == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		<-ready
+		return runtimeInputReadyMsg{engine: eng}
+	}
+}
+
+func (a *App) hydrateQueuedInputPreview() {
+	if a == nil || a.engine == nil {
+		return
+	}
+	existing := make(map[string]threadQueuedInput, len(a.queuedInputPreview))
+	for _, preview := range a.queuedInputPreview {
+		existing[preview.ID] = preview
+	}
+	hydrated := make([]threadQueuedInput, 0)
+	for _, queued := range a.engine.QueuedUserInputs() {
+		preview := existing[queued.ID]
+		preview.ID = queued.ID
+		preview.Content = queued.Display
+		preview.Prompt = queued.Prompt
+		preview.Images = append([]engine.UserImage(nil), queued.Images...)
+		hydrated = append(hydrated, preview)
+	}
+	a.queuedInputPreview = hydrated
+}
+
+func runtimeInputNotice(item engine.RuntimeItem) string {
+	switch item.Kind {
+	case engine.RuntimeItemAgentNotification:
+		return "Background agent completed; continuing the model"
+	case engine.RuntimeItemAgentMessage:
+		return "Agent message received; continuing the model"
+	case engine.RuntimeItemAsyncRewake:
+		return "Background hook requested model attention"
+	default:
+		return "Runtime input received; continuing the model"
+	}
 }
 
 func (a *App) consumeQueuedPreview(threadID, inputID string) (threadQueuedInput, bool) {

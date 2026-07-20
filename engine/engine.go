@@ -23,7 +23,6 @@ import (
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/plugins"
-	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
@@ -71,6 +70,8 @@ type QueryEngine struct {
 	runtimeMu                    sync.Mutex
 	runtimeSequences             map[string]uint64
 	runtimeStateErr              error
+	inputCoordinator             *RuntimeInputCoordinator
+	inputCoordinatorErr          error
 	subagentProgress             *subagentProgressTracker
 	subagentProgressObserver     func(tools.AgentProgress)
 	subagentProgressDescription  string
@@ -142,7 +143,6 @@ type QueryEngineConfig struct {
 	SummaryModel              model.BaseChatModel         // small/fast model for tool use summaries
 	SubagentModel             model.BaseChatModel         // smaller model for read-only sub-agents (explore, plan)
 	EmitToolUseSummaries      bool                        // feature gate for tool use summary generation
-	QueueManager              *queue.Manager              // external queue for inter-turn command injection
 	NotifyManager             *notify.NotificationManager // notification dispatcher
 	SkillRegistry             *skills.SkillRegistry
 	AgentRunner               *tools.AgentRunner
@@ -172,9 +172,6 @@ func newQueryEngine(
 	clock := config.Clock
 	if clock == nil {
 		clock = time.Now
-	}
-	if config.QueueManager == nil {
-		config.QueueManager = queue.NewManager()
 	}
 	if config.HookExecutor == nil {
 		config.HookExecutor = hooks.NewExecutor()
@@ -252,7 +249,6 @@ func newQueryEngine(
 		config:                  config,
 		messages:                make([]*schema.Message, 0),
 		totalUsage:              &schema.TokenUsage{},
-		abortController:         newAbortController(),
 		toolRegistry:            config.ToolRegistry,
 		transcript:              transcript.NewRecorder(config.SessionID, config.TranscriptDir),
 		permissionDenials:       make([]permission.Denial, 0),
@@ -349,6 +345,20 @@ func newQueryEngine(
 			eng.reconstructFileStateCache(loaded.FileSnapshots)
 		}
 	}
+	inputCoordinator, inputCoordinatorErr := NewRuntimeInputCoordinator(
+		RuntimeInputCoordinatorConfig{
+			SessionID: config.SessionID,
+			ThreadID:  config.ThreadID,
+			AgentID:   config.AgentID,
+			Path: RuntimeInputPersistencePath(
+				eng.transcript.Path(),
+			),
+			Clock: config.Clock,
+		},
+		runtimeItemIDsFromLoadedTranscript(loadedTranscript),
+	)
+	eng.inputCoordinator = inputCoordinator
+	eng.inputCoordinatorErr = inputCoordinatorErr
 	eng.ensureCommandRegistry()
 	eng.pluginDirs = append([]string(nil), config.PluginDirs...)
 	if len(eng.pluginDirs) == 0 {
@@ -495,8 +505,9 @@ func (e *QueryEngine) submitMessage(
 	events := make(chan QueryEvent, 256)
 	turnID := generateUUID()
 	emitter := newTurnEventEmitter(ctx, e, events, turnID)
+	initialRuntimeItemID := runtimeItemIDFromMetadata(extra)
 
-	if commands.IsCommand(strings.TrimSpace(prompt)) {
+	if initialRuntimeItemID == "" && commands.IsCommand(strings.TrimSpace(prompt)) {
 		if _, err := e.beginPlanTurn(turnID); err != nil {
 			terminal := Terminal{
 				Reason: TerminalModelError,
@@ -572,6 +583,7 @@ func (e *QueryEngine) submitMessage(
 
 	planTurn, planTurnErr := e.beginPlanTurn(turnID)
 	if planTurnErr != nil {
+		e.releaseRuntimeItem(initialRuntimeItemID)
 		terminal := Terminal{
 			Reason: TerminalModelError,
 			Err:    planTurnErr,
@@ -589,6 +601,7 @@ func (e *QueryEngine) submitMessage(
 	}
 	turnKernel, kernelErr := e.queryKernelForTurn(ctx)
 	if kernelErr != nil {
+		e.releaseRuntimeItem(initialRuntimeItemID)
 		terminal := Terminal{
 			Reason: TerminalModelError,
 			Err:    kernelErr,
@@ -609,12 +622,23 @@ func (e *QueryEngine) submitMessage(
 	baseMessages := append([]*schema.Message(nil), e.messages...)
 	turnAbortController := newAbortControllerFromContext(ctx)
 	e.abortController = turnAbortController
+	inputCoordinator := e.inputCoordinator
+	runtimeInputScope := RuntimeInputScope{
+		SessionID: e.config.SessionID,
+		ThreadID:  e.config.ThreadID,
+		AgentID:   e.config.AgentID,
+	}
 	e.mu.Unlock()
 
 	go func() {
 		defer close(events)
 		defer emitter.Close()
 		defer e.endPlanTurn(turnID)
+		defer e.finishRuntimeInputTurn(
+			turnAbortController,
+			inputCoordinator,
+			runtimeInputScope,
+		)
 		queryCtx := hooks.WithHookTurnID(ctx, turnID)
 		queryCtx = hooks.WithHookStatusEmitter(queryCtx, func(hookCommand, statusMessage, phase string) {
 			emitter.Emit(QueryEvent{
@@ -630,6 +654,15 @@ func (e *QueryEngine) submitMessage(
 		e.activityTracker.Start(session.ActivityAPICall)
 		defer e.sessionState.TransitionToIdle()
 		defer e.activityTracker.Stop(session.ActivityAPICall)
+		if initialRuntimeItemID != "" {
+			emitter.Emit(QueryEvent{
+				Type: EventCommandLifecycle,
+				CommandLifecycle: &CommandLifecycleEvent{
+					CommandUUID: initialRuntimeItemID,
+					Phase:       CommandLifecycleStarted,
+				},
+			})
+		}
 
 		var promptHookAttachments []*schema.Message
 		var promptHookResult *hooks.UserPromptSubmitHookResult
@@ -642,10 +675,34 @@ func (e *QueryEngine) submitMessage(
 				if reason == "" {
 					reason = "rejected by user-prompt-submit hook"
 				}
-				rejection := &schema.Message{Role: schema.User, Content: reason, Extra: map[string]any{
-					"is_meta": true, "attachment_kind": "user_prompt_hook_rejection",
-				}}
+				rejectionExtra := cloneMessageExtra(extra)
+				if rejectionExtra == nil {
+					rejectionExtra = make(map[string]any)
+				}
+				rejectionExtra["is_meta"] = true
+				rejectionExtra["attachment_kind"] = "user_prompt_hook_rejection"
+				rejection := &schema.Message{
+					Role: schema.User, Content: reason, Extra: rejectionExtra,
+				}
 				emitter.Emit(QueryEvent{Type: EventAttachment, AttachmentMessage: rejection})
+				if err := e.recordTranscriptMessages([]*schema.Message{rejection}); err != nil {
+					e.releaseRuntimeItem(initialRuntimeItemID)
+					terminal := &Terminal{
+						Reason: TerminalPersistenceError,
+						Err:    fmt.Errorf("persist user prompt rejection: %w", err),
+					}
+					emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: terminal})
+					return
+				}
+				if initialRuntimeItemID != "" {
+					emitter.Emit(QueryEvent{
+						Type: EventCommandLifecycle,
+						CommandLifecycle: &CommandLifecycleEvent{
+							CommandUUID: initialRuntimeItemID,
+							Phase:       CommandLifecycleCompleted,
+						},
+					})
+				}
 				terminal := &Terminal{Reason: TerminalHookStopped}
 				emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: terminal})
 				return
@@ -772,9 +829,16 @@ func (e *QueryEngine) submitMessage(
 			ChatModel:              e.config.ChatModel,
 			SummaryModel:           e.config.SummaryModel,
 			EmitToolUseSummaries:   e.config.EmitToolUseSummaries,
-			QueueManager:           e.config.QueueManager,
-			ToolRegistry:           e.toolRegistry,
-			ToolExecutor:           e.toolExecutor,
+			InputCoordinator:       inputCoordinator,
+			CollectRuntimeItems: func(ctx context.Context) error {
+				return e.collectRuntimeItemsWith(
+					ctx,
+					inputCoordinator,
+					runtimeInputScope,
+				)
+			},
+			ToolRegistry: e.toolRegistry,
+			ToolExecutor: e.toolExecutor,
 			TransitionPermissionMode: func(
 				current *ToolUseContext,
 				mode permission.Mode,
@@ -797,33 +861,11 @@ func (e *QueryEngine) submitMessage(
 					},
 				)
 			},
-			HookExecutor:  e.config.HookExecutor,
-			ResultStorage: e.resultStorage,
-			MemoryStore:   e.memoryStore,
-			SkillRegistry: e.skillRegistry,
-			AgentPendingMessageDrainer: func(agentID string) []tools.MessagePayload {
-				if e.agentRunner == nil || agentID == "" {
-					return nil
-				}
-				payloads, err := e.agentRunner.DrainAgentMessages(agentID)
-				if err != nil {
-					return nil
-				}
-				messages := make([]tools.MessagePayload, 0, len(payloads))
-				for _, payload := range payloads {
-					if strings.TrimSpace(payload.Content) != "" {
-						messages = append(messages, payload)
-					}
-				}
-				return messages
-			},
+			HookExecutor:         e.config.HookExecutor,
+			ResultStorage:        e.resultStorage,
+			MemoryStore:          e.memoryStore,
+			SkillRegistry:        e.skillRegistry,
 			AgentPauseCheckpoint: e.waitAtAgentPauseCheckpoint,
-			AgentNotificationDrainer: func() []tools.AgentNotification {
-				if e.agentRunner == nil {
-					return nil
-				}
-				return e.agentRunner.PollAgentNotifications()
-			},
 			AgentProgressDrainer: func() []tools.AgentProgressEvent {
 				if e.agentRunner == nil {
 					return nil
@@ -964,6 +1006,16 @@ func (e *QueryEngine) submitMessage(
 			e.backgroundServices.RecordTurn(backgroundMessageStrings(finalMessages))
 		}
 
+		if initialRuntimeItemID != "" && transcriptPersistenceErr == nil {
+			emitter.Emit(QueryEvent{
+				Type: EventCommandLifecycle,
+				CommandLifecycle: &CommandLifecycleEvent{
+					CommandUUID: initialRuntimeItemID,
+					Phase:       CommandLifecycleCompleted,
+				},
+			})
+		}
+
 		// Emit terminal as the final event so callers can observe why the loop ended.
 		emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
 
@@ -980,6 +1032,22 @@ func isAsyncHookRewakeMetadata(extra map[string]any) bool {
 	kind, _ := extra["attachment_kind"].(string)
 	rewake, _ := extra["async_rewake"].(bool)
 	return kind == "async_hook_response" && rewake
+}
+
+func runtimeItemIDFromMetadata(extra map[string]any) string {
+	id, _ := extra["runtime_item_id"].(string)
+	return strings.TrimSpace(id)
+}
+
+func (e *QueryEngine) releaseRuntimeItem(id string) {
+	if e == nil || e.inputCoordinator == nil || strings.TrimSpace(id) == "" {
+		return
+	}
+	if _, err := e.inputCoordinator.Release(id); err != nil {
+		e.mu.Lock()
+		e.inputCoordinatorErr = err
+		e.mu.Unlock()
+	}
 }
 
 // replacementRecords extracts all content replacement records from the engine's state
@@ -1018,12 +1086,16 @@ func (e *QueryEngine) recordTranscriptBoundary(
 	if recorder == nil {
 		return nil
 	}
-	return recorder.RecordLifecycleBoundary(
+	if err := recorder.RecordLifecycleBoundary(
 		kind,
 		messages,
 		e.replacementRecords(),
 		snapshotFileStateCache(fileStateCache),
-	)
+	); err != nil {
+		return err
+	}
+	e.settleRuntimeItemsFromMessages(messages)
+	return nil
 }
 
 func (e *QueryEngine) recordTranscriptMessages(messages []*schema.Message) error {
@@ -1039,7 +1111,33 @@ func (e *QueryEngine) recordTranscriptMessages(messages []*schema.Message) error
 	if err := recorder.RecordMessages(messages); err != nil {
 		return err
 	}
-	return recorder.Flush()
+	if err := recorder.Flush(); err != nil {
+		return err
+	}
+	e.settleRuntimeItemsFromMessages(messages)
+	return nil
+}
+
+func (e *QueryEngine) settleRuntimeItemsFromMessages(messages []*schema.Message) {
+	if e == nil || e.inputCoordinator == nil {
+		return
+	}
+	ids := runtimeItemIDsFromMessages(messages)
+	if len(ids) == 0 {
+		return
+	}
+	values := make([]string, 0, len(ids))
+	for id := range ids {
+		values = append(values, id)
+	}
+	sort.Strings(values)
+	if err := e.inputCoordinator.Settle(values...); err != nil {
+		e.mu.Lock()
+		if e.inputCoordinatorErr == nil {
+			e.inputCoordinatorErr = err
+		}
+		e.mu.Unlock()
+	}
 }
 
 func snapshotFileStateCache(cache *FileStateCache) map[string]transcript.FileState {
@@ -1114,12 +1212,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 
 // Interrupt aborts the current turn.
 func (e *QueryEngine) Interrupt() {
-	e.mu.Lock()
-	abortController := e.abortController
-	e.mu.Unlock()
-	if abortController != nil {
-		abortController.Abort()
-	}
+	_ = e.RequestStop(RuntimeStopImmediate, "interrupt")
 	if e.config.HookExecutor != nil {
 		e.config.HookExecutor.CancelAsyncShellHooks()
 	}
@@ -1168,10 +1261,6 @@ func (e *QueryEngine) Close() {
 			_ = e.mcpManager.DisconnectAll()
 		}
 	})
-}
-
-func newAbortController() *AbortController {
-	return newAbortControllerFromContext(context.Background())
 }
 
 func newAbortControllerFromContext(parent context.Context) *AbortController {
@@ -2396,6 +2485,27 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if loadErr != nil {
 		return nil, fmt.Errorf("load resumed execution context: %w", loadErr)
 	}
+	restoredInputCoordinator, coordinatorErr := NewRuntimeInputCoordinator(
+		RuntimeInputCoordinatorConfig{
+			SessionID: resumed.SessionID,
+			ThreadID: firstSessionValue(
+				resumed.Metadata.ThreadID,
+				resumed.SessionID,
+			),
+			AgentID: resumed.Metadata.AgentID,
+			Path: RuntimeInputPersistencePath(
+				recorder.Path(),
+			),
+			Clock: e.config.Clock,
+		},
+		runtimeItemIDsFromLoadedTranscript(loaded),
+	)
+	if coordinatorErr != nil {
+		return nil, fmt.Errorf(
+			"restore runtime input coordinator: %w",
+			coordinatorErr,
+		)
+	}
 	restoredKernelSelection := resumedSessionQueryKernelSelection(
 		resumed.Metadata,
 	)
@@ -2518,6 +2628,8 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.sessionGitBranch = restoredGitBranch
 	e.sessionStatus = restoredStatus
 	e.queryKernelSelection = restoredKernelSelection
+	e.inputCoordinator = restoredInputCoordinator
+	e.inputCoordinatorErr = nil
 	e.deprecationWarning = modelcaps.CheckDeprecation(e.config.Model)
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.CWD = restoreContext.cwd

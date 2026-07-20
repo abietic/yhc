@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/internal/tui/keybindings"
 	"github.com/abietic/yhc/internal/tui/vim"
 )
@@ -211,6 +212,11 @@ func (a *App) handleInterrupt() tea.Cmd {
 		if a.cancelFn == nil {
 			a.showToast("Cancellation in progress")
 			return nil
+		}
+		if a.engine != nil {
+			if err := a.engine.RequestStop(engine.RuntimeStopImmediate, "tui_ctrl_c"); err != nil {
+				a.showNotification("Cancellation request was not persisted: "+err.Error(), NotifyError)
+			}
 		}
 		a.cancelFn()
 		a.cancelFn = nil

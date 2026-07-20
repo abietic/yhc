@@ -15,7 +15,6 @@ import (
 	"github.com/abietic/yhc/engine/memdir"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
-	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/tools"
 )
@@ -306,8 +305,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	// Build system prompt for the sub-agent.
 	systemPrompt := e.buildSystemPrompt(opts.SubagentType, opts.SystemPromptSuffix, cwd, promptTools)
 
-	// Create isolated queue and hooks for the sub-agent.
-	queueMgr := queue.NewManager()
+	// Create isolated hooks for the sub-agent.
 	hookExec := hooks.NewExecutor()
 
 	// Wire the parent's CanUseTool so permission denials propagate back.
@@ -362,7 +360,6 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		ToolSelection:          e.ToolSelection,
 		SimpleTools:            e.SimpleTools,
 		HookExecutor:           hookExec,
-		QueueManager:           queueMgr,
 		PermissionMode:         permMode,
 		CanUseTool:             canUseTool,
 		PermissionPrompt:       e.ParentPermissionPrompt,

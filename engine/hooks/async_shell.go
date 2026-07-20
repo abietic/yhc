@@ -178,8 +178,16 @@ func (r *asyncShellRuntime) drainModelMessages() []*schema.Message {
 		return nil
 	}
 	r.mu.Lock()
-	completions := append([]AsyncShellHookCompletion(nil), r.deliverable...)
-	r.deliverable = nil
+	completions := make([]AsyncShellHookCompletion, 0, len(r.deliverable))
+	remaining := make([]AsyncShellHookCompletion, 0, len(r.deliverable))
+	for _, completion := range r.deliverable {
+		if completion.AsyncRewake && completion.Result.ExitCode == 2 {
+			remaining = append(remaining, completion)
+			continue
+		}
+		completions = append(completions, completion)
+	}
+	r.deliverable = remaining
 	r.mu.Unlock()
 	messages := make([]*schema.Message, 0, len(completions))
 	for _, completion := range completions {
@@ -190,20 +198,20 @@ func (r *asyncShellRuntime) drainModelMessages() []*schema.Message {
 	return messages
 }
 
-func (r *asyncShellRuntime) claimRewake() (*schema.Message, bool) {
-	if r == nil {
-		return nil, false
+func (r *asyncShellRuntime) acknowledgeDeliverable(id string) bool {
+	if r == nil || strings.TrimSpace(id) == "" {
+		return false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for index, completion := range r.deliverable {
-		if !completion.AsyncRewake || completion.Result.ExitCode != 2 {
+		if completion.ID != id {
 			continue
 		}
 		r.deliverable = append(r.deliverable[:index], r.deliverable[index+1:]...)
-		return completion.ModelMessage(), true
+		return true
 	}
-	return nil, false
+	return false
 }
 
 func (r *asyncShellRuntime) cancelAll() {

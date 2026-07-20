@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine"
@@ -218,9 +219,6 @@ func TestQueueLifecyclePromotesExactlyOnePreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.queuedInputPreview = []threadQueuedInput{{ID: queued.ID, Content: queued.Display}}
-	if _, ok := eng.ClaimNextQueuedUserInput(); !ok {
-		t.Fatal("test queue could not be claimed")
-	}
 
 	app.handleEngineEvent(engine.QueryEvent{
 		RuntimeEventEnvelope: engine.RuntimeEventEnvelope{ThreadID: app.leaderThreadViewID()},
@@ -303,5 +301,60 @@ func TestQueueSlashCommandRemainsAvailableWhileRunning(t *testing.T) {
 	}
 	if !summary || rejected {
 		t.Fatalf("running /queue path: summary=%v rejected=%v items=%#v", summary, rejected, app.chat.Items())
+	}
+}
+
+func TestRuntimeInputSignalStartsPendingInputWhenTUIIsIdle(t *testing.T) {
+	app, eng := newQueueTestApp(t)
+	wait := app.waitForRuntimeInput()
+	if wait == nil {
+		t.Fatal("runtime input subscription is unavailable")
+	}
+	if _, err := eng.EnqueueUserInput(engine.UserTurnInput{
+		Display: "idle wake", Prompt: "idle wake",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ready := wait()
+	_, scheduled := app.Update(ready)
+	if scheduled == nil {
+		t.Fatal("runtime input signal did not schedule an idle turn")
+	}
+	batch, ok := scheduled().(tea.BatchMsg)
+	if !ok || len(batch) == 0 {
+		t.Fatalf("scheduled message = %#v", scheduled())
+	}
+	start, ok := batch[0]().(startQueuedInputMsg)
+	if !ok {
+		t.Fatalf("first scheduled message = %#v", batch[0]())
+	}
+	app.Update(start)
+	if !app.running || len(eng.RuntimeItems()) != 0 {
+		t.Fatalf("idle wake state: running=%v pending=%#v", app.running, eng.RuntimeItems())
+	}
+}
+
+func TestNewAppHydratesDurableQueuedInputPreview(t *testing.T) {
+	root := t.TempDir()
+	config := engine.QueryEngineConfig{
+		CWD: root, TranscriptDir: root, SessionID: "durable-queue-preview",
+	}
+	first := engine.NewQueryEngine(config)
+	queued, err := first.EnqueueUserInput(engine.UserTurnInput{
+		Display: "restored preview", Prompt: "restored full prompt",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+
+	second := engine.NewQueryEngine(config)
+	t.Cleanup(second.Close)
+	app := New(Config{Engine: second, Resumed: true})
+	if len(app.queuedInputPreview) != 1 ||
+		app.queuedInputPreview[0].ID != queued.ID ||
+		app.queuedInputPreview[0].Content != "restored preview" ||
+		app.queuedInputPreview[0].Prompt != "restored full prompt" {
+		t.Fatalf("hydrated queue preview = %#v", app.queuedInputPreview)
 	}
 }

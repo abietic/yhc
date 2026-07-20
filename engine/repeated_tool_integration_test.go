@@ -10,7 +10,6 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/hooks"
-	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -248,20 +247,31 @@ func TestRepeatedToolQueryStreamingFailsClosedWithoutPrompt(t *testing.T) {
 func TestRepeatedToolQueryQueuedInputResetsStreak(t *testing.T) {
 	registry := newRepeatedToolTestRegistry()
 	chatModel := &repeatedToolSequenceModel{}
-	queueManager := queue.NewManager()
-	queueManager.Enqueue(&queue.Command{
-		UUID: "follow-up", Mode: "prompt", Priority: queue.PriorityNext, Prompt: "continue with this input", Origin: "sdk",
+	coordinator := newTestRuntimeInputCoordinator(t, "repeated-tool", "")
+	_, err := coordinator.Enqueue(RuntimeItem{
+		ID:       "follow-up",
+		Kind:     RuntimeItemUserPrompt,
+		Priority: RuntimePriorityNext,
+		Scope:    RuntimeInputScope{SessionID: "repeated-tool"},
+		Origin:   "sdk",
+		UserPrompt: &RuntimeUserPrompt{
+			Prompt: "continue with this input",
+		},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	maxTurns := 5
 	var executions atomic.Int32
 	var promptCalls atomic.Int32
 	Query(context.Background(), QueryParams{
-		Messages:     []*schema.Message{{Role: schema.User, Content: "count"}},
-		SystemPrompt: &schema.Message{Role: schema.System, Content: "test"},
-		ChatModel:    chatModel,
-		MaxTurns:     &maxTurns,
-		QueueManager: queueManager,
-		ToolRegistry: registry,
+		Messages:         []*schema.Message{{Role: schema.User, Content: "count"}},
+		SystemPrompt:     &schema.Message{Role: schema.System, Content: "test"},
+		ChatModel:        chatModel,
+		MaxTurns:         &maxTurns,
+		SessionID:        "repeated-tool",
+		InputCoordinator: coordinator,
+		ToolRegistry:     registry,
 		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{
 			Tools: registry.List(),
 		}},

@@ -24,7 +24,6 @@ import (
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/provider"
-	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/tools"
 )
@@ -96,23 +95,19 @@ type Session struct {
 	hookWG       sync.WaitGroup
 	hookCancel   context.CancelFunc
 	stateNotify  chan struct{}
-	rewakeNotify chan struct{}
 	closeOnce    sync.Once
 }
 
 func newSession(id acpsdk.SessionId, engine *engine.QueryEngine, cwd string) *Session {
 	return &Session{
 		ID: id, Engine: engine, CreatedAt: time.Now(), CWD: cwd,
-		stateNotify: make(chan struct{}, 1), rewakeNotify: make(chan struct{}, 1),
+		stateNotify: make(chan struct{}, 1),
 	}
 }
 
 func (s *Session) ensureSignalsLocked() {
 	if s.stateNotify == nil {
 		s.stateNotify = make(chan struct{}, 1)
-	}
-	if s.rewakeNotify == nil {
-		s.rewakeNotify = make(chan struct{}, 1)
 	}
 }
 
@@ -156,34 +151,17 @@ func (s *Session) endPrompt() {
 	signalSession(stateNotify)
 }
 
-func (s *Session) waitUntilIdle(ctx context.Context) bool {
-	for {
-		s.mu.Lock()
-		s.ensureSignalsLocked()
-		closed := s.closed
-		active := s.promptActive
-		notify := s.stateNotify
-		s.mu.Unlock()
-		if closed {
-			return false
-		}
-		if !active {
-			return true
-		}
-		select {
-		case <-notify:
-		case <-ctx.Done():
-			return false
-		}
-	}
-}
-
 func (s *Session) cancelPrompt() bool {
 	if s == nil {
 		return false
 	}
 	s.mu.Lock()
+	if !s.promptActive {
+		s.mu.Unlock()
+		return false
+	}
 	cancel := s.CancelFn
+	s.CancelFn = nil
 	s.mu.Unlock()
 	if cancel == nil {
 		return false
@@ -232,8 +210,7 @@ func (a *Agent) startSessionHookRuntime(session *Session) {
 		return
 	}
 	session.hookCancel = cancel
-	rewakeNotify := session.rewakeNotify
-	session.hookWG.Add(2)
+	session.hookWG.Add(1)
 	session.mu.Unlock()
 
 	hookEvents := session.Engine.SubscribeAsyncHookEvents()
@@ -246,61 +223,11 @@ func (a *Agent) startSessionHookRuntime(session *Session) {
 					return
 				}
 				_ = a.streamEvent(ctx, session.ID, event)
-				if event.HookResponse != nil && event.HookResponse.Phase == "completed" &&
-					event.HookResponse.AsyncRewake && event.HookResponse.ExitCode == 2 {
-					signalSession(rewakeNotify)
-				}
 			case <-ctx.Done():
 				return
 			}
 		}
 	}()
-	go func() {
-		defer session.hookWG.Done()
-		for {
-			select {
-			case <-rewakeNotify:
-				for a.runNextSessionHookRewake(ctx, session) {
-				}
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-}
-
-func (a *Agent) runNextSessionHookRewake(ctx context.Context, session *Session) bool {
-	if !session.waitUntilIdle(ctx) {
-		return false
-	}
-	promptCtx, cancel := context.WithCancel(ctx)
-	if !session.beginPrompt(cancel) {
-		cancel()
-		return true
-	}
-	defer session.endPrompt()
-	defer cancel()
-	prompt, extra, ok := session.Engine.ClaimAsyncHookRewake()
-	if !ok {
-		return false
-	}
-
-	_ = a.streamStatusEvent(ctx, session.ID, "hook_rewake", "Background hook requested model attention")
-	events, _ := session.Engine.SubmitMessageWithMetadata(promptCtx, prompt, extra)
-	for {
-		select {
-		case event, open := <-events:
-			if !open {
-				_ = a.streamStatusEvent(ctx, session.ID, "completed", "Background hook turn complete")
-				return true
-			}
-			if err := a.streamEvent(ctx, session.ID, event); err != nil {
-				return true
-			}
-		case <-ctx.Done():
-			return false
-		}
-	}
 }
 
 // NewAgent creates a new ACP agent with the given configuration.
@@ -524,12 +451,14 @@ func (a *Agent) Cancel(ctx context.Context, p acpsdk.CancelNotification) error {
 	if !ok {
 		return nil
 	}
-	sess.cancelPrompt()
-	sess.Engine.Interrupt()
+	if !sess.cancelPrompt() {
+		return nil
+	}
+	stopErr := sess.Engine.RequestStop(engine.RuntimeStopImmediate, "acp_cancel")
 
 	// Emit cancellation acknowledgment event
 	_ = a.streamStatusEvent(ctx, p.SessionId, "cancelling", "Cancellation requested")
-	return nil
+	return stopErr
 }
 
 // ListSessions returns all active sessions.
@@ -750,7 +679,6 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string)
 		PermissionProjectRoot:     cwd,
 		RootSessionID:             string(sessionID),
 		HookExecutor:              hooks.NewExecutor(),
-		QueueManager:              queue.NewManager(),
 		EnableLongSessionServices: true,
 		CommandEntrypoint:         commands.EntrypointACP,
 	}
@@ -1330,7 +1258,6 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 		PermissionProjectRoot:     cwd,
 		RootSessionID:             sessionID,
 		HookExecutor:              hooks.NewExecutor(),
-		QueueManager:              queue.NewManager(),
 		EnableLongSessionServices: true,
 		CommandEntrypoint:         commands.EntrypointACP,
 	}

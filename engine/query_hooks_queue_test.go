@@ -7,7 +7,6 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/hooks"
-	"github.com/abietic/yhc/engine/queue"
 )
 
 // hookPreventModel does one tool call, then returns text (trigger stop hooks).
@@ -103,23 +102,22 @@ func TestQueryQueueDrainInjectsCommandsBetweenTurns(t *testing.T) {
 	maxTurns := 5
 
 	// Set up a queue with a command ready
-	qm := queue.NewManager()
-	qm.Enqueue(&queue.Command{
-		UUID:     "cmd-queue-1",
-		Prompt:   "follow up instruction",
-		Priority: queue.PriorityNext,
-	})
+	coordinator := newTestRuntimeInputCoordinator(t, "hook-queue", "")
+	mustEnqueueRuntimePrompt(
+		t, coordinator, "cmd-queue-1", RuntimePriorityNext, "", "follow up instruction",
+	)
 
 	var attachmentEvents []*schema.Message
 	var lifecycleEvents []CommandLifecycleEvent
 
 	Query(ctx, QueryParams{
-		Messages:     []*schema.Message{{Role: schema.User, Content: "read"}},
-		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
-		QuerySource:  QuerySourceSDK,
-		MaxTurns:     &maxTurns,
-		ChatModel:    mdl,
-		QueueManager: qm,
+		Messages:         []*schema.Message{{Role: schema.User, Content: "read"}},
+		SystemPrompt:     &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:      QuerySourceSDK,
+		MaxTurns:         &maxTurns,
+		ChatModel:        mdl,
+		SessionID:        "hook-queue",
+		InputCoordinator: coordinator,
 		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "ok", nil
 		},
@@ -154,22 +152,21 @@ func TestQueryQueueDrainMainThreadOnly(t *testing.T) {
 	mdl := &refreshTrackingModel{totalCalls: 1}
 	maxTurns := 5
 
-	qm := queue.NewManager()
-	qm.Enqueue(&queue.Command{
-		UUID:     "cmd-agent-skip",
-		Prompt:   "should not drain for agent",
-		Priority: queue.PriorityNext,
-	})
+	coordinator := newTestRuntimeInputCoordinator(t, "hook-agent", "")
+	mustEnqueueRuntimePrompt(
+		t, coordinator, "cmd-agent-skip", RuntimePriorityNext, "", "should not drain for agent",
+	)
 
 	var attachmentCount int
 	// Run as a sub-agent (AgentID set) — should NOT drain the queue
 	Query(ctx, QueryParams{
-		Messages:     []*schema.Message{{Role: schema.User, Content: "read"}},
-		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
-		QuerySource:  QuerySourceAgent,
-		MaxTurns:     &maxTurns,
-		ChatModel:    mdl,
-		QueueManager: qm,
+		Messages:         []*schema.Message{{Role: schema.User, Content: "read"}},
+		SystemPrompt:     &schema.Message{Role: schema.System, Content: "You are helpful."},
+		QuerySource:      QuerySourceAgent,
+		MaxTurns:         &maxTurns,
+		ChatModel:        mdl,
+		SessionID:        "hook-agent",
+		InputCoordinator: coordinator,
 		ToolUseContext: &ToolUseContext{
 			AgentID: "sub-agent-1",
 		},
@@ -184,9 +181,9 @@ func TestQueryQueueDrainMainThreadOnly(t *testing.T) {
 
 	// Sub-agent should NOT drain queue — command should still be there
 	if attachmentCount > 0 {
-		t.Errorf("expected no queue drain in sub-agent context, got %d attachments", attachmentCount)
+		t.Errorf("expected no main-scope runtime input in sub-agent context, got %d attachments", attachmentCount)
 	}
-	remaining := qm.Drain(queue.PriorityLater, true, "", false)
+	remaining := coordinator.Snapshot(RuntimeInputScope{SessionID: "hook-agent"})
 	if len(remaining) == 0 {
 		t.Error("expected command to remain in queue (not drained by sub-agent)")
 	}

@@ -137,15 +137,14 @@ func TestExecutorAsyncRewakeClaimsOnlyExitCodeTwo(t *testing.T) {
 	if completed.Result.ExitCode != 2 || !completed.AsyncRewake {
 		t.Fatalf("unexpected rewake completion: %#v", completed)
 	}
-	message, ok := executor.ClaimAsyncShellRewake()
-	if !ok || message == nil || !strings.Contains(message.Content, "rewake reason") {
-		t.Fatalf("rewake claim = (%#v, %v)", message, ok)
-	}
-	if _, ok := executor.ClaimAsyncShellRewake(); ok {
-		t.Fatal("rewake was claimable more than once")
-	}
 	if messages := executor.DrainAsyncShellMessages(); len(messages) != 0 {
-		t.Fatalf("claimed rewake remained in ordinary drain: %#v", messages)
+		t.Fatalf("coordinator-owned rewake entered ordinary drain: %#v", messages)
+	}
+	if !executor.AcknowledgeAsyncShellDelivery(completed.ID) {
+		t.Fatal("rewake delivery was not acknowledged")
+	}
+	if executor.AcknowledgeAsyncShellDelivery(completed.ID) {
+		t.Fatal("rewake delivery was acknowledged more than once")
 	}
 }
 

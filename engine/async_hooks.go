@@ -39,6 +39,44 @@ func (e *QueryEngine) handleAsyncShellHookCompletion(completion hooks.AsyncShell
 			DurationMS: durationMS,
 		},
 	})
+	coordinator, scope, coordinatorErr := e.runtimeInputOwner()
+	if completion.Phase == "completed" &&
+		completion.AsyncRewake &&
+		completion.Result.ExitCode == 2 &&
+		coordinatorErr == nil {
+		if message := completion.ModelMessage(); message != nil {
+			_, enqueueErr := coordinator.Enqueue(RuntimeItem{
+				ID:         "async-rewake:" + completion.ID,
+				Kind:       RuntimeItemAsyncRewake,
+				Priority:   RuntimePriorityLater,
+				Scope:      scope,
+				IsMeta:     true,
+				Origin:     "async-hook",
+				Provenance: "async_rewake",
+				AsyncRewake: &RuntimeAsyncRewake{
+					HookID:      completion.ID,
+					Event:       completion.Event,
+					HookName:    completion.HookName,
+					ToolName:    completion.ToolName,
+					Outcome:     completion.Outcome(),
+					ExitCode:    completion.Result.ExitCode,
+					ModelPrompt: message.Content,
+				},
+			})
+			if enqueueErr == nil {
+				e.config.HookExecutor.AcknowledgeAsyncShellDelivery(
+					completion.ID,
+				)
+			} else {
+				e.mu.Lock()
+				if e.inputCoordinator == coordinator &&
+					e.inputCoordinatorErr == nil {
+					e.inputCoordinatorErr = enqueueErr
+				}
+				e.mu.Unlock()
+			}
+		}
+	}
 	e.asyncHookMu.Lock()
 	closed := e.asyncHookClosed
 	subscribed := e.asyncHookSubscribed
@@ -76,19 +114,6 @@ func (e *QueryEngine) SubscribeAsyncHookEvents() <-chan QueryEvent {
 	}
 	e.asyncHookMu.Unlock()
 	return e.asyncHookEvents
-}
-
-// ClaimAsyncHookRewake atomically claims one pending exit-code-2 wakeup as a
-// hidden user-role attachment suitable for SubmitMessageWithMetadata.
-func (e *QueryEngine) ClaimAsyncHookRewake() (string, map[string]any, bool) {
-	if e == nil || e.config.HookExecutor == nil {
-		return "", nil, false
-	}
-	message, ok := e.config.HookExecutor.ClaimAsyncShellRewake()
-	if !ok || message == nil || strings.TrimSpace(message.Content) == "" {
-		return "", nil, false
-	}
-	return message.Content, cloneMessageExtra(message.Extra), true
 }
 
 func drainAsyncHookMessages(executor *hooks.Executor) []*schema.Message {

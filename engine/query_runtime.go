@@ -6,7 +6,6 @@ import (
 	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/prefetch"
-	"github.com/abietic/yhc/engine/queue"
 )
 
 // canonicalQueryRuntime owns the live, per-invocation resources shared by the
@@ -18,21 +17,18 @@ type canonicalQueryRuntime struct {
 	consumedCommandUUIDs *[]string
 	beforeModelRound     func(*ToolUseContext) error
 
-	hookExecutor                *hooks.Executor
-	queueManager                *queue.Manager
-	queueLifecycle              *queue.Lifecycle
-	attachmentProcessor         *attachments.Processor
-	memoryPrefetch              *prefetch.MemoryPrefetch
-	deliveredAgentNotifications map[string]bool
-	tokenBudget                 *budget.TokenBudget
-	state                       *QueryState
-	taskBudgetRemaining         *int
-	compactTracking             *compact.CompactTracking
-	turnTracker                 *TurnTracker
-	recoveryManager             *RecoveryManager
-	cancellationChain           *CancellationChain
-	eventValidator              *EventOrderValidator
-	yield                       func(QueryEvent)
+	hookExecutor        *hooks.Executor
+	attachmentProcessor *attachments.Processor
+	memoryPrefetch      *prefetch.MemoryPrefetch
+	tokenBudget         *budget.TokenBudget
+	state               *QueryState
+	taskBudgetRemaining *int
+	compactTracking     *compact.CompactTracking
+	turnTracker         *TurnTracker
+	recoveryManager     *RecoveryManager
+	cancellationChain   *CancellationChain
+	eventValidator      *EventOrderValidator
+	yield               func(QueryEvent)
 
 	prepared canonicalRoundPreparationResult
 	model    canonicalModelRoundResult
@@ -49,10 +45,6 @@ func newCanonicalQueryRuntime(
 	hookExecutor := params.HookExecutor
 	if hookExecutor == nil {
 		hookExecutor = hooks.NewExecutor()
-	}
-	queueManager := params.QueueManager
-	if queueManager == nil {
-		queueManager = queue.NewManager()
 	}
 	memoryPrefetch := prefetch.NewMemoryPrefetch(params.MemoryStore, 2000)
 	memoryPrefetch.Start(params.Messages)
@@ -79,16 +71,13 @@ func newCanonicalQueryRuntime(
 		consumedCommandUUIDs = &empty
 	}
 	return &canonicalQueryRuntime{
-		params:                      params,
-		deps:                        deps,
-		consumedCommandUUIDs:        consumedCommandUUIDs,
-		hookExecutor:                hookExecutor,
-		queueManager:                queueManager,
-		queueLifecycle:              queue.NewLifecycle(),
-		attachmentProcessor:         attachments.NewProcessor(),
-		memoryPrefetch:              memoryPrefetch,
-		deliveredAgentNotifications: make(map[string]bool),
-		tokenBudget:                 tokenBudget,
+		params:               params,
+		deps:                 deps,
+		consumedCommandUUIDs: consumedCommandUUIDs,
+		hookExecutor:         hookExecutor,
+		attachmentProcessor:  attachments.NewProcessor(),
+		memoryPrefetch:       memoryPrefetch,
+		tokenBudget:          tokenBudget,
 		state: &QueryState{
 			Messages:                params.Messages,
 			ToolUseContext:          params.ToolUseContext,

@@ -3,8 +3,6 @@ package engine
 import (
 	"fmt"
 	"testing"
-
-	"github.com/abietic/yhc/engine/queue"
 )
 
 func TestQueryEngineOwnsQueueAndClaimsPendingUserInput(t *testing.T) {
@@ -18,7 +16,7 @@ func TestQueryEngineOwnsQueueAndClaimsPendingUserInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if queued.ID == "" || queued.State != queue.StatePending {
+	if queued.ID == "" || queued.State != RuntimeItemPending {
 		t.Fatalf("queued input = %#v", queued)
 	}
 
@@ -32,7 +30,7 @@ func TestQueryEngineOwnsQueueAndClaimsPendingUserInput(t *testing.T) {
 	}
 
 	claimed, ok := engine.ClaimNextQueuedUserInput()
-	if !ok || claimed.ID != queued.ID || claimed.State != queue.StateProcessing {
+	if !ok || claimed.ID != queued.ID || claimed.State != RuntimeItemProcessing {
 		t.Fatalf("claimed input = %#v, %v", claimed, ok)
 	}
 	if len(engine.QueuedUserInputs()) != 0 {
@@ -41,18 +39,24 @@ func TestQueryEngineOwnsQueueAndClaimsPendingUserInput(t *testing.T) {
 }
 
 func TestQueryEngineCancelsOnlyOwnUserQueueInput(t *testing.T) {
-	manager := queue.NewManager()
 	engine := NewQueryEngine(QueryEngineConfig{
-		CWD: t.TempDir(), TranscriptDir: t.TempDir(), QueueManager: manager,
+		CWD: t.TempDir(), TranscriptDir: t.TempDir(),
 	})
 	t.Cleanup(engine.Close)
 	queued, err := engine.EnqueueUserInput(UserTurnInput{Prompt: "remove me"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager.Enqueue(&queue.Command{
-		UUID: "system", Mode: "task-notification", Source: queue.SourceSystem, Prompt: "keep",
+	_, err = engine.inputCoordinator.Enqueue(RuntimeItem{
+		ID: "system", Kind: RuntimeItemAgentNotification, Priority: RuntimePriorityNext,
+		Scope: engine.runtimeInputScope(), IsMeta: true, Origin: "system",
+		AgentNotification: &RuntimeAgentNotification{
+			AgentID: "agent", Status: "completed", Message: "keep",
+		},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if !engine.CancelQueuedUserInput(queued.ID) {
 		t.Fatal("pending user input was not cancelled")
@@ -60,16 +64,17 @@ func TestQueryEngineCancelsOnlyOwnUserQueueInput(t *testing.T) {
 	if engine.CancelQueuedUserInput("system") {
 		t.Fatal("user API cancelled a system queue command")
 	}
-	if manager.Len() != 1 {
-		t.Fatalf("remaining queue length = %d", manager.Len())
+	if remaining := engine.RuntimeItems(); len(remaining) != 1 || remaining[0].ID != "system" {
+		t.Fatalf("remaining runtime inputs = %#v", remaining)
 	}
 }
 
 func TestCommandToAttachmentMessagePreservesQueuedImages(t *testing.T) {
-	message := commandToAttachmentMessage(&queue.Command{
-		UUID: "queued-image", Mode: "prompt", Prompt: "inspect", Images: []queue.Image{{
+	message := runtimeItemToAttachmentMessage(RuntimeItem{
+		ID: "queued-image", Kind: RuntimeItemUserPrompt, Priority: RuntimePriorityNext,
+		UserPrompt: &RuntimeUserPrompt{Prompt: "inspect", Images: []UserImage{{
 			Name: "screen.png", MIMEType: "image/png", Base64Data: "cG5n",
-		}},
+		}}},
 	})
 	if len(message.UserInputMultiContent) != 2 || message.UserInputMultiContent[1].Image == nil ||
 		message.UserInputMultiContent[1].Image.Base64Data == nil ||

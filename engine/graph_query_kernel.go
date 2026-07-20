@@ -62,9 +62,11 @@ func (kernel *projectGraphQueryKernel) run(
 		projectGraphQueryRuntimeContextKey{},
 		runtime,
 	)
-	_, err := kernel.runnable.Invoke(invokeCtx, projectGraphKernelInput{
-		RunID: request.params.SessionID,
-	})
+	input := projectGraphKernelInput{RunID: request.params.SessionID}
+	if request.params.InputCoordinator != nil {
+		input.InputRevision = request.params.InputCoordinator.Revision()
+	}
+	_, err := kernel.runnable.Invoke(invokeCtx, input)
 	if err != nil {
 		if runtime.terminal != nil && runtime.terminal.Err != nil {
 			return *runtime.terminal
@@ -101,13 +103,14 @@ func prepareProjectGraphQueryRound(
 	runtime.prepared = runCanonicalRoundPreparation(
 		ctx,
 		canonicalRoundPreparationInput{
-			params:              runtime.params,
-			deps:                runtime.deps,
-			state:               runtime.state,
-			hookExecutor:        runtime.hookExecutor,
-			compactTracking:     &runtime.compactTracking,
-			taskBudgetRemaining: &runtime.taskBudgetRemaining,
-			yield:               runtime.yield,
+			params:                 runtime.params,
+			deps:                   runtime.deps,
+			state:                  runtime.state,
+			hookExecutor:           runtime.hookExecutor,
+			compactTracking:        &runtime.compactTracking,
+			taskBudgetRemaining:    &runtime.taskBudgetRemaining,
+			consumedRuntimeItemIDs: runtime.consumedCommandUUIDs,
+			yield:                  runtime.yield,
 		},
 	)
 	switch runtime.prepared.action {
@@ -306,28 +309,25 @@ func reconcileProjectGraphQueryRound(
 		decision = runCanonicalAfterToolRound(
 			ctx,
 			canonicalAfterToolInput{
-				params:                      runtime.params,
-				deps:                        runtime.deps,
-				state:                       runtime.state,
-				hookExecutor:                runtime.hookExecutor,
-				queueManager:                runtime.queueManager,
-				queueLifecycle:              runtime.queueLifecycle,
-				attachmentProcessor:         runtime.attachmentProcessor,
-				memoryPrefetch:              runtime.memoryPrefetch,
-				skillPrefetch:               runtime.prepared.skillPrefetch,
-				deliveredAgentNotifications: runtime.deliveredAgentNotifications,
-				turnTracker:                 runtime.turnTracker,
-				recoveryManager:             runtime.recoveryManager,
-				eventValidator:              runtime.eventValidator,
-				compactTracking:             runtime.compactTracking,
-				consumedCommandUUIDs:        runtime.consumedCommandUUIDs,
-				messagesForQuery:            runtime.model.messagesForQuery,
-				assistantMessages:           runtime.model.assistantMessages,
-				toolUseBlocks:               runtime.model.toolUseBlocks,
-				toolResults:                 toolResults,
-				toolUseContext:              runtime.model.toolUseContext,
-				queryTracking:               runtime.prepared.queryTracking,
-				cancellationChain:           runtime.cancellationChain,
+				params:               runtime.params,
+				deps:                 runtime.deps,
+				state:                runtime.state,
+				hookExecutor:         runtime.hookExecutor,
+				attachmentProcessor:  runtime.attachmentProcessor,
+				memoryPrefetch:       runtime.memoryPrefetch,
+				skillPrefetch:        runtime.prepared.skillPrefetch,
+				turnTracker:          runtime.turnTracker,
+				recoveryManager:      runtime.recoveryManager,
+				eventValidator:       runtime.eventValidator,
+				compactTracking:      runtime.compactTracking,
+				consumedCommandUUIDs: runtime.consumedCommandUUIDs,
+				messagesForQuery:     runtime.model.messagesForQuery,
+				assistantMessages:    runtime.model.assistantMessages,
+				toolUseBlocks:        runtime.model.toolUseBlocks,
+				toolResults:          toolResults,
+				toolUseContext:       runtime.model.toolUseContext,
+				queryTracking:        runtime.prepared.queryTracking,
+				cancellationChain:    runtime.cancellationChain,
 				shouldPreventContinuation: runtime.model.
 					shouldPreventContinuation,
 				toolDecision: &runtime.tool.decision,

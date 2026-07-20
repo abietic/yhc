@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/abietic/yhc/engine/queue"
 )
 
 const maxQueuedUserInputs = 32
@@ -25,14 +23,15 @@ type QueuedUserInput struct {
 	Prompt     string
 	Images     []UserImage
 	EnqueuedAt time.Time
-	State      queue.CommandState
+	State      RuntimeItemState
 }
 
-// EnqueueUserInput adds a user input to the engine-owned queue used by the
-// active query loop. It never starts or interrupts a turn by itself.
+// EnqueueUserInput adds a user input to the engine-owned durable coordinator.
+// It never starts or interrupts a turn by itself.
 func (e *QueryEngine) EnqueueUserInput(input UserTurnInput) (QueuedUserInput, error) {
-	if e == nil || e.config.QueueManager == nil {
-		return QueuedUserInput{}, fmt.Errorf("queue is unavailable")
+	coordinator, scope, err := e.runtimeInputOwner()
+	if err != nil {
+		return QueuedUserInput{}, err
 	}
 	input.Prompt = strings.TrimSpace(input.Prompt)
 	input.Display = strings.TrimSpace(input.Display)
@@ -42,87 +41,159 @@ func (e *QueryEngine) EnqueueUserInput(input UserTurnInput) (QueuedUserInput, er
 	if input.Display == "" {
 		input.Display = input.Prompt
 	}
-	command := &queue.Command{
-		UUID: generateUUID(), Mode: "prompt", Source: queue.SourceUser,
-		Priority: queue.PriorityNext, Origin: "user", Provenance: "tui_busy_submit",
-		AgentID: e.config.AgentID, Prompt: input.Prompt, Display: input.Display,
-		Images: queueImages(input.Images),
+	item, err := coordinator.EnqueueBounded(RuntimeItem{
+		ID:         generateUUID(),
+		Kind:       RuntimeItemUserPrompt,
+		Priority:   RuntimePriorityNext,
+		Scope:      scope,
+		IsMeta:     false,
+		Origin:     "user",
+		Provenance: "tui_busy_submit",
+		UserPrompt: &RuntimeUserPrompt{
+			Display: input.Display,
+			Prompt:  input.Prompt,
+			Images:  append([]UserImage(nil), input.Images...),
+		},
+	}, maxQueuedUserInputs)
+	if err != nil {
+		return QueuedUserInput{}, err
 	}
-	if !e.config.QueueManager.EnqueueBounded(command, maxQueuedUserInputs, e.isOwnUserQueueCommand) {
-		return QueuedUserInput{}, fmt.Errorf("queue is full or draining (maximum %d user inputs)", maxQueuedUserInputs)
-	}
-	return queuedUserInput(command), nil
+	return queuedUserInput(item), nil
 }
 
 // QueuedUserInputs returns defensive snapshots of pending user inputs for this
 // engine/thread.
 func (e *QueryEngine) QueuedUserInputs() []QueuedUserInput {
-	if e == nil || e.config.QueueManager == nil {
+	coordinator, scope, err := e.runtimeInputOwner()
+	if err != nil {
 		return nil
 	}
-	commands := e.config.QueueManager.Snapshot(e.isOwnUserQueueCommand)
-	result := make([]QueuedUserInput, 0, len(commands))
-	for _, command := range commands {
-		result = append(result, queuedUserInput(command))
+	items := coordinator.Snapshot(scope)
+	result := make([]QueuedUserInput, 0, len(items))
+	for _, item := range items {
+		if item.Kind != RuntimeItemUserPrompt {
+			continue
+		}
+		result = append(result, queuedUserInput(item))
 	}
 	return result
 }
 
 // CancelQueuedUserInput removes one still-pending user input.
 func (e *QueryEngine) CancelQueuedUserInput(id string) bool {
-	if e == nil || e.config.QueueManager == nil || strings.TrimSpace(id) == "" {
+	if strings.TrimSpace(id) == "" {
 		return false
 	}
-	cancelled := e.config.QueueManager.CancelByFilter(func(command *queue.Command) bool {
-		return command.UUID == id && e.isOwnUserQueueCommand(command)
-	})
-	return len(cancelled) > 0
+	coordinator, scope, err := e.runtimeInputOwner()
+	if err != nil {
+		return false
+	}
+	for _, item := range coordinator.Snapshot(scope) {
+		if item.ID != id || item.Kind != RuntimeItemUserPrompt {
+			continue
+		}
+		cancelled, err := coordinator.Cancel(id)
+		return err == nil && cancelled
+	}
+	return false
 }
 
-// ClaimNextQueuedUserInput atomically removes the next pending user input so a
-// caller can start it as a fresh turn after the previous query terminates.
+// ClaimNextQueuedUserInput transfers the next pending user input out of the
+// coordinator for compatibility callers that own submission themselves.
+//
+// Deprecated: use ClaimNextRuntimeItem followed by SubmitRuntimeItem so
+// transcript persistence remains the delivery-settlement boundary.
 func (e *QueryEngine) ClaimNextQueuedUserInput() (QueuedUserInput, bool) {
-	if e == nil || e.config.QueueManager == nil {
+	coordinator, scope, err := e.runtimeInputOwner()
+	if err != nil {
 		return QueuedUserInput{}, false
 	}
-	command := e.config.QueueManager.TakeNext(e.isOwnUserQueueCommand)
-	if command == nil {
-		return QueuedUserInput{}, false
+	items := coordinator.Snapshot(scope)
+	for _, item := range items {
+		if item.Kind != RuntimeItemUserPrompt {
+			continue
+		}
+		claimed, ok, err := coordinator.claimByID(item.ID)
+		if err != nil || !ok {
+			return QueuedUserInput{}, false
+		}
+		if err := coordinator.Settle(claimed.ID); err != nil {
+			_, _ = coordinator.Release(claimed.ID)
+			return QueuedUserInput{}, false
+		}
+		return queuedUserInput(claimed), true
 	}
-	return queuedUserInput(command), true
+	return QueuedUserInput{}, false
 }
 
-func (e *QueryEngine) isOwnUserQueueCommand(command *queue.Command) bool {
-	return command != nil && command.Source == queue.SourceUser && command.Mode == "prompt" &&
-		command.AgentID == e.config.AgentID
+// ClaimNextRuntimeItem atomically claims the next pending input for an idle
+// transport. TUI uses this to auto-rewake; transports that cannot legally
+// originate a prompt leave the item pending until their next inbound request.
+func (e *QueryEngine) ClaimNextRuntimeItem() (RuntimeItem, bool, error) {
+	coordinator, scope, err := e.runtimeInputOwner()
+	if err != nil {
+		return RuntimeItem{}, false, err
+	}
+	return coordinator.ClaimNextIdle(scope)
 }
 
-func queuedUserInput(command *queue.Command) QueuedUserInput {
-	if command == nil {
+// RuntimeItems returns detached pending inputs for the current runtime scope.
+func (e *QueryEngine) RuntimeItems() []RuntimeItem {
+	coordinator, scope, err := e.runtimeInputOwner()
+	if err != nil {
+		return nil
+	}
+	return coordinator.Snapshot(scope)
+}
+
+// SubscribeRuntimeItems exposes a coalesced idle-rewake signal.
+func (e *QueryEngine) SubscribeRuntimeItems() <-chan struct{} {
+	coordinator, _, err := e.runtimeInputOwner()
+	if err != nil {
+		return nil
+	}
+	return coordinator.Subscribe()
+}
+
+func (e *QueryEngine) runtimeInputOwner() (
+	*RuntimeInputCoordinator,
+	RuntimeInputScope,
+	error,
+) {
+	if e == nil {
+		return nil, RuntimeInputScope{}, fmt.Errorf("runtime input coordinator is unavailable")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	scope := RuntimeInputScope{
+		SessionID: e.config.SessionID,
+		ThreadID:  e.config.ThreadID,
+		AgentID:   e.config.AgentID,
+	}
+	if e.inputCoordinatorErr != nil {
+		return nil, scope, fmt.Errorf(
+			"runtime input coordinator is unavailable: %w",
+			e.inputCoordinatorErr,
+		)
+	}
+	if e.inputCoordinator == nil {
+		return nil, scope, fmt.Errorf("runtime input coordinator is unavailable")
+	}
+	return e.inputCoordinator, scope, nil
+}
+
+func (e *QueryEngine) runtimeInputScope() RuntimeInputScope {
+	_, scope, _ := e.runtimeInputOwner()
+	return scope
+}
+
+func queuedUserInput(item RuntimeItem) QueuedUserInput {
+	if item.UserPrompt == nil {
 		return QueuedUserInput{}
 	}
 	return QueuedUserInput{
-		ID: command.UUID, Display: command.Display, Prompt: command.Prompt,
-		Images: userImages(command.Images), EnqueuedAt: command.Timestamp, State: command.State,
+		ID: item.ID, Display: item.UserPrompt.Display, Prompt: item.UserPrompt.Prompt,
+		Images:     append([]UserImage(nil), item.UserPrompt.Images...),
+		EnqueuedAt: item.EnqueuedAt, State: item.State,
 	}
-}
-
-func queueImages(images []UserImage) []queue.Image {
-	result := make([]queue.Image, 0, len(images))
-	for _, image := range images {
-		result = append(result, queue.Image{
-			Name: image.Name, Path: image.Path, MIMEType: image.MIMEType, Base64Data: image.Base64Data,
-		})
-	}
-	return result
-}
-
-func userImages(images []queue.Image) []UserImage {
-	result := make([]UserImage, 0, len(images))
-	for _, image := range images {
-		result = append(result, UserImage{
-			Name: image.Name, Path: image.Path, MIMEType: image.MIMEType, Base64Data: image.Base64Data,
-		})
-	}
-	return result
 }

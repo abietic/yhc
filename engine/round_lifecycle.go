@@ -15,7 +15,6 @@ import (
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/prefetch"
-	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/engine/recovery"
 )
 
@@ -34,13 +33,14 @@ type canonicalLoopDecision struct {
 }
 
 type canonicalRoundPreparationInput struct {
-	params              QueryParams
-	deps                *QueryDeps
-	state               *QueryState
-	hookExecutor        *hooks.Executor
-	compactTracking     **compact.CompactTracking
-	taskBudgetRemaining **int
-	yield               func(QueryEvent)
+	params                 QueryParams
+	deps                   *QueryDeps
+	state                  *QueryState
+	hookExecutor           *hooks.Executor
+	compactTracking        **compact.CompactTracking
+	taskBudgetRemaining    **int
+	consumedRuntimeItemIDs *[]string
+	yield                  func(QueryEvent)
 }
 
 type canonicalRoundPreparationResult struct {
@@ -72,6 +72,32 @@ func runCanonicalRoundPreparation(
 		return result
 	}
 	messages := state.Messages
+	if terminal := claimRuntimeStopAtSafePoint(
+		input.params,
+		state.ToolUseContext,
+		false,
+		input.yield,
+	); terminal != nil {
+		result.action = canonicalLoopTerminal
+		result.terminal = terminal
+		return result
+	}
+	runtimeMessages, runtimeErr := collectRuntimeItemsAtSafePoint(
+		ctx,
+		input.params,
+		state.ToolUseContext,
+		false,
+		state.TurnCount <= 1,
+		input.yield,
+		input.consumedRuntimeItemIDs,
+	)
+	if runtimeErr != nil {
+		terminal := Terminal{Reason: TerminalModelError, Err: runtimeErr}
+		result.action = canonicalLoopTerminal
+		result.terminal = &terminal
+		return result
+	}
+	messages = append(messages, runtimeMessages...)
 	asyncHookMessages := drainAsyncHookMessages(input.hookExecutor)
 	for _, message := range asyncHookMessages {
 		if message != nil {
@@ -718,31 +744,28 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 }
 
 type canonicalAfterToolInput struct {
-	params                      QueryParams
-	deps                        *QueryDeps
-	state                       *QueryState
-	hookExecutor                *hooks.Executor
-	queueManager                *queue.Manager
-	queueLifecycle              *queue.Lifecycle
-	attachmentProcessor         *attachments.Processor
-	memoryPrefetch              *prefetch.MemoryPrefetch
-	skillPrefetch               *prefetch.SkillPrefetch
-	deliveredAgentNotifications map[string]bool
-	turnTracker                 *TurnTracker
-	recoveryManager             *RecoveryManager
-	eventValidator              *EventOrderValidator
-	compactTracking             *compact.CompactTracking
-	consumedCommandUUIDs        *[]string
-	messagesForQuery            []*schema.Message
-	assistantMessages           []*schema.Message
-	toolUseBlocks               []*schema.ToolCall
-	toolResults                 []*schema.Message
-	toolUseContext              *ToolUseContext
-	queryTracking               *QueryTracking
-	cancellationChain           *CancellationChain
-	shouldPreventContinuation   bool
-	toolDecision                *afterToolDecision
-	yield                       func(QueryEvent)
+	params                    QueryParams
+	deps                      *QueryDeps
+	state                     *QueryState
+	hookExecutor              *hooks.Executor
+	attachmentProcessor       *attachments.Processor
+	memoryPrefetch            *prefetch.MemoryPrefetch
+	skillPrefetch             *prefetch.SkillPrefetch
+	turnTracker               *TurnTracker
+	recoveryManager           *RecoveryManager
+	eventValidator            *EventOrderValidator
+	compactTracking           *compact.CompactTracking
+	consumedCommandUUIDs      *[]string
+	messagesForQuery          []*schema.Message
+	assistantMessages         []*schema.Message
+	toolUseBlocks             []*schema.ToolCall
+	toolResults               []*schema.Message
+	toolUseContext            *ToolUseContext
+	queryTracking             *QueryTracking
+	cancellationChain         *CancellationChain
+	shouldPreventContinuation bool
+	toolDecision              *afterToolDecision
+	yield                     func(QueryEvent)
 }
 
 // runCanonicalAfterToolRound owns the between-round safe point shared by the
@@ -859,20 +882,17 @@ func runCanonicalAfterToolRound(
 	}
 
 	isMainThread := toolUseContext == nil || toolUseContext.AgentID == ""
-	agentID := getAgentID(toolUseContext)
 	sleepRan := checkSleepRan(toolResults)
-	drained := input.queueManager.Drain(
-		queue.PriorityNext,
-		isMainThread,
-		agentID,
-		sleepRan,
-	)
-	if isMainThread && input.params.AgentNotificationDrainer != nil {
-		drained = append(drained, drainAgentNotificationsAsCommands(
-			input.params.AgentNotificationDrainer,
-			input.deps.UUID,
-			input.deliveredAgentNotifications,
-		)...)
+	if terminal := claimRuntimeStopAtSafePoint(
+		input.params,
+		toolUseContext,
+		true,
+		input.yield,
+	); terminal != nil {
+		return canonicalLoopDecision{
+			action:   canonicalLoopTerminal,
+			terminal: terminal,
+		}
 	}
 	if isMainThread && input.params.AgentProgressDrainer != nil {
 		for _, progress := range drainAgentProgressEvents(
@@ -884,50 +904,23 @@ func runCanonicalAfterToolRound(
 			})
 		}
 	}
-	if !isMainThread && input.params.AgentPendingMessageDrainer != nil {
-		for _, message := range input.params.AgentPendingMessageDrainer(agentID) {
-			commandUUID := input.deps.UUID()
-			if metadataUUID, ok := message.Metadata["command_uuid"].(string); ok &&
-				strings.TrimSpace(metadataUUID) != "" {
-				commandUUID = metadataUUID
-			}
-			drained = append(drained, &queue.Command{
-				UUID:        commandUUID,
-				Mode:        "prompt",
-				AgentID:     agentID,
-				Priority:    queue.PriorityNext,
-				Prompt:      message.Content,
-				IsMeta:      true,
-				Origin:      "coordinator",
-				Provenance:  "send_message",
-				PayloadFrom: message.From,
-				PayloadTo:   message.To,
-			})
+	runtimeMessages, runtimeErr := collectRuntimeItemsAtSafePoint(
+		ctx,
+		input.params,
+		toolUseContext,
+		true,
+		sleepRan,
+		input.yield,
+		input.consumedCommandUUIDs,
+	)
+	if runtimeErr != nil {
+		terminal := Terminal{Reason: TerminalModelError, Err: runtimeErr}
+		return canonicalLoopDecision{
+			action:   canonicalLoopTerminal,
+			terminal: &terminal,
 		}
 	}
-	if len(drained) > 0 {
-		input.params.repeatedToolGuard.reset()
-	}
-	for _, command := range drained {
-		input.queueLifecycle.MarkStarted(command.UUID)
-		input.yield(QueryEvent{
-			Type: EventCommandLifecycle,
-			CommandLifecycle: &CommandLifecycleEvent{
-				CommandUUID: command.UUID,
-				Phase:       CommandLifecycleStarted,
-			},
-		})
-		attachment := commandToAttachmentMessage(command)
-		input.yield(QueryEvent{
-			Type:              EventAttachment,
-			AttachmentMessage: attachment,
-		})
-		toolResults = append(toolResults, attachment)
-		*input.consumedCommandUUIDs = append(
-			*input.consumedCommandUUIDs,
-			command.UUID,
-		)
-	}
+	toolResults = append(toolResults, runtimeMessages...)
 
 	for _, attachment := range input.attachmentProcessor.GetAttachments(
 		input.messagesForQuery,
@@ -1061,4 +1054,108 @@ func runCanonicalAfterToolRound(
 		Transition:                   ContinueNextTurn,
 	}
 	return canonicalLoopDecision{action: canonicalLoopContinue}
+}
+
+func collectRuntimeItemsAtSafePoint(
+	ctx context.Context,
+	params QueryParams,
+	toolUseContext *ToolUseContext,
+	includeUser bool,
+	allowLater bool,
+	yield func(QueryEvent),
+	consumedRuntimeItemIDs *[]string,
+) ([]*schema.Message, error) {
+	if params.CollectRuntimeItems != nil {
+		if err := params.CollectRuntimeItems(ctx); err != nil {
+			return nil, fmt.Errorf("collect runtime inputs: %w", err)
+		}
+	}
+	if params.InputCoordinator == nil {
+		return nil, nil
+	}
+	items, err := params.InputCoordinator.ClaimSafePoint(
+		runtimeInputScopeForQuery(params, toolUseContext),
+		includeUser,
+		allowLater,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("claim runtime inputs: %w", err)
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	if params.repeatedToolGuard != nil {
+		params.repeatedToolGuard.reset()
+	}
+	messages := make([]*schema.Message, 0, len(items))
+	for _, item := range items {
+		if yield != nil {
+			yield(QueryEvent{
+				Type: EventCommandLifecycle,
+				CommandLifecycle: &CommandLifecycleEvent{
+					CommandUUID: item.ID,
+					Phase:       CommandLifecycleStarted,
+				},
+			})
+		}
+		attachment := runtimeItemToAttachmentMessage(item)
+		if yield != nil {
+			yield(QueryEvent{
+				Type:              EventAttachment,
+				AttachmentMessage: attachment,
+			})
+		}
+		messages = append(messages, attachment)
+		if consumedRuntimeItemIDs != nil {
+			*consumedRuntimeItemIDs = append(
+				*consumedRuntimeItemIDs,
+				item.ID,
+			)
+		}
+	}
+	return messages, nil
+}
+
+func claimRuntimeStopAtSafePoint(
+	params QueryParams,
+	toolUseContext *ToolUseContext,
+	duringTools bool,
+	yield func(QueryEvent),
+) *Terminal {
+	if params.InputCoordinator == nil {
+		return nil
+	}
+	item, ok, err := params.InputCoordinator.ClaimStop(
+		runtimeInputScopeForQuery(params, toolUseContext),
+	)
+	if err != nil {
+		return &Terminal{Reason: TerminalModelError, Err: err}
+	}
+	if !ok || item.Stop == nil {
+		return nil
+	}
+	if yield != nil {
+		yield(QueryEvent{
+			Type:                EventUserInterruption,
+			InterruptionToolUse: duringTools,
+		})
+	}
+	_ = params.InputCoordinator.Settle(item.ID)
+	reason := TerminalAbortedStreaming
+	if duringTools {
+		reason = TerminalAbortedTools
+	}
+	return &Terminal{Reason: reason}
+}
+
+func runtimeInputScopeForQuery(
+	params QueryParams,
+	toolUseContext *ToolUseContext,
+) RuntimeInputScope {
+	scope := RuntimeInputScope{SessionID: params.SessionID}
+	if toolUseContext != nil {
+		scope.ThreadID = toolUseContext.ThreadID
+		scope.AgentID = toolUseContext.AgentID
+	}
+	return scope
 }

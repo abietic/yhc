@@ -20,7 +20,6 @@ import (
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
-	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -1143,10 +1142,27 @@ func canonicalPromptTooLongTrace(t *testing.T, kernel queryKernel) canonicalTrac
 
 func canonicalQueueTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 	recorder := newCanonicalQueryRecorder("queue_safe_boundary", t.TempDir())
-	manager := queue.NewManager()
-	manager.Enqueue(&queue.Command{UUID: "main-next", Priority: queue.PriorityNext, Prompt: "next input"})
-	manager.Enqueue(&queue.Command{UUID: "main-later", Priority: queue.PriorityLater, Prompt: "later input"})
-	manager.Enqueue(&queue.Command{UUID: "child-next", Priority: queue.PriorityNext, AgentID: "child-agent", Prompt: "child input"})
+	mainCoordinator := newTestRuntimeInputCoordinator(t, "canonical-queue-main", "")
+	_, err := mainCoordinator.Enqueue(RuntimeItem{
+		ID: "main-next", Kind: RuntimeItemUserPrompt, Priority: RuntimePriorityNext,
+		Scope: RuntimeInputScope{SessionID: "canonical-queue-main"},
+		UserPrompt: &RuntimeUserPrompt{
+			Prompt: "next input",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = mainCoordinator.Enqueue(RuntimeItem{
+		ID: "main-later", Kind: RuntimeItemUserPrompt, Priority: RuntimePriorityLater,
+		Scope: RuntimeInputScope{SessionID: "canonical-queue-main"},
+		UserPrompt: &RuntimeUserPrompt{
+			Prompt: "later input",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	uuidOrdinal := 0
 	deps := &QueryDeps{
 		UUID: func() string {
@@ -1160,34 +1176,43 @@ func canonicalQueueTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 		{chunks: []*schema.Message{{Role: schema.Assistant, ToolCalls: []schema.ToolCall{canonicalNamedToolCall("sleep-call", "Sleep", `{"duration":0}`)}, ResponseMeta: &schema.ResponseMeta{FinishReason: "tool_calls"}}}},
 		{chunks: []*schema.Message{{Role: schema.Assistant, Content: "main done", ResponseMeta: &schema.ResponseMeta{FinishReason: "stop"}}}},
 	}}
-	notificationDelivered := false
 	mainParams := QueryParams{
-		Messages:     []*schema.Message{{Role: schema.User, Content: "main queue"}},
-		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
-		ChatModel:    mainModel,
-		QuerySource:  QuerySourceSDK,
-		MaxTurns:     &maxTurns,
-		QueueManager: manager,
-		Deps:         deps,
+		Messages:         []*schema.Message{{Role: schema.User, Content: "main queue"}},
+		SystemPrompt:     &schema.Message{Role: schema.System, Content: "system"},
+		ChatModel:        mainModel,
+		QuerySource:      QuerySourceSDK,
+		MaxTurns:         &maxTurns,
+		SessionID:        "canonical-queue-main",
+		InputCoordinator: mainCoordinator,
+		Deps:             deps,
 		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{
 			MainLoopModel: "primary-model",
 			Tools:         []*schema.ToolInfo{{Name: "Sleep"}},
 		}},
-		AgentNotificationDrainer: func() []tools.AgentNotification {
-			if notificationDelivered {
-				return nil
-			}
-			notificationDelivered = true
-			return []tools.AgentNotification{{
-				AgentID: "finished-child",
-				Status:  "completed",
+	}
+	collectCalls := 0
+	mainParams.CollectRuntimeItems = func(context.Context) error {
+		collectCalls++
+		if collectCalls != 2 {
+			return nil
+		}
+		_, enqueueErr := mainCoordinator.Enqueue(RuntimeItem{
+			ID: "finished-child:1", Kind: RuntimeItemAgentNotification,
+			Priority: RuntimePriorityNext,
+			Scope:    RuntimeInputScope{SessionID: "canonical-queue-main"},
+			IsMeta:   true, Origin: "task-notification",
+			AgentNotification: &RuntimeAgentNotification{
+				AgentID: "finished-child", Status: "completed",
 				Message: "<task-notification><status>completed</status></task-notification>",
-			}}
-		},
+			},
+		})
+		return enqueueErr
 	}
 	mainParams.ToolExecutor = func(ctx context.Context, name, input string) (string, error) {
 		return recorder.observeToolExecution(ctx, name, input, func(context.Context, string, string) (string, error) {
-			manager.Enqueue(&queue.Command{UUID: "main-now", Priority: queue.PriorityNow, Prompt: "steer during tool"})
+			mustEnqueueRuntimePrompt(
+				t, mainCoordinator, "main-now", RuntimePriorityNow, "", "steer during tool",
+			)
 			return "slept", nil
 		})
 	}
@@ -1203,25 +1228,33 @@ func canonicalQueueTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 		{chunks: []*schema.Message{{Role: schema.Assistant, ToolCalls: []schema.ToolCall{canonicalNamedToolCall("child-tool", "ChildTool", `{}`)}, ResponseMeta: &schema.ResponseMeta{FinishReason: "tool_calls"}}}},
 		{chunks: []*schema.Message{{Role: schema.Assistant, Content: "child done", ResponseMeta: &schema.ResponseMeta{FinishReason: "stop"}}}},
 	}}
-	pendingDelivered := false
+	childCoordinator := newTestRuntimeInputCoordinator(t, "canonical-queue-child", "child-agent")
+	mustEnqueueRuntimePrompt(
+		t, childCoordinator, "child-next", RuntimePriorityNext, "child-agent", "child input",
+	)
+	_, err = childCoordinator.Enqueue(RuntimeItem{
+		ID: "child-message", Kind: RuntimeItemAgentMessage, Priority: RuntimePriorityNext,
+		Scope:  RuntimeInputScope{SessionID: "canonical-queue-child", AgentID: "child-agent"},
+		IsMeta: true, Origin: "coordinator", Provenance: "send_message",
+		AgentMessage: &RuntimeAgentMessage{
+			From: "coordinator", To: "child-agent", Content: "send-message input",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	childParams := QueryParams{
-		Messages:     []*schema.Message{{Role: schema.User, Content: "child queue"}},
-		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
-		ChatModel:    childModel,
-		QuerySource:  QuerySourceAgent,
-		MaxTurns:     &maxTurns,
-		QueueManager: manager,
-		Deps:         deps,
+		Messages:         []*schema.Message{{Role: schema.User, Content: "child queue"}},
+		SystemPrompt:     &schema.Message{Role: schema.System, Content: "system"},
+		ChatModel:        childModel,
+		QuerySource:      QuerySourceAgent,
+		MaxTurns:         &maxTurns,
+		SessionID:        "canonical-queue-child",
+		InputCoordinator: childCoordinator,
+		Deps:             deps,
 		ToolUseContext: &ToolUseContext{
 			AgentID: "child-agent",
 			Options: &ToolUseOptions{MainLoopModel: "primary-model", Tools: []*schema.ToolInfo{{Name: "ChildTool"}}},
-		},
-		AgentPendingMessageDrainer: func(agentID string) []tools.MessagePayload {
-			if pendingDelivered {
-				return nil
-			}
-			pendingDelivered = true
-			return []tools.MessagePayload{{From: "coordinator", To: agentID, Content: "send-message input"}}
 		},
 	}
 	childParams.ToolExecutor = func(ctx context.Context, name, input string) (string, error) {

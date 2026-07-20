@@ -70,8 +70,9 @@ const (
 // reference-backed fields before any round hook can observe them, so downstream
 // execution never retains caller-owned slices.
 type projectGraphKernelInput struct {
-	RunID  string
-	Values []string
+	RunID         string
+	InputRevision uint64
+	Values        []string
 }
 
 type projectGraphRound struct {
@@ -933,8 +934,9 @@ func finalizeProjectGraphResult(
 
 func cloneProjectGraphKernelInput(input projectGraphKernelInput) projectGraphKernelInput {
 	return projectGraphKernelInput{
-		RunID:  input.RunID,
-		Values: cloneStrings(input.Values),
+		RunID:         input.RunID,
+		InputRevision: input.InputRevision,
+		Values:        cloneStrings(input.Values),
 	}
 }
 

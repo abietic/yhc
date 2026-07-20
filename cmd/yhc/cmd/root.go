@@ -20,7 +20,6 @@ import (
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/provider"
-	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/internal/tui"
 	"github.com/abietic/yhc/internal/tui/terminalcap"
@@ -656,7 +655,6 @@ func buildEngineConfig(ctx context.Context) (engine.QueryEngineConfig, provider.
 	}
 
 	hookExec := hooks.NewExecutor()
-	queueMgr := queue.NewManager()
 
 	// Create notification manager with default handlers.
 	notifyMgr := notify.NewNotificationManager()
@@ -677,7 +675,6 @@ func buildEngineConfig(ctx context.Context) (engine.QueryEngineConfig, provider.
 		FallbackModel:          fallbackModel,
 		PermissionMode:         permMode,
 		HookExecutor:           hookExec,
-		QueueManager:           queueMgr,
 		NotifyManager:          notifyMgr,
 		WebFetchModel:          chatModel,
 		SessionCatalogPath:     session.DefaultCatalogPath(),

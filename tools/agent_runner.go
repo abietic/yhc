@@ -158,6 +158,13 @@ type AgentNotification struct {
 	OutputFile  string
 	Message     string
 	CreatedAt   time.Time
+	Generation  int64
+}
+
+// DeliveryID is stable across polling and process-local retry for one Agent
+// generation. The runtime input coordinator uses it as the durable dedupe key.
+func (n AgentNotification) DeliveryID() string {
+	return fmt.Sprintf("agent-notification:%s:%d", n.AgentID, n.Generation)
 }
 
 // AgentProgressUsage carries reference-shaped usage counters for a running
@@ -835,11 +842,10 @@ func (r *AgentRunner) UpdateAgentProgress(id string, progress AgentProgress) err
 	return nil
 }
 
-// PollAgentNotifications returns terminal lifecycle notifications that have not
-// yet been surfaced and marks them delivered. This gives background agents a
-// reference-shaped observable notification channel without requiring the full
-// AppState/message-queue port.
-func (r *AgentRunner) PollAgentNotifications() []AgentNotification {
+// PendingAgentNotifications returns terminal lifecycle notifications that have
+// not been acknowledged. It does not mutate runner state; the runtime input
+// coordinator must durably accept the batch before acknowledgment.
+func (r *AgentRunner) PendingAgentNotifications() []AgentNotification {
 	if r == nil {
 		return nil
 	}
@@ -857,11 +863,54 @@ func (r *AgentRunner) PollAgentNotifications() []AgentNotification {
 			agent.mu.Unlock()
 			continue
 		}
-		agent.Notified = true
 		notification := buildAgentNotificationLocked(agent)
 		agent.mu.Unlock()
 		notifications = append(notifications, notification)
 	}
+	return notifications
+}
+
+// AcknowledgeAgentNotifications marks only the generations already accepted by
+// the runtime input coordinator.
+func (r *AgentRunner) AcknowledgeAgentNotifications(ids []string) {
+	if r == nil || len(ids) == 0 {
+		return
+	}
+	set := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			set[id] = struct{}{}
+		}
+	}
+	r.mu.RLock()
+	agents := make([]*RunningAgent, 0, len(r.activeAgents))
+	for _, agent := range r.activeAgents {
+		agents = append(agents, agent)
+	}
+	r.mu.RUnlock()
+	for _, agent := range agents {
+		agent.mu.Lock()
+		if !isTerminalAgentStatus(agent.Status) {
+			agent.mu.Unlock()
+			continue
+		}
+		notification := buildAgentNotificationLocked(agent)
+		if _, ok := set[notification.DeliveryID()]; ok {
+			agent.Notified = true
+		}
+		agent.mu.Unlock()
+	}
+}
+
+// PollAgentNotifications retains the compatibility polling contract while
+// delegating to the two-phase pending/ack boundary.
+func (r *AgentRunner) PollAgentNotifications() []AgentNotification {
+	notifications := r.PendingAgentNotifications()
+	ids := make([]string, 0, len(notifications))
+	for _, notification := range notifications {
+		ids = append(ids, notification.DeliveryID())
+	}
+	r.AcknowledgeAgentNotifications(ids)
 	return notifications
 }
 
@@ -1185,6 +1234,51 @@ func (r *AgentRunner) DrainAgentMessages(id string) ([]MessagePayload, error) {
 	agent.PendingMessages = nil
 	agent.PendingMessageCount = 0
 	return msgs, nil
+}
+
+// PendingAgentMessages returns detached messages without consuming the source
+// outbox. Callers acknowledge only after the session coordinator durably
+// accepts the same stable command IDs.
+func (r *AgentRunner) PendingAgentMessages(id string) ([]MessagePayload, error) {
+	agent, err := r.lookupAgent(id)
+	if err != nil {
+		return nil, err
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	return cloneMessagePayloads(agent.PendingMessages), nil
+}
+
+// AcknowledgeAgentMessages removes the accepted command IDs from one Agent
+// outbox while preserving the order of every unacknowledged message.
+func (r *AgentRunner) AcknowledgeAgentMessages(
+	id string,
+	commandUUIDs []string,
+) (int, error) {
+	agent, err := r.lookupAgent(id)
+	if err != nil {
+		return 0, err
+	}
+	set := make(map[string]struct{}, len(commandUUIDs))
+	for _, commandUUID := range commandUUIDs {
+		if commandUUID = strings.TrimSpace(commandUUID); commandUUID != "" {
+			set[commandUUID] = struct{}{}
+		}
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	remaining := make([]MessagePayload, 0, len(agent.PendingMessages))
+	removed := 0
+	for _, message := range agent.PendingMessages {
+		if _, ok := set[agentMessageCommandUUID(message)]; ok {
+			removed++
+			continue
+		}
+		remaining = append(remaining, message)
+	}
+	agent.PendingMessages = remaining
+	agent.PendingMessageCount = len(remaining)
+	return removed, nil
 }
 
 // CancelAgentMessage removes one still-pending message by command UUID.
@@ -1749,7 +1843,8 @@ func buildAgentNotificationLocked(agent *RunningAgent) AgentNotification {
 		Description: agent.Description,
 		OutputFile:  agent.OutputFile,
 		Message:     sb.String(),
-		CreatedAt:   time.Now().UTC(),
+		CreatedAt:   agent.CompletedAt.UTC(),
+		Generation:  agent.runGeneration,
 	}
 }
 

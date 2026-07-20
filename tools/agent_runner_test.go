@@ -1901,3 +1901,74 @@ func responseValue(t *testing.T, response, key string) string {
 	}
 	return ""
 }
+
+func TestAgentRunnerNotificationRequiresExplicitAcknowledgment(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.activeAgents["agent-notify"] = &RunningAgent{
+		ID:            "agent-notify",
+		Status:        "completed",
+		Description:   "notify",
+		CompletedAt:   time.Now().UTC(),
+		runGeneration: 3,
+		mu:            &sync.Mutex{},
+	}
+
+	first := runner.PendingAgentNotifications()
+	second := runner.PendingAgentNotifications()
+	if len(first) != 1 || len(second) != 1 ||
+		first[0].DeliveryID() != "agent-notification:agent-notify:3" ||
+		second[0].DeliveryID() != first[0].DeliveryID() {
+		t.Fatalf("pending notifications = %#v / %#v", first, second)
+	}
+	runner.AcknowledgeAgentNotifications([]string{first[0].DeliveryID()})
+	if remaining := runner.PendingAgentNotifications(); len(remaining) != 0 {
+		t.Fatalf("acknowledged notification remains: %#v", remaining)
+	}
+}
+
+func TestAgentRunnerMessagesRequireExplicitAcknowledgment(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.activeAgents["agent-message"] = &RunningAgent{
+		ID:     "agent-message",
+		Status: "running",
+		PendingMessages: []MessagePayload{
+			{
+				From: "coordinator", To: "agent-message", Content: "first",
+				Metadata: map[string]any{"command_uuid": "message-1"},
+			},
+			{
+				From: "coordinator", To: "agent-message", Content: "second",
+				Metadata: map[string]any{"command_uuid": "message-2"},
+			},
+		},
+		PendingMessageCount: 2,
+		mu:                  &sync.Mutex{},
+	}
+
+	first, err := runner.PendingAgentMessages("agent-message")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := runner.PendingAgentMessages("agent-message")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 2 || len(second) != 2 {
+		t.Fatalf("pending messages = %#v / %#v", first, second)
+	}
+	removed, err := runner.AcknowledgeAgentMessages(
+		"agent-message",
+		[]string{"message-1"},
+	)
+	if err != nil || removed != 1 {
+		t.Fatalf("acknowledge: removed=%d err=%v", removed, err)
+	}
+	remaining, err := runner.PendingAgentMessages("agent-message")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 1 ||
+		agentMessageCommandUUID(remaining[0]) != "message-2" {
+		t.Fatalf("remaining messages = %#v", remaining)
+	}
+}

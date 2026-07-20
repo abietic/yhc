@@ -193,12 +193,13 @@ func (e *Executor) DrainAsyncShellMessages() []*schema.Message {
 	return e.asyncShell.drainModelMessages()
 }
 
-// ClaimAsyncShellRewake claims one exit-code-2 asyncRewake notification.
-func (e *Executor) ClaimAsyncShellRewake() (*schema.Message, bool) {
+// AcknowledgeAsyncShellDelivery removes one completion only after another
+// durable owner has accepted its model-visible payload.
+func (e *Executor) AcknowledgeAsyncShellDelivery(id string) bool {
 	if e == nil || e.asyncShell == nil {
-		return nil, false
+		return false
 	}
-	return e.asyncShell.claimRewake()
+	return e.asyncShell.acknowledgeDeliverable(id)
 }
 
 // CancelAsyncShellHooks cancels all executor-owned asynchronous shell hooks.

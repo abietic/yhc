@@ -389,6 +389,7 @@ func New(cfg Config) *App {
 			app.chat.AppendSystem("Session view state was not restored: " + err.Error())
 		}
 	}
+	app.hydrateQueuedInputPreview()
 
 	return app
 }
@@ -409,6 +410,7 @@ func (a *App) SetEngine(eng *engine.QueryEngine) {
 	if eng != nil {
 		a.permMode = eng.PermissionMode()
 	}
+	a.hydrateQueuedInputPreview()
 	a.rotateWelcomeTip()
 }
 
@@ -695,6 +697,9 @@ func (a *App) Init() tea.Cmd {
 	if wait := a.waitForAsyncHookEvent(); wait != nil {
 		cmds = append(cmds, wait)
 	}
+	if wait := a.waitForRuntimeInput(); wait != nil {
+		cmds = append(cmds, wait)
+	}
 	if !a.reducedMotion {
 		cmds = append(cmds, textarea.Blink)
 	}
@@ -891,11 +896,26 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if wait := a.waitForAsyncHookEvent(); wait != nil {
 				cmds = append(cmds, wait)
 			}
-			if wake := a.schedulePendingAsyncHookRewake(); wake != nil {
-				cmds = append(cmds, wake)
-			}
 		}
 		a.updateLayout()
+		return a, tea.Batch(cmds...)
+
+	case runtimeInputReadyMsg:
+		if msg.engine != a.engine {
+			wait := a.waitForRuntimeInput()
+			return a, wait
+		}
+		if err := a.engine.SyncRuntimeItems(contextPkg.Background()); err != nil {
+			a.showNotification("Runtime input synchronization failed: "+err.Error(), NotifyError)
+		}
+		if !a.running {
+			if next := a.scheduleNextQueuedInput(); next != nil {
+				cmds = append(cmds, next)
+			}
+		}
+		if wait := a.waitForRuntimeInput(); wait != nil {
+			cmds = append(cmds, wait)
+		}
 		return a, tea.Batch(cmds...)
 
 	case engineBatchMsg:
@@ -916,8 +936,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.updateLayout()
 			if next := a.scheduleNextQueuedInput(); next != nil {
 				cmds = append(cmds, next)
-			} else if wake := a.schedulePendingAsyncHookRewake(); wake != nil {
-				cmds = append(cmds, wake)
 			}
 			if save := a.scheduleSessionViewSave(); save != nil {
 				cmds = append(cmds, save)
@@ -948,9 +966,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.toolProgress.Reset()
 		a.updateLayout()
 		next := a.scheduleNextQueuedInput()
-		if next == nil {
-			next = a.schedulePendingAsyncHookRewake()
-		}
 		return a, tea.Batch(next, a.scheduleSessionViewSave())
 
 	case permissionRequestMsg:
@@ -1080,6 +1095,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if err := a.resetAndRestoreSessionViews(); err != nil {
 				a.showNotification("Session view state was not restored: "+err.Error(), NotifyWarning)
 			}
+			a.hydrateQueuedInputPreview()
 			a.chat.AppendCompactSummary(msg.count)
 		}
 		if len(msg.warnings) > 0 {
@@ -1114,6 +1130,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case spinnerTickMsg:
 		a.spinnerTickScheduled = false
+		if a.engine != nil {
+			if err := a.engine.SyncRuntimeItems(contextPkg.Background()); err != nil {
+				a.showNotification("Runtime input synchronization failed: "+err.Error(), NotifyError)
+			}
+		}
 		attentionCmd := a.syncRuntimeThreadAttention()
 		agentRunning := a.syncAgentToolTraces()
 		threadRunning := a.refreshActiveThreadProjection()
@@ -3757,16 +3778,28 @@ func (a *App) startEngineRequestWithMetadata(prompt string, images []engine.User
 	}
 }
 
-func (a *App) schedulePendingAsyncHookRewake() tea.Cmd {
-	if a == nil || a.engine == nil || a.running || len(a.engine.QueuedUserInputs()) > 0 {
+func (a *App) startEngineRuntimeItem(item engine.RuntimeItem) tea.Cmd {
+	if a.engine == nil {
+		a.chat.AppendSystem("No engine configured.")
 		return nil
 	}
-	prompt, extra, ok := a.engine.ClaimAsyncHookRewake()
-	if !ok {
-		return nil
+	a.running = true
+	a.spinnerCount = 0
+	a.streamingCtx.Reset()
+	a.thinkingInd.Stop()
+	a.toolProgress.Reset()
+	a.spinnerState = SpinnerState{
+		Mode:      SpinnerThinking,
+		StartTime: time.Now(),
 	}
-	a.showNotification("Background hook requested model attention", NotifyWarning)
-	return a.startEngineRequestWithMetadata(prompt, nil, extra)
+	a.queryID++
+	qid := a.queryID
+	ctx, cancel := contextPkg.WithCancel(contextPkg.Background())
+	a.cancelFn = cancel
+	return func() tea.Msg {
+		events, _ := a.engine.SubmitRuntimeItem(ctx, item)
+		return engineStartMsg{events: events, queryID: qid}
+	}
 }
 
 func (a *App) openResumeSelector() tea.Cmd {

@@ -13,7 +13,6 @@ import (
 	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/permission"
-	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -87,6 +86,14 @@ func queryWithKernel(
 			},
 		})
 	}
+	if params.InputCoordinator != nil {
+		_ = params.InputCoordinator.settleStopRequests(
+			runtimeInputScopeForQuery(params, params.ToolUseContext),
+		)
+		if !params.InputCoordinator.Durable() {
+			_ = params.InputCoordinator.Settle(consumedCommandUUIDs...)
+		}
+	}
 
 	return terminal
 }
@@ -125,11 +132,8 @@ func queryLoop(
 		yield,
 	)
 	hookExecutor := runtime.hookExecutor
-	queueManager := runtime.queueManager
-	queueLifecycle := runtime.queueLifecycle
 	attachmentProcessor := runtime.attachmentProcessor
 	memPrefetch := runtime.memoryPrefetch
-	deliveredAgentNotifications := runtime.deliveredAgentNotifications
 	tokenBudget := runtime.tokenBudget
 	state := runtime.state
 	taskBudgetRemaining := runtime.taskBudgetRemaining
@@ -145,13 +149,14 @@ func queryLoop(
 		prepared := runCanonicalRoundPreparation(
 			ctx,
 			canonicalRoundPreparationInput{
-				params:              params,
-				deps:                deps,
-				state:               state,
-				hookExecutor:        hookExecutor,
-				compactTracking:     &compactTracking,
-				taskBudgetRemaining: &taskBudgetRemaining,
-				yield:               yield,
+				params:                 params,
+				deps:                   deps,
+				state:                  state,
+				hookExecutor:           hookExecutor,
+				compactTracking:        &compactTracking,
+				taskBudgetRemaining:    &taskBudgetRemaining,
+				consumedRuntimeItemIDs: consumedCommandUUIDs,
+				yield:                  yield,
 			},
 		)
 		switch prepared.action {
@@ -294,30 +299,27 @@ func queryLoop(
 		}
 
 		afterTool := runCanonicalAfterToolRound(ctx, canonicalAfterToolInput{
-			params:                      params,
-			deps:                        deps,
-			state:                       state,
-			hookExecutor:                hookExecutor,
-			queueManager:                queueManager,
-			queueLifecycle:              queueLifecycle,
-			attachmentProcessor:         attachmentProcessor,
-			memoryPrefetch:              memPrefetch,
-			skillPrefetch:               skillPrefetch,
-			deliveredAgentNotifications: deliveredAgentNotifications,
-			turnTracker:                 turnTracker,
-			recoveryManager:             recoveryMgr,
-			eventValidator:              eventValidator,
-			compactTracking:             compactTracking,
-			consumedCommandUUIDs:        consumedCommandUUIDs,
-			messagesForQuery:            messagesForQuery,
-			assistantMessages:           assistantMessages,
-			toolUseBlocks:               toolUseBlocks,
-			toolResults:                 toolResults,
-			toolUseContext:              toolUseContext,
-			queryTracking:               queryTracking,
-			cancellationChain:           cancellationChain,
-			shouldPreventContinuation:   shouldPreventContinuation,
-			yield:                       yield,
+			params:                    params,
+			deps:                      deps,
+			state:                     state,
+			hookExecutor:              hookExecutor,
+			attachmentProcessor:       attachmentProcessor,
+			memoryPrefetch:            memPrefetch,
+			skillPrefetch:             skillPrefetch,
+			turnTracker:               turnTracker,
+			recoveryManager:           recoveryMgr,
+			eventValidator:            eventValidator,
+			compactTracking:           compactTracking,
+			consumedCommandUUIDs:      consumedCommandUUIDs,
+			messagesForQuery:          messagesForQuery,
+			assistantMessages:         assistantMessages,
+			toolUseBlocks:             toolUseBlocks,
+			toolResults:               toolResults,
+			toolUseContext:            toolUseContext,
+			queryTracking:             queryTracking,
+			cancellationChain:         cancellationChain,
+			shouldPreventContinuation: shouldPreventContinuation,
+			yield:                     yield,
 		})
 		if afterTool.terminal != nil {
 			return *afterTool.terminal
@@ -570,138 +572,6 @@ func lastAssistantMessage(messages []*schema.Message) *schema.Message {
 		}
 	}
 	return nil
-}
-
-// commandToAttachmentMessage converts a queued command into an attachment message
-// injected between turns. Mirrors query.ts:1580-1597.
-func commandToAttachmentMessage(cmd *queue.Command) *schema.Message {
-	content := cmd.Prompt
-	if content == "" {
-		content = fmt.Sprintf("[%s command: %s]", cmd.Mode, cmd.UUID)
-	}
-	extra := map[string]any{
-		"is_meta":          true,
-		"attachment_kind":  "queued_command",
-		"command_uuid":     cmd.UUID,
-		"command_mode":     cmd.Mode,
-		"command_priority": string(cmd.Priority),
-	}
-	if cmd.IsMeta {
-		extra["is_meta"] = true
-	} else {
-		extra["is_meta"] = false
-	}
-	if cmd.AgentID != "" {
-		extra["command_agent_id"] = cmd.AgentID
-	}
-	if cmd.Origin != "" {
-		extra["command_origin"] = cmd.Origin
-	}
-	if cmd.Provenance != "" {
-		extra["command_provenance"] = cmd.Provenance
-	}
-	if cmd.PayloadFrom != "" {
-		extra["payload_from"] = cmd.PayloadFrom
-	}
-	if cmd.PayloadTo != "" {
-		extra["payload_to"] = cmd.PayloadTo
-	}
-	if cmd.TaskNotificationStatus != "" {
-		extra["task_notification_status"] = cmd.TaskNotificationStatus
-	}
-	if cmd.TaskNotificationAgentID != "" {
-		extra["task_notification_agent_id"] = cmd.TaskNotificationAgentID
-	}
-	if cmd.TaskNotificationToolUseID != "" {
-		extra["task_notification_tool_use_id"] = cmd.TaskNotificationToolUseID
-	}
-	if cmd.TaskNotificationDescription != "" {
-		extra["task_notification_description"] = cmd.TaskNotificationDescription
-	}
-	if cmd.TaskNotificationOutputFile != "" {
-		extra["task_notification_output_file"] = cmd.TaskNotificationOutputFile
-	}
-	message := &schema.Message{
-		Role:    schema.User,
-		Content: content,
-		Extra:   extra,
-	}
-	if len(cmd.Images) > 0 {
-		parts := []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeText, Text: content}}
-		for _, image := range cmd.Images {
-			if image.Base64Data == "" || image.MIMEType == "" {
-				continue
-			}
-			data := image.Base64Data
-			parts = append(parts, schema.MessageInputPart{
-				Type: schema.ChatMessagePartTypeImageURL,
-				Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{
-					Base64Data: &data, MIMEType: image.MIMEType,
-				}},
-				Extra: map[string]any{"name": image.Name, "path": image.Path},
-			})
-		}
-		message.UserInputMultiContent = parts
-	}
-	return message
-}
-
-func drainAgentNotificationsAsCommands(
-	drain func() []tools.AgentNotification,
-	uuid func() string,
-	delivered map[string]bool,
-) []*queue.Command {
-	if drain == nil {
-		return nil
-	}
-	if uuid == nil {
-		uuid = generateUUID
-	}
-	notifications := drain()
-	if len(notifications) == 0 {
-		return nil
-	}
-	commands := make([]*queue.Command, 0, len(notifications))
-	for _, notification := range notifications {
-		if !isTerminalAgentNotificationStatus(notification.Status) || strings.TrimSpace(notification.Message) == "" {
-			continue
-		}
-		key := agentNotificationDeliveryKey(notification)
-		if delivered != nil {
-			if delivered[key] {
-				continue
-			}
-			delivered[key] = true
-		}
-		commandUUID := uuid()
-		if strings.TrimSpace(commandUUID) == "" {
-			commandUUID = generateUUID()
-		}
-		commands = append(commands, &queue.Command{
-			UUID:                        commandUUID,
-			Mode:                        "task-notification",
-			Priority:                    queue.PriorityNext,
-			Prompt:                      notification.Message,
-			IsMeta:                      true,
-			Origin:                      "task-notification",
-			Provenance:                  "agent_notification",
-			TaskNotificationStatus:      notification.Status,
-			TaskNotificationAgentID:     notification.AgentID,
-			TaskNotificationToolUseID:   notification.ToolUseID,
-			TaskNotificationDescription: notification.Description,
-			TaskNotificationOutputFile:  notification.OutputFile,
-		})
-	}
-	return commands
-}
-
-func agentNotificationDeliveryKey(notification tools.AgentNotification) string {
-	return strings.Join([]string{
-		notification.AgentID,
-		notification.ToolUseID,
-		notification.Status,
-		notification.Message,
-	}, "\x00")
 }
 
 func isTerminalAgentNotificationStatus(status string) bool {

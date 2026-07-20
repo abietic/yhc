@@ -1,0 +1,1064 @@
+package engine
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/transcript"
+)
+
+const (
+	runtimeInputEnvelopeVersion = 1
+	runtimeItemVersion          = 1
+)
+
+// RuntimeInputPriority is the explicit scheduling priority for a RuntimeItem.
+// Lower ordinal values are claimed first; FIFO is preserved within one
+// priority. Presentation metadata never changes scheduling order.
+type RuntimeInputPriority string
+
+const (
+	RuntimePriorityNow   RuntimeInputPriority = "now"
+	RuntimePriorityNext  RuntimeInputPriority = "next"
+	RuntimePriorityLater RuntimeInputPriority = "later"
+)
+
+// RuntimeItemKind identifies one checkpoint-safe input variant.
+type RuntimeItemKind string
+
+const (
+	RuntimeItemUserPrompt        RuntimeItemKind = "user_prompt"
+	RuntimeItemSteering          RuntimeItemKind = "steering"
+	RuntimeItemAgentMessage      RuntimeItemKind = "agent_message"
+	RuntimeItemAgentNotification RuntimeItemKind = "agent_notification"
+	RuntimeItemAsyncRewake       RuntimeItemKind = "async_rewake"
+	RuntimeItemStop              RuntimeItemKind = "stop"
+)
+
+// RuntimeItemState is the durable coordinator lifecycle for one item.
+type RuntimeItemState string
+
+const (
+	RuntimeItemPending    RuntimeItemState = "pending"
+	RuntimeItemProcessing RuntimeItemState = "processing"
+)
+
+// RuntimeStopMode distinguishes a safe-boundary stop from an immediate
+// cancellation request. Immediate still relies on the active model/tool
+// cancellation path and does not claim unsupported preemption.
+type RuntimeStopMode string
+
+const (
+	RuntimeStopGraceful  RuntimeStopMode = "graceful"
+	RuntimeStopImmediate RuntimeStopMode = "immediate"
+)
+
+// RuntimeInputScope routes one item to the main session or one child Agent.
+type RuntimeInputScope struct {
+	SessionID string `json:"session_id"`
+	ThreadID  string `json:"thread_id,omitempty"`
+	AgentID   string `json:"agent_id,omitempty"`
+}
+
+// RuntimeUserPrompt is the durable user-input variant.
+type RuntimeUserPrompt struct {
+	Display string      `json:"display,omitempty"`
+	Prompt  string      `json:"prompt"`
+	Images  []UserImage `json:"images,omitempty"`
+}
+
+// RuntimeAgentMessage is the durable SendMessage variant.
+type RuntimeAgentMessage struct {
+	From    string `json:"from,omitempty"`
+	To      string `json:"to,omitempty"`
+	Content string `json:"content"`
+}
+
+// RuntimeAgentNotification is the durable child-terminal notification variant.
+type RuntimeAgentNotification struct {
+	AgentID     string `json:"agent_id"`
+	ToolUseID   string `json:"tool_use_id,omitempty"`
+	Status      string `json:"status"`
+	Description string `json:"description,omitempty"`
+	OutputFile  string `json:"output_file,omitempty"`
+	Message     string `json:"message"`
+	Generation  int64  `json:"generation,omitempty"`
+}
+
+// RuntimeAsyncRewake is the durable async-hook wakeup variant.
+type RuntimeAsyncRewake struct {
+	HookID      string `json:"hook_id"`
+	Event       string `json:"event,omitempty"`
+	HookName    string `json:"hook_name,omitempty"`
+	ToolName    string `json:"tool_name,omitempty"`
+	Outcome     string `json:"outcome,omitempty"`
+	ExitCode    int    `json:"exit_code,omitempty"`
+	ModelPrompt string `json:"model_prompt"`
+}
+
+// RuntimeStop is the durable control variant.
+type RuntimeStop struct {
+	Mode   RuntimeStopMode `json:"mode"`
+	Reason string          `json:"reason,omitempty"`
+}
+
+// RuntimeItem is plain, versioned invocation data. Exactly one payload matching
+// Kind is populated. It may be persisted by the coordinator or copied into a
+// Graph checkpoint; it never contains contexts, channels, mutexes, callbacks,
+// models, registries, or tool owners.
+type RuntimeItem struct {
+	Version    int                  `json:"version"`
+	ID         string               `json:"id"`
+	Kind       RuntimeItemKind      `json:"kind"`
+	Priority   RuntimeInputPriority `json:"priority"`
+	Scope      RuntimeInputScope    `json:"scope"`
+	Sequence   uint64               `json:"sequence"`
+	EnqueuedAt time.Time            `json:"enqueued_at"`
+	State      RuntimeItemState     `json:"state"`
+	IsMeta     bool                 `json:"is_meta,omitempty"`
+	Origin     string               `json:"origin,omitempty"`
+	Provenance string               `json:"provenance,omitempty"`
+
+	UserPrompt        *RuntimeUserPrompt        `json:"user_prompt,omitempty"`
+	AgentMessage      *RuntimeAgentMessage      `json:"agent_message,omitempty"`
+	AgentNotification *RuntimeAgentNotification `json:"agent_notification,omitempty"`
+	AsyncRewake       *RuntimeAsyncRewake       `json:"async_rewake,omitempty"`
+	Stop              *RuntimeStop              `json:"stop,omitempty"`
+}
+
+// RuntimeInputCoordinatorConfig defines one session-scoped coordinator.
+// Path may be empty for an invocation-local coordinator used by direct Query.
+type RuntimeInputCoordinatorConfig struct {
+	SessionID string
+	ThreadID  string
+	AgentID   string
+	Path      string
+	Clock     func() time.Time
+}
+
+type runtimeInputEnvelope struct {
+	Version      int           `json:"version"`
+	Revision     uint64        `json:"revision"`
+	NextSequence uint64        `json:"next_sequence"`
+	Items        []RuntimeItem `json:"items"`
+}
+
+// RuntimeInputCoordinator is the single live buffer around query-kernel runs.
+// File state is committed before memory state, so callers never observe an
+// enqueue, claim, cancellation, or settlement that was not durably accepted.
+type RuntimeInputCoordinator struct {
+	mu           sync.Mutex
+	scope        RuntimeInputScope
+	path         string
+	clock        func() time.Time
+	revision     uint64
+	nextSequence uint64
+	items        []RuntimeItem
+	delivered    map[string]struct{}
+	notify       chan struct{}
+}
+
+// NewRuntimeInputCoordinator constructs and recovers one coordinator. Delivered
+// IDs come from the authoritative transcript. Processing items without a
+// transcript delivery are restored to pending; stale stop requests never
+// control a new process.
+func NewRuntimeInputCoordinator(
+	config RuntimeInputCoordinatorConfig,
+	deliveredIDs map[string]struct{},
+) (*RuntimeInputCoordinator, error) {
+	clock := config.Clock
+	if clock == nil {
+		clock = time.Now
+	}
+	coordinator := &RuntimeInputCoordinator{
+		scope: RuntimeInputScope{
+			SessionID: strings.TrimSpace(config.SessionID),
+			ThreadID:  strings.TrimSpace(config.ThreadID),
+			AgentID:   strings.TrimSpace(config.AgentID),
+		},
+		path:      strings.TrimSpace(config.Path),
+		clock:     clock,
+		delivered: make(map[string]struct{}, len(deliveredIDs)),
+		notify:    make(chan struct{}, 1),
+	}
+	for id := range deliveredIDs {
+		coordinator.delivered[id] = struct{}{}
+	}
+	if coordinator.path == "" {
+		return coordinator, nil
+	}
+	envelope, err := loadRuntimeInputEnvelope(coordinator.path)
+	if err != nil {
+		return nil, err
+	}
+	coordinator.revision = envelope.Revision
+	coordinator.nextSequence = envelope.NextSequence
+	coordinator.items = cloneRuntimeItems(envelope.Items)
+
+	recovered := make([]RuntimeItem, 0, len(coordinator.items))
+	changed := false
+	for _, item := range coordinator.items {
+		if _, delivered := deliveredIDs[item.ID]; delivered {
+			changed = true
+			continue
+		}
+		if item.Kind == RuntimeItemStop {
+			changed = true
+			continue
+		}
+		if item.State == RuntimeItemProcessing {
+			item.State = RuntimeItemPending
+			changed = true
+		}
+		if err := coordinator.validateItem(item); err != nil {
+			return nil, fmt.Errorf("runtime input coordinator: recover item %q: %w", item.ID, err)
+		}
+		recovered = append(recovered, item)
+	}
+	coordinator.items = recovered
+	if changed {
+		if err := coordinator.persistLocked(
+			coordinator.items,
+			coordinator.nextSequence,
+			coordinator.revision+1,
+		); err != nil {
+			return nil, fmt.Errorf("runtime input coordinator: persist recovery: %w", err)
+		}
+		coordinator.revision++
+	}
+	if len(coordinator.items) > 0 {
+		coordinator.signal()
+	}
+	return coordinator, nil
+}
+
+// RuntimeInputPersistencePath returns the session-scoped ledger path.
+func RuntimeInputPersistencePath(transcriptPath string) string {
+	transcriptPath = strings.TrimSpace(transcriptPath)
+	if transcriptPath == "" {
+		return ""
+	}
+	return transcriptPath + ".runtime-inputs.json"
+}
+
+// Enqueue atomically accepts one item. Repeating the same ID and payload is
+// idempotent; reusing an ID for a different payload fails closed.
+func (c *RuntimeInputCoordinator) Enqueue(item RuntimeItem) (RuntimeItem, error) {
+	items, err := c.EnqueueBatch([]RuntimeItem{item})
+	if err != nil {
+		return RuntimeItem{}, err
+	}
+	if len(items) != 1 {
+		return RuntimeItem{}, fmt.Errorf("runtime input coordinator: enqueue returned %d items", len(items))
+	}
+	return items[0], nil
+}
+
+// EnqueueBounded atomically accepts one item only when fewer than maxPending
+// pending items of the same kind and scope already exist. Idempotent retries do
+// not consume additional capacity.
+func (c *RuntimeInputCoordinator) EnqueueBounded(
+	item RuntimeItem,
+	maxPending int,
+) (RuntimeItem, error) {
+	if c == nil {
+		return RuntimeItem{}, fmt.Errorf("runtime input coordinator is unavailable")
+	}
+	if maxPending <= 0 {
+		return RuntimeItem{}, fmt.Errorf("runtime input coordinator: max pending must be positive")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	items, err := c.enqueueBatchLocked([]RuntimeItem{item}, item.Kind, maxPending)
+	if err != nil {
+		return RuntimeItem{}, err
+	}
+	if len(items) != 1 {
+		return RuntimeItem{}, fmt.Errorf("runtime input coordinator: enqueue returned %d items", len(items))
+	}
+	return items[0], nil
+}
+
+// EnqueueBatch atomically accepts a FIFO batch, used for transactional transfer
+// from child-message and Agent-notification outboxes.
+func (c *RuntimeInputCoordinator) EnqueueBatch(items []RuntimeItem) ([]RuntimeItem, error) {
+	if c == nil {
+		return nil, fmt.Errorf("runtime input coordinator is unavailable")
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.enqueueBatchLocked(items, "", 0)
+}
+
+func (c *RuntimeInputCoordinator) enqueueBatchLocked(
+	items []RuntimeItem,
+	boundedKind RuntimeItemKind,
+	maxPending int,
+) ([]RuntimeItem, error) {
+	candidate := cloneRuntimeItems(c.items)
+	nextSequence := c.nextSequence
+	accepted := make([]RuntimeItem, 0, len(items))
+	changed := false
+	for _, item := range items {
+		item = cloneRuntimeItem(item)
+		item.ID = strings.TrimSpace(item.ID)
+		if item.ID == "" {
+			return nil, fmt.Errorf("runtime input coordinator: item ID is required")
+		}
+		if _, delivered := c.delivered[item.ID]; delivered {
+			item.Version = runtimeItemVersion
+			item.Priority = normalizedRuntimePriority(item.Priority)
+			item.Scope = c.normalizeScope(item.Scope)
+			item.State = RuntimeItemProcessing
+			accepted = append(accepted, item)
+			continue
+		}
+		if existing, ok := runtimeItemByID(candidate, item.ID); ok {
+			normalized := item
+			normalized.Version = existing.Version
+			normalized.Sequence = existing.Sequence
+			normalized.EnqueuedAt = existing.EnqueuedAt
+			normalized.State = existing.State
+			if !runtimeItemsEqual(existing, normalized) {
+				return nil, fmt.Errorf(
+					"runtime input coordinator: item ID %q conflicts with an existing payload",
+					item.ID,
+				)
+			}
+			accepted = append(accepted, cloneRuntimeItem(existing))
+			continue
+		}
+		item.Version = runtimeItemVersion
+		if item.Priority == "" {
+			item.Priority = RuntimePriorityNext
+		}
+		item.Scope = c.normalizeScope(item.Scope)
+		if boundedKind != "" && item.Kind == boundedKind {
+			pending := 0
+			for _, candidateItem := range candidate {
+				if candidateItem.State == RuntimeItemPending &&
+					candidateItem.Kind == boundedKind &&
+					runtimeScopesEqual(candidateItem.Scope, item.Scope) {
+					pending++
+				}
+			}
+			if pending >= maxPending {
+				return nil, fmt.Errorf(
+					"runtime input coordinator is full (maximum %d %s items)",
+					maxPending,
+					boundedKind,
+				)
+			}
+		}
+		nextSequence++
+		item.Sequence = nextSequence
+		if item.EnqueuedAt.IsZero() {
+			item.EnqueuedAt = c.clock().UTC()
+		}
+		item.State = RuntimeItemPending
+		if err := c.validateItem(item); err != nil {
+			return nil, err
+		}
+		candidate = append(candidate, item)
+		accepted = append(accepted, cloneRuntimeItem(item))
+		changed = true
+	}
+	if !changed {
+		return accepted, nil
+	}
+	revision := c.revision + 1
+	if err := c.persistLocked(candidate, nextSequence, revision); err != nil {
+		return nil, err
+	}
+	c.items = candidate
+	c.nextSequence = nextSequence
+	c.revision = revision
+	c.signal()
+	return accepted, nil
+}
+
+// ClaimSafePoint claims every eligible item for one query safe point. User
+// prompts are excluded at prepare boundaries to preserve queued-turn behavior;
+// includeUser is enabled after a completed tool round. allowLater is enabled
+// only by the existing Sleep boundary.
+func (c *RuntimeInputCoordinator) ClaimSafePoint(
+	scope RuntimeInputScope,
+	includeUser bool,
+	allowLater bool,
+) ([]RuntimeItem, error) {
+	if c == nil {
+		return nil, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	indexes := make([]int, 0)
+	for index, item := range c.items {
+		if item.State != RuntimeItemPending ||
+			item.Kind == RuntimeItemStop ||
+			!runtimeScopesEqual(item.Scope, c.normalizeScope(scope)) {
+			continue
+		}
+		if item.Kind == RuntimeItemUserPrompt && !includeUser {
+			continue
+		}
+		if item.Priority == RuntimePriorityLater && !allowLater {
+			continue
+		}
+		indexes = append(indexes, index)
+	}
+	if len(indexes) == 0 {
+		return nil, nil
+	}
+	sort.SliceStable(indexes, func(i, j int) bool {
+		left, right := c.items[indexes[i]], c.items[indexes[j]]
+		if runtimePriorityOrdinal(left.Priority) != runtimePriorityOrdinal(right.Priority) {
+			return runtimePriorityOrdinal(left.Priority) < runtimePriorityOrdinal(right.Priority)
+		}
+		return left.Sequence < right.Sequence
+	})
+	candidate := cloneRuntimeItems(c.items)
+	claimed := make([]RuntimeItem, 0, len(indexes))
+	for _, index := range indexes {
+		candidate[index].State = RuntimeItemProcessing
+		claimed = append(claimed, cloneRuntimeItem(candidate[index]))
+	}
+	revision := c.revision + 1
+	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
+		return nil, err
+	}
+	c.items = candidate
+	c.revision = revision
+	return claimed, nil
+}
+
+// ClaimNextIdle claims one item for a fresh runtime invocation.
+func (c *RuntimeInputCoordinator) ClaimNextIdle(scope RuntimeInputScope) (RuntimeItem, bool, error) {
+	if c == nil {
+		return RuntimeItem{}, false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	normalizedScope := c.normalizeScope(scope)
+	best := -1
+	for index, item := range c.items {
+		if item.State != RuntimeItemPending ||
+			item.Kind == RuntimeItemStop ||
+			!runtimeScopesEqual(item.Scope, normalizedScope) {
+			continue
+		}
+		if best < 0 ||
+			runtimePriorityOrdinal(item.Priority) < runtimePriorityOrdinal(c.items[best].Priority) ||
+			(runtimePriorityOrdinal(item.Priority) == runtimePriorityOrdinal(c.items[best].Priority) &&
+				item.Sequence < c.items[best].Sequence) {
+			best = index
+		}
+	}
+	if best < 0 {
+		return RuntimeItem{}, false, nil
+	}
+	candidate := cloneRuntimeItems(c.items)
+	candidate[best].State = RuntimeItemProcessing
+	revision := c.revision + 1
+	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
+		return RuntimeItem{}, false, err
+	}
+	c.items = candidate
+	c.revision = revision
+	return cloneRuntimeItem(candidate[best]), true, nil
+}
+
+func (c *RuntimeInputCoordinator) claimByID(id string) (RuntimeItem, bool, error) {
+	if c == nil || strings.TrimSpace(id) == "" {
+		return RuntimeItem{}, false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	index := -1
+	for candidateIndex, item := range c.items {
+		if item.ID == id && item.State == RuntimeItemPending {
+			index = candidateIndex
+			break
+		}
+	}
+	if index < 0 {
+		return RuntimeItem{}, false, nil
+	}
+	candidate := cloneRuntimeItems(c.items)
+	candidate[index].State = RuntimeItemProcessing
+	revision := c.revision + 1
+	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
+		return RuntimeItem{}, false, err
+	}
+	c.items = candidate
+	c.revision = revision
+	return cloneRuntimeItem(candidate[index]), true, nil
+}
+
+// Release returns one processing item to pending when invocation admission
+// fails before its prompt is durably recorded.
+func (c *RuntimeInputCoordinator) Release(id string) (bool, error) {
+	if c == nil || strings.TrimSpace(id) == "" {
+		return false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	index := -1
+	for candidateIndex, item := range c.items {
+		if item.ID == id && item.State == RuntimeItemProcessing {
+			index = candidateIndex
+			break
+		}
+	}
+	if index < 0 {
+		return false, nil
+	}
+	candidate := cloneRuntimeItems(c.items)
+	candidate[index].State = RuntimeItemPending
+	revision := c.revision + 1
+	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
+		return false, err
+	}
+	c.items = candidate
+	c.revision = revision
+	c.signal()
+	return true, nil
+}
+
+// ClaimStop claims the highest-priority pending stop request for a scope.
+func (c *RuntimeInputCoordinator) ClaimStop(scope RuntimeInputScope) (RuntimeItem, bool, error) {
+	if c == nil {
+		return RuntimeItem{}, false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	normalizedScope := c.normalizeScope(scope)
+	best := -1
+	for index, item := range c.items {
+		if item.State != RuntimeItemPending ||
+			item.Kind != RuntimeItemStop ||
+			!runtimeScopesEqual(item.Scope, normalizedScope) {
+			continue
+		}
+		if best < 0 || item.Sequence < c.items[best].Sequence {
+			best = index
+		}
+	}
+	if best < 0 {
+		return RuntimeItem{}, false, nil
+	}
+	candidate := cloneRuntimeItems(c.items)
+	candidate[best].State = RuntimeItemProcessing
+	revision := c.revision + 1
+	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
+		return RuntimeItem{}, false, err
+	}
+	c.items = candidate
+	c.revision = revision
+	return cloneRuntimeItem(candidate[best]), true, nil
+}
+
+// Settle removes delivered or explicitly handled items. It is idempotent.
+func (c *RuntimeInputCoordinator) Settle(ids ...string) error {
+	if c == nil || len(ids) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			set[id] = struct{}{}
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	candidate := make([]RuntimeItem, 0, len(c.items))
+	changed := false
+	for _, item := range c.items {
+		if _, ok := set[item.ID]; ok {
+			changed = true
+			continue
+		}
+		candidate = append(candidate, cloneRuntimeItem(item))
+	}
+	if !changed {
+		for id := range set {
+			c.delivered[id] = struct{}{}
+		}
+		return nil
+	}
+	revision := c.revision + 1
+	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
+		return err
+	}
+	c.items = candidate
+	c.revision = revision
+	for id := range set {
+		c.delivered[id] = struct{}{}
+	}
+	return nil
+}
+
+func (c *RuntimeInputCoordinator) settleStopRequests(scope RuntimeInputScope) error {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	normalizedScope := c.normalizeScope(scope)
+	ids := make([]string, 0)
+	for _, item := range c.items {
+		if item.Kind == RuntimeItemStop && runtimeScopesEqual(item.Scope, normalizedScope) {
+			ids = append(ids, item.ID)
+		}
+	}
+	c.mu.Unlock()
+	return c.Settle(ids...)
+}
+
+// Cancel removes one still-pending item. Processing items have crossed the
+// ownership boundary and cannot be edited or cancelled through the queue UI.
+func (c *RuntimeInputCoordinator) Cancel(id string) (bool, error) {
+	if c == nil || strings.TrimSpace(id) == "" {
+		return false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	candidate := make([]RuntimeItem, 0, len(c.items))
+	cancelled := false
+	for _, item := range c.items {
+		if item.ID == id && item.State == RuntimeItemPending {
+			cancelled = true
+			continue
+		}
+		candidate = append(candidate, cloneRuntimeItem(item))
+	}
+	if !cancelled {
+		return false, nil
+	}
+	revision := c.revision + 1
+	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
+		return false, err
+	}
+	c.items = candidate
+	c.revision = revision
+	return true, nil
+}
+
+// Snapshot returns detached pending items in scheduling order.
+func (c *RuntimeInputCoordinator) Snapshot(scope RuntimeInputScope) []RuntimeItem {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	normalizedScope := c.normalizeScope(scope)
+	items := make([]RuntimeItem, 0, len(c.items))
+	for _, item := range c.items {
+		if item.State == RuntimeItemPending && runtimeScopesEqual(item.Scope, normalizedScope) {
+			items = append(items, cloneRuntimeItem(item))
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if runtimePriorityOrdinal(items[i].Priority) != runtimePriorityOrdinal(items[j].Priority) {
+			return runtimePriorityOrdinal(items[i].Priority) < runtimePriorityOrdinal(items[j].Priority)
+		}
+		return items[i].Sequence < items[j].Sequence
+	})
+	return items
+}
+
+// Subscribe returns a coalesced ready signal. Callers must re-snapshot or
+// claim after every signal.
+func (c *RuntimeInputCoordinator) Subscribe() <-chan struct{} {
+	if c == nil {
+		return nil
+	}
+	return c.notify
+}
+
+// Revision returns the current durable generation.
+func (c *RuntimeInputCoordinator) Revision() uint64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.revision
+}
+
+// Durable reports whether mutations are file-backed.
+func (c *RuntimeInputCoordinator) Durable() bool {
+	return c != nil && c.path != ""
+}
+
+func (c *RuntimeInputCoordinator) normalizeScope(scope RuntimeInputScope) RuntimeInputScope {
+	if strings.TrimSpace(scope.SessionID) == "" {
+		scope.SessionID = c.scope.SessionID
+	}
+	if strings.TrimSpace(scope.ThreadID) == "" {
+		scope.ThreadID = c.scope.ThreadID
+	}
+	if strings.TrimSpace(scope.AgentID) == "" && c.scope.AgentID != "" {
+		scope.AgentID = c.scope.AgentID
+	}
+	scope.SessionID = strings.TrimSpace(scope.SessionID)
+	scope.ThreadID = strings.TrimSpace(scope.ThreadID)
+	scope.AgentID = strings.TrimSpace(scope.AgentID)
+	return scope
+}
+
+func (c *RuntimeInputCoordinator) validateItem(item RuntimeItem) error {
+	if item.Version != runtimeItemVersion {
+		return fmt.Errorf("runtime input coordinator: item %q has unsupported version %d", item.ID, item.Version)
+	}
+	switch item.Priority {
+	case RuntimePriorityNow, RuntimePriorityNext, RuntimePriorityLater:
+	default:
+		return fmt.Errorf("runtime input coordinator: item %q has invalid priority %q", item.ID, item.Priority)
+	}
+	if item.Scope.SessionID == "" || item.Scope.SessionID != c.scope.SessionID {
+		return fmt.Errorf("runtime input coordinator: item %q has invalid session scope", item.ID)
+	}
+	if item.Scope.ThreadID != c.scope.ThreadID {
+		return fmt.Errorf("runtime input coordinator: item %q has invalid thread scope", item.ID)
+	}
+	if item.Scope.AgentID != c.scope.AgentID {
+		return fmt.Errorf("runtime input coordinator: item %q has invalid Agent scope", item.ID)
+	}
+	payloadCount := 0
+	if item.UserPrompt != nil {
+		payloadCount++
+	}
+	if item.AgentMessage != nil {
+		payloadCount++
+	}
+	if item.AgentNotification != nil {
+		payloadCount++
+	}
+	if item.AsyncRewake != nil {
+		payloadCount++
+	}
+	if item.Stop != nil {
+		payloadCount++
+	}
+	if payloadCount != 1 {
+		return fmt.Errorf("runtime input coordinator: item %q must contain exactly one payload", item.ID)
+	}
+	switch item.Kind {
+	case RuntimeItemUserPrompt, RuntimeItemSteering:
+		if item.UserPrompt == nil || strings.TrimSpace(item.UserPrompt.Prompt) == "" {
+			return fmt.Errorf("runtime input coordinator: item %q has no user prompt", item.ID)
+		}
+	case RuntimeItemAgentMessage:
+		if item.AgentMessage == nil || strings.TrimSpace(item.AgentMessage.Content) == "" {
+			return fmt.Errorf("runtime input coordinator: item %q has no Agent message", item.ID)
+		}
+	case RuntimeItemAgentNotification:
+		if item.AgentNotification == nil ||
+			strings.TrimSpace(item.AgentNotification.AgentID) == "" ||
+			strings.TrimSpace(item.AgentNotification.Message) == "" {
+			return fmt.Errorf("runtime input coordinator: item %q has invalid Agent notification", item.ID)
+		}
+	case RuntimeItemAsyncRewake:
+		if item.AsyncRewake == nil ||
+			strings.TrimSpace(item.AsyncRewake.HookID) == "" ||
+			strings.TrimSpace(item.AsyncRewake.ModelPrompt) == "" {
+			return fmt.Errorf("runtime input coordinator: item %q has invalid async rewake", item.ID)
+		}
+	case RuntimeItemStop:
+		if item.Stop == nil {
+			return fmt.Errorf("runtime input coordinator: item %q has no stop payload", item.ID)
+		}
+		switch item.Stop.Mode {
+		case RuntimeStopGraceful, RuntimeStopImmediate:
+		default:
+			return fmt.Errorf("runtime input coordinator: item %q has invalid stop mode", item.ID)
+		}
+	default:
+		return fmt.Errorf("runtime input coordinator: item %q has invalid kind %q", item.ID, item.Kind)
+	}
+	return nil
+}
+
+func (c *RuntimeInputCoordinator) persistLocked(
+	items []RuntimeItem,
+	nextSequence uint64,
+	revision uint64,
+) error {
+	if c.path == "" {
+		return nil
+	}
+	envelope := runtimeInputEnvelope{
+		Version:      runtimeInputEnvelopeVersion,
+		Revision:     revision,
+		NextSequence: nextSequence,
+		Items:        cloneRuntimeItems(items),
+	}
+	data, err := json.MarshalIndent(envelope, "", "  ")
+	if err != nil {
+		return fmt.Errorf("runtime input coordinator: marshal ledger: %w", err)
+	}
+	dir := filepath.Dir(c.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("runtime input coordinator: create ledger directory: %w", err)
+	}
+	file, err := os.CreateTemp(dir, "."+filepath.Base(c.path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("runtime input coordinator: create ledger temp file: %w", err)
+	}
+	tempPath := file.Name()
+	removeTemp := true
+	defer func() {
+		_ = file.Close()
+		if removeTemp {
+			_ = os.Remove(tempPath)
+		}
+	}()
+	if err := file.Chmod(0o600); err != nil {
+		return fmt.Errorf("runtime input coordinator: protect ledger temp file: %w", err)
+	}
+	if _, err := file.Write(data); err != nil {
+		return fmt.Errorf("runtime input coordinator: write ledger temp file: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		return fmt.Errorf("runtime input coordinator: sync ledger temp file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("runtime input coordinator: close ledger temp file: %w", err)
+	}
+	if err := os.Rename(tempPath, c.path); err != nil {
+		return fmt.Errorf("runtime input coordinator: replace ledger: %w", err)
+	}
+	removeTemp = false
+	if directory, openErr := os.Open(dir); openErr == nil {
+		_ = directory.Sync()
+		_ = directory.Close()
+	}
+	return nil
+}
+
+func (c *RuntimeInputCoordinator) signal() {
+	select {
+	case c.notify <- struct{}{}:
+	default:
+	}
+}
+
+func loadRuntimeInputEnvelope(path string) (runtimeInputEnvelope, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			return runtimeInputEnvelope{Version: runtimeInputEnvelopeVersion}, nil
+		}
+		return runtimeInputEnvelope{}, fmt.Errorf("runtime input coordinator: read ledger: %w", err)
+	}
+	var envelope runtimeInputEnvelope
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return runtimeInputEnvelope{}, fmt.Errorf("runtime input coordinator: decode ledger: %w", err)
+	}
+	if envelope.Version != runtimeInputEnvelopeVersion {
+		return runtimeInputEnvelope{}, fmt.Errorf(
+			"runtime input coordinator: unsupported ledger version %d",
+			envelope.Version,
+		)
+	}
+	return envelope, nil
+}
+
+func runtimePriorityOrdinal(priority RuntimeInputPriority) int {
+	switch priority {
+	case RuntimePriorityNow:
+		return 0
+	case RuntimePriorityNext:
+		return 1
+	case RuntimePriorityLater:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func normalizedRuntimePriority(priority RuntimeInputPriority) RuntimeInputPriority {
+	if priority == "" {
+		return RuntimePriorityNext
+	}
+	return priority
+}
+
+func runtimeScopesEqual(left, right RuntimeInputScope) bool {
+	return left.SessionID == right.SessionID &&
+		left.ThreadID == right.ThreadID &&
+		left.AgentID == right.AgentID
+}
+
+func runtimeItemByID(items []RuntimeItem, id string) (RuntimeItem, bool) {
+	for _, item := range items {
+		if item.ID == id {
+			return item, true
+		}
+	}
+	return RuntimeItem{}, false
+}
+
+func runtimeItemsEqual(left, right RuntimeItem) bool {
+	leftBytes, leftErr := json.Marshal(left)
+	rightBytes, rightErr := json.Marshal(right)
+	return leftErr == nil && rightErr == nil && bytes.Equal(leftBytes, rightBytes)
+}
+
+func cloneRuntimeItems(items []RuntimeItem) []RuntimeItem {
+	cloned := make([]RuntimeItem, 0, len(items))
+	for _, item := range items {
+		cloned = append(cloned, cloneRuntimeItem(item))
+	}
+	return cloned
+}
+
+func cloneRuntimeItem(item RuntimeItem) RuntimeItem {
+	cloned := item
+	if item.UserPrompt != nil {
+		payload := *item.UserPrompt
+		payload.Images = append([]UserImage(nil), item.UserPrompt.Images...)
+		cloned.UserPrompt = &payload
+	}
+	if item.AgentMessage != nil {
+		payload := *item.AgentMessage
+		cloned.AgentMessage = &payload
+	}
+	if item.AgentNotification != nil {
+		payload := *item.AgentNotification
+		cloned.AgentNotification = &payload
+	}
+	if item.AsyncRewake != nil {
+		payload := *item.AsyncRewake
+		cloned.AsyncRewake = &payload
+	}
+	if item.Stop != nil {
+		payload := *item.Stop
+		cloned.Stop = &payload
+	}
+	return cloned
+}
+
+func runtimeItemIDsFromMessages(messages []*schema.Message) map[string]struct{} {
+	ids := make(map[string]struct{})
+	for _, message := range messages {
+		if message == nil || message.Extra == nil {
+			continue
+		}
+		for _, key := range []string{"runtime_item_id", "command_uuid"} {
+			if id, ok := message.Extra[key].(string); ok && strings.TrimSpace(id) != "" {
+				ids[strings.TrimSpace(id)] = struct{}{}
+			}
+		}
+	}
+	return ids
+}
+
+func runtimeItemIDsFromLoadedTranscript(
+	loaded *transcript.LoadResult,
+) map[string]struct{} {
+	if loaded == nil {
+		return nil
+	}
+	return runtimeItemIDsFromMessages(loaded.Messages)
+}
+
+func runtimeItemPrompt(item RuntimeItem) string {
+	switch item.Kind {
+	case RuntimeItemUserPrompt, RuntimeItemSteering:
+		if item.UserPrompt != nil {
+			return item.UserPrompt.Prompt
+		}
+	case RuntimeItemAgentMessage:
+		if item.AgentMessage != nil {
+			return item.AgentMessage.Content
+		}
+	case RuntimeItemAgentNotification:
+		if item.AgentNotification != nil {
+			return item.AgentNotification.Message
+		}
+	case RuntimeItemAsyncRewake:
+		if item.AsyncRewake != nil {
+			return item.AsyncRewake.ModelPrompt
+		}
+	}
+	return ""
+}
+
+func runtimeItemMetadata(item RuntimeItem) map[string]any {
+	extra := map[string]any{
+		"runtime_item_id":       item.ID,
+		"runtime_item_kind":     string(item.Kind),
+		"runtime_item_priority": string(item.Priority),
+		"command_uuid":          item.ID,
+		"command_priority":      string(item.Priority),
+		"is_meta":               item.IsMeta,
+	}
+	switch item.Kind {
+	case RuntimeItemUserPrompt, RuntimeItemSteering, RuntimeItemAgentMessage:
+		extra["command_mode"] = "prompt"
+	case RuntimeItemAgentNotification:
+		extra["command_mode"] = "task-notification"
+	case RuntimeItemAsyncRewake:
+		extra["command_mode"] = "async-rewake"
+	}
+	if item.Origin != "" {
+		extra["command_origin"] = item.Origin
+	}
+	if item.Provenance != "" {
+		extra["command_provenance"] = item.Provenance
+	}
+	if item.Scope.AgentID != "" {
+		extra["command_agent_id"] = item.Scope.AgentID
+	}
+	if item.AgentMessage != nil {
+		extra["payload_from"] = item.AgentMessage.From
+		extra["payload_to"] = item.AgentMessage.To
+	}
+	if item.AgentNotification != nil {
+		extra["attachment_kind"] = "queued_command"
+		extra["task_notification_status"] = item.AgentNotification.Status
+		extra["task_notification_agent_id"] = item.AgentNotification.AgentID
+		extra["task_notification_tool_use_id"] = item.AgentNotification.ToolUseID
+		extra["task_notification_description"] = item.AgentNotification.Description
+		extra["task_notification_output_file"] = item.AgentNotification.OutputFile
+	}
+	if item.AsyncRewake != nil {
+		extra["attachment_kind"] = "async_hook_response"
+		extra["hook_id"] = item.AsyncRewake.HookID
+		extra["hook_event"] = item.AsyncRewake.Event
+		extra["hook_name"] = item.AsyncRewake.HookName
+		extra["tool_name"] = item.AsyncRewake.ToolName
+		extra["hook_outcome"] = item.AsyncRewake.Outcome
+		extra["hook_exit_code"] = item.AsyncRewake.ExitCode
+		extra["async_rewake"] = true
+	}
+	if _, ok := extra["attachment_kind"]; !ok {
+		extra["attachment_kind"] = "queued_command"
+	}
+	return extra
+}
+
+func runtimeItemToAttachmentMessage(item RuntimeItem) *schema.Message {
+	var images []UserImage
+	if item.UserPrompt != nil {
+		images = item.UserPrompt.Images
+	}
+	return newUserMessage(runtimeItemPrompt(item), runtimeItemMetadata(item), images)
+}

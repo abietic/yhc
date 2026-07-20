@@ -11,7 +11,6 @@ import (
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
-	"github.com/abietic/yhc/engine/queue"
 	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/engine/storage"
 	"github.com/abietic/yhc/engine/transcript"
@@ -86,6 +85,10 @@ type AgentPauseCheckpointFn func(
 	emit func(AgentLifecycleEvent),
 ) (bool, error)
 
+// RuntimeItemCollector transfers pending external outbox records into the
+// session coordinator and acknowledges the source only after durable enqueue.
+type RuntimeItemCollector func(context.Context) error
+
 // QueryParams holds immutable parameters for a single query() call.
 // Mirrors query.ts:181-199.
 type QueryParams struct {
@@ -108,7 +111,8 @@ type QueryParams struct {
 	ChatModel                model.BaseChatModel
 	SummaryModel             model.BaseChatModel // small/fast model for tool use summaries (e.g. Haiku)
 	EmitToolUseSummaries     bool                // feature gate for tool use summary generation
-	QueueManager             *queue.Manager      // external queue for inter-turn command injection
+	InputCoordinator         *RuntimeInputCoordinator
+	CollectRuntimeItems      RuntimeItemCollector
 	ToolRegistry             *tools.Registry
 	ToolExecutor             ToolExecutor
 	TransitionPermissionMode PermissionModeTransition
@@ -117,18 +121,10 @@ type QueryParams struct {
 	ResultStorage            *storage.ResultStorage
 	MemoryStore              *compact.MemoryStore // session memory for prefetch injection
 	SkillRegistry            *skills.SkillRegistry
-	// AgentPendingMessageDrainer drains SendMessage payloads queued on a running
-	// local/background agent. Query injects them at tool-round boundaries as
-	// queued_command attachments, matching the reference LocalAgentTask handoff.
-	AgentPendingMessageDrainer func(agentID string) []tools.MessagePayload
 	// AgentPauseCheckpoint acknowledges a requested pause before the next model
 	// request, then waits for resume or cancellation. It is never invoked in the
 	// middle of model streaming or tool execution.
 	AgentPauseCheckpoint AgentPauseCheckpointFn
-	// AgentNotificationDrainer drains terminal local/background agent notifications.
-	// Query injects them on the main thread as task-notification queued_command
-	// attachments so terminal task results re-enter the coordinator/model loop.
-	AgentNotificationDrainer func() []tools.AgentNotification
 	// AgentProgressDrainer drains non-terminal local/background agent progress
 	// snapshots. Query emits these as SDK-shaped task_progress events without
 	// consuming terminal task-notification delivery.

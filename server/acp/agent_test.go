@@ -828,6 +828,66 @@ func TestACP_Cancel(t *testing.T) {
 	}
 }
 
+func TestACPIdleAndLateCancelDoNotStopNextPrompt(t *testing.T) {
+	mockModel := &mockChatModel{responses: []*schema.Message{
+		{Role: schema.Assistant, Content: "first"},
+		{Role: schema.Assistant, Content: "second"},
+	}}
+	conn, _, agent := setupTestACPWithAgent(t, mockModel)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{
+		Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertNoPendingStop := func(stage string) {
+		t.Helper()
+		agent.mu.Lock()
+		active := agent.sessions[session.SessionId]
+		agent.mu.Unlock()
+		if active == nil {
+			t.Fatalf("%s: session is unavailable", stage)
+		}
+		if items := active.Engine.RuntimeItems(); len(items) != 0 {
+			t.Fatalf("%s: idle cancel left runtime items: %#v", stage, items)
+		}
+	}
+
+	if err := conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: session.SessionId}); err != nil {
+		t.Fatalf("idle Cancel: %v", err)
+	}
+	assertNoPendingStop("before first prompt")
+	if _, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: session.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("first prompt")},
+	}); err != nil {
+		t.Fatalf("first Prompt: %v", err)
+	}
+
+	if err := conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: session.SessionId}); err != nil {
+		t.Fatalf("late Cancel: %v", err)
+	}
+	assertNoPendingStop("between prompts")
+	if _, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: session.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("second prompt")},
+	}); err != nil {
+		t.Fatalf("second Prompt: %v", err)
+	}
+	if calls := mockModel.CallCount(); calls != 2 {
+		t.Fatalf("model calls = %d, want 2", calls)
+	}
+}
+
 func TestACP_EmptyPrompt(t *testing.T) {
 	mockModel := &mockChatModel{
 		responses: []*schema.Message{
@@ -1409,7 +1469,7 @@ func TestACPHookStatusExtensionEvents(t *testing.T) {
 	}
 }
 
-func TestACPAsyncRewakeCompletesAfterPromptAndStartsHiddenTurn(t *testing.T) {
+func TestACPAsyncRewakeWaitsForNextInboundPrompt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell hook assertion requires a POSIX shell")
 	}
@@ -1439,14 +1499,31 @@ func TestACPAsyncRewakeCompletesAfterPromptAndStartsHiddenTurn(t *testing.T) {
 		t.Fatalf("release hook: %v", err)
 	}
 	deadline := time.Now().Add(4 * time.Second)
-	for model.RewakeCalls() < 1 && time.Now().Before(deadline) {
+	pending := false
+	for !pending && time.Now().Before(deadline) {
+		agent.mu.Lock()
+		active := agent.sessions[session.SessionId]
+		agent.mu.Unlock()
+		pending = active != nil && len(active.Engine.RuntimeItems()) > 0
 		time.Sleep(10 * time.Millisecond)
 	}
+	if !pending {
+		t.Fatal("async rewake was not durably queued")
+	}
+	if calls := model.RewakeCalls(); calls != 0 {
+		t.Fatalf("ACP fabricated a hidden rewake turn: calls=%d", calls)
+	}
+	if _, err := clientConn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: session.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("continue")},
+	}); err != nil {
+		t.Fatalf("next Prompt: %v", err)
+	}
 	if calls := model.RewakeCalls(); calls != 1 {
-		t.Fatalf("rewake model calls after async completion = %d, want 1", calls)
+		t.Fatalf("rewake model calls at next inbound boundary = %d, want 1", calls)
 	}
 
-	wanted := map[string]bool{"hook_failed": false, "hook_rewake": false}
+	wanted := map[string]bool{"hook_failed": false}
 	for _, extension := range client.getExtensions() {
 		if extension.Method != "_session/status" {
 			continue
