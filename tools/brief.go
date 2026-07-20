@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -27,11 +28,16 @@ func BriefTool() ToolImpl {
 		IsConcurrencySafe: func(input map[string]any) bool {
 			return true
 		},
-		Execute: executeBrief,
+		Execute:    executeBrief,
+		ExecuteCtx: executeBriefAt,
 	}
 }
 
 func executeBrief(input string) (string, error) {
+	return executeBriefAt(context.Background(), input)
+}
+
+func executeBriefAt(ctx context.Context, input string) (string, error) {
 	var params struct {
 		Content     string   `json:"content"`
 		Attachments []string `json:"attachments"`
@@ -47,7 +53,12 @@ func executeBrief(input string) (string, error) {
 	b.WriteString(params.Content)
 
 	for _, filePath := range params.Attachments {
-		data, err := os.ReadFile(filePath)
+		resolved, resolveErr := resolveExecutionPath(ctx, filePath)
+		if resolveErr != nil {
+			fmt.Fprintf(&b, "\n\n--- %s ---\n[Error resolving file: %v]", filePath, resolveErr)
+			continue
+		}
+		data, err := os.ReadFile(resolved)
 		if err != nil {
 			fmt.Fprintf(&b, "\n\n--- %s ---\n[Error reading file: %v]", filePath, err)
 			continue

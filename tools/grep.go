@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,7 +46,7 @@ const (
 )
 
 func GrepTool() ToolImpl {
-	return ToolImpl{
+	impl := ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "Grep",
 			Desc: `A powerful search tool built on ripgrep.
@@ -287,6 +288,14 @@ Usage:
 			return result, nil
 		},
 	}
+	impl.ExecuteCtx = func(ctx context.Context, input string) (string, error) {
+		rewritten, err := rewriteExecutionPathInput(ctx, input, "path", true)
+		if err != nil {
+			return "", fmt.Errorf("grep: %w", err)
+		}
+		return impl.Execute(rewritten)
+	}
+	return impl
 }
 
 func formatGrepNoMatches(mode string) string {

@@ -9,6 +9,13 @@ import (
 
 const RecordVersion = 1
 
+type SourceMode string
+
+const (
+	SourceRequireClean SourceMode = "require_clean"
+	SourceIgnoreDirty  SourceMode = "ignore_dirty"
+)
+
 type State string
 
 const (
@@ -72,13 +79,24 @@ func (o Owner) Equal(other Owner) bool {
 	return o == other
 }
 
-// DirtyReport is intentionally bounded in P18.0. P18.1 will populate
-// changed-file and patch handoff details without changing the record envelope.
+// DirtyReport is a bounded, durable handoff. Patch may omit ignored or
+// untracked content; PatchTruncated makes that loss explicit.
 type DirtyReport struct {
-	Dirty        bool     `json:"dirty"`
-	NewCommits   int      `json:"new_commits,omitempty"`
-	ChangedFiles []string `json:"changed_files,omitempty"`
-	Truncated    bool     `json:"truncated,omitempty"`
+	Dirty          bool     `json:"dirty"`
+	NewCommits     int      `json:"new_commits,omitempty"`
+	ChangedFiles   []string `json:"changed_files,omitempty"`
+	Truncated      bool     `json:"truncated,omitempty"`
+	Patch          string   `json:"patch,omitempty"`
+	PatchTruncated bool     `json:"patch_truncated,omitempty"`
+}
+
+func CloneDirtyReport(report *DirtyReport) *DirtyReport {
+	if report == nil {
+		return nil
+	}
+	clone := *report
+	clone.ChangedFiles = append([]string(nil), report.ChangedFiles...)
+	return &clone
 }
 
 // Record is the versioned durable authority for one managed worktree.
@@ -181,7 +199,8 @@ type Transition struct {
 }
 
 type CreateRequest struct {
-	Owner     Owner
-	SourceDir string
-	BaseRef   string
+	Owner      Owner
+	SourceDir  string
+	BaseRef    string
+	SourceMode SourceMode
 }

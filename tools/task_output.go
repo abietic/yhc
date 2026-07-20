@@ -248,6 +248,13 @@ func formatAgentOutputWithStatus(agent *RunningAgent, retrievalStatus string) st
 	if agent.Error != nil {
 		fmt.Fprintf(&sb, "\n\n<error>%s</error>", agent.Error.Error())
 	}
+	if details := formatAgentWorktreeDetails(agent.Worktree); details != "" {
+		fmt.Fprintf(
+			&sb,
+			"\n\n<worktree_handoff>\n%s\n</worktree_handoff>",
+			details,
+		)
+	}
 
 	return sb.String()
 }

@@ -106,6 +106,43 @@ Run {{mode}} checks for {{target}} and {{extra}}.
 	}
 }
 
+func TestSkillRegistryForProjectDirectoryReplacesOnlyProjectGeneration(t *testing.T) {
+	registry := NewSkillRegistry()
+	registry.Register(&Skill{
+		Name:    "project-skill",
+		Content: "dirty parent content",
+		Source:  "project",
+	})
+	registry.Register(&Skill{
+		Name:    "runtime-skill",
+		Content: "runtime content",
+		Source:  "runtime",
+	})
+	worktree := t.TempDir()
+	writeSkill(
+		t,
+		filepath.Join(worktree, ".claude", "skills", "project.md"),
+		"---\nname: project-skill\n---\ncommitted worktree content\n",
+	)
+
+	scoped, err := registry.ForProjectDirectory(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, ok := scoped.Get("project-skill")
+	if !ok || !strings.Contains(project.Content, "committed worktree content") {
+		t.Fatalf("project skill = %#v", project)
+	}
+	runtimeSkill, ok := scoped.Get("runtime-skill")
+	if !ok || runtimeSkill.Content != "runtime content" {
+		t.Fatalf("runtime skill = %#v", runtimeSkill)
+	}
+	original, _ := registry.Get("project-skill")
+	if original.Content != "dirty parent content" {
+		t.Fatalf("source registry mutated: %#v", original)
+	}
+}
+
 func TestRegisterAndLoadDefaultSkillsPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")

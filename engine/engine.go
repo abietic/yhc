@@ -47,6 +47,7 @@ type QueryEngine struct {
 	toolRegistry                 *tools.Registry
 	transcript                   *transcript.Recorder
 	transcriptCheckpointRequired bool
+	initialTurnTranscriptStored  bool
 	permissionDenials            []permission.Denial
 	denialTracking               *permission.DenialTrackingState
 	wrappedCanUseTool            CanUseToolFn
@@ -87,8 +88,10 @@ type QueryEngine struct {
 	memoryStore                  *compact.MemoryStore
 	agentRunner                  *tools.AgentRunner
 	taskManager                  *tools.TaskManager
+	shellManager                 *tools.ShellManager
 	mcpManager                   *tools.MCPToolManager
 	ownsAgentRunner              bool
+	ownsShellManager             bool
 	ownsMCPManager               bool
 	webFetchModel                model.BaseChatModel
 	subagentExecutor             *SubAgentExecutor
@@ -107,59 +110,61 @@ type QueryEngine struct {
 
 // QueryEngineConfig holds configuration for the QueryEngine.
 type QueryEngineConfig struct {
-	SessionID                 string
-	ThreadID                  string
-	ParentSessionID           string
-	ParentThreadID            string
-	ParentAgentID             string
-	ParentToolUseID           string
-	TranscriptDir             string
-	SessionCatalogPath        string
-	CWD                       string
-	MemoryProjectRoot         string // stable root shared by parent and child engines
-	EnablePersistentMemory    bool
-	Tools                     []*schema.ToolInfo
-	ToolRegistry              *tools.Registry
-	ToolSelection             *tools.ToolSelection
-	SimpleTools               bool
-	ChatModel                 model.BaseChatModel
-	CustomSystemPrompt        string
-	AppendSystemPrompt        string
-	Model                     string
-	FallbackModel             string
-	MaxTurns                  int
-	MaxBudgetUSD              float64
-	TaskBudget                *TaskBudget
-	TokenBudgetTracker        *budget.TokenBudget
-	JSONSchema                map[string]any
-	Clock                     func() time.Time
-	CanUseTool                CanUseToolFn
-	PermissionPrompt          PermissionPromptFn
-	PermissionRegistry        *PermissionCoordinatorRegistry
-	PermissionProjectRoot     string
-	RootSessionID             string
-	ApprovalTracker           *permission.ApprovalTracker
-	RepeatedToolCallPrompt    RepeatedToolCallPromptFn
-	PermissionMode            permission.Mode
-	HookExecutor              *hooks.Executor
-	SummaryModel              model.BaseChatModel         // small/fast model for tool use summaries
-	SubagentModel             model.BaseChatModel         // smaller model for read-only sub-agents (explore, plan)
-	EmitToolUseSummaries      bool                        // feature gate for tool use summary generation
-	NotifyManager             *notify.NotificationManager // notification dispatcher
-	SkillRegistry             *skills.SkillRegistry
-	AgentRunner               *tools.AgentRunner
-	TaskManager               *tools.TaskManager
-	MCPManager                *tools.MCPToolManager
-	WebFetchModel             model.BaseChatModel
-	FileStateCache            *FileStateCache
-	AgentID                   string // non-empty when this engine is running a local/background sub-agent
-	RuntimeState              *RuntimeStateStore
-	AdditionalDirs            []string // extra working directories added via /add-dir
-	PluginDirs                []string // explicit plugin roots; defaults to user and project plugin directories
-	WorktreePath              string
-	WorktreeBranch            string
-	EnableLongSessionServices bool // interactive main-thread memory, extraction, and auto-dream
-	CommandEntrypoint         commands.Entrypoint
+	SessionID                   string
+	ThreadID                    string
+	ParentSessionID             string
+	ParentThreadID              string
+	ParentAgentID               string
+	ParentToolUseID             string
+	TranscriptDir               string
+	InitialTurnTranscriptStored bool // AgentRunner durably stored the first child turn before executor entry.
+	SessionCatalogPath          string
+	CWD                         string
+	MemoryProjectRoot           string // stable root shared by parent and child engines
+	EnablePersistentMemory      bool
+	Tools                       []*schema.ToolInfo
+	ToolRegistry                *tools.Registry
+	ToolSelection               *tools.ToolSelection
+	SimpleTools                 bool
+	ChatModel                   model.BaseChatModel
+	CustomSystemPrompt          string
+	AppendSystemPrompt          string
+	Model                       string
+	FallbackModel               string
+	MaxTurns                    int
+	MaxBudgetUSD                float64
+	TaskBudget                  *TaskBudget
+	TokenBudgetTracker          *budget.TokenBudget
+	JSONSchema                  map[string]any
+	Clock                       func() time.Time
+	CanUseTool                  CanUseToolFn
+	PermissionPrompt            PermissionPromptFn
+	PermissionRegistry          *PermissionCoordinatorRegistry
+	PermissionProjectRoot       string
+	RootSessionID               string
+	ApprovalTracker             *permission.ApprovalTracker
+	RepeatedToolCallPrompt      RepeatedToolCallPromptFn
+	PermissionMode              permission.Mode
+	HookExecutor                *hooks.Executor
+	SummaryModel                model.BaseChatModel         // small/fast model for tool use summaries
+	SubagentModel               model.BaseChatModel         // smaller model for read-only sub-agents (explore, plan)
+	EmitToolUseSummaries        bool                        // feature gate for tool use summary generation
+	NotifyManager               *notify.NotificationManager // notification dispatcher
+	SkillRegistry               *skills.SkillRegistry
+	AgentRunner                 *tools.AgentRunner
+	TaskManager                 *tools.TaskManager
+	ShellManager                *tools.ShellManager
+	MCPManager                  *tools.MCPToolManager
+	WebFetchModel               model.BaseChatModel
+	FileStateCache              *FileStateCache
+	AgentID                     string // non-empty when this engine is running a local/background sub-agent
+	RuntimeState                *RuntimeStateStore
+	AdditionalDirs              []string // extra working directories added via /add-dir
+	PluginDirs                  []string // explicit plugin roots; defaults to user and project plugin directories
+	WorktreePath                string
+	WorktreeBranch              string
+	EnableLongSessionServices   bool // interactive main-thread memory, extraction, and auto-dream
+	CommandEntrypoint           commands.Entrypoint
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -239,6 +244,11 @@ func newQueryEngine(
 	if taskManager == nil {
 		taskManager = tools.NewTaskManager()
 	}
+	shellManager := config.ShellManager
+	ownsShellManager := shellManager == nil
+	if shellManager == nil {
+		shellManager = tools.NewShellManager()
+	}
 	mcpManager := config.MCPManager
 	ownsMCPManager := mcpManager == nil
 	if mcpManager == nil {
@@ -248,39 +258,42 @@ func newQueryEngine(
 		mcpManager = tools.NewMCPToolManager()
 	}
 	eng := &QueryEngine{
-		config:                  config,
-		messages:                make([]*schema.Message, 0),
-		totalUsage:              &schema.TokenUsage{},
-		toolRegistry:            config.ToolRegistry,
-		transcript:              transcript.NewRecorder(config.SessionID, config.TranscriptDir),
-		permissionDenials:       make([]permission.Denial, 0),
-		denialTracking:          permission.NewDenialTrackingState(),
-		contentReplacementState: NewContentReplacementState(),
-		fileStateCache:          fileStateCache,
-		skillRegistry:           config.SkillRegistry,
-		approvalTracker:         approvalTracker,
-		permissionRegistry:      permissionRegistry,
-		permissionEngineID:      generateUUID(),
-		permissionRootSessionID: config.RootSessionID,
-		planState:               initialPlanState(config),
-		resultStorage:           storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
-		appStateTasks:           NewAppStateTaskStore(),
-		runtimeState:            runtimeState,
-		runtimeSequences:        make(map[string]uint64),
-		sessionState:            session.NewStateMachine(),
-		activityTracker:         session.NewActivityTracker(),
-		memoryStore:             memoryStore,
-		agentRunner:             agentRunner,
-		taskManager:             taskManager,
-		mcpManager:              mcpManager,
-		ownsAgentRunner:         ownsAgentRunner,
-		ownsMCPManager:          ownsMCPManager,
-		sessionStartedAt:        clock().UTC(),
-		sessionGitBranch:        detectSessionGitBranch(config.CWD),
-		sessionStatus:           "idle",
-		queryKernelSelection:    legacySessionQueryKernelSelection(queryKernelCanaryOff, "canary_disabled"),
-		asyncHookEvents:         make(chan QueryEvent, 64),
-		asyncHookDone:           make(chan struct{}),
+		config:                      config,
+		messages:                    make([]*schema.Message, 0),
+		totalUsage:                  &schema.TokenUsage{},
+		toolRegistry:                config.ToolRegistry,
+		transcript:                  transcript.NewRecorder(config.SessionID, config.TranscriptDir),
+		initialTurnTranscriptStored: config.InitialTurnTranscriptStored,
+		permissionDenials:           make([]permission.Denial, 0),
+		denialTracking:              permission.NewDenialTrackingState(),
+		contentReplacementState:     NewContentReplacementState(),
+		fileStateCache:              fileStateCache,
+		skillRegistry:               config.SkillRegistry,
+		approvalTracker:             approvalTracker,
+		permissionRegistry:          permissionRegistry,
+		permissionEngineID:          generateUUID(),
+		permissionRootSessionID:     config.RootSessionID,
+		planState:                   initialPlanState(config),
+		resultStorage:               storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
+		appStateTasks:               NewAppStateTaskStore(),
+		runtimeState:                runtimeState,
+		runtimeSequences:            make(map[string]uint64),
+		sessionState:                session.NewStateMachine(),
+		activityTracker:             session.NewActivityTracker(),
+		memoryStore:                 memoryStore,
+		agentRunner:                 agentRunner,
+		taskManager:                 taskManager,
+		shellManager:                shellManager,
+		mcpManager:                  mcpManager,
+		ownsAgentRunner:             ownsAgentRunner,
+		ownsShellManager:            ownsShellManager,
+		ownsMCPManager:              ownsMCPManager,
+		sessionStartedAt:            clock().UTC(),
+		sessionGitBranch:            detectSessionGitBranch(config.CWD),
+		sessionStatus:               "idle",
+		queryKernelSelection:        legacySessionQueryKernelSelection(queryKernelCanaryOff, "canary_disabled"),
+		asyncHookEvents:             make(chan QueryEvent, 64),
+		asyncHookDone:               make(chan struct{}),
 	}
 	eng.sessionService = &SessionService{engine: eng}
 	eng.worktreeLifecycle = worktree.NewService(worktree.ServiceConfig{
@@ -415,6 +428,7 @@ func newQueryEngine(
 		subExec.MCPManager = eng.mcpManager
 		subExec.SkillRegistry = eng.skillRegistry
 		subExec.WebFetchModel = eng.webFetchModel
+		subExec.WorktreeService = eng.worktreeLifecycle
 		subExec.ParentFileState = eng.fileStateCache
 		_ = subExec.InitializeAgentMemorySnapshots()
 		if config.SubagentModel != nil {
@@ -866,11 +880,20 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		persistedMessageCount := len(baseMessages) - len(turnMessages)
 		e.mu.Lock()
 		transcriptNeedsCheckpoint := e.transcriptCheckpointRequired
+		initialTurnTranscriptStored := e.initialTurnTranscriptStored
+		if !isGraphResume && initialTurnTranscriptStored {
+			e.initialTurnTranscriptStored = false
+		}
 		e.mu.Unlock()
 		var transcriptPersistenceErr error
 		if isGraphResume {
 			transcriptPersistenceErr = nil
 			persistedMessageCount = len(baseMessages)
+		} else if initialTurnTranscriptStored {
+			// AgentRunner already replaced the child transcript with resume
+			// history plus this first user turn before executor entry. Do not
+			// append the same prompt a second time.
+			transcriptPersistenceErr = nil
 		} else if transcriptNeedsCheckpoint {
 			transcriptPersistenceErr = e.recordTranscriptBoundary(
 				transcript.LifecycleCheckpoint,
@@ -1333,11 +1356,13 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	// Inject per-engine singletons into tool execution context.
 	ctx = tools.WithSessionID(ctx, e.config.SessionID)
 	ctx = tools.WithThreadID(ctx, e.config.ThreadID)
+	ctx = tools.WithExecutionCWD(ctx, e.config.CWD)
 	if e.config.AgentID != "" {
 		ctx = tools.WithAgentID(ctx, e.config.AgentID)
 	}
 	ctx = tools.WithAgentRunner(ctx, e.agentRunner)
 	ctx = tools.WithTaskManager(ctx, e.taskManager)
+	ctx = tools.WithShellManager(ctx, e.shellManager)
 	if e.subagentExecutor != nil {
 		ctx = tools.WithAgentExecutor(ctx, e.subagentExecutor)
 	}
@@ -1407,6 +1432,9 @@ func (e *QueryEngine) Close() {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = e.agentRunner.Shutdown(shutdownCtx)
 			cancel()
+		}
+		if e.ownsShellManager && e.shellManager != nil {
+			_ = e.shellManager.KillAll()
 		}
 		if e.ownsMCPManager && e.mcpManager != nil {
 			_ = e.mcpManager.DisconnectAll()
@@ -2880,6 +2908,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	)
 	resumed.Warnings = append(resumed.Warnings, planWarnings...)
 
+	if e.ownsShellManager && e.shellManager != nil {
+		_ = e.shellManager.KillAll()
+	}
 	e.mu.Lock()
 	e.messages = append([]*schema.Message(nil), resumed.Messages...)
 	e.transcriptCheckpointRequired = false

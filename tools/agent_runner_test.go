@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/worktree"
 )
 
 type fakeAgentExecutor struct {
@@ -20,6 +21,87 @@ type fakeAgentExecutor struct {
 
 func (f fakeAgentExecutor) ExecuteAgent(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
 	return f.onExecute(ctx, opts)
+}
+
+type fakeAgentWorktreeLifecycle struct {
+	mu sync.Mutex
+
+	createRecord  worktree.Record
+	createErr     error
+	removeRecord  worktree.Record
+	removeErr     error
+	createCalls   []worktree.CreateRequest
+	removeCalls   []string
+	removeOwners  []worktree.Owner
+	createEntered chan struct{}
+	createRelease <-chan struct{}
+}
+
+func (f *fakeAgentWorktreeLifecycle) Create(
+	ctx context.Context,
+	request worktree.CreateRequest,
+) (worktree.Record, error) {
+	f.mu.Lock()
+	f.createCalls = append(f.createCalls, request)
+	record := f.createRecord
+	err := f.createErr
+	entered := f.createEntered
+	release := f.createRelease
+	f.mu.Unlock()
+	if entered != nil {
+		entered <- struct{}{}
+	}
+	if release != nil {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return worktree.Record{}, ctx.Err()
+		}
+	}
+	record.Owner = request.Owner
+	return record, err
+}
+
+func (f *fakeAgentWorktreeLifecycle) Remove(
+	_ context.Context,
+	id string,
+	owner worktree.Owner,
+) (worktree.Record, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removeCalls = append(f.removeCalls, id)
+	f.removeOwners = append(f.removeOwners, owner)
+	return f.removeRecord, f.removeErr
+}
+
+type worktreeBoundExecutor struct {
+	fakeAgentExecutor
+	lifecycle *fakeAgentWorktreeLifecycle
+	sourceDir string
+}
+
+func (e worktreeBoundExecutor) AgentWorktreeLifecycle() AgentWorktreeLifecycle {
+	return e.lifecycle
+}
+
+func (e worktreeBoundExecutor) AgentWorktreeSourceDir() string {
+	return e.sourceDir
+}
+
+func readyAgentWorktreeRecord(id, path, branch string) worktree.Record {
+	return worktree.Record{
+		Version:            worktree.RecordVersion,
+		ID:                 id,
+		RepositoryIdentity: "/repo/.git",
+		RepoRoot:           "/repo",
+		Path:               path,
+		Branch:             branch,
+		BaseCommit:         "abc123",
+		State:              worktree.StateReady,
+		Revision:           2,
+		CreatedAt:          time.Unix(1, 0),
+		UpdatedAt:          time.Unix(1, 0),
+	}
 }
 
 func TestForegroundAndBackgroundAgentsPreserveUnlimitedMaxTurns(t *testing.T) {
@@ -271,32 +353,51 @@ func TestAgentRunnerMarksLifecycleCompletedOnSuccess(t *testing.T) {
 func TestAgentRunnerWorktreeIsolationSetsExecutorCWDAndCleansCleanWorktree(t *testing.T) {
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
-	git := &mockGitOperator{repoRoot: "/repo", headCommit: "abc123"}
-	runner.SetWorktreeManager(NewWorktreeManagerWithGit(git))
-
+	worktreePath := "/repo/.eino-agent/worktrees/v1/trees/worktree-1"
+	ready := readyAgentWorktreeRecord(
+		"worktree-1",
+		worktreePath,
+		"eino-agent/worktree/worktree-1",
+	)
+	removed := ready
+	removed.State = worktree.StateRemoved
+	lifecycle := &fakeAgentWorktreeLifecycle{
+		createRecord: ready,
+		removeRecord: removed,
+	}
 	var seen AgentExecOptions
-	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
-		seen = opts
-		return &AgentExecResult{Result: "done"}, nil
-	}})
+	runner.SetExecutor(worktreeBoundExecutor{
+		lifecycle: lifecycle,
+		sourceDir: "/repo/subdir",
+		fakeAgentExecutor: fakeAgentExecutor{
+			onExecute: func(
+				_ context.Context,
+				opts AgentExecOptions,
+			) (*AgentExecResult, error) {
+				seen = opts
+				return &AgentExecResult{Result: "done"}, nil
+			},
+		},
+	})
 
 	result, err := RunAgent(context.Background(), runner, AgentExecOptions{
 		Task:        "isolate",
 		Description: "Isolated worker",
 		Name:        "feature worker",
 		Isolation:   "worktree",
-		CWD:         "/repo/subdir",
 	})
 	if err != nil {
 		t.Fatalf("RunAgent returned error: %v", err)
 		return
 	}
-	if len(git.addCalls) != 1 {
-		t.Fatalf("expected one worktree add call, got %d", len(git.addCalls))
+	if len(lifecycle.createCalls) != 1 {
+		t.Fatalf("expected one worktree create call, got %d", len(lifecycle.createCalls))
 	}
-	worktreePath := filepath.Join("/repo", ".claude", "worktrees", "feature-worker")
-	if git.addCalls[0].WorktreePath != worktreePath || git.addCalls[0].Branch != "worktree-feature-worker" {
-		t.Fatalf("unexpected worktree add call: %#v", git.addCalls[0])
+	if lifecycle.createCalls[0].SourceDir != "/repo/subdir" {
+		t.Fatalf(
+			"worktree source = %q, want parent executor cwd",
+			lifecycle.createCalls[0].SourceDir,
+		)
 	}
 	if seen.CWD != worktreePath {
 		t.Fatalf("executor CWD = %q, want worktree %q", seen.CWD, worktreePath)
@@ -304,11 +405,12 @@ func TestAgentRunnerWorktreeIsolationSetsExecutorCWDAndCleansCleanWorktree(t *te
 	if result.WorktreePath != "" || result.WorktreeBranch != "" {
 		t.Fatalf("clean worktree should be cleaned and omitted from result, got %#v", result)
 	}
-	if len(git.removeCalls) != 1 || git.removeCalls[0] != worktreePath {
-		t.Fatalf("expected clean worktree removal, got %#v", git.removeCalls)
+	if result.Worktree == nil || result.Worktree.State != worktree.StateRemoved {
+		t.Fatalf("clean worktree result = %#v", result.Worktree)
 	}
-	if len(git.branchDelCalls) != 1 || git.branchDelCalls[0] != "worktree-feature-worker" {
-		t.Fatalf("expected worktree branch deletion, got %#v", git.branchDelCalls)
+	if len(lifecycle.removeCalls) != 1 ||
+		lifecycle.removeCalls[0] != "worktree-1" {
+		t.Fatalf("expected clean worktree removal, got %#v", lifecycle.removeCalls)
 	}
 	agent := onlyTrackedAgent(t, runner)
 	if agent.WorktreePath != "" || agent.WorktreeBranch != "" {
@@ -319,33 +421,59 @@ func TestAgentRunnerWorktreeIsolationSetsExecutorCWDAndCleansCleanWorktree(t *te
 func TestAgentRunnerWorktreeIsolationPreservesChangedWorktreeInResult(t *testing.T) {
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
-	git := &mockGitOperator{repoRoot: "/repo", headCommit: "abc123", statusOutput: "M file.go"}
-	runner.SetWorktreeManager(NewWorktreeManagerWithGit(git))
-
-	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
-		return &AgentExecResult{Result: "changed"}, nil
-	}})
+	wantPath := "/repo/.eino-agent/worktrees/v1/trees/worktree-2"
+	ready := readyAgentWorktreeRecord(
+		"worktree-2",
+		wantPath,
+		"eino-agent/worktree/worktree-2",
+	)
+	retained := ready
+	retained.State = worktree.StateRetained
+	retained.ResultDirtyReport = &worktree.DirtyReport{
+		Dirty:        true,
+		ChangedFiles: []string{"file.go"},
+		Patch:        "diff --git a/file.go b/file.go\n",
+	}
+	lifecycle := &fakeAgentWorktreeLifecycle{
+		createRecord: ready,
+		removeRecord: retained,
+		removeErr:    errors.New("worktree contains changes"),
+	}
+	runner.SetExecutor(worktreeBoundExecutor{
+		lifecycle: lifecycle,
+		sourceDir: "/repo",
+		fakeAgentExecutor: fakeAgentExecutor{
+			onExecute: func(
+				context.Context,
+				AgentExecOptions,
+			) (*AgentExecResult, error) {
+				return &AgentExecResult{Result: "changed"}, nil
+			},
+		},
+	})
 
 	result, err := RunAgent(context.Background(), runner, AgentExecOptions{
 		AgentID:     "agent-worktree",
 		Task:        "isolate",
 		Description: "Changed worker",
 		Isolation:   "worktree",
-		CWD:         "/repo",
 	})
 	if err != nil {
 		t.Fatalf("RunAgent returned error: %v", err)
 		return
 	}
-	wantPath := filepath.Join("/repo", ".claude", "worktrees", "Changed-worker")
-	if result.WorktreePath != wantPath || result.WorktreeBranch != "worktree-Changed-worker" {
+	if result.WorktreePath != wantPath ||
+		result.WorktreeBranch != "eino-agent/worktree/worktree-2" {
 		t.Fatalf("changed worktree should be returned, got path=%q branch=%q", result.WorktreePath, result.WorktreeBranch)
 	}
-	if len(git.removeCalls) != 0 || len(git.branchDelCalls) != 0 {
-		t.Fatalf("changed worktree should be kept, remove=%#v branchDelete=%#v", git.removeCalls, git.branchDelCalls)
+	if result.Worktree == nil ||
+		result.Worktree.State != worktree.StateRetained ||
+		len(result.Worktree.ResultDirtyReport.ChangedFiles) != 1 {
+		t.Fatalf("retained handoff = %#v", result.Worktree)
 	}
 	agent := onlyTrackedAgent(t, runner)
-	if agent.WorktreePath != wantPath || agent.WorktreeBranch != "worktree-Changed-worker" {
+	if agent.WorktreePath != wantPath ||
+		agent.WorktreeBranch != "eino-agent/worktree/worktree-2" {
 		t.Fatalf("changed worktree should remain in lifecycle metadata: %#v", agent)
 	}
 }
@@ -353,31 +481,215 @@ func TestAgentRunnerWorktreeIsolationPreservesChangedWorktreeInResult(t *testing
 func TestAgentRunnerWorktreeIsolationCleansOnExecutorError(t *testing.T) {
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
-	git := &mockGitOperator{repoRoot: "/repo", headCommit: "abc123"}
-	runner.SetWorktreeManager(NewWorktreeManagerWithGit(git))
+	worktreePath := "/repo/.eino-agent/worktrees/v1/trees/worktree-3"
+	ready := readyAgentWorktreeRecord(
+		"worktree-3",
+		worktreePath,
+		"eino-agent/worktree/worktree-3",
+	)
+	removed := ready
+	removed.State = worktree.StateRemoved
+	lifecycle := &fakeAgentWorktreeLifecycle{
+		createRecord: ready,
+		removeRecord: removed,
+	}
 	executorErr := errors.New("boom")
-	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
-		return nil, executorErr
-	}})
+	runner.SetExecutor(worktreeBoundExecutor{
+		lifecycle: lifecycle,
+		sourceDir: "/repo",
+		fakeAgentExecutor: fakeAgentExecutor{
+			onExecute: func(
+				context.Context,
+				AgentExecOptions,
+			) (*AgentExecResult, error) {
+				return nil, executorErr
+			},
+		},
+	})
 
 	_, err := RunAgent(context.Background(), runner, AgentExecOptions{
 		Task:        "isolate",
 		Description: "Error worker",
 		Isolation:   "worktree",
-		CWD:         "/repo",
 	})
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("expected executor error, got %v", err)
 		return
 	}
-	worktreePath := filepath.Join("/repo", ".claude", "worktrees", "Error-worker")
-	if len(git.removeCalls) != 1 || git.removeCalls[0] != worktreePath {
-		t.Fatalf("failed clean worktree should be removed, got %#v", git.removeCalls)
+	if len(lifecycle.removeCalls) != 1 ||
+		lifecycle.removeCalls[0] != "worktree-3" {
+		t.Fatalf("failed clean worktree should be removed, got %#v", lifecycle.removeCalls)
 	}
 	agent := onlyTrackedAgent(t, runner)
 	if agent.WorktreePath != "" || agent.WorktreeBranch != "" {
 		t.Fatalf("clean failed worktree should not remain in lifecycle metadata: %#v", agent)
 	}
+}
+
+func TestAgentRunnerRejectsWorktreeIsolationWithExplicitCWDBeforeSideEffects(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	executed := false
+	lifecycle := &fakeAgentWorktreeLifecycle{}
+	runner.SetExecutor(worktreeBoundExecutor{
+		lifecycle: lifecycle,
+		sourceDir: "/repo",
+		fakeAgentExecutor: fakeAgentExecutor{
+			onExecute: func(
+				context.Context,
+				AgentExecOptions,
+			) (*AgentExecResult, error) {
+				executed = true
+				return &AgentExecResult{Result: "unexpected"}, nil
+			},
+		},
+	})
+
+	_, err := RunAgent(context.Background(), runner, AgentExecOptions{
+		Task:      "ambiguous",
+		Isolation: "worktree",
+		CWD:       "/other",
+	})
+	if err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+		t.Fatalf("ambiguous worktree error = %v", err)
+	}
+	if executed || len(lifecycle.createCalls) != 0 {
+		t.Fatalf(
+			"ambiguous worktree reached side effects: executed=%v creates=%d",
+			executed,
+			len(lifecycle.createCalls),
+		)
+	}
+}
+
+func TestAgentRunnerDoesNotHoldRunnerMutexAcrossWorktreeCreate(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	path := "/repo/.eino-agent/worktrees/v1/trees/slow-create"
+	ready := readyAgentWorktreeRecord(
+		"slow-create",
+		path,
+		"eino-agent/worktree/slow-create",
+	)
+	removed := ready
+	removed.State = worktree.StateRemoved
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	lifecycle := &fakeAgentWorktreeLifecycle{
+		createRecord:  ready,
+		removeRecord:  removed,
+		createEntered: entered,
+		createRelease: release,
+	}
+	runner.SetExecutor(worktreeBoundExecutor{
+		lifecycle: lifecycle,
+		sourceDir: "/repo",
+		fakeAgentExecutor: fakeAgentExecutor{
+			onExecute: func(
+				context.Context,
+				AgentExecOptions,
+			) (*AgentExecResult, error) {
+				return &AgentExecResult{Result: "done"}, nil
+			},
+		},
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := RunAgent(context.Background(), runner, AgentExecOptions{
+			Task:      "slow create",
+			Isolation: "worktree",
+		})
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("worktree create did not start")
+	}
+	readReturned := make(chan struct{})
+	go func() {
+		_ = runner.ActiveCount()
+		close(readReturned)
+	}()
+	select {
+	case <-readReturned:
+	case <-time.After(time.Second):
+		t.Fatal("runner mutex was held across worktree creation")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAgentToolBackgroundPreservesScopedWorktreeBinding(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	fallbackCalled := make(chan struct{}, 1)
+	runner.SetExecutor(fakeAgentExecutor{
+		onExecute: func(
+			context.Context,
+			AgentExecOptions,
+		) (*AgentExecResult, error) {
+			fallbackCalled <- struct{}{}
+			return nil, errors.New("fallback executor called")
+		},
+	})
+	path := "/repo/.eino-agent/worktrees/v1/trees/background"
+	ready := readyAgentWorktreeRecord(
+		"background",
+		path,
+		"eino-agent/worktree/background",
+	)
+	removed := ready
+	removed.State = worktree.StateRemoved
+	lifecycle := &fakeAgentWorktreeLifecycle{
+		createRecord: ready,
+		removeRecord: removed,
+	}
+	executed := make(chan AgentExecOptions, 1)
+	scoped := worktreeBoundExecutor{
+		lifecycle: lifecycle,
+		sourceDir: "/repo/scoped",
+		fakeAgentExecutor: fakeAgentExecutor{
+			onExecute: func(
+				_ context.Context,
+				opts AgentExecOptions,
+			) (*AgentExecResult, error) {
+				executed <- opts
+				return &AgentExecResult{Result: "done"}, nil
+			},
+		},
+	}
+	ctx := WithAgentRunner(context.Background(), runner)
+	ctx = WithAgentExecutor(ctx, scoped)
+	_, err := executeAgentTool(
+		ctx,
+		`{"description":"background worktree","prompt":"work","run_in_background":true,"isolation":"worktree","worktree_source":"ignore_dirty"}`,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case opts := <-executed:
+		if opts.CWD != path {
+			t.Fatalf("background executor cwd = %q, want %q", opts.CWD, path)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("scoped background executor was not called")
+	}
+	select {
+	case <-fallbackCalled:
+		t.Fatal("background launch lost scoped executor")
+	default:
+	}
+	if len(lifecycle.createCalls) != 1 ||
+		lifecycle.createCalls[0].SourceDir != "/repo/scoped" ||
+		lifecycle.createCalls[0].SourceMode != worktree.SourceIgnoreDirty {
+		t.Fatalf("background create calls = %#v", lifecycle.createCalls)
+	}
+	agent := onlyTrackedAgent(t, runner)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
 }
 
 func TestAgentRunnerMarksLifecycleFailedOnExecutorError(t *testing.T) {

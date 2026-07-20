@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -27,7 +28,7 @@ type NotebookCell struct {
 
 // NotebookEditTool returns the tool implementation for editing Jupyter notebook cells.
 func NotebookEditTool() ToolImpl {
-	return ToolImpl{
+	impl := ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "NotebookEdit",
 			Desc: "Edits cells in Jupyter notebook (.ipynb) files. Can insert, replace, or delete cells by index.",
@@ -42,6 +43,19 @@ func NotebookEditTool() ToolImpl {
 		},
 		Execute: executeNotebookEdit,
 	}
+	impl.ExecuteCtx = func(ctx context.Context, input string) (string, error) {
+		rewritten, err := rewriteExecutionPathInput(
+			ctx,
+			input,
+			"notebook_path",
+			false,
+		)
+		if err != nil {
+			return "", fmt.Errorf("notebook_edit: %w", err)
+		}
+		return impl.Execute(rewritten)
+	}
+	return impl
 }
 
 func executeNotebookEdit(input string) (string, error) {

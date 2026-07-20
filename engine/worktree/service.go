@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,9 @@ import (
 const (
 	defaultOperationTimeout = 30 * time.Second
 	finalizeTimeout         = 5 * time.Second
+	maxChangedFiles         = 64
+	maxChangedFileBytes     = 512
+	maxPatchBytes           = 64 * 1024
 )
 
 var operationLockRegistry sync.Map
@@ -113,6 +117,18 @@ func (s *Service) Create(
 	if baseRef == "" {
 		baseRef = "HEAD"
 	}
+	sourceMode := request.SourceMode
+	if sourceMode == "" {
+		sourceMode = SourceRequireClean
+	}
+	switch sourceMode {
+	case SourceRequireClean, SourceIgnoreDirty:
+	default:
+		return Record{}, fmt.Errorf(
+			"worktree: unsupported source mode %q",
+			sourceMode,
+		)
+	}
 	id := strings.TrimSpace(s.id())
 	if err := validateRecordID(id); err != nil {
 		return Record{}, err
@@ -177,6 +193,14 @@ func (s *Service) Create(
 	if err != nil {
 		return s.failCreate(id, categoryForContext(operationCtx, ctx, ErrorCategoryGit), "resolve base commit", err)
 	}
+	sourceReport, sourceCategory, sourceErr := s.inspectDirtyReport(
+		operationCtx,
+		ctx,
+		sourceRepository.Root,
+		baseCommit,
+		false,
+		s.sourceDirtyExcludes(sourceRepository.Root),
+	)
 	if !pathContained(s.managedRoot, record.Path) {
 		return s.failCreate(id, ErrorCategoryValidation, "managed path escapes project root", nil)
 	}
@@ -208,12 +232,31 @@ func (s *Service) Create(
 			next.RepositoryIdentity = projectRepository.CommonDir
 			next.RepoRoot = projectRepository.Root
 			next.BaseCommit = baseCommit
+			next.SourceDirtyReport = CloneDirtyReport(sourceReport)
 		},
 	)
 	if err != nil {
 		return s.failCreate(id, ErrorCategoryPersistence, "persist resolved identity", err)
 	}
 	record = prepared
+	if sourceErr != nil {
+		return s.failCreate(
+			id,
+			sourceCategory,
+			"inspect source worktree changes",
+			sourceErr,
+		)
+	}
+	if sourceReport != nil &&
+		sourceReport.Dirty &&
+		sourceMode != SourceIgnoreDirty {
+		return s.failCreate(
+			id,
+			ErrorCategoryDirty,
+			"source worktree contains changes; set worktree_source to ignore_dirty to start from committed HEAD and record the omitted files",
+			nil,
+		)
+	}
 	if err := s.git.AddWorktree(
 		operationCtx,
 		record.RepoRoot,
@@ -300,7 +343,7 @@ func (s *Service) Remove(
 		return s.finishRemoval(operationCtx, ctx, record)
 	}
 
-	clean, category, checkErr := s.verifyClean(operationCtx, ctx, record)
+	clean, report, category, checkErr := s.verifyClean(operationCtx, ctx, record)
 	if checkErr != nil || !clean {
 		if record.State == StateReady {
 			retained, transitionErr := s.transition(
@@ -310,9 +353,7 @@ func (s *Service) Remove(
 				func(next *Record) {
 					next.LastErrorCategory = category
 					next.LastError = boundedError(checkErr)
-					if category == ErrorCategoryDirty {
-						next.ResultDirtyReport = &DirtyReport{Dirty: true}
-					}
+					next.ResultDirtyReport = CloneDirtyReport(report)
 				},
 			)
 			if transitionErr != nil {
@@ -349,12 +390,17 @@ func (s *Service) finishRemoval(
 		return s.cleanupFailed(record, ErrorCategoryValidation, "inspect managed path", err)
 	}
 	if pathExists {
-		clean, category, checkErr := s.verifyClean(operationCtx, parentCtx, record)
+		clean, report, category, checkErr := s.verifyClean(
+			operationCtx,
+			parentCtx,
+			record,
+		)
 		if checkErr != nil || !clean {
 			if checkErr == nil {
 				checkErr = errors.New("worktree contains changes")
 				category = ErrorCategoryDirty
 			}
+			record.ResultDirtyReport = CloneDirtyReport(report)
 			return s.cleanupFailed(record, category, "verify cleanup state", checkErr)
 		}
 		if err := s.git.RemoveWorktree(operationCtx, record.RepoRoot, record.Path); err != nil {
@@ -384,6 +430,12 @@ func (s *Service) finishRemoval(
 	if exists {
 		if commit != record.BaseCommit {
 			restoreErr := s.restoreRetainedPath(safetyCtx, record)
+			record.ResultDirtyReport = &DirtyReport{
+				Dirty:          true,
+				NewCommits:     1,
+				Truncated:      true,
+				PatchTruncated: true,
+			}
 			return s.cleanupFailed(
 				record,
 				ErrorCategoryDirty,
@@ -458,39 +510,159 @@ func (s *Service) verifyClean(
 	ctx context.Context,
 	parentCtx context.Context,
 	record Record,
-) (bool, ErrorCategory, error) {
+) (bool, *DirtyReport, ErrorCategory, error) {
 	if !pathContained(s.managedRoot, record.Path) {
-		return false, ErrorCategoryValidation, errors.New("managed path escapes service root")
+		return false, nil, ErrorCategoryValidation, errors.New("managed path escapes service root")
 	}
 	inspection, err := s.git.InspectWorktree(ctx, record.Path)
 	if err != nil {
-		return false, categoryForContext(ctx, parentCtx, ErrorCategoryUnknown), err
+		return false, nil, categoryForContext(ctx, parentCtx, ErrorCategoryUnknown), err
 	}
 	if err := validateOwnedInspection(record, inspection); err != nil {
-		return false, ErrorCategoryValidation, err
+		return false, nil, ErrorCategoryValidation, err
 	}
-	status, err := s.git.StatusPorcelain(ctx, record.Path)
+	report, category, err := s.inspectDirtyReport(
+		ctx,
+		parentCtx,
+		record.Path,
+		record.BaseCommit,
+		true,
+		nil,
+	)
 	if err != nil {
-		return false, categoryForContext(ctx, parentCtx, ErrorCategoryUnknown), err
+		return false, report, category, err
 	}
-	if strings.TrimSpace(status) != "" {
-		return false, ErrorCategoryDirty, nil
-	}
-	count, err := s.git.CountCommits(ctx, record.Path, record.BaseCommit)
-	if err != nil {
-		return false, categoryForContext(ctx, parentCtx, ErrorCategoryUnknown), err
-	}
-	if count > 0 {
-		return false, ErrorCategoryDirty, nil
+	if report.Dirty {
+		return false, report, ErrorCategoryDirty, nil
 	}
 	branchCommit, exists, err := s.git.BranchCommit(ctx, record.RepoRoot, record.Branch)
 	if err != nil {
-		return false, categoryForContext(ctx, parentCtx, ErrorCategoryUnknown), err
+		return false, report, categoryForContext(ctx, parentCtx, ErrorCategoryUnknown), err
 	}
 	if !exists || branchCommit != record.BaseCommit {
-		return false, ErrorCategoryValidation, errors.New("managed branch ownership changed")
+		return false, report, ErrorCategoryValidation, errors.New("managed branch ownership changed")
 	}
-	return true, "", nil
+	return true, report, "", nil
+}
+
+func (s *Service) inspectDirtyReport(
+	ctx context.Context,
+	parentCtx context.Context,
+	path string,
+	baseCommit string,
+	includePatch bool,
+	excludedPaths []string,
+) (*DirtyReport, ErrorCategory, error) {
+	status, err := s.git.StatusPorcelain(ctx, path)
+	if err != nil {
+		return nil, categoryForContext(ctx, parentCtx, ErrorCategoryUnknown), err
+	}
+	changedFiles, changedFilesTruncated, patchIncomplete := changedFilesFromPorcelain(
+		status,
+		excludedPaths,
+	)
+	count, err := s.git.CountCommits(ctx, path, baseCommit)
+	if err != nil {
+		return nil, categoryForContext(ctx, parentCtx, ErrorCategoryUnknown), err
+	}
+	report := &DirtyReport{
+		Dirty:          len(changedFiles) > 0 || changedFilesTruncated || count > 0,
+		NewCommits:     count,
+		ChangedFiles:   changedFiles,
+		Truncated:      changedFilesTruncated,
+		PatchTruncated: patchIncomplete,
+	}
+	if !report.Dirty || !includePatch {
+		return report, "", nil
+	}
+	patch, patchTruncated, err := s.git.Diff(
+		ctx,
+		path,
+		baseCommit,
+		maxPatchBytes,
+	)
+	report.Patch = patch
+	report.PatchTruncated = report.PatchTruncated || patchTruncated
+	if err != nil {
+		report.PatchTruncated = true
+		return report, ErrorCategoryDirty, err
+	}
+	return report, "", nil
+}
+
+func (s *Service) sourceDirtyExcludes(repositoryRoot string) []string {
+	paths := []string{s.store.Root(), s.managedRoot}
+	excluded := make([]string, 0, len(paths))
+	for _, path := range paths {
+		relative, err := filepath.Rel(repositoryRoot, path)
+		if err != nil || relative == "." || strings.HasPrefix(relative, "..") {
+			continue
+		}
+		excluded = append(excluded, filepath.ToSlash(relative))
+	}
+	return excluded
+}
+
+func changedFilesFromPorcelain(
+	status string,
+	excludedPaths []string,
+) ([]string, bool, bool) {
+	files := make([]string, 0)
+	truncated := false
+	patchIncomplete := false
+	for _, line := range strings.Split(strings.TrimSpace(status), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if len(line) < 4 {
+			truncated = true
+			patchIncomplete = true
+			continue
+		}
+		code := line[:2]
+		path := normalizePorcelainPath(
+			strings.TrimSpace(line[3:]),
+			code,
+		)
+		if path == "" || statusPathExcluded(path, excludedPaths) {
+			continue
+		}
+		if code == "??" || code == "!!" {
+			patchIncomplete = true
+		}
+		if len(path) > maxChangedFileBytes {
+			path = path[:maxChangedFileBytes]
+			truncated = true
+		}
+		if len(files) >= maxChangedFiles {
+			truncated = true
+			continue
+		}
+		files = append(files, path)
+	}
+	return files, truncated, patchIncomplete
+}
+
+func normalizePorcelainPath(path, code string) string {
+	if strings.ContainsAny(code, "RC") {
+		if split := strings.LastIndex(path, " -> "); split >= 0 {
+			path = path[split+len(" -> "):]
+		}
+	}
+	if unquoted, err := strconv.Unquote(path); err == nil {
+		path = unquoted
+	}
+	return filepath.ToSlash(strings.TrimSpace(path))
+}
+
+func statusPathExcluded(path string, excludedPaths []string) bool {
+	for _, excluded := range excludedPaths {
+		excluded = strings.TrimSuffix(filepath.ToSlash(excluded), "/")
+		if path == excluded || strings.HasPrefix(path, excluded+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) failCreate(
@@ -527,7 +699,11 @@ func (s *Service) cleanupFailed(
 		func(next *Record) {
 			next.LastErrorCategory = category
 			next.LastError = boundedMessage(message, cause)
-			if category == ErrorCategoryDirty {
+			if record.ResultDirtyReport != nil {
+				next.ResultDirtyReport = CloneDirtyReport(
+					record.ResultDirtyReport,
+				)
+			} else if category == ErrorCategoryDirty {
 				next.ResultDirtyReport = &DirtyReport{Dirty: true}
 			}
 		},

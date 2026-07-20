@@ -2,6 +2,7 @@ package tools
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,10 +56,25 @@ func LSPTool() ToolImpl {
 			return true
 		},
 		Execute: executeLSP,
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			cwd, err := effectiveExecutionCWD(ctx)
+			if err != nil {
+				return "", fmt.Errorf("lsp: %w", err)
+			}
+			return executeLSPAt(input, cwd)
+		},
 	}
 }
 
 func executeLSP(input string) (string, error) {
+	cwd, err := effectiveExecutionCWD(context.Background())
+	if err != nil {
+		return "", fmt.Errorf("lsp: %w", err)
+	}
+	return executeLSPAt(input, cwd)
+}
+
+func executeLSPAt(input, cwd string) (string, error) {
 	var params struct {
 		Action   string `json:"action"`
 		FilePath string `json:"file_path"`
@@ -79,12 +95,6 @@ func executeLSP(input string) (string, error) {
 	}
 	if !validActions[params.Action] {
 		return "", fmt.Errorf("lsp: action must be one of: definition, references, hover, symbols")
-	}
-
-	// Determine working directory
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("lsp: cannot determine working directory: %w", err)
 	}
 
 	// Validate required params based on action

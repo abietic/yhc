@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -70,11 +71,23 @@ func BashTool() ToolImpl {
 				}
 			}
 
-			mgr := getDefaultShellManager()
+			mgr := ShellManagerFromCtx(ctx)
+			scopedManager := mgr != nil
+			if !scopedManager {
+				mgr = getDefaultShellManager()
+			}
+			cwd := ""
+			if ExecutionCWDFromCtx(ctx) != "" {
+				var err error
+				cwd, err = effectiveExecutionCWD(ctx)
+				if err != nil {
+					return "", fmt.Errorf("bash: %w", err)
+				}
+			}
 
 			// Background execution mode.
 			if params.RunInBackground != nil && *params.RunInBackground {
-				return runBackgroundCommand(mgr, params.Command, params.Description)
+				return runBackgroundCommand(ctx, mgr, cwd, params.Command, params.Description)
 			}
 
 			// Foreground execution in the default persistent shell.
@@ -86,7 +99,11 @@ func BashTool() ToolImpl {
 				Content:  fmt.Sprintf("$ %s", params.Command),
 			})
 
-			result, err := mgr.Execute(ctx, "", params.Command, timeout)
+			shellID := ""
+			if scopedManager || hasRuntimeShellIdentity(ctx) || cwd != "" {
+				shellID = foregroundShellID(ctx, cwd)
+			}
+			result, err := mgr.ExecuteAt(ctx, shellID, cwd, params.Command, timeout)
 			if err != nil {
 				return "", fmt.Errorf("bash: shell execution failed: %w", err)
 			}
@@ -106,6 +123,23 @@ func BashTool() ToolImpl {
 			return formatShellResult(params.Command, result), nil
 		},
 	}
+}
+
+func hasRuntimeShellIdentity(ctx context.Context) bool {
+	return SessionIDFromCtx(ctx) != "" ||
+		ThreadIDFromCtx(ctx) != "" ||
+		AgentIDFromCtx(ctx) != ""
+}
+
+func foregroundShellID(ctx context.Context, cwd string) string {
+	identity := strings.Join([]string{
+		SessionIDFromCtx(ctx),
+		ThreadIDFromCtx(ctx),
+		AgentIDFromCtx(ctx),
+		cwd,
+	}, "\x00")
+	sum := sha256.Sum256([]byte(identity))
+	return fmt.Sprintf("runtime-%x", sum[:12])
 }
 
 // trackGitOperation detects git commands and records them.
@@ -157,7 +191,7 @@ var DefaultGitTracker *GitOperationTracker
 
 // BashOutputTool returns a tool that reads output from a background shell.
 func BashOutputTool() ToolImpl {
-	return ToolImpl{
+	impl := ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "BashOutput",
 			Desc: "Retrieves output from a running or completed background bash shell.",
@@ -167,51 +201,56 @@ func BashOutputTool() ToolImpl {
 			}),
 		},
 		Execute: func(input string) (string, error) {
-			var params struct {
-				BashID string `json:"bash_id"`
-				Filter string `json:"filter"`
-			}
-			if err := json.Unmarshal([]byte(input), &params); err != nil {
-				return "", fmt.Errorf("bash_output: invalid params: %w", err)
-			}
-			if params.BashID == "" {
-				return "", fmt.Errorf("bash_output: bash_id is required")
-			}
-
-			// Check if it's a tracked background shell.
-			entry, ok := backgroundShells.Load(params.BashID)
-			if !ok {
-				return fmt.Sprintf("No background shell found with ID %q", params.BashID), nil
-			}
-
-			bgEntry := entry.(*backgroundShellEntry)
-			_ = bgEntry // Used for metadata if needed
-
-			// Get stderr output accumulated for this shell.
-			stderr := ""
-			mgr := getDefaultShellManager()
-			mgr.mu.RLock()
-			shell := mgr.shells[params.BashID]
-			mgr.mu.RUnlock()
-			if shell != nil {
-				stderr = shell.getStderrBuffer()
-			}
-
-			var sb strings.Builder
-			fmt.Fprintf(&sb, "Background shell: %s\n", params.BashID)
-			if stderr != "" {
-				fmt.Fprintf(&sb, "Output:\n%s\n", stderr)
-			} else {
-				sb.WriteString("(no new output captured)\n")
-			}
-			return sb.String(), nil
+			return executeBashOutput(getDefaultShellManager(), input)
 		},
 	}
+	impl.ExecuteCtx = func(ctx context.Context, input string) (string, error) {
+		manager := ShellManagerFromCtx(ctx)
+		if manager == nil {
+			manager = getDefaultShellManager()
+		}
+		return executeBashOutput(manager, input)
+	}
+	return impl
+}
+
+func executeBashOutput(manager *ShellManager, input string) (string, error) {
+	var params struct {
+		BashID string `json:"bash_id"`
+		Filter string `json:"filter"`
+	}
+	if err := json.Unmarshal([]byte(input), &params); err != nil {
+		return "", fmt.Errorf("bash_output: invalid params: %w", err)
+	}
+	if params.BashID == "" {
+		return "", fmt.Errorf("bash_output: bash_id is required")
+	}
+
+	if _, ok := backgroundShells.Load(params.BashID); !ok {
+		return fmt.Sprintf("No background shell found with ID %q", params.BashID), nil
+	}
+
+	stderr := ""
+	manager.mu.RLock()
+	shell := manager.shells[params.BashID]
+	manager.mu.RUnlock()
+	if shell != nil {
+		stderr = shell.getStderrBuffer()
+	}
+
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Background shell: %s\n", params.BashID)
+	if stderr != "" {
+		fmt.Fprintf(&sb, "Output:\n%s\n", stderr)
+	} else {
+		sb.WriteString("(no new output captured)\n")
+	}
+	return sb.String(), nil
 }
 
 // KillShellTool returns a tool that terminates a background shell.
 func KillShellTool() ToolImpl {
-	return ToolImpl{
+	impl := ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "KillShell",
 			Desc: "Kills a running background bash shell by its ID.",
@@ -220,35 +259,46 @@ func KillShellTool() ToolImpl {
 			}),
 		},
 		Execute: func(input string) (string, error) {
-			var params struct {
-				ShellID string `json:"shell_id"`
-			}
-			if err := json.Unmarshal([]byte(input), &params); err != nil {
-				return "", fmt.Errorf("kill_shell: invalid params: %w", err)
-			}
-			if params.ShellID == "" {
-				return "", fmt.Errorf("kill_shell: shell_id is required")
-			}
-
-			mgr := getDefaultShellManager()
-			err := mgr.Kill(params.ShellID)
-			if err != nil {
-				return fmt.Sprintf("Failed to kill shell %q: %s", params.ShellID, err.Error()), nil
-			}
-
-			backgroundShells.Delete(params.ShellID)
-			return fmt.Sprintf("Shell %q terminated successfully.", params.ShellID), nil
+			return executeKillShell(getDefaultShellManager(), input)
 		},
 	}
+	impl.ExecuteCtx = func(ctx context.Context, input string) (string, error) {
+		manager := ShellManagerFromCtx(ctx)
+		if manager == nil {
+			manager = getDefaultShellManager()
+		}
+		return executeKillShell(manager, input)
+	}
+	return impl
+}
+
+func executeKillShell(manager *ShellManager, input string) (string, error) {
+	var params struct {
+		ShellID string `json:"shell_id"`
+	}
+	if err := json.Unmarshal([]byte(input), &params); err != nil {
+		return "", fmt.Errorf("kill_shell: invalid params: %w", err)
+	}
+	if params.ShellID == "" {
+		return "", fmt.Errorf("kill_shell: shell_id is required")
+	}
+
+	err := manager.Kill(params.ShellID)
+	if err != nil {
+		return fmt.Sprintf("Failed to kill shell %q: %s", params.ShellID, err.Error()), nil
+	}
+
+	backgroundShells.Delete(params.ShellID)
+	return fmt.Sprintf("Shell %q terminated successfully.", params.ShellID), nil
 }
 
 // runBackgroundCommand starts a command in a dedicated background shell.
-func runBackgroundCommand(mgr *ShellManager, command, description string) (string, error) {
+func runBackgroundCommand(ctx context.Context, mgr *ShellManager, cwd, command, description string) (string, error) {
 	// Create a unique shell ID for the background task.
 	shellID := fmt.Sprintf("bg-%d", time.Now().UnixNano())
 
 	// Start a new dedicated shell for this background command.
-	_, err := mgr.GetOrCreate(shellID)
+	_, err := mgr.GetOrCreateAt(shellID, cwd)
 	if err != nil {
 		return "", fmt.Errorf("bash: failed to create background shell: %w", err)
 	}
@@ -262,8 +312,8 @@ func runBackgroundCommand(mgr *ShellManager, command, description string) (strin
 
 	// Fire and forget — execute in background goroutine.
 	go func() {
-		ctx := context.Background()
-		_, _ = mgr.Execute(ctx, shellID, command, 10*time.Minute)
+		backgroundCtx := context.WithoutCancel(ctx)
+		_, _ = mgr.ExecuteAt(backgroundCtx, shellID, cwd, command, 10*time.Minute)
 	}()
 
 	var sb strings.Builder

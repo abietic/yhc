@@ -31,6 +31,7 @@ type Git interface {
 	InspectWorktree(ctx context.Context, path string) (Inspection, error)
 	StatusPorcelain(ctx context.Context, path string) (string, error)
 	CountCommits(ctx context.Context, path, baseCommit string) (int, error)
+	Diff(ctx context.Context, path, baseCommit string, maxBytes int) (string, bool, error)
 	RemoveWorktree(ctx context.Context, repoRoot, path string) error
 	RestoreWorktree(ctx context.Context, repoRoot, path, branch string) error
 	DeleteBranch(ctx context.Context, repoRoot, branch, expectedCommit string) error
@@ -135,18 +136,46 @@ func (git CommandGit) InspectWorktree(ctx context.Context, path string) (Inspect
 }
 
 func (CommandGit) StatusPorcelain(ctx context.Context, path string) (string, error) {
-	out, err := runGit(
+	status, err := runGit(
 		ctx,
 		path,
 		"status",
 		"--porcelain=v1",
 		"--untracked-files=all",
-		"--ignored=matching",
 	)
 	if err != nil {
 		return "", fmt.Errorf("inspect worktree status: %w", err)
 	}
-	return strings.TrimSpace(out), nil
+	// `git status --ignored=matching` can collapse an ignored ancestor such as
+	// `.eino-agent/` into one `!!` row. That makes it impossible for callers
+	// to exclude service-owned descendants without also hiding unrelated user
+	// files under the same ignored directory. ls-files returns individual
+	// ignored files, so synthesize their porcelain rows and retain that
+	// distinction.
+	ignored, err := runGit(
+		ctx,
+		path,
+		"ls-files",
+		"--others",
+		"--ignored",
+		"--exclude-standard",
+	)
+	if err != nil {
+		return "", fmt.Errorf("inspect ignored worktree files: %w", err)
+	}
+	var combined strings.Builder
+	combined.WriteString(strings.TrimSpace(status))
+	for _, ignoredPath := range strings.Split(strings.TrimSpace(ignored), "\n") {
+		if strings.TrimSpace(ignoredPath) == "" {
+			continue
+		}
+		if combined.Len() > 0 {
+			combined.WriteByte('\n')
+		}
+		combined.WriteString("!! ")
+		combined.WriteString(ignoredPath)
+	}
+	return combined.String(), nil
 }
 
 func (CommandGit) CountCommits(
@@ -163,6 +192,46 @@ func (CommandGit) CountCommits(
 		return 0, fmt.Errorf("parse worktree commit count: %w", err)
 	}
 	return count, nil
+}
+
+func (CommandGit) Diff(
+	ctx context.Context,
+	path string,
+	baseCommit string,
+	maxBytes int,
+) (string, bool, error) {
+	if maxBytes <= 0 {
+		return "", false, nil
+	}
+	command := exec.CommandContext(
+		ctx,
+		"git",
+		"diff",
+		"--no-ext-diff",
+		"--no-color",
+		"--binary",
+		baseCommit,
+		"--",
+	)
+	command.Dir = path
+	stdout := newBoundedGitBuffer(maxBytes)
+	stderr := newBoundedGitBuffer(2048)
+	command.Stdout = stdout
+	command.Stderr = stderr
+	if err := command.Run(); err != nil {
+		exitCode := -1
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		}
+		return "", stdout.truncated, &gitCommandError{
+			Args:     append([]string(nil), command.Args[1:]...),
+			ExitCode: exitCode,
+			Output:   stderr.String(),
+			Err:      err,
+		}
+	}
+	return stdout.String(), stdout.truncated, nil
 }
 
 func (CommandGit) RemoveWorktree(ctx context.Context, repoRoot, path string) error {
@@ -208,6 +277,36 @@ type gitCommandError struct {
 	ExitCode int
 	Output   string
 	Err      error
+}
+
+type boundedGitBuffer struct {
+	data      []byte
+	limit     int
+	truncated bool
+}
+
+func newBoundedGitBuffer(limit int) *boundedGitBuffer {
+	return &boundedGitBuffer{limit: limit}
+}
+
+func (b *boundedGitBuffer) Write(data []byte) (int, error) {
+	copied := 0
+	if b.limit > len(b.data) {
+		remaining := b.limit - len(b.data)
+		if remaining > len(data) {
+			remaining = len(data)
+		}
+		b.data = append(b.data, data[:remaining]...)
+		copied = remaining
+	}
+	if copied < len(data) {
+		b.truncated = true
+	}
+	return len(data), nil
+}
+
+func (b *boundedGitBuffer) String() string {
+	return string(b.data)
 }
 
 func (e *gitCommandError) Error() string {

@@ -114,6 +114,13 @@ func NewShellManager() *ShellManager {
 
 // GetOrCreate returns an existing shell by ID or creates a new one.
 func (m *ShellManager) GetOrCreate(id string) (*PersistentShell, error) {
+	return m.GetOrCreateAt(id, "")
+}
+
+// GetOrCreateAt returns an existing shell by ID or creates a new one whose
+// process starts in cwd. The working directory is only applied at creation so
+// subsequent shell-local cd commands remain persistent.
+func (m *ShellManager) GetOrCreateAt(id, cwd string) (*PersistentShell, error) {
 	if id == "" {
 		id = m.defaultShell
 	}
@@ -133,7 +140,7 @@ func (m *ShellManager) GetOrCreate(id string) (*PersistentShell, error) {
 		return shell, nil
 	}
 
-	shell, err := m.startShell(id)
+	shell, err := m.startShell(id, cwd)
 	if err != nil {
 		return nil, fmt.Errorf("failed to start shell %q: %w", id, err)
 	}
@@ -142,8 +149,11 @@ func (m *ShellManager) GetOrCreate(id string) (*PersistentShell, error) {
 }
 
 // startShell spawns a new bash process and wires up its stdin/stdout/stderr.
-func (m *ShellManager) startShell(id string) (*PersistentShell, error) {
+func (m *ShellManager) startShell(id, cwd string) (*PersistentShell, error) {
 	cmd := exec.Command("bash", "--noediting", "--noprofile", "--norc")
+	if cwd != "" {
+		cmd.Dir = cwd
+	}
 	setProcessGroup(cmd)
 
 	stdinPipe, err := cmd.StdinPipe()
@@ -265,6 +275,12 @@ func (s *PersistentShell) getStderrBuffer() string {
 // Execute runs a command in the specified shell and returns the result.
 // It uses sentinel markers to delimit command output and extract the exit code.
 func (m *ShellManager) Execute(ctx context.Context, shellID, command string, timeout time.Duration) (*ShellResult, error) {
+	return m.ExecuteAt(ctx, shellID, "", command, timeout)
+}
+
+// ExecuteAt runs a command in a persistent shell whose first generation starts
+// in cwd. It never mutates the process-wide current directory.
+func (m *ShellManager) ExecuteAt(ctx context.Context, shellID, cwd, command string, timeout time.Duration) (*ShellResult, error) {
 	if shellID == "" {
 		shellID = m.defaultShell
 	}
@@ -272,7 +288,7 @@ func (m *ShellManager) Execute(ctx context.Context, shellID, command string, tim
 	var shell *PersistentShell
 	for {
 		var err error
-		shell, err = m.GetOrCreate(shellID)
+		shell, err = m.GetOrCreateAt(shellID, cwd)
 		if err != nil {
 			return nil, err
 		}
@@ -411,10 +427,10 @@ func (m *ShellManager) Execute(ctx context.Context, shellID, command string, tim
 	duration := time.Since(start)
 
 	// Get updated CWD after command execution (only if not timed out)
-	cwd := shell.cwd
+	currentCWD := shell.cwd
 	if !timedOut && shell.running {
-		cwd = shell.getCWDUnsafe()
-		shell.cwd = cwd
+		currentCWD = shell.getCWDUnsafe()
+		shell.cwd = currentCWD
 	}
 
 	// Collect stderr
@@ -424,7 +440,7 @@ func (m *ShellManager) Execute(ctx context.Context, shellID, command string, tim
 		Stdout:   output,
 		Stderr:   stderr,
 		ExitCode: exitCode,
-		CWD:      cwd,
+		CWD:      currentCWD,
 		Duration: duration,
 		TimedOut: timedOut,
 		Canceled: canceled,

@@ -135,8 +135,12 @@ func (e *QueryEngine) decorateRuntimeEventWithIdentity(
 	defer e.runtimeMu.Unlock()
 
 	sequence := e.runtimeSequences[identity.ThreadID]
-	if sequence == 0 && e.runtimeState != nil {
-		sequence = e.runtimeState.LastSequence(identity.ThreadID)
+	if e.runtimeState != nil {
+		// A shared child QueryEngine can advance the same thread between
+		// lifecycle transitions emitted by this engine-owned service.
+		if shared := e.runtimeState.LastSequence(identity.ThreadID); shared > sequence {
+			sequence = shared
+		}
 	}
 	sequence++
 

@@ -83,7 +83,7 @@ func isPDFExtension(path string) bool {
 }
 
 func ReadTool() ToolImpl {
-	return ToolImpl{
+	impl := ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "Read",
 			Desc: "Reads a file from the local filesystem.",
@@ -204,38 +204,40 @@ func ReadTool() ToolImpl {
 
 			return formatReadResult(params.FilePath, offset, lines), nil
 		},
-		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			var params struct {
-				FilePath string `json:"file_path"`
-				Pages    string `json:"pages"`
-			}
-			if err := json.Unmarshal([]byte(input), &params); err != nil {
-				return "", fmt.Errorf("read: invalid params: %w", err)
-			}
-			if params.FilePath == "" {
-				return "", fmt.Errorf("read: file_path is required")
-			}
-			fullPath := params.FilePath
-			if !filepath.IsAbs(fullPath) {
-				if wd, err := os.Getwd(); err == nil {
-					fullPath = filepath.Join(wd, fullPath)
-				}
-			}
-			fullPath = filepath.Clean(fullPath)
-			if isBlockedDevicePath(fullPath) {
-				return "", fmt.Errorf("read: blocked device path: %s", params.FilePath)
-			}
-			if isPDFExtension(fullPath) {
-				result, err := readPDFForTool(ctx, params.FilePath, fullPath, params.Pages, nil)
-				if err != nil {
-					return "", fmt.Errorf("read: %w", err)
-				}
-				RecordFileRead(fullPath, false)
-				return result, nil
-			}
-			return ReadTool().Execute(input)
-		},
 	}
+	impl.ExecuteCtx = func(ctx context.Context, input string) (string, error) {
+		var params struct {
+			FilePath string `json:"file_path"`
+			Pages    string `json:"pages"`
+		}
+		if err := json.Unmarshal([]byte(input), &params); err != nil {
+			return "", fmt.Errorf("read: invalid params: %w", err)
+		}
+		if params.FilePath == "" {
+			return "", fmt.Errorf("read: file_path is required")
+		}
+		fullPath, err := resolveExecutionPath(ctx, params.FilePath)
+		if err != nil {
+			return "", fmt.Errorf("read: %w", err)
+		}
+		if isBlockedDevicePath(fullPath) {
+			return "", fmt.Errorf("read: blocked device path: %s", params.FilePath)
+		}
+		if isPDFExtension(fullPath) {
+			result, err := readPDFForTool(ctx, params.FilePath, fullPath, params.Pages, nil)
+			if err != nil {
+				return "", fmt.Errorf("read: %w", err)
+			}
+			RecordFileRead(fullPath, false)
+			return result, nil
+		}
+		rewritten, err := rewriteExecutionPathInput(ctx, input, "file_path", false)
+		if err != nil {
+			return "", fmt.Errorf("read: %w", err)
+		}
+		return impl.Execute(rewritten)
+	}
+	return impl
 }
 
 func formatReadResult(_ string, startLine int, lines []string) string {

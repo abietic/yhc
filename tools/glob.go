@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,7 +20,7 @@ const (
 )
 
 func GlobTool() ToolImpl {
-	return ToolImpl{
+	impl := ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "Glob",
 			Desc: `Fast file pattern matching tool that works with any codebase size.
@@ -115,6 +116,14 @@ func GlobTool() ToolImpl {
 			return result, nil
 		},
 	}
+	impl.ExecuteCtx = func(ctx context.Context, input string) (string, error) {
+		rewritten, err := rewriteExecutionPathInput(ctx, input, "path", true)
+		if err != nil {
+			return "", fmt.Errorf("glob: %w", err)
+		}
+		return impl.Execute(rewritten)
+	}
+	return impl
 }
 
 // extractGlobBaseDir extracts the static base directory from a glob pattern.

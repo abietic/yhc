@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,7 @@ type fakeGit struct {
 	worktrees   map[string]Inspection
 	status      map[string]string
 	commits     map[string]int
+	diffs       map[string]string
 
 	addCalls        int
 	removeCalls     int
@@ -42,6 +44,7 @@ type fakeGit struct {
 	inspectionErr   error
 	statusErr       error
 	countErr        error
+	diffErr         error
 }
 
 func newFakeGit(t *testing.T, projectRoot string) *fakeGit {
@@ -58,6 +61,7 @@ func newFakeGit(t *testing.T, projectRoot string) *fakeGit {
 		worktrees:   make(map[string]Inspection),
 		status:      make(map[string]string),
 		commits:     make(map[string]int),
+		diffs:       make(map[string]string),
 	}
 }
 
@@ -205,6 +209,27 @@ func (g *fakeGit) CountCommits(
 		return 0, g.countErr
 	}
 	return g.commits[path], nil
+}
+
+func (g *fakeGit) Diff(
+	ctx context.Context,
+	path string,
+	_ string,
+	maxBytes int,
+) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.diffErr != nil {
+		return "", false, g.diffErr
+	}
+	diff := g.diffs[path]
+	if len(diff) <= maxBytes {
+		return diff, false, nil
+	}
+	return diff[:maxBytes], true, nil
 }
 
 func (g *fakeGit) RemoveWorktree(
@@ -580,7 +605,9 @@ func TestServiceRemoveRetainsDirtyWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	git.mu.Lock()
-	git.status[record.Path] = " M changed.go"
+	git.status[record.Path] = " M changed.go\n?? created.go\n!! ignored.log"
+	git.commits[record.Path] = 1
+	git.diffs[record.Path] = "diff --git a/changed.go b/changed.go\n"
 	git.mu.Unlock()
 
 	retained, err := service.Remove(t.Context(), record.ID, owner)
@@ -590,11 +617,108 @@ func TestServiceRemoveRetainsDirtyWorktree(t *testing.T) {
 	if retained.State != StateRetained ||
 		retained.LastErrorCategory != ErrorCategoryDirty ||
 		retained.ResultDirtyReport == nil ||
-		!retained.ResultDirtyReport.Dirty {
+		!retained.ResultDirtyReport.Dirty ||
+		retained.ResultDirtyReport.NewCommits != 1 ||
+		len(retained.ResultDirtyReport.ChangedFiles) != 3 ||
+		retained.ResultDirtyReport.Patch == "" ||
+		!retained.ResultDirtyReport.PatchTruncated {
 		t.Fatalf("retained record = %#v", retained)
 	}
 	if git.removeCalls != 0 || git.deleteCalls != 0 {
 		t.Fatalf("cleanup calls remove=%d delete=%d", git.removeCalls, git.deleteCalls)
+	}
+}
+
+func TestServiceCreateRejectsDirtySourceBeforeGitMutation(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	git.status[root] = "?? local-only.txt"
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID:          func() string { return "dirty-source" },
+	})
+
+	record, err := service.Create(t.Context(), CreateRequest{
+		Owner:     testOwner("agent-dirty-source"),
+		SourceDir: root,
+	})
+	if err == nil || !strings.Contains(err.Error(), "ignore_dirty") {
+		t.Fatalf("dirty source error = %v", err)
+	}
+	if record.State != StateFailed ||
+		record.LastErrorCategory != ErrorCategoryDirty ||
+		record.SourceDirtyReport == nil ||
+		!record.SourceDirtyReport.Dirty ||
+		len(record.SourceDirtyReport.ChangedFiles) != 1 {
+		t.Fatalf("dirty source record = %#v", record)
+	}
+	if git.addCalls != 0 {
+		t.Fatalf("dirty source reached Git mutation: %d", git.addCalls)
+	}
+}
+
+func TestServiceCreateIgnoreDirtyRecordsOmittedSource(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	git.status[root] = " M local.txt\n?? local-only.txt"
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID:          func() string { return "ignored-source" },
+	})
+
+	record, err := service.Create(t.Context(), CreateRequest{
+		Owner:      testOwner("agent-ignore-source"),
+		SourceDir:  root,
+		SourceMode: SourceIgnoreDirty,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.State != StateReady ||
+		record.SourceDirtyReport == nil ||
+		!record.SourceDirtyReport.Dirty ||
+		len(record.SourceDirtyReport.ChangedFiles) != 2 ||
+		record.SourceDirtyReport.Patch != "" {
+		t.Fatalf("ignored source record = %#v", record)
+	}
+	if git.addCalls != 1 {
+		t.Fatalf("worktree add calls = %d, want 1", git.addCalls)
+	}
+}
+
+func TestChangedFilesFromPorcelainExcludesLifecycleMetadata(t *testing.T) {
+	files, truncated, patchIncomplete := changedFilesFromPorcelain(
+		"?? .eino-agent/worktrees/v1/records/record.json\n?? user.txt",
+		[]string{".eino-agent/worktrees/v1/records"},
+	)
+	if truncated || !patchIncomplete ||
+		len(files) != 1 || files[0] != "user.txt" {
+		t.Fatalf(
+			"files=%#v truncated=%v patchIncomplete=%v",
+			files,
+			truncated,
+			patchIncomplete,
+		)
+	}
+}
+
+func TestChangedFilesFromPorcelainUsesRenameDestinationAndPreservesArrowInFilename(t *testing.T) {
+	files, truncated, patchIncomplete := changedFilesFromPorcelain(
+		"R  \"old name.go\" -> \"new name.go\"\n M \"literal -> arrow.go\"",
+		nil,
+	)
+	if truncated || patchIncomplete ||
+		len(files) != 2 ||
+		files[0] != "new name.go" ||
+		files[1] != "literal -> arrow.go" {
+		t.Fatalf(
+			"files=%#v truncated=%v patchIncomplete=%v",
+			files,
+			truncated,
+			patchIncomplete,
+		)
 	}
 }
 
@@ -712,7 +836,14 @@ func TestCommandGitServiceProcessLifecycle(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("base\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runTestGit(t, root, "add", "tracked.txt")
+	if err := os.WriteFile(
+		filepath.Join(root, ".gitignore"),
+		[]byte(".eino-agent/\n"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, root, "add", "tracked.txt", ".gitignore")
 	runTestGit(t, root, "commit", "-m", "base")
 
 	service := NewService(ServiceConfig{
@@ -736,6 +867,43 @@ func TestCommandGitServiceProcessLifecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(record.Path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("worktree path still exists: %v", err)
+	}
+
+	if err := os.WriteFile(
+		filepath.Join(root, ".eino-agent", "user-ignored.txt"),
+		[]byte("user ignored change\n"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	service = NewService(ServiceConfig{
+		ProjectRoot: root,
+		ID:          func() string { return "process-ignore-dirty" },
+	})
+	record, err = service.Create(t.Context(), CreateRequest{
+		Owner:      owner,
+		SourceDir:  root,
+		SourceMode: SourceIgnoreDirty,
+	})
+	if err != nil {
+		t.Fatalf("real Git ignore-dirty create: %v", err)
+	}
+	report := record.SourceDirtyReport
+	if report == nil || !report.Dirty ||
+		!slices.Contains(report.ChangedFiles, ".eino-agent/user-ignored.txt") {
+		t.Fatalf("source dirty report = %#v", report)
+	}
+	for _, changedFile := range report.ChangedFiles {
+		if strings.HasPrefix(changedFile, ".eino-agent/worktrees/") {
+			t.Fatalf("service-owned file leaked into source report: %#v", report)
+		}
+	}
+	removed, err = service.Remove(t.Context(), record.ID, owner)
+	if err != nil {
+		t.Fatalf("real Git ignore-dirty cleanup: %v", err)
+	}
+	if removed.State != StateRemoved {
+		t.Fatalf("real Git ignore-dirty cleanup record = %#v", removed)
 	}
 }
 

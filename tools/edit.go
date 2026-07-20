@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,7 +13,7 @@ import (
 )
 
 func EditTool() ToolImpl {
-	return ToolImpl{
+	impl := ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "Edit",
 			Desc: "Performs exact string replacements in files.",
@@ -108,4 +109,12 @@ func EditTool() ToolImpl {
 			return fmt.Sprintf("Replaced 1 occurrence in %s", params.FilePath), nil
 		},
 	}
+	impl.ExecuteCtx = func(ctx context.Context, input string) (string, error) {
+		rewritten, err := rewriteExecutionPathInput(ctx, input, "file_path", false)
+		if err != nil {
+			return "", fmt.Errorf("edit: %w", err)
+		}
+		return impl.Execute(rewritten)
+	}
+	return impl
 }

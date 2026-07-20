@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -20,7 +21,7 @@ Usage:
 - Only use emojis if the user explicitly requests it. Avoid writing emojis to files unless asked.`
 
 func WriteTool() ToolImpl {
-	return ToolImpl{
+	impl := ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "Write",
 			Desc: writeToolPrompt,
@@ -77,4 +78,12 @@ func WriteTool() ToolImpl {
 			return fmt.Sprintf("Wrote %d bytes to %s", len(params.Content), params.FilePath), nil
 		},
 	}
+	impl.ExecuteCtx = func(ctx context.Context, input string) (string, error) {
+		rewritten, err := rewriteExecutionPathInput(ctx, input, "file_path", false)
+		if err != nil {
+			return "", fmt.Errorf("write: %w", err)
+		}
+		return impl.Execute(rewritten)
+	}
+	return impl
 }

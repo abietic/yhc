@@ -16,6 +16,7 @@ import (
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/skills"
+	"github.com/abietic/yhc/engine/worktree"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -61,13 +62,14 @@ type SubAgentExecutor struct {
 	RuntimeState *RuntimeStateStore
 	// ToolSelection and SimpleTools preserve the parent's model-visible tool
 	// policy when a child QueryEngine is created.
-	ToolSelection *tools.ToolSelection
-	SimpleTools   bool
-	AgentRunner   *tools.AgentRunner
-	TaskManager   *tools.TaskManager
-	MCPManager    *tools.MCPToolManager
-	SkillRegistry *skills.SkillRegistry
-	WebFetchModel model.BaseChatModel
+	ToolSelection   *tools.ToolSelection
+	SimpleTools     bool
+	AgentRunner     *tools.AgentRunner
+	TaskManager     *tools.TaskManager
+	MCPManager      *tools.MCPToolManager
+	SkillRegistry   *skills.SkillRegistry
+	WebFetchModel   model.BaseChatModel
+	WorktreeService *worktree.Service
 
 	agentDefinitionsMu sync.RWMutex
 }
@@ -82,6 +84,24 @@ func NewSubAgentExecutor(chatModel model.BaseChatModel, registry *tools.Registry
 		MemoryProjectRoot: cwd,
 		AgentDefinitions:  defs,
 	}
+}
+
+// AgentWorktreeLifecycle binds AgentRunner to this QueryEngine's durable
+// project service without making the runner a second mutation owner.
+func (e *SubAgentExecutor) AgentWorktreeLifecycle() tools.AgentWorktreeLifecycle {
+	if e == nil {
+		return nil
+	}
+	return e.WorktreeService
+}
+
+// AgentWorktreeSourceDir returns this parent QueryEngine's effective CWD. It is
+// stable even when another engine or the process has a different CWD.
+func (e *SubAgentExecutor) AgentWorktreeSourceDir() string {
+	if e == nil {
+		return ""
+	}
+	return e.CWD
 }
 
 // RecordAgentLaunch implements tools.AgentLaunchRecorder. AgentRunner calls it
@@ -275,6 +295,24 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	if opts.CWD != "" {
 		cwd = opts.CWD
 	}
+	skillRegistry := e.SkillRegistry
+	if skillRegistry == nil {
+		skillRegistry = tools.SkillRegistryFromCtx(ctx)
+	}
+	if strings.TrimSpace(opts.Isolation) == "worktree" && skillRegistry != nil {
+		var err error
+		skillRegistry, err = skillRegistry.ForProjectDirectory(cwd)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"subagent: load worktree project skills: %w",
+				err,
+			)
+		}
+	}
+	permissionProjectRoot := e.PermissionProjectRoot
+	if strings.TrimSpace(opts.Isolation) == "worktree" {
+		permissionProjectRoot = cwd
+	}
 
 	// Resolve max turns with defaults per agent specialization.
 	maxTurns := opts.MaxTurns
@@ -288,6 +326,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 
 	// Build scoped tool list.
 	scopedTools := e.buildScopedTools(opts.AllowedTools, opts.SubagentType)
+	scopedTools = withAgentSkillToolDescription(scopedTools, skillRegistry)
 	childRules, _ := permission.LoadPermissionRules(cwd)
 	childRules = append(childRules, toolSelectionDenyRules(e.ToolRegistry, e.ToolSelection)...)
 	promptTools := filterPlanModelVisibleTools(
@@ -335,45 +374,43 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	if mcpManager == nil {
 		mcpManager = tools.MCPManagerFromCtx(ctx)
 	}
-	skillRegistry := e.SkillRegistry
-	if skillRegistry == nil {
-		skillRegistry = tools.SkillRegistryFromCtx(ctx)
-	}
 	engineCfg := QueryEngineConfig{
-		SessionID:              opts.SessionID,
-		ThreadID:               opts.ThreadID,
-		ParentSessionID:        opts.ParentSessionID,
-		ParentThreadID:         opts.ParentThreadID,
-		ParentAgentID:          opts.ParentAgentID,
-		ParentToolUseID:        opts.ToolUseID,
-		CWD:                    cwd,
-		MemoryProjectRoot:      e.MemoryProjectRoot,
-		EnablePersistentMemory: e.EnablePersistentMemory,
-		AgentID:                opts.AgentID,
-		RuntimeState:           e.RuntimeState,
-		CustomSystemPrompt:     systemPrompt,
-		MaxTurns:               maxTurns,
-		ChatModel:              chatModel,
-		Model:                  modelName,
-		ToolRegistry:           e.ToolRegistry,
-		Tools:                  scopedTools,
-		ToolSelection:          e.ToolSelection,
-		SimpleTools:            e.SimpleTools,
-		HookExecutor:           hookExec,
-		PermissionMode:         permMode,
-		CanUseTool:             canUseTool,
-		PermissionPrompt:       e.ParentPermissionPrompt,
-		PermissionRegistry:     e.PermissionRegistry,
-		PermissionProjectRoot:  e.PermissionProjectRoot,
-		RootSessionID:          e.RootSessionID,
-		ApprovalTracker:        e.ParentApprovals,
-		RepeatedToolCallPrompt: e.ParentRepeatedToolCallPrompt,
-		AgentRunner:            agentRunner,
-		TaskManager:            taskManager,
-		MCPManager:             mcpManager,
-		SkillRegistry:          skillRegistry,
-		WebFetchModel:          e.WebFetchModel,
-		FileStateCache:         cloneFileStateCache(e.ParentFileState),
+		SessionID:                   opts.SessionID,
+		ThreadID:                    opts.ThreadID,
+		ParentSessionID:             opts.ParentSessionID,
+		ParentThreadID:              opts.ParentThreadID,
+		ParentAgentID:               opts.ParentAgentID,
+		ParentToolUseID:             opts.ToolUseID,
+		CWD:                         cwd,
+		TranscriptDir:               opts.TranscriptDir,
+		InitialTurnTranscriptStored: true,
+		MemoryProjectRoot:           e.MemoryProjectRoot,
+		EnablePersistentMemory:      e.EnablePersistentMemory,
+		AgentID:                     opts.AgentID,
+		RuntimeState:                e.RuntimeState,
+		CustomSystemPrompt:          systemPrompt,
+		MaxTurns:                    maxTurns,
+		ChatModel:                   chatModel,
+		Model:                       modelName,
+		ToolRegistry:                e.ToolRegistry,
+		Tools:                       scopedTools,
+		ToolSelection:               e.ToolSelection,
+		SimpleTools:                 e.SimpleTools,
+		HookExecutor:                hookExec,
+		PermissionMode:              permMode,
+		CanUseTool:                  canUseTool,
+		PermissionPrompt:            e.ParentPermissionPrompt,
+		PermissionRegistry:          e.PermissionRegistry,
+		PermissionProjectRoot:       permissionProjectRoot,
+		RootSessionID:               e.RootSessionID,
+		ApprovalTracker:             e.ParentApprovals,
+		RepeatedToolCallPrompt:      e.ParentRepeatedToolCallPrompt,
+		AgentRunner:                 agentRunner,
+		TaskManager:                 taskManager,
+		MCPManager:                  mcpManager,
+		SkillRegistry:               skillRegistry,
+		WebFetchModel:               e.WebFetchModel,
+		FileStateCache:              cloneFileStateCache(e.ParentFileState),
 	}
 
 	// Create an isolated query engine for this sub-agent execution.
@@ -484,6 +521,22 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		ToolsUsed:  usedList,
 		Messages:   messages,
 	}, nil
+}
+
+func withAgentSkillToolDescription(
+	scopedTools []*schema.ToolInfo,
+	registry *skills.SkillRegistry,
+) []*schema.ToolInfo {
+	if registry == nil {
+		return scopedTools
+	}
+	result := append([]*schema.ToolInfo(nil), scopedTools...)
+	for index, info := range result {
+		if info != nil && info.Name == "Skill" {
+			result[index] = tools.SkillToolForRegistry(registry).Info
+		}
+	}
+	return result
 }
 
 func (e *SubAgentExecutor) resolvePermissionMode(opts tools.AgentExecOptions) permission.Mode {
