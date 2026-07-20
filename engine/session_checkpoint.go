@@ -71,6 +71,7 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 		CWD:            e.config.CWD,
 	}
 	runtimeState := e.runtimeState
+	graphCheckpoint := e.projectGraphCheckpoint
 	kernelSelectionErr := e.queryKernelSelection.err
 	e.mu.Unlock()
 	e.planMu.Unlock()
@@ -90,10 +91,47 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 		meta.AgentIDs = relatedSessionAgentIDs(snapshot, meta.SessionID)
 		meta.PendingRequestIDs = relatedSessionRequestIDs(snapshot, meta.SessionID, meta.AgentIDs)
 	}
+	if graphCheckpoint != nil {
+		if active, ok := graphCheckpoint.ActiveInterrupt(); ok {
+			meta.GraphInterrupt = persistedProjectGraphInterrupt(active)
+			meta.PendingRequestIDs = appendUniqueSorted(
+				meta.PendingRequestIDs,
+				active.RequestID,
+			)
+		}
+	}
 	if err := session.WriteSessionMetadata(recorder, &meta); err != nil {
 		return err
 	}
 	return recorder.Flush()
+}
+
+func persistedProjectGraphInterrupt(
+	request projectGraphHITLRequest,
+) *session.PersistedGraphInterrupt {
+	return &session.PersistedGraphInterrupt{
+		Version:          request.Version,
+		RequestID:        request.RequestID,
+		InterruptID:      request.InterruptID,
+		InvocationDigest: request.InvocationDigest,
+		PolicyRevision:   request.PolicyRevision,
+		Kind:             request.Kind,
+	}
+}
+
+func appendUniqueSorted(values []string, value string) []string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return values
+	}
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	values = append(values, value)
+	sort.Strings(values)
+	return values
 }
 
 func persistedPlanState(state PlanState) *session.PersistedPlanState {

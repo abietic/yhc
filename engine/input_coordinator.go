@@ -37,12 +37,13 @@ const (
 type RuntimeItemKind string
 
 const (
-	RuntimeItemUserPrompt        RuntimeItemKind = "user_prompt"
-	RuntimeItemSteering          RuntimeItemKind = "steering"
-	RuntimeItemAgentMessage      RuntimeItemKind = "agent_message"
-	RuntimeItemAgentNotification RuntimeItemKind = "agent_notification"
-	RuntimeItemAsyncRewake       RuntimeItemKind = "async_rewake"
-	RuntimeItemStop              RuntimeItemKind = "stop"
+	RuntimeItemUserPrompt         RuntimeItemKind = "user_prompt"
+	RuntimeItemSteering           RuntimeItemKind = "steering"
+	RuntimeItemAgentMessage       RuntimeItemKind = "agent_message"
+	RuntimeItemAgentNotification  RuntimeItemKind = "agent_notification"
+	RuntimeItemAsyncRewake        RuntimeItemKind = "async_rewake"
+	RuntimeItemPermissionDecision RuntimeItemKind = "permission_decision"
+	RuntimeItemStop               RuntimeItemKind = "stop"
 )
 
 // RuntimeItemState is the durable coordinator lifecycle for one item.
@@ -106,6 +107,18 @@ type RuntimeAsyncRewake struct {
 	ModelPrompt string `json:"model_prompt"`
 }
 
+// RuntimePermissionDecision is a user intent targeted at one exact persisted
+// ProjectGraph interrupt. The decision is never approval authority by itself:
+// resume re-evaluates the current invocation and policy before committing it.
+type RuntimePermissionDecision struct {
+	Version          int                         `json:"version"`
+	RequestID        string                      `json:"request_id"`
+	InterruptID      string                      `json:"interrupt_id"`
+	InvocationDigest string                      `json:"invocation_digest"`
+	PolicyRevision   string                      `json:"policy_revision"`
+	Result           PermissionInteractionResult `json:"result"`
+}
+
 // RuntimeStop is the durable control variant.
 type RuntimeStop struct {
 	Mode   RuntimeStopMode `json:"mode"`
@@ -129,11 +142,12 @@ type RuntimeItem struct {
 	Origin     string               `json:"origin,omitempty"`
 	Provenance string               `json:"provenance,omitempty"`
 
-	UserPrompt        *RuntimeUserPrompt        `json:"user_prompt,omitempty"`
-	AgentMessage      *RuntimeAgentMessage      `json:"agent_message,omitempty"`
-	AgentNotification *RuntimeAgentNotification `json:"agent_notification,omitempty"`
-	AsyncRewake       *RuntimeAsyncRewake       `json:"async_rewake,omitempty"`
-	Stop              *RuntimeStop              `json:"stop,omitempty"`
+	UserPrompt         *RuntimeUserPrompt         `json:"user_prompt,omitempty"`
+	AgentMessage       *RuntimeAgentMessage       `json:"agent_message,omitempty"`
+	AgentNotification  *RuntimeAgentNotification  `json:"agent_notification,omitempty"`
+	AsyncRewake        *RuntimeAsyncRewake        `json:"async_rewake,omitempty"`
+	PermissionDecision *RuntimePermissionDecision `json:"permission_decision,omitempty"`
+	Stop               *RuntimeStop               `json:"stop,omitempty"`
 }
 
 // RuntimeInputCoordinatorConfig defines one session-scoped coordinator.
@@ -753,6 +767,9 @@ func (c *RuntimeInputCoordinator) validateItem(item RuntimeItem) error {
 	if item.AsyncRewake != nil {
 		payloadCount++
 	}
+	if item.PermissionDecision != nil {
+		payloadCount++
+	}
 	if item.Stop != nil {
 		payloadCount++
 	}
@@ -779,6 +796,27 @@ func (c *RuntimeInputCoordinator) validateItem(item RuntimeItem) error {
 			strings.TrimSpace(item.AsyncRewake.HookID) == "" ||
 			strings.TrimSpace(item.AsyncRewake.ModelPrompt) == "" {
 			return fmt.Errorf("runtime input coordinator: item %q has invalid async rewake", item.ID)
+		}
+	case RuntimeItemPermissionDecision:
+		if item.PermissionDecision == nil ||
+			item.PermissionDecision.Version != projectGraphHITLDecisionVersion ||
+			strings.TrimSpace(item.PermissionDecision.RequestID) == "" ||
+			strings.TrimSpace(item.PermissionDecision.InterruptID) == "" ||
+			strings.TrimSpace(item.PermissionDecision.InvocationDigest) == "" ||
+			strings.TrimSpace(item.PermissionDecision.PolicyRevision) == "" {
+			return fmt.Errorf(
+				"runtime input coordinator: item %q has invalid permission decision",
+				item.ID,
+			)
+		}
+		switch item.PermissionDecision.Result.Decision {
+		case PermissionAllowOnce, PermissionAllowSession, PermissionAllowAlways,
+			PermissionDeny, PermissionCancelled, PermissionTimedOut:
+		default:
+			return fmt.Errorf(
+				"runtime input coordinator: item %q has invalid permission result",
+				item.ID,
+			)
 		}
 	case RuntimeItemStop:
 		if item.Stop == nil {
@@ -948,6 +986,11 @@ func cloneRuntimeItem(item RuntimeItem) RuntimeItem {
 		payload := *item.AsyncRewake
 		cloned.AsyncRewake = &payload
 	}
+	if item.PermissionDecision != nil {
+		payload := *item.PermissionDecision
+		payload.Result = clonePermissionInteractionResult(item.PermissionDecision.Result)
+		cloned.PermissionDecision = &payload
+	}
 	if item.Stop != nil {
 		payload := *item.Stop
 		cloned.Stop = &payload
@@ -997,6 +1040,8 @@ func runtimeItemPrompt(item RuntimeItem) string {
 		if item.AsyncRewake != nil {
 			return item.AsyncRewake.ModelPrompt
 		}
+	case RuntimeItemPermissionDecision:
+		return ""
 	}
 	return ""
 }
@@ -1017,6 +1062,8 @@ func runtimeItemMetadata(item RuntimeItem) map[string]any {
 		extra["command_mode"] = "task-notification"
 	case RuntimeItemAsyncRewake:
 		extra["command_mode"] = "async-rewake"
+	case RuntimeItemPermissionDecision:
+		extra["command_mode"] = "graph-resume"
 	}
 	if item.Origin != "" {
 		extra["command_origin"] = item.Origin
@@ -1048,6 +1095,10 @@ func runtimeItemMetadata(item RuntimeItem) map[string]any {
 		extra["hook_outcome"] = item.AsyncRewake.Outcome
 		extra["hook_exit_code"] = item.AsyncRewake.ExitCode
 		extra["async_rewake"] = true
+	}
+	if item.PermissionDecision != nil {
+		extra["permission_request_id"] = item.PermissionDecision.RequestID
+		extra["graph_interrupt_id"] = item.PermissionDecision.InterruptID
 	}
 	if _, ok := extra["attachment_kind"]; !ok {
 		extra["attachment_kind"] = "queued_command"

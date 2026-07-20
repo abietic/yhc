@@ -12,6 +12,11 @@ import (
 	"time"
 )
 
+const (
+	runtimeInputSidecarSuffix = ".runtime-inputs.json"
+	projectGraphSidecarSuffix = ".project-graph-checkpoint.json"
+)
+
 // DeleteOptions configures how a session is deleted.
 type DeleteOptions struct {
 	// SessionID is the session to delete.
@@ -77,6 +82,19 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 
 	// Also remove any .tmp file that might exist from an interrupted operation.
 	_ = os.Remove(transcriptPath + ".tmp")
+	for _, suffix := range []string{
+		runtimeInputSidecarSuffix,
+		projectGraphSidecarSuffix,
+	} {
+		if removeErr := os.Remove(transcriptPath + suffix); removeErr != nil &&
+			!errors.Is(removeErr, os.ErrNotExist) {
+			return nil, fmt.Errorf(
+				"remove session sidecar %q: %w",
+				suffix,
+				removeErr,
+			)
+		}
+	}
 
 	result := &DeleteResult{
 		SessionID:         opts.SessionID,

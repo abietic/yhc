@@ -1,0 +1,1127 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/tools"
+)
+
+func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
+	registry := tools.NewRegistry()
+	var executions atomic.Int32
+	registry.Register(tools.ToolImpl{
+		Info: &schema.ToolInfo{Name: "CanaryWrite"},
+		ExecuteCtx: func(context.Context, string) (string, error) {
+			executions.Add(1)
+			return "ok", nil
+		},
+	})
+	model := &canonicalScriptModel{
+		responses: []canonicalModelResponse{{
+			chunks: []*schema.Message{{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "write-1",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "CanaryWrite",
+						Arguments: `{}`,
+					},
+				}},
+				ResponseMeta: &schema.ResponseMeta{
+					FinishReason: "tool_calls",
+				},
+			}},
+		}},
+	}
+	config := p136aEngineConfig(
+		t,
+		t.TempDir(),
+		"graph-hitl",
+		string(queryKernelCanaryLocalTools),
+		model,
+		registry,
+		&tools.ToolSelection{Names: []string{"CanaryWrite"}},
+	)
+	config.PermissionMode = permission.ModeDefault
+	config.PermissionPrompt = func(
+		context.Context,
+		PermissionPromptRequest,
+	) PermissionInteractionResult {
+		t.Fatal("ProjectGraph must not block in the legacy permission callback")
+		return PermissionInteractionResult{Decision: PermissionDeny}
+	}
+	engine := newQueryEngine(
+		config,
+		string(queryKernelCanaryLocalTools),
+	)
+	defer engine.Close()
+
+	events, _ := engine.SubmitMessage(context.Background(), "write once")
+	first := collectGraphHITLEvents(events)
+	if first.terminal == nil ||
+		first.terminal.Reason != TerminalWaitingInput {
+		t.Fatalf("first terminal = %#v", first.terminal)
+	}
+	if first.request == nil ||
+		first.request.Source != "project_graph" ||
+		first.request.ToolUseID != "write-1" {
+		t.Fatalf("interrupt request = %#v", first.request)
+	}
+	if executions.Load() != 0 {
+		t.Fatalf("tool executed before resume: %d", executions.Load())
+	}
+	if model.callCount != 1 {
+		t.Fatalf("model calls before resume = %d", model.callCount)
+	}
+	if _, err := os.Stat(projectGraphCheckpointPath(engine.transcript.Path())); err != nil {
+		t.Fatalf("durable checkpoint missing: %v", err)
+	}
+
+	if !engine.ResolvePermissionInteraction(
+		"write-1",
+		PermissionInteractionResult{Decision: PermissionAllowOnce},
+	) {
+		t.Fatal("permission decision was not durably accepted")
+	}
+	item, ok, err := engine.ClaimNextRuntimeItem()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || item.Kind != RuntimeItemPermissionDecision {
+		t.Fatalf("claimed item = %#v ok=%v", item, ok)
+	}
+	resumedEvents, _ := engine.SubmitRuntimeItem(
+		context.Background(),
+		item,
+	)
+	second := collectGraphHITLEvents(resumedEvents)
+	if second.terminal == nil ||
+		second.terminal.Reason != TerminalCompleted {
+		t.Fatalf(
+			"resumed terminal = %#v types=%v runtime_err=%v",
+			second.terminal,
+			second.types,
+			engine.runtimeStateErr,
+		)
+	}
+	if executions.Load() != 1 {
+		t.Fatalf(
+			"tool executions = %d, want 1; model=%d resolved=%#v tool=%#v",
+			executions.Load(),
+			model.callCount,
+			second.resolved,
+			second.toolResult,
+		)
+	}
+	if model.callCount != 2 {
+		t.Fatalf("model calls = %d, want 2", model.callCount)
+	}
+	if _, err := os.Stat(projectGraphCheckpointPath(engine.transcript.Path())); !os.IsNotExist(err) {
+		t.Fatalf("completed checkpoint still exists: %v", err)
+	}
+	for _, message := range engine.GetMessages() {
+		if message != nil &&
+			message.Extra != nil &&
+			message.Extra["command_mode"] == "graph-resume" {
+			t.Fatalf("resume intent leaked into model transcript: %#v", message)
+		}
+	}
+}
+
+func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
+	registry := tools.NewRegistry()
+	var executions atomic.Int32
+	registry.Register(tools.ToolImpl{
+		Info: &schema.ToolInfo{Name: "CanaryWrite"},
+		ExecuteCtx: func(context.Context, string) (string, error) {
+			executions.Add(1)
+			return "ok", nil
+		},
+	})
+	model := &canonicalScriptModel{
+		responses: []canonicalModelResponse{{
+			chunks: []*schema.Message{{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "cold-write",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "CanaryWrite",
+						Arguments: `{}`,
+					},
+				}},
+				ResponseMeta: &schema.ResponseMeta{
+					FinishReason: "tool_calls",
+				},
+			}},
+		}},
+	}
+	transcriptDir := t.TempDir()
+	config := p136aEngineConfig(
+		t,
+		transcriptDir,
+		"graph-hitl-cold",
+		string(queryKernelCanaryLocalTools),
+		model,
+		registry,
+		&tools.ToolSelection{Names: []string{"CanaryWrite"}},
+	)
+	config.PermissionPrompt = func(
+		context.Context,
+		PermissionPromptRequest,
+	) PermissionInteractionResult {
+		t.Fatal("ProjectGraph must not call the blocking permission adapter")
+		return PermissionInteractionResult{Decision: PermissionDeny}
+	}
+	first := newQueryEngine(
+		config,
+		string(queryKernelCanaryLocalTools),
+	)
+	initialEvents, _ := first.SubmitMessage(
+		context.Background(),
+		"persist interrupt",
+	)
+	initial := collectGraphHITLEvents(initialEvents)
+	if initial.terminal == nil ||
+		initial.terminal.Reason != TerminalWaitingInput {
+		t.Fatalf("initial terminal = %#v", initial.terminal)
+	}
+	initialInterrupt, _ := first.projectGraphCheckpoint.ActiveInterrupt()
+	initialPolicyDetails := []any{
+		first.permissionRulesSnapshot().Snapshot(),
+		first.approvalTracker.List(),
+		first.PermissionMode(),
+		first.PlanState(),
+		first.permissionRootSessionID,
+		first.GetWorkingDirectories(),
+		first.config.ToolSelection,
+	}
+	first.Close()
+
+	resumeHostConfig := config
+	resumeHostConfig.SessionID = "graph-hitl-resume-host"
+	resumeHostConfig.ThreadID = ""
+	resumeHostConfig.CWD = t.TempDir()
+	resumeHostConfig.PermissionProjectRoot = ""
+	hostHookDir := filepath.Join(resumeHostConfig.CWD, ".claude")
+	if err := os.MkdirAll(hostHookDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(hostHookDir, "hooks.json"),
+		[]byte(
+			`{"PreToolUse":[{"matcher":"CanaryWrite","hooks":[`+
+				`{"command":"printf 'stale host hook' >&2; exit 2"}`+
+				`]}]}`,
+		),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newQueryEngine(
+		resumeHostConfig,
+		string(queryKernelCanaryOff),
+	)
+	defer restarted.Close()
+	resumedSession, err := restarted.ResumeSession(
+		context.Background(),
+		"graph-hitl-cold",
+	)
+	if err != nil {
+		t.Fatalf("resume session: %v", err)
+	}
+	if !slices.Contains(
+		resumedSession.ActionableRequestIDs,
+		"cold-write",
+	) {
+		t.Fatalf(
+			"restored actionable requests = %v",
+			resumedSession.ActionableRequestIDs,
+		)
+	}
+	pending, ok := restarted.PendingProjectGraphPermissionRequest()
+	if !ok || pending.ToolUseID != "cold-write" {
+		t.Fatalf("restored request = %#v ok=%v", pending, ok)
+	}
+	if !restarted.ResolvePermissionInteraction(
+		pending.ToolUseID,
+		PermissionInteractionResult{Decision: PermissionAllowOnce},
+	) {
+		t.Fatal("restored decision was not accepted")
+	}
+	item, ok, err := restarted.ClaimNextRuntimeItem()
+	if err != nil || !ok {
+		t.Fatalf("claim restored decision: item=%#v ok=%v err=%v", item, ok, err)
+	}
+	events, _ := restarted.SubmitRuntimeItem(context.Background(), item)
+	resumed := collectGraphHITLEvents(events)
+	if resumed.terminal == nil ||
+		resumed.terminal.Reason != TerminalCompleted {
+		active, _ := restarted.projectGraphCheckpoint.ActiveInterrupt()
+		t.Fatalf(
+			"resumed terminal = %#v initial=%#v active=%#v initial_policy=%#v current_policy=%#v",
+			resumed.terminal,
+			initialInterrupt,
+			active,
+			initialPolicyDetails,
+			[]any{
+				restarted.permissionRulesSnapshot().Snapshot(),
+				restarted.approvalTracker.List(),
+				restarted.PermissionMode(),
+				restarted.PlanState(),
+				restarted.permissionRootSessionID,
+				restarted.GetWorkingDirectories(),
+				restarted.config.ToolSelection,
+			},
+		)
+	}
+	if executions.Load() != 1 || model.callCount != 2 {
+		t.Fatalf(
+			"cold resume executions=%d model_calls=%d",
+			executions.Load(),
+			model.callCount,
+		)
+	}
+}
+
+func TestP138ProjectGraphCollectsAllDecisionsBeforeToolDispatch(t *testing.T) {
+	registry := tools.NewRegistry()
+	var executions atomic.Int32
+	for _, name := range []string{"CanaryWriteA", "CanaryWriteB"} {
+		toolName := name
+		registry.Register(tools.ToolImpl{
+			Info: &schema.ToolInfo{Name: toolName},
+			ExecuteCtx: func(context.Context, string) (string, error) {
+				executions.Add(1)
+				return "ok", nil
+			},
+		})
+	}
+	model := &canonicalScriptModel{
+		responses: []canonicalModelResponse{{
+			chunks: []*schema.Message{{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{
+					{
+						ID:   "multi-a",
+						Type: "function",
+						Function: schema.FunctionCall{
+							Name:      "CanaryWriteA",
+							Arguments: `{}`,
+						},
+					},
+					{
+						ID:   "multi-b",
+						Type: "function",
+						Function: schema.FunctionCall{
+							Name:      "CanaryWriteB",
+							Arguments: `{}`,
+						},
+					},
+				},
+				ResponseMeta: &schema.ResponseMeta{
+					FinishReason: "tool_calls",
+				},
+			}},
+		}},
+	}
+	config := p136aEngineConfig(
+		t,
+		t.TempDir(),
+		"graph-hitl-multi",
+		string(queryKernelCanaryLocalTools),
+		model,
+		registry,
+		&tools.ToolSelection{
+			Names: []string{"CanaryWriteA", "CanaryWriteB"},
+		},
+	)
+	config.PermissionPrompt = func(
+		context.Context,
+		PermissionPromptRequest,
+	) PermissionInteractionResult {
+		t.Fatal("ProjectGraph must not call the blocking permission adapter")
+		return PermissionInteractionResult{Decision: PermissionDeny}
+	}
+	query := newQueryEngine(
+		config,
+		string(queryKernelCanaryLocalTools),
+	)
+	defer query.Close()
+
+	firstEvents, _ := query.SubmitMessage(context.Background(), "run both")
+	first := collectGraphHITLEvents(firstEvents)
+	if first.request == nil || first.request.ToolUseID != "multi-a" {
+		t.Fatalf("first request = %#v", first.request)
+	}
+	resolveAndClaimGraphDecision(t, query, "multi-a")
+	secondEvents, _ := query.SubmitRuntimeItem(
+		context.Background(),
+		mustClaimGraphDecision(t, query),
+	)
+	second := collectGraphHITLEvents(secondEvents)
+	if second.terminal == nil ||
+		second.terminal.Reason != TerminalWaitingInput ||
+		second.request == nil ||
+		second.request.ToolUseID != "multi-b" {
+		t.Fatalf(
+			"second interrupt request=%#v terminal=%#v",
+			second.request,
+			second.terminal,
+		)
+	}
+	if executions.Load() != 0 {
+		t.Fatalf("partial approval dispatched tools: %d", executions.Load())
+	}
+
+	resolveAndClaimGraphDecision(t, query, "multi-b")
+	finalEvents, _ := query.SubmitRuntimeItem(
+		context.Background(),
+		mustClaimGraphDecision(t, query),
+	)
+	final := collectGraphHITLEvents(finalEvents)
+	if final.terminal == nil ||
+		final.terminal.Reason != TerminalCompleted {
+		t.Fatalf("final terminal = %#v", final.terminal)
+	}
+	if executions.Load() != 2 {
+		t.Fatalf("tool executions = %d, want 2", executions.Load())
+	}
+}
+
+func TestP138ProjectGraphPolicyChangeExpiresPriorIntent(t *testing.T) {
+	registry := tools.NewRegistry()
+	var executions atomic.Int32
+	registry.Register(tools.ToolImpl{
+		Info: &schema.ToolInfo{Name: "CanaryWrite"},
+		ExecuteCtx: func(context.Context, string) (string, error) {
+			executions.Add(1)
+			return "ok", nil
+		},
+	})
+	model := &canonicalScriptModel{
+		responses: []canonicalModelResponse{{
+			chunks: []*schema.Message{{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "policy-write",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "CanaryWrite",
+						Arguments: `{}`,
+					},
+				}},
+				ResponseMeta: &schema.ResponseMeta{
+					FinishReason: "tool_calls",
+				},
+			}},
+		}},
+	}
+	config := p136aEngineConfig(
+		t,
+		t.TempDir(),
+		"graph-hitl-policy",
+		string(queryKernelCanaryLocalTools),
+		model,
+		registry,
+		&tools.ToolSelection{Names: []string{"CanaryWrite"}},
+	)
+	config.PermissionPrompt = func(
+		context.Context,
+		PermissionPromptRequest,
+	) PermissionInteractionResult {
+		t.Fatal("ProjectGraph must not call the blocking permission adapter")
+		return PermissionInteractionResult{Decision: PermissionDeny}
+	}
+	query := newQueryEngine(
+		config,
+		string(queryKernelCanaryLocalTools),
+	)
+	defer query.Close()
+
+	initialEvents, _ := query.SubmitMessage(
+		context.Background(),
+		"change policy before resume",
+	)
+	initial := collectGraphHITLEvents(initialEvents)
+	if initial.request == nil {
+		t.Fatal("initial interrupt missing")
+	}
+	oldRevision := query.projectGraphCheckpoint.envelope.Interrupt.PolicyRevision
+	resolveAndClaimGraphDecision(t, query, "policy-write")
+	item := mustClaimGraphDecision(t, query)
+	if err := query.SetPermissionMode(permission.ModeAcceptEdits); err != nil {
+		t.Fatal(err)
+	}
+	resumeEvents, _ := query.SubmitRuntimeItem(context.Background(), item)
+	resumed := collectGraphHITLEvents(resumeEvents)
+	if resumed.terminal == nil ||
+		resumed.terminal.Reason != TerminalWaitingInput ||
+		resumed.request == nil ||
+		resumed.request.ToolUseID != "policy-write" {
+		t.Fatalf(
+			"policy re-prompt request=%#v terminal=%#v",
+			resumed.request,
+			resumed.terminal,
+		)
+	}
+	active, ok := query.projectGraphCheckpoint.ActiveInterrupt()
+	if !ok || active.PolicyRevision == oldRevision {
+		t.Fatalf(
+			"policy revision did not rotate: old=%q active=%#v",
+			oldRevision,
+			active,
+		)
+	}
+	if executions.Load() != 0 {
+		t.Fatalf("expired intent dispatched the tool: %d", executions.Load())
+	}
+}
+
+func TestP138ProjectGraphSchemaChangeExpiresPriorIntent(t *testing.T) {
+	registry := tools.NewRegistry()
+	var executions atomic.Int32
+	toolInfo := &schema.ToolInfo{
+		Name: "CanaryWrite",
+		Desc: "schema revision one",
+	}
+	registry.Register(tools.ToolImpl{
+		Info: toolInfo,
+		ExecuteCtx: func(context.Context, string) (string, error) {
+			executions.Add(1)
+			return "ok", nil
+		},
+	})
+	model := &canonicalScriptModel{
+		responses: []canonicalModelResponse{{
+			chunks: []*schema.Message{{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "schema-write",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "CanaryWrite",
+						Arguments: `{}`,
+					},
+				}},
+				ResponseMeta: &schema.ResponseMeta{
+					FinishReason: "tool_calls",
+				},
+			}},
+		}},
+	}
+	config := p136aEngineConfig(
+		t,
+		t.TempDir(),
+		"graph-hitl-schema",
+		string(queryKernelCanaryLocalTools),
+		model,
+		registry,
+		&tools.ToolSelection{Names: []string{"CanaryWrite"}},
+	)
+	config.PermissionPrompt = func(
+		context.Context,
+		PermissionPromptRequest,
+	) PermissionInteractionResult {
+		t.Fatal("ProjectGraph must not call the blocking permission adapter")
+		return PermissionInteractionResult{Decision: PermissionDeny}
+	}
+	query := newQueryEngine(
+		config,
+		string(queryKernelCanaryLocalTools),
+	)
+	defer query.Close()
+
+	initialEvents, _ := query.SubmitMessage(
+		context.Background(),
+		"change schema before resume",
+	)
+	initial := collectGraphHITLEvents(initialEvents)
+	if initial.request == nil {
+		t.Fatal("initial interrupt missing")
+	}
+	resolveAndClaimGraphDecision(t, query, "schema-write")
+	item := mustClaimGraphDecision(t, query)
+	toolInfo.Desc = "schema revision two"
+	resumeEvents, _ := query.SubmitRuntimeItem(context.Background(), item)
+	resumed := collectGraphHITLEvents(resumeEvents)
+	if resumed.terminal == nil ||
+		resumed.terminal.Reason != TerminalWaitingInput ||
+		resumed.request == nil ||
+		resumed.request.ToolUseID != "schema-write" {
+		t.Fatalf(
+			"schema re-prompt request=%#v terminal=%#v",
+			resumed.request,
+			resumed.terminal,
+		)
+	}
+	if executions.Load() != 0 {
+		t.Fatalf("expired schema intent dispatched the tool: %d", executions.Load())
+	}
+}
+
+func TestP138ProjectGraphCheckpointEnvelopeFailsClosed(t *testing.T) {
+	scope := RuntimeInputScope{
+		SessionID: "graph-checkpoint-session",
+		ThreadID:  "graph-checkpoint-thread",
+	}
+	request := projectGraphHITLRequest{
+		Version:          projectGraphHITLRequestVersion,
+		RequestID:        "checkpoint-write",
+		InterruptID:      "interrupt-1",
+		InvocationDigest: strings.Repeat("a", 64),
+		PolicyRevision:   strings.Repeat("b", 64),
+		ToolName:         "CanaryWrite",
+		Scope:            scope,
+		Kind:             "permission",
+	}
+
+	t.Run("protected durable sidecar", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "checkpoint.json")
+		store, err := newProjectGraphCheckpointStore(path, scope, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Set(
+			context.Background(),
+			store.checkpointID,
+			[]byte("opaque-eino-state"),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MarkInterrupt(
+			context.Background(),
+			request,
+		); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := info.Mode().Perm(); mode != 0o600 {
+			t.Fatalf("checkpoint mode = %#o, want 0600", mode)
+		}
+		if _, err := newProjectGraphCheckpointStore(
+			path,
+			scope,
+			nil,
+		); err != nil {
+			t.Fatalf("reload valid checkpoint: %v", err)
+		}
+	})
+
+	t.Run("corrupted JSON", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "checkpoint.json")
+		if err := os.WriteFile(
+			path,
+			[]byte(`{"version":`),
+			0o600,
+		); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := newProjectGraphCheckpointStore(
+			path,
+			scope,
+			nil,
+		); err == nil ||
+			!strings.Contains(err.Error(), "decode project graph checkpoint") {
+			t.Fatalf("corrupted checkpoint error = %v", err)
+		}
+	})
+
+	t.Run("unsupported version", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "checkpoint.json")
+		envelope := projectGraphCheckpointEnvelope{
+			Version:       projectGraphCheckpointEnvelopeVersion + 1,
+			CheckpointID:  projectGraphCheckpointID(scope),
+			KernelVersion: queryKernelVersionProjectGraph,
+			Scope:         scope,
+			Opaque:        []byte("opaque-eino-state"),
+			Interrupt:     &request,
+		}
+		data, err := json.Marshal(envelope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := newProjectGraphCheckpointStore(
+			path,
+			scope,
+			nil,
+		); err == nil ||
+			!strings.Contains(err.Error(), "unsupported") {
+			t.Fatalf("unsupported checkpoint error = %v", err)
+		}
+	})
+
+	t.Run("scope identity mismatch", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "checkpoint.json")
+		store, err := newProjectGraphCheckpointStore(path, scope, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Set(
+			context.Background(),
+			store.checkpointID,
+			[]byte("opaque-eino-state"),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MarkInterrupt(
+			context.Background(),
+			request,
+		); err != nil {
+			t.Fatal(err)
+		}
+		otherScope := scope
+		otherScope.SessionID = "other-session"
+		if _, err := newProjectGraphCheckpointStore(
+			path,
+			otherScope,
+			nil,
+		); err == nil ||
+			!strings.Contains(err.Error(), "identity mismatch") {
+			t.Fatalf("mismatched checkpoint error = %v", err)
+		}
+	})
+}
+
+func TestP138ProjectGraphUsesLiveExternalDecisionOwner(t *testing.T) {
+	registry := tools.NewRegistry()
+	var executions atomic.Int32
+	var decisions atomic.Int32
+	registry.Register(tools.ToolImpl{
+		Info: &schema.ToolInfo{Name: "CanaryWrite"},
+		ExecuteCtx: func(context.Context, string) (string, error) {
+			executions.Add(1)
+			return "ok", nil
+		},
+	})
+	model := &canonicalScriptModel{
+		responses: []canonicalModelResponse{{
+			chunks: []*schema.Message{{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "external-decision-write",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "CanaryWrite",
+						Arguments: `{}`,
+					},
+				}},
+				ResponseMeta: &schema.ResponseMeta{
+					FinishReason: "tool_calls",
+				},
+			}},
+		}},
+	}
+	config := p136aEngineConfig(
+		t,
+		t.TempDir(),
+		"graph-hitl-external-decision",
+		string(queryKernelCanaryLocalTools),
+		model,
+		registry,
+		&tools.ToolSelection{Names: []string{"CanaryWrite"}},
+	)
+	config.CanUseTool = func(
+		context.Context,
+		string,
+		map[string]any,
+		*ToolUseContext,
+	) (bool, string) {
+		decisions.Add(1)
+		return false, "live external policy denied"
+	}
+	query := newQueryEngine(
+		config,
+		string(queryKernelCanaryLocalTools),
+	)
+	defer query.Close()
+
+	events, _ := query.SubmitMessage(
+		context.Background(),
+		"respect the live external owner",
+	)
+	result := collectGraphHITLEvents(events)
+	if result.request != nil {
+		t.Fatalf(
+			"external decision was converted to Graph HITL: %#v",
+			result.request,
+		)
+	}
+	if result.terminal == nil ||
+		result.terminal.Reason != TerminalCompleted {
+		t.Fatalf("terminal = %#v", result.terminal)
+	}
+	if decisions.Load() != 1 || executions.Load() != 0 {
+		t.Fatalf(
+			"live decisions=%d executions=%d",
+			decisions.Load(),
+			executions.Load(),
+		)
+	}
+}
+
+func TestP138ProjectGraphColdRestartReloadsProjectShellHooks(t *testing.T) {
+	registry := tools.NewRegistry()
+	var executions atomic.Int32
+	registry.Register(tools.ToolImpl{
+		Info: &schema.ToolInfo{Name: "CanaryWrite"},
+		ExecuteCtx: func(context.Context, string) (string, error) {
+			executions.Add(1)
+			return "ok", nil
+		},
+	})
+	model := &canonicalScriptModel{
+		responses: []canonicalModelResponse{{
+			chunks: []*schema.Message{{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "hook-reload-write",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "CanaryWrite",
+						Arguments: `{}`,
+					},
+				}},
+				ResponseMeta: &schema.ResponseMeta{
+					FinishReason: "tool_calls",
+				},
+			}},
+		}},
+	}
+	transcriptDir := t.TempDir()
+	config := p136aEngineConfig(
+		t,
+		transcriptDir,
+		"graph-hitl-hook-reload",
+		string(queryKernelCanaryLocalTools),
+		model,
+		registry,
+		&tools.ToolSelection{Names: []string{"CanaryWrite"}},
+	)
+	hookDir := filepath.Join(config.CWD, ".claude")
+	if err := os.MkdirAll(hookDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hookConfig := []byte(
+		`{"PreToolUse":[{"matcher":"CanaryWrite","hooks":[` +
+			`{"command":"printf 'blocked by resumed project hook' >&2; exit 2"}` +
+			`]}]}`,
+	)
+	if err := os.WriteFile(
+		filepath.Join(hookDir, "hooks.json"),
+		hookConfig,
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	config.PermissionPrompt = func(
+		context.Context,
+		PermissionPromptRequest,
+	) PermissionInteractionResult {
+		t.Fatal("ProjectGraph must not call the blocking permission adapter")
+		return PermissionInteractionResult{Decision: PermissionDeny}
+	}
+	first := newQueryEngine(
+		config,
+		string(queryKernelCanaryLocalTools),
+	)
+	initialEvents, _ := first.SubmitMessage(
+		context.Background(),
+		"persist a hook-sensitive interrupt",
+	)
+	initial := collectGraphHITLEvents(initialEvents)
+	if initial.request == nil ||
+		initial.terminal == nil ||
+		initial.terminal.Reason != TerminalWaitingInput {
+		t.Fatalf(
+			"initial request=%#v terminal=%#v",
+			initial.request,
+			initial.terminal,
+		)
+	}
+	first.Close()
+
+	hostConfig := config
+	hostConfig.SessionID = "graph-hitl-hook-host"
+	hostConfig.ThreadID = ""
+	hostConfig.CWD = t.TempDir()
+	hostConfig.PermissionProjectRoot = ""
+	host := newQueryEngine(
+		hostConfig,
+		string(queryKernelCanaryOff),
+	)
+	defer host.Close()
+	if _, err := host.ResumeSession(
+		context.Background(),
+		"graph-hitl-hook-reload",
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !host.ResolvePermissionInteraction(
+		"hook-reload-write",
+		PermissionInteractionResult{Decision: PermissionAllowOnce},
+	) {
+		t.Fatal("restored decision was not accepted")
+	}
+	events, _ := host.SubmitRuntimeItem(
+		context.Background(),
+		mustClaimGraphDecision(t, host),
+	)
+	resumed := collectGraphHITLEvents(events)
+	if resumed.terminal == nil ||
+		resumed.terminal.Reason != TerminalCompleted {
+		t.Fatalf("resumed terminal = %#v", resumed.terminal)
+	}
+	if executions.Load() != 0 {
+		t.Fatalf("resumed project hook did not block execution: %d", executions.Load())
+	}
+	if resumed.toolResult == nil ||
+		!strings.Contains(
+			resumed.toolResult.Content,
+			"blocked by resumed project hook",
+		) {
+		t.Fatalf("hook-denied result = %#v", resumed.toolResult)
+	}
+}
+
+func TestP138ProjectGraphQuestionResumeAppliesUpdatedInput(t *testing.T) {
+	registry := tools.NewRegistry()
+	var executedInput string
+	registry.Register(tools.ToolImpl{
+		Info:       &schema.ToolInfo{Name: "AskUserQuestion"},
+		IsReadOnly: true,
+		ExecuteCtx: func(_ context.Context, input string) (string, error) {
+			executedInput = input
+			return "answered", nil
+		},
+	})
+	model := &canonicalScriptModel{
+		responses: []canonicalModelResponse{{
+			chunks: []*schema.Message{{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "question-1",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "AskUserQuestion",
+						Arguments: `{"question":"Choose","answer":""}`,
+					},
+				}},
+				ResponseMeta: &schema.ResponseMeta{
+					FinishReason: "tool_calls",
+				},
+			}},
+		}},
+	}
+	config := p136aEngineConfig(
+		t,
+		t.TempDir(),
+		"graph-hitl-question",
+		string(queryKernelCanaryReadOnly),
+		model,
+		registry,
+		&tools.ToolSelection{Names: []string{"AskUserQuestion"}},
+	)
+	config.PermissionPrompt = func(
+		context.Context,
+		PermissionPromptRequest,
+	) PermissionInteractionResult {
+		t.Fatal("ProjectGraph must not call the blocking question adapter")
+		return PermissionInteractionResult{Decision: PermissionDeny}
+	}
+	query := newQueryEngine(
+		config,
+		string(queryKernelCanaryReadOnly),
+	)
+	defer query.Close()
+	initialEvents, _ := query.SubmitMessage(context.Background(), "ask me")
+	initial := collectGraphHITLEvents(initialEvents)
+	if initial.request == nil ||
+		initial.request.ToolUseID != "question-1" {
+		t.Fatalf("question interrupt = %#v", initial.request)
+	}
+	if !query.ResolvePermissionInteraction(
+		"question-1",
+		PermissionInteractionResult{
+			Decision: PermissionAllowOnce,
+			UpdatedInput: map[string]any{
+				"question": "Choose",
+				"answer":   "A",
+			},
+		},
+	) {
+		t.Fatal("question decision was not accepted")
+	}
+	events, _ := query.SubmitRuntimeItem(
+		context.Background(),
+		mustClaimGraphDecision(t, query),
+	)
+	resumed := collectGraphHITLEvents(events)
+	if resumed.terminal == nil ||
+		resumed.terminal.Reason != TerminalCompleted {
+		t.Fatalf("question terminal = %#v", resumed.terminal)
+	}
+	if !strings.Contains(executedInput, `"answer":"A"`) {
+		t.Fatalf("updated question input was not executed: %s", executedInput)
+	}
+}
+
+func TestP138ProjectGraphPlanApprovalCommitsAfterTargetedResume(t *testing.T) {
+	var executions atomic.Int32
+	registry := p170PlanRegistry(&executions)
+	registry.Register(planExitTestTool(&executions))
+	config := QueryEngineConfig{
+		SessionID:      "graph-hitl-plan",
+		ThreadID:       "graph-hitl-plan",
+		TranscriptDir:  t.TempDir(),
+		CWD:            t.TempDir(),
+		PermissionMode: permission.ModePlan,
+		ChatModel: &p170ToolSequenceModel{first: []schema.ToolCall{
+			p135c2ToolCall("exit-graph-plan", "ExitPlanMode", `{}`),
+		}},
+		ToolRegistry: registry,
+		ToolSelection: &tools.ToolSelection{
+			Names: []string{"ExitPlanMode"},
+		},
+		MaxTurns: 2,
+		PermissionPrompt: func(
+			context.Context,
+			PermissionPromptRequest,
+		) PermissionInteractionResult {
+			t.Fatal("ProjectGraph must not call the blocking Plan adapter")
+			return PermissionInteractionResult{Decision: PermissionDeny}
+		},
+	}
+	query := newQueryEngine(
+		config,
+		string(queryKernelCanaryLocalTools),
+	)
+	defer query.Close()
+	if query.queryKernelSelection.kernel.kind() != queryKernelProjectGraph {
+		t.Fatalf("kernel selection = %#v", query.queryKernelSelection)
+	}
+
+	initialEvents, _ := query.SubmitMessage(
+		context.Background(),
+		"approve graph Plan",
+	)
+	initial := collectGraphHITLEvents(initialEvents)
+	if initial.terminal == nil ||
+		initial.terminal.Reason != TerminalWaitingInput ||
+		initial.request == nil ||
+		initial.request.PlanApproval == nil {
+		t.Fatalf(
+			"Plan interrupt request=%#v terminal=%#v",
+			initial.request,
+			initial.terminal,
+		)
+	}
+	if query.PlanState().Phase != PlanPhaseAwaitingApproval ||
+		executions.Load() != 0 {
+		t.Fatalf(
+			"pre-resume Plan state=%#v executions=%d",
+			query.PlanState(),
+			executions.Load(),
+		)
+	}
+	if !query.ResolvePermissionInteraction(
+		initial.request.ToolUseID,
+		approvedPlanInteraction(
+			initial.request.PlanApproval,
+			permission.ModeBypassPermissions,
+		),
+	) {
+		t.Fatal("Plan decision was not accepted")
+	}
+	events, _ := query.SubmitRuntimeItem(
+		context.Background(),
+		mustClaimGraphDecision(t, query),
+	)
+	resumed := collectGraphHITLEvents(events)
+	if resumed.terminal == nil ||
+		resumed.terminal.Reason != TerminalCompleted {
+		t.Fatalf("Plan resume terminal = %#v", resumed.terminal)
+	}
+	if executions.Load() != 1 ||
+		query.PlanState().Phase != PlanPhaseInactive ||
+		query.PermissionMode() != permission.ModeBypassPermissions {
+		t.Fatalf(
+			"final Plan state=%#v mode=%q executions=%d",
+			query.PlanState(),
+			query.PermissionMode(),
+			executions.Load(),
+		)
+	}
+}
+
+func resolveAndClaimGraphDecision(
+	t *testing.T,
+	query *QueryEngine,
+	requestID string,
+) {
+	t.Helper()
+	if !query.ResolvePermissionInteraction(
+		requestID,
+		PermissionInteractionResult{Decision: PermissionAllowOnce},
+	) {
+		t.Fatalf("resolve %s failed", requestID)
+	}
+}
+
+func mustClaimGraphDecision(
+	t *testing.T,
+	query *QueryEngine,
+) RuntimeItem {
+	t.Helper()
+	item, ok, err := query.ClaimNextRuntimeItem()
+	if err != nil || !ok ||
+		item.Kind != RuntimeItemPermissionDecision {
+		t.Fatalf("claim graph decision: item=%#v ok=%v err=%v", item, ok, err)
+	}
+	return item
+}
+
+type graphHITLCollectedEvents struct {
+	request    *PermissionRequestEvent
+	resolved   *PermissionResolvedEvent
+	toolResult *schema.Message
+	terminal   *Terminal
+	types      []QueryEventType
+}
+
+func collectGraphHITLEvents(
+	events <-chan QueryEvent,
+) graphHITLCollectedEvents {
+	var collected graphHITLCollectedEvents
+	for event := range events {
+		collected.types = append(collected.types, event.Type)
+		switch event.Type {
+		case EventPermissionRequest:
+			collected.request = event.PermissionRequest
+		case EventPermissionResolved:
+			collected.resolved = event.PermissionResolved
+		case EventToolResult:
+			collected.toolResult = event.ToolResultMessage
+		case EventTerminal:
+			collected.terminal = event.TerminalInfo
+		}
+	}
+	return collected
+}

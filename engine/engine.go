@@ -72,6 +72,8 @@ type QueryEngine struct {
 	runtimeStateErr              error
 	inputCoordinator             *RuntimeInputCoordinator
 	inputCoordinatorErr          error
+	projectGraphCheckpoint       *projectGraphCheckpointStore
+	projectGraphCheckpointErr    error
 	subagentProgress             *subagentProgressTracker
 	subagentProgressObserver     func(tools.AgentProgress)
 	subagentProgressDescription  string
@@ -359,6 +361,15 @@ func newQueryEngine(
 	)
 	eng.inputCoordinator = inputCoordinator
 	eng.inputCoordinatorErr = inputCoordinatorErr
+	eng.projectGraphCheckpoint, eng.projectGraphCheckpointErr = newProjectGraphCheckpointStore(
+		projectGraphCheckpointPath(eng.transcript.Path()),
+		RuntimeInputScope{
+			SessionID: config.SessionID,
+			ThreadID:  config.ThreadID,
+			AgentID:   config.AgentID,
+		},
+		config.Clock,
+	)
 	eng.ensureCommandRegistry()
 	eng.pluginDirs = append([]string(nil), config.PluginDirs...)
 	if len(eng.pluginDirs) == 0 {
@@ -502,12 +513,30 @@ func (e *QueryEngine) submitMessage(
 	extra map[string]any,
 	images []UserImage,
 ) (<-chan QueryEvent, Terminal) {
+	return e.submitMessageWithRuntimeItem(ctx, prompt, extra, images, nil)
+}
+
+func (e *QueryEngine) submitMessageWithRuntimeItem(
+	ctx context.Context,
+	prompt string,
+	extra map[string]any,
+	images []UserImage,
+	runtimeItem *RuntimeItem,
+) (<-chan QueryEvent, Terminal) {
 	events := make(chan QueryEvent, 256)
 	turnID := generateUUID()
 	emitter := newTurnEventEmitter(ctx, e, events, turnID)
 	initialRuntimeItemID := runtimeItemIDFromMetadata(extra)
+	isGraphResume := runtimeItem != nil &&
+		runtimeItem.Kind == RuntimeItemPermissionDecision &&
+		runtimeItem.PermissionDecision != nil
+	if runtimeItem != nil {
+		initialRuntimeItemID = strings.TrimSpace(runtimeItem.ID)
+	}
 
-	if initialRuntimeItemID == "" && commands.IsCommand(strings.TrimSpace(prompt)) {
+	if !isGraphResume &&
+		initialRuntimeItemID == "" &&
+		commands.IsCommand(strings.TrimSpace(prompt)) {
 		if _, err := e.beginPlanTurn(turnID); err != nil {
 			terminal := Terminal{
 				Reason: TerminalModelError,
@@ -568,18 +597,20 @@ func (e *QueryEngine) submitMessage(
 		return events, Terminal{Reason: TerminalCompleted}
 	}
 
-	// Process input through the pipeline (slash commands, overrides, budget).
-	processed := e.processUserInput(prompt)
+	if !isGraphResume {
+		// Process input through the pipeline (slash commands, overrides, budget).
+		processed := e.processUserInput(prompt)
 
-	// Apply model override if present.
-	if processed.ModelOverride != "" {
-		e.mu.Lock()
-		e.config.Model = processed.ModelOverride
-		e.mu.Unlock()
+		// Apply model override if present.
+		if processed.ModelOverride != "" {
+			e.mu.Lock()
+			e.config.Model = processed.ModelOverride
+			e.mu.Unlock()
+		}
+
+		// Use the processed prompt (with overrides stripped).
+		prompt = processed.Prompt
 	}
-
-	// Use the processed prompt (with overrides stripped).
-	prompt = processed.Prompt
 
 	planTurn, planTurnErr := e.beginPlanTurn(turnID)
 	if planTurnErr != nil {
@@ -616,6 +647,49 @@ func (e *QueryEngine) submitMessage(
 			})
 		}()
 		return events, terminal
+	}
+	if isGraphResume && turnKernel.kind() != queryKernelProjectGraph {
+		e.releaseRuntimeItem(initialRuntimeItemID)
+		terminal := Terminal{
+			Reason: TerminalModelError,
+			Err: fmt.Errorf(
+				"project graph permission decision cannot resume query kernel %q",
+				turnKernel.kind(),
+			),
+		}
+		go func() {
+			defer close(events)
+			defer emitter.Close()
+			defer e.endPlanTurn(turnID)
+			emitter.Emit(QueryEvent{
+				Type:         EventTerminal,
+				TerminalInfo: &terminal,
+			})
+		}()
+		return events, terminal
+	}
+	if !isGraphResume &&
+		turnKernel.kind() == queryKernelProjectGraph &&
+		e.projectGraphCheckpoint != nil {
+		if _, waiting := e.projectGraphCheckpoint.ActiveInterrupt(); waiting {
+			e.releaseRuntimeItem(initialRuntimeItemID)
+			terminal := Terminal{
+				Reason: TerminalWaitingInput,
+				Err: fmt.Errorf(
+					"project graph interaction must be resolved before a new prompt",
+				),
+			}
+			go func() {
+				defer close(events)
+				defer emitter.Close()
+				defer e.endPlanTurn(turnID)
+				emitter.Emit(QueryEvent{
+					Type:         EventTerminal,
+					TerminalInfo: &terminal,
+				})
+			}()
+			return events, terminal
+		}
 	}
 
 	e.mu.Lock()
@@ -666,7 +740,7 @@ func (e *QueryEngine) submitMessage(
 
 		var promptHookAttachments []*schema.Message
 		var promptHookResult *hooks.UserPromptSubmitHookResult
-		if !isAsyncHookRewakeMetadata(extra) {
+		if !isGraphResume && !isAsyncHookRewakeMetadata(extra) {
 			promptHookResult = e.config.HookExecutor.ExecuteUserPromptSubmit(queryCtx, prompt)
 		}
 		if hookResult := promptHookResult; hookResult != nil {
@@ -719,9 +793,12 @@ func (e *QueryEngine) submitMessage(
 			}
 		}
 
-		userMsg := newUserMessage(prompt, extra, images)
-		baseMessages = append(baseMessages, userMsg)
-		baseMessages = append(baseMessages, promptHookAttachments...)
+		var userMsg *schema.Message
+		if !isGraphResume {
+			userMsg = newUserMessage(prompt, extra, images)
+			baseMessages = append(baseMessages, userMsg)
+			baseMessages = append(baseMessages, promptHookAttachments...)
+		}
 		history := newConversationHistory(baseMessages)
 		for _, attachment := range promptHookAttachments {
 			if attachment != nil {
@@ -782,14 +859,19 @@ func (e *QueryEngine) submitMessage(
 		}
 
 		turnMessages := make([]*schema.Message, 0, 1+len(promptHookAttachments))
-		turnMessages = append(turnMessages, userMsg)
-		turnMessages = append(turnMessages, promptHookAttachments...)
+		if userMsg != nil {
+			turnMessages = append(turnMessages, userMsg)
+			turnMessages = append(turnMessages, promptHookAttachments...)
+		}
 		persistedMessageCount := len(baseMessages) - len(turnMessages)
 		e.mu.Lock()
 		transcriptNeedsCheckpoint := e.transcriptCheckpointRequired
 		e.mu.Unlock()
 		var transcriptPersistenceErr error
-		if transcriptNeedsCheckpoint {
+		if isGraphResume {
+			transcriptPersistenceErr = nil
+			persistedMessageCount = len(baseMessages)
+		} else if transcriptNeedsCheckpoint {
 			transcriptPersistenceErr = e.recordTranscriptBoundary(
 				transcript.LifecycleCheckpoint,
 				baseMessages,
@@ -813,23 +895,35 @@ func (e *QueryEngine) submitMessage(
 		}
 
 		params := QueryParams{
-			Messages:               baseMessages,
-			SystemPrompt:           systemPrompt,
-			SessionID:              e.config.SessionID,
-			UserContext:            userContext,
-			SystemContext:          systemContext,
-			CanUseTool:             e.wrappedCanUseTool,
-			RepeatedToolCallPrompt: e.config.RepeatedToolCallPrompt,
-			ToolUseContext:         toolCtx,
-			FallbackModel:          e.config.FallbackModel,
-			QuerySource:            querySource,
-			MaxTurns:               &maxTurns,
-			TaskBudget:             e.config.TaskBudget,
-			TokenBudgetTracker:     e.config.TokenBudgetTracker,
-			ChatModel:              e.config.ChatModel,
-			SummaryModel:           e.config.SummaryModel,
-			EmitToolUseSummaries:   e.config.EmitToolUseSummaries,
-			InputCoordinator:       inputCoordinator,
+			Messages:                baseMessages,
+			SystemPrompt:            systemPrompt,
+			SessionID:               e.config.SessionID,
+			UserContext:             userContext,
+			SystemContext:           systemContext,
+			CanUseTool:              e.wrappedCanUseTool,
+			RepeatedToolCallPrompt:  e.config.RepeatedToolCallPrompt,
+			ToolUseContext:          toolCtx,
+			FallbackModel:           e.config.FallbackModel,
+			QuerySource:             querySource,
+			MaxTurns:                &maxTurns,
+			TaskBudget:              e.config.TaskBudget,
+			TokenBudgetTracker:      e.config.TokenBudgetTracker,
+			ChatModel:               e.config.ChatModel,
+			SummaryModel:            e.config.SummaryModel,
+			EmitToolUseSummaries:    e.config.EmitToolUseSummaries,
+			InputCoordinator:        inputCoordinator,
+			ProjectGraphCheckpoint:  e.projectGraphCheckpoint,
+			ProjectGraphHITLEnabled: e.config.PermissionPrompt != nil,
+			RuntimePermissionDecision: func() *RuntimePermissionDecision {
+				if !isGraphResume {
+					return nil
+				}
+				decision := *runtimeItem.PermissionDecision
+				decision.Result = clonePermissionInteractionResult(
+					runtimeItem.PermissionDecision.Result,
+				)
+				return &decision
+			}(),
 			CollectRuntimeItems: func(ctx context.Context) error {
 				return e.collectRuntimeItemsWith(
 					ctx,
@@ -957,7 +1051,21 @@ func (e *QueryEngine) submitMessage(
 		}
 		if finalTranscriptErr == nil {
 			transcriptPersistenceErr = nil
-			_ = e.persistSessionCheckpointMessages(string(terminal.Reason), finalMessages)
+			if checkpointErr := e.persistSessionCheckpointMessages(
+				string(terminal.Reason),
+				finalMessages,
+			); checkpointErr != nil {
+				transcriptPersistenceErr = checkpointErr
+				terminal = Terminal{
+					Reason:    TerminalPersistenceError,
+					TurnCount: terminal.TurnCount,
+					MaxTurns:  terminal.MaxTurns,
+					Err: fmt.Errorf(
+						"persist final session checkpoint: %w",
+						checkpointErr,
+					),
+				}
+			}
 		} else {
 			transcriptPersistenceErr = finalTranscriptErr
 			terminal = Terminal{
@@ -976,34 +1084,76 @@ func (e *QueryEngine) submitMessage(
 		e.transcriptCheckpointRequired = transcriptPersistenceErr != nil
 		e.mu.Unlock()
 
-		// Post-loop: run stop hooks for memory extraction and auto-dream.
-		// Mirrors reference query.ts post-terminal stop hook phase.
-		stopHookCtx := &hooks.StopHookContext{
-			Reason:    mapTerminalToStopReason(terminal.Reason),
-			Messages:  finalMessages,
-			TurnCount: terminal.TurnCount,
-			ModelName: e.config.Model,
-			SessionID: e.config.SessionID,
-		}
-		if last := lastAssistantContent(finalMessages); last != "" {
-			stopHookCtx.FinalResponse = last
-		}
-		if result, err := hooks.RunStopHooks(queryCtx, stopHookCtx); err == nil && result != nil {
-			// Persist extracted memories.
-			if len(result.MemoryEntries) > 0 {
-				entries := make([]compact.MemoryEntry, 0, len(result.MemoryEntries))
-				for _, entry := range result.MemoryEntries {
-					entries = append(entries, compact.MemoryEntry{
-						Content:   entry.Content,
-						Source:    entry.Source,
-						CreatedAt: entry.Timestamp,
-					})
+		if transcriptPersistenceErr == nil &&
+			turnKernel.kind() == queryKernelProjectGraph &&
+			terminal.Reason != TerminalWaitingInput {
+			if checkpointErr := e.projectGraphCheckpoint.Delete(
+				context.WithoutCancel(queryCtx),
+				e.projectGraphCheckpoint.checkpointID,
+			); checkpointErr != nil {
+				transcriptPersistenceErr = checkpointErr
+				terminal = Terminal{
+					Reason:    TerminalPersistenceError,
+					TurnCount: terminal.TurnCount,
+					MaxTurns:  terminal.MaxTurns,
+					Err: fmt.Errorf(
+						"delete completed project graph checkpoint: %w",
+						checkpointErr,
+					),
 				}
-				_ = e.memoryStore.AddAll(entries)
 			}
 		}
-		if e.backgroundServices != nil {
-			e.backgroundServices.RecordTurn(backgroundMessageStrings(finalMessages))
+		if isGraphResume && initialRuntimeItemID != "" {
+			if transcriptPersistenceErr == nil {
+				if settleErr := inputCoordinator.Settle(initialRuntimeItemID); settleErr != nil {
+					transcriptPersistenceErr = settleErr
+					terminal = Terminal{
+						Reason:    TerminalPersistenceError,
+						TurnCount: terminal.TurnCount,
+						MaxTurns:  terminal.MaxTurns,
+						Err: fmt.Errorf(
+							"settle project graph decision: %w",
+							settleErr,
+						),
+					}
+				}
+			} else {
+				e.releaseRuntimeItem(initialRuntimeItemID)
+			}
+		}
+
+		if terminal.Reason != TerminalWaitingInput {
+			// Post-loop: run stop hooks for memory extraction and auto-dream.
+			// Mirrors reference query.ts post-terminal stop hook phase.
+			stopHookCtx := &hooks.StopHookContext{
+				Reason:    mapTerminalToStopReason(terminal.Reason),
+				Messages:  finalMessages,
+				TurnCount: terminal.TurnCount,
+				ModelName: e.config.Model,
+				SessionID: e.config.SessionID,
+			}
+			if last := lastAssistantContent(finalMessages); last != "" {
+				stopHookCtx.FinalResponse = last
+			}
+			if result, err := hooks.RunStopHooks(queryCtx, stopHookCtx); err == nil && result != nil {
+				// Persist extracted memories.
+				if len(result.MemoryEntries) > 0 {
+					entries := make([]compact.MemoryEntry, 0, len(result.MemoryEntries))
+					for _, entry := range result.MemoryEntries {
+						entries = append(entries, compact.MemoryEntry{
+							Content:   entry.Content,
+							Source:    entry.Source,
+							CreatedAt: entry.Timestamp,
+						})
+					}
+					_ = e.memoryStore.AddAll(entries)
+				}
+			}
+			if e.backgroundServices != nil {
+				e.backgroundServices.RecordTurn(
+					backgroundMessageStrings(finalMessages),
+				)
+			}
 		}
 
 		if initialRuntimeItemID != "" && transcriptPersistenceErr == nil {
@@ -1020,7 +1170,8 @@ func (e *QueryEngine) submitMessage(
 		emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
 
 		// Send completion notification.
-		if e.config.NotifyManager != nil {
+		if e.config.NotifyManager != nil &&
+			terminal.Reason != TerminalWaitingInput {
 			notify.NotifyCompletion(e.config.NotifyManager, e.config.SessionID, "Turn completed")
 		}
 	}()
@@ -1773,7 +1924,10 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 			return true, ""
 		}
 
-		if mode == permission.ModeAuto && e.config.ChatModel != nil && !e.denialTracking.ShouldFallbackToPrompting() {
+		if mode == permission.ModeAuto &&
+			projectGraphHITLProbeFromContext(ctx) == nil &&
+			e.config.ChatModel != nil &&
+			!e.denialTracking.ShouldFallbackToPrompting() {
 			ReportClassifierStatusChecking(ctx, toolName)
 			decision, classifyErr := permission.ClassifyToolUse(ctx, &permission.ClassifierConfig{
 				ChatModel: e.config.ChatModel,
@@ -1825,6 +1979,10 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		}
 
 		allowed, reason := e.promptForTool(callCtx, inner, toolName, input, toolCtx)
+		if probe := projectGraphHITLProbeFromContext(ctx); probe != nil &&
+			probe.captured != nil {
+			return allowed, reason
+		}
 		e.mu.Lock()
 		if !allowed {
 			e.permissionDenials = append(e.permissionDenials, permission.Denial{
@@ -1893,7 +2051,16 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 		e.toolRegistry,
 		toolName,
 	) == "ExitPlanMode"
-	if e.config.PermissionPrompt == nil {
+	graphHITL := projectGraphHITLProbeFromContext(ctx) != nil ||
+		projectGraphHITLExecutionFromContext(ctx) != nil
+	if graphHITL && e.config.PermissionPrompt == nil && inner != nil {
+		// CanUseTool is the legacy external decision owner when no structured
+		// PermissionPrompt is configured. It is not a second policy layer
+		// behind a persisted Graph decision, so Graph must call it live rather
+		// than converting or bypassing its result.
+		return inner(ctx, toolName, input, toolCtx)
+	}
+	if e.config.PermissionPrompt == nil && !graphHITL {
 		if isPlanApproval {
 			return false, "structured Plan approval prompting not available"
 		}
@@ -1906,10 +2073,22 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 	requestID := currentToolUseID(ctx)
 	var planApproval *PlanApprovalRequest
 	if isPlanApproval {
-		var approvalErr error
-		planApproval, approvalErr = e.beginPlanApproval(requestID, emit)
-		if approvalErr != nil {
-			return false, approvalErr.Error()
+		state := e.PlanState()
+		if graphHITL &&
+			state.Phase == PlanPhaseAwaitingApproval &&
+			state.ApprovalRequestID == requestID {
+			planApproval = &PlanApprovalRequest{
+				RequestID:        requestID,
+				PlanRevision:     state.Revision,
+				PlanFileIdentity: state.PlanFileIdentity,
+				ReturnMode:       state.ReturnMode,
+			}
+		} else {
+			var approvalErr error
+			planApproval, approvalErr = e.beginPlanApproval(requestID, emit)
+			if approvalErr != nil {
+				return false, approvalErr.Error()
+			}
 		}
 	}
 	sessionID := e.config.SessionID
@@ -1932,23 +2111,27 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 		// another ordinary permission request cannot answer this exact revision.
 		grantEvaluator = nil
 	}
+	request := PermissionPromptRequest{
+		ToolName:        toolName,
+		ToolUseID:       currentToolUseID(ctx),
+		Input:           cloneInputMap(input),
+		Message:         e.SessionApprovalDescription(toolName, input),
+		SessionScope:    e.SessionApprovalDescription(toolName, input),
+		ProjectIdentity: e.permissionProjectIdentity,
+		RootSessionID:   e.permissionRootSessionID,
+		SessionID:       sessionID,
+		ThreadID:        threadID,
+		AgentID:         agentID,
+		ToolContext:     toolCtx,
+		PlanApproval:    planApproval,
+	}
+	if graphHITL {
+		return e.resolveProjectGraphHITLPermission(ctx, request, emit)
+	}
 	result := e.permissionCoordinator.request(
 		ctx,
 		e.permissionEngineID,
-		PermissionPromptRequest{
-			ToolName:        toolName,
-			ToolUseID:       currentToolUseID(ctx),
-			Input:           cloneInputMap(input),
-			Message:         e.SessionApprovalDescription(toolName, input),
-			SessionScope:    e.SessionApprovalDescription(toolName, input),
-			ProjectIdentity: e.permissionProjectIdentity,
-			RootSessionID:   e.permissionRootSessionID,
-			SessionID:       sessionID,
-			ThreadID:        threadID,
-			AgentID:         agentID,
-			ToolContext:     toolCtx,
-			PlanApproval:    planApproval,
-		},
+		request,
 		e.config.PermissionPrompt,
 		emit,
 		func(winner PermissionInteractionResult) PermissionInteractionResult {
@@ -2144,7 +2327,46 @@ func (e *QueryEngine) ResolvePermission(toolUseID string, decision permission.Pe
 // ResolvePermissionInteraction resolves an event-driven request through the
 // same atomic terminal claim used by structured adapters.
 func (e *QueryEngine) ResolvePermissionInteraction(toolUseID string, result PermissionInteractionResult) bool {
-	if e == nil || e.permissionCoordinator == nil {
+	if e == nil {
+		return false
+	}
+	e.mu.Lock()
+	checkpoint := e.projectGraphCheckpoint
+	coordinator := e.inputCoordinator
+	coordinatorErr := e.inputCoordinatorErr
+	e.mu.Unlock()
+	if checkpoint != nil {
+		if active, ok := checkpoint.ActiveInterrupt(); ok {
+			if strings.TrimSpace(toolUseID) != active.RequestID ||
+				coordinator == nil ||
+				coordinatorErr != nil {
+				return false
+			}
+			result = normalizePermissionInteractionResult(
+				clonePermissionInteractionResult(result),
+			)
+			item := RuntimeItem{
+				ID:         projectGraphPermissionDecisionItemID(active),
+				Kind:       RuntimeItemPermissionDecision,
+				Priority:   RuntimePriorityNow,
+				Scope:      active.Scope,
+				IsMeta:     true,
+				Origin:     "project_graph",
+				Provenance: "eino-compose-stateful-interrupt",
+				PermissionDecision: &RuntimePermissionDecision{
+					Version:          projectGraphHITLDecisionVersion,
+					RequestID:        active.RequestID,
+					InterruptID:      active.InterruptID,
+					InvocationDigest: active.InvocationDigest,
+					PolicyRevision:   active.PolicyRevision,
+					Result:           result,
+				},
+			}
+			_, err := coordinator.EnqueueBounded(item, 1)
+			return err == nil
+		}
+	}
+	if e.permissionCoordinator == nil {
 		return false
 	}
 	return e.permissionCoordinator.resolve(e.permissionEngineID, toolUseID, result, "external")
@@ -2516,8 +2738,54 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		resumed.Metadata.ThreadID,
 		resumed.SessionID,
 	)
+	var restoredGraphCheckpoint *projectGraphCheckpointStore
+	var restoredGraphInterrupt *projectGraphHITLRequest
+	if restoredKernelSelection.kernel != nil &&
+		restoredKernelSelection.kernel.kind() == queryKernelProjectGraph {
+		restoredGraphCheckpoint, err = newProjectGraphCheckpointStore(
+			projectGraphCheckpointPath(recorder.Path()),
+			RuntimeInputScope{
+				SessionID: resumed.SessionID,
+				ThreadID:  restoredThreadID,
+				AgentID:   resumed.Metadata.AgentID,
+			},
+			e.config.Clock,
+		)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"restore project graph checkpoint: %w",
+				err,
+			)
+		}
+		if active, ok := restoredGraphCheckpoint.ActiveInterrupt(); ok {
+			if !persistedProjectGraphInterruptMatches(
+				resumed.Metadata.GraphInterrupt,
+				active,
+			) {
+				return nil, fmt.Errorf(
+					"restore project graph checkpoint: session metadata identity mismatch",
+				)
+			}
+			restoredGraphInterrupt = &active
+		} else if resumed.Metadata.GraphInterrupt != nil {
+			return nil, fmt.Errorf(
+				"restore project graph checkpoint: session metadata has no opaque checkpoint",
+			)
+		}
+	} else if resumed.Metadata.GraphInterrupt != nil {
+		return nil, fmt.Errorf(
+			"restore session: legacy query kernel cannot own a project graph interrupt",
+		)
+	}
 	restoreContext := e.resolveResumedExecutionContext(opts, resumed)
 	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
+	restoredShellHooks, hookErr := hooks.LoadShellHooks(restoreContext.cwd)
+	if hookErr != nil {
+		return nil, fmt.Errorf(
+			"restore project shell hooks: %w",
+			hookErr,
+		)
+	}
 	samePermissionRuntime := e.permissionCoordinator != nil &&
 		e.permissionCoordinator.ProjectIdentity().key() ==
 			ResolvePermissionProjectIdentity(restoreContext.cwd).key()
@@ -2535,6 +2803,12 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 			runtimeActionable,
 		)
 	}
+	if restoredGraphInterrupt != nil {
+		resumed.ActionableRequestIDs = appendUniqueSorted(
+			resumed.ActionableRequestIDs,
+			restoredGraphInterrupt.RequestID,
+		)
+	}
 	if stale := len(resumed.Metadata.PendingRequestIDs) - len(resumed.ActionableRequestIDs); stale > 0 {
 		resumed.Warnings = append(resumed.Warnings, fmt.Sprintf(
 			"ignored %d persisted request reference(s) without a live runtime callback", stale,
@@ -2542,6 +2816,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	}
 
 	restoredStatus := firstSessionValue(resumed.Metadata.Status, "idle")
+	if restoredGraphInterrupt != nil {
+		restoredStatus = string(TerminalWaitingInput)
+	}
 	if restoredStatus == "running" && len(resumed.ActionableRequestIDs) == 0 {
 		restoredStatus = "interrupted"
 		resumed.Warnings = append(resumed.Warnings, "the previous process ended during an active turn; restored the durable checkpoint as interrupted")
@@ -2556,22 +2833,31 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.mu.Lock()
 	fallbackPermissionMode := e.config.PermissionMode
 	e.mu.Unlock()
-	preserveLivePlanApproval := validLivePersistedPlanApproval(
-		resumed.Metadata.PlanState,
-		resumed.SessionID,
-		resumed.Metadata.AgentID,
-	) && samePermissionRuntime &&
-		e.runtimeState.HasLivePlanApproval(
-			resumed.SessionID,
-			restoredThreadID,
+	preserveDurableGraphPlanApproval := restoredGraphInterrupt != nil &&
+		restoredGraphInterrupt.Kind == "plan_approval" &&
+		restoredGraphInterrupt.PlanApproval != nil &&
+		resumed.Metadata.PlanState != nil &&
+		resumed.Metadata.PlanState.ApprovalRequestID ==
+			restoredGraphInterrupt.RequestID &&
+		resumed.Metadata.PlanState.Revision ==
+			restoredGraphInterrupt.PlanApproval.PlanRevision
+	preserveLivePlanApproval := preserveDurableGraphPlanApproval ||
+		(validLivePersistedPlanApproval(
 			resumed.Metadata.PlanState,
-		) &&
-		e.permissionCoordinator.hasLivePlanApproval(
-			e.permissionEngineID,
 			resumed.SessionID,
-			restoredThreadID,
-			resumed.Metadata.PlanState,
-		)
+			resumed.Metadata.AgentID,
+		) && samePermissionRuntime &&
+			e.runtimeState.HasLivePlanApproval(
+				resumed.SessionID,
+				restoredThreadID,
+				resumed.Metadata.PlanState,
+			) &&
+			e.permissionCoordinator.hasLivePlanApproval(
+				e.permissionEngineID,
+				resumed.SessionID,
+				restoredThreadID,
+				resumed.Metadata.PlanState,
+			))
 	if !preserveLivePlanApproval {
 		if cancelled := e.permissionCoordinator.cancelPlanApprovals(
 			e.permissionEngineID,
@@ -2630,6 +2916,8 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.queryKernelSelection = restoredKernelSelection
 	e.inputCoordinator = restoredInputCoordinator
 	e.inputCoordinatorErr = nil
+	e.projectGraphCheckpoint = restoredGraphCheckpoint
+	e.projectGraphCheckpointErr = nil
 	e.deprecationWarning = modelcaps.CheckDeprecation(e.config.Model)
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.CWD = restoreContext.cwd
@@ -2683,7 +2971,15 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	}
 	e.rebindLongSessionServices()
 
-	e.reloadResumedExecutionContext(context.WithoutCancel(ctx), restoreContext.cwd)
+	if restoredGraphInterrupt != nil {
+		e.reprojectProjectGraphInterrupt(*restoredGraphInterrupt)
+	}
+
+	e.reloadResumedExecutionContext(
+		context.WithoutCancel(ctx),
+		restoreContext.cwd,
+		restoredShellHooks,
+	)
 	restoredAgents, agentWarnings := e.restoreSessionAgents(resumed.SessionID, resumed.Metadata.AgentIDs)
 	resumed.RestoredAgents = restoredAgents
 	resumed.Warnings = append(resumed.Warnings, agentWarnings...)

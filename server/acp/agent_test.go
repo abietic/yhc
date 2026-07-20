@@ -365,6 +365,83 @@ func TestACP_AllowAlwaysPersistsRuleThroughEngineCoordinator(t *testing.T) {
 	}
 }
 
+func TestP138ACPDrivesProjectGraphPermissionResume(t *testing.T) {
+	t.Setenv(
+		"EINO_AGENT_INTERNAL_PROJECT_GRAPH_CANARY",
+		"local_tools",
+	)
+	root := t.TempDir()
+	outputPath := filepath.Join(root, "graph-acp.txt")
+	model := &mockChatModel{responses: []*schema.Message{
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "graph-acp-write",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name: "Write",
+					Arguments: fmt.Sprintf(
+						`{"file_path":%q,"content":"written once"}`,
+						outputPath,
+					),
+				},
+			}},
+		},
+		{Role: schema.Assistant, Content: "done"},
+	}}
+	conn, client, agent := setupTestACPWithAgent(t, model)
+	agent.config.YoloMode = false
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion: acpsdk.ProtocolVersionNumber,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{
+		Cwd:        root,
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: session.SessionId,
+		Prompt: []acpsdk.ContentBlock{
+			acpsdk.TextBlock("write the graph-owned file"),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("stop reason = %q", response.StopReason)
+	}
+	content, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "written once" {
+		t.Fatalf("written content = %q", content)
+	}
+	if model.CallCount() != 2 {
+		t.Fatalf("model calls = %d, want 2", model.CallCount())
+	}
+	client.mu.Lock()
+	callIDs := append(
+		[]acpsdk.ToolCallId(nil),
+		client.permissionRequestCallIDs...,
+	)
+	client.mu.Unlock()
+	if !reflect.DeepEqual(
+		callIDs,
+		[]acpsdk.ToolCallId{"graph-acp-write"},
+	) {
+		t.Fatalf("project graph permission calls = %#v", callIDs)
+	}
+}
+
 func TestACP_AllowAlwaysCoalescesConcurrentMatchingPermissionRequests(t *testing.T) {
 	external := t.TempDir()
 	firstPath := filepath.Join(external, "first.txt")

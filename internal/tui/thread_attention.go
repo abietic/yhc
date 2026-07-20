@@ -288,7 +288,32 @@ func (a *App) resolveThreadAttention(requestID string, response PermissionRespon
 		responseData.feedback = a.planDialog.Feedback()
 		responseData.planTarget, responseData.planConfirmed = a.planDialog.ApprovalTarget()
 	}
-	if responseData.answerJSON != "" || responseData.feedback != "" ||
+	directGraphResume := request.Source == "project_graph" &&
+		request.responseCh == nil &&
+		a.engine != nil
+	if directGraphResume {
+		result := permissionInteractionResult(
+			engine.PermissionPromptRequest{
+				ToolName:     request.Tool,
+				ToolUseID:    request.ID,
+				Message:      request.SessionScope,
+				SessionScope: request.SessionScope,
+				SessionID:    request.SessionID,
+				ThreadID:     request.ThreadID,
+				AgentID:      request.AgentID,
+				PlanApproval: request.PlanApproval,
+			},
+			response,
+			responseData,
+		)
+		if !a.engine.ResolvePermissionInteraction(request.ID, result) {
+			a.showNotification(
+				"Graph permission request is no longer active",
+				NotifyWarning,
+			)
+		}
+	} else if responseData.answerJSON != "" ||
+		responseData.feedback != "" ||
 		request.Kind == threadAttentionPlan {
 		a.threadAttentionResponses.Store(requestID, responseData)
 	}
@@ -301,7 +326,11 @@ func (a *App) resolveThreadAttention(requestID string, response PermissionRespon
 	// Canonical resolution may arrive while another modal covers the owner
 	// dialog. Remove that exact layer instead of assuming it is still on top.
 	a.removeDialog(threadAttentionDialogState(request.Kind))
-	return a.presentNextThreadAttention()
+	next := a.presentNextThreadAttention()
+	if directGraphResume {
+		return tea.Batch(next, a.scheduleNextQueuedInput())
+	}
+	return next
 }
 
 func (a *App) takeThreadAttentionResponse(requestID string) threadAttentionResponseData {

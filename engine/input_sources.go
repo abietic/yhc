@@ -153,6 +153,28 @@ func (e *QueryEngine) SubmitRuntimeItem(
 			Err:    fmt.Errorf("query engine is nil"),
 		}
 	}
+	if item.Kind == RuntimeItemPermissionDecision {
+		if item.PermissionDecision == nil {
+			events := make(chan QueryEvent, 1)
+			terminal := Terminal{
+				Reason: TerminalModelError,
+				Err: fmt.Errorf(
+					"runtime item %q has no permission decision",
+					item.ID,
+				),
+			}
+			events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
+			close(events)
+			return events, terminal
+		}
+		return e.submitMessageWithRuntimeItem(
+			ctx,
+			"",
+			runtimeItemMetadata(item),
+			nil,
+			&item,
+		)
+	}
 	prompt := strings.TrimSpace(runtimeItemPrompt(item))
 	if prompt == "" {
 		events := make(chan QueryEvent, 1)

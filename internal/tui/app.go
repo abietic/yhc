@@ -2015,21 +2015,52 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			}
 			if source != "callback" {
 				responseCh = make(chan PermissionResponse, 1)
-				go func(toolUseID string) {
+				go func(request engine.PermissionPromptRequest) {
 					resp := <-responseCh
 					if a.engine != nil {
+						if source == "project_graph" {
+							responseData := a.takeThreadAttentionResponse(
+								request.ToolUseID,
+							)
+							a.engine.ResolvePermissionInteraction(
+								request.ToolUseID,
+								permissionInteractionResult(
+									request,
+									resp,
+									responseData,
+								),
+							)
+							return
+						}
 						decision := permission.DecisionDeny
-						if resp == PermissionAllow || resp == PermissionAllowSession || resp == PermissionAllowAlways {
+						if resp == PermissionAllow ||
+							resp == PermissionAllowSession ||
+							resp == PermissionAllowAlways {
 							decision = permission.DecisionAllow
 						}
-						a.engine.ResolvePermission(toolUseID, decision, "")
+						a.engine.ResolvePermission(
+							request.ToolUseID,
+							decision,
+							"",
+						)
 					}
-				}(req.ToolUseID)
+				}(engine.PermissionPromptRequest{
+					ToolName:     req.ToolName,
+					ToolUseID:    req.ToolUseID,
+					Input:        req.Input,
+					Message:      req.Message,
+					SessionScope: req.Message,
+					SessionID:    evt.SessionID,
+					ThreadID:     evt.ThreadID,
+					AgentID:      evt.AgentID,
+					PlanApproval: req.PlanApproval,
+				})
 			}
 			return a.enqueueThreadAttention(threadAttentionRequest{
 				ID: req.ToolUseID, ThreadID: evt.ThreadID, AgentID: evt.AgentID,
 				Kind: kind, Tool: req.ToolName, Input: string(inputJSON), SessionScope: req.Message, Attempt: req.Attempt,
-				SessionID: evt.SessionID, Source: source, responseCh: responseCh,
+				SessionID: evt.SessionID, Source: source,
+				PlanApproval: req.PlanApproval, responseCh: responseCh,
 			})
 		}
 

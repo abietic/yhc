@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
@@ -62,12 +63,98 @@ func (kernel *projectGraphQueryKernel) run(
 		projectGraphQueryRuntimeContextKey{},
 		runtime,
 	)
+	checkpointStore := request.params.ProjectGraphCheckpoint
+	if checkpointStore == nil {
+		checkpointStore, _ = newProjectGraphCheckpointStore(
+			"",
+			runtimeInputScopeForQuery(
+				request.params,
+				request.params.ToolUseContext,
+			),
+			time.Now,
+		)
+	}
+	invokeCtx = withProjectGraphCheckpointStore(invokeCtx, checkpointStore)
 	input := projectGraphKernelInput{RunID: request.params.SessionID}
 	if request.params.InputCoordinator != nil {
 		input.InputRevision = request.params.InputCoordinator.Revision()
 	}
-	_, err := kernel.runnable.Invoke(invokeCtx, input)
+	invokeOptions := []compose.Option{
+		compose.WithCheckPointID(checkpointStore.checkpointID),
+	}
+	if decision := request.params.RuntimePermissionDecision; decision != nil {
+		active, ok := checkpointStore.ActiveInterrupt()
+		if !ok {
+			return Terminal{
+				Reason: TerminalPersistenceError,
+				Err: fmt.Errorf(
+					"engine: project graph resume has no active interrupt",
+				),
+			}
+		}
+		if err := validateProjectGraphResumeDecision(active, *decision); err != nil {
+			return Terminal{
+				Reason: TerminalPersistenceError,
+				Err:    err,
+			}
+		}
+		invokeCtx = compose.ResumeWithData(
+			invokeCtx,
+			active.InterruptID,
+			*decision,
+		)
+		input = projectGraphKernelInput{}
+	} else {
+		if _, ok := checkpointStore.ActiveInterrupt(); ok ||
+			checkpointStore.HasOpaqueCheckpoint() {
+			return Terminal{
+				Reason: TerminalPersistenceError,
+				Err: fmt.Errorf(
+					"engine: project graph interrupt requires a targeted runtime decision",
+				),
+			}
+		}
+		invokeOptions = append(invokeOptions, compose.WithForceNewRun())
+	}
+	_, err := kernel.runnable.Invoke(invokeCtx, input, invokeOptions...)
 	if err != nil {
+		if interrupt, ok := compose.ExtractInterruptInfo(err); ok {
+			request, interruptErr := projectGraphRootInterrupt(interrupt)
+			if interruptErr != nil {
+				return Terminal{
+					Reason: TerminalPersistenceError,
+					Err:    interruptErr,
+				}
+			}
+			if markErr := checkpointStore.MarkInterrupt(
+				context.WithoutCancel(ctx),
+				request,
+			); markErr != nil {
+				return Terminal{
+					Reason: TerminalPersistenceError,
+					Err: fmt.Errorf(
+						"persist project graph interrupt: %w",
+						markErr,
+					),
+				}
+			}
+			runtime.yield(QueryEvent{
+				Type: EventPermissionRequest,
+				PermissionRequest: &PermissionRequestEvent{
+					ToolName:     request.ToolName,
+					ToolUseID:    request.RequestID,
+					Input:        cloneInputMap(request.Input),
+					Message:      request.Message,
+					Source:       "project_graph",
+					Kind:         request.Kind,
+					PlanApproval: request.PlanApproval,
+				},
+			})
+			runtime.terminal = &Terminal{
+				Reason: TerminalWaitingInput,
+			}
+			return *runtime.terminal
+		}
 		if runtime.terminal != nil && runtime.terminal.Err != nil {
 			return *runtime.terminal
 		}
@@ -215,6 +302,20 @@ func runProjectGraphQueryToolRound(
 	if err != nil {
 		return projectGraphToolRound{}, err
 	}
+	decisions, interrupted, err := projectGraphHITLStateForNode(ctx)
+	if err != nil {
+		return projectGraphToolRound{}, err
+	}
+	if interrupted != nil {
+		return projectGraphToolRound{}, compose.StatefulInterrupt(
+			ctx,
+			projectGraphHITLInterruptInfo{Request: interrupted.Request},
+			interrupted,
+		)
+	}
+	if runtime.params.RuntimePermissionDecision != nil {
+		restoreProjectGraphRuntimeForToolResume(runtime, round)
+	}
 	if !runtime.model.toolCallsCommitted {
 		runtime.tool = canonicalToolRoundResult{
 			decision: afterToolDecision{
@@ -226,7 +327,26 @@ func runProjectGraphQueryToolRound(
 			Decision: projectGraphAfterToolContinue,
 		}, nil
 	}
-	runtime.tool, err = runCanonicalToolRound(ctx, canonicalToolRoundInput{
+	request := probeProjectGraphHITL(
+		ctx,
+		runtime,
+		round.ToolCalls,
+		decisions,
+	)
+	if request != nil {
+		state := &projectGraphHITLInterruptState{
+			Version:   projectGraphHITLStateVersion,
+			Request:   *request,
+			Decisions: cloneRuntimePermissionDecisions(decisions),
+		}
+		return projectGraphToolRound{}, compose.StatefulInterrupt(
+			ctx,
+			projectGraphHITLInterruptInfo{Request: *request},
+			state,
+		)
+	}
+	executionCtx := withProjectGraphHITLExecution(ctx, decisions)
+	runtime.tool, err = runCanonicalToolRound(executionCtx, canonicalToolRoundInput{
 		params:            runtime.params,
 		toolCalls:         projectGraphToolCallPointers(round.ToolCalls),
 		toolUseContext:    runtime.model.toolUseContext,
@@ -299,6 +419,7 @@ func reconcileProjectGraphQueryRound(
 		runtime.model = afterModel.modelRound
 		decision = afterModel.canonicalLoopDecision
 	case projectGraphReconcileAfterTool:
+		ensureProjectGraphAfterToolRuntime(runtime)
 		toolResults := make(
 			[]*schema.Message,
 			0,

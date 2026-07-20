@@ -974,6 +974,7 @@ func validateRuntimeTransition(thread *runtimeThreadState, evt QueryEvent) error
 	if thread.ActiveTurnID != "" &&
 		thread.ActiveTurnID != evt.TurnID &&
 		!isRuntimeTerminalStatus(thread.Status) &&
+		thread.Status != RuntimeThreadWaitingInput &&
 		!isExternalPlanStateTransition(evt) &&
 		!isExternalWorktreeLifecycle(evt) {
 		return fmt.Errorf("runtime state: thread %q started turn %q while turn %q is %s", evt.ThreadID, evt.TurnID, thread.ActiveTurnID, thread.Status)
@@ -1093,7 +1094,9 @@ func validRuntimeWorktreeTransition(from, to worktree.State) bool {
 
 func isRuntimeTerminalStatus(status RuntimeThreadStatus) bool {
 	switch status {
-	case RuntimeThreadCompleted, RuntimeThreadFailed, RuntimeThreadAborted:
+	case RuntimeThreadCompleted,
+		RuntimeThreadFailed,
+		RuntimeThreadAborted:
 		return true
 	default:
 		return false
@@ -1462,8 +1465,11 @@ func (s *RuntimeStateStore) reduceInteractionLocked(thread *runtimeThreadState, 
 		thread.Status = RuntimeThreadWaitingInput
 	case EventPermissionResolved:
 		delete(thread.PendingInteractions, evt.PermissionResolved.ToolUseID)
-		if len(thread.PendingInteractions) == 0 && !isRuntimeTerminalStatus(thread.Status) {
+		if len(thread.PendingInteractions) == 0 &&
+			(!isRuntimeTerminalStatus(thread.Status) ||
+				thread.Status == RuntimeThreadWaitingInput) {
 			thread.Status = RuntimeThreadRunning
+			thread.CompletedAt = time.Time{}
 		}
 	}
 }
@@ -1518,6 +1524,8 @@ func (s *RuntimeStateStore) reduceTerminalLocked(thread *runtimeThreadState, evt
 
 func runtimeStatusForTerminal(reason TerminalReason) RuntimeThreadStatus {
 	switch reason {
+	case TerminalWaitingInput:
+		return RuntimeThreadWaitingInput
 	case TerminalCompleted:
 		return RuntimeThreadCompleted
 	case TerminalAbortedStreaming, TerminalAbortedTools:

@@ -114,6 +114,8 @@ func runtimeInputNotice(item engine.RuntimeItem) string {
 		return "Agent message received; continuing the model"
 	case engine.RuntimeItemAsyncRewake:
 		return "Background hook requested model attention"
+	case engine.RuntimeItemPermissionDecision:
+		return "Permission decision accepted; resuming the Graph"
 	default:
 		return "Runtime input received; continuing the model"
 	}

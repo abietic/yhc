@@ -104,6 +104,7 @@ type SessionMetadata struct {
 	QueryKernelCanaryStage     string
 	QueryKernelIncompatibility string
 	PlanState                  *PersistedPlanState
+	GraphInterrupt             *PersistedGraphInterrupt
 	WorktreePath               string
 	WorktreeBranch             string
 	AdditionalDirs             []string
@@ -525,6 +526,10 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 			if full.PlanState != nil {
 				planState := *full.PlanState
 				meta.PlanState = &planState
+			}
+			if full.GraphInterrupt != nil {
+				graphInterrupt := *full.GraphInterrupt
+				meta.GraphInterrupt = &graphInterrupt
 			}
 			meta.WorktreePath = full.WorktreePath
 			meta.WorktreeBranch = full.WorktreeBranch

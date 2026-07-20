@@ -193,23 +193,23 @@ func (failure *projectGraphModelRoundError) Unwrap() error {
 // only reconstructable plain data: no context, function, registry, hook, model,
 // tool, or other live runtime owner belongs here.
 type projectGraphKernelState struct {
-	input     projectGraphKernelInput
-	round     int
-	prepared  projectGraphPreparedRound
-	model     projectGraphModelRound
-	tool      projectGraphToolRound
-	reconcile projectGraphReconcileRound
-	trace     []string
-	nodeCalls projectGraphNodeCalls
+	Input     projectGraphKernelInput
+	Round     int
+	Prepared  projectGraphPreparedRound
+	Model     projectGraphModelRound
+	Tool      projectGraphToolRound
+	Reconcile projectGraphReconcileRound
+	Trace     []string
+	NodeCalls projectGraphNodeCalls
 }
 
 type projectGraphStep struct {
-	prepareDecision   projectGraphPrepareDecision
-	reconcilePhase    projectGraphReconcilePhase
-	reconcileDecision projectGraphReconcileDecision
-	resultKind        projectGraphResultKind
-	resultValue       string
-	terminalReason    TerminalReason
+	PrepareDecision   projectGraphPrepareDecision
+	ReconcilePhase    projectGraphReconcilePhase
+	ReconcileDecision projectGraphReconcileDecision
+	ResultKind        projectGraphResultKind
+	ResultValue       string
+	TerminalReason    TerminalReason
 }
 
 // buildProjectGraphKernel compiles the internal typed Compose Graph shared by
@@ -338,6 +338,7 @@ func buildProjectGraphKernel(
 		compose.WithMaxRunSteps(maxRunSteps),
 		compose.WithNodeTriggerMode(compose.AnyPredecessor),
 		compose.WithGraphName("ProjectQueryKernel"),
+		compose.WithCheckPointStore(projectGraphCheckpointStoreDelegate{}),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("compile project graph kernel: %w", err)
@@ -496,7 +497,7 @@ func freezeProjectGraphInput(
 	err := compose.ProcessState[*projectGraphKernelState](
 		ctx,
 		func(_ context.Context, state *projectGraphKernelState) error {
-			state.input = frozen
+			state.Input = frozen
 			return nil
 		},
 	)
@@ -514,13 +515,13 @@ func projectGraphPrepareRound(
 		err := compose.ProcessState[*projectGraphKernelState](
 			ctx,
 			func(_ context.Context, state *projectGraphKernelState) error {
-				state.round++
-				state.nodeCalls.Prepare++
-				state.trace = append(state.trace, projectGraphPrepareRoundNode)
+				state.Round++
+				state.NodeCalls.Prepare++
+				state.Trace = append(state.Trace, projectGraphPrepareRoundNode)
 				round = projectGraphRound{
-					RunID:  state.input.RunID,
-					Number: state.round,
-					Values: cloneStrings(state.input.Values),
+					RunID:  state.Input.RunID,
+					Number: state.Round,
+					Values: cloneStrings(state.Input.Values),
 				}
 				return nil
 			},
@@ -553,20 +554,20 @@ func projectGraphPrepareRound(
 		err = compose.ProcessState[*projectGraphKernelState](
 			ctx,
 			func(_ context.Context, state *projectGraphKernelState) error {
-				state.prepared = prepared
+				state.Prepared = prepared
 				return nil
 			},
 		)
 		if err != nil {
 			return projectGraphStep{}, fmt.Errorf("store project graph prepare state: %w", err)
 		}
-		step.prepareDecision = prepared.Decision
-		step.reconcilePhase = ""
-		step.reconcileDecision = ""
+		step.PrepareDecision = prepared.Decision
+		step.ReconcilePhase = ""
+		step.ReconcileDecision = ""
 		if prepared.Decision == projectGraphPrepareTerminal {
-			step.resultKind = projectGraphResultTerminal
-			step.resultValue = prepared.Value
-			step.terminalReason = prepared.TerminalReason
+			step.ResultKind = projectGraphResultTerminal
+			step.ResultValue = prepared.Value
+			step.TerminalReason = prepared.TerminalReason
 		}
 		return step, nil
 	}
@@ -580,12 +581,12 @@ func makeProjectGraphModelRoundNode(
 		err := compose.ProcessState[*projectGraphKernelState](
 			ctx,
 			func(_ context.Context, state *projectGraphKernelState) error {
-				state.nodeCalls.Model++
-				state.trace = append(state.trace, projectGraphModelRoundNode)
+				state.NodeCalls.Model++
+				state.Trace = append(state.Trace, projectGraphModelRoundNode)
 				round = projectGraphRound{
-					RunID:  state.input.RunID,
-					Number: state.round,
-					Values: cloneStrings(state.prepared.Values),
+					RunID:  state.Input.RunID,
+					Number: state.Round,
+					Values: cloneStrings(state.Prepared.Values),
 				}
 				return nil
 			},
@@ -617,16 +618,16 @@ func makeProjectGraphModelRoundNode(
 		err = compose.ProcessState[*projectGraphKernelState](
 			ctx,
 			func(_ context.Context, state *projectGraphKernelState) error {
-				state.model = modelRound
+				state.Model = modelRound
 				return nil
 			},
 		)
 		if err != nil {
 			return projectGraphStep{}, fmt.Errorf("store project graph model state: %w", err)
 		}
-		step.prepareDecision = ""
-		step.reconcilePhase = projectGraphReconcileAfterModel
-		step.reconcileDecision = ""
+		step.PrepareDecision = ""
+		step.ReconcilePhase = projectGraphReconcileAfterModel
+		step.ReconcileDecision = ""
 		return step, nil
 	}
 }
@@ -640,17 +641,17 @@ func makeProjectGraphToolRoundNode(
 			ctx,
 			func(_ context.Context, state *projectGraphKernelState) error {
 				toolCalls, cloneErr := cloneProjectGraphToolCalls(
-					state.model.ToolCalls,
+					state.Model.ToolCalls,
 				)
 				if cloneErr != nil {
 					return cloneErr
 				}
-				state.nodeCalls.Tool++
-				state.trace = append(state.trace, projectGraphToolRoundNode)
+				state.NodeCalls.Tool++
+				state.Trace = append(state.Trace, projectGraphToolRoundNode)
 				round = projectGraphRound{
-					RunID:     state.input.RunID,
-					Number:    state.round,
-					Values:    cloneStrings(state.prepared.Values),
+					RunID:     state.Input.RunID,
+					Number:    state.Round,
+					Values:    cloneStrings(state.Prepared.Values),
 					ToolCalls: toolCalls,
 				}
 				return nil
@@ -686,21 +687,21 @@ func makeProjectGraphToolRoundNode(
 		err = compose.ProcessState[*projectGraphKernelState](
 			ctx,
 			func(_ context.Context, state *projectGraphKernelState) error {
-				state.tool = toolRound
+				state.Tool = toolRound
 				return nil
 			},
 		)
 		if err != nil {
 			return projectGraphStep{}, fmt.Errorf("store project graph tool state: %w", err)
 		}
-		step.reconcilePhase = projectGraphReconcileAfterTool
-		step.reconcileDecision = ""
+		step.ReconcilePhase = projectGraphReconcileAfterTool
+		step.ReconcileDecision = ""
 		return step, nil
 	}
 }
 
 func projectGraphPrepareBranch(_ context.Context, step projectGraphStep) (string, error) {
-	switch step.prepareDecision {
+	switch step.PrepareDecision {
 	case projectGraphPrepareContinue:
 		return projectGraphPrepareRoundNode, nil
 	case projectGraphPrepareModel:
@@ -710,7 +711,7 @@ func projectGraphPrepareBranch(_ context.Context, step projectGraphStep) (string
 	default:
 		return "", fmt.Errorf(
 			"invalid project graph prepare branch decision %q",
-			step.prepareDecision,
+			step.PrepareDecision,
 		)
 	}
 }
@@ -783,18 +784,18 @@ func makeProjectGraphReconcileRoundNode(
 			ctx,
 			func(_ context.Context, state *projectGraphKernelState) error {
 				var cloneErr error
-				modelRound, cloneErr = cloneProjectGraphModelRound(state.model)
+				modelRound, cloneErr = cloneProjectGraphModelRound(state.Model)
 				if cloneErr != nil {
 					return cloneErr
 				}
-				toolRound, cloneErr = cloneProjectGraphToolRound(state.tool)
+				toolRound, cloneErr = cloneProjectGraphToolRound(state.Tool)
 				if cloneErr != nil {
 					return cloneErr
 				}
 				round = projectGraphRound{
-					RunID:  state.input.RunID,
-					Number: state.round,
-					Values: cloneStrings(state.prepared.Values),
+					RunID:  state.Input.RunID,
+					Number: state.Round,
+					Values: cloneStrings(state.Prepared.Values),
 				}
 				return nil
 			},
@@ -808,7 +809,7 @@ func makeProjectGraphReconcileRoundNode(
 		reconciled, err := reconcile(
 			ctx,
 			round,
-			step.reconcilePhase,
+			step.ReconcilePhase,
 			modelRound,
 			toolRound,
 		)
@@ -816,12 +817,12 @@ func makeProjectGraphReconcileRoundNode(
 			return projectGraphStep{}, fmt.Errorf(
 				"reconcile project graph round %d after %s: %w",
 				round.Number,
-				step.reconcilePhase,
+				step.ReconcilePhase,
 				err,
 			)
 		}
 		if reconciled.Phase == "" {
-			reconciled.Phase = step.reconcilePhase
+			reconciled.Phase = step.ReconcilePhase
 		}
 		switch reconciled.Decision {
 		case projectGraphReconcilePrepare, projectGraphReconcileTool:
@@ -847,7 +848,7 @@ func makeProjectGraphReconcileRoundNode(
 		err = compose.ProcessState[*projectGraphKernelState](
 			ctx,
 			func(_ context.Context, state *projectGraphKernelState) error {
-				state.reconcile = reconciled
+				state.Reconcile = reconciled
 				return nil
 			},
 		)
@@ -857,11 +858,11 @@ func makeProjectGraphReconcileRoundNode(
 				err,
 			)
 		}
-		step.reconcileDecision = reconciled.Decision
+		step.ReconcileDecision = reconciled.Decision
 		if reconciled.Decision == projectGraphReconcileFinalize {
-			step.resultKind = reconciled.Kind
-			step.resultValue = reconciled.Value
-			step.terminalReason = reconciled.TerminalReason
+			step.ResultKind = reconciled.Kind
+			step.ResultValue = reconciled.Value
+			step.TerminalReason = reconciled.TerminalReason
 		}
 		return step, nil
 	}
@@ -871,7 +872,7 @@ func projectGraphReconcileBranch(
 	_ context.Context,
 	step projectGraphStep,
 ) (string, error) {
-	switch step.reconcileDecision {
+	switch step.ReconcileDecision {
 	case projectGraphReconcilePrepare:
 		return projectGraphPrepareRoundNode, nil
 	case projectGraphReconcileTool:
@@ -881,7 +882,7 @@ func projectGraphReconcileBranch(
 	default:
 		return "", fmt.Errorf(
 			"invalid project graph reconcile branch decision %q",
-			step.reconcileDecision,
+			step.ReconcileDecision,
 		)
 	}
 }
@@ -895,20 +896,20 @@ func finalizeProjectGraphResult(
 			ctx,
 			func(_ context.Context, state *projectGraphKernelState) error {
 				toolMessages, cloneErr := cloneProjectGraphMessages(
-					state.tool.Messages,
+					state.Tool.Messages,
 				)
 				if cloneErr != nil {
 					return cloneErr
 				}
 				result = projectGraphKernelResult{
-					RunID:          state.input.RunID,
-					Kind:           step.resultKind,
-					Value:          step.resultValue,
-					TerminalReason: step.terminalReason,
+					RunID:          state.Input.RunID,
+					Kind:           step.ResultKind,
+					Value:          step.ResultValue,
+					TerminalReason: step.TerminalReason,
 					ToolMessages:   toolMessages,
-					InputValues:    cloneStrings(state.input.Values),
-					Trace:          cloneStrings(state.trace),
-					Calls:          state.nodeCalls,
+					InputValues:    cloneStrings(state.Input.Values),
+					Trace:          cloneStrings(state.Trace),
+					Calls:          state.NodeCalls,
 				}
 				if result.Kind == "" {
 					return fmt.Errorf("cannot finalize project graph result without result kind")

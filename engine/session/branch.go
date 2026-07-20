@@ -207,6 +207,10 @@ func childForkMetadata(
 			planState := *source.PlanState
 			child.PlanState = &planState
 		}
+		if source.GraphInterrupt != nil {
+			graphInterrupt := *source.GraphInterrupt
+			child.GraphInterrupt = &graphInterrupt
+		}
 	}
 	sourceThreadID := child.ThreadID
 	sourceAgentID := child.AgentID
@@ -224,6 +228,7 @@ func childForkMetadata(
 	child.WorktreeBranch = ""
 	child.AgentIDs = nil
 	child.PendingRequestIDs = nil
+	child.GraphInterrupt = nil
 	child.RuntimeRevision = 0
 	if child.PlanState != nil {
 		child.PlanState.PlanFileIdentity = opts.PlanFileIdentity
@@ -461,6 +466,18 @@ type PersistedPlanState struct {
 	Revision          uint64 `json:"revision"`
 }
 
+// PersistedGraphInterrupt mirrors only the stable identity of one project
+// Graph interrupt. Exact invocation data remains in the protected Eino
+// checkpoint sidecar and this record never grants permission.
+type PersistedGraphInterrupt struct {
+	Version          int    `json:"version"`
+	RequestID        string `json:"request_id"`
+	InterruptID      string `json:"interrupt_id"`
+	InvocationDigest string `json:"invocation_digest"`
+	PolicyRevision   string `json:"policy_revision"`
+	Kind             string `json:"kind"`
+}
+
 // SessionMetadataFull holds extended metadata for a session including lineage info.
 // This is persisted as metadata entries in the transcript JSONL.
 type SessionMetadataFull struct {
@@ -490,9 +507,10 @@ type SessionMetadataFull struct {
 	QueryKernelIncompatibility string `json:"query_kernel_incompatibility,omitempty"`
 	// PlanState is additive and versioned independently from the outer session
 	// metadata so older binaries continue to read the existing fields.
-	PlanState      *PersistedPlanState `json:"plan_state,omitempty"`
-	WorktreePath   string              `json:"worktree_path,omitempty"`
-	WorktreeBranch string              `json:"worktree_branch,omitempty"`
+	PlanState      *PersistedPlanState      `json:"plan_state,omitempty"`
+	GraphInterrupt *PersistedGraphInterrupt `json:"graph_interrupt,omitempty"`
+	WorktreePath   string                   `json:"worktree_path,omitempty"`
+	WorktreeBranch string                   `json:"worktree_branch,omitempty"`
 	// AdditionalDirs restores the explicitly expanded working scope.
 	AdditionalDirs []string `json:"additional_dirs,omitempty"`
 	// AgentIDs identifies child Agent records associated with this session.

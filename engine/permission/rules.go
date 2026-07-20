@@ -84,7 +84,17 @@ func (e *RulesEngine) EvaluateMatch(toolName string, toolInput map[string]any) (
 // NewRulesEngine creates a new RulesEngine with the given rules.
 // Rules can come from project settings, user settings, or CLI flags.
 func NewRulesEngine(rules []PermissionRule) *RulesEngine {
-	return &RulesEngine{rules: rules}
+	return &RulesEngine{rules: append([]PermissionRule(nil), rules...)}
+}
+
+// Snapshot returns a detached copy of the effective rules in load order.
+// Callers may hash this plain data when they need to detect policy drift;
+// evaluation remains owned by RulesEngine.
+func (e *RulesEngine) Snapshot() []PermissionRule {
+	if e == nil {
+		return nil
+	}
+	return append([]PermissionRule(nil), e.rules...)
 }
 
 // Evaluate checks the tool invocation against all rules and returns the

@@ -28,6 +28,7 @@ const (
 	TerminalMaxTurns                   TerminalReason = "max_turns"
 	TerminalModelError                 TerminalReason = "model_error"
 	TerminalPersistenceError           TerminalReason = "persistence_error"
+	TerminalWaitingInput               TerminalReason = "waiting_input"
 	TerminalStopHookPrevented          TerminalReason = "stop_hook_prevented"
 	TerminalHookStopped                TerminalReason = "hook_stopped"
 	TerminalMaxStructuredOutputRetries TerminalReason = "error_max_structured_output_retries"

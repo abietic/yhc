@@ -189,6 +189,71 @@ func TestRuntimeStateStoreFiltersResolvedRequests(t *testing.T) {
 	}
 }
 
+func TestRuntimeStateStoreResumesWaitingInputOnNewTurn(t *testing.T) {
+	store := NewRuntimeStateStore()
+	request := runtimeTestEvent(
+		1,
+		"turn-interrupt",
+		EventPermissionRequest,
+		func(event *QueryEvent) {
+			event.PermissionRequest = &PermissionRequestEvent{
+				ToolName:  "Write",
+				ToolUseID: "graph-request",
+				Source:    "project_graph",
+				Kind:      "permission",
+			}
+		},
+	)
+	waiting := runtimeTestEvent(
+		2,
+		"turn-interrupt",
+		EventTerminal,
+		func(event *QueryEvent) {
+			event.TerminalInfo = &Terminal{
+				Reason: TerminalWaitingInput,
+			}
+		},
+	)
+	resolved := runtimeTestEvent(
+		3,
+		"turn-resume",
+		EventPermissionResolved,
+		func(event *QueryEvent) {
+			event.PermissionResolved = &PermissionResolvedEvent{
+				ToolUseID: "graph-request",
+				Decision:  string(PermissionAllowOnce),
+				Kind:      "permission",
+			}
+		},
+	)
+	completed := runtimeTestEvent(
+		4,
+		"turn-resume",
+		EventTerminal,
+		func(event *QueryEvent) {
+			event.TerminalInfo = &Terminal{
+				Reason: TerminalCompleted,
+			}
+		},
+	)
+	for _, event := range []QueryEvent{
+		request,
+		waiting,
+		resolved,
+		completed,
+	} {
+		if err := store.Apply(event); err != nil {
+			t.Fatalf("apply %q: %v", event.Type, err)
+		}
+	}
+	thread := store.Snapshot("thread-1").Threads["thread-1"]
+	if thread.Status != RuntimeThreadCompleted ||
+		thread.ActiveTurnID != "turn-resume" ||
+		len(thread.PendingInteractions) != 0 {
+		t.Fatalf("resumed thread = %#v", thread)
+	}
+}
+
 func TestRuntimeStateStoreBoundsThreadsAndUnresolvedInteractions(t *testing.T) {
 	store := NewRuntimeStateStore(RuntimeStoreLimits{Threads: 1, InteractionsPerThread: 1})
 	request := runtimeTestEvent(1, "turn-1", EventPermissionRequest, func(evt *QueryEvent) {

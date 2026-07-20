@@ -9,6 +9,7 @@ import (
 	"time"
 
 	enginecfg "github.com/abietic/yhc/engine/config"
+	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
@@ -93,11 +94,25 @@ func isPersistedPermissionMode(value string) bool {
 	}
 }
 
-func (e *QueryEngine) reloadResumedExecutionContext(ctx context.Context, cwd string) {
+func (e *QueryEngine) reloadResumedExecutionContext(
+	ctx context.Context,
+	cwd string,
+	shellHooks *hooks.ShellHookConfig,
+) {
 	if e == nil {
 		return
 	}
+	if e.config.HookExecutor != nil {
+		// RegisterShellHooks replaces the complete project shell-hook
+		// generation. An empty config deliberately clears the host project's
+		// hooks when the resumed project has none.
+		e.config.HookExecutor.RegisterShellHooks(shellHooks)
+	}
 	rules, _ := permission.LoadPermissionRules(cwd)
+	rules = append(
+		rules,
+		toolSelectionDenyRules(e.toolRegistry, e.config.ToolSelection)...,
+	)
 	registry, _ := skills.LoadDefaultSkills(cwd)
 	definitions, _ := LoadAgentDefinitions(cwd)
 	var reloadedMCP *tools.MCPToolManager
@@ -130,6 +145,13 @@ func (e *QueryEngine) reloadResumedExecutionContext(ctx context.Context, cwd str
 		current := e.GetCWD()
 		updated, _ := permission.LoadPermissionRules(current)
 		e.mu.Lock()
+		updated = append(
+			updated,
+			toolSelectionDenyRules(
+				e.toolRegistry,
+				e.config.ToolSelection,
+			)...,
+		)
 		e.permissionRules = permission.NewRulesEngine(updated)
 		e.mu.Unlock()
 	})

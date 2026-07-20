@@ -399,17 +399,75 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 	// Emit processing status event
 	_ = a.streamStatusEvent(ctx, p.SessionId, "processing", "Processing prompt...")
 
-	// Submit to engine and stream events
-	events, _ := sess.Engine.SubmitMessage(promptCtx, promptText)
+	driveEvents := func(events <-chan engine.QueryEvent) (
+		engine.TerminalReason,
+		error,
+	) {
+		var terminalReason engine.TerminalReason
+		for {
+			for evt := range events {
+				if evt.Type == engine.EventPermissionRequest &&
+					evt.PermissionRequest != nil &&
+					evt.PermissionRequest.Source == "project_graph" {
+					if err := a.resolveProjectGraphPermission(
+						promptCtx,
+						p.SessionId,
+						sess.Engine,
+						*evt.PermissionRequest,
+					); err != nil {
+						return terminalReason, err
+					}
+				}
+				if evt.Type == engine.EventTerminal &&
+					evt.TerminalInfo != nil {
+					terminalReason = evt.TerminalInfo.Reason
+				}
+				if err := a.streamEvent(ctx, p.SessionId, evt); err != nil {
+					return terminalReason, err
+				}
+			}
+			if terminalReason != engine.TerminalWaitingInput {
+				return terminalReason, nil
+			}
+			item, ok, err := sess.Engine.ClaimNextRuntimeItem()
+			if err != nil {
+				return terminalReason, err
+			}
+			if !ok || item.Kind != engine.RuntimeItemPermissionDecision {
+				return terminalReason, nil
+			}
+			events, _ = sess.Engine.SubmitRuntimeItem(promptCtx, item)
+		}
+	}
 
-	var terminalReason engine.TerminalReason
-	for evt := range events {
-		if evt.Type == engine.EventTerminal && evt.TerminalInfo != nil {
-			terminalReason = evt.TerminalInfo.Reason
+	if pending, ok := sess.Engine.PendingProjectGraphPermissionRequest(); ok {
+		if err := a.resolveProjectGraphPermission(
+			promptCtx,
+			p.SessionId,
+			sess.Engine,
+			pending,
+		); err != nil {
+			return acpsdk.PromptResponse{}, err
 		}
-		if err := a.streamEvent(ctx, p.SessionId, evt); err != nil {
-			break
+		item, claimed, err := sess.Engine.ClaimNextRuntimeItem()
+		if err != nil {
+			return acpsdk.PromptResponse{}, err
 		}
+		if !claimed || item.Kind != engine.RuntimeItemPermissionDecision {
+			return acpsdk.PromptResponse{}, fmt.Errorf(
+				"project graph permission decision was not claimable",
+			)
+		}
+		resumeEvents, _ := sess.Engine.SubmitRuntimeItem(promptCtx, item)
+		if _, err := driveEvents(resumeEvents); err != nil {
+			return acpsdk.PromptResponse{}, err
+		}
+	}
+
+	events, _ := sess.Engine.SubmitMessage(promptCtx, promptText)
+	terminalReason, driveErr := driveEvents(events)
+	if driveErr != nil {
+		return acpsdk.PromptResponse{}, driveErr
 	}
 
 	// If the prompt context was canceled (via Cancel notification), report as cancelled
@@ -441,6 +499,40 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 	}
 
 	return resp, nil
+}
+
+func (a *Agent) resolveProjectGraphPermission(
+	ctx context.Context,
+	sessionID acpsdk.SessionId,
+	queryEngine *engine.QueryEngine,
+	request engine.PermissionRequestEvent,
+) error {
+	if queryEngine == nil {
+		return fmt.Errorf("project graph permission engine is unavailable")
+	}
+	result := a.makeACPPermissionPrompt(sessionID)(
+		ctx,
+		engine.PermissionPromptRequest{
+			ToolName:     request.ToolName,
+			ToolUseID:    request.ToolUseID,
+			Input:        request.Input,
+			Message:      request.Message,
+			SessionID:    string(sessionID),
+			ThreadID:     queryEngine.ThreadID(),
+			AgentID:      queryEngine.AgentID(),
+			PlanApproval: request.PlanApproval,
+		},
+	)
+	if !queryEngine.ResolvePermissionInteraction(
+		request.ToolUseID,
+		result,
+	) {
+		return fmt.Errorf(
+			"project graph permission request %q is no longer active",
+			request.ToolUseID,
+		)
+	}
+	return nil
 }
 
 // Cancel interrupts a running prompt.

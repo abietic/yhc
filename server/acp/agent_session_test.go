@@ -765,6 +765,11 @@ func TestACP_CancelAcknowledgment(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timeout waiting for prompt to finish after cancel")
 	}
+
+	// A cancelled ACP request can return to the client before the server-side
+	// prompt handler has finished its durable transcript/session cleanup.
+	// Close joins that handler before TempDir cleanup removes the session CWD.
+	agent.Close()
 }
 
 func TestACP_EventStreaming_ToolCallLifecycle(t *testing.T) {

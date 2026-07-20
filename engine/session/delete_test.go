@@ -158,6 +158,48 @@ func TestDeleteSession_RemovesTmpFile(t *testing.T) {
 	}
 }
 
+func TestDeleteSession_RemovesRuntimeAndProjectGraphSidecars(t *testing.T) {
+	dir := t.TempDir()
+	sessionID := "with-sidecars"
+	rec := transcript.NewRecorder(sessionID, dir)
+	if err := rec.Record(
+		[]*schema.Message{{Role: schema.User, Content: "hello"}},
+		false,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{
+		runtimeInputSidecarSuffix,
+		projectGraphSidecarSuffix,
+	} {
+		if err := os.WriteFile(
+			rec.Path()+suffix,
+			[]byte(`{"version":1}`),
+			0o600,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := DeleteSession(DeleteOptions{
+		SessionID: sessionID,
+		Dir:       dir,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{
+		runtimeInputSidecarSuffix,
+		projectGraphSidecarSuffix,
+	} {
+		if _, err := os.Stat(rec.Path() + suffix); !os.IsNotExist(err) {
+			t.Fatalf("sidecar %q still exists: %v", suffix, err)
+		}
+	}
+}
+
 // --- Bulk Deletion Tests ---
 
 func TestBulkDeleteSessions_ByAge(t *testing.T) {

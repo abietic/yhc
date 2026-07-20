@@ -27,7 +27,9 @@ const (
 	QuerySourceCompact QuerySource = "compact"
 )
 
-// CanUseToolFn checks whether a tool may be used.
+// CanUseToolFn is the live external decision owner when no structured
+// PermissionPromptFn is configured. When PermissionPromptFn is present, the
+// engine-owned permission lifecycle remains the sole interactive owner.
 type CanUseToolFn func(
 	ctx context.Context,
 	toolName string,
@@ -92,35 +94,38 @@ type RuntimeItemCollector func(context.Context) error
 // QueryParams holds immutable parameters for a single query() call.
 // Mirrors query.ts:181-199.
 type QueryParams struct {
-	Messages                 []*schema.Message
-	SystemPrompt             *schema.Message
-	SessionID                string
-	UserContext              map[string]string
-	SystemContext            map[string]string
-	CanUseTool               CanUseToolFn
-	RepeatedToolCallPrompt   RepeatedToolCallPromptFn
-	ToolUseContext           *ToolUseContext
-	FallbackModel            string
-	QuerySource              QuerySource
-	MaxOutputTokensOverride  *int
-	MaxTurns                 *int
-	SkipCacheWrite           bool
-	TaskBudget               *TaskBudget
-	TokenBudgetTracker       *budget.TokenBudget
-	Deps                     *QueryDeps
-	ChatModel                model.BaseChatModel
-	SummaryModel             model.BaseChatModel // small/fast model for tool use summaries (e.g. Haiku)
-	EmitToolUseSummaries     bool                // feature gate for tool use summary generation
-	InputCoordinator         *RuntimeInputCoordinator
-	CollectRuntimeItems      RuntimeItemCollector
-	ToolRegistry             *tools.Registry
-	ToolExecutor             ToolExecutor
-	TransitionPermissionMode PermissionModeTransition
-	CancelToolInteraction    func(toolUseID string) bool
-	HookExecutor             *hooks.Executor
-	ResultStorage            *storage.ResultStorage
-	MemoryStore              *compact.MemoryStore // session memory for prefetch injection
-	SkillRegistry            *skills.SkillRegistry
+	Messages                  []*schema.Message
+	SystemPrompt              *schema.Message
+	SessionID                 string
+	UserContext               map[string]string
+	SystemContext             map[string]string
+	CanUseTool                CanUseToolFn
+	RepeatedToolCallPrompt    RepeatedToolCallPromptFn
+	ToolUseContext            *ToolUseContext
+	FallbackModel             string
+	QuerySource               QuerySource
+	MaxOutputTokensOverride   *int
+	MaxTurns                  *int
+	SkipCacheWrite            bool
+	TaskBudget                *TaskBudget
+	TokenBudgetTracker        *budget.TokenBudget
+	Deps                      *QueryDeps
+	ChatModel                 model.BaseChatModel
+	SummaryModel              model.BaseChatModel // small/fast model for tool use summaries (e.g. Haiku)
+	EmitToolUseSummaries      bool                // feature gate for tool use summary generation
+	InputCoordinator          *RuntimeInputCoordinator
+	CollectRuntimeItems       RuntimeItemCollector
+	ProjectGraphCheckpoint    *projectGraphCheckpointStore
+	ProjectGraphHITLEnabled   bool
+	RuntimePermissionDecision *RuntimePermissionDecision
+	ToolRegistry              *tools.Registry
+	ToolExecutor              ToolExecutor
+	TransitionPermissionMode  PermissionModeTransition
+	CancelToolInteraction     func(toolUseID string) bool
+	HookExecutor              *hooks.Executor
+	ResultStorage             *storage.ResultStorage
+	MemoryStore               *compact.MemoryStore // session memory for prefetch injection
+	SkillRegistry             *skills.SkillRegistry
 	// AgentPauseCheckpoint acknowledges a requested pause before the next model
 	// request, then waits for resume or cancellation. It is never invoked in the
 	// middle of model streaming or tool execution.

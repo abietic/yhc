@@ -31,10 +31,18 @@ const (
 // UpdatedInput is used by structured question adapters such as
 // AskUserQuestion.
 type PermissionInteractionResult struct {
-	Decision     PermissionInteractionDecision
-	Message      string
-	UpdatedInput map[string]any
-	PlanApproval *PlanApprovalDecision
+	Decision     PermissionInteractionDecision `json:"decision"`
+	Message      string                        `json:"message,omitempty"`
+	UpdatedInput map[string]any                `json:"updated_input,omitempty"`
+	PlanApproval *PlanApprovalDecision         `json:"plan_approval,omitempty"`
+}
+
+func clonePermissionInteractionResult(
+	result PermissionInteractionResult,
+) PermissionInteractionResult {
+	result.UpdatedInput = cloneInputMap(result.UpdatedInput)
+	result.PlanApproval = clonePlanApprovalDecision(result.PlanApproval)
+	return result
 }
 
 // Allowed reports whether the terminal decision authorizes this invocation.

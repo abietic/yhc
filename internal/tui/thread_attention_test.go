@@ -1,11 +1,14 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/tools"
 )
 
 func TestThreadAttentionWaitsForOwnerSwitchAndReplaysOnlyUnresolved(t *testing.T) {
@@ -111,6 +114,88 @@ func TestThreadAttentionPreservesPlanTargetBeforeCallbackRelease(t *testing.T) {
 	}
 	if response := <-responseCh; response != PermissionAllow {
 		t.Fatalf("callback response = %v", response)
+	}
+}
+
+func TestP138ColdProjectGraphAttentionEnqueuesTargetedResume(t *testing.T) {
+	t.Setenv(
+		"EINO_AGENT_INTERNAL_PROJECT_GRAPH_CANARY",
+		"local_tools",
+	)
+	registry := tools.NewRegistry()
+	registry.Register(tools.ToolImpl{
+		Info: &schema.ToolInfo{Name: "TUIWrite"},
+		ExecuteCtx: func(context.Context, string) (string, error) {
+			return "ok", nil
+		},
+	})
+	chatModel := &tuiRecoveryModel{responses: []*schema.Message{{
+		Role: schema.Assistant,
+		ToolCalls: []schema.ToolCall{{
+			ID:   "tui-graph-write",
+			Type: "function",
+			Function: schema.FunctionCall{
+				Name:      "TUIWrite",
+				Arguments: `{}`,
+			},
+		}},
+	}}}
+	root := t.TempDir()
+	query := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:      "tui-graph-session",
+		ThreadID:       "tui-graph-thread",
+		TranscriptDir:  root,
+		CWD:            root,
+		ChatModel:      chatModel,
+		ToolRegistry:   registry,
+		ToolSelection:  &tools.ToolSelection{Names: []string{"TUIWrite"}},
+		PermissionMode: permission.ModeDefault,
+		MaxTurns:       2,
+		PermissionPrompt: func(
+			context.Context,
+			engine.PermissionPromptRequest,
+		) engine.PermissionInteractionResult {
+			t.Fatal("ProjectGraph must not call the blocking TUI adapter")
+			return engine.PermissionInteractionResult{
+				Decision: engine.PermissionDeny,
+			}
+		},
+	})
+	t.Cleanup(query.Close)
+	events, _ := query.SubmitMessage(
+		context.Background(),
+		"request graph permission",
+	)
+	var request *engine.PermissionRequestEvent
+	for event := range events {
+		if event.Type == engine.EventPermissionRequest {
+			request = event.PermissionRequest
+		}
+	}
+	if request == nil || request.Source != "project_graph" {
+		t.Fatalf("project graph request = %#v", request)
+	}
+
+	app := New(Config{Resumed: true, Engine: query})
+	app.rebindLeaderThreadView("tui-graph-thread")
+	app.enqueueThreadAttention(threadAttentionRequest{
+		ID:           request.ToolUseID,
+		ThreadID:     "tui-graph-thread",
+		Kind:         threadAttentionPermission,
+		Tool:         request.ToolName,
+		Input:        `{}`,
+		SessionScope: request.Message,
+		SessionID:    "tui-graph-session",
+		Source:       "project_graph",
+	})
+	app.resolveThreadAttention(request.ToolUseID, PermissionAllow)
+
+	items := query.RuntimeItems()
+	if len(items) != 1 ||
+		items[0].Kind != engine.RuntimeItemPermissionDecision ||
+		items[0].PermissionDecision == nil ||
+		items[0].PermissionDecision.RequestID != request.ToolUseID {
+		t.Fatalf("targeted graph resume items = %#v", items)
 	}
 }
 
