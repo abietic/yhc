@@ -7,6 +7,7 @@ import (
 
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/worktree"
 )
 
 // QueryEvent is the union type for all events yielded by the query loop.
@@ -64,6 +65,9 @@ type QueryEvent struct {
 	// For local TaskCreate/TaskUpdate/TaskStop task-list lifecycle snapshots
 	TaskLifecycle *TaskLifecycleEvent
 
+	// For engine-owned durable worktree state transitions.
+	WorktreeLifecycle *WorktreeLifecycleEvent
+
 	// For permission requests requiring interactive user input
 	PermissionRequest *PermissionRequestEvent
 
@@ -106,6 +110,7 @@ const (
 	EventTaskProgress       QueryEventType = "task_progress"
 	EventAgentLifecycle     QueryEventType = "agent_lifecycle"
 	EventTaskLifecycle      QueryEventType = "task_lifecycle"
+	EventWorktreeLifecycle  QueryEventType = "worktree_lifecycle"
 	// Permission request/resolved events are emitted by the engine-owned
 	// interaction coordinator for every interactive entrypoint.
 	EventPermissionRequest   QueryEventType = "permission_request"
@@ -160,7 +165,7 @@ func (e QueryEvent) Family() RuntimeEventFamily {
 		return RuntimeFamilyTurnMessage
 	case EventToolResult, EventToolProgress, EventToolUseSummary:
 		return RuntimeFamilyTool
-	case EventTaskProgress, EventAgentLifecycle, EventTaskLifecycle:
+	case EventTaskProgress, EventAgentLifecycle, EventTaskLifecycle, EventWorktreeLifecycle:
 		return RuntimeFamilyAgent
 	case EventPermissionRequest, EventPermissionResolved:
 		return RuntimeFamilyInteractive
@@ -183,6 +188,7 @@ func IsLosslessRuntimeEvent(eventType QueryEventType) bool {
 		EventPermissionRequest,
 		EventPermissionResolved,
 		EventPlanStateTransition,
+		EventWorktreeLifecycle,
 		EventTerminal:
 		return true
 	default:
@@ -223,6 +229,25 @@ type PlanStateTransitionEvent struct {
 	RequestID         string
 	Revision          uint64
 	Source            string
+}
+
+// WorktreeLifecycleEvent is the bounded reducer projection of one committed
+// durable worktree record revision. The record store remains the recovery
+// authority; replaying this payload never performs Git or filesystem work.
+type WorktreeLifecycleEvent struct {
+	RecordID           string
+	OwnerKind          worktree.OwnerKind
+	OwnerID            string
+	FromState          worktree.State
+	State              worktree.State
+	RecordRevision     uint64
+	RepositoryIdentity string
+	RepoRoot           string
+	Path               string
+	Branch             string
+	BaseCommit         string
+	LastErrorCategory  worktree.ErrorCategory
+	LastError          string
 }
 
 // IsCoalescibleRuntimeEvent reports high-frequency events that projections may

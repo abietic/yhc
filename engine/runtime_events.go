@@ -185,6 +185,8 @@ func runtimeEventCausationID(evt QueryEvent) string {
 		return evt.ToolUseSummary.UUID
 	case evt.PlanStateTransition != nil:
 		return evt.PlanStateTransition.RequestID
+	case evt.WorktreeLifecycle != nil:
+		return evt.WorktreeLifecycle.RecordID
 	case evt.TombstoneUUID != "":
 		return evt.TombstoneUUID
 	default:
@@ -195,7 +197,7 @@ func runtimeEventCausationID(evt QueryEvent) string {
 // RuntimeSnapshot returns the canonical engine-owned runtime read model.
 func (e *QueryEngine) RuntimeSnapshot() RuntimeSnapshot {
 	if e == nil {
-		return RuntimeSnapshot{Threads: map[string]RuntimeThreadSnapshot{}, Agents: map[string]RuntimeAgentSnapshot{}, Tasks: map[string]RuntimeTaskSnapshot{}}
+		return RuntimeSnapshot{Threads: map[string]RuntimeThreadSnapshot{}, Agents: map[string]RuntimeAgentSnapshot{}, Tasks: map[string]RuntimeTaskSnapshot{}, Worktrees: map[string]RuntimeWorktreeSnapshot{}}
 	}
 	e.mu.Lock()
 	threadID := e.config.ThreadID

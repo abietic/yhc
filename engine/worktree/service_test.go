@@ -1,0 +1,822 @@
+package worktree
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type fakeGit struct {
+	mu sync.Mutex
+
+	projectRoot string
+	commonDir   string
+	baseCommit  string
+	branches    map[string]string
+	worktrees   map[string]Inspection
+	status      map[string]string
+	commits     map[string]int
+
+	addCalls        int
+	removeCalls     int
+	restoreCalls    int
+	deleteCalls     int
+	addWaitForCtx   bool
+	addEntered      chan struct{}
+	addRelease      <-chan struct{}
+	addInFlight     int
+	maxAddFlight    int
+	addErr          error
+	removeErr       error
+	restoreErr      error
+	deleteErr       error
+	advanceOnRemove bool
+	repositoryErr   error
+	inspectionErr   error
+	statusErr       error
+	countErr        error
+}
+
+func newFakeGit(t *testing.T, projectRoot string) *fakeGit {
+	t.Helper()
+	commonDir := filepath.Join(projectRoot, ".git")
+	if err := os.MkdirAll(commonDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &fakeGit{
+		projectRoot: projectRoot,
+		commonDir:   commonDir,
+		baseCommit:  strings.Repeat("a", 40),
+		branches:    make(map[string]string),
+		worktrees:   make(map[string]Inspection),
+		status:      make(map[string]string),
+		commits:     make(map[string]int),
+	}
+}
+
+func (g *fakeGit) Repository(ctx context.Context, cwd string) (Repository, error) {
+	if err := ctx.Err(); err != nil {
+		return Repository{}, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.repositoryErr != nil {
+		return Repository{}, g.repositoryErr
+	}
+	if inspection, ok := g.worktrees[cwd]; ok {
+		return inspection.Repository, nil
+	}
+	return Repository{Root: g.projectRoot, CommonDir: g.commonDir}, nil
+}
+
+func (g *fakeGit) ResolveCommit(
+	ctx context.Context,
+	_ string,
+	_ string,
+) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.baseCommit, nil
+}
+
+func (g *fakeGit) BranchCommit(
+	ctx context.Context,
+	_ string,
+	branch string,
+) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	commit, ok := g.branches[branch]
+	return commit, ok, nil
+}
+
+func (g *fakeGit) AddWorktree(
+	ctx context.Context,
+	_ string,
+	path string,
+	branch string,
+	baseCommit string,
+) error {
+	g.mu.Lock()
+	g.addCalls++
+	wait := g.addWaitForCtx
+	entered := g.addEntered
+	release := g.addRelease
+	err := g.addErr
+	g.addInFlight++
+	if g.addInFlight > g.maxAddFlight {
+		g.maxAddFlight = g.addInFlight
+	}
+	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		g.addInFlight--
+		g.mu.Unlock()
+	}()
+	if entered != nil {
+		entered <- struct{}{}
+	}
+	if wait {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if release != nil {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.branches[branch] = baseCommit
+	g.worktrees[path] = Inspection{
+		Repository: Repository{Root: path, CommonDir: g.commonDir},
+		Head:       baseCommit,
+		Branch:     branch,
+	}
+	return nil
+}
+
+func (g *fakeGit) InspectWorktree(
+	ctx context.Context,
+	path string,
+) (Inspection, error) {
+	if err := ctx.Err(); err != nil {
+		return Inspection{}, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.inspectionErr != nil {
+		return Inspection{}, g.inspectionErr
+	}
+	inspection, ok := g.worktrees[path]
+	if !ok {
+		return Inspection{}, errors.New("worktree not found")
+	}
+	return inspection, nil
+}
+
+func (g *fakeGit) StatusPorcelain(
+	ctx context.Context,
+	path string,
+) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.statusErr != nil {
+		return "", g.statusErr
+	}
+	return g.status[path], nil
+}
+
+func (g *fakeGit) CountCommits(
+	ctx context.Context,
+	path string,
+	_ string,
+) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.countErr != nil {
+		return 0, g.countErr
+	}
+	return g.commits[path], nil
+}
+
+func (g *fakeGit) RemoveWorktree(
+	ctx context.Context,
+	_ string,
+	path string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	g.removeCalls++
+	err := g.removeErr
+	if err == nil {
+		if g.advanceOnRemove {
+			inspection := g.worktrees[path]
+			advanced := strings.Repeat("b", 40)
+			inspection.Head = advanced
+			g.branches[inspection.Branch] = advanced
+		}
+		delete(g.worktrees, path)
+	}
+	g.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(path)
+}
+
+func (g *fakeGit) RestoreWorktree(
+	ctx context.Context,
+	_ string,
+	path string,
+	branch string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.restoreCalls++
+	if g.restoreErr != nil {
+		return g.restoreErr
+	}
+	commit, exists := g.branches[branch]
+	if !exists {
+		return errors.New("restore branch not found")
+	}
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	g.worktrees[path] = Inspection{
+		Repository: Repository{Root: path, CommonDir: g.commonDir},
+		Head:       commit,
+		Branch:     branch,
+	}
+	return nil
+}
+
+func (g *fakeGit) DeleteBranch(
+	ctx context.Context,
+	_ string,
+	branch string,
+	expectedCommit string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.deleteCalls++
+	if g.deleteErr != nil {
+		return g.deleteErr
+	}
+	if g.branches[branch] != expectedCommit {
+		return errors.New("branch compare-and-delete mismatch")
+	}
+	delete(g.branches, branch)
+	return nil
+}
+
+func testOwner(id string) Owner {
+	return Owner{
+		Kind:            OwnerAgent,
+		ID:              id,
+		SessionID:       "session-" + id,
+		ThreadID:        "thread-" + id,
+		ParentSessionID: "parent-session",
+		ParentThreadID:  "parent-thread",
+	}
+}
+
+func TestServiceCreatePersistsValidatedReadyLifecycle(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	var transitions []Transition
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID:          func() string { return "worktree-1" },
+		Clock: func() time.Time {
+			return time.Date(2026, 7, 20, 10, 0, 0, 0, time.UTC)
+		},
+		TransitionSink: func(_ context.Context, transition Transition) error {
+			transitions = append(transitions, transition)
+			return nil
+		},
+	})
+
+	record, err := service.Create(t.Context(), CreateRequest{
+		Owner:     testOwner("agent-1"),
+		SourceDir: root,
+	})
+	if err != nil {
+		t.Fatalf("create worktree: %v", err)
+	}
+	if record.State != StateReady || record.Revision != 3 {
+		t.Fatalf("ready record = %#v", record)
+	}
+	if record.RepositoryIdentity != git.commonDir ||
+		record.BaseCommit != git.baseCommit ||
+		record.Branch != "eino-agent/worktree/worktree-1" {
+		t.Fatalf("ready identity = %#v", record)
+	}
+	if len(transitions) != 3 ||
+		transitions[0].Record.State != StateCreating ||
+		transitions[1].From != StateCreating ||
+		transitions[1].Record.State != StateCreating ||
+		transitions[2].From != StateCreating ||
+		transitions[2].Record.State != StateReady {
+		t.Fatalf("transitions = %#v", transitions)
+	}
+	persisted, found, err := service.Get(t.Context(), record.ID)
+	if err != nil || !found || persisted.State != StateReady {
+		t.Fatalf("persisted record = %#v, found=%v, err=%v", persisted, found, err)
+	}
+}
+
+func TestServiceCreateCollisionFailsBeforeGitMutation(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID:          func() string { return "collision" },
+	})
+	if err := os.MkdirAll(filepath.Join(service.ManagedRoot(), "collision"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	record, err := service.Create(t.Context(), CreateRequest{
+		Owner:     testOwner("agent-collision"),
+		SourceDir: root,
+	})
+	if err == nil {
+		t.Fatal("expected collision error")
+	}
+	if record.State != StateFailed ||
+		record.LastErrorCategory != ErrorCategoryCollision {
+		t.Fatalf("collision record = %#v, err=%v", record, err)
+	}
+	if git.addCalls != 0 {
+		t.Fatalf("Git add calls = %d, want 0", git.addCalls)
+	}
+}
+
+func TestServiceTimeoutPersistsFailedWithoutReady(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	git.addWaitForCtx = true
+	var transitions []Transition
+	service := NewService(ServiceConfig{
+		ProjectRoot:      root,
+		OperationTimeout: 20 * time.Millisecond,
+		Git:              git,
+		ID:               func() string { return "timeout" },
+		TransitionSink: func(_ context.Context, transition Transition) error {
+			transitions = append(transitions, transition)
+			return nil
+		},
+	})
+
+	record, err := service.Create(t.Context(), CreateRequest{
+		Owner:     testOwner("agent-timeout"),
+		SourceDir: root,
+	})
+	if err == nil {
+		t.Fatal("expected timeout")
+	}
+	if record.State != StateFailed ||
+		record.LastErrorCategory != ErrorCategoryTimeout {
+		t.Fatalf("timeout record = %#v, err=%v", record, err)
+	}
+	for _, transition := range transitions {
+		if transition.Record.State == StateReady {
+			t.Fatalf("unexpected Ready transition: %#v", transition)
+		}
+	}
+	persisted, found, getErr := service.Get(t.Context(), record.ID)
+	if getErr != nil || !found || persisted.State != StateFailed {
+		t.Fatalf("persisted timeout record = %#v, found=%v, err=%v", persisted, found, getErr)
+	}
+}
+
+func TestServiceCancellationPersistsCategorizedFailure(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	git.addWaitForCtx = true
+	git.addEntered = make(chan struct{}, 1)
+	service := NewService(ServiceConfig{
+		ProjectRoot:      root,
+		OperationTimeout: time.Second,
+		Git:              git,
+		ID:               func() string { return "cancelled" },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan Record, 1)
+	errs := make(chan error, 1)
+	go func() {
+		record, err := service.Create(ctx, CreateRequest{
+			Owner:     testOwner("agent-cancelled"),
+			SourceDir: root,
+		})
+		result <- record
+		errs <- err
+	}()
+	<-git.addEntered
+	cancel()
+	record := <-result
+	err := <-errs
+	if err == nil ||
+		record.State != StateFailed ||
+		record.LastErrorCategory != ErrorCategoryCancelled {
+		t.Fatalf("cancelled record = %#v, err=%v", record, err)
+	}
+}
+
+func TestServiceBranchCollisionFailsBeforeGitMutation(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	git.branches["eino-agent/worktree/foreign"] = strings.Repeat("b", 40)
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID:          func() string { return "foreign" },
+	})
+	record, err := service.Create(t.Context(), CreateRequest{
+		Owner:     testOwner("agent-foreign"),
+		SourceDir: root,
+	})
+	if err == nil ||
+		record.State != StateFailed ||
+		record.LastErrorCategory != ErrorCategoryCollision {
+		t.Fatalf("branch collision record = %#v, err=%v", record, err)
+	}
+	if git.addCalls != 0 {
+		t.Fatalf("Git add calls = %d, want 0", git.addCalls)
+	}
+}
+
+func TestServiceConcurrentIdentityDoesNotReuseSameName(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	var idMu sync.Mutex
+	nextID := 0
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID: func() string {
+			idMu.Lock()
+			defer idMu.Unlock()
+			nextID++
+			return fmt.Sprintf("same-name-%d", nextID)
+		},
+	})
+	records := make(chan Record, 2)
+	errs := make(chan error, 2)
+	var wait sync.WaitGroup
+	for index := 0; index < 2; index++ {
+		wait.Add(1)
+		go func(index int) {
+			defer wait.Done()
+			record, err := service.Create(context.Background(), CreateRequest{
+				Owner:     testOwner(fmt.Sprintf("agent-%d", index)),
+				SourceDir: root,
+			})
+			records <- record
+			errs <- err
+		}(index)
+	}
+	wait.Wait()
+	close(records)
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent create: %v", err)
+		}
+	}
+	var created []Record
+	for record := range records {
+		created = append(created, record)
+	}
+	if len(created) != 2 ||
+		created[0].ID == created[1].ID ||
+		created[0].Path == created[1].Path ||
+		created[0].Branch == created[1].Branch {
+		t.Fatalf("concurrent identities = %#v", created)
+	}
+}
+
+func TestServiceDoesNotSerializeDifferentRecordsAcrossGit(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	git.addEntered = entered
+	git.addRelease = release
+	var idMu sync.Mutex
+	nextID := 0
+	service := NewService(ServiceConfig{
+		ProjectRoot:      root,
+		OperationTimeout: time.Second,
+		Git:              git,
+		ID: func() string {
+			idMu.Lock()
+			defer idMu.Unlock()
+			nextID++
+			return fmt.Sprintf("parallel-%d", nextID)
+		},
+	})
+	errs := make(chan error, 2)
+	for index := 0; index < 2; index++ {
+		go func(index int) {
+			_, err := service.Create(context.Background(), CreateRequest{
+				Owner:     testOwner(fmt.Sprintf("parallel-agent-%d", index)),
+				SourceDir: root,
+			})
+			errs <- err
+		}(index)
+	}
+	for index := 0; index < 2; index++ {
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("different records did not reach Git concurrently")
+		}
+	}
+	git.mu.Lock()
+	maxInFlight := git.maxAddFlight
+	git.mu.Unlock()
+	if maxInFlight != 2 {
+		t.Fatalf("max concurrent Git adds = %d, want 2", maxInFlight)
+	}
+	close(release)
+	for index := 0; index < 2; index++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("parallel create: %v", err)
+		}
+	}
+}
+
+func TestServiceRemoveRetainsDirtyWorktree(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID:          func() string { return "dirty" },
+	})
+	owner := testOwner("agent-dirty")
+	record, err := service.Create(t.Context(), CreateRequest{Owner: owner, SourceDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	git.mu.Lock()
+	git.status[record.Path] = " M changed.go"
+	git.mu.Unlock()
+
+	retained, err := service.Remove(t.Context(), record.ID, owner)
+	if err == nil {
+		t.Fatal("expected dirty retention error")
+	}
+	if retained.State != StateRetained ||
+		retained.LastErrorCategory != ErrorCategoryDirty ||
+		retained.ResultDirtyReport == nil ||
+		!retained.ResultDirtyReport.Dirty {
+		t.Fatalf("retained record = %#v", retained)
+	}
+	if git.removeCalls != 0 || git.deleteCalls != 0 {
+		t.Fatalf("cleanup calls remove=%d delete=%d", git.removeCalls, git.deleteCalls)
+	}
+}
+
+func TestServiceCleanupFailureRetainsRetryableRecord(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID:          func() string { return "retry" },
+	})
+	owner := testOwner("agent-retry")
+	record, err := service.Create(t.Context(), CreateRequest{Owner: owner, SourceDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	git.mu.Lock()
+	git.removeErr = errors.New("injected remove failure")
+	git.mu.Unlock()
+
+	failed, err := service.Remove(t.Context(), record.ID, owner)
+	if err == nil {
+		t.Fatal("expected cleanup failure")
+	}
+	if failed.State != StateCleanupFailed ||
+		failed.Owner != owner ||
+		failed.Path != record.Path ||
+		failed.BaseCommit != record.BaseCommit {
+		t.Fatalf("cleanup-failed record = %#v", failed)
+	}
+	git.mu.Lock()
+	git.removeErr = nil
+	git.mu.Unlock()
+	removed, err := service.Remove(t.Context(), record.ID, owner)
+	if err != nil {
+		t.Fatalf("retry cleanup: %v", err)
+	}
+	if removed.State != StateRemoved {
+		t.Fatalf("retry record = %#v", removed)
+	}
+}
+
+func TestServiceRestoreFailureRetainsRecoveryMetadata(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID:          func() string { return "restore-failure" },
+	})
+	owner := testOwner("agent-restore-failure")
+	record, err := service.Create(t.Context(), CreateRequest{Owner: owner, SourceDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	git.mu.Lock()
+	git.advanceOnRemove = true
+	git.restoreErr = errors.New("injected restore failure")
+	git.mu.Unlock()
+
+	failed, err := service.Remove(t.Context(), record.ID, owner)
+	if err == nil {
+		t.Fatal("expected raced cleanup restore failure")
+	}
+	if failed.State != StateCleanupFailed ||
+		failed.LastErrorCategory != ErrorCategoryDirty ||
+		failed.Owner != owner ||
+		failed.Path != record.Path ||
+		failed.Branch != record.Branch ||
+		failed.BaseCommit != record.BaseCommit ||
+		!strings.Contains(failed.LastError, "injected restore failure") {
+		t.Fatalf("restore-failed record = %#v, err=%v", failed, err)
+	}
+	git.mu.Lock()
+	branchCommit := git.branches[record.Branch]
+	git.mu.Unlock()
+	if branchCommit == "" || branchCommit == record.BaseCommit {
+		t.Fatalf("advanced recovery branch = %q", branchCommit)
+	}
+}
+
+func TestStoreIgnoresPartialTempAndRejectsUnsupportedVersion(t *testing.T) {
+	root := t.TempDir()
+	store := NewStore(root)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".partial.json.tmp-1"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.Get(t.Context(), "partial"); err != nil || found {
+		t.Fatalf("partial temp found=%v, err=%v", found, err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(root, "future.json"),
+		[]byte(`{"version":2,"id":"future"}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Get(t.Context(), "future"); err == nil ||
+		!strings.Contains(err.Error(), "unsupported record version") {
+		t.Fatalf("unsupported version error = %v", err)
+	}
+}
+
+func TestCommandGitServiceProcessLifecycle(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not available")
+	}
+	root := t.TempDir()
+	runTestGit(t, root, "init", "-b", "master")
+	runTestGit(t, root, "config", "user.email", "test@example.com")
+	runTestGit(t, root, "config", "user.name", "Test User")
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, root, "add", "tracked.txt")
+	runTestGit(t, root, "commit", "-m", "base")
+
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		ID:          func() string { return "process" },
+	})
+	owner := testOwner("agent-process")
+	record, err := service.Create(t.Context(), CreateRequest{Owner: owner, SourceDir: root})
+	if err != nil {
+		t.Fatalf("real Git create: %v", err)
+	}
+	if record.State != StateReady {
+		t.Fatalf("real Git record = %#v", record)
+	}
+	removed, err := service.Remove(t.Context(), record.ID, owner)
+	if err != nil {
+		t.Fatalf("real Git cleanup: %v", err)
+	}
+	if removed.State != StateRemoved {
+		t.Fatalf("real Git cleanup record = %#v", removed)
+	}
+	if _, err := os.Stat(record.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worktree path still exists: %v", err)
+	}
+}
+
+type commitBeforeRemoveGit struct {
+	CommandGit
+	t    *testing.T
+	once sync.Once
+}
+
+func (g *commitBeforeRemoveGit) RemoveWorktree(
+	ctx context.Context,
+	repoRoot string,
+	path string,
+) error {
+	g.once.Do(func() {
+		if err := os.WriteFile(
+			filepath.Join(path, "raced.txt"),
+			[]byte("raced commit\n"),
+			0o600,
+		); err != nil {
+			g.t.Fatal(err)
+		}
+		runTestGit(g.t, path, "add", "raced.txt")
+		runTestGit(g.t, path, "commit", "-m", "raced commit")
+	})
+	return g.CommandGit.RemoveWorktree(ctx, repoRoot, path)
+}
+
+func TestCommandGitCleanupRestoresPathWhenCommitRacesRemove(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not available")
+	}
+	root := t.TempDir()
+	runTestGit(t, root, "init", "-b", "master")
+	runTestGit(t, root, "config", "user.email", "test@example.com")
+	runTestGit(t, root, "config", "user.name", "Test User")
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, root, "add", "tracked.txt")
+	runTestGit(t, root, "commit", "-m", "base")
+
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         &commitBeforeRemoveGit{t: t},
+		ID:          func() string { return "raced-commit" },
+	})
+	owner := testOwner("agent-raced-commit")
+	record, err := service.Create(t.Context(), CreateRequest{
+		Owner:     owner,
+		SourceDir: root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := service.Remove(t.Context(), record.ID, owner)
+	if err == nil {
+		t.Fatal("expected raced commit to stop terminal cleanup")
+	}
+	if failed.State != StateCleanupFailed ||
+		failed.LastErrorCategory != ErrorCategoryDirty {
+		t.Fatalf("raced cleanup record = %#v, err=%v", failed, err)
+	}
+	if _, err := os.Stat(record.Path); err != nil {
+		t.Fatalf("raced worktree path was not restored: %v", err)
+	}
+	count, err := CommandGit{}.CountCommits(t.Context(), record.Path, record.BaseCommit)
+	if err != nil || count != 1 {
+		t.Fatalf("restored commit count = %d, err=%v", count, err)
+	}
+	head, err := CommandGit{}.ResolveCommit(t.Context(), record.Path, "HEAD")
+	if err != nil || head == record.BaseCommit {
+		t.Fatalf("restored HEAD = %q, base=%q, err=%v", head, record.BaseCommit, err)
+	}
+}
+
+func runTestGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	command := exec.Command("git", args...)
+	command.Dir = dir
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git %s: %s: %v", strings.Join(args, " "), output, err)
+	}
+}

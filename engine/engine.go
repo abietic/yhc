@@ -29,6 +29,7 @@ import (
 	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/engine/storage"
 	"github.com/abietic/yhc/engine/transcript"
+	"github.com/abietic/yhc/engine/worktree"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -78,6 +79,7 @@ type QueryEngine struct {
 	sessionState                 *session.StateMachine
 	activityTracker              *session.ActivityTracker
 	sessionService               *SessionService
+	worktreeLifecycle            *worktree.Service
 	backgroundServices           *services.BackgroundServices
 	memoryStore                  *compact.MemoryStore
 	agentRunner                  *tools.AgentRunner
@@ -276,6 +278,16 @@ func newQueryEngine(
 		asyncHookDone:           make(chan struct{}),
 	}
 	eng.sessionService = &SessionService{engine: eng}
+	eng.worktreeLifecycle = worktree.NewService(worktree.ServiceConfig{
+		ProjectRoot: config.MemoryProjectRoot,
+		Clock:       clock,
+		TransitionSink: func(
+			ctx context.Context,
+			transition worktree.Transition,
+		) error {
+			return eng.reduceWorktreeLifecycleTransition(ctx, transition)
+		},
+	})
 	eng.permissionCoordinator, eng.permissionProjectIdentity = permissionRegistry.acquire(
 		config.PermissionProjectRoot,
 		eng.permissionEngineID,

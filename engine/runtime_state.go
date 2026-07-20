@@ -12,6 +12,7 @@ import (
 
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/worktree"
 )
 
 const (
@@ -22,6 +23,7 @@ const (
 	defaultRuntimeThreads           = 128
 	defaultRuntimeAgents            = 128
 	defaultRuntimeTasks             = 128
+	defaultRuntimeWorktrees         = 128
 	maxRuntimeEventSummaryRunes     = 512
 	maxRuntimeMessageRunes          = 4096
 	maxRuntimeReasoningRunes        = 2048
@@ -42,6 +44,7 @@ type RuntimeStoreLimits struct {
 	Threads               int
 	Agents                int
 	Tasks                 int
+	Worktrees             int
 }
 
 // RuntimeThreadStatus is the last reduced state of a conversation thread. A
@@ -201,6 +204,25 @@ type RuntimeTaskSnapshot struct {
 	CompletedAt time.Time
 }
 
+// RuntimeWorktreeSnapshot is the bounded reducer-owned projection of a durable
+// lifecycle record. The versioned JSON record remains the cleanup authority.
+type RuntimeWorktreeSnapshot struct {
+	RecordID           string
+	OwnerKind          worktree.OwnerKind
+	OwnerID            string
+	State              worktree.State
+	RecordRevision     uint64
+	RepositoryIdentity string
+	RepoRoot           string
+	Path               string
+	Branch             string
+	BaseCommit         string
+	LastErrorCategory  worktree.ErrorCategory
+	LastError          string
+	Sequence           uint64
+	UpdatedAt          time.Time
+}
+
 // RuntimeEventRecord is the bounded replay/debug form retained by the store.
 // Large payloads are represented by Summary and durable-storage references in
 // higher-level snapshots, never copied into this ring.
@@ -256,6 +278,7 @@ type RuntimeSnapshot struct {
 	Threads         map[string]RuntimeThreadSnapshot
 	Agents          map[string]RuntimeAgentSnapshot
 	Tasks           map[string]RuntimeTaskSnapshot
+	Worktrees       map[string]RuntimeWorktreeSnapshot
 	UnresolvedCount int
 	DroppedThreads  uint64
 }
@@ -274,6 +297,7 @@ type RuntimeStateStore struct {
 	threads        map[string]*runtimeThreadState
 	agents         map[string]RuntimeAgentSnapshot
 	tasks          map[string]RuntimeTaskSnapshot
+	worktrees      map[string]RuntimeWorktreeSnapshot
 }
 
 // NewRuntimeStateStore creates a reducer store with conservative defaults.
@@ -284,10 +308,11 @@ func NewRuntimeStateStore(limits ...RuntimeStoreLimits) *RuntimeStateStore {
 	}
 	configured = normalizeRuntimeStoreLimits(configured)
 	return &RuntimeStateStore{
-		limits:  configured,
-		threads: make(map[string]*runtimeThreadState),
-		agents:  make(map[string]RuntimeAgentSnapshot),
-		tasks:   make(map[string]RuntimeTaskSnapshot),
+		limits:    configured,
+		threads:   make(map[string]*runtimeThreadState),
+		agents:    make(map[string]RuntimeAgentSnapshot),
+		tasks:     make(map[string]RuntimeTaskSnapshot),
+		worktrees: make(map[string]RuntimeWorktreeSnapshot),
 	}
 }
 
@@ -313,6 +338,9 @@ func normalizeRuntimeStoreLimits(limits RuntimeStoreLimits) RuntimeStoreLimits {
 	if limits.Tasks <= 0 {
 		limits.Tasks = defaultRuntimeTasks
 	}
+	if limits.Worktrees <= 0 {
+		limits.Worktrees = defaultRuntimeWorktrees
+	}
 	return limits
 }
 
@@ -330,6 +358,9 @@ func (s *RuntimeStateStore) Apply(evt QueryEvent) error {
 
 	thread := s.threads[evt.ThreadID]
 	if err := validateRuntimeTransition(thread, evt); err != nil {
+		return err
+	}
+	if err := s.validateWorktreeTransitionLocked(evt); err != nil {
 		return err
 	}
 	if evt.Type == EventPermissionRequest {
@@ -362,6 +393,14 @@ func (s *RuntimeStateStore) Apply(evt QueryEvent) error {
 		thread.ActiveTurnID = ""
 		thread.LiveMessage = nil
 		if thread.Status == "" || thread.Status == RuntimeThreadRunning {
+			thread.Status = RuntimeThreadCompleted
+			thread.CompletedAt = evt.Timestamp
+		}
+	} else if evt.Type == EventWorktreeLifecycle {
+		// Worktree operations are out-of-band lifecycle work. They may occur
+		// before child launch or while the parent turn remains active, so they
+		// never seize or clear the thread's active turn.
+		if thread.ActiveTurnID == "" {
 			thread.Status = RuntimeThreadCompleted
 			thread.CompletedAt = evt.Timestamp
 		}
@@ -398,6 +437,7 @@ func (s *RuntimeStateStore) Apply(evt QueryEvent) error {
 	s.reduceTerminalLocked(thread, evt)
 	s.reduceAgentLocked(thread, evt)
 	s.reduceTaskLocked(evt)
+	s.reduceWorktreeLocked(evt)
 	return nil
 }
 
@@ -429,7 +469,7 @@ func (s *RuntimeStateStore) LastSequence(threadID string) uint64 {
 // the owning QueryEngine; it does not mutate the reducer.
 func (s *RuntimeStateStore) Snapshot(activeThreadID string) RuntimeSnapshot {
 	if s == nil {
-		return RuntimeSnapshot{ActiveThreadID: activeThreadID, Threads: map[string]RuntimeThreadSnapshot{}, Agents: map[string]RuntimeAgentSnapshot{}, Tasks: map[string]RuntimeTaskSnapshot{}}
+		return RuntimeSnapshot{ActiveThreadID: activeThreadID, Threads: map[string]RuntimeThreadSnapshot{}, Agents: map[string]RuntimeAgentSnapshot{}, Tasks: map[string]RuntimeTaskSnapshot{}, Worktrees: map[string]RuntimeWorktreeSnapshot{}}
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -440,6 +480,7 @@ func (s *RuntimeStateStore) Snapshot(activeThreadID string) RuntimeSnapshot {
 		Threads:        make(map[string]RuntimeThreadSnapshot, len(s.threads)),
 		Agents:         make(map[string]RuntimeAgentSnapshot, len(s.agents)),
 		Tasks:          make(map[string]RuntimeTaskSnapshot, len(s.tasks)),
+		Worktrees:      make(map[string]RuntimeWorktreeSnapshot, len(s.worktrees)),
 		DroppedThreads: s.droppedThreads,
 	}
 	for id, thread := range s.threads {
@@ -453,6 +494,9 @@ func (s *RuntimeStateStore) Snapshot(activeThreadID string) RuntimeSnapshot {
 	for id, task := range s.tasks {
 		out.Tasks[id] = task
 	}
+	for id, item := range s.worktrees {
+		out.Worktrees[id] = item
+	}
 	if active, ok := out.Threads[activeThreadID]; ok {
 		out.SessionID = active.SessionID
 	}
@@ -463,7 +507,7 @@ func (s *RuntimeStateStore) Snapshot(activeThreadID string) RuntimeSnapshot {
 // rendered TUI task/Agent views without cloning message and event rings.
 func (s *RuntimeStateStore) TaskAgentSnapshot(activeThreadID string) RuntimeSnapshot {
 	if s == nil {
-		return RuntimeSnapshot{ActiveThreadID: activeThreadID, Threads: map[string]RuntimeThreadSnapshot{}, Agents: map[string]RuntimeAgentSnapshot{}, Tasks: map[string]RuntimeTaskSnapshot{}}
+		return RuntimeSnapshot{ActiveThreadID: activeThreadID, Threads: map[string]RuntimeThreadSnapshot{}, Agents: map[string]RuntimeAgentSnapshot{}, Tasks: map[string]RuntimeTaskSnapshot{}, Worktrees: map[string]RuntimeWorktreeSnapshot{}}
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -473,6 +517,7 @@ func (s *RuntimeStateStore) TaskAgentSnapshot(activeThreadID string) RuntimeSnap
 		Threads:        make(map[string]RuntimeThreadSnapshot, len(s.agents)),
 		Agents:         make(map[string]RuntimeAgentSnapshot, len(s.agents)),
 		Tasks:          make(map[string]RuntimeTaskSnapshot, len(s.tasks)),
+		Worktrees:      make(map[string]RuntimeWorktreeSnapshot, len(s.worktrees)),
 	}
 	for id, agent := range s.agents {
 		out.Agents[id] = cloneRuntimeAgentSnapshot(agent)
@@ -492,6 +537,9 @@ func (s *RuntimeStateStore) TaskAgentSnapshot(activeThreadID string) RuntimeSnap
 	}
 	for id, task := range s.tasks {
 		out.Tasks[id] = task
+	}
+	for id, item := range s.worktrees {
+		out.Worktrees[id] = item
 	}
 	if active, ok := s.threads[activeThreadID]; ok {
 		out.SessionID = active.SessionID
@@ -888,6 +936,18 @@ func validateRuntimeEventEnvelope(evt QueryEvent) error {
 		if evt.AgentLifecycle == nil || strings.TrimSpace(evt.AgentID) == "" {
 			return fmt.Errorf("runtime state: Agent lifecycle event has no Agent metadata")
 		}
+	case EventWorktreeLifecycle:
+		lifecycle := evt.WorktreeLifecycle
+		if lifecycle == nil ||
+			strings.TrimSpace(lifecycle.RecordID) == "" ||
+			lifecycle.OwnerKind != worktree.OwnerAgent ||
+			strings.TrimSpace(lifecycle.OwnerID) == "" ||
+			lifecycle.OwnerID != evt.AgentID ||
+			lifecycle.RecordRevision == 0 ||
+			strings.TrimSpace(lifecycle.Path) == "" ||
+			strings.TrimSpace(lifecycle.Branch) == "" {
+			return fmt.Errorf("runtime state: worktree lifecycle event has incomplete identity")
+		}
 	}
 	return nil
 }
@@ -914,7 +974,8 @@ func validateRuntimeTransition(thread *runtimeThreadState, evt QueryEvent) error
 	if thread.ActiveTurnID != "" &&
 		thread.ActiveTurnID != evt.TurnID &&
 		!isRuntimeTerminalStatus(thread.Status) &&
-		!isExternalPlanStateTransition(evt) {
+		!isExternalPlanStateTransition(evt) &&
+		!isExternalWorktreeLifecycle(evt) {
 		return fmt.Errorf("runtime state: thread %q started turn %q while turn %q is %s", evt.ThreadID, evt.TurnID, thread.ActiveTurnID, thread.Status)
 	}
 	if thread.ActiveTurnID == evt.TurnID &&
@@ -922,7 +983,8 @@ func validateRuntimeTransition(thread *runtimeThreadState, evt QueryEvent) error
 		evt.Type != EventTerminal &&
 		evt.Type != EventPermissionResolved &&
 		evt.Type != EventHookResponse &&
-		!isExternalPlanStateTransition(evt) {
+		!isExternalPlanStateTransition(evt) &&
+		!isExternalWorktreeLifecycle(evt) {
 		return fmt.Errorf("runtime state: event %q follows terminal state for turn %q", evt.Type, evt.TurnID)
 	}
 	if evt.Type == EventPermissionResolved {
@@ -931,6 +993,102 @@ func validateRuntimeTransition(thread *runtimeThreadState, evt QueryEvent) error
 		}
 	}
 	return nil
+}
+
+func isExternalWorktreeLifecycle(evt QueryEvent) bool {
+	return evt.Type == EventWorktreeLifecycle && evt.WorktreeLifecycle != nil
+}
+
+func (s *RuntimeStateStore) validateWorktreeTransitionLocked(evt QueryEvent) error {
+	if evt.Type != EventWorktreeLifecycle {
+		return nil
+	}
+	next := evt.WorktreeLifecycle
+	current, exists := s.worktrees[next.RecordID]
+	if !exists {
+		if next.FromState != "" ||
+			next.State != worktree.StateCreating ||
+			next.RecordRevision != 1 {
+			return fmt.Errorf(
+				"runtime state: first worktree event for %q is %s -> %s revision %d",
+				next.RecordID,
+				next.FromState,
+				next.State,
+				next.RecordRevision,
+			)
+		}
+		return nil
+	}
+	if next.OwnerKind != current.OwnerKind || next.OwnerID != current.OwnerID {
+		return fmt.Errorf("runtime state: worktree %q owner changed", next.RecordID)
+	}
+	if next.Path != current.Path || next.Branch != current.Branch {
+		return fmt.Errorf("runtime state: worktree %q immutable location changed", next.RecordID)
+	}
+	if next.RepoRoot != current.RepoRoot &&
+		(current.State != worktree.StateCreating ||
+			current.RepositoryIdentity != "" ||
+			current.BaseCommit != "") {
+		return fmt.Errorf("runtime state: worktree %q repository root changed", next.RecordID)
+	}
+	if current.RepositoryIdentity != "" &&
+		next.RepositoryIdentity != current.RepositoryIdentity {
+		return fmt.Errorf("runtime state: worktree %q repository identity changed", next.RecordID)
+	}
+	if current.BaseCommit != "" && next.BaseCommit != current.BaseCommit {
+		return fmt.Errorf("runtime state: worktree %q base commit changed", next.RecordID)
+	}
+	if next.FromState != current.State {
+		return fmt.Errorf(
+			"runtime state: worktree %q transition starts at %s, want %s",
+			next.RecordID,
+			next.FromState,
+			current.State,
+		)
+	}
+	if next.RecordRevision != current.RecordRevision+1 {
+		return fmt.Errorf(
+			"runtime state: worktree %q record revision %d, want %d",
+			next.RecordID,
+			next.RecordRevision,
+			current.RecordRevision+1,
+		)
+	}
+	if next.State == current.State {
+		if next.State != worktree.StateCreating {
+			return fmt.Errorf(
+				"runtime state: worktree %q repeats state %s",
+				next.RecordID,
+				next.State,
+			)
+		}
+		return nil
+	}
+	if !validRuntimeWorktreeTransition(current.State, next.State) {
+		return fmt.Errorf(
+			"runtime state: invalid worktree transition %s -> %s",
+			current.State,
+			next.State,
+		)
+	}
+	return nil
+}
+
+func validRuntimeWorktreeTransition(from, to worktree.State) bool {
+	switch from {
+	case worktree.StateCreating:
+		return to == worktree.StateReady || to == worktree.StateFailed
+	case worktree.StateReady:
+		return to == worktree.StateRetained || to == worktree.StateRemoving
+	case worktree.StateRetained:
+		return to == worktree.StateRemoving
+	case worktree.StateRemoving:
+		return to == worktree.StateRemoved || to == worktree.StateCleanupFailed
+	case worktree.StateCleanupFailed:
+		return to == worktree.StateRemoving
+	default:
+		return false
+	}
 }
 
 func isRuntimeTerminalStatus(status RuntimeThreadStatus) bool {
@@ -991,6 +1149,8 @@ func runtimeEventToolIdentity(evt QueryEvent) (string, string) {
 		return "", evt.PermissionResolved.ToolUseID
 	case evt.PlanStateTransition != nil:
 		return "", evt.PlanStateTransition.RequestID
+	case evt.WorktreeLifecycle != nil:
+		return "", evt.WorktreeLifecycle.RecordID
 	case evt.ClassifierStatus != nil:
 		return evt.ClassifierStatus.ToolName, evt.ClassifierStatus.ToolUseID
 	case evt.ToolResultMessage != nil:
@@ -1015,6 +1175,13 @@ func runtimeEventSummary(evt QueryEvent) string {
 			evt.PlanStateTransition.Phase,
 			evt.PlanStateTransition.PermissionMode,
 			evt.PlanStateTransition.Revision,
+		)
+	case evt.WorktreeLifecycle != nil:
+		return fmt.Sprintf(
+			"%s -> %s (record revision %d)",
+			evt.WorktreeLifecycle.FromState,
+			evt.WorktreeLifecycle.State,
+			evt.WorktreeLifecycle.RecordRevision,
 		)
 	case evt.CommandResult != nil:
 		return firstNonEmptyString(evt.CommandResult.Output, evt.CommandResult.Error, string(evt.CommandResult.Status))
@@ -1548,6 +1715,33 @@ func (s *RuntimeStateStore) reduceTaskLocked(evt QueryEvent) {
 	s.enforceTaskLimitLocked()
 }
 
+func (s *RuntimeStateStore) reduceWorktreeLocked(evt QueryEvent) {
+	if evt.Type != EventWorktreeLifecycle || evt.WorktreeLifecycle == nil {
+		return
+	}
+	lifecycle := evt.WorktreeLifecycle
+	s.worktrees[lifecycle.RecordID] = RuntimeWorktreeSnapshot{
+		RecordID:           lifecycle.RecordID,
+		OwnerKind:          lifecycle.OwnerKind,
+		OwnerID:            lifecycle.OwnerID,
+		State:              lifecycle.State,
+		RecordRevision:     lifecycle.RecordRevision,
+		RepositoryIdentity: lifecycle.RepositoryIdentity,
+		RepoRoot:           lifecycle.RepoRoot,
+		Path:               lifecycle.Path,
+		Branch:             lifecycle.Branch,
+		BaseCommit:         lifecycle.BaseCommit,
+		LastErrorCategory:  lifecycle.LastErrorCategory,
+		LastError: truncateRuntimeText(
+			lifecycle.LastError,
+			maxRuntimeInteractionRunes,
+		),
+		Sequence:  evt.Sequence,
+		UpdatedAt: evt.Timestamp,
+	}
+	s.enforceWorktreeLimitLocked()
+}
+
 func isTerminalRuntimeTaskStatus(status string) bool {
 	switch strings.TrimSpace(status) {
 	case "completed", "failed", "aborted", "killed", "stopped":
@@ -1598,6 +1792,30 @@ func (s *RuntimeStateStore) enforceAgentLimitLocked() {
 			return left.UpdatedAt.Before(right.UpdatedAt)
 		})
 		delete(s.agents, ids[0])
+	}
+}
+
+func (s *RuntimeStateStore) enforceWorktreeLimitLocked() {
+	for len(s.worktrees) > s.limits.Worktrees {
+		ids := make([]string, 0, len(s.worktrees))
+		for id := range s.worktrees {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool {
+			left, right := s.worktrees[ids[i]], s.worktrees[ids[j]]
+			leftTerminal := left.State == worktree.StateRemoved ||
+				left.State == worktree.StateFailed
+			rightTerminal := right.State == worktree.StateRemoved ||
+				right.State == worktree.StateFailed
+			if leftTerminal != rightTerminal {
+				return leftTerminal
+			}
+			if left.UpdatedAt.Equal(right.UpdatedAt) {
+				return ids[i] < ids[j]
+			}
+			return left.UpdatedAt.Before(right.UpdatedAt)
+		})
+		delete(s.worktrees, ids[0])
 	}
 }
 
