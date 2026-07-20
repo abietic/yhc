@@ -223,10 +223,6 @@ func runCanonicalRoundPreparation(
 	}
 
 	if compactResult != nil {
-		if input.deps.Transcript != nil {
-			_ = input.deps.Transcript.Replace(messagesForQuery)
-			_ = input.deps.Transcript.Flush()
-		}
 		if input.hookExecutor != nil {
 			postHookResult := input.hookExecutor.ExecutePostCompact(
 				ctx,

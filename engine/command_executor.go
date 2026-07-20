@@ -147,21 +147,45 @@ func (e *QueryEngine) applyCommandAction(
 	case commands.ActionNone:
 		// Read-only engine-owned commands need no action application.
 		return nil, "", nil
+	case commands.ActionNew:
+		started, err := e.startNewSessionForCommandTurn(ctx, turnID)
+		if err != nil {
+			return nil, "", fmt.Errorf("start new session: %w", err)
+		}
+		result.Output = fmt.Sprintf("Started new session %s.", started.SessionID)
+		return startedSessionAttachment(started), "", nil
 	case commands.ActionClear:
+		if err := ctx.Err(); err != nil {
+			return nil, "", fmt.Errorf("clear canceled before persistence: %w", err)
+		}
+		e.mu.Lock()
+		recorder := e.transcript
+		e.mu.Unlock()
+		if recorder == nil {
+			return nil, "", fmt.Errorf("clear requires a transcript recorder")
+		}
+		if err := recorder.RecordLifecycleBoundary(
+			transcript.LifecycleReset,
+			nil,
+			nil,
+			nil,
+		); err != nil {
+			if transcript.IsDurabilityUncertain(err) {
+				e.mu.Lock()
+				e.transcriptCheckpointRequired = true
+				e.mu.Unlock()
+			}
+			return nil, "", fmt.Errorf("persist reset boundary: %w", err)
+		}
 		e.mu.Lock()
 		e.messages = make([]*schema.Message, 0)
+		e.transcriptCheckpointRequired = false
 		e.contentReplacementState = NewContentReplacementState()
 		e.fileStateCache = NewFileStateCache()
 		if e.subagentExecutor != nil {
 			e.subagentExecutor.ParentFileState = e.fileStateCache
 		}
 		e.mu.Unlock()
-		if err := e.transcript.ReplaceWithReplacements(nil, nil); err != nil {
-			return nil, "", fmt.Errorf("reset transcript: %w", err)
-		}
-		if err := e.transcript.Flush(); err != nil {
-			return nil, "", fmt.Errorf("flush reset transcript: %w", err)
-		}
 		return nil, "", nil
 	case commands.ActionCompact:
 		customInstructions, err := result.OptionalString("custom_instructions")
@@ -189,15 +213,33 @@ func (e *QueryEngine) applyCommandAction(
 			return nil, "", fmt.Errorf("compact conversation returned no result")
 		}
 		compacted := compact.BuildPostCompactMessages(compactedResult)
+		if err := ctx.Err(); err != nil {
+			return nil, "", fmt.Errorf("compact canceled before persistence: %w", err)
+		}
+		e.mu.Lock()
+		recorder := e.transcript
+		fileStateCache := e.fileStateCache
+		e.mu.Unlock()
+		if recorder == nil {
+			return nil, "", fmt.Errorf("compact requires a transcript recorder")
+		}
+		if err := recorder.RecordLifecycleBoundary(
+			transcript.LifecycleCompact,
+			compacted,
+			e.replacementRecords(),
+			snapshotFileStateCache(fileStateCache),
+		); err != nil {
+			if transcript.IsDurabilityUncertain(err) {
+				e.mu.Lock()
+				e.transcriptCheckpointRequired = true
+				e.mu.Unlock()
+			}
+			return nil, "", fmt.Errorf("persist compact boundary: %w", err)
+		}
 		e.mu.Lock()
 		e.messages = compacted
+		e.transcriptCheckpointRequired = false
 		e.mu.Unlock()
-		if err := e.transcript.ReplaceWithReplacements(compacted, e.replacementRecords()); err != nil {
-			return nil, "", fmt.Errorf("persist compacted conversation: %w", err)
-		}
-		if err := e.transcript.Flush(); err != nil {
-			return nil, "", fmt.Errorf("flush compacted conversation: %w", err)
-		}
 		summary := compactedResult.Summary
 		if len(summary) > 2000 {
 			summary = summary[:2000] + "..."
@@ -450,6 +492,20 @@ func resumedSessionAttachment(resumed *session.ResumedSession) *QueryEvent {
 			Role:    schema.User,
 			Content: fmt.Sprintf("Resumed session %s (%d messages, ~%d tokens)", resumed.SessionID, len(resumed.Messages), resumed.TokenEstimate),
 			Extra:   map[string]any{"is_meta": true, "attachment_kind": "session_resumed"},
+		},
+	}
+}
+
+func startedSessionAttachment(started *session.ResumedSession) *QueryEvent {
+	if started == nil {
+		return nil
+	}
+	return &QueryEvent{
+		Type: EventAttachment,
+		AttachmentMessage: &schema.Message{
+			Role:    schema.User,
+			Content: fmt.Sprintf("Started new session %s", started.SessionID),
+			Extra:   map[string]any{"is_meta": true, "attachment_kind": "session_started"},
 		},
 	}
 }

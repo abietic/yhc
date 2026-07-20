@@ -694,7 +694,7 @@ func TestACP_ListSessions(t *testing.T) {
 	}
 }
 
-func TestACPResumeCommandAcceptsExplicitSessionID(t *testing.T) {
+func TestACPResumeSlashRejectsIdentityChangeBeforeMutation(t *testing.T) {
 	cwd := t.TempDir()
 	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
 	const oldSessionID = "session-acp-old"
@@ -736,13 +736,21 @@ func TestACPResumeCommandAcceptsExplicitSessionID(t *testing.T) {
 		t.Fatal("ACP interactive engine did not enable long-session services")
 	}
 	events, _ := eng.SubmitMessage(context.Background(), "/resume "+oldSessionID)
-	for range events {
+	var commandResult *engine.CommandResultEvent
+	for event := range events {
+		if event.Type == engine.EventCommandResult {
+			commandResult = event.CommandResult
+		}
 	}
-	if eng.SessionID() != oldSessionID {
-		t.Fatalf("ACP engine resumed %q, want %q", eng.SessionID(), oldSessionID)
+	if commandResult == nil ||
+		commandResult.Status != engine.CommandResultUnsupported {
+		t.Fatalf("ACP slash resume result = %#v", commandResult)
 	}
-	if got := eng.GetMessages(); len(got) != 2 || got[0].Content != "old ACP prompt" {
-		t.Fatalf("ACP explicit resume restored unexpected messages: %#v", got)
+	if eng.SessionID() != "session-acp-new" {
+		t.Fatalf("ACP slash resume mutated identity to %q", eng.SessionID())
+	}
+	if got := eng.GetMessages(); len(got) != 0 {
+		t.Fatalf("ACP slash resume mutated messages: %#v", got)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -35,65 +36,66 @@ import (
 // One QueryEngine per conversation. Each SubmitMessage() starts a new turn.
 // Mirrors QueryEngine.ts:184-1177.
 type QueryEngine struct {
-	config                      QueryEngineConfig
-	mu                          sync.Mutex
-	planMu                      sync.Mutex
-	planState                   PlanState
-	planActiveTurnID            string
-	messages                    []*schema.Message
-	totalUsage                  *schema.TokenUsage
-	abortController             *AbortController
-	toolRegistry                *tools.Registry
-	transcript                  *transcript.Recorder
-	permissionDenials           []permission.Denial
-	denialTracking              *permission.DenialTrackingState
-	wrappedCanUseTool           CanUseToolFn
-	contentReplacementState     *ContentReplacementState
-	fileStateCache              *FileStateCache
-	commandRegistry             *commands.Registry
-	pluginDirs                  []string
-	skillRegistry               *skills.SkillRegistry
-	approvalTracker             *permission.ApprovalTracker
-	permissionRules             *permission.RulesEngine
-	permissionRegistry          *PermissionCoordinatorRegistry
-	permissionCoordinator       *PermissionCoordinator
-	permissionProjectIdentity   PermissionProjectIdentity
-	permissionEngineID          string
-	permissionRootSessionID     string
-	resultStorage               *storage.ResultStorage
-	deprecationWarning          string
-	settingsWatcher             *enginecfg.SettingsWatcher
-	appStateTasks               *AppStateTaskStore
-	runtimeState                *RuntimeStateStore
-	runtimeMu                   sync.Mutex
-	runtimeSequences            map[string]uint64
-	runtimeStateErr             error
-	subagentProgress            *subagentProgressTracker
-	subagentProgressObserver    func(tools.AgentProgress)
-	subagentProgressDescription string
-	subagentProgressToolUseID   string
-	subagentProgressSeedPending bool
-	sessionState                *session.StateMachine
-	activityTracker             *session.ActivityTracker
-	backgroundServices          *services.BackgroundServices
-	memoryStore                 *compact.MemoryStore
-	agentRunner                 *tools.AgentRunner
-	mcpManager                  *tools.MCPToolManager
-	ownsAgentRunner             bool
-	ownsMCPManager              bool
-	webFetchModel               model.BaseChatModel
-	subagentExecutor            *SubAgentExecutor
-	sessionStartedAt            time.Time
-	sessionGitBranch            string
-	sessionStatus               string
-	queryKernelSelection        sessionQueryKernelSelection
-	asyncHookEvents             chan QueryEvent
-	asyncHookDone               chan struct{}
-	asyncHookMu                 sync.Mutex
-	asyncHookWG                 sync.WaitGroup
-	asyncHookClosed             bool
-	asyncHookSubscribed         bool
-	closeOnce                   sync.Once
+	config                       QueryEngineConfig
+	mu                           sync.Mutex
+	planMu                       sync.Mutex
+	planState                    PlanState
+	planActiveTurnID             string
+	messages                     []*schema.Message
+	totalUsage                   *schema.TokenUsage
+	abortController              *AbortController
+	toolRegistry                 *tools.Registry
+	transcript                   *transcript.Recorder
+	transcriptCheckpointRequired bool
+	permissionDenials            []permission.Denial
+	denialTracking               *permission.DenialTrackingState
+	wrappedCanUseTool            CanUseToolFn
+	contentReplacementState      *ContentReplacementState
+	fileStateCache               *FileStateCache
+	commandRegistry              *commands.Registry
+	pluginDirs                   []string
+	skillRegistry                *skills.SkillRegistry
+	approvalTracker              *permission.ApprovalTracker
+	permissionRules              *permission.RulesEngine
+	permissionRegistry           *PermissionCoordinatorRegistry
+	permissionCoordinator        *PermissionCoordinator
+	permissionProjectIdentity    PermissionProjectIdentity
+	permissionEngineID           string
+	permissionRootSessionID      string
+	resultStorage                *storage.ResultStorage
+	deprecationWarning           string
+	settingsWatcher              *enginecfg.SettingsWatcher
+	appStateTasks                *AppStateTaskStore
+	runtimeState                 *RuntimeStateStore
+	runtimeMu                    sync.Mutex
+	runtimeSequences             map[string]uint64
+	runtimeStateErr              error
+	subagentProgress             *subagentProgressTracker
+	subagentProgressObserver     func(tools.AgentProgress)
+	subagentProgressDescription  string
+	subagentProgressToolUseID    string
+	subagentProgressSeedPending  bool
+	sessionState                 *session.StateMachine
+	activityTracker              *session.ActivityTracker
+	backgroundServices           *services.BackgroundServices
+	memoryStore                  *compact.MemoryStore
+	agentRunner                  *tools.AgentRunner
+	mcpManager                   *tools.MCPToolManager
+	ownsAgentRunner              bool
+	ownsMCPManager               bool
+	webFetchModel                model.BaseChatModel
+	subagentExecutor             *SubAgentExecutor
+	sessionStartedAt             time.Time
+	sessionGitBranch             string
+	sessionStatus                string
+	queryKernelSelection         sessionQueryKernelSelection
+	asyncHookEvents              chan QueryEvent
+	asyncHookDone                chan struct{}
+	asyncHookMu                  sync.Mutex
+	asyncHookWG                  sync.WaitGroup
+	asyncHookClosed              bool
+	asyncHookSubscribed          bool
+	closeOnce                    sync.Once
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
@@ -321,6 +323,9 @@ func newQueryEngine(
 			eng.contentReplacementState = ReconstructContentReplacementState(
 				eng.messages, loaded.Replacements,
 			)
+		}
+		if len(loaded.FileSnapshots) > 0 {
+			eng.reconstructFileStateCache(loaded.FileSnapshots)
 		}
 	}
 	eng.ensureCommandRegistry()
@@ -697,7 +702,28 @@ func (e *QueryEngine) submitMessage(
 			ContentReplacementState: e.contentReplacementState,
 		}
 
-		_ = e.transcript.Record([]*schema.Message{userMsg}, false)
+		turnMessages := make([]*schema.Message, 0, 1+len(promptHookAttachments))
+		turnMessages = append(turnMessages, userMsg)
+		turnMessages = append(turnMessages, promptHookAttachments...)
+		persistedMessageCount := len(baseMessages) - len(turnMessages)
+		e.mu.Lock()
+		transcriptNeedsCheckpoint := e.transcriptCheckpointRequired
+		e.mu.Unlock()
+		var transcriptPersistenceErr error
+		if transcriptNeedsCheckpoint {
+			transcriptPersistenceErr = e.recordTranscriptBoundary(
+				transcript.LifecycleCheckpoint,
+				baseMessages,
+			)
+		} else {
+			transcriptPersistenceErr = e.recordTranscriptMessages(turnMessages)
+		}
+		if transcriptPersistenceErr == nil {
+			persistedMessageCount = len(baseMessages)
+			transcriptNeedsCheckpoint = false
+		} else {
+			transcriptNeedsCheckpoint = true
+		}
 
 		e.resetPermissionDenials()
 
@@ -791,10 +817,25 @@ func (e *QueryEngine) submitMessage(
 			e.ObserveAppStateEvent(evt)
 			if compactBoundaryCheckpointPending && evt.Type != EventCompactBoundary {
 				checkpointMessages := history.Messages()
-				_ = e.transcript.ReplaceWithReplacements(checkpointMessages, e.replacementRecords())
-				_ = e.transcript.Flush()
-				_ = e.persistSessionCheckpointMessages("running", checkpointMessages)
-				compactBoundaryCheckpointPending = false
+				err := e.recordTranscriptBoundary(
+					transcript.LifecycleCompact,
+					checkpointMessages,
+				)
+				if err == nil {
+					persistedMessageCount = len(checkpointMessages)
+					transcriptNeedsCheckpoint = false
+					transcriptPersistenceErr = nil
+					_ = e.persistSessionCheckpointMessages("running", checkpointMessages)
+					compactBoundaryCheckpointPending = false
+				} else {
+					transcriptNeedsCheckpoint = true
+					transcriptPersistenceErr = err
+					// An uncertain error means the complete boundary line may
+					// already be visible. Do not append a second compact
+					// boundary; one full checkpoint repair will
+					// deterministically select the intended active state.
+					compactBoundaryCheckpointPending = shouldRetryCompactBoundary(err)
+				}
 			}
 
 			history.Observe(evt)
@@ -803,22 +844,72 @@ func (e *QueryEngine) submitMessage(
 			}
 			if evt.Type == EventCompactBoundary {
 				compactBoundaryCheckpointPending = true
-			} else if shouldCheckpointTranscript(evt) {
+			} else if !compactBoundaryCheckpointPending &&
+				shouldCheckpointTranscript(evt) {
 				checkpointMessages := history.Messages()
-				_ = e.transcript.ReplaceWithReplacements(checkpointMessages, e.replacementRecords())
-				_ = e.transcript.Flush()
-				_ = e.persistSessionCheckpointMessages("running", checkpointMessages)
+				var err error
+				if transcriptNeedsCheckpoint ||
+					evt.Type == EventMaxTurnsReached ||
+					len(checkpointMessages) < persistedMessageCount {
+					err = e.recordTranscriptBoundary(
+						transcript.LifecycleCheckpoint,
+						checkpointMessages,
+					)
+				} else {
+					err = e.recordTranscriptMessages(
+						checkpointMessages[persistedMessageCount:],
+					)
+				}
+				if err == nil {
+					persistedMessageCount = len(checkpointMessages)
+					transcriptNeedsCheckpoint = false
+					transcriptPersistenceErr = nil
+					_ = e.persistSessionCheckpointMessages("running", checkpointMessages)
+				} else {
+					transcriptNeedsCheckpoint = true
+					transcriptPersistenceErr = err
+				}
 			}
 			emitter.Emit(evt)
 		}, turnKernel)
 
 		finalMessages := history.Messages()
-		_ = e.transcript.ReplaceWithReplacements(finalMessages, e.replacementRecords())
-		_ = e.transcript.Flush()
-		_ = e.persistSessionCheckpointMessages(string(terminal.Reason), finalMessages)
+		var finalTranscriptErr error
+		if compactBoundaryCheckpointPending {
+			finalTranscriptErr = e.recordTranscriptBoundary(
+				transcript.LifecycleCompact,
+				finalMessages,
+			)
+		} else if transcriptNeedsCheckpoint ||
+			len(finalMessages) < persistedMessageCount {
+			finalTranscriptErr = e.recordTranscriptBoundary(
+				transcript.LifecycleCheckpoint,
+				finalMessages,
+			)
+		} else {
+			finalTranscriptErr = e.recordTranscriptMessages(
+				finalMessages[persistedMessageCount:],
+			)
+		}
+		if finalTranscriptErr == nil {
+			transcriptPersistenceErr = nil
+			_ = e.persistSessionCheckpointMessages(string(terminal.Reason), finalMessages)
+		} else {
+			transcriptPersistenceErr = finalTranscriptErr
+			terminal = Terminal{
+				Reason:    TerminalPersistenceError,
+				TurnCount: terminal.TurnCount,
+				MaxTurns:  terminal.MaxTurns,
+				Err: fmt.Errorf(
+					"persist final transcript checkpoint: %w",
+					finalTranscriptErr,
+				),
+			}
+		}
 
 		e.mu.Lock()
 		e.messages = finalMessages
+		e.transcriptCheckpointRequired = transcriptPersistenceErr != nil
 		e.mu.Unlock()
 
 		// Post-loop: run stop hooks for memory extraction and auto-dream.
@@ -872,7 +963,10 @@ func isAsyncHookRewakeMetadata(extra map[string]any) bool {
 // replacementRecords extracts all content replacement records from the engine's state
 // for inclusion in transcript checkpoints.
 func (e *QueryEngine) replacementRecords() []transcript.Replacement {
-	if e.contentReplacementState == nil || len(e.contentReplacementState.Replacements) == 0 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.contentReplacementState == nil ||
+		len(e.contentReplacementState.Replacements) == 0 {
 		return nil
 	}
 	records := make([]transcript.Replacement, 0, len(e.contentReplacementState.Replacements))
@@ -882,7 +976,76 @@ func (e *QueryEngine) replacementRecords() []transcript.Replacement {
 			Replacement: replacement,
 		})
 	}
+	sort.Slice(records, func(i, j int) bool {
+		return records[i].ToolUseID < records[j].ToolUseID
+	})
 	return records
+}
+
+func (e *QueryEngine) recordTranscriptBoundary(
+	kind transcript.LifecycleBoundaryKind,
+	messages []*schema.Message,
+) error {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	recorder := e.transcript
+	fileStateCache := e.fileStateCache
+	e.mu.Unlock()
+	if recorder == nil {
+		return nil
+	}
+	return recorder.RecordLifecycleBoundary(
+		kind,
+		messages,
+		e.replacementRecords(),
+		snapshotFileStateCache(fileStateCache),
+	)
+}
+
+func (e *QueryEngine) recordTranscriptMessages(messages []*schema.Message) error {
+	if e == nil || len(messages) == 0 {
+		return nil
+	}
+	e.mu.Lock()
+	recorder := e.transcript
+	e.mu.Unlock()
+	if recorder == nil {
+		return nil
+	}
+	if err := recorder.RecordMessages(messages); err != nil {
+		return err
+	}
+	return recorder.Flush()
+}
+
+func snapshotFileStateCache(cache *FileStateCache) map[string]transcript.FileState {
+	if cache == nil {
+		return nil
+	}
+	cache.mu.RLock()
+	defer cache.mu.RUnlock()
+	snapshot := make(map[string]transcript.FileState)
+	for path := range cache.ReadFiles {
+		state := snapshot[path]
+		state.Path = path
+		state.WasRead = true
+		snapshot[path] = state
+	}
+	for path := range cache.EditFiles {
+		state := snapshot[path]
+		state.Path = path
+		state.WasEdit = true
+		snapshot[path] = state
+	}
+	for path := range cache.WriteFiles {
+		state := snapshot[path]
+		state.Path = path
+		state.WasWrite = true
+		snapshot[path] = state
+	}
+	return snapshot
 }
 
 func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput string) (string, error) {
@@ -1019,6 +1182,10 @@ func shouldCheckpointTranscript(evt QueryEvent) bool {
 	}
 }
 
+func shouldRetryCompactBoundary(err error) bool {
+	return err != nil && !transcript.IsDurabilityUncertain(err)
+}
+
 // mapTerminalToStopReason converts an engine TerminalReason to a hooks StopReason.
 func mapTerminalToStopReason(reason TerminalReason) hooks.StopReason {
 	switch reason {
@@ -1030,7 +1197,7 @@ func mapTerminalToStopReason(reason TerminalReason) hooks.StopReason {
 		return hooks.StopReasonInterrupt
 	case TerminalHookStopped, TerminalStopHookPrevented:
 		return hooks.StopReasonStopTool
-	case TerminalModelError, TerminalPromptTooLong, TerminalImageError, TerminalBlockingLimit:
+	case TerminalModelError, TerminalPersistenceError, TerminalPromptTooLong, TerminalImageError, TerminalBlockingLimit:
 		return hooks.StopReasonError
 	default:
 		return hooks.StopReasonEndTurn
@@ -2253,6 +2420,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if restoredGitBranch == "" {
 		restoredGitBranch = detectSessionGitBranch(restoreContext.cwd)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("resume canceled before activation: %w", err)
+	}
 	e.mu.Lock()
 	fallbackPermissionMode := e.config.PermissionMode
 	e.mu.Unlock()
@@ -2296,6 +2466,15 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 
 	e.mu.Lock()
 	e.messages = append([]*schema.Message(nil), resumed.Messages...)
+	e.transcriptCheckpointRequired = false
+	e.totalUsage = &schema.TokenUsage{}
+	e.contentReplacementState = NewContentReplacementState()
+	e.fileStateCache = NewFileStateCache()
+	e.permissionDenials = make([]permission.Denial, 0)
+	e.denialTracking = permission.NewDenialTrackingState()
+	e.sessionState = session.NewStateMachine()
+	e.activityTracker = session.NewActivityTracker()
+	e.appStateTasks = NewAppStateTaskStore()
 	e.config.SessionID = resumed.SessionID
 	e.config.ThreadID = restoredThreadID
 	e.config.AgentID = resumed.Metadata.AgentID
@@ -2327,6 +2506,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		e.subagentExecutor.RootSessionID = resumed.SessionID
 		e.subagentExecutor.PermissionMode = e.config.PermissionMode
 		e.subagentExecutor.ParentModelName = e.config.Model
+		e.subagentExecutor.ParentFileState = e.fileStateCache
 	}
 
 	if loaded != nil {
@@ -2371,7 +2551,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	}
 	e.rebindLongSessionServices()
 
-	e.reloadResumedExecutionContext(ctx, restoreContext.cwd)
+	e.reloadResumedExecutionContext(context.WithoutCancel(ctx), restoreContext.cwd)
 	restoredAgents, agentWarnings := e.restoreSessionAgents(resumed.SessionID, resumed.Metadata.AgentIDs)
 	resumed.RestoredAgents = restoredAgents
 	resumed.Warnings = append(resumed.Warnings, agentWarnings...)

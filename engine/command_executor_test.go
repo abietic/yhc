@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -479,6 +480,429 @@ func TestCommandExecutorRenamePersistsOnce(t *testing.T) {
 	}
 	if titles != 1 {
 		t.Fatalf("persisted customTitle entries = %d, want 1", titles)
+	}
+}
+
+func TestCommandExecutorNewCreatesDurableEmptyIdentityWithoutErasingSource(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	sourceID := "new-source-session"
+	sourceMessages := []*schema.Message{
+		{Role: schema.User, Content: "source question"},
+		{Role: schema.Assistant, Content: "source answer"},
+	}
+	sourceRecorder := transcript.NewRecorder(sourceID, transcriptDir)
+	if err := sourceRecorder.RecordLifecycleBoundary(
+		transcript.LifecycleCheckpoint,
+		sourceMessages,
+		nil,
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:         sourceID,
+		CWD:               root,
+		TranscriptDir:     transcriptDir,
+		Model:             "test-model",
+		CommandEntrypoint: commands.EntrypointPlain,
+	})
+	t.Cleanup(eng.Close)
+	if eng.queryKernelSelection.kernel.kind() != queryKernelLegacy {
+		t.Fatalf("source session kernel = %#v", eng.queryKernelSelection)
+	}
+	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryNoTools))
+
+	events := drainRuntimeEvents(t, eng, "/new")
+	result := commandResultFromEvents(t, events)
+	if result.Status != CommandResultSucceeded ||
+		result.Action != commands.ActionNew {
+		t.Fatalf("new result = %#v", result)
+	}
+	newID := eng.SessionID()
+	if newID == "" || newID == sourceID || eng.ThreadID() != newID {
+		t.Fatalf(
+			"new identity = session %q thread %q, source %q",
+			newID,
+			eng.ThreadID(),
+			sourceID,
+		)
+	}
+	if len(eng.GetMessages()) != 0 {
+		t.Fatalf("new session inherited messages: %#v", eng.GetMessages())
+	}
+	for _, event := range events {
+		if event.SessionID != sourceID || event.ThreadID != sourceID {
+			t.Fatalf("new command source identity drifted: %#v", event)
+		}
+	}
+
+	sourceLoaded, err := sourceRecorder.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sourceLoaded.Messages) != 2 ||
+		sourceLoaded.Messages[0].Content != "source question" {
+		t.Fatalf("source transcript was erased: %#v", sourceLoaded.Messages)
+	}
+	newLoaded, err := transcript.NewRecorder(newID, transcriptDir).LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(newLoaded.Messages) != 0 ||
+		len(newLoaded.LifecycleBoundaries) != 1 ||
+		newLoaded.LifecycleBoundaries[0].Kind != transcript.LifecycleSessionStart {
+		t.Fatalf("new durable transcript = %#v", newLoaded)
+	}
+	newMetadata := session.ReadSessionMetadataFull(newLoaded)
+	if newMetadata == nil ||
+		newMetadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
+		newMetadata.QueryKernelCanaryStage != string(queryKernelCanaryNoTools) {
+		t.Fatalf("new session query kernel metadata = %#v", newMetadata)
+	}
+	resumed, err := session.ResumeSession(context.Background(), session.ResumeOptions{
+		SessionID:        newID,
+		SessionDir:       transcriptDir,
+		ProjectDir:       root,
+		ValidateMessages: true,
+	})
+	if err != nil {
+		t.Fatalf("resume durable empty session: %v", err)
+	}
+	if len(resumed.Messages) != 0 {
+		t.Fatalf("resumed new messages = %#v", resumed.Messages)
+	}
+}
+
+func TestCommandExecutorClearCommitsResetBeforeMemoryMutation(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	sessionID := "durable-clear"
+	messages := []*schema.Message{
+		{Role: schema.User, Content: "retain in audit"},
+		{Role: schema.Assistant, Content: "audit answer"},
+	}
+	recorder := transcript.NewRecorder(sessionID, transcriptDir)
+	if err := recorder.RecordLifecycleBoundary(
+		transcript.LifecycleCheckpoint,
+		messages,
+		[]transcript.Replacement{{ToolUseID: "old-tool", Replacement: "old"}},
+		map[string]transcript.FileState{
+			"/tmp/old.go": {Path: "/tmp/old.go", WasRead: true},
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:         sessionID,
+		CWD:               root,
+		TranscriptDir:     transcriptDir,
+		CommandEntrypoint: commands.EntrypointPlain,
+	})
+	t.Cleanup(eng.Close)
+
+	result := assertSingleCommandResultThenTerminal(
+		t,
+		drainRuntimeEvents(t, eng, "/clear"),
+		CommandResultSucceeded,
+	)
+	if result.Action != commands.ActionClear || len(eng.GetMessages()) != 0 {
+		t.Fatalf("clear result=%#v messages=%#v", result, eng.GetMessages())
+	}
+	loaded, err := recorder.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Messages) != 0 ||
+		len(loaded.Replacements) != 0 ||
+		len(loaded.FileSnapshots) != 0 {
+		t.Fatalf("active reset state = %#v", loaded)
+	}
+	if len(loaded.LifecycleBoundaries) != 2 ||
+		loaded.LifecycleBoundaries[1].Kind != transcript.LifecycleReset ||
+		loaded.LifecycleBoundaries[0].Messages[0].Content != "retain in audit" {
+		t.Fatalf("reset audit boundaries = %#v", loaded.LifecycleBoundaries)
+	}
+	resumed, err := session.ResumeSession(context.Background(), session.ResumeOptions{
+		SessionID:        sessionID,
+		SessionDir:       transcriptDir,
+		ProjectDir:       root,
+		ValidateMessages: true,
+	})
+	if err != nil || len(resumed.Messages) != 0 {
+		t.Fatalf("restart after clear: resumed=%#v err=%v", resumed, err)
+	}
+}
+
+func TestCommandExecutorCompactAppendsExactlyOneDurableBoundary(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	sessionID := "durable-compact"
+	messages := []*schema.Message{
+		{Role: schema.User, Content: strings.Repeat("question ", 200)},
+		{Role: schema.Assistant, Content: strings.Repeat("answer ", 200)},
+	}
+	recorder := transcript.NewRecorder(sessionID, transcriptDir)
+	if err := recorder.RecordLifecycleBoundary(
+		transcript.LifecycleCheckpoint,
+		messages,
+		nil,
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:         sessionID,
+		CWD:               root,
+		TranscriptDir:     transcriptDir,
+		ChatModel:         &fixedResponseModel{response: "durable summary"},
+		Model:             "test-model",
+		CommandEntrypoint: commands.EntrypointPlain,
+	})
+	t.Cleanup(eng.Close)
+	eng.fileStateCache.ReadFiles["/tmp/compact.go"] = true
+
+	result := assertSingleCommandResultThenTerminal(
+		t,
+		drainRuntimeEvents(t, eng, "/compact"),
+		CommandResultSucceeded,
+	)
+	if result.Action != commands.ActionCompact {
+		t.Fatalf("compact result = %#v", result)
+	}
+	loaded, err := recorder.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compactBoundaries int
+	for _, boundary := range loaded.LifecycleBoundaries {
+		if boundary.Kind == transcript.LifecycleCompact {
+			compactBoundaries++
+		}
+	}
+	if compactBoundaries != 1 {
+		t.Fatalf("compact boundaries = %#v", loaded.LifecycleBoundaries)
+	}
+	if len(loaded.Messages) < 2 ||
+		loaded.Messages[0].Extra["subtype"] != "compact_boundary" ||
+		len(loaded.FileSnapshots) != 1 ||
+		!loaded.FileSnapshots[0]["/tmp/compact.go"].WasRead {
+		t.Fatalf("durable compact state = %#v", loaded)
+	}
+	restarted := NewQueryEngine(QueryEngineConfig{
+		SessionID:     sessionID,
+		CWD:           root,
+		TranscriptDir: transcriptDir,
+		Model:         "test-model",
+	})
+	t.Cleanup(restarted.Close)
+	if got := restarted.GetMessages(); len(got) != len(loaded.Messages) ||
+		got[0].Extra["subtype"] != "compact_boundary" {
+		t.Fatalf("restarted compact messages = %#v", got)
+	}
+}
+
+func TestIdentityChangingCommandsRejectACPBeforeMutation(t *testing.T) {
+	root := t.TempDir()
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:         "acp-stable-identity",
+		CWD:               root,
+		TranscriptDir:     filepath.Join(root, "transcripts"),
+		CommandEntrypoint: commands.EntrypointACP,
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages([]*schema.Message{{Role: schema.User, Content: "keep"}})
+
+	for _, input := range []string{"/new", "/resume some-other-session"} {
+		result := assertSingleCommandResultThenTerminal(
+			t,
+			drainRuntimeEvents(t, eng, input),
+			CommandResultUnsupported,
+		)
+		if !strings.Contains(result.Error, "supported entrypoint scope") {
+			t.Fatalf("%s ACP rejection = %#v", input, result)
+		}
+	}
+	if eng.SessionID() != "acp-stable-identity" ||
+		len(eng.GetMessages()) != 1 {
+		t.Fatalf(
+			"ACP rejection mutated engine: session=%q messages=%#v",
+			eng.SessionID(),
+			eng.GetMessages(),
+		)
+	}
+}
+
+func TestClearPersistenceFailureLeavesActiveContextUntouched(t *testing.T) {
+	root := t.TempDir()
+	blockedDir := filepath.Join(root, "not-a-directory")
+	if err := os.WriteFile(blockedDir, []byte("block transcript mkdir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:         "clear-persist-failure",
+		CWD:               root,
+		TranscriptDir:     blockedDir,
+		CommandEntrypoint: commands.EntrypointPlain,
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages([]*schema.Message{
+		{Role: schema.User, Content: "must survive"},
+	})
+
+	result := assertSingleCommandResultThenTerminal(
+		t,
+		drainRuntimeEvents(t, eng, "/clear"),
+		CommandResultFailed,
+	)
+	if !strings.Contains(result.Error, "persist reset boundary") {
+		t.Fatalf("clear persistence error = %#v", result)
+	}
+	if got := eng.GetMessages(); len(got) != 1 ||
+		got[0].Content != "must survive" {
+		t.Fatalf("failed clear mutated context: %#v", got)
+	}
+}
+
+func TestNewPersistenceFailureLeavesSourceIdentityUntouched(t *testing.T) {
+	root := t.TempDir()
+	blockedDir := filepath.Join(root, "not-a-directory")
+	if err := os.WriteFile(blockedDir, []byte("block transcript mkdir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:         "new-persist-failure",
+		CWD:               root,
+		TranscriptDir:     blockedDir,
+		CommandEntrypoint: commands.EntrypointPlain,
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages([]*schema.Message{
+		{Role: schema.User, Content: "source context"},
+	})
+
+	result := assertSingleCommandResultThenTerminal(
+		t,
+		drainRuntimeEvents(t, eng, "/new"),
+		CommandResultFailed,
+	)
+	if !strings.Contains(result.Error, "inspect new session transcript") {
+		t.Fatalf("new persistence error = %#v", result)
+	}
+	if eng.SessionID() != "new-persist-failure" ||
+		eng.ThreadID() != "new-persist-failure" {
+		t.Fatalf(
+			"failed new switched identity: session=%q thread=%q",
+			eng.SessionID(),
+			eng.ThreadID(),
+		)
+	}
+	if got := eng.GetMessages(); len(got) != 1 ||
+		got[0].Content != "source context" {
+		t.Fatalf("failed new mutated source context: %#v", got)
+	}
+}
+
+func TestCommandExecutorResumeReplacesSessionLocalStateWithDurableTargetState(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	targetID := "resume-durable-target"
+	targetMessages := []*schema.Message{
+		{Role: schema.User, Content: "target question"},
+		{
+			Role:    schema.Assistant,
+			Content: "target tool call",
+			ToolCalls: []schema.ToolCall{{
+				ID: "target-tool",
+				Function: schema.FunctionCall{
+					Name: "Read",
+				},
+			}},
+		},
+		{Role: schema.Tool, ToolCallID: "target-tool", Content: "target result"},
+	}
+	targetRecorder := transcript.NewRecorder(targetID, transcriptDir)
+	if err := targetRecorder.RecordLifecycleBoundary(
+		transcript.LifecycleCompact,
+		targetMessages,
+		[]transcript.Replacement{{
+			ToolUseID:   "target-tool",
+			Replacement: "target replacement",
+		}},
+		map[string]transcript.FileState{
+			"/target.go": {
+				Path:    "/target.go",
+				WasRead: true,
+			},
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:         "resume-dirty-source",
+		CWD:               root,
+		TranscriptDir:     transcriptDir,
+		CommandEntrypoint: commands.EntrypointPlain,
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages([]*schema.Message{
+		{Role: schema.User, Content: "source question"},
+	})
+	eng.totalUsage = &schema.TokenUsage{
+		PromptTokens:     99,
+		CompletionTokens: 42,
+	}
+	eng.contentReplacementState.Replacements["source-tool"] = "source replacement"
+	eng.fileStateCache.WriteFiles["/source.go"] = true
+	eng.permissionDenials = append(eng.permissionDenials, permission.Denial{
+		ToolName:  "Bash",
+		ToolUseID: "source-tool",
+	})
+	eng.denialTracking.RecordDenial()
+	sourceAppState := eng.appStateTasks
+
+	events := drainRuntimeEvents(t, eng, "/resume "+targetID)
+	result := commandResultFromEvents(t, events)
+	if result.Status != CommandResultSucceeded {
+		t.Fatalf("resume status = %#v", result)
+	}
+	if result.Action != commands.ActionResume || eng.SessionID() != targetID {
+		t.Fatalf("resume result=%#v session=%q", result, eng.SessionID())
+	}
+	if got := eng.GetMessages(); len(got) != len(targetMessages) ||
+		got[0].Content != "target question" {
+		t.Fatalf("resumed messages = %#v", got)
+	}
+	if eng.contentReplacementState.Replacements["target-tool"] !=
+		"target replacement" ||
+		len(eng.contentReplacementState.Replacements) != 1 {
+		t.Fatalf(
+			"resumed replacement state = %#v",
+			eng.contentReplacementState.Replacements,
+		)
+	}
+	if !eng.fileStateCache.ReadFiles["/target.go"] ||
+		eng.fileStateCache.WriteFiles["/source.go"] {
+		t.Fatalf(
+			"resumed file state: reads=%#v writes=%#v",
+			eng.fileStateCache.ReadFiles,
+			eng.fileStateCache.WriteFiles,
+		)
+	}
+	if prompt, completion := eng.GetTotalUsage(); prompt != 0 || completion != 0 {
+		t.Fatalf("resumed usage = (%d, %d)", prompt, completion)
+	}
+	if len(eng.GetPermissionDenials()) != 0 {
+		t.Fatalf("resumed permission denials = %#v", eng.GetPermissionDenials())
+	}
+	if consecutive, total := eng.GetDenialTrackingState(); consecutive != 0 ||
+		total != 0 {
+		t.Fatalf("resumed denial counters = (%d, %d)", consecutive, total)
+	}
+	if eng.appStateTasks == sourceAppState ||
+		len(eng.AppStateSnapshot().Tasks) != 0 {
+		t.Fatalf("resumed app state = %#v", eng.AppStateSnapshot())
 	}
 }
 

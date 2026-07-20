@@ -2,9 +2,11 @@ package transcript
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,20 +21,77 @@ type Recorder struct {
 	SessionID string
 	Dir       string
 
-	mu   sync.Mutex
-	file *os.File
+	mu                       sync.Mutex
+	file                     *os.File
+	parentDirSyncPending     bool
+	partialLineRepairPending bool
+	syncFile                 func(*os.File) error
+	syncDir                  func(string) error
+}
+
+// DurabilityUncertainError means a write reached the operating system, but its
+// durable outcome could not be established. Callers must not describe this as
+// a clean pre-commit failure: the process should fail closed and let replay
+// determine the visible state after storage recovers.
+type DurabilityUncertainError struct {
+	Operation string
+	Err       error
+}
+
+func (e *DurabilityUncertainError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s durability is uncertain: %v", e.Operation, e.Err)
+}
+
+func (e *DurabilityUncertainError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// IsDurabilityUncertain reports whether a recorder error occurred after bytes
+// may already have reached the transcript.
+func IsDurabilityUncertain(err error) bool {
+	var uncertain *DurabilityUncertainError
+	return errors.As(err, &uncertain)
 }
 
 type recordEntry struct {
-	Timestamp    time.Time       `json:"timestamp"`
-	Kind         string          `json:"kind,omitempty"`
-	Message      *schema.Message `json:"message,omitempty"`
-	Replacements []Replacement   `json:"replacements,omitempty"`
+	Timestamp    time.Time         `json:"timestamp"`
+	Kind         string            `json:"kind,omitempty"`
+	Message      *schema.Message   `json:"message,omitempty"`
+	Messages     []*schema.Message `json:"messages,omitempty"`
+	Replacements []Replacement     `json:"replacements,omitempty"`
 	// Metadata fields (used when Kind == "metadata")
 	MetaKey   string `json:"meta_key,omitempty"`
 	MetaValue string `json:"meta_value,omitempty"`
 	// File history snapshot fields (used when Kind == "file-history-snapshot")
 	FileStates map[string]FileState `json:"file_states,omitempty"`
+}
+
+// LifecycleBoundaryKind identifies one durable active-context transition.
+// Boundary records are additive: older readers ignore them, while newer
+// readers replay the latest snapshot without deleting prior transcript data.
+type LifecycleBoundaryKind string
+
+const (
+	LifecycleSessionStart LifecycleBoundaryKind = "session-start"
+	LifecycleReset        LifecycleBoundaryKind = "reset-boundary"
+	LifecycleCompact      LifecycleBoundaryKind = "compact-boundary"
+	LifecycleCheckpoint   LifecycleBoundaryKind = "state-checkpoint"
+)
+
+// LifecycleBoundary is one replayable active-context snapshot retained in the
+// append-only transcript audit.
+type LifecycleBoundary struct {
+	Timestamp    time.Time
+	Kind         LifecycleBoundaryKind
+	Messages     []*schema.Message
+	Replacements []Replacement
+	FileStates   map[string]FileState
 }
 
 // Replacement records a single tool result replacement decision.
@@ -69,10 +128,14 @@ type CorruptionInfo struct {
 
 // LoadResult holds all data loaded from a transcript file.
 type LoadResult struct {
-	Messages      []*schema.Message
-	Replacements  []Replacement
-	Metadata      []MetadataEntry
-	FileSnapshots []map[string]FileState
+	// Messages, Replacements and FileSnapshots describe the active context
+	// after replaying all append-only lifecycle boundaries. Earlier snapshots
+	// remain available in LifecycleBoundaries and in the underlying JSONL audit.
+	Messages            []*schema.Message
+	Replacements        []Replacement
+	Metadata            []MetadataEntry
+	FileSnapshots       []map[string]FileState
+	LifecycleBoundaries []LifecycleBoundary
 	// Corruptions lists any corrupt/malformed entries skipped during loading.
 	// When non-empty, the load succeeded partially — valid entries were recovered.
 	Corruptions []CorruptionInfo
@@ -121,10 +184,11 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	result := &LoadResult{
-		Messages:      make([]*schema.Message, 0),
-		Replacements:  make([]Replacement, 0),
-		Metadata:      make([]MetadataEntry, 0),
-		FileSnapshots: make([]map[string]FileState, 0),
+		Messages:            make([]*schema.Message, 0),
+		Replacements:        make([]Replacement, 0),
+		Metadata:            make([]MetadataEntry, 0),
+		FileSnapshots:       make([]map[string]FileState, 0),
+		LifecycleBoundaries: make([]LifecycleBoundary, 0),
 	}
 	lineNum := 0
 	for scanner.Scan() {
@@ -170,6 +234,25 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 		if entry.Kind == "file-history-snapshot" && len(entry.FileStates) > 0 {
 			result.FileSnapshots = append(result.FileSnapshots, entry.FileStates)
 		}
+		if kind := LifecycleBoundaryKind(entry.Kind); isLifecycleBoundaryKind(kind) {
+			boundary := LifecycleBoundary{
+				Timestamp:    entry.Timestamp,
+				Kind:         kind,
+				Messages:     cloneMessages(entry.Messages),
+				Replacements: cloneReplacements(entry.Replacements),
+				FileStates:   cloneFileStates(entry.FileStates),
+			}
+			result.LifecycleBoundaries = append(result.LifecycleBoundaries, boundary)
+			result.Messages = cloneMessages(entry.Messages)
+			result.Replacements = cloneReplacements(entry.Replacements)
+			result.FileSnapshots = result.FileSnapshots[:0]
+			if len(entry.FileStates) > 0 {
+				result.FileSnapshots = append(
+					result.FileSnapshots,
+					cloneFileStates(entry.FileStates),
+				)
+			}
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		// Scanner errors (e.g., line too long) are recorded as corruption at the
@@ -180,6 +263,87 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 		})
 	}
 	return result, nil
+}
+
+// RecordLifecycleBoundary appends and fsyncs one active-context transition.
+// The successful return is the commit point; callers must mutate in-memory
+// state only after this method succeeds.
+func (r *Recorder) RecordLifecycleBoundary(
+	kind LifecycleBoundaryKind,
+	messages []*schema.Message,
+	replacements []Replacement,
+	fileStates map[string]FileState,
+) error {
+	if r == nil {
+		return nil
+	}
+	if !isLifecycleBoundaryKind(kind) {
+		return fmt.Errorf("unsupported lifecycle boundary kind %q", kind)
+	}
+	if r.Path() == "" {
+		return errors.New("lifecycle boundary requires a transcript path")
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if err := r.ensureFileOpen(); err != nil {
+		return err
+	}
+	if r.file == nil {
+		return nil
+	}
+	if err := r.encodeEntryLocked(recordEntry{
+		Timestamp:    time.Now().UTC(),
+		Kind:         string(kind),
+		Messages:     cloneMessages(messages),
+		Replacements: cloneReplacements(replacements),
+		FileStates:   cloneFileStates(fileStates),
+	}, "encode lifecycle boundary"); err != nil {
+		return err
+	}
+	if err := r.syncOpenFileAndParent(); err != nil {
+		r.closeFileAfterDurabilityFailure()
+		return err
+	}
+	return nil
+}
+
+func isLifecycleBoundaryKind(kind LifecycleBoundaryKind) bool {
+	switch kind {
+	case LifecycleSessionStart,
+		LifecycleReset,
+		LifecycleCompact,
+		LifecycleCheckpoint:
+		return true
+	default:
+		return false
+	}
+}
+
+func cloneMessages(messages []*schema.Message) []*schema.Message {
+	if len(messages) == 0 {
+		return make([]*schema.Message, 0)
+	}
+	return append(make([]*schema.Message, 0, len(messages)), messages...)
+}
+
+func cloneReplacements(replacements []Replacement) []Replacement {
+	if len(replacements) == 0 {
+		return make([]Replacement, 0)
+	}
+	return append(make([]Replacement, 0, len(replacements)), replacements...)
+}
+
+func cloneFileStates(states map[string]FileState) map[string]FileState {
+	if len(states) == 0 {
+		return nil
+	}
+	cloned := make(map[string]FileState, len(states))
+	for path, state := range states {
+		cloned[path] = state
+	}
+	return cloned
 }
 
 // Replace rewrites the transcript with the provided messages.
@@ -202,35 +366,55 @@ func (r *Recorder) Record(messages []*schema.Message, isAssistant bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	path := r.Path()
-	if path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := r.ensureFileOpen(); err != nil {
 		return err
-	}
-	if r.file == nil {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			return err
-		}
-		r.file = f
 	}
 
 	kind := "user"
 	if isAssistant {
 		kind = "assistant"
 	}
-	enc := json.NewEncoder(r.file)
 	for _, msg := range messages {
 		if msg == nil {
 			continue
 		}
-		if err := enc.Encode(recordEntry{
+		if err := r.encodeEntryLocked(recordEntry{
 			Timestamp: time.Now().UTC(),
 			Kind:      kind,
 			Message:   msg,
-		}); err != nil {
+		}, "encode transcript message"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RecordMessages appends messages using each message's own role. It is used by
+// the engine's incremental checkpoint path so normal turns remain append-only
+// without repeating the full active context at every checkpoint.
+func (r *Recorder) RecordMessages(messages []*schema.Message) error {
+	if r == nil || len(messages) == 0 {
+		return nil
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if err := r.ensureFileOpen(); err != nil {
+		return err
+	}
+	if r.file == nil {
+		return nil
+	}
+	for _, message := range messages {
+		if message == nil {
+			continue
+		}
+		if err := r.encodeEntryLocked(recordEntry{
+			Timestamp: time.Now().UTC(),
+			Kind:      messageKind(message),
+			Message:   message,
+		}, "encode transcript message"); err != nil {
 			return err
 		}
 	}
@@ -247,27 +431,15 @@ func (r *Recorder) RecordContentReplacements(replacements []Replacement) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	path := r.Path()
-	if path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := r.ensureFileOpen(); err != nil {
 		return err
 	}
-	if r.file == nil {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			return err
-		}
-		r.file = f
-	}
 
-	enc := json.NewEncoder(r.file)
-	return enc.Encode(recordEntry{
+	return r.encodeEntryLocked(recordEntry{
 		Timestamp:    time.Now().UTC(),
 		Kind:         "content-replacement",
 		Replacements: replacements,
-	})
+	}, "encode content replacements")
 }
 
 // ReplaceWithReplacements rewrites the transcript with messages plus content-replacement records.
@@ -385,7 +557,11 @@ func (r *Recorder) Flush() error {
 	if r.file == nil {
 		return nil
 	}
-	return r.file.Sync()
+	if err := r.syncOpenFileAndParent(); err != nil {
+		r.closeFileAfterDurabilityFailure()
+		return err
+	}
+	return nil
 }
 
 // Close flushes and releases the transcript file descriptor. Long-lived query
@@ -400,9 +576,8 @@ func (r *Recorder) Close() error {
 	if r.file == nil {
 		return nil
 	}
-	if err := r.file.Sync(); err != nil {
-		_ = r.file.Close()
-		r.file = nil
+	if err := r.syncOpenFileAndParent(); err != nil {
+		r.closeFileAfterDurabilityFailure()
 		return err
 	}
 	err := r.file.Close()
@@ -425,13 +600,12 @@ func (r *Recorder) RecordMetadata(key, value string) error {
 		return err
 	}
 
-	enc := json.NewEncoder(r.file)
-	return enc.Encode(recordEntry{
+	return r.encodeEntryLocked(recordEntry{
 		Timestamp: time.Now().UTC(),
 		Kind:      "metadata",
 		MetaKey:   key,
 		MetaValue: value,
-	})
+	}, "encode transcript metadata")
 }
 
 // RecordFileHistorySnapshot appends a file-history-snapshot entry to the transcript.
@@ -449,12 +623,11 @@ func (r *Recorder) RecordFileHistorySnapshot(files map[string]FileState) error {
 		return err
 	}
 
-	enc := json.NewEncoder(r.file)
-	return enc.Encode(recordEntry{
+	return r.encodeEntryLocked(recordEntry{
 		Timestamp:  time.Now().UTC(),
 		Kind:       "file-history-snapshot",
 		FileStates: files,
-	})
+	}, "encode file-history snapshot")
 }
 
 // ensureFileOpen opens the transcript file for writing if not already open.
@@ -467,6 +640,18 @@ func (r *Recorder) ensureFileOpen() error {
 	if path == "" {
 		return nil
 	}
+	if r.partialLineRepairPending {
+		if err := truncatePartialJSONLLine(path); err != nil &&
+			!errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		r.partialLineRepairPending = false
+	}
+	_, statErr := os.Stat(path)
+	creating := errors.Is(statErr, os.ErrNotExist)
+	if statErr != nil && !creating {
+		return statErr
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -475,7 +660,116 @@ func (r *Recorder) ensureFileOpen() error {
 		return err
 	}
 	r.file = f
+	r.parentDirSyncPending = r.parentDirSyncPending || creating
 	return nil
+}
+
+func (r *Recorder) encodeEntryLocked(entry recordEntry, operation string) error {
+	if r == nil || r.file == nil {
+		return nil
+	}
+	if err := json.NewEncoder(r.file).Encode(entry); err != nil {
+		r.partialLineRepairPending = true
+		r.closeFileAfterDurabilityFailure()
+		return &DurabilityUncertainError{
+			Operation: operation,
+			Err:       err,
+		}
+	}
+	return nil
+}
+
+func truncatePartialJSONLLine(path string) error {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer file.Close() //nolint:errcheck
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	size := info.Size()
+	if size == 0 {
+		return nil
+	}
+	const blockSize int64 = 4096
+	buffer := make([]byte, blockSize)
+	for end := size; end > 0; {
+		start := end - blockSize
+		if start < 0 {
+			start = 0
+		}
+		n, readErr := file.ReadAt(buffer[:end-start], start)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return readErr
+		}
+		if index := bytes.LastIndexByte(buffer[:n], '\n'); index >= 0 {
+			completeSize := start + int64(index) + 1
+			if completeSize == size {
+				return nil
+			}
+			return file.Truncate(completeSize)
+		}
+		end = start
+	}
+	return file.Truncate(0)
+}
+
+func (r *Recorder) syncOpenFileAndParent() error {
+	if r == nil || r.file == nil {
+		return nil
+	}
+	syncFile := r.syncFile
+	if syncFile == nil {
+		syncFile = func(file *os.File) error {
+			return file.Sync()
+		}
+	}
+	if err := syncFile(r.file); err != nil {
+		return &DurabilityUncertainError{
+			Operation: "sync transcript file",
+			Err:       err,
+		}
+	}
+	if !r.parentDirSyncPending {
+		return nil
+	}
+	syncDir := r.syncDir
+	if syncDir == nil {
+		syncDir = syncDirectory
+	}
+	parent := filepath.Dir(r.Path())
+	if err := syncDir(parent); err != nil {
+		return &DurabilityUncertainError{
+			Operation: "sync transcript directory",
+			Err:       err,
+		}
+	}
+	r.parentDirSyncPending = false
+	return nil
+}
+
+func (r *Recorder) closeFileAfterDurabilityFailure() {
+	if r == nil || r.file == nil {
+		return
+	}
+	_ = r.file.Close()
+	r.file = nil
+}
+
+func syncDirectory(path string) error {
+	// Windows does not expose POSIX directory fsync through os.File.Sync. File
+	// Sync remains the strongest portable durability boundary there.
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close() //nolint:errcheck
+	return dir.Sync()
 }
 
 // AtomicReplace rewrites the transcript atomically using a temp file + rename.

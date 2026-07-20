@@ -2,13 +2,17 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/transcript"
 )
 
 type transcriptModel struct{}
@@ -19,6 +23,48 @@ func (m *transcriptModel) Generate(ctx context.Context, input []*schema.Message,
 
 func (m *transcriptModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "done"}}), nil
+}
+
+type repairingTranscriptModel struct {
+	transcriptModel
+	once sync.Once
+	dir  string
+	err  error
+}
+
+func (m *repairingTranscriptModel) repair() error {
+	m.once.Do(func() {
+		if err := os.Remove(m.dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			m.err = err
+			return
+		}
+		m.err = os.MkdirAll(m.dir, 0o755)
+	})
+	return m.err
+}
+
+func (m *repairingTranscriptModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	if err := m.repair(); err != nil {
+		return nil, err
+	}
+	return m.transcriptModel.Generate(ctx, input, opts...)
+}
+
+func (m *repairingTranscriptModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	if err := m.repair(); err != nil {
+		return nil, err
+	}
+	return m.transcriptModel.Stream(ctx, input, opts...)
+}
+
+type failingTranscriptModel struct{}
+
+func (m *failingTranscriptModel) Generate(context.Context, []*schema.Message, ...model.Option) (*schema.Message, error) {
+	return nil, errors.New("model failed")
+}
+
+func (m *failingTranscriptModel) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	return nil, errors.New("model failed")
 }
 
 func TestQueryEnginePersistsAndReloadsTranscript(t *testing.T) {
@@ -54,6 +100,155 @@ func TestQueryEnginePersistsAndReloadsTranscript(t *testing.T) {
 	}
 	if msgs[1].Role != schema.Assistant || msgs[1].Content != "done" {
 		t.Fatalf("unexpected second message: %#v", msgs[1])
+	}
+}
+
+func TestQueryEngineNormalCheckpointsAppendMessagesWithoutFullStateDuplication(t *testing.T) {
+	dir := t.TempDir()
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "session-linear-audit",
+		TranscriptDir: filepath.Join(dir, "transcripts"),
+		CWD:           dir,
+		ChatModel:     &transcriptModel{},
+	})
+	t.Cleanup(eng.Close)
+
+	for _, prompt := range []string{"first", "second"} {
+		events, _ := eng.SubmitMessage(context.Background(), prompt)
+		for range events {
+		}
+	}
+	loaded, err := eng.GetTranscript().LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Messages) != 4 {
+		t.Fatalf("active messages = %#v", loaded.Messages)
+	}
+	for _, boundary := range loaded.LifecycleBoundaries {
+		if boundary.Kind == transcript.LifecycleCheckpoint {
+			t.Fatalf(
+				"normal append-only turn emitted a full state checkpoint: %#v",
+				loaded.LifecycleBoundaries,
+			)
+		}
+	}
+}
+
+func TestQueryEngineRepairsTransientInitialTranscriptFailureWithFullCheckpoint(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	if err := os.WriteFile(transcriptDir, []byte("temporary blocker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "transient-transcript-failure",
+		TranscriptDir: transcriptDir,
+		CWD:           root,
+		ChatModel: &repairingTranscriptModel{
+			dir: transcriptDir,
+		},
+	})
+	t.Cleanup(eng.Close)
+
+	var terminal *Terminal
+	events, _ := eng.SubmitMessage(t.Context(), "must remain paired")
+	for event := range events {
+		if event.Type == EventTerminal {
+			terminal = event.TerminalInfo
+		}
+	}
+	if terminal == nil || terminal.Reason != TerminalCompleted {
+		t.Fatalf("terminal = %#v", terminal)
+	}
+	loaded, err := eng.GetTranscript().LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Messages) != 2 ||
+		loaded.Messages[0].Content != "must remain paired" ||
+		loaded.Messages[1].Content != "done" {
+		t.Fatalf("repaired active transcript = %#v", loaded.Messages)
+	}
+	if len(loaded.LifecycleBoundaries) != 1 ||
+		loaded.LifecycleBoundaries[0].Kind != transcript.LifecycleCheckpoint {
+		t.Fatalf("repair boundaries = %#v", loaded.LifecycleBoundaries)
+	}
+}
+
+func TestQueryEngineFlushesUserMessageBeforeModelErrorTerminal(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "durable-user-before-error",
+		TranscriptDir: transcriptDir,
+		CWD:           root,
+		ChatModel:     &failingTranscriptModel{},
+	})
+	t.Cleanup(eng.Close)
+
+	var terminal *Terminal
+	events, _ := eng.SubmitMessage(t.Context(), "persist before model failure")
+	for event := range events {
+		if event.Type == EventTerminal {
+			terminal = event.TerminalInfo
+		}
+	}
+	if terminal == nil || terminal.Reason != TerminalModelError {
+		t.Fatalf("terminal = %#v", terminal)
+	}
+	loaded, err := eng.GetTranscript().LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Messages) == 0 ||
+		loaded.Messages[0].Role != schema.User ||
+		loaded.Messages[0].Content != "persist before model failure" {
+		t.Fatalf("durable user transcript = %#v", loaded.Messages)
+	}
+}
+
+func TestQueryEngineSurfacesUnrepairedFinalTranscriptFailure(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	if err := os.WriteFile(transcriptDir, []byte("persistent blocker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "persistent-transcript-failure",
+		TranscriptDir: transcriptDir,
+		CWD:           root,
+		ChatModel:     &transcriptModel{},
+	})
+	t.Cleanup(eng.Close)
+
+	var terminal *Terminal
+	events, _ := eng.SubmitMessage(t.Context(), "cannot persist")
+	for event := range events {
+		if event.Type == EventTerminal {
+			terminal = event.TerminalInfo
+		}
+	}
+	if terminal == nil ||
+		terminal.Reason != TerminalPersistenceError ||
+		terminal.Err == nil {
+		t.Fatalf("terminal = %#v", terminal)
+	}
+	if !eng.transcriptCheckpointRequired {
+		t.Fatal("failed final persistence did not require a repair checkpoint")
+	}
+}
+
+func TestCompactBoundaryUncertainCommitFallsBackToCheckpointRepair(t *testing.T) {
+	uncertain := &transcript.DurabilityUncertainError{
+		Operation: "sync transcript file",
+		Err:       errors.New("injected sync failure"),
+	}
+	if shouldRetryCompactBoundary(uncertain) {
+		t.Fatal("uncertain compact commit would append a duplicate boundary")
+	}
+	if !shouldRetryCompactBoundary(errors.New("known pre-write failure")) {
+		t.Fatal("known pre-write compact failure should remain retryable")
 	}
 }
 
@@ -93,5 +288,25 @@ func TestQueryEngineReloadsCompactedTranscriptShape(t *testing.T) {
 	if msgs[1].Extra == nil || msgs[1].Extra["subtype"] != "compact_summary" {
 		t.Fatalf("expected compact summary second after reload, got %#v", msgs[1])
 		return
+	}
+	loaded, err := eng.GetTranscript().LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compactBoundaries int
+	for _, boundary := range loaded.LifecycleBoundaries {
+		if boundary.Kind == transcript.LifecycleCompact {
+			compactBoundaries++
+		}
+	}
+	if compactBoundaries != 1 {
+		t.Fatalf("auto compact boundaries = %#v", loaded.LifecycleBoundaries)
+	}
+	raw, err := os.ReadFile(eng.GetTranscript().Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "hello world") {
+		t.Fatal("auto compact removed the pre-compact transcript audit")
 	}
 }

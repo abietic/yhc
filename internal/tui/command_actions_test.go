@@ -72,6 +72,61 @@ func TestClearCommandClearsEngineViewAndTranscript(t *testing.T) {
 	}
 }
 
+func TestNewCommandRebindsTUIToDurableEmptySession(t *testing.T) {
+	dir := t.TempDir()
+	transcriptDir := filepath.Join(dir, "transcripts")
+	sourceID := "tui-new-source"
+	recorder := transcript.NewRecorder(sourceID, transcriptDir)
+	sourceMessages := []*schema.Message{{Role: schema.User, Content: "old session"}}
+	if err := recorder.RecordLifecycleBoundary(
+		transcript.LifecycleCheckpoint,
+		sourceMessages,
+		nil,
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:     sourceID,
+		TranscriptDir: transcriptDir,
+		CWD:           dir,
+	})
+	t.Cleanup(eng.Close)
+	app := New(Config{Engine: eng})
+	app.chat.AppendUser("old session")
+
+	runSlashCommandForTest(t, app, "/new")
+
+	if eng.SessionID() == sourceID || eng.ThreadID() != eng.SessionID() {
+		t.Fatalf(
+			"new TUI identity = session %q thread %q",
+			eng.SessionID(),
+			eng.ThreadID(),
+		)
+	}
+	if app.leaderThreadViewID() != eng.ThreadID() {
+		t.Fatalf(
+			"TUI leader view = %q, engine thread = %q",
+			app.leaderThreadViewID(),
+			eng.ThreadID(),
+		)
+	}
+	if len(eng.GetMessages()) != 0 || len(app.chat.items) != 1 {
+		t.Fatalf(
+			"new TUI state: messages=%#v chat=%#v",
+			eng.GetMessages(),
+			app.chat.items,
+		)
+	}
+	source, err := recorder.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(source.Messages) != 1 || source.Messages[0].Content != "old session" {
+		t.Fatalf("new TUI erased source transcript: %#v", source.Messages)
+	}
+}
+
 func TestCompactCommandRunsEngineCompactionAndReportsCompletion(t *testing.T) {
 	dir := t.TempDir()
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{

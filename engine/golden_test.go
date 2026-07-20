@@ -341,6 +341,7 @@ func TestGoldenAllTerminalReasonsExist(t *testing.T) {
 	reasons := []TerminalReason{
 		TerminalCompleted, TerminalAbortedStreaming, TerminalAbortedTools,
 		TerminalPromptTooLong, TerminalMaxTurns, TerminalModelError,
+		TerminalPersistenceError,
 	}
 	for _, r := range reasons {
 		if r == "" {

@@ -1824,6 +1824,11 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		output := result.Output
 		if result.Status == engine.CommandResultSucceeded {
 			switch result.Action {
+			case commands.ActionNew:
+				a.chat.Reset()
+				if a.engine != nil {
+					a.rebindLeaderThreadView(a.engine.ThreadID())
+				}
 			case commands.ActionClear:
 				a.chat.Reset()
 			case commands.ActionCompact:
@@ -1925,6 +1930,10 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		if evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil {
 			kind, _ := evt.AttachmentMessage.Extra["attachment_kind"].(string)
 			switch kind {
+			case "session_started":
+				if a.engine != nil {
+					a.rebindLeaderThreadView(a.engine.ThreadID())
+				}
 			case "session_resumed":
 				if a.engine != nil {
 					a.rebindLeaderThreadView(a.engine.ThreadID())

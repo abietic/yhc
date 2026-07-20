@@ -1,7 +1,9 @@
 package transcript
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -85,6 +87,233 @@ func TestRecorderReplaceRewritesTranscript(t *testing.T) {
 	}
 	if loaded[2].Content != "latest question" {
 		t.Fatalf("expected preserved tail after replace, got %#v", loaded[2])
+	}
+}
+
+func TestLifecycleBoundariesReplayActiveContextWithoutDeletingAudit(t *testing.T) {
+	rec := NewRecorder("lifecycle", t.TempDir())
+	original := []*schema.Message{
+		{Role: schema.User, Content: "original question"},
+		{Role: schema.Assistant, Content: "original answer"},
+	}
+	if err := rec.RecordLifecycleBoundary(
+		LifecycleCheckpoint,
+		original,
+		[]Replacement{{ToolUseID: "tool-1", Replacement: "preview"}},
+		map[string]FileState{
+			"/tmp/original.go": {Path: "/tmp/original.go", WasRead: true},
+		},
+	); err != nil {
+		t.Fatalf("record original checkpoint: %v", err)
+	}
+	if err := rec.RecordLifecycleBoundary(LifecycleReset, nil, nil, nil); err != nil {
+		t.Fatalf("record reset: %v", err)
+	}
+	if err := rec.Record(
+		[]*schema.Message{{Role: schema.User, Content: "after reset"}},
+		false,
+	); err != nil {
+		t.Fatalf("record post-reset message: %v", err)
+	}
+
+	loaded, err := rec.LoadFull()
+	if err != nil {
+		t.Fatalf("load lifecycle transcript: %v", err)
+	}
+	if len(loaded.Messages) != 1 || loaded.Messages[0].Content != "after reset" {
+		t.Fatalf("active messages = %#v", loaded.Messages)
+	}
+	if len(loaded.Replacements) != 0 || len(loaded.FileSnapshots) != 0 {
+		t.Fatalf(
+			"reset retained active auxiliary state: replacements=%#v files=%#v",
+			loaded.Replacements,
+			loaded.FileSnapshots,
+		)
+	}
+	if len(loaded.LifecycleBoundaries) != 2 {
+		t.Fatalf("lifecycle boundaries = %#v", loaded.LifecycleBoundaries)
+	}
+	if got := loaded.LifecycleBoundaries[0].Messages[0].Content; got != "original question" {
+		t.Fatalf("audited checkpoint message = %q", got)
+	}
+	raw, err := os.ReadFile(rec.Path())
+	if err != nil {
+		t.Fatalf("read transcript audit: %v", err)
+	}
+	if !strings.Contains(string(raw), "original question") ||
+		!strings.Contains(string(raw), string(LifecycleReset)) {
+		t.Fatalf("transcript audit lost prior state:\n%s", raw)
+	}
+}
+
+func TestCompactBoundaryRestoresSnapshotAndAuxiliaryState(t *testing.T) {
+	rec := NewRecorder("compact-lifecycle", t.TempDir())
+	if err := rec.RecordLifecycleBoundary(
+		LifecycleCompact,
+		[]*schema.Message{{Role: schema.System, Content: "durable summary"}},
+		[]Replacement{{ToolUseID: "tool-2", Replacement: "compacted preview"}},
+		map[string]FileState{
+			"/tmp/compact.go": {Path: "/tmp/compact.go", WasEdit: true},
+		},
+	); err != nil {
+		t.Fatalf("record compact boundary: %v", err)
+	}
+
+	loaded, err := rec.LoadFull()
+	if err != nil {
+		t.Fatalf("load compact boundary: %v", err)
+	}
+	if len(loaded.Messages) != 1 || loaded.Messages[0].Content != "durable summary" {
+		t.Fatalf("messages = %#v", loaded.Messages)
+	}
+	if len(loaded.Replacements) != 1 ||
+		loaded.Replacements[0].ToolUseID != "tool-2" {
+		t.Fatalf("replacements = %#v", loaded.Replacements)
+	}
+	if len(loaded.FileSnapshots) != 1 ||
+		!loaded.FileSnapshots[0]["/tmp/compact.go"].WasEdit {
+		t.Fatalf("file snapshots = %#v", loaded.FileSnapshots)
+	}
+}
+
+func TestLifecycleBoundarySyncFailureReportsIndeterminateReplayState(t *testing.T) {
+	rec := NewRecorder("sync-failure", t.TempDir())
+	rec.syncFile = func(*os.File) error {
+		return errors.New("injected sync failure")
+	}
+	err := rec.RecordLifecycleBoundary(
+		LifecycleReset,
+		nil,
+		nil,
+		nil,
+	)
+	if !IsDurabilityUncertain(err) {
+		t.Fatalf("sync error = %v, want durability uncertainty", err)
+	}
+	loaded, loadErr := rec.LoadFull()
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if len(loaded.LifecycleBoundaries) != 1 ||
+		loaded.LifecycleBoundaries[0].Kind != LifecycleReset {
+		t.Fatalf(
+			"sync-error replay must determine visible state: %#v",
+			loaded.LifecycleBoundaries,
+		)
+	}
+}
+
+func TestLifecycleBoundarySyncsNewTranscriptParentDirectoryOnce(t *testing.T) {
+	rec := NewRecorder("directory-sync", t.TempDir())
+	var syncCalls int
+	rec.syncDir = func(path string) error {
+		syncCalls++
+		if path != rec.Dir {
+			t.Fatalf("synced directory = %q, want %q", path, rec.Dir)
+		}
+		return nil
+	}
+	if err := rec.RecordLifecycleBoundary(
+		LifecycleSessionStart,
+		nil,
+		nil,
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.RecordLifecycleBoundary(
+		LifecycleReset,
+		nil,
+		nil,
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if syncCalls != 1 {
+		t.Fatalf("parent directory sync calls = %d, want 1", syncCalls)
+	}
+}
+
+func TestLifecycleBoundaryDirectorySyncFailureIsIndeterminate(t *testing.T) {
+	rec := NewRecorder("directory-sync-failure", t.TempDir())
+	rec.syncDir = func(string) error {
+		return errors.New("injected directory sync failure")
+	}
+	err := rec.RecordLifecycleBoundary(
+		LifecycleSessionStart,
+		nil,
+		nil,
+		nil,
+	)
+	if !IsDurabilityUncertain(err) {
+		t.Fatalf("directory sync error = %v, want durability uncertainty", err)
+	}
+}
+
+func TestMessageEncodeFailureRepairsPartialJSONLBeforeCheckpoint(t *testing.T) {
+	rec := NewRecorder("message-encode-repair", t.TempDir())
+	if err := rec.RecordMessages([]*schema.Message{{
+		Role:    schema.User,
+		Content: "known complete line",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	err := rec.RecordMessages([]*schema.Message{{
+		Role:    schema.User,
+		Content: "cannot encode",
+		Extra: map[string]any{
+			"unsupported": make(chan struct{}),
+		},
+	}})
+	if !IsDurabilityUncertain(err) {
+		t.Fatalf("message encode error = %v, want durability uncertainty", err)
+	}
+
+	// json.Encoder currently buffers unsupported-value failures before Write.
+	// Add the partial bytes that an underlying short write may leave so the
+	// recovery path is exercised independently of that implementation detail.
+	file, openErr := os.OpenFile(rec.Path(), os.O_APPEND|os.O_WRONLY, 0)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	if _, writeErr := file.WriteString(`{"timestamp":"partial"`); writeErr != nil {
+		_ = file.Close()
+		t.Fatal(writeErr)
+	}
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+
+	checkpoint := []*schema.Message{{
+		Role:    schema.User,
+		Content: "repaired active state",
+	}}
+	if err := rec.RecordLifecycleBoundary(
+		LifecycleCheckpoint,
+		checkpoint,
+		nil,
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	loaded, loadErr := rec.LoadFull()
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if len(loaded.Corruptions) != 0 ||
+		len(loaded.Messages) != 1 ||
+		loaded.Messages[0].Content != "repaired active state" {
+		t.Fatalf("repaired replay = %#v", loaded)
+	}
+	raw, readErr := os.ReadFile(rec.Path())
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if strings.Contains(string(raw), `"timestamp":"partial"`) {
+		t.Fatalf("partial JSONL suffix survived repair:\n%s", raw)
 	}
 }
 

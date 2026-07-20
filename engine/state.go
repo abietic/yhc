@@ -27,6 +27,7 @@ const (
 	TerminalAbortedTools               TerminalReason = "aborted_tools"
 	TerminalMaxTurns                   TerminalReason = "max_turns"
 	TerminalModelError                 TerminalReason = "model_error"
+	TerminalPersistenceError           TerminalReason = "persistence_error"
 	TerminalStopHookPrevented          TerminalReason = "stop_hook_prevented"
 	TerminalHookStopped                TerminalReason = "hook_stopped"
 	TerminalMaxStructuredOutputRetries TerminalReason = "error_max_structured_output_retries"

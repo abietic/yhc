@@ -259,7 +259,7 @@ func TestPlainCommandRunsThroughEngine(t *testing.T) {
 	}{
 		{input: "/clear", want: true},
 		{input: "/reset", want: true},
-		{input: "/new", want: false},
+		{input: "/new", want: true},
 		{input: "/compact preserve decisions", want: true},
 		{input: "/model test-model", want: true},
 		{input: "/plan", want: true},

@@ -119,7 +119,12 @@ type SessionMetadata struct {
 // optionally truncates old messages. Mirrors the reference loadConversationForResume
 // + processResumedConversation behavior.
 func ResumeSession(ctx context.Context, opts ResumeOptions) (*ResumedSession, error) {
-	_ = ctx // reserved for future async/cancellation use
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("resume canceled before load: %w", err)
+	}
 
 	// Step 1: Locate the session directory and transcript file.
 	sessionDir, sessionID, err := resolveSessionLocation(opts)
@@ -138,7 +143,11 @@ func ResumeSession(ctx context.Context, opts ResumeOptions) (*ResumedSession, er
 	if err != nil {
 		return nil, fmt.Errorf("load transcript: %w", err)
 	}
-	if len(loadResult.Messages) == 0 {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("resume canceled after load: %w", err)
+	}
+	if len(loadResult.Messages) == 0 &&
+		len(loadResult.LifecycleBoundaries) == 0 {
 		return nil, fmt.Errorf("session %s has no messages", sessionID)
 	}
 
@@ -391,6 +400,13 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 	// Count turns and detect compact boundaries.
 	turnCount := 0
 	compactCount := 0
+	if loadResult != nil {
+		for _, boundary := range loadResult.LifecycleBoundaries {
+			if boundary.Kind == transcript.LifecycleCompact {
+				compactCount++
+			}
+		}
+	}
 	for _, msg := range messages {
 		if msg == nil {
 			continue
@@ -399,7 +415,7 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 			turnCount++
 		}
 		// Detect compact boundary markers (system messages with compact_boundary subtype).
-		if msg.Role == schema.System && msg.Extra != nil {
+		if compactCount == 0 && msg.Role == schema.System && msg.Extra != nil {
 			if subtype, ok := msg.Extra["subtype"]; ok {
 				if subtype == "compact_boundary" {
 					compactCount++
@@ -518,6 +534,12 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 			meta.RuntimeRevision = full.RuntimeRevision
 			meta.Status = full.Status
 			meta.IsLeaf = full.IsLeaf
+			if !full.CreatedAt.IsZero() {
+				meta.CreatedAt = full.CreatedAt
+			}
+			if !full.UpdatedAt.IsZero() {
+				meta.LastActiveAt = full.UpdatedAt
+			}
 			if full.TokenUsage > 0 {
 				meta.TokenUsage = full.TokenUsage
 			}
