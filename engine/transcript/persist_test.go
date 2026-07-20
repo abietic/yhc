@@ -45,6 +45,161 @@ func TestRecorderRoundTrip(t *testing.T) {
 	}
 }
 
+func TestBranchWithStateCommitsCompleteChildWithoutMutatingSource(t *testing.T) {
+	dir := t.TempDir()
+	source := NewRecorder("branch-source", dir)
+	messages := []*schema.Message{
+		{Role: schema.User, Content: "question"},
+		{Role: schema.Assistant, Content: "answer"},
+	}
+	if err := source.RecordLifecycleBoundary(
+		LifecycleCheckpoint,
+		messages,
+		[]Replacement{{ToolUseID: "tool-1", Replacement: "preview"}},
+		map[string]FileState{
+			"/tmp/source.go": {Path: "/tmp/source.go", WasRead: true},
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(source.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	child, err := source.BranchWithState(
+		"branch-child",
+		len(messages),
+		BranchState{
+			Replacements: []Replacement{{
+				ToolUseID:   "tool-1",
+				Replacement: "preview",
+			}},
+			FileSnapshots: []map[string]FileState{{
+				"/tmp/source.go": {Path: "/tmp/source.go", WasRead: true},
+			}},
+			Metadata: []MetadataEntry{{
+				Key:   "fork_operation_id",
+				Value: "operation-1",
+			}},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(source.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatal("branch mutated source transcript bytes")
+	}
+	loaded, err := child.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Messages) != 2 ||
+		len(loaded.Replacements) != 1 ||
+		len(loaded.FileSnapshots) != 1 ||
+		loaded.FileSnapshots[0]["/tmp/source.go"].Path != "/tmp/source.go" {
+		t.Fatalf("child state = %#v", loaded)
+	}
+	metadata := make(map[string]string)
+	for _, entry := range loaded.Metadata {
+		metadata[entry.Key] = entry.Value
+	}
+	if metadata["parent_session_id"] != "branch-source" ||
+		metadata["branch_point"] != "2" ||
+		metadata["fork_operation_id"] != "operation-1" {
+		t.Fatalf("child metadata = %#v", metadata)
+	}
+}
+
+func TestBranchWithStateNeverClobbersExistingChild(t *testing.T) {
+	dir := t.TempDir()
+	source := NewRecorder("branch-no-clobber-source", dir)
+	if err := source.RecordMessages([]*schema.Message{{
+		Role: schema.User, Content: "source",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Close(); err != nil {
+		t.Fatal(err)
+	}
+	target := NewRecorder("branch-no-clobber-child", dir)
+	if err := target.RecordMessages([]*schema.Message{{
+		Role: schema.User, Content: "existing",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := target.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(target.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := source.Branch(target.SessionID, 1); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("branch error = %v, want target-exists error", err)
+	}
+	after, err := os.ReadFile(target.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatal("branch replaced an existing child transcript")
+	}
+}
+
+func TestBranchWithStateFailureBoundaries(t *testing.T) {
+	t.Run("before commit", func(t *testing.T) {
+		dir := t.TempDir()
+		source := NewRecorder("branch-sync-source", dir)
+		if err := source.RecordMessages([]*schema.Message{{
+			Role: schema.User, Content: "source",
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := source.Close(); err != nil {
+			t.Fatal(err)
+		}
+		source.syncFile = func(*os.File) error {
+			return errors.New("injected fork sync failure")
+		}
+		_, err := source.Branch("branch-sync-child", 1)
+		if err == nil || IsDurabilityUncertain(err) {
+			t.Fatalf("pre-commit error = %v", err)
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, "branch-sync-child.jsonl")); !os.IsNotExist(statErr) {
+			t.Fatalf("pre-commit failure exposed child: %v", statErr)
+		}
+	})
+
+	t.Run("after commit", func(t *testing.T) {
+		dir := t.TempDir()
+		source := NewRecorder("branch-dir-source", dir)
+		if err := source.RecordMessages([]*schema.Message{{
+			Role: schema.User, Content: "source",
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := source.Close(); err != nil {
+			t.Fatal(err)
+		}
+		source.syncDir = func(string) error {
+			return errors.New("injected fork directory sync failure")
+		}
+		_, err := source.Branch("branch-dir-child", 1)
+		if !IsDurabilityUncertain(err) {
+			t.Fatalf("post-commit error = %v, want durability uncertainty", err)
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, "branch-dir-child.jsonl")); statErr != nil {
+			t.Fatalf("post-commit target is not inspectable: %v", statErr)
+		}
+	})
+}
+
 func TestRecorderReplaceRewritesTranscript(t *testing.T) {
 	dir := t.TempDir()
 	rec := NewRecorder("session-2", filepath.Join(dir, "sessions"))

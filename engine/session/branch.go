@@ -31,6 +31,17 @@ type BranchOptions struct {
 	Dir string
 	// ProjectDir is the project directory for session storage path resolution.
 	ProjectDir string
+	// BranchName is the durable user-facing name for the child.
+	BranchName string
+	// OperationID makes a retried fork resolve to the same child.
+	OperationID string
+	// Metadata is the source execution-context snapshot to adapt for the child.
+	Metadata *SessionMetadataFull
+	// PlanFileIdentity is the child-owned Plan file capability. It must not
+	// reuse the source session's path.
+	PlanFileIdentity string
+	// Clock supplies deterministic child timestamps.
+	Clock func() time.Time
 }
 
 // BranchResult contains the results of a successful branch operation.
@@ -43,6 +54,12 @@ type BranchResult struct {
 	MessagesCopied int
 	// TranscriptPath is the file path of the new session's transcript.
 	TranscriptPath string
+	// BranchName is the durable user-facing child name.
+	BranchName string
+	// OperationID identifies the idempotent fork request.
+	OperationID string
+	// Reused reports that a prior commit for the same operation was returned.
+	Reused bool
 }
 
 // BranchSession creates a new session branching from an existing session at a
@@ -87,17 +104,214 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 		return nil, fmt.Errorf("stat source session: %w", err)
 	}
 
-	newRec, err := sourceRec.Branch(newID, opts.MessageIndex)
+	loaded, err := sourceRec.LoadFull()
 	if err != nil {
+		return nil, fmt.Errorf("load source session: %w", err)
+	}
+	copyCount := opts.MessageIndex
+	if copyCount > len(loaded.Messages) {
+		copyCount = len(loaded.Messages)
+	}
+	if copyCount <= 0 {
+		return nil, errors.New("no messages to branch from")
+	}
+
+	now := time.Now().UTC()
+	if opts.Clock != nil {
+		now = opts.Clock().UTC()
+	}
+	childMetadata := childForkMetadata(
+		opts.Metadata,
+		ReadSessionMetadataFull(loaded),
+		opts,
+		newID,
+		copyCount,
+		now,
+	)
+	fullMetadata, err := json.Marshal(childMetadata)
+	if err != nil {
+		return nil, fmt.Errorf("marshal child session metadata: %w", err)
+	}
+	additionalMetadata := []transcript.MetadataEntry{
+		{Key: "branch_name", Value: opts.BranchName, Timestamp: now},
+		{Key: "branch_source_turn", Value: fmt.Sprintf("%d", copyCount), Timestamp: now},
+		{Key: "forked", Value: "true", Timestamp: now},
+		{Key: "fork_operation_id", Value: opts.OperationID, Timestamp: now},
+		{Key: "session_metadata_full", Value: string(fullMetadata), Timestamp: now},
+	}
+
+	targetRec := transcript.NewRecorder(newID, dir)
+	if result, ok, existingErr := existingForkResult(
+		targetRec,
+		opts.SourceSessionID,
+		opts.BranchName,
+		opts.OperationID,
+	); existingErr != nil {
+		return nil, existingErr
+	} else if ok {
+		return result, nil
+	}
+
+	newRec, err := sourceRec.BranchWithState(
+		newID,
+		copyCount,
+		transcript.BranchState{
+			Replacements:  loaded.Replacements,
+			FileSnapshots: loaded.FileSnapshots,
+			Metadata:      additionalMetadata,
+		},
+	)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) && opts.OperationID != "" {
+			if result, ok, existingErr := existingForkResult(
+				targetRec,
+				opts.SourceSessionID,
+				opts.BranchName,
+				opts.OperationID,
+			); existingErr != nil {
+				return nil, existingErr
+			} else if ok {
+				return result, nil
+			}
+		}
 		return nil, fmt.Errorf("branch transcript: %w", err)
 	}
 
 	return &BranchResult{
 		NewSessionID:    newID,
 		ParentSessionID: opts.SourceSessionID,
-		MessagesCopied:  opts.MessageIndex,
+		MessagesCopied:  copyCount,
 		TranscriptPath:  newRec.Path(),
+		BranchName:      opts.BranchName,
+		OperationID:     opts.OperationID,
 	}, nil
+}
+
+func childForkMetadata(
+	explicit *SessionMetadataFull,
+	persisted *SessionMetadataFull,
+	opts BranchOptions,
+	newID string,
+	messageCount int,
+	now time.Time,
+) *SessionMetadataFull {
+	source := explicit
+	if source == nil {
+		source = persisted
+	}
+	child := &SessionMetadataFull{}
+	if source != nil {
+		*child = *source
+		child.AdditionalDirs = append([]string(nil), source.AdditionalDirs...)
+		if source.PlanState != nil {
+			planState := *source.PlanState
+			child.PlanState = &planState
+		}
+	}
+	sourceThreadID := child.ThreadID
+	sourceAgentID := child.AgentID
+	child.SessionID = newID
+	child.ParentSessionID = opts.SourceSessionID
+	child.ParentThreadID = firstNonEmpty(sourceThreadID, opts.SourceSessionID)
+	child.ParentAgentID = sourceAgentID
+	child.BranchPoint = messageCount
+	child.ThreadID = newID
+	child.AgentID = ""
+	child.AgentName = ""
+	child.AgentRole = ""
+	child.Status = "idle"
+	child.WorktreePath = ""
+	child.WorktreeBranch = ""
+	child.AgentIDs = nil
+	child.PendingRequestIDs = nil
+	child.RuntimeRevision = 0
+	if child.PlanState != nil {
+		child.PlanState.PlanFileIdentity = opts.PlanFileIdentity
+		if child.PlanState.PlanFileIdentity == "" &&
+			source != nil &&
+			source.PlanState != nil &&
+			source.PlanState.PlanFileIdentity != "" {
+			child.PlanState.PlanFileIdentity = filepath.Join(
+				filepath.Dir(source.PlanState.PlanFileIdentity),
+				newID+".md",
+			)
+		}
+		if child.PlanState.Phase == "awaiting_approval" {
+			child.PlanState.Phase = "active"
+			child.PlanState.ApprovalRequestID = ""
+			if child.PlanState.Revision < ^uint64(0) {
+				child.PlanState.Revision++
+			}
+		}
+	}
+	child.CreatedAt = now
+	child.UpdatedAt = now
+	child.MessageCount = messageCount
+	if source != nil &&
+		(source.MessageCount == 0 || messageCount >= source.MessageCount) {
+		child.TokenUsage = source.TokenUsage
+	} else {
+		child.TokenUsage = 0
+	}
+	child.IsLeaf = true
+	return child
+}
+
+func existingForkResult(
+	recorder *transcript.Recorder,
+	parentSessionID string,
+	branchName string,
+	operationID string,
+) (*BranchResult, bool, error) {
+	info, err := os.Lstat(recorder.Path())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("inspect fork target: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, false, fmt.Errorf(
+			"fork target is not a regular file: %s",
+			recorder.Path(),
+		)
+	}
+	if operationID == "" {
+		return nil, false, fmt.Errorf("fork target already exists: %s", recorder.Path())
+	}
+	loaded, err := recorder.LoadFull()
+	if err != nil {
+		return nil, false, fmt.Errorf("load existing fork target: %w", err)
+	}
+	metadata := make(map[string]string)
+	for _, entry := range loaded.Metadata {
+		metadata[entry.Key] = entry.Value
+	}
+	if metadata["fork_operation_id"] != operationID ||
+		metadata["parent_session_id"] != parentSessionID {
+		return nil, false, fmt.Errorf(
+			"fork target %s belongs to another operation",
+			recorder.SessionID,
+		)
+	}
+	return &BranchResult{
+		NewSessionID:    recorder.SessionID,
+		ParentSessionID: parentSessionID,
+		MessagesCopied:  len(loaded.Messages),
+		TranscriptPath:  recorder.Path(),
+		BranchName:      firstNonEmpty(metadata["branch_name"], branchName),
+		OperationID:     operationID,
+		Reused:          true,
+	}, true, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 // ListBranches finds all sessions that were branched from the given parent

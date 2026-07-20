@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/abietic/yhc/engine"
 )
 
 // --- Streaming Response Support ---
@@ -563,33 +566,86 @@ func (a *Agent) UnstableForkSession(ctx context.Context, p acpsdk.UnstableForkSe
 		return acpsdk.UnstableForkSessionResponse{}, fmt.Errorf("source session not found: %s", sourceID)
 	}
 
-	// Create new session
-	cwd := p.Cwd
-	if cwd == "" {
-		cwd = sourceSess.CWD
+	if p.Cwd != "" &&
+		canonicalACPSessionDirectory(p.Cwd) !=
+			canonicalACPSessionDirectory(sourceSess.CWD) {
+		return acpsdk.UnstableForkSessionResponse{}, fmt.Errorf(
+			"fork cwd %s does not match source cwd %s",
+			p.Cwd,
+			sourceSess.CWD,
+		)
 	}
 
-	newResp, err := a.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: cwd})
+	forkCtx, cancel := context.WithCancel(ctx)
+	if !sourceSess.beginPrompt(cancel) {
+		cancel()
+		return acpsdk.UnstableForkSessionResponse{}, fmt.Errorf(
+			"source session %s is closed or busy",
+			sourceID,
+		)
+	}
+	defer sourceSess.endPrompt()
+	defer cancel()
+
+	created, err := sourceSess.Engine.SessionService().CreateFork(
+		forkCtx,
+		engine.SessionForkRequest{},
+	)
 	if err != nil {
-		return acpsdk.UnstableForkSessionResponse{}, fmt.Errorf("failed to create forked session: %w", err)
+		return acpsdk.UnstableForkSessionResponse{}, fmt.Errorf(
+			"failed to commit forked session: %w",
+			err,
+		)
 	}
-
-	// Copy messages from source to new session
+	childID := acpsdk.SessionId(created.Branch.NewSessionID)
+	restore := a.restoreForkEngineFn
+	if restore == nil {
+		restore = a.restoreEngineForSession
+	}
+	childEngine, resumed, err := restore(
+		context.WithoutCancel(forkCtx),
+		childID,
+		created.Info.CWD,
+	)
+	if err != nil {
+		rollbackErr := sourceSess.Engine.SessionService().DiscardFork(created)
+		if rollbackErr != nil {
+			return acpsdk.UnstableForkSessionResponse{}, errors.Join(
+				fmt.Errorf("failed to restore committed fork: %w", err),
+				fmt.Errorf("fork rollback failed: %w", rollbackErr),
+			)
+		}
+		return acpsdk.UnstableForkSessionResponse{}, fmt.Errorf(
+			"failed to restore committed fork: %w",
+			err,
+		)
+	}
+	childSession := newSession(childID, childEngine, childEngine.GetCWD())
 	a.mu.Lock()
-	newSess, ok := a.sessions[newResp.SessionId]
+	a.sessions[childID] = childSession
 	a.mu.Unlock()
-	if !ok {
-		return acpsdk.UnstableForkSessionResponse{}, fmt.Errorf("failed to find newly created session")
-	}
-
-	sourceMessages := sourceSess.Engine.GetMessages()
-	if len(sourceMessages) > 0 {
-		newSess.Engine.SetResumedMessages(sourceMessages)
-	}
+	a.startSessionHookRuntime(childSession)
+	a.notifyRestoredSession(
+		context.WithoutCancel(forkCtx),
+		childID,
+		childEngine.PlanState(),
+		resumed.Warnings,
+	)
 
 	return acpsdk.UnstableForkSessionResponse{
-		SessionId: newResp.SessionId,
+		SessionId: childID,
 	}, nil
+}
+
+func canonicalACPSessionDirectory(value string) string {
+	absolute, err := filepath.Abs(value)
+	if err != nil {
+		return filepath.Clean(value)
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(absolute); resolveErr == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(absolute)
 }
 
 // Compile-time interface check for ExtensionMethodHandler.

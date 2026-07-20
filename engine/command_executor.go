@@ -384,65 +384,21 @@ func (e *QueryEngine) applyCommandAction(
 		if err != nil {
 			return nil, "", err
 		}
-		sourceSessionID := e.SessionID()
-		transcriptDir := e.GetTranscriptDir()
-		e.mu.Lock()
-		messageCount := len(e.messages)
-		e.mu.Unlock()
-		switch {
-		case strings.TrimSpace(sourceSessionID) == "":
-			return nil, "", fmt.Errorf("cannot fork without an active session")
-		case strings.TrimSpace(transcriptDir) == "":
-			return nil, "", fmt.Errorf("cannot fork without a transcript directory")
-		case messageCount == 0:
-			return nil, "", fmt.Errorf("cannot fork an empty conversation")
-		}
-		if branchName == "" {
-			branches, listErr := session.ListBranches(sourceSessionID, transcriptDir)
-			if listErr != nil {
-				return nil, "", fmt.Errorf("list existing branches: %w", listErr)
-			}
-			branchName = fmt.Sprintf("branch-%d", len(branches)+1)
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, "", fmt.Errorf("fork canceled before creation: %w", err)
-		}
-		forked, err := session.BranchSession(session.BranchOptions{
-			SourceSessionID: sourceSessionID,
-			MessageIndex:    messageCount,
-			Dir:             transcriptDir,
-		})
-		if err != nil {
-			return nil, "", fmt.Errorf("create fork: %w", err)
-		}
-		recorder := transcript.NewRecorder(forked.NewSessionID, transcriptDir)
-		if err := recorder.RecordMetadata("branch_name", branchName); err != nil {
-			return nil, "", fmt.Errorf("record fork branch name: %w", err)
-		}
-		if err := recorder.RecordMetadata("branch_source_turn", strconv.Itoa(messageCount)); err != nil {
-			return nil, "", fmt.Errorf("record fork source turn: %w", err)
-		}
-		if err := recorder.RecordMetadata("forked", "true"); err != nil {
-			return nil, "", fmt.Errorf("record fork marker: %w", err)
-		}
-		if err := recorder.Flush(); err != nil {
-			return nil, "", fmt.Errorf("flush fork metadata: %w", err)
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, "", fmt.Errorf("fork canceled before child activation: %w", err)
-		}
-		resumed, err := e.resumeSessionForCommandTurn(
+		resumed, forked, err := e.SessionService().forkAndActivateForTurn(
 			ctx,
-			forked.NewSessionID,
+			SessionForkRequest{
+				BranchName:  branchName,
+				OperationID: turnID,
+			},
 			turnID,
 		)
 		if err != nil {
-			return nil, "", fmt.Errorf("resume forked session: %w", err)
+			return nil, "", err
 		}
 		result.Output = fmt.Sprintf(
 			"Forked from turn %d. Now on branch: %s",
-			messageCount,
-			branchName,
+			forked.Branch.MessagesCopied,
+			forked.Branch.BranchName,
 		)
 		return resumedSessionAttachment(resumed), "", nil
 	case commands.ActionRename:

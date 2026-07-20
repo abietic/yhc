@@ -878,9 +878,28 @@ func truncateRawLine(line string) string {
 // cannot be created. The parent session's parentID is recorded as metadata in
 // the new transcript.
 //
-// This operation is atomic: it writes to a temp file and renames, so a crash
-// during branching cannot leave the new session in a partial state.
+// This operation is atomic: it writes to a same-directory temp file, syncs it,
+// and installs the target without replacing an existing child.
 func (r *Recorder) Branch(newSessionID string, messageCount int) (*Recorder, error) {
+	return r.BranchWithState(newSessionID, messageCount, BranchState{})
+}
+
+// BranchState carries active-context state and additional metadata that must be
+// committed in the same child transcript as the copied message prefix.
+type BranchState struct {
+	Replacements  []Replacement
+	FileSnapshots []map[string]FileState
+	Metadata      []MetadataEntry
+}
+
+// BranchWithState creates one no-clobber child transcript containing the
+// selected messages, active replacement/file state, lineage, and caller
+// metadata. The target name becomes visible only after the temp file is synced.
+func (r *Recorder) BranchWithState(
+	newSessionID string,
+	messageCount int,
+	state BranchState,
+) (*Recorder, error) {
 	if r == nil {
 		return nil, errors.New("cannot branch from nil recorder")
 	}
@@ -918,11 +937,20 @@ func (r *Recorder) Branch(newSessionID string, messageCount int) (*Recorder, err
 		return nil, fmt.Errorf("create directory: %w", err)
 	}
 
-	// Write atomically to prevent partial branch state.
-	tmpPath := newPath + ".tmp"
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	// Write to a unique same-directory temp file. The platform commit helper
+	// installs it without replacing an existing child.
+	f, err := os.CreateTemp(
+		filepath.Dir(newPath),
+		"."+filepath.Base(newPath)+".tmp-*",
+	)
 	if err != nil {
 		return nil, fmt.Errorf("create temp file: %w", err)
+	}
+	tmpPath := f.Name()
+	defer os.Remove(tmpPath) //nolint:errcheck
+	if err := f.Chmod(0o644); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("set temp file mode: %w", err)
 	}
 
 	enc := json.NewEncoder(f)
@@ -941,6 +969,30 @@ func (r *Recorder) Branch(newSessionID string, messageCount int) (*Recorder, err
 			_ = f.Close()
 			_ = os.Remove(tmpPath)
 			return nil, fmt.Errorf("encode message: %w", err)
+		}
+	}
+
+	if len(state.Replacements) > 0 {
+		if err := enc.Encode(recordEntry{
+			Timestamp:    time.Now().UTC(),
+			Kind:         "content-replacement",
+			Replacements: cloneReplacements(state.Replacements),
+		}); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("encode replacements: %w", err)
+		}
+	}
+	for _, snapshot := range state.FileSnapshots {
+		if len(snapshot) == 0 {
+			continue
+		}
+		if err := enc.Encode(recordEntry{
+			Timestamp:  time.Now().UTC(),
+			Kind:       "file-history-snapshot",
+			FileStates: cloneFileStates(snapshot),
+		}); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("encode file snapshot: %w", err)
 		}
 	}
 
@@ -967,20 +1019,55 @@ func (r *Recorder) Branch(newSessionID string, messageCount int) (*Recorder, err
 		_ = os.Remove(tmpPath)
 		return nil, fmt.Errorf("encode branch point metadata: %w", err)
 	}
+	for _, metadata := range state.Metadata {
+		if metadata.Key == "" {
+			continue
+		}
+		timestamp := metadata.Timestamp
+		if timestamp.IsZero() {
+			timestamp = time.Now().UTC()
+		}
+		if err := enc.Encode(recordEntry{
+			Timestamp: timestamp,
+			Kind:      "metadata",
+			MetaKey:   metadata.Key,
+			MetaValue: metadata.Value,
+		}); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("encode fork metadata %s: %w", metadata.Key, err)
+		}
+	}
 
-	// Fsync + rename for atomicity.
-	if err := f.Sync(); err != nil {
+	syncFile := r.syncFile
+	if syncFile == nil {
+		syncFile = func(file *os.File) error { return file.Sync() }
+	}
+	if err := syncFile(f); err != nil {
 		_ = f.Close()
-		_ = os.Remove(tmpPath)
 		return nil, fmt.Errorf("sync: %w", err)
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpPath)
 		return nil, fmt.Errorf("close: %w", err)
 	}
-	if err := os.Rename(tmpPath, newPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return nil, fmt.Errorf("rename: %w", err)
+	committed, err := commitNewTranscriptFile(tmpPath, newPath)
+	if err != nil {
+		if committed {
+			return nil, &DurabilityUncertainError{
+				Operation: "commit fork transcript",
+				Err:       err,
+			}
+		}
+		return nil, fmt.Errorf("commit fork transcript: %w", err)
+	}
+	syncDir := r.syncDir
+	if syncDir == nil {
+		syncDir = syncDirectory
+	}
+	if err := syncDir(filepath.Dir(newPath)); err != nil {
+		return nil, &DurabilityUncertainError{
+			Operation: "sync fork transcript directory",
+			Err:       err,
+		}
 	}
 
 	return newRec, nil

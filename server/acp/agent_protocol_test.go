@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -735,6 +737,7 @@ func TestExtensionHandler_SessionStatusNonExistent(t *testing.T) {
 // --- Fork Session Tests ---
 
 func TestForkSession(t *testing.T) {
+	cwd := t.TempDir()
 	mockModel := &mockChatModel{
 		responses: []*schema.Message{
 			{Role: schema.Assistant, Content: "original response"},
@@ -743,7 +746,7 @@ func TestForkSession(t *testing.T) {
 	}
 
 	agent, err := NewAgent(Config{
-		CWD:          t.TempDir(),
+		CWD:          cwd,
 		ProviderFlag: "mock",
 		ModelFlag:    "mock-model",
 		APIKeyFlag:   "mock-key",
@@ -760,7 +763,7 @@ func TestForkSession(t *testing.T) {
 	defer cancel()
 
 	// Create original session
-	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: cwd, McpServers: []acpsdk.McpServer{}})
 	if err != nil {
 		t.Fatal(err)
 		return
@@ -775,11 +778,23 @@ func TestForkSession(t *testing.T) {
 		t.Fatalf("Prompt: %v", err)
 		return
 	}
+	if _, err := agent.UnstableForkSession(ctx, acpsdk.UnstableForkSessionRequest{
+		SessionId: sessResp.SessionId,
+		Cwd:       t.TempDir(),
+	}); err == nil {
+		t.Fatal("fork accepted a working directory different from the source")
+	}
+	agent.mu.Lock()
+	sessionCount := len(agent.sessions)
+	agent.mu.Unlock()
+	if sessionCount != 1 {
+		t.Fatalf("rejected fork registered %d ACP sessions", sessionCount)
+	}
 
 	// Fork the session
 	forkResp, err := agent.UnstableForkSession(ctx, acpsdk.UnstableForkSessionRequest{
 		SessionId: sessResp.SessionId,
-		Cwd:       t.TempDir(),
+		Cwd:       cwd,
 	})
 	if err != nil {
 		t.Fatalf("UnstableForkSession: %v", err)
@@ -804,6 +819,48 @@ func TestForkSession(t *testing.T) {
 	msgs := forkedSess.Engine.GetMessages()
 	if len(msgs) == 0 {
 		t.Fatal("forked session should have messages from original")
+	}
+	agent.mu.Lock()
+	sourceSess := agent.sessions[sessResp.SessionId]
+	agent.mu.Unlock()
+	if sourceSess.Engine.SessionID() != string(sessResp.SessionId) {
+		t.Fatalf(
+			"fork changed source ACP identity to %q",
+			sourceSess.Engine.SessionID(),
+		)
+	}
+	childRecorder := transcript.NewRecorder(
+		string(forkResp.SessionId),
+		filepath.Join(cwd, ".eino-agent", "transcripts"),
+	)
+	child, err := childRecorder.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := session.ReadSessionMetadataFull(child)
+	if metadata == nil ||
+		metadata.ParentSessionID != string(sessResp.SessionId) ||
+		metadata.SessionID != string(forkResp.SessionId) ||
+		metadata.ThreadID != string(forkResp.SessionId) {
+		t.Fatalf("forked ACP metadata = %#v", metadata)
+	}
+	var operationID string
+	for _, entry := range child.Metadata {
+		if entry.Key == "fork_operation_id" {
+			operationID = entry.Value
+		}
+	}
+	if operationID == "" {
+		t.Fatal("forked ACP transcript has no operation identity")
+	}
+	restarted, err := session.ResumeSession(ctx, session.ResumeOptions{
+		SessionID:        string(forkResp.SessionId),
+		SessionDir:       filepath.Join(cwd, ".eino-agent", "transcripts"),
+		ProjectDir:       cwd,
+		ValidateMessages: true,
+	})
+	if err != nil || len(restarted.Messages) != len(msgs) {
+		t.Fatalf("restart forked ACP session = %#v, err=%v", restarted, err)
 	}
 }
 
@@ -830,6 +887,65 @@ func TestForkSession_NonExistentSource(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when forking non-existent session")
 		return
+	}
+}
+
+func TestForkSessionRestoreFailureCompensatesDurableChild(t *testing.T) {
+	cwd := t.TempDir()
+	agent, err := NewAgent(Config{
+		CWD:          cwd,
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(agent.Close)
+	agent.mockModel = &mockChatModel{responses: []*schema.Message{{
+		Role: schema.Assistant, Content: "answer",
+	}}}
+	ctx := t.Context()
+	source, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: source.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("question")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	agent.restoreForkEngineFn = func(
+		context.Context,
+		acpsdk.SessionId,
+		string,
+	) (*engine.QueryEngine, *session.ResumedSession, error) {
+		return nil, nil, fmt.Errorf("injected fork restore failure")
+	}
+
+	if _, err := agent.UnstableForkSession(ctx, acpsdk.UnstableForkSessionRequest{
+		SessionId: source.SessionId,
+		Cwd:       cwd,
+	}); err == nil || !strings.Contains(err.Error(), "injected fork restore failure") {
+		t.Fatalf("fork restore error = %v", err)
+	}
+	agent.mu.Lock()
+	sessionCount := len(agent.sessions)
+	agent.mu.Unlock()
+	if sessionCount != 1 {
+		t.Fatalf("failed fork registered %d ACP sessions", sessionCount)
+	}
+	transcripts, err := filepath.Glob(
+		filepath.Join(cwd, ".eino-agent", "transcripts", "*.jsonl"),
+	)
+	if err != nil || len(transcripts) != 1 {
+		t.Fatalf("failed fork transcripts = %#v, err=%v", transcripts, err)
+	}
+	if filepath.Base(transcripts[0]) != string(source.SessionId)+".jsonl" {
+		t.Fatalf("failed fork retained unexpected transcript %q", transcripts[0])
 	}
 }
 

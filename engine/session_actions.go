@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/abietic/yhc/engine/session"
-	"github.com/abietic/yhc/engine/transcript"
 )
 
 // ResumeSessionInfo resumes a row selected by the paginated picker. The M6.3
@@ -23,46 +22,23 @@ func (e *QueryEngine) ResumeSessionInfo(ctx context.Context, info session.Sessio
 // ForkSessionInfo branches the complete selected transcript and resumes the
 // new branch. It does not mutate the selected source session.
 func (e *QueryEngine) ForkSessionInfo(ctx context.Context, info session.SessionInfo) (*session.ResumedSession, *session.BranchResult, error) {
-	loaded, err := session.InspectFull(info)
-	if err != nil {
-		return nil, nil, fmt.Errorf("inspect fork source: %w", err)
-	}
-	if len(loaded.Messages) == 0 {
-		return nil, nil, fmt.Errorf("cannot fork an empty session")
-	}
-	sourceDir := info.TranscriptDir
-	if sourceDir == "" {
-		sourceDir = filepath.Dir(info.TranscriptPath)
-	}
-	result, err := session.BranchSession(session.BranchOptions{
-		SourceSessionID: info.SessionID,
-		MessageIndex:    len(loaded.Messages),
-		Dir:             sourceDir,
-	})
-	if err != nil {
-		return nil, nil, err
-	}
 	now := time.Now()
-	if e != nil && e.config.Clock != nil {
-		now = e.config.Clock()
+	if e != nil {
+		e.mu.Lock()
+		if e.config.Clock != nil {
+			now = e.config.Clock()
+		}
+		e.mu.Unlock()
 	}
 	branchName := "fork-" + now.UTC().Format("20060102-150405")
-	recorder := transcript.NewRecorder(result.NewSessionID, sourceDir)
-	_ = recorder.RecordMetadata("branch_name", branchName)
-	_ = recorder.RecordMetadata("forked", "true")
-	_ = recorder.Flush()
-	_ = recorder.Close()
-	child := info
-	child.SessionID = result.NewSessionID
-	child.ParentSessionID = info.SessionID
-	child.BranchName = branchName
-	child.TranscriptDir = sourceDir
-	child.TranscriptPath = result.TranscriptPath
-	resumed, err := e.ResumeSessionInfo(ctx, child)
+	resumed, created, err := e.SessionService().ForkInfo(ctx, info, branchName)
 	if err != nil {
-		return nil, result, err
+		if created == nil {
+			return nil, nil, err
+		}
+		return nil, created.Branch, err
 	}
-	return resumed, result, nil
+	return resumed, created.Branch, nil
 }
 
 func canonicalSessionDirectory(value string) string {

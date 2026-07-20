@@ -6,18 +6,37 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/cloudwego/eino/schema"
+	"github.com/google/uuid"
+
+	"github.com/abietic/yhc/engine/auth"
+	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
+	"github.com/abietic/yhc/tools"
 )
 
 // SessionService is the engine-owned facade for session discovery, resume,
-// rename, and export. Entrypoints may project these outcomes, but they must not
-// implement a second storage or live-state mutation path.
+// fork, rename, and export. Entrypoints may project these outcomes, but they
+// must not implement a second storage or live-state mutation path.
 type SessionService struct {
 	engine *QueryEngine
+
+	forkMu           sync.Mutex
+	forkActivationMu sync.Mutex
+	forkResults      map[string]*SessionForkResult
+	branchFn         func(session.BranchOptions) (*session.BranchResult, error)
+	activateForkFn   func(
+		context.Context,
+		session.ResumeOptions,
+		string,
+	) (*session.ResumedSession, error)
+	removeFn func(string) error
 }
 
 type sessionServiceSnapshot struct {
@@ -41,6 +60,21 @@ type SessionExportResult struct {
 	SessionID    string
 	Path         string
 	MessageCount int
+}
+
+// SessionForkRequest selects one durable source and idempotent fork operation.
+// A nil Source targets the engine's active session.
+type SessionForkRequest struct {
+	Source      *session.SessionInfo
+	BranchName  string
+	OperationID string
+}
+
+// SessionForkResult identifies one fully committed child transcript.
+type SessionForkResult struct {
+	Branch      *session.BranchResult
+	Info        session.SessionInfo
+	OperationID string
 }
 
 // SessionService returns the session facade owned by this QueryEngine.
@@ -246,6 +280,327 @@ func (s *SessionService) resolveSessionInfo(
 		return info, nil
 	}
 	return session.SessionInfo{}, fmt.Errorf("session %q was not found", sessionID)
+}
+
+// CreateFork commits one complete child transcript without activating it.
+// The source transcript and live engine state are never mutated.
+func (s *SessionService) CreateFork(
+	ctx context.Context,
+	request SessionForkRequest,
+) (*SessionForkResult, error) {
+	if s == nil || s.engine == nil {
+		return nil, errors.New("session service is unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("create fork: %w", err)
+	}
+	operationID := strings.TrimSpace(request.OperationID)
+	if operationID == "" {
+		operationID = uuid.NewString()
+	}
+
+	s.forkMu.Lock()
+	defer s.forkMu.Unlock()
+
+	if cached := s.forkResults[operationID]; cached != nil {
+		return cached, nil
+	}
+	source, sourceMetadata, liveMessageCount, err := s.forkSource(request.Source)
+	if err != nil {
+		return nil, err
+	}
+	loaded, err := session.InspectFull(source)
+	if err != nil {
+		return nil, fmt.Errorf("inspect fork source: %w", err)
+	}
+	if len(loaded.Messages) == 0 {
+		return nil, errors.New("cannot fork an empty session")
+	}
+	if liveMessageCount >= 0 && liveMessageCount != len(loaded.Messages) {
+		return nil, fmt.Errorf(
+			"active session is not at a durable fork boundary: live=%d persisted=%d",
+			liveMessageCount,
+			len(loaded.Messages),
+		)
+	}
+	if sourceMetadata == nil {
+		sourceMetadata = session.ReadSessionMetadataFull(loaded)
+	}
+	sourceDir := source.TranscriptDir
+	if sourceDir == "" {
+		sourceDir = filepath.Dir(source.TranscriptPath)
+	}
+	branchName := strings.TrimSpace(request.BranchName)
+	if branchName == "" {
+		branches, listErr := session.ListBranches(source.SessionID, sourceDir)
+		if listErr != nil {
+			return nil, fmt.Errorf("list existing forks: %w", listErr)
+		}
+		branchName = fmt.Sprintf("branch-%d", len(branches)+1)
+	}
+	newSessionID := uuid.NewSHA1(
+		uuid.NameSpaceOID,
+		[]byte(source.StableKey()+"\x00"+operationID),
+	).String()
+	branchFn := s.branchFn
+	if branchFn == nil {
+		branchFn = session.BranchSession
+	}
+	snapshot := s.snapshot()
+	branch, err := branchFn(session.BranchOptions{
+		SourceSessionID:  source.SessionID,
+		MessageIndex:     len(loaded.Messages),
+		NewSessionID:     newSessionID,
+		Dir:              sourceDir,
+		ProjectDir:       source.CWD,
+		BranchName:       branchName,
+		OperationID:      operationID,
+		Metadata:         sourceMetadata,
+		PlanFileIdentity: tools.GetPlanFilePath(newSessionID, ""),
+		Clock:            snapshot.clock,
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := &SessionForkResult{
+		Branch: branch,
+		Info: session.SessionInfo{
+			SessionID:       branch.NewSessionID,
+			CWD:             source.CWD,
+			TranscriptDir:   sourceDir,
+			TranscriptPath:  branch.TranscriptPath,
+			ParentSessionID: source.SessionID,
+			ParentThreadID:  firstSessionValue(source.ThreadID, source.SessionID),
+			ParentAgentID:   source.AgentID,
+			BranchName:      branch.BranchName,
+			ThreadID:        branch.NewSessionID,
+			Model:           source.Model,
+			Provider:        source.Provider,
+		},
+		OperationID: operationID,
+	}
+	if s.forkResults == nil {
+		s.forkResults = make(map[string]*SessionForkResult)
+	}
+	s.forkResults[operationID] = result
+	return result, nil
+}
+
+func (s *SessionService) forkSource(
+	selected *session.SessionInfo,
+) (session.SessionInfo, *session.SessionMetadataFull, int, error) {
+	if selected != nil {
+		info := *selected
+		if strings.TrimSpace(info.SessionID) == "" {
+			return session.SessionInfo{}, nil, -1, errors.New("fork source session ID is required")
+		}
+		if info.TranscriptDir == "" && info.TranscriptPath != "" {
+			info.TranscriptDir = filepath.Dir(info.TranscriptPath)
+		}
+		return info, nil, -1, nil
+	}
+
+	e := s.engine
+	e.planMu.Lock()
+	planState := e.planState
+	e.mu.Lock()
+	if e.transcript == nil || strings.TrimSpace(e.config.SessionID) == "" {
+		e.mu.Unlock()
+		e.planMu.Unlock()
+		return session.SessionInfo{}, nil, -1, errors.New("active session has no transcript recorder")
+	}
+	recorder := e.transcript
+	messages := append([]*schema.Message(nil), e.messages...)
+	if len(messages) == 0 {
+		e.mu.Unlock()
+		e.planMu.Unlock()
+		return session.SessionInfo{}, nil, -1, errors.New("cannot fork an empty conversation")
+	}
+	kernelSelectionErr := e.queryKernelSelection.err
+	metadata := &session.SessionMetadataFull{
+		SessionID:          e.config.SessionID,
+		ParentSessionID:    e.config.ParentSessionID,
+		ParentThreadID:     e.config.ParentThreadID,
+		ParentAgentID:      e.config.ParentAgentID,
+		Model:              e.config.Model,
+		Provider:           auth.DetectProvider(e.config.Model),
+		ThreadID:           e.config.ThreadID,
+		AgentID:            e.config.AgentID,
+		Status:             e.sessionStatus,
+		PermissionMode:     string(e.config.PermissionMode),
+		QueryKernelVersion: e.queryKernelSelection.version,
+		QueryKernelCanaryStage: string(
+			e.queryKernelSelection.canaryStage,
+		),
+		QueryKernelIncompatibility: e.queryKernelSelection.incompatibility,
+		PlanState:                  persistedPlanState(planState),
+		WorktreePath:               e.config.WorktreePath,
+		WorktreeBranch:             e.config.WorktreeBranch,
+		AdditionalDirs:             append([]string(nil), e.config.AdditionalDirs...),
+		CreatedAt:                  e.sessionStartedAt,
+		UpdatedAt:                  e.config.Clock().UTC(),
+		MessageCount:               len(messages),
+		TokenUsage:                 compact.EstimateTokenCount(messages),
+		IsLeaf:                     true,
+		GitBranch:                  e.sessionGitBranch,
+		CWD:                        e.config.CWD,
+	}
+	info := session.SessionInfo{
+		SessionID:      e.config.SessionID,
+		CWD:            e.config.CWD,
+		TranscriptDir:  e.config.TranscriptDir,
+		TranscriptPath: e.transcript.Path(),
+		ThreadID:       e.config.ThreadID,
+		AgentID:        e.config.AgentID,
+		Model:          e.config.Model,
+		Provider:       metadata.Provider,
+	}
+	e.mu.Unlock()
+	e.planMu.Unlock()
+	if kernelSelectionErr != nil {
+		return session.SessionInfo{}, nil, -1, fmt.Errorf(
+			"fork session with invalid query kernel selection: %w",
+			kernelSelectionErr,
+		)
+	}
+	if err := recorder.Flush(); err != nil {
+		return session.SessionInfo{}, nil, -1, fmt.Errorf("flush fork source: %w", err)
+	}
+	return info, metadata, len(messages), nil
+}
+
+func (s *SessionService) forkAndActivateForTurn(
+	ctx context.Context,
+	request SessionForkRequest,
+	turnID string,
+) (*session.ResumedSession, *SessionForkResult, error) {
+	if s == nil || s.engine == nil {
+		return nil, nil, errors.New("session service is unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.forkActivationMu.Lock()
+	defer s.forkActivationMu.Unlock()
+	created, err := s.CreateFork(ctx, request)
+	if err != nil {
+		return nil, nil, err
+	}
+	sourceDir := created.Info.TranscriptDir
+	if sourceDir == "" {
+		sourceDir = filepath.Dir(created.Info.TranscriptPath)
+	}
+	resume := s.activateForkFn
+	if resume == nil {
+		resume = s.resumeWithOptionsForTurn
+	}
+	resumed, err := resume(
+		context.WithoutCancel(ctx),
+		session.ResumeOptions{
+			SessionID:        created.Info.SessionID,
+			SessionDir:       sourceDir,
+			ProjectDir:       created.Info.CWD,
+			ValidateMessages: true,
+		},
+		turnID,
+	)
+	if err == nil {
+		return resumed, created, nil
+	}
+	if rollbackErr := s.DiscardFork(created); rollbackErr != nil {
+		return nil, created, errors.Join(
+			fmt.Errorf("activate committed fork: %w", err),
+			fmt.Errorf("fork rollback failed: %w", rollbackErr),
+		)
+	}
+	return nil, created, fmt.Errorf("activate committed fork: %w", err)
+}
+
+// ForkInfo commits and activates a child of one selected session row.
+func (s *SessionService) ForkInfo(
+	ctx context.Context,
+	info session.SessionInfo,
+	branchName string,
+) (*session.ResumedSession, *SessionForkResult, error) {
+	return s.forkAndActivateForTurn(ctx, SessionForkRequest{
+		Source:     &info,
+		BranchName: branchName,
+	}, "")
+}
+
+// DiscardFork compensates a committed child that was never externally
+// activated. It validates the operation marker before removing the transcript.
+func (s *SessionService) DiscardFork(created *SessionForkResult) error {
+	if created == nil || created.Branch == nil {
+		return nil
+	}
+	info, err := os.Lstat(created.Branch.TranscriptPath)
+	if err != nil {
+		return fmt.Errorf("inspect fork before rollback: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("refusing to remove a fork target that is not a regular file")
+	}
+	loaded, err := transcript.NewRecorder(
+		created.Branch.NewSessionID,
+		filepath.Dir(created.Branch.TranscriptPath),
+	).LoadFull()
+	if err != nil {
+		return fmt.Errorf("load fork before rollback: %w", err)
+	}
+	operationID := ""
+	parentSessionID := ""
+	for _, metadata := range loaded.Metadata {
+		switch metadata.Key {
+		case "fork_operation_id":
+			operationID = metadata.Value
+		case "parent_session_id":
+			parentSessionID = metadata.Value
+		}
+	}
+	expectedParentID := firstSessionValue(
+		created.Info.ParentSessionID,
+		created.Branch.ParentSessionID,
+	)
+	fullMetadata := session.ReadSessionMetadataFull(loaded)
+	if operationID == "" || operationID != created.OperationID {
+		return errors.New("refusing to remove fork without the matching operation marker")
+	}
+	if expectedParentID == "" ||
+		parentSessionID != expectedParentID ||
+		fullMetadata == nil ||
+		fullMetadata.SessionID != created.Branch.NewSessionID ||
+		fullMetadata.ParentSessionID != expectedParentID {
+		return errors.New("refusing to remove fork without matching child lineage")
+	}
+	removeFn := s.removeFn
+	if removeFn == nil {
+		removeFn = os.Remove
+	}
+	if err := removeFn(created.Branch.TranscriptPath); err != nil {
+		return err
+	}
+	s.forkMu.Lock()
+	for key, result := range s.forkResults {
+		if result == created {
+			delete(s.forkResults, key)
+		}
+	}
+	s.forkMu.Unlock()
+	if runtime.GOOS != "windows" {
+		directory, openErr := os.Open(filepath.Dir(created.Branch.TranscriptPath))
+		if openErr != nil {
+			return fmt.Errorf("fork removed but rollback durability is uncertain: %w", openErr)
+		}
+		defer directory.Close() //nolint:errcheck
+		if syncErr := directory.Sync(); syncErr != nil {
+			return fmt.Errorf("fork removed but rollback durability is uncertain: %w", syncErr)
+		}
+	}
+	return nil
 }
 
 // Rename appends a durable custom-title metadata record. An empty session ID

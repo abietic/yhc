@@ -301,6 +301,41 @@ func TestResumePickerForkModeAndMetadataRendering(t *testing.T) {
 	}
 }
 
+func TestResumePickerForkFailureKeepsSourceAndPickerActive(t *testing.T) {
+	dir := t.TempDir()
+	transcriptDir := filepath.Join(dir, "transcripts")
+	writePickerSession(t, transcriptDir, "parent", "fork source", time.Now())
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID: "current", TranscriptDir: transcriptDir, CWD: dir,
+	})
+	t.Cleanup(eng.Close)
+	app := New(Config{Engine: eng})
+	app.Update(app.openResumeSelector()().(resumeSessionsLoadedMsg))
+	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlF})
+	if err := os.Remove(filepath.Join(transcriptDir, "parent.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+
+	action := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	finished := action().(resumeSessionActionFinishedMsg)
+	if finished.err == nil || finished.forkedID != "" {
+		t.Fatalf("failed fork action = %#v", finished)
+	}
+	app.Update(finished)
+	if eng.SessionID() != "current" ||
+		!app.hasDialog(StateResume) ||
+		!app.resume.visible ||
+		app.resume.err == "" {
+		t.Fatalf(
+			"failed fork state = session %q dialog %v visible %v err %q",
+			eng.SessionID(),
+			app.hasDialog(StateResume),
+			app.resume.visible,
+			app.resume.err,
+		)
+	}
+}
+
 func writePickerSession(t *testing.T, dir, id, prompt string, modified time.Time) {
 	t.Helper()
 	recorder := transcript.NewRecorder(id, dir)

@@ -739,6 +739,7 @@ func TestACPResumeSlashRejectsIdentityChangeBeforeMutation(t *testing.T) {
 		"/resume " + oldSessionID,
 		"/sessions resume " + oldSessionID,
 		"/sessions list",
+		"/fork acp-child",
 	} {
 		events, _ := eng.SubmitMessage(context.Background(), input)
 		var commandResult *engine.CommandResultEvent
@@ -753,10 +754,10 @@ func TestACPResumeSlashRejectsIdentityChangeBeforeMutation(t *testing.T) {
 		}
 	}
 	if eng.SessionID() != "session-acp-new" {
-		t.Fatalf("ACP slash resume mutated identity to %q", eng.SessionID())
+		t.Fatalf("ACP slash identity command mutated identity to %q", eng.SessionID())
 	}
 	if got := eng.GetMessages(); len(got) != 0 {
-		t.Fatalf("ACP slash resume mutated messages: %#v", got)
+		t.Fatalf("ACP slash identity command mutated messages: %#v", got)
 	}
 }
 

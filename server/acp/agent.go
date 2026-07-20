@@ -72,6 +72,13 @@ type Agent struct {
 	// mockModel is used in tests to inject a mock chat model instead of
 	// calling the real provider. Only set in test code.
 	mockModel model.BaseChatModel
+
+	// restoreForkEngineFn injects a post-commit fork restore failure in tests.
+	restoreForkEngineFn func(
+		context.Context,
+		acpsdk.SessionId,
+		string,
+	) (*engine.QueryEngine, *session.ResumedSession, error)
 }
 
 // Session holds per-session state for an ACP session.

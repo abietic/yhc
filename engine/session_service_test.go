@@ -12,8 +12,10 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
+	"github.com/abietic/yhc/tools"
 )
 
 func TestSessionServiceQueriesRenamesAndExportsPersistedSessions(t *testing.T) {
@@ -150,8 +152,300 @@ func TestSessionServiceCancellationPrecedesQueryAndWorkspaceMutation(t *testing.
 	if _, err := eng.SessionService().Export(ctx, "", "cancelled.md"); err == nil {
 		t.Fatal("export ignored cancellation")
 	}
+	if _, err := eng.SessionService().CreateFork(ctx, SessionForkRequest{
+		OperationID: "cancelled-fork",
+	}); err == nil {
+		t.Fatal("fork ignored cancellation")
+	}
 	if _, err := os.Stat(filepath.Join(root, "cancelled.md")); !os.IsNotExist(err) {
 		t.Fatalf("canceled export created output: %v", err)
+	}
+	children, err := filepath.Glob(filepath.Join(transcriptDir, "*.jsonl"))
+	if err != nil || len(children) != 1 {
+		t.Fatalf("canceled fork transcripts = %#v, err=%v", children, err)
+	}
+}
+
+func TestSessionServiceCreateForkCommitsOneRestartableChild(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	sourceID := "fork-service-source"
+	source := transcript.NewRecorder(sourceID, transcriptDir)
+	messages := []*schema.Message{
+		{Role: schema.User, Content: "question"},
+		{Role: schema.Assistant, Content: "answer"},
+	}
+	if err := source.RecordLifecycleBoundary(
+		transcript.LifecycleCheckpoint,
+		messages,
+		[]transcript.Replacement{{ToolUseID: "tool-1", Replacement: "preview"}},
+		map[string]transcript.FileState{
+			filepath.Join(root, "source.go"): {
+				Path:    filepath.Join(root, "source.go"),
+				WasRead: true,
+			},
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	sourceBefore, err := os.ReadFile(source.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixed := time.Date(2026, 7, 20, 8, 9, 10, 0, time.UTC)
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:      sourceID,
+		ThreadID:       "source-thread",
+		AgentID:        "source-agent",
+		CWD:            root,
+		TranscriptDir:  transcriptDir,
+		Model:          "fork-model",
+		PermissionMode: permission.ModeAcceptEdits,
+		AdditionalDirs: []string{filepath.Join(root, "extra")},
+		WorktreePath:   filepath.Join(root, "worktree"),
+		WorktreeBranch: "source-worktree",
+		Clock:          func() time.Time { return fixed },
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages(messages)
+	eng.planMu.Lock()
+	eng.planState = PlanState{
+		Phase:            PlanPhaseActive,
+		PlanFileIdentity: filepath.Join(root, "plan.md"),
+		ReturnMode:       permission.ModeAcceptEdits,
+		Revision:         7,
+	}
+	eng.planMu.Unlock()
+
+	created, err := eng.SessionService().CreateFork(t.Context(), SessionForkRequest{
+		BranchName:  "review",
+		OperationID: "operation-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retried, err := eng.SessionService().CreateFork(t.Context(), SessionForkRequest{
+		BranchName:  "ignored-on-retry",
+		OperationID: "operation-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retried.Branch.NewSessionID != created.Branch.NewSessionID {
+		t.Fatalf("retry created another child: first=%#v retry=%#v", created, retried)
+	}
+	transcripts, err := filepath.Glob(filepath.Join(transcriptDir, "*.jsonl"))
+	if err != nil || len(transcripts) != 2 {
+		t.Fatalf("fork transcripts = %#v, err=%v", transcripts, err)
+	}
+	child, err := transcript.NewRecorder(
+		created.Branch.NewSessionID,
+		transcriptDir,
+	).LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := session.ReadSessionMetadataFull(child)
+	if metadata == nil ||
+		metadata.ParentSessionID != sourceID ||
+		metadata.ParentThreadID != "source-thread" ||
+		metadata.ParentAgentID != "source-agent" ||
+		metadata.PermissionMode != string(permission.ModeAcceptEdits) ||
+		metadata.QueryKernelVersion == "" ||
+		metadata.PlanState == nil ||
+		metadata.PlanState.Phase != string(PlanPhaseActive) ||
+		metadata.PlanState.PlanFileIdentity != tools.GetPlanFilePath(
+			created.Branch.NewSessionID,
+			"",
+		) ||
+		len(metadata.AdditionalDirs) != 1 ||
+		metadata.WorktreePath != "" ||
+		metadata.WorktreeBranch != "" {
+		t.Fatalf("fork metadata = %#v", metadata)
+	}
+	if len(child.Replacements) != 1 || len(child.FileSnapshots) != 1 {
+		t.Fatalf("fork auxiliary state = %#v", child)
+	}
+	sourceAfter, err := os.ReadFile(source.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sourceAfter) != string(sourceBefore) {
+		t.Fatal("fork mutated source transcript")
+	}
+	resumed, err := session.ResumeSession(t.Context(), session.ResumeOptions{
+		SessionID:        created.Branch.NewSessionID,
+		SessionDir:       transcriptDir,
+		ProjectDir:       root,
+		ValidateMessages: true,
+	})
+	if err != nil || len(resumed.Messages) != len(messages) {
+		t.Fatalf("restart fork = %#v, err=%v", resumed, err)
+	}
+}
+
+func TestSessionServiceForkActivationFailureCompensatesChild(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	sourceID := "fork-rollback-source"
+	writeServiceSession(t, transcriptDir, sourceID, "question")
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID: sourceID, CWD: root, TranscriptDir: transcriptDir,
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages([]*schema.Message{
+		{Role: schema.User, Content: "question"},
+		{Role: schema.Assistant, Content: "answer"},
+	})
+	service := eng.SessionService()
+	service.activateForkFn = func(
+		context.Context,
+		session.ResumeOptions,
+		string,
+	) (*session.ResumedSession, error) {
+		return nil, errors.New("injected activation failure")
+	}
+
+	_, created, err := service.forkAndActivateForTurn(
+		t.Context(),
+		SessionForkRequest{OperationID: "rollback-operation"},
+		"",
+	)
+	if err == nil || created == nil {
+		t.Fatalf("activation result = %#v, created=%#v", err, created)
+	}
+	if _, statErr := os.Stat(created.Branch.TranscriptPath); !os.IsNotExist(statErr) {
+		t.Fatalf("failed activation left child transcript: %v", statErr)
+	}
+	if eng.SessionID() != sourceID {
+		t.Fatalf("failed activation changed source identity to %q", eng.SessionID())
+	}
+	service.activateForkFn = nil
+	resumed, retry, err := service.forkAndActivateForTurn(
+		t.Context(),
+		SessionForkRequest{OperationID: "rollback-operation"},
+		"",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.SessionID != retry.Branch.NewSessionID ||
+		eng.SessionID() != retry.Branch.NewSessionID {
+		t.Fatalf("retry activation = resumed %#v fork %#v", resumed, retry)
+	}
+}
+
+func TestSessionServiceDiscardForkRequiresMatchingLineage(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	sourceID := "fork-lineage-source"
+	writeServiceSession(t, transcriptDir, sourceID, "question")
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID: sourceID, CWD: root, TranscriptDir: transcriptDir,
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages([]*schema.Message{
+		{Role: schema.User, Content: "question"},
+		{Role: schema.Assistant, Content: "answer"},
+	})
+	created, err := eng.SessionService().CreateFork(
+		t.Context(),
+		SessionForkRequest{OperationID: "lineage-operation"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := transcript.NewRecorder(
+		created.Branch.NewSessionID,
+		transcriptDir,
+	)
+	if err := child.RecordMetadata("parent_session_id", "foreign-parent"); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := eng.SessionService().DiscardFork(created); err == nil ||
+		!strings.Contains(err.Error(), "matching child lineage") {
+		t.Fatalf("lineage rollback error = %v", err)
+	}
+	if _, err := os.Stat(created.Branch.TranscriptPath); err != nil {
+		t.Fatalf("lineage mismatch removed child: %v", err)
+	}
+}
+
+func TestSessionServiceForkRejectsNonDurableActiveBoundary(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	sourceID := "fork-stale-source"
+	writeServiceSession(t, transcriptDir, sourceID, "persisted question")
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID: sourceID, CWD: root, TranscriptDir: transcriptDir,
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages([]*schema.Message{{
+		Role: schema.User, Content: "live but not durable",
+	}})
+
+	if _, err := eng.SessionService().CreateFork(
+		t.Context(),
+		SessionForkRequest{OperationID: "stale-boundary"},
+	); err == nil || !strings.Contains(err.Error(), "durable fork boundary") {
+		t.Fatalf("stale boundary error = %v", err)
+	}
+	transcripts, err := filepath.Glob(filepath.Join(transcriptDir, "*.jsonl"))
+	if err != nil || len(transcripts) != 1 {
+		t.Fatalf("stale fork transcripts = %#v, err=%v", transcripts, err)
+	}
+	if eng.SessionID() != sourceID || len(eng.GetMessages()) != 1 {
+		t.Fatalf(
+			"stale fork changed live source: session=%q messages=%#v",
+			eng.SessionID(),
+			eng.GetMessages(),
+		)
+	}
+}
+
+func TestSessionServiceForkActivationSurvivesPostCommitCancellation(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	sourceID := "fork-cancel-source"
+	writeServiceSession(t, transcriptDir, sourceID, "question")
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID: sourceID, CWD: root, TranscriptDir: transcriptDir,
+	})
+	t.Cleanup(eng.Close)
+	eng.SetResumedMessages([]*schema.Message{
+		{Role: schema.User, Content: "question"},
+		{Role: schema.Assistant, Content: "answer"},
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	service := eng.SessionService()
+	service.branchFn = func(opts session.BranchOptions) (*session.BranchResult, error) {
+		result, err := session.BranchSession(opts)
+		cancel()
+		return result, err
+	}
+
+	resumed, created, err := service.forkAndActivateForTurn(
+		ctx,
+		SessionForkRequest{OperationID: "post-commit-cancel"},
+		"",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() == nil ||
+		resumed.SessionID != created.Branch.NewSessionID ||
+		eng.SessionID() != created.Branch.NewSessionID {
+		t.Fatalf(
+			"post-commit activation = ctx %v resumed %#v fork %#v engine %q",
+			ctx.Err(),
+			resumed,
+			created,
+			eng.SessionID(),
+		)
 	}
 }
 
