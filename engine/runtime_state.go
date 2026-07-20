@@ -207,20 +207,22 @@ type RuntimeTaskSnapshot struct {
 // RuntimeWorktreeSnapshot is the bounded reducer-owned projection of a durable
 // lifecycle record. The versioned JSON record remains the cleanup authority.
 type RuntimeWorktreeSnapshot struct {
-	RecordID           string
-	OwnerKind          worktree.OwnerKind
-	OwnerID            string
-	State              worktree.State
-	RecordRevision     uint64
-	RepositoryIdentity string
-	RepoRoot           string
-	Path               string
-	Branch             string
-	BaseCommit         string
-	LastErrorCategory  worktree.ErrorCategory
-	LastError          string
-	Sequence           uint64
-	UpdatedAt          time.Time
+	RecordID            string
+	OwnerKind           worktree.OwnerKind
+	OwnerID             string
+	State               worktree.State
+	RecoveryDisposition worktree.RecoveryDisposition
+	RecoveryDiagnostic  string
+	RecordRevision      uint64
+	RepositoryIdentity  string
+	RepoRoot            string
+	Path                string
+	Branch              string
+	BaseCommit          string
+	LastErrorCategory   worktree.ErrorCategory
+	LastError           string
+	Sequence            uint64
+	UpdatedAt           time.Time
 }
 
 // RuntimeEventRecord is the bounded replay/debug form retained by the store.
@@ -706,6 +708,83 @@ func (s *RuntimeStateStore) RestoreAgentSnapshot(agent RuntimeAgentSnapshot, mes
 	s.agents[agent.AgentID] = cloneRuntimeAgentSnapshot(agent)
 	s.enforceAgentLimitLocked()
 	s.revision++
+	return nil
+}
+
+// RestoreWorktreeSnapshots installs durable restart metadata without
+// synthesizing lifecycle events or dispatching Git, Agent, model, or tool
+// work. The durable record store remains the sole mutation authority.
+func (s *RuntimeStateStore) RestoreWorktreeSnapshots(
+	records []worktree.RecoveryRecord,
+) error {
+	if s == nil || len(records) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	for _, recovery := range records {
+		record := recovery.Record
+		if err := record.Validate(); err != nil {
+			return fmt.Errorf(
+				"runtime state: restore worktree %q: %w",
+				record.ID,
+				err,
+			)
+		}
+		next := RuntimeWorktreeSnapshot{
+			RecordID:            record.ID,
+			OwnerKind:           record.Owner.Kind,
+			OwnerID:             record.Owner.ID,
+			State:               record.State,
+			RecoveryDisposition: recovery.Disposition,
+			RecoveryDiagnostic: truncateRuntimeText(
+				recovery.Diagnostic,
+				maxRuntimeInteractionRunes,
+			),
+			RecordRevision:     record.Revision,
+			RepositoryIdentity: record.RepositoryIdentity,
+			RepoRoot:           record.RepoRoot,
+			Path:               record.Path,
+			Branch:             record.Branch,
+			BaseCommit:         record.BaseCommit,
+			LastErrorCategory:  record.LastErrorCategory,
+			LastError: truncateRuntimeText(
+				record.LastError,
+				maxRuntimeInteractionRunes,
+			),
+			UpdatedAt: record.UpdatedAt,
+		}
+		current, exists := s.worktrees[record.ID]
+		if exists {
+			if current.OwnerKind != next.OwnerKind ||
+				current.OwnerID != next.OwnerID ||
+				current.Path != next.Path ||
+				current.Branch != next.Branch {
+				return fmt.Errorf(
+					"runtime state: restored worktree %q immutable identity changed",
+					record.ID,
+				)
+			}
+			if current.RecordRevision > next.RecordRevision {
+				continue
+			}
+			if current.RecordRevision == next.RecordRevision &&
+				current.Sequence > 0 {
+				continue
+			}
+			if current.RecordRevision == next.RecordRevision &&
+				current == next {
+				continue
+			}
+		}
+		s.worktrees[record.ID] = next
+		changed = true
+	}
+	if changed {
+		s.enforceWorktreeLimitLocked()
+		s.revision++
+	}
 	return nil
 }
 
@@ -1729,17 +1808,18 @@ func (s *RuntimeStateStore) reduceWorktreeLocked(evt QueryEvent) {
 	}
 	lifecycle := evt.WorktreeLifecycle
 	s.worktrees[lifecycle.RecordID] = RuntimeWorktreeSnapshot{
-		RecordID:           lifecycle.RecordID,
-		OwnerKind:          lifecycle.OwnerKind,
-		OwnerID:            lifecycle.OwnerID,
-		State:              lifecycle.State,
-		RecordRevision:     lifecycle.RecordRevision,
-		RepositoryIdentity: lifecycle.RepositoryIdentity,
-		RepoRoot:           lifecycle.RepoRoot,
-		Path:               lifecycle.Path,
-		Branch:             lifecycle.Branch,
-		BaseCommit:         lifecycle.BaseCommit,
-		LastErrorCategory:  lifecycle.LastErrorCategory,
+		RecordID:            lifecycle.RecordID,
+		OwnerKind:           lifecycle.OwnerKind,
+		OwnerID:             lifecycle.OwnerID,
+		State:               lifecycle.State,
+		RecoveryDisposition: worktree.RecoveryInspectOnly,
+		RecordRevision:      lifecycle.RecordRevision,
+		RepositoryIdentity:  lifecycle.RepositoryIdentity,
+		RepoRoot:            lifecycle.RepoRoot,
+		Path:                lifecycle.Path,
+		Branch:              lifecycle.Branch,
+		BaseCommit:          lifecycle.BaseCommit,
+		LastErrorCategory:   lifecycle.LastErrorCategory,
 		LastError: truncateRuntimeText(
 			lifecycle.LastError,
 			maxRuntimeInteractionRunes,

@@ -32,11 +32,39 @@ type AgentWorktreeLifecycle interface {
 	Remove(context.Context, string, worktree.Owner) (worktree.Record, error)
 }
 
+// AgentWorktreeRecoveryLifecycle is an optional restart capability. Normal
+// launches depend only on AgentWorktreeLifecycle; continuation must fail
+// closed unless the engine-owned service exposes fresh recovery admission.
+type AgentWorktreeRecoveryLifecycle interface {
+	AgentWorktreeLifecycle
+	RecoverForContinuation(
+		context.Context,
+		string,
+		worktree.Owner,
+	) (worktree.Record, error)
+}
+
 // AgentWorktreeBinding freezes the parent QueryEngine's effective CWD and
 // lifecycle service for one launch.
 type AgentWorktreeBinding interface {
 	AgentWorktreeLifecycle() AgentWorktreeLifecycle
 	AgentWorktreeSourceDir() string
+}
+
+// AgentWorktreeBindingSnapshot freezes the three fields that must share one
+// parent QueryEngine generation.
+type AgentWorktreeBindingSnapshot struct {
+	Lifecycle       AgentWorktreeLifecycle
+	SourceDir       string
+	ParentSessionID string
+	Generation      uint64
+}
+
+// AgentWorktreeSnapshotBinding prevents launch/recovery from combining fields
+// from two session-resume generations. Recovery fails closed when an executor
+// exposes only the older two-call launch binding.
+type AgentWorktreeSnapshotBinding interface {
+	AgentWorktreeBindingSnapshot() AgentWorktreeBindingSnapshot
 }
 
 // AgentLaunchRecorder is an optional executor capability used by AgentRunner
@@ -295,6 +323,7 @@ type persistedAgentMetadata struct {
 // through a registered AgentExecutor.
 type AgentRunner struct {
 	executor                 AgentExecutor
+	executorGeneration       uint64
 	activeAgents             map[string]*RunningAgent
 	nameRegistry             map[string]string
 	evictedAgents            map[string]string
@@ -354,6 +383,7 @@ func (r *AgentRunner) SetExecutor(executor AgentExecutor) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.executor = executor
+	r.executorGeneration++
 }
 
 func validateAgentWorktreeOptions(opts AgentExecOptions) error {
@@ -396,19 +426,19 @@ func prepareAgentWorktree(
 	if strings.TrimSpace(opts.Isolation) != "worktree" {
 		return nil, worktree.Record{}, nil
 	}
-	binding, ok := executor.(AgentWorktreeBinding)
-	if !ok || binding.AgentWorktreeLifecycle() == nil {
+	binding := snapshotAgentWorktreeBinding(executor)
+	if binding.Lifecycle == nil {
 		return nil, worktree.Record{}, errors.New(
 			"agent_runner: worktree isolation requires an engine-owned lifecycle service",
 		)
 	}
-	sourceDir := strings.TrimSpace(binding.AgentWorktreeSourceDir())
+	sourceDir := strings.TrimSpace(binding.SourceDir)
 	if sourceDir == "" {
 		return nil, worktree.Record{}, errors.New(
 			"agent_runner: worktree isolation has no parent execution cwd",
 		)
 	}
-	lifecycle := binding.AgentWorktreeLifecycle()
+	lifecycle := binding.Lifecycle
 	record, err := lifecycle.Create(ctx, worktree.CreateRequest{
 		Owner:      owner,
 		SourceDir:  sourceDir,
@@ -422,6 +452,191 @@ func prepareAgentWorktree(
 		)
 	}
 	return lifecycle, record, nil
+}
+
+func snapshotAgentWorktreeBinding(
+	executor AgentExecutor,
+) AgentWorktreeBindingSnapshot {
+	if binding, ok := executor.(AgentWorktreeSnapshotBinding); ok {
+		return binding.AgentWorktreeBindingSnapshot()
+	}
+	binding, ok := executor.(AgentWorktreeBinding)
+	if !ok {
+		return AgentWorktreeBindingSnapshot{}
+	}
+	return AgentWorktreeBindingSnapshot{
+		Lifecycle: binding.AgentWorktreeLifecycle(),
+		SourceDir: binding.AgentWorktreeSourceDir(),
+	}
+}
+
+type agentWorktreeRecoveryInput struct {
+	AgentID         string
+	SessionID       string
+	ThreadID        string
+	ParentSessionID string
+	ParentThreadID  string
+	ParentAgentID   string
+	ParentToolUseID string
+	Worktree        *AgentWorktreeResult
+}
+
+type recoveredAgentWorktree struct {
+	lifecycle AgentWorktreeLifecycle
+	owner     worktree.Owner
+	record    worktree.Record
+}
+
+func agentWorktreeRecoveryInputFromAgent(
+	agent *RunningAgent,
+) agentWorktreeRecoveryInput {
+	if agent == nil {
+		return agentWorktreeRecoveryInput{}
+	}
+	return agentWorktreeRecoveryInput{
+		AgentID:         agent.ID,
+		SessionID:       agent.SessionID,
+		ThreadID:        agent.ThreadID,
+		ParentSessionID: agent.ParentSessionID,
+		ParentThreadID:  agent.ParentThreadID,
+		ParentAgentID:   agent.ParentAgentID,
+		ParentToolUseID: agent.ToolUseID,
+		Worktree:        cloneAgentWorktreeResult(agent.Worktree),
+	}
+}
+
+func agentWorktreeRecoveryInputFromMetadata(
+	agentID string,
+	metadata persistedAgentMetadata,
+) agentWorktreeRecoveryInput {
+	return agentWorktreeRecoveryInput{
+		AgentID: agentID,
+		SessionID: firstNonEmpty(
+			metadata.Options.SessionID,
+			metadata.SessionID,
+			agentID,
+		),
+		ThreadID: firstNonEmpty(
+			metadata.Options.ThreadID,
+			metadata.ThreadID,
+			agentID,
+		),
+		ParentSessionID: firstNonEmpty(
+			metadata.Options.ParentSessionID,
+			metadata.ParentSessionID,
+		),
+		ParentThreadID: firstNonEmpty(
+			metadata.Options.ParentThreadID,
+			metadata.ParentThreadID,
+		),
+		ParentAgentID: firstNonEmpty(
+			metadata.Options.ParentAgentID,
+			metadata.ParentAgentID,
+		),
+		ParentToolUseID: firstNonEmpty(
+			metadata.Options.ToolUseID,
+			metadata.ToolUseID,
+		),
+		Worktree: cloneAgentWorktreeResult(metadata.Worktree),
+	}
+}
+
+func recoverAgentWorktreeContinuation(
+	ctx context.Context,
+	executor AgentExecutor,
+	input agentWorktreeRecoveryInput,
+) (*recoveredAgentWorktree, error) {
+	snapshotBinding, ok := executor.(AgentWorktreeSnapshotBinding)
+	if !ok {
+		return nil, errors.New(
+			"durable recovery requires an atomic worktree binding",
+		)
+	}
+	binding := snapshotBinding.AgentWorktreeBindingSnapshot()
+	if binding.Lifecycle == nil {
+		return nil, errors.New(
+			"durable recovery requires an engine-owned worktree service",
+		)
+	}
+	parentSessionID := strings.TrimSpace(binding.ParentSessionID)
+	if parentSessionID == "" ||
+		input.ParentSessionID == "" ||
+		parentSessionID != input.ParentSessionID {
+		return nil, fmt.Errorf(
+			"parent session %q does not own recovered Agent session %q",
+			parentSessionID,
+			input.ParentSessionID,
+		)
+	}
+	recovery, ok := binding.Lifecycle.(AgentWorktreeRecoveryLifecycle)
+	if !ok {
+		return nil, errors.New(
+			"engine-owned worktree service has no recovery admission",
+		)
+	}
+	if input.Worktree == nil ||
+		strings.TrimSpace(input.Worktree.RecordID) == "" {
+		return nil, errors.New("durable worktree record identity is missing")
+	}
+	owner := worktree.Owner{
+		Kind:            worktree.OwnerAgent,
+		ID:              input.AgentID,
+		SessionID:       input.SessionID,
+		ThreadID:        input.ThreadID,
+		ParentSessionID: input.ParentSessionID,
+		ParentThreadID:  input.ParentThreadID,
+		ParentAgentID:   input.ParentAgentID,
+		ParentToolUseID: input.ParentToolUseID,
+	}
+	record, err := recovery.RecoverForContinuation(
+		ctx,
+		input.Worktree.RecordID,
+		owner,
+	)
+	if err != nil {
+		return nil, err
+	}
+	after := snapshotBinding.AgentWorktreeBindingSnapshot()
+	if after.Generation != binding.Generation ||
+		after.ParentSessionID != binding.ParentSessionID {
+		return nil, errors.New(
+			"worktree recovery binding changed during admission",
+		)
+	}
+	switch record.State {
+	case worktree.StateReady,
+		worktree.StateRetained,
+		worktree.StateCleanupFailed:
+	default:
+		return nil, fmt.Errorf(
+			"recovered worktree %q is not continuation-ready in state %s",
+			record.ID,
+			record.State,
+		)
+	}
+	return &recoveredAgentWorktree{
+		lifecycle: recovery,
+		owner:     owner,
+		record:    record,
+	}, nil
+}
+
+func recoveredLifecycle(
+	recovered *recoveredAgentWorktree,
+) AgentWorktreeLifecycle {
+	if recovered == nil {
+		return nil
+	}
+	return recovered.lifecycle
+}
+
+func recoveredOwner(
+	recovered *recoveredAgentWorktree,
+) worktree.Owner {
+	if recovered == nil {
+		return worktree.Owner{}
+	}
+	return recovered.owner
 }
 
 // HasExecutor reports whether an executor has been registered.
@@ -1178,6 +1393,30 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	if r.afterResumeLookupForTest != nil {
 		r.afterResumeLookupForTest()
 	}
+	r.mu.RLock()
+	recoveryExecutor := r.executor
+	recoveryExecutorGeneration := r.executorGeneration
+	r.mu.RUnlock()
+	agent.mu.Lock()
+	needsWorktreeRecovery := isTerminalAgentStatus(agent.Status) &&
+		strings.TrimSpace(agent.Options.Isolation) == "worktree"
+	recoveryInput := agentWorktreeRecoveryInputFromAgent(agent)
+	agent.mu.Unlock()
+	var recoveredWorktree *recoveredAgentWorktree
+	if needsWorktreeRecovery {
+		recoveredWorktree, err = recoverAgentWorktreeContinuation(
+			context.Background(),
+			recoveryExecutor,
+			recoveryInput,
+		)
+		if err != nil {
+			return "", "", fmt.Errorf(
+				"agent_runner: recover worktree-isolated agent %q: %w",
+				recipient,
+				err,
+			)
+		}
+	}
 	r.mu.Lock()
 	agent.mu.Lock()
 	if r.closed {
@@ -1209,12 +1448,21 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 		r.mu.Unlock()
 		return "", "", fmt.Errorf("agent_runner: agent %q is not running (status: %s)", recipient, status)
 	}
-	if strings.TrimSpace(agent.Options.Isolation) == "worktree" {
+	if strings.TrimSpace(agent.Options.Isolation) == "worktree" &&
+		recoveredWorktree == nil {
 		agent.mu.Unlock()
 		r.mu.Unlock()
 		return "", "", fmt.Errorf(
 			"agent_runner: worktree-isolated agent %q requires durable recovery admission before continuation",
 			recipient,
+		)
+	}
+	if recoveredWorktree != nil &&
+		r.executorGeneration != recoveryExecutorGeneration {
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		return "", "", errors.New(
+			"agent_runner: worktree recovery binding changed before continuation",
 		)
 	}
 	if strings.TrimSpace(msg.Content) == "" {
@@ -1251,6 +1499,16 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	}
 	if resumeOpts.Name == "" {
 		resumeOpts.Name = agent.Name
+	}
+	if recoveredWorktree != nil {
+		resumeOpts.CWD = recoveredWorktree.record.Path
+		agent.Worktree = agentWorktreeResultFromRecord(
+			recoveredWorktree.record,
+		)
+		agent.WorktreePath = recoveredWorktree.record.Path
+		agent.WorktreeBranch = recoveredWorktree.record.Branch
+		agent.worktreeLifecycle = recoveredWorktree.lifecycle
+		agent.worktreeOwner = recoveredWorktree.owner
 	}
 	agentCtx, cancel := context.WithCancel(WithAgentRunner(context.Background(), r))
 	now := time.Now()
@@ -1327,6 +1585,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 		return r.SendOrResumeAgentMessage(agentID, msg)
 	}
 	executor := r.executor
+	executorGeneration := r.executorGeneration
 	if executor == nil {
 		r.mu.Unlock()
 		return "", "", fmt.Errorf("agent_runner: no executor registered")
@@ -1341,14 +1600,51 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 		r.mu.Unlock()
 		return "", "", fmt.Errorf("agent_runner: cannot resume evicted local agent %q (%s): %w", recipient, agentID, err)
 	}
-	if strings.TrimSpace(
+	needsWorktreeRecovery := strings.TrimSpace(
 		firstNonEmpty(metadata.Options.Isolation, metadata.Isolation),
-	) == "worktree" {
+	) == "worktree"
+	var recoveredWorktree *recoveredAgentWorktree
+	if needsWorktreeRecovery {
 		r.mu.Unlock()
-		return "", "", fmt.Errorf(
-			"agent_runner: worktree-isolated agent %q requires durable recovery admission before continuation",
-			recipient,
+		recoveredWorktree, err = recoverAgentWorktreeContinuation(
+			context.Background(),
+			executor,
+			agentWorktreeRecoveryInputFromMetadata(agentID, metadata),
 		)
+		if err != nil {
+			return "", "", fmt.Errorf(
+				"agent_runner: recover evicted worktree-isolated agent %q: %w",
+				recipient,
+				err,
+			)
+		}
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			return "", "", fmt.Errorf("agent_runner: runner is closed")
+		}
+		if _, ok := r.activeAgents[agentID]; ok {
+			r.mu.Unlock()
+			return r.SendOrResumeAgentMessage(agentID, msg)
+		}
+		if r.executorGeneration != executorGeneration {
+			r.mu.Unlock()
+			return "", "", errors.New(
+				"agent_runner: worktree recovery binding changed before continuation",
+			)
+		}
+		executor = r.executor
+		if executor == nil {
+			r.mu.Unlock()
+			return "", "", fmt.Errorf("agent_runner: no executor registered")
+		}
+		if r.activeCountLocked() >= r.maxAgents {
+			r.mu.Unlock()
+			return "", "", fmt.Errorf(
+				"agent_runner: max concurrent agents reached (%d)",
+				r.maxAgents,
+			)
+		}
 	}
 	resumeOpts := cloneAgentExecOptions(metadata.Options)
 	resumeOpts.AgentID = agentID
@@ -1365,6 +1661,14 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 	}
 	if resumeOpts.Name == "" {
 		resumeOpts.Name = metadata.Name
+	}
+	if recoveredWorktree != nil {
+		resumeOpts.CWD = recoveredWorktree.record.Path
+		metadata.Worktree = agentWorktreeResultFromRecord(
+			recoveredWorktree.record,
+		)
+		metadata.WorktreePath = recoveredWorktree.record.Path
+		metadata.WorktreeBranch = recoveredWorktree.record.Branch
 	}
 
 	agentCtx, cancel := context.WithCancel(WithAgentRunner(context.Background(), r))
@@ -1387,16 +1691,18 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 		Messages: append(cloneSchemaMessages(resumeMessages), &schema.Message{
 			Role: schema.User, Content: resumeOpts.Task, Extra: agentMessageSchemaExtra(msg),
 		}),
-		StartedAt:      now,
-		OutputFile:     firstNonEmpty(metadata.OutputFile, r.agentOutputPathLocked(agentID)),
-		TranscriptPath: firstNonEmpty(metadata.TranscriptPath, transcript.NewRecorder(resumeOpts.SessionID, r.agentTranscriptDirLocked()).Path()),
-		Options:        storedOpts,
-		WorktreePath:   metadata.WorktreePath,
-		WorktreeBranch: metadata.WorktreeBranch,
-		Worktree:       cloneAgentWorktreeResult(metadata.Worktree),
-		cancel:         cancel,
-		runGeneration:  max(metadata.Generation+1, 1),
-		mu:             &sync.Mutex{},
+		StartedAt:         now,
+		OutputFile:        firstNonEmpty(metadata.OutputFile, r.agentOutputPathLocked(agentID)),
+		TranscriptPath:    firstNonEmpty(metadata.TranscriptPath, transcript.NewRecorder(resumeOpts.SessionID, r.agentTranscriptDirLocked()).Path()),
+		Options:           storedOpts,
+		WorktreePath:      metadata.WorktreePath,
+		WorktreeBranch:    metadata.WorktreeBranch,
+		Worktree:          cloneAgentWorktreeResult(metadata.Worktree),
+		worktreeLifecycle: recoveredLifecycle(recoveredWorktree),
+		worktreeOwner:     recoveredOwner(recoveredWorktree),
+		cancel:            cancel,
+		runGeneration:     max(metadata.Generation+1, 1),
+		mu:                &sync.Mutex{},
 	}
 	if err := r.prepareAgentLaunchLocked(agentCtx, executor, running); err != nil {
 		cancel()
@@ -1818,6 +2124,29 @@ func (r *AgentRunner) LoadPersistedAgentSnapshot(agentID string) (RunningAgent, 
 		Worktree:        cloneAgentWorktreeResult(metadata.Worktree),
 		runGeneration:   metadata.Generation,
 	}, nil
+}
+
+// RegisterPersistedAgent makes one validated durable Agent discoverable for
+// explicit continuation without pretending it is live. Session restore calls
+// this only for Agent IDs owned by the selected source session; fork metadata
+// intentionally contains no such IDs.
+func (r *AgentRunner) RegisterPersistedAgent(
+	agentID string,
+) (RunningAgent, error) {
+	snapshot, err := r.LoadPersistedAgentSnapshot(agentID)
+	if err != nil {
+		return RunningAgent{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, live := r.activeAgents[agentID]; live {
+		return snapshot, nil
+	}
+	r.evictedAgents[agentID] = snapshot.Name
+	if snapshot.Name != "" {
+		r.nameRegistry[snapshot.Name] = agentID
+	}
+	return snapshot, nil
 }
 
 func (a *RunningAgent) persistOutput(output string) error {

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -85,6 +86,79 @@ func TestQueryEngineWorktreeLifecycleReducesCommittedRecords(t *testing.T) {
 	}
 }
 
+func TestQueryEngineStartupRestoresDurableWorktreeMetadata(t *testing.T) {
+	root := t.TempDir()
+	recordID := "restart-record"
+	managedRoot := filepath.Join(
+		root,
+		".eino-agent",
+		"worktrees",
+		"v1",
+		"trees",
+	)
+	recordPath := filepath.Join(managedRoot, recordID)
+	if err := os.MkdirAll(recordPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 7, 20, 13, 30, 0, 0, time.UTC)
+	record := worktree.Record{
+		Version:            worktree.RecordVersion,
+		ID:                 recordID,
+		Owner:              testRuntimeWorktreeOwner(),
+		RepositoryIdentity: filepath.Join(root, ".git"),
+		RepoRoot:           root,
+		Path:               recordPath,
+		Branch:             "eino-agent/worktree/" + recordID,
+		BaseCommit:         strings.Repeat("a", 40),
+		State:              worktree.StateRetained,
+		Revision:           4,
+		CreatedAt:          now.Add(-time.Hour),
+		UpdatedAt:          now,
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeRoot := filepath.Join(
+		root,
+		".eino-agent",
+		"worktrees",
+		"v1",
+		"records",
+	)
+	if err := os.MkdirAll(storeRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(storeRoot, recordID+".json"),
+		data,
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	engine := NewQueryEngine(QueryEngineConfig{
+		SessionID:         "restart-parent",
+		ThreadID:          "restart-parent",
+		CWD:               root,
+		MemoryProjectRoot: root,
+	})
+	t.Cleanup(engine.Close)
+	projected, ok := engine.RuntimeSnapshot().Worktrees[recordID]
+	if !ok ||
+		projected.State != worktree.StateRetained ||
+		projected.RecoveryDisposition != worktree.RecoveryInspectOnly ||
+		projected.RecordRevision != record.Revision {
+		t.Fatalf("startup recovery projection = %#v, ok=%v", projected, ok)
+	}
+	if len(engine.RuntimeSnapshot().Threads) != 0 {
+		t.Fatalf(
+			"startup discovery synthesized a runtime thread: %#v",
+			engine.RuntimeSnapshot().Threads,
+		)
+	}
+}
+
 func TestRuntimeStateRejectsWorktreeRevisionGapWithoutMutation(t *testing.T) {
 	store := NewRuntimeStateStore()
 	creating := runtimeWorktreeEvent(
@@ -154,6 +228,69 @@ func TestRuntimeStateWorktreeReplayIsDeterministicAndSideEffectFree(t *testing.T
 	}
 	if _, err := os.Stat("/definitely-not-a-worktree-side-effect"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unexpected replay side effect: %v", err)
+	}
+}
+
+func TestRuntimeStateRestoresWorktreeMetadataIdempotently(t *testing.T) {
+	store := NewRuntimeStateStore()
+	updatedAt := time.Date(2026, 7, 20, 13, 0, 0, 0, time.UTC)
+	recovery := worktree.RecoveryRecord{
+		Disposition: worktree.RecoveryPending,
+		Diagnostic:  "cleanup interrupted",
+		Record: worktree.Record{
+			Version:            worktree.RecordVersion,
+			ID:                 "restored-record",
+			Owner:              testRuntimeWorktreeOwner(),
+			RepositoryIdentity: "/repo/.git",
+			RepoRoot:           "/repo",
+			Path:               "/repo/.eino-agent/worktrees/v1/trees/restored-record",
+			Branch:             "eino-agent/worktree/restored-record",
+			BaseCommit:         strings.Repeat("a", 40),
+			State:              worktree.StateRemoving,
+			Revision:           7,
+			CreatedAt:          updatedAt.Add(-time.Hour),
+			UpdatedAt:          updatedAt,
+		},
+	}
+	if err := store.RestoreWorktreeSnapshots(
+		[]worktree.RecoveryRecord{recovery},
+	); err != nil {
+		t.Fatal(err)
+	}
+	first := store.Snapshot("parent-thread")
+	projected := first.Worktrees[recovery.Record.ID]
+	if projected.State != worktree.StateRemoving ||
+		projected.RecoveryDisposition != worktree.RecoveryPending ||
+		projected.RecoveryDiagnostic != recovery.Diagnostic ||
+		projected.Sequence != 0 {
+		t.Fatalf("restored projection = %#v", projected)
+	}
+	if err := store.RestoreWorktreeSnapshots(
+		[]worktree.RecoveryRecord{recovery},
+	); err != nil {
+		t.Fatal(err)
+	}
+	second := store.Snapshot("parent-thread")
+	if !reflect.DeepEqual(first, second) {
+		t.Fatalf(
+			"duplicate restore mutated runtime state:\nfirst=%#v\nsecond=%#v",
+			first,
+			second,
+		)
+	}
+	if len(second.Threads) != 0 {
+		t.Fatalf("metadata restore synthesized runtime threads: %#v", second.Threads)
+	}
+}
+
+func testRuntimeWorktreeOwner() worktree.Owner {
+	return worktree.Owner{
+		Kind:            worktree.OwnerAgent,
+		ID:              "agent-restored",
+		SessionID:       "agent-session",
+		ThreadID:        "agent-thread",
+		ParentSessionID: "parent-session",
+		ParentThreadID:  "parent-thread",
 	}
 }
 

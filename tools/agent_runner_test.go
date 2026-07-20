@@ -26,15 +26,21 @@ func (f fakeAgentExecutor) ExecuteAgent(ctx context.Context, opts AgentExecOptio
 type fakeAgentWorktreeLifecycle struct {
 	mu sync.Mutex
 
-	createRecord  worktree.Record
-	createErr     error
-	removeRecord  worktree.Record
-	removeErr     error
-	createCalls   []worktree.CreateRequest
-	removeCalls   []string
-	removeOwners  []worktree.Owner
-	createEntered chan struct{}
-	createRelease <-chan struct{}
+	createRecord   worktree.Record
+	createErr      error
+	removeRecord   worktree.Record
+	removeErr      error
+	recoverRecord  worktree.Record
+	recoverErr     error
+	createCalls    []worktree.CreateRequest
+	removeCalls    []string
+	removeOwners   []worktree.Owner
+	recoverCalls   []string
+	recoverOwners  []worktree.Owner
+	recoverEntered chan struct{}
+	recoverRelease <-chan struct{}
+	createEntered  chan struct{}
+	createRelease  <-chan struct{}
 }
 
 func (f *fakeAgentWorktreeLifecycle) Create(
@@ -74,10 +80,54 @@ func (f *fakeAgentWorktreeLifecycle) Remove(
 	return f.removeRecord, f.removeErr
 }
 
+func (f *fakeAgentWorktreeLifecycle) RecoverForContinuation(
+	_ context.Context,
+	id string,
+	owner worktree.Owner,
+) (worktree.Record, error) {
+	f.mu.Lock()
+	f.recoverCalls = append(f.recoverCalls, id)
+	f.recoverOwners = append(f.recoverOwners, owner)
+	record := f.recoverRecord
+	err := f.recoverErr
+	entered := f.recoverEntered
+	release := f.recoverRelease
+	f.mu.Unlock()
+	if entered != nil {
+		entered <- struct{}{}
+	}
+	if release != nil {
+		<-release
+	}
+	record.Owner = owner
+	return record, err
+}
+
 type worktreeBoundExecutor struct {
 	fakeAgentExecutor
-	lifecycle *fakeAgentWorktreeLifecycle
-	sourceDir string
+	lifecycle       *fakeAgentWorktreeLifecycle
+	sourceDir       string
+	parentSessionID string
+}
+
+type rebindingWorktreeExecutor struct {
+	fakeAgentExecutor
+	mu       sync.RWMutex
+	snapshot AgentWorktreeBindingSnapshot
+}
+
+func (e *rebindingWorktreeExecutor) AgentWorktreeBindingSnapshot() AgentWorktreeBindingSnapshot {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.snapshot
+}
+
+func (e *rebindingWorktreeExecutor) rebind(
+	snapshot AgentWorktreeBindingSnapshot,
+) {
+	e.mu.Lock()
+	e.snapshot = snapshot
+	e.mu.Unlock()
 }
 
 func (e worktreeBoundExecutor) AgentWorktreeLifecycle() AgentWorktreeLifecycle {
@@ -86,6 +136,14 @@ func (e worktreeBoundExecutor) AgentWorktreeLifecycle() AgentWorktreeLifecycle {
 
 func (e worktreeBoundExecutor) AgentWorktreeSourceDir() string {
 	return e.sourceDir
+}
+
+func (e worktreeBoundExecutor) AgentWorktreeBindingSnapshot() AgentWorktreeBindingSnapshot {
+	return AgentWorktreeBindingSnapshot{
+		Lifecycle:       e.lifecycle,
+		SourceDir:       e.sourceDir,
+		ParentSessionID: e.parentSessionID,
+	}
 }
 
 func readyAgentWorktreeRecord(id, path, branch string) worktree.Record {
@@ -523,6 +581,293 @@ func TestAgentRunnerWorktreeIsolationCleansOnExecutorError(t *testing.T) {
 	agent := onlyTrackedAgent(t, runner)
 	if agent.WorktreePath != "" || agent.WorktreeBranch != "" {
 		t.Fatalf("clean failed worktree should not remain in lifecycle metadata: %#v", agent)
+	}
+}
+
+func TestAgentRunnerRecoversOwnedWorktreeBeforeContinuation(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	worktreePath := "/repo/.eino-agent/worktrees/v1/trees/recover-agent"
+	ready := readyAgentWorktreeRecord(
+		"recover-agent",
+		worktreePath,
+		"eino-agent/worktree/recover-agent",
+	)
+	retained := ready
+	retained.State = worktree.StateRetained
+	removed := ready
+	removed.State = worktree.StateRemoved
+	lifecycle := &fakeAgentWorktreeLifecycle{
+		createRecord:  ready,
+		removeRecord:  retained,
+		removeErr:     errors.New("worktree contains changes"),
+		recoverRecord: retained,
+	}
+	var mu sync.Mutex
+	executions := make([]AgentExecOptions, 0, 2)
+	executor := worktreeBoundExecutor{
+		lifecycle:       lifecycle,
+		sourceDir:       "/repo",
+		parentSessionID: "parent-session",
+		fakeAgentExecutor: fakeAgentExecutor{onExecute: func(
+			_ context.Context,
+			opts AgentExecOptions,
+		) (*AgentExecResult, error) {
+			mu.Lock()
+			executions = append(executions, opts)
+			mu.Unlock()
+			return &AgentExecResult{Result: "done"}, nil
+		}},
+	}
+	runner.SetExecutor(executor)
+	_, err := RunAgent(context.Background(), runner, AgentExecOptions{
+		AgentID:         "recover-agent",
+		SessionID:       "agent-session",
+		ThreadID:        "agent-thread",
+		ParentSessionID: "parent-session",
+		ParentThreadID:  "parent-thread",
+		Task:            "first",
+		Isolation:       "worktree",
+	})
+	if err != nil {
+		t.Fatalf("initial Agent: %v", err)
+	}
+	lifecycle.mu.Lock()
+	lifecycle.removeRecord = removed
+	lifecycle.removeErr = nil
+	lifecycle.mu.Unlock()
+
+	id, status, err := runner.SendOrResumeAgentMessage(
+		"recover-agent",
+		MessagePayload{Content: "continue"},
+	)
+	if err != nil {
+		t.Fatalf("continue Agent: %v", err)
+	}
+	if id != "recover-agent" || status != "resumed" {
+		t.Fatalf("continuation result = %q, %q", id, status)
+	}
+	waitForAgentStatus(t, runner, id, "completed")
+	mu.Lock()
+	defer mu.Unlock()
+	if len(executions) != 2 ||
+		executions[1].CWD != worktreePath {
+		t.Fatalf("executions = %#v", executions)
+	}
+	if len(lifecycle.recoverCalls) != 1 ||
+		lifecycle.recoverCalls[0] != ready.ID {
+		t.Fatalf("recovery calls = %#v", lifecycle.recoverCalls)
+	}
+	if len(lifecycle.removeCalls) != 2 {
+		t.Fatalf("cleanup calls = %#v", lifecycle.removeCalls)
+	}
+}
+
+func TestAgentRunnerForkIdentityCannotRecoverSourceWorktree(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	ready := readyAgentWorktreeRecord(
+		"fork-owned",
+		"/repo/.eino-agent/worktrees/v1/trees/fork-owned",
+		"eino-agent/worktree/fork-owned",
+	)
+	retained := ready
+	retained.State = worktree.StateRetained
+	lifecycle := &fakeAgentWorktreeLifecycle{
+		createRecord:  ready,
+		removeRecord:  retained,
+		removeErr:     errors.New("retained"),
+		recoverRecord: retained,
+	}
+	baseExecutor := worktreeBoundExecutor{
+		lifecycle:       lifecycle,
+		sourceDir:       "/repo",
+		parentSessionID: "source-session",
+		fakeAgentExecutor: fakeAgentExecutor{onExecute: func(
+			context.Context,
+			AgentExecOptions,
+		) (*AgentExecResult, error) {
+			return &AgentExecResult{Result: "done"}, nil
+		}},
+	}
+	runner.SetExecutor(baseExecutor)
+	if _, err := RunAgent(
+		context.Background(),
+		runner,
+		AgentExecOptions{
+			AgentID:         "fork-owned",
+			SessionID:       "agent-session",
+			ThreadID:        "agent-thread",
+			ParentSessionID: "source-session",
+			Task:            "first",
+			Isolation:       "worktree",
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	baseExecutor.parentSessionID = "fork-session"
+	runner.SetExecutor(baseExecutor)
+	_, _, err := runner.SendOrResumeAgentMessage(
+		"fork-owned",
+		MessagePayload{Content: "continue"},
+	)
+	if err == nil || !strings.Contains(err.Error(), "does not own") {
+		t.Fatalf("fork recovery error = %v", err)
+	}
+	if len(lifecycle.recoverCalls) != 0 {
+		t.Fatalf("fork reached lifecycle recovery: %#v", lifecycle.recoverCalls)
+	}
+}
+
+func TestAgentRunnerRejectsRecoveryWhenBindingRebindsInFlight(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	ready := readyAgentWorktreeRecord(
+		"rebind-owned",
+		"/repo/.eino-agent/worktrees/v1/trees/rebind-owned",
+		"eino-agent/worktree/rebind-owned",
+	)
+	retained := ready
+	retained.State = worktree.StateRetained
+	recoverEntered := make(chan struct{}, 1)
+	recoverRelease := make(chan struct{})
+	lifecycle := &fakeAgentWorktreeLifecycle{
+		createRecord:   ready,
+		removeRecord:   retained,
+		removeErr:      errors.New("retained"),
+		recoverRecord:  retained,
+		recoverEntered: recoverEntered,
+		recoverRelease: recoverRelease,
+	}
+	var executionMu sync.Mutex
+	executions := 0
+	executor := &rebindingWorktreeExecutor{
+		fakeAgentExecutor: fakeAgentExecutor{onExecute: func(
+			context.Context,
+			AgentExecOptions,
+		) (*AgentExecResult, error) {
+			executionMu.Lock()
+			executions++
+			executionMu.Unlock()
+			return &AgentExecResult{Result: "done"}, nil
+		}},
+		snapshot: AgentWorktreeBindingSnapshot{
+			Lifecycle:       lifecycle,
+			SourceDir:       "/repo",
+			ParentSessionID: "source-session",
+			Generation:      1,
+		},
+	}
+	runner.SetExecutor(executor)
+	if _, err := RunAgent(
+		context.Background(),
+		runner,
+		AgentExecOptions{
+			AgentID:         "rebind-agent",
+			SessionID:       "rebind-agent-session",
+			ThreadID:        "rebind-agent-thread",
+			ParentSessionID: "source-session",
+			Task:            "first",
+			Isolation:       "worktree",
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := runner.SendOrResumeAgentMessage(
+			"rebind-agent",
+			MessagePayload{Content: "continue"},
+		)
+		result <- err
+	}()
+	<-recoverEntered
+	executor.rebind(AgentWorktreeBindingSnapshot{
+		Lifecycle:       lifecycle,
+		SourceDir:       "/other-repo",
+		ParentSessionID: "fork-session",
+		Generation:      2,
+	})
+	close(recoverRelease)
+	err := <-result
+	if err == nil || !strings.Contains(
+		err.Error(),
+		"binding changed during admission",
+	) {
+		t.Fatalf("rebind recovery error = %v", err)
+	}
+	executionMu.Lock()
+	defer executionMu.Unlock()
+	if executions != 1 {
+		t.Fatalf("executor ran %d times, want only initial execution", executions)
+	}
+}
+
+func TestAgentRunnerProcessRestartRecoversPersistedWorktreeContinuation(t *testing.T) {
+	outputDir := t.TempDir()
+	ready := readyAgentWorktreeRecord(
+		"restart-owned",
+		"/repo/.eino-agent/worktrees/v1/trees/restart-owned",
+		"eino-agent/worktree/restart-owned",
+	)
+	retained := ready
+	retained.State = worktree.StateRetained
+	lifecycle := &fakeAgentWorktreeLifecycle{
+		createRecord:  ready,
+		removeRecord:  retained,
+		removeErr:     errors.New("retained"),
+		recoverRecord: retained,
+	}
+	executor := worktreeBoundExecutor{
+		lifecycle:       lifecycle,
+		sourceDir:       "/repo",
+		parentSessionID: "parent-session",
+		fakeAgentExecutor: fakeAgentExecutor{onExecute: func(
+			context.Context,
+			AgentExecOptions,
+		) (*AgentExecResult, error) {
+			return &AgentExecResult{Result: "done"}, nil
+		}},
+	}
+	producer := NewAgentRunner(1)
+	producer.SetOutputDir(outputDir)
+	producer.SetExecutor(executor)
+	if _, err := RunAgent(
+		context.Background(),
+		producer,
+		AgentExecOptions{
+			AgentID:         "restart-agent",
+			SessionID:       "restart-agent-session",
+			ThreadID:        "restart-agent-thread",
+			ParentSessionID: "parent-session",
+			ParentThreadID:  "parent-thread",
+			Task:            "first",
+			Isolation:       "worktree",
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	fresh := NewAgentRunner(1)
+	fresh.SetOutputDir(outputDir)
+	fresh.SetExecutor(executor)
+	if _, err := fresh.RegisterPersistedAgent("restart-agent"); err != nil {
+		t.Fatalf("register persisted Agent: %v", err)
+	}
+	id, status, err := fresh.SendOrResumeAgentMessage(
+		"restart-agent",
+		MessagePayload{Content: "continue after restart"},
+	)
+	if err != nil {
+		t.Fatalf("resume persisted Agent: %v", err)
+	}
+	if id != "restart-agent" || status != "resumed" {
+		t.Fatalf("resume result = %q, %q", id, status)
+	}
+	waitForAgentStatus(t, fresh, id, "completed")
+	if len(lifecycle.recoverCalls) != 1 {
+		t.Fatalf("recovery calls = %#v", lifecycle.recoverCalls)
 	}
 }
 

@@ -194,7 +194,7 @@ func (e *QueryEngine) restoreSessionAgents(sessionID string, agentIDs []string) 
 		live := found && running.Status == "running"
 		if !found {
 			var err error
-			running, err = e.agentRunner.LoadPersistedAgentSnapshot(agentID)
+			running, err = e.agentRunner.RegisterPersistedAgent(agentID)
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("Agent %s replay is unavailable: %v", agentID, err))
 				continue

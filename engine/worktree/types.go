@@ -40,7 +40,41 @@ const (
 	ErrorCategoryDirty       ErrorCategory = "dirty"
 	ErrorCategoryUnknown     ErrorCategory = "unknown"
 	ErrorCategoryCleanup     ErrorCategory = "cleanup"
+	ErrorCategoryInterrupted ErrorCategory = "interrupted"
 )
+
+// RecoveryDisposition describes restart-time availability without extending
+// the durable Git lifecycle state machine. Discovery is metadata-only; an
+// explicit recovery or cleanup operation must still perform fresh admission.
+type RecoveryDisposition string
+
+const (
+	RecoveryInspectOnly RecoveryDisposition = "inspect_only"
+	RecoveryPending     RecoveryDisposition = "recovery_pending"
+	RecoveryUnavailable RecoveryDisposition = "unavailable"
+	RecoveryTerminal    RecoveryDisposition = "terminal"
+)
+
+// RecoveryRecord is the bounded restart projection of one durable record.
+// Diagnostic never grants mutation authority.
+type RecoveryRecord struct {
+	Record      Record
+	Disposition RecoveryDisposition
+	Diagnostic  string
+}
+
+// DiscoveryDiagnostic reports a rejected record file without interpreting it
+// as lifecycle authority.
+type DiscoveryDiagnostic struct {
+	RecordID string
+	Message  string
+}
+
+// Discovery is deterministic and bounded by the versioned record directory.
+type Discovery struct {
+	Records     []RecoveryRecord
+	Diagnostics []DiscoveryDiagnostic
+}
 
 type OwnerKind string
 

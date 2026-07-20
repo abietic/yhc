@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -15,6 +17,11 @@ import (
 var storeLockRegistry sync.Map
 
 var validRecordID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+const (
+	maxDiscoveredRecordFiles = 4096
+	maxDiscoveryDiagnostics  = 64
+)
 
 type Store struct {
 	root string
@@ -74,6 +81,110 @@ func (s *Store) Get(ctx context.Context, id string) (Record, bool, error) {
 		return Record{}, false, err
 	}
 	return s.readLocked(id)
+}
+
+// List reads only regular versioned JSON records from the configured store.
+// Malformed, symlinked, and identity-mismatched files remain bounded
+// diagnostics and never become lifecycle authority.
+func (s *Store) List(
+	ctx context.Context,
+) ([]Record, []DiscoveryDiagnostic, error) {
+	if s == nil {
+		return nil, nil, errors.New("worktree: nil record store")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := contextError(ctx); err != nil {
+		return nil, nil, err
+	}
+	directory, err := os.Open(s.root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil, nil
+		}
+		return nil, nil, fmt.Errorf("worktree: open record directory: %w", err)
+	}
+	defer directory.Close() //nolint:errcheck
+	entries, err := directory.ReadDir(maxDiscoveredRecordFiles + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, nil, fmt.Errorf("worktree: read record directory: %w", err)
+	}
+	if len(entries) > maxDiscoveredRecordFiles {
+		return nil, []DiscoveryDiagnostic{{
+			Message: "record discovery limit reached",
+		}}, nil
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Name() < entries[j].Name()
+	})
+	records := make([]Record, 0, len(entries))
+	diagnostics := make([]DiscoveryDiagnostic, 0)
+	for _, entry := range entries {
+		if err := contextError(ctx); err != nil {
+			return nil, nil, err
+		}
+		name := entry.Name()
+		if filepath.Ext(name) != ".json" {
+			continue
+		}
+		id := strings.TrimSuffix(name, ".json")
+		if entry.Type()&os.ModeSymlink != 0 {
+			diagnostics = appendDiscoveryDiagnostic(
+				diagnostics,
+				DiscoveryDiagnostic{
+					RecordID: id,
+					Message:  "record is not a regular file",
+				},
+			)
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil {
+			diagnostics = appendDiscoveryDiagnostic(
+				diagnostics,
+				DiscoveryDiagnostic{
+					RecordID: id,
+					Message:  boundedDiscoveryMessage(infoErr),
+				},
+			)
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			diagnostics = appendDiscoveryDiagnostic(
+				diagnostics,
+				DiscoveryDiagnostic{
+					RecordID: id,
+					Message:  "record is not a regular file",
+				},
+			)
+			continue
+		}
+		if err := validateRecordID(id); err != nil {
+			diagnostics = appendDiscoveryDiagnostic(
+				diagnostics,
+				DiscoveryDiagnostic{
+					RecordID: id,
+					Message:  boundedDiscoveryMessage(err),
+				},
+			)
+			continue
+		}
+		record, found, readErr := s.readLocked(id)
+		if readErr != nil {
+			diagnostics = appendDiscoveryDiagnostic(
+				diagnostics,
+				DiscoveryDiagnostic{
+					RecordID: id,
+					Message:  boundedDiscoveryMessage(readErr),
+				},
+			)
+			continue
+		}
+		if found {
+			records = append(records, record)
+		}
+	}
+	return records, diagnostics, nil
 }
 
 func (s *Store) Update(
@@ -168,6 +279,25 @@ func contextError(ctx context.Context) error {
 		return nil
 	}
 	return ctx.Err()
+}
+
+func boundedDiscoveryMessage(err error) string {
+	const maxBytes = 512
+	message := strings.TrimSpace(err.Error())
+	if len(message) > maxBytes {
+		return message[:maxBytes]
+	}
+	return message
+}
+
+func appendDiscoveryDiagnostic(
+	diagnostics []DiscoveryDiagnostic,
+	diagnostic DiscoveryDiagnostic,
+) []DiscoveryDiagnostic {
+	if len(diagnostics) >= maxDiscoveryDiagnostics {
+		return diagnostics
+	}
+	return append(diagnostics, diagnostic)
 }
 
 func writeRecordAtomic(path string, record Record) (retErr error) {

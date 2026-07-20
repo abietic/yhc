@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -30,6 +31,7 @@ type fakeGit struct {
 	removeCalls     int
 	restoreCalls    int
 	deleteCalls     int
+	repositoryCalls int
 	addWaitForCtx   bool
 	addEntered      chan struct{}
 	addRelease      <-chan struct{}
@@ -71,6 +73,7 @@ func (g *fakeGit) Repository(ctx context.Context, cwd string) (Repository, error
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.repositoryCalls++
 	if g.repositoryErr != nil {
 		return Repository{}, g.repositoryErr
 	}
@@ -319,6 +322,573 @@ func testOwner(id string) Owner {
 		ThreadID:        "thread-" + id,
 		ParentSessionID: "parent-session",
 		ParentThreadID:  "parent-thread",
+	}
+}
+
+func recoveryRecord(
+	t *testing.T,
+	service *Service,
+	git *fakeGit,
+	id string,
+	owner Owner,
+	state State,
+) Record {
+	t.Helper()
+	now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
+	return Record{
+		Version:            RecordVersion,
+		ID:                 id,
+		Owner:              owner,
+		RepositoryIdentity: git.commonDir,
+		RepoRoot:           git.projectRoot,
+		Path:               filepath.Join(service.managedRoot, id),
+		Branch:             "eino-agent/worktree/" + id,
+		BaseCommit:         git.baseCommit,
+		State:              state,
+		Revision:           1,
+		CreatedAt:          now,
+		UpdatedAt:          now,
+	}
+}
+
+func TestServiceDiscoverRestoresMetadataWithoutGit(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	service := NewService(ServiceConfig{ProjectRoot: root, Git: git})
+	owner := testOwner("recover")
+	ready := recoveryRecord(
+		t,
+		service,
+		git,
+		"ready-record",
+		owner,
+		StateReady,
+	)
+	if err := os.MkdirAll(ready.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.store.Create(t.Context(), ready); err != nil {
+		t.Fatal(err)
+	}
+	removing := recoveryRecord(
+		t,
+		service,
+		git,
+		"removing-record",
+		owner,
+		StateRemoving,
+	)
+	if err := os.MkdirAll(removing.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.store.Create(t.Context(), removing); err != nil {
+		t.Fatal(err)
+	}
+	missing := recoveryRecord(
+		t,
+		service,
+		git,
+		"missing-record",
+		owner,
+		StateRetained,
+	)
+	if _, err := service.store.Create(t.Context(), missing); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(service.store.Root(), "corrupt.json"),
+		[]byte("{"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	unknown := ready
+	unknown.ID = "unknown-version"
+	unknown.Version = RecordVersion + 1
+	unknown.Path = filepath.Join(service.managedRoot, unknown.ID)
+	unknown.Branch = "eino-agent/worktree/" + unknown.ID
+	unknownData, err := json.Marshal(unknown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(service.store.Root(), unknown.ID+".json"),
+		unknownData,
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	symlinkCreated := os.Symlink(
+		filepath.Join(service.store.Root(), ready.ID+".json"),
+		filepath.Join(service.store.Root(), "linked.json"),
+	) == nil
+
+	discovery, err := service.Discover(t.Context())
+	if err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	if git.repositoryCalls != 0 {
+		t.Fatalf("discovery executed %d Git repository calls", git.repositoryCalls)
+	}
+	if len(discovery.Records) != 3 {
+		t.Fatalf("records = %#v", discovery.Records)
+	}
+	dispositions := make(map[string]RecoveryDisposition)
+	for _, recovered := range discovery.Records {
+		dispositions[recovered.Record.ID] = recovered.Disposition
+	}
+	if dispositions[ready.ID] != RecoveryInspectOnly ||
+		dispositions[removing.ID] != RecoveryPending ||
+		dispositions[missing.ID] != RecoveryUnavailable {
+		t.Fatalf("dispositions = %#v", dispositions)
+	}
+	wantDiagnostics := map[string]bool{
+		"corrupt":         false,
+		"unknown-version": false,
+	}
+	if symlinkCreated {
+		wantDiagnostics["linked"] = false
+	}
+	for _, diagnostic := range discovery.Diagnostics {
+		if _, expected := wantDiagnostics[diagnostic.RecordID]; expected {
+			wantDiagnostics[diagnostic.RecordID] = true
+		}
+	}
+	for id, found := range wantDiagnostics {
+		if !found {
+			t.Fatalf(
+				"missing diagnostic %q in %#v",
+				id,
+				discovery.Diagnostics,
+			)
+		}
+	}
+	if len(discovery.Diagnostics) != len(wantDiagnostics) {
+		t.Fatalf("diagnostics = %#v", discovery.Diagnostics)
+	}
+}
+
+func TestServiceRecoverInterruptedCreationForContinuation(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	service := NewService(ServiceConfig{ProjectRoot: root, Git: git})
+	owner := testOwner("recover-create")
+	record := recoveryRecord(
+		t,
+		service,
+		git,
+		"recover-create",
+		owner,
+		StateCreating,
+	)
+	if err := os.MkdirAll(record.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git.worktrees[record.Path] = Inspection{
+		Repository: Repository{Root: record.Path, CommonDir: git.commonDir},
+		Head:       record.BaseCommit,
+		Branch:     record.Branch,
+	}
+	git.branches[record.Branch] = record.BaseCommit
+	if _, err := service.store.Create(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+
+	recovered, err := service.RecoverForContinuation(
+		t.Context(),
+		record.ID,
+		owner,
+	)
+	if err != nil {
+		t.Fatalf("recover continuation: %v", err)
+	}
+	if recovered.State != StateReady || recovered.Revision != 2 {
+		t.Fatalf("recovered = %#v", recovered)
+	}
+	again, err := service.RecoverForContinuation(
+		t.Context(),
+		record.ID,
+		owner,
+	)
+	if err != nil || again.State != StateReady ||
+		again.Revision != recovered.Revision {
+		t.Fatalf("idempotent recovery = %#v, err=%v", again, err)
+	}
+}
+
+func TestServiceRecoveryRejectsOwnerBeforeGit(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	service := NewService(ServiceConfig{ProjectRoot: root, Git: git})
+	record := recoveryRecord(
+		t,
+		service,
+		git,
+		"owner-check",
+		testOwner("source"),
+		StateReady,
+	)
+	if _, err := service.store.Create(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+	_, err := service.RecoverForContinuation(
+		t.Context(),
+		record.ID,
+		testOwner("fork"),
+	)
+	if err == nil || !strings.Contains(err.Error(), "owner") {
+		t.Fatalf("owner mismatch error = %v", err)
+	}
+	if git.repositoryCalls != 0 {
+		t.Fatalf("owner mismatch executed %d Git calls", git.repositoryCalls)
+	}
+}
+
+func TestServiceRecoveryFailsClosedOnUnavailableGitIdentity(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*fakeGit, Record)
+	}{
+		{
+			name: "missing path",
+			mutate: func(git *fakeGit, record Record) {
+				_ = os.RemoveAll(record.Path)
+				delete(git.worktrees, record.Path)
+			},
+		},
+		{
+			name: "manual branch change",
+			mutate: func(git *fakeGit, record Record) {
+				inspection := git.worktrees[record.Path]
+				inspection.Branch = "manual-branch"
+				git.worktrees[record.Path] = inspection
+			},
+		},
+		{
+			name: "repository mismatch",
+			mutate: func(git *fakeGit, record Record) {
+				inspection := git.worktrees[record.Path]
+				inspection.CommonDir = filepath.Join(
+					git.projectRoot,
+					"other.git",
+				)
+				git.worktrees[record.Path] = inspection
+			},
+		},
+		{
+			name: "unknown status",
+			mutate: func(git *fakeGit, _ Record) {
+				git.statusErr = errors.New("status unavailable")
+			},
+		},
+		{
+			name: "dirty status",
+			mutate: func(git *fakeGit, record Record) {
+				git.status[record.Path] = " M changed.go\n"
+			},
+		},
+		{
+			name: "new commit",
+			mutate: func(git *fakeGit, record Record) {
+				advanced := strings.Repeat("b", 40)
+				inspection := git.worktrees[record.Path]
+				inspection.Head = advanced
+				git.worktrees[record.Path] = inspection
+				git.branches[record.Branch] = advanced
+				git.commits[record.Path] = 1
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			git := newFakeGit(t, root)
+			service := NewService(ServiceConfig{
+				ProjectRoot: root,
+				Git:         git,
+				ID:          func() string { return "recover-unavailable" },
+			})
+			owner := testOwner("recover-unavailable")
+			record, err := service.Create(
+				t.Context(),
+				CreateRequest{Owner: owner, SourceDir: root},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			git.mu.Lock()
+			test.mutate(git, record)
+			git.mu.Unlock()
+
+			recovered, err := service.RecoverForContinuation(
+				t.Context(),
+				record.ID,
+				owner,
+			)
+			if err == nil {
+				t.Fatalf("recovery unexpectedly succeeded: %#v", recovered)
+			}
+			persisted, found, getErr := service.Get(
+				t.Context(),
+				record.ID,
+			)
+			if getErr != nil || !found ||
+				persisted.State != record.State ||
+				persisted.Revision != record.Revision {
+				t.Fatalf(
+					"failed recovery mutated record: %#v found=%v err=%v",
+					persisted,
+					found,
+					getErr,
+				)
+			}
+			if git.removeCalls != 0 || git.deleteCalls != 0 {
+				t.Fatalf(
+					"failed recovery mutated Git: remove=%d delete=%d",
+					git.removeCalls,
+					git.deleteCalls,
+				)
+			}
+		})
+	}
+}
+
+func TestServiceRetryInterruptedCleanupFailsClosedWhenDirty(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID:          func() string { return "retry-dirty" },
+	})
+	owner := testOwner("retry-dirty")
+	record, err := service.Create(
+		t.Context(),
+		CreateRequest{Owner: owner, SourceDir: root},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err = service.transition(
+		record.ID,
+		StateReady,
+		StateRemoving,
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git.status[record.Path] = " M changed.go\n"
+
+	retried, err := service.RetryCleanup(t.Context(), record.ID, owner)
+	if err == nil {
+		t.Fatal("dirty retry should report the retained cleanup failure")
+	}
+	if retried.State != StateCleanupFailed ||
+		retried.ResultDirtyReport == nil ||
+		!retried.ResultDirtyReport.Dirty {
+		t.Fatalf("retried = %#v", retried)
+	}
+	if git.removeCalls != 0 || git.deleteCalls != 0 {
+		t.Fatalf(
+			"dirty retry mutated Git: remove=%d delete=%d",
+			git.removeCalls,
+			git.deleteCalls,
+		)
+	}
+}
+
+func TestServiceRetryCleanupRejectsForkOwnerBeforeGit(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID:          func() string { return "fork-cleanup" },
+	})
+	owner := testOwner("fork-cleanup")
+	record, err := service.Create(
+		t.Context(),
+		CreateRequest{Owner: owner, SourceDir: root},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forkOwner := owner
+	forkOwner.ParentSessionID = "fork-session"
+	beforeRepositoryCalls := git.repositoryCalls
+	retried, err := service.RetryCleanup(
+		t.Context(),
+		record.ID,
+		forkOwner,
+	)
+	if err == nil || !strings.Contains(err.Error(), "owner") {
+		t.Fatalf("fork cleanup = %#v, err=%v", retried, err)
+	}
+	if git.repositoryCalls != beforeRepositoryCalls ||
+		git.removeCalls != 0 ||
+		git.deleteCalls != 0 {
+		t.Fatalf(
+			"fork cleanup reached Git: repo=%d remove=%d delete=%d",
+			git.repositoryCalls-beforeRepositoryCalls,
+			git.removeCalls,
+			git.deleteCalls,
+		)
+	}
+}
+
+func TestServiceRetryInterruptedCleanupRemovesCleanOwnedWorktree(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID:          func() string { return "retry-clean" },
+	})
+	owner := testOwner("retry-clean")
+	record, err := service.Create(
+		t.Context(),
+		CreateRequest{Owner: owner, SourceDir: root},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.transition(
+		record.ID,
+		StateReady,
+		StateRemoving,
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	retried, err := service.RetryCleanup(t.Context(), record.ID, owner)
+	if err != nil {
+		t.Fatalf("retry cleanup: %v", err)
+	}
+	if retried.State != StateRemoved {
+		t.Fatalf("retried state = %s", retried.State)
+	}
+	again, err := service.RetryCleanup(t.Context(), record.ID, owner)
+	if err != nil || again.State != StateRemoved {
+		t.Fatalf("idempotent cleanup = %#v, err=%v", again, err)
+	}
+	if git.removeCalls != 1 || git.deleteCalls != 1 {
+		t.Fatalf(
+			"cleanup calls: remove=%d delete=%d",
+			git.removeCalls,
+			git.deleteCalls,
+		)
+	}
+}
+
+func TestServiceConcurrentCleanupRetryIsIdempotent(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	service := NewService(ServiceConfig{
+		ProjectRoot: root,
+		Git:         git,
+		ID:          func() string { return "retry-concurrent" },
+	})
+	owner := testOwner("retry-concurrent")
+	record, err := service.Create(
+		t.Context(),
+		CreateRequest{Owner: owner, SourceDir: root},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.transition(
+		record.ID,
+		StateReady,
+		StateRemoving,
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	const callers = 8
+	results := make(chan Record, callers)
+	errs := make(chan error, callers)
+	var wait sync.WaitGroup
+	for range callers {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			result, retryErr := service.RetryCleanup(
+				context.Background(),
+				record.ID,
+				owner,
+			)
+			results <- result
+			errs <- retryErr
+		}()
+	}
+	wait.Wait()
+	close(results)
+	close(errs)
+	for retryErr := range errs {
+		if retryErr != nil {
+			t.Errorf("concurrent retry: %v", retryErr)
+		}
+	}
+	for result := range results {
+		if result.State != StateRemoved {
+			t.Errorf("concurrent result = %#v", result)
+		}
+	}
+	if git.removeCalls != 1 || git.deleteCalls != 1 {
+		t.Fatalf(
+			"concurrent cleanup calls: remove=%d delete=%d",
+			git.removeCalls,
+			git.deleteCalls,
+		)
+	}
+}
+
+func TestServiceRetryCleanupClassifiesInterruptedCreation(t *testing.T) {
+	root := t.TempDir()
+	git := newFakeGit(t, root)
+	service := NewService(ServiceConfig{ProjectRoot: root, Git: git})
+	owner := testOwner("retry-creating")
+	record := recoveryRecord(
+		t,
+		service,
+		git,
+		"retry-creating",
+		owner,
+		StateCreating,
+	)
+	if err := os.MkdirAll(record.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git.worktrees[record.Path] = Inspection{
+		Repository: Repository{Root: record.Path, CommonDir: git.commonDir},
+		Head:       record.BaseCommit,
+		Branch:     record.Branch,
+	}
+	git.branches[record.Branch] = record.BaseCommit
+	if _, err := service.store.Create(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+
+	retried, err := service.RetryCleanup(
+		t.Context(),
+		record.ID,
+		owner,
+	)
+	if err != nil {
+		t.Fatalf("retry interrupted creation cleanup: %v", err)
+	}
+	if retried.State != StateRemoved ||
+		git.removeCalls != 1 ||
+		git.deleteCalls != 1 {
+		t.Fatalf(
+			"retry result=%#v remove=%d delete=%d",
+			retried,
+			git.removeCalls,
+			git.deleteCalls,
+		)
 	}
 }
 
@@ -822,6 +1392,23 @@ func TestStoreIgnoresPartialTempAndRejectsUnsupportedVersion(t *testing.T) {
 	if _, _, err := store.Get(t.Context(), "future"); err == nil ||
 		!strings.Contains(err.Error(), "unsupported record version") {
 		t.Fatalf("unsupported version error = %v", err)
+	}
+}
+
+func TestStoreListTreatsExistingEmptyDirectoryAsEmpty(t *testing.T) {
+	root := t.TempDir()
+	store := NewStore(root)
+
+	records, diagnostics, err := store.List(t.Context())
+	if err != nil {
+		t.Fatalf("list empty store: %v", err)
+	}
+	if len(records) != 0 || len(diagnostics) != 0 {
+		t.Fatalf(
+			"records=%#v, diagnostics=%#v",
+			records,
+			diagnostics,
+		)
 	}
 }
 

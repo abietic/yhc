@@ -48,6 +48,15 @@ func samePath(left, right string) bool {
 	return left == right
 }
 
+func sameCanonicalPath(left, right string) bool {
+	canonicalLeft, leftErr := canonicalExistingPath(left)
+	canonicalRight, rightErr := canonicalExistingPath(right)
+	if leftErr == nil && rightErr == nil {
+		return samePath(canonicalLeft, canonicalRight)
+	}
+	return samePath(left, right)
+}
+
 func pathContained(root, candidate string) bool {
 	relative, err := filepath.Rel(filepath.Clean(root), filepath.Clean(candidate))
 	if err != nil {

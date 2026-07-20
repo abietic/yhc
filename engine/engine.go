@@ -84,6 +84,7 @@ type QueryEngine struct {
 	activityTracker              *session.ActivityTracker
 	sessionService               *SessionService
 	worktreeLifecycle            *worktree.Service
+	worktreeRecoveryWarnings     []string
 	backgroundServices           *services.BackgroundServices
 	memoryStore                  *compact.MemoryStore
 	agentRunner                  *tools.AgentRunner
@@ -95,6 +96,7 @@ type QueryEngine struct {
 	ownsMCPManager               bool
 	webFetchModel                model.BaseChatModel
 	subagentExecutor             *SubAgentExecutor
+	subagentExecutorInstalled    bool
 	sessionStartedAt             time.Time
 	sessionGitBranch             string
 	sessionStatus                string
@@ -296,16 +298,12 @@ func newQueryEngine(
 		asyncHookDone:               make(chan struct{}),
 	}
 	eng.sessionService = &SessionService{engine: eng}
-	eng.worktreeLifecycle = worktree.NewService(worktree.ServiceConfig{
-		ProjectRoot: config.MemoryProjectRoot,
-		Clock:       clock,
-		TransitionSink: func(
-			ctx context.Context,
-			transition worktree.Transition,
-		) error {
-			return eng.reduceWorktreeLifecycleTransition(ctx, transition)
-		},
-	})
+	eng.worktreeLifecycle = eng.newWorktreeLifecycleService(
+		config.MemoryProjectRoot,
+	)
+	eng.worktreeRecoveryWarnings = eng.restoreWorktreeRecoveryMetadata(
+		context.Background(),
+	)
 	eng.permissionCoordinator, eng.permissionProjectIdentity = permissionRegistry.acquire(
 		config.PermissionProjectRoot,
 		eng.permissionEngineID,
@@ -428,7 +426,11 @@ func newQueryEngine(
 		subExec.MCPManager = eng.mcpManager
 		subExec.SkillRegistry = eng.skillRegistry
 		subExec.WebFetchModel = eng.webFetchModel
-		subExec.WorktreeService = eng.worktreeLifecycle
+		subExec.bindAgentWorktreeRuntime(
+			eng.worktreeLifecycle,
+			config.CWD,
+			config.SessionID,
+		)
 		subExec.ParentFileState = eng.fileStateCache
 		_ = subExec.InitializeAgentMemorySnapshots()
 		if config.SubagentModel != nil {
@@ -436,6 +438,7 @@ func newQueryEngine(
 		}
 		if eng.ownsAgentRunner || !eng.agentRunner.HasExecutor() {
 			eng.agentRunner.SetExecutor(subExec)
+			eng.subagentExecutorInstalled = true
 		}
 		eng.subagentExecutor = subExec
 
@@ -2951,7 +2954,6 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.projectGraphCheckpointErr = nil
 	e.deprecationWarning = modelcaps.CheckDeprecation(e.config.Model)
 	if e.subagentExecutor != nil {
-		e.subagentExecutor.CWD = restoreContext.cwd
 		e.subagentExecutor.MemoryProjectRoot = restoreContext.cwd
 		e.subagentExecutor.PermissionProjectRoot = restoreContext.cwd
 		e.subagentExecutor.RootSessionID = resumed.SessionID
@@ -3011,6 +3013,17 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		restoreContext.cwd,
 		restoredShellHooks,
 	)
+	e.rebindWorktreeLifecycle(restoreContext.cwd)
+	worktreeWarnings := e.restoreWorktreeRecoveryMetadata(
+		context.WithoutCancel(ctx),
+	)
+	e.mu.Lock()
+	e.worktreeRecoveryWarnings = append(
+		[]string(nil),
+		worktreeWarnings...,
+	)
+	e.mu.Unlock()
+	resumed.Warnings = append(resumed.Warnings, worktreeWarnings...)
 	restoredAgents, agentWarnings := e.restoreSessionAgents(resumed.SessionID, resumed.Metadata.AgentIDs)
 	resumed.RestoredAgents = restoredAgents
 	resumed.Warnings = append(resumed.Warnings, agentWarnings...)

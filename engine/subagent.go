@@ -50,6 +50,7 @@ type SubAgentExecutor struct {
 	PermissionRegistry     *PermissionCoordinatorRegistry
 	PermissionProjectRoot  string
 	RootSessionID          string
+	OwnerSessionID         string
 	// ParentRepeatedToolCallPrompt keeps the child guard query-local while
 	// routing a third-call override back to the owning interactive surface.
 	ParentRepeatedToolCallPrompt RepeatedToolCallPromptFn
@@ -72,6 +73,8 @@ type SubAgentExecutor struct {
 	WorktreeService *worktree.Service
 
 	agentDefinitionsMu sync.RWMutex
+	worktreeBindingMu  sync.RWMutex
+	worktreeGeneration uint64
 }
 
 // NewSubAgentExecutor creates a SubAgentExecutor with the given dependencies.
@@ -89,19 +92,45 @@ func NewSubAgentExecutor(chatModel model.BaseChatModel, registry *tools.Registry
 // AgentWorktreeLifecycle binds AgentRunner to this QueryEngine's durable
 // project service without making the runner a second mutation owner.
 func (e *SubAgentExecutor) AgentWorktreeLifecycle() tools.AgentWorktreeLifecycle {
-	if e == nil {
-		return nil
-	}
-	return e.WorktreeService
+	return e.AgentWorktreeBindingSnapshot().Lifecycle
 }
 
 // AgentWorktreeSourceDir returns this parent QueryEngine's effective CWD. It is
 // stable even when another engine or the process has a different CWD.
 func (e *SubAgentExecutor) AgentWorktreeSourceDir() string {
+	return e.AgentWorktreeBindingSnapshot().SourceDir
+}
+
+// AgentWorktreeBindingSnapshot atomically freezes service, source, owner
+// session, and generation for AgentRunner launch/recovery.
+func (e *SubAgentExecutor) AgentWorktreeBindingSnapshot() tools.AgentWorktreeBindingSnapshot {
 	if e == nil {
-		return ""
+		return tools.AgentWorktreeBindingSnapshot{}
 	}
-	return e.CWD
+	e.worktreeBindingMu.RLock()
+	defer e.worktreeBindingMu.RUnlock()
+	return tools.AgentWorktreeBindingSnapshot{
+		Lifecycle:       e.WorktreeService,
+		SourceDir:       e.CWD,
+		ParentSessionID: e.OwnerSessionID,
+		Generation:      e.worktreeGeneration,
+	}
+}
+
+func (e *SubAgentExecutor) bindAgentWorktreeRuntime(
+	service *worktree.Service,
+	sourceDir string,
+	parentSessionID string,
+) {
+	if e == nil {
+		return
+	}
+	e.worktreeBindingMu.Lock()
+	e.WorktreeService = service
+	e.CWD = sourceDir
+	e.OwnerSessionID = parentSessionID
+	e.worktreeGeneration++
+	e.worktreeBindingMu.Unlock()
 }
 
 // RecordAgentLaunch implements tools.AgentLaunchRecorder. AgentRunner calls it
@@ -291,7 +320,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	}
 
 	// Resolve CWD — allow per-agent override.
-	cwd := e.CWD
+	cwd := e.AgentWorktreeBindingSnapshot().SourceDir
 	if opts.CWD != "" {
 		cwd = opts.CWD
 	}
