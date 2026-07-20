@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,6 +125,43 @@ func TestNewCommandRebindsTUIToDurableEmptySession(t *testing.T) {
 	}
 	if len(source.Messages) != 1 || source.Messages[0].Content != "old session" {
 		t.Fatalf("new TUI erased source transcript: %#v", source.Messages)
+	}
+}
+
+func TestHiddenExportShortcutUsesEngineSessionService(t *testing.T) {
+	dir := t.TempDir()
+	transcriptDir := filepath.Join(dir, "transcripts")
+	recorder := transcript.NewRecorder("tui-export", transcriptDir)
+	if err := recorder.RecordLifecycleBoundary(
+		transcript.LifecycleCheckpoint,
+		[]*schema.Message{
+			{Role: schema.User, Content: "durable export prompt"},
+			{Role: schema.Assistant, Content: "durable export answer"},
+		},
+		nil,
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:     "tui-export",
+		TranscriptDir: transcriptDir,
+		CWD:           dir,
+	})
+	t.Cleanup(eng.Close)
+	app := New(Config{Engine: eng})
+
+	runSlashCommandForTest(t, app, `/export "tui report.txt"`)
+
+	content, err := os.ReadFile(filepath.Join(dir, "tui report.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "durable export prompt") {
+		t.Fatalf("export content = %q", content)
 	}
 }
 

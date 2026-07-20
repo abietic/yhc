@@ -305,7 +305,7 @@ func runPlainREPL(ctx context.Context) error {
 				if result.Output != "" {
 					fmt.Println(result.Output)
 				}
-				action := plainREPLHandleAction(eng, result)
+				action := plainREPLHandleAction(result)
 				if action == "quit" {
 					return nil
 				}
@@ -371,7 +371,8 @@ func plainCommandRunsThroughEngine(registry *commands.Registry, input string) bo
 	if cmd == nil {
 		return false
 	}
-	return cmd.Availability == commands.AvailabilitySupported &&
+	return (cmd.Availability == commands.AvailabilitySupported ||
+		cmd.Availability == commands.AvailabilityHidden) &&
 		cmd.Entrypoints.Supports(commands.EntrypointPlain) &&
 		cmd.ExecutionOwner == commands.ExecutionOwnerEngine
 }
@@ -514,15 +515,12 @@ func plainPermissionContextResult(ctx context.Context) engine.PermissionInteract
 
 // plainREPLHandleAction processes a command action result in the plain REPL.
 // Returns "quit" to exit, "prompt" to feed result.Output as a prompt, or "" to continue.
-func plainREPLHandleAction(eng *engine.QueryEngine, result *commands.CommandResult) string {
+func plainREPLHandleAction(result *commands.CommandResult) string {
 	switch result.Action {
 	case commands.ActionQuit:
 		return "quit"
 	case commands.ActionPrompt:
 		return "prompt"
-	case commands.ActionExport:
-		fmt.Printf("Session ID: %s\n", eng.SessionID())
-		fmt.Println("Export available via: eino-agent resume " + eng.SessionID())
 	case commands.ActionSetFastMode:
 		enabled, _ := result.Data["enabled"].(bool)
 		if enabled {

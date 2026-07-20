@@ -3451,6 +3451,10 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		value = "/" + value
 	}
 	commandName, commandArgs := commands.ParseCommandInput(value)
+	var registeredCommand *commands.Command
+	if a.commandRegistry != nil {
+		registeredCommand = a.commandRegistry.Get(commandName)
+	}
 	tuiCommandAvailable := a.commandRegistry != nil &&
 		a.commandRegistry.GetFor(commands.EntrypointTUI, commandName) != nil
 	if tuiCommandAvailable &&
@@ -3498,19 +3502,19 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		a.openSearch()
 		return nil
 	}
-	if tuiCommandAvailable {
-		command := a.commandRegistry.GetFor(commands.EntrypointTUI, commandName)
-		if command != nil &&
-			command.ExecutionOwner == commands.ExecutionOwnerEngine {
-			if command.Name == "resume" && len(commandArgs) == 0 {
-				return a.openResumeSelector()
-			}
-			if command.Name == "model" && len(commandArgs) == 0 {
-				a.openModelPicker()
-				return nil
-			}
-			return a.startEngineRequest(value)
+	if registeredCommand != nil &&
+		registeredCommand.Entrypoints.Supports(commands.EntrypointTUI) &&
+		registeredCommand.ExecutionOwner == commands.ExecutionOwnerEngine &&
+		(registeredCommand.Availability == commands.AvailabilitySupported ||
+			registeredCommand.Availability == commands.AvailabilityHidden) {
+		if registeredCommand.Name == "resume" && len(commandArgs) == 0 {
+			return a.openResumeSelector()
 		}
+		if registeredCommand.Name == "model" && len(commandArgs) == 0 {
+			a.openModelPicker()
+			return nil
+		}
+		return a.startEngineRequest(value)
 	}
 	// Try local command dispatch first
 	if a.commandRegistry != nil {
@@ -3565,17 +3569,6 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				}
 				if result.Output != "" {
 					a.chat.AppendSystem(result.Output)
-				}
-				return nil
-			}
-			if result.Action == commands.ActionExport {
-				filename, _ := result.Data["filename"].(string)
-				outPath, err := a.exportConversation(filename)
-				if err != nil {
-					a.chat.AppendSystem(err.Error())
-				} else {
-					a.showNotification("Exported to: "+outPath, NotifySuccess)
-					a.chat.AppendSystem("Conversation exported to: " + outPath)
 				}
 				return nil
 			}
@@ -3787,7 +3780,14 @@ func (a *App) openResumeSelector() tea.Cmd {
 func (a *App) loadResumePage(query session.SessionQuery, generation uint64, reset bool) tea.Cmd {
 	eng := a.engine
 	return func() tea.Msg {
-		page, err := eng.ListSessionPage(query)
+		if eng == nil || eng.SessionService() == nil {
+			return resumeSessionsLoadedMsg{
+				generation: generation,
+				reset:      reset,
+				err:        fmt.Errorf("session service is unavailable"),
+			}
+		}
+		page, err := eng.SessionService().Query(contextPkg.Background(), query)
 		return resumeSessionsLoadedMsg{page: page, generation: generation, reset: reset, err: err}
 	}
 }
@@ -3815,7 +3815,7 @@ func (a *App) applySessionPickerSelection(selection sessionPickerSelection) tea.
 			}
 			return message
 		}
-		resumed, err := eng.ResumeSessionInfo(ctx, selection.Info)
+		resumed, err := eng.SessionService().ResumeInfo(ctx, selection.Info)
 		message := resumeSessionActionFinishedMsg{selection: selection, err: err}
 		if resumed != nil {
 			message.resumedID = resumed.SessionID

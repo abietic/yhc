@@ -483,6 +483,144 @@ func TestCommandExecutorRenamePersistsOnce(t *testing.T) {
 	}
 }
 
+func TestCommandExecutorSessionsSurfaceUsesOneService(t *testing.T) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	writeServiceSession(t, transcriptDir, "current", "current prompt")
+	writeServiceSession(t, transcriptDir, "saved", "needle migration plan")
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:         "current",
+		CWD:               root,
+		TranscriptDir:     transcriptDir,
+		CommandEntrypoint: commands.EntrypointHeadless,
+	})
+	t.Cleanup(eng.Close)
+
+	listed := commandResultFromEvents(
+		t,
+		drainRuntimeEvents(t, eng, `/sessions search "migration plan"`),
+	)
+	if listed.Status != CommandResultSucceeded ||
+		listed.Action != commands.ActionSessions ||
+		!strings.Contains(listed.Output, "saved") ||
+		strings.Contains(listed.Output, "current prompt") {
+		t.Fatalf("sessions search result = %#v", listed)
+	}
+
+	renamed := commandResultFromEvents(
+		t,
+		drainRuntimeEvents(t, eng, `/sessions rename saved "release plan"`),
+	)
+	if renamed.Status != CommandResultSucceeded ||
+		renamed.Action != commands.ActionRename ||
+		!strings.Contains(renamed.Output, "release plan") {
+		t.Fatalf("sessions rename result = %#v", renamed)
+	}
+	renamedTranscript, err := transcript.NewRecorder("saved", transcriptDir).LoadFull()
+	if err != nil || countTranscriptMetadata(renamedTranscript, "customTitle", "release plan") != 1 {
+		t.Fatalf("renamed session = %#v, err=%v", renamedTranscript, err)
+	}
+
+	exported := commandResultFromEvents(
+		t,
+		drainRuntimeEvents(t, eng, `/sessions export saved "saved report.txt"`),
+	)
+	if exported.Status != CommandResultSucceeded ||
+		exported.Action != commands.ActionExport ||
+		!strings.Contains(exported.Output, filepath.Join(root, "saved report.md")) {
+		t.Fatalf("sessions export result = %#v", exported)
+	}
+	content, err := os.ReadFile(filepath.Join(root, "saved report.md"))
+	if err != nil || !strings.Contains(string(content), "needle migration plan") {
+		t.Fatalf("exported content = %q, err=%v", content, err)
+	}
+}
+
+func TestCommandExecutorSessionsActionsPreserveCatalogSource(t *testing.T) {
+	root := t.TempDir()
+	currentDir := filepath.Join(root, "current-transcripts")
+	importedDir := filepath.Join(root, "imported-transcripts")
+	catalog := filepath.Join(root, "session-roots.json")
+	writeServiceSession(t, currentDir, "current", "current prompt")
+	writeServiceSession(t, importedDir, "imported", "imported migration plan")
+	if err := session.RegisterSessionRoot(catalog, root, importedDir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "current",
+		CWD:                root,
+		TranscriptDir:      currentDir,
+		SessionCatalogPath: catalog,
+		CommandEntrypoint:  commands.EntrypointHeadless,
+	})
+	t.Cleanup(eng.Close)
+
+	listed := commandResultFromEvents(
+		t,
+		drainRuntimeEvents(t, eng, `/sessions search imported`),
+	)
+	if listed.Status != CommandResultSucceeded ||
+		!strings.Contains(listed.Output, "imported") {
+		t.Fatalf("sessions list result = %#v", listed)
+	}
+	renamed := commandResultFromEvents(
+		t,
+		drainRuntimeEvents(t, eng, `/sessions rename imported "catalog source"`),
+	)
+	if renamed.Status != CommandResultSucceeded {
+		t.Fatalf("sessions rename result = %#v", renamed)
+	}
+	importedTranscript, err := transcript.NewRecorder("imported", importedDir).LoadFull()
+	if err != nil ||
+		countTranscriptMetadata(importedTranscript, "customTitle", "catalog source") != 1 {
+		t.Fatalf("imported rename = %#v, err=%v", importedTranscript, err)
+	}
+	if _, err := os.Stat(filepath.Join(currentDir, "imported.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("rename created a transcript in the current root: %v", err)
+	}
+
+	exported := commandResultFromEvents(
+		t,
+		drainRuntimeEvents(t, eng, `/sessions export imported "imported report.md"`),
+	)
+	if exported.Status != CommandResultSucceeded {
+		t.Fatalf("sessions export result = %#v", exported)
+	}
+	content, err := os.ReadFile(filepath.Join(root, "imported report.md"))
+	if err != nil || !strings.Contains(string(content), "imported migration plan") {
+		t.Fatalf("imported export = %q, err=%v", content, err)
+	}
+
+	resumed := commandResultFromEvents(
+		t,
+		drainRuntimeEvents(t, eng, `/sessions resume imported`),
+	)
+	if resumed.Status != CommandResultSucceeded ||
+		eng.SessionID() != "imported" ||
+		canonicalSessionDirectory(eng.GetTranscriptDir()) !=
+			canonicalSessionDirectory(importedDir) {
+		t.Fatalf(
+			"sessions resume result=%#v id=%q dir=%q",
+			resumed,
+			eng.SessionID(),
+			eng.GetTranscriptDir(),
+		)
+	}
+}
+
+func countTranscriptMetadata(result *transcript.LoadResult, key, value string) int {
+	if result == nil {
+		return 0
+	}
+	count := 0
+	for _, metadata := range result.Metadata {
+		if metadata.Key == key && metadata.Value == value {
+			count++
+		}
+	}
+	return count
+}
+
 func TestCommandExecutorNewCreatesDurableEmptyIdentityWithoutErasingSource(t *testing.T) {
 	root := t.TempDir()
 	transcriptDir := filepath.Join(root, "transcripts")

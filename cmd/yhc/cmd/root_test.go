@@ -228,12 +228,6 @@ func TestPlainREPLHandleAction(t *testing.T) {
 		{"set_fast_mode returns empty", commands.ActionSetFastMode, map[string]any{"enabled": true}, ""},
 	}
 
-	cfg := engine.QueryEngineConfig{
-		PermissionMode: permission.ModeDefault,
-	}
-	eng := engine.NewQueryEngine(cfg)
-	defer eng.Close()
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := &commands.CommandResult{
@@ -241,7 +235,7 @@ func TestPlainREPLHandleAction(t *testing.T) {
 				Output: "test output",
 				Data:   tt.data,
 			}
-			got := plainREPLHandleAction(eng, result)
+			got := plainREPLHandleAction(result)
 			if got != tt.wantReturn {
 				t.Errorf("plainREPLHandleAction(%s) = %q, want %q", tt.action, got, tt.wantReturn)
 			}
@@ -267,8 +261,9 @@ func TestPlainCommandRunsThroughEngine(t *testing.T) {
 		{input: "/add-dir /tmp", want: true},
 		{input: "/fork branch-name", want: true},
 		{input: "/rename session-name", want: true},
+		{input: "/sessions list", want: true},
 		{input: "/help", want: false},
-		{input: "/export", want: false},
+		{input: "/export", want: true},
 		{input: "/unknown", want: false},
 	}
 	for _, test := range tests {

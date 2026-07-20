@@ -735,16 +735,22 @@ func TestACPResumeSlashRejectsIdentityChangeBeforeMutation(t *testing.T) {
 	if !eng.LongSessionServicesEnabled() {
 		t.Fatal("ACP interactive engine did not enable long-session services")
 	}
-	events, _ := eng.SubmitMessage(context.Background(), "/resume "+oldSessionID)
-	var commandResult *engine.CommandResultEvent
-	for event := range events {
-		if event.Type == engine.EventCommandResult {
-			commandResult = event.CommandResult
+	for _, input := range []string{
+		"/resume " + oldSessionID,
+		"/sessions resume " + oldSessionID,
+		"/sessions list",
+	} {
+		events, _ := eng.SubmitMessage(context.Background(), input)
+		var commandResult *engine.CommandResultEvent
+		for event := range events {
+			if event.Type == engine.EventCommandResult {
+				commandResult = event.CommandResult
+			}
 		}
-	}
-	if commandResult == nil ||
-		commandResult.Status != engine.CommandResultUnsupported {
-		t.Fatalf("ACP slash resume result = %#v", commandResult)
+		if commandResult == nil ||
+			commandResult.Status != engine.CommandResultUnsupported {
+			t.Fatalf("ACP slash %q result = %#v", input, commandResult)
+		}
 	}
 	if eng.SessionID() != "session-acp-new" {
 		t.Fatalf("ACP slash resume mutated identity to %q", eng.SessionID())

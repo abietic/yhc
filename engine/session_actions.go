@@ -17,22 +17,7 @@ func (e *QueryEngine) ResumeSessionInfo(ctx context.Context, info session.Sessio
 	if e == nil {
 		return nil, fmt.Errorf("query engine is nil")
 	}
-	if strings.TrimSpace(info.SessionID) == "" {
-		return nil, fmt.Errorf("session ID is required")
-	}
-	sourceDir := info.TranscriptDir
-	if sourceDir == "" && info.TranscriptPath != "" {
-		sourceDir = filepath.Dir(info.TranscriptPath)
-	}
-	if sourceDir == "" {
-		sourceDir = e.config.TranscriptDir
-	}
-	return e.resumeSessionWithOptions(ctx, session.ResumeOptions{
-		SessionID:        info.SessionID,
-		SessionDir:       sourceDir,
-		ProjectDir:       firstSessionValue(info.CWD, e.config.CWD),
-		ValidateMessages: true,
-	})
+	return e.SessionService().ResumeInfo(ctx, info)
 }
 
 // ForkSessionInfo branches the complete selected transcript and resumes the

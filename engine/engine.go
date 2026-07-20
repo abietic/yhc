@@ -77,6 +77,7 @@ type QueryEngine struct {
 	subagentProgressSeedPending  bool
 	sessionState                 *session.StateMachine
 	activityTracker              *session.ActivityTracker
+	sessionService               *SessionService
 	backgroundServices           *services.BackgroundServices
 	memoryStore                  *compact.MemoryStore
 	agentRunner                  *tools.AgentRunner
@@ -274,6 +275,7 @@ func newQueryEngine(
 		asyncHookEvents:         make(chan QueryEvent, 64),
 		asyncHookDone:           make(chan struct{}),
 	}
+	eng.sessionService = &SessionService{engine: eng}
 	eng.permissionCoordinator, eng.permissionProjectIdentity = permissionRegistry.acquire(
 		config.PermissionProjectRoot,
 		eng.permissionEngineID,
@@ -2261,7 +2263,7 @@ func (e *QueryEngine) TruncateToMessage(messageIndex int) error {
 // Mirrors the reference session resume flow: locate session → load → validate → set messages
 // → reconstruct state (file cache, content replacements, model override).
 func (e *QueryEngine) ResumeLastSession(ctx context.Context) (*session.ResumedSession, error) {
-	return e.resumeSession(ctx, "")
+	return e.SessionService().Resume(ctx, "")
 }
 
 // ResumeSession restores a specific session by ID.
@@ -2269,7 +2271,7 @@ func (e *QueryEngine) ResumeSession(ctx context.Context, sessionID string) (*ses
 	if strings.TrimSpace(sessionID) == "" {
 		return nil, fmt.Errorf("session ID is required")
 	}
-	return e.resumeSession(ctx, sessionID)
+	return e.SessionService().Resume(ctx, sessionID)
 }
 
 // ListResumableSessions returns saved sessions sorted by most recent activity.
@@ -2287,38 +2289,7 @@ func (e *QueryEngine) ListSessionPage(query session.SessionQuery) (*session.Sess
 	if e == nil {
 		return nil, fmt.Errorf("query engine is nil")
 	}
-	if query.CWD == "" {
-		query.CWD = e.config.CWD
-	}
-	if query.TranscriptDir == "" {
-		query.TranscriptDir = e.config.TranscriptDir
-	}
-	if query.CatalogPath == "" {
-		query.CatalogPath = e.config.SessionCatalogPath
-	}
-	if err := session.RegisterSessionRoot(
-		query.CatalogPath,
-		query.CWD,
-		query.TranscriptDir,
-		e.config.Clock(),
-	); err != nil {
-		return nil, err
-	}
-	return session.QuerySessions(query)
-}
-
-func (e *QueryEngine) resumeSession(ctx context.Context, sessionID string) (*session.ResumedSession, error) {
-	opts := session.ResumeOptions{
-		SessionID:        sessionID,
-		SessionDir:       e.config.TranscriptDir,
-		ProjectDir:       e.config.CWD,
-		ValidateMessages: true,
-	}
-	return e.resumeSessionWithOptions(ctx, opts)
-}
-
-func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session.ResumeOptions) (*session.ResumedSession, error) {
-	return e.resumeSessionWithOptionsForTurn(ctx, opts, "")
+	return e.SessionService().Query(context.Background(), query)
 }
 
 func (e *QueryEngine) resumeSessionForCommandTurn(

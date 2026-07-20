@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 
@@ -251,17 +252,44 @@ func (e *QueryEngine) applyCommandAction(
 			summary,
 		)
 		return nil, "", nil
+	case commands.ActionSessions:
+		operation, err := result.RequiredString("operation")
+		if err != nil {
+			return nil, "", err
+		}
+		if operation != "list" {
+			return nil, "", fmt.Errorf("unsupported sessions operation %q", operation)
+		}
+		search, err := result.OptionalString("search")
+		if err != nil {
+			return nil, "", err
+		}
+		limitText, err := result.RequiredString("limit")
+		if err != nil {
+			return nil, "", err
+		}
+		limit, err := strconv.Atoi(limitText)
+		if err != nil || limit <= 0 {
+			return nil, "", fmt.Errorf("session limit must be a positive integer")
+		}
+		page, err := e.SessionService().Query(ctx, session.SessionQuery{
+			Scope: session.SessionScopeCWD,
+			Limit: limit,
+			Filter: session.ListFilter{
+				Search: search,
+			},
+		})
+		if err != nil {
+			return nil, "", fmt.Errorf("list sessions: %w", err)
+		}
+		result.Output = formatSessionPage(page, e.SessionID(), search)
+		return nil, "", nil
 	case commands.ActionResume:
 		sessionID, err := result.OptionalString("session_id")
 		if err != nil {
 			return nil, "", err
 		}
-		var resumed *session.ResumedSession
-		if strings.TrimSpace(sessionID) == "" {
-			resumed, err = e.resumeSessionForCommandTurn(ctx, "", turnID)
-		} else {
-			resumed, err = e.resumeSessionForCommandTurn(ctx, sessionID, turnID)
-		}
+		resumed, err := e.SessionService().resumeForTurn(ctx, sessionID, turnID)
 		if err != nil {
 			return nil, "", fmt.Errorf("resume session: %w", err)
 		}
@@ -272,6 +300,26 @@ func (e *QueryEngine) applyCommandAction(
 			resumed.TokenEstimate,
 		)
 		return resumedSessionAttachment(resumed), "", nil
+	case commands.ActionExport:
+		sessionID, err := result.OptionalString("session_id")
+		if err != nil {
+			return nil, "", err
+		}
+		filename, err := result.OptionalString("filename")
+		if err != nil {
+			return nil, "", err
+		}
+		exported, err := e.SessionService().Export(ctx, sessionID, filename)
+		if err != nil {
+			return nil, "", err
+		}
+		result.Output = fmt.Sprintf(
+			"Exported session %s (%d messages) to %s",
+			exported.SessionID,
+			exported.MessageCount,
+			exported.Path,
+		)
+		return nil, "", nil
 	case commands.ActionChangeModel:
 		modelID, err := result.RequiredString("model")
 		if err != nil {
@@ -402,15 +450,15 @@ func (e *QueryEngine) applyCommandAction(
 		if err != nil {
 			return nil, "", err
 		}
-		if e.transcript == nil {
-			return nil, "", fmt.Errorf("rename requires a transcript recorder")
+		sessionID, err := result.OptionalString("session_id")
+		if err != nil {
+			return nil, "", err
 		}
-		if err := e.transcript.RecordMetadata("customTitle", name); err != nil {
-			return nil, "", fmt.Errorf("persist session name: %w", err)
+		renamed, err := e.SessionService().Rename(ctx, sessionID, name)
+		if err != nil {
+			return nil, "", err
 		}
-		if err := e.transcript.Flush(); err != nil {
-			return nil, "", fmt.Errorf("flush session name: %w", err)
-		}
+		result.Output = fmt.Sprintf("Session %s renamed to: %s", renamed.SessionID, renamed.Name)
 		return nil, "", nil
 	case commands.ActionPermissions:
 		operation, err := result.RequiredString("operation")
@@ -480,6 +528,52 @@ func (e *QueryEngine) applyCommandAction(
 	default:
 		return nil, "", fmt.Errorf("engine does not own action %q", result.Action)
 	}
+}
+
+func formatSessionPage(page *session.SessionPage, currentID, search string) string {
+	if page == nil || len(page.Sessions) == 0 {
+		if strings.TrimSpace(search) != "" {
+			return fmt.Sprintf("No saved sessions matched %q.", search)
+		}
+		return "No saved sessions found."
+	}
+	var builder strings.Builder
+	if strings.TrimSpace(search) != "" {
+		fmt.Fprintf(&builder, "Sessions matching %q (%d shown):\n", search, len(page.Sessions))
+	} else {
+		fmt.Fprintf(&builder, "Sessions (%d shown):\n", len(page.Sessions))
+	}
+	for _, info := range page.Sessions {
+		marker := " "
+		if info.SessionID == currentID {
+			marker = ">"
+		}
+		title := strings.TrimSpace(info.CustomTitle)
+		if title == "" {
+			title = strings.TrimSpace(info.Summary)
+		}
+		if title == "" {
+			title = strings.TrimSpace(info.FirstPrompt)
+		}
+		if title == "" {
+			title = "(untitled)"
+		}
+		title = strings.Join(strings.Fields(title), " ")
+		titleRunes := []rune(title)
+		if len(titleRunes) > 72 {
+			title = string(titleRunes[:69]) + "..."
+		}
+		modified := "unknown"
+		if !info.LastModified.IsZero() {
+			modified = info.LastModified.UTC().Format(time.RFC3339)
+		}
+		fmt.Fprintf(&builder, "%s %s  %s  %s\n", marker, info.SessionID, modified, title)
+	}
+	if page.HasMore {
+		builder.WriteString("More sessions are available; narrow the search or increase the limit.\n")
+	}
+	builder.WriteString("Use /sessions resume <session-id> to resume.")
+	return strings.TrimRight(builder.String(), "\n")
 }
 
 func resumedSessionAttachment(resumed *session.ResumedSession) *QueryEvent {
