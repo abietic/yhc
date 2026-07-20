@@ -1010,6 +1010,14 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 			})
 		}
 
+	case engine.EventCommandResult:
+		if evt.CommandResult != nil && evt.CommandResult.Output != "" {
+			return a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+				SessionId: sessionID,
+				Update:    acpsdk.UpdateAgentMessageText(evt.CommandResult.Output),
+			})
+		}
+
 	case engine.EventToolProgress:
 		if evt.ToolProgress != nil && evt.ToolProgress.ToolUseID != "" {
 			return a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{

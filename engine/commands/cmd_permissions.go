@@ -17,9 +17,9 @@ func executePermissions(ctx *CommandContext, args string) (*CommandResult, error
 	if len(fields) > 0 {
 		switch strings.ToLower(fields[0]) {
 		case "add":
-			return permissionsAdd(ctx.CWD, fields[1:])
+			return permissionsAdd(fields[1:])
 		case "remove", "rm":
-			return permissionsRemove(ctx.CWD, fields[1:])
+			return permissionsRemove(fields[1:])
 		default:
 			return &CommandResult{Output: permissionsUsage()}, nil
 		}
@@ -91,7 +91,7 @@ func sourceLabel(source string) string {
 }
 
 // permissionsAdd handles "/permissions add <action> <rule> [--user|--project|--local]"
-func permissionsAdd(cwd string, args []string) (*CommandResult, error) {
+func permissionsAdd(args []string) (*CommandResult, error) {
 	if len(args) < 2 {
 		return &CommandResult{Output: "Usage: /permissions add <allow|deny|ask> \"Rule\"\n\nExample: /permissions add allow \"Bash(npm *)\" --local"}, nil
 	}
@@ -120,15 +120,20 @@ func permissionsAdd(cwd string, args []string) (*CommandResult, error) {
 		return &CommandResult{Output: "Missing rule. Usage: /permissions add <allow|deny|ask> \"Rule\""}, nil
 	}
 
-	if err := permission.PersistPermissionRules(cwd, []string{rule}, action, dest); err != nil {
-		return &CommandResult{Output: fmt.Sprintf("Error adding rule: %v", err)}, nil
-	}
-
-	return &CommandResult{Output: fmt.Sprintf("Added %s rule: %s (to %s settings)", action, rule, dest)}, nil
+	return &CommandResult{
+		Output: fmt.Sprintf("Added %s rule: %s (to %s settings)", action, rule, dest),
+		Action: ActionPermissions,
+		Data: map[string]any{
+			"operation":   "add",
+			"rule_action": string(action),
+			"rule":        rule,
+			"destination": string(dest),
+		},
+	}, nil
 }
 
 // permissionsRemove handles "/permissions remove <action> <rule> [--user|--project|--local]"
-func permissionsRemove(cwd string, args []string) (*CommandResult, error) {
+func permissionsRemove(args []string) (*CommandResult, error) {
 	if len(args) < 2 {
 		return &CommandResult{Output: "Usage: /permissions remove <allow|deny|ask> \"Rule\""}, nil
 	}
@@ -156,11 +161,16 @@ func permissionsRemove(cwd string, args []string) (*CommandResult, error) {
 		return &CommandResult{Output: "Missing rule. Usage: /permissions remove <allow|deny|ask> \"Rule\""}, nil
 	}
 
-	if err := permission.RemovePermissionRules(cwd, []string{rule}, action, dest); err != nil {
-		return &CommandResult{Output: fmt.Sprintf("Error removing rule: %v", err)}, nil
-	}
-
-	return &CommandResult{Output: fmt.Sprintf("Removed %s rule: %s (from %s settings)", action, rule, dest)}, nil
+	return &CommandResult{
+		Output: fmt.Sprintf("Removed %s rule: %s (from %s settings)", action, rule, dest),
+		Action: ActionPermissions,
+		Data: map[string]any{
+			"operation":   "remove",
+			"rule_action": string(action),
+			"rule":        rule,
+			"destination": string(dest),
+		},
+	}, nil
 }
 
 func parsePermAction(s string) (permission.PermissionAction, error) {

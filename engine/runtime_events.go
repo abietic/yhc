@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 )
 
 // turnEventEmitter serializes all event sources for one SubmitMessage call.
@@ -14,6 +15,11 @@ type turnEventEmitter struct {
 	ctx    context.Context
 	events chan<- QueryEvent
 	turnID string
+	// identity is frozen when SubmitMessage starts. Session-changing commands
+	// may update the engine for the next turn, but the current command/result
+	// turn must still terminate on its source thread.
+	identity RuntimeEventEnvelope
+	clock    func() time.Time
 
 	mu     sync.Mutex
 	closed bool
@@ -23,7 +29,15 @@ func newTurnEventEmitter(ctx context.Context, engine *QueryEngine, events chan<-
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &turnEventEmitter{engine: engine, ctx: ctx, events: events, turnID: turnID}
+	identity, clock := engine.runtimeIdentitySnapshot()
+	return &turnEventEmitter{
+		engine:   engine,
+		ctx:      ctx,
+		events:   events,
+		turnID:   turnID,
+		identity: identity,
+		clock:    clock,
+	}
 }
 
 // Emit decorates and reduces the event before publishing it. Interactive and
@@ -39,28 +53,39 @@ func (e *turnEventEmitter) Emit(evt QueryEvent) bool {
 	if e.closed {
 		return false
 	}
-	derived := e.engine.deriveSubagentProgressEvent(evt)
-	accepted := e.emitOneLocked(evt)
-	if derived != nil {
-		e.emitOneLocked(*derived)
+	reducerAccepted, delivered := e.emitOneLocked(evt)
+	if reducerAccepted {
+		derived := e.engine.deriveSubagentProgressEvent(evt)
+		if derived != nil {
+			e.emitOneLocked(*derived)
+		}
 	}
-	return accepted
+	return delivered
 }
 
-func (e *turnEventEmitter) emitOneLocked(evt QueryEvent) bool {
-	evt = e.engine.decorateRuntimeEvent(e.turnID, evt)
+func (e *turnEventEmitter) emitOneLocked(evt QueryEvent) (bool, bool) {
+	var reducerAccepted bool
+	evt, reducerAccepted = e.engine.decorateRuntimeEventWithIdentity(
+		e.turnID,
+		e.identity,
+		e.clock,
+		evt,
+	)
+	if !reducerAccepted {
+		return false, false
+	}
 	if evt.Type == EventTerminal && evt.TerminalInfo != nil {
 		_ = e.engine.persistSessionCheckpoint(string(evt.TerminalInfo.Reason))
 	}
 	if IsLosslessRuntimeEvent(evt.Type) {
 		e.events <- evt
-		return true
+		return true, true
 	}
 	select {
 	case e.events <- evt:
-		return true
+		return true, true
 	case <-e.ctx.Done():
-		return false
+		return true, false
 	}
 }
 
@@ -74,54 +99,70 @@ func (e *turnEventEmitter) Close() {
 }
 
 func (e *QueryEngine) decorateRuntimeEvent(turnID string, evt QueryEvent) QueryEvent {
+	identity, clock := e.runtimeIdentitySnapshot()
+	decorated, _ := e.decorateRuntimeEventWithIdentity(
+		turnID,
+		identity,
+		clock,
+		evt,
+	)
+	return decorated
+}
+
+func (e *QueryEngine) runtimeIdentitySnapshot() (RuntimeEventEnvelope, func() time.Time) {
+	e.mu.Lock()
+	identity := RuntimeEventEnvelope{
+		SessionID:       e.config.SessionID,
+		ThreadID:        e.config.ThreadID,
+		AgentID:         e.config.AgentID,
+		ParentSessionID: e.config.ParentSessionID,
+		ParentThreadID:  e.config.ParentThreadID,
+		ParentAgentID:   e.config.ParentAgentID,
+		ParentToolUseID: e.config.ParentToolUseID,
+	}
+	clock := e.config.Clock
+	e.mu.Unlock()
+	return identity, clock
+}
+
+func (e *QueryEngine) decorateRuntimeEventWithIdentity(
+	turnID string,
+	identity RuntimeEventEnvelope,
+	clock func() time.Time,
+	evt QueryEvent,
+) (QueryEvent, bool) {
 	e.runtimeMu.Lock()
 	defer e.runtimeMu.Unlock()
 
-	e.mu.Lock()
-	sessionID := e.config.SessionID
-	threadID := e.config.ThreadID
-	agentID := e.config.AgentID
-	parentSessionID := e.config.ParentSessionID
-	parentThreadID := e.config.ParentThreadID
-	parentAgentID := e.config.ParentAgentID
-	parentToolUseID := e.config.ParentToolUseID
-	clock := e.config.Clock
-	e.mu.Unlock()
-
-	sequence := e.runtimeSequences[threadID]
+	sequence := e.runtimeSequences[identity.ThreadID]
 	if sequence == 0 && e.runtimeState != nil {
-		sequence = e.runtimeState.LastSequence(threadID)
+		sequence = e.runtimeState.LastSequence(identity.ThreadID)
 	}
 	sequence++
-	e.runtimeSequences[threadID] = sequence
 
 	causationID := strings.TrimSpace(evt.CausationID)
 	if causationID == "" {
 		causationID = runtimeEventCausationID(evt)
 	}
 	if causationID == "" {
-		causationID = parentToolUseID
+		causationID = identity.ParentToolUseID
 	}
 
-	evt.RuntimeEventEnvelope = RuntimeEventEnvelope{
-		SessionID:       sessionID,
-		ThreadID:        threadID,
-		TurnID:          turnID,
-		AgentID:         agentID,
-		ParentSessionID: parentSessionID,
-		ParentThreadID:  parentThreadID,
-		ParentAgentID:   parentAgentID,
-		ParentToolUseID: parentToolUseID,
-		Sequence:        sequence,
-		Timestamp:       clock().UTC(),
-		CausationID:     causationID,
-	}
+	identity.TurnID = turnID
+	identity.Sequence = sequence
+	identity.Timestamp = clock().UTC()
+	identity.CausationID = causationID
+	evt.RuntimeEventEnvelope = identity
 	if e.runtimeState != nil {
-		if err := e.runtimeState.Apply(evt); err != nil && e.runtimeStateErr == nil {
-			e.runtimeStateErr = err
+		if err := e.runtimeState.Apply(evt); err != nil {
+			if e.runtimeStateErr == nil {
+				e.runtimeStateErr = err
+			}
+			return evt, false
 		}
 	}
-	return evt
+	e.runtimeSequences[identity.ThreadID] = sequence
+	return evt, true
 }
 
 func runtimeEventCausationID(evt QueryEvent) string {
@@ -136,6 +177,8 @@ func runtimeEventCausationID(evt QueryEvent) string {
 		return evt.TaskLifecycle.TaskID
 	case evt.CommandLifecycle != nil:
 		return evt.CommandLifecycle.CommandUUID
+	case evt.CommandResult != nil:
+		return "command:" + evt.CommandResult.Command
 	case evt.HookResponse != nil:
 		return evt.HookResponse.HookID
 	case evt.ToolUseSummary != nil:

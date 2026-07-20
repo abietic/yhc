@@ -137,9 +137,9 @@ type App struct {
 	running   bool // whether a query is in progress
 	cancelFn  contextPkg.CancelFunc
 	queryID   uint64 // monotonically increasing query identifier
-	// pendingCommandAction tracks state-changing slash commands delegated to
-	// QueryEngine so their completion can update the visible transcript.
-	pendingCommandAction commands.CommandAction
+	// pendingCommandPrompt is a presentation-level continuation requested by a
+	// completed engine-owned command (for example /plan <description>).
+	pendingCommandPrompt string
 
 	// Spinner
 	spinnerCount       int
@@ -1816,6 +1816,46 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		a.classifierChecking = ""
 		return nil
 
+	case engine.EventCommandResult:
+		result := evt.CommandResult
+		if result == nil {
+			break
+		}
+		output := result.Output
+		if result.Status == engine.CommandResultSucceeded {
+			switch result.Action {
+			case commands.ActionClear:
+				a.chat.Reset()
+			case commands.ActionCompact:
+				if output != "" {
+					a.chat.AppendCompactBoundary(output)
+					output = ""
+				}
+			case commands.ActionChangeModel:
+				if a.engine != nil {
+					a.model = a.engine.GetModelName()
+					a.showNotification("Model switched to: "+a.model, NotifySuccess)
+				}
+			case commands.ActionChangeMode, commands.ActionPlanMode:
+				if a.engine != nil {
+					a.permMode = a.engine.PermissionMode()
+				}
+			case commands.ActionAddDir:
+				a.showNotification("Working directory added", NotifySuccess)
+			case commands.ActionFork:
+				a.showNotification("Forked and resumed new session", NotifySuccess)
+			}
+			a.pendingCommandPrompt = result.FollowUpPrompt
+		} else {
+			a.showNotification(
+				fmt.Sprintf("/%s %s", result.Command, result.Status),
+				NotifyWarning,
+			)
+		}
+		if output != "" {
+			a.chat.AppendSystem(output)
+		}
+
 	case engine.EventTerminal:
 		a.chat.FinishAssistant()
 		a.running = false
@@ -1825,15 +1865,8 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		a.activeToolsOrder = nil
 		a.hookStatus = ""
 		a.classifierChecking = ""
-		if a.pendingCommandAction == commands.ActionClear {
-			a.chat.Reset()
-		}
 		if evt.Message != nil && evt.Message.Content != "" {
-			if a.pendingCommandAction == commands.ActionCompact {
-				a.chat.AppendCompactBoundary(evt.Message.Content)
-			} else {
-				a.chat.AppendSystem(evt.Message.Content)
-			}
+			a.chat.AppendSystem(evt.Message.Content)
 		}
 		if evt.TerminalInfo != nil && evt.TerminalInfo.Err != nil && !strings.HasPrefix(evt.TerminalInfo.Err.Error(), "command:") {
 			errMsg := evt.TerminalInfo.Err.Error()
@@ -1849,7 +1882,11 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			}
 			a.chat.AppendSystem(displayMsg)
 		}
-		a.pendingCommandAction = commands.ActionNone
+		followUpPrompt := a.pendingCommandPrompt
+		a.pendingCommandPrompt = ""
+		if followUpPrompt != "" {
+			return a.startEngineRequest(followUpPrompt)
+		}
 		return a.scheduleNextQueuedInput()
 
 	case engine.EventMaxTurnsReached:
@@ -3452,6 +3489,20 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		a.openSearch()
 		return nil
 	}
+	if tuiCommandAvailable {
+		command := a.commandRegistry.GetFor(commands.EntrypointTUI, commandName)
+		if command != nil &&
+			command.ExecutionOwner == commands.ExecutionOwnerEngine {
+			if command.Name == "resume" && len(commandArgs) == 0 {
+				return a.openResumeSelector()
+			}
+			if command.Name == "model" && len(commandArgs) == 0 {
+				a.openModelPicker()
+				return nil
+			}
+			return a.startEngineRequest(value)
+		}
+	}
 	// Try local command dispatch first
 	if a.commandRegistry != nil {
 		cmdCtx := &commands.CommandContext{
@@ -3494,41 +3545,6 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				}
 				return nil
 			}
-			switch result.Action {
-			case commands.ActionClear, commands.ActionCompact, commands.ActionResume:
-				if result.Action == commands.ActionResume {
-					sessionID, _ := result.Data["session_id"].(string)
-					if strings.TrimSpace(sessionID) == "" {
-						return a.openResumeSelector()
-					}
-				}
-				a.pendingCommandAction = result.Action
-				if result.Action != commands.ActionClear && result.Output != "" {
-					a.chat.AppendSystem(result.Output)
-				}
-				return a.startEngineRequest(value)
-			}
-			if result.Action == commands.ActionPlanMode {
-				enable, _ := result.Data["enable"].(bool)
-				targetMode := permission.ModeDefault
-				if enable {
-					targetMode = permission.ModePlan
-				}
-				if err := a.setPermissionMode(targetMode); err != nil {
-					a.chat.AppendSystem(
-						"mode change failed: " + err.Error(),
-					)
-					return nil
-				}
-				if result.Output != "" {
-					a.chat.AppendSystem(result.Output)
-				}
-				// If description provided, also send as prompt.
-				if desc, ok := result.Data["description"].(string); ok && desc != "" {
-					return a.startEngineRequest(desc)
-				}
-				return nil
-			}
 			if result.Action == commands.ActionBypassMode {
 				enable, _ := result.Data["enable"].(bool)
 				if enable {
@@ -3554,12 +3570,6 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				}
 				return nil
 			}
-			if result.Action == commands.ActionChangeModel {
-				if newModel, ok := result.Data["model"].(string); ok && newModel != "" {
-					a.applyModelSelection(newModel)
-				}
-				return nil
-			}
 			if result.Action == commands.ActionAgentCreate {
 				a.openAgentWizard()
 				return nil
@@ -3569,14 +3579,6 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 					a.openAgentWizardEdit(name)
 				}
 				return nil
-			}
-			if result.Action == commands.ActionSetEffort {
-				if level, ok := result.Data["level"].(string); ok && a.engine != nil {
-					tb := a.engine.GetTokenBudget()
-					if tb != nil {
-						tb.SetBudgetLevel(level)
-					}
-				}
 			}
 			// Theme: apply new theme to the TUI.
 			if result.Action == commands.ActionChangeTheme {
@@ -3633,38 +3635,10 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				}
 				return nil
 			}
-			// Add directory: expand engine working scope.
-			if result.Action == commands.ActionAddDir {
-				if dirPath, ok := result.Data["path"].(string); ok && dirPath != "" && a.engine != nil {
-					a.engine.AddWorkingDirectory(dirPath)
-					a.showNotification("Added directory: "+dirPath, NotifySuccess)
-				}
-				if result.Output != "" {
-					a.chat.AppendSystem(result.Output)
-				}
-				return nil
-			}
 			// Branch: create a checkpoint branch of the current conversation.
 			if result.Action == commands.ActionBranch {
 				branchName, _ := result.Data["branch_name"].(string)
 				a.showNotification("Branch created: "+branchName, NotifySuccess)
-				if result.Output != "" {
-					a.chat.AppendSystem(result.Output)
-				}
-				return nil
-			}
-			// Fork: create a branch and switch to it (resume the new session).
-			if result.Action == commands.ActionFork {
-				newSessionID, _ := result.Data["new_session_id"].(string)
-				branchName, _ := result.Data["branch_name"].(string)
-				if newSessionID != "" && a.engine != nil {
-					a.showNotification("Forked: "+branchName, NotifySuccess)
-					a.pendingCommandAction = commands.ActionResume
-					if result.Output != "" {
-						a.chat.AppendSystem(result.Output)
-					}
-					return a.startEngineRequest("/resume " + newSessionID)
-				}
 				if result.Output != "" {
 					a.chat.AppendSystem(result.Output)
 				}

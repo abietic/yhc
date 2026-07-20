@@ -10,6 +10,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/session"
 )
 
@@ -211,6 +212,11 @@ type RuntimeEventRecord struct {
 	ToolUseID      string
 	Summary        string
 	TerminalReason TerminalReason
+	Command        string
+	CommandAction  commands.CommandAction
+	CommandStatus  CommandResultStatus
+	CommandError   string
+	CommandPrompt  string
 }
 
 // RuntimeThreadSnapshot is a defensive point-in-time thread read model.
@@ -864,6 +870,16 @@ func validateRuntimeEventEnvelope(evt QueryEvent) error {
 				"runtime state: Plan transition has incomplete identity",
 			)
 		}
+	case EventCommandResult:
+		result := evt.CommandResult
+		if result == nil || strings.TrimSpace(result.Command) == "" {
+			return fmt.Errorf("runtime state: command result has no command identity")
+		}
+		switch result.Status {
+		case CommandResultSucceeded, CommandResultFailed, CommandResultUnsupported:
+		default:
+			return fmt.Errorf("runtime state: command %q has invalid result status %q", result.Command, result.Status)
+		}
 	case EventTerminal:
 		if evt.TerminalInfo == nil {
 			return fmt.Errorf("runtime state: terminal event has no terminal info")
@@ -947,6 +963,19 @@ func runtimeEventRecord(evt QueryEvent) RuntimeEventRecord {
 	if evt.TerminalInfo != nil {
 		record.TerminalReason = evt.TerminalInfo.Reason
 	}
+	if evt.CommandResult != nil {
+		record.Command = evt.CommandResult.Command
+		record.CommandAction = evt.CommandResult.Action
+		record.CommandStatus = evt.CommandResult.Status
+		record.CommandError = truncateRuntimeText(
+			evt.CommandResult.Error,
+			maxRuntimeEventSummaryRunes,
+		)
+		record.CommandPrompt = truncateRuntimeText(
+			evt.CommandResult.FollowUpPrompt,
+			maxRuntimeEventSummaryRunes,
+		)
+	}
 	return record
 }
 
@@ -987,6 +1016,8 @@ func runtimeEventSummary(evt QueryEvent) string {
 			evt.PlanStateTransition.PermissionMode,
 			evt.PlanStateTransition.Revision,
 		)
+	case evt.CommandResult != nil:
+		return firstNonEmptyString(evt.CommandResult.Output, evt.CommandResult.Error, string(evt.CommandResult.Status))
 	case evt.ToolProgress != nil:
 		return evt.ToolProgress.Content
 	case evt.TaskProgress != nil:
@@ -1053,6 +1084,11 @@ func runtimeMessageForEvent(evt QueryEvent) (*schema.Message, bool) {
 		return evt.AttachmentMessage, true
 	case EventCompactBoundary:
 		return evt.CompactBoundaryMessage, true
+	case EventCommandResult:
+		if evt.CommandResult == nil || evt.CommandResult.Output == "" {
+			return nil, false
+		}
+		return &schema.Message{Role: schema.Assistant, Content: evt.CommandResult.Output}, true
 	case EventTerminal:
 		return evt.Message, true
 	default:

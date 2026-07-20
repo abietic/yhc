@@ -104,62 +104,11 @@ func executeBranch(ctx *CommandContext, args string) (*CommandResult, error) {
 //	/fork             → fork and continue on the new branch
 //	/fork <name>      → fork with a custom name
 func executeFork(ctx *CommandContext, args string) (*CommandResult, error) {
-	eng, ok := ctx.Engine.(branchEngine)
-	if !ok || eng == nil {
-		return &CommandResult{Output: "Fork not available: engine does not support branching."}, nil
-	}
-
-	sessionID := eng.SessionID()
-	if sessionID == "" {
-		return &CommandResult{Output: "Cannot fork: no active session."}, nil
-	}
-
-	transcriptDir := eng.GetTranscriptDir()
-	if transcriptDir == "" {
-		return &CommandResult{Output: "Cannot fork: transcript directory not configured."}, nil
-	}
-
-	msgCount := 0
-	if ctx.Messages != nil {
-		msgCount = len(ctx.Messages)
-	}
-	if msgCount == 0 {
-		return &CommandResult{Output: "Cannot fork: conversation is empty."}, nil
-	}
-
 	branchName := strings.TrimSpace(args)
-	if branchName == "" {
-		branchName = generateBranchName(sessionID, transcriptDir)
-	}
-
-	// Create the branch.
-	result, err := session.BranchSession(session.BranchOptions{
-		SourceSessionID: sessionID,
-		MessageIndex:    msgCount,
-		Dir:             transcriptDir,
-	})
-	if err != nil {
-		return &CommandResult{
-			Output: fmt.Sprintf("Fork failed: %v", err),
-		}, nil
-	}
-
-	// Record metadata.
-	newRec := transcript.NewRecorder(result.NewSessionID, transcriptDir)
-	_ = newRec.RecordMetadata("branch_name", branchName)
-	_ = newRec.RecordMetadata("branch_source_turn", strconv.Itoa(msgCount))
-	_ = newRec.RecordMetadata("forked", "true")
-	_ = newRec.Flush()
-
 	return &CommandResult{
-		Output: fmt.Sprintf("Forked from turn %d. Now on branch: %s",
-			msgCount, branchName),
 		Action: ActionFork,
 		Data: map[string]any{
-			"branch_name":    branchName,
-			"new_session_id": result.NewSessionID,
-			"source_session": sessionID,
-			"message_count":  msgCount,
+			"branch_name": branchName,
 		},
 	}, nil
 }

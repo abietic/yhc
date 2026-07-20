@@ -193,23 +193,29 @@ func (c *testClient) getExtensions() []extensionNotification {
 	return out
 }
 
-func TestACPCommandTerminalVisibilityRemainsDeferredToP163(t *testing.T) {
+func TestACPProjectsTypedCommandResult(t *testing.T) {
 	_, client, agent := setupTestACPWithAgent(t, &mockChatModel{})
 	before := len(client.getUpdates())
 
 	err := agent.streamEvent(context.Background(), "command-visibility", engine.QueryEvent{
-		Type:         engine.EventTerminal,
-		TerminalInfo: &engine.Terminal{Reason: engine.TerminalCompleted},
-		Message: &schema.Message{
-			Role:    schema.Assistant,
-			Content: "Undo is unavailable.",
+		Type: engine.EventCommandResult,
+		CommandResult: &engine.CommandResultEvent{
+			Command: "clear",
+			Status:  engine.CommandResultSucceeded,
+			Output:  "Conversation cleared.",
 		},
 	})
 	if err != nil {
-		t.Fatalf("stream terminal command result: %v", err)
+		t.Fatalf("stream typed command result: %v", err)
 	}
-	if after := len(client.getUpdates()); after != before {
-		t.Fatalf("ACP unexpectedly projected terminal command text: before=%d after=%d", before, after)
+	deadline := time.Now().Add(time.Second)
+	updates := client.getUpdates()
+	for len(updates) < before+1 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+		updates = client.getUpdates()
+	}
+	if after := len(updates); after != before+1 {
+		t.Fatalf("ACP command result updates: before=%d after=%d", before, after)
 	}
 }
 

@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -39,13 +38,6 @@ func init() {
 // continuations, and extracts the cleaned prompt for the model.
 // Mirrors the reference's processUserInput in query.ts.
 type ProcessedInput struct {
-	// IsCommand indicates the input was a slash command.
-	IsCommand bool
-	// CommandResult holds the command output when IsCommand is true.
-	CommandResult *commands.CommandResult
-	// CommandError holds the command error when IsCommand is true.
-	CommandError error
-
 	// Prompt is the cleaned user prompt (after extracting overrides).
 	Prompt string
 	// ModelOverride is set when the user used @model: syntax.
@@ -62,7 +54,7 @@ var modelOverrideRe = regexp.MustCompile(`^@model:(\S+)\s*`)
 // processUserInput runs the input processing pipeline on raw user text.
 // It handles: slash commands, @model: overrides, token budget continuations.
 // Plain text without special syntax passes through unchanged.
-func (e *QueryEngine) processUserInput(ctx context.Context, input string) ProcessedInput {
+func (e *QueryEngine) processUserInput(input string) ProcessedInput {
 	input = strings.TrimSpace(input)
 	result := ProcessedInput{Prompt: input}
 
@@ -70,30 +62,7 @@ func (e *QueryEngine) processUserInput(ctx context.Context, input string) Proces
 		return result
 	}
 
-	// 1. Slash command detection.
-	if commands.IsCommand(input) {
-		cmdCtx := &commands.CommandContext{
-			SessionID: e.config.SessionID,
-			CWD:       e.config.CWD,
-			Model:     e.config.Model,
-			Messages:  e.messages,
-			Engine:    e,
-		}
-		if e.commandRegistry != nil {
-			cmdResult, cmdErr := e.commandRegistry.Dispatch(
-				ctx,
-				e.config.CommandEntrypoint,
-				cmdCtx,
-				input,
-			)
-			result.IsCommand = true
-			result.CommandResult = cmdResult
-			result.CommandError = cmdErr
-			return result
-		}
-	}
-
-	// 2. @model: override extraction.
+	// 1. @model: override extraction.
 	if loc := modelOverrideRe.FindStringSubmatchIndex(input); loc != nil {
 		result.ModelOverride = input[loc[2]:loc[3]]
 		result.Prompt = strings.TrimSpace(input[loc[1]:])
@@ -102,7 +71,7 @@ func (e *QueryEngine) processUserInput(ctx context.Context, input string) Proces
 		}
 	}
 
-	// 3. Token budget continuation detection.
+	// 2. Token budget continuation detection.
 	if budget.IsTokenBudgetContinuation(result.Prompt) {
 		result.IsTokenBudgetContinuation = true
 		result.TokenBudgetDelta = budget.ParseTokenBudgetFromText(result.Prompt)

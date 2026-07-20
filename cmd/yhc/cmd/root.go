@@ -272,41 +272,49 @@ func runPlainREPL(ctx context.Context) error {
 		// Slash command dispatch
 		if commands.IsCommand(input) {
 			if plainCommandRunsThroughEngine(cmdRegistry, input) {
-				output, err := runPlainEngineCommand(ctx, eng, input)
+				outcome, err := runPlainEngineCommand(ctx, eng, input)
 				if err != nil {
 					fmt.Printf("Command error: %v\n", err)
-				} else if output != "" {
-					fmt.Println(output)
+					continue
 				}
-				continue
-			}
-			cmdCtx := &commands.CommandContext{
-				SessionID: eng.SessionID(),
-				CWD:       mustCwd(),
-				Model:     provCfg.Model,
-				Messages:  eng.GetMessages(),
-				Engine:    eng,
-			}
-			result, err := cmdRegistry.Dispatch(ctx, commands.EntrypointPlain, cmdCtx, input)
-			if err != nil {
-				fmt.Printf("Command error: %v\n", err)
-				continue
-			}
-			if result == nil {
-				continue
-			}
-			if result.Output != "" {
-				fmt.Println(result.Output)
-			}
-			action := plainREPLHandleAction(ctx, eng, result)
-			if action == "quit" {
-				return nil
-			}
-			if action == "prompt" {
-				input = result.Output
-				// Fall through to engine submission below
+				if outcome.Output != "" {
+					fmt.Println(outcome.Output)
+				}
+				if outcome.FollowUpPrompt != "" &&
+					outcome.Status == engine.CommandResultSucceeded {
+					input = outcome.FollowUpPrompt
+				} else {
+					continue
+				}
 			} else {
-				continue
+				cmdCtx := &commands.CommandContext{
+					SessionID: eng.SessionID(),
+					CWD:       mustCwd(),
+					Model:     provCfg.Model,
+					Messages:  eng.GetMessages(),
+					Engine:    eng,
+				}
+				result, err := cmdRegistry.Dispatch(ctx, commands.EntrypointPlain, cmdCtx, input)
+				if err != nil {
+					fmt.Printf("Command error: %v\n", err)
+					continue
+				}
+				if result == nil {
+					continue
+				}
+				if result.Output != "" {
+					fmt.Println(result.Output)
+				}
+				action := plainREPLHandleAction(eng, result)
+				if action == "quit" {
+					return nil
+				}
+				if action == "prompt" {
+					input = result.Output
+					// Fall through to engine submission below
+				} else {
+					continue
+				}
 			}
 		}
 
@@ -363,28 +371,32 @@ func plainCommandRunsThroughEngine(registry *commands.Registry, input string) bo
 	if cmd == nil {
 		return false
 	}
-	return cmd.Name == "clear" || cmd.Name == "compact"
+	return cmd.Availability == commands.AvailabilitySupported &&
+		cmd.Entrypoints.Supports(commands.EntrypointPlain) &&
+		cmd.ExecutionOwner == commands.ExecutionOwnerEngine
 }
 
 func runPlainEngineCommand(
 	ctx context.Context,
 	eng *engine.QueryEngine,
 	input string,
-) (string, error) {
+) (*engine.CommandResultEvent, error) {
 	events, _ := eng.SubmitMessage(ctx, input)
-	var output string
+	var outcome *engine.CommandResultEvent
 	for event := range events {
-		if event.Type != engine.EventTerminal {
-			continue
+		if event.Type == engine.EventCommandResult {
+			outcome = event.CommandResult
 		}
-		if event.Message != nil {
-			output = event.Message.Content
-		}
-		if event.TerminalInfo != nil && event.TerminalInfo.Err != nil {
-			return output, event.TerminalInfo.Err
+		if event.Type == engine.EventTerminal &&
+			event.TerminalInfo != nil &&
+			event.TerminalInfo.Err != nil {
+			return outcome, event.TerminalInfo.Err
 		}
 	}
-	return output, nil
+	if outcome == nil {
+		return nil, fmt.Errorf("engine command returned no typed result")
+	}
+	return outcome, nil
 }
 
 func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.PermissionPromptFn {
@@ -502,48 +514,12 @@ func plainPermissionContextResult(ctx context.Context) engine.PermissionInteract
 
 // plainREPLHandleAction processes a command action result in the plain REPL.
 // Returns "quit" to exit, "prompt" to feed result.Output as a prompt, or "" to continue.
-func plainREPLHandleAction(ctx context.Context, eng *engine.QueryEngine, result *commands.CommandResult) string {
+func plainREPLHandleAction(eng *engine.QueryEngine, result *commands.CommandResult) string {
 	switch result.Action {
 	case commands.ActionQuit:
 		return "quit"
 	case commands.ActionPrompt:
 		return "prompt"
-	case commands.ActionPlanMode:
-		enable, _ := result.Data["enable"].(bool)
-		targetMode := permission.ModeDefault
-		if enable {
-			targetMode = permission.ModePlan
-		}
-		if err := eng.SetPermissionMode(targetMode); err != nil {
-			fmt.Printf("Mode change failed: %v\n", err)
-			return ""
-		}
-		if desc, ok := result.Data["description"].(string); ok && desc != "" {
-			result.Output = desc
-			return "prompt"
-		}
-	case commands.ActionSetEffort:
-		if level, ok := result.Data["level"].(string); ok {
-			if tb := eng.GetTokenBudget(); tb != nil {
-				tb.SetBudgetLevel(level)
-			}
-			fmt.Printf("Effort level set to: %s\n", level)
-		}
-	case commands.ActionChangeModel:
-		if newModel, ok := result.Data["model"].(string); ok && newModel != "" {
-			eng.SetModel(newModel)
-			fmt.Printf("Model changed to: %s\n", newModel)
-		}
-	case commands.ActionChangeMode:
-		if mode, ok := result.Data["mode"].(string); ok {
-			if err := eng.SetPermissionMode(
-				permission.Mode(mode),
-			); err != nil {
-				fmt.Printf("Mode change failed: %v\n", err)
-				return ""
-			}
-			fmt.Printf("Permission mode: %s\n", mode)
-		}
 	case commands.ActionExport:
 		fmt.Printf("Session ID: %s\n", eng.SessionID())
 		fmt.Println("Export available via: eino-agent resume " + eng.SessionID())
@@ -554,43 +530,8 @@ func plainREPLHandleAction(ctx context.Context, eng *engine.QueryEngine, result 
 		} else {
 			fmt.Println("Fast mode disabled.")
 		}
-	case commands.ActionResume:
-		sessionID, _ := result.Data["session_id"].(string)
-		if sessionID != "" {
-			resumed, err := eng.ResumeSession(ctx, sessionID)
-			if err != nil {
-				fmt.Printf("Resume failed: %v\n", err)
-			} else {
-				fmt.Printf("Resumed session %s (%d messages)\n", resumed.SessionID, len(resumed.Messages))
-			}
-		} else {
-			sessions, _ := eng.ListResumableSessions(10)
-			if len(sessions) == 0 {
-				fmt.Println("No sessions to resume.")
-			} else {
-				fmt.Println("Recent sessions:")
-				for _, s := range sessions {
-					fmt.Printf("  %s  %s\n", s.SessionID, s.Summary)
-				}
-				fmt.Println("Use: /resume <session-id>")
-			}
-		}
 	case commands.ActionBranch:
 		fmt.Println("Branch created.")
-	case commands.ActionFork:
-		sessionID := plainForkSessionID(result)
-		if sessionID != "" {
-			if _, err := eng.ResumeSession(ctx, sessionID); err != nil {
-				fmt.Printf("Fork resume failed: %v\n", err)
-			} else {
-				fmt.Println("Forked and resumed new branch.")
-			}
-		}
-	case commands.ActionAddDir:
-		if dir, ok := result.Data["path"].(string); ok && dir != "" {
-			eng.AddWorkingDirectory(dir)
-			fmt.Printf("Added working directory: %s\n", dir)
-		}
 	case commands.ActionToggleVim, commands.ActionChangeTheme, commands.ActionTagSession,
 		commands.ActionBypassMode, commands.ActionAgentCreate, commands.ActionAgentEdit:
 		fmt.Println("This command requires the TUI. Run without --plain.")
@@ -598,14 +539,6 @@ func plainREPLHandleAction(ctx context.Context, eng *engine.QueryEngine, result 
 		fmt.Println("Logout: clear your API key from the environment or config file.")
 	}
 	return ""
-}
-
-func plainForkSessionID(result *commands.CommandResult) string {
-	if result == nil || result.Data == nil {
-		return ""
-	}
-	sessionID, _ := result.Data["new_session_id"].(string)
-	return sessionID
 }
 
 // --- Helpers ---

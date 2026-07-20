@@ -9,6 +9,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/transcript"
 )
@@ -96,6 +97,48 @@ func TestCompactCommandRunsEngineCompactionAndReportsCompletion(t *testing.T) {
 		t.Fatalf("TUI did not report compaction completion: %#v", app.chat.items)
 	}
 	_ = last
+	var boundaries int
+	for _, item := range app.chat.items {
+		if _, ok := item.(*CompactBoundaryMessage); ok {
+			boundaries++
+		}
+	}
+	if boundaries != 1 {
+		t.Fatalf("compact result rendered %d boundaries, want 1", boundaries)
+	}
+}
+
+func TestModelCommandMutatesOnlyAfterEngineExecution(t *testing.T) {
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:         "model-command-owner",
+		CWD:               t.TempDir(),
+		TranscriptDir:     t.TempDir(),
+		Model:             "model-before",
+		CommandEntrypoint: commands.EntrypointTUI,
+	})
+	t.Cleanup(eng.Close)
+	app := New(Config{Engine: eng, Model: "model-before"})
+
+	cmd := app.sendSlashCommand("/model model-after")
+	if cmd == nil {
+		t.Fatal("/model did not delegate to the engine")
+	}
+	if got := eng.GetModelName(); got != "model-before" {
+		t.Fatalf("TUI mutated model before engine execution: %q", got)
+	}
+	started, ok := cmd().(engineStartMsg)
+	if !ok {
+		t.Fatalf("/model returned %T, want engineStartMsg", started)
+	}
+	for event := range started.events {
+		app.handleEngineEvent(event)
+	}
+	if got := eng.GetModelName(); got != "model-after" {
+		t.Fatalf("engine model = %q, want model-after", got)
+	}
+	if app.model != "model-after" {
+		t.Fatalf("TUI model projection = %q, want model-after", app.model)
+	}
 }
 
 func TestHiddenCommandsDoNotBypassRegistryInTUI(t *testing.T) {

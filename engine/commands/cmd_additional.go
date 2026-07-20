@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -25,17 +24,7 @@ func registerAdditionalCommands(r *Registry) {
 		Description: "Reload plugin commands for the current session",
 		Usage:       "/reload-plugins",
 		legacyExecute: func(ctx *CommandContext, args string) (*CommandResult, error) {
-			reloader, ok := ctx.Engine.(PluginCommandReloader)
-			if !ok || reloader == nil {
-				return nil, fmt.Errorf("plugin reload is unavailable for this runtime")
-			}
-			result, err := reloader.ReloadPluginCommands()
-			if err != nil {
-				return nil, fmt.Errorf("reload plugins: %w", err)
-			}
-			return &CommandResult{
-				Output: fmt.Sprintf("Reloaded: %d plugins, %d commands", result.EnabledPlugins, result.Commands),
-			}, nil
+			return &CommandResult{Action: ActionReload}, nil
 		},
 	})
 

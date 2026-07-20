@@ -67,8 +67,8 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	events, _ := eng.SubmitMessage(context.Background(), "/reload-plugins")
 	var reloadOutput string
 	for evt := range events {
-		if evt.Type == EventTerminal && evt.Message != nil {
-			reloadOutput = evt.Message.Content
+		if evt.Type == EventCommandResult && evt.CommandResult != nil {
+			reloadOutput = evt.CommandResult.Output
 		}
 	}
 	if reloadOutput != "Reloaded: 1 plugins, 1 commands" {

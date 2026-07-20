@@ -83,6 +83,20 @@ func consumeHeadlessEvents(stdout, stderr io.Writer, events <-chan engine.QueryE
 				}
 				fmt.Fprintf(stderr, "[%s] %s\n", name, content)
 			}
+		case engine.EventCommandResult:
+			if evt.CommandResult != nil {
+				if evt.CommandResult.Output != "" {
+					fmt.Fprint(stdout, evt.CommandResult.Output)
+				}
+				if evt.CommandResult.Status == engine.CommandResultFailed ||
+					evt.CommandResult.Status == engine.CommandResultUnsupported {
+					terminalErr = fmt.Errorf(
+						"command %s: %s",
+						evt.CommandResult.Command,
+						evt.CommandResult.Status,
+					)
+				}
+			}
 		case engine.EventCompactBoundary:
 			fmt.Fprintln(stderr, "--- context compacted ---")
 		case engine.EventMaxTurnsReached:

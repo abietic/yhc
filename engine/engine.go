@@ -469,161 +469,69 @@ func (e *QueryEngine) submitMessage(
 	turnID := generateUUID()
 	emitter := newTurnEventEmitter(ctx, e, events, turnID)
 
-	// Process input through the pipeline (slash commands, overrides, budget).
-	processed := e.processUserInput(ctx, prompt)
-	if processed.IsCommand {
-		// Handle /resume specially — restore an explicit session when provided,
-		// otherwise preserve non-interactive behavior by selecting the latest.
-		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionResume {
+	if commands.IsCommand(strings.TrimSpace(prompt)) {
+		if _, err := e.beginPlanTurn(turnID); err != nil {
+			terminal := Terminal{
+				Reason: TerminalModelError,
+				Err:    err,
+			}
+			result := e.commandAdmissionFailure(prompt, err)
 			go func() {
 				defer close(events)
-				defer emitter.Close()
-				e.sessionState.TransitionToRunning()
-				e.activityTracker.Start(session.ActivityAPICall)
-				defer e.sessionState.TransitionToIdle()
-				defer e.activityTracker.Stop(session.ActivityAPICall)
-				sessionID := ""
-				if processed.CommandResult.Data != nil {
-					sessionID, _ = processed.CommandResult.Data["session_id"].(string)
+				// The command was never admitted as a runtime turn. Publish an
+				// unsequenced typed rejection to the caller without corrupting
+				// the active turn's reducer identity or sequence.
+				events <- QueryEvent{
+					Type:          EventCommandResult,
+					CommandResult: result,
 				}
-				var resumed *session.ResumedSession
-				var err error
-				if sessionID == "" {
-					resumed, err = e.ResumeLastSession(ctx)
-				} else {
-					resumed, err = e.ResumeSession(ctx, sessionID)
-				}
-				if err != nil {
-					emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &Terminal{Reason: TerminalCompleted}, Message: &schema.Message{Role: schema.Assistant, Content: fmt.Sprintf("Resume failed: %v", err)}})
-					return
-				}
-				emitter.Emit(QueryEvent{
-					Type: EventAttachment,
-					AttachmentMessage: &schema.Message{
-						Role:    schema.User,
-						Content: fmt.Sprintf("Resumed session %s (%d messages, ~%d tokens)", resumed.SessionID, len(resumed.Messages), resumed.TokenEstimate),
-						Extra:   map[string]any{"is_meta": true, "attachment_kind": "session_resumed"},
-					},
-				})
-				emitter.Emit(QueryEvent{
+				events <- QueryEvent{
 					Type:         EventTerminal,
-					TerminalInfo: &Terminal{Reason: TerminalCompleted},
-				})
+					TerminalInfo: &terminal,
+				}
 			}()
-			return events, Terminal{Reason: TerminalCompleted}
+			return events, terminal
 		}
-
-		// Handle /model — actually switch the model string.
-		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionChangeModel {
-			if data := processed.CommandResult.Data; data != nil {
-				if newModel, ok := data["model"].(string); ok && newModel != "" {
-					e.SetModel(newModel)
-				}
-			}
-		}
-
-		// Handle /mode — switch permission mode.
-		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionChangeMode {
-			if data := processed.CommandResult.Data; data != nil {
-				if newMode, ok := data["mode"].(string); ok && newMode != "" {
-					if err := e.SetPermissionMode(
-						permission.Mode(newMode),
-					); err != nil {
-						processed.CommandResult.Output = fmt.Sprintf(
-							"Mode change failed: %v",
-							err,
-						)
-					}
-				}
-			}
-		}
-
-		// Handle /clear — reset conversation history.
-		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionClear {
-			e.mu.Lock()
-			e.messages = make([]*schema.Message, 0)
-			e.contentReplacementState = NewContentReplacementState()
-			e.fileStateCache = NewFileStateCache()
-			if e.subagentExecutor != nil {
-				e.subagentExecutor.ParentFileState = e.fileStateCache
-			}
-			e.mu.Unlock()
-			if err := e.transcript.ReplaceWithReplacements(nil, nil); err != nil {
-				processed.CommandResult.Output = fmt.Sprintf("Conversation cleared, but transcript reset failed: %v", err)
-			} else {
-				_ = e.transcript.Flush()
-			}
-		}
-
-		// Handle /compact — trigger manual compaction.
-		if processed.CommandResult != nil && processed.CommandResult.Action == commands.ActionCompact {
-			e.mu.Lock()
-			msgs := append([]*schema.Message(nil), e.messages...)
-			e.mu.Unlock()
-			preTokens := compact.EstimateTokenCount(msgs)
-			opts := compact.LLMCompactOptions{
-				ChatModel:                 e.config.ChatModel,
-				ModelName:                 e.config.Model,
-				SuppressFollowUpQuestions: true,
-			}
-			// Pass custom instructions from command data if provided.
-			if data := processed.CommandResult.Data; data != nil {
-				if ci, ok := data["custom_instructions"].(string); ok && ci != "" {
-					opts.CustomInstructions = ci
-				}
-			}
-			if len(msgs) == 0 {
-				processed.CommandResult.Output = "Nothing to compact."
-			} else if result, err := compact.BuildLLMAutoCompact(ctx, msgs, preTokens, opts); err != nil {
-				processed.CommandResult.Output = fmt.Sprintf("Compaction failed: %v", err)
-			} else if result != nil {
-				compacted := compact.BuildPostCompactMessages(result)
-				e.mu.Lock()
-				e.messages = compacted
-				e.mu.Unlock()
-				_ = e.transcript.ReplaceWithReplacements(compacted, e.replacementRecords())
-				_ = e.transcript.Flush()
-				summary := result.Summary
-				if len(summary) > 2000 {
-					summary = summary[:2000] + "..."
-				}
-				processed.CommandResult.Output = fmt.Sprintf(
-					"Conversation compacted (~%d → ~%d tokens).\n\nSummary:\n%s",
-					result.PreCompactTokenCount,
-					result.PostCompactTokenCount,
-					summary,
-				)
-			}
-		}
-
 		go func() {
 			defer close(events)
 			defer emitter.Close()
+			cleanedUp := false
+			defer func() {
+				if cleanedUp {
+					return
+				}
+				e.activityTracker.Stop(session.ActivityAPICall)
+				e.sessionState.TransitionToIdle()
+				e.endPlanTurn(turnID)
+			}()
 			e.sessionState.TransitionToRunning()
 			e.activityTracker.Start(session.ActivityAPICall)
-			defer e.sessionState.TransitionToIdle()
-			defer e.activityTracker.Stop(session.ActivityAPICall)
-			output := ""
-			if processed.CommandError != nil {
-				output = processed.CommandError.Error()
-			} else if processed.CommandResult != nil {
-				output = processed.CommandResult.Output
+
+			execution := e.executeCommand(ctx, prompt, turnID, emitter.Emit)
+			if execution.attachment != nil {
+				emitter.Emit(*execution.attachment)
 			}
+			emitter.Emit(QueryEvent{
+				Type:          EventCommandResult,
+				CommandResult: execution.result,
+			})
+			// Terminal visibility is the caller's follow-up boundary. Release
+			// runtime admission and observable session activity before
+			// publishing it, while retaining the submit-time event identity.
+			e.activityTracker.Stop(session.ActivityAPICall)
+			e.sessionState.TransitionToIdle()
+			e.endPlanTurn(turnID)
+			cleanedUp = true
 			emitter.Emit(QueryEvent{
 				Type:         EventTerminal,
 				TerminalInfo: &Terminal{Reason: TerminalCompleted},
-				Message:      &schema.Message{Role: schema.Assistant, Content: output},
 			})
 		}()
-		action := commands.ActionNone
-		if processed.CommandResult != nil {
-			action = processed.CommandResult.Action
-		}
-		return events, Terminal{
-			Reason: TerminalCompleted,
-			Err:    fmt.Errorf("command:%s", action),
-		}
+		return events, Terminal{Reason: TerminalCompleted}
 	}
+
+	// Process input through the pipeline (slash commands, overrides, budget).
+	processed := e.processUserInput(prompt)
 
 	// Apply model override if present.
 	if processed.ModelOverride != "" {
@@ -643,11 +551,12 @@ func (e *QueryEngine) submitMessage(
 		}
 		go func() {
 			defer close(events)
-			defer emitter.Close()
-			emitter.Emit(QueryEvent{
+			// This input was not admitted as a runtime turn. Keep the
+			// rejection out of the active turn's reducer and sequence.
+			events <- QueryEvent{
 				Type:         EventTerminal,
 				TerminalInfo: &terminal,
-			})
+			}
 		}()
 		return events, terminal
 	}
@@ -2242,6 +2151,29 @@ func (e *QueryEngine) resumeSession(ctx context.Context, sessionID string) (*ses
 }
 
 func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session.ResumeOptions) (*session.ResumedSession, error) {
+	return e.resumeSessionWithOptionsForTurn(ctx, opts, "")
+}
+
+func (e *QueryEngine) resumeSessionForCommandTurn(
+	ctx context.Context,
+	sessionID string,
+	turnID string,
+) (*session.ResumedSession, error) {
+	opts := session.ResumeOptions{
+		SessionID:        sessionID,
+		SessionDir:       e.config.TranscriptDir,
+		ProjectDir:       e.config.CWD,
+		ValidateMessages: true,
+	}
+	return e.resumeSessionWithOptionsForTurn(ctx, opts, turnID)
+}
+
+func (e *QueryEngine) resumeSessionWithOptionsForTurn(
+	ctx context.Context,
+	opts session.ResumeOptions,
+	turnID string,
+) (*session.ResumedSession, error) {
+	turnID = strings.TrimSpace(turnID)
 	e.planMu.Lock()
 	planLocked := true
 	defer func() {
@@ -2249,11 +2181,18 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 			e.planMu.Unlock()
 		}
 	}()
-	if e.planActiveTurnID != "" {
+	if e.planActiveTurnID != "" && e.planActiveTurnID != turnID {
 		return nil, fmt.Errorf(
 			"%w: turn %s owns the boundary",
 			ErrPlanTransitionInFlight,
 			e.planActiveTurnID,
+		)
+	}
+	if turnID != "" && e.planActiveTurnID != turnID {
+		return nil, fmt.Errorf(
+			"%w: command turn %s does not own the boundary",
+			ErrPlanTransitionInFlight,
+			turnID,
 		)
 	}
 
@@ -2412,7 +2351,7 @@ func (e *QueryEngine) resumeSessionWithOptions(ctx context.Context, opts session
 	}
 	e.transcript = recorder
 	e.planState = restoredPlanState
-	e.planActiveTurnID = ""
+	e.planActiveTurnID = turnID
 	e.mu.Unlock()
 	e.rebindPermissionRuntime(restoreContext.cwd, resumed.SessionID)
 	if !preserveLivePlanApproval {

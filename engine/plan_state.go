@@ -42,6 +42,7 @@ type planTransitionSource string
 const (
 	planTransitionTool            planTransitionSource = "tool"
 	planTransitionExternal        planTransitionSource = "external"
+	planTransitionCommand         planTransitionSource = "command"
 	planTransitionApprovalRequest planTransitionSource = "approval_request"
 	planTransitionApprovalResult  planTransitionSource = "approval_result"
 )
@@ -150,6 +151,16 @@ func (e *QueryEngine) applyPlanTransition(
 			request.TurnID != e.planActiveTurnID {
 			return nil, false, fmt.Errorf(
 				"%w: tool turn %q does not own boundary %q",
+				ErrPlanTransitionInFlight,
+				request.TurnID,
+				e.planActiveTurnID,
+			)
+		}
+	case planTransitionCommand:
+		if request.TurnID == "" ||
+			request.TurnID != e.planActiveTurnID {
+			return nil, false, fmt.Errorf(
+				"%w: command turn %q does not own boundary %q",
 				ErrPlanTransitionInFlight,
 				request.TurnID,
 				e.planActiveTurnID,
@@ -523,6 +534,40 @@ func (e *QueryEngine) transitionPermissionModeForTurn(
 		})
 	}
 	return toolCtx, publish, nil
+}
+
+func (e *QueryEngine) transitionPermissionModeForCommandTurn(
+	turnID string,
+	emit func(QueryEvent) bool,
+	mode permission.Mode,
+	requestID string,
+) error {
+	transition, changed, err := e.applyPlanTransition(
+		planTransitionRequest{
+			Source:    planTransitionCommand,
+			TurnID:    turnID,
+			RequestID: requestID,
+			Mode:      mode,
+		},
+	)
+	if err != nil || !changed || transition == nil {
+		return err
+	}
+	event := QueryEvent{
+		Type:                EventPlanStateTransition,
+		PlanStateTransition: transition,
+	}
+	event.CausationID = transition.RequestID
+	if emit != nil {
+		emit(event)
+	}
+	if e.sessionState != nil {
+		e.sessionState.NotifyPermissionModeChanged(
+			string(transition.PermissionMode),
+		)
+	}
+	_ = e.persistSessionCheckpoint("")
+	return nil
 }
 
 // SetPermissionMode serializes external mode changes with Plan tool

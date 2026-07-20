@@ -5,6 +5,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
 )
 
@@ -46,6 +47,10 @@ type QueryEvent struct {
 
 	// For command lifecycle notifications
 	CommandLifecycle *CommandLifecycleEvent
+
+	// For typed slash-command outcomes after the canonical owner has applied
+	// the action exactly once.
+	CommandResult *CommandResultEvent
 
 	// For tool progress updates (streaming progress during execution)
 	ToolProgress *ToolProgressEvent
@@ -96,6 +101,7 @@ const (
 	EventStream             QueryEventType = "stream_event"
 	EventToolUseSummary     QueryEventType = "tool_use_summary"
 	EventCommandLifecycle   QueryEventType = "command_lifecycle"
+	EventCommandResult      QueryEventType = "command_result"
 	EventToolProgress       QueryEventType = "tool_progress"
 	EventTaskProgress       QueryEventType = "task_progress"
 	EventAgentLifecycle     QueryEventType = "agent_lifecycle"
@@ -150,6 +156,8 @@ func (e QueryEvent) Family() RuntimeEventFamily {
 		return RuntimeFamilyThread
 	case EventAssistant, EventStream, EventAttachment, EventTombstone:
 		return RuntimeFamilyTurnMessage
+	case EventCommandResult:
+		return RuntimeFamilyTurnMessage
 	case EventToolResult, EventToolProgress, EventToolUseSummary:
 		return RuntimeFamilyTool
 	case EventTaskProgress, EventAgentLifecycle, EventTaskLifecycle:
@@ -171,6 +179,7 @@ func (e QueryEvent) Family() RuntimeEventFamily {
 func IsLosslessRuntimeEvent(eventType QueryEventType) bool {
 	switch eventType {
 	case EventAgentLifecycle,
+		EventCommandResult,
 		EventPermissionRequest,
 		EventPermissionResolved,
 		EventPlanStateTransition,
@@ -179,6 +188,27 @@ func IsLosslessRuntimeEvent(eventType QueryEventType) bool {
 	default:
 		return false
 	}
+}
+
+// CommandResultStatus is the renderer-neutral outcome of one slash command.
+type CommandResultStatus string
+
+const (
+	CommandResultSucceeded   CommandResultStatus = "succeeded"
+	CommandResultFailed      CommandResultStatus = "failed"
+	CommandResultUnsupported CommandResultStatus = "unsupported"
+)
+
+// CommandResultEvent is emitted after the canonical command owner has
+// completed. FollowUpPrompt is consumed only by interactive entrypoints after
+// the command turn terminates; it never grants a second mutation owner.
+type CommandResultEvent struct {
+	Command        string
+	Action         commands.CommandAction
+	Status         CommandResultStatus
+	Output         string
+	Error          string
+	FollowUpPrompt string
 }
 
 // PlanStateTransitionEvent is the structured, replayable projection of one
