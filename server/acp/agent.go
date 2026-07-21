@@ -403,38 +403,52 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 		engine.TerminalReason,
 		error,
 	) {
-		var terminalReason engine.TerminalReason
+		var eventErr error
 		for {
-			for evt := range events {
-				if evt.Type == engine.EventPermissionRequest &&
-					evt.PermissionRequest != nil &&
-					evt.PermissionRequest.Source == "project_graph" {
-					if err := a.resolveProjectGraphPermission(
-						promptCtx,
-						p.SessionId,
-						sess.Engine,
-						*evt.PermissionRequest,
-					); err != nil {
-						return terminalReason, err
+			terminalReason, currentErr := consumeACPQueryEvents(
+				events,
+				eventErr,
+				func(evt engine.QueryEvent) error {
+					if evt.Type == engine.EventPermissionRequest &&
+						evt.PermissionRequest != nil &&
+						evt.PermissionRequest.Source == "project_graph" {
+						if err := a.resolveProjectGraphPermission(
+							promptCtx,
+							p.SessionId,
+							sess.Engine,
+							*evt.PermissionRequest,
+						); err != nil {
+							cancel()
+							return err
+						}
 					}
-				}
-				if evt.Type == engine.EventTerminal &&
-					evt.TerminalInfo != nil {
-					terminalReason = evt.TerminalInfo.Reason
-				}
-				if err := a.streamEvent(ctx, p.SessionId, evt); err != nil {
-					return terminalReason, err
-				}
-			}
+					if err := a.streamEvent(ctx, p.SessionId, evt); err != nil {
+						cancel()
+						return err
+					}
+					return nil
+				},
+				func(evt engine.QueryEvent, cause error) {
+					settleACPProjectGraphPermissionAfterDeliveryFailure(
+						sess.Engine,
+						evt,
+						cause,
+					)
+				},
+			)
+			eventErr = currentErr
 			if terminalReason != engine.TerminalWaitingInput {
-				return terminalReason, nil
+				return terminalReason, eventErr
 			}
 			item, ok, err := sess.Engine.ClaimNextRuntimeItem()
 			if err != nil {
+				if eventErr != nil {
+					return terminalReason, eventErr
+				}
 				return terminalReason, err
 			}
 			if !ok || item.Kind != engine.RuntimeItemPermissionDecision {
-				return terminalReason, nil
+				return terminalReason, eventErr
 			}
 			events, _ = sess.Engine.SubmitRuntimeItem(promptCtx, item)
 		}
@@ -499,6 +513,67 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 	}
 
 	return resp, nil
+}
+
+// consumeACPQueryEvents keeps ownership of the engine event stream until the
+// producer closes it. A client delivery failure may cancel the turn, but it
+// must not orphan the producer while it is still committing transcript or
+// runtime-input state.
+func consumeACPQueryEvents(
+	events <-chan engine.QueryEvent,
+	firstErr error,
+	handle func(engine.QueryEvent) error,
+	afterError func(engine.QueryEvent, error),
+) (engine.TerminalReason, error) {
+	var terminalReason engine.TerminalReason
+	for evt := range events {
+		if evt.Type == engine.EventTerminal && evt.TerminalInfo != nil {
+			terminalReason = evt.TerminalInfo.Reason
+		}
+		if firstErr != nil {
+			if afterError != nil {
+				afterError(evt, firstErr)
+			}
+			continue
+		}
+		if handle == nil {
+			continue
+		}
+		if err := handle(evt); err != nil {
+			firstErr = err
+			if afterError != nil {
+				afterError(evt, firstErr)
+			}
+		}
+	}
+	return terminalReason, firstErr
+}
+
+type acpPermissionInteractionResolver interface {
+	ResolvePermissionInteraction(
+		string,
+		engine.PermissionInteractionResult,
+	) bool
+}
+
+func settleACPProjectGraphPermissionAfterDeliveryFailure(
+	resolver acpPermissionInteractionResolver,
+	evt engine.QueryEvent,
+	_ error,
+) {
+	if resolver == nil ||
+		evt.Type != engine.EventPermissionRequest ||
+		evt.PermissionRequest == nil ||
+		evt.PermissionRequest.Source != "project_graph" {
+		return
+	}
+	resolver.ResolvePermissionInteraction(
+		evt.PermissionRequest.ToolUseID,
+		engine.PermissionInteractionResult{
+			Decision: engine.PermissionCancelled,
+			Message:  "ACP client event delivery failed",
+		},
+	)
 }
 
 func (a *Agent) resolveProjectGraphPermission(

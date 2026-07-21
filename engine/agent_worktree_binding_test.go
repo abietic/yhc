@@ -10,6 +10,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/worktree"
 	"github.com/abietic/yhc/tools"
 )
@@ -48,6 +49,7 @@ func (m *p181WorktreeModel) Stream(
 }
 
 func TestP181AgentUsesEngineWorktreeServiceAndParentCWD(t *testing.T) {
+	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
 	root := t.TempDir()
 	runEngineWorktreeGit(t, root, "init", "-b", "master")
 	runEngineWorktreeGit(t, root, "config", "user.email", "test@example.com")
@@ -72,7 +74,8 @@ func TestP181AgentUsesEngineWorktreeServiceAndParentCWD(t *testing.T) {
 	registry := tools.NewRegistry()
 	tools.RegisterDefaults(registry)
 	runner := tools.NewAgentRunner(2)
-	runner.SetOutputDir(filepath.Join(t.TempDir(), "agent-output"))
+	outputDir := filepath.Join(t.TempDir(), "agent-output")
+	runner.SetOutputDir(outputDir)
 	chatModel := &p181WorktreeModel{}
 	engine := NewQueryEngine(QueryEngineConfig{
 		SessionID:             "p181-parent",
@@ -166,5 +169,17 @@ func TestP181AgentUsesEngineWorktreeServiceAndParentCWD(t *testing.T) {
 		snapshot.Worktree == nil ||
 		snapshot.Worktree.RecordID != record.ID {
 		t.Fatalf("Agent metadata = %#v, found=%v", snapshot, ok)
+	}
+	loaded := loadP136aSession(
+		t,
+		filepath.Join(outputDir, "transcripts"),
+		"p181-ignore-dirty",
+	)
+	metadata := session.ReadSessionMetadataFull(loaded)
+	if metadata == nil ||
+		metadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
+		metadata.QueryKernelCanaryStage !=
+			string(queryKernelCanaryForegroundChild) {
+		t.Fatalf("worktree child kernel metadata = %#v", metadata)
 	}
 }

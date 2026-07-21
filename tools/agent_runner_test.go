@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/engine/worktree"
 )
 
@@ -203,6 +205,104 @@ func TestForegroundAndBackgroundAgentsPreserveUnlimitedMaxTurns(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
+	}
+}
+
+func TestAgentExecutionModeIsProcessLocalAndEntrypointExact(t *testing.T) {
+	runner := NewAgentRunner(2)
+	runner.SetOutputDir(t.TempDir())
+	executed := make(chan AgentExecOptions, 2)
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(
+		_ context.Context,
+		opts AgentExecOptions,
+	) (*AgentExecResult, error) {
+		executed <- opts
+		return &AgentExecResult{Result: "done"}, nil
+	}})
+
+	if _, err := RunAgent(
+		context.Background(),
+		runner,
+		AgentExecOptions{Task: "foreground"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	foreground := <-executed
+	if !foreground.IsForegroundExecution() {
+		t.Fatal("foreground entrypoint did not carry its process-local marker")
+	}
+
+	background, err := RunAgentBackground(
+		context.Background(),
+		runner,
+		AgentExecOptions{Task: "background"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backgroundOpts := <-executed
+	if backgroundOpts.IsForegroundExecution() {
+		t.Fatal("background entrypoint inherited the foreground marker")
+	}
+	waitForAgentStatus(t, runner, background.ID, "completed")
+
+	encoded, err := json.Marshal(foreground)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "executionMode") ||
+		strings.Contains(string(encoded), "execution_mode") {
+		t.Fatalf("process-local marker leaked into durable JSON: %s", encoded)
+	}
+}
+
+func TestPersistAgentTranscriptStatePreservesSessionAuthority(t *testing.T) {
+	recorder := transcript.NewRecorder("child", t.TempDir())
+	if err := recorder.Replace([]*schema.Message{{
+		Role: schema.User, Content: "seed",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.RecordMetadata(
+		"session",
+		`{"query_kernel_version":"project_graph/v1","query_kernel_canary_stage":"foreground_child"}`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.RecordLifecycleBoundary(
+		transcript.LifecycleSessionStart,
+		[]*schema.Message{{Role: schema.User, Content: "seed"}},
+		nil,
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	wantMessages := []*schema.Message{
+		{Role: schema.User, Content: "seed"},
+		{Role: schema.Assistant, Content: "done"},
+	}
+	if err := persistAgentTranscriptState(recorder, wantMessages); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := recorder.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Metadata) != 1 ||
+		!strings.Contains(loaded.Metadata[0].Value, "foreground_child") {
+		t.Fatalf("session metadata was not preserved: %#v", loaded.Metadata)
+	}
+	if len(loaded.LifecycleBoundaries) != 2 ||
+		loaded.LifecycleBoundaries[1].Kind != transcript.LifecycleCheckpoint {
+		t.Fatalf(
+			"lifecycle boundaries = %#v",
+			loaded.LifecycleBoundaries,
+		)
+	}
+	if len(loaded.Messages) != 2 ||
+		loaded.Messages[1].Content != "done" {
+		t.Fatalf("active transcript = %#v", loaded.Messages)
 	}
 }
 

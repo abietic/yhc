@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -10,12 +12,16 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/auth"
+	"github.com/abietic/yhc/engine/compact"
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/memdir"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
+	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/engine/worktree"
 	"github.com/abietic/yhc/tools"
 )
@@ -180,6 +186,165 @@ func (e *SubAgentExecutor) RecordAgentLaunch(_ context.Context, launch tools.Age
 		},
 	}
 	return e.RuntimeState.Apply(event)
+}
+
+// RecordAgentExecutionAdmission durably pins a foreground child Session to
+// ProjectGraph after AgentRunner assigns exact identity/worktree scope and
+// before ExecuteAgent can reach the model. Background execution retains the
+// ordinary QueryEngine canary path and writes no admission here.
+func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
+	ctx context.Context,
+	opts tools.AgentExecOptions,
+	initialMessages []*schema.Message,
+) error {
+	if !opts.IsForegroundExecution() {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(opts.AgentID) == "" ||
+		strings.TrimSpace(opts.SessionID) == "" ||
+		strings.TrimSpace(opts.ThreadID) == "" ||
+		strings.TrimSpace(opts.TranscriptDir) == "" {
+		return fmt.Errorf(
+			"subagent: foreground execution admission requires agent, session, thread, and transcript identities",
+		)
+	}
+	cwd := strings.TrimSpace(opts.CWD)
+	if cwd == "" {
+		cwd = e.AgentWorktreeBindingSnapshot().SourceDir
+	}
+	recorder := transcript.NewRecorder(opts.SessionID, opts.TranscriptDir)
+	if _, err := os.Stat(recorder.Path()); err == nil {
+		loaded, loadErr := recorder.LoadFull()
+		if loadErr != nil {
+			return fmt.Errorf(
+				"subagent: load foreground execution admission: %w",
+				loadErr,
+			)
+		}
+		metadata := session.ReadSessionMetadataFull(loaded)
+		if metadata == nil ||
+			metadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
+			metadata.QueryKernelCanaryStage !=
+				string(queryKernelCanaryForegroundChild) ||
+			metadata.SessionID != opts.SessionID ||
+			metadata.ThreadID != opts.ThreadID ||
+			metadata.AgentID != opts.AgentID ||
+			metadata.ParentSessionID != opts.ParentSessionID ||
+			metadata.ParentThreadID != opts.ParentThreadID ||
+			metadata.ParentAgentID != opts.ParentAgentID ||
+			metadata.ParentToolUseID != opts.ToolUseID ||
+			metadata.CWD != cwd {
+			return fmt.Errorf(
+				"subagent: existing foreground Session has incompatible execution admission",
+			)
+		}
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf(
+			"subagent: inspect foreground execution admission: %w",
+			err,
+		)
+	}
+
+	if err := os.MkdirAll(opts.TranscriptDir, 0o755); err != nil {
+		return fmt.Errorf(
+			"subagent: prepare foreground execution admission: %w",
+			err,
+		)
+	}
+	reservation, err := os.OpenFile(
+		recorder.Path(),
+		os.O_CREATE|os.O_EXCL|os.O_WRONLY,
+		0o600,
+	)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf(
+				"subagent: foreground execution admission was created concurrently",
+			)
+		}
+		return fmt.Errorf(
+			"subagent: reserve foreground execution admission: %w",
+			err,
+		)
+	}
+	if err := reservation.Close(); err != nil {
+		_ = os.Remove(recorder.Path())
+		return fmt.Errorf(
+			"subagent: close foreground execution admission reservation: %w",
+			err,
+		)
+	}
+
+	created := true
+	defer func() {
+		_ = recorder.Close()
+		if created {
+			_ = os.Remove(recorder.Path())
+		}
+	}()
+	if err := recorder.Replace(initialMessages); err != nil {
+		return fmt.Errorf(
+			"subagent: seed foreground execution admission: %w",
+			err,
+		)
+	}
+	now := time.Now().UTC()
+	metadata := &session.SessionMetadataFull{
+		SessionID:                  opts.SessionID,
+		ParentSessionID:            opts.ParentSessionID,
+		ParentThreadID:             opts.ParentThreadID,
+		ParentAgentID:              opts.ParentAgentID,
+		ParentToolUseID:            opts.ToolUseID,
+		Model:                      opts.Model,
+		Provider:                   auth.DetectProvider(opts.Model),
+		ThreadID:                   opts.ThreadID,
+		AgentID:                    opts.AgentID,
+		Status:                     "running",
+		PermissionMode:             string(e.resolvePermissionMode(opts)),
+		QueryKernelVersion:         queryKernelVersionProjectGraph,
+		QueryKernelCanaryStage:     string(queryKernelCanaryForegroundChild),
+		QueryKernelIncompatibility: "",
+		PlanState: persistedPlanState(initialPlanState(QueryEngineConfig{
+			SessionID:      opts.SessionID,
+			PermissionMode: e.resolvePermissionMode(opts),
+		})),
+		CreatedAt:    now,
+		UpdatedAt:    now,
+		MessageCount: len(initialMessages),
+		TokenUsage:   compact.EstimateTokenCount(initialMessages),
+		IsLeaf:       true,
+		GitBranch:    detectSessionGitBranch(cwd),
+		CWD:          cwd,
+	}
+	if err := session.WriteSessionMetadata(recorder, metadata); err != nil {
+		return fmt.Errorf(
+			"subagent: write foreground execution admission: %w",
+			err,
+		)
+	}
+	if err := recorder.RecordLifecycleBoundary(
+		transcript.LifecycleSessionStart,
+		initialMessages,
+		nil,
+		nil,
+	); err != nil {
+		return fmt.Errorf(
+			"subagent: commit foreground execution admission: %w",
+			err,
+		)
+	}
+	if err := recorder.Close(); err != nil {
+		return fmt.Errorf(
+			"subagent: close foreground execution admission: %w",
+			err,
+		)
+	}
+	created = false
+	return nil
 }
 
 // BuiltInAgentDef defines a built-in agent type with its capabilities and constraints.
@@ -442,8 +607,15 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		FileStateCache:              cloneFileStateCache(e.ParentFileState),
 	}
 
-	// Create an isolated query engine for this sub-agent execution.
-	eng := NewQueryEngine(engineCfg)
+	// Create an isolated query engine for this sub-agent execution. Foreground
+	// execution is promoted to the project Graph kernel while background
+	// execution retains the ordinary session canary contract.
+	var eng *QueryEngine
+	if opts.IsForegroundExecution() {
+		eng = newForegroundChildQueryEngine(engineCfg)
+	} else {
+		eng = NewQueryEngine(engineCfg)
+	}
 	defer eng.Close()
 	if len(opts.ResumeMessages) > 0 {
 		eng.SetResumedMessages(opts.ResumeMessages)

@@ -218,6 +218,7 @@ func childForkMetadata(
 	child.ParentSessionID = opts.SourceSessionID
 	child.ParentThreadID = firstNonEmpty(sourceThreadID, opts.SourceSessionID)
 	child.ParentAgentID = sourceAgentID
+	child.ParentToolUseID = ""
 	child.BranchPoint = messageCount
 	child.ThreadID = newID
 	child.AgentID = ""
@@ -487,6 +488,7 @@ type SessionMetadataFull struct {
 	ParentSessionID string `json:"parent_session_id,omitempty"`
 	ParentThreadID  string `json:"parent_thread_id,omitempty"`
 	ParentAgentID   string `json:"parent_agent_id,omitempty"`
+	ParentToolUseID string `json:"parent_tool_use_id,omitempty"`
 	// BranchPoint is the message index where the branch occurred.
 	BranchPoint int `json:"branch_point,omitempty"`
 	// Model is the model identifier used in this session.

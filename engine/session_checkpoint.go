@@ -46,6 +46,7 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 		ParentSessionID:    e.config.ParentSessionID,
 		ParentThreadID:     e.config.ParentThreadID,
 		ParentAgentID:      e.config.ParentAgentID,
+		ParentToolUseID:    e.config.ParentToolUseID,
 		Model:              e.config.Model,
 		Provider:           auth.DetectProvider(e.config.Model),
 		ThreadID:           e.config.ThreadID,

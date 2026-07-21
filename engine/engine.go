@@ -75,6 +75,7 @@ type QueryEngine struct {
 	inputCoordinatorErr          error
 	projectGraphCheckpoint       *projectGraphCheckpointStore
 	projectGraphCheckpointErr    error
+	projectGraphHITLEnabled      bool
 	subagentProgress             *subagentProgressTracker
 	subagentProgressObserver     func(tools.AgentProgress)
 	subagentProgressDescription  string
@@ -171,12 +172,32 @@ type QueryEngineConfig struct {
 
 // NewQueryEngine creates a new QueryEngine.
 func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
-	return newQueryEngine(config, "")
+	return newQueryEngineWithOptions(config, queryEngineConstructionOptions{})
 }
 
 func newQueryEngine(
 	config QueryEngineConfig,
 	queryKernelCanaryStageOverride string,
+) *QueryEngine {
+	return newQueryEngineWithOptions(config, queryEngineConstructionOptions{
+		queryKernelCanaryStageOverride: queryKernelCanaryStageOverride,
+	})
+}
+
+type queryEngineConstructionOptions struct {
+	queryKernelCanaryStageOverride string
+	foregroundChild                bool
+}
+
+func newForegroundChildQueryEngine(config QueryEngineConfig) *QueryEngine {
+	return newQueryEngineWithOptions(config, queryEngineConstructionOptions{
+		foregroundChild: true,
+	})
+}
+
+func newQueryEngineWithOptions(
+	config QueryEngineConfig,
+	construction queryEngineConstructionOptions,
 ) *QueryEngine {
 	clock := config.Clock
 	if clock == nil {
@@ -459,11 +480,22 @@ func newQueryEngine(
 		eng.backgroundServices = newEngineBackgroundServices(config.ChatModel, config.TranscriptDir, config.SessionID, eng.memoryStore)
 		eng.backgroundServices.Start()
 	}
-	eng.queryKernelSelection = initialSessionQueryKernelSelection(
-		queryKernelCanaryStageOverride,
-		eng.modelVisibleTools(),
-		eng.toolRegistry,
-		loadedTranscript,
+	if construction.foregroundChild {
+		eng.queryKernelSelection = initialForegroundChildSessionQueryKernelSelection(
+			config.AgentID,
+			loadedTranscript,
+		)
+	} else {
+		eng.queryKernelSelection = initialSessionQueryKernelSelection(
+			construction.queryKernelCanaryStageOverride,
+			eng.modelVisibleTools(),
+			eng.toolRegistry,
+			loadedTranscript,
+		)
+	}
+	eng.projectGraphHITLEnabled = projectGraphHITLEnabled(
+		config.PermissionPrompt,
+		eng.queryKernelSelection,
 	)
 	return eng
 }
@@ -939,7 +971,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			EmitToolUseSummaries:    e.config.EmitToolUseSummaries,
 			InputCoordinator:        inputCoordinator,
 			ProjectGraphCheckpoint:  e.projectGraphCheckpoint,
-			ProjectGraphHITLEnabled: e.config.PermissionPrompt != nil,
+			ProjectGraphHITLEnabled: e.projectGraphHITLEnabled,
 			RuntimePermissionDecision: func() *RuntimePermissionDecision {
 				if !isGraphResume {
 					return nil
@@ -2931,6 +2963,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.config.ParentSessionID = resumed.Metadata.ParentSessionID
 	e.config.ParentThreadID = resumed.Metadata.ParentThreadID
 	e.config.ParentAgentID = resumed.Metadata.ParentAgentID
+	e.config.ParentToolUseID = resumed.Metadata.ParentToolUseID
 	e.config.Model = firstSessionValue(resumed.Metadata.Model, e.config.Model)
 	e.config.PermissionMode = restoredPermissionMode
 	e.config.CWD = restoreContext.cwd
@@ -2948,6 +2981,10 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.sessionGitBranch = restoredGitBranch
 	e.sessionStatus = restoredStatus
 	e.queryKernelSelection = restoredKernelSelection
+	e.projectGraphHITLEnabled = projectGraphHITLEnabled(
+		e.config.PermissionPrompt,
+		restoredKernelSelection,
+	)
 	e.inputCoordinator = restoredInputCoordinator
 	e.inputCoordinatorErr = nil
 	e.projectGraphCheckpoint = restoredGraphCheckpoint

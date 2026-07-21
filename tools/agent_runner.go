@@ -73,6 +73,18 @@ type AgentLaunchRecorder interface {
 	RecordAgentLaunch(ctx context.Context, launch AgentLaunchSnapshot) error
 }
 
+// AgentExecutionAdmissionRecorder is an optional pre-execution durability
+// boundary. Implementations may commit execution-specific Session admission
+// after Agent identity/worktree binding and before AgentRunner publishes
+// durable running metadata or calls ExecuteAgent.
+type AgentExecutionAdmissionRecorder interface {
+	RecordAgentExecutionAdmission(
+		context.Context,
+		AgentExecOptions,
+		[]*schema.Message,
+	) error
+}
+
 // AgentLaunchSnapshot is the immutable launch boundary shared with runtime
 // reducers. It contains references and metadata, never transcript/tool output.
 type AgentLaunchSnapshot struct {
@@ -129,6 +141,22 @@ type AgentExecOptions struct {
 	TranscriptDir           string // Engine-owned child transcript directory
 	MessageID               string // Stable command UUID for optimistic/replay message dedupe
 	ResumeMessages          []*schema.Message
+	executionMode           agentExecutionMode
+}
+
+type agentExecutionMode uint8
+
+const (
+	agentExecutionModeBackground agentExecutionMode = iota
+	agentExecutionModeForeground
+)
+
+// IsForegroundExecution reports whether AgentRunner admitted this execution
+// through the synchronous foreground entrypoint. The marker is deliberately
+// process-local: durable continuation is pinned by child session metadata
+// rather than by expanding the persisted Agent option schema.
+func (o AgentExecOptions) IsForegroundExecution() bool {
+	return o.executionMode == agentExecutionModeForeground
 }
 
 type inheritedPermissionModeContextKey struct{}
@@ -762,6 +790,7 @@ func (r *AgentRunner) activeCountLockedWithAgentStatus(lockedAgent *RunningAgent
 // completion, and returns the result. The execution is synchronous within
 // the caller's goroutine (the parent tool call blocks until the sub-agent finishes).
 func RunAgent(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (*AgentExecResult, error) {
+	opts.executionMode = agentExecutionModeForeground
 	running, executor, agentCtx, cancel, execOpts, err := runner.launchAgent(ctx, opts)
 	if err != nil {
 		return nil, err
@@ -776,6 +805,7 @@ func RunAgent(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (
 // RunAgentBackground registers a sub-agent lifecycle entry, starts execution in
 // a goroutine, and returns the registered lifecycle metadata immediately.
 func RunAgentBackground(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (RunningAgent, error) {
+	opts.executionMode = agentExecutionModeBackground
 	running, executor, agentCtx, cancel, execOpts, err := runner.launchAgent(ctx, opts)
 	if err != nil {
 		return RunningAgent{}, err
@@ -1016,6 +1046,27 @@ func (r *AgentRunner) prepareAgentLaunchLocked(ctx context.Context, executor Age
 	if recordsLaunch {
 		if err := recorder.RecordAgentLaunch(ctx, launch); err != nil {
 			return fmt.Errorf("agent_runner: record launch metadata: %w", err)
+		}
+	}
+	if admission, ok := executor.(AgentExecutionAdmissionRecorder); ok {
+		if err := admission.RecordAgentExecutionAdmission(
+			ctx,
+			cloneAgentExecOptions(running.Options),
+			cloneSchemaMessages(running.Messages),
+		); err != nil {
+			if recordsLaunch {
+				failed := r.agentLaunchSnapshotLocked(
+					running,
+					"launch_failed",
+					err.Error(),
+				)
+				failed.Status = "failed"
+				_ = recorder.RecordAgentLaunch(ctx, failed)
+			}
+			return fmt.Errorf(
+				"agent_runner: record execution admission: %w",
+				err,
+			)
 		}
 	}
 	if err := running.persistDurableState(); err != nil {
@@ -2177,7 +2228,10 @@ func (a *RunningAgent) persistDurableState() error {
 	if a.TranscriptPath == "" {
 		a.TranscriptPath = recorder.Path()
 	}
-	if err := recorder.Replace(cloneSchemaMessages(a.Messages)); err != nil {
+	if err := persistAgentTranscriptState(
+		recorder,
+		cloneSchemaMessages(a.Messages),
+	); err != nil {
 		return fmt.Errorf("persist agent transcript: %w", err)
 	}
 	if err := recorder.Flush(); err != nil {
@@ -2221,6 +2275,38 @@ func (a *RunningAgent) persistDurableState() error {
 		return fmt.Errorf("persist agent metadata: write: %w", err)
 	}
 	return nil
+}
+
+// persistAgentTranscriptState creates the initial Agent-owned message seed,
+// then uses append-only checkpoints for later optimistic/terminal rewrites.
+// QueryEngine metadata and lifecycle records therefore remain the durable
+// authority for a child session's pinned query kernel across continuation.
+func persistAgentTranscriptState(
+	recorder *transcript.Recorder,
+	messages []*schema.Message,
+) error {
+	if recorder == nil || recorder.Path() == "" {
+		return nil
+	}
+	if _, err := os.Stat(recorder.Path()); errors.Is(err, os.ErrNotExist) {
+		return recorder.Replace(messages)
+	} else if err != nil {
+		return err
+	}
+	loaded, err := recorder.LoadFull()
+	if err != nil {
+		return err
+	}
+	var fileStates map[string]transcript.FileState
+	if len(loaded.FileSnapshots) > 0 {
+		fileStates = loaded.FileSnapshots[len(loaded.FileSnapshots)-1]
+	}
+	return recorder.RecordLifecycleBoundary(
+		transcript.LifecycleCheckpoint,
+		messages,
+		loaded.Replacements,
+		fileStates,
+	)
 }
 
 func agentErrorText(err error) string {

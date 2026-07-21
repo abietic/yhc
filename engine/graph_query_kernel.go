@@ -155,7 +155,23 @@ func (kernel *projectGraphQueryKernel) run(
 			}
 			return *runtime.terminal
 		}
-		if runtime.terminal != nil && runtime.terminal.Err != nil {
+		if runtime.terminal != nil {
+			switch runtime.terminal.Reason {
+			case TerminalAbortedStreaming, TerminalAbortedTools:
+				return *runtime.terminal
+			default:
+				if runtime.terminal.Err != nil {
+					return *runtime.terminal
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			reason := TerminalAbortedStreaming
+			if runtime.model.toolCallsCommitted &&
+				runtime.model.needsFollowUp {
+				reason = TerminalAbortedTools
+			}
+			runtime.terminal = &Terminal{Reason: reason}
 			return *runtime.terminal
 		}
 		return Terminal{Reason: TerminalModelError, Err: err}
@@ -345,7 +361,10 @@ func runProjectGraphQueryToolRound(
 			state,
 		)
 	}
-	executionCtx := withProjectGraphHITLExecution(ctx, decisions)
+	executionCtx := ctx
+	if runtime.params.ProjectGraphHITLEnabled {
+		executionCtx = withProjectGraphHITLExecution(ctx, decisions)
+	}
 	runtime.tool, err = runCanonicalToolRound(executionCtx, canonicalToolRoundInput{
 		params:            runtime.params,
 		toolCalls:         projectGraphToolCallPointers(round.ToolCalls),

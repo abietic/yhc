@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -770,6 +771,103 @@ func TestACP_CancelAcknowledgment(t *testing.T) {
 	// prompt handler has finished its durable transcript/session cleanup.
 	// Close joins that handler before TempDir cleanup removes the session CWD.
 	agent.Close()
+}
+
+func TestConsumeACPQueryEventsDrainsAfterHandlerError(t *testing.T) {
+	events := make(chan engine.QueryEvent)
+	handled := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	handlerErr := errors.New("client delivery failed")
+	resolver := &recordingACPPermissionResolver{}
+
+	go func() {
+		events <- engine.QueryEvent{Type: engine.EventAssistant}
+		close(handled)
+		<-release
+		events <- engine.QueryEvent{
+			Type: engine.EventPermissionRequest,
+			PermissionRequest: &engine.PermissionRequestEvent{
+				Source:    "project_graph",
+				ToolUseID: "permission-after-delivery-error",
+			},
+		}
+		events <- engine.QueryEvent{
+			Type: engine.EventTerminal,
+			TerminalInfo: &engine.Terminal{
+				Reason: engine.TerminalAbortedStreaming,
+			},
+		}
+		close(events)
+	}()
+
+	var (
+		terminal engine.TerminalReason
+		err      error
+		calls    int
+	)
+	go func() {
+		terminal, err = consumeACPQueryEvents(
+			events,
+			nil,
+			func(engine.QueryEvent) error {
+				calls++
+				return handlerErr
+			},
+			func(evt engine.QueryEvent, cause error) {
+				settleACPProjectGraphPermissionAfterDeliveryFailure(
+					resolver,
+					evt,
+					cause,
+				)
+			},
+		)
+		close(done)
+	}()
+
+	<-handled
+	select {
+	case <-done:
+		t.Fatal("event consumer returned before the engine producer closed")
+	default:
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("event consumer did not finish after producer close")
+	}
+	if !errors.Is(err, handlerErr) {
+		t.Fatalf("handler error = %v, want %v", err, handlerErr)
+	}
+	if terminal != engine.TerminalAbortedStreaming {
+		t.Fatalf("terminal reason = %q", terminal)
+	}
+	if calls != 1 {
+		t.Fatalf("transport handler calls = %d, want 1", calls)
+	}
+	if resolver.toolUseID != "permission-after-delivery-error" ||
+		resolver.result.Decision != engine.PermissionCancelled {
+		t.Fatalf(
+			"permission settlement = (%q, %#v)",
+			resolver.toolUseID,
+			resolver.result,
+		)
+	}
+}
+
+type recordingACPPermissionResolver struct {
+	toolUseID string
+	result    engine.PermissionInteractionResult
+}
+
+func (r *recordingACPPermissionResolver) ResolvePermissionInteraction(
+	toolUseID string,
+	result engine.PermissionInteractionResult,
+) bool {
+	r.toolUseID = toolUseID
+	r.result = result
+	return true
 }
 
 func TestACP_EventStreaming_ToolCallLifecycle(t *testing.T) {
