@@ -19,6 +19,11 @@ import (
 	"github.com/abietic/yhc/engine/worktree"
 )
 
+// ErrPersistedAgentMetadataMissing distinguishes the admitted-child crash
+// window from corrupt or partially missing durable Agent state. Callers may
+// converge the former as replay-only, but must fail closed for the latter.
+var ErrPersistedAgentMetadataMissing = errors.New("missing persisted metadata")
+
 // AgentExecutor is the interface that decouples the agent tool from the engine.
 // An implementation spawns an isolated sub-agent query loop and returns the result.
 type AgentExecutor interface {
@@ -413,6 +418,18 @@ func (r *AgentRunner) SetOutputDir(dir string) {
 	r.outputDir = dir
 }
 
+// DurableTranscriptDir returns the runner-owned child transcript directory.
+// Recovery callers may inspect this directory, but AgentRunner remains the
+// only owner of Agent metadata registration and continuation.
+func (r *AgentRunner) DurableTranscriptDir() string {
+	if r == nil {
+		return ""
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.agentTranscriptDirLocked()
+}
+
 // SetExecutor registers an AgentExecutor implementation that powers sub-agent
 // query loops. Without this, the agent tool will fall back to a not-available message.
 func (r *AgentRunner) SetExecutor(executor AgentExecutor) {
@@ -716,6 +733,12 @@ func (r *AgentRunner) GetAgentSnapshot(id string) (RunningAgent, bool) {
 	snapshot.worktreeOwner = worktree.Owner{}
 	snapshot.mu = nil
 	return snapshot, true
+}
+
+// ExecutionGeneration returns the durable execution generation represented by
+// this snapshot. The generation is intentionally read-only outside tools.
+func (a RunningAgent) ExecutionGeneration() int64 {
+	return a.runGeneration
 }
 
 // ActiveCount returns the number of currently running agents.
@@ -2093,7 +2116,7 @@ func (r *AgentRunner) loadEvictedAgentStateLocked(agentID string) (persistedAgen
 	data, err := os.ReadFile(metadataPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return persistedAgentMetadata{}, nil, fmt.Errorf("missing persisted metadata")
+			return persistedAgentMetadata{}, nil, ErrPersistedAgentMetadataMissing
 		}
 		return persistedAgentMetadata{}, nil, fmt.Errorf("read persisted metadata: %w", err)
 	}
@@ -2103,6 +2126,19 @@ func (r *AgentRunner) loadEvictedAgentStateLocked(agentID string) (persistedAgen
 	}
 	if metadata.AgentID != "" && metadata.AgentID != agentID {
 		return persistedAgentMetadata{}, nil, fmt.Errorf("corrupt persisted metadata: agent id mismatch")
+	}
+	if metadata.Generation <= 0 {
+		return persistedAgentMetadata{}, nil, fmt.Errorf(
+			"corrupt persisted metadata: execution generation is missing",
+		)
+	}
+	switch metadata.Status {
+	case "running", "completed", "failed", "aborted":
+	default:
+		return persistedAgentMetadata{}, nil, fmt.Errorf(
+			"corrupt persisted metadata: invalid status %q",
+			metadata.Status,
+		)
 	}
 	if metadata.SessionID == "" {
 		metadata.SessionID = agentID

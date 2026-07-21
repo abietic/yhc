@@ -161,6 +161,7 @@ type QueryEngineConfig struct {
 	WebFetchModel               model.BaseChatModel
 	FileStateCache              *FileStateCache
 	AgentID                     string // non-empty when this engine is running a local/background sub-agent
+	AgentGeneration             int64  // first durable child Session admission generation
 	RuntimeState                *RuntimeStateStore
 	AdditionalDirs              []string // extra working directories added via /add-dir
 	PluginDirs                  []string // explicit plugin roots; defaults to user and project plugin directories
@@ -2960,6 +2961,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.config.SessionID = resumed.SessionID
 	e.config.ThreadID = restoredThreadID
 	e.config.AgentID = resumed.Metadata.AgentID
+	e.config.AgentGeneration = resumed.Metadata.AgentGeneration
 	e.config.ParentSessionID = resumed.Metadata.ParentSessionID
 	e.config.ParentThreadID = resumed.Metadata.ParentThreadID
 	e.config.ParentAgentID = resumed.Metadata.ParentAgentID
@@ -3061,7 +3063,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	)
 	e.mu.Unlock()
 	resumed.Warnings = append(resumed.Warnings, worktreeWarnings...)
-	restoredAgents, agentWarnings := e.restoreSessionAgents(resumed.SessionID, resumed.Metadata.AgentIDs)
+	restoredAgents, agentWarnings := e.restoreSessionAgents(
+		resumed.SessionID,
+		restoredThreadID,
+		resumed.Metadata,
+	)
 	resumed.RestoredAgents = restoredAgents
 	resumed.Warnings = append(resumed.Warnings, agentWarnings...)
 	e.planMu.Unlock()

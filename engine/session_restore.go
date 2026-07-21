@@ -2,19 +2,25 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/cloudwego/eino/schema"
 	enginecfg "github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
+	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 )
+
+const maxDurableChildTranscriptScan = 10_000
 
 type resumedExecutionContext struct {
 	cwd            string
@@ -173,12 +179,46 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 	_ = session.RegisterSessionRoot(catalogPath, cwd, transcriptDir, clock())
 }
 
-func (e *QueryEngine) restoreSessionAgents(sessionID string, agentIDs []string) ([]session.RestoredAgent, []string) {
-	if e == nil || e.agentRunner == nil || e.runtimeState == nil || len(agentIDs) == 0 {
+type durableChildTranscript struct {
+	metadata       session.SessionMetadataFull
+	messages       []*schema.Message
+	transcriptPath string
+}
+
+type durableChildParent struct {
+	sessionID string
+	threadID  string
+	agentID   string
+}
+
+func (e *QueryEngine) restoreSessionAgents(
+	sessionID string,
+	threadID string,
+	metadata session.SessionMetadata,
+) ([]session.RestoredAgent, []string) {
+	if e == nil || e.agentRunner == nil || e.runtimeState == nil {
 		return nil, nil
 	}
+	discovered, discoveryWarnings := discoverDurableProjectGraphChildren(
+		e.agentRunner.DurableTranscriptDir(),
+		durableChildParent{
+			sessionID: sessionID,
+			threadID:  threadID,
+			agentID:   metadata.AgentID,
+		},
+	)
+	agentIDs := append([]string(nil), metadata.AgentIDs...)
+	discoveredByAgent := make(map[string]durableChildTranscript, len(discovered))
+	for _, child := range discovered {
+		agentIDs = append(agentIDs, child.metadata.AgentID)
+		discoveredByAgent[child.metadata.AgentID] = child
+	}
+	if len(agentIDs) == 0 {
+		return nil, discoveryWarnings
+	}
+
 	restored := make([]session.RestoredAgent, 0, len(agentIDs))
-	warnings := make([]string, 0)
+	warnings := append([]string(nil), discoveryWarnings...)
 	seen := make(map[string]struct{}, len(agentIDs))
 	for _, agentID := range agentIDs {
 		agentID = strings.TrimSpace(agentID)
@@ -190,23 +230,66 @@ func (e *QueryEngine) restoreSessionAgents(sessionID string, agentIDs []string) 
 		}
 		seen[agentID] = struct{}{}
 
-		running, found := e.agentRunner.GetAgentSnapshot(agentID)
-		live := found && running.Status == "running"
-		if !found {
-			var err error
-			running, err = e.agentRunner.RegisterPersistedAgent(agentID)
-			if err != nil {
-				warnings = append(warnings, fmt.Sprintf("Agent %s replay is unavailable: %v", agentID, err))
+		active, activeFound := e.agentRunner.GetAgentSnapshot(agentID)
+		var durable tools.RunningAgent
+		var durableErr error
+		if activeFound {
+			durable, durableErr = e.agentRunner.LoadPersistedAgentSnapshot(agentID)
+		} else {
+			durable, durableErr = e.agentRunner.RegisterPersistedAgent(agentID)
+		}
+		child, childFound := discoveredByAgent[agentID]
+		orphaned := false
+		if durableErr != nil {
+			if childFound && errors.Is(durableErr, tools.ErrPersistedAgentMetadataMissing) {
+				durable = orphanedDurableChildSnapshot(child)
+				orphaned = true
+				if child.metadata.AgentGeneration == 0 {
+					warnings = append(warnings, fmt.Sprintf(
+						"Agent %s uses a pre-P13.9c child admission without an explicit generation; inferred generation 1 for inert orphan replay only",
+						agentID,
+					))
+				}
+				warnings = append(warnings, fmt.Sprintf(
+					"Agent %s child Session admission was interrupted before durable Agent metadata; restored an inert project_graph_orphan replay",
+					agentID,
+				))
+			} else {
+				warnings = append(warnings, fmt.Sprintf("Agent %s replay is unavailable: %v", agentID, durableErr))
 				continue
 			}
+		} else if childFound && !durableAgentMatchesChildTranscript(durable, child.metadata) {
+			warnings = append(warnings, fmt.Sprintf(
+				"Agent %s replay is unavailable: durable Agent identity conflicts with its ProjectGraph child Session",
+				agentID,
+			))
+			continue
 		}
-		snapshot := runtimeAgentSnapshotFromRunner(running)
+		live := activeFound &&
+			active.Status == "running" &&
+			durable.Status == "running" &&
+			sameDurableAgentGeneration(active, durable)
+		if activeFound && active.Status == "running" && !live {
+			warnings = append(warnings, fmt.Sprintf(
+				"Agent %s live attachment was rejected because runner identity or generation differs from durable state",
+				agentID,
+			))
+		}
+		snapshot := runtimeAgentSnapshotFromRunner(durable)
+		if orphaned {
+			snapshot.Generation = child.metadata.AgentGeneration
+			if snapshot.Generation <= 0 {
+				snapshot.Generation = 1
+			}
+		}
 		if snapshot.ParentSessionID == "" {
 			snapshot.ParentSessionID = sessionID
 		}
-		if err := e.runtimeState.RestoreAgentSnapshot(snapshot, running.Messages, live); err != nil {
-			warnings = append(warnings, fmt.Sprintf("Agent %s restore failed: %v", agentID, err))
-			continue
+		if !sameRestoredAgentGeneration(e.runtimeState, snapshot, live) {
+			if err := e.runtimeState.RestoreAgentSnapshot(snapshot, durable.Messages, live); err != nil {
+				warnings = append(warnings, fmt.Sprintf("Agent %s restore failed: %v", agentID, err))
+				continue
+			}
 		}
 		mode := string(ThreadModeReplayOnly)
 		if live {
@@ -214,6 +297,12 @@ func (e *QueryEngine) restoreSessionAgents(sessionID string, agentIDs []string) 
 		}
 		if restoredSnapshot, _, _, ok := e.runtimeState.AgentThreadSnapshot(agentID); ok {
 			snapshot = restoredSnapshot
+		} else {
+			warnings = append(warnings, fmt.Sprintf(
+				"Agent %s restore failed: runtime projection is unavailable",
+				agentID,
+			))
+			continue
 		}
 		restored = append(restored, session.RestoredAgent{
 			AgentID: agentID, ThreadID: snapshot.ThreadID, Mode: mode, Status: snapshot.Status,
@@ -224,6 +313,9 @@ func (e *QueryEngine) restoreSessionAgents(sessionID string, agentIDs []string) 
 
 func runtimeAgentSnapshotFromRunner(agent tools.RunningAgent) RuntimeAgentSnapshot {
 	updatedAt := agent.CompletedAt
+	if updatedAt.IsZero() {
+		updatedAt = agent.StartedAt
+	}
 	if updatedAt.IsZero() {
 		updatedAt = time.Now().UTC()
 	}
@@ -260,10 +352,301 @@ func runtimeAgentSnapshotFromRunner(agent tools.RunningAgent) RuntimeAgentSnapsh
 		Description:     agent.Description,
 		Status:          agent.Status,
 		Error:           errorText,
+		Generation:      agent.ExecutionGeneration(),
 		Progress: RuntimeAgentProgressSnapshot{
 			ToolUses: agent.Progress.ToolUseCount, TotalTokens: agent.Progress.TokenCount,
 			Summary: agent.Progress.DisplaySummary(), RecentActivities: activities,
 		},
 		StartedAt: agent.StartedAt, UpdatedAt: updatedAt, CompletedAt: agent.CompletedAt,
 	}
+}
+
+func sameDurableAgentGeneration(active, durable tools.RunningAgent) bool {
+	return active.ID == durable.ID &&
+		active.SessionID == durable.SessionID &&
+		active.ThreadID == durable.ThreadID &&
+		active.ParentSessionID == durable.ParentSessionID &&
+		active.ParentThreadID == durable.ParentThreadID &&
+		active.ParentAgentID == durable.ParentAgentID &&
+		active.ToolUseID == durable.ToolUseID &&
+		active.Options.CWD == durable.Options.CWD &&
+		active.Options.Isolation == durable.Options.Isolation &&
+		active.WorktreePath == durable.WorktreePath &&
+		active.WorktreeBranch == durable.WorktreeBranch &&
+		active.TranscriptPath == durable.TranscriptPath &&
+		active.ExecutionGeneration() > 0 &&
+		active.ExecutionGeneration() == durable.ExecutionGeneration()
+}
+
+func sameRestoredAgentGeneration(
+	store *RuntimeStateStore,
+	incoming RuntimeAgentSnapshot,
+	live bool,
+) bool {
+	existing, thread, _, ok := store.AgentThreadSnapshot(incoming.AgentID)
+	expectedStatus := incoming.Status
+	expectedThreadStatus := runtimeStatusForAgentLifecycle(incoming.Status)
+	if !live && !isRuntimeTerminalStatus(expectedThreadStatus) {
+		expectedStatus = string(RuntimeThreadAborted)
+		expectedThreadStatus = RuntimeThreadAborted
+	}
+	return ok &&
+		existing.AgentID == incoming.AgentID &&
+		existing.SessionID == incoming.SessionID &&
+		existing.ThreadID == incoming.ThreadID &&
+		existing.ParentSessionID == incoming.ParentSessionID &&
+		existing.ParentThreadID == incoming.ParentThreadID &&
+		existing.ParentAgentID == incoming.ParentAgentID &&
+		existing.ParentToolUseID == incoming.ParentToolUseID &&
+		existing.Generation > 0 &&
+		existing.Generation == incoming.Generation &&
+		existing.Status == expectedStatus &&
+		thread.ThreadID == incoming.ThreadID &&
+		thread.Status == expectedThreadStatus
+}
+
+func durableAgentMatchesChildTranscript(
+	agent tools.RunningAgent,
+	metadata session.SessionMetadataFull,
+) bool {
+	return agent.ID == metadata.AgentID &&
+		agent.SessionID == metadata.SessionID &&
+		agent.ThreadID == metadata.ThreadID &&
+		agent.ParentSessionID == metadata.ParentSessionID &&
+		agent.ParentThreadID == metadata.ParentThreadID &&
+		agent.ParentAgentID == metadata.ParentAgentID &&
+		agent.ToolUseID == metadata.ParentToolUseID
+}
+
+func orphanedDurableChildSnapshot(child durableChildTranscript) tools.RunningAgent {
+	metadata := child.metadata
+	completedAt := metadata.UpdatedAt
+	if completedAt.IsZero() {
+		completedAt = metadata.CreatedAt
+	}
+	task := ""
+	for _, message := range child.messages {
+		if message != nil && message.Role == schema.User {
+			task = message.Content
+			break
+		}
+	}
+	return tools.RunningAgent{
+		ID:              metadata.AgentID,
+		SessionID:       metadata.SessionID,
+		ThreadID:        metadata.ThreadID,
+		ParentSessionID: metadata.ParentSessionID,
+		ParentThreadID:  metadata.ParentThreadID,
+		ParentAgentID:   metadata.ParentAgentID,
+		ToolUseID:       metadata.ParentToolUseID,
+		Type:            "local_agent",
+		Task:            task,
+		Description:     "Interrupted ProjectGraph child admission",
+		Status:          "aborted",
+		Error:           errors.New("project_graph_orphan: child Session committed before durable Agent metadata"),
+		Messages:        child.messages,
+		StartedAt:       metadata.CreatedAt,
+		CompletedAt:     completedAt,
+		TranscriptPath:  child.transcriptPath,
+		Options: tools.AgentExecOptions{
+			AgentID:                 metadata.AgentID,
+			SessionID:               metadata.SessionID,
+			ThreadID:                metadata.ThreadID,
+			ParentSessionID:         metadata.ParentSessionID,
+			ParentThreadID:          metadata.ParentThreadID,
+			ParentAgentID:           metadata.ParentAgentID,
+			ToolUseID:               metadata.ParentToolUseID,
+			Model:                   metadata.Model,
+			SubagentType:            metadata.AgentRole,
+			Mode:                    metadata.PermissionMode,
+			InheritedPermissionMode: metadata.PermissionMode,
+			CWD:                     metadata.CWD,
+		},
+	}
+}
+
+func discoverDurableProjectGraphChildren(
+	transcriptDir string,
+	root durableChildParent,
+) ([]durableChildTranscript, []string) {
+	return discoverDurableProjectGraphChildrenWithLimit(
+		transcriptDir,
+		root,
+		maxDurableChildTranscriptScan,
+	)
+}
+
+func discoverDurableProjectGraphChildrenWithLimit(
+	transcriptDir string,
+	root durableChildParent,
+	scanLimit int,
+) ([]durableChildTranscript, []string) {
+	transcriptDir = strings.TrimSpace(transcriptDir)
+	if transcriptDir == "" || strings.TrimSpace(root.sessionID) == "" {
+		return nil, nil
+	}
+	if scanLimit <= 0 {
+		return nil, []string{"durable child Session scan limit must be positive"}
+	}
+	entries, err := os.ReadDir(transcriptDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, []string{"could not scan durable child Sessions: " + err.Error()}
+	}
+	warnings := make([]string, 0)
+	type childTranscriptFile struct {
+		sessionID string
+		modified  time.Time
+	}
+	files := make([]childTranscriptFile, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".jsonl") {
+			continue
+		}
+		sessionID := strings.TrimSuffix(name, ".jsonl")
+		if sessionID == "" || sessionID == "." || sessionID == ".." ||
+			filepath.Base(sessionID) != sessionID ||
+			strings.ContainsAny(sessionID, `/\`) {
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			warnings = append(warnings, fmt.Sprintf(
+				"ignored non-regular durable child Session %s",
+				sessionID,
+			))
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			warnings = append(warnings, fmt.Sprintf(
+				"ignored unreadable durable child Session %s",
+				sessionID,
+			))
+			continue
+		}
+		files = append(files, childTranscriptFile{
+			sessionID: sessionID,
+			modified:  info.ModTime(),
+		})
+	}
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].modified.Equal(files[j].modified) {
+			return files[i].sessionID < files[j].sessionID
+		}
+		return files[i].modified.After(files[j].modified)
+	})
+	if len(files) > scanLimit {
+		warnings = append(warnings, fmt.Sprintf(
+			"durable child Session scan exceeded %d transcripts; orphan discovery inspected the newest bounded set",
+			scanLimit,
+		))
+		files = files[:scanLimit]
+	}
+
+	candidates := make([]durableChildTranscript, 0, len(files))
+	for _, file := range files {
+		sessionID := file.sessionID
+		recorder := transcript.NewRecorder(sessionID, transcriptDir)
+		loaded, loadErr := recorder.LoadFull()
+		if loadErr != nil {
+			warnings = append(warnings, fmt.Sprintf(
+				"ignored corrupt durable child Session %s: %v",
+				sessionID,
+				loadErr,
+			))
+			continue
+		}
+		metadata := session.ReadSessionMetadataFull(loaded)
+		if metadata == nil ||
+			metadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
+			(metadata.QueryKernelCanaryStage != string(queryKernelCanaryForegroundChild) &&
+				metadata.QueryKernelCanaryStage != string(queryKernelCanaryBackgroundChild)) {
+			continue
+		}
+		if len(loaded.Corruptions) > 0 ||
+			metadata.SessionID != sessionID ||
+			strings.TrimSpace(metadata.AgentID) == "" ||
+			strings.TrimSpace(metadata.ThreadID) == "" ||
+			strings.TrimSpace(metadata.ParentSessionID) == "" ||
+			metadata.AgentGeneration < 0 ||
+			metadata.AgentGeneration > 1 {
+			warnings = append(warnings, fmt.Sprintf(
+				"ignored invalid ProjectGraph child Session %s",
+				sessionID,
+			))
+			continue
+		}
+		candidates = append(candidates, durableChildTranscript{
+			metadata:       *metadata,
+			messages:       loaded.Messages,
+			transcriptPath: recorder.Path(),
+		})
+	}
+
+	childrenByParent := make(map[string][]durableChildTranscript)
+	for _, candidate := range candidates {
+		childrenByParent[candidate.metadata.ParentSessionID] = append(
+			childrenByParent[candidate.metadata.ParentSessionID],
+			candidate,
+		)
+	}
+	queue := []durableChildParent{root}
+	reachableCandidates := make([]durableChildTranscript, 0)
+	seenSessions := map[string]struct{}{root.sessionID: {}}
+	for len(queue) > 0 {
+		parent := queue[0]
+		queue = queue[1:]
+		for _, child := range childrenByParent[parent.sessionID] {
+			if child.metadata.ParentThreadID != parent.threadID ||
+				child.metadata.ParentAgentID != parent.agentID {
+				warnings = append(warnings, fmt.Sprintf(
+					"ignored ProjectGraph child Session %s with conflicting parent lineage",
+					child.metadata.SessionID,
+				))
+				continue
+			}
+			if _, duplicate := seenSessions[child.metadata.SessionID]; duplicate {
+				continue
+			}
+			seenSessions[child.metadata.SessionID] = struct{}{}
+			reachableCandidates = append(reachableCandidates, child)
+			queue = append(queue, durableChildParent{
+				sessionID: child.metadata.SessionID,
+				threadID:  child.metadata.ThreadID,
+				agentID:   child.metadata.AgentID,
+			})
+		}
+	}
+	agentCounts := make(map[string]int, len(reachableCandidates))
+	for _, child := range reachableCandidates {
+		agentCounts[child.metadata.AgentID]++
+	}
+	reachable := make([]durableChildTranscript, 0, len(reachableCandidates))
+	validParents := map[string]struct{}{root.sessionID: {}}
+	warnedDuplicateAgents := make(map[string]struct{})
+	for _, child := range reachableCandidates {
+		if _, valid := validParents[child.metadata.ParentSessionID]; !valid {
+			warnings = append(warnings, fmt.Sprintf(
+				"ignored ProjectGraph child Session %s below an invalid parent lineage",
+				child.metadata.SessionID,
+			))
+			continue
+		}
+		if agentCounts[child.metadata.AgentID] > 1 {
+			if _, warned := warnedDuplicateAgents[child.metadata.AgentID]; !warned {
+				warnedDuplicateAgents[child.metadata.AgentID] = struct{}{}
+				warnings = append(warnings, fmt.Sprintf(
+					"ignored all ProjectGraph child Sessions with duplicate Agent identity %s",
+					child.metadata.AgentID,
+				))
+			}
+			continue
+		}
+		reachable = append(reachable, child)
+		validParents[child.metadata.SessionID] = struct{}{}
+	}
+	return reachable, warnings
 }

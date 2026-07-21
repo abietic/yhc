@@ -222,6 +222,7 @@ func childForkMetadata(
 	child.BranchPoint = messageCount
 	child.ThreadID = newID
 	child.AgentID = ""
+	child.AgentGeneration = 0
 	child.AgentName = ""
 	child.AgentRole = ""
 	child.Status = "idle"
@@ -494,13 +495,17 @@ type SessionMetadataFull struct {
 	// Model is the model identifier used in this session.
 	Model string `json:"model,omitempty"`
 	// Provider is the model provider (e.g., "openai", "claude", "ark").
-	Provider       string `json:"provider,omitempty"`
-	ThreadID       string `json:"thread_id,omitempty"`
-	AgentID        string `json:"agent_id,omitempty"`
-	AgentName      string `json:"agent_name,omitempty"`
-	AgentRole      string `json:"agent_role,omitempty"`
-	Status         string `json:"status,omitempty"`
-	PermissionMode string `json:"permission_mode,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	ThreadID string `json:"thread_id,omitempty"`
+	AgentID  string `json:"agent_id,omitempty"`
+	// AgentGeneration identifies the first durable execution generation that
+	// admitted this child Session. Existing child Sessions retain their pinned
+	// generation while Agent metadata owns later continuation generations.
+	AgentGeneration int64  `json:"agent_generation,omitempty"`
+	AgentName       string `json:"agent_name,omitempty"`
+	AgentRole       string `json:"agent_role,omitempty"`
+	Status          string `json:"status,omitempty"`
+	PermissionMode  string `json:"permission_mode,omitempty"`
 	// QueryKernelVersion pins one query-loop owner for the lifetime of this
 	// session. Unknown versions must fail closed rather than reinterpret the
 	// transcript through another kernel.

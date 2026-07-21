@@ -97,6 +97,7 @@ type SessionMetadata struct {
 	CWD                        string
 	ThreadID                   string
 	AgentID                    string
+	AgentGeneration            int64
 	ParentThreadID             string
 	ParentAgentID              string
 	ParentToolUseID            string
@@ -518,6 +519,7 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 			}
 			meta.ThreadID = full.ThreadID
 			meta.AgentID = full.AgentID
+			meta.AgentGeneration = full.AgentGeneration
 			meta.ParentThreadID = full.ParentThreadID
 			meta.ParentAgentID = full.ParentAgentID
 			meta.ParentToolUseID = full.ParentToolUseID

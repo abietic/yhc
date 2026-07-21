@@ -264,6 +264,7 @@ func TestP139aForegroundChildUsesProjectGraphWithExistingOwners(t *testing.T) {
 		metadata.QueryKernelCanaryStage !=
 			string(queryKernelCanaryForegroundChild) ||
 		metadata.AgentID != childAgent ||
+		metadata.AgentGeneration != 1 ||
 		metadata.ParentSessionID != parentSession ||
 		metadata.ParentThreadID != parentThread ||
 		metadata.ParentAgentID != parentAgent ||
@@ -948,7 +949,8 @@ func TestP139aForegroundChildPinCommitsBeforeExecutorEntry(t *testing.T) {
 			string(queryKernelCanaryForegroundChild) ||
 		metadata.SessionID != childSession ||
 		metadata.ThreadID != childThread ||
-		metadata.AgentID != childAgent {
+		metadata.AgentID != childAgent ||
+		metadata.AgentGeneration != 1 {
 		t.Fatalf("pre-executor foreground admission = %#v", metadata)
 	}
 	restarted := NewQueryEngine(QueryEngineConfig{
