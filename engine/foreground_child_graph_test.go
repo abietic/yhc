@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -526,7 +528,7 @@ func TestP139aConcurrentForegroundAdmissionDoesNotClobberWinner(t *testing.T) {
 	}
 }
 
-func TestP139aBackgroundChildRetainsOrdinaryCanarySelection(t *testing.T) {
+func TestP139bBackgroundChildUsesProjectGraphAdmission(t *testing.T) {
 	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
 
 	cwd := t.TempDir()
@@ -568,9 +570,333 @@ func TestP139aBackgroundChildRetainsOrdinaryCanarySelection(t *testing.T) {
 	)
 	metadata := session.ReadSessionMetadataFull(loaded)
 	if metadata == nil ||
-		metadata.QueryKernelVersion != queryKernelVersionLegacy ||
-		metadata.QueryKernelCanaryStage != string(queryKernelCanaryOff) {
+		metadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
+		metadata.QueryKernelCanaryStage !=
+			string(queryKernelCanaryBackgroundChild) {
 		t.Fatalf("background kernel metadata = %#v", metadata)
+	}
+
+	restarted := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "background-session",
+		ThreadID:      "background-thread",
+		AgentID:       "background-agent",
+		TranscriptDir: filepath.Join(outputDir, "transcripts"),
+		CWD:           cwd,
+		ChatModel:     model,
+		ToolRegistry:  registry,
+		PermissionPrompt: func(
+			context.Context,
+			PermissionPromptRequest,
+		) PermissionInteractionResult {
+			return PermissionInteractionResult{Decision: PermissionAllowOnce}
+		},
+	})
+	defer restarted.Close()
+	if restarted.queryKernelSelection.kernel == nil ||
+		restarted.queryKernelSelection.kernel.kind() != queryKernelProjectGraph ||
+		restarted.queryKernelSelection.canaryStage !=
+			queryKernelCanaryBackgroundChild ||
+		restarted.projectGraphHITLEnabled {
+		t.Fatalf(
+			"background restart selection=%#v hitl=%v",
+			restarted.queryKernelSelection,
+			restarted.projectGraphHITLEnabled,
+		)
+	}
+}
+
+func TestP139bBackgroundProjectGraphKeepsCoordinatorPermissionAndOneTerminal(t *testing.T) {
+	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
+
+	const (
+		childSession = "background-permission-session"
+		childThread  = "background-permission-thread"
+		childAgent   = "background-permission-agent"
+		toolUseID    = "background-mutate-call"
+	)
+	cwd := t.TempDir()
+	outputDir := filepath.Join(t.TempDir(), "agent-output")
+	registry := tools.NewRegistry()
+	var toolCalls atomic.Int32
+	registry.Register(tools.ToolImpl{
+		Info: &schema.ToolInfo{Name: "BackgroundMutate"},
+		ExecuteCtx: func(context.Context, string) (string, error) {
+			toolCalls.Add(1)
+			return "mutated once", nil
+		},
+	})
+	model := &canonicalScriptModel{
+		responses: []canonicalModelResponse{{
+			chunks: []*schema.Message{{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   toolUseID,
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "BackgroundMutate",
+						Arguments: `{}`,
+					},
+				}},
+				ResponseMeta: &schema.ResponseMeta{
+					FinishReason: "tool_calls",
+				},
+			}},
+		}},
+	}
+	runtimeState := NewRuntimeStateStore()
+	permissionRegistry := NewPermissionCoordinatorRegistry()
+	var promptMu sync.Mutex
+	var promptCalls int
+	var coordinatorOwned bool
+	executor := NewSubAgentExecutor(model, registry, cwd)
+	executor.RuntimeState = runtimeState
+	executor.PermissionRegistry = permissionRegistry
+	executor.PermissionProjectRoot = cwd
+	executor.RootSessionID = "background-parent-session"
+	executor.ParentApprovals = permission.NewApprovalTracker()
+	executor.MCPManager = tools.NewMCPToolManager()
+	executor.SkillRegistry = skills.NewSkillRegistry()
+	executor.ParentPermissionPrompt = func(
+		ctx context.Context,
+		_ PermissionPromptRequest,
+	) PermissionInteractionResult {
+		promptMu.Lock()
+		promptCalls++
+		coordinatorOwned = isCoordinatorOwnedPermissionPrompt(ctx)
+		promptMu.Unlock()
+		return PermissionInteractionResult{
+			Decision: PermissionAllowOnce,
+		}
+	}
+	runner := tools.NewAgentRunner(1)
+	runner.SetOutputDir(outputDir)
+	runner.SetExecutor(executor)
+	executor.AgentRunner = runner
+
+	started, err := tools.RunAgentBackground(
+		context.Background(),
+		runner,
+		tools.AgentExecOptions{
+			Task:            "mutate once in background",
+			SessionID:       childSession,
+			ThreadID:        childThread,
+			AgentID:         childAgent,
+			ParentSessionID: "background-parent-session",
+			ParentThreadID:  "background-parent-thread",
+			ParentAgentID:   "background-parent-agent",
+			ToolUseID:       "background-parent-tool",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForAgentStatus(t, runner, started.ID, "completed", 5*time.Second)
+	if model.callCount != 2 {
+		t.Fatalf("background model calls = %d, want 2", model.callCount)
+	}
+	if toolCalls.Load() != 1 {
+		t.Fatalf("background tool calls = %d, want 1", toolCalls.Load())
+	}
+	promptMu.Lock()
+	gotPromptCalls := promptCalls
+	gotCoordinatorOwned := coordinatorOwned
+	promptMu.Unlock()
+	if gotPromptCalls != 1 || !gotCoordinatorOwned {
+		t.Fatalf(
+			"permission prompt calls=%d coordinator_owned=%v",
+			gotPromptCalls,
+			gotCoordinatorOwned,
+		)
+	}
+
+	thread, ok := runtimeState.ThreadSnapshot(childThread)
+	if !ok {
+		t.Fatal("background child runtime thread was not projected")
+	}
+	terminalCount := 0
+	permissionCount := 0
+	for _, event := range thread.Events {
+		switch event.Type {
+		case EventPermissionRequest:
+			permissionCount++
+		case EventTerminal:
+			terminalCount++
+		}
+	}
+	if permissionCount != 1 || terminalCount != 1 {
+		t.Fatalf(
+			"permission events=%d terminal events=%d",
+			permissionCount,
+			terminalCount,
+		)
+	}
+	metadata := session.ReadSessionMetadataFull(loadP136aSession(
+		t,
+		filepath.Join(outputDir, "transcripts"),
+		childSession,
+	))
+	if metadata == nil ||
+		metadata.QueryKernelCanaryStage !=
+			string(queryKernelCanaryBackgroundChild) {
+		t.Fatalf("background permission metadata = %#v", metadata)
+	}
+}
+
+func TestP139bBackgroundContinuationPreservesExistingKernelPin(t *testing.T) {
+	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
+
+	runScenario := func(
+		t *testing.T,
+		initialForeground bool,
+		wantStage queryKernelCanaryStage,
+		wantVersion string,
+	) {
+		t.Helper()
+		cwd := t.TempDir()
+		outputDir := filepath.Join(t.TempDir(), "agent-output")
+		model := &canonicalScriptModel{}
+		executor := NewSubAgentExecutor(model, tools.NewRegistry(), cwd)
+		executor.MCPManager = tools.NewMCPToolManager()
+		executor.SkillRegistry = skills.NewSkillRegistry()
+		runner := tools.NewAgentRunner(1)
+		runner.SetOutputDir(outputDir)
+		runner.SetExecutor(executor)
+		executor.AgentRunner = runner
+
+		opts := tools.AgentExecOptions{
+			Task:            "seed child session",
+			SessionID:       "preserved-session",
+			ThreadID:        "preserved-thread",
+			AgentID:         "preserved-agent",
+			ParentSessionID: "preserved-parent-session",
+			ParentThreadID:  "preserved-parent-thread",
+			ParentAgentID:   "preserved-parent-agent",
+			ToolUseID:       "preserved-parent-tool",
+		}
+		if initialForeground {
+			if _, err := tools.RunAgent(context.Background(), runner, opts); err != nil {
+				t.Fatal(err)
+			}
+			_, disposition, err := runner.SendOrResumeAgentMessage(
+				opts.AgentID,
+				tools.MessagePayload{Content: "continue asynchronously"},
+			)
+			if err != nil || disposition != "resumed" {
+				t.Fatalf(
+					"resume child: disposition=%q err=%v",
+					disposition,
+					err,
+				)
+			}
+		} else {
+			// A direct pre-P13.9b execution creates the historical Legacy
+			// Session without an AgentRunner execution-mode admission.
+			opts.TranscriptDir = filepath.Join(outputDir, "transcripts")
+			if _, err := executor.ExecuteAgent(context.Background(), opts); err != nil {
+				t.Fatal(err)
+			}
+			opts.Task = "continue historical child asynchronously"
+			if _, err := tools.RunAgentBackground(
+				context.Background(),
+				runner,
+				opts,
+			); err != nil {
+				t.Fatalf("continue historical child: %v", err)
+			}
+		}
+		waitForAgentStatus(
+			t,
+			runner,
+			opts.AgentID,
+			"completed",
+			5*time.Second,
+		)
+		loaded := loadP136aSession(
+			t,
+			filepath.Join(outputDir, "transcripts"),
+			opts.SessionID,
+		)
+		metadata := session.ReadSessionMetadataFull(loaded)
+		if metadata == nil ||
+			metadata.QueryKernelVersion != wantVersion ||
+			metadata.QueryKernelCanaryStage != string(wantStage) {
+			t.Fatalf("continued child kernel metadata = %#v", metadata)
+		}
+	}
+
+	t.Run("foreground pin", func(t *testing.T) {
+		runScenario(
+			t,
+			true,
+			queryKernelCanaryForegroundChild,
+			queryKernelVersionProjectGraph,
+		)
+	})
+	t.Run("historical legacy pin", func(t *testing.T) {
+		runScenario(
+			t,
+			false,
+			queryKernelCanaryOff,
+			queryKernelVersionLegacy,
+		)
+	})
+}
+
+func TestP139bBackgroundAdmissionRejectsUnattributedMessageOnlyTranscript(t *testing.T) {
+	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
+
+	const sessionID = "message-only-background-session"
+	cwd := t.TempDir()
+	outputDir := filepath.Join(t.TempDir(), "agent-output")
+	transcriptDir := filepath.Join(outputDir, "transcripts")
+	recorder := transcript.NewRecorder(sessionID, transcriptDir)
+	if err := recorder.Replace([]*schema.Message{{
+		Role: schema.User, Content: "unattributed history",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(recorder.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	model := &canonicalScriptModel{}
+	executor := NewSubAgentExecutor(model, tools.NewRegistry(), cwd)
+	executor.MCPManager = tools.NewMCPToolManager()
+	executor.SkillRegistry = skills.NewSkillRegistry()
+	runner := tools.NewAgentRunner(1)
+	runner.SetOutputDir(outputDir)
+	runner.SetExecutor(executor)
+	executor.AgentRunner = runner
+
+	_, err = tools.RunAgentBackground(
+		context.Background(),
+		runner,
+		tools.AgentExecOptions{
+			Task:            "must not claim unattributed history",
+			SessionID:       sessionID,
+			ThreadID:        "message-only-thread",
+			AgentID:         "message-only-agent",
+			ParentSessionID: "message-only-parent-session",
+			CWD:             t.TempDir(),
+		},
+	)
+	if err == nil ||
+		!strings.Contains(err.Error(), "incompatible execution admission") {
+		t.Fatalf("message-only background admission error = %v", err)
+	}
+	if model.callCount != 0 {
+		t.Fatalf("message-only background admission reached model %d times", model.callCount)
+	}
+	after, err := os.ReadFile(recorder.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("rejected message-only transcript was rewritten")
 	}
 }
 

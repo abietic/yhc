@@ -147,9 +147,17 @@ type AgentExecOptions struct {
 type agentExecutionMode uint8
 
 const (
-	agentExecutionModeBackground agentExecutionMode = iota
+	agentExecutionModeUnknown agentExecutionMode = iota
+	agentExecutionModeBackground
 	agentExecutionModeForeground
 )
+
+// IsBackgroundExecution reports whether AgentRunner admitted this execution
+// through an asynchronous entrypoint. Like the foreground marker, this is
+// process-local; durable continuation follows the child Session kernel pin.
+func (o AgentExecOptions) IsBackgroundExecution() bool {
+	return o.executionMode == agentExecutionModeBackground
+}
 
 // IsForegroundExecution reports whether AgentRunner admitted this execution
 // through the synchronous foreground entrypoint. The marker is deliberately
@@ -1545,6 +1553,7 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	resumeOpts.Task = msg.Content
 	resumeOpts.MessageID = agentMessageCommandUUID(msg)
 	resumeOpts.ResumeMessages = resumeMessages
+	resumeOpts.executionMode = agentExecutionModeBackground
 	if resumeOpts.Description == "" {
 		resumeOpts.Description = agent.Description
 	}
@@ -1707,6 +1716,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 	resumeOpts.Task = msg.Content
 	resumeOpts.MessageID = agentMessageCommandUUID(msg)
 	resumeOpts.ResumeMessages = cloneSchemaMessages(resumeMessages)
+	resumeOpts.executionMode = agentExecutionModeBackground
 	if resumeOpts.Description == "" {
 		resumeOpts.Description = metadata.Description
 	}

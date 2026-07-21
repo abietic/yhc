@@ -8,11 +8,60 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/tools"
 )
 
 type engineIsolationExecutor struct {
 	entered chan<- string
+}
+
+type backgroundOwnershipProbeModel struct {
+	entered  chan struct{}
+	probe    chan struct{}
+	survived chan bool
+	release  chan struct{}
+}
+
+func (m *backgroundOwnershipProbeModel) Generate(
+	ctx context.Context,
+	_ []*schema.Message,
+	_ ...model.Option,
+) (*schema.Message, error) {
+	if err := m.wait(ctx); err != nil {
+		return nil, err
+	}
+	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+}
+
+func (m *backgroundOwnershipProbeModel) Stream(
+	ctx context.Context,
+	_ []*schema.Message,
+	_ ...model.Option,
+) (*schema.StreamReader[*schema.Message], error) {
+	if err := m.wait(ctx); err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{{
+		Role: schema.Assistant, Content: "done",
+	}}), nil
+}
+
+func (m *backgroundOwnershipProbeModel) wait(ctx context.Context) error {
+	select {
+	case m.entered <- struct{}{}:
+	default:
+	}
+	<-m.probe
+	m.survived <- ctx.Err() == nil
+	select {
+	case <-m.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (e engineIsolationExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExecOptions) (*tools.AgentExecResult, error) {
@@ -227,6 +276,125 @@ func TestConcurrentEnginesOwnAndShutdownIndependentRuntimes(t *testing.T) {
 	}
 	if second.Status != "running" {
 		t.Fatalf("other engine Agent status = %q, want running", second.Status)
+	}
+}
+
+func TestP139bEngineOwnedRunnerCloseCancelsAndJoinsBackgroundGraph(t *testing.T) {
+	model := &preResponseBlockingModel{
+		entered: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	transcriptDir := t.TempDir()
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "owned-root-session",
+		ThreadID:      "owned-root-thread",
+		CWD:           t.TempDir(),
+		TranscriptDir: transcriptDir,
+		ChatModel:     model,
+		ToolRegistry:  tools.NewRegistry(),
+		SkillRegistry: skills.NewSkillRegistry(),
+	})
+	eng.agentRunner.SetOutputDir(t.TempDir())
+	started, err := tools.RunAgentBackground(
+		context.Background(),
+		eng.agentRunner,
+		tools.AgentExecOptions{
+			Task:      "owned background graph",
+			SessionID: "owned-background-session",
+			ThreadID:  "owned-background-thread",
+			AgentID:   "owned-background-agent",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-model.entered
+
+	eng.Close()
+	snapshot, ok := eng.agentRunner.GetAgentSnapshot(started.ID)
+	if !ok || snapshot.Status != "aborted" || snapshot.Error == nil {
+		t.Fatalf(
+			"owned runner Close did not join aborted Graph child: %#v, found=%v",
+			snapshot,
+			ok,
+		)
+	}
+	thread, ok := eng.runtimeState.ThreadSnapshot("owned-background-thread")
+	if !ok {
+		t.Fatal("owned background runtime thread missing")
+	}
+	terminalCount := 0
+	for _, event := range thread.Events {
+		if event.Type == EventTerminal {
+			terminalCount++
+		}
+	}
+	if terminalCount != 1 {
+		t.Fatalf("owned background terminal count = %d, want 1", terminalCount)
+	}
+}
+
+func TestP139bSharedRunnerSurvivesQueryEngineClose(t *testing.T) {
+	model := &backgroundOwnershipProbeModel{
+		entered:  make(chan struct{}, 1),
+		probe:    make(chan struct{}),
+		survived: make(chan bool, 1),
+		release:  make(chan struct{}),
+	}
+	cwd := t.TempDir()
+	runtimeState := NewRuntimeStateStore()
+	executor := NewSubAgentExecutor(model, tools.NewRegistry(), cwd)
+	executor.RuntimeState = runtimeState
+	executor.MCPManager = tools.NewMCPToolManager()
+	executor.SkillRegistry = skills.NewSkillRegistry()
+	runner := tools.NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	runner.SetExecutor(executor)
+	executor.AgentRunner = runner
+
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "shared-root-session",
+		ThreadID:      "shared-root-thread",
+		CWD:           cwd,
+		TranscriptDir: t.TempDir(),
+		RuntimeState:  runtimeState,
+		AgentRunner:   runner,
+	})
+	started, err := tools.RunAgentBackground(
+		context.Background(),
+		runner,
+		tools.AgentExecOptions{
+			Task:      "shared background graph",
+			SessionID: "shared-background-session",
+			ThreadID:  "shared-background-thread",
+			AgentID:   "shared-background-agent",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-model.entered
+
+	eng.Close()
+	close(model.probe)
+	if survived := <-model.survived; !survived {
+		t.Fatal("closing a QueryEngine cancelled its injected shared runner")
+	}
+	snapshot, ok := runner.GetAgentSnapshot(started.ID)
+	if !ok || snapshot.Status != "running" {
+		t.Fatalf(
+			"shared background child after engine Close = %#v, found=%v",
+			snapshot,
+			ok,
+		)
+	}
+
+	close(model.release)
+	waitForAgentStatus(t, runner, started.ID, "completed", 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := runner.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("outer owner shutdown: %v", err)
 	}
 }
 

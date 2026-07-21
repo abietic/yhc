@@ -231,6 +231,9 @@ func TestAgentExecutionModeIsProcessLocalAndEntrypointExact(t *testing.T) {
 	if !foreground.IsForegroundExecution() {
 		t.Fatal("foreground entrypoint did not carry its process-local marker")
 	}
+	if foreground.IsBackgroundExecution() {
+		t.Fatal("foreground entrypoint carried both execution markers")
+	}
 
 	background, err := RunAgentBackground(
 		context.Background(),
@@ -244,7 +247,15 @@ func TestAgentExecutionModeIsProcessLocalAndEntrypointExact(t *testing.T) {
 	if backgroundOpts.IsForegroundExecution() {
 		t.Fatal("background entrypoint inherited the foreground marker")
 	}
+	if !backgroundOpts.IsBackgroundExecution() {
+		t.Fatal("background entrypoint did not carry its process-local marker")
+	}
 	waitForAgentStatus(t, runner, background.ID, "completed")
+
+	var unknown AgentExecOptions
+	if unknown.IsForegroundExecution() || unknown.IsBackgroundExecution() {
+		t.Fatal("zero-value options unexpectedly select a child execution mode")
+	}
 
 	encoded, err := json.Marshal(foreground)
 	if err != nil {
@@ -339,6 +350,67 @@ func TestAgentRunnerShutdownCancelsJoinsAndRejectsLaunches(t *testing.T) {
 	}
 	if _, err := RunAgent(context.Background(), runner, AgentExecOptions{Task: "late launch"}); err == nil || !strings.Contains(err.Error(), "runner is closed") {
 		t.Fatalf("launch after shutdown error = %v", err)
+	}
+}
+
+func TestAgentRunnerShutdownTimeoutDoesNotSettleGenerationBeforeExecutorReturns(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	returned := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(
+		ctx context.Context,
+		_ AgentExecOptions,
+	) (*AgentExecResult, error) {
+		close(entered)
+		<-release
+		close(returned)
+		return nil, ctx.Err()
+	}})
+
+	started, err := RunAgentBackground(
+		context.Background(),
+		runner,
+		AgentExecOptions{Task: "ignore cancellation until released"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+
+	shutdownCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := runner.Shutdown(shutdownCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("shutdown timeout error = %v, want context cancellation", err)
+	}
+	snapshot, ok := runner.GetAgentSnapshot(started.ID)
+	if !ok || snapshot.Status != "running" || !snapshot.CompletedAt.IsZero() {
+		t.Fatalf(
+			"timed-out join settled generation before executor return: %#v, found=%v",
+			snapshot,
+			ok,
+		)
+	}
+	select {
+	case <-returned:
+		t.Fatal("executor returned before its deterministic release")
+	default:
+	}
+
+	close(release)
+	finalCtx, finalCancel := context.WithTimeout(context.Background(), time.Second)
+	defer finalCancel()
+	if err := runner.Shutdown(finalCtx); err != nil {
+		t.Fatalf("join after executor release: %v", err)
+	}
+	snapshot, ok = runner.GetAgentSnapshot(started.ID)
+	if !ok || snapshot.Status != "aborted" || snapshot.CompletedAt.IsZero() {
+		t.Fatalf(
+			"eventual executor return did not settle generation: %#v, found=%v",
+			snapshot,
+			ok,
+		)
 	}
 }
 
@@ -2585,6 +2657,57 @@ func TestAgentToolBackgroundResponseIncludesAgentIDAndOutputFile(t *testing.T) {
 
 	close(release)
 	waitForAgentStatus(t, runner, agentID, "completed")
+}
+
+func TestAgentToolBackgroundExecutionSurvivesParentTurnCancellation(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	entered := make(chan struct{})
+	probe := make(chan struct{})
+	survived := make(chan bool, 1)
+	returned := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(
+		ctx context.Context,
+		_ AgentExecOptions,
+	) (*AgentExecResult, error) {
+		close(entered)
+		<-probe
+		survived <- ctx.Err() == nil
+		<-ctx.Done()
+		close(returned)
+		return nil, ctx.Err()
+	}})
+
+	parentCtx, cancelParent := context.WithCancel(
+		WithAgentRunner(context.Background(), runner),
+	)
+	response, err := AgentTool().ExecuteCtx(
+		parentCtx,
+		`{"description":"survive parent","prompt":"keep running","run_in_background":true}`,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentID := responseValue(t, response, "Agent ID")
+	<-entered
+	cancelParent()
+	close(probe)
+	if ok := <-survived; !ok {
+		t.Fatal("background generation inherited parent turn cancellation")
+	}
+
+	if err := runner.AbortAgent(agentID); err != nil {
+		t.Fatalf("targeted abort: %v", err)
+	}
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("targeted abort did not cancel background generation")
+	}
+	snapshot := waitForAgentStatus(t, runner, agentID, "aborted")
+	if snapshot.Error == nil {
+		t.Fatalf("aborted background generation did not settle its error: %#v", snapshot)
+	}
 }
 
 func TestAgentToolCarriesInheritedPermissionMode(t *testing.T) {
