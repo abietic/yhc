@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -295,20 +296,61 @@ func (p AgentProgress) DisplaySummary() string {
 // poll background agents. Message intentionally follows the reference
 // <task-notification> envelope.
 type AgentNotification struct {
-	AgentID     string
-	ToolUseID   string
-	Status      string
-	Description string
-	OutputFile  string
-	Message     string
-	CreatedAt   time.Time
-	Generation  int64
+	AgentID           string
+	ToolUseID         string
+	Status            string
+	Description       string
+	OutputFile        string
+	Message           string
+	CreatedAt         time.Time
+	Generation        int64
+	TerminalSequence  uint64
+	CompletionID      string
+	CompletionVersion int
+	Legacy            bool
 }
 
-// DeliveryID is stable across polling and process-local retry for one Agent
-// generation. The runtime input coordinator uses it as the durable dedupe key.
+const agentCompletionVersion = 1
+
+// AgentCompletionRecord is the durable child-terminal snapshot from which the
+// parent can reconstruct an at-least-once delivery after process restart.
+type AgentCompletionRecord struct {
+	Version          int       `json:"version"`
+	CompletionID     string    `json:"completion_id"`
+	TerminalSequence uint64    `json:"terminal_sequence"`
+	Status           string    `json:"status"`
+	Message          string    `json:"message"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+// DeliveryID is the deterministic completion identity shared by the child
+// terminal record, parent runtime-input transport, transcript receipt, and
+// reducer projection.
 func (n AgentNotification) DeliveryID() string {
+	if strings.TrimSpace(n.CompletionID) != "" {
+		return strings.TrimSpace(n.CompletionID)
+	}
+	return agentCompletionID(n.AgentID, n.Generation, n.TerminalSequence)
+}
+
+// LegacyDeliveryID identifies the pre-P14.1 transport key so an already
+// delivered legacy completion is not reinjected during additive migration.
+func (n AgentNotification) LegacyDeliveryID() string {
+	if !n.Legacy {
+		return ""
+	}
 	return fmt.Sprintf("agent-notification:%s:%d", n.AgentID, n.Generation)
+}
+
+func agentCompletionID(agentID string, generation int64, terminalSequence uint64) string {
+	payload := fmt.Sprintf(
+		"agent-completion/v1\x00%s\x00%d\x00%d",
+		strings.TrimSpace(agentID),
+		generation,
+		terminalSequence,
+	)
+	digest := sha256.Sum256([]byte(payload))
+	return fmt.Sprintf("agent-completion:v1:%x", digest[:])
 }
 
 // AgentProgressUsage carries reference-shaped usage counters for a running
@@ -384,6 +426,8 @@ type RunningAgent struct {
 	TranscriptPath      string    // Durable transcript path available from launch
 	OutputOffset        int64     // Current persisted output byte offset
 	Notified            bool      // Whether completion has been surfaced to the model/user
+	TerminalSequence    uint64
+	Completion          *AgentCompletionRecord
 	Options             AgentExecOptions
 	WorktreePath        string
 	WorktreeBranch      string
@@ -394,37 +438,41 @@ type RunningAgent struct {
 	lifecycleRecorder   AgentLifecycleRecorder
 	worktreeLifecycle   AgentWorktreeLifecycle
 	worktreeOwner       worktree.Owner
+	terminalDurable     bool
+	completionLegacy    bool
 	mu                  *sync.Mutex
 }
 
 type persistedAgentMetadata struct {
-	AgentID         string               `json:"agent_id"`
-	ThreadID        string               `json:"thread_id,omitempty"`
-	ParentSessionID string               `json:"parent_session_id,omitempty"`
-	ParentThreadID  string               `json:"parent_thread_id,omitempty"`
-	ParentAgentID   string               `json:"parent_agent_id,omitempty"`
-	Name            string               `json:"name,omitempty"`
-	Description     string               `json:"description,omitempty"`
-	Task            string               `json:"task,omitempty"`
-	ToolUseID       string               `json:"tool_use_id,omitempty"`
-	Status          string               `json:"status,omitempty"`
-	Error           string               `json:"error,omitempty"`
-	Generation      int64                `json:"generation,omitempty"`
-	StartedAt       time.Time            `json:"started_at,omitempty"`
-	CompletedAt     time.Time            `json:"completed_at,omitempty"`
-	OutputFile      string               `json:"output_file,omitempty"`
-	WorktreePath    string               `json:"worktree_path,omitempty"`
-	WorktreeBranch  string               `json:"worktree_branch,omitempty"`
-	Worktree        *AgentWorktreeResult `json:"worktree,omitempty"`
-	Model           string               `json:"model,omitempty"`
-	AgentType       string               `json:"agent_type,omitempty"`
-	PermissionMode  string               `json:"permission_mode,omitempty"`
-	Isolation       string               `json:"isolation,omitempty"`
-	CWD             string               `json:"cwd,omitempty"`
-	TranscriptPath  string               `json:"transcript_path,omitempty"`
-	TranscriptDir   string               `json:"transcript_dir"`
-	SessionID       string               `json:"session_id"`
-	Options         AgentExecOptions     `json:"options"`
+	AgentID          string                 `json:"agent_id"`
+	ThreadID         string                 `json:"thread_id,omitempty"`
+	ParentSessionID  string                 `json:"parent_session_id,omitempty"`
+	ParentThreadID   string                 `json:"parent_thread_id,omitempty"`
+	ParentAgentID    string                 `json:"parent_agent_id,omitempty"`
+	Name             string                 `json:"name,omitempty"`
+	Description      string                 `json:"description,omitempty"`
+	Task             string                 `json:"task,omitempty"`
+	ToolUseID        string                 `json:"tool_use_id,omitempty"`
+	Status           string                 `json:"status,omitempty"`
+	Error            string                 `json:"error,omitempty"`
+	Generation       int64                  `json:"generation,omitempty"`
+	TerminalSequence uint64                 `json:"terminal_sequence,omitempty"`
+	Completion       *AgentCompletionRecord `json:"completion,omitempty"`
+	StartedAt        time.Time              `json:"started_at,omitempty"`
+	CompletedAt      time.Time              `json:"completed_at,omitempty"`
+	OutputFile       string                 `json:"output_file,omitempty"`
+	WorktreePath     string                 `json:"worktree_path,omitempty"`
+	WorktreeBranch   string                 `json:"worktree_branch,omitempty"`
+	Worktree         *AgentWorktreeResult   `json:"worktree,omitempty"`
+	Model            string                 `json:"model,omitempty"`
+	AgentType        string                 `json:"agent_type,omitempty"`
+	PermissionMode   string                 `json:"permission_mode,omitempty"`
+	Isolation        string                 `json:"isolation,omitempty"`
+	CWD              string                 `json:"cwd,omitempty"`
+	TranscriptPath   string                 `json:"transcript_path,omitempty"`
+	TranscriptDir    string                 `json:"transcript_dir"`
+	SessionID        string                 `json:"session_id"`
+	Options          AgentExecOptions       `json:"options"`
 }
 
 // AgentRunner manages the lifecycle of sub-agent executions.
@@ -794,6 +842,7 @@ func (r *AgentRunner) GetAgentSnapshot(id string) (RunningAgent, bool) {
 	snapshot.Progress = cloneAgentProgress(agent.Progress)
 	snapshot.Options = cloneAgentExecOptions(agent.Options)
 	snapshot.Worktree = cloneAgentWorktreeResult(agent.Worktree)
+	snapshot.Completion = cloneAgentCompletionRecord(agent.Completion)
 	snapshot.PendingMessages = cloneMessagePayloads(agent.PendingMessages)
 	snapshot.PendingMessageCount = len(snapshot.PendingMessages)
 	snapshot.cancel = nil
@@ -1613,6 +1662,9 @@ func finishAgentExecution(agentCtx context.Context, running *RunningAgent, gener
 			running.Status = "failed"
 		}
 	}
+	running.TerminalSequence++
+	running.Completion = buildAgentCompletionRecordLocked(running)
+	running.terminalDurable = false
 	if persistErr := running.persistDurableState(); persistErr != nil {
 		if err == nil {
 			err = persistErr
@@ -1623,6 +1675,9 @@ func finishAgentExecution(agentCtx context.Context, running *RunningAgent, gener
 		if running.Status != "aborted" {
 			running.Status = "failed"
 		}
+		running.Completion = nil
+	} else {
+		running.terminalDurable = true
 	}
 	running.mu.Unlock()
 
@@ -1738,7 +1793,9 @@ func (r *AgentRunner) PendingAgentNotifications() []AgentNotification {
 	notifications := make([]AgentNotification, 0)
 	for _, agent := range agents {
 		agent.mu.Lock()
-		if !isTerminalAgentStatus(agent.Status) || agent.Notified {
+		if !isTerminalAgentStatus(agent.Status) ||
+			!agent.terminalDurable ||
+			agent.Notified {
 			agent.mu.Unlock()
 			continue
 		}
@@ -1747,6 +1804,94 @@ func (r *AgentRunner) PendingAgentNotifications() []AgentNotification {
 		notifications = append(notifications, notification)
 	}
 	return notifications
+}
+
+// PendingAgentNotificationsForParent reconstructs every durably terminal child
+// owned by one exact parent runtime. Notified remains only a process-local
+// polling cache: the parent transcript receipt and runtime-input coordinator
+// decide whether the at-least-once candidate still needs projection.
+func (r *AgentRunner) PendingAgentNotificationsForParent(
+	parentSessionID string,
+	parentThreadID string,
+	parentAgentID string,
+) ([]AgentNotification, error) {
+	if r == nil {
+		return nil, nil
+	}
+	parentSessionID = strings.TrimSpace(parentSessionID)
+	parentThreadID = strings.TrimSpace(parentThreadID)
+	parentAgentID = strings.TrimSpace(parentAgentID)
+
+	r.mu.RLock()
+	active := make([]*RunningAgent, 0, len(r.activeAgents))
+	for _, agent := range r.activeAgents {
+		active = append(active, agent)
+	}
+	evicted := make([]string, 0, len(r.evictedAgents))
+	for agentID := range r.evictedAgents {
+		evicted = append(evicted, agentID)
+	}
+	r.mu.RUnlock()
+	sort.Strings(evicted)
+
+	notifications := make([]AgentNotification, 0, len(active)+len(evicted))
+	seen := make(map[string]struct{}, len(active)+len(evicted))
+	for _, agent := range active {
+		agent.mu.Lock()
+		owned := agentOwnedByParent(
+			agent,
+			parentSessionID,
+			parentThreadID,
+			parentAgentID,
+		)
+		if !owned || !isTerminalAgentStatus(agent.Status) || !agent.terminalDurable {
+			agent.mu.Unlock()
+			continue
+		}
+		notification := buildAgentNotificationLocked(agent)
+		agent.mu.Unlock()
+		notifications = append(notifications, notification)
+		seen[notification.DeliveryID()] = struct{}{}
+	}
+	for _, agentID := range evicted {
+		snapshot, err := r.LoadPersistedAgentSnapshot(agentID)
+		if err != nil {
+			return nil, err
+		}
+		if !agentOwnedByParent(
+			&snapshot,
+			parentSessionID,
+			parentThreadID,
+			parentAgentID,
+		) || !isTerminalAgentStatus(snapshot.Status) || !snapshot.terminalDurable {
+			continue
+		}
+		notification := buildAgentNotificationLocked(&snapshot)
+		if _, duplicate := seen[notification.DeliveryID()]; duplicate {
+			continue
+		}
+		notifications = append(notifications, notification)
+		seen[notification.DeliveryID()] = struct{}{}
+	}
+	sort.SliceStable(notifications, func(i, j int) bool {
+		if notifications[i].CreatedAt.Equal(notifications[j].CreatedAt) {
+			return notifications[i].DeliveryID() < notifications[j].DeliveryID()
+		}
+		return notifications[i].CreatedAt.Before(notifications[j].CreatedAt)
+	})
+	return notifications, nil
+}
+
+func agentOwnedByParent(
+	agent *RunningAgent,
+	parentSessionID string,
+	parentThreadID string,
+	parentAgentID string,
+) bool {
+	return agent != nil &&
+		strings.TrimSpace(agent.ParentSessionID) == parentSessionID &&
+		strings.TrimSpace(agent.ParentThreadID) == parentThreadID &&
+		strings.TrimSpace(agent.ParentAgentID) == parentAgentID
 }
 
 // AcknowledgeAgentNotifications marks only the generations already accepted by
@@ -2026,6 +2171,8 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	agent.Result = ""
 	agent.Error = nil
 	agent.Notified = false
+	agent.Completion = nil
+	agent.terminalDurable = false
 	agent.PendingMessages = nil
 	agent.PendingMessageCount = 0
 	agent.runGeneration++
@@ -2199,6 +2346,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 		WorktreePath:      metadata.WorktreePath,
 		WorktreeBranch:    metadata.WorktreeBranch,
 		Worktree:          cloneAgentWorktreeResult(metadata.Worktree),
+		TerminalSequence:  metadata.TerminalSequence,
 		worktreeLifecycle: recoveredLifecycle(recoveredWorktree),
 		worktreeOwner:     recoveredOwner(recoveredWorktree),
 		cancel:            cancel,
@@ -2562,6 +2710,11 @@ func (r *AgentRunner) loadEvictedAgentStateLocked(agentID string) (persistedAgen
 			metadata.Status,
 		)
 	}
+	if isTerminalAgentStatus(metadata.Status) &&
+		metadata.TerminalSequence == 0 &&
+		metadata.Completion == nil {
+		metadata.TerminalSequence = uint64(max(metadata.Generation, 1))
+	}
 	if metadata.SessionID == "" {
 		metadata.SessionID = agentID
 	}
@@ -2618,31 +2771,60 @@ func (r *AgentRunner) LoadPersistedAgentSnapshot(agentID string) (RunningAgent, 
 	}
 	options := cloneAgentExecOptions(metadata.Options)
 	options.ResumeMessages = nil
-	return RunningAgent{
-		ID:              firstNonEmpty(metadata.AgentID, agentID),
-		SessionID:       metadata.SessionID,
-		ThreadID:        metadata.ThreadID,
-		ParentSessionID: metadata.ParentSessionID,
-		ParentThreadID:  metadata.ParentThreadID,
-		ParentAgentID:   metadata.ParentAgentID,
-		Type:            "local_agent",
-		Task:            metadata.Task,
-		Description:     metadata.Description,
-		Name:            metadata.Name,
-		ToolUseID:       metadata.ToolUseID,
-		Status:          metadata.Status,
-		Error:           persistedAgentError(metadata.Error),
-		Messages:        cloneSchemaMessages(messages),
-		StartedAt:       metadata.StartedAt,
-		CompletedAt:     metadata.CompletedAt,
-		OutputFile:      metadata.OutputFile,
-		TranscriptPath:  firstNonEmpty(metadata.TranscriptPath, transcript.NewRecorder(metadata.SessionID, metadata.TranscriptDir).Path()),
-		Options:         options,
-		WorktreePath:    metadata.WorktreePath,
-		WorktreeBranch:  metadata.WorktreeBranch,
-		Worktree:        cloneAgentWorktreeResult(metadata.Worktree),
-		runGeneration:   metadata.Generation,
-	}, nil
+	snapshot := RunningAgent{
+		ID:               firstNonEmpty(metadata.AgentID, agentID),
+		SessionID:        metadata.SessionID,
+		ThreadID:         metadata.ThreadID,
+		ParentSessionID:  metadata.ParentSessionID,
+		ParentThreadID:   metadata.ParentThreadID,
+		ParentAgentID:    metadata.ParentAgentID,
+		Type:             "local_agent",
+		Task:             metadata.Task,
+		Description:      metadata.Description,
+		Name:             metadata.Name,
+		ToolUseID:        metadata.ToolUseID,
+		Status:           metadata.Status,
+		Error:            persistedAgentError(metadata.Error),
+		Messages:         cloneSchemaMessages(messages),
+		StartedAt:        metadata.StartedAt,
+		CompletedAt:      metadata.CompletedAt,
+		OutputFile:       metadata.OutputFile,
+		TranscriptPath:   firstNonEmpty(metadata.TranscriptPath, transcript.NewRecorder(metadata.SessionID, metadata.TranscriptDir).Path()),
+		Options:          options,
+		WorktreePath:     metadata.WorktreePath,
+		WorktreeBranch:   metadata.WorktreeBranch,
+		Worktree:         cloneAgentWorktreeResult(metadata.Worktree),
+		TerminalSequence: metadata.TerminalSequence,
+		runGeneration:    metadata.Generation,
+		mu:               &sync.Mutex{},
+	}
+	if snapshot.Status == "completed" && snapshot.OutputFile != "" {
+		if data, readErr := os.ReadFile(snapshot.OutputFile); readErr == nil {
+			snapshot.Result = string(data)
+			snapshot.OutputOffset = int64(len(data))
+		}
+	}
+	if isTerminalAgentStatus(snapshot.Status) {
+		if snapshot.TerminalSequence == 0 {
+			snapshot.TerminalSequence = uint64(max(snapshot.runGeneration, 1))
+		}
+		if metadata.Completion == nil {
+			snapshot.Completion = buildAgentCompletionRecordLocked(&snapshot)
+			snapshot.Completion.Version = agentCompletionVersion
+			snapshot.completionLegacy = true
+		} else {
+			snapshot.Completion = cloneAgentCompletionRecord(metadata.Completion)
+			if err := validateAgentCompletionRecord(&snapshot); err != nil {
+				return RunningAgent{}, fmt.Errorf(
+					"agent_runner: load persisted agent %q: %w",
+					agentID,
+					err,
+				)
+			}
+		}
+		snapshot.terminalDurable = true
+	}
+	return snapshot, nil
 }
 
 // RegisterPersistedAgent makes one validated durable Agent discoverable for
@@ -2706,33 +2888,35 @@ func (a *RunningAgent) persistDurableState() error {
 		return fmt.Errorf("persist agent transcript: flush: %w", err)
 	}
 	metadata := persistedAgentMetadata{
-		AgentID:         a.ID,
-		ThreadID:        a.ThreadID,
-		ParentSessionID: a.ParentSessionID,
-		ParentThreadID:  a.ParentThreadID,
-		ParentAgentID:   a.ParentAgentID,
-		Name:            a.Name,
-		Description:     a.Description,
-		Task:            a.Task,
-		ToolUseID:       a.ToolUseID,
-		Status:          a.Status,
-		Error:           agentErrorText(a.Error),
-		Generation:      a.runGeneration,
-		StartedAt:       a.StartedAt,
-		CompletedAt:     a.CompletedAt,
-		OutputFile:      a.OutputFile,
-		WorktreePath:    a.WorktreePath,
-		WorktreeBranch:  a.WorktreeBranch,
-		Worktree:        cloneAgentWorktreeResult(a.Worktree),
-		Model:           a.Options.Model,
-		AgentType:       a.Options.SubagentType,
-		PermissionMode:  firstNonEmpty(a.Options.Mode, a.Options.InheritedPermissionMode),
-		Isolation:       a.Options.Isolation,
-		CWD:             a.Options.CWD,
-		TranscriptPath:  a.TranscriptPath,
-		TranscriptDir:   transcriptDir,
-		SessionID:       a.SessionID,
-		Options:         cloneAgentExecOptions(a.Options),
+		AgentID:          a.ID,
+		ThreadID:         a.ThreadID,
+		ParentSessionID:  a.ParentSessionID,
+		ParentThreadID:   a.ParentThreadID,
+		ParentAgentID:    a.ParentAgentID,
+		Name:             a.Name,
+		Description:      a.Description,
+		Task:             a.Task,
+		ToolUseID:        a.ToolUseID,
+		Status:           a.Status,
+		Error:            agentErrorText(a.Error),
+		Generation:       a.runGeneration,
+		TerminalSequence: a.TerminalSequence,
+		Completion:       cloneAgentCompletionRecord(a.Completion),
+		StartedAt:        a.StartedAt,
+		CompletedAt:      a.CompletedAt,
+		OutputFile:       a.OutputFile,
+		WorktreePath:     a.WorktreePath,
+		WorktreeBranch:   a.WorktreeBranch,
+		Worktree:         cloneAgentWorktreeResult(a.Worktree),
+		Model:            a.Options.Model,
+		AgentType:        a.Options.SubagentType,
+		PermissionMode:   firstNonEmpty(a.Options.Mode, a.Options.InheritedPermissionMode),
+		Isolation:        a.Options.Isolation,
+		CWD:              a.Options.CWD,
+		TranscriptPath:   a.TranscriptPath,
+		TranscriptDir:    transcriptDir,
+		SessionID:        a.SessionID,
+		Options:          cloneAgentExecOptions(a.Options),
 	}
 	metadata.Options.ResumeMessages = nil
 	data, err := json.MarshalIndent(metadata, "", "  ")
@@ -2888,6 +3072,46 @@ func buildAgentProgressEventLocked(agent *RunningAgent, now time.Time) AgentProg
 }
 
 func buildAgentNotificationLocked(agent *RunningAgent) AgentNotification {
+	if agent != nil && agent.Completion != nil {
+		return AgentNotification{
+			AgentID:           agent.ID,
+			ToolUseID:         agent.ToolUseID,
+			Status:            agent.Completion.Status,
+			Description:       agent.Description,
+			OutputFile:        agent.OutputFile,
+			Message:           agent.Completion.Message,
+			CreatedAt:         agent.Completion.CreatedAt,
+			Generation:        agent.runGeneration,
+			TerminalSequence:  agent.Completion.TerminalSequence,
+			CompletionID:      agent.Completion.CompletionID,
+			CompletionVersion: agent.Completion.Version,
+			Legacy:            agent.completionLegacy,
+		}
+	}
+	completion := buildAgentCompletionRecordLocked(agent)
+	return AgentNotification{
+		AgentID:           agent.ID,
+		ToolUseID:         agent.ToolUseID,
+		Status:            completion.Status,
+		Description:       agent.Description,
+		OutputFile:        agent.OutputFile,
+		Message:           completion.Message,
+		CreatedAt:         completion.CreatedAt,
+		Generation:        agent.runGeneration,
+		TerminalSequence:  completion.TerminalSequence,
+		CompletionID:      completion.CompletionID,
+		CompletionVersion: completion.Version,
+	}
+}
+
+func buildAgentCompletionRecordLocked(agent *RunningAgent) *AgentCompletionRecord {
+	if agent == nil {
+		return nil
+	}
+	terminalSequence := agent.TerminalSequence
+	if terminalSequence == 0 {
+		terminalSequence = uint64(max(agent.runGeneration, 1))
+	}
 	status := notificationStatus(agent.Status)
 	summary := fmt.Sprintf("Agent %q completed", agent.Description)
 	if status == "failed" { //nolint:staticcheck
@@ -2928,16 +3152,53 @@ func buildAgentNotificationLocked(agent *RunningAgent) AgentNotification {
 	}
 	sb.WriteString("\n</task-notification>")
 
-	return AgentNotification{
-		AgentID:     agent.ID,
-		ToolUseID:   agent.ToolUseID,
-		Status:      status,
-		Description: agent.Description,
-		OutputFile:  agent.OutputFile,
-		Message:     sb.String(),
-		CreatedAt:   agent.CompletedAt.UTC(),
-		Generation:  agent.runGeneration,
+	return &AgentCompletionRecord{
+		Version:          agentCompletionVersion,
+		CompletionID:     agentCompletionID(agent.ID, agent.runGeneration, terminalSequence),
+		TerminalSequence: terminalSequence,
+		Status:           status,
+		Message:          sb.String(),
+		CreatedAt:        agent.CompletedAt.UTC(),
 	}
+}
+
+func validateAgentCompletionRecord(agent *RunningAgent) error {
+	if agent == nil || agent.Completion == nil {
+		return errors.New("persisted completion is missing")
+	}
+	completion := agent.Completion
+	if completion.Version != agentCompletionVersion {
+		return fmt.Errorf("persisted completion has unsupported version %d", completion.Version)
+	}
+	if completion.TerminalSequence == 0 ||
+		completion.TerminalSequence != agent.TerminalSequence {
+		return errors.New("persisted completion terminal sequence mismatch")
+	}
+	if completion.Status != notificationStatus(agent.Status) {
+		return errors.New("persisted completion terminal status mismatch")
+	}
+	wantID := agentCompletionID(
+		agent.ID,
+		agent.runGeneration,
+		completion.TerminalSequence,
+	)
+	if strings.TrimSpace(completion.CompletionID) != wantID {
+		return errors.New("persisted completion identity mismatch")
+	}
+	if strings.TrimSpace(completion.Message) == "" || completion.CreatedAt.IsZero() {
+		return errors.New("persisted completion payload is incomplete")
+	}
+	return nil
+}
+
+func cloneAgentCompletionRecord(
+	completion *AgentCompletionRecord,
+) *AgentCompletionRecord {
+	if completion == nil {
+		return nil
+	}
+	cloned := *completion
+	return &cloned
 }
 
 func notificationStatus(status string) string {

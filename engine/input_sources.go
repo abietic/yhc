@@ -26,7 +26,9 @@ func (e *QueryEngine) collectRuntimeItemsWith(
 		return nil
 	}
 	if scope.AgentID != "" {
-		return e.collectAgentMessages(coordinator, scope)
+		if err := e.collectAgentMessages(coordinator, scope); err != nil {
+			return err
+		}
 	}
 	return e.collectAgentNotifications(coordinator, scope)
 }
@@ -99,15 +101,61 @@ func (e *QueryEngine) collectAgentNotifications(
 	coordinator *RuntimeInputCoordinator,
 	scope RuntimeInputScope,
 ) error {
-	notifications := e.agentRunner.PendingAgentNotifications()
+	notifications, err := e.agentRunner.PendingAgentNotificationsForParent(
+		scope.SessionID,
+		scope.ThreadID,
+		scope.AgentID,
+	)
+	if err != nil {
+		return fmt.Errorf("reconstruct Agent completion notifications: %w", err)
+	}
 	items := make([]RuntimeItem, 0, len(notifications))
 	ids := make([]string, 0, len(notifications))
+	lookupIDs := make([]string, 0, len(notifications)*2)
 	for _, notification := range notifications {
 		if !isTerminalAgentNotificationStatus(notification.Status) ||
 			strings.TrimSpace(notification.Message) == "" {
 			continue
 		}
 		id := notification.DeliveryID()
+		legacyID := notification.LegacyDeliveryID()
+		if coordinator.Known(id) ||
+			(legacyID != "" && coordinator.Known(legacyID)) {
+			continue
+		}
+		lookupIDs = append(lookupIDs, id)
+		if legacyID != "" {
+			lookupIDs = append(lookupIDs, legacyID)
+		}
+	}
+	delivered, err := coordinator.ResolveDelivered(lookupIDs)
+	if err != nil {
+		return fmt.Errorf("resolve Agent completion delivery: %w", err)
+	}
+	for _, notification := range notifications {
+		if !isTerminalAgentNotificationStatus(notification.Status) ||
+			strings.TrimSpace(notification.Message) == "" {
+			continue
+		}
+		id := notification.DeliveryID()
+		legacyID := notification.LegacyDeliveryID()
+		if coordinator.Known(id) ||
+			(legacyID != "" && coordinator.Known(legacyID)) {
+			continue
+		}
+		if _, ok := delivered[id]; ok {
+			continue
+		}
+		if _, ok := delivered[legacyID]; legacyID != "" && ok {
+			if err := coordinator.Settle(id); err != nil {
+				return fmt.Errorf(
+					"cache migrated Agent completion delivery %s: %w",
+					id,
+					err,
+				)
+			}
+			continue
+		}
 		items = append(items, RuntimeItem{
 			ID:         id,
 			Kind:       RuntimeItemAgentNotification,
@@ -117,13 +165,16 @@ func (e *QueryEngine) collectAgentNotifications(
 			Origin:     "task-notification",
 			Provenance: "agent_notification",
 			AgentNotification: &RuntimeAgentNotification{
-				AgentID:     notification.AgentID,
-				ToolUseID:   notification.ToolUseID,
-				Status:      notification.Status,
-				Description: notification.Description,
-				OutputFile:  notification.OutputFile,
-				Message:     notification.Message,
-				Generation:  notification.Generation,
+				ReceiptVersion:   notification.CompletionVersion,
+				CompletionID:     id,
+				AgentID:          notification.AgentID,
+				ToolUseID:        notification.ToolUseID,
+				Status:           notification.Status,
+				Description:      notification.Description,
+				OutputFile:       notification.OutputFile,
+				Message:          notification.Message,
+				Generation:       notification.Generation,
+				TerminalSequence: notification.TerminalSequence,
 			},
 		})
 		ids = append(ids, id)

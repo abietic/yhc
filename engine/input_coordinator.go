@@ -87,13 +87,16 @@ type RuntimeAgentMessage struct {
 
 // RuntimeAgentNotification is the durable child-terminal notification variant.
 type RuntimeAgentNotification struct {
-	AgentID     string `json:"agent_id"`
-	ToolUseID   string `json:"tool_use_id,omitempty"`
-	Status      string `json:"status"`
-	Description string `json:"description,omitempty"`
-	OutputFile  string `json:"output_file,omitempty"`
-	Message     string `json:"message"`
-	Generation  int64  `json:"generation,omitempty"`
+	ReceiptVersion   int    `json:"receipt_version"`
+	CompletionID     string `json:"completion_id"`
+	AgentID          string `json:"agent_id"`
+	ToolUseID        string `json:"tool_use_id,omitempty"`
+	Status           string `json:"status"`
+	Description      string `json:"description,omitempty"`
+	OutputFile       string `json:"output_file,omitempty"`
+	Message          string `json:"message"`
+	Generation       int64  `json:"generation"`
+	TerminalSequence uint64 `json:"terminal_sequence"`
 }
 
 // RuntimeAsyncRewake is the durable async-hook wakeup variant.
@@ -153,11 +156,12 @@ type RuntimeItem struct {
 // RuntimeInputCoordinatorConfig defines one session-scoped coordinator.
 // Path may be empty for an invocation-local coordinator used by direct Query.
 type RuntimeInputCoordinatorConfig struct {
-	SessionID string
-	ThreadID  string
-	AgentID   string
-	Path      string
-	Clock     func() time.Time
+	SessionID      string
+	ThreadID       string
+	AgentID        string
+	Path           string
+	Clock          func() time.Time
+	DeliveryLookup func([]string) (map[string]struct{}, error)
 }
 
 type runtimeInputEnvelope struct {
@@ -171,15 +175,16 @@ type runtimeInputEnvelope struct {
 // File state is committed before memory state, so callers never observe an
 // enqueue, claim, cancellation, or settlement that was not durably accepted.
 type RuntimeInputCoordinator struct {
-	mu           sync.Mutex
-	scope        RuntimeInputScope
-	path         string
-	clock        func() time.Time
-	revision     uint64
-	nextSequence uint64
-	items        []RuntimeItem
-	delivered    map[string]struct{}
-	notify       chan struct{}
+	mu             sync.Mutex
+	scope          RuntimeInputScope
+	path           string
+	clock          func() time.Time
+	revision       uint64
+	nextSequence   uint64
+	items          []RuntimeItem
+	delivered      map[string]struct{}
+	deliveryLookup func([]string) (map[string]struct{}, error)
+	notify         chan struct{}
 }
 
 // NewRuntimeInputCoordinator constructs and recovers one coordinator. Delivered
@@ -200,10 +205,11 @@ func NewRuntimeInputCoordinator(
 			ThreadID:  strings.TrimSpace(config.ThreadID),
 			AgentID:   strings.TrimSpace(config.AgentID),
 		},
-		path:      strings.TrimSpace(config.Path),
-		clock:     clock,
-		delivered: make(map[string]struct{}, len(deliveredIDs)),
-		notify:    make(chan struct{}, 1),
+		path:           strings.TrimSpace(config.Path),
+		clock:          clock,
+		delivered:      make(map[string]struct{}, len(deliveredIDs)),
+		deliveryLookup: config.DeliveryLookup,
+		notify:         make(chan struct{}, 1),
 	}
 	for id := range deliveredIDs {
 		coordinator.delivered[id] = struct{}{}
@@ -218,11 +224,23 @@ func NewRuntimeInputCoordinator(
 	coordinator.revision = envelope.Revision
 	coordinator.nextSequence = envelope.NextSequence
 	coordinator.items = cloneRuntimeItems(envelope.Items)
+	ledgerIDs := make([]string, 0, len(coordinator.items))
+	for _, item := range coordinator.items {
+		ledgerIDs = append(ledgerIDs, item.ID)
+	}
+	covered, err := coordinator.resolveDelivered(ledgerIDs)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"runtime input coordinator: resolve transcript delivery: %w",
+			err,
+		)
+	}
 
 	recovered := make([]RuntimeItem, 0, len(coordinator.items))
 	changed := false
 	for _, item := range coordinator.items {
-		if _, delivered := deliveredIDs[item.ID]; delivered {
+		normalizeRuntimeItemPayload(&item)
+		if _, delivered := covered[item.ID]; delivered {
 			changed = true
 			continue
 		}
@@ -332,6 +350,7 @@ func (c *RuntimeInputCoordinator) enqueueBatchLocked(
 		if item.ID == "" {
 			return nil, fmt.Errorf("runtime input coordinator: item ID is required")
 		}
+		normalizeRuntimeItemPayload(&item)
 		if _, delivered := c.delivered[item.ID]; delivered {
 			item.Version = runtimeItemVersion
 			item.Priority = normalizedRuntimePriority(item.Priority)
@@ -402,6 +421,26 @@ func (c *RuntimeInputCoordinator) enqueueBatchLocked(
 	c.revision = revision
 	c.signal()
 	return accepted, nil
+}
+
+func normalizeRuntimeItemPayload(item *RuntimeItem) {
+	if item == nil || item.Kind != RuntimeItemAgentNotification ||
+		item.AgentNotification == nil {
+		return
+	}
+	notification := item.AgentNotification
+	if notification.ReceiptVersion == 0 {
+		notification.ReceiptVersion = transcript.AgentCompletionReceiptVersion
+	}
+	if strings.TrimSpace(notification.CompletionID) == "" {
+		notification.CompletionID = strings.TrimSpace(item.ID)
+	}
+	if notification.Generation <= 0 {
+		notification.Generation = 1
+	}
+	if notification.TerminalSequence == 0 {
+		notification.TerminalSequence = uint64(notification.Generation)
+	}
 }
 
 // ClaimSafePoint claims every eligible item for one query safe point. User
@@ -720,6 +759,84 @@ func (c *RuntimeInputCoordinator) Durable() bool {
 	return c != nil && c.path != ""
 }
 
+// Known reports whether an identity is already delivered or present in the
+// durable coordinator ledger. It does not consult transcript storage.
+func (c *RuntimeInputCoordinator) Known(id string) bool {
+	if c == nil || strings.TrimSpace(id) == "" {
+		return false
+	}
+	id = strings.TrimSpace(id)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, delivered := c.delivered[id]; delivered {
+		return true
+	}
+	for _, item := range c.items {
+		if item.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolveDelivered checks the authoritative parent transcript for the
+// requested identities and caches positive results. The lookup runs outside
+// the coordinator lock because transcript persistence has an independent
+// mutex and may be performing I/O.
+func (c *RuntimeInputCoordinator) ResolveDelivered(
+	ids []string,
+) (map[string]struct{}, error) {
+	if c == nil {
+		return map[string]struct{}{}, nil
+	}
+	return c.resolveDelivered(ids)
+}
+
+func (c *RuntimeInputCoordinator) resolveDelivered(
+	ids []string,
+) (map[string]struct{}, error) {
+	requested := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			requested[id] = struct{}{}
+		}
+	}
+	covered := make(map[string]struct{}, len(requested))
+	if len(requested) == 0 {
+		return covered, nil
+	}
+
+	c.mu.Lock()
+	unresolved := make([]string, 0, len(requested))
+	for id := range requested {
+		if _, delivered := c.delivered[id]; delivered {
+			covered[id] = struct{}{}
+			continue
+		}
+		unresolved = append(unresolved, id)
+	}
+	lookup := c.deliveryLookup
+	c.mu.Unlock()
+
+	if len(unresolved) == 0 || lookup == nil {
+		return covered, nil
+	}
+	found, err := lookup(unresolved)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	for id := range found {
+		if _, wanted := requested[id]; !wanted {
+			continue
+		}
+		c.delivered[id] = struct{}{}
+		covered[id] = struct{}{}
+	}
+	c.mu.Unlock()
+	return covered, nil
+}
+
 func (c *RuntimeInputCoordinator) normalizeScope(scope RuntimeInputScope) RuntimeInputScope {
 	if strings.TrimSpace(scope.SessionID) == "" {
 		scope.SessionID = c.scope.SessionID
@@ -787,8 +904,13 @@ func (c *RuntimeInputCoordinator) validateItem(item RuntimeItem) error {
 		}
 	case RuntimeItemAgentNotification:
 		if item.AgentNotification == nil ||
+			item.AgentNotification.ReceiptVersion != transcript.AgentCompletionReceiptVersion ||
+			strings.TrimSpace(item.AgentNotification.CompletionID) == "" ||
+			item.AgentNotification.CompletionID != item.ID ||
 			strings.TrimSpace(item.AgentNotification.AgentID) == "" ||
-			strings.TrimSpace(item.AgentNotification.Message) == "" {
+			strings.TrimSpace(item.AgentNotification.Message) == "" ||
+			item.AgentNotification.Generation <= 0 ||
+			item.AgentNotification.TerminalSequence == 0 {
 			return fmt.Errorf("runtime input coordinator: item %q has invalid Agent notification", item.ID)
 		}
 	case RuntimeItemAsyncRewake:
@@ -1019,7 +1141,16 @@ func runtimeItemIDsFromLoadedTranscript(
 	if loaded == nil {
 		return nil
 	}
-	return runtimeItemIDsFromMessages(loaded.Messages)
+	ids := runtimeItemIDsFromMessages(loaded.Messages)
+	for _, receipt := range loaded.AgentCompletionReceipts {
+		if id := strings.TrimSpace(receipt.CompletionID); id != "" {
+			// Unknown receipt versions deliberately block reinjection for the
+			// identity they describe while the child terminal remains available
+			// as a separate replay diagnostic.
+			ids[id] = struct{}{}
+		}
+	}
+	return ids
 }
 
 func runtimeItemPrompt(item RuntimeItem) string {
@@ -1085,6 +1216,21 @@ func runtimeItemMetadata(item RuntimeItem) map[string]any {
 		extra["task_notification_tool_use_id"] = item.AgentNotification.ToolUseID
 		extra["task_notification_description"] = item.AgentNotification.Description
 		extra["task_notification_output_file"] = item.AgentNotification.OutputFile
+		extra["agent_completion_id"] = item.AgentNotification.CompletionID
+		extra["agent_completion_terminal_sequence"] = item.AgentNotification.TerminalSequence
+		extra[transcript.AgentCompletionReceiptExtraKey()] = transcript.AgentCompletionReceipt{
+			Version:          item.AgentNotification.ReceiptVersion,
+			CompletionID:     item.AgentNotification.CompletionID,
+			AgentID:          item.AgentNotification.AgentID,
+			Generation:       item.AgentNotification.Generation,
+			TerminalStatus:   item.AgentNotification.Status,
+			TerminalSequence: item.AgentNotification.TerminalSequence,
+			ParentSessionID:  item.Scope.SessionID,
+			ParentThreadID:   item.Scope.ThreadID,
+			ParentAgentID:    item.Scope.AgentID,
+			ParentToolUseID:  item.AgentNotification.ToolUseID,
+			DeliveredAt:      item.EnqueuedAt.UTC(),
+		}
 	}
 	if item.AsyncRewake != nil {
 		extra["attachment_kind"] = "async_hook_response"

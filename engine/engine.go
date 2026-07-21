@@ -384,7 +384,8 @@ func newQueryEngineWithOptions(
 			Path: RuntimeInputPersistencePath(
 				eng.transcript.Path(),
 			),
-			Clock: config.Clock,
+			Clock:          config.Clock,
+			DeliveryLookup: eng.transcript.RuntimeItemDeliveryCoverage,
 		},
 		runtimeItemIDsFromLoadedTranscript(loadedTranscript),
 	)
@@ -2797,7 +2798,8 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 			Path: RuntimeInputPersistencePath(
 				recorder.Path(),
 			),
-			Clock: e.config.Clock,
+			Clock:          e.config.Clock,
+			DeliveryLookup: recorder.RuntimeItemDeliveryCoverage,
 		},
 		runtimeItemIDsFromLoadedTranscript(loaded),
 	)

@@ -1027,6 +1027,11 @@ func TestAgentRunnerProcessRestartRecoversPersistedWorktreeContinuation(t *testi
 	if _, err := fresh.RegisterPersistedAgent("restart-agent"); err != nil {
 		t.Fatalf("register persisted Agent: %v", err)
 	}
+	firstTerminal, err := fresh.LoadPersistedAgentSnapshot("restart-agent")
+	if err != nil || firstTerminal.Completion == nil ||
+		firstTerminal.TerminalSequence != 1 {
+		t.Fatalf("first terminal snapshot = %#v, err=%v", firstTerminal, err)
+	}
 	id, status, err := fresh.SendOrResumeAgentMessage(
 		"restart-agent",
 		MessagePayload{Content: "continue after restart"},
@@ -1037,7 +1042,13 @@ func TestAgentRunnerProcessRestartRecoversPersistedWorktreeContinuation(t *testi
 	if id != "restart-agent" || status != "resumed" {
 		t.Fatalf("resume result = %q, %q", id, status)
 	}
-	waitForAgentStatus(t, fresh, id, "completed")
+	secondTerminal := waitForAgentStatus(t, fresh, id, "completed")
+	if secondTerminal.TerminalSequence != 2 ||
+		secondTerminal.Completion == nil ||
+		secondTerminal.Completion.CompletionID ==
+			firstTerminal.Completion.CompletionID {
+		t.Fatalf("second terminal snapshot = %#v", secondTerminal)
+	}
 	if len(lifecycle.recoverCalls) != 1 {
 		t.Fatalf("recovery calls = %#v", lifecycle.recoverCalls)
 	}
@@ -2785,24 +2796,222 @@ func responseValue(t *testing.T, response, key string) string {
 func TestAgentRunnerNotificationRequiresExplicitAcknowledgment(t *testing.T) {
 	runner := NewAgentRunner(1)
 	runner.activeAgents["agent-notify"] = &RunningAgent{
-		ID:            "agent-notify",
-		Status:        "completed",
-		Description:   "notify",
-		CompletedAt:   time.Now().UTC(),
-		runGeneration: 3,
-		mu:            &sync.Mutex{},
+		ID:               "agent-notify",
+		Status:           "completed",
+		Description:      "notify",
+		CompletedAt:      time.Now().UTC(),
+		TerminalSequence: 3,
+		terminalDurable:  true,
+		runGeneration:    3,
+		mu:               &sync.Mutex{},
 	}
 
 	first := runner.PendingAgentNotifications()
 	second := runner.PendingAgentNotifications()
 	if len(first) != 1 || len(second) != 1 ||
-		first[0].DeliveryID() != "agent-notification:agent-notify:3" ||
+		!strings.HasPrefix(first[0].DeliveryID(), "agent-completion:v1:") ||
+		first[0].TerminalSequence != 3 ||
 		second[0].DeliveryID() != first[0].DeliveryID() {
 		t.Fatalf("pending notifications = %#v / %#v", first, second)
 	}
 	runner.AcknowledgeAgentNotifications([]string{first[0].DeliveryID()})
 	if remaining := runner.PendingAgentNotifications(); len(remaining) != 0 {
 		t.Fatalf("acknowledged notification remains: %#v", remaining)
+	}
+}
+
+func TestAgentRunnerReconstructsDurableCompletionForExactParent(t *testing.T) {
+	outputDir := t.TempDir()
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(outputDir)
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(
+		context.Context,
+		AgentExecOptions,
+	) (*AgentExecResult, error) {
+		return &AgentExecResult{Result: "durable result"}, nil
+	}})
+
+	started, err := RunAgentBackground(
+		context.Background(),
+		runner,
+		AgentExecOptions{
+			Task:            "persist completion",
+			Description:     "Persist completion",
+			ParentSessionID: "parent-session",
+			ParentThreadID:  "parent-thread",
+			ToolUseID:       "parent-tool",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal := waitForAgentStatus(t, runner, started.ID, "completed")
+	if terminal.Completion == nil ||
+		terminal.TerminalSequence != 1 ||
+		!terminal.terminalDurable {
+		t.Fatalf("terminal completion = %#v", terminal)
+	}
+
+	first, err := runner.PendingAgentNotificationsForParent(
+		"parent-session",
+		"parent-thread",
+		"",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 1 ||
+		first[0].DeliveryID() != terminal.Completion.CompletionID ||
+		first[0].TerminalSequence != 1 {
+		t.Fatalf("first durable notification = %#v", first)
+	}
+	if wrong, err := runner.PendingAgentNotificationsForParent(
+		"other-session",
+		"parent-thread",
+		"",
+	); err != nil || len(wrong) != 0 {
+		t.Fatalf("wrong-parent notifications = %#v, err=%v", wrong, err)
+	}
+
+	fresh := NewAgentRunner(1)
+	fresh.SetOutputDir(outputDir)
+	if _, err := fresh.RegisterPersistedAgent(started.ID); err != nil {
+		t.Fatal(err)
+	}
+	reconstructed, err := fresh.PendingAgentNotificationsForParent(
+		"parent-session",
+		"parent-thread",
+		"",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reconstructed) != 1 ||
+		reconstructed[0].DeliveryID() != first[0].DeliveryID() ||
+		reconstructed[0].Message != first[0].Message {
+		t.Fatalf(
+			"reconstructed notification = %#v, want %#v",
+			reconstructed,
+			first,
+		)
+	}
+}
+
+func TestAgentRunnerLoadsLegacyTerminalMetadataWithStableMigrationIdentity(
+	t *testing.T,
+) {
+	outputDir := t.TempDir()
+	producer := NewAgentRunner(1)
+	producer.SetOutputDir(outputDir)
+	producer.SetExecutor(fakeAgentExecutor{onExecute: func(
+		context.Context,
+		AgentExecOptions,
+	) (*AgentExecResult, error) {
+		return &AgentExecResult{Result: "legacy result"}, nil
+	}})
+	started, err := RunAgentBackground(
+		context.Background(),
+		producer,
+		AgentExecOptions{
+			Task:            "legacy metadata",
+			ParentSessionID: "legacy-parent",
+			ParentThreadID:  "legacy-thread",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForAgentStatus(t, producer, started.ID, "completed")
+
+	metadataPath := filepath.Join(outputDir, "agents", started.ID+".json")
+	data, err := os.ReadFile(metadataPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacy map[string]any
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	delete(legacy, "terminal_sequence")
+	delete(legacy, "completion")
+	data, err = json.MarshalIndent(legacy, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(metadataPath, append(data, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fresh := NewAgentRunner(1)
+	fresh.SetOutputDir(outputDir)
+	if _, err := fresh.RegisterPersistedAgent(started.ID); err != nil {
+		t.Fatal(err)
+	}
+	notifications, err := fresh.PendingAgentNotificationsForParent(
+		"legacy-parent",
+		"legacy-thread",
+		"",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notifications) != 1 ||
+		notifications[0].TerminalSequence != 1 ||
+		notifications[0].LegacyDeliveryID() !=
+			"agent-notification:"+started.ID+":1" {
+		t.Fatalf("legacy notification migration = %#v", notifications)
+	}
+}
+
+func TestAgentRunnerDoesNotPublishTerminalWhenPersistenceFails(t *testing.T) {
+	root := t.TempDir()
+	outputDir := filepath.Join(root, "agent-output")
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(outputDir)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(
+		context.Context,
+		AgentExecOptions,
+	) (*AgentExecResult, error) {
+		close(entered)
+		<-release
+		return &AgentExecResult{Result: "must not publish"}, nil
+	}})
+
+	started, err := RunAgentBackground(
+		context.Background(),
+		runner,
+		AgentExecOptions{
+			Task:            "fail terminal persistence",
+			ParentSessionID: "parent-session",
+			ParentThreadID:  "parent-thread",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	backup := outputDir + "-backup"
+	if err := os.Rename(outputDir, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outputDir, []byte("block directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	waitForAgentStatus(t, runner, started.ID, "failed")
+
+	notifications, err := runner.PendingAgentNotificationsForParent(
+		"parent-session",
+		"parent-thread",
+		"",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notifications) != 0 {
+		t.Fatalf("non-durable terminal was published: %#v", notifications)
 	}
 }
 

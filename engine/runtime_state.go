@@ -163,32 +163,34 @@ type RuntimeAgentActivitySnapshot struct {
 
 // RuntimeAgentSnapshot joins child-thread identity with parent task progress.
 type RuntimeAgentSnapshot struct {
-	AgentID         string
-	SessionID       string
-	ThreadID        string
-	ParentSessionID string
-	ParentThreadID  string
-	ParentAgentID   string
-	ParentToolUseID string
-	Name            string
-	Task            string
-	AgentType       string
-	Model           string
-	PermissionMode  string
-	Isolation       string
-	CWD             string
-	WorktreePath    string
-	WorktreeBranch  string
-	TranscriptPath  string
-	OutputFile      string
-	Description     string
-	Status          string
-	Error           string
-	Generation      int64
-	Progress        RuntimeAgentProgressSnapshot
-	StartedAt       time.Time
-	UpdatedAt       time.Time
-	CompletedAt     time.Time
+	AgentID                   string
+	SessionID                 string
+	ThreadID                  string
+	ParentSessionID           string
+	ParentThreadID            string
+	ParentAgentID             string
+	ParentToolUseID           string
+	Name                      string
+	Task                      string
+	AgentType                 string
+	Model                     string
+	PermissionMode            string
+	Isolation                 string
+	CWD                       string
+	WorktreePath              string
+	WorktreeBranch            string
+	TranscriptPath            string
+	OutputFile                string
+	Description               string
+	Status                    string
+	Error                     string
+	Generation                int64
+	DeliveredCompletionID     string
+	DeliveredTerminalSequence uint64
+	Progress                  RuntimeAgentProgressSnapshot
+	StartedAt                 time.Time
+	UpdatedAt                 time.Time
+	CompletedAt               time.Time
 }
 
 // RuntimeTaskSnapshot is the canonical bounded local task projection.
@@ -397,6 +399,16 @@ func (s *RuntimeStateStore) apply(evt QueryEvent) error {
 	thread := s.threads[evt.ThreadID]
 	if err := validateRuntimeTransition(thread, evt); err != nil {
 		return err
+	}
+	if thread != nil && s.isDuplicateAgentCompletionLocked(evt) {
+		// Transport replay still consumes the ordered runtime envelope, but it
+		// must not append a second parent message/event or mutate the Agent/TUI
+		// terminal projection.
+		thread.LastSequence = evt.Sequence
+		thread.UpdatedAt = evt.Timestamp
+		thread.Revision++
+		s.revision++
+		return nil
 	}
 	if err := s.validateWorktreeTransitionLocked(evt); err != nil {
 		return err
@@ -1744,6 +1756,10 @@ func (s *RuntimeStateStore) reduceAgentLocked(thread *runtimeThreadState, evt Qu
 			agent.Description, _ = extra["task_notification_description"].(string)
 			agent.Description = truncateRuntimeText(agent.Description, maxRuntimeInteractionRunes)
 			agent.ParentToolUseID, _ = extra["task_notification_tool_use_id"].(string)
+			agent.DeliveredCompletionID, _ = extra["agent_completion_id"].(string)
+			agent.DeliveredTerminalSequence = runtimeUint64Extra(
+				extra["agent_completion_terminal_sequence"],
+			)
 			agent.UpdatedAt = evt.Timestamp
 			if agent.Status != "running" {
 				agent.CompletedAt = evt.Timestamp
@@ -1752,6 +1768,47 @@ func (s *RuntimeStateStore) reduceAgentLocked(thread *runtimeThreadState, evt Qu
 		}
 	}
 	s.enforceAgentLimitLocked()
+}
+
+func (s *RuntimeStateStore) isDuplicateAgentCompletionLocked(
+	evt QueryEvent,
+) bool {
+	if s == nil || evt.AttachmentMessage == nil ||
+		evt.AttachmentMessage.Extra == nil {
+		return false
+	}
+	extra := evt.AttachmentMessage.Extra
+	mode, _ := extra["command_mode"].(string)
+	completionID, _ := extra["agent_completion_id"].(string)
+	agentID, _ := extra["task_notification_agent_id"].(string)
+	if mode != "task-notification" ||
+		strings.TrimSpace(completionID) == "" ||
+		strings.TrimSpace(agentID) == "" {
+		return false
+	}
+	return s.agents[agentID].DeliveredCompletionID == completionID
+}
+
+func runtimeUint64Extra(value any) uint64 {
+	switch typed := value.(type) {
+	case uint64:
+		return typed
+	case uint:
+		return uint64(typed)
+	case int:
+		if typed > 0 {
+			return uint64(typed)
+		}
+	case int64:
+		if typed > 0 {
+			return uint64(typed)
+		}
+	case float64:
+		if typed > 0 {
+			return uint64(typed)
+		}
+	}
+	return 0
 }
 
 func fillRuntimeAgentText(target *string, value string, maxRunes int) {

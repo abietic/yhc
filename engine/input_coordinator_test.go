@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -123,6 +124,31 @@ func TestRuntimeInputCoordinatorRecoversProcessingAndTranscriptDelivery(t *testi
 		delivered.Snapshot(RuntimeInputScope{SessionID: "recovery-session"}),
 	); !equalRuntimeItemTestIDs(got, []string{"pending"}) {
 		t.Fatalf("transcript recovery = %v", got)
+	}
+}
+
+func TestRuntimeItemDeliveryIDsRetainActiveTranscriptCoverageAfterReceiptEviction(
+	t *testing.T,
+) {
+	loaded := &transcript.LoadResult{
+		Messages: []*schema.Message{{
+			Role:    schema.User,
+			Content: "retained completion",
+			Extra: map[string]any{
+				"runtime_item_id": "completion-retained",
+			},
+		}},
+		AgentCompletionReceipts: []transcript.AgentCompletionReceipt{{
+			Version:      transcript.AgentCompletionReceiptVersion,
+			CompletionID: "completion-newer",
+		}},
+	}
+	ids := runtimeItemIDsFromLoadedTranscript(loaded)
+	if _, ok := ids["completion-retained"]; !ok {
+		t.Fatal("active transcript boundary lost evicted completion coverage")
+	}
+	if _, ok := ids["completion-newer"]; !ok {
+		t.Fatal("retained completion receipt was not admitted")
 	}
 }
 

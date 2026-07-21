@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -42,6 +43,101 @@ func TestRecorderRoundTrip(t *testing.T) {
 	}
 	if loaded[0].Content != "hello" || loaded[1].Content != "world" {
 		t.Fatalf("unexpected transcript contents: %#v", loaded)
+	}
+}
+
+func TestRecorderLoadsVersionedAgentCompletionReceiptsWithBound(t *testing.T) {
+	dir := t.TempDir()
+	recorder := NewRecorder("completion-receipts", dir)
+	messages := make([]*schema.Message, 0, maxLoadedAgentCompletionReceipts+1)
+	for index := 0; index < maxLoadedAgentCompletionReceipts+1; index++ {
+		completionID := fmt.Sprintf("completion-%03d", index)
+		messages = append(messages, &schema.Message{
+			Role:    schema.User,
+			Content: completionID,
+			Extra: map[string]any{
+				"runtime_item_id": completionID,
+				AgentCompletionReceiptExtraKey(): AgentCompletionReceipt{
+					Version:          AgentCompletionReceiptVersion,
+					CompletionID:     completionID,
+					AgentID:          fmt.Sprintf("agent-%03d", index),
+					Generation:       1,
+					TerminalStatus:   "completed",
+					TerminalSequence: 1,
+					ParentSessionID:  "completion-receipts",
+					ParentThreadID:   "completion-receipts",
+					DeliveredAt:      time.Unix(int64(index+1), 0).UTC(),
+				},
+			},
+		})
+	}
+	if err := recorder.RecordMessages(messages); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := recorder.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.AgentCompletionReceipts) != maxLoadedAgentCompletionReceipts {
+		t.Fatalf(
+			"loaded receipts = %d, want %d",
+			len(loaded.AgentCompletionReceipts),
+			maxLoadedAgentCompletionReceipts,
+		)
+	}
+	if loaded.AgentCompletionReceipts[0].CompletionID != "completion-001" ||
+		loaded.AgentCompletionReceipts[len(loaded.AgentCompletionReceipts)-1].
+			CompletionID != "completion-256" {
+		t.Fatalf("bounded receipts = %#v", loaded.AgentCompletionReceipts)
+	}
+	if receipt, ok := AgentCompletionReceiptFromMessage(loaded.Messages[0]); !ok ||
+		receipt.CompletionID != "completion-000" {
+		t.Fatalf("retained message receipt = %#v, ok=%v", receipt, ok)
+	}
+}
+
+func TestRecorderPreservesUnknownAgentCompletionReceiptVersion(t *testing.T) {
+	recorder := NewRecorder("unknown-completion-receipt", t.TempDir())
+	message := &schema.Message{
+		Role:    schema.User,
+		Content: "unknown receipt",
+		Extra: map[string]any{
+			AgentCompletionReceiptExtraKey(): map[string]any{
+				"version":           99,
+				"completion_id":     "completion-unknown",
+				"agent_id":          "agent-unknown",
+				"generation":        4,
+				"terminal_status":   "completed",
+				"terminal_sequence": 4,
+				"parent_session_id": "unknown-completion-receipt",
+				"parent_thread_id":  "unknown-completion-receipt",
+				"delivered_at":      time.Now().UTC(),
+			},
+		},
+	}
+	if err := recorder.RecordMessages([]*schema.Message{message}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := recorder.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.AgentCompletionReceipts) != 1 ||
+		loaded.AgentCompletionReceipts[0].Version != 99 ||
+		loaded.AgentCompletionReceipts[0].CompletionID != "completion-unknown" {
+		t.Fatalf("unknown receipt = %#v", loaded.AgentCompletionReceipts)
+	}
+	if len(loaded.Messages) != 1 ||
+		loaded.Messages[0].Content != "unknown receipt" {
+		t.Fatalf("message diagnostic was lost: %#v", loaded.Messages)
 	}
 }
 

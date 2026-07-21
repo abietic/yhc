@@ -131,11 +131,12 @@ type LoadResult struct {
 	// Messages, Replacements and FileSnapshots describe the active context
 	// after replaying all append-only lifecycle boundaries. Earlier snapshots
 	// remain available in LifecycleBoundaries and in the underlying JSONL audit.
-	Messages            []*schema.Message
-	Replacements        []Replacement
-	Metadata            []MetadataEntry
-	FileSnapshots       []map[string]FileState
-	LifecycleBoundaries []LifecycleBoundary
+	Messages                []*schema.Message
+	Replacements            []Replacement
+	Metadata                []MetadataEntry
+	FileSnapshots           []map[string]FileState
+	LifecycleBoundaries     []LifecycleBoundary
+	AgentCompletionReceipts []AgentCompletionReceipt
 	// Corruptions lists any corrupt/malformed entries skipped during loading.
 	// When non-empty, the load succeeded partially — valid entries were recovered.
 	Corruptions []CorruptionInfo
@@ -184,11 +185,12 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	result := &LoadResult{
-		Messages:            make([]*schema.Message, 0),
-		Replacements:        make([]Replacement, 0),
-		Metadata:            make([]MetadataEntry, 0),
-		FileSnapshots:       make([]map[string]FileState, 0),
-		LifecycleBoundaries: make([]LifecycleBoundary, 0),
+		Messages:                make([]*schema.Message, 0),
+		Replacements:            make([]Replacement, 0),
+		Metadata:                make([]MetadataEntry, 0),
+		FileSnapshots:           make([]map[string]FileState, 0),
+		LifecycleBoundaries:     make([]LifecycleBoundary, 0),
+		AgentCompletionReceipts: make([]AgentCompletionReceipt, 0),
 	}
 	lineNum := 0
 	for scanner.Scan() {
@@ -220,6 +222,12 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 		}
 		if entry.Message != nil {
 			result.Messages = append(result.Messages, entry.Message)
+			if receipt, ok := AgentCompletionReceiptFromMessage(entry.Message); ok {
+				result.AgentCompletionReceipts = appendLoadedAgentCompletionReceipt(
+					result.AgentCompletionReceipts,
+					receipt,
+				)
+			}
 		}
 		if entry.Kind == "content-replacement" && len(entry.Replacements) > 0 {
 			result.Replacements = append(result.Replacements, entry.Replacements...)
@@ -243,6 +251,14 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 				FileStates:   cloneFileStates(entry.FileStates),
 			}
 			result.LifecycleBoundaries = append(result.LifecycleBoundaries, boundary)
+			for _, message := range entry.Messages {
+				if receipt, ok := AgentCompletionReceiptFromMessage(message); ok {
+					result.AgentCompletionReceipts = appendLoadedAgentCompletionReceipt(
+						result.AgentCompletionReceipts,
+						receipt,
+					)
+				}
+			}
 			result.Messages = cloneMessages(entry.Messages)
 			result.Replacements = cloneReplacements(entry.Replacements)
 			result.FileSnapshots = result.FileSnapshots[:0]
