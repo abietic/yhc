@@ -509,8 +509,10 @@ type SessionMetadataFull struct {
 	// QueryKernelVersion pins one query-loop owner for the lifetime of this
 	// session. Unknown versions must fail closed rather than reinterpret the
 	// transcript through another kernel.
-	QueryKernelVersion         string `json:"query_kernel_version,omitempty"`
-	QueryKernelCanaryStage     string `json:"query_kernel_canary_stage,omitempty"`
+	QueryKernelVersion string `json:"query_kernel_version,omitempty"`
+	// QueryKernelStage keeps the historical JSON key so existing transcripts
+	// remain byte/schema compatible after active rollout vocabulary is retired.
+	QueryKernelStage           string `json:"query_kernel_canary_stage,omitempty"`
 	QueryKernelIncompatibility string `json:"query_kernel_incompatibility,omitempty"`
 	// PlanState is additive and versioned independently from the outer session
 	// metadata so older binaries continue to read the existing fields.

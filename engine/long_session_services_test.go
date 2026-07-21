@@ -89,11 +89,11 @@ func TestResumeRebindsLongSessionServicesToSelectedStorage(t *testing.T) {
 	if err := session.WriteSessionMetadata(
 		recorder,
 		&session.SessionMetadataFull{
-			SessionID:              "selected-session",
-			ThreadID:               "selected-session",
-			QueryKernelVersion:     queryKernelVersionProjectGraph,
-			QueryKernelCanaryStage: string(queryKernelCanaryFull),
-			CreatedAt:              time.Now().UTC(),
+			SessionID:          "selected-session",
+			ThreadID:           "selected-session",
+			QueryKernelVersion: queryKernelVersionProjectGraph,
+			QueryKernelStage:   string(queryKernelStageFull),
+			CreatedAt:          time.Now().UTC(),
 		},
 	); err != nil {
 		t.Fatal(err)

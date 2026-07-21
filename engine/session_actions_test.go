@@ -168,7 +168,7 @@ func writeProjectGraphRootTestMetadata(
 		metadata = &session.SessionMetadataFull{}
 	}
 	metadata.QueryKernelVersion = queryKernelVersionProjectGraph
-	metadata.QueryKernelCanaryStage = string(queryKernelCanaryFull)
+	metadata.QueryKernelStage = string(queryKernelStageFull)
 	if err := session.WriteSessionMetadata(recorder, metadata); err != nil {
 		t.Fatal(err)
 	}

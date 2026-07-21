@@ -55,8 +55,8 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 		Status:             e.sessionStatus,
 		PermissionMode:     string(e.config.PermissionMode),
 		QueryKernelVersion: e.queryKernelSelection.version,
-		QueryKernelCanaryStage: string(
-			e.queryKernelSelection.canaryStage,
+		QueryKernelStage: string(
+			e.queryKernelSelection.stage,
 		),
 		QueryKernelIncompatibility: e.queryKernelSelection.
 			incompatibility,

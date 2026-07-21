@@ -213,7 +213,7 @@ type projectGraphStep struct {
 }
 
 // buildProjectGraphKernel compiles the internal typed Compose Graph shared by
-// deterministic fixtures and eligible session-pinned canary execution.
+// deterministic fixtures and eligible session-pinned staged execution.
 func buildProjectGraphKernel(
 	ctx context.Context,
 	config projectGraphKernelConfig,

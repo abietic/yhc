@@ -103,7 +103,7 @@ type SessionMetadata struct {
 	ParentToolUseID            string
 	PermissionMode             string
 	QueryKernelVersion         string
-	QueryKernelCanaryStage     string
+	QueryKernelStage           string
 	QueryKernelIncompatibility string
 	PlanState                  *PersistedPlanState
 	GraphInterrupt             *PersistedGraphInterrupt
@@ -525,7 +525,7 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 			meta.ParentToolUseID = full.ParentToolUseID
 			meta.PermissionMode = full.PermissionMode
 			meta.QueryKernelVersion = full.QueryKernelVersion
-			meta.QueryKernelCanaryStage = full.QueryKernelCanaryStage
+			meta.QueryKernelStage = full.QueryKernelStage
 			meta.QueryKernelIncompatibility = full.QueryKernelIncompatibility
 			if full.PlanState != nil {
 				planState := *full.PlanState

@@ -435,7 +435,7 @@ func writeACPProjectGraphRootMetadata(
 ) {
 	t.Helper()
 	metadata.QueryKernelVersion = "project_graph/v1"
-	metadata.QueryKernelCanaryStage = "full"
+	metadata.QueryKernelStage = "full"
 	if err := session.WriteSessionMetadata(recorder, metadata); err != nil {
 		t.Fatal(err)
 	}

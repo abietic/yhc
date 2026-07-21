@@ -562,8 +562,8 @@ func discoverDurableProjectGraphChildrenWithLimit(
 		metadata := session.ReadSessionMetadataFull(loaded)
 		if metadata == nil ||
 			metadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
-			(metadata.QueryKernelCanaryStage != string(queryKernelCanaryForegroundChild) &&
-				metadata.QueryKernelCanaryStage != string(queryKernelCanaryBackgroundChild)) {
+			(metadata.QueryKernelStage != string(queryKernelStageForegroundChild) &&
+				metadata.QueryKernelStage != string(queryKernelStageBackgroundChild)) {
 			continue
 		}
 		if len(loaded.Corruptions) > 0 ||

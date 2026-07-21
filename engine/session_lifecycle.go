@@ -52,12 +52,7 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 	if strings.TrimSpace(transcriptDir) == "" {
 		return nil, errors.New("new session requires a transcript directory")
 	}
-	kernelSelection := initialSessionQueryKernelSelection(
-		"",
-		e.modelVisibleTools(),
-		e.toolRegistry,
-		nil,
-	)
+	kernelSelection := initialSessionQueryKernelSelection(nil)
 	if kernelSelection.err != nil {
 		return nil, fmt.Errorf("select new session query kernel: %w", kernelSelection.err)
 	}
@@ -86,7 +81,7 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 		Status:                     "idle",
 		PermissionMode:             string(permissionMode),
 		QueryKernelVersion:         kernelSelection.version,
-		QueryKernelCanaryStage:     string(kernelSelection.canaryStage),
+		QueryKernelStage:           string(kernelSelection.stage),
 		QueryKernelIncompatibility: kernelSelection.incompatibility,
 		PlanState:                  persistedPlanState(planState),
 		WorktreePath:               worktreePath,

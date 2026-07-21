@@ -306,15 +306,15 @@ func TestP1310SessionServiceRejectsUnsupportedSelectedForkBeforePersistence(
 		{
 			name: "unknown version",
 			metadata: &session.SessionMetadataFull{
-				QueryKernelVersion:     "project_graph/v2",
-				QueryKernelCanaryStage: string(queryKernelCanaryFull),
+				QueryKernelVersion: "project_graph/v2",
+				QueryKernelStage:   string(queryKernelStageFull),
 			},
 		},
 		{
 			name: "invalid stage",
 			metadata: &session.SessionMetadataFull{
-				QueryKernelVersion:     queryKernelVersionProjectGraph,
-				QueryKernelCanaryStage: "future-stage",
+				QueryKernelVersion: queryKernelVersionProjectGraph,
+				QueryKernelStage:   "future-stage",
 			},
 		},
 	}
@@ -684,11 +684,11 @@ func writeServiceSession(t *testing.T, dir, id, prompt string) {
 	if err := session.WriteSessionMetadata(
 		recorder,
 		&session.SessionMetadataFull{
-			SessionID:              id,
-			ThreadID:               id,
-			QueryKernelVersion:     queryKernelVersionProjectGraph,
-			QueryKernelCanaryStage: string(queryKernelCanaryFull),
-			CreatedAt:              time.Now().UTC(),
+			SessionID:          id,
+			ThreadID:           id,
+			QueryKernelVersion: queryKernelVersionProjectGraph,
+			QueryKernelStage:   string(queryKernelStageFull),
+			CreatedAt:          time.Now().UTC(),
 		},
 	); err != nil {
 		t.Fatal(err)

@@ -21,7 +21,7 @@ func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
 	var executions atomic.Int32
 	var executedInput atomic.Value
 	registry.Register(tools.ToolImpl{
-		Info: &schema.ToolInfo{Name: "CanaryWrite"},
+		Info: &schema.ToolInfo{Name: "GraphWrite"},
 		ExecuteCtx: func(_ context.Context, input string) (string, error) {
 			executions.Add(1)
 			executedInput.Store(input)
@@ -36,7 +36,7 @@ func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
 					ID:   "write-1",
 					Type: "function",
 					Function: schema.FunctionCall{
-						Name:      "CanaryWrite",
+						Name:      "GraphWrite",
 						Arguments: `{"path":"original"}`,
 					},
 				}},
@@ -46,14 +46,13 @@ func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
 			}},
 		}},
 	}
-	config := p136aEngineConfig(
+	config := projectGraphEngineConfig(
 		t,
 		t.TempDir(),
 		"graph-hitl",
-		string(queryKernelCanaryLocalTools),
 		model,
 		registry,
-		&tools.ToolSelection{Names: []string{"CanaryWrite"}},
+		&tools.ToolSelection{Names: []string{"GraphWrite"}},
 	)
 	config.PermissionMode = permission.ModeDefault
 	config.PermissionPrompt = func(
@@ -63,10 +62,7 @@ func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
 		t.Fatal("ProjectGraph must not block in the legacy permission callback")
 		return PermissionInteractionResult{Decision: PermissionDeny}
 	}
-	engine := newQueryEngine(
-		config,
-		string(queryKernelCanaryLocalTools),
-	)
+	engine := NewQueryEngine(config)
 	defer engine.Close()
 
 	events, _ := engine.SubmitMessage(context.Background(), "write once")
@@ -151,7 +147,7 @@ func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
 	registry := tools.NewRegistry()
 	var executions atomic.Int32
 	registry.Register(tools.ToolImpl{
-		Info: &schema.ToolInfo{Name: "CanaryWrite"},
+		Info: &schema.ToolInfo{Name: "GraphWrite"},
 		ExecuteCtx: func(context.Context, string) (string, error) {
 			executions.Add(1)
 			return "ok", nil
@@ -165,7 +161,7 @@ func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
 					ID:   "cold-write",
 					Type: "function",
 					Function: schema.FunctionCall{
-						Name:      "CanaryWrite",
+						Name:      "GraphWrite",
 						Arguments: `{}`,
 					},
 				}},
@@ -176,14 +172,13 @@ func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
 		}},
 	}
 	transcriptDir := t.TempDir()
-	config := p136aEngineConfig(
+	config := projectGraphEngineConfig(
 		t,
 		transcriptDir,
 		"graph-hitl-cold",
-		string(queryKernelCanaryLocalTools),
 		model,
 		registry,
-		&tools.ToolSelection{Names: []string{"CanaryWrite"}},
+		&tools.ToolSelection{Names: []string{"GraphWrite"}},
 	)
 	config.PermissionPrompt = func(
 		context.Context,
@@ -192,10 +187,7 @@ func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
 		t.Fatal("ProjectGraph must not call the blocking permission adapter")
 		return PermissionInteractionResult{Decision: PermissionDeny}
 	}
-	first := newQueryEngine(
-		config,
-		string(queryKernelCanaryLocalTools),
-	)
+	first := NewQueryEngine(config)
 	initialEvents, _ := first.SubmitMessage(
 		context.Background(),
 		"persist interrupt",
@@ -229,7 +221,7 @@ func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
 	if err := os.WriteFile(
 		filepath.Join(hostHookDir, "hooks.json"),
 		[]byte(
-			`{"PreToolUse":[{"matcher":"CanaryWrite","hooks":[`+
+			`{"PreToolUse":[{"matcher":"GraphWrite","hooks":[`+
 				`{"command":"printf 'stale host hook' >&2; exit 2"}`+
 				`]}]}`,
 		),
@@ -237,10 +229,7 @@ func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	restarted := newQueryEngine(
-		resumeHostConfig,
-		string(queryKernelCanaryOff),
-	)
+	restarted := NewQueryEngine(resumeHostConfig)
 	defer restarted.Close()
 	resumedSession, err := restarted.ResumeSession(
 		context.Background(),
@@ -306,7 +295,7 @@ func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
 func TestP138ProjectGraphCollectsAllDecisionsBeforeToolDispatch(t *testing.T) {
 	registry := tools.NewRegistry()
 	var executions atomic.Int32
-	for _, name := range []string{"CanaryWriteA", "CanaryWriteB"} {
+	for _, name := range []string{"GraphWriteA", "GraphWriteB"} {
 		toolName := name
 		registry.Register(tools.ToolImpl{
 			Info: &schema.ToolInfo{Name: toolName},
@@ -325,7 +314,7 @@ func TestP138ProjectGraphCollectsAllDecisionsBeforeToolDispatch(t *testing.T) {
 						ID:   "multi-a",
 						Type: "function",
 						Function: schema.FunctionCall{
-							Name:      "CanaryWriteA",
+							Name:      "GraphWriteA",
 							Arguments: `{}`,
 						},
 					},
@@ -333,7 +322,7 @@ func TestP138ProjectGraphCollectsAllDecisionsBeforeToolDispatch(t *testing.T) {
 						ID:   "multi-b",
 						Type: "function",
 						Function: schema.FunctionCall{
-							Name:      "CanaryWriteB",
+							Name:      "GraphWriteB",
 							Arguments: `{}`,
 						},
 					},
@@ -344,15 +333,14 @@ func TestP138ProjectGraphCollectsAllDecisionsBeforeToolDispatch(t *testing.T) {
 			}},
 		}},
 	}
-	config := p136aEngineConfig(
+	config := projectGraphEngineConfig(
 		t,
 		t.TempDir(),
 		"graph-hitl-multi",
-		string(queryKernelCanaryLocalTools),
 		model,
 		registry,
 		&tools.ToolSelection{
-			Names: []string{"CanaryWriteA", "CanaryWriteB"},
+			Names: []string{"GraphWriteA", "GraphWriteB"},
 		},
 	)
 	config.PermissionPrompt = func(
@@ -362,10 +350,7 @@ func TestP138ProjectGraphCollectsAllDecisionsBeforeToolDispatch(t *testing.T) {
 		t.Fatal("ProjectGraph must not call the blocking permission adapter")
 		return PermissionInteractionResult{Decision: PermissionDeny}
 	}
-	query := newQueryEngine(
-		config,
-		string(queryKernelCanaryLocalTools),
-	)
+	query := NewQueryEngine(config)
 	defer query.Close()
 
 	firstEvents, _ := query.SubmitMessage(context.Background(), "run both")
@@ -412,7 +397,7 @@ func TestP138ProjectGraphPolicyChangeExpiresPriorIntent(t *testing.T) {
 	registry := tools.NewRegistry()
 	var executions atomic.Int32
 	registry.Register(tools.ToolImpl{
-		Info: &schema.ToolInfo{Name: "CanaryWrite"},
+		Info: &schema.ToolInfo{Name: "GraphWrite"},
 		ExecuteCtx: func(context.Context, string) (string, error) {
 			executions.Add(1)
 			return "ok", nil
@@ -426,7 +411,7 @@ func TestP138ProjectGraphPolicyChangeExpiresPriorIntent(t *testing.T) {
 					ID:   "policy-write",
 					Type: "function",
 					Function: schema.FunctionCall{
-						Name:      "CanaryWrite",
+						Name:      "GraphWrite",
 						Arguments: `{}`,
 					},
 				}},
@@ -436,14 +421,13 @@ func TestP138ProjectGraphPolicyChangeExpiresPriorIntent(t *testing.T) {
 			}},
 		}},
 	}
-	config := p136aEngineConfig(
+	config := projectGraphEngineConfig(
 		t,
 		t.TempDir(),
 		"graph-hitl-policy",
-		string(queryKernelCanaryLocalTools),
 		model,
 		registry,
-		&tools.ToolSelection{Names: []string{"CanaryWrite"}},
+		&tools.ToolSelection{Names: []string{"GraphWrite"}},
 	)
 	config.PermissionPrompt = func(
 		context.Context,
@@ -452,10 +436,7 @@ func TestP138ProjectGraphPolicyChangeExpiresPriorIntent(t *testing.T) {
 		t.Fatal("ProjectGraph must not call the blocking permission adapter")
 		return PermissionInteractionResult{Decision: PermissionDeny}
 	}
-	query := newQueryEngine(
-		config,
-		string(queryKernelCanaryLocalTools),
-	)
+	query := NewQueryEngine(config)
 	defer query.Close()
 
 	initialEvents, _ := query.SubmitMessage(
@@ -501,7 +482,7 @@ func TestP138ProjectGraphSchemaChangeExpiresPriorIntent(t *testing.T) {
 	registry := tools.NewRegistry()
 	var executions atomic.Int32
 	toolInfo := &schema.ToolInfo{
-		Name: "CanaryWrite",
+		Name: "GraphWrite",
 		Desc: "schema revision one",
 	}
 	registry.Register(tools.ToolImpl{
@@ -519,7 +500,7 @@ func TestP138ProjectGraphSchemaChangeExpiresPriorIntent(t *testing.T) {
 					ID:   "schema-write",
 					Type: "function",
 					Function: schema.FunctionCall{
-						Name:      "CanaryWrite",
+						Name:      "GraphWrite",
 						Arguments: `{}`,
 					},
 				}},
@@ -529,14 +510,13 @@ func TestP138ProjectGraphSchemaChangeExpiresPriorIntent(t *testing.T) {
 			}},
 		}},
 	}
-	config := p136aEngineConfig(
+	config := projectGraphEngineConfig(
 		t,
 		t.TempDir(),
 		"graph-hitl-schema",
-		string(queryKernelCanaryLocalTools),
 		model,
 		registry,
-		&tools.ToolSelection{Names: []string{"CanaryWrite"}},
+		&tools.ToolSelection{Names: []string{"GraphWrite"}},
 	)
 	config.PermissionPrompt = func(
 		context.Context,
@@ -545,10 +525,7 @@ func TestP138ProjectGraphSchemaChangeExpiresPriorIntent(t *testing.T) {
 		t.Fatal("ProjectGraph must not call the blocking permission adapter")
 		return PermissionInteractionResult{Decision: PermissionDeny}
 	}
-	query := newQueryEngine(
-		config,
-		string(queryKernelCanaryLocalTools),
-	)
+	query := NewQueryEngine(config)
 	defer query.Close()
 
 	initialEvents, _ := query.SubmitMessage(
@@ -590,7 +567,7 @@ func TestP138ProjectGraphCheckpointEnvelopeFailsClosed(t *testing.T) {
 		InterruptID:      "interrupt-1",
 		InvocationDigest: strings.Repeat("a", 64),
 		PolicyRevision:   strings.Repeat("b", 64),
-		ToolName:         "CanaryWrite",
+		ToolName:         "GraphWrite",
 		Scope:            scope,
 		Kind:             "permission",
 	}
@@ -713,7 +690,7 @@ func TestP138ProjectGraphUsesLiveExternalDecisionOwner(t *testing.T) {
 	var executions atomic.Int32
 	var decisions atomic.Int32
 	registry.Register(tools.ToolImpl{
-		Info: &schema.ToolInfo{Name: "CanaryWrite"},
+		Info: &schema.ToolInfo{Name: "GraphWrite"},
 		ExecuteCtx: func(context.Context, string) (string, error) {
 			executions.Add(1)
 			return "ok", nil
@@ -727,7 +704,7 @@ func TestP138ProjectGraphUsesLiveExternalDecisionOwner(t *testing.T) {
 					ID:   "external-decision-write",
 					Type: "function",
 					Function: schema.FunctionCall{
-						Name:      "CanaryWrite",
+						Name:      "GraphWrite",
 						Arguments: `{}`,
 					},
 				}},
@@ -737,14 +714,13 @@ func TestP138ProjectGraphUsesLiveExternalDecisionOwner(t *testing.T) {
 			}},
 		}},
 	}
-	config := p136aEngineConfig(
+	config := projectGraphEngineConfig(
 		t,
 		t.TempDir(),
 		"graph-hitl-external-decision",
-		string(queryKernelCanaryLocalTools),
 		model,
 		registry,
-		&tools.ToolSelection{Names: []string{"CanaryWrite"}},
+		&tools.ToolSelection{Names: []string{"GraphWrite"}},
 	)
 	config.CanUseTool = func(
 		context.Context,
@@ -755,10 +731,7 @@ func TestP138ProjectGraphUsesLiveExternalDecisionOwner(t *testing.T) {
 		decisions.Add(1)
 		return false, "live external policy denied"
 	}
-	query := newQueryEngine(
-		config,
-		string(queryKernelCanaryLocalTools),
-	)
+	query := NewQueryEngine(config)
 	defer query.Close()
 
 	events, _ := query.SubmitMessage(
@@ -789,7 +762,7 @@ func TestP138ProjectGraphColdRestartReloadsProjectShellHooks(t *testing.T) {
 	registry := tools.NewRegistry()
 	var executions atomic.Int32
 	registry.Register(tools.ToolImpl{
-		Info: &schema.ToolInfo{Name: "CanaryWrite"},
+		Info: &schema.ToolInfo{Name: "GraphWrite"},
 		ExecuteCtx: func(context.Context, string) (string, error) {
 			executions.Add(1)
 			return "ok", nil
@@ -803,7 +776,7 @@ func TestP138ProjectGraphColdRestartReloadsProjectShellHooks(t *testing.T) {
 					ID:   "hook-reload-write",
 					Type: "function",
 					Function: schema.FunctionCall{
-						Name:      "CanaryWrite",
+						Name:      "GraphWrite",
 						Arguments: `{}`,
 					},
 				}},
@@ -814,21 +787,20 @@ func TestP138ProjectGraphColdRestartReloadsProjectShellHooks(t *testing.T) {
 		}},
 	}
 	transcriptDir := t.TempDir()
-	config := p136aEngineConfig(
+	config := projectGraphEngineConfig(
 		t,
 		transcriptDir,
 		"graph-hitl-hook-reload",
-		string(queryKernelCanaryLocalTools),
 		model,
 		registry,
-		&tools.ToolSelection{Names: []string{"CanaryWrite"}},
+		&tools.ToolSelection{Names: []string{"GraphWrite"}},
 	)
 	hookDir := filepath.Join(config.CWD, ".claude")
 	if err := os.MkdirAll(hookDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	hookConfig := []byte(
-		`{"PreToolUse":[{"matcher":"CanaryWrite","hooks":[` +
+		`{"PreToolUse":[{"matcher":"GraphWrite","hooks":[` +
 			`{"command":"printf 'blocked by resumed project hook' >&2; exit 2"}` +
 			`]}]}`,
 	)
@@ -846,10 +818,7 @@ func TestP138ProjectGraphColdRestartReloadsProjectShellHooks(t *testing.T) {
 		t.Fatal("ProjectGraph must not call the blocking permission adapter")
 		return PermissionInteractionResult{Decision: PermissionDeny}
 	}
-	first := newQueryEngine(
-		config,
-		string(queryKernelCanaryLocalTools),
-	)
+	first := NewQueryEngine(config)
 	initialEvents, _ := first.SubmitMessage(
 		context.Background(),
 		"persist a hook-sensitive interrupt",
@@ -871,10 +840,7 @@ func TestP138ProjectGraphColdRestartReloadsProjectShellHooks(t *testing.T) {
 	hostConfig.ThreadID = ""
 	hostConfig.CWD = t.TempDir()
 	hostConfig.PermissionProjectRoot = ""
-	host := newQueryEngine(
-		hostConfig,
-		string(queryKernelCanaryOff),
-	)
+	host := NewQueryEngine(hostConfig)
 	defer host.Close()
 	if _, err := host.ResumeSession(
 		context.Background(),
@@ -938,11 +904,10 @@ func TestP138ProjectGraphQuestionResumeAppliesUpdatedInput(t *testing.T) {
 			}},
 		}},
 	}
-	config := p136aEngineConfig(
+	config := projectGraphEngineConfig(
 		t,
 		t.TempDir(),
 		"graph-hitl-question",
-		string(queryKernelCanaryReadOnly),
 		model,
 		registry,
 		&tools.ToolSelection{Names: []string{"AskUserQuestion"}},
@@ -954,10 +919,7 @@ func TestP138ProjectGraphQuestionResumeAppliesUpdatedInput(t *testing.T) {
 		t.Fatal("ProjectGraph must not call the blocking question adapter")
 		return PermissionInteractionResult{Decision: PermissionDeny}
 	}
-	query := newQueryEngine(
-		config,
-		string(queryKernelCanaryReadOnly),
-	)
+	query := NewQueryEngine(config)
 	defer query.Close()
 	initialEvents, _ := query.SubmitMessage(context.Background(), "ask me")
 	initial := collectGraphHITLEvents(initialEvents)
@@ -1017,10 +979,7 @@ func TestP138ProjectGraphPlanApprovalCommitsAfterTargetedResume(t *testing.T) {
 			return PermissionInteractionResult{Decision: PermissionDeny}
 		},
 	}
-	query := newQueryEngine(
-		config,
-		string(queryKernelCanaryLocalTools),
-	)
+	query := NewQueryEngine(config)
 	defer query.Close()
 	if query.queryKernelSelection.kernel.kind() != queryKernelProjectGraph {
 		t.Fatalf("kernel selection = %#v", query.queryKernelSelection)

@@ -311,7 +311,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 		Status:                     "running",
 		PermissionMode:             string(e.resolvePermissionMode(opts)),
 		QueryKernelVersion:         queryKernelVersionProjectGraph,
-		QueryKernelCanaryStage:     string(stage),
+		QueryKernelStage:           string(stage),
 		QueryKernelIncompatibility: "",
 		PlanState: persistedPlanState(initialPlanState(QueryEngineConfig{
 			SessionID:      opts.SessionID,
@@ -357,14 +357,14 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 
 func childExecutionAdmission(
 	opts tools.AgentExecOptions,
-) (queryKernelCanaryStage, string, bool) {
+) (queryKernelStage, string, bool) {
 	switch {
 	case opts.IsForegroundExecution():
-		return queryKernelCanaryForegroundChild, "foreground", true
+		return queryKernelStageForegroundChild, "foreground", true
 	case opts.IsBackgroundExecution():
-		return queryKernelCanaryBackgroundChild, "background", true
+		return queryKernelStageBackgroundChild, "background", true
 	default:
-		return queryKernelCanaryOff, "", false
+		return queryKernelStageUnset, "", false
 	}
 }
 
@@ -372,7 +372,7 @@ func childExecutionAdmissionMatches(
 	metadata *session.SessionMetadataFull,
 	opts tools.AgentExecOptions,
 	cwd string,
-	requestedStage queryKernelCanaryStage,
+	requestedStage queryKernelStage,
 ) bool {
 	if metadata == nil ||
 		metadata.SessionID != opts.SessionID ||
@@ -387,7 +387,7 @@ func childExecutionAdmissionMatches(
 	}
 	if opts.IsForegroundExecution() {
 		return metadata.QueryKernelVersion == queryKernelVersionProjectGraph &&
-			metadata.QueryKernelCanaryStage == string(requestedStage)
+			metadata.QueryKernelStage == string(requestedStage)
 	}
 
 	// A background continuation preserves every supported durable ProjectGraph
@@ -398,7 +398,7 @@ func childExecutionAdmissionMatches(
 	}
 	selection := persistedSessionQueryKernelSelection(
 		metadata.QueryKernelVersion,
-		metadata.QueryKernelCanaryStage,
+		metadata.QueryKernelStage,
 		metadata.QueryKernelIncompatibility,
 	)
 	return selection.err == nil

@@ -47,7 +47,7 @@ func (e *p139dProjectionExecutor) RecordAgentExecutionAdmission(
 		AgentGeneration: 1, AgentName: opts.Name, AgentRole: opts.SubagentType,
 		ParentSessionID: opts.ParentSessionID, ParentThreadID: opts.ParentThreadID,
 		ParentAgentID: opts.ParentAgentID, ParentToolUseID: opts.ToolUseID,
-		QueryKernelVersion: "project_graph/v1", QueryKernelCanaryStage: stage,
+		QueryKernelVersion: "project_graph/v1", QueryKernelStage: stage,
 		Status: "running", PermissionMode: opts.Mode, CWD: opts.CWD,
 		CreatedAt: now, UpdatedAt: now, MessageCount: len(messages),
 	})
@@ -308,7 +308,7 @@ func TestP139dProjectGraphOrphanViewAndControlsRemainInert(t *testing.T) {
 		SessionID: childSession, ThreadID: childThread, AgentID: agentID,
 		AgentGeneration: 1, ParentSessionID: parentSession, ParentThreadID: parentThread,
 		ParentToolUseID: "spawn-orphan", QueryKernelVersion: "project_graph/v1",
-		QueryKernelCanaryStage: "foreground_child", Status: "running", CWD: cwd,
+		QueryKernelStage: "foreground_child", Status: "running", CWD: cwd,
 		CreatedAt: now, UpdatedAt: now, MessageCount: 1,
 	}); err != nil {
 		t.Fatal(err)

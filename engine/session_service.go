@@ -332,7 +332,7 @@ func (s *SessionService) CreateFork(
 	var sourceKernelMetadata session.SessionMetadata
 	if sourceMetadata != nil {
 		sourceKernelMetadata.QueryKernelVersion = sourceMetadata.QueryKernelVersion
-		sourceKernelMetadata.QueryKernelCanaryStage = sourceMetadata.QueryKernelCanaryStage
+		sourceKernelMetadata.QueryKernelStage = sourceMetadata.QueryKernelStage
 		sourceKernelMetadata.QueryKernelIncompatibility = sourceMetadata.QueryKernelIncompatibility
 	}
 	sourceKernelSelection := resumedSessionQueryKernelSelection(
@@ -448,8 +448,8 @@ func (s *SessionService) forkSource(
 		Status:             e.sessionStatus,
 		PermissionMode:     string(e.config.PermissionMode),
 		QueryKernelVersion: e.queryKernelSelection.version,
-		QueryKernelCanaryStage: string(
-			e.queryKernelSelection.canaryStage,
+		QueryKernelStage: string(
+			e.queryKernelSelection.stage,
 		),
 		QueryKernelIncompatibility: e.queryKernelSelection.incompatibility,
 		PlanState:                  persistedPlanState(planState),

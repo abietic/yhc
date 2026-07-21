@@ -145,6 +145,17 @@ func TestHiddenExportShortcutUsesEngineSessionService(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
+	if err := session.WriteSessionMetadata(
+		recorder,
+		&session.SessionMetadataFull{
+			SessionID:          "tui-export",
+			QueryKernelVersion: "project_graph/v1",
+			QueryKernelStage:   "full",
+			CreatedAt:          time.Now().UTC(),
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
 	if err := recorder.Close(); err != nil {
 		t.Fatal(err)
 	}

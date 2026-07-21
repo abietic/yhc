@@ -176,18 +176,8 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 	return newQueryEngineWithOptions(config, queryEngineConstructionOptions{})
 }
 
-func newQueryEngine(
-	config QueryEngineConfig,
-	queryKernelCanaryStageOverride string,
-) *QueryEngine {
-	return newQueryEngineWithOptions(config, queryEngineConstructionOptions{
-		queryKernelCanaryStageOverride: queryKernelCanaryStageOverride,
-	})
-}
-
 type queryEngineConstructionOptions struct {
-	queryKernelCanaryStageOverride string
-	foregroundChild                bool
+	foregroundChild bool
 }
 
 func newForegroundChildQueryEngine(config QueryEngineConfig) *QueryEngine {
@@ -316,8 +306,8 @@ func newQueryEngineWithOptions(
 		sessionGitBranch:            detectSessionGitBranch(config.CWD),
 		sessionStatus:               "idle",
 		queryKernelSelection: sessionQueryKernelSelection{
-			version:     queryKernelVersionProjectGraph,
-			canaryStage: queryKernelCanaryFull,
+			version: queryKernelVersionProjectGraph,
+			stage:   queryKernelStageFull,
 			err: fmt.Errorf(
 				"session project Graph query kernel selection is not initialized",
 			),
@@ -494,13 +484,10 @@ func newQueryEngineWithOptions(
 		)
 	} else {
 		eng.queryKernelSelection = initialSessionQueryKernelSelection(
-			construction.queryKernelCanaryStageOverride,
-			eng.modelVisibleTools(),
-			eng.toolRegistry,
 			loadedTranscript,
 		)
 	}
-	eng.projectGraphHITLEnabled = projectGraphHITLEnabled(
+	eng.projectGraphHITLEnabled = projectGraphDurableInterruptEnabled(
 		config.PermissionPrompt,
 		eng.queryKernelSelection,
 	)
@@ -590,9 +577,44 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		initialRuntimeItemID = strings.TrimSpace(runtimeItem.ID)
 	}
 
-	if !isGraphResume &&
+	isCommand := !isGraphResume &&
 		initialRuntimeItemID == "" &&
-		commands.IsCommand(strings.TrimSpace(prompt)) {
+		commands.IsCommand(strings.TrimSpace(prompt))
+	var turnKernel queryKernel
+	if !isNewSessionEscapeCommand(isCommand, prompt) {
+		var kernelErr error
+		turnKernel, kernelErr = e.queryKernelForTurn(ctx)
+		if kernelErr != nil {
+			e.releaseRuntimeItem(initialRuntimeItemID)
+			terminal := Terminal{
+				Reason: TerminalModelError,
+				Err:    kernelErr,
+			}
+			go func() {
+				defer close(events)
+				// Kernel admission must precede command dispatch, input
+				// overrides, reducer mutation, and transcript writes. /new is
+				// the sole exception because it creates a fresh Graph Session
+				// without mutating the rejected source transcript.
+				if isCommand {
+					events <- QueryEvent{
+						Type: EventCommandResult,
+						CommandResult: e.commandAdmissionFailure(
+							prompt,
+							kernelErr,
+						),
+					}
+				}
+				events <- QueryEvent{
+					Type:         EventTerminal,
+					TerminalInfo: &terminal,
+				}
+			}()
+			return events, terminal
+		}
+	}
+
+	if isCommand {
 		if _, err := e.beginPlanTurn(turnID); err != nil {
 			terminal := Terminal{
 				Reason: TerminalModelError,
@@ -683,24 +705,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				Type:         EventTerminal,
 				TerminalInfo: &terminal,
 			}
-		}()
-		return events, terminal
-	}
-	turnKernel, kernelErr := e.queryKernelForTurn(ctx)
-	if kernelErr != nil {
-		e.releaseRuntimeItem(initialRuntimeItemID)
-		terminal := Terminal{
-			Reason: TerminalModelError,
-			Err:    kernelErr,
-		}
-		go func() {
-			defer close(events)
-			defer emitter.Close()
-			defer e.endPlanTurn(turnID)
-			emitter.Emit(QueryEvent{
-				Type:         EventTerminal,
-				TerminalInfo: &terminal,
-			})
 		}()
 		return events, terminal
 	}
@@ -2994,7 +2998,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.sessionGitBranch = restoredGitBranch
 	e.sessionStatus = restoredStatus
 	e.queryKernelSelection = restoredKernelSelection
-	e.projectGraphHITLEnabled = projectGraphHITLEnabled(
+	e.projectGraphHITLEnabled = projectGraphDurableInterruptEnabled(
 		e.config.PermissionPrompt,
 		restoredKernelSelection,
 	)

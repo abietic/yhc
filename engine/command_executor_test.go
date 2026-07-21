@@ -348,11 +348,11 @@ func TestCommandExecutorForkCreatesAndSwitchesOnce(t *testing.T) {
 	if err := session.WriteSessionMetadata(
 		recorder,
 		&session.SessionMetadataFull{
-			SessionID:              sourceID,
-			ThreadID:               sourceID,
-			QueryKernelVersion:     queryKernelVersionProjectGraph,
-			QueryKernelCanaryStage: string(queryKernelCanaryFull),
-			CreatedAt:              time.Now().UTC(),
+			SessionID:          sourceID,
+			ThreadID:           sourceID,
+			QueryKernelVersion: queryKernelVersionProjectGraph,
+			QueryKernelStage:   string(queryKernelStageFull),
+			CreatedAt:          time.Now().UTC(),
 		},
 	); err != nil {
 		t.Fatal(err)
@@ -653,11 +653,11 @@ func TestCommandExecutorNewCreatesDurableEmptyIdentityWithoutErasingSource(t *te
 	if err := session.WriteSessionMetadata(
 		sourceRecorder,
 		&session.SessionMetadataFull{
-			SessionID:              sourceID,
-			ThreadID:               sourceID,
-			QueryKernelVersion:     queryKernelVersionProjectGraph,
-			QueryKernelCanaryStage: string(queryKernelCanaryFull),
-			CreatedAt:              time.Now().UTC(),
+			SessionID:          sourceID,
+			ThreadID:           sourceID,
+			QueryKernelVersion: queryKernelVersionProjectGraph,
+			QueryKernelStage:   string(queryKernelStageFull),
+			CreatedAt:          time.Now().UTC(),
 		},
 	); err != nil {
 		t.Fatal(err)
@@ -719,7 +719,7 @@ func TestCommandExecutorNewCreatesDurableEmptyIdentityWithoutErasingSource(t *te
 	newMetadata := session.ReadSessionMetadataFull(newLoaded)
 	if newMetadata == nil ||
 		newMetadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
-		newMetadata.QueryKernelCanaryStage != string(queryKernelCanaryFull) {
+		newMetadata.QueryKernelStage != string(queryKernelStageFull) {
 		t.Fatalf("new session query kernel metadata = %#v", newMetadata)
 	}
 	resumed, err := session.ResumeSession(context.Background(), session.ResumeOptions{
@@ -751,6 +751,17 @@ func TestCommandExecutorClearCommitsResetBeforeMemoryMutation(t *testing.T) {
 		[]transcript.Replacement{{ToolUseID: "old-tool", Replacement: "old"}},
 		map[string]transcript.FileState{
 			"/tmp/old.go": {Path: "/tmp/old.go", WasRead: true},
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WriteSessionMetadata(
+		recorder,
+		&session.SessionMetadataFull{
+			SessionID:          sessionID,
+			QueryKernelVersion: queryKernelVersionProjectGraph,
+			QueryKernelStage:   string(queryKernelStageFull),
+			CreatedAt:          time.Now().UTC(),
 		},
 	); err != nil {
 		t.Fatal(err)
@@ -810,6 +821,17 @@ func TestCommandExecutorCompactAppendsExactlyOneDurableBoundary(t *testing.T) {
 		messages,
 		nil,
 		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WriteSessionMetadata(
+		recorder,
+		&session.SessionMetadataFull{
+			SessionID:          sessionID,
+			QueryKernelVersion: queryKernelVersionProjectGraph,
+			QueryKernelStage:   string(queryKernelStageFull),
+			CreatedAt:          time.Now().UTC(),
+		},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1003,11 +1025,11 @@ func TestCommandExecutorResumeReplacesSessionLocalStateWithDurableTargetState(t 
 	if err := session.WriteSessionMetadata(
 		targetRecorder,
 		&session.SessionMetadataFull{
-			SessionID:              targetID,
-			ThreadID:               targetID,
-			QueryKernelVersion:     queryKernelVersionProjectGraph,
-			QueryKernelCanaryStage: string(queryKernelCanaryFull),
-			CreatedAt:              time.Now().UTC(),
+			SessionID:          targetID,
+			ThreadID:           targetID,
+			QueryKernelVersion: queryKernelVersionProjectGraph,
+			QueryKernelStage:   string(queryKernelStageFull),
+			CreatedAt:          time.Now().UTC(),
 		},
 	); err != nil {
 		t.Fatal(err)

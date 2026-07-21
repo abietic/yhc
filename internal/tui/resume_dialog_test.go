@@ -353,15 +353,15 @@ func TestP1310ResumePickerRejectsUnsupportedSessionWithoutRemapOrRewrite(
 		{
 			name: "unknown version",
 			metadata: &session.SessionMetadataFull{
-				QueryKernelVersion:     "project_graph/v2",
-				QueryKernelCanaryStage: "full",
+				QueryKernelVersion: "project_graph/v2",
+				QueryKernelStage:   "full",
 			},
 		},
 		{
 			name: "invalid stage",
 			metadata: &session.SessionMetadataFull{
-				QueryKernelVersion:     "project_graph/v1",
-				QueryKernelCanaryStage: "future-stage",
+				QueryKernelVersion: "project_graph/v1",
+				QueryKernelStage:   "future-stage",
 			},
 		},
 	}
@@ -490,7 +490,7 @@ func writeTUIProjectGraphRootMetadata(
 ) {
 	t.Helper()
 	metadata.QueryKernelVersion = "project_graph/v1"
-	metadata.QueryKernelCanaryStage = "full"
+	metadata.QueryKernelStage = "full"
 	if err := session.WriteSessionMetadata(recorder, metadata); err != nil {
 		t.Fatal(err)
 	}

@@ -169,7 +169,7 @@ func TestP181AgentUsesEngineWorktreeServiceAndParentCWD(t *testing.T) {
 		snapshot.Worktree.RecordID != record.ID {
 		t.Fatalf("Agent metadata = %#v, found=%v", snapshot, ok)
 	}
-	loaded := loadP136aSession(
+	loaded := loadProjectGraphSession(
 		t,
 		filepath.Join(outputDir, "transcripts"),
 		"p181-ignore-dirty",
@@ -177,8 +177,8 @@ func TestP181AgentUsesEngineWorktreeServiceAndParentCWD(t *testing.T) {
 	metadata := session.ReadSessionMetadataFull(loaded)
 	if metadata == nil ||
 		metadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
-		metadata.QueryKernelCanaryStage !=
-			string(queryKernelCanaryForegroundChild) {
+		metadata.QueryKernelStage !=
+			string(queryKernelStageForegroundChild) {
 		t.Fatalf("worktree child kernel metadata = %#v", metadata)
 	}
 }

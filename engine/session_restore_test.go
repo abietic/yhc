@@ -355,7 +355,7 @@ func TestProjectGraphTerminalGenerationsRestoreOnceWithoutDispatch(t *testing.T)
 	}
 	writeProjectGraphChildMetadata(
 		t, outputDir, "agent-completed", "session-completed", "thread-completed",
-		"selected", "selected-thread", queryKernelCanaryForegroundChild,
+		"selected", "selected-thread", queryKernelStageForegroundChild,
 	)
 
 	producer.SetExecutor(failingReplayAgentExecutor{})
@@ -367,7 +367,7 @@ func TestProjectGraphTerminalGenerationsRestoreOnceWithoutDispatch(t *testing.T)
 	}
 	writeProjectGraphChildMetadata(
 		t, outputDir, "agent-failed", "session-failed", "thread-failed",
-		"selected", "selected-thread", queryKernelCanaryForegroundChild,
+		"selected", "selected-thread", queryKernelStageForegroundChild,
 	)
 
 	started := make(chan struct{})
@@ -387,7 +387,7 @@ func TestProjectGraphTerminalGenerationsRestoreOnceWithoutDispatch(t *testing.T)
 	waitForAgentStatus(t, producer, "agent-aborted", "aborted", 2*time.Second)
 	writeProjectGraphChildMetadata(
 		t, outputDir, "agent-aborted", "session-aborted", "thread-aborted",
-		"selected", "selected-thread", queryKernelCanaryBackgroundChild,
+		"selected", "selected-thread", queryKernelStageBackgroundChild,
 	)
 
 	parent := writeEngineSelectedSession(t, dir, "selected", "prompt")
@@ -475,9 +475,9 @@ func TestProjectGraphSessionOnlyOrphanConvergesToInertReplay(t *testing.T) {
 	if err := session.WriteSessionMetadata(child, &session.SessionMetadataFull{
 		SessionID: "orphan-session", ThreadID: "orphan-thread", AgentID: "orphan-agent",
 		ParentSessionID: "selected", ParentThreadID: "selected-thread",
-		QueryKernelVersion:     queryKernelVersionProjectGraph,
-		QueryKernelCanaryStage: string(queryKernelCanaryForegroundChild),
-		Status:                 "running", CWD: cwd, CreatedAt: now, UpdatedAt: now, MessageCount: 1,
+		QueryKernelVersion: queryKernelVersionProjectGraph,
+		QueryKernelStage:   string(queryKernelStageForegroundChild),
+		Status:             "running", CWD: cwd, CreatedAt: now, UpdatedAt: now, MessageCount: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -615,7 +615,7 @@ func TestProjectGraphPartialAgentMetadataDoesNotBecomeOrphan(t *testing.T) {
 	}
 	writeProjectGraphChildMetadata(
 		t, outputDir, "partial-agent", "partial-session", "partial-thread",
-		"selected", "selected-thread", queryKernelCanaryForegroundChild,
+		"selected", "selected-thread", queryKernelStageForegroundChild,
 	)
 	metadataPath := filepath.Join(outputDir, "agents", "partial-agent.json")
 	data, err := os.ReadFile(metadataPath)
@@ -672,9 +672,9 @@ func TestProjectGraphOrphanDiscoveryRejectsNonRegularAndConflictingLineage(t *te
 	if err := session.WriteSessionMetadata(conflicting, &session.SessionMetadataFull{
 		SessionID: "conflicting-session", ThreadID: "conflicting-thread", AgentID: "conflicting-agent",
 		AgentGeneration: 1, ParentSessionID: "selected", ParentThreadID: "other-thread",
-		QueryKernelVersion:     queryKernelVersionProjectGraph,
-		QueryKernelCanaryStage: string(queryKernelCanaryForegroundChild),
-		Status:                 "running", CreatedAt: now, UpdatedAt: now, MessageCount: 1,
+		QueryKernelVersion: queryKernelVersionProjectGraph,
+		QueryKernelStage:   string(queryKernelStageForegroundChild),
+		Status:             "running", CreatedAt: now, UpdatedAt: now, MessageCount: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -690,9 +690,9 @@ func TestProjectGraphOrphanDiscoveryRejectsNonRegularAndConflictingLineage(t *te
 	if err := session.WriteSessionMetadata(external, &session.SessionMetadataFull{
 		SessionID: "symlink-session", ThreadID: "symlink-thread", AgentID: "symlink-agent",
 		AgentGeneration: 1, ParentSessionID: "selected", ParentThreadID: "selected-thread",
-		QueryKernelVersion:     queryKernelVersionProjectGraph,
-		QueryKernelCanaryStage: string(queryKernelCanaryBackgroundChild),
-		Status:                 "running", CreatedAt: now, UpdatedAt: now, MessageCount: 1,
+		QueryKernelVersion: queryKernelVersionProjectGraph,
+		QueryKernelStage:   string(queryKernelStageBackgroundChild),
+		Status:             "running", CreatedAt: now, UpdatedAt: now, MessageCount: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -727,12 +727,12 @@ func TestProjectGraphDuplicateAgentIdentityRejectsEveryCandidate(t *testing.T) {
 		if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
 			SessionID: sessionID, ThreadID: "thread-" + sessionID, AgentID: "duplicate-agent",
 			AgentGeneration: 1, ParentSessionID: "selected", ParentThreadID: "selected-thread",
-			QueryKernelVersion:     queryKernelVersionProjectGraph,
-			QueryKernelCanaryStage: string(queryKernelCanaryForegroundChild),
-			Status:                 "running",
-			CreatedAt:              now.Add(time.Duration(index) * time.Second),
-			UpdatedAt:              now.Add(time.Duration(index) * time.Second),
-			MessageCount:           1,
+			QueryKernelVersion: queryKernelVersionProjectGraph,
+			QueryKernelStage:   string(queryKernelStageForegroundChild),
+			Status:             "running",
+			CreatedAt:          now.Add(time.Duration(index) * time.Second),
+			UpdatedAt:          now.Add(time.Duration(index) * time.Second),
+			MessageCount:       1,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -764,9 +764,9 @@ func TestProjectGraphNegativeAdmissionGenerationFailsClosed(t *testing.T) {
 	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
 		SessionID: "negative-generation", ThreadID: "negative-thread", AgentID: "negative-agent",
 		AgentGeneration: -1, ParentSessionID: "selected", ParentThreadID: "selected-thread",
-		QueryKernelVersion:     queryKernelVersionProjectGraph,
-		QueryKernelCanaryStage: string(queryKernelCanaryForegroundChild),
-		Status:                 "running", CreatedAt: now, UpdatedAt: now, MessageCount: 1,
+		QueryKernelVersion: queryKernelVersionProjectGraph,
+		QueryKernelStage:   string(queryKernelStageForegroundChild),
+		Status:             "running", CreatedAt: now, UpdatedAt: now, MessageCount: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -806,9 +806,9 @@ func TestProjectGraphBoundedDiscoveryKeepsNewestTranscript(t *testing.T) {
 			SessionID: fixture.sessionID, ThreadID: "thread-" + fixture.sessionID,
 			AgentID: fixture.agentID, AgentGeneration: 1,
 			ParentSessionID: "selected", ParentThreadID: "selected-thread",
-			QueryKernelVersion:     queryKernelVersionProjectGraph,
-			QueryKernelCanaryStage: string(queryKernelCanaryBackgroundChild),
-			Status:                 "running", CreatedAt: fixture.modified,
+			QueryKernelVersion: queryKernelVersionProjectGraph,
+			QueryKernelStage:   string(queryKernelStageBackgroundChild),
+			Status:             "running", CreatedAt: fixture.modified,
 			UpdatedAt: fixture.modified, MessageCount: 1,
 		}); err != nil {
 			t.Fatal(err)
@@ -836,7 +836,7 @@ func TestProjectGraphBoundedDiscoveryKeepsNewestTranscript(t *testing.T) {
 func writeProjectGraphChildMetadata(
 	t *testing.T,
 	outputDir, agentID, sessionID, threadID, parentSessionID, parentThreadID string,
-	stage queryKernelCanaryStage,
+	stage queryKernelStage,
 ) {
 	t.Helper()
 	recorder := transcript.NewRecorder(sessionID, filepath.Join(outputDir, "transcripts"))
@@ -848,9 +848,9 @@ func writeProjectGraphChildMetadata(
 	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
 		SessionID: sessionID, ThreadID: threadID, AgentID: agentID, AgentGeneration: 1,
 		ParentSessionID: parentSessionID, ParentThreadID: parentThreadID,
-		QueryKernelVersion:     queryKernelVersionProjectGraph,
-		QueryKernelCanaryStage: string(stage),
-		Status:                 "running", CreatedAt: now, UpdatedAt: now, MessageCount: len(loaded.Messages),
+		QueryKernelVersion: queryKernelVersionProjectGraph,
+		QueryKernelStage:   string(stage),
+		Status:             "running", CreatedAt: now, UpdatedAt: now, MessageCount: len(loaded.Messages),
 	}); err != nil {
 		t.Fatal(err)
 	}

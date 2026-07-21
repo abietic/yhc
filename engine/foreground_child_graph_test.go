@@ -251,7 +251,7 @@ func TestP139aForegroundChildUsesProjectGraphWithExistingOwners(t *testing.T) {
 		t.Fatalf("runtime Agent lifecycle = %#v, found=%v", runtimeAgent, ok)
 	}
 
-	loaded := loadP136aSession(
+	loaded := loadProjectGraphSession(
 		t,
 		filepath.Join(outputDir, "transcripts"),
 		childSession,
@@ -259,8 +259,8 @@ func TestP139aForegroundChildUsesProjectGraphWithExistingOwners(t *testing.T) {
 	metadata := session.ReadSessionMetadataFull(loaded)
 	if metadata == nil ||
 		metadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
-		metadata.QueryKernelCanaryStage !=
-			string(queryKernelCanaryForegroundChild) ||
+		metadata.QueryKernelStage !=
+			string(queryKernelStageForegroundChild) ||
 		metadata.AgentID != childAgent ||
 		metadata.AgentGeneration != 1 ||
 		metadata.ParentSessionID != parentSession ||
@@ -283,8 +283,8 @@ func TestP139aForegroundChildUsesProjectGraphWithExistingOwners(t *testing.T) {
 	defer restarted.Close()
 	if restarted.queryKernelSelection.kernel == nil ||
 		restarted.queryKernelSelection.kernel.kind() != queryKernelProjectGraph ||
-		restarted.queryKernelSelection.canaryStage !=
-			queryKernelCanaryForegroundChild ||
+		restarted.queryKernelSelection.stage !=
+			queryKernelStageForegroundChild ||
 		restarted.projectGraphHITLEnabled {
 		t.Fatalf(
 			"restart selection=%#v hitl=%v",
@@ -392,7 +392,7 @@ func TestP139aExistingForegroundPinRejectsParentLineageAndCWDDrift(t *testing.T)
 		t.Fatalf("cwd drift error = %v", err)
 	}
 
-	loaded := loadP136aSession(
+	loaded := loadProjectGraphSession(
 		t,
 		filepath.Join(outputDir, "transcripts"),
 		childSession,
@@ -487,7 +487,7 @@ func TestP139aConcurrentForegroundAdmissionDoesNotClobberWinner(t *testing.T) {
 		t.Fatalf("concurrent admission loser error = %v", loser.err)
 	}
 
-	loaded := loadP136aSession(
+	loaded := loadProjectGraphSession(
 		t,
 		filepath.Join(outputDir, "transcripts"),
 		childSession,
@@ -556,7 +556,7 @@ func TestP139bBackgroundChildUsesProjectGraphAdmission(t *testing.T) {
 		"completed",
 		5*time.Second,
 	)
-	loaded := loadP136aSession(
+	loaded := loadProjectGraphSession(
 		t,
 		filepath.Join(outputDir, "transcripts"),
 		"background-session",
@@ -564,8 +564,8 @@ func TestP139bBackgroundChildUsesProjectGraphAdmission(t *testing.T) {
 	metadata := session.ReadSessionMetadataFull(loaded)
 	if metadata == nil ||
 		metadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
-		metadata.QueryKernelCanaryStage !=
-			string(queryKernelCanaryBackgroundChild) {
+		metadata.QueryKernelStage !=
+			string(queryKernelStageBackgroundChild) {
 		t.Fatalf("background kernel metadata = %#v", metadata)
 	}
 
@@ -587,8 +587,8 @@ func TestP139bBackgroundChildUsesProjectGraphAdmission(t *testing.T) {
 	defer restarted.Close()
 	if restarted.queryKernelSelection.kernel == nil ||
 		restarted.queryKernelSelection.kernel.kind() != queryKernelProjectGraph ||
-		restarted.queryKernelSelection.canaryStage !=
-			queryKernelCanaryBackgroundChild ||
+		restarted.queryKernelSelection.stage !=
+			queryKernelStageBackgroundChild ||
 		restarted.projectGraphHITLEnabled {
 		t.Fatalf(
 			"background restart selection=%#v hitl=%v",
@@ -721,14 +721,14 @@ func TestP139bBackgroundProjectGraphKeepsCoordinatorPermissionAndOneTerminal(t *
 			terminalCount,
 		)
 	}
-	metadata := session.ReadSessionMetadataFull(loadP136aSession(
+	metadata := session.ReadSessionMetadataFull(loadProjectGraphSession(
 		t,
 		filepath.Join(outputDir, "transcripts"),
 		childSession,
 	))
 	if metadata == nil ||
-		metadata.QueryKernelCanaryStage !=
-			string(queryKernelCanaryBackgroundChild) {
+		metadata.QueryKernelStage !=
+			string(queryKernelStageBackgroundChild) {
 		t.Fatalf("background permission metadata = %#v", metadata)
 	}
 }
@@ -777,7 +777,7 @@ func TestP139bBackgroundContinuationPreservesExistingKernelPin(t *testing.T) {
 			"completed",
 			5*time.Second,
 		)
-		loaded := loadP136aSession(
+		loaded := loadProjectGraphSession(
 			t,
 			filepath.Join(outputDir, "transcripts"),
 			opts.SessionID,
@@ -785,8 +785,8 @@ func TestP139bBackgroundContinuationPreservesExistingKernelPin(t *testing.T) {
 		metadata := session.ReadSessionMetadataFull(loaded)
 		if metadata == nil ||
 			metadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
-			metadata.QueryKernelCanaryStage !=
-				string(queryKernelCanaryForegroundChild) {
+			metadata.QueryKernelStage !=
+				string(queryKernelStageForegroundChild) {
 			t.Fatalf("continued child kernel metadata = %#v", metadata)
 		}
 	})
@@ -819,17 +819,17 @@ func TestP139bBackgroundContinuationPreservesExistingKernelPin(t *testing.T) {
 		if err := session.WriteSessionMetadata(
 			recorder,
 			&session.SessionMetadataFull{
-				SessionID:              sessionID,
-				ThreadID:               threadID,
-				AgentID:                agentID,
-				ParentSessionID:        opts.ParentSessionID,
-				ParentThreadID:         opts.ParentThreadID,
-				ParentAgentID:          opts.ParentAgentID,
-				ParentToolUseID:        opts.ToolUseID,
-				CWD:                    cwd,
-				QueryKernelVersion:     queryKernelVersionLegacy,
-				QueryKernelCanaryStage: string(queryKernelCanaryOff),
-				CreatedAt:              time.Now().UTC(),
+				SessionID:          sessionID,
+				ThreadID:           threadID,
+				AgentID:            agentID,
+				ParentSessionID:    opts.ParentSessionID,
+				ParentThreadID:     opts.ParentThreadID,
+				ParentAgentID:      opts.ParentAgentID,
+				ParentToolUseID:    opts.ToolUseID,
+				CWD:                cwd,
+				QueryKernelVersion: queryKernelVersionLegacy,
+				QueryKernelStage:   string(queryKernelStageUnset),
+				CreatedAt:          time.Now().UTC(),
 			},
 		); err != nil {
 			t.Fatal(err)
@@ -964,12 +964,12 @@ func TestP139aForegroundChildPinCommitsBeforeExecutorEntry(t *testing.T) {
 	}
 
 	transcriptDir := filepath.Join(outputDir, "transcripts")
-	loaded := loadP136aSession(t, transcriptDir, childSession)
+	loaded := loadProjectGraphSession(t, transcriptDir, childSession)
 	metadata := session.ReadSessionMetadataFull(loaded)
 	if metadata == nil ||
 		metadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
-		metadata.QueryKernelCanaryStage !=
-			string(queryKernelCanaryForegroundChild) ||
+		metadata.QueryKernelStage !=
+			string(queryKernelStageForegroundChild) ||
 		metadata.SessionID != childSession ||
 		metadata.ThreadID != childThread ||
 		metadata.AgentID != childAgent ||
@@ -987,8 +987,8 @@ func TestP139aForegroundChildPinCommitsBeforeExecutorEntry(t *testing.T) {
 	})
 	if restarted.queryKernelSelection.kernel == nil ||
 		restarted.queryKernelSelection.kernel.kind() != queryKernelProjectGraph ||
-		restarted.queryKernelSelection.canaryStage !=
-			queryKernelCanaryForegroundChild {
+		restarted.queryKernelSelection.stage !=
+			queryKernelStageForegroundChild {
 		t.Fatalf(
 			"crash-window restart selection = %#v",
 			restarted.queryKernelSelection,
