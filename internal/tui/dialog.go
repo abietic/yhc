@@ -225,6 +225,13 @@ func (d *PermissionDialog) ForceClose() {
 	d.respond(PermissionDeny)
 }
 
+// dismissWithoutResponse hides presentation while its owner retains the
+// runtime request. The coordinator owns the detached response channel.
+func (d *PermissionDialog) dismissWithoutResponse() {
+	d.responseCh = nil
+	d.visible = false
+}
+
 func (d *PermissionDialog) respond(resp PermissionResponse) {
 	if d.responseCh != nil {
 		d.responseCh <- resp

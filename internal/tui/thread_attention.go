@@ -36,6 +36,9 @@ type threadAttentionRequest struct {
 	Source       string
 	PlanApproval *engine.PlanApprovalRequest
 	responseCh   chan<- PermissionResponse
+	uiResponse   chan PermissionResponse
+	responseData threadAttentionResponseData
+	dataCaptured bool
 	order        uint64
 }
 
@@ -178,6 +181,7 @@ func (s *threadAttentionStore) remove(requestID string, suppress bool) *threadAt
 		}
 		return nil
 	}
+	closeThreadAttentionUIResponse(request)
 	delete(s.requests, requestID)
 	for i, id := range s.order {
 		if id == requestID {
@@ -192,6 +196,25 @@ func (s *threadAttentionStore) remove(requestID string, suppress bool) *threadAt
 		s.suppressed[requestID] = struct{}{}
 	}
 	return request
+}
+
+func closeThreadAttentionUIResponse(request *threadAttentionRequest) {
+	if request == nil || request.uiResponse == nil {
+		return
+	}
+	responseCh := request.uiResponse
+	request.uiResponse = nil
+	close(responseCh)
+}
+
+func forwardThreadAttentionResponse(
+	responseCh <-chan PermissionResponse,
+	deliver func(PermissionResponse),
+) {
+	response, ok := <-responseCh
+	if ok {
+		deliver(response)
+	}
 }
 
 func (s *threadAttentionStore) inactiveSummary(activeThreadID string) (count int, ownerLabel string) {
@@ -248,9 +271,12 @@ func (a *App) presentNextThreadAttention() tea.Cmd {
 	uiResponse := make(chan PermissionResponse, 1)
 	if a.program != nil {
 		requestID := request.ID
+		program := a.program
+		request.uiResponse = uiResponse
 		go func() {
-			response := <-uiResponse
-			a.program.Send(threadAttentionAnsweredMsg{requestID: requestID, response: response})
+			forwardThreadAttentionResponse(uiResponse, func(response PermissionResponse) {
+				program.Send(threadAttentionAnsweredMsg{requestID: requestID, response: response})
+			})
 		}()
 	}
 	switch request.Kind {
@@ -272,21 +298,38 @@ func (a *App) presentNextThreadAttention() tea.Cmd {
 	return nil
 }
 
+// suspendThreadAttentionPresentation detaches only the modal owned by the
+// thread being left. The coordinator request remains unresolved and becomes
+// presentable again when its exact owner thread is activated.
+func (a *App) suspendThreadAttentionPresentation(previousThreadID, nextThreadID string) {
+	if a == nil || a.threadAttention == nil ||
+		normalizeThreadViewID(previousThreadID) == normalizeThreadViewID(nextThreadID) {
+		return
+	}
+	requestID := a.threadAttention.activeID
+	request, ok := a.threadAttention.get(requestID)
+	if !ok || request.ThreadID != normalizeThreadViewID(previousThreadID) {
+		return
+	}
+
+	a.threadAttention.activeID = ""
+	a.dismissThreadAttentionDialogWithoutResponse(request)
+	a.removeDialog(threadAttentionDialogState(request.Kind))
+	closeThreadAttentionUIResponse(request)
+}
+
 func (a *App) resolveThreadAttention(requestID string, response PermissionResponse) tea.Cmd {
 	if a == nil || a.threadAttention == nil {
 		return nil
 	}
+	wasActive := a.threadAttention.activeID == requestID
 	request := a.threadAttention.remove(requestID, true)
 	if request == nil {
 		return nil
 	}
-	responseData := threadAttentionResponseData{}
-	switch request.Kind {
-	case threadAttentionQuestion:
-		responseData.answerJSON = a.questionDialog.AnswerJSON()
-	case threadAttentionPlan:
-		responseData.feedback = a.planDialog.Feedback()
-		responseData.planTarget, responseData.planConfirmed = a.planDialog.ApprovalTarget()
+	responseData := request.responseData
+	if !request.dataCaptured && wasActive {
+		responseData = a.threadAttentionDialogResponseData(request)
 	}
 	directGraphResume := request.Source == "project_graph" &&
 		request.responseCh == nil &&
@@ -323,9 +366,12 @@ func (a *App) resolveThreadAttention(requestID string, response PermissionRespon
 		default:
 		}
 	}
-	// Canonical resolution may arrive while another modal covers the owner
-	// dialog. Remove that exact layer instead of assuming it is still on top.
-	a.removeDialog(threadAttentionDialogState(request.Kind))
+	// A submitted response from a previous owner may arrive after the new owner
+	// has presented the same dialog kind. Only the still-active request owns the
+	// current stack frame.
+	if wasActive {
+		a.removeDialog(threadAttentionDialogState(request.Kind))
+	}
 	next := a.presentNextThreadAttention()
 	if directGraphResume {
 		return tea.Batch(next, a.scheduleNextQueuedInput())
@@ -350,19 +396,57 @@ func (a *App) cancelThreadAttention(requestID string) tea.Cmd {
 		return nil
 	}
 	wasActive := a.threadAttention.activeID == requestID
-	request := a.threadAttention.remove(requestID, true)
-	if wasActive && request != nil {
-		switch a.state {
-		case StatePermission:
-			a.dialog.ForceClose()
-		case StatePlanApproval:
-			a.planDialog.ForceClose()
-		case StateAskUser:
-			a.questionDialog.ForceClose()
-		}
-		a.removeDialog(threadAttentionDialogState(request.Kind))
+	activeRequest, _ := a.threadAttention.get(requestID)
+	if wasActive && activeRequest != nil {
+		a.threadAttention.activeID = ""
+		a.dismissThreadAttentionDialogWithoutResponse(activeRequest)
+		a.removeDialog(threadAttentionDialogState(activeRequest.Kind))
 	}
+	a.threadAttention.remove(requestID, true)
 	return a.presentNextThreadAttention()
+}
+
+func (a *App) dismissThreadAttentionDialogWithoutResponse(request *threadAttentionRequest) {
+	if a == nil || request == nil {
+		return
+	}
+	switch request.Kind {
+	case threadAttentionQuestion:
+		a.questionDialog.dismissWithoutResponse()
+	case threadAttentionPlan:
+		a.planDialog.dismissWithoutResponse()
+	default:
+		a.dialog.dismissWithoutResponse()
+	}
+}
+
+func (a *App) captureActiveThreadAttentionResponseData() {
+	if a == nil || a.threadAttention == nil {
+		return
+	}
+	request, ok := a.threadAttention.get(a.threadAttention.activeID)
+	if !ok {
+		return
+	}
+	request.responseData = a.threadAttentionDialogResponseData(request)
+	request.dataCaptured = true
+}
+
+func (a *App) threadAttentionDialogResponseData(
+	request *threadAttentionRequest,
+) threadAttentionResponseData {
+	data := threadAttentionResponseData{}
+	if a == nil || request == nil {
+		return data
+	}
+	switch request.Kind {
+	case threadAttentionQuestion:
+		data.answerJSON = a.questionDialog.AnswerJSON()
+	case threadAttentionPlan:
+		data.feedback = a.planDialog.Feedback()
+		data.planTarget, data.planConfirmed = a.planDialog.ApprovalTarget()
+	}
+	return data
 }
 
 func threadAttentionDialogState(kind threadAttentionKind) AppState {

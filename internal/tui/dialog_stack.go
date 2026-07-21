@@ -351,6 +351,7 @@ func (a *App) handleActiveDialogKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	case StatePermission:
 		done, cmd := a.dialog.HandleKey(msg)
 		if done {
+			a.captureActiveThreadAttentionResponseData()
 			a.popDialog(state)
 			if feedback := a.dialog.Feedback(); feedback != "" {
 				a.chat.AppendSystem("User feedback: " + feedback)
@@ -366,6 +367,7 @@ func (a *App) handleActiveDialogKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	case StatePlanApproval:
 		done, cmd := a.planDialog.HandleKey(msg)
 		if done {
+			a.captureActiveThreadAttentionResponseData()
 			a.popDialog(state)
 			if feedback := a.planDialog.Feedback(); feedback != "" {
 				a.chat.AppendSystem("User feedback on plan: " + feedback)
@@ -375,6 +377,7 @@ func (a *App) handleActiveDialogKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	case StateAskUser:
 		done, cmd := a.questionDialog.HandleKey(msg)
 		if done {
+			a.captureActiveThreadAttentionResponseData()
 			a.popDialog(state)
 		}
 		return true, cmd
@@ -539,6 +542,9 @@ func (a *App) closeActiveDialog() (handled, continueInterrupt bool) {
 	case StateAgentPicker:
 		a.agentPicker.Close()
 	case StateBypassConfirm, StateCostWarning:
+	}
+	if state == StatePermission || state == StatePlanApproval || state == StateAskUser {
+		a.captureActiveThreadAttentionResponseData()
 	}
 	a.popDialog(state)
 	return true, continueInterrupt

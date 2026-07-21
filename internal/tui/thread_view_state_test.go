@@ -109,7 +109,7 @@ func TestThreadViewReplayNeverAutoDispatchesQueuedInput(t *testing.T) {
 	}
 }
 
-func TestThreadViewSwitchSettlesActivePlanApprovalExactlyOnce(t *testing.T) {
+func TestThreadViewSwitchSuspendsPlanPresentationWithoutResolvingRuntime(t *testing.T) {
 	app := New(Config{Resumed: true})
 	responseCh := make(chan PermissionResponse, 2)
 	request := threadAttentionRequest{
@@ -127,28 +127,109 @@ func TestThreadViewSwitchSettlesActivePlanApprovalExactlyOnce(t *testing.T) {
 	if app.threadAttention.activeID != request.ID || !app.planDialog.IsVisible() {
 		t.Fatal("plan approval was not presented")
 	}
+	uiResponseClosed := make(chan PermissionResponse, 1)
+	stored, _ := app.threadAttention.get(request.ID)
+	stored.uiResponse = uiResponseClosed
+	app.textarea.SetValue("leader draft")
 
 	if err := app.switchThreadView("child-thread", engine.ThreadModeReplayOnly); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-responseCh; got != PermissionDeny {
-		t.Fatalf("thread switch response = %v, want deny", got)
+	select {
+	case got := <-responseCh:
+		t.Fatalf("thread switch resolved runtime with %v", got)
+	default:
 	}
 	if app.threadAttention.activeID != "" || app.planDialog.IsVisible() || app.hasDialog(StatePlanApproval) {
 		t.Fatal("thread switch left plan approval active")
 	}
-	if _, ok := app.threadAttention.get(request.ID); ok {
-		t.Fatal("thread switch left plan approval queued")
+	select {
+	case _, ok := <-uiResponseClosed:
+		if ok {
+			t.Fatal("thread switch injected a UI response while detaching")
+		}
+	default:
+		t.Fatal("thread switch left the detached UI response waiter open")
 	}
-	if _, ok := app.threadAttention.suppressed[request.ID]; !ok {
-		t.Fatal("thread switch did not suppress stale runtime reprojection")
+	if _, ok := app.threadAttention.get(request.ID); !ok {
+		t.Fatal("thread switch removed the unresolved plan approval")
+	}
+	if _, ok := app.threadAttention.suppressed[request.ID]; ok {
+		t.Fatal("thread switch suppressed the unresolved plan approval")
 	}
 
+	if err := app.switchThreadView(fallbackLeaderThreadID, engine.ThreadModeLiveAttach); err != nil {
+		t.Fatal(err)
+	}
+	if app.textarea.Value() != "leader draft" {
+		t.Fatalf("leader presentation was not captured before switch: %q", app.textarea.Value())
+	}
+	app.presentNextThreadAttention()
+	if app.threadAttention.activeID != request.ID || !app.planDialog.IsVisible() {
+		t.Fatal("returning to the owner did not re-present plan approval")
+	}
 	app.resolveThreadAttention(request.ID, PermissionAllow)
+	if got := <-responseCh; got != PermissionAllow {
+		t.Fatalf("explicit plan response = %v, want allow", got)
+	}
 	select {
 	case duplicate := <-responseCh:
 		t.Fatalf("duplicate terminal response = %v", duplicate)
 	default:
+	}
+}
+
+func TestThreadViewSwitchSuspendsPermissionAndQuestionPresentation(t *testing.T) {
+	tests := []struct {
+		name  string
+		kind  threadAttentionKind
+		input string
+		state AppState
+	}{
+		{name: "permission", kind: threadAttentionPermission, input: `{"path":"main.go"}`, state: StatePermission},
+		{name: "question", kind: threadAttentionQuestion, input: `{"questions":[{"question":"Continue?","header":"Choice","options":[{"label":"Yes","description":"Continue"}]}]}`, state: StateAskUser},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			app := New(Config{Resumed: true})
+			responseCh := make(chan PermissionResponse, 2)
+			request := threadAttentionRequest{
+				ID: "request-" + test.name, ThreadID: app.activeThreadViewID(),
+				Kind: test.kind, Tool: "Tool", Input: test.input,
+				Source: "callback", responseCh: responseCh,
+			}
+			app.enqueueThreadAttention(request)
+			if app.threadAttention.activeID != request.ID || !app.hasDialog(test.state) {
+				t.Fatalf("%s attention was not presented", test.name)
+			}
+
+			if err := app.switchThreadView("child-thread", engine.ThreadModeReplayOnly); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-responseCh:
+				t.Fatalf("thread switch resolved %s attention with %v", test.name, got)
+			default:
+			}
+			if app.threadAttention.activeID != "" || app.hasDialog(test.state) {
+				t.Fatalf("thread switch left %s presentation active", test.name)
+			}
+			if _, ok := app.threadAttention.get(request.ID); !ok {
+				t.Fatalf("thread switch removed %s runtime request", test.name)
+			}
+
+			if err := app.switchThreadView(fallbackLeaderThreadID, engine.ThreadModeLiveAttach); err != nil {
+				t.Fatal(err)
+			}
+			app.presentNextThreadAttention()
+			if app.threadAttention.activeID != request.ID || !app.hasDialog(test.state) {
+				t.Fatalf("returning to owner did not re-present %s attention", test.name)
+			}
+			app.resolveThreadAttention(request.ID, PermissionDeny)
+			if got := <-responseCh; got != PermissionDeny {
+				t.Fatalf("explicit %s response = %v, want deny", test.name, got)
+			}
+		})
 	}
 }
 

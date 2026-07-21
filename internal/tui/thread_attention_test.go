@@ -3,13 +3,222 @@ package tui
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/tools"
 )
+
+type threadAttentionCaptureModel struct {
+	received chan threadAttentionAnsweredMsg
+	ready    chan struct{}
+}
+
+type threadAttentionProgramReadyMsg struct{}
+
+func (m threadAttentionCaptureModel) Init() tea.Cmd {
+	return func() tea.Msg {
+		return threadAttentionProgramReadyMsg{}
+	}
+}
+
+func (m threadAttentionCaptureModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case threadAttentionProgramReadyMsg:
+		close(m.ready)
+	case threadAttentionAnsweredMsg:
+		answer := msg
+		m.received <- answer
+		return m, tea.Quit
+	}
+	return m, nil
+}
+
+func (m threadAttentionCaptureModel) View() string {
+	return ""
+}
+
+func TestThreadAttentionSubmittedResponseSurvivesPresentationSwitch(t *testing.T) {
+	app := New(Config{Resumed: true})
+	request := threadAttentionRequest{
+		ID:         "permission-response-before-switch",
+		ThreadID:   app.activeThreadViewID(),
+		Kind:       threadAttentionPermission,
+		Tool:       "Write",
+		Source:     "callback",
+		responseCh: make(chan PermissionResponse, 1),
+	}
+	app.enqueueThreadAttention(request)
+	stored, ok := app.threadAttention.get(request.ID)
+	if !ok {
+		t.Fatal("attention request was not stored")
+	}
+
+	uiResponse := make(chan PermissionResponse, 1)
+	stored.uiResponse = uiResponse
+	app.dialog.responseCh = uiResponse
+	app.dialog.respond(PermissionAllow)
+	app.suspendThreadAttentionPresentation(request.ThreadID, "child-thread")
+
+	var delivered []PermissionResponse
+	forwardThreadAttentionResponse(uiResponse, func(response PermissionResponse) {
+		delivered = append(delivered, response)
+	})
+	if len(delivered) != 1 || delivered[0] != PermissionAllow {
+		t.Fatalf("forwarded responses = %v, want exactly [allow]", delivered)
+	}
+	if _, ok := app.threadAttention.get(request.ID); !ok {
+		t.Fatal("presentation switch removed the unresolved canonical request")
+	}
+}
+
+func TestThreadAttentionResponseForwarderUsesProgramAfterPresentationSwitch(t *testing.T) {
+	received := make(chan threadAttentionAnsweredMsg, 1)
+	ready := make(chan struct{})
+	program := tea.NewProgram(
+		threadAttentionCaptureModel{received: received, ready: ready},
+		tea.WithInput(nil),
+		tea.WithoutRenderer(),
+	)
+	runDone := make(chan error, 1)
+	go func() {
+		_, err := program.Run()
+		runDone <- err
+	}()
+	t.Cleanup(program.Quit)
+	select {
+	case <-ready:
+	case <-time.After(10 * time.Second):
+		t.Fatal("program did not initialize")
+	}
+
+	app := New(Config{Resumed: true})
+	app.program = program
+	request := threadAttentionRequest{
+		ID:         "program-response-before-switch",
+		ThreadID:   app.activeThreadViewID(),
+		Kind:       threadAttentionPermission,
+		Tool:       "Write",
+		Source:     "callback",
+		responseCh: make(chan PermissionResponse, 1),
+	}
+	app.enqueueThreadAttention(request)
+	app.dialog.respond(PermissionAllow)
+	app.suspendThreadAttentionPresentation(request.ThreadID, "child-thread")
+
+	select {
+	case answer := <-received:
+		if answer.requestID != request.ID || answer.response != PermissionAllow {
+			t.Fatalf("program answer = %#v", answer)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("program did not receive the submitted attention response")
+	}
+	select {
+	case err := <-runDone:
+		if err != nil {
+			t.Fatalf("program run: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("program did not stop after receiving the response")
+	}
+}
+
+func TestThreadAttentionLateOwnerResponsePreservesNewOwnerDialog(t *testing.T) {
+	app := New(Config{Resumed: true})
+	oldResponse := make(chan PermissionResponse, 1)
+	oldRequest := threadAttentionRequest{
+		ID: "old-owner-permission", ThreadID: app.activeThreadViewID(),
+		Kind: threadAttentionPermission, Tool: "Write", Source: "callback",
+		responseCh: oldResponse,
+	}
+	app.enqueueThreadAttention(oldRequest)
+	updateApp(t, app, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+
+	if err := app.switchThreadView("new-owner-thread", engine.ThreadModeReplayOnly); err != nil {
+		t.Fatal(err)
+	}
+	newResponse := make(chan PermissionResponse, 1)
+	newRequest := threadAttentionRequest{
+		ID: "new-owner-permission", ThreadID: app.activeThreadViewID(),
+		Kind: threadAttentionPermission, Tool: "Bash", Source: "callback",
+		responseCh: newResponse,
+	}
+	app.enqueueThreadAttention(newRequest)
+	if app.threadAttention.activeID != newRequest.ID ||
+		!app.hasDialog(StatePermission) ||
+		!app.dialog.visible {
+		t.Fatal("new owner permission was not presented")
+	}
+
+	updateApp(t, app, threadAttentionAnsweredMsg{
+		requestID: oldRequest.ID,
+		response:  PermissionAllow,
+	})
+	if app.threadAttention.activeID != newRequest.ID ||
+		!app.hasDialog(StatePermission) ||
+		!app.dialog.visible {
+		t.Fatal("late old-owner response removed the new owner dialog")
+	}
+	if _, ok := app.threadAttention.get(newRequest.ID); !ok {
+		t.Fatal("late old-owner response removed the new owner request")
+	}
+	if got := <-oldResponse; got != PermissionAllow {
+		t.Fatalf("old owner response = %v, want allow", got)
+	}
+	select {
+	case got := <-newResponse:
+		t.Fatalf("late old-owner response settled new owner with %v", got)
+	default:
+	}
+}
+
+func TestThreadAttentionLatePlanResponseUsesFrozenOwnerData(t *testing.T) {
+	app := New(Config{Resumed: true})
+	oldRequest := threadAttentionRequest{
+		ID: "old-owner-plan", ThreadID: app.activeThreadViewID(),
+		Kind: threadAttentionPlan, Tool: "ExitPlanMode", Source: "callback",
+		responseCh: make(chan PermissionResponse, 1),
+	}
+	app.enqueueThreadAttention(oldRequest)
+	app.planDialog.feedbackMode = true
+	app.planDialog.feedback = "old owner feedback"
+	updateApp(t, app, tea.KeyMsg{Type: tea.KeyEnter})
+	stored, _ := app.threadAttention.get(oldRequest.ID)
+	if !stored.dataCaptured || stored.responseData.feedback != "old owner feedback" {
+		t.Fatalf("submitted Plan data was not frozen: %#v", stored)
+	}
+
+	if err := app.switchThreadView("new-plan-owner", engine.ThreadModeReplayOnly); err != nil {
+		t.Fatal(err)
+	}
+	newRequest := threadAttentionRequest{
+		ID: "new-owner-plan", ThreadID: app.activeThreadViewID(),
+		Kind: threadAttentionPlan, Tool: "ExitPlanMode", Source: "callback",
+		responseCh: make(chan PermissionResponse, 1),
+	}
+	app.enqueueThreadAttention(newRequest)
+	app.planDialog.feedback = "new owner feedback"
+
+	updateApp(t, app, threadAttentionAnsweredMsg{
+		requestID: oldRequest.ID,
+		response:  PermissionDeny,
+	})
+	if app.threadAttention.activeID != newRequest.ID ||
+		!app.hasDialog(StatePlanApproval) ||
+		!app.planDialog.IsVisible() {
+		t.Fatal("late old-owner Plan response removed the new owner dialog")
+	}
+	responseData := app.takeThreadAttentionResponse(oldRequest.ID)
+	if responseData.feedback != "old owner feedback" {
+		t.Fatalf("old owner Plan feedback = %q", responseData.feedback)
+	}
+}
 
 func TestThreadAttentionWaitsForOwnerSwitchAndReplaysOnlyUnresolved(t *testing.T) {
 	app, catalog, _ := newThreadNavigationTestApp(t)
@@ -123,9 +332,11 @@ func TestP138ColdProjectGraphAttentionEnqueuesTargetedResume(t *testing.T) {
 		"local_tools",
 	)
 	registry := tools.NewRegistry()
+	var executions atomic.Int64
 	registry.Register(tools.ToolImpl{
 		Info: &schema.ToolInfo{Name: "TUIWrite"},
 		ExecuteCtx: func(context.Context, string) (string, error) {
+			executions.Add(1)
 			return "ok", nil
 		},
 	})
@@ -188,7 +399,34 @@ func TestP138ColdProjectGraphAttentionEnqueuesTargetedResume(t *testing.T) {
 		SessionID:    "tui-graph-session",
 		Source:       "project_graph",
 	})
+	beforeSwitch := query.RuntimeSnapshot()
+	if err := app.switchThreadView("other-thread", engine.ThreadModeReplayOnly); err != nil {
+		t.Fatal(err)
+	}
+	if app.threadAttention.activeID != "" || app.hasDialog(StatePermission) {
+		t.Fatal("ProjectGraph attention presentation remained active after owner switch")
+	}
+	if _, ok := app.threadAttention.get(request.ToolUseID); !ok {
+		t.Fatal("owner switch removed ProjectGraph attention")
+	}
+	afterSwitch := query.RuntimeSnapshot()
+	if beforeSwitch.Revision != afterSwitch.Revision || executions.Load() != 0 {
+		t.Fatalf(
+			"owner switch mutated ProjectGraph runtime: revision %d -> %d, executions=%d",
+			beforeSwitch.Revision,
+			afterSwitch.Revision,
+			executions.Load(),
+		)
+	}
+	if err := app.switchThreadView("tui-graph-thread", engine.ThreadModeLiveAttach); err != nil {
+		t.Fatal(err)
+	}
+	app.presentNextThreadAttention()
+	if app.threadAttention.activeID != request.ToolUseID || !app.hasDialog(StatePermission) {
+		t.Fatal("returning to ProjectGraph owner did not re-present attention")
+	}
 	app.resolveThreadAttention(request.ToolUseID, PermissionAllow)
+	app.resolveThreadAttention(request.ToolUseID, PermissionDeny)
 
 	items := query.RuntimeItems()
 	if len(items) != 1 ||
@@ -196,6 +434,9 @@ func TestP138ColdProjectGraphAttentionEnqueuesTargetedResume(t *testing.T) {
 		items[0].PermissionDecision == nil ||
 		items[0].PermissionDecision.RequestID != request.ToolUseID {
 		t.Fatalf("targeted graph resume items = %#v", items)
+	}
+	if executions.Load() != 0 {
+		t.Fatalf("attention navigation or settlement executed tool %d times", executions.Load())
 	}
 }
 

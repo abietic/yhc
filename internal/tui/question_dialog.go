@@ -264,6 +264,13 @@ func (d *QuestionDialog) ForceClose() {
 	d.respond(PermissionDeny)
 }
 
+// dismissWithoutResponse hides presentation while its owner retains the
+// runtime request. The coordinator owns the detached response channel.
+func (d *QuestionDialog) dismissWithoutResponse() {
+	d.responseCh = nil
+	d.visible = false
+}
+
 // Overlay renders the question dialog as a full-width view.
 func (d *QuestionDialog) Overlay(base string, width, height int) string {
 	d.width = width
