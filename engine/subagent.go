@@ -143,6 +143,21 @@ func (e *SubAgentExecutor) bindAgentWorktreeRuntime(
 // synchronously before executor entry so runtime metadata exists before the
 // first child model response.
 func (e *SubAgentExecutor) RecordAgentLaunch(_ context.Context, launch tools.AgentLaunchSnapshot) error {
+	return e.recordAgentLifecycle(launch)
+}
+
+// RecordAgentLifecycle implements tools.AgentLifecycleRecorder for additive
+// process-only transitions such as foreground wait detachment.
+func (e *SubAgentExecutor) RecordAgentLifecycle(
+	_ context.Context,
+	lifecycle tools.AgentLaunchSnapshot,
+) error {
+	return e.recordAgentLifecycle(lifecycle)
+}
+
+func (e *SubAgentExecutor) recordAgentLifecycle(
+	launch tools.AgentLaunchSnapshot,
+) error {
 	if e == nil || e.RuntimeState == nil {
 		return nil
 	}
@@ -150,17 +165,20 @@ func (e *SubAgentExecutor) RecordAgentLaunch(_ context.Context, launch tools.Age
 	if launch.Phase == "launched" && !launch.StartedAt.IsZero() {
 		timestamp = launch.StartedAt.UTC()
 	}
+	turnPrefix := "agent-launch"
+	if launch.Phase == "backgrounded" {
+		turnPrefix = "agent-lifecycle:backgrounded"
+	}
 	event := QueryEvent{
 		RuntimeEventEnvelope: RuntimeEventEnvelope{
 			SessionID:       launch.SessionID,
 			ThreadID:        launch.ThreadID,
-			TurnID:          fmt.Sprintf("agent-launch:%s:%d", launch.AgentID, launch.Generation),
+			TurnID:          fmt.Sprintf("%s:%s:%d", turnPrefix, launch.AgentID, launch.Generation),
 			AgentID:         launch.AgentID,
 			ParentSessionID: launch.ParentSessionID,
 			ParentThreadID:  launch.ParentThreadID,
 			ParentAgentID:   launch.ParentAgentID,
 			ParentToolUseID: launch.ParentToolUseID,
-			Sequence:        e.RuntimeState.LastSequence(launch.ThreadID) + 1,
 			Timestamp:       timestamp,
 			CausationID:     launch.ParentToolUseID,
 		},
@@ -185,7 +203,7 @@ func (e *SubAgentExecutor) RecordAgentLaunch(_ context.Context, launch tools.Age
 			StartedAt:      launch.StartedAt,
 		},
 	}
-	return e.RuntimeState.Apply(event)
+	return e.RuntimeState.applyNextAgentLifecycle(event)
 }
 
 // RecordAgentExecutionAdmission durably pins a newly admitted child Session to

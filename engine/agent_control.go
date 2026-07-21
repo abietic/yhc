@@ -92,6 +92,26 @@ func (e *QueryEngine) AbortAgent(agentID string) error {
 	return runner.AbortAgent(agentID)
 }
 
+// DetachAgent releases the exact foreground wait owned by this Session. The
+// child keeps its Agent identity, generation, executor, and cancellation owner.
+func (e *QueryEngine) DetachAgent(
+	agentID string,
+	generation int64,
+) (tools.AgentDetachResult, error) {
+	runner, normalizedID, err := e.agentControlRunner(agentID, "detach")
+	if err != nil {
+		return tools.AgentDetachResult{}, err
+	}
+	e.mu.Lock()
+	parentSessionID := e.config.SessionID
+	e.mu.Unlock()
+	return runner.DetachAgent(tools.AgentDetachRequest{
+		AgentID:         normalizedID,
+		Generation:      generation,
+		ParentSessionID: parentSessionID,
+	})
+}
+
 // PauseAgent requests a pause at the next safe query/tool-round boundary.
 func (e *QueryEngine) PauseAgent(agentID string) error {
 	runner, normalizedID, err := e.agentControlRunner(agentID, "pause")

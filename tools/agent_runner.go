@@ -78,6 +78,13 @@ type AgentLaunchRecorder interface {
 	RecordAgentLaunch(ctx context.Context, launch AgentLaunchSnapshot) error
 }
 
+// AgentLifecycleRecorder publishes non-terminal process lifecycle transitions
+// after launch. It is process-local projection only; durable Agent metadata
+// remains owned by RunningAgent.
+type AgentLifecycleRecorder interface {
+	RecordAgentLifecycle(ctx context.Context, lifecycle AgentLaunchSnapshot) error
+}
+
 // AgentExecutionAdmissionRecorder is an optional pre-execution durability
 // boundary. Implementations may commit execution-specific Session admission
 // after Agent identity/worktree binding and before AgentRunner publishes
@@ -192,7 +199,18 @@ func InheritedPermissionModeFromContext(ctx context.Context) string {
 	return mode
 }
 
-// AgentExecResult holds the output of a sub-agent execution.
+// AgentExecOutcome identifies how a foreground parent wait settled. A
+// backgrounded outcome releases only that wait; it is not a child terminal
+// status.
+type AgentExecOutcome string
+
+const (
+	AgentExecOutcomeCompleted    AgentExecOutcome = "completed"
+	AgentExecOutcomeBackgrounded AgentExecOutcome = "backgrounded"
+)
+
+// AgentExecResult holds the output of a sub-agent execution or the structured
+// result of releasing a foreground wait.
 type AgentExecResult struct {
 	Result         string   // Final assistant response
 	TurnCount      int      // Number of turns consumed
@@ -202,6 +220,30 @@ type AgentExecResult struct {
 	WorktreePath   string
 	WorktreeBranch string
 	Worktree       *AgentWorktreeResult
+	Outcome        AgentExecOutcome
+	AgentID        string
+	SessionID      string
+	ThreadID       string
+	Generation     int64
+}
+
+// AgentDetachRequest addresses one foreground wait through stable runtime
+// identity and its exact owning parent Session.
+type AgentDetachRequest struct {
+	AgentID         string
+	Generation      int64
+	ParentSessionID string
+}
+
+// AgentDetachResult confirms that the same running child generation has
+// released its foreground parent wait.
+type AgentDetachResult struct {
+	Outcome    AgentExecOutcome
+	AgentID    string
+	SessionID  string
+	ThreadID   string
+	Generation int64
+	Status     string
 }
 
 // AgentWorktreeResult is the bounded Agent-facing projection of one durable
@@ -291,6 +333,30 @@ type AgentProgressEvent struct {
 	RecentActivities []ToolActivity     `json:"recent_activities,omitempty"`
 }
 
+type agentForegroundWaitState uint8
+
+const (
+	agentForegroundWaitActive agentForegroundWaitState = iota + 1
+	agentForegroundWaitDetaching
+	agentForegroundWaitParentCanceled
+	agentForegroundWaitBackgrounded
+	agentForegroundWaitSettled
+)
+
+type agentForegroundWaitOutcome struct {
+	result *AgentExecResult
+	err    error
+}
+
+type agentForegroundWait struct {
+	generation          int64
+	state               agentForegroundWaitState
+	parentCancelPending bool
+	parentErr           error
+	pending             *agentForegroundWaitOutcome
+	done                chan agentForegroundWaitOutcome
+}
+
 // RunningAgent tracks a sub-agent that is currently executing or has completed.
 type RunningAgent struct {
 	ID              string            // Unique identifier
@@ -324,6 +390,8 @@ type RunningAgent struct {
 	Worktree            *AgentWorktreeResult
 	cancel              context.CancelFunc
 	runGeneration       int64
+	foregroundWait      *agentForegroundWait
+	lifecycleRecorder   AgentLifecycleRecorder
 	worktreeLifecycle   AgentWorktreeLifecycle
 	worktreeOwner       worktree.Owner
 	mu                  *sync.Mutex
@@ -729,6 +797,8 @@ func (r *AgentRunner) GetAgentSnapshot(id string) (RunningAgent, bool) {
 	snapshot.PendingMessages = cloneMessagePayloads(agent.PendingMessages)
 	snapshot.PendingMessageCount = len(snapshot.PendingMessages)
 	snapshot.cancel = nil
+	snapshot.foregroundWait = nil
+	snapshot.lifecycleRecorder = nil
 	snapshot.worktreeLifecycle = nil
 	snapshot.worktreeOwner = worktree.Owner{}
 	snapshot.mu = nil
@@ -816,11 +886,17 @@ func (r *AgentRunner) activeCountLockedWithAgentStatus(lockedAgent *RunningAgent
 	return count
 }
 
-// RunAgent spawns a sub-agent, tracks its lifecycle, and returns the result.
-// It creates a RunningAgent entry, calls the AgentExecutor interface, tracks
-// completion, and returns the result. The execution is synchronous within
-// the caller's goroutine (the parent tool call blocks until the sub-agent finishes).
+// RunAgent spawns a foreground sub-agent, tracks its lifecycle, and blocks the
+// parent call until either the child finishes or its foreground wait is
+// explicitly detached. The executor runs exactly once in a runner-owned
+// goroutine so detachment can release the caller without restarting the child.
 func RunAgent(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (*AgentExecResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	opts.executionMode = agentExecutionModeForeground
 	running, executor, agentCtx, cancel, execOpts, err := runner.launchAgent(ctx, opts)
 	if err != nil {
@@ -828,9 +904,47 @@ func RunAgent(ctx context.Context, runner *AgentRunner, opts AgentExecOptions) (
 	}
 	running.mu.Lock()
 	generation := running.runGeneration
+	wait := running.foregroundWait
 	running.mu.Unlock()
-	result, err := executor.ExecuteAgent(agentCtx, execOpts)
-	return finishAgentExecution(agentCtx, running, generation, cancel, result, err)
+	if wait == nil || wait.generation != generation {
+		initErr := fmt.Errorf(
+			"agent_runner: foreground wait was not initialized for agent %q generation %d",
+			running.ID,
+			generation,
+		)
+		_, _ = finishAgentExecution(
+			agentCtx,
+			running,
+			generation,
+			cancel,
+			nil,
+			initErr,
+		)
+		return nil, initErr
+	}
+	go func() {
+		result, execErr := executor.ExecuteAgent(agentCtx, execOpts)
+		result, execErr = finishAgentExecution(
+			agentCtx,
+			running,
+			generation,
+			cancel,
+			result,
+			execErr,
+		)
+		runner.settleForegroundWait(running, generation, result, execErr)
+	}()
+
+	parentDone := ctx.Done()
+	for {
+		select {
+		case outcome := <-wait.done:
+			return outcome.result, outcome.err
+		case <-parentDone:
+			parentDone = nil
+			runner.cancelForegroundWait(running, generation, ctx.Err())
+		}
+	}
 }
 
 // RunAgentBackground registers a sub-agent lifecycle entry, starts execution in
@@ -882,7 +996,14 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	opts.AgentID = agentID
 	opts.ThreadID = threadID
 	opts.SessionID = sessionID
-	agentCtx, cancel := context.WithCancel(ctx)
+	launchCtx := WithAgentRunner(ctx, r)
+	executionParent := launchCtx
+	if opts.IsForegroundExecution() {
+		// Parent cancellation is forwarded only while the foreground wait owns
+		// that lease. Detach revokes the lease without restarting the child.
+		executionParent = context.WithoutCancel(launchCtx)
+	}
+	agentCtx, cancel := context.WithCancel(executionParent)
 	agentCtx = WithAgentRunner(agentCtx, r)
 
 	r.mu.Lock()
@@ -942,7 +1063,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		ParentToolUseID: opts.ToolUseID,
 	}
 	lifecycle, worktreeRecord, err := prepareAgentWorktree(
-		agentCtx,
+		launchCtx,
 		executor,
 		opts,
 		owner,
@@ -995,6 +1116,16 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		worktreeOwner:     owner,
 		mu:                &sync.Mutex{},
 	}
+	if opts.IsForegroundExecution() {
+		running.foregroundWait = &agentForegroundWait{
+			generation: running.runGeneration,
+			state:      agentForegroundWaitActive,
+			done:       make(chan agentForegroundWaitOutcome, 1),
+		}
+	}
+	if recorder, ok := executor.(AgentLifecycleRecorder); ok {
+		running.lifecycleRecorder = recorder
+	}
 	if worktreeResult != nil {
 		running.WorktreePath = worktreeResult.Path
 		running.WorktreeBranch = worktreeResult.Branch
@@ -1016,7 +1147,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 			cleanupErr,
 		)
 	}
-	if err := r.prepareAgentLaunchLocked(agentCtx, executor, running); err != nil {
+	if err := r.prepareAgentLaunchLocked(launchCtx, executor, running); err != nil {
 		r.mu.Unlock()
 		cleanupErr := cleanupPreparedAgentWorktree(
 			lifecycle,
@@ -1041,6 +1172,275 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 
 	execOpts := cloneAgentExecOptions(opts)
 	return running, executor, agentCtx, cancel, execOpts, nil
+}
+
+// DetachAgent releases one exact foreground parent wait while preserving the
+// same running executor, Agent identity, lineage, and generation.
+func (r *AgentRunner) DetachAgent(
+	request AgentDetachRequest,
+) (AgentDetachResult, error) {
+	if r == nil {
+		return AgentDetachResult{}, fmt.Errorf("agent_runner: runner is nil")
+	}
+	request.AgentID = strings.TrimSpace(request.AgentID)
+	request.ParentSessionID = strings.TrimSpace(request.ParentSessionID)
+	if request.AgentID == "" {
+		return AgentDetachResult{}, fmt.Errorf("agent_runner: Agent ID is required")
+	}
+	if request.Generation <= 0 {
+		return AgentDetachResult{}, fmt.Errorf(
+			"agent_runner: Agent generation must be positive",
+		)
+	}
+	if request.ParentSessionID == "" {
+		return AgentDetachResult{}, fmt.Errorf(
+			"agent_runner: parent Session identity is required",
+		)
+	}
+
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return AgentDetachResult{}, fmt.Errorf("agent_runner: runner is closed")
+	}
+	running, ok := r.activeAgents[request.AgentID]
+	if !ok {
+		r.mu.Unlock()
+		return AgentDetachResult{}, fmt.Errorf(
+			"agent_runner: agent %q not found",
+			request.AgentID,
+		)
+	}
+	running.mu.Lock()
+	if running.ParentSessionID != request.ParentSessionID {
+		running.mu.Unlock()
+		r.mu.Unlock()
+		return AgentDetachResult{}, fmt.Errorf(
+			"agent_runner: agent %q is not owned by parent Session %q",
+			request.AgentID,
+			request.ParentSessionID,
+		)
+	}
+	if running.runGeneration != request.Generation {
+		running.mu.Unlock()
+		r.mu.Unlock()
+		return AgentDetachResult{}, fmt.Errorf(
+			"agent_runner: agent %q generation is %d, not %d",
+			request.AgentID,
+			running.runGeneration,
+			request.Generation,
+		)
+	}
+	if running.Status != "running" {
+		status := running.Status
+		running.mu.Unlock()
+		r.mu.Unlock()
+		return AgentDetachResult{}, fmt.Errorf(
+			"agent_runner: agent %q is not running (status: %s)",
+			request.AgentID,
+			status,
+		)
+	}
+	wait := running.foregroundWait
+	if wait == nil || wait.generation != request.Generation {
+		running.mu.Unlock()
+		r.mu.Unlock()
+		return AgentDetachResult{}, fmt.Errorf(
+			"agent_runner: agent %q generation %d has no foreground wait",
+			request.AgentID,
+			request.Generation,
+		)
+	}
+	switch wait.state {
+	case agentForegroundWaitActive:
+	case agentForegroundWaitDetaching:
+		running.mu.Unlock()
+		r.mu.Unlock()
+		return AgentDetachResult{}, fmt.Errorf(
+			"agent_runner: agent %q generation %d detach is already in progress",
+			request.AgentID,
+			request.Generation,
+		)
+	case agentForegroundWaitBackgrounded:
+		running.mu.Unlock()
+		r.mu.Unlock()
+		return AgentDetachResult{}, fmt.Errorf(
+			"agent_runner: agent %q generation %d is already backgrounded",
+			request.AgentID,
+			request.Generation,
+		)
+	case agentForegroundWaitParentCanceled:
+		running.mu.Unlock()
+		r.mu.Unlock()
+		return AgentDetachResult{}, fmt.Errorf(
+			"agent_runner: parent cancellation already owns agent %q generation %d",
+			request.AgentID,
+			request.Generation,
+		)
+	default:
+		running.mu.Unlock()
+		r.mu.Unlock()
+		return AgentDetachResult{}, fmt.Errorf(
+			"agent_runner: agent %q generation %d foreground wait is already settled",
+			request.AgentID,
+			request.Generation,
+		)
+	}
+
+	wait.state = agentForegroundWaitDetaching
+	lifecycle := r.agentLaunchSnapshotLocked(running, "backgrounded", "")
+	lifecycle.Status = "running"
+	recorder := running.lifecycleRecorder
+	result := AgentDetachResult{
+		Outcome:    AgentExecOutcomeBackgrounded,
+		AgentID:    running.ID,
+		SessionID:  running.SessionID,
+		ThreadID:   running.ThreadID,
+		Generation: running.runGeneration,
+		Status:     running.Status,
+	}
+	running.mu.Unlock()
+	r.mu.Unlock()
+
+	var lifecycleErr error
+	if recorder != nil {
+		if err := recorder.RecordAgentLifecycle(
+			context.Background(),
+			lifecycle,
+		); err != nil {
+			lifecycleErr = fmt.Errorf(
+				"agent_runner: publish backgrounded lifecycle: %w",
+				err,
+			)
+		}
+	}
+
+	var (
+		cancel       context.CancelFunc
+		parentResult *agentForegroundWaitOutcome
+	)
+	running.mu.Lock()
+	if lifecycleErr != nil {
+		switch {
+		case wait.pending != nil:
+			wait.state = agentForegroundWaitSettled
+			parentResult = wait.pending
+			wait.pending = nil
+		case wait.parentCancelPending:
+			wait.state = agentForegroundWaitParentCanceled
+			cancel = running.cancel
+		default:
+			wait.state = agentForegroundWaitActive
+		}
+	} else {
+		wait.state = agentForegroundWaitBackgrounded
+		wait.parentCancelPending = false
+		wait.parentErr = nil
+		wait.pending = nil
+		parentResult = &agentForegroundWaitOutcome{
+			result: &AgentExecResult{
+				Outcome:    result.Outcome,
+				AgentID:    result.AgentID,
+				SessionID:  result.SessionID,
+				ThreadID:   result.ThreadID,
+				Generation: result.Generation,
+			},
+		}
+	}
+	running.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if parentResult != nil {
+		wait.done <- *parentResult
+	}
+	if lifecycleErr != nil {
+		return AgentDetachResult{}, lifecycleErr
+	}
+	return result, nil
+}
+
+func (r *AgentRunner) cancelForegroundWait(
+	running *RunningAgent,
+	generation int64,
+	parentErr error,
+) {
+	if running == nil {
+		return
+	}
+	running.mu.Lock()
+	wait := running.foregroundWait
+	if running.runGeneration != generation ||
+		wait == nil ||
+		wait.generation != generation ||
+		running.Status != "running" {
+		running.mu.Unlock()
+		return
+	}
+	if wait.state == agentForegroundWaitDetaching {
+		wait.parentCancelPending = true
+		wait.parentErr = parentErr
+		running.mu.Unlock()
+		return
+	}
+	if wait.state != agentForegroundWaitActive {
+		running.mu.Unlock()
+		return
+	}
+	wait.state = agentForegroundWaitParentCanceled
+	wait.parentErr = parentErr
+	cancel := running.cancel
+	running.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (r *AgentRunner) settleForegroundWait(
+	running *RunningAgent,
+	generation int64,
+	result *AgentExecResult,
+	err error,
+) {
+	if running == nil {
+		return
+	}
+	running.mu.Lock()
+	defer running.mu.Unlock()
+	wait := running.foregroundWait
+	if running.runGeneration != generation ||
+		wait == nil ||
+		wait.generation != generation {
+		return
+	}
+	if result != nil {
+		result.Outcome = AgentExecOutcomeCompleted
+		result.AgentID = running.ID
+		result.SessionID = running.SessionID
+		result.ThreadID = running.ThreadID
+		result.Generation = generation
+	}
+	if wait.state == agentForegroundWaitParentCanceled &&
+		wait.parentErr != nil &&
+		errors.Is(err, context.Canceled) {
+		err = fmt.Errorf(
+			"agent_runner: sub-agent execution failed: %w",
+			wait.parentErr,
+		)
+	}
+	switch wait.state {
+	case agentForegroundWaitActive, agentForegroundWaitParentCanceled:
+	case agentForegroundWaitDetaching:
+		wait.pending = &agentForegroundWaitOutcome{
+			result: result,
+			err:    err,
+		}
+		return
+	default:
+		return
+	}
+	wait.state = agentForegroundWaitSettled
+	wait.done <- agentForegroundWaitOutcome{result: result, err: err}
 }
 
 func (r *AgentRunner) finishAgentLaunchReservation(agentID string) {
@@ -1480,6 +1880,14 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	recoveryExecutorGeneration := r.executorGeneration
 	r.mu.RUnlock()
 	agent.mu.Lock()
+	if wait := agent.foregroundWait; wait != nil &&
+		wait.state == agentForegroundWaitDetaching {
+		agent.mu.Unlock()
+		return "", "", fmt.Errorf(
+			"agent_runner: agent %q detach is still in progress",
+			recipient,
+		)
+	}
 	needsWorktreeRecovery := isTerminalAgentStatus(agent.Status) &&
 		strings.TrimSpace(agent.Options.Isolation) == "worktree"
 	recoveryInput := agentWorktreeRecoveryInputFromAgent(agent)
@@ -1508,6 +1916,15 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	}
 	status := agent.Status
 	agentID := agent.ID
+	if wait := agent.foregroundWait; wait != nil &&
+		wait.state == agentForegroundWaitDetaching {
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		return "", "", fmt.Errorf(
+			"agent_runner: agent %q detach is still in progress",
+			recipient,
+		)
+	}
 	msg = normalizeAgentMessagePayload(msg, agentID)
 	if registered, ok := r.activeAgents[agentID]; !ok || registered == agent {
 		r.activeAgents[agentID] = agent
@@ -2088,8 +2505,13 @@ func (r *AgentRunner) Cleanup(maxAge time.Duration) {
 		agent.mu.Lock()
 		status := agent.Status
 		completedAt := agent.CompletedAt
+		detaching := agent.foregroundWait != nil &&
+			agent.foregroundWait.state == agentForegroundWaitDetaching
 		agent.mu.Unlock()
 
+		if detaching {
+			continue
+		}
 		if status == "completed" || status == "failed" || status == "errored" || status == "aborted" {
 			if !completedAt.IsZero() && now.Sub(completedAt) > maxAge {
 				r.evictedAgents[id] = agent.Name

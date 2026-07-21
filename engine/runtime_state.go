@@ -292,6 +292,7 @@ type runtimeThreadState struct {
 // RuntimeStateStore folds ordered QueryEvents into bounded thread and Agent
 // snapshots. Apply and Replay reject malformed identity or state transitions.
 type RuntimeStateStore struct {
+	admissionMu    sync.Mutex
 	mu             sync.RWMutex
 	limits         RuntimeStoreLimits
 	revision       uint64
@@ -351,6 +352,41 @@ func (s *RuntimeStateStore) Apply(evt QueryEvent) error {
 	if s == nil {
 		return fmt.Errorf("runtime state: nil store")
 	}
+	s.admissionMu.Lock()
+	defer s.admissionMu.Unlock()
+	return s.apply(evt)
+}
+
+// applyNextAgentLifecycle assigns a sequence and active-turn identity inside
+// the same admission boundary used by live Graph events. This is reserved for
+// externally requested process transitions that cannot borrow the child
+// QueryEngine's per-turn sequencer.
+func (s *RuntimeStateStore) applyNextAgentLifecycle(evt QueryEvent) error {
+	if s == nil {
+		return fmt.Errorf("runtime state: nil store")
+	}
+	if !isRuntimeAgentLifecycleEvent(evt) {
+		return fmt.Errorf("runtime state: expected Agent lifecycle event")
+	}
+	s.admissionMu.Lock()
+	defer s.admissionMu.Unlock()
+
+	s.mu.RLock()
+	thread := s.threads[evt.ThreadID]
+	if thread == nil {
+		evt.Sequence = 1
+	} else {
+		evt.Sequence = thread.LastSequence + 1
+		if isRuntimeAgentBackgroundedTransition(evt) &&
+			thread.ActiveTurnID != "" {
+			evt.TurnID = thread.ActiveTurnID
+		}
+	}
+	s.mu.RUnlock()
+	return s.apply(evt)
+}
+
+func (s *RuntimeStateStore) apply(evt QueryEvent) error {
 	if err := validateRuntimeEventEnvelope(evt); err != nil {
 		return err
 	}
@@ -406,6 +442,11 @@ func (s *RuntimeStateStore) Apply(evt QueryEvent) error {
 			thread.Status = RuntimeThreadCompleted
 			thread.CompletedAt = evt.Timestamp
 		}
+	} else if isRuntimeAgentBackgroundedTransition(evt) {
+		// Foreground detachment releases only the parent wait. It must not
+		// seize, clear, or complete the child turn that continues to run.
+		thread.Status = RuntimeThreadRunning
+		thread.CompletedAt = time.Time{}
 	} else if evt.Type == EventHookResponse && thread != nil {
 		// Background hook completion belongs to its launching turn but must not
 		// reopen a thread that has already reached a terminal state.
@@ -1245,6 +1286,9 @@ func runtimeEventToolIdentity(evt QueryEvent) (string, string) {
 func runtimeEventSummary(evt QueryEvent) string {
 	switch {
 	case evt.AgentLifecycle != nil:
+		if evt.AgentLifecycle.Phase == "backgrounded" {
+			return "backgrounded"
+		}
 		return firstNonEmptyString(evt.AgentLifecycle.Error, evt.AgentLifecycle.Description, evt.AgentLifecycle.Task, evt.AgentLifecycle.Phase)
 	case evt.PermissionRequest != nil:
 		return evt.PermissionRequest.Message
@@ -1728,13 +1772,18 @@ func isRuntimeAgentLaunchBoundary(evt QueryEvent) bool {
 	switch strings.TrimSpace(evt.AgentLifecycle.Phase) {
 	case "launched", "resumed", "launch_failed":
 		return true
-	case "paused", "resumed_control":
+	case "paused", "resumed_control", "backgrounded":
 		return false
 	default:
 		// Backward compatibility for launch records written before Phase became
 		// mandatory in the runtime contract.
 		return strings.HasPrefix(evt.TurnID, "agent-launch:")
 	}
+}
+
+func isRuntimeAgentBackgroundedTransition(evt QueryEvent) bool {
+	return isRuntimeAgentLifecycleEvent(evt) &&
+		strings.TrimSpace(evt.AgentLifecycle.Phase) == "backgrounded"
 }
 
 func isRuntimeTerminalAgentStatus(status string) bool {
