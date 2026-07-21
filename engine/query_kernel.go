@@ -1,13 +1,15 @@
 package engine
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 type fixtureQueryKernelContextKey struct{}
 
 type queryKernelKind string
 
 const (
-	queryKernelLegacy       queryKernelKind = "legacy"
 	queryKernelProjectGraph queryKernelKind = "project_graph"
 )
 
@@ -19,31 +21,41 @@ type queryKernelRequest struct {
 	yield                func(QueryEvent)
 }
 
-// queryKernel is the internal compatibility boundary for one query-loop owner.
-// Direct Query remains Legacy; QueryEngine may bind one session-pinned kernel.
+// queryKernel is the internal boundary for the single ProjectGraph execution
+// owner. Session metadata may retain retired kernel identities for fail-closed
+// compatibility diagnostics, but those identities never select an executor.
 type queryKernel interface {
 	kind() queryKernelKind
 	run(context.Context, queryKernelRequest) Terminal
 }
 
-type legacyQueryKernel struct{}
-
-func (legacyQueryKernel) kind() queryKernelKind {
-	return queryKernelLegacy
+type unavailableProjectGraphQueryKernel struct {
+	err error
 }
 
-func (legacyQueryKernel) run(ctx context.Context, request queryKernelRequest) Terminal {
-	return queryLoop(
-		ctx,
-		request.params,
-		request.deps,
-		request.consumedCommandUUIDs,
-		request.yield,
-	)
+func (unavailableProjectGraphQueryKernel) kind() queryKernelKind {
+	return queryKernelProjectGraph
+}
+
+func (kernel unavailableProjectGraphQueryKernel) run(
+	_ context.Context,
+	_ queryKernelRequest,
+) Terminal {
+	return Terminal{
+		Reason: TerminalModelError,
+		Err: fmt.Errorf(
+			"engine: compile production project graph query kernel: %w",
+			kernel.err,
+		),
+	}
 }
 
 func productionQueryKernel() queryKernel {
-	return legacyQueryKernel{}
+	kernel, err := productionProjectGraphQueryKernel()
+	if err != nil {
+		return unavailableProjectGraphQueryKernel{err: err}
+	}
+	return kernel
 }
 
 // withFixtureQueryKernel is package-private deterministic test plumbing. It

@@ -295,14 +295,12 @@ func TestP172SameProcessExactLiveApprovalIsReprojectedWithoutDuplication(
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, recorder, &session.SessionMetadataFull{
 		SessionID: "selected", ThreadID: "selected", CWD: cwd,
 		PermissionMode: string(permission.ModePlan), PlanState: record,
 		PendingRequestIDs: []string{"exit-live"},
 		CreatedAt:         now, UpdatedAt: now, MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -405,14 +403,12 @@ func TestP172CrossProjectResumeCancelsLiveApprovalAndColdNormalizes(
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, recorder, &session.SessionMetadataFull{
 		SessionID: "selected", ThreadID: "selected", CWD: restoredCWD,
 		PermissionMode: string(permission.ModePlan), PlanState: record,
 		PendingRequestIDs: []string{"exit-cross-project"},
 		CreatedAt:         now, UpdatedAt: now, MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -753,7 +749,7 @@ func TestP172CompactionAfterResumeReinjectsPersistedExactPlanPath(t *testing.T) 
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, recorder, &session.SessionMetadataFull{
 		SessionID: "selected", ThreadID: "selected", CWD: cwd,
 		PermissionMode: string(permission.ModePlan),
 		PlanState: &session.PersistedPlanState{
@@ -763,9 +759,7 @@ func TestP172CompactionAfterResumeReinjectsPersistedExactPlanPath(t *testing.T) 
 		},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 		MessageCount: 4,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -818,13 +812,11 @@ func writeP172Session(
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, recorder, &session.SessionMetadataFull{
 		SessionID: sessionID, ThreadID: sessionID, CWD: cwd,
 		PermissionMode: mode, PlanState: planState,
 		CreatedAt: now, UpdatedAt: now, MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 	}

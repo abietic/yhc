@@ -329,6 +329,21 @@ func (s *SessionService) CreateFork(
 	if sourceMetadata == nil {
 		sourceMetadata = session.ReadSessionMetadataFull(loaded)
 	}
+	var sourceKernelMetadata session.SessionMetadata
+	if sourceMetadata != nil {
+		sourceKernelMetadata.QueryKernelVersion = sourceMetadata.QueryKernelVersion
+		sourceKernelMetadata.QueryKernelCanaryStage = sourceMetadata.QueryKernelCanaryStage
+		sourceKernelMetadata.QueryKernelIncompatibility = sourceMetadata.QueryKernelIncompatibility
+	}
+	sourceKernelSelection := resumedSessionQueryKernelSelection(
+		sourceKernelMetadata,
+	)
+	if sourceKernelSelection.err != nil {
+		return nil, fmt.Errorf(
+			"fork session with invalid query kernel selection: %w",
+			sourceKernelSelection.err,
+		)
+	}
 	sourceDir := source.TranscriptDir
 	if sourceDir == "" {
 		sourceDir = filepath.Dir(source.TranscriptPath)

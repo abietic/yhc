@@ -20,7 +20,7 @@ func (*projectGraphQueryKernel) kind() queryKernelKind {
 }
 
 // newProjectGraphQueryKernel compiles the project-owned Compose Graph over the
-// same canonical lifecycle boundaries as queryLoop. The returned Runnable is
+// project-owned canonical lifecycle boundaries. The returned Runnable is
 // stateless across invocations; every live owner remains in invocation context.
 func newProjectGraphQueryKernel(
 	ctx context.Context,

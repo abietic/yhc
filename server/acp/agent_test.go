@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -366,10 +365,6 @@ func TestACP_AllowAlwaysPersistsRuleThroughEngineCoordinator(t *testing.T) {
 }
 
 func TestP138ACPDrivesProjectGraphPermissionResume(t *testing.T) {
-	t.Setenv(
-		"EINO_AGENT_INTERNAL_PROJECT_GRAPH_CANARY",
-		"local_tools",
-	)
 	root := t.TempDir()
 	outputPath := filepath.Join(root, "graph-acp.txt")
 	model := &mockChatModel{responses: []*schema.Message{
@@ -420,7 +415,19 @@ func TestP138ACPDrivesProjectGraphPermissionResume(t *testing.T) {
 	}
 	content, err := os.ReadFile(outputPath)
 	if err != nil {
-		t.Fatal(err)
+		agent.mu.Lock()
+		active := agent.sessions[session.SessionId]
+		agent.mu.Unlock()
+		var messages []*schema.Message
+		if active != nil && active.Engine != nil {
+			messages = active.Engine.GetMessages()
+		}
+		messageData, _ := json.Marshal(messages)
+		t.Fatalf(
+			"read Graph-owned output: %v; messages=%s",
+			err,
+			messageData,
+		)
 	}
 	if string(content) != "written once" {
 		t.Fatalf("written content = %q", content)
@@ -442,7 +449,9 @@ func TestP138ACPDrivesProjectGraphPermissionResume(t *testing.T) {
 	}
 }
 
-func TestACP_AllowAlwaysCoalescesConcurrentMatchingPermissionRequests(t *testing.T) {
+func TestACP_ProjectGraphSerializesMatchingAllowAlwaysDecisions(
+	t *testing.T,
+) {
 	external := t.TempDir()
 	firstPath := filepath.Join(external, "first.txt")
 	secondPath := filepath.Join(external, "second.txt")
@@ -464,31 +473,18 @@ func TestACP_AllowAlwaysCoalescesConcurrentMatchingPermissionRequests(t *testing
 	}}
 	conn, client, agent := setupTestACPWithAgent(t, model)
 	agent.config.YoloMode = false
-	followerEntered := make(chan struct{})
 	client.mu.Lock()
 	client.permissionHandler = func(ctx context.Context, request acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
-		switch request.ToolCall.ToolCallId {
-		case "call-follower":
-			close(followerEntered)
-			<-ctx.Done()
-			return acpsdk.RequestPermissionResponse{}, ctx.Err()
-		case "call-source":
-			select {
-			case <-followerEntered:
-			case <-ctx.Done():
-				return acpsdk.RequestPermissionResponse{}, ctx.Err()
+		for _, option := range request.Options {
+			if option.OptionId == "allow_always" {
+				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.RequestPermissionOutcome{
+					Selected: &acpsdk.RequestPermissionOutcomeSelected{OptionId: option.OptionId},
+				}}, nil
 			}
-			for _, option := range request.Options {
-				if option.OptionId == "allow_always" {
-					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.RequestPermissionOutcome{
-						Selected: &acpsdk.RequestPermissionOutcomeSelected{OptionId: option.OptionId},
-					}}, nil
-				}
-			}
-			return acpsdk.RequestPermissionResponse{}, fmt.Errorf("allow_always option missing")
-		default:
-			return acpsdk.RequestPermissionResponse{}, fmt.Errorf("unexpected permission call %s", request.ToolCall.ToolCallId)
 		}
+		return acpsdk.RequestPermissionResponse{}, fmt.Errorf(
+			"allow_always option missing",
+		)
 	}
 	client.mu.Unlock()
 
@@ -512,8 +508,10 @@ func TestACP_AllowAlwaysCoalescesConcurrentMatchingPermissionRequests(t *testing
 	client.mu.Lock()
 	callIDs := append([]acpsdk.ToolCallId(nil), client.permissionRequestCallIDs...)
 	client.mu.Unlock()
-	slices.Sort(callIDs)
-	if !reflect.DeepEqual(callIDs, []acpsdk.ToolCallId{"call-follower", "call-source"}) {
+	if !reflect.DeepEqual(
+		callIDs,
+		[]acpsdk.ToolCallId{"call-source", "call-follower"},
+	) {
 		t.Fatalf("permission calls = %#v", callIDs)
 	}
 	settings, err := os.ReadFile(filepath.Join(root, ".claude", "settings.local.json"))

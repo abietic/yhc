@@ -223,8 +223,8 @@ func TestP135c3ProjectGraphQueryRuntimeIsolatesConcurrentInvocations(
 			}
 		}
 	}
-	if got := productionQueryKernel().kind(); got != queryKernelLegacy {
-		t.Fatalf("production kernel = %q, want %q", got, queryKernelLegacy)
+	if got := productionQueryKernel().kind(); got != queryKernelProjectGraph {
+		t.Fatalf("production kernel = %q, want %q", got, queryKernelProjectGraph)
 	}
 }
 
@@ -286,28 +286,18 @@ func TestP135c3ProjectGraphDoesNotAddAUserVisibleTurnLimit(t *testing.T) {
 		return terminal, model.callCount, toolCalls.Load()
 	}
 
-	legacyTerminal, legacyModelCalls, legacyToolCalls := run(
-		"legacy",
-		legacyQueryKernel{},
-	)
 	graphTerminal, graphModelCalls, graphToolCalls := run("graph", kernel)
-	if graphTerminal.Reason != legacyTerminal.Reason ||
-		graphTerminal.Err != nil ||
-		legacyTerminal.Err != nil {
+	if graphTerminal.Reason != TerminalCompleted ||
+		graphTerminal.Err != nil {
 		t.Fatalf(
-			"terminal mismatch: legacy=%#v graph=%#v",
-			legacyTerminal,
+			"graph terminal = %#v, want end_turn",
 			graphTerminal,
 		)
 	}
-	if graphModelCalls != legacyModelCalls ||
-		graphToolCalls != legacyToolCalls ||
-		graphModelCalls != toolRounds+1 ||
+	if graphModelCalls != toolRounds+1 ||
 		graphToolCalls != toolRounds {
 		t.Fatalf(
-			"long-run counts: legacy=model:%d tool:%d graph=model:%d tool:%d",
-			legacyModelCalls,
-			legacyToolCalls,
+			"long-run counts: graph=model:%d tool:%d",
 			graphModelCalls,
 			graphToolCalls,
 		)

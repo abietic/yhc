@@ -188,6 +188,11 @@ func TestSessionServiceCreateForkCommitsOneRestartableChild(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
+	writeProjectGraphRootTestMetadata(t, source, &session.SessionMetadataFull{
+		SessionID: sourceID,
+		ThreadID:  "source-thread",
+		AgentID:   "source-agent",
+	})
 	sourceBefore, err := os.ReadFile(source.Path())
 	if err != nil {
 		t.Fatal(err)
@@ -281,6 +286,122 @@ func TestSessionServiceCreateForkCommitsOneRestartableChild(t *testing.T) {
 	})
 	if err != nil || len(resumed.Messages) != len(messages) {
 		t.Fatalf("restart fork = %#v, err=%v", resumed, err)
+	}
+}
+
+func TestP1310SessionServiceRejectsUnsupportedSelectedForkBeforePersistence(
+	t *testing.T,
+) {
+	tests := []struct {
+		name     string
+		metadata *session.SessionMetadataFull
+	}{
+		{name: "unpinned"},
+		{
+			name: "retired legacy",
+			metadata: &session.SessionMetadataFull{
+				QueryKernelVersion: queryKernelVersionLegacy,
+			},
+		},
+		{
+			name: "unknown version",
+			metadata: &session.SessionMetadataFull{
+				QueryKernelVersion:     "project_graph/v2",
+				QueryKernelCanaryStage: string(queryKernelCanaryFull),
+			},
+		},
+		{
+			name: "invalid stage",
+			metadata: &session.SessionMetadataFull{
+				QueryKernelVersion:     queryKernelVersionProjectGraph,
+				QueryKernelCanaryStage: "future-stage",
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			transcriptDir := filepath.Join(root, "transcripts")
+			writeServiceSession(t, transcriptDir, "current", "current")
+
+			sourceID := "selected-source"
+			source := transcript.NewRecorder(sourceID, transcriptDir)
+			if err := source.RecordMessages([]*schema.Message{
+				{Role: schema.User, Content: "question"},
+				{Role: schema.Assistant, Content: "answer"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if test.metadata != nil {
+				test.metadata.SessionID = sourceID
+				test.metadata.ThreadID = sourceID
+				if err := session.WriteSessionMetadata(
+					source,
+					test.metadata,
+				); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := source.Close(); err != nil {
+				t.Fatal(err)
+			}
+			sourceBefore, err := os.ReadFile(source.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			filesBefore, err := filepath.Glob(
+				filepath.Join(transcriptDir, "*.jsonl"),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			eng := NewQueryEngine(QueryEngineConfig{
+				SessionID:     "current",
+				CWD:           root,
+				TranscriptDir: transcriptDir,
+			})
+			t.Cleanup(eng.Close)
+			_, err = eng.SessionService().CreateFork(
+				t.Context(),
+				SessionForkRequest{
+					Source: &session.SessionInfo{
+						SessionID:      sourceID,
+						CWD:            root,
+						TranscriptDir:  transcriptDir,
+						TranscriptPath: source.Path(),
+					},
+					OperationID: "rejected-selected-source",
+				},
+			)
+			if err == nil ||
+				!strings.Contains(err.Error(), "query kernel") {
+				t.Fatalf("selected source error = %v", err)
+			}
+
+			sourceAfter, err := os.ReadFile(source.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(sourceAfter) != string(sourceBefore) {
+				t.Fatal("rejected selected fork mutated its source transcript")
+			}
+			filesAfter, err := filepath.Glob(
+				filepath.Join(transcriptDir, "*.jsonl"),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(filesAfter, "\x00") !=
+				strings.Join(filesBefore, "\x00") {
+				t.Fatalf(
+					"rejected selected fork created transcript: before=%#v after=%#v",
+					filesBefore,
+					filesAfter,
+				)
+			}
+		})
 	}
 }
 
@@ -556,6 +677,18 @@ func writeServiceSession(t *testing.T, dir, id, prompt string) {
 		[]*schema.Message{
 			{Role: schema.User, Content: prompt},
 			{Role: schema.Assistant, Content: "answer"},
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WriteSessionMetadata(
+		recorder,
+		&session.SessionMetadataFull{
+			SessionID:              id,
+			ThreadID:               id,
+			QueryKernelVersion:     queryKernelVersionProjectGraph,
+			QueryKernelCanaryStage: string(queryKernelCanaryFull),
+			CreatedAt:              time.Now().UTC(),
 		},
 	); err != nil {
 		t.Fatal(err)

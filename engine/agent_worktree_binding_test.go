@@ -49,7 +49,6 @@ func (m *p181WorktreeModel) Stream(
 }
 
 func TestP181AgentUsesEngineWorktreeServiceAndParentCWD(t *testing.T) {
-	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
 	root := t.TempDir()
 	runEngineWorktreeGit(t, root, "init", "-b", "master")
 	runEngineWorktreeGit(t, root, "config", "user.email", "test@example.com")

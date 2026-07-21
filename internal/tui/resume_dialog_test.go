@@ -336,6 +336,127 @@ func TestResumePickerForkFailureKeepsSourceAndPickerActive(t *testing.T) {
 	}
 }
 
+func TestP1310ResumePickerRejectsUnsupportedSessionWithoutRemapOrRewrite(
+	t *testing.T,
+) {
+	tests := []struct {
+		name     string
+		metadata *session.SessionMetadataFull
+	}{
+		{name: "unpinned"},
+		{
+			name: "retired legacy",
+			metadata: &session.SessionMetadataFull{
+				QueryKernelVersion: "legacy/v1",
+			},
+		},
+		{
+			name: "unknown version",
+			metadata: &session.SessionMetadataFull{
+				QueryKernelVersion:     "project_graph/v2",
+				QueryKernelCanaryStage: "full",
+			},
+		},
+		{
+			name: "invalid stage",
+			metadata: &session.SessionMetadataFull{
+				QueryKernelVersion:     "project_graph/v1",
+				QueryKernelCanaryStage: "future-stage",
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			transcriptDir := filepath.Join(dir, "transcripts")
+			const sourceSessionID = "unsupported-tui-session"
+			recorder := transcript.NewRecorder(sourceSessionID, transcriptDir)
+			if err := recorder.Replace([]*schema.Message{
+				{Role: schema.User, Content: "old prompt"},
+				{Role: schema.Assistant, Content: "old answer"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if test.metadata != nil {
+				now := time.Now().UTC()
+				test.metadata.SessionID = sourceSessionID
+				test.metadata.ThreadID = sourceSessionID
+				test.metadata.CWD = dir
+				test.metadata.CreatedAt = now
+				test.metadata.UpdatedAt = now
+				if err := session.WriteSessionMetadata(
+					recorder,
+					test.metadata,
+				); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := recorder.Close(); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(recorder.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+				SessionID:     "current",
+				TranscriptDir: transcriptDir,
+				CWD:           dir,
+			})
+			t.Cleanup(eng.Close)
+			app := New(Config{Engine: eng})
+			app.Update(app.openResumeSelector()().(resumeSessionsLoadedMsg))
+			if len(app.resume.filtered) != 1 ||
+				app.resume.filtered[0].SessionID != sourceSessionID {
+				t.Fatalf(
+					"resume rows = %#v, want unsupported source",
+					app.resume.filtered,
+				)
+			}
+
+			action := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+			if action == nil {
+				t.Fatal("unsupported session selection did not return an action")
+			}
+			finished, ok := action().(resumeSessionActionFinishedMsg)
+			if !ok {
+				t.Fatal("unsupported session selection returned unexpected message")
+			}
+			if finished.err == nil ||
+				!strings.Contains(finished.err.Error(), "query kernel") {
+				t.Fatalf("resume error = %v", finished.err)
+			}
+			if eng.SessionID() != "current" {
+				t.Fatalf(
+					"rejected resume activated session %q",
+					eng.SessionID(),
+				)
+			}
+			after, err := os.ReadFile(recorder.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(after) != string(before) {
+				t.Fatal("rejected resume rewrote source transcript")
+			}
+
+			app.Update(finished)
+			if !app.hasDialog(StateResume) ||
+				!app.resume.visible ||
+				app.resume.err == "" {
+				t.Fatalf(
+					"rejected resume did not keep picker active: dialog=%v visible=%v err=%q",
+					app.hasDialog(StateResume),
+					app.resume.visible,
+					app.resume.err,
+				)
+			}
+		})
+	}
+}
+
 func writePickerSession(t *testing.T, dir, id, prompt string, modified time.Time) {
 	t.Helper()
 	recorder := transcript.NewRecorder(id, dir)
@@ -346,6 +467,12 @@ func writePickerSession(t *testing.T, dir, id, prompt string, modified time.Time
 		t.Fatal(err)
 		return
 	}
+	writeTUIProjectGraphRootMetadata(t, recorder, &session.SessionMetadataFull{
+		SessionID: id,
+		ThreadID:  id,
+		CreatedAt: modified,
+		UpdatedAt: modified,
+	})
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 		return
@@ -353,5 +480,18 @@ func writePickerSession(t *testing.T, dir, id, prompt string, modified time.Time
 	if err := os.Chtimes(recorder.Path(), modified, modified); err != nil {
 		t.Fatal(err)
 		return
+	}
+}
+
+func writeTUIProjectGraphRootMetadata(
+	t *testing.T,
+	recorder *transcript.Recorder,
+	metadata *session.SessionMetadataFull,
+) {
+	t.Helper()
+	metadata.QueryKernelVersion = "project_graph/v1"
+	metadata.QueryKernelCanaryStage = "full"
+	if err := session.WriteSessionMetadata(recorder, metadata); err != nil {
+		t.Fatal(err)
 	}
 }

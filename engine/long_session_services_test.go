@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -83,6 +84,18 @@ func TestResumeRebindsLongSessionServicesToSelectedStorage(t *testing.T) {
 	selectedDir := filepath.Join(t.TempDir(), "selected")
 	recorder := transcript.NewRecorder("selected-session", selectedDir)
 	if err := recorder.Record([]*schema.Message{{Role: schema.User, Content: "resume me"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WriteSessionMetadata(
+		recorder,
+		&session.SessionMetadataFull{
+			SessionID:              "selected-session",
+			ThreadID:               "selected-session",
+			QueryKernelVersion:     queryKernelVersionProjectGraph,
+			QueryKernelCanaryStage: string(queryKernelCanaryFull),
+			CreatedAt:              time.Now().UTC(),
+		},
+	); err != nil {
 		t.Fatal(err)
 	}
 	_ = recorder.Close()

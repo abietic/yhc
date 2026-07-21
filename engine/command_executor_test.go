@@ -345,6 +345,18 @@ func TestCommandExecutorForkCreatesAndSwitchesOnce(t *testing.T) {
 	if err := recorder.ReplaceWithReplacements(messages, nil); err != nil {
 		t.Fatal(err)
 	}
+	if err := session.WriteSessionMetadata(
+		recorder,
+		&session.SessionMetadataFull{
+			SessionID:              sourceID,
+			ThreadID:               sourceID,
+			QueryKernelVersion:     queryKernelVersionProjectGraph,
+			QueryKernelCanaryStage: string(queryKernelCanaryFull),
+			CreatedAt:              time.Now().UTC(),
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -638,6 +650,18 @@ func TestCommandExecutorNewCreatesDurableEmptyIdentityWithoutErasingSource(t *te
 	); err != nil {
 		t.Fatal(err)
 	}
+	if err := session.WriteSessionMetadata(
+		sourceRecorder,
+		&session.SessionMetadataFull{
+			SessionID:              sourceID,
+			ThreadID:               sourceID,
+			QueryKernelVersion:     queryKernelVersionProjectGraph,
+			QueryKernelCanaryStage: string(queryKernelCanaryFull),
+			CreatedAt:              time.Now().UTC(),
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
 	eng := NewQueryEngine(QueryEngineConfig{
 		SessionID:         sourceID,
 		CWD:               root,
@@ -646,10 +670,10 @@ func TestCommandExecutorNewCreatesDurableEmptyIdentityWithoutErasingSource(t *te
 		CommandEntrypoint: commands.EntrypointPlain,
 	})
 	t.Cleanup(eng.Close)
-	if eng.queryKernelSelection.kernel.kind() != queryKernelLegacy {
+	if eng.queryKernelSelection.kernel == nil ||
+		eng.queryKernelSelection.kernel.kind() != queryKernelProjectGraph {
 		t.Fatalf("source session kernel = %#v", eng.queryKernelSelection)
 	}
-	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryNoTools))
 
 	events := drainRuntimeEvents(t, eng, "/new")
 	result := commandResultFromEvents(t, events)
@@ -695,7 +719,7 @@ func TestCommandExecutorNewCreatesDurableEmptyIdentityWithoutErasingSource(t *te
 	newMetadata := session.ReadSessionMetadataFull(newLoaded)
 	if newMetadata == nil ||
 		newMetadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
-		newMetadata.QueryKernelCanaryStage != string(queryKernelCanaryNoTools) {
+		newMetadata.QueryKernelCanaryStage != string(queryKernelCanaryFull) {
 		t.Fatalf("new session query kernel metadata = %#v", newMetadata)
 	}
 	resumed, err := session.ResumeSession(context.Background(), session.ResumeOptions{
@@ -972,6 +996,18 @@ func TestCommandExecutorResumeReplacesSessionLocalStateWithDurableTargetState(t 
 				Path:    "/target.go",
 				WasRead: true,
 			},
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WriteSessionMetadata(
+		targetRecorder,
+		&session.SessionMetadataFull{
+			SessionID:              targetID,
+			ThreadID:               targetID,
+			QueryKernelVersion:     queryKernelVersionProjectGraph,
+			QueryKernelCanaryStage: string(queryKernelCanaryFull),
+			CreatedAt:              time.Now().UTC(),
 		},
 	); err != nil {
 		t.Fatal(err)

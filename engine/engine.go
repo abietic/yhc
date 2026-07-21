@@ -315,9 +315,15 @@ func newQueryEngineWithOptions(
 		sessionStartedAt:            clock().UTC(),
 		sessionGitBranch:            detectSessionGitBranch(config.CWD),
 		sessionStatus:               "idle",
-		queryKernelSelection:        legacySessionQueryKernelSelection(queryKernelCanaryOff, "canary_disabled"),
-		asyncHookEvents:             make(chan QueryEvent, 64),
-		asyncHookDone:               make(chan struct{}),
+		queryKernelSelection: sessionQueryKernelSelection{
+			version:     queryKernelVersionProjectGraph,
+			canaryStage: queryKernelCanaryFull,
+			err: fmt.Errorf(
+				"session project Graph query kernel selection is not initialized",
+			),
+		},
+		asyncHookEvents: make(chan QueryEvent, 64),
+		asyncHookDone:   make(chan struct{}),
 	}
 	eng.sessionService = &SessionService{engine: eng}
 	eng.worktreeLifecycle = eng.newWorktreeLifecycleService(
@@ -1145,6 +1151,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 
 		if transcriptPersistenceErr == nil &&
 			turnKernel.kind() == queryKernelProjectGraph &&
+			e.projectGraphCheckpoint != nil &&
 			terminal.Reason != TerminalWaitingInput {
 			if checkpointErr := e.projectGraphCheckpoint.Delete(
 				context.WithoutCancel(queryCtx),
@@ -2117,11 +2124,15 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 	) == "ExitPlanMode"
 	graphHITL := projectGraphHITLProbeFromContext(ctx) != nil ||
 		projectGraphHITLExecutionFromContext(ctx) != nil
-	if graphHITL && e.config.PermissionPrompt == nil && inner != nil {
-		// CanUseTool is the legacy external decision owner when no structured
-		// PermissionPrompt is configured. It is not a second policy layer
-		// behind a persisted Graph decision, so Graph must call it live rather
-		// than converting or bypassing its result.
+	if graphHITL &&
+		e.config.PermissionPrompt == nil &&
+		inner != nil &&
+		!isPlanApproval {
+		// CanUseTool remains the external decision owner for ordinary tools when
+		// no structured PermissionPrompt is configured. It is not a second
+		// policy layer behind a persisted Graph decision, so Graph calls it live
+		// rather than converting or bypassing its result. ExitPlanMode is
+		// excluded because its revision-bound decision must stay structured.
 		return inner(ctx, toolName, input, toolCtx)
 	}
 	if e.config.PermissionPrompt == nil && !graphHITL {

@@ -76,8 +76,6 @@ func (e *p139aConcurrentAdmissionExecutor) ExecuteAgent(
 }
 
 func TestP139aForegroundChildUsesProjectGraphWithExistingOwners(t *testing.T) {
-	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
-
 	const (
 		parentSession = "foreground-parent-session"
 		parentThread  = "foreground-parent-thread"
@@ -297,8 +295,6 @@ func TestP139aForegroundChildUsesProjectGraphWithExistingOwners(t *testing.T) {
 }
 
 func TestP139aExistingForegroundPinRejectsParentLineageAndCWDDrift(t *testing.T) {
-	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
-
 	const (
 		childSession = "lineage-child-session"
 		childThread  = "lineage-child-thread"
@@ -412,8 +408,6 @@ func TestP139aExistingForegroundPinRejectsParentLineageAndCWDDrift(t *testing.T)
 }
 
 func TestP139aConcurrentForegroundAdmissionDoesNotClobberWinner(t *testing.T) {
-	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
-
 	const (
 		childSession = "concurrent-child-session"
 		childThread  = "concurrent-child-thread"
@@ -530,8 +524,6 @@ func TestP139aConcurrentForegroundAdmissionDoesNotClobberWinner(t *testing.T) {
 }
 
 func TestP139bBackgroundChildUsesProjectGraphAdmission(t *testing.T) {
-	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
-
 	cwd := t.TempDir()
 	outputDir := filepath.Join(t.TempDir(), "agent-output")
 	model := &canonicalScriptModel{}
@@ -607,8 +599,6 @@ func TestP139bBackgroundChildUsesProjectGraphAdmission(t *testing.T) {
 }
 
 func TestP139bBackgroundProjectGraphKeepsCoordinatorPermissionAndOneTerminal(t *testing.T) {
-	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
-
 	const (
 		childSession = "background-permission-session"
 		childThread  = "background-permission-thread"
@@ -744,15 +734,7 @@ func TestP139bBackgroundProjectGraphKeepsCoordinatorPermissionAndOneTerminal(t *
 }
 
 func TestP139bBackgroundContinuationPreservesExistingKernelPin(t *testing.T) {
-	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
-
-	runScenario := func(
-		t *testing.T,
-		initialForeground bool,
-		wantStage queryKernelCanaryStage,
-		wantVersion string,
-	) {
-		t.Helper()
+	t.Run("foreground pin", func(t *testing.T) {
 		cwd := t.TempDir()
 		outputDir := filepath.Join(t.TempDir(), "agent-output")
 		model := &canonicalScriptModel{}
@@ -774,36 +756,19 @@ func TestP139bBackgroundContinuationPreservesExistingKernelPin(t *testing.T) {
 			ParentAgentID:   "preserved-parent-agent",
 			ToolUseID:       "preserved-parent-tool",
 		}
-		if initialForeground {
-			if _, err := tools.RunAgent(context.Background(), runner, opts); err != nil {
-				t.Fatal(err)
-			}
-			_, disposition, err := runner.SendOrResumeAgentMessage(
-				opts.AgentID,
-				tools.MessagePayload{Content: "continue asynchronously"},
+		if _, err := tools.RunAgent(context.Background(), runner, opts); err != nil {
+			t.Fatal(err)
+		}
+		_, disposition, err := runner.SendOrResumeAgentMessage(
+			opts.AgentID,
+			tools.MessagePayload{Content: "continue asynchronously"},
+		)
+		if err != nil || disposition != "resumed" {
+			t.Fatalf(
+				"resume child: disposition=%q err=%v",
+				disposition,
+				err,
 			)
-			if err != nil || disposition != "resumed" {
-				t.Fatalf(
-					"resume child: disposition=%q err=%v",
-					disposition,
-					err,
-				)
-			}
-		} else {
-			// A direct pre-P13.9b execution creates the historical Legacy
-			// Session without an AgentRunner execution-mode admission.
-			opts.TranscriptDir = filepath.Join(outputDir, "transcripts")
-			if _, err := executor.ExecuteAgent(context.Background(), opts); err != nil {
-				t.Fatal(err)
-			}
-			opts.Task = "continue historical child asynchronously"
-			if _, err := tools.RunAgentBackground(
-				context.Background(),
-				runner,
-				opts,
-			); err != nil {
-				t.Fatalf("continue historical child: %v", err)
-			}
 		}
 		waitForAgentStatus(
 			t,
@@ -819,33 +784,93 @@ func TestP139bBackgroundContinuationPreservesExistingKernelPin(t *testing.T) {
 		)
 		metadata := session.ReadSessionMetadataFull(loaded)
 		if metadata == nil ||
-			metadata.QueryKernelVersion != wantVersion ||
-			metadata.QueryKernelCanaryStage != string(wantStage) {
+			metadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
+			metadata.QueryKernelCanaryStage !=
+				string(queryKernelCanaryForegroundChild) {
 			t.Fatalf("continued child kernel metadata = %#v", metadata)
 		}
-	}
-
-	t.Run("foreground pin", func(t *testing.T) {
-		runScenario(
-			t,
-			true,
-			queryKernelCanaryForegroundChild,
-			queryKernelVersionProjectGraph,
-		)
 	})
-	t.Run("historical legacy pin", func(t *testing.T) {
-		runScenario(
-			t,
-			false,
-			queryKernelCanaryOff,
-			queryKernelVersionLegacy,
+
+	t.Run("historical legacy pin fails admission", func(t *testing.T) {
+		cwd := t.TempDir()
+		outputDir := filepath.Join(t.TempDir(), "agent-output")
+		transcriptDir := filepath.Join(outputDir, "transcripts")
+		const (
+			sessionID = "legacy-preserved-session"
+			threadID  = "legacy-preserved-thread"
+			agentID   = "legacy-preserved-agent"
 		)
+		opts := tools.AgentExecOptions{
+			Task:            "must not continue",
+			SessionID:       sessionID,
+			ThreadID:        threadID,
+			AgentID:         agentID,
+			ParentSessionID: "legacy-parent-session",
+			ParentThreadID:  "legacy-parent-thread",
+			ParentAgentID:   "legacy-parent-agent",
+			ToolUseID:       "legacy-parent-tool",
+		}
+		recorder := transcript.NewRecorder(sessionID, transcriptDir)
+		if err := recorder.Replace([]*schema.Message{{
+			Role: schema.User, Content: "historical request",
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.WriteSessionMetadata(
+			recorder,
+			&session.SessionMetadataFull{
+				SessionID:              sessionID,
+				ThreadID:               threadID,
+				AgentID:                agentID,
+				ParentSessionID:        opts.ParentSessionID,
+				ParentThreadID:         opts.ParentThreadID,
+				ParentAgentID:          opts.ParentAgentID,
+				ParentToolUseID:        opts.ToolUseID,
+				CWD:                    cwd,
+				QueryKernelVersion:     queryKernelVersionLegacy,
+				QueryKernelCanaryStage: string(queryKernelCanaryOff),
+				CreatedAt:              time.Now().UTC(),
+			},
+		); err != nil {
+			t.Fatal(err)
+		}
+		if err := recorder.Close(); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(recorder.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		model := &canonicalScriptModel{}
+		executor := NewSubAgentExecutor(model, tools.NewRegistry(), cwd)
+		executor.MCPManager = tools.NewMCPToolManager()
+		executor.SkillRegistry = skills.NewSkillRegistry()
+		runner := tools.NewAgentRunner(1)
+		runner.SetOutputDir(outputDir)
+		runner.SetExecutor(executor)
+		executor.AgentRunner = runner
+		if _, err := tools.RunAgentBackground(
+			context.Background(),
+			runner,
+			opts,
+		); err == nil || !strings.Contains(err.Error(), "incompatible execution admission") {
+			t.Fatalf("legacy background admission error = %v", err)
+		}
+		if model.callCount != 0 {
+			t.Fatalf("model calls = %d, want zero", model.callCount)
+		}
+		after, err := os.ReadFile(recorder.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatal("rejected legacy background admission rewrote transcript")
+		}
 	})
 }
 
 func TestP139bBackgroundAdmissionRejectsUnattributedMessageOnlyTranscript(t *testing.T) {
-	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
-
 	const sessionID = "message-only-background-session"
 	cwd := t.TempDir()
 	outputDir := filepath.Join(t.TempDir(), "agent-output")
@@ -902,8 +927,6 @@ func TestP139bBackgroundAdmissionRejectsUnattributedMessageOnlyTranscript(t *tes
 }
 
 func TestP139aForegroundChildPinCommitsBeforeExecutorEntry(t *testing.T) {
-	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
-
 	const (
 		childSession = "admission-child-session"
 		childThread  = "admission-child-thread"
@@ -1036,8 +1059,6 @@ func TestP139aForegroundChildWithoutAgentIdentityFailsBeforeModel(t *testing.T) 
 }
 
 func TestP139aForegroundChildParentCancellationSettlesOneGeneration(t *testing.T) {
-	t.Setenv(projectGraphCanaryEnv, string(queryKernelCanaryOff))
-
 	const (
 		childAgent  = "cancel-child-agent"
 		childThread = "cancel-child-thread"

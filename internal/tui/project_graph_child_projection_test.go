@@ -368,13 +368,11 @@ func writeP139dParentSession(
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+	writeTUIProjectGraphRootMetadata(t, recorder, &session.SessionMetadataFull{
 		SessionID: sessionID, ThreadID: threadID, CWD: cwd,
 		AgentIDs:  append([]string(nil), agentIDs...),
 		CreatedAt: now, UpdatedAt: now, MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	if err := recorder.Close(); err != nil {
 		t.Fatal(err)
 	}

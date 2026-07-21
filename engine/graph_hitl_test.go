@@ -19,10 +19,12 @@ import (
 func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
 	registry := tools.NewRegistry()
 	var executions atomic.Int32
+	var executedInput atomic.Value
 	registry.Register(tools.ToolImpl{
 		Info: &schema.ToolInfo{Name: "CanaryWrite"},
-		ExecuteCtx: func(context.Context, string) (string, error) {
+		ExecuteCtx: func(_ context.Context, input string) (string, error) {
 			executions.Add(1)
+			executedInput.Store(input)
 			return "ok", nil
 		},
 	})
@@ -35,7 +37,7 @@ func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
 					Type: "function",
 					Function: schema.FunctionCall{
 						Name:      "CanaryWrite",
-						Arguments: `{}`,
+						Arguments: `{"path":"original"}`,
 					},
 				}},
 				ResponseMeta: &schema.ResponseMeta{
@@ -123,6 +125,12 @@ func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
 			second.resolved,
 			second.toolResult,
 		)
+	}
+	if input, _ := executedInput.Load().(string); !strings.Contains(
+		input,
+		`"path":"original"`,
+	) {
+		t.Fatalf("tool input after resume = %q", input)
 	}
 	if model.callCount != 2 {
 		t.Fatalf("model calls = %d, want 2", model.callCount)

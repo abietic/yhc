@@ -710,7 +710,8 @@ func TestP170ResumeRebuildsEngineOwnedPlanSnapshotFromPersistedMode(
 		"resumed-session",
 		"resume Plan",
 	)
-	if err := session.WriteSessionMetadata(
+	writeProjectGraphRootTestMetadata(
+		t,
 		recorder,
 		&session.SessionMetadataFull{
 			SessionID:      "resumed-session",
@@ -722,9 +723,7 @@ func TestP170ResumeRebuildsEngineOwnedPlanSnapshotFromPersistedMode(
 			UpdatedAt:      time.Now().UTC(),
 			MessageCount:   2,
 		},
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 
 	eng := NewQueryEngine(QueryEngineConfig{
 		SessionID:     "initial-session",

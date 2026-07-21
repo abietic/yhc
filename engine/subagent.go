@@ -390,11 +390,11 @@ func childExecutionAdmissionMatches(
 			metadata.QueryKernelCanaryStage == string(requestedStage)
 	}
 
-	// A background continuation preserves every valid durable selection. This
-	// includes pre-P13.9b Legacy Sessions and foreground Sessions that later
-	// receive asynchronous SendMessage continuation.
+	// A background continuation preserves every supported durable ProjectGraph
+	// selection. Retired Legacy and unpinned Sessions fail admission rather
+	// than being silently reinterpreted or replayed through another kernel.
 	if strings.TrimSpace(metadata.QueryKernelVersion) == "" {
-		return true
+		return false
 	}
 	selection := persistedSessionQueryKernelSelection(
 		metadata.QueryKernelVersion,

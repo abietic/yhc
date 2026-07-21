@@ -567,7 +567,7 @@ func TestP135c0ProjectGraphFailsClosedOnInvalidConfigurationAndDecisions(t *test
 	})
 }
 
-func TestP135c0ProductionKernelRemainsLegacyWithoutGraphEffects(t *testing.T) {
+func TestP1310ProductionKernelIsProjectGraphWithoutFixtureEffects(t *testing.T) {
 	t.Parallel()
 
 	var effects atomic.Int32
@@ -588,8 +588,8 @@ func TestP135c0ProductionKernelRemainsLegacyWithoutGraphEffects(t *testing.T) {
 	if runnable == nil {
 		t.Fatal("fixture graph runnable is nil")
 	}
-	if got := productionQueryKernel().kind(); got != queryKernelLegacy {
-		t.Fatalf("production kernel = %q, want %q", got, queryKernelLegacy)
+	if got := productionQueryKernel().kind(); got != queryKernelProjectGraph {
+		t.Fatalf("production kernel = %q, want %q", got, queryKernelProjectGraph)
 	}
 	if got := effects.Load(); got != 0 {
 		t.Fatalf("fixture graph effects during construction/production selection = %d, want 0", got)

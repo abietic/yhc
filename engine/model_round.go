@@ -52,7 +52,7 @@ type canonicalModelRoundResult struct {
 // runCanonicalModelRound owns the model-facing part of one query iteration:
 // request preparation, model-visible tool projection, exact provider options,
 // retry/fallback, streamed-message normalization, and the terminal commit
-// classification. Legacy queryLoop and ProjectGraph both use this boundary.
+// classification. ProjectGraph uses this as its single model-round boundary.
 func runCanonicalModelRound(
 	ctx context.Context,
 	input canonicalModelRoundInput,

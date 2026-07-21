@@ -6,12 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -359,6 +361,13 @@ func TestResumeCommandReloadsEngineAndVisibleTranscript(t *testing.T) {
 		t.Fatal(err)
 		return
 	}
+	writeTUIProjectGraphRootMetadata(t, recorder, &session.SessionMetadataFull{
+		SessionID: oldSessionID,
+		ThreadID:  oldSessionID,
+		CWD:       dir,
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	})
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 		return

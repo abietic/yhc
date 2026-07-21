@@ -30,6 +30,7 @@ func writeTranscriptMessages(t *testing.T, dir, sessionID string, messages []*sc
 		t.Fatalf("replace transcript: %v", err)
 		return
 	}
+	writeProjectGraphRootTestMetadata(t, rec, nil)
 	if err := rec.Flush(); err != nil {
 		t.Fatalf("flush transcript: %v", err)
 		return

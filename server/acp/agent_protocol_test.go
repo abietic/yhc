@@ -316,6 +316,17 @@ func TestSessionMigration_ExportImport(t *testing.T) {
 		t.Fatal(err)
 		return
 	}
+	writeACPProjectGraphRootMetadata(
+		t,
+		recorder,
+		&session.SessionMetadataFull{
+			SessionID: sessionID,
+			ThreadID:  sessionID,
+			CWD:       cwd,
+			CreatedAt: time.Now().UTC(),
+			UpdatedAt: time.Now().UTC(),
+		},
+	)
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 		return

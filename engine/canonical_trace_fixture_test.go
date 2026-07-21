@@ -579,13 +579,17 @@ func (m *canonicalScriptModel) Stream(context.Context, []*schema.Message, ...mod
 	return schema.StreamReaderFromArray(response.chunks), nil
 }
 
-func TestCanonicalQueryCompatibilityTrace(t *testing.T) {
+func TestCanonicalProjectGraphQueryTrace(t *testing.T) {
+	kernel := productionQueryKernel()
+	if got := kernel.kind(); got != queryKernelProjectGraph {
+		t.Fatalf("production kernel = %q, want %q", got, queryKernelProjectGraph)
+	}
 	fixtures := canonicalQueryFixtures()
 	seenKinds := make(map[string]bool)
 	for _, fixture := range fixtures {
 		t.Run(fixture.name, func(t *testing.T) {
-			first := fixture.run(t, legacyQueryKernel{})
-			second := fixture.run(t, legacyQueryKernel{})
+			first := fixture.run(t, kernel)
+			second := fixture.run(t, kernel)
 			if diffs := diffCanonicalTraces(first, second); len(diffs) > 0 || !reflect.DeepEqual(first, second) {
 				t.Fatalf("fixture is not deterministic: diffs=%#v\nfirst=%#v\nsecond=%#v", diffs, first, second)
 			}
@@ -602,28 +606,29 @@ func TestCanonicalQueryCompatibilityTrace(t *testing.T) {
 	}
 }
 
-func TestP135c3ProjectGraphMatchesCanonicalQueryFixtures(t *testing.T) {
+func TestP1310ProductionProjectGraphMatchesCompiledGraphFixtures(t *testing.T) {
 	graphKernel, err := newProjectGraphQueryKernel(context.Background())
 	if err != nil {
 		t.Fatalf("build project graph query kernel: %v", err)
 	}
+	productionKernel := productionQueryKernel()
 	for _, fixture := range canonicalQueryFixtures() {
 		t.Run(fixture.name, func(t *testing.T) {
-			legacy := fixture.run(t, legacyQueryKernel{})
+			production := fixture.run(t, productionKernel)
 			graph := fixture.run(t, graphKernel)
-			if diffs := diffCanonicalTraces(legacy, graph); len(diffs) > 0 ||
-				!reflect.DeepEqual(legacy, graph) {
+			if diffs := diffCanonicalTraces(production, graph); len(diffs) > 0 ||
+				!reflect.DeepEqual(production, graph) {
 				t.Fatalf(
-					"project Graph drifted from Legacy: diffs=%#v\nlegacy=%#v\ngraph=%#v",
+					"production project Graph drifted from compiled Graph: diffs=%#v\nproduction=%#v\ngraph=%#v",
 					diffs,
-					legacy,
+					production,
 					graph,
 				)
 			}
 		})
 	}
-	if got := productionQueryKernel().kind(); got != queryKernelLegacy {
-		t.Fatalf("production kernel = %q, want %q", got, queryKernelLegacy)
+	if got := productionKernel.kind(); got != queryKernelProjectGraph {
+		t.Fatalf("production kernel = %q, want %q", got, queryKernelProjectGraph)
 	}
 }
 
@@ -1377,20 +1382,18 @@ func canonicalTruncatedTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 		RecoveryCounters: map[string]int{"side_effects": 0},
 	}}
 	trace.Records = insertBeforeLastTerminal(trace.Records, barrier)
-	if kernel.kind() == queryKernelLegacy {
-		preH0 := cloneTraceWithoutTesting(trace)
-		for index := range preH0.Records {
-			if preH0.Records[index].Kind == "tool" &&
-				preH0.Records[index].Tool != nil {
-				preH0.Records[index].Tool.Admission = "allowed"
-			}
+	preH0 := cloneTraceWithoutTesting(trace)
+	for index := range preH0.Records {
+		if preH0.Records[index].Kind == "tool" &&
+			preH0.Records[index].Tool != nil {
+			preH0.Records[index].Tool.Admission = "allowed"
 		}
-		if !traceDiffContains(
-			diffCanonicalTraces(trace, preH0),
-			traceDiffToolOutcome,
-		) {
-			t.Fatal("P13.H0 difference was not categorized as a tool outcome")
-		}
+	}
+	if !traceDiffContains(
+		diffCanonicalTraces(trace, preH0),
+		traceDiffToolOutcome,
+	) {
+		t.Fatal("P13.H0 difference was not categorized as a tool outcome")
 	}
 	return trace
 }

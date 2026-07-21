@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -40,7 +41,23 @@ type PermissionInteractionResult struct {
 func clonePermissionInteractionResult(
 	result PermissionInteractionResult,
 ) PermissionInteractionResult {
-	result.UpdatedInput = cloneInputMap(result.UpdatedInput)
+	if result.UpdatedInput != nil {
+		encoded, err := json.Marshal(result.UpdatedInput)
+		if err != nil {
+			return PermissionInteractionResult{
+				Decision: PermissionDeny,
+				Message:  "permission updated input is not durable JSON",
+			}
+		}
+		var updated map[string]any
+		if err := json.Unmarshal(encoded, &updated); err != nil {
+			return PermissionInteractionResult{
+				Decision: PermissionDeny,
+				Message:  "permission updated input is not durable JSON",
+			}
+		}
+		result.UpdatedInput = updated
+	}
 	result.PlanApproval = clonePlanApprovalDecision(result.PlanApproval)
 	return result
 }

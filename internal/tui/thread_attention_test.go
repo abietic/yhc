@@ -327,10 +327,6 @@ func TestThreadAttentionPreservesPlanTargetBeforeCallbackRelease(t *testing.T) {
 }
 
 func TestP138ColdProjectGraphAttentionEnqueuesTargetedResume(t *testing.T) {
-	t.Setenv(
-		"EINO_AGENT_INTERNAL_PROJECT_GRAPH_CANARY",
-		"local_tools",
-	)
 	registry := tools.NewRegistry()
 	var executions atomic.Int64
 	registry.Register(tools.ToolImpl{

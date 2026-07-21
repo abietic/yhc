@@ -768,10 +768,9 @@ type canonicalAfterToolInput struct {
 	yield                     func(QueryEvent)
 }
 
-// runCanonicalAfterToolRound owns the between-round safe point shared by the
-// Legacy loop and project Graph. Live queue, prefetch, hook, and context owners
-// stay on the node stack; only the resulting QueryState is eligible for the
-// next Graph round.
+// runCanonicalAfterToolRound owns the ProjectGraph between-round safe point.
+// Live queue, prefetch, hook, and context owners stay on the node stack; only
+// the resulting QueryState is eligible for the next Graph round.
 func runCanonicalAfterToolRound(
 	ctx context.Context,
 	input canonicalAfterToolInput,
@@ -808,6 +807,18 @@ func runCanonicalAfterToolRound(
 				input.yield(QueryEvent{
 					Type:                EventUserInterruption,
 					InterruptionToolUse: true,
+				})
+			}
+			nextTurnCount := state.TurnCount + 1
+			if input.params.MaxTurns != nil &&
+				*input.params.MaxTurns > 0 &&
+				nextTurnCount > *input.params.MaxTurns {
+				input.yield(QueryEvent{
+					Type: EventMaxTurnsReached,
+					MaxTurnsInfo: &MaxTurnsInfo{
+						MaxTurns:  *input.params.MaxTurns,
+						TurnCount: nextTurnCount,
+					},
 				})
 			}
 			reason := input.toolDecision.TerminalReason

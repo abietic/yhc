@@ -8,9 +8,8 @@ import (
 	"github.com/abietic/yhc/engine/prefetch"
 )
 
-// canonicalQueryRuntime owns the live, per-invocation resources shared by the
-// Legacy loop and Compose Graph. It must never be copied into Graph local state
-// or a durable checkpoint.
+// canonicalQueryRuntime owns the live, per-invocation ProjectGraph resources.
+// It must never be copied into Graph local state or a durable checkpoint.
 type canonicalQueryRuntime struct {
 	params               QueryParams
 	deps                 *QueryDeps

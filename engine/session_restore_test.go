@@ -89,13 +89,11 @@ func TestResumeIntersectsPersistedRequestsWithLiveRuntime(t *testing.T) {
 	cwd := t.TempDir()
 	dir := filepath.Join(cwd, "transcripts")
 	recorder := writeEngineSelectedSession(t, dir, "selected", "prompt")
-	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, recorder, &session.SessionMetadataFull{
 		SessionID: "selected", ThreadID: "selected-thread", CWD: cwd,
 		PendingRequestIDs: []string{"live", "stale"},
 		CreatedAt:         time.Now().UTC(), UpdatedAt: time.Now().UTC(), MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	store := NewRuntimeStateStore()
 	if err := store.Apply(QueryEvent{
 		RuntimeEventEnvelope: RuntimeEventEnvelope{
@@ -207,12 +205,10 @@ func TestResumeReattachesAgentStillOwnedByCurrentRunner(t *testing.T) {
 	<-started
 
 	recorder := writeEngineSelectedSession(t, dir, "selected", "prompt")
-	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, recorder, &session.SessionMetadataFull{
 		SessionID: "selected", ThreadID: "selected-thread", CWD: cwd,
 		AgentIDs: []string{"agent-live"}, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	query := NewQueryEngine(QueryEngineConfig{SessionID: "current", CWD: cwd, TranscriptDir: dir, AgentRunner: runner})
 	t.Cleanup(query.Close)
 
@@ -266,12 +262,10 @@ func TestResumeRestoresPersistedAgentAsReplayOnly(t *testing.T) {
 	}
 
 	recorder := writeEngineSelectedSession(t, dir, "selected", "prompt")
-	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, recorder, &session.SessionMetadataFull{
 		SessionID: "selected", ThreadID: "selected-thread", CWD: cwd,
 		AgentIDs: []string{"agent-1"}, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	fresh := tools.NewAgentRunner(1)
 	fresh.SetOutputDir(outputDir)
 	engine := NewQueryEngine(QueryEngineConfig{SessionID: "current", CWD: cwd, TranscriptDir: dir, AgentRunner: fresh})
@@ -332,13 +326,11 @@ func TestProcessRestartRestoresAgentReplayAndLineage(t *testing.T) {
 	<-started
 
 	recorder := writeEngineSelectedSession(t, dir, "selected", "prompt")
-	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, recorder, &session.SessionMetadataFull{
 		SessionID: "selected", ThreadID: "selected-thread", CWD: cwd,
 		AgentIDs: []string{"agent-restart"}, PendingRequestIDs: []string{"stale-permission"},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 
 	command := exec.Command(os.Args[0], "-test.run=^TestProcessRestartRestoresAgentReplayAndLineage$")
 	command.Env = append(os.Environ(), sessionRestartReplayHelperEnv+"="+cwd)
@@ -399,12 +391,10 @@ func TestProjectGraphTerminalGenerationsRestoreOnceWithoutDispatch(t *testing.T)
 	)
 
 	parent := writeEngineSelectedSession(t, dir, "selected", "prompt")
-	if err := session.WriteSessionMetadata(parent, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, parent, &session.SessionMetadataFull{
 		SessionID: "selected", ThreadID: "selected-thread", CWD: cwd,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	fresh := tools.NewAgentRunner(3)
 	fresh.SetOutputDir(outputDir)
 	var executeCalls atomic.Int64
@@ -472,12 +462,10 @@ func TestProjectGraphSessionOnlyOrphanConvergesToInertReplay(t *testing.T) {
 	dir := filepath.Join(cwd, "transcripts")
 	outputDir := filepath.Join(cwd, "agent-output")
 	parent := writeEngineSelectedSession(t, dir, "selected", "prompt")
-	if err := session.WriteSessionMetadata(parent, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, parent, &session.SessionMetadataFull{
 		SessionID: "selected", ThreadID: "selected-thread", CWD: cwd,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	childDir := filepath.Join(outputDir, "transcripts")
 	child := transcript.NewRecorder("orphan-session", childDir)
 	if err := child.Replace([]*schema.Message{{Role: schema.User, Content: "admitted but not dispatched"}}); err != nil {
@@ -590,12 +578,10 @@ func TestProjectGraphLiveAttachRejectsDurableGenerationMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := writeEngineSelectedSession(t, dir, "selected", "prompt")
-	if err := session.WriteSessionMetadata(parent, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, parent, &session.SessionMetadataFull{
 		SessionID: "selected", ThreadID: "selected-thread", CWD: cwd,
 		AgentIDs: []string{"agent-live"}, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	query := NewQueryEngine(QueryEngineConfig{
 		SessionID: "fresh", CWD: cwd, TranscriptDir: dir, AgentRunner: runner,
 	})
@@ -649,12 +635,10 @@ func TestProjectGraphPartialAgentMetadataDoesNotBecomeOrphan(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := writeEngineSelectedSession(t, dir, "selected", "prompt")
-	if err := session.WriteSessionMetadata(parent, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, parent, &session.SessionMetadataFull{
 		SessionID: "selected", ThreadID: "selected-thread", CWD: cwd,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	fresh := tools.NewAgentRunner(1)
 	fresh.SetOutputDir(outputDir)
 	query := NewQueryEngine(QueryEngineConfig{

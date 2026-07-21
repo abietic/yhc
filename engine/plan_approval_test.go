@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/cloudwego/eino/schema"
 
@@ -21,36 +20,58 @@ func TestP171PlanApprovalTargetCommitsOnlyAfterToolResult(t *testing.T) {
 	model := &p170ToolSequenceModel{first: []schema.ToolCall{
 		p135c2ToolCall("exit-target", "ExitPlanMode", `{}`),
 	}}
-	var received *PlanApprovalRequest
+	var blockingPromptCalls atomic.Int32
 	eng := NewQueryEngine(QueryEngineConfig{
 		SessionID:      "plan-target-session",
 		ThreadID:       "plan-target-thread",
+		TranscriptDir:  t.TempDir(),
 		CWD:            t.TempDir(),
 		PermissionMode: permission.ModePlan,
 		ChatModel:      model,
 		ToolRegistry:   registry,
-		MaxTurns:       2,
+		ToolSelection: &tools.ToolSelection{
+			Names: []string{"ExitPlanMode"},
+		},
+		MaxTurns: 2,
 		PermissionPrompt: func(
 			_ context.Context,
-			request PermissionPromptRequest,
+			_ PermissionPromptRequest,
 		) PermissionInteractionResult {
-			received = clonePlanApprovalRequest(request.PlanApproval)
-			return approvedPlanInteraction(
-				request.PlanApproval,
-				permission.ModeBypassPermissions,
-			)
+			blockingPromptCalls.Add(1)
+			return PermissionInteractionResult{Decision: PermissionDeny}
 		},
 	})
 	defer eng.Close()
 
 	events, _ := eng.SubmitMessage(context.Background(), "approve Plan")
 	collected := drainEngineEvents(t, events)
-	if received == nil ||
-		received.RequestID != "exit-target" ||
-		received.PlanRevision != 2 ||
-		received.PlanFileIdentity == "" ||
-		received.ReturnMode != permission.ModeDefault {
-		t.Fatalf("Plan approval request = %#v", received)
+	request := p171PlanInterruptRequest(t, collected)
+	if request.RequestID != "exit-target" ||
+		request.PlanRevision != 2 ||
+		request.PlanFileIdentity == "" ||
+		request.ReturnMode != permission.ModeDefault {
+		t.Fatalf("Plan approval request = %#v", request)
+	}
+	if blockingPromptCalls.Load() != 0 {
+		t.Fatal("ProjectGraph called the retired blocking Plan adapter")
+	}
+	if !eng.ResolvePermissionInteraction(
+		request.RequestID,
+		approvedPlanInteraction(
+			request,
+			permission.ModeBypassPermissions,
+		),
+	) {
+		t.Fatal("targeted Plan decision was not accepted")
+	}
+	resumedEvents, _ := eng.SubmitRuntimeItem(
+		context.Background(),
+		mustClaimGraphDecision(t, eng),
+	)
+	collected = append(collected, drainEngineEvents(t, resumedEvents)...)
+	if terminal := terminalFromEvents(collected); terminal == nil ||
+		terminal.Reason != TerminalCompleted {
+		t.Fatalf("Plan resume terminal = %#v", terminal)
 	}
 
 	awaitingIndex := -1
@@ -129,15 +150,14 @@ func TestP171PlanApprovalTargetCommitsOnlyAfterToolResult(t *testing.T) {
 
 func TestP171GenericAllowAndRejectRemainActive(t *testing.T) {
 	tests := []struct {
-		name   string
-		prompt PermissionPromptFn
-		want   string
+		name     string
+		decision func(*PlanApprovalRequest) PermissionInteractionResult
+		want     string
 	}{
 		{
 			name: "generic allow",
-			prompt: func(
-				context.Context,
-				PermissionPromptRequest,
+			decision: func(
+				*PlanApprovalRequest,
 			) PermissionInteractionResult {
 				return PermissionInteractionResult{
 					Decision: PermissionAllowOnce,
@@ -147,16 +167,15 @@ func TestP171GenericAllowAndRejectRemainActive(t *testing.T) {
 		},
 		{
 			name: "reject with feedback",
-			prompt: func(
-				_ context.Context,
-				request PermissionPromptRequest,
+			decision: func(
+				request *PlanApprovalRequest,
 			) PermissionInteractionResult {
 				return PermissionInteractionResult{
 					Decision: PermissionDeny,
 					Message:  "User rejected the plan with feedback: add rollback",
 					PlanApproval: &PlanApprovalDecision{
-						RequestID:    request.PlanApproval.RequestID,
-						PlanRevision: request.PlanApproval.PlanRevision,
+						RequestID:    request.RequestID,
+						PlanRevision: request.PlanRevision,
 						Approved:     false,
 						TargetMode:   permission.ModePlan,
 						Feedback:     "add rollback",
@@ -167,15 +186,14 @@ func TestP171GenericAllowAndRejectRemainActive(t *testing.T) {
 		},
 		{
 			name: "unconfirmed permission expansion",
-			prompt: func(
-				_ context.Context,
-				request PermissionPromptRequest,
+			decision: func(
+				request *PlanApprovalRequest,
 			) PermissionInteractionResult {
 				return PermissionInteractionResult{
 					Decision: PermissionAllowOnce,
 					PlanApproval: &PlanApprovalDecision{
-						RequestID:    request.PlanApproval.RequestID,
-						PlanRevision: request.PlanApproval.PlanRevision,
+						RequestID:    request.RequestID,
+						PlanRevision: request.PlanRevision,
 						Approved:     true,
 						TargetMode:   permission.ModeBypassPermissions,
 					},
@@ -191,19 +209,46 @@ func TestP171GenericAllowAndRejectRemainActive(t *testing.T) {
 			eng := NewQueryEngine(QueryEngineConfig{
 				SessionID:      "reject-session",
 				ThreadID:       "reject-thread",
+				TranscriptDir:  t.TempDir(),
 				CWD:            t.TempDir(),
 				PermissionMode: permission.ModePlan,
 				ChatModel: &p170ToolSequenceModel{first: []schema.ToolCall{
 					p135c2ToolCall("exit-reject", "ExitPlanMode", `{}`),
 				}},
-				ToolRegistry:     p170PlanRegistry(&executions),
-				MaxTurns:         2,
-				PermissionPrompt: test.prompt,
+				ToolRegistry: p170PlanRegistry(&executions),
+				ToolSelection: &tools.ToolSelection{
+					Names: []string{"ExitPlanMode"},
+				},
+				MaxTurns: 2,
+				PermissionPrompt: func(
+					context.Context,
+					PermissionPromptRequest,
+				) PermissionInteractionResult {
+					t.Fatal("ProjectGraph called the retired blocking Plan adapter")
+					return PermissionInteractionResult{
+						Decision: PermissionDeny,
+					}
+				},
 			})
 			defer eng.Close()
 
 			events, _ := eng.SubmitMessage(context.Background(), "review Plan")
 			collected := drainEngineEvents(t, events)
+			request := p171PlanInterruptRequest(t, collected)
+			if !eng.ResolvePermissionInteraction(
+				request.RequestID,
+				test.decision(request),
+			) {
+				t.Fatal("Plan decision was not accepted")
+			}
+			resumedEvents, _ := eng.SubmitRuntimeItem(
+				context.Background(),
+				mustClaimGraphDecision(t, eng),
+			)
+			collected = append(
+				collected,
+				drainEngineEvents(t, resumedEvents)...,
+			)
 			var result *schema.Message
 			var resolution *PermissionResolvedEvent
 			for _, event := range collected {
@@ -254,13 +299,17 @@ func TestP171MissingInteractionProviderFailsClosedAgainstAllowCallback(
 	eng := NewQueryEngine(QueryEngineConfig{
 		SessionID:      "headless-plan-session",
 		ThreadID:       "headless-plan-thread",
+		TranscriptDir:  t.TempDir(),
 		CWD:            t.TempDir(),
 		PermissionMode: permission.ModePlan,
 		ChatModel: &p170ToolSequenceModel{first: []schema.ToolCall{
 			p135c2ToolCall("exit-headless", "ExitPlanMode", `{}`),
 		}},
 		ToolRegistry: p170PlanRegistry(&executions),
-		MaxTurns:     2,
+		ToolSelection: &tools.ToolSelection{
+			Names: []string{"ExitPlanMode"},
+		},
+		MaxTurns: 2,
 		CanUseTool: func(
 			context.Context,
 			string,
@@ -311,51 +360,51 @@ func TestP171MissingInteractionProviderFailsClosedAgainstAllowCallback(
 	}
 }
 
-func TestP171WrongOwnerAndDuplicateResponsesAreInert(t *testing.T) {
-	entered := make(chan PermissionPromptRequest, 1)
+func TestP171WrongOwnerAndIdempotentDuplicateResponsesAreInert(t *testing.T) {
+	var executions atomic.Int32
+	registry := p170PlanRegistry(&executions)
+	registry.Register(planExitTestTool(&executions))
 	eng := NewQueryEngine(QueryEngineConfig{
 		SessionID:      "stale-session",
 		ThreadID:       "stale-thread",
+		TranscriptDir:  t.TempDir(),
 		CWD:            t.TempDir(),
 		PermissionMode: permission.ModePlan,
 		ChatModel: &p170ToolSequenceModel{first: []schema.ToolCall{
 			p135c2ToolCall("exit-stale", "ExitPlanMode", `{}`),
 		}},
-		ToolRegistry: p170PlanRegistry(nil),
-		MaxTurns:     2,
+		ToolRegistry: registry,
+		ToolSelection: &tools.ToolSelection{
+			Names: []string{"ExitPlanMode"},
+		},
+		MaxTurns: 2,
 		PermissionPrompt: func(
-			ctx context.Context,
-			request PermissionPromptRequest,
+			context.Context,
+			PermissionPromptRequest,
 		) PermissionInteractionResult {
-			entered <- request
-			<-ctx.Done()
+			t.Fatal("ProjectGraph called the retired blocking Plan adapter")
 			return PermissionInteractionResult{
-				Decision: PermissionCancelled,
-				Message:  "adapter cancelled",
+				Decision: PermissionDeny,
 			}
 		},
 	})
 	defer eng.Close()
 
 	events, _ := eng.SubmitMessage(context.Background(), "review Plan")
-	var request PermissionPromptRequest
-	select {
-	case request = <-entered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("Plan approval prompt did not start")
-	}
+	collected := drainEngineEvents(t, events)
+	request := p171PlanInterruptRequest(t, collected)
 	eng.permissionCoordinator.mu.Lock()
 	pending := eng.permissionCoordinator.pending[permissionRequestKey{
 		engineID: eng.permissionEngineID, toolUseID: "exit-stale",
 	}]
 	eng.permissionCoordinator.mu.Unlock()
-	if pending == nil || pending.grantAllows != nil {
-		t.Fatal("Plan approval was admitted as a generic grant coalescing candidate")
+	if pending != nil {
+		t.Fatal("durable Graph Plan approval leaked into blocking coordinator")
 	}
 	if eng.ResolvePermissionInteraction(
 		"wrong-owner",
 		approvedPlanInteraction(
-			request.PlanApproval,
+			request,
 			permission.ModeDefault,
 		),
 	) {
@@ -367,44 +416,70 @@ func TestP171WrongOwnerAndDuplicateResponsesAreInert(t *testing.T) {
 		t.Fatalf("wrong-owner response changed Plan state: %#v", awaiting)
 	}
 	decision := approvedPlanInteraction(
-		request.PlanApproval,
+		request,
 		permission.ModeDefault,
 	)
 	if !eng.ResolvePermissionInteraction("exit-stale", decision) {
 		t.Fatal("matching Plan response did not resolve")
 	}
-	if eng.ResolvePermissionInteraction("exit-stale", decision) {
-		t.Fatal("duplicate Plan response resolved twice")
+	if !eng.ResolvePermissionInteraction("exit-stale", decision) {
+		t.Fatal("idempotent Plan response retry was not acknowledged")
 	}
-	_ = drainEngineEvents(t, events)
+	conflicting := approvedPlanInteraction(
+		request,
+		permission.ModeBypassPermissions,
+	)
+	if eng.ResolvePermissionInteraction("exit-stale", conflicting) {
+		t.Fatal("conflicting duplicate Plan response replaced the first decision")
+	}
+	resumedEvents, _ := eng.SubmitRuntimeItem(
+		context.Background(),
+		mustClaimGraphDecision(t, eng),
+	)
+	_ = drainEngineEvents(t, resumedEvents)
 	if state := eng.PlanState(); state.Phase != PlanPhaseInactive ||
 		state.Revision != 4 ||
-		eng.PermissionMode() != permission.ModeDefault {
+		eng.PermissionMode() != permission.ModeDefault ||
+		executions.Load() != 1 {
 		t.Fatalf("matching Plan response did not commit once: %#v", state)
+	}
+	if item, ok, err := eng.ClaimNextRuntimeItem(); err != nil || ok {
+		t.Fatalf(
+			"duplicate Plan response left another item: item=%#v ok=%v err=%v",
+			item,
+			ok,
+			err,
+		)
 	}
 }
 
-func TestP171CancellationSettlesApprovalBeforeTerminal(t *testing.T) {
-	entered := make(chan struct{})
+func TestP171WaitingApprovalSurvivesCallerCancellationUntilTargetedResume(
+	t *testing.T,
+) {
+	var executions atomic.Int32
+	registry := p170PlanRegistry(&executions)
+	registry.Register(planExitTestTool(&executions))
 	eng := NewQueryEngine(QueryEngineConfig{
 		SessionID:      "cancel-session",
 		ThreadID:       "cancel-thread",
+		TranscriptDir:  t.TempDir(),
 		CWD:            t.TempDir(),
 		PermissionMode: permission.ModePlan,
 		ChatModel: &p170ToolSequenceModel{first: []schema.ToolCall{
 			p135c2ToolCall("exit-cancel", "ExitPlanMode", `{}`),
 		}},
-		ToolRegistry: p170PlanRegistry(nil),
-		MaxTurns:     2,
+		ToolRegistry: registry,
+		ToolSelection: &tools.ToolSelection{
+			Names: []string{"ExitPlanMode"},
+		},
+		MaxTurns: 2,
 		PermissionPrompt: func(
-			ctx context.Context,
+			_ context.Context,
 			_ PermissionPromptRequest,
 		) PermissionInteractionResult {
-			close(entered)
-			<-ctx.Done()
+			t.Fatal("ProjectGraph called the retired blocking Plan adapter")
 			return PermissionInteractionResult{
-				Decision: PermissionCancelled,
-				Message:  "adapter cancelled",
+				Decision: PermissionDeny,
 			}
 		},
 	})
@@ -412,48 +487,44 @@ func TestP171CancellationSettlesApprovalBeforeTerminal(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	events, _ := eng.SubmitMessage(ctx, "cancel Plan approval")
-	select {
-	case <-entered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("Plan approval prompt did not start")
-	}
+	initial := drainEngineEvents(t, events)
+	request := p171PlanInterruptRequest(t, initial)
 	cancel()
-	collected := drainEngineEvents(t, events)
-	activeIndex := -1
-	terminalIndex := -1
-	resolutions := 0
-	for index, event := range collected {
-		if event.Type == EventPlanStateTransition &&
-			event.PlanStateTransition != nil &&
-			event.PlanStateTransition.Phase == PlanPhaseActive {
-			activeIndex = index
-		}
-		if event.Type == EventPermissionResolved &&
-			event.PermissionResolved != nil &&
-			event.PermissionResolved.ToolUseID == "exit-cancel" {
-			resolutions++
-		}
-		if event.Type == EventTerminal {
-			terminalIndex = index
-		}
-	}
-	if activeIndex < 0 ||
-		terminalIndex <= activeIndex ||
-		resolutions != 1 {
+	if state := eng.PlanState(); state.Phase != PlanPhaseAwaitingApproval ||
+		state.ApprovalRequestID != request.RequestID ||
+		state.Revision != request.PlanRevision ||
+		executions.Load() != 0 {
 		t.Fatalf(
-			"cancelled approval ordering active=%d terminal=%d resolutions=%d events=%#v",
-			activeIndex,
-			terminalIndex,
-			resolutions,
-			collected,
+			"caller cancellation lost durable approval: state=%#v executions=%d",
+			state,
+			executions.Load(),
 		)
 	}
-	state := eng.PlanState()
-	if state.Phase != PlanPhaseActive ||
-		state.ApprovalRequestID != "" ||
-		state.Revision != 3 ||
-		eng.PermissionMode() != permission.ModePlan {
-		t.Fatalf("cancelled approval state = %#v", state)
+	if !eng.ResolvePermissionInteraction(
+		request.RequestID,
+		approvedPlanInteraction(request, permission.ModeDefault),
+	) {
+		t.Fatal("durable approval was not resumable after caller cancellation")
+	}
+	resumedEvents, _ := eng.SubmitRuntimeItem(
+		context.Background(),
+		mustClaimGraphDecision(t, eng),
+	)
+	resumed := drainEngineEvents(t, resumedEvents)
+	if terminal := terminalFromEvents(resumed); terminal == nil ||
+		terminal.Reason != TerminalCompleted ||
+		executions.Load() != 1 {
+		t.Fatalf(
+			"resumed approval terminal=%#v executions=%d events=%#v",
+			terminal,
+			executions.Load(),
+			resumed,
+		)
+	}
+	if state := eng.PlanState(); state.Phase != PlanPhaseInactive ||
+		state.Revision != 4 ||
+		eng.PermissionMode() != permission.ModeDefault {
+		t.Fatalf("resumed approval state = %#v", state)
 	}
 }
 
@@ -586,6 +657,48 @@ func TestP171ProjectGraphUsesStructuredPlanApproval(t *testing.T) {
 			collected,
 		)
 	}
+}
+
+func p171PlanInterruptRequest(
+	t *testing.T,
+	events []QueryEvent,
+) *PlanApprovalRequest {
+	t.Helper()
+	var request *PlanApprovalRequest
+	var terminal *Terminal
+	for _, event := range events {
+		if event.Type == EventPermissionRequest &&
+			event.PermissionRequest != nil &&
+			event.PermissionRequest.PlanApproval != nil {
+			request = clonePlanApprovalRequest(
+				event.PermissionRequest.PlanApproval,
+			)
+		}
+		if event.Type == EventTerminal {
+			terminal = event.TerminalInfo
+		}
+	}
+	if request == nil ||
+		terminal == nil ||
+		terminal.Reason != TerminalWaitingInput {
+		t.Fatalf(
+			"Plan interrupt request=%#v terminal=%#v events=%#v",
+			request,
+			terminal,
+			events,
+		)
+	}
+	return request
+}
+
+func terminalFromEvents(events []QueryEvent) *Terminal {
+	var terminal *Terminal
+	for _, event := range events {
+		if event.Type == EventTerminal {
+			terminal = event.TerminalInfo
+		}
+	}
+	return terminal
 }
 
 func approvedPlanInteraction(

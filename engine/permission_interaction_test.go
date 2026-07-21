@@ -18,6 +18,66 @@ import (
 	"github.com/abietic/yhc/tools"
 )
 
+func TestClonePermissionInteractionResultPreservesNilAndFreezesUpdatedInput(
+	t *testing.T,
+) {
+	withoutUpdate := clonePermissionInteractionResult(
+		PermissionInteractionResult{Decision: PermissionAllowOnce},
+	)
+	if withoutUpdate.UpdatedInput != nil {
+		t.Fatalf("nil UpdatedInput became %#v", withoutUpdate.UpdatedInput)
+	}
+
+	nested := map[string]any{"answer": "A"}
+	list := []any{nested}
+	typed := []string{"first", "second"}
+	original := PermissionInteractionResult{
+		Decision: PermissionAllowOnce,
+		UpdatedInput: map[string]any{
+			"nested": nested,
+			"list":   list,
+			"typed":  typed,
+		},
+	}
+	cloned := clonePermissionInteractionResult(original)
+	nested["answer"] = "mutated"
+	list[0] = map[string]any{"answer": "replaced"}
+	typed[0] = "mutated"
+
+	clonedNested, ok := cloned.UpdatedInput["nested"].(map[string]any)
+	if !ok || clonedNested["answer"] != "A" {
+		t.Fatalf("nested UpdatedInput was not frozen: %#v", cloned.UpdatedInput)
+	}
+	clonedList, ok := cloned.UpdatedInput["list"].([]any)
+	if !ok || len(clonedList) != 1 {
+		t.Fatalf("slice UpdatedInput was not frozen: %#v", cloned.UpdatedInput)
+	}
+	listNested, ok := clonedList[0].(map[string]any)
+	if !ok || listNested["answer"] != "A" {
+		t.Fatalf("nested slice value was not frozen: %#v", clonedList)
+	}
+	clonedTyped, ok := cloned.UpdatedInput["typed"].([]any)
+	if !ok || len(clonedTyped) != 2 || clonedTyped[0] != "first" {
+		t.Fatalf("typed slice was not durably cloned: %#v", cloned.UpdatedInput)
+	}
+	clonedNested["answer"] = "clone-only"
+	if nested["answer"] != "mutated" {
+		t.Fatalf("clone mutation leaked back to adapter input: %#v", nested)
+	}
+
+	invalid := clonePermissionInteractionResult(PermissionInteractionResult{
+		Decision: PermissionAllowOnce,
+		UpdatedInput: map[string]any{
+			"unsupported": make(chan struct{}),
+		},
+	})
+	if invalid.Decision != PermissionDeny ||
+		invalid.UpdatedInput != nil ||
+		!strings.Contains(invalid.Message, "durable JSON") {
+		t.Fatalf("non-durable UpdatedInput did not fail closed: %#v", invalid)
+	}
+}
+
 func TestPermissionCoordinatorCanonicalProjectRegistryLifecycle(t *testing.T) {
 	root := t.TempDir()
 	aliasParent := t.TempDir()
@@ -943,11 +1003,12 @@ func TestPermissionSessionGrantCoalescesRealSubagentExecution(t *testing.T) {
 	if parent.subagentExecutor == nil {
 		t.Fatal("parent subagent executor was not configured")
 	}
+	parent.agentRunner.SetOutputDir(filepath.Join(t.TempDir(), "agent-output"))
 
 	childResult := make(chan *tools.AgentExecResult, 1)
 	childErr := make(chan error, 1)
 	go func() {
-		result, err := parent.subagentExecutor.ExecuteAgent(context.Background(), tools.AgentExecOptions{
+		result, err := tools.RunAgent(context.Background(), parent.agentRunner, tools.AgentExecOptions{
 			Task: "read the shared file", SessionID: "child", ThreadID: "child-thread",
 			ParentSessionID: "root", ParentThreadID: "root", AgentID: "agent-child",
 			AllowedTools: []string{"Read"}, MaxTurns: 3,
@@ -955,7 +1016,13 @@ func TestPermissionSessionGrantCoalescesRealSubagentExecution(t *testing.T) {
 		childResult <- result
 		childErr <- err
 	}()
-	<-childEntered
+	select {
+	case <-childEntered:
+	case err := <-childErr:
+		t.Fatalf("subagent failed before permission prompt: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("subagent did not reach permission prompt")
+	}
 
 	parentResult := make(chan permissionCallResult, 1)
 	go runPermissionCall(parent, "parent-read", "Read", map[string]any{"file_path": filePath}, nil, parentResult)

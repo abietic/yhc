@@ -44,13 +44,11 @@ func TestResumeSessionInfoRestoresCrossCWDExecutionContext(t *testing.T) {
 	additional := t.TempDir()
 	dir := filepath.Join(other, "transcripts")
 	recorder := writeEngineSelectedSession(t, dir, "other", "other prompt")
-	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, recorder, &session.SessionMetadataFull{
 		SessionID: "other", ThreadID: "other-thread", Model: "gpt-5",
 		PermissionMode: "plan", CWD: other, AdditionalDirs: []string{additional},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -79,12 +77,10 @@ func TestResumeSessionInfoFallsBackWhenPersistedWorktreeIsMissing(t *testing.T) 
 	dir := filepath.Join(cwd, "transcripts")
 	recorder := writeEngineSelectedSession(t, dir, "selected", "prompt")
 	missing := filepath.Join(cwd, "missing-worktree")
-	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+	writeProjectGraphRootTestMetadata(t, recorder, &session.SessionMetadataFull{
 		SessionID: "selected", CWD: cwd, WorktreePath: missing,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), MessageCount: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	engine := NewQueryEngine(QueryEngineConfig{SessionID: "current", CWD: cwd, TranscriptDir: dir})
 	t.Cleanup(engine.Close)
 
@@ -147,6 +143,12 @@ func writeEngineSelectedSession(t *testing.T, dir, id, prompt string) *transcrip
 	}); err != nil {
 		t.Fatal(err)
 	}
+	writeProjectGraphRootTestMetadata(t, recorder, &session.SessionMetadataFull{
+		SessionID: id,
+		ThreadID:  id,
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	})
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +156,22 @@ func writeEngineSelectedSession(t *testing.T, dir, id, prompt string) *transcrip
 		t.Fatal(err)
 	}
 	return recorder
+}
+
+func writeProjectGraphRootTestMetadata(
+	t *testing.T,
+	recorder *transcript.Recorder,
+	metadata *session.SessionMetadataFull,
+) {
+	t.Helper()
+	if metadata == nil {
+		metadata = &session.SessionMetadataFull{}
+	}
+	metadata.QueryKernelVersion = queryKernelVersionProjectGraph
+	metadata.QueryKernelCanaryStage = string(queryKernelCanaryFull)
+	if err := session.WriteSessionMetadata(recorder, metadata); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func containsSessionWarning(warnings []string, needle string) bool {

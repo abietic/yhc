@@ -44,7 +44,8 @@ func TestACP_ResumeSession(t *testing.T) {
 		"plans",
 		oldSessionID+".md",
 	)
-	if err := session.WriteSessionMetadata(
+	writeACPProjectGraphRootMetadata(
+		t,
 		recorder,
 		&session.SessionMetadataFull{
 			SessionID: oldSessionID, ThreadID: oldSessionID, CWD: cwd,
@@ -59,9 +60,7 @@ func TestACP_ResumeSession(t *testing.T) {
 			CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 			MessageCount: 2,
 		},
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 		return
@@ -255,7 +254,8 @@ func TestACP_LoadSession(t *testing.T) {
 		"plans",
 		loadSessionID+".md",
 	)
-	if err := session.WriteSessionMetadata(
+	writeACPProjectGraphRootMetadata(
+		t,
 		recorder,
 		&session.SessionMetadataFull{
 			SessionID: loadSessionID, ThreadID: loadSessionID, CWD: cwd,
@@ -271,9 +271,7 @@ func TestACP_LoadSession(t *testing.T) {
 			CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 			MessageCount: 2,
 		},
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 		return
@@ -347,6 +345,17 @@ func TestACP_DeleteSession(t *testing.T) {
 		t.Fatal(err)
 		return
 	}
+	writeACPProjectGraphRootMetadata(
+		t,
+		recorder,
+		&session.SessionMetadataFull{
+			SessionID: deleteSessionID,
+			ThreadID:  deleteSessionID,
+			CWD:       cwd,
+			CreatedAt: time.Now().UTC(),
+			UpdatedAt: time.Now().UTC(),
+		},
+	)
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
 		return
@@ -416,6 +425,19 @@ func TestACP_DeleteSession(t *testing.T) {
 	if _, err := filepath.Glob(transcriptFile); err != nil {
 		t.Fatalf("Glob: %v", err)
 		return
+	}
+}
+
+func writeACPProjectGraphRootMetadata(
+	t *testing.T,
+	recorder *transcript.Recorder,
+	metadata *session.SessionMetadataFull,
+) {
+	t.Helper()
+	metadata.QueryKernelVersion = "project_graph/v1"
+	metadata.QueryKernelCanaryStage = "full"
+	if err := session.WriteSessionMetadata(recorder, metadata); err != nil {
+		t.Fatal(err)
 	}
 }
 
