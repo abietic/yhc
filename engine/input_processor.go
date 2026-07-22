@@ -10,6 +10,7 @@ import (
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/skills"
+	"github.com/abietic/yhc/tools"
 )
 
 // ProcessedInput is the result of processing raw user input through the
@@ -79,12 +80,13 @@ func (e *QueryEngine) GetCommandRegistry() *commands.Registry {
 	return e.ensureCommandRegistry()
 }
 
-// ReloadPromptCommands rebuilds bundled and configured-plugin prompt commands
-// and atomically swaps them into the engine-owned registry. A failed reload
-// leaves the previous complete snapshot live.
-func (e *QueryEngine) ReloadPromptCommands() (commands.PromptCommandReloadResult, error) {
+func (e *QueryEngine) promptCommandCandidate() (
+	commands.PromptCommandGenerationCandidate,
+	*commands.Registry,
+	error,
+) {
 	if e == nil {
-		return commands.PromptCommandReloadResult{}, fmt.Errorf("query engine is nil")
+		return commands.PromptCommandGenerationCandidate{}, nil, fmt.Errorf("query engine is nil")
 	}
 
 	e.mu.Lock()
@@ -98,14 +100,73 @@ func (e *QueryEngine) ReloadPromptCommands() (commands.PromptCommandReloadResult
 		DisableBundledWorkflows: disableBundled,
 	})
 	candidate, err := loader.BuildCommandGeneration()
+	return candidate, registry, err
+}
+
+func promptCommandSourceCounts(sources []commands.PromptCommandSourceSnapshot) (
+	enabledPlugins int,
+	bundledPacks int,
+) {
+	for _, source := range sources {
+		switch source.Kind {
+		case commands.CommandSourceBundled:
+			bundledPacks++
+		case commands.CommandSourcePlugin:
+			enabledPlugins++
+		}
+	}
+	return enabledPlugins, bundledPacks
+}
+
+// ValidatePromptCommands builds and collision-checks the complete bundled and
+// configured-plugin candidate without changing the live registry generation.
+func (e *QueryEngine) ValidatePromptCommands() (
+	commands.PromptCommandValidationResult,
+	error,
+) {
+	candidate, registry, err := e.promptCommandCandidate()
+	result := commands.PromptCommandValidationResult{
+		Commands:    len(candidate.Commands),
+		Digest:      candidate.Digest,
+		Sources:     append([]commands.PromptCommandSourceSnapshot(nil), candidate.Sources...),
+		Diagnostics: append([]commands.PromptCommandDiagnostic(nil), candidate.Diagnostics...),
+	}
+	result.EnabledPlugins, result.BundledPacks = promptCommandSourceCounts(candidate.Sources)
 	if err != nil {
-		return commands.PromptCommandReloadResult{
-			Generation: registry.PromptCommandGeneration(),
+		if registry != nil {
+			result.LiveGeneration = registry.PromptCommandGeneration()
+		}
+		return result, err
+	}
+	liveGeneration, err := registry.ValidatePromptCommandGeneration(candidate)
+	result.LiveGeneration = liveGeneration
+	if err != nil {
+		result.Diagnostics = append(result.Diagnostics, commands.PromptCommandDiagnostic{
+			Severity: "error",
+			Code:     "registry_collision",
+			Message:  err.Error(),
+		})
+		return result, err
+	}
+	return result, nil
+}
+
+// ReloadPromptCommands rebuilds bundled and configured-plugin prompt commands
+// and atomically swaps them into the engine-owned registry. A failed reload
+// leaves the previous complete snapshot live.
+func (e *QueryEngine) ReloadPromptCommands() (commands.PromptCommandReloadResult, error) {
+	candidate, registry, err := e.promptCommandCandidate()
+	if err != nil {
+		result := commands.PromptCommandReloadResult{
 			Diagnostics: append(
 				[]commands.PromptCommandDiagnostic(nil),
 				candidate.Diagnostics...,
 			),
-		}, err
+		}
+		if registry != nil {
+			result.Generation = registry.PromptCommandGeneration()
+		}
+		return result, err
 	}
 	generation, err := registry.ReplacePromptCommandGeneration(candidate)
 	if err != nil {
@@ -131,14 +192,7 @@ func (e *QueryEngine) ReloadPromptCommands() (commands.PromptCommandReloadResult
 			generation.Diagnostics...,
 		),
 	}
-	for _, source := range generation.Sources {
-		switch source.Kind {
-		case commands.CommandSourceBundled:
-			result.BundledPacks++
-		case commands.CommandSourcePlugin:
-			result.EnabledPlugins++
-		}
-	}
+	result.EnabledPlugins, result.BundledPacks = promptCommandSourceCounts(generation.Sources)
 	return result, nil
 }
 
@@ -153,6 +207,21 @@ func (e *QueryEngine) GetSkillRegistry() *skills.SkillRegistry {
 	return e.skillRegistry
 }
 
+// MCPInventorySnapshot returns only the MCP manager's immutable inventory.
+// It does not load Agent definitions, tasks, skills, or hook state.
+func (e *QueryEngine) MCPInventorySnapshot() tools.MCPInventorySnapshot {
+	if e == nil {
+		return tools.MCPInventorySnapshot{}
+	}
+	e.mu.Lock()
+	mcpManager := e.mcpManager
+	e.mu.Unlock()
+	if mcpManager == nil {
+		return tools.MCPInventorySnapshot{}
+	}
+	return mcpManager.InventorySnapshot()
+}
+
 // RuntimeInspectionSnapshot returns the engine-owned read model used by
 // orchestration and extension inspection commands.
 func (e *QueryEngine) RuntimeInspectionSnapshot() commands.RuntimeInspectionSnapshot {
@@ -162,7 +231,6 @@ func (e *QueryEngine) RuntimeInspectionSnapshot() commands.RuntimeInspectionSnap
 	e.mu.Lock()
 	cwd := e.config.CWD
 	skillRegistry := e.skillRegistry
-	mcpManager := e.mcpManager
 	hookExecutor := e.config.HookExecutor
 	commandRegistry := e.ensureCommandRegistry()
 	e.mu.Unlock()
@@ -193,9 +261,7 @@ func (e *QueryEngine) RuntimeInspectionSnapshot() commands.RuntimeInspectionSnap
 	if skillRegistry != nil {
 		snapshot.Skills = skillRegistry.Snapshot()
 	}
-	if mcpManager != nil {
-		snapshot.MCP = mcpManager.InventorySnapshot()
-	}
+	snapshot.MCP = e.MCPInventorySnapshot()
 	if hookExecutor != nil {
 		snapshot.Hooks = hookExecutor.ShellHookSnapshot()
 	}

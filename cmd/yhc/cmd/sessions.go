@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,31 +15,16 @@ import (
 	enginesession "github.com/abietic/yhc/engine/session"
 )
 
-const sessionAdministrationEnvelopeSchemaVersion = 1
+const sessionAdministrationEnvelopeSchemaVersion = administrationEnvelopeSchemaVersion
 
 type sessionsCommandOptions struct {
 	outputFormat string
 }
 
-type sessionAdministrationEnvelope struct {
-	SchemaVersion int                                 `json:"schema_version"`
-	Operation     string                              `json:"operation"`
-	Status        string                              `json:"status"`
-	ExitCode      int                                 `json:"exit_code"`
-	Result        any                                 `json:"result,omitempty"`
-	Error         *sessionAdministrationEnvelopeError `json:"error,omitempty"`
-}
-
-type sessionAdministrationEnvelopeError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
-type sessionAdministrationOutput struct {
-	text     string
-	result   any
-	warnings []string
-}
+type (
+	sessionAdministrationEnvelope = administrationEnvelope
+	sessionAdministrationOutput   = administrationOutput
+)
 
 type sessionListEntry struct {
 	SessionID       string `json:"session_id"`
@@ -458,28 +442,14 @@ func renderSessionAdministrationSuccess(
 	operation string,
 	output sessionAdministrationOutput,
 ) error {
-	if format == outputFormatJSON {
-		encoder := json.NewEncoder(stdout)
-		encoder.SetEscapeHTML(false)
-		return encoder.Encode(sessionAdministrationEnvelope{
-			SchemaVersion: sessionAdministrationEnvelopeSchemaVersion,
-			Operation:     operation,
-			Status:        "completed",
-			ExitCode:      ExitSuccess,
-			Result:        output.result,
-		})
-	}
-	if output.text != "" {
-		if _, err := fmt.Fprintln(stdout, output.text); err != nil {
-			return fmt.Errorf("write session output: %w", err)
-		}
-	}
-	for _, warning := range output.warnings {
-		if _, err := fmt.Fprintf(stderr, "Warning: %s\n", redactSensitiveText(warning)); err != nil {
-			return fmt.Errorf("write session warning: %w", err)
-		}
-	}
-	return nil
+	return renderAdministrationSuccess(
+		format,
+		stdout,
+		stderr,
+		operation,
+		output,
+		"session",
+	)
 }
 
 func renderSessionAdministrationFailure(
@@ -491,30 +461,16 @@ func renderSessionAdministrationFailure(
 	code string,
 	exitCode int,
 ) error {
-	safeErr := sanitizeHeadlessError(err)
-	status := "failed"
-	if exitCode == ExitCancelled {
-		status = "cancelled"
-	}
-	if format == outputFormatJSON {
-		encoder := json.NewEncoder(stdout)
-		encoder.SetEscapeHTML(false)
-		if encodeErr := encoder.Encode(sessionAdministrationEnvelope{
-			SchemaVersion: sessionAdministrationEnvelopeSchemaVersion,
-			Operation:     operation,
-			Status:        status,
-			ExitCode:      exitCode,
-			Error: &sessionAdministrationEnvelopeError{
-				Code:    code,
-				Message: safeErr.Error(),
-			},
-		}); encodeErr != nil {
-			return fmt.Errorf("write session failure output: %w", encodeErr)
-		}
-	} else if _, writeErr := fmt.Fprintf(stderr, "Error: %s\n", safeErr); writeErr != nil {
-		return fmt.Errorf("write session failure: %w", writeErr)
-	}
-	return renderedExitError(exitCode, safeErr)
+	return renderAdministrationFailure(
+		format,
+		stdout,
+		stderr,
+		operation,
+		err,
+		code,
+		exitCode,
+		"session",
+	)
 }
 
 func projectSessionPage(page *enginesession.SessionPage) sessionListOutput {

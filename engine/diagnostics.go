@@ -206,6 +206,7 @@ func (e *QueryEngine) DiagnosticsSnapshot(
 		resolved,
 		resolveErr,
 		transcriptMeta,
+		recorder != nil,
 	)
 	if err != nil {
 		return enginediagnostics.Snapshot{}, err
@@ -514,6 +515,7 @@ func (e *QueryEngine) buildDoctorChecks(
 	resolved provider.ResolvedConfig,
 	resolveErr error,
 	transcriptMeta enginediagnostics.FieldMeta,
+	transcriptConfigured bool,
 ) ([]enginediagnostics.DoctorCheck, error) {
 	checks := []enginediagnostics.DoctorCheck{
 		{
@@ -576,18 +578,23 @@ func (e *QueryEngine) buildDoctorChecks(
 	}
 
 	transcriptOutcome := enginediagnostics.CheckPass
-	if transcriptMeta.State == enginediagnostics.StateStale {
+	transcriptSummary := "Transcript inspection completed"
+	transcriptRemediation := remediationForTranscript(transcriptMeta.State)
+	if !transcriptConfigured {
+		transcriptOutcome = enginediagnostics.CheckSkipped
+		transcriptSummary = "No active session transcript exists in the inspection host"
+		transcriptRemediation = ""
+	} else if transcriptMeta.State == enginediagnostics.StateStale {
 		transcriptOutcome = enginediagnostics.CheckWarn
-	}
-	if transcriptMeta.State == enginediagnostics.StateUnavailable {
+	} else if transcriptMeta.State == enginediagnostics.StateUnavailable {
 		transcriptOutcome = enginediagnostics.CheckFail
 	}
 	checks = append(checks, enginediagnostics.DoctorCheck{
 		ID:          "session.transcript",
 		Outcome:     transcriptOutcome,
 		FieldMeta:   transcriptMeta,
-		Summary:     "Transcript inspection completed",
-		Remediation: remediationForTranscript(transcriptMeta.State),
+		Summary:     transcriptSummary,
+		Remediation: transcriptRemediation,
 	})
 
 	configPaths := []struct {

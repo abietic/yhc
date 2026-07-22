@@ -37,6 +37,7 @@ type MCPServerSnapshot struct {
 // MCPInventorySnapshot is committed from one manager lock acquisition.
 type MCPInventorySnapshot struct {
 	Revision uint64
+	Source   string
 	Servers  []MCPServerSnapshot
 }
 
@@ -59,11 +60,13 @@ type MCPApprovalRequest struct {
 // MCPToolManager manages connections to MCP servers and provides a unified
 // interface for discovering and invoking their tools.
 type MCPToolManager struct {
-	mu       sync.RWMutex
-	clients  map[string]*mcp.MCPClient
-	tools    map[string]*MCPToolInfo // toolName -> info
-	failures map[string]string
-	revision uint64
+	mu                   sync.RWMutex
+	clients              map[string]*mcp.MCPClient
+	tools                map[string]*MCPToolInfo // toolName -> info
+	failures             map[string]string
+	configuredInspection map[string]bool
+	inventorySource      string
+	revision             uint64
 
 	// ApprovalFn is called before registering tools from a newly connected server.
 	// If nil, all servers are auto-approved.
@@ -96,10 +99,34 @@ func MCPManagerFromCtx(ctx context.Context) *MCPToolManager {
 // NewMCPToolManager creates a new MCPToolManager with empty state.
 func NewMCPToolManager() *MCPToolManager {
 	return &MCPToolManager{
-		clients:  make(map[string]*mcp.MCPClient),
-		tools:    make(map[string]*MCPToolInfo),
-		failures: make(map[string]string),
+		clients:              make(map[string]*mcp.MCPClient),
+		tools:                make(map[string]*MCPToolInfo),
+		failures:             make(map[string]string),
+		configuredInspection: make(map[string]bool),
+		inventorySource:      "runtime-manager",
 	}
+}
+
+// NewMCPInspectionManager creates a read-only manager inventory from resolved
+// MCP configuration. It records only server names and enabled state; commands,
+// URLs, arguments, headers, and environment values are neither retained in the
+// snapshot nor connected.
+func NewMCPInspectionManager(config *mcp.MCPConfig) *MCPToolManager {
+	manager := NewMCPToolManager()
+	manager.inventorySource = "configuration"
+	if config == nil {
+		return manager
+	}
+	for name, server := range config.Servers {
+		if server == nil {
+			continue
+		}
+		manager.configuredInspection[name] = server.Enabled
+	}
+	if len(manager.configuredInspection) > 0 {
+		manager.revision = 1
+	}
+	return manager
 }
 
 // ConnectServer creates an MCPClient for the given server configuration,
@@ -265,11 +292,17 @@ func (m *MCPToolManager) InventorySnapshot() MCPInventorySnapshot {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	names := make(map[string]struct{}, len(m.clients)+len(m.failures))
+	names := make(
+		map[string]struct{},
+		len(m.clients)+len(m.failures)+len(m.configuredInspection),
+	)
 	for name := range m.clients {
 		names[name] = struct{}{}
 	}
 	for name := range m.failures {
+		names[name] = struct{}{}
+	}
+	for name := range m.configuredInspection {
 		names[name] = struct{}{}
 	}
 	ordered := make([]string, 0, len(names))
@@ -280,6 +313,7 @@ func (m *MCPToolManager) InventorySnapshot() MCPInventorySnapshot {
 
 	snapshot := MCPInventorySnapshot{
 		Revision: m.revision,
+		Source:   m.inventorySource,
 		Servers:  make([]MCPServerSnapshot, 0, len(ordered)),
 	}
 	for _, name := range ordered {
@@ -289,16 +323,30 @@ func (m *MCPToolManager) InventorySnapshot() MCPInventorySnapshot {
 			Status: "failed",
 			Health: "unavailable",
 		}
+		if enabled, configured := m.configuredInspection[name]; configured {
+			server.Source = "configuration"
+			server.Status = "configured"
+			if !enabled {
+				server.Status = "disabled"
+			}
+			server.Health = "unprobed"
+			server.Diagnostic = "inspection_only_no_connection"
+		}
 		if client := m.clients[name]; client != nil {
+			server.Source = "runtime-manager"
 			server.Status = string(client.Status())
 			if client.IsConnected() {
 				server.Health = "healthy"
 			}
 		}
 		if failure := m.failures[name]; failure != "" {
+			server.Source = "runtime-manager"
 			server.Diagnostic = failure
 			if server.Health == "healthy" {
 				server.Health = "degraded"
+			} else {
+				server.Status = "failed"
+				server.Health = "unavailable"
 			}
 		}
 		for _, info := range m.tools {

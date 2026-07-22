@@ -146,6 +146,12 @@ func renderDiagnosticConfig(snapshot enginediagnostics.Snapshot) string {
 	return output.String()
 }
 
+// RenderDiagnosticConfig projects the shared redacted configuration snapshot
+// for non-slash entrypoints.
+func RenderDiagnosticConfig(snapshot enginediagnostics.Snapshot) string {
+	return renderDiagnosticConfig(snapshot)
+}
+
 func renderDiagnosticDoctor(snapshot enginediagnostics.Snapshot) string {
 	var output strings.Builder
 	output.WriteString("Doctor\n")
@@ -165,6 +171,12 @@ func renderDiagnosticDoctor(snapshot enginediagnostics.Snapshot) string {
 		}
 	}
 	return strings.TrimRight(output.String(), "\n")
+}
+
+// RenderDiagnosticDoctor projects the shared stable-ID doctor snapshot for
+// non-slash entrypoints.
+func RenderDiagnosticDoctor(snapshot enginediagnostics.Snapshot) string {
+	return renderDiagnosticDoctor(snapshot)
 }
 
 func writeStringDiagnostic(output *strings.Builder, label string, field enginediagnostics.StringField) {

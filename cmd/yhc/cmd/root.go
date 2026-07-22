@@ -72,16 +72,28 @@ func newRootCommand() *cobra.Command {
 	root.Flags().StringVar(&options.outputFormat, "output-format", string(outputFormatText), "Headless output format (text or json)")
 
 	sessionsCommand := newSessionsCommand()
+	configCommand := newConfigCommand()
+	doctorCommand := newDoctorCommand()
+	mcpCommand := newMCPInspectionCommand()
+	pluginsCommand := newPluginsCommand()
 	root.AddCommand(
 		newExecCommand(),
 		newServeCommand(),
 		newResumeCommand(),
 		sessionsCommand,
+		configCommand,
+		doctorCommand,
+		mcpCommand,
+		pluginsCommand,
 		newVersionCommand(),
 		newCompletionCommand(root),
 	)
 	installFlagErrorHandlers(root)
 	installSessionFlagErrorHandlers(sessionsCommand)
+	installInspectionFlagErrorHandlers(configCommand, "config")
+	installInspectionFlagErrorHandlers(doctorCommand, "doctor")
+	installInspectionFlagErrorHandlers(mcpCommand, "mcp")
+	installInspectionFlagErrorHandlers(pluginsCommand, "plugins")
 	return root
 }
 

@@ -26,7 +26,7 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 		names = append(names, command.Name())
 	}
 	sort.Strings(names)
-	if got, want := strings.Join(names, ","), "completion,exec,resume,serve,sessions,version"; got != want {
+	if got, want := strings.Join(names, ","), "completion,config,doctor,exec,mcp,plugins,resume,serve,sessions,version"; got != want {
 		t.Fatalf("root commands = %q, want %q", got, want)
 	}
 	if root.PersistentFlags().HasFlags() {
@@ -41,6 +41,10 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 	completionCommand := findCommand(t, root, "completion")
 	sessionsCommand := findCommand(t, root, "sessions")
 	sessionsListCommand := findCommand(t, root, "sessions", "list")
+	configCommand := findCommand(t, root, "config")
+	doctorCommand := findCommand(t, root, "doctor")
+	inspectionMCPCommand := findCommand(t, root, "mcp")
+	pluginsCommand := findCommand(t, root, "plugins")
 
 	for _, command := range []*cobra.Command{root, execCommand, resumeCommand, acpCommand} {
 		for _, flag := range []string{"provider", "model", "api-key", "base-url", "fallback-model", "provider-preflight", "permission-mode", "yolo", "max-turns", "tools"} {
@@ -49,7 +53,17 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 			}
 		}
 	}
-	for _, command := range []*cobra.Command{mcpCommand, versionCommand, completionCommand, sessionsCommand, sessionsListCommand} {
+	for _, command := range []*cobra.Command{
+		mcpCommand,
+		versionCommand,
+		completionCommand,
+		sessionsCommand,
+		sessionsListCommand,
+		configCommand,
+		doctorCommand,
+		inspectionMCPCommand,
+		pluginsCommand,
+	} {
 		for _, flag := range []string{"provider", "model", "api-key", "permission-mode", "max-turns", "tools", "mouse"} {
 			if command.Flags().Lookup(flag) != nil || command.InheritedFlags().Lookup(flag) != nil {
 				t.Fatalf("%s unexpectedly exposes --%s", command.CommandPath(), flag)
@@ -58,6 +72,14 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 	}
 	if sessionsCommand.PersistentFlags().Lookup("output-format") == nil {
 		t.Fatal("sessions command is missing its scoped --output-format flag")
+	}
+	for _, command := range []*cobra.Command{configCommand, inspectionMCPCommand, pluginsCommand} {
+		if command.PersistentFlags().Lookup("output-format") == nil {
+			t.Fatalf("%s is missing its scoped --output-format flag", command.CommandPath())
+		}
+	}
+	if doctorCommand.Flags().Lookup("output-format") == nil {
+		t.Fatal("doctor is missing its scoped --output-format flag")
 	}
 	for _, name := range []string{"archive", "delete"} {
 		if command, _, err := sessionsCommand.Find([]string{name}); err == nil && command != sessionsCommand {

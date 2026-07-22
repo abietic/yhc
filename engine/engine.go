@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,7 +21,6 @@ import (
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
-	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
@@ -427,14 +425,7 @@ func newQueryEngineWithOptions(
 	)
 	if !construction.administration {
 		eng.ensureCommandRegistry()
-		eng.pluginDirs = append([]string(nil), config.PluginDirs...)
-		if len(eng.pluginDirs) == 0 {
-			eng.pluginDirs = plugins.DefaultPluginDirs(enginecfg.UserConfigDir(), config.CWD)
-			projectPluginDir := filepath.Join(config.CWD, ".claude", "plugins")
-			if !slices.Contains(eng.pluginDirs, projectPluginDir) {
-				eng.pluginDirs = append(eng.pluginDirs, projectPluginDir)
-			}
-		}
+		eng.pluginDirs = resolvePromptCommandDirs(config.PluginDirs, config.CWD)
 		_, _ = eng.ReloadPromptCommands()
 	}
 
