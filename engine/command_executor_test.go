@@ -40,7 +40,11 @@ func commandControlModelResolver(modelSpec string) (provider.ResolvedConfig, err
 
 func TestCommandExecutorDispatchesAndAppliesExactlyOnce(t *testing.T) {
 	root := t.TempDir()
-	additional := filepath.Join(root, "additional")
+	additional := t.TempDir()
+	canonicalAdditional, err := filepath.EvalSymlinks(additional)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var dispatches atomic.Int32
 	eng := NewQueryEngine(QueryEngineConfig{
 		SessionID:         "command-owner-once",
@@ -74,7 +78,7 @@ func TestCommandExecutorDispatchesAndAppliesExactlyOnce(t *testing.T) {
 		t.Fatalf("command dispatches = %d, want 1", got)
 	}
 	dirs := eng.GetWorkingDirectories()
-	if len(dirs) != 2 || dirs[1] != additional {
+	if len(dirs) != 2 || dirs[1] != canonicalAdditional {
 		t.Fatalf("working directories = %#v", dirs)
 	}
 }

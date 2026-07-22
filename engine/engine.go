@@ -172,6 +172,8 @@ type QueryEngineConfig struct {
 	WorktreeBranch              string
 	EnableLongSessionServices   bool // interactive main-thread memory, extraction, and auto-dream
 	CommandEntrypoint           commands.Entrypoint
+	WorkspaceCommandRunner      WorkspaceCommandRunner
+	WorkspaceCommandTimeout     time.Duration
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -224,6 +226,12 @@ func newQueryEngineWithOptions(
 	}
 	if config.CommandEntrypoint == "" {
 		config.CommandEntrypoint = commands.EntrypointHeadless
+	}
+	if config.WorkspaceCommandRunner == nil {
+		config.WorkspaceCommandRunner = execWorkspaceCommandRunner{}
+	}
+	if config.WorkspaceCommandTimeout <= 0 {
+		config.WorkspaceCommandTimeout = workspaceCommandTimeout
 	}
 
 	runtimeState := config.RuntimeState
@@ -3332,19 +3340,6 @@ func (e *QueryEngine) GetCWD() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.config.CWD
-}
-
-// AddWorkingDirectory adds an additional directory to the engine's working scope.
-// The added directory is treated as an allowed read/search path alongside CWD.
-func (e *QueryEngine) AddWorkingDirectory(dir string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for _, existing := range e.config.AdditionalDirs {
-		if existing == dir {
-			return
-		}
-	}
-	e.config.AdditionalDirs = append(e.config.AdditionalDirs, dir)
 }
 
 // GetWorkingDirectories returns all working directories (CWD + additional).

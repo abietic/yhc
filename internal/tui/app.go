@@ -3439,10 +3439,6 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 	// Try local command dispatch first
 	if a.commandRegistry != nil {
 		cmdCtx := a.commandCapabilityContext()
-		cmdCtx.Extra = map[string]any{
-			"terminal_capabilities": a.terminalCaps.Summary(a.focusState.Status()),
-			"interactive_tui":       true,
-		}
 		result, err := a.commandRegistry.Dispatch(
 			contextPkg.Background(),
 			commands.EntrypointTUI,
@@ -3450,6 +3446,18 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			value,
 		)
 		if err == nil && result != nil {
+			if result.Action == commands.ActionCopy {
+				text, _ := result.Data["text"].(string)
+				if text == "" {
+					a.chat.AppendSystem("Clipboard action did not contain a committed assistant response.")
+					return nil
+				}
+				CopyToClipboard(text)
+				chars, _ := result.Data["chars"].(int)
+				lines, _ := result.Data["lines"].(int)
+				a.showToast(fmt.Sprintf("Copied response (%d chars, %d lines)", chars, lines))
+				return nil
+			}
 			if result.Action == commands.ActionPrompt {
 				// Inject as a prompt to the AI
 				a.chat.AppendSystem("Analyzing codebase...")
@@ -3766,13 +3774,22 @@ func (a *App) openCommandPalette() {
 }
 
 func (a *App) commandCapabilityContext() *commands.CommandContext {
+	extra := map[string]any{
+		"terminal_capabilities": a.terminalCaps.Summary(a.focusState.Status()),
+		"terminal_clipboard":    a.terminalCaps.Interactive,
+		"interactive_tui":       true,
+	}
 	if a.engine != nil {
-		return a.engine.CommandContext()
+		ctx := a.engine.CommandContext()
+		ctx.Extra = extra
+		return ctx
 	}
 	return &commands.CommandContext{
-		CWD:      a.cwd(),
-		Model:    a.model,
-		Messages: a.engineMessages(),
+		CWD:                a.cwd(),
+		Model:              a.model,
+		Messages:           a.engineMessages(),
+		WorkingDirectories: []string{a.cwd()},
+		Extra:              extra,
 	}
 }
 

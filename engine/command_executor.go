@@ -404,7 +404,15 @@ func (e *QueryEngine) applyCommandAction(
 		if err != nil {
 			return nil, "", err
 		}
-		e.AddWorkingDirectory(path)
+		canonical, added, err := e.addWorkingDirectoryForCommandTurn(ctx, path, turnID)
+		if err != nil {
+			return nil, "", err
+		}
+		if added {
+			result.Output = "Added working directory: " + canonical
+		} else {
+			result.Output = "Directory is already accessible from an active workspace root: " + canonical
+		}
 		return nil, "", nil
 	case commands.ActionFork:
 		branchName, err := result.OptionalString("branch_name")

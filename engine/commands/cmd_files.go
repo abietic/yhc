@@ -3,10 +3,12 @@ package commands
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/permission"
 )
 
 // executeFiles lists all files referenced in the conversation via tool calls.
@@ -16,9 +18,13 @@ func executeFiles(ctx *CommandContext, args string) (*CommandResult, error) {
 		return &CommandResult{Output: "No files in context."}, nil
 	}
 
-	files := extractFilePaths(ctx.Messages)
+	files, outsideRoots := canonicalContextPaths(ctx, extractFilePaths(ctx.Messages))
 	if len(files) == 0 {
-		return &CommandResult{Output: "No files referenced in this conversation."}, nil
+		output := "No workspace files are referenced in this conversation."
+		if outsideRoots > 0 {
+			output += fmt.Sprintf(" %d path(s) outside the active workspace roots were omitted.", outsideRoots)
+		}
+		return &CommandResult{Output: output}, nil
 	}
 
 	sort.Strings(files)
@@ -28,7 +34,40 @@ func executeFiles(ctx *CommandContext, args string) (*CommandResult, error) {
 	for _, f := range files {
 		fmt.Fprintf(&sb, "  %s\n", f)
 	}
+	if outsideRoots > 0 {
+		fmt.Fprintf(&sb, "\n%d path(s) outside the active workspace roots were omitted.", outsideRoots)
+	}
 	return &CommandResult{Output: sb.String()}, nil
+}
+
+func canonicalContextPaths(ctx *CommandContext, paths []string) ([]string, int) {
+	if ctx == nil {
+		return nil, len(paths)
+	}
+	roots := append([]string(nil), ctx.WorkingDirectories...)
+	if len(roots) == 0 && strings.TrimSpace(ctx.CWD) != "" {
+		roots = []string{ctx.CWD}
+	}
+	seen := make(map[string]struct{})
+	omitted := 0
+	for _, rawPath := range paths {
+		resolution := permission.ResolvePermissionPath(rawPath, ctx.CWD)
+		if !permission.PermissionPathsWithinRoots(resolution, roots) {
+			omitted++
+			continue
+		}
+		canonical := filepath.Clean(resolution.Effective())
+		if _, exists := seen[canonical]; exists {
+			continue
+		}
+		seen[canonical] = struct{}{}
+	}
+	result := make([]string, 0, len(seen))
+	for path := range seen {
+		result = append(result, path)
+	}
+	sort.Strings(result)
+	return result, omitted
 }
 
 // extractFilePaths scans tool calls in messages for file path arguments.
@@ -36,7 +75,7 @@ func extractFilePaths(messages []*schema.Message) []string {
 	seen := make(map[string]bool)
 
 	for _, msg := range messages {
-		if msg.Role != schema.Assistant {
+		if msg == nil || msg.Role != schema.Assistant {
 			continue
 		}
 		for _, tc := range msg.ToolCalls {

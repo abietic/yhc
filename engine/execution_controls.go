@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/abietic/yhc/engine/commands"
@@ -18,12 +20,92 @@ func (e *QueryEngine) CommandContext() *commands.CommandContext {
 		return &commands.CommandContext{}
 	}
 	return &commands.CommandContext{
-		SessionID: e.SessionID(),
-		CWD:       e.GetCWD(),
-		Model:     e.GetModelName(),
-		Messages:  e.GetMessages(),
-		Engine:    e,
+		SessionID:          e.SessionID(),
+		CWD:                e.GetCWD(),
+		Model:              e.GetModelName(),
+		Messages:           e.GetMessages(),
+		WorkingDirectories: e.GetWorkingDirectories(),
+		Engine:             e,
 	}
+}
+
+func (e *QueryEngine) addWorkingDirectoryForCommandTurn(
+	ctx context.Context,
+	rawPath string,
+	turnID string,
+) (string, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", false, fmt.Errorf("workspace root validation canceled: %w", err)
+	}
+	canonical, err := canonicalWorkingDirectory(rawPath, e.GetCWD())
+	if err != nil {
+		return "", false, err
+	}
+	if err := e.lockExecutionControlMutation(strings.TrimSpace(turnID)); err != nil {
+		return "", false, err
+	}
+	defer e.planMu.Unlock()
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	roots := make([]string, 0, 1+len(e.config.AdditionalDirs))
+	roots = append(roots, e.config.CWD)
+	roots = append(roots, e.config.AdditionalDirs...)
+	resolution := permission.ResolvePermissionPath(canonical, "")
+	if permission.PermissionPathsWithinRoots(resolution, roots) {
+		return canonical, false, nil
+	}
+	e.config.AdditionalDirs = append(e.config.AdditionalDirs, canonical)
+	return canonical, true, nil
+}
+
+func canonicalWorkingDirectory(rawPath, cwd string) (string, error) {
+	path := strings.TrimSpace(rawPath)
+	if path == "" {
+		return "", fmt.Errorf("working directory path is required")
+	}
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve home directory: %w", err)
+		}
+		if path == "~" {
+			path = home
+		} else {
+			path = filepath.Join(home, strings.TrimPrefix(path, "~/"))
+		}
+	} else if strings.HasPrefix(path, "~") {
+		return "", fmt.Errorf("user-specific home expansion is unsupported: %s", path)
+	}
+
+	resolution := permission.ResolvePermissionPath(path, cwd)
+	if resolution.Unsafe || resolution.Logical == "" {
+		return "", fmt.Errorf("working directory path is unsafe: %s", path)
+	}
+	canonical, err := filepath.EvalSymlinks(resolution.Logical)
+	if err != nil {
+		return "", fmt.Errorf("resolve working directory %s: %w", resolution.Logical, err)
+	}
+	canonical, err = filepath.Abs(canonical)
+	if err != nil {
+		return "", fmt.Errorf("canonicalize working directory %s: %w", canonical, err)
+	}
+	canonical = filepath.Clean(canonical)
+	info, err := os.Stat(canonical)
+	if err != nil {
+		return "", fmt.Errorf("inspect working directory %s: %w", canonical, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("working directory is not a directory: %s", canonical)
+	}
+	canonicalResolution := permission.ResolvePermissionPath(canonical, "")
+	if !permission.PermissionPathsWithinRoots(canonicalResolution, []string{canonical}) {
+		return "", fmt.Errorf("working directory is outside the canonical permission root: %s", canonical)
+	}
+	return canonical, nil
 }
 
 // ModelResolver is the provider-owned, side-effect-free model resolution

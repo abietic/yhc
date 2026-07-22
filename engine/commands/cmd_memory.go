@@ -2,114 +2,74 @@ package commands
 
 import (
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	promptctx "github.com/abietic/yhc/engine/context"
 )
 
-// executeMemory implements the /memory command.
-// Lists discovered CLAUDE.md memory files and optionally opens one in $EDITOR.
-// Mirrors src/commands/memory/ — simplified to text-based listing + editor launch.
 func executeMemory(ctx *CommandContext, args string) (*CommandResult, error) {
-	cwd := ctx.CWD
-	files, _ := promptctx.DiscoverClaudeMds(cwd)
-
-	if args == "" {
-		return memoryList(cwd, files), nil
+	fields := strings.Fields(strings.TrimSpace(args))
+	if len(fields) == 0 || (len(fields) == 1 && (fields[0] == "status" || fields[0] == "browse")) {
+		return memoryStatus(ctx.CWD)
+	}
+	if len(fields) != 2 || fields[1] != "project" {
+		return &CommandResult{Output: memoryUsage()}, nil
 	}
 
-	// /memory edit [path] — open a memory file in $EDITOR.
-	if strings.HasPrefix(args, "edit") {
-		target := strings.TrimSpace(strings.TrimPrefix(args, "edit"))
-		return memoryEdit(cwd, target, files)
+	operation := strings.ToLower(fields[0])
+	if operation != "edit" && operation != "delete" && operation != "migrate" {
+		return &CommandResult{Output: memoryUsage()}, nil
 	}
-
-	// /memory user — open user-level CLAUDE.md.
-	if args == "user" {
-		home, _ := os.UserHomeDir()
-		return memoryEdit(cwd, filepath.Join(home, ".claude", "CLAUDE.md"), files)
-	}
-
-	// /memory project — open project-level CLAUDE.md.
-	if args == "project" {
-		return memoryEdit(cwd, filepath.Join(cwd, "CLAUDE.md"), files)
-	}
-
 	return &CommandResult{
-		Output: "Usage: /memory [user|project|edit <path>]\n  /memory          — list all memory files\n  /memory user     — edit user CLAUDE.md\n  /memory project  — edit project CLAUDE.md\n  /memory edit <p> — edit a specific file",
+		Output: memoryMutationPrompt(ctx.CWD, operation),
+		Action: ActionPrompt,
 	}, nil
 }
 
-func memoryList(cwd string, files []promptctx.ClaudeMdFile) *CommandResult {
+func memoryStatus(cwd string) (*CommandResult, error) {
+	discovery := promptctx.NewInstructionDiscovery(nil)
+	files, err := discovery.Discover(cwd)
+	if err != nil {
+		return nil, fmt.Errorf("discover instruction memory: %w", err)
+	}
 	if len(files) == 0 {
-		return &CommandResult{
-			Output: "No memory files found.\n\nCreate one with:\n  /init           — generate CLAUDE.md from codebase analysis\n  /memory user    — edit ~/.claude/CLAUDE.md\n  /memory project — edit ./CLAUDE.md",
-		}
+		return &CommandResult{Output: "No instruction memory files are active. Use /init to create a project AGENTS.md through the ordinary Agent permission flow."}, nil
 	}
 
 	var sb strings.Builder
-	sb.WriteString("Memory Files:\n\n")
-	for i, f := range files {
-		// Show relative path if possible.
-		displayPath := f.Path
-		if rel, err := filepath.Rel(cwd, f.Path); err == nil && !strings.HasPrefix(rel, "..") {
-			displayPath = "./" + rel
+	fmt.Fprintf(&sb, "Active instruction memory (%d):\n", len(files))
+	for _, file := range files {
+		displayPath := file.Path
+		if rel, relErr := filepath.Rel(cwd, file.Path); relErr == nil &&
+			(rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))) {
+			displayPath = "." + string(filepath.Separator) + rel
 		}
-		lines := strings.Count(f.Content, "\n")
-		fmt.Fprintf(&sb, "  %d. [%s] %s (%d lines)\n", i+1, f.Source, displayPath, lines)
+		lines := strings.Count(file.Content, "\n")
+		if file.Content != "" {
+			lines++
+		}
+		fmt.Fprintf(&sb, "  [%s] %s (%d lines, scope %s)\n", file.Source, displayPath, lines, file.ScopeRoot)
 	}
-	sb.WriteString("\nUse /memory edit <path> to edit a file, or /memory user|project for shortcuts.")
-	return &CommandResult{Output: sb.String()}
+	sb.WriteString("\nMutation is explicit and project-scoped: /memory edit project, /memory delete project, or /memory migrate project.")
+	return &CommandResult{Output: sb.String()}, nil
 }
 
-func memoryEdit(cwd, target string, _ []promptctx.ClaudeMdFile) (*CommandResult, error) {
-	if target == "" {
-		// Default to project CLAUDE.md.
-		target = filepath.Join(cwd, "CLAUDE.md")
+func memoryMutationPrompt(cwd, operation string) string {
+	agentsPath := filepath.Join(cwd, "AGENTS.md")
+	claudePath := filepath.Join(cwd, "CLAUDE.md")
+	switch operation {
+	case "edit":
+		return fmt.Sprintf(`Inspect and update the project instruction memory at %s. Use ordinary Read, Write, and Edit tools so the active permission policy governs every filesystem operation. Preserve accurate user-authored constraints and make only requested or evidence-backed changes.`, agentsPath)
+	case "delete":
+		return fmt.Sprintf(`Delete only the project-scoped instruction file %s. First read it, report exactly what will be removed, and use the ordinary Bash tool for deletion so the active permission policy and confirmation flow apply. Do not delete user-level, parent, CLAUDE.md, or rules files.`, agentsPath)
+	case "migrate":
+		return fmt.Sprintf(`Migrate project instructions from %s to the project-native %s. Use ordinary Read, Write, and Edit tools under the active permission policy. Preserve accurate instructions, remove Claude-specific wording, do not delete the source automatically, and report any semantic conflicts that need user choice.`, claudePath, agentsPath)
+	default:
+		return ""
 	}
+}
 
-	// Resolve relative paths.
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(cwd, target)
-	}
-
-	// Ensure parent directory exists.
-	dir := filepath.Dir(target)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return &CommandResult{Output: fmt.Sprintf("Error creating directory: %v", err)}, nil
-	}
-
-	// Create file if it doesn't exist.
-	if _, err := os.Stat(target); os.IsNotExist(err) {
-		if err := os.WriteFile(target, []byte("# Project Memory\n\n"), 0o644); err != nil {
-			return &CommandResult{Output: fmt.Sprintf("Error creating file: %v", err)}, nil
-		}
-	}
-
-	// Find editor.
-	editor := os.Getenv("VISUAL")
-	if editor == "" {
-		editor = os.Getenv("EDITOR")
-	}
-	if editor == "" {
-		editor = "vi"
-	}
-
-	// Launch editor.
-	cmd := exec.Command(editor, target)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return &CommandResult{
-			Output: fmt.Sprintf("Editor exited with error: %v\nFile: %s", err, target),
-		}, nil
-	}
-
-	return &CommandResult{
-		Output: fmt.Sprintf("Edited memory file: %s", target),
-	}, nil
+func memoryUsage() string {
+	return "Usage: /memory [status|browse|edit project|delete project|migrate project]\nMutations are intentionally limited to the explicit project scope and run through ordinary Agent tools and permissions."
 }
