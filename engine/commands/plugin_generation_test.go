@@ -6,16 +6,18 @@ import (
 	"testing"
 )
 
-func TestReplacePluginGenerationCommitsMetadataWithCommands(t *testing.T) {
+func TestReplacePromptCommandGenerationCommitsMetadataWithCommands(t *testing.T) {
 	registry := NewRegistry()
 	RegisterDefaults(registry)
-	candidate := PluginGenerationCandidate{
+	candidate := PromptCommandGenerationCandidate{
 		Digest: "digest-v1",
 		Commands: []*Command{{
 			Name:        "plugin:inspect",
 			Aliases:     []string{"plugin:i"},
 			Description: "Inspect plugin",
 			Usage:       "/plugin:inspect",
+			Source:      "plugin:plugin",
+			Trust:       CommandTrustConfigured,
 			legacyExecute: func(
 				_ *CommandContext,
 				_ string,
@@ -23,7 +25,9 @@ func TestReplacePluginGenerationCommitsMetadataWithCommands(t *testing.T) {
 				return &CommandResult{Output: "generation-v1"}, nil
 			},
 		}},
-		Sources: []PluginSourceSnapshot{{
+		Sources: []PromptCommandSourceSnapshot{{
+			Kind:      CommandSourcePlugin,
+			Trust:     CommandTrustConfigured,
 			Name:      "plugin",
 			Version:   "1.0.0",
 			Directory: "/plugins/plugin",
@@ -32,7 +36,7 @@ func TestReplacePluginGenerationCommitsMetadataWithCommands(t *testing.T) {
 		}},
 	}
 
-	generation, err := registry.ReplacePluginGeneration(candidate)
+	generation, err := registry.ReplacePromptCommandGeneration(candidate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,19 +59,21 @@ func TestReplacePluginGenerationCommitsMetadataWithCommands(t *testing.T) {
 	}
 
 	generation.Sources[0].Name = "mutated"
-	again := registry.PluginGeneration()
+	again := registry.PromptCommandGeneration()
 	if again.Sources[0].Name != "plugin" {
 		t.Fatalf("live generation mutated through snapshot: %#v", again)
 	}
 }
 
-func TestReplacePluginGenerationRejectsCollisionsAndRetainsPriorGeneration(t *testing.T) {
+func TestReplacePromptCommandGenerationRejectsCollisionsAndRetainsPriorGeneration(t *testing.T) {
 	registry := NewRegistry()
 	RegisterDefaults(registry)
-	_, err := registry.ReplacePluginGeneration(PluginGenerationCandidate{
+	_, err := registry.ReplacePromptCommandGeneration(PromptCommandGenerationCandidate{
 		Digest: "stable",
 		Commands: []*Command{{
-			Name: "plugin:stable",
+			Name:   "plugin:stable",
+			Source: "plugin:plugin",
+			Trust:  CommandTrustConfigured,
 			legacyExecute: func(
 				_ *CommandContext,
 				_ string,
@@ -80,10 +86,12 @@ func TestReplacePluginGenerationRejectsCollisionsAndRetainsPriorGeneration(t *te
 		t.Fatal(err)
 	}
 
-	_, err = registry.ReplacePluginGeneration(PluginGenerationCandidate{
+	_, err = registry.ReplacePromptCommandGeneration(PromptCommandGenerationCandidate{
 		Digest: "conflict",
 		Commands: []*Command{{
-			Name: "help",
+			Name:   "help",
+			Source: "plugin:plugin",
+			Trust:  CommandTrustConfigured,
 			legacyExecute: func(
 				_ *CommandContext,
 				_ string,
@@ -95,7 +103,7 @@ func TestReplacePluginGenerationRejectsCollisionsAndRetainsPriorGeneration(t *te
 	if err == nil || !strings.Contains(err.Error(), "conflicts") {
 		t.Fatalf("built-in collision error = %v", err)
 	}
-	if generation := registry.PluginGeneration(); generation.Revision != 1 ||
+	if generation := registry.PromptCommandGeneration(); generation.Revision != 1 ||
 		generation.Digest != "stable" {
 		t.Fatalf("failed replacement changed generation: %#v", generation)
 	}
@@ -103,11 +111,13 @@ func TestReplacePluginGenerationRejectsCollisionsAndRetainsPriorGeneration(t *te
 		t.Fatal("failed replacement removed prior command")
 	}
 
-	_, err = registry.ReplacePluginGeneration(PluginGenerationCandidate{
+	_, err = registry.ReplacePromptCommandGeneration(PromptCommandGenerationCandidate{
 		Commands: []*Command{
 			{
 				Name:    "plugin:one",
 				Aliases: []string{"plugin:shared"},
+				Source:  "plugin:plugin",
+				Trust:   CommandTrustConfigured,
 				legacyExecute: func(
 					_ *CommandContext,
 					_ string,
@@ -118,6 +128,8 @@ func TestReplacePluginGenerationRejectsCollisionsAndRetainsPriorGeneration(t *te
 			{
 				Name:    "plugin:two",
 				Aliases: []string{"plugin:shared"},
+				Source:  "plugin:plugin",
+				Trust:   CommandTrustConfigured,
 				legacyExecute: func(
 					_ *CommandContext,
 					_ string,
@@ -130,7 +142,7 @@ func TestReplacePluginGenerationRejectsCollisionsAndRetainsPriorGeneration(t *te
 	if err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Fatalf("alias collision error = %v", err)
 	}
-	if generation := registry.PluginGeneration(); generation.Revision != 1 {
+	if generation := registry.PromptCommandGeneration(); generation.Revision != 1 {
 		t.Fatalf("alias collision changed generation: %#v", generation)
 	}
 }

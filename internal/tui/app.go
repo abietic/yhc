@@ -284,6 +284,9 @@ func New(cfg Config) *App {
 
 	cmdReg := commands.NewRegistry()
 	commands.RegisterDefaults(cmdReg)
+	if cfg.Engine != nil {
+		cmdReg = cfg.Engine.GetCommandRegistry()
+	}
 
 	// Determine initial state: show welcome on fresh sessions only
 	initialState := StateWelcome

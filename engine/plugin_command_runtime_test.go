@@ -34,10 +34,10 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	t.Cleanup(eng.Close)
 
 	registry := eng.GetCommandRegistry()
-	startupGeneration := registry.PluginGeneration()
+	startupGeneration := registry.PromptCommandGeneration()
 	if startupGeneration.Revision != 1 ||
-		startupGeneration.Commands != 2 ||
-		len(startupGeneration.Sources) != 1 {
+		startupGeneration.Commands != 9 ||
+		len(startupGeneration.Sources) != 2 {
 		t.Fatalf("startup generation = %#v", startupGeneration)
 	}
 	result, err := registry.Dispatch(
@@ -57,6 +57,16 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	}
 	if result.Data["plugin"] != "runtime-plugin" || result.Data["command"] != "greet" {
 		t.Fatalf("startup command metadata = %#v", result.Data)
+	}
+	pluginCommand := registry.Get("runtime-plugin:greet")
+	if pluginCommand == nil || pluginCommand.Source != "plugin:runtime-plugin" ||
+		pluginCommand.Trust != commands.CommandTrustConfigured {
+		t.Fatalf("plugin command source metadata = %#v", pluginCommand)
+	}
+	pluginHelp := pluginCommand.FormatHelpFor(commands.EntrypointPlain)
+	if !strings.Contains(pluginHelp, "Source: plugin:runtime-plugin@1.0.0") ||
+		!strings.Contains(pluginHelp, "Trust: configured") {
+		t.Fatalf("plugin command help = %q", pluginHelp)
 	}
 	if registry.Get("runtime-plugin:obsolete") == nil {
 		t.Fatal("startup did not load the obsolete command")
@@ -80,8 +90,11 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	}
 	if !strings.Contains(
 		reloadOutput,
-		"Reloaded plugin generation 2: 1 plugins, 1 commands",
-	) || !strings.Contains(reloadOutput, "runtime-plugin@1.0.0 [healthy]") {
+		"Reloaded prompt-command generation 2: 1 bundled packs, 1 plugins, 8 commands",
+	) || !strings.Contains(
+		reloadOutput,
+		"runtime-plugin@1.0.0 [healthy; kind=configured-plugin; trust=configured]",
+	) {
 		t.Fatalf("reload command output = %q", reloadOutput)
 	}
 	if eng.GetCommandRegistry() != registry {
@@ -142,8 +155,62 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	if rolledBack.Output != "updated greeting" {
 		t.Fatalf("failed reload changed the live snapshot, output = %q", rolledBack.Output)
 	}
-	if snapshot := eng.RuntimeInspectionSnapshot(); snapshot.Plugins.Revision != 2 {
-		t.Fatalf("runtime inspection generation = %#v", snapshot.Plugins)
+	if snapshot := eng.RuntimeInspectionSnapshot(); snapshot.PromptCommands.Revision != 2 {
+		t.Fatalf("runtime inspection generation = %#v", snapshot.PromptCommands)
+	}
+}
+
+func TestQueryEngineCanDisableBundledWorkflowsWithoutLosingCore(t *testing.T) {
+	emptyPluginRoot := t.TempDir()
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD:                     t.TempDir(),
+		TranscriptDir:           t.TempDir(),
+		CommandEntrypoint:       commands.EntrypointPlain,
+		PluginDirs:              []string{emptyPluginRoot},
+		DisableBundledWorkflows: true,
+	})
+	t.Cleanup(eng.Close)
+	registry := eng.GetCommandRegistry()
+	if registry.Get("help") == nil || registry.Get("review") != nil ||
+		registry.Get("commit") != nil {
+		t.Fatalf("disabled bundled registry has unexpected surface: %#v", registry.List())
+	}
+	generation := registry.PromptCommandGeneration()
+	if generation.Revision != 1 || generation.Commands != 0 ||
+		len(generation.Sources) != 0 {
+		t.Fatalf("disabled bundled generation = %#v", generation)
+	}
+}
+
+func TestQueryEngineLoadsBundledWorkflowsIntoProductionSurface(t *testing.T) {
+	emptyPluginRoot := t.TempDir()
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD:               t.TempDir(),
+		TranscriptDir:     t.TempDir(),
+		PluginDirs:        []string{emptyPluginRoot},
+		CommandEntrypoint: commands.EntrypointPlain,
+	})
+	t.Cleanup(eng.Close)
+	registry := eng.GetCommandRegistry()
+	wantCounts := map[commands.Entrypoint]int{
+		commands.EntrypointTUI:      46,
+		commands.EntrypointPlain:    36,
+		commands.EntrypointHeadless: 18,
+		commands.EntrypointACP:      14,
+	}
+	for entrypoint, want := range wantCounts {
+		if got := len(registry.ListFor(entrypoint)); got != want {
+			t.Fatalf("%s command count = %d, want %d", entrypoint, got, want)
+		}
+	}
+	generation := registry.PromptCommandGeneration()
+	if generation.Revision != 1 || generation.Commands != 7 ||
+		len(generation.Sources) != 1 ||
+		generation.Sources[0].Kind != commands.CommandSourceBundled {
+		t.Fatalf("bundled production generation = %#v", generation)
+	}
+	if alias := registry.Get("cpr"); alias == nil || alias.Name != "commit-push-pr" {
+		t.Fatalf("bundled alias = %#v", alias)
 	}
 }
 

@@ -87,9 +87,11 @@ type PluginManifest struct {
 
 // Loader discovers and loads plugins from configured directories.
 type Loader struct {
-	dirs    []string
-	mu      sync.RWMutex
-	plugins map[string]*Plugin
+	dirs                    []string
+	disableBundledWorkflows bool
+	bundledWorkflowData     []byte
+	mu                      sync.RWMutex
+	plugins                 map[string]*Plugin
 }
 
 // GenerationError reports every invalid source in a rejected candidate.
@@ -128,9 +130,21 @@ func (e *GenerationError) Error() string {
 
 // NewLoader creates a plugin loader for the given directories.
 func NewLoader(dirs ...string) *Loader {
+	return NewLoaderWithOptions(LoaderOptions{Dirs: dirs})
+}
+
+// NewLoaderWithOptions creates a loader over one deterministic prompt-command
+// source set. The embedded bundled pack is enabled unless explicitly disabled.
+func NewLoaderWithOptions(opts LoaderOptions) *Loader {
+	bundledData := opts.BundledWorkflowData
+	if bundledData == nil {
+		bundledData = defaultBundledWorkflowData
+	}
 	return &Loader{
-		dirs:    dirs,
-		plugins: make(map[string]*Plugin),
+		dirs:                    append([]string(nil), opts.Dirs...),
+		disableBundledWorkflows: opts.DisableBundledWorkflows,
+		bundledWorkflowData:     append([]byte(nil), bundledData...),
+		plugins:                 make(map[string]*Plugin),
 	}
 }
 
@@ -514,7 +528,7 @@ func (l *Loader) RegisterCommands(registry *commands.Registry) error {
 	if err != nil {
 		return err
 	}
-	_, err = registry.ReplacePluginGeneration(candidate)
+	_, err = registry.ReplacePromptCommandGeneration(candidate)
 	return err
 }
 
@@ -522,11 +536,11 @@ func (l *Loader) RegisterCommands(registry *commands.Registry) error {
 // command before publishing a complete candidate. It aggregates diagnostics
 // instead of stopping after the first malformed source.
 func (l *Loader) BuildCommandGeneration() (
-	commands.PluginGenerationCandidate,
+	commands.PromptCommandGenerationCandidate,
 	error,
 ) {
 	if l == nil {
-		return commands.PluginGenerationCandidate{}, nil
+		return commands.PromptCommandGenerationCandidate{}, nil
 	}
 
 	next, diagnostics := l.discover()
@@ -540,14 +554,45 @@ func (l *Loader) BuildCommandGeneration() (
 	}
 	l.mu.RUnlock()
 	plugins := sortedPlugins(next)
-	sources := make([]commands.PluginSourceSnapshot, 0, len(plugins))
-	var pluginCommands []*commands.Command
+	sources := make(
+		[]commands.PromptCommandSourceSnapshot,
+		0,
+		len(plugins)+1,
+	)
+	var promptCommands []*commands.Command
 	hasher := sha256.New()
+	if !l.disableBundledWorkflows {
+		bundledCommands, source, material, err := buildBundledWorkflowPack(
+			l.bundledWorkflowData,
+		)
+		if err != nil {
+			diagnostics = append(diagnostics, commands.PromptCommandDiagnostic{
+				Source:   bundledWorkflowLocation,
+				Plugin:   "eino-agent-workflows",
+				Severity: "error",
+				Code:     "invalid_bundled_workflow_pack",
+				Message:  err.Error(),
+			})
+		} else {
+			promptCommands = append(promptCommands, bundledCommands...)
+			sources = append(sources, source)
+			_, _ = hasher.Write([]byte(source.Kind))
+			_, _ = hasher.Write([]byte{0})
+			_, _ = hasher.Write([]byte(source.Name))
+			_, _ = hasher.Write([]byte{0})
+			_, _ = hasher.Write([]byte(source.Version))
+			_, _ = hasher.Write([]byte{0})
+			_, _ = hasher.Write(material)
+			_, _ = hasher.Write([]byte{0})
+		}
+	}
 	for _, plugin := range plugins {
 		if plugin == nil || !plugin.Enabled {
 			continue
 		}
-		source := commands.PluginSourceSnapshot{
+		source := commands.PromptCommandSourceSnapshot{
+			Kind:       commands.CommandSourcePlugin,
+			Trust:      commands.CommandTrustConfigured,
 			Name:       plugin.Name,
 			Version:    plugin.Version,
 			Directory:  plugin.Directory,
@@ -576,7 +621,7 @@ func (l *Loader) BuildCommandGeneration() (
 				continue
 			}
 			if cmd != nil {
-				pluginCommands = append(pluginCommands, cmd)
+				promptCommands = append(promptCommands, cmd)
 				_, _ = hasher.Write([]byte(pluginKey(plugin.Name)))
 				_, _ = hasher.Write([]byte{0})
 				_, _ = hasher.Write([]byte(plugin.Version))
@@ -588,9 +633,9 @@ func (l *Loader) BuildCommandGeneration() (
 		sources = append(sources, source)
 	}
 
-	candidate := commands.PluginGenerationCandidate{
+	candidate := commands.PromptCommandGenerationCandidate{
 		Digest:      fmt.Sprintf("%x", hasher.Sum(nil)),
-		Commands:    pluginCommands,
+		Commands:    promptCommands,
 		Sources:     sources,
 		Diagnostics: diagnostics,
 	}
@@ -719,15 +764,19 @@ func buildPluginCommand(
 		Content:     content,
 	})
 	return &commands.Command{
-		Name:         qualifiedName,
-		Aliases:      aliases,
-		Description:  description,
-		Usage:        "/" + qualifiedName + " [arguments]",
-		Kind:         commands.CommandKindPromptWorkflow,
-		Entrypoints:  commands.EntrypointsTUI | commands.EntrypointsPlain,
-		Availability: commands.AvailabilitySupported,
-		SideEffect:   commands.SideEffectNone,
-		ResultKind:   commands.ResultKindPrompt,
+		Name:           qualifiedName,
+		Aliases:        aliases,
+		Description:    description,
+		Usage:          "/" + qualifiedName + " [arguments]",
+		Source:         "plugin:" + plugin.Name,
+		SourceVersion:  plugin.Version,
+		Trust:          commands.CommandTrustConfigured,
+		Kind:           commands.CommandKindPromptWorkflow,
+		Entrypoints:    commands.EntrypointsTUI | commands.EntrypointsPlain,
+		Availability:   commands.AvailabilitySupported,
+		SideEffect:     commands.SideEffectNone,
+		ResultKind:     commands.ResultKindPrompt,
+		ExecutionOwner: commands.ExecutionOwnerEntrypoint,
 		Execute: func(_ context.Context, ctx *commands.CommandContext) (*commands.CommandResult, error) {
 			output := content
 			args := strings.Join(ctx.Args, " ")

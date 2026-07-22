@@ -31,7 +31,10 @@ func TestAppUsesEnginePluginCommandRegistry(t *testing.T) {
 	})
 	t.Cleanup(eng.Close)
 
-	app := New(Config{})
+	app := New(Config{Engine: eng})
+	if app.commandRegistry != eng.GetCommandRegistry() {
+		t.Fatal("New did not adopt the supplied engine command registry")
+	}
 	app.SetEngine(eng)
 	registry := eng.GetCommandRegistry()
 	if app.commandRegistry != registry {

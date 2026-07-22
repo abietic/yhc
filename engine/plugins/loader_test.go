@@ -199,16 +199,18 @@ func TestBuildCommandGenerationQualifiesAliases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(candidate.Commands) != 1 {
+	if len(candidate.Commands) != 8 {
 		t.Fatalf("commands = %#v", candidate.Commands)
 	}
-	command := candidate.Commands[0]
+	command := candidate.Commands[7]
 	if command.Name != "review:security" ||
 		len(command.Aliases) != 1 ||
 		command.Aliases[0] != "review:sec" {
 		t.Fatalf("qualified command = %#v", command)
 	}
-	if candidate.Digest == "" || len(candidate.Sources) != 1 {
+	if candidate.Digest == "" || len(candidate.Sources) != 2 ||
+		candidate.Sources[0].Kind != commands.CommandSourceBundled ||
+		candidate.Sources[1].Kind != commands.CommandSourcePlugin {
 		t.Fatalf("candidate metadata = %#v", candidate)
 	}
 }

@@ -508,14 +508,14 @@ func (e *QueryEngine) applyCommandAction(
 		result.Output += "\n" + formatEffectivePermissionMode(e.PermissionMode(), e.PlanState())
 		return nil, "", nil
 	case commands.ActionReload:
-		reloaded, err := e.ReloadPluginCommands()
+		reloaded, err := e.ReloadPromptCommands()
 		if err != nil {
 			diagnostics := formatPluginDiagnostics(reloaded.Diagnostics)
 			if diagnostics != "" {
 				diagnostics = "; diagnostics: " + diagnostics
 			}
 			return nil, "", fmt.Errorf(
-				"reload plugins; live generation %d retained%s: %w",
+				"reload prompt commands; live generation %d retained%s: %w",
 				reloaded.Generation.Revision,
 				diagnostics,
 				err,
@@ -541,12 +541,13 @@ func formatEffectivePermissionMode(mode permission.Mode, state PlanState) string
 	)
 }
 
-func formatPluginReload(reloaded commands.PluginReloadResult) string {
+func formatPluginReload(reloaded commands.PromptCommandReloadResult) string {
 	var builder strings.Builder
 	fmt.Fprintf(
 		&builder,
-		"Reloaded plugin generation %d: %d plugins, %d commands",
+		"Reloaded prompt-command generation %d: %d bundled packs, %d plugins, %d commands",
 		reloaded.Generation.Revision,
+		reloaded.BundledPacks,
 		reloaded.EnabledPlugins,
 		reloaded.Commands,
 	)
@@ -568,10 +569,12 @@ func formatPluginReload(reloaded commands.PluginReloadResult) string {
 		}
 		fmt.Fprintf(
 			&builder,
-			"\n  %s@%s [%s]: commands=%d skills=%d hooks=%d mcp=%d source=%s",
+			"\n  %s@%s [%s; kind=%s; trust=%s]: commands=%d skills=%d hooks=%d mcp=%d source=%s",
 			source.Name,
 			version,
 			health,
+			source.Kind,
+			source.Trust,
 			source.Commands,
 			source.Skills,
 			source.Hooks,
@@ -585,7 +588,7 @@ func formatPluginReload(reloaded commands.PluginReloadResult) string {
 	return builder.String()
 }
 
-func formatPluginDiagnostics(diagnostics []commands.PluginDiagnostic) string {
+func formatPluginDiagnostics(diagnostics []commands.PromptCommandDiagnostic) string {
 	parts := make([]string, 0, len(diagnostics))
 	for _, diagnostic := range diagnostics {
 		source := diagnostic.Source

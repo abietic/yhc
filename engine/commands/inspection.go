@@ -15,7 +15,7 @@ type RuntimeInspectionSnapshot struct {
 	Skills           skills.Snapshot
 	MCP              tools.MCPInventorySnapshot
 	Hooks            *hooks.ShellHookConfig
-	Plugins          PluginGenerationSnapshot
+	PromptCommands   PromptCommandGenerationSnapshot
 }
 
 // RuntimeInspectionProvider is implemented by the runtime that owns the

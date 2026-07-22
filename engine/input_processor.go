@@ -79,48 +79,73 @@ func (e *QueryEngine) GetCommandRegistry() *commands.Registry {
 	return e.ensureCommandRegistry()
 }
 
-// ReloadPluginCommands rebuilds plugin commands and atomically swaps them into
-// the engine-owned registry. A failed reload leaves the previous snapshot live.
-func (e *QueryEngine) ReloadPluginCommands() (commands.PluginReloadResult, error) {
+// ReloadPromptCommands rebuilds bundled and configured-plugin prompt commands
+// and atomically swaps them into the engine-owned registry. A failed reload
+// leaves the previous complete snapshot live.
+func (e *QueryEngine) ReloadPromptCommands() (commands.PromptCommandReloadResult, error) {
 	if e == nil {
-		return commands.PluginReloadResult{}, fmt.Errorf("query engine is nil")
+		return commands.PromptCommandReloadResult{}, fmt.Errorf("query engine is nil")
 	}
 
 	e.mu.Lock()
 	dirs := append([]string(nil), e.pluginDirs...)
+	disableBundled := e.config.DisableBundledWorkflows
 	registry := e.ensureCommandRegistry()
 	e.mu.Unlock()
 
-	loader := plugins.NewLoader(dirs...)
+	loader := plugins.NewLoaderWithOptions(plugins.LoaderOptions{
+		Dirs:                    dirs,
+		DisableBundledWorkflows: disableBundled,
+	})
 	candidate, err := loader.BuildCommandGeneration()
 	if err != nil {
-		return commands.PluginReloadResult{
-			Generation:  registry.PluginGeneration(),
-			Diagnostics: append([]commands.PluginDiagnostic(nil), candidate.Diagnostics...),
+		return commands.PromptCommandReloadResult{
+			Generation: registry.PromptCommandGeneration(),
+			Diagnostics: append(
+				[]commands.PromptCommandDiagnostic(nil),
+				candidate.Diagnostics...,
+			),
 		}, err
 	}
-	generation, err := registry.ReplacePluginGeneration(candidate)
+	generation, err := registry.ReplacePromptCommandGeneration(candidate)
 	if err != nil {
 		diagnostics := append(
-			[]commands.PluginDiagnostic(nil),
+			[]commands.PromptCommandDiagnostic(nil),
 			candidate.Diagnostics...,
 		)
-		diagnostics = append(diagnostics, commands.PluginDiagnostic{
+		diagnostics = append(diagnostics, commands.PromptCommandDiagnostic{
 			Severity: "error",
 			Code:     "registry_collision",
 			Message:  err.Error(),
 		})
-		return commands.PluginReloadResult{
-			Generation:  registry.PluginGeneration(),
+		return commands.PromptCommandReloadResult{
+			Generation:  registry.PromptCommandGeneration(),
 			Diagnostics: diagnostics,
 		}, err
 	}
-	return commands.PluginReloadResult{
-		EnabledPlugins: len(generation.Sources),
-		Commands:       generation.Commands,
-		Generation:     generation,
-		Diagnostics:    append([]commands.PluginDiagnostic(nil), generation.Diagnostics...),
-	}, nil
+	result := commands.PromptCommandReloadResult{
+		Commands:   generation.Commands,
+		Generation: generation,
+		Diagnostics: append(
+			[]commands.PromptCommandDiagnostic(nil),
+			generation.Diagnostics...,
+		),
+	}
+	for _, source := range generation.Sources {
+		switch source.Kind {
+		case commands.CommandSourceBundled:
+			result.BundledPacks++
+		case commands.CommandSourcePlugin:
+			result.EnabledPlugins++
+		}
+	}
+	return result, nil
+}
+
+// ReloadPluginCommands preserves the previous embedding API while delegating
+// to the single prompt-command generation owner.
+func (e *QueryEngine) ReloadPluginCommands() (commands.PluginReloadResult, error) {
+	return e.ReloadPromptCommands()
 }
 
 // GetSkillRegistry returns the skills loaded for this engine.
@@ -160,7 +185,7 @@ func (e *QueryEngine) RuntimeInspectionSnapshot() commands.RuntimeInspectionSnap
 	snapshot := commands.RuntimeInspectionSnapshot{
 		Tasks:            e.RuntimeTaskSnapshot(),
 		AgentDefinitions: agentDefinitions,
-		Plugins:          commandRegistry.PluginGeneration(),
+		PromptCommands:   commandRegistry.PromptCommandGeneration(),
 	}
 	if len(definitionErr) > 0 {
 		snapshot.AgentDiagnostic = errors.Join(definitionErr...).Error()

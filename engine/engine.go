@@ -168,6 +168,7 @@ type QueryEngineConfig struct {
 	RuntimeState                *RuntimeStateStore
 	AdditionalDirs              []string // extra working directories added via /add-dir
 	PluginDirs                  []string // explicit plugin roots; defaults to user and project plugin directories
+	DisableBundledWorkflows     bool     // keep core commands while omitting the embedded prompt-workflow pack
 	WorktreePath                string
 	WorktreeBranch              string
 	EnableLongSessionServices   bool // interactive main-thread memory, extraction, and auto-dream
@@ -422,7 +423,7 @@ func newQueryEngineWithOptions(
 			eng.pluginDirs = append(eng.pluginDirs, projectPluginDir)
 		}
 	}
-	_, _ = eng.ReloadPluginCommands()
+	_, _ = eng.ReloadPromptCommands()
 
 	// Check for model deprecation and store warning for callers.
 	if config.Model != "" {
