@@ -3,6 +3,7 @@ package transcript
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ type Recorder struct {
 	file                     *os.File
 	parentDirSyncPending     bool
 	partialLineRepairPending bool
+	messageIdentities        map[*schema.Message][]trackedMessageIdentity
 	syncFile                 func(*os.File) error
 	syncDir                  func(string) error
 }
@@ -61,6 +63,7 @@ func IsDurabilityUncertain(err error) bool {
 
 type recordEntry struct {
 	Timestamp    time.Time         `json:"timestamp"`
+	EntryID      *EntryIdentity    `json:"entry_id,omitempty"`
 	Kind         string            `json:"kind,omitempty"`
 	Message      *schema.Message   `json:"message,omitempty"`
 	Messages     []*schema.Message `json:"messages,omitempty"`
@@ -133,6 +136,10 @@ type CorruptionInfo struct {
 
 // LoadResult holds all data loaded from a transcript file.
 type LoadResult struct {
+	// Revision fingerprints the exact bytes of the opened transcript. Entries
+	// contains every valid physical JSONL record in source order.
+	Revision TranscriptRevision
+	Entries  []DurableEntry
 	// Messages, Replacements and FileSnapshots describe the active context
 	// after replaying all append-only lifecycle boundaries. Earlier snapshots
 	// remain available in LifecycleBoundaries and in the underlying JSONL audit.
@@ -177,22 +184,37 @@ func (r *Recorder) Load() ([]*schema.Message, error) {
 // recorded in LoadResult.Corruptions rather than causing a hard failure.
 // This mirrors the reference's graceful handling of partial writes from crashes.
 func (r *Recorder) LoadFull() (*LoadResult, error) {
-	path := r.Path()
-	if path == "" {
+	if r == nil {
 		return &LoadResult{}, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	result, entries, err := loadTranscriptFile(r.Path())
+	if err != nil {
+		return nil, err
+	}
+	r.trackLoadedMessageIdentitiesLocked(entries)
+	return result, nil
+}
+
+func loadTranscriptFile(path string) (*LoadResult, []recordEntry, error) {
+	if path == "" {
+		return &LoadResult{}, nil, nil
 	}
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return &LoadResult{}, nil
+			return &LoadResult{}, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close() //nolint:errcheck
 
-	scanner := bufio.NewScanner(f)
+	revisionHash := sha256.New()
+	scanner := bufio.NewScanner(io.TeeReader(f, revisionHash))
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	result := &LoadResult{
+		Entries:                 make([]DurableEntry, 0),
 		Messages:                make([]*schema.Message, 0),
 		Replacements:            make([]Replacement, 0),
 		Metadata:                make([]MetadataEntry, 0),
@@ -200,6 +222,8 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 		LifecycleBoundaries:     make([]LifecycleBoundary, 0),
 		AgentCompletionReceipts: make([]AgentCompletionReceipt, 0),
 	}
+	entries := make([]recordEntry, 0)
+	entryLines := make([]int, 0)
 	lineNum := 0
 	for scanner.Scan() {
 		lineNum++
@@ -228,6 +252,8 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 			})
 			continue
 		}
+		entries = append(entries, entry)
+		entryLines = append(entryLines, lineNum)
 		if entry.Message != nil {
 			result.Messages = append(result.Messages, entry.Message)
 			result.Usage.ObserveMessage(entry.Message)
@@ -296,7 +322,58 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 			Err:  fmt.Errorf("scanner: %w", err),
 		})
 	}
-	return result, nil
+	revisionComplete := true
+	if _, err := io.Copy(revisionHash, f); err != nil {
+		revisionComplete = false
+		result.Corruptions = append(result.Corruptions, CorruptionInfo{
+			Line: lineNum + 1,
+			Err:  fmt.Errorf("revision fingerprint: %w", err),
+		})
+	}
+	if revisionComplete {
+		result.Revision = TranscriptRevision(fmt.Sprintf("sha256:%x", revisionHash.Sum(nil)))
+	}
+	source := transcriptSourceIdentity(path)
+	seenPersistedIdentities := make(map[string]struct{}, len(entries))
+	for index := range entries {
+		entry := entries[index]
+		identity := EntryIdentity{}
+		if entry.EntryID != nil && isPersistedEntryIdentity(*entry.EntryID) {
+			key := entry.EntryID.Key()
+			if _, duplicate := seenPersistedIdentities[key]; !duplicate {
+				identity = *entry.EntryID
+				seenPersistedIdentities[key] = struct{}{}
+			} else {
+				result.Corruptions = append(result.Corruptions, CorruptionInfo{
+					Line: entryLines[index],
+					Err:  fmt.Errorf("duplicate persisted transcript entry identity %q", key),
+				})
+				entries[index].EntryID = nil
+			}
+		} else if entry.EntryID != nil {
+			result.Corruptions = append(result.Corruptions, CorruptionInfo{
+				Line: entryLines[index],
+				Err:  errors.New("invalid persisted transcript entry identity"),
+			})
+			entries[index].EntryID = nil
+		}
+		if !isPersistedEntryIdentity(identity) {
+			identity, err = legacyTranscriptEntryIdentity(
+				source,
+				uint64(index),
+				entry,
+				result.Revision,
+			)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		result.Entries = append(
+			result.Entries,
+			durableEntryFromRecord(uint64(index), entry, identity),
+		)
+	}
+	return result, entries, nil
 }
 
 // RecordLifecycleBoundary appends and fsyncs one active-context transition.
@@ -526,6 +603,10 @@ func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Repl
 		_ = r.file.Close()
 		r.file = nil
 	}
+	rewrittenEntries, err := r.prepareRewriteEntriesLocked(messages, replacements)
+	if err != nil {
+		return err
+	}
 	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
@@ -538,28 +619,12 @@ func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Repl
 	}
 
 	enc := json.NewEncoder(temp)
-	for _, msg := range messages {
-		if msg == nil {
-			continue
-		}
-		kind := messageKind(msg)
-		if err := enc.Encode(recordEntry{
-			Timestamp: time.Now().UTC(),
-			Kind:      kind,
-			Message:   msg,
-		}); err != nil {
+	for index := range rewrittenEntries {
+		if err := ensureTranscriptEntryIdentity(&rewrittenEntries[index]); err != nil {
 			_ = temp.Close()
 			return err
 		}
-	}
-
-	// Append content-replacement record if any exist
-	if len(replacements) > 0 {
-		if err := enc.Encode(recordEntry{
-			Timestamp:    time.Now().UTC(),
-			Kind:         "content-replacement",
-			Replacements: replacements,
-		}); err != nil {
+		if err := enc.Encode(rewrittenEntries[index]); err != nil {
 			_ = temp.Close()
 			return err
 		}
@@ -575,6 +640,7 @@ func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Repl
 	if err := replaceTranscriptFile(tempPath, path); err != nil {
 		return err
 	}
+	r.trackLoadedMessageIdentitiesLocked(rewrittenEntries)
 	r.file, err = os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	return err
 }
@@ -728,6 +794,9 @@ func (r *Recorder) encodeEntryLocked(entry recordEntry, operation string) error 
 	if r == nil || r.file == nil {
 		return nil
 	}
+	if err := ensureTranscriptEntryIdentity(&entry); err != nil {
+		return fmt.Errorf("%s: %w", operation, err)
+	}
 	if err := json.NewEncoder(r.file).Encode(entry); err != nil {
 		r.partialLineRepairPending = true
 		r.closeFileAfterDurabilityFailure()
@@ -736,7 +805,15 @@ func (r *Recorder) encodeEntryLocked(entry recordEntry, operation string) error 
 			Err:       err,
 		}
 	}
+	r.trackMessageIdentityLocked(entry)
 	return nil
+}
+
+func encodeNewTranscriptEntry(enc *json.Encoder, entry recordEntry) error {
+	if err := ensureTranscriptEntryIdentity(&entry); err != nil {
+		return err
+	}
+	return enc.Encode(entry)
 }
 
 func truncatePartialJSONLLine(path string) error {
@@ -855,6 +932,10 @@ func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
 		_ = r.file.Close()
 		r.file = nil
 	}
+	rewrittenEntries, err := r.prepareRewriteEntriesLocked(messages, nil)
+	if err != nil {
+		return err
+	}
 
 	// Write to temp file.
 	tmpPath := path + ".tmp"
@@ -864,16 +945,13 @@ func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
 	}
 
 	enc := json.NewEncoder(f)
-	for _, msg := range messages {
-		if msg == nil {
-			continue
+	for index := range rewrittenEntries {
+		if err := ensureTranscriptEntryIdentity(&rewrittenEntries[index]); err != nil {
+			_ = f.Close()
+			_ = os.Remove(tmpPath)
+			return err
 		}
-		kind := messageKind(msg)
-		if err := enc.Encode(recordEntry{
-			Timestamp: time.Now().UTC(),
-			Kind:      kind,
-			Message:   msg,
-		}); err != nil {
+		if err := enc.Encode(rewrittenEntries[index]); err != nil {
 			_ = f.Close()
 			_ = os.Remove(tmpPath)
 			return err
@@ -896,6 +974,7 @@ func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
+	r.trackLoadedMessageIdentitiesLocked(rewrittenEntries)
 
 	return nil
 }
@@ -1021,7 +1100,7 @@ func (r *Recorder) BranchWithState(
 			continue
 		}
 		kind := messageKind(msg)
-		if err := enc.Encode(recordEntry{
+		if err := encodeNewTranscriptEntry(enc, recordEntry{
 			Timestamp: time.Now().UTC(),
 			Kind:      kind,
 			Message:   msg,
@@ -1033,7 +1112,7 @@ func (r *Recorder) BranchWithState(
 	}
 
 	if len(state.Replacements) > 0 {
-		if err := enc.Encode(recordEntry{
+		if err := encodeNewTranscriptEntry(enc, recordEntry{
 			Timestamp:    time.Now().UTC(),
 			Kind:         "content-replacement",
 			Replacements: cloneReplacements(state.Replacements),
@@ -1046,7 +1125,7 @@ func (r *Recorder) BranchWithState(
 		if len(snapshot) == 0 {
 			continue
 		}
-		if err := enc.Encode(recordEntry{
+		if err := encodeNewTranscriptEntry(enc, recordEntry{
 			Timestamp:  time.Now().UTC(),
 			Kind:       "file-history-snapshot",
 			FileStates: cloneFileStates(snapshot),
@@ -1057,7 +1136,7 @@ func (r *Recorder) BranchWithState(
 	}
 
 	// Write parent session metadata to record lineage.
-	if err := enc.Encode(recordEntry{
+	if err := encodeNewTranscriptEntry(enc, recordEntry{
 		Timestamp: time.Now().UTC(),
 		Kind:      "metadata",
 		MetaKey:   "parent_session_id",
@@ -1069,7 +1148,7 @@ func (r *Recorder) BranchWithState(
 	}
 
 	// Write branch point metadata.
-	if err := enc.Encode(recordEntry{
+	if err := encodeNewTranscriptEntry(enc, recordEntry{
 		Timestamp: time.Now().UTC(),
 		Kind:      "metadata",
 		MetaKey:   "branch_point",
@@ -1087,7 +1166,7 @@ func (r *Recorder) BranchWithState(
 		if timestamp.IsZero() {
 			timestamp = time.Now().UTC()
 		}
-		if err := enc.Encode(recordEntry{
+		if err := encodeNewTranscriptEntry(enc, recordEntry{
 			Timestamp: timestamp,
 			Kind:      "metadata",
 			MetaKey:   metadata.Key,
