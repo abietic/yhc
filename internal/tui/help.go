@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -41,9 +42,14 @@ func NewHelpOverlay(styles Styles, resolver *keybindings.Resolver) *HelpOverlay 
 
 // Show makes the help overlay visible and builds its content.
 func (h *HelpOverlay) Show(registry *commands.Registry) {
+	h.ShowFor(registry, nil)
+}
+
+// ShowFor builds help from the same runtime capability snapshot as dispatch.
+func (h *HelpOverlay) ShowFor(registry *commands.Registry, cmdCtx *commands.CommandContext) {
 	h.visible = true
 	h.offset = 0
-	h.lines = h.buildContent(registry)
+	h.lines = h.buildContent(registry, cmdCtx)
 	h.totalLines = len(h.lines)
 }
 
@@ -178,7 +184,10 @@ func (h *HelpOverlay) Overlay(base string, width, height int) string {
 }
 
 // buildContent generates the pre-rendered content lines for the help overlay.
-func (h *HelpOverlay) buildContent(registry *commands.Registry) []string {
+func (h *HelpOverlay) buildContent(
+	registry *commands.Registry,
+	cmdCtx *commands.CommandContext,
+) []string {
 	var lines []string
 
 	// Section 1: General keybindings
@@ -194,7 +203,11 @@ func (h *HelpOverlay) buildContent(registry *commands.Registry) []string {
 	lines = append(lines, "")
 
 	if registry != nil {
-		cmdList := registry.ListFor(commands.EntrypointTUI)
+		cmdList := registry.ListForContext(
+			context.Background(),
+			commands.EntrypointTUI,
+			cmdCtx,
+		)
 		if len(cmdList) > 0 {
 			// Find longest command name for alignment
 			maxName := 0

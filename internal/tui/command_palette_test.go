@@ -76,6 +76,47 @@ func TestCommandPaletteShow(t *testing.T) {
 	}
 }
 
+type tuiEffortCapabilityStub struct {
+	supported bool
+}
+
+func (s tuiEffortCapabilityStub) ReasoningEffortCapability(context.Context) (bool, string, error) {
+	if s.supported {
+		return true, "", nil
+	}
+	return false, "selected model has no compatible effort control", nil
+}
+
+func (tuiEffortCapabilityStub) ReasoningEffort() string { return "default" }
+
+func TestP165aCommandPaletteUsesRuntimeEffortCapability(t *testing.T) {
+	registry := commands.NewRegistry()
+	commands.RegisterDefaults(registry)
+	palette := NewCommandPalette(defaultStyles())
+	containsEffort := func() bool {
+		for _, item := range palette.filtered {
+			if item.command.Name == "effort" {
+				return true
+			}
+		}
+		return false
+	}
+
+	palette.ShowFor(registry, &commands.CommandContext{
+		Engine: tuiEffortCapabilityStub{supported: false},
+	})
+	if containsEffort() {
+		t.Fatal("palette exposed /effort for an incompatible provider/model")
+	}
+
+	palette.ShowFor(registry, &commands.CommandContext{
+		Engine: tuiEffortCapabilityStub{supported: true},
+	})
+	if !containsEffort() {
+		t.Fatal("palette hid /effort for a compatible provider/model")
+	}
+}
+
 func TestCommandPaletteFilterExactPrefix(t *testing.T) {
 	styles := defaultStyles()
 	p := NewCommandPalette(styles)

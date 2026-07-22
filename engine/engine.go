@@ -65,6 +65,7 @@ type QueryEngine struct {
 	permissionRootSessionID      string
 	resultStorage                *storage.ResultStorage
 	deprecationWarning           string
+	reasoningEffort              string
 	settingsWatcher              *enginecfg.SettingsWatcher
 	appStateTasks                *AppStateTaskStore
 	runtimeState                 *RuntimeStateStore
@@ -134,6 +135,7 @@ type QueryEngineConfig struct {
 	AppendSystemPrompt          string
 	Model                       string
 	FallbackModel               string
+	ModelResolver               ModelResolver
 	MaxTurns                    int
 	MaxBudgetUSD                float64
 	TaskBudget                  *TaskBudget
@@ -437,6 +439,7 @@ func newQueryEngineWithOptions(
 		subExec.PermissionProjectRoot = config.PermissionProjectRoot
 		subExec.RootSessionID = config.RootSessionID
 		subExec.ParentModelName = config.Model
+		subExec.ModelResolver = config.ModelResolver
 		subExec.RuntimeState = eng.runtimeState
 		subExec.ToolSelection = config.ToolSelection
 		subExec.SimpleTools = config.SimpleTools
@@ -902,6 +905,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			Options: &ToolUseOptions{
 				Tools:              e.modelVisibleTools(),
 				MainLoopModel:      e.config.Model,
+				EffortValue:        e.ReasoningEffort(),
 				PermissionMode:     planTurn.Mode,
 				AppendSystemPrompt: e.config.AppendSystemPrompt,
 				RefreshTools:       e.modelVisibleTools,
@@ -3250,21 +3254,6 @@ func (e *QueryEngine) GetModelName() string {
 // The registry is pre-populated with well-known models grouped by provider.
 func (e *QueryEngine) GetModelRegistry() *modelcaps.ModelRegistry {
 	return modelcaps.DefaultRegistry()
-}
-
-// SetModel switches the active model used for subsequent queries.
-// Provider-aware ChatModel implementations route the next call to the selected
-// provider lazily, so TUI and ACP model switches do not recreate the engine.
-func (e *QueryEngine) SetModel(modelID string) {
-	e.mu.Lock()
-	e.config.Model = modelID
-	// Update deprecation warning for the new model.
-	e.deprecationWarning = modelcaps.CheckDeprecation(modelID)
-	if e.subagentExecutor != nil {
-		e.subagentExecutor.ParentModelName = modelID
-	}
-	e.mu.Unlock()
-	_ = e.persistSessionCheckpoint("")
 }
 
 // GetCWD returns the engine's configured working directory.

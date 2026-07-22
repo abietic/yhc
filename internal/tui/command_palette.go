@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"unicode"
 
@@ -36,6 +37,11 @@ func NewCommandPalette(styles Styles) *CommandPalette {
 
 // Show makes the palette visible and populates it from the registry.
 func (p *CommandPalette) Show(registry *commands.Registry) {
+	p.ShowFor(registry, nil)
+}
+
+// ShowFor populates the palette from the active runtime capability snapshot.
+func (p *CommandPalette) ShowFor(registry *commands.Registry, cmdCtx *commands.CommandContext) {
 	p.visible = true
 	p.query = ""
 	p.cursor = 0
@@ -44,7 +50,11 @@ func (p *CommandPalette) Show(registry *commands.Registry) {
 	p.filtered = nil
 
 	if registry != nil {
-		p.all = registry.ListFor(commands.EntrypointTUI)
+		p.all = registry.ListForContext(
+			context.Background(),
+			commands.EntrypointTUI,
+			cmdCtx,
+		)
 	}
 	p.applyFilter()
 }

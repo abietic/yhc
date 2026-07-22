@@ -18,6 +18,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -215,6 +216,192 @@ func TestACPProjectsTypedCommandResult(t *testing.T) {
 	}
 	if after := len(updates); after != before+1 {
 		t.Fatalf("ACP command result updates: before=%d after=%d", before, after)
+	}
+}
+
+func TestP165aACPExecutionControlsValidateAndReportEffectiveState(t *testing.T) {
+	_, client, agent := setupTestACPWithAgent(t, &mockChatModel{})
+	created, err := agent.NewSession(context.Background(), acpsdk.NewSessionRequest{
+		Cwd: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := acpConfigOptionValue(created.ConfigOptions, "model"); !ok || got != "mock-model" {
+		t.Fatalf("new-session model option = %q, %v", got, ok)
+	}
+	if created.Modes == nil ||
+		created.Modes.CurrentModeId != acpsdk.SessionModeId(permission.ModeBypassPermissions) {
+		t.Fatalf("new-session effective modes = %#v", created.Modes)
+	}
+	loaded, err := agent.LoadSession(context.Background(), acpsdk.LoadSessionRequest{
+		SessionId: created.SessionId,
+		Cwd:       t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := acpConfigOptionValue(loaded.ConfigOptions, "model"); !ok || got != "mock-model" ||
+		loaded.Modes == nil || loaded.Modes.CurrentModeId != created.Modes.CurrentModeId {
+		t.Fatalf("load-session controls = %q, %v / %#v", got, ok, loaded.Modes)
+	}
+	valueRequest := func(configID, value string) acpsdk.SetSessionConfigOptionRequest {
+		return acpsdk.SetSessionConfigOptionRequest{
+			ValueId: &acpsdk.SetSessionConfigOptionValueId{
+				SessionId: created.SessionId,
+				ConfigId:  acpsdk.SessionConfigId(configID),
+				Value:     acpsdk.SessionConfigValueId(value),
+			},
+		}
+	}
+	malformed := valueRequest("model", "claude-sonnet-4-6")
+	malformed.Boolean = &acpsdk.SetSessionConfigOptionBoolean{
+		SessionId: created.SessionId,
+		ConfigId:  acpsdk.SessionConfigId("model"),
+		Value:     true,
+	}
+	if _, err := agent.SetSessionConfigOption(context.Background(), malformed); err == nil {
+		t.Fatal("ACP accepted an ambiguous config-option union")
+	}
+
+	modelResponse, err := agent.SetSessionConfigOption(
+		context.Background(),
+		valueRequest("model", "claude-sonnet-4-6"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := acpConfigOptionValue(modelResponse.ConfigOptions, "model"); !ok || got != "claude-sonnet-4-6" {
+		t.Fatalf("effective ACP model option = %q, %v", got, ok)
+	}
+	if got, ok := acpConfigOptionValue(modelResponse.ConfigOptions, "effort"); !ok || got != "default" {
+		t.Fatalf("capability-gated ACP effort option = %q, %v", got, ok)
+	}
+	agent.mu.Lock()
+	sess := agent.sessions[created.SessionId]
+	agent.mu.Unlock()
+	if sess == nil || sess.Engine.GetModelName() != "claude-sonnet-4-6" {
+		t.Fatalf("ACP effective model = %#v", sess)
+	}
+	if _, err := agent.SetSessionConfigOption(
+		context.Background(),
+		valueRequest("model", "missing-model"),
+	); err == nil {
+		t.Fatal("ACP accepted a model absent from its resolved inventory")
+	}
+	if got := sess.Engine.GetModelName(); got != "claude-sonnet-4-6" {
+		t.Fatalf("rejected ACP model mutated state to %q", got)
+	}
+
+	effortResponse, err := agent.SetSessionConfigOption(
+		context.Background(),
+		valueRequest("effort", "high"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := acpConfigOptionValue(effortResponse.ConfigOptions, "effort"); !ok || got != "high" {
+		t.Fatalf("effective ACP effort option = %q, %v", got, ok)
+	}
+	if got := sess.Engine.ReasoningEffort(); got != "high" {
+		t.Fatalf("ACP effective reasoning effort = %q", got)
+	}
+
+	beforeModeUpdates := len(client.getUpdates())
+	if _, err := agent.SetSessionMode(context.Background(), acpsdk.SetSessionModeRequest{
+		SessionId: created.SessionId,
+		ModeId:    acpsdk.SessionModeId(permission.ModeDefault),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	modeUpdates := waitForACPUpdates(t, client, beforeModeUpdates, 1)
+	if len(modeUpdates) != 1 || modeUpdates[0].Update.CurrentModeUpdate == nil ||
+		modeUpdates[0].Update.CurrentModeUpdate.CurrentModeId != acpsdk.SessionModeId(permission.ModeDefault) {
+		t.Fatalf("direct ACP mode projection = %#v", modeUpdates)
+	}
+	if _, err := agent.SetSessionMode(context.Background(), acpsdk.SetSessionModeRequest{
+		SessionId: created.SessionId,
+		ModeId:    acpsdk.SessionModeId(permission.ModeBypassPermissions),
+	}); err == nil {
+		t.Fatal("ACP protocol mode change entered bypass without explicit confirmation")
+	}
+	if got := sess.Engine.PermissionMode(); got != permission.ModeDefault {
+		t.Fatalf("rejected ACP bypass mutated mode to %q", got)
+	}
+
+	beforeSlashUpdates := len(client.getUpdates())
+	events, _ := sess.Engine.SubmitMessage(context.Background(), "/permissions mode plan")
+	for event := range events {
+		if err := agent.streamEvent(context.Background(), created.SessionId, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var projectedPlan bool
+	for _, update := range waitForACPUpdates(t, client, beforeSlashUpdates, 2) {
+		if update.Update.CurrentModeUpdate != nil &&
+			update.Update.CurrentModeUpdate.CurrentModeId == acpsdk.SessionModeId(permission.ModePlan) {
+			projectedPlan = true
+		}
+	}
+	if !projectedPlan || sess.Engine.PermissionMode() != permission.ModePlan {
+		t.Fatalf("slash mode projection/effective state = %v / %q", projectedPlan, sess.Engine.PermissionMode())
+	}
+
+	beforeEffortUpdates := len(client.getUpdates())
+	events, _ = sess.Engine.SubmitMessage(context.Background(), "/effort max")
+	for event := range events {
+		if err := agent.streamEvent(context.Background(), created.SessionId, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var projectedEffort bool
+	for _, update := range waitForACPUpdates(t, client, beforeEffortUpdates, 2) {
+		if update.Update.ConfigOptionUpdate == nil {
+			continue
+		}
+		if got, ok := acpConfigOptionValue(update.Update.ConfigOptionUpdate.ConfigOptions, "effort"); ok && got == "max" {
+			projectedEffort = true
+		}
+	}
+	if !projectedEffort || sess.Engine.ReasoningEffort() != "max" {
+		t.Fatalf("slash effort projection/effective state = %v / %q", projectedEffort, sess.Engine.ReasoningEffort())
+	}
+}
+
+func acpConfigOptionValue(
+	options []acpsdk.SessionConfigOption,
+	id string,
+) (string, bool) {
+	for _, option := range options {
+		if option.Select != nil && string(option.Select.Id) == id {
+			return string(option.Select.CurrentValue), true
+		}
+	}
+	return "", false
+}
+
+func waitForACPUpdates(
+	t *testing.T,
+	client *testClient,
+	before int,
+	minimum int,
+) []acpsdk.SessionNotification {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for {
+		updates := client.getUpdates()
+		if len(updates) >= before+minimum {
+			return updates[before:]
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf(
+				"timed out waiting for %d ACP updates after %d; got %d",
+				minimum,
+				before,
+				len(updates)-before,
+			)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

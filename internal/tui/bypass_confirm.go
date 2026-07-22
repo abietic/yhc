@@ -80,9 +80,7 @@ func (a *App) resolveBypassConfirm() tea.Cmd {
 
 	switch selected.value {
 	case "accept":
-		if err := a.setPermissionMode(
-			permission.ModeBypassPermissions,
-		); err != nil {
+		if err := a.setConfirmedBypassMode(); err != nil {
 			a.chat.AppendSystem("mode change failed: " + err.Error())
 			return nil
 		}

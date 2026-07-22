@@ -7,6 +7,18 @@ import (
 	"testing"
 )
 
+type effortCapabilityStub struct {
+	supported bool
+	reason    string
+	current   string
+}
+
+func (s *effortCapabilityStub) ReasoningEffortCapability(context.Context) (bool, string, error) {
+	return s.supported, s.reason, nil
+}
+
+func (s *effortCapabilityStub) ReasoningEffort() string { return s.current }
+
 // ---------------------------------------------------------------------------
 // Command output structure parity tests
 // ---------------------------------------------------------------------------
@@ -66,6 +78,125 @@ func TestCommandHelpForSpecificCommand(t *testing.T) {
 	}
 	if !strings.Contains(hidden.Output, "Unknown command: /bug") {
 		t.Fatalf("hidden command leaked through detailed help: %q", hidden.Output)
+	}
+}
+
+func TestEffortDiscoveryHelpAndDispatchShareRuntimeCapability(t *testing.T) {
+	reg := NewRegistry()
+	RegisterDefaults(reg)
+
+	unsupported := &CommandContext{Engine: &effortCapabilityStub{
+		reason: "selected model has no compatible reasoning effort",
+	}}
+	if got := reg.GetForContext(
+		context.Background(),
+		EntrypointTUI,
+		unsupported,
+		"effort",
+	); got != nil {
+		t.Fatalf("unsupported effort remained discoverable: %#v", got)
+	}
+	help, err := reg.Dispatch(context.Background(), EntrypointTUI, unsupported, "/help effort")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(help.Output, "Availability: unavailable") ||
+		!strings.Contains(help.Output, "no compatible reasoning effort") {
+		t.Fatalf("dynamic effort help = %q", help.Output)
+	}
+	rejected, err := reg.Dispatch(context.Background(), EntrypointTUI, unsupported, "/effort high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rejected.Action != ActionNone || rejected.Availability != AvailabilityUnavailable ||
+		!strings.Contains(rejected.Output, "no compatible reasoning effort") {
+		t.Fatalf("dynamic effort rejection = %#v", rejected)
+	}
+
+	supported := &CommandContext{Engine: &effortCapabilityStub{
+		supported: true,
+		current:   "medium",
+	}}
+	if got := reg.GetForContext(
+		context.Background(),
+		EntrypointTUI,
+		supported,
+		"effort",
+	); got == nil {
+		t.Fatal("supported effort missing from discovery")
+	}
+	accepted, err := reg.Dispatch(context.Background(), EntrypointTUI, supported, "/effort high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accepted.Action != ActionSetEffort || accepted.Data["level"] != "high" {
+		t.Fatalf("supported effort intent = %#v", accepted)
+	}
+}
+
+func TestPermissionsTypedModeRulesAndBypassConfirmation(t *testing.T) {
+	reg := NewRegistry()
+	RegisterDefaults(reg)
+	ctx := &CommandContext{CWD: t.TempDir()}
+
+	mode, err := reg.Dispatch(
+		context.Background(),
+		EntrypointPlain,
+		ctx,
+		"/permissions mode acceptEdits",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode.Action != ActionChangeMode || mode.Data["mode"] != "acceptEdits" ||
+		mode.Data["bypass_confirmed"] != false {
+		t.Fatalf("typed mode intent = %#v", mode)
+	}
+
+	rejected, err := reg.Dispatch(
+		context.Background(),
+		EntrypointPlain,
+		ctx,
+		"/permissions bypass",
+	)
+	if err == nil || rejected != nil || !strings.Contains(err.Error(), "explicit confirmation") {
+		t.Fatalf("unconfirmed bypass = %#v, %v", rejected, err)
+	}
+	confirmed, err := reg.Dispatch(
+		context.Background(),
+		EntrypointPlain,
+		ctx,
+		"/permissions bypass confirm",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if confirmed.Action != ActionChangeMode ||
+		confirmed.Data["mode"] != "bypassPermissions" ||
+		confirmed.Data["bypass_confirmed"] != true {
+		t.Fatalf("confirmed bypass intent = %#v", confirmed)
+	}
+
+	rule, err := reg.Dispatch(
+		context.Background(),
+		EntrypointPlain,
+		ctx,
+		`/permissions rules add allow "Bash(go test *)" --local`,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rule.Action != ActionPermissions || rule.Data["operation"] != "add" ||
+		rule.Data["rule"] != "Bash(go test *)" {
+		t.Fatalf("typed rule intent = %#v", rule)
+	}
+	if rejectedRule, err := reg.Dispatch(
+		context.Background(),
+		EntrypointPlain,
+		ctx,
+		`/permissions rules add allow "Read(*)" --unknown`,
+	); err == nil || rejectedRule != nil || !strings.Contains(err.Error(), "unknown permission destination") {
+		t.Fatalf("unknown rule destination = %#v, %v", rejectedRule, err)
 	}
 }
 

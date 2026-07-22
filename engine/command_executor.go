@@ -42,13 +42,7 @@ func (e *QueryEngine) executeCommand(
 		Status:  CommandResultSucceeded,
 	}
 
-	cmdCtx := &commands.CommandContext{
-		SessionID: e.SessionID(),
-		CWD:       e.GetCWD(),
-		Model:     e.GetModelName(),
-		Messages:  e.GetMessages(),
-		Engine:    e,
-	}
+	cmdCtx := e.CommandContext()
 	if cmd != nil &&
 		cmd.Entrypoints.Supports(e.config.CommandEntrypoint) &&
 		cmd.ExecutionOwner != commands.ExecutionOwnerEngine {
@@ -78,13 +72,11 @@ func (e *QueryEngine) executeCommand(
 		outcome.Output = dispatchErr.Error()
 		return commandExecution{result: outcome}
 	}
-	if cmd != nil &&
-		(cmd.Availability == commands.AvailabilityDisabled ||
-			cmd.Availability == commands.AvailabilityUnavailable) {
+	if result != nil &&
+		(result.Availability == commands.AvailabilityDisabled ||
+			result.Availability == commands.AvailabilityUnavailable) {
 		outcome.Status = CommandResultUnsupported
-		if result != nil {
-			outcome.Output = result.Output
-		}
+		outcome.Output = result.Output
 		return commandExecution{result: outcome}
 	}
 	if result == nil {
@@ -325,21 +317,44 @@ func (e *QueryEngine) applyCommandAction(
 		if err != nil {
 			return nil, "", err
 		}
-		e.SetModel(modelID)
+		state, err := e.changeModelForCommandTurn(ctx, modelID, turnID)
+		if err != nil {
+			return nil, "", err
+		}
+		result.Output = fmt.Sprintf(
+			"Model switched to %s:%s.",
+			state.Provider,
+			state.Model,
+		)
+		if state.ReasoningEffort != "" {
+			result.Output += " Reasoning effort: " + state.ReasoningEffort + "."
+		}
 		return nil, "", nil
 	case commands.ActionChangeMode:
 		mode, err := result.RequiredString("mode")
 		if err != nil {
 			return nil, "", err
 		}
+		target := permission.Mode(mode)
+		if !userSelectablePermissionMode(target) {
+			return nil, "", fmt.Errorf("unsupported permission mode %q", mode)
+		}
+		confirmed, _, err := result.OptionalBool("bypass_confirmed")
+		if err != nil {
+			return nil, "", err
+		}
+		if target == permission.ModeBypassPermissions && !confirmed {
+			return nil, "", fmt.Errorf("bypassPermissions requires explicit risk confirmation")
+		}
 		if err := e.transitionPermissionModeForCommandTurn(
 			turnID,
 			emit,
-			permission.Mode(mode),
+			target,
 			"command-mode-"+turnID,
 		); err != nil {
 			return nil, "", err
 		}
+		result.Output = formatEffectivePermissionMode(e.PermissionMode(), e.PlanState())
 		return nil, "", nil
 	case commands.ActionPlanMode:
 		enable, err := result.RequiredBool("enable")
@@ -358,6 +373,7 @@ func (e *QueryEngine) applyCommandAction(
 		); err != nil {
 			return nil, "", err
 		}
+		result.Output = formatEffectivePermissionMode(e.PermissionMode(), e.PlanState())
 		description, err := result.OptionalString("description")
 		if err != nil {
 			return nil, "", err
@@ -368,9 +384,11 @@ func (e *QueryEngine) applyCommandAction(
 		if err != nil {
 			return nil, "", err
 		}
-		if tokenBudget := e.GetTokenBudget(); tokenBudget != nil {
-			tokenBudget.SetBudgetLevel(level)
+		effective, err := e.changeReasoningEffortForCommandTurn(ctx, level, turnID)
+		if err != nil {
+			return nil, "", err
 		}
+		result.Output = "Reasoning effort set to " + effective + "."
 		return nil, "", nil
 	case commands.ActionAddDir:
 		path, err := result.RequiredString("path")
@@ -469,6 +487,8 @@ func (e *QueryEngine) applyCommandAction(
 		default:
 			return nil, "", fmt.Errorf("unsupported permission operation %q", operation)
 		}
+		e.reloadPermissionRules()
+		result.Output += "\n" + formatEffectivePermissionMode(e.PermissionMode(), e.PlanState())
 		return nil, "", nil
 	case commands.ActionReload:
 		reloaded, err := e.ReloadPluginCommands()
@@ -489,6 +509,19 @@ func (e *QueryEngine) applyCommandAction(
 	default:
 		return nil, "", fmt.Errorf("engine does not own action %q", result.Action)
 	}
+}
+
+func formatEffectivePermissionMode(mode permission.Mode, state PlanState) string {
+	effective := mode
+	if planPhaseRequiresContainment(state.Phase) {
+		effective = permission.ModePlan
+	}
+	return fmt.Sprintf(
+		"Effective permission mode: %s (plan phase: %s, revision: %d).",
+		effective,
+		state.Phase,
+		state.Revision,
+	)
 }
 
 func formatPluginReload(reloaded commands.PluginReloadResult) string {

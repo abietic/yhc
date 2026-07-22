@@ -16,27 +16,131 @@ func executePermissions(ctx *CommandContext, args string) (*CommandResult, error
 	// Subcommand dispatch
 	if len(fields) > 0 {
 		switch strings.ToLower(fields[0]) {
+		case "mode":
+			return permissionsMode(ctx, fields[1:])
+		case "bypass":
+			return permissionsBypass(fields[1:])
+		case "rules":
+			return permissionsRules(ctx, fields[1:])
 		case "add":
 			return permissionsAdd(fields[1:])
 		case "remove", "rm":
 			return permissionsRemove(fields[1:])
 		default:
-			return &CommandResult{Output: permissionsUsage()}, nil
+			return nil, fmt.Errorf("unknown permissions operation %q\n%s", fields[0], permissionsUsage())
 		}
 	}
 
-	// Default: list all rules
-	return permissionsList(ctx.CWD)
+	return permissionsList(ctx)
 }
 
-func permissionsList(cwd string) (*CommandResult, error) {
+type permissionModeReader interface {
+	PermissionMode() permission.Mode
+}
+
+func permissionsMode(ctx *CommandContext, args []string) (*CommandResult, error) {
+	if len(args) == 0 {
+		return &CommandResult{Output: currentPermissionMode(ctx)}, nil
+	}
+	target, err := parsePermissionMode(args[0])
+	if err != nil {
+		return nil, err
+	}
+	confirmed := false
+	if target == permission.ModeBypassPermissions {
+		if len(args) != 2 || !strings.EqualFold(args[1], "confirm") {
+			return nil, fmt.Errorf(
+				"bypassPermissions requires explicit confirmation: /permissions mode bypassPermissions confirm",
+			)
+		}
+		confirmed = true
+	} else if len(args) != 1 {
+		return nil, fmt.Errorf("unexpected permission mode arguments: %s", strings.Join(args[1:], " "))
+	}
+	return permissionModeIntent(target, confirmed), nil
+}
+
+func permissionsBypass(args []string) (*CommandResult, error) {
+	if len(args) != 1 || !strings.EqualFold(args[0], "confirm") {
+		return nil, fmt.Errorf(
+			"bypass mode requires explicit confirmation: /permissions bypass confirm",
+		)
+	}
+	return permissionModeIntent(permission.ModeBypassPermissions, true), nil
+}
+
+func permissionModeIntent(mode permission.Mode, confirmed bool) *CommandResult {
+	return &CommandResult{
+		Output: "Applying permission mode...",
+		Action: ActionChangeMode,
+		Data: map[string]any{
+			"mode":             string(mode),
+			"bypass_confirmed": confirmed,
+		},
+	}
+}
+
+func parsePermissionMode(value string) (permission.Mode, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "default":
+		return permission.ModeDefault, nil
+	case "plan":
+		return permission.ModePlan, nil
+	case "acceptedits", "accept-edits":
+		return permission.ModeAcceptEdits, nil
+	case "dontask", "dont-ask":
+		return permission.ModeDontAsk, nil
+	case "auto":
+		return permission.ModeAuto, nil
+	case "bypasspermissions", "bypass":
+		return permission.ModeBypassPermissions, nil
+	default:
+		return "", fmt.Errorf(
+			"unsupported permission mode %q (valid: default, plan, acceptEdits, dontAsk, auto, bypassPermissions)",
+			value,
+		)
+	}
+}
+
+func currentPermissionMode(ctx *CommandContext) string {
+	mode := permission.ModeDefault
+	if ctx != nil {
+		if reader, ok := ctx.Engine.(permissionModeReader); ok {
+			mode = reader.PermissionMode()
+		}
+	}
+	return fmt.Sprintf("Effective permission mode: %s.", mode)
+}
+
+func permissionsRules(ctx *CommandContext, args []string) (*CommandResult, error) {
+	if len(args) == 0 || strings.EqualFold(args[0], "list") {
+		if len(args) > 1 {
+			return nil, fmt.Errorf("usage: /permissions rules list")
+		}
+		return permissionsList(ctx)
+	}
+	switch strings.ToLower(args[0]) {
+	case "add":
+		return permissionsAdd(args[1:])
+	case "remove", "rm":
+		return permissionsRemove(args[1:])
+	default:
+		return nil, fmt.Errorf("unknown permission rules operation %q", args[0])
+	}
+}
+
+func permissionsList(ctx *CommandContext) (*CommandResult, error) {
+	cwd := ""
+	if ctx != nil {
+		cwd = ctx.CWD
+	}
 	rules, err := permission.LoadPermissionRules(cwd)
 	if err != nil {
-		return &CommandResult{Output: fmt.Sprintf("Error loading rules: %v", err)}, nil
+		return nil, fmt.Errorf("load permission rules: %w", err)
 	}
 
 	if len(rules) == 0 {
-		return &CommandResult{Output: "No permission rules configured.\n\nUse /permissions add <allow|deny|ask> \"Rule\" to add rules."}, nil
+		return &CommandResult{Output: currentPermissionMode(ctx) + "\nNo permission rules configured.\n\nUse /permissions rules add <allow|deny|ask> \"Rule\" to add rules."}, nil
 	}
 
 	// Group by action
@@ -53,6 +157,8 @@ func permissionsList(cwd string) (*CommandResult, error) {
 	}
 
 	var sb strings.Builder
+	sb.WriteString(currentPermissionMode(ctx))
+	sb.WriteString("\n\n")
 	sb.WriteString("Permission Rules\n")
 	sb.WriteString("================\n\n")
 
@@ -93,12 +199,12 @@ func sourceLabel(source string) string {
 // permissionsAdd handles "/permissions add <action> <rule> [--user|--project|--local]"
 func permissionsAdd(args []string) (*CommandResult, error) {
 	if len(args) < 2 {
-		return &CommandResult{Output: "Usage: /permissions add <allow|deny|ask> \"Rule\"\n\nExample: /permissions add allow \"Bash(npm *)\" --local"}, nil
+		return nil, fmt.Errorf("usage: /permissions rules add <allow|deny|ask> \"Rule\" [--user|--project|--local]")
 	}
 
 	action, err := parsePermAction(args[0])
 	if err != nil {
-		return &CommandResult{Output: err.Error()}, nil
+		return nil, err
 	}
 
 	// Collect rule and destination flag
@@ -113,11 +219,17 @@ func permissionsAdd(args []string) (*CommandResult, error) {
 		case "--local":
 			dest = permission.DestLocalSettings
 		default:
-			rule = strings.Trim(args[i], "\"'")
+			if strings.HasPrefix(args[i], "--") {
+				return nil, fmt.Errorf("unknown permission destination %q", args[i])
+			}
+			if rule != "" {
+				return nil, fmt.Errorf("permission rule must be one quoted argument")
+			}
+			rule = strings.TrimSpace(args[i])
 		}
 	}
 	if rule == "" {
-		return &CommandResult{Output: "Missing rule. Usage: /permissions add <allow|deny|ask> \"Rule\""}, nil
+		return nil, fmt.Errorf("permission rule is required")
 	}
 
 	return &CommandResult{
@@ -135,12 +247,12 @@ func permissionsAdd(args []string) (*CommandResult, error) {
 // permissionsRemove handles "/permissions remove <action> <rule> [--user|--project|--local]"
 func permissionsRemove(args []string) (*CommandResult, error) {
 	if len(args) < 2 {
-		return &CommandResult{Output: "Usage: /permissions remove <allow|deny|ask> \"Rule\""}, nil
+		return nil, fmt.Errorf("usage: /permissions rules remove <allow|deny|ask> \"Rule\" [--user|--project|--local]")
 	}
 
 	action, err := parsePermAction(args[0])
 	if err != nil {
-		return &CommandResult{Output: err.Error()}, nil
+		return nil, err
 	}
 
 	var rule string
@@ -154,11 +266,17 @@ func permissionsRemove(args []string) (*CommandResult, error) {
 		case "--local":
 			dest = permission.DestLocalSettings
 		default:
-			rule = strings.Trim(args[i], "\"'")
+			if strings.HasPrefix(args[i], "--") {
+				return nil, fmt.Errorf("unknown permission destination %q", args[i])
+			}
+			if rule != "" {
+				return nil, fmt.Errorf("permission rule must be one quoted argument")
+			}
+			rule = strings.TrimSpace(args[i])
 		}
 	}
 	if rule == "" {
-		return &CommandResult{Output: "Missing rule. Usage: /permissions remove <allow|deny|ask> \"Rule\""}, nil
+		return nil, fmt.Errorf("permission rule is required")
 	}
 
 	return &CommandResult{
@@ -188,9 +306,12 @@ func parsePermAction(s string) (permission.PermissionAction, error) {
 
 func permissionsUsage() string {
 	return `Usage:
-  /permissions                                    List all rules
-  /permissions add <allow|deny|ask> "Rule"        Add a rule
-  /permissions remove <allow|deny|ask> "Rule"     Remove a rule
+  /permissions                                           Show effective mode and rules
+  /permissions mode <mode>                               Change a typed mode
+  /permissions bypass confirm                            Enter bypass mode after explicit confirmation
+  /permissions rules list                                List rules
+  /permissions rules add <allow|deny|ask> "Rule"        Add a rule
+  /permissions rules remove <allow|deny|ask> "Rule"     Remove a rule
 
 Options:
   --user      Write to user settings (~/.claude/settings.json)
@@ -198,7 +319,10 @@ Options:
   --local     Write to local settings (.claude/settings.local.json) [default]
 
 Examples:
-  /permissions add allow "Bash(npm *)"
-  /permissions add deny "Bash(rm -rf *)" --project
-  /permissions remove allow "Read"`
+  /permissions mode plan
+  /permissions mode default
+  /permissions bypass confirm
+  /permissions rules add allow "Bash(npm *)"
+  /permissions rules add deny "Bash(rm -rf *)" --project
+  /permissions rules remove allow "Read"`
 }

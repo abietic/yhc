@@ -3201,7 +3201,12 @@ func (a *App) updateCommandHints() {
 	if (len(fields) >= 1 && strings.HasSuffix(value, " ")) || len(fields) >= 2 {
 		cmdName := strings.ToLower(fields[0])
 		// Check if this is a valid command that accepts file args
-		if a.commandRegistry.GetFor(commands.EntrypointTUI, cmdName) != nil {
+		if a.commandRegistry.GetForContext(
+			contextPkg.Background(),
+			commands.EntrypointTUI,
+			a.commandCapabilityContext(),
+			cmdName,
+		) != nil {
 			// Extract the partial path (everything after command name)
 			var partial string
 			if len(fields) >= 2 {
@@ -3220,7 +3225,11 @@ func (a *App) updateCommandHints() {
 		cmdQuery = strings.ToLower(fields[0])
 	}
 	var hints []*commands.Command
-	for _, cmd := range a.commandRegistry.ListFor(commands.EntrypointTUI) {
+	for _, cmd := range a.commandRegistry.ListForContext(
+		contextPkg.Background(),
+		commands.EntrypointTUI,
+		a.commandCapabilityContext(),
+	) {
 		if cmdQuery == "" || strings.HasPrefix(cmd.Name, cmdQuery) {
 			hints = append(hints, cmd)
 		}
@@ -3573,15 +3582,10 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 	}
 	// Try local command dispatch first
 	if a.commandRegistry != nil {
-		cmdCtx := &commands.CommandContext{
-			CWD:      a.cwd(),
-			Model:    a.model,
-			Messages: a.engineMessages(),
-			Engine:   a.engine,
-			Extra: map[string]any{
-				"terminal_capabilities": a.terminalCaps.Summary(a.focusState.Status()),
-				"interactive_tui":       true,
-			},
+		cmdCtx := a.commandCapabilityContext()
+		cmdCtx.Extra = map[string]any{
+			"terminal_capabilities": a.terminalCaps.Summary(a.focusState.Status()),
+			"interactive_tui":       true,
 		}
 		result, err := a.commandRegistry.Dispatch(
 			contextPkg.Background(),
@@ -3895,14 +3899,25 @@ func (a *App) applySessionPickerSelection(selection sessionPickerSelection) tea.
 
 // openHelpOverlay opens the help modal overlay showing keybindings and commands.
 func (a *App) openHelpOverlay() {
-	a.help.Show(a.commandRegistry)
+	a.help.ShowFor(a.commandRegistry, a.commandCapabilityContext())
 	a.pushDialog(StateHelp)
 }
 
 // openCommandPalette opens the searchable command palette overlay (Ctrl+K).
 func (a *App) openCommandPalette() {
-	a.commandPalette.Show(a.commandRegistry)
+	a.commandPalette.ShowFor(a.commandRegistry, a.commandCapabilityContext())
 	a.pushDialog(StateCommandPalette)
+}
+
+func (a *App) commandCapabilityContext() *commands.CommandContext {
+	if a.engine != nil {
+		return a.engine.CommandContext()
+	}
+	return &commands.CommandContext{
+		CWD:      a.cwd(),
+		Model:    a.model,
+		Messages: a.engineMessages(),
+	}
 }
 
 // openMCPSettings opens the MCP servers settings/browser panel.
@@ -3929,11 +3944,19 @@ func (a *App) openModelPicker() {
 // applyModelSelection switches the active model after the user picks one from the overlay.
 func (a *App) applyModelSelection(modelID string) {
 	if a.engine != nil {
-		a.engine.SetModel(modelID)
+		state, err := a.engine.ChangeModel(contextPkg.Background(), modelID)
+		if err != nil {
+			a.showNotification("Model switch failed: "+err.Error(), NotifyError)
+			a.chat.AppendSystem("model change failed: " + err.Error())
+			return
+		}
+		a.model = state.Requested
+		message := fmt.Sprintf("Model switched to %s:%s", state.Provider, state.Model)
+		a.showNotification(message, NotifySuccess)
+		a.chat.AppendSystem(message)
+		return
 	}
-	a.model = modelID
-	a.showNotification("Model switched to: "+modelID, NotifySuccess)
-	a.chat.AppendSystem("Model switched to: " + modelID)
+	a.showNotification("No engine configured", NotifyWarning)
 }
 
 // applyTheme changes the active theme and rebuilds styles.
@@ -4256,11 +4279,24 @@ func (a *App) permissionMode() permission.Mode {
 
 func (a *App) setPermissionMode(mode permission.Mode) error {
 	if a.engine != nil {
-		if err := a.engine.SetPermissionMode(mode); err != nil {
+		if err := a.engine.SetPermissionModeConfirmed(mode, false); err != nil {
 			return err
 		}
 	}
 	a.permMode = mode
+	return nil
+}
+
+func (a *App) setConfirmedBypassMode() error {
+	if a.engine != nil {
+		if err := a.engine.SetPermissionModeConfirmed(
+			permission.ModeBypassPermissions,
+			true,
+		); err != nil {
+			return err
+		}
+	}
+	a.permMode = permission.ModeBypassPermissions
 	return nil
 }
 

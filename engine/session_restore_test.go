@@ -15,6 +15,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
@@ -53,10 +54,18 @@ func TestSessionCheckpointPersistsExecutionReferencesWithoutRequestPayloads(t *t
 		SessionID: "session", ThreadID: "leader", CWD: cwd, TranscriptDir: dir,
 		RuntimeState: store, AdditionalDirs: []string{additional},
 		WorktreePath: cwd, WorktreeBranch: "agent/test",
+		ModelResolver: ModelResolverFunc(func(modelSpec string) (provider.ResolvedConfig, error) {
+			return provider.ResolvedConfig{Config: provider.Config{
+				Provider: provider.ProviderAgenticOpenAI,
+				Model:    modelSpec,
+			}}, nil
+		}),
 	})
 	t.Cleanup(engine.Close)
 	engine.SetResumedMessages([]*schema.Message{{Role: schema.User, Content: "hello"}})
-	engine.SetModel("gpt-5")
+	if _, err := engine.ChangeModel(context.Background(), "gpt-5"); err != nil {
+		t.Fatal(err)
+	}
 	engine.SetPermissionMode(permission.ModePlan)
 
 	loaded, err := transcript.NewRecorder("session", dir).LoadFull()

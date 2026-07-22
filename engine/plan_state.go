@@ -572,8 +572,12 @@ func (e *QueryEngine) transitionPermissionModeForCommandTurn(
 
 // SetPermissionMode serializes external mode changes with Plan tool
 // transitions. An active turn wins the boundary and external callers must
-// retry after it settles.
+// retry after it settles. Bypass requires SetPermissionModeConfirmed.
 func (e *QueryEngine) SetPermissionMode(mode permission.Mode) error {
+	return e.SetPermissionModeConfirmed(mode, false)
+}
+
+func (e *QueryEngine) setPermissionMode(mode permission.Mode) error {
 	requestID := generateUUID()
 	transition, changed, err := e.applyPlanTransition(
 		planTransitionRequest{

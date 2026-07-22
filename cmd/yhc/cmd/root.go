@@ -286,13 +286,7 @@ func runPlainREPL(ctx context.Context) error {
 					continue
 				}
 			} else {
-				cmdCtx := &commands.CommandContext{
-					SessionID: eng.SessionID(),
-					CWD:       mustCwd(),
-					Model:     provCfg.Model,
-					Messages:  eng.GetMessages(),
-					Engine:    eng,
-				}
+				cmdCtx := eng.CommandContext()
 				result, err := cmdRegistry.Dispatch(ctx, commands.EntrypointPlain, cmdCtx, input)
 				if err != nil {
 					fmt.Printf("Command error: %v\n", err)
@@ -673,6 +667,7 @@ func buildEngineConfig(ctx context.Context) (engine.QueryEngineConfig, provider.
 		EnablePersistentMemory: !envFlagEnabled("EINO_AGENT_SIMPLE"),
 		Model:                  provCfg.Model,
 		FallbackModel:          fallbackModel,
+		ModelResolver:          runtime,
 		PermissionMode:         permMode,
 		HookExecutor:           hookExec,
 		NotifyManager:          notifyMgr,

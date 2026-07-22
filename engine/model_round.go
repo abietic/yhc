@@ -114,6 +114,7 @@ func runCanonicalModelRound(
 		MaxOutputTokens:  input.maxOutputTokensOverride,
 		EffortValue:      effortValue,
 	}
+	initialModel := currentModel
 	if input.params.TaskBudget != nil {
 		callOpts.TaskBudget = &execution.TaskBudget{
 			Total: input.params.TaskBudget.Total,
@@ -156,6 +157,13 @@ func runCanonicalModelRound(
 		result.streamingExecutor = nil
 
 		callOpts.Model = currentModel
+		callOpts.EffortValue = effortValue
+		if currentModel != initialModel {
+			// The active-model capability gate does not authorize a fallback
+			// provider. A fallback is therefore sent without provider-specific
+			// reasoning effort unless a future resolver proves that route too.
+			callOpts.EffortValue = ""
+		}
 		retryConfig := execution.RetryConfig{
 			MaxRetries:    0,
 			Model:         currentModel,

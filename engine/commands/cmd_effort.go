@@ -1,86 +1,88 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"strings"
-
-	"github.com/abietic/yhc/engine/budget"
 )
 
-// ActionSetEffort signals the caller to update the thinking budget level.
+// ActionSetEffort signals the engine to update provider reasoning effort for
+// subsequent model calls. It is deliberately separate from continuation token
+// budgeting.
 const ActionSetEffort CommandAction = "set_effort"
 
-// executeEffort implements /effort — show or change the reasoning effort level.
-// Mirrors reference commands/effort.tsx.
-//
-// Usage:
-//
-//	/effort           → show current level
-//	/effort low       → set to low (1000 thinking tokens)
-//	/effort medium    → set to medium (4000 thinking tokens)
-//	/effort high      → set to high (16000 thinking tokens)
-//	/effort max       → set to max (64000 thinking tokens)
+var effortLevels = []string{"default", "low", "medium", "high", "max"}
+
+type reasoningEffortControl interface {
+	ReasoningEffortCapability(context.Context) (supported bool, reason string, err error)
+	ReasoningEffort() string
+}
+
+func resolveEffortAvailability(
+	ctx context.Context,
+	cmdCtx *CommandContext,
+) (AvailabilityState, string) {
+	if cmdCtx == nil || cmdCtx.Engine == nil {
+		return AvailabilityUnavailable, "reasoning effort requires an active provider runtime"
+	}
+	control, ok := cmdCtx.Engine.(reasoningEffortControl)
+	if !ok {
+		return AvailabilityUnavailable, "the active runtime does not expose reasoning effort control"
+	}
+	supported, reason, err := control.ReasoningEffortCapability(ctx)
+	if err != nil {
+		return AvailabilityUnavailable, err.Error()
+	}
+	if !supported {
+		if strings.TrimSpace(reason) == "" {
+			reason = "the selected provider/model does not support compatible reasoning effort"
+		}
+		return AvailabilityUnavailable, reason
+	}
+	return AvailabilitySupported, ""
+}
+
+// executeEffort shows or changes the provider reasoning effort used by later
+// model calls. Capability admission is resolved by the registry before this
+// handler runs.
 func executeEffort(ctx *CommandContext, args string) (*CommandResult, error) {
-	levels := []string{"low", "medium", "high", "max"}
-	levelTokens := map[string]int{
-		"low":    1000,
-		"medium": 4000,
-		"high":   16000,
-		"max":    64000,
-	}
-
-	if args == "" {
-		// Show current level.
-		current := "unknown"
-		if tb := getTokenBudget(ctx); tb != nil {
-			current = describeBudgetLevel(tb)
+	if strings.TrimSpace(args) == "" {
+		current := "default"
+		if control, ok := ctx.Engine.(reasoningEffortControl); ok {
+			if effective := strings.TrimSpace(control.ReasoningEffort()); effective != "" {
+				current = effective
+			}
 		}
-		var sb strings.Builder
-		fmt.Fprintf(&sb, "Current effort level: %s\n\n", current)
-		sb.WriteString("Available levels:\n")
-		for _, lvl := range levels {
-			fmt.Fprintf(&sb, "  %-8s %d thinking tokens\n", lvl, levelTokens[lvl])
-		}
-		sb.WriteString("\nUsage: /effort <level>")
-		return &CommandResult{Output: sb.String()}, nil
-	}
-
-	level := strings.ToLower(strings.TrimSpace(args))
-	if _, ok := levelTokens[level]; !ok {
 		return &CommandResult{
-			Output: fmt.Sprintf("Unknown effort level %q. Valid levels: %s", level, strings.Join(levels, ", ")),
+			Output: fmt.Sprintf(
+				"Current reasoning effort: %s\nAvailable levels: %s\nUsage: /effort <level>",
+				current,
+				strings.Join(effortLevels, ", "),
+			),
 		}, nil
 	}
 
+	level := strings.ToLower(strings.TrimSpace(args))
+	if !validEffortLevel(level) {
+		return nil, fmt.Errorf(
+			"unsupported reasoning effort %q (valid: %s)",
+			level,
+			strings.Join(effortLevels, ", "),
+		)
+	}
+
 	return &CommandResult{
-		Output: fmt.Sprintf("Effort level set to %s (%d thinking tokens).", level, levelTokens[level]),
+		Output: "Applying reasoning effort...",
 		Action: ActionSetEffort,
 		Data:   map[string]any{"level": level},
 	}, nil
 }
 
-// getTokenBudget tries to extract a *budget.TokenBudget from the engine via interface assertion.
-func getTokenBudget(ctx *CommandContext) *budget.TokenBudget {
-	if ctx.Engine == nil {
-		return nil
+func validEffortLevel(level string) bool {
+	for _, candidate := range effortLevels {
+		if level == candidate {
+			return true
+		}
 	}
-	if eng, ok := ctx.Engine.(interface{ GetTokenBudget() *budget.TokenBudget }); ok {
-		return eng.GetTokenBudget()
-	}
-	return nil
-}
-
-// describeBudgetLevel returns a human-readable label for the current thinking budget.
-func describeBudgetLevel(tb *budget.TokenBudget) string {
-	tokens := tb.TurnBudget
-	switch {
-	case tokens <= 1000:
-		return "low"
-	case tokens <= 4000:
-		return "medium"
-	case tokens <= 16000:
-		return "high"
-	default:
-		return "max"
-	}
+	return false
 }

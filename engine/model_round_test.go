@@ -325,6 +325,7 @@ func TestP135c1ProjectGraphPreservesFallbackRequestCountAndTerminalMapping(t *te
 		QuerySource:   QuerySourceSDK,
 		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{
 			MainLoopModel: "primary-model",
+			EffortValue:   "high",
 		}},
 		repeatedToolGuard: newRepeatedToolCallGuard(),
 	}
@@ -365,8 +366,10 @@ func TestP135c1ProjectGraphPreservesFallbackRequestCountAndTerminalMapping(t *te
 		t.Fatalf("provider requests = %d, want 4", len(requests))
 	}
 	models := make([]string, 0, len(requests))
+	efforts := make([]string, 0, len(requests))
 	for _, request := range requests {
 		models = append(models, request.options.Model)
+		efforts = append(efforts, request.options.EffortValue)
 	}
 	if !reflect.DeepEqual(models, []string{
 		"primary-model",
@@ -375,6 +378,9 @@ func TestP135c1ProjectGraphPreservesFallbackRequestCountAndTerminalMapping(t *te
 		"fallback-model",
 	}) {
 		t.Fatalf("provider routes = %#v", models)
+	}
+	if !reflect.DeepEqual(efforts, []string{"high", "high", "high", ""}) {
+		t.Fatalf("provider reasoning effort routes = %#v", efforts)
 	}
 }
 

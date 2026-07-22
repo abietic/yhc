@@ -60,7 +60,7 @@ func TestStatusMeaningDoesNotDependOnColor(t *testing.T) {
 		{name: "yolo", setup: func() {
 			app.running = false
 			app.externalEditorActive = false
-			app.setPermissionMode(permission.ModeBypassPermissions)
+			app.setConfirmedBypassMode()
 		}, status: "yolo"},
 		{name: "running", setup: func() { app.running = true; app.externalEditorActive = false }, status: "running"},
 		{name: "external editor", setup: func() { app.running = false; app.externalEditorActive = true }, status: "external editor"},

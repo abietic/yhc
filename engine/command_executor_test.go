@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,11 +12,30 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/budget"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 )
+
+func commandControlModelResolver(modelSpec string) (provider.ResolvedConfig, error) {
+	switch strings.TrimSpace(modelSpec) {
+	case "claude-sonnet-4-6", "smart":
+		return provider.ResolvedConfig{Config: provider.Config{
+			Provider: provider.ProviderAgenticClaude,
+			Model:    "claude-sonnet-4-6",
+		}}, nil
+	case "gpt-4o":
+		return provider.ResolvedConfig{Config: provider.Config{
+			Provider: provider.ProviderAgenticOpenAI,
+			Model:    "gpt-4o",
+		}}, nil
+	default:
+		return provider.ResolvedConfig{}, fmt.Errorf("model %q is absent from resolved inventory", modelSpec)
+	}
+}
 
 func TestCommandExecutorDispatchesAndAppliesExactlyOnce(t *testing.T) {
 	root := t.TempDir()
@@ -91,6 +111,201 @@ func TestCommandExecutorRejectsInvalidTypedPayloadBeforeMutation(t *testing.T) {
 	}
 	if got := eng.GetModelName(); got != "model-before" {
 		t.Fatalf("model mutated after invalid payload: %q", got)
+	}
+}
+
+func TestP165aModelAndEffortCapabilitiesFailBeforeMutation(t *testing.T) {
+	tracker := budget.NewTokenBudget(100000)
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:          "p165a-model-effort",
+		CWD:                t.TempDir(),
+		TranscriptDir:      t.TempDir(),
+		Model:              "claude-sonnet-4-6",
+		ModelResolver:      ModelResolverFunc(commandControlModelResolver),
+		TokenBudgetTracker: tracker,
+		CommandEntrypoint:  commands.EntrypointHeadless,
+	})
+	t.Cleanup(eng.Close)
+
+	effortEvents := drainRuntimeEvents(t, eng, "/effort high")
+	effortResult := assertSingleCommandResultThenTerminal(
+		t,
+		effortEvents,
+		CommandResultSucceeded,
+	)
+	if effortResult.Action != commands.ActionSetEffort ||
+		eng.ReasoningEffort() != "high" {
+		t.Fatalf("effort result/state = %#v / %q", effortResult, eng.ReasoningEffort())
+	}
+	if tracker.TurnBudget != 100000 {
+		t.Fatalf("reasoning effort mutated continuation token budget: %d", tracker.TurnBudget)
+	}
+
+	rejectedEvents := drainRuntimeEvents(t, eng, "/model missing-model")
+	rejected := assertSingleCommandResultThenTerminal(
+		t,
+		rejectedEvents,
+		CommandResultFailed,
+	)
+	if !strings.Contains(rejected.Error, "absent from resolved inventory") {
+		t.Fatalf("model rejection = %#v", rejected)
+	}
+	if got := eng.GetModelName(); got != "claude-sonnet-4-6" {
+		t.Fatalf("rejected model mutated state to %q", got)
+	}
+	if got := eng.ReasoningEffort(); got != "high" {
+		t.Fatalf("rejected model cleared reasoning effort: %q", got)
+	}
+
+	changedEvents := drainRuntimeEvents(t, eng, "/model gpt-4o")
+	changed := assertSingleCommandResultThenTerminal(
+		t,
+		changedEvents,
+		CommandResultSucceeded,
+	)
+	if changed.Action != commands.ActionChangeModel ||
+		!strings.Contains(changed.Output, "agenticopenai:gpt-4o") {
+		t.Fatalf("model change result = %#v", changed)
+	}
+	if got := eng.GetModelName(); got != "gpt-4o" {
+		t.Fatalf("effective model = %q", got)
+	}
+	if got := eng.ReasoningEffort(); got != "" {
+		t.Fatalf("incompatible model retained effort %q", got)
+	}
+
+	unsupportedEvents := drainRuntimeEvents(t, eng, "/effort low")
+	unsupported := assertSingleCommandResultThenTerminal(
+		t,
+		unsupportedEvents,
+		CommandResultUnsupported,
+	)
+	if !strings.Contains(unsupported.Output, "does not expose compatible reasoning effort") {
+		t.Fatalf("unsupported effort result = %#v", unsupported)
+	}
+	if got := eng.ReasoningEffort(); got != "" {
+		t.Fatalf("unsupported effort mutated state to %q", got)
+	}
+}
+
+func TestP165aSetModelCompatibilityAdapterFailsClosed(t *testing.T) {
+	withoutResolver := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "p165a-set-model-without-resolver",
+		CWD:           t.TempDir(),
+		TranscriptDir: t.TempDir(),
+		Model:         "claude-sonnet-4-6",
+	})
+	t.Cleanup(withoutResolver.Close)
+	withoutResolver.SetModel("gpt-4o")
+	if got := withoutResolver.GetModelName(); got != "claude-sonnet-4-6" {
+		t.Fatalf("legacy setter bypassed missing inventory: %q", got)
+	}
+
+	withResolver := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "p165a-set-model-with-resolver",
+		CWD:           t.TempDir(),
+		TranscriptDir: t.TempDir(),
+		Model:         "claude-sonnet-4-6",
+		ModelResolver: ModelResolverFunc(commandControlModelResolver),
+	})
+	t.Cleanup(withResolver.Close)
+	withResolver.SetModel("gpt-4o")
+	if got := withResolver.GetModelName(); got != "gpt-4o" {
+		t.Fatalf("legacy setter did not reuse validated model control: %q", got)
+	}
+}
+
+func TestP165aDirectExecutionControlsRejectAnActiveTurn(t *testing.T) {
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "p165a-active-turn-controls",
+		CWD:           t.TempDir(),
+		TranscriptDir: t.TempDir(),
+		Model:         "claude-sonnet-4-6",
+		ModelResolver: ModelResolverFunc(commandControlModelResolver),
+	})
+	t.Cleanup(eng.Close)
+	if _, err := eng.ChangeReasoningEffort(context.Background(), "high"); err != nil {
+		t.Fatal(err)
+	}
+
+	eng.planMu.Lock()
+	eng.planActiveTurnID = "active-turn"
+	eng.planMu.Unlock()
+	if _, err := eng.ChangeModel(context.Background(), "gpt-4o"); err == nil ||
+		!strings.Contains(err.Error(), "active-turn") {
+		t.Fatalf("direct model control during active turn = %v", err)
+	}
+	if _, err := eng.ChangeReasoningEffort(context.Background(), "low"); err == nil ||
+		!strings.Contains(err.Error(), "active-turn") {
+		t.Fatalf("direct effort control during active turn = %v", err)
+	}
+	if got := eng.GetModelName(); got != "claude-sonnet-4-6" {
+		t.Fatalf("rejected direct model control mutated model to %q", got)
+	}
+	if got := eng.ReasoningEffort(); got != "high" {
+		t.Fatalf("rejected direct effort control mutated effort to %q", got)
+	}
+
+	eng.planMu.Lock()
+	eng.planActiveTurnID = ""
+	eng.planMu.Unlock()
+}
+
+func TestP165aPermissionAndPlanControlsAgreeAcrossEntrypoints(t *testing.T) {
+	entrypoints := []commands.Entrypoint{
+		commands.EntrypointTUI,
+		commands.EntrypointPlain,
+		commands.EntrypointHeadless,
+		commands.EntrypointACP,
+	}
+	for _, entrypoint := range entrypoints {
+		t.Run(string(entrypoint), func(t *testing.T) {
+			eng := NewQueryEngine(QueryEngineConfig{
+				SessionID:         "p165a-mode-" + string(entrypoint),
+				CWD:               t.TempDir(),
+				TranscriptDir:     t.TempDir(),
+				PermissionMode:    permission.ModeDefault,
+				CommandEntrypoint: entrypoint,
+			})
+			t.Cleanup(eng.Close)
+
+			events := drainRuntimeEvents(t, eng, "/permissions mode plan")
+			if len(events) != 3 || events[0].Type != EventPlanStateTransition {
+				t.Fatalf("mode transition event order = %#v", events)
+			}
+			result := commandResultFromEvents(t, events)
+			if result.Status != CommandResultSucceeded ||
+				!strings.Contains(result.Output, "Effective permission mode: plan") {
+				t.Fatalf("mode result = %#v", result)
+			}
+			if eng.PermissionMode() != permission.ModePlan ||
+				eng.PlanState().Phase != PlanPhaseActive {
+				t.Fatalf("effective mode/state = %q / %#v", eng.PermissionMode(), eng.PlanState())
+			}
+
+			rejectedEvents := drainRuntimeEvents(t, eng, "/permissions mode bypassPermissions")
+			rejected := assertSingleCommandResultThenTerminal(
+				t,
+				rejectedEvents,
+				CommandResultFailed,
+			)
+			if !strings.Contains(rejected.Error, "explicit confirmation") ||
+				eng.PermissionMode() != permission.ModePlan {
+				t.Fatalf("unconfirmed bypass result/state = %#v / %q", rejected, eng.PermissionMode())
+			}
+
+			confirmedEvents := drainRuntimeEvents(t, eng, "/permissions bypass confirm")
+			if len(confirmedEvents) != 3 || confirmedEvents[0].Type != EventPlanStateTransition {
+				t.Fatalf("confirmed bypass event order = %#v", confirmedEvents)
+			}
+			confirmed := commandResultFromEvents(t, confirmedEvents)
+			if confirmed.Status != CommandResultSucceeded ||
+				eng.PermissionMode() != permission.ModeBypassPermissions ||
+				eng.PlanState().Phase != PlanPhaseInactive ||
+				!strings.Contains(confirmed.Output, "Effective permission mode: bypassPermissions") {
+				t.Fatalf("confirmed bypass result/state = %#v / %q / %#v", confirmed, eng.PermissionMode(), eng.PlanState())
+			}
+		})
 	}
 }
 

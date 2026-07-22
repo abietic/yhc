@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 )
@@ -216,10 +218,16 @@ func TestCompactCommandRunsEngineCompactionAndReportsCompletion(t *testing.T) {
 
 func TestModelCommandMutatesOnlyAfterEngineExecution(t *testing.T) {
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
-		SessionID:         "model-command-owner",
-		CWD:               t.TempDir(),
-		TranscriptDir:     t.TempDir(),
-		Model:             "model-before",
+		SessionID:     "model-command-owner",
+		CWD:           t.TempDir(),
+		TranscriptDir: t.TempDir(),
+		Model:         "model-before",
+		ModelResolver: engine.ModelResolverFunc(func(modelSpec string) (provider.ResolvedConfig, error) {
+			return provider.ResolvedConfig{Config: provider.Config{
+				Provider: provider.ProviderAgenticClaude,
+				Model:    modelSpec,
+			}}, nil
+		}),
 		CommandEntrypoint: commands.EntrypointTUI,
 	})
 	t.Cleanup(eng.Close)
@@ -244,6 +252,35 @@ func TestModelCommandMutatesOnlyAfterEngineExecution(t *testing.T) {
 	}
 	if app.model != "model-after" {
 		t.Fatalf("TUI model projection = %q, want model-after", app.model)
+	}
+}
+
+func TestP165aModelPickerRejectsBeforeEngineAndProjectionMutation(t *testing.T) {
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:         "model-picker-capability",
+		CWD:               t.TempDir(),
+		TranscriptDir:     t.TempDir(),
+		Model:             "claude-sonnet-4-6",
+		CommandEntrypoint: commands.EntrypointTUI,
+		ModelResolver: engine.ModelResolverFunc(func(modelSpec string) (provider.ResolvedConfig, error) {
+			if modelSpec != "claude-sonnet-4-6" {
+				return provider.ResolvedConfig{}, errors.New("model is not configured")
+			}
+			return provider.ResolvedConfig{Config: provider.Config{
+				Provider: provider.ProviderAgenticClaude,
+				Model:    modelSpec,
+			}}, nil
+		}),
+	})
+	t.Cleanup(eng.Close)
+	app := New(Config{Engine: eng, Model: "claude-sonnet-4-6"})
+
+	app.applyModelSelection("missing-model")
+	if got := eng.GetModelName(); got != "claude-sonnet-4-6" {
+		t.Fatalf("rejected picker model mutated engine to %q", got)
+	}
+	if app.model != "claude-sonnet-4-6" {
+		t.Fatalf("rejected picker model mutated TUI projection to %q", app.model)
 	}
 }
 

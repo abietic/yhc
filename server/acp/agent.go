@@ -22,6 +22,7 @@ import (
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/hooks"
+	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/session"
@@ -315,9 +316,13 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 
 	// Check if already active in memory.
 	a.mu.Lock()
-	if _, ok := a.sessions[sessionID]; ok {
+	active, ok := a.sessions[sessionID]
+	if ok {
 		a.mu.Unlock()
-		return acpsdk.ResumeSessionResponse{}, nil
+		return acpsdk.ResumeSessionResponse{
+			ConfigOptions: sessionConfigOptions(ctx, active.Engine),
+			Modes:         sessionModeState(active.Engine),
+		}, nil
 	}
 	a.mu.Unlock()
 
@@ -342,7 +347,10 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 	a.startSessionHookRuntime(sess)
 	a.notifyRestoredSession(ctx, sessionID, eng.PlanState(), resumed.Warnings)
 
-	return acpsdk.ResumeSessionResponse{}, nil
+	return acpsdk.ResumeSessionResponse{
+		ConfigOptions: sessionConfigOptions(ctx, eng),
+		Modes:         sessionModeState(eng),
+	}, nil
 }
 
 // NewSession creates a new agent session with its own QueryEngine.
@@ -367,7 +375,9 @@ func (a *Agent) NewSession(ctx context.Context, p acpsdk.NewSessionRequest) (acp
 	a.startSessionHookRuntime(sess)
 
 	return acpsdk.NewSessionResponse{
-		SessionId: sessionID,
+		SessionId:     sessionID,
+		ConfigOptions: sessionConfigOptions(ctx, eng),
+		Modes:         sessionModeState(eng),
 	}, nil
 }
 
@@ -689,16 +699,13 @@ func (a *Agent) ListSessions(ctx context.Context, p acpsdk.ListSessionsRequest) 
 
 // SetSessionConfigOption handles config changes from the ACP client.
 func (a *Agent) SetSessionConfigOption(ctx context.Context, p acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
-	var sessionID acpsdk.SessionId
-	var configID string
-
-	if p.Boolean != nil {
-		sessionID = p.Boolean.SessionId
-		configID = string(p.Boolean.ConfigId)
-	} else if p.ValueId != nil {
-		sessionID = p.ValueId.SessionId
-		configID = string(p.ValueId.ConfigId)
+	if p.ValueId == nil || p.Boolean != nil {
+		return acpsdk.SetSessionConfigOptionResponse{}, fmt.Errorf(
+			"session configuration requires exactly one select value",
+		)
 	}
+	sessionID := p.ValueId.SessionId
+	configID := string(p.ValueId.ConfigId)
 
 	a.mu.Lock()
 	sess, ok := a.sessions[sessionID]
@@ -706,21 +713,22 @@ func (a *Agent) SetSessionConfigOption(ctx context.Context, p acpsdk.SetSessionC
 	if !ok {
 		return acpsdk.SetSessionConfigOptionResponse{}, fmt.Errorf("session not found: %s", sessionID)
 	}
-
 	switch configID {
 	case "model":
-		if p.ValueId != nil {
-			sess.Engine.SetModel(string(p.ValueId.Value))
+		if _, err := sess.Engine.ChangeModel(ctx, string(p.ValueId.Value)); err != nil {
+			return acpsdk.SetSessionConfigOptionResponse{}, err
 		}
 	case "effort":
-		if p.ValueId != nil {
-			if tb := sess.Engine.GetTokenBudget(); tb != nil {
-				tb.SetBudgetLevel(string(p.ValueId.Value))
-			}
+		if _, err := sess.Engine.ChangeReasoningEffort(ctx, string(p.ValueId.Value)); err != nil {
+			return acpsdk.SetSessionConfigOptionResponse{}, err
 		}
+	default:
+		return acpsdk.SetSessionConfigOptionResponse{}, fmt.Errorf("unknown session configuration option %q", configID)
 	}
 
-	return acpsdk.SetSessionConfigOptionResponse{}, nil
+	return acpsdk.SetSessionConfigOptionResponse{
+		ConfigOptions: sessionConfigOptions(ctx, sess.Engine),
+	}, nil
 }
 
 // SetSessionMode handles permission mode changes from the ACP client.
@@ -732,17 +740,136 @@ func (a *Agent) SetSessionMode(ctx context.Context, p acpsdk.SetSessionModeReque
 		return acpsdk.SetSessionModeResponse{}, fmt.Errorf("session not found: %s", p.SessionId)
 	}
 
-	if err := sess.Engine.SetPermissionMode(
+	if err := sess.Engine.SetPermissionModeConfirmed(
 		permission.Mode(p.ModeId),
+		false,
 	); err != nil {
 		return acpsdk.SetSessionModeResponse{}, err
+	}
+	if a.conn != nil {
+		if err := a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+			SessionId: p.SessionId,
+			Update: acpsdk.SessionUpdate{CurrentModeUpdate: &acpsdk.SessionCurrentModeUpdate{
+				CurrentModeId: acpsdk.SessionModeId(sess.Engine.PermissionMode()),
+			}},
+		}); err != nil {
+			return acpsdk.SetSessionModeResponse{}, err
+		}
 	}
 	return acpsdk.SetSessionModeResponse{}, nil
 }
 
+func sessionConfigOptions(
+	ctx context.Context,
+	eng *engine.QueryEngine,
+) []acpsdk.SessionConfigOption {
+	if eng == nil {
+		return nil
+	}
+	currentModel := eng.GetModelName()
+	modelOptions := make(acpsdk.SessionConfigSelectOptionsUngrouped, 0)
+	seenModels := make(map[string]struct{})
+	appendModel := func(value, name string) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		key := strings.ToLower(value)
+		if _, exists := seenModels[key]; exists {
+			return
+		}
+		seenModels[key] = struct{}{}
+		modelOptions = append(modelOptions, acpsdk.SessionConfigSelectOption{
+			Name:  name,
+			Value: acpsdk.SessionConfigValueId(value),
+		})
+	}
+	currentName := currentModel
+	if resolved, err := eng.ResolveModelControl(ctx, currentModel); err == nil {
+		currentName = fmt.Sprintf("%s:%s", resolved.Provider, resolved.Model)
+	}
+	appendModel(currentModel, currentName)
+	for _, candidate := range eng.GetModelRegistry().All() {
+		if _, err := eng.ResolveModelControl(ctx, candidate.ModelID); err != nil {
+			continue
+		}
+		name := candidate.DisplayName
+		if strings.TrimSpace(name) == "" {
+			name = candidate.ModelID
+		}
+		appendModel(candidate.ModelID, name)
+	}
+	modelCategory := acpsdk.SessionConfigOptionCategoryModel
+	modelOption := acpsdk.NewSessionConfigOptionSelect(
+		acpsdk.SessionConfigValueId(currentModel),
+		acpsdk.SessionConfigSelectOptions{Ungrouped: &modelOptions},
+	)
+	modelOption.Select.Id = acpsdk.SessionConfigId("model")
+	modelOption.Select.Name = "Model"
+	modelOption.Select.Category = &modelCategory
+	options := []acpsdk.SessionConfigOption{modelOption}
+
+	if supported, _, err := eng.ReasoningEffortCapability(ctx); err == nil && supported {
+		effortValues := acpsdk.SessionConfigSelectOptionsUngrouped{
+			{Name: "Provider default", Value: "default"},
+			{Name: "Low", Value: "low"},
+			{Name: "Medium", Value: "medium"},
+			{Name: "High", Value: "high"},
+			{Name: "Max", Value: "max"},
+		}
+		currentEffort := eng.ReasoningEffort()
+		if currentEffort == "" {
+			currentEffort = "default"
+		}
+		effortCategory := acpsdk.SessionConfigOptionCategoryThoughtLevel
+		effortOption := acpsdk.NewSessionConfigOptionSelect(
+			acpsdk.SessionConfigValueId(currentEffort),
+			acpsdk.SessionConfigSelectOptions{Ungrouped: &effortValues},
+		)
+		effortOption.Select.Id = acpsdk.SessionConfigId("effort")
+		effortOption.Select.Name = "Reasoning effort"
+		effortOption.Select.Category = &effortCategory
+		options = append(options, effortOption)
+	}
+	return options
+}
+
+func sessionModeState(eng *engine.QueryEngine) *acpsdk.SessionModeState {
+	if eng == nil {
+		return nil
+	}
+	descriptions := []struct {
+		mode permission.Mode
+		name string
+		desc string
+	}{
+		{permission.ModeDefault, "Default", "Prompt when no safe permission path applies."},
+		{permission.ModePlan, "Plan", "Restrict tools to the active Plan capability."},
+		{permission.ModeAcceptEdits, "Accept edits", "Allow matching edits in configured roots."},
+		{permission.ModeDontAsk, "Don't ask", "Deny instead of presenting permission prompts."},
+		{permission.ModeAuto, "Auto", "Use the permission classifier before prompting."},
+	}
+	modes := make([]acpsdk.SessionMode, 0, len(descriptions))
+	for _, item := range descriptions {
+		description := item.desc
+		modes = append(modes, acpsdk.SessionMode{
+			Id:          acpsdk.SessionModeId(item.mode),
+			Name:        item.name,
+			Description: &description,
+		})
+	}
+	return &acpsdk.SessionModeState{
+		AvailableModes: modes,
+		CurrentModeId:  acpsdk.SessionModeId(eng.PermissionMode()),
+	}
+}
+
 // --- Internal helpers ---
 
-func (a *Agent) resolveModelRuntime(ctx context.Context, appConfig *config.Config) (model.BaseChatModel, string, string, error) {
+func (a *Agent) resolveModelRuntime(
+	ctx context.Context,
+	appConfig *config.Config,
+) (model.BaseChatModel, string, string, engine.ModelResolver, error) {
 	fallbackModel := strings.TrimSpace(a.config.FallbackModelFlag)
 	if fallbackModel == "" {
 		fallbackModel = strings.TrimSpace(os.Getenv("PROV_FALLBACK_MODEL"))
@@ -755,7 +882,7 @@ func (a *Agent) resolveModelRuntime(ctx context.Context, appConfig *config.Confi
 		if modelName == "" && appConfig != nil {
 			modelName = appConfig.Model
 		}
-		return a.mockModel, modelName, fallbackModel, nil
+		return a.mockModel, modelName, fallbackModel, mockACPModelResolver(modelName), nil
 	}
 
 	resolution := provider.ResolveInput{
@@ -779,18 +906,39 @@ func (a *Agent) resolveModelRuntime(ctx context.Context, appConfig *config.Confi
 		Preflight:  a.config.ProviderPreflight,
 	})
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", "", nil, err
 	}
 	if fallbackModel != "" {
 		fallbackConfig, prepareErr := runtime.PrepareModel(ctx, fallbackModel)
 		if prepareErr != nil {
-			return nil, "", "", fmt.Errorf("fallback model %q: %w", fallbackModel, prepareErr)
+			return nil, "", "", nil, fmt.Errorf("fallback model %q: %w", fallbackModel, prepareErr)
 		}
 		if fallbackConfig.Provider == runtime.Main.Provider && fallbackConfig.Model == runtime.Main.Model {
-			return nil, "", "", fmt.Errorf("fallback model cannot resolve to the same provider and model as the main model")
+			return nil, "", "", nil, fmt.Errorf("fallback model cannot resolve to the same provider and model as the main model")
 		}
 	}
-	return runtime.ChatModel, runtime.Main.Model, fallbackModel, nil
+	return runtime.ChatModel, runtime.Main.Model, fallbackModel, runtime, nil
+}
+
+func mockACPModelResolver(defaultModel string) engine.ModelResolver {
+	return engine.ModelResolverFunc(func(modelSpec string) (provider.ResolvedConfig, error) {
+		resolved := strings.TrimSpace(modelSpec)
+		if resolved == "" {
+			resolved = strings.TrimSpace(defaultModel)
+		}
+		entry := modelcaps.DefaultRegistry().Lookup(resolved)
+		if entry == nil {
+			return provider.ResolvedConfig{}, fmt.Errorf("model %q is not in the mock provider inventory", resolved)
+		}
+		providerID, err := provider.NormalizeProvider(provider.Provider(modelcaps.DetectProvider(entry.ModelID)))
+		if err != nil {
+			return provider.ResolvedConfig{}, err
+		}
+		return provider.ResolvedConfig{Config: provider.Config{
+			Provider: providerID,
+			Model:    entry.ModelID,
+		}}, nil
+	})
 }
 
 func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string) (*engine.QueryEngine, error) {
@@ -805,7 +953,7 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string)
 	}
 
 	ctx := context.Background()
-	chatModel, modelName, fallbackModel, err := a.resolveModelRuntime(ctx, appConfig)
+	chatModel, modelName, fallbackModel, modelResolver, err := a.resolveModelRuntime(ctx, appConfig)
 	if err != nil {
 		return nil, fmt.Errorf("model init: %w", err)
 	}
@@ -841,6 +989,7 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string)
 		EnablePersistentMemory:    !a.config.SimpleTools,
 		Model:                     modelName,
 		FallbackModel:             fallbackModel,
+		ModelResolver:             modelResolver,
 		PermissionMode:            permMode,
 		PermissionRegistry:        a.permissionRegistry,
 		PermissionProjectRoot:     cwd,
@@ -850,9 +999,10 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string)
 		CommandEntrypoint:         commands.EntrypointACP,
 	}
 
-	if !permMode.IsBypassMode() {
-		engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(sessionID)
-	}
+	// Keep the prompt adapter installed even when the initial mode is bypass;
+	// a later typed mode transition must not leave default/plan mode without an
+	// interaction owner.
+	engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(sessionID)
 	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(sessionID)
 
 	return engine.NewQueryEngine(engineCfg), nil
@@ -1113,10 +1263,40 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 		}
 
 	case engine.EventCommandResult:
-		if evt.CommandResult != nil && evt.CommandResult.Output != "" {
+		if evt.CommandResult != nil {
+			if evt.CommandResult.Status == engine.CommandResultSucceeded &&
+				(evt.CommandResult.Action == commands.ActionChangeModel ||
+					evt.CommandResult.Action == commands.ActionSetEffort) {
+				a.mu.Lock()
+				sess := a.sessions[sessionID]
+				a.mu.Unlock()
+				if sess != nil {
+					if err := a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+						SessionId: sessionID,
+						Update: acpsdk.SessionUpdate{ConfigOptionUpdate: &acpsdk.SessionConfigOptionUpdate{
+							ConfigOptions: sessionConfigOptions(ctx, sess.Engine),
+						}},
+					}); err != nil {
+						return err
+					}
+				}
+			}
+			if evt.CommandResult.Output == "" {
+				return nil
+			}
 			return a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
 				SessionId: sessionID,
 				Update:    acpsdk.UpdateAgentMessageText(evt.CommandResult.Output),
+			})
+		}
+
+	case engine.EventPlanStateTransition:
+		if evt.PlanStateTransition != nil {
+			return a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+				SessionId: sessionID,
+				Update: acpsdk.SessionUpdate{CurrentModeUpdate: &acpsdk.SessionCurrentModeUpdate{
+					CurrentModeId: acpsdk.SessionModeId(evt.PlanStateTransition.PermissionMode),
+				}},
 			})
 		}
 
@@ -1295,11 +1475,16 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 		cwd = a.config.CWD
 	}
 
-	// If already active, return success.
+	// If already active, return the same effective controls as NewSession and
+	// ResumeSession instead of making clients infer state from local cache.
 	a.mu.Lock()
-	if _, ok := a.sessions[sessionID]; ok {
+	active, ok := a.sessions[sessionID]
+	if ok {
 		a.mu.Unlock()
-		return acpsdk.LoadSessionResponse{}, nil
+		return acpsdk.LoadSessionResponse{
+			ConfigOptions: sessionConfigOptions(ctx, active.Engine),
+			Modes:         sessionModeState(active.Engine),
+		}, nil
 	}
 	a.mu.Unlock()
 
@@ -1321,7 +1506,10 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 	a.startSessionHookRuntime(sess)
 	a.notifyRestoredSession(ctx, sessionID, eng.PlanState(), resumed.Warnings)
 
-	return acpsdk.LoadSessionResponse{}, nil
+	return acpsdk.LoadSessionResponse{
+		ConfigOptions: sessionConfigOptions(ctx, eng),
+		Modes:         sessionModeState(eng),
+	}, nil
 }
 
 // UnstableDeleteSession deletes a session's transcript from disk and removes
@@ -1382,7 +1570,7 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 	}
 
 	ctx := context.Background()
-	chatModel, modelName, fallbackModel, err := a.resolveModelRuntime(ctx, appConfig)
+	chatModel, modelName, fallbackModel, modelResolver, err := a.resolveModelRuntime(ctx, appConfig)
 	if err != nil {
 		return nil, fmt.Errorf("model init: %w", err)
 	}
@@ -1420,6 +1608,7 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 		EnablePersistentMemory:    !a.config.SimpleTools,
 		Model:                     modelName,
 		FallbackModel:             fallbackModel,
+		ModelResolver:             modelResolver,
 		PermissionMode:            permMode,
 		PermissionRegistry:        a.permissionRegistry,
 		PermissionProjectRoot:     cwd,
@@ -1429,9 +1618,7 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 		CommandEntrypoint:         commands.EntrypointACP,
 	}
 
-	if !permMode.IsBypassMode() {
-		engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(acpsdk.SessionId(sessionID))
-	}
+	engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(acpsdk.SessionId(sessionID))
 	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(acpsdk.SessionId(sessionID))
 
 	return engine.NewQueryEngine(engineCfg), nil
