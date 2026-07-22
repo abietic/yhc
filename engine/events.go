@@ -19,6 +19,11 @@ type QueryEvent struct {
 	// Generic message field for assistant/tool_result/stream events
 	Message *schema.Message
 
+	// TranscriptEntryID is the exact physical-record/message-index identity
+	// attached only after the corresponding message has been durably encoded.
+	// It is projection provenance, not model input or lifecycle authority.
+	TranscriptEntryID string
+
 	// For assistant messages
 	AssistantMessage *schema.Message
 

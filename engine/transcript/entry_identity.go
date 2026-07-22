@@ -95,6 +95,7 @@ type DurableEntry struct {
 
 type trackedMessageIdentity struct {
 	Identity  EntryIdentity
+	Index     int
 	Timestamp time.Time
 	Digest    string
 }
@@ -244,26 +245,58 @@ func (r *Recorder) trackLoadedMessageIdentitiesLocked(entries []recordEntry) {
 
 func (r *Recorder) trackMessageIdentityLocked(entry recordEntry) {
 	if r == nil ||
-		entry.Message == nil ||
 		entry.EntryID == nil ||
 		!isPersistedEntryIdentity(*entry.EntryID) {
 		return
 	}
-	digest, err := transcriptMessageDigest(entry.Kind, entry.Message)
+	if entry.Message != nil {
+		r.trackOneMessageIdentityLocked(entry, entry.Message, 0)
+	}
+	for index, message := range entry.Messages {
+		if message != nil {
+			r.trackOneMessageIdentityLocked(entry, message, index)
+		}
+	}
+}
+
+func (r *Recorder) trackOneMessageIdentityLocked(
+	entry recordEntry,
+	message *schema.Message,
+	index int,
+) {
+	digest, err := transcriptMessageDigest(entry.Kind, message)
 	if err != nil {
 		return
 	}
 	if r.messageIdentities == nil {
 		r.messageIdentities = make(map[*schema.Message][]trackedMessageIdentity)
 	}
-	r.messageIdentities[entry.Message] = append(
-		r.messageIdentities[entry.Message],
+	r.messageIdentities[message] = append(
+		r.messageIdentities[message],
 		trackedMessageIdentity{
 			Identity:  *entry.EntryID,
+			Index:     index,
 			Timestamp: entry.Timestamp,
 			Digest:    digest,
 		},
 	)
+}
+
+// LatestMessageEntryIdentity returns the newest successfully encoded physical
+// transcript identity for the exact in-memory message pointer. It never
+// derives identity from display content and never reports a legacy fallback.
+func (r *Recorder) LatestMessageEntryIdentity(message *schema.Message) (MessageEntryIdentity, bool) {
+	if r == nil || message == nil {
+		return MessageEntryIdentity{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tracked := r.messageIdentities[message]
+	if len(tracked) == 0 {
+		return MessageEntryIdentity{}, false
+	}
+	latest := tracked[len(tracked)-1]
+	return MessageEntryIdentity{Record: latest.Identity, Index: latest.Index}, true
 }
 
 type rewriteMessageCandidate struct {

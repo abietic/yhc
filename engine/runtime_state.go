@@ -101,17 +101,18 @@ type RuntimeToolCallSnapshot struct {
 // RuntimeMessageSnapshot is a bounded in-memory transcript projection. Full
 // message content remains available through the durable transcript recorder.
 type RuntimeMessageSnapshot struct {
-	ID               string
-	TurnID           string
-	Sequence         uint64
-	Role             string
-	Content          string
-	ReasoningContent string
-	ToolCallID       string
-	ToolName         string
-	ToolCalls        []RuntimeToolCallSnapshot
-	Completed        bool
-	Timestamp        time.Time
+	ID                string
+	TranscriptEntryID string
+	TurnID            string
+	Sequence          uint64
+	Role              string
+	Content           string
+	ReasoningContent  string
+	ToolCallID        string
+	ToolName          string
+	ToolCalls         []RuntimeToolCallSnapshot
+	Completed         bool
+	Timestamp         time.Time
 }
 
 // RuntimeToolSnapshot tracks one tool invocation without retaining unbounded
@@ -1403,16 +1404,17 @@ func runtimeMessageForEvent(evt QueryEvent) (*schema.Message, bool) {
 
 func newRuntimeMessageSnapshot(evt QueryEvent, msg *schema.Message, completed bool) RuntimeMessageSnapshot {
 	snapshot := RuntimeMessageSnapshot{
-		ID:               runtimeMessageID(evt, msg),
-		TurnID:           evt.TurnID,
-		Sequence:         evt.Sequence,
-		Role:             string(msg.Role),
-		Content:          truncateRuntimeText(msg.Content, maxRuntimeMessageRunes),
-		ReasoningContent: truncateRuntimeText(msg.ReasoningContent, maxRuntimeReasoningRunes),
-		ToolCallID:       msg.ToolCallID,
-		ToolName:         msg.ToolName,
-		Completed:        completed,
-		Timestamp:        evt.Timestamp,
+		ID:                runtimeMessageID(evt, msg),
+		TranscriptEntryID: evt.TranscriptEntryID,
+		TurnID:            evt.TurnID,
+		Sequence:          evt.Sequence,
+		Role:              string(msg.Role),
+		Content:           truncateRuntimeText(msg.Content, maxRuntimeMessageRunes),
+		ReasoningContent:  truncateRuntimeText(msg.ReasoningContent, maxRuntimeReasoningRunes),
+		ToolCallID:        msg.ToolCallID,
+		ToolName:          msg.ToolName,
+		Completed:         completed,
+		Timestamp:         evt.Timestamp,
 	}
 	for i, call := range msg.ToolCalls {
 		if i >= maxRuntimeMessageToolCalls {
@@ -1447,6 +1449,9 @@ func (s *RuntimeStateStore) reduceLiveAssistantLocked(thread *runtimeThreadState
 	thread.LiveMessage.Content = truncateRuntimeText(thread.LiveMessage.Content+msg.Content, maxRuntimeMessageRunes)
 	thread.LiveMessage.ReasoningContent = truncateRuntimeText(thread.LiveMessage.ReasoningContent+msg.ReasoningContent, maxRuntimeReasoningRunes)
 	thread.LiveMessage.Timestamp = evt.Timestamp
+	if evt.TranscriptEntryID != "" {
+		thread.LiveMessage.TranscriptEntryID = evt.TranscriptEntryID
+	}
 	mergeRuntimeToolCalls(thread.LiveMessage, msg.ToolCalls)
 }
 

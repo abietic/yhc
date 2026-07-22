@@ -68,6 +68,7 @@ type QueryEngine struct {
 	settingsWatcher              *enginecfg.SettingsWatcher
 	appStateTasks                *AppStateTaskStore
 	runtimeState                 *RuntimeStateStore
+	agentTranscriptSelector      *agentTranscriptSelector
 	runtimeMu                    sync.Mutex
 	runtimeSequences             map[string]uint64
 	runtimeStateErr              error
@@ -1073,6 +1074,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 
 		compactBoundaryCheckpointPending := false
 		terminal := queryWithKernel(queryCtx, params, func(evt QueryEvent) {
+			eventTranscriptPersisted := false
 			e.ObserveAppStateEvent(evt)
 			if compactBoundaryCheckpointPending && evt.Type != EventCompactBoundary {
 				checkpointMessages := history.Messages()
@@ -1126,11 +1128,15 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					persistedMessageCount = len(checkpointMessages)
 					transcriptNeedsCheckpoint = false
 					transcriptPersistenceErr = nil
+					eventTranscriptPersisted = true
 					_ = e.persistSessionCheckpointMessages("running", checkpointMessages)
 				} else {
 					transcriptNeedsCheckpoint = true
 					transcriptPersistenceErr = err
 				}
+			}
+			if eventTranscriptPersisted {
+				e.attachTranscriptEntryIdentity(&evt)
 			}
 			emitter.Emit(evt)
 		}, turnKernel)
@@ -1375,6 +1381,25 @@ func (e *QueryEngine) recordTranscriptMessages(messages []*schema.Message) error
 	}
 	e.settleRuntimeItemsFromMessages(messages)
 	return nil
+}
+
+func (e *QueryEngine) attachTranscriptEntryIdentity(evt *QueryEvent) {
+	if e == nil || evt == nil {
+		return
+	}
+	message, _ := runtimeMessageForEvent(*evt)
+	if message == nil {
+		return
+	}
+	e.mu.Lock()
+	recorder := e.transcript
+	e.mu.Unlock()
+	if recorder == nil {
+		return
+	}
+	if identity, ok := recorder.LatestMessageEntryIdentity(message); ok {
+		evt.TranscriptEntryID = identity.Key()
+	}
 }
 
 func (e *QueryEngine) settleRuntimeItemsFromMessages(messages []*schema.Message) {
