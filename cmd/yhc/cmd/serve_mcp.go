@@ -9,11 +9,14 @@ import (
 	mcpserver "github.com/abietic/yhc/server/mcp"
 )
 
-var serveMCPCmd = &cobra.Command{
-	Use:   "mcp",
-	Short: "Start MCP server (stdio)",
-	Long:  "Start eino-agent as an MCP server over stdio, exposing built-in tools to MCP clients.",
-	RunE:  runServeMCP,
+func newServeMCPCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "mcp",
+		Short: "Start MCP server (stdio)",
+		Long:  "Start eino-agent as an MCP server over stdio, exposing built-in tools to MCP clients.",
+		Args:  noArgs,
+		RunE:  runServeMCP,
+	}
 }
 
 func runServeMCP(cmd *cobra.Command, args []string) error {

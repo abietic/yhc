@@ -9,6 +9,7 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/abietic/yhc/internal/buildinfo"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -23,16 +24,12 @@ type MCPToolHook interface {
 type DefaultMCPToolHook struct{}
 
 func (h DefaultMCPToolHook) PreToolCall(_ context.Context, toolName, arguments string) {
-	argPreview := arguments
-	if len(argPreview) > 200 {
-		argPreview = argPreview[:200] + "..."
-	}
-	log.Printf("[mcp] pre-tool: %s args=%s", toolName, argPreview)
+	log.Printf("[mcp] pre-tool: %s argument_bytes=%d", toolName, len(arguments))
 }
 
 func (h DefaultMCPToolHook) PostToolCall(_ context.Context, toolName string, resultLen int, duration time.Duration, err error) {
 	if err != nil {
-		log.Printf("[mcp] post-tool: %s error=%v duration=%v", toolName, err, duration)
+		log.Printf("[mcp] post-tool: %s outcome=error duration=%v", toolName, duration)
 	} else {
 		log.Printf("[mcp] post-tool: %s result_len=%d duration=%v", toolName, resultLen, duration)
 	}
@@ -78,7 +75,7 @@ func Serve(ctx context.Context, cfg Config) error {
 
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "eino-agent",
-		Version: "1.0.0",
+		Version: buildinfo.Current().Version,
 	}, nil)
 
 	// Register each non-hidden tool from the registry.

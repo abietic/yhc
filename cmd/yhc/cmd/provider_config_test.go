@@ -8,21 +8,12 @@ import (
 )
 
 func TestResolveProviderInputPreservesSourceLayers(t *testing.T) {
-	previousProvider := providerFlag
-	previousModel := modelFlag
-	previousAPIKey := apiKeyFlag
-	previousBaseURL := baseURLFlag
-	t.Cleanup(func() {
-		providerFlag = previousProvider
-		modelFlag = previousModel
-		apiKeyFlag = previousAPIKey
-		baseURLFlag = previousBaseURL
-	})
-
-	providerFlag = "openai"
-	modelFlag = "gpt-4o"
-	apiKeyFlag = "flag-key"
-	baseURLFlag = "https://flag.example/v1"
+	flags := runtimeFlags{
+		provider: "openai",
+		model:    "gpt-4o",
+		apiKey:   "flag-key",
+		baseURL:  "https://flag.example/v1",
+	}
 	input := resolveProviderInput(&config.Config{
 		Provider:   "anthropic",
 		Model:      "claude-sonnet-4-6",
@@ -30,7 +21,7 @@ func TestResolveProviderInputPreservesSourceLayers(t *testing.T) {
 		ModelAliases: map[string]string{
 			"fast": "openai:gpt-4o-mini",
 		},
-	})
+	}, flags)
 	input.Getenv = func(name string) string {
 		values := map[string]string{"PROV": "deepseek", "PROV_API_KEY": "env-key"}
 		return values[name]
@@ -53,21 +44,19 @@ func TestResolveProviderInputPreservesSourceLayers(t *testing.T) {
 }
 
 func TestResolveFallbackModelPriority(t *testing.T) {
-	previous := fallbackModelFlag
-	t.Cleanup(func() { fallbackModelFlag = previous })
 	appConfig := &config.Config{FallbackModel: "config-fallback"}
+	flags := runtimeFlags{fallbackModel: "flag-fallback"}
 
 	t.Setenv("PROV_FALLBACK_MODEL", "env-fallback")
-	fallbackModelFlag = "flag-fallback"
-	if got := resolveFallbackModel(appConfig); got != "flag-fallback" {
+	if got := resolveFallbackModel(appConfig, flags); got != "flag-fallback" {
 		t.Fatalf("flag fallback = %q", got)
 	}
-	fallbackModelFlag = ""
-	if got := resolveFallbackModel(appConfig); got != "env-fallback" {
+	flags.fallbackModel = ""
+	if got := resolveFallbackModel(appConfig, flags); got != "env-fallback" {
 		t.Fatalf("environment fallback = %q", got)
 	}
 	t.Setenv("PROV_FALLBACK_MODEL", "")
-	if got := resolveFallbackModel(appConfig); got != "config-fallback" {
+	if got := resolveFallbackModel(appConfig, flags); got != "config-fallback" {
 		t.Fatalf("config fallback = %q", got)
 	}
 }

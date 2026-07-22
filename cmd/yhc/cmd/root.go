@@ -12,6 +12,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
@@ -26,103 +27,154 @@ import (
 	"github.com/abietic/yhc/tools"
 )
 
-var (
-	providerFlag       string
-	modelFlag          string
-	apiKeyFlag         string
-	baseURLFlag        string
-	fallbackModelFlag  string
-	providerPreflight  bool
-	yoloFlag           bool
-	permissionModeFlag string
-	maxTurnsFlag       int
-	maxTurnsFlagSet    bool
-	toolsFlag          []string
-	toolsFlagSet       bool
-	printFlag          bool
-	plainFlag          bool
-	mouseFlag          bool
-	resumeFlag         string
-)
-
-var rootCmd = &cobra.Command{
-	Use:   "eino-agent [prompt]",
-	Short: "Eino Agent — AI coding assistant",
-	Long:  "An AI coding assistant with access to tools. Starts an interactive TUI by default, use -p for headless mode.",
-	Args:  cobra.MaximumNArgs(1),
-	PersistentPreRun: func(cmd *cobra.Command, args []string) {
-		maxTurnsFlagSet = cmd.Flags().Changed("max-turns")
-		toolsFlagSet = cmd.Flags().Changed("tools")
-	},
-	RunE: runRoot,
+type runtimeFlags struct {
+	provider       string
+	model          string
+	apiKey         string
+	baseURL        string
+	fallbackModel  string
+	preflight      bool
+	yolo           bool
+	permissionMode string
+	maxTurns       int
+	maxTurnsSet    bool
+	tools          []string
+	toolsSet       bool
 }
 
-var resumeCmd = &cobra.Command{
-	Use:   "resume <session-id>",
-	Short: "Resume a previous session",
-	Args:  cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		resumeFlag = args[0]
-		return runTUI(cmd.Context())
-	},
+type rootOptions struct {
+	runtime      runtimeFlags
+	print        bool
+	plain        bool
+	mouse        bool
+	resume       string
+	outputFormat string
 }
 
-func init() {
-	// Persistent flags (inherited by subcommands like "serve acp")
-	rootCmd.PersistentFlags().StringVar(&providerFlag, "provider", "", "Model provider (anthropic/claude, openai, google/gemini, deepseek, qwen, ark)")
-	rootCmd.PersistentFlags().StringVar(&modelFlag, "model", "", "Model name")
-	rootCmd.PersistentFlags().StringVar(&apiKeyFlag, "api-key", "", "API key")
-	rootCmd.PersistentFlags().StringVar(&baseURLFlag, "base-url", "", "Model provider base URL")
-	rootCmd.PersistentFlags().StringVar(&fallbackModelFlag, "fallback-model", "", "Fallback model used after bounded overload retries")
-	rootCmd.PersistentFlags().BoolVar(&providerPreflight, "provider-preflight", false, "Check provider connectivity and credentials during startup")
-	rootCmd.PersistentFlags().BoolVarP(&yoloFlag, "yolo", "y", false, "Bypass all permission checks")
-	rootCmd.PersistentFlags().StringVar(&permissionModeFlag, "permission-mode", "", "Permission mode (default, plan, acceptEdits, bypassPermissions)")
-	rootCmd.PersistentFlags().IntVar(&maxTurnsFlag, "max-turns", 0, "Max conversation turns (0 = unlimited)")
-	rootCmd.PersistentFlags().StringSliceVar(&toolsFlag, "tools", nil, "Available built-in tools: empty disables all, default enables all, or provide a comma-separated list")
+func newRootCommand() *cobra.Command {
+	options := &rootOptions{mouse: true, outputFormat: string(outputFormatText)}
+	root := &cobra.Command{
+		Use:           "eino-agent [prompt]",
+		Short:         "Eino Agent — AI coding assistant",
+		Long:          "An AI coding assistant with access to tools. Starts an interactive TUI by default; use exec or -p for non-interactive execution.",
+		Args:          maximumNArgs(1),
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runRoot(cmd, args, options)
+		},
+	}
+	bindRuntimeFlags(root.Flags(), &options.runtime)
+	root.Flags().BoolVarP(&options.print, "print", "p", false, "Compatibility headless mode; prefer the exec subcommand")
+	root.Flags().BoolVar(&options.plain, "plain", false, "Plain text REPL (no TUI)")
+	root.Flags().BoolVar(&options.mouse, "mouse", true, "Enable mouse tracking for scroll (use Shift+drag for text selection, EINO_AGENT_DISABLE_MOUSE=1 to disable)")
+	root.Flags().StringVar(&options.resume, "resume", "", "Resume a previous session by ID")
+	root.Flags().StringVar(&options.outputFormat, "output-format", string(outputFormatText), "Headless output format (text or json)")
 
-	// Root-only flags
-	rootCmd.Flags().BoolVarP(&printFlag, "print", "p", false, "Headless mode: process prompt and exit")
-	rootCmd.Flags().BoolVar(&plainFlag, "plain", false, "Plain text REPL (no TUI)")
-	rootCmd.PersistentFlags().BoolVar(&mouseFlag, "mouse", true, "Enable mouse tracking for scroll (use Shift+drag for text selection, EINO_AGENT_DISABLE_MOUSE=1 to disable)")
-	rootCmd.Flags().StringVar(&resumeFlag, "resume", "", "Resume a previous session by ID")
+	root.AddCommand(
+		newExecCommand(),
+		newServeCommand(),
+		newResumeCommand(),
+		newVersionCommand(),
+		newCompletionCommand(root),
+	)
+	installFlagErrorHandlers(root)
+	return root
+}
 
-	rootCmd.AddCommand(serveCmd)
-	rootCmd.AddCommand(resumeCmd)
+func newResumeCommand() *cobra.Command {
+	flags := &runtimeFlags{}
+	mouse := true
+	command := &cobra.Command{
+		Use:   "resume <session-id>",
+		Short: "Resume a previous session in the TUI",
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			flags.captureExplicit(cmd)
+			return runTUI(cmd.Context(), *flags, mouse, args[0])
+		},
+	}
+	bindRuntimeFlags(command.Flags(), flags)
+	command.Flags().BoolVar(&mouse, "mouse", true, "Enable mouse tracking for scroll")
+	return command
+}
+
+func bindRuntimeFlags(flags *pflag.FlagSet, values *runtimeFlags) {
+	flags.StringVar(&values.provider, "provider", "", "Model provider (anthropic/claude, openai, google/gemini, deepseek, qwen, ark)")
+	flags.StringVar(&values.model, "model", "", "Model name")
+	flags.StringVar(&values.apiKey, "api-key", "", "API key")
+	flags.StringVar(&values.baseURL, "base-url", "", "Model provider base URL")
+	flags.StringVar(&values.fallbackModel, "fallback-model", "", "Fallback model used after bounded overload retries")
+	flags.BoolVar(&values.preflight, "provider-preflight", false, "Check provider connectivity and credentials during startup")
+	flags.BoolVarP(&values.yolo, "yolo", "y", false, "Bypass all permission checks")
+	flags.StringVar(&values.permissionMode, "permission-mode", "", "Permission mode (default, plan, acceptEdits, bypassPermissions)")
+	flags.IntVar(&values.maxTurns, "max-turns", 0, "Max conversation turns (0 = unlimited)")
+	flags.StringSliceVar(&values.tools, "tools", nil, "Available built-in tools: empty disables all, default enables all, or provide a comma-separated list")
+}
+
+func (flags *runtimeFlags) captureExplicit(cmd *cobra.Command) {
+	flags.maxTurnsSet = cmd.Flags().Changed("max-turns")
+	flags.toolsSet = cmd.Flags().Changed("tools")
 }
 
 // Execute runs the root command.
 func Execute() error {
-	return rootCmd.Execute()
+	return ExecuteContext(context.Background())
 }
 
-func runRoot(cmd *cobra.Command, args []string) error {
-	ctx := cmd.Context()
+// ExecuteContext constructs a fresh command tree and runs it with ctx.
+func ExecuteContext(ctx context.Context) error {
+	return newRootCommand().ExecuteContext(ctx)
+}
 
-	if printFlag {
+func runRoot(cmd *cobra.Command, args []string, options *rootOptions) error {
+	ctx := cmd.Context()
+	options.runtime.captureExplicit(cmd)
+
+	if options.print && options.plain {
+		return usageErrorf("--print and --plain cannot be used together")
+	}
+	if len(args) > 0 && !options.print {
+		return usageErrorf("a positional prompt requires --print or the exec subcommand")
+	}
+	if options.print {
 		prompt := ""
 		if len(args) > 0 {
 			prompt = args[0]
 		}
-		return runHeadless(ctx, prompt)
+		return runHeadless(ctx, prompt, headlessOptions{
+			Runtime:      options.runtime,
+			Resume:       options.resume,
+			OutputFormat: options.outputFormat,
+			Stdin:        cmd.InOrStdin(),
+			Stdout:       cmd.OutOrStdout(),
+			Stderr:       cmd.ErrOrStderr(),
+		})
 	}
-	if plainFlag {
-		return runPlainREPL(ctx)
+	if options.plain {
+		if options.outputFormat != string(outputFormatText) {
+			return usageErrorf("--output-format is available only with --print or exec")
+		}
+		return runPlainREPL(ctx, options.runtime, options.resume)
 	}
-	return runTUI(ctx)
+	if options.outputFormat != string(outputFormatText) {
+		return usageErrorf("--output-format is available only with --print or exec")
+	}
+	return runTUI(ctx, options.runtime, options.mouse, options.resume)
 }
 
-func runTUI(ctx context.Context) error {
+func runTUI(ctx context.Context, flags runtimeFlags, mouse bool, resumeID string) error {
 	// Save terminal state for panic recovery
 	termState := tui.SaveTerminalState()
 	defer tui.PanicRecovery(termState)
 
-	engineCfg, provCfg, appCfg, err := buildEngineConfig(ctx)
+	engineCfg, provCfg, appCfg, err := buildEngineConfig(ctx, flags, os.Stderr)
 	if err != nil {
 		return err
 	}
 	engineCfg.EnableLongSessionServices = true
 	engineCfg.CommandEntrypoint = commands.EntrypointTUI
-	terminalCaps := terminalcap.Current(mouseFlag)
+	terminalCaps := terminalcap.Current(mouse)
 	focusState := terminalcap.NewFocusState(terminalCaps.FocusReporting)
 	if engineCfg.NotifyManager != nil {
 		engineCfg.NotifyManager.SetExternalPolicy(focusState.ExternalNotificationsAllowed)
@@ -144,7 +196,7 @@ func runTUI(ctx context.Context) error {
 	defer eng.Close()
 	defer printResumeHint(os.Stderr, eng)
 
-	if err := resumeConfiguredSession(ctx, eng); err != nil {
+	if err := resumeConfiguredSession(ctx, eng, resumeID, os.Stderr); err != nil {
 		return err
 	}
 
@@ -163,12 +215,17 @@ func runTUI(ctx context.Context) error {
 
 	options := append(
 		tuiProgramOptions(terminalCaps),
+		tea.WithContext(ctx),
 		tea.WithOutput(terminalOutput),
 	)
 	p := tea.NewProgram(app, options...)
 	app.SetProgram(p)
 
-	return runTUIProgram(p, terminalOutput, termState.Restore)
+	err = runTUIProgram(p, terminalOutput, termState.Restore)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 // tuiProgramOptions configures terminal ownership from one capability snapshot.
@@ -227,8 +284,8 @@ func envFlagEnabled(name string) bool {
 	}
 }
 
-func runPlainREPL(ctx context.Context) error {
-	engineCfg, provCfg, _, err := buildEngineConfig(ctx)
+func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) error {
+	engineCfg, provCfg, _, err := buildEngineConfig(ctx, flags, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -241,7 +298,7 @@ func runPlainREPL(ctx context.Context) error {
 	eng := engine.NewQueryEngine(engineCfg)
 	defer eng.Close()
 	defer printResumeHint(os.Stderr, eng)
-	if err := resumeConfiguredSession(ctx, eng); err != nil {
+	if err := resumeConfiguredSession(ctx, eng, resumeID, os.Stderr); err != nil {
 		return err
 	}
 
@@ -252,11 +309,14 @@ func runPlainREPL(ctx context.Context) error {
 
 	for {
 		fmt.Print("> ")
-		line, readErr := stdinReader.ReadString('\n')
-		if readErr != nil && readErr != io.EOF {
+		line, readErr := readLineContext(ctx, stdinReader)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
+				return readErr
+			}
 			return fmt.Errorf("read plain REPL input: %w", readErr)
 		}
-		if len(line) == 0 && readErr == io.EOF {
+		if len(line) == 0 && errors.Is(readErr, io.EOF) {
 			break
 		}
 		input := strings.TrimSpace(line)
@@ -410,7 +470,7 @@ func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.Pe
 			return plainPermissionContextResult(ctx)
 		}
 		if request.PlanApproval != nil {
-			return readPlainPlanApproval(reader, writer, request.PlanApproval)
+			return readPlainPlanApproval(ctx, reader, writer, request.PlanApproval)
 		}
 
 		desc := request.ToolName
@@ -418,8 +478,11 @@ func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.Pe
 			desc += ": " + command
 		}
 		fmt.Fprintf(writer, "Allow %s? [y] once / [s] session / [a] always / [n] deny: ", desc)
-		line, err := reader.ReadString('\n')
-		if err != nil && err != io.EOF {
+		line, err := readLineContext(ctx, reader)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return plainPermissionContextResult(ctx)
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
 			return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: err.Error()}
 		}
 
@@ -437,6 +500,7 @@ func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.Pe
 }
 
 func readPlainPlanApproval(
+	ctx context.Context,
 	reader *bufio.Reader,
 	writer io.Writer,
 	request *engine.PlanApprovalRequest,
@@ -447,8 +511,17 @@ func readPlainPlanApproval(
 		request.PlanRevision,
 		request.PlanFileIdentity,
 	)
-	line, err := reader.ReadString('\n')
-	if err != nil && err != io.EOF {
+	line, err := readLineContext(ctx, reader)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		result := plainPermissionContextResult(ctx)
+		result.PlanApproval = &engine.PlanApprovalDecision{
+			RequestID:    request.RequestID,
+			PlanRevision: request.PlanRevision,
+			TargetMode:   permission.ModePlan,
+		}
+		return result
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
 		return engine.PermissionInteractionResult{
 			Decision: engine.PermissionDeny,
 			Message:  err.Error(),
@@ -493,6 +566,28 @@ func readPlainPlanApproval(
 	return result
 }
 
+type readStringResult struct {
+	value string
+	err   error
+}
+
+func readLineContext(ctx context.Context, reader *bufio.Reader) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	result := make(chan readStringResult, 1)
+	go func() {
+		value, err := reader.ReadString('\n')
+		result <- readStringResult{value: value, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case outcome := <-result:
+		return outcome.value, outcome.err
+	}
+}
+
 func plainPermissionContextResult(ctx context.Context) engine.PermissionInteractionResult {
 	if ctx != nil && ctx.Err() == context.DeadlineExceeded {
 		return engine.PermissionInteractionResult{
@@ -534,13 +629,13 @@ func plainREPLHandleAction(result *commands.CommandResult) string {
 
 // --- Helpers ---
 
-func resolveProviderInput(appConfig *config.Config) provider.ResolveInput {
+func resolveProviderInput(appConfig *config.Config, flags runtimeFlags) provider.ResolveInput {
 	input := provider.ResolveInput{
 		Explicit: provider.Config{
-			Provider: provider.Provider(providerFlag),
-			Model:    modelFlag,
-			APIKey:   apiKeyFlag,
-			BaseURL:  baseURLFlag,
+			Provider: provider.Provider(flags.provider),
+			Model:    flags.model,
+			APIKey:   flags.apiKey,
+			BaseURL:  flags.baseURL,
 		},
 	}
 	if appConfig != nil {
@@ -554,8 +649,8 @@ func resolveProviderInput(appConfig *config.Config) provider.ResolveInput {
 	return input
 }
 
-func resolveFallbackModel(appConfig *config.Config) string {
-	if value := strings.TrimSpace(fallbackModelFlag); value != "" {
+func resolveFallbackModel(appConfig *config.Config, flags runtimeFlags) string {
+	if value := strings.TrimSpace(flags.fallbackModel); value != "" {
 		return value
 	}
 	if value := strings.TrimSpace(os.Getenv("PROV_FALLBACK_MODEL")); value != "" {
@@ -567,12 +662,12 @@ func resolveFallbackModel(appConfig *config.Config) string {
 	return ""
 }
 
-func resolvePermissionMode(appConfig *config.Config) permission.Mode {
-	if yoloFlag {
+func resolvePermissionMode(appConfig *config.Config, flags runtimeFlags) permission.Mode {
+	if flags.yolo {
 		return permission.ModeBypassPermissions
 	}
-	if permissionModeFlag != "" {
-		return permission.Mode(permissionModeFlag)
+	if flags.permissionMode != "" {
+		return permission.Mode(flags.permissionMode)
 	}
 	if appConfig != nil && appConfig.PermissionMode != "" {
 		return permission.Mode(appConfig.PermissionMode)
@@ -580,9 +675,9 @@ func resolvePermissionMode(appConfig *config.Config) permission.Mode {
 	return permission.ModeDefault
 }
 
-func resolveMaxTurns(appConfig *config.Config) int {
-	if maxTurnsFlag != 0 || maxTurnsFlagSet {
-		return maxTurnsFlag
+func resolveMaxTurns(appConfig *config.Config, flags runtimeFlags) int {
+	if flags.maxTurns != 0 || flags.maxTurnsSet {
+		return flags.maxTurns
 	}
 	if value := os.Getenv("CLAUDE_MAX_TURNS"); value != "" {
 		maxTurns, err := strconv.Atoi(value)
@@ -597,32 +692,36 @@ func resolveMaxTurns(appConfig *config.Config) int {
 	return 0
 }
 
-func buildEngineConfig(ctx context.Context) (engine.QueryEngineConfig, provider.ResolvedConfig, *config.Config, error) {
+func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer) (engine.QueryEngineConfig, provider.ResolvedConfig, *config.Config, error) {
 	cwd := mustCwd()
+	if stderr == nil {
+		stderr = io.Discard
+	}
 
 	appConfig, err := config.LoadEffectiveConfig(cwd)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to load config: %v\n", err)
+		fmt.Fprintf(stderr, "Warning: failed to load config: %v\n", err)
 		appConfig = config.DefaultConfig()
 	}
-	maxTurns := resolveMaxTurns(appConfig)
+	maxTurns := resolveMaxTurns(appConfig, flags)
 	if maxTurns < 0 {
 		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, appConfig, fmt.Errorf("max turns must be zero (unlimited) or positive")
 	}
 
 	runtime, err := provider.NewRuntime(ctx, provider.RuntimeOptions{
-		Resolution: resolveProviderInput(appConfig),
-		Preflight:  providerPreflight || envFlagEnabled("EINO_AGENT_PROVIDER_PREFLIGHT"),
+		Resolution: resolveProviderInput(appConfig, flags),
+		Preflight:  flags.preflight || envFlagEnabled("EINO_AGENT_PROVIDER_PREFLIGHT"),
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Model init error: %v\n", err)
-		fmt.Fprintf(os.Stderr, "\nSupported providers: anthropic/claude, openai, google/gemini, deepseek, qwen, ark\n")
-		fmt.Fprintf(os.Stderr, "Set provider-specific variables or PROV, PROV_API_KEY, PROV_MODEL; flags have highest priority\n")
-		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, appConfig, err
+		safeErr := redactSensitiveText(err.Error(), flags.apiKey)
+		fmt.Fprintf(stderr, "Model init error: %s\n", safeErr)
+		fmt.Fprintln(stderr, "\nSupported providers: anthropic/claude, openai, google/gemini, deepseek, qwen, ark")
+		fmt.Fprintln(stderr, "Set provider-specific variables or PROV, PROV_API_KEY, PROV_MODEL; flags have highest priority")
+		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, appConfig, errors.New(safeErr)
 	}
 	provCfg := runtime.Main
 	chatModel := runtime.ChatModel
-	fallbackModel := resolveFallbackModel(appConfig)
+	fallbackModel := resolveFallbackModel(appConfig, flags)
 	if fallbackModel != "" {
 		fallbackConfig, prepareErr := runtime.PrepareModel(ctx, fallbackModel)
 		if prepareErr != nil {
@@ -636,12 +735,12 @@ func buildEngineConfig(ctx context.Context) (engine.QueryEngineConfig, provider.
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
 	var toolSelection *tools.ToolSelection
-	if toolsFlagSet {
-		parsed := tools.ParseToolSelection(toolsFlag)
+	if flags.toolsSet {
+		parsed := tools.ParseToolSelection(flags.tools)
 		toolSelection = &parsed
 	}
 
-	permMode := resolvePermissionMode(appConfig)
+	permMode := resolvePermissionMode(appConfig, flags)
 
 	systemPrompt := "You are a helpful AI assistant with access to tools. Use the available tools to accomplish tasks. When a tool would help answer a question or complete a task, call it directly rather than describing what you would do."
 	if appConfig.CustomSystemPrompt != "" {
@@ -678,15 +777,17 @@ func buildEngineConfig(ctx context.Context) (engine.QueryEngineConfig, provider.
 	return engineCfg, provCfg, appConfig, nil
 }
 
-func resumeConfiguredSession(ctx context.Context, eng *engine.QueryEngine) error {
-	if resumeFlag == "" {
+func resumeConfiguredSession(ctx context.Context, eng *engine.QueryEngine, resumeID string, stderr io.Writer) error {
+	if resumeID == "" {
 		return nil
 	}
-	resumed, err := eng.ResumeSession(ctx, resumeFlag)
+	resumed, err := eng.ResumeSession(ctx, resumeID)
 	if err != nil {
-		return fmt.Errorf("resume session %s: %w", resumeFlag, err)
+		return fmt.Errorf("resume session %s: %w", resumeID, err)
 	}
-	fmt.Fprintf(os.Stderr, "Resumed session %s (%d messages)\n", resumed.SessionID, len(resumed.Messages))
+	if stderr != nil {
+		fmt.Fprintf(stderr, "Resumed session %s (%d messages)\n", resumed.SessionID, len(resumed.Messages))
+	}
 	return nil
 }
 

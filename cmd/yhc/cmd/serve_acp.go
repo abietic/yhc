@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -11,37 +12,46 @@ import (
 	acpserver "github.com/abietic/yhc/server/acp"
 )
 
-var serveACPCmd = &cobra.Command{
-	Use:   "acp",
-	Short: "Start ACP server (stdio)",
-	Long:  "Start eino-agent as an ACP (Agent Client Protocol) server over stdio for IDE integration.",
-	RunE:  runServeACP,
+func newServeACPCommand() *cobra.Command {
+	flags := &runtimeFlags{}
+	command := &cobra.Command{
+		Use:   "acp",
+		Short: "Start ACP server (stdio)",
+		Long:  "Start eino-agent as an ACP (Agent Client Protocol) server over stdio for IDE integration.",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			flags.captureExplicit(cmd)
+			return runServeACP(cmd, *flags)
+		},
+	}
+	bindRuntimeFlags(command.Flags(), flags)
+	return command
 }
 
-func runServeACP(cmd *cobra.Command, args []string) error {
+func runServeACP(cmd *cobra.Command, flags runtimeFlags) error {
 	cwd := mustCwd()
 	appConfig, err := config.LoadEffectiveConfig(cwd)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	maxTurns := resolveMaxTurns(appConfig)
+	maxTurns := resolveMaxTurns(appConfig, flags)
 	if maxTurns < 0 {
 		return fmt.Errorf("max turns must be zero (unlimited) or positive")
 	}
 
 	agent, err := acpserver.NewAgent(acpserver.Config{
-		ProviderFlag:       providerFlag,
-		ModelFlag:          modelFlag,
-		APIKeyFlag:         apiKeyFlag,
-		BaseURLFlag:        baseURLFlag,
-		FallbackModelFlag:  fallbackModelFlag,
-		ProviderPreflight:  providerPreflight || envFlagEnabled("EINO_AGENT_PROVIDER_PREFLIGHT"),
-		PermissionModeFlag: permissionModeFlag,
-		YoloMode:           yoloFlag,
+		ProviderFlag:       flags.provider,
+		ModelFlag:          flags.model,
+		APIKeyFlag:         flags.apiKey,
+		BaseURLFlag:        flags.baseURL,
+		FallbackModelFlag:  flags.fallbackModel,
+		ProviderPreflight:  flags.preflight || envFlagEnabled("EINO_AGENT_PROVIDER_PREFLIGHT"),
+		PermissionModeFlag: flags.permissionMode,
+		YoloMode:           flags.yolo,
 		MaxTurns:           maxTurns,
 		CWD:                cwd,
-		ToolsFlag:          append([]string(nil), toolsFlag...),
-		ToolsFlagSet:       toolsFlagSet,
+		ToolsFlag:          append([]string(nil), flags.tools...),
+		ToolsFlagSet:       flags.toolsSet,
 		SimpleTools:        envFlagEnabled("EINO_AGENT_SIMPLE"),
 	})
 	if err != nil {
@@ -53,6 +63,14 @@ func runServeACP(cmd *cobra.Command, args []string) error {
 	agent.SetConnection(conn)
 
 	fmt.Fprintf(os.Stderr, "eino-agent ACP server started (stdio)\n")
-	<-conn.Done()
-	return nil
+	return waitForServeDone(cmd.Context(), conn.Done())
+}
+
+func waitForServeDone(ctx context.Context, done <-chan struct{}) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return nil
+	}
 }

@@ -1,9 +1,12 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +17,37 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 )
+
+func TestDefaultMCPToolHookLogsMetadataWithoutPayloads(t *testing.T) {
+	var output bytes.Buffer
+	previousWriter := log.Writer()
+	previousFlags := log.Flags()
+	previousPrefix := log.Prefix()
+	log.SetOutput(&output)
+	log.SetFlags(0)
+	log.SetPrefix("")
+	t.Cleanup(func() {
+		log.SetOutput(previousWriter)
+		log.SetFlags(previousFlags)
+		log.SetPrefix(previousPrefix)
+	})
+
+	hook := DefaultMCPToolHook{}
+	hook.PreToolCall(context.Background(), "Bash", `{"api_key":"sk-secret","command":"cat private"}`)
+	hook.PostToolCall(context.Background(), "Bash", 42, time.Second, errors.New("secret result"))
+
+	logs := output.String()
+	for _, forbidden := range []string{"sk-secret", "cat private", "secret result"} {
+		if strings.Contains(logs, forbidden) {
+			t.Fatalf("default hook leaked %q: %q", forbidden, logs)
+		}
+	}
+	for _, required := range []string{"pre-tool: Bash argument_bytes=", "post-tool: Bash outcome=error"} {
+		if !strings.Contains(logs, required) {
+			t.Fatalf("default hook logs missing %q: %q", required, logs)
+		}
+	}
+}
 
 // =============================================================================
 // executeTool Tests
