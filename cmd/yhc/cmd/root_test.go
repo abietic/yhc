@@ -260,10 +260,12 @@ func TestPlainCommandRunsThroughEngine(t *testing.T) {
 		{input: "/effort high", want: true},
 		{input: "/add-dir /tmp", want: true},
 		{input: "/fork branch-name", want: true},
-		{input: "/rename session-name", want: true},
+		{input: "/sessions rename current session-name", want: true},
 		{input: "/sessions list", want: true},
 		{input: "/help", want: false},
-		{input: "/export", want: true},
+		{input: "/history", want: false},
+		{input: "/rename session-name", want: false},
+		{input: "/export", want: false},
 		{input: "/unknown", want: false},
 	}
 	for _, test := range tests {

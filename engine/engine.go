@@ -110,6 +110,7 @@ type QueryEngine struct {
 	asyncHookWG                  sync.WaitGroup
 	asyncHookClosed              bool
 	asyncHookSubscribed          bool
+	administrationOnly           bool
 	closeOnce                    sync.Once
 }
 
@@ -184,6 +185,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 
 type queryEngineConstructionOptions struct {
 	foregroundChild bool
+	administration  bool
 }
 
 func newForegroundChildQueryEngine(config QueryEngineConfig) *QueryEngine {
@@ -278,7 +280,11 @@ func newQueryEngineWithOptions(
 	mcpManager := config.MCPManager
 	ownsMCPManager := mcpManager == nil
 	if mcpManager == nil {
-		mcpManager, _ = tools.InitMCPManager(context.Background(), config.CWD, config.ToolRegistry)
+		if construction.administration {
+			mcpManager = tools.NewMCPToolManager()
+		} else {
+			mcpManager, _ = tools.InitMCPManager(context.Background(), config.CWD, config.ToolRegistry)
+		}
 	}
 	if mcpManager == nil {
 		mcpManager = tools.NewMCPToolManager()
@@ -325,22 +331,25 @@ func newQueryEngineWithOptions(
 				"session project Graph query kernel selection is not initialized",
 			),
 		},
-		asyncHookEvents: make(chan QueryEvent, 64),
-		asyncHookDone:   make(chan struct{}),
+		asyncHookEvents:    make(chan QueryEvent, 64),
+		asyncHookDone:      make(chan struct{}),
+		administrationOnly: construction.administration,
 	}
 	eng.sessionService = &SessionService{engine: eng}
 	eng.worktreeLifecycle = eng.newWorktreeLifecycleService(
 		config.MemoryProjectRoot,
 	)
-	eng.worktreeRecoveryWarnings = eng.restoreWorktreeRecoveryMetadata(
-		context.Background(),
-	)
+	if !construction.administration {
+		eng.worktreeRecoveryWarnings = eng.restoreWorktreeRecoveryMetadata(
+			context.Background(),
+		)
+	}
 	eng.permissionCoordinator, eng.permissionProjectIdentity = permissionRegistry.acquire(
 		config.PermissionProjectRoot,
 		eng.permissionEngineID,
 	)
 	config.HookExecutor.SetAsyncShellCompletionHandler(eng.handleAsyncShellHookCompletion)
-	if eng.skillRegistry == nil {
+	if eng.skillRegistry == nil && !construction.administration {
 		eng.skillRegistry, _ = skills.LoadDefaultSkills(config.CWD)
 	}
 	if eng.skillRegistry != nil && eng.toolRegistry != nil {
@@ -358,16 +367,18 @@ func newQueryEngineWithOptions(
 			clock(),
 		)
 	}
-	eng.reloadPermissionRules()
-	// Load persisted approvals from disk.
-	if loadApprovalTracker {
-		approvalsPath := filepath.Join(config.PermissionProjectRoot, ".eino-agent", "approvals.json")
-		_ = eng.approvalTracker.LoadFrom(approvalsPath)
+	if !construction.administration {
+		eng.reloadPermissionRules()
+		// Load persisted approvals from disk.
+		if loadApprovalTracker {
+			approvalsPath := filepath.Join(config.PermissionProjectRoot, ".eino-agent", "approvals.json")
+			_ = eng.approvalTracker.LoadFrom(approvalsPath)
+		}
 	}
 	eng.wrappedCanUseTool = eng.wrapCanUseTool(config.CanUseTool)
 
 	// Load and register shell hooks from .claude/hooks.json (or .eino-agent/hooks.json).
-	if config.HookExecutor != nil {
+	if config.HookExecutor != nil && !construction.administration {
 		shellCfg, _ := hooks.LoadShellHooks(config.CWD)
 		if shellCfg != nil && (len(shellCfg.PreToolHooks) > 0 || len(shellCfg.PostToolHooks) > 0 || len(shellCfg.UserPromptHooks) > 0) {
 			config.HookExecutor.RegisterShellHooks(shellCfg)
@@ -414,16 +425,18 @@ func newQueryEngineWithOptions(
 		},
 		config.Clock,
 	)
-	eng.ensureCommandRegistry()
-	eng.pluginDirs = append([]string(nil), config.PluginDirs...)
-	if len(eng.pluginDirs) == 0 {
-		eng.pluginDirs = plugins.DefaultPluginDirs(enginecfg.UserConfigDir(), config.CWD)
-		projectPluginDir := filepath.Join(config.CWD, ".claude", "plugins")
-		if !slices.Contains(eng.pluginDirs, projectPluginDir) {
-			eng.pluginDirs = append(eng.pluginDirs, projectPluginDir)
+	if !construction.administration {
+		eng.ensureCommandRegistry()
+		eng.pluginDirs = append([]string(nil), config.PluginDirs...)
+		if len(eng.pluginDirs) == 0 {
+			eng.pluginDirs = plugins.DefaultPluginDirs(enginecfg.UserConfigDir(), config.CWD)
+			projectPluginDir := filepath.Join(config.CWD, ".claude", "plugins")
+			if !slices.Contains(eng.pluginDirs, projectPluginDir) {
+				eng.pluginDirs = append(eng.pluginDirs, projectPluginDir)
+			}
 		}
+		_, _ = eng.ReloadPromptCommands()
 	}
-	_, _ = eng.ReloadPromptCommands()
 
 	// Check for model deprecation and store warning for callers.
 	if config.Model != "" {
@@ -431,11 +444,13 @@ func newQueryEngineWithOptions(
 	}
 
 	// Start settings hot-reload watcher.
-	eng.settingsWatcher = enginecfg.NewSettingsWatcher(config.PermissionProjectRoot, 0, func(newSettings *enginecfg.Settings) {
-		// Reload permission rules on settings change.
-		eng.reloadPermissionRules()
-	})
-	eng.settingsWatcher.Start()
+	if !construction.administration {
+		eng.settingsWatcher = enginecfg.NewSettingsWatcher(config.PermissionProjectRoot, 0, func(newSettings *enginecfg.Settings) {
+			// Reload permission rules on settings change.
+			eng.reloadPermissionRules()
+		})
+		eng.settingsWatcher.Start()
+	}
 
 	// Register the sub-agent executor so the Agent tool can spawn nested query engines.
 	if config.ChatModel != nil && config.ToolRegistry != nil {
@@ -493,7 +508,15 @@ func newQueryEngineWithOptions(
 		eng.backgroundServices = newEngineBackgroundServices(config.ChatModel, config.TranscriptDir, config.SessionID, eng.memoryStore)
 		eng.backgroundServices.Start()
 	}
-	if construction.foregroundChild {
+	if construction.administration {
+		// Administration hosts do not submit turns. Keep the project-owned
+		// version/stage identity without compiling the shared Graph; an explicit
+		// resume or fork activation validates the selected durable session below.
+		eng.queryKernelSelection = sessionQueryKernelSelection{
+			version: queryKernelVersionProjectGraph,
+			stage:   queryKernelStageFull,
+		}
+	} else if construction.foregroundChild {
 		eng.queryKernelSelection = initialForegroundChildSessionQueryKernelSelection(
 			config.AgentID,
 			loadedTranscript,
@@ -1492,7 +1515,9 @@ func (e *QueryEngine) Close() {
 		}
 		e.asyncHookWG.Wait()
 		close(e.asyncHookEvents)
-		_ = e.persistSessionCheckpoint("")
+		if !e.administrationOnly {
+			_ = e.persistSessionCheckpoint("")
+		}
 		if e.transcript != nil {
 			_ = e.transcript.Close()
 		}
@@ -2889,12 +2914,16 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	}
 	restoreContext := e.resolveResumedExecutionContext(opts, resumed)
 	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
-	restoredShellHooks, hookErr := hooks.LoadShellHooks(restoreContext.cwd)
-	if hookErr != nil {
-		return nil, fmt.Errorf(
-			"restore project shell hooks: %w",
-			hookErr,
-		)
+	var restoredShellHooks *hooks.ShellHookConfig
+	if !e.administrationOnly {
+		var hookErr error
+		restoredShellHooks, hookErr = hooks.LoadShellHooks(restoreContext.cwd)
+		if hookErr != nil {
+			return nil, fmt.Errorf(
+				"restore project shell hooks: %w",
+				hookErr,
+			)
+		}
 	}
 	samePermissionRuntime := e.permissionCoordinator != nil &&
 		e.permissionCoordinator.ProjectIdentity().key() ==
@@ -3095,6 +3124,17 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 				"could not rebuild the runtime Plan projection: "+err.Error(),
 			)
 		}
+	}
+	if e.administrationOnly {
+		// The provider-free CLI needs the canonical durable restore and kernel
+		// validation above, but it must not activate project runtime dependencies.
+		// Retain Resume's target-session checkpoint semantics while skipping MCP,
+		// skills, hooks, watchers, worktree recovery, Agent replay, and long-lived
+		// services. Close separately skips the synthetic host checkpoint.
+		e.planMu.Unlock()
+		planLocked = false
+		_ = e.persistSessionCheckpoint("")
+		return resumed, nil
 	}
 	e.rebindLongSessionServices()
 

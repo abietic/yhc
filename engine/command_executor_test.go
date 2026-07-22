@@ -688,7 +688,7 @@ func TestRuntimeReplayRetainsTypedCommandOutcomes(t *testing.T) {
 	}
 }
 
-func TestCommandExecutorRenamePersistsOnce(t *testing.T) {
+func TestCommandExecutorSessionsRenamePersistsOnce(t *testing.T) {
 	root := t.TempDir()
 	eng := NewQueryEngine(QueryEngineConfig{
 		SessionID:         "command-rename-once",
@@ -698,7 +698,7 @@ func TestCommandExecutorRenamePersistsOnce(t *testing.T) {
 	})
 	t.Cleanup(eng.Close)
 
-	events := drainRuntimeEvents(t, eng, "/rename canonical-owner")
+	events := drainRuntimeEvents(t, eng, "/sessions rename current canonical-owner")
 	assertSingleCommandResultThenTerminal(t, events, CommandResultSucceeded)
 	loaded, err := eng.GetTranscript().LoadFull()
 	if err != nil {

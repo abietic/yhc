@@ -590,6 +590,10 @@ func TestSessionServiceRejectsAmbiguousIDsAcrossTranscriptRoots(t *testing.T) {
 	t.Cleanup(eng.Close)
 
 	for operation, invoke := range map[string]func() error{
+		"resolve": func() error {
+			_, err := eng.SessionService().Resolve(t.Context(), "duplicate")
+			return err
+		},
 		"resume": func() error {
 			_, err := eng.SessionService().Resume(t.Context(), "duplicate")
 			return err

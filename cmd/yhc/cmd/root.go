@@ -71,14 +71,17 @@ func newRootCommand() *cobra.Command {
 	root.Flags().StringVar(&options.resume, "resume", "", "Resume a previous session by ID")
 	root.Flags().StringVar(&options.outputFormat, "output-format", string(outputFormatText), "Headless output format (text or json)")
 
+	sessionsCommand := newSessionsCommand()
 	root.AddCommand(
 		newExecCommand(),
 		newServeCommand(),
 		newResumeCommand(),
+		sessionsCommand,
 		newVersionCommand(),
 		newCompletionCommand(root),
 	)
 	installFlagErrorHandlers(root)
+	installSessionFlagErrorHandlers(sessionsCommand)
 	return root
 }
 

@@ -26,7 +26,7 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 		names = append(names, command.Name())
 	}
 	sort.Strings(names)
-	if got, want := strings.Join(names, ","), "completion,exec,resume,serve,version"; got != want {
+	if got, want := strings.Join(names, ","), "completion,exec,resume,serve,sessions,version"; got != want {
 		t.Fatalf("root commands = %q, want %q", got, want)
 	}
 	if root.PersistentFlags().HasFlags() {
@@ -39,6 +39,8 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 	mcpCommand := findCommand(t, root, "serve", "mcp")
 	versionCommand := findCommand(t, root, "version")
 	completionCommand := findCommand(t, root, "completion")
+	sessionsCommand := findCommand(t, root, "sessions")
+	sessionsListCommand := findCommand(t, root, "sessions", "list")
 
 	for _, command := range []*cobra.Command{root, execCommand, resumeCommand, acpCommand} {
 		for _, flag := range []string{"provider", "model", "api-key", "base-url", "fallback-model", "provider-preflight", "permission-mode", "yolo", "max-turns", "tools"} {
@@ -47,11 +49,19 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 			}
 		}
 	}
-	for _, command := range []*cobra.Command{mcpCommand, versionCommand, completionCommand} {
+	for _, command := range []*cobra.Command{mcpCommand, versionCommand, completionCommand, sessionsCommand, sessionsListCommand} {
 		for _, flag := range []string{"provider", "model", "api-key", "permission-mode", "max-turns", "tools", "mouse"} {
 			if command.Flags().Lookup(flag) != nil || command.InheritedFlags().Lookup(flag) != nil {
 				t.Fatalf("%s unexpectedly exposes --%s", command.CommandPath(), flag)
 			}
+		}
+	}
+	if sessionsCommand.PersistentFlags().Lookup("output-format") == nil {
+		t.Fatal("sessions command is missing its scoped --output-format flag")
+	}
+	for _, name := range []string{"archive", "delete"} {
+		if command, _, err := sessionsCommand.Find([]string{name}); err == nil && command != sessionsCommand {
+			t.Fatalf("sessions unexpectedly exposes %s", name)
 		}
 	}
 	if execCommand.Flags().Lookup("mouse") != nil || execCommand.Flags().Lookup("plain") != nil || execCommand.Flags().Lookup("print") != nil {

@@ -90,6 +90,29 @@ func exactArgs(count int) cobra.PositionalArgs {
 	}
 }
 
+func minimumArgs(minimum int) cobra.PositionalArgs {
+	return func(_ *cobra.Command, args []string) error {
+		if len(args) < minimum {
+			return usageErrorf("requires at least %d argument(s), received %d", minimum, len(args))
+		}
+		return nil
+	}
+}
+
+func rangeArgs(minimum, maximum int) cobra.PositionalArgs {
+	return func(_ *cobra.Command, args []string) error {
+		if len(args) < minimum || len(args) > maximum {
+			return usageErrorf(
+				"requires between %d and %d argument(s), received %d",
+				minimum,
+				maximum,
+				len(args),
+			)
+		}
+		return nil
+	}
+}
+
 func noArgs(_ *cobra.Command, args []string) error {
 	if len(args) != 0 {
 		return usageErrorf("accepts no arguments, received %d", len(args))

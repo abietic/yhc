@@ -132,6 +132,15 @@ func (s *SessionService) Resume(ctx context.Context, sessionID string) (*session
 	return s.resumeForTurn(ctx, sessionID, "")
 }
 
+// Resolve returns the exact durable source selected by an explicit session ID.
+// Duplicate IDs across transcript roots fail before any mutation.
+func (s *SessionService) Resolve(ctx context.Context, sessionID string) (session.SessionInfo, error) {
+	if s == nil || s.engine == nil {
+		return session.SessionInfo{}, errors.New("session service is unavailable")
+	}
+	return s.resolveSessionInfo(ctx, sessionID, s.snapshot())
+}
+
 // ResumeInfo restores the exact transcript store and working directory carried
 // by a selected session row.
 func (s *SessionService) ResumeInfo(ctx context.Context, info session.SessionInfo) (*session.ResumedSession, error) {
@@ -541,10 +550,20 @@ func (s *SessionService) ForkInfo(
 	info session.SessionInfo,
 	branchName string,
 ) (*session.ResumedSession, *SessionForkResult, error) {
-	return s.forkAndActivateForTurn(ctx, SessionForkRequest{
+	return s.Fork(ctx, SessionForkRequest{
 		Source:     &info,
 		BranchName: branchName,
-	}, "")
+	})
+}
+
+// Fork commits and activates one selected child. Activation validates that the
+// committed child is resumable; failure compensates only the operation-owned
+// child before returning.
+func (s *SessionService) Fork(
+	ctx context.Context,
+	request SessionForkRequest,
+) (*session.ResumedSession, *SessionForkResult, error) {
+	return s.forkAndActivateForTurn(ctx, request, "")
 }
 
 // DiscardFork compensates a committed child that was never externally

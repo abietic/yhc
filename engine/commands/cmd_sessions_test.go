@@ -46,37 +46,22 @@ func TestSessionsCommandProducesTypedServiceIntents(t *testing.T) {
 	}
 }
 
-func TestSessionsCompatibilityShortcutsAreHiddenAndEquivalent(t *testing.T) {
+func TestSessionsCompatibilityShortcutsAreRemovedAtP167bBoundary(t *testing.T) {
 	registry := NewRegistry()
 	RegisterDefaults(registry)
 	for _, name := range []string{"history", "rename", "export"} {
-		cmd := registry.Get(name)
-		if cmd == nil || cmd.Availability != AvailabilityHidden ||
-			cmd.ExecutionOwner != ExecutionOwnerEngine {
-			t.Fatalf("/%s contract = %#v", name, cmd)
+		if cmd := registry.Get(name); cmd != nil {
+			t.Fatalf("/%s remained registered: %#v", name, cmd)
 		}
-		if registry.GetFor(EntrypointPlain, name) != nil {
-			t.Fatalf("/%s remained discoverable", name)
+		result, err := registry.Dispatch(
+			context.Background(),
+			EntrypointPlain,
+			&CommandContext{},
+			"/"+name,
+		)
+		if err == nil || result != nil || !strings.Contains(err.Error(), "unknown command") {
+			t.Fatalf("/%s result = %#v, err=%v", name, result, err)
 		}
-		if cmd.Compatibility.RemovalBoundary != "P16.7b sessions CLI projection" {
-			t.Fatalf("/%s removal boundary = %q", name, cmd.Compatibility.RemovalBoundary)
-		}
-	}
-
-	history, err := registry.Dispatch(context.Background(), EntrypointPlain, &CommandContext{}, "/history 7")
-	if err != nil || history.Action != ActionSessions {
-		t.Fatalf("history result = %#v, err=%v", history, err)
-	}
-	if limit, _ := history.OptionalString("limit"); limit != "7" {
-		t.Fatalf("history limit = %q", limit)
-	}
-	rename, err := registry.Dispatch(context.Background(), EntrypointPlain, &CommandContext{}, `/rename "release plan"`)
-	if err != nil || rename.Action != ActionRename {
-		t.Fatalf("rename result = %#v, err=%v", rename, err)
-	}
-	exported, err := registry.Dispatch(context.Background(), EntrypointPlain, &CommandContext{}, `/export "report final.md"`)
-	if err != nil || exported.Action != ActionExport {
-		t.Fatalf("export result = %#v, err=%v", exported, err)
 	}
 }
 

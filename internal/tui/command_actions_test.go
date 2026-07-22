@@ -132,7 +132,7 @@ func TestNewCommandRebindsTUIToDurableEmptySession(t *testing.T) {
 	}
 }
 
-func TestHiddenExportShortcutUsesEngineSessionService(t *testing.T) {
+func TestSessionsExportUsesEngineSessionService(t *testing.T) {
 	dir := t.TempDir()
 	transcriptDir := filepath.Join(dir, "transcripts")
 	recorder := transcript.NewRecorder("tui-export", transcriptDir)
@@ -169,7 +169,7 @@ func TestHiddenExportShortcutUsesEngineSessionService(t *testing.T) {
 	t.Cleanup(eng.Close)
 	app := New(Config{Engine: eng})
 
-	runSlashCommandForTest(t, app, `/export "tui report.txt"`)
+	runSlashCommandForTest(t, app, `/sessions export current "tui report.txt"`)
 
 	content, err := os.ReadFile(filepath.Join(dir, "tui report.md"))
 	if err != nil {

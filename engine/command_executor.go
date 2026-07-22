@@ -431,7 +431,9 @@ func (e *QueryEngine) applyCommandAction(
 			return nil, "", err
 		}
 		result.Output = fmt.Sprintf(
-			"Forked from turn %d. Now on branch: %s",
+			"Forked session %s to %s from turn %d. Now on branch: %s",
+			forked.Info.ParentSessionID,
+			forked.Info.SessionID,
 			forked.Branch.MessagesCopied,
 			forked.Branch.BranchName,
 		)
