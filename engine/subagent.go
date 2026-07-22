@@ -351,11 +351,17 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 			err,
 		)
 	}
-	if err := recorder.RecordLifecycleBoundary(
+	usage := transcript.UsageSummary{}
+	for _, message := range initialMessages {
+		usage.ObserveMessage(message)
+	}
+	if err := recorder.RecordLifecycleBoundaryWithUsage(
 		transcript.LifecycleSessionStart,
 		initialMessages,
 		nil,
 		nil,
+		usage,
+		true,
 	); err != nil {
 		return fmt.Errorf(
 			"subagent: commit %s execution admission: %w",

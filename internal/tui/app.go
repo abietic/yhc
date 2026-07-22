@@ -50,7 +50,6 @@ const (
 	StateResume
 	StateExpand          // dedicated scrollable expand view
 	StateTaskPanel       // scrollable task panel (all tasks from AppState)
-	StateCostWarning     // cost threshold warning dialog
 	StateHelp            // help overlay showing keybindings and commands
 	StateSearch          // search overlay for finding text in conversation
 	StateBypassConfirm   // bypass permissions confirmation dialog
@@ -194,8 +193,6 @@ type App struct {
 	idle *idleTracker
 	// Session start time (for elapsed display in status bar)
 	sessionStart time.Time
-	// Cost threshold dialog (one-shot per session)
-	costDialogShown bool
 
 	// Mascot animation
 	mascotAnim            *MascotAnimator
@@ -961,7 +958,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.eventChan = nil
 		a.cancelFn = nil
 		a.chat.FinishAssistant()
-		a.checkCostThreshold()
 		a.streamingCtx.EndStreaming()
 		a.toolProgress.Reset()
 		a.updateLayout()
@@ -1803,31 +1799,10 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			break
 		}
 
-		// Gather pre-compact stats: count chat items as proxy for compacted messages.
-		messagesCompacted := len(a.chat.items)
-
-		// Token estimates: the engine's history observer has already processed
-		// this event (reset messages to the compact batch), so GetContextUsage
-		// now reflects post-compact state. We use the pre-event chat item count
-		// as a heuristic for the old size and engine state for the new size.
-		contextPercent, tokensAfter := 0, 0
-		if a.engine != nil {
-			contextPercent, tokensAfter = a.engine.GetContextUsage()
-		}
-
-		// Rough pre-compact token estimate: scale from message count ratio.
-		// This is approximate since the TUI doesn't track tokens directly.
-		tokensBefore := 0
-		if tokensAfter > 0 && messagesCompacted > 0 {
-			// The preserved tail is typically a small fraction of the original.
-			// Use the engine's post-compact tokens + a proportional estimate.
-			postMsgCount := len(a.engine.GetMessages())
-			if postMsgCount > 0 && postMsgCount < messagesCompacted {
-				tokensBefore = tokensAfter * messagesCompacted / postMsgCount
-			}
-		}
-
-		a.chat.AppendCompactBoundaryWithStats(messagesCompacted, tokensBefore, tokensAfter, contextPercent)
+		// The compaction model call reports the input used to build the summary,
+		// not the active post-compact context. Until the next main-loop response
+		// there is no provider-reported post-compact token fact to render.
+		a.chat.AppendCompactBoundaryWithStats(0, 0, 0, 0)
 		a.showNotification("Context compacted", NotifySuccess)
 
 	case engine.EventUserInterruption:
@@ -2476,10 +2451,6 @@ func (a *App) renderStatus() string {
 	if elapsed := a.sessionElapsed(); elapsed != "" {
 		right += " · " + a.styles.Dim.Render(elapsed)
 	}
-	// Append session cost estimate
-	if cost := a.sessionCost(); cost != "" {
-		right += " · " + a.styles.Subtle.Render(cost)
-	}
 	// Append tool count
 	if toolCount := a.connectedToolCount(); toolCount > 0 {
 		label := fmt.Sprintf("%d tools", toolCount)
@@ -2624,12 +2595,7 @@ func (a *App) spinnerTokens() string {
 	}
 	input, output := a.engine.GetTotalUsage()
 	if input == 0 && output == 0 {
-		// Fallback: estimate from context usage
-		_, tokens := a.engine.GetContextUsage()
-		if tokens == 0 {
-			return ""
-		}
-		return "↑" + formatCompactTokens(tokens)
+		return ""
 	}
 	return "↑" + formatCompactTokens(input) + " ↓" + formatCompactTokens(output)
 }
@@ -2646,116 +2612,6 @@ func formatCompactTokens(n int) string {
 		return fmt.Sprintf("%.1fk", float64(n)/1000)
 	}
 	return fmt.Sprintf("%d", n)
-}
-
-// sessionCost returns a formatted cost string for the status bar.
-// Uses same rough estimation as /cost command: $3/1M input, $15/1M output.
-func (a *App) sessionCost() string {
-	if a.engine == nil {
-		return ""
-	}
-	input, output := a.engine.GetTotalUsage()
-	if input == 0 && output == 0 {
-		// Fallback: estimate from messages
-		msgs := a.engine.GetMessages()
-		var inputChars, outputChars int
-		for _, msg := range msgs {
-			if msg == nil {
-				continue
-			}
-			switch msg.Role {
-			case "user", "system", "tool":
-				inputChars += len(msg.Content)
-			case "assistant":
-				outputChars += len(msg.Content)
-				for _, tc := range msg.ToolCalls {
-					outputChars += len(tc.Function.Arguments) + len(tc.Function.Name)
-				}
-			}
-		}
-		input = (inputChars + 3) / 4
-		output = (outputChars + 3) / 4
-	}
-	if input == 0 && output == 0 {
-		return ""
-	}
-	cost := float64(input)*3.0/1_000_000 + float64(output)*15.0/1_000_000
-	if cost < 0.005 {
-		return ""
-	}
-	return fmt.Sprintf("$%.2f", cost)
-}
-
-// costThresholdUSD is the session cost at which a warning dialog is shown.
-const costThresholdUSD = 5.0
-
-// checkCostThreshold shows the cost warning dialog if the session cost
-// exceeds the threshold and the dialog hasn't been shown yet this session.
-func (a *App) checkCostThreshold() {
-	if a.costDialogShown || a.engine == nil {
-		return
-	}
-	cost := a.sessionCostUSD()
-	if cost >= costThresholdUSD {
-		a.costDialogShown = true
-		a.pushDialog(StateCostWarning)
-	}
-}
-
-// sessionCostUSD returns the estimated session cost in USD (same formula as sessionCost).
-func (a *App) sessionCostUSD() float64 {
-	if a.engine == nil {
-		return 0
-	}
-	input, output := a.engine.GetTotalUsage()
-	if input == 0 && output == 0 {
-		msgs := a.engine.GetMessages()
-		var inputChars, outputChars int
-		for _, msg := range msgs {
-			if msg == nil {
-				continue
-			}
-			switch msg.Role {
-			case "user", "system", "tool":
-				inputChars += len(msg.Content)
-			case "assistant":
-				outputChars += len(msg.Content)
-				for _, tc := range msg.ToolCalls {
-					outputChars += len(tc.Function.Arguments) + len(tc.Function.Name)
-				}
-			}
-		}
-		input = (inputChars + 3) / 4
-		output = (outputChars + 3) / 4
-	}
-	return float64(input)*3.0/1_000_000 + float64(output)*15.0/1_000_000
-}
-
-// costDialogOverlay renders the cost threshold warning as a centered overlay.
-func (a *App) costDialogOverlay(base string) string {
-	dialogWidth := a.width - 10
-	if dialogWidth > 60 {
-		dialogWidth = 60
-	}
-	if dialogWidth < 40 {
-		dialogWidth = 40
-	}
-
-	cost := a.sessionCost()
-	lines := []string{
-		a.styles.DialogTitle.Render("Cost Warning"),
-		"",
-		fmt.Sprintf("You've spent %s on API calls this session.", cost),
-		"",
-		a.styles.Subtle.Render("Monitor your spending and set budget limits"),
-		a.styles.Subtle.Render("with the /cost command."),
-		"",
-		strings.Repeat("─", dialogWidth-4),
-		a.styles.DialogHelp.Render("Press any key to dismiss"),
-	}
-
-	dialog := a.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(lines, "\n"))
-	return overlayCentered(base, dialog, a.width, a.height)
 }
 
 // backgroundTaskCount returns the number of non-done active tasks (sub-agents).

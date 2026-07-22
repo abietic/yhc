@@ -101,11 +101,13 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 	// The fsynced start boundary is the commit marker for the metadata written
 	// immediately before it. Cancellation after this point must not create a
 	// half-switched in-memory identity, so activation runs to completion.
-	if err := recorder.RecordLifecycleBoundary(
+	if err := recorder.RecordLifecycleBoundaryWithUsage(
 		transcript.LifecycleSessionStart,
 		nil,
 		nil,
 		nil,
+		transcript.UsageSummary{},
+		true,
 	); err != nil {
 		discardUncommittedSession(recorder)
 		return nil, fmt.Errorf("commit new session start: %w", err)

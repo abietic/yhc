@@ -215,6 +215,29 @@ func TestContextWindow(t *testing.T) {
 	}
 }
 
+func TestKnownContextWindowRequiresAuthoritativeMatch(t *testing.T) {
+	tests := []struct {
+		name  string
+		model string
+		want  int
+		known bool
+	}{
+		{name: "exact", model: "gpt-4o", want: 128000, known: true},
+		{name: "provider-prefixed", model: "openai/gpt-4o", want: 128000, known: true},
+		{name: "explicit suffix", model: "custom-model[1m]", want: 1000000, known: true},
+		{name: "unknown", model: "custom-model", known: false},
+		{name: "ambiguous partial", model: "gpt", known: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, known := KnownContextWindow(test.model)
+			if got != test.want || known != test.known {
+				t.Fatalf("KnownContextWindow(%q) = (%d, %v), want (%d, %v)", test.model, got, known, test.want, test.known)
+			}
+		})
+	}
+}
+
 func TestMaxOutputTokens(t *testing.T) {
 	if got := MaxOutputTokens("claude-opus-4-6"); got != 128000 {
 		t.Errorf("MaxOutputTokens(claude-opus-4-6) = %d, want 128000", got)

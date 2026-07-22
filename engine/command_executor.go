@@ -157,11 +157,14 @@ func (e *QueryEngine) applyCommandAction(
 		if recorder == nil {
 			return nil, "", fmt.Errorf("clear requires a transcript recorder")
 		}
-		if err := recorder.RecordLifecycleBoundary(
+		usage := e.providerUsageSummary()
+		if err := recorder.RecordLifecycleBoundaryWithUsage(
 			transcript.LifecycleReset,
 			nil,
 			nil,
 			nil,
+			usage,
+			true,
 		); err != nil {
 			if transcript.IsDurabilityUncertain(err) {
 				e.mu.Lock()
@@ -206,6 +209,9 @@ func (e *QueryEngine) applyCommandAction(
 			return nil, "", fmt.Errorf("compact conversation returned no result")
 		}
 		compacted := compact.BuildPostCompactMessages(compactedResult)
+		if compactedResult.BoundaryMarker != nil {
+			e.observeCompactBoundaryUsageMessage(compactedResult.BoundaryMarker)
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, "", fmt.Errorf("compact canceled before persistence: %w", err)
 		}
@@ -216,11 +222,14 @@ func (e *QueryEngine) applyCommandAction(
 		if recorder == nil {
 			return nil, "", fmt.Errorf("compact requires a transcript recorder")
 		}
-		if err := recorder.RecordLifecycleBoundary(
+		usage := e.providerUsageSummary()
+		if err := recorder.RecordLifecycleBoundaryWithUsage(
 			transcript.LifecycleCompact,
 			compacted,
 			e.replacementRecords(),
 			snapshotFileStateCache(fileStateCache),
+			usage,
+			true,
 		); err != nil {
 			if transcript.IsDurabilityUncertain(err) {
 				e.mu.Lock()

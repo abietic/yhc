@@ -18,12 +18,12 @@ func TestAppDialogStackRestoresUnderlyingMode(t *testing.T) {
 	if app.state != StateHelp || app.baseState() != StateSearch || app.dialogs.Len() != 1 {
 		t.Fatalf("help stack = state:%v base:%v depth:%d", app.state, app.baseState(), app.dialogs.Len())
 	}
-	app.pushDialog(StateCostWarning)
-	if app.state != StateCostWarning || app.dialogs.Len() != 2 {
+	app.pushDialog(StateModelPicker)
+	if app.state != StateModelPicker || app.dialogs.Len() != 2 {
 		t.Fatalf("nested stack = state:%v depth:%d", app.state, app.dialogs.Len())
 	}
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	app.popDialog(StateModelPicker)
 	if app.state != StateHelp || app.dialogs.Len() != 1 {
 		t.Fatalf("closing top did not reveal help: state:%v depth:%d", app.state, app.dialogs.Len())
 	}
@@ -79,11 +79,12 @@ func TestAppDialogStackCtrlCClosesPassiveTopOnly(t *testing.T) {
 	t.Parallel()
 
 	app := newTestApp(80, 24)
+	app.search.Show()
+	app.state = StateSearch
 	app.openHelpOverlay()
-	app.pushDialog(StateCostWarning)
 
 	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlC})
-	if app.state != StateHelp || app.dialogs.Len() != 1 || app.quitting {
+	if app.state != StateSearch || app.dialogs.Len() != 0 || app.quitting {
 		t.Fatalf("ctrl+c did not close passive top only: state=%v depth=%d quitting=%v",
 			app.state, app.dialogs.Len(), app.quitting)
 	}
@@ -114,7 +115,7 @@ func TestEveryModalStateUsesDialogStackBoundary(t *testing.T) {
 	t.Parallel()
 
 	states := []AppState{
-		StatePermission, StateResume, StateCostWarning, StateHelp,
+		StatePermission, StateResume, StateHelp,
 		StateBypassConfirm, StateMCPApproval, StateModelPicker,
 		StateBackgroundTasks, StateMCPSettings, StateAgentWizard, StateTeams,
 		StateCommandPalette, StatePlanApproval, StateAskUser, StateAgentPicker,

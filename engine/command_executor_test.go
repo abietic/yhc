@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1314,6 +1315,75 @@ func TestCommandExecutorResumeReplacesSessionLocalStateWithDurableTargetState(t 
 	if eng.appStateTasks == sourceAppState ||
 		len(eng.AppStateSnapshot().Tasks) != 0 {
 		t.Fatalf("resumed app state = %#v", eng.AppStateSnapshot())
+	}
+}
+
+func TestTruthfulDiagnosticsShareOneEngineOwnerAcrossEntrypoints(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	clock := func() time.Time { return time.Date(2026, 7, 22, 5, 0, 0, 0, time.UTC) }
+	transcriptDir := filepath.Join(root, "transcripts")
+	recorder := transcript.NewRecorder("diagnostic-entrypoints", transcriptDir)
+	if err := session.WriteSessionMetadata(recorder, &session.SessionMetadataFull{
+		SessionID: "diagnostic-entrypoints", ThreadID: "diagnostic-entrypoints",
+		QueryKernelVersion: queryKernelVersionProjectGraph,
+		QueryKernelStage:   string(queryKernelStageFull),
+		CreatedAt:          clock(),
+	}); err != nil {
+		t.Fatalf("prepare diagnostic metadata: %v", err)
+	}
+	if err := recorder.RecordLifecycleBoundaryWithUsage(
+		transcript.LifecycleSessionStart,
+		nil,
+		nil,
+		nil,
+		transcript.UsageSummary{},
+		true,
+	); err != nil {
+		t.Fatalf("prepare diagnostic transcript: %v", err)
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatalf("close diagnostic transcript: %v", err)
+	}
+	if err := os.Chtimes(recorder.Path(), clock(), clock()); err != nil {
+		t.Fatalf("fix diagnostic transcript time: %v", err)
+	}
+	entrypoints := []commands.Entrypoint{
+		commands.EntrypointTUI,
+		commands.EntrypointPlain,
+		commands.EntrypointHeadless,
+		commands.EntrypointACP,
+	}
+	inputs := []string{"/status", "/context", "/usage", "/config", "/doctor"}
+	wantOutputs := make(map[string]string, len(inputs))
+	observedPattern := regexp.MustCompile(`observed=[^;\]]+`)
+	for _, entrypoint := range entrypoints {
+		for _, input := range inputs {
+			eng := NewQueryEngine(QueryEngineConfig{
+				SessionID: "diagnostic-entrypoints", TranscriptDir: transcriptDir,
+				CWD: root, Model: "gpt-4o", Clock: clock, CommandEntrypoint: entrypoint,
+				ModelResolver: ModelResolverFunc(func(string) (provider.ResolvedConfig, error) {
+					return provider.ResolvedConfig{
+						Config:  provider.Config{Provider: provider.ProviderAgenticOpenAI, Model: "gpt-4o"},
+						Sources: provider.ResolutionSources{Provider: "explicit", Model: "explicit"},
+					}, nil
+				}),
+			})
+			events := drainRuntimeEvents(t, eng, input)
+			result := commandResultFromEvents(t, events)
+			eng.Close()
+			if result.Status != CommandResultSucceeded || result.Action != commands.ActionNone {
+				t.Fatalf("%s %s result = %#v", entrypoint, input, result)
+			}
+			normalizedOutput := observedPattern.ReplaceAllString(result.Output, "observed=<freshness>")
+			if want, exists := wantOutputs[input]; exists {
+				if normalizedOutput != want {
+					t.Fatalf("%s output differs for %s\n--- got ---\n%s\n--- want ---\n%s", input, entrypoint, result.Output, want)
+				}
+			} else {
+				wantOutputs[input] = normalizedOutput
+			}
+		}
 	}
 }
 

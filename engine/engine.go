@@ -43,6 +43,7 @@ type QueryEngine struct {
 	planActiveTurnID             string
 	messages                     []*schema.Message
 	totalUsage                   *schema.TokenUsage
+	usageSummary                 transcript.UsageSummary
 	abortController              *AbortController
 	toolRegistry                 *tools.Registry
 	transcript                   *transcript.Recorder
@@ -277,6 +278,7 @@ func newQueryEngineWithOptions(
 		config:                      config,
 		messages:                    make([]*schema.Message, 0),
 		totalUsage:                  &schema.TokenUsage{},
+		usageSummary:                transcript.UsageSummary{},
 		toolRegistry:                config.ToolRegistry,
 		transcript:                  transcript.NewRecorder(config.SessionID, config.TranscriptDir),
 		initialTurnTranscriptStored: config.InitialTurnTranscriptStored,
@@ -366,6 +368,7 @@ func newQueryEngineWithOptions(
 	var loadedTranscript *transcript.LoadResult
 	if loaded, err := eng.transcript.LoadFull(); err == nil {
 		loadedTranscript = loaded
+		eng.restoreUsageSummary(loaded.Usage)
 		if len(loaded.Messages) > 0 {
 			eng.messages, _ = repairLoadedMessagesWithInterruption(loaded.Messages)
 		}
@@ -864,6 +867,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			baseMessages = append(baseMessages, promptHookAttachments...)
 		}
 		history := newConversationHistory(baseMessages)
+		history.observeAssistant = e.observeProviderUsageMessage
 		for _, attachment := range promptHookAttachments {
 			if attachment != nil {
 				emitter.Emit(QueryEvent{Type: EventAttachment, AttachmentMessage: attachment})
@@ -1071,6 +1075,9 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			}
 
 			history.Observe(evt)
+			if evt.Type == EventCompactBoundary {
+				e.observeCompactBoundaryUsageMessage(evt.CompactBoundaryMessage)
+			}
 			if evt.Type == EventToolResult && e.backgroundServices != nil {
 				e.backgroundServices.RecordToolCall(backgroundMessageStrings(history.Messages()))
 			}
@@ -1312,11 +1319,14 @@ func (e *QueryEngine) recordTranscriptBoundary(
 	if recorder == nil {
 		return nil
 	}
-	if err := recorder.RecordLifecycleBoundary(
+	usage := e.providerUsageSummary()
+	if err := recorder.RecordLifecycleBoundaryWithUsage(
 		kind,
 		messages,
 		e.replacementRecords(),
 		snapshotFileStateCache(fileStateCache),
+		usage,
+		true,
 	); err != nil {
 		return err
 	}
@@ -2459,6 +2469,7 @@ func (e *QueryEngine) ResolvePermissionInteraction(toolUseID string, result Perm
 type conversationHistory struct {
 	messages         []*schema.Message
 	pendingAssistant *schema.Message
+	observeAssistant func(*schema.Message)
 }
 
 func newConversationHistory(base []*schema.Message) *conversationHistory {
@@ -2472,6 +2483,9 @@ func (h *conversationHistory) Observe(evt QueryEvent) {
 		if evt.AssistantMessage != nil {
 			h.flushPendingAssistant()
 			h.messages = append(h.messages, evt.AssistantMessage)
+			if h.observeAssistant != nil {
+				h.observeAssistant(evt.AssistantMessage)
+			}
 			return
 		}
 		if evt.Message != nil {
@@ -2549,8 +2563,10 @@ func (h *conversationHistory) flushPendingAssistant() {
 	if h.pendingAssistant == nil {
 		return
 	}
-	if h.pendingAssistant.Content != "" || h.pendingAssistant.ReasoningContent != "" || len(h.pendingAssistant.AssistantGenMultiContent) > 0 || len(h.pendingAssistant.ToolCalls) > 0 {
-		h.messages = append(h.messages, h.pendingAssistant)
+	message := h.pendingAssistant
+	h.messages = append(h.messages, message)
+	if h.observeAssistant != nil {
+		h.observeAssistant(message)
 	}
 	h.pendingAssistant = nil
 }
@@ -2964,6 +2980,10 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		preserveLivePlanApproval,
 	)
 	resumed.Warnings = append(resumed.Warnings, planWarnings...)
+	restoredUsage := transcript.UsageSummary{}
+	if loaded != nil {
+		restoredUsage = loaded.Usage
+	}
 
 	if e.ownsShellManager && e.shellManager != nil {
 		_ = e.shellManager.KillAll()
@@ -2971,7 +2991,12 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.mu.Lock()
 	e.messages = append([]*schema.Message(nil), resumed.Messages...)
 	e.transcriptCheckpointRequired = false
-	e.totalUsage = &schema.TokenUsage{}
+	e.totalUsage = &schema.TokenUsage{
+		PromptTokens:     restoredUsage.PromptTokens,
+		CompletionTokens: restoredUsage.CompletionTokens,
+		TotalTokens:      restoredUsage.TotalTokens,
+	}
+	e.usageSummary = restoredUsage
 	e.contentReplacementState = NewContentReplacementState()
 	e.fileStateCache = NewFileStateCache()
 	e.permissionDenials = make([]permission.Denial, 0)
@@ -3133,23 +3158,69 @@ func (e *QueryEngine) GetTotalUsage() (promptTokens, completionTokens int) {
 	return e.totalUsage.PromptTokens, e.totalUsage.CompletionTokens
 }
 
-// GetContextUsage returns the estimated context window usage as a percentage (0-100)
-// and the estimated token count. Returns 0,0 if no messages or model info.
+func (e *QueryEngine) observeProviderUsageMessage(message *schema.Message) {
+	if e == nil || message == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.usageSummary.ObserveMessage(message)
+	e.syncLegacyTotalUsageLocked()
+}
+
+func (e *QueryEngine) observeCompactBoundaryUsageMessage(message *schema.Message) {
+	if !isCompactBoundaryStart(message) {
+		return
+	}
+	e.observeProviderUsageMessage(message)
+}
+
+func (e *QueryEngine) restoreUsageSummary(summary transcript.UsageSummary) {
+	if e == nil {
+		return
+	}
+	e.usageSummary = summary
+	e.syncLegacyTotalUsageLocked()
+}
+
+func (e *QueryEngine) providerUsageSummary() transcript.UsageSummary {
+	if e == nil {
+		return transcript.UsageSummary{}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.usageSummary
+}
+
+func (e *QueryEngine) syncLegacyTotalUsageLocked() {
+	if e.totalUsage == nil {
+		e.totalUsage = &schema.TokenUsage{}
+	}
+	e.totalUsage.PromptTokens = e.usageSummary.PromptTokens
+	e.totalUsage.CompletionTokens = e.usageSummary.CompletionTokens
+	e.totalUsage.TotalTokens = e.usageSummary.TotalTokens
+}
+
+// GetContextUsage returns the latest main-loop provider input-token usage as a
+// percentage of an authoritative model context window. Compaction usage is
+// included in cumulative accounting but invalidates this active-context fact
+// until the next main-loop response. The method returns 0,0 when either fact
+// is unavailable; callers must not substitute message-size estimates.
 func (e *QueryEngine) GetContextUsage() (percent, tokens int) {
 	e.mu.Lock()
-	msgs := make([]*schema.Message, len(e.messages))
-	copy(msgs, e.messages)
 	model := e.config.Model
+	contextPromptTokens := e.usageSummary.CurrentContextPromptTokens
+	usageKnown := e.usageSummary.CurrentContextUsageKnown
 	e.mu.Unlock()
 
-	if len(msgs) == 0 || model == "" {
+	if !usageKnown || contextPromptTokens < 0 || model == "" {
 		return 0, 0
 	}
-	tokens = compact.EstimateTokenCount(msgs)
-	window := compact.GetEffectiveContextWindowSize(model)
-	if window <= 0 {
-		return 0, tokens
+	window, windowKnown := modelcaps.KnownContextWindow(model)
+	if !windowKnown || window <= 0 {
+		return 0, 0
 	}
+	tokens = contextPromptTokens
 	percent = tokens * 100 / window
 	if percent > 100 {
 		percent = 100

@@ -262,6 +262,7 @@ func TestTruncateHeadForPTLRetryStripsMarker(t *testing.T) {
 type mockCompactModel struct {
 	model.BaseChatModel
 	response string
+	usage    *schema.TokenUsage
 	err      error
 	calls    int
 }
@@ -272,8 +273,9 @@ func (m *mockCompactModel) Generate(ctx context.Context, msgs []*schema.Message,
 		return nil, m.err
 	}
 	return &schema.Message{
-		Role:    schema.Assistant,
-		Content: m.response,
+		Role:         schema.Assistant,
+		Content:      m.response,
+		ResponseMeta: &schema.ResponseMeta{Usage: m.usage},
 	}, nil
 }
 
@@ -300,6 +302,7 @@ Thinking about the conversation...
 1. Primary Request and Intent:
    User asked to build a CLI tool.
 </summary>`,
+		usage: &schema.TokenUsage{PromptTokens: 50, CompletionTokens: 5, TotalTokens: 55},
 	}
 
 	result, err := RunLLMCompact(context.Background(), []*schema.Message{
@@ -321,6 +324,34 @@ Thinking about the conversation...
 	}
 	if !strings.Contains(result.RawSummary, "analysis") {
 		t.Fatal("expected raw summary to preserve analysis tags")
+	}
+	if result.Usage == nil || result.Usage.PromptTokens != 50 || result.Usage.CompletionTokens != 5 {
+		t.Fatalf("usage = %#v", result.Usage)
+	}
+}
+
+func TestBuildLLMAutoCompactPersistsUsageOnBoundary(t *testing.T) {
+	mock := &mockCompactModel{
+		response: "summary",
+		usage:    &schema.TokenUsage{PromptTokens: 70, CompletionTokens: 7, TotalTokens: 77},
+	}
+	result, err := BuildLLMAutoCompact(context.Background(), []*schema.Message{
+		{Role: schema.User, Content: "question"},
+		{Role: schema.Assistant, Content: "answer"},
+	}, 100, LLMCompactOptions{ChatModel: mock, ModelName: "test-model"})
+	if err != nil {
+		t.Fatalf("BuildLLMAutoCompact: %v", err)
+	}
+	if result.CompactionUsage == nil || result.CompactionUsage.TotalTokens != 77 {
+		t.Fatalf("compaction usage = %#v", result.CompactionUsage)
+	}
+	if result.BoundaryMarker == nil || result.BoundaryMarker.ResponseMeta == nil ||
+		result.BoundaryMarker.ResponseMeta.Usage == nil ||
+		result.BoundaryMarker.ResponseMeta.Usage.TotalTokens != 77 {
+		t.Fatalf("boundary usage = %#v", result.BoundaryMarker)
+	}
+	if expected, _ := result.BoundaryMarker.Extra["usage_expected"].(bool); !expected {
+		t.Fatalf("boundary does not declare usage expectation: %#v", result.BoundaryMarker.Extra)
 	}
 }
 

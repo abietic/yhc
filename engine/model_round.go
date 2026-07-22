@@ -386,6 +386,7 @@ func runCanonicalModelRound(
 				AssistantMessage: &schema.Message{
 					Role:    schema.Assistant,
 					Content: "Stream error: " + streamErr.Error(),
+					Extra:   map[string]any{"api_error": true},
 				},
 			})
 			terminal := Terminal{Reason: TerminalModelError, Err: streamErr}

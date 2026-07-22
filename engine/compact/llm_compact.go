@@ -47,6 +47,9 @@ type LLMCompactResult struct {
 	Summary string
 	// RawSummary is the unprocessed model output.
 	RawSummary string
+	// Usage is exact provider metadata aggregated across successful PTL
+	// compaction attempts. It is nil when the provider omitted usage.
+	Usage *schema.TokenUsage
 }
 
 // RunLLMCompact performs LLM-driven conversation compaction.
@@ -76,13 +79,15 @@ func RunLLMCompact(ctx context.Context, messages []*schema.Message, opts LLMComp
 
 	// PTL retry loop
 	var rawSummary string
+	var compactUsage *schema.TokenUsage
 	var ptlAttempts int
 
 	for {
-		summary, err := callCompactModel(ctx, opts.ChatModel, stripped, compactPrompt, opts.ModelName)
+		summary, usage, err := callCompactModel(ctx, opts.ChatModel, stripped, compactPrompt, opts.ModelName)
 		if err != nil {
 			return nil, fmt.Errorf("compact summarization failed: %w", err)
 		}
+		compactUsage = addTokenUsage(compactUsage, usage)
 
 		rawSummary = summary
 
@@ -112,11 +117,12 @@ func RunLLMCompact(ctx context.Context, messages []*schema.Message, opts LLMComp
 	return &LLMCompactResult{
 		Summary:    FormatCompactSummary(rawSummary),
 		RawSummary: rawSummary,
+		Usage:      compactUsage,
 	}, nil
 }
 
 // callCompactModel performs the actual model call for summarization.
-func callCompactModel(ctx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, compactPrompt, modelName string) (string, error) {
+func callCompactModel(ctx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, compactPrompt, modelName string) (string, *schema.TokenUsage, error) {
 	// Build the messages to send: conversation + compact prompt as last user message
 	apiMessages := make([]*schema.Message, 0, len(messages)+1)
 	apiMessages = append(apiMessages, messages...)
@@ -138,10 +144,36 @@ func callCompactModel(ctx context.Context, chatModel model.BaseChatModel, messag
 		Model:           modelName,
 	}, nil)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+	var usage *schema.TokenUsage
+	if result.ResponseMeta != nil && result.ResponseMeta.Usage != nil {
+		copied := *result.ResponseMeta.Usage
+		usage = &copied
+	}
+	return strings.TrimSpace(result.Content), usage, nil
+}
 
-	return strings.TrimSpace(result.Content), nil
+func addTokenUsage(total, next *schema.TokenUsage) *schema.TokenUsage {
+	if next == nil {
+		return total
+	}
+	if total == nil {
+		copied := *next
+		if copied.TotalTokens == 0 &&
+			(copied.PromptTokens != 0 || copied.CompletionTokens != 0) {
+			copied.TotalTokens = copied.PromptTokens + copied.CompletionTokens
+		}
+		return &copied
+	}
+	total.PromptTokens += next.PromptTokens
+	total.CompletionTokens += next.CompletionTokens
+	nextTotal := next.TotalTokens
+	if nextTotal == 0 && (next.PromptTokens != 0 || next.CompletionTokens != 0) {
+		nextTotal = next.PromptTokens + next.CompletionTokens
+	}
+	total.TotalTokens += nextTotal
+	return total
 }
 
 // BuildLLMAutoCompact constructs the full AutoCompactResult using LLM summarization.
@@ -161,9 +193,11 @@ func BuildLLMAutoCompact(ctx context.Context, messages []*schema.Message, preCom
 		Role:    schema.System,
 		Content: "",
 		Extra: map[string]any{
-			"subtype": "compact_boundary",
-			"trigger": "auto_compact",
+			"subtype":        "compact_boundary",
+			"trigger":        "auto_compact",
+			"usage_expected": true,
 		},
+		ResponseMeta: &schema.ResponseMeta{Usage: llmResult.Usage},
 	}
 	summaryMsg := &schema.Message{
 		Role:    schema.User,
@@ -183,6 +217,7 @@ func BuildLLMAutoCompact(ctx context.Context, messages []*schema.Message, preCom
 		PreCompactTokenCount:      preCompactTokens,
 		PostCompactTokenCount:     postCompactTokens,
 		TruePostCompactTokenCount: postCompactTokens,
+		CompactionUsage:           llmResult.Usage,
 		BoundaryMarker:            boundary,
 		SummaryMessages:           []*schema.Message{summaryMsg},
 		MessagesToKeep:            preserved,
@@ -234,9 +269,11 @@ func partialCompactUpTo(ctx context.Context, messages []*schema.Message, pivot, 
 		Role:    schema.System,
 		Content: "",
 		Extra: map[string]any{
-			"subtype": "compact_boundary",
-			"trigger": "partial_compact_up_to",
+			"subtype":        "compact_boundary",
+			"trigger":        "partial_compact_up_to",
+			"usage_expected": true,
 		},
+		ResponseMeta: &schema.ResponseMeta{Usage: llmResult.Usage},
 	}
 	summaryMsg := &schema.Message{
 		Role:    schema.User,
@@ -256,6 +293,7 @@ func partialCompactUpTo(ctx context.Context, messages []*schema.Message, pivot, 
 		PreCompactTokenCount:      preCompactTokens,
 		PostCompactTokenCount:     postCompactTokens,
 		TruePostCompactTokenCount: postCompactTokens,
+		CompactionUsage:           llmResult.Usage,
 		BoundaryMarker:            boundary,
 		SummaryMessages:           []*schema.Message{summaryMsg},
 		MessagesToKeep:            toKeep,
@@ -279,9 +317,11 @@ func partialCompactFrom(ctx context.Context, messages []*schema.Message, pivot, 
 		Role:    schema.System,
 		Content: "",
 		Extra: map[string]any{
-			"subtype": "compact_boundary",
-			"trigger": "partial_compact_from",
+			"subtype":        "compact_boundary",
+			"trigger":        "partial_compact_from",
+			"usage_expected": true,
 		},
+		ResponseMeta: &schema.ResponseMeta{Usage: llmResult.Usage},
 	}
 	summaryMsg := &schema.Message{
 		Role:    schema.User,
@@ -301,6 +341,7 @@ func partialCompactFrom(ctx context.Context, messages []*schema.Message, pivot, 
 		PreCompactTokenCount:      preCompactTokens,
 		PostCompactTokenCount:     postCompactTokens,
 		TruePostCompactTokenCount: postCompactTokens,
+		CompactionUsage:           llmResult.Usage,
 		BoundaryMarker:            boundary,
 		SummaryMessages:           []*schema.Message{summaryMsg},
 		MessagesToKeep:            toKeep,

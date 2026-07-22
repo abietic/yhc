@@ -933,6 +933,40 @@ func ContextWindow(modelName string) int {
 	return GetCapabilities(modelName).ContextWindow
 }
 
+// KnownContextWindow returns a context limit only when it comes from an
+// explicit model suffix or a matched capability-table entry. Unlike
+// ContextWindow, it never presents the unknown-model default as model fact.
+func KnownContextWindow(modelName string) (int, bool) {
+	if strings.TrimSpace(modelName) == "" {
+		return 0, false
+	}
+	normalized := strings.ToLower(strings.TrimSpace(modelName))
+	normalized, explicitContextWindow := splitContextSuffix(normalized)
+	if explicitContextWindow > 0 {
+		return explicitContextWindow, true
+	}
+	if cap, ok := modelTable[normalized]; ok {
+		return cap.ContextWindow, cap.ContextWindow > 0
+	}
+	if canonical, ok := aliases[normalized]; ok {
+		if cap, exists := modelTable[canonical]; exists {
+			return cap.ContextWindow, cap.ContextWindow > 0
+		}
+	}
+	bestLen := 0
+	window := 0
+	for key, cap := range modelTable {
+		if strings.Contains(normalized, key) && len(key) > bestLen {
+			bestLen = len(key)
+			window = cap.ContextWindow
+		}
+	}
+	if window > 0 {
+		return window, true
+	}
+	return 0, false
+}
+
 // MaxOutputTokens returns the maximum output tokens for a model.
 func MaxOutputTokens(modelName string) int {
 	return GetCapabilities(modelName).MaxOutputTokens

@@ -70,6 +70,10 @@ type recordEntry struct {
 	MetaValue string `json:"meta_value,omitempty"`
 	// File history snapshot fields (used when Kind == "file-history-snapshot")
 	FileStates map[string]FileState `json:"file_states,omitempty"`
+	// Usage is a cumulative provider-reported snapshot written with lifecycle
+	// boundaries. It closes checkpoint/compaction repair gaps without treating
+	// repeated boundary messages as new model calls.
+	Usage *UsageSummary `json:"usage,omitempty"`
 }
 
 // LifecycleBoundaryKind identifies one durable active-context transition.
@@ -92,6 +96,7 @@ type LifecycleBoundary struct {
 	Messages     []*schema.Message
 	Replacements []Replacement
 	FileStates   map[string]FileState
+	Usage        *UsageSummary
 }
 
 // Replacement records a single tool result replacement decision.
@@ -137,6 +142,9 @@ type LoadResult struct {
 	FileSnapshots           []map[string]FileState
 	LifecycleBoundaries     []LifecycleBoundary
 	AgentCompletionReceipts []AgentCompletionReceipt
+	// Usage aggregates provider metadata from append-only message entries and
+	// the latest cumulative lifecycle snapshot. It contains no estimates.
+	Usage UsageSummary
 	// Corruptions lists any corrupt/malformed entries skipped during loading.
 	// When non-empty, the load succeeded partially — valid entries were recovered.
 	Corruptions []CorruptionInfo
@@ -222,6 +230,7 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 		}
 		if entry.Message != nil {
 			result.Messages = append(result.Messages, entry.Message)
+			result.Usage.ObserveMessage(entry.Message)
 			if receipt, ok := AgentCompletionReceiptFromMessage(entry.Message); ok {
 				result.AgentCompletionReceipts = appendLoadedAgentCompletionReceipt(
 					result.AgentCompletionReceipts,
@@ -243,12 +252,21 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 			result.FileSnapshots = append(result.FileSnapshots, entry.FileStates)
 		}
 		if kind := LifecycleBoundaryKind(entry.Kind); isLifecycleBoundaryKind(kind) {
+			var usageSnapshot *UsageSummary
+			if entry.Usage != nil {
+				copied := normalizeUsageSnapshot(*entry.Usage)
+				result.Usage = copied
+				usageSnapshot = &copied
+			} else if boundaryContainsUsageRelevantMessage(entry.Messages) {
+				result.Usage.LegacyBoundariesWithoutUsage++
+			}
 			boundary := LifecycleBoundary{
 				Timestamp:    entry.Timestamp,
 				Kind:         kind,
 				Messages:     cloneMessages(entry.Messages),
 				Replacements: cloneReplacements(entry.Replacements),
 				FileStates:   cloneFileStates(entry.FileStates),
+				Usage:        usageSnapshot,
 			}
 			result.LifecycleBoundaries = append(result.LifecycleBoundaries, boundary)
 			for _, message := range entry.Messages {
@@ -290,6 +308,26 @@ func (r *Recorder) RecordLifecycleBoundary(
 	replacements []Replacement,
 	fileStates map[string]FileState,
 ) error {
+	return r.RecordLifecycleBoundaryWithUsage(
+		kind,
+		messages,
+		replacements,
+		fileStates,
+		UsageSummary{},
+		false,
+	)
+}
+
+// RecordLifecycleBoundaryWithUsage appends one active-context transition and
+// a cumulative provider-reported usage snapshot in the same durable record.
+func (r *Recorder) RecordLifecycleBoundaryWithUsage(
+	kind LifecycleBoundaryKind,
+	messages []*schema.Message,
+	replacements []Replacement,
+	fileStates map[string]FileState,
+	usage UsageSummary,
+	usageKnown bool,
+) error {
 	if r == nil {
 		return nil
 	}
@@ -309,12 +347,18 @@ func (r *Recorder) RecordLifecycleBoundary(
 	if r.file == nil {
 		return nil
 	}
+	var usageSnapshot *UsageSummary
+	if usageKnown {
+		copied := prepareUsageSnapshot(usage)
+		usageSnapshot = &copied
+	}
 	if err := r.encodeEntryLocked(recordEntry{
 		Timestamp:    time.Now().UTC(),
 		Kind:         string(kind),
 		Messages:     cloneMessages(messages),
 		Replacements: cloneReplacements(replacements),
 		FileStates:   cloneFileStates(fileStates),
+		Usage:        usageSnapshot,
 	}, "encode lifecycle boundary"); err != nil {
 		return err
 	}

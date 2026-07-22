@@ -162,7 +162,7 @@ func dialogStateID(state AppState) string {
 
 func isDialogState(state AppState) bool {
 	switch state {
-	case StatePermission, StateResume, StateCostWarning, StateHelp,
+	case StatePermission, StateResume, StateHelp,
 		StateBypassConfirm, StateMCPApproval, StateModelPicker,
 		StateBackgroundTasks, StateMCPSettings, StateAgentWizard, StateTeams,
 		StateCommandPalette, StatePlanApproval, StateAskUser, StateAgentPicker:
@@ -291,8 +291,6 @@ func (a *App) renderDialogState(state AppState, base string) string {
 		return a.dialog.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
 	case StateResume:
 		return a.resume.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
-	case StateCostWarning:
-		return a.costDialogOverlay(base)
 	case StateHelp:
 		return a.help.Overlay(base, a.layout.overlayRect.Width, a.layout.overlayRect.Height)
 	case StateBypassConfirm:
@@ -447,9 +445,6 @@ func (a *App) handleActiveDialogKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 			}
 		}
 		return true, nil
-	case StateCostWarning:
-		a.popDialog(state)
-		return true, nil
 	case StateBypassConfirm:
 		return true, a.handleBypassConfirmKey(msg)
 	default:
@@ -541,7 +536,7 @@ func (a *App) closeActiveDialog() (handled, continueInterrupt bool) {
 		a.commandPalette.Close()
 	case StateAgentPicker:
 		a.agentPicker.Close()
-	case StateBypassConfirm, StateCostWarning:
+	case StateBypassConfirm:
 	}
 	if state == StatePermission || state == StatePlanApproval || state == StateAskUser {
 		a.captureActiveThreadAttentionResponseData()
