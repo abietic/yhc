@@ -107,50 +107,229 @@ func (a *App) navigateAgentThread(delta int) tea.Cmd {
 		}
 	}
 	target := items[(index+delta+len(items))%len(items)]
-	if err := a.activateThreadEntry(target); err != nil {
+	pageCmd, err := a.activateThreadEntry(target)
+	if err != nil {
 		a.showNotification(err.Error(), NotifyError)
 		return nil
 	}
-	return a.ensureSpinnerTick()
+	return tea.Batch(pageCmd, a.ensureSpinnerTick())
 }
 
 func (a *App) activateThreadByID(threadID string) error {
+	cmd, err := a.activateThreadByIDWithCmd(threadID)
+	if err != nil || cmd == nil {
+		return err
+	}
+	if msg := cmd(); msg != nil {
+		if loaded, ok := msg.(agentTranscriptPageLoadedMsg); ok {
+			a.applyAgentTranscriptPage(loaded)
+		}
+	}
+	return nil
+}
+
+func (a *App) activateThreadByIDWithCmd(threadID string) (tea.Cmd, error) {
 	entry, ok := a.threadNavigationEntry(threadID)
 	if !ok {
-		return fmt.Errorf("agent thread %q is no longer available", threadID)
+		return nil, fmt.Errorf("agent thread %q is no longer available", threadID)
 	}
 	return a.activateThreadEntry(entry)
 }
 
-func (a *App) activateThreadEntry(entry engine.RuntimeThreadCatalogEntry) error {
+func (a *App) activateThreadEntry(entry engine.RuntimeThreadCatalogEntry) (tea.Cmd, error) {
 	if a == nil {
-		return fmt.Errorf("agent thread navigation is unavailable")
+		return nil, fmt.Errorf("agent thread navigation is unavailable")
 	}
 	if entry.ThreadID == a.leaderThreadViewID() || entry.AgentID == "" {
 		if err := a.switchThreadView(a.leaderThreadViewID(), engine.ThreadModeLiveAttach); err != nil {
-			return err
+			return nil, err
 		}
 		a.syncRuntimeThreadAttention()
 		a.presentNextThreadAttention()
-		return nil
+		return nil, nil
 	}
-	if a.agentDetailProvider == nil {
-		return fmt.Errorf("agent thread detail is unavailable")
+	// Standalone TUI fixtures may install only the legacy detail reader. The
+	// production binding always supplies AgentTranscriptPage and never enters
+	// this compatibility path.
+	if a.agentTranscriptProvider == nil && a.agentDetailProvider != nil {
+		detail, ok := a.agentDetailProvider(entry.AgentID)
+		if !ok {
+			return nil, fmt.Errorf("agent thread %q has no readable transcript", entry.ThreadID)
+		}
+		if err := a.switchThreadView(entry.ThreadID, entry.Mode); err != nil {
+			return nil, err
+		}
+		if view := a.threadViews.active(); view != nil {
+			view.displayLabel = agentThreadLabel(entry, a.leaderThreadViewID())
+		}
+		a.projectAgentThread(detail)
+		a.syncRuntimeThreadAttention()
+		a.presentNextThreadAttention()
+		return nil, nil
 	}
-	detail, ok := a.agentDetailProvider(entry.AgentID)
+	selection, _, ok := a.agentTranscriptSelection(entry)
 	if !ok {
-		return fmt.Errorf("agent thread %q has no readable transcript", entry.ThreadID)
+		return nil, fmt.Errorf("agent thread %q has no current generation", entry.ThreadID)
+	}
+	if a.agentTranscriptProvider == nil {
+		return nil, fmt.Errorf("agent thread transcript is unavailable")
 	}
 	if err := a.switchThreadView(entry.ThreadID, entry.Mode); err != nil {
-		return err
+		return nil, err
 	}
 	if view := a.threadViews.active(); view != nil {
 		view.displayLabel = agentThreadLabel(entry, a.leaderThreadViewID())
+		view.transcript.bind(selection)
+		a.projectActiveAgentTranscript()
+		request, started := view.transcript.begin(agentTranscriptSurfaceThread, false)
+		if started {
+			a.syncRuntimeThreadAttention()
+			a.presentNextThreadAttention()
+			return agentTranscriptPageCmd(a.agentTranscriptProvider, request), nil
+		}
 	}
-	a.projectAgentThread(detail)
 	a.syncRuntimeThreadAttention()
 	a.presentNextThreadAttention()
-	return nil
+	return nil, nil
+}
+
+func (a *App) agentTranscriptSelection(entry engine.RuntimeThreadCatalogEntry) (agentTranscriptSelection, uint64, bool) {
+	if a == nil || a.taskAgentSnapshotProvider == nil {
+		return agentTranscriptSelection{}, 0, false
+	}
+	snapshot := a.taskAgentSnapshotProvider()
+	for _, task := range snapshot.Tasks {
+		if task.Kind != engine.AppStateTaskLocalAgent || task.SourceID != entry.AgentID || task.ThreadID != entry.ThreadID {
+			continue
+		}
+		selection := agentTranscriptSelectionFromTask(task, entry.Mode)
+		return selection, snapshot.Revision, selection.valid()
+	}
+	return agentTranscriptSelection{}, snapshot.Revision, false
+}
+
+func (a *App) agentTranscriptSelectionByAgent(agentID string) (agentTranscriptSelection, bool) {
+	if a == nil || a.threadCatalogProvider == nil {
+		return agentTranscriptSelection{}, false
+	}
+	for _, entry := range a.threadCatalogProvider().Threads {
+		if entry.AgentID == agentID {
+			selection, _, found := a.agentTranscriptSelection(entry)
+			return selection, found
+		}
+	}
+	return agentTranscriptSelection{}, false
+}
+
+func (a *App) projectActiveAgentTranscript() {
+	if a == nil || a.threadViews == nil || a.chat == nil {
+		return
+	}
+	view := a.threadViews.active()
+	if view == nil || view.ThreadID == a.leaderThreadViewID() {
+		return
+	}
+	follow := a.chat.follow
+	offsetIdx := a.chat.offsetIdx
+	offsetLine := a.chat.offsetLine
+	scrollAwayCount := a.chat.scrollAwayCount
+	anchor := ""
+	if !follow && offsetIdx >= 0 && offsetIdx < len(view.projectedIDs) {
+		anchor = view.projectedIDs[offsetIdx]
+	}
+	a.chat.Reset()
+	identities := make([]string, 0, len(view.transcript.messages))
+	for _, message := range view.transcript.messages {
+		identity := agentTranscriptMessageIdentity(message)
+		if identity == "" {
+			continue
+		}
+		identities = append(identities, identity)
+		a.chat.AppendHistoryItem(newAgentTranscriptHistoryItem(message))
+	}
+	if view.transcript.err != "" {
+		a.chat.AppendSystem("Agent transcript: " + view.transcript.err)
+	}
+	if follow {
+		a.chat.ResetFollow()
+	} else {
+		a.chat.follow = false
+		a.chat.offsetIdx = min(max(0, offsetIdx), max(0, len(a.chat.items)-1))
+		if anchor != "" {
+			for index, identity := range identities {
+				if identity == anchor {
+					a.chat.offsetIdx = index
+					break
+				}
+			}
+		}
+		a.chat.offsetLine = max(0, offsetLine)
+		a.chat.scrollAwayCount = min(max(0, scrollAwayCount), len(a.chat.items))
+		a.chat.viewDirty = true
+	}
+	if a.selection != nil {
+		a.selection.Clear()
+	}
+	view.projectedAgentID = view.transcript.selection.AgentID
+	view.projectedRevision = view.transcript.revision
+	view.projectedIDs = identities
+}
+
+func (a *App) applyAgentTranscriptPage(msg agentTranscriptPageLoadedMsg) bool {
+	if a == nil {
+		return false
+	}
+	switch msg.request.surface {
+	case agentTranscriptSurfaceThread:
+		if a.threadViews == nil {
+			return false
+		}
+		view := a.threadViews.views[msg.request.selection.ThreadID]
+		if view == nil || view.ThreadID != a.activeThreadViewID() {
+			if view != nil {
+				view.transcript.discard(msg)
+			}
+			return false
+		}
+		entry, exists := a.threadNavigationEntry(view.ThreadID)
+		if !exists {
+			view.transcript.discard(msg)
+			return false
+		}
+		current, _, exists := a.agentTranscriptSelection(entry)
+		if !exists || current != msg.request.selection {
+			view.transcript.bind(current)
+			a.projectActiveAgentTranscript()
+			return false
+		}
+		if !view.transcript.apply(msg) {
+			return false
+		}
+		view.Mode = view.transcript.selection.Mode
+		a.projectActiveAgentTranscript()
+		return true
+	case agentTranscriptSurfaceBackground:
+		return a.backgroundTasks != nil && a.backgroundTasks.applyTranscriptPage(msg)
+	case agentTranscriptSurfaceTeams:
+		return a.teamsPanel != nil && a.teamsPanel.applyTranscriptPage(msg)
+	default:
+		return false
+	}
+}
+
+func (a *App) loadOlderActiveAgentTranscript() tea.Cmd {
+	if a == nil || a.isLeaderThreadView() || a.threadViews == nil || a.agentTranscriptProvider == nil {
+		return nil
+	}
+	view := a.threadViews.active()
+	if view == nil || a.chat == nil || a.chat.offsetIdx > 0 || a.chat.offsetLine > 0 {
+		return nil
+	}
+	request, started := view.transcript.older(agentTranscriptSurfaceThread)
+	if !started {
+		return nil
+	}
+	return agentTranscriptPageCmd(a.agentTranscriptProvider, request)
 }
 
 func (a *App) projectAgentThread(detail engine.AgentDetailSnapshot) {
@@ -232,8 +411,20 @@ func (a *App) appendAgentDetailMessage(message engine.AgentDetailMessage) {
 }
 
 func (a *App) refreshActiveThreadProjection() bool {
+	running, cmd := a.refreshActiveThreadProjectionWithCmd()
+	if cmd != nil {
+		if msg := cmd(); msg != nil {
+			if loaded, ok := msg.(agentTranscriptPageLoadedMsg); ok {
+				a.applyAgentTranscriptPage(loaded)
+			}
+		}
+	}
+	return running
+}
+
+func (a *App) refreshActiveThreadProjectionWithCmd() (bool, tea.Cmd) {
 	if a == nil || a.isLeaderThreadView() {
-		return false
+		return false, nil
 	}
 	entry, ok := a.threadNavigationEntry(a.activeThreadViewID())
 	if !ok {
@@ -243,35 +434,52 @@ func (a *App) refreshActiveThreadProjection() bool {
 			a.syncRuntimeThreadAttention()
 			a.presentNextThreadAttention()
 		}
-		return false
+		return false, nil
 	}
 	view := a.threadViews.active()
 	if view != nil {
 		view.Mode = entry.Mode
 		view.displayLabel = agentThreadLabel(entry, a.leaderThreadViewID())
 	}
-	if a.agentDetailProvider != nil && entry.AgentID != "" {
-		if detail, exists := a.agentDetailProvider(entry.AgentID); exists {
-			a.projectAgentThread(detail)
+	var pageCmd tea.Cmd
+	if view != nil && entry.AgentID != "" {
+		if a.agentTranscriptProvider == nil && a.agentDetailProvider != nil {
+			if detail, exists := a.agentDetailProvider(entry.AgentID); exists {
+				a.projectAgentThread(detail)
+			}
+		} else if selection, revision, found := a.agentTranscriptSelection(entry); found {
+			changed := view.transcript.bind(selection)
+			if changed {
+				a.projectActiveAgentTranscript()
+			}
+			force := !changed && view.transcript.initialized && selection.writable() &&
+				a.chat.follow && revision > view.transcript.revision
+			if request, started := view.transcript.begin(agentTranscriptSurfaceThread, force); started {
+				pageCmd = agentTranscriptPageCmd(a.agentTranscriptProvider, request)
+			}
 		}
 	}
 	if isThreadActiveStatus(entry.Status) {
 		if view != nil {
 			view.refreshTicks = 0
 		}
-		return true
+		return true, pageCmd
 	}
 	if view != nil && view.refreshTicks > 0 {
 		view.refreshTicks--
-		return true
+		return true, pageCmd
 	}
-	return false
+	return false, pageCmd
 }
 
 func (a *App) sendActiveAgentThreadMessage(content string) tea.Cmd {
 	entry, ok := a.threadNavigationEntry(a.activeThreadViewID())
 	if !ok || entry.AgentID == "" {
 		a.showNotification("Active Agent thread is no longer available", NotifyError)
+		return nil
+	}
+	if entry.Mode == engine.ThreadModeReplayOnly || entry.Mode == engine.ThreadModeEvictedTranscript {
+		a.showNotification("Replay and evicted Agent views are read-only", NotifyWarning)
 		return nil
 	}
 	if a.agentSendProvider == nil {

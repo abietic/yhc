@@ -44,10 +44,13 @@ type TeamsPanel struct {
 	detailLoaded bool
 	detailWidth  int
 	control      agentDetailControl
+	transcript   agentTranscriptPager
 
-	snapshotProvider func() engine.AppStateSnapshot
-	detailProvider   func(string) (engine.AgentDetailSnapshot, bool)
-	snapshotRevision uint64
+	snapshotProvider            func() engine.AppStateSnapshot
+	detailProvider              func(string) (engine.AgentDetailSnapshot, bool)
+	transcriptProvider          agentTranscriptPageProvider
+	transcriptSelectionProvider func(string) (agentTranscriptSelection, bool)
+	snapshotRevision            uint64
 }
 
 // teamMemberItem represents a single team member entry in the panel list.
@@ -65,6 +68,7 @@ type teamMemberItem struct {
 	tokenCount   int
 	summary      string
 	task         string // current task or last completed task
+	agentTask    engine.AppStateTask
 }
 
 // NewTeamsPanel creates a new teams panel.
@@ -80,6 +84,14 @@ func (p *TeamsPanel) SetSnapshotProvider(provider func() engine.AppStateSnapshot
 // SetDetailProvider installs the same engine-owned detail reader as Ctrl+B.
 func (p *TeamsPanel) SetDetailProvider(provider func(string) (engine.AgentDetailSnapshot, bool)) {
 	p.detailProvider = provider
+}
+
+func (p *TeamsPanel) SetTranscriptProvider(provider agentTranscriptPageProvider) {
+	p.transcriptProvider = provider
+}
+
+func (p *TeamsPanel) SetTranscriptSelectionProvider(provider func(string) (agentTranscriptSelection, bool)) {
+	p.transcriptSelectionProvider = provider
 }
 
 // SetControlProviders installs engine-scoped send/resume and abort actions.
@@ -110,6 +122,7 @@ func (p *TeamsPanel) Show() {
 	p.detailAgent = ""
 	p.detailTab = agentDetailOverview
 	p.detailLoaded = false
+	p.transcript = agentTranscriptPager{}
 	p.control.reset()
 	p.Refresh()
 }
@@ -144,7 +157,11 @@ func (p *TeamsPanel) Refresh() {
 		p.cursor = 0
 	}
 	if p.subView == teamsViewDetail && p.detailAgent != "" {
-		p.refreshAgentDetail(false)
+		if p.transcriptProvider == nil {
+			p.refreshAgentDetail(false)
+		} else {
+			p.refreshAgentSummary()
+		}
 	}
 }
 
@@ -158,22 +175,28 @@ func (p *TeamsPanel) HandleKey(msg tea.KeyMsg, viewHeight int) (dismissed bool) 
 // HandleKeyWithCmd preserves text-input cursor commands for the App event loop.
 func (p *TeamsPanel) HandleKeyWithCmd(msg tea.KeyMsg, viewHeight int) (dismissed bool, cmd tea.Cmd) {
 	if p.subView == teamsViewDetail && p.detailAgent != "" {
-		handled, changed, controlCmd := p.control.handleKey(p.detailAgent, p.detail.Agent.Status, p.detail.SteeringState, msg)
+		handled, changed, controlCmd := p.control.handleKey(
+			p.detailAgent, p.detail.Agent.Status, p.detail.SteeringState, p.transcript.selection.writable(), msg,
+		)
 		if handled {
 			if changed {
-				p.refreshAgentDetail(true)
+				if p.transcriptProvider == nil {
+					p.refreshAgentDetail(true)
+				} else {
+					p.refreshAgentSummary()
+				}
 			}
 			return false, controlCmd
 		}
 	}
 	if p.subView == teamsViewDetail {
-		p.handleDetailKey(msg, viewHeight)
-		return false, nil
+		return false, p.handleDetailKey(msg, viewHeight)
 	}
-	return p.handleListKey(msg, viewHeight), nil
+	dismissed, cmd = p.handleListKey(msg, viewHeight)
+	return dismissed, cmd
 }
 
-func (p *TeamsPanel) handleListKey(msg tea.KeyMsg, viewHeight int) bool {
+func (p *TeamsPanel) handleListKey(msg tea.KeyMsg, viewHeight int) (bool, tea.Cmd) {
 	maxVisible := viewHeight - 10 // room for chrome
 	if maxVisible < 3 {
 		maxVisible = 3
@@ -182,37 +205,37 @@ func (p *TeamsPanel) handleListKey(msg tea.KeyMsg, viewHeight int) bool {
 	switch msg.String() {
 	case "esc", "q":
 		p.Close()
-		return true
+		return true, nil
 
 	case "up", "k":
 		if p.cursor > 0 {
 			p.cursor--
 			p.adjustListScroll(maxVisible)
 		}
-		return false
+		return false, nil
 
 	case "down", "j":
 		if p.cursor < len(p.items)-1 {
 			p.cursor++
 			p.adjustListScroll(maxVisible)
 		}
-		return false
+		return false, nil
 
 	case "enter":
 		if len(p.items) > 0 && p.cursor < len(p.items) {
-			p.enterDetailView()
+			return false, p.enterDetailView()
 		}
-		return false
+		return false, nil
 
 	case "s":
 		if len(p.items) > 0 && p.cursor < len(p.items) {
 			p.stopSelectedMember()
 		}
-		return false
+		return false, nil
 
 	case "r":
 		p.Refresh()
-		return false
+		return false, nil
 
 	case "pgup":
 		p.cursor -= maxVisible
@@ -220,7 +243,7 @@ func (p *TeamsPanel) handleListKey(msg tea.KeyMsg, viewHeight int) bool {
 			p.cursor = 0
 		}
 		p.adjustListScroll(maxVisible)
-		return false
+		return false, nil
 
 	case "pgdown":
 		p.cursor += maxVisible
@@ -231,12 +254,12 @@ func (p *TeamsPanel) handleListKey(msg tea.KeyMsg, viewHeight int) bool {
 			p.cursor = 0
 		}
 		p.adjustListScroll(maxVisible)
-		return false
+		return false, nil
 
 	case "home", "g":
 		p.cursor = 0
 		p.offset = 0
-		return false
+		return false, nil
 
 	case "end", "G":
 		p.cursor = len(p.items) - 1
@@ -244,13 +267,13 @@ func (p *TeamsPanel) handleListKey(msg tea.KeyMsg, viewHeight int) bool {
 			p.cursor = 0
 		}
 		p.adjustListScroll(maxVisible)
-		return false
+		return false, nil
 	}
 
-	return false
+	return false, nil
 }
 
-func (p *TeamsPanel) handleDetailKey(msg tea.KeyMsg, viewHeight int) {
+func (p *TeamsPanel) handleDetailKey(msg tea.KeyMsg, viewHeight int) tea.Cmd {
 	maxLines := viewHeight - 8
 	if maxLines < 3 {
 		maxLines = 3
@@ -267,61 +290,82 @@ func (p *TeamsPanel) handleDetailKey(msg tea.KeyMsg, viewHeight int) {
 		p.detailOffset = 0
 		p.detailAgent = ""
 		p.detailLoaded = false
+		p.transcript = agentTranscriptPager{}
 		p.control.reset()
-		return
+		return nil
 
 	case "left", "h", "shift+tab":
 		p.detailTab = p.detailTab.previous()
 		p.detailOffset = 0
+		if p.transcriptProvider != nil && (p.detailTab == agentDetailOutput || p.detailTab == agentDetailLineage) {
+			p.refreshAgentDetail(true)
+		}
 		p.rebuildAgentDetailLines()
-		return
+		return nil
 
 	case "right", "l", "tab":
 		p.detailTab = p.detailTab.next()
 		p.detailOffset = 0
+		if p.transcriptProvider != nil && (p.detailTab == agentDetailOutput || p.detailTab == agentDetailLineage) {
+			p.refreshAgentDetail(true)
+		}
 		p.rebuildAgentDetailLines()
-		return
+		return nil
 
 	case "r":
-		p.refreshAgentDetail(true)
-		return
+		if p.transcriptProvider == nil || p.detailTab == agentDetailOutput || p.detailTab == agentDetailLineage {
+			p.refreshAgentDetail(true)
+		} else {
+			p.refreshAgentSummary()
+		}
+		return p.requestTranscript(true)
 
 	case "up", "k":
 		p.detailOffset--
 		if p.detailOffset < 0 {
 			p.detailOffset = 0
 		}
-		return
+		if p.detailOffset == 0 && p.detailTab == agentDetailTranscript {
+			return p.requestOlderTranscript()
+		}
+		return nil
 
 	case "down", "j":
 		p.detailOffset++
 		if p.detailOffset > maxOffset {
 			p.detailOffset = maxOffset
 		}
-		return
+		return nil
 
 	case "pgup":
 		p.detailOffset -= maxLines
 		if p.detailOffset < 0 {
 			p.detailOffset = 0
 		}
-		return
+		if p.detailOffset == 0 && p.detailTab == agentDetailTranscript {
+			return p.requestOlderTranscript()
+		}
+		return nil
 
 	case "pgdown":
 		p.detailOffset += maxLines
 		if p.detailOffset > maxOffset {
 			p.detailOffset = maxOffset
 		}
-		return
+		return nil
 
 	case "home", "g":
 		p.detailOffset = 0
-		return
+		if p.detailTab == agentDetailTranscript {
+			return p.requestOlderTranscript()
+		}
+		return nil
 
 	case "end", "G":
 		p.detailOffset = maxOffset
-		return
+		return nil
 	}
+	return nil
 }
 
 func (p *TeamsPanel) adjustListScroll(maxVisible int) {
@@ -333,7 +377,7 @@ func (p *TeamsPanel) adjustListScroll(maxVisible int) {
 	}
 }
 
-func (p *TeamsPanel) enterDetailView() {
+func (p *TeamsPanel) enterDetailView() tea.Cmd {
 	item := p.items[p.cursor]
 	p.control.reset()
 	p.subView = teamsViewDetail
@@ -346,31 +390,89 @@ func (p *TeamsPanel) enterDetailView() {
 	p.detailAgent = item.id
 	p.detailTab = agentDetailOverview
 	p.detailLoaded = false
-	if p.detailProvider != nil {
+	if p.transcriptProvider == nil && p.detailProvider != nil {
+		p.transcript.bind(agentTranscriptSelectionFromTask(item.agentTask, engine.ThreadModeLiveAttach))
 		p.refreshAgentDetail(true)
-	} else {
-		p.detail = engine.AgentDetailSnapshot{
-			Revision: p.snapshotRevision,
-			Storage:  "compatibility",
-			Agent: engine.RuntimeAgentSnapshot{
-				AgentID:     item.id,
-				Name:        item.name,
-				Task:        item.task,
-				Description: item.description,
-				Status:      item.status,
-				StartedAt:   item.startedAt,
-				CompletedAt: item.completedAt,
-				Progress: engine.RuntimeAgentProgressSnapshot{
-					ToolUses:     item.toolUseCount,
-					TotalTokens:  item.tokenCount,
-					LastToolName: item.lastToolName,
-					Summary:      item.summary,
-				},
-			},
-		}
-		p.detailLoaded = true
-		p.rebuildAgentDetailLines()
+		return nil
 	}
+	selection, ok := p.transcriptSelection(item.id)
+	if !ok {
+		selection = agentTranscriptSelectionFromTask(item.agentTask, engine.ThreadModeReplayOnly)
+	}
+	p.transcript.bind(selection)
+	p.detail = agentDetailSnapshotFromTask(item.agentTask, p.snapshotRevision, selection.Mode)
+	if !ok {
+		p.detail.LoadError = "Agent transcript selection is unavailable"
+	}
+	p.detailLoaded = true
+	p.rebuildAgentDetailLines()
+	return p.requestTranscript(false)
+}
+
+func (p *TeamsPanel) transcriptSelection(agentID string) (agentTranscriptSelection, bool) {
+	if p.transcriptSelectionProvider == nil {
+		return agentTranscriptSelection{}, false
+	}
+	return p.transcriptSelectionProvider(agentID)
+}
+
+func (p *TeamsPanel) requestTranscript(force bool) tea.Cmd {
+	request, started := p.transcript.begin(agentTranscriptSurfaceTeams, force)
+	if !started {
+		return nil
+	}
+	return agentTranscriptPageCmd(p.transcriptProvider, request)
+}
+
+func (p *TeamsPanel) ensureTranscriptPage() tea.Cmd {
+	if !p.visible || p.subView != teamsViewDetail || p.detailAgent == "" {
+		return nil
+	}
+	return p.requestTranscript(false)
+}
+
+func (p *TeamsPanel) requestOlderTranscript() tea.Cmd {
+	request, started := p.transcript.older(agentTranscriptSurfaceTeams)
+	if !started {
+		return nil
+	}
+	return agentTranscriptPageCmd(p.transcriptProvider, request)
+}
+
+func (p *TeamsPanel) applyTranscriptPage(msg agentTranscriptPageLoadedMsg) bool {
+	if !p.visible || p.subView != teamsViewDetail || p.detailAgent != msg.request.selection.AgentID {
+		p.transcript.discard(msg)
+		return false
+	}
+	current, ok := p.transcriptSelection(p.detailAgent)
+	if !ok || current != msg.request.selection {
+		p.transcript.bind(current)
+		p.rebuildAgentDetailLines()
+		return false
+	}
+	if !p.transcript.apply(msg) {
+		return false
+	}
+	p.detail.Storage = p.transcript.storage
+	p.rebuildAgentDetailLines()
+	return true
+}
+
+func (p *TeamsPanel) refreshAgentSummary() {
+	if p.detailAgent == "" || p.cursor < 0 || p.cursor >= len(p.items) {
+		return
+	}
+	item := p.items[p.cursor]
+	if item.id != p.detailAgent {
+		return
+	}
+	if selection, ok := p.transcriptSelection(item.id); ok {
+		p.transcript.bind(selection)
+	}
+	summary := agentDetailSnapshotFromTask(item.agentTask, p.snapshotRevision, p.transcript.selection.Mode)
+	p.detail = mergeAgentDetailProjection(p.detail, summary)
+	p.detailLoaded = true
+	p.rebuildAgentDetailLines()
 }
 
 func (p *TeamsPanel) refreshAgentDetail(force bool) {
@@ -398,7 +500,11 @@ func (p *TeamsPanel) rebuildAgentDetailLines() {
 	if width <= 0 {
 		width = 68
 	}
-	p.detailLines = buildAgentDetailLines(p.detail, p.detailTab, width, time.Now())
+	if p.detailTab == agentDetailTranscript && p.transcriptProvider != nil {
+		p.detailLines = buildAgentTranscriptPageLines(p.transcript, width)
+	} else {
+		p.detailLines = buildAgentDetailLines(p.detail, p.detailTab, width, time.Now())
+	}
 }
 
 func (p *TeamsPanel) stopSelectedMember() {
@@ -557,7 +663,7 @@ func (p *TeamsPanel) renderDetailView(dialogWidth, height int) string {
 	// Footer
 	parts = append(parts, "")
 	parts = append(parts, strings.Repeat("\u2500", dialogWidth-4))
-	help := agentDetailControlHelp(p.detail, dialogWidth-4)
+	help := agentDetailControlHelp(p.detail, p.transcript.selection.Mode, dialogWidth-4)
 	helpText := p.styles.DialogHelp.Render(help)
 	parts = append(parts, helpText)
 
@@ -702,6 +808,7 @@ func (p *TeamsPanel) buildItems(snapshot engine.AppStateSnapshot) []teamMemberIt
 			tokenCount:   agent.Progress.TotalTokens,
 			summary:      agent.Progress.Summary,
 			task:         task,
+			agentTask:    agent,
 		})
 	}
 

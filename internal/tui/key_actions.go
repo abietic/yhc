@@ -149,29 +149,28 @@ func (a *App) handleKeyAction(action keybindings.Action, msg tea.KeyMsg) (bool, 
 		}
 		return true, nil
 	case keybindings.ActionTaskBackground:
-		a.enterBackgroundTasks()
-		return true, bgTaskTickCmd()
+		return true, tea.Batch(a.enterBackgroundTasks(), bgTaskTickCmd())
 	case keybindings.ActionScrollPageUp:
 		a.chat.ScrollUp(a.layout.chatHeight)
-		return true, nil
+		return true, a.loadOlderActiveAgentTranscript()
 	case keybindings.ActionScrollPageDown:
 		a.chat.ScrollDown(a.layout.chatHeight)
 		return true, nil
 	case keybindings.ActionScrollHalfUp:
 		a.chat.ScrollUp(max(1, a.layout.chatHeight/2))
-		return true, nil
+		return true, a.loadOlderActiveAgentTranscript()
 	case keybindings.ActionScrollHalfDown:
 		a.chat.ScrollDown(max(1, a.layout.chatHeight/2))
 		return true, nil
 	case keybindings.ActionScrollLineUp:
 		a.chat.ScrollUp(1)
-		return true, nil
+		return true, a.loadOlderActiveAgentTranscript()
 	case keybindings.ActionScrollLineDown:
 		a.chat.ScrollDown(1)
 		return true, nil
 	case keybindings.ActionScrollTop:
 		a.chat.ScrollToTop()
-		return true, nil
+		return true, a.loadOlderActiveAgentTranscript()
 	case keybindings.ActionScrollBottom:
 		a.chat.ResetFollow()
 		return true, nil

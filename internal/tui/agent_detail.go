@@ -65,7 +65,18 @@ func (c *agentDetailControl) reset() {
 	c.input.SetValue("")
 }
 
-func (c *agentDetailControl) handleKey(agentID, status, steeringState string, msg tea.KeyMsg) (handled, changed bool, cmd tea.Cmd) {
+func (c *agentDetailControl) handleKey(agentID, status, steeringState string, writable bool, msg tea.KeyMsg) (handled, changed bool, cmd tea.Cmd) {
+	if !writable {
+		c.reset()
+		switch msg.String() {
+		case "i", "x", "p":
+			c.notice = "Replay and evicted Agent views are read-only"
+			c.noticeError = true
+			return true, false, nil
+		default:
+			return false, false, nil
+		}
+	}
 	if c.active {
 		switch msg.String() {
 		case "esc":
@@ -288,7 +299,10 @@ func buildAgentOverviewLines(detail engine.AgentDetailSnapshot, width int, now t
 	return lines
 }
 
-func agentDetailControlHelp(detail engine.AgentDetailSnapshot, width int) string {
+func agentDetailControlHelp(detail engine.AgentDetailSnapshot, mode engine.ThreadAttachmentMode, width int) string {
+	if mode == engine.ThreadModeReplayOnly || mode == engine.ThreadModeEvictedTranscript {
+		return xansi.Truncate("  read-only replay · ←/→ view · ↑/↓ scroll · Esc back", max(8, width), "")
+	}
 	status := detail.Agent.Status
 	active := status == "running" || status == "waiting_input" || status == "paused"
 	parts := []string{"i message"}

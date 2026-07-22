@@ -417,10 +417,11 @@ func (a *App) handleActiveDialogKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 			a.popDialog(state)
 		}
 		if selected {
-			if err := a.activateThreadByID(threadID); err != nil {
+			pageCmd, err := a.activateThreadByIDWithCmd(threadID)
+			if err != nil {
 				a.showNotification(err.Error(), NotifyError)
 			}
-			return true, tea.Batch(cmd, a.ensureSpinnerTick())
+			return true, tea.Batch(cmd, pageCmd, a.ensureSpinnerTick())
 		}
 		return true, cmd
 	case StateBackgroundTasks:

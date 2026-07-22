@@ -159,7 +159,7 @@ func TestAgentThreadComposerSendsToChildWithoutInterruptingLeader(t *testing.T) 
 		sentAgent, sentContent = agentID, content
 		return engine.AgentMessageResult{AgentID: agentID, Disposition: "queued", MessageID: "queued-1"}, nil
 	}
-	if err := app.activateThreadByID("child-alpha"); err != nil {
+	if err := app.activateThreadByID("child-beta"); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -169,7 +169,7 @@ func TestAgentThreadComposerSendsToChildWithoutInterruptingLeader(t *testing.T) 
 	app.textarea.SetValue("follow up on tests")
 	app.sendMessage()
 
-	if sentAgent != "agent-alpha" || sentContent != "follow up on tests" {
+	if sentAgent != "agent-beta" || sentContent != "follow up on tests" {
 		t.Fatalf("child send = agent:%q content:%q", sentAgent, sentContent)
 	}
 	select {
@@ -181,7 +181,7 @@ func TestAgentThreadComposerSendsToChildWithoutInterruptingLeader(t *testing.T) 
 		t.Fatalf("child send state = running:%v draft:%q queue:%#v", app.running, app.textarea.Value(), app.queuedInputPreview)
 	}
 	view := app.threadViews.active()
-	if view == nil || view.refreshTicks != 50 || !app.refreshActiveThreadProjection() || view.refreshTicks != 49 {
+	if view == nil || view.refreshTicks != 50 || !app.refreshActiveThreadProjection() || view.refreshTicks != 0 {
 		t.Fatalf("resume refresh lease = %#v", view)
 	}
 }

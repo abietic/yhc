@@ -223,13 +223,15 @@ type App struct {
 	taskPanelLines  []string // pre-rendered task panel lines
 	taskPanelOffset int      // scroll offset
 
-	agentTraceProvider       func() []engine.AgentParentTraceSnapshot
-	threadCatalogProvider    func() engine.RuntimeThreadCatalogSnapshot
-	threadAttentionProvider  func() []engine.RuntimeThreadAttentionSnapshot
-	agentDetailProvider      func(string) (engine.AgentDetailSnapshot, bool)
-	agentSendProvider        func(string, string) (engine.AgentMessageResult, error)
-	agentCancelInputProvider func(string, string) (bool, error)
-	spinnerTickScheduled     bool
+	agentTraceProvider        func() []engine.AgentParentTraceSnapshot
+	taskAgentSnapshotProvider func() engine.AppStateSnapshot
+	threadCatalogProvider     func() engine.RuntimeThreadCatalogSnapshot
+	threadAttentionProvider   func() []engine.RuntimeThreadAttentionSnapshot
+	agentDetailProvider       func(string) (engine.AgentDetailSnapshot, bool)
+	agentTranscriptProvider   agentTranscriptPageProvider
+	agentSendProvider         func(string, string) (engine.AgentMessageResult, error)
+	agentCancelInputProvider  func(string, string) (bool, error)
+	spinnerTickScheduled      bool
 }
 
 // StatusLineFunc is a hook that can customize the status line content.
@@ -417,6 +419,7 @@ func (a *App) SetEngine(eng *engine.QueryEngine) {
 func (a *App) bindTaskAgentSnapshotProvider() {
 	var provider func() engine.AppStateSnapshot
 	var detailProvider func(string) (engine.AgentDetailSnapshot, bool)
+	var transcriptProvider agentTranscriptPageProvider
 	var sendProvider func(string, string) (engine.AgentMessageResult, error)
 	var cancelInputProvider func(string, string) (bool, error)
 	var abortProvider func(string) error
@@ -428,6 +431,7 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 	if a != nil && a.engine != nil {
 		provider = a.engine.TaskAgentSnapshot
 		detailProvider = a.engine.AgentDetailSnapshot
+		transcriptProvider = a.engine.AgentTranscriptPage
 		sendProvider = a.engine.SendAgentMessage
 		cancelInputProvider = a.engine.CancelAgentQueuedInput
 		abortProvider = a.engine.AbortAgent
@@ -439,9 +443,11 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 	}
 	if a != nil {
 		a.agentTraceProvider = traceProvider
+		a.taskAgentSnapshotProvider = provider
 		a.threadCatalogProvider = nil
 		a.threadAttentionProvider = nil
 		a.agentDetailProvider = detailProvider
+		a.agentTranscriptProvider = transcriptProvider
 		a.agentSendProvider = sendProvider
 		a.agentCancelInputProvider = cancelInputProvider
 		if a.engine != nil {
@@ -453,12 +459,16 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 		a.backgroundTasks.SetSnapshotProvider(provider)
 		a.backgroundTasks.SetTaskManager(taskManager)
 		a.backgroundTasks.SetDetailProvider(detailProvider)
+		a.backgroundTasks.SetTranscriptProvider(transcriptProvider)
+		a.backgroundTasks.SetTranscriptSelectionProvider(a.agentTranscriptSelectionByAgent)
 		a.backgroundTasks.SetControlProviders(sendProvider, abortProvider)
 		a.backgroundTasks.SetSteeringProviders(pauseProvider, resumeProvider)
 	}
 	if a != nil && a.teamsPanel != nil {
 		a.teamsPanel.SetSnapshotProvider(provider)
 		a.teamsPanel.SetDetailProvider(detailProvider)
+		a.teamsPanel.SetTranscriptProvider(transcriptProvider)
+		a.teamsPanel.SetTranscriptSelectionProvider(a.agentTranscriptSelectionByAgent)
 		a.teamsPanel.SetControlProviders(sendProvider, abortProvider)
 		a.teamsPanel.SetSteeringProviders(pauseProvider, resumeProvider)
 	}
@@ -851,7 +861,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			} else if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionRelease {
 				if agentID, ok := a.chat.AgentTraceTargetAtViewportRow(chatY); ok {
-					a.openAgentDetail(agentID)
+					cmd := a.openAgentDetail(agentID)
+					return a, cmd
 				}
 			}
 			return a, nil
@@ -860,6 +871,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.MouseButtonWheelUp:
 			a.selection.Clear()
 			a.chat.ScrollUp(3)
+			cmd := a.loadOlderActiveAgentTranscript()
+			return a, cmd
 		case tea.MouseButtonWheelDown:
 			a.selection.Clear()
 			a.chat.ScrollDown(3)
@@ -1136,7 +1149,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		attentionCmd := a.syncRuntimeThreadAttention()
 		agentRunning := a.syncAgentToolTraces()
-		threadRunning := a.refreshActiveThreadProjection()
+		threadRunning, transcriptCmd := a.refreshActiveThreadProjectionWithCmd()
 		if a.running || agentRunning || threadRunning {
 			if !a.reducedMotion {
 				a.spinnerCount++
@@ -1157,9 +1170,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			tick := a.ensureSpinnerTick()
-			return a, tea.Batch(tick, attentionCmd)
+			return a, tea.Batch(tick, attentionCmd, transcriptCmd)
 		}
-		return a, attentionCmd
+		return a, tea.Batch(attentionCmd, transcriptCmd)
 
 	case scrollAnimTickMsg:
 		if a.reducedMotion {
@@ -1173,34 +1186,41 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case bgTaskTickMsg:
 		agentRunning := a.syncAgentToolTraces()
-		threadRunning := a.refreshActiveThreadProjection()
+		threadRunning, transcriptCmd := a.refreshActiveThreadProjectionWithCmd()
 		if a.hasDialog(StateBackgroundTasks) {
 			a.backgroundTasks.Refresh()
+			panelTranscriptCmd := a.backgroundTasks.ensureTranscriptPage()
 			if agentRunning || threadRunning {
-				return a, tea.Batch(bgTaskTickCmd(), a.ensureSpinnerTick())
+				return a, tea.Batch(bgTaskTickCmd(), a.ensureSpinnerTick(), transcriptCmd, panelTranscriptCmd)
 			}
-			return a, bgTaskTickCmd()
+			return a, tea.Batch(bgTaskTickCmd(), transcriptCmd, panelTranscriptCmd)
 		}
 		if agentRunning || threadRunning {
 			tick := a.ensureSpinnerTick()
-			return a, tick
+			return a, tea.Batch(tick, transcriptCmd)
 		}
-		return a, nil
+		return a, transcriptCmd
 
 	case teamsTickMsg:
 		agentRunning := a.syncAgentToolTraces()
-		threadRunning := a.refreshActiveThreadProjection()
+		threadRunning, transcriptCmd := a.refreshActiveThreadProjectionWithCmd()
 		if a.hasDialog(StateTeams) {
 			a.teamsPanel.Refresh()
+			panelTranscriptCmd := a.teamsPanel.ensureTranscriptPage()
 			if agentRunning || threadRunning {
-				return a, tea.Batch(teamsTickCmd(), a.ensureSpinnerTick())
+				return a, tea.Batch(teamsTickCmd(), a.ensureSpinnerTick(), transcriptCmd, panelTranscriptCmd)
 			}
-			return a, teamsTickCmd()
+			return a, tea.Batch(teamsTickCmd(), transcriptCmd, panelTranscriptCmd)
 		}
 		if agentRunning || threadRunning {
 			tick := a.ensureSpinnerTick()
-			return a, tick
+			return a, tea.Batch(tick, transcriptCmd)
 		}
+		return a, transcriptCmd
+
+	case agentTranscriptPageLoadedMsg:
+		a.applyAgentTranscriptPage(msg)
+		a.updateLayout()
 		return a, nil
 	case shellResultMsg:
 		if msg.isError {
@@ -4433,25 +4453,31 @@ func (a *App) renderExpandView() string {
 
 // --- Task Panel ---
 
-func (a *App) enterBackgroundTasks() {
-	if agentID, ok := a.chat.LatestAgentTraceTarget(); ok && a.backgroundTasks.ShowAgent(agentID) {
-		a.backgroundTasks.detailTab = a.threadDetailTab
-		a.backgroundTasks.rebuildAgentDetailLines()
-		a.pushDialog(StateBackgroundTasks)
-		return
+func (a *App) enterBackgroundTasks() tea.Cmd {
+	if agentID, ok := a.chat.LatestAgentTraceTarget(); ok {
+		found, pageCmd := a.backgroundTasks.ShowAgent(agentID)
+		if found {
+			a.backgroundTasks.detailTab = a.threadDetailTab
+			a.backgroundTasks.rebuildAgentDetailLines()
+			a.pushDialog(StateBackgroundTasks)
+			return pageCmd
+		}
 	}
 	a.backgroundTasks.Show()
 	a.pushDialog(StateBackgroundTasks)
+	return nil
 }
 
-func (a *App) openAgentDetail(agentID string) {
-	if a.backgroundTasks.ShowAgent(agentID) {
+func (a *App) openAgentDetail(agentID string) tea.Cmd {
+	found, pageCmd := a.backgroundTasks.ShowAgent(agentID)
+	if found {
 		a.backgroundTasks.detailTab = a.threadDetailTab
 		a.backgroundTasks.rebuildAgentDetailLines()
 		a.pushDialog(StateBackgroundTasks)
-		return
+		return pageCmd
 	}
 	a.showToast("Agent detail is no longer available")
+	return nil
 }
 
 func (a *App) syncAgentToolTraces() bool {

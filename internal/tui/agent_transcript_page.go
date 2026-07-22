@@ -1,0 +1,397 @@
+package tui
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	xansi "github.com/charmbracelet/x/ansi"
+
+	"github.com/abietic/yhc/engine"
+)
+
+const agentTranscriptPageLimit = 32
+
+type agentTranscriptSurface string
+
+const (
+	agentTranscriptSurfaceThread     agentTranscriptSurface = "thread"
+	agentTranscriptSurfaceBackground agentTranscriptSurface = "background_tasks"
+	agentTranscriptSurfaceTeams      agentTranscriptSurface = "teams"
+)
+
+type agentTranscriptSelection struct {
+	AgentID    string
+	ThreadID   string
+	Generation int64
+	Mode       engine.ThreadAttachmentMode
+}
+
+func agentTranscriptSelectionFromTask(task engine.AppStateTask, mode engine.ThreadAttachmentMode) agentTranscriptSelection {
+	if mode == "" {
+		mode = engine.ThreadModeLiveAttach
+	}
+	return agentTranscriptSelection{
+		AgentID: task.SourceID, ThreadID: task.ThreadID, Generation: task.Generation, Mode: mode,
+	}
+}
+
+func agentDetailSnapshotFromTask(task engine.AppStateTask, revision uint64, mode engine.ThreadAttachmentMode) engine.AgentDetailSnapshot {
+	storage := "runtime"
+	if mode == engine.ThreadModeReplayOnly || mode == engine.ThreadModeEvictedTranscript {
+		storage = "durable"
+	}
+	return engine.AgentDetailSnapshot{
+		Revision: revision,
+		Storage:  storage,
+		Agent: engine.RuntimeAgentSnapshot{
+			AgentID:         task.SourceID,
+			SessionID:       task.SessionID,
+			ThreadID:        task.ThreadID,
+			ParentThreadID:  task.ParentThreadID,
+			ParentAgentID:   task.ParentAgentID,
+			ParentToolUseID: task.ToolUseID,
+			Name:            task.Name,
+			Task:            task.Task,
+			AgentType:       task.AgentType,
+			Model:           task.Model,
+			PermissionMode:  task.PermissionMode,
+			Isolation:       task.Isolation,
+			CWD:             task.CWD,
+			WorktreePath:    task.WorktreePath,
+			WorktreeBranch:  task.WorktreeBranch,
+			TranscriptPath:  task.TranscriptPath,
+			OutputFile:      task.OutputFile,
+			Description:     task.Description,
+			Status:          task.Status,
+			Error:           task.Error,
+			Generation:      task.Generation,
+			Progress: engine.RuntimeAgentProgressSnapshot{
+				ToolUses:         task.Progress.ToolUses,
+				TotalTokens:      task.Progress.TotalTokens,
+				DurationMS:       task.Progress.DurationMS,
+				LastToolName:     task.Progress.LastToolName,
+				Summary:          task.Progress.Summary,
+				RecentActivities: append([]engine.RuntimeAgentActivitySnapshot(nil), task.Progress.RecentActivities...),
+			},
+			StartedAt:   task.StartedAt,
+			UpdatedAt:   task.UpdatedAt,
+			CompletedAt: task.CompletedAt,
+		},
+	}
+}
+
+func mergeAgentDetailProjection(current, summary engine.AgentDetailSnapshot) engine.AgentDetailSnapshot {
+	if current.Agent.AgentID != summary.Agent.AgentID ||
+		(current.Agent.Generation > 0 && current.Agent.Generation != summary.Agent.Generation) {
+		return summary
+	}
+	summary.Thread = current.Thread
+	summary.Output = current.Output
+	summary.OutputTruncated = current.OutputTruncated
+	summary.PendingMessageCount = current.PendingMessageCount
+	summary.UnresolvedCount = current.UnresolvedCount
+	summary.SteeringState = current.SteeringState
+	summary.TotalPausedMS = current.TotalPausedMS
+	if current.LoadError != "" {
+		summary.LoadError = current.LoadError
+	}
+	return summary
+}
+
+func (s agentTranscriptSelection) valid() bool {
+	return strings.TrimSpace(s.AgentID) != "" && strings.TrimSpace(s.ThreadID) != "" && s.Generation > 0
+}
+
+func (s agentTranscriptSelection) writable() bool {
+	return s.Mode == "" || s.Mode == engine.ThreadModeLiveAttach
+}
+
+type agentTranscriptPageRequestMsg struct {
+	surface           agentTranscriptSurface
+	selection         agentTranscriptSelection
+	requestGeneration uint64
+	cursor            string
+}
+
+type agentTranscriptPageLoadedMsg struct {
+	request agentTranscriptPageRequestMsg
+	page    engine.AgentTranscriptPage
+	found   bool
+	err     error
+}
+
+type agentTranscriptPageProvider func(engine.AgentTranscriptPageRequest) (engine.AgentTranscriptPage, bool, error)
+
+type agentTranscriptPager struct {
+	selection         agentTranscriptSelection
+	requestGeneration uint64
+	loading           bool
+	initialized       bool
+	requestedCursor   string
+	nextCursor        string
+	hasMore           bool
+	messages          []engine.AgentTranscriptMessage
+	revision          uint64
+	storage           string
+	err               string
+}
+
+func (p *agentTranscriptPager) bind(selection agentTranscriptSelection) bool {
+	if p.selection == selection {
+		return false
+	}
+	p.requestGeneration++
+	p.selection = selection
+	p.loading = false
+	p.initialized = false
+	p.requestedCursor = ""
+	p.nextCursor = ""
+	p.hasMore = false
+	p.messages = nil
+	p.revision = 0
+	p.storage = ""
+	p.err = ""
+	return true
+}
+
+func (p *agentTranscriptPager) begin(surface agentTranscriptSurface, force bool) (agentTranscriptPageRequestMsg, bool) {
+	if !p.selection.valid() || p.loading || (!force && p.initialized) {
+		return agentTranscriptPageRequestMsg{}, false
+	}
+	if force {
+		p.requestGeneration++
+		p.initialized = false
+		p.nextCursor = ""
+		p.hasMore = false
+		p.messages = nil
+		p.err = ""
+	}
+	return p.request(surface, "")
+}
+
+func (p *agentTranscriptPager) older(surface agentTranscriptSurface) (agentTranscriptPageRequestMsg, bool) {
+	if !p.selection.valid() || p.loading || !p.initialized || !p.hasMore || strings.TrimSpace(p.nextCursor) == "" {
+		return agentTranscriptPageRequestMsg{}, false
+	}
+	return p.request(surface, p.nextCursor)
+}
+
+func (p *agentTranscriptPager) request(surface agentTranscriptSurface, cursor string) (agentTranscriptPageRequestMsg, bool) {
+	p.requestGeneration++
+	p.loading = true
+	p.requestedCursor = cursor
+	return agentTranscriptPageRequestMsg{
+		surface:           surface,
+		selection:         p.selection,
+		requestGeneration: p.requestGeneration,
+		cursor:            cursor,
+	}, true
+}
+
+func (p *agentTranscriptPager) apply(msg agentTranscriptPageLoadedMsg) bool {
+	request := msg.request
+	if request.selection != p.selection || request.requestGeneration != p.requestGeneration ||
+		request.cursor != p.requestedCursor || !p.loading {
+		return false
+	}
+	p.loading = false
+	p.initialized = true
+	if msg.err != nil {
+		p.err = msg.err.Error()
+		return true
+	}
+	if !msg.found {
+		p.err = "Agent transcript is no longer available"
+		return true
+	}
+	page := msg.page
+	if page.AgentID != p.selection.AgentID || page.ThreadID != p.selection.ThreadID ||
+		page.Generation != p.selection.Generation {
+		p.err = "Agent transcript selection changed while loading"
+		return true
+	}
+	if request.cursor == "" {
+		merged, err := prependAgentTranscriptMessages(page.Messages, nil)
+		if err != nil {
+			p.err = err.Error()
+			return true
+		}
+		p.messages = merged
+	} else {
+		merged, err := prependAgentTranscriptMessages(page.Messages, p.messages)
+		if err != nil {
+			p.err = err.Error()
+			return true
+		}
+		p.messages = merged
+	}
+	p.selection.Mode = page.AttachMode
+	p.nextCursor = page.NextCursor
+	p.hasMore = page.HasMore
+	p.revision = page.Revision
+	p.storage = page.Storage
+	p.err = ""
+	return true
+}
+
+func (p *agentTranscriptPager) discard(msg agentTranscriptPageLoadedMsg) {
+	request := msg.request
+	if request.selection != p.selection || request.requestGeneration != p.requestGeneration ||
+		request.cursor != p.requestedCursor || !p.loading {
+		return
+	}
+	p.loading = false
+}
+
+func agentTranscriptPageCmd(provider agentTranscriptPageProvider, request agentTranscriptPageRequestMsg) tea.Cmd {
+	if provider == nil || !request.selection.valid() {
+		return nil
+	}
+	return func() tea.Msg {
+		page, found, err := provider(engine.AgentTranscriptPageRequest{
+			AgentID:    request.selection.AgentID,
+			Generation: request.selection.Generation,
+			Cursor:     request.cursor,
+			Limit:      agentTranscriptPageLimit,
+		})
+		return agentTranscriptPageLoadedMsg{request: request, page: page, found: found, err: err}
+	}
+}
+
+func cloneAgentTranscriptMessages(messages []engine.AgentTranscriptMessage) []engine.AgentTranscriptMessage {
+	cloned := append([]engine.AgentTranscriptMessage(nil), messages...)
+	for i := range cloned {
+		cloned[i].ToolCalls = append([]engine.RuntimeToolCallSnapshot(nil), cloned[i].ToolCalls...)
+	}
+	return cloned
+}
+
+func prependAgentTranscriptMessages(older, current []engine.AgentTranscriptMessage) ([]engine.AgentTranscriptMessage, error) {
+	seen := make(map[string]engine.AgentTranscriptMessage, len(older)+len(current))
+	merged := make([]engine.AgentTranscriptMessage, 0, len(older)+len(current))
+	appendUnique := func(message engine.AgentTranscriptMessage) error {
+		identity := agentTranscriptMessageIdentity(message)
+		if identity == "" {
+			return fmt.Errorf("agent transcript row has no stable identity")
+		}
+		if existing, ok := seen[identity]; ok {
+			if !reflect.DeepEqual(existing, message) {
+				return fmt.Errorf("agent transcript identity %q has conflicting rows", identity)
+			}
+			return nil
+		}
+		seen[identity] = message
+		merged = append(merged, message)
+		return nil
+	}
+	for _, message := range older {
+		if err := appendUnique(message); err != nil {
+			return nil, err
+		}
+	}
+	for _, message := range current {
+		if err := appendUnique(message); err != nil {
+			return nil, err
+		}
+	}
+	return cloneAgentTranscriptMessages(merged), nil
+}
+
+func agentTranscriptMessageIdentity(message engine.AgentTranscriptMessage) string {
+	if identity := strings.TrimSpace(message.TranscriptEntryID); identity != "" {
+		return identity
+	}
+	return strings.TrimSpace(message.ID)
+}
+
+func buildAgentTranscriptPageLines(pager agentTranscriptPager, width int) []string {
+	width = max(12, width)
+	lines := make([]string, 0, len(pager.messages)*3+3)
+	if pager.loading && len(pager.messages) == 0 {
+		lines = append(lines, "Loading transcript...")
+	}
+	for i, message := range pager.messages {
+		lines = append(lines, agentTranscriptMessageLines(message, width, false)...)
+		if i < len(pager.messages)-1 {
+			lines = append(lines, "")
+		}
+	}
+	if pager.err != "" {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, "Read warning: "+pager.err)
+	}
+	if pager.hasMore {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, "[more history available: press PgUp at the top]")
+	}
+	if len(lines) == 0 {
+		return []string{"(no messages yet)"}
+	}
+	return lines
+}
+
+type agentTranscriptHistoryItem struct {
+	id      string
+	message engine.AgentTranscriptMessage
+}
+
+func newAgentTranscriptHistoryItem(message engine.AgentTranscriptMessage) *agentTranscriptHistoryItem {
+	return &agentTranscriptHistoryItem{id: "agent-transcript:" + agentTranscriptMessageIdentity(message), message: message}
+}
+
+func (i *agentTranscriptHistoryItem) ID() string          { return i.id }
+func (i *agentTranscriptHistoryItem) Version() uint64     { return 1 }
+func (i *agentTranscriptHistoryItem) Finished() bool      { return true }
+func (i *agentTranscriptHistoryItem) Selectable() bool    { return true }
+func (i *agentTranscriptHistoryItem) NoSelectPrefix() int { return 0 }
+
+func (i *agentTranscriptHistoryItem) Render(ctx HistoryRenderContext) string {
+	lines := agentTranscriptMessageLines(i.message, ctx.normalized().Width, true)
+	if len(lines) == 0 {
+		return ""
+	}
+	lines[0] = ctx.Styles.Subtle.Render(lines[0])
+	return strings.Join(lines, "\n")
+}
+
+func (i *agentTranscriptHistoryItem) Raw(ctx HistoryRenderContext) string {
+	return strings.Join(agentTranscriptMessageLines(i.message, ctx.normalized().Width, false), "\n")
+}
+
+func (i *agentTranscriptHistoryItem) Height(ctx HistoryRenderContext) int {
+	return historyRenderedHeight(i.Render(ctx))
+}
+
+func agentTranscriptMessageLines(message engine.AgentTranscriptMessage, width int, includeState bool) []string {
+	label := strings.ToUpper(firstNonEmptyTUIText(message.Role, "message"))
+	if message.ToolName != "" {
+		label += " " + message.ToolName
+	}
+	if includeState && !message.Completed {
+		label += " (live)"
+	}
+	lines := []string{label}
+	if message.ReasoningContent != "" {
+		lines = appendAgentDetailWrapped(lines, width, "Thinking: "+message.ReasoningContent)
+	}
+	if message.Content != "" {
+		lines = appendAgentDetailWrapped(lines, width, message.Content)
+	}
+	for _, call := range message.ToolCalls {
+		callText := "Tool: " + firstNonEmptyTUIText(call.Name, call.ID)
+		if call.InputPreview != "" {
+			callText += " " + call.InputPreview
+		}
+		lines = appendAgentDetailWrapped(lines, width, callText)
+	}
+	if len(lines) == 1 {
+		lines = append(lines, xansi.Truncate("(empty transcript row)", width, ""))
+	}
+	return lines
+}

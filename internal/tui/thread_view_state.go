@@ -71,8 +71,10 @@ type threadViewState struct {
 	QueuePreview      []threadQueuedInput
 	DetailTab         agentDetailTab
 	Surface           AppState
+	transcript        agentTranscriptPager
 	projectedRevision uint64
 	projectedAgentID  string
+	projectedIDs      []string
 	displayLabel      string
 	refreshTicks      int
 

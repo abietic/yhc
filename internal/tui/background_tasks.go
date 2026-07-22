@@ -44,11 +44,14 @@ type BackgroundTasksPanel struct {
 	detailLoaded bool
 	detailWidth  int
 	control      agentDetailControl
+	transcript   agentTranscriptPager
 
-	snapshotProvider func() engine.AppStateSnapshot
-	detailProvider   func(string) (engine.AgentDetailSnapshot, bool)
-	snapshotRevision uint64
-	taskManager      *tools.TaskManager
+	snapshotProvider            func() engine.AppStateSnapshot
+	detailProvider              func(string) (engine.AgentDetailSnapshot, bool)
+	transcriptProvider          agentTranscriptPageProvider
+	transcriptSelectionProvider func(string) (agentTranscriptSelection, bool)
+	snapshotRevision            uint64
+	taskManager                 *tools.TaskManager
 }
 
 // bgTaskItem represents a single task entry in the panel list.
@@ -71,6 +74,7 @@ type bgTaskItem struct {
 	activeForm string
 	output     string
 	owner      string
+	agentTask  engine.AppStateTask
 }
 
 // NewBackgroundTasksPanel creates a new background tasks panel.
@@ -93,6 +97,14 @@ func (p *BackgroundTasksPanel) SetTaskManager(manager *tools.TaskManager) {
 // SetDetailProvider installs the engine-owned Agent detail reader.
 func (p *BackgroundTasksPanel) SetDetailProvider(provider func(string) (engine.AgentDetailSnapshot, bool)) {
 	p.detailProvider = provider
+}
+
+func (p *BackgroundTasksPanel) SetTranscriptProvider(provider agentTranscriptPageProvider) {
+	p.transcriptProvider = provider
+}
+
+func (p *BackgroundTasksPanel) SetTranscriptSelectionProvider(provider func(string) (agentTranscriptSelection, bool)) {
+	p.transcriptSelectionProvider = provider
 }
 
 // SetControlProviders installs engine-scoped send/resume and abort actions.
@@ -123,23 +135,23 @@ func (p *BackgroundTasksPanel) Show() {
 	p.detailAgent = ""
 	p.detailTab = agentDetailOverview
 	p.detailLoaded = false
+	p.transcript = agentTranscriptPager{}
 	p.control.reset()
 	p.Refresh()
 }
 
 // ShowAgent opens one canonical Agent detail directly. Esc returns to the
 // background list, preserving Ctrl+B as the broader task entrypoint.
-func (p *BackgroundTasksPanel) ShowAgent(agentID string) bool {
+func (p *BackgroundTasksPanel) ShowAgent(agentID string) (bool, tea.Cmd) {
 	p.Show()
 	for i, item := range p.items {
 		if item.kind == "agent" && item.id == agentID {
 			p.cursor = i
-			p.enterOutputView()
-			return true
+			return true, p.enterOutputView()
 		}
 	}
 	p.Close()
-	return false
+	return false, nil
 }
 
 // Close hides the panel.
@@ -172,7 +184,11 @@ func (p *BackgroundTasksPanel) Refresh() {
 		p.cursor = 0
 	}
 	if p.subView == bgTaskViewOutput && p.detailAgent != "" {
-		p.refreshAgentDetail(false)
+		if p.transcriptProvider == nil {
+			p.refreshAgentDetail(false)
+		} else {
+			p.refreshAgentSummary()
+		}
 	}
 }
 
@@ -186,22 +202,28 @@ func (p *BackgroundTasksPanel) HandleKey(msg tea.KeyMsg, viewHeight int) (dismis
 // HandleKeyWithCmd preserves text-input cursor commands for the App event loop.
 func (p *BackgroundTasksPanel) HandleKeyWithCmd(msg tea.KeyMsg, viewHeight int) (dismissed bool, cmd tea.Cmd) {
 	if p.subView == bgTaskViewOutput && p.detailAgent != "" {
-		handled, changed, controlCmd := p.control.handleKey(p.detailAgent, p.detail.Agent.Status, p.detail.SteeringState, msg)
+		handled, changed, controlCmd := p.control.handleKey(
+			p.detailAgent, p.detail.Agent.Status, p.detail.SteeringState, p.transcript.selection.writable(), msg,
+		)
 		if handled {
 			if changed {
-				p.refreshAgentDetail(true)
+				if p.transcriptProvider == nil {
+					p.refreshAgentDetail(true)
+				} else {
+					p.refreshAgentSummary()
+				}
 			}
 			return false, controlCmd
 		}
 	}
 	if p.subView == bgTaskViewOutput {
-		p.handleOutputKey(msg, viewHeight)
-		return false, nil
+		return false, p.handleOutputKey(msg, viewHeight)
 	}
-	return p.handleListKey(msg, viewHeight), nil
+	dismissed, cmd = p.handleListKey(msg, viewHeight)
+	return dismissed, cmd
 }
 
-func (p *BackgroundTasksPanel) handleListKey(msg tea.KeyMsg, viewHeight int) bool {
+func (p *BackgroundTasksPanel) handleListKey(msg tea.KeyMsg, viewHeight int) (bool, tea.Cmd) {
 	maxVisible := viewHeight - 10 // room for chrome
 	if maxVisible < 3 {
 		maxVisible = 3
@@ -210,37 +232,37 @@ func (p *BackgroundTasksPanel) handleListKey(msg tea.KeyMsg, viewHeight int) boo
 	switch msg.String() {
 	case "esc", "q", "ctrl+b":
 		p.Close()
-		return true
+		return true, nil
 
 	case "up", "k":
 		if p.cursor > 0 {
 			p.cursor--
 			p.adjustListScroll(maxVisible)
 		}
-		return false
+		return false, nil
 
 	case "down", "j":
 		if p.cursor < len(p.items)-1 {
 			p.cursor++
 			p.adjustListScroll(maxVisible)
 		}
-		return false
+		return false, nil
 
 	case "enter":
 		if len(p.items) > 0 && p.cursor < len(p.items) {
-			p.enterOutputView()
+			return false, p.enterOutputView()
 		}
-		return false
+		return false, nil
 
 	case "s":
 		if len(p.items) > 0 && p.cursor < len(p.items) {
 			p.stopSelectedTask()
 		}
-		return false
+		return false, nil
 
 	case "r":
 		p.Refresh()
-		return false
+		return false, nil
 
 	case "pgup":
 		p.cursor -= maxVisible
@@ -248,7 +270,7 @@ func (p *BackgroundTasksPanel) handleListKey(msg tea.KeyMsg, viewHeight int) boo
 			p.cursor = 0
 		}
 		p.adjustListScroll(maxVisible)
-		return false
+		return false, nil
 
 	case "pgdown":
 		p.cursor += maxVisible
@@ -259,12 +281,12 @@ func (p *BackgroundTasksPanel) handleListKey(msg tea.KeyMsg, viewHeight int) boo
 			p.cursor = 0
 		}
 		p.adjustListScroll(maxVisible)
-		return false
+		return false, nil
 
 	case "home", "g":
 		p.cursor = 0
 		p.offset = 0
-		return false
+		return false, nil
 
 	case "end", "G":
 		p.cursor = len(p.items) - 1
@@ -272,13 +294,13 @@ func (p *BackgroundTasksPanel) handleListKey(msg tea.KeyMsg, viewHeight int) boo
 			p.cursor = 0
 		}
 		p.adjustListScroll(maxVisible)
-		return false
+		return false, nil
 	}
 
-	return false
+	return false, nil
 }
 
-func (p *BackgroundTasksPanel) handleOutputKey(msg tea.KeyMsg, viewHeight int) {
+func (p *BackgroundTasksPanel) handleOutputKey(msg tea.KeyMsg, viewHeight int) tea.Cmd {
 	maxLines := viewHeight - 8
 	if maxLines < 3 {
 		maxLines = 3
@@ -295,67 +317,89 @@ func (p *BackgroundTasksPanel) handleOutputKey(msg tea.KeyMsg, viewHeight int) {
 		p.outputOffset = 0
 		p.detailAgent = ""
 		p.detailLoaded = false
+		p.transcript = agentTranscriptPager{}
 		p.control.reset()
-		return
+		return nil
 
 	case "left", "h", "shift+tab":
 		if p.detailAgent != "" {
 			p.detailTab = p.detailTab.previous()
 			p.outputOffset = 0
+			if p.transcriptProvider != nil && (p.detailTab == agentDetailOutput || p.detailTab == agentDetailLineage) {
+				p.refreshAgentDetail(true)
+			}
 			p.rebuildAgentDetailLines()
 		}
-		return
+		return nil
 
 	case "right", "l", "tab":
 		if p.detailAgent != "" {
 			p.detailTab = p.detailTab.next()
 			p.outputOffset = 0
+			if p.transcriptProvider != nil && (p.detailTab == agentDetailOutput || p.detailTab == agentDetailLineage) {
+				p.refreshAgentDetail(true)
+			}
 			p.rebuildAgentDetailLines()
 		}
-		return
+		return nil
 
 	case "r":
 		if p.detailAgent != "" {
-			p.refreshAgentDetail(true)
+			if p.transcriptProvider == nil || p.detailTab == agentDetailOutput || p.detailTab == agentDetailLineage {
+				p.refreshAgentDetail(true)
+			} else {
+				p.refreshAgentSummary()
+			}
+			return p.requestTranscript(true)
 		}
-		return
+		return nil
 
 	case "up", "k":
 		p.outputOffset--
 		if p.outputOffset < 0 {
 			p.outputOffset = 0
 		}
-		return
+		if p.outputOffset == 0 && p.detailTab == agentDetailTranscript {
+			return p.requestOlderTranscript()
+		}
+		return nil
 
 	case "down", "j":
 		p.outputOffset++
 		if p.outputOffset > maxOffset {
 			p.outputOffset = maxOffset
 		}
-		return
+		return nil
 
 	case "pgup":
 		p.outputOffset -= maxLines
 		if p.outputOffset < 0 {
 			p.outputOffset = 0
 		}
-		return
+		if p.outputOffset == 0 && p.detailTab == agentDetailTranscript {
+			return p.requestOlderTranscript()
+		}
+		return nil
 
 	case "pgdown":
 		p.outputOffset += maxLines
 		if p.outputOffset > maxOffset {
 			p.outputOffset = maxOffset
 		}
-		return
+		return nil
 
 	case "home", "g":
 		p.outputOffset = 0
-		return
+		if p.detailTab == agentDetailTranscript {
+			return p.requestOlderTranscript()
+		}
+		return nil
 
 	case "end", "G":
 		p.outputOffset = maxOffset
-		return
+		return nil
 	}
+	return nil
 }
 
 func (p *BackgroundTasksPanel) adjustListScroll(maxVisible int) {
@@ -367,7 +411,7 @@ func (p *BackgroundTasksPanel) adjustListScroll(maxVisible int) {
 	}
 }
 
-func (p *BackgroundTasksPanel) enterOutputView() {
+func (p *BackgroundTasksPanel) enterOutputView() tea.Cmd {
 	item := p.items[p.cursor]
 	p.control.reset()
 	p.subView = bgTaskViewOutput
@@ -384,31 +428,23 @@ func (p *BackgroundTasksPanel) enterOutputView() {
 	var output string
 	if item.kind == "agent" {
 		p.detailAgent = item.id
-		if p.detailProvider != nil {
+		if p.transcriptProvider == nil && p.detailProvider != nil {
+			p.transcript.bind(agentTranscriptSelectionFromTask(item.agentTask, engine.ThreadModeLiveAttach))
 			p.refreshAgentDetail(true)
-		} else {
-			p.detail = engine.AgentDetailSnapshot{
-				Revision: p.snapshotRevision,
-				Storage:  "compatibility",
-				Agent: engine.RuntimeAgentSnapshot{
-					AgentID:     item.id,
-					Task:        item.description,
-					Description: item.description,
-					Status:      item.status,
-					StartedAt:   item.startedAt,
-					CompletedAt: item.completedAt,
-					Progress: engine.RuntimeAgentProgressSnapshot{
-						ToolUses:     item.toolUseCount,
-						TotalTokens:  item.tokenCount,
-						LastToolName: item.lastToolName,
-						Summary:      item.summary,
-					},
-				},
-			}
-			p.detailLoaded = true
-			p.rebuildAgentDetailLines()
+			return nil
 		}
-		return
+		selection, ok := p.transcriptSelection(item.id)
+		if !ok {
+			selection = agentTranscriptSelectionFromTask(item.agentTask, engine.ThreadModeReplayOnly)
+		}
+		p.transcript.bind(selection)
+		p.detail = agentDetailSnapshotFromTask(item.agentTask, p.snapshotRevision, selection.Mode)
+		if !ok {
+			p.detail.LoadError = "Agent transcript selection is unavailable"
+		}
+		p.detailLoaded = true
+		p.rebuildAgentDetailLines()
+		return p.requestTranscript(false)
 	}
 	// Local task — use Output field.
 	if item.output != "" {
@@ -418,6 +454,73 @@ func (p *BackgroundTasksPanel) enterOutputView() {
 	}
 
 	p.outputLines = strings.Split(output, "\n")
+	return nil
+}
+
+func (p *BackgroundTasksPanel) transcriptSelection(agentID string) (agentTranscriptSelection, bool) {
+	if p.transcriptSelectionProvider == nil {
+		return agentTranscriptSelection{}, false
+	}
+	return p.transcriptSelectionProvider(agentID)
+}
+
+func (p *BackgroundTasksPanel) requestTranscript(force bool) tea.Cmd {
+	request, started := p.transcript.begin(agentTranscriptSurfaceBackground, force)
+	if !started {
+		return nil
+	}
+	return agentTranscriptPageCmd(p.transcriptProvider, request)
+}
+
+func (p *BackgroundTasksPanel) ensureTranscriptPage() tea.Cmd {
+	if !p.visible || p.subView != bgTaskViewOutput || p.detailAgent == "" {
+		return nil
+	}
+	return p.requestTranscript(false)
+}
+
+func (p *BackgroundTasksPanel) requestOlderTranscript() tea.Cmd {
+	request, started := p.transcript.older(agentTranscriptSurfaceBackground)
+	if !started {
+		return nil
+	}
+	return agentTranscriptPageCmd(p.transcriptProvider, request)
+}
+
+func (p *BackgroundTasksPanel) applyTranscriptPage(msg agentTranscriptPageLoadedMsg) bool {
+	if !p.visible || p.subView != bgTaskViewOutput || p.detailAgent != msg.request.selection.AgentID {
+		p.transcript.discard(msg)
+		return false
+	}
+	current, ok := p.transcriptSelection(p.detailAgent)
+	if !ok || current != msg.request.selection {
+		p.transcript.bind(current)
+		p.rebuildAgentDetailLines()
+		return false
+	}
+	if !p.transcript.apply(msg) {
+		return false
+	}
+	p.detail.Storage = p.transcript.storage
+	p.rebuildAgentDetailLines()
+	return true
+}
+
+func (p *BackgroundTasksPanel) refreshAgentSummary() {
+	if p.detailAgent == "" || p.cursor < 0 || p.cursor >= len(p.items) {
+		return
+	}
+	item := p.items[p.cursor]
+	if item.kind != "agent" || item.id != p.detailAgent {
+		return
+	}
+	if selection, ok := p.transcriptSelection(item.id); ok {
+		p.transcript.bind(selection)
+	}
+	summary := agentDetailSnapshotFromTask(item.agentTask, p.snapshotRevision, p.transcript.selection.Mode)
+	p.detail = mergeAgentDetailProjection(p.detail, summary)
+	p.detailLoaded = true
+	p.rebuildAgentDetailLines()
 }
 
 func (p *BackgroundTasksPanel) refreshAgentDetail(force bool) {
@@ -445,7 +548,11 @@ func (p *BackgroundTasksPanel) rebuildAgentDetailLines() {
 	if width <= 0 {
 		width = 68
 	}
-	p.outputLines = buildAgentDetailLines(p.detail, p.detailTab, width, time.Now())
+	if p.detailTab == agentDetailTranscript && p.transcriptProvider != nil {
+		p.outputLines = buildAgentTranscriptPageLines(p.transcript, width)
+	} else {
+		p.outputLines = buildAgentDetailLines(p.detail, p.detailTab, width, time.Now())
+	}
 }
 
 func (p *BackgroundTasksPanel) stopSelectedTask() {
@@ -625,7 +732,7 @@ func (p *BackgroundTasksPanel) renderOutputView(dialogWidth, height int) string 
 	parts = append(parts, strings.Repeat("\u2500", dialogWidth-4))
 	help := "  \u2191\u2193 scroll \u00b7 Esc back to list"
 	if p.detailAgent != "" {
-		help = agentDetailControlHelp(p.detail, dialogWidth-4)
+		help = agentDetailControlHelp(p.detail, p.transcript.selection.Mode, dialogWidth-4)
 	}
 	helpText := p.styles.DialogHelp.Render(help)
 	parts = append(parts, helpText)
@@ -772,6 +879,7 @@ func (p *BackgroundTasksPanel) buildItems(snapshot engine.AppStateSnapshot) []bg
 			toolUseCount: agent.Progress.ToolUses,
 			tokenCount:   agent.Progress.TotalTokens,
 			summary:      agent.Progress.Summary,
+			agentTask:    agent,
 		})
 	}
 
