@@ -104,6 +104,37 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	writePTY(t, terminal, "/agent\rmain\r")
 	waitPTYContainsAfter(t, command, output, mark, "thread:main")
 
+	monitorStarted := time.Now()
+	mark = output.size()
+	writePTY(t, terminal, "/team\r")
+	waitPTYContainsAfter(t, command, output, mark, "Multi-Agent monitor")
+	waitPTYContainsAfter(t, command, output, mark, "background")
+	writePTY(t, terminal, "\x1b[B")
+	writePTY(t, terminal, "\t")
+	waitPTYContainsAfter(t, command, output, mark, "Read-only peek")
+	waitPTYContainsAfter(t, command, output, mark, "build feature preview")
+	writePTY(t, terminal, "\r")
+	waitPTYContainsAfter(t, command, output, mark, "thread:@beta builder")
+	mark = output.size()
+	writePTY(t, terminal, "/agent\rmain\r")
+	waitPTYContainsAfter(t, command, output, mark, "thread:main")
+
+	mark = output.size()
+	writePTY(t, terminal, "/team\r")
+	waitPTYContainsAfter(t, command, output, mark, "Multi-Agent monitor")
+	waitPTYContainsAfter(t, command, output, mark, "completed")
+	resizeMark := output.size()
+	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 64, Rows: 22}); err != nil {
+		t.Fatalf("resize Agent monitor PTY: %v", err)
+	}
+	waitPTYContainsAfter(t, command, output, resizeMark, "Multi-Agent monitor")
+	waitPTYContainsAfter(t, command, output, resizeMark, "Tab peek · Enter switch · Esc close")
+	writePTY(t, terminal, "\x1b")
+	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 100, Rows: 28}); err != nil {
+		t.Fatalf("restore workflow PTY size: %v", err)
+	}
+	t.Logf("monitor open/move/peek/switch/return/resize/completion: elapsed=%s", time.Since(monitorStarted))
+
 	writePTY(t, terminal, "\x03")
 	waitPTYContains(t, command, output, "Request interrupted")
 	waitPTYContains(t, command, output, "CANCEL")
@@ -182,6 +213,64 @@ func runTUIWorkflowHelper(t *testing.T) {
 		}},
 		Output: "bounded output tail remains available", Storage: "evicted",
 	}
+	var monitorFirstSeen time.Time
+	monitorComplete := func() bool {
+		return !monitorFirstSeen.IsZero() && time.Since(monitorFirstSeen) >= 1200*time.Millisecond
+	}
+	taskSnapshotProvider := func() engine.AppStateSnapshot {
+		if app.teamsPanel.Visible() && monitorFirstSeen.IsZero() {
+			monitorFirstSeen = time.Now()
+		}
+		return ptyWorkflowTaskSnapshot(monitorComplete())
+	}
+	baseCatalogProvider := app.threadCatalogProvider
+	app.taskAgentSnapshotProvider = taskSnapshotProvider
+	app.threadCatalogProvider = func() engine.RuntimeThreadCatalogSnapshot {
+		snapshot := baseCatalogProvider()
+		if monitorComplete() {
+			for index := range snapshot.Threads {
+				if snapshot.Threads[index].AgentID == "agent-beta" {
+					snapshot.Threads[index].Status = engine.RuntimeThreadCompleted
+					snapshot.Threads[index].CompletedAt = time.Now()
+				}
+			}
+		}
+		return snapshot
+	}
+	app.teamsPanel.SetSnapshotProvider(taskSnapshotProvider)
+	app.teamsPanel.SetThreadCatalogProvider(app.threadCatalogProvider)
+	app.teamsPanel.SetDetailProvider(app.agentDetailProvider)
+	app.teamsPanel.SetTranscriptSelectionProvider(func(agentID string) (agentTranscriptSelection, bool) {
+		snapshot := taskSnapshotProvider()
+		for _, task := range snapshot.Tasks {
+			if task.SourceID == agentID {
+				mode := engine.ThreadModeLiveAttach
+				for _, thread := range app.threadCatalogProvider().Threads {
+					if thread.AgentID == agentID {
+						mode = thread.Mode
+						break
+					}
+				}
+				return agentTranscriptSelectionFromTask(task, mode), true
+			}
+		}
+		return agentTranscriptSelection{}, false
+	})
+	app.teamsPanel.SetTranscriptProvider(func(request engine.AgentTranscriptPageRequest) (engine.AgentTranscriptPage, bool, error) {
+		task, ok := ptyWorkflowTaskByAgent(taskSnapshotProvider(), request.AgentID)
+		if !ok || task.Generation != request.Generation {
+			return engine.AgentTranscriptPage{}, false, nil
+		}
+		content := task.Task + " preview"
+		return engine.AgentTranscriptPage{
+			Revision: 1, AgentID: request.AgentID, SessionID: task.SessionID, ThreadID: task.ThreadID,
+			Generation: task.Generation, AttachMode: engine.ThreadModeLiveAttach, Storage: "durable",
+			Messages: []engine.AgentTranscriptMessage{{
+				ID: request.AgentID + "-preview", TranscriptEntryID: request.AgentID + "-preview",
+				Role: "assistant", Content: content, Completed: true,
+			}},
+		}, true, nil
+	})
 	for index := 0; index < 300; index++ {
 		app.chat.AppendSystem(fmt.Sprintf("PTY workflow target line %02d", index))
 	}
@@ -224,6 +313,45 @@ func runTUIWorkflowHelper(t *testing.T) {
 		t.Fatalf("run workflow TUI: %v", err)
 	}
 	fmt.Fprint(os.Stdout, "PTY_HELPER_RESTORED")
+}
+
+func ptyWorkflowTaskSnapshot(betaCompleted bool) engine.AppStateSnapshot {
+	base := time.Date(2026, 7, 14, 1, 0, 0, 0, time.UTC)
+	betaStatus := "running"
+	betaSummary := "building feature"
+	betaCompletedAt := time.Time{}
+	if betaCompleted {
+		betaStatus = "completed"
+		betaSummary = "build completed"
+		betaCompletedAt = time.Now()
+	}
+	return engine.AppStateSnapshot{Revision: 9, Tasks: map[string]engine.AppStateTask{
+		"agent:alpha": {
+			ID: "agent:alpha", Kind: engine.AppStateTaskLocalAgent, SourceID: "agent-alpha", SessionID: "session-alpha",
+			ThreadID: "child-alpha", Name: "alpha scout", Task: "inspect runtime", Status: "waiting_input",
+			DisplayMode: "foreground", Generation: 1, StartedAt: base,
+		},
+		"agent:beta": {
+			ID: "agent:beta", Kind: engine.AppStateTaskLocalAgent, SourceID: "agent-beta", SessionID: "session-beta",
+			ThreadID: "child-beta", Name: "beta builder", Task: "build feature", Status: betaStatus,
+			DisplayMode: "background", Generation: 1, StartedAt: base.Add(time.Second), CompletedAt: betaCompletedAt,
+			Progress: engine.AppStateTaskProgress{LastToolName: "Edit", Summary: betaSummary},
+		},
+		"agent:gamma": {
+			ID: "agent:gamma", Kind: engine.AppStateTaskLocalAgent, SourceID: "agent-gamma", SessionID: "session-gamma",
+			ThreadID: "child-gamma", Name: "gamma reviewer", Task: "review failure", Status: "failed",
+			Error: "model request failed", Generation: 1, StartedAt: base.Add(2 * time.Second), CompletedAt: base.Add(3 * time.Second),
+		},
+	}}
+}
+
+func ptyWorkflowTaskByAgent(snapshot engine.AppStateSnapshot, agentID string) (engine.AppStateTask, bool) {
+	for _, task := range snapshot.Tasks {
+		if task.SourceID == agentID {
+			return task, true
+		}
+	}
+	return engine.AppStateTask{}, false
 }
 
 type lockedPTYOutput struct {

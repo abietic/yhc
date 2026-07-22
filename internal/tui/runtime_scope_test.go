@@ -37,8 +37,8 @@ func TestSetEngineBindsScopedRuntimeManagers(t *testing.T) {
 	}
 }
 
-func TestTaskPanelsStopAgentsThroughEngineProvider(t *testing.T) {
-	aborted := make([]string, 0, 2)
+func TestBackgroundTaskPanelStopsAgentsThroughEngineProvider(t *testing.T) {
+	aborted := make([]string, 0, 1)
 	abort := func(agentID string) error {
 		aborted = append(aborted, agentID)
 		return nil
@@ -49,12 +49,7 @@ func TestTaskPanelsStopAgentsThroughEngineProvider(t *testing.T) {
 	background.items = []bgTaskItem{{id: "background-agent", kind: "agent", status: "running"}}
 	background.stopSelectedTask()
 
-	teams := NewTeamsPanel(defaultStyles())
-	teams.SetControlProviders(nil, abort)
-	teams.items = []teamMemberItem{{id: "team-agent", status: "active"}}
-	teams.stopSelectedMember()
-
-	if len(aborted) != 2 || aborted[0] != "background-agent" || aborted[1] != "team-agent" {
+	if len(aborted) != 1 || aborted[0] != "background-agent" {
 		t.Fatalf("engine-scoped abort calls = %#v", aborted)
 	}
 }

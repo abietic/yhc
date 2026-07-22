@@ -71,8 +71,7 @@ func TestTeamsAndBackgroundPanelsShareAgentTranscriptDetail(t *testing.T) {
 	teams.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
 	teams.SetDetailProvider(provider)
 	teams.Show()
-	teams.HandleKey(tea.KeyMsg{Type: tea.KeyEnter}, 30)
-	teams.detailTab = agentDetailTranscript
+	teams.HandleKey(tea.KeyMsg{Type: tea.KeyTab}, 30)
 	teamsView := stripANSIForTest(teams.renderDetailView(72, 30))
 
 	for _, expected := range []string{"USER", "Inspect the runtime", "ASSISTANT", "Tool: Read"} {
@@ -207,42 +206,46 @@ func TestBackgroundAgentDetailKeyboardControlsSendResumeAndAbort(t *testing.T) {
 	}
 }
 
-func TestTeamsAgentDetailUsesSharedMessageControl(t *testing.T) {
+func TestTeamsAgentPeekIsReadOnlyAndSelectsExistingThread(t *testing.T) {
 	detail := agentDetailFixture(time.Now())
 	detail.Agent.Status = "running"
 	snapshot := agentListFixture(detail)
 	row := snapshot.Tasks["agent:agent-detail"]
 	row.Status = "running"
 	snapshot.Tasks["agent:agent-detail"] = row
-	called := false
 	panel := NewTeamsPanel(defaultStyles())
 	panel.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
+	panel.SetThreadCatalogProvider(func() engine.RuntimeThreadCatalogSnapshot {
+		return engine.RuntimeThreadCatalogSnapshot{Threads: []engine.RuntimeThreadCatalogEntry{{
+			AgentID:  detail.Agent.AgentID,
+			ThreadID: detail.Agent.ThreadID,
+			Status:   engine.RuntimeThreadRunning,
+			Mode:     engine.ThreadModeLiveAttach,
+		}}}
+	})
 	panel.SetDetailProvider(func(agentID string) (engine.AgentDetailSnapshot, bool) {
 		return detail, agentID == detail.Agent.AgentID
 	})
-	panel.SetControlProviders(func(agentID, content string) (engine.AgentMessageResult, error) {
-		called = agentID == detail.Agent.AgentID && content == "team follow up"
-		return engine.AgentMessageResult{AgentID: agentID, Disposition: "queued", MessageID: "team-message"}, nil
-	}, nil)
-	panel.SetSteeringProviders(func(agentID string) error {
-		called = called && agentID == detail.Agent.AgentID
-		detail.SteeringState = "paused"
-		return nil
-	}, func(agentID string) error {
-		detail.SteeringState = "running"
-		return nil
-	})
 	panel.Show()
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyEnter}, 30)
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}}, 30)
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("team follow up")}, 30)
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyEnter}, 30)
-	if !called || panel.control.notice != "Message queued" {
-		t.Fatalf("/team detail did not use shared control: called=%v control=%#v", called, panel.control)
+	for _, key := range []string{"i", "x", "p", "s"} {
+		panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}, 30)
 	}
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}}, 30)
-	if !called || panel.detail.SteeringState != "paused" || panel.control.notice != "Pause requested" {
-		t.Fatalf("/team detail did not use shared pause control: called=%v detail=%#v control=%#v", called, panel.detail, panel.control)
+	if !panel.visible || panel.subView != teamsViewList || panel.switchThread != "" {
+		t.Fatalf("mutation-like keys changed monitor: visible=%v subview=%v switch=%q", panel.visible, panel.subView, panel.switchThread)
+	}
+	panel.HandleKey(tea.KeyMsg{Type: tea.KeyTab}, 30)
+	if panel.subView != teamsViewDetail {
+		t.Fatal("Tab did not open the read-only peek")
+	}
+	for _, key := range []string{"i", "x", "p", "s"} {
+		panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}, 30)
+	}
+	if panel.detail.SteeringState != detail.SteeringState || panel.switchThread != "" {
+		t.Fatalf("mutation-like keys changed peek: detail=%#v switch=%q", panel.detail, panel.switchThread)
+	}
+	panel.HandleKey(tea.KeyMsg{Type: tea.KeyEnter}, 30)
+	if panel.visible || panel.takeSwitchThread() != detail.Agent.ThreadID {
+		t.Fatalf("Enter selection did not request existing thread: visible=%v", panel.visible)
 	}
 }
 

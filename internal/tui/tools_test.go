@@ -456,7 +456,7 @@ func TestTaskAgentViewsConvergeOnCanonicalRuntimeSelector(t *testing.T) {
 		t.Fatalf("Ctrl+B did not use canonical row: %#v", background)
 	}
 	app.teamsPanel.Refresh()
-	if len(app.teamsPanel.items) != 1 || app.teamsPanel.items[0].status != "active" || app.teamsPanel.items[0].lastToolName != "Read" {
+	if len(app.teamsPanel.items) != 1 || app.teamsPanel.items[0].status != "running" || app.teamsPanel.items[0].lastToolName != "Read" {
 		t.Fatalf("/team did not use canonical row: %#v", app.teamsPanel.items)
 	}
 	taskPanel := stripANSIForTest(strings.Join(app.buildTaskPanelLines(), "\n"))

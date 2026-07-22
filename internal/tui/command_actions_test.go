@@ -345,6 +345,22 @@ func TestTUILocalCommandsUseNormalizedRegistryNames(t *testing.T) {
 		})
 	}
 
+	t.Run("team remains available while leader runs", func(t *testing.T) {
+		app := New(Config{})
+		app.running = true
+		if cmd := app.sendSlashCommand("/team"); cmd == nil {
+			t.Fatal("running /team did not schedule monitor refresh")
+		}
+		if app.state != StateTeams || !app.teamsPanel.Visible() {
+			t.Fatalf("running /team state=%v visible=%v", app.state, app.teamsPanel.Visible())
+		}
+		for _, item := range app.chat.items {
+			if system, ok := item.(*SystemMessage); ok && strings.Contains(system.content, "Cannot run command") {
+				t.Fatalf("read-only monitor was blocked while running: %q", system.content)
+			}
+		}
+	})
+
 	t.Run("queue", func(t *testing.T) {
 		app := New(Config{})
 		if cmd := app.sendSlashCommand("/Queue LIST"); cmd != nil {

@@ -35,6 +35,7 @@ type RuntimeAgentSnapshot struct {
 	Name                string
 	ToolUseID           string
 	Status              string
+	DisplayMode         AgentDisplayMode
 	Error               string
 	Generation          int64
 	StartedAt           time.Time
@@ -116,6 +117,7 @@ func runtimeAgentSnapshots(runner *AgentRunner) []RuntimeAgentSnapshot {
 			Name:                agent.Name,
 			ToolUseID:           agent.ToolUseID,
 			Status:              agent.Status,
+			DisplayMode:         runtimeAgentDisplayMode(agent),
 			Error:               agentErrorText(agent.Error),
 			Generation:          agent.runGeneration,
 			StartedAt:           agent.StartedAt,
@@ -140,6 +142,22 @@ func runtimeAgentSnapshots(runner *AgentRunner) []RuntimeAgentSnapshot {
 		return snapshots[i].StartedAt.Before(snapshots[j].StartedAt)
 	})
 	return snapshots
+}
+
+func runtimeAgentDisplayMode(agent *RunningAgent) AgentDisplayMode {
+	if agent == nil {
+		return ""
+	}
+	if agent.Options.IsBackgroundExecution() {
+		return DisplayModeBackground
+	}
+	if !agent.Options.IsForegroundExecution() {
+		return ""
+	}
+	if agent.foregroundWait != nil && agent.foregroundWait.state == agentForegroundWaitBackgrounded {
+		return DisplayModeBackgrounded
+	}
+	return DisplayModeForeground
 }
 
 func localTaskSnapshots(manager *TaskManager) []LocalTaskSnapshot {

@@ -9,12 +9,16 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-// AgentDisplayMode represents whether an agent is in foreground or background.
+// AgentDisplayMode represents the execution attachment shown by read-only
+// Agent projections.
 type AgentDisplayMode string
 
 const (
 	DisplayModeForeground AgentDisplayMode = "foreground"
 	DisplayModeBackground AgentDisplayMode = "background"
+	// DisplayModeBackgrounded is derived after a foreground wait detaches; it
+	// does not register a second execution or lifecycle state owner.
+	DisplayModeBackgrounded AgentDisplayMode = "backgrounded"
 )
 
 // AgentDisplayState tracks the foreground/background display mode for agents.

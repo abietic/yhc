@@ -78,3 +78,32 @@ func TestRuntimeTaskSnapshotListsBoundedAgentAndLocalTaskState(t *testing.T) {
 		t.Fatalf("unexpected local task descriptive fields: %#v", local)
 	}
 }
+
+func TestRuntimeTaskSnapshotDerivesAgentDisplayModeWithoutNewLifecycleState(t *testing.T) {
+	runner := NewAgentRunner(3)
+	runner.activeAgents["foreground"] = &RunningAgent{
+		ID: "foreground", Status: "running", mu: &sync.Mutex{},
+		Options:        AgentExecOptions{executionMode: agentExecutionModeForeground},
+		foregroundWait: &agentForegroundWait{state: agentForegroundWaitActive},
+	}
+	runner.activeAgents["background"] = &RunningAgent{
+		ID: "background", Status: "running", mu: &sync.Mutex{},
+		Options: AgentExecOptions{executionMode: agentExecutionModeBackground},
+	}
+	runner.activeAgents["backgrounded"] = &RunningAgent{
+		ID: "backgrounded", Status: "running", mu: &sync.Mutex{},
+		Options:        AgentExecOptions{executionMode: agentExecutionModeForeground},
+		foregroundWait: &agentForegroundWait{state: agentForegroundWaitBackgrounded},
+	}
+
+	snapshot := RuntimeTaskSnapshotFrom(runner, nil)
+	modes := make(map[string]AgentDisplayMode, len(snapshot.Agents))
+	for _, agent := range snapshot.Agents {
+		modes[agent.ID] = agent.DisplayMode
+	}
+	if modes["foreground"] != DisplayModeForeground ||
+		modes["background"] != DisplayModeBackground ||
+		modes["backgrounded"] != DisplayModeBackgrounded {
+		t.Fatalf("derived display modes = %#v", modes)
+	}
+}

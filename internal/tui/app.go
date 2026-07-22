@@ -466,11 +466,10 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 	}
 	if a != nil && a.teamsPanel != nil {
 		a.teamsPanel.SetSnapshotProvider(provider)
+		a.teamsPanel.SetThreadCatalogProvider(a.threadCatalogProvider)
 		a.teamsPanel.SetDetailProvider(detailProvider)
 		a.teamsPanel.SetTranscriptProvider(transcriptProvider)
 		a.teamsPanel.SetTranscriptSelectionProvider(a.agentTranscriptSelectionByAgent)
-		a.teamsPanel.SetControlProviders(sendProvider, abortProvider)
-		a.teamsPanel.SetSteeringProviders(pauseProvider, resumeProvider)
 	}
 	if a != nil && a.mcpSettings != nil {
 		a.mcpSettings.SetManager(mcpManager)
@@ -3415,11 +3414,18 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 	}
 	a.chat.AppendUserWithComposer(display, a.composerDisplayElements())
 	a.clearInputAfterSubmit(value)
-	// Runtime thread selection is always available, including while the leader
-	// query is running. Definition-management subcommands remain serialized.
+	// Runtime thread selection and the read-only Agent monitor are always
+	// available, including while the leader query is running.
+	// Definition-management subcommands remain serialized.
 	if tuiCommandAvailable && commandName == "agent" && len(commandArgs) == 0 {
 		a.openAgentThreadPicker()
 		return nil
+	}
+	if tuiCommandAvailable &&
+		(commandName == "team" || commandName == "teams") &&
+		len(commandArgs) == 0 {
+		a.enterTeams()
+		return teamsTickCmd()
 	}
 	if tuiCommandAvailable && commandName == "keybindings" && len(commandArgs) == 0 {
 		a.chat.AppendSystem(a.keybindingSummary())
@@ -3433,13 +3439,6 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		a.chat.AppendSystem("Cannot run command while a request is running.")
 		return nil
 	}
-	if tuiCommandAvailable &&
-		(commandName == "team" || commandName == "teams") &&
-		len(commandArgs) == 0 {
-		a.enterTeams()
-		return teamsTickCmd()
-	}
-
 	// Handle /search locally — opens the search overlay
 	if tuiCommandAvailable && commandName == "search" {
 		a.openSearch()

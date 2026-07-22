@@ -242,7 +242,16 @@ func productBackgroundBaseline(width, height int) *App {
 func productTeamBaseline(width, height int) *App {
 	app := productGoldenApp(width, height, nil)
 	snapshot := productTaskAgentBaselineSnapshot()
+	task := snapshot.Tasks["agent:alpha"]
+	task.DisplayMode = "foreground"
+	task.ThreadID = "child-alpha"
+	snapshot.Tasks["agent:alpha"] = task
 	app.teamsPanel.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
+	app.teamsPanel.SetThreadCatalogProvider(func() engine.RuntimeThreadCatalogSnapshot {
+		return engine.RuntimeThreadCatalogSnapshot{Threads: []engine.RuntimeThreadCatalogEntry{{
+			AgentID: "alpha", ThreadID: "child-alpha", Status: engine.RuntimeThreadRunning, Mode: engine.ThreadModeLiveAttach,
+		}}}
+	})
 	app.enterTeams()
 	return app
 }

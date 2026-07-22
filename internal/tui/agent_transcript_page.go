@@ -65,6 +65,7 @@ func agentDetailSnapshotFromTask(task engine.AppStateTask, revision uint64, mode
 			OutputFile:      task.OutputFile,
 			Description:     task.Description,
 			Status:          task.Status,
+			DisplayMode:     task.DisplayMode,
 			Error:           task.Error,
 			Generation:      task.Generation,
 			Progress: engine.RuntimeAgentProgressSnapshot{

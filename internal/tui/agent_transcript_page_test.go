@@ -225,19 +225,16 @@ func TestP142cPanelsShareLazyTranscriptProjectionAndReadonlyControls(t *testing.
 	teams.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
 	teams.SetTranscriptProvider(pageProvider)
 	teams.SetTranscriptSelectionProvider(selectionProvider)
-	teams.SetControlProviders(func(string, string) (engine.AgentMessageResult, error) {
-		controls++
-		return engine.AgentMessageResult{}, nil
-	}, func(string) error { controls++; return nil })
 	teams.Show()
-	_, teamsCmd := teams.HandleKeyWithCmd(tea.KeyMsg{Type: tea.KeyEnter}, 20)
+	_, teamsCmd := teams.HandleKeyWithCmd(tea.KeyMsg{Type: tea.KeyTab}, 20)
 	if teamsCmd == nil {
 		t.Fatal("teams detail did not issue first lazy page")
 	}
 	teams.applyTranscriptPage(teamsCmd().(agentTranscriptPageLoadedMsg))
-	teams.detailTab = agentDetailTranscript
 	teams.rebuildAgentDetailLines()
-	teams.HandleKeyWithCmd(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p")}, 20)
+	for _, key := range []string{"i", "x", "p", "s"} {
+		teams.HandleKeyWithCmd(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}, 20)
+	}
 	if controls != 0 {
 		t.Fatalf("evicted teams controls invoked runtime %d time(s)", controls)
 	}
@@ -357,7 +354,7 @@ func reflectStringSlice(got, want []string) bool {
 func assertP142cPanelBounds(t *testing.T, view string, width int, want string) {
 	t.Helper()
 	plain := stripANSIForTest(view)
-	if !strings.Contains(plain, want) || !strings.Contains(plain, "read-only") {
+	if !strings.Contains(plain, want) || !strings.Contains(strings.ToLower(plain), "read-only") {
 		t.Fatalf("panel omitted lazy/read-only state:\n%s", plain)
 	}
 	for _, line := range strings.Split(view, "\n") {

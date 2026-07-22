@@ -184,6 +184,7 @@ type RuntimeAgentSnapshot struct {
 	OutputFile                string
 	Description               string
 	Status                    string
+	DisplayMode               string
 	Error                     string
 	Generation                int64
 	DeliveredCompletionID     string

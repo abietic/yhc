@@ -477,21 +477,16 @@ func (a *App) handleBackgroundTasksDialogKey(msg tea.KeyMsg) tea.Cmd {
 }
 
 func (a *App) handleTeamsDialogKey(msg tea.KeyMsg) tea.Cmd {
-	wasDetail := a.teamsPanel.subView == teamsViewDetail && a.teamsPanel.detailAgent != ""
-	previousTab := a.teamsPanel.detailTab
 	dismissed, cmd := a.teamsPanel.HandleKeyWithCmd(msg, a.height)
-	isDetail := a.teamsPanel.subView == teamsViewDetail && a.teamsPanel.detailAgent != ""
-	switch {
-	case wasDetail && isDetail:
-		a.threadDetailTab = a.teamsPanel.detailTab
-	case wasDetail:
-		a.threadDetailTab = previousTab
-	case isDetail:
-		a.teamsPanel.detailTab = a.threadDetailTab
-		a.teamsPanel.rebuildAgentDetailLines()
-	}
 	if dismissed {
 		a.popDialog(StateTeams)
+	}
+	if threadID := a.teamsPanel.takeSwitchThread(); threadID != "" {
+		pageCmd, err := a.activateThreadByIDWithCmd(threadID)
+		if err != nil {
+			a.showNotification(err.Error(), NotifyError)
+		}
+		return tea.Batch(cmd, pageCmd, a.ensureSpinnerTick())
 	}
 	if a.syncAgentToolTraces() {
 		return tea.Batch(cmd, a.ensureSpinnerTick())
