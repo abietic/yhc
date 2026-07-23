@@ -231,7 +231,7 @@ func runTUI(ctx context.Context, flags runtimeFlags, mouse bool, resumeID string
 	options := append(
 		tuiProgramOptions(terminalCaps),
 		tea.WithContext(ctx),
-		tea.WithOutput(terminalOutput),
+		tea.WithOutput(tuiProgramOutput{Writer: terminalOutput, terminal: os.Stdout}),
 	)
 	p := tea.NewProgram(app, options...)
 	app.SetProgram(p)
@@ -288,6 +288,26 @@ func runTUIProgram(
 		return fmt.Errorf("TUI error: %w", runErr)
 	}
 	return nil
+}
+
+// tuiProgramOutput keeps renderer writes behind TerminalOutput while exposing
+// the original terminal descriptor Bubble Tea needs for initial size detection
+// and SIGWINCH-driven resize events.
+type tuiProgramOutput struct {
+	io.Writer
+	terminal *os.File
+}
+
+func (o tuiProgramOutput) Read([]byte) (int, error) {
+	return 0, os.ErrInvalid
+}
+
+func (o tuiProgramOutput) Close() error {
+	return nil
+}
+
+func (o tuiProgramOutput) Fd() uintptr {
+	return o.terminal.Fd()
 }
 
 func envFlagEnabled(name string) bool {

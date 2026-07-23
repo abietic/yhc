@@ -12,6 +12,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	charmterm "github.com/charmbracelet/x/term"
 	"github.com/creack/pty"
 
 	"github.com/abietic/yhc/internal/tui"
@@ -45,14 +46,15 @@ func TestTUITerminalRestorationPTY(t *testing.T) {
 		name        string
 		mode        string
 		input       byte
+		startup     string
 		wantSuccess bool
 	}{
-		{name: "ctrl-d EOF", mode: "eof", input: 0x04, wantSuccess: true},
-		{name: "panic", mode: "panic", input: 'x', wantSuccess: false},
+		{name: "ctrl-d EOF", mode: "eof", input: 0x04, startup: "default", wantSuccess: true},
+		{name: "panic", mode: "panic", input: 'x', startup: "\x1b[?1004h", wantSuccess: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			output, err := runTerminalLifecycleChild(t, tt.mode, tt.input)
+			output, err := runTerminalLifecycleChild(t, tt.mode, tt.input, tt.startup)
 			if tt.wantSuccess && err != nil {
 				t.Fatalf("lifecycle helper failed: %v\n%s", err, output)
 			}
@@ -105,18 +107,25 @@ func runTerminalLifecycleHelper(mode string) {
 		panic(err)
 	}
 	defer output.Close() //nolint:errcheck
-	options := append(tuiProgramOptions(caps), tea.WithOutput(output))
+	programOutput := tuiProgramOutput{Writer: output, terminal: os.Stdout}
+	if !charmterm.IsTerminal(programOutput.Fd()) {
+		panic("lifecycle helper stdout is not a terminal")
+	}
+	if _, ok := any(programOutput).(charmterm.File); !ok {
+		panic("TUI program output does not preserve the terminal file contract")
+	}
+	options := append(tuiProgramOptions(caps), tea.WithOutput(programOutput))
 	program := tea.NewProgram(model, options...)
 	if err := runTUIProgram(program, output, state.Restore); err != nil {
 		panic(err)
 	}
 }
 
-func runTerminalLifecycleChild(t *testing.T, mode string, input byte) (string, error) {
+func runTerminalLifecycleChild(t *testing.T, mode string, input byte, startupMarker string) (string, error) {
 	t.Helper()
 	command := exec.Command(os.Args[0], "-test.run=^TestTUITerminalRestorationPTY$")
 	command.Env = append(os.Environ(), terminalLifecycleHelperEnv+"="+mode)
-	terminal, err := pty.Start(command)
+	terminal, err := pty.StartWithSize(command, &pty.Winsize{Rows: 24, Cols: 80})
 	if err != nil {
 		t.Fatalf("start lifecycle PTY: %v", err)
 	}
@@ -124,9 +133,10 @@ func runTerminalLifecycleChild(t *testing.T, mode string, input byte) (string, e
 
 	var output bytes.Buffer
 	var outputMu sync.Mutex
-	// Wait for the last asynchronous Init command, not merely alt-screen entry,
-	// before injecting input. Under -race, Ctrl+D can otherwise beat focus setup.
-	startup := []byte("\x1b[?1004h")
+	// The ordinary App waits for a rendered post-resize frame so this PTY path
+	// proves Bubble Tea received its automatic initial WindowSizeMsg. The panic
+	// model still waits for its last asynchronous Init command before input.
+	startup := []byte(startupMarker)
 	started := make(chan struct{})
 	readDone := make(chan struct{})
 	go func() {
