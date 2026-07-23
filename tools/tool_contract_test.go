@@ -731,6 +731,20 @@ func TestRegisterDefaultsAppliesContracts(t *testing.T) {
 		}
 	}
 
+	todo, ok := reg.Get("TodoWrite")
+	if !ok {
+		t.Fatal("expected TodoWrite to be registered")
+	}
+	if todo.IsReadOnly {
+		t.Fatal("TodoWrite mutates process-local session state and must not be read-only")
+	}
+	if todo.NeedsPermissions {
+		t.Fatal("TodoWrite should not require interactive permission by default")
+	}
+	if !todo.DefaultPermissionAllowed {
+		t.Fatal("TodoWrite should carry the explicit default-allow contract")
+	}
+
 	// Destructive tools.
 	destructiveExpected := []string{"Bash", "Write"}
 	for _, name := range destructiveExpected {

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -18,15 +19,37 @@ type TodoItem struct {
 }
 
 var (
-	todoLists = make(map[string][]TodoItem) // keyed by session/agent
+	todoLists = make(map[todoListScope][]TodoItem)
 	todoMu    sync.RWMutex
 )
 
+type todoListScope struct {
+	SessionID string
+	AgentID   string
+}
+
+func newTodoListScope(sessionID, agentID string) todoListScope {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		sessionID = "default"
+	}
+	return todoListScope{
+		SessionID: sessionID,
+		AgentID:   strings.TrimSpace(agentID),
+	}
+}
+
 // GetTodoList returns the current todo list for a session.
 func GetTodoList(sessionID string) []TodoItem {
+	return GetTodoListForAgent(sessionID, "")
+}
+
+// GetTodoListForAgent returns the current todo list for one exact runtime
+// Session/Agent scope. An empty agent ID addresses the leader Session.
+func GetTodoListForAgent(sessionID, agentID string) []TodoItem {
 	todoMu.RLock()
 	defer todoMu.RUnlock()
-	items := todoLists[sessionID]
+	items := todoLists[newTodoListScope(sessionID, agentID)]
 	if items == nil {
 		return nil
 	}
@@ -37,11 +60,22 @@ func GetTodoList(sessionID string) []TodoItem {
 
 // SetTodoList replaces the todo list for a session.
 func SetTodoList(sessionID string, items []TodoItem) {
+	SetTodoListForAgent(sessionID, "", items)
+}
+
+// SetTodoListForAgent replaces the todo list for one exact runtime
+// Session/Agent scope. An empty list removes the process-local entry.
+func SetTodoListForAgent(sessionID, agentID string, items []TodoItem) {
 	todoMu.Lock()
 	defer todoMu.Unlock()
+	scope := newTodoListScope(sessionID, agentID)
+	if len(items) == 0 {
+		delete(todoLists, scope)
+		return
+	}
 	stored := make([]TodoItem, len(items))
 	copy(stored, items)
-	todoLists[sessionID] = stored
+	todoLists[scope] = stored
 }
 
 // FormatTodoList renders the todo list as readable text.
@@ -191,14 +225,13 @@ func TodoWriteTool() ToolImpl {
 				},
 			}),
 		},
-		Execute: executeTodoWrite,
+		ExecuteCtx: executeTodoWrite,
 	}
 }
 
-func executeTodoWrite(input string) (string, error) {
+func executeTodoWrite(ctx context.Context, input string) (string, error) {
 	var params struct {
-		Todos     []TodoItem `json:"todos"`
-		SessionID string     `json:"session_id"`
+		Todos []TodoItem `json:"todos"`
 	}
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
 		return "", fmt.Errorf("todo write: invalid params: %w", err)
@@ -226,11 +259,6 @@ func executeTodoWrite(input string) (string, error) {
 		}
 	}
 
-	sessionID := params.SessionID
-	if sessionID == "" {
-		sessionID = "default"
-	}
-
 	// If all tasks completed, clear the list (mirrors reference behavior).
 	allDone := true
 	for _, item := range params.Todos {
@@ -245,7 +273,7 @@ func executeTodoWrite(input string) (string, error) {
 		stored = nil
 	}
 
-	SetTodoList(sessionID, stored)
+	SetTodoListForAgent(SessionIDFromCtx(ctx), AgentIDFromCtx(ctx), stored)
 
 	return "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable", nil
 }

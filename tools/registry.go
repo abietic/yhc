@@ -55,12 +55,13 @@ type ToolImpl struct {
 	Aliases           []string // alternative names this tool can be looked up by
 
 	// Contract fields mirroring Tool.ts behavioral metadata.
-	IsReadOnly           bool                             // safe in plan mode; does not modify state
-	IsPlanModeTransition bool                             // changes plan mode and may pass the plan-mode write guard
-	NeedsPermissions     bool                             // requires permission check before execution
-	IsHidden             bool                             // not exposed to the model in tool list
-	IsDestructive        bool                             // destructive action (rm, drop, force-push)
-	ValidateInput        func(input map[string]any) error // pre-execution input validation
+	IsReadOnly               bool                             // safe in plan mode; does not modify state
+	IsPlanModeTransition     bool                             // changes plan mode and may pass the plan-mode write guard
+	NeedsPermissions         bool                             // requires permission check before execution
+	DefaultPermissionAllowed bool                             // skips interactive permission by default after explicit rules
+	IsHidden                 bool                             // not exposed to the model in tool list
+	IsDestructive            bool                             // destructive action (rm, drop, force-push)
+	ValidateInput            func(input map[string]any) error // pre-execution input validation
 	// InterruptBehavior is "cancel" or "block" (default "block").
 	// "cancel" tools are aborted on user interrupt; "block" tools complete naturally.
 	// Mirrors Tool.ts interruptBehavior().
@@ -393,6 +394,12 @@ var planModeTransitionTools = map[string]bool{
 	"ExitPlanMode":  true,
 }
 
+// defaultPermissionAllowedTools mutate only process-local session state and do
+// not require an interactive prompt. Explicit deny and ask rules still win.
+var defaultPermissionAllowedTools = map[string]bool{
+	"TodoWrite": true,
+}
+
 // permissionRequiredTools lists tools that require permission checks.
 var permissionRequiredTools = map[string]bool{
 	"Bash":         true,
@@ -401,7 +408,6 @@ var permissionRequiredTools = map[string]bool{
 	"Edit":         true,
 	"Write":        true,
 	"NotebookEdit": true,
-	"TodoWrite":    true,
 	"MCP":          true,
 	"McpAuth":      true,
 	"ScheduleCron": true,
@@ -424,8 +430,8 @@ var destructiveTools = map[string]bool{
 	"Write":     true,
 }
 
-// applyToolContracts sets IsReadOnly, NeedsPermissions, and IsDestructive
-// on all registered tools based on the classification maps above.
+// applyToolContracts sets behavioral metadata on all registered tools based on
+// the classification maps above.
 // Must be called under write lock or during single-threaded init.
 func applyToolContracts(r *Registry) {
 	for _, name := range r.order {
@@ -438,6 +444,9 @@ func applyToolContracts(r *Registry) {
 		}
 		if planModeTransitionTools[name] {
 			impl.IsPlanModeTransition = true
+		}
+		if defaultPermissionAllowedTools[name] {
+			impl.DefaultPermissionAllowed = true
 		}
 		if permissionRequiredTools[name] {
 			impl.NeedsPermissions = true

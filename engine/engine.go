@@ -2000,8 +2000,12 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		if mode.ShouldAutoAllow() {
 			return true, ""
 		}
+		if e.isDefaultPermissionAllowedTool(canonicalToolName) {
+			return true, ""
+		}
 
-		// In DontAsk mode, tools not explicitly allowed by rules are auto-denied.
+		// In DontAsk mode, tools not explicitly allowed by rules or declared
+		// default-safe by their contract are auto-denied.
 		// This prevents the pipeline from reaching the inner callback (which would
 		// block waiting for user input). Mirrors permissions.ts dontAsk behavior.
 		if mode == permission.ModeDontAsk {
@@ -2141,6 +2145,14 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 		e.mu.Unlock()
 		return allowed, reason
 	}
+}
+
+func (e *QueryEngine) isDefaultPermissionAllowedTool(toolName string) bool {
+	if e.toolRegistry == nil {
+		return false
+	}
+	impl, ok := e.toolRegistry.Get(toolName)
+	return ok && impl.DefaultPermissionAllowed
 }
 
 func (e *QueryEngine) memoryPathAllowed(path string) bool {

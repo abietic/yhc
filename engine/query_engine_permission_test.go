@@ -347,6 +347,100 @@ func TestQueryEngineDontAskModeDeniesButDoesNotTrack(t *testing.T) {
 	}
 }
 
+func TestTodoWriteDefaultPermissionPreservesExplicitRules(t *testing.T) {
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
+
+	tests := []struct {
+		name           string
+		mode           permission.Mode
+		rules          []permission.PermissionRule
+		wantAllowed    bool
+		wantInnerCalls int
+		wantReason     string
+	}{
+		{
+			name:        "default skips prompt",
+			mode:        permission.ModeDefault,
+			wantAllowed: true,
+		},
+		{
+			name:        "dontAsk still allows internal state update",
+			mode:        permission.ModeDontAsk,
+			wantAllowed: true,
+		},
+		{
+			name:        "plan allows task tracking",
+			mode:        permission.ModePlan,
+			wantAllowed: true,
+		},
+		{
+			name: "explicit deny wins",
+			mode: permission.ModeDefault,
+			rules: []permission.PermissionRule{{
+				ToolName: "TodoWrite",
+				Action:   permission.ActionDeny,
+			}},
+			wantReason: "permission rule denied tool use",
+		},
+		{
+			name: "explicit ask wins",
+			mode: permission.ModeDefault,
+			rules: []permission.PermissionRule{{
+				ToolName: "TodoWrite",
+				Action:   permission.ActionAsk,
+			}},
+			wantAllowed:    true,
+			wantInnerCalls: 1,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			innerCalls := 0
+			eng := &QueryEngine{
+				config: QueryEngineConfig{
+					PermissionMode: test.mode,
+					ToolRegistry:   registry,
+				},
+				toolRegistry:    registry,
+				permissionRules: permission.NewRulesEngine(test.rules),
+			}
+			canUse := eng.wrapCanUseTool(func(
+				context.Context,
+				string,
+				map[string]any,
+				*ToolUseContext,
+			) (bool, string) {
+				innerCalls++
+				return true, ""
+			})
+			probe := &projectGraphHITLProbe{}
+			allowed, reason := canUse(
+				withProjectGraphHITLProbe(context.Background(), probe),
+				"TodoWrite",
+				map[string]any{"todos": []any{}},
+				nil,
+			)
+			if allowed != test.wantAllowed || reason != test.wantReason {
+				t.Fatalf(
+					"permission result = (%v, %q), want (%v, %q)",
+					allowed,
+					reason,
+					test.wantAllowed,
+					test.wantReason,
+				)
+			}
+			if innerCalls != test.wantInnerCalls {
+				t.Fatalf("inner calls = %d, want %d", innerCalls, test.wantInnerCalls)
+			}
+			if test.wantInnerCalls == 0 && probe.captured != nil {
+				t.Fatalf("TodoWrite created a Graph interrupt: %#v", probe.captured)
+			}
+		})
+	}
+}
+
 func TestQueryEngineAcceptEditsModeAllowsWriteInCWD(t *testing.T) {
 	innerCalled := false
 	eng := NewQueryEngine(QueryEngineConfig{

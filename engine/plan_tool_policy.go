@@ -37,6 +37,7 @@ var planActiveToolAllowlist = map[string]struct{}{
 	"Read":                 {},
 	"ReadMcpResourceTool":  {},
 	"Skill":                {},
+	"TodoWrite":            {},
 	"WebFetch":             {},
 	"WebSearch":            {},
 }

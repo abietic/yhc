@@ -34,6 +34,7 @@ func TestP17H0ModelVisiblePlanPolicyIsDeterministicAndFailClosed(
 		"ListMcpResourcesTool",
 		"ReadMcpResourceTool",
 		"Skill",
+		"TodoWrite",
 		"LSP",
 	} {
 		registry.Register(tools.ToolImpl{
@@ -62,6 +63,7 @@ func TestP17H0ModelVisiblePlanPolicyIsDeterministicAndFailClosed(
 		"Read",
 		"ReadMcpResourceTool",
 		"Skill",
+		"TodoWrite",
 		"Write",
 		"mcp__dynamic__unknown",
 	}
@@ -83,6 +85,7 @@ func TestP17H0ModelVisiblePlanPolicyIsDeterministicAndFailClosed(
 		"Read",
 		"ReadMcpResourceTool",
 		"Skill",
+		"TodoWrite",
 		"Write",
 	}
 	for attempt := 0; attempt < 3; attempt++ {
@@ -127,6 +130,7 @@ func TestP17H0PlanPolicyUsesOneProjectionAndExecutionDecision(
 		"Write",
 		"Edit",
 		"ExitPlanMode",
+		"TodoWrite",
 		"Bash",
 		"Agent",
 		"mcp__dynamic__unknown",
