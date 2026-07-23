@@ -85,6 +85,34 @@ func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
 	if _, err := os.Stat(projectGraphCheckpointPath(engine.transcript.Path())); err != nil {
 		t.Fatalf("durable checkpoint missing: %v", err)
 	}
+	notificationID := "agent-completion:v1:deferred-during-graph-interrupt"
+	if _, err := engine.inputCoordinator.Enqueue(RuntimeItem{
+		ID:         notificationID,
+		Kind:       RuntimeItemAgentNotification,
+		Priority:   RuntimePriorityNext,
+		Scope:      engine.runtimeInputScope(),
+		IsMeta:     true,
+		Origin:     "task-notification",
+		Provenance: "agent_notification",
+		AgentNotification: &RuntimeAgentNotification{
+			CompletionID:     notificationID,
+			AgentID:          "completed-child",
+			Status:           "completed",
+			Message:          "<task-notification><status>completed</status></task-notification>",
+			Generation:       1,
+			TerminalSequence: 1,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if item, ok, err := engine.ClaimNextRuntimeItem(); err != nil || ok {
+		t.Fatalf(
+			"non-resume item crossed Graph interrupt: item=%#v ok=%v err=%v",
+			item,
+			ok,
+			err,
+		)
+	}
 
 	if !engine.ResolvePermissionInteraction(
 		"write-1",
@@ -134,12 +162,21 @@ func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
 	if _, err := os.Stat(projectGraphCheckpointPath(engine.transcript.Path())); !os.IsNotExist(err) {
 		t.Fatalf("completed checkpoint still exists: %v", err)
 	}
+	notificationDelivered := false
 	for _, message := range engine.GetMessages() {
+		if message != nil &&
+			message.Extra != nil &&
+			message.Extra["runtime_item_id"] == notificationID {
+			notificationDelivered = true
+		}
 		if message != nil &&
 			message.Extra != nil &&
 			message.Extra["command_mode"] == "graph-resume" {
 			t.Fatalf("resume intent leaked into model transcript: %#v", message)
 		}
+	}
+	if !notificationDelivered {
+		t.Fatal("deferred notification was not delivered during Graph resume")
 	}
 }
 

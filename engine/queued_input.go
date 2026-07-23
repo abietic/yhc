@@ -134,6 +134,30 @@ func (e *QueryEngine) ClaimNextRuntimeItem() (RuntimeItem, bool, error) {
 	if err != nil {
 		return RuntimeItem{}, false, err
 	}
+	e.mu.Lock()
+	checkpoint := e.projectGraphCheckpoint
+	e.mu.Unlock()
+	if checkpoint != nil {
+		if active, waiting := checkpoint.ActiveInterrupt(); waiting {
+			// A durable Graph interrupt owns the next invocation. Leave Agent
+			// notifications, queued prompts, and hook wakeups pending until the
+			// exact permission decision resumes or terminates that Graph run.
+			for _, item := range coordinator.Snapshot(scope) {
+				if item.Kind != RuntimeItemPermissionDecision ||
+					item.PermissionDecision == nil {
+					continue
+				}
+				if err := validateProjectGraphResumeDecision(
+					active,
+					*item.PermissionDecision,
+				); err != nil {
+					return RuntimeItem{}, false, err
+				}
+				return coordinator.claimByID(item.ID)
+			}
+			return RuntimeItem{}, false, nil
+		}
+	}
 	return coordinator.ClaimNextIdle(scope)
 }
 
