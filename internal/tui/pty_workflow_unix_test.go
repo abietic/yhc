@@ -129,10 +129,14 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	}
 	waitPTYContainsAfter(t, command, output, resizeMark, "Multi-Agent monitor")
 	waitPTYContainsAfter(t, command, output, resizeMark, "Tab peek · Enter switch · Esc close")
+	closeMark := output.size()
 	writePTY(t, terminal, "\x1b")
+	waitPTYContainsAfter(t, command, output, closeMark, "Ask anything...")
+	resizeMark = output.size()
 	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 100, Rows: 28}); err != nil {
 		t.Fatalf("restore workflow PTY size: %v", err)
 	}
+	waitPTYContainsAfter(t, command, output, resizeMark, "100x28 NOSEL EMPTY NOTEAM")
 	t.Logf("monitor open/move/peek/switch/return/resize/completion: elapsed=%s", time.Since(monitorStarted))
 
 	writePTY(t, terminal, "\x03")
@@ -300,6 +304,11 @@ func runTUIWorkflowHelper(t *testing.T) {
 			marker += " EMPTY"
 		} else {
 			marker += " DRAFT"
+		}
+		if app.teamsPanel.Visible() {
+			marker += " TEAM"
+		} else {
+			marker += " NOTEAM"
 		}
 		if cancelled {
 			marker += " CANCEL"
