@@ -94,8 +94,11 @@ type FileEntry struct {
 }
 
 func main() {
-	if len(os.Args) != 2 || (os.Args[1] != "sync" && os.Args[1] != "check") {
-		fatal(errors.New("usage: go run ./scripts/migration_manifest.go <sync|check>"))
+	if len(os.Args) != 2 ||
+		(os.Args[1] != "sync" &&
+			os.Args[1] != "check" &&
+			os.Args[1] != "check-ledger") {
+		fatal(errors.New("usage: go run ./scripts/migration_manifest.go <sync|check|check-ledger>"))
 	}
 
 	m, err := loadManifest(manifestPath)
@@ -106,10 +109,15 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	referenceRepo := resolveRepoPath(root, m.ReferenceRepo)
-	referenceFiles, err := listReferenceFiles(referenceRepo)
-	if err != nil {
-		fatal(err)
+	var referenceFiles []string
+	if os.Args[1] == "check-ledger" {
+		referenceFiles = ledgerReferenceFiles(m)
+	} else {
+		referenceRepo := resolveRepoPath(root, m.ReferenceRepo)
+		referenceFiles, err = listReferenceFiles(referenceRepo)
+		if err != nil {
+			fatal(err)
+		}
 	}
 
 	synchronized, added, removed := synchronize(m, referenceFiles)
@@ -117,11 +125,16 @@ func main() {
 		fatal(err)
 	}
 
-	if os.Args[1] == "check" {
+	if os.Args[1] == "check" || os.Args[1] == "check-ledger" {
 		if added != 0 || removed != 0 || !summariesEqual(m.Summary, synchronized.Summary) {
 			fatal(fmt.Errorf("manifest is stale: %d reference files missing, %d stale entries; run sync", added, removed))
 		}
-		fmt.Printf("manifest valid: %d files, %d classified, %d mapped\n",
+		label := "manifest valid"
+		if os.Args[1] == "check-ledger" {
+			label = "manifest ledger valid"
+		}
+		fmt.Printf("%s: %d files, %d classified, %d mapped\n",
+			label,
 			synchronized.Summary.LedgerFiles,
 			synchronized.Summary.ClassifiedFiles,
 			synchronized.Summary.MappedFiles)
@@ -134,6 +147,17 @@ func main() {
 	}
 	fmt.Printf("manifest synchronized: %d files (%d added, %d removed)\n",
 		synchronized.Summary.LedgerFiles, added, removed)
+}
+
+func ledgerReferenceFiles(m *Manifest) []string {
+	if m == nil {
+		return nil
+	}
+	files := make([]string, 0, len(m.Files))
+	for _, entry := range m.Files {
+		files = append(files, entry.Path)
+	}
+	return files
 }
 
 func loadManifest(path string) (*Manifest, error) {

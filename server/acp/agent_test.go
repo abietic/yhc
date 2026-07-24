@@ -1150,6 +1150,87 @@ func TestACPIdleAndLateCancelDoNotStopNextPrompt(t *testing.T) {
 	}
 }
 
+func TestACPActiveCancelIsScopedToCurrentPrompt(t *testing.T) {
+	blockingModel := newFirstCallBlockingChatModel()
+	t.Cleanup(blockingModel.release)
+	conn, _, agent := setupTestACPWithAgent(t, blockingModel)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+		ClientCapabilities: acpsdk.ClientCapabilities{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{
+		Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type promptResult struct {
+		response acpsdk.PromptResponse
+		err      error
+	}
+	firstDone := make(chan promptResult, 1)
+	go func() {
+		response, promptErr := conn.Prompt(ctx, acpsdk.PromptRequest{
+			SessionId: session.SessionId,
+			Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("first prompt")},
+		})
+		firstDone <- promptResult{response: response, err: promptErr}
+	}()
+
+	select {
+	case <-blockingModel.firstStarted:
+	case <-ctx.Done():
+		t.Fatal("first prompt did not reach the model")
+	}
+	if err := conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: session.SessionId}); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	select {
+	case <-blockingModel.firstCancelled:
+	case <-ctx.Done():
+		t.Fatal("active prompt context was not cancelled")
+	}
+
+	agent.mu.Lock()
+	active := agent.sessions[session.SessionId]
+	agent.mu.Unlock()
+	if active == nil {
+		t.Fatal("session is unavailable")
+	}
+	if items := active.Engine.RuntimeItems(); len(items) != 0 {
+		t.Fatalf("active cancel leaked engine-wide runtime items: %#v", items)
+	}
+
+	blockingModel.release()
+	select {
+	case result := <-firstDone:
+		if result.err != nil && !strings.Contains(result.err.Error(), context.Canceled.Error()) {
+			t.Fatalf("first Prompt: %v", result.err)
+		}
+		if result.err == nil && result.response.StopReason != acpsdk.StopReasonCancelled {
+			t.Fatalf("first stop reason = %q, want %q", result.response.StopReason, acpsdk.StopReasonCancelled)
+		}
+	case <-ctx.Done():
+		t.Fatal("first prompt did not finish after cancellation")
+	}
+
+	second, err := conn.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: session.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("second prompt")},
+	})
+	if err != nil {
+		t.Fatalf("second Prompt: %v", err)
+	}
+	if second.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("second stop reason = %q, want %q", second.StopReason, acpsdk.StopReasonEndTurn)
+	}
+}
+
 func TestACP_EmptyPrompt(t *testing.T) {
 	mockModel := &mockChatModel{
 		responses: []*schema.Message{
@@ -1210,6 +1291,65 @@ func (m *blockingChatModel) Stream(ctx context.Context, input []*schema.Message,
 	m.once.Do(func() { close(m.blocked) })
 	<-ctx.Done()
 	return nil, ctx.Err()
+}
+
+type firstCallBlockingChatModel struct {
+	mu             sync.Mutex
+	calls          int
+	firstStarted   chan struct{}
+	firstCancelled chan struct{}
+	releaseFirst   chan struct{}
+	releaseOnce    sync.Once
+}
+
+func newFirstCallBlockingChatModel() *firstCallBlockingChatModel {
+	return &firstCallBlockingChatModel{
+		firstStarted:   make(chan struct{}),
+		firstCancelled: make(chan struct{}),
+		releaseFirst:   make(chan struct{}),
+	}
+}
+
+func (m *firstCallBlockingChatModel) Generate(
+	ctx context.Context,
+	_ []*schema.Message,
+	_ ...model.Option,
+) (*schema.Message, error) {
+	return m.next(ctx)
+}
+
+func (m *firstCallBlockingChatModel) Stream(
+	ctx context.Context,
+	_ []*schema.Message,
+	_ ...model.Option,
+) (*schema.StreamReader[*schema.Message], error) {
+	message, err := m.next(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{message}), nil
+}
+
+func (m *firstCallBlockingChatModel) next(ctx context.Context) (*schema.Message, error) {
+	m.mu.Lock()
+	m.calls++
+	call := m.calls
+	m.mu.Unlock()
+	if call == 1 {
+		close(m.firstStarted)
+		<-ctx.Done()
+		close(m.firstCancelled)
+		<-m.releaseFirst
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &schema.Message{Role: schema.Assistant, Content: "second"}, nil
+}
+
+func (m *firstCallBlockingChatModel) release() {
+	m.releaseOnce.Do(func() { close(m.releaseFirst) })
 }
 
 func TestACP_MultiplePromptsInSession(t *testing.T) {

@@ -242,7 +242,7 @@ func TestExitPlanModeTeammateFlow(t *testing.T) {
 
 func TestExitPlanModeTeammateNoPlan(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.Chdir(dir)
+	t.Chdir(dir)
 
 	// No plan saved — teammate should get an error
 	t.Setenv("CLAUDE_CODE_AGENT_NAME", "worker-1")

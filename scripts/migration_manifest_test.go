@@ -26,6 +26,24 @@ func manifestWithEntry(entry FileEntry) *Manifest {
 	}
 }
 
+func TestLedgerReferenceFilesUsesManifestInventory(t *testing.T) {
+	manifest := &Manifest{Files: []FileEntry{
+		{Path: "src/A.ts"},
+		{Path: "src/B.tsx"},
+	}}
+	got := ledgerReferenceFiles(manifest)
+	if strings.Join(got, ",") != "src/A.ts,src/B.tsx" {
+		t.Fatalf("ledger reference files = %#v", got)
+	}
+	got[0] = "mutated"
+	if manifest.Files[0].Path != "src/A.ts" {
+		t.Fatal("ledger reference files alias manifest storage")
+	}
+	if got := ledgerReferenceFiles(nil); got != nil {
+		t.Fatalf("nil manifest files = %#v, want nil", got)
+	}
+}
+
 func TestValidateRejectsRetiredTUIPathMarkerInTargets(t *testing.T) {
 	root := t.TempDir()
 	entry := FileEntry{

@@ -33,7 +33,7 @@ func TestConfigGetSet(t *testing.T) {
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, ".eino-agent")
 	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.Chdir(dir)
+	t.Chdir(dir)
 
 	tool := ConfigTool()
 
@@ -64,7 +64,7 @@ func TestConfigNestedKey(t *testing.T) {
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, ".eino-agent")
 	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.Chdir(dir)
+	t.Chdir(dir)
 
 	tool := ConfigTool()
 
@@ -93,7 +93,7 @@ func TestConfigValidationOptions(t *testing.T) {
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, ".eino-agent")
 	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.Chdir(dir)
+	t.Chdir(dir)
 
 	tool := ConfigTool()
 
@@ -119,7 +119,7 @@ func TestConfigBooleanValidation(t *testing.T) {
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, ".eino-agent")
 	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.Chdir(dir)
+	t.Chdir(dir)
 
 	tool := ConfigTool()
 
@@ -143,7 +143,7 @@ func TestConfigList(t *testing.T) {
 	configDir := filepath.Join(dir, ".eino-agent")
 	_ = os.MkdirAll(configDir, 0o755)
 	_ = os.WriteFile(filepath.Join(configDir, "settings.json"), []byte(`{"model":"test"}`), 0o644)
-	_ = os.Chdir(dir)
+	t.Chdir(dir)
 
 	tool := ConfigTool()
 

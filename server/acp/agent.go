@@ -631,11 +631,13 @@ func (a *Agent) Cancel(ctx context.Context, p acpsdk.CancelNotification) error {
 	if !sess.cancelPrompt() {
 		return nil
 	}
-	stopErr := sess.Engine.RequestStop(engine.RuntimeStopImmediate, "acp_cancel")
 
-	// Emit cancellation acknowledgment event
+	// The prompt-owned context is already the parent of the engine turn and
+	// permission flow. Cancelling it stops only the prompt captured above.
+	// An engine-wide RequestStop here could race with prompt teardown and stop
+	// the next turn after a late cancellation.
 	_ = a.streamStatusEvent(ctx, p.SessionId, "cancelling", "Cancellation requested")
-	return stopErr
+	return nil
 }
 
 // ListSessions returns all active sessions.
