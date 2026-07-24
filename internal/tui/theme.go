@@ -53,6 +53,13 @@ type colorPalette struct {
 	clawdBody   lipgloss.Color
 	clawdBg     lipgloss.Color
 
+	// Revontuli schema fields. P19.0.1 maps them from existing palette values;
+	// P19.0.2 owns their project-native values.
+	auroraSky  lipgloss.Color
+	selection  lipgloss.Color
+	enoBody    lipgloss.Color
+	enoOutline lipgloss.Color
+
 	// Diff
 	diffAddedBg      lipgloss.Color
 	diffRemovedBg    lipgloss.Color
@@ -62,8 +69,22 @@ type colorPalette struct {
 	diffRemovedWord  lipgloss.Color
 }
 
+// withRevontuliSchema supplies the zero-diff P19.0.1 token aliases. ANSI
+// themes have no user-message background, so their selection surface reuses
+// the existing border color rather than introducing a truecolor value.
+func withRevontuliSchema(p colorPalette) colorPalette {
+	p.auroraSky = p.permission
+	p.selection = p.userMsgBg
+	if p.selection == "" {
+		p.selection = p.border
+	}
+	p.enoBody = p.clawdBody
+	p.enoOutline = p.border
+	return p
+}
+
 // darkPalette is the default dark theme (truecolor).
-var darkPalette = colorPalette{
+var darkPalette = withRevontuliSchema(colorPalette{
 	brand:       lipgloss.Color("#D77757"),
 	permission:  lipgloss.Color("#B1B9F9"),
 	border:      lipgloss.Color("#888888"),
@@ -86,10 +107,10 @@ var darkPalette = colorPalette{
 	diffRemovedDimBg: lipgloss.Color("#69484D"),
 	diffAddedWord:    lipgloss.Color("#38A660"),
 	diffRemovedWord:  lipgloss.Color("#B3596B"),
-}
+})
 
 // lightPalette is for light terminal backgrounds (truecolor).
-var lightPalette = colorPalette{
+var lightPalette = withRevontuliSchema(colorPalette{
 	brand:       lipgloss.Color("#B8553D"),
 	permission:  lipgloss.Color("#6366B8"),
 	border:      lipgloss.Color("#AAAAAA"),
@@ -112,10 +133,10 @@ var lightPalette = colorPalette{
 	diffRemovedDimBg: lipgloss.Color("#FFEBEE"),
 	diffAddedWord:    lipgloss.Color("#166534"),
 	diffRemovedWord:  lipgloss.Color("#991B1B"),
-}
+})
 
 // darkAnsiPalette uses ANSI-16 colors for terminals without truecolor.
-var darkAnsiPalette = colorPalette{
+var darkAnsiPalette = withRevontuliSchema(colorPalette{
 	brand:       lipgloss.Color("3"),  // yellow
 	permission:  lipgloss.Color("12"), // bright blue
 	border:      lipgloss.Color("8"),  // bright black (gray)
@@ -138,10 +159,10 @@ var darkAnsiPalette = colorPalette{
 	diffRemovedDimBg: lipgloss.Color(""),
 	diffAddedWord:    lipgloss.Color("2"), // green
 	diffRemovedWord:  lipgloss.Color("1"), // red
-}
+})
 
 // lightAnsiPalette uses ANSI-16 colors for light-background terminals.
-var lightAnsiPalette = colorPalette{
+var lightAnsiPalette = withRevontuliSchema(colorPalette{
 	brand:       lipgloss.Color("1"), // red (warm on light bg)
 	permission:  lipgloss.Color("4"), // blue
 	border:      lipgloss.Color("7"), // white/gray
@@ -164,10 +185,10 @@ var lightAnsiPalette = colorPalette{
 	diffRemovedDimBg: lipgloss.Color(""),
 	diffAddedWord:    lipgloss.Color("2"),
 	diffRemovedWord:  lipgloss.Color("1"),
-}
+})
 
 // snowyPalette is a high-contrast light theme (truecolor).
-var snowyPalette = colorPalette{
+var snowyPalette = withRevontuliSchema(colorPalette{
 	brand:       lipgloss.Color("#A0522D"),
 	permission:  lipgloss.Color("#4B0082"),
 	border:      lipgloss.Color("#B0B0B0"),
@@ -190,10 +211,10 @@ var snowyPalette = colorPalette{
 	diffRemovedDimBg: lipgloss.Color("#FFF0F0"),
 	diffAddedWord:    lipgloss.Color("#006400"),
 	diffRemovedWord:  lipgloss.Color("#8B0000"),
-}
+})
 
 // auberginePalette is a muted dark purple theme (truecolor).
-var auberginePalette = colorPalette{
+var auberginePalette = withRevontuliSchema(colorPalette{
 	brand:       lipgloss.Color("#C9A0DC"),
 	permission:  lipgloss.Color("#9B8EC4"),
 	border:      lipgloss.Color("#6B5B7B"),
@@ -216,7 +237,7 @@ var auberginePalette = colorPalette{
 	diffRemovedDimBg: lipgloss.Color("#4E2E3E"),
 	diffAddedWord:    lipgloss.Color("#7BC67B"),
 	diffRemovedWord:  lipgloss.Color("#E06C75"),
-}
+})
 
 // getPalette returns the color palette for the given theme name.
 func getPalette(name ThemeName) colorPalette {
@@ -359,6 +380,11 @@ func stylesFromPalette(p colorPalette) Styles {
 
 		SpinnerShimmer: lipgloss.NewStyle().Foreground(p.shimmer),
 		SpinnerStalled: lipgloss.NewStyle().Foreground(p.stalled),
+
+		AuroraSky:  lipgloss.NewStyle().Foreground(p.auroraSky),
+		Selection:  lipgloss.NewStyle().Background(p.selection),
+		EnoBody:    lipgloss.NewStyle().Foreground(p.enoBody),
+		EnoOutline: lipgloss.NewStyle().Foreground(p.enoOutline),
 
 		Selected:  lipgloss.NewStyle().Reverse(true),
 		Highlight: lipgloss.NewStyle().Bold(true),

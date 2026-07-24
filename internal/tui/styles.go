@@ -48,6 +48,13 @@ type Styles struct {
 	SpinnerShimmer lipgloss.Style // brighter variant for shimmer pulse
 	SpinnerStalled lipgloss.Style // error-tinted for stall indication
 
+	// Revontuli identity tokens. P19.0.1 defines the schema only; renderers
+	// begin consuming these fields in later independently reviewed slices.
+	AuroraSky  lipgloss.Style // sky accent
+	Selection  lipgloss.Style // selected-row surface
+	EnoBody    lipgloss.Style // Eno mascot body tone
+	EnoOutline lipgloss.Style // Eno mascot outline tone
+
 	// Selection/highlighting
 	Selected  lipgloss.Style // reverse video for selected items
 	Highlight lipgloss.Style // bold for search match highlights
