@@ -845,12 +845,37 @@ func (c *ChatView) ScrollDown(n int) {
 			}
 		}
 	}
-	// If scrolled past end, snap to follow
-	if c.offsetIdx >= len(c.items) {
-		c.follow = true
-		c.offsetIdx = 0
-		c.offsetLine = 0
+	// Clamp at the follow offset: scrolling further only reveals top padding
+	// (a mostly blank screen), so snap straight to the bottom instead of
+	// rendering degenerate frames before follow recomputes.
+	if !c.follow {
+		maxIdx, maxLine := c.followOffset(rw, c.height)
+		if c.offsetIdx >= len(c.items) || c.offsetIdx > maxIdx ||
+			(c.offsetIdx == maxIdx && c.offsetLine >= maxLine) {
+			c.follow = true
+			c.scrollAwayCount = 0
+			c.offsetIdx = 0
+			c.offsetLine = 0
+		}
 	}
+}
+
+// followOffset computes the scroll offset that shows the bottom screenful
+// without mutating the view.
+func (c *ChatView) followOffset(width, height int) (int, int) {
+	totalNeeded := 0
+	for i := len(c.items) - 1; i >= 0; i-- {
+		entry := c.renderItem(c.items[i], width)
+		itemCost := entry.height
+		if i < len(c.items)-1 {
+			itemCost++ // gap line between items
+		}
+		totalNeeded += itemCost
+		if totalNeeded >= height {
+			return i, totalNeeded - height
+		}
+	}
+	return 0, 0
 }
 
 // ScrollToTop scrolls to the top.
@@ -1253,22 +1278,7 @@ func (c *ChatView) findLastUserPromptBefore(idx int) string {
 // Since renderItem caches results, repeated calls within the same frame for the same
 // version are O(1) map lookups. Only the actively streaming item re-renders.
 func (c *ChatView) computeFollowOffset(width, height int) {
-	totalNeeded := 0
-	for i := len(c.items) - 1; i >= 0; i-- {
-		entry := c.renderItem(c.items[i], width)
-		itemCost := entry.height
-		if i < len(c.items)-1 {
-			itemCost++ // gap line between items
-		}
-		totalNeeded += itemCost
-		if totalNeeded >= height {
-			c.offsetIdx = i
-			c.offsetLine = totalNeeded - height
-			return
-		}
-	}
-	c.offsetIdx = 0
-	c.offsetLine = 0
+	c.offsetIdx, c.offsetLine = c.followOffset(width, height)
 }
 
 // --- Message Types ---

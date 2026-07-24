@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -164,5 +165,59 @@ func TestSelectionSurvivesScroll(t *testing.T) {
 	text := s.ExtractTextFromChat(chat)
 	if text == "" {
 		t.Error("ExtractTextFromChat should return text after scroll")
+	}
+}
+
+// Regression: scrolling down must clamp at the follow offset — a frame may
+// never degenerate into top-padded blank before snapping to the bottom.
+func TestChatViewScrollDownClampsAtFollowOffset(t *testing.T) {
+	chat := NewChatView()
+	chat.SetSize(80, 10)
+
+	for i := 0; i < 30; i++ {
+		chat.AppendUser("message with some content to exceed one rendered line")
+	}
+	chat.Render(80, 10) // populate caches at follow bottom
+
+	chat.ScrollToTop()
+	chat.Render(80, 10)
+
+	maxIdx, maxLine := chat.followOffset(chat.renderWidth(), chat.height)
+
+	chat.offsetIdx = maxIdx
+	chat.offsetLine = maxLine
+	chat.ScrollDown(0)
+	if !chat.follow {
+		t.Fatal("exact follow offset did not restore follow mode")
+	}
+	chat.ScrollToTop()
+
+	frames := 0
+	for !chat.follow && frames < 60 {
+		chat.ScrollDown(3)
+		frames++
+		if !chat.follow {
+			// Never past the follow offset.
+			if chat.offsetIdx > maxIdx || (chat.offsetIdx == maxIdx && chat.offsetLine > maxLine) {
+				t.Fatalf("frame %d: offset (%d,%d) past follow offset (%d,%d)",
+					frames, chat.offsetIdx, chat.offsetLine, maxIdx, maxLine)
+			}
+			// Never a top-padded (leading blank lines) degenerate frame.
+			out := chat.Render(80, 10)
+			lines := strings.Split(out, "\n")
+			if len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+				t.Fatalf("frame %d: degenerate top-padded view at (%d,%d)",
+					frames, chat.offsetIdx, chat.offsetLine)
+			}
+		}
+	}
+	if !chat.follow {
+		t.Fatal("never reached follow after clamp")
+	}
+	// Final bottom view is a full screenful.
+	out := chat.Render(80, 10)
+	lines := strings.Split(out, "\n")
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		t.Fatal("bottom view is top-padded after clamp")
 	}
 }
