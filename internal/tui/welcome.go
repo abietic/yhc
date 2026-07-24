@@ -74,7 +74,9 @@ func welcomeTierFor(width, height int) welcomeTier {
 	if width <= 56 {
 		return welcomeCompactText
 	}
-	if width <= 69 {
+	// The 6-row Eno plus border and tip needs more height than the condensed
+	// layout; below it the full box would clip the chin row.
+	if width <= 69 || height < 15 {
 		return welcomeCondensedMascot
 	}
 	return welcomeFullBordered
@@ -89,11 +91,11 @@ func (a *App) mascotFrameLines() [MascotHeight]string {
 	if a.mascotAnim != nil {
 		frame = a.mascotAnim.CurrentFrame()
 	}
-	art := renderMascotStyled(frame.Pose, a.styles.ClawdBody, a.styles.ClawdFill)
+	art := renderMascotStyled(frame.Pose, a.styles.enoTones())
 	if frame.Offset == 0 {
 		return art
 	}
-	return [MascotHeight]string{"", art[0], art[1]}
+	return [MascotHeight]string{"", art[0], art[1], art[2], art[3], art[4]}
 }
 
 func (a *App) welcomeMode() string {
@@ -156,12 +158,17 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 		text := []string{
 			title,
 			a.styles.Dim.Render(truncateDisplay(a.welcomeModel()+" · "+a.welcomeMode(), textWidth)),
-			a.styles.Dim.Render(truncatePathDisplay(a.cwdShort(), textWidth)) + " " + dimensions,
+			a.styles.Dim.Render(truncatePathDisplay(a.cwdShort(), max(1, textWidth-dimWidth-1))) + " " + dimensions,
 		}
 		blockWidth := MascotWidth + 2 + maxLineWidth(text)
 		left := max(0, (width-blockWidth)/2)
+		textOffset := max(0, (MascotHeight-len(text))/2)
 		for i := range art {
-			lines = append(lines, strings.Repeat(" ", left)+art[i]+"  "+text[i])
+			line := ""
+			if textIndex := i - textOffset; textIndex >= 0 && textIndex < len(text) {
+				line = text[textIndex]
+			}
+			lines = append(lines, strings.Repeat(" ", left)+art[i]+"  "+line)
 		}
 		lines = append(lines, centerLine(truncateDisplay(tip, width-2), width))
 	case welcomeFullBordered:
@@ -172,15 +179,20 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 		text := []string{
 			title + "  " + a.styles.Bold.Render(truncateDisplay(a.welcomeGreeting, max(8, textWidth-lipgloss.Width(title)-2))),
 			a.styles.Dim.Render(truncateDisplay(a.welcomeModel()+" · "+a.welcomeMode(), textWidth)),
-			a.styles.Dim.Render(truncatePathDisplay(a.cwdShort(), max(8, textWidth-8))) + "  " + dimensions,
+			a.styles.Dim.Render(truncatePathDisplay(a.cwdShort(), max(1, textWidth-dimWidth-2))) + "  " + dimensions,
 		}
 		content := make([]string, 0, MascotHeight)
+		textOffset := max(0, (MascotHeight-len(text))/2)
 		for i := range art {
-			content = append(content, art[i]+"  "+truncateDisplay(text[i], textWidth))
+			line := ""
+			if textIndex := i - textOffset; textIndex >= 0 && textIndex < len(text) {
+				line = truncateDisplay(text[textIndex], textWidth)
+			}
+			content = append(content, art[i]+"  "+line)
 		}
 		box := lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
-			BorderForeground(a.styles.ClawdBody.GetForeground()).
+			BorderForeground(a.styles.EnoBody.GetForeground()).
 			Padding(0, 1).
 			Width(innerWidth).
 			Render(strings.Join(content, "\n"))
@@ -303,12 +315,21 @@ func (a *App) welcomeMascotBounds() (mascotBounds, bool) {
 	if !a.mascotVisible() {
 		return mascotBounds{}, false
 	}
+	offset := 0
+	if a.mascotAnim != nil {
+		offset = a.mascotAnim.CurrentOffset()
+	}
 	lines := strings.Split(xansi.Strip(a.renderWelcome()), "\n")
 	for y, line := range lines {
-		for _, marker := range []string{" ▐", "▗▟"} {
-			if x := strings.Index(line, marker); x >= 0 {
-				return mascotBounds{x: xansi.StringWidth(line[:x]), y: y, width: MascotWidth, height: MascotHeight}, true
-			}
+		// The head row starts with " ▗" in every pose. Its leading space is
+		// the art's left edge, two rows below the top of the fixed viewport.
+		if x := strings.Index(line, " ▗"); x >= 0 {
+			return mascotBounds{
+				x:      xansi.StringWidth(line[:x]),
+				y:      y - 2 - offset,
+				width:  MascotWidth,
+				height: MascotHeight,
+			}, true
 		}
 	}
 	return mascotBounds{}, false
