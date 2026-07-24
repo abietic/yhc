@@ -243,7 +243,7 @@ type StatusLineFunc func(defaultLeft, defaultRight string) (left, right string)
 type Config struct {
 	Engine         *engine.QueryEngine // optional; can be set later via SetEngine
 	Model          string
-	Theme          string         // theme name (dark, light, dark-ansi, etc.); empty = auto-detect
+	Theme          string         // canonical theme name or one-release dark/light alias; empty = auto-detect
 	StatusLineHook StatusLineFunc // optional hook to customize status bar content
 	Resumed        bool           // true if resuming a session (skip welcome screen)
 	Fullscreen     bool           // alternate-screen/fullscreen rendering is enabled

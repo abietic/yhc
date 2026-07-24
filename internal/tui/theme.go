@@ -14,21 +14,41 @@ import (
 type ThemeName string
 
 const (
-	ThemeDark      ThemeName = "dark"
-	ThemeLight     ThemeName = "light"
-	ThemeDarkAnsi  ThemeName = "dark-ansi"
-	ThemeLightAnsi ThemeName = "light-ansi"
-	ThemeSnowy     ThemeName = "snowy"     // high-contrast light
-	ThemeAubergine ThemeName = "aubergine" // muted dark purple
+	// Canonical theme IDs (P19.0.2).
+	ThemePolarNight ThemeName = "polar-night" // default dark (truecolor)
+	ThemeDaybreak   ThemeName = "daybreak"    // light (truecolor)
+	ThemeDarkAnsi   ThemeName = "dark-ansi"
+	ThemeLightAnsi  ThemeName = "light-ansi"
+	ThemeSnowy      ThemeName = "snowy"     // high-contrast light
+	ThemeAubergine  ThemeName = "aubergine" // muted dark purple
+
+	// Legacy Go symbol aliases, retained for one release. String inputs
+	// "dark"/"light" are canonicalized separately below.
+	ThemeDark  ThemeName = ThemePolarNight
+	ThemeLight ThemeName = ThemeDaybreak
 )
 
 func normalizeThemeName(name string) ThemeName {
 	return ThemeName(strings.ToLower(strings.TrimSpace(name)))
 }
 
+// canonicalThemeName maps the one-release legacy aliases to their canonical
+// theme IDs. Canonical and unsupported names pass through unchanged.
+func canonicalThemeName(name ThemeName) ThemeName {
+	switch name {
+	case "dark":
+		return ThemePolarNight
+	case "light":
+		return ThemeDaybreak
+	default:
+		return name
+	}
+}
+
 func isSupportedTheme(name ThemeName) bool {
 	switch name {
-	case ThemeDark, ThemeLight, ThemeDarkAnsi, ThemeLightAnsi, ThemeSnowy, ThemeAubergine:
+	case ThemePolarNight, ThemeDaybreak, ThemeDarkAnsi, ThemeLightAnsi,
+		ThemeSnowy, ThemeAubergine:
 		return true
 	default:
 		return false
@@ -53,8 +73,8 @@ type colorPalette struct {
 	clawdBody   lipgloss.Color
 	clawdBg     lipgloss.Color
 
-	// Revontuli schema fields. P19.0.1 maps them from existing palette values;
-	// P19.0.2 owns their project-native values.
+	// Revontuli schema fields. P19.0.2 owns their project-native values,
+	// assigned explicitly per palette.
 	auroraSky  lipgloss.Color
 	selection  lipgloss.Color
 	enoBody    lipgloss.Color
@@ -69,76 +89,78 @@ type colorPalette struct {
 	diffRemovedWord  lipgloss.Color
 }
 
-// withRevontuliSchema supplies the zero-diff P19.0.1 token aliases. ANSI
-// themes have no user-message background, so their selection surface reuses
-// the existing border color rather than introducing a truecolor value.
-func withRevontuliSchema(p colorPalette) colorPalette {
-	p.auroraSky = p.permission
-	p.selection = p.userMsgBg
-	if p.selection == "" {
-		p.selection = p.border
-	}
-	p.enoBody = p.clawdBody
-	p.enoOutline = p.border
-	return p
+// polarNightPalette is the default dark theme (truecolor). Values come from
+// the Polar Night token set in
+// docs/migration/plans/p19-tui-revontuli-design/demo/themes.html.
+var polarNightPalette = colorPalette{
+	brand:       lipgloss.Color("#4FE3C1"), // auroraTeal
+	permission:  lipgloss.Color("#A78BFA"), // auroraViolet
+	border:      lipgloss.Color("#2C3A5E"),
+	green:       lipgloss.Color("#8ADE8A"), // success
+	red:         lipgloss.Color("#F27E93"), // error
+	warning:     lipgloss.Color("#F2C66D"),
+	subtle:      lipgloss.Color("#566180"), // subtle (gutters, hints, disabled)
+	inactive:    lipgloss.Color("#8B95AE"), // muted
+	hintBorder:  lipgloss.Color("#1E2942"), // borderSubtle
+	placeholder: lipgloss.Color("#566180"), // subtle token (hints, placeholders)
+	userMsgBg:   lipgloss.Color("#151D31"), // userBg
+	shimmer:     lipgloss.Color("#7CD4F7"), // auroraSky; gradient sweep lands later
+	stalled:     lipgloss.Color("#C2455C"),
+	clawdBody:   lipgloss.Color("#D77757"), // preserved until P19.1
+	clawdBg:     lipgloss.Color("#000000"), // preserved until P19.1
+
+	auroraSky:  lipgloss.Color("#7CD4F7"),
+	selection:  lipgloss.Color("#24314F"),
+	enoBody:    lipgloss.Color("#4FE3C1"), // auroraTeal
+	enoOutline: lipgloss.Color("#2FA88D"),
+
+	diffAddedBg:      lipgloss.Color("#133127"),
+	diffRemovedBg:    lipgloss.Color("#3A1E2B"),
+	diffAddedDimBg:   lipgloss.Color("#0E251E"),
+	diffRemovedDimBg: lipgloss.Color("#2C1620"),
+	diffAddedWord:    lipgloss.Color("#8ADE8A"),
+	diffRemovedWord:  lipgloss.Color("#F27E93"),
 }
 
-// darkPalette is the default dark theme (truecolor).
-var darkPalette = withRevontuliSchema(colorPalette{
-	brand:       lipgloss.Color("#D77757"),
-	permission:  lipgloss.Color("#B1B9F9"),
-	border:      lipgloss.Color("#888888"),
-	green:       lipgloss.Color("#67C27E"),
-	red:         lipgloss.Color("#ED6971"),
-	warning:     lipgloss.Color("#E4B35C"),
-	subtle:      lipgloss.Color("#646464"),
-	inactive:    lipgloss.Color("#999999"),
-	hintBorder:  lipgloss.Color("#525252"),
-	placeholder: lipgloss.Color("#6B7280"),
-	userMsgBg:   lipgloss.Color("#373737"),
-	shimmer:     lipgloss.Color("#FFA078"),
-	stalled:     lipgloss.Color("#AB2B3F"),
-	clawdBody:   lipgloss.Color("#D77757"),
-	clawdBg:     lipgloss.Color("#000000"),
-
-	diffAddedBg:      lipgloss.Color("#225C2B"),
-	diffRemovedBg:    lipgloss.Color("#7A2936"),
-	diffAddedDimBg:   lipgloss.Color("#47584A"),
-	diffRemovedDimBg: lipgloss.Color("#69484D"),
-	diffAddedWord:    lipgloss.Color("#38A660"),
-	diffRemovedWord:  lipgloss.Color("#B3596B"),
-})
-
-// lightPalette is for light terminal backgrounds (truecolor).
-var lightPalette = withRevontuliSchema(colorPalette{
-	brand:       lipgloss.Color("#B8553D"),
-	permission:  lipgloss.Color("#6366B8"),
+// daybreakPalette is for light terminal backgrounds (truecolor). Values come
+// from the Daybreak token set in
+// docs/migration/plans/p19-tui-revontuli-design/demo/themes.html.
+var daybreakPalette = colorPalette{
+	brand:       lipgloss.Color("#087A66"), // auroraTeal
+	permission:  lipgloss.Color("#6845D4"), // auroraViolet
 	border:      lipgloss.Color("#AAAAAA"),
-	green:       lipgloss.Color("#2E8B57"),
-	red:         lipgloss.Color("#CC3333"),
-	warning:     lipgloss.Color("#B8860B"),
-	subtle:      lipgloss.Color("#888888"),
-	inactive:    lipgloss.Color("#666666"),
-	hintBorder:  lipgloss.Color("#CCCCCC"),
-	placeholder: lipgloss.Color("#9CA3AF"),
-	userMsgBg:   lipgloss.Color("#F0F0F0"),
-	shimmer:     lipgloss.Color("#E07040"),
-	stalled:     lipgloss.Color("#CC2244"),
-	clawdBody:   lipgloss.Color("#D77757"),
-	clawdBg:     lipgloss.Color("#FFFFFF"),
+	green:       lipgloss.Color("#237A2F"), // success
+	red:         lipgloss.Color("#B93A5E"), // error
+	warning:     lipgloss.Color("#8A6300"),
+	subtle:      lipgloss.Color("#98A0AF"), // subtle (gutters, hints, disabled)
+	inactive:    lipgloss.Color("#5F6879"), // muted
+	hintBorder:  lipgloss.Color("#CCCCCC"), // borderSubtle
+	placeholder: lipgloss.Color("#98A0AF"), // subtle token (hints, placeholders)
+	userMsgBg:   lipgloss.Color("#E9E4D8"), // userBg
+	shimmer:     lipgloss.Color("#146B9A"), // auroraSky; gradient sweep lands later
+	stalled:     lipgloss.Color("#A82847"),
+	clawdBody:   lipgloss.Color("#D77757"), // preserved until P19.1
+	clawdBg:     lipgloss.Color("#FFFFFF"), // preserved until P19.1
 
-	diffAddedBg:      lipgloss.Color("#DCFCE7"),
-	diffRemovedBg:    lipgloss.Color("#FEE2E2"),
-	diffAddedDimBg:   lipgloss.Color("#E8F5E9"),
-	diffRemovedDimBg: lipgloss.Color("#FFEBEE"),
-	diffAddedWord:    lipgloss.Color("#166534"),
-	diffRemovedWord:  lipgloss.Color("#991B1B"),
-})
+	auroraSky:  lipgloss.Color("#146B9A"),
+	selection:  lipgloss.Color("#D8D2C2"),
+	enoBody:    lipgloss.Color("#087A66"), // auroraTeal
+	enoOutline: lipgloss.Color("#0A6E5C"),
+
+	diffAddedBg:      lipgloss.Color("#D9EFDD"),
+	diffRemovedBg:    lipgloss.Color("#F5DDE1"),
+	diffAddedDimBg:   lipgloss.Color("#C9E5CF"),
+	diffRemovedDimBg: lipgloss.Color("#EDD2D9"),
+	diffAddedWord:    lipgloss.Color("#237A2F"),
+	diffRemovedWord:  lipgloss.Color("#B93A5E"),
+}
 
 // darkAnsiPalette uses ANSI-16 colors for terminals without truecolor.
-var darkAnsiPalette = withRevontuliSchema(colorPalette{
-	brand:       lipgloss.Color("3"),  // yellow
-	permission:  lipgloss.Color("12"), // bright blue
+// Revontuli accents degrade to teal→cyan, sky→blue, violet→magenta,
+// success→green, warning→yellow, error→red; no truecolor values.
+var darkAnsiPalette = colorPalette{
+	brand:       lipgloss.Color("14"), // bright cyan (auroraTeal)
+	permission:  lipgloss.Color("13"), // bright magenta (auroraViolet)
 	border:      lipgloss.Color("8"),  // bright black (gray)
 	green:       lipgloss.Color("2"),  // green
 	red:         lipgloss.Color("1"),  // red
@@ -148,10 +170,15 @@ var darkAnsiPalette = withRevontuliSchema(colorPalette{
 	hintBorder:  lipgloss.Color("8"),  // bright black
 	placeholder: lipgloss.Color("8"),  // bright black
 	userMsgBg:   lipgloss.Color(""),   // no background in ANSI mode
-	shimmer:     lipgloss.Color("11"), // bright yellow
+	shimmer:     lipgloss.Color("14"), // flat bright cyan (gradient disabled)
 	stalled:     lipgloss.Color("9"),  // bright red
-	clawdBody:   lipgloss.Color("9"),  // bright red
-	clawdBg:     lipgloss.Color("0"),  // black
+	clawdBody:   lipgloss.Color("9"),  // bright red, preserved until P19.1
+	clawdBg:     lipgloss.Color("0"),  // black, preserved until P19.1
+
+	auroraSky:  lipgloss.Color("12"), // bright blue
+	selection:  lipgloss.Color("8"),  // no user-msg surface in ANSI mode; reuse border
+	enoBody:    lipgloss.Color("14"), // bright cyan
+	enoOutline: lipgloss.Color("6"),  // cyan
 
 	diffAddedBg:      lipgloss.Color(""),
 	diffRemovedBg:    lipgloss.Color(""),
@@ -159,12 +186,12 @@ var darkAnsiPalette = withRevontuliSchema(colorPalette{
 	diffRemovedDimBg: lipgloss.Color(""),
 	diffAddedWord:    lipgloss.Color("2"), // green
 	diffRemovedWord:  lipgloss.Color("1"), // red
-})
+}
 
 // lightAnsiPalette uses ANSI-16 colors for light-background terminals.
-var lightAnsiPalette = withRevontuliSchema(colorPalette{
-	brand:       lipgloss.Color("1"), // red (warm on light bg)
-	permission:  lipgloss.Color("4"), // blue
+var lightAnsiPalette = colorPalette{
+	brand:       lipgloss.Color("6"), // cyan (auroraTeal)
+	permission:  lipgloss.Color("5"), // magenta (auroraViolet)
 	border:      lipgloss.Color("7"), // white/gray
 	green:       lipgloss.Color("2"), // green
 	red:         lipgloss.Color("1"), // red
@@ -174,10 +201,15 @@ var lightAnsiPalette = withRevontuliSchema(colorPalette{
 	hintBorder:  lipgloss.Color("7"), // white
 	placeholder: lipgloss.Color("8"), // bright black
 	userMsgBg:   lipgloss.Color(""),  // no background
-	shimmer:     lipgloss.Color("3"), // yellow
+	shimmer:     lipgloss.Color("6"), // flat cyan (gradient disabled)
 	stalled:     lipgloss.Color("9"), // bright red
-	clawdBody:   lipgloss.Color("9"), // bright red
-	clawdBg:     lipgloss.Color("0"), // black
+	clawdBody:   lipgloss.Color("9"), // bright red, preserved until P19.1
+	clawdBg:     lipgloss.Color("0"), // black, preserved until P19.1
+
+	auroraSky:  lipgloss.Color("4"), // blue
+	selection:  lipgloss.Color("7"), // no user-msg surface in ANSI mode; reuse border
+	enoBody:    lipgloss.Color("6"), // cyan
+	enoOutline: lipgloss.Color("6"), // cyan
 
 	diffAddedBg:      lipgloss.Color(""),
 	diffRemovedBg:    lipgloss.Color(""),
@@ -185,36 +217,43 @@ var lightAnsiPalette = withRevontuliSchema(colorPalette{
 	diffRemovedDimBg: lipgloss.Color(""),
 	diffAddedWord:    lipgloss.Color("2"),
 	diffRemovedWord:  lipgloss.Color("1"),
-})
+}
 
-// snowyPalette is a high-contrast light theme (truecolor).
-var snowyPalette = withRevontuliSchema(colorPalette{
-	brand:       lipgloss.Color("#A0522D"),
-	permission:  lipgloss.Color("#4B0082"),
+// snowyPalette is a high-contrast light theme (truecolor), retoned with the
+// accepted aurora values.
+var snowyPalette = colorPalette{
+	brand:       lipgloss.Color("#0A6E5C"),
+	permission:  lipgloss.Color("#5F3DC0"),
 	border:      lipgloss.Color("#B0B0B0"),
-	green:       lipgloss.Color("#006400"),
-	red:         lipgloss.Color("#8B0000"),
-	warning:     lipgloss.Color("#8B6914"),
+	green:       lipgloss.Color("#1E6B2C"), // success
+	red:         lipgloss.Color("#A82847"), // error
+	warning:     lipgloss.Color("#7D5E00"),
 	subtle:      lipgloss.Color("#696969"),
 	inactive:    lipgloss.Color("#505050"),
 	hintBorder:  lipgloss.Color("#D0D0D0"),
 	placeholder: lipgloss.Color("#808080"),
 	userMsgBg:   lipgloss.Color("#FAFAFA"),
-	shimmer:     lipgloss.Color("#CD6839"),
-	stalled:     lipgloss.Color("#8B0000"),
-	clawdBody:   lipgloss.Color("#D77757"),
-	clawdBg:     lipgloss.Color("#FFFFFF"),
+	shimmer:     lipgloss.Color("#0F5E8C"),
+	stalled:     lipgloss.Color("#8B1E3F"),
+	clawdBody:   lipgloss.Color("#D77757"), // preserved until P19.1
+	clawdBg:     lipgloss.Color("#FFFFFF"), // preserved until P19.1
 
-	diffAddedBg:      lipgloss.Color("#E6FFE6"),
-	diffRemovedBg:    lipgloss.Color("#FFE6E6"),
-	diffAddedDimBg:   lipgloss.Color("#F0FFF0"),
-	diffRemovedDimBg: lipgloss.Color("#FFF0F0"),
-	diffAddedWord:    lipgloss.Color("#006400"),
-	diffRemovedWord:  lipgloss.Color("#8B0000"),
-})
+	auroraSky:  lipgloss.Color("#0F5E8C"),
+	selection:  lipgloss.Color("#EDEAE0"),
+	enoBody:    lipgloss.Color("#0A6E5C"), // brand teal
+	enoOutline: lipgloss.Color("#07493B"),
 
-// auberginePalette is a muted dark purple theme (truecolor).
-var auberginePalette = withRevontuliSchema(colorPalette{
+	diffAddedBg:      lipgloss.Color("#D9EFDD"),
+	diffRemovedBg:    lipgloss.Color("#F5DDE1"),
+	diffAddedDimBg:   lipgloss.Color("#C9E5CF"),
+	diffRemovedDimBg: lipgloss.Color("#EDD2D9"),
+	diffAddedWord:    lipgloss.Color("#1E6B2C"),
+	diffRemovedWord:  lipgloss.Color("#A82847"),
+}
+
+// auberginePalette is a muted dark purple theme (truecolor), retoned with the
+// accepted aurora values while keeping its existing base.
+var auberginePalette = colorPalette{
 	brand:       lipgloss.Color("#C9A0DC"),
 	permission:  lipgloss.Color("#9B8EC4"),
 	border:      lipgloss.Color("#6B5B7B"),
@@ -226,10 +265,15 @@ var auberginePalette = withRevontuliSchema(colorPalette{
 	hintBorder:  lipgloss.Color("#4A3B5B"),
 	placeholder: lipgloss.Color("#6B5B7B"),
 	userMsgBg:   lipgloss.Color("#2E1E3E"),
-	shimmer:     lipgloss.Color("#DDA0DD"),
+	shimmer:     lipgloss.Color("#9B8EC4"),
 	stalled:     lipgloss.Color("#943D5E"),
-	clawdBody:   lipgloss.Color("#D77757"),
-	clawdBg:     lipgloss.Color("#000000"),
+	clawdBody:   lipgloss.Color("#D77757"), // preserved until P19.1
+	clawdBg:     lipgloss.Color("#000000"), // preserved until P19.1
+
+	auroraSky:  lipgloss.Color("#9B8EC4"),
+	selection:  lipgloss.Color("#2E1E3E"),
+	enoBody:    lipgloss.Color("#C9A0DC"),
+	enoOutline: lipgloss.Color("#9B7BB8"),
 
 	diffAddedBg:      lipgloss.Color("#1E3A2E"),
 	diffRemovedBg:    lipgloss.Color("#3E1E2E"),
@@ -237,13 +281,14 @@ var auberginePalette = withRevontuliSchema(colorPalette{
 	diffRemovedDimBg: lipgloss.Color("#4E2E3E"),
 	diffAddedWord:    lipgloss.Color("#7BC67B"),
 	diffRemovedWord:  lipgloss.Color("#E06C75"),
-})
+}
 
-// getPalette returns the color palette for the given theme name.
+// getPalette returns the color palette for the given theme name. Canonical
+// IDs and the legacy dark/light aliases resolve equivalently.
 func getPalette(name ThemeName) colorPalette {
-	switch name {
-	case ThemeLight:
-		return lightPalette
+	switch canonicalThemeName(name) {
+	case ThemeDaybreak:
+		return daybreakPalette
 	case ThemeDarkAnsi:
 		return darkAnsiPalette
 	case ThemeLightAnsi:
@@ -253,7 +298,8 @@ func getPalette(name ThemeName) colorPalette {
 	case ThemeAubergine:
 		return auberginePalette
 	default:
-		return darkPalette
+		// ThemePolarNight and the legacy ThemeDark alias.
+		return polarNightPalette
 	}
 }
 
@@ -268,11 +314,12 @@ func ResolveTheme(configTheme string) ThemeName {
 // ResolveExplicitTheme validates a runtime theme selection without consulting
 // EINO_THEME or config. Environment and config choose only the startup theme;
 // an explicit /theme choice owns the active theme for the rest of the process.
+// Legacy dark/light inputs canonicalize to polar-night/daybreak.
 func ResolveExplicitTheme(name string) (ThemeName, error) {
-	theme := normalizeThemeName(name)
+	theme := canonicalThemeName(normalizeThemeName(name))
 	if !isSupportedTheme(theme) {
 		return "", fmt.Errorf(
-			"unsupported theme %q (choose dark, light, dark-ansi, light-ansi, snowy, or aubergine)",
+			"unsupported theme %q (choose polar-night, daybreak, dark-ansi, light-ansi, snowy, or aubergine; dark and light remain one-release aliases)",
 			strings.TrimSpace(name),
 		)
 	}
@@ -281,17 +328,18 @@ func ResolveExplicitTheme(name string) (ThemeName, error) {
 
 // ResolveThemeForCapabilities selects a theme from an already-probed terminal
 // snapshot, avoiding independent color heuristics across TUI components.
+// Valid env/config values canonicalize to their canonical theme IDs.
 func ResolveThemeForCapabilities(configTheme string, caps terminalcap.Capabilities) ThemeName {
 	// Invalid startup values are ignored so rendering and theme identity cannot
 	// silently disagree through getPalette's fallback.
 	if env := os.Getenv("EINO_THEME"); env != "" {
-		if theme := normalizeThemeName(env); isSupportedTheme(theme) {
+		if theme := canonicalThemeName(normalizeThemeName(env)); isSupportedTheme(theme) {
 			return theme
 		}
 	}
 
 	if configTheme != "" {
-		if theme := normalizeThemeName(configTheme); isSupportedTheme(theme) {
+		if theme := canonicalThemeName(normalizeThemeName(configTheme)); isSupportedTheme(theme) {
 			return theme
 		}
 	}
@@ -300,7 +348,7 @@ func ResolveThemeForCapabilities(configTheme string, caps terminalcap.Capabiliti
 	if caps.Color != terminalcap.ColorTrueColor && caps.Color != terminalcap.ColorANSI256 {
 		return ThemeDarkAnsi
 	}
-	return ThemeDark
+	return ThemePolarNight
 }
 
 // stylesFromPalette builds a Styles struct from a color palette.
