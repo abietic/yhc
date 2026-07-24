@@ -4,6 +4,7 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1226,11 +1227,21 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 		// Stream tool call start notifications
 		if len(toolCalls) > 0 {
 			for _, tc := range toolCalls {
+				var startOpts []acpsdk.ToolCallStartOpt
+				if args := strings.TrimSpace(tc.Function.Arguments); args != "" {
+					var parsed any
+					if err := json.Unmarshal([]byte(args), &parsed); err == nil {
+						startOpts = append(startOpts, acpsdk.WithStartRawInput(parsed))
+					} else {
+						startOpts = append(startOpts, acpsdk.WithStartRawInput(args))
+					}
+				}
 				_ = a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
 					SessionId: sessionID,
 					Update: acpsdk.StartToolCall(
 						acpsdk.ToolCallId(tc.ID),
 						tc.Function.Name,
+						startOpts...,
 					),
 				})
 			}

@@ -1186,3 +1186,97 @@ var (
 	_ acpsdk.Agent       = (*Agent)(nil)
 	_ acpsdk.AgentLoader = (*Agent)(nil)
 )
+
+func TestACP_ToolCallRawInputForwarded(t *testing.T) {
+	tests := []struct {
+		name      string
+		arguments string
+		check     func(*testing.T, any)
+	}{
+		{
+			name:      "non-empty object",
+			arguments: `{"file_path": "/tmp/raw_input_test.txt"}`,
+			check: func(t *testing.T, raw any) {
+				t.Helper()
+				m, ok := raw.(map[string]any)
+				if !ok {
+					t.Fatalf("rawInput type = %T, want map[string]any", raw)
+				}
+				if m["file_path"] != "/tmp/raw_input_test.txt" {
+					t.Fatalf("rawInput file_path = %v", m["file_path"])
+				}
+			},
+		},
+		{
+			name:      "empty object",
+			arguments: `{}`,
+			check: func(t *testing.T, raw any) {
+				t.Helper()
+				m, ok := raw.(map[string]any)
+				if !ok {
+					t.Fatalf("rawInput type = %T, want map[string]any", raw)
+				}
+				if len(m) != 0 {
+					t.Fatalf("rawInput = %#v, want empty object", raw)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockModel := &mockChatModel{
+				responses: []*schema.Message{
+					{
+						Role: schema.Assistant,
+						ToolCalls: []schema.ToolCall{{
+							ID:   "call_raw_1",
+							Type: "function",
+							Function: schema.FunctionCall{
+								Name:      "Read",
+								Arguments: tt.arguments,
+							},
+						}},
+					},
+					{Role: schema.Assistant, Content: "done."},
+				},
+			}
+
+			conn, client := setupTestACP(t, mockModel)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			if _, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+				ProtocolVersion:    acpsdk.ProtocolVersionNumber,
+				ClientCapabilities: acpsdk.ClientCapabilities{},
+			}); err != nil {
+				t.Fatalf("Initialize: %v", err)
+			}
+			sess, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{
+				Cwd:        t.TempDir(),
+				McpServers: []acpsdk.McpServer{},
+			})
+			if err != nil {
+				t.Fatalf("NewSession: %v", err)
+			}
+			if _, err = conn.Prompt(ctx, acpsdk.PromptRequest{
+				SessionId: sess.SessionId,
+				Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("read file")},
+			}); err != nil {
+				t.Fatalf("Prompt: %v", err)
+			}
+
+			var raw any
+			for _, u := range client.getUpdates() {
+				if u.Update.ToolCall != nil && u.Update.ToolCall.RawInput != nil {
+					raw = u.Update.ToolCall.RawInput
+				}
+			}
+			if raw == nil {
+				t.Fatal("tool call start omitted rawInput")
+			}
+			tt.check(t, raw)
+		})
+	}
+}
