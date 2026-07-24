@@ -130,7 +130,7 @@ func (s *threadViewStore) newView(threadID string, mode engine.ThreadAttachmentM
 	return &threadViewState{
 		ThreadID:  threadID,
 		Mode:      mode,
-		Chat:      NewChatView(),
+		Chat:      NewChatView(s.styles),
 		Search:    NewSearchOverlay(s.styles),
 		Selection: &Selection{},
 		Editor: threadEditorState{
@@ -141,6 +141,23 @@ func (s *threadViewStore) newView(threadID string, mode engine.ThreadAttachmentM
 		DetailTab: agentDetailOverview,
 		Surface:   StateChat,
 		lastUsed:  s.nextUse,
+	}
+}
+
+// SetStyles updates both existing thread views and the constructor source used
+// by future views.
+func (s *threadViewStore) SetStyles(styles Styles) {
+	if s == nil {
+		return
+	}
+	s.styles = styles
+	for _, view := range s.views {
+		if view.Chat != nil {
+			view.Chat.SetStyles(styles)
+		}
+		if view.Search != nil {
+			view.Search.SetStyles(styles)
+		}
 	}
 }
 
@@ -300,7 +317,7 @@ func (a *App) restoreThreadView(view *threadViewState) {
 		return
 	}
 	if view.Chat == nil {
-		view.Chat = NewChatView()
+		view.Chat = NewChatView(a.styles)
 	}
 	if view.Search == nil {
 		view.Search = NewSearchOverlay(a.styles)

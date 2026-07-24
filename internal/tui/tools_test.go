@@ -57,7 +57,7 @@ func TestAlignStatusLineRightAlignsModel(t *testing.T) {
 }
 
 func TestThinkingMessageCollapsesAfterFinish(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(100, 20)
 	chat.StreamThinkingDelta("Looking at the code and deciding what to do next.")
 	live := stripANSIForTest(chat.Render(100, 20))

@@ -35,6 +35,10 @@ func NewCommandPalette(styles Styles) *CommandPalette {
 	return &CommandPalette{styles: styles}
 }
 
+func (p *CommandPalette) SetStyles(styles Styles) {
+	p.styles = styles
+}
+
 // Show makes the palette visible and populates it from the registry.
 func (p *CommandPalette) Show(registry *commands.Registry) {
 	p.ShowFor(registry, nil)

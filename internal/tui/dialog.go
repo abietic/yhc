@@ -68,6 +68,10 @@ func NewPermissionDialog(styles Styles) *PermissionDialog {
 	}
 }
 
+func (d *PermissionDialog) SetStyles(styles Styles) {
+	d.styles = styles
+}
+
 // buildOptions returns tool-specific option labels.
 func buildOptions(toolName, sessionScope string) []permOption {
 	opts := []permOption{

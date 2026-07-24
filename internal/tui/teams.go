@@ -83,6 +83,10 @@ func NewTeamsPanel(styles Styles) *TeamsPanel {
 	return &TeamsPanel{styles: styles}
 }
 
+func (p *TeamsPanel) SetStyles(styles Styles) {
+	p.styles = styles
+}
+
 // SetSnapshotProvider installs the canonical engine task/Agent selector.
 func (p *TeamsPanel) SetSnapshotProvider(provider func() engine.AppStateSnapshot) {
 	p.snapshotProvider = provider

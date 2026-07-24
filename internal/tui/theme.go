@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"strings"
 
@@ -20,6 +21,19 @@ const (
 	ThemeSnowy     ThemeName = "snowy"     // high-contrast light
 	ThemeAubergine ThemeName = "aubergine" // muted dark purple
 )
+
+func normalizeThemeName(name string) ThemeName {
+	return ThemeName(strings.ToLower(strings.TrimSpace(name)))
+}
+
+func isSupportedTheme(name ThemeName) bool {
+	switch name {
+	case ThemeDark, ThemeLight, ThemeDarkAnsi, ThemeLightAnsi, ThemeSnowy, ThemeAubergine:
+		return true
+	default:
+		return false
+	}
+}
 
 // colorPalette holds all the semantic color values for a theme.
 type colorPalette struct {
@@ -230,17 +244,35 @@ func ResolveTheme(configTheme string) ThemeName {
 	return ResolveThemeForCapabilities(configTheme, terminalcap.Current(false))
 }
 
+// ResolveExplicitTheme validates a runtime theme selection without consulting
+// EINO_THEME or config. Environment and config choose only the startup theme;
+// an explicit /theme choice owns the active theme for the rest of the process.
+func ResolveExplicitTheme(name string) (ThemeName, error) {
+	theme := normalizeThemeName(name)
+	if !isSupportedTheme(theme) {
+		return "", fmt.Errorf(
+			"unsupported theme %q (choose dark, light, dark-ansi, light-ansi, snowy, or aubergine)",
+			strings.TrimSpace(name),
+		)
+	}
+	return theme, nil
+}
+
 // ResolveThemeForCapabilities selects a theme from an already-probed terminal
 // snapshot, avoiding independent color heuristics across TUI components.
 func ResolveThemeForCapabilities(configTheme string, caps terminalcap.Capabilities) ThemeName {
-	// Env var override
+	// Invalid startup values are ignored so rendering and theme identity cannot
+	// silently disagree through getPalette's fallback.
 	if env := os.Getenv("EINO_THEME"); env != "" {
-		return ThemeName(strings.ToLower(env))
+		if theme := normalizeThemeName(env); isSupportedTheme(theme) {
+			return theme
+		}
 	}
 
-	// Config setting
 	if configTheme != "" {
-		return ThemeName(strings.ToLower(configTheme))
+		if theme := normalizeThemeName(configTheme); isSupportedTheme(theme) {
+			return theme
+		}
 	}
 
 	// Auto-detect: check if terminal supports truecolor

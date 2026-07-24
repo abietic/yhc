@@ -313,7 +313,7 @@ func New(cfg Config) *App {
 		styles:          styles,
 		statusLineHook:  cfg.StatusLineHook,
 		textarea:        ta,
-		chat:            NewChatView(),
+		chat:            NewChatView(styles),
 		dialog:          NewPermissionDialog(styles),
 		resume:          NewResumeDialog(styles),
 		help:            NewHelpOverlay(styles, resolver),
@@ -3530,7 +3530,11 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			// Theme: apply new theme to the TUI.
 			if result.Action == commands.ActionChangeTheme {
 				if theme, ok := result.Data["theme"].(string); ok && theme != "" {
-					a.applyTheme(theme)
+					if err := a.applyTheme(theme); err != nil {
+						a.showNotification(err.Error(), NotifyError)
+						a.chat.AppendSystem("Theme change failed: " + err.Error())
+						return nil
+					}
 					a.showNotification("Theme changed to: "+theme, NotifySuccess)
 				}
 				if result.Output != "" {
@@ -3854,10 +3858,43 @@ func (a *App) applyModelSelection(modelID string) {
 	a.showNotification("No engine configured", NotifyWarning)
 }
 
-// applyTheme changes the active theme and rebuilds styles.
-func (a *App) applyTheme(name string) {
-	theme := ResolveTheme(name)
+// applyTheme applies an explicit runtime choice. EINO_THEME and config only
+// participate in startup resolution, so neither may override this choice.
+func (a *App) applyTheme(name string) error {
+	theme, err := ResolveExplicitTheme(name)
+	if err != nil {
+		return err
+	}
 	a.styles = StylesForTheme(theme)
+	a.propagateStyles()
+	return nil
+}
+
+// propagateStyles updates every component that captures Styles, including
+// inactive thread views and factories for views created after the switch.
+func (a *App) propagateStyles() {
+	if a.threadViews != nil {
+		a.threadViews.SetStyles(a.styles)
+	} else {
+		a.chat.SetStyles(a.styles)
+	}
+	a.dialog.SetStyles(a.styles)
+	a.resume.SetStyles(a.styles)
+	a.help.SetStyles(a.styles)
+	a.search.SetStyles(a.styles)
+	a.msgSelector.SetStyles(a.styles)
+	a.mcpApproval.SetStyles(a.styles)
+	a.modelPicker.SetStyles(a.styles)
+	a.backgroundTasks.SetStyles(a.styles)
+	a.agentWizard.SetStyles(a.styles)
+	a.mcpSettings.SetStyles(a.styles)
+	a.teamsPanel.SetStyles(a.styles)
+	a.commandPalette.SetStyles(a.styles)
+	a.planDialog.SetStyles(a.styles)
+	a.questionDialog.SetStyles(a.styles)
+	a.agentPicker.SetStyles(a.styles)
+	a.expandSearch.SetStyles(a.styles)
+	a.permQueue.SetStyles(a.styles)
 }
 
 // openAgentWizard opens the agent creation wizard.

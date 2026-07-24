@@ -73,7 +73,7 @@ func TestFindWordBoundaries(t *testing.T) {
 }
 
 func TestViewportPosToItemPoint(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 5)
 	// Add enough items to fill the viewport (no padding)
 	for i := 0; i < 10; i++ {
@@ -94,7 +94,7 @@ func TestViewportPosToItemPoint(t *testing.T) {
 }
 
 func TestItemPointToViewportRow(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 5)
 	// Add enough items to fill the viewport
 	for i := 0; i < 10; i++ {
@@ -112,7 +112,7 @@ func TestItemPointToViewportRow(t *testing.T) {
 }
 
 func TestGetItemLine(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 20)
 	chat.AppendUser("Test message")
 
@@ -126,7 +126,7 @@ func TestGetItemLine(t *testing.T) {
 }
 
 func TestRenderItemRangeNoSelectPrefix(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 20)
 	chat.AppendUser("Hello world")
 

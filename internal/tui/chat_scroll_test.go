@@ -6,7 +6,7 @@ import (
 )
 
 func TestChatViewScrollUpDown(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 10)
 
 	// Add many items to exceed viewport
@@ -34,7 +34,7 @@ func TestChatViewScrollUpDown(t *testing.T) {
 }
 
 func TestChatViewScrollToTop(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 10)
 
 	for i := 0; i < 20; i++ {
@@ -50,7 +50,7 @@ func TestChatViewScrollToTop(t *testing.T) {
 }
 
 func TestChatViewTotalContentHeight(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 10)
 
 	chat.AppendUser("Hello")
@@ -66,7 +66,7 @@ func TestChatViewTotalContentHeight(t *testing.T) {
 }
 
 func TestChatViewScrollAnimated(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 10)
 
 	for i := 0; i < 50; i++ {
@@ -95,7 +95,7 @@ func TestChatViewScrollAnimated(t *testing.T) {
 }
 
 func TestChatViewRenderCache(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 10)
 	chat.AppendUser("Cached content")
 
@@ -124,7 +124,7 @@ func TestScrollbarRender(t *testing.T) {
 }
 
 func TestSelectionSurvivesScroll(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 10)
 
 	for i := 0; i < 30; i++ {
@@ -171,7 +171,7 @@ func TestSelectionSurvivesScroll(t *testing.T) {
 // Regression: scrolling down must clamp at the follow offset — a frame may
 // never degenerate into top-padded blank before snapping to the bottom.
 func TestChatViewScrollDownClampsAtFollowOffset(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 10)
 
 	for i := 0; i < 30; i++ {

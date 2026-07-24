@@ -160,7 +160,7 @@ func TestTUIHotPathPerformanceBudgets(t *testing.T) {
 }
 
 func performanceLongChat(messages int) *ChatView {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(120, 40)
 	for index := 0; index < messages; index++ {
 		chat.AppendSystem(fmt.Sprintf("bounded transcript message %05d", index))

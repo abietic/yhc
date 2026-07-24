@@ -120,7 +120,7 @@ func TestHistoryItemNativeContractAndProjections(t *testing.T) {
 }
 
 func TestChatViewUsesStableHistoryIdentityCache(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 8)
 	item := &semanticHistoryFixture{
 		id:       "stable-id",
@@ -157,7 +157,7 @@ func TestChatViewUsesStableHistoryIdentityCache(t *testing.T) {
 }
 
 func TestChatViewIsolatesDuplicateSemanticIDs(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	first := &semanticHistoryFixture{id: "duplicate", finished: true, rich: "first", raw: "first", expanded: "first"}
 	second := &semanticHistoryFixture{id: "duplicate", finished: true, rich: "second", raw: "second", expanded: "second"}
 	chat.AppendHistoryItem(first)
@@ -212,7 +212,7 @@ func TestExistingToolHistoryCapabilities(t *testing.T) {
 		status:     ToolSuccess,
 		version:    1,
 	}
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.appendChatItem(tool)
 
 	before := tool.Version()

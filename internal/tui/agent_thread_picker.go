@@ -39,6 +39,10 @@ func NewAgentThreadPicker(styles Styles) *AgentThreadPicker {
 	return &AgentThreadPicker{styles: styles, input: input}
 }
 
+func (p *AgentThreadPicker) SetStyles(styles Styles) {
+	p.styles = styles
+}
+
 func (p *AgentThreadPicker) Show(items []engine.RuntimeThreadCatalogEntry, activeID, leaderID string) {
 	p.visible = true
 	p.items = stableThreadCatalogOrder(items, leaderID)

@@ -35,6 +35,10 @@ func NewModelPicker(styles Styles) *ModelPicker {
 	return &ModelPicker{styles: styles}
 }
 
+func (p *ModelPicker) SetStyles(styles Styles) {
+	p.styles = styles
+}
+
 // Show makes the picker visible with the given registry data and current model.
 func (p *ModelPicker) Show(registry *modelcaps.ModelRegistry, currentModel string) {
 	p.visible = true

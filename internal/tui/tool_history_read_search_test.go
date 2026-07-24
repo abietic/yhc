@@ -97,7 +97,7 @@ func TestGlobHistoryRendererCountsAndNoResults(t *testing.T) {
 }
 
 func TestReadSearchToolGroupSummaryAndNestedIdentity(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.AppendToolStart("read-group", "Read", `{"file_path":"/tmp/a.go"}`)
 	chat.UpdateToolResult("read-group", "Read", "     1→package a\n")
 	chat.AppendToolStart("grep-group", "Grep", `{"pattern":"TODO","path":"/tmp"}`)

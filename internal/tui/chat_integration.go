@@ -130,6 +130,10 @@ func NewPermissionQueue(styles Styles) *PermissionQueue {
 	}
 }
 
+func (q *PermissionQueue) SetStyles(styles Styles) {
+	q.prompt.SetStyles(styles)
+}
+
 // Enqueue adds a permission request to the queue.
 // If no request is currently active, it immediately activates.
 func (q *PermissionQueue) Enqueue(tool, input, sessionScope string, responseCh chan<- PermissionResponse) {

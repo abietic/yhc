@@ -165,7 +165,7 @@ func TestGenericHistoryRendererRedactsAuthAndConfigHeaders(t *testing.T) {
 }
 
 func TestGenericHistoryRendererUsesSemanticCacheIdentity(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(80, 8)
 	chat.AppendToolStart("plugin-call-cache", "PluginCachedTool", `{"value":"input"}`)
 	chat.UpdateToolResult("plugin-call-cache", "PluginCachedTool", "complete output")

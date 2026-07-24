@@ -166,7 +166,7 @@ func TestStreamingMarkdownSourceReplacementResetsRegions(t *testing.T) {
 func TestChatAssistantFinalizationKeepsOneCanonicalItem(t *testing.T) {
 	t.Parallel()
 
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.StreamAssistantDelta("draft ")
 	chat.StreamAssistantDelta("answer")
 	chat.AppendOrUpdateAssistant("canonical answer")

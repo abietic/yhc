@@ -91,6 +91,10 @@ func NewAgentWizard(styles Styles) *AgentWizard {
 	}
 }
 
+func (w *AgentWizard) SetStyles(styles Styles) {
+	w.styles = styles
+}
+
 // Show opens the wizard in create mode with empty fields.
 func (w *AgentWizard) Show() {
 	w.visible = true

@@ -64,6 +64,10 @@ func NewMCPSettingsPanel(styles Styles) *MCPSettingsPanel {
 	return &MCPSettingsPanel{styles: styles}
 }
 
+func (p *MCPSettingsPanel) SetStyles(styles Styles) {
+	p.styles = styles
+}
+
 // SetManager binds the panel to the current engine's MCP scope.
 func (p *MCPSettingsPanel) SetManager(manager *tools.MCPToolManager) {
 	p.manager = manager

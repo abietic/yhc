@@ -48,6 +48,10 @@ func NewQuestionDialog(styles Styles) *QuestionDialog {
 	}
 }
 
+func (d *QuestionDialog) SetStyles(styles Styles) {
+	d.styles = styles
+}
+
 // Show displays the question dialog with parsed questions.
 func (d *QuestionDialog) Show(inputJSON string, responseCh chan<- PermissionResponse) {
 	d.visible = true

@@ -84,6 +84,10 @@ func NewPermissionPrompt(styles Styles) *PermissionPrompt {
 	}
 }
 
+func (p *PermissionPrompt) SetStyles(styles Styles) {
+	p.styles = styles
+}
+
 // Show displays the permission prompt with the given tool information.
 func (p *PermissionPrompt) Show(toolName, toolInput, sessionScope string, responseCh chan<- PermissionResponse) {
 	p.visible = true

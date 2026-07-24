@@ -42,6 +42,8 @@ type ResumeDialog struct {
 
 func NewResumeDialog(styles Styles) *ResumeDialog { return &ResumeDialog{styles: styles} }
 
+func (d *ResumeDialog) SetStyles(styles Styles) { d.styles = styles }
+
 func (d *ResumeDialog) Show(currentID string) {
 	d.visible, d.loading = true, true
 	d.err, d.query, d.currentID = "", "", currentID

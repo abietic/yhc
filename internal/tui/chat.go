@@ -21,11 +21,12 @@ type ChatItem interface {
 
 // renderCacheEntry holds a cached render result for one item.
 type renderCacheEntry struct {
-	version uint64
-	width   int
-	lines   []string // pre-split for O(1) line access
-	height  int      // len(lines)
-	frozen  bool     // Finished() items never change again
+	version  uint64
+	width    int
+	lines    []string // pre-split for O(1) line access
+	height   int      // len(lines)
+	frozen   bool     // Finished() items never change again
+	themeGen uint64   // active ChatView style generation
 }
 
 // ChatView manages the scrollable list of chat messages.
@@ -35,6 +36,9 @@ type ChatView struct {
 	height int
 	follow bool // auto-scroll to bottom
 	styles Styles
+	// themeGen invalidates both streaming and frozen per-item renders when the
+	// live theme changes without discarding semantic chat state.
+	themeGen uint64
 
 	// Item-index scrolling (replaces flat offset)
 	offsetIdx  int // index of first visible item
@@ -301,16 +305,24 @@ func (c *ChatView) RenderItemRange(startItem, startLine, startCol, endItem, endL
 	return result.String()
 }
 
-func NewChatView() *ChatView {
+func NewChatView(styles Styles) *ChatView {
 	return &ChatView{
 		follow:           true,
-		styles:           defaultStyles(),
+		styles:           styles,
 		toolsByID:        make(map[string]*ToolMessage),
 		historyItems:     make(map[ChatItem]HistoryItem),
 		historyCacheKeys: make(map[ChatItem]string),
 		historyKeyOwners: make(map[string]ChatItem),
 		renderCache:      make(map[string]*renderCacheEntry),
 	}
+}
+
+// SetStyles applies a live theme and invalidates every cached render,
+// including frozen finished items.
+func (c *ChatView) SetStyles(styles Styles) {
+	c.styles = styles
+	c.themeGen++
+	c.viewDirty = true
 }
 
 func (c *ChatView) SetSize(width, height int) {
@@ -1080,7 +1092,8 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 	semantic := c.historyItem(item)
 	cacheKey := c.historyCacheKey(item)
 	entry, ok := c.renderCache[cacheKey]
-	if ok && entry.frozen {
+	fresh := ok && entry.themeGen == c.themeGen
+	if fresh && entry.frozen {
 		if intAbs(entry.width-width) <= 2 && entry.version == semantic.Version() {
 			return entry // permanent cache hit — tolerate ±2 width jitter
 		}
@@ -1089,7 +1102,7 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 
 	// When user has scrolled away, use stale cache for streaming items.
 	// This makes scroll O(1) during active streaming.
-	if !c.follow && !semantic.Finished() && ok && entry.width == width {
+	if !c.follow && !semantic.Finished() && fresh && entry.width == width {
 		return entry
 	}
 
@@ -1098,7 +1111,7 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 		ver = animated.HistoryAnimationVersion(uint64(c.spinnerCount))
 	}
 
-	if ok && entry.version == ver && entry.width == width {
+	if fresh && entry.version == ver && entry.width == width {
 		return entry // cache hit
 	}
 
@@ -1129,11 +1142,12 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 	canFreeze := semantic.Finished()
 
 	entry = &renderCacheEntry{
-		version: ver,
-		width:   width,
-		lines:   lines,
-		height:  len(lines),
-		frozen:  canFreeze,
+		version:  ver,
+		width:    width,
+		lines:    lines,
+		height:   len(lines),
+		frozen:   canFreeze,
+		themeGen: c.themeGen,
 	}
 	c.renderCache[cacheKey] = entry
 	return entry

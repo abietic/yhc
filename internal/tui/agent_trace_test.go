@@ -12,7 +12,7 @@ import (
 )
 
 func TestAgentToolTraceRendersBoundedParentSummaryAndLink(t *testing.T) {
-	chat := NewChatView()
+	chat := NewChatView(defaultStyles())
 	chat.SetSize(72, 12)
 	chat.AppendOrUpdateTool("spawn-agent", "Agent", `{"description":"inspect runtime"}`)
 	chat.UpdateToolResult("spawn-agent", "Agent", "raw full child output must stay out of the parent trace")

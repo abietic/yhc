@@ -58,6 +58,10 @@ func NewMCPApprovalDialog(styles Styles) *MCPApprovalDialog {
 	}
 }
 
+func (d *MCPApprovalDialog) SetStyles(styles Styles) {
+	d.styles = styles
+}
+
 // Visible returns whether the dialog is currently shown.
 func (d *MCPApprovalDialog) Visible() bool {
 	return d.visible

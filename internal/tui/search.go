@@ -42,6 +42,10 @@ func NewSearchOverlay(styles Styles) *SearchOverlay {
 	}
 }
 
+func (s *SearchOverlay) SetStyles(styles Styles) {
+	s.styles = styles
+}
+
 // Show makes the search overlay visible and focuses the input.
 func (s *SearchOverlay) Show() {
 	s.visible = true

@@ -81,7 +81,7 @@ func (a *App) resetAndRestoreSessionViews() error {
 	}
 	leaderID := normalizeThreadViewID(a.engine.ThreadID())
 	a.cancelHistorySearch()
-	a.chat = NewChatView()
+	a.chat = NewChatView(a.styles)
 	a.search = NewSearchOverlay(a.styles)
 	a.selection = &Selection{}
 	a.composerElements = nil

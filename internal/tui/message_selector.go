@@ -27,6 +27,10 @@ func NewMessageSelector(styles Styles) *MessageSelector {
 	}
 }
 
+func (ms *MessageSelector) SetStyles(styles Styles) {
+	ms.styles = styles
+}
+
 // Active returns whether the selector mode is currently active.
 func (ms *MessageSelector) Active() bool {
 	return ms.active

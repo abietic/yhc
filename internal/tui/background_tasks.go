@@ -82,6 +82,10 @@ func NewBackgroundTasksPanel(styles Styles) *BackgroundTasksPanel {
 	return &BackgroundTasksPanel{styles: styles, control: newAgentDetailControl()}
 }
 
+func (p *BackgroundTasksPanel) SetStyles(styles Styles) {
+	p.styles = styles
+}
+
 // SetSnapshotProvider installs the canonical engine task/Agent selector.
 // A nil provider retains the bounded legacy fallback for standalone use.
 func (p *BackgroundTasksPanel) SetSnapshotProvider(provider func() engine.AppStateSnapshot) {

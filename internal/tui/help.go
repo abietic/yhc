@@ -33,11 +33,22 @@ type HelpOverlay struct {
 	offset     int      // scroll offset
 	totalLines int
 	resolver   *keybindings.Resolver
+	registry   *commands.Registry
+	cmdCtx     *commands.CommandContext
 }
 
 // NewHelpOverlay creates a new help overlay.
 func NewHelpOverlay(styles Styles, resolver *keybindings.Resolver) *HelpOverlay {
 	return &HelpOverlay{styles: styles, resolver: resolver}
+}
+
+// SetStyles restyles both the overlay chrome and pre-rendered open content.
+func (h *HelpOverlay) SetStyles(styles Styles) {
+	h.styles = styles
+	if h.visible {
+		h.lines = h.buildContent(h.registry, h.cmdCtx)
+		h.totalLines = len(h.lines)
+	}
 }
 
 // Show makes the help overlay visible and builds its content.
@@ -49,6 +60,8 @@ func (h *HelpOverlay) Show(registry *commands.Registry) {
 func (h *HelpOverlay) ShowFor(registry *commands.Registry, cmdCtx *commands.CommandContext) {
 	h.visible = true
 	h.offset = 0
+	h.registry = registry
+	h.cmdCtx = cmdCtx
 	h.lines = h.buildContent(registry, cmdCtx)
 	h.totalLines = len(h.lines)
 }
