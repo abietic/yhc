@@ -6,6 +6,8 @@ import (
 	"io"
 
 	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/messages"
 )
 
 // StreamResult holds the result of processing a model stream.
@@ -82,6 +84,9 @@ func ProcessStream(
 	}
 
 	if accumulated.Content != "" || accumulated.ReasoningContent != "" || len(accumulated.AssistantGenMultiContent) > 0 || len(accumulated.ToolCalls) > 0 {
+		if merged, err := messages.ConcatAssistantOutputParts(accumulated.AssistantGenMultiContent); err == nil {
+			accumulated.AssistantGenMultiContent = merged
+		}
 		result.AssistantMessages = append(result.AssistantMessages, accumulated)
 		if len(accumulated.ToolCalls) > 0 {
 			result.NeedsFollowUp = true

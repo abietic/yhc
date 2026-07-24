@@ -15,6 +15,8 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"google.golang.org/genai"
+
+	enginemessages "github.com/abietic/yhc/engine/messages"
 )
 
 // Provider enumerates supported model providers.
@@ -308,14 +310,18 @@ func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
 				msg.ResponseMeta = &schema.AgenticResponseMeta{TokenUsage: m.ResponseMeta.Usage}
 			}
 
-			multiContentHasReasoning := outputPartsContainType(m.AssistantGenMultiContent, schema.ChatMessagePartTypeReasoning)
-			multiContentHasText := outputPartsContainType(m.AssistantGenMultiContent, schema.ChatMessagePartTypeText)
+			outputParts := m.AssistantGenMultiContent
+			if merged, err := enginemessages.ConcatAssistantOutputParts(outputParts); err == nil {
+				outputParts = merged
+			}
+			multiContentHasReasoning := outputPartsContainType(outputParts, schema.ChatMessagePartTypeReasoning)
+			multiContentHasText := outputPartsContainType(outputParts, schema.ChatMessagePartTypeText)
 
 			if !multiContentHasReasoning && m.ReasoningContent != "" {
 				msg.ContentBlocks = append(msg.ContentBlocks, newReasoningContentBlock(&schema.Reasoning{Text: m.ReasoningContent}, nil, nil))
 			}
 
-			for _, part := range m.AssistantGenMultiContent {
+			for _, part := range outputParts {
 				block, ok := outputPartToContentBlock(part)
 				if !ok {
 					continue
@@ -556,10 +562,11 @@ func (a *toolCallAccumulator) convertChunk(am *schema.AgenticMessage) *schema.Me
 			if b.AssistantGenText == nil {
 				continue
 			}
-			msg.Content += b.AssistantGenText.Text
+			text := b.AssistantGenText.Text
+			msg.Content += text
 			msg.AssistantGenMultiContent = append(msg.AssistantGenMultiContent, schema.MessageOutputPart{
 				Type:          schema.ChatMessagePartTypeText,
-				Text:          b.AssistantGenText.Text,
+				Text:          text,
 				Extra:         b.Extra,
 				StreamingMeta: blockStreamingMetaToOutputPart(b.StreamingMeta),
 			})

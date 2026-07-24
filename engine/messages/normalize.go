@@ -441,3 +441,21 @@ func itoa(n int) string {
 	}
 	return string(buf[i:])
 }
+
+// ConcatAssistantOutputParts delegates streamed assistant output
+// reconstruction to Eino. Its concat contract is aware of output-part type,
+// StreamingMeta.Index, Extra metadata, and reasoning signatures; treating
+// adjacent parts as plain strings would collapse distinct provider blocks.
+func ConcatAssistantOutputParts(parts []schema.MessageOutputPart) ([]schema.MessageOutputPart, error) {
+	if len(parts) < 2 {
+		return parts, nil
+	}
+	merged, err := schema.ConcatMessages([]*schema.Message{{
+		Role:                     schema.Assistant,
+		AssistantGenMultiContent: parts,
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return merged.AssistantGenMultiContent, nil
+}

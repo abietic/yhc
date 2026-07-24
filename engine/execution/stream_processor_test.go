@@ -494,6 +494,36 @@ func TestProcessStreamAggregatesAssistantMultiContent(t *testing.T) {
 	}
 }
 
+func TestProcessStreamPreservesProviderTextByteForByte(t *testing.T) {
+	const content = "Yes\n\nNo\n\nMaybe\n\n```text\nalpha\n\nbeta\n```"
+	sr := schema.StreamReaderFromArray([]*schema.Message{
+		{
+			Role:    schema.Assistant,
+			Content: content,
+			AssistantGenMultiContent: []schema.MessageOutputPart{{
+				Type:          schema.ChatMessagePartTypeText,
+				Text:          content,
+				StreamingMeta: &schema.MessageStreamingMeta{Index: 0},
+			}},
+		},
+	})
+
+	result, err := ProcessStream(context.Background(), sr, nil, func(QueryEvent) {})
+	if err != nil {
+		t.Fatalf("ProcessStream returned error: %v", err)
+	}
+	if len(result.AssistantMessages) != 1 {
+		t.Fatalf("assistant messages = %d, want 1", len(result.AssistantMessages))
+	}
+	final := result.AssistantMessages[0]
+	if final.Content != content {
+		t.Fatalf("provider content changed:\n got %q\nwant %q", final.Content, content)
+	}
+	if len(final.AssistantGenMultiContent) != 1 || final.AssistantGenMultiContent[0].Text != content {
+		t.Fatalf("structured provider content changed: %#v", final.AssistantGenMultiContent)
+	}
+}
+
 func TestProcessStreamTracksAndDrainsStreamingToolResultsInOrder(t *testing.T) {
 	exec := NewStreamingToolExecutor()
 	sr := schema.StreamReaderFromArray([]*schema.Message{
