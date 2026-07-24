@@ -2,10 +2,13 @@ package tui
 
 import (
 	"fmt"
+	"math"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -96,6 +99,113 @@ func (a *App) mascotFrameLines() [MascotHeight]string {
 		return art
 	}
 	return [MascotHeight]string{"", art[0], art[1], art[2], art[3], art[4]}
+}
+
+type mascotIdleTickMsg struct {
+	generation uint64
+}
+
+type mascotIdleAfterFunc func(time.Duration, uint64) tea.Cmd
+
+func defaultMascotIdleAfter(delay time.Duration, generation uint64) tea.Cmd {
+	return tea.Tick(delay, func(time.Time) tea.Msg {
+		return mascotIdleTickMsg{generation: generation}
+	})
+}
+
+func (a *App) mascotIdleUnit() float64 {
+	value := rand.Float64()
+	if a.mascotIdleRand != nil {
+		value = a.mascotIdleRand()
+	}
+	switch {
+	case math.IsNaN(value), value < 0:
+		return 0
+	case value > 1:
+		return 1
+	default:
+		return value
+	}
+}
+
+func (a *App) mascotIdleDelay() time.Duration {
+	return 3*time.Second + time.Duration(a.mascotIdleUnit()*float64(2*time.Second))
+}
+
+func (a *App) mascotIdleSequence() []Frame {
+	if a.mascotIdleUnit() >= 0.25 {
+		return hold(PoseBlink, 0, 3)
+	}
+	pose := PoseLookLeft
+	if a.mascotIdleUnit() < 0.5 {
+		pose = PoseLookRight
+	}
+	frameCount := 7 + int(a.mascotIdleUnit()*3)
+	if frameCount > 9 {
+		frameCount = 9
+	}
+	return hold(pose, 0, frameCount)
+}
+
+func (a *App) mascotIdleContextEligible() bool {
+	return a != nil &&
+		!a.reducedMotion &&
+		a.mascotVisible() &&
+		a.mascotAnim != nil
+}
+
+func (a *App) mascotIdleEligible() bool {
+	return a.mascotIdleContextEligible() && !a.mascotAnim.Active()
+}
+
+// ensureMascotIdleTick owns the single 3–5 second delay chain. Each schedule
+// receives a new generation because tea.Tick itself cannot be cancelled.
+func (a *App) ensureMascotIdleTick() tea.Cmd {
+	if !a.mascotIdleEligible() || a.mascotIdleScheduled {
+		return nil
+	}
+	a.mascotIdleGeneration++
+	generation := a.mascotIdleGeneration
+	a.mascotIdleScheduled = true
+	after := a.mascotIdleAfter
+	if after == nil {
+		after = defaultMascotIdleAfter
+	}
+	return after(a.mascotIdleDelay(), generation)
+}
+
+func (a *App) invalidateMascotIdle() {
+	if a == nil || !a.mascotIdleScheduled {
+		return
+	}
+	a.mascotIdleScheduled = false
+	a.mascotIdleGeneration++
+}
+
+func (a *App) stopMascotIdle() {
+	if a == nil {
+		return
+	}
+	a.invalidateMascotIdle()
+	if a.mascotAnim != nil {
+		a.mascotAnim.Stop()
+	}
+}
+
+func (a *App) reconcileMascotIdle() tea.Cmd {
+	if !a.mascotIdleContextEligible() {
+		a.stopMascotIdle()
+		return nil
+	}
+	return a.ensureMascotIdleTick()
+}
+
+func (a *App) acceptMascotIdleTick(generation uint64) bool {
+	if a == nil || !a.mascotIdleScheduled || generation != a.mascotIdleGeneration {
+		return false
+	}
+	a.mascotIdleScheduled = false
+	return a.mascotIdleEligible()
 }
 
 func (a *App) welcomeMode() string {
@@ -335,13 +445,14 @@ func (a *App) welcomeMascotBounds() (mascotBounds, bool) {
 	return mascotBounds{}, false
 }
 
-func (a *App) handleMascotMouse(msg tea.MouseMsg) tea.Cmd {
+func (a *App) handleMascotMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 	if msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionPress || !a.fullscreen || !a.mouseEnabled || a.reducedMotion {
-		return nil
+		return nil, false
 	}
 	bounds, ok := a.welcomeMascotBounds()
 	if !ok || msg.X < bounds.x || msg.X >= bounds.x+bounds.width || msg.Y < bounds.y || msg.Y >= bounds.y+bounds.height {
-		return nil
+		return nil, false
 	}
-	return a.mascotAnim.TriggerAnimation()
+	a.invalidateMascotIdle()
+	return a.mascotAnim.TriggerAnimation(), true
 }

@@ -196,6 +196,10 @@ type App struct {
 
 	// Mascot animation
 	mascotAnim            *MascotAnimator
+	mascotIdleScheduled   bool
+	mascotIdleGeneration  uint64
+	mascotIdleRand        func() float64
+	mascotIdleAfter       mascotIdleAfterFunc
 	fullscreen            bool
 	mouseEnabled          bool
 	selection             *Selection
@@ -746,13 +750,21 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, tea.Batch(cmds...)
 
 	case tea.WindowSizeMsg:
+		// Bubble Tea ticks cannot be cancelled. Invalidate the old delay before
+		// every resize so a delayed message cannot animate against new geometry.
+		// An active idle sequence is also reset; its already-pending frame tick
+		// will then be inert. Visible resizes deliberately preserve click
+		// sequences, whose immediate interaction contract is independent.
+		idleActive := a.mascotAnim.IdleActive()
+		a.invalidateMascotIdle()
 		a.width = msg.Width
 		a.height = msg.Height
 		a.updateLayout()
-		if !a.mascotVisible() {
+		if !a.mascotVisible() || idleActive {
 			a.mascotAnim.Stop()
 		}
-		return a, nil
+		cmd := a.ensureMascotIdleTick()
+		return a, cmd
 
 	case tea.KeyMsg:
 		cmd := a.handleKey(msg)
@@ -760,9 +772,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, cmd)
 		}
 		if a.quitting {
+			a.stopMascotIdle()
 			a.invalidateSessionViewSave()
 			_ = a.persistSessionViewState()
 			return a, tea.Quit
+		}
+		if mascotCmd := a.reconcileMascotIdle(); mascotCmd != nil {
+			cmds = append(cmds, mascotCmd)
 		}
 		a.updateLayout() // recalc after editor keys may change content
 		if save := a.scheduleSessionViewSave(); save != nil {
@@ -784,7 +800,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.MouseMsg:
-		if cmd := a.handleMascotMouse(msg); cmd != nil {
+		if cmd, handled := a.handleMascotMouse(msg); handled {
 			return a, cmd
 		}
 		// Modal layers own pointer input; never leak clicks to the chat below.
@@ -880,10 +896,21 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case mascotTickMsg:
 		if a.reducedMotion || !a.mascotVisible() {
-			a.mascotAnim.Stop()
+			a.stopMascotIdle()
 			return a, nil
 		}
-		return a, a.mascotAnim.Tick()
+		cmd := a.mascotAnim.Tick()
+		if cmd != nil {
+			return a, cmd
+		}
+		cmd = a.ensureMascotIdleTick()
+		return a, cmd
+
+	case mascotIdleTickMsg:
+		if !a.acceptMascotIdleTick(msg.generation) {
+			return a, nil
+		}
+		return a, a.mascotAnim.TriggerIdle(a.mascotIdleSequence())
 
 	case engineEventMsg:
 		if msg.queryID != a.queryID {
@@ -1558,6 +1585,7 @@ func (a *App) sendMessage() tea.Cmd {
 	// Snap chat to bottom and add user message
 	if a.state == StateWelcome {
 		a.state = StateChat
+		a.stopMascotIdle()
 	}
 	a.chat.ResetFollow()
 	a.chat.AppendUserWithComposer(display, a.composerDisplayElements())
