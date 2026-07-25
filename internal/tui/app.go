@@ -2552,8 +2552,6 @@ func (a *App) renderSpinner() string {
 	if !a.running {
 		return ""
 	}
-	frame := spinnerFrame(a.spinnerCount)
-
 	verb := a.spinnerState.Text()
 	if a.reducedMotion {
 		verb = a.spinnerState.StaticText()
@@ -2579,7 +2577,7 @@ func (a *App) renderSpinner() string {
 		} else {
 			verbStyle = a.styles.Subtle
 		}
-		icon := verbStyle.Render(frame)
+		icon := a.spinnerPulseIcon(verbStyle, a.spinnerCount)
 		line := icon + " " + verbStyle.Render(verb+" (waiting)")
 		if effortSuffix != "" {
 			line += " " + a.styles.Subtle.Render(effortSuffix)
@@ -2598,7 +2596,7 @@ func (a *App) renderSpinner() string {
 	shimmerColor := a.spinnerState.ShimmerColor()
 	baseColor := lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", shimmerColorBase[0], shimmerColorBase[1], shimmerColorBase[2]))
 
-	icon := lipgloss.NewStyle().Foreground(shimmerColor).Render(frame)
+	icon := a.spinnerPulseIcon(a.styles.AssistantPrefix, a.spinnerCount)
 	verbRendered := RenderShimmerText(verb, a.spinnerCount, baseColor, shimmerColor)
 	line := icon + " " + verbRendered
 	if effortSuffix != "" {
@@ -2848,7 +2846,7 @@ func (a *App) renderTaskTree() string {
 		if !ok {
 			continue
 		}
-		icon := a.styles.ToolRunning.Render(spinnerFrame(a.spinnerCount + len(items)))
+		icon := a.spinnerPulseIcon(a.styles.ToolRunning, a.spinnerCount+len(items))
 		desc := entry.name
 		if entry.description != "" {
 			desc = entry.name + " " + a.styles.Subtle.Render(entry.description)
@@ -2930,7 +2928,7 @@ func (a *App) renderTaskTree() string {
 
 func (a *App) renderTaskEntryIcon(t *taskEntry, offset int) string {
 	if !t.local {
-		return a.styles.ToolRunning.Render(spinnerFrame(a.spinnerCount + offset))
+		return a.spinnerPulseIcon(a.styles.ToolRunning, a.spinnerCount+offset)
 	}
 	switch t.status {
 	case "completed":
@@ -2940,7 +2938,7 @@ func (a *App) renderTaskEntryIcon(t *taskEntry, offset int) string {
 	case "killed":
 		return a.styles.ToolError.Render("■")
 	case "in_progress", "running":
-		return a.styles.ToolRunning.Render(spinnerFrame(a.spinnerCount + offset))
+		return a.spinnerPulseIcon(a.styles.ToolRunning, a.spinnerCount+offset)
 	case "pending", "":
 		return a.styles.Subtle.Render("○")
 	default:

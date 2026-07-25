@@ -255,17 +255,14 @@ func TestErrorDisplaySeverityString(t *testing.T) {
 // Spinner / Streaming Renderer parity tests
 // ---------------------------------------------------------------------------
 
-func TestSpinnerFramesCycleCorrectly(t *testing.T) {
-	// Reference: forward + reverse = 12 frames
-	if len(spinnerFrames) != 12 {
-		t.Fatalf("expected 12 spinner frames, got %d", len(spinnerFrames))
+func TestSpinnerBreathCycleUsesFixedIdentityGlyph(t *testing.T) {
+	if spinnerGlyph() != assistantIdentityGlyph {
+		t.Fatalf("spinner glyph = %q, want identity glyph %q", spinnerGlyph(), assistantIdentityGlyph)
 	}
-
-	// Verify frame wraps correctly
-	frame0 := spinnerFrame(0)
-	frame12 := spinnerFrame(12)
-	if frame0 != frame12 {
-		t.Fatalf("expected frame(0) == frame(12), got %q vs %q", frame0, frame12)
+	for _, counter := range []int{0, 8, 16, -8, -16} {
+		if got := spinnerBreathIntensity(counter); got != 0 {
+			t.Fatalf("spinnerBreathIntensity(%d) = %v, want 0", counter, got)
+		}
 	}
 }
 

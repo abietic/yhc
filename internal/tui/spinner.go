@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -12,20 +13,83 @@ import (
 // spinnerTickMsg triggers a spinner frame update.
 type spinnerTickMsg struct{}
 
-// spinnerBaseFrames are the glyph characters matching the reference
-// (claude-code-ripe/src/components/Spinner/utils.ts — Linux variant).
-var spinnerBaseFrames = []string{"·", "✢", "*", "✶", "✻", "✽"}
+// spinnerBreathTicks is one 960ms breathing cycle on the existing 120ms tick.
+const spinnerBreathTicks = 8
 
-// spinnerFrames is the forward + reverse sequence (12 frames total),
-// matching reference: SPINNER_FRAMES = [...chars, ...chars.reverse()]
-var spinnerFrames = func() []string {
-	fwd := spinnerBaseFrames
-	rev := make([]string, len(fwd))
-	for i, s := range fwd {
-		rev[len(fwd)-1-i] = s
+// spinnerGlyph stays fixed while its semantic foreground breathes.
+func spinnerGlyph() string {
+	return assistantIdentityGlyph
+}
+
+// spinnerBreathIntensity returns a symmetric 0..1 intensity. Negative counters
+// wrap safely and tick spinnerBreathTicks repeats tick zero.
+func spinnerBreathIntensity(counter int) float64 {
+	idx := counter % spinnerBreathTicks
+	if idx < 0 {
+		idx += spinnerBreathTicks
 	}
-	return append(append([]string{}, fwd...), rev...)
-}()
+	if idx > spinnerBreathTicks/2 {
+		idx = spinnerBreathTicks - idx
+	}
+	return float64(idx) / float64(spinnerBreathTicks/2)
+}
+
+func styleForegroundString(style lipgloss.Style) string {
+	color, ok := style.GetForeground().(lipgloss.Color)
+	if !ok {
+		return ""
+	}
+	return string(color)
+}
+
+func truecolorRGB(color string) ([3]uint8, bool) {
+	var rgb [3]uint8
+	if len(color) != 7 || color[0] != '#' {
+		return rgb, false
+	}
+	value, err := strconv.ParseUint(color[1:], 16, 24)
+	if err != nil {
+		return rgb, false
+	}
+	rgb[0] = uint8(value >> 16)
+	rgb[1] = uint8(value >> 8)
+	rgb[2] = uint8(value)
+	return rgb, true
+}
+
+func interpolateRGB(base, peak [3]uint8, intensity float64) [3]uint8 {
+	var color [3]uint8
+	for i := range color {
+		value := float64(base[i]) + float64(int(peak[i])-int(base[i]))*intensity
+		color[i] = uint8(math.Round(value))
+	}
+	return color
+}
+
+// spinnerPulseStyle approximates opacity without painting a terminal
+// background: truecolor palettes interpolate from the semantic subtle
+// foreground to the caller's peak style, while ANSI palettes use those two
+// semantic colors as a deterministic fallback.
+func spinnerPulseStyle(subtle, peak lipgloss.Style, counter int) lipgloss.Style {
+	intensity := spinnerBreathIntensity(counter)
+	baseRGB, baseOK := truecolorRGB(styleForegroundString(subtle))
+	peakRGB, peakOK := truecolorRGB(styleForegroundString(peak))
+	if !baseOK || !peakOK {
+		if intensity < 0.5 {
+			return peak.Foreground(subtle.GetForeground())
+		}
+		return peak
+	}
+	color := interpolateRGB(baseRGB, peakRGB, intensity)
+	return peak.Foreground(lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", color[0], color[1], color[2])))
+}
+
+func (a *App) spinnerPulseIcon(peak lipgloss.Style, counter int) string {
+	if a.reducedMotion {
+		return peak.Render(spinnerGlyph())
+	}
+	return spinnerPulseStyle(a.styles.Subtle, peak, counter).Render(spinnerGlyph())
+}
 
 // spinnerTick returns a Cmd that sends a tick after a short delay.
 // 120ms matches the reference frame duration (SpinnerAnimationRow.tsx:131).
@@ -45,16 +109,6 @@ func scrollAnimTick() tea.Cmd {
 	return tea.Tick(50*time.Millisecond, func(time.Time) tea.Msg {
 		return scrollAnimTickMsg{}
 	})
-}
-
-// spinnerFrame returns the current frame based on a counter.
-func spinnerFrame(counter int) string {
-	n := len(spinnerFrames)
-	idx := counter % n
-	if idx < 0 {
-		idx += n
-	}
-	return spinnerFrames[idx]
 }
 
 // SpinnerMode represents the current phase of model activity.
