@@ -28,40 +28,39 @@ func renderToolHeader(styles Styles, name string, status ToolStatus, input strin
 	return fmt.Sprintf("%s %s (%s)", icon, styledName, args)
 }
 
-// toolNameStyled renders the tool name with a category-specific background color
-// matching the reference per-tool badge styling.
+// toolNameStyled renders known tool categories as semantic foregrounds on the
+// neutral element surface. Unknown tools retain the plain ToolName style.
 func toolNameStyled(styles Styles, name string) string {
-	bg := toolCategoryBg(name)
-	if bg == "" {
+	foreground, known := toolCategoryForeground(styles, name)
+	if !known {
 		return styles.ToolName.Render(name)
 	}
-	return styles.ToolName.Background(lipgloss.Color(bg)).Render(name)
+
+	style := styles.ToolName
+	if foreground != nil {
+		style = style.Foreground(foreground)
+	}
+	if background := styles.Element.GetBackground(); background != nil {
+		style = style.Background(background)
+	}
+	return style.Render(name)
 }
 
-// toolCategoryBg returns a background color for the tool name badge.
-// Reference: each tool category gets a distinct dark bg color for its badge.
-func toolCategoryBg(name string) string {
+// toolCategoryForeground maps the existing tool categories onto Revontuli
+// semantic accents. Task and To-Do retain their established sky and green
+// category meanings while sharing the neutral element surface.
+func toolCategoryForeground(styles Styles, name string) (lipgloss.TerminalColor, bool) {
 	switch name {
-	case "Bash", "BashOutput", "KillShell", "Shell":
-		return "#3B2E2A" // warm brown-tinted
-	case "Read", "Write", "Edit":
-		return "#2A3B2E" // green-tinted
-	case "Grep", "Glob", "LS", "Explore":
-		return "#2A2E3B" // blue-tinted
-	case "Agent":
-		return "#3B2A3B" // purple-tinted
-	case "Plan":
-		return "#3B2A3B" // purple-tinted
-	case "Task":
-		return "#2A2E3B" // blue-tinted
-	case "To-Do":
-		return "#2A3B2E" // green-tinted
-	case "MCP":
-		return "#3B342A" // amber-tinted
-	case "Web", "WebFetch", "WebSearch":
-		return "#2A3B3B" // teal-tinted
+	case "Bash", "BashOutput", "KillShell", "Shell", "MCP":
+		return styles.AssistantPrefix.GetForeground(), true
+	case "Read", "Write", "Edit", "To-Do":
+		return styles.ToolSuccess.GetForeground(), true
+	case "Grep", "Glob", "LS", "Explore", "Task", "Web", "WebFetch", "WebSearch":
+		return styles.AuroraSky.GetForeground(), true
+	case "Agent", "Plan":
+		return styles.DialogTitle.GetForeground(), true
 	default:
-		return "" // no background for unknown tools
+		return nil, false
 	}
 }
 
