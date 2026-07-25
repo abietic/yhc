@@ -2569,13 +2569,14 @@ func (a *App) renderSpinner() string {
 	// Token count suffix: ↑Nk ↓Nk
 	tokenSuffix := a.spinnerTokens()
 
-	// Stall detection: ramp from normal color toward error red
+	// Stall detection: early stall recolors to AuroraSky, full stall ramps to
+	// the SpinnerStalled token.
 	if intensity := a.spinnerState.StallIntensity(); intensity > 0 {
 		var verbStyle lipgloss.Style
 		if intensity > 0.5 {
 			verbStyle = a.styles.SpinnerStalled
 		} else {
-			verbStyle = a.styles.Subtle
+			verbStyle = a.styles.AuroraSky
 		}
 		icon := a.spinnerPulseIcon(verbStyle, a.spinnerCount)
 		line := icon + " " + verbStyle.Render(verb+" (waiting)")
@@ -2591,13 +2592,29 @@ func (a *App) renderSpinner() string {
 		return "  " + line
 	}
 
+	// Reduced motion renders a flat brand verb with no shimmer.
+	if a.reducedMotion {
+		icon := a.spinnerPulseIcon(a.styles.AssistantPrefix, a.spinnerCount)
+		line := icon + " " + a.styles.AssistantPrefix.Render(verb)
+		if effortSuffix != "" {
+			line += " " + a.styles.Subtle.Render(effortSuffix)
+		}
+		if dur != "" {
+			line += "  " + a.styles.Subtle.Render(dur)
+		}
+		if tokenSuffix != "" {
+			line += " · " + a.styles.Subtle.Render(tokenSuffix)
+		}
+		return "  " + line
+	}
+
 	// Shimmer: per-character glimmer sweep matching reference ShimmerChar.tsx
 	// The glimmer highlight sweeps from right to left across the verb text.
-	shimmerColor := a.spinnerState.ShimmerColor()
-	baseColor := lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", shimmerColorBase[0], shimmerColorBase[1], shimmerColorBase[2]))
-
+	// P19.2.2: the highlight runs the aurora three-stop gradient (brand teal
+	// -> AuroraSky -> permission violet) on one 2.4s sine phase; ANSI themes
+	// stay on the flat SpinnerShimmer semantic.
 	icon := a.spinnerPulseIcon(a.styles.AssistantPrefix, a.spinnerCount)
-	verbRendered := RenderShimmerText(verb, a.spinnerCount, baseColor, shimmerColor)
+	verbRendered := renderAuroraShimmerText(verb, a.spinnerCount, a.styles, a.spinnerState.ShimmerPhase())
 	line := icon + " " + verbRendered
 	if effortSuffix != "" {
 		line += " " + a.styles.Subtle.Render(effortSuffix)

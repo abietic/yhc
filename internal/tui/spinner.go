@@ -200,20 +200,28 @@ func (s *SpinnerState) Duration() string {
 	return fmt.Sprintf("%.1fs", d.Seconds())
 }
 
-// ShimmerPhase returns a 0..1 sine-wave value for color interpolation.
-// The period depends on mode: tool-use flashes at 1s (reference: sin(time/1000*π)),
-// responding/thinking pulses at 2s.
-// Thinking has a 3s delay before shimmer starts (reference: THINKING_DELAY_MS = 3000).
-func (s *SpinnerState) ShimmerPhase() float64 {
-	elapsed := time.Since(s.StartTime).Seconds()
-	if s.Mode == SpinnerThinking && elapsed < 3.0 {
+// spinnerShimmerPeriod is the single 2.4s sine-shaped aurora shimmer cycle
+// shared by every spinner mode (P19.2.2).
+const spinnerShimmerPeriod = 2.4
+
+// thinkingShimmerDelay keeps the existing 3s delay before shimmer starts in
+// thinking mode (reference: THINKING_DELAY_MS = 3000).
+const thinkingShimmerDelay = 3.0
+
+// spinnerShimmerPhase maps an elapsed duration to a 0..1 sine-wave value on
+// the shared 2.4s period. Thinking mode holds at 0 until thinkingShimmerDelay.
+func spinnerShimmerPhase(elapsedSeconds float64, mode SpinnerMode) float64 {
+	if mode == SpinnerThinking && elapsedSeconds < thinkingShimmerDelay {
 		return 0 // no shimmer for first 3s of thinking
 	}
-	period := 2.0
-	if s.Mode == SpinnerToolUse {
-		period = 1.0
-	}
-	return (math.Sin(elapsed*math.Pi*2/period) + 1) / 2
+	return (math.Sin(elapsedSeconds*math.Pi*2/spinnerShimmerPeriod) + 1) / 2
+}
+
+// ShimmerPhase returns a 0..1 sine-wave value for color interpolation.
+// All modes share one 2.4s period on the existing 120ms tick; thinking keeps
+// its 3s delay before shimmer starts.
+func (s *SpinnerState) ShimmerPhase() float64 {
+	return spinnerShimmerPhase(time.Since(s.StartTime).Seconds(), s.Mode)
 }
 
 // StallIntensity returns 0..1 representing how stalled the spinner is.
@@ -238,22 +246,45 @@ func (s *SpinnerState) StallIntensity() float64 {
 	return extra / 2.0
 }
 
-// shimmerColorHex are the two endpoint colors for the shimmer gradient.
-// Base: warning/amber (#E4B35C), Peak: shimmer orange (#FFA078).
-var (
-	shimmerColorBase = [3]uint8{228, 179, 92}  // #E4B35C
-	shimmerColorPeak = [3]uint8{255, 160, 120} // #FFA078
-)
+// auroraShimmerColor returns the verb glimmer highlight for a 0..1 shimmer
+// phase. Truecolor palettes interpolate three semantic stops — brand teal
+// (AssistantPrefix) at 0, AuroraSky at 0.5, permission violet at 1. The
+// Styles schema has no dedicated permission token yet, so the violet stop
+// reads the DialogTitle foreground, which carries the palette permission
+// color. ANSI palettes skip interpolation entirely and return the flat
+// SpinnerShimmer semantic without constructing a truecolor value.
+func auroraShimmerColor(styles Styles, phase float64) lipgloss.Color {
+	if phase < 0 {
+		phase = 0
+	}
+	if phase > 1 {
+		phase = 1
+	}
+	fallback := lipgloss.Color(styleForegroundString(styles.SpinnerShimmer))
+	brandRGB, ok := truecolorRGB(styleForegroundString(styles.AssistantPrefix))
+	if !ok {
+		return fallback
+	}
+	skyRGB, ok := truecolorRGB(styleForegroundString(styles.AuroraSky))
+	if !ok {
+		return fallback
+	}
+	violetRGB, ok := truecolorRGB(styleForegroundString(styles.DialogTitle))
+	if !ok {
+		return fallback
+	}
+	var color [3]uint8
+	if phase < 0.5 {
+		color = interpolateRGB(brandRGB, skyRGB, phase*2)
+	} else {
+		color = interpolateRGB(skyRGB, violetRGB, (phase-0.5)*2)
+	}
+	return lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", color[0], color[1], color[2]))
+}
 
-// ShimmerColor returns an interpolated lipgloss.Color between base (amber) and
-// peak (shimmer orange) based on the current ShimmerPhase (0..1).
-// This provides a smooth gradient instead of a binary color swap.
-func (s *SpinnerState) ShimmerColor() lipgloss.Color {
-	t := s.ShimmerPhase()
-	r := shimmerColorBase[0] + uint8(float64(int(shimmerColorPeak[0])-int(shimmerColorBase[0]))*t)
-	g := shimmerColorBase[1] + uint8(float64(int(shimmerColorPeak[1])-int(shimmerColorBase[1]))*t)
-	b := shimmerColorBase[2] + uint8(float64(int(shimmerColorPeak[2])-int(shimmerColorBase[2]))*t)
-	return lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", r, g, b))
+func renderAuroraShimmerText(text string, tick int, styles Styles, phase float64) string {
+	baseColor := lipgloss.Color(styleForegroundString(styles.AssistantPrefix))
+	return RenderShimmerText(text, tick, baseColor, auroraShimmerColor(styles, phase))
 }
 
 // computeGlimmerIndex computes which character position the glimmer highlight
