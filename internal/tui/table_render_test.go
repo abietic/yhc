@@ -52,13 +52,13 @@ func TestParseTableAlignment(t *testing.T) {
 func TestRenderTableProportionalWidths(t *testing.T) {
 	tbl := &parsedTable{
 		headers: []tableCell{
-			{raw: "Name", width: 4},
-			{raw: "Description", width: 11},
+			{raw: "Name"},
+			{raw: "Description"},
 		},
 		aligns: []string{"left", "left"},
 		rows: [][]tableCell{
-			{{raw: "foo", width: 3}, {raw: "A short item", width: 12}},
-			{{raw: "bar", width: 3}, {raw: "Another longer description here", width: 31}},
+			{{raw: "foo"}, {raw: "A short item"}},
+			{{raw: "bar"}, {raw: "Another longer description here"}},
 		},
 	}
 
@@ -103,12 +103,12 @@ func TestRenderTableVerticalFallback(t *testing.T) {
 	// Create a table that would require very tall rows at narrow width
 	tbl := &parsedTable{
 		headers: []tableCell{
-			{raw: "Key", width: 3},
-			{raw: "Value", width: 5},
+			{raw: "Key"},
+			{raw: "Value"},
 		},
 		aligns: []string{"left", "left"},
 		rows: [][]tableCell{
-			{{raw: "name", width: 4}, {raw: "This is an extremely long value that will definitely need to wrap across multiple lines when rendered in a very narrow terminal window", width: 130}},
+			{{raw: "name"}, {raw: "This is an extremely long value that will definitely need to wrap across multiple lines when rendered in a very narrow terminal window"}},
 		},
 	}
 

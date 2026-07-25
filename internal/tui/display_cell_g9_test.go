@@ -1,9 +1,7 @@
 package tui
 
 import (
-	"fmt"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -74,7 +72,7 @@ func (p g9EvidenceWidthProfile) borderColumns(line string) []int {
 	return borders
 }
 
-func TestG9AIndependentWidthProfileReproducesCurrentGeometryGap(
+func TestG9BIndependentWidthProfileAlignsTableGeometry(
 	t *testing.T,
 ) {
 	profile := newG9EvidenceWidthProfile()
@@ -141,17 +139,6 @@ func TestG9AIndependentWidthProfileReproducesCurrentGeometryGap(
 		}
 	}
 
-	for _, control := range []string{"ascii", "cjk", "nfc", "nfd"} {
-		if got := actualByCase[control]; !reflect.DeepEqual(got, expected) {
-			t.Fatalf(
-				"profile %q control row %q columns=%v, want %v",
-				profile.id,
-				control,
-				got,
-				expected,
-			)
-		}
-	}
 	if len(actualByCase) != len(clusterByCase) {
 		t.Fatalf(
 			"profile %q collected %d cases, want %d: %#v",
@@ -161,53 +148,18 @@ func TestG9AIndependentWidthProfileReproducesCurrentGeometryGap(
 			actualByCase,
 		)
 	}
-	expectedMismatchColumns := map[string][]int{
-		"indic":      {0, 15, 26, 47},
-		"lone-ri":    {0, 15, 24, 45},
-		"text-heart": {0, 15, 24, 45},
-	}
-	for name, want := range expectedMismatchColumns {
-		if actual := actualByCase[name]; !reflect.DeepEqual(actual, want) {
+	for name, actual := range actualByCase {
+		if !reflect.DeepEqual(actual, expected) {
 			t.Fatalf(
-				"profile %q case=%q cluster=%q columns=%v, want current mismatch %v",
+				"profile %q case=%q cluster=%q columns=%v, want top border %v",
 				profile.id,
 				name,
 				clusterByCase[name],
 				actual,
-				want,
+				expected,
 			)
 		}
 	}
-
-	var mismatches []string
-	for name, actual := range actualByCase {
-		if !reflect.DeepEqual(actual, expected) {
-			mismatches = append(
-				mismatches,
-				fmt.Sprintf(
-					"%s cluster=%q expected=%v actual=%v",
-					name,
-					clusterByCase[name],
-					expected,
-					actual,
-				),
-			)
-		}
-	}
-	sort.Strings(mismatches)
-	if len(mismatches) != len(expectedMismatchColumns) {
-		t.Fatalf(
-			"profile %q mismatches=%v, want exactly %#v",
-			profile.id,
-			mismatches,
-			expectedMismatchColumns,
-		)
-	}
-	t.Logf(
-		"profile=%s reproduced current geometry gaps:\n%s",
-		profile.id,
-		strings.Join(mismatches, "\n"),
-	)
 }
 
 func TestG9ARawPipeParserReproducesCurrentGrammarGap(t *testing.T) {

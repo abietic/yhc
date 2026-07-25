@@ -14,8 +14,7 @@ const (
 )
 
 type tableCell struct {
-	raw   string // original markdown cell content (trimmed)
-	width int    // visual width of raw content
+	raw string // original markdown cell content (trimmed)
 }
 
 type parsedTable struct {
@@ -28,6 +27,11 @@ type parsedTable struct {
 // widths, multi-line cell wrapping, and a vertical fallback for narrow terminals.
 // Mirrors MarkdownTable.tsx from the reference implementation.
 func renderTable(tbl *parsedTable, termWidth int) string {
+	profile := defaultWidthProfile()
+	return renderTableWithProfile(tbl, termWidth, profile)
+}
+
+func renderTableWithProfile(tbl *parsedTable, termWidth int, profile widthProfile) string {
 	numCols := len(tbl.headers)
 	if numCols == 0 {
 		return ""
@@ -37,12 +41,12 @@ func renderTable(tbl *parsedTable, termWidth int) string {
 	minWidths := make([]int, numCols)
 	idealWidths := make([]int, numCols)
 	for col := 0; col < numCols; col++ {
-		minWidths[col] = cellMinWidth(tbl.headers[col].raw)
-		idealWidths[col] = maxInt(xansi.StringWidth(tbl.headers[col].raw), tableMinColWidth)
+		minWidths[col] = cellMinWidthWithProfile(tbl.headers[col].raw, profile)
+		idealWidths[col] = maxInt(profile.width(tbl.headers[col].raw), tableMinColWidth)
 		for _, row := range tbl.rows {
 			if col < len(row) {
-				minWidths[col] = maxInt(minWidths[col], cellMinWidth(row[col].raw))
-				idealWidths[col] = maxInt(idealWidths[col], maxInt(xansi.StringWidth(row[col].raw), tableMinColWidth))
+				minWidths[col] = maxInt(minWidths[col], cellMinWidthWithProfile(row[col].raw, profile))
+				idealWidths[col] = maxInt(idealWidths[col], maxInt(profile.width(row[col].raw), tableMinColWidth))
 			}
 		}
 	}
@@ -87,18 +91,18 @@ func renderTable(tbl *parsedTable, termWidth int) string {
 	}
 
 	// Step 4: Check if vertical format is needed.
-	maxLines := calcMaxRowLines(tbl, colWidths, needsHardWrap)
+	maxLines := calcMaxRowLines(tbl, colWidths, needsHardWrap, profile)
 	if maxLines > tableMaxRowLines {
-		return renderVerticalTable(tbl, termWidth)
+		return renderVerticalTable(tbl, termWidth, profile)
 	}
 
 	// Step 5: Render horizontal table.
 	var lines []string
 	lines = append(lines, renderBorder(colWidths, "top"))
-	lines = append(lines, renderRow(tbl.headers, colWidths, tbl.aligns, needsHardWrap, true)...)
+	lines = append(lines, renderRow(tbl.headers, colWidths, tbl.aligns, needsHardWrap, true, profile)...)
 	lines = append(lines, renderBorder(colWidths, "middle"))
 	for i, row := range tbl.rows {
-		lines = append(lines, renderRow(row, colWidths, tbl.aligns, needsHardWrap, false)...)
+		lines = append(lines, renderRow(row, colWidths, tbl.aligns, needsHardWrap, false, profile)...)
 		if i < len(tbl.rows)-1 {
 			lines = append(lines, renderBorder(colWidths, "middle"))
 		}
@@ -107,8 +111,8 @@ func renderTable(tbl *parsedTable, termWidth int) string {
 
 	// Safety: if any line exceeds terminal width, fall back to vertical.
 	for _, line := range lines {
-		if xansi.StringWidth(line) > termWidth-tableSafeMargin {
-			return renderVerticalTable(tbl, termWidth)
+		if profile.width(line) > termWidth-tableSafeMargin {
+			return renderVerticalTable(tbl, termWidth, profile)
 		}
 	}
 
@@ -116,7 +120,7 @@ func renderTable(tbl *parsedTable, termWidth int) string {
 }
 
 // renderRow renders a single table row, handling multi-line cell wrapping.
-func renderRow(cells []tableCell, colWidths []int, aligns []string, hardWrap, isHeader bool) []string {
+func renderRow(cells []tableCell, colWidths []int, aligns []string, hardWrap, isHeader bool, profile widthProfile) []string {
 	numCols := len(colWidths)
 	cellLines := make([][]string, numCols)
 	maxHeight := 1
@@ -126,7 +130,7 @@ func renderRow(cells []tableCell, colWidths []int, aligns []string, hardWrap, is
 		if col < len(cells) {
 			content = cells[col].raw
 		}
-		wrapped := wrapCell(content, colWidths[col], hardWrap)
+		wrapped := wrapCell(content, colWidths[col], hardWrap, profile)
 		cellLines[col] = wrapped
 		if len(wrapped) > maxHeight {
 			maxHeight = len(wrapped)
@@ -153,7 +157,7 @@ func renderRow(cells []tableCell, colWidths []int, aligns []string, hardWrap, is
 				align = "center"
 			}
 			sb.WriteByte(' ')
-			sb.WriteString(padAlignedCell(text, w, align))
+			sb.WriteString(padAlignedCell(text, w, align, profile))
 			sb.WriteString(" │")
 		}
 		result = append(result, sb.String())
@@ -186,7 +190,7 @@ func renderBorder(colWidths []int, position string) string {
 }
 
 // renderVerticalTable renders a table in key-value format for narrow terminals.
-func renderVerticalTable(tbl *parsedTable, termWidth int) string {
+func renderVerticalTable(tbl *parsedTable, termWidth int, profile widthProfile) string {
 	var lines []string
 	headers := make([]string, len(tbl.headers))
 	for i, h := range tbl.headers {
@@ -211,13 +215,13 @@ func renderVerticalTable(tbl *parsedTable, termWidth int) string {
 			value := strings.TrimSpace(cell.raw)
 			value = strings.ReplaceAll(value, "\n", " ")
 
-			labelW := xansi.StringWidth(label) + 2 // "Label: "
+			labelW := profile.width(label) + 2 // "Label: "
 			contentWidth := termWidth - labelW
 			if contentWidth < 10 {
 				contentWidth = 10
 			}
 
-			wrapped := wrapCell(value, contentWidth, true)
+			wrapped := wrapCell(value, contentWidth, true, profile)
 			if len(wrapped) == 0 {
 				wrapped = []string{""}
 			}
@@ -231,7 +235,7 @@ func renderVerticalTable(tbl *parsedTable, termWidth int) string {
 }
 
 // wrapCell wraps text to fit within width, returning lines.
-func wrapCell(text string, width int, hardWrap bool) []string {
+func wrapCell(text string, width int, hardWrap bool, profile widthProfile) []string {
 	if width <= 0 {
 		return []string{text}
 	}
@@ -240,27 +244,12 @@ func wrapCell(text string, width int, hardWrap bool) []string {
 		return []string{""}
 	}
 
-	if xansi.StringWidth(text) <= width {
-		return []string{text}
-	}
-
-	var wrapped string
-	if hardWrap {
-		wrapped = xansi.Wrap(text, width, "")
-	} else {
-		wrapped = xansi.Wordwrap(text, width, "")
-	}
-
-	lines := strings.Split(wrapped, "\n")
-	if len(lines) == 0 {
-		return []string{""}
-	}
-	return lines
+	return profile.wrap(text, width, hardWrap)
 }
 
 // padAlignedCell pads text to the given width with the specified alignment.
-func padAlignedCell(text string, width int, align string) string {
-	textW := emojiAwareWidth(text)
+func padAlignedCell(text string, width int, align string, profile widthProfile) string {
+	textW := profile.width(text)
 	if textW >= width {
 		return text
 	}
@@ -279,13 +268,17 @@ func padAlignedCell(text string, width int, align string) string {
 
 // cellMinWidth returns the minimum width needed for a cell (longest word).
 func cellMinWidth(text string) int {
+	return cellMinWidthWithProfile(text, defaultWidthProfile())
+}
+
+func cellMinWidthWithProfile(text string, profile widthProfile) int {
 	words := strings.Fields(text)
 	if len(words) == 0 {
 		return tableMinColWidth
 	}
 	max := tableMinColWidth
 	for _, w := range words {
-		ww := xansi.StringWidth(w)
+		ww := profile.width(w)
 		if ww > max {
 			max = ww
 		}
@@ -294,11 +287,11 @@ func cellMinWidth(text string) int {
 }
 
 // calcMaxRowLines calculates the maximum number of lines any row would need.
-func calcMaxRowLines(tbl *parsedTable, colWidths []int, hardWrap bool) int {
+func calcMaxRowLines(tbl *parsedTable, colWidths []int, hardWrap bool, profile widthProfile) int {
 	maxLines := 1
 	for col, h := range tbl.headers {
 		if col < len(colWidths) {
-			lines := wrapCell(h.raw, colWidths[col], hardWrap)
+			lines := wrapCell(h.raw, colWidths[col], hardWrap, profile)
 			if len(lines) > maxLines {
 				maxLines = len(lines)
 			}
@@ -307,7 +300,7 @@ func calcMaxRowLines(tbl *parsedTable, colWidths []int, hardWrap bool) int {
 	for _, row := range tbl.rows {
 		for col, cell := range row {
 			if col < len(colWidths) {
-				lines := wrapCell(cell.raw, colWidths[col], hardWrap)
+				lines := wrapCell(cell.raw, colWidths[col], hardWrap, profile)
 				if len(lines) > maxLines {
 					maxLines = len(lines)
 				}
@@ -370,8 +363,7 @@ func parseTableRow(line string) []tableCell {
 	for i, p := range parts {
 		raw := strings.TrimSpace(p)
 		cells[i] = tableCell{
-			raw:   raw,
-			width: xansi.StringWidth(raw),
+			raw: raw,
 		}
 	}
 	return cells
