@@ -225,6 +225,7 @@ func TestPlanDialogUsesEngineIdentityAndExplicitTargets(t *testing.T) {
 			dialog.ReviewedPlanDigest(),
 		)
 	}
+	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyTab})
 	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
 	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeAcceptEdits || !confirmed {
 		t.Fatalf("accept-edits target = %q confirmed=%v", target, confirmed)

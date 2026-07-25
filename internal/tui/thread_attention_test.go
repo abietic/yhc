@@ -188,7 +188,7 @@ func TestThreadAttentionLatePlanResponseUsesFrozenOwnerData(t *testing.T) {
 		responseCh: make(chan PermissionResponse, 1),
 	}
 	app.enqueueThreadAttention(oldRequest)
-	app.planDialog.feedbackMode = true
+	app.planDialog.focus = planFocusFeedback
 	app.planDialog.feedback = "old owner feedback"
 	updateApp(t, app, tea.KeyMsg{Type: tea.KeyEnter})
 	stored, _ := app.threadAttention.get(oldRequest.ID)
