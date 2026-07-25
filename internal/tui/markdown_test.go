@@ -20,7 +20,7 @@ func TestStreamingMarkdownRenderCorrectness(t *testing.T) {
 	width := 100
 
 	// Single full render
-	result := sm.Render(src, width)
+	result := sm.Render(src, width, ThemePolarNight)
 	if result == "" {
 		t.Fatal("render returned empty string")
 	}
@@ -42,7 +42,7 @@ func TestStreamingMarkdownRenderCorrectness(t *testing.T) {
 		{"HR", "━━━━━━━━"},
 		{"Bold", "bold text"},
 		{"Inline code", "inline code"},
-		{"Block quote", "│"},
+		{"Block quote", "▎"},
 		{"Unordered list", "•"},
 		{"Task list done", "☑"},
 		{"Table header", "Feature"},
@@ -70,10 +70,10 @@ func TestStreamingMarkdownStreamingSimulation(t *testing.T) {
 		if end > len(content) {
 			end = len(content)
 		}
-		_ = sm.Render(content[:end], width)
+		_ = sm.Render(content[:end], width, ThemePolarNight)
 	}
 	// Final render with full content
-	lastResult = sm.Render(content, width)
+	lastResult = sm.Render(content, width, ThemePolarNight)
 
 	stripped := stripANSIForTest(lastResult)
 
@@ -92,16 +92,16 @@ func TestStreamingMarkdownCacheConsistency(t *testing.T) {
 	width := 80
 
 	// First render
-	r1 := sm.Render(content, width)
+	r1 := sm.Render(content, width, ThemePolarNight)
 	// Second render (should hit cache)
-	r2 := sm.Render(content, width)
+	r2 := sm.Render(content, width, ThemePolarNight)
 
 	if r1 != r2 {
 		t.Error("cached render differs from initial render")
 	}
 
 	// Different width should produce different result
-	r3 := sm.Render(content, 40)
+	r3 := sm.Render(content, 40, ThemePolarNight)
 	if r3 == r1 {
 		t.Error("different width produced same result")
 	}
@@ -117,7 +117,7 @@ func BenchmarkStreamingMarkdownFullRender(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		sm := &StreamingMarkdown{}
-		sm.Render(src, 100)
+		sm.Render(src, 100, ThemePolarNight)
 	}
 }
 
@@ -129,11 +129,11 @@ func BenchmarkStreamingMarkdownCachedRender(b *testing.B) {
 	src := string(content)
 
 	sm := &StreamingMarkdown{}
-	sm.Render(src, 100) // prime the cache
+	sm.Render(src, 100, ThemePolarNight) // prime the cache
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		sm.Render(src, 100)
+		sm.Render(src, 100, ThemePolarNight)
 	}
 }
 
@@ -149,9 +149,9 @@ func BenchmarkStreamingMarkdownStreaming(b *testing.B) {
 		sm := &StreamingMarkdown{}
 		// Simulate streaming in 50-char chunks
 		for j := 50; j <= len(src); j += 50 {
-			sm.Render(src[:j], 100)
+			sm.Render(src[:j], 100, ThemePolarNight)
 		}
-		sm.Render(src, 100)
+		sm.Render(src, 100, ThemePolarNight)
 	}
 }
 
@@ -161,7 +161,7 @@ func TestFixTableAlignmentWithEmoji(t *testing.T) {
 	content := "| Country | Flag |\n|---------|------|\n| US | 🇺🇸 |\n| JP | 🇯🇵 |\n| Plain | text |\n"
 
 	sm := &StreamingMarkdown{}
-	result := sm.Render(content, 80)
+	result := sm.Render(content, 80, ThemePolarNight)
 
 	assertTableAlignment(t, result)
 }
@@ -172,7 +172,7 @@ func TestFixTableAlignmentWithZWJ(t *testing.T) {
 	content := "| Name | Icon | Desc |\n|------|------|------|\n| Family | 👨‍👩‍👧‍👦 | ZWJ |\n| Coder | 👩‍💻 | prof |\n| Plain | X | text |\n"
 
 	sm := &StreamingMarkdown{}
-	result := sm.Render(content, 60)
+	result := sm.Render(content, 60, ThemePolarNight)
 
 	assertTableAlignment(t, result)
 }
@@ -183,7 +183,7 @@ func TestFixTableAlignmentBareEmoji(t *testing.T) {
 	content := "| Task | Status |\n|------|--------|\n| Build | 🏷 |\n| Test | ✅ |\n| Plain | ok |\n"
 
 	sm := &StreamingMarkdown{}
-	result := sm.Render(content, 60)
+	result := sm.Render(content, 60, ThemePolarNight)
 
 	// Use emojiAwareWidth for verification (same as the fix uses)
 	lines := strings.Split(result, "\n")

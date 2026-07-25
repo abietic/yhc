@@ -10,7 +10,7 @@ func BenchmarkStreamingMarkdownRender(b *testing.B) {
 	sm := &StreamingMarkdown{}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		sm.Render(content, 80)
+		sm.Render(content, 80, ThemePolarNight)
 	}
 }
 
@@ -27,7 +27,7 @@ func BenchmarkStreamingMarkdownIncremental(b *testing.B) {
 			if end > len(content) {
 				end = len(content)
 			}
-			sm.Render(content[:end], 80)
+			sm.Render(content[:end], 80, ThemePolarNight)
 		}
 	}
 }
@@ -37,6 +37,6 @@ func BenchmarkStreamingMarkdownPlainText(b *testing.B) {
 	sm := &StreamingMarkdown{}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		sm.Render(content, 80)
+		sm.Render(content, 80, ThemePolarNight)
 	}
 }

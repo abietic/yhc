@@ -1494,7 +1494,7 @@ func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
 	// Synchronous glamour render via per-message streaming cache.
 	// During streaming, the prefix cache means only the trailing partial
 	// is re-rendered each flush. Once finished, the full result is cached.
-	rendered := m.streamingMd.Render(m.content, contentWidth)
+	rendered := m.streamingMd.Render(m.content, contentWidth, styles.theme)
 
 	// Format: filled-star brand prefix on the first line, indented continuation.
 	renderedLines := strings.Split(rendered, "\n")

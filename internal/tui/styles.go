@@ -9,6 +9,11 @@ const (
 
 // Styles holds all the lipgloss styles for the TUI.
 type Styles struct {
+	// theme identifies the canonical palette that produced this value. It is
+	// intentionally private: App owns theme selection and passes Styles to
+	// renderers instead of exposing another mutable theme authority.
+	theme ThemeName
+
 	// Layout
 	Header    lipgloss.Style
 	StatusBar lipgloss.Style
@@ -53,10 +58,11 @@ type Styles struct {
 	SpinnerShimmer lipgloss.Style // brighter variant for shimmer pulse
 	SpinnerStalled lipgloss.Style // error-tinted for stall indication
 
-	// Revontuli identity tokens. P19.0.1 defines the schema only; renderers
-	// begin consuming these fields in later independently reviewed slices.
+	// Revontuli semantic tokens. P19.0.1 introduced the four identity fields;
+	// P19.3.0 added the independent raised-element surface.
 	AuroraSky  lipgloss.Style // sky accent
 	Selection  lipgloss.Style // selected-row surface
+	Element    lipgloss.Style // raised element surface (for example inline code)
 	EnoBody    lipgloss.Style // Eno mascot body tone
 	EnoOutline lipgloss.Style // Eno mascot outline tone
 
@@ -102,6 +108,8 @@ func defaultStyles() Styles {
 	diffRemovedWordC := lipgloss.Color("#B3596B") // rgb(179,89,107)
 
 	return Styles{
+		theme: ThemePolarNight,
+
 		Header: lipgloss.NewStyle().
 			Bold(true).
 			Foreground(claude).
@@ -175,6 +183,8 @@ func defaultStyles() Styles {
 
 		SpinnerShimmer: lipgloss.NewStyle().Foreground(shimmer),
 		SpinnerStalled: lipgloss.NewStyle().Foreground(stalledRed),
+
+		Element: lipgloss.NewStyle().Background(userMsgBg),
 
 		Selected:  lipgloss.NewStyle().Reverse(true),
 		Highlight: lipgloss.NewStyle().Bold(true),

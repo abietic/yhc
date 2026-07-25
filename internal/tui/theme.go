@@ -77,6 +77,7 @@ type colorPalette struct {
 	// assigned explicitly per palette.
 	auroraSky  lipgloss.Color
 	selection  lipgloss.Color
+	element    lipgloss.Color
 	enoBody    lipgloss.Color
 	enoOutline lipgloss.Color
 
@@ -111,6 +112,7 @@ var polarNightPalette = colorPalette{
 
 	auroraSky:  lipgloss.Color("#7CD4F7"),
 	selection:  lipgloss.Color("#24314F"),
+	element:    lipgloss.Color("#1C2740"),
 	enoBody:    lipgloss.Color("#4FE3C1"), // auroraTeal
 	enoOutline: lipgloss.Color("#2FA88D"),
 
@@ -144,6 +146,7 @@ var daybreakPalette = colorPalette{
 
 	auroraSky:  lipgloss.Color("#146B9A"),
 	selection:  lipgloss.Color("#D8D2C2"),
+	element:    lipgloss.Color("#E2DED3"),
 	enoBody:    lipgloss.Color("#087A66"), // auroraTeal
 	enoOutline: lipgloss.Color("#0A6E5C"),
 
@@ -177,6 +180,7 @@ var darkAnsiPalette = colorPalette{
 
 	auroraSky:  lipgloss.Color("12"), // bright blue
 	selection:  lipgloss.Color("8"),  // no user-msg surface in ANSI mode; reuse border
+	element:    lipgloss.Color("8"),  // raised element surface
 	enoBody:    lipgloss.Color("14"), // bright cyan
 	enoOutline: lipgloss.Color("6"),  // cyan
 
@@ -208,6 +212,7 @@ var lightAnsiPalette = colorPalette{
 
 	auroraSky:  lipgloss.Color("4"), // blue
 	selection:  lipgloss.Color("7"), // no user-msg surface in ANSI mode; reuse border
+	element:    lipgloss.Color("7"), // raised element surface
 	enoBody:    lipgloss.Color("6"), // cyan
 	enoOutline: lipgloss.Color("6"), // cyan
 
@@ -240,6 +245,7 @@ var snowyPalette = colorPalette{
 
 	auroraSky:  lipgloss.Color("#0F5E8C"),
 	selection:  lipgloss.Color("#EDEAE0"),
+	element:    lipgloss.Color("#EDEAE0"),
 	enoBody:    lipgloss.Color("#0A6E5C"), // brand teal
 	enoOutline: lipgloss.Color("#07493B"),
 
@@ -272,6 +278,7 @@ var auberginePalette = colorPalette{
 
 	auroraSky:  lipgloss.Color("#9B8EC4"),
 	selection:  lipgloss.Color("#2E1E3E"),
+	element:    lipgloss.Color("#2E1E3E"),
 	enoBody:    lipgloss.Color("#C9A0DC"),
 	enoOutline: lipgloss.Color("#9B7BB8"),
 
@@ -431,6 +438,7 @@ func stylesFromPalette(p colorPalette) Styles {
 
 		AuroraSky:  lipgloss.NewStyle().Foreground(p.auroraSky),
 		Selection:  lipgloss.NewStyle().Background(p.selection),
+		Element:    lipgloss.NewStyle().Background(p.element),
 		EnoBody:    lipgloss.NewStyle().Foreground(p.enoBody),
 		EnoOutline: lipgloss.NewStyle().Foreground(p.enoOutline),
 
@@ -455,5 +463,8 @@ func stylesFromPalette(p colorPalette) Styles {
 
 // StylesForTheme returns a Styles struct for the given theme name.
 func StylesForTheme(name ThemeName) Styles {
-	return stylesFromPalette(getPalette(name))
+	canonical := canonicalThemeName(name)
+	styles := stylesFromPalette(getPalette(canonical))
+	styles.theme = canonical
+	return styles
 }

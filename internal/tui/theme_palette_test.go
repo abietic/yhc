@@ -119,6 +119,9 @@ func TestThemeAliasesPaletteEquivalence(t *testing.T) {
 		if got, want := legacy.Selection.GetBackground(), canonical.Selection.GetBackground(); got != want {
 			t.Errorf("StylesForTheme(%s).Selection background = %v, want %v", pair[0], got, want)
 		}
+		if got, want := legacy.Element.GetBackground(), canonical.Element.GetBackground(); got != want {
+			t.Errorf("StylesForTheme(%s).Element background = %v, want %v", pair[0], got, want)
+		}
 	}
 }
 
@@ -133,6 +136,7 @@ func TestRevontuliExactPalettes(t *testing.T) {
 		warning    lipgloss.Color
 		auroraSky  lipgloss.Color
 		selection  lipgloss.Color
+		element    lipgloss.Color
 		enoBody    lipgloss.Color
 		enoOutline lipgloss.Color
 	}
@@ -140,37 +144,37 @@ func TestRevontuliExactPalettes(t *testing.T) {
 		ThemePolarNight: {
 			brand: "#4FE3C1", permission: "#A78BFA",
 			green: "#8ADE8A", red: "#F27E93", warning: "#F2C66D",
-			auroraSky: "#7CD4F7", selection: "#24314F",
+			auroraSky: "#7CD4F7", selection: "#24314F", element: "#1C2740",
 			enoBody: "#4FE3C1", enoOutline: "#2FA88D",
 		},
 		ThemeDaybreak: {
 			brand: "#087A66", permission: "#6845D4",
 			green: "#237A2F", red: "#B93A5E", warning: "#8A6300",
-			auroraSky: "#146B9A", selection: "#D8D2C2",
+			auroraSky: "#146B9A", selection: "#D8D2C2", element: "#E2DED3",
 			enoBody: "#087A66", enoOutline: "#0A6E5C",
 		},
 		ThemeDarkAnsi: {
 			brand: "14", permission: "13",
 			green: "2", red: "1", warning: "3",
-			auroraSky: "12", selection: "8",
+			auroraSky: "12", selection: "8", element: "8",
 			enoBody: "14", enoOutline: "6",
 		},
 		ThemeLightAnsi: {
 			brand: "6", permission: "5",
 			green: "2", red: "1", warning: "3",
-			auroraSky: "4", selection: "7",
+			auroraSky: "4", selection: "7", element: "7",
 			enoBody: "6", enoOutline: "6",
 		},
 		ThemeSnowy: {
 			brand: "#0A6E5C", permission: "#5F3DC0",
 			green: "#1E6B2C", red: "#A82847", warning: "#7D5E00",
-			auroraSky: "#0F5E8C", selection: "#EDEAE0",
+			auroraSky: "#0F5E8C", selection: "#EDEAE0", element: "#EDEAE0",
 			enoBody: "#0A6E5C", enoOutline: "#07493B",
 		},
 		ThemeAubergine: {
 			brand: "#C9A0DC", permission: "#9B8EC4",
 			green: "#7BC67B", red: "#E06C75", warning: "#D4A76A",
-			auroraSky: "#9B8EC4", selection: "#2E1E3E",
+			auroraSky: "#9B8EC4", selection: "#2E1E3E", element: "#2E1E3E",
 			enoBody: "#C9A0DC", enoOutline: "#9B7BB8",
 		},
 	}
@@ -188,6 +192,7 @@ func TestRevontuliExactPalettes(t *testing.T) {
 			"warning":    {p.warning, w.warning},
 			"auroraSky":  {p.auroraSky, w.auroraSky},
 			"selection":  {p.selection, w.selection},
+			"element":    {p.element, w.element},
 			"enoBody":    {p.enoBody, w.enoBody},
 			"enoOutline": {p.enoOutline, w.enoOutline},
 		}
@@ -207,7 +212,7 @@ func TestCanonicalRevontuliOwnedSurfaces(t *testing.T) {
 		ThemePolarNight: {
 			"border": "#2C3A5E", "hintBorder": "#1E2942",
 			"subtle": "#566180", "inactive": "#8B95AE", "placeholder": "#566180",
-			"userMsgBg": "#151D31", "selection": "#24314F",
+			"userMsgBg": "#151D31", "selection": "#24314F", "element": "#1C2740",
 			"shimmer": "#7CD4F7", "stalled": "#C2455C",
 			"diffAddedBg": "#133127", "diffRemovedBg": "#3A1E2B",
 			"diffAddedDimBg": "#0E251E", "diffRemovedDimBg": "#2C1620",
@@ -216,7 +221,7 @@ func TestCanonicalRevontuliOwnedSurfaces(t *testing.T) {
 		ThemeDaybreak: {
 			"border": "#AAAAAA", "hintBorder": "#CCCCCC",
 			"subtle": "#98A0AF", "inactive": "#5F6879", "placeholder": "#98A0AF",
-			"userMsgBg": "#E9E4D8", "selection": "#D8D2C2",
+			"userMsgBg": "#E9E4D8", "selection": "#D8D2C2", "element": "#E2DED3",
 			"shimmer": "#146B9A", "stalled": "#A82847",
 			"diffAddedBg": "#D9EFDD", "diffRemovedBg": "#F5DDE1",
 			"diffAddedDimBg": "#C9E5CF", "diffRemovedDimBg": "#EDD2D9",
@@ -244,6 +249,9 @@ func TestRevontuliStylesWiring(t *testing.T) {
 		}
 		if got := styles.Selection.GetBackground(); got != lipgloss.TerminalColor(palette.selection) {
 			t.Errorf("%s: Selection background = %v, want %q", name, got, palette.selection)
+		}
+		if got := styles.Element.GetBackground(); got != lipgloss.TerminalColor(palette.element) {
+			t.Errorf("%s: Element background = %v, want %q", name, got, palette.element)
 		}
 		if got := styles.EnoBody.GetForeground(); got != lipgloss.TerminalColor(palette.enoBody) {
 			t.Errorf("%s: EnoBody foreground = %v, want %q", name, got, palette.enoBody)
@@ -308,7 +316,7 @@ func allPaletteColors(p colorPalette) map[string]lipgloss.Color {
 		"placeholder": p.placeholder, "userMsgBg": p.userMsgBg,
 		"shimmer": p.shimmer, "stalled": p.stalled,
 		"clawdBody": p.clawdBody, "clawdBg": p.clawdBg,
-		"auroraSky": p.auroraSky, "selection": p.selection,
+		"auroraSky": p.auroraSky, "selection": p.selection, "element": p.element,
 		"enoBody": p.enoBody, "enoOutline": p.enoOutline,
 		"diffAddedBg": p.diffAddedBg, "diffRemovedBg": p.diffRemovedBg,
 		"diffAddedDimBg": p.diffAddedDimBg, "diffRemovedDimBg": p.diffRemovedDimBg,

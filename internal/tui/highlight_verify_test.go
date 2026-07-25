@@ -11,7 +11,7 @@ func TestStreamingMarkdownCodeBlockHighlightWithLanguage(t *testing.T) {
 	content := "Here is some Go code:\n\n```go\npackage main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello world\")\n}\n```\n\nDone."
 
 	sm := &StreamingMarkdown{}
-	result := sm.Render(content, 80)
+	result := sm.Render(content, 80, ThemePolarNight)
 
 	// In terminal256, #00AAFF (keyword blue) maps to color 39
 	hasKeywordColor := strings.Contains(result, "\x1b[38;5;39m")
@@ -37,7 +37,7 @@ func TestStreamingMarkdownCodeBlockNoLanguagePlain(t *testing.T) {
 	content := "Plain code:\n\n```\nvar x = function() {\n  return 42;\n}\n```\n"
 
 	sm := &StreamingMarkdown{}
-	result := sm.Render(content, 80)
+	result := sm.Render(content, 80, ThemePolarNight)
 
 	// Should NOT have keyword color (39 = #00AAFF) that chroma would produce
 	// if auto-detection were active.
@@ -69,7 +69,7 @@ func TestStreamingMarkdownCodeBlockStreamingHighlight(t *testing.T) {
 	// Stream character by character (worst case)
 	var result string
 	for i := 1; i <= len(content); i++ {
-		result = sm.Render(content[:i], 80)
+		result = sm.Render(content[:i], 80, ThemePolarNight)
 	}
 
 	// After streaming completes, the final render should have syntax highlighting
@@ -96,10 +96,10 @@ func TestStreamingMarkdownCodeBlockTildeFence(t *testing.T) {
 	contentNoLang := "~~~\nfunc main() {}\n~~~\n"
 
 	sm1 := &StreamingMarkdown{}
-	result1 := sm1.Render(contentWithLang, 80)
+	result1 := sm1.Render(contentWithLang, 80, ThemePolarNight)
 
 	sm2 := &StreamingMarkdown{}
-	result2 := sm2.Render(contentNoLang, 80)
+	result2 := sm2.Render(contentNoLang, 80, ThemePolarNight)
 
 	// With language: should have keyword color
 	if !strings.Contains(result1, "\x1b[38;5;39m") {

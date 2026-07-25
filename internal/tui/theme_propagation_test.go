@@ -40,6 +40,7 @@ func assertSameThemeColors(t *testing.T, component string, got, want Styles) {
 		{"ClawdFill", got.ClawdFill.GetBackground(), want.ClawdFill.GetBackground()},
 		{"SpinnerShimmer", got.SpinnerShimmer.GetForeground(), want.SpinnerShimmer.GetForeground()},
 		{"SpinnerStalled", got.SpinnerStalled.GetForeground(), want.SpinnerStalled.GetForeground()},
+		{"Element", got.Element.GetBackground(), want.Element.GetBackground()},
 		{"DiffAdded", got.DiffAdded.GetBackground(), want.DiffAdded.GetBackground()},
 		{"DiffRemoved", got.DiffRemoved.GetBackground(), want.DiffRemoved.GetBackground()},
 	}

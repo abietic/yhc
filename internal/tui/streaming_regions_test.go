@@ -10,7 +10,7 @@ func TestStreamingMarkdownCommitsCompleteBlocksAndKeepsMutableTail(t *testing.T)
 
 	source := "# Title\n\nParagraph one.\n\n- first\n- second\n\n"
 	stream := &StreamingMarkdown{}
-	stream.Render(source, 72)
+	stream.Render(source, 72, ThemePolarNight)
 
 	wantStable := "# Title\n\nParagraph one.\n\n"
 	if stream.stablePrefix != wantStable {
@@ -24,7 +24,7 @@ func TestStreamingMarkdownCommitsCompleteBlocksAndKeepsMutableTail(t *testing.T)
 	}
 
 	source += "After list"
-	stream.Render(source, 72)
+	stream.Render(source, 72, ThemePolarNight)
 	if !strings.Contains(stream.stablePrefix, "- second\n\n") {
 		t.Fatalf("closed list was not promoted: %q", stream.stablePrefix)
 	}
@@ -39,14 +39,14 @@ func TestStreamingMarkdownHoldsTableUntilFollowingBlock(t *testing.T) {
 	prefix := "Before table.\n\n"
 	table := "| Name | State |\n| --- | --- |\n| alpha | ready |\n"
 	stream := &StreamingMarkdown{}
-	stream.Render(prefix+table+"\n", 72)
+	stream.Render(prefix+table+"\n", 72, ThemePolarNight)
 
 	if stream.stablePrefix != prefix {
 		t.Fatalf("active table leaked into stable region: %q", stream.stablePrefix)
 	}
 
 	source := prefix + table + "\nAfter table"
-	stream.Render(source, 72)
+	stream.Render(source, 72, ThemePolarNight)
 	if !strings.Contains(stream.stablePrefix, "| alpha | ready |\n\n") {
 		t.Fatalf("closed table was not promoted: %q", stream.stablePrefix)
 	}
@@ -61,13 +61,13 @@ func TestStreamingMarkdownHoldsFenceUntilFollowingBlock(t *testing.T) {
 	prefix := "Before code.\n\n"
 	fence := "```go\nfmt.Println(\"ok\")\n```\n"
 	stream := &StreamingMarkdown{}
-	stream.Render(prefix+fence+"\n", 72)
+	stream.Render(prefix+fence+"\n", 72, ThemePolarNight)
 	if stream.stablePrefix != prefix {
 		t.Fatalf("active fence leaked into stable region: %q", stream.stablePrefix)
 	}
 
 	source := prefix + fence + "\nAfter code"
-	stream.Render(source, 72)
+	stream.Render(source, 72, ThemePolarNight)
 	if !strings.Contains(stream.stablePrefix, "```\n\n") {
 		t.Fatalf("closed fence was not promoted: %q", stream.stablePrefix)
 	}
@@ -81,9 +81,9 @@ func TestStreamingMarkdownWidthChangeRerendersFromSource(t *testing.T) {
 
 	source := "# Width\n\nThis paragraph is deliberately long enough to wrap at the narrow width.\n\nMutable tail"
 	stream := &StreamingMarkdown{}
-	wide := stream.Render(source, 72)
-	narrow := stream.Render(source, 24)
-	freshNarrow := (&StreamingMarkdown{}).Render(source, 24)
+	wide := stream.Render(source, 72, ThemePolarNight)
+	narrow := stream.Render(source, 24, ThemePolarNight)
+	freshNarrow := (&StreamingMarkdown{}).Render(source, 24, ThemePolarNight)
 
 	if wide == narrow {
 		t.Fatal("width change did not alter rendered output")
@@ -101,14 +101,14 @@ func TestStreamingMarkdownFinalizeUsesCanonicalSourceRender(t *testing.T) {
 
 	source := "# Final\n\n- one\n- two\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n"
 	stream := &StreamingMarkdown{}
-	stream.Render(source, 60)
+	stream.Render(source, 60, ThemePolarNight)
 	if stream.stablePrefix == "" {
 		t.Fatal("test requires a populated streaming prefix")
 	}
 
 	stream.Finalize(source)
-	got := stream.Render(source, 60)
-	want := (&StreamingMarkdown{}).Render(source, 60)
+	got := stream.Render(source, 60, ThemePolarNight)
+	want := (&StreamingMarkdown{}).Render(source, 60, ThemePolarNight)
 	if got != want {
 		t.Fatal("finalized render does not match one canonical source render")
 	}
@@ -119,8 +119,8 @@ func TestStreamingMarkdownFinalizeUsesCanonicalSourceRender(t *testing.T) {
 		t.Fatal("stream was not marked finalized")
 	}
 
-	resized := stream.Render(source, 28)
-	freshResized := (&StreamingMarkdown{}).Render(source, 28)
+	resized := stream.Render(source, 28, ThemePolarNight)
+	freshResized := (&StreamingMarkdown{}).Render(source, 28, ThemePolarNight)
 	if resized != freshResized {
 		t.Fatal("finalized resize did not rerender canonical source")
 	}
@@ -131,14 +131,14 @@ func TestStreamingMarkdownReferenceLinksRemainOneRegion(t *testing.T) {
 
 	referenceSource := "[documentation][docs]\n\nMutable tail\n\n[docs]: https://example.com"
 	referenceStream := &StreamingMarkdown{}
-	referenceStream.Render(referenceSource, 72)
+	referenceStream.Render(referenceSource, 72, ThemePolarNight)
 	if referenceStream.stablePrefix != "" {
 		t.Fatalf("global reference link crossed a render region: %q", referenceStream.stablePrefix)
 	}
 
 	inlineSource := "[documentation](https://example.com)\n\nMutable tail"
 	inlineStream := &StreamingMarkdown{}
-	inlineStream.Render(inlineSource, 72)
+	inlineStream.Render(inlineSource, 72, ThemePolarNight)
 	if inlineStream.stablePrefix != "[documentation](https://example.com)\n\n" {
 		t.Fatalf("inline link should permit a stable block, got %q", inlineStream.stablePrefix)
 	}
@@ -148,16 +148,16 @@ func TestStreamingMarkdownSourceReplacementResetsRegions(t *testing.T) {
 	t.Parallel()
 
 	stream := &StreamingMarkdown{}
-	stream.Render("# First\n\nMutable", 72)
-	stream.Render("# Second\n\nReplacement", 72)
+	stream.Render("# First\n\nMutable", 72, ThemePolarNight)
+	stream.Render("# Second\n\nReplacement", 72, ThemePolarNight)
 	if stream.stablePrefix != "# Second\n\n" {
 		t.Fatalf("replacement retained old stable source: %q", stream.stablePrefix)
 	}
 
 	source := "# Final\n\nDone"
 	stream.Finalize(source)
-	stream.Render(source, 72)
-	stream.Render(source+"\n\nNew stream", 72)
+	stream.Render(source, 72, ThemePolarNight)
+	stream.Render(source+"\n\nNew stream", 72, ThemePolarNight)
 	if stream.finalized {
 		t.Fatal("append after finalization did not start a new streaming lifecycle")
 	}

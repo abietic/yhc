@@ -33,7 +33,7 @@ func TestStreamingMarkdownCurrentOutputGolden(t *testing.T) {
 	for _, chunk := range chunks {
 		source.WriteString(chunk.delta)
 		golden.WriteString("== " + chunk.name + " ==\n")
-		golden.WriteString(normalizeStreamingGolden(stream.Render(source.String(), 52)))
+		golden.WriteString(normalizeStreamingGolden(stream.Render(source.String(), 52, ThemePolarNight)))
 		golden.WriteString("\n")
 	}
 

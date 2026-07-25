@@ -315,7 +315,7 @@ func (m *StreamingMessage) RenderLines(width int, styles Styles) []string {
 	}
 
 	// Use the streaming markdown renderer for efficient prefix-cached rendering
-	rendered := m.streamingMd.Render(renderContent, contentWidth)
+	rendered := m.streamingMd.Render(renderContent, contentWidth, styles.theme)
 
 	// Split into lines and format with prefix
 	renderedLines := strings.Split(rendered, "\n")
