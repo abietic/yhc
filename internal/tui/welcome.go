@@ -15,6 +15,7 @@ import (
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine/services"
+	"github.com/abietic/yhc/internal/tui/terminalcap"
 )
 
 var welcomeGreetings = []string{
@@ -245,7 +246,10 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 		width = 80
 	}
 
-	title := a.styles.Header.Render("Eino Agent") + a.styles.Dim.Render(" v"+getVersion())
+	title := renderWelcomeWordmark(
+		a.styles,
+		a.terminalCaps.Color == terminalcap.ColorTrueColor,
+	) + a.styles.Dim.Render(" v"+getVersion())
 	details := a.styles.Dim.Render(truncateDisplay(a.welcomeModel()+" · "+a.welcomeMode(), max(10, width-4)))
 	dimensions := a.styles.Dim.Render(fmt.Sprintf("%dx%d", a.width, a.height))
 	dimWidth := lipgloss.Width(dimensions)
@@ -318,6 +322,46 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 		lines = lines[:maxLines]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// renderWelcomeWordmark renders the static Revontuli identity from the
+// App-owned style snapshot. Truecolor terminals receive the horizontal
+// brand → sky → permission gradient; reduced-color terminals retain the
+// established flat Header style and its padding.
+func renderWelcomeWordmark(styles Styles, truecolor bool) string {
+	const text = "Eino Agent"
+	if !truecolor {
+		return styles.Header.Render(text)
+	}
+	brandRGB, brandOK := truecolorRGB(styleForegroundString(styles.Header))
+	skyRGB, skyOK := truecolorRGB(styleForegroundString(styles.AuroraSky))
+	violetRGB, violetOK := truecolorRGB(styleForegroundString(styles.DialogTitle))
+	if !brandOK || !skyOK || !violetOK {
+		return styles.Header.Render(text)
+	}
+
+	runes := []rune(text)
+	if len(runes) == 0 {
+		return ""
+	}
+	var wordmark strings.Builder
+	for index, character := range runes {
+		phase := float64(index) / float64(max(1, len(runes)-1))
+		var color [3]uint8
+		if phase < 0.5 {
+			color = interpolateRGB(brandRGB, skyRGB, phase*2)
+		} else {
+			color = interpolateRGB(skyRGB, violetRGB, (phase-0.5)*2)
+		}
+		style := styles.Header.Foreground(lipgloss.Color(
+			fmt.Sprintf("#%02X%02X%02X", color[0], color[1], color[2]),
+		))
+		if index > 0 {
+			style = style.PaddingLeft(0)
+		}
+		wordmark.WriteString(style.Render(string(character)))
+	}
+	return wordmark.String()
 }
 
 func (a *App) cwdShort() string {
