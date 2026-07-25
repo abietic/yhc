@@ -21,6 +21,44 @@ func TestWidthProfile(t *testing.T) {
 	}
 }
 
+func TestTerminalLayoutSafetyWidthPreservesConservativeNonTableContract(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  int
+	}{
+		{name: "plain ASCII", input: "hello", want: 5},
+		{name: "ANSI", input: "\x1b[31mA\x1b[0m", want: 1},
+		{name: "bare tag emoji", input: "🏷", want: 2},
+		{name: "tag with VS16", input: "🏷️", want: 2},
+		{name: "warning bare", input: "⚠", want: 2},
+		{name: "checkmark", input: "✅", want: 2},
+		{name: "lone regional indicator", input: "🇺", want: 2},
+		{name: "flag", input: "🇺🇸", want: 2},
+		{name: "mixed", input: "hi🏷ok", want: 6},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := terminalLayoutSafetyWidth(test.input); got != test.want {
+				t.Fatalf(
+					"terminalLayoutSafetyWidth(%q) = %d, want %d",
+					test.input,
+					got,
+					test.want,
+				)
+			}
+		})
+	}
+
+	if got := defaultWidthProfile().width("🇺"); got != 1 {
+		t.Fatalf(
+			"default table WidthProfile lone regional indicator = %d, want 1",
+			got,
+		)
+	}
+}
+
 func TestWidthProfileMatchesIndependentG9Oracle(t *testing.T) {
 	profile := defaultWidthProfile()
 	oracle := newG9EvidenceWidthProfile()

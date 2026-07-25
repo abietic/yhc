@@ -1132,7 +1132,7 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 		lines = strings.Split(rendered, "\n")
 		// Truncate lines that overflow due to emoji/wide-char width issues.
 		for i, line := range lines {
-			if emojiAwareWidth(line) > width {
+			if terminalLayoutSafetyWidth(line) > width {
 				lines[i] = ansi.Truncate(line, width, "")
 			}
 		}
@@ -1515,7 +1515,7 @@ func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
 	result := make([]string, 0, len(renderedLines))
 	for i, line := range renderedLines {
 		// Truncate lines that overflow due to emoji/wide-char width miscalculation
-		if emojiAwareWidth(line) > contentWidth {
+		if terminalLayoutSafetyWidth(line) > contentWidth {
 			line = ansi.Truncate(line, contentWidth, "")
 		}
 		if i == 0 {

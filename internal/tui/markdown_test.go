@@ -156,8 +156,8 @@ func BenchmarkStreamingMarkdownStreaming(b *testing.B) {
 }
 
 func TestCompletedSemanticTableAlignmentWithEmoji(t *testing.T) {
-	// Table with flag emojis — glamour's go-runewidth underestimates their width,
-	// causing row widths to exceed separator widths.
+	// Flag emoji originally exposed the split between Glamour measurement and
+	// terminal cells; semantic layout must now keep one WidthProfile owner.
 	content := "| Country | Flag |\n|---------|------|\n| US | 🇺🇸 |\n| JP | 🇯🇵 |\n| Plain | text |\n"
 
 	sm := &StreamingMarkdown{}
@@ -168,8 +168,8 @@ func TestCompletedSemanticTableAlignmentWithEmoji(t *testing.T) {
 }
 
 func TestCompletedSemanticTableAlignmentWithZWJ(t *testing.T) {
-	// Table with ZWJ sequences — glamour overestimates their width,
-	// causing row widths to be narrower than separator.
+	// ZWJ sequences originally exposed rune-by-rune overestimation; semantic
+	// layout must preserve each grapheme while keeping equal borders.
 	content := "| Name | Icon | Desc |\n|------|------|------|\n| Family | 👨‍👩‍👧‍👦 | ZWJ |\n| Coder | 👩‍💻 | prof |\n| Plain | X | text |\n"
 
 	sm := &StreamingMarkdown{}
@@ -180,97 +180,15 @@ func TestCompletedSemanticTableAlignmentWithZWJ(t *testing.T) {
 }
 
 func TestCompletedSemanticTableAlignmentBareEmoji(t *testing.T) {
-	// Table with bare emojis (no VS16) where xansi reports width=1 but
-	// terminals render as 2. emojiAwareWidth should catch these.
+	// The semantic renderer and WidthProfile own bare-emoji geometry without
+	// a post-render Glamour repair pass.
 	content := "| Task | Status |\n|------|--------|\n| Build | 🏷 |\n| Test | ✅ |\n| Plain | ok |\n"
 
 	sm := &StreamingMarkdown{}
 	sm.Finalize(content)
 	result := sm.Render(content, 60, ThemePolarNight)
 
-	// Use emojiAwareWidth for verification (same as the fix uses)
-	lines := strings.Split(result, "\n")
-	var tableLines []string
-	for _, line := range lines {
-		if strings.Contains(line, "│") || strings.Contains(line, "┼") {
-			tableLines = append(tableLines, line)
-		}
-	}
-
-	if len(tableLines) < 3 {
-		t.Fatalf("expected at least 3 table lines, got %d", len(tableLines))
-	}
-
-	// Find separator width
-	var refWidth int
-	for _, line := range tableLines {
-		if strings.ContainsAny(line, "─━┼") {
-			refWidth = emojiAwareWidth(line)
-			break
-		}
-	}
-
-	// All data rows should be <= separator width after fix
-	// (they may be trimmed to be narrower, but never wider)
-	for i, line := range tableLines {
-		w := emojiAwareWidth(line)
-		if w > refWidth {
-			t.Errorf("table line %d emojiAwareWidth=%d > ref=%d\n  line: %q", i, w, refWidth, xansi.Strip(line))
-		}
-	}
-}
-
-func TestFixTableAlignmentLegacyGlamourRepairRemainsCharacterizedUntilG9E(t *testing.T) {
-	profile := defaultWidthProfile()
-	rendered := strings.Join([]string{
-		"│ 🏷  │ x │",
-		"├────┼───┤",
-		"│ ok │ y │",
-	}, "\n")
-	before := strings.Split(rendered, "\n")
-	referenceWidth := profile.width(before[1])
-	if profile.width(before[0]) == referenceWidth {
-		t.Fatal("fixture must reproduce a pre-repair width mismatch")
-	}
-
-	fixed := strings.Split(fixTableAlignment(rendered), "\n")
-	for index, line := range fixed {
-		if strings.ContainsAny(line, "│┼") && profile.width(line) != referenceWidth {
-			t.Fatalf(
-				"legacy repair line %d width=%d want=%d: %q",
-				index,
-				profile.width(line),
-				referenceWidth,
-				line,
-			)
-		}
-	}
-}
-
-func TestEmojiAwareWidth(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  int
-	}{
-		{"plain ASCII", "hello", 5},
-		{"bare tag emoji", "🏷", 2}, // U+1F3F7, xansi=1, should be 2
-		{"tag with VS16", "🏷️", 2}, // with VS16, already 2
-		{"checkmark", "✅", 2},      // U+2705, already 2
-		{"clock", "⏰", 2},          // U+23F0, xansi=2
-		{"hourglass", "⏳", 2},      // U+23F3, xansi=2
-		{"warning bare", "⚠", 2},   // U+26A0 in misc symbols range
-		{"cross mark", "❌", 2},     // U+274C in dingbats range
-		{"flag", "🇺🇸", 2},          // flag emoji
-		{"mixed", "hi🏷ok", 6},      // h(1)+i(1)+🏷(2)+o(1)+k(1) = 6
-	}
-
-	for _, tt := range tests {
-		got := emojiAwareWidth(tt.input)
-		if got != tt.want {
-			t.Errorf("emojiAwareWidth(%q) [%s] = %d, want %d", tt.input, tt.name, got, tt.want)
-		}
-	}
+	assertTableAlignment(t, result)
 }
 
 func assertTableAlignment(t *testing.T, result string) {
@@ -289,11 +207,13 @@ func assertTableAlignment(t *testing.T, result string) {
 		t.Fatalf("expected at least 3 table lines, got %d\nfull output:\n%s", len(tableLines), result)
 	}
 
-	// All table lines should have the same display width
+	// All table lines must agree under the exact WidthProfile used by semantic
+	// table allocation and padding.
+	profile := defaultWidthProfile()
 	var refWidth int
 	for _, line := range tableLines {
 		if strings.ContainsAny(line, "─━┼") {
-			refWidth = xansi.StringWidth(line)
+			refWidth = profile.width(line)
 			break
 		}
 	}
@@ -303,7 +223,7 @@ func assertTableAlignment(t *testing.T, result string) {
 	}
 
 	for i, line := range tableLines {
-		w := xansi.StringWidth(line)
+		w := profile.width(line)
 		if w != refWidth {
 			t.Errorf("table line %d width=%d, want %d\n  line: %q", i, w, refWidth, xansi.Strip(line))
 		}

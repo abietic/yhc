@@ -5,6 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/clipperhouse/displaywidth"
 )
 
@@ -24,6 +25,48 @@ func defaultWidthProfile() widthProfile {
 			EastAsianWidth:   false,
 			ControlSequences: true,
 		},
+	}
+}
+
+// terminalLayoutSafetyWidth is a conservative overflow guard for non-table
+// terminal chrome such as chat lines and the status bar. It deliberately keeps
+// the historical assumption that broad emoji ranges occupy two cells even
+// without an emoji variation selector. Markdown table geometry must use
+// widthProfile directly instead of this terminal-variability boundary.
+func terminalLayoutSafetyWidth(s string) int {
+	stripped := xansi.Strip(s)
+	width := 0
+	for len(stripped) > 0 {
+		cluster, clusterWidth := xansi.FirstGraphemeCluster(
+			stripped,
+			xansi.GraphemeWidth,
+		)
+		if clusterWidth < 2 {
+			r, _ := utf8.DecodeRuneInString(cluster)
+			if isTerminalLayoutSafetyWideRune(r) {
+				clusterWidth = 2
+			}
+		}
+		width += clusterWidth
+		stripped = stripped[len(cluster):]
+	}
+	return width
+}
+
+func isTerminalLayoutSafetyWideRune(r rune) bool {
+	switch {
+	case r >= 0x1F000 && r <= 0x1FFFF:
+		return true
+	case r >= 0x2600 && r <= 0x26FF:
+		return true
+	case r >= 0x2700 && r <= 0x27BF:
+		return true
+	case r >= 0x2300 && r <= 0x23FF:
+		return true
+	case r >= 0x1F1E0 && r <= 0x1F1FF:
+		return true
+	default:
+		return false
 	}
 }
 

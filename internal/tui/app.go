@@ -3120,11 +3120,11 @@ func alignStatusLine(left, right string, width int) string {
 	if right == "" {
 		return truncateStatusSegment(left, width)
 	}
-	// Use emojiAwareWidth so the conservative terminal width of emoji-range
+	// Use terminalLayoutSafetyWidth so the conservative terminal width of emoji-range
 	// glyphs (e.g. the brand star icon) is accounted for and the rendered
 	// line never exceeds the layout width.
-	leftWidth := emojiAwareWidth(left)
-	rightWidth := emojiAwareWidth(right)
+	leftWidth := terminalLayoutSafetyWidth(left)
+	rightWidth := terminalLayoutSafetyWidth(right)
 	gap := width - leftWidth - rightWidth
 	if gap < 1 {
 		return truncateStatusSegment(left, width)
@@ -3138,7 +3138,7 @@ func truncateStatusSegment(value string, width int) string {
 	}
 	for candidateWidth := min(width, lipgloss.Width(value)); candidateWidth >= 0; candidateWidth-- {
 		candidate := truncateDisplay(value, candidateWidth)
-		if emojiAwareWidth(candidate) <= width {
+		if terminalLayoutSafetyWidth(candidate) <= width {
 			return candidate
 		}
 	}

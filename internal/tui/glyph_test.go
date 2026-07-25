@@ -115,7 +115,7 @@ func TestGlyphModelStatusUsesFilledStarBrandIcon(t *testing.T) {
 		t.Fatalf("model status still uses hexagon U+2B21: %q", plain)
 	}
 	for i, line := range strings.Split(rendered, "\n") {
-		if got := emojiAwareWidth(line); got > app.layout.width {
+		if got := terminalLayoutSafetyWidth(line); got > app.layout.width {
 			t.Fatalf("status line %d width = %d, exceeds layout width %d", i, got, app.layout.width)
 		}
 	}
@@ -124,8 +124,12 @@ func TestGlyphModelStatusUsesFilledStarBrandIcon(t *testing.T) {
 func TestAlignStatusLineConservativeFallbackDoesNotOverflow(t *testing.T) {
 	left := "⏸ plan · main"
 	width := lipgloss.Width(left)
-	if emojiAwareWidth(left) <= width {
-		t.Fatalf("test precondition: emoji-aware width %d must exceed lipgloss width %d", emojiAwareWidth(left), width)
+	if terminalLayoutSafetyWidth(left) <= width {
+		t.Fatalf(
+			"test precondition: safety width %d must exceed lipgloss width %d",
+			terminalLayoutSafetyWidth(left),
+			width,
+		)
 	}
 
 	for _, tc := range []struct {
@@ -137,7 +141,7 @@ func TestAlignStatusLineConservativeFallbackDoesNotOverflow(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rendered := alignStatusLine(left, tc.right, width)
-			if got := emojiAwareWidth(rendered); got > width {
+			if got := terminalLayoutSafetyWidth(rendered); got > width {
 				t.Fatalf("status fallback width = %d, want <= %d: %q", got, width, rendered)
 			}
 		})
