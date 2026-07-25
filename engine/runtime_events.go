@@ -209,6 +209,15 @@ func (e *QueryEngine) RuntimeSnapshot() RuntimeSnapshot {
 	return e.runtimeState.Snapshot(threadID)
 }
 
+// RuntimeThreadTiming returns one thread's engine-owned cumulative active
+// execution time across turns.
+func (e *QueryEngine) RuntimeThreadTiming(threadID string) (RuntimeThreadTimingSnapshot, bool) {
+	if e == nil || e.runtimeState == nil {
+		return RuntimeThreadTimingSnapshot{}, false
+	}
+	return e.runtimeState.ThreadTimingSnapshot(threadID)
+}
+
 // RuntimeStateError reports the first internal reducer rejection, if any.
 // Engine-generated event streams should always return nil.
 func (e *QueryEngine) RuntimeStateError() error {

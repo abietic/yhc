@@ -295,6 +295,111 @@ func TestP200IdlePlanAbandonRestoresExactReturnMode(t *testing.T) {
 	}
 }
 
+func TestP200UserConfirmedBypassCanLeaveIdlePlan(t *testing.T) {
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:      "confirmed-bypass",
+		CWD:            t.TempDir(),
+		PermissionMode: permission.ModeDefault,
+	})
+	t.Cleanup(eng.Close)
+
+	if err := eng.SetPermissionMode(permission.ModePlan); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SetPermissionModeConfirmed(
+		permission.ModeBypassPermissions,
+		false,
+	); err == nil || !strings.Contains(err.Error(), "explicit risk confirmation") {
+		t.Fatalf("unconfirmed bypass error = %v", err)
+	}
+	if state := eng.PlanState(); state.Phase != PlanPhaseActive ||
+		eng.PermissionMode() != permission.ModePlan {
+		t.Fatalf("unconfirmed bypass mutated state=%#v mode=%q", state, eng.PermissionMode())
+	}
+
+	if err := eng.SetPermissionModeConfirmed(
+		permission.ModeBypassPermissions,
+		true,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if state := eng.PlanState(); state.Phase != PlanPhaseInactive ||
+		state.ReturnMode != permission.ModeDefault ||
+		eng.PermissionMode() != permission.ModeBypassPermissions {
+		t.Fatalf("confirmed bypass state=%#v mode=%q", state, eng.PermissionMode())
+	}
+}
+
+func TestP200UserConfirmedTransitionCannotTargetAnotherMode(t *testing.T) {
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:      "confirmed-target",
+		CWD:            t.TempDir(),
+		PermissionMode: permission.ModePlan,
+	})
+	t.Cleanup(eng.Close)
+
+	_, changed, err := eng.applyPlanTransition(planTransitionRequest{
+		Source:    planTransitionUserConfirmed,
+		RequestID: "confirmed-target-request",
+		Mode:      permission.ModeDefault,
+	})
+	if err == nil || !strings.Contains(err.Error(), "cannot target") {
+		t.Fatalf("user-confirmed non-bypass error = %v", err)
+	}
+	if changed || eng.PermissionMode() != permission.ModePlan ||
+		eng.PlanState().Phase != PlanPhaseActive {
+		t.Fatalf("rejected target mutated mode=%q state=%#v", eng.PermissionMode(), eng.PlanState())
+	}
+}
+
+func TestP200UserConfirmedBypassStillLosesOwnedPlanBoundaries(t *testing.T) {
+	t.Run("active turn", func(t *testing.T) {
+		eng := NewQueryEngine(QueryEngineConfig{
+			SessionID:      "confirmed-active",
+			CWD:            t.TempDir(),
+			PermissionMode: permission.ModePlan,
+		})
+		t.Cleanup(eng.Close)
+		if _, err := eng.beginPlanTurn("active-turn"); err != nil {
+			t.Fatal(err)
+		}
+		defer eng.endPlanTurn("active-turn")
+
+		err := eng.SetPermissionModeConfirmed(
+			permission.ModeBypassPermissions,
+			true,
+		)
+		if !errors.Is(err, ErrPlanTransitionInFlight) {
+			t.Fatalf("active turn confirmed bypass error = %v", err)
+		}
+	})
+
+	t.Run("awaiting approval", func(t *testing.T) {
+		p200PreparePlan(t, "confirmed-approval", "", "# Plan")
+		eng := NewQueryEngine(QueryEngineConfig{
+			SessionID:      "confirmed-approval",
+			CWD:            t.TempDir(),
+			PermissionMode: permission.ModePlan,
+		})
+		t.Cleanup(eng.Close)
+		if _, err := eng.beginPlanTurn("approval-turn"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := eng.beginPlanApproval("approval-request", nil); err != nil {
+			t.Fatal(err)
+		}
+		eng.endPlanTurn("approval-turn")
+
+		err := eng.SetPermissionModeConfirmed(
+			permission.ModeBypassPermissions,
+			true,
+		)
+		if !errors.Is(err, ErrPlanTransitionInFlight) {
+			t.Fatalf("awaiting approval confirmed bypass error = %v", err)
+		}
+	})
+}
+
 func TestP200ExternalModeChangeCannotBypassActiveOrAwaitingBoundary(t *testing.T) {
 	path := p200PreparePlan(t, "boundary-session", "", "# Plan")
 	eng := NewQueryEngine(QueryEngineConfig{

@@ -376,6 +376,9 @@ func (a *App) acceptAutocomplete(msg tea.KeyMsg) tea.Cmd {
 }
 
 func (a *App) autocompleteOwnsKey(msg tea.KeyMsg) bool {
+	if a.suppressingHistoryHints() {
+		return false
+	}
 	mentionActive := len(a.mentionHints) > 0
 	commandActive := a.inputMode == InputCommand && (len(a.commandHints) > 0 || len(a.fileHints) > 0)
 	if !mentionActive && !commandActive {

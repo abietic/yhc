@@ -92,15 +92,38 @@ func TestCommandModeShowsHintsInEditor(t *testing.T) {
 
 func TestTogglePlanModeUpdatesEngine(t *testing.T) {
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{CWD: t.TempDir()})
+	t.Cleanup(eng.Close)
 	app := New(Config{Engine: eng, Model: "test-model"})
 	app.state = StateChat
 	app.togglePlanMode() // default → plan
 	if app.permMode != permission.ModePlan || eng.PermissionMode() != permission.ModePlan {
 		t.Fatalf("expected plan mode on, app=%v engine=%q", app.permMode, eng.PermissionMode())
 	}
-	app.togglePlanMode() // idle Plan abandon → previous default mode
-	if app.permMode != permission.ModeDefault || eng.PermissionMode() != permission.ModeDefault {
-		t.Fatalf("expected default mode, app=%v engine=%q", app.permMode, eng.PermissionMode())
+	app.togglePlanMode() // plan → confirmation, Plan remains active
+	if !app.hasDialog(StateBypassConfirm) ||
+		app.permissionMode() != permission.ModePlan ||
+		eng.PermissionMode() != permission.ModePlan {
+		t.Fatalf("expected Plan-preserving bypass confirmation, dialogs=%v app=%v engine=%q", app.dialogs, app.permissionMode(), eng.PermissionMode())
+	}
+	app.handleBypassConfirmKey(tea.KeyMsg{Type: tea.KeyEsc})
+	if app.hasDialog(StateBypassConfirm) ||
+		app.permissionMode() != permission.ModePlan ||
+		eng.PermissionMode() != permission.ModePlan {
+		t.Fatalf("cancel changed Plan mode, dialogs=%v app=%v engine=%q", app.dialogs, app.permissionMode(), eng.PermissionMode())
+	}
+
+	app.togglePlanMode()
+	app.bypassConfirmIdx = 1
+	app.resolveBypassConfirm()
+	if app.permissionMode() != permission.ModeBypassPermissions ||
+		eng.PermissionMode() != permission.ModeBypassPermissions ||
+		eng.PlanState().Phase != engine.PlanPhaseInactive {
+		t.Fatalf("confirmed bypass did not leave Plan, app=%v engine=%q state=%#v", app.permissionMode(), eng.PermissionMode(), eng.PlanState())
+	}
+	app.togglePlanMode() // bypassPermissions → default
+	if app.permissionMode() != permission.ModeDefault ||
+		eng.PermissionMode() != permission.ModeDefault {
+		t.Fatalf("expected default mode, app=%v engine=%q", app.permissionMode(), eng.PermissionMode())
 	}
 }
 

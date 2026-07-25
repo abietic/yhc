@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
@@ -208,7 +209,10 @@ func (d *QuestionDialog) handleOtherInput(msg tea.KeyMsg) (bool, tea.Cmd) {
 		d.inOther = false
 	case key.Matches(msg, key.NewBinding(key.WithKeys("backspace"))):
 		if len(d.otherText) > 0 {
-			d.otherText = d.otherText[:len(d.otherText)-1]
+			_, size := utf8.DecodeLastRuneInString(d.otherText)
+			if size > 0 {
+				d.otherText = d.otherText[:len(d.otherText)-size]
+			}
 		}
 	default:
 		if msg.Type == tea.KeyRunes {
@@ -279,17 +283,20 @@ func (d *QuestionDialog) Overlay(base string, width, height int) string {
 	d.width = width
 	d.height = height
 
+	if width <= 0 || height <= 0 {
+		return ""
+	}
 	if len(d.questions) == 0 {
 		return base
 	}
 
 	dim := d.styles.DialogHelp
-	contentWidth := width - 4
+	contentWidth := max(1, width-4)
 
 	var lines []string
 
 	// Top separator
-	lines = append(lines, dim.Render(strings.Repeat("─", width)))
+	lines = append(lines, dim.Render(strings.Repeat("─", max(0, width))))
 
 	// Tab bar
 	lines = append(lines, d.renderTabBar())
@@ -303,7 +310,7 @@ func (d *QuestionDialog) Overlay(base string, width, height int) string {
 	}
 
 	// Bottom separator + footer
-	lines = append(lines, dim.Render(strings.Repeat("─", width)))
+	lines = append(lines, dim.Render(strings.Repeat("─", max(0, width))))
 	if d.view == viewQuestion && d.currentIdx < len(d.questions) {
 		footer := "Enter to select · Tab/Arrow keys to navigate · Esc to cancel"
 		lines = append(lines, " "+dim.Render(footer))
@@ -364,7 +371,7 @@ func (d *QuestionDialog) renderQuestionView(width int) []string {
 	var lines []string
 
 	// Question text
-	qLines := strings.Split(wrapText(q.Question, width-4), "\n")
+	qLines := strings.Split(wrapText(q.Question, max(1, width-4)), "\n")
 	for _, l := range qLines {
 		lines = append(lines, " "+bold.Render(l))
 	}
@@ -407,7 +414,7 @@ func (d *QuestionDialog) renderQuestionView(width int) []string {
 	}
 
 	// "Chat about this" option (below separator)
-	lines = append(lines, dim.Render(" "+strings.Repeat("─", width-2)))
+	lines = append(lines, dim.Render(" "+strings.Repeat("─", max(0, width-2))))
 	chatIdx := otherIdx + 1
 	chatPrefix := "  "
 	chatLabel := fmt.Sprintf("%d. Chat about this", otherIdx+2)
@@ -432,10 +439,7 @@ func (d *QuestionDialog) renderSubmitView(width int) []string {
 	lines = append(lines, "")
 
 	for _, q := range d.questions {
-		qText := q.Question
-		if len(qText) > width-10 {
-			qText = qText[:width-13] + "..."
-		}
+		qText := truncateDisplay(q.Question, max(1, width-4))
 		answer, ok := d.answers[q.Question]
 		if !ok {
 			answer = "(not answered)"

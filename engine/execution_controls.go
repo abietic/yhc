@@ -365,7 +365,11 @@ func (e *QueryEngine) SetPermissionModeConfirmed(
 	if mode == permission.ModeBypassPermissions && !bypassConfirmed {
 		return fmt.Errorf("bypassPermissions requires explicit risk confirmation")
 	}
-	return e.setPermissionMode(mode)
+	source := planTransitionExternal
+	if mode == permission.ModeBypassPermissions && bypassConfirmed {
+		source = planTransitionUserConfirmed
+	}
+	return e.setPermissionMode(mode, source)
 }
 
 func userSelectablePermissionMode(mode permission.Mode) bool {

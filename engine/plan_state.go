@@ -44,6 +44,7 @@ type planTransitionSource string
 const (
 	planTransitionTool            planTransitionSource = "tool"
 	planTransitionExternal        planTransitionSource = "external"
+	planTransitionUserConfirmed   planTransitionSource = "user_confirmed"
 	planTransitionCommand         planTransitionSource = "command"
 	planTransitionApprovalRequest planTransitionSource = "approval_request"
 	planTransitionApprovalResult  planTransitionSource = "approval_result"
@@ -168,7 +169,7 @@ func (e *QueryEngine) applyPlanTransition(
 				e.planActiveTurnID,
 			)
 		}
-	case planTransitionExternal:
+	case planTransitionExternal, planTransitionUserConfirmed:
 		if e.planActiveTurnID != "" {
 			return nil, false, fmt.Errorf(
 				"%w: turn %s owns the boundary",
@@ -195,6 +196,13 @@ func (e *QueryEngine) applyPlanTransition(
 		return nil, false, fmt.Errorf(
 			"unknown Plan transition source %q",
 			request.Source,
+		)
+	}
+	if request.Source == planTransitionUserConfirmed &&
+		request.Mode != permission.ModeBypassPermissions {
+		return nil, false, fmt.Errorf(
+			"user-confirmed Plan transition cannot target permission mode %q",
+			request.Mode,
 		)
 	}
 
@@ -699,11 +707,14 @@ func (e *QueryEngine) SetPermissionMode(mode permission.Mode) error {
 	return e.SetPermissionModeConfirmed(mode, false)
 }
 
-func (e *QueryEngine) setPermissionMode(mode permission.Mode) error {
+func (e *QueryEngine) setPermissionMode(
+	mode permission.Mode,
+	source planTransitionSource,
+) error {
 	requestID := generateUUID()
 	transition, changed, err := e.applyPlanTransition(
 		planTransitionRequest{
-			Source:    planTransitionExternal,
+			Source:    source,
 			RequestID: requestID,
 			Mode:      mode,
 		},

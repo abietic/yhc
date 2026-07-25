@@ -280,6 +280,53 @@ func TestChatCommandHintsStillRenderOutsideWelcome(t *testing.T) {
 	}
 }
 
+func TestCompactChatCommandHintsRemainVisibleAfterWelcome(t *testing.T) {
+	app := New(Config{})
+	updateAppSilent(app, tea.WindowSizeMsg{Width: 72, Height: 24})
+
+	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	if view := stripANSIForTest(app.View()); !strings.Contains(view, "/help") {
+		t.Fatalf("welcome slash hints are not visible: %q", view)
+	}
+
+	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hello")})
+	app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if app.state != StateChat {
+		t.Fatalf("state after first submission = %v, want chat", app.state)
+	}
+
+	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	if len(app.commandHints) == 0 {
+		t.Fatal("second slash did not populate command hint state")
+	}
+	if view := stripANSIForTest(app.View()); !strings.Contains(view, "/help") {
+		t.Fatalf("compact chat hid second slash hints: %q", view)
+	}
+}
+
+func TestCompactChatKeepsSelectedCommandHintAboveQueuedPreviews(t *testing.T) {
+	app := New(Config{Resumed: true})
+	updateAppSilent(app, tea.WindowSizeMsg{Width: 72, Height: 24})
+	app.queuedInputPreview = []threadQueuedInput{
+		{ID: "queue-1", Content: "first queued prompt"},
+		{ID: "queue-2", Content: "second queued prompt"},
+		{ID: "queue-3", Content: "third queued prompt"},
+	}
+
+	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	for range 6 {
+		app.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+	}
+	if app.commandHintIdx < 0 || app.commandHintIdx >= len(app.commandHints) {
+		t.Fatalf("selected command index = %d for %d hints", app.commandHintIdx, len(app.commandHints))
+	}
+	selected := "/" + app.commandHints[app.commandHintIdx].Name
+	if view := stripANSIForTest(app.View()); !strings.Contains(view, selected) {
+		t.Fatalf("compact queued previews hid selected command %q: %q", selected, view)
+	}
+}
+
 func TestResumedConfigStartsInChat(t *testing.T) {
 	app := New(Config{Resumed: true})
 

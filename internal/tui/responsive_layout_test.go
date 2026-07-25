@@ -18,7 +18,7 @@ func TestResponsiveLayoutSizeMatrix(t *testing.T) {
 			t.Run(fmt.Sprintf("%dx%d", width, height), func(t *testing.T) {
 				layout := calculateLayout(layoutRequest{
 					totalWidth: width, totalHeight: height, editorContentRows: 4,
-					hintHeight: 7, taskTreeHeight: 6, contextHeight: 1,
+					hintHeight: 12, taskTreeHeight: 6, contextHeight: 1,
 					spinnerVisible: true, editorVisible: true, sidebarVisible: true,
 				})
 				wantMode := layoutModeStandard
@@ -37,8 +37,11 @@ func TestResponsiveLayoutSizeMatrix(t *testing.T) {
 				if layout.width+layout.sidebarRect.Width != width || layout.sidebarRect.X != layout.width {
 					t.Fatalf("horizontal partition main=%d sidebar=%#v total=%d", layout.width, layout.sidebarRect, width)
 				}
-				if wantMode == layoutModeCompact && layout.hintRect.Height != 0 {
-					t.Fatalf("compact mode retained hint rows: %#v", layout.hintRect)
+				if wantMode == layoutModeCompact && layout.hintRect.Height != compactHintMaxRows {
+					t.Fatalf("compact hint band not bounded to %d rows: %#v", compactHintMaxRows, layout.hintRect)
+				}
+				if wantMode != layoutModeCompact && layout.hintRect.Height != 12 {
+					t.Fatalf("non-compact mode clipped hint rows: %#v", layout.hintRect)
 				}
 				if wantMode == layoutModeWide && (layout.width < mainWideMin || layout.sidebarRect.Width < sidebarMin) {
 					t.Fatalf("wide dimensions are unusable: %#v", layout)

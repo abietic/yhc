@@ -160,6 +160,7 @@ type App struct {
 	historyIdx           int
 	draft                string
 	draftElements        []threadComposerElement
+	historySetText       string // text placed by the last history recall ("" when browsing draft)
 	richHistoryElements  map[int][]threadComposerElement
 	historySearch        composerHistorySearch
 	composerUndo         []composerUndoEntry
@@ -849,6 +850,14 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		chatX := msg.X
 		chatY := msg.Y - a.layout.chatRect.Y
 
+		// Click on the new-messages / jump-to-bottom pill: snap to bottom.
+		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
+			if a.pillClickHits(chatX, chatY) {
+				a.chat.ResetFollow()
+				return a, nil
+			}
+		}
+
 		// Edge-scroll during drag: auto-scroll when dragging near/beyond edges.
 		if a.selection.IsDragging() && msg.Action == tea.MouseActionMotion {
 			if chatY <= 0 {
@@ -1384,6 +1393,15 @@ func (a *App) renderHintSection() string {
 		hints = a.renderFileHints()
 	}
 	queued := a.renderQueuedInputRows()
+	if a.layout.mode == layoutModeCompact && hints != "" {
+		// Autocomplete owns the compact hint window while it is active. Keep
+		// queued previews below it so clipping cannot hide the selected item.
+		content := hints
+		if queued != "" {
+			content += "\n" + queued
+		}
+		return a.renderHintBox(content)
+	}
 	content := queued
 	if hints != "" {
 		if content != "" {
@@ -1394,7 +1412,10 @@ func (a *App) renderHintSection() string {
 	if content == "" {
 		return ""
 	}
+	return a.renderHintBox(content)
+}
 
+func (a *App) renderHintBox(content string) string {
 	boxStyle := a.styles.HintBorder
 	boxWidth := a.width - 2
 	if boxWidth < 20 {
@@ -2214,8 +2235,13 @@ func (a *App) navigateHistory(direction int) {
 
 	if a.historyIdx == len(a.history) {
 		a.restoreComposerHistoryEntry(a.draft, a.draftElements)
+		a.historySetText = ""
 	} else {
 		a.restoreComposerHistoryEntry(a.history[a.historyIdx], a.richHistoryElements[a.historyIdx])
+		// Mark the recalled text: autocomplete hints stay suppressed while the
+		// user is still traversing history, so up/down keep navigating instead
+		// of moving inside a hint list the recall itself triggered.
+		a.historySetText = a.textarea.Value()
 	}
 	a.recordComposerUndo(before)
 	a.syncInputModeFromText()
@@ -2234,7 +2260,10 @@ func (a *App) setEditorPrompt() {
 
 func (a *App) updateLayout() {
 	sidebarVisible := a.wideSidebarVisible()
-	_, mainWidth, _ := responsiveLayoutDimensions(a.width, a.height, sidebarVisible)
+	mode, mainWidth, _ := responsiveLayoutDimensions(a.width, a.height, sidebarVisible)
+	// Keep the mode current before measuring hint content: the compact
+	// candidate window renders fewer rows than standard/wide.
+	a.layout.mode = mode
 	// Compute the editor width (border takes 2 chars on each side).
 	editorWidth := mainWidth - 4
 	if editorWidth < 20 {
@@ -2257,7 +2286,6 @@ func (a *App) updateLayout() {
 		}
 	}
 	taskTreeHeight := 0
-	mode, _, _ := responsiveLayoutDimensions(a.width, a.height, sidebarVisible)
 	if tree := a.renderTaskTree(); tree != "" && mode != layoutModeWide {
 		taskTreeHeight = lipgloss.Height(tree)
 	}
@@ -2438,13 +2466,19 @@ func (a *App) composerBorderColor() lipgloss.TerminalColor {
 
 func (a *App) renderStatus() string {
 	var parts []string
+	threadTiming, hasThreadTiming := a.activeThreadTiming()
 
 	// Mode indicator (left side)
-	if a.externalEditorActive {
+	switch {
+	case a.externalEditorActive:
 		parts = append(parts, a.styles.ToolRunning.Render("●")+" external editor")
-	} else if a.running {
+	case hasThreadTiming && threadTiming.Status == engine.RuntimeThreadWaitingInput:
+		parts = append(parts, a.styles.Warning.Render("●")+" waiting")
+	case hasThreadTiming && threadTiming.Status == engine.RuntimeThreadPaused:
+		parts = append(parts, a.styles.ToolRunning.Render("⏸")+" paused")
+	case (hasThreadTiming && threadTiming.Status == engine.RuntimeThreadRunning) || a.running:
 		parts = append(parts, a.styles.ToolSuccess.Render("●")+" running")
-	} else {
+	default:
 		switch a.permissionMode() {
 		case permission.ModePlan:
 			parts = append(parts, a.styles.ToolRunning.Render("⏸")+" plan")
@@ -2522,8 +2556,14 @@ func (a *App) renderStatus() string {
 		}
 		right += " · " + a.styles.Dim.Render(dir)
 	}
-	// Append session elapsed time
-	if elapsed := a.sessionElapsed(); elapsed != "" {
+	// Append engine-owned cumulative active time for the selected thread.
+	// Human wait, pause, idle, and UI-only work do not advance this clock.
+	if hasThreadTiming {
+		elapsed := threadTiming.Elapsed(time.Now())
+		right += " · " + a.styles.Dim.Render("active "+formatActiveDuration(elapsed))
+	} else if elapsed := a.sessionElapsed(); elapsed != "" {
+		// Before the engine emits a runtime event, retain the startup/session
+		// timer as a compatibility fallback.
 		right += " · " + a.styles.Dim.Render(elapsed)
 	}
 	// Append tool count
@@ -2587,6 +2627,12 @@ func (a *App) renderSpinner() string {
 		verb = a.hookStatus
 	}
 	dur := a.spinnerState.Duration()
+	if elapsed, ok := a.activeThreadElapsedAt(time.Now()); ok {
+		dur = ""
+		if elapsed >= time.Second {
+			dur = fmt.Sprintf("%.1fs", elapsed.Seconds())
+		}
+	}
 
 	// Effort suffix: reference shows "[extended]" for high/max effort
 	effortSuffix := a.effortSuffix()
@@ -2715,6 +2761,38 @@ func (a *App) connectedToolCount() int {
 		return 0
 	}
 	return len(a.engine.GetToolNames())
+}
+
+func (a *App) activeThreadTiming() (engine.RuntimeThreadTimingSnapshot, bool) {
+	if a == nil || a.engine == nil {
+		return engine.RuntimeThreadTimingSnapshot{}, false
+	}
+	threadID := a.activeThreadViewID()
+	if threadID == "" {
+		threadID = a.leaderThreadViewID()
+	}
+	return a.engine.RuntimeThreadTiming(threadID)
+}
+
+func (a *App) activeThreadElapsedAt(now time.Time) (time.Duration, bool) {
+	timing, ok := a.activeThreadTiming()
+	if !ok {
+		return 0, false
+	}
+	return timing.Elapsed(now), true
+}
+
+func formatActiveDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
+	}
+	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
 // sessionElapsed returns a formatted string of the elapsed session time.
@@ -3119,6 +3197,11 @@ type engineBatchMsg struct {
 
 func (a *App) syncInputModeFromText() {
 	value := a.textarea.Value()
+	if a.historySetText != "" && value != a.historySetText {
+		// The first edit permanently leaves history-traversal suppression for
+		// this recall, even if a later edit recreates the same text.
+		a.historySetText = ""
+	}
 	if strings.TrimSpace(value) == "" {
 		// Don't auto-exit shell mode — shell mode is exited explicitly
 		// via esc or backspace-when-empty.
@@ -3133,6 +3216,23 @@ func (a *App) syncInputModeFromText() {
 		a.dismissMentionHints()
 		return
 	}
+	if a.suppressingHistoryHints() {
+		// Untouched history recall: keep mode transitions for dispatch, but
+		// no autocomplete — the user is traversing history, not typing.
+		if strings.HasPrefix(strings.TrimSpace(value), "/") {
+			a.inputMode = InputCommand
+		} else if a.inputMode == InputCommand {
+			a.inputMode = InputNormal
+			a.setEditorPrompt()
+		}
+		a.commandHints = nil
+		a.commandHintIdx = -1
+		a.fileHints = nil
+		a.fileHintIdx = -1
+		a.dismissMentionHints()
+		a.updateLayout()
+		return
+	}
 	if strings.HasPrefix(strings.TrimSpace(value), "/") {
 		a.dismissMentionHints()
 		a.inputMode = InputCommand
@@ -3140,10 +3240,26 @@ func (a *App) syncInputModeFromText() {
 		return
 	}
 	if a.inputMode == InputCommand {
-		a.updateCommandHints()
-		return
+		// The text no longer starts with "/": leave command mode so a plain
+		// message (including a plain-text history recall) is not dispatched as
+		// a slash command.
+		a.inputMode = InputNormal
+		a.setEditorPrompt()
+		a.commandHints = nil
+		a.commandHintIdx = -1
+		a.fileHints = nil
+		a.fileHintIdx = -1
+		a.updateLayout()
 	}
 	a.updateMentionHints()
+}
+
+// suppressingHistoryHints reports whether the composer still holds the
+// untouched text placed by a history recall. While it does, autocomplete
+// (command/file/mention hints) stays closed so up/down keep traversing
+// history; any edit diverges the value and re-enables hints automatically.
+func (a *App) suppressingHistoryHints() bool {
+	return a.historySetText != "" && a.textarea.Value() == a.historySetText
 }
 
 func (a *App) updateCommandHints() {
@@ -4262,11 +4378,10 @@ func (a *App) reloadChatFromEngine() {
 func (a *App) togglePlanMode() {
 	switch a.permissionMode() {
 	case permission.ModePlan:
-		// An idle user abandon restores the exact mode that preceded Plan.
-		if err := a.setPermissionMode(permission.ModeDefault); err != nil {
-			a.chat.AppendSystem("mode change failed: " + err.Error())
-			return
-		}
+		// Entering bypass is a user execution-control action, distinct from the
+		// model's typed ExitPlanMode flow, and always requires the risk dialog.
+		a.showBypassConfirm()
+		return
 	case permission.ModeBypassPermissions:
 		if err := a.setPermissionMode(permission.ModeDefault); err != nil {
 			a.chat.AppendSystem("mode change failed: " + err.Error())
@@ -5169,4 +5284,32 @@ func (a *App) activeToast() string {
 // ShowNotification adds a notification to the TUI stack (exported for external wiring).
 func (a *App) ShowNotification(msg string, severity NotificationSeverity) {
 	a.notifications.Push(msg, severity)
+}
+
+// pillClickHits reports whether a chat-relative left-click lands on the
+// new-messages / jump-to-bottom pill rendered centered on the viewport's
+// last line (mirrors the pill geometry in ChatView.Render).
+func (a *App) pillClickHits(chatX, chatY int) bool {
+	if a.chat.follow || a.chat.scrollAwayCount <= 0 || len(a.chat.items) == 0 {
+		return false
+	}
+	if a.layout.chatHeight <= 0 || chatY != a.layout.chatHeight-1 {
+		return false
+	}
+	newCount := len(a.chat.items) - a.chat.scrollAwayCount
+	var pillText string
+	switch {
+	case newCount > 1:
+		pillText = fmt.Sprintf(" %d new messages ↓ ", newCount)
+	case newCount == 1:
+		pillText = " 1 new message ↓ "
+	default:
+		pillText = " Jump to bottom ↓ "
+	}
+	pillW := lipgloss.Width(a.styles.UserMessageBlock.Render(a.styles.Dim.Render(pillText)))
+	pad := (a.layout.chatRect.Width - pillW) / 2
+	if pad < 0 {
+		pad = 0
+	}
+	return chatX >= pad && chatX < pad+pillW
 }

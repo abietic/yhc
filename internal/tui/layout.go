@@ -73,6 +73,10 @@ const (
 	sidebarMin    = 32
 	sidebarMax    = 42
 	mainWideMin   = 100
+
+	// compactHintMaxRows bounds the autocomplete hint band in compact mode so
+	// candidates stay visible without crowding out chat, editor, and status.
+	compactHintMaxRows = 7
 )
 
 func responsiveLayoutDimensions(totalWidth, totalHeight int, sidebarVisible bool) (responsiveLayoutMode, int, int) {
@@ -214,7 +218,7 @@ func calculateLayout(req layoutRequest) layout {
 	}
 	desiredHintH := max(0, req.hintHeight)
 	if mode == layoutModeCompact {
-		desiredHintH = 0
+		desiredHintH = min(desiredHintH, compactHintMaxRows)
 		desiredActivityH = min(desiredActivityH, 2)
 	}
 

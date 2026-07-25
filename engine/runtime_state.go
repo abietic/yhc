@@ -263,6 +263,8 @@ type RuntimeThreadSnapshot struct {
 	LastSequence        uint64
 	StartedAt           time.Time
 	TurnStartedAt       time.Time
+	ActiveDuration      time.Duration
+	ActiveSince         time.Time
 	UpdatedAt           time.Time
 	CompletedAt         time.Time
 	DroppedEvents       uint64
@@ -288,6 +290,33 @@ type RuntimeSnapshot struct {
 	Worktrees       map[string]RuntimeWorktreeSnapshot
 	UnresolvedCount int
 	DroppedThreads  uint64
+}
+
+// RuntimeThreadTimingSnapshot is the narrow read model for one thread's
+// cumulative active execution time across turns. ActiveDuration excludes
+// intervals where the canonical thread is waiting for human input, paused, or
+// terminal.
+type RuntimeThreadTimingSnapshot struct {
+	ThreadID       string
+	TurnID         string
+	Status         RuntimeThreadStatus
+	ActiveDuration time.Duration
+	ActiveSince    time.Time
+}
+
+// Elapsed returns cumulative active thread time as of now. Event timestamps own
+// completed intervals; now extends only a currently running interval.
+func (s RuntimeThreadTimingSnapshot) Elapsed(now time.Time) time.Duration {
+	elapsed := s.ActiveDuration
+	if s.Status != RuntimeThreadRunning || s.ActiveSince.IsZero() ||
+		!now.After(s.ActiveSince) {
+		return elapsed
+	}
+	active := now.Sub(s.ActiveSince)
+	if active > 0 && elapsed > time.Duration(1<<63-1)-active {
+		return time.Duration(1<<63 - 1)
+	}
+	return elapsed + active
 }
 
 type runtimeThreadState struct {
@@ -400,6 +429,12 @@ func (s *RuntimeStateStore) apply(evt QueryEvent) error {
 	defer s.mu.Unlock()
 
 	thread := s.threads[evt.ThreadID]
+	previousTurnID := ""
+	previousStatus := RuntimeThreadStatus("")
+	if thread != nil {
+		previousTurnID = thread.ActiveTurnID
+		previousStatus = thread.Status
+	}
 	if err := validateRuntimeTransition(thread, evt); err != nil {
 		return err
 	}
@@ -496,6 +531,7 @@ func (s *RuntimeStateStore) apply(evt QueryEvent) error {
 	s.reduceAgentLocked(thread, evt)
 	s.reduceTaskLocked(evt)
 	s.reduceWorktreeLocked(evt)
+	updateRuntimeThreadTiming(thread, previousTurnID, previousStatus, evt.Timestamp)
 	return nil
 }
 
@@ -581,15 +617,18 @@ func (s *RuntimeStateStore) TaskAgentSnapshot(activeThreadID string) RuntimeSnap
 		out.Agents[id] = cloneRuntimeAgentSnapshot(agent)
 		if thread := s.threads[agent.ThreadID]; thread != nil {
 			out.Threads[agent.ThreadID] = RuntimeThreadSnapshot{
-				SessionID:    thread.SessionID,
-				ThreadID:     thread.ThreadID,
-				AgentID:      thread.AgentID,
-				Status:       thread.Status,
-				StartedAt:    thread.StartedAt,
-				UpdatedAt:    thread.UpdatedAt,
-				CompletedAt:  thread.CompletedAt,
-				LastSequence: thread.LastSequence,
-				ActiveTurnID: thread.ActiveTurnID,
+				SessionID:      thread.SessionID,
+				ThreadID:       thread.ThreadID,
+				AgentID:        thread.AgentID,
+				Status:         thread.Status,
+				StartedAt:      thread.StartedAt,
+				TurnStartedAt:  thread.TurnStartedAt,
+				ActiveDuration: thread.ActiveDuration,
+				ActiveSince:    thread.ActiveSince,
+				UpdatedAt:      thread.UpdatedAt,
+				CompletedAt:    thread.CompletedAt,
+				LastSequence:   thread.LastSequence,
+				ActiveTurnID:   thread.ActiveTurnID,
 			}
 		}
 	}
@@ -603,6 +642,49 @@ func (s *RuntimeStateStore) TaskAgentSnapshot(activeThreadID string) RuntimeSnap
 		out.SessionID = active.SessionID
 	}
 	return out
+}
+
+func updateRuntimeThreadTiming(
+	thread *runtimeThreadState,
+	previousTurnID string,
+	previousStatus RuntimeThreadStatus,
+	now time.Time,
+) {
+	if thread == nil {
+		return
+	}
+
+	wasActive := previousTurnID != "" &&
+		previousStatus == RuntimeThreadRunning &&
+		!thread.ActiveSince.IsZero()
+	isActive := thread.ActiveTurnID != "" &&
+		thread.Status == RuntimeThreadRunning
+	continuesInterval := wasActive &&
+		isActive &&
+		thread.ActiveTurnID == previousTurnID
+
+	if wasActive && !continuesInterval {
+		if now.After(thread.ActiveSince) {
+			active := now.Sub(thread.ActiveSince)
+			if thread.ActiveDuration > time.Duration(1<<63-1)-active {
+				thread.ActiveDuration = time.Duration(1<<63 - 1)
+			} else {
+				thread.ActiveDuration += active
+			}
+		}
+		thread.ActiveSince = time.Time{}
+	}
+
+	if !isActive {
+		thread.ActiveSince = time.Time{}
+		return
+	}
+	if !continuesInterval || thread.ActiveSince.IsZero() {
+		// A new turn preserves the thread total but starts a fresh active
+		// interval. A restored projection similarly begins at its first new
+		// event instead of inventing historical active time.
+		thread.ActiveSince = now
+	}
 }
 
 func threadInteraction(thread *runtimeThreadState, interactionID string) (RuntimeInteractionSnapshot, bool) {
@@ -653,6 +735,30 @@ func (s *RuntimeStateStore) ThreadSnapshot(threadID string) (RuntimeThreadSnapsh
 		return RuntimeThreadSnapshot{}, false
 	}
 	return cloneRuntimeThreadSnapshot(thread.RuntimeThreadSnapshot), true
+}
+
+// ThreadTimingSnapshot returns one thread's cumulative active timing without
+// cloning its bounded message, event, tool, or interaction projections.
+func (s *RuntimeStateStore) ThreadTimingSnapshot(threadID string) (RuntimeThreadTimingSnapshot, bool) {
+	if s == nil {
+		return RuntimeThreadTimingSnapshot{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	thread, ok := s.threads[threadID]
+	if !ok ||
+		(thread.ActiveTurnID == "" &&
+			thread.ActiveDuration == 0 &&
+			thread.ActiveSince.IsZero()) {
+		return RuntimeThreadTimingSnapshot{}, false
+	}
+	return RuntimeThreadTimingSnapshot{
+		ThreadID:       thread.ThreadID,
+		TurnID:         thread.ActiveTurnID,
+		Status:         thread.Status,
+		ActiveDuration: thread.ActiveDuration,
+		ActiveSince:    thread.ActiveSince,
+	}, true
 }
 
 // AgentThreadSnapshot returns one Agent and its full bounded thread projection

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	tea "github.com/charmbracelet/bubbletea"
 	xansi "github.com/charmbracelet/x/ansi"
 )
 
@@ -55,5 +56,54 @@ func TestStickyHeaderTruncatesUnicodeByDisplayWidth(t *testing.T) {
 	}
 	if !strings.Contains(first, "…") {
 		t.Fatalf("long Unicode prompt was not truncated: %q", first)
+	}
+}
+
+func TestJumpToBottomPillHitbox(t *testing.T) {
+	app := newTestApp(80, 24)
+	app.chat.SetSize(app.layout.chatRect.Width, app.layout.chatHeight)
+	for range 20 {
+		app.chat.AppendUser("message")
+	}
+	app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
+	app.chat.ScrollUp(1)
+
+	row := app.layout.chatHeight - 1
+	width := app.layout.chatRect.Width
+	if !app.pillClickHits(width/2, row) {
+		t.Fatal("center of the pill row should hit")
+	}
+	if app.pillClickHits(0, row) {
+		t.Fatal("far left of the pill row should miss")
+	}
+	if app.pillClickHits(width/2, row-1) {
+		t.Fatal("row above the pill should miss")
+	}
+	app.chat.ResetFollow()
+	if app.pillClickHits(width/2, row) {
+		t.Fatal("no pill while following")
+	}
+}
+
+func TestJumpToBottomPillClickRestoresFollow(t *testing.T) {
+	app := newTestApp(80, 24)
+	app.chat.SetSize(app.layout.chatRect.Width, app.layout.chatHeight)
+	for range 20 {
+		app.chat.AppendUser("message")
+	}
+	app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
+	app.chat.ScrollUp(1)
+	if app.chat.follow {
+		t.Fatal("precondition: chat should be scrolled away")
+	}
+
+	_, _ = app.Update(tea.MouseMsg{
+		X:      app.layout.chatRect.Width / 2,
+		Y:      app.layout.chatRect.Y + app.layout.chatHeight - 1,
+		Button: tea.MouseButtonLeft,
+		Action: tea.MouseActionPress,
+	})
+	if !app.chat.follow {
+		t.Fatal("clicking the visible jump-to-bottom pill did not restore follow")
 	}
 }
