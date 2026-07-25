@@ -2484,7 +2484,7 @@ func (a *App) renderStatus() string {
 	if toast := a.activeToast(); toast != "" {
 		left = "  " + toast
 	}
-	right := "⬡ " + a.model
+	right := a.styles.AssistantPrefix.Render(assistantIdentityGlyph) + " " + a.model
 	// Append CWD
 	if dir := a.cwd(); dir != "" {
 		home, _ := os.UserHomeDir()
@@ -2972,15 +2972,31 @@ func alignStatusLine(left, right string, width int) string {
 		return ""
 	}
 	if right == "" {
-		return truncateDisplay(left, width)
+		return truncateStatusSegment(left, width)
 	}
-	leftWidth := lipgloss.Width(left)
-	rightWidth := lipgloss.Width(right)
+	// Use emojiAwareWidth so the conservative terminal width of emoji-range
+	// glyphs (e.g. the brand star icon) is accounted for and the rendered
+	// line never exceeds the layout width.
+	leftWidth := emojiAwareWidth(left)
+	rightWidth := emojiAwareWidth(right)
 	gap := width - leftWidth - rightWidth
 	if gap < 1 {
-		return truncateDisplay(left, width)
+		return truncateStatusSegment(left, width)
 	}
 	return left + strings.Repeat(" ", gap) + right
+}
+
+func truncateStatusSegment(value string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	for candidateWidth := min(width, lipgloss.Width(value)); candidateWidth >= 0; candidateWidth-- {
+		candidate := truncateDisplay(value, candidateWidth)
+		if emojiAwareWidth(candidate) <= width {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // Message types for tea.Cmd communication

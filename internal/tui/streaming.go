@@ -326,7 +326,7 @@ func (m *StreamingMessage) RenderLines(width int, styles Styles) []string {
 			line = ansi.Truncate(line, contentWidth, "")
 		}
 		if i == 0 {
-			result = append(result, styles.ToolSuccess.Render("\u25cf")+" "+line)
+			result = append(result, styles.AssistantPrefix.Render(assistantIdentityGlyph)+" "+line)
 		} else {
 			result = append(result, "  "+line)
 		}

@@ -1496,7 +1496,7 @@ func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
 	// is re-rendered each flush. Once finished, the full result is cached.
 	rendered := m.streamingMd.Render(m.content, contentWidth)
 
-	// Format like reference: ● first_line\n  continuation_lines
+	// Format: filled-star brand prefix on the first line, indented continuation.
 	renderedLines := strings.Split(rendered, "\n")
 	result := make([]string, 0, len(renderedLines))
 	for i, line := range renderedLines {
@@ -1505,7 +1505,7 @@ func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
 			line = ansi.Truncate(line, contentWidth, "")
 		}
 		if i == 0 {
-			result = append(result, styles.ToolSuccess.Render("●")+" "+line)
+			result = append(result, styles.AssistantPrefix.Render(assistantIdentityGlyph)+" "+line)
 		} else {
 			result = append(result, "  "+line)
 		}
@@ -1526,7 +1526,7 @@ type SystemMessage struct {
 }
 
 func (m *SystemMessage) Render(width int, styles Styles) string {
-	return styles.SystemMessage.Render("✻ " + m.content)
+	return styles.SystemMessage.Render(systemIdentityGlyph + " " + m.content)
 }
 
 func (m *SystemMessage) Finished() bool  { return true }
@@ -1658,7 +1658,7 @@ type HelpMessage struct {
 
 func (m *HelpMessage) Render(width int, styles Styles) string {
 	if len(m.entries) == 0 {
-		return styles.SystemMessage.Render("✻ No commands available")
+		return styles.SystemMessage.Render(systemIdentityGlyph + " No commands available")
 	}
 	// Find max name width for alignment
 	maxName := 0

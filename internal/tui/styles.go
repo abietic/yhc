@@ -2,6 +2,11 @@ package tui
 
 import "github.com/charmbracelet/lipgloss"
 
+const (
+	systemIdentityGlyph    = "\u2727" // ✧ Revontuli outline star for system voice.
+	assistantIdentityGlyph = "\u2726" // ✦ Revontuli filled star for agent voice.
+)
+
 // Styles holds all the lipgloss styles for the TUI.
 type Styles struct {
 	// Layout
