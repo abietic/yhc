@@ -2401,14 +2401,32 @@ func (a *App) renderEditor() string {
 		inner += " " + lineInd
 	}
 
-	// Apply border - width adjusted for border chars
+	// Apply border - width adjusted for border chars. The border color carries
+	// the current mode: teal default, sky plan, amber shell, red bypass.
 	borderWidth := a.layout.width - 2 // -2 for left+right border chars
 	if borderWidth < 20 {
 		borderWidth = 20
 	}
-	editor := a.styles.EditorBorder.Width(borderWidth).Render(inner)
+	editor := a.styles.EditorBorder.
+		BorderForeground(a.composerBorderColor()).
+		Width(borderWidth).
+		Render(inner)
 
 	return editor
+}
+
+func (a *App) composerBorderColor() lipgloss.TerminalColor {
+	permMode := a.permissionMode()
+	switch {
+	case a.inputMode == InputShell:
+		return a.styles.Warning.GetForeground()
+	case permMode == permission.ModePlan:
+		return a.styles.AuroraSky.GetForeground()
+	case permMode == permission.ModeBypassPermissions:
+		return a.styles.Error.GetForeground()
+	default:
+		return a.styles.AssistantPrefix.GetForeground()
+	}
 }
 
 func (a *App) renderStatus() string {
