@@ -1184,8 +1184,8 @@ func (c *ChatView) Render(width, height int) string {
 			// Truncate to width, collapse whitespace
 			text = strings.Join(strings.Fields(text), " ")
 			maxW := width - 4 // "▎ " prefix + margin
-			if len(text) > maxW && maxW > 3 {
-				text = text[:maxW-1] + "…"
+			if ansi.StringWidth(text) > maxW && maxW > 3 {
+				text = ansi.Truncate(text, maxW, "…")
 			}
 			barStyle, bodyStyle := userMessagePanelRunStyles(c.styles)
 			stickyLine = c.styles.UserMessageBlock.Width(width).Render(
@@ -1282,10 +1282,11 @@ func (c *ChatView) Render(width, height int) string {
 	return result
 }
 
-// findLastUserPromptBefore walks backward from idx to find the most recent
-// user message that has been scrolled past. Returns its text or "".
+// findLastUserPromptBefore walks backward from idx-1 to find the most recent
+// user message above the viewport. The item at idx is already visible and must
+// not also be rendered as a sticky header.
 func (c *ChatView) findLastUserPromptBefore(idx int) string {
-	for i := idx; i >= 0; i-- {
+	for i := idx - 1; i >= 0; i-- {
 		if um, ok := c.items[i].(*UserMessage); ok {
 			return um.content
 		}
