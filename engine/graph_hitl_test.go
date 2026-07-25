@@ -1074,6 +1074,43 @@ func TestP138ProjectGraphPlanApprovalCommitsAfterTargetedResume(t *testing.T) {
 			executions.Load(),
 		)
 	}
+	if err := query.SetPermissionMode(permission.ModePlan); err != nil {
+		t.Fatalf("re-enter Plan externally: %v", err)
+	}
+	if err := query.SetPermissionModeConfirmed(
+		permission.ModeBypassPermissions,
+		true,
+	); err != nil {
+		t.Fatalf("leave Plan externally: %v", err)
+	}
+	thread := query.RuntimeSnapshot().Threads["graph-hitl-plan"]
+	if thread.Status != RuntimeThreadCompleted ||
+		thread.ActiveTurnID != "" ||
+		!thread.ActiveSince.IsZero() {
+		t.Fatalf(
+			"confirmed bypass seized idle runtime thread: %#v",
+			thread,
+		)
+	}
+
+	nextEvents, _ := query.SubmitMessage(
+		context.Background(),
+		"continue after graph Plan approval",
+	)
+	next := collectGraphHITLEvents(nextEvents)
+	if next.terminal == nil ||
+		next.terminal.Reason != TerminalCompleted {
+		t.Fatalf(
+			"post-Plan turn terminal=%#v types=%#v runtimeErr=%v state=%#v",
+			next.terminal,
+			next.types,
+			query.RuntimeStateError(),
+			query.RuntimeSnapshot().Threads["graph-hitl-plan"],
+		)
+	}
+	if err := query.RuntimeStateError(); err != nil {
+		t.Fatalf("post-Plan turn runtime reducer error: %v", err)
+	}
 }
 
 func resolveAndClaimGraphDecision(

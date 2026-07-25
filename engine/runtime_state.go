@@ -1749,9 +1749,20 @@ func (s *RuntimeStateStore) reducePlanLocked(
 }
 
 func isExternalPlanStateTransition(evt QueryEvent) bool {
-	return evt.Type == EventPlanStateTransition &&
-		evt.PlanStateTransition != nil &&
-		evt.PlanStateTransition.Source == string(planTransitionExternal)
+	if evt.Type != EventPlanStateTransition ||
+		evt.PlanStateTransition == nil {
+		return false
+	}
+	switch evt.PlanStateTransition.Source {
+	case string(planTransitionExternal),
+		string(planTransitionUserConfirmed):
+		// Both sources are emitted by the external execution-control adapter,
+		// outside a query turn. User confirmation changes the authorization
+		// contract for bypass mode; it does not make the transition turn-owned.
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *RuntimeStateStore) reduceTerminalLocked(thread *runtimeThreadState, evt QueryEvent) {
