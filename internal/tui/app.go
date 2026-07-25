@@ -744,15 +744,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.ResumeMsg:
-		a.focusState.Reset()
-		cmds = append(cmds, tea.ClearScreen)
-		if !a.reducedMotion {
-			cmds = append(cmds, textarea.Blink)
-		}
-		if a.terminalCaps.FocusReporting {
-			cmds = append(cmds, tea.EnableReportFocus)
-		}
-		return a, tea.Batch(cmds...)
+		restore := a.restoreTerminalCapabilitiesCmd()
+		return a, restore
 
 	case tea.WindowSizeMsg:
 		// Bubble Tea ticks cannot be cancelled. Invalidate the old delay before
@@ -1032,13 +1025,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, cmd
 
 	case planEditorFinishedMsg:
-		if a.hasDialog(StatePlanApproval) {
-			a.planDialog.ReloadPlan()
-		}
-		return a, nil
+		restore := a.applyPlanEditorResult(msg)
+		return a, restore
 
 	case composerEditorFinishedMsg:
 		a.applyComposerEditorResult(msg)
+		if msg.terminalReleased {
+			restore := a.restoreTerminalCapabilitiesCmd()
+			return a, restore
+		}
 		return a, nil
 
 	case askUserQuestionMsg:

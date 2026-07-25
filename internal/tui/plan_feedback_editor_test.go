@@ -261,12 +261,14 @@ func TestP202FeedbackThemeResizeAndReloadPreserveState(t *testing.T) {
 	dialog.ReloadPlan()
 	if dialog.Feedback() != wantText ||
 		dialog.feedbackCursorOffset() != wantCursor ||
-		len(dialog.feedbackUndo) != wantUndo {
+		len(dialog.feedbackUndo) != wantUndo ||
+		dialog.viewport.offset != wantOffset {
 		t.Fatalf(
-			"reload state = text:%q cursor:%d undo:%d",
+			"reload state = text:%q cursor:%d undo:%d offset:%d",
 			dialog.Feedback(),
 			dialog.feedbackCursorOffset(),
 			len(dialog.feedbackUndo),
+			dialog.viewport.offset,
 		)
 	}
 }
@@ -400,6 +402,7 @@ func p202PlanDialog(
 		reducedMotion,
 	)
 	replacement.Show(
+		"main",
 		"session",
 		"agent",
 		nil,

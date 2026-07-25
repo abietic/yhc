@@ -285,7 +285,13 @@ func (a *App) presentNextThreadAttention() tea.Cmd {
 		a.questionDialog.Show(request.Input, uiResponse)
 		a.pushDialog(StateAskUser)
 	case threadAttentionPlan:
-		a.planDialog.Show(request.SessionID, request.AgentID, request.PlanApproval, uiResponse)
+		a.planDialog.Show(
+			request.ThreadID,
+			request.SessionID,
+			request.AgentID,
+			request.PlanApproval,
+			uiResponse,
+		)
 		a.pushDialog(StatePlanApproval)
 	case threadAttentionRepeatedTool:
 		a.dialog.ShowRepeatedTool(request.Tool, request.SessionScope, request.Attempt, uiResponse)

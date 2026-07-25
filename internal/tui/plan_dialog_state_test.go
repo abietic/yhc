@@ -123,7 +123,7 @@ func TestP201PlanActionsDeduplicatePreviousMode(t *testing.T) {
 
 func TestP201PlanActionsUseReturnModeWithoutFileIdentity(t *testing.T) {
 	dialog := NewPlanDialog(defaultStyles())
-	dialog.Show("legacy-session", "legacy-agent", &engine.PlanApprovalRequest{
+	dialog.Show("main", "legacy-session", "legacy-agent", &engine.PlanApprovalRequest{
 		ReturnMode: permission.ModeBypassPermissions,
 	}, make(chan PermissionResponse, 1))
 
@@ -542,7 +542,7 @@ func p201PlanDialog(
 	}
 	responseCh := make(chan PermissionResponse, 1)
 	dialog := NewPlanDialog(defaultStyles())
-	dialog.Show("session", "agent", &engine.PlanApprovalRequest{
+	dialog.Show("main", "session", "agent", &engine.PlanApprovalRequest{
 		RequestID:         "p20-1",
 		PlanRevision:      1,
 		PlanFileIdentity:  planPath,

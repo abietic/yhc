@@ -364,6 +364,9 @@ func (a *App) handleActiveDialogKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 		return true, cmd
 	case StatePlanApproval:
 		done, cmd := a.planDialog.HandleKey(msg)
+		if a.planDialog.EditorActive() {
+			a.externalEditorActive = true
+		}
 		if done {
 			a.captureActiveThreadAttentionResponseData()
 			a.popDialog(state)

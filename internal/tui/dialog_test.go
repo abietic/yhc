@@ -194,7 +194,7 @@ func TestPlanDialogUsesEngineIdentityAndExplicitTargets(t *testing.T) {
 	}
 	responseCh := make(chan PermissionResponse, 1)
 	dialog := NewPlanDialog(defaultStyles())
-	dialog.Show("wrong-session", "wrong-agent", &engine.PlanApprovalRequest{
+	dialog.Show("main", "wrong-session", "wrong-agent", &engine.PlanApprovalRequest{
 		RequestID: "plan-1", PlanRevision: 4, PlanFileIdentity: planPath,
 		ReturnMode: permission.ModeDontAsk,
 	}, responseCh)

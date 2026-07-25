@@ -12,9 +12,10 @@ import (
 )
 
 type composerEditorFinishedMsg struct {
-	threadID string
-	content  string
-	err      error
+	threadID         string
+	content          string
+	terminalReleased bool
+	err              error
 }
 
 func (a *App) openComposerExternalEditor() tea.Cmd {
@@ -23,6 +24,10 @@ func (a *App) openComposerExternalEditor() tea.Cmd {
 	}
 	if a.inputMode != InputNormal {
 		a.showNotification("External editor is available for ordinary prompts", NotifyWarning)
+		return nil
+	}
+	if a.externalEditorActive {
+		a.showNotification("External editor is already active", NotifyWarning)
 		return nil
 	}
 	seed := expandComposerElements(a.textarea.Value(), a.composerElements)
@@ -62,7 +67,10 @@ func prepareComposerEditor(seed string, line, column int) (*exec.Cmd, string, er
 		_ = os.Remove(path)
 		return nil, "", err
 	}
-	command, err := charmeditor.Command("eino-agent", path, charmeditor.AtPosition(line, column))
+	command, err := externalEditorCommand(
+		path,
+		charmeditor.AtPosition(line, column),
+	)
 	if err != nil {
 		_ = os.Remove(path)
 		return nil, "", err
@@ -73,15 +81,20 @@ func prepareComposerEditor(seed string, line, column int) (*exec.Cmd, string, er
 func readComposerEditorResult(threadID, path string, processErr error) composerEditorFinishedMsg {
 	defer os.Remove(path) //nolint:errcheck
 	if processErr != nil {
-		return composerEditorFinishedMsg{threadID: threadID, err: processErr}
+		return composerEditorFinishedMsg{
+			threadID: threadID, terminalReleased: true, err: processErr,
+		}
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {
-		return composerEditorFinishedMsg{threadID: threadID, err: err}
+		return composerEditorFinishedMsg{
+			threadID: threadID, terminalReleased: true, err: err,
+		}
 	}
 	return composerEditorFinishedMsg{
-		threadID: threadID,
-		content:  strings.TrimRightFunc(string(content), unicode.IsSpace),
+		threadID:         threadID,
+		content:          strings.TrimRightFunc(string(content), unicode.IsSpace),
+		terminalReleased: true,
 	}
 }
 
