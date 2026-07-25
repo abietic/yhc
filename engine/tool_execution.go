@@ -318,7 +318,7 @@ func executeToolCall(
 		}
 	}
 	if canonicalToolName == "ExitPlanMode" &&
-		(planApprovalDecision == nil || !planApprovalDecision.Approved) {
+		!planApprovalAllowsExit(planApprovalDecision, toolUseID) {
 		outcome.Result = newToolResultMessage(
 			toolCall,
 			"ExitPlanMode requires a structured Plan approval decision",
@@ -455,7 +455,11 @@ func executeToolCall(
 	}
 
 	outcome.Result = newToolResultMessage(toolCall, finalResult, false)
-	if mode, ok := planModeTransition(toolName, planApprovalDecision); ok {
+	if mode, ok := planModeTransition(
+		toolName,
+		toolUseID,
+		planApprovalDecision,
+	); ok {
 		var once sync.Once
 		var modified *ToolUseContext
 		var publish func()
@@ -483,14 +487,14 @@ func executeToolCall(
 
 func planModeTransition(
 	toolName string,
+	requestID string,
 	planApproval *PlanApprovalDecision,
 ) (permission.Mode, bool) {
 	switch toolName {
 	case "EnterPlanMode":
 		return permission.ModePlan, true
 	case "ExitPlanMode":
-		if planApproval == nil ||
-			!planApproval.Approved ||
+		if !planApprovalAllowsExit(planApproval, requestID) ||
 			!knownPlanExitTargetMode(planApproval.TargetMode) {
 			return "", false
 		}
@@ -498,6 +502,17 @@ func planModeTransition(
 	default:
 		return "", false
 	}
+}
+
+func planApprovalAllowsExit(
+	decision *PlanApprovalDecision,
+	requestID string,
+) bool {
+	return decision != nil &&
+		decision.Outcome == PlanApprovalApprove &&
+		decision.settled &&
+		strings.TrimSpace(requestID) != "" &&
+		decision.RequestID == requestID
 }
 
 func newClassifierStatusEvent(toolName, toolUseID string, phase ClassifierStatusPhase, result permission.PermissionResult) QueryEvent {

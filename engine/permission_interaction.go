@@ -123,9 +123,15 @@ type PlanApprovalDecision struct {
 	Confirmed          bool
 	Feedback           string
 
-	// Approved is retained for one compatibility window. New adapters emit
-	// Outcome; settlement derives or normalizes this bool.
-	Approved bool
+	// settled is process-local execution authority. Adapters and durable wire
+	// data may express an Approve outcome, but only engine settlement may turn
+	// that intent into an executable ExitPlanMode capability.
+	settled bool
+
+	// Approved is a deprecated, read-only compatibility input retained for one
+	// release after P20.0. New adapters emit Outcome, and settlement clears this
+	// field before the decision leaves the engine.
+	Approved bool `json:"Approved,omitempty"`
 }
 
 // PermissionPromptFn presents one request and returns a structured terminal
@@ -341,7 +347,6 @@ func (c *PermissionCoordinator) cancelPlanApprovals(
 				RequestID:    candidate.approval.RequestID,
 				PlanRevision: candidate.approval.PlanRevision,
 				Outcome:      PlanApprovalCancel,
-				Approved:     false,
 				Confirmed:    false,
 				TargetMode:   candidate.approval.ReturnMode,
 			},

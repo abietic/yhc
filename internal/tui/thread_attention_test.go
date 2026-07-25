@@ -336,6 +336,170 @@ func TestThreadAttentionPreservesPlanTargetBeforeCallbackRelease(t *testing.T) {
 	}
 }
 
+func TestTUIProjectGraphPlanDecisionUsesProductionEventPath(t *testing.T) {
+	tests := []struct {
+		name         string
+		response     PermissionResponse
+		wantOutcome  engine.PlanApprovalOutcome
+		wantExecuted int64
+		wantPhase    engine.PlanPhase
+		wantMode     permission.Mode
+		wantDecision engine.PermissionInteractionDecision
+	}{
+		{
+			name:         "approve",
+			response:     PermissionAllow,
+			wantOutcome:  engine.PlanApprovalApprove,
+			wantExecuted: 1,
+			wantPhase:    engine.PlanPhaseInactive,
+			wantMode:     permission.ModeDefault,
+			wantDecision: engine.PermissionAllowOnce,
+		},
+		{
+			name:         "cancel",
+			response:     PermissionDeny,
+			wantOutcome:  engine.PlanApprovalCancel,
+			wantExecuted: 0,
+			wantPhase:    engine.PlanPhaseActive,
+			wantMode:     permission.ModePlan,
+			wantDecision: engine.PermissionDeny,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			sessionID := "tui-plan-" + test.name
+			if err := tools.SavePlan(
+				sessionID,
+				"",
+				"# Reviewed TUI Plan\n",
+			); err != nil {
+				t.Fatal(err)
+			}
+
+			var executions atomic.Int64
+			registry := tools.NewRegistry()
+			registry.Register(tools.ToolImpl{
+				Info:                 &schema.ToolInfo{Name: "ExitPlanMode"},
+				IsPlanModeTransition: true,
+				Execute: func(string) (string, error) {
+					executions.Add(1)
+					return "exited", nil
+				},
+			})
+			root := t.TempDir()
+			query := engine.NewQueryEngine(engine.QueryEngineConfig{
+				SessionID:     sessionID,
+				ThreadID:      sessionID + "-thread",
+				TranscriptDir: filepath.Join(root, "transcripts"),
+				CWD:           root,
+				ChatModel: &tuiRecoveryModel{responses: []*schema.Message{{
+					Role: schema.Assistant,
+					ToolCalls: []schema.ToolCall{{
+						ID:   "tui-plan-exit-" + test.name,
+						Type: "function",
+						Function: schema.FunctionCall{
+							Name:      "ExitPlanMode",
+							Arguments: `{}`,
+						},
+					}},
+				}}},
+				ToolRegistry:   registry,
+				ToolSelection:  &tools.ToolSelection{Names: []string{"ExitPlanMode"}},
+				PermissionMode: permission.ModePlan,
+				MaxTurns:       2,
+				PermissionPrompt: func(
+					context.Context,
+					engine.PermissionPromptRequest,
+				) engine.PermissionInteractionResult {
+					t.Fatal("ProjectGraph called the blocking TUI Plan adapter")
+					return engine.PermissionInteractionResult{
+						Decision: engine.PermissionDeny,
+					}
+				},
+			})
+			t.Cleanup(query.Close)
+
+			events, _ := query.SubmitMessage(
+				context.Background(),
+				"review Plan",
+			)
+			var requestEvent engine.QueryEvent
+			for event := range events {
+				if event.Type == engine.EventPermissionRequest &&
+					event.PermissionRequest != nil {
+					requestEvent = event
+				}
+			}
+			if requestEvent.PermissionRequest == nil ||
+				requestEvent.PermissionRequest.Source != "project_graph" ||
+				requestEvent.PermissionRequest.PlanApproval == nil {
+				t.Fatalf("ProjectGraph Plan request = %#v", requestEvent)
+			}
+
+			app := New(Config{Resumed: true, Engine: query})
+			app.rebindLeaderThreadView(sessionID + "-thread")
+			app.handleEngineEvent(requestEvent)
+			requestID := requestEvent.PermissionRequest.ToolUseID
+			if app.state != StatePlanApproval ||
+				app.threadAttention.activeID != requestID ||
+				!app.planDialog.IsVisible() {
+				t.Fatalf(
+					"Plan request presentation state=%v active=%q visible=%v",
+					app.state,
+					app.threadAttention.activeID,
+					app.planDialog.IsVisible(),
+				)
+			}
+			app.resolveThreadAttention(requestID, test.response)
+
+			deadline := time.Now().Add(5 * time.Second)
+			var items []engine.RuntimeItem
+			for len(items) == 0 && time.Now().Before(deadline) {
+				items = query.RuntimeItems()
+				if len(items) == 0 {
+					time.Sleep(time.Millisecond)
+				}
+			}
+			if len(items) != 1 ||
+				items[0].PermissionDecision == nil ||
+				items[0].PermissionDecision.Result.Decision !=
+					test.wantDecision ||
+				items[0].PermissionDecision.Result.PlanApproval == nil ||
+				items[0].PermissionDecision.Result.PlanApproval.Outcome !=
+					test.wantOutcome ||
+				items[0].PermissionDecision.Result.PlanApproval.Approved {
+				t.Fatalf("typed Plan runtime item = %#v", items)
+			}
+
+			item, ok, err := query.ClaimNextRuntimeItem()
+			if err != nil || !ok {
+				t.Fatalf(
+					"claim Plan decision item=%#v ok=%v err=%v",
+					item,
+					ok,
+					err,
+				)
+			}
+			resumed, _ := query.SubmitRuntimeItem(context.Background(), item)
+			for range resumed {
+			}
+			if executions.Load() != test.wantExecuted ||
+				query.PlanState().Phase != test.wantPhase ||
+				query.PermissionMode() != test.wantMode ||
+				query.GetApprovalTracker().Count() != 0 {
+				t.Fatalf(
+					"Plan result executions=%d state=%#v mode=%q grants=%d",
+					executions.Load(),
+					query.PlanState(),
+					query.PermissionMode(),
+					query.GetApprovalTracker().Count(),
+				)
+			}
+		})
+	}
+}
+
 func TestP138ColdProjectGraphAttentionEnqueuesTargetedResume(t *testing.T) {
 	registry := tools.NewRegistry()
 	var executions atomic.Int64

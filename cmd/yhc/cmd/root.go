@@ -328,12 +328,22 @@ func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) erro
 	engineCfg.CommandEntrypoint = commands.EntrypointPlain
 
 	stdinReader := bufio.NewReader(os.Stdin)
-	engineCfg.PermissionPrompt = makePlainPermissionPrompt(stdinReader, os.Stdout)
+	plainPrompt := makePlainPermissionPrompt(stdinReader, os.Stdout)
+	engineCfg.PermissionPrompt = plainPrompt
 
 	eng := engine.NewQueryEngine(engineCfg)
 	defer eng.Close()
 	defer printResumeHint(os.Stderr, eng)
 	if err := resumeConfiguredSession(ctx, eng, resumeID, os.Stderr); err != nil {
+		return err
+	}
+	if err := drivePlainPendingProjectGraphPermission(
+		ctx,
+		eng,
+		plainPrompt,
+		os.Stdout,
+		os.Stderr,
+	); err != nil {
 		return err
 	}
 
@@ -407,13 +417,83 @@ func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) erro
 		}
 
 		events, _ := eng.SubmitMessage(ctx, input)
+		if err := drivePlainQueryEvents(
+			ctx,
+			eng,
+			plainPrompt,
+			os.Stdout,
+			os.Stderr,
+			events,
+		); err != nil {
+			return fmt.Errorf("drive plain query events: %w", err)
+		}
+		fmt.Println()
+	}
+	return nil
+}
+
+func drivePlainPendingProjectGraphPermission(
+	ctx context.Context,
+	eng *engine.QueryEngine,
+	prompt engine.PermissionPromptFn,
+	stdout io.Writer,
+	stderr io.Writer,
+) error {
+	if eng == nil {
+		return errors.New("plain ProjectGraph engine is unavailable")
+	}
+	request, ok := eng.PendingProjectGraphPermissionRequest()
+	if !ok {
+		return nil
+	}
+	if err := resolvePlainProjectGraphPermission(
+		ctx,
+		eng,
+		prompt,
+		request,
+	); err != nil {
+		return err
+	}
+	events, err := claimPlainProjectGraphResume(ctx, eng)
+	if err != nil {
+		return err
+	}
+	return drivePlainQueryEvents(
+		ctx,
+		eng,
+		prompt,
+		stdout,
+		stderr,
+		events,
+	)
+}
+
+func drivePlainQueryEvents(
+	ctx context.Context,
+	eng *engine.QueryEngine,
+	prompt engine.PermissionPromptFn,
+	stdout io.Writer,
+	stderr io.Writer,
+	events <-chan engine.QueryEvent,
+) error {
+	if eng == nil {
+		return errors.New("plain ProjectGraph engine is unavailable")
+	}
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	for {
+		waitingForResume := false
 		for evt := range events {
 			switch evt.Type {
 			case engine.EventAssistant:
 				if evt.AssistantMessage != nil {
-					fmt.Print(evt.AssistantMessage.Content)
+					fmt.Fprint(stdout, evt.AssistantMessage.Content)
 				} else if evt.Message != nil {
-					fmt.Print(evt.Message.Content)
+					fmt.Fprint(stdout, evt.Message.Content)
 				}
 			case engine.EventToolResult:
 				if evt.ToolResultMessage != nil {
@@ -425,29 +505,99 @@ func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) erro
 					if len(content) > 200 {
 						content = content[:200] + "..."
 					}
-					fmt.Printf("\n[%s] %s\n", name, content)
+					fmt.Fprintf(stdout, "\n[%s] %s\n", name, content)
 				} else if evt.Message != nil {
 					content := evt.Message.Content
 					if len(content) > 200 {
 						content = content[:200] + "..."
 					}
-					fmt.Printf("\n[tool] %s\n", content)
+					fmt.Fprintf(stdout, "\n[tool] %s\n", content)
 				}
 			case engine.EventCompactBoundary:
-				fmt.Print("\n[compacting context...]\n")
+				fmt.Fprint(stdout, "\n[compacting context...]\n")
 			case engine.EventMaxTurnsReached:
-				fmt.Fprintf(os.Stderr, "\n[max turns reached]\n")
-			case engine.EventTerminal:
-				if evt.TerminalInfo != nil && evt.TerminalInfo.Reason != "" {
-					fmt.Fprintf(os.Stderr, "\n[session ended: %s]\n", evt.TerminalInfo.Reason)
+				fmt.Fprint(stderr, "\n[max turns reached]\n")
+			case engine.EventPermissionRequest:
+				if evt.PermissionRequest != nil &&
+					evt.PermissionRequest.Source == "project_graph" {
+					if err := resolvePlainProjectGraphPermission(
+						ctx,
+						eng,
+						prompt,
+						*evt.PermissionRequest,
+					); err != nil {
+						return err
+					}
 				}
-			default:
-				// Skip other events
+			case engine.EventTerminal:
+				if evt.TerminalInfo == nil {
+					continue
+				}
+				waitingForResume = evt.TerminalInfo.Reason == engine.TerminalWaitingInput
+				if !waitingForResume && evt.TerminalInfo.Reason != "" {
+					fmt.Fprintf(
+						stderr,
+						"\n[session ended: %s]\n",
+						evt.TerminalInfo.Reason,
+					)
+				}
 			}
 		}
-		fmt.Println()
+		if !waitingForResume {
+			return nil
+		}
+		var err error
+		events, err = claimPlainProjectGraphResume(ctx, eng)
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func resolvePlainProjectGraphPermission(
+	ctx context.Context,
+	eng *engine.QueryEngine,
+	prompt engine.PermissionPromptFn,
+	request engine.PermissionRequestEvent,
+) error {
+	if prompt == nil {
+		return errors.New("plain ProjectGraph interaction is unavailable")
+	}
+	result := prompt(ctx, engine.PermissionPromptRequest{
+		ToolName:     request.ToolName,
+		ToolUseID:    request.ToolUseID,
+		Input:        request.Input,
+		Message:      request.Message,
+		SessionScope: request.Message,
+		SessionID:    eng.SessionID(),
+		ThreadID:     eng.ThreadID(),
+		AgentID:      eng.AgentID(),
+		PlanApproval: request.PlanApproval,
+	})
+	if !eng.ResolvePermissionInteraction(request.ToolUseID, result) {
+		return fmt.Errorf(
+			"plain ProjectGraph interaction %q is no longer active",
+			request.ToolUseID,
+		)
 	}
 	return nil
+}
+
+func claimPlainProjectGraphResume(
+	ctx context.Context,
+	eng *engine.QueryEngine,
+) (<-chan engine.QueryEvent, error) {
+	item, ok, err := eng.ClaimNextRuntimeItem()
+	if err != nil {
+		return nil, err
+	}
+	if !ok || item.Kind != engine.RuntimeItemPermissionDecision {
+		return nil, errors.New(
+			"plain ProjectGraph permission decision was not claimable",
+		)
+	}
+	events, _ := eng.SubmitRuntimeItem(ctx, item)
+	return events, nil
 }
 
 func plainCommandRunsThroughEngine(registry *commands.Registry, input string) bool {
@@ -605,7 +755,6 @@ func readPlainPlanApproval(
 	switch lower {
 	case "p", "previous", "m", "manual":
 		decision.Outcome = engine.PlanApprovalApprove
-		decision.Approved = true
 		decision.Confirmed = returnMode == permission.ModeBypassPermissions
 		decision.TargetMode = returnMode
 		decision.ReviewedPlanDigest = reviewedDigest
@@ -613,7 +762,6 @@ func readPlainPlanApproval(
 		result.Message = ""
 	case "e", "edits", "acceptedits":
 		decision.Outcome = engine.PlanApprovalApprove
-		decision.Approved = true
 		decision.Confirmed = true
 		decision.TargetMode = permission.ModeAcceptEdits
 		decision.ReviewedPlanDigest = reviewedDigest
@@ -621,7 +769,6 @@ func readPlainPlanApproval(
 		result.Message = ""
 	case "b", "bypass":
 		decision.Outcome = engine.PlanApprovalApprove
-		decision.Approved = true
 		decision.Confirmed = true
 		decision.TargetMode = permission.ModeBypassPermissions
 		decision.ReviewedPlanDigest = reviewedDigest

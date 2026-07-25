@@ -102,7 +102,8 @@ func TestP171PlanApprovalTargetCommitsOnlyAfterToolResult(t *testing.T) {
 				decision := event.PermissionResolved.PlanApproval
 				if event.PermissionResolved.Kind != "plan_approval" ||
 					decision == nil ||
-					!decision.Approved ||
+					decision.Outcome != PlanApprovalApprove ||
+					!planApprovalAllowsExit(decision, "exit-target") ||
 					decision.TargetMode != permission.ModeBypassPermissions {
 					t.Fatalf(
 						"Plan approval resolution = %#v",
@@ -138,6 +139,7 @@ func TestP171PlanApprovalTargetCommitsOnlyAfterToolResult(t *testing.T) {
 		state.Phase != PlanPhaseInactive ||
 		state.Revision != 4 ||
 		eng.PermissionMode() != permission.ModeBypassPermissions ||
+		eng.approvalTracker.Count() != 0 ||
 		runtimePlan == nil ||
 		runtimePlan.Phase != PlanPhaseInactive ||
 		runtimePlan.PermissionMode != string(permission.ModeBypassPermissions) {
@@ -178,7 +180,7 @@ func TestP171GenericAllowAndRejectRemainActive(t *testing.T) {
 					PlanApproval: &PlanApprovalDecision{
 						RequestID:    request.RequestID,
 						PlanRevision: request.PlanRevision,
-						Approved:     false,
+						Outcome:      PlanApprovalRevise,
 						TargetMode:   permission.ModePlan,
 						Feedback:     "add rollback",
 					},
@@ -194,10 +196,11 @@ func TestP171GenericAllowAndRejectRemainActive(t *testing.T) {
 				return PermissionInteractionResult{
 					Decision: PermissionAllowOnce,
 					PlanApproval: &PlanApprovalDecision{
-						RequestID:    request.RequestID,
-						PlanRevision: request.PlanRevision,
-						Approved:     true,
-						TargetMode:   permission.ModeBypassPermissions,
+						RequestID:          request.RequestID,
+						PlanRevision:       request.PlanRevision,
+						Outcome:            PlanApprovalApprove,
+						ReviewedPlanDigest: request.InitialPlanDigest,
+						TargetMode:         permission.ModeBypassPermissions,
 					},
 				}
 			},
@@ -283,7 +286,8 @@ func TestP171GenericAllowAndRejectRemainActive(t *testing.T) {
 				state.Phase != PlanPhaseActive ||
 				state.ApprovalRequestID != "" ||
 				state.Revision != 3 ||
-				eng.PermissionMode() != permission.ModePlan {
+				eng.PermissionMode() != permission.ModePlan ||
+				eng.approvalTracker.Count() != 0 {
 				t.Fatalf(
 					"rejected Plan state executions=%d state=%#v mode=%q",
 					executions.Load(),
@@ -724,7 +728,6 @@ func approvedPlanInteraction(
 			PlanRevision:       request.PlanRevision,
 			Outcome:            PlanApprovalApprove,
 			ReviewedPlanDigest: request.InitialPlanDigest,
-			Approved:           true,
 			Confirmed:          true,
 			TargetMode:         target,
 		},

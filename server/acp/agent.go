@@ -580,10 +580,13 @@ func settleACPProjectGraphPermissionAfterDeliveryFailure(
 	}
 	resolver.ResolvePermissionInteraction(
 		evt.PermissionRequest.ToolUseID,
-		engine.PermissionInteractionResult{
-			Decision: engine.PermissionCancelled,
-			Message:  "ACP client event delivery failed",
-		},
+		acpPermissionTerminalResult(
+			engine.PermissionPromptRequest{
+				PlanApproval: evt.PermissionRequest.PlanApproval,
+			},
+			engine.PermissionCancelled,
+			"ACP client event delivery failed",
+		),
 	)
 }
 
@@ -1035,7 +1038,11 @@ func (a *Agent) toolSelection() *tools.ToolSelection {
 func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.PermissionPromptFn {
 	return func(ctx context.Context, request engine.PermissionPromptRequest) engine.PermissionInteractionResult {
 		if a.conn == nil {
-			return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: "no ACP connection"}
+			return acpPermissionTerminalResult(
+				request,
+				engine.PermissionDeny,
+				"no ACP connection",
+			)
 		}
 
 		callID := acpsdk.ToolCallId(request.ToolUseID)
@@ -1097,12 +1104,24 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 		})
 		if err != nil {
 			if ctx.Err() != nil {
-				return engine.PermissionInteractionResult{Decision: engine.PermissionCancelled, Message: "permission request cancelled"}
+				return acpPermissionTerminalResult(
+					request,
+					engine.PermissionCancelled,
+					"permission request cancelled",
+				)
 			}
 			if permCtx.Err() == context.DeadlineExceeded {
-				return engine.PermissionInteractionResult{Decision: engine.PermissionTimedOut, Message: "permission request timed out"}
+				return acpPermissionTerminalResult(
+					request,
+					engine.PermissionTimedOut,
+					"permission request timed out",
+				)
 			}
-			return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: fmt.Sprintf("permission request failed: %v", err)}
+			return acpPermissionTerminalResult(
+				request,
+				engine.PermissionDeny,
+				fmt.Sprintf("permission request failed: %v", err),
+			)
 		}
 
 		if resp.Outcome.Selected != nil {
@@ -1122,10 +1141,38 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 			}
 		}
 		if resp.Outcome.Cancelled != nil {
-			return engine.PermissionInteractionResult{Decision: engine.PermissionCancelled, Message: "permission request cancelled"}
+			return acpPermissionTerminalResult(
+				request,
+				engine.PermissionCancelled,
+				"permission request cancelled",
+			)
 		}
-		return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: "user denied permission"}
+		return acpPermissionTerminalResult(
+			request,
+			engine.PermissionDeny,
+			"user denied permission",
+		)
 	}
+}
+
+func acpPermissionTerminalResult(
+	request engine.PermissionPromptRequest,
+	decision engine.PermissionInteractionDecision,
+	message string,
+) engine.PermissionInteractionResult {
+	result := engine.PermissionInteractionResult{
+		Decision: decision,
+		Message:  message,
+	}
+	if request.PlanApproval != nil {
+		result.PlanApproval = &engine.PlanApprovalDecision{
+			RequestID:    request.PlanApproval.RequestID,
+			PlanRevision: request.PlanApproval.PlanRevision,
+			Outcome:      engine.PlanApprovalCancel,
+			TargetMode:   permission.ModePlan,
+		}
+	}
+	return result
 }
 
 func acpPlanApprovalOptions(
@@ -1178,7 +1225,6 @@ func acpPlanApprovalResult(
 	switch optionID {
 	case "plan_previous", "plan_manual":
 		decision.Outcome = engine.PlanApprovalApprove
-		decision.Approved = true
 		decision.Confirmed = request.ReturnMode == permission.ModeBypassPermissions
 		decision.TargetMode = request.ReturnMode
 		if decision.TargetMode == "" {
@@ -1189,7 +1235,6 @@ func acpPlanApprovalResult(
 		result.Message = ""
 	case "plan_accept_edits":
 		decision.Outcome = engine.PlanApprovalApprove
-		decision.Approved = true
 		decision.Confirmed = true
 		decision.TargetMode = permission.ModeAcceptEdits
 		decision.ReviewedPlanDigest = reviewedPlanDigest
@@ -1197,7 +1242,6 @@ func acpPlanApprovalResult(
 		result.Message = ""
 	case "plan_bypass":
 		decision.Outcome = engine.PlanApprovalApprove
-		decision.Approved = true
 		decision.Confirmed = true
 		decision.TargetMode = permission.ModeBypassPermissions
 		decision.ReviewedPlanDigest = reviewedPlanDigest

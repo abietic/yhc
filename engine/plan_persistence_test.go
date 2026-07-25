@@ -243,7 +243,7 @@ func TestP172ColdAwaitingApprovalNormalizesAndInvalidatesOldRequest(
 			Decision: PermissionAllowOnce,
 			PlanApproval: &PlanApprovalDecision{
 				RequestID: "exit-old", PlanRevision: 9,
-				Approved: true, Confirmed: true,
+				Outcome: PlanApprovalApprove, Confirmed: true,
 				TargetMode: permission.ModeBypassPermissions,
 			},
 		},

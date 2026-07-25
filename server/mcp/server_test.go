@@ -49,6 +49,32 @@ func TestDefaultMCPToolHookLogsMetadataWithoutPayloads(t *testing.T) {
 	}
 }
 
+func TestStandaloneMCPExcludesPlanModeTransitions(t *testing.T) {
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
+
+	for _, name := range []string{"EnterPlanMode", "ExitPlanMode"} {
+		impl, ok := registry.Get(name)
+		if !ok {
+			t.Fatalf("default registry missing %s", name)
+		}
+		if !impl.IsPlanModeTransition {
+			t.Fatalf("%s is not marked as a Plan transition", name)
+		}
+		if standaloneMCPToolExposable(impl) {
+			t.Fatalf("standalone MCP exposed %s without QueryEngine approval", name)
+		}
+	}
+
+	read, ok := registry.Get("Read")
+	if !ok {
+		t.Fatal("default registry missing Read")
+	}
+	if !standaloneMCPToolExposable(read) {
+		t.Fatal("standalone MCP unexpectedly excluded ordinary executable Read")
+	}
+}
+
 // =============================================================================
 // executeTool Tests
 // =============================================================================

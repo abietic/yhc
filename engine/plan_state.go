@@ -475,6 +475,7 @@ func normalizePlanApprovalDecision(
 		}
 		return result
 	}
+	decision.settled = false
 	decision.Feedback = strings.TrimSpace(decision.Feedback)
 	if decision.RequestID != request.RequestID ||
 		decision.PlanRevision != request.PlanRevision {
@@ -504,6 +505,10 @@ func normalizePlanApprovalDecision(
 			decision.Outcome = PlanApprovalCancel
 		}
 	}
+	// Approved is accepted only as a compatibility input. Outcome is the sole
+	// runtime authority and every normalized result must stop propagating the
+	// deprecated boolean.
+	decision.Approved = false
 
 	switch decision.Outcome {
 	case PlanApprovalRevise:
@@ -593,8 +598,8 @@ func normalizePlanApprovalDecision(
 			"Plan review is stale: the Plan file changed after review",
 		)
 	}
-	decision.Approved = true
 	decision.Feedback = ""
+	decision.settled = true
 	result.Decision = PermissionAllowOnce
 	result.Message = ""
 	result.PlanApproval = decision
@@ -606,6 +611,7 @@ func normalizePlanApprovalCancel(
 	decision *PlanApprovalDecision,
 	message string,
 ) PermissionInteractionResult {
+	decision.settled = false
 	decision.Approved = false
 	decision.Confirmed = false
 	decision.TargetMode = permission.ModePlan

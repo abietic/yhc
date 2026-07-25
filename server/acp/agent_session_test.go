@@ -16,6 +16,7 @@ import (
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
+	"github.com/abietic/yhc/tools"
 )
 
 // --- Tests for session management enhancements ---
@@ -812,6 +813,10 @@ func TestConsumeACPQueryEventsDrainsAfterHandlerError(t *testing.T) {
 			PermissionRequest: &engine.PermissionRequestEvent{
 				Source:    "project_graph",
 				ToolUseID: "permission-after-delivery-error",
+				PlanApproval: &engine.PlanApprovalRequest{
+					RequestID:    "permission-after-delivery-error",
+					PlanRevision: 7,
+				},
 			},
 		}
 		events <- engine.QueryEvent{
@@ -869,7 +874,14 @@ func TestConsumeACPQueryEventsDrainsAfterHandlerError(t *testing.T) {
 		t.Fatalf("transport handler calls = %d, want 1", calls)
 	}
 	if resolver.toolUseID != "permission-after-delivery-error" ||
-		resolver.result.Decision != engine.PermissionCancelled {
+		resolver.calls != 1 ||
+		resolver.result.Decision != engine.PermissionCancelled ||
+		resolver.result.PlanApproval == nil ||
+		resolver.result.PlanApproval.RequestID !=
+			"permission-after-delivery-error" ||
+		resolver.result.PlanApproval.PlanRevision != 7 ||
+		resolver.result.PlanApproval.Outcome != engine.PlanApprovalCancel ||
+		resolver.result.PlanApproval.TargetMode != permission.ModePlan {
 		t.Fatalf(
 			"permission settlement = (%q, %#v)",
 			resolver.toolUseID,
@@ -878,15 +890,123 @@ func TestConsumeACPQueryEventsDrainsAfterHandlerError(t *testing.T) {
 	}
 }
 
+func TestACPDeliveryFailureCancelsProjectGraphPlanExactlyOnce(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const sessionID = "acp-delivery-plan-cancel"
+	if err := tools.SavePlan(sessionID, "", "# ACP delivery Plan\n"); err != nil {
+		t.Fatal(err)
+	}
+	executions := 0
+	registry := tools.NewRegistry()
+	registry.Register(tools.ToolImpl{
+		Info:                 &schema.ToolInfo{Name: "ExitPlanMode"},
+		IsPlanModeTransition: true,
+		Execute: func(string) (string, error) {
+			executions++
+			return "exited", nil
+		},
+	})
+	root := t.TempDir()
+	query := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:      sessionID,
+		ThreadID:       sessionID + "-thread",
+		TranscriptDir:  filepath.Join(root, "transcripts"),
+		CWD:            root,
+		PermissionMode: permission.ModePlan,
+		ChatModel: &mockChatModel{responses: []*schema.Message{{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   sessionID + "-exit",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "ExitPlanMode",
+					Arguments: `{}`,
+				},
+			}},
+		}}},
+		ToolRegistry:  registry,
+		ToolSelection: &tools.ToolSelection{Names: []string{"ExitPlanMode"}},
+		MaxTurns:      2,
+		PermissionPrompt: func(
+			context.Context,
+			engine.PermissionPromptRequest,
+		) engine.PermissionInteractionResult {
+			t.Fatal("ProjectGraph called the blocking ACP Plan adapter")
+			return engine.PermissionInteractionResult{
+				Decision: engine.PermissionDeny,
+			}
+		},
+	})
+	t.Cleanup(query.Close)
+
+	events, _ := query.SubmitMessage(context.Background(), "review Plan")
+	var requestEvent engine.QueryEvent
+	for event := range events {
+		if event.Type == engine.EventPermissionRequest {
+			requestEvent = event
+		}
+	}
+	if requestEvent.PermissionRequest == nil ||
+		requestEvent.PermissionRequest.PlanApproval == nil {
+		t.Fatalf("ProjectGraph Plan request = %#v", requestEvent)
+	}
+
+	cause := errors.New("ACP client event delivery failed")
+	settleACPProjectGraphPermissionAfterDeliveryFailure(
+		query,
+		requestEvent,
+		cause,
+	)
+	settleACPProjectGraphPermissionAfterDeliveryFailure(
+		query,
+		requestEvent,
+		cause,
+	)
+	items := query.RuntimeItems()
+	if len(items) != 1 ||
+		items[0].PermissionDecision == nil ||
+		items[0].PermissionDecision.Result.Decision !=
+			engine.PermissionCancelled ||
+		items[0].PermissionDecision.Result.PlanApproval == nil ||
+		items[0].PermissionDecision.Result.PlanApproval.Outcome !=
+			engine.PlanApprovalCancel {
+		t.Fatalf("ACP delivery failure runtime items = %#v", items)
+	}
+
+	item, ok, err := query.ClaimNextRuntimeItem()
+	if err != nil || !ok {
+		t.Fatalf("claim ACP cancellation item=%#v ok=%v err=%v", item, ok, err)
+	}
+	resumed, _ := query.SubmitRuntimeItem(context.Background(), item)
+	for range resumed {
+	}
+	if executions != 0 ||
+		query.PlanState().Phase != engine.PlanPhaseActive ||
+		query.PermissionMode() != permission.ModePlan ||
+		query.GetApprovalTracker().Count() != 0 ||
+		len(query.RuntimeItems()) != 0 {
+		t.Fatalf(
+			"ACP delivery cancel executions=%d state=%#v mode=%q grants=%d items=%#v",
+			executions,
+			query.PlanState(),
+			query.PermissionMode(),
+			query.GetApprovalTracker().Count(),
+			query.RuntimeItems(),
+		)
+	}
+}
+
 type recordingACPPermissionResolver struct {
 	toolUseID string
 	result    engine.PermissionInteractionResult
+	calls     int
 }
 
 func (r *recordingACPPermissionResolver) ResolvePermissionInteraction(
 	toolUseID string,
 	result engine.PermissionInteractionResult,
 ) bool {
+	r.calls++
 	r.toolUseID = toolUseID
 	r.result = result
 	return true

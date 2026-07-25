@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,15 +53,15 @@ func TestPlainPermissionPromptUsesTruthfulGrantScopes(t *testing.T) {
 func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 	tests := []struct {
 		input     string
-		approved  bool
+		allowed   bool
 		confirmed bool
 		target    permission.Mode
 		outcome   engine.PlanApprovalOutcome
 		feedback  string
 	}{
-		{input: "m\n", approved: true, target: permission.ModeDontAsk, outcome: engine.PlanApprovalApprove},
-		{input: "e\n", approved: true, confirmed: true, target: permission.ModeAcceptEdits, outcome: engine.PlanApprovalApprove},
-		{input: "b\n", approved: true, confirmed: true, target: permission.ModeBypassPermissions, outcome: engine.PlanApprovalApprove},
+		{input: "m\n", allowed: true, target: permission.ModeDontAsk, outcome: engine.PlanApprovalApprove},
+		{input: "e\n", allowed: true, confirmed: true, target: permission.ModeAcceptEdits, outcome: engine.PlanApprovalApprove},
+		{input: "b\n", allowed: true, confirmed: true, target: permission.ModeBypassPermissions, outcome: engine.PlanApprovalApprove},
 		{input: "r add rollback\n", target: permission.ModePlan, outcome: engine.PlanApprovalRevise, feedback: "add rollback"},
 		{input: "n\n", target: permission.ModePlan, outcome: engine.PlanApprovalCancel},
 	}
@@ -91,7 +92,7 @@ func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 			if result.PlanApproval == nil ||
 				result.PlanApproval.RequestID != "plan-1" ||
 				result.PlanApproval.PlanRevision != 7 ||
-				result.PlanApproval.Approved != test.approved ||
+				result.PlanApproval.Approved ||
 				result.PlanApproval.Confirmed != test.confirmed ||
 				result.PlanApproval.TargetMode != test.target ||
 				result.PlanApproval.Outcome != test.outcome ||
@@ -99,7 +100,7 @@ func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 				t.Fatalf("input %q result = %#v", test.input, result)
 			}
 			wantDigest := ""
-			if test.approved {
+			if test.allowed {
 				wantDigest = engine.PlanBytesDigest([]byte("# Reviewed Plan"))
 			}
 			if result.PlanApproval.ReviewedPlanDigest != wantDigest {
@@ -110,10 +111,10 @@ func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 					wantDigest,
 				)
 			}
-			if test.approved && result.Decision != engine.PermissionAllowOnce {
+			if test.allowed && result.Decision != engine.PermissionAllowOnce {
 				t.Fatalf("input %q decision = %q", test.input, result.Decision)
 			}
-			if !test.approved && result.Decision != engine.PermissionDeny {
+			if !test.allowed && result.Decision != engine.PermissionDeny {
 				t.Fatalf("input %q decision = %q", test.input, result.Decision)
 			}
 			for _, label := range []string{"previous permissions", "auto-accept edits", "bypass permissions", "revise", "cancel"} {
@@ -131,6 +132,183 @@ func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 				t.Fatalf("plan prompt exposed generic grant scopes: %q", output.String())
 			}
 		})
+	}
+}
+
+func TestDrivePlainQueryEventsResolvesProjectGraphPlanApproval(t *testing.T) {
+	eng, executions := newPlainPlanTestEngine(t, "plain-plan-live")
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	prompt := makePlainPermissionPrompt(
+		bufio.NewReader(strings.NewReader("p\n")),
+		&stdout,
+	)
+	events, _ := eng.SubmitMessage(context.Background(), "review Plan")
+	if err := drivePlainQueryEvents(
+		context.Background(),
+		eng,
+		prompt,
+		&stdout,
+		&stderr,
+		events,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if executions.Load() != 1 ||
+		eng.PlanState().Phase != engine.PlanPhaseInactive ||
+		eng.PermissionMode() != permission.ModeDefault ||
+		eng.GetApprovalTracker().Count() != 0 {
+		t.Fatalf(
+			"plain Plan result executions=%d state=%#v mode=%q grants=%d",
+			executions.Load(),
+			eng.PlanState(),
+			eng.PermissionMode(),
+			eng.GetApprovalTracker().Count(),
+		)
+	}
+	if !strings.Contains(stdout.String(), "# Plain Plan") ||
+		!strings.Contains(stdout.String(), "[ExitPlanMode] exited") {
+		t.Fatalf("plain output = %q", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "[session ended: completed]") {
+		t.Fatalf("plain stderr = %q", stderr.String())
+	}
+}
+
+func TestDrivePlainPendingProjectGraphPlanCancellation(t *testing.T) {
+	eng, executions := newPlainPlanTestEngine(t, "plain-plan-pending")
+	events, _ := eng.SubmitMessage(context.Background(), "review Plan")
+	for range events {
+	}
+	if pending, ok := eng.PendingProjectGraphPermissionRequest(); !ok ||
+		pending.PlanApproval == nil {
+		t.Fatalf("pending plain Plan request = %#v, %v", pending, ok)
+	}
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	prompt := makePlainPermissionPrompt(
+		bufio.NewReader(strings.NewReader("n\n")),
+		&stdout,
+	)
+	if err := drivePlainPendingProjectGraphPermission(
+		context.Background(),
+		eng,
+		prompt,
+		&stdout,
+		&stderr,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if executions.Load() != 0 ||
+		eng.PlanState().Phase != engine.PlanPhaseActive ||
+		eng.PermissionMode() != permission.ModePlan ||
+		eng.GetApprovalTracker().Count() != 0 {
+		t.Fatalf(
+			"plain pending cancel executions=%d state=%#v mode=%q grants=%d",
+			executions.Load(),
+			eng.PlanState(),
+			eng.PermissionMode(),
+			eng.GetApprovalTracker().Count(),
+		)
+	}
+	if !strings.Contains(stdout.String(), "# Plain Plan") {
+		t.Fatalf("plain pending prompt = %q", stdout.String())
+	}
+}
+
+func newPlainPlanTestEngine(
+	t *testing.T,
+	sessionID string,
+) (*engine.QueryEngine, *atomic.Int64) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	if err := tools.SavePlan(sessionID, "", "# Plain Plan\n"); err != nil {
+		t.Fatal(err)
+	}
+	executions := &atomic.Int64{}
+	registry := tools.NewRegistry()
+	registry.Register(tools.ToolImpl{
+		Info:                 &schema.ToolInfo{Name: "ExitPlanMode"},
+		IsPlanModeTransition: true,
+		Execute: func(string) (string, error) {
+			executions.Add(1)
+			return "exited", nil
+		},
+	})
+	root := t.TempDir()
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:      sessionID,
+		ThreadID:       sessionID + "-thread",
+		TranscriptDir:  filepath.Join(root, "transcripts"),
+		CWD:            root,
+		PermissionMode: permission.ModePlan,
+		ChatModel: &headlessRecoveryModel{responses: []*schema.Message{{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   sessionID + "-exit",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "ExitPlanMode",
+					Arguments: `{}`,
+				},
+			}},
+		}}},
+		ToolRegistry:  registry,
+		ToolSelection: &tools.ToolSelection{Names: []string{"ExitPlanMode"}},
+		MaxTurns:      2,
+		PermissionPrompt: func(
+			context.Context,
+			engine.PermissionPromptRequest,
+		) engine.PermissionInteractionResult {
+			t.Fatal("ProjectGraph called the blocking plain Plan adapter")
+			return engine.PermissionInteractionResult{
+				Decision: engine.PermissionDeny,
+			}
+		},
+	})
+	t.Cleanup(eng.Close)
+	return eng, executions
+}
+
+func TestPlainPlanApprovalContextCancellationEmitsTypedCancel(t *testing.T) {
+	reader, input := io.Pipe()
+	t.Cleanup(func() {
+		_ = reader.Close()
+		_ = input.Close()
+	})
+	planPath := filepath.Join(t.TempDir(), "plan.md")
+	if err := os.WriteFile(planPath, []byte("# Plan\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writer := newSignalingWriter()
+	prompt := makePlainPermissionPrompt(bufio.NewReader(reader), writer)
+	ctx, cancel := context.WithCancel(context.Background())
+	resultCh := make(chan engine.PermissionInteractionResult, 1)
+	go func() {
+		resultCh <- prompt(ctx, engine.PermissionPromptRequest{
+			ToolName: "ExitPlanMode",
+			PlanApproval: &engine.PlanApprovalRequest{
+				RequestID: "plain-plan-cancel", PlanRevision: 9,
+				PlanFileIdentity: planPath,
+			},
+		})
+	}()
+	<-writer.firstWrite
+	cancel()
+	select {
+	case result := <-resultCh:
+		if result.Decision != engine.PermissionCancelled ||
+			result.PlanApproval == nil ||
+			result.PlanApproval.RequestID != "plain-plan-cancel" ||
+			result.PlanApproval.PlanRevision != 9 ||
+			result.PlanApproval.Outcome != engine.PlanApprovalCancel ||
+			result.PlanApproval.Approved ||
+			result.PlanApproval.TargetMode != permission.ModePlan {
+			t.Fatalf("plain Plan cancellation = %#v", result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("plain Plan prompt did not observe context cancellation")
 	}
 }
 

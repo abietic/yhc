@@ -1,14 +1,19 @@
 package engine
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/cloudwego/eino/schema"
+
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/tools"
 )
 
 func TestP200PlanDigestIdentifiesExactBytes(t *testing.T) {
@@ -74,15 +79,42 @@ func TestP200BeginApprovalCapturesExactInitialDigest(t *testing.T) {
 func TestP200ApprovalBindsReviewedBytesAtSettlement(t *testing.T) {
 	t.Run("unchanged reviewed bytes approve", func(t *testing.T) {
 		request, _ := p200ReviewRequest(t, "# Initial\n")
+		raw := p200TypedApproval(
+			request,
+			request.InitialPlanDigest,
+			permission.ModeDefault,
+			false,
+		)
+		if planApprovalAllowsExit(raw.PlanApproval, request.RequestID) {
+			t.Fatal("adapter-authored typed outcome bypassed engine settlement")
+		}
+		if _, ok := planModeTransition(
+			"ExitPlanMode",
+			request.RequestID,
+			raw.PlanApproval,
+		); ok {
+			t.Fatal("adapter-authored typed outcome changed permission mode")
+		}
 		result := normalizePlanApprovalDecision(
 			request,
-			p200TypedApproval(request, request.InitialPlanDigest, permission.ModeDefault, false),
+			raw,
 		)
 		if !result.Allowed() ||
 			result.PlanApproval == nil ||
 			result.PlanApproval.Outcome != PlanApprovalApprove ||
-			!result.PlanApproval.Approved {
+			result.PlanApproval.Approved ||
+			!planApprovalAllowsExit(result.PlanApproval, request.RequestID) {
 			t.Fatalf("unchanged approval = %#v", result)
+		}
+		if mode, ok := planModeTransition(
+			"ExitPlanMode",
+			request.RequestID,
+			result.PlanApproval,
+		); !ok || mode != permission.ModeDefault {
+			t.Fatalf("settled approval transition = (%q, %v)", mode, ok)
+		}
+		if planApprovalAllowsExit(result.PlanApproval, "another-request") {
+			t.Fatal("settled approval crossed request identity")
 		}
 	})
 
@@ -126,6 +158,80 @@ func TestP200ApprovalBindsReviewedBytesAtSettlement(t *testing.T) {
 			t.Fatalf("reloaded approval = %#v", result)
 		}
 	})
+}
+
+func TestP204SerializedTypedApproveCannotExecute(t *testing.T) {
+	request, _ := p200ReviewRequest(t, "# Serialized intent\n")
+	raw := p200TypedApproval(
+		request,
+		request.InitialPlanDigest,
+		permission.ModeDefault,
+		false,
+	)
+	payload, err := json.Marshal(raw.PlanApproval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded PlanApprovalDecision
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatal(err)
+	}
+
+	executions := 0
+	registry := tools.NewRegistry()
+	registry.Register(tools.ToolImpl{
+		Info:                 &schema.ToolInfo{Name: "ExitPlanMode"},
+		IsPlanModeTransition: true,
+		Execute: func(string) (string, error) {
+			executions++
+			return "exited", nil
+		},
+	})
+	outcome := executeToolCall(
+		context.Background(),
+		QueryParams{
+			ToolRegistry: registry,
+			CanUseTool: func(
+				ctx context.Context,
+				_ string,
+				_ map[string]any,
+				_ *ToolUseContext,
+			) (bool, string) {
+				SetPlanApprovalDecision(ctx, &decoded)
+				return true, ""
+			},
+			ToolExecutor: func(
+				context.Context,
+				string,
+				string,
+			) (string, error) {
+				executions++
+				return "exited", nil
+			},
+		},
+		nil,
+		&ToolUseContext{
+			PlanMode: true,
+			Options: &ToolUseOptions{
+				PermissionMode: permission.ModePlan,
+			},
+		},
+		toolCall(request.RequestID, "ExitPlanMode"),
+		nil,
+	)
+	if executions != 0 ||
+		outcome == nil ||
+		outcome.Result == nil ||
+		!strings.Contains(
+			outcome.Result.Content,
+			"requires a structured Plan approval decision",
+		) {
+		t.Fatalf(
+			"serialized typed approval executions=%d outcome=%#v",
+			executions,
+			outcome,
+		)
+	}
 }
 
 func TestP200TypedOutcomesAndLegacyCompatibility(t *testing.T) {
@@ -200,8 +306,33 @@ func TestP200TypedOutcomesAndLegacyCompatibility(t *testing.T) {
 				},
 			}
 		}
-		if result := normalizePlanApprovalDecision(request, legacy()); !result.Allowed() {
-			t.Fatalf("unchanged legacy approval = %#v", result)
+		legacyJSON, err := json.Marshal(legacy())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(legacyJSON), `"Approved":true`) {
+			t.Fatalf("legacy wire decision missing Approved: %s", legacyJSON)
+		}
+		var decoded PermissionInteractionResult
+		if err := json.Unmarshal(legacyJSON, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		unchanged := normalizePlanApprovalDecision(request, decoded)
+		if !unchanged.Allowed() ||
+			unchanged.PlanApproval == nil ||
+			unchanged.PlanApproval.Outcome != PlanApprovalApprove ||
+			unchanged.PlanApproval.Approved {
+			t.Fatalf("unchanged legacy approval = %#v", unchanged)
+		}
+		normalizedJSON, err := json.Marshal(unchanged)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(normalizedJSON), `"Approved"`) {
+			t.Fatalf(
+				"normalized decision re-emitted deprecated Approved: %s",
+				normalizedJSON,
+			)
 		}
 		if err := os.WriteFile(path, []byte("# Changed\n"), 0o600); err != nil {
 			t.Fatal(err)

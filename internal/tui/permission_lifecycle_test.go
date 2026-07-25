@@ -71,13 +71,37 @@ func TestPermissionInteractionResultPreservesExplicitPlanTarget(t *testing.T) {
 		planConfirmed:      true,
 	})
 	if got.Decision != engine.PermissionAllowOnce || got.PlanApproval == nil ||
-		!got.PlanApproval.Approved || !got.PlanApproval.Confirmed ||
+		got.PlanApproval.Approved || !got.PlanApproval.Confirmed ||
 		got.PlanApproval.Outcome != engine.PlanApprovalApprove ||
 		got.PlanApproval.ReviewedPlanDigest !=
 			engine.PlanBytesDigest([]byte("# Reviewed")) ||
 		got.PlanApproval.TargetMode != permission.ModeBypassPermissions ||
 		got.PlanApproval.RequestID != "plan-1" || got.PlanApproval.PlanRevision != 3 {
 		t.Fatalf("plan approval = %#v", got)
+	}
+}
+
+func TestPermissionTerminalResultEmitsTypedPlanCancel(t *testing.T) {
+	request := engine.PermissionPromptRequest{
+		PlanApproval: &engine.PlanApprovalRequest{
+			RequestID: "plan-terminal", PlanRevision: 9,
+		},
+	}
+	for _, decision := range []engine.PermissionInteractionDecision{
+		engine.PermissionCancelled,
+		engine.PermissionTimedOut,
+		engine.PermissionDeny,
+	} {
+		got := permissionTerminalResult(request, decision, "terminal")
+		if got.Decision != decision ||
+			got.PlanApproval == nil ||
+			got.PlanApproval.RequestID != "plan-terminal" ||
+			got.PlanApproval.PlanRevision != 9 ||
+			got.PlanApproval.Outcome != engine.PlanApprovalCancel ||
+			got.PlanApproval.Approved ||
+			got.PlanApproval.TargetMode != permission.ModePlan {
+			t.Fatalf("decision %q result = %#v", decision, got)
+		}
 	}
 }
 

@@ -239,9 +239,10 @@ func approvePlanExitForTest(
 			SetPlanApprovalDecision(ctx, &PlanApprovalDecision{
 				RequestID:    ToolUseIDFromContext(ctx),
 				PlanRevision: 1,
-				Approved:     true,
+				Outcome:      PlanApprovalApprove,
 				Confirmed:    true,
 				TargetMode:   target,
+				settled:      true,
 			})
 		}
 		if next == nil {

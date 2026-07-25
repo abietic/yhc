@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
+	"github.com/abietic/yhc/tools"
 )
 
 // --- Streaming Tests ---
@@ -1052,16 +1054,179 @@ func (c *planSelectingPermissionClient) RequestPermission(
 	}, nil
 }
 
+func TestACPProjectGraphPlanDecisionUsesProductionResolver(t *testing.T) {
+	tests := []struct {
+		name         string
+		optionID     string
+		wantOutcome  engine.PlanApprovalOutcome
+		wantDecision engine.PermissionInteractionDecision
+		wantExecuted int64
+		wantPhase    engine.PlanPhase
+		wantMode     permission.Mode
+	}{
+		{
+			name:         "approve",
+			optionID:     "plan_manual",
+			wantOutcome:  engine.PlanApprovalApprove,
+			wantDecision: engine.PermissionAllowOnce,
+			wantExecuted: 1,
+			wantPhase:    engine.PlanPhaseInactive,
+			wantMode:     permission.ModeDefault,
+		},
+		{
+			name:         "cancel",
+			optionID:     "plan_reject",
+			wantOutcome:  engine.PlanApprovalCancel,
+			wantDecision: engine.PermissionDeny,
+			wantExecuted: 0,
+			wantPhase:    engine.PlanPhaseActive,
+			wantMode:     permission.ModePlan,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			sessionID := "acp-plan-" + test.name
+			if err := tools.SavePlan(
+				sessionID,
+				"",
+				"# Reviewed ACP Plan\n",
+			); err != nil {
+				t.Fatal(err)
+			}
+
+			var executions atomic.Int64
+			registry := tools.NewRegistry()
+			registry.Register(tools.ToolImpl{
+				Info:                 &schema.ToolInfo{Name: "ExitPlanMode"},
+				IsPlanModeTransition: true,
+				Execute: func(string) (string, error) {
+					executions.Add(1)
+					return "exited", nil
+				},
+			})
+			root := t.TempDir()
+			query := engine.NewQueryEngine(engine.QueryEngineConfig{
+				SessionID:      sessionID,
+				ThreadID:       sessionID + "-thread",
+				TranscriptDir:  filepath.Join(root, "transcripts"),
+				CWD:            root,
+				PermissionMode: permission.ModePlan,
+				ChatModel: &mockChatModel{responses: []*schema.Message{{
+					Role: schema.Assistant,
+					ToolCalls: []schema.ToolCall{{
+						ID:   sessionID + "-exit",
+						Type: "function",
+						Function: schema.FunctionCall{
+							Name:      "ExitPlanMode",
+							Arguments: `{}`,
+						},
+					}},
+				}}},
+				ToolRegistry:  registry,
+				ToolSelection: &tools.ToolSelection{Names: []string{"ExitPlanMode"}},
+				MaxTurns:      2,
+				PermissionPrompt: func(
+					context.Context,
+					engine.PermissionPromptRequest,
+				) engine.PermissionInteractionResult {
+					t.Fatal("ProjectGraph called the blocking ACP Plan adapter")
+					return engine.PermissionInteractionResult{
+						Decision: engine.PermissionDeny,
+					}
+				},
+			})
+			t.Cleanup(query.Close)
+
+			events, _ := query.SubmitMessage(
+				context.Background(),
+				"review Plan",
+			)
+			var request *engine.PermissionRequestEvent
+			for event := range events {
+				if event.Type == engine.EventPermissionRequest {
+					request = event.PermissionRequest
+				}
+			}
+			if request == nil || request.Source != "project_graph" ||
+				request.PlanApproval == nil {
+				t.Fatalf("ProjectGraph Plan request = %#v", request)
+			}
+
+			agent := &Agent{permissionTimeout: time.Second}
+			client := &planSelectingPermissionClient{
+				optionID: test.optionID,
+			}
+			c2aR, c2aW := io.Pipe()
+			a2cR, a2cW := io.Pipe()
+			agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+			agent.SetConnection(agentConn)
+			_ = acpsdk.NewClientSideConnection(client, c2aW, a2cR)
+			t.Cleanup(func() {
+				_ = c2aW.Close()
+				_ = a2cW.Close()
+				_ = c2aR.Close()
+				_ = a2cR.Close()
+			})
+
+			if err := agent.resolveProjectGraphPermission(
+				context.Background(),
+				acpsdk.SessionId(sessionID),
+				query,
+				*request,
+			); err != nil {
+				t.Fatal(err)
+			}
+			items := query.RuntimeItems()
+			if len(items) != 1 ||
+				items[0].PermissionDecision == nil ||
+				items[0].PermissionDecision.Result.Decision !=
+					test.wantDecision ||
+				items[0].PermissionDecision.Result.PlanApproval == nil ||
+				items[0].PermissionDecision.Result.PlanApproval.Outcome !=
+					test.wantOutcome ||
+				items[0].PermissionDecision.Result.PlanApproval.Approved {
+				t.Fatalf("ACP typed Plan runtime item = %#v", items)
+			}
+
+			item, ok, err := query.ClaimNextRuntimeItem()
+			if err != nil || !ok {
+				t.Fatalf(
+					"claim ACP Plan item=%#v ok=%v err=%v",
+					item,
+					ok,
+					err,
+				)
+			}
+			resumed, _ := query.SubmitRuntimeItem(context.Background(), item)
+			for range resumed {
+			}
+			if executions.Load() != test.wantExecuted ||
+				query.PlanState().Phase != test.wantPhase ||
+				query.PermissionMode() != test.wantMode ||
+				query.GetApprovalTracker().Count() != 0 {
+				t.Fatalf(
+					"ACP Plan result executions=%d state=%#v mode=%q grants=%d",
+					executions.Load(),
+					query.PlanState(),
+					query.PermissionMode(),
+					query.GetApprovalTracker().Count(),
+				)
+			}
+		})
+	}
+}
+
 func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 	tests := []struct {
 		optionID string
-		approved bool
+		allowed  bool
 		target   permission.Mode
 		outcome  engine.PlanApprovalOutcome
 	}{
-		{optionID: "plan_manual", approved: true, target: permission.ModeDontAsk, outcome: engine.PlanApprovalApprove},
-		{optionID: "plan_accept_edits", approved: true, target: permission.ModeAcceptEdits, outcome: engine.PlanApprovalApprove},
-		{optionID: "plan_bypass", approved: true, target: permission.ModeBypassPermissions, outcome: engine.PlanApprovalApprove},
+		{optionID: "plan_manual", allowed: true, target: permission.ModeDontAsk, outcome: engine.PlanApprovalApprove},
+		{optionID: "plan_accept_edits", allowed: true, target: permission.ModeAcceptEdits, outcome: engine.PlanApprovalApprove},
+		{optionID: "plan_bypass", allowed: true, target: permission.ModeBypassPermissions, outcome: engine.PlanApprovalApprove},
 		{optionID: "plan_reject", target: permission.ModePlan, outcome: engine.PlanApprovalCancel},
 		{optionID: "unknown", target: permission.ModePlan, outcome: engine.PlanApprovalCancel},
 	}
@@ -1106,13 +1271,13 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 			if result.PlanApproval == nil ||
 				result.PlanApproval.RequestID != "plan-1" ||
 				result.PlanApproval.PlanRevision != 5 ||
-				result.PlanApproval.Approved != test.approved ||
+				result.PlanApproval.Approved ||
 				result.PlanApproval.TargetMode != test.target ||
 				result.PlanApproval.Outcome != test.outcome {
 				t.Fatalf("result = %#v", result)
 			}
 			wantDigest := ""
-			if test.approved {
+			if test.allowed {
 				wantDigest = engine.PlanBytesDigest(planBytes)
 			}
 			if result.PlanApproval.ReviewedPlanDigest != wantDigest {
@@ -1122,7 +1287,7 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 					wantDigest,
 				)
 			}
-			if test.approved &&
+			if test.allowed &&
 				result.Decision != engine.PermissionAllowOnce {
 				t.Fatalf("approved result = %#v", result)
 			}
@@ -1130,7 +1295,7 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 				!result.PlanApproval.Confirmed {
 				t.Fatalf("bypass was not explicitly confirmed: %#v", result)
 			}
-			if !test.approved && result.Decision != engine.PermissionDeny {
+			if !test.allowed && result.Decision != engine.PermissionDeny {
 				t.Fatalf("rejected result = %#v", result)
 			}
 
@@ -1162,6 +1327,30 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 				t.Fatalf("previous mode option = %#v", request.Options[0])
 			}
 		})
+	}
+}
+
+func TestACPPermissionTerminalResultEmitsTypedPlanCancel(t *testing.T) {
+	request := engine.PermissionPromptRequest{
+		PlanApproval: &engine.PlanApprovalRequest{
+			RequestID: "plan-terminal", PlanRevision: 11,
+		},
+	}
+	for _, decision := range []engine.PermissionInteractionDecision{
+		engine.PermissionCancelled,
+		engine.PermissionTimedOut,
+		engine.PermissionDeny,
+	} {
+		got := acpPermissionTerminalResult(request, decision, "terminal")
+		if got.Decision != decision ||
+			got.PlanApproval == nil ||
+			got.PlanApproval.RequestID != "plan-terminal" ||
+			got.PlanApproval.PlanRevision != 11 ||
+			got.PlanApproval.Outcome != engine.PlanApprovalCancel ||
+			got.PlanApproval.Approved ||
+			got.PlanApproval.TargetMode != permission.ModePlan {
+			t.Fatalf("decision %q result = %#v", decision, got)
+		}
 	}
 }
 

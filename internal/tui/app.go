@@ -502,10 +502,11 @@ func (a *App) taskAgentSnapshot() engine.AppStateSnapshot {
 func (a *App) MakePermissionPromptFn() engine.PermissionPromptFn {
 	return func(ctx contextPkg.Context, request engine.PermissionPromptRequest) engine.PermissionInteractionResult {
 		if a.program == nil {
-			return engine.PermissionInteractionResult{
-				Decision: engine.PermissionCancelled,
-				Message:  "TUI permission prompt unavailable",
-			}
+			return permissionTerminalResult(
+				request,
+				engine.PermissionCancelled,
+				"TUI permission prompt unavailable",
+			)
 		}
 
 		inputJSON := "{}"
@@ -552,12 +553,40 @@ func (a *App) MakePermissionPromptFn() engine.PermissionPromptFn {
 			return permissionInteractionResult(request, resp, responseData)
 		case <-ctx.Done():
 			a.program.Send(threadAttentionCanceledMsg{requestID: requestID})
-			return engine.PermissionInteractionResult{Decision: engine.PermissionCancelled, Message: "context canceled"}
+			return permissionTerminalResult(
+				request,
+				engine.PermissionCancelled,
+				"context canceled",
+			)
 		case <-time.After(5 * time.Minute):
 			a.program.Send(threadAttentionCanceledMsg{requestID: requestID})
-			return engine.PermissionInteractionResult{Decision: engine.PermissionTimedOut, Message: "permission request timed out"}
+			return permissionTerminalResult(
+				request,
+				engine.PermissionTimedOut,
+				"permission request timed out",
+			)
 		}
 	}
+}
+
+func permissionTerminalResult(
+	request engine.PermissionPromptRequest,
+	decision engine.PermissionInteractionDecision,
+	message string,
+) engine.PermissionInteractionResult {
+	result := engine.PermissionInteractionResult{
+		Decision: decision,
+		Message:  message,
+	}
+	if request.PlanApproval != nil {
+		result.PlanApproval = &engine.PlanApprovalDecision{
+			RequestID:    request.PlanApproval.RequestID,
+			PlanRevision: request.PlanApproval.PlanRevision,
+			Outcome:      engine.PlanApprovalCancel,
+			TargetMode:   permission.ModePlan,
+		}
+	}
+	return result
 }
 
 func cloneTUIPlanApprovalRequest(request *engine.PlanApprovalRequest) *engine.PlanApprovalRequest {
@@ -583,7 +612,6 @@ func permissionInteractionResult(
 		}
 		if response == PermissionAllow {
 			approval.Outcome = engine.PlanApprovalApprove
-			approval.Approved = true
 			approval.Confirmed = responseData.planConfirmed
 			approval.TargetMode = responseData.planTarget
 			return engine.PermissionInteractionResult{

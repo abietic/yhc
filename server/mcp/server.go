@@ -78,14 +78,10 @@ func Serve(ctx context.Context, cfg Config) error {
 		Version: buildinfo.Current().Version,
 	}, nil)
 
-	// Register each non-hidden tool from the registry.
+	// Register each tool that is safe to expose without QueryEngine ownership.
 	for _, info := range reg.List() {
 		impl, ok := reg.Get(info.Name)
-		if !ok || impl.IsHidden {
-			continue
-		}
-		// Skip tools that require runtime context (no local executor).
-		if impl.Execute == nil && impl.ExecuteCtx == nil {
+		if !ok || !standaloneMCPToolExposable(impl) {
 			continue
 		}
 
@@ -135,6 +131,12 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 
 	return server.Run(ctx, &sdkmcp.StdioTransport{})
+}
+
+func standaloneMCPToolExposable(impl tools.ToolImpl) bool {
+	return !impl.IsHidden &&
+		!impl.IsPlanModeTransition &&
+		(impl.Execute != nil || impl.ExecuteCtx != nil)
 }
 
 // executeTool dispatches a CallToolRequest to the appropriate tool implementation.
