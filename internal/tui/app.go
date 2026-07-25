@@ -272,21 +272,19 @@ func New(cfg Config) *App {
 	styles := StylesForTheme(theme)
 	resolver := keybindings.NewResolver()
 
-	ta := textarea.New()
-	ta.Placeholder = "Ask anything..."
-	ta.ShowLineNumbers = false
-	ta.CharLimit = 0
-	ta.SetWidth(80)
-	ta.SetHeight(1)
-	ta.Focus()
-	ta.SetPromptFunc(2, func(lineIdx int) string {
-		if lineIdx == 0 {
-			return "❯ "
-		}
-		return "  "
-	})
-	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
-	ta.BlurredStyle.CursorLine = lipgloss.NewStyle()
+	ta := newBoundedTextarea(
+		"Ask anything...",
+		80,
+		1,
+		2,
+		func(lineIdx int) string {
+			if lineIdx == 0 {
+				return "❯ "
+			}
+			return "  "
+		},
+		cfg.ReducedMotion,
+	)
 
 	cmdReg := commands.NewRegistry()
 	commands.RegisterDefaults(cmdReg)
@@ -330,7 +328,7 @@ func New(cfg Config) *App {
 		agentWizard:     NewAgentWizard(styles),
 		teamsPanel:      NewTeamsPanel(styles),
 		commandPalette:  NewCommandPalette(styles),
-		planDialog:      NewPlanDialog(styles),
+		planDialog:      newPlanDialog(styles, resolver, cfg.ReducedMotion),
 		questionDialog:  NewQuestionDialog(styles),
 		agentPicker:     NewAgentThreadPicker(styles),
 		expandSearch:    NewExpandSearchOverlay(styles),
@@ -1269,6 +1267,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, permissionTimeoutTick()
 		}
 		return a, nil
+	}
+
+	if a.hasDialog(StatePlanApproval) &&
+		a.planDialog.feedbackFocused() {
+		cmd := a.planDialog.Update(msg)
+		a.updateLayout()
+		return a, cmd
 	}
 
 	// Update textarea

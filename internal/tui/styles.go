@@ -42,6 +42,14 @@ type Styles struct {
 	DialogBorder lipgloss.Style
 	DialogTitle  lipgloss.Style
 	DialogHelp   lipgloss.Style
+	// Dialog input styles are separate from the main composer because modal
+	// editors own a raised surface and explicit idle/focused borders.
+	DialogInputSurface       lipgloss.Style
+	DialogInputBorder        lipgloss.Style
+	DialogInputBorderFocused lipgloss.Style
+	DialogInputText          lipgloss.Style
+	DialogInputPlaceholder   lipgloss.Style
+	DialogInputCursor        lipgloss.Style
 
 	// General
 	Subtle      lipgloss.Style

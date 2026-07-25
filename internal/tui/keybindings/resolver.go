@@ -62,6 +62,18 @@ func (r *Resolver) SetBindings(blocks []Block) {
 	r.setBindingsLocked(blocks)
 }
 
+// ResetPending cancels any incomplete chord before input ownership moves to
+// another editor or modal region.
+func (r *Resolver) ResetPending() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.pending = nil
+	r.contexts = ""
+	r.mu.Unlock()
+}
+
 func (r *Resolver) setBindingsLocked(blocks []Block) {
 	r.blocks = cloneBlocks(blocks)
 	r.compiled = make(map[Context][]compiledBinding)

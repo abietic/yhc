@@ -76,6 +76,32 @@ func TestResolverChordLifecycle(t *testing.T) {
 	}
 }
 
+func TestResolverResetPendingPreventsEditorChordLeak(t *testing.T) {
+	resolver := NewResolver()
+	resolver.SetBindings([]Block{{
+		Context: ContextChat,
+		Bindings: map[string]Action{
+			"ctrl+x ctrl+s": ActionChatSubmit,
+		},
+	}})
+	started := resolver.ResolveEvent(
+		tea.KeyMsg{Type: tea.KeyCtrlX},
+		ContextChat,
+	)
+	if started.Kind != ResolutionChordStarted {
+		t.Fatalf("chord start = %#v", started)
+	}
+
+	resolver.ResetPending()
+	got := resolver.ResolveEvent(
+		tea.KeyMsg{Type: tea.KeyCtrlS},
+		ContextChat,
+	)
+	if got.Kind != ResolutionNone {
+		t.Fatalf("post-reset chord resolution = %#v", got)
+	}
+}
+
 func TestResolverSetBindingsDefensiveCopy(t *testing.T) {
 	blocks := []Block{{Context: ContextChat, Bindings: map[string]Action{"alt+up": ActionChatNextAgent}}}
 	resolver := NewResolver()

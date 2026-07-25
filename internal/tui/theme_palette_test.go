@@ -259,6 +259,24 @@ func TestRevontuliStylesWiring(t *testing.T) {
 		if got := styles.EnoOutline.GetForeground(); got != lipgloss.TerminalColor(palette.enoOutline) {
 			t.Errorf("%s: EnoOutline foreground = %v, want %q", name, got, palette.enoOutline)
 		}
+		if got := styles.DialogInputSurface.GetBackground(); got != lipgloss.TerminalColor(palette.element) {
+			t.Errorf("%s: DialogInputSurface background = %v, want %q", name, got, palette.element)
+		}
+		if got := styles.DialogInputBorder.GetBorderTopForeground(); got != lipgloss.TerminalColor(palette.border) {
+			t.Errorf("%s: DialogInputBorder = %v, want %q", name, got, palette.border)
+		}
+		if got := styles.DialogInputBorderFocused.GetBorderTopForeground(); got != lipgloss.TerminalColor(palette.permission) {
+			t.Errorf("%s: DialogInputBorderFocused = %v, want %q", name, got, palette.permission)
+		}
+		if got := styles.DialogInputText.GetForeground(); got != lipgloss.TerminalColor(palette.permission) {
+			t.Errorf("%s: DialogInputText foreground = %v, want %q", name, got, palette.permission)
+		}
+		if got := styles.DialogInputPlaceholder.GetForeground(); got != lipgloss.TerminalColor(palette.placeholder) {
+			t.Errorf("%s: DialogInputPlaceholder = %v, want %q", name, got, palette.placeholder)
+		}
+		if got := styles.DialogInputCursor.GetBackground(); got != lipgloss.TerminalColor(palette.brand) {
+			t.Errorf("%s: DialogInputCursor background = %v, want %q", name, got, palette.brand)
+		}
 	}
 }
 

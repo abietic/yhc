@@ -237,8 +237,13 @@ func TestP201PlanFocusRoutesKeysByRegion(t *testing.T) {
 		Runes: []rune("cover rollback"),
 	})
 	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEsc})
-	if dialog.focus != planFocusActions || dialog.feedback != "cover rollback" {
-		t.Fatalf("feedback Esc focus=%s draft=%q", dialog.focus, dialog.feedback)
+	if dialog.focus != planFocusActions ||
+		dialog.Feedback() != "cover rollback" {
+		t.Fatalf(
+			"feedback Esc focus=%s draft=%q",
+			dialog.focus,
+			dialog.Feedback(),
+		)
 	}
 	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
 	done, _ = dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
@@ -366,8 +371,12 @@ func TestP201PlanResponsiveLayoutAndStatePreservation(t *testing.T) {
 				dialog.focus = focus
 				if focus == planFocusFeedback {
 					dialog.selectedIdx = len(dialog.options) - 1
-					dialog.feedback = "compact draft"
-					dialog.feedbackCur = len(dialog.feedback)
+					dialog.feedbackEditor.SetValue("compact draft")
+					setTextareaRuneCursor(
+						&dialog.feedbackEditor,
+						len([]rune(dialog.Feedback())),
+					)
+					dialog.feedbackEditor.Focus()
 				}
 				rendered := dialog.Overlay("", viewport.width, viewport.height)
 				lines := strings.Split(rendered, "\n")
@@ -466,12 +475,16 @@ func TestP201PlanDialogGoldenStates(t *testing.T) {
 	} {
 		dialog.focus = state.focus
 		dialog.selectedIdx = min(1, len(dialog.options)-1)
-		dialog.feedback = ""
-		dialog.feedbackCur = 0
+		dialog.feedbackEditor.Reset()
+		dialog.feedbackEditor.Blur()
 		if state.focus == planFocusFeedback {
 			dialog.selectedIdx = len(dialog.options) - 1
-			dialog.feedback = "cover rollback"
-			dialog.feedbackCur = len(dialog.feedback)
+			dialog.feedbackEditor.SetValue("cover rollback")
+			setTextareaRuneCursor(
+				&dialog.feedbackEditor,
+				len([]rune(dialog.Feedback())),
+			)
+			dialog.feedbackEditor.Focus()
 		}
 		actual.WriteString("== " + state.name + " ==\n")
 		actual.WriteString(normalizeP201PlanGolden(

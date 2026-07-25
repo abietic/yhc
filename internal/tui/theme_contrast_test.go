@@ -61,6 +61,36 @@ func TestAuroraDesignSwatchContrastGate(t *testing.T) {
 	}
 }
 
+func TestP202DialogInputTextContrastGate(t *testing.T) {
+	const minRatio = 4.5
+	for _, theme := range []ThemeName{
+		ThemePolarNight,
+		ThemeDaybreak,
+		ThemeSnowy,
+		ThemeAubergine,
+	} {
+		t.Run(string(theme), func(t *testing.T) {
+			palette := getPalette(theme)
+			ratio, err := contrastRatio(
+				string(palette.permission),
+				string(palette.element),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ratio < minRatio {
+				t.Fatalf(
+					"dialog input text %s / %s: contrast %.2f:1, want >= %.1f:1",
+					palette.permission,
+					palette.element,
+					ratio,
+					minRatio,
+				)
+			}
+		})
+	}
+}
+
 // contrastRatio computes the WCAG 2.x contrast ratio between two #RRGGBB
 // sRGB colors.
 func contrastRatio(fgHex, bgHex string) (float64, error) {

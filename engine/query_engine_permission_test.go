@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -297,6 +298,83 @@ func TestQueryEngineDefaultModeDoesNotTrackDenials(t *testing.T) {
 	consecutive, total := eng.GetDenialTrackingState()
 	if consecutive != 0 || total != 0 {
 		t.Fatalf("expected denial tracking counters to be 0 in default mode, got consecutive=%d total=%d", consecutive, total)
+	}
+}
+
+func TestP202PlanReviseBypassesGenericDenialAccounting(t *testing.T) {
+	const sessionID = "p20-2-revise-accounting"
+	planPath := p200PreparePlan(t, sessionID, "", "# Plan\n")
+	registry := tools.NewRegistry()
+	registry.Register(planExitTestTool(nil))
+
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:      sessionID,
+		ThreadID:       "p20-2-thread",
+		CWD:            t.TempDir(),
+		PermissionMode: permission.ModePlan,
+		ToolRegistry:   registry,
+		PermissionPrompt: func(
+			_ context.Context,
+			request PermissionPromptRequest,
+		) PermissionInteractionResult {
+			return PermissionInteractionResult{
+				Decision: PermissionDeny,
+				Message:  "revise Plan",
+				PlanApproval: &PlanApprovalDecision{
+					RequestID:    request.PlanApproval.RequestID,
+					PlanRevision: request.PlanApproval.PlanRevision,
+					Outcome:      PlanApprovalRevise,
+					Feedback:     "cover rollback",
+					TargetMode:   permission.ModePlan,
+				},
+			}
+		},
+	})
+	eng.planMu.Lock()
+	eng.planState = PlanState{
+		Phase:            PlanPhaseActive,
+		Revision:         1,
+		PlanFileIdentity: planPath,
+		ReturnMode:       permission.ModeAuto,
+	}
+	eng.planMu.Unlock()
+	if _, err := eng.beginPlanTurn("p20-2-turn"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		eng.endPlanTurn("p20-2-turn")
+		eng.Close()
+	})
+
+	allowed, reason := eng.wrappedCanUseTool(
+		withToolUseID(context.Background(), "p20-2-exit"),
+		"ExitPlanMode",
+		map[string]any{},
+		&ToolUseContext{
+			PlanMode: true,
+			Options: &ToolUseOptions{
+				PermissionMode: permission.ModePlan,
+			},
+		},
+	)
+	if allowed ||
+		!strings.Contains(reason, "cover rollback") {
+		t.Fatalf("Revise result = allowed:%v reason:%q", allowed, reason)
+	}
+	if denials := eng.GetPermissionDenials(); len(denials) != 0 {
+		t.Fatalf("Revise entered generic denials: %#v", denials)
+	}
+	if consecutive, total := eng.GetDenialTrackingState(); consecutive != 0 ||
+		total != 0 {
+		t.Fatalf(
+			"Revise entered auto-denial counters: consecutive=%d total=%d",
+			consecutive,
+			total,
+		)
+	}
+	if state := eng.PlanState(); state.Phase != PlanPhaseActive ||
+		state.ReturnMode != permission.ModeAuto {
+		t.Fatalf("Revise state = %#v", state)
 	}
 }
 

@@ -1,6 +1,6 @@
 package tui
 
-const maxComposerUndoEntries = 100
+const maxComposerUndoEntries = maxTextEditorUndoEntries
 
 type composerUndoEntry struct {
 	Text         string
@@ -12,11 +12,11 @@ func (a *App) captureComposerUndoEntry() composerUndoEntry {
 	if a == nil {
 		return composerUndoEntry{}
 	}
-	line := a.textarea.LineInfo()
+	snapshot := captureTextEditorSnapshot(a.textarea)
 	return composerUndoEntry{
-		Text:         a.textarea.Value(),
+		Text:         snapshot.Text,
 		Elements:     cloneThreadComposerElements(a.composerElements),
-		CursorOffset: textareaCursorRuneOffset(a.textarea.Value(), a.textarea.Line(), line.StartColumn+line.ColumnOffset),
+		CursorOffset: snapshot.CursorOffset,
 	}
 }
 
@@ -31,8 +31,11 @@ func (a *App) recordComposerUndo(before composerUndoEntry) {
 		}
 	}
 	a.composerUndo = append(a.composerUndo, before)
-	if len(a.composerUndo) > maxComposerUndoEntries {
-		a.composerUndo = append([]composerUndoEntry(nil), a.composerUndo[len(a.composerUndo)-maxComposerUndoEntries:]...)
+	if len(a.composerUndo) > maxTextEditorUndoEntries {
+		a.composerUndo = append(
+			[]composerUndoEntry(nil),
+			a.composerUndo[len(a.composerUndo)-maxTextEditorUndoEntries:]...,
+		)
 	}
 }
 
@@ -57,8 +60,8 @@ func (a *App) applyComposerUndoEntry(entry composerUndoEntry) {
 }
 
 func cloneComposerUndoEntries(entries []composerUndoEntry) []composerUndoEntry {
-	if len(entries) > maxComposerUndoEntries {
-		entries = entries[len(entries)-maxComposerUndoEntries:]
+	if len(entries) > maxTextEditorUndoEntries {
+		entries = entries[len(entries)-maxTextEditorUndoEntries:]
 	}
 	cloned := append([]composerUndoEntry(nil), entries...)
 	for i := range cloned {

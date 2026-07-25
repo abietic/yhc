@@ -417,6 +417,24 @@ func stylesFromPalette(p colorPalette) Styles {
 			Foreground(p.permission),
 		DialogHelp: lipgloss.NewStyle().
 			Foreground(p.inactive),
+		DialogInputSurface: lipgloss.NewStyle().
+			Background(p.element),
+		DialogInputBorder: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(p.border),
+		DialogInputBorderFocused: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(p.permission),
+		DialogInputText: lipgloss.NewStyle().
+			Foreground(p.permission).
+			Background(p.element),
+		DialogInputPlaceholder: lipgloss.NewStyle().
+			Foreground(p.placeholder).
+			Background(p.element).
+			Italic(true),
+		DialogInputCursor: lipgloss.NewStyle().
+			Foreground(p.element).
+			Background(p.brand),
 
 		Subtle:  lipgloss.NewStyle().Foreground(p.subtle),
 		Dim:     lipgloss.NewStyle().Foreground(p.inactive).Faint(true),

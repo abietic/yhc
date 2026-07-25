@@ -429,24 +429,7 @@ func (a *App) handleMentionPayload(msg composerMentionPayloadMsg) {
 }
 
 func (a *App) setTextareaRuneCursor(position int) {
-	runes := []rune(a.textarea.Value())
-	position = max(0, min(position, len(runes)))
-	line, column := 0, 0
-	for _, r := range runes[:position] {
-		if r == '\n' {
-			line++
-			column = 0
-		} else {
-			column++
-		}
-	}
-	for a.textarea.Line() > line {
-		a.textarea.CursorUp()
-	}
-	for a.textarea.Line() < line {
-		a.textarea.CursorDown()
-	}
-	a.textarea.SetCursor(column)
+	setTextareaRuneCursor(&a.textarea, position)
 }
 
 func (a *App) renderMentionHints() string {
