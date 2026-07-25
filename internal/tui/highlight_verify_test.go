@@ -13,21 +13,20 @@ func TestStreamingMarkdownCodeBlockHighlightWithLanguage(t *testing.T) {
 	sm := &StreamingMarkdown{}
 	result := sm.Render(content, 80, ThemePolarNight)
 
-	// In terminal256, #00AAFF (keyword blue) maps to color 39
-	hasKeywordColor := strings.Contains(result, "\x1b[38;5;39m")
-	// #00D787 (function green) maps to color 42
-	hasFuncColor := strings.Contains(result, "\x1b[38;5;42m")
-	// #C69669 (string orange) maps to color 173
-	hasStringColor := strings.Contains(result, "\x1b[38;5;173m")
+	// Glamour's Chroma path downsamples the Revontuli semantic colors to
+	// terminal256: violet keywords, teal functions, and green strings.
+	hasKeywordColor := strings.Contains(result, "\x1b[38;5;141m")
+	hasFuncColor := strings.Contains(result, "\x1b[38;5;79m")
+	hasStringColor := strings.Contains(result, "\x1b[38;5;114m")
 
 	if !hasKeywordColor {
-		t.Error("Missing keyword highlighting color (38;5;39) in rendered code block with language tag")
+		t.Error("Missing semantic keyword highlighting color (38;5;141) in rendered code block with language tag")
 	}
 	if !hasFuncColor {
-		t.Error("Missing function name highlighting color (38;5;42) in rendered code block with language tag")
+		t.Error("Missing semantic function highlighting color (38;5;79) in rendered code block with language tag")
 	}
 	if !hasStringColor {
-		t.Error("Missing string literal highlighting color (38;5;173) in rendered code block with language tag")
+		t.Error("Missing semantic string highlighting color (38;5;114) in rendered code block with language tag")
 	}
 }
 
@@ -39,11 +38,9 @@ func TestStreamingMarkdownCodeBlockNoLanguagePlain(t *testing.T) {
 	sm := &StreamingMarkdown{}
 	result := sm.Render(content, 80, ThemePolarNight)
 
-	// Should NOT have keyword color (39 = #00AAFF) that chroma would produce
-	// if auto-detection were active.
-	hasKeywordColor := strings.Contains(result, "\x1b[38;5;39m")
-	// Should NOT have function color (42 = #00D787)
-	hasFuncColor := strings.Contains(result, "\x1b[38;5;42m")
+	// Should not have the semantic Chroma colors when auto-detection is off.
+	hasKeywordColor := strings.Contains(result, "\x1b[38;5;141m")
+	hasFuncColor := strings.Contains(result, "\x1b[38;5;79m")
 
 	if hasKeywordColor {
 		t.Error("Code block without language tag should not have keyword highlighting color")
@@ -82,9 +79,9 @@ func TestStreamingMarkdownCodeBlockStreamingHighlight(t *testing.T) {
 	}
 
 	// Should have keyword/function colors from chroma
-	hasColor39 := strings.Contains(result, "\x1b[38;5;39m") // keyword
-	hasColor42 := strings.Contains(result, "\x1b[38;5;42m") // function
-	if !hasColor39 && !hasColor42 {
+	hasViolet := strings.Contains(result, "\x1b[38;5;141m") // keyword
+	hasTeal := strings.Contains(result, "\x1b[38;5;79m")    // function
+	if !hasViolet && !hasTeal {
 		t.Error("Streamed code block missing syntax highlighting colors after completion")
 	}
 }
@@ -102,11 +99,11 @@ func TestStreamingMarkdownCodeBlockTildeFence(t *testing.T) {
 	result2 := sm2.Render(contentNoLang, 80, ThemePolarNight)
 
 	// With language: should have keyword color
-	if !strings.Contains(result1, "\x1b[38;5;39m") {
+	if !strings.Contains(result1, "\x1b[38;5;141m") {
 		t.Error("Tilde fence with language tag missing keyword highlighting")
 	}
 	// Without language: should NOT have keyword color
-	if strings.Contains(result2, "\x1b[38;5;39m") {
+	if strings.Contains(result2, "\x1b[38;5;141m") {
 		t.Error("Tilde fence without language tag should not have keyword highlighting")
 	}
 }

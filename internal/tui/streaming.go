@@ -463,5 +463,5 @@ func (s *StreamingRenderer) GetStats() StreamingStats {
 
 // StreamingCursorStyle returns the lipgloss style for the streaming cursor.
 func StreamingCursorStyle() lipgloss.Style {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color("#E4B35C"))
+	return defaultStyles().ToolRunning
 }

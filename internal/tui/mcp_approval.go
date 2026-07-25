@@ -216,7 +216,7 @@ func (d *MCPApprovalDialog) Overlay(base string, width, height int) string {
 	// Use lipgloss border for the modal
 	boxStyle := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("#E4B35C")). // warning amber
+		BorderForeground(d.styles.Warning.GetForeground()).
 		Padding(1, 2).
 		Width(dialogWidth)
 

@@ -205,10 +205,10 @@ func (p *ModelPicker) renderItems(dialogWidth int) []string {
 	lines := make([]string, 0, len(p.items))
 
 	// Styling
-	providerStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#B1B9F9"))
-	activeStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#67C27E")).Bold(true)
-	capStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#888888"))
-	tierStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#E4B35C"))
+	providerStyle := p.styles.DialogTitle
+	activeStyle := p.styles.ToolSuccess.Bold(true)
+	capStyle := p.styles.Dim
+	tierStyle := p.styles.Warning
 	cursorStyle := lipgloss.NewStyle().Reverse(true)
 
 	for i, item := range p.items {

@@ -233,8 +233,10 @@ func (s *ExpandSearchOverlay) Render(width int) string {
 	// Style the entire bar with a background to separate from content
 	barStyle := lipgloss.NewStyle().
 		Width(width).
-		Background(lipgloss.Color("#2A2A2A")).
 		PaddingLeft(0)
+	if bg := s.styles.Element.GetBackground(); bg != nil {
+		barStyle = barStyle.Background(bg)
+	}
 
 	return barStyle.Render(bar)
 }

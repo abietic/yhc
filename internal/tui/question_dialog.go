@@ -7,7 +7,6 @@ import (
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/abietic/yhc/tools"
 )
@@ -284,7 +283,7 @@ func (d *QuestionDialog) Overlay(base string, width, height int) string {
 		return base
 	}
 
-	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
+	dim := d.styles.DialogHelp
 	contentWidth := width - 4
 
 	var lines []string
@@ -319,9 +318,9 @@ func (d *QuestionDialog) Overlay(base string, width, height int) string {
 }
 
 func (d *QuestionDialog) renderTabBar() string {
-	tabStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
-	activeTab := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("75"))
-	checkStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("86"))
+	tabStyle := d.styles.Subtle
+	activeTab := d.styles.DialogTitle.Bold(true)
+	checkStyle := d.styles.ToolSuccess
 
 	var tabs []string
 	for i, q := range d.questions {
@@ -351,16 +350,16 @@ func (d *QuestionDialog) renderTabBar() string {
 		tabs = append(tabs, "✔"+" "+tabStyle.Render(submitLabel))
 	}
 
-	arrows := lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
+	arrows := d.styles.DialogHelp
 	return " " + arrows.Render("←") + "  " + strings.Join(tabs, "  ") + "  " + arrows.Render("→")
 }
 
 func (d *QuestionDialog) renderQuestionView(width int) []string {
 	q := d.questions[d.currentIdx]
-	bold := lipgloss.NewStyle().Bold(true)
-	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
-	selected := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("86"))
-	check := lipgloss.NewStyle().Foreground(lipgloss.Color("86"))
+	bold := d.styles.Bold
+	dim := d.styles.DialogHelp
+	selected := d.styles.ToolSuccess.Bold(true)
+	check := d.styles.ToolSuccess
 
 	var lines []string
 
@@ -376,17 +375,16 @@ func (d *QuestionDialog) renderQuestionView(width int) []string {
 	// Options
 	for i, opt := range q.Options {
 		prefix := "  "
-		style := lipgloss.NewStyle()
+		label := fmt.Sprintf("%d. %s", i+1, opt.Label)
 		if i == d.optionIdx && !d.inOther {
 			prefix = "❯ "
-			style = selected
+			label = selected.Render(label)
 		}
 
-		label := fmt.Sprintf("%d. %s", i+1, opt.Label)
 		if currentAnswer == opt.Label {
 			label += " " + check.Render("✔")
 		}
-		lines = append(lines, " "+prefix+style.Render(label))
+		lines = append(lines, " "+prefix+label)
 
 		if opt.Description != "" {
 			lines = append(lines, "      "+dim.Render(opt.Description))
@@ -396,39 +394,38 @@ func (d *QuestionDialog) renderQuestionView(width int) []string {
 	// "Type something" option
 	otherIdx := len(q.Options)
 	otherPrefix := "  "
-	otherStyle := lipgloss.NewStyle()
+	otherLabel := fmt.Sprintf("%d. Type something.", otherIdx+1)
 	if d.optionIdx == otherIdx && !d.inOther {
 		otherPrefix = "❯ "
-		otherStyle = selected
+		otherLabel = selected.Render(otherLabel)
 	}
-	lines = append(lines, " "+otherPrefix+otherStyle.Render(fmt.Sprintf("%d. Type something.", otherIdx+1)))
+	lines = append(lines, " "+otherPrefix+otherLabel)
 
 	// Other text input
 	if d.inOther {
-		inputStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("228"))
-		lines = append(lines, "      "+inputStyle.Render(d.otherText+"▊"))
+		lines = append(lines, "      "+d.styles.EditorPrompt.Render(d.otherText+"▊"))
 	}
 
 	// "Chat about this" option (below separator)
 	lines = append(lines, dim.Render(" "+strings.Repeat("─", width-2)))
 	chatIdx := otherIdx + 1
 	chatPrefix := "  "
-	chatStyle := lipgloss.NewStyle()
+	chatLabel := fmt.Sprintf("%d. Chat about this", otherIdx+2)
 	if d.optionIdx == chatIdx && !d.inOther {
 		chatPrefix = "❯ "
-		chatStyle = selected
+		chatLabel = selected.Render(chatLabel)
 	}
 	_ = chatIdx
-	lines = append(lines, " "+chatPrefix+chatStyle.Render(fmt.Sprintf("%d. Chat about this", otherIdx+2)))
+	lines = append(lines, " "+chatPrefix+chatLabel)
 
 	return lines
 }
 
 func (d *QuestionDialog) renderSubmitView(width int) []string {
-	bold := lipgloss.NewStyle().Bold(true)
-	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
-	selected := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("86"))
-	answerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("75"))
+	bold := d.styles.Bold
+	dim := d.styles.DialogHelp
+	selected := d.styles.ToolSuccess.Bold(true)
+	answerStyle := d.styles.AuroraSky
 
 	var lines []string
 	lines = append(lines, " "+bold.Render("Review your answers"))
@@ -454,12 +451,12 @@ func (d *QuestionDialog) renderSubmitView(width int) []string {
 	// Submit / Cancel options
 	for i, label := range []string{"Submit answers", "Cancel"} {
 		prefix := "  "
-		style := lipgloss.NewStyle()
+		renderedLabel := fmt.Sprintf("%d. %s", i+1, label)
 		if i == d.submitIdx {
 			prefix = "❯ "
-			style = selected
+			renderedLabel = selected.Render(renderedLabel)
 		}
-		lines = append(lines, " "+prefix+style.Render(fmt.Sprintf("%d. %s", i+1, label)))
+		lines = append(lines, " "+prefix+renderedLabel)
 	}
 
 	return lines

@@ -479,7 +479,7 @@ func (w *AgentWizard) renderStepTools() []string {
 // renderStepReview renders step 5: review all fields before confirm.
 func (w *AgentWizard) renderStepReview(maxWidth int) []string {
 	labelStyle := lipgloss.NewStyle().Bold(true)
-	valueStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#67C27E"))
+	valueStyle := w.styles.ToolSuccess
 
 	name := strings.TrimSpace(w.nameInput.Value())
 	desc := strings.TrimSpace(w.descriptionInput.Value())

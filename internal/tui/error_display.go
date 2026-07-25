@@ -603,11 +603,11 @@ func errorIcon(severity ErrorSeverity, styles Styles) string {
 func errorTitleStyle(severity ErrorSeverity, styles Styles) lipgloss.Style {
 	switch severity {
 	case SeverityInfo:
-		return lipgloss.NewStyle().Foreground(lipgloss.Color("#E4B35C")).Bold(true)
+		return styles.ToolRunning.Bold(true)
 	case SeverityWarning:
-		return lipgloss.NewStyle().Foreground(lipgloss.Color("#E4B35C")).Bold(true)
+		return styles.Warning.Bold(true)
 	case SeverityError:
-		return lipgloss.NewStyle().Foreground(lipgloss.Color("#ED6971")).Bold(true)
+		return styles.Error.Bold(true)
 	}
 	return styles.Bold
 }

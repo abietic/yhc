@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/internal/tui/keybindings"
@@ -347,9 +346,7 @@ func (h *HelpOverlay) renderCategory(cat helpCategory) []string {
 		maxKey = 18
 	}
 
-	keyStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#B1B9F9")). // permission blue to match dialog aesthetic
-		Bold(true)
+	keyStyle := h.styles.DialogTitle
 
 	for _, e := range cat.entries {
 		padding := maxKey - len(e.key) + 2

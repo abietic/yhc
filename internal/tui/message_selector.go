@@ -177,27 +177,19 @@ func (ms *MessageSelector) RenderHintBar(width int) string {
 	if len(ms.userIndices) > 0 {
 		pos := ms.selectedPos + 1
 		total := len(ms.userIndices)
-		_ = ms.styles.Dim.Render(
-			strings.Repeat(" ", 1) +
-				lipgloss.NewStyle().Foreground(lipgloss.Color("#D77757")).Render("message") +
-				ms.styles.Dim.Render(" ") +
-				lipgloss.NewStyle().Bold(true).Render(
-					string(rune('0'+pos/10))+string(rune('0'+pos%10)),
-				),
-		)
-		// Simpler: just show "N/M"
 		count = ms.styles.Dim.Render(" [") +
-			lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#D77757")).
-				Render(intToStr(pos)) +
+			ms.styles.AssistantPrefix.Render(intToStr(pos)) +
 			ms.styles.Dim.Render("/"+intToStr(total)+"]")
 	}
 
 	bar := hint + controls + count
 
 	barStyle := lipgloss.NewStyle().
-		Background(lipgloss.Color("#2A2A2A")).
 		Width(width).
 		PaddingLeft(0)
+	if bg := ms.styles.Element.GetBackground(); bg != nil {
+		barStyle = barStyle.Background(bg)
+	}
 
 	return barStyle.Render(bar)
 }
@@ -206,9 +198,10 @@ func (ms *MessageSelector) RenderHintBar(width int) string {
 // This wraps the normal render output with a distinctive visual treatment.
 func (ms *MessageSelector) RenderSelectedHighlight(rendered string, width int) string {
 	// Apply a selection indicator and distinct background
-	highlightStyle := lipgloss.NewStyle().
-		Background(lipgloss.Color("#3A3A3A")).
-		Width(width)
+	highlightStyle := lipgloss.NewStyle().Width(width)
+	if bg := ms.styles.Selection.GetBackground(); bg != nil {
+		highlightStyle = highlightStyle.Background(bg)
+	}
 
 	// Add a left-side selection indicator
 	lines := strings.Split(rendered, "\n")
@@ -216,10 +209,7 @@ func (ms *MessageSelector) RenderSelectedHighlight(rendered string, width int) s
 	for i, line := range lines {
 		if i == 0 {
 			// First line gets the selection arrow
-			result = append(result, lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#D77757")).
-				Bold(true).
-				Render("▶ ")+line)
+			result = append(result, ms.styles.AssistantPrefix.Render("▶ ")+line)
 		} else {
 			result = append(result, "  "+line)
 		}

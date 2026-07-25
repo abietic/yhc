@@ -391,17 +391,11 @@ func (p *PermissionPrompt) renderRiskBadge() string {
 
 	switch p.riskLevel {
 	case RiskLow:
-		badgeStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#67C27E")).
-			Bold(true)
+		badgeStyle = p.styles.ToolSuccess.Bold(true)
 	case RiskMedium:
-		badgeStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#E4B35C")).
-			Bold(true)
+		badgeStyle = p.styles.Warning.Bold(true)
 	case RiskHigh:
-		badgeStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#ED6971")).
-			Bold(true)
+		badgeStyle = p.styles.Error.Bold(true)
 	}
 
 	return "Risk: " + badgeStyle.Render(p.riskLevel.String())

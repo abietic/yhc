@@ -2366,11 +2366,11 @@ func (a *App) renderHeader() string {
 	permMode := a.permissionMode()
 	switch {
 	case a.inputMode == InputShell:
-		parts = append(parts, lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E4B35C")).Render("[SHELL]"))
+		parts = append(parts, a.styles.Warning.Bold(true).Render("[SHELL]"))
 	case permMode == permission.ModePlan:
-		parts = append(parts, lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#B1B9F9")).Render("[PLAN]"))
+		parts = append(parts, a.styles.AuroraSky.Bold(true).Render("[PLAN]"))
 	case permMode == permission.ModeBypassPermissions:
-		parts = append(parts, lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ED6971")).Render("[YOLO]"))
+		parts = append(parts, a.styles.Error.Bold(true).Render("[YOLO]"))
 	}
 
 	// CWD

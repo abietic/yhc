@@ -265,13 +265,13 @@ func (p *CommandPalette) renderItem(item commandPaletteItem, isCursor bool, dial
 	// Build the line
 	var line string
 	if isCursor {
-		marker := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#D77757")).Render("> ")
-		nameStyled := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#B1B9F9")).Render(name)
+		marker := p.styles.EditorPrompt.Render("> ")
+		nameStyled := p.styles.DialogTitle.Render(name)
 		line = "  " + marker + nameStyled + aliasStr + "  " + desc
 		// Highlight the entire line
 		line = lipgloss.NewStyle().Reverse(true).Render(line)
 	} else {
-		nameStyled := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#B1B9F9")).Render(name)
+		nameStyled := p.styles.DialogTitle.Render(name)
 		line = "    " + nameStyled + aliasStr + "  " + p.styles.Subtle.Render(desc)
 	}
 

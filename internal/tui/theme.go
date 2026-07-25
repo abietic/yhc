@@ -396,7 +396,7 @@ func stylesFromPalette(p colorPalette) Styles {
 		ToolError: lipgloss.NewStyle().
 			Foreground(p.red),
 		ToolRunning: lipgloss.NewStyle().
-			Foreground(p.warning),
+			Foreground(p.brand),
 		ToolName: lipgloss.NewStyle().
 			Bold(true),
 
@@ -451,6 +451,8 @@ func stylesFromPalette(p colorPalette) Styles {
 		DiffRemovedDim:  lipgloss.NewStyle().Background(p.diffRemovedDimBg),
 		DiffAddedWord:   lipgloss.NewStyle().Foreground(p.diffAddedWord),
 		DiffRemovedWord: lipgloss.NewStyle().Foreground(p.diffRemovedWord),
+		ScrollThumb:     p.inactive,
+		ScrollTrack:     p.hintBorder,
 	}
 
 	// Only apply user message background if it's set (ANSI themes skip it)
