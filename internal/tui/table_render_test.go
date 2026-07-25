@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 	"testing"
+
+	xansi "github.com/charmbracelet/x/ansi"
 )
 
 func TestParseMarkdownTable(t *testing.T) {
@@ -127,6 +129,57 @@ func TestRenderTableVerticalFallback(t *testing.T) {
 	}
 }
 
+func TestRenderVerticalFieldBoundsNarrowWidthsAndControlState(t *testing.T) {
+	tests := []struct {
+		name  string
+		label string
+		value string
+		width int
+		want  string
+	}{
+		{name: "one-cell-empty", label: "A", width: 1, want: "A:"},
+		{name: "two-cell-value", label: "AB", value: "x", width: 2, want: "AB:x"},
+		{
+			name:  "styled-label",
+			label: "\x1b[31mLongLabel\x1b[0m",
+			value: "styled",
+			width: 9,
+			want:  "LongLabel:styled",
+		},
+		{
+			name:  "linked-value",
+			label: "Key",
+			value: "\x1b]8;;https://example.com\x1b\\" +
+				"abcdefghij\x1b]8;;\x1b\\",
+			width: 10,
+			want:  "Key:abcdefghij",
+		},
+	}
+	profile := defaultWidthProfile()
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			lines := renderVerticalField(test.label, test.value, test.width, profile)
+			var plain strings.Builder
+			for index, line := range lines {
+				if cells := profile.width(line); cells > test.width {
+					t.Fatalf(
+						"line %d width=%d > %d: %q",
+						index,
+						cells,
+						test.width,
+						xansi.Strip(line),
+					)
+				}
+				assertWidthProfileControlStateClosed(t, profile, line)
+				plain.WriteString(strings.ReplaceAll(xansi.Strip(line), " ", ""))
+			}
+			if plain.String() != test.want {
+				t.Fatalf("visible field=%q want=%q", plain.String(), test.want)
+			}
+		})
+	}
+}
+
 func TestStripAndSpliceTables(t *testing.T) {
 	content := `Here is some text.
 
@@ -136,19 +189,35 @@ func TestStripAndSpliceTables(t *testing.T) {
 
 And more text.`
 
-	stripped, tables := stripTables(content)
-	if len(tables) != 1 {
-		t.Fatalf("expected 1 table, got %d", len(tables))
+	stripped, tables, ok := extractTableIslands(content, markdownStableComplete)
+	if !ok || len(tables) != 1 {
+		t.Fatalf("expected 1 table, got %d (ok=%v)", len(tables), ok)
 	}
 
 	// Stripped content should have the placeholder
-	if !strings.Contains(stripped, "EINO_TABLE_PLACEHOLDER_0") {
+	if !strings.Contains(stripped, tables[0].token) {
 		t.Errorf("stripped content missing placeholder:\n%s", stripped)
 	}
 
 	// Splice should replace placeholder with rendered table
-	spliced := spliceTables(stripped, tables, 80)
-	if strings.Contains(spliced, "EINO_TABLE_PLACEHOLDER_0") {
+	theme := markdownThemeForName(ThemePolarNight)
+	profile := defaultWidthProfile()
+	renderer := getRendererWithProfile(80, theme, profile)
+	if renderer == nil {
+		t.Fatal("renderer unavailable")
+	}
+	lock := lockRenderer(renderer)
+	lock.Lock()
+	rendered, err := renderer.Render(stripped)
+	lock.Unlock()
+	if err != nil {
+		t.Fatalf("render stripped source: %v", err)
+	}
+	spliced, ok := spliceTableIslands(rendered, tables, 80, theme, profile)
+	if !ok {
+		t.Fatal("splice rejected renderer-owned sentinel")
+	}
+	if strings.Contains(spliced, tables[0].token) {
 		t.Errorf("spliced output still has placeholder:\n%s", spliced)
 	}
 	// Should contain box-drawing characters from rendered table
@@ -156,7 +225,7 @@ And more text.`
 		t.Errorf("spliced output missing rendered table:\n%s", spliced)
 	}
 	// Should preserve surrounding text
-	if !strings.Contains(spliced, "Here is some text.") {
+	if !strings.Contains(xansi.Strip(spliced), "Here is some text.") {
 		t.Errorf("spliced output missing surrounding text:\n%s", spliced)
 	}
 }

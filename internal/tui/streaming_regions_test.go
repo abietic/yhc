@@ -108,7 +108,9 @@ func TestStreamingMarkdownFinalizeUsesCanonicalSourceRender(t *testing.T) {
 
 	stream.Finalize(source)
 	got := stream.Render(source, 60, ThemePolarNight)
-	want := (&StreamingMarkdown{}).Render(source, 60, ThemePolarNight)
+	fresh := &StreamingMarkdown{}
+	fresh.Finalize(source)
+	want := fresh.Render(source, 60, ThemePolarNight)
 	if got != want {
 		t.Fatal("finalized render does not match one canonical source render")
 	}
@@ -120,7 +122,9 @@ func TestStreamingMarkdownFinalizeUsesCanonicalSourceRender(t *testing.T) {
 	}
 
 	resized := stream.Render(source, 28, ThemePolarNight)
-	freshResized := (&StreamingMarkdown{}).Render(source, 28, ThemePolarNight)
+	freshResizedStream := &StreamingMarkdown{}
+	freshResizedStream.Finalize(source)
+	freshResized := freshResizedStream.Render(source, 28, ThemePolarNight)
 	if resized != freshResized {
 		t.Fatal("finalized resize did not rerender canonical source")
 	}

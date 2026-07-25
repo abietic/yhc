@@ -155,34 +155,37 @@ func BenchmarkStreamingMarkdownStreaming(b *testing.B) {
 	}
 }
 
-func TestFixTableAlignmentWithEmoji(t *testing.T) {
+func TestCompletedSemanticTableAlignmentWithEmoji(t *testing.T) {
 	// Table with flag emojis — glamour's go-runewidth underestimates their width,
 	// causing row widths to exceed separator widths.
 	content := "| Country | Flag |\n|---------|------|\n| US | 🇺🇸 |\n| JP | 🇯🇵 |\n| Plain | text |\n"
 
 	sm := &StreamingMarkdown{}
+	sm.Finalize(content)
 	result := sm.Render(content, 80, ThemePolarNight)
 
 	assertTableAlignment(t, result)
 }
 
-func TestFixTableAlignmentWithZWJ(t *testing.T) {
+func TestCompletedSemanticTableAlignmentWithZWJ(t *testing.T) {
 	// Table with ZWJ sequences — glamour overestimates their width,
 	// causing row widths to be narrower than separator.
 	content := "| Name | Icon | Desc |\n|------|------|------|\n| Family | 👨‍👩‍👧‍👦 | ZWJ |\n| Coder | 👩‍💻 | prof |\n| Plain | X | text |\n"
 
 	sm := &StreamingMarkdown{}
+	sm.Finalize(content)
 	result := sm.Render(content, 60, ThemePolarNight)
 
 	assertTableAlignment(t, result)
 }
 
-func TestFixTableAlignmentBareEmoji(t *testing.T) {
+func TestCompletedSemanticTableAlignmentBareEmoji(t *testing.T) {
 	// Table with bare emojis (no VS16) where xansi reports width=1 but
 	// terminals render as 2. emojiAwareWidth should catch these.
 	content := "| Task | Status |\n|------|--------|\n| Build | 🏷 |\n| Test | ✅ |\n| Plain | ok |\n"
 
 	sm := &StreamingMarkdown{}
+	sm.Finalize(content)
 	result := sm.Render(content, 60, ThemePolarNight)
 
 	// Use emojiAwareWidth for verification (same as the fix uses)
@@ -213,6 +216,33 @@ func TestFixTableAlignmentBareEmoji(t *testing.T) {
 		w := emojiAwareWidth(line)
 		if w > refWidth {
 			t.Errorf("table line %d emojiAwareWidth=%d > ref=%d\n  line: %q", i, w, refWidth, xansi.Strip(line))
+		}
+	}
+}
+
+func TestFixTableAlignmentLegacyGlamourRepairRemainsCharacterizedUntilG9E(t *testing.T) {
+	profile := defaultWidthProfile()
+	rendered := strings.Join([]string{
+		"│ 🏷  │ x │",
+		"├────┼───┤",
+		"│ ok │ y │",
+	}, "\n")
+	before := strings.Split(rendered, "\n")
+	referenceWidth := profile.width(before[1])
+	if profile.width(before[0]) == referenceWidth {
+		t.Fatal("fixture must reproduce a pre-repair width mismatch")
+	}
+
+	fixed := strings.Split(fixTableAlignment(rendered), "\n")
+	for index, line := range fixed {
+		if strings.ContainsAny(line, "│┼") && profile.width(line) != referenceWidth {
+			t.Fatalf(
+				"legacy repair line %d width=%d want=%d: %q",
+				index,
+				profile.width(line),
+				referenceWidth,
+				line,
+			)
 		}
 	}
 }

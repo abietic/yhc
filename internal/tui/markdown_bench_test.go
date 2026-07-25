@@ -40,3 +40,22 @@ func BenchmarkStreamingMarkdownPlainText(b *testing.B) {
 		sm.Render(content, 80, ThemePolarNight)
 	}
 }
+
+func BenchmarkStreamingMarkdownStablePrefixActiveTable(b *testing.B) {
+	stable := strings.Repeat(
+		"Stable paragraph with **markdown** and a [link](https://example.com).\n\n",
+		100,
+	)
+	tails := []string{
+		"| Key | Value |\n| --- | --- |\n| active | one |\n",
+		"| Key | Value |\n| --- | --- |\n| active | two |\n",
+	}
+	stream := &StreamingMarkdown{}
+	stream.Render(stable+tails[0], 80, ThemePolarNight)
+
+	b.ReportMetric(float64(len(stable)), "stable-bytes")
+	b.ResetTimer()
+	for index := 0; index < b.N; index++ {
+		stream.Render(stable+tails[index%len(tails)], 80, ThemePolarNight)
+	}
+}

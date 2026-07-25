@@ -1,8 +1,8 @@
 package tui
 
 import (
-	"fmt"
 	"html"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -223,7 +223,8 @@ func renderVerticalTable(tbl *parsedTable, termWidth int, theme markdownTheme, p
 		headers[i] = renderTableCell(h, theme)
 	}
 
-	sepWidth := minInt(termWidth-1, 40)
+	termWidth = maxInt(termWidth, 1)
+	sepWidth := minInt(maxInt(termWidth-1, 1), 40)
 	separator := strings.Repeat("─", sepWidth)
 
 	for ri, row := range tbl.rows {
@@ -240,24 +241,48 @@ func renderVerticalTable(tbl *parsedTable, termWidth int, theme markdownTheme, p
 			}
 			value := strings.TrimSpace(renderTableCell(cell, theme))
 			value = strings.ReplaceAll(value, "\n", " ")
-
-			labelW := profile.width(label) + 2 // "Label: "
-			contentWidth := termWidth - labelW
-			if contentWidth < 10 {
-				contentWidth = 10
-			}
-
-			wrapped := wrapCell(value, contentWidth, true, profile)
-			if len(wrapped) == 0 {
-				wrapped = []string{""}
-			}
-			lines = append(lines, "\x1b[1m"+label+":\x1b[0m "+wrapped[0])
-			for li := 1; li < len(wrapped); li++ {
-				lines = append(lines, "  "+wrapped[li])
-			}
+			lines = append(
+				lines,
+				renderVerticalField(label, value, termWidth, profile)...,
+			)
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func renderVerticalField(
+	label string,
+	value string,
+	width int,
+	profile widthProfile,
+) []string {
+	width = maxInt(width, 1)
+	styledLabel := "\x1b[1m" + label + ":\x1b[0m"
+	labelWidth := profile.width(label) + 1
+	if labelWidth+1 < width {
+		valueWidth := maxInt(width-labelWidth-1, 1)
+		wrapped := wrapCell(value, valueWidth, true, profile)
+		if len(wrapped) == 0 {
+			wrapped = []string{""}
+		}
+		lines := []string{styledLabel + " " + wrapped[0]}
+		indent := minInt(2, maxInt(width-1, 0))
+		for index := 1; index < len(wrapped); index++ {
+			lines = append(lines, strings.Repeat(" ", indent)+wrapped[index])
+		}
+		return lines
+	}
+
+	lines := profile.wrap(styledLabel, width, true)
+	if value == "" {
+		return lines
+	}
+	indent := minInt(2, maxInt(width-1, 0))
+	valueWidth := maxInt(width-indent, 1)
+	for _, line := range wrapCell(value, valueWidth, true, profile) {
+		lines = append(lines, strings.Repeat(" ", indent)+line)
+	}
+	return lines
 }
 
 // wrapCell wraps text to fit within width, returning lines.
@@ -339,11 +364,11 @@ func calcMaxRowLines(tbl *parsedTable, colWidths []int, hardWrap bool, theme mar
 // parseMarkdownTable retains the direct-test helper while Goldmark owns the
 // grammar. Production parses the complete prepared source exactly once.
 func parseMarkdownTable(block string) *parsedTable {
-	_, tables := stripTables(block)
-	for _, table := range tables {
-		return table
+	_, tables, ok := extractTableIslands(block, markdownStableComplete)
+	if !ok || len(tables) == 0 {
+		return nil
 	}
-	return nil
+	return tables[0].table
 }
 
 func maxInt(a, b int) int {
@@ -368,89 +393,304 @@ func sumInts(s []int) int {
 	return total
 }
 
-const tablePlaceholderPrefix = "EINO_TABLE_PLACEHOLDER_"
+const tablePlaceholderPrefix = "ET"
 
 type tableSourceRange struct {
-	start, end int
-	table      *parsedTable
+	start, end    int
+	table         *parsedTable
+	prefix        string
+	deferred      bool
+	literalSource string
 }
 
-// stripTables uses Goldmark's GFM AST as the sole table grammar owner. The
-// parse view only masks code-span pipes to work around Goldmark v1.7.13's
+type tableIsland struct {
+	token         string
+	table         *parsedTable
+	deferred      bool
+	literalSource string
+}
+
+// extractTableIslands uses Goldmark's GFM AST as the sole table grammar
+// owner. Complete tables become collision-free fenced-code sentinels so
+// Glamour can project their blockquote/list continuation prefix without
+// owning table layout. Tables under the active final top-level block use the
+// same sentinel but splice back sanitized literal source until promotion or
+// Finalize proves that block complete.
+//
+// The parse view only masks code-span pipes to work around Goldmark v1.7.13's
 // table extension bug; it preserves every byte offset used for extraction.
-func stripTables(content string) (string, map[string]*parsedTable) {
+func extractTableIslands(
+	content string,
+	completeness markdownCompleteness,
+) (string, []tableIsland, bool) {
 	parseView := tableParseView(content)
 	streamingMarkdownParserMu.Lock()
 	doc := streamingMarkdownParser.Parser().Parse(gtext.NewReader(parseView))
 	streamingMarkdownParserMu.Unlock()
 
 	ranges := make([]tableSourceRange, 0)
-	for node := doc.FirstChild(); node != nil; node = node.NextSibling() {
+	extractionOK := true
+	_ = gast.Walk(doc, func(node gast.Node, entering bool) (gast.WalkStatus, error) {
+		if !entering {
+			return gast.WalkContinue, nil
+		}
 		table, ok := node.(*extast.Table)
 		if !ok {
-			continue
+			return gast.WalkContinue, nil
 		}
 		parsed, start, end, ok := semanticTableFromAST(table, []byte(content))
 		if !ok {
-			return content, nil
+			extractionOK = false
+			return gast.WalkStop, nil
 		}
-		ranges = append(ranges, tableSourceRange{start: start, end: end, table: parsed})
+		prefix := tableSourceContainerPrefix(content, start)
+		ranges = append(ranges, tableSourceRange{
+			start:  start,
+			end:    end,
+			table:  parsed,
+			prefix: prefix,
+			deferred: completeness == markdownStreamingIncomplete &&
+				topLevelMarkdownBlock(node, doc) == doc.LastChild(),
+			literalSource: tableLiteralSource(content[start:end], prefix),
+		})
+		return gast.WalkSkipChildren, nil
+	})
+	if !extractionOK {
+		return content, nil, false
 	}
-	if len(ranges) == 0 || !validTableRanges(ranges, len(content)) {
-		return content, nil
+	if len(ranges) == 0 {
+		return content, nil, true
+	}
+	if !validTableRanges(ranges, len(content)) {
+		return content, nil, false
 	}
 
-	tables := make(map[string]*parsedTable, len(ranges))
+	tables := make([]tableIsland, 0, len(ranges))
 	var out strings.Builder
 	last := 0
 	placeholderIndex := 0
 	for _, r := range ranges {
 		out.WriteString(content[last:r.start])
-		var placeholder string
+		var token string
 		for {
-			placeholder = fmt.Sprintf("%s%d", tablePlaceholderPrefix, placeholderIndex)
+			token = tablePlaceholderToken(placeholderIndex)
 			placeholderIndex++
-			if !strings.Contains(content, placeholder) {
+			if !strings.Contains(content, token) {
 				break
 			}
 		}
-		out.WriteString(placeholder)
-		if r.end > r.start && content[r.end-1] == '\n' {
-			// Keep the table's terminating line break so the placeholder remains
-			// a block and surrounding prose retains its original separation.
-			out.WriteByte('\n')
-		}
-		tables[placeholder] = r.table
+		out.WriteString(tableIslandSkeleton(r.prefix, token, content[r.start:r.end]))
+		tables = append(tables, tableIsland{
+			token:         token,
+			table:         r.table,
+			deferred:      r.deferred,
+			literalSource: r.literalSource,
+		})
 		last = r.end
 	}
 	out.WriteString(content[last:])
-	return out.String(), tables
+	return out.String(), tables, true
 }
 
-// spliceTables replaces table placeholders in rendered output with
-// custom-rendered tables. Glamour renders the placeholder as a styled
-// paragraph with ANSI codes; we use ANSI-stripped comparison to find it.
-func spliceTables(rendered string, tables map[string]*parsedTable, width int, themes ...markdownTheme) string {
+// spliceTableIslands replaces each rendered sentinel line while retaining
+// Glamour's surrounding block margins and projected container continuation
+// prefix. Missing or duplicated sentinels fail closed; callers then render
+// sanitized literal source rather than exposing an anchor or selecting
+// Glamour as a second table owner.
+func spliceTableIslands(
+	rendered string,
+	tables []tableIsland,
+	width int,
+	theme markdownTheme,
+	profile widthProfile,
+) (string, bool) {
 	if len(tables) == 0 {
-		return rendered
+		return rendered, true
 	}
-	theme := markdownThemeForName(ThemePolarNight)
-	if len(themes) > 0 {
-		theme = themes[0]
-	}
-	for placeholder, tbl := range tables {
-		replacement := renderTableWithTheme(tbl, width, theme)
+	for _, island := range tables {
+		if strings.Count(rendered, island.token) != 1 ||
+			strings.Count(xansi.Strip(rendered), island.token) != 1 {
+			return "", false
+		}
 		lines := strings.Split(rendered, "\n")
-		for li, line := range lines {
-			plain := strings.TrimSpace(xansi.Strip(line))
-			if plain == placeholder {
-				lines[li] = replacement
-				break
+		lineIndex := -1
+		for index, line := range lines {
+			if strings.Contains(line, island.token) {
+				if lineIndex >= 0 {
+					return "", false
+				}
+				lineIndex = index
 			}
 		}
+		if lineIndex < 0 {
+			return "", false
+		}
+
+		line := lines[lineIndex]
+		tokenIndex := strings.Index(line, island.token)
+		visiblePrefix := xansi.Strip(line[:tokenIndex])
+		visibleSuffix := xansi.Strip(line[tokenIndex+len(island.token):])
+		if !strings.HasSuffix(visiblePrefix, "  ") ||
+			strings.TrimSpace(visibleSuffix) != "" {
+			return "", false
+		}
+		visiblePrefix = strings.TrimSuffix(visiblePrefix, "  ")
+		if !validTableContainerProjection(visiblePrefix) {
+			return "", false
+		}
+
+		contentWidth := maxInt(width-profile.width(visiblePrefix), 1)
+		var replacement string
+		if island.deferred {
+			replacement = renderDeferredTableLiteral(
+				island.literalSource,
+				contentWidth,
+				profile,
+			)
+		} else {
+			replacement = renderTableWithThemeAndProfile(
+				island.table,
+				contentWidth,
+				theme,
+				profile,
+			)
+		}
+
+		styledPrefix := styleTableContainerProjection(visiblePrefix, theme)
+		replacementLines := strings.Split(replacement, "\n")
+		for index := range replacementLines {
+			replacementLines[index] = styledPrefix + replacementLines[index]
+		}
+		replacementLines = profile.balanceControlLines(replacementLines)
+		lines[lineIndex] = strings.Join(replacementLines, "\n")
 		rendered = strings.Join(lines, "\n")
 	}
-	return rendered
+	return rendered, true
+}
+
+func tablePlaceholderToken(index int) string {
+	return tablePlaceholderPrefix +
+		strings.ToUpper(strconv.FormatInt(int64(index), 36)) +
+		"T"
+}
+
+func topLevelMarkdownBlock(node, document gast.Node) gast.Node {
+	current := node
+	for current != nil && current.Parent() != nil && current.Parent() != document {
+		current = current.Parent()
+	}
+	return current
+}
+
+func tableSourceContainerPrefix(content string, start int) string {
+	end := start
+	for end < len(content) && content[end] != '\n' {
+		end++
+	}
+	line := content[start:end]
+	index := 0
+	for index < len(line) && (line[index] == ' ' || line[index] == '\t') {
+		index++
+	}
+	for index < len(line) && line[index] == '>' {
+		index++
+		if index < len(line) && line[index] == ' ' {
+			index++
+		}
+		for index < len(line) && (line[index] == ' ' || line[index] == '\t') {
+			index++
+		}
+	}
+	return line[:index]
+}
+
+func tableLiteralSource(source, prefix string) string {
+	source = strings.TrimSuffix(source, "\n")
+	lines := strings.Split(source, "\n")
+	for index := range lines {
+		lines[index] = strings.TrimPrefix(lines[index], prefix)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func tableIslandSkeleton(prefix, token, original string) string {
+	var out strings.Builder
+	out.WriteString(prefix)
+	out.WriteString("~~~text\n")
+	out.WriteString(prefix)
+	out.WriteString(token)
+	out.WriteByte('\n')
+	out.WriteString(prefix)
+	out.WriteString("~~~")
+	if strings.HasSuffix(original, "\n") {
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
+func validTableContainerProjection(prefix string) bool {
+	for _, r := range prefix {
+		if r != ' ' && r != '▎' {
+			return false
+		}
+	}
+	return true
+}
+
+func styleTableContainerProjection(prefix string, theme markdownTheme) string {
+	if prefix == "" {
+		return ""
+	}
+	bar := termenv.String("▎").
+		Foreground(theme.colorProfile().Color(theme.brand)).
+		String()
+	if !strings.HasSuffix(bar, "\x1b[0m") {
+		bar += "\x1b[0m"
+	}
+	return strings.ReplaceAll(prefix, "▎", bar)
+}
+
+func renderDeferredTableLiteral(
+	source string,
+	width int,
+	profile widthProfile,
+) string {
+	width = maxInt(width, 1)
+	lines := strings.Split(source, "\n")
+	var rendered []string
+	for _, line := range lines {
+		line = sanitizeLiteralTableLine(line)
+		rendered = append(rendered, profile.wrap(line, width, true)...)
+	}
+	return strings.Join(rendered, "\n")
+}
+
+func sanitizeLiteralTableLine(line string) string {
+	line = strings.ReplaceAll(line, "\t", "    ")
+	line = strings.ToValidUTF8(line, string(unicode.ReplacementChar))
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return unicode.ReplacementChar
+		}
+		return r
+	}, line)
+}
+
+func renderSafeMarkdownLiteral(
+	source string,
+	width int,
+	profile widthProfile,
+) string {
+	width = maxInt(width, 1)
+	lines := strings.Split(source, "\n")
+	var rendered []string
+	for _, line := range lines {
+		rendered = append(
+			rendered,
+			profile.wrap(sanitizeLiteralTableLine(line), width, true)...,
+		)
+	}
+	return strings.Join(rendered, "\n")
 }
 
 func semanticTableFromAST(table *extast.Table, source []byte) (*parsedTable, int, int, bool) {

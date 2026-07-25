@@ -130,14 +130,14 @@ func TestG9CSanitizesDecodedAndLiteralTerminalControls(t *testing.T) {
 
 func TestG9CTopLevelSourceRangePreservesProseAndHeaderOnlyTable(t *testing.T) {
 	source := "前言\n\n| Name | State |\n| --- | ---: |\n\n后文\n"
-	stripped, tables := stripTables(source)
-	if len(tables) != 1 || !strings.Contains(stripped, "EINO_TABLE_PLACEHOLDER_0") {
-		t.Fatalf("table extraction = %q %#v", stripped, tables)
+	stripped, tables, ok := extractTableIslands(source, markdownStableComplete)
+	if !ok || len(tables) != 1 || !strings.Contains(stripped, tables[0].token) {
+		t.Fatalf("table extraction = %q %#v (ok=%v)", stripped, tables, ok)
 	}
 	if !strings.HasPrefix(stripped, "前言\n\n") || !strings.HasSuffix(stripped, "\n后文\n") {
 		t.Fatalf("source range corrupted surrounding prose: %q", stripped)
 	}
-	table := tables["EINO_TABLE_PLACEHOLDER_0"]
+	table := tables[0].table
 	if table == nil || len(table.headers) != 2 || len(table.rows) != 0 || table.aligns[1] != "right" {
 		t.Fatalf("header-only semantic table = %#v", table)
 	}
@@ -145,9 +145,9 @@ func TestG9CTopLevelSourceRangePreservesProseAndHeaderOnlyTable(t *testing.T) {
 
 func TestG9CExtractsTableWithEmptyHeaderCells(t *testing.T) {
 	source := "| | |\n| --- | --- |\n| a | b |\n"
-	stripped, tables := stripTables(source)
-	if len(tables) != 1 || !strings.Contains(stripped, tablePlaceholderPrefix) {
-		t.Fatalf("empty-header extraction = %q %#v", stripped, tables)
+	stripped, tables, ok := extractTableIslands(source, markdownStableComplete)
+	if !ok || len(tables) != 1 || !strings.Contains(stripped, tables[0].token) {
+		t.Fatalf("empty-header extraction = %q %#v (ok=%v)", stripped, tables, ok)
 	}
 	table := parseMarkdownTable(source)
 	if table == nil || len(table.headers) != 2 || table.headers[0].raw != "" || table.headers[1].raw != "" {
@@ -213,40 +213,37 @@ func TestG9CCodeSpanParseViewOnlyMasksClosedUnescapedPipes(t *testing.T) {
 	}
 }
 
-func TestG9CNestedTableRemainsInGoldmarkContainerPath(t *testing.T) {
+func TestG9DNestedTableUsesSemanticIslandInsideContainer(t *testing.T) {
 	source := "> | A | B |\n> | --- | --- |\n> | x | y |\n"
-	stripped, tables := stripTables(source)
-	if stripped != source || len(tables) != 0 {
-		t.Fatalf("nested table escaped its container path: stripped=%q tables=%#v", stripped, tables)
+	stripped, tables, ok := extractTableIslands(source, markdownStableComplete)
+	if !ok || len(tables) != 1 || !strings.Contains(stripped, "~~~text") {
+		t.Fatalf("nested semantic extraction: stripped=%q tables=%#v ok=%v", stripped, tables, ok)
 	}
 
 	stream := &StreamingMarkdown{}
 	stream.Finalize(source)
 	rendered := xansi.Strip(stream.Render(source, 80, ThemePolarNight))
-	for _, want := range []string{"A", "B", "x", "y"} {
+	for _, want := range []string{"▎ ┌", "A", "B", "x", "y"} {
 		if !strings.Contains(rendered, want) {
-			t.Fatalf("Goldmark/Glamour nested table lost %q: %q", want, rendered)
+			t.Fatalf("nested semantic table lost %q: %q", want, rendered)
 		}
 	}
 }
 
-func TestG9CPlaceholderSelectionSkipsSourceCollisionsAcrossTables(t *testing.T) {
-	source := "literal EINO_TABLE_PLACEHOLDER_0\n\n" +
+func TestG9DPlaceholderSelectionSkipsSourceCollisionsAcrossTables(t *testing.T) {
+	source := "literal ET0T\n\n" +
 		"| A |\n| --- |\n| one |\n\n" +
 		"| B |\n| --- |\n| two |\n"
-	stripped, tables := stripTables(source)
-	if len(tables) != 2 {
-		t.Fatalf("tables=%d stripped=%q", len(tables), stripped)
+	stripped, tables, ok := extractTableIslands(source, markdownStableComplete)
+	if !ok || len(tables) != 2 {
+		t.Fatalf("tables=%d stripped=%q ok=%v", len(tables), stripped, ok)
 	}
-	for _, placeholder := range []string{
-		"EINO_TABLE_PLACEHOLDER_1",
-		"EINO_TABLE_PLACEHOLDER_2",
-	} {
-		if !strings.Contains(stripped, placeholder) || tables[placeholder] == nil {
+	for index, placeholder := range []string{"ET1T", "ET2T"} {
+		if !strings.Contains(stripped, placeholder) || tables[index].token != placeholder {
 			t.Fatalf("missing collision-free %q: stripped=%q tables=%#v", placeholder, stripped, tables)
 		}
 	}
-	if !strings.Contains(stripped, "literal EINO_TABLE_PLACEHOLDER_0") {
+	if !strings.Contains(stripped, "literal ET0T") {
 		t.Fatalf("source placeholder text was corrupted: %q", stripped)
 	}
 }

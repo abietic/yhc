@@ -202,7 +202,7 @@ func TestG9CSemanticTableParserOwnsEscapedAndCodeSpanPipes(t *testing.T) {
 	}
 }
 
-func TestG9ACurrentTableLifecycleSwitchesProductionOwners(t *testing.T) {
+func TestG9DTableLifecycleConvergesOnCompleteSemanticOwner(t *testing.T) {
 	const table = `| Name | State |
 | --- | --- |
 | alpha | ready |`
@@ -214,40 +214,25 @@ func TestG9ACurrentTableLifecycleSwitchesProductionOwners(t *testing.T) {
 	stream.Finalize(source)
 	finalized := stream.Render(source, 52, ThemePolarNight)
 
-	if !strings.Contains(xansi.Strip(initial), "┌") ||
+	if strings.Contains(xansi.Strip(initial), "┌") ||
 		!strings.Contains(xansi.Strip(finalized), "┌") {
 		t.Fatalf(
-			"full custom owner evidence missing: initial=%q finalized=%q",
+			"incomplete/complete ownership mismatch: initial=%q finalized=%q",
 			xansi.Strip(initial),
 			xansi.Strip(finalized),
 		)
 	}
-	if strings.Contains(xansi.Strip(streamed), "┌") {
+	if !strings.Contains(xansi.Strip(streamed), "┌") {
 		t.Fatalf(
-			"stable-prefix path unexpectedly retained the custom table owner:\n%s",
+			"completed stable-prefix table did not use semantic owner:\n%s",
 			xansi.Strip(streamed),
 		)
 	}
-	if streamed == finalized {
-		t.Fatal("streaming and finalized table owners unexpectedly converged")
-	}
-
-	renderer := getRenderer(52, markdownThemeForName(ThemePolarNight))
-	if renderer == nil {
-		t.Fatal("Glamour renderer unavailable")
-	}
-	lock := lockRenderer(renderer)
-	lock.Lock()
-	expectedStreamed := glueRenders(
-		stream.renderTrailing(table+"\n\n", renderer),
-		stream.renderTrailing("After table.", renderer),
-	)
-	lock.Unlock()
-	if streamed != expectedStreamed {
+	if xansi.Strip(streamed) != xansi.Strip(finalized) {
 		t.Fatalf(
-			"stable-prefix table did not use the direct Glamour trailing owner:\nstreamed=%q\nexpected=%q",
+			"stable-prefix and finalized visible table output diverged:\nstreamed=%q\nfinalized=%q",
 			xansi.Strip(streamed),
-			xansi.Strip(expectedStreamed),
+			xansi.Strip(finalized),
 		)
 	}
 }
@@ -273,6 +258,7 @@ func TestG9ACurrentTableBoundaryResizeAndFallbackEvidence(t *testing.T) {
 		}
 	}
 
+	stream.Finalize(source)
 	wide := stream.Render(source, 80, ThemePolarNight)
 	narrow := stream.Render(source, 28, ThemePolarNight)
 	if wide == narrow {
