@@ -26,6 +26,18 @@ type planToolPolicyRequest struct {
 type planToolPolicyDecision struct {
 	Allowed bool
 	Reason  string
+	Class   planToolPolicyClass
+}
+
+type planToolPolicyClass uint8
+
+const (
+	planToolPolicyOrdinary planToolPolicyClass = iota
+	planToolPolicyExactFileCapability
+)
+
+func (d planToolPolicyDecision) hasExactFileCapability() bool {
+	return d.Allowed && d.Class == planToolPolicyExactFileCapability
 }
 
 var planActiveToolAllowlist = map[string]struct{}{
@@ -76,7 +88,14 @@ func evaluatePlanToolPolicy(
 			request.AgentID,
 			request.PlanFileIdentity,
 		)
-		return planToolPolicyDecision{Allowed: allowed, Reason: reason}
+		decision := planToolPolicyDecision{
+			Allowed: allowed,
+			Reason:  reason,
+		}
+		if allowed {
+			decision.Class = planToolPolicyExactFileCapability
+		}
+		return decision
 	default:
 		if _, ok := planActiveToolAllowlist[toolName]; ok {
 			return planToolPolicyDecision{Allowed: true}

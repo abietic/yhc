@@ -1981,13 +1981,38 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 				toolCtx,
 			)
 		}
-		// Plan containment is evaluated first. Within that boundary, explicit
-		// rules are evaluated before ordinary modes and defaults. A configured
-		// deny or ask must not be bypassed by cwd access or session approvals.
-		if action, matched := evaluatePermissionRules(e.permissionRulesSnapshot(), e.config.PermissionProjectRoot, toolName, input); matched {
-			switch action {
-			case permission.ActionDeny:
+		// Plan containment is evaluated first. Explicit deny remains
+		// authoritative, including for a registered alias of Write/Edit.
+		// An admitted exact Plan-file capability then bypasses only ordinary
+		// allow/ask, modes, grants, prompting, and classifier behavior.
+		rules := e.permissionRulesSnapshot()
+		action, matched := evaluatePermissionRules(
+			rules,
+			e.config.PermissionProjectRoot,
+			toolName,
+			input,
+		)
+		if matched && action == permission.ActionDeny {
+			return false, "permission rule denied tool use"
+		}
+		if planDecision.hasExactFileCapability() &&
+			canonicalToolName != toolName {
+			canonicalAction, canonicalMatched := evaluatePermissionRules(
+				rules,
+				e.config.PermissionProjectRoot,
+				canonicalToolName,
+				input,
+			)
+			if canonicalMatched &&
+				canonicalAction == permission.ActionDeny {
 				return false, "permission rule denied tool use"
+			}
+		}
+		if planDecision.hasExactFileCapability() {
+			return true, ""
+		}
+		if matched {
+			switch action {
 			case permission.ActionAllow:
 				return true, ""
 			case permission.ActionAsk:
@@ -2029,13 +2054,6 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 			return true, ""
 		}
 
-		// In plan mode, auto-allow writes to the plan file without prompting.
-		// The model is instructed to write its plan there, and the path is
-		// already whitelisted at the tool_execution level.
-		if planActive &&
-			(canonicalToolName == "Write" || canonicalToolName == "Edit") {
-			return true, ""
-		}
 		if mode != permission.ModePlan && isMemoryWriteTool(toolName) && e.memoryPathAllowed(scopedPath) {
 			return true, ""
 		}
