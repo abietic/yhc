@@ -171,8 +171,10 @@ func TestApplyThemeRestylesRenderedOutput(t *testing.T) {
 		t.Fatal("open help content was not rebuilt after theme switch")
 	}
 
-	darkBrand := StylesForTheme(ThemeDark).UserPrefix.Render("●")
-	lightBrand := StylesForTheme(ThemeLight).UserPrefix.Render("●")
+	darkBar, _ := userMessagePanelRunStyles(StylesForTheme(ThemeDark))
+	lightBar, _ := userMessagePanelRunStyles(StylesForTheme(ThemeLight))
+	darkBrand := darkBar.Render(userMessageBarGlyph)
+	lightBrand := lightBar.Render(userMessageBarGlyph)
 	if !strings.Contains(chatBefore, darkBrand) || !strings.Contains(chatAfter, lightBrand) {
 		t.Fatal("chat did not render the expected theme brand colors")
 	}

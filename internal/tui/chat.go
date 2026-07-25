@@ -1183,12 +1183,17 @@ func (c *ChatView) Render(width, height int) string {
 		if text := c.findLastUserPromptBefore(c.offsetIdx); text != "" {
 			// Truncate to width, collapse whitespace
 			text = strings.Join(strings.Fields(text), " ")
-			maxW := width - 4 // "❯ " prefix + margin
+			maxW := width - 4 // "▎ " prefix + margin
 			if len(text) > maxW && maxW > 3 {
 				text = text[:maxW-1] + "…"
 			}
+			barStyle, bodyStyle := userMessagePanelRunStyles(c.styles)
 			stickyLine = c.styles.UserMessageBlock.Width(width).Render(
-				c.styles.Subtle.Render("❯") + " " + c.styles.Subtle.Render(text),
+				barStyle.Render(userMessageBarGlyph) +
+					bodyStyle.
+						Foreground(c.styles.Subtle.GetForeground()).
+						Faint(c.styles.Subtle.GetFaint()).
+						Render(" "+text),
 			)
 			height-- // sticky header takes 1 line from budget
 		}
@@ -1303,6 +1308,16 @@ type UserMessage struct {
 	composerElements []threadComposerElement
 }
 
+const userMessageBarGlyph = "▎"
+
+func userMessagePanelRunStyles(styles Styles) (bar, body lipgloss.Style) {
+	body = styles.UserMessageBlock.Padding(0)
+	bar = body.
+		Foreground(styles.UserPrefix.GetForeground()).
+		Bold(styles.UserPrefix.GetBold())
+	return bar, body
+}
+
 func (m *UserMessage) Render(width int, styles Styles) string {
 	content := m.content
 	contentWidth := width - 4
@@ -1314,12 +1329,10 @@ func (m *UserMessage) Render(width int, styles Styles) string {
 	}
 	lines := strings.Split(content, "\n")
 	result := make([]string, 0, len(lines))
-	for i, line := range lines {
-		if i == 0 {
-			result = append(result, styles.UserPrefix.Render("●")+" "+line)
-		} else {
-			result = append(result, "  "+line)
-		}
+	barStyle, bodyStyle := userMessagePanelRunStyles(styles)
+	bar := barStyle.Render(userMessageBarGlyph)
+	for _, line := range lines {
+		result = append(result, bar+bodyStyle.Render(" "+line))
 	}
 	inner := strings.Join(result, "\n")
 	return styles.UserMessageBlock.Width(width).Render(inner)
