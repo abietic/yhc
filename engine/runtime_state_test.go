@@ -495,6 +495,7 @@ func runtimeTestEvent(sequence uint64, turnID string, eventType QueryEventType, 
 
 func TestP172RuntimePlanApprovalRequiresExactDurableIdentity(t *testing.T) {
 	store := NewRuntimeStateStore()
+	digest := PlanBytesDigest([]byte("# Plan"))
 	event := runtimeTestEvent(
 		1,
 		"turn-plan",
@@ -505,9 +506,11 @@ func TestP172RuntimePlanApprovalRequiresExactDurableIdentity(t *testing.T) {
 				ToolUseID: "exit-1",
 				Kind:      "plan_approval",
 				PlanApproval: &PlanApprovalRequest{
-					RequestID: "exit-1", PlanRevision: 4,
-					PlanFileIdentity: "/tmp/.claude/plans/session-1-agent-agent-1.md",
-					ReturnMode:       permission.ModeAcceptEdits,
+					RequestID:         "exit-1",
+					PlanRevision:      4,
+					PlanFileIdentity:  "/tmp/.claude/plans/session-1-agent-agent-1.md",
+					InitialPlanDigest: digest,
+					ReturnMode:        permission.ModeAcceptEdits,
 				},
 			}
 		},
@@ -516,12 +519,13 @@ func TestP172RuntimePlanApprovalRequiresExactDurableIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	record := &session.PersistedPlanState{
-		Version:           session.PersistedPlanStateVersion,
-		Phase:             string(PlanPhaseAwaitingApproval),
-		PlanFileIdentity:  "/tmp/.claude/plans/session-1-agent-agent-1.md",
-		ReturnMode:        string(permission.ModeAcceptEdits),
-		ApprovalRequestID: "exit-1",
-		Revision:          4,
+		Version:               session.PersistedPlanStateVersion,
+		Phase:                 string(PlanPhaseAwaitingApproval),
+		PlanFileIdentity:      "/tmp/.claude/plans/session-1-agent-agent-1.md",
+		ReturnMode:            string(permission.ModeAcceptEdits),
+		ApprovalRequestID:     "exit-1",
+		ApprovalInitialDigest: digest,
+		Revision:              4,
 	}
 	if !store.HasLivePlanApproval("session-1", "thread-1", record) {
 		t.Fatal("exact live Plan approval did not match")
@@ -531,6 +535,11 @@ func TestP172RuntimePlanApprovalRequiresExactDurableIdentity(t *testing.T) {
 		t.Fatal("revision-mismatched Plan approval matched")
 	}
 	record.Revision--
+	record.ApprovalInitialDigest = PlanBytesDigest([]byte("# Other Plan"))
+	if store.HasLivePlanApproval("session-1", "thread-1", record) {
+		t.Fatal("digest-mismatched Plan approval matched")
+	}
+	record.ApprovalInitialDigest = digest
 	record.PlanFileIdentity += ".stale"
 	if store.HasLivePlanApproval("session-1", "thread-1", record) {
 		t.Fatal("file-mismatched Plan approval matched")

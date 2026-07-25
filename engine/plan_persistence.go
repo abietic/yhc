@@ -51,11 +51,12 @@ func restorePersistedPlanState(
 	}
 
 	state := PlanState{
-		Phase:             phase,
-		PlanFileIdentity:  record.PlanFileIdentity,
-		ReturnMode:        permission.Mode(record.ReturnMode),
-		ApprovalRequestID: strings.TrimSpace(record.ApprovalRequestID),
-		Revision:          record.Revision,
+		Phase:                 phase,
+		PlanFileIdentity:      record.PlanFileIdentity,
+		ReturnMode:            permission.Mode(record.ReturnMode),
+		ApprovalRequestID:     strings.TrimSpace(record.ApprovalRequestID),
+		ApprovalInitialDigest: strings.TrimSpace(record.ApprovalInitialDigest),
+		Revision:              record.Revision,
 	}
 	if !validPersistedPlanFileIdentity(
 		state.PlanFileIdentity,
@@ -67,7 +68,7 @@ func restorePersistedPlanState(
 			"replaced an unsafe persisted Plan file identity with the current session Plan path",
 		)
 	}
-	if !knownPlanExitTargetMode(state.ReturnMode) {
+	if !knownPlanReturnMode(state.ReturnMode) {
 		state.ReturnMode = permission.ModeDefault
 		warnings = append(warnings, fmt.Sprintf(
 			"replaced invalid persisted Plan return mode %q with default",
@@ -83,6 +84,7 @@ func restorePersistedPlanState(
 
 	switch state.Phase {
 	case PlanPhaseInactive:
+		state.ApprovalInitialDigest = ""
 		if mode == permission.ModePlan {
 			fallback.Revision = maxPlanRevision(fallback.Revision, state.Revision)
 			warnings = append(warnings,
@@ -98,6 +100,7 @@ func restorePersistedPlanState(
 		}
 		return state, mode, warnings
 	case PlanPhaseActive:
+		state.ApprovalInitialDigest = ""
 		if state.ApprovalRequestID != "" {
 			state.ApprovalRequestID = ""
 			warnings = append(warnings,
@@ -116,6 +119,7 @@ func restorePersistedPlanState(
 		}
 		state.Phase = PlanPhaseActive
 		state.ApprovalRequestID = ""
+		state.ApprovalInitialDigest = ""
 		if state.Revision < math.MaxUint64 {
 			state.Revision++
 		}
@@ -190,7 +194,8 @@ func validLivePersistedPlanApproval(
 			PlanPhaseAwaitingApproval &&
 		strings.TrimSpace(record.ApprovalRequestID) != "" &&
 		record.Revision > 0 &&
-		knownPlanExitTargetMode(permission.Mode(record.ReturnMode)) &&
+		validPlanDigest(record.ApprovalInitialDigest) &&
+		knownPlanReturnMode(permission.Mode(record.ReturnMode)) &&
 		validPersistedPlanFileIdentity(
 			record.PlanFileIdentity,
 			sessionID,

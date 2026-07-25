@@ -50,7 +50,10 @@ func TestPermissionInteractionResultPreservesPlanFeedback(t *testing.T) {
 	got := permissionInteractionResult(request, PermissionDeny, threadAttentionResponseData{feedback: "cover rollback"})
 	if got.Decision != engine.PermissionDeny || !strings.Contains(got.Message, "cover rollback") ||
 		got.PlanApproval == nil || got.PlanApproval.RequestID != "plan-1" ||
-		got.PlanApproval.PlanRevision != 3 || got.PlanApproval.Approved {
+		got.PlanApproval.PlanRevision != 3 ||
+		got.PlanApproval.Outcome != engine.PlanApprovalRevise ||
+		got.PlanApproval.Feedback != "cover rollback" ||
+		got.PlanApproval.Approved {
 		t.Fatalf("plan denial = %#v", got)
 	}
 }
@@ -63,10 +66,15 @@ func TestPermissionInteractionResultPreservesExplicitPlanTarget(t *testing.T) {
 		},
 	}
 	got := permissionInteractionResult(request, PermissionAllow, threadAttentionResponseData{
-		planTarget: permission.ModeBypassPermissions, planConfirmed: true,
+		planReviewedDigest: engine.PlanBytesDigest([]byte("# Reviewed")),
+		planTarget:         permission.ModeBypassPermissions,
+		planConfirmed:      true,
 	})
 	if got.Decision != engine.PermissionAllowOnce || got.PlanApproval == nil ||
 		!got.PlanApproval.Approved || !got.PlanApproval.Confirmed ||
+		got.PlanApproval.Outcome != engine.PlanApprovalApprove ||
+		got.PlanApproval.ReviewedPlanDigest !=
+			engine.PlanBytesDigest([]byte("# Reviewed")) ||
 		got.PlanApproval.TargetMode != permission.ModeBypassPermissions ||
 		got.PlanApproval.RequestID != "plan-1" || got.PlanApproval.PlanRevision != 3 {
 		t.Fatalf("plan approval = %#v", got)

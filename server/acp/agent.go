@@ -1043,18 +1043,39 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 			callID = acpsdk.ToolCallId(fmt.Sprintf("call_%d", a.callID.Add(1)))
 		}
 		title := fmt.Sprintf("Execute: %s", request.ToolName)
+		var toolContent []acpsdk.ToolCallContent
+		var reviewedPlanDigest string
 		options := []acpsdk.PermissionOption{
 			{Kind: acpsdk.PermissionOptionKindAllowOnce, Name: "Allow", OptionId: "allow"},
 			{Kind: acpsdk.PermissionOptionKindAllowAlways, Name: "Always Allow", OptionId: "allow_always"},
 			{Kind: acpsdk.PermissionOptionKindRejectOnce, Name: "Reject", OptionId: "reject"},
 		}
 		if request.PlanApproval != nil {
+			planBytes, digest, readErr := engine.ReadPlanReviewSnapshot(
+				request.PlanApproval.PlanFileIdentity,
+			)
+			if readErr != nil {
+				return engine.PermissionInteractionResult{
+					Decision: engine.PermissionDeny,
+					Message:  readErr.Error(),
+					PlanApproval: &engine.PlanApprovalDecision{
+						RequestID:    request.PlanApproval.RequestID,
+						PlanRevision: request.PlanApproval.PlanRevision,
+						Outcome:      engine.PlanApprovalCancel,
+						TargetMode:   permission.ModePlan,
+					},
+				}
+			}
+			reviewedPlanDigest = digest
+			toolContent = []acpsdk.ToolCallContent{
+				acpsdk.ToolContent(acpsdk.TextBlock(string(planBytes))),
+			}
 			title = fmt.Sprintf(
 				"Approve plan revision %d: %s",
 				request.PlanApproval.PlanRevision,
 				request.PlanApproval.PlanFileIdentity,
 			)
-			options = acpPlanApprovalOptions()
+			options = acpPlanApprovalOptions(request.PlanApproval)
 		}
 
 		// Apply permission timeout to avoid indefinite blocking.
@@ -1070,6 +1091,7 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 			ToolCall: acpsdk.ToolCallUpdate{
 				ToolCallId: callID,
 				Title:      acpsdk.Ptr(title),
+				Content:    toolContent,
 			},
 			Options: options,
 		})
@@ -1086,7 +1108,11 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 		if resp.Outcome.Selected != nil {
 			optID := string(resp.Outcome.Selected.OptionId)
 			if request.PlanApproval != nil {
-				return acpPlanApprovalResult(request.PlanApproval, optID)
+				return acpPlanApprovalResult(
+					request.PlanApproval,
+					optID,
+					reviewedPlanDigest,
+				)
 			}
 			switch optID {
 			case "allow":
@@ -1102,11 +1128,21 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 	}
 }
 
-func acpPlanApprovalOptions() []acpsdk.PermissionOption {
+func acpPlanApprovalOptions(
+	request *engine.PlanApprovalRequest,
+) []acpsdk.PermissionOption {
+	returnMode := permission.ModeDefault
+	if request != nil && request.ReturnMode != "" {
+		returnMode = request.ReturnMode
+	}
 	return []acpsdk.PermissionOption{
 		{
 			Kind: acpsdk.PermissionOptionKindAllowOnce,
-			Name: "Approve and manually review edits", OptionId: "plan_manual",
+			Name: fmt.Sprintf(
+				"Approve with previous permissions (%s)",
+				returnMode,
+			),
+			OptionId: "plan_manual",
 		},
 		{
 			Kind: acpsdk.PermissionOptionKindAllowOnce,
@@ -1126,10 +1162,12 @@ func acpPlanApprovalOptions() []acpsdk.PermissionOption {
 func acpPlanApprovalResult(
 	request *engine.PlanApprovalRequest,
 	optionID string,
+	reviewedPlanDigest string,
 ) engine.PermissionInteractionResult {
 	decision := &engine.PlanApprovalDecision{
 		RequestID:    request.RequestID,
 		PlanRevision: request.PlanRevision,
+		Outcome:      engine.PlanApprovalCancel,
 		TargetMode:   permission.ModePlan,
 	}
 	result := engine.PermissionInteractionResult{
@@ -1138,22 +1176,31 @@ func acpPlanApprovalResult(
 		PlanApproval: decision,
 	}
 	switch optionID {
-	case "plan_manual":
+	case "plan_previous", "plan_manual":
+		decision.Outcome = engine.PlanApprovalApprove
 		decision.Approved = true
-		decision.Confirmed = true
-		decision.TargetMode = permission.ModeDefault
+		decision.Confirmed = request.ReturnMode == permission.ModeBypassPermissions
+		decision.TargetMode = request.ReturnMode
+		if decision.TargetMode == "" {
+			decision.TargetMode = permission.ModeDefault
+		}
+		decision.ReviewedPlanDigest = reviewedPlanDigest
 		result.Decision = engine.PermissionAllowOnce
 		result.Message = ""
 	case "plan_accept_edits":
+		decision.Outcome = engine.PlanApprovalApprove
 		decision.Approved = true
 		decision.Confirmed = true
 		decision.TargetMode = permission.ModeAcceptEdits
+		decision.ReviewedPlanDigest = reviewedPlanDigest
 		result.Decision = engine.PermissionAllowOnce
 		result.Message = ""
 	case "plan_bypass":
+		decision.Outcome = engine.PlanApprovalApprove
 		decision.Approved = true
 		decision.Confirmed = true
 		decision.TargetMode = permission.ModeBypassPermissions
+		decision.ReviewedPlanDigest = reviewedPlanDigest
 		result.Decision = engine.PermissionAllowOnce
 		result.Message = ""
 	}

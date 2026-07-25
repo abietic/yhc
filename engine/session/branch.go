@@ -460,12 +460,13 @@ const PersistedPlanStateVersion = 1
 // PersistedPlanState is the durable, presentation-free Plan snapshot. It never
 // contains callback handles, terminal approval decisions, or permission grants.
 type PersistedPlanState struct {
-	Version           int    `json:"version"`
-	Phase             string `json:"phase"`
-	PlanFileIdentity  string `json:"plan_file_identity"`
-	ReturnMode        string `json:"return_mode"`
-	ApprovalRequestID string `json:"approval_request_id,omitempty"`
-	Revision          uint64 `json:"revision"`
+	Version               int    `json:"version"`
+	Phase                 string `json:"phase"`
+	PlanFileIdentity      string `json:"plan_file_identity"`
+	ReturnMode            string `json:"return_mode"`
+	ApprovalRequestID     string `json:"approval_request_id,omitempty"`
+	ApprovalInitialDigest string `json:"approval_initial_digest,omitempty"`
+	Revision              uint64 `json:"revision"`
 }
 
 // PersistedGraphInterrupt mirrors only the stable identity of one project

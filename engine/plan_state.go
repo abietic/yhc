@@ -21,14 +21,16 @@ const (
 )
 
 // PlanState is the authoritative in-memory Plan snapshot for one QueryEngine.
-// P17.0 uses Inactive and Active. AwaitingApproval and ApprovalRequestID are
-// reserved for P17.1; durable persistence and cold normalization remain P17.2.
+// ApprovalInitialDigest binds a live AwaitingApproval request to the exact
+// initial bytes that entered review; adapters separately report the bytes they
+// actually rendered.
 type PlanState struct {
-	Phase             PlanPhase
-	PlanFileIdentity  string
-	ReturnMode        permission.Mode
-	ApprovalRequestID string
-	Revision          uint64
+	Phase                 PlanPhase
+	PlanFileIdentity      string
+	ReturnMode            permission.Mode
+	ApprovalRequestID     string
+	ApprovalInitialDigest string
+	Revision              uint64
 }
 
 // ErrPlanTransitionInFlight reports an external mode change that lost the
@@ -174,6 +176,13 @@ func (e *QueryEngine) applyPlanTransition(
 				e.planActiveTurnID,
 			)
 		}
+		if e.planState.Phase == PlanPhaseAwaitingApproval {
+			return nil, false, fmt.Errorf(
+				"%w: Plan approval %s owns the boundary",
+				ErrPlanTransitionInFlight,
+				e.planState.ApprovalRequestID,
+			)
+		}
 		if e.sessionState != nil &&
 			e.sessionState.GetState() != session.StateIdle {
 			return nil, false, fmt.Errorf(
@@ -195,6 +204,14 @@ func (e *QueryEngine) applyPlanTransition(
 		currentMode = permission.ModeDefault
 	}
 	fromPhase := e.planState.Phase
+	if request.Source == planTransitionExternal &&
+		fromPhase == PlanPhaseActive &&
+		request.Mode != permission.ModePlan {
+		// An idle user abandon restores the mode that existed before Plan. It
+		// cannot smuggle a new implementation permission target around typed
+		// ExitPlanMode approval.
+		request.Mode = e.planState.ReturnMode
+	}
 	targetPhase := PlanPhaseInactive
 	if request.Mode == permission.ModePlan {
 		targetPhase = PlanPhaseActive
@@ -238,6 +255,7 @@ func (e *QueryEngine) applyPlanTransition(
 	}
 	next.Phase = targetPhase
 	next.ApprovalRequestID = ""
+	next.ApprovalInitialDigest = ""
 	next.Revision++
 	e.planState = next
 	e.config.PermissionMode = request.Mode
@@ -288,17 +306,26 @@ func (e *QueryEngine) beginPlanApproval(
 			phase,
 		)
 	}
+	_, initialDigest, err := ReadPlanReviewSnapshot(
+		e.planState.PlanFileIdentity,
+	)
+	if err != nil {
+		e.planMu.Unlock()
+		return nil, fmt.Errorf("plan approval snapshot unavailable: %w", err)
+	}
 	fromPhase := e.planState.Phase
 	next := e.planState
 	next.Phase = PlanPhaseAwaitingApproval
 	next.ApprovalRequestID = requestID
+	next.ApprovalInitialDigest = initialDigest
 	next.Revision++
 	e.planState = next
 	request := &PlanApprovalRequest{
-		RequestID:        requestID,
-		PlanRevision:     next.Revision,
-		PlanFileIdentity: next.PlanFileIdentity,
-		ReturnMode:       next.ReturnMode,
+		RequestID:         requestID,
+		PlanRevision:      next.Revision,
+		PlanFileIdentity:  next.PlanFileIdentity,
+		InitialPlanDigest: next.ApprovalInitialDigest,
+		ReturnMode:        next.ReturnMode,
 	}
 	event := e.planTransitionEvent(
 		fromPhase,
@@ -328,7 +355,8 @@ func (e *QueryEngine) settlePlanApproval(
 	e.planMu.Lock()
 	if e.planState.Phase != PlanPhaseAwaitingApproval ||
 		e.planState.ApprovalRequestID != request.RequestID ||
-		e.planState.Revision != request.PlanRevision {
+		e.planState.Revision != request.PlanRevision ||
+		e.planState.ApprovalInitialDigest != request.InitialPlanDigest {
 		e.planMu.Unlock()
 		return PermissionInteractionResult{
 			Decision: PermissionDeny,
@@ -341,6 +369,7 @@ func (e *QueryEngine) settlePlanApproval(
 	next := e.planState
 	next.Phase = PlanPhaseActive
 	next.ApprovalRequestID = ""
+	next.ApprovalInitialDigest = ""
 	next.Revision++
 	e.planState = next
 	event := e.planTransitionEvent(
@@ -412,12 +441,21 @@ func normalizePlanApprovalDecision(
 	request *PlanApprovalRequest,
 	result PermissionInteractionResult,
 ) PermissionInteractionResult {
+	if request != nil && request.InitialPlanDigest == "" {
+		if _, digest, err := ReadPlanReviewSnapshot(
+			request.PlanFileIdentity,
+		); err == nil {
+			cloned := *request
+			cloned.InitialPlanDigest = digest
+			request = &cloned
+		}
+	}
 	decision := clonePlanApprovalDecision(result.PlanApproval)
 	if decision == nil {
 		decision = &PlanApprovalDecision{
 			RequestID:    request.RequestID,
 			PlanRevision: request.PlanRevision,
-			Approved:     false,
+			Outcome:      PlanApprovalCancel,
 			TargetMode:   permission.ModePlan,
 		}
 		result.PlanApproval = decision
@@ -438,56 +476,140 @@ func normalizePlanApprovalDecision(
 			PlanApproval: &PlanApprovalDecision{
 				RequestID:    request.RequestID,
 				PlanRevision: request.PlanRevision,
+				Outcome:      PlanApprovalCancel,
 				TargetMode:   permission.ModePlan,
 			},
 		}
 	}
 
-	if !decision.Approved || !result.Allowed() {
+	legacy := decision.Outcome == ""
+	if legacy {
+		switch {
+		case decision.Approved && result.Allowed():
+			decision.Outcome = PlanApprovalApprove
+			if decision.ReviewedPlanDigest == "" {
+				decision.ReviewedPlanDigest = request.InitialPlanDigest
+			}
+		case decision.Feedback != "":
+			decision.Outcome = PlanApprovalRevise
+		default:
+			decision.Outcome = PlanApprovalCancel
+		}
+	}
+
+	switch decision.Outcome {
+	case PlanApprovalRevise:
+		if decision.Feedback == "" {
+			decision.Outcome = PlanApprovalCancel
+			return normalizePlanApprovalCancel(
+				result,
+				decision,
+				"Plan approval cancelled.",
+			)
+		}
 		decision.Approved = false
 		decision.Confirmed = false
 		decision.TargetMode = permission.ModePlan
+		decision.ReviewedPlanDigest = ""
 		result.PlanApproval = decision
-		if result.Allowed() {
-			result.Decision = PermissionDeny
-		}
-		if strings.TrimSpace(result.Message) == "" {
-			result.Message = "User rejected the plan."
-			if decision.Feedback != "" {
-				result.Message = "User rejected the plan with feedback: " +
-					decision.Feedback
-			}
-		}
+		result.Decision = PermissionDeny
+		result.Message = "User requested further planning: " + decision.Feedback
 		return result
+	case PlanApprovalCancel:
+		return normalizePlanApprovalCancel(
+			result,
+			decision,
+			"Plan approval cancelled.",
+		)
+	case PlanApprovalApprove:
+		if !result.Allowed() {
+			decision.Outcome = PlanApprovalCancel
+			return normalizePlanApprovalCancel(
+				result,
+				decision,
+				"Plan approval was not authorized.",
+			)
+		}
+	default:
+		return PermissionInteractionResult{
+			Decision: PermissionDeny,
+			Message:  "invalid Plan approval outcome",
+			PlanApproval: &PlanApprovalDecision{
+				RequestID:    request.RequestID,
+				PlanRevision: request.PlanRevision,
+				Outcome:      PlanApprovalCancel,
+				TargetMode:   permission.ModePlan,
+			},
+		}
 	}
 
 	if !knownPlanExitTargetMode(decision.TargetMode) {
-		return PermissionInteractionResult{
-			Decision: PermissionDeny,
-			Message:  "invalid Plan approval target mode",
-			PlanApproval: &PlanApprovalDecision{
-				RequestID:    request.RequestID,
-				PlanRevision: request.PlanRevision,
-				TargetMode:   permission.ModePlan,
-			},
-		}
+		decision.Outcome = PlanApprovalCancel
+		return normalizePlanApprovalCancel(
+			result,
+			decision,
+			"invalid Plan approval target mode",
+		)
 	}
-	if decision.TargetMode != permission.ModeDefault &&
+	if decision.TargetMode == permission.ModeBypassPermissions &&
 		!decision.Confirmed {
-		return PermissionInteractionResult{
-			Decision: PermissionDeny,
-			Message: "explicit confirmation is required for Plan " +
-				"permission expansion",
-			PlanApproval: &PlanApprovalDecision{
-				RequestID:    request.RequestID,
-				PlanRevision: request.PlanRevision,
-				TargetMode:   permission.ModePlan,
-			},
-		}
+		decision.Outcome = PlanApprovalCancel
+		return normalizePlanApprovalCancel(
+			result,
+			decision,
+			"explicit confirmation is required for Plan bypass",
+		)
 	}
-	decision.Confirmed = true
+	if !validPlanDigest(decision.ReviewedPlanDigest) {
+		decision.Outcome = PlanApprovalCancel
+		return normalizePlanApprovalCancel(
+			result,
+			decision,
+			"Plan approval did not identify reviewed bytes",
+		)
+	}
+	_, currentDigest, err := ReadPlanReviewSnapshot(request.PlanFileIdentity)
+	if err != nil {
+		decision.Outcome = PlanApprovalCancel
+		return normalizePlanApprovalCancel(
+			result,
+			decision,
+			"Plan review is stale: "+err.Error(),
+		)
+	}
+	if currentDigest != decision.ReviewedPlanDigest {
+		decision.Outcome = PlanApprovalCancel
+		return normalizePlanApprovalCancel(
+			result,
+			decision,
+			"Plan review is stale: the Plan file changed after review",
+		)
+	}
+	decision.Approved = true
+	decision.Feedback = ""
 	result.Decision = PermissionAllowOnce
+	result.Message = ""
 	result.PlanApproval = decision
+	return result
+}
+
+func normalizePlanApprovalCancel(
+	result PermissionInteractionResult,
+	decision *PlanApprovalDecision,
+	message string,
+) PermissionInteractionResult {
+	decision.Approved = false
+	decision.Confirmed = false
+	decision.TargetMode = permission.ModePlan
+	decision.ReviewedPlanDigest = ""
+	decision.Feedback = ""
+	result.PlanApproval = decision
+	if result.Allowed() {
+		result.Decision = PermissionDeny
+	}
+	if strings.TrimSpace(result.Message) == "" {
+		result.Message = message
+	}
 	return result
 }
 
@@ -620,14 +742,11 @@ func knownPermissionMode(mode permission.Mode) bool {
 }
 
 func knownPlanExitTargetMode(mode permission.Mode) bool {
-	switch mode {
-	case permission.ModeDefault,
-		permission.ModeAcceptEdits,
-		permission.ModeBypassPermissions:
-		return true
-	default:
-		return false
-	}
+	return knownPlanReturnMode(mode)
+}
+
+func knownPlanReturnMode(mode permission.Mode) bool {
+	return mode != permission.ModePlan && knownPermissionMode(mode)
 }
 
 func planPhaseRequiresContainment(phase PlanPhase) bool {

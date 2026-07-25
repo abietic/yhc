@@ -28,6 +28,16 @@ const (
 	PermissionTimedOut     PermissionInteractionDecision = "timed_out"
 )
 
+// PlanApprovalOutcome is the canonical semantic result of a Plan review.
+// The generic permission decision remains transport compatibility only.
+type PlanApprovalOutcome string
+
+const (
+	PlanApprovalApprove PlanApprovalOutcome = "approve"
+	PlanApprovalRevise  PlanApprovalOutcome = "revise"
+	PlanApprovalCancel  PlanApprovalOutcome = "cancel"
+)
+
 // PermissionInteractionResult is the terminal value delivered to the engine.
 // UpdatedInput is used by structured question adapters such as
 // AskUserQuestion.
@@ -94,22 +104,28 @@ type PermissionPromptRequest struct {
 // ExitPlanMode approval. Adapters may render it, but cannot change its request
 // identity, revision, plan file, or return-mode context.
 type PlanApprovalRequest struct {
-	RequestID        string
-	PlanRevision     uint64
-	PlanFileIdentity string
-	ReturnMode       permission.Mode
+	RequestID         string
+	PlanRevision      uint64
+	PlanFileIdentity  string
+	InitialPlanDigest string
+	ReturnMode        permission.Mode
 }
 
 // PlanApprovalDecision is the typed terminal response to one Plan approval.
-// Confirmed is required for permission-expanding target modes so a generic
-// allow response can never become a bypass or auto-accept grant.
+// Confirmed is required for bypass so a generic allow response can never
+// become a permission-bypass grant.
 type PlanApprovalDecision struct {
-	RequestID    string
-	PlanRevision uint64
-	Approved     bool
-	Confirmed    bool
-	TargetMode   permission.Mode
-	Feedback     string
+	RequestID          string
+	PlanRevision       uint64
+	Outcome            PlanApprovalOutcome
+	ReviewedPlanDigest string
+	TargetMode         permission.Mode
+	Confirmed          bool
+	Feedback           string
+
+	// Approved is retained for one compatibility window. New adapters emit
+	// Outcome; settlement derives or normalizes this bool.
+	Approved bool
 }
 
 // PermissionPromptFn presents one request and returns a structured terminal
@@ -281,6 +297,7 @@ func (c *PermissionCoordinator) hasLivePlanApproval(
 		approval.RequestID == record.ApprovalRequestID &&
 		approval.PlanRevision == record.Revision &&
 		approval.PlanFileIdentity == record.PlanFileIdentity &&
+		approval.InitialPlanDigest == record.ApprovalInitialDigest &&
 		string(approval.ReturnMode) == record.ReturnMode
 }
 
@@ -323,6 +340,7 @@ func (c *PermissionCoordinator) cancelPlanApprovals(
 			PlanApproval: &PlanApprovalDecision{
 				RequestID:    candidate.approval.RequestID,
 				PlanRevision: candidate.approval.PlanRevision,
+				Outcome:      PlanApprovalCancel,
 				Approved:     false,
 				Confirmed:    false,
 				TargetMode:   candidate.approval.ReturnMode,

@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -304,12 +306,19 @@ func TestThreadAttentionMergesCanonicalCallbackBeforePresentation(t *testing.T) 
 
 func TestThreadAttentionPreservesPlanTargetBeforeCallbackRelease(t *testing.T) {
 	app := New(Config{Resumed: true})
+	planBytes := []byte("# Reviewed Plan")
+	planPath := filepath.Join(t.TempDir(), "plan.md")
+	if err := os.WriteFile(planPath, planBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	responseCh := make(chan PermissionResponse, 1)
 	app.enqueueThreadAttention(threadAttentionRequest{
 		ID: "plan-1", ThreadID: app.activeThreadViewID(),
 		Kind: threadAttentionPlan, Tool: "ExitPlanMode", Source: "callback",
 		PlanApproval: &engine.PlanApprovalRequest{
 			RequestID: "plan-1", PlanRevision: 2,
+			PlanFileIdentity:  planPath,
+			InitialPlanDigest: engine.PlanBytesDigest(planBytes),
 		},
 		responseCh: responseCh,
 	})
@@ -318,7 +327,8 @@ func TestThreadAttentionPreservesPlanTargetBeforeCallbackRelease(t *testing.T) {
 
 	responseData := app.takeThreadAttentionResponse("plan-1")
 	if responseData.planTarget != permission.ModeBypassPermissions ||
-		!responseData.planConfirmed {
+		!responseData.planConfirmed ||
+		responseData.planReviewedDigest != engine.PlanBytesDigest(planBytes) {
 		t.Fatalf("plan response data = %#v", responseData)
 	}
 	if response := <-responseCh; response != PermissionAllow {
@@ -480,6 +490,7 @@ func TestRuntimeRepeatedToolAttentionUsesRepeatedToolDialog(t *testing.T) {
 func TestP172RuntimePlanAttentionReprojectsExactApprovalIdentity(t *testing.T) {
 	app := New(Config{Resumed: true})
 	app.rebindLeaderThreadView("leader-thread")
+	digest := engine.PlanBytesDigest([]byte("# Reviewed Plan"))
 	app.threadAttentionProvider = func() []engine.RuntimeThreadAttentionSnapshot {
 		return []engine.RuntimeThreadAttentionSnapshot{{
 			SessionID: "session-1",
@@ -487,9 +498,10 @@ func TestP172RuntimePlanAttentionReprojectsExactApprovalIdentity(t *testing.T) {
 			Requests: []engine.RuntimeInteractionSnapshot{{
 				ID: "exit-1", Kind: "plan_approval",
 				ToolName: "ExitPlanMode", Source: "runtime",
-				PlanRevision:   5,
-				PlanFile:       "/tmp/.claude/plans/session-1.md",
-				PlanReturnMode: string(permission.ModeBypassPermissions),
+				PlanRevision:      5,
+				PlanFile:          "/tmp/.claude/plans/session-1.md",
+				PlanInitialDigest: digest,
+				PlanReturnMode:    string(permission.ModeBypassPermissions),
 			}},
 		}}
 	}
@@ -500,6 +512,7 @@ func TestP172RuntimePlanAttentionReprojectsExactApprovalIdentity(t *testing.T) {
 		request.PlanApproval.PlanRevision != 5 ||
 		request.PlanApproval.PlanFileIdentity !=
 			"/tmp/.claude/plans/session-1.md" ||
+		request.PlanApproval.InitialPlanDigest != digest ||
 		request.PlanApproval.ReturnMode != permission.ModeBypassPermissions {
 		t.Fatalf("runtime Plan attention = %#v", request)
 	}

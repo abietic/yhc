@@ -14,6 +14,7 @@ import (
 )
 
 func TestP171PlanApprovalTargetCommitsOnlyAfterToolResult(t *testing.T) {
+	p200PreparePlan(t, "plan-target-session", "", "# Plan")
 	var executions atomic.Int32
 	registry := p170PlanRegistry(&executions)
 	registry.Register(planExitTestTool(&executions))
@@ -49,6 +50,7 @@ func TestP171PlanApprovalTargetCommitsOnlyAfterToolResult(t *testing.T) {
 	if request.RequestID != "exit-target" ||
 		request.PlanRevision != 2 ||
 		request.PlanFileIdentity == "" ||
+		!validPlanDigest(request.InitialPlanDigest) ||
 		request.ReturnMode != permission.ModeDefault {
 		t.Fatalf("Plan approval request = %#v", request)
 	}
@@ -205,6 +207,7 @@ func TestP171GenericAllowAndRejectRemainActive(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			p200PreparePlan(t, "reject-session", "", "# Plan")
 			var executions atomic.Int32
 			eng := NewQueryEngine(QueryEngineConfig{
 				SessionID:      "reject-session",
@@ -361,6 +364,7 @@ func TestP171MissingInteractionProviderFailsClosedAgainstAllowCallback(
 }
 
 func TestP171WrongOwnerAndIdempotentDuplicateResponsesAreInert(t *testing.T) {
+	p200PreparePlan(t, "stale-session", "", "# Plan")
 	var executions atomic.Int32
 	registry := p170PlanRegistry(&executions)
 	registry.Register(planExitTestTool(&executions))
@@ -456,6 +460,7 @@ func TestP171WrongOwnerAndIdempotentDuplicateResponsesAreInert(t *testing.T) {
 func TestP171WaitingApprovalSurvivesCallerCancellationUntilTargetedResume(
 	t *testing.T,
 ) {
+	p200PreparePlan(t, "cancel-session", "", "# Plan")
 	var executions atomic.Int32
 	registry := p170PlanRegistry(&executions)
 	registry.Register(planExitTestTool(&executions))
@@ -529,6 +534,7 @@ func TestP171WaitingApprovalSurvivesCallerCancellationUntilTargetedResume(
 }
 
 func TestP171ProjectGraphUsesStructuredPlanApproval(t *testing.T) {
+	p200PreparePlan(t, "graph-approval-session", "", "# Plan")
 	registry := p170PlanRegistry(nil)
 	eng := NewQueryEngine(QueryEngineConfig{
 		SessionID:      "graph-approval-session",
@@ -714,13 +720,29 @@ func approvedPlanInteraction(
 	return PermissionInteractionResult{
 		Decision: PermissionAllowOnce,
 		PlanApproval: &PlanApprovalDecision{
-			RequestID:    request.RequestID,
-			PlanRevision: request.PlanRevision,
-			Approved:     true,
-			Confirmed:    true,
-			TargetMode:   target,
+			RequestID:          request.RequestID,
+			PlanRevision:       request.PlanRevision,
+			Outcome:            PlanApprovalApprove,
+			ReviewedPlanDigest: request.InitialPlanDigest,
+			Approved:           true,
+			Confirmed:          true,
+			TargetMode:         target,
 		},
 	}
+}
+
+func p200PreparePlan(
+	t *testing.T,
+	sessionID string,
+	agentID string,
+	content string,
+) string {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	if err := tools.SavePlan(sessionID, agentID, content); err != nil {
+		t.Fatal(err)
+	}
+	return tools.GetPlanFilePath(sessionID, agentID)
 }
 
 func planExitTestTool(executions *atomic.Int32) tools.ToolImpl {

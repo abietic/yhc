@@ -71,11 +71,12 @@ func TestP172CheckpointPersistsVersionedPlanStateWithoutApprovalAuthority(
 
 	eng.planMu.Lock()
 	eng.planState = PlanState{
-		Phase:             PlanPhaseAwaitingApproval,
-		PlanFileIdentity:  filepath.Join(cwd, ".claude", "plans", "session.md"),
-		ReturnMode:        permission.ModeAcceptEdits,
-		ApprovalRequestID: "exit-1",
-		Revision:          7,
+		Phase:                 PlanPhaseAwaitingApproval,
+		PlanFileIdentity:      filepath.Join(cwd, ".claude", "plans", "session.md"),
+		ReturnMode:            permission.ModeAcceptEdits,
+		ApprovalRequestID:     "exit-1",
+		ApprovalInitialDigest: PlanBytesDigest([]byte("# Plan")),
+		Revision:              7,
 	}
 	eng.planMu.Unlock()
 	if err := eng.persistSessionCheckpoint("waiting_input"); err != nil {
@@ -93,6 +94,8 @@ func TestP172CheckpointPersistsVersionedPlanStateWithoutApprovalAuthority(
 	if meta.PlanState.Version != session.PersistedPlanStateVersion ||
 		meta.PlanState.Phase != string(PlanPhaseAwaitingApproval) ||
 		meta.PlanState.ApprovalRequestID != "exit-1" ||
+		meta.PlanState.ApprovalInitialDigest !=
+			PlanBytesDigest([]byte("# Plan")) ||
 		meta.PlanState.Revision != 7 ||
 		meta.PlanState.ReturnMode != string(permission.ModeAcceptEdits) {
 		t.Fatalf("persisted Plan state = %#v", meta.PlanState)
@@ -279,13 +282,19 @@ func TestP172SameProcessExactLiveApprovalIsReprojectedWithoutDuplication(
 	if err := os.MkdirAll(filepath.Dir(planPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	planBytes := []byte("# Plan\n")
+	if err := os.WriteFile(planPath, planBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	planDigest := PlanBytesDigest(planBytes)
 	record := &session.PersistedPlanState{
-		Version:           session.PersistedPlanStateVersion,
-		Phase:             string(PlanPhaseAwaitingApproval),
-		PlanFileIdentity:  planPath,
-		ReturnMode:        string(permission.ModeAcceptEdits),
-		ApprovalRequestID: "exit-live",
-		Revision:          4,
+		Version:               session.PersistedPlanStateVersion,
+		Phase:                 string(PlanPhaseAwaitingApproval),
+		PlanFileIdentity:      planPath,
+		ReturnMode:            string(permission.ModeAcceptEdits),
+		ApprovalRequestID:     "exit-live",
+		ApprovalInitialDigest: planDigest,
+		Revision:              4,
 	}
 	recorder := transcript.NewRecorder("selected", dir)
 	if err := recorder.ReplaceWithReplacements([]*schema.Message{
@@ -315,9 +324,11 @@ func TestP172SameProcessExactLiveApprovalIsReprojectedWithoutDuplication(
 			ToolName: "ExitPlanMode", ToolUseID: "exit-live",
 			Kind: "plan_approval",
 			PlanApproval: &PlanApprovalRequest{
-				RequestID: "exit-live", PlanRevision: 4,
-				PlanFileIdentity: planPath,
-				ReturnMode:       permission.ModeAcceptEdits,
+				RequestID:         "exit-live",
+				PlanRevision:      4,
+				PlanFileIdentity:  planPath,
+				InitialPlanDigest: planDigest,
+				ReturnMode:        permission.ModeAcceptEdits,
 			},
 		},
 	}); err != nil {
@@ -337,9 +348,11 @@ func TestP172SameProcessExactLiveApprovalIsReprojectedWithoutDuplication(
 			ToolName: "ExitPlanMode", ToolUseID: "exit-live",
 			SessionID: "selected", ThreadID: "selected",
 			PlanApproval: &PlanApprovalRequest{
-				RequestID: "exit-live", PlanRevision: 4,
-				PlanFileIdentity: planPath,
-				ReturnMode:       permission.ModeAcceptEdits,
+				RequestID:         "exit-live",
+				PlanRevision:      4,
+				PlanFileIdentity:  planPath,
+				InitialPlanDigest: planDigest,
+				ReturnMode:        permission.ModeAcceptEdits,
 			},
 		},
 	}

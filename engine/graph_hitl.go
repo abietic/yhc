@@ -553,7 +553,8 @@ func validateProjectGraphHITLRequest(
 	}
 	if request.PlanApproval != nil &&
 		(request.PlanApproval.RequestID != request.RequestID ||
-			request.PlanApproval.PlanRevision == 0) {
+			request.PlanApproval.PlanRevision == 0 ||
+			!validPlanDigest(request.PlanApproval.InitialPlanDigest)) {
 		return fmt.Errorf("project graph HITL Plan approval identity mismatch")
 	}
 	return nil

@@ -43,10 +43,11 @@ type threadAttentionRequest struct {
 }
 
 type threadAttentionResponseData struct {
-	answerJSON    string
-	feedback      string
-	planTarget    permission.Mode
-	planConfirmed bool
+	answerJSON         string
+	feedback           string
+	planReviewedDigest string
+	planTarget         permission.Mode
+	planConfirmed      bool
 }
 
 type threadAttentionStore struct {
@@ -444,6 +445,7 @@ func (a *App) threadAttentionDialogResponseData(
 		data.answerJSON = a.questionDialog.AnswerJSON()
 	case threadAttentionPlan:
 		data.feedback = a.planDialog.Feedback()
+		data.planReviewedDigest = a.planDialog.ReviewedPlanDigest()
 		data.planTarget, data.planConfirmed = a.planDialog.ApprovalTarget()
 	}
 	return data
@@ -486,9 +488,10 @@ func (a *App) syncRuntimeThreadAttention() tea.Cmd {
 				interaction.PlanRevision > 0 &&
 				interaction.PlanFile != "" {
 				planApproval = &engine.PlanApprovalRequest{
-					RequestID:        interaction.ID,
-					PlanRevision:     interaction.PlanRevision,
-					PlanFileIdentity: interaction.PlanFile,
+					RequestID:         interaction.ID,
+					PlanRevision:      interaction.PlanRevision,
+					PlanFileIdentity:  interaction.PlanFile,
+					InitialPlanDigest: interaction.PlanInitialDigest,
 					ReturnMode: permission.Mode(
 						interaction.PlanReturnMode,
 					),

@@ -55,15 +55,25 @@ func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 		approved  bool
 		confirmed bool
 		target    permission.Mode
+		outcome   engine.PlanApprovalOutcome
+		feedback  string
 	}{
-		{input: "m\n", approved: true, confirmed: true, target: permission.ModeDefault},
-		{input: "e\n", approved: true, confirmed: true, target: permission.ModeAcceptEdits},
-		{input: "b\n", approved: true, confirmed: true, target: permission.ModeBypassPermissions},
-		{input: "n\n", target: permission.ModePlan},
-		{input: "a\n", target: permission.ModePlan},
+		{input: "m\n", approved: true, target: permission.ModeDontAsk, outcome: engine.PlanApprovalApprove},
+		{input: "e\n", approved: true, confirmed: true, target: permission.ModeAcceptEdits, outcome: engine.PlanApprovalApprove},
+		{input: "b\n", approved: true, confirmed: true, target: permission.ModeBypassPermissions, outcome: engine.PlanApprovalApprove},
+		{input: "r add rollback\n", target: permission.ModePlan, outcome: engine.PlanApprovalRevise, feedback: "add rollback"},
+		{input: "n\n", target: permission.ModePlan, outcome: engine.PlanApprovalCancel},
 	}
 	for _, test := range tests {
 		t.Run(strings.TrimSpace(test.input), func(t *testing.T) {
+			planPath := filepath.Join(t.TempDir(), "plan.md")
+			if err := os.WriteFile(
+				planPath,
+				[]byte("# Reviewed Plan"),
+				0o600,
+			); err != nil {
+				t.Fatal(err)
+			}
 			var output bytes.Buffer
 			prompt := makePlainPermissionPrompt(
 				bufio.NewReader(strings.NewReader(test.input)),
@@ -74,7 +84,8 @@ func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 				PlanApproval: &engine.PlanApprovalRequest{
 					RequestID:        "plan-1",
 					PlanRevision:     7,
-					PlanFileIdentity: "/tmp/plan.md",
+					PlanFileIdentity: planPath,
+					ReturnMode:       permission.ModeDontAsk,
 				},
 			})
 			if result.PlanApproval == nil ||
@@ -82,8 +93,22 @@ func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 				result.PlanApproval.PlanRevision != 7 ||
 				result.PlanApproval.Approved != test.approved ||
 				result.PlanApproval.Confirmed != test.confirmed ||
-				result.PlanApproval.TargetMode != test.target {
+				result.PlanApproval.TargetMode != test.target ||
+				result.PlanApproval.Outcome != test.outcome ||
+				result.PlanApproval.Feedback != test.feedback {
 				t.Fatalf("input %q result = %#v", test.input, result)
+			}
+			wantDigest := ""
+			if test.approved {
+				wantDigest = engine.PlanBytesDigest([]byte("# Reviewed Plan"))
+			}
+			if result.PlanApproval.ReviewedPlanDigest != wantDigest {
+				t.Fatalf(
+					"input %q reviewed digest = %q, want %q",
+					test.input,
+					result.PlanApproval.ReviewedPlanDigest,
+					wantDigest,
+				)
 			}
 			if test.approved && result.Decision != engine.PermissionAllowOnce {
 				t.Fatalf("input %q decision = %q", test.input, result.Decision)
@@ -91,10 +116,16 @@ func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 			if !test.approved && result.Decision != engine.PermissionDeny {
 				t.Fatalf("input %q decision = %q", test.input, result.Decision)
 			}
-			for _, label := range []string{"manual edits", "auto-accept edits", "bypass permissions", "keep planning"} {
+			for _, label := range []string{"previous permissions", "auto-accept edits", "bypass permissions", "revise", "cancel"} {
 				if !strings.Contains(output.String(), label) {
 					t.Fatalf("prompt %q missing %q", output.String(), label)
 				}
+			}
+			if !strings.Contains(output.String(), "# Reviewed Plan") {
+				t.Fatalf("prompt did not render Plan bytes: %q", output.String())
+			}
+			if !strings.Contains(output.String(), "previous permissions (dontAsk)") {
+				t.Fatalf("prompt did not expose exact return mode: %q", output.String())
 			}
 			if strings.Contains(output.String(), "always") || strings.Contains(output.String(), "session") {
 				t.Fatalf("plan prompt exposed generic grant scopes: %q", output.String())

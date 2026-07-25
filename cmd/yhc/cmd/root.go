@@ -540,11 +540,30 @@ func readPlainPlanApproval(
 	writer io.Writer,
 	request *engine.PlanApprovalRequest,
 ) engine.PermissionInteractionResult {
+	planBytes, reviewedDigest, readErr := engine.ReadPlanReviewSnapshot(request.PlanFileIdentity)
+	if readErr != nil {
+		return engine.PermissionInteractionResult{
+			Decision: engine.PermissionDeny,
+			Message:  readErr.Error(),
+			PlanApproval: &engine.PlanApprovalDecision{
+				RequestID:    request.RequestID,
+				PlanRevision: request.PlanRevision,
+				Outcome:      engine.PlanApprovalCancel,
+				TargetMode:   permission.ModePlan,
+			},
+		}
+	}
+	returnMode := request.ReturnMode
+	if returnMode == "" {
+		returnMode = permission.ModeDefault
+	}
 	fmt.Fprintf(
 		writer,
-		"Approve plan revision %d (%s)? [m] manual edits / [e] auto-accept edits / [b] bypass permissions / [n] keep planning: ",
+		"Plan revision %d (%s):\n%s\n--- end plan ---\nApprove? [p] previous permissions (%s) / [e] auto-accept edits / [b] bypass permissions / [r <feedback>] revise / [n] cancel: ",
 		request.PlanRevision,
 		request.PlanFileIdentity,
+		string(planBytes),
+		returnMode,
 	)
 	line, err := readLineContext(ctx, reader)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -552,6 +571,7 @@ func readPlainPlanApproval(
 		result.PlanApproval = &engine.PlanApprovalDecision{
 			RequestID:    request.RequestID,
 			PlanRevision: request.PlanRevision,
+			Outcome:      engine.PlanApprovalCancel,
 			TargetMode:   permission.ModePlan,
 		}
 		return result
@@ -563,6 +583,7 @@ func readPlainPlanApproval(
 			PlanApproval: &engine.PlanApprovalDecision{
 				RequestID:    request.RequestID,
 				PlanRevision: request.PlanRevision,
+				Outcome:      engine.PlanApprovalCancel,
 				TargetMode:   permission.ModePlan,
 			},
 		}
@@ -571,6 +592,7 @@ func readPlainPlanApproval(
 	decision := &engine.PlanApprovalDecision{
 		RequestID:    request.RequestID,
 		PlanRevision: request.PlanRevision,
+		Outcome:      engine.PlanApprovalCancel,
 		TargetMode:   permission.ModePlan,
 	}
 	result := engine.PermissionInteractionResult{
@@ -578,25 +600,41 @@ func readPlainPlanApproval(
 		Message:      "User rejected the plan.",
 		PlanApproval: decision,
 	}
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "m", "manual":
+	normalized := strings.TrimSpace(line)
+	lower := strings.ToLower(normalized)
+	switch lower {
+	case "p", "previous", "m", "manual":
+		decision.Outcome = engine.PlanApprovalApprove
 		decision.Approved = true
-		decision.Confirmed = true
-		decision.TargetMode = permission.ModeDefault
+		decision.Confirmed = returnMode == permission.ModeBypassPermissions
+		decision.TargetMode = returnMode
+		decision.ReviewedPlanDigest = reviewedDigest
 		result.Decision = engine.PermissionAllowOnce
 		result.Message = ""
 	case "e", "edits", "acceptedits":
+		decision.Outcome = engine.PlanApprovalApprove
 		decision.Approved = true
 		decision.Confirmed = true
 		decision.TargetMode = permission.ModeAcceptEdits
+		decision.ReviewedPlanDigest = reviewedDigest
 		result.Decision = engine.PermissionAllowOnce
 		result.Message = ""
 	case "b", "bypass":
+		decision.Outcome = engine.PlanApprovalApprove
 		decision.Approved = true
 		decision.Confirmed = true
 		decision.TargetMode = permission.ModeBypassPermissions
+		decision.ReviewedPlanDigest = reviewedDigest
 		result.Decision = engine.PermissionAllowOnce
 		result.Message = ""
+	default:
+		if feedback, ok := strings.CutPrefix(normalized, "r "); ok &&
+			strings.TrimSpace(feedback) != "" {
+			decision.Outcome = engine.PlanApprovalRevise
+			decision.Feedback = strings.TrimSpace(feedback)
+			result.Message = "User requested further planning: " +
+				decision.Feedback
+		}
 	}
 	return result
 }

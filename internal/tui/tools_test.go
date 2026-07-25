@@ -98,17 +98,7 @@ func TestTogglePlanModeUpdatesEngine(t *testing.T) {
 	if app.permMode != permission.ModePlan || eng.PermissionMode() != permission.ModePlan {
 		t.Fatalf("expected plan mode on, app=%v engine=%q", app.permMode, eng.PermissionMode())
 	}
-	app.togglePlanMode() // plan → shows bypass confirmation dialog
-	if app.state != StateBypassConfirm {
-		t.Fatalf("expected bypass confirm dialog, got state=%v", app.state)
-	}
-	// Simulate user accepting the confirmation
-	app.bypassConfirmIdx = 1 // "Yes, I accept the risks"
-	app.resolveBypassConfirm()
-	if app.permMode != permission.ModeBypassPermissions || eng.PermissionMode() != permission.ModeBypassPermissions {
-		t.Fatalf("expected bypass mode after confirm, app=%v engine=%q", app.permMode, eng.PermissionMode())
-	}
-	app.togglePlanMode() // bypassPermissions → default
+	app.togglePlanMode() // idle Plan abandon → previous default mode
 	if app.permMode != permission.ModeDefault || eng.PermissionMode() != permission.ModeDefault {
 		t.Fatalf("expected default mode, app=%v engine=%q", app.permMode, eng.PermissionMode())
 	}

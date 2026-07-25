@@ -75,20 +75,21 @@ type RuntimeTerminalSnapshot struct {
 // RuntimeInteractionSnapshot is an unresolved interactive request. Resolved
 // requests are removed from this projection but remain in the event ring.
 type RuntimeInteractionSnapshot struct {
-	ID             string
-	Kind           string
-	ToolName       string
-	Source         string
-	Message        string
-	Input          map[string]any
-	InputTruncated bool
-	Attempt        int
-	PlanRevision   uint64
-	PlanFile       string
-	PlanReturnMode string
-	TurnID         string
-	Sequence       uint64
-	RequestedAt    time.Time
+	ID                string
+	Kind              string
+	ToolName          string
+	Source            string
+	Message           string
+	Input             map[string]any
+	InputTruncated    bool
+	Attempt           int
+	PlanRevision      uint64
+	PlanFile          string
+	PlanInitialDigest string
+	PlanReturnMode    string
+	TurnID            string
+	Sequence          uint64
+	RequestedAt       time.Time
 }
 
 // RuntimeToolCallSnapshot is the bounded tool-call part of a message.
@@ -973,6 +974,7 @@ func (s *RuntimeStateStore) HasLivePlanApproval(
 		request.Kind == "plan_approval" &&
 		request.PlanRevision == record.Revision &&
 		request.PlanFile == record.PlanFileIdentity &&
+		request.PlanInitialDigest == record.ApprovalInitialDigest &&
 		request.PlanReturnMode == record.ReturnMode
 }
 
@@ -1579,29 +1581,32 @@ func (s *RuntimeStateStore) reduceInteractionLocked(thread *runtimeThreadState, 
 		input, truncated := boundedRuntimeInput(evt.PermissionRequest.Input)
 		var planRevision uint64
 		var planFile string
+		var planInitialDigest string
 		var planReturnMode string
 		if evt.PermissionRequest.PlanApproval != nil {
 			planRevision = evt.PermissionRequest.PlanApproval.PlanRevision
 			planFile = evt.PermissionRequest.PlanApproval.PlanFileIdentity
+			planInitialDigest = evt.PermissionRequest.PlanApproval.InitialPlanDigest
 			planReturnMode = string(
 				evt.PermissionRequest.PlanApproval.ReturnMode,
 			)
 		}
 		thread.PendingInteractions[evt.PermissionRequest.ToolUseID] = RuntimeInteractionSnapshot{
-			ID:             evt.PermissionRequest.ToolUseID,
-			Kind:           kind,
-			ToolName:       evt.PermissionRequest.ToolName,
-			Source:         evt.PermissionRequest.Source,
-			Message:        truncateRuntimeText(evt.PermissionRequest.Message, maxRuntimeInteractionRunes),
-			Input:          input,
-			InputTruncated: truncated,
-			Attempt:        evt.PermissionRequest.Attempt,
-			PlanRevision:   planRevision,
-			PlanFile:       planFile,
-			PlanReturnMode: planReturnMode,
-			TurnID:         evt.TurnID,
-			Sequence:       evt.Sequence,
-			RequestedAt:    evt.Timestamp,
+			ID:                evt.PermissionRequest.ToolUseID,
+			Kind:              kind,
+			ToolName:          evt.PermissionRequest.ToolName,
+			Source:            evt.PermissionRequest.Source,
+			Message:           truncateRuntimeText(evt.PermissionRequest.Message, maxRuntimeInteractionRunes),
+			Input:             input,
+			InputTruncated:    truncated,
+			Attempt:           evt.PermissionRequest.Attempt,
+			PlanRevision:      planRevision,
+			PlanFile:          planFile,
+			PlanInitialDigest: planInitialDigest,
+			PlanReturnMode:    planReturnMode,
+			TurnID:            evt.TurnID,
+			Sequence:          evt.Sequence,
+			RequestedAt:       evt.Timestamp,
 		}
 		thread.Status = RuntimeThreadWaitingInput
 	case EventPermissionResolved:

@@ -196,13 +196,34 @@ func TestPlanDialogUsesEngineIdentityAndExplicitTargets(t *testing.T) {
 	dialog := NewPlanDialog(defaultStyles())
 	dialog.Show("wrong-session", "wrong-agent", &engine.PlanApprovalRequest{
 		RequestID: "plan-1", PlanRevision: 4, PlanFileIdentity: planPath,
+		ReturnMode: permission.ModeDontAsk,
 	}, responseCh)
 
-	if dialog.planPath != planPath || dialog.plan != "# Canonical plan" {
+	if dialog.planPath != planPath ||
+		dialog.plan != "# Canonical plan" ||
+		dialog.ReviewedPlanDigest() !=
+			engine.PlanBytesDigest([]byte("# Canonical plan")) {
 		t.Fatalf("dialog identity = path:%q plan:%q", dialog.planPath, dialog.plan)
 	}
-	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeDefault || !confirmed {
+	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeDontAsk || !confirmed {
 		t.Fatalf("initial target = %q confirmed=%v", target, confirmed)
+	}
+	if err := os.WriteFile(
+		planPath,
+		[]byte("# Canonical plan\n\nExternally edited"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	dialog.ReloadPlan()
+	if dialog.plan != "# Canonical plan\n\nExternally edited" ||
+		dialog.ReviewedPlanDigest() !=
+			engine.PlanBytesDigest([]byte("# Canonical plan\n\nExternally edited")) {
+		t.Fatalf(
+			"reloaded identity = plan:%q digest:%q",
+			dialog.plan,
+			dialog.ReviewedPlanDigest(),
+		)
 	}
 	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
 	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeAcceptEdits || !confirmed {

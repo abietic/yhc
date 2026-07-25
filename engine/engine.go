@@ -2252,10 +2252,11 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 			state.Phase == PlanPhaseAwaitingApproval &&
 			state.ApprovalRequestID == requestID {
 			planApproval = &PlanApprovalRequest{
-				RequestID:        requestID,
-				PlanRevision:     state.Revision,
-				PlanFileIdentity: state.PlanFileIdentity,
-				ReturnMode:       state.ReturnMode,
+				RequestID:         requestID,
+				PlanRevision:      state.Revision,
+				PlanFileIdentity:  state.PlanFileIdentity,
+				InitialPlanDigest: state.ApprovalInitialDigest,
+				ReturnMode:        state.ReturnMode,
 			}
 		} else {
 			var approvalErr error

@@ -991,6 +991,7 @@ func TestP138ProjectGraphQuestionResumeAppliesUpdatedInput(t *testing.T) {
 }
 
 func TestP138ProjectGraphPlanApprovalCommitsAfterTargetedResume(t *testing.T) {
+	p200PreparePlan(t, "graph-hitl-plan", "", "# Plan")
 	var executions atomic.Int32
 	registry := p170PlanRegistry(&executions)
 	registry.Register(planExitTestTool(&executions))
@@ -1128,4 +1129,65 @@ func collectGraphHITLEvents(
 		}
 	}
 	return collected
+}
+
+func TestP200ProjectGraphPlanIdentityRetainsInitialDigest(t *testing.T) {
+	scope := RuntimeInputScope{
+		SessionID: "plan-session",
+		ThreadID:  "plan-thread",
+	}
+	initialDigest := PlanBytesDigest([]byte("# Initial Plan"))
+	approval := &PlanApprovalRequest{
+		RequestID:         "exit-plan",
+		PlanRevision:      5,
+		PlanFileIdentity:  "/tmp/plan.md",
+		InitialPlanDigest: initialDigest,
+		ReturnMode:        permission.ModeDontAsk,
+	}
+	prompt := PermissionPromptRequest{
+		ToolName:     "ExitPlanMode",
+		ToolUseID:    "exit-plan",
+		PlanApproval: approval,
+	}
+	invocationDigest := projectGraphInvocationDigest(
+		prompt,
+		scope,
+		"tool-schema",
+	)
+	request := projectGraphHITLRequest{
+		Version:          projectGraphHITLRequestVersion,
+		RequestID:        "exit-plan",
+		InterruptID:      "interrupt-plan",
+		InvocationDigest: invocationDigest,
+		PolicyRevision:   "policy",
+		ToolName:         "ExitPlanMode",
+		Scope:            scope,
+		Kind:             "plan_approval",
+		PlanApproval:     approval,
+	}
+	if err := validateProjectGraphHITLRequest(request, true); err != nil {
+		t.Fatalf("valid Plan HITL identity: %v", err)
+	}
+	cloned := cloneProjectGraphHITLRequest(request)
+	if cloned.PlanApproval == approval ||
+		cloned.PlanApproval.InitialPlanDigest != initialDigest ||
+		cloned.InvocationDigest != invocationDigest {
+		t.Fatalf("cloned Plan HITL identity = %#v", cloned)
+	}
+
+	changedPrompt := prompt
+	changedApproval := *approval
+	changedApproval.InitialPlanDigest = PlanBytesDigest([]byte("# Changed Plan"))
+	changedPrompt.PlanApproval = &changedApproval
+	if projectGraphInvocationDigest(changedPrompt, scope, "tool-schema") ==
+		invocationDigest {
+		t.Fatal("Plan initial digest did not participate in invocation identity")
+	}
+
+	request.PlanApproval = &changedApproval
+	request.PlanApproval.InitialPlanDigest = ""
+	if err := validateProjectGraphHITLRequest(request, true); err == nil ||
+		!strings.Contains(err.Error(), "Plan approval identity") {
+		t.Fatalf("missing Plan digest validation error = %v", err)
+	}
 }

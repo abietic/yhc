@@ -138,12 +138,13 @@ func appendUniqueSorted(values []string, value string) []string {
 
 func persistedPlanState(state PlanState) *session.PersistedPlanState {
 	return &session.PersistedPlanState{
-		Version:           session.PersistedPlanStateVersion,
-		Phase:             string(state.Phase),
-		PlanFileIdentity:  state.PlanFileIdentity,
-		ReturnMode:        string(state.ReturnMode),
-		ApprovalRequestID: state.ApprovalRequestID,
-		Revision:          state.Revision,
+		Version:               session.PersistedPlanStateVersion,
+		Phase:                 string(state.Phase),
+		PlanFileIdentity:      state.PlanFileIdentity,
+		ReturnMode:            string(state.ReturnMode),
+		ApprovalRequestID:     state.ApprovalRequestID,
+		ApprovalInitialDigest: state.ApprovalInitialDigest,
+		Revision:              state.Revision,
 	}
 }
 

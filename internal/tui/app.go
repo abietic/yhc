@@ -576,12 +576,14 @@ func permissionInteractionResult(
 ) engine.PermissionInteractionResult {
 	if request.PlanApproval != nil {
 		approval := &engine.PlanApprovalDecision{
-			RequestID:    request.PlanApproval.RequestID,
-			PlanRevision: request.PlanApproval.PlanRevision,
-			TargetMode:   permission.ModePlan,
-			Feedback:     responseData.feedback,
+			RequestID:          request.PlanApproval.RequestID,
+			PlanRevision:       request.PlanApproval.PlanRevision,
+			ReviewedPlanDigest: responseData.planReviewedDigest,
+			TargetMode:         permission.ModePlan,
+			Feedback:           responseData.feedback,
 		}
 		if response == PermissionAllow {
+			approval.Outcome = engine.PlanApprovalApprove
 			approval.Approved = true
 			approval.Confirmed = responseData.planConfirmed
 			approval.TargetMode = responseData.planTarget
@@ -589,6 +591,11 @@ func permissionInteractionResult(
 				Decision:     engine.PermissionAllowOnce,
 				PlanApproval: approval,
 			}
+		}
+		if responseData.feedback != "" {
+			approval.Outcome = engine.PlanApprovalRevise
+		} else {
+			approval.Outcome = engine.PlanApprovalCancel
 		}
 		message := "User rejected the plan."
 		if responseData.feedback != "" {
@@ -4255,9 +4262,11 @@ func (a *App) reloadChatFromEngine() {
 func (a *App) togglePlanMode() {
 	switch a.permissionMode() {
 	case permission.ModePlan:
-		// Transitioning to bypass mode requires confirmation
-		a.showBypassConfirm()
-		return
+		// An idle user abandon restores the exact mode that preceded Plan.
+		if err := a.setPermissionMode(permission.ModeDefault); err != nil {
+			a.chat.AppendSystem("mode change failed: " + err.Error())
+			return
+		}
 	case permission.ModeBypassPermissions:
 		if err := a.setPermissionMode(permission.ModeDefault); err != nil {
 			a.chat.AppendSystem("mode change failed: " + err.Error())

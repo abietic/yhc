@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1056,15 +1057,25 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 		optionID string
 		approved bool
 		target   permission.Mode
+		outcome  engine.PlanApprovalOutcome
 	}{
-		{optionID: "plan_manual", approved: true, target: permission.ModeDefault},
-		{optionID: "plan_accept_edits", approved: true, target: permission.ModeAcceptEdits},
-		{optionID: "plan_bypass", approved: true, target: permission.ModeBypassPermissions},
-		{optionID: "plan_reject", target: permission.ModePlan},
-		{optionID: "unknown", target: permission.ModePlan},
+		{optionID: "plan_manual", approved: true, target: permission.ModeDontAsk, outcome: engine.PlanApprovalApprove},
+		{optionID: "plan_accept_edits", approved: true, target: permission.ModeAcceptEdits, outcome: engine.PlanApprovalApprove},
+		{optionID: "plan_bypass", approved: true, target: permission.ModeBypassPermissions, outcome: engine.PlanApprovalApprove},
+		{optionID: "plan_reject", target: permission.ModePlan, outcome: engine.PlanApprovalCancel},
+		{optionID: "unknown", target: permission.ModePlan, outcome: engine.PlanApprovalCancel},
 	}
 	for _, test := range tests {
 		t.Run(test.optionID, func(t *testing.T) {
+			planPath := filepath.Join(t.TempDir(), "plan.md")
+			planBytes := []byte("# Reviewed Plan\n\nExact ACP bytes")
+			if err := os.WriteFile(
+				planPath,
+				planBytes,
+				0o600,
+			); err != nil {
+				t.Fatal(err)
+			}
 			agent := &Agent{permissionTimeout: time.Second}
 			client := &planSelectingPermissionClient{optionID: test.optionID}
 			c2aR, c2aW := io.Pipe()
@@ -1087,7 +1098,8 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 					PlanApproval: &engine.PlanApprovalRequest{
 						RequestID:        "plan-1",
 						PlanRevision:     5,
-						PlanFileIdentity: "/tmp/plan.md",
+						PlanFileIdentity: planPath,
+						ReturnMode:       permission.ModeDontAsk,
 					},
 				},
 			)
@@ -1095,12 +1107,28 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 				result.PlanApproval.RequestID != "plan-1" ||
 				result.PlanApproval.PlanRevision != 5 ||
 				result.PlanApproval.Approved != test.approved ||
-				result.PlanApproval.TargetMode != test.target {
+				result.PlanApproval.TargetMode != test.target ||
+				result.PlanApproval.Outcome != test.outcome {
 				t.Fatalf("result = %#v", result)
 			}
-			if test.approved && (!result.PlanApproval.Confirmed ||
-				result.Decision != engine.PermissionAllowOnce) {
+			wantDigest := ""
+			if test.approved {
+				wantDigest = engine.PlanBytesDigest(planBytes)
+			}
+			if result.PlanApproval.ReviewedPlanDigest != wantDigest {
+				t.Fatalf(
+					"reviewed digest = %q, want %q",
+					result.PlanApproval.ReviewedPlanDigest,
+					wantDigest,
+				)
+			}
+			if test.approved &&
+				result.Decision != engine.PermissionAllowOnce {
 				t.Fatalf("approved result = %#v", result)
+			}
+			if test.target == permission.ModeBypassPermissions &&
+				!result.PlanApproval.Confirmed {
+				t.Fatalf("bypass was not explicitly confirmed: %#v", result)
 			}
 			if !test.approved && result.Decision != engine.PermissionDeny {
 				t.Fatalf("rejected result = %#v", result)
@@ -1112,10 +1140,26 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 			if len(request.Options) != 4 {
 				t.Fatalf("options = %#v", request.Options)
 			}
+			if len(request.ToolCall.Content) != 1 ||
+				request.ToolCall.Content[0].Content == nil ||
+				request.ToolCall.Content[0].Content.Content.Text == nil ||
+				request.ToolCall.Content[0].Content.Content.Text.Text !=
+					string(planBytes) {
+				t.Fatalf(
+					"ACP Plan bytes = %#v",
+					request.ToolCall.Content,
+				)
+			}
 			for _, option := range request.Options {
 				if option.OptionId == "allow" || option.OptionId == "allow_always" {
 					t.Fatalf("generic grant option leaked into Plan approval: %#v", request.Options)
 				}
+			}
+			if !strings.Contains(
+				request.Options[0].Name,
+				string(permission.ModeDontAsk),
+			) {
+				t.Fatalf("previous mode option = %#v", request.Options[0])
 			}
 		})
 	}
