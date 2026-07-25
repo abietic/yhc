@@ -162,7 +162,7 @@ func TestG9BIndependentWidthProfileAlignsTableGeometry(
 	}
 }
 
-func TestG9ARawPipeParserReproducesCurrentGrammarGap(t *testing.T) {
+func TestG9CSemanticTableParserOwnsEscapedAndCodeSpanPipes(t *testing.T) {
 	tests := []struct {
 		name   string
 		source string
@@ -187,22 +187,16 @@ func TestG9ARawPipeParserReproducesCurrentGrammarGap(t *testing.T) {
 				t.Fatalf("current parser result = %#v", table)
 			}
 			const parserOwnedColumns = 2
-			const currentRawSplitColumns = 3
-			if got := len(table.rows[0]); got != currentRawSplitColumns {
+			if got := len(table.rows[0]); got != parserOwnedColumns {
 				t.Fatalf(
-					"current %s raw split columns=%d, want reproduced gap %d (parser-owned target %d)",
+					"semantic %s columns=%d, want Goldmark-owned %d",
 					test.name,
 					got,
-					currentRawSplitColumns,
 					parserOwnedColumns,
 				)
-			} else {
-				t.Logf(
-					"reproduced %s grammar gap: expected %d cells, raw split produced %d",
-					test.name,
-					parserOwnedColumns,
-					got,
-				)
+			}
+			if !strings.Contains(table.rows[0][0].raw, "|") {
+				t.Fatalf("semantic %s lost literal pipe: %#v", test.name, table.rows[0][0])
 			}
 		})
 	}
