@@ -329,8 +329,10 @@ func runProjectGraphQueryToolRound(
 			interrupted,
 		)
 	}
-	if runtime.params.RuntimePermissionDecision != nil {
+	if runtime.params.RuntimePermissionDecision != nil &&
+		!runtime.projectGraphResumeRestored {
 		restoreProjectGraphRuntimeForToolResume(runtime, round)
+		runtime.projectGraphResumeRestored = true
 	}
 	if !runtime.model.toolCallsCommitted {
 		runtime.tool = canonicalToolRoundResult{

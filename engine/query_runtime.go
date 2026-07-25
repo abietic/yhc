@@ -33,6 +33,11 @@ type canonicalQueryRuntime struct {
 	model    canonicalModelRoundResult
 	tool     canonicalToolRoundResult
 	terminal *Terminal
+
+	// A targeted durable decision reconstructs only the interrupted tool node.
+	// Later tool nodes in the same invocation must keep the history accumulated
+	// after resume instead of resetting to the submit-time message snapshot.
+	projectGraphResumeRestored bool
 }
 
 func newCanonicalQueryRuntime(
