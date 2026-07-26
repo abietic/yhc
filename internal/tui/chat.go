@@ -62,6 +62,7 @@ type ChatView struct {
 	// viewCacheEnvironment binds the assembled viewport to the same immutable
 	// geometry input as its per-item entries.
 	viewCacheEnvironment renderEnvironmentIdentity
+	pillGeometryCache    chatPillGeometry
 
 	// For streaming assistant/thinking messages
 	currentAssistant *AssistantMessage
@@ -142,6 +143,28 @@ type chatPillModel struct {
 }
 
 func (p chatPillModel) renderText() string { return " " + p.label + " ↓ " }
+
+// chatPillGeometry is the sole presentation projection for the semantic
+// jump-to-bottom pill. Its row and columns are chat-relative: start is
+// inclusive and end is exclusive.
+type chatPillGeometry struct {
+	visible      bool
+	renderedRun  string
+	renderedLine string
+	row          int
+	start        int
+	end          int
+	action       chatPillAction
+	profileID    string
+	width        int
+	height       int
+	label        string
+	environment  renderEnvironmentIdentity
+}
+
+func (g chatPillGeometry) hits(x, y int) bool {
+	return g.visible && y == g.row && x >= g.start && x < g.end
+}
 
 // RenderedContent returns the last rendered view content for text extraction.
 func (c *ChatView) RenderedContent() string {
@@ -517,6 +540,86 @@ func (c *ChatView) pillModel() chatPillModel {
 		label:   fmt.Sprintf("%d new messages", unseen),
 		action:  chatPillActionFollow,
 	}
+}
+
+// pillGeometry publishes a cached cell-geometry projection from the semantic
+// model and exact App render environment. Mouse routing consumes this same
+// result; it never reproduces label, style, or centering logic.
+func (c *ChatView) pillGeometry(width, height int) chatPillGeometry {
+	if c == nil || width <= 0 || height <= 0 {
+		return chatPillGeometry{}
+	}
+	model := c.pillModel()
+	environment := c.environment.identity()
+	current := c.pillGeometryCache
+	if current.width == width && current.height == height &&
+		current.label == model.label && current.action == model.action &&
+		current.visible == model.visible && current.environment == environment {
+		return current
+	}
+
+	geometry := c.buildPillGeometry(model, width, height, environment)
+	c.pillGeometryCache = geometry
+	return geometry
+}
+
+func (c *ChatView) buildPillGeometry(
+	model chatPillModel,
+	width, height int,
+	environment renderEnvironmentIdentity,
+) chatPillGeometry {
+	geometry := chatPillGeometry{
+		visible:     model.visible,
+		row:         height - 1,
+		action:      model.action,
+		profileID:   environment.widthProfileID,
+		width:       width,
+		height:      height,
+		label:       model.label,
+		environment: environment,
+	}
+	if model.visible {
+		profile := c.environment.normalized().profile
+		run := c.styles.UserMessageBlock.Render(c.styles.Dim.Render(model.renderText()))
+		geometry.renderedRun, geometry.start, geometry.end = centeredChatPillRun(profile, run, width)
+		geometry.renderedLine = strings.Repeat(" ", geometry.start) + geometry.renderedRun
+	}
+	return geometry
+}
+
+func centeredChatPillRun(
+	profile DisplayCellProfile,
+	run string,
+	width int,
+) (rendered string, start, end int) {
+	bestStart := -1
+	bestScore := width + 1
+	bestCells := 0
+	for candidate := 0; candidate <= width; candidate++ {
+		expanded := profile.expandTabs(run, candidate)
+		cells := profile.measure(expanded, candidate)
+		right := width - candidate - cells
+		if right < 0 {
+			continue
+		}
+		score := candidate - right
+		if score < 0 {
+			score = -score
+		}
+		if score >= bestScore {
+			continue
+		}
+		bestStart = candidate
+		bestScore = score
+		bestCells = cells
+		rendered = expanded
+	}
+	if bestStart < 0 {
+		rendered = profile.truncateAt(run, width, 0)
+		return rendered, 0, profile.measure(rendered, 0)
+	}
+	rendered = profile.balanceControlLines([]string{rendered})[0]
+	return rendered, bestStart, bestStart + bestCells
 }
 
 func (c *ChatView) registerHistoryItem(item ChatItem, semantic HistoryItem) HistoryItem {
@@ -1305,6 +1408,7 @@ func (c *ChatView) Render(width, height int) string {
 	if width < 10 {
 		width = 10
 	}
+	chatHeight := height
 	if len(c.items) == 0 {
 		empty := c.styles.Placeholder.
 			Width(width).
@@ -1396,23 +1500,18 @@ func (c *ChatView) Render(width, height int) string {
 		lines = append(pad, lines...)
 	}
 
-	// New messages pill: overlay at bottom when scrolled away with new items.
-	// Reference: NewMessagesPill in FullscreenLayout.tsx — centered, dimmed bg.
-	if pill := c.pillModel(); pill.visible && len(lines) > 0 {
-		pillText := c.styles.UserMessageBlock.Render(c.styles.Dim.Render(pill.renderText()))
-		// Center the pill on the last line
-		pillW := lipgloss.Width(pillText)
-		pad := (width - pillW) / 2
-		if pad < 0 {
-			pad = 0
-		}
-		lines[len(lines)-1] = strings.Repeat(" ", pad) + pillText
+	if stickyLine != "" {
+		lines = append([]string{stickyLine}, lines...)
+	}
+
+	// New messages pill overlays its published final row using shared
+	// profile-cell geometry. Sticky headers are already part of this rectangle.
+	if geometry := c.pillGeometry(width, chatHeight); geometry.visible &&
+		geometry.row >= 0 && geometry.row < len(lines) {
+		lines[geometry.row] = geometry.renderedLine
 	}
 
 	result := strings.Join(lines, "\n")
-	if stickyLine != "" {
-		result = stickyLine + "\n" + result
-	}
 	c.viewCache = result
 	c.viewCacheEnvironment = environment
 	c.viewDirty = false

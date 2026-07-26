@@ -5380,21 +5380,15 @@ func (a *App) ShowNotification(msg string, severity NotificationSeverity) {
 	a.notifications.Push(msg, severity)
 }
 
-// pillClickHits reports whether a chat-relative left-click lands on the
-// new-messages / jump-to-bottom pill rendered centered on the viewport's
-// last line (mirrors the pill geometry in ChatView.Render).
+// pillClickHits reports whether a chat-relative left-click lands inside the
+// published shared pill geometry.
 func (a *App) pillClickHits(chatX, chatY int) bool {
-	pill := a.chat.pillModel()
-	if !pill.visible || pill.action != chatPillActionFollow {
+	if a == nil || a.chat == nil {
 		return false
 	}
-	if a.layout.chatHeight <= 0 || chatY != a.layout.chatHeight-1 {
+	geometry := a.chat.pillGeometry(a.layout.chatRect.Width, a.layout.chatHeight)
+	if geometry.action != chatPillActionFollow {
 		return false
 	}
-	pillW := lipgloss.Width(a.styles.UserMessageBlock.Render(a.styles.Dim.Render(pill.renderText())))
-	pad := (a.layout.chatRect.Width - pillW) / 2
-	if pad < 0 {
-		pad = 0
-	}
-	return chatX >= pad && chatX < pad+pillW
+	return geometry.hits(chatX, chatY)
 }

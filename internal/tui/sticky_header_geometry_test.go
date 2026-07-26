@@ -59,6 +59,22 @@ func TestStickyHeaderTruncatesUnicodeByDisplayWidth(t *testing.T) {
 	}
 }
 
+func TestG11D3StickyHeaderKeepsPillOnPublishedFinalRow(t *testing.T) {
+	chat := NewChatView(StylesForTheme(ThemePolarNight))
+	chat.SetSize(80, 6)
+	chat.AppendUser("sticky prompt")
+	for range 12 {
+		chat.AppendUser("history")
+	}
+	chat.Render(80, 6)
+	chat.ScrollToTop()
+	geometry := chat.pillGeometry(80, 6)
+	lines := strings.Split(chat.Render(80, 6), "\n")
+	if geometry.row != len(lines)-1 || lines[geometry.row] != geometry.renderedLine {
+		t.Fatalf("sticky pill row=%d lines=%d geometry=%#v", geometry.row, len(lines), geometry)
+	}
+}
+
 func TestJumpToBottomPillHitbox(t *testing.T) {
 	app := newTestApp(80, 24)
 	app.chat.SetSize(app.layout.chatRect.Width, app.layout.chatHeight)
