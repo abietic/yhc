@@ -2058,18 +2058,16 @@ func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 			return true, ""
 		}
 
-		// In acceptEdits mode, auto-allow file writes/edits in cwd and
-		// allowed bash filesystem commands (mkdir, touch, rm, etc.).
-		// Mirrors filesystem.ts:1360-1375 and modeValidation.ts:7-49.
+		// In acceptEdits mode, auto-allow contained file writes and edits.
+		// Mirrors filesystem.ts:1360-1375.
 		if mode == permission.ModeAcceptEdits {
 			if permission.AcceptEditsCheck(toolName, input, e.config.CWD, workingDirs[1:]...) {
 				return true, ""
 			}
 		}
 
-		// In auto mode, use the acceptEdits fast-path before calling the expensive
-		// classifier/inner check. If the tool would be allowed under acceptEdits,
-		// auto-approve to avoid unnecessary API calls.
+		// In auto mode, use the contained Write/Edit acceptEdits fast-path before
+		// calling the expensive classifier/inner check.
 		// Excludes Agent tool (its checkPermissions returns allow in acceptEdits,
 		// which would silently bypass the classifier).
 		// Mirrors permissions.ts:593-655.

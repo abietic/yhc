@@ -13,7 +13,7 @@ const (
 	// tool use is denied or prompted.
 	ModePlan Mode = "plan"
 
-	// ModeAcceptEdits auto-allows file edit operations (write, edit, mkdir, etc.)
+	// ModeAcceptEdits auto-allows contained Write/Edit operations
 	// but still prompts for other tools.
 	ModeAcceptEdits Mode = "acceptEdits"
 

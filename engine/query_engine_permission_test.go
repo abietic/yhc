@@ -578,7 +578,7 @@ func TestQueryEngineAcceptEditsModeDenieWriteOutsideCWD(t *testing.T) {
 	}
 }
 
-func TestQueryEngineAcceptEditsModeAllowsBashFilesystemCmd(t *testing.T) {
+func TestQueryEngineAcceptEditsModePromptsForBashFilesystemCmd(t *testing.T) {
 	innerCalled := false
 	eng := NewQueryEngine(QueryEngineConfig{
 		CWD: "/home/user/project",
@@ -589,14 +589,14 @@ func TestQueryEngineAcceptEditsModeAllowsBashFilesystemCmd(t *testing.T) {
 	})
 
 	acceptEditsCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAcceptEdits}}
-	allowed, _ := eng.wrappedCanUseTool(context.Background(), "Bash",
+	allowed, reason := eng.wrappedCanUseTool(context.Background(), "Bash",
 		map[string]any{"command": "mkdir /home/user/project/newdir"}, acceptEditsCtx)
 
-	if !allowed {
-		t.Fatal("expected acceptEdits to auto-allow mkdir bash command")
+	if allowed {
+		t.Fatal("expected acceptEdits to prompt for mkdir bash command")
 	}
-	if innerCalled {
-		t.Fatal("expected acceptEdits bypass to skip inner CanUseTool for allowed bash cmd")
+	if !innerCalled || reason != "blocked" {
+		t.Fatalf("expected Bash decision from inner prompt, called=%v reason=%q", innerCalled, reason)
 	}
 }
 
@@ -662,25 +662,25 @@ func TestQueryEngineAutoModeAcceptEditsFastPathAllowsWriteInCWD(t *testing.T) {
 	}
 }
 
-func TestQueryEngineAutoModeAcceptEditsFastPathAllowsBashMkdir(t *testing.T) {
-	classifierCalled := false
+func TestQueryEngineAutoModeBashSkipsAcceptEditsFastPath(t *testing.T) {
+	prompted := false
 	eng := NewQueryEngine(QueryEngineConfig{
 		CWD: "/home/user/project",
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
-			classifierCalled = true
-			return false, "classifier denied"
+			prompted = true
+			return false, "prompt denied"
 		},
 	})
 
 	autoCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}
-	allowed, _ := eng.wrappedCanUseTool(context.Background(), "Bash",
+	allowed, reason := eng.wrappedCanUseTool(context.Background(), "Bash",
 		map[string]any{"command": "touch /home/user/project/new.txt"}, autoCtx)
 
-	if !allowed {
-		t.Fatal("expected auto mode fast-path to auto-allow bash touch")
+	if allowed {
+		t.Fatal("expected auto mode Bash to fall through instead of auto-allowing touch")
 	}
-	if classifierCalled {
-		t.Fatal("expected fast-path to skip classifier")
+	if !prompted || reason != "prompt denied" {
+		t.Fatalf("expected decision from prompt fallback, prompted=%v reason=%q", prompted, reason)
 	}
 }
 

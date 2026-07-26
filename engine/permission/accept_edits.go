@@ -1,9 +1,5 @@
 package permission
 
-import (
-	"strings"
-)
-
 // SafeAutoModeAllowlistedTools are tools that are inherently safe (read-only,
 // metadata-only, or UI interaction) and should auto-approve in auto mode
 // without calling the expensive AI classifier.
@@ -30,18 +26,6 @@ func IsAutoModeAllowlistedTool(toolName string) bool {
 	return SafeAutoModeAllowlistedTools[toolName]
 }
 
-// AcceptEditsAllowedBashCommands are filesystem commands auto-allowed in acceptEdits mode.
-// Mirrors src/tools/BashTool/modeValidation.ts:8-16.
-var AcceptEditsAllowedBashCommands = []string{
-	"mkdir",
-	"touch",
-	"rm",
-	"rmdir",
-	"mv",
-	"cp",
-	"sed",
-}
-
 // FileEditToolNames are tools that perform file writes/edits.
 // Auto-allowed in acceptEdits mode when the target path is within the working directory.
 var FileEditToolNames = map[string]bool{
@@ -52,7 +36,7 @@ var FileEditToolNames = map[string]bool{
 // AcceptEditsCheck evaluates whether a tool use should be auto-allowed
 // under acceptEdits mode. Returns (true, "") if allowed, (false, "") if
 // the mode does not apply (should fall through to normal permission check).
-// Mirrors filesystem.ts:1360-1375 and modeValidation.ts:7-49.
+// Mirrors filesystem.ts:1360-1375.
 func AcceptEditsCheck(toolName string, input map[string]any, cwd string, additionalDirs ...string) (allowed bool) {
 	if cwd == "" {
 		return false
@@ -68,15 +52,6 @@ func AcceptEditsCheck(toolName string, input map[string]any, cwd string, additio
 		return PermissionPathsWithinRoots(ResolvePermissionPath(filePath, cwd), roots)
 	}
 
-	// Bash tool: auto-allow specific filesystem commands
-	if toolName == "Bash" {
-		command, _ := input["command"].(string)
-		if command == "" {
-			return false
-		}
-		return isBashFilesystemCommand(command)
-	}
-
 	return false
 }
 
@@ -84,27 +59,4 @@ func AcceptEditsCheck(toolName string, input map[string]any, cwd string, additio
 // Mirrors filesystem.ts pathInAllowedWorkingPath.
 func isPathInWorkingDir(path, cwd string) bool {
 	return PermissionPathsWithinRoots(ResolvePermissionPath(path, cwd), []string{cwd})
-}
-
-// isBashFilesystemCommand checks if a bash command starts with one of the
-// allowed filesystem commands for acceptEdits mode.
-// Mirrors modeValidation.ts:validateCommandForMode.
-func isBashFilesystemCommand(command string) bool {
-	trimmed := strings.TrimSpace(command)
-	if trimmed == "" {
-		return false
-	}
-
-	// Extract base command (first whitespace-delimited token)
-	baseCmd := trimmed
-	if idx := strings.IndexAny(trimmed, " \t"); idx >= 0 {
-		baseCmd = trimmed[:idx]
-	}
-
-	for _, allowed := range AcceptEditsAllowedBashCommands {
-		if baseCmd == allowed {
-			return true
-		}
-	}
-	return false
 }

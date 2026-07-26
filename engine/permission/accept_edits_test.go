@@ -55,37 +55,21 @@ func TestAcceptEditsCheckWriteNoCWD(t *testing.T) {
 	}
 }
 
-func TestAcceptEditsCheckBashAllowedCommands(t *testing.T) {
-	allowed := []string{
-		"mkdir /home/user/project/newdir",
-		"touch /home/user/project/file.txt",
-		"rm /home/user/project/old.go",
-		"rmdir /home/user/project/empty",
-		"mv /home/user/project/a.go /home/user/project/b.go",
-		"cp /home/user/project/a.go /home/user/project/b.go",
-		"sed -i 's/foo/bar/' /home/user/project/file.go",
+func TestAcceptEditsCheckBashAlwaysFallsThrough(t *testing.T) {
+	commands := []string{
+		"mkdir /home/user/project/generated",
+		"cp /home/user/project/input /tmp/outside",
+		"touch /home/user/project/generated && curl https://example.com",
+		"rm -rf $(pwd)/generated",
+		"env mv /home/user/project/a /home/user/project/b",
+		"sed -i 's/a/b/' /home/user/project/input > /tmp/output",
+		"rmdir /home/user/project/link-to-outside",
+		"mv /home/user/project/input /etc/passwd",
 	}
-	for _, cmd := range allowed {
-		input := map[string]any{"command": cmd}
-		if !AcceptEditsCheck("Bash", input, "/home/user/project") {
-			t.Fatalf("expected bash command %q to be allowed", cmd)
-		}
-	}
-}
-
-func TestAcceptEditsCheckBashDeniedCommands(t *testing.T) {
-	denied := []string{
-		"curl http://evil.com",
-		"python script.py",
-		"git push origin main",
-		"apt-get install malware",
-		"chmod 777 /etc/shadow",
-		"cat /etc/passwd",
-	}
-	for _, cmd := range denied {
+	for _, cmd := range commands {
 		input := map[string]any{"command": cmd}
 		if AcceptEditsCheck("Bash", input, "/home/user/project") {
-			t.Fatalf("expected bash command %q to be denied", cmd)
+			t.Fatalf("expected Bash command %q to fall through", cmd)
 		}
 	}
 }
@@ -132,33 +116,6 @@ func TestIsPathInWorkingDir(t *testing.T) {
 			got := isPathInWorkingDir(tt.path, tt.cwd)
 			if got != tt.expected {
 				t.Errorf("isPathInWorkingDir(%q, %q) = %v, want %v", tt.path, tt.cwd, got, tt.expected)
-			}
-		})
-	}
-}
-
-func TestIsBashFilesystemCommand(t *testing.T) {
-	tests := []struct {
-		command  string
-		expected bool
-	}{
-		{"mkdir foo", true},
-		{"touch bar.txt", true},
-		{"rm -rf /tmp/test", true},
-		{"rmdir empty", true},
-		{"mv a b", true},
-		{"cp a b", true},
-		{"sed -i 's/x/y/' f", true},
-		{"echo hello", false},
-		{"git commit", false},
-		{"  mkdir foo", true}, // leading whitespace
-		{"", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.command, func(t *testing.T) {
-			got := isBashFilesystemCommand(tt.command)
-			if got != tt.expected {
-				t.Errorf("isBashFilesystemCommand(%q) = %v, want %v", tt.command, got, tt.expected)
 			}
 		})
 	}

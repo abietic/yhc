@@ -209,6 +209,61 @@ func TestAcceptEditsPromptsForCreateThroughSymlinkParent(t *testing.T) {
 	}
 }
 
+func TestAcceptEditsPromptsForEveryBashInvocation(t *testing.T) {
+	cwd := t.TempDir()
+	outside := t.TempDir()
+	linkDir := filepath.Join(cwd, `link-to-outside`)
+	if err := os.Symlink(outside, linkDir); err != nil {
+		t.Fatal(err)
+	}
+
+	prompts := 0
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD: cwd,
+		CanUseTool: func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
+			prompts++
+			return false, `user denied`
+		},
+	})
+	toolCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAcceptEdits}}
+	containedEdits := []struct {
+		tool  string
+		input map[string]any
+	}{
+		{tool: `Write`, input: map[string]any{`file_path`: filepath.Join(cwd, `generated`, `new.txt`), `content`: `safe`}},
+		{tool: `Edit`, input: map[string]any{`file_path`: filepath.Join(cwd, `generated`, `existing.txt`), `old_string`: `old`, `new_string`: `new`}},
+	}
+	for _, edit := range containedEdits {
+		allowed, _ := eng.wrappedCanUseTool(context.Background(), edit.tool, edit.input, toolCtx)
+		if !allowed {
+			t.Fatalf(`contained %s must auto-allow`, edit.tool)
+		}
+	}
+	if prompts != 0 {
+		t.Fatalf(`contained Write/Edit prompted %d times`, prompts)
+	}
+
+	commands := []string{
+		`mkdir ` + filepath.Join(cwd, `generated`),
+		`cp ` + filepath.Join(cwd, `input`) + ` ` + filepath.Join(outside, `copy`),
+		`touch ` + filepath.Join(cwd, `generated`) + ` && curl https://example.com`,
+		`rm -rf $(pwd)/generated`,
+		`env mv ` + filepath.Join(cwd, `a`) + ` ` + filepath.Join(cwd, `b`),
+		`sed -i 's/a/b/' ` + filepath.Join(cwd, `input`) + ` > ` + filepath.Join(outside, `output`),
+		`rmdir ` + linkDir,
+		`mv ` + filepath.Join(cwd, `input`) + ` /etc/passwd`,
+	}
+	for _, command := range commands {
+		allowed, _ := eng.wrappedCanUseTool(context.Background(), `Bash`, map[string]any{`command`: command}, toolCtx)
+		if allowed {
+			t.Fatalf(`Bash command %q must prompt rather than auto-allow`, command)
+		}
+	}
+	if prompts != len(commands) {
+		t.Fatalf(`prompts=%d, want %d`, prompts, len(commands))
+	}
+}
+
 func TestExplicitAskRuleOverridesWorkingDirectoryRead(t *testing.T) {
 	cwd := t.TempDir()
 	settingsDir := filepath.Join(cwd, ".claude")

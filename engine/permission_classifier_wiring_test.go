@@ -36,7 +36,7 @@ func TestAutoModeClassifierAllowAndDenyLifecycle(t *testing.T) {
 			ctx := withClassifierStatusEmitter(withToolUseID(context.Background(), "tool-1"), func(event QueryEvent) {
 				events = append(events, event)
 			})
-			allowed, _ := eng.wrappedCanUseTool(ctx, "Bash", map[string]any{"command": "git push origin main"}, &ToolUseContext{
+			allowed, _ := eng.wrappedCanUseTool(ctx, "Bash", map[string]any{"command": "rm -rf /"}, &ToolUseContext{
 				Options: &ToolUseOptions{PermissionMode: permission.ModeAuto},
 			})
 			if allowed != tt.wantAllowed || prompts != 0 {
@@ -79,7 +79,7 @@ func TestAutoModeClassifierErrorClearsAndPrompts(t *testing.T) {
 	ctx := withClassifierStatusEmitter(withToolUseID(context.Background(), "tool-2"), func(event QueryEvent) {
 		events = append(events, event)
 	})
-	allowed, _ := eng.wrappedCanUseTool(ctx, "Bash", map[string]any{"command": "git push origin main"}, &ToolUseContext{
+	allowed, _ := eng.wrappedCanUseTool(ctx, "Bash", map[string]any{"command": "mkdir generated"}, &ToolUseContext{
 		Options: &ToolUseOptions{PermissionMode: permission.ModeAuto},
 	})
 	if !allowed || prompts != 1 {
