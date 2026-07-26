@@ -317,9 +317,9 @@ func TestHiddenCommandsDoNotBypassRegistryInTUI(t *testing.T) {
 		if !ok {
 			continue
 		}
-		sawMode = sawMode || strings.Contains(system.content, "/mode is unavailable")
-		sawRewrite = sawRewrite || strings.Contains(system.content, "/rewrite is unavailable")
-		sawRetry = sawRetry || strings.Contains(system.content, "/retry is unavailable")
+		sawMode = sawMode || strings.Contains(system.content, "/mode was removed in P21.0")
+		sawRewrite = sawRewrite || strings.Contains(system.content, "/rewrite was removed in P21.0")
+		sawRetry = sawRetry || strings.Contains(system.content, "/retry was removed in P21.0")
 	}
 	if !sawMode || !sawRewrite || !sawRetry {
 		t.Fatalf(

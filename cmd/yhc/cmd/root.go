@@ -874,20 +874,9 @@ func plainREPLHandleAction(result *commands.CommandResult) string {
 		return "quit"
 	case commands.ActionPrompt:
 		return "prompt"
-	case commands.ActionSetFastMode:
-		enabled, _ := result.Data["enabled"].(bool)
-		if enabled {
-			fmt.Println("Fast mode enabled.")
-		} else {
-			fmt.Println("Fast mode disabled.")
-		}
-	case commands.ActionBranch:
-		fmt.Println("Branch created.")
-	case commands.ActionToggleVim, commands.ActionChangeTheme, commands.ActionTagSession,
-		commands.ActionBypassMode, commands.ActionAgentCreate, commands.ActionAgentEdit:
+	case commands.ActionToggleVim, commands.ActionChangeTheme,
+		commands.ActionAgentCreate, commands.ActionAgentEdit:
 		fmt.Println("This command requires the TUI. Run without --plain.")
-	case commands.ActionLogout:
-		fmt.Println("Logout: clear your API key from the environment or config file.")
 	}
 	return ""
 }

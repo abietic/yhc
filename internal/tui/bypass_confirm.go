@@ -5,8 +5,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/abietic/yhc/engine/permission"
 )
 
 // bypassConfirmOptions defines the options shown in the bypass confirmation dialog.
@@ -158,14 +156,4 @@ func (a *App) bypassConfirmOverlay(base string) string {
 	)
 	view, _ := modalCenteredOverlay(profile, base, dialog, a.width, a.height)
 	return view
-}
-
-// deactivateBypassMode turns off bypass mode and returns to default mode.
-// Used when /bypass is called while already in bypass mode (toggle off).
-func (a *App) deactivateBypassMode() {
-	if err := a.setPermissionMode(permission.ModeDefault); err != nil {
-		a.chat.AppendSystem("mode change failed: " + err.Error())
-		return
-	}
-	a.chat.AppendSystem("bypass mode off — returning to default mode")
 }

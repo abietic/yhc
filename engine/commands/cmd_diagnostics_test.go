@@ -55,23 +55,18 @@ func TestDiagnosticCommandsRenderOneSourceDerivedSnapshot(t *testing.T) {
 	}
 }
 
-func TestDiagnosticCompatibilityAliasesUseCanonicalHandlers(t *testing.T) {
+func TestDiagnosticCompatibilityAliasesAreRemoved(t *testing.T) {
 	registry := NewRegistry()
 	RegisterDefaults(registry)
 	ctx := &CommandContext{Engine: fixedDiagnosticsEngine{snapshot: diagnosticCommandFixture()}}
 
-	pairs := [][2]string{{"/usage", "/stats"}, {"/usage", "/cost"}, {"/config", "/settings"}}
-	for _, pair := range pairs {
-		canonical, err := registry.Dispatch(context.Background(), EntrypointHeadless, ctx, pair[0])
+	for _, input := range []string{"/stats", "/cost", "/settings"} {
+		alias, err := registry.Dispatch(context.Background(), EntrypointHeadless, ctx, input)
 		if err != nil {
-			t.Fatalf("dispatch %s: %v", pair[0], err)
+			t.Fatalf("dispatch %s: %v", input, err)
 		}
-		alias, err := registry.Dispatch(context.Background(), EntrypointHeadless, ctx, pair[1])
-		if err != nil {
-			t.Fatalf("dispatch %s: %v", pair[1], err)
-		}
-		if alias.Output != canonical.Output {
-			t.Fatalf("%s output differs from %s", pair[1], pair[0])
+		if alias.Removed == nil || alias.Action != ActionNone {
+			t.Fatalf("%s should be a tombstone: %#v", input, alias)
 		}
 	}
 }
@@ -86,7 +81,7 @@ func TestLoginIsHiddenWithoutOwnedAuthenticationFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hidden login dispatch error = %v", err)
 	}
-	if result.Action != ActionNone || !strings.Contains(result.Output, "No project-owned authentication flow") {
+	if result.Removed == nil || result.Action != ActionNone {
 		t.Fatalf("hidden login result = %#v", result)
 	}
 }

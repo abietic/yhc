@@ -86,8 +86,6 @@ type App struct {
 	dialogs           *appDialogStack
 	inputMode         InputMode
 	permMode          permission.Mode
-	sessionTag        string
-	fastMode          bool
 	vimModel          vim.Model
 	commandHints      []*commands.Command
 	commandHintIdx    int      // -1 = no selection, 0..len-1 = selected hint
@@ -3889,20 +3887,6 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				}
 				return nil
 			}
-			if result.Action == commands.ActionBypassMode {
-				enable, _ := result.Data["enable"].(bool)
-				if enable {
-					// Show confirmation dialog before activating bypass mode
-					a.showBypassConfirm()
-				} else {
-					// Deactivate bypass mode
-					a.deactivateBypassMode()
-				}
-				if result.Output != "" {
-					a.chat.AppendSystem(result.Output)
-				}
-				return nil
-			}
 			if result.Action == commands.ActionAgentCreate {
 				a.openAgentWizard()
 				return nil
@@ -3928,37 +3912,6 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				}
 				return nil
 			}
-			// Tag: store session tag metadata.
-			if result.Action == commands.ActionTagSession {
-				if tag, ok := result.Data["tag"].(string); ok && tag != "" {
-					a.sessionTag = tag
-					a.showNotification("Session tagged: "+tag, NotifySuccess)
-				}
-				if result.Output != "" {
-					a.chat.AppendSystem(result.Output)
-				}
-				return nil
-			}
-			// Logout: clear stored credentials.
-			if result.Action == commands.ActionLogout {
-				a.showNotification("Logged out successfully", NotifySuccess)
-				if result.Output != "" {
-					a.chat.AppendSystem(result.Output)
-				}
-				return nil
-			}
-			// Fast mode: toggle fast inference.
-			if result.Action == commands.ActionSetFastMode {
-				if enabled, ok := result.Data["enabled"].(bool); ok {
-					a.fastMode = enabled
-					state := "disabled"
-					if enabled {
-						state = "enabled"
-					}
-					a.showNotification("Fast mode "+state, NotifySuccess)
-				}
-				return nil
-			}
 			// Vim toggle: switch input mode.
 			if result.Action == commands.ActionToggleVim {
 				if a.vimModel.IsEnabled() {
@@ -3970,24 +3923,6 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 					a.vimModel.SetCursor(utf8.RuneCountInString(a.textarea.Value()))
 					a.showNotification("Vim mode enabled (Normal mode)", NotifyInfo)
 				}
-				return nil
-			}
-			// Branch: create a checkpoint branch of the current conversation.
-			if result.Action == commands.ActionBranch {
-				branchName, _ := result.Data["branch_name"].(string)
-				a.showNotification("Branch created: "+branchName, NotifySuccess)
-				if result.Output != "" {
-					a.chat.AppendSystem(result.Output)
-				}
-				return nil
-			}
-			// Undo: rewind conversation turns (truncation already happened in the command).
-			if result.Action == commands.ActionUndo {
-				a.showToast(result.Output)
-				// Reset the chat view and show a system message about the undo.
-				// The engine messages are already truncated; next query will use them.
-				a.chat.Reset()
-				a.chat.AppendSystem(result.Output)
 				return nil
 			}
 			// Styled help overlay rendering

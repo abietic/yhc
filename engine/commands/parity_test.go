@@ -513,8 +513,9 @@ func TestCommandBugReportIsUnavailableThroughRegistry(t *testing.T) {
 	}
 
 	if result.Action != ActionNone ||
-		!strings.Contains(result.Output, "/bug is unavailable") ||
-		!strings.Contains(result.Output, "bug-delivery owner") {
+		result.Removed == nil ||
+		!strings.Contains(result.Output, "/bug was removed in P21.0") ||
+		!strings.Contains(result.Output, "external delivery channel") {
 		t.Fatalf("unexpected /bug result: %#v", result)
 	}
 }

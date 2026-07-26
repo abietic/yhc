@@ -470,9 +470,6 @@ func TestPlainREPLHandleAction(t *testing.T) {
 		{"prompt returns prompt", commands.ActionPrompt, nil, "prompt"},
 		{"export returns empty", commands.ActionExport, nil, ""},
 		{"toggle_vim returns empty", commands.ActionToggleVim, nil, ""},
-		{"branch returns empty", commands.ActionBranch, nil, ""},
-		{"logout returns empty", commands.ActionLogout, nil, ""},
-		{"set_fast_mode returns empty", commands.ActionSetFastMode, map[string]any{"enabled": true}, ""},
 	}
 
 	for _, tt := range tests {
