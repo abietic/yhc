@@ -25,31 +25,39 @@ const (
 // and the ability to go back and change answers.
 // Mirrors AskUserQuestionPermissionRequest.tsx from the reference.
 type QuestionDialog struct {
-	visible    bool
-	questions  []tools.UserQuestion
-	answers    map[string]string
-	currentIdx int          // current question/tab index
-	view       questionView // which view is active
-	optionIdx  int          // selected option index within current question
-	submitIdx  int          // selected option on submit screen (0=submit, 1=cancel)
-	otherText  string
-	inOther    bool // whether typing in "Other" text input
-	responseCh chan<- PermissionResponse
-	answerJSON string
-	styles     Styles
-	width      int
-	height     int
+	visible     bool
+	questions   []tools.UserQuestion
+	answers     map[string]string
+	currentIdx  int          // current question/tab index
+	view        questionView // which view is active
+	optionIdx   int          // selected option index within current question
+	submitIdx   int          // selected option on submit screen (0=submit, 1=cancel)
+	otherText   string
+	inOther     bool // whether typing in "Other" text input
+	responseCh  chan<- PermissionResponse
+	answerJSON  string
+	styles      Styles
+	environment RenderEnvironment
+	geometry    modalFrameGeometry
+	width       int
+	height      int
 }
 
 func NewQuestionDialog(styles Styles) *QuestionDialog {
 	return &QuestionDialog{
-		styles:  styles,
-		answers: make(map[string]string),
+		styles:      styles,
+		environment: defaultRenderEnvironment(styles),
+		answers:     make(map[string]string),
 	}
 }
 
 func (d *QuestionDialog) SetStyles(styles Styles) {
-	d.styles = styles
+	d.SetRenderEnvironment(d.environment.withStyles(styles))
+}
+
+func (d *QuestionDialog) SetRenderEnvironment(env RenderEnvironment) {
+	d.environment = env.normalized()
+	d.styles = d.environment.styles
 }
 
 // Show displays the question dialog with parsed questions.
@@ -280,6 +288,7 @@ func (d *QuestionDialog) dismissWithoutResponse() {
 
 // Overlay renders the question dialog as a full-width view.
 func (d *QuestionDialog) Overlay(base string, width, height int) string {
+	d.geometry = modalFrameGeometry{}
 	d.width = width
 	d.height = height
 
@@ -289,6 +298,7 @@ func (d *QuestionDialog) Overlay(base string, width, height int) string {
 	if len(d.questions) == 0 {
 		return base
 	}
+	profile := d.environment.normalized().profile
 
 	dim := d.styles.DialogHelp
 	contentWidth := max(1, width-4)
@@ -316,12 +326,9 @@ func (d *QuestionDialog) Overlay(base string, width, height int) string {
 		lines = append(lines, " "+dim.Render(footer))
 	}
 
-	result := strings.Join(lines, "\n")
-	resultLines := strings.Split(result, "\n")
-	for len(resultLines) < height {
-		resultLines = append(resultLines, "")
-	}
-	return strings.Join(resultLines[:height], "\n")
+	view, geometry := modalTopFrame(profile, lines, width, height)
+	d.geometry = geometry
+	return view
 }
 
 func (d *QuestionDialog) renderTabBar() string {
@@ -371,7 +378,12 @@ func (d *QuestionDialog) renderQuestionView(width int) []string {
 	var lines []string
 
 	// Question text
-	qLines := strings.Split(wrapText(q.Question, max(1, width-4)), "\n")
+	qLines := d.environment.normalized().profile.wrapAt(
+		q.Question,
+		max(1, width-4),
+		false,
+		1,
+	)
 	for _, l := range qLines {
 		lines = append(lines, " "+bold.Render(l))
 	}
@@ -439,7 +451,13 @@ func (d *QuestionDialog) renderSubmitView(width int) []string {
 	lines = append(lines, "")
 
 	for _, q := range d.questions {
-		qText := truncateDisplay(q.Question, max(1, width-4))
+		qText := modalEllipsize(
+			d.environment.normalized().profile,
+			q.Question,
+			max(1, width-4),
+			3,
+			"…",
+		)
 		answer, ok := d.answers[q.Question]
 		if !ok {
 			answer = "(not answered)"

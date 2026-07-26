@@ -38,8 +38,10 @@ type mcpToolEntry struct {
 // their tools, and management controls (add/remove/restart).
 // Triggered by /mcp (without subcommand arguments).
 type MCPSettingsPanel struct {
-	visible bool
-	styles  Styles
+	visible     bool
+	styles      Styles
+	environment RenderEnvironment
+	geometry    modalFrameGeometry
 
 	subView mcpSettingsSubView
 
@@ -61,11 +63,19 @@ type MCPSettingsPanel struct {
 
 // NewMCPSettingsPanel creates a new MCP settings panel.
 func NewMCPSettingsPanel(styles Styles) *MCPSettingsPanel {
-	return &MCPSettingsPanel{styles: styles}
+	return &MCPSettingsPanel{
+		styles:      styles,
+		environment: defaultRenderEnvironment(styles),
+	}
 }
 
 func (p *MCPSettingsPanel) SetStyles(styles Styles) {
-	p.styles = styles
+	p.SetRenderEnvironment(p.environment.withStyles(styles))
+}
+
+func (p *MCPSettingsPanel) SetRenderEnvironment(env RenderEnvironment) {
+	p.environment = env.normalized()
+	p.styles = p.environment.styles
 }
 
 // SetManager binds the panel to the current engine's MCP scope.
@@ -356,9 +366,11 @@ func (p *MCPSettingsPanel) restartSelectedServer() tea.Cmd { //nolint:unparam
 
 // Overlay renders the MCP settings panel on top of the base view.
 func (p *MCPSettingsPanel) Overlay(base string, width, height int) string {
+	p.geometry = modalFrameGeometry{}
 	if !p.visible {
 		return base
 	}
+	profile := p.environment.normalized().profile
 
 	// Refresh on every render for live status updates
 	p.Refresh()
@@ -378,7 +390,9 @@ func (p *MCPSettingsPanel) Overlay(base string, width, height int) string {
 		dialog = p.renderServerListView(dialogWidth, height)
 	}
 
-	return overlayCentered(base, dialog, width, height)
+	view, geometry := modalCenteredOverlay(profile, base, dialog, width, height)
+	p.geometry = geometry
+	return view
 }
 
 func (p *MCPSettingsPanel) renderServerListView(dialogWidth, height int) string {
@@ -514,6 +528,7 @@ func (p *MCPSettingsPanel) renderToolListView(dialogWidth, height int) string {
 
 func (p *MCPSettingsPanel) renderServerItems(dialogWidth int) []string {
 	var lines []string
+	profile := p.environment.normalized().profile
 
 	for i, server := range p.servers {
 		isCursor := i == p.cursor
@@ -530,10 +545,13 @@ func (p *MCPSettingsPanel) renderServerItems(dialogWidth int) []string {
 			line += " " + p.styles.Subtle.Render(statusDetail)
 		}
 
-		// Truncate to fit
-		if len(line) > dialogWidth-4 {
-			line = line[:dialogWidth-7] + "..."
-		}
+		line = modalEllipsize(
+			profile,
+			line,
+			max(1, dialogWidth-4),
+			0,
+			"...",
+		)
 
 		if isCursor {
 			line = p.styles.Selected.Render(line)
@@ -551,6 +569,7 @@ func (p *MCPSettingsPanel) renderServerItems(dialogWidth int) []string {
 
 func (p *MCPSettingsPanel) renderToolItems(dialogWidth int) []string {
 	var lines []string
+	profile := p.environment.normalized().profile
 
 	for i, tool := range p.toolItems {
 		isCursor := i == p.toolCursor
@@ -560,13 +579,11 @@ func (p *MCPSettingsPanel) renderToolItems(dialogWidth int) []string {
 
 		// Description (truncated)
 		desc := tool.description
-		maxDesc := dialogWidth - len(name) - 12
+		maxDesc := dialogWidth - profile.measure(name, 2) - 12
 		if maxDesc < 10 {
 			maxDesc = 10
 		}
-		if len(desc) > maxDesc {
-			desc = desc[:maxDesc-3] + "..."
-		}
+		desc = modalEllipsize(profile, desc, maxDesc, 5+profile.measure(name, 2), "...")
 
 		line := fmt.Sprintf("  %s", name)
 		if desc != "" {
@@ -614,10 +631,13 @@ func (p *MCPSettingsPanel) serverStatusDetail(server mcpServerEntry) string {
 		return "(disconnected)"
 	case mcp.StatusError, mcp.StatusFailed:
 		if server.errorMsg != "" {
-			msg := server.errorMsg
-			if len(msg) > 30 {
-				msg = msg[:27] + "..."
-			}
+			msg := modalEllipsize(
+				p.environment.normalized().profile,
+				server.errorMsg,
+				30,
+				8,
+				"...",
+			)
 			return fmt.Sprintf("(error: %s)", msg)
 		}
 		return "(error)"

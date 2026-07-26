@@ -371,7 +371,7 @@ func New(cfg Config) *App {
 		welcomeGreeting: welcomeGreetings[chooseIndex(chooser, len(welcomeGreetings))],
 		welcomeTip:      welcomeTips[chooseIndex(chooser, len(welcomeTips))],
 	}
-	app.planDialog.SetRenderEnvironment(app.renderEnvironment)
+	app.projectModalRenderEnvironment()
 
 	app.mascotAnim = NewMascotAnimator(chooser)
 	app.bindTaskAgentSnapshotProvider()
@@ -801,7 +801,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				a.chat.SetRenderEnvironment(a.renderEnvironment)
 			}
-			a.planDialog.SetRenderEnvironment(a.renderEnvironment)
+			a.projectModalRenderEnvironment()
 		}
 		a.width = msg.Width
 		a.height = msg.Height
@@ -4170,23 +4170,32 @@ func (a *App) propagateStyles() {
 	} else {
 		a.chat.SetRenderEnvironment(a.renderEnvironment)
 	}
-	a.dialog.SetStyles(a.styles)
-	a.resume.SetStyles(a.styles)
+	a.dialog.SetRenderEnvironment(a.renderEnvironment)
+	a.resume.SetRenderEnvironment(a.renderEnvironment)
 	a.help.SetStyles(a.styles)
 	a.search.SetStyles(a.styles)
 	a.msgSelector.SetStyles(a.styles)
-	a.mcpApproval.SetStyles(a.styles)
+	a.mcpApproval.SetRenderEnvironment(a.renderEnvironment)
 	a.modelPicker.SetStyles(a.styles)
 	a.backgroundTasks.SetStyles(a.styles)
 	a.agentWizard.SetStyles(a.styles)
-	a.mcpSettings.SetStyles(a.styles)
+	a.mcpSettings.SetRenderEnvironment(a.renderEnvironment)
 	a.teamsPanel.SetStyles(a.styles)
 	a.commandPalette.SetStyles(a.styles)
 	a.planDialog.SetRenderEnvironment(a.renderEnvironment)
-	a.questionDialog.SetStyles(a.styles)
+	a.questionDialog.SetRenderEnvironment(a.renderEnvironment)
 	a.agentPicker.SetStyles(a.styles)
 	a.expandSearch.SetStyles(a.styles)
 	a.permQueue.SetStyles(a.styles)
+}
+
+func (a *App) projectModalRenderEnvironment() {
+	a.dialog.SetRenderEnvironment(a.renderEnvironment)
+	a.resume.SetRenderEnvironment(a.renderEnvironment)
+	a.mcpApproval.SetRenderEnvironment(a.renderEnvironment)
+	a.mcpSettings.SetRenderEnvironment(a.renderEnvironment)
+	a.planDialog.SetRenderEnvironment(a.renderEnvironment)
+	a.questionDialog.SetRenderEnvironment(a.renderEnvironment)
 }
 
 // openAgentWizard opens the agent creation wizard.

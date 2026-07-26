@@ -27,6 +27,8 @@ type ResumeDialog struct {
 	seen              map[string]int
 	currentID         string
 	styles            Styles
+	environment       RenderEnvironment
+	geometry          modalFrameGeometry
 	branchFilter      bool   // Ctrl+B toggle: filter to current git branch
 	currentBranch     string // cached current git branch name
 	scope             session.SessionScope
@@ -40,9 +42,21 @@ type ResumeDialog struct {
 	transcriptLoading bool
 }
 
-func NewResumeDialog(styles Styles) *ResumeDialog { return &ResumeDialog{styles: styles} }
+func NewResumeDialog(styles Styles) *ResumeDialog {
+	return &ResumeDialog{
+		styles:      styles,
+		environment: defaultRenderEnvironment(styles),
+	}
+}
 
-func (d *ResumeDialog) SetStyles(styles Styles) { d.styles = styles }
+func (d *ResumeDialog) SetStyles(styles Styles) {
+	d.SetRenderEnvironment(d.environment.withStyles(styles))
+}
+
+func (d *ResumeDialog) SetRenderEnvironment(env RenderEnvironment) {
+	d.environment = env.normalized()
+	d.styles = d.environment.styles
+}
 
 func (d *ResumeDialog) Show(currentID string) {
 	d.visible, d.loading = true, true
@@ -366,9 +380,11 @@ func (d *ResumeDialog) applyFilter() {
 }
 
 func (d *ResumeDialog) Overlay(base string, width, height int) string {
+	d.geometry = modalFrameGeometry{}
 	if !d.visible {
 		return base
 	}
+	profile := d.environment.normalized().profile
 	dialogWidth := width - 10
 	if dialogWidth > 90 {
 		dialogWidth = 90
@@ -430,12 +446,35 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 			if info.GitBranch != "" && !d.branchFilter {
 				branchTag = " ⎇ " + info.GitBranch
 			}
-			available := dialogWidth - len(age) - len(branchTag) - len(branchPrefix) - 9
-			if available < 12 {
-				available = 12
+			branchWidth := profile.measure(branchPrefix, 2)
+			ageWidth := profile.measure(age, 0)
+			available := 12
+			for candidate := max(12, dialogWidth); candidate >= 12; candidate-- {
+				branchTagWidth := profile.measure(
+					branchTag,
+					2+branchWidth+candidate,
+				)
+				if branchWidth+candidate+branchTagWidth+ageWidth+9 <= dialogWidth {
+					available = candidate
+					break
+				}
 			}
-			summary = truncateRunes(summary, available)
-			line := fmt.Sprintf("  %s%-*s%s  %s", branchPrefix, available, summary, d.styles.Subtle.Render(branchTag), age)
+			summaryStart := 2 + branchWidth
+			summary = modalEllipsize(
+				profile,
+				summary,
+				available,
+				summaryStart,
+				"…",
+			)
+			summary = profile.padAligned(summary, available, "left", summaryStart)
+			line := fmt.Sprintf(
+				"  %s%s%s  %s",
+				branchPrefix,
+				summary,
+				d.styles.Subtle.Render(branchTag),
+				age,
+			)
 			if i == d.selected {
 				line = d.styles.Selected.Render("> " + strings.TrimPrefix(line, "  "))
 			}
@@ -443,11 +482,11 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 			// Show first prompt preview as dim second line
 			if info.FirstPrompt != "" {
 				preview := strings.Join(strings.Fields(info.FirstPrompt), " ")
-				previewAvail := available + len(branchPrefix) - 2
+				previewAvail := available + branchWidth - 2
 				if previewAvail < 12 {
 					previewAvail = 12
 				}
-				preview = truncateRunes(preview, previewAvail)
+				preview = modalEllipsize(profile, preview, previewAvail, 4, "…")
 				previewLine := "    " + d.styles.Subtle.Render(preview)
 				lines = append(lines, previewLine)
 			}
@@ -464,12 +503,14 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 		lines = append(lines, detailLines...)
 		key := d.filtered[d.selected].StableKey()
 		if preview, ok := d.previews[key]; ok {
-			lines = append(lines, renderSessionPreviewLines(preview, dialogWidth)...)
+			lines = append(lines, d.renderModalSessionPreviewLines(preview, dialogWidth)...)
 		}
 	}
 	lines = append(lines, strings.Repeat("─", dialogWidth-4), d.styles.DialogHelp.Render(helpText))
 	dialog := d.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(lines, "\n"))
-	return overlayCentered(base, dialog, width, height)
+	view, geometry := modalCenteredOverlay(profile, base, dialog, width, height)
+	d.geometry = geometry
+	return view
 }
 
 func overlayCentered(base, overlay string, width, height int) string {
@@ -520,17 +561,6 @@ func formatRelativeTime(then, now time.Time) string {
 	}
 }
 
-func truncateRunes(value string, limit int) string {
-	runes := []rune(value)
-	if len(runes) <= limit {
-		return value
-	}
-	if limit <= 1 {
-		return "…"
-	}
-	return string(runes[:limit-1]) + "…"
-}
-
 // renderDialogTitle shows the title with an optional branch filter indicator.
 func (d *ResumeDialog) renderDialogTitle() string {
 	action := "Resume"
@@ -558,13 +588,11 @@ func sessionSortLabel(order session.SortOrder) string {
 
 // renderSessionDetail renders a compact detail panel for the focused session.
 func (d *ResumeDialog) renderSessionDetail(info session.SessionInfo, _ int) []string {
+	profile := d.environment.normalized().profile
 	var details []string
 
 	// Row 1: session ID (truncated) + created time
-	idStr := info.SessionID
-	if len(idStr) > 12 {
-		idStr = idStr[:12] + "…"
-	}
+	idStr := modalEllipsize(profile, info.SessionID, 12, 6, "…")
 	var row1Parts []string
 	row1Parts = append(row1Parts, d.styles.Subtle.Render("ID: ")+idStr)
 	if !info.CreatedAt.IsZero() {
@@ -585,10 +613,13 @@ func (d *ResumeDialog) renderSessionDetail(info session.SessionInfo, _ int) []st
 		row2Parts = append(row2Parts, d.styles.Subtle.Render("⎇ ")+info.GitBranch)
 	}
 	if info.CWD != "" {
-		cwd := info.CWD
-		if len(cwd) > 30 {
-			cwd = "…" + cwd[len(cwd)-29:]
+		cwdStart := 2
+		if len(row2Parts) > 0 {
+			cwdStart += profile.measure(strings.Join(row2Parts, "  "), cwdStart) + 2
 		}
+		label := d.styles.Subtle.Render("Dir: ")
+		cwdStart += profile.measure(label, cwdStart)
+		cwd := modalTailEllipsize(profile, info.CWD, 30, cwdStart, "…")
 		row2Parts = append(row2Parts, d.styles.Subtle.Render("Dir: ")+cwd)
 	}
 	if info.Tag != "" {
@@ -606,12 +637,23 @@ func (d *ResumeDialog) renderSessionDetail(info session.SessionInfo, _ int) []st
 	}
 
 	var lineage []string
+	appendLineage := func(label, value string, limit int) {
+		start := 2
+		if len(lineage) > 0 {
+			start += profile.measure(strings.Join(lineage, "  "), start) + 2
+		}
+		valueStart := start + profile.measure(label, start)
+		lineage = append(
+			lineage,
+			label+modalEllipsize(profile, value, limit, valueStart, "…"),
+		)
+	}
 	if info.ParentSessionID != "" {
-		lineage = append(lineage, "parent "+truncateRunes(info.ParentSessionID, 12))
+		appendLineage("parent ", info.ParentSessionID, 12)
 	}
 	if info.AgentID != "" {
 		agent := firstNonEmptyString(info.AgentName, info.AgentRole, info.AgentID)
-		lineage = append(lineage, "agent "+truncateRunes(agent, 20))
+		appendLineage("agent ", agent, 20)
 	}
 	if info.Status != "" {
 		lineage = append(lineage, "status "+info.Status)
@@ -636,6 +678,44 @@ func (d *ResumeDialog) renderSessionDetail(info session.SessionInfo, _ int) []st
 	}
 
 	return details
+}
+
+func (d *ResumeDialog) renderModalSessionPreviewLines(
+	state sessionPreviewState,
+	width int,
+) []string {
+	switch {
+	case state.loading:
+		return []string{"  Loading recent transcript..."}
+	case state.err != "":
+		return []string{"  Preview unavailable: " + state.err}
+	case len(state.messages) == 0:
+		return []string{"  No transcript preview available."}
+	}
+	profile := d.environment.normalized().profile
+	limit := width - 12
+	if limit < 20 {
+		limit = 20
+	}
+	lines := make([]string, 0, len(state.messages)+1)
+	for _, message := range state.messages {
+		if message == nil {
+			continue
+		}
+		label, content := sessionMessagePreview(message)
+		content = strings.Join(strings.Fields(sanitizeGenericHistoryText(content)), " ")
+		if content == "" {
+			continue
+		}
+		label = modalEllipsize(profile, label, 9, 2, "…")
+		label = profile.padAligned(label, 9, "left", 2)
+		content = modalEllipsize(profile, content, limit, 12, "…")
+		lines = append(lines, "  "+label+" "+content)
+	}
+	if state.truncated {
+		lines = append(lines, "  ... recent tail")
+	}
+	return lines
 }
 
 // formatDuration formats a duration as a human-readable string.

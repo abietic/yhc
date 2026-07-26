@@ -42,10 +42,12 @@ type mcpApprovalOption struct {
 // the dialog renders, and the user selects an option. The result is sent
 // back via a response channel.
 type MCPApprovalDialog struct {
-	visible    bool
-	request    MCPApprovalRequest
-	responseCh chan<- MCPApprovalResponse
-	styles     Styles
+	visible     bool
+	request     MCPApprovalRequest
+	responseCh  chan<- MCPApprovalResponse
+	styles      Styles
+	environment RenderEnvironment
+	geometry    modalFrameGeometry
 
 	options     []mcpApprovalOption
 	selectedIdx int
@@ -54,12 +56,18 @@ type MCPApprovalDialog struct {
 // NewMCPApprovalDialog creates a new MCP approval dialog.
 func NewMCPApprovalDialog(styles Styles) *MCPApprovalDialog {
 	return &MCPApprovalDialog{
-		styles: styles,
+		styles:      styles,
+		environment: defaultRenderEnvironment(styles),
 	}
 }
 
 func (d *MCPApprovalDialog) SetStyles(styles Styles) {
-	d.styles = styles
+	d.SetRenderEnvironment(d.environment.withStyles(styles))
+}
+
+func (d *MCPApprovalDialog) SetRenderEnvironment(env RenderEnvironment) {
+	d.environment = env.normalized()
+	d.styles = d.environment.styles
 }
 
 // Visible returns whether the dialog is currently shown.
@@ -132,9 +140,11 @@ func (d *MCPApprovalDialog) respond(resp MCPApprovalResponse) {
 // Overlay renders the MCP approval dialog on top of the existing view.
 // The dialog is centered in the terminal as a bordered modal.
 func (d *MCPApprovalDialog) Overlay(base string, width, height int) string {
+	d.geometry = modalFrameGeometry{}
 	if !d.visible {
 		return base
 	}
+	profile := d.environment.normalized().profile
 
 	// Determine dialog inner width (responsive to terminal width)
 	dialogWidth := width - 8
@@ -159,14 +169,17 @@ func (d *MCPApprovalDialog) Overlay(base string, width, height int) string {
 
 	if d.request.Source != "" {
 		// Truncate source if too long
-		source := d.request.Source
 		maxSourceLen := dialogWidth - 12
 		if maxSourceLen < 10 {
 			maxSourceLen = 10
 		}
-		if len(source) > maxSourceLen {
-			source = source[:maxSourceLen-3] + "..."
-		}
+		source := modalEllipsize(
+			profile,
+			d.request.Source,
+			maxSourceLen,
+			10,
+			"...",
+		)
 		sourceLine := fmt.Sprintf("  Source: %s", d.styles.Subtle.Render(source))
 		lines = append(lines, sourceLine)
 	}
@@ -222,13 +235,12 @@ func (d *MCPApprovalDialog) Overlay(base string, width, height int) string {
 
 	box := boxStyle.Render(content)
 
-	// Center the box in the terminal
-	centered := lipgloss.Place(width, height,
-		lipgloss.Center, lipgloss.Center,
-		box,
-	)
-
-	return centered
+	// The legacy approval surface intentionally obscures the base frame. The
+	// shared helper preserves that behavior while owning final box measurement
+	// and origin-aware centering.
+	view, geometry := modalCenteredOverlay(profile, "", box, width, height)
+	d.geometry = geometry
+	return view
 }
 
 // mcpApprovalRequestMsg is the Bubble Tea message that triggers the MCP approval dialog.

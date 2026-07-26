@@ -51,6 +51,8 @@ type PermissionDialog struct {
 	message      string
 	responseCh   chan<- PermissionResponse
 	styles       Styles
+	environment  RenderEnvironment
+	geometry     modalFrameGeometry
 	keyMap       permissionKeyMap
 
 	options     []permOption
@@ -63,13 +65,19 @@ type PermissionDialog struct {
 
 func NewPermissionDialog(styles Styles) *PermissionDialog {
 	return &PermissionDialog{
-		styles: styles,
-		keyMap: defaultPermissionKeyMap(),
+		styles:      styles,
+		environment: defaultRenderEnvironment(styles),
+		keyMap:      defaultPermissionKeyMap(),
 	}
 }
 
 func (d *PermissionDialog) SetStyles(styles Styles) {
-	d.styles = styles
+	d.SetRenderEnvironment(d.environment.withStyles(styles))
+}
+
+func (d *PermissionDialog) SetRenderEnvironment(env RenderEnvironment) {
+	d.environment = env.normalized()
+	d.styles = d.environment.styles
 }
 
 // buildOptions returns tool-specific option labels.
@@ -260,12 +268,14 @@ func dialogTitle(toolName string) string {
 
 // Overlay renders the dialog on top of the existing view.
 func (d *PermissionDialog) Overlay(base string, width, height int) string {
+	d.geometry = modalFrameGeometry{}
 	if !d.visible {
 		return base
 	}
+	profile := d.environment.normalized().profile
 
 	// Build inline-style permission prompt (reference: top border only, permission color)
-	topBorder := d.styles.DialogTitle.Render(strings.Repeat("─", width))
+	topBorder := d.styles.DialogTitle.Render(strings.Repeat("─", max(0, width)))
 
 	titleText := dialogTitle(d.toolName)
 	if d.repeatedTool {
@@ -321,36 +331,16 @@ func (d *PermissionDialog) Overlay(base string, width, height int) string {
 	parts = append(parts, "")
 	parts = append(parts, help)
 
-	dialog := strings.Join(parts, "\n")
-
-	// Place dialog at the bottom of the view (inline style)
-	baseLines := strings.Split(base, "\n")
-	dialogLines := strings.Split(dialog, "\n")
-
-	// Pad base to full height
-	for len(baseLines) < height {
-		baseLines = append(baseLines, "")
-	}
-
-	// Replace bottom lines with dialog
-	startY := height - len(dialogLines)
-	if startY < 0 {
-		startY = 0
-	}
-	for i, line := range dialogLines {
-		y := startY + i
-		if y < len(baseLines) {
-			baseLines[y] = line
-		}
-	}
-
-	return strings.Join(baseLines[:height], "\n")
+	view, geometry := modalBottomOverlay(profile, base, parts, width, height)
+	d.geometry = geometry
+	return view
 }
 
 // renderToolContent returns tool-specific content lines for the permission dialog.
 // Reference: BashPermissionRequest shows the full command prominently,
 // FileEditPermissionRequest shows file path, etc.
 func (d *PermissionDialog) renderToolContent(width int) []string {
+	profile := d.environment.normalized().profile
 	if d.repeatedTool {
 		lines := []string{"  " + d.styles.ToolName.Render(d.toolName)}
 		if d.message != "" {
@@ -379,9 +369,13 @@ func (d *PermissionDialog) renderToolContent(width int) []string {
 		lines := []string{"  " + d.styles.ToolName.Render("Bash")}
 		cmdLines := strings.Split(cmd, "\n")
 		for _, cl := range cmdLines {
-			if len(cl) > maxWidth {
-				cl = cl[:maxWidth-3] + "..."
-			}
+			cl = modalEllipsize(
+				profile,
+				cl,
+				maxWidth,
+				4,
+				"...",
+			)
 			lines = append(lines, "    "+d.styles.Bold.Render(cl))
 		}
 		if desc, ok := params["description"].(string); ok && desc != "" {
@@ -404,9 +398,13 @@ func (d *PermissionDialog) renderToolContent(width int) []string {
 				max = len(contentLines)
 			}
 			for _, cl := range contentLines[:max] {
-				if len(cl) > maxWidth {
-					cl = cl[:maxWidth-3] + "..."
-				}
+				cl = modalEllipsize(
+					profile,
+					cl,
+					maxWidth,
+					6,
+					"...",
+				)
 				lines = append(lines, "    "+d.styles.DiffAdded.Render("+ "+cl))
 			}
 			if len(contentLines) > 8 {
@@ -430,9 +428,13 @@ func (d *PermissionDialog) renderToolContent(width int) []string {
 					lines = append(lines, "    "+d.styles.Subtle.Render(fmt.Sprintf("… -%d more lines", len(oldLines)-maxShow)))
 					break
 				}
-				if len(ol) > maxWidth-4 {
-					ol = ol[:maxWidth-7] + "..."
-				}
+				ol = modalEllipsize(
+					profile,
+					ol,
+					max(1, maxWidth-4),
+					6,
+					"...",
+				)
 				lines = append(lines, "    "+d.styles.DiffRemoved.Render("- "+ol))
 			}
 			for i, nl := range newLines {
@@ -440,9 +442,13 @@ func (d *PermissionDialog) renderToolContent(width int) []string {
 					lines = append(lines, "    "+d.styles.Subtle.Render(fmt.Sprintf("… +%d more lines", len(newLines)-maxShow)))
 					break
 				}
-				if len(nl) > maxWidth-4 {
-					nl = nl[:maxWidth-7] + "..."
-				}
+				nl = modalEllipsize(
+					profile,
+					nl,
+					max(1, maxWidth-4),
+					6,
+					"...",
+				)
 				lines = append(lines, "    "+d.styles.DiffAdded.Render("+ "+nl))
 			}
 		}

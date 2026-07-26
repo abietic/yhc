@@ -70,37 +70,6 @@ type resumeSessionActionFinishedMsg struct {
 	err       error
 }
 
-func renderSessionPreviewLines(state sessionPreviewState, width int) []string {
-	switch {
-	case state.loading:
-		return []string{"  Loading recent transcript..."}
-	case state.err != "":
-		return []string{"  Preview unavailable: " + state.err}
-	case len(state.messages) == 0:
-		return []string{"  No transcript preview available."}
-	}
-	limit := width - 12
-	if limit < 20 {
-		limit = 20
-	}
-	lines := make([]string, 0, len(state.messages)+1)
-	for _, message := range state.messages {
-		if message == nil {
-			continue
-		}
-		label, content := sessionMessagePreview(message)
-		content = strings.Join(strings.Fields(sanitizeGenericHistoryText(content)), " ")
-		if content == "" {
-			continue
-		}
-		lines = append(lines, fmt.Sprintf("  %-9s %s", label, truncateRunes(content, limit)))
-	}
-	if state.truncated {
-		lines = append(lines, "  ... recent tail")
-	}
-	return lines
-}
-
 func renderSessionTranscript(info session.SessionInfo, result *transcript.LoadResult) string {
 	var builder strings.Builder
 	title := firstNonEmptyString(info.CustomTitle, info.Summary, info.SessionID)
