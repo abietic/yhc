@@ -432,6 +432,7 @@ func (a *App) cwdShort() string {
 	return dir
 }
 
+//nolint:unused // G11.E4 removed the last caller; G11.F1 owns physical deletion.
 func truncateDisplay(value string, width int) string {
 	return truncateDisplayWithProfile(DefaultDisplayCellProfile(), value, width, 0)
 }

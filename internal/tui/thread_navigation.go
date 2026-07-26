@@ -528,7 +528,13 @@ func (a *App) activeThreadDisplayLabel() string {
 	if strings.TrimSpace(label) == "" {
 		label = a.activeThreadViewID()
 	}
-	return "thread:@" + truncateDisplay(label, 20)
+	return "thread:@" + contentEllipsize(
+		a.renderEnvironment.profile,
+		label,
+		20,
+		len("thread:@"),
+		"…",
+	)
 }
 
 func isThreadActiveStatus(status engine.RuntimeThreadStatus) bool {

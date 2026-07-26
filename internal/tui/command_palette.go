@@ -21,22 +21,31 @@ type commandPaletteItem struct {
 // Opened via Ctrl+K. Users can type to fuzzy-filter, navigate with arrows,
 // and select a command with Enter. Esc dismisses the palette.
 type CommandPalette struct {
-	visible  bool
-	styles   Styles
-	query    string
-	cursor   int
-	all      []*commands.Command // all non-hidden commands
-	filtered []commandPaletteItem
-	offset   int // scroll offset for long lists
+	visible     bool
+	styles      Styles
+	environment RenderEnvironment
+	query       string
+	cursor      int
+	all         []*commands.Command // all non-hidden commands
+	filtered    []commandPaletteItem
+	offset      int // scroll offset for long lists
 }
 
 // NewCommandPalette creates a new command palette.
 func NewCommandPalette(styles Styles) *CommandPalette {
-	return &CommandPalette{styles: styles}
+	return &CommandPalette{
+		styles:      styles,
+		environment: defaultRenderEnvironment(styles),
+	}
 }
 
 func (p *CommandPalette) SetStyles(styles Styles) {
-	p.styles = styles
+	p.SetRenderEnvironment(p.environment.withStyles(styles))
+}
+
+func (p *CommandPalette) SetRenderEnvironment(env RenderEnvironment) {
+	p.environment = env.normalized()
+	p.styles = p.environment.styles
 }
 
 // Show makes the palette visible and populates it from the registry.
@@ -174,6 +183,7 @@ func (p *CommandPalette) Overlay(base string, width, height int) string {
 		p.offset = 0
 	}
 
+	profile := p.environment.normalized().profile
 	var parts []string
 
 	// Title
@@ -212,7 +222,7 @@ func (p *CommandPalette) Overlay(base string, width, height int) string {
 
 		for i := p.offset; i < end; i++ {
 			item := p.filtered[i]
-			line := p.renderItem(item, i == p.cursor, dialogWidth)
+			line := p.renderItem(profile, item, i == p.cursor, dialogWidth)
 			parts = append(parts, line)
 		}
 
@@ -231,11 +241,17 @@ func (p *CommandPalette) Overlay(base string, width, height int) string {
 	parts = append(parts, helpText)
 
 	dialog := p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
-	return overlayCentered(base, dialog, width, height)
+	view, _ := modalCenteredOverlay(profile, base, dialog, width, height)
+	return view
 }
 
 // renderItem renders a single command item in the palette list.
-func (p *CommandPalette) renderItem(item commandPaletteItem, isCursor bool, dialogWidth int) string {
+func (p *CommandPalette) renderItem(
+	profile DisplayCellProfile,
+	item commandPaletteItem,
+	isCursor bool,
+	dialogWidth int,
+) string {
 	cmd := item.command
 
 	// Command name with leading slash
@@ -253,14 +269,12 @@ func (p *CommandPalette) renderItem(item commandPaletteItem, isCursor bool, dial
 
 	// Description — truncate to fit
 	desc := cmd.Description
-	nameWidth := lipgloss.Width(name + aliasStr)
+	nameWidth := profile.measure(name+aliasStr, 4)
 	descAvail := dialogWidth - nameWidth - 8 // padding + margins
 	if descAvail < 10 {
 		descAvail = 10
 	}
-	if len(desc) > descAvail {
-		desc = desc[:descAvail-1] + "\u2026"
-	}
+	desc = modalEllipsize(profile, desc, descAvail, 6+nameWidth, "\u2026")
 
 	// Build the line
 	var line string
@@ -275,7 +289,7 @@ func (p *CommandPalette) renderItem(item commandPaletteItem, isCursor bool, dial
 		line = "    " + nameStyled + aliasStr + "  " + p.styles.Subtle.Render(desc)
 	}
 
-	return line
+	return modalProjectLine(profile, line, max(dialogWidth, 1), 0)
 }
 
 // applyFilter filters commands based on the current query using fuzzy matching.

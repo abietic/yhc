@@ -13,12 +13,13 @@ import (
 // Scoped to line-based content (the pre-split expand lines), with match
 // highlighting and navigation between matches.
 type ExpandSearchOverlay struct {
-	visible  bool
-	styles   Styles
-	input    textinput.Model
-	query    string
-	matches  []ExpandSearchMatch // all matches found
-	matchIdx int                 // current match index, -1 if none
+	visible     bool
+	styles      Styles
+	environment RenderEnvironment
+	input       textinput.Model
+	query       string
+	matches     []ExpandSearchMatch // all matches found
+	matchIdx    int                 // current match index, -1 if none
 }
 
 // ExpandSearchMatch represents a single match occurrence within the expanded content.
@@ -37,14 +38,20 @@ func NewExpandSearchOverlay(styles Styles) *ExpandSearchOverlay {
 	ti.Prompt = ""
 
 	return &ExpandSearchOverlay{
-		styles:   styles,
-		input:    ti,
-		matchIdx: -1,
+		styles:      styles,
+		environment: defaultRenderEnvironment(styles),
+		input:       ti,
+		matchIdx:    -1,
 	}
 }
 
 func (s *ExpandSearchOverlay) SetStyles(styles Styles) {
-	s.styles = styles
+	s.SetRenderEnvironment(s.environment.withStyles(styles))
+}
+
+func (s *ExpandSearchOverlay) SetRenderEnvironment(env RenderEnvironment) {
+	s.environment = env.normalized()
+	s.styles = s.environment.styles
 }
 
 // Show makes the search overlay visible and focuses the input.
@@ -227,18 +234,19 @@ func (s *ExpandSearchOverlay) Render(width int) string {
 	// Navigation hints
 	navHint := s.styles.Subtle.Render(" Up/Down navigate  Esc close search")
 
-	// Compose the bar
+	// Compose the bar. Bubbles remains the editor/cursor owner; the selected
+	// project grid owns only the final physical row.
 	bar := "  " + searchIcon + inputView + matchDisplay + navHint
 
 	// Style the entire bar with a background to separate from content
-	barStyle := lipgloss.NewStyle().
-		Width(width).
-		PaddingLeft(0)
+	barStyle := lipgloss.NewStyle()
 	if bg := s.styles.Element.GetBackground(); bg != nil {
 		barStyle = barStyle.Background(bg)
 	}
 
-	return barStyle.Render(bar)
+	profile := s.environment.normalized().profile
+	bar = profile.padAligned(bar, max(width, 1), "left", 0)
+	return contentProjectLine(profile, barStyle.Render(bar), width, 0)
 }
 
 // HighlightLine applies match highlighting to a single line for the given line index.

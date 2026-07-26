@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // ChatItem is the legacy render contract retained while M4 migrates message
@@ -235,16 +234,17 @@ func (c *ChatView) viewportPosToItemPoint(col, row int) *selItemPoint {
 		avail := entry.height - startLine
 		if budget < avail {
 			lineInItem := startLine + budget
-			// Clamp col to line length
-			plain := ansi.Strip(entry.lines[lineInItem])
-			c := col
-			if c > len([]rune(plain)) {
-				c = len([]rune(plain))
+			// Clamp the terminal cell column through the exact profile that
+			// rendered this cached row.
+			cell := col
+			lineCells := selectionLineCells(c.environment.profile, entry.lines[lineInItem])
+			if cell > lineCells {
+				cell = lineCells
 			}
-			if c < 0 {
-				c = 0
+			if cell < 0 {
+				cell = 0
 			}
-			return &selItemPoint{itemIdx: idx, lineInItem: lineInItem, col: c}
+			return &selItemPoint{itemIdx: idx, lineInItem: lineInItem, col: cell}
 		}
 		budget -= avail
 		// Account for gap line between items
@@ -252,8 +252,8 @@ func (c *ChatView) viewportPosToItemPoint(col, row int) *selItemPoint {
 			if budget == 0 {
 				// On the gap line — attribute to end of current item
 				last := entry.height - 1
-				plain := ansi.Strip(entry.lines[last])
-				return &selItemPoint{itemIdx: idx, lineInItem: last, col: len([]rune(plain))}
+				lineCells := selectionLineCells(c.environment.profile, entry.lines[last])
+				return &selItemPoint{itemIdx: idx, lineInItem: last, col: lineCells}
 			}
 			budget--
 		}
@@ -263,8 +263,8 @@ func (c *ChatView) viewportPosToItemPoint(col, row int) *selItemPoint {
 		lastIdx := len(c.items) - 1
 		entry := c.renderItem(c.items[lastIdx], rw)
 		lastLine := entry.height - 1
-		plain := ansi.Strip(entry.lines[lastLine])
-		return &selItemPoint{itemIdx: lastIdx, lineInItem: lastLine, col: len([]rune(plain))}
+		lineCells := selectionLineCells(c.environment.profile, entry.lines[lastLine])
+		return &selItemPoint{itemIdx: lastIdx, lineInItem: lastLine, col: lineCells}
 	}
 	return nil
 }
@@ -367,10 +367,8 @@ func (c *ChatView) RenderItemRange(startItem, startLine, startCol, endItem, endL
 			toLine = entry.height - 1
 		}
 		for li := fromLine; li <= toLine; li++ {
-			plain := ansi.Strip(entry.lines[li])
-			runes := []rune(plain)
 			cs := nsp
-			ce := len(runes)
+			ce := selectionLineCells(c.environment.profile, entry.lines[li])
 			if idx == startItem && li == startLine {
 				cs = startCol
 				if cs < nsp {
@@ -383,8 +381,9 @@ func (c *ChatView) RenderItemRange(startItem, startLine, startCol, endItem, endL
 			if cs < 0 {
 				cs = 0
 			}
-			if ce > len(runes) {
-				ce = len(runes)
+			lineCells := selectionLineCells(c.environment.profile, entry.lines[li])
+			if ce > lineCells {
+				ce = lineCells
 			}
 			if cs > ce {
 				cs = ce
@@ -392,7 +391,12 @@ func (c *ChatView) RenderItemRange(startItem, startLine, startCol, endItem, endL
 			if result.Len() > 0 {
 				result.WriteByte('\n')
 			}
-			result.WriteString(strings.TrimRight(string(runes[cs:ce]), " \t"))
+			result.WriteString(selectionSliceCells(
+				c.environment.profile,
+				entry.lines[li],
+				cs,
+				ce,
+			))
 		}
 	}
 	return result.String()

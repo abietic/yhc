@@ -26,24 +26,34 @@ type helpEntry struct {
 // HelpOverlay renders a modal help screen showing keybindings and commands.
 // Inspired by the reference HelpV2 component with General + Commands tabs.
 type HelpOverlay struct {
-	visible    bool
-	styles     Styles
-	lines      []string // pre-rendered content lines
-	offset     int      // scroll offset
-	totalLines int
-	resolver   *keybindings.Resolver
-	registry   *commands.Registry
-	cmdCtx     *commands.CommandContext
+	visible     bool
+	styles      Styles
+	environment RenderEnvironment
+	lines       []string // pre-rendered content lines
+	offset      int      // scroll offset
+	totalLines  int
+	resolver    *keybindings.Resolver
+	registry    *commands.Registry
+	cmdCtx      *commands.CommandContext
 }
 
 // NewHelpOverlay creates a new help overlay.
 func NewHelpOverlay(styles Styles, resolver *keybindings.Resolver) *HelpOverlay {
-	return &HelpOverlay{styles: styles, resolver: resolver}
+	return &HelpOverlay{
+		styles:      styles,
+		environment: defaultRenderEnvironment(styles),
+		resolver:    resolver,
+	}
 }
 
 // SetStyles restyles both the overlay chrome and pre-rendered open content.
 func (h *HelpOverlay) SetStyles(styles Styles) {
-	h.styles = styles
+	h.SetRenderEnvironment(h.environment.withStyles(styles))
+}
+
+func (h *HelpOverlay) SetRenderEnvironment(env RenderEnvironment) {
+	h.environment = env.normalized()
+	h.styles = h.environment.styles
 	if h.visible {
 		h.lines = h.buildContent(h.registry, h.cmdCtx)
 		h.totalLines = len(h.lines)
@@ -129,6 +139,7 @@ func (h *HelpOverlay) Overlay(base string, width, height int) string {
 	if !h.visible {
 		return base
 	}
+	profile := h.environment.normalized().profile
 
 	dialogWidth := width - 6
 	if dialogWidth > 80 {
@@ -192,7 +203,8 @@ func (h *HelpOverlay) Overlay(base string, width, height int) string {
 	parts = append(parts, helpText)
 
 	dialog := h.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
-	return overlayCentered(base, dialog, width, height)
+	view, _ := modalCenteredOverlay(profile, base, dialog, width, height)
+	return view
 }
 
 // buildContent generates the pre-rendered content lines for the help overlay.
@@ -334,12 +346,13 @@ func (h *HelpOverlay) actionKeys(context keybindings.Context, action keybindings
 func (h *HelpOverlay) renderCategory(cat helpCategory) []string {
 	var lines []string
 	lines = append(lines, h.styles.Bold.Render("  "+cat.title))
+	profile := h.environment.normalized().profile
 
 	// Find longest key for alignment
 	maxKey := 0
 	for _, e := range cat.entries {
-		if len(e.key) > maxKey {
-			maxKey = len(e.key)
+		if width := profile.measure(e.key, 4); width > maxKey {
+			maxKey = width
 		}
 	}
 	if maxKey > 18 {
@@ -349,7 +362,7 @@ func (h *HelpOverlay) renderCategory(cat helpCategory) []string {
 	keyStyle := h.styles.DialogTitle
 
 	for _, e := range cat.entries {
-		padding := maxKey - len(e.key) + 2
+		padding := maxKey - profile.measure(e.key, 4) + 2
 		if padding < 2 {
 			padding = 2
 		}

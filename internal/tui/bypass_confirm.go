@@ -96,6 +96,7 @@ func (a *App) resolveBypassConfirm() tea.Cmd {
 // as a centered overlay. Styled with warning colors following the reference
 // BypassPermissionsModeDialog.tsx design.
 func (a *App) bypassConfirmOverlay(base string) string {
+	profile := a.renderEnvironment.normalized().profile
 	dialogWidth := a.width - 10
 	if dialogWidth > 70 {
 		dialogWidth = 70
@@ -150,7 +151,8 @@ func (a *App) bypassConfirmOverlay(base string) string {
 	lines = append(lines, help)
 
 	dialog := a.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(lines, "\n"))
-	return overlayCentered(base, dialog, a.width, a.height)
+	view, _ := modalCenteredOverlay(profile, base, dialog, a.width, a.height)
+	return view
 }
 
 // deactivateBypassMode turns off bypass mode and returns to default mode.

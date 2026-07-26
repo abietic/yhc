@@ -7,7 +7,6 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -17,9 +16,10 @@ const maxAgentThreadPickerRows = 128
 // AgentThreadPicker selects conversation threads, not Agent definitions. The
 // existing `/agent create|list|edit` command surface remains unchanged.
 type AgentThreadPicker struct {
-	visible bool
-	styles  Styles
-	input   textinput.Model
+	visible     bool
+	styles      Styles
+	environment RenderEnvironment
+	input       textinput.Model
 
 	items      []engine.RuntimeThreadCatalogEntry
 	filtered   []int
@@ -36,11 +36,20 @@ func NewAgentThreadPicker(styles Styles) *AgentThreadPicker {
 	input.Placeholder = "Search Agent threads"
 	input.Prompt = "/ "
 	input.CharLimit = 256
-	return &AgentThreadPicker{styles: styles, input: input}
+	return &AgentThreadPicker{
+		styles:      styles,
+		environment: defaultRenderEnvironment(styles),
+		input:       input,
+	}
 }
 
 func (p *AgentThreadPicker) SetStyles(styles Styles) {
-	p.styles = styles
+	p.SetRenderEnvironment(p.environment.withStyles(styles))
+}
+
+func (p *AgentThreadPicker) SetRenderEnvironment(env RenderEnvironment) {
+	p.environment = env.normalized()
+	p.styles = p.environment.styles
 }
 
 func (p *AgentThreadPicker) Show(items []engine.RuntimeThreadCatalogEntry, activeID, leaderID string) {
@@ -185,6 +194,7 @@ func (p *AgentThreadPicker) Overlay(base string, width, height int) string {
 	}
 	p.lastWidth = width
 	p.lastHeight = height
+	profile := p.environment.normalized().profile
 	dialogWidth := width - 8
 	if dialogWidth > 76 {
 		dialogWidth = 76
@@ -211,7 +221,7 @@ func (p *AgentThreadPicker) Overlay(base string, width, height int) string {
 		end := min(len(p.filtered), p.offset+maxVisible)
 		for visibleIndex := p.offset; visibleIndex < end; visibleIndex++ {
 			item := p.items[p.filtered[visibleIndex]]
-			line := p.renderItem(item, innerWidth)
+			line := p.renderItemWithProfile(profile, item, innerWidth)
 			if visibleIndex == p.cursor {
 				line = p.styles.Selected.Render(line)
 			}
@@ -223,10 +233,26 @@ func (p *AgentThreadPicker) Overlay(base string, width, height int) string {
 	}
 	parts = append(parts, "", p.styles.DialogHelp.Render("Up/Down navigate  Enter open  Esc close"))
 	dialog := p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
-	return overlayCentered(base, dialog, width, height)
+	view, _ := modalCenteredOverlay(profile, base, dialog, width, height)
+	return view
 }
 
-func (p *AgentThreadPicker) renderItem(item engine.RuntimeThreadCatalogEntry, width int) string {
+func (p *AgentThreadPicker) renderItem(
+	item engine.RuntimeThreadCatalogEntry,
+	width int,
+) string {
+	return p.renderItemWithProfile(
+		p.environment.normalized().profile,
+		item,
+		width,
+	)
+}
+
+func (p *AgentThreadPicker) renderItemWithProfile(
+	profile DisplayCellProfile,
+	item engine.RuntimeThreadCatalogEntry,
+	width int,
+) string {
 	active := " "
 	if item.ThreadID == p.activeID {
 		active = "●"
@@ -245,7 +271,7 @@ func (p *AgentThreadPicker) renderItem(item engine.RuntimeThreadCatalogEntry, wi
 		meta += fmt.Sprintf(" · !%d", attention)
 	}
 	line := fmt.Sprintf("%s %s %-20s %s", active, status, label, meta)
-	return xansi.Truncate(line, width, "...")
+	return modalEllipsize(profile, line, width, 0, "...")
 }
 
 func agentThreadStatusIcon(status engine.RuntimeThreadStatus) string {

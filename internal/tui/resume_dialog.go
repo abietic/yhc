@@ -513,6 +513,7 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 	return view
 }
 
+//nolint:unused // G11.E4 removed the last caller; G11.F1 owns physical deletion.
 func overlayCentered(base, overlay string, width, height int) string {
 	overlayLines, baseLines := strings.Split(overlay, "\n"), strings.Split(base, "\n")
 	for len(baseLines) < height {

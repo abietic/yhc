@@ -186,7 +186,14 @@ func (a *App) renderQueuedInputRows() string {
 	for _, queued := range a.queuedInputPreview[start:] {
 		content := strings.Join(strings.Fields(queued.Content), " ")
 		line := fmt.Sprintf(" queued %-8s %s", shortQueueID(queued.ID), content)
-		lines = append(lines, a.styles.Subtle.Render(truncateDisplay(line, max(20, a.width-8))))
+		line = contentEllipsize(
+			a.renderEnvironment.profile,
+			line,
+			max(20, a.width-8),
+			0,
+			"…",
+		)
+		lines = append(lines, a.styles.Subtle.Render(line))
 	}
 	return strings.Join(lines, "\n")
 }

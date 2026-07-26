@@ -142,5 +142,12 @@ func (a *App) renderHistorySearch() string {
 	if hints != "" {
 		line += "  " + hints
 	}
-	return a.styles.Subtle.Render(truncateDisplay(line, max(20, a.width-8)))
+	line = contentEllipsize(
+		a.renderEnvironment.profile,
+		line,
+		max(20, a.width-8),
+		0,
+		"…",
+	)
+	return a.styles.Subtle.Render(line)
 }

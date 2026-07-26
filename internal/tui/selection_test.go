@@ -154,7 +154,7 @@ func TestExpandSelection(t *testing.T) {
 	}
 
 	lines := []string{"hello world", "foo bar baz", "line three here"}
-	text := s.ExtractExpandText(lines)
+	text := s.ExtractExpandText(lines, DefaultDisplayCellProfile())
 	if text == "" {
 		t.Error("expected non-empty extracted text")
 	}

@@ -11,8 +11,9 @@ import (
 // When active, user messages in the chat are highlighted and navigable with
 // Up/Down keys. Pressing Enter selects the message for rewriting.
 type MessageSelector struct {
-	active bool
-	styles Styles
+	active      bool
+	styles      Styles
+	environment RenderEnvironment
 
 	// userIndices holds the ChatView item indices of UserMessages
 	userIndices []int
@@ -23,12 +24,18 @@ type MessageSelector struct {
 // NewMessageSelector creates a new message selector.
 func NewMessageSelector(styles Styles) *MessageSelector {
 	return &MessageSelector{
-		styles: styles,
+		styles:      styles,
+		environment: defaultRenderEnvironment(styles),
 	}
 }
 
 func (ms *MessageSelector) SetStyles(styles Styles) {
-	ms.styles = styles
+	ms.SetRenderEnvironment(ms.environment.withStyles(styles))
+}
+
+func (ms *MessageSelector) SetRenderEnvironment(env RenderEnvironment) {
+	ms.environment = env.normalized()
+	ms.styles = ms.environment.styles
 }
 
 // Active returns whether the selector mode is currently active.
@@ -167,6 +174,7 @@ func (ms *MessageSelector) RenderHintBar(width int) string {
 	if !ms.active {
 		return ""
 	}
+	profile := ms.environment.normalized().profile
 
 	hint := "  Rewrite mode: "
 	controls := ms.styles.Subtle.Render("Up/Down") + " select message" +
@@ -182,11 +190,9 @@ func (ms *MessageSelector) RenderHintBar(width int) string {
 			ms.styles.Dim.Render("/"+intToStr(total)+"]")
 	}
 
-	bar := hint + controls + count
+	bar := fitLayoutColumnLine(profile, hint+controls+count, width, 0)
 
-	barStyle := lipgloss.NewStyle().
-		Width(width).
-		PaddingLeft(0)
+	barStyle := lipgloss.NewStyle()
 	if bg := ms.styles.Element.GetBackground(); bg != nil {
 		barStyle = barStyle.Background(bg)
 	}
@@ -197,8 +203,9 @@ func (ms *MessageSelector) RenderHintBar(width int) string {
 // RenderSelectedHighlight renders a user message with selection highlighting.
 // This wraps the normal render output with a distinctive visual treatment.
 func (ms *MessageSelector) RenderSelectedHighlight(rendered string, width int) string {
+	profile := ms.environment.normalized().profile
 	// Apply a selection indicator and distinct background
-	highlightStyle := lipgloss.NewStyle().Width(width)
+	highlightStyle := lipgloss.NewStyle()
 	if bg := ms.styles.Selection.GetBackground(); bg != nil {
 		highlightStyle = highlightStyle.Background(bg)
 	}
@@ -209,14 +216,15 @@ func (ms *MessageSelector) RenderSelectedHighlight(rendered string, width int) s
 	for i, line := range lines {
 		if i == 0 {
 			// First line gets the selection arrow
-			result = append(result, ms.styles.AssistantPrefix.Render("▶ ")+line)
+			line = ms.styles.AssistantPrefix.Render("▶ ") + line
 		} else {
-			result = append(result, "  "+line)
+			line = "  " + line
 		}
+		line = fitLayoutColumnLine(profile, line, width, 0)
+		result = append(result, highlightStyle.Render(line))
 	}
 
-	content := strings.Join(result, "\n")
-	return highlightStyle.Render(content)
+	return strings.Join(result, "\n")
 }
 
 // intToStr converts an int to string without importing strconv.

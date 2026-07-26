@@ -440,7 +440,8 @@ func (a *App) renderMentionHints() string {
 	start := max(0, a.mentionHintIdx-maxVisible/2)
 	end := min(len(a.mentionHints), start+maxVisible)
 	start = max(0, end-maxVisible)
-	width := max(20, a.width-8)
+	profile := a.renderEnvironment.normalized().profile
+	width := a.hintContentWidth()
 	var lines []string
 	for i := start; i < end; i++ {
 		hint := a.mentionHints[i]
@@ -448,7 +449,7 @@ func (a *App) renderMentionHints() string {
 		if hint.Description != "" {
 			line += "  " + hint.Description
 		}
-		line = truncateDisplay(line, width)
+		line = contentEllipsize(profile, line, width, 2, "...")
 		if i == a.mentionHintIdx {
 			line = a.styles.Selected.Render(line)
 		}

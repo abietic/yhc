@@ -19,12 +19,13 @@ type SearchMatch struct {
 // SearchOverlay provides full-text search across conversation history.
 // Triggered by Ctrl+F, rendered as a compact bar at the top of the screen.
 type SearchOverlay struct {
-	visible  bool
-	styles   Styles
-	input    textinput.Model
-	matches  []SearchMatch
-	matchIdx int // current match index (0-based), -1 if no matches
-	query    string
+	visible     bool
+	styles      Styles
+	environment RenderEnvironment
+	input       textinput.Model
+	matches     []SearchMatch
+	matchIdx    int // current match index (0-based), -1 if no matches
+	query       string
 }
 
 // NewSearchOverlay creates a new search overlay.
@@ -36,14 +37,20 @@ func NewSearchOverlay(styles Styles) *SearchOverlay {
 	ti.Prompt = ""
 
 	return &SearchOverlay{
-		styles:   styles,
-		input:    ti,
-		matchIdx: -1,
+		styles:      styles,
+		environment: defaultRenderEnvironment(styles),
+		input:       ti,
+		matchIdx:    -1,
 	}
 }
 
 func (s *SearchOverlay) SetStyles(styles Styles) {
-	s.styles = styles
+	s.SetRenderEnvironment(s.environment.withStyles(styles))
+}
+
+func (s *SearchOverlay) SetRenderEnvironment(env RenderEnvironment) {
+	s.environment = env.normalized()
+	s.styles = s.environment.styles
 }
 
 // Show makes the search overlay visible and focuses the input.
@@ -223,18 +230,19 @@ func (s *SearchOverlay) Render(width int) string {
 	// Navigation hints
 	navHint := s.styles.Subtle.Render(" Up/Down navigate  Esc close")
 
-	// Compose the bar
+	// Compose the bar. Bubbles remains the editor/cursor owner; the selected
+	// project grid owns only the final physical row.
 	bar := "  " + searchIcon + inputView + matchDisplay + navHint
 
 	// Style the entire bar with a bottom border to separate from content
-	barStyle := lipgloss.NewStyle().
-		Width(width).
-		PaddingLeft(0)
+	barStyle := lipgloss.NewStyle()
 	if bg := s.styles.Element.GetBackground(); bg != nil {
 		barStyle = barStyle.Background(bg)
 	}
 
-	return barStyle.Render(bar)
+	profile := s.environment.normalized().profile
+	bar = profile.padAligned(bar, max(width, 1), "left", 0)
+	return contentProjectLine(profile, barStyle.Render(bar), width, 0)
 }
 
 // extractSearchableText returns the searchable text content and role label

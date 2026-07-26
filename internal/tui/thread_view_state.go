@@ -135,10 +135,14 @@ func normalizeThreadAttachmentMode(mode engine.ThreadAttachmentMode) (engine.Thr
 func (s *threadViewStore) newView(threadID string, mode engine.ThreadAttachmentMode) *threadViewState {
 	s.nextUse++
 	return &threadViewState{
-		ThreadID:  threadID,
-		Mode:      mode,
-		Chat:      newChatViewWithRenderEnvironment(s.environment),
-		Search:    NewSearchOverlay(s.styles),
+		ThreadID: threadID,
+		Mode:     mode,
+		Chat:     newChatViewWithRenderEnvironment(s.environment),
+		Search: func() *SearchOverlay {
+			search := NewSearchOverlay(s.styles)
+			search.SetRenderEnvironment(s.environment)
+			return search
+		}(),
 		Selection: &Selection{},
 		Editor: threadEditorState{
 			HistoryIndex: -1,
@@ -171,7 +175,7 @@ func (s *threadViewStore) SetRenderEnvironment(env RenderEnvironment) {
 			view.Chat.SetRenderEnvironment(s.environment)
 		}
 		if view.Search != nil {
-			view.Search.SetStyles(s.environment.styles)
+			view.Search.SetRenderEnvironment(s.environment)
 		}
 	}
 }
@@ -338,6 +342,7 @@ func (a *App) restoreThreadView(view *threadViewState) {
 	if view.Search == nil {
 		view.Search = NewSearchOverlay(a.styles)
 	}
+	view.Search.SetRenderEnvironment(a.renderEnvironment)
 	if view.Selection == nil {
 		view.Selection = &Selection{}
 	}

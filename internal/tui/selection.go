@@ -10,7 +10,6 @@ import (
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
-	xansi "github.com/charmbracelet/x/ansi"
 )
 
 const (
@@ -174,8 +173,11 @@ func (s *Selection) selectWordForChat(col, row int, chat *ChatView) {
 	if line == "" {
 		return
 	}
-	plain := xansi.Strip(line)
-	startCol, endCol := findWordBoundaries(plain, pt.col)
+	startCol, endCol := selectionWordCellBoundaries(
+		chat.environment.normalized().profile,
+		line,
+		pt.col,
+	)
 	if startCol == endCol {
 		return
 	}
@@ -190,8 +192,8 @@ func (s *Selection) selectLineForChat(row int, chat *ChatView) {
 		return
 	}
 	line := chat.GetItemLine(pt.itemIdx, pt.lineInItem)
-	plain := xansi.Strip(line)
-	lineLen := len(strings.TrimRight(plain, " \t"))
+	profile := chat.environment.normalized().profile
+	lineLen := selectionLineCells(profile, strings.TrimRight(line, " \t"))
 	s.anchor = &selItemPoint{itemIdx: pt.itemIdx, lineInItem: pt.lineInItem, col: 0}
 	s.focus = &selItemPoint{itemIdx: pt.itemIdx, lineInItem: pt.lineInItem, col: lineLen}
 	s.isDragging = false
@@ -325,7 +327,10 @@ func (s *Selection) HandleExpandMouse(msg tea.MouseMsg, col, row int, lines []st
 }
 
 // ExtractExpandText extracts selected text from flat expand-view lines.
-func (s *Selection) ExtractExpandText(lines []string) string {
+func (s *Selection) ExtractExpandText(
+	lines []string,
+	profile DisplayCellProfile,
+) string {
 	if s.expandAnchor == nil || s.expandFocus == nil {
 		return ""
 	}
@@ -341,8 +346,8 @@ func (s *Selection) ExtractExpandText(lines []string) string {
 		if row < 0 {
 			continue
 		}
-		plain := xansi.Strip(lines[row])
-		cs, ce := 0, len(plain)
+		lineCells := selectionLineCells(profile, lines[row])
+		cs, ce := 0, lineCells
 		if row == start.row {
 			cs = start.col
 		}
@@ -352,8 +357,8 @@ func (s *Selection) ExtractExpandText(lines []string) string {
 		if cs < 0 {
 			cs = 0
 		}
-		if ce > len(plain) {
-			ce = len(plain)
+		if ce > lineCells {
+			ce = lineCells
 		}
 		if cs > ce {
 			cs = ce
@@ -361,7 +366,7 @@ func (s *Selection) ExtractExpandText(lines []string) string {
 		if result.Len() > 0 {
 			result.WriteByte('\n')
 		}
-		result.WriteString(strings.TrimRight(plain[cs:ce], " \t"))
+		result.WriteString(selectionSliceCells(profile, lines[row], cs, ce))
 	}
 	return result.String()
 }

@@ -24,6 +24,7 @@ type modelPickerItem struct {
 type ModelPicker struct {
 	visible      bool
 	styles       Styles
+	environment  RenderEnvironment
 	items        []modelPickerItem
 	cursor       int    // index into items (always points to a selectable item)
 	currentModel string // currently active model ID for highlighting
@@ -32,11 +33,19 @@ type ModelPicker struct {
 
 // NewModelPicker creates a new model picker overlay.
 func NewModelPicker(styles Styles) *ModelPicker {
-	return &ModelPicker{styles: styles}
+	return &ModelPicker{
+		styles:      styles,
+		environment: defaultRenderEnvironment(styles),
+	}
 }
 
 func (p *ModelPicker) SetStyles(styles Styles) {
-	p.styles = styles
+	p.SetRenderEnvironment(p.environment.withStyles(styles))
+}
+
+func (p *ModelPicker) SetRenderEnvironment(env RenderEnvironment) {
+	p.environment = env.normalized()
+	p.styles = p.environment.styles
 }
 
 // Show makes the picker visible with the given registry data and current model.
@@ -123,8 +132,10 @@ func (p *ModelPicker) Overlay(base string, width, height int) string {
 		maxContentHeight = 5
 	}
 
+	profile := p.environment.normalized().profile
+
 	// Render all item lines
-	allLines := p.renderItems(dialogWidth)
+	allLines := p.renderItems(profile, dialogWidth)
 
 	// Adjust scroll offset to keep cursor visible
 	cursorLine := p.cursorToLine()
@@ -176,7 +187,8 @@ func (p *ModelPicker) Overlay(base string, width, height int) string {
 	parts = append(parts, helpText)
 
 	dialog := p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
-	return overlayCentered(base, dialog, width, height)
+	view, _ := modalCenteredOverlay(profile, base, dialog, width, height)
+	return view
 }
 
 // buildItems constructs the flat list of display items from grouped providers.
@@ -201,7 +213,10 @@ func (p *ModelPicker) buildItems(registry *modelcaps.ModelRegistry) []modelPicke
 }
 
 // renderItems generates styled lines for all items.
-func (p *ModelPicker) renderItems(dialogWidth int) []string {
+func (p *ModelPicker) renderItems(
+	profile DisplayCellProfile,
+	dialogWidth int,
+) []string {
 	lines := make([]string, 0, len(p.items))
 
 	// Styling
@@ -255,16 +270,14 @@ func (p *ModelPicker) renderItems(dialogWidth int) []string {
 		if nameWidth < 16 {
 			nameWidth = 16
 		}
-		if len(name) > nameWidth {
-			name = name[:nameWidth-1] + "\u2026"
-		}
+		name = modalEllipsize(profile, name, nameWidth, 6, "\u2026")
 
 		capsStr := capStyle.Render(caps)
 		tokensStr := capStyle.Render(tokens)
 		tierStr := tierStyle.Render(tier)
 
 		// Pad name to fixed width for alignment
-		padded := name + strings.Repeat(" ", max(0, nameWidth-len(name)))
+		padded := profile.padAligned(name, nameWidth, "left", 6)
 
 		line := fmt.Sprintf("    %s%s %s %s %s", marker, padded, capsStr, tokensStr, tierStr)
 
@@ -273,7 +286,7 @@ func (p *ModelPicker) renderItems(dialogWidth int) []string {
 			line = cursorStyle.Render(line)
 		}
 
-		lines = append(lines, line)
+		lines = append(lines, modalProjectLine(profile, line, max(dialogWidth, 1), 0))
 	}
 
 	return lines

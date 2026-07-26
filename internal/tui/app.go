@@ -879,10 +879,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			default:
 				// Selection in expand view
-				absY := msg.Y + a.expandOffset
-				if a.selection.HandleExpandMouse(msg, msg.X, absY, a.expandLines) {
+				contentRow, selectable := a.expandMouseSelectionRow(msg)
+				if selectable && a.selection.HandleExpandMouse(msg, msg.X, contentRow, a.expandLines) {
 					if !a.selection.isDragging && a.selection.HasExpandSelection() {
-						text := a.selection.ExtractExpandText(a.expandLines)
+						text := a.selection.ExtractExpandText(
+							a.expandLines,
+							a.renderEnvironment.normalized().profile,
+						)
 						if text != "" {
 							CopyToClipboard(text)
 							a.showToast("Copied to clipboard")
@@ -1512,11 +1515,26 @@ func (a *App) renderHintSection() string {
 
 func (a *App) renderHintBox(content string) string {
 	boxStyle := a.styles.HintBorder
-	boxWidth := a.width - 2
+	ownerWidth := a.layout.width
+	if ownerWidth <= 0 {
+		ownerWidth = a.width
+	}
+	boxWidth := ownerWidth - 2
 	if boxWidth < 20 {
 		boxWidth = 20
 	}
-	return boxStyle.Width(boxWidth).Render(content)
+	profile := a.renderEnvironment.normalized().profile
+	lines := contentProjectRows(
+		profile,
+		strings.Split(content, "\n"),
+		max(ownerWidth-4, 1),
+		2,
+	)
+	rendered := boxStyle.Width(boxWidth).Render(strings.Join(lines, "\n"))
+	return strings.Join(
+		contentProjectRows(profile, strings.Split(rendered, "\n"), ownerWidth, 0),
+		"\n",
+	)
 }
 
 // renderWindowTooSmall renders a styled message when the terminal dimensions
@@ -2430,7 +2448,7 @@ func (a *App) applyViewportHighlight(rendered string) string {
 	if !a.selection.HasSelection() {
 		return rendered
 	}
-	startRow, _, endRow, _, ok := a.selection.GetViewportHighlightRange(a.chat)
+	startRow, startCell, endRow, endCell, ok := a.selection.GetViewportHighlightRange(a.chat)
 	if !ok {
 		return rendered
 	}
@@ -2439,11 +2457,50 @@ func (a *App) applyViewportHighlight(rendered string) string {
 		if row < 0 {
 			continue
 		}
-		// Use \x1b[7m (reverse) and \x1b[27m (disable reverse only) to avoid
-		// resetting all terminal attributes which causes white background bleed.
-		lines[row] = "\x1b[7m" + lines[row] + "\x1b[27m"
+		fromCell := 0
+		toCell := selectionLineCells(a.renderEnvironment.profile, lines[row])
+		if row == startRow {
+			fromCell = startCell
+		}
+		if row == endRow {
+			toCell = endCell
+		}
+		lines[row] = selectionHighlightCells(
+			a.renderEnvironment.profile,
+			lines[row],
+			fromCell,
+			toCell,
+		)
 	}
 	return strings.Join(lines, "\n")
+}
+
+func (a *App) expandMouseSelectionRow(msg tea.MouseMsg) (int, bool) {
+	contentStartRow := 0
+	if a.expandSearch.Visible() {
+		contentStartRow = 1
+	}
+	contentRows := a.height - 1 - contentStartRow
+	if contentRows <= 0 {
+		return 0, false
+	}
+	row := msg.Y - contentStartRow
+	if row >= 0 && row < contentRows {
+		return a.expandOffset + row, true
+	}
+	// Chrome never starts a selection. Motion/release from an existing drag
+	// clamps to the nearest content edge so leaving through search/status rows
+	// cannot keep the drag open or select a non-content row.
+	if !a.selection.isDragging ||
+		(msg.Action != tea.MouseActionMotion && msg.Action != tea.MouseActionRelease) {
+		return 0, false
+	}
+	if row < 0 {
+		row = 0
+	} else {
+		row = contentRows - 1
+	}
+	return a.expandOffset + row, true
 }
 
 // applyExpandHighlight applies selection highlighting to the expand view.
@@ -2451,26 +2508,49 @@ func (a *App) applyExpandHighlight(rendered string) string {
 	if !a.selection.HasExpandSelection() {
 		return rendered
 	}
-	sr, _, er, _ := a.selection.GetExpandBounds()
+	sr, startCell, er, endCell := a.selection.GetExpandBounds()
 	// Translate to viewport-relative.
 	sr -= a.expandOffset
 	er -= a.expandOffset
-	viewH := a.height - 2
+	contentStartRow := 0
+	if a.expandSearch.Visible() {
+		contentStartRow = 1
+	}
+	viewH := a.height - 1 - contentStartRow
 	if er < 0 || sr >= viewH {
 		return rendered
 	}
 	if sr < 0 {
 		sr = 0
+		startCell = 0
 	}
 	if er >= viewH {
 		er = viewH - 1
+		endCell = 9999
 	}
 	lines := strings.Split(rendered, "\n")
 	for row := sr; row <= er && row < len(lines); row++ {
 		if row < 0 {
 			continue
 		}
-		lines[row] = "\x1b[7m" + lines[row] + "\x1b[27m"
+		lineIndex := contentStartRow + row
+		if lineIndex < 0 || lineIndex >= len(lines) {
+			continue
+		}
+		fromCell := 0
+		toCell := selectionLineCells(a.renderEnvironment.profile, lines[lineIndex])
+		if row == sr {
+			fromCell = startCell
+		}
+		if row == er {
+			toCell = endCell
+		}
+		lines[lineIndex] = selectionHighlightCells(
+			a.renderEnvironment.profile,
+			lines[lineIndex],
+			fromCell,
+			toCell,
+		)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -3541,6 +3621,7 @@ func (a *App) renderCommandHints() string {
 	}
 
 	// Find the longest command name in the visible window for alignment
+	profile := a.renderEnvironment.normalized().profile
 	const nameCol = 20
 	maxName := nameCol
 	type entry struct {
@@ -3555,14 +3636,14 @@ func (a *App) renderCommandHints() string {
 		if len(cmd.Aliases) > 0 {
 			label += " (" + strings.Join(cmd.Aliases, ", ") + ")"
 		}
-		if len(label) > maxName {
-			maxName = len(label)
+		if labelWidth := profile.measure(label, 1); labelWidth > maxName {
+			maxName = labelWidth
 		}
 		entries = append(entries, entry{label: label, desc: cmd.Description, idx: i})
 	}
 
 	var sb strings.Builder
-	maxWidth := a.width - 4 // account for border padding
+	maxWidth := a.hintContentWidth()
 
 	// Show scroll indicator at top if not at beginning
 	if winStart > 0 {
@@ -3571,14 +3652,12 @@ func (a *App) renderCommandHints() string {
 	}
 
 	for _, e := range entries {
-		padding := maxName - len(e.label) + 2
+		padding := maxName - profile.measure(e.label, 1) + 2
 		if padding < 2 {
 			padding = 2
 		}
 		line := " " + e.label + strings.Repeat(" ", padding) + e.desc
-		if len(line) > maxWidth && maxWidth > 3 {
-			line = line[:maxWidth-3] + "..."
-		}
+		line = contentEllipsize(profile, line, maxWidth, 2, "...")
 		if e.idx == a.commandHintIdx {
 			line = a.styles.Selected.Render(line)
 		}
@@ -3623,7 +3702,8 @@ func (a *App) renderFileHints() string {
 	}
 
 	var sb strings.Builder
-	maxWidth := a.width - 4
+	profile := a.renderEnvironment.normalized().profile
+	maxWidth := a.hintContentWidth()
 
 	if winStart > 0 {
 		sb.WriteString(a.styles.Subtle.Render(fmt.Sprintf(" ↑ %d more", winStart)))
@@ -3633,9 +3713,7 @@ func (a *App) renderFileHints() string {
 	for i := winStart; i < winEnd; i++ {
 		name := a.fileHints[i]
 		line := " " + name
-		if len(line) > maxWidth && maxWidth > 3 {
-			line = line[:maxWidth-3] + "..."
-		}
+		line = contentEllipsize(profile, line, maxWidth, 2, "...")
 		if i == a.fileHintIdx {
 			line = a.styles.Selected.Render(line)
 		}
@@ -3649,6 +3727,14 @@ func (a *App) renderFileHints() string {
 	}
 
 	return strings.TrimRight(sb.String(), "\n")
+}
+
+func (a *App) hintContentWidth() int {
+	width := a.layout.width
+	if width <= 0 {
+		width = a.width
+	}
+	return max(width-4, 1)
 }
 
 func (a *App) clearInputAfterSubmit(expanded string) {
@@ -4172,20 +4258,20 @@ func (a *App) propagateStyles() {
 	}
 	a.dialog.SetRenderEnvironment(a.renderEnvironment)
 	a.resume.SetRenderEnvironment(a.renderEnvironment)
-	a.help.SetStyles(a.styles)
-	a.search.SetStyles(a.styles)
-	a.msgSelector.SetStyles(a.styles)
+	a.help.SetRenderEnvironment(a.renderEnvironment)
+	a.search.SetRenderEnvironment(a.renderEnvironment)
+	a.msgSelector.SetRenderEnvironment(a.renderEnvironment)
 	a.mcpApproval.SetRenderEnvironment(a.renderEnvironment)
-	a.modelPicker.SetStyles(a.styles)
+	a.modelPicker.SetRenderEnvironment(a.renderEnvironment)
 	a.backgroundTasks.SetRenderEnvironment(a.renderEnvironment)
 	a.agentWizard.SetRenderEnvironment(a.renderEnvironment)
 	a.mcpSettings.SetRenderEnvironment(a.renderEnvironment)
 	a.teamsPanel.SetRenderEnvironment(a.renderEnvironment)
-	a.commandPalette.SetStyles(a.styles)
+	a.commandPalette.SetRenderEnvironment(a.renderEnvironment)
 	a.planDialog.SetRenderEnvironment(a.renderEnvironment)
 	a.questionDialog.SetRenderEnvironment(a.renderEnvironment)
-	a.agentPicker.SetStyles(a.styles)
-	a.expandSearch.SetStyles(a.styles)
+	a.agentPicker.SetRenderEnvironment(a.renderEnvironment)
+	a.expandSearch.SetRenderEnvironment(a.renderEnvironment)
 	a.permQueue.SetStyles(a.styles)
 }
 
@@ -4199,6 +4285,13 @@ func (a *App) projectModalRenderEnvironment() {
 	a.backgroundTasks.SetRenderEnvironment(a.renderEnvironment)
 	a.agentWizard.SetRenderEnvironment(a.renderEnvironment)
 	a.teamsPanel.SetRenderEnvironment(a.renderEnvironment)
+	a.search.SetRenderEnvironment(a.renderEnvironment)
+	a.modelPicker.SetRenderEnvironment(a.renderEnvironment)
+	a.commandPalette.SetRenderEnvironment(a.renderEnvironment)
+	a.agentPicker.SetRenderEnvironment(a.renderEnvironment)
+	a.expandSearch.SetRenderEnvironment(a.renderEnvironment)
+	a.help.SetRenderEnvironment(a.renderEnvironment)
+	a.msgSelector.SetRenderEnvironment(a.renderEnvironment)
 }
 
 // openAgentWizard opens the agent creation wizard.
