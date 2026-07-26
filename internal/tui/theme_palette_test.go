@@ -274,8 +274,11 @@ func TestRevontuliStylesWiring(t *testing.T) {
 		if got := styles.DialogInputPlaceholder.GetForeground(); got != lipgloss.TerminalColor(palette.placeholder) {
 			t.Errorf("%s: DialogInputPlaceholder = %v, want %q", name, got, palette.placeholder)
 		}
-		if got := styles.DialogInputCursor.GetBackground(); got != lipgloss.TerminalColor(palette.brand) {
-			t.Errorf("%s: DialogInputCursor background = %v, want %q", name, got, palette.brand)
+		if got := styles.DialogInputCursor.GetBackground(); got != lipgloss.TerminalColor(palette.element) {
+			t.Errorf("%s: DialogInputCursor pre-reversal background = %v, want %q", name, got, palette.element)
+		}
+		if got := styles.DialogInputCursor.GetForeground(); got != lipgloss.TerminalColor(palette.brand) {
+			t.Errorf("%s: DialogInputCursor pre-reversal foreground = %v, want %q", name, got, palette.brand)
 		}
 	}
 }

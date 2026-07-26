@@ -433,8 +433,10 @@ func stylesFromPalette(p colorPalette) Styles {
 			Background(p.element).
 			Italic(true),
 		DialogInputCursor: lipgloss.NewStyle().
-			Foreground(p.element).
-			Background(p.brand),
+			// Bubbles reverses the cursor style during rendering. Keep this
+			// pre-reversal so the terminal cell has the brand background.
+			Foreground(p.brand).
+			Background(p.element),
 
 		Subtle:  lipgloss.NewStyle().Foreground(p.subtle),
 		Dim:     lipgloss.NewStyle().Foreground(p.inactive).Faint(true),

@@ -329,7 +329,12 @@ func New(cfg Config) *App {
 		agentWizard:     NewAgentWizard(styles),
 		teamsPanel:      NewTeamsPanel(styles),
 		commandPalette:  NewCommandPalette(styles),
-		planDialog:      newPlanDialog(styles, resolver, cfg.ReducedMotion),
+		planDialog: newPlanDialog(
+			styles,
+			resolver,
+			cfg.ReducedMotion,
+			caps.Color == terminalcap.ColorNone,
+		),
 		questionDialog:  NewQuestionDialog(styles),
 		agentPicker:     NewAgentThreadPicker(styles),
 		expandSearch:    NewExpandSearchOverlay(styles),
