@@ -17,8 +17,9 @@ import (
 
 func registerPaletteTestCommand(reg *commands.Registry, name, description string) {
 	_ = reg.Register(&commands.Command{
-		Name:        name,
-		Description: description,
+		Name:          name,
+		Description:   description,
+		DiscoveryTier: commands.DiscoveryTierPrimary,
 		Execute: func(context.Context, *commands.CommandContext) (*commands.CommandResult, error) {
 			return &commands.CommandResult{}, nil
 		},

@@ -65,9 +65,9 @@ func TestCommandPaletteShow(t *testing.T) {
 		t.Fatal("palette should be visible after Show()")
 	}
 
-	// All commands should be shown when query is empty
-	if len(p.filtered) != 5 {
-		t.Fatalf("expected 5 filtered items with empty query, got %d", len(p.filtered))
+	// Empty discovery shows primary commands only.
+	if len(p.filtered) != 2 {
+		t.Fatalf("expected 2 primary items with empty query, got %d", len(p.filtered))
 	}
 
 	// Cursor should be at 0
@@ -112,6 +112,7 @@ func TestP165aCommandPaletteUsesRuntimeEffortCapability(t *testing.T) {
 	palette.ShowFor(registry, &commands.CommandContext{
 		Engine: tuiEffortCapabilityStub{supported: true},
 	})
+	palette.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("effort")})
 	if !containsEffort() {
 		t.Fatal("palette hid /effort for a compatible provider/model")
 	}

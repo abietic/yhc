@@ -189,7 +189,8 @@ func TestWelcomeHintsRenderNavigateAndStayOnWelcome(t *testing.T) {
 	}
 
 	view := stripANSIForTest(app.View())
-	if !strings.Contains(view, "/help") || !strings.Contains(view, "List available commands") {
+	if !strings.Contains(view, "/new") ||
+		!strings.Contains(view, "Start a fresh session") {
 		t.Fatalf("expected visible command hints in welcome view, got %q", view)
 	}
 
@@ -202,7 +203,7 @@ func TestWelcomeHintsRenderNavigateAndStayOnWelcome(t *testing.T) {
 	}
 
 	view = stripANSIForTest(app.View())
-	if !strings.Contains(view, "/help") {
+	if !strings.Contains(view, "/new") {
 		t.Fatalf("expected command hints to remain visible after navigation, got %q", view)
 	}
 
@@ -285,7 +286,7 @@ func TestCompactChatCommandHintsRemainVisibleAfterWelcome(t *testing.T) {
 	updateAppSilent(app, tea.WindowSizeMsg{Width: 72, Height: 24})
 
 	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
-	if view := stripANSIForTest(app.View()); !strings.Contains(view, "/help") {
+	if view := stripANSIForTest(app.View()); !strings.Contains(view, "/new") {
 		t.Fatalf("welcome slash hints are not visible: %q", view)
 	}
 
@@ -300,7 +301,7 @@ func TestCompactChatCommandHintsRemainVisibleAfterWelcome(t *testing.T) {
 	if len(app.commandHints) == 0 {
 		t.Fatal("second slash did not populate command hint state")
 	}
-	if view := stripANSIForTest(app.View()); !strings.Contains(view, "/help") {
+	if view := stripANSIForTest(app.View()); !strings.Contains(view, "/new") {
 		t.Fatalf("compact chat hid second slash hints: %q", view)
 	}
 }

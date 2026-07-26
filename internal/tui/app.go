@@ -3778,11 +3778,17 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 	}
 	commandName, commandArgs := commands.ParseCommandInput(value)
 	var registeredCommand *commands.Command
+	cmdCtx := a.commandCapabilityContext()
 	if a.commandRegistry != nil {
 		registeredCommand = a.commandRegistry.Get(commandName)
 	}
 	tuiCommandAvailable := a.commandRegistry != nil &&
-		a.commandRegistry.GetFor(commands.EntrypointTUI, commandName) != nil
+		a.commandRegistry.GetForContext(
+			contextPkg.Background(),
+			commands.EntrypointTUI,
+			cmdCtx,
+			commandName,
+		) != nil
 	if tuiCommandAvailable &&
 		(commandName == "exit" || commandName == "quit") &&
 		len(commandArgs) == 0 {
@@ -3820,6 +3826,18 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		return nil
 	}
 	if a.running {
+		if a.commandRegistry != nil && registeredCommand != nil {
+			result, err := a.commandRegistry.Dispatch(
+				contextPkg.Background(),
+				commands.EntrypointTUI,
+				cmdCtx,
+				value,
+			)
+			if err == nil && result != nil && result.Output != "" {
+				a.chat.AppendSystem(result.Output)
+				return nil
+			}
+		}
 		a.chat.AppendSystem("Cannot run command while a request is running.")
 		return nil
 	}
@@ -3844,7 +3862,6 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 	}
 	// Try local command dispatch first
 	if a.commandRegistry != nil {
-		cmdCtx := a.commandCapabilityContext()
 		result, err := a.commandRegistry.Dispatch(
 			contextPkg.Background(),
 			commands.EntrypointTUI,
@@ -4129,6 +4146,8 @@ func (a *App) commandCapabilityContext() *commands.CommandContext {
 	if a.engine != nil {
 		ctx := a.engine.CommandContext()
 		ctx.Extra = extra
+		ctx.Environment = commands.CommandEnvironment{Entrypoint: commands.EntrypointTUI, Phase: commandPhase(a.running)}
+		ctx.Entrypoint = commands.EntrypointTUI
 		return ctx
 	}
 	return &commands.CommandContext{
@@ -4137,7 +4156,16 @@ func (a *App) commandCapabilityContext() *commands.CommandContext {
 		Messages:           a.engineMessages(),
 		WorkingDirectories: []string{a.cwd()},
 		Extra:              extra,
+		Entrypoint:         commands.EntrypointTUI,
+		Environment:        commands.CommandEnvironment{Entrypoint: commands.EntrypointTUI, Phase: commandPhase(a.running)},
 	}
+}
+
+func commandPhase(running bool) commands.CommandPhase {
+	if running {
+		return commands.CommandPhaseActiveTurn
+	}
+	return commands.CommandPhaseIdle
 }
 
 func (a *App) terminalDiagnostics() string {

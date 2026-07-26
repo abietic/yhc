@@ -250,14 +250,24 @@ func (h *HelpOverlay) buildContent(
 				maxName = 20
 			}
 
-			for _, cmd := range cmdList {
-				name := "/" + cmd.Name
-				padding := maxName - len(name) + 2
-				if padding < 2 {
-					padding = 2
+			for _, category := range commands.CommandCategoriesInDisplayOrder() {
+				grouped := false
+				for _, cmd := range cmdList {
+					if cmd.Category != category {
+						continue
+					}
+					if !grouped {
+						lines = append(lines, h.styles.Bold.Render("  "+string(category)))
+						grouped = true
+					}
+					name := "/" + cmd.Name
+					padding := maxName - len(name) + 2
+					if padding < 2 {
+						padding = 2
+					}
+					line := "  " + h.styles.Highlight.Render(name) + strings.Repeat(" ", padding) + h.styles.Subtle.Render(cmd.Description)
+					lines = append(lines, line)
 				}
-				line := "  " + h.styles.Highlight.Render(name) + strings.Repeat(" ", padding) + h.styles.Subtle.Render(cmd.Description)
-				lines = append(lines, line)
 			}
 		}
 	} else {

@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/abietic/yhc/engine/commands"
 )
 
 // DialogAction is the result of a stackable dialog handling a key event.
@@ -442,6 +444,12 @@ func (a *App) handleActiveDialogKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 		if dismissed {
 			a.popDialog(state)
 			if selected != "" {
+				// Re-admit after a possibly stale palette snapshot before recording.
+				if a.commandRegistry != nil {
+					if cmd := a.commandRegistry.GetForContext(context.Background(), commands.EntrypointTUI, a.commandCapabilityContext(), selected); cmd != nil && cmd.ValidateArgs(nil) == nil {
+						a.commandPalette.RecordRecent(cmd.Name)
+					}
+				}
 				a.textarea.SetValue("/" + selected)
 				a.composerElements = nil
 				a.inputMode = InputCommand

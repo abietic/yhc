@@ -15,7 +15,13 @@ import (
 type commandPaletteItem struct {
 	command *commands.Command
 	score   int // fuzzy match score (higher = better match)
+	section string
 }
+
+const (
+	commandPaletteSectionRecent    = "Recent"
+	commandPaletteSectionSuggested = "Suggested"
+)
 
 // CommandPalette is a searchable modal overlay listing all available slash commands.
 // Opened via Ctrl+K. Users can type to fuzzy-filter, navigate with arrows,
@@ -27,6 +33,7 @@ type CommandPalette struct {
 	query       string
 	cursor      int
 	all         []*commands.Command // all non-hidden commands
+	recent      []string            // canonical names, newest first; intentionally instance-local
 	filtered    []commandPaletteItem
 	offset      int // scroll offset for long lists
 }
@@ -171,6 +178,12 @@ func (p *CommandPalette) Overlay(base string, width, height int) string {
 
 	// Render visible items
 	visibleItems := maxContentHeight
+	if p.query == "" {
+		visibleItems -= p.emptyQuerySectionCount()
+		if visibleItems < 1 {
+			visibleItems = 1
+		}
+	}
 	if visibleItems > len(p.filtered) {
 		visibleItems = len(p.filtered)
 	}
@@ -222,6 +235,10 @@ func (p *CommandPalette) Overlay(base string, width, height int) string {
 
 		for i := p.offset; i < end; i++ {
 			item := p.filtered[i]
+			if item.section != "" &&
+				(i == p.offset || item.section != p.filtered[i-1].section) {
+				parts = append(parts, "  "+p.styles.Bold.Render(item.section))
+			}
 			line := p.renderItem(profile, item, i == p.cursor, dialogWidth)
 			parts = append(parts, line)
 		}
@@ -272,9 +289,16 @@ func (p *CommandPalette) renderItem(
 		aliasStr = " " + p.styles.Subtle.Render("("+strings.Join(aliases, ", ")+")")
 	}
 
+	originStr := ""
+	if cmd.Source != string(commands.CommandSourceCore) ||
+		cmd.Trust != commands.CommandTrustCore {
+		originStr = " " + p.styles.Subtle.Render(
+			"["+cmd.Source+" / "+string(cmd.Trust)+"]",
+		)
+	}
 	// Description — truncate to fit
 	desc := cmd.Description
-	nameWidth := profile.measure(name+aliasStr, 4)
+	nameWidth := profile.measure(name+aliasStr+originStr, 4)
 	descAvail := dialogWidth - nameWidth - 8 // padding + margins
 	if descAvail < 10 {
 		descAvail = 10
@@ -286,12 +310,12 @@ func (p *CommandPalette) renderItem(
 	if isCursor {
 		marker := p.styles.EditorPrompt.Render("> ")
 		nameStyled := p.styles.DialogTitle.Render(name)
-		line = "  " + marker + nameStyled + aliasStr + "  " + desc
+		line = "  " + marker + nameStyled + aliasStr + originStr + "  " + desc
 		// Highlight the entire line
 		line = lipgloss.NewStyle().Reverse(true).Render(line)
 	} else {
 		nameStyled := p.styles.DialogTitle.Render(name)
-		line = "    " + nameStyled + aliasStr + "  " + p.styles.Subtle.Render(desc)
+		line = "    " + nameStyled + aliasStr + originStr + "  " + p.styles.Subtle.Render(desc)
 	}
 
 	return modalProjectLine(profile, line, max(dialogWidth, 1), 0)
@@ -302,11 +326,35 @@ func (p *CommandPalette) applyFilter() {
 	p.filtered = p.filtered[:0]
 	query := strings.ToLower(strings.TrimSpace(p.query))
 
-	for _, cmd := range p.all {
-		if query == "" {
-			p.filtered = append(p.filtered, commandPaletteItem{command: cmd, score: 0})
-			continue
+	if query == "" {
+		seen := make(map[string]struct{})
+		for _, name := range p.recent {
+			for _, cmd := range p.all {
+				if cmd.Name == name {
+					p.filtered = append(p.filtered, commandPaletteItem{
+						command: cmd,
+						section: commandPaletteSectionRecent,
+					})
+					seen[name] = struct{}{}
+					break
+				}
+			}
 		}
+		for _, cmd := range p.all {
+			if cmd.DiscoveryTier == commands.DiscoveryTierPrimary {
+				if _, exists := seen[cmd.Name]; !exists {
+					p.filtered = append(p.filtered, commandPaletteItem{
+						command: cmd,
+						section: commandPaletteSectionSuggested,
+					})
+					seen[cmd.Name] = struct{}{}
+				}
+			}
+		}
+		p.cursor, p.offset = 0, 0
+		return
+	}
+	for _, cmd := range p.all {
 
 		// Check name match
 		nameScore := fuzzyScore(cmd.Name, query)
@@ -341,6 +389,37 @@ func (p *CommandPalette) applyFilter() {
 	p.offset = 0
 }
 
+// RecordRecent persists a successful, freshly admitted no-argument selection
+// only on this palette instance.
+func (p *CommandPalette) RecordRecent(name string) {
+	name = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "/"))
+	if name == "" {
+		return
+	}
+	next := []string{name}
+	for _, existing := range p.recent {
+		if existing != name {
+			next = append(next, existing)
+		}
+		if len(next) == 3 {
+			break
+		}
+	}
+	p.recent = next
+}
+
+func (p *CommandPalette) emptyQuerySectionCount() int {
+	count := 0
+	previous := ""
+	for _, item := range p.filtered {
+		if item.section != "" && item.section != previous {
+			count++
+			previous = item.section
+		}
+	}
+	return count
+}
+
 // sortPaletteItems sorts palette items by score descending, then by name ascending.
 func sortPaletteItems(items []commandPaletteItem) {
 	// Simple insertion sort — typically < 50 items
@@ -348,7 +427,10 @@ func sortPaletteItems(items []commandPaletteItem) {
 		for j := i; j > 0; j-- {
 			if items[j].score > items[j-1].score {
 				items[j], items[j-1] = items[j-1], items[j]
-			} else if items[j].score == items[j-1].score && items[j].command.Name < items[j-1].command.Name {
+			} else if items[j].score == items[j-1].score &&
+				(items[j].command.DisplayOrder < items[j-1].command.DisplayOrder ||
+					(items[j].command.DisplayOrder == items[j-1].command.DisplayOrder &&
+						items[j].command.Name < items[j-1].command.Name)) {
 				items[j], items[j-1] = items[j-1], items[j]
 			} else {
 				break
