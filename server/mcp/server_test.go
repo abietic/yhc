@@ -99,7 +99,7 @@ func TestExecuteTool_WithExecuteFunc(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, "TestTool", "open", DefaultMCPToolHook{}, req)
+	result, err := executeTool(context.Background(), impl, "TestTool", standalonePermissionOpen, DefaultMCPToolHook{}, req)
 	if err != nil {
 		t.Fatalf("executeTool returned error: %v", err)
 		return
@@ -142,7 +142,7 @@ func TestExecuteTool_WithExecuteCtxFunc(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, "TestTool", "open", DefaultMCPToolHook{}, req)
+	result, err := executeTool(context.Background(), impl, "TestTool", standalonePermissionOpen, DefaultMCPToolHook{}, req)
 	if err != nil {
 		t.Fatalf("executeTool returned error: %v", err)
 		return
@@ -171,7 +171,7 @@ func TestExecuteTool_NoExecuteFunction(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, "TestTool", "open", DefaultMCPToolHook{}, req)
+	result, err := executeTool(context.Background(), impl, "TestTool", standalonePermissionOpen, DefaultMCPToolHook{}, req)
 	if err != nil {
 		t.Fatalf("executeTool returned unexpected error: %v", err)
 		return
@@ -204,7 +204,7 @@ func TestExecuteTool_ExecuteReturnsError(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, "TestTool", "open", DefaultMCPToolHook{}, req)
+	result, err := executeTool(context.Background(), impl, "TestTool", standalonePermissionOpen, DefaultMCPToolHook{}, req)
 	if err != nil {
 		t.Fatalf("executeTool should not return error from tool failures: %v", err)
 		return
@@ -234,7 +234,7 @@ func TestExecuteTool_NilArguments(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, "TestTool", "open", DefaultMCPToolHook{}, req)
+	result, err := executeTool(context.Background(), impl, "TestTool", standalonePermissionOpen, DefaultMCPToolHook{}, req)
 	if err != nil {
 		t.Fatalf("executeTool returned error: %v", err)
 		return
@@ -364,7 +364,7 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 
 		toolImpl := impl
 		server.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			return executeTool(ctx, toolImpl, "TestTool", "open", DefaultMCPToolHook{}, req)
+			return executeTool(ctx, toolImpl, "TestTool", standalonePermissionOpen, DefaultMCPToolHook{}, req)
 		})
 	}
 
@@ -562,6 +562,173 @@ func TestConfig_Fields(t *testing.T) {
 	}
 }
 
+func TestParseStandalonePermissionPolicy(t *testing.T) {
+	tests := []struct {
+		name       string
+		raw        string
+		want       standalonePermissionPolicy
+		wantErr    bool
+		escapedCtl string
+	}{
+		{name: "empty defaults open", raw: "", want: standalonePermissionOpen},
+		{name: "open", raw: "open", want: standalonePermissionOpen},
+		{name: "strict", raw: "strict", want: standalonePermissionStrict},
+		{name: "typo", raw: "strcit", wantErr: true},
+		{name: "upper case open", raw: "OPEN", wantErr: true},
+		{name: "upper case", raw: "Strict", wantErr: true},
+		{name: "leading space", raw: " strict", wantErr: true},
+		{name: "trailing space", raw: "strict ", wantErr: true},
+		{name: "newline", raw: "strict\n", wantErr: true, escapedCtl: `\n`},
+		{name: "tab", raw: "strict\t", wantErr: true, escapedCtl: `\t`},
+		{name: "nul", raw: "strict\x00", wantErr: true, escapedCtl: `\x00`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseStandalonePermissionPolicy(tt.raw)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected parser error")
+				}
+				if !strings.Contains(err.Error(), "MCP_PERMISSION_MODE") {
+					t.Fatalf("error does not name MCP_PERMISSION_MODE: %q", err)
+				}
+				if tt.escapedCtl != "" {
+					if strings.Contains(err.Error(), tt.raw) {
+						t.Fatalf("error contains unescaped control byte: %q", err)
+					}
+					if !strings.Contains(err.Error(), tt.escapedCtl) {
+						t.Fatalf("error does not safely escape control byte %q: %q", tt.escapedCtl, err)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseStandalonePermissionPolicy(%q): %v", tt.raw, err)
+			}
+			if got != tt.want {
+				t.Fatalf("policy = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestServeInvalidPermissionPolicyWinsBeforeCancelledContext(t *testing.T) {
+	for _, raw := range []string{"strcit", "OPEN", "Strict", " strict", "strict ", "strict\n", "strict\t"} {
+		t.Run(fmt.Sprintf("%q", raw), func(t *testing.T) {
+			t.Setenv("MCP_PERMISSION_MODE", raw)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			err := Serve(ctx, Config{})
+			if err == nil {
+				t.Fatal("Serve returned nil for invalid permission mode")
+			}
+			if errors.Is(err, context.Canceled) {
+				t.Fatalf("Serve returned context cancellation instead of configuration error: %v", err)
+			}
+			if !strings.Contains(err.Error(), "MCP_PERMISSION_MODE") {
+				t.Fatalf("Serve error does not name MCP_PERMISSION_MODE: %q", err)
+			}
+			if strings.ContainsAny(raw, "\n\t") && strings.Contains(err.Error(), raw) {
+				t.Fatalf("Serve error contains unescaped control byte: %q", err)
+			}
+		})
+	}
+}
+
+func TestServeValidPermissionPolicyPreservesCancelledContext(t *testing.T) {
+	for _, raw := range []string{"", "open", "strict"} {
+		t.Run(fmt.Sprintf("%q", raw), func(t *testing.T) {
+			t.Setenv("MCP_PERMISSION_MODE", raw)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			err := Serve(ctx, Config{})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Serve error = %v, want context cancellation", err)
+			}
+		})
+	}
+}
+
+func TestExecuteToolStandalonePermissionPolicy(t *testing.T) {
+	invalidPolicy := standalonePermissionPolicy(99)
+	tests := []struct {
+		name       string
+		policy     standalonePermissionPolicy
+		readOnly   bool
+		wantDenied bool
+		strict     bool
+	}{
+		{name: "open read", policy: standalonePermissionOpen, readOnly: true},
+		{name: "open write", policy: standalonePermissionOpen},
+		{name: "strict read", policy: standalonePermissionStrict, readOnly: true},
+		{name: "strict write", policy: standalonePermissionStrict, wantDenied: true, strict: true},
+		{name: "invalid read", policy: invalidPolicy, readOnly: true, wantDenied: true},
+		{name: "invalid write", policy: invalidPolicy, wantDenied: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var executeCalls, executeCtxCalls int
+			hook := &recordingHook{}
+			impl := tools.ToolImpl{
+				Info:       &schema.ToolInfo{Name: "policy-test", Desc: "Tests standalone policy"},
+				IsReadOnly: tt.readOnly,
+				Execute: func(string) (string, error) {
+					executeCalls++
+					return "execute", nil
+				},
+				ExecuteCtx: func(context.Context, string) (string, error) {
+					executeCtxCalls++
+					return "execute context", nil
+				},
+			}
+			var req *sdkmcp.CallToolRequest
+			if !tt.wantDenied {
+				req = &sdkmcp.CallToolRequest{Params: &sdkmcp.CallToolParamsRaw{
+					Name:      "policy-test",
+					Arguments: json.RawMessage(`{"key":"value"}`),
+				}}
+			}
+
+			result, err := executeTool(context.Background(), impl, "policy-test", tt.policy, hook, req)
+			if err != nil {
+				t.Fatalf("executeTool returned error: %v", err)
+			}
+			if result.IsError != tt.wantDenied {
+				t.Fatalf("IsError = %v, want %v", result.IsError, tt.wantDenied)
+			}
+
+			hook.mu.Lock()
+			preCalls, postCalls := len(hook.preCalls), len(hook.postCalls)
+			hook.mu.Unlock()
+			if tt.wantDenied {
+				if preCalls != 0 || postCalls != 0 || executeCalls != 0 || executeCtxCalls != 0 {
+					t.Fatalf("denied tool had side effects: pre=%d post=%d execute=%d executeCtx=%d", preCalls, postCalls, executeCalls, executeCtxCalls)
+				}
+				if tt.strict {
+					text := result.Content[0].(*sdkmcp.TextContent).Text
+					want := `tool "policy-test" is not allowed in strict permission mode (read-only tools only)`
+					if text != want {
+						t.Fatalf("strict denial = %q, want %q", text, want)
+					}
+				} else {
+					text := result.Content[0].(*sdkmcp.TextContent).Text
+					if !strings.Contains(text, "invalid standalone MCP permission policy") {
+						t.Fatalf("invalid-policy denial = %q", text)
+					}
+				}
+				return
+			}
+			if preCalls != 1 || postCalls != 1 || executeCalls != 0 || executeCtxCalls != 1 {
+				t.Fatalf("allowed tool did not preserve hooks and ExecuteCtx precedence: pre=%d post=%d execute=%d executeCtx=%d", preCalls, postCalls, executeCalls, executeCtxCalls)
+			}
+		})
+	}
+}
+
 // =============================================================================
 // Tool Hook Tests
 // =============================================================================
@@ -617,7 +784,7 @@ func TestMCPServerPrePostToolHooks(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, "hook-test", "open", hook, req)
+	result, err := executeTool(context.Background(), impl, "hook-test", standalonePermissionOpen, hook, req)
 	if err != nil {
 		t.Fatalf("executeTool error: %v", err)
 	}
@@ -675,7 +842,7 @@ func TestMCPServerPrePostToolHooks_Error(t *testing.T) {
 		},
 	}
 
-	result, err := executeTool(context.Background(), impl, "fail-tool", "open", hook, req)
+	result, err := executeTool(context.Background(), impl, "fail-tool", standalonePermissionOpen, hook, req)
 	if err != nil {
 		t.Fatalf("executeTool error: %v", err)
 	}
@@ -748,7 +915,7 @@ func TestMCPServerToolAnnotationsComplete(t *testing.T) {
 
 		toolImpl := impl
 		server.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			return executeTool(ctx, toolImpl, info.Name, "open", DefaultMCPToolHook{}, req)
+			return executeTool(ctx, toolImpl, info.Name, standalonePermissionOpen, DefaultMCPToolHook{}, req)
 		})
 	}
 

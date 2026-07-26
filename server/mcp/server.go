@@ -44,13 +44,43 @@ type Config struct {
 	ToolHook MCPToolHook
 }
 
-// permissionPolicy determines tool execution permission behavior.
-// "open" (default) allows all tools; "strict" only allows read-only tools.
-func permissionPolicy() string {
-	if p := os.Getenv("MCP_PERMISSION_MODE"); p != "" {
-		return p
+type standalonePermissionPolicy uint8
+
+const (
+	_ standalonePermissionPolicy = iota
+	standalonePermissionOpen
+	standalonePermissionStrict
+)
+
+func parseStandalonePermissionPolicy(raw string) (standalonePermissionPolicy, error) {
+	switch raw {
+	case "", "open":
+		return standalonePermissionOpen, nil
+	case "strict":
+		return standalonePermissionStrict, nil
+	default:
+		return 0, fmt.Errorf(
+			"invalid MCP_PERMISSION_MODE value %q: expected %q or %q",
+			raw,
+			"open",
+			"strict",
+		)
 	}
-	return "open"
+}
+
+func (p standalonePermissionPolicy) allows(readOnly bool) bool {
+	switch p {
+	case standalonePermissionOpen:
+		return true
+	case standalonePermissionStrict:
+		return readOnly
+	default:
+		return false
+	}
+}
+
+func (p standalonePermissionPolicy) valid() bool {
+	return p == standalonePermissionOpen || p == standalonePermissionStrict
 }
 
 // Serve starts an MCP server over stdio, exposing all registered tools.
@@ -61,12 +91,16 @@ func permissionPolicy() string {
 // Permission policy is controlled by MCP_PERMISSION_MODE env var:
 //   - "open" (default): all tools are allowed
 //   - "strict": only read-only tools are allowed; write tools return an error
+//   - any other non-empty value: startup returns a configuration error
 func Serve(ctx context.Context, cfg Config) error {
+	policy, err := parseStandalonePermissionPolicy(os.Getenv("MCP_PERMISSION_MODE"))
+	if err != nil {
+		return err
+	}
+
 	// Build tool registry with all defaults.
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
-
-	policy := permissionPolicy()
 
 	hook := cfg.ToolHook
 	if hook == nil {
@@ -141,9 +175,18 @@ func standaloneMCPToolExposable(impl tools.ToolImpl) bool {
 
 // executeTool dispatches a CallToolRequest to the appropriate tool implementation.
 // It enforces the permission policy and logs tool invocations.
-func executeTool(ctx context.Context, impl tools.ToolImpl, toolName, policy string, hook MCPToolHook, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+func executeTool(ctx context.Context, impl tools.ToolImpl, toolName string, policy standalonePermissionPolicy, hook MCPToolHook, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 	// Enforce permission policy.
-	if policy == "strict" && !impl.IsReadOnly {
+	if !policy.valid() {
+		log.Printf("[mcp] denied %s (invalid standalone permission policy)", toolName)
+		return &sdkmcp.CallToolResult{
+			IsError: true,
+			Content: []sdkmcp.Content{
+				&sdkmcp.TextContent{Text: fmt.Sprintf("tool %q is not allowed: invalid standalone MCP permission policy", toolName)},
+			},
+		}, nil
+	}
+	if !policy.allows(impl.IsReadOnly) {
 		log.Printf("[mcp] denied %s (strict mode: write tools not allowed)", toolName)
 		return &sdkmcp.CallToolResult{
 			IsError: true,

@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -22,7 +21,7 @@ func newServeMCPCommand() *cobra.Command {
 func runServeMCP(cmd *cobra.Command, args []string) error {
 	cwd := mustCwd()
 
-	fmt.Fprintf(os.Stderr, "eino-agent MCP server started (stdio)\n")
+	fmt.Fprintln(cmd.ErrOrStderr(), "eino-agent MCP server starting (stdio)")
 	return mcpserver.Serve(cmd.Context(), mcpserver.Config{
 		CWD: cwd,
 	})
