@@ -28,8 +28,8 @@ func TestBundledWorkflowPackPreservesGoldenPrompts(t *testing.T) {
 	if len(candidate.Sources) != 1 ||
 		candidate.Sources[0].Kind != commands.CommandSourceBundled ||
 		candidate.Sources[0].Trust != commands.CommandTrustBundled ||
-		candidate.Sources[0].Version != "1.0.0" ||
-		len(candidate.Commands) != 7 {
+		candidate.Sources[0].Version != "2.0.0" ||
+		len(candidate.Commands) != 2 {
 		t.Fatalf("bundled candidate = %#v", candidate)
 	}
 	if _, err := registry.ReplacePromptCommandGeneration(candidate); err != nil {
@@ -46,6 +46,12 @@ func TestBundledWorkflowPackPreservesGoldenPrompts(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "bundled_workflow_prompts.golden.json"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(string(defaultBundledWorkflowData), "/onboarding") ||
+		strings.Contains(string(defaultBundledWorkflowData), ".claude") ||
+		strings.Contains(string(data), "/onboarding") ||
+		strings.Contains(string(data), ".claude") {
+		t.Fatal("bundled workflow fixtures retained foreign onboarding guidance")
 	}
 	var golden []bundledWorkflowGolden
 	if err := json.Unmarshal(data, &golden); err != nil {
@@ -70,12 +76,12 @@ func TestBundledWorkflowPackPreservesGoldenPrompts(t *testing.T) {
 
 	review := registry.Get("review")
 	if review == nil || review.Source != "eino-agent-workflows" ||
-		review.SourceVersion != "1.0.0" ||
+		review.SourceVersion != "2.0.0" ||
 		review.Trust != commands.CommandTrustBundled {
 		t.Fatalf("review command metadata = %#v", review)
 	}
 	help := review.FormatHelpFor(commands.EntrypointTUI)
-	if !strings.Contains(help, "Source: eino-agent-workflows@1.0.0") ||
+	if !strings.Contains(help, "Source: eino-agent-workflows@2.0.0") ||
 		!strings.Contains(help, "Trust: bundled") {
 		t.Fatalf("workflow help = %q", help)
 	}
@@ -131,12 +137,14 @@ func TestDisablingBundledWorkflowPackKeepsCoreCommands(t *testing.T) {
 	if err := loader.RegisterCommands(registry); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{
-		"commit", "review", "pr-comments", "summary", "issue",
-		"onboarding", "commit-push-pr", "cpr",
-	} {
+	for _, name := range []string{"commit", "review"} {
 		if registry.Get(name) != nil {
 			t.Fatalf("disabled bundled workflow %q remained registered", name)
+		}
+	}
+	for _, name := range []string{"pr-comments", "summary", "issue", "onboarding", "commit-push-pr", "cpr"} {
+		if registry.GetRemoved(name) == nil {
+			t.Fatalf("removed bundled workflow %q lost its tombstone", name)
 		}
 	}
 	core := registry.Get("help")

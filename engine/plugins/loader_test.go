@@ -150,6 +150,15 @@ func TestBuildCommandGenerationAggregatesDiagnosticsAndPreservesLiveLoader(t *te
 	if err := loader.Load(); err != nil {
 		t.Fatal(err)
 	}
+	registry := commands.NewRegistry()
+	commands.RegisterDefaults(registry)
+	if err := loader.RegisterCommands(registry); err != nil {
+		t.Fatal(err)
+	}
+	before := registry.PromptCommandGeneration()
+	if registry.Get("stable:inspect") == nil {
+		t.Fatal("initial configured command was not installed")
+	}
 
 	writePluginManifest(t, filepath.Join(root, "bad-manifest"), `{not-json`)
 	writePluginManifest(t, filepath.Join(root, "bad-command"), `{
@@ -181,17 +190,27 @@ func TestBuildCommandGenerationAggregatesDiagnosticsAndPreservesLiveLoader(t *te
 	if len(live) != 1 || live[0].Name != "stable" {
 		t.Fatalf("rejected candidate changed live loader: %#v", live)
 	}
+	if err := loader.RegisterCommands(registry); err == nil {
+		t.Fatal("invalid configured candidate replaced the live registry generation")
+	}
+	after := registry.PromptCommandGeneration()
+	if after.Revision != before.Revision ||
+		after.Digest != before.Digest ||
+		after.Commands != before.Commands ||
+		registry.Get("stable:inspect") == nil {
+		t.Fatalf("rejected candidate changed live registry generation: before=%#v after=%#v", before, after)
+	}
 }
 
 func TestBuildCommandGenerationQualifiesAliases(t *testing.T) {
 	root := t.TempDir()
-	writePluginManifest(t, filepath.Join(root, "review"), `{
-		"name": "review",
+	writePluginManifest(t, filepath.Join(root, "local-workflows"), `{
+		"name": "local-workflows",
 		"version": "1.0.0",
 		"commands": [{
-			"name": "security",
-			"aliases": ["sec"],
-			"description": "Review security"
+			"name": "summary",
+			"aliases": ["recap"],
+			"description": "Summarize locally"
 		}]
 	}`)
 	loader := NewLoader(root)
@@ -199,19 +218,29 @@ func TestBuildCommandGenerationQualifiesAliases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(candidate.Commands) != 8 {
+	if len(candidate.Commands) != 3 {
 		t.Fatalf("commands = %#v", candidate.Commands)
 	}
-	command := candidate.Commands[7]
-	if command.Name != "review:security" ||
+	command := candidate.Commands[2]
+	if command.Name != "local-workflows:summary" ||
 		len(command.Aliases) != 1 ||
-		command.Aliases[0] != "review:sec" {
+		command.Aliases[0] != "local-workflows:recap" {
 		t.Fatalf("qualified command = %#v", command)
 	}
 	if candidate.Digest == "" || len(candidate.Sources) != 2 ||
 		candidate.Sources[0].Kind != commands.CommandSourceBundled ||
 		candidate.Sources[1].Kind != commands.CommandSourcePlugin {
 		t.Fatalf("candidate metadata = %#v", candidate)
+	}
+	registry := commands.NewRegistry()
+	commands.RegisterDefaults(registry)
+	if _, err := registry.ReplacePromptCommandGeneration(candidate); err != nil {
+		t.Fatalf("qualified replacement collided with tombstone: %v", err)
+	}
+	if registry.Get("local-workflows:summary") == nil ||
+		registry.Get("summary") != nil ||
+		registry.GetRemoved("summary") == nil {
+		t.Fatal("configured workflow did not remain qualified beside the unqualified tombstone")
 	}
 }
 

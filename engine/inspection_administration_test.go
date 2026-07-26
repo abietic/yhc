@@ -77,7 +77,7 @@ func TestInspectionAdministrationEngineLoadsOnlyInspectionOwners(t *testing.T) {
 	}
 	promptGeneration := eng.GetCommandRegistry().PromptCommandGeneration()
 	mcpSnapshot := eng.MCPInventorySnapshot()
-	if promptGeneration.Revision != 1 || promptGeneration.Commands != 8 ||
+	if promptGeneration.Revision != 1 || promptGeneration.Commands != 3 ||
 		len(mcpSnapshot.Servers) != 1 || mcpSnapshot.Servers[0].Health != "unprobed" {
 		t.Fatalf("prompt generation = %#v; MCP snapshot = %#v", promptGeneration, mcpSnapshot)
 	}

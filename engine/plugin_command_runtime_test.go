@@ -36,7 +36,7 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	registry := eng.GetCommandRegistry()
 	startupGeneration := registry.PromptCommandGeneration()
 	if startupGeneration.Revision != 1 ||
-		startupGeneration.Commands != 9 ||
+		startupGeneration.Commands != 4 ||
 		len(startupGeneration.Sources) != 2 {
 		t.Fatalf("startup generation = %#v", startupGeneration)
 	}
@@ -90,7 +90,7 @@ func TestQueryEnginePluginCommands(t *testing.T) {
 	}
 	if !strings.Contains(
 		reloadOutput,
-		"Reloaded prompt-command generation 2: 1 bundled packs, 1 plugins, 8 commands",
+		"Reloaded prompt-command generation 2: 1 bundled packs, 1 plugins, 3 commands",
 	) || !strings.Contains(
 		reloadOutput,
 		"runtime-plugin@1.0.0 [healthy; kind=configured-plugin; trust=configured]",
@@ -193,10 +193,11 @@ func TestQueryEngineLoadsBundledWorkflowsIntoProductionSurface(t *testing.T) {
 	t.Cleanup(eng.Close)
 	registry := eng.GetCommandRegistry()
 	wantCounts := map[commands.Entrypoint]int{
-		commands.EntrypointTUI:      46,
-		commands.EntrypointPlain:    36,
-		commands.EntrypointHeadless: 18,
-		commands.EntrypointACP:      14,
+		commands.EntrypointTUI:            41,
+		commands.EntrypointPlain:          31,
+		commands.EntrypointHeadless:       18,
+		commands.EntrypointACP:            14,
+		commands.EntrypointAdministration: 0,
 	}
 	for entrypoint, want := range wantCounts {
 		if got := len(registry.ListFor(entrypoint)); got != want {
@@ -204,13 +205,13 @@ func TestQueryEngineLoadsBundledWorkflowsIntoProductionSurface(t *testing.T) {
 		}
 	}
 	generation := registry.PromptCommandGeneration()
-	if generation.Revision != 1 || generation.Commands != 7 ||
+	if generation.Revision != 1 || generation.Commands != 2 ||
 		len(generation.Sources) != 1 ||
 		generation.Sources[0].Kind != commands.CommandSourceBundled {
 		t.Fatalf("bundled production generation = %#v", generation)
 	}
-	if alias := registry.Get("cpr"); alias == nil || alias.Name != "commit-push-pr" {
-		t.Fatalf("bundled alias = %#v", alias)
+	if alias := registry.GetRemoved("cpr"); alias == nil || alias.Name != "commit-push-pr" {
+		t.Fatalf("removed bundled alias = %#v", alias)
 	}
 }
 

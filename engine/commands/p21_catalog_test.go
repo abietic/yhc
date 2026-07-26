@@ -14,8 +14,8 @@ func TestP21CatalogSnapshotAndTombstones(t *testing.T) {
 		t.Fatalf("active commands = %d, want 39", got)
 	}
 	removed := r.ListRemoved()
-	if got := len(removed); got != 22 {
-		t.Fatalf("removed commands = %d, want 22", got)
+	if got := len(removed); got != 27 {
+		t.Fatalf("removed commands = %d, want 27", got)
 	}
 	var snapshot []string
 	keys := 0
@@ -26,7 +26,7 @@ func TestP21CatalogSnapshotAndTombstones(t *testing.T) {
 			entry += "=" + strings.Join(removed.Aliases, "|")
 		}
 		snapshot = append(snapshot, entry)
-		if removed.RemovedIn != "P21.0" {
+		if removed.RemovedIn != "P21.0" && removed.RemovedIn != "P21.2" {
 			t.Fatalf("removed command %#v has wrong boundary", removed)
 		}
 		if strings.TrimSpace(removed.Reason) == "" || strings.TrimSpace(removed.Replacement) == "" {
@@ -42,7 +42,7 @@ func TestP21CatalogSnapshotAndTombstones(t *testing.T) {
 				result.Availability != AvailabilityUnavailable ||
 				result.Removed == nil ||
 				result.Removed.Name != removed.Name ||
-				!strings.Contains(result.Output, "/"+key+" was removed in P21.0") {
+				!strings.Contains(result.Output, "/"+key+" was removed in "+removed.RemovedIn) {
 				t.Fatalf("tombstone %q = %#v, %v", key, result, err)
 			}
 		}
@@ -70,12 +70,17 @@ func TestP21CatalogSnapshotAndTombstones(t *testing.T) {
 		"settings",
 		"allowed-tools",
 		"bashes",
+		"summary",
+		"onboarding",
+		"pr-comments",
+		"issue",
+		"commit-push-pr=cpr",
 	}
 	if !reflect.DeepEqual(snapshot, wantSnapshot) {
 		t.Fatalf("removed snapshot = %#v, want %#v", snapshot, wantSnapshot)
 	}
-	if keys != 27 {
-		t.Fatalf("removed lookup keys = %d, want 27", keys)
+	if keys != 33 {
+		t.Fatalf("removed lookup keys = %d, want 33", keys)
 	}
 	for _, cmd := range r.List() {
 		if cmd.Availability != AvailabilitySupported {
@@ -94,8 +99,35 @@ func TestP21TombstonesReserveOnlyUnqualifiedDynamicNames(t *testing.T) {
 	if got := r.PromptCommandGeneration(); !reflect.DeepEqual(got, baseline) {
 		t.Fatalf("failed collision changed generation: %#v", got)
 	}
-	if err := r.ReplacePluginCommands([]*Command{testPluginCommand("plugin:bug")}); err != nil {
+	if err := r.ReplacePluginCommands([]*Command{testPluginCommand("plugin:summary")}); err != nil {
 		t.Fatalf("source-qualified command rejected: %v", err)
+	}
+	if restored := r.Get("plugin:summary"); restored == nil || restored.Name != "plugin:summary" {
+		t.Fatalf("qualified replacement missing: %#v", restored)
+	}
+}
+
+func TestP21BundledWorkflowTombstoneGuidance(t *testing.T) {
+	r := NewRegistry()
+	RegisterDefaults(r)
+	want := map[string]string{
+		"summary":        "ask for a summary normally; /compact only when context compaction is desired",
+		"onboarding":     "use project-native /init",
+		"pr-comments":    "request normally or define/use a qualified configured-plugin command",
+		"issue":          "request normally or define/use a qualified configured-plugin command",
+		"commit-push-pr": "use /commit, then explicitly request push/PR creation under ordinary tools/permissions, or define a qualified configured workflow",
+		"cpr":            "use /commit, then explicitly request push/PR creation under ordinary tools/permissions, or define a qualified configured workflow",
+	}
+	for name, replacement := range want {
+		removed := r.GetRemoved(name)
+		if removed == nil || removed.RemovedIn != "P21.2" || removed.Replacement != replacement {
+			t.Fatalf("tombstone %q = %#v", name, removed)
+		}
+		for _, entrypoint := range []Entrypoint{EntrypointTUI, EntrypointPlain, EntrypointHeadless, EntrypointACP} {
+			if r.GetFor(entrypoint, name) != nil {
+				t.Fatalf("removed workflow %q leaked into %s discovery", name, entrypoint)
+			}
+		}
 	}
 }
 

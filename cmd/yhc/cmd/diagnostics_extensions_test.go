@@ -266,7 +266,7 @@ func TestPluginsCLIUsesCandidateValidationAndAtomicInspectionReload(t *testing.T
 			wantRevision = 2
 		}
 		if result.Health != "valid" || result.ProcessScope != "inspection-host" ||
-			result.Candidate.EnabledPlugins != 1 || result.Candidate.Commands != 8 ||
+			result.Candidate.EnabledPlugins != 1 || result.Candidate.Commands != 3 ||
 			result.LiveGeneration.Revision != wantRevision {
 			t.Fatalf("plugins %s result = %#v", operation, result)
 		}
