@@ -46,8 +46,8 @@ type DeleteResult struct {
 //
 // Returns an error if the session does not exist or cannot be removed.
 func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
-	if opts.SessionID == "" {
-		return nil, errors.New("session ID must not be empty")
+	if !isValidSessionFileID(opts.SessionID) {
+		return nil, errors.New("invalid session ID")
 	}
 
 	dir := opts.Dir
@@ -55,15 +55,9 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 		dir = GetSessionDir(opts.ProjectDir)
 	}
 
-	transcriptPath := filepath.Join(dir, opts.SessionID+".jsonl")
-
-	// Stat the file to get size and verify it exists.
-	info, err := os.Stat(transcriptPath)
+	transcriptPath, info, err := preflightSessionDelete(dir, opts.SessionID)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("session %s does not exist", opts.SessionID)
-		}
-		return nil, fmt.Errorf("stat session: %w", err)
+		return nil, err
 	}
 
 	bytesFreed := info.Size()
@@ -115,6 +109,65 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 	}
 
 	return result, nil
+}
+
+// preflightSessionDelete resolves the configured root before building any target
+// paths and verifies every existing owned file before deletion starts.
+func preflightSessionDelete(dir, sessionID string) (string, os.FileInfo, error) {
+	resolvedDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve session directory: %w", err)
+	}
+	resolvedDir, err = filepath.Abs(resolvedDir)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve session directory: %w", err)
+	}
+
+	transcriptPath := filepath.Join(resolvedDir, sessionID+".jsonl")
+	targets := []struct {
+		path        string
+		description string
+		required    bool
+	}{
+		{path: transcriptPath, description: "transcript", required: true},
+		{path: transcriptPath + ".tmp", description: "sidecar \".tmp\""},
+		{path: transcriptPath + runtimeInputSidecarSuffix, description: "sidecar \"" + runtimeInputSidecarSuffix + "\""},
+		{path: transcriptPath + projectGraphSidecarSuffix, description: "sidecar \"" + projectGraphSidecarSuffix + "\""},
+	}
+
+	var transcriptInfo os.FileInfo
+	for _, target := range targets {
+		if !pathWithin(resolvedDir, target.path) {
+			return "", nil, fmt.Errorf("session %s %s escapes session directory", sessionID, target.description)
+		}
+
+		info, err := os.Lstat(target.path)
+		if errors.Is(err, os.ErrNotExist) && !target.required {
+			continue
+		}
+		if err != nil {
+			if target.required && errors.Is(err, os.ErrNotExist) {
+				return "", nil, fmt.Errorf("session %s does not exist: %w", sessionID, err)
+			}
+			return "", nil, fmt.Errorf("preflight session %s: %w", target.description, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return "", nil, fmt.Errorf("preflight session %s is not a regular file", target.description)
+		}
+		if target.required {
+			transcriptInfo = info
+		}
+	}
+
+	return transcriptPath, transcriptInfo, nil
+}
+
+func pathWithin(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 // BulkDeleteOptions configures bulk session deletion.

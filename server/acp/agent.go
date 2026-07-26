@@ -61,6 +61,10 @@ type Config struct {
 // Agent implements the acp.Agent interface, bridging ACP protocol
 // to the eino-agent engine.
 type Agent struct {
+	// sessionLifecycleMu serializes session creation, restore, fork/import,
+	// close, and durable deletion so an in-flight transition cannot escape the
+	// active registry check.
+	sessionLifecycleMu sync.Mutex
 	mu                 sync.Mutex
 	sessions           map[acpsdk.SessionId]*Session
 	conn               *acpsdk.AgentSideConnection
@@ -82,6 +86,9 @@ type Agent struct {
 		acpsdk.SessionId,
 		string,
 	) (*engine.QueryEngine, *session.ResumedSession, error)
+
+	// createImportedEngineFn injects import lifecycle barriers in tests.
+	createImportedEngineFn func(string, string) (*engine.QueryEngine, error)
 }
 
 // Session holds per-session state for an ACP session.
@@ -256,6 +263,9 @@ func (a *Agent) Close() {
 	if a == nil {
 		return
 	}
+	a.sessionLifecycleMu.Lock()
+	defer a.sessionLifecycleMu.Unlock()
+
 	a.mu.Lock()
 	sessions := make([]*Session, 0, len(a.sessions))
 	for id, active := range a.sessions {
@@ -296,6 +306,9 @@ func (a *Agent) Logout(ctx context.Context, p acpsdk.LogoutRequest) (acpsdk.Logo
 
 // CloseSession closes an active session and frees its resources.
 func (a *Agent) CloseSession(ctx context.Context, p acpsdk.CloseSessionRequest) (acpsdk.CloseSessionResponse, error) {
+	a.sessionLifecycleMu.Lock()
+	defer a.sessionLifecycleMu.Unlock()
+
 	a.mu.Lock()
 	sess, ok := a.sessions[p.SessionId]
 	if ok {
@@ -311,6 +324,9 @@ func (a *Agent) CloseSession(ctx context.Context, p acpsdk.CloseSessionRequest) 
 
 // ResumeSession resumes an existing session by loading its transcript.
 func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
+	a.sessionLifecycleMu.Lock()
+	defer a.sessionLifecycleMu.Unlock()
+
 	sessionID := p.SessionId
 	cwd := p.Cwd
 	if cwd == "" {
@@ -358,6 +374,9 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 
 // NewSession creates a new agent session with its own QueryEngine.
 func (a *Agent) NewSession(ctx context.Context, p acpsdk.NewSessionRequest) (acpsdk.NewSessionResponse, error) {
+	a.sessionLifecycleMu.Lock()
+	defer a.sessionLifecycleMu.Unlock()
+
 	sessionID := acpsdk.SessionId(uuid.New().String())
 
 	cwd := p.Cwd
@@ -1610,6 +1629,9 @@ var _ acpsdk.AgentLoader = (*Agent)(nil)
 // LoadSession loads an existing session by ID and registers it in memory.
 // Implements the acpsdk.AgentLoader interface.
 func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (acpsdk.LoadSessionResponse, error) {
+	a.sessionLifecycleMu.Lock()
+	defer a.sessionLifecycleMu.Unlock()
+
 	sessionID := p.SessionId
 	cwd := p.Cwd
 	if cwd == "" {
@@ -1653,30 +1675,41 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 	}, nil
 }
 
-// UnstableDeleteSession deletes a session's transcript from disk and removes
-// it from the active sessions map.
+// UnstableDeleteSession deletes an inactive session through the shared session
+// service. Active sessions must be closed explicitly before their durable
+// state can be deleted.
 func (a *Agent) UnstableDeleteSession(ctx context.Context, p acpsdk.UnstableDeleteSessionRequest) (acpsdk.UnstableDeleteSessionResponse, error) {
+	a.sessionLifecycleMu.Lock()
+	defer a.sessionLifecycleMu.Unlock()
+
 	sessionID := p.SessionId
 
-	// Remove from active sessions if present.
+	// Hold the session registry lock across the active check and deletion so a
+	// concurrent ACP load/resume cannot register the same session between them.
 	a.mu.Lock()
-	sess, ok := a.sessions[sessionID]
-	if ok {
-		delete(a.sessions, sessionID)
-	}
-	a.mu.Unlock()
-
-	// Cancel and close the engine if it was active.
-	if ok {
-		sess.close()
+	defer a.mu.Unlock()
+	if _, active := a.sessions[sessionID]; active {
+		return acpsdk.UnstableDeleteSessionResponse{}, fmt.Errorf(
+			"cannot delete active session %q",
+			sessionID,
+		)
 	}
 
-	// Delete transcript file from disk.
-	cwd := a.config.CWD
-	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
-	transcriptFile := filepath.Join(transcriptDir, string(sessionID)+".jsonl")
-	if err := os.Remove(transcriptFile); err != nil && !os.IsNotExist(err) {
-		return acpsdk.UnstableDeleteSessionResponse{}, fmt.Errorf("failed to delete session transcript: %w", err)
+	transcriptDir := filepath.Join(a.config.CWD, ".eino-agent", "transcripts")
+	if _, err := session.DeleteSession(session.DeleteOptions{
+		SessionID: string(sessionID),
+		Dir:       transcriptDir,
+	}); err != nil {
+		// Preserve the existing idempotent ACP delete behavior for a missing
+		// durable session. Other validation and filesystem errors remain
+		// visible to the client.
+		if errors.Is(err, os.ErrNotExist) {
+			return acpsdk.UnstableDeleteSessionResponse{}, nil
+		}
+		return acpsdk.UnstableDeleteSessionResponse{}, fmt.Errorf(
+			"failed to delete session: %w",
+			err,
+		)
 	}
 
 	return acpsdk.UnstableDeleteSessionResponse{}, nil

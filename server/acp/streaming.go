@@ -304,6 +304,9 @@ func (a *Agent) ImportSession(ctx context.Context, token *SessionMigrationToken)
 		return fmt.Errorf("migration token checksum mismatch")
 	}
 
+	a.sessionLifecycleMu.Lock()
+	defer a.sessionLifecycleMu.Unlock()
+
 	// Check for conflict
 	a.mu.Lock()
 	if _, ok := a.sessions[sessionID]; ok {
@@ -313,7 +316,11 @@ func (a *Agent) ImportSession(ctx context.Context, token *SessionMigrationToken)
 	a.mu.Unlock()
 
 	// Create engine for the session (will load transcript from disk)
-	eng, err := a.createEngineForSession(token.SessionID, token.CWD)
+	createEngine := a.createEngineForSession
+	if a.createImportedEngineFn != nil {
+		createEngine = a.createImportedEngineFn
+	}
+	eng, err := createEngine(token.SessionID, token.CWD)
 	if err != nil {
 		return fmt.Errorf("failed to import session: %w", err)
 	}
@@ -558,6 +565,9 @@ func (a *Agent) handleSessionStatus(_ context.Context, params json.RawMessage) (
 // UnstableForkSession forks an existing session into a new one, copying
 // its message history. This supports the ACP session migration pattern.
 func (a *Agent) UnstableForkSession(ctx context.Context, p acpsdk.UnstableForkSessionRequest) (acpsdk.UnstableForkSessionResponse, error) {
+	a.sessionLifecycleMu.Lock()
+	defer a.sessionLifecycleMu.Unlock()
+
 	sourceID := p.SessionId
 	a.mu.Lock()
 	sourceSess, ok := a.sessions[sourceID]

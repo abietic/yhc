@@ -2,8 +2,10 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,6 +70,123 @@ func TestDeleteSession_EmptyID(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for empty session ID")
 		return
+	}
+}
+
+func TestDeleteSession_RejectsUnsafeIDsWithoutMutation(t *testing.T) {
+	for _, id := range []string{"../victim", "/absolute", "nested/session", `nested\session`} {
+		t.Run(id, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "transcripts")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			unsafeTarget := filepath.Join(dir, id+".jsonl")
+			if err := os.MkdirAll(filepath.Dir(unsafeTarget), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(unsafeTarget, []byte("keep"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := DeleteSession(DeleteOptions{SessionID: id, Dir: dir}); err == nil {
+				t.Fatal("expected unsafe ID to be rejected")
+			}
+			if data, err := os.ReadFile(unsafeTarget); err != nil {
+				t.Fatalf("rejection removed unsafe target: %v", err)
+			} else if string(data) != "keep" {
+				t.Fatalf("rejection changed unsafe target to %q", data)
+			}
+		})
+	}
+}
+
+func TestDeleteSession_MissingTranscriptWrapsNotExist(t *testing.T) {
+	_, err := DeleteSession(DeleteOptions{SessionID: "missing", Dir: t.TempDir()})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected os.ErrNotExist, got %v", err)
+	}
+}
+
+func TestDeleteSession_PreflightRejectsUnsafeOwnedTargetsWithoutMutation(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, suffix := range append([]string{""}, ".tmp", runtimeInputSidecarSuffix, projectGraphSidecarSuffix) {
+		t.Run(suffix, func(t *testing.T) {
+			id := "unsafe" + strings.ReplaceAll(suffix, ".", "-")
+			transcriptPath := filepath.Join(dir, id+".jsonl")
+			if err := os.WriteFile(transcriptPath, []byte("transcript"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			unsafePath := transcriptPath + suffix
+			if suffix == "" {
+				if err := os.Remove(transcriptPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(outside, unsafePath); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+			if _, err := DeleteSession(DeleteOptions{SessionID: id, Dir: dir}); err == nil {
+				t.Fatal("expected unsafe target rejection")
+			}
+			if suffix != "" {
+				if _, err := os.Stat(transcriptPath); err != nil {
+					t.Fatalf("preflight rejection removed transcript: %v", err)
+				}
+			}
+			if info, err := os.Lstat(unsafePath); err != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("preflight rejection mutated unsafe target: %v, %v", info, err)
+			}
+			if data, err := os.ReadFile(outside); err != nil || string(data) != "outside" {
+				t.Fatalf("preflight rejection mutated outside file: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestDeleteSession_RejectsNonRegularTranscriptWithoutMutation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "directory.jsonl")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DeleteSession(DeleteOptions{SessionID: "directory", Dir: dir}); err == nil {
+		t.Fatal("expected non-regular transcript rejection")
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		t.Fatalf("rejection mutated directory: %v, %v", info, err)
+	}
+}
+
+func TestDeleteSession_ResolvesRootSymlinkAndPreservesNeighbor(t *testing.T) {
+	realDir := t.TempDir()
+	rootLink := filepath.Join(t.TempDir(), "transcripts")
+	if err := os.Symlink(realDir, rootLink); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	for _, suffix := range []string{"", ".tmp", runtimeInputSidecarSuffix, projectGraphSidecarSuffix} {
+		if err := os.WriteFile(filepath.Join(realDir, "session.jsonl")+suffix, []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	neighbor := filepath.Join(realDir, "session.jsonl.unrelated")
+	if err := os.WriteFile(neighbor, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DeleteSession(DeleteOptions{SessionID: "session", Dir: rootLink}); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", ".tmp", runtimeInputSidecarSuffix, projectGraphSidecarSuffix} {
+		if _, err := os.Lstat(filepath.Join(realDir, "session.jsonl") + suffix); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("owned target %q remains: %v", suffix, err)
+		}
+	}
+	if data, err := os.ReadFile(neighbor); err != nil || string(data) != "keep" {
+		t.Fatalf("unrelated neighbor changed: %q, %v", data, err)
 	}
 }
 

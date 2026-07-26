@@ -868,7 +868,15 @@ func TestForkSession(t *testing.T) {
 	if operationID == "" {
 		t.Fatal("forked ACP transcript has no operation identity")
 	}
-	restarted, err := session.ResumeSession(ctx, session.ResumeOptions{
+	// The protocol work above intentionally shares one bounded context. The
+	// final disk-restart proof is a separate operation and needs an independent
+	// race-detector budget rather than an already-spent deadline.
+	restartCtx, restartCancel := context.WithTimeout(
+		context.Background(),
+		60*time.Second,
+	)
+	defer restartCancel()
+	restarted, err := session.ResumeSession(restartCtx, session.ResumeOptions{
 		SessionID:        string(forkResp.SessionId),
 		SessionDir:       filepath.Join(cwd, ".eino-agent", "transcripts"),
 		ProjectDir:       cwd,
@@ -961,6 +969,100 @@ func TestForkSessionRestoreFailureCompensatesDurableChild(t *testing.T) {
 	}
 	if filepath.Base(transcripts[0]) != string(source.SessionId)+".jsonl" {
 		t.Fatalf("failed fork retained unexpected transcript %q", transcripts[0])
+	}
+}
+
+func TestForkSessionSerializesWithAgentClose(t *testing.T) {
+	cwd := t.TempDir()
+	agent, err := NewAgent(Config{
+		CWD:          cwd,
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(agent.Close)
+	agent.mockModel = &mockChatModel{responses: []*schema.Message{{
+		Role: schema.Assistant, Content: "answer",
+	}}}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	source, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: source.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("question")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	lifecycleHeld := make(chan bool, 1)
+	allowRestore := make(chan struct{})
+	agent.restoreForkEngineFn = func(
+		restoreCtx context.Context,
+		childID acpsdk.SessionId,
+		childCWD string,
+	) (*engine.QueryEngine, *session.ResumedSession, error) {
+		held := true
+		if agent.sessionLifecycleMu.TryLock() {
+			held = false
+			agent.sessionLifecycleMu.Unlock()
+		}
+		lifecycleHeld <- held
+		<-allowRestore
+		return agent.restoreEngineForSession(restoreCtx, childID, childCWD)
+	}
+
+	type forkResult struct {
+		response acpsdk.UnstableForkSessionResponse
+		err      error
+	}
+	forkDone := make(chan forkResult, 1)
+	go func() {
+		response, forkErr := agent.UnstableForkSession(
+			ctx,
+			acpsdk.UnstableForkSessionRequest{
+				SessionId: source.SessionId,
+				Cwd:       cwd,
+			},
+		)
+		forkDone <- forkResult{response: response, err: forkErr}
+	}()
+
+	held := <-lifecycleHeld
+	closeStarted := make(chan struct{})
+	closeDone := make(chan struct{})
+	go func() {
+		close(closeStarted)
+		agent.Close()
+		close(closeDone)
+	}()
+	<-closeStarted
+	close(allowRestore)
+
+	result := <-forkDone
+	<-closeDone
+	if result.err != nil {
+		t.Fatalf("fork during close: %v", result.err)
+	}
+	if !held {
+		t.Fatal("fork restore ran outside the session lifecycle boundary")
+	}
+	if result.response.SessionId == "" {
+		t.Fatal("fork returned an empty child session ID")
+	}
+	agent.mu.Lock()
+	activeCount := len(agent.sessions)
+	agent.mu.Unlock()
+	if activeCount != 0 {
+		t.Fatalf("agent close left %d forked sessions active", activeCount)
 	}
 }
 

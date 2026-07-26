@@ -114,8 +114,15 @@ func TestACP_ResumeSession(t *testing.T) {
 		return
 	}
 
-	// Resume session
-	_, err = clientConn.ResumeSession(ctx, acpsdk.ResumeSessionRequest{
+	// Engine reconstruction is substantially slower under the race detector.
+	// Give the operation its own deadline instead of spending the initialize
+	// request's remaining budget.
+	resumeCtx, resumeCancel := context.WithTimeout(
+		context.Background(),
+		60*time.Second,
+	)
+	defer resumeCancel()
+	_, err = clientConn.ResumeSession(resumeCtx, acpsdk.ResumeSessionRequest{
 		SessionId: acpsdk.SessionId(oldSessionID),
 		Cwd:       cwd,
 	})
@@ -337,14 +344,65 @@ func TestACP_DeleteSession(t *testing.T) {
 	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
 	const deleteSessionID = "session-delete-test"
 
-	// Pre-create a transcript on disk.
+	if err := os.MkdirAll(transcriptDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	transcriptPath := filepath.Join(transcriptDir, deleteSessionID+".jsonl")
+	ownedPaths := []string{
+		transcriptPath,
+		transcriptPath + ".tmp",
+		transcriptPath + ".runtime-inputs.json",
+		transcriptPath + ".project-graph-checkpoint.json",
+	}
+	for _, path := range ownedPaths {
+		if err := os.WriteFile(path, []byte(`{"type":"message"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	neighborPath := transcriptPath + ".unowned"
+	if err := os.WriteFile(neighborPath, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	agent, err := NewAgent(Config{CWD: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(agent.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err = agent.UnstableDeleteSession(ctx, acpsdk.UnstableDeleteSessionRequest{
+		SessionId: acpsdk.SessionId(deleteSessionID),
+	})
+	if err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+
+	for _, path := range ownedPaths {
+		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+			t.Fatalf("owned session path %q still exists: %v", path, statErr)
+		}
+	}
+	if data, readErr := os.ReadFile(neighborPath); readErr != nil {
+		t.Fatalf("unowned neighbor was removed: %v", readErr)
+	} else if string(data) != "keep" {
+		t.Fatalf("unowned neighbor changed to %q", data)
+	}
+}
+
+func TestACP_DeleteSession_ActiveRejectedWithoutMutation(t *testing.T) {
+	cwd := t.TempDir()
+	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const deleteSessionID = "session-delete-active"
+
 	recorder := transcript.NewRecorder(deleteSessionID, transcriptDir)
 	if err := recorder.ReplaceWithReplacements([]*schema.Message{
 		{Role: schema.User, Content: "delete test prompt"},
 		{Role: schema.Assistant, Content: "delete test response"},
 	}, nil); err != nil {
 		t.Fatal(err)
-		return
 	}
 	writeACPProjectGraphRootMetadata(
 		t,
@@ -359,14 +417,9 @@ func TestACP_DeleteSession(t *testing.T) {
 	)
 	if err := recorder.Flush(); err != nil {
 		t.Fatal(err)
-		return
 	}
-
-	mockModel := &mockChatModel{
-		responses: []*schema.Message{
-			{Role: schema.Assistant, Content: "hello"},
-		},
-	}
+	transcriptPath := recorder.Path()
+	sidecarPath := transcriptPath + ".runtime-inputs.json"
 
 	agent, err := NewAgent(Config{
 		CWD:          cwd,
@@ -378,54 +431,225 @@ func TestACP_DeleteSession(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-		return
 	}
-	agent.mockModel = mockModel
+	agent.mockModel = &mockChatModel{
+		responses: []*schema.Message{{Role: schema.Assistant, Content: "hello"}},
+	}
+	t.Cleanup(agent.Close)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-
-	// First load the session.
-	_, err = agent.LoadSession(ctx, acpsdk.LoadSessionRequest{
+	if _, err := agent.LoadSession(ctx, acpsdk.LoadSessionRequest{
 		SessionId:  acpsdk.SessionId(deleteSessionID),
 		Cwd:        cwd,
 		McpServers: []acpsdk.McpServer{},
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("LoadSession: %v", err)
-		return
+	}
+	if err := os.WriteFile(sidecarPath, []byte(`{"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
-	// Verify it's active.
 	agent.mu.Lock()
-	_, ok := agent.sessions[acpsdk.SessionId(deleteSessionID)]
+	activeBefore := agent.sessions[acpsdk.SessionId(deleteSessionID)]
 	agent.mu.Unlock()
-	if !ok {
+	if activeBefore == nil {
 		t.Fatal("session should be active before delete")
 	}
 
-	// Delete the session.
-	_, err = agent.UnstableDeleteSession(ctx, acpsdk.UnstableDeleteSessionRequest{
-		SessionId: acpsdk.SessionId(deleteSessionID),
+	if _, err := agent.UnstableDeleteSession(
+		ctx,
+		acpsdk.UnstableDeleteSessionRequest{
+			SessionId: acpsdk.SessionId(deleteSessionID),
+		},
+	); err == nil {
+		t.Fatal("expected active session deletion to fail")
+	}
+
+	agent.mu.Lock()
+	activeAfter := agent.sessions[acpsdk.SessionId(deleteSessionID)]
+	agent.mu.Unlock()
+	if activeAfter != activeBefore {
+		t.Fatal("active session registry changed after rejected deletion")
+	}
+	for _, path := range []string{transcriptPath, sidecarPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("active session path %q changed after rejected deletion: %v", path, err)
+		}
+	}
+}
+
+func TestACP_DeleteSession_SerializesSessionRegistration(t *testing.T) {
+	cwd := t.TempDir()
+	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const sessionID = "session-delete-registration-race"
+	if err := os.MkdirAll(transcriptDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	transcriptPath := filepath.Join(transcriptDir, sessionID+".jsonl")
+	if err := os.WriteFile(transcriptPath, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	agent, err := NewAgent(Config{CWD: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(agent.Close)
+
+	started := make(chan struct{})
+	deleteDone := make(chan error, 1)
+	agent.sessionLifecycleMu.Lock()
+	go func() {
+		close(started)
+		_, deleteErr := agent.UnstableDeleteSession(
+			context.Background(),
+			acpsdk.UnstableDeleteSessionRequest{SessionId: sessionID},
+		)
+		deleteDone <- deleteErr
+	}()
+	<-started
+
+	active := newSession(sessionID, nil, cwd)
+	agent.mu.Lock()
+	agent.sessions[sessionID] = active
+	agent.mu.Unlock()
+	agent.sessionLifecycleMu.Unlock()
+
+	if err := <-deleteDone; err == nil {
+		t.Fatal("expected deletion to observe the registered active session")
+	}
+	agent.mu.Lock()
+	activeAfter := agent.sessions[sessionID]
+	agent.mu.Unlock()
+	if activeAfter != active {
+		t.Fatal("serialized deletion changed the active session registry")
+	}
+	if data, err := os.ReadFile(transcriptPath); err != nil {
+		t.Fatalf("serialized rejection removed transcript: %v", err)
+	} else if string(data) != "keep" {
+		t.Fatalf("serialized rejection changed transcript to %q", data)
+	}
+}
+
+func TestACP_DeleteSession_SerializesImportRegistration(t *testing.T) {
+	cwd := t.TempDir()
+	source, err := NewAgent(Config{
+		CWD:          cwd,
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
 	})
 	if err != nil {
-		t.Fatalf("DeleteSession: %v", err)
-		return
+		t.Fatal(err)
+	}
+	t.Cleanup(source.Close)
+	source.mockModel = &mockChatModel{responses: []*schema.Message{{
+		Role: schema.Assistant, Content: "answer",
+	}}}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	created, err := source.NewSession(
+		ctx,
+		acpsdk.NewSessionRequest{Cwd: cwd},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.Prompt(ctx, acpsdk.PromptRequest{
+		SessionId: created.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("question")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := source.ExportSession(ctx, created.SessionId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.CloseSession(
+		ctx,
+		acpsdk.CloseSessionRequest{SessionId: created.SessionId},
+	); err != nil {
+		t.Fatal(err)
 	}
 
-	// Verify it's removed from active sessions.
-	agent.mu.Lock()
-	_, ok = agent.sessions[acpsdk.SessionId(deleteSessionID)]
-	agent.mu.Unlock()
-	if ok {
-		t.Fatal("session should not be active after delete")
+	target, err := NewAgent(Config{
+		CWD:          cwd,
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(target.Close)
+	target.mockModel = &mockChatModel{}
+
+	lifecycleHeld := make(chan bool, 1)
+	allowCreate := make(chan struct{})
+	target.createImportedEngineFn = func(
+		sessionID string,
+		sessionCWD string,
+	) (*engine.QueryEngine, error) {
+		held := true
+		if target.sessionLifecycleMu.TryLock() {
+			held = false
+			target.sessionLifecycleMu.Unlock()
+		}
+		lifecycleHeld <- held
+		<-allowCreate
+		return target.createEngineForSession(sessionID, sessionCWD)
 	}
 
-	// Verify the transcript file is gone.
-	transcriptFile := filepath.Join(transcriptDir, deleteSessionID+".jsonl")
-	if _, err := filepath.Glob(transcriptFile); err != nil {
-		t.Fatalf("Glob: %v", err)
-		return
+	importDone := make(chan error, 1)
+	go func() {
+		importDone <- target.ImportSession(ctx, token)
+	}()
+	held := <-lifecycleHeld
+
+	deleteStarted := make(chan struct{})
+	deleteDone := make(chan error, 1)
+	go func() {
+		close(deleteStarted)
+		_, deleteErr := target.UnstableDeleteSession(
+			ctx,
+			acpsdk.UnstableDeleteSessionRequest{
+				SessionId: created.SessionId,
+			},
+		)
+		deleteDone <- deleteErr
+	}()
+	<-deleteStarted
+	close(allowCreate)
+
+	if err := <-importDone; err != nil {
+		t.Fatalf("ImportSession: %v", err)
+	}
+	if !held {
+		t.Fatal("import engine creation ran outside the session lifecycle boundary")
+	}
+	if err := <-deleteDone; err == nil {
+		t.Fatal("expected deletion to observe the imported active session")
+	}
+	target.mu.Lock()
+	imported := target.sessions[created.SessionId]
+	target.mu.Unlock()
+	if imported == nil {
+		t.Fatal("serialized import was not registered")
+	}
+	transcriptPath := filepath.Join(
+		cwd,
+		".eino-agent",
+		"transcripts",
+		string(created.SessionId)+".jsonl",
+	)
+	if _, err := os.Stat(transcriptPath); err != nil {
+		t.Fatalf("serialized deletion changed imported transcript: %v", err)
 	}
 }
 
@@ -439,6 +663,41 @@ func writeACPProjectGraphRootMetadata(
 	metadata.QueryKernelStage = "full"
 	if err := session.WriteSessionMetadata(recorder, metadata); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestACP_DeleteSession_UnsafeIDRejectedWithoutMutation(t *testing.T) {
+	cwd := t.TempDir()
+	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	if err := os.MkdirAll(transcriptDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	victimPath := filepath.Join(cwd, ".eino-agent", "victim.jsonl")
+	if err := os.WriteFile(victimPath, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	agent, err := NewAgent(Config{CWD: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(agent.Close)
+
+	if _, err := agent.UnstableDeleteSession(
+		context.Background(),
+		acpsdk.UnstableDeleteSessionRequest{SessionId: "../victim"},
+	); err == nil {
+		t.Fatal("expected unsafe session ID deletion to fail")
+	}
+	if data, err := os.ReadFile(victimPath); err != nil {
+		t.Fatalf("unsafe deletion touched victim: %v", err)
+	} else if string(data) != "keep" {
+		t.Fatalf("unsafe deletion changed victim to %q", data)
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if len(agent.sessions) != 0 {
+		t.Fatalf("unsafe deletion mutated active sessions: %v", agent.sessions)
 	}
 }
 
