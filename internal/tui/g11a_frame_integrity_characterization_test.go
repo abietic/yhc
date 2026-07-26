@@ -238,7 +238,7 @@ func TestG11ACrossRunEGCControlSplitCharacterization(t *testing.T) {
 	}
 }
 
-func TestG11AWideAppCurrentTableSidebarOffset(t *testing.T) {
+func TestG11D2WideAppTableSidebarProfileColumns(t *testing.T) {
 	query := responsiveTestEngine(t)
 	query.ObserveAppStateEvent(engine.QueryEvent{
 		Type: engine.EventTaskProgress,
@@ -261,9 +261,8 @@ func TestG11AWideAppCurrentTableSidebarOffset(t *testing.T) {
 	if app.layout.mode != layoutModeWide || app.layout.sidebarRect.Width == 0 {
 		t.Fatalf("cluster=sidebar method/profile=layout expected=wide actual=%#v layout-mode=%s terminal-width=180 row=frame", app.layout.sidebarRect, app.layout.mode)
 	}
-	// The evidence oracle independently finds the sidebar prefix on the
-	// semantic-table row. x/ansi pads the main column two cells too far under
-	// the selected profile because it measures both 🏷 and क्ष one cell narrow.
+	// The sidebar separator shares the App-selected profile grid with the
+	// semantic table row, so its physical column is the allocated rectangle X.
 	found := false
 	for row, line := range strings.Split(view, "\n") {
 		visible := g11AOracleStripControls(line)
@@ -275,9 +274,9 @@ func TestG11AWideAppCurrentTableSidebarOffset(t *testing.T) {
 			t.Fatalf("cluster=sidebar method/profile=oracle expected=separator actual=none layout-mode=%s terminal-width=180 row=%d", app.layout.mode, row)
 		}
 		got := columns[len(columns)-1]
-		want := app.layout.sidebarRect.X + 2
+		want := app.layout.sidebarRect.X
 		if got != want {
-			t.Fatalf("cluster=🏷+क्ष method/profile=table-profile-vs-layout-xansi expected=%d actual=%d layout-mode=%s terminal-width=180 row=%d visible=%q", want, got, app.layout.mode, row, visible)
+			t.Fatalf("cluster=🏷+क्ष method/profile=table-profile-vs-final-frame expected=%d actual=%d layout-mode=%s terminal-width=180 row=%d visible=%q", want, got, app.layout.mode, row, visible)
 		}
 		found = true
 	}

@@ -1362,12 +1362,12 @@ func (a *App) View() string {
 		if a.selection.HasExpandSelection() {
 			expandRendered = a.applyExpandHighlight(expandRendered)
 		}
-		view = renderLayoutBands(a.width, a.height, layoutBand{
+		view = renderLayoutBands(a.renderEnvironment.profile, a.width, a.height, layoutBand{
 			rect: a.layout.overlayRect, content: expandRendered,
 		})
 	} else if baseState == StateTaskPanel {
 		// Dedicated task panel — full screen scrollable task list
-		view = renderLayoutBands(a.width, a.height, layoutBand{
+		view = renderLayoutBands(a.renderEnvironment.profile, a.width, a.height, layoutBand{
 			rect: a.layout.overlayRect, content: a.renderTaskPanel(),
 		})
 	} else {
@@ -1400,7 +1400,7 @@ func (a *App) View() string {
 			editor = a.renderEditor()
 		}
 
-		main := renderLayoutBands(a.layout.width, a.height,
+		main := renderLayoutBands(a.renderEnvironment.profile, a.layout.width, a.height,
 			layoutBand{rect: a.layout.headerRect, content: contextBar},
 			layoutBand{rect: a.layout.chatRect, content: chatRendered, alignBottom: a.chat.Following()},
 			layoutBand{rect: a.layout.activityRect, content: strings.Join(activity, "\n")},
@@ -1409,23 +1409,71 @@ func (a *App) View() string {
 			layoutBand{rect: a.layout.statusRect, content: a.renderStatus()},
 		)
 		view = joinLayoutColumns(
-			main, a.renderWideSidebar(), a.layout.width,
+			a.renderEnvironment.profile, main, a.renderWideSidebar(), a.layout.width,
 			a.layout.sidebarRect.Width, a.height,
 		)
 	}
 
 	view = a.renderActiveDialog(view)
 
-	return a.finalizeView(renderLayoutBands(a.width, a.height, layoutBand{
+	return a.finalizeView(renderLayoutBands(a.renderEnvironment.profile, a.width, a.height, layoutBand{
 		rect: a.layout.overlayRect, content: view,
 	}))
 }
 
 func (a *App) finalizeView(view string) string {
-	if a != nil && a.terminalCaps.Color == terminalcap.ColorNone {
-		return xansi.Strip(view)
+	profile := DefaultDisplayCellProfile()
+	width := 0
+	if a != nil {
+		profile = a.renderEnvironment.profile
+		width = a.width
+		if a.terminalCaps.Color == terminalcap.ColorNone {
+			view = xansi.Strip(view)
+		}
 	}
-	return view
+	bounded, _ := finalizeFrameGeometry(view, width, profile)
+	return bounded
+}
+
+// frameGeometryDiagnostic records the first physical row that exceeded the
+// selected App grid before final-frame truncation. It is intentionally
+// package-private so development and focused tests can inspect the boundary
+// without adding visible chrome or View side effects.
+type frameGeometryDiagnostic struct {
+	Profile          string
+	FirstOverflowRow int
+	MeasuredWidth    int
+	Limit            int
+}
+
+func (d frameGeometryDiagnostic) diagnosticSummary() string {
+	return d.Profile + fmt.Sprintf("\nFirst overflow: row=%d width=%d limit=%d", d.FirstOverflowRow, d.MeasuredWidth, d.Limit)
+}
+
+// finalizeFrameGeometry closes controls per physical row before applying the
+// immutable App-selected profile's cell boundary. It does not allocate layout
+// rectangles or mutate App state.
+func finalizeFrameGeometry(view string, width int, profile DisplayCellProfile) (string, *frameGeometryDiagnostic) {
+	if !profile.valid() {
+		profile = DefaultDisplayCellProfile()
+	}
+	lines := profile.balanceControlLines(strings.Split(view, "\n"))
+	var diagnostic *frameGeometryDiagnostic
+	for row, line := range lines {
+		measured := profile.measure(line, 0)
+		if width > 0 && measured > width && diagnostic == nil {
+			diagnostic = &frameGeometryDiagnostic{
+				Profile:          profile.diagnosticSummary(),
+				FirstOverflowRow: row,
+				MeasuredWidth:    measured,
+				Limit:            width,
+			}
+		}
+		if width > 0 {
+			lines[row] = profile.truncate(line, width)
+		}
+	}
+	return strings.Join(lines, "\n"), diagnostic
 }
 
 func (a *App) renderHintSection() string {
@@ -2655,7 +2703,7 @@ func (a *App) renderStatus() string {
 		}
 	}
 	// StatusBar contributes one column of left padding.
-	return a.styles.StatusBar.Render(alignStatusLine(left, right, max(1, a.layout.width-1)))
+	return a.styles.StatusBar.Render(alignStatusLine(a.renderEnvironment.profile, left, right, max(1, a.layout.width-1)))
 }
 
 // renderSpinner renders the contextual spinner line between chat and editor.
@@ -3132,36 +3180,27 @@ func sortTaskEntries(tasks []*taskEntry) {
 	}
 }
 
-func alignStatusLine(left, right string, width int) string {
+func alignStatusLine(profile DisplayCellProfile, left, right string, width int) string {
 	if width <= 0 {
 		return ""
 	}
 	if right == "" {
-		return truncateStatusSegment(left, width)
+		return truncateStatusSegment(profile, left, width)
 	}
-	// Use terminalLayoutSafetyWidth so the conservative terminal width of emoji-range
-	// glyphs (e.g. the brand star icon) is accounted for and the rendered
-	// line never exceeds the layout width.
-	leftWidth := terminalLayoutSafetyWidth(left)
-	rightWidth := terminalLayoutSafetyWidth(right)
+	leftWidth := profile.width(left)
+	rightWidth := profile.width(right)
 	gap := width - leftWidth - rightWidth
 	if gap < 1 {
-		return truncateStatusSegment(left, width)
+		return truncateStatusSegment(profile, left, width)
 	}
 	return left + strings.Repeat(" ", gap) + right
 }
 
-func truncateStatusSegment(value string, width int) string {
+func truncateStatusSegment(profile DisplayCellProfile, value string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	for candidateWidth := min(width, lipgloss.Width(value)); candidateWidth >= 0; candidateWidth-- {
-		candidate := truncateDisplay(value, candidateWidth)
-		if terminalLayoutSafetyWidth(candidate) <= width {
-			return candidate
-		}
-	}
-	return ""
+	return profile.truncate(value, width)
 }
 
 // Message types for tea.Cmd communication

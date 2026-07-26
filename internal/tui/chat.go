@@ -1274,12 +1274,11 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 			Mode:        HistoryRenderRich,
 		})
 		lines = strings.Split(rendered, "\n")
-		// Truncate lines that overflow due to emoji/wide-char width issues.
-		for i, line := range lines {
-			if terminalLayoutSafetyWidth(line) > width {
-				lines[i] = ansi.Truncate(line, width, "")
-			}
-		}
+	}
+	// Every history row shares the App-selected cell grid, including finished
+	// and streaming assistant output. This is a presentation boundary only.
+	for i, line := range lines {
+		lines[i] = c.environment.profile.truncate(line, width)
 	}
 
 	// Only freeze if the item is truly done rendering
@@ -1332,9 +1331,7 @@ func (c *ChatView) Render(width, height int) string {
 			// Truncate to width, collapse whitespace
 			text = strings.Join(strings.Fields(text), " ")
 			maxW := width - 4 // "▎ " prefix + margin
-			if ansi.StringWidth(text) > maxW && maxW > 3 {
-				text = ansi.Truncate(text, maxW, "…")
-			}
+			text = truncateStickyPrompt(c.environment.profile, text, maxW)
 			barStyle, bodyStyle := userMessagePanelRunStyles(c.styles)
 			stickyLine = c.styles.UserMessageBlock.Width(width).Render(
 				barStyle.Render(userMessageBarGlyph) +
@@ -1640,7 +1637,8 @@ func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
 }
 
 func (m *AssistantMessage) RenderLinesWithEnvironment(width int, env RenderEnvironment) []string {
-	styles := env.normalized().styles
+	env = env.normalized()
+	styles := env.styles
 	if m.content == "" {
 		return []string{"  " + styles.Subtle.Render("...")}
 	}
@@ -1663,10 +1661,7 @@ func (m *AssistantMessage) RenderLinesWithEnvironment(width int, env RenderEnvir
 	renderedLines := strings.Split(rendered, "\n")
 	result := make([]string, 0, len(renderedLines))
 	for i, line := range renderedLines {
-		// Truncate lines that overflow due to emoji/wide-char width miscalculation
-		if terminalLayoutSafetyWidth(line) > contentWidth {
-			line = ansi.Truncate(line, contentWidth, "")
-		}
+		line = env.profile.truncate(line, contentWidth)
 		if i == 0 {
 			result = append(result, styles.AssistantPrefix.Render(assistantIdentityGlyph)+" "+line)
 		} else {
@@ -2109,6 +2104,14 @@ func (m *ToolMessage) HistoryAnimationVersion(frame uint64) uint64 {
 // updateDescription parses tool input JSON once and caches the description.
 func (m *ToolMessage) updateDescription() {
 	m.description = getToolDescription(m.name, m.input, m.status)
+}
+
+func truncateStickyPrompt(profile DisplayCellProfile, text string, width int) string {
+	if width <= 3 || profile.width(text) <= width {
+		return text
+	}
+	tail := profile.truncate("…", width)
+	return profile.truncate(text, width-profile.width(tail)) + tail
 }
 
 // --- Helpers ---

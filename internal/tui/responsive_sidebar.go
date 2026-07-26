@@ -5,8 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	xansi "github.com/charmbracelet/x/ansi"
-
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/internal/tui/keybindings"
 )
@@ -48,6 +46,7 @@ func (a *App) renderWideSidebar() string {
 		}
 	}
 	contentWidth := max(1, a.layout.sidebarRect.Width-3)
+	contentOrigin := a.layout.sidebarRect.X + 2
 	lines := []string{fmt.Sprintf("WORK  %d agents · %d tasks", agentCount, taskCount), ""}
 	for _, row := range rows {
 		label := firstNonEmptyString(row.Name, row.Subject, row.Description, row.SourceID, row.ID)
@@ -73,7 +72,7 @@ func (a *App) renderWideSidebar() string {
 	}
 	lines = append(lines, footer)
 	for index, line := range lines {
-		line = xansi.Truncate(line, contentWidth, "")
+		line = a.renderEnvironment.profile.truncateAt(line, contentWidth, contentOrigin)
 		if index == 0 {
 			line = a.styles.Bold.Render(line)
 		} else if index == len(lines)-1 {

@@ -19,7 +19,7 @@ func BenchmarkRenderLayoutBands(b *testing.B) {
 
 	b.ResetTimer()
 	for range b.N {
-		renderLayoutBands(120, 40,
+		renderLayoutBands(DefaultDisplayCellProfile(), 120, 40,
 			layoutBand{rect: layout.headerRect, content: "search"},
 			layoutBand{rect: layout.chatRect, content: chat, alignBottom: true},
 			layoutBand{rect: layout.activityRect, content: activity},

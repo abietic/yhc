@@ -115,15 +115,16 @@ func TestGlyphModelStatusUsesFilledStarBrandIcon(t *testing.T) {
 		t.Fatalf("model status still uses hexagon U+2B21: %q", plain)
 	}
 	for i, line := range strings.Split(rendered, "\n") {
-		if got := terminalLayoutSafetyWidth(line); got > app.layout.width {
+		if got := app.renderEnvironment.profile.width(line); got > app.layout.width {
 			t.Fatalf("status line %d width = %d, exceeds layout width %d", i, got, app.layout.width)
 		}
 	}
 }
 
-func TestAlignStatusLineConservativeFallbackDoesNotOverflow(t *testing.T) {
+func TestAlignStatusLineProfileFallbackDoesNotOverflow(t *testing.T) {
 	left := "⏸ plan · main"
-	width := lipgloss.Width(left)
+	profile := DefaultDisplayCellProfile()
+	width := profile.width(left)
 	if terminalLayoutSafetyWidth(left) <= width {
 		t.Fatalf(
 			"test precondition: safety width %d must exceed lipgloss width %d",
@@ -140,8 +141,8 @@ func TestAlignStatusLineConservativeFallbackDoesNotOverflow(t *testing.T) {
 		{name: "crowded sides", right: expectedAssistantStar + " model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rendered := alignStatusLine(left, tc.right, width)
-			if got := terminalLayoutSafetyWidth(rendered); got > width {
+			rendered := alignStatusLine(profile, left, tc.right, width)
+			if got := profile.width(rendered); got > width {
 				t.Fatalf("status fallback width = %d, want <= %d: %q", got, width, rendered)
 			}
 		})

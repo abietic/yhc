@@ -47,7 +47,7 @@ func TestRenderToolBodyExpandedPreview(t *testing.T) {
 }
 
 func TestAlignStatusLineRightAlignsModel(t *testing.T) {
-	line := alignStatusLine("left", "model", 20)
+	line := alignStatusLine(DefaultDisplayCellProfile(), "left", "model", 20)
 	if len(line) != 20 {
 		t.Fatalf("expected width 20, got %d: %q", len(line), line)
 	}

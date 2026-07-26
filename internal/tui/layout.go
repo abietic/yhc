@@ -3,7 +3,6 @@ package tui
 import (
 	"strings"
 
-	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/rivo/uniseg"
 )
 
@@ -107,7 +106,7 @@ type layoutBand struct {
 // renderLayoutBands keeps the current string renderer while assigning every
 // vertical surface an explicit rectangle. It is intentionally line-based, not
 // a terminal-cell screen buffer.
-func renderLayoutBands(width, height int, bands ...layoutBand) string {
+func renderLayoutBands(profile DisplayCellProfile, width, height int, bands ...layoutBand) string {
 	if width <= 0 || height <= 0 {
 		return ""
 	}
@@ -122,9 +121,7 @@ func renderLayoutBands(width, height int, bands ...layoutBand) string {
 			if y < 0 || y >= len(canvas) {
 				continue
 			}
-			if xansi.StringWidth(line) > band.rect.Width {
-				line = xansi.Truncate(line, band.rect.Width, "")
-			}
+			line = profile.truncateAt(line, band.rect.Width, band.rect.X)
 			if band.rect.X > 0 {
 				line = strings.Repeat(" ", band.rect.X) + line
 			}
@@ -281,7 +278,7 @@ func calculateLayout(req layoutRequest) layout {
 	}
 }
 
-func joinLayoutColumns(main, sidebar string, mainWidth, sidebarWidth, height int) string {
+func joinLayoutColumns(profile DisplayCellProfile, main, sidebar string, mainWidth, sidebarWidth, height int) string {
 	if sidebarWidth <= 0 {
 		return main
 	}
@@ -289,20 +286,18 @@ func joinLayoutColumns(main, sidebar string, mainWidth, sidebarWidth, height int
 	sidebarLines := fitLayoutBandLines(sidebar, height, false)
 	joined := make([]string, height)
 	for row := range height {
-		joined[row] = fitLayoutColumnLine(mainLines[row], mainWidth) +
-			fitLayoutColumnLine(sidebarLines[row], sidebarWidth)
+		joined[row] = fitLayoutColumnLine(profile, mainLines[row], mainWidth, 0) +
+			fitLayoutColumnLine(profile, sidebarLines[row], sidebarWidth, mainWidth)
 	}
 	return strings.Join(joined, "\n")
 }
 
-func fitLayoutColumnLine(line string, width int) string {
+func fitLayoutColumnLine(profile DisplayCellProfile, line string, width, startColumn int) string {
 	if width <= 0 {
 		return ""
 	}
-	if xansi.StringWidth(line) > width {
-		line = xansi.Truncate(line, width, "")
-	}
-	if padding := width - xansi.StringWidth(line); padding > 0 {
+	line = profile.truncateAt(line, width, startColumn)
+	if padding := width - profile.measure(line, startColumn); padding > 0 {
 		line += strings.Repeat(" ", padding)
 	}
 	return line
