@@ -134,6 +134,26 @@ type PlanApprovalDecision struct {
 	Approved bool `json:"Approved,omitempty"`
 }
 
+// PlanApprovalTargetModes returns the normalized, de-duplicated Plan exit
+// targets exposed by every interactive adapter. A prior bypass target remains
+// visible so it cannot silently become a different approval path.
+func PlanApprovalTargetModes(returnMode permission.Mode) []permission.Mode {
+	if returnMode == "" {
+		returnMode = permission.ModeDefault
+	}
+	targets := []permission.Mode{returnMode, permission.ModeAcceptEdits, permission.ModeBypassPermissions}
+	seen := make(map[permission.Mode]struct{}, len(targets))
+	unique := make([]permission.Mode, 0, len(targets))
+	for _, target := range targets {
+		if _, ok := seen[target]; ok {
+			continue
+		}
+		seen[target] = struct{}{}
+		unique = append(unique, target)
+	}
+	return unique
+}
+
 // PermissionPromptFn presents one request and returns a structured terminal
 // decision. It must not persist grants or emit permission lifecycle events.
 type PermissionPromptFn func(context.Context, PermissionPromptRequest) PermissionInteractionResult

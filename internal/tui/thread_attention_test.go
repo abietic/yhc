@@ -323,6 +323,7 @@ func TestThreadAttentionPreservesPlanTargetBeforeCallbackRelease(t *testing.T) {
 		responseCh: responseCh,
 	})
 	app.planDialog.selectedIdx = 2
+	app.planDialog.planResult = &engine.PlanApprovalDecision{RequestID: "plan-1", PlanRevision: 2, Outcome: engine.PlanApprovalApprove, ReviewedPlanDigest: engine.PlanBytesDigest(planBytes), TargetMode: permission.ModeBypassPermissions, Confirmed: true}
 	app.resolveThreadAttention("plan-1", PermissionAllow)
 
 	responseData := app.takeThreadAttentionResponse("plan-1")
@@ -450,6 +451,15 @@ func TestTUIProjectGraphPlanDecisionUsesProductionEventPath(t *testing.T) {
 					app.threadAttention.activeID,
 					app.planDialog.IsVisible(),
 				)
+			}
+			app.planDialog.planResult = &engine.PlanApprovalDecision{
+				RequestID:    requestEvent.PermissionRequest.PlanApproval.RequestID,
+				PlanRevision: requestEvent.PermissionRequest.PlanApproval.PlanRevision,
+				Outcome:      test.wantOutcome, TargetMode: permission.ModePlan,
+				ReviewedPlanDigest: app.planDialog.ReviewedPlanDigest(),
+			}
+			if test.wantOutcome == engine.PlanApprovalApprove {
+				app.planDialog.planResult.TargetMode = permission.ModeDefault
 			}
 			app.resolveThreadAttention(requestID, test.response)
 

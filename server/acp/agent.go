@@ -5,6 +5,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -68,7 +69,8 @@ type Agent struct {
 	permissionRegistry *engine.PermissionCoordinatorRegistry
 
 	// permissionTimeout overrides the default PermissionTimeout for testing.
-	permissionTimeout time.Duration
+	permissionTimeout       time.Duration
+	planPermissionRequestFn func(context.Context, acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error)
 
 	// mockModel is used in tests to inject a mock chat model instead of
 	// calling the real provider. Only set in test code.
@@ -1044,6 +1046,9 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 				"no ACP connection",
 			)
 		}
+		if request.PlanApproval != nil {
+			return a.requestACPPlanApproval(ctx, sessionID, request)
+		}
 
 		callID := acpsdk.ToolCallId(request.ToolUseID)
 		if strings.TrimSpace(request.ToolUseID) == "" {
@@ -1051,38 +1056,10 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 		}
 		title := fmt.Sprintf("Execute: %s", request.ToolName)
 		var toolContent []acpsdk.ToolCallContent
-		var reviewedPlanDigest string
 		options := []acpsdk.PermissionOption{
 			{Kind: acpsdk.PermissionOptionKindAllowOnce, Name: "Allow", OptionId: "allow"},
 			{Kind: acpsdk.PermissionOptionKindAllowAlways, Name: "Always Allow", OptionId: "allow_always"},
 			{Kind: acpsdk.PermissionOptionKindRejectOnce, Name: "Reject", OptionId: "reject"},
-		}
-		if request.PlanApproval != nil {
-			planBytes, digest, readErr := engine.ReadPlanReviewSnapshot(
-				request.PlanApproval.PlanFileIdentity,
-			)
-			if readErr != nil {
-				return engine.PermissionInteractionResult{
-					Decision: engine.PermissionDeny,
-					Message:  readErr.Error(),
-					PlanApproval: &engine.PlanApprovalDecision{
-						RequestID:    request.PlanApproval.RequestID,
-						PlanRevision: request.PlanApproval.PlanRevision,
-						Outcome:      engine.PlanApprovalCancel,
-						TargetMode:   permission.ModePlan,
-					},
-				}
-			}
-			reviewedPlanDigest = digest
-			toolContent = []acpsdk.ToolCallContent{
-				acpsdk.ToolContent(acpsdk.TextBlock(string(planBytes))),
-			}
-			title = fmt.Sprintf(
-				"Approve plan revision %d: %s",
-				request.PlanApproval.PlanRevision,
-				request.PlanApproval.PlanFileIdentity,
-			)
-			options = acpPlanApprovalOptions(request.PlanApproval)
 		}
 
 		// Apply permission timeout to avoid indefinite blocking.
@@ -1126,13 +1103,6 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 
 		if resp.Outcome.Selected != nil {
 			optID := string(resp.Outcome.Selected.OptionId)
-			if request.PlanApproval != nil {
-				return acpPlanApprovalResult(
-					request.PlanApproval,
-					optID,
-					reviewedPlanDigest,
-				)
-			}
 			switch optID {
 			case "allow":
 				return engine.PermissionInteractionResult{Decision: engine.PermissionAllowOnce}
@@ -1175,6 +1145,62 @@ func acpPermissionTerminalResult(
 	return result
 }
 
+func (a *Agent) requestACPPlanApproval(ctx context.Context, sessionID acpsdk.SessionId, request engine.PermissionPromptRequest) engine.PermissionInteractionResult {
+	plan := request.PlanApproval
+	planBytes, digest, err := engine.ReadPlanReviewSnapshot(plan.PlanFileIdentity)
+	if err != nil {
+		return acpPermissionTerminalResult(request, engine.PermissionDeny, err.Error())
+	}
+	timeout := a.permissionTimeout
+	if timeout == 0 {
+		timeout = PermissionTimeout
+	}
+	deadlineCtx, cancel := context.WithDeadline(ctx, time.Now().Add(timeout))
+	defer cancel()
+	title := fmt.Sprintf("Approve plan revision %d: %s", plan.PlanRevision, plan.PlanFileIdentity)
+	content := []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(string(planBytes)))}
+	for {
+		callID := acpsdk.ToolCallId(fmt.Sprintf("plan_approval_%d", a.callID.Add(1)))
+		resp, err := a.requestPlanPermission(deadlineCtx, acpsdk.RequestPermissionRequest{SessionId: sessionID, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: callID, Title: acpsdk.Ptr(title), Content: content}, Options: acpPlanApprovalOptions(plan)})
+		if err != nil {
+			return acpPlanTerminalResult(ctx, request, err)
+		}
+		if resp.Outcome.Selected == nil {
+			return acpPermissionTerminalResult(request, engine.PermissionCancelled, "plan approval cancelled")
+		}
+		optionID := string(resp.Outcome.Selected.OptionId)
+		if optionID != "plan_bypass" &&
+			(optionID != "plan_manual" || plan.ReturnMode != permission.ModeBypassPermissions) {
+			return acpPlanApprovalResult(plan, optionID, digest)
+		}
+		confirmed, back, terminal := a.acpPlanBypassConfirmation(deadlineCtx, sessionID, request)
+		if back {
+			continue
+		}
+		if !confirmed {
+			return terminal
+		}
+		return engine.PermissionInteractionResult{Decision: engine.PermissionAllowOnce, PlanApproval: &engine.PlanApprovalDecision{RequestID: plan.RequestID, PlanRevision: plan.PlanRevision, Outcome: engine.PlanApprovalApprove, ReviewedPlanDigest: digest, TargetMode: permission.ModeBypassPermissions, Confirmed: true}}
+	}
+}
+
+func (a *Agent) requestPlanPermission(ctx context.Context, request acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
+	if a.planPermissionRequestFn != nil {
+		return a.planPermissionRequestFn(ctx, request)
+	}
+	return a.conn.RequestPermission(ctx, request)
+}
+
+func acpPlanTerminalResult(parent context.Context, request engine.PermissionPromptRequest, err error) engine.PermissionInteractionResult {
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
+		return acpPermissionTerminalResult(request, engine.PermissionTimedOut, "permission request timed out")
+	}
+	if parent.Err() != nil || errors.Is(err, context.Canceled) || strings.Contains(err.Error(), context.Canceled.Error()) {
+		return acpPermissionTerminalResult(request, engine.PermissionCancelled, "permission request cancelled")
+	}
+	return acpPermissionTerminalResult(request, engine.PermissionDeny, fmt.Sprintf("permission request failed: %v", err))
+}
+
 func acpPlanApprovalOptions(
 	request *engine.PlanApprovalRequest,
 ) []acpsdk.PermissionOption {
@@ -1182,28 +1208,25 @@ func acpPlanApprovalOptions(
 	if request != nil && request.ReturnMode != "" {
 		returnMode = request.ReturnMode
 	}
-	return []acpsdk.PermissionOption{
-		{
+	targets := engine.PlanApprovalTargetModes(returnMode)
+	options := make([]acpsdk.PermissionOption, 0, len(targets)+1)
+	for _, target := range targets {
+		option := acpsdk.PermissionOption{
 			Kind: acpsdk.PermissionOptionKindAllowOnce,
-			Name: fmt.Sprintf(
-				"Approve with previous permissions (%s)",
-				returnMode,
-			),
-			OptionId: "plan_manual",
-		},
-		{
-			Kind: acpsdk.PermissionOptionKindAllowOnce,
-			Name: "Approve and auto-accept edits", OptionId: "plan_accept_edits",
-		},
-		{
-			Kind: acpsdk.PermissionOptionKindAllowOnce,
-			Name: "Approve and bypass permissions", OptionId: "plan_bypass",
-		},
-		{
-			Kind: acpsdk.PermissionOptionKindRejectOnce,
-			Name: "Reject and keep planning", OptionId: "plan_reject",
-		},
+			Name: fmt.Sprintf("Approve with previous permissions (%s)", target), OptionId: "plan_manual",
+		}
+		if target == permission.ModeAcceptEdits {
+			option.Name, option.OptionId = "Approve and auto-accept edits", "plan_accept_edits"
+		}
+		if target == permission.ModeBypassPermissions {
+			option.Name, option.OptionId = "Approve and bypass permissions", "plan_bypass"
+		}
+		options = append(options, option)
 	}
+	return append(options, acpsdk.PermissionOption{
+		Kind: acpsdk.PermissionOptionKindRejectOnce,
+		Name: "Reject and keep planning", OptionId: "plan_reject",
+	})
 }
 
 func acpPlanApprovalResult(
@@ -1225,7 +1248,7 @@ func acpPlanApprovalResult(
 	switch optionID {
 	case "plan_previous", "plan_manual":
 		decision.Outcome = engine.PlanApprovalApprove
-		decision.Confirmed = request.ReturnMode == permission.ModeBypassPermissions
+		decision.Confirmed = false
 		decision.TargetMode = request.ReturnMode
 		if decision.TargetMode == "" {
 			decision.TargetMode = permission.ModeDefault
@@ -1235,20 +1258,34 @@ func acpPlanApprovalResult(
 		result.Message = ""
 	case "plan_accept_edits":
 		decision.Outcome = engine.PlanApprovalApprove
-		decision.Confirmed = true
+		decision.Confirmed = false
 		decision.TargetMode = permission.ModeAcceptEdits
 		decision.ReviewedPlanDigest = reviewedPlanDigest
 		result.Decision = engine.PermissionAllowOnce
 		result.Message = ""
 	case "plan_bypass":
-		decision.Outcome = engine.PlanApprovalApprove
-		decision.Confirmed = true
-		decision.TargetMode = permission.ModeBypassPermissions
-		decision.ReviewedPlanDigest = reviewedPlanDigest
-		result.Decision = engine.PermissionAllowOnce
-		result.Message = ""
+		result.Message = "bypass requires a second confirmation"
 	}
 	return result
+}
+
+func (a *Agent) acpPlanBypassConfirmation(ctx context.Context, sessionID acpsdk.SessionId, request engine.PermissionPromptRequest) (bool, bool, engine.PermissionInteractionResult) {
+	callID := acpsdk.ToolCallId(fmt.Sprintf("plan_bypass_confirm_%d", a.callID.Add(1)))
+	resp, err := a.requestPlanPermission(ctx, acpsdk.RequestPermissionRequest{SessionId: sessionID, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: callID, Title: acpsdk.Ptr("Confirm bypass permissions")}, Options: []acpsdk.PermissionOption{{Kind: acpsdk.PermissionOptionKindAllowOnce, Name: "Confirm", OptionId: "plan_bypass_confirm"}, {Kind: acpsdk.PermissionOptionKindRejectOnce, Name: "Back", OptionId: "plan_bypass_back"}}})
+	if err != nil {
+		return false, false, acpPlanTerminalResult(ctx, request, err)
+	}
+	if resp.Outcome.Selected == nil {
+		return false, false, acpPermissionTerminalResult(request, engine.PermissionCancelled, "bypass confirmation cancelled")
+	}
+	switch string(resp.Outcome.Selected.OptionId) {
+	case "plan_bypass_confirm":
+		return true, false, engine.PermissionInteractionResult{}
+	case "plan_bypass_back":
+		return false, true, engine.PermissionInteractionResult{}
+	default:
+		return false, false, acpPermissionTerminalResult(request, engine.PermissionCancelled, "bypass confirmation cancelled")
+	}
 }
 
 func (a *Agent) makeACPRepeatedToolCallPrompt(sessionID acpsdk.SessionId) engine.RepeatedToolCallPromptFn {

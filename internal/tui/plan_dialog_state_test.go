@@ -112,7 +112,7 @@ func TestP201PlanActionsDeduplicatePreviousMode(t *testing.T) {
 				seen[option.targetMode] = struct{}{}
 			}
 			if options[0].response != PermissionAllow ||
-				!options[0].confirmed ||
+				options[0].confirmed ||
 				options[len(options)-1].response != PermissionDeny ||
 				options[len(options)-1].targetMode != permission.ModePlan {
 				t.Fatalf("action boundary = %#v", options)
@@ -130,6 +130,45 @@ func TestP201PlanActionsUseReturnModeWithoutFileIdentity(t *testing.T) {
 	if len(dialog.options) == 0 ||
 		dialog.options[0].targetMode != permission.ModeBypassPermissions {
 		t.Fatalf("fallback approval options = %#v", dialog.options)
+	}
+}
+
+func TestP20R1BypassConfirmationBackPreservesPresentationAndCancelIsExplicit(t *testing.T) {
+	dialog := NewPlanDialog(defaultStyles())
+	dialog.Show("main", "s", "", &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1}, make(chan PermissionResponse, 1))
+	dialog.viewport.offset = 3
+	dialog.feedbackEditor.SetValue("retained draft")
+	cursor := dialog.feedbackCursorOffset()
+	dialog.feedbackUndo = []textEditorSnapshot{captureTextEditorSnapshot(dialog.feedbackEditor)}
+	dialog.focus = planFocusActions
+	dialog.selectedIdx = 2 // bypass for the default target set.
+	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if dialog.focus != planFocusBypassConfirmation {
+		t.Fatalf("focus = %v", dialog.focus)
+	}
+	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	if dialog.focus != planFocusActions || dialog.selectedIdx != 2 || dialog.viewport.offset != 3 || dialog.Feedback() != "retained draft" || dialog.feedbackCursorOffset() != cursor || len(dialog.feedbackUndo) != 1 {
+		t.Fatalf("Back lost presentation state")
+	}
+	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter}) // default No
+	if dialog.focus != planFocusActions || dialog.selectedIdx != 2 || dialog.viewport.offset != 3 || dialog.Feedback() != "retained draft" || dialog.feedbackCursorOffset() != cursor || len(dialog.feedbackUndo) != 1 {
+		t.Fatal("No lost presentation state")
+	}
+	dialog.ForceClose()
+	result := dialog.PlanResult()
+	if result == nil || result.Outcome != engine.PlanApprovalCancel || result.Feedback != "" {
+		t.Fatalf("ForceClose result = %#v", result)
+	}
+	for _, focus := range []planDialogFocus{planFocusActions, planFocusReview} {
+		other := NewPlanDialog(defaultStyles())
+		other.Show("main", "s", "", &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1}, make(chan PermissionResponse, 1))
+		other.focus = focus
+		other.feedbackEditor.SetValue("retained draft")
+		other.HandleKey(tea.KeyMsg{Type: tea.KeyEsc})
+		if got := other.PlanResult(); got == nil || got.Outcome != engine.PlanApprovalCancel || got.Feedback != "" {
+			t.Fatalf("%v Esc result = %#v", focus, got)
+		}
 	}
 }
 

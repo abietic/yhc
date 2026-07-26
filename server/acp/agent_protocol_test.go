@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -1024,8 +1025,13 @@ func TestACP_StreamingRoundTrip(t *testing.T) {
 
 type planSelectingPermissionClient struct {
 	permissionTrackingClient
-	optionID string
-	request  acpsdk.RequestPermissionRequest
+	optionID    string
+	optionIDs   []string
+	optionIndex int
+	errAt       int
+	err         error
+	request     acpsdk.RequestPermissionRequest
+	callIDs     []acpsdk.ToolCallId
 }
 
 func (c *planSelectingPermissionClient) RequestPermission(
@@ -1035,9 +1041,26 @@ func (c *planSelectingPermissionClient) RequestPermission(
 	c.mu.Lock()
 	c.permRequestCount++
 	c.request = request
+	c.callIDs = append(c.callIDs, request.ToolCall.ToolCallId)
+	requestCount := c.permRequestCount
 	c.mu.Unlock()
+	if c.err != nil && requestCount == c.errAt {
+		return acpsdk.RequestPermissionResponse{}, c.err
+	}
+	optionID := c.optionID
+	if c.optionIndex < len(c.optionIDs) {
+		optionID = c.optionIDs[c.optionIndex]
+		c.optionIndex++
+	}
+	if optionID == "plan_bypass" && len(c.optionIDs) == 0 {
+		for _, option := range request.Options {
+			if string(option.OptionId) == "plan_bypass_confirm" {
+				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.RequestPermissionOutcome{Selected: &acpsdk.RequestPermissionOutcomeSelected{OptionId: option.OptionId}}}, nil
+			}
+		}
+	}
 	for _, option := range request.Options {
-		if string(option.OptionId) == c.optionID {
+		if string(option.OptionId) == optionID {
 			return acpsdk.RequestPermissionResponse{
 				Outcome: acpsdk.RequestPermissionOutcome{
 					Selected: &acpsdk.RequestPermissionOutcomeSelected{
@@ -1056,13 +1079,15 @@ func (c *planSelectingPermissionClient) RequestPermission(
 
 func TestACPProjectGraphPlanDecisionUsesProductionResolver(t *testing.T) {
 	tests := []struct {
-		name         string
-		optionID     string
-		wantOutcome  engine.PlanApprovalOutcome
-		wantDecision engine.PermissionInteractionDecision
-		wantExecuted int64
-		wantPhase    engine.PlanPhase
-		wantMode     permission.Mode
+		name          string
+		optionID      string
+		wantOutcome   engine.PlanApprovalOutcome
+		wantDecision  engine.PermissionInteractionDecision
+		wantExecuted  int64
+		wantPhase     engine.PlanPhase
+		wantMode      permission.Mode
+		wantRequests  int
+		wantConfirmed bool
 	}{
 		{
 			name:         "approve",
@@ -1072,6 +1097,18 @@ func TestACPProjectGraphPlanDecisionUsesProductionResolver(t *testing.T) {
 			wantExecuted: 1,
 			wantPhase:    engine.PlanPhaseInactive,
 			wantMode:     permission.ModeDefault,
+			wantRequests: 1,
+		},
+		{
+			name:          "bypass",
+			optionID:      "plan_bypass",
+			wantOutcome:   engine.PlanApprovalApprove,
+			wantDecision:  engine.PermissionAllowOnce,
+			wantExecuted:  1,
+			wantPhase:     engine.PlanPhaseInactive,
+			wantMode:      permission.ModeBypassPermissions,
+			wantRequests:  2,
+			wantConfirmed: true,
 		},
 		{
 			name:         "cancel",
@@ -1081,6 +1118,7 @@ func TestACPProjectGraphPlanDecisionUsesProductionResolver(t *testing.T) {
 			wantExecuted: 0,
 			wantPhase:    engine.PlanPhaseActive,
 			wantMode:     permission.ModePlan,
+			wantRequests: 1,
 		},
 	}
 	for _, test := range tests {
@@ -1177,6 +1215,9 @@ func TestACPProjectGraphPlanDecisionUsesProductionResolver(t *testing.T) {
 			); err != nil {
 				t.Fatal(err)
 			}
+			client.mu.Lock()
+			requestCount := client.permRequestCount
+			client.mu.Unlock()
 			items := query.RuntimeItems()
 			if len(items) != 1 ||
 				items[0].PermissionDecision == nil ||
@@ -1185,8 +1226,18 @@ func TestACPProjectGraphPlanDecisionUsesProductionResolver(t *testing.T) {
 				items[0].PermissionDecision.Result.PlanApproval == nil ||
 				items[0].PermissionDecision.Result.PlanApproval.Outcome !=
 					test.wantOutcome ||
+				items[0].PermissionDecision.Result.PlanApproval.Confirmed !=
+					test.wantConfirmed ||
 				items[0].PermissionDecision.Result.PlanApproval.Approved {
 				t.Fatalf("ACP typed Plan runtime item = %#v", items)
+			}
+			if requestCount != test.wantRequests || executions.Load() != 0 {
+				t.Fatalf(
+					"before resume requests=%d executions=%d, want requests=%d executions=0",
+					requestCount,
+					executions.Load(),
+					test.wantRequests,
+				)
 			}
 
 			item, ok, err := query.ClaimNextRuntimeItem()
@@ -1219,14 +1270,16 @@ func TestACPProjectGraphPlanDecisionUsesProductionResolver(t *testing.T) {
 
 func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 	tests := []struct {
-		optionID string
-		allowed  bool
-		target   permission.Mode
-		outcome  engine.PlanApprovalOutcome
+		optionID  string
+		optionIDs []string
+		allowed   bool
+		target    permission.Mode
+		outcome   engine.PlanApprovalOutcome
 	}{
 		{optionID: "plan_manual", allowed: true, target: permission.ModeDontAsk, outcome: engine.PlanApprovalApprove},
 		{optionID: "plan_accept_edits", allowed: true, target: permission.ModeAcceptEdits, outcome: engine.PlanApprovalApprove},
 		{optionID: "plan_bypass", allowed: true, target: permission.ModeBypassPermissions, outcome: engine.PlanApprovalApprove},
+		{optionID: "back_then_edits", optionIDs: []string{"plan_bypass", "plan_bypass_back", "plan_accept_edits"}, allowed: true, target: permission.ModeAcceptEdits, outcome: engine.PlanApprovalApprove},
 		{optionID: "plan_reject", target: permission.ModePlan, outcome: engine.PlanApprovalCancel},
 		{optionID: "unknown", target: permission.ModePlan, outcome: engine.PlanApprovalCancel},
 	}
@@ -1242,7 +1295,7 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 				t.Fatal(err)
 			}
 			agent := &Agent{permissionTimeout: time.Second}
-			client := &planSelectingPermissionClient{optionID: test.optionID}
+			client := &planSelectingPermissionClient{optionID: test.optionID, optionIDs: test.optionIDs}
 			c2aR, c2aW := io.Pipe()
 			a2cR, a2cW := io.Pipe()
 			agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
@@ -1298,18 +1351,34 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 			if !test.allowed && result.Decision != engine.PermissionDeny {
 				t.Fatalf("rejected result = %#v", result)
 			}
+			if len(test.optionIDs) > 0 {
+				client.mu.Lock()
+				requests := client.permRequestCount
+				ids := append([]acpsdk.ToolCallId(nil), client.callIDs...)
+				client.mu.Unlock()
+				if requests != 3 {
+					t.Fatalf("Back request count = %d, want 3", requests)
+				}
+				if len(ids) != 3 || ids[0] == "" || ids[0] == ids[1] || ids[0] == ids[2] || ids[1] == ids[2] {
+					t.Fatalf("transport IDs = %#v", ids)
+				}
+			}
 
 			client.mu.Lock()
 			request := client.request
 			client.mu.Unlock()
-			if len(request.Options) != 4 {
+			wantOptions := 4
+			if test.target == permission.ModeBypassPermissions {
+				wantOptions = 2
+			}
+			if len(request.Options) != wantOptions {
 				t.Fatalf("options = %#v", request.Options)
 			}
-			if len(request.ToolCall.Content) != 1 ||
+			if test.target != permission.ModeBypassPermissions && (len(request.ToolCall.Content) != 1 ||
 				request.ToolCall.Content[0].Content == nil ||
 				request.ToolCall.Content[0].Content.Content.Text == nil ||
 				request.ToolCall.Content[0].Content.Content.Text.Text !=
-					string(planBytes) {
+					string(planBytes)) {
 				t.Fatalf(
 					"ACP Plan bytes = %#v",
 					request.ToolCall.Content,
@@ -1320,13 +1389,204 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 					t.Fatalf("generic grant option leaked into Plan approval: %#v", request.Options)
 				}
 			}
-			if !strings.Contains(
+			if test.target != permission.ModeBypassPermissions && !strings.Contains(
 				request.Options[0].Name,
 				string(permission.ModeDontAsk),
 			) {
 				t.Fatalf("previous mode option = %#v", request.Options[0])
 			}
 		})
+	}
+}
+
+func TestACPPlanBypassSecondRoundFailureFailsClosed(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+		want engine.PermissionInteractionDecision
+	}{
+		{"deadline", context.DeadlineExceeded, engine.PermissionTimedOut},
+		{"cancel", context.Canceled, engine.PermissionCancelled},
+		{"transport", errors.New("delivery lost"), engine.PermissionDeny},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			planPath := filepath.Join(t.TempDir(), "plan.md")
+			if err := os.WriteFile(planPath, []byte("# Plan"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			agent := &Agent{permissionTimeout: time.Second}
+			client := &planSelectingPermissionClient{optionID: "plan_bypass", optionIDs: []string{"plan_bypass"}, errAt: 2, err: test.err}
+			c2aR, c2aW := io.Pipe()
+			a2cR, a2cW := io.Pipe()
+			agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+			agent.SetConnection(agentConn)
+			_ = acpsdk.NewClientSideConnection(client, c2aW, a2cR)
+			t.Cleanup(func() { _ = c2aW.Close(); _ = a2cW.Close(); _ = c2aR.Close(); _ = a2cR.Close() })
+			got := agent.makeACPPermissionPrompt("s")(context.Background(), engine.PermissionPromptRequest{ToolName: "ExitPlanMode", PlanApproval: &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1, PlanFileIdentity: planPath}})
+			if got.Decision != test.want || got.PlanApproval == nil || got.PlanApproval.Outcome != engine.PlanApprovalCancel || got.PlanApproval.Confirmed {
+				t.Fatalf("failure result = %#v", got)
+			}
+		})
+	}
+}
+
+func TestACPPlanBypassDeadlineIsNotRefreshed(t *testing.T) {
+	planPath := filepath.Join(t.TempDir(), "plan.md")
+	if err := os.WriteFile(planPath, []byte("# Plan"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var deadlines []time.Time
+	agent := &Agent{permissionTimeout: 200 * time.Millisecond}
+	agent.planPermissionRequestFn = func(ctx context.Context, req acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
+		d, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("missing deadline")
+		}
+		deadlines = append(deadlines, d)
+		if len(deadlines) == 1 {
+			remaining := time.Until(d) - 20*time.Millisecond
+			if remaining > 0 {
+				<-time.After(remaining)
+			}
+			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.RequestPermissionOutcome{Selected: &acpsdk.RequestPermissionOutcomeSelected{OptionId: "plan_bypass"}}}, nil
+		}
+		<-ctx.Done()
+		return acpsdk.RequestPermissionResponse{}, ctx.Err()
+	}
+	got := agent.requestACPPlanApproval(context.Background(), "s", engine.PermissionPromptRequest{ToolName: "ExitPlanMode", PlanApproval: &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1, PlanFileIdentity: planPath}})
+	if len(deadlines) != 2 || deadlines[0].IsZero() || !deadlines[0].Equal(deadlines[1]) || got.Decision != engine.PermissionTimedOut || got.PlanApproval == nil || got.PlanApproval.Outcome != engine.PlanApprovalCancel || got.PlanApproval.Confirmed {
+		t.Fatalf("deadlines=%#v result=%#v", deadlines, got)
+	}
+}
+
+func TestACPPlanPreviousBypassStillRequiresSecondConfirmation(t *testing.T) {
+	planPath := filepath.Join(t.TempDir(), "plan.md")
+	planBytes := []byte("# Previous bypass Plan")
+	if err := os.WriteFile(planPath, planBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var (
+		callIDs   []acpsdk.ToolCallId
+		deadlines []time.Time
+	)
+	agent := &Agent{permissionTimeout: time.Second}
+	agent.planPermissionRequestFn = func(
+		ctx context.Context,
+		request acpsdk.RequestPermissionRequest,
+	) (acpsdk.RequestPermissionResponse, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("missing Plan interaction deadline")
+		}
+		callIDs = append(callIDs, request.ToolCall.ToolCallId)
+		deadlines = append(deadlines, deadline)
+		if len(callIDs) == 1 {
+			counts := make(map[string]int, len(request.Options))
+			for _, option := range request.Options {
+				counts[string(option.OptionId)]++
+			}
+			if len(request.Options) != 3 ||
+				counts["plan_bypass"] != 1 ||
+				counts["plan_accept_edits"] != 1 ||
+				counts["plan_reject"] != 1 {
+				t.Fatalf("previous-bypass targets = %#v", request.Options)
+			}
+			return acpsdk.RequestPermissionResponse{
+				Outcome: acpsdk.RequestPermissionOutcome{
+					Selected: &acpsdk.RequestPermissionOutcomeSelected{
+						OptionId: "plan_bypass",
+					},
+				},
+			}, nil
+		}
+		if len(request.Options) != 2 {
+			t.Fatalf("bypass confirmation options = %#v", request.Options)
+		}
+		return acpsdk.RequestPermissionResponse{
+			Outcome: acpsdk.RequestPermissionOutcome{
+				Selected: &acpsdk.RequestPermissionOutcomeSelected{
+					OptionId: "plan_bypass_confirm",
+				},
+			},
+		}, nil
+	}
+	got := agent.requestACPPlanApproval(
+		context.Background(),
+		"s",
+		engine.PermissionPromptRequest{
+			ToolName: "ExitPlanMode",
+			PlanApproval: &engine.PlanApprovalRequest{
+				RequestID:        "previous-bypass",
+				PlanRevision:     9,
+				PlanFileIdentity: planPath,
+				ReturnMode:       permission.ModeBypassPermissions,
+			},
+		},
+	)
+	if len(callIDs) != 2 ||
+		callIDs[0] == "" ||
+		callIDs[0] == callIDs[1] ||
+		len(deadlines) != 2 ||
+		!deadlines[0].Equal(deadlines[1]) ||
+		got.Decision != engine.PermissionAllowOnce ||
+		got.PlanApproval == nil ||
+		got.PlanApproval.RequestID != "previous-bypass" ||
+		got.PlanApproval.PlanRevision != 9 ||
+		got.PlanApproval.Outcome != engine.PlanApprovalApprove ||
+		got.PlanApproval.TargetMode != permission.ModeBypassPermissions ||
+		!got.PlanApproval.Confirmed ||
+		got.PlanApproval.ReviewedPlanDigest != engine.PlanBytesDigest(planBytes) {
+		t.Fatalf("callIDs=%#v deadlines=%#v result=%#v", callIDs, deadlines, got)
+	}
+}
+
+func TestACPPlanBypassParentCancelBetweenRoundsFailsClosed(t *testing.T) {
+	planPath := filepath.Join(t.TempDir(), "plan.md")
+	if err := os.WriteFile(planPath, []byte("# Plan"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var calls int
+	agent := &Agent{permissionTimeout: time.Second}
+	agent.planPermissionRequestFn = func(
+		ctx context.Context,
+		_ acpsdk.RequestPermissionRequest,
+	) (acpsdk.RequestPermissionResponse, error) {
+		calls++
+		if calls == 1 {
+			cancel()
+			return acpsdk.RequestPermissionResponse{
+				Outcome: acpsdk.RequestPermissionOutcome{
+					Selected: &acpsdk.RequestPermissionOutcomeSelected{
+						OptionId: "plan_bypass",
+					},
+				},
+			}, nil
+		}
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			t.Fatalf("confirmation context error = %v, want canceled", ctx.Err())
+		}
+		return acpsdk.RequestPermissionResponse{}, ctx.Err()
+	}
+	got := agent.requestACPPlanApproval(
+		parent,
+		"s",
+		engine.PermissionPromptRequest{
+			ToolName: "ExitPlanMode",
+			PlanApproval: &engine.PlanApprovalRequest{
+				RequestID:        "r",
+				PlanRevision:     1,
+				PlanFileIdentity: planPath,
+			},
+		},
+	)
+	if calls != 2 ||
+		got.Decision != engine.PermissionCancelled ||
+		got.PlanApproval == nil ||
+		got.PlanApproval.Outcome != engine.PlanApprovalCancel ||
+		got.PlanApproval.Confirmed {
+		t.Fatalf("calls=%d result=%#v", calls, got)
 	}
 }
 

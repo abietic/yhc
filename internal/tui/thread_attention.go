@@ -48,6 +48,7 @@ type threadAttentionResponseData struct {
 	planReviewedDigest string
 	planTarget         permission.Mode
 	planConfirmed      bool
+	planResult         *engine.PlanApprovalDecision
 }
 
 type threadAttentionStore struct {
@@ -450,9 +451,12 @@ func (a *App) threadAttentionDialogResponseData(
 	case threadAttentionQuestion:
 		data.answerJSON = a.questionDialog.AnswerJSON()
 	case threadAttentionPlan:
-		data.feedback = a.planDialog.Feedback()
-		data.planReviewedDigest = a.planDialog.ReviewedPlanDigest()
-		data.planTarget, data.planConfirmed = a.planDialog.ApprovalTarget()
+		data.planResult = a.planDialog.PlanResult()
+		if data.planResult != nil {
+			data.feedback = data.planResult.Feedback
+			data.planReviewedDigest = data.planResult.ReviewedPlanDigest
+			data.planTarget, data.planConfirmed = data.planResult.TargetMode, data.planResult.Confirmed
+		}
 	}
 	return data
 }

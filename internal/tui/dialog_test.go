@@ -205,7 +205,7 @@ func TestPlanDialogUsesEngineIdentityAndExplicitTargets(t *testing.T) {
 			engine.PlanBytesDigest([]byte("# Canonical plan")) {
 		t.Fatalf("dialog identity = path:%q plan:%q", dialog.planPath, dialog.plan)
 	}
-	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeDontAsk || !confirmed {
+	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeDontAsk || confirmed {
 		t.Fatalf("initial target = %q confirmed=%v", target, confirmed)
 	}
 	if err := os.WriteFile(
@@ -227,15 +227,20 @@ func TestPlanDialogUsesEngineIdentityAndExplicitTargets(t *testing.T) {
 	}
 	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyTab})
 	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
-	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeAcceptEdits || !confirmed {
+	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeAcceptEdits || confirmed {
 		t.Fatalf("accept-edits target = %q confirmed=%v", target, confirmed)
 	}
 	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
-	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeBypassPermissions || !confirmed {
+	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeBypassPermissions || confirmed {
 		t.Fatalf("bypass target = %q confirmed=%v", target, confirmed)
 	}
 	done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
-	if !done || <-responseCh != PermissionAllow {
-		t.Fatal("explicit target did not approve once")
+	if done || dialog.focus != planFocusBypassConfirmation {
+		t.Fatal("bypass did not open confirmation")
+	}
+	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyUp})
+	done, _ = dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if !done || <-responseCh != PermissionAllow || dialog.PlanResult() == nil || !dialog.PlanResult().Confirmed {
+		t.Fatal("confirmed bypass did not approve")
 	}
 }

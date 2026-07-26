@@ -603,34 +603,21 @@ func permissionInteractionResult(
 	responseData threadAttentionResponseData,
 ) engine.PermissionInteractionResult {
 	if request.PlanApproval != nil {
-		approval := &engine.PlanApprovalDecision{
-			RequestID:          request.PlanApproval.RequestID,
-			PlanRevision:       request.PlanApproval.PlanRevision,
-			ReviewedPlanDigest: responseData.planReviewedDigest,
-			TargetMode:         permission.ModePlan,
-			Feedback:           responseData.feedback,
-		}
-		if response == PermissionAllow {
-			approval.Outcome = engine.PlanApprovalApprove
-			approval.Confirmed = responseData.planConfirmed
-			approval.TargetMode = responseData.planTarget
-			return engine.PermissionInteractionResult{
-				Decision:     engine.PermissionAllowOnce,
-				PlanApproval: approval,
+		if responseData.planResult != nil {
+			approval := *responseData.planResult
+			result := engine.PermissionInteractionResult{Decision: mapPlanOutcomeDecision(approval.Outcome), PlanApproval: &approval}
+			switch approval.Outcome {
+			case engine.PlanApprovalRevise:
+				result.Message = "User rejected the plan with feedback: " + approval.Feedback
+			case engine.PlanApprovalCancel:
+				result.Message = "User rejected the plan."
 			}
+			return result
 		}
-		if responseData.feedback != "" {
-			approval.Outcome = engine.PlanApprovalRevise
-		} else {
-			approval.Outcome = engine.PlanApprovalCancel
-		}
-		message := "User rejected the plan."
-		if responseData.feedback != "" {
-			message = "User rejected the plan with feedback: " + responseData.feedback
-		}
+		approval := &engine.PlanApprovalDecision{RequestID: request.PlanApproval.RequestID, PlanRevision: request.PlanApproval.PlanRevision, Outcome: engine.PlanApprovalCancel, TargetMode: permission.ModePlan}
 		return engine.PermissionInteractionResult{
 			Decision:     engine.PermissionDeny,
-			Message:      message,
+			Message:      "Plan interaction ended without an explicit terminal result.",
 			PlanApproval: approval,
 		}
 	}
@@ -648,6 +635,13 @@ func permissionInteractionResult(
 	default:
 		return engine.PermissionInteractionResult{Decision: engine.PermissionDeny, Message: "user denied permission"}
 	}
+}
+
+func mapPlanOutcomeDecision(outcome engine.PlanApprovalOutcome) engine.PermissionInteractionDecision {
+	if outcome == engine.PlanApprovalApprove {
+		return engine.PermissionAllowOnce
+	}
+	return engine.PermissionDeny
 }
 
 // MakeCanUseToolFn preserves the legacy callback API for embedders that have

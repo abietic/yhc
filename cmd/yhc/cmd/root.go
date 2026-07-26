@@ -707,38 +707,8 @@ func readPlainPlanApproval(
 	if returnMode == "" {
 		returnMode = permission.ModeDefault
 	}
-	fmt.Fprintf(
-		writer,
-		"Plan revision %d (%s):\n%s\n--- end plan ---\nApprove? [p] previous permissions (%s) / [e] auto-accept edits / [b] bypass permissions / [r <feedback>] revise / [n] cancel: ",
-		request.PlanRevision,
-		request.PlanFileIdentity,
-		string(planBytes),
-		returnMode,
-	)
-	line, err := readLineContext(ctx, reader)
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		result := plainPermissionContextResult(ctx)
-		result.PlanApproval = &engine.PlanApprovalDecision{
-			RequestID:    request.RequestID,
-			PlanRevision: request.PlanRevision,
-			Outcome:      engine.PlanApprovalCancel,
-			TargetMode:   permission.ModePlan,
-		}
-		return result
-	}
-	if err != nil && !errors.Is(err, io.EOF) {
-		return engine.PermissionInteractionResult{
-			Decision: engine.PermissionDeny,
-			Message:  err.Error(),
-			PlanApproval: &engine.PlanApprovalDecision{
-				RequestID:    request.RequestID,
-				PlanRevision: request.PlanRevision,
-				Outcome:      engine.PlanApprovalCancel,
-				TargetMode:   permission.ModePlan,
-			},
-		}
-	}
-
+	targets := engine.PlanApprovalTargetModes(returnMode)
+	actionPrompt := plainPlanActionPrompt(returnMode, targets)
 	decision := &engine.PlanApprovalDecision{
 		RequestID:    request.RequestID,
 		PlanRevision: request.PlanRevision,
@@ -750,40 +720,115 @@ func readPlainPlanApproval(
 		Message:      "User rejected the plan.",
 		PlanApproval: decision,
 	}
-	normalized := strings.TrimSpace(line)
-	lower := strings.ToLower(normalized)
-	switch lower {
-	case "p", "previous", "m", "manual":
-		decision.Outcome = engine.PlanApprovalApprove
-		decision.Confirmed = returnMode == permission.ModeBypassPermissions
-		decision.TargetMode = returnMode
-		decision.ReviewedPlanDigest = reviewedDigest
-		result.Decision = engine.PermissionAllowOnce
-		result.Message = ""
-	case "e", "edits", "acceptedits":
-		decision.Outcome = engine.PlanApprovalApprove
-		decision.Confirmed = true
-		decision.TargetMode = permission.ModeAcceptEdits
-		decision.ReviewedPlanDigest = reviewedDigest
-		result.Decision = engine.PermissionAllowOnce
-		result.Message = ""
-	case "b", "bypass":
-		decision.Outcome = engine.PlanApprovalApprove
-		decision.Confirmed = true
-		decision.TargetMode = permission.ModeBypassPermissions
-		decision.ReviewedPlanDigest = reviewedDigest
-		result.Decision = engine.PermissionAllowOnce
-		result.Message = ""
-	default:
-		if feedback, ok := strings.CutPrefix(normalized, "r "); ok &&
-			strings.TrimSpace(feedback) != "" {
-			decision.Outcome = engine.PlanApprovalRevise
-			decision.Feedback = strings.TrimSpace(feedback)
-			result.Message = "User requested further planning: " +
-				decision.Feedback
+	terminal := func(err error) engine.PermissionInteractionResult {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			result = plainPermissionContextResult(ctx)
+			result.PlanApproval = decision
+			return result
+		}
+		if err != nil {
+			result.Message = err.Error()
+		}
+		return result
+	}
+	for {
+		fmt.Fprintf(writer, "Plan revision %d (%s):\n%s\n--- end plan ---\nApprove? %s / [r <feedback>] revise / [n] cancel: ", request.PlanRevision, request.PlanFileIdentity, string(planBytes), actionPrompt)
+		line, err := readLineContext(ctx, reader)
+		if err != nil {
+			return terminal(err)
+		}
+		normalized := strings.TrimSpace(line)
+		lower := strings.ToLower(normalized)
+		var target permission.Mode
+		switch lower {
+		case "p", "previous", "m", "manual":
+			target = returnMode
+		case "e", "edits", "acceptedits":
+			target = permission.ModeAcceptEdits
+		case "b", "bypass":
+			target = permission.ModeBypassPermissions
+		case "n", "no", "cancel":
+			return result
+		default:
+			if feedback, ok := strings.CutPrefix(normalized, "r "); ok && strings.TrimSpace(feedback) != "" {
+				decision.Outcome = engine.PlanApprovalRevise
+				decision.Feedback = strings.TrimSpace(feedback)
+				result.Message = "User requested further planning: " + decision.Feedback
+				return result
+			}
+			continue
+		}
+		if !containsPlanTarget(targets, target) {
+			continue
+		}
+		if target != permission.ModeBypassPermissions {
+			decision.Outcome = engine.PlanApprovalApprove
+			decision.TargetMode = target
+			decision.ReviewedPlanDigest = reviewedDigest
+			result.Decision = engine.PermissionAllowOnce
+			result.Message = ""
+			return result
+		}
+		confirmed, back, err := readPlainBypassConfirmation(ctx, reader, writer)
+		if err != nil {
+			return terminal(err)
+		}
+		if back {
+			continue
+		}
+		if confirmed {
+			decision.Outcome = engine.PlanApprovalApprove
+			decision.TargetMode = target
+			decision.Confirmed = true
+			decision.ReviewedPlanDigest = reviewedDigest
+			result.Decision = engine.PermissionAllowOnce
+			result.Message = ""
+			return result
 		}
 	}
-	return result
+}
+
+func plainPlanActionPrompt(returnMode permission.Mode, targets []permission.Mode) string {
+	parts := make([]string, 0, len(targets))
+	for _, target := range targets {
+		switch target {
+		case returnMode:
+			parts = append(parts, fmt.Sprintf("[p] previous permissions (%s)", target))
+		case permission.ModeAcceptEdits:
+			parts = append(parts, "[e] auto-accept edits")
+		case permission.ModeBypassPermissions:
+			parts = append(parts, "[b] bypass permissions")
+		}
+	}
+	return strings.Join(parts, " / ")
+}
+
+func containsPlanTarget(targets []permission.Mode, target permission.Mode) bool {
+	for _, candidate := range targets {
+		if candidate == target {
+			return true
+		}
+	}
+	return false
+}
+
+// readPlainBypassConfirmation is a separate round. Only the displayed token
+// grants bypass; negative input returns to targets and other input repeats it.
+func readPlainBypassConfirmation(ctx context.Context, reader *bufio.Reader, writer io.Writer) (bool, bool, error) {
+	const token = "BYPASS"
+	for {
+		fmt.Fprintf(writer, "Bypass permissions is risky. Type %s to confirm, or n to go back: ", token)
+		line, err := readLineContext(ctx, reader)
+		if err != nil {
+			return false, false, err
+		}
+		if strings.TrimSpace(line) == token {
+			return true, false, nil
+		}
+		if lower := strings.ToLower(strings.TrimSpace(line)); lower == "n" || lower == "no" || lower == "back" {
+			return false, true, nil
+		}
+	}
 }
 
 type readStringResult struct {

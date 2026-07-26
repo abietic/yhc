@@ -60,8 +60,8 @@ func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 		feedback  string
 	}{
 		{input: "m\n", allowed: true, target: permission.ModeDontAsk, outcome: engine.PlanApprovalApprove},
-		{input: "e\n", allowed: true, confirmed: true, target: permission.ModeAcceptEdits, outcome: engine.PlanApprovalApprove},
-		{input: "b\n", allowed: true, confirmed: true, target: permission.ModeBypassPermissions, outcome: engine.PlanApprovalApprove},
+		{input: "e\n", allowed: true, target: permission.ModeAcceptEdits, outcome: engine.PlanApprovalApprove},
+		{input: "b\nBYPASS\n", allowed: true, confirmed: true, target: permission.ModeBypassPermissions, outcome: engine.PlanApprovalApprove},
 		{input: "r add rollback\n", target: permission.ModePlan, outcome: engine.PlanApprovalRevise, feedback: "add rollback"},
 		{input: "n\n", target: permission.ModePlan, outcome: engine.PlanApprovalCancel},
 	}
@@ -132,6 +132,44 @@ func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 				t.Fatalf("plan prompt exposed generic grant scopes: %q", output.String())
 			}
 		})
+	}
+}
+
+func TestPlainPlanBypassBackAndWrongTokenLoop(t *testing.T) {
+	planPath := filepath.Join(t.TempDir(), "plan.md")
+	if err := os.WriteFile(planPath, []byte("# Plan"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, input string
+		mode, want  permission.Mode
+		confirmed   bool
+	}{
+		{"back_then_edits", "b\nn\ne\n", permission.ModeDefault, permission.ModeAcceptEdits, false},
+		{"wrong_then_confirm", "b\nwrong\nBYPASS\n", permission.ModeDefault, permission.ModeBypassPermissions, true},
+		{"previous_bypass", "p\nBYPASS\n", permission.ModeBypassPermissions, permission.ModeBypassPermissions, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var output bytes.Buffer
+			got := readPlainPlanApproval(context.Background(), bufio.NewReader(strings.NewReader(test.input)), &output, &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1, PlanFileIdentity: planPath, ReturnMode: test.mode})
+			if got.Decision != engine.PermissionAllowOnce || got.PlanApproval == nil || got.PlanApproval.TargetMode != test.want || got.PlanApproval.Confirmed != test.confirmed {
+				t.Fatalf("result = %#v", got)
+			}
+			if test.mode == permission.ModeBypassPermissions && strings.Contains(output.String(), "[b] bypass") {
+				t.Fatalf("duplicate bypass target prompt: %q", output.String())
+			}
+		})
+	}
+}
+
+func TestPlainPlanEOFEmitsTypedCancel(t *testing.T) {
+	planPath := filepath.Join(t.TempDir(), "plan.md")
+	if err := os.WriteFile(planPath, []byte("# Plan"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := readPlainPlanApproval(context.Background(), bufio.NewReader(strings.NewReader("")), io.Discard, &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1, PlanFileIdentity: planPath})
+	if got.Decision != engine.PermissionDeny || got.PlanApproval == nil || got.PlanApproval.Outcome != engine.PlanApprovalCancel {
+		t.Fatalf("EOF result = %#v", got)
 	}
 }
 

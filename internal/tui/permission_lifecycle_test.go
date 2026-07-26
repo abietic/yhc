@@ -47,7 +47,7 @@ func TestPermissionInteractionResultPreservesPlanFeedback(t *testing.T) {
 			RequestID: "plan-1", PlanRevision: 3,
 		},
 	}
-	got := permissionInteractionResult(request, PermissionDeny, threadAttentionResponseData{feedback: "cover rollback"})
+	got := permissionInteractionResult(request, PermissionDeny, threadAttentionResponseData{planResult: &engine.PlanApprovalDecision{RequestID: "plan-1", PlanRevision: 3, Outcome: engine.PlanApprovalRevise, TargetMode: permission.ModePlan, Feedback: "cover rollback"}})
 	if got.Decision != engine.PermissionDeny || !strings.Contains(got.Message, "cover rollback") ||
 		got.PlanApproval == nil || got.PlanApproval.RequestID != "plan-1" ||
 		got.PlanApproval.PlanRevision != 3 ||
@@ -66,9 +66,7 @@ func TestPermissionInteractionResultPreservesExplicitPlanTarget(t *testing.T) {
 		},
 	}
 	got := permissionInteractionResult(request, PermissionAllow, threadAttentionResponseData{
-		planReviewedDigest: engine.PlanBytesDigest([]byte("# Reviewed")),
-		planTarget:         permission.ModeBypassPermissions,
-		planConfirmed:      true,
+		planResult: &engine.PlanApprovalDecision{RequestID: "plan-1", PlanRevision: 3, Outcome: engine.PlanApprovalApprove, ReviewedPlanDigest: engine.PlanBytesDigest([]byte("# Reviewed")), TargetMode: permission.ModeBypassPermissions, Confirmed: true},
 	})
 	if got.Decision != engine.PermissionAllowOnce || got.PlanApproval == nil ||
 		got.PlanApproval.Approved || !got.PlanApproval.Confirmed ||
@@ -78,6 +76,16 @@ func TestPermissionInteractionResultPreservesExplicitPlanTarget(t *testing.T) {
 		got.PlanApproval.TargetMode != permission.ModeBypassPermissions ||
 		got.PlanApproval.RequestID != "plan-1" || got.PlanApproval.PlanRevision != 3 {
 		t.Fatalf("plan approval = %#v", got)
+	}
+}
+
+func TestPermissionInteractionResultFailsClosedWithoutPlanTerminalResult(t *testing.T) {
+	request := engine.PermissionPromptRequest{ToolName: "ExitPlanMode", PlanApproval: &engine.PlanApprovalRequest{RequestID: "plan-1", PlanRevision: 3}}
+	for _, response := range []PermissionResponse{PermissionAllow, PermissionDeny} {
+		got := permissionInteractionResult(request, response, threadAttentionResponseData{feedback: "retained draft", planTarget: permission.ModeBypassPermissions, planConfirmed: true})
+		if got.Decision != engine.PermissionDeny || got.PlanApproval == nil || got.PlanApproval.Outcome != engine.PlanApprovalCancel || got.PlanApproval.Feedback != "" || got.PlanApproval.Confirmed {
+			t.Fatalf("generic response %v escaped fail-closed result %#v", response, got)
+		}
 	}
 }
 
