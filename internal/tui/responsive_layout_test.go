@@ -108,7 +108,7 @@ func TestCompactModeKeepsPanelCommandsReachable(t *testing.T) {
 	}
 }
 
-func responsiveTestEngine(t *testing.T) *engine.QueryEngine {
+func responsiveTestEngine(t testing.TB) *engine.QueryEngine {
 	t.Helper()
 	cwd := t.TempDir()
 	query := engine.NewQueryEngine(engine.QueryEngineConfig{
