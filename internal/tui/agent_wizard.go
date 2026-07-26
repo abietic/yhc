@@ -404,7 +404,12 @@ func (w *AgentWizard) Overlay(base string, width, height int) string {
 	helpText := w.helpText()
 	parts = append(parts, w.styles.DialogHelp.Render("  "+helpText))
 
-	dialog := w.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
+	dialog := contentRenderStyleWidth(
+		w.environment.normalized().profile,
+		w.styles.DialogBorder,
+		dialogWidth,
+		strings.Join(parts, "\n"),
+	)
 	rendered, geometry := modalCenteredOverlay(
 		w.environment.profile,
 		base,

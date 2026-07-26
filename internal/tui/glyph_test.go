@@ -125,13 +125,6 @@ func TestAlignStatusLineProfileFallbackDoesNotOverflow(t *testing.T) {
 	left := "⏸ plan · main"
 	profile := DefaultDisplayCellProfile()
 	width := profile.width(left)
-	if terminalLayoutSafetyWidth(left) <= width {
-		t.Fatalf(
-			"test precondition: safety width %d must exceed lipgloss width %d",
-			terminalLayoutSafetyWidth(left),
-			width,
-		)
-	}
 
 	for _, tc := range []struct {
 		name  string

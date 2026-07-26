@@ -299,11 +299,13 @@ func (e *ErrorDisplay) ScrollDown(n int) {
 // RenderPanel renders the full error history as a scrollable panel.
 func (e *ErrorDisplay) RenderPanel(width, height int) string {
 	if len(e.errors) == 0 {
-		empty := e.styles.Placeholder.
-			Width(width).
-			Height(height).
-			Align(lipgloss.Center, lipgloss.Center).
-			Render("No errors recorded this session.")
+		empty := contentRenderStyleBox(
+			DefaultDisplayCellProfile(),
+			e.styles.Placeholder.Align(lipgloss.Center, lipgloss.Center),
+			width,
+			height,
+			"No errors recorded this session.",
+		)
 		return empty
 	}
 

@@ -209,7 +209,7 @@ func assertTableAlignment(t *testing.T, result string) {
 
 	// All table lines must agree under the exact WidthProfile used by semantic
 	// table allocation and padding.
-	profile := defaultWidthProfile()
+	profile := DefaultDisplayCellProfile()
 	var refWidth int
 	for _, line := range tableLines {
 		if strings.ContainsAny(line, "─━┼") {

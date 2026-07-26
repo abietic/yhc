@@ -8,7 +8,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
@@ -507,37 +506,15 @@ func (d *ResumeDialog) Overlay(base string, width, height int) string {
 		}
 	}
 	lines = append(lines, strings.Repeat("─", dialogWidth-4), d.styles.DialogHelp.Render(helpText))
-	dialog := d.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(lines, "\n"))
+	dialog := contentRenderStyleWidth(
+		profile,
+		d.styles.DialogBorder,
+		dialogWidth,
+		strings.Join(lines, "\n"),
+	)
 	view, geometry := modalCenteredOverlay(profile, base, dialog, width, height)
 	d.geometry = geometry
 	return view
-}
-
-//nolint:unused // G11.E4 removed the last caller; G11.F1 owns physical deletion.
-func overlayCentered(base, overlay string, width, height int) string {
-	overlayLines, baseLines := strings.Split(overlay, "\n"), strings.Split(base, "\n")
-	for len(baseLines) < height {
-		baseLines = append(baseLines, "")
-	}
-	startY := (height - len(overlayLines)) / 2
-	if startY < 0 {
-		startY = 0
-	}
-	startX := (width - lipgloss.Width(overlay)) / 2
-	if startX < 0 {
-		startX = 0
-	}
-	for i, line := range overlayLines {
-		y := startY + i
-		if y >= len(baseLines) {
-			break
-		}
-		baseLines[y] = lipgloss.PlaceHorizontal(width, lipgloss.Left, strings.Repeat(" ", startX)+line)
-	}
-	if len(baseLines) > height {
-		baseLines = baseLines[:height]
-	}
-	return strings.Join(baseLines, "\n")
 }
 
 func formatRelativeTime(then, now time.Time) string {

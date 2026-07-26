@@ -64,7 +64,12 @@ func TestRenderTableProportionalWidths(t *testing.T) {
 		},
 	}
 
-	result := renderTable(tbl, 80)
+	result := renderTableWithThemeAndProfile(
+		tbl,
+		80,
+		markdownThemeForName(ThemePolarNight),
+		DefaultDisplayCellProfile(),
+	)
 	if result == "" {
 		t.Fatal("renderTable returned empty string")
 	}
@@ -115,7 +120,12 @@ func TestRenderTableVerticalFallback(t *testing.T) {
 	}
 
 	// At width=30 this should trigger vertical format
-	result := renderTable(tbl, 30)
+	result := renderTableWithThemeAndProfile(
+		tbl,
+		30,
+		markdownThemeForName(ThemePolarNight),
+		DefaultDisplayCellProfile(),
+	)
 	if result == "" {
 		t.Fatal("renderTable returned empty string")
 	}
@@ -155,7 +165,7 @@ func TestRenderVerticalFieldBoundsNarrowWidthsAndControlState(t *testing.T) {
 			want:  "Key:abcdefghij",
 		},
 	}
-	profile := defaultWidthProfile()
+	profile := DefaultDisplayCellProfile()
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			lines := renderVerticalField(test.label, test.value, test.width, profile)
@@ -201,7 +211,7 @@ And more text.`
 
 	// Splice should replace placeholder with rendered table
 	theme := markdownThemeForName(ThemePolarNight)
-	profile := defaultWidthProfile()
+	profile := DefaultDisplayCellProfile()
 	renderer := getRendererWithProfile(80, theme, profile)
 	if renderer == nil {
 		t.Fatal("renderer unavailable")
@@ -242,7 +252,7 @@ func TestCellMinWidth(t *testing.T) {
 		{"superlongword", 13},
 	}
 	for _, tt := range tests {
-		got := cellMinWidth(tt.text)
+		got := cellMinWidthWithProfile(tt.text, DefaultDisplayCellProfile())
 		if got != tt.want {
 			t.Errorf("cellMinWidth(%q) = %d, want %d", tt.text, got, tt.want)
 		}

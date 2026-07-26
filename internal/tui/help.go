@@ -202,7 +202,12 @@ func (h *HelpOverlay) Overlay(base string, width, height int) string {
 	) + " page" + scrollInfo)
 	parts = append(parts, helpText)
 
-	dialog := h.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
+	dialog := contentRenderStyleWidth(
+		profile,
+		h.styles.DialogBorder,
+		dialogWidth,
+		strings.Join(parts, "\n"),
+	)
 	view, _ := modalCenteredOverlay(profile, base, dialog, width, height)
 	return view
 }

@@ -9,7 +9,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/clipperhouse/displaywidth"
 )
 
@@ -58,10 +57,6 @@ type DisplayCellProfile struct {
 	options displaywidth.Options
 }
 
-// widthProfile is the compatibility name retained for focused table tests and
-// package-local adapters. Production Markdown receives the App-selected value.
-type widthProfile = DisplayCellProfile
-
 var defaultDisplayCellProfileValue = newDisplayCellProfile(
 	defaultDisplayCellPolicy(),
 )
@@ -70,16 +65,6 @@ var defaultDisplayCellProfileValue = newDisplayCellProfile(
 func DefaultDisplayCellProfile() DisplayCellProfile {
 	return defaultDisplayCellProfileValue
 }
-
-// defaultWidthProfile preserves deterministic compatibility for isolated
-// helpers and tests that do not have an App-owned render environment.
-func defaultWidthProfile() widthProfile {
-	return DefaultDisplayCellProfile()
-}
-
-// defaultWidthProfileID remains a derived compatibility value for existing
-// cache and test identities. It is not a hand-maintained policy label.
-var defaultWidthProfileID = defaultDisplayCellProfileValue.id
 
 func newDisplayCellProfile(policy displayCellPolicy) DisplayCellProfile {
 	if !validDisplayCellPolicy(policy) {
@@ -158,48 +143,6 @@ func (p DisplayCellProfile) diagnosticSummary() string {
 		),
 		"  Terminal/font:   not inferred; separately collected evidence required",
 	}, "\n")
-}
-
-// terminalLayoutSafetyWidth is a conservative overflow guard for non-table
-// terminal chrome such as chat lines and the status bar. It deliberately keeps
-// the historical assumption that broad emoji ranges occupy two cells even
-// without an emoji variation selector. Markdown table geometry must use
-// widthProfile directly instead of this terminal-variability boundary.
-func terminalLayoutSafetyWidth(s string) int {
-	stripped := xansi.Strip(s)
-	width := 0
-	for len(stripped) > 0 {
-		cluster, clusterWidth := xansi.FirstGraphemeCluster(
-			stripped,
-			xansi.GraphemeWidth,
-		)
-		if clusterWidth < 2 {
-			r, _ := utf8.DecodeRuneInString(cluster)
-			if isTerminalLayoutSafetyWideRune(r) {
-				clusterWidth = 2
-			}
-		}
-		width += clusterWidth
-		stripped = stripped[len(cluster):]
-	}
-	return width
-}
-
-func isTerminalLayoutSafetyWideRune(r rune) bool {
-	switch {
-	case r >= 0x1F000 && r <= 0x1FFFF:
-		return true
-	case r >= 0x2600 && r <= 0x26FF:
-		return true
-	case r >= 0x2700 && r <= 0x27BF:
-		return true
-	case r >= 0x2300 && r <= 0x23FF:
-		return true
-	case r >= 0x1F1E0 && r <= 0x1F1FF:
-		return true
-	default:
-		return false
-	}
 }
 
 type displayCellPresentation struct {
@@ -645,13 +588,13 @@ func isIndicLinker(r rune) bool {
 	}
 }
 
-type widthProfileControlState struct {
+type displayCellControlState struct {
 	sgrReplay string
 	osc8Open  string
 }
 
 func (p DisplayCellProfile) balanceControlLines(lines []string) []string {
-	state := widthProfileControlState{}
+	state := displayCellControlState{}
 	balanced := make([]string, len(lines))
 	for index, line := range lines {
 		prefix := state.replay()
@@ -661,7 +604,7 @@ func (p DisplayCellProfile) balanceControlLines(lines []string) []string {
 	return balanced
 }
 
-func (s *widthProfileControlState) observe(
+func (s *displayCellControlState) observe(
 	profile DisplayCellProfile,
 	line string,
 ) {
@@ -691,11 +634,11 @@ func (s *widthProfileControlState) observe(
 	}
 }
 
-func (s widthProfileControlState) replay() string {
+func (s displayCellControlState) replay() string {
 	return s.osc8Open + s.sgrReplay
 }
 
-func (s widthProfileControlState) close() string {
+func (s displayCellControlState) close() string {
 	var close strings.Builder
 	if s.sgrReplay != "" {
 		close.WriteString("\x1b[0m")

@@ -596,7 +596,12 @@ func (p *TeamsPanel) renderListView(dialogWidth, height int) string {
 	}
 	parts = append(parts, p.styles.DialogHelp.Render(p.truncateText(help, max(1, dialogWidth-4))))
 
-	return p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
+	return contentRenderStyleWidth(
+		p.environment.normalized().profile,
+		p.styles.DialogBorder,
+		dialogWidth,
+		strings.Join(parts, "\n"),
+	)
 }
 
 func (p *TeamsPanel) renderDetailView(dialogWidth, height int) string {
@@ -637,7 +642,12 @@ func (p *TeamsPanel) renderDetailView(dialogWidth, height int) string {
 	}
 	parts = append(parts, p.styles.DialogHelp.Render(p.truncateText(help, max(1, dialogWidth-4))))
 
-	return p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
+	return contentRenderStyleWidth(
+		p.environment.normalized().profile,
+		p.styles.DialogBorder,
+		dialogWidth,
+		strings.Join(parts, "\n"),
+	)
 }
 
 func (p *TeamsPanel) renderListItems(start, end, dialogWidth int, compact bool) []string {

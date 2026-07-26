@@ -9,7 +9,6 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // RiskLevel represents the assessed risk of a tool operation.
@@ -518,8 +517,9 @@ func (p *PermissionPrompt) renderToolDetails(maxWidth int) []string {
 		args := formatToolArgs(p.toolName, p.toolInput)
 		if args != "" {
 			argStr := fmt.Sprintf("%s(%s)", p.styles.ToolName.Render(p.toolName), args)
-			if ansi.StringWidth(argStr) > maxWidth {
-				argStr = ansi.Truncate(argStr, maxWidth, "...")
+			profile := DefaultDisplayCellProfile()
+			if profile.width(argStr) > maxWidth {
+				argStr = modalEllipsize(profile, argStr, maxWidth, 0, "...")
 			}
 			lines = append(lines, "  "+argStr)
 		} else {

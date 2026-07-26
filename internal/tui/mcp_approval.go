@@ -230,10 +230,9 @@ func (d *MCPApprovalDialog) Overlay(base string, width, height int) string {
 	boxStyle := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(d.styles.Warning.GetForeground()).
-		Padding(1, 2).
-		Width(dialogWidth)
+		Padding(1, 2)
 
-	box := boxStyle.Render(content)
+	box := contentRenderStyleWidth(profile, boxStyle, dialogWidth, content)
 
 	// The legacy approval surface intentionally obscures the base frame. The
 	// shared helper preserves that behavior while owning final box measurement

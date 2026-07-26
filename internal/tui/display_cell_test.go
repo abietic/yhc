@@ -9,9 +9,9 @@ import (
 )
 
 func TestWidthProfile(t *testing.T) {
-	profile := defaultWidthProfile()
-	if profile.id != defaultWidthProfileID {
-		t.Fatalf("profile ID = %q, want %q", profile.id, defaultWidthProfileID)
+	profile := DefaultDisplayCellProfile()
+	if profile.id == "" {
+		t.Fatal("default profile identity is empty")
 	}
 	if profile.options.EastAsianWidth || !profile.options.ControlSequences {
 		t.Fatalf("unexpected profile options: %+v", profile.options)
@@ -21,46 +21,8 @@ func TestWidthProfile(t *testing.T) {
 	}
 }
 
-func TestTerminalLayoutSafetyWidthPreservesConservativeNonTableContract(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  int
-	}{
-		{name: "plain ASCII", input: "hello", want: 5},
-		{name: "ANSI", input: "\x1b[31mA\x1b[0m", want: 1},
-		{name: "bare tag emoji", input: "🏷", want: 2},
-		{name: "tag with VS16", input: "🏷️", want: 2},
-		{name: "warning bare", input: "⚠", want: 2},
-		{name: "checkmark", input: "✅", want: 2},
-		{name: "lone regional indicator", input: "🇺", want: 2},
-		{name: "flag", input: "🇺🇸", want: 2},
-		{name: "mixed", input: "hi🏷ok", want: 6},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := terminalLayoutSafetyWidth(test.input); got != test.want {
-				t.Fatalf(
-					"terminalLayoutSafetyWidth(%q) = %d, want %d",
-					test.input,
-					got,
-					test.want,
-				)
-			}
-		})
-	}
-
-	if got := defaultWidthProfile().width("🇺"); got != 1 {
-		t.Fatalf(
-			"default table WidthProfile lone regional indicator = %d, want 1",
-			got,
-		)
-	}
-}
-
 func TestWidthProfileMatchesIndependentG9Oracle(t *testing.T) {
-	profile := defaultWidthProfile()
+	profile := DefaultDisplayCellProfile()
 	oracle := newG9EvidenceWidthProfile()
 	for name, cluster := range map[string]string{
 		"ascii":        "A",
@@ -93,7 +55,7 @@ func TestWidthProfileMatchesIndependentG9Oracle(t *testing.T) {
 }
 
 func TestWidthProfileWrapProperties(t *testing.T) {
-	profile := defaultWidthProfile()
+	profile := DefaultDisplayCellProfile()
 	cases := []string{
 		"plain ASCII text",
 		"e\u0301cole",
@@ -123,7 +85,7 @@ func TestWidthProfileWrapProperties(t *testing.T) {
 }
 
 func TestWidthProfileWordWrapUsesProfileBoundaries(t *testing.T) {
-	profile := defaultWidthProfile()
+	profile := DefaultDisplayCellProfile()
 	input := "\x1b[31malpha beta 👩🏽‍💻\x1b[0m"
 	lines := profile.wrap(input, 7, false)
 	for _, line := range lines {
@@ -140,7 +102,7 @@ func TestWidthProfileWordWrapUsesProfileBoundaries(t *testing.T) {
 }
 
 func TestWidthProfileWrapBalancesSGRAndOSC8PerLine(t *testing.T) {
-	profile := defaultWidthProfile()
+	profile := DefaultDisplayCellProfile()
 	for name, input := range map[string]string{
 		"sgr":  "\x1b[31mabcdef\x1b[0m",
 		"osc8": "\x1b]8;;https://example.com\x1b\\abcdef\x1b]8;;\x1b\\",
@@ -165,7 +127,7 @@ func TestWidthProfileWrapBalancesSGRAndOSC8PerLine(t *testing.T) {
 }
 
 func TestRenderedTableClosesCellControlsBeforeBorders(t *testing.T) {
-	profile := defaultWidthProfile()
+	profile := DefaultDisplayCellProfile()
 	for name, value := range map[string]string{
 		"sgr":  "\x1b[31mabcdef\x1b[0m",
 		"osc8": "\x1b]8;;https://example.com\x1b\\abcdef\x1b]8;;\x1b\\",
@@ -176,7 +138,12 @@ func TestRenderedTableClosesCellControlsBeforeBorders(t *testing.T) {
 				aligns:  []string{"left"},
 				rows:    [][]tableCell{{{raw: value}}},
 			}
-			rendered := renderTableWithProfile(table, 12, profile)
+			rendered := renderTableWithThemeAndProfile(
+				table,
+				12,
+				markdownThemeForName(ThemePolarNight),
+				profile,
+			)
 			if !strings.Contains(xansi.Strip(rendered), "abcd") {
 				t.Fatalf("rendered table lost wrapped content: %q", rendered)
 			}
@@ -191,7 +158,7 @@ func TestRenderedTableClosesCellControlsBeforeBorders(t *testing.T) {
 }
 
 func TestWidthProfileTruncatePreservesClustersAndControls(t *testing.T) {
-	profile := defaultWidthProfile()
+	profile := DefaultDisplayCellProfile()
 	input := "\x1b[31m👩🏽‍💻red\x1b[0m " +
 		"\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\"
 	truncated := profile.truncate(input, 2)
@@ -226,7 +193,7 @@ func FuzzWidthProfileClusterAndControlPreservation(f *testing.F) {
 		if !utf8.ValidString(input) {
 			t.Skip()
 		}
-		profile := defaultWidthProfile()
+		profile := DefaultDisplayCellProfile()
 		if !supportedWidthProfileControls(profile, input) {
 			t.Skip()
 		}
@@ -261,7 +228,7 @@ func FuzzWidthProfileClusterAndControlPreservation(f *testing.F) {
 }
 
 func supportedWidthProfileControls(
-	profile widthProfile,
+	profile DisplayCellProfile,
 	input string,
 ) bool {
 	iter := profile.options.StringGraphemes(input)
@@ -276,7 +243,7 @@ func supportedWidthProfileControls(
 	return true
 }
 
-func visibleClusterCount(profile widthProfile, input string) int {
+func visibleClusterCount(profile DisplayCellProfile, input string) int {
 	iter := profile.options.StringGraphemes(input)
 	count := 0
 	for iter.Next() {
@@ -289,11 +256,11 @@ func visibleClusterCount(profile widthProfile, input string) int {
 
 func assertWidthProfileControlStateClosed(
 	t *testing.T,
-	profile widthProfile,
+	profile DisplayCellProfile,
 	line string,
 ) {
 	t.Helper()
-	state := widthProfileControlState{}
+	state := displayCellControlState{}
 	state.observe(profile, line)
 	if state.sgrReplay != "" || state.osc8Open != "" {
 		t.Fatalf(

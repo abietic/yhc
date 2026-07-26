@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // StreamingRenderer manages the rendering of an in-progress assistant message,
@@ -153,6 +152,18 @@ func (s *StreamingRenderer) RenderCursor(styles Styles) string {
 // RenderStreamingIndicator returns the streaming status indicator line shown
 // below the message content. Displays word count, token estimate, and elapsed time.
 func (s *StreamingRenderer) RenderStreamingIndicator(styles Styles, width int) string {
+	return s.renderStreamingIndicator(
+		DefaultDisplayCellProfile(),
+		styles,
+		width,
+	)
+}
+
+func (s *StreamingRenderer) renderStreamingIndicator(
+	profile DisplayCellProfile,
+	styles Styles,
+	width int,
+) string {
 	if !s.streaming {
 		return ""
 	}
@@ -184,12 +195,7 @@ func (s *StreamingRenderer) RenderStreamingIndicator(styles Styles, width int) s
 
 	indicator := "  " + styles.Subtle.Render(strings.Join(parts, " \u00b7 ")) + warning
 
-	// Truncate to width
-	if ansi.StringWidth(indicator) > width {
-		indicator = ansi.Truncate(indicator, width, "")
-	}
-
-	return indicator
+	return profile.truncate(indicator, width)
 }
 
 // InCodeBlock returns whether the stream is currently inside an unclosed code block.
@@ -300,7 +306,9 @@ func (m *StreamingMessage) RenderLines(width int, styles Styles) []string {
 }
 
 func (m *StreamingMessage) RenderLinesWithEnvironment(width int, env RenderEnvironment) []string {
-	styles := env.normalized().styles
+	env = env.normalized()
+	styles := env.styles
+	profile := env.profile
 	if m.content == "" && m.renderer.IsStreaming() {
 		return []string{"  " + styles.Subtle.Render("...") + m.renderer.RenderCursor(styles)}
 	}
@@ -331,9 +339,7 @@ func (m *StreamingMessage) RenderLinesWithEnvironment(width int, env RenderEnvir
 	result := make([]string, 0, len(renderedLines)+2)
 
 	for i, line := range renderedLines {
-		if ansi.StringWidth(line) > contentWidth {
-			line = ansi.Truncate(line, contentWidth, "")
-		}
+		line = profile.truncate(line, contentWidth)
 		if i == 0 {
 			result = append(result, styles.AssistantPrefix.Render(assistantIdentityGlyph)+" "+line)
 		} else {
@@ -348,7 +354,7 @@ func (m *StreamingMessage) RenderLinesWithEnvironment(width int, env RenderEnvir
 	}
 
 	// Append streaming indicator line
-	if indicator := m.renderer.RenderStreamingIndicator(styles, width); indicator != "" {
+	if indicator := m.renderer.renderStreamingIndicator(profile, styles, width); indicator != "" {
 		result = append(result, indicator)
 	}
 

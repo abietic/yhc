@@ -85,7 +85,7 @@ func TestG9DNestedCompleteAndDeferredContainerProjection(t *testing.T) {
 				t.Fatalf("complete list marker count for %q != 1:\n%s", test.itemLine, completePlain)
 			}
 			for _, line := range strings.Split(complete, "\n") {
-				assertWidthProfileControlStateClosed(t, defaultWidthProfile(), line)
+				assertWidthProfileControlStateClosed(t, DefaultDisplayCellProfile(), line)
 			}
 		})
 	}
@@ -94,7 +94,7 @@ func TestG9DNestedCompleteAndDeferredContainerProjection(t *testing.T) {
 func TestG9DRendererAndProjectionCacheIdentityIncludesProfileAndCompleteness(t *testing.T) {
 	source := "| A | B |\n| --- | --- |\n| x | y |\n\nTail"
 	theme := markdownThemeForName(ThemePolarNight)
-	firstProfile := defaultWidthProfile()
+	firstProfile := DefaultDisplayCellProfile()
 	secondProfile := firstProfile
 	secondProfile.id += "-test-generation"
 
@@ -105,9 +105,9 @@ func TestG9DRendererAndProjectionCacheIdentityIncludesProfileAndCompleteness(t *
 
 	stream := &StreamingMarkdown{}
 	stream.renderWithProfile(source, 48, ThemePolarNight, firstProfile)
-	if stream.fullCacheIdentity.widthProfileID != firstProfile.id ||
+	if stream.fullCacheIdentity.displayCellProfileID != firstProfile.id ||
 		stream.fullCacheIdentity.completeness != markdownStreamingIncomplete ||
-		stream.stableCacheIdentity.widthProfileID != firstProfile.id ||
+		stream.stableCacheIdentity.displayCellProfileID != firstProfile.id ||
 		stream.stableCacheIdentity.completeness != markdownStableComplete {
 		t.Fatalf(
 			"first cache identity full=%#v stable=%#v",
@@ -117,8 +117,8 @@ func TestG9DRendererAndProjectionCacheIdentityIncludesProfileAndCompleteness(t *
 	}
 
 	stream.renderWithProfile(source, 48, ThemePolarNight, secondProfile)
-	if stream.fullCacheIdentity.widthProfileID != secondProfile.id ||
-		stream.stableCacheIdentity.widthProfileID != secondProfile.id {
+	if stream.fullCacheIdentity.displayCellProfileID != secondProfile.id ||
+		stream.stableCacheIdentity.displayCellProfileID != secondProfile.id {
 		t.Fatalf(
 			"profile change retained old projection: full=%#v stable=%#v",
 			stream.fullCacheIdentity,
@@ -153,7 +153,7 @@ func TestG9DSentinelCollisionAndFailClosedCardinality(t *testing.T) {
 	}
 
 	theme := markdownThemeForName(ThemePolarNight)
-	profile := defaultWidthProfile()
+	profile := DefaultDisplayCellProfile()
 	if _, ok := spliceTableIslands(
 		"  "+islands[0].token+"\n  "+islands[0].token,
 		islands[:1],
@@ -186,7 +186,7 @@ func TestG9DDeferredLiteralSanitizesAndBoundsPhysicalLines(t *testing.T) {
 	if !utf8.ValidString(rendered) {
 		t.Fatalf("deferred literal emitted invalid UTF-8: %q", rendered)
 	}
-	profile := defaultWidthProfile()
+	profile := DefaultDisplayCellProfile()
 	for index, line := range strings.Split(rendered, "\n") {
 		if cells := profile.width(line); cells > 24 {
 			t.Fatalf("line %d width=%d > 24: %q", index, cells, xansi.Strip(line))
@@ -269,8 +269,8 @@ func TestG9DSemanticIslandSentinelSurvivesSupportedThemesAndWidths(t *testing.T)
 					)
 				}
 				for _, line := range strings.Split(rendered, "\n") {
-					assertWidthProfileControlStateClosed(t, defaultWidthProfile(), line)
-					if cells := defaultWidthProfile().width(line); cells > width {
+					assertWidthProfileControlStateClosed(t, DefaultDisplayCellProfile(), line)
+					if cells := DefaultDisplayCellProfile().width(line); cells > width {
 						t.Fatalf(
 							"theme=%s width=%d source=%d physical line width=%d: %q",
 							theme,
@@ -302,10 +302,10 @@ func TestG9DNarrowSemanticFallbackBoundsLongLabelsAndValues(t *testing.T) {
 			}
 		}
 		for index, line := range strings.Split(rendered, "\n") {
-			if cells := defaultWidthProfile().width(line); cells > 10 {
+			if cells := DefaultDisplayCellProfile().width(line); cells > 10 {
 				t.Fatalf("line %d width=%d > 10: %q", index, cells, xansi.Strip(line))
 			}
-			assertWidthProfileControlStateClosed(t, defaultWidthProfile(), line)
+			assertWidthProfileControlStateClosed(t, DefaultDisplayCellProfile(), line)
 		}
 	}
 }

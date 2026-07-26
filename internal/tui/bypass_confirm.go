@@ -150,7 +150,12 @@ func (a *App) bypassConfirmOverlay(base string) string {
 	lines = append(lines, "")
 	lines = append(lines, help)
 
-	dialog := a.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(lines, "\n"))
+	dialog := contentRenderStyleWidth(
+		profile,
+		a.styles.DialogBorder,
+		dialogWidth,
+		strings.Join(lines, "\n"),
+	)
 	view, _ := modalCenteredOverlay(profile, base, dialog, a.width, a.height)
 	return view
 }

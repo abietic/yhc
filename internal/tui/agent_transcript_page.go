@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -362,7 +361,13 @@ func (i *agentTranscriptHistoryItem) Selectable() bool    { return true }
 func (i *agentTranscriptHistoryItem) NoSelectPrefix() int { return 0 }
 
 func (i *agentTranscriptHistoryItem) Render(ctx HistoryRenderContext) string {
-	lines := agentTranscriptMessageLines(i.message, ctx.normalized().Width, true)
+	ctx = ctx.normalized()
+	lines := agentTranscriptMessageLinesWithProfile(
+		ctx.Environment.profile,
+		i.message,
+		ctx.Width,
+		true,
+	)
 	if len(lines) == 0 {
 		return ""
 	}
@@ -371,39 +376,20 @@ func (i *agentTranscriptHistoryItem) Render(ctx HistoryRenderContext) string {
 }
 
 func (i *agentTranscriptHistoryItem) Raw(ctx HistoryRenderContext) string {
-	return strings.Join(agentTranscriptMessageLines(i.message, ctx.normalized().Width, false), "\n")
+	ctx = ctx.normalized()
+	return strings.Join(
+		agentTranscriptMessageLinesWithProfile(
+			ctx.Environment.profile,
+			i.message,
+			ctx.Width,
+			false,
+		),
+		"\n",
+	)
 }
 
 func (i *agentTranscriptHistoryItem) Height(ctx HistoryRenderContext) int {
 	return historyRenderedHeight(i.Render(ctx))
-}
-
-func agentTranscriptMessageLines(message engine.AgentTranscriptMessage, width int, includeState bool) []string {
-	label := strings.ToUpper(firstNonEmptyTUIText(message.Role, "message"))
-	if message.ToolName != "" {
-		label += " " + message.ToolName
-	}
-	if includeState && !message.Completed {
-		label += " (live)"
-	}
-	lines := []string{label}
-	if message.ReasoningContent != "" {
-		lines = appendAgentDetailWrapped(lines, width, "Thinking: "+message.ReasoningContent)
-	}
-	if message.Content != "" {
-		lines = appendAgentDetailWrapped(lines, width, message.Content)
-	}
-	for _, call := range message.ToolCalls {
-		callText := "Tool: " + firstNonEmptyTUIText(call.Name, call.ID)
-		if call.InputPreview != "" {
-			callText += " " + call.InputPreview
-		}
-		lines = appendAgentDetailWrapped(lines, width, callText)
-	}
-	if len(lines) == 1 {
-		lines = append(lines, xansi.Truncate("(empty transcript row)", width, ""))
-	}
-	return lines
 }
 
 func agentTranscriptMessageLinesWithProfile(

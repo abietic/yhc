@@ -692,7 +692,12 @@ func (p *BackgroundTasksPanel) renderListView(dialogWidth, height int) string {
 	)
 	parts = append(parts, helpText)
 
-	return p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
+	return contentRenderStyleWidth(
+		p.environment.normalized().profile,
+		p.styles.DialogBorder,
+		dialogWidth,
+		strings.Join(parts, "\n"),
+	)
 }
 
 func (p *BackgroundTasksPanel) renderOutputView(dialogWidth, height int) string {
@@ -774,7 +779,12 @@ func (p *BackgroundTasksPanel) renderOutputView(dialogWidth, height int) string 
 	helpText := p.styles.DialogHelp.Render(help)
 	parts = append(parts, helpText)
 
-	return p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
+	return contentRenderStyleWidth(
+		p.environment.normalized().profile,
+		p.styles.DialogBorder,
+		dialogWidth,
+		strings.Join(parts, "\n"),
+	)
 }
 
 func (p *BackgroundTasksPanel) renderListItems(dialogWidth int) []string {

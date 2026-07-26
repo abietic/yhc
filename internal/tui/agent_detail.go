@@ -7,7 +7,6 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -520,18 +519,6 @@ func appendAgentDetailFieldWithProfile(
 		return lines
 	}
 	return appendAgentDetailWrappedWithProfile(profile, lines, width, label+": "+value)
-}
-
-func appendAgentDetailWrapped(lines []string, width int, text string) []string {
-	for _, paragraph := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		if paragraph == "" {
-			lines = append(lines, "")
-			continue
-		}
-		wrapped := xansi.Wrap(paragraph, max(1, width), "")
-		lines = append(lines, strings.Split(wrapped, "\n")...)
-	}
-	return lines
 }
 
 func appendAgentDetailWrappedWithProfile(

@@ -1530,7 +1530,12 @@ func (a *App) renderHintBox(content string) string {
 		max(ownerWidth-4, 1),
 		2,
 	)
-	rendered := boxStyle.Width(boxWidth).Render(strings.Join(lines, "\n"))
+	rendered := contentRenderStyleWidth(
+		profile,
+		boxStyle,
+		boxWidth,
+		strings.Join(lines, "\n"),
+	)
 	return strings.Join(
 		contentProjectRows(profile, strings.Split(rendered, "\n"), ownerWidth, 0),
 		"\n",
@@ -1556,13 +1561,19 @@ func (a *App) renderWindowTooSmall() string {
 		hint,
 		"",
 	}
-	content := strings.Join(lines, "\n")
-
-	// Center the content in the available terminal space
-	return lipgloss.Place(a.width, a.height,
-		lipgloss.Center, lipgloss.Center,
-		content,
-	)
+	// Preserve Lip Gloss Place's per-line horizontal centering and block-level
+	// vertical centering while selecting cells only through the App profile.
+	profile := a.renderEnvironment.normalized().profile
+	startY := max(0, (a.height-len(lines))/2)
+	projected := make([]string, startY, startY+len(lines))
+	for _, line := range lines {
+		projected = append(
+			projected,
+			centerLineWithProfile(profile, line, a.width),
+		)
+	}
+	view, _ := modalTopProjectedFrame(profile, projected, a.height)
+	return view
 }
 
 func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
@@ -2590,8 +2601,9 @@ func (a *App) renderHeader() string {
 			dir = "~" + dir[len(home):]
 		}
 		maxW := a.layout.width / 3
-		if width := xansi.StringWidth(dir); width > maxW && maxW > 5 {
-			dir = xansi.TruncateLeft(dir, width-(maxW-3), "...")
+		profile := a.renderEnvironment.normalized().profile
+		if profile.width(dir) > maxW && maxW > 5 {
+			dir = modalTailEllipsize(profile, dir, maxW, 0, "...")
 		}
 		parts = append(parts, a.styles.Dim.Render(dir))
 	}
@@ -2617,10 +2629,12 @@ func (a *App) renderEditor() string {
 	if borderWidth < 20 {
 		borderWidth = 20
 	}
-	editor := a.styles.EditorBorder.
-		BorderForeground(a.composerBorderColor()).
-		Width(borderWidth).
-		Render(inner)
+	editor := contentRenderStyleWidth(
+		a.renderEnvironment.normalized().profile,
+		a.styles.EditorBorder.BorderForeground(a.composerBorderColor()),
+		borderWidth,
+		inner,
+	)
 
 	return editor
 }

@@ -357,12 +357,16 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 			}
 			content = append(content, art[i]+"  "+line)
 		}
-		box := lipgloss.NewStyle().
+		boxStyle := lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(a.styles.EnoBody.GetForeground()).
-			Padding(0, 1).
-			Width(innerWidth).
-			Render(strings.Join(content, "\n"))
+			Padding(0, 1)
+		box := contentRenderStyleWidth(
+			profile,
+			boxStyle,
+			innerWidth,
+			strings.Join(content, "\n"),
+		)
 		for _, line := range strings.Split(box, "\n") {
 			lines = append(lines, centerLineWithProfile(profile, line, width))
 		}
@@ -430,11 +434,6 @@ func (a *App) cwdShort() string {
 		return "."
 	}
 	return dir
-}
-
-//nolint:unused // G11.E4 removed the last caller; G11.F1 owns physical deletion.
-func truncateDisplay(value string, width int) string {
-	return truncateDisplayWithProfile(DefaultDisplayCellProfile(), value, width, 0)
 }
 
 func truncateDisplayWithProfile(

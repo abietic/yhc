@@ -93,7 +93,7 @@ func TestG9ESemanticTablePTYGeometry(t *testing.T) {
 				t.Fatalf("PTY retained literal table source:\n%s", rendered)
 			}
 			assertTableAlignment(t, rendered)
-			profile := defaultWidthProfile()
+			profile := DefaultDisplayCellProfile()
 			for index, line := range strings.Split(rendered, "\n") {
 				if cells := profile.width(line); cells > int(width) {
 					t.Fatalf(

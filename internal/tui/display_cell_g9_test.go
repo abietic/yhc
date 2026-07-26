@@ -98,7 +98,12 @@ func TestG9BIndependentWidthProfileAlignsTableGeometry(
 	if table == nil {
 		t.Fatal("current table parser did not recognize the evidence table")
 	}
-	rendered := renderTable(table, 120)
+	rendered := renderTableWithThemeAndProfile(
+		table,
+		120,
+		markdownThemeForName(ThemePolarNight),
+		DefaultDisplayCellProfile(),
+	)
 	lines := strings.Split(rendered, "\n")
 	if len(lines) < 3 {
 		t.Fatalf("rendered evidence table has %d lines:\n%s", len(lines), rendered)
@@ -296,7 +301,12 @@ func TestG9ACurrentEmptyUnevenAndStyledCellEvidence(t *testing.T) {
 			},
 		},
 	}
-	rendered := renderTable(table, 80)
+	rendered := renderTableWithThemeAndProfile(
+		table,
+		80,
+		markdownThemeForName(ThemePolarNight),
+		DefaultDisplayCellProfile(),
+	)
 	lines := strings.Split(rendered, "\n")
 	expected := profile.borderColumns(lines[0])
 	for index, line := range lines {

@@ -186,7 +186,12 @@ func (p *ModelPicker) Overlay(base string, width, height int) string {
 	)
 	parts = append(parts, helpText)
 
-	dialog := p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
+	dialog := contentRenderStyleWidth(
+		profile,
+		p.styles.DialogBorder,
+		dialogWidth,
+		strings.Join(parts, "\n"),
+	)
 	view, _ := modalCenteredOverlay(profile, base, dialog, width, height)
 	return view
 }

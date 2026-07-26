@@ -70,7 +70,7 @@ func TestG11D1RendererStableAndFullCachesBindExactEnvironment(t *testing.T) {
 		"stable": stream.stableCacheIdentity,
 		"full":   stream.fullCacheIdentity,
 	} {
-		if identity.widthProfileID != env.profile.Identity() ||
+		if identity.displayCellProfileID != env.profile.Identity() ||
 			identity.themeGen != env.themeGen ||
 			identity.geometryGen != env.geometryGen {
 			t.Fatalf("%s cache identity = %#v, want %#v", name, identity, env.identity())
@@ -111,8 +111,8 @@ func TestG11D1RendererStableAndFullCachesBindExactEnvironment(t *testing.T) {
 
 	profiled := newRenderEnvironment(env.styles, g11D1Profile(8))
 	stream.renderWithEnvironment(source, 40, profiled)
-	if stream.stableCacheIdentity.widthProfileID != profiled.profile.Identity() ||
-		stream.fullCacheIdentity.widthProfileID != profiled.profile.Identity() {
+	if stream.stableCacheIdentity.displayCellProfileID != profiled.profile.Identity() ||
+		stream.fullCacheIdentity.displayCellProfileID != profiled.profile.Identity() {
 		t.Fatalf(
 			"profile change retained old stable/full identity: stable=%#v full=%#v",
 			stream.stableCacheIdentity,
@@ -176,7 +176,7 @@ func TestG11D1AppProjectsEnvironmentAcrossViewLifecycles(t *testing.T) {
 	assertG11D1Environment(t, "themed plan dialog", app.planDialog.environment, themed)
 	app.planDialog.plan = "| A |\n| --- |\n| 🏷 |"
 	app.planDialog.renderPlanMarkdown(40, 10)
-	if app.planDialog.md.fullCacheIdentity.widthProfileID != profile.Identity() ||
+	if app.planDialog.md.fullCacheIdentity.displayCellProfileID != profile.Identity() ||
 		app.planDialog.md.fullCacheIdentity.themeGen != themed.themeGen ||
 		app.planDialog.md.fullCacheIdentity.geometryGen != themed.geometryGen {
 		t.Fatalf(
@@ -262,10 +262,10 @@ func TestG11D1DurableResetUsesAppEnvironment(t *testing.T) {
 			continue
 		}
 		foundAssistant = true
-		if assistant.streamingMd.fullCacheIdentity.widthProfileID != profile.Identity() {
+		if assistant.streamingMd.fullCacheIdentity.displayCellProfileID != profile.Identity() {
 			t.Fatalf(
 				"restored assistant profile = %q, want %q",
-				assistant.streamingMd.fullCacheIdentity.widthProfileID,
+				assistant.streamingMd.fullCacheIdentity.displayCellProfileID,
 				profile.Identity(),
 			)
 		}
@@ -292,7 +292,7 @@ func TestG11D1AppProjectsEnvironmentIntoCompatibilityStreamingMessage(t *testing
 		)
 	}
 	identity := message.streamingMd.fullCacheIdentity
-	if identity.widthProfileID != profile.Identity() ||
+	if identity.displayCellProfileID != profile.Identity() ||
 		identity.themeGen != app.renderEnvironment.themeGen ||
 		identity.geometryGen != app.renderEnvironment.geometryGen {
 		t.Fatalf(
@@ -365,7 +365,7 @@ func TestG11D1SelectedProfilePreservesMixedTableLifecycle(t *testing.T) {
 	if plain := xansi.Strip(promoted); !strings.Contains(plain, "┌") {
 		t.Fatalf("stable table was not promoted: %q", plain)
 	}
-	if stream.stableCacheIdentity.widthProfileID != env.profile.Identity() {
+	if stream.stableCacheIdentity.displayCellProfileID != env.profile.Identity() {
 		t.Fatalf("stable table profile = %#v", stream.stableCacheIdentity)
 	}
 

@@ -4,7 +4,39 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/charmbracelet/lipgloss"
 )
+
+// contentRenderStyleWidth is the single Lip Gloss fixed-width adapter.
+// DisplayCellProfile projects origin-sensitive tabs before Lip Gloss applies
+// styling, padding, and borders. The adapter remains classified until the
+// renderer accepts the App-selected profile directly.
+func contentRenderStyleWidth(
+	profile DisplayCellProfile,
+	style lipgloss.Style,
+	width int,
+	content string,
+) string {
+	if !profile.valid() {
+		profile = DefaultDisplayCellProfile()
+	}
+	return style.Width(width).Render(profile.expandTabs(content, 0))
+}
+
+func contentRenderStyleBox(
+	profile DisplayCellProfile,
+	style lipgloss.Style,
+	width, height int,
+	content string,
+) string {
+	return contentRenderStyleWidth(
+		profile,
+		style.Height(height),
+		width,
+		content,
+	)
+}
 
 // contentProjectLine is the G11.E3 projection boundary for one content row.
 // It expands origin-sensitive tabs, preserves whole extended grapheme clusters,

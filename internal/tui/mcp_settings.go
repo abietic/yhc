@@ -462,7 +462,12 @@ func (p *MCPSettingsPanel) renderServerListView(dialogWidth, height int) string 
 	)
 	parts = append(parts, helpText)
 
-	return p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
+	return contentRenderStyleWidth(
+		p.environment.normalized().profile,
+		p.styles.DialogBorder,
+		dialogWidth,
+		strings.Join(parts, "\n"),
+	)
 }
 
 func (p *MCPSettingsPanel) renderToolListView(dialogWidth, height int) string {
@@ -523,7 +528,12 @@ func (p *MCPSettingsPanel) renderToolListView(dialogWidth, height int) string {
 	)
 	parts = append(parts, helpText)
 
-	return p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
+	return contentRenderStyleWidth(
+		p.environment.normalized().profile,
+		p.styles.DialogBorder,
+		dialogWidth,
+		strings.Join(parts, "\n"),
+	)
 }
 
 func (p *MCPSettingsPanel) renderServerItems(dialogWidth int) []string {

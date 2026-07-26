@@ -40,22 +40,9 @@ type parsedTable struct {
 	rows    [][]tableCell
 }
 
-// renderTable renders a parsed markdown table with content-proportional column
-// widths, multi-line cell wrapping, and a vertical fallback for narrow terminals.
-// Mirrors MarkdownTable.tsx from the reference implementation.
-func renderTable(tbl *parsedTable, termWidth int) string {
-	return renderTableWithTheme(tbl, termWidth, markdownThemeForName(ThemePolarNight))
-}
-
-func renderTableWithTheme(tbl *parsedTable, termWidth int, theme markdownTheme) string {
-	return renderTableWithThemeAndProfile(tbl, termWidth, theme, defaultWidthProfile())
-}
-
-func renderTableWithProfile(tbl *parsedTable, termWidth int, profile widthProfile) string {
-	return renderTableWithThemeAndProfile(tbl, termWidth, markdownThemeForName(ThemePolarNight), profile)
-}
-
-func renderTableWithThemeAndProfile(tbl *parsedTable, termWidth int, theme markdownTheme, profile widthProfile) string {
+// renderTableWithThemeAndProfile renders a parsed Markdown table with the
+// caller-selected App geometry profile.
+func renderTableWithThemeAndProfile(tbl *parsedTable, termWidth int, theme markdownTheme, profile DisplayCellProfile) string {
 	numCols := len(tbl.headers)
 	if numCols == 0 {
 		return ""
@@ -146,7 +133,7 @@ func renderTableWithThemeAndProfile(tbl *parsedTable, termWidth int, theme markd
 }
 
 // renderRow renders a single table row, handling multi-line cell wrapping.
-func renderRow(cells []tableCell, colWidths []int, aligns []string, hardWrap, isHeader bool, theme markdownTheme, profile widthProfile) []string {
+func renderRow(cells []tableCell, colWidths []int, aligns []string, hardWrap, isHeader bool, theme markdownTheme, profile DisplayCellProfile) []string {
 	numCols := len(colWidths)
 	cellLines := make([][]string, numCols)
 	maxHeight := 1
@@ -216,7 +203,7 @@ func renderBorder(colWidths []int, position string) string {
 }
 
 // renderVerticalTable renders a table in key-value format for narrow terminals.
-func renderVerticalTable(tbl *parsedTable, termWidth int, theme markdownTheme, profile widthProfile) string {
+func renderVerticalTable(tbl *parsedTable, termWidth int, theme markdownTheme, profile DisplayCellProfile) string {
 	var lines []string
 	headers := make([]string, len(tbl.headers))
 	for i, h := range tbl.headers {
@@ -254,7 +241,7 @@ func renderVerticalField(
 	label string,
 	value string,
 	width int,
-	profile widthProfile,
+	profile DisplayCellProfile,
 ) []string {
 	width = maxInt(width, 1)
 	styledLabel := "\x1b[1m" + label + ":\x1b[0m"
@@ -286,7 +273,7 @@ func renderVerticalField(
 }
 
 // wrapCell wraps text to fit within width, returning lines.
-func wrapCell(text string, width int, hardWrap bool, profile widthProfile) []string {
+func wrapCell(text string, width int, hardWrap bool, profile DisplayCellProfile) []string {
 	if width <= 0 {
 		return []string{text}
 	}
@@ -299,7 +286,7 @@ func wrapCell(text string, width int, hardWrap bool, profile widthProfile) []str
 }
 
 // padAlignedCell pads text to the given width with the specified alignment.
-func padAlignedCell(text string, width int, align string, profile widthProfile) string {
+func padAlignedCell(text string, width int, align string, profile DisplayCellProfile) string {
 	textW := profile.width(text)
 	if textW >= width {
 		return text
@@ -317,12 +304,7 @@ func padAlignedCell(text string, width int, align string, profile widthProfile) 
 	}
 }
 
-// cellMinWidth returns the minimum width needed for a cell (longest word).
-func cellMinWidth(text string) int {
-	return cellMinWidthWithProfile(text, defaultWidthProfile())
-}
-
-func cellMinWidthWithProfile(text string, profile widthProfile) int {
+func cellMinWidthWithProfile(text string, profile DisplayCellProfile) int {
 	words := strings.Fields(text)
 	if len(words) == 0 {
 		return tableMinColWidth
@@ -338,7 +320,7 @@ func cellMinWidthWithProfile(text string, profile widthProfile) int {
 }
 
 // calcMaxRowLines calculates the maximum number of lines any row would need.
-func calcMaxRowLines(tbl *parsedTable, colWidths []int, hardWrap bool, theme markdownTheme, profile widthProfile) int {
+func calcMaxRowLines(tbl *parsedTable, colWidths []int, hardWrap bool, theme markdownTheme, profile DisplayCellProfile) int {
 	maxLines := 1
 	for col, h := range tbl.headers {
 		if col < len(colWidths) {
@@ -502,7 +484,7 @@ func spliceTableIslands(
 	tables []tableIsland,
 	width int,
 	theme markdownTheme,
-	profile widthProfile,
+	profile DisplayCellProfile,
 ) (string, bool) {
 	if len(tables) == 0 {
 		return rendered, true
@@ -653,7 +635,7 @@ func styleTableContainerProjection(prefix string, theme markdownTheme) string {
 func renderDeferredTableLiteral(
 	source string,
 	width int,
-	profile widthProfile,
+	profile DisplayCellProfile,
 ) string {
 	width = maxInt(width, 1)
 	lines := strings.Split(source, "\n")
@@ -679,7 +661,7 @@ func sanitizeLiteralTableLine(line string) string {
 func renderSafeMarkdownLiteral(
 	source string,
 	width int,
-	profile widthProfile,
+	profile DisplayCellProfile,
 ) string {
 	width = maxInt(width, 1)
 	lines := strings.Split(source, "\n")

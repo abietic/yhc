@@ -10,10 +10,10 @@ type RenderEnvironment struct {
 }
 
 type renderEnvironmentIdentity struct {
-	theme          ThemeName
-	themeGen       uint64
-	geometryGen    uint64
-	widthProfileID string
+	theme                ThemeName
+	themeGen             uint64
+	geometryGen          uint64
+	displayCellProfileID string
 }
 
 func newRenderEnvironment(styles Styles, profile DisplayCellProfile) RenderEnvironment {
@@ -58,10 +58,10 @@ func (e RenderEnvironment) identity() renderEnvironmentIdentity {
 		e.geometryGen = 1
 	}
 	return renderEnvironmentIdentity{
-		theme:          e.styles.theme,
-		themeGen:       e.themeGen,
-		geometryGen:    e.geometryGen,
-		widthProfileID: e.profile.Identity(),
+		theme:                e.styles.theme,
+		themeGen:             e.themeGen,
+		geometryGen:          e.geometryGen,
+		displayCellProfileID: e.profile.Identity(),
 	}
 }
 

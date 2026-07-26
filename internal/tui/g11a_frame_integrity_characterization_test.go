@@ -120,28 +120,28 @@ func g11AOracleColumns(line string, needle rune) []int {
 
 func TestG11AWidthMethodCurrentMatrix(t *testing.T) {
 	tests := []struct {
-		row, cluster                  string
-		oracle, layout, table, safety int
+		row, cluster          string
+		oracle, layout, table int
 	}{
-		{"desktop", "🖥", 1, 1, 1, 2},
-		{"gear", "⚙", 1, 1, 1, 2},
-		{"label", "🏷", 2, 1, 2, 2},
-		{"sparkle", "✦", 1, 1, 1, 2},
-		{"cjk", "中", 2, 2, 2, 2},
-		{"indic", "क्ष", 2, 1, 2, 1},
-		{"text-heart", "❤︎", 1, 1, 1, 2},
-		{"emoji-heart", "❤️", 2, 2, 2, 2},
-		{"warning", "⚠", 1, 1, 1, 2},
-		{"two-warnings", "⚠⚠", 2, 2, 2, 4},
-		{"emoji-warning", "⚠️", 2, 2, 2, 2},
-		{"zwj", "👩🏽‍💻", 2, 2, 2, 2},
-		{"flag", "🇺🇸", 2, 2, 2, 2},
-		{"lone-ri", "🇺", 1, 2, 1, 2},
-		{"nfd", "é", 1, 1, 1, 1},
-		{"ansi-gear", "\x1b[1m⚙\x1b[22m", 1, 1, 1, 2},
-		{"osc8-label", "\x1b]8;;https://example.test\x1b\\🏷\x1b]8;;\x1b\\", 2, 1, 2, 2},
+		{"desktop", "🖥", 1, 1, 1},
+		{"gear", "⚙", 1, 1, 1},
+		{"label", "🏷", 2, 1, 2},
+		{"sparkle", "✦", 1, 1, 1},
+		{"cjk", "中", 2, 2, 2},
+		{"indic", "क्ष", 2, 1, 2},
+		{"text-heart", "❤︎", 1, 1, 1},
+		{"emoji-heart", "❤️", 2, 2, 2},
+		{"warning", "⚠", 1, 1, 1},
+		{"two-warnings", "⚠⚠", 2, 2, 2},
+		{"emoji-warning", "⚠️", 2, 2, 2},
+		{"zwj", "👩🏽‍💻", 2, 2, 2},
+		{"flag", "🇺🇸", 2, 2, 2},
+		{"lone-ri", "🇺", 1, 2, 1},
+		{"nfd", "é", 1, 1, 1},
+		{"ansi-gear", "\x1b[1m⚙\x1b[22m", 1, 1, 1},
+		{"osc8-label", "\x1b]8;;https://example.test\x1b\\🏷\x1b]8;;\x1b\\", 2, 1, 2},
 	}
-	profile := defaultWidthProfile()
+	profile := DefaultDisplayCellProfile()
 	for _, test := range tests {
 		t.Run(test.row, func(t *testing.T) {
 			wantOracle := g11AOracleCells(test.cluster)
@@ -154,7 +154,6 @@ func TestG11AWidthMethodCurrentMatrix(t *testing.T) {
 			}{
 				{"layout-xansi", xansi.StringWidth(test.cluster), test.layout},
 				{"table-profile:" + profile.id, profile.width(test.cluster), test.table},
-				{"terminal-safety", terminalLayoutSafetyWidth(test.cluster), test.safety},
 			}
 			for _, method := range actual {
 				if method.got != method.want {

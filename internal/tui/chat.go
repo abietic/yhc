@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
 )
@@ -576,7 +575,7 @@ func (c *ChatView) buildPillGeometry(
 		visible:     model.visible,
 		row:         height - 1,
 		action:      model.action,
-		profileID:   environment.widthProfileID,
+		profileID:   environment.displayCellProfileID,
 		width:       width,
 		height:      height,
 		label:       model.label,
@@ -1414,11 +1413,13 @@ func (c *ChatView) Render(width, height int) string {
 	}
 	chatHeight := height
 	if len(c.items) == 0 {
-		empty := c.styles.Placeholder.
-			Width(width).
-			Height(height).
-			Align(lipgloss.Center, lipgloss.Center).
-			Render("No messages yet. Type a prompt to begin.")
+		empty := contentRenderStyleBox(
+			c.environment.normalized().profile,
+			c.styles.Placeholder.Align(lipgloss.Center, lipgloss.Center),
+			width,
+			height,
+			"No messages yet. Type a prompt to begin.",
+		)
 		return empty
 	}
 
@@ -1441,8 +1442,11 @@ func (c *ChatView) Render(width, height int) string {
 			maxW := width - 4 // "▎ " prefix + margin
 			text = truncateStickyPrompt(c.environment.profile, text, maxW)
 			barStyle, bodyStyle := userMessagePanelRunStyles(c.styles)
-			stickyLine = c.styles.UserMessageBlock.Width(width).Render(
-				barStyle.Render(userMessageBarGlyph) +
+			stickyLine = contentRenderStyleWidth(
+				c.environment.profile,
+				c.styles.UserMessageBlock,
+				width,
+				barStyle.Render(userMessageBarGlyph)+
 					bodyStyle.
 						Foreground(c.styles.Subtle.GetForeground()).
 						Faint(c.styles.Subtle.GetFaint()).
@@ -1560,13 +1564,22 @@ func userMessagePanelRunStyles(styles Styles) (bar, body lipgloss.Style) {
 }
 
 func (m *UserMessage) Render(width int, styles Styles) string {
+	return m.RenderWithEnvironment(width, defaultRenderEnvironment(styles))
+}
+
+func (m *UserMessage) RenderWithEnvironment(
+	width int,
+	env RenderEnvironment,
+) string {
+	env = env.normalized()
+	styles := env.styles
 	content := m.content
 	contentWidth := width - 4
 	if contentWidth < 10 {
 		contentWidth = 10
 	}
-	if utf8.RuneCountInString(content) > contentWidth {
-		content = wrapText(content, contentWidth)
+	if env.profile.width(content) > contentWidth {
+		content = wrapTextWithProfile(env.profile, content, contentWidth)
 	}
 	lines := strings.Split(content, "\n")
 	result := make([]string, 0, len(lines))
@@ -1576,7 +1589,7 @@ func (m *UserMessage) Render(width int, styles Styles) string {
 		result = append(result, bar+bodyStyle.Render(" "+line))
 	}
 	inner := strings.Join(result, "\n")
-	return styles.UserMessageBlock.Width(width).Render(inner)
+	return contentRenderStyleWidth(env.profile, styles.UserMessageBlock, width, inner)
 }
 
 func (m *UserMessage) Finished() bool  { return true }
@@ -1602,10 +1615,23 @@ func (m *ThinkingMessage) AppendDelta(delta string) {
 }
 
 func (m *ThinkingMessage) Render(width int, styles Styles) string {
-	return m.render(width, styles, m.expanded)
+	return m.RenderWithEnvironment(width, defaultRenderEnvironment(styles))
 }
 
-func (m *ThinkingMessage) render(width int, styles Styles, expanded bool) string {
+func (m *ThinkingMessage) RenderWithEnvironment(
+	width int,
+	env RenderEnvironment,
+) string {
+	return m.renderWithEnvironment(width, env, m.expanded)
+}
+
+func (m *ThinkingMessage) renderWithEnvironment(
+	width int,
+	env RenderEnvironment,
+	expanded bool,
+) string {
+	env = env.normalized()
+	styles := env.styles
 	if m.startedAt.IsZero() {
 		m.startedAt = time.Now()
 	}
@@ -1626,7 +1652,11 @@ func (m *ThinkingMessage) render(width int, styles Styles, expanded bool) string
 	if contentWidth < 10 {
 		contentWidth = 10
 	}
-	body := wrapText(strings.TrimSpace(m.content), contentWidth)
+	body := wrapTextWithProfile(
+		env.profile,
+		strings.TrimSpace(m.content),
+		contentWidth,
+	)
 	if body == "" {
 		return header
 	}
@@ -1648,7 +1678,8 @@ func (m *ThinkingMessage) RenderRaw(HistoryRenderContext) string {
 }
 
 func (m *ThinkingMessage) RenderExpanded(ctx HistoryRenderContext) string {
-	return m.render(ctx.Width, ctx.Styles, true)
+	ctx = ctx.normalized()
+	return m.renderWithEnvironment(ctx.Width, ctx.Environment, true)
 }
 
 func (m *ThinkingMessage) Expanded() bool { return m.expanded }
@@ -2243,13 +2274,17 @@ func truncate(s string, max int) string {
 	return string(runes[:max-3]) + "..."
 }
 
-func wrapText(s string, width int) string {
+func wrapTextWithProfile(
+	profile DisplayCellProfile,
+	s string,
+	width int,
+) string {
 	if width <= 0 {
 		return s
 	}
 	var result strings.Builder
 	for _, line := range strings.Split(s, "\n") {
-		if utf8.RuneCountInString(line) <= width {
+		if profile.width(line) <= width {
 			if result.Len() > 0 {
 				result.WriteByte('\n')
 			}
@@ -2260,7 +2295,7 @@ func wrapText(s string, width int) string {
 		currentLine := ""
 		currentLen := 0
 		for _, word := range words {
-			wordLen := utf8.RuneCountInString(word)
+			wordLen := profile.width(word)
 			if currentLine == "" {
 				currentLine = word
 				currentLen = wordLen

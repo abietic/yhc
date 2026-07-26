@@ -42,7 +42,12 @@ func TestG9CSemanticTableRunsAndSafeTerminalOutput(t *testing.T) {
 	if imageDestination != "https://img.example/x" || emailDestination != "mailto:me@example.com" {
 		t.Fatalf("semantic destinations image=%q email=%q runs=%#v", imageDestination, emailDestination, cell.runs)
 	}
-	rendered := renderTableWithTheme(table, 120, markdownThemeForName(ThemePolarNight))
+	rendered := renderTableWithThemeAndProfile(
+		table,
+		120,
+		markdownThemeForName(ThemePolarNight),
+		DefaultDisplayCellProfile(),
+	)
 	if !strings.Contains(rendered, "\x1b[") ||
 		!strings.Contains(rendered, "\x1b]8;;https://example.com\x1b\\") ||
 		!strings.Contains(rendered, "\x1b]8;;https://img.example/x\x1b\\") ||
@@ -56,7 +61,7 @@ func TestG9CSemanticTableRunsAndSafeTerminalOutput(t *testing.T) {
 		}
 	}
 	for _, line := range strings.Split(rendered, "\n") {
-		assertWidthProfileControlStateClosed(t, defaultWidthProfile(), line)
+		assertWidthProfileControlStateClosed(t, DefaultDisplayCellProfile(), line)
 	}
 }
 
@@ -69,7 +74,12 @@ func TestG9CRejectsControlBearingLinkDestination(t *testing.T) {
 	// Goldmark leaves percent encoding literal; exercise the terminal boundary
 	// directly with the decoded control-bearing destination contract.
 	table.rows[0][0].runs = []tableRun{{text: "visible", linkURL: "https://ok\x1b]8;;evil"}}
-	rendered := renderTableWithTheme(table, 80, markdownThemeForName(ThemePolarNight))
+	rendered := renderTableWithThemeAndProfile(
+		table,
+		80,
+		markdownThemeForName(ThemePolarNight),
+		DefaultDisplayCellProfile(),
+	)
 	if strings.Contains(rendered, "\x1b]8;;https://ok") {
 		t.Fatalf("unsafe OSC8 destination emitted: %q", rendered)
 	}
@@ -89,7 +99,12 @@ func TestG9CRejectsInvalidUTF8LinkDestination(t *testing.T) {
 			},
 		}},
 	}
-	rendered := renderTableWithTheme(table, 80, markdownThemeForName(ThemePolarNight))
+	rendered := renderTableWithThemeAndProfile(
+		table,
+		80,
+		markdownThemeForName(ThemePolarNight),
+		DefaultDisplayCellProfile(),
+	)
 	if strings.Contains(rendered, "\x1b]8;;") {
 		t.Fatalf("invalid UTF-8 OSC8 destination emitted: %q", rendered)
 	}
@@ -115,7 +130,12 @@ func TestG9CSanitizesDecodedAndLiteralTerminalControls(t *testing.T) {
 			}
 		}
 	}
-	rendered := renderTableWithTheme(table, 100, markdownThemeForName(ThemePolarNight))
+	rendered := renderTableWithThemeAndProfile(
+		table,
+		100,
+		markdownThemeForName(ThemePolarNight),
+		DefaultDisplayCellProfile(),
+	)
 	if strings.Contains(rendered, "\x1b[2J") ||
 		strings.Contains(rendered, "\x1b]8;;evil") ||
 		strings.ContainsRune(rendered, '\u009d') {
@@ -255,7 +275,12 @@ func TestG9CSemanticRunsSurviveNarrowVerticalFallback(t *testing.T) {
 	if table == nil {
 		t.Fatal("semantic table missing")
 	}
-	rendered := renderTableWithTheme(table, 28, markdownThemeForName(ThemePolarNight))
+	rendered := renderTableWithThemeAndProfile(
+		table,
+		28,
+		markdownThemeForName(ThemePolarNight),
+		DefaultDisplayCellProfile(),
+	)
 	plain := xansi.Strip(rendered)
 	if strings.Contains(plain, "┌") || !strings.Contains(plain, "Key:") ||
 		!strings.Contains(plain, "deliberately") || !strings.Contains(plain, "code") ||
@@ -266,6 +291,6 @@ func TestG9CSemanticRunsSurviveNarrowVerticalFallback(t *testing.T) {
 		t.Fatalf("narrow semantic fallback lost OSC8 destination: %q", rendered)
 	}
 	for _, line := range strings.Split(rendered, "\n") {
-		assertWidthProfileControlStateClosed(t, defaultWidthProfile(), line)
+		assertWidthProfileControlStateClosed(t, DefaultDisplayCellProfile(), line)
 	}
 }
