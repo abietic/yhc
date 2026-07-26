@@ -56,7 +56,16 @@ func TestTerminalCommandReportsEffectiveCapabilities(t *testing.T) {
 		t.Fatal("/terminal should be a synchronous local diagnostic")
 	}
 	raw := app.chat.RenderAllRaw(100)
-	for _, want := range []string{"Terminal Capabilities", "state=blurred", "Inline images:   kitty"} {
+	for _, want := range []string{
+		"Terminal Capabilities",
+		"state=blurred",
+		"Inline images:   kitty",
+		"Display Cell Profile",
+		"Unicode:         17.0.0",
+		"Ambiguous width: narrow",
+		"Tabs:            4-cell stops; rectangle-origin aware",
+		"Terminal/font:   not inferred",
+	} {
 		if !strings.Contains(raw, want) {
 			t.Fatalf("/terminal output missing %q:\n%s", want, raw)
 		}

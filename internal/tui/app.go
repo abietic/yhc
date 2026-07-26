@@ -98,6 +98,7 @@ type App struct {
 	mentionIndex    composerMentionIndex
 	commandRegistry *commands.Registry
 	styles          Styles
+	displayCells    DisplayCellProfile
 
 	// Components
 	textarea        textarea.Model
@@ -257,6 +258,9 @@ type Config struct {
 	Chooser        ChoiceFunc     // optional stable chooser for session content/tests
 	TerminalCaps   *terminalcap.Capabilities
 	FocusState     *terminalcap.FocusState
+	// DisplayCellProfile injects one immutable session profile. Nil or an
+	// invalid zero value selects DefaultDisplayCellProfile.
+	DisplayCellProfile *DisplayCellProfile
 }
 
 // New creates a new App with the given configuration.
@@ -272,6 +276,10 @@ func New(cfg Config) *App {
 	theme := ResolveThemeForCapabilities(cfg.Theme, caps)
 	styles := StylesForTheme(theme)
 	resolver := keybindings.NewResolver()
+	displayCells := DefaultDisplayCellProfile()
+	if cfg.DisplayCellProfile != nil && cfg.DisplayCellProfile.valid() {
+		displayCells = *cfg.DisplayCellProfile
+	}
 
 	ta := newBoundedTextarea(
 		"Ask anything...",
@@ -314,6 +322,7 @@ func New(cfg Config) *App {
 		mentionHintIdx:  -1,
 		commandRegistry: cmdReg,
 		styles:          styles,
+		displayCells:    displayCells,
 		statusLineHook:  cfg.StatusLineHook,
 		textarea:        ta,
 		chat:            NewChatView(styles),
@@ -4028,7 +4037,7 @@ func (a *App) openCommandPalette() {
 
 func (a *App) commandCapabilityContext() *commands.CommandContext {
 	extra := map[string]any{
-		"terminal_capabilities": a.terminalCaps.Summary(a.focusState.Status()),
+		"terminal_capabilities": a.terminalDiagnostics(),
 		"terminal_clipboard":    a.terminalCaps.Interactive,
 		"interactive_tui":       true,
 	}
@@ -4044,6 +4053,11 @@ func (a *App) commandCapabilityContext() *commands.CommandContext {
 		WorkingDirectories: []string{a.cwd()},
 		Extra:              extra,
 	}
+}
+
+func (a *App) terminalDiagnostics() string {
+	return a.terminalCaps.Summary(a.focusState.Status()) +
+		"\n" + a.displayCells.diagnosticSummary()
 }
 
 // openMCPSettings opens the MCP servers settings/browser panel.
