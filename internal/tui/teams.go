@@ -7,7 +7,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/tools"
@@ -26,8 +25,10 @@ const (
 // surfaces; this component only inspects canonical selectors and requests an
 // existing thread-navigation action.
 type TeamsPanel struct {
-	visible bool
-	styles  Styles
+	visible     bool
+	styles      Styles
+	environment RenderEnvironment
+	geometry    modalFrameGeometry
 
 	subView teamsSubView
 
@@ -80,11 +81,18 @@ type teamMemberItem struct {
 
 // NewTeamsPanel creates a new teams panel.
 func NewTeamsPanel(styles Styles) *TeamsPanel {
-	return &TeamsPanel{styles: styles}
+	panel := &TeamsPanel{styles: styles}
+	panel.SetRenderEnvironment(defaultRenderEnvironment(styles))
+	return panel
 }
 
 func (p *TeamsPanel) SetStyles(styles Styles) {
-	p.styles = styles
+	p.SetRenderEnvironment(p.environment.withStyles(styles))
+}
+
+func (p *TeamsPanel) SetRenderEnvironment(env RenderEnvironment) {
+	p.environment = env.normalized()
+	p.styles = p.environment.styles
 }
 
 // SetSnapshotProvider installs the canonical engine task/Agent selector.
@@ -495,14 +503,21 @@ func (p *TeamsPanel) rebuildAgentDetailLines() {
 		width = 68
 	}
 	if p.transcriptProvider != nil {
-		p.detailLines = buildAgentTranscriptPageLines(p.transcript, width)
+		p.detailLines = buildAgentTranscriptPageLinesWithProfile(p.environment.profile, p.transcript, width)
 	} else {
-		p.detailLines = buildAgentDetailLines(p.detail, agentDetailTranscript, width, time.Now())
+		p.detailLines = buildAgentDetailLinesWithProfile(
+			p.environment.profile,
+			p.detail,
+			agentDetailTranscript,
+			width,
+			time.Now(),
+		)
 	}
 }
 
 // Overlay renders the teams panel on top of the base view.
 func (p *TeamsPanel) Overlay(base string, width, height int) string {
+	p.geometry = modalFrameGeometry{}
 	if !p.visible {
 		return base
 	}
@@ -528,7 +543,15 @@ func (p *TeamsPanel) Overlay(base string, width, height int) string {
 		dialog = p.renderListView(dialogWidth, height)
 	}
 
-	return overlayCentered(base, dialog, width, height)
+	rendered, geometry := modalCenteredOverlay(
+		p.environment.profile,
+		base,
+		dialog,
+		width,
+		height,
+	)
+	p.geometry = geometry
+	return rendered
 }
 
 func (p *TeamsPanel) renderListView(dialogWidth, height int) string {
@@ -571,7 +594,7 @@ func (p *TeamsPanel) renderListView(dialogWidth, height int) string {
 	if compact {
 		help = "  Tab peek \u00b7 Enter switch \u00b7 Esc close"
 	}
-	parts = append(parts, p.styles.DialogHelp.Render(truncateTeamsText(help, max(1, dialogWidth-4))))
+	parts = append(parts, p.styles.DialogHelp.Render(p.truncateText(help, max(1, dialogWidth-4))))
 
 	return p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
 }
@@ -584,12 +607,12 @@ func (p *TeamsPanel) renderDetailView(dialogWidth, height int) string {
 	p.detailWidth = max(12, dialogWidth-6)
 	p.rebuildAgentDetailLines()
 
-	title := p.styles.DialogTitle.Render("  Read-only peek \u00b7 @" + truncateTeamsText(p.detailTitle, max(1, dialogWidth-25)))
+	title := p.styles.DialogTitle.Render("  Read-only peek \u00b7 @" + p.truncateText(p.detailTitle, max(1, dialogWidth-25)))
 	parts := []string{title}
 	if item, ok := p.selectedMonitorItem(); ok {
-		parts = append(parts, "  "+p.styles.Subtle.Render(truncateTeamsText(p.monitorMeta(item, time.Now()), max(1, dialogWidth-6))))
+		parts = append(parts, "  "+p.styles.Subtle.Render(p.truncateText(p.monitorMeta(item, time.Now()), max(1, dialogWidth-6))))
 		if activity := p.formatMemberDetail(item); activity != "" {
-			parts = append(parts, "  "+p.styles.Subtle.Render(truncateTeamsText(activity, max(1, dialogWidth-6))))
+			parts = append(parts, "  "+p.styles.Subtle.Render(p.truncateText(activity, max(1, dialogWidth-6))))
 		} else {
 			parts = append(parts, "")
 		}
@@ -601,7 +624,7 @@ func (p *TeamsPanel) renderDetailView(dialogWidth, height int) string {
 	start := min(max(0, p.detailOffset), len(p.detailLines))
 	end := min(len(p.detailLines), start+maxContentHeight)
 	for _, line := range p.detailLines[start:end] {
-		content = append(content, "  "+truncateTeamsText(line, max(1, dialogWidth-6)))
+		content = append(content, "  "+p.truncateText(line, max(1, dialogWidth-6)))
 	}
 	for len(content) < maxContentHeight {
 		content = append(content, "")
@@ -612,7 +635,7 @@ func (p *TeamsPanel) renderDetailView(dialogWidth, height int) string {
 	if dialogWidth < 64 {
 		help = "  Enter switch \u00b7 Esc monitor"
 	}
-	parts = append(parts, p.styles.DialogHelp.Render(truncateTeamsText(help, max(1, dialogWidth-4))))
+	parts = append(parts, p.styles.DialogHelp.Render(p.truncateText(help, max(1, dialogWidth-4))))
 
 	return p.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
 }
@@ -631,14 +654,14 @@ func (p *TeamsPanel) renderListItems(start, end, dialogWidth int, compact bool) 
 		}
 		meta := p.monitorMeta(item, now)
 		firstLine := fmt.Sprintf("  %s %s  %s", icon, name, meta)
-		firstLine = truncateTeamsText(firstLine, max(1, dialogWidth-4))
+		firstLine = p.truncateText(firstLine, max(1, dialogWidth-4))
 		if isCursor {
 			firstLine = p.styles.Selected.Render(firstLine)
 		}
 		lines = append(lines, firstLine)
 		if !compact {
 			detail := firstNonEmptyTUIText(p.formatMemberDetail(item), "(no current activity)")
-			lines = append(lines, "    "+p.styles.Subtle.Render(truncateTeamsText(detail, max(1, dialogWidth-8))))
+			lines = append(lines, "    "+p.styles.Subtle.Render(p.truncateText(detail, max(1, dialogWidth-8))))
 		}
 	}
 
@@ -851,12 +874,8 @@ func monitorItemPriority(item teamMemberItem) int {
 	}
 }
 
-// truncateTeamsText truncates text to maxLen with ellipsis.
-func truncateTeamsText(text string, maxLen int) string {
-	if maxLen <= 0 || xansi.StringWidth(text) <= maxLen {
-		return text
-	}
-	return xansi.Truncate(text, maxLen, "...")
+func (p *TeamsPanel) truncateText(text string, maxWidth int) string {
+	return modalEllipsize(p.environment.profile, text, maxWidth, 0, "...")
 }
 
 // teamsTickMsg is sent periodically to refresh the panel while visible.

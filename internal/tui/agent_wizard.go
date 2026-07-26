@@ -33,10 +33,12 @@ const (
 
 // AgentWizard is a multi-step modal form for creating or editing agent definitions.
 type AgentWizard struct {
-	visible bool
-	styles  Styles
-	mode    AgentWizardMode
-	step    AgentWizardStep
+	visible     bool
+	styles      Styles
+	environment RenderEnvironment
+	geometry    modalFrameGeometry
+	mode        AgentWizardMode
+	step        AgentWizardStep
 
 	// Form fields
 	nameInput        textinput.Model
@@ -81,7 +83,7 @@ func NewAgentWizard(styles Styles) *AgentWizard {
 	instrArea.SetWidth(40)
 	instrArea.SetHeight(6)
 
-	return &AgentWizard{
+	wizard := &AgentWizard{
 		styles:           styles,
 		nameInput:        nameIn,
 		descriptionInput: descIn,
@@ -89,10 +91,17 @@ func NewAgentWizard(styles Styles) *AgentWizard {
 		instructionsArea: instrArea,
 		toolsInput:       toolsIn,
 	}
+	wizard.SetRenderEnvironment(defaultRenderEnvironment(styles))
+	return wizard
 }
 
 func (w *AgentWizard) SetStyles(styles Styles) {
-	w.styles = styles
+	w.SetRenderEnvironment(w.environment.withStyles(styles))
+}
+
+func (w *AgentWizard) SetRenderEnvironment(env RenderEnvironment) {
+	w.environment = env.normalized()
+	w.styles = w.environment.styles
 }
 
 // Show opens the wizard in create mode with empty fields.
@@ -339,6 +348,7 @@ func (w *AgentWizard) buildResult() *AgentWizardResult {
 
 // Overlay renders the wizard dialog on top of the base view.
 func (w *AgentWizard) Overlay(base string, width, height int) string {
+	w.geometry = modalFrameGeometry{}
 	if !w.visible {
 		return base
 	}
@@ -395,7 +405,15 @@ func (w *AgentWizard) Overlay(base string, width, height int) string {
 	parts = append(parts, w.styles.DialogHelp.Render("  "+helpText))
 
 	dialog := w.styles.DialogBorder.Width(dialogWidth).Render(strings.Join(parts, "\n"))
-	return overlayCentered(base, dialog, width, height)
+	rendered, geometry := modalCenteredOverlay(
+		w.environment.profile,
+		base,
+		dialog,
+		width,
+		height,
+	)
+	w.geometry = geometry
+	return rendered
 }
 
 // stepLabel returns the step indicator text.
@@ -494,11 +512,15 @@ func (w *AgentWizard) renderStepReview(maxWidth int) []string {
 		tools = "(all)"
 	}
 
-	// Truncate instructions for display
-	instrDisplay := instr
-	if len(instrDisplay) > maxWidth-4 {
-		instrDisplay = instrDisplay[:maxWidth-7] + "..."
-	}
+	// Keep the review projection on the App-selected terminal grid without
+	// splitting extended grapheme clusters or control sequences.
+	instrDisplay := modalEllipsize(
+		w.environment.profile,
+		instr,
+		max(1, maxWidth-4),
+		0,
+		"...",
+	)
 
 	var lines []string
 	lines = append(lines, "  "+labelStyle.Render("Name: ")+valueStyle.Render(name))

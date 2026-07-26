@@ -4177,10 +4177,10 @@ func (a *App) propagateStyles() {
 	a.msgSelector.SetStyles(a.styles)
 	a.mcpApproval.SetRenderEnvironment(a.renderEnvironment)
 	a.modelPicker.SetStyles(a.styles)
-	a.backgroundTasks.SetStyles(a.styles)
-	a.agentWizard.SetStyles(a.styles)
+	a.backgroundTasks.SetRenderEnvironment(a.renderEnvironment)
+	a.agentWizard.SetRenderEnvironment(a.renderEnvironment)
 	a.mcpSettings.SetRenderEnvironment(a.renderEnvironment)
-	a.teamsPanel.SetStyles(a.styles)
+	a.teamsPanel.SetRenderEnvironment(a.renderEnvironment)
 	a.commandPalette.SetStyles(a.styles)
 	a.planDialog.SetRenderEnvironment(a.renderEnvironment)
 	a.questionDialog.SetRenderEnvironment(a.renderEnvironment)
@@ -4196,6 +4196,9 @@ func (a *App) projectModalRenderEnvironment() {
 	a.mcpSettings.SetRenderEnvironment(a.renderEnvironment)
 	a.planDialog.SetRenderEnvironment(a.renderEnvironment)
 	a.questionDialog.SetRenderEnvironment(a.renderEnvironment)
+	a.backgroundTasks.SetRenderEnvironment(a.renderEnvironment)
+	a.agentWizard.SetRenderEnvironment(a.renderEnvironment)
+	a.teamsPanel.SetRenderEnvironment(a.renderEnvironment)
 }
 
 // openAgentWizard opens the agent creation wizard.
@@ -4907,7 +4910,7 @@ func (a *App) buildTaskPanelLines() []string {
 		}
 	}
 	if summary := hiddenTaskPanelSummary(hidden); summary != "" {
-		lines = append(lines, a.styles.Subtle.Render(truncateTaskPanelText("  "+summary, a.layout.width)))
+		lines = append(lines, a.styles.Subtle.Render(a.truncateTaskPanelText("  "+summary, a.layout.width)))
 	}
 
 	return lines
@@ -4951,7 +4954,7 @@ func (a *App) renderTaskPanelEntry(t engine.AppStateTask) []string {
 	}
 
 	entryWidth := a.taskPanelContentWidth()
-	lines = append(lines, truncateTaskPanelText(fmt.Sprintf("    %s %s%s", icon, kindLabel, subject), entryWidth))
+	lines = append(lines, a.truncateTaskPanelText(fmt.Sprintf("    %s %s%s", icon, kindLabel, subject), entryWidth))
 
 	// Progress details
 	var details []string
@@ -4976,11 +4979,11 @@ func (a *App) renderTaskPanelEntry(t engine.AppStateTask) []string {
 	}
 
 	if len(details) > 0 {
-		detail := truncateTaskPanelText("      "+strings.Join(details, " · "), entryWidth)
+		detail := a.truncateTaskPanelText("      "+strings.Join(details, " · "), entryWidth)
 		lines = append(lines, a.styles.Subtle.Render(detail))
 	}
 	if t.Progress.Summary != "" {
-		summary := truncateTaskPanelText("      "+t.Progress.Summary, entryWidth)
+		summary := a.truncateTaskPanelText("      "+t.Progress.Summary, entryWidth)
 		lines = append(lines, a.styles.Subtle.Render(summary))
 	}
 
@@ -5195,15 +5198,8 @@ func (a *App) taskPanelContentWidth() int {
 	return width
 }
 
-func truncateTaskPanelText(s string, max int) string {
-	if max <= 0 || utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	if max <= 3 {
-		return strings.Repeat(".", max)
-	}
-	runes := []rune(s)
-	return string(runes[:max-3]) + "..."
+func (a *App) truncateTaskPanelText(text string, maxWidth int) string {
+	return modalEllipsize(a.renderEnvironment.profile, text, maxWidth, 0, "...")
 }
 
 func (a *App) handleTaskPanelKey(msg tea.KeyMsg) tea.Cmd {
@@ -5268,7 +5264,15 @@ func (a *App) renderTaskPanel() string {
 	// Re-build lines on each render to reflect live progress
 	a.taskPanelLines = a.buildTaskPanelLines()
 
-	viewHeight := a.height - 1
+	frameWidth := a.layout.overlayRect.Width
+	if frameWidth <= 0 {
+		frameWidth = a.width
+	}
+	frameHeight := a.layout.overlayRect.Height
+	if frameHeight <= 0 {
+		frameHeight = a.height
+	}
+	viewHeight := frameHeight - 1
 	if viewHeight < 1 {
 		viewHeight = 1
 	}
@@ -5303,7 +5307,13 @@ func (a *App) renderTaskPanel() string {
 		keyHint(closeKey, "close"),
 	) + pos)
 
-	return content + "\n" + status
+	frame, _ := modalTopFrame(
+		a.renderEnvironment.profile,
+		strings.Split(content+"\n"+status, "\n"),
+		frameWidth,
+		frameHeight,
+	)
+	return frame
 }
 
 func sortedTaskIDs(tasks map[string]engine.AppStateTask) []string {

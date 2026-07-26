@@ -307,14 +307,23 @@ func agentTranscriptMessageIdentity(message engine.AgentTranscriptMessage) strin
 	return strings.TrimSpace(message.ID)
 }
 
-func buildAgentTranscriptPageLines(pager agentTranscriptPager, width int) []string {
+func buildAgentTranscriptPageLinesWithProfile(
+	profile DisplayCellProfile,
+	pager agentTranscriptPager,
+	width int,
+) []string {
 	width = max(12, width)
 	lines := make([]string, 0, len(pager.messages)*3+3)
 	if pager.loading && len(pager.messages) == 0 {
 		lines = append(lines, "Loading transcript...")
 	}
 	for i, message := range pager.messages {
-		lines = append(lines, agentTranscriptMessageLines(message, width, false)...)
+		lines = append(lines, agentTranscriptMessageLinesWithProfile(
+			profile,
+			message,
+			width,
+			false,
+		)...)
 		if i < len(pager.messages)-1 {
 			lines = append(lines, "")
 		}
@@ -393,6 +402,44 @@ func agentTranscriptMessageLines(message engine.AgentTranscriptMessage, width in
 	}
 	if len(lines) == 1 {
 		lines = append(lines, xansi.Truncate("(empty transcript row)", width, ""))
+	}
+	return lines
+}
+
+func agentTranscriptMessageLinesWithProfile(
+	profile DisplayCellProfile,
+	message engine.AgentTranscriptMessage,
+	width int,
+	includeState bool,
+) []string {
+	label := strings.ToUpper(firstNonEmptyTUIText(message.Role, "message"))
+	if message.ToolName != "" {
+		label += " " + message.ToolName
+	}
+	if includeState && !message.Completed {
+		label += " (live)"
+	}
+	lines := []string{modalProjectLine(profile, label, width, 0)}
+	if message.ReasoningContent != "" {
+		lines = appendAgentDetailWrappedWithProfile(
+			profile,
+			lines,
+			width,
+			"Thinking: "+message.ReasoningContent,
+		)
+	}
+	if message.Content != "" {
+		lines = appendAgentDetailWrappedWithProfile(profile, lines, width, message.Content)
+	}
+	for _, call := range message.ToolCalls {
+		callText := "Tool: " + firstNonEmptyTUIText(call.Name, call.ID)
+		if call.InputPreview != "" {
+			callText += " " + call.InputPreview
+		}
+		lines = appendAgentDetailWrappedWithProfile(profile, lines, width, callText)
+	}
+	if len(lines) == 1 {
+		lines = append(lines, modalProjectLine(profile, "(empty transcript row)", width, 0))
 	}
 	return lines
 }

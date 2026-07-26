@@ -184,19 +184,24 @@ func (c *agentDetailControl) handleKey(agentID, status, steeringState string, wr
 	}
 }
 
-func (c *agentDetailControl) view(styles Styles, width int) string {
+func (c *agentDetailControl) viewWithProfile(
+	profile DisplayCellProfile,
+	styles Styles,
+	width int,
+) string {
 	width = max(8, width)
 	if c.active {
 		c.input.Width = max(4, width-2)
-		return xansi.Truncate(c.input.View(), width, "")
+		return modalProjectLine(profile, c.input.View(), width, 0)
 	}
 	if c.notice == "" {
 		return ""
 	}
+	notice := modalEllipsize(profile, c.notice, width, 0, "...")
 	if c.noticeError {
-		return styles.Error.Render(xansi.Truncate(c.notice, width, "..."))
+		return styles.Error.Render(notice)
 	}
-	return styles.ToolSuccess.Render(xansi.Truncate(c.notice, width, "..."))
+	return styles.ToolSuccess.Render(notice)
 }
 
 func (c *agentDetailControl) visible() bool {
@@ -212,6 +217,20 @@ func (t agentDetailTab) previous() agentDetailTab {
 }
 
 func renderAgentDetailTabs(styles Styles, selected agentDetailTab, width int) string {
+	return renderAgentDetailTabsWithProfile(
+		DefaultDisplayCellProfile(),
+		styles,
+		selected,
+		width,
+	)
+}
+
+func renderAgentDetailTabsWithProfile(
+	profile DisplayCellProfile,
+	styles Styles,
+	selected agentDetailTab,
+	width int,
+) string {
 	labels := []string{"Overview", "Activity", "Transcript", "Output", "Lineage"}
 	if width < 52 {
 		labels = []string{"Info", "Activity", "Chat", "Output", "Lineage"}
@@ -228,70 +247,88 @@ func renderAgentDetailTabs(styles Styles, selected agentDetailTab, width int) st
 		}
 	}
 	line := strings.Join(parts, " ")
-	if xansi.StringWidth(line) > width {
-		line = xansi.Truncate(line, width, "")
-	}
-	return line
+	return modalProjectLine(profile, line, width, 0)
 }
 
 func buildAgentDetailLines(detail engine.AgentDetailSnapshot, tab agentDetailTab, width int, now time.Time) []string {
+	return buildAgentDetailLinesWithProfile(
+		DefaultDisplayCellProfile(),
+		detail,
+		tab,
+		width,
+		now,
+	)
+}
+
+func buildAgentDetailLinesWithProfile(
+	profile DisplayCellProfile,
+	detail engine.AgentDetailSnapshot,
+	tab agentDetailTab,
+	width int,
+	now time.Time,
+) []string {
 	width = max(12, width)
 	switch tab {
 	case agentDetailActivity:
-		return buildAgentActivityLines(detail, width)
+		return buildAgentActivityLines(profile, detail, width)
 	case agentDetailTranscript:
-		return buildAgentTranscriptLines(detail, width)
+		return buildAgentTranscriptLines(profile, detail, width)
 	case agentDetailOutput:
-		return buildAgentOutputLines(detail, width)
+		return buildAgentOutputLines(profile, detail, width)
 	case agentDetailLineage:
-		return buildAgentLineageLines(detail, width)
+		return buildAgentLineageLines(profile, detail, width)
 	default:
-		return buildAgentOverviewLines(detail, width, now)
+		return buildAgentOverviewLines(profile, detail, width, now)
 	}
 }
 
-func buildAgentOverviewLines(detail engine.AgentDetailSnapshot, width int, now time.Time) []string {
+func buildAgentOverviewLines(
+	profile DisplayCellProfile,
+	detail engine.AgentDetailSnapshot,
+	width int,
+	now time.Time,
+) []string {
 	agent := detail.Agent
 	lines := make([]string, 0, 20)
-	lines = appendAgentDetailField(lines, width, "Status", firstNonEmptyTUIText(agent.Status, string(detail.Thread.Status)))
-	lines = appendAgentDetailField(lines, width, "Steering", detail.SteeringState)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Status", firstNonEmptyTUIText(agent.Status, string(detail.Thread.Status)))
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Steering", detail.SteeringState)
 	if detail.TotalPausedMS > 0 {
-		lines = appendAgentDetailField(lines, width, "Paused total", formatDurationShort(time.Duration(detail.TotalPausedMS)*time.Millisecond))
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Paused total", formatDurationShort(time.Duration(detail.TotalPausedMS)*time.Millisecond))
 	}
-	lines = appendAgentDetailField(lines, width, "Name", agent.Name)
-	lines = appendAgentDetailField(lines, width, "Agent", agent.AgentID)
-	lines = appendAgentDetailField(lines, width, "Type", agent.AgentType)
-	lines = appendAgentDetailField(lines, width, "Model", agent.Model)
-	lines = appendAgentDetailField(lines, width, "Permission", agent.PermissionMode)
-	lines = appendAgentDetailField(lines, width, "Isolation", agent.Isolation)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Name", agent.Name)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Agent", agent.AgentID)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Type", agent.AgentType)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Model", agent.Model)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Permission", agent.PermissionMode)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Isolation", agent.Isolation)
 	if agent.Generation > 0 {
-		lines = appendAgentDetailField(lines, width, "Generation", fmt.Sprintf("%d", agent.Generation))
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Generation", fmt.Sprintf("%d", agent.Generation))
 	}
 	if !agent.StartedAt.IsZero() {
 		end := now
 		if !agent.CompletedAt.IsZero() {
 			end = agent.CompletedAt
 		}
-		lines = appendAgentDetailField(lines, width, "Elapsed", formatDurationShort(maxDuration(0, end.Sub(agent.StartedAt))))
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Elapsed", formatDurationShort(maxDuration(0, end.Sub(agent.StartedAt))))
 	}
 	if detail.PendingMessageCount > 0 {
-		lines = appendAgentDetailField(lines, width, "Pending input", fmt.Sprintf("%d", detail.PendingMessageCount))
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Pending input", fmt.Sprintf("%d", detail.PendingMessageCount))
 	}
 	if detail.UnresolvedCount > 0 {
-		lines = appendAgentDetailField(lines, width, "Attention", fmt.Sprintf("%d unresolved request(s)", detail.UnresolvedCount))
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Attention", fmt.Sprintf("%d unresolved request(s)", detail.UnresolvedCount))
 	}
 	if detail.Thread.LastTerminal != nil {
 		terminal := string(detail.Thread.LastTerminal.Reason)
 		if detail.Thread.LastTerminal.Error != "" {
 			terminal += ": " + detail.Thread.LastTerminal.Error
 		}
-		lines = appendAgentDetailField(lines, width, "Terminal", terminal)
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Terminal", terminal)
 	} else if agent.Error != "" {
-		lines = appendAgentDetailField(lines, width, "Error", agent.Error)
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Error", agent.Error)
 	}
-	lines = appendAgentDetailField(lines, width, "Storage", detail.Storage)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Storage", detail.Storage)
 	if detail.LoadError != "" {
-		lines = appendAgentDetailField(lines, width, "Read warning", detail.LoadError)
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Read warning", detail.LoadError)
 	}
 	if len(lines) == 0 {
 		return []string{"(no overview available)"}
@@ -299,9 +336,19 @@ func buildAgentOverviewLines(detail engine.AgentDetailSnapshot, width int, now t
 	return lines
 }
 
-func agentDetailControlHelp(detail engine.AgentDetailSnapshot, mode engine.ThreadAttachmentMode, width int) string {
+func agentDetailControlHelpWithProfile(
+	profile DisplayCellProfile,
+	detail engine.AgentDetailSnapshot,
+	mode engine.ThreadAttachmentMode,
+	width int,
+) string {
 	if mode == engine.ThreadModeReplayOnly || mode == engine.ThreadModeEvictedTranscript {
-		return xansi.Truncate("  read-only replay · ←/→ view · ↑/↓ scroll · Esc back", max(8, width), "")
+		return modalProjectLine(
+			profile,
+			"  read-only replay · ←/→ view · ↑/↓ scroll · Esc back",
+			max(8, width),
+			0,
+		)
 	}
 	status := detail.Agent.Status
 	active := status == "running" || status == "waiting_input" || status == "paused"
@@ -327,27 +374,36 @@ func agentDetailControlHelp(detail engine.AgentDetailSnapshot, mode engine.Threa
 		}
 		parts = append(parts, "\u2190/\u2192", "Esc")
 	}
-	return xansi.Truncate("  "+strings.Join(parts, " \u00b7 "), max(8, width), "")
+	return modalProjectLine(
+		profile,
+		"  "+strings.Join(parts, " \u00b7 "),
+		max(8, width),
+		0,
+	)
 }
 
-func buildAgentActivityLines(detail engine.AgentDetailSnapshot, width int) []string {
+func buildAgentActivityLines(
+	profile DisplayCellProfile,
+	detail engine.AgentDetailSnapshot,
+	width int,
+) []string {
 	agent := detail.Agent
 	lines := make([]string, 0, 20)
-	lines = appendAgentDetailField(lines, width, "Task", agent.Task)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Task", agent.Task)
 	if agent.Description != "" && agent.Description != agent.Task {
-		lines = appendAgentDetailField(lines, width, "Description", agent.Description)
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Description", agent.Description)
 	}
-	lines = appendAgentDetailField(lines, width, "Summary", agent.Progress.Summary)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Summary", agent.Progress.Summary)
 	if agent.Progress.ToolUses > 0 {
-		lines = appendAgentDetailField(lines, width, "Tool uses", fmt.Sprintf("%d", agent.Progress.ToolUses))
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Tool uses", fmt.Sprintf("%d", agent.Progress.ToolUses))
 	}
 	if agent.Progress.TotalTokens > 0 {
-		lines = appendAgentDetailField(lines, width, "Tokens", fmt.Sprintf("%d", agent.Progress.TotalTokens))
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Tokens", fmt.Sprintf("%d", agent.Progress.TotalTokens))
 	}
 	if agent.Progress.DurationMS > 0 {
-		lines = appendAgentDetailField(lines, width, "Runtime", formatDurationShort(time.Duration(agent.Progress.DurationMS)*time.Millisecond))
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Runtime", formatDurationShort(time.Duration(agent.Progress.DurationMS)*time.Millisecond))
 	}
-	lines = appendAgentDetailField(lines, width, "Last tool", agent.Progress.LastToolName)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Last tool", agent.Progress.LastToolName)
 	if len(agent.Progress.RecentActivities) > 0 {
 		if len(lines) > 0 {
 			lines = append(lines, "")
@@ -358,7 +414,7 @@ func buildAgentActivityLines(detail engine.AgentDetailSnapshot, width int) []str
 			if activity.ToolName != "" && activity.Description != "" {
 				value = activity.ToolName + ": " + activity.Description
 			}
-			lines = appendAgentDetailWrapped(lines, width, "  "+value)
+			lines = appendAgentDetailWrappedWithProfile(profile, lines, width, "  "+value)
 		}
 	}
 	if len(lines) == 0 {
@@ -367,7 +423,11 @@ func buildAgentActivityLines(detail engine.AgentDetailSnapshot, width int) []str
 	return lines
 }
 
-func buildAgentTranscriptLines(detail engine.AgentDetailSnapshot, width int) []string {
+func buildAgentTranscriptLines(
+	profile DisplayCellProfile,
+	detail engine.AgentDetailSnapshot,
+	width int,
+) []string {
 	lines := make([]string, 0, len(detail.Messages)*3)
 	if detail.Thread.DroppedMessages > 0 {
 		lines = append(lines, fmt.Sprintf("[%d older live message(s) omitted]", detail.Thread.DroppedMessages), "")
@@ -382,17 +442,17 @@ func buildAgentTranscriptLines(detail engine.AgentDetailSnapshot, width int) []s
 		}
 		lines = append(lines, label)
 		if message.ReasoningContent != "" {
-			lines = appendAgentDetailWrapped(lines, width, "Thinking: "+message.ReasoningContent)
+			lines = appendAgentDetailWrappedWithProfile(profile, lines, width, "Thinking: "+message.ReasoningContent)
 		}
 		if message.Content != "" {
-			lines = appendAgentDetailWrapped(lines, width, message.Content)
+			lines = appendAgentDetailWrappedWithProfile(profile, lines, width, message.Content)
 		}
 		for _, call := range message.ToolCalls {
 			callText := "Tool: " + firstNonEmptyTUIText(call.Name, call.ID)
 			if call.InputPreview != "" {
 				callText += " " + call.InputPreview
 			}
-			lines = appendAgentDetailWrapped(lines, width, callText)
+			lines = appendAgentDetailWrappedWithProfile(profile, lines, width, callText)
 		}
 		if i < len(detail.Messages)-1 {
 			lines = append(lines, "")
@@ -404,49 +464,62 @@ func buildAgentTranscriptLines(detail engine.AgentDetailSnapshot, width int) []s
 	return lines
 }
 
-func buildAgentOutputLines(detail engine.AgentDetailSnapshot, width int) []string {
+func buildAgentOutputLines(
+	profile DisplayCellProfile,
+	detail engine.AgentDetailSnapshot,
+	width int,
+) []string {
 	lines := make([]string, 0)
 	if detail.OutputTruncated {
-		lines = appendAgentDetailWrapped(lines, width, "[showing the bounded output tail]")
+		lines = appendAgentDetailWrappedWithProfile(profile, lines, width, "[showing the bounded output tail]")
 		lines = append(lines, "")
 	}
 	if detail.Output == "" {
 		lines = append(lines, "(no output yet)")
 	} else {
-		lines = appendAgentDetailWrapped(lines, width, detail.Output)
+		lines = appendAgentDetailWrappedWithProfile(profile, lines, width, detail.Output)
 	}
 	if detail.Agent.OutputFile != "" {
 		lines = append(lines, "")
-		lines = appendAgentDetailField(lines, width, "File", detail.Agent.OutputFile)
+		lines = appendAgentDetailFieldWithProfile(profile, lines, width, "File", detail.Agent.OutputFile)
 	}
 	return lines
 }
 
-func buildAgentLineageLines(detail engine.AgentDetailSnapshot, width int) []string {
+func buildAgentLineageLines(
+	profile DisplayCellProfile,
+	detail engine.AgentDetailSnapshot,
+	width int,
+) []string {
 	agent := detail.Agent
 	lines := make([]string, 0, 16)
-	lines = appendAgentDetailField(lines, width, "Session", agent.SessionID)
-	lines = appendAgentDetailField(lines, width, "Thread", agent.ThreadID)
-	lines = appendAgentDetailField(lines, width, "Parent session", agent.ParentSessionID)
-	lines = appendAgentDetailField(lines, width, "Parent thread", agent.ParentThreadID)
-	lines = appendAgentDetailField(lines, width, "Parent Agent", agent.ParentAgentID)
-	lines = appendAgentDetailField(lines, width, "Spawn tool", agent.ParentToolUseID)
-	lines = appendAgentDetailField(lines, width, "CWD", agent.CWD)
-	lines = appendAgentDetailField(lines, width, "Worktree", agent.WorktreePath)
-	lines = appendAgentDetailField(lines, width, "Branch", agent.WorktreeBranch)
-	lines = appendAgentDetailField(lines, width, "Transcript", agent.TranscriptPath)
-	lines = appendAgentDetailField(lines, width, "Output", agent.OutputFile)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Session", agent.SessionID)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Thread", agent.ThreadID)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Parent session", agent.ParentSessionID)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Parent thread", agent.ParentThreadID)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Parent Agent", agent.ParentAgentID)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Spawn tool", agent.ParentToolUseID)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "CWD", agent.CWD)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Worktree", agent.WorktreePath)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Branch", agent.WorktreeBranch)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Transcript", agent.TranscriptPath)
+	lines = appendAgentDetailFieldWithProfile(profile, lines, width, "Output", agent.OutputFile)
 	if len(lines) == 0 {
 		return []string{"(no lineage available)"}
 	}
 	return lines
 }
 
-func appendAgentDetailField(lines []string, width int, label, value string) []string {
+func appendAgentDetailFieldWithProfile(
+	profile DisplayCellProfile,
+	lines []string,
+	width int,
+	label, value string,
+) []string {
 	if strings.TrimSpace(value) == "" {
 		return lines
 	}
-	return appendAgentDetailWrapped(lines, width, label+": "+value)
+	return appendAgentDetailWrappedWithProfile(profile, lines, width, label+": "+value)
 }
 
 func appendAgentDetailWrapped(lines []string, width int, text string) []string {
@@ -457,6 +530,22 @@ func appendAgentDetailWrapped(lines []string, width int, text string) []string {
 		}
 		wrapped := xansi.Wrap(paragraph, max(1, width), "")
 		lines = append(lines, strings.Split(wrapped, "\n")...)
+	}
+	return lines
+}
+
+func appendAgentDetailWrappedWithProfile(
+	profile DisplayCellProfile,
+	lines []string,
+	width int,
+	text string,
+) []string {
+	for _, paragraph := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if paragraph == "" {
+			lines = append(lines, "")
+			continue
+		}
+		lines = append(lines, profile.wrap(paragraph, max(1, width), false)...)
 	}
 	return lines
 }

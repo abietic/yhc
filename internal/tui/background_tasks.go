@@ -6,7 +6,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/tools"
@@ -24,8 +23,10 @@ const (
 // (running, completed, failed, stopped) with management controls.
 // Triggered by Ctrl+B. Distinct from the Ctrl+T inline AppState task panel.
 type BackgroundTasksPanel struct {
-	visible bool
-	styles  Styles
+	visible     bool
+	styles      Styles
+	environment RenderEnvironment
+	geometry    modalFrameGeometry
 
 	subView bgTaskSubView
 
@@ -79,11 +80,18 @@ type bgTaskItem struct {
 
 // NewBackgroundTasksPanel creates a new background tasks panel.
 func NewBackgroundTasksPanel(styles Styles) *BackgroundTasksPanel {
-	return &BackgroundTasksPanel{styles: styles, control: newAgentDetailControl()}
+	panel := &BackgroundTasksPanel{styles: styles, control: newAgentDetailControl()}
+	panel.SetRenderEnvironment(defaultRenderEnvironment(styles))
+	return panel
 }
 
 func (p *BackgroundTasksPanel) SetStyles(styles Styles) {
-	p.styles = styles
+	p.SetRenderEnvironment(p.environment.withStyles(styles))
+}
+
+func (p *BackgroundTasksPanel) SetRenderEnvironment(env RenderEnvironment) {
+	p.environment = env.normalized()
+	p.styles = p.environment.styles
 }
 
 // SetSnapshotProvider installs the canonical engine task/Agent selector.
@@ -553,9 +561,15 @@ func (p *BackgroundTasksPanel) rebuildAgentDetailLines() {
 		width = 68
 	}
 	if p.detailTab == agentDetailTranscript && p.transcriptProvider != nil {
-		p.outputLines = buildAgentTranscriptPageLines(p.transcript, width)
+		p.outputLines = buildAgentTranscriptPageLinesWithProfile(p.environment.profile, p.transcript, width)
 	} else {
-		p.outputLines = buildAgentDetailLines(p.detail, p.detailTab, width, time.Now())
+		p.outputLines = buildAgentDetailLinesWithProfile(
+			p.environment.profile,
+			p.detail,
+			p.detailTab,
+			width,
+			time.Now(),
+		)
 	}
 }
 
@@ -591,6 +605,7 @@ func (p *BackgroundTasksPanel) stopSelectedTask() {
 
 // Overlay renders the background tasks panel on top of the base view.
 func (p *BackgroundTasksPanel) Overlay(base string, width, height int) string {
+	p.geometry = modalFrameGeometry{}
 	if !p.visible {
 		return base
 	}
@@ -607,7 +622,15 @@ func (p *BackgroundTasksPanel) Overlay(base string, width, height int) string {
 		dialog = p.renderListView(dialogWidth, height)
 	}
 
-	return overlayCentered(base, dialog, width, height)
+	rendered, geometry := modalCenteredOverlay(
+		p.environment.profile,
+		base,
+		dialog,
+		width,
+		height,
+	)
+	p.geometry = geometry
+	return rendered
 }
 
 func (p *BackgroundTasksPanel) renderListView(dialogWidth, height int) string {
@@ -689,10 +712,15 @@ func (p *BackgroundTasksPanel) renderOutputView(dialogWidth, height int) string 
 	var parts []string
 
 	// Title
-	title := p.styles.DialogTitle.Render("  " + truncateBgTaskText(p.outputTitle, dialogWidth-8))
+	title := p.styles.DialogTitle.Render("  " + p.truncateText(p.outputTitle, dialogWidth-8))
 	parts = append(parts, title)
 	if p.detailAgent != "" {
-		parts = append(parts, renderAgentDetailTabs(p.styles, p.detailTab, dialogWidth-4))
+		parts = append(parts, renderAgentDetailTabsWithProfile(
+			p.environment.profile,
+			p.styles,
+			p.detailTab,
+			dialogWidth-4,
+		))
 	}
 	parts = append(parts, "")
 
@@ -710,7 +738,7 @@ func (p *BackgroundTasksPanel) renderOutputView(dialogWidth, height int) string 
 		}
 
 		for _, line := range p.outputLines[start:end] {
-			line = truncateBgTaskText(line, dialogWidth-6)
+			line = p.truncateText(line, dialogWidth-6)
 			parts = append(parts, "  "+line)
 		}
 
@@ -726,7 +754,7 @@ func (p *BackgroundTasksPanel) renderOutputView(dialogWidth, height int) string 
 	}
 
 	if p.detailAgent != "" {
-		if controlView := p.control.view(p.styles, dialogWidth-6); controlView != "" {
+		if controlView := p.control.viewWithProfile(p.environment.profile, p.styles, dialogWidth-6); controlView != "" {
 			parts = append(parts, "", "  "+controlView)
 		}
 	}
@@ -736,7 +764,12 @@ func (p *BackgroundTasksPanel) renderOutputView(dialogWidth, height int) string 
 	parts = append(parts, strings.Repeat("\u2500", dialogWidth-4))
 	help := "  \u2191\u2193 scroll \u00b7 Esc back to list"
 	if p.detailAgent != "" {
-		help = agentDetailControlHelp(p.detail, p.transcript.selection.Mode, dialogWidth-4)
+		help = agentDetailControlHelpWithProfile(
+			p.environment.profile,
+			p.detail,
+			p.transcript.selection.Mode,
+			dialogWidth-4,
+		)
 	}
 	helpText := p.styles.DialogHelp.Render(help)
 	parts = append(parts, helpText)
@@ -764,7 +797,7 @@ func (p *BackgroundTasksPanel) renderListItems(dialogWidth int) []string {
 		timeInfo := p.formatTimeInfo(item, now)
 
 		// First line: icon + description + time
-		firstLine := fmt.Sprintf("  %s %s", icon, truncateBgTaskText(desc, dialogWidth-12))
+		firstLine := fmt.Sprintf("  %s %s", icon, p.truncateText(desc, dialogWidth-12))
 		if timeInfo != "" {
 			firstLine += " " + p.styles.Subtle.Render(timeInfo)
 		}
@@ -778,7 +811,7 @@ func (p *BackgroundTasksPanel) renderListItems(dialogWidth int) []string {
 		// Second line: detail/preview
 		detail := p.formatDetail(item)
 		if detail != "" {
-			detailLine := "    " + p.styles.Subtle.Render(truncateBgTaskText(detail, dialogWidth-8))
+			detailLine := "    " + p.styles.Subtle.Render(p.truncateText(detail, dialogWidth-8))
 			lines = append(lines, detailLine)
 		}
 
@@ -930,12 +963,8 @@ func (p *BackgroundTasksPanel) buildItems(snapshot engine.AppStateSnapshot) []bg
 	return items
 }
 
-// truncateBgTaskText truncates text to maxLen with ellipsis.
-func truncateBgTaskText(text string, maxLen int) string {
-	if maxLen <= 0 || xansi.StringWidth(text) <= maxLen {
-		return text
-	}
-	return xansi.Truncate(text, maxLen, "...")
+func (p *BackgroundTasksPanel) truncateText(text string, maxWidth int) string {
+	return modalEllipsize(p.environment.profile, text, maxWidth, 0, "...")
 }
 
 // bgTaskTickMsg is sent periodically to refresh the panel while visible.
