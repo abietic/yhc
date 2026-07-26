@@ -119,6 +119,14 @@ func (ns *NotificationStack) Count() int {
 // Render renders the notification stack as a multi-line string.
 // Each notification is rendered with severity-appropriate styling.
 func (ns *NotificationStack) Render(styles Styles, width int) string {
+	return ns.RenderWithEnvironment(defaultRenderEnvironment(styles), width)
+}
+
+func (ns *NotificationStack) RenderWithEnvironment(
+	env RenderEnvironment,
+	width int,
+) string {
+	env = env.normalized()
 	active := ns.Active()
 	if len(active) == 0 {
 		return ""
@@ -126,15 +134,7 @@ func (ns *NotificationStack) Render(styles Styles, width int) string {
 
 	var lines []string
 	for _, n := range active {
-		icon, style := notificationStyle(styles, n.Severity)
-		msg := n.Message
-		// Truncate to fit width
-		maxMsg := width - 4 // icon + spaces + padding
-		if maxMsg > 0 && len(msg) > maxMsg {
-			msg = msg[:maxMsg-1] + "\u2026"
-		}
-		line := icon + " " + style.Render(msg)
-		lines = append(lines, line)
+		lines = append(lines, renderNotificationLine(env, n, width, ""))
 	}
 
 	return strings.Join(lines, "\n")
@@ -143,23 +143,52 @@ func (ns *NotificationStack) Render(styles Styles, width int) string {
 // RenderSingleLine renders the most recent notification as a single line
 // (for embedding in the status bar when space is limited).
 func (ns *NotificationStack) RenderSingleLine(styles Styles, width int) string {
+	return ns.RenderSingleLineWithEnvironment(defaultRenderEnvironment(styles), width)
+}
+
+func (ns *NotificationStack) RenderSingleLineWithEnvironment(
+	env RenderEnvironment,
+	width int,
+) string {
+	env = env.normalized()
 	active := ns.Active()
 	if len(active) == 0 {
 		return ""
 	}
 	// Show most recent notification
 	n := active[len(active)-1]
-	icon, style := notificationStyle(styles, n.Severity)
-	msg := n.Message
-	maxMsg := width - 4
-	if maxMsg > 0 && len(msg) > maxMsg {
-		msg = msg[:maxMsg-1] + "\u2026"
-	}
-	result := icon + " " + style.Render(msg)
+	suffix := ""
 	if len(active) > 1 {
-		result += fmt.Sprintf(" (+%d)", len(active)-1)
+		suffix = fmt.Sprintf(" (+%d)", len(active)-1)
 	}
-	return result
+	return renderNotificationLine(env, n, width, suffix)
+}
+
+func renderNotificationLine(
+	env RenderEnvironment,
+	notification Notification,
+	width int,
+	suffix string,
+) string {
+	profile := env.profile
+	icon, style := notificationStyle(env.styles, notification.Severity)
+	prefix := icon + " "
+	prefixWidth := profile.measure(prefix, 0)
+	suffixWidth := profile.measure(suffix, prefixWidth)
+	messageWidth := max(0, width-prefixWidth-suffixWidth)
+	message := contentEllipsize(
+		profile,
+		notification.Message,
+		messageWidth,
+		prefixWidth,
+		"\u2026",
+	)
+	return contentProjectLine(
+		profile,
+		prefix+style.Render(message)+suffix,
+		width,
+		0,
+	)
 }
 
 // notificationStyle returns the icon and text style for a severity level.

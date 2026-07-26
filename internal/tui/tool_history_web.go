@@ -110,7 +110,7 @@ func renderWebFetchHistory(state toolHistoryRenderState, input webHistoryInput) 
 	label, labelStatus, visualStatus := webFetchHistoryStatus(state, result)
 	details := make([]string, 0, 6)
 	if input.url != "" {
-		details = append(details, webHistoryURLLink(input.url))
+		details = append(details, webHistoryURLLink(state.profile(), input.url))
 	} else if input.parseError {
 		details = append(details, "invalid input")
 	}
@@ -148,13 +148,26 @@ func renderWebFetchHistory(state toolHistoryRenderState, input webHistoryInput) 
 		return header
 	}
 	bodyWidth := max(10, state.Context.Width-5)
-	body = boundWebHistoryPreview(body, webHistoryHeadLines, webHistoryTailLines, bodyWidth)
+	body = boundWebHistoryPreview(
+		state.profile(),
+		body,
+		webHistoryHeadLines,
+		webHistoryTailLines,
+		bodyWidth,
+	)
 	bodyStatus := ToolSuccess
 	if visualStatus == ToolError {
 		bodyStatus = ToolError
 	}
-	return truncateHistoryRenderLines(
-		header+"\n"+renderIndentedResult(state.Context.Styles, body, bodyWidth, bodyStatus),
+	return truncateHistoryRenderLinesWithProfile(
+		state.profile(),
+		header+"\n"+renderIndentedResultWithProfile(
+			state.profile(),
+			state.Context.Styles,
+			body,
+			bodyWidth,
+			bodyStatus,
+		),
 		state.Context.Width,
 	)
 }
@@ -238,7 +251,7 @@ func renderWebFetchHistoryBody(state toolHistoryRenderState, result webFetchHist
 		if redirect == "" {
 			return "Redirected to a different host; fetch the new URL explicitly."
 		}
-		return "Redirect: " + webHistoryURLLink(redirect) + "\nFetch the redirect URL explicitly."
+		return "Redirect: " + webHistoryURLLink(state.profile(), redirect) + "\nFetch the redirect URL explicitly."
 	}
 	parts := make([]string, 0, 3)
 	if result.aiError != "" {
@@ -260,7 +273,13 @@ func renderWebSearchHistory(state toolHistoryRenderState, input webHistoryInput)
 	label, labelStatus, visualStatus := webSearchHistoryStatus(state, result)
 	details := make([]string, 0, 5)
 	if input.query != "" {
-		details = append(details, strconv.Quote(truncateSingleLine(sanitizeWebHistoryText(input.query), 100)))
+		details = append(details, strconv.Quote(
+			truncateSingleLineWithProfile(
+				state.profile(),
+				sanitizeWebHistoryText(input.query),
+				100,
+			),
+		))
 	} else if input.parseError {
 		details = append(details, "invalid input")
 	}
@@ -271,10 +290,24 @@ func renderWebSearchHistory(state toolHistoryRenderState, input webHistoryInput)
 		details = append(details, formatWebHistoryDuration(result.duration))
 	}
 	if len(input.allowedDomains) > 0 {
-		details = append(details, "only "+truncateSingleLine(sanitizeWebHistoryText(strings.Join(input.allowedDomains, ", ")), 64))
+		details = append(
+			details,
+			"only "+truncateSingleLineWithProfile(
+				state.profile(),
+				sanitizeWebHistoryText(strings.Join(input.allowedDomains, ", ")),
+				64,
+			),
+		)
 	}
 	if len(input.blockedDomains) > 0 {
-		details = append(details, "blocked "+truncateSingleLine(sanitizeWebHistoryText(strings.Join(input.blockedDomains, ", ")), 64))
+		details = append(
+			details,
+			"blocked "+truncateSingleLineWithProfile(
+				state.profile(),
+				sanitizeWebHistoryText(strings.Join(input.blockedDomains, ", ")),
+				64,
+			),
+		)
 	}
 	header := renderWebHistoryHeader(state, label, labelStatus, visualStatus, details)
 	if state.compact() {
@@ -289,13 +322,26 @@ func renderWebSearchHistory(state toolHistoryRenderState, input webHistoryInput)
 		return header
 	}
 	bodyWidth := max(10, state.Context.Width-5)
-	body = boundWebHistoryPreview(body, webHistoryHeadLines, webHistoryTailLines, bodyWidth)
+	body = boundWebHistoryPreview(
+		state.profile(),
+		body,
+		webHistoryHeadLines,
+		webHistoryTailLines,
+		bodyWidth,
+	)
 	bodyStatus := ToolSuccess
 	if visualStatus == ToolError {
 		bodyStatus = ToolError
 	}
-	return truncateHistoryRenderLines(
-		header+"\n"+renderIndentedResult(state.Context.Styles, body, bodyWidth, bodyStatus),
+	return truncateHistoryRenderLinesWithProfile(
+		state.profile(),
+		header+"\n"+renderIndentedResultWithProfile(
+			state.profile(),
+			state.Context.Styles,
+			body,
+			bodyWidth,
+			bodyStatus,
+		),
 		state.Context.Width,
 	)
 }
@@ -462,16 +508,21 @@ func renderWebHistoryHeader(
 	if len(details) > 0 {
 		header += " " + styles.Subtle.Render("("+strings.Join(details, " · ")+")")
 	}
-	return ansi.Truncate(header, state.Context.Width, "…")
+	return contentEllipsize(state.profile(), header, state.Context.Width, 0, "…")
 }
 
 func renderWebHistoryExpanded(state toolHistoryRenderState, header string, visualStatus ToolStatus) string {
 	bodyWidth := max(10, state.Context.Width-5)
 	sections := make([]string, 0, 2)
 	if state.Input != "" && state.Input != "{}" {
-		sections = append(sections, renderIndentedResult(
+		sections = append(sections, renderIndentedResultWithProfile(
+			state.profile(),
 			state.Context.Styles,
-			wrapWebHistoryContent("Input:\n"+prettyPlanTaskHistoryJSONText(state.Input), bodyWidth),
+			wrapWebHistoryContent(
+				state.profile(),
+				"Input:\n"+prettyPlanTaskHistoryJSONText(state.Input),
+				bodyWidth,
+			),
 			bodyWidth,
 			ToolSuccess,
 		))
@@ -482,9 +533,10 @@ func renderWebHistoryExpanded(state toolHistoryRenderState, header string, visua
 			status = ToolError
 		}
 		result := prettyPlanTaskHistoryJSONText(sanitizeWebHistoryText(state.Output))
-		sections = append(sections, renderIndentedResult(
+		sections = append(sections, renderIndentedResultWithProfile(
+			state.profile(),
 			state.Context.Styles,
-			wrapWebHistoryContent("Result:\n"+result, bodyWidth),
+			wrapWebHistoryContent(state.profile(), "Result:\n"+result, bodyWidth),
 			bodyWidth,
 			status,
 		))
@@ -492,7 +544,11 @@ func renderWebHistoryExpanded(state toolHistoryRenderState, header string, visua
 	if len(sections) == 0 {
 		return header
 	}
-	return truncateHistoryRenderLines(header+"\n"+strings.Join(sections, "\n"), state.Context.Width)
+	return truncateHistoryRenderLinesWithProfile(
+		state.profile(),
+		header+"\n"+strings.Join(sections, "\n"),
+		state.Context.Width,
+	)
 }
 
 func renderWebHistoryTranscript(state toolHistoryRenderState) string {
@@ -506,7 +562,11 @@ func renderWebHistoryTranscript(state toolHistoryRenderState) string {
 	return ansi.Strip(strings.TrimSpace(strings.Join(parts, "\n")))
 }
 
-func boundWebHistoryPreview(content string, head, tail, width int) string {
+func boundWebHistoryPreview(
+	profile DisplayCellProfile,
+	content string,
+	head, tail, width int,
+) string {
 	content = sanitizeWebHistoryText(content)
 	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
 	limit := head + tail
@@ -519,8 +579,8 @@ func boundWebHistoryPreview(content string, head, tail, width int) string {
 	}
 	clipped := false
 	for i, line := range lines {
-		if ansi.StringWidth(line) > width {
-			lines[i] = ansi.Truncate(line, width, "…")
+		if profile.measure(line, 0) > width {
+			lines[i] = contentEllipsize(profile, line, width, 0, "…")
 			clipped = true
 		}
 	}
@@ -530,7 +590,11 @@ func boundWebHistoryPreview(content string, head, tail, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func wrapWebHistoryContent(content string, width int) string {
+func wrapWebHistoryContent(
+	profile DisplayCellProfile,
+	content string,
+	width int,
+) string {
 	lines := strings.Split(content, "\n")
 	wrapped := make([]string, 0, len(lines))
 	for _, line := range lines {
@@ -538,25 +602,25 @@ func wrapWebHistoryContent(content string, width int) string {
 			wrapped = append(wrapped, "")
 			continue
 		}
-		wrapped = append(wrapped, strings.Split(ansi.Wrap(line, width, ""), "\n")...)
+		wrapped = append(wrapped, contentWrapLines(profile, line, width, 5)...)
 	}
 	return strings.Join(wrapped, "\n")
 }
 
-func webHistoryURLLink(rawURL string) string {
-	return webHistoryHyperlink(rawURL, webHistoryURLDisplay(rawURL))
+func webHistoryURLLink(profile DisplayCellProfile, rawURL string) string {
+	return webHistoryHyperlink(rawURL, webHistoryURLDisplay(profile, rawURL))
 }
 
-func webHistoryURLDisplay(rawURL string) string {
+func webHistoryURLDisplay(profile DisplayCellProfile, rawURL string) string {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Host == "" {
-		return truncateSingleLine(sanitizeWebHistoryText(rawURL), 120)
+		return truncateSingleLineWithProfile(profile, sanitizeWebHistoryText(rawURL), 120)
 	}
 	display := parsed.Host + parsed.EscapedPath()
 	if parsed.RawQuery != "" {
 		display += "?" + parsed.RawQuery
 	}
-	return truncateSingleLine(display, 120)
+	return truncateSingleLineWithProfile(profile, display, 120)
 }
 
 func webHistoryHyperlink(rawURL, display string) string {

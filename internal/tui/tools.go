@@ -14,7 +14,6 @@ import (
 	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // renderToolHeader renders a Claude-Code-like tool invocation row.
@@ -81,18 +80,22 @@ func toolIcon(styles Styles, status ToolStatus, spinnerCount int) string {
 }
 
 func formatToolArgs(toolName, input string) string {
+	return formatToolArgsWithProfile(DefaultDisplayCellProfile(), toolName, input)
+}
+
+func formatToolArgsWithProfile(profile DisplayCellProfile, toolName, input string) string {
 	if input == "" || input == "{}" {
 		return ""
 	}
 	var params map[string]any
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
-		return truncate(input, 80)
+		return truncateSingleLineWithProfile(profile, input, 80)
 	}
 
 	switch toolName {
 	case "Bash":
 		if cmd, ok := params["command"].(string); ok {
-			return truncateBashCommand(cmd, 160)
+			return truncateBashCommandWithProfile(profile, cmd, 160)
 		}
 	case "Read":
 		if fp, ok := params["file_path"].(string); ok {
@@ -108,22 +111,22 @@ func formatToolArgs(toolName, input string) string {
 		}
 	case "Agent":
 		if desc, ok := params["description"].(string); ok {
-			return truncate(desc, 80)
+			return truncateSingleLineWithProfile(profile, desc, 80)
 		}
 		if prompt, ok := params["prompt"].(string); ok {
-			return truncate(prompt, 80)
+			return truncateSingleLineWithProfile(profile, prompt, 80)
 		}
 	case "Grep":
-		return formatSearchArgs(params, "pattern", "path")
+		return formatSearchArgsWithProfile(profile, params, "pattern", "path")
 	case "Glob":
-		return formatSearchArgs(params, "pattern", "path")
+		return formatSearchArgsWithProfile(profile, params, "pattern", "path")
 	}
 
 	// Fallback: key-value format for unknown tools
-	return formatKeyValueArgs(toolName, params)
+	return formatKeyValueArgsWithProfile(profile, toolName, params)
 }
 
-func truncateBashCommand(cmd string, max int) string {
+func truncateBashCommandWithProfile(profile DisplayCellProfile, cmd string, max int) string {
 	cmd = strings.TrimSpace(cmd)
 	lines := strings.Split(cmd, "\n")
 	if len(lines) > 2 {
@@ -132,10 +135,7 @@ func truncateBashCommand(cmd string, max int) string {
 		cmd = strings.Join(lines, " && ")
 	}
 	cmd = strings.ReplaceAll(cmd, "\t", " ")
-	if len(cmd) > max {
-		return cmd[:max-1] + "…"
-	}
-	return cmd
+	return contentEllipsize(profile, cmd, max, 0, "…")
 }
 
 func shortenPath(fp string) string {
@@ -161,10 +161,17 @@ func fileHyperlink(path, text string) string {
 	return fmt.Sprintf("\x1b]8;;file://%s\x1b\\%s\x1b]8;;\x1b\\", path, text)
 }
 
-func formatSearchArgs(params map[string]any, patternKey, pathKey string) string {
+func formatSearchArgsWithProfile(
+	profile DisplayCellProfile,
+	params map[string]any,
+	patternKey, pathKey string,
+) string {
 	var parts []string
 	if p, ok := params[patternKey].(string); ok && p != "" {
-		parts = append(parts, fmt.Sprintf("pattern: %q", truncate(p, 40)))
+		parts = append(parts, fmt.Sprintf(
+			"pattern: %q",
+			truncateSingleLineWithProfile(profile, p, 40),
+		))
 	}
 	if p, ok := params[pathKey].(string); ok && p != "" {
 		parts = append(parts, fmt.Sprintf("path: %q", shortenPath(p)))
@@ -172,7 +179,11 @@ func formatSearchArgs(params map[string]any, patternKey, pathKey string) string 
 	return strings.Join(parts, ", ")
 }
 
-func formatKeyValueArgs(toolName string, params map[string]any) string {
+func formatKeyValueArgsWithProfile(
+	profile DisplayCellProfile,
+	toolName string,
+	params map[string]any,
+) string {
 	args := orderedToolArgs(toolName, params)
 	if len(args) == 0 {
 		return ""
@@ -186,14 +197,14 @@ func formatKeyValueArgs(toolName string, params map[string]any) string {
 		rendered := "[redacted]"
 		redactConfigValue := key == "value" && mcpHistorySensitiveKey(fmt.Sprint(params["key"]))
 		if !mcpHistorySensitiveKey(key) && !redactConfigValue {
-			rendered = formatArgValue(value)
+			rendered = formatArgValueWithProfile(profile, value)
 		}
 		parts = append(parts, fmt.Sprintf("%s: %s", key, rendered))
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	return truncateSingleLine(strings.Join(parts, ", "), 120)
+	return truncateSingleLineWithProfile(profile, strings.Join(parts, ", "), 120)
 }
 
 func orderedToolArgs(toolName string, params map[string]any) []string {
@@ -225,10 +236,10 @@ func orderedToolArgs(toolName string, params map[string]any) []string {
 	return out
 }
 
-func formatArgValue(value any) string {
+func formatArgValueWithProfile(profile DisplayCellProfile, value any) string {
 	switch v := value.(type) {
 	case string:
-		return strconv.Quote(truncateSingleLine(v, 96))
+		return strconv.Quote(truncateSingleLineWithProfile(profile, v, 96))
 	case float64:
 		if v == float64(int64(v)) {
 			return fmt.Sprintf("%d", int64(v))
@@ -244,13 +255,13 @@ func formatArgValue(value any) string {
 		if err != nil {
 			return fmt.Sprint(v)
 		}
-		return truncateSingleLine(string(encoded), 96)
+		return truncateSingleLineWithProfile(profile, string(encoded), 96)
 	}
 }
 
-func truncateSingleLine(s string, max int) string {
+func truncateSingleLineWithProfile(profile DisplayCellProfile, s string, max int) string {
 	s = strings.ReplaceAll(s, "\n", "\\n")
-	return truncate(s, max)
+	return contentEllipsize(profile, s, max, 0, "…")
 }
 
 // renderToolBody renders a compact output preview with a Claude-Code-like gutter.
@@ -293,14 +304,28 @@ func expandTabsForRender(s string, tabWidth int) string {
 }
 
 func renderIndentedResult(styles Styles, content string, width int, status ToolStatus) string {
+	return renderIndentedResultWithProfile(
+		DefaultDisplayCellProfile(),
+		styles,
+		content,
+		width,
+		status,
+	)
+}
+
+func renderIndentedResultWithProfile(
+	profile DisplayCellProfile,
+	styles Styles,
+	content string,
+	width int,
+	status ToolStatus,
+) string {
 	lines := strings.Split(content, "\n")
 	out := make([]string, 0, len(lines))
 	gutter := "  " + styles.Subtle.Render("⎿") + "  "
 	indent := "     " // 5 spaces to match gutter visual width
 	for i, line := range lines {
-		if ansi.StringWidth(line) > width {
-			line = ansi.Truncate(line, width, "")
-		}
+		line = contentProjectLine(profile, line, width, 5)
 		var styledLine string
 		if status == ToolError {
 			styledLine = styles.Error.Render(line)
@@ -476,7 +501,13 @@ func highlightCode(code, filename string) string {
 
 // renderHighlightedRead renders Read tool output with syntax highlighting.
 // Returns empty string if highlighting is not applicable.
-func renderHighlightedRead(tStyles Styles, input, output string, expanded bool, width int) string {
+func renderHighlightedReadWithProfile(
+	profile DisplayCellProfile,
+	tStyles Styles,
+	input, output string,
+	expanded bool,
+	width int,
+) string {
 	// Parse file_path from input
 	var params struct {
 		FilePath string `json:"file_path"`
@@ -530,9 +561,7 @@ func renderHighlightedRead(tStyles Styles, input, output string, expanded bool, 
 			prefix = tStyles.Subtle.Render(prefixes[i])
 		}
 		fullLine := prefix + line
-		if ansi.StringWidth(fullLine) > bodyWidth {
-			fullLine = ansi.Truncate(fullLine, bodyWidth, "")
-		}
+		fullLine = contentProjectLine(profile, fullLine, bodyWidth, 5)
 		if i == 0 {
 			out = append(out, gutter+fullLine)
 		} else {

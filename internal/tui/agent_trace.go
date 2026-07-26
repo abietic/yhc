@@ -5,8 +5,6 @@ import (
 	"strings"
 	"time"
 
-	xansi "github.com/charmbracelet/x/ansi"
-
 	"github.com/abietic/yhc/engine"
 )
 
@@ -90,7 +88,12 @@ func cloneAgentToolTrace(trace agentToolTrace) agentToolTrace {
 	return trace
 }
 
-func renderAgentToolTrace(styles Styles, trace agentToolTrace, width int) string {
+func renderAgentToolTraceWithProfile(
+	profile DisplayCellProfile,
+	styles Styles,
+	trace agentToolTrace,
+	width int,
+) string {
 	width = max(12, width)
 	status := firstNonEmptyTUIText(trace.Status, "running")
 	statusParts := []string{status}
@@ -120,9 +123,9 @@ func renderAgentToolTrace(styles Styles, trace agentToolTrace, width int) string
 		statusText = styles.Subtle.Render(statusText)
 	}
 
-	lines := []string{boundedAgentTraceLine("  \u23bf  ", statusText, width)}
+	lines := []string{boundedAgentTraceLineWithProfile(profile, "  \u23bf  ", statusText, width)}
 	if strings.TrimSpace(trace.Summary) != "" {
-		lines = append(lines, boundedAgentTraceLine("     ", styles.Subtle.Render(trace.Summary), width))
+		lines = append(lines, boundedAgentTraceLineWithProfile(profile, "     ", styles.Subtle.Render(trace.Summary), width))
 	}
 	for _, activity := range trace.RecentActivities {
 		value := firstNonEmptyTUIText(activity.Description, activity.ToolName)
@@ -130,27 +133,31 @@ func renderAgentToolTrace(styles Styles, trace agentToolTrace, width int) string
 			value = activity.ToolName + ": " + activity.Description
 		}
 		if value != "" {
-			lines = append(lines, boundedAgentTraceLine("     ", styles.Subtle.Render(value), width))
+			lines = append(lines, boundedAgentTraceLineWithProfile(profile, "     ", styles.Subtle.Render(value), width))
 		}
 	}
 	if len(trace.RecentActivities) == 0 && strings.TrimSpace(trace.LastToolName) != "" {
-		lines = append(lines, boundedAgentTraceLine("     ", styles.Subtle.Render("Using "+trace.LastToolName), width))
+		lines = append(lines, boundedAgentTraceLineWithProfile(profile, "     ", styles.Subtle.Render("Using "+trace.LastToolName), width))
 	}
 	if trace.UnresolvedCount > 0 {
 		label := "request needs attention"
 		if trace.UnresolvedCount != 1 {
 			label = "requests need attention"
 		}
-		lines = append(lines, boundedAgentTraceLine("     ", styles.ToolError.Render(fmt.Sprintf("! %d %s", trace.UnresolvedCount, label)), width))
+		lines = append(lines, boundedAgentTraceLineWithProfile(profile, "     ", styles.ToolError.Render(fmt.Sprintf("! %d %s", trace.UnresolvedCount, label)), width))
 	}
 	if strings.TrimSpace(trace.Error) != "" {
-		lines = append(lines, boundedAgentTraceLine("     ", styles.ToolError.Render(trace.Error), width))
+		lines = append(lines, boundedAgentTraceLineWithProfile(profile, "     ", styles.ToolError.Render(trace.Error), width))
 	}
 	link := styles.ToolName.Underline(true).Render("\u2197 Open Agent details")
-	lines = append(lines, boundedAgentTraceLine("     ", link, width))
+	lines = append(lines, boundedAgentTraceLineWithProfile(profile, "     ", link, width))
 	return strings.Join(lines, "\n")
 }
 
-func boundedAgentTraceLine(prefix, content string, width int) string {
-	return xansi.Truncate(prefix+content, width, "")
+func boundedAgentTraceLineWithProfile(
+	profile DisplayCellProfile,
+	prefix, content string,
+	width int,
+) string {
+	return contentProjectLine(profile, prefix+content, width, 0)
 }

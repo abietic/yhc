@@ -4751,10 +4751,14 @@ func (a *App) renderExpandView() string {
 	highlighted := make([]string, viewHeight)
 	for i, line := range visible {
 		if a.expandSearch.Visible() && a.expandSearch.Query() != "" {
-			highlighted[i] = a.expandSearch.HighlightLine(line, start+i)
-		} else {
-			highlighted[i] = line
+			line = a.expandSearch.HighlightLine(line, start+i)
 		}
+		highlighted[i] = contentProjectLine(
+			a.renderEnvironment.profile,
+			line,
+			a.width,
+			0,
+		)
 	}
 
 	content := strings.Join(highlighted, "\n")
@@ -4781,7 +4785,12 @@ func (a *App) renderExpandView() string {
 	if a.expandSearch.Visible() {
 		statusHint = "  ↑/↓ scroll • PgUp/PgDn page • Esc close search"
 	}
-	status := a.styles.Subtle.Render(statusHint + pos)
+	status := contentProjectLine(
+		a.renderEnvironment.profile,
+		a.styles.Subtle.Render(statusHint+pos),
+		a.width,
+		0,
+	)
 
 	// Compose: search bar (if visible) + content + status bar
 	var parts []string
@@ -5380,7 +5389,10 @@ func (a *App) showNotification(msg string, severity NotificationSeverity) {
 // activeToast returns the current toast message if still within duration, else "".
 // Reads from the notification stack for compatibility.
 func (a *App) activeToast() string {
-	if ns := a.notifications.RenderSingleLine(a.styles, a.width-10); ns != "" {
+	if ns := a.notifications.RenderSingleLineWithEnvironment(
+		a.renderEnvironment,
+		a.width-10,
+	); ns != "" {
 		return ns
 	}
 	// Legacy fallback

@@ -64,7 +64,13 @@ func (bashToolHistoryRenderer) Render(state toolHistoryRenderState) string {
 	if bashHistoryFailed(state, result) {
 		bodyStatus = ToolError
 	}
-	body = renderIndentedResult(state.Context.Styles, body, max(10, state.Context.Width-5), bodyStatus)
+	body = renderIndentedResultWithProfile(
+		state.profile(),
+		state.Context.Styles,
+		body,
+		max(10, state.Context.Width-5),
+		bodyStatus,
+	)
 	return header + "\n" + body
 }
 
@@ -172,12 +178,20 @@ func renderBashHistoryHeader(state toolHistoryRenderState, input bashHistoryInpu
 	if state.Name == "Bash" {
 		description := firstNonEmpty(input.Description, input.Command)
 		if description != "" {
-			detail = append(detail, truncateBashCommand(description, 160))
+			detail = append(
+				detail,
+				truncateBashCommandWithProfile(state.profile(), description, 160),
+			)
 		} else if input.parseError {
-			detail = append(detail, truncateSingleLine(state.Input, 80))
+			detail = append(detail, truncateSingleLineWithProfile(state.profile(), state.Input, 80))
 		}
 	} else if input.Filter != "" {
-		detail = append(detail, "filter "+strconv.Quote(truncateSingleLine(input.Filter, 48)))
+		detail = append(
+			detail,
+			"filter "+strconv.Quote(
+				truncateSingleLineWithProfile(state.profile(), input.Filter, 48),
+			),
+		)
 	}
 
 	header := icon + " " + toolNameStyled(styles, displayName)
@@ -197,7 +211,7 @@ func renderBashHistoryHeader(state toolHistoryRenderState, input bashHistoryInpu
 	if len(detail) > 0 {
 		header += " " + styles.Subtle.Render("("+strings.Join(detail, " · ")+")")
 	}
-	return ansi.Truncate(header, state.Context.Width, "…")
+	return contentEllipsize(state.profile(), header, state.Context.Width, 0, "…")
 }
 
 func bashHistoryStatusLabel(state toolHistoryRenderState, result bashHistoryResult) (string, ToolStatus) {

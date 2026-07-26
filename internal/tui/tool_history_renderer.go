@@ -30,6 +30,10 @@ func (s toolHistoryRenderState) normalized() toolHistoryRenderState {
 	return s
 }
 
+func (s toolHistoryRenderState) profile() DisplayCellProfile {
+	return s.Context.displayCellProfile()
+}
+
 func (s toolHistoryRenderState) fullOutput() bool {
 	return s.Expanded || s.Context.Mode == HistoryRenderExpanded ||
 		s.Context.Mode == HistoryRenderRaw || s.Context.Mode == HistoryRenderTranscript
@@ -65,13 +69,20 @@ func (genericToolHistoryRenderer) Render(state toolHistoryRenderState) string {
 		return header
 	}
 	bodyWidth := max(10, state.Context.Width-5)
-	body := genericHistoryPreview(content, bodyWidth)
+	body := genericHistoryPreview(state.profile(), content, bodyWidth)
 	bodyStatus := state.Status
 	if state.DisplayStatus == ToolError {
 		bodyStatus = ToolError
 	}
-	return truncateHistoryRenderLines(
-		header+"\n"+renderIndentedResult(state.Context.Styles, body, bodyWidth, bodyStatus),
+	return truncateHistoryRenderLinesWithProfile(
+		state.profile(),
+		header+"\n"+renderIndentedResultWithProfile(
+			state.profile(),
+			state.Context.Styles,
+			body,
+			bodyWidth,
+			bodyStatus,
+		),
 		state.Context.Width,
 	)
 }
@@ -94,10 +105,10 @@ func renderGenericHistoryHeader(state toolHistoryRenderState) string {
 		labelStyle = styles.ToolError
 	}
 	header += " " + labelStyle.Render(label)
-	if args := formatToolArgs(state.Name, state.Input); args != "" {
+	if args := formatToolArgsWithProfile(state.profile(), state.Name, state.Input); args != "" {
 		header += " " + styles.Subtle.Render("("+args+")")
 	}
-	return ansi.Truncate(header, state.Context.Width, "…")
+	return contentEllipsize(state.profile(), header, state.Context.Width, 0, "…")
 }
 
 func renderGenericHistoryExpanded(state toolHistoryRenderState, header string) string {
@@ -105,9 +116,10 @@ func renderGenericHistoryExpanded(state toolHistoryRenderState, header string) s
 	sections := make([]string, 0, 2)
 	if state.Input != "" && state.Input != "{}" {
 		input := sanitizeGenericHistoryText(prettyPlanTaskHistoryJSONText(state.Input))
-		sections = append(sections, renderIndentedResult(
+		sections = append(sections, renderIndentedResultWithProfile(
+			state.profile(),
 			state.Context.Styles,
-			wrapGenericHistoryContent("Input:\n"+input, bodyWidth),
+			wrapGenericHistoryContent(state.profile(), "Input:\n"+input, bodyWidth),
 			bodyWidth,
 			ToolSuccess,
 		))
@@ -117,14 +129,20 @@ func renderGenericHistoryExpanded(state toolHistoryRenderState, header string) s
 		if state.DisplayStatus == ToolError {
 			status = ToolError
 		}
-		sections = append(sections, renderIndentedResult(
+		sections = append(sections, renderIndentedResultWithProfile(
+			state.profile(),
 			state.Context.Styles,
-			wrapGenericHistoryContent("Result:\n"+sanitizeGenericHistoryText(state.Output), bodyWidth),
+			wrapGenericHistoryContent(
+				state.profile(),
+				"Result:\n"+sanitizeGenericHistoryText(state.Output),
+				bodyWidth,
+			),
 			bodyWidth,
 			status,
 		))
 	} else if state.DisplayStatus != ToolRunning && state.DisplayStatus != ToolPending {
-		sections = append(sections, renderIndentedResult(
+		sections = append(sections, renderIndentedResultWithProfile(
+			state.profile(),
 			state.Context.Styles,
 			"Result: (no content)",
 			bodyWidth,
@@ -134,7 +152,11 @@ func renderGenericHistoryExpanded(state toolHistoryRenderState, header string) s
 	if len(sections) == 0 {
 		return header
 	}
-	return truncateHistoryRenderLines(header+"\n"+strings.Join(sections, "\n"), state.Context.Width)
+	return truncateHistoryRenderLinesWithProfile(
+		state.profile(),
+		header+"\n"+strings.Join(sections, "\n"),
+		state.Context.Width,
+	)
 }
 
 func renderGenericHistoryTranscript(state toolHistoryRenderState) string {
@@ -150,7 +172,11 @@ func renderGenericHistoryTranscript(state toolHistoryRenderState) string {
 	return strings.TrimSpace(strings.Join(parts, "\n"))
 }
 
-func genericHistoryPreview(content string, width int) string {
+func genericHistoryPreview(
+	profile DisplayCellProfile,
+	content string,
+	width int,
+) string {
 	content = sanitizeGenericHistoryText(content)
 	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
 	limit := genericHistoryHeadLines + genericHistoryTailLines
@@ -164,8 +190,8 @@ func genericHistoryPreview(content string, width int) string {
 	lineWidth := min(width, genericHistoryMaxLineColumns)
 	clipped := false
 	for index, line := range lines {
-		if ansi.StringWidth(line) > lineWidth {
-			lines[index] = ansi.Truncate(line, lineWidth, "…")
+		if profile.measure(line, 0) > lineWidth {
+			lines[index] = contentEllipsize(profile, line, lineWidth, 0, "…")
 			clipped = true
 		}
 	}
@@ -175,7 +201,11 @@ func genericHistoryPreview(content string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func wrapGenericHistoryContent(content string, width int) string {
+func wrapGenericHistoryContent(
+	profile DisplayCellProfile,
+	content string,
+	width int,
+) string {
 	lines := strings.Split(content, "\n")
 	wrapped := make([]string, 0, len(lines))
 	for _, line := range lines {
@@ -183,7 +213,7 @@ func wrapGenericHistoryContent(content string, width int) string {
 			wrapped = append(wrapped, "")
 			continue
 		}
-		wrapped = append(wrapped, strings.Split(ansi.Wrap(line, width, ""), "\n")...)
+		wrapped = append(wrapped, contentWrapLines(profile, line, width, 5)...)
 	}
 	return strings.Join(wrapped, "\n")
 }

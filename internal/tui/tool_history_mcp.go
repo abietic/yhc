@@ -41,7 +41,7 @@ type mcpHistoryOutput struct {
 func (mcpToolHistoryRenderer) Render(state toolHistoryRenderState) string {
 	state = state.normalized()
 	invocation := parseMCPHistoryInvocation(state.Name, state.Input)
-	result := parseMCPHistoryOutput(state.Output)
+	result := parseMCPHistoryOutput(state.profile(), state.Output)
 	if state.Context.Mode == HistoryRenderRaw || state.Context.Mode == HistoryRenderTranscript {
 		return renderMCPHistoryTranscript(state, invocation, result)
 	}
@@ -96,7 +96,7 @@ func (mcpToolHistoryRenderer) Render(state toolHistoryRenderState) string {
 			content = "Result:\n" + content
 		} else {
 			content = collapseMCPHistoryOutput(content)
-			content = boundMCPHistoryPreviewWidth(content, bodyWidth)
+			content = boundMCPHistoryPreviewWidth(state.profile(), content, bodyWidth)
 		}
 		sections = append(sections, renderMCPHistorySection(
 			state,
@@ -109,7 +109,11 @@ func (mcpToolHistoryRenderer) Render(state toolHistoryRenderState) string {
 	if len(sections) == 0 {
 		return header
 	}
-	return truncateHistoryRenderLines(header+"\n"+strings.Join(sections, "\n"), state.Context.Width)
+	return truncateHistoryRenderLinesWithProfile(
+		state.profile(),
+		header+"\n"+strings.Join(sections, "\n"),
+		state.Context.Width,
+	)
 }
 
 func isMCPHistoryToolName(name string) bool {
@@ -215,13 +219,13 @@ func renderMCPHistoryHeader(
 	if identity := mcpHistoryInvocationLabel(state.Name, invocation); identity != "" {
 		details = append(details, identity)
 	}
-	if args := compactMCPHistoryArguments(invocation); args != "" {
+	if args := compactMCPHistoryArguments(state.profile(), invocation); args != "" {
 		details = append(details, args)
 	}
 	if len(details) > 0 {
 		header += " " + styles.Subtle.Render("("+strings.Join(details, " · ")+")")
 	}
-	return ansi.Truncate(header, state.Context.Width, "…")
+	return contentEllipsize(state.profile(), header, state.Context.Width, 0, "…")
 }
 
 func mcpHistoryStatusLabel(state toolHistoryRenderState, result mcpHistoryOutput) (string, ToolStatus) {
@@ -255,16 +259,23 @@ func mcpHistoryInvocationLabel(name string, invocation mcpHistoryInvocation) str
 	}
 }
 
-func compactMCPHistoryArguments(invocation mcpHistoryInvocation) string {
+func compactMCPHistoryArguments(
+	profile DisplayCellProfile,
+	invocation mcpHistoryInvocation,
+) string {
 	if invocation.parseError {
-		return truncateSingleLine(invocation.rawInput, 80)
+		return truncateSingleLineWithProfile(profile, invocation.rawInput, 80)
 	}
 	if !invocation.hasArguments {
 		return ""
 	}
 	params, ok := invocation.arguments.(map[string]any)
 	if !ok {
-		return truncateSingleLine(prettyMCPHistoryCompactJSON(invocation.arguments), 120)
+		return truncateSingleLineWithProfile(
+			profile,
+			prettyMCPHistoryCompactJSON(invocation.arguments),
+			120,
+		)
 	}
 	keys := make([]string, 0, len(params))
 	for key := range params {
@@ -275,7 +286,11 @@ func compactMCPHistoryArguments(invocation mcpHistoryInvocation) string {
 	for _, key := range keys[:min(len(keys), mcpHistoryMaxHeaderArgs)] {
 		value := "[redacted]"
 		if !mcpHistorySensitiveKey(key) {
-			value = truncateSingleLine(prettyMCPHistoryCompactJSON(params[key]), mcpHistoryMaxHeaderValueBytes)
+			value = truncateSingleLineWithProfile(
+				profile,
+				prettyMCPHistoryCompactJSON(params[key]),
+				mcpHistoryMaxHeaderValueBytes,
+			)
 		}
 		parts = append(parts, key+": "+value)
 	}
@@ -299,7 +314,10 @@ func mcpHistorySensitiveKey(key string) bool {
 	return false
 }
 
-func parseMCPHistoryOutput(output string) mcpHistoryOutput {
+func parseMCPHistoryOutput(
+	profile DisplayCellProfile,
+	output string,
+) mcpHistoryOutput {
 	trimmed := strings.TrimSpace(output)
 	if trimmed == "" {
 		return mcpHistoryOutput{noContent: true}
@@ -317,7 +335,7 @@ func parseMCPHistoryOutput(output string) mcpHistoryOutput {
 	case map[string]any:
 		result.protocolError = mcpHistoryProtocolError(typed)
 		if content, ok := typed["content"].([]any); ok {
-			if preview, recognized := renderMCPHistoryContentBlocks(content); recognized {
+			if preview, recognized := renderMCPHistoryContentBlocks(profile, content); recognized {
 				result.preview = preview
 				result.noContent = preview == ""
 				return result
@@ -327,13 +345,13 @@ func parseMCPHistoryOutput(output string) mcpHistoryOutput {
 			result.preview = preview
 			return result
 		}
-		if preview, ok := flattenMCPHistoryJSON(typed, len(trimmed)); ok {
+		if preview, ok := flattenMCPHistoryJSON(profile, typed, len(trimmed)); ok {
 			result.preview = preview
 			return result
 		}
 		result.preview = prettyMCPHistoryJSON(typed)
 	case []any:
-		if preview, recognized := renderMCPHistoryContentBlocks(typed); recognized {
+		if preview, recognized := renderMCPHistoryContentBlocks(profile, typed); recognized {
 			result.preview = preview
 			result.noContent = preview == ""
 			return result
@@ -356,7 +374,10 @@ func mcpHistoryProtocolError(value map[string]any) bool {
 	return false
 }
 
-func renderMCPHistoryContentBlocks(blocks []any) (string, bool) {
+func renderMCPHistoryContentBlocks(
+	profile DisplayCellProfile,
+	blocks []any,
+) (string, bool) {
 	lines := make([]string, 0, len(blocks))
 	for _, raw := range blocks {
 		block, ok := raw.(map[string]any)
@@ -391,7 +412,14 @@ func renderMCPHistoryContentBlocks(blocks []any) (string, bool) {
 				lines = append(lines, "link: "+uri)
 			}
 		default:
-			lines = append(lines, truncateSingleLine(prettyMCPHistoryCompactJSON(block), 200))
+			lines = append(
+				lines,
+				truncateSingleLineWithProfile(
+					profile,
+					prettyMCPHistoryCompactJSON(block),
+					200,
+				),
+			)
 		}
 	}
 	return strings.TrimSpace(strings.Join(lines, "\n")), true
@@ -455,7 +483,11 @@ func unwrapMCPHistoryDominantText(value map[string]any) (string, bool) {
 	return strings.Join(extras, " · ") + "\n" + body, true
 }
 
-func flattenMCPHistoryJSON(value map[string]any, sourceBytes int) (string, bool) {
+func flattenMCPHistoryJSON(
+	profile DisplayCellProfile,
+	value map[string]any,
+	sourceBytes int,
+) (string, bool) {
 	if len(value) == 0 || len(value) > mcpHistoryMaxFlatJSONKeys || sourceBytes > mcpHistoryMaxFlatJSONBytes {
 		return "", false
 	}
@@ -488,11 +520,11 @@ func flattenMCPHistoryJSON(value map[string]any, sourceBytes int) (string, bool)
 			return "", false
 		}
 		values[key] = rendered
-		maxKeyWidth = max(maxKeyWidth, ansi.StringWidth(key))
+		maxKeyWidth = max(maxKeyWidth, profile.measure(key, 0))
 	}
 	lines := make([]string, 0, len(keys))
 	for _, key := range keys {
-		padding := strings.Repeat(" ", maxKeyWidth-ansi.StringWidth(key))
+		padding := strings.Repeat(" ", maxKeyWidth-profile.measure(key, 0))
 		lines = append(lines, key+padding+": "+values[key])
 	}
 	return strings.Join(lines, "\n"), true
@@ -511,14 +543,18 @@ func collapseMCPHistoryOutput(output string) string {
 	return strings.Join(visible, "\n")
 }
 
-func boundMCPHistoryPreviewWidth(output string, width int) string {
+func boundMCPHistoryPreviewWidth(
+	profile DisplayCellProfile,
+	output string,
+	width int,
+) string {
 	lines := strings.Split(output, "\n")
 	clipped := false
 	for i, line := range lines {
-		if ansi.StringWidth(line) <= width {
+		if profile.measure(line, 0) <= width {
 			continue
 		}
-		lines[i] = ansi.Truncate(line, width, "…")
+		lines[i] = contentEllipsize(profile, line, width, 0, "…")
 		clipped = true
 	}
 	if clipped {
@@ -535,12 +571,22 @@ func renderMCPHistorySection(
 	wrap bool,
 ) string {
 	if wrap {
-		content = wrapMCPHistoryContent(content, width)
+		content = wrapMCPHistoryContent(state.profile(), content, width)
 	}
-	return renderIndentedResult(state.Context.Styles, content, width, status)
+	return renderIndentedResultWithProfile(
+		state.profile(),
+		state.Context.Styles,
+		content,
+		width,
+		status,
+	)
 }
 
-func wrapMCPHistoryContent(content string, width int) string {
+func wrapMCPHistoryContent(
+	profile DisplayCellProfile,
+	content string,
+	width int,
+) string {
 	lines := strings.Split(content, "\n")
 	wrapped := make([]string, 0, len(lines))
 	for _, line := range lines {
@@ -548,7 +594,7 @@ func wrapMCPHistoryContent(content string, width int) string {
 			wrapped = append(wrapped, "")
 			continue
 		}
-		wrapped = append(wrapped, strings.Split(ansi.Wrap(line, width, ""), "\n")...)
+		wrapped = append(wrapped, contentWrapLines(profile, line, width, 5)...)
 	}
 	return strings.Join(wrapped, "\n")
 }

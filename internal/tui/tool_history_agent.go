@@ -33,13 +33,19 @@ func (agentToolHistoryRenderer) Render(state toolHistoryRenderState) string {
 		return header
 	}
 	if state.AgentTrace != nil {
-		return header + "\n" + renderAgentToolTrace(state.Context.Styles, *state.AgentTrace, state.Context.Width)
+		return header + "\n" + renderAgentToolTraceWithProfile(
+			state.profile(),
+			state.Context.Styles,
+			*state.AgentTrace,
+			state.Context.Width,
+		)
 	}
 	if state.Output == "" {
 		return header
 	}
 	body := formatAgentOutput(state.Output, state.fullOutput())
-	body = renderIndentedResult(
+	body = renderIndentedResultWithProfile(
+		state.profile(),
 		state.Context.Styles,
 		body,
 		max(10, state.Context.Width-5),
@@ -79,7 +85,10 @@ func renderAgentHistoryHeader(state toolHistoryRenderState, input agentHistoryIn
 
 	var detail []string
 	if state.AgentTrace != nil && state.AgentTrace.AgentID != "" {
-		detail = append(detail, "@"+truncateSingleLine(state.AgentTrace.AgentID, 16))
+		detail = append(
+			detail,
+			"@"+truncateSingleLineWithProfile(state.profile(), state.AgentTrace.AgentID, 16),
+		)
 	}
 	if input.SubagentType != "" {
 		detail = append(detail, input.SubagentType)
@@ -87,7 +96,7 @@ func renderAgentHistoryHeader(state toolHistoryRenderState, input agentHistoryIn
 	if input.Description != "" {
 		detail = append(detail, input.Description)
 	} else if input.parseError {
-		detail = append(detail, truncateSingleLine(state.Input, 80))
+		detail = append(detail, truncateSingleLineWithProfile(state.profile(), state.Input, 80))
 	}
 	if input.RunInBackground {
 		detail = append(detail, "background")
@@ -95,7 +104,7 @@ func renderAgentHistoryHeader(state toolHistoryRenderState, input agentHistoryIn
 	if len(detail) > 0 {
 		header += " " + styles.Subtle.Render("("+strings.Join(detail, " · ")+")")
 	}
-	return ansi.Truncate(header, state.Context.Width, "…")
+	return contentEllipsize(state.profile(), header, state.Context.Width, 0, "…")
 }
 
 func agentHistoryStatus(state toolHistoryRenderState) (string, ToolStatus) {
@@ -182,7 +191,8 @@ func (i *agentTraceHistoryItem) Version() uint64 { return i.version }
 func (i *agentTraceHistoryItem) Finished() bool  { return !i.trace.active() }
 
 func (i *agentTraceHistoryItem) Render(ctx HistoryRenderContext) string {
-	return renderAgentToolTrace(ctx.Styles, i.trace, ctx.Width)
+	ctx = ctx.normalized()
+	return renderAgentToolTraceWithProfile(ctx.displayCellProfile(), ctx.Styles, i.trace, ctx.Width)
 }
 
 func (i *agentTraceHistoryItem) Raw(HistoryRenderContext) string {

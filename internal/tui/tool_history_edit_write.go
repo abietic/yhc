@@ -42,7 +42,8 @@ func (editWriteToolHistoryRenderer) Render(state toolHistoryRenderState) string 
 
 	sections := make([]string, 0, 2)
 	if rejected && state.Output != "" {
-		sections = append(sections, renderIndentedResult(
+		sections = append(sections, renderIndentedResultWithProfile(
+			state.profile(),
 			state.Context.Styles,
 			state.Output,
 			max(10, state.Context.Width-5),
@@ -52,7 +53,8 @@ func (editWriteToolHistoryRenderer) Render(state toolHistoryRenderState) string 
 	if diff := renderEditWriteDiff(state, input); diff != "" {
 		sections = append(sections, diff)
 	} else if state.Output != "" && !rejected {
-		sections = append(sections, renderIndentedResult(
+		sections = append(sections, renderIndentedResultWithProfile(
+			state.profile(),
 			state.Context.Styles,
 			state.Output,
 			max(10, state.Context.Width-5),
@@ -62,7 +64,11 @@ func (editWriteToolHistoryRenderer) Render(state toolHistoryRenderState) string 
 	if len(sections) == 0 {
 		return header
 	}
-	return truncateHistoryRenderLines(header+"\n"+strings.Join(sections, "\n"), state.Context.Width)
+	return truncateHistoryRenderLinesWithProfile(
+		state.profile(),
+		header+"\n"+strings.Join(sections, "\n"),
+		state.Context.Width,
+	)
 }
 
 func parseEditWriteHistoryInput(input string) editWriteHistoryInput {
@@ -140,14 +146,14 @@ func renderEditWriteHeader(
 	}
 	detail := shortenPath(input.FilePath)
 	if input.parseError {
-		detail = truncateSingleLine(state.Input, 80)
+		detail = truncateSingleLineWithProfile(state.profile(), state.Input, 80)
 	} else if state.Name == "Edit" && input.ReplaceAll {
 		detail += " · replace all"
 	}
 	if detail != "" {
 		header += " " + styles.Subtle.Render("("+detail+")")
 	}
-	return ansi.Truncate(header, state.Context.Width, "…")
+	return contentEllipsize(state.profile(), header, state.Context.Width, 0, "…")
 }
 
 func editWriteStatusLabel(
@@ -187,7 +193,8 @@ func renderEditWriteDiff(state toolHistoryRenderState, input editWriteHistoryInp
 	if state.fullOutput() {
 		maxRows = 0
 	}
-	return renderStructuredDiffBounded(
+	return renderStructuredDiffBoundedWithProfile(
+		state.profile(),
 		state.Context.Styles,
 		"",
 		oldText,
@@ -221,12 +228,14 @@ func renderEditWriteTranscript(
 	return strings.TrimSpace(strings.Join(parts, "\n"))
 }
 
-func truncateHistoryRenderLines(rendered string, width int) string {
+func truncateHistoryRenderLinesWithProfile(
+	profile DisplayCellProfile,
+	rendered string,
+	width int,
+) string {
 	lines := strings.Split(rendered, "\n")
 	for i, line := range lines {
-		if ansi.StringWidth(line) > width {
-			lines[i] = ansi.Truncate(line, width, "")
-		}
+		lines[i] = contentProjectLine(profile, line, width, 0)
 	}
 	return strings.Join(lines, "\n")
 }

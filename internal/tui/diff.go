@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // Structured diff rendering with hunk headers, line numbers, and colored output.
@@ -284,6 +283,22 @@ func splitDiffInput(text string) []string {
 // renderStructuredDiff renders a complete structured diff output with file header,
 // hunk headers, line numbers, and colored content.
 func renderStructuredDiff(s Styles, filePath, oldText, newText string, width int) string {
+	return renderStructuredDiffWithProfile(
+		DefaultDisplayCellProfile(),
+		s,
+		filePath,
+		oldText,
+		newText,
+		width,
+	)
+}
+
+func renderStructuredDiffWithProfile(
+	profile DisplayCellProfile,
+	s Styles,
+	filePath, oldText, newText string,
+	width int,
+) string {
 	hunks := computeUnifiedDiff(oldText, newText, contextLines)
 	if len(hunks) == 0 {
 		return ""
@@ -346,10 +361,12 @@ func renderStructuredDiff(s Styles, filePath, oldText, newText string, width int
 
 		for _, line := range hunk.Lines {
 			gutter := formatDiffGutter(line, gutterDigits)
-			content := line.Content
-			if ansi.StringWidth(content) > contentWidth {
-				content = ansi.Truncate(content, contentWidth, "")
-			}
+			content := contentProjectLine(
+				profile,
+				line.Content,
+				contentWidth,
+				len(indent)+gutterWidth,
+			)
 
 			var rendered string
 			switch line.Type {
@@ -431,7 +448,24 @@ func renderStructuredEditDiff(styles Styles, input string, width int) string {
 // the normal viewport. Expanded and transcript projections pass maxRows <= 0
 // and retain the complete stored diff.
 func renderStructuredDiffBounded(styles Styles, filePath, oldText, newText string, width, maxRows int) string {
-	rendered := renderStructuredDiff(styles, filePath, oldText, newText, width)
+	return renderStructuredDiffBoundedWithProfile(
+		DefaultDisplayCellProfile(),
+		styles,
+		filePath,
+		oldText,
+		newText,
+		width,
+		maxRows,
+	)
+}
+
+func renderStructuredDiffBoundedWithProfile(
+	profile DisplayCellProfile,
+	styles Styles,
+	filePath, oldText, newText string,
+	width, maxRows int,
+) string {
+	rendered := renderStructuredDiffWithProfile(profile, styles, filePath, oldText, newText, width)
 	if rendered == "" || maxRows <= 0 {
 		return rendered
 	}

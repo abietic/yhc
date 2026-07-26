@@ -196,6 +196,20 @@ func (m *ErrorMessage) Render(width int, styles Styles) string {
 	return renderErrorEntry(m.entry, m.expanded, width, styles)
 }
 
+func (m *ErrorMessage) RenderWithEnvironment(
+	width int,
+	env RenderEnvironment,
+) string {
+	env = env.normalized()
+	return renderErrorEntryWithProfile(
+		env.profile,
+		m.entry,
+		m.expanded,
+		width,
+		env.styles,
+	)
+}
+
 // Finished implements ChatItem.
 func (m *ErrorMessage) Finished() bool {
 	return true
@@ -210,11 +224,25 @@ func (m *ErrorMessage) NoSelectPrefix() int { return 0 }
 func (m *ErrorMessage) Selectable() bool    { return true }
 
 func (m *ErrorMessage) RenderRaw(ctx HistoryRenderContext) string {
-	return ansi.Strip(renderErrorEntry(m.entry, true, ctx.Width, ctx.Styles))
+	ctx = ctx.normalized()
+	return ansi.Strip(renderErrorEntryWithProfile(
+		ctx.displayCellProfile(),
+		m.entry,
+		true,
+		ctx.Width,
+		ctx.Styles,
+	))
 }
 
 func (m *ErrorMessage) RenderExpanded(ctx HistoryRenderContext) string {
-	return renderErrorEntry(m.entry, true, ctx.Width, ctx.Styles)
+	ctx = ctx.normalized()
+	return renderErrorEntryWithProfile(
+		ctx.displayCellProfile(),
+		m.entry,
+		true,
+		ctx.Width,
+		ctx.Styles,
+	)
 }
 
 func (m *ErrorMessage) Expanded() bool { return m.expanded }
@@ -341,8 +369,24 @@ func (e *ErrorDisplay) RenderPanel(width, height int) string {
 
 // renderErrorEntry renders a single error entry with appropriate styling.
 func renderErrorEntry(entry ErrorEntry, expanded bool, width int, styles Styles) string {
+	return renderErrorEntryWithProfile(
+		DefaultDisplayCellProfile(),
+		entry,
+		expanded,
+		width,
+		styles,
+	)
+}
+
+func renderErrorEntryWithProfile(
+	profile DisplayCellProfile,
+	entry ErrorEntry,
+	expanded bool,
+	width int,
+	styles Styles,
+) string {
 	var lines []string
-	contentWidth := width - 4
+	contentWidth := max(1, width-4)
 
 	// Icon and title line
 	icon := errorIcon(entry.Severity, styles)
@@ -351,26 +395,20 @@ func renderErrorEntry(entry ErrorEntry, expanded bool, width int, styles Styles)
 	timestamp := styles.Subtle.Render(entry.Timestamp.Format("15:04:05"))
 
 	headerLine := fmt.Sprintf("  %s %s %s  %s", icon, title, categoryTag, timestamp)
-	if ansi.StringWidth(headerLine) > width {
-		headerLine = ansi.Truncate(headerLine, width, "")
-	}
-	lines = append(lines, headerLine)
+	lines = append(lines, contentProjectLine(profile, headerLine, width, 0))
 
 	// Message
 	if entry.Message != "" {
-		msgLines := wrapErrorText(entry.Message, contentWidth)
+		msgLines := wrapErrorTextWithProfile(profile, entry.Message, contentWidth)
 		for _, ml := range msgLines {
-			lines = append(lines, "    "+ml)
+			lines = append(lines, contentProjectLine(profile, "    "+ml, width, 0))
 		}
 	}
 
 	// Context (tool name, file, etc.)
 	if entry.Context != "" {
 		ctxLine := "    " + styles.Subtle.Render("Context: "+entry.Context)
-		if ansi.StringWidth(ctxLine) > width {
-			ctxLine = ansi.Truncate(ctxLine, width, "...")
-		}
-		lines = append(lines, ctxLine)
+		lines = append(lines, contentEllipsize(profile, ctxLine, width, 0, "..."))
 	}
 
 	// Rate limit countdown
@@ -404,9 +442,8 @@ func renderErrorEntry(entry ErrorEntry, expanded bool, width int, styles Styles)
 					lines = append(lines, "      "+styles.Subtle.Render(fmt.Sprintf("... +%d more lines", len(detailLines)-maxDetailLines)))
 					break
 				}
-				if len(dl) > contentWidth-6 {
-					dl = dl[:contentWidth-9] + "..."
-				}
+				detailWidth := max(1, width-6)
+				dl = contentEllipsize(profile, dl, detailWidth, 6, "...")
 				lines = append(lines, "      "+styles.Subtle.Render(dl))
 			}
 		} else {
@@ -423,21 +460,15 @@ func renderErrorEntry(entry ErrorEntry, expanded bool, width int, styles Styles)
 			if sug.Command != "" {
 				actionLine += " " + styles.Subtle.Render("("+sug.Command+")")
 			}
-			if ansi.StringWidth(actionLine) > width {
-				actionLine = ansi.Truncate(actionLine, width, "...")
-			}
-			lines = append(lines, actionLine)
+			lines = append(lines, contentEllipsize(profile, actionLine, width, 0, "..."))
 			if sug.Description != "" {
 				descLine := "        " + styles.Subtle.Render(sug.Description)
-				if ansi.StringWidth(descLine) > width {
-					descLine = ansi.Truncate(descLine, width, "...")
-				}
-				lines = append(lines, descLine)
+				lines = append(lines, contentEllipsize(profile, descLine, width, 0, "..."))
 			}
 		}
 	}
 
-	return strings.Join(lines, "\n")
+	return strings.Join(contentProjectRows(profile, lines, width, 0), "\n")
 }
 
 // --- Error creation helpers ---
@@ -614,42 +645,15 @@ func errorTitleStyle(severity ErrorSeverity, styles Styles) lipgloss.Style {
 
 // wrapErrorText wraps error text to the given width.
 func wrapErrorText(text string, width int) []string {
-	if width <= 0 {
-		return []string{text}
-	}
+	return wrapErrorTextWithProfile(DefaultDisplayCellProfile(), text, width)
+}
 
-	var result []string
-	for _, para := range strings.Split(text, "\n") {
-		if para == "" {
-			result = append(result, "")
-			continue
-		}
-		words := strings.Fields(para)
-		if len(words) == 0 {
-			result = append(result, "")
-			continue
-		}
-
-		currentLine := words[0]
-		currentLen := len(words[0])
-
-		for _, word := range words[1:] {
-			wordLen := len(word)
-			if currentLen+1+wordLen <= width {
-				currentLine += " " + word
-				currentLen += 1 + wordLen
-			} else {
-				result = append(result, currentLine)
-				currentLine = word
-				currentLen = wordLen
-			}
-		}
-		if currentLine != "" {
-			result = append(result, currentLine)
-		}
-	}
-
-	return result
+func wrapErrorTextWithProfile(
+	profile DisplayCellProfile,
+	text string,
+	width int,
+) []string {
+	return contentWrapLines(profile, text, width, 4)
 }
 
 // formatRetryDuration formats a duration for retry countdown display.

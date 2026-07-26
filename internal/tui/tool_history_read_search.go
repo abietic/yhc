@@ -56,11 +56,19 @@ func (readSearchToolHistoryRenderer) Render(state toolHistoryRenderState) string
 		body = collapseReadSearchOutput(state.Name, body)
 	}
 	if state.Name == "Read" && state.Status == ToolSuccess {
-		if highlighted := renderHighlightedRead(state.Context.Styles, state.Input, body, true, state.Context.Width); highlighted != "" {
+		if highlighted := renderHighlightedReadWithProfile(
+			state.profile(),
+			state.Context.Styles,
+			state.Input,
+			body,
+			true,
+			state.Context.Width,
+		); highlighted != "" {
 			return header + "\n" + highlighted
 		}
 	}
-	body = renderIndentedResult(
+	body = renderIndentedResultWithProfile(
+		state.profile(),
 		state.Context.Styles,
 		body,
 		max(10, state.Context.Width-5),
@@ -166,7 +174,7 @@ func renderReadSearchHeader(state toolHistoryRenderState, input readSearchHistor
 	if detail := readSearchHeaderDetail(state, input); detail != "" {
 		header += " " + styles.Subtle.Render("("+detail+")")
 	}
-	return ansi.Truncate(header, state.Context.Width, "…")
+	return contentEllipsize(state.profile(), header, state.Context.Width, 0, "…")
 }
 
 func readSearchStatusLabel(state toolHistoryRenderState, result readSearchHistoryResult) (string, ToolStatus) {
@@ -190,7 +198,7 @@ func readSearchStatusLabel(state toolHistoryRenderState, result readSearchHistor
 
 func readSearchHeaderDetail(state toolHistoryRenderState, input readSearchHistoryInput) string {
 	if input.parseError {
-		return truncateSingleLine(state.Input, 80)
+		return truncateSingleLineWithProfile(state.profile(), state.Input, 80)
 	}
 	switch state.Name {
 	case "Read":
@@ -207,7 +215,9 @@ func readSearchHeaderDetail(state toolHistoryRenderState, input readSearchHistor
 		}
 		return strings.Join(nonEmptyStrings(parts), " · ")
 	case "Grep":
-		parts := []string{strconv.Quote(truncateSingleLine(input.Pattern, 48))}
+		parts := []string{strconv.Quote(
+			truncateSingleLineWithProfile(state.profile(), input.Pattern, 48),
+		)}
 		if input.Path != "" {
 			parts = append(parts, shortenPath(input.Path))
 		}
@@ -216,7 +226,9 @@ func readSearchHeaderDetail(state toolHistoryRenderState, input readSearchHistor
 		}
 		return strings.Join(nonEmptyStrings(parts), " · ")
 	case "Glob":
-		parts := []string{strconv.Quote(truncateSingleLine(input.Pattern, 48))}
+		parts := []string{strconv.Quote(
+			truncateSingleLineWithProfile(state.profile(), input.Pattern, 48),
+		)}
 		if input.Path != "" {
 			parts = append(parts, shortenPath(input.Path))
 		}

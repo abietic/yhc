@@ -2103,6 +2103,19 @@ func (m *ToolMessage) render(width int, styles Styles, expanded bool) string {
 	}, expanded)
 }
 
+func (m *ToolMessage) RenderWithEnvironment(
+	width int,
+	env RenderEnvironment,
+) string {
+	env = env.normalized()
+	return m.renderHistory(HistoryRenderContext{
+		Width:       width,
+		Styles:      env.styles,
+		Environment: env,
+		Mode:        HistoryRenderRich,
+	}, m.expanded)
+}
+
 func (m *ToolMessage) renderHistory(ctx HistoryRenderContext, expanded bool) string {
 	return toolHistoryRendererFor(m.name).Render(toolHistoryRenderState{
 		Context:       ctx,

@@ -245,36 +245,65 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 	if width == 0 {
 		width = 80
 	}
+	profile := a.renderEnvironment.normalized().profile
 
 	title := renderWelcomeWordmark(
 		a.styles,
 		a.terminalCaps.Color == terminalcap.ColorTrueColor,
 	) + a.styles.Dim.Render(" v"+getVersion())
-	details := a.styles.Dim.Render(truncateDisplay(a.welcomeModel()+" · "+a.welcomeMode(), max(10, width-4)))
+	details := a.styles.Dim.Render(truncateDisplayWithProfile(
+		profile,
+		a.welcomeModel()+" · "+a.welcomeMode(),
+		max(10, width-4),
+		0,
+	))
 	dimensions := a.styles.Dim.Render(fmt.Sprintf("%dx%d", a.width, a.height))
-	dimWidth := lipgloss.Width(dimensions)
-	cwd := a.styles.Dim.Render(truncatePathDisplay(a.cwdShort(), max(10, width-4-dimWidth-3)))
+	dimWidth := profile.measure(dimensions, 0)
+	cwd := a.styles.Dim.Render(truncatePathDisplayWithProfile(
+		profile,
+		a.cwdShort(),
+		max(10, width-4-dimWidth-3),
+		0,
+	))
 	tip := a.styles.Subtle.Render("Tip: " + a.welcomeTip)
 
 	var lines []string
 	switch welcomeTierFor(width, a.height) {
 	case welcomeCompactText:
 		lines = []string{
-			centerLine(title, width),
-			centerLine(truncateDisplay(a.welcomeGreeting, width-4), width),
-			centerLine(details, width),
-			centerLine(cwd+" · "+dimensions, width),
-			centerLine(truncateDisplay(tip, width-2), width),
+			centerLineWithProfile(profile, title, width),
+			centerLineWithProfile(
+				profile,
+				truncateDisplayWithProfile(profile, a.welcomeGreeting, width-4, 0),
+				width,
+			),
+			centerLineWithProfile(profile, details, width),
+			centerLineWithProfile(profile, cwd+" · "+dimensions, width),
+			centerLineWithProfile(
+				profile,
+				truncateDisplayWithProfile(profile, tip, width-2, 0),
+				width,
+			),
 		}
 	case welcomeCondensedMascot:
 		art := a.mascotFrameLines()
 		textWidth := width - MascotWidth - 3
 		text := []string{
 			title,
-			a.styles.Dim.Render(truncateDisplay(a.welcomeModel()+" · "+a.welcomeMode(), textWidth)),
-			a.styles.Dim.Render(truncatePathDisplay(a.cwdShort(), max(1, textWidth-dimWidth-1))) + " " + dimensions,
+			a.styles.Dim.Render(truncateDisplayWithProfile(
+				profile,
+				a.welcomeModel()+" · "+a.welcomeMode(),
+				textWidth,
+				MascotWidth+2,
+			)),
+			a.styles.Dim.Render(truncatePathDisplayWithProfile(
+				profile,
+				a.cwdShort(),
+				max(1, textWidth-dimWidth-1),
+				MascotWidth+2,
+			)) + " " + dimensions,
 		}
-		blockWidth := MascotWidth + 2 + maxLineWidth(text)
+		blockWidth := MascotWidth + 2 + maxLineWidthWithProfile(profile, text, MascotWidth+2)
 		left := max(0, (width-blockWidth)/2)
 		textOffset := max(0, (MascotHeight-len(text))/2)
 		for i := range art {
@@ -284,23 +313,47 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 			}
 			lines = append(lines, strings.Repeat(" ", left)+art[i]+"  "+line)
 		}
-		lines = append(lines, centerLine(truncateDisplay(tip, width-2), width))
+		lines = append(lines, centerLineWithProfile(
+			profile,
+			truncateDisplayWithProfile(profile, tip, width-2, 0),
+			width,
+		))
 	case welcomeFullBordered:
 		art := a.mascotFrameLines()
 		boxWidth := min(width-4, 76)
 		innerWidth := boxWidth - 2
 		textWidth := innerWidth - MascotWidth - 3
 		text := []string{
-			title + "  " + a.styles.Bold.Render(truncateDisplay(a.welcomeGreeting, max(8, textWidth-lipgloss.Width(title)-2))),
-			a.styles.Dim.Render(truncateDisplay(a.welcomeModel()+" · "+a.welcomeMode(), textWidth)),
-			a.styles.Dim.Render(truncatePathDisplay(a.cwdShort(), max(1, textWidth-dimWidth-2))) + "  " + dimensions,
+			title + "  " + a.styles.Bold.Render(truncateDisplayWithProfile(
+				profile,
+				a.welcomeGreeting,
+				max(8, textWidth-profile.measure(title, 0)-2),
+				MascotWidth+3+profile.measure(title, 0)+2,
+			)),
+			a.styles.Dim.Render(truncateDisplayWithProfile(
+				profile,
+				a.welcomeModel()+" · "+a.welcomeMode(),
+				textWidth,
+				MascotWidth+3,
+			)),
+			a.styles.Dim.Render(truncatePathDisplayWithProfile(
+				profile,
+				a.cwdShort(),
+				max(1, textWidth-dimWidth-2),
+				MascotWidth+3,
+			)) + "  " + dimensions,
 		}
 		content := make([]string, 0, MascotHeight)
 		textOffset := max(0, (MascotHeight-len(text))/2)
 		for i := range art {
 			line := ""
 			if textIndex := i - textOffset; textIndex >= 0 && textIndex < len(text) {
-				line = truncateDisplay(text[textIndex], textWidth)
+				line = truncateDisplayWithProfile(
+					profile,
+					text[textIndex],
+					textWidth,
+					MascotWidth+3,
+				)
 			}
 			content = append(content, art[i]+"  "+line)
 		}
@@ -311,9 +364,13 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 			Width(innerWidth).
 			Render(strings.Join(content, "\n"))
 		for _, line := range strings.Split(box, "\n") {
-			lines = append(lines, centerLine(line, width))
+			lines = append(lines, centerLineWithProfile(profile, line, width))
 		}
-		lines = append(lines, centerLine(truncateDisplay(tip, width-2), width))
+		lines = append(lines, centerLineWithProfile(
+			profile,
+			truncateDisplayWithProfile(profile, tip, width-2, 0),
+			width,
+		))
 	default:
 		return ""
 	}
@@ -321,7 +378,7 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 	if len(lines) > maxLines {
 		lines = lines[:maxLines]
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(contentProjectRows(profile, lines, width, 0), "\n")
 }
 
 // renderWelcomeWordmark renders the static Revontuli identity from the
@@ -376,44 +433,43 @@ func (a *App) cwdShort() string {
 }
 
 func truncateDisplay(value string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	if xansi.StringWidth(value) <= width {
-		return value
-	}
-	return xansi.Truncate(value, width, "…")
+	return truncateDisplayWithProfile(DefaultDisplayCellProfile(), value, width, 0)
 }
 
-func truncatePathDisplay(path string, width int) string {
-	if xansi.StringWidth(path) <= width {
-		return path
-	}
-	sep := string(filepath.Separator)
-	last := filepath.Base(path)
-	prefix := "…" + sep
-	if strings.HasPrefix(path, "~"+sep) {
-		prefix = "~" + sep + "…" + sep
-	}
-	remaining := width - xansi.StringWidth(prefix)
-	if remaining <= 0 {
-		return truncateDisplay(prefix, width)
-	}
-	return prefix + truncateDisplay(last, remaining)
+func truncateDisplayWithProfile(
+	profile DisplayCellProfile,
+	value string,
+	width, startColumn int,
+) string {
+	return contentEllipsize(profile, value, width, startColumn, "…")
 }
 
-func centerLine(line string, width int) string {
-	lineWidth := lipgloss.Width(line)
-	if lineWidth >= width {
-		return line
-	}
-	return strings.Repeat(" ", (width-lineWidth)/2) + line
+func truncatePathDisplayWithProfile(
+	profile DisplayCellProfile,
+	path string,
+	width, startColumn int,
+) string {
+	return modalTruncatePath(profile, path, width, startColumn)
 }
 
-func maxLineWidth(lines []string) int {
+func centerLineWithProfile(
+	profile DisplayCellProfile,
+	line string,
+	width int,
+) string {
+	startColumn := modalCenteredStartColumn(profile, []string{line}, width)
+	return strings.Repeat(" ", startColumn) +
+		contentProjectLine(profile, line, width-startColumn, startColumn)
+}
+
+func maxLineWidthWithProfile(
+	profile DisplayCellProfile,
+	lines []string,
+	startColumn int,
+) int {
 	w := 0
 	for _, line := range lines {
-		w = max(w, lipgloss.Width(line))
+		w = max(w, profile.measure(line, startColumn))
 	}
 	return w
 }
@@ -479,7 +535,7 @@ func (a *App) welcomeMascotBounds() (mascotBounds, bool) {
 		// the art's left edge, two rows below the top of the fixed viewport.
 		if x := strings.Index(line, " ▗"); x >= 0 {
 			return mascotBounds{
-				x:      xansi.StringWidth(line[:x]),
+				x:      a.renderEnvironment.normalized().profile.measure(line[:x], 0),
 				y:      y - 2 - offset,
 				width:  MascotWidth,
 				height: MascotHeight,

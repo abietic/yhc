@@ -67,13 +67,26 @@ func renderPlanHistory(state toolHistoryRenderState) string {
 		return header
 	}
 	bodyWidth := max(10, state.Context.Width-5)
-	body = boundPlanTaskHistoryPreview(body, planTaskHistoryHeadLines, planTaskHistoryTailLines, bodyWidth)
+	body = boundPlanTaskHistoryPreview(
+		state.profile(),
+		body,
+		planTaskHistoryHeadLines,
+		planTaskHistoryTailLines,
+		bodyWidth,
+	)
 	bodyStatus := ToolSuccess
 	if view.visualStatus == ToolError {
 		bodyStatus = ToolError
 	}
-	return truncateHistoryRenderLines(
-		header+"\n"+renderIndentedResult(state.Context.Styles, body, bodyWidth, bodyStatus),
+	return truncateHistoryRenderLinesWithProfile(
+		state.profile(),
+		header+"\n"+renderIndentedResultWithProfile(
+			state.profile(),
+			state.Context.Styles,
+			body,
+			bodyWidth,
+			bodyStatus,
+		),
 		state.Context.Width,
 	)
 }
@@ -241,7 +254,7 @@ func renderTaskHistory(state toolHistoryRenderState) string {
 		input.id = result.id
 	}
 	label, labelStatus, visualStatus := taskHistoryStatus(state, input, result)
-	details := taskHistoryHeaderDetails(input, result)
+	details := taskHistoryHeaderDetails(state.profile(), input, result)
 	header := renderPlanTaskHeader(state, "Task", label, labelStatus, visualStatus, details)
 	if state.compact() {
 		return header
@@ -254,13 +267,26 @@ func renderTaskHistory(state toolHistoryRenderState) string {
 		return header
 	}
 	bodyWidth := max(10, state.Context.Width-5)
-	body = boundPlanTaskHistoryPreview(body, planTaskHistoryHeadLines, planTaskHistoryTailLines, bodyWidth)
+	body = boundPlanTaskHistoryPreview(
+		state.profile(),
+		body,
+		planTaskHistoryHeadLines,
+		planTaskHistoryTailLines,
+		bodyWidth,
+	)
 	bodyStatus := ToolSuccess
 	if visualStatus == ToolError {
 		bodyStatus = ToolError
 	}
-	return truncateHistoryRenderLines(
-		header+"\n"+renderIndentedResult(state.Context.Styles, body, bodyWidth, bodyStatus),
+	return truncateHistoryRenderLinesWithProfile(
+		state.profile(),
+		header+"\n"+renderIndentedResultWithProfile(
+			state.profile(),
+			state.Context.Styles,
+			body,
+			bodyWidth,
+			bodyStatus,
+		),
 		state.Context.Width,
 	)
 }
@@ -503,7 +529,11 @@ func taskHistoryStatus(
 	}
 }
 
-func taskHistoryHeaderDetails(input taskHistoryInput, result taskHistoryResult) []string {
+func taskHistoryHeaderDetails(
+	profile DisplayCellProfile,
+	input taskHistoryInput,
+	result taskHistoryResult,
+) []string {
 	details := make([]string, 0, 3)
 	id := firstNonEmpty(input.id, result.id)
 	if id != "" {
@@ -520,7 +550,7 @@ func taskHistoryHeaderDetails(input taskHistoryInput, result taskHistoryResult) 
 			details = append(details, summary)
 		}
 	} else if subject := firstNonEmpty(input.subject, result.subject); subject != "" {
-		details = append(details, truncateSingleLine(subject, 80))
+		details = append(details, truncateSingleLineWithProfile(profile, subject, 80))
 	}
 	if input.parseError {
 		details = append(details, "invalid input")
@@ -671,7 +701,7 @@ func renderTodoHistory(state toolHistoryRenderState) string {
 	}
 	details := []string{fmt.Sprintf("%d/%d", done, len(input.items))}
 	if active != "" {
-		details = append(details, truncateSingleLine(active, 80))
+		details = append(details, truncateSingleLineWithProfile(state.profile(), active, 80))
 	}
 	if input.parseError {
 		details = append(details, "invalid input")
@@ -696,13 +726,20 @@ func renderTodoHistory(state toolHistoryRenderState) string {
 		return header
 	}
 	bodyWidth := max(10, state.Context.Width-5)
-	body = boundPlanTaskHistoryPreview(body, 4, 4, bodyWidth)
+	body = boundPlanTaskHistoryPreview(state.profile(), body, 4, 4, bodyWidth)
 	bodyStatus := ToolSuccess
 	if visualStatus == ToolError {
 		bodyStatus = ToolError
 	}
-	return truncateHistoryRenderLines(
-		header+"\n"+renderIndentedResult(state.Context.Styles, body, bodyWidth, bodyStatus),
+	return truncateHistoryRenderLinesWithProfile(
+		state.profile(),
+		header+"\n"+renderIndentedResultWithProfile(
+			state.profile(),
+			state.Context.Styles,
+			body,
+			bodyWidth,
+			bodyStatus,
+		),
 		state.Context.Width,
 	)
 }
@@ -755,16 +792,21 @@ func renderPlanTaskHeader(
 	if len(details) > 0 {
 		header += " " + styles.Subtle.Render("("+strings.Join(details, " · ")+")")
 	}
-	return ansi.Truncate(header, state.Context.Width, "…")
+	return contentEllipsize(state.profile(), header, state.Context.Width, 0, "…")
 }
 
 func renderPlanTaskTodoExpanded(state toolHistoryRenderState, header string, visualStatus ToolStatus) string {
 	bodyWidth := max(10, state.Context.Width-5)
 	sections := make([]string, 0, 2)
 	if state.Input != "" && state.Input != "{}" {
-		sections = append(sections, renderIndentedResult(
+		sections = append(sections, renderIndentedResultWithProfile(
+			state.profile(),
 			state.Context.Styles,
-			wrapPlanTaskHistoryContent("Input:\n"+prettyPlanTaskHistoryJSONText(state.Input), bodyWidth),
+			wrapPlanTaskHistoryContent(
+				state.profile(),
+				"Input:\n"+prettyPlanTaskHistoryJSONText(state.Input),
+				bodyWidth,
+			),
 			bodyWidth,
 			ToolSuccess,
 		))
@@ -774,9 +816,10 @@ func renderPlanTaskTodoExpanded(state toolHistoryRenderState, header string, vis
 		if visualStatus == ToolError {
 			status = ToolError
 		}
-		sections = append(sections, renderIndentedResult(
+		sections = append(sections, renderIndentedResultWithProfile(
+			state.profile(),
 			state.Context.Styles,
-			wrapPlanTaskHistoryContent("Result:\n"+state.Output, bodyWidth),
+			wrapPlanTaskHistoryContent(state.profile(), "Result:\n"+state.Output, bodyWidth),
 			bodyWidth,
 			status,
 		))
@@ -784,7 +827,11 @@ func renderPlanTaskTodoExpanded(state toolHistoryRenderState, header string, vis
 	if len(sections) == 0 {
 		return header
 	}
-	return truncateHistoryRenderLines(header+"\n"+strings.Join(sections, "\n"), state.Context.Width)
+	return truncateHistoryRenderLinesWithProfile(
+		state.profile(),
+		header+"\n"+strings.Join(sections, "\n"),
+		state.Context.Width,
+	)
 }
 
 func renderPlanTaskTodoTranscript(state toolHistoryRenderState) string {
@@ -811,7 +858,11 @@ func genericHistoryToolStatus(state toolHistoryRenderState) string {
 	}
 }
 
-func boundPlanTaskHistoryPreview(content string, head, tail, width int) string {
+func boundPlanTaskHistoryPreview(
+	profile DisplayCellProfile,
+	content string,
+	head, tail, width int,
+) string {
 	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
 	limit := head + tail
 	if len(lines) > limit {
@@ -823,8 +874,8 @@ func boundPlanTaskHistoryPreview(content string, head, tail, width int) string {
 	}
 	clipped := false
 	for i, line := range lines {
-		if ansi.StringWidth(line) > width {
-			lines[i] = ansi.Truncate(line, width, "…")
+		if profile.measure(line, 0) > width {
+			lines[i] = contentEllipsize(profile, line, width, 0, "…")
 			clipped = true
 		}
 	}
@@ -834,7 +885,11 @@ func boundPlanTaskHistoryPreview(content string, head, tail, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func wrapPlanTaskHistoryContent(content string, width int) string {
+func wrapPlanTaskHistoryContent(
+	profile DisplayCellProfile,
+	content string,
+	width int,
+) string {
 	lines := strings.Split(content, "\n")
 	wrapped := make([]string, 0, len(lines))
 	for _, line := range lines {
@@ -842,7 +897,7 @@ func wrapPlanTaskHistoryContent(content string, width int) string {
 			wrapped = append(wrapped, "")
 			continue
 		}
-		wrapped = append(wrapped, strings.Split(ansi.Wrap(line, width, ""), "\n")...)
+		wrapped = append(wrapped, contentWrapLines(profile, line, width, 5)...)
 	}
 	return strings.Join(wrapped, "\n")
 }

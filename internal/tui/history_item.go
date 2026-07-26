@@ -40,6 +40,10 @@ func (c HistoryRenderContext) normalized() HistoryRenderContext {
 	return c
 }
 
+func (c HistoryRenderContext) displayCellProfile() DisplayCellProfile {
+	return c.normalized().Environment.profile
+}
+
 // HistoryItem is the semantic unit stored by the conversation renderer.
 //
 // ID is stable for the lifetime of one transcript projection. Version must
