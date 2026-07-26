@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -128,9 +129,23 @@ func TestAgentThreadRefreshKeepsTerminalVisibleAndFailsOverWhenMissing(t *testin
 	if err := app.activateThreadByID("child-alpha"); err != nil {
 		t.Fatal(err)
 	}
-	app.chat.ScrollToTop()
 	detail := details["agent-alpha"]
+	for i := 0; i < 20; i++ {
+		detail.Messages = append(detail.Messages, engine.AgentDetailMessage{
+			ID: fmt.Sprintf("history-%d", i), Role: "assistant",
+			Content: fmt.Sprintf("history row %d", i), Completed: true,
+		})
+	}
 	detail.Revision = 2
+	details["agent-alpha"] = detail
+	app.refreshActiveThreadProjection()
+	app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
+	app.chat.ScrollToTop()
+	if app.chat.Following() {
+		t.Fatal("precondition: scrollable terminal child did not leave follow")
+	}
+
+	detail.Revision = 3
 	detail.Messages = append(detail.Messages, engine.AgentDetailMessage{
 		ID: "assistant-2", Role: "assistant", Content: "late terminal note", Completed: true,
 	})
@@ -138,8 +153,12 @@ func TestAgentThreadRefreshKeepsTerminalVisibleAndFailsOverWhenMissing(t *testin
 	if running := app.refreshActiveThreadProjection(); running {
 		t.Fatal("completed child reported running")
 	}
-	if app.activeThreadViewID() != "child-alpha" || app.chat.follow {
-		t.Fatalf("terminal child was not kept inspectable: thread=%q follow=%v", app.activeThreadViewID(), app.chat.follow)
+	pill := app.chat.pillModel()
+	if app.activeThreadViewID() != "child-alpha" || app.chat.Following() ||
+		app.chat.followState.baselineValid || !pill.visible ||
+		pill.label != "Jump to bottom" || pill.action != chatPillActionFollow {
+		t.Fatalf("terminal child was not kept inspectable: thread=%q follow=%v state=%#v pill=%#v",
+			app.activeThreadViewID(), app.chat.Following(), app.chat.followState, pill)
 	}
 	if text := stripANSIForTest(app.chat.RenderAllExpanded(80)); !strings.Contains(text, "late terminal note") {
 		t.Fatalf("refreshed child transcript missing note:\n%s", text)

@@ -25,7 +25,7 @@ func TestStickyHeaderExcludesVisiblePrompt(t *testing.T) {
 			break
 		}
 	}
-	chat.follow = false
+	chat.restoreAway()
 	chat.viewDirty = true
 
 	lines := strings.Split(stripANSIForTest(chat.Render(80, 6)), "\n")
@@ -44,7 +44,7 @@ func TestStickyHeaderTruncatesUnicodeByDisplayWidth(t *testing.T) {
 	chat.appendChatItem(&AssistantMessage{content: "answer", finished: true})
 	chat.appendChatItem(&AssistantMessage{content: "another answer", finished: true})
 	chat.offsetIdx = 1
-	chat.follow = false
+	chat.restoreAway()
 	chat.viewDirty = true
 
 	first := strings.Split(stripANSIForTest(chat.Render(24, 6)), "\n")[0]
@@ -93,7 +93,7 @@ func TestJumpToBottomPillClickRestoresFollow(t *testing.T) {
 	}
 	app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
 	app.chat.ScrollUp(1)
-	if app.chat.follow {
+	if app.chat.Following() {
 		t.Fatal("precondition: chat should be scrolled away")
 	}
 
@@ -103,7 +103,7 @@ func TestJumpToBottomPillClickRestoresFollow(t *testing.T) {
 		Button: tea.MouseButtonLeft,
 		Action: tea.MouseActionPress,
 	})
-	if !app.chat.follow {
+	if !app.chat.Following() {
 		t.Fatal("clicking the visible jump-to-bottom pill did not restore follow")
 	}
 }

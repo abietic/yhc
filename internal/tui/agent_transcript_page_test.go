@@ -164,7 +164,7 @@ func TestP142cThreadViewRestoresPresentationAndReplayControlsAreInert(t *testing
 	app.textarea.SetValue("preserved draft")
 	app.threadDetailTab = agentDetailTranscript
 	app.chat.ScrollToTop()
-	follow, offset := app.chat.follow, app.chat.offsetIdx
+	follow, offset := app.chat.Following(), app.chat.offsetIdx
 	if err := app.activateThreadByID("leader"); err != nil {
 		t.Fatal(err)
 	}
@@ -172,8 +172,8 @@ func TestP142cThreadViewRestoresPresentationAndReplayControlsAreInert(t *testing
 	if err != nil || returnCmd != nil {
 		t.Fatalf("restored loaded view unexpectedly re-read: cmd=%v err=%v", returnCmd != nil, err)
 	}
-	if app.textarea.Value() != "preserved draft" || app.threadDetailTab != agentDetailTranscript || app.chat.follow != follow || app.chat.offsetIdx != offset {
-		t.Fatalf("presentation restore = draft:%q tab:%v follow:%v offset:%d", app.textarea.Value(), app.threadDetailTab, app.chat.follow, app.chat.offsetIdx)
+	if app.textarea.Value() != "preserved draft" || app.threadDetailTab != agentDetailTranscript || app.chat.Following() != follow || app.chat.offsetIdx != offset {
+		t.Fatalf("presentation restore = draft:%q tab:%v follow:%v offset:%d", app.textarea.Value(), app.threadDetailTab, app.chat.Following(), app.chat.offsetIdx)
 	}
 
 	sends := 0

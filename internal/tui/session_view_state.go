@@ -68,7 +68,7 @@ func (a *App) persistSessionViewState() error {
 		if view.Chat != nil {
 			persisted.ScrollItem = view.Chat.offsetIdx
 			persisted.ScrollLine = view.Chat.offsetLine
-			persisted.Follow = view.Chat.follow
+			persisted.Follow = view.Chat.Following()
 		}
 		state.Threads = append(state.Threads, persisted)
 	}
@@ -138,7 +138,12 @@ func (a *App) resetAndRestoreSessionViews() error {
 		if view.Chat != nil {
 			view.Chat.offsetIdx = saved.ScrollItem
 			view.Chat.offsetLine = saved.ScrollLine
-			view.Chat.follow = saved.Follow
+			if saved.Follow {
+				view.Chat.followState.follow()
+			} else {
+				// Durable view state deliberately does not persist append baselines.
+				view.Chat.restoreAway()
+			}
 			view.Chat.viewDirty = true
 		}
 	}

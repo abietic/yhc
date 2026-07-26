@@ -1,19 +1,15 @@
 package tui
 
 import (
-	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/cloudwego/eino/schema"
 	"github.com/rivo/uniseg"
 
 	"github.com/abietic/yhc/engine"
-	"github.com/abietic/yhc/engine/session"
 )
 
 // g11AEvidenceCells is deliberately test-only. It does not use the production
@@ -287,166 +283,5 @@ func TestG11AWideAppCurrentTableSidebarOffset(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("cluster=sidebar method/profile=oracle expected=live-row actual=absent layout-mode=wide terminal-width=180 row=frame")
-	}
-}
-
-func TestG11AFollowAndPillCurrentTransitionGrid(t *testing.T) {
-	newChat := func(items int) *ChatView {
-		chat := NewChatView(defaultStyles())
-		chat.SetSize(80, 6)
-		for i := 0; i < items; i++ {
-			chat.AppendUser(fmt.Sprintf("row %d", i))
-		}
-		chat.Render(80, 6)
-		return chat
-	}
-	pill := func(chat *ChatView) bool { return strings.Contains(xansi.Strip(chat.Render(80, 6)), "bottom ↓") }
-	chat := newChat(12)
-	chat.ScrollUp(1)
-	if chat.follow || chat.scrollAwayCount != 12 || !pill(chat) {
-		t.Fatalf("transition=ScrollUp follow=%v count=%d pill=%v", chat.follow, chat.scrollAwayCount, pill(chat))
-	}
-	chat.AppendUser("one")
-	if chat.scrollAwayCount != 12 || !strings.Contains(xansi.Strip(chat.Render(80, 6)), "1 new message") {
-		t.Fatalf("transition=away-append-one count=%d", chat.scrollAwayCount)
-	}
-	chat.AppendUser("two")
-	if !strings.Contains(xansi.Strip(chat.Render(80, 6)), "2 new messages") {
-		t.Fatal("transition=away-append-many missing count")
-	}
-	chat.TruncateFrom(2)
-	if !chat.follow || chat.scrollAwayCount != 12 {
-		t.Fatalf("transition=truncate follow=%v stale-count=%d", chat.follow, chat.scrollAwayCount)
-	}
-	chat.Reset()
-	if !chat.follow || chat.scrollAwayCount != 0 {
-		t.Fatalf("transition=reset follow=%v count=%d", chat.follow, chat.scrollAwayCount)
-	}
-
-	top := newChat(12)
-	top.ScrollToTop()
-	if top.follow || top.scrollAwayCount != 0 || pill(top) {
-		t.Fatalf("transition=ScrollToTop-dead-zone follow=%v count=%d pill=%v", top.follow, top.scrollAwayCount, pill(top))
-	}
-	top.ScrollToItem(4) // search jumps use this same direct item navigation path.
-	if top.follow || top.scrollAwayCount != len(top.items) || !pill(top) {
-		t.Fatalf("transition=item-search-jump follow=%v count=%d pill=%v", top.follow, top.scrollAwayCount, pill(top))
-	}
-
-	topApp := newTestApp(80, 24)
-	topApp.chat.SetSize(topApp.layout.chatRect.Width, topApp.layout.chatHeight)
-	for i := 0; i < 12; i++ {
-		topApp.chat.AppendUser(fmt.Sprintf("top row %d", i))
-	}
-	topApp.chat.Render(topApp.layout.chatRect.Width, topApp.layout.chatHeight)
-	topApp.chat.ScrollToTop()
-	pillX := topApp.layout.chatRect.Width / 2
-	pillY := topApp.layout.chatHeight - 1
-	if topApp.pillClickHits(pillX, pillY) ||
-		strings.Contains(xansi.Strip(topApp.chat.Render(topApp.layout.chatRect.Width, topApp.layout.chatHeight)), "bottom ↓") {
-		t.Fatalf("transition=ScrollToTop-dead-zone expected=render-and-hitbox-hidden actual=visible hit=%v", topApp.pillClickHits(pillX, pillY))
-	}
-
-	searchApp := newTestApp(80, 24)
-	searchApp.chat.SetSize(searchApp.layout.chatRect.Width, searchApp.layout.chatHeight)
-	for i := 0; i < 12; i++ {
-		content := fmt.Sprintf("search row %d", i)
-		if i == 4 {
-			content += " needle"
-		}
-		searchApp.chat.AppendUser(content)
-	}
-	searchApp.chat.Render(searchApp.layout.chatRect.Width, searchApp.layout.chatHeight)
-	searchApp.openSearch()
-	_ = searchApp.handleSearchKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("needle")})
-	if searchApp.search.MatchCount() != 1 || searchApp.chat.follow ||
-		searchApp.chat.scrollAwayCount != len(searchApp.chat.items) {
-		t.Fatalf("transition=search-jump matches=%d follow=%v count=%d items=%d", searchApp.search.MatchCount(), searchApp.chat.follow, searchApp.chat.scrollAwayCount, len(searchApp.chat.items))
-	}
-
-	collapse := newChat(12)
-	collapse.ScrollUp(1)
-	collapse.AppendToolStart("g11a-read", "Read", `{"file_path":"/tmp/a.go"}`)
-	collapse.UpdateToolResult("g11a-read", "Read", "package a")
-	if !strings.Contains(xansi.Strip(collapse.Render(80, 6)), "1 new message") {
-		t.Fatal("transition=projection-collapse expected=one-before-second actual=missing")
-	}
-	collapse.AppendToolStart("g11a-grep", "Grep", `{"pattern":"TODO","path":"/tmp"}`)
-	if !strings.Contains(xansi.Strip(collapse.Render(80, 6)), "2 new messages") {
-		t.Fatal("transition=projection-collapse expected=two-before-collapse actual=missing")
-	}
-	collapse.UpdateToolResult("g11a-grep", "Grep", "Found 1 file")
-	if len(collapse.items) != 13 ||
-		!strings.Contains(xansi.Strip(collapse.Render(80, 6)), "1 new message") {
-		t.Fatalf("transition=projection-collapse items=%d baseline=%d expected=current-count-regression-to-one", len(collapse.items), collapse.scrollAwayCount)
-	}
-
-	empty := NewChatView(defaultStyles())
-	empty.SetSize(80, 6)
-	empty.ScrollToTop()
-	if empty.follow || empty.scrollAwayCount != 0 || pill(empty) {
-		t.Fatalf("transition=empty-top-dead-zone follow=%v count=%d pill=%v", empty.follow, empty.scrollAwayCount, pill(empty))
-	}
-	nonScrollable := newChat(1)
-	nonScrollable.ScrollToTop()
-	if nonScrollable.follow || nonScrollable.scrollAwayCount != 0 || pill(nonScrollable) {
-		t.Fatalf("transition=non-scrollable-top-dead-zone follow=%v count=%d pill=%v", nonScrollable.follow, nonScrollable.scrollAwayCount, pill(nonScrollable))
-	}
-
-	// Thread switching is in-memory presentation restoration: it preserves the
-	// current dead-zone values rather than reconstructing an unseen baseline.
-	app := New(Config{Resumed: true})
-	updateAppSilent(app, tea.WindowSizeMsg{Width: 80, Height: 24})
-	for i := 0; i < 12; i++ {
-		app.chat.AppendSystem("history")
-	}
-	app.chat.Render(80, app.layout.chatHeight)
-	app.chat.ScrollToTop()
-	if err := app.switchThreadView("child", engine.ThreadModeReplayOnly); err != nil {
-		t.Fatal(err)
-	}
-	if err := app.switchThreadView(fallbackLeaderThreadID, engine.ThreadModeLiveAttach); err != nil {
-		t.Fatal(err)
-	}
-	inMemoryHit := app.pillClickHits(app.layout.chatRect.Width/2, app.layout.chatHeight-1)
-	if app.chat.follow || app.chat.scrollAwayCount != 0 || inMemoryHit ||
-		strings.Contains(xansi.Strip(app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)), "bottom ↓") {
-		t.Fatalf("transition=in-memory-restore follow=%v count=%d hitbox=%v", app.chat.follow, app.chat.scrollAwayCount, inMemoryHit)
-	}
-}
-
-func TestG11ADurableRestoredAwayCurrentDeadZone(t *testing.T) {
-	dir := t.TempDir()
-	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
-		SessionID: "g11a-durable", ThreadID: "leader", CWD: dir,
-		TranscriptDir: filepath.Join(dir, "transcripts"),
-	})
-	t.Cleanup(eng.Close)
-	messages := make([]*schema.Message, 0, 24)
-	for i := 0; i < 12; i++ {
-		messages = append(messages,
-			&schema.Message{Role: schema.User, Content: fmt.Sprintf("durable prompt %d", i)},
-			&schema.Message{Role: schema.Assistant, Content: fmt.Sprintf("durable answer %d", i)},
-		)
-	}
-	eng.SetResumedMessages(messages)
-	if err := session.SaveSessionViewState(eng.GetTranscriptDir(), eng.SessionID(), session.PersistedSessionViewState{
-		SessionID: eng.SessionID(), ActiveThreadID: "leader",
-		Threads: []session.PersistedThreadViewState{{ThreadID: "leader", Follow: false}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	app := New(Config{Engine: eng, Resumed: true})
-	updateAppSilent(app, tea.WindowSizeMsg{Width: 80, Height: 24})
-	if err := app.resetAndRestoreSessionViews(); err != nil {
-		t.Fatal(err)
-	}
-	if len(app.chat.items) == 0 {
-		t.Fatal("transition=durable-restored-away expected=nonempty-projection actual=empty")
-	}
-	durableHit := app.pillClickHits(app.layout.chatRect.Width/2, app.layout.chatHeight-1)
-	if app.chat.follow || app.chat.scrollAwayCount != 0 || durableHit ||
-		strings.Contains(xansi.Strip(app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)), "bottom ↓") {
-		t.Fatalf("transition=durable-restored-away follow=%v count=%d hitbox=%v items=%d", app.chat.follow, app.chat.scrollAwayCount, durableHit, len(app.chat.items))
 	}
 }

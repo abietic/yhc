@@ -1375,14 +1375,14 @@ func (a *App) View() string {
 
 		hints := ""
 		editor := ""
-		if a.chat.follow {
+		if a.chat.Following() {
 			hints = a.renderHintSection()
 			editor = a.renderEditor()
 		}
 
 		main := renderLayoutBands(a.layout.width, a.height,
 			layoutBand{rect: a.layout.headerRect, content: contextBar},
-			layoutBand{rect: a.layout.chatRect, content: chatRendered, alignBottom: a.chat.follow},
+			layoutBand{rect: a.layout.chatRect, content: chatRendered, alignBottom: a.chat.Following()},
 			layoutBand{rect: a.layout.activityRect, content: strings.Join(activity, "\n")},
 			layoutBand{rect: a.layout.hintRect, content: hints},
 			layoutBand{rect: a.layout.editorRect, content: editor},
@@ -2305,7 +2305,7 @@ func (a *App) updateLayout() {
 		contentWidth = 10
 	}
 	lines := countVisualLines(a.textarea.Value(), contentWidth)
-	editorVisible := a.chat.follow
+	editorVisible := a.chat.Following()
 	hintHeight := 0
 	if editorVisible {
 		if hints := a.renderHintSection(); hints != "" {
@@ -2522,7 +2522,7 @@ func (a *App) renderStatus() string {
 	}
 
 	// Scroll position indicator (when user has scrolled up)
-	if !a.chat.follow && len(a.chat.items) > 0 {
+	if !a.chat.Following() && len(a.chat.items) > 0 {
 		scrollInfo := a.chatScrollInfo()
 		if scrollInfo != "" {
 			parts = append(parts, a.styles.Subtle.Render(scrollInfo))
@@ -4361,43 +4361,45 @@ func (a *App) reloadChatFromEngine() {
 		return
 	}
 	a.chat.Reset()
-	for _, msg := range a.engine.GetMessages() {
-		if msg == nil {
-			continue
+	a.chat.withHydrationIntent(func() {
+		for _, msg := range a.engine.GetMessages() {
+			if msg == nil {
+				continue
+			}
+			switch msg.Role {
+			case schema.User:
+				if msg.Extra != nil && msg.Extra["is_meta"] == true {
+					a.chat.AppendSystem(msg.Content)
+				} else if msg.Content != "" {
+					a.chat.AppendUser(msg.Content)
+				}
+			case schema.Assistant:
+				if msg.ReasoningContent != "" {
+					a.chat.StreamThinkingDelta(msg.ReasoningContent)
+					a.chat.FinishThinking()
+					a.thinkingInd.Stop()
+				}
+				if msg.Content != "" {
+					a.chat.AppendOrUpdateAssistant(msg.Content)
+					a.chat.FinishAssistant()
+				}
+				for _, tc := range msg.ToolCalls {
+					a.chat.AppendOrUpdateTool(tc.ID, tc.Function.Name, tc.Function.Arguments)
+				}
+			case schema.Tool:
+				isError := msg.Extra != nil && msg.Extra["is_error"] == true
+				if isError {
+					a.chat.UpdateToolError(msg.ToolCallID, msg.ToolName, msg.Content)
+				} else {
+					a.chat.UpdateToolResult(msg.ToolCallID, msg.ToolName, msg.Content)
+				}
+			case schema.System:
+				if msg.Content != "" {
+					a.chat.AppendSystem(msg.Content)
+				}
+			}
 		}
-		switch msg.Role {
-		case schema.User:
-			if msg.Extra != nil && msg.Extra["is_meta"] == true {
-				a.chat.AppendSystem(msg.Content)
-			} else if msg.Content != "" {
-				a.chat.AppendUser(msg.Content)
-			}
-		case schema.Assistant:
-			if msg.ReasoningContent != "" {
-				a.chat.StreamThinkingDelta(msg.ReasoningContent)
-				a.chat.FinishThinking()
-				a.thinkingInd.Stop()
-			}
-			if msg.Content != "" {
-				a.chat.AppendOrUpdateAssistant(msg.Content)
-				a.chat.FinishAssistant()
-			}
-			for _, tc := range msg.ToolCalls {
-				a.chat.AppendOrUpdateTool(tc.ID, tc.Function.Name, tc.Function.Arguments)
-			}
-		case schema.Tool:
-			isError := msg.Extra != nil && msg.Extra["is_error"] == true
-			if isError {
-				a.chat.UpdateToolError(msg.ToolCallID, msg.ToolName, msg.Content)
-			} else {
-				a.chat.UpdateToolResult(msg.ToolCallID, msg.ToolName, msg.Content)
-			}
-		case schema.System:
-			if msg.Content != "" {
-				a.chat.AppendSystem(msg.Content)
-			}
-		}
-	}
+	})
 	a.syncAgentToolTraces()
 	a.chat.ResetFollow()
 }
@@ -5317,23 +5319,14 @@ func (a *App) ShowNotification(msg string, severity NotificationSeverity) {
 // new-messages / jump-to-bottom pill rendered centered on the viewport's
 // last line (mirrors the pill geometry in ChatView.Render).
 func (a *App) pillClickHits(chatX, chatY int) bool {
-	if a.chat.follow || a.chat.scrollAwayCount <= 0 || len(a.chat.items) == 0 {
+	pill := a.chat.pillModel()
+	if !pill.visible || pill.action != chatPillActionFollow {
 		return false
 	}
 	if a.layout.chatHeight <= 0 || chatY != a.layout.chatHeight-1 {
 		return false
 	}
-	newCount := len(a.chat.items) - a.chat.scrollAwayCount
-	var pillText string
-	switch {
-	case newCount > 1:
-		pillText = fmt.Sprintf(" %d new messages ↓ ", newCount)
-	case newCount == 1:
-		pillText = " 1 new message ↓ "
-	default:
-		pillText = " Jump to bottom ↓ "
-	}
-	pillW := lipgloss.Width(a.styles.UserMessageBlock.Render(a.styles.Dim.Render(pillText)))
+	pillW := lipgloss.Width(a.styles.UserMessageBlock.Render(a.styles.Dim.Render(pill.renderText())))
 	pad := (a.layout.chatRect.Width - pillW) / 2
 	if pad < 0 {
 		pad = 0

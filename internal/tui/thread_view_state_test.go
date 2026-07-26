@@ -63,8 +63,8 @@ func TestThreadViewSwitchPreservesConversationViewState(t *testing.T) {
 	if app.chat != leaderChat || len(app.chat.Items()) != 12 {
 		t.Fatalf("leader chat was not restored: chat=%p leader=%p items=%d", app.chat, leaderChat, len(app.chat.Items()))
 	}
-	if app.chat.follow || app.chat.offsetIdx != leaderOffset || app.chat.offsetLine != leaderOffsetLine {
-		t.Fatalf("leader scroll = follow:%v offset:%d/%d, want false %d/%d", app.chat.follow, app.chat.offsetIdx, app.chat.offsetLine, leaderOffset, leaderOffsetLine)
+	if app.chat.Following() || app.chat.offsetIdx != leaderOffset || app.chat.offsetLine != leaderOffsetLine {
+		t.Fatalf("leader scroll = follow:%v offset:%d/%d, want false %d/%d", app.chat.Following(), app.chat.offsetIdx, app.chat.offsetLine, leaderOffset, leaderOffsetLine)
 	}
 	if got := app.textarea.Value(); got != "first line\nsecond line\nthird line" {
 		t.Fatalf("leader draft = %q", got)

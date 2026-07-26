@@ -93,7 +93,7 @@ func TestUserMessagePanelStickyProjectionUsesSameBar(t *testing.T) {
 	chat.AppendUser("first prompt")
 	chat.AppendSystem("first result")
 	chat.AppendSystem("second result")
-	chat.follow = false
+	chat.restoreAway()
 	chat.offsetIdx = 2
 	chat.offsetLine = 0
 	chat.viewDirty = true

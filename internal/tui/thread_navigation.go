@@ -229,31 +229,32 @@ func (a *App) projectActiveAgentTranscript() {
 	if view == nil || view.ThreadID == a.leaderThreadViewID() {
 		return
 	}
-	follow := a.chat.follow
+	follow := a.chat.Following()
 	offsetIdx := a.chat.offsetIdx
 	offsetLine := a.chat.offsetLine
-	scrollAwayCount := a.chat.scrollAwayCount
 	anchor := ""
 	if !follow && offsetIdx >= 0 && offsetIdx < len(view.projectedIDs) {
 		anchor = view.projectedIDs[offsetIdx]
 	}
 	a.chat.Reset()
 	identities := make([]string, 0, len(view.transcript.messages))
-	for _, message := range view.transcript.messages {
-		identity := agentTranscriptMessageIdentity(message)
-		if identity == "" {
-			continue
+	a.chat.withHydrationIntent(func() {
+		for _, message := range view.transcript.messages {
+			identity := agentTranscriptMessageIdentity(message)
+			if identity == "" {
+				continue
+			}
+			identities = append(identities, identity)
+			a.chat.appendHydratedHistoryItem(newAgentTranscriptHistoryItem(message))
 		}
-		identities = append(identities, identity)
-		a.chat.AppendHistoryItem(newAgentTranscriptHistoryItem(message))
-	}
-	if view.transcript.err != "" {
-		a.chat.AppendSystem("Agent transcript: " + view.transcript.err)
-	}
+		if view.transcript.err != "" {
+			a.chat.AppendSystem("Agent transcript: " + view.transcript.err)
+		}
+	})
 	if follow {
 		a.chat.ResetFollow()
 	} else {
-		a.chat.follow = false
+		a.chat.restoreAway()
 		a.chat.offsetIdx = min(max(0, offsetIdx), max(0, len(a.chat.items)-1))
 		if anchor != "" {
 			for index, identity := range identities {
@@ -264,7 +265,6 @@ func (a *App) projectActiveAgentTranscript() {
 			}
 		}
 		a.chat.offsetLine = max(0, offsetLine)
-		a.chat.scrollAwayCount = min(max(0, scrollAwayCount), len(a.chat.items))
 		a.chat.viewDirty = true
 	}
 	if a.selection != nil {
@@ -347,27 +347,27 @@ func (a *App) projectAgentThread(detail engine.AgentDetailSnapshot) {
 	if view.projectedAgentID == detail.Agent.AgentID && view.projectedRevision == detail.Revision && len(a.chat.Items()) > 0 {
 		return
 	}
-	follow := a.chat.follow
+	follow := a.chat.Following()
 	offsetIdx := a.chat.offsetIdx
 	offsetLine := a.chat.offsetLine
-	scrollAwayCount := a.chat.scrollAwayCount
 	a.chat.Reset()
-	for _, message := range detail.Messages {
-		a.appendAgentDetailMessage(message)
-	}
-	if detail.LoadError != "" {
-		a.chat.AppendSystem("Agent detail: " + detail.LoadError)
-	}
+	a.chat.withHydrationIntent(func() {
+		for _, message := range detail.Messages {
+			a.appendAgentDetailMessage(message)
+		}
+		if detail.LoadError != "" {
+			a.chat.AppendSystem("Agent detail: " + detail.LoadError)
+		}
+	})
 	if isThreadTerminalStatus(detail.Thread.Status) {
 		a.chat.FinishAssistant()
 	}
 	if follow {
 		a.chat.ResetFollow()
 	} else {
-		a.chat.follow = false
+		a.chat.restoreAway()
 		a.chat.offsetIdx = min(max(0, offsetIdx), max(0, len(a.chat.items)-1))
 		a.chat.offsetLine = max(0, offsetLine)
-		a.chat.scrollAwayCount = min(max(0, scrollAwayCount), len(a.chat.items))
 		a.chat.viewDirty = true
 	}
 	view.projectedAgentID = detail.Agent.AgentID
@@ -453,7 +453,7 @@ func (a *App) refreshActiveThreadProjectionWithCmd() (bool, tea.Cmd) {
 				a.projectActiveAgentTranscript()
 			}
 			force := !changed && view.transcript.initialized && selection.writable() &&
-				a.chat.follow && revision > view.transcript.revision
+				a.chat.Following() && revision > view.transcript.revision
 			if request, started := view.transcript.begin(agentTranscriptSurfaceThread, force); started {
 				pageCmd = agentTranscriptPageCmd(a.agentTranscriptProvider, request)
 			}

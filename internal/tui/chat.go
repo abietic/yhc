@@ -31,11 +31,12 @@ type renderCacheEntry struct {
 
 // ChatView manages the scrollable list of chat messages.
 type ChatView struct {
-	items  []ChatItem
-	width  int
-	height int
-	follow bool // auto-scroll to bottom
-	styles Styles
+	items        []ChatItem
+	width        int
+	height       int
+	followState  chatFollowState
+	appendIntent chatAppendIntent
+	styles       Styles
 	// themeGen invalidates both streaming and frozen per-item renders when the
 	// live theme changes without discarding semantic chat state.
 	themeGen uint64
@@ -43,9 +44,6 @@ type ChatView struct {
 	// Item-index scrolling (replaces flat offset)
 	offsetIdx  int // index of first visible item
 	offsetLine int // lines already scrolled within that item
-
-	// New messages pill: track item count at scroll-away point
-	scrollAwayCount int // item count when user first scrolled away; 0 = not tracking
 
 	// Semantic item registry and render cache. The registry preserves legacy
 	// pointer lookup while the cache itself uses explicit HistoryItem identity.
@@ -72,6 +70,72 @@ type ChatView struct {
 	// Scroll animation state
 	scrollRemaining int // lines remaining to scroll in animation
 }
+
+// chatAppendIntent makes the origin of every top-level append explicit. Only
+// live appends contribute to the presentation-only unseen epoch.
+type chatAppendIntent uint8
+
+const (
+	chatAppendLive chatAppendIntent = iota
+	chatAppendHydration
+)
+
+type chatFollowState struct {
+	following     bool
+	appendEpoch   uint64
+	baselineEpoch uint64
+	baselineValid bool
+}
+
+func newChatFollowState() chatFollowState { return chatFollowState{following: true} }
+
+func (s *chatFollowState) recordAppend(intent chatAppendIntent) {
+	if intent == chatAppendLive && s.appendEpoch < ^uint64(0) {
+		s.appendEpoch++
+	}
+}
+
+func (s *chatFollowState) leave() {
+	if s.following {
+		s.following = false
+		s.baselineEpoch = s.appendEpoch
+		s.baselineValid = true
+	}
+}
+
+func (s *chatFollowState) follow() {
+	s.following = true
+	s.baselineEpoch = 0
+	s.baselineValid = false
+}
+
+func (s *chatFollowState) restoreAway() {
+	s.following = false
+	s.baselineEpoch = 0
+	s.baselineValid = false
+}
+
+func (s chatFollowState) unseen() uint64 {
+	if !s.baselineValid || s.appendEpoch < s.baselineEpoch {
+		return 0
+	}
+	return s.appendEpoch - s.baselineEpoch
+}
+
+type chatPillAction uint8
+
+const (
+	chatPillActionNone chatPillAction = iota
+	chatPillActionFollow
+)
+
+type chatPillModel struct {
+	visible bool
+	label   string
+	action  chatPillAction
+}
+
+func (p chatPillModel) renderText() string { return " " + p.label + " ↓ " }
 
 // RenderedContent returns the last rendered view content for text extraction.
 func (c *ChatView) RenderedContent() string {
@@ -307,7 +371,7 @@ func (c *ChatView) RenderItemRange(startItem, startLine, startCol, endItem, endL
 
 func NewChatView(styles Styles) *ChatView {
 	return &ChatView{
-		follow:           true,
+		followState:      newChatFollowState(),
 		styles:           styles,
 		toolsByID:        make(map[string]*ToolMessage),
 		historyItems:     make(map[ChatItem]HistoryItem),
@@ -336,18 +400,22 @@ func (c *ChatView) SetSize(width, height int) {
 // views use stale cache and won't show animation changes anyway.
 func (c *ChatView) SetSpinnerCount(count int) {
 	c.spinnerCount = count
-	if c.follow {
+	if c.followState.following {
 		c.viewDirty = true
 	}
 }
 
 // ResetFollow re-enables auto-follow (snap to bottom on next render).
 func (c *ChatView) ResetFollow() {
-	if c.follow {
+	if c.followState.following {
 		return
 	}
-	c.follow = true
-	c.scrollAwayCount = 0
+	c.followState.follow()
+	c.viewDirty = true
+}
+
+func (c *ChatView) restoreAway() {
+	c.followState.restoreAway()
 	c.viewDirty = true
 }
 
@@ -357,8 +425,7 @@ func (c *ChatView) Reset() {
 	c.items = nil
 	c.offsetIdx = 0
 	c.offsetLine = 0
-	c.scrollAwayCount = 0
-	c.follow = true
+	c.followState.follow()
 	c.currentAssistant = nil
 	c.currentThinking = nil
 	c.toolsByID = make(map[string]*ToolMessage)
@@ -371,24 +438,66 @@ func (c *ChatView) Reset() {
 	c.viewCache = ""
 }
 
-// AppendHistoryItem adds a native semantic item. Existing message families use
-// appendChatItem until their dedicated M4 renderer is ported.
+// AppendHistoryItem adds one live native semantic item. Existing message
+// families use appendChatItem until their dedicated M4 renderer is ported.
 func (c *ChatView) AppendHistoryItem(item HistoryItem) {
+	c.appendHistoryItem(item, chatAppendLive)
+}
+
+func (c *ChatView) appendHydratedHistoryItem(item HistoryItem) {
+	c.appendHistoryItem(item, chatAppendHydration)
+}
+
+func (c *ChatView) appendHistoryItem(item HistoryItem, intent chatAppendIntent) {
 	if item == nil {
 		return
 	}
 	legacy := &semanticChatItem{item: item}
 	c.items = append(c.items, legacy)
 	c.registerHistoryItem(legacy, item)
+	c.followState.recordAppend(intent)
 	c.viewDirty = true
 }
 
 func (c *ChatView) appendChatItem(item ChatItem) {
+	c.appendChatItemWithIntent(item, c.appendIntent)
+}
+
+func (c *ChatView) appendChatItemWithIntent(item ChatItem, intent chatAppendIntent) {
 	if item == nil {
 		return
 	}
 	c.items = append(c.items, item)
 	c.registerHistoryItem(item, nil)
+	c.followState.recordAppend(intent)
+}
+
+func (c *ChatView) withHydrationIntent(fn func()) {
+	previous := c.appendIntent
+	c.appendIntent = chatAppendHydration
+	defer func() { c.appendIntent = previous }()
+	fn()
+}
+
+// Following reports whether the presentation viewport remains at the live end.
+func (c *ChatView) Following() bool { return c != nil && c.followState.following }
+
+func (c *ChatView) pillModel() chatPillModel {
+	if c == nil || c.followState.following || len(c.items) == 0 {
+		return chatPillModel{}
+	}
+	unseen := c.followState.unseen()
+	if unseen == 0 {
+		return chatPillModel{visible: true, label: "Jump to bottom", action: chatPillActionFollow}
+	}
+	if unseen == 1 {
+		return chatPillModel{visible: true, label: "1 new message", action: chatPillActionFollow}
+	}
+	return chatPillModel{
+		visible: true,
+		label:   fmt.Sprintf("%d new messages", unseen),
+		action:  chatPillActionFollow,
+	}
 }
 
 func (c *ChatView) registerHistoryItem(item ChatItem, semantic HistoryItem) HistoryItem {
@@ -796,7 +905,7 @@ func (c *ChatView) tryCollapseTools() {
 	}
 	// Remove both individual items, add the group
 	c.items = c.items[:len(c.items)-2]
-	c.appendChatItem(group)
+	c.appendChatItemWithIntent(group, chatAppendHydration)
 	// Clean up render cache for replaced items
 	c.forgetHistoryItem(prevTool)
 	c.forgetHistoryItem(lastTool)
@@ -806,10 +915,13 @@ func (c *ChatView) tryCollapseTools() {
 
 // ScrollUp scrolls the chat up by n lines.
 func (c *ChatView) ScrollUp(n int) {
-	if c.follow && c.scrollAwayCount == 0 {
-		c.scrollAwayCount = len(c.items) // snapshot on first scroll-away
+	if n <= 0 || !c.canScrollAway() {
+		return
 	}
-	c.follow = false
+	if c.followState.following {
+		c.computeFollowOffset(c.renderWidth(), c.height)
+	}
+	c.followState.leave()
 	c.viewDirty = true
 	for n > 0 {
 		if c.offsetLine > 0 {
@@ -833,7 +945,7 @@ func (c *ChatView) ScrollUp(n int) {
 // ScrollDown scrolls the chat down by n lines.
 func (c *ChatView) ScrollDown(n int) {
 	// Already following (at bottom) — nothing to do.
-	if c.follow {
+	if n <= 0 || c.followState.following {
 		return
 	}
 	c.viewDirty = true
@@ -860,12 +972,11 @@ func (c *ChatView) ScrollDown(n int) {
 	// Clamp at the follow offset: scrolling further only reveals top padding
 	// (a mostly blank screen), so snap straight to the bottom instead of
 	// rendering degenerate frames before follow recomputes.
-	if !c.follow {
+	if !c.followState.following {
 		maxIdx, maxLine := c.followOffset(rw, c.height)
 		if c.offsetIdx >= len(c.items) || c.offsetIdx > maxIdx ||
 			(c.offsetIdx == maxIdx && c.offsetLine >= maxLine) {
-			c.follow = true
-			c.scrollAwayCount = 0
+			c.followState.follow()
 			c.offsetIdx = 0
 			c.offsetLine = 0
 		}
@@ -892,7 +1003,10 @@ func (c *ChatView) followOffset(width, height int) (int, int) {
 
 // ScrollToTop scrolls to the top.
 func (c *ChatView) ScrollToTop() {
-	c.follow = false
+	if !c.canScrollAway() {
+		return
+	}
+	c.followState.leave()
 	c.offsetIdx = 0
 	c.offsetLine = 0
 	c.viewDirty = true
@@ -900,11 +1014,10 @@ func (c *ChatView) ScrollToTop() {
 
 // ScrollToBottom scrolls to the bottom.
 func (c *ChatView) ScrollToBottom() {
-	if c.follow {
+	if c.followState.following {
 		return // already at bottom
 	}
-	c.follow = true
-	c.scrollAwayCount = 0
+	c.followState.follow()
 	c.viewDirty = true
 }
 
@@ -960,14 +1073,25 @@ func (c *ChatView) FinishScrollAnimation() {
 
 // ScrollToItem scrolls the view so that the item at the given index is visible.
 func (c *ChatView) ScrollToItem(idx int) {
-	if idx < 0 || idx >= len(c.items) {
+	if idx < 0 || idx >= len(c.items) || !c.canScrollAway() {
 		return
 	}
-	c.follow = false
+	maxIdx, maxLine := c.followOffset(c.renderWidth(), c.height)
+	if idx == maxIdx && maxLine == 0 {
+		return
+	}
+	c.followState.leave()
 	c.offsetIdx = idx
 	c.offsetLine = 0
-	c.scrollAwayCount = len(c.items)
 	c.viewDirty = true
+}
+
+func (c *ChatView) canScrollAway() bool {
+	if c == nil || len(c.items) == 0 || c.height <= 0 {
+		return false
+	}
+	idx, line := c.followOffset(c.renderWidth(), c.height)
+	return idx > 0 || line > 0
 }
 
 // Items returns the chat items slice for external iteration (e.g. search).
@@ -1002,7 +1126,7 @@ func (c *ChatView) TruncateFrom(fromIdx int) {
 	c.items = c.items[:fromIdx]
 	c.currentAssistant = nil
 	c.currentThinking = nil
-	c.follow = true
+	c.followState.follow()
 	c.viewDirty = true
 }
 
@@ -1102,7 +1226,7 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 
 	// When user has scrolled away, use stale cache for streaming items.
 	// This makes scroll O(1) during active streaming.
-	if !c.follow && !semantic.Finished() && fresh && entry.width == width {
+	if !c.followState.following && !semantic.Finished() && fresh && entry.width == width {
 		return entry
 	}
 
@@ -1179,7 +1303,7 @@ func (c *ChatView) Render(width, height int) string {
 	// Sticky prompt header: when scrolled up, show last user prompt at top.
 	// Reference: StickyPromptHeader in FullscreenLayout.tsx — 1 fixed line.
 	var stickyLine string
-	if !c.follow {
+	if !c.followState.following {
 		if text := c.findLastUserPromptBefore(c.offsetIdx); text != "" {
 			// Truncate to width, collapse whitespace
 			text = strings.Join(strings.Fields(text), " ")
@@ -1200,7 +1324,7 @@ func (c *ChatView) Render(width, height int) string {
 	}
 
 	// If follow mode, compute offset to show bottom
-	if c.follow {
+	if c.followState.following {
 		c.computeFollowOffset(renderWidth, height)
 	}
 
@@ -1253,24 +1377,15 @@ func (c *ChatView) Render(width, height int) string {
 
 	// New messages pill: overlay at bottom when scrolled away with new items.
 	// Reference: NewMessagesPill in FullscreenLayout.tsx — centered, dimmed bg.
-	if !c.follow && c.scrollAwayCount > 0 && len(lines) > 0 {
-		newCount := len(c.items) - c.scrollAwayCount
-		var pillText string
-		if newCount > 1 {
-			pillText = fmt.Sprintf(" %d new messages ↓ ", newCount)
-		} else if newCount == 1 {
-			pillText = " 1 new message ↓ "
-		} else {
-			pillText = " Jump to bottom ↓ "
-		}
-		pill := c.styles.UserMessageBlock.Render(c.styles.Dim.Render(pillText))
+	if pill := c.pillModel(); pill.visible && len(lines) > 0 {
+		pillText := c.styles.UserMessageBlock.Render(c.styles.Dim.Render(pill.renderText()))
 		// Center the pill on the last line
-		pillW := lipgloss.Width(pill)
+		pillW := lipgloss.Width(pillText)
 		pad := (width - pillW) / 2
 		if pad < 0 {
 			pad = 0
 		}
-		lines[len(lines)-1] = strings.Repeat(" ", pad) + pill
+		lines[len(lines)-1] = strings.Repeat(" ", pad) + pillText
 	}
 
 	result := strings.Join(lines, "\n")

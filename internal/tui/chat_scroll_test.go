@@ -16,19 +16,19 @@ func TestChatViewScrollUpDown(t *testing.T) {
 
 	// Should start at follow mode (bottom)
 	chat.Render(80, 10)
-	if !chat.follow {
+	if !chat.Following() {
 		t.Error("should start in follow mode")
 	}
 
 	// ScrollUp should disable follow
 	chat.ScrollUp(5)
-	if chat.follow {
+	if chat.Following() {
 		t.Error("ScrollUp should disable follow mode")
 	}
 
 	// ScrollToBottom should re-enable follow
 	chat.ScrollToBottom()
-	if !chat.follow {
+	if !chat.Following() {
 		t.Error("ScrollToBottom should enable follow mode")
 	}
 }
@@ -187,16 +187,16 @@ func TestChatViewScrollDownClampsAtFollowOffset(t *testing.T) {
 	chat.offsetIdx = maxIdx
 	chat.offsetLine = maxLine
 	chat.ScrollDown(0)
-	if !chat.follow {
-		t.Fatal("exact follow offset did not restore follow mode")
+	if chat.Following() {
+		t.Fatal("zero-distance scroll changed follow mode")
 	}
 	chat.ScrollToTop()
 
 	frames := 0
-	for !chat.follow && frames < 60 {
+	for !chat.Following() && frames < 60 {
 		chat.ScrollDown(3)
 		frames++
-		if !chat.follow {
+		if !chat.Following() {
 			// Never past the follow offset.
 			if chat.offsetIdx > maxIdx || (chat.offsetIdx == maxIdx && chat.offsetLine > maxLine) {
 				t.Fatalf("frame %d: offset (%d,%d) past follow offset (%d,%d)",
@@ -211,7 +211,7 @@ func TestChatViewScrollDownClampsAtFollowOffset(t *testing.T) {
 			}
 		}
 	}
-	if !chat.follow {
+	if !chat.Following() {
 		t.Fatal("never reached follow after clamp")
 	}
 	// Final bottom view is a full screenful.
