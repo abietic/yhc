@@ -172,6 +172,66 @@ func TestP20R1BypassConfirmationBackPreservesPresentationAndCancelIsExplicit(t *
 	}
 }
 
+func TestP20R3BypassConfirmationIsVisibleAndRequiresDistinctChoice(t *testing.T) {
+	dialog, responseCh := p201PlanDialog(
+		t,
+		permission.ModeDefault,
+		48,
+	)
+	dialog.focus = planFocusActions
+	dialog.selectedIdx = 2
+
+	done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if done || dialog.focus != planFocusBypassConfirmation ||
+		dialog.PlanResult() != nil {
+		t.Fatalf(
+			"first bypass action closed dialog: done=%v focus=%v result=%#v",
+			done,
+			dialog.focus,
+			dialog.PlanResult(),
+		)
+	}
+	rendered := xansi.Strip(dialog.Overlay("", 80, 24))
+	for _, required := range []string{
+		"Bypass permissions disables all tool permission checks.",
+		"❯ No, return to actions",
+		"Yes, bypass permissions",
+		"Confirm bypass",
+	} {
+		if !strings.Contains(rendered, required) {
+			t.Fatalf("confirmation frame missing %q:\n%s", required, rendered)
+		}
+	}
+
+	done, _ = dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if done || dialog.focus != planFocusActions || dialog.PlanResult() != nil {
+		t.Fatalf(
+			"default No settled bypass: done=%v focus=%v result=%#v",
+			done,
+			dialog.focus,
+			dialog.PlanResult(),
+		)
+	}
+
+	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	rendered = xansi.Strip(dialog.Overlay("", 80, 24))
+	if !strings.Contains(rendered, "❯ Yes, bypass permissions") {
+		t.Fatalf("explicit Yes selection is not visible:\n%s", rendered)
+	}
+	done, _ = dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	result := dialog.PlanResult()
+	if !done || result == nil ||
+		result.Outcome != engine.PlanApprovalApprove ||
+		result.TargetMode != permission.ModeBypassPermissions ||
+		!result.Confirmed {
+		t.Fatalf("explicit Yes result: done=%v result=%#v", done, result)
+	}
+	if response := <-responseCh; response != PermissionAllow {
+		t.Fatalf("explicit Yes response = %v", response)
+	}
+}
+
 func TestP201PlanInvalidOverlayClearsPublishedGeometry(t *testing.T) {
 	dialog, _ := p201PlanDialog(t, permission.ModeDefault, 48)
 	dialog.Overlay("", 80, 24)

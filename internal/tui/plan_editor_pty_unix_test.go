@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,11 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
+	"github.com/muesli/termenv"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/permission"
@@ -44,6 +49,7 @@ printf '\033[?1049lFAKE_VIM_DONE\n'
 		p203PlanEditorPTYHelperEnv+"=1",
 		"VISUAL="+editorScript+" --wait",
 		"EDITOR="+filepath.Join(t.TempDir(), "ignored-editor"),
+		"TERM=xterm-256color",
 	)
 	terminal, err := pty.StartWithSize(
 		command,
@@ -53,6 +59,13 @@ printf '\033[?1049lFAKE_VIM_DONE\n'
 		t.Fatalf("start Plan editor PTY: %v", err)
 	}
 	defer terminal.Close() //nolint:errcheck
+	t.Cleanup(func() {
+		if command.ProcessState != nil {
+			return
+		}
+		_ = command.Process.Kill()
+		_ = command.Wait()
+	})
 
 	output := &lockedPTYOutput{}
 	readDone := make(chan struct{})
@@ -148,8 +161,50 @@ printf '\033[?1049lFAKE_VIM_DONE\n'
 	writePTY(t, terminal, "\t")
 	writePTY(t, terminal, "\r")
 	waitPTYContainsAfter(t, command, output, feedbackMark, "keep rollback notes")
+	feedbackRaw := output.raw()
+	caretVisible, caretEvidence := p20R3FeedbackCaretVisible(
+		feedbackRaw[feedbackMark:],
+		100,
+		28,
+	)
+	if !caretVisible {
+		t.Fatalf(
+			"Plan feedback caret is not visible after terminal reacquisition: %s\n%s",
+			caretEvidence,
+			output.raw(),
+		)
+	}
 	writePTY(t, terminal, "\x1b")
 	waitPTYContainsAfter(t, command, output, feedbackMark, "Actions")
+
+	confirmationMark := output.size()
+	writePTY(t, terminal, "\x1b[A")
+	writePTY(t, terminal, "\r")
+	waitPTYContainsAfter(
+		t,
+		command,
+		output,
+		confirmationMark,
+		"Bypass permissions disables all tool permission checks.",
+	)
+	waitPTYContainsAfter(
+		t,
+		command,
+		output,
+		confirmationMark,
+		"❯ No, return to actions",
+	)
+	yesMark := output.size()
+	writePTY(t, terminal, "\t")
+	waitPTYContainsAfter(
+		t,
+		command,
+		output,
+		yesMark,
+		"❯ Yes, bypass permissions",
+	)
+	writePTY(t, terminal, "\x1b")
+	waitPTYContainsAfter(t, command, output, yesMark, "Actions")
 
 	closeMark := output.size()
 	writePTY(t, terminal, "\x1b")
@@ -181,6 +236,7 @@ printf '\033[?1049lFAKE_VIM_DONE\n'
 
 func runP203PlanEditorPTYHelper(t *testing.T) {
 	t.Helper()
+	lipgloss.SetColorProfile(termenv.ANSI)
 	planPath := filepath.Join(t.TempDir(), "计划 with space.md")
 	var plan strings.Builder
 	plan.WriteString("# PTY external editor plan\n\n")
@@ -201,6 +257,7 @@ func runP203PlanEditorPTYHelper(t *testing.T) {
 		FocusReporting: true,
 		Mouse:          true,
 		BracketedPaste: true,
+		Color:          terminalcap.ColorANSI16,
 	}
 	app := New(Config{
 		Resumed:       true,
@@ -242,6 +299,57 @@ func runP203PlanEditorPTYHelper(t *testing.T) {
 		t.Fatalf("run Plan editor PTY helper: %v", err)
 	}
 	_, _ = os.Stdout.WriteString("P20_3_PLAN_EDITOR_HELPER_RESTORED")
+}
+
+func p20R3FeedbackCaretVisible(
+	raw string,
+	width, height int,
+) (bool, string) {
+	emulator := vt.NewEmulator(width, height)
+	if _, err := emulator.WriteString(raw); err != nil {
+		return false, err.Error()
+	}
+	needle := []rune("keep rollback notes")
+	for y := 0; y < height; y++ {
+		for x := 0; x+len(needle) <= width; x++ {
+			matched := true
+			for index, expected := range needle {
+				cell := emulator.CellAt(x+index, y)
+				if cell == nil || cell.Content != string(expected) {
+					matched = false
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+			caret := emulator.CellAt(x+5, y)
+			before := emulator.CellAt(x+4, y)
+			if caret == nil || before == nil || caret.Content != "r" {
+				return false, "feedback text matched without expected cursor cell"
+			}
+			caretForeground, caretBackground := caret.Style.Fg, caret.Style.Bg
+			beforeForeground, beforeBackground := before.Style.Fg, before.Style.Bg
+			if caret.Style.Attrs&uv.AttrReverse != 0 {
+				caretForeground, caretBackground = caretBackground, caretForeground
+			}
+			if before.Style.Attrs&uv.AttrReverse != 0 {
+				beforeForeground, beforeBackground = beforeBackground, beforeForeground
+			}
+			visible := !p20R2SameColor(caretBackground, beforeBackground) &&
+				!p20R2SameColor(caretForeground, beforeForeground)
+			return visible, fmt.Sprintf(
+				"before attrs=%v fg=%s bg=%s; caret attrs=%v fg=%s bg=%s",
+				before.Style.Attrs,
+				p20R2ColorString(beforeForeground),
+				p20R2ColorString(beforeBackground),
+				caret.Style.Attrs,
+				p20R2ColorString(caretForeground),
+				p20R2ColorString(caretBackground),
+			)
+		}
+	}
+	return false, "feedback text not found in final terminal cells"
 }
 
 func waitP203RawContainsAfter(
