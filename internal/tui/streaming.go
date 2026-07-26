@@ -286,12 +286,21 @@ func (m *StreamingMessage) Tick() {
 
 // Render implements ChatItem.
 func (m *StreamingMessage) Render(width int, styles Styles) string {
-	lines := m.RenderLines(width, styles)
+	return m.RenderWithEnvironment(width, defaultRenderEnvironment(styles))
+}
+
+func (m *StreamingMessage) RenderWithEnvironment(width int, env RenderEnvironment) string {
+	lines := m.RenderLinesWithEnvironment(width, env)
 	return strings.Join(lines, "\n")
 }
 
 // RenderLines renders the streaming message with cursor and indicator.
 func (m *StreamingMessage) RenderLines(width int, styles Styles) []string {
+	return m.RenderLinesWithEnvironment(width, defaultRenderEnvironment(styles))
+}
+
+func (m *StreamingMessage) RenderLinesWithEnvironment(width int, env RenderEnvironment) []string {
+	styles := env.normalized().styles
 	if m.content == "" && m.renderer.IsStreaming() {
 		return []string{"  " + styles.Subtle.Render("...") + m.renderer.RenderCursor(styles)}
 	}
@@ -315,7 +324,7 @@ func (m *StreamingMessage) RenderLines(width int, styles Styles) []string {
 	}
 
 	// Use the streaming markdown renderer for efficient prefix-cached rendering
-	rendered := m.streamingMd.Render(renderContent, contentWidth, styles.theme)
+	rendered := m.streamingMd.renderWithEnvironment(renderContent, contentWidth, env)
 
 	// Split into lines and format with prefix
 	renderedLines := strings.Split(rendered, "\n")

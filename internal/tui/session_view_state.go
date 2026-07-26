@@ -81,7 +81,7 @@ func (a *App) resetAndRestoreSessionViews() error {
 	}
 	leaderID := normalizeThreadViewID(a.engine.ThreadID())
 	a.cancelHistorySearch()
-	a.chat = NewChatView(a.styles)
+	a.chat = newChatViewWithRenderEnvironment(a.renderEnvironment)
 	a.search = NewSearchOverlay(a.styles)
 	a.selection = &Selection{}
 	a.composerElements = nil
@@ -92,7 +92,7 @@ func (a *App) resetAndRestoreSessionViews() error {
 	a.textarea.SetValue("")
 	a.inputMode = InputNormal
 	a.threadDetailTab = agentDetailOverview
-	a.threadViews = newThreadViewStore(defaultThreadViewLimit, leaderID, a.styles)
+	a.threadViews = newThreadViewStoreWithRenderEnvironment(defaultThreadViewLimit, leaderID, a.renderEnvironment)
 	leader := a.threadViews.active()
 	leader.Chat = a.chat
 	leader.Search = a.search

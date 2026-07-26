@@ -21,12 +21,14 @@ type ChatItem interface {
 
 // renderCacheEntry holds a cached render result for one item.
 type renderCacheEntry struct {
-	version  uint64
-	width    int
-	lines    []string // pre-split for O(1) line access
-	height   int      // len(lines)
-	frozen   bool     // Finished() items never change again
-	themeGen uint64   // active ChatView style generation
+	version     uint64
+	width       int
+	lines       []string // pre-split for O(1) line access
+	height      int      // len(lines)
+	frozen      bool     // Finished() items never change again
+	themeGen    uint64   // active ChatView style generation
+	geometryGen uint64
+	environment renderEnvironmentIdentity
 }
 
 // ChatView manages the scrollable list of chat messages.
@@ -37,6 +39,7 @@ type ChatView struct {
 	followState  chatFollowState
 	appendIntent chatAppendIntent
 	styles       Styles
+	environment  RenderEnvironment
 	// themeGen invalidates both streaming and frozen per-item renders when the
 	// live theme changes without discarding semantic chat state.
 	themeGen uint64
@@ -56,6 +59,9 @@ type ChatView struct {
 	// Viewport cache — avoids re-assembly when nothing changed between View() calls
 	viewDirty bool
 	viewCache string
+	// viewCacheEnvironment binds the assembled viewport to the same immutable
+	// geometry input as its per-item entries.
+	viewCacheEnvironment renderEnvironmentIdentity
 
 	// For streaming assistant/thinking messages
 	currentAssistant *AssistantMessage
@@ -370,9 +376,15 @@ func (c *ChatView) RenderItemRange(startItem, startLine, startCol, endItem, endL
 }
 
 func NewChatView(styles Styles) *ChatView {
+	return newChatViewWithRenderEnvironment(defaultRenderEnvironment(styles))
+}
+
+func newChatViewWithRenderEnvironment(env RenderEnvironment) *ChatView {
+	env = env.normalized()
 	return &ChatView{
 		followState:      newChatFollowState(),
-		styles:           styles,
+		styles:           env.styles,
+		environment:      env,
 		toolsByID:        make(map[string]*ToolMessage),
 		historyItems:     make(map[ChatItem]HistoryItem),
 		historyCacheKeys: make(map[ChatItem]string),
@@ -384,8 +396,14 @@ func NewChatView(styles Styles) *ChatView {
 // SetStyles applies a live theme and invalidates every cached render,
 // including frozen finished items.
 func (c *ChatView) SetStyles(styles Styles) {
-	c.styles = styles
-	c.themeGen++
+	c.SetRenderEnvironment(c.environment.withStyles(styles))
+}
+
+// SetRenderEnvironment invalidates presentation caches without changing chat semantics.
+func (c *ChatView) SetRenderEnvironment(env RenderEnvironment) {
+	c.environment = env.normalized()
+	c.styles = c.environment.styles
+	c.themeGen = c.environment.themeGen // retained for compatibility tests
 	c.viewDirty = true
 }
 
@@ -436,6 +454,7 @@ func (c *ChatView) Reset() {
 	c.renderCache = make(map[string]*renderCacheEntry)
 	c.viewDirty = true
 	c.viewCache = ""
+	c.viewCacheEnvironment = renderEnvironmentIdentity{}
 }
 
 // AppendHistoryItem adds one live native semantic item. Existing message
@@ -1190,9 +1209,9 @@ func (c *ChatView) renderAllHistory(width int, mode HistoryRenderMode) string {
 	for _, item := range c.items {
 		semantic := c.historyItem(item)
 		parts = append(parts, renderHistoryItem(semantic, HistoryRenderContext{
-			Width:  rw,
-			Styles: c.styles,
-			Mode:   mode,
+			Width:       rw,
+			Environment: c.environment,
+			Mode:        mode,
 		}))
 	}
 	return strings.Join(parts, "\n\n")
@@ -1216,12 +1235,13 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 	semantic := c.historyItem(item)
 	cacheKey := c.historyCacheKey(item)
 	entry, ok := c.renderCache[cacheKey]
-	fresh := ok && entry.themeGen == c.themeGen
+	environment := c.environment.identity()
+	fresh := ok && entry.environment == environment
 	if fresh && entry.frozen {
-		if intAbs(entry.width-width) <= 2 && entry.version == semantic.Version() {
-			return entry // permanent cache hit — tolerate ±2 width jitter
+		if entry.width == width && entry.version == semantic.Version() {
+			return entry
 		}
-		// Width changed beyond tolerance or explicit version changed — must re-render even frozen items.
+		// Exact width or version changed — re-render even frozen items.
 	}
 
 	// When user has scrolled away, use stale cache for streaming items.
@@ -1246,12 +1266,12 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 	// Use RenderLines for AssistantMessage to avoid Join→Split roundtrip
 	var lines []string
 	if am, isAssistant := item.(*AssistantMessage); isAssistant {
-		lines = am.RenderLines(width, c.styles)
+		lines = am.RenderLinesWithEnvironment(width, c.environment)
 	} else {
 		rendered := renderHistoryItem(semantic, HistoryRenderContext{
-			Width:  width,
-			Styles: c.styles,
-			Mode:   HistoryRenderRich,
+			Width:       width,
+			Environment: c.environment,
+			Mode:        HistoryRenderRich,
 		})
 		lines = strings.Split(rendered, "\n")
 		// Truncate lines that overflow due to emoji/wide-char width issues.
@@ -1266,12 +1286,14 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 	canFreeze := semantic.Finished()
 
 	entry = &renderCacheEntry{
-		version:  ver,
-		width:    width,
-		lines:    lines,
-		height:   len(lines),
-		frozen:   canFreeze,
-		themeGen: c.themeGen,
+		version:     ver,
+		width:       width,
+		lines:       lines,
+		height:      len(lines),
+		frozen:      canFreeze,
+		themeGen:    c.themeGen,
+		geometryGen: c.environment.geometryGen,
+		environment: environment,
 	}
 	c.renderCache[cacheKey] = entry
 	return entry
@@ -1294,7 +1316,9 @@ func (c *ChatView) Render(width, height int) string {
 	}
 
 	// Viewport cache: if nothing changed since last render, return cached string.
-	if !c.viewDirty && c.viewCache != "" {
+	environment := c.environment.identity()
+	if !c.viewDirty && c.viewCache != "" &&
+		c.viewCacheEnvironment == environment {
 		return c.viewCache
 	}
 
@@ -1393,6 +1417,7 @@ func (c *ChatView) Render(width, height int) string {
 		result = stickyLine + "\n" + result
 	}
 	c.viewCache = result
+	c.viewCacheEnvironment = environment
 	c.viewDirty = false
 	return result
 }
@@ -1603,10 +1628,19 @@ func (m *AssistantMessage) Render(width int, styles Styles) string {
 	return strings.Join(lines, "\n")
 }
 
+func (m *AssistantMessage) RenderWithEnvironment(width int, env RenderEnvironment) string {
+	return strings.Join(m.RenderLinesWithEnvironment(width, env), "\n")
+}
+
 // RenderLines returns pre-split lines to avoid Join→Split roundtrip in renderItem.
 // Uses crush's synchronous per-message streamingMarkdown: the prefix cache makes
 // re-rendering cheap enough to do in the render path without async glamour.
 func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
+	return m.RenderLinesWithEnvironment(width, defaultRenderEnvironment(styles))
+}
+
+func (m *AssistantMessage) RenderLinesWithEnvironment(width int, env RenderEnvironment) []string {
+	styles := env.normalized().styles
 	if m.content == "" {
 		return []string{"  " + styles.Subtle.Render("...")}
 	}
@@ -1623,7 +1657,7 @@ func (m *AssistantMessage) RenderLines(width int, styles Styles) []string {
 	// Synchronous glamour render via per-message streaming cache.
 	// During streaming, the prefix cache means only the trailing partial
 	// is re-rendered each flush. Once finished, the full result is cached.
-	rendered := m.streamingMd.Render(m.content, contentWidth, styles.theme)
+	rendered := m.streamingMd.renderWithEnvironment(m.content, contentWidth, env)
 
 	// Format: filled-star brand prefix on the first line, indented continuation.
 	renderedLines := strings.Split(rendered, "\n")

@@ -87,19 +87,26 @@ type threadViewStore struct {
 	activeThreadID string
 	nextUse        uint64
 	styles         Styles
+	environment    RenderEnvironment
 	views          map[string]*threadViewState
 }
 
 func newThreadViewStore(limit int, leaderThreadID string, styles Styles) *threadViewStore {
+	return newThreadViewStoreWithRenderEnvironment(limit, leaderThreadID, defaultRenderEnvironment(styles))
+}
+
+func newThreadViewStoreWithRenderEnvironment(limit int, leaderThreadID string, env RenderEnvironment) *threadViewStore {
 	if limit <= 0 {
 		limit = defaultThreadViewLimit
 	}
+	env = env.normalized()
 	leaderThreadID = normalizeThreadViewID(leaderThreadID)
 	store := &threadViewStore{
 		limit:          limit,
 		leaderThreadID: leaderThreadID,
 		activeThreadID: leaderThreadID,
-		styles:         styles,
+		styles:         env.styles,
+		environment:    env,
 		views:          make(map[string]*threadViewState),
 	}
 	view := store.newView(leaderThreadID, engine.ThreadModeLiveAttach)
@@ -130,7 +137,7 @@ func (s *threadViewStore) newView(threadID string, mode engine.ThreadAttachmentM
 	return &threadViewState{
 		ThreadID:  threadID,
 		Mode:      mode,
-		Chat:      NewChatView(s.styles),
+		Chat:      newChatViewWithRenderEnvironment(s.environment),
 		Search:    NewSearchOverlay(s.styles),
 		Selection: &Selection{},
 		Editor: threadEditorState{
@@ -150,13 +157,21 @@ func (s *threadViewStore) SetStyles(styles Styles) {
 	if s == nil {
 		return
 	}
-	s.styles = styles
+	s.SetRenderEnvironment(s.environment.withStyles(styles))
+}
+
+func (s *threadViewStore) SetRenderEnvironment(env RenderEnvironment) {
+	if s == nil {
+		return
+	}
+	s.environment = env.normalized()
+	s.styles = s.environment.styles
 	for _, view := range s.views {
 		if view.Chat != nil {
-			view.Chat.SetStyles(styles)
+			view.Chat.SetRenderEnvironment(s.environment)
 		}
 		if view.Search != nil {
-			view.Search.SetStyles(styles)
+			view.Search.SetStyles(s.environment.styles)
 		}
 	}
 }
@@ -266,7 +281,7 @@ func (a *App) initializeThreadViews() {
 	if a.engine != nil {
 		leaderThreadID = normalizeThreadViewID(a.engine.ThreadID())
 	}
-	a.threadViews = newThreadViewStore(defaultThreadViewLimit, leaderThreadID, a.styles)
+	a.threadViews = newThreadViewStoreWithRenderEnvironment(defaultThreadViewLimit, leaderThreadID, a.renderEnvironment)
 	a.captureActiveThreadView()
 }
 
@@ -317,8 +332,9 @@ func (a *App) restoreThreadView(view *threadViewState) {
 		return
 	}
 	if view.Chat == nil {
-		view.Chat = NewChatView(a.styles)
+		view.Chat = newChatViewWithRenderEnvironment(a.renderEnvironment)
 	}
+	view.Chat.SetRenderEnvironment(a.renderEnvironment)
 	if view.Search == nil {
 		view.Search = NewSearchOverlay(a.styles)
 	}

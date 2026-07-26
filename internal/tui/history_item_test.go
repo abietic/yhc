@@ -135,11 +135,16 @@ func TestChatViewUsesStableHistoryIdentityCache(t *testing.T) {
 		t.Fatalf("initial renders = %d", item.renders)
 	}
 
-	// Frozen output tolerates the existing two-column width jitter.
+	chat.Render(80, 8)
+	if item.renders != 1 {
+		t.Fatalf("exact cache hit renders = %d", item.renders)
+	}
+
+	// Frozen output binds exact width because wrapping is geometry-sensitive.
 	chat.SetSize(81, 8)
 	chat.Render(81, 8)
-	if item.renders != 1 {
-		t.Fatalf("jitter renders = %d", item.renders)
+	if item.renders != 2 {
+		t.Fatalf("width invalidation renders = %d", item.renders)
 	}
 	if key := chat.historyCacheKeys[chat.items[0]]; key != item.ID() {
 		t.Fatalf("cache key = %q", key)
@@ -151,7 +156,7 @@ func TestChatViewUsesStableHistoryIdentityCache(t *testing.T) {
 	item.version++
 	chat.SetSize(81, 8)
 	chat.Render(81, 8)
-	if item.renders != 2 {
+	if item.renders != 3 {
 		t.Fatalf("version invalidation renders = %d", item.renders)
 	}
 }

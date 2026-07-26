@@ -313,19 +313,19 @@ func TestG11CAppCopiesInjectedProfileAndFallsBackFromZero(t *testing.T) {
 	policy.TabStop = 8
 	injected := newDisplayCellProfile(policy)
 	app := New(Config{Resumed: true, DisplayCellProfile: &injected})
-	if app.displayCells.Identity() != injected.Identity() ||
-		app.displayCells.policy.TabStop != 8 {
-		t.Fatalf("App profile = %#v, want injected copy %#v", app.displayCells, injected)
+	if app.renderEnvironment.profile.Identity() != injected.Identity() ||
+		app.renderEnvironment.profile.policy.TabStop != 8 {
+		t.Fatalf("App profile = %#v, want injected copy %#v", app.renderEnvironment.profile, injected)
 	}
 
 	injected.policy.TabStop = 16
-	if app.displayCells.policy.TabStop != 8 {
-		t.Fatalf("App profile changed after caller mutation: %#v", app.displayCells)
+	if app.renderEnvironment.profile.policy.TabStop != 8 {
+		t.Fatalf("App profile changed after caller mutation: %#v", app.renderEnvironment.profile)
 	}
 
 	zero := DisplayCellProfile{}
 	fallback := New(Config{Resumed: true, DisplayCellProfile: &zero})
-	if got, want := fallback.displayCells.Identity(), DefaultDisplayCellProfile().Identity(); got != want {
+	if got, want := fallback.renderEnvironment.profile.Identity(), DefaultDisplayCellProfile().Identity(); got != want {
 		t.Fatalf("zero-profile fallback identity = %q, want %q", got, want)
 	}
 }

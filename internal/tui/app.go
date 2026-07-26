@@ -81,24 +81,24 @@ type App struct {
 	layout        layout
 
 	// State
-	focus           Focus
-	state           AppState
-	dialogs         *appDialogStack
-	inputMode       InputMode
-	permMode        permission.Mode
-	sessionTag      string
-	fastMode        bool
-	vimModel        vim.Model
-	commandHints    []*commands.Command
-	commandHintIdx  int      // -1 = no selection, 0..len-1 = selected hint
-	fileHints       []string // file path completions
-	fileHintIdx     int      // -1 = no selection
-	mentionHints    []composerMentionHint
-	mentionHintIdx  int
-	mentionIndex    composerMentionIndex
-	commandRegistry *commands.Registry
-	styles          Styles
-	displayCells    DisplayCellProfile
+	focus             Focus
+	state             AppState
+	dialogs           *appDialogStack
+	inputMode         InputMode
+	permMode          permission.Mode
+	sessionTag        string
+	fastMode          bool
+	vimModel          vim.Model
+	commandHints      []*commands.Command
+	commandHintIdx    int      // -1 = no selection, 0..len-1 = selected hint
+	fileHints         []string // file path completions
+	fileHintIdx       int      // -1 = no selection
+	mentionHints      []composerMentionHint
+	mentionHintIdx    int
+	mentionIndex      composerMentionIndex
+	commandRegistry   *commands.Registry
+	styles            Styles
+	renderEnvironment RenderEnvironment
 
 	// Components
 	textarea        textarea.Model
@@ -280,6 +280,7 @@ func New(cfg Config) *App {
 	if cfg.DisplayCellProfile != nil && cfg.DisplayCellProfile.valid() {
 		displayCells = *cfg.DisplayCellProfile
 	}
+	renderEnvironment := newRenderEnvironment(styles, displayCells)
 
 	ta := newBoundedTextarea(
 		"Ask anything...",
@@ -312,32 +313,32 @@ func New(cfg Config) *App {
 		chooser = randomChoice()
 	}
 	app := &App{
-		focus:           FocusEditor,
-		state:           initialState,
-		dialogs:         &appDialogStack{},
-		inputMode:       InputNormal,
-		permMode:        permission.ModeDefault,
-		commandHintIdx:  -1,
-		fileHintIdx:     -1,
-		mentionHintIdx:  -1,
-		commandRegistry: cmdReg,
-		styles:          styles,
-		displayCells:    displayCells,
-		statusLineHook:  cfg.StatusLineHook,
-		textarea:        ta,
-		chat:            NewChatView(styles),
-		dialog:          NewPermissionDialog(styles),
-		resume:          NewResumeDialog(styles),
-		help:            NewHelpOverlay(styles, resolver),
-		search:          NewSearchOverlay(styles),
-		msgSelector:     NewMessageSelector(styles),
-		mcpApproval:     NewMCPApprovalDialog(styles),
-		modelPicker:     NewModelPicker(styles),
-		backgroundTasks: NewBackgroundTasksPanel(styles),
-		mcpSettings:     NewMCPSettingsPanel(styles),
-		agentWizard:     NewAgentWizard(styles),
-		teamsPanel:      NewTeamsPanel(styles),
-		commandPalette:  NewCommandPalette(styles),
+		focus:             FocusEditor,
+		state:             initialState,
+		dialogs:           &appDialogStack{},
+		inputMode:         InputNormal,
+		permMode:          permission.ModeDefault,
+		commandHintIdx:    -1,
+		fileHintIdx:       -1,
+		mentionHintIdx:    -1,
+		commandRegistry:   cmdReg,
+		styles:            styles,
+		renderEnvironment: renderEnvironment,
+		statusLineHook:    cfg.StatusLineHook,
+		textarea:          ta,
+		chat:              newChatViewWithRenderEnvironment(renderEnvironment),
+		dialog:            NewPermissionDialog(styles),
+		resume:            NewResumeDialog(styles),
+		help:              NewHelpOverlay(styles, resolver),
+		search:            NewSearchOverlay(styles),
+		msgSelector:       NewMessageSelector(styles),
+		mcpApproval:       NewMCPApprovalDialog(styles),
+		modelPicker:       NewModelPicker(styles),
+		backgroundTasks:   NewBackgroundTasksPanel(styles),
+		mcpSettings:       NewMCPSettingsPanel(styles),
+		agentWizard:       NewAgentWizard(styles),
+		teamsPanel:        NewTeamsPanel(styles),
+		commandPalette:    NewCommandPalette(styles),
 		planDialog: newPlanDialog(
 			styles,
 			resolver,
@@ -370,6 +371,7 @@ func New(cfg Config) *App {
 		welcomeGreeting: welcomeGreetings[chooseIndex(chooser, len(welcomeGreetings))],
 		welcomeTip:      welcomeTips[chooseIndex(chooser, len(welcomeTips))],
 	}
+	app.planDialog.SetRenderEnvironment(app.renderEnvironment)
 
 	app.mascotAnim = NewMascotAnimator(chooser)
 	app.bindTaskAgentSnapshotProvider()
@@ -792,6 +794,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// sequences, whose immediate interaction contract is independent.
 		idleActive := a.mascotAnim.IdleActive()
 		a.invalidateMascotIdle()
+		if a.width != msg.Width || a.height != msg.Height {
+			a.renderEnvironment = a.renderEnvironment.withGeometry()
+			if a.threadViews != nil {
+				a.threadViews.SetRenderEnvironment(a.renderEnvironment)
+			} else {
+				a.chat.SetRenderEnvironment(a.renderEnvironment)
+			}
+			a.planDialog.SetRenderEnvironment(a.renderEnvironment)
+		}
 		a.width = msg.Width
 		a.height = msg.Height
 		a.updateLayout()
@@ -4057,7 +4068,7 @@ func (a *App) commandCapabilityContext() *commands.CommandContext {
 
 func (a *App) terminalDiagnostics() string {
 	return a.terminalCaps.Summary(a.focusState.Status()) +
-		"\n" + a.displayCells.diagnosticSummary()
+		"\n" + a.renderEnvironment.profile.diagnosticSummary()
 }
 
 // openMCPSettings opens the MCP servers settings/browser panel.
@@ -4107,6 +4118,7 @@ func (a *App) applyTheme(name string) error {
 		return err
 	}
 	a.styles = StylesForTheme(theme)
+	a.renderEnvironment = a.renderEnvironment.withStyles(a.styles)
 	a.propagateStyles()
 	return nil
 }
@@ -4115,9 +4127,9 @@ func (a *App) applyTheme(name string) error {
 // inactive thread views and factories for views created after the switch.
 func (a *App) propagateStyles() {
 	if a.threadViews != nil {
-		a.threadViews.SetStyles(a.styles)
+		a.threadViews.SetRenderEnvironment(a.renderEnvironment)
 	} else {
-		a.chat.SetStyles(a.styles)
+		a.chat.SetRenderEnvironment(a.renderEnvironment)
 	}
 	a.dialog.SetStyles(a.styles)
 	a.resume.SetStyles(a.styles)
@@ -4131,7 +4143,7 @@ func (a *App) propagateStyles() {
 	a.mcpSettings.SetStyles(a.styles)
 	a.teamsPanel.SetStyles(a.styles)
 	a.commandPalette.SetStyles(a.styles)
-	a.planDialog.SetStyles(a.styles)
+	a.planDialog.SetRenderEnvironment(a.renderEnvironment)
 	a.questionDialog.SetStyles(a.styles)
 	a.agentPicker.SetStyles(a.styles)
 	a.expandSearch.SetStyles(a.styles)

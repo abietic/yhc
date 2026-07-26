@@ -58,8 +58,8 @@ type DisplayCellProfile struct {
 	options displaywidth.Options
 }
 
-// widthProfile is the short-lived compatibility name for table and Markdown
-// call sites. G11.D1 replaces those callers with the App-selected profile.
+// widthProfile is the compatibility name retained for focused table tests and
+// package-local adapters. Production Markdown receives the App-selected value.
 type widthProfile = DisplayCellProfile
 
 var defaultDisplayCellProfileValue = newDisplayCellProfile(
@@ -71,7 +71,8 @@ func DefaultDisplayCellProfile() DisplayCellProfile {
 	return defaultDisplayCellProfileValue
 }
 
-// defaultWidthProfile preserves current table construction until G11.D1.
+// defaultWidthProfile preserves deterministic compatibility for isolated
+// helpers and tests that do not have an App-owned render environment.
 func defaultWidthProfile() widthProfile {
 	return DefaultDisplayCellProfile()
 }

@@ -21,15 +21,22 @@ const (
 // Width is part of the ChatView cache key; renderers must not read viewport
 // dimensions from global state.
 type HistoryRenderContext struct {
-	Width  int
-	Styles Styles
-	Mode   HistoryRenderMode
+	Width       int
+	Styles      Styles // legacy compatibility; Environment is authoritative.
+	Environment RenderEnvironment
+	Mode        HistoryRenderMode
 }
 
 func (c HistoryRenderContext) normalized() HistoryRenderContext {
 	if c.Width < 1 {
 		c.Width = 1
 	}
+	if c.Environment.profile.id == "" {
+		c.Environment = defaultRenderEnvironment(c.Styles)
+	} else {
+		c.Environment = c.Environment.normalized()
+	}
+	c.Styles = c.Environment.styles
 	return c
 }
 
@@ -128,6 +135,11 @@ func (a *legacyHistoryItem) Render(ctx HistoryRenderContext) string {
 			return item.RenderTranscript(ctx)
 		}
 		return a.Raw(ctx)
+	}
+	if item, ok := a.item.(interface {
+		RenderWithEnvironment(int, RenderEnvironment) string
+	}); ok {
+		return item.RenderWithEnvironment(ctx.Width, ctx.Environment)
 	}
 	return a.item.Render(ctx.Width, ctx.Styles)
 }
