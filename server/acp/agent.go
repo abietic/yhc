@@ -28,6 +28,7 @@ import (
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/internal/buildinfo"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -35,6 +36,8 @@ import (
 // ACP client. If the client does not respond within this duration, the
 // permission is denied to avoid blocking the engine indefinitely.
 const PermissionTimeout = 60 * time.Second
+
+const codeUnsupportedInput = -32006
 
 // engineInitializationMu serializes the compatibility package globals wired by
 // tool registration and QueryEngine construction. Query execution remains
@@ -326,10 +329,16 @@ func (a *Agent) Close() {
 
 // Initialize handles the ACP initialize handshake.
 func (a *Agent) Initialize(ctx context.Context, p acpsdk.InitializeRequest) (acpsdk.InitializeResponse, error) {
+	title := "Eino Agent"
 	return acpsdk.InitializeResponse{
 		ProtocolVersion: acpsdk.ProtocolVersionNumber,
+		AgentInfo: &acpsdk.Implementation{
+			Name:    "eino-agent",
+			Title:   &title,
+			Version: buildinfo.Current().Version,
+		},
 		AgentCapabilities: acpsdk.AgentCapabilities{
-			LoadSession: true,
+			LoadSession: false,
 			SessionCapabilities: acpsdk.SessionCapabilities{
 				Close:  &acpsdk.SessionCloseCapabilities{},
 				List:   &acpsdk.SessionListCapabilities{},
@@ -370,6 +379,13 @@ func (a *Agent) CloseSession(ctx context.Context, p acpsdk.CloseSessionRequest) 
 
 // ResumeSession resumes an existing session by loading its transcript.
 func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
+	if err := rejectUnsupportedSessionSetup(
+		p.AdditionalDirectories,
+		p.McpServers,
+	); err != nil {
+		return acpsdk.ResumeSessionResponse{}, err
+	}
+
 	a.sessionLifecycleMu.Lock()
 	defer a.sessionLifecycleMu.Unlock()
 
@@ -420,6 +436,13 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 
 // NewSession creates a new agent session with its own QueryEngine.
 func (a *Agent) NewSession(ctx context.Context, p acpsdk.NewSessionRequest) (acpsdk.NewSessionResponse, error) {
+	if err := rejectUnsupportedSessionSetup(
+		p.AdditionalDirectories,
+		p.McpServers,
+	); err != nil {
+		return acpsdk.NewSessionResponse{}, err
+	}
+
 	a.sessionLifecycleMu.Lock()
 	defer a.sessionLifecycleMu.Unlock()
 
@@ -452,15 +475,33 @@ func (a *Agent) NewSession(ctx context.Context, p acpsdk.NewSessionRequest) (acp
 // Prompt handles an incoming user prompt, driving the query loop and
 // streaming results back to the client as SessionUpdate notifications.
 func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+	promptInput, err := promptInputFromACP(p.Prompt)
+	if err != nil {
+		return acpsdk.PromptResponse{}, err
+	}
+	promptText, err := promptInput.Render()
+	if err != nil {
+		var validationErr *engine.PromptInputValidationError
+		if errors.As(err, &validationErr) {
+			return acpsdk.PromptResponse{}, invalidACPInput(
+				"prompt",
+				validationErr.ReasonCode,
+				validationErr.BlockIndex,
+			)
+		}
+		return acpsdk.PromptResponse{}, invalidACPInput(
+			"prompt",
+			"render_failed",
+			-1,
+		)
+	}
+
 	a.mu.Lock()
 	sess, ok := a.sessions[p.SessionId]
 	a.mu.Unlock()
 	if !ok {
 		return acpsdk.PromptResponse{}, fmt.Errorf("session not found: %s", p.SessionId)
 	}
-
-	// Extract text from prompt content blocks
-	promptText := extractPromptText(p.Prompt)
 	if promptText == "" {
 		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
 	}
@@ -713,6 +754,12 @@ func (a *Agent) Cancel(ctx context.Context, p acpsdk.CancelNotification) error {
 
 // ListSessions returns all active sessions.
 func (a *Agent) ListSessions(ctx context.Context, p acpsdk.ListSessionsRequest) (acpsdk.ListSessionsResponse, error) {
+	if p.Cursor != nil && *p.Cursor != "" {
+		return acpsdk.ListSessionsResponse{}, unsupportedACPInput(
+			"session.list.cursor",
+		)
+	}
+
 	a.mu.Lock()
 	active := make(map[string]struct{}, len(a.sessions))
 	for id := range a.sessions {
@@ -1757,28 +1804,123 @@ func mapStopReason(reason engine.TerminalReason) acpsdk.StopReason {
 	}
 }
 
-func extractPromptText(blocks []acpsdk.ContentBlock) string {
-	var parts []string
-	for _, block := range blocks {
+func promptInputFromACP(blocks []acpsdk.ContentBlock) (engine.PromptInput, error) {
+	result := engine.PromptInput{
+		Blocks: make([]engine.PromptInputBlock, 0, len(blocks)),
+	}
+	for index, block := range blocks {
+		variants := 0
 		if block.Text != nil {
-			parts = append(parts, block.Text.Text)
+			variants++
+		}
+		if block.Image != nil {
+			variants++
+		}
+		if block.Audio != nil {
+			variants++
+		}
+		if block.ResourceLink != nil {
+			variants++
+		}
+		if block.Resource != nil {
+			variants++
+		}
+		if variants != 1 {
+			return engine.PromptInput{}, invalidACPInput(
+				"prompt",
+				"invalid_block_union",
+				index,
+			)
+		}
+
+		switch {
+		case block.Text != nil:
+			text := block.Text.Text
+			result.Blocks = append(result.Blocks, engine.PromptInputBlock{
+				Text: &text,
+			})
+		case block.ResourceLink != nil:
+			result.Blocks = append(result.Blocks, engine.PromptInputBlock{
+				ResourceLink: promptResourceLinkFromACP(
+					*block.ResourceLink,
+				),
+			})
+		case block.Image != nil:
+			return engine.PromptInput{}, unsupportedACPInput("prompt.image")
+		case block.Audio != nil:
+			return engine.PromptInput{}, unsupportedACPInput("prompt.audio")
+		case block.Resource != nil:
+			return engine.PromptInput{}, unsupportedACPInput(
+				"prompt.embeddedResource",
+			)
 		}
 	}
-	return joinNonEmpty(parts)
+	return result, nil
 }
 
-func joinNonEmpty(parts []string) string {
-	var result string
-	for i, p := range parts {
-		if p == "" {
-			continue
-		}
-		if i > 0 && result != "" {
-			result += "\n"
-		}
-		result += p
+func promptResourceLinkFromACP(
+	resource acpsdk.ContentBlockResourceLink,
+) *engine.PromptResourceLink {
+	result := &engine.PromptResourceLink{
+		URI:         resource.Uri,
+		Name:        resource.Name,
+		Title:       resource.Title,
+		Description: resource.Description,
+		MIMEType:    resource.MimeType,
+		Size:        resource.Size,
+	}
+	if resource.Annotations == nil ||
+		len(resource.Annotations.Audience) == 0 &&
+			resource.Annotations.LastModified == nil &&
+			resource.Annotations.Priority == nil {
+		return result
+	}
+	audience := make([]string, len(resource.Annotations.Audience))
+	for index, role := range resource.Annotations.Audience {
+		audience[index] = string(role)
+	}
+	result.Annotations = &engine.PromptResourceAnnotations{
+		Audience:     audience,
+		LastModified: resource.Annotations.LastModified,
+		Priority:     resource.Annotations.Priority,
 	}
 	return result
+}
+
+func rejectUnsupportedSessionSetup(
+	additionalDirectories []string,
+	mcpServers []acpsdk.McpServer,
+) error {
+	if len(additionalDirectories) > 0 {
+		return unsupportedACPInput("session.additionalDirectories")
+	}
+	if len(mcpServers) > 0 {
+		return unsupportedACPInput("session.mcpServers")
+	}
+	return nil
+}
+
+func unsupportedACPInput(input string) *acpsdk.RequestError {
+	return &acpsdk.RequestError{
+		Code:    codeUnsupportedInput,
+		Message: "Unsupported input",
+		Data:    map[string]any{"input": input},
+	}
+}
+
+func invalidACPInput(
+	input string,
+	reason string,
+	blockIndex int,
+) *acpsdk.RequestError {
+	data := map[string]any{
+		"input":  input,
+		"reason": reason,
+	}
+	if blockIndex >= 0 {
+		data["block"] = blockIndex
+	}
+	return acpsdk.NewInvalidParams(data)
 }
 
 // Ensure Agent satisfies the acp.Agent interface at compile time.
@@ -1790,6 +1932,13 @@ var _ acpsdk.AgentLoader = (*Agent)(nil)
 // LoadSession loads an existing session by ID and registers it in memory.
 // Implements the acpsdk.AgentLoader interface.
 func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (acpsdk.LoadSessionResponse, error) {
+	if err := rejectUnsupportedSessionSetup(
+		p.AdditionalDirectories,
+		p.McpServers,
+	); err != nil {
+		return acpsdk.LoadSessionResponse{}, err
+	}
+
 	a.sessionLifecycleMu.Lock()
 	defer a.sessionLifecycleMu.Unlock()
 

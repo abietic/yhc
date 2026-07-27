@@ -11,6 +11,136 @@ import (
 	"github.com/abietic/yhc/engine/hooks"
 )
 
+func TestPromptInputRenderPreservesOrderAndResourceMetadata(t *testing.T) {
+	title := "API schema"
+	description := "The current service contract"
+	mimeType := "application/json"
+	size := 42
+	lastModified := "2026-07-27T00:00:00Z"
+	priority := 0.5
+	first := "before\n\n"
+	last := "after"
+
+	rendered, err := (PromptInput{Blocks: []PromptInputBlock{
+		{Text: &first},
+		{ResourceLink: &PromptResourceLink{
+			URI:         "file:///workspace/schema.json",
+			Name:        "schema.json",
+			Title:       &title,
+			Description: &description,
+			MIMEType:    &mimeType,
+			Size:        &size,
+			Annotations: &PromptResourceAnnotations{
+				Audience:     []string{"user", "assistant"},
+				LastModified: &lastModified,
+				Priority:     &priority,
+			},
+		}},
+		{Text: &last},
+	}}).Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "before\n\n\n" +
+		`<resource_link>{"type":"resource_link","uri":"file:///workspace/schema.json","name":"schema.json","title":"API schema","description":"The current service contract","mimeType":"application/json","size":42,"annotations":{"audience":["user","assistant"],"lastModified":"2026-07-27T00:00:00Z","priority":0.5}}</resource_link>` +
+		"\nafter"
+	if rendered != want {
+		t.Fatalf("rendered prompt = %q, want %q", rendered, want)
+	}
+}
+
+func TestPromptInputRenderResourceOnlyIsNonEmpty(t *testing.T) {
+	rendered, err := (PromptInput{Blocks: []PromptInputBlock{{
+		ResourceLink: &PromptResourceLink{
+			URI:  "https://example.test/context",
+			Name: "context",
+		},
+	}}}).Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `<resource_link>{"type":"resource_link","uri":"https://example.test/context","name":"context"}</resource_link>`
+	if rendered != want {
+		t.Fatalf("rendered prompt = %q, want %q", rendered, want)
+	}
+}
+
+func TestPromptInputRenderRejectsInvalidBlocksWithoutContentLeak(t *testing.T) {
+	negativeSize := -1
+	largeDescription := strings.Repeat("private", maxPromptResourceDescriptorBytes)
+	secret := "private"
+	for _, tc := range []struct {
+		name  string
+		input PromptInput
+		code  string
+	}{
+		{
+			name:  "no variant",
+			input: PromptInput{Blocks: []PromptInputBlock{{}}},
+			code:  "invalid_block_union",
+		},
+		{
+			name: "multiple variants",
+			input: PromptInput{Blocks: []PromptInputBlock{{
+				Text: &secret,
+				ResourceLink: &PromptResourceLink{
+					URI: "file:///secret", Name: "secret",
+				},
+			}}},
+			code: "invalid_block_union",
+		},
+		{
+			name: "missing uri",
+			input: PromptInput{Blocks: []PromptInputBlock{{
+				ResourceLink: &PromptResourceLink{Name: "secret"},
+			}}},
+			code: "resource_uri_required",
+		},
+		{
+			name: "missing name",
+			input: PromptInput{Blocks: []PromptInputBlock{{
+				ResourceLink: &PromptResourceLink{URI: "file:///secret"},
+			}}},
+			code: "resource_name_required",
+		},
+		{
+			name: "negative size",
+			input: PromptInput{Blocks: []PromptInputBlock{{
+				ResourceLink: &PromptResourceLink{
+					URI: "file:///secret", Name: "secret", Size: &negativeSize,
+				},
+			}}},
+			code: "resource_size_negative",
+		},
+		{
+			name: "descriptor too large",
+			input: PromptInput{Blocks: []PromptInputBlock{{
+				ResourceLink: &PromptResourceLink{
+					URI:         "file:///secret",
+					Name:        "secret",
+					Description: &largeDescription,
+				},
+			}}},
+			code: "resource_descriptor_too_large",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := tc.input.Render()
+			var validationErr *PromptInputValidationError
+			if !errors.As(err, &validationErr) {
+				t.Fatalf("error = %T %v", err, err)
+			}
+			if validationErr.BlockIndex != 0 ||
+				validationErr.ReasonCode != tc.code {
+				t.Fatalf("validation error = %#v", validationErr)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Fatalf("error leaked prompt content: %v", err)
+			}
+		})
+	}
+}
+
 func TestNewUserMessageBuildsMultimodalParts(t *testing.T) {
 	extra := map[string]any{"request_id": "req-1"}
 	message := newUserMessage("describe this", extra, []UserImage{
