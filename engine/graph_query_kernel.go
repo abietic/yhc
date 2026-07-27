@@ -276,9 +276,7 @@ func runProjectGraphQueryModelRound(
 		maxOutputTokensOverride:   runtime.state.MaxOutputTokensOverride,
 		toolUseContext:            prepared.toolUseContext,
 		cancellationChain:         prepared.cancellationChain,
-		hookExecutor:              runtime.hookExecutor,
 		shouldPreventContinuation: runtime.state.ShouldPreventContinuation,
-		deferToolExecution:        true,
 		yield:                     runtime.yield,
 	})
 	runtime.cancellationChain = prepared.cancellationChain

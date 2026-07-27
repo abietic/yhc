@@ -412,13 +412,6 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 		if input.cancellationChain != nil {
 			input.cancellationChain.Cancel("abort_streaming")
 		}
-		for _, completed := range drainStreamingToolResults(
-			modelRound.streamingExecutor,
-			true,
-		) {
-			shouldPreventContinuation = shouldPreventContinuation || completed.PreventContinuation
-			emitStreamingToolResult(input.yield, &toolResults, completed)
-		}
 		abortReason := toolUseContext.AbortController.Reason
 		if abortReason != "interrupt" {
 			input.yield(QueryEvent{

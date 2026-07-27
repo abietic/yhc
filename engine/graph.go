@@ -379,7 +379,6 @@ func bindProjectGraphCanonicalModelRound(
 		if err != nil {
 			return projectGraphModelRound{}, err
 		}
-		input.deferToolExecution = true
 		result := runCanonicalModelRound(ctx, input)
 		if result.terminal != nil {
 			if result.terminal.Err != nil {

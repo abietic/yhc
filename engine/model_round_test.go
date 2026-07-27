@@ -12,7 +12,6 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine/execution"
-	"github.com/abietic/yhc/engine/hooks"
 )
 
 type p135c1ModelRequest struct {
@@ -134,7 +133,6 @@ func TestP135c1ProjectGraphUsesCanonicalModelRoundOptionsAndCommit(t *testing.T)
 			maxOutputTokensOverride:   &maxTokens,
 			toolUseContext:            params.ToolUseContext,
 			cancellationChain:         NewCancellationChain(context.Background()),
-			hookExecutor:              hooks.NewExecutor(),
 			shouldPreventContinuation: false,
 			yield: func(event QueryEvent) {
 				eventsMu.Lock()
@@ -273,7 +271,6 @@ func TestP135c1ProjectGraphBranchesOnlyAfterCommittedModelRound(t *testing.T) {
 						params:            params,
 						deps:              &QueryDeps{UUID: func() string { return "uuid" }, CallModel: recorder.callModel},
 						messagesForQuery:  []*schema.Message{{Role: schema.User, Content: "input"}},
-						hookExecutor:      hooks.NewExecutor(),
 						cancellationChain: NewCancellationChain(context.Background()),
 						yield:             func(QueryEvent) {},
 					}, nil
@@ -342,7 +339,6 @@ func TestP135c1ProjectGraphPreservesFallbackRequestCountAndTerminalMapping(t *te
 				deps:              &QueryDeps{UUID: func() string { return "uuid" }, CallModel: recorder.callModel},
 				messagesForQuery:  []*schema.Message{{Role: schema.User, Content: "retry"}},
 				toolUseContext:    params.ToolUseContext,
-				hookExecutor:      hooks.NewExecutor(),
 				cancellationChain: NewCancellationChain(context.Background()),
 				yield:             func(QueryEvent) {},
 			}, nil
@@ -422,7 +418,6 @@ func TestP135c1ProjectGraphCancellationStopsBeforeToolBranch(t *testing.T) {
 					},
 				},
 				messagesForQuery:  []*schema.Message{{Role: schema.User, Content: "cancel"}},
-				hookExecutor:      hooks.NewExecutor(),
 				cancellationChain: NewCancellationChain(ctx),
 				yield:             func(QueryEvent) {},
 			}, nil
@@ -564,7 +559,6 @@ func TestP135c1ProjectGraphPreservesModelFailuresAndWithheldTerminal(t *testing.
 							},
 						},
 						messagesForQuery:  []*schema.Message{{Role: schema.User, Content: "failure"}},
-						hookExecutor:      hooks.NewExecutor(),
 						cancellationChain: NewCancellationChain(ctx),
 						yield:             func(QueryEvent) {},
 					}, nil

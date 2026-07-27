@@ -7,8 +7,6 @@ import (
 
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/execution"
-	"github.com/abietic/yhc/engine/hooks"
-	"github.com/abietic/yhc/tools"
 )
 
 // canonicalModelRoundInput contains the live dependencies for one model
@@ -25,9 +23,7 @@ type canonicalModelRoundInput struct {
 	maxOutputTokensOverride   *int
 	toolUseContext            *ToolUseContext
 	cancellationChain         *CancellationChain
-	hookExecutor              *hooks.Executor
 	shouldPreventContinuation bool
-	deferToolExecution        bool
 	yield                     func(QueryEvent)
 }
 
@@ -44,7 +40,6 @@ type canonicalModelRoundResult struct {
 	shouldPreventContinuation bool
 	withheldError             *schema.Message
 	withheldReason            string
-	streamingExecutor         *execution.StreamingToolExecutor
 	toolUseContext            *ToolUseContext
 	terminal                  *Terminal
 }
@@ -154,7 +149,6 @@ func runCanonicalModelRound(
 		result.shouldPreventContinuation = input.shouldPreventContinuation
 		result.withheldError = nil
 		result.withheldReason = ""
-		result.streamingExecutor = nil
 
 		callOpts.Model = currentModel
 		callOpts.EffortValue = effortValue
@@ -211,7 +205,6 @@ func runCanonicalModelRound(
 				input.yield,
 				result.toolUseContext,
 				result.assistantMessages,
-				result.streamingExecutor,
 				fallbackErr,
 				retryModel,
 				&preparedMessagesForCall,
@@ -239,112 +232,12 @@ func runCanonicalModelRound(
 			return result
 		}
 
-		var streamingExecutor *execution.StreamingToolExecutor
-		if input.deferToolExecution {
-			streamingExecutor = execution.NewStreamingToolExecutor(
-				execution.StreamingToolExecutorConfig{
-					Ctx:            modelCtx,
-					DeferExecution: true,
-				},
-			)
-		} else {
-			result.streamingExecutor = execution.NewStreamingToolExecutor(
-				execution.StreamingToolExecutorConfig{
-					IsInterrupted: func() bool {
-						return modelCtx.Err() != nil
-					},
-					OnInterrupt: func(toolCall *schema.ToolCall) {
-						if toolCall != nil &&
-							input.params.CancelToolInteraction != nil {
-							input.params.CancelToolInteraction(toolCall.ID)
-						}
-					},
-					PrepareForExecution: func(toolCall *schema.ToolCall) *schema.ToolCall {
-						return reserveRepeatedToolCall(toolCall, input.params.repeatedToolGuard)
-					},
-					Execute: func(toolCall *schema.ToolCall) *execution.ToolResult {
-						execCtx := ctx
-						if result.toolUseContext != nil &&
-							result.toolUseContext.AbortController != nil &&
-							result.toolUseContext.AbortController.Ctx != nil {
-							execCtx = result.toolUseContext.AbortController.Ctx
-						}
-						toolUseID := ""
-						if toolCall != nil {
-							toolUseID = toolCall.ID
-						}
-						if toolUseID != "" && input.cancellationChain != nil {
-							execCtx = input.cancellationChain.ToolContext(toolUseID)
-						}
-						execCtx = tools.WithProgressFn(execCtx, func(event tools.ToolProgressEvent) {
-							input.yield(QueryEvent{
-								Type: EventToolProgress,
-								ToolProgress: &ToolProgressEvent{
-									ToolName:  event.ToolName,
-									ToolUseID: event.ToolUseID,
-									Content:   event.Content,
-									IsFinal:   event.IsFinal,
-								},
-							})
-						})
-						outcome := executeToolCall(
-							execCtx,
-							input.params,
-							input.hookExecutor,
-							result.toolUseContext,
-							toolCall,
-							input.yield,
-						)
-						if toolUseID != "" && input.cancellationChain != nil {
-							input.cancellationChain.ReleaseTool(toolUseID)
-						}
-						if outcome == nil {
-							return nil
-						}
-						toolResult := &execution.ToolResult{
-							BeforeMessages:      append([]*schema.Message(nil), outcome.BeforeResults...),
-							AfterMessages:       append([]*schema.Message(nil), outcome.AfterResults...),
-							PreventContinuation: outcome.PreventContinuation,
-							ContextModifier: func() (func(), error) {
-								if outcome.ContextModifier != nil {
-									updated, publish, err := outcome.ContextModifier(
-										result.toolUseContext,
-									)
-									if err != nil {
-										return nil, err
-									}
-									result.toolUseContext = updated
-									return publish, nil
-								}
-								return nil, nil
-							},
-						}
-						if outcome.Result != nil {
-							toolResult.Message = outcome.Result
-							toolResult.Result = outcome.Result.Content
-							toolResult.ToolCallID = outcome.Result.ToolCallID
-							toolResult.ToolName = outcome.Result.ToolName
-							if outcome.Result.Extra != nil {
-								if isError, ok := outcome.Result.Extra["is_error"].(bool); ok && isError {
-									toolResult.IsError = true
-								}
-							}
-						}
-						return toolResult
-					},
-					IsConcurrencySafe: func(toolCall *schema.ToolCall) bool {
-						return isToolConcurrencySafe(toolCall, input.params.ToolRegistry)
-					},
-					GetInterruptBehavior: func(toolName string) string {
-						return canonicalToolInterruptBehavior(
-							input.params.ToolRegistry,
-							toolName,
-						)
-					},
-				},
-			)
-			streamingExecutor = result.streamingExecutor
-		}
+		streamingExecutor := execution.NewStreamingToolExecutor(
+			execution.StreamingToolExecutorConfig{
+				Ctx:            modelCtx,
+				DeferExecution: true,
+			},
+		)
 		streamResult, streamErr := execution.ProcessStream(
 			modelCtx,
 			callResult.StreamReader,
@@ -353,9 +246,7 @@ func runCanonicalModelRound(
 				input.yield(toEngineQueryEvent(event))
 			},
 		)
-		if input.deferToolExecution {
-			streamingExecutor.Discard()
-		}
+		streamingExecutor.Discard()
 		if fallbackErr, retryModel, ok := resolveFallbackRetry(
 			streamErr,
 			currentModel,
@@ -366,7 +257,6 @@ func runCanonicalModelRound(
 				input.yield,
 				result.toolUseContext,
 				result.assistantMessages,
-				result.streamingExecutor,
 				fallbackErr,
 				retryModel,
 				&preparedMessagesForCall,

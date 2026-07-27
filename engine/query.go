@@ -165,13 +165,6 @@ func toExecutionThinkingConfig(config *ThinkingConfig) *execution.ThinkingConfig
 	}
 }
 
-func drainStreamingToolResults(executor *execution.StreamingToolExecutor, ctxDone bool) []*execution.ToolResult {
-	if executor == nil {
-		return nil
-	}
-	return executor.GetRemainingResults(ctxDone)
-}
-
 // buildSkipToolNames builds the set of tool names whose results should skip budget enforcement.
 // In the reference, tools with maxResultSizeChars=Infinity (like Read, Bash) are skipped.
 // We derive this from ToolRegistry.SkipResultBudget or fall back to a known allowlist.
@@ -263,7 +256,6 @@ func handleFallbackRetry(
 	yield func(QueryEvent),
 	toolUseContext *ToolUseContext,
 	assistantMessages []*schema.Message,
-	streamingExecutor *execution.StreamingToolExecutor,
 	fallbackErr *execution.FallbackTriggeredError,
 	retryModel string,
 	preparedMessages *[]*schema.Message,
@@ -272,9 +264,6 @@ func handleFallbackRetry(
 	execution.YieldMissingToolResults(assistantMessages, "Model fallback triggered", func(evt execution.QueryEvent) {
 		yield(toEngineQueryEvent(evt))
 	})
-	if streamingExecutor != nil {
-		streamingExecutor.Discard()
-	}
 	if toolUseContext != nil && toolUseContext.Options != nil {
 		toolUseContext.Options.MainLoopModel = retryModel
 	}
