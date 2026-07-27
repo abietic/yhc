@@ -146,6 +146,7 @@ type App struct {
 	asyncHookStatuses  map[string]string
 	asyncHookOrder     []string
 	classifierChecking string // non-empty when auto-classifier is evaluating (tool name)
+	permissionReview   string // non-empty while the advisory permission reviewer is checking
 
 	// Task tree (sub-agent progress)
 	activeTasks map[string]*taskEntry // taskID → entry
@@ -1965,6 +1966,34 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			}
 		}
 
+	case engine.EventPermissionReview:
+		if evt.PermissionReview != nil {
+			review := evt.PermissionReview
+			tool := permissionReviewDisplayToken(review.CanonicalTool, "tool")
+			switch review.Phase {
+			case engine.PermissionReviewChecking:
+				a.permissionReview = tool
+			case engine.PermissionReviewCompleted:
+				a.permissionReview = ""
+				decision := permissionReviewDisplayToken(review.Decision, "unknown")
+				reason := permissionReviewDisplayToken(review.ReasonCode, "unknown")
+				a.showToast(fmt.Sprintf(
+					"Advisory permission review completed for %s: %s (%s)",
+					tool,
+					decision,
+					reason,
+				))
+			case engine.PermissionReviewUnavailable:
+				a.permissionReview = ""
+				reason := permissionReviewDisplayToken(review.ReasonCode, "unavailable")
+				a.showNotification(fmt.Sprintf(
+					"Advisory permission review unavailable for %s: %s",
+					tool,
+					reason,
+				), NotifyWarning)
+			}
+		}
+
 	case engine.EventCompactBoundary:
 		// Only render the visual boundary for the first "compact_boundary" subtype
 		// event. The engine emits multiple EventCompactBoundary events per compaction
@@ -2013,6 +2042,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		a.activeToolsOrder = nil
 		a.hookStatus = "Cancelling..."
 		a.classifierChecking = ""
+		a.permissionReview = ""
 		return nil
 
 	case engine.EventCommandResult:
@@ -2069,6 +2099,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		a.activeToolsOrder = nil
 		a.hookStatus = ""
 		a.classifierChecking = ""
+		a.permissionReview = ""
 		if evt.Message != nil && evt.Message.Content != "" {
 			a.chat.AppendSystem(evt.Message.Content)
 		}
@@ -2810,6 +2841,8 @@ func (a *App) renderSpinner() string {
 	}
 	if a.classifierChecking != "" {
 		verb = "Auto classifier checking " + a.classifierChecking + "…"
+	} else if a.permissionReview != "" {
+		verb = "Advisory permission review checking " + a.permissionReview + "…"
 	} else if a.hookStatus != "" {
 		verb = a.hookStatus
 	}
@@ -2885,6 +2918,23 @@ func (a *App) renderSpinner() string {
 	}
 
 	return "  " + line
+}
+
+func permissionReviewDisplayToken(value, fallback string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 64 {
+		return fallback
+	}
+	for _, character := range value {
+		if character >= 'a' && character <= 'z' ||
+			character >= 'A' && character <= 'Z' ||
+			character >= '0' && character <= '9' ||
+			character == '_' || character == '-' || character == '.' {
+			continue
+		}
+		return fallback
+	}
+	return value
 }
 
 // effortSuffix returns a bracket suffix like "[extended]" for high/max effort.

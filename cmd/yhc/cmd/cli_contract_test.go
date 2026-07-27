@@ -234,6 +234,43 @@ func TestHeadlessJSONEnvelopeAndDiagnosticsAreRedacted(t *testing.T) {
 	}
 }
 
+func TestPermissionReviewDiagnosticsExposeOnlyBoundedShadowStatus(t *testing.T) {
+	const secret = "secret-control"
+	events := make(chan engine.QueryEvent, 3)
+	events <- engine.QueryEvent{
+		Type: engine.EventPermissionReview,
+		PermissionReview: &engine.PermissionReviewEvent{
+			Phase:         engine.PermissionReviewChecking,
+			CanonicalTool: "Read",
+		},
+	}
+	events <- engine.QueryEvent{
+		Type: engine.EventPermissionReview,
+		PermissionReview: &engine.PermissionReviewEvent{
+			Phase:         engine.PermissionReviewCompleted,
+			CanonicalTool: "Read\n" + secret,
+			Decision:      "approve",
+			ReasonCode:    "expected_safe",
+			RequestID:     secret,
+		},
+	}
+	close(events)
+
+	var stderr bytes.Buffer
+	result := collectHeadlessEvents(context.Background(), &stderr, events)
+	if result.Status != "completed" {
+		t.Fatalf("headless result = %#v", result)
+	}
+	output := stderr.String()
+	if !strings.Contains(output, "permission review shadow checking: Read") ||
+		!strings.Contains(output, "permission review shadow completed: tool approve/expected_safe") {
+		t.Fatalf("permission review diagnostics = %q", output)
+	}
+	if strings.Contains(output, secret) {
+		t.Fatalf("permission review diagnostics leaked opaque or unsafe fields: %q", output)
+	}
+}
+
 func TestHeadlessCancellationUsesExit130(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

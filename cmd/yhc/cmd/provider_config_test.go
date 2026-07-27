@@ -1,7 +1,11 @@
 package cmd
 
 import (
+	"context"
+	"io"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/provider"
@@ -58,5 +62,70 @@ func TestResolveFallbackModelPriority(t *testing.T) {
 	t.Setenv("PROV_FALLBACK_MODEL", "")
 	if got := resolveFallbackModel(appConfig, flags); got != "config-fallback" {
 		t.Fatalf("config fallback = %q", got)
+	}
+}
+
+func TestResolveApprovalReviewerRequiresExplicitOptInRoute(t *testing.T) {
+	reviewer, err := resolveApprovalReviewer(
+		context.Background(),
+		runtimeFlags{
+			approvalReviewProvider: "openai",
+			approvalReviewModel:    "review-model",
+		},
+		io.Discard,
+	)
+	if err != nil || reviewer != nil {
+		t.Fatalf("disabled reviewer = %#v, err=%v", reviewer, err)
+	}
+
+	for _, test := range []struct {
+		name  string
+		flags runtimeFlags
+		want  string
+	}{
+		{
+			name: "provider required",
+			flags: runtimeFlags{
+				approvalReviewShadow:  true,
+				approvalReviewModel:   "review-model",
+				approvalReviewTimeout: time.Second,
+			},
+			want: "explicit --permission-review-provider",
+		},
+		{
+			name: "model required",
+			flags: runtimeFlags{
+				approvalReviewShadow:   true,
+				approvalReviewProvider: "openai",
+				approvalReviewTimeout:  time.Second,
+			},
+			want: "--permission-review-model",
+		},
+		{
+			name: "positive timeout required",
+			flags: runtimeFlags{
+				approvalReviewShadow:   true,
+				approvalReviewProvider: "openai",
+				approvalReviewModel:    "review-model",
+			},
+			want: "timeout must be positive",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			reviewer, err := resolveApprovalReviewer(
+				context.Background(),
+				test.flags,
+				io.Discard,
+			)
+			if reviewer != nil || err == nil ||
+				!strings.Contains(err.Error(), test.want) {
+				t.Fatalf(
+					"reviewer = %#v, err=%v, want error containing %q",
+					reviewer,
+					err,
+					test.want,
+				)
+			}
+		})
 	}
 }

@@ -40,19 +40,25 @@ func runServeACP(cmd *cobra.Command, flags runtimeFlags) error {
 	}
 
 	agent, err := acpserver.NewAgent(acpserver.Config{
-		ProviderFlag:       flags.provider,
-		ModelFlag:          flags.model,
-		APIKeyFlag:         flags.apiKey,
-		BaseURLFlag:        flags.baseURL,
-		FallbackModelFlag:  flags.fallbackModel,
-		ProviderPreflight:  flags.preflight || envFlagEnabled("EINO_AGENT_PROVIDER_PREFLIGHT"),
-		PermissionModeFlag: flags.permissionMode,
-		YoloMode:           flags.yolo,
-		MaxTurns:           maxTurns,
-		CWD:                cwd,
-		ToolsFlag:          append([]string(nil), flags.tools...),
-		ToolsFlagSet:       flags.toolsSet,
-		SimpleTools:        envFlagEnabled("EINO_AGENT_SIMPLE"),
+		ProviderFlag:           flags.provider,
+		ModelFlag:              flags.model,
+		APIKeyFlag:             flags.apiKey,
+		BaseURLFlag:            flags.baseURL,
+		FallbackModelFlag:      flags.fallbackModel,
+		ProviderPreflight:      flags.preflight || envFlagEnabled("EINO_AGENT_PROVIDER_PREFLIGHT"),
+		PermissionModeFlag:     flags.permissionMode,
+		ApprovalReviewShadow:   flags.approvalReviewShadow,
+		ApprovalReviewProvider: flags.approvalReviewProvider,
+		ApprovalReviewModel:    flags.approvalReviewModel,
+		ApprovalReviewAPIKey:   flags.approvalReviewAPIKey,
+		ApprovalReviewBaseURL:  flags.approvalReviewBaseURL,
+		ApprovalReviewTimeout:  flags.approvalReviewTimeout,
+		YoloMode:               flags.yolo,
+		MaxTurns:               maxTurns,
+		CWD:                    cwd,
+		ToolsFlag:              append([]string(nil), flags.tools...),
+		ToolsFlagSet:           flags.toolsSet,
+		SimpleTools:            envFlagEnabled("EINO_AGENT_SIMPLE"),
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create ACP agent: %w", err)

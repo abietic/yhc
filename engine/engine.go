@@ -112,6 +112,13 @@ type QueryEngine struct {
 	administrationOnly           bool
 	supportedInvocationPolicy    bool
 	closeOnce                    sync.Once
+	permissionReviewMu           sync.Mutex
+	permissionReviewWG           sync.WaitGroup
+	permissionReviewClosed       bool
+	permissionReviewPending      map[string]pendingPermissionReview
+	permissionReviewSeen         map[string]struct{}
+	permissionReviewSeenOrder    []string
+	permissionReviewUserIntent   []string
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
@@ -176,6 +183,10 @@ type QueryEngineConfig struct {
 	CommandEntrypoint           commands.Entrypoint
 	WorkspaceCommandRunner      WorkspaceCommandRunner
 	WorkspaceCommandTimeout     time.Duration
+	ApprovalReviewShadow        bool
+	ApprovalReviewer            permission.ApprovalReviewer
+	ApprovalReviewerRoute       permission.ApprovalReviewerRoute
+	ApprovalReviewTimeout       time.Duration
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -345,6 +356,8 @@ func newQueryEngineWithOptions(
 		},
 		asyncHookEvents:           make(chan QueryEvent, 64),
 		asyncHookDone:             make(chan struct{}),
+		permissionReviewPending:   make(map[string]pendingPermissionReview),
+		permissionReviewSeen:      make(map[string]struct{}),
 		administrationOnly:        construction.administration,
 		supportedInvocationPolicy: supportedInvocationPolicy,
 	}
@@ -545,6 +558,7 @@ func (e *QueryEngine) SubmitMessage(
 	ctx context.Context,
 	prompt string,
 ) (<-chan QueryEvent, Terminal) {
+	e.recordPermissionReviewUserIntent(prompt)
 	return e.submitMessage(ctx, prompt, nil, nil)
 }
 
@@ -588,6 +602,7 @@ func (e *QueryEngine) SubmitMessageWithImages(
 		close(events)
 		return events, terminal
 	}
+	e.recordPermissionReviewUserIntent(prompt)
 	return e.submitMessage(ctx, prompt, nil, images)
 }
 
@@ -599,6 +614,7 @@ func (e *QueryEngine) SubmitMessageWithMetadata(
 	prompt string,
 	extra map[string]any,
 ) (<-chan QueryEvent, Terminal) {
+	e.recordPermissionReviewUserIntent(prompt)
 	return e.submitMessage(ctx, prompt, extra, nil)
 }
 
@@ -1576,6 +1592,7 @@ func (e *QueryEngine) Close() {
 		return
 	}
 	e.closeOnce.Do(func() {
+		e.cancelPermissionReviews()
 		if e.permissionRegistry != nil {
 			e.permissionRegistry.release(e.permissionProjectIdentity, e.permissionEngineID)
 		}
@@ -2204,6 +2221,10 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 			)
 		}
 	}
+
+	// The reviewer is a best-effort, non-authoritative shadow. It starts only
+	// after all deterministic Auto gates and before the legacy fallback.
+	e.launchPermissionReview(ctx, actionDescriptor, toolCtx)
 
 	reviewFallback := false
 	if mode == permission.ModeAuto &&

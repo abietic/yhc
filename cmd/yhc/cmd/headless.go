@@ -237,6 +237,10 @@ func collectHeadlessEvents(ctx context.Context, stderr io.Writer, events <-chan 
 			fmt.Fprintln(stderr, "[max turns reached]")
 			result.ErrorCode = "max_turns"
 			result.Err = errMaxTurnsReached
+		case engine.EventPermissionReview:
+			if diagnostic := permissionReviewDiagnostic(event.PermissionReview); diagnostic != "" {
+				fmt.Fprintf(stderr, "[%s]\n", diagnostic)
+			}
 		case engine.EventTerminal:
 			if event.TerminalInfo != nil {
 				result.TerminalReason = string(event.TerminalInfo.Reason)

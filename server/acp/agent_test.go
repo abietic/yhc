@@ -219,6 +219,79 @@ func TestACPProjectsTypedCommandResult(t *testing.T) {
 	}
 }
 
+func TestACPProjectsPermissionReviewLifecycleWithoutOpaqueFields(t *testing.T) {
+	conn, client, agent := setupTestACPWithAgent(t, &mockChatModel{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion: acpsdk.ProtocolVersionNumber,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const secret = "secret-control"
+	for _, event := range []engine.PermissionReviewEvent{
+		{
+			Phase:         engine.PermissionReviewChecking,
+			CanonicalTool: "Read",
+			RequestID:     secret,
+		},
+		{
+			Phase:         engine.PermissionReviewCompleted,
+			CanonicalTool: "Read",
+			Decision:      "approve",
+			ReasonCode:    "expected_safe",
+			RequestID:     secret,
+		},
+		{
+			Phase:         engine.PermissionReviewUnavailable,
+			CanonicalTool: "Read\n" + secret,
+			ReasonCode:    "timeout\n" + secret,
+			RequestID:     secret,
+		},
+	} {
+		if err := agent.streamEvent(
+			ctx,
+			"permission-review",
+			engine.QueryEvent{
+				Type:             engine.EventPermissionReview,
+				PermissionReview: &event,
+			},
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for len(client.getExtensions()) < 3 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	extensions := client.getExtensions()
+	if len(extensions) < 3 {
+		t.Fatalf("permission review extensions = %#v", extensions)
+	}
+	extensions = extensions[len(extensions)-3:]
+	wantStatuses := []string{
+		"permission_review_checking",
+		"permission_review_completed",
+		"permission_review_unavailable",
+	}
+	for index, extension := range extensions {
+		if extension.Method != "_session/status" {
+			t.Fatalf("extension[%d] method = %q", index, extension.Method)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(extension.Params, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload["status"] != wantStatuses[index] {
+			t.Fatalf("extension[%d] = %#v", index, payload)
+		}
+		if message, _ := payload["message"].(string); strings.Contains(message, secret) {
+			t.Fatalf("extension[%d] leaked opaque or unsafe field: %#v", index, payload)
+		}
+	}
+}
+
 func TestP165aACPExecutionControlsValidateAndReportEffectiveState(t *testing.T) {
 	_, client, agent := setupTestACPWithAgent(t, &mockChatModel{})
 	created, err := agent.NewSession(context.Background(), acpsdk.NewSessionRequest{
@@ -1535,6 +1608,34 @@ func TestACPMaxTurnsZeroUnlimitedAndNegativeRejected(t *testing.T) {
 	if _, err := NewAgent(Config{MaxTurns: -1}); err == nil {
 		t.Fatal("negative MaxTurns was accepted")
 		return
+	}
+}
+
+func TestACPApprovalReviewShadowRequiresExplicitRoute(t *testing.T) {
+	for _, cfg := range []Config{
+		{ApprovalReviewShadow: true, ApprovalReviewModel: "review-model"},
+		{ApprovalReviewShadow: true, ApprovalReviewProvider: "openai"},
+		{
+			ApprovalReviewShadow:   true,
+			ApprovalReviewProvider: "openai",
+			ApprovalReviewModel:    "review-model",
+			ApprovalReviewTimeout:  -time.Second,
+		},
+	} {
+		if _, err := NewAgent(cfg); err == nil {
+			t.Fatalf("invalid review shadow config was accepted: %#v", cfg)
+		}
+	}
+	agent, err := NewAgent(Config{
+		ApprovalReviewShadow:   true,
+		ApprovalReviewProvider: "openai",
+		ApprovalReviewModel:    "review-model",
+	})
+	if err != nil {
+		t.Fatalf("valid review shadow config: %v", err)
+	}
+	if !agent.config.ApprovalReviewShadow {
+		t.Fatal("review shadow opt-in was lost")
 	}
 }
 

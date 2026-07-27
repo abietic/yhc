@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
@@ -28,18 +29,24 @@ import (
 )
 
 type runtimeFlags struct {
-	provider       string
-	model          string
-	apiKey         string
-	baseURL        string
-	fallbackModel  string
-	preflight      bool
-	yolo           bool
-	permissionMode string
-	maxTurns       int
-	maxTurnsSet    bool
-	tools          []string
-	toolsSet       bool
+	provider               string
+	model                  string
+	apiKey                 string
+	baseURL                string
+	fallbackModel          string
+	preflight              bool
+	yolo                   bool
+	permissionMode         string
+	approvalReviewShadow   bool
+	approvalReviewProvider string
+	approvalReviewModel    string
+	approvalReviewAPIKey   string
+	approvalReviewBaseURL  string
+	approvalReviewTimeout  time.Duration
+	maxTurns               int
+	maxTurnsSet            bool
+	tools                  []string
+	toolsSet               bool
 }
 
 type rootOptions struct {
@@ -123,6 +130,12 @@ func bindRuntimeFlags(flags *pflag.FlagSet, values *runtimeFlags) {
 	flags.BoolVar(&values.preflight, "provider-preflight", false, "Check provider connectivity and credentials during startup")
 	flags.BoolVarP(&values.yolo, "yolo", "y", false, "Bypass all permission checks")
 	flags.StringVar(&values.permissionMode, "permission-mode", "", "Permission mode (default, plan, acceptEdits, bypassPermissions)")
+	flags.BoolVar(&values.approvalReviewShadow, "permission-review-shadow", false, "Run the separate permission reviewer in non-authoritative shadow mode")
+	flags.StringVar(&values.approvalReviewProvider, "permission-review-provider", "", "Explicit provider for the separate permission reviewer")
+	flags.StringVar(&values.approvalReviewModel, "permission-review-model", "", "Explicit model for the separate permission reviewer")
+	flags.StringVar(&values.approvalReviewAPIKey, "permission-review-api-key", "", "API key for the separate permission reviewer")
+	flags.StringVar(&values.approvalReviewBaseURL, "permission-review-base-url", "", "Base URL for the separate permission reviewer")
+	flags.DurationVar(&values.approvalReviewTimeout, "permission-review-timeout", 8*time.Second, "Absolute timeout for one permission shadow review")
 	flags.IntVar(&values.maxTurns, "max-turns", 0, "Max conversation turns (0 = unlimited)")
 	flags.StringSliceVar(&values.tools, "tools", nil, "Available built-in tools: empty disables all, default enables all, or provide a comma-separated list")
 }
@@ -517,6 +530,10 @@ func drivePlainQueryEvents(
 				fmt.Fprint(stdout, "\n[compacting context...]\n")
 			case engine.EventMaxTurnsReached:
 				fmt.Fprint(stderr, "\n[max turns reached]\n")
+			case engine.EventPermissionReview:
+				if diagnostic := permissionReviewDiagnostic(evt.PermissionReview); diagnostic != "" {
+					fmt.Fprintf(stderr, "\n[%s]\n", diagnostic)
+				}
 			case engine.EventPermissionRequest:
 				if evt.PermissionRequest != nil &&
 					evt.PermissionRequest.Source == "project_graph" {
@@ -552,6 +569,52 @@ func drivePlainQueryEvents(
 			return err
 		}
 	}
+}
+
+func permissionReviewDiagnostic(review *engine.PermissionReviewEvent) string {
+	if review == nil {
+		return ""
+	}
+	tool := permissionReviewDiagnosticToken(review.CanonicalTool, "tool")
+	switch review.Phase {
+	case engine.PermissionReviewChecking:
+		return fmt.Sprintf("permission review shadow checking: %s", tool)
+	case engine.PermissionReviewCompleted:
+		decision := permissionReviewDiagnosticToken(review.Decision, "unknown")
+		reason := permissionReviewDiagnosticToken(review.ReasonCode, "unknown")
+		return fmt.Sprintf(
+			"permission review shadow completed: %s %s/%s",
+			tool,
+			decision,
+			reason,
+		)
+	case engine.PermissionReviewUnavailable:
+		reason := permissionReviewDiagnosticToken(review.ReasonCode, "unavailable")
+		return fmt.Sprintf(
+			"permission review shadow unavailable: %s %s",
+			tool,
+			reason,
+		)
+	default:
+		return ""
+	}
+}
+
+func permissionReviewDiagnosticToken(value, fallback string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 64 {
+		return fallback
+	}
+	for _, character := range value {
+		if character >= 'a' && character <= 'z' ||
+			character >= 'A' && character <= 'Z' ||
+			character >= '0' && character <= '9' ||
+			character == '_' || character == '-' || character == '.' {
+			continue
+		}
+		return fallback
+	}
+	return value
 }
 
 func resolvePlainProjectGraphPermission(
@@ -946,6 +1009,49 @@ func resolveMaxTurns(appConfig *config.Config, flags runtimeFlags) int {
 	return 0
 }
 
+func resolveApprovalReviewer(
+	ctx context.Context,
+	flags runtimeFlags,
+	stderr io.Writer,
+) (*provider.ApprovalReviewerRuntime, error) {
+	if !flags.approvalReviewShadow {
+		return nil, nil
+	}
+	if strings.TrimSpace(flags.approvalReviewProvider) == "" ||
+		strings.TrimSpace(flags.approvalReviewModel) == "" {
+		return nil, fmt.Errorf(
+			"permission review shadow requires explicit --permission-review-provider and --permission-review-model",
+		)
+	}
+	if flags.approvalReviewTimeout <= 0 {
+		return nil, fmt.Errorf("permission review timeout must be positive")
+	}
+	runtime, err := provider.NewApprovalReviewer(ctx, provider.ApprovalReviewerOptions{
+		Provider: provider.Provider(flags.approvalReviewProvider),
+		Model:    flags.approvalReviewModel,
+		APIKey:   flags.approvalReviewAPIKey,
+		BaseURL:  flags.approvalReviewBaseURL,
+		Timeout:  flags.approvalReviewTimeout,
+	})
+	if err != nil {
+		return nil, fmt.Errorf(
+			"initialize separate permission reviewer: %s",
+			redactSensitiveText(err.Error(), flags.approvalReviewAPIKey),
+		)
+	}
+	if stderr != nil {
+		fmt.Fprintf(
+			stderr,
+			"Permission reviewer shadow enabled (non-authoritative): provider=%s model=%s data_boundary=%s timeout=%s\n",
+			runtime.Route.Provider,
+			runtime.Route.Model,
+			runtime.Route.DataBoundary,
+			flags.approvalReviewTimeout,
+		)
+	}
+	return runtime, nil
+}
+
 func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer) (engine.QueryEngineConfig, provider.ResolvedConfig, *config.Config, error) {
 	cwd := mustCwd()
 	if stderr == nil {
@@ -984,6 +1090,10 @@ func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer
 		if fallbackConfig.Provider == provCfg.Provider && fallbackConfig.Model == provCfg.Model {
 			return engine.QueryEngineConfig{}, provCfg, appConfig, fmt.Errorf("fallback model cannot resolve to the same provider and model as the main model")
 		}
+	}
+	approvalReviewer, err := resolveApprovalReviewer(ctx, flags, stderr)
+	if err != nil {
+		return engine.QueryEngineConfig{}, provCfg, appConfig, err
 	}
 
 	reg := tools.NewRegistry()
@@ -1026,6 +1136,12 @@ func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer
 		NotifyManager:          notifyMgr,
 		WebFetchModel:          chatModel,
 		SessionCatalogPath:     session.DefaultCatalogPath(),
+	}
+	if approvalReviewer != nil {
+		engineCfg.ApprovalReviewShadow = true
+		engineCfg.ApprovalReviewer = approvalReviewer.Reviewer
+		engineCfg.ApprovalReviewerRoute = approvalReviewer.Route
+		engineCfg.ApprovalReviewTimeout = flags.approvalReviewTimeout
 	}
 
 	return engineCfg, provCfg, appConfig, nil

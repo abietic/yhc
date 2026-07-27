@@ -43,19 +43,25 @@ var engineInitializationMu sync.Mutex
 
 // Config holds the configuration for the ACP agent.
 type Config struct {
-	ProviderFlag       string
-	ModelFlag          string
-	APIKeyFlag         string
-	BaseURLFlag        string
-	FallbackModelFlag  string
-	ProviderPreflight  bool
-	PermissionModeFlag string
-	YoloMode           bool
-	MaxTurns           int
-	CWD                string
-	ToolsFlag          []string
-	ToolsFlagSet       bool
-	SimpleTools        bool
+	ProviderFlag           string
+	ModelFlag              string
+	APIKeyFlag             string
+	BaseURLFlag            string
+	FallbackModelFlag      string
+	ProviderPreflight      bool
+	PermissionModeFlag     string
+	ApprovalReviewShadow   bool
+	ApprovalReviewProvider string
+	ApprovalReviewModel    string
+	ApprovalReviewAPIKey   string
+	ApprovalReviewBaseURL  string
+	ApprovalReviewTimeout  time.Duration
+	YoloMode               bool
+	MaxTurns               int
+	CWD                    string
+	ToolsFlag              []string
+	ToolsFlagSet           bool
+	SimpleTools            bool
 }
 
 // Agent implements the acp.Agent interface, bridging ACP protocol
@@ -245,6 +251,17 @@ func (a *Agent) startSessionHookRuntime(session *Session) {
 func NewAgent(cfg Config) (*Agent, error) {
 	if cfg.MaxTurns < 0 {
 		return nil, fmt.Errorf("max turns must be zero (unlimited) or positive")
+	}
+	if cfg.ApprovalReviewShadow {
+		if strings.TrimSpace(cfg.ApprovalReviewProvider) == "" ||
+			strings.TrimSpace(cfg.ApprovalReviewModel) == "" {
+			return nil, fmt.Errorf(
+				"permission review shadow requires an explicit provider and model",
+			)
+		}
+		if cfg.ApprovalReviewTimeout < 0 {
+			return nil, fmt.Errorf("permission review timeout must be positive")
+		}
 	}
 	return &Agent{
 		sessions:           make(map[acpsdk.SessionId]*Session),
@@ -947,6 +964,50 @@ func (a *Agent) resolveModelRuntime(
 	return runtime.ChatModel, runtime.Main.Model, fallbackModel, runtime, nil
 }
 
+func (a *Agent) resolveApprovalReviewer(
+	ctx context.Context,
+) (*provider.ApprovalReviewerRuntime, error) {
+	if !a.config.ApprovalReviewShadow {
+		return nil, nil
+	}
+	if strings.TrimSpace(a.config.ApprovalReviewProvider) == "" ||
+		strings.TrimSpace(a.config.ApprovalReviewModel) == "" {
+		return nil, fmt.Errorf(
+			"permission review shadow requires an explicit provider and model",
+		)
+	}
+	timeout := a.config.ApprovalReviewTimeout
+	if timeout <= 0 {
+		timeout = 8 * time.Second
+	}
+	runtime, err := provider.NewApprovalReviewer(ctx, provider.ApprovalReviewerOptions{
+		Provider: provider.Provider(a.config.ApprovalReviewProvider),
+		Model:    a.config.ApprovalReviewModel,
+		APIKey:   a.config.ApprovalReviewAPIKey,
+		BaseURL:  a.config.ApprovalReviewBaseURL,
+		Timeout:  timeout,
+	})
+	if err != nil {
+		safeError := err.Error()
+		if secret := strings.TrimSpace(a.config.ApprovalReviewAPIKey); secret != "" {
+			safeError = strings.ReplaceAll(safeError, secret, "[REDACTED]")
+		}
+		return nil, fmt.Errorf(
+			"initialize separate permission reviewer: %s",
+			safeError,
+		)
+	}
+	fmt.Fprintf(
+		os.Stderr,
+		"Permission reviewer shadow enabled (non-authoritative): provider=%s model=%s data_boundary=%s timeout=%s\n",
+		runtime.Route.Provider,
+		runtime.Route.Model,
+		runtime.Route.DataBoundary,
+		timeout,
+	)
+	return runtime, nil
+}
+
 func mockACPModelResolver(defaultModel string) engine.ModelResolver {
 	return engine.ModelResolverFunc(func(modelSpec string) (provider.ResolvedConfig, error) {
 		resolved := strings.TrimSpace(modelSpec)
@@ -983,6 +1044,10 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string)
 	chatModel, modelName, fallbackModel, modelResolver, err := a.resolveModelRuntime(ctx, appConfig)
 	if err != nil {
 		return nil, fmt.Errorf("model init: %w", err)
+	}
+	approvalReviewer, err := a.resolveApprovalReviewer(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	engineInitializationMu.Lock()
@@ -1024,6 +1089,15 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string)
 		HookExecutor:              hooks.NewExecutor(),
 		EnableLongSessionServices: true,
 		CommandEntrypoint:         commands.EntrypointACP,
+	}
+	if approvalReviewer != nil {
+		engineCfg.ApprovalReviewShadow = true
+		engineCfg.ApprovalReviewer = approvalReviewer.Reviewer
+		engineCfg.ApprovalReviewerRoute = approvalReviewer.Route
+		engineCfg.ApprovalReviewTimeout = a.config.ApprovalReviewTimeout
+		if engineCfg.ApprovalReviewTimeout <= 0 {
+			engineCfg.ApprovalReviewTimeout = 8 * time.Second
+		}
 	}
 
 	// Keep the prompt adapter installed even when the initial mode is bypass;
@@ -1564,6 +1638,14 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 				fmt.Sprintf("Checking permission for: %s", evt.ClassifierStatus.ToolName))
 		}
 
+	case engine.EventPermissionReview:
+		if evt.PermissionReview != nil {
+			status, message := permissionReviewACPStatus(evt.PermissionReview)
+			if status != "" {
+				return a.streamStatusEvent(ctx, sessionID, status, message)
+			}
+		}
+
 	case engine.EventAttachment:
 		if evt.AttachmentMessage != nil && evt.AttachmentMessage.Content != "" {
 			content := evt.AttachmentMessage.Content
@@ -1582,6 +1664,53 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 	}
 
 	return nil
+}
+
+func permissionReviewACPStatus(review *engine.PermissionReviewEvent) (string, string) {
+	if review == nil {
+		return "", ""
+	}
+	tool := permissionReviewACPToken(review.CanonicalTool, "tool")
+	switch review.Phase {
+	case engine.PermissionReviewChecking:
+		return "permission_review_checking",
+			fmt.Sprintf("Advisory permission review checking: %s", tool)
+	case engine.PermissionReviewCompleted:
+		decision := permissionReviewACPToken(review.Decision, "unknown")
+		reason := permissionReviewACPToken(review.ReasonCode, "unknown")
+		return "permission_review_completed", fmt.Sprintf(
+			"Advisory permission review completed: %s %s (%s)",
+			tool,
+			decision,
+			reason,
+		)
+	case engine.PermissionReviewUnavailable:
+		reason := permissionReviewACPToken(review.ReasonCode, "unavailable")
+		return "permission_review_unavailable", fmt.Sprintf(
+			"Advisory permission review unavailable: %s (%s)",
+			tool,
+			reason,
+		)
+	default:
+		return "", ""
+	}
+}
+
+func permissionReviewACPToken(value, fallback string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 64 {
+		return fallback
+	}
+	for _, character := range value {
+		if character >= 'a' && character <= 'z' ||
+			character >= 'A' && character <= 'Z' ||
+			character >= '0' && character <= '9' ||
+			character == '_' || character == '-' || character == '.' {
+			continue
+		}
+		return fallback
+	}
+	return value
 }
 
 // mapStopReason converts engine terminal reasons to ACP stop reasons.
@@ -1748,6 +1877,10 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 	if err != nil {
 		return nil, fmt.Errorf("model init: %w", err)
 	}
+	approvalReviewer, err := a.resolveApprovalReviewer(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	engineInitializationMu.Lock()
 	defer engineInitializationMu.Unlock()
@@ -1790,6 +1923,15 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 		HookExecutor:              hooks.NewExecutor(),
 		EnableLongSessionServices: true,
 		CommandEntrypoint:         commands.EntrypointACP,
+	}
+	if approvalReviewer != nil {
+		engineCfg.ApprovalReviewShadow = true
+		engineCfg.ApprovalReviewer = approvalReviewer.Reviewer
+		engineCfg.ApprovalReviewerRoute = approvalReviewer.Route
+		engineCfg.ApprovalReviewTimeout = a.config.ApprovalReviewTimeout
+		if engineCfg.ApprovalReviewTimeout <= 0 {
+			engineCfg.ApprovalReviewTimeout = 8 * time.Second
+		}
 	}
 
 	engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(acpsdk.SessionId(sessionID))

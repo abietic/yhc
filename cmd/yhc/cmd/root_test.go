@@ -213,6 +213,49 @@ func TestDrivePlainQueryEventsResolvesProjectGraphPlanApproval(t *testing.T) {
 	}
 }
 
+func TestDrivePlainQueryEventsProjectsPermissionReviewStatus(t *testing.T) {
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:     "plain-review-status",
+		TranscriptDir: t.TempDir(),
+		CWD:           t.TempDir(),
+	})
+	defer eng.Close()
+	events := make(chan engine.QueryEvent, 2)
+	events <- engine.QueryEvent{
+		Type: engine.EventPermissionReview,
+		PermissionReview: &engine.PermissionReviewEvent{
+			Phase:         engine.PermissionReviewUnavailable,
+			CanonicalTool: "Write",
+			ReasonCode:    "timeout",
+		},
+	}
+	events <- engine.QueryEvent{
+		Type: engine.EventTerminal,
+		TerminalInfo: &engine.Terminal{
+			Reason: engine.TerminalCompleted,
+		},
+	}
+	close(events)
+
+	var stderr bytes.Buffer
+	if err := drivePlainQueryEvents(
+		context.Background(),
+		eng,
+		nil,
+		io.Discard,
+		&stderr,
+		events,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(
+		stderr.String(),
+		"[permission review shadow unavailable: Write timeout]",
+	) {
+		t.Fatalf("plain permission review status = %q", stderr.String())
+	}
+}
+
 func TestDrivePlainPendingProjectGraphPlanCancellation(t *testing.T) {
 	eng, executions := newPlainPlanTestEngine(t, "plain-plan-pending")
 	events, _ := eng.SubmitMessage(context.Background(), "review Plan")

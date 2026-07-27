@@ -88,6 +88,10 @@ type QueryEvent struct {
 	// For auto-mode classifier lifecycle/progress status.
 	ClassifierStatus *ClassifierStatusEvent
 
+	// PermissionReview is an advisory shadow lifecycle projection. It carries
+	// no action arguments, binding material, policy bytes, or secrets.
+	PermissionReview *PermissionReviewEvent
+
 	// For QueryEngine-owned Plan phase changes.
 	PlanStateTransition *PlanStateTransitionEvent
 
@@ -124,6 +128,7 @@ const (
 	EventHookStatus          QueryEventType = "hook_status"
 	EventHookResponse        QueryEventType = "hook_response"
 	EventClassifierStatus    QueryEventType = "classifier_status"
+	EventPermissionReview    QueryEventType = "permission_review"
 	EventPlanStateTransition QueryEventType = "plan_state_transition"
 )
 
@@ -173,6 +178,8 @@ func (e QueryEvent) Family() RuntimeEventFamily {
 	case EventTaskProgress, EventAgentLifecycle, EventTaskLifecycle, EventWorktreeLifecycle:
 		return RuntimeFamilyAgent
 	case EventPermissionRequest, EventPermissionResolved:
+		return RuntimeFamilyInteractive
+	case EventPermissionReview:
 		return RuntimeFamilyInteractive
 	case EventCompactBoundary, EventMaxTurnsReached, EventPlanStateTransition:
 		return RuntimeFamilyPlanUsage

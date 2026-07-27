@@ -236,6 +236,7 @@ func executeToolCall(
 		if yieldFn != nil {
 			permCtx = withClassifierStatusEmitter(permCtx, yieldFn)
 			permCtx = withPermissionPromptEmitter(permCtx, yieldFn)
+			permCtx = withPermissionReviewEmitter(permCtx, yieldFn)
 		}
 		var canUseUpdatedInput map[string]any
 		adapted := permission.SimpleCanUseTool(func(innerCtx context.Context, toolName string, input map[string]any) (bool, string) {
