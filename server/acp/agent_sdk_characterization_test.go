@@ -1,0 +1,963 @@
+package acp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/abietic/yhc/engine"
+)
+
+func TestP231InitializeNegotiatesV1ForV1AndV2(t *testing.T) {
+	for _, requested := range []acpsdk.ProtocolVersion{1, 2} {
+		t.Run(fmt.Sprintf("request_%d", requested), func(t *testing.T) {
+			raw := newP231RawAgentConnection(t, &mockChatModel{})
+			requestID := fmt.Sprintf("initialize-%d", requested)
+			raw.sendRequest(
+				t,
+				requestID,
+				acpsdk.AgentMethodInitialize,
+				acpsdk.InitializeRequest{ProtocolVersion: requested},
+			)
+			response := raw.waitResponse(t, requestID)
+			if response["error"] != nil {
+				t.Fatalf("initialize error = %#v", response["error"])
+			}
+			result, ok := response["result"].(map[string]any)
+			if !ok {
+				t.Fatalf("initialize result = %#v", response["result"])
+			}
+			if result["protocolVersion"] !=
+				float64(acpsdk.ProtocolVersionNumber) {
+				t.Fatalf(
+					"protocol version = %#v, want %d",
+					result["protocolVersion"],
+					acpsdk.ProtocolVersionNumber,
+				)
+			}
+			for _, v2Only := range []string{
+				"info",
+				"capabilities",
+				"state_update",
+				"replayFrom",
+			} {
+				if _, exposed := result[v2Only]; exposed {
+					t.Fatalf(
+						"v1 response exposed v2-only shape %q: %#v",
+						v2Only,
+						result,
+					)
+				}
+			}
+		})
+	}
+}
+
+func TestP231PinnedSDKErrorMapping(t *testing.T) {
+	conn, _ := setupTestACP(t, &mockChatModel{})
+
+	t.Run("method not found", func(t *testing.T) {
+		_, err := conn.CallExtension(
+			t.Context(),
+			"_p23.missing",
+			map[string]any{},
+		)
+		requireP231RequestError(
+			t,
+			err,
+			-32601,
+			"Method not found",
+			map[string]any{"method": "_p23.missing"},
+		)
+	})
+
+	t.Run("malformed prompt", func(t *testing.T) {
+		block := acpsdk.ResourceLinkBlock("resource", "")
+		_, err := conn.Prompt(t.Context(), acpsdk.PromptRequest{
+			SessionId: "missing",
+			Prompt:    []acpsdk.ContentBlock{block},
+		})
+		requireP231RequestError(
+			t,
+			err,
+			-32602,
+			"Invalid params",
+			map[string]any{
+				"input":  "prompt",
+				"reason": "resource_uri_required",
+				"block":  float64(0),
+			},
+		)
+	})
+
+	t.Run("unsupported prompt", func(t *testing.T) {
+		_, err := conn.Prompt(t.Context(), acpsdk.PromptRequest{
+			SessionId: "missing",
+			Prompt: []acpsdk.ContentBlock{
+				acpsdk.ImageBlock("private", "image/png"),
+			},
+		})
+		requireP231RequestError(
+			t,
+			err,
+			codeUnsupportedInput,
+			"Unsupported input",
+			map[string]any{"input": "prompt.image"},
+		)
+	})
+
+	t.Run("plain handler error becomes internal error", func(t *testing.T) {
+		_, err := conn.Prompt(t.Context(), acpsdk.PromptRequest{
+			SessionId: "missing-current-mapping",
+			Prompt: []acpsdk.ContentBlock{
+				acpsdk.TextBlock("valid"),
+			},
+		})
+		requireP231RequestError(
+			t,
+			err,
+			-32603,
+			"Internal error",
+			map[string]any{
+				"error": "session not found: missing-current-mapping",
+			},
+		)
+	})
+}
+
+func TestP231OutboundRequestContextCancellationMappingAndSessionReuse(t *testing.T) {
+	model := newFirstCallBlockingChatModel()
+	t.Cleanup(model.release)
+	conn, _, agent := setupTestACPWithAgent(t, model)
+
+	session, err := conn.NewSession(t.Context(), acpsdk.NewSessionRequest{
+		Cwd:        t.TempDir(),
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	promptCtx, cancelPrompt := context.WithCancel(t.Context())
+	promptDone := make(chan error, 1)
+	go func() {
+		_, promptErr := conn.Prompt(promptCtx, acpsdk.PromptRequest{
+			SessionId: session.SessionId,
+			Prompt: []acpsdk.ContentBlock{
+				acpsdk.TextBlock("cancel through JSON-RPC request context"),
+			},
+		})
+		promptDone <- promptErr
+	}()
+
+	select {
+	case <-model.firstStarted:
+	case <-t.Context().Done():
+		t.Fatal("first prompt did not reach the model")
+	}
+	cancelPrompt()
+
+	select {
+	case promptErr := <-promptDone:
+		requireP231RequestError(
+			t,
+			promptErr,
+			-32800,
+			"Request cancelled",
+			map[string]any{"error": context.Canceled.Error()},
+		)
+	case <-t.Context().Done():
+		t.Fatal("generic request cancellation did not return")
+	}
+
+	select {
+	case <-model.firstCancelled:
+	case <-t.Context().Done():
+		t.Fatal("generic request cancellation did not reach the model context")
+	}
+	model.release()
+
+	agent.mu.Lock()
+	active := agent.sessions[session.SessionId]
+	agent.mu.Unlock()
+	if active == nil {
+		t.Fatal("session disappeared after generic request cancellation")
+	}
+	waitP231PromptIdle(t, active)
+
+	response, err := conn.Prompt(t.Context(), acpsdk.PromptRequest{
+		SessionId: session.SessionId,
+		Prompt: []acpsdk.ContentBlock{
+			acpsdk.TextBlock("second prompt"),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("second prompt stop reason = %q", response.StopReason)
+	}
+}
+
+func TestP231PinnedSDKInboundGenericCancelRequest(t *testing.T) {
+	inboundReader, inboundWriter := io.Pipe()
+	wire := newP231WireBuffer()
+	started := make(chan struct{})
+	acpsdk.NewConnection(
+		func(
+			ctx context.Context,
+			_ string,
+			_ json.RawMessage,
+		) (any, *acpsdk.RequestError) {
+			close(started)
+			<-ctx.Done()
+			return nil, acpsdk.NewRequestCancelled(
+				map[string]any{"error": ctx.Err().Error()},
+			)
+		},
+		wire,
+		inboundReader,
+	)
+	t.Cleanup(func() {
+		_ = inboundWriter.Close()
+		_ = inboundReader.Close()
+	})
+	raw := &p231RawAgentConnection{
+		input: inboundWriter,
+		wire:  wire,
+	}
+	raw.sendRequest(t, "blocked-request", "_p23.blocking", map[string]any{})
+	select {
+	case <-started:
+	case <-t.Context().Done():
+		t.Fatal("generic SDK handler did not start")
+	}
+
+	raw.sendNotification(
+		t,
+		"$/cancel_request",
+		map[string]any{"requestId": "blocked-request"},
+	)
+	response := raw.waitResponse(t, "blocked-request")
+	requestError, ok := response["error"].(map[string]any)
+	if !ok {
+		t.Fatalf("generic-cancelled request error = %#v", response["error"])
+	}
+	if got := requestError["code"]; got != float64(-32800) {
+		t.Fatalf("generic-cancelled error code = %#v", got)
+	}
+	if got := requestError["message"]; got != "Request cancelled" {
+		t.Fatalf("generic-cancelled error message = %#v", got)
+	}
+	errorData, ok := requestError["data"].(map[string]any)
+	if !ok || errorData["error"] != context.Canceled.Error() {
+		t.Fatalf("generic-cancelled error data = %#v", requestError["data"])
+	}
+}
+
+func TestP231PromptResponseWaitsForPriorNotifications(t *testing.T) {
+	baseClient := &testClient{}
+	client := &p231BarrierClient{
+		testClient: baseClient,
+		received:   make(chan struct{}),
+		release:    make(chan struct{}),
+	}
+	conn, agent := setupP231ACPWithClient(
+		t,
+		client,
+		&mockChatModel{responses: []*schema.Message{{
+			Role: schema.Assistant, Content: "done",
+		}}},
+	)
+	t.Cleanup(func() {
+		select {
+		case <-client.release:
+		default:
+			close(client.release)
+		}
+	})
+
+	session, err := conn.NewSession(t.Context(), acpsdk.NewSessionRequest{
+		Cwd:        t.TempDir(),
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type promptResult struct {
+		response acpsdk.PromptResponse
+		err      error
+	}
+	done := make(chan promptResult, 1)
+	go func() {
+		response, promptErr := conn.Prompt(
+			t.Context(),
+			acpsdk.PromptRequest{
+				SessionId: session.SessionId,
+				Prompt: []acpsdk.ContentBlock{
+					acpsdk.TextBlock("notification barrier"),
+				},
+			},
+		)
+		done <- promptResult{response: response, err: promptErr}
+	}()
+
+	select {
+	case <-client.received:
+	case <-t.Context().Done():
+		t.Fatal("assistant notification did not reach client handler")
+	}
+	select {
+	case result := <-done:
+		t.Fatalf(
+			"prompt returned before prior notification completed: %#v",
+			result,
+		)
+	default:
+	}
+	close(client.release)
+	select {
+	case result := <-done:
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		if result.response.StopReason != acpsdk.StopReasonEndTurn {
+			t.Fatalf("stop reason = %q", result.response.StopReason)
+		}
+	case <-t.Context().Done():
+		t.Fatal("prompt did not return after notification completed")
+	}
+
+	agent.mu.Lock()
+	active := agent.sessions[session.SessionId]
+	agent.mu.Unlock()
+	if active == nil {
+		t.Fatal("session missing after prompt")
+	}
+	waitP231PromptIdle(t, active)
+}
+
+func TestP231CurrentProjectionWireGolden(t *testing.T) {
+	agent, wire := newP231WireCaptureAgent(t)
+	sessionID := acpsdk.SessionId("p23-1-wire")
+	events := []engine.QueryEvent{
+		{
+			Type: engine.EventAssistant,
+			AssistantMessage: &schema.Message{
+				Role:    schema.Assistant,
+				Content: "a\n\n",
+			},
+			CanonicalProjection: &engine.CanonicalProjectionEvent{
+				Version: engine.CanonicalProjectionVersion,
+				Kind:    engine.CanonicalProjectionAssistantDelta,
+				Assistant: &engine.CanonicalAssistantPayload{
+					MessageID: "inactive-p23-1-message",
+					Delta:     []byte("must not change client output"),
+				},
+			},
+		},
+		{
+			Type: engine.EventAssistant,
+			AssistantMessage: &schema.Message{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call-fragmented",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "Read",
+						Arguments: `{`,
+					},
+				}},
+			},
+		},
+		{
+			Type: engine.EventAssistant,
+			AssistantMessage: &schema.Message{
+				Role:    schema.Assistant,
+				Content: " ",
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call-fragmented",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "Read",
+						Arguments: `{"file_path":"x"}`,
+					},
+				}},
+			},
+		},
+		{
+			Type: engine.EventToolProgress,
+			ToolProgress: &engine.ToolProgressEvent{
+				ToolName:  "Read",
+				ToolUseID: "call-fragmented",
+				Content:   "A",
+			},
+		},
+		{
+			Type: engine.EventToolProgress,
+			ToolProgress: &engine.ToolProgressEvent{
+				ToolName:  "Read",
+				ToolUseID: "call-fragmented",
+				Content:   "B",
+			},
+		},
+		{
+			Type: engine.EventToolResult,
+			ToolResultMessage: &schema.Message{
+				Role:       schema.Tool,
+				ToolName:   "Read",
+				ToolCallID: "call-fragmented",
+				Content:    "failed",
+				Extra:      map[string]any{"is_error": true},
+			},
+		},
+		{
+			Type: engine.EventAssistant,
+			AssistantMessage: &schema.Message{
+				Role:    schema.Assistant,
+				Content: "b",
+			},
+		},
+	}
+	for _, event := range events {
+		if err := agent.streamEvent(t.Context(), sessionID, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	actual := normalizeP231Wire(t, wire.Bytes())
+	expected, err := os.ReadFile(filepath.Join(
+		"testdata",
+		"p23-1-current-projection.golden.json",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(actual, expected) {
+		t.Fatalf(
+			"P23.1 current projection wire mismatch\nactual:\n%s\nexpected:\n%s",
+			actual,
+			expected,
+		)
+	}
+
+	var messages []map[string]any
+	if err := json.Unmarshal(actual, &messages); err != nil {
+		t.Fatal(err)
+	}
+	var assistantText strings.Builder
+	for _, message := range messages {
+		params, _ := message["params"].(map[string]any)
+		update, _ := params["update"].(map[string]any)
+		if update["sessionUpdate"] != "agent_message_chunk" {
+			continue
+		}
+		content, _ := update["content"].(map[string]any)
+		text, _ := content["text"].(string)
+		assistantText.WriteString(text)
+	}
+	if got, want := assistantText.String(), "a\n\n b"; got != want {
+		t.Fatalf("assistant bytes = %q, want %q", got, want)
+	}
+}
+
+func TestP231CurrentProjectionFragmentedJSONAtEveryBoundary(t *testing.T) {
+	complete := `{"file_path":"x"}`
+	for boundary := 1; boundary < len(complete); boundary++ {
+		t.Run(fmt.Sprintf("boundary_%d", boundary), func(t *testing.T) {
+			agent, wire := newP231WireCaptureAgent(t)
+			for _, arguments := range []string{complete[:boundary], complete} {
+				if err := agent.streamEvent(
+					t.Context(),
+					"fragment-session",
+					engine.QueryEvent{
+						Type: engine.EventAssistant,
+						AssistantMessage: &schema.Message{
+							Role: schema.Assistant,
+							ToolCalls: []schema.ToolCall{{
+								ID:   "fragment-call",
+								Type: "function",
+								Function: schema.FunctionCall{
+									Name:      "Read",
+									Arguments: arguments,
+								},
+							}},
+						},
+					},
+				); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var messages []map[string]any
+			if err := json.Unmarshal(
+				normalizeP231Wire(t, wire.Bytes()),
+				&messages,
+			); err != nil {
+				t.Fatal(err)
+			}
+			if len(messages) != 2 {
+				t.Fatalf("tool starts = %d, want 2", len(messages))
+			}
+			first := p231WireUpdate(t, messages[0])
+			if got := first["rawInput"]; got != complete[:boundary] {
+				t.Fatalf(
+					"first raw input = %#v, want raw fragment %q",
+					got,
+					complete[:boundary],
+				)
+			}
+			second := p231WireUpdate(t, messages[1])
+			wantInput := map[string]any{"file_path": "x"}
+			if got, ok := second["rawInput"].(map[string]any); !ok ||
+				!equalP231JSONMap(got, wantInput) {
+				t.Fatalf(
+					"second raw input = %#v, want %#v",
+					second["rawInput"],
+					wantInput,
+				)
+			}
+		})
+	}
+}
+
+func TestP231CurrentProjectionDeliveryFailureBoundary(t *testing.T) {
+	t.Run("assistant delivery failure is returned", func(t *testing.T) {
+		agent := newP231FailingWireAgent(t)
+		err := agent.streamEvent(
+			t.Context(),
+			"delivery-text",
+			engine.QueryEvent{
+				Type: engine.EventAssistant,
+				AssistantMessage: &schema.Message{
+					Role:    schema.Assistant,
+					Content: "visible",
+				},
+			},
+		)
+		if err == nil || !strings.Contains(err.Error(), "delivery failed") {
+			t.Fatalf("assistant delivery error = %v", err)
+		}
+	})
+
+	t.Run("tool start delivery failure is currently swallowed", func(t *testing.T) {
+		agent := newP231FailingWireAgent(t)
+		err := agent.streamEvent(
+			t.Context(),
+			"delivery-tool",
+			engine.QueryEvent{
+				Type: engine.EventAssistant,
+				AssistantMessage: &schema.Message{
+					Role: schema.Assistant,
+					ToolCalls: []schema.ToolCall{{
+						ID:   "call-delivery",
+						Type: "function",
+						Function: schema.FunctionCall{
+							Name:      "Read",
+							Arguments: `{}`,
+						},
+					}},
+				},
+			},
+		)
+		if err != nil {
+			t.Fatalf("current swallowed tool-start error changed: %v", err)
+		}
+	})
+}
+
+func TestP231CurrentProjectionSameToolIDIsSessionScopedOnWire(t *testing.T) {
+	agent, wire := newP231WireCaptureAgent(t)
+	var wg sync.WaitGroup
+	for _, sessionID := range []acpsdk.SessionId{"session-a", "session-b"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, event := range []engine.QueryEvent{
+				{
+					Type: engine.EventAssistant,
+					AssistantMessage: &schema.Message{
+						Role: schema.Assistant,
+						ToolCalls: []schema.ToolCall{{
+							ID:   "same-call",
+							Type: "function",
+							Function: schema.FunctionCall{
+								Name:      "Read",
+								Arguments: `{}`,
+							},
+						}},
+					},
+				},
+				{
+					Type: engine.EventToolResult,
+					ToolResultMessage: &schema.Message{
+						Role:       schema.Tool,
+						ToolName:   "Read",
+						ToolCallID: "same-call",
+						Content:    string(sessionID),
+					},
+				},
+			} {
+				if err := agent.streamEvent(
+					t.Context(),
+					sessionID,
+					event,
+				); err != nil {
+					t.Errorf("stream %s: %v", sessionID, err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	var messages []map[string]any
+	if err := json.Unmarshal(normalizeP231Wire(t, wire.Bytes()), &messages); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, message := range messages {
+		params, _ := message["params"].(map[string]any)
+		sessionID, _ := params["sessionId"].(string)
+		counts[sessionID]++
+	}
+	if counts["session-a"] != 2 || counts["session-b"] != 2 {
+		t.Fatalf("session wire counts = %#v", counts)
+	}
+}
+
+func requireP231RequestError(
+	t *testing.T,
+	err error,
+	code int,
+	message string,
+	data map[string]any,
+) {
+	t.Helper()
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) {
+		t.Fatalf("error = %T %v", err, err)
+	}
+	if requestErr.Code != code || requestErr.Message != message {
+		t.Fatalf("request error = %#v", requestErr)
+	}
+	actual, ok := requestErr.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("request error data = %#v", requestErr.Data)
+	}
+	if !equalP231JSONMap(actual, data) {
+		t.Fatalf("request error data = %#v, want %#v", actual, data)
+	}
+}
+
+func equalP231JSONMap(left, right map[string]any) bool {
+	leftJSON, leftErr := json.Marshal(left)
+	rightJSON, rightErr := json.Marshal(right)
+	return leftErr == nil &&
+		rightErr == nil &&
+		bytes.Equal(leftJSON, rightJSON)
+}
+
+func p231WireUpdate(t *testing.T, message map[string]any) map[string]any {
+	t.Helper()
+	params, ok := message["params"].(map[string]any)
+	if !ok {
+		t.Fatalf("wire params = %#v", message["params"])
+	}
+	update, ok := params["update"].(map[string]any)
+	if !ok {
+		t.Fatalf("wire update = %#v", params["update"])
+	}
+	return update
+}
+
+func waitP231PromptIdle(t *testing.T, session *Session) {
+	t.Helper()
+	for {
+		session.mu.Lock()
+		session.ensureSignalsLocked()
+		active := session.promptActive
+		notify := session.stateNotify
+		session.mu.Unlock()
+		if !active {
+			return
+		}
+		select {
+		case <-notify:
+		case <-t.Context().Done():
+			t.Fatal("session prompt did not become idle")
+		}
+	}
+}
+
+type p231WireBuffer struct {
+	mu       sync.Mutex
+	b        bytes.Buffer
+	messages chan []byte
+}
+
+func newP231WireBuffer() *p231WireBuffer {
+	return &p231WireBuffer{messages: make(chan []byte, 256)}
+}
+
+func (b *p231WireBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	n, err := b.b.Write(p)
+	b.mu.Unlock()
+	if err == nil {
+		b.messages <- append([]byte(nil), p...)
+	}
+	return n, err
+}
+
+func (b *p231WireBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.b.Bytes()...)
+}
+
+type p231BarrierClient struct {
+	*testClient
+	received chan struct{}
+	release  chan struct{}
+	once     sync.Once
+}
+
+func (c *p231BarrierClient) SessionUpdate(
+	ctx context.Context,
+	notification acpsdk.SessionNotification,
+) error {
+	if notification.Update.AgentMessageChunk != nil {
+		c.once.Do(func() { close(c.received) })
+		select {
+		case <-c.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return c.testClient.SessionUpdate(ctx, notification)
+}
+
+func setupP231ACPWithClient(
+	t *testing.T,
+	client acpsdk.Client,
+	model *mockChatModel,
+) (*acpsdk.ClientSideConnection, *Agent) {
+	t.Helper()
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = model
+	clientToAgentReader, clientToAgentWriter := io.Pipe()
+	agentToClientReader, agentToClientWriter := io.Pipe()
+	agentConnection := acpsdk.NewAgentSideConnection(
+		agent,
+		agentToClientWriter,
+		clientToAgentReader,
+	)
+	agent.SetConnection(agentConnection)
+	clientConnection := acpsdk.NewClientSideConnection(
+		client,
+		clientToAgentWriter,
+		agentToClientReader,
+	)
+	t.Cleanup(func() {
+		agent.Close()
+		_ = clientToAgentWriter.Close()
+		_ = agentToClientWriter.Close()
+	})
+	return clientConnection, agent
+}
+
+type p231RawAgentConnection struct {
+	agent *Agent
+	input *io.PipeWriter
+	wire  *p231WireBuffer
+}
+
+func newP231RawAgentConnection(
+	t *testing.T,
+	chatModel model.BaseChatModel,
+) *p231RawAgentConnection {
+	t.Helper()
+	agent, err := NewAgent(Config{
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+		CWD:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = chatModel
+	inboundReader, inboundWriter := io.Pipe()
+	wire := newP231WireBuffer()
+	agent.SetConnection(acpsdk.NewAgentSideConnection(
+		agent,
+		wire,
+		inboundReader,
+	))
+	t.Cleanup(func() {
+		agent.Close()
+		_ = inboundWriter.Close()
+	})
+	return &p231RawAgentConnection{
+		agent: agent,
+		input: inboundWriter,
+		wire:  wire,
+	}
+}
+
+func (c *p231RawAgentConnection) sendRequest(
+	t *testing.T,
+	id string,
+	method string,
+	params any,
+) {
+	t.Helper()
+	c.send(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"method":  method,
+		"params":  params,
+	})
+}
+
+func (c *p231RawAgentConnection) sendNotification(
+	t *testing.T,
+	method string,
+	params any,
+) {
+	t.Helper()
+	c.send(t, map[string]any{
+		"jsonrpc": "2.0",
+		"method":  method,
+		"params":  params,
+	})
+}
+
+func (c *p231RawAgentConnection) send(t *testing.T, message any) {
+	t.Helper()
+	encoded, err := json.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded = append(encoded, '\n')
+	if _, err := c.input.Write(encoded); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (c *p231RawAgentConnection) waitResponse(
+	t *testing.T,
+	id string,
+) map[string]any {
+	t.Helper()
+	for {
+		select {
+		case raw := <-c.wire.messages:
+			lines := bytes.Split(bytes.TrimSpace(raw), []byte{'\n'})
+			for _, line := range lines {
+				if len(line) == 0 {
+					continue
+				}
+				var message map[string]any
+				if err := json.Unmarshal(line, &message); err != nil {
+					t.Fatalf("raw response: %v: %s", err, line)
+				}
+				if message["id"] == id {
+					return message
+				}
+			}
+		case <-t.Context().Done():
+			t.Fatalf("response %q did not arrive", id)
+		}
+	}
+}
+
+func newP231WireCaptureAgent(t *testing.T) (*Agent, *p231WireBuffer) {
+	t.Helper()
+	agent, err := NewAgent(Config{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboundReader, inboundWriter := io.Pipe()
+	wire := newP231WireBuffer()
+	agent.SetConnection(acpsdk.NewAgentSideConnection(
+		agent,
+		wire,
+		inboundReader,
+	))
+	t.Cleanup(func() {
+		agent.Close()
+		_ = inboundWriter.Close()
+	})
+	return agent, wire
+}
+
+type p231FailingWriter struct{}
+
+func (p231FailingWriter) Write([]byte) (int, error) {
+	return 0, errors.New("delivery failed")
+}
+
+func newP231FailingWireAgent(t *testing.T) *Agent {
+	t.Helper()
+	agent, err := NewAgent(Config{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboundReader, inboundWriter := io.Pipe()
+	agent.SetConnection(acpsdk.NewAgentSideConnection(
+		agent,
+		p231FailingWriter{},
+		inboundReader,
+	))
+	t.Cleanup(func() {
+		agent.Close()
+		_ = inboundWriter.Close()
+	})
+	return agent
+}
+
+func normalizeP231Wire(t *testing.T, wire []byte) []byte {
+	t.Helper()
+	lines := bytes.Split(bytes.TrimSpace(wire), []byte{'\n'})
+	normalized := make([]map[string]any, 0, len(lines))
+	for index, line := range lines {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		var message map[string]any
+		if err := json.Unmarshal(line, &message); err != nil {
+			t.Fatalf("wire line %d: %v: %s", index, err, line)
+		}
+		normalized = append(normalized, message)
+	}
+	result, err := json.MarshalIndent(normalized, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(result, '\n')
+}

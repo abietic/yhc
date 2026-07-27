@@ -97,6 +97,11 @@ type QueryEvent struct {
 
 	// For terminal (final event when the query loop ends)
 	TerminalInfo *Terminal
+
+	// CanonicalProjection is the additive P23.1 engine-internal lifecycle
+	// envelope. It has no current producer or consumer; the embedded
+	// RuntimeEventEnvelope remains the identity and ordering owner.
+	CanonicalProjection *CanonicalProjectionEvent
 }
 
 // QueryEventType enumerates all event types.
