@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 )
@@ -35,6 +36,46 @@ func TestQueryEngineOwnsQueueAndClaimsPendingUserInput(t *testing.T) {
 	}
 	if len(engine.QueuedUserInputs()) != 0 {
 		t.Fatal("claimed input remains pending")
+	}
+}
+
+func TestQueryEngineQueueRejectsInvalidUserImages(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		image UserImage
+		code  string
+	}{
+		{
+			name:  "missing data",
+			image: UserImage{MIMEType: "image/png"},
+			code:  "missing_base64_data",
+		},
+		{
+			name:  "missing MIME type",
+			image: UserImage{Base64Data: "cG5n"},
+			code:  "missing_mime_type",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := NewQueryEngine(QueryEngineConfig{
+				CWD: t.TempDir(), TranscriptDir: t.TempDir(),
+			})
+			t.Cleanup(engine.Close)
+
+			_, err := engine.EnqueueUserInput(UserTurnInput{
+				Prompt: "inspect",
+				Images: []UserImage{tc.image},
+			})
+			var imageErr *UserImageValidationError
+			if !errors.As(err, &imageErr) ||
+				imageErr.ImageIndex != 0 ||
+				imageErr.ReasonCode != tc.code {
+				t.Fatalf("error = %#v", err)
+			}
+			if items := engine.RuntimeItems(); len(items) != 0 {
+				t.Fatalf("rejected image entered queue: %#v", items)
+			}
+		})
 	}
 }
 

@@ -95,7 +95,10 @@ func TestAgenticMessageConversion(t *testing.T) {
 		{Role: schema.System, Content: "be helpful"},
 	}
 
-	agentic := messagesToAgentic(original)
+	agentic, err := messagesToAgentic(original)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(agentic) != 2 {
 		t.Fatalf("expected 2 messages, got %d", len(agentic))
 	}
@@ -477,7 +480,10 @@ func TestAssistantReasoningRoundTripPreservesMultiContent(t *testing.T) {
 		}},
 	}}
 
-	agentic := messagesToAgentic(original)
+	agentic, err := messagesToAgentic(original)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(agentic) != 1 {
 		t.Fatalf("expected 1 agentic message, got %d", len(agentic))
 	}

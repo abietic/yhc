@@ -26,7 +26,10 @@ func TestMessagesToAgenticUsesEinoOutputPartConcatenation(t *testing.T) {
 			{Type: schema.ChatMessagePartTypeText, Text: " read", StreamingMeta: outputIndex(0)},
 		},
 	}
-	out := messagesToAgentic([]*schema.Message{msg})
+	out, err := messagesToAgentic([]*schema.Message{msg})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(out) != 1 {
 		t.Fatalf("expected 1 agentic message, got %d", len(out))
 	}
@@ -70,7 +73,10 @@ func TestMessagesToAgenticPreservesDistinctStreamingIndices(t *testing.T) {
 		},
 	}
 
-	out := messagesToAgentic([]*schema.Message{msg})
+	out, err := messagesToAgentic([]*schema.Message{msg})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(out) != 1 || len(out[0].ContentBlocks) != 4 {
 		t.Fatalf("distinct indexed parts collapsed: %#v", out)
 	}

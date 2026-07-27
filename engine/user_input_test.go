@@ -2,16 +2,19 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/hooks"
 )
 
 func TestNewUserMessageBuildsMultimodalParts(t *testing.T) {
 	extra := map[string]any{"request_id": "req-1"}
 	message := newUserMessage("describe this", extra, []UserImage{
 		{Name: "screen.png", Path: "/tmp/screen.png", MIMEType: "image/png", Base64Data: "cG5n"},
-		{Name: "invalid", MIMEType: "image/png"},
 	})
 
 	if message.Role != schema.User || message.Content != "describe this" {
@@ -37,6 +40,47 @@ func TestNewUserMessageBuildsMultimodalParts(t *testing.T) {
 	extra["request_id"] = "mutated"
 	if message.Extra["request_id"] != "req-1" {
 		t.Fatal("message extra aliases caller metadata")
+	}
+}
+
+func TestSubmitMessageWithImagesRejectsInvalidImageBeforeModel(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		image      UserImage
+	}{
+		{"missing data", "missing_base64_data", UserImage{MIMEType: "image/png", Name: "name-secret", Path: "/path-secret"}},
+		{"missing mime", "missing_mime_type", UserImage{Base64Data: "bytes-secret", Name: "name-secret", Path: "/path-secret"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chatModel, hookCalls := &captureInputModel{}, 0
+			executor := hooks.NewExecutor()
+			executor.RegisterUserPromptSubmit(func(context.Context, string) *hooks.UserPromptSubmitHookResult { hookCalls++; return nil })
+			transcriptDir := t.TempDir()
+			engine := NewQueryEngine(QueryEngineConfig{ChatModel: chatModel, CWD: t.TempDir(), TranscriptDir: transcriptDir, HookExecutor: executor})
+			t.Cleanup(engine.Close)
+			events, terminal := engine.SubmitMessageWithImages(context.Background(), "inspect", []UserImage{tc.image})
+			var imageErr *UserImageValidationError
+			if terminal.Reason != TerminalImageError || !errors.As(terminal.Err, &imageErr) || imageErr.ImageIndex != 0 || imageErr.ReasonCode != tc.code || strings.Contains(terminal.Err.Error(), "secret") {
+				t.Fatalf("terminal = %#v", terminal)
+			}
+			count := 0
+			for event := range events {
+				count++
+				if event.Type != EventTerminal || event.TerminalInfo == nil || event.TerminalInfo.Err != terminal.Err {
+					t.Fatalf("event = %#v", event)
+				}
+			}
+			if count != 1 || hookCalls != 0 || len(chatModel.inputs) != 0 || len(engine.GetMessages()) != 0 {
+				t.Fatalf("events=%d hooks=%d inputs=%d history=%#v", count, hookCalls, len(chatModel.inputs), engine.GetMessages())
+			}
+			loaded, err := engine.GetTranscript().LoadFull()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(loaded.Messages) != 0 {
+				t.Fatalf("invalid image reached transcript: %#v", loaded.Messages)
+			}
+		})
 	}
 }
 
@@ -68,6 +112,51 @@ func TestSubmitMessageWithImagesReachesModelAndHistory(t *testing.T) {
 	messages := engine.GetMessages()
 	if len(messages) < 2 || len(messages[0].UserInputMultiContent) != 2 {
 		t.Fatalf("conversation history lost image parts: %#v", messages)
+	}
+}
+
+func TestQueryPreservesMultipartInputAtModelBoundary(t *testing.T) {
+	data := "cG5n"
+	input := &schema.Message{
+		Role:    schema.User,
+		Content: "inspect",
+		UserInputMultiContent: []schema.MessageInputPart{
+			{Type: schema.ChatMessagePartTypeText, Text: "inspect"},
+			{
+				Type: schema.ChatMessagePartTypeImageURL,
+				Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{
+					Base64Data: &data,
+					MIMEType:   "image/png",
+				}},
+			},
+		},
+	}
+	chatModel := &captureInputModel{}
+	maxTurns := 2
+	terminal := Query(context.Background(), QueryParams{
+		Messages:     []*schema.Message{input},
+		SystemPrompt: &schema.Message{Role: schema.System, Content: "system"},
+		QuerySource:  QuerySourceSDK,
+		MaxTurns:     &maxTurns,
+		ChatModel:    chatModel,
+	}, nil)
+	if terminal.Reason != TerminalCompleted || len(chatModel.inputs) != 1 {
+		t.Fatalf("terminal=%#v inputs=%#v", terminal, chatModel.inputs)
+	}
+	var captured *schema.Message
+	for _, message := range chatModel.inputs[0] {
+		if message.Role == schema.User && message.Content == "inspect" {
+			captured = message
+			break
+		}
+	}
+	if captured == nil ||
+		len(captured.UserInputMultiContent) != 2 ||
+		captured.UserInputMultiContent[1].Image == nil ||
+		captured.UserInputMultiContent[1].Image.Base64Data == nil ||
+		*captured.UserInputMultiContent[1].Image.Base64Data != data ||
+		captured.UserInputMultiContent[1].Image.MIMEType != "image/png" {
+		t.Fatalf("captured input=%#v", captured)
 	}
 }
 

@@ -240,6 +240,9 @@ func NewRuntimeInputCoordinator(
 	changed := false
 	for _, item := range coordinator.items {
 		normalizeRuntimeItemPayload(&item)
+		if err := validateRuntimeItemUserImages(item); err != nil {
+			return nil, fmt.Errorf("runtime input coordinator: recover item %q: %w", item.ID, err)
+		}
 		if _, delivered := covered[item.ID]; delivered {
 			changed = true
 			continue
@@ -352,6 +355,9 @@ func (c *RuntimeInputCoordinator) enqueueBatchLocked(
 		}
 		normalizeRuntimeItemPayload(&item)
 		if _, delivered := c.delivered[item.ID]; delivered {
+			if err := validateRuntimeItemUserImages(item); err != nil {
+				return nil, err
+			}
 			item.Version = runtimeItemVersion
 			item.Priority = normalizedRuntimePriority(item.Priority)
 			item.Scope = c.normalizeScope(item.Scope)
@@ -898,6 +904,9 @@ func (c *RuntimeInputCoordinator) validateItem(item RuntimeItem) error {
 		if item.UserPrompt == nil || strings.TrimSpace(item.UserPrompt.Prompt) == "" {
 			return fmt.Errorf("runtime input coordinator: item %q has no user prompt", item.ID)
 		}
+		if err := validateRuntimeItemUserImages(item); err != nil {
+			return err
+		}
 	case RuntimeItemAgentMessage:
 		if item.AgentMessage == nil || strings.TrimSpace(item.AgentMessage.Content) == "" {
 			return fmt.Errorf("runtime input coordinator: item %q has no Agent message", item.ID)
@@ -951,6 +960,23 @@ func (c *RuntimeInputCoordinator) validateItem(item RuntimeItem) error {
 		}
 	default:
 		return fmt.Errorf("runtime input coordinator: item %q has invalid kind %q", item.ID, item.Kind)
+	}
+	return nil
+}
+
+func validateRuntimeItemUserImages(item RuntimeItem) error {
+	if item.Kind != RuntimeItemUserPrompt && item.Kind != RuntimeItemSteering {
+		return nil
+	}
+	if item.UserPrompt == nil {
+		return nil
+	}
+	if err := validateUserImages(item.UserPrompt.Images); err != nil {
+		return fmt.Errorf(
+			"runtime input coordinator: item %q has invalid user image: %w",
+			item.ID,
+			err,
+		)
 	}
 	return nil
 }

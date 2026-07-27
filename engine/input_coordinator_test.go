@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -232,6 +235,134 @@ func TestRuntimeInputCoordinatorRoundTripsCheckpointSafeImagePayload(t *testing.
 		message.UserInputMultiContent[1].Image.Base64Data == nil ||
 		*message.UserInputMultiContent[1].Image.Base64Data != "cG5n" {
 		t.Fatalf("image projection = %#v", message)
+	}
+}
+
+func TestRuntimeInputCoordinatorDurableImageAdmission(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime-inputs.json")
+	config := RuntimeInputCoordinatorConfig{SessionID: "image-session", Path: path}
+	coordinator, err := NewRuntimeInputCoordinator(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := runtimePromptTestItem("image", RuntimePriorityNext, false)
+	item.Scope.SessionID = "image-session"
+	item.UserPrompt.Images = []UserImage{{Name: "a.png", Path: "/tmp/a.png", MIMEType: "image/png", Base64Data: "cG5n"}}
+	if _, err := coordinator.Enqueue(item); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := NewRuntimeInputCoordinator(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := reopened.ClaimSafePoint(RuntimeInputScope{SessionID: "image-session"}, true, true)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim=%#v err=%v", claimed, err)
+	}
+	projected := runtimeItemToAttachmentMessage(claimed[0])
+	if len(projected.UserInputMultiContent) != 2 ||
+		projected.UserInputMultiContent[1].Image == nil ||
+		projected.UserInputMultiContent[1].Image.Base64Data == nil ||
+		*projected.UserInputMultiContent[1].Image.Base64Data != "cG5n" {
+		t.Fatalf("projected=%#v", projected)
+	}
+	for _, tc := range []struct {
+		image UserImage
+		code  string
+	}{
+		{image: UserImage{MIMEType: "image/png"}, code: "missing_base64_data"},
+		{image: UserImage{Base64Data: "cG5n"}, code: "missing_mime_type"},
+	} {
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bad := runtimePromptTestItem(generateUUID(), RuntimePriorityNext, false)
+		bad.Scope.SessionID = "image-session"
+		bad.UserPrompt.Images = []UserImage{tc.image}
+		_, err = reopened.Enqueue(bad)
+		var imageErr *UserImageValidationError
+		if !errors.As(err, &imageErr) ||
+			imageErr.ImageIndex != 0 ||
+			imageErr.ReasonCode != tc.code {
+			t.Fatalf("enqueue error=%v", err)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatal("rejected image mutated durable ledger")
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.Replace(string(data), "cG5n", "", 1))
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewRuntimeInputCoordinator(config, nil)
+	var imageErr *UserImageValidationError
+	if !errors.As(err, &imageErr) ||
+		imageErr.ImageIndex != 0 ||
+		imageErr.ReasonCode != "missing_base64_data" {
+		t.Fatalf("recovery err=%v", err)
+	}
+	_, err = NewRuntimeInputCoordinator(
+		config,
+		map[string]struct{}{"image": {}},
+	)
+	imageErr = nil
+	if !errors.As(err, &imageErr) ||
+		imageErr.ImageIndex != 0 ||
+		imageErr.ReasonCode != "missing_base64_data" {
+		t.Fatalf("transcript-covered recovery err=%v", err)
+	}
+}
+
+func TestRuntimeInputCoordinatorRejectsInvalidImagesForDeliveredIDs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime-inputs.json")
+	coordinator, err := NewRuntimeInputCoordinator(
+		RuntimeInputCoordinatorConfig{
+			SessionID: "delivered-image-session",
+			Path:      path,
+		},
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := runtimePromptTestItem("delivered-image", RuntimePriorityNext, false)
+	item.Scope.SessionID = "delivered-image-session"
+	item.UserPrompt.Images = []UserImage{{
+		MIMEType: "image/png", Base64Data: "cG5n",
+	}}
+	if _, err := coordinator.Enqueue(item); err != nil {
+		t.Fatal(err)
+	}
+	if err := coordinator.Settle(item.ID); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.UserPrompt.Images[0].Base64Data = ""
+	_, err = coordinator.Enqueue(item)
+	var imageErr *UserImageValidationError
+	if !errors.As(err, &imageErr) ||
+		imageErr.ImageIndex != 0 ||
+		imageErr.ReasonCode != "missing_base64_data" {
+		t.Fatalf("delivered-ID enqueue err=%v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("delivered-ID rejection mutated durable ledger")
 	}
 }
 

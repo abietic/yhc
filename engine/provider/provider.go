@@ -218,7 +218,10 @@ func (a *agenticChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallin
 }
 
 func (a *agenticChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
-	agenticInput := messagesToAgentic(input)
+	agenticInput, err := messagesToAgentic(input)
+	if err != nil {
+		return nil, err
+	}
 	opts = normalizeAgenticOptions(opts)
 	if len(a.tools) > 0 {
 		opts = append(opts, model.WithTools(a.tools))
@@ -231,7 +234,10 @@ func (a *agenticChatModel) Generate(ctx context.Context, input []*schema.Message
 }
 
 func (a *agenticChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	agenticInput := messagesToAgentic(input)
+	agenticInput, err := messagesToAgentic(input)
+	if err != nil {
+		return nil, err
+	}
 	opts = normalizeAgenticOptions(opts)
 	if len(a.tools) > 0 {
 		opts = append(opts, model.WithTools(a.tools))
@@ -290,9 +296,26 @@ func normalizeAgenticOptions(opts []model.Option) []model.Option {
 	return normalized
 }
 
-func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
+// AgenticInputConversionError identifies an invalid classic user-input part
+// without exposing its potentially sensitive payload.
+type AgenticInputConversionError struct {
+	MessageIndex int
+	PartIndex    int
+	Role         schema.RoleType
+	PartType     schema.ChatMessagePartType
+	ReasonCode   string
+}
+
+func (e *AgenticInputConversionError) Error() string {
+	return fmt.Sprintf("agentic input conversion: message=%d part=%d reason=%s", e.MessageIndex, e.PartIndex, e.ReasonCode)
+}
+
+func messagesToAgentic(msgs []*schema.Message) ([]*schema.AgenticMessage, error) {
 	out := make([]*schema.AgenticMessage, 0, len(msgs))
-	for _, m := range msgs {
+	for messageIndex, m := range msgs {
+		if m == nil {
+			return nil, &AgenticInputConversionError{MessageIndex: messageIndex, PartIndex: -1, ReasonCode: "nil_message"}
+		}
 		switch m.Role {
 		case schema.System:
 			out = append(out, schema.SystemAgenticMessage(m.Content))
@@ -376,11 +399,130 @@ func messagesToAgentic(msgs []*schema.Message) []*schema.AgenticMessage {
 					},
 				},
 			})
+		case schema.User:
+			if len(m.UserInputMultiContent) == 0 {
+				out = append(out, schema.UserAgenticMessage(m.Content))
+				continue
+			}
+			blocks := make([]*schema.ContentBlock, 0, len(m.UserInputMultiContent))
+			for partIndex, part := range m.UserInputMultiContent {
+				block, err := userInputPartToAgentic(messageIndex, partIndex, m.Role, part)
+				if err != nil {
+					return nil, err
+				}
+				blocks = append(blocks, block)
+			}
+			out = append(out, &schema.AgenticMessage{Role: schema.AgenticRoleTypeUser, ContentBlocks: blocks})
 		default:
 			out = append(out, schema.UserAgenticMessage(m.Content))
 		}
 	}
-	return out
+	return out, nil
+}
+
+func userInputPartToAgentic(messageIndex, partIndex int, role schema.RoleType, part schema.MessageInputPart) (*schema.ContentBlock, error) {
+	errFor := func(code string) (*schema.ContentBlock, error) {
+		return nil, &AgenticInputConversionError{MessageIndex: messageIndex, PartIndex: partIndex, Role: role, PartType: part.Type, ReasonCode: code}
+	}
+	if part.Type == schema.ChatMessagePartTypeReasoning || part.Type == schema.ChatMessagePartTypeToolSearchResult {
+		return errFor("unsupported_part_type")
+	}
+	validMedia := func(common schema.MessagePartCommon) (bool, string) {
+		url, data := common.URL != nil, common.Base64Data != nil
+		if url && data {
+			return false, "media_source_ambiguous"
+		}
+		if !url && !data {
+			return false, "media_source_missing"
+		}
+		if url && *common.URL == "" || data && *common.Base64Data == "" {
+			return false, "media_source_missing"
+		}
+		if data && strings.TrimSpace(common.MIMEType) == "" {
+			return false, "media_mime_type_missing"
+		}
+		return true, ""
+	}
+	noMediaPayload := func() bool {
+		return part.Image == nil && part.Audio == nil && part.Video == nil && part.File == nil && part.ToolSearchResult == nil
+	}
+	switch part.Type {
+	case schema.ChatMessagePartTypeText:
+		if !noMediaPayload() {
+			return errFor("mismatched_part_payload")
+		}
+		return &schema.ContentBlock{Type: schema.ContentBlockTypeUserInputText, UserInputText: &schema.UserInputText{Text: part.Text}}, nil
+	case schema.ChatMessagePartTypeImageURL:
+		if part.Image == nil {
+			return errFor("nil_part_payload")
+		}
+		if part.Text != "" || part.Audio != nil || part.Video != nil || part.File != nil || part.ToolSearchResult != nil {
+			return errFor("mismatched_part_payload")
+		}
+		if ok, code := validMedia(part.Image.MessagePartCommon); !ok {
+			return errFor(code)
+		}
+		b := &schema.UserInputImage{MIMEType: part.Image.MIMEType, Detail: part.Image.Detail}
+		if part.Image.URL != nil {
+			b.URL = *part.Image.URL
+		} else {
+			b.Base64Data = *part.Image.Base64Data
+		}
+		return &schema.ContentBlock{Type: schema.ContentBlockTypeUserInputImage, UserInputImage: b}, nil
+	case schema.ChatMessagePartTypeAudioURL:
+		if part.Audio == nil {
+			return errFor("nil_part_payload")
+		}
+		if part.Text != "" || part.Image != nil || part.Video != nil || part.File != nil || part.ToolSearchResult != nil {
+			return errFor("mismatched_part_payload")
+		}
+		if ok, code := validMedia(part.Audio.MessagePartCommon); !ok {
+			return errFor(code)
+		}
+		b := &schema.UserInputAudio{MIMEType: part.Audio.MIMEType}
+		if part.Audio.URL != nil {
+			b.URL = *part.Audio.URL
+		} else {
+			b.Base64Data = *part.Audio.Base64Data
+		}
+		return &schema.ContentBlock{Type: schema.ContentBlockTypeUserInputAudio, UserInputAudio: b}, nil
+	case schema.ChatMessagePartTypeVideoURL:
+		if part.Video == nil {
+			return errFor("nil_part_payload")
+		}
+		if part.Text != "" || part.Image != nil || part.Audio != nil || part.File != nil || part.ToolSearchResult != nil {
+			return errFor("mismatched_part_payload")
+		}
+		if ok, code := validMedia(part.Video.MessagePartCommon); !ok {
+			return errFor(code)
+		}
+		b := &schema.UserInputVideo{MIMEType: part.Video.MIMEType}
+		if part.Video.URL != nil {
+			b.URL = *part.Video.URL
+		} else {
+			b.Base64Data = *part.Video.Base64Data
+		}
+		return &schema.ContentBlock{Type: schema.ContentBlockTypeUserInputVideo, UserInputVideo: b}, nil
+	case schema.ChatMessagePartTypeFileURL:
+		if part.File == nil {
+			return errFor("nil_part_payload")
+		}
+		if part.Text != "" || part.Image != nil || part.Audio != nil || part.Video != nil || part.ToolSearchResult != nil {
+			return errFor("mismatched_part_payload")
+		}
+		if ok, code := validMedia(part.File.MessagePartCommon); !ok {
+			return errFor(code)
+		}
+		b := &schema.UserInputFile{MIMEType: part.File.MIMEType, Name: part.File.Name}
+		if part.File.URL != nil {
+			b.URL = *part.File.URL
+		} else {
+			b.Base64Data = *part.File.Base64Data
+		}
+		return &schema.ContentBlock{Type: schema.ContentBlockTypeUserInputFile, UserInputFile: b}, nil
+	default:
+		return errFor("unknown_part_type")
+	}
 }
 
 func agenticToMessage(am *schema.AgenticMessage) *schema.Message {

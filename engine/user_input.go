@@ -1,6 +1,33 @@
 package engine
 
-import "github.com/cloudwego/eino/schema"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/cloudwego/eino/schema"
+)
+
+// UserImageValidationError identifies a rejected user image without exposing its content.
+type UserImageValidationError struct {
+	ImageIndex int
+	ReasonCode string
+}
+
+func (e *UserImageValidationError) Error() string {
+	return fmt.Sprintf("user image validation: image=%d reason=%s", e.ImageIndex, e.ReasonCode)
+}
+
+func validateUserImages(images []UserImage) error {
+	for i, image := range images {
+		if image.Base64Data == "" {
+			return &UserImageValidationError{ImageIndex: i, ReasonCode: "missing_base64_data"}
+		}
+		if strings.TrimSpace(image.MIMEType) == "" {
+			return &UserImageValidationError{ImageIndex: i, ReasonCode: "missing_mime_type"}
+		}
+	}
+	return nil
+}
 
 func newUserMessage(prompt string, extra map[string]any, images []UserImage) *schema.Message {
 	message := &schema.Message{
@@ -20,9 +47,6 @@ func newUserMessage(prompt string, extra map[string]any, images []UserImage) *sc
 		})
 	}
 	for _, image := range images {
-		if image.Base64Data == "" || image.MIMEType == "" {
-			continue
-		}
 		data := image.Base64Data
 		parts = append(parts, schema.MessageInputPart{
 			Type: schema.ChatMessagePartTypeImageURL,

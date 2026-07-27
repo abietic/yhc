@@ -567,6 +567,13 @@ func (e *QueryEngine) SubmitMessageWithImages(
 	prompt string,
 	images []UserImage,
 ) (<-chan QueryEvent, Terminal) {
+	if err := validateUserImages(images); err != nil {
+		terminal := Terminal{Reason: TerminalImageError, Err: err}
+		events := make(chan QueryEvent, 1)
+		events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
+		close(events)
+		return events, terminal
+	}
 	return e.submitMessage(ctx, prompt, nil, images)
 }
 
