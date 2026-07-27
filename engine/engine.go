@@ -1951,223 +1951,248 @@ func toolSelectionDenyRules(registry *tools.Registry, selection *tools.ToolSelec
 }
 
 func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
-	if inner == nil && e.config.PermissionPrompt == nil {
+	if invocationPolicyBoundaryFor(inner, e.config.PermissionPrompt) == invocationPolicyNoPolicyInstalled {
 		return nil
 	}
 	return func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
-		if !e.toolAllowedBySelection(toolName) {
-			return false, "tool excluded by --tools selection"
-		}
-		mode := e.activePermissionMode(toolCtx)
-		planActive := mode == permission.ModePlan ||
-			toolContextPlanActive(toolCtx)
-		canonicalToolName := canonicalPlanToolName(
-			e.toolRegistry,
-			toolName,
-		)
-		planDecision := evaluatePlanToolPolicy(planToolPolicyRequest{
-			Active:    planActive,
-			ToolName:  canonicalToolName,
-			Input:     input,
-			SessionID: toolContextSessionID(toolCtx, e.config.SessionID),
-			AgentID:   toolContextAgentID(toolCtx, e.config.AgentID),
-			Registry:  e.toolRegistry,
-		})
-		if !planDecision.Allowed {
-			return false, planDecision.Reason
-		}
-		if planActive && canonicalToolName == "ExitPlanMode" {
-			// Exit approval is never satisfied by a generic allow rule, a
-			// persisted grant, a hook allow, or an auto-allow mode. It requires
-			// one coordinator-owned typed decision for this exact Plan revision.
-			return e.promptForTool(
-				ctx,
-				nil,
-				toolName,
-				input,
-				toolCtx,
-			)
-		}
-		// Plan containment is evaluated first. Explicit deny remains
-		// authoritative, including for a registered alias of Write/Edit.
-		// An admitted exact Plan-file capability then bypasses only ordinary
-		// allow/ask, modes, grants, prompting, and classifier behavior.
-		rules := e.permissionRulesSnapshot()
-		action, matched := evaluatePermissionRules(
-			rules,
-			e.config.PermissionProjectRoot,
+		outcome := e.evaluateInvocationPolicy(ctx, inner, toolName, input, toolCtx)
+		return outcome.Allowed, outcome.Reason
+	}
+}
+
+// evaluateInvocationPolicy is the QueryEngine-owned decision seam. It keeps
+// the legacy branch order and side effects while projecting every branch onto
+// one internal decision vocabulary before wrapCanUseTool adapts it back to the
+// established bool/reason callback contract.
+func (e *QueryEngine) evaluateInvocationPolicy(
+	ctx context.Context,
+	inner CanUseToolFn,
+	toolName string,
+	input map[string]any,
+	toolCtx *ToolUseContext,
+) invocationPolicyOutcome {
+	if !e.toolAllowedBySelection(toolName) {
+		return denyInvocationPolicy("tool excluded by --tools selection")
+	}
+	mode := e.activePermissionMode(toolCtx)
+	planActive := mode == permission.ModePlan ||
+		toolContextPlanActive(toolCtx)
+	canonicalToolName := canonicalPlanToolName(
+		e.toolRegistry,
+		toolName,
+	)
+	planDecision := evaluatePlanToolPolicy(planToolPolicyRequest{
+		Active:    planActive,
+		ToolName:  canonicalToolName,
+		Input:     input,
+		SessionID: toolContextSessionID(toolCtx, e.config.SessionID),
+		AgentID:   toolContextAgentID(toolCtx, e.config.AgentID),
+		Registry:  e.toolRegistry,
+	})
+	if !planDecision.Allowed {
+		return denyInvocationPolicy(planDecision.Reason)
+	}
+	if planActive && canonicalToolName == "ExitPlanMode" {
+		// Exit approval is never satisfied by a generic allow rule, a
+		// persisted grant, a hook allow, or an auto-allow mode. It requires
+		// one coordinator-owned typed decision for this exact Plan revision.
+		allowed, reason := e.promptForTool(
+			ctx,
+			nil,
 			toolName,
 			input,
+			toolCtx,
 		)
-		if matched && action == permission.ActionDeny {
-			return false, "permission rule denied tool use"
-		}
-		if planDecision.hasExactFileCapability() &&
-			canonicalToolName != toolName {
-			canonicalAction, canonicalMatched := evaluatePermissionRules(
-				rules,
-				e.config.PermissionProjectRoot,
-				canonicalToolName,
-				input,
-			)
-			if canonicalMatched &&
-				canonicalAction == permission.ActionDeny {
-				return false, "permission rule denied tool use"
-			}
-		}
-		if planDecision.hasExactFileCapability() {
-			return true, ""
-		}
-		if matched {
-			switch action {
-			case permission.ActionAllow:
-				return true, ""
-			case permission.ActionAsk:
-				return e.promptForTool(ctx, inner, toolName, input, toolCtx)
-			}
-		}
-
-		// In bypass mode, skip the inner permission check entirely and auto-allow.
-		// Mirrors permissions.ts step 2a.
-		if mode.ShouldAutoAllow() {
-			return true, ""
-		}
-		if e.isDefaultPermissionAllowedTool(canonicalToolName) {
-			return true, ""
-		}
-
-		// In DontAsk mode, tools not explicitly allowed by rules or declared
-		// default-safe by their contract are auto-denied.
-		// This prevents the pipeline from reaching the inner callback (which would
-		// block waiting for user input). Mirrors permissions.ts dontAsk behavior.
-		if mode == permission.ModeDontAsk {
-			return false, "permission denied (dont-ask mode: no interactive prompting)"
-		}
-
-		command, scopedPath, fingerprint := permissionInvocation(e.config.PermissionProjectRoot, toolName, input)
-		if e.approvalTracker.IsApprovedInvocationForRootSession(
-			toolName, command, scopedPath, fingerprint, e.permissionRootSessionID,
-		) {
-			return true, ""
-		}
-		if isMemoryReadTool(toolName) && e.memoryPathAllowed(scopedPath) {
-			return true, ""
-		}
-
-		// The reference grants local filesystem reads and searches inside the
-		// working directory in normal modes. Outside paths still require a prompt.
-		workingDirs := e.GetWorkingDirectories()
-		if isAllowedWorkingDirectoryRead(workingDirs, toolName, input) {
-			return true, ""
-		}
-
-		if mode != permission.ModePlan && isMemoryWriteTool(toolName) && e.memoryPathAllowed(scopedPath) {
-			return true, ""
-		}
-
-		// In acceptEdits mode, auto-allow contained file writes and edits.
-		// Mirrors filesystem.ts:1360-1375.
-		if mode == permission.ModeAcceptEdits {
-			if permission.AcceptEditsCheck(toolName, input, e.config.CWD, workingDirs[1:]...) {
-				return true, ""
-			}
-		}
-
-		// In auto mode, use the contained Write/Edit acceptEdits fast-path before
-		// calling the expensive classifier/inner check.
-		// Excludes Agent tool (its checkPermissions returns allow in acceptEdits,
-		// which would silently bypass the classifier).
-		// Mirrors permissions.ts:593-655.
-		if mode == permission.ModeAuto && toolName != "Agent" {
-			if permission.AcceptEditsCheck(toolName, input, e.config.CWD, workingDirs[1:]...) {
-				return true, ""
-			}
-		}
-
-		// In auto mode, safe-allowlisted tools (read-only, metadata-only)
-		// skip the classifier entirely.
-		// Mirrors classifierDecision.ts:56-94 and permissions.ts:658-686.
-		if mode == permission.ModeAuto && permission.IsAutoModeAllowlistedTool(toolName) {
-			return true, ""
-		}
-
-		if mode == permission.ModeAuto &&
-			projectGraphHITLProbeFromContext(ctx) == nil &&
-			e.config.ChatModel != nil &&
-			!e.denialTracking.ShouldFallbackToPrompting() {
-			ReportClassifierStatusChecking(ctx, toolName)
-			decision, classifyErr := permission.ClassifyToolUse(ctx, &permission.ClassifierConfig{
-				ChatModel: e.config.ChatModel,
-			}, toolName, input, e.GetMessages())
-			if classifyErr != nil || decision == permission.ClassifierAsk {
-				ReportClassifierStatusCleared(ctx, toolName)
-			} else {
-				result := permission.PermissionResult{
-					ToolName: toolName,
-					Reason:   permission.ReasonClassifier,
-				}
-				switch decision {
-				case permission.ClassifierAllow:
-					result.Decision = permission.DecisionAllow
-					result.Message = "auto classifier approved"
-					ReportClassifierStatusCompleted(ctx, result)
-					e.denialTracking.RecordSuccess()
-					return true, ""
-				case permission.ClassifierDeny:
-					result.Decision = permission.DecisionDeny
-					result.Message = "auto classifier denied"
-					ReportClassifierStatusCompleted(ctx, result)
-					e.denialTracking.RecordDenialWithDetails(toolName, cloneInputMap(input), permission.ReasonClassifier, result.Message)
-					e.mu.Lock()
-					e.permissionDenials = append(e.permissionDenials, permission.Denial{
-						ToolName:  sdkCompatToolName(toolName),
-						ToolUseID: currentToolUseID(ctx),
-						Input:     cloneInputMap(input),
-					})
-					e.mu.Unlock()
-					return false, result.Message
-				}
-			}
-		}
-
-		// Fallback-to-prompting: when auto mode denial thresholds are exceeded,
-		// annotate the context so the inner callback knows to prompt the user
-		// interactively instead of auto-classifying.
-		// Mirrors permissions.ts:879-901.
-		callCtx := ctx
-		if mode == permission.ModeAuto && e.denialTracking.ShouldFallbackToPrompting() {
-			callCtx = permission.WithFallbackPrompting(ctx)
-			// Notify via hooks that auto-mode is falling back to prompting.
-			if e.config.HookExecutor != nil {
-				e.config.HookExecutor.ExecuteNotification(ctx, "warning",
-					"Auto-mode falling back to interactive prompting due to repeated denials",
-					map[string]any{"consecutive_denials": e.denialTracking.ConsecutiveDenials})
-			}
-		}
-
-		allowed, reason := e.promptForTool(callCtx, inner, toolName, input, toolCtx)
-		if probe := projectGraphHITLProbeFromContext(ctx); probe != nil &&
-			probe.captured != nil {
-			return allowed, reason
-		}
-		e.mu.Lock()
-		if !allowed {
-			e.permissionDenials = append(e.permissionDenials, permission.Denial{
-				ToolName:  sdkCompatToolName(toolName),
-				ToolUseID: currentToolUseID(ctx),
-				Input:     cloneInputMap(input),
-			})
-			// Only track denials for auto mode (fallback-to-prompting threshold).
-			// Mirrors permissions.ts:879-901.
-			if mode.IsDenialTrackingEnabled() {
-				e.denialTracking.RecordDenial()
-			}
-		} else if mode.IsDenialTrackingEnabled() {
-			e.denialTracking.RecordSuccess()
-		}
-		e.mu.Unlock()
-		return allowed, reason
+		return requireHumanInvocationPolicy(allowed, reason)
 	}
+	// Plan containment is evaluated first. Explicit deny remains
+	// authoritative, including for a registered alias of Write/Edit.
+	// An admitted exact Plan-file capability then bypasses only ordinary
+	// allow/ask, modes, grants, prompting, and classifier behavior.
+	rules := e.permissionRulesSnapshot()
+	action, matched := evaluatePermissionRules(
+		rules,
+		e.config.PermissionProjectRoot,
+		toolName,
+		input,
+	)
+	if matched && action == permission.ActionDeny {
+		return denyInvocationPolicy("permission rule denied tool use")
+	}
+	if planDecision.hasExactFileCapability() &&
+		canonicalToolName != toolName {
+		canonicalAction, canonicalMatched := evaluatePermissionRules(
+			rules,
+			e.config.PermissionProjectRoot,
+			canonicalToolName,
+			input,
+		)
+		if canonicalMatched &&
+			canonicalAction == permission.ActionDeny {
+			return denyInvocationPolicy("permission rule denied tool use")
+		}
+	}
+	if planDecision.hasExactFileCapability() {
+		return allowInvocationPolicy()
+	}
+	if matched {
+		switch action {
+		case permission.ActionAllow:
+			return allowInvocationPolicy()
+		case permission.ActionAsk:
+			allowed, reason := e.promptForTool(ctx, inner, toolName, input, toolCtx)
+			return requireHumanInvocationPolicy(allowed, reason)
+		}
+	}
+
+	// In bypass mode, skip the inner permission check entirely and auto-allow.
+	// Mirrors permissions.ts step 2a.
+	if mode.ShouldAutoAllow() {
+		return allowInvocationPolicy()
+	}
+	if e.isDefaultPermissionAllowedTool(canonicalToolName) {
+		return allowInvocationPolicy()
+	}
+
+	// In DontAsk mode, tools not explicitly allowed by rules or declared
+	// default-safe by their contract are auto-denied.
+	// This prevents the pipeline from reaching the inner callback (which would
+	// block waiting for user input). Mirrors permissions.ts dontAsk behavior.
+	if mode == permission.ModeDontAsk {
+		return denyInvocationPolicy("permission denied (dont-ask mode: no interactive prompting)")
+	}
+
+	command, scopedPath, fingerprint := permissionInvocation(e.config.PermissionProjectRoot, toolName, input)
+	if e.approvalTracker.IsApprovedInvocationForRootSession(
+		toolName, command, scopedPath, fingerprint, e.permissionRootSessionID,
+	) {
+		return allowInvocationPolicy()
+	}
+	if isMemoryReadTool(toolName) && e.memoryPathAllowed(scopedPath) {
+		return allowInvocationPolicy()
+	}
+
+	// The reference grants local filesystem reads and searches inside the
+	// working directory in normal modes. Outside paths still require a prompt.
+	workingDirs := e.GetWorkingDirectories()
+	if isAllowedWorkingDirectoryRead(workingDirs, toolName, input) {
+		return allowInvocationPolicy()
+	}
+
+	if mode != permission.ModePlan && isMemoryWriteTool(toolName) && e.memoryPathAllowed(scopedPath) {
+		return allowInvocationPolicy()
+	}
+
+	// In acceptEdits mode, auto-allow contained file writes and edits.
+	// Mirrors filesystem.ts:1360-1375.
+	if mode == permission.ModeAcceptEdits {
+		if permission.AcceptEditsCheck(toolName, input, e.config.CWD, workingDirs[1:]...) {
+			return allowInvocationPolicy()
+		}
+	}
+
+	// In auto mode, use the contained Write/Edit acceptEdits fast-path before
+	// calling the expensive classifier/inner check.
+	// Excludes Agent tool (its checkPermissions returns allow in acceptEdits,
+	// which would silently bypass the classifier).
+	// Mirrors permissions.ts:593-655.
+	if mode == permission.ModeAuto && toolName != "Agent" {
+		if permission.AcceptEditsCheck(toolName, input, e.config.CWD, workingDirs[1:]...) {
+			return allowInvocationPolicy()
+		}
+	}
+
+	// In auto mode, safe-allowlisted tools (read-only, metadata-only)
+	// skip the classifier entirely.
+	// Mirrors classifierDecision.ts:56-94 and permissions.ts:658-686.
+	if mode == permission.ModeAuto && permission.IsAutoModeAllowlistedTool(toolName) {
+		return allowInvocationPolicy()
+	}
+
+	reviewFallback := false
+	if mode == permission.ModeAuto &&
+		projectGraphHITLProbeFromContext(ctx) == nil &&
+		e.config.ChatModel != nil &&
+		!e.denialTracking.ShouldFallbackToPrompting() {
+		reviewFallback = true
+		ReportClassifierStatusChecking(ctx, toolName)
+		decision, classifyErr := permission.ClassifyToolUse(ctx, &permission.ClassifierConfig{
+			ChatModel: e.config.ChatModel,
+		}, toolName, input, e.GetMessages())
+		if classifyErr != nil || decision == permission.ClassifierAsk {
+			ReportClassifierStatusCleared(ctx, toolName)
+		} else {
+			result := permission.PermissionResult{
+				ToolName: toolName,
+				Reason:   permission.ReasonClassifier,
+			}
+			switch decision {
+			case permission.ClassifierAllow:
+				result.Decision = permission.DecisionAllow
+				result.Message = "auto classifier approved"
+				ReportClassifierStatusCompleted(ctx, result)
+				e.denialTracking.RecordSuccess()
+				return reviewInvocationPolicy(true, "")
+			case permission.ClassifierDeny:
+				result.Decision = permission.DecisionDeny
+				result.Message = "auto classifier denied"
+				ReportClassifierStatusCompleted(ctx, result)
+				e.denialTracking.RecordDenialWithDetails(toolName, cloneInputMap(input), permission.ReasonClassifier, result.Message)
+				e.mu.Lock()
+				e.permissionDenials = append(e.permissionDenials, permission.Denial{
+					ToolName:  sdkCompatToolName(toolName),
+					ToolUseID: currentToolUseID(ctx),
+					Input:     cloneInputMap(input),
+				})
+				e.mu.Unlock()
+				return reviewInvocationPolicy(false, result.Message)
+			}
+		}
+	}
+
+	// Fallback-to-prompting: when auto mode denial thresholds are exceeded,
+	// annotate the context so the inner callback knows to prompt the user
+	// interactively instead of auto-classifying.
+	// Mirrors permissions.ts:879-901.
+	callCtx := ctx
+	if mode == permission.ModeAuto && e.denialTracking.ShouldFallbackToPrompting() {
+		callCtx = permission.WithFallbackPrompting(ctx)
+		// Notify via hooks that auto-mode is falling back to prompting.
+		if e.config.HookExecutor != nil {
+			e.config.HookExecutor.ExecuteNotification(ctx, "warning",
+				"Auto-mode falling back to interactive prompting due to repeated denials",
+				map[string]any{"consecutive_denials": e.denialTracking.ConsecutiveDenials})
+		}
+	}
+
+	allowed, reason := e.promptForTool(callCtx, inner, toolName, input, toolCtx)
+	if probe := projectGraphHITLProbeFromContext(ctx); probe != nil &&
+		probe.captured != nil {
+		if reviewFallback {
+			return reviewInvocationPolicy(allowed, reason)
+		}
+		return requireHumanInvocationPolicy(allowed, reason)
+	}
+	e.mu.Lock()
+	if !allowed {
+		e.permissionDenials = append(e.permissionDenials, permission.Denial{
+			ToolName:  sdkCompatToolName(toolName),
+			ToolUseID: currentToolUseID(ctx),
+			Input:     cloneInputMap(input),
+		})
+		// Only track denials for auto mode (fallback-to-prompting threshold).
+		// Mirrors permissions.ts:879-901.
+		if mode.IsDenialTrackingEnabled() {
+			e.denialTracking.RecordDenial()
+		}
+	} else if mode.IsDenialTrackingEnabled() {
+		e.denialTracking.RecordSuccess()
+	}
+	e.mu.Unlock()
+	if reviewFallback {
+		return reviewInvocationPolicy(allowed, reason)
+	}
+	return requireHumanInvocationPolicy(allowed, reason)
 }
 
 func (e *QueryEngine) isDefaultPermissionAllowedTool(toolName string) bool {

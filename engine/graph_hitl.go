@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +17,6 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 
-	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/prefetch"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/tools"
@@ -966,53 +964,7 @@ func projectGraphInvocationDigest(
 func (e *QueryEngine) projectGraphPolicyRevision(
 	toolCtx *ToolUseContext,
 ) string {
-	rules := e.permissionRulesSnapshot().Snapshot()
-	approvals := e.approvalTracker.List()
-	sort.Slice(approvals, func(i, j int) bool {
-		left, _ := json.Marshal(approvals[i].Key)
-		right, _ := json.Marshal(approvals[j].Key)
-		if bytes.Equal(left, right) {
-			return approvals[i].RootSessionID < approvals[j].RootSessionID
-		}
-		return string(left) < string(right)
-	})
-	type approvalPolicy struct {
-		Key           permission.ApprovalKey `json:"key"`
-		SessionScoped bool                   `json:"session_scoped"`
-		RootSessionID string                 `json:"root_session_id,omitempty"`
-	}
-	canonicalApprovals := make([]approvalPolicy, 0, len(approvals))
-	for _, entry := range approvals {
-		canonicalApprovals = append(canonicalApprovals, approvalPolicy{
-			Key:           entry.Key,
-			SessionScoped: entry.SessionScoped,
-			RootSessionID: entry.RootSessionID,
-		})
-	}
-	plan := e.PlanState()
-	encoded, _ := json.Marshal(struct {
-		Rules         []permission.PermissionRule `json:"rules"`
-		Approvals     []approvalPolicy            `json:"approvals"`
-		Mode          permission.Mode             `json:"mode"`
-		PlanPhase     PlanPhase                   `json:"plan_phase"`
-		PlanRevision  uint64                      `json:"plan_revision"`
-		PlanFile      string                      `json:"plan_file,omitempty"`
-		RootSessionID string                      `json:"root_session_id"`
-		WorkingDirs   []string                    `json:"working_dirs"`
-		ToolSelection any                         `json:"tool_selection,omitempty"`
-	}{
-		Rules:         rules,
-		Approvals:     canonicalApprovals,
-		Mode:          e.activePermissionMode(toolCtx),
-		PlanPhase:     plan.Phase,
-		PlanRevision:  plan.Revision,
-		PlanFile:      plan.PlanFileIdentity,
-		RootSessionID: e.permissionRootSessionID,
-		WorkingDirs:   e.GetWorkingDirectories(),
-		ToolSelection: e.config.ToolSelection,
-	})
-	digest := sha256.Sum256(encoded)
-	return hex.EncodeToString(digest[:])
+	return e.effectivePolicySnapshot(toolCtx).ID()
 }
 
 func projectGraphToolSchemaDigest(
