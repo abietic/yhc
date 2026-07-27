@@ -14,6 +14,18 @@ type RuleMatch struct {
 	Specificity int  // higher = more specific (length of input pattern as heuristic)
 }
 
+// RuleDecision is the typed winning permission-rule result consumed by the
+// invocation-policy owner. It retains provenance and exactness instead of
+// collapsing the result to (action, matched).
+type RuleDecision struct {
+	Action      PermissionAction
+	Rule        *PermissionRule
+	Matched     bool
+	ToolExact   bool
+	InputExact  bool
+	Specificity int
+}
+
 // ResolvePrecedence determines the winning rule when multiple rules match the
 // same tool invocation. This implements the reference behavior:
 //
@@ -67,8 +79,15 @@ func ResolvePrecedence(matches []RuleMatch) (PermissionAction, bool) {
 // ResolvePrecedenceWithWinner returns both the winning action and the most
 // specific matching rule (for attribution / denial messages).
 func ResolvePrecedenceWithWinner(matches []RuleMatch) (PermissionAction, *PermissionRule, bool) {
+	decision := ResolvePrecedenceDecision(matches)
+	return decision.Action, decision.Rule, decision.Matched
+}
+
+// ResolvePrecedenceDecision returns the winning rule together with the match
+// facts required to decide whether it is narrow user authority.
+func ResolvePrecedenceDecision(matches []RuleMatch) RuleDecision {
 	if len(matches) == 0 {
-		return ActionAsk, nil, false
+		return RuleDecision{Action: ActionAsk}
 	}
 
 	// Group by action
@@ -94,7 +113,7 @@ func ResolvePrecedenceWithWinner(matches []RuleMatch) (PermissionAction, *Permis
 	case len(allowMatches) > 0:
 		chosen = allowMatches
 	default:
-		return ActionAsk, nil, false
+		return RuleDecision{Action: ActionAsk}
 	}
 
 	// Within the chosen group, find the most specific match.
@@ -105,7 +124,15 @@ func ResolvePrecedenceWithWinner(matches []RuleMatch) (PermissionAction, *Permis
 		}
 	}
 
-	return best.Rule.Action, &best.Rule, true
+	rule := best.Rule
+	return RuleDecision{
+		Action:      best.Rule.Action,
+		Rule:        &rule,
+		Matched:     true,
+		ToolExact:   best.ToolExact,
+		InputExact:  best.InputExact,
+		Specificity: best.Specificity,
+	}
 }
 
 // isMoreSpecific returns true if a is more specific than b.
@@ -149,12 +176,19 @@ func isMoreSpecific(a, b RuleMatch) bool {
 //   - A broad "*:ask" rule vs a specific "Read(/home/user/project/*):allow" rule
 //   - "Bash:deny" vs "Bash(git*):allow"
 func (e *RulesEngine) EvaluateWithPrecedence(toolName string, toolInput map[string]any) (PermissionAction, *PermissionRule, bool) {
+	decision := e.EvaluateDecision(toolName, toolInput)
+	return decision.Action, decision.Rule, decision.Matched
+}
+
+// EvaluateDecision evaluates one candidate and preserves its winning rule's
+// source and exactness for the QueryEngine policy boundary.
+func (e *RulesEngine) EvaluateDecision(toolName string, toolInput map[string]any) RuleDecision {
 	if e == nil || len(e.rules) == 0 {
-		return ActionAsk, nil, false
+		return RuleDecision{Action: ActionAsk}
 	}
 
 	matches := e.collectMatches(toolName, toolInput)
-	return ResolvePrecedenceWithWinner(matches)
+	return ResolvePrecedenceDecision(matches)
 }
 
 // collectMatches finds all matching rules and records specificity metadata.
@@ -192,7 +226,7 @@ func (e *RulesEngine) collectMatches(toolName string, toolInput map[string]any) 
 		}
 
 		// Determine match exactness and specificity
-		inputExact := (rule.InputPattern == inputStr)
+		inputExact := !hasUnescapedWildcards(rule.InputPattern)
 		specificity := computeSpecificity(rule.InputPattern)
 
 		matches = append(matches, RuleMatch{

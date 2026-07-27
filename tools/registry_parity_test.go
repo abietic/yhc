@@ -170,17 +170,25 @@ func TestToolExecuteOrExecuteCtxIsSet(t *testing.T) {
 	}
 }
 
-// TestToolContractClassificationsAreComplete verifies all tools are classified
-// into one of: read-only, permission-required, or uncategorized (but never
-// both read-only AND permission-required simultaneously).
+// TestToolContractClassificationsAreComplete verifies a read-only operation
+// needs permission only when its declared effects cross a separate dynamic,
+// network, or interaction boundary.
 func TestToolContractClassificationsAreComplete(t *testing.T) {
 	reg := NewRegistry()
 	RegisterDefaults(reg)
 
 	for _, name := range reg.Names() {
 		impl, _ := reg.GetIncludeDisabled(name)
-		if impl.IsReadOnly && impl.NeedsPermissions {
-			t.Errorf("tool %q is both IsReadOnly and NeedsPermissions (mutually exclusive)", name)
+		if impl.IsReadOnly && impl.NeedsPermissions &&
+			(!impl.Capabilities.Declared ||
+				!impl.Capabilities.Network &&
+					!impl.Capabilities.Dynamic &&
+					!impl.Capabilities.RequiresUserInteraction) {
+			t.Errorf(
+				"read-only tool %q needs permission without a declared boundary: %+v",
+				name,
+				impl.Capabilities,
+			)
 		}
 	}
 }

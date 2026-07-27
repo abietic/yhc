@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,106 @@ type ToolMetadata struct {
 	Enabled         bool
 }
 
+// ToolOrigin identifies who supplied a registered tool implementation.
+// Registration metadata is host-owned capability evidence; it is never user
+// authority by itself.
+type ToolOrigin string
+
+const (
+	ToolOriginUnknown ToolOrigin = ""
+	ToolOriginBuiltin ToolOrigin = "builtin"
+	ToolOriginMCP     ToolOrigin = "mcp"
+	ToolOriginApp     ToolOrigin = "app"
+	ToolOriginDynamic ToolOrigin = "dynamic"
+)
+
+// ToolActionKind is the host-owned coarse action family used to build one
+// canonical permission descriptor. It deliberately does not infer effects
+// from model-visible names or descriptions.
+type ToolActionKind string
+
+const (
+	ToolActionUnknown         ToolActionKind = ""
+	ToolActionRead            ToolActionKind = "read"
+	ToolActionWrite           ToolActionKind = "write"
+	ToolActionRuntimeState    ToolActionKind = "runtime_state"
+	ToolActionProcessLocal    ToolActionKind = "process_local"
+	ToolActionShell           ToolActionKind = "shell"
+	ToolActionNetwork         ToolActionKind = "network"
+	ToolActionChild           ToolActionKind = "child"
+	ToolActionDynamic         ToolActionKind = "dynamic"
+	ToolActionUserInteraction ToolActionKind = "user_interaction"
+	ToolActionPlanTransition  ToolActionKind = "plan_transition"
+)
+
+// ToolCapabilities contains the effect facts declared by the host for a tool.
+// Declared=false means the capability set is incomplete and permission policy
+// must fail closed unless an exact user authority covers the invocation.
+type ToolCapabilities struct {
+	Declared                bool
+	Origin                  ToolOrigin
+	ActionKind              ToolActionKind
+	Network                 bool
+	Child                   bool
+	Dynamic                 bool
+	RequiresUserInteraction bool
+	ShellComplete           bool
+}
+
+// ToolResolution is one atomic registry snapshot for a requested name.
+// CanonicalName resolves aliases while Registered and Enabled remain distinct
+// so a disabled tool cannot be mistaken for an unknown tool.
+type ToolResolution struct {
+	Implementation ToolImpl
+	RequestedName  string
+	CanonicalName  string
+	Registered     bool
+	Enabled        bool
+	Generation     uint64
+}
+
+// ToolExecutionLease binds one already-authorized action to a registry
+// generation. Registry mutations block until Execute or Cancel consumes the
+// lease, closing the gap between the final generation check and dispatch.
+type ToolExecutionLease struct {
+	implementation ToolImpl
+	requestedName  string
+	release        func()
+	once           sync.Once
+}
+
+// Execute consumes the lease at the dispatch linearization point, then invokes
+// the captured implementation. Mutations after this point affect later
+// actions, not the action already dispatched through this lease.
+func (l *ToolExecutionLease) Execute(
+	ctx context.Context,
+	input string,
+) (string, error) {
+	if l == nil {
+		return "", fmt.Errorf("tool execution lease is nil")
+	}
+	l.Cancel()
+	if l.implementation.ExecuteCtx != nil {
+		return l.implementation.ExecuteCtx(ctx, input)
+	}
+	if l.implementation.Execute == nil {
+		return "tool has no execute function: " + l.requestedName, nil
+	}
+	return l.implementation.Execute(input)
+}
+
+// Cancel releases an unconsumed lease without dispatching the tool.
+func (l *ToolExecutionLease) Cancel() {
+	if l == nil {
+		return
+	}
+	l.once.Do(func() {
+		if l.release != nil {
+			l.release()
+		}
+	})
+}
+
 // AverageDuration returns the average execution duration for this tool.
 func (m *ToolMetadata) AverageDuration() time.Duration {
 	count := atomic.LoadInt64(&m.CallCount)
@@ -43,6 +144,7 @@ type Registry struct {
 	metadata          map[string]*ToolMetadata
 	onRegisterHooks   []RegistryHook
 	onUnregisterHooks []RegistryHook
+	generation        uint64
 }
 
 // ToolImpl pairs a tool's schema with its execution function and runtime metadata.
@@ -53,6 +155,7 @@ type ToolImpl struct {
 	IsConcurrencySafe func(input map[string]any) bool
 	SkipResultBudget  bool     // if true, results from this tool are never truncated
 	Aliases           []string // alternative names this tool can be looked up by
+	Capabilities      ToolCapabilities
 
 	// Contract fields mirroring Tool.ts behavioral metadata.
 	IsReadOnly               bool                             // safe in plan mode; does not modify state
@@ -146,6 +249,7 @@ func (r *Registry) Register(impl ToolImpl) {
 			Enabled:      true,
 		}
 	}
+	r.generation++
 	// Copy hooks before releasing the lock.
 	hooks := make([]RegistryHook, len(r.onRegisterHooks))
 	copy(hooks, r.onRegisterHooks)
@@ -168,22 +272,27 @@ func (r *Registry) Unregister(name string) {
 		r.mu.Unlock()
 		return
 	}
-	delete(r.tools, name)
-	delete(r.disabled, name)
-	delete(r.metadata, name)
+	canonicalName := name
+	if impl.Info != nil && impl.Info.Name != "" {
+		canonicalName = impl.Info.Name
+	}
+	delete(r.tools, canonicalName)
+	delete(r.disabled, canonicalName)
+	delete(r.metadata, canonicalName)
 	// Remove aliases.
 	for _, alias := range impl.Aliases {
-		if alias != "" && alias != name {
+		if alias != "" && alias != canonicalName {
 			delete(r.tools, alias)
 		}
 	}
 	// Remove from order slice.
 	for i, n := range r.order {
-		if n == name {
+		if n == canonicalName {
 			r.order = append(r.order[:i], r.order[i+1:]...)
 			break
 		}
 	}
+	r.generation++
 	// Copy hooks before releasing the lock.
 	hooks := make([]RegistryHook, len(r.onUnregisterHooks))
 	copy(hooks, r.onUnregisterHooks)
@@ -191,7 +300,7 @@ func (r *Registry) Unregister(name string) {
 
 	// Fire unregister hooks outside the lock.
 	for _, hook := range hooks {
-		hook(name, impl)
+		hook(canonicalName, impl)
 	}
 }
 
@@ -202,10 +311,22 @@ func (r *Registry) Enable(name string) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.disabled, name)
-	if meta, ok := r.metadata[name]; ok {
+	impl, ok := r.tools[name]
+	if !ok {
+		return
+	}
+	canonicalName := name
+	if impl.Info != nil && impl.Info.Name != "" {
+		canonicalName = impl.Info.Name
+	}
+	if !r.disabled[canonicalName] {
+		return
+	}
+	delete(r.disabled, canonicalName)
+	if meta, ok := r.metadata[canonicalName]; ok {
 		meta.Enabled = true
 	}
+	r.generation++
 }
 
 // Disable temporarily disables a tool without removing it from the registry.
@@ -216,12 +337,22 @@ func (r *Registry) Disable(name string) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, exists := r.tools[name]; exists {
-		r.disabled[name] = true
-		if meta, ok := r.metadata[name]; ok {
-			meta.Enabled = false
-		}
+	impl, exists := r.tools[name]
+	if !exists {
+		return
 	}
+	canonicalName := name
+	if impl.Info != nil && impl.Info.Name != "" {
+		canonicalName = impl.Info.Name
+	}
+	if r.disabled[canonicalName] {
+		return
+	}
+	r.disabled[canonicalName] = true
+	if meta, ok := r.metadata[canonicalName]; ok {
+		meta.Enabled = false
+	}
+	r.generation++
 }
 
 // IsEnabled returns whether a tool is currently enabled.
@@ -231,11 +362,15 @@ func (r *Registry) IsEnabled(name string) bool {
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	_, exists := r.tools[name]
+	impl, exists := r.tools[name]
 	if !exists {
 		return false
 	}
-	return !r.disabled[name]
+	canonicalName := name
+	if impl.Info != nil && impl.Info.Name != "" {
+		canonicalName = impl.Info.Name
+	}
+	return !r.disabled[canonicalName]
 }
 
 // GetMetadata returns runtime metadata for a tool, or nil if not found.
@@ -245,6 +380,9 @@ func (r *Registry) GetMetadata(name string) *ToolMetadata {
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	if impl, ok := r.tools[name]; ok && impl.Info != nil && impl.Info.Name != "" {
+		name = impl.Info.Name
+	}
 	return r.metadata[name]
 }
 
@@ -273,11 +411,18 @@ func (r *Registry) RecordCall(name string, duration time.Duration, err error) {
 func (r *Registry) Get(name string) (ToolImpl, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.disabled[name] {
+	t, ok := r.tools[name]
+	if !ok {
 		return ToolImpl{}, false
 	}
-	t, ok := r.tools[name]
-	return t, ok
+	canonicalName := name
+	if t.Info != nil && t.Info.Name != "" {
+		canonicalName = t.Info.Name
+	}
+	if r.disabled[canonicalName] {
+		return ToolImpl{}, false
+	}
+	return t, true
 }
 
 // GetIncludeDisabled returns a tool implementation by name regardless of its enabled state.
@@ -288,6 +433,85 @@ func (r *Registry) GetIncludeDisabled(name string) (ToolImpl, bool) {
 	return t, ok
 }
 
+// Resolve returns an atomic availability, canonical-identity, implementation,
+// and capability-generation snapshot for name.
+func (r *Registry) Resolve(name string) ToolResolution {
+	resolution := ToolResolution{RequestedName: name}
+	if r == nil {
+		return resolution
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	resolution.Generation = r.generation
+	impl, ok := r.tools[name]
+	if !ok {
+		return resolution
+	}
+	resolution.Implementation = impl
+	resolution.Registered = true
+	resolution.CanonicalName = name
+	if impl.Info != nil && impl.Info.Name != "" {
+		resolution.CanonicalName = impl.Info.Name
+	}
+	resolution.Enabled = !r.disabled[resolution.CanonicalName]
+	return resolution
+}
+
+// AcquireExecution verifies the exact canonical identity and capability
+// generation while retaining the registry read lock until the returned lease
+// is executed or cancelled.
+func (r *Registry) AcquireExecution(
+	requestedName string,
+	canonicalName string,
+	generation uint64,
+) (*ToolExecutionLease, error) {
+	if r == nil {
+		return nil, fmt.Errorf("tool registry is nil")
+	}
+	r.mu.RLock()
+	if r.generation != generation {
+		r.mu.RUnlock()
+		return nil, fmt.Errorf(
+			"tool registry generation changed: got %d, want %d",
+			r.generation,
+			generation,
+		)
+	}
+	implementation, registered := r.tools[requestedName]
+	if !registered || implementation.Info == nil {
+		r.mu.RUnlock()
+		return nil, fmt.Errorf("tool %q is not registered", requestedName)
+	}
+	actualCanonicalName := implementation.Info.Name
+	if actualCanonicalName == "" ||
+		actualCanonicalName != canonicalName {
+		r.mu.RUnlock()
+		return nil, fmt.Errorf(
+			"tool %q canonical identity changed",
+			requestedName,
+		)
+	}
+	if r.disabled[actualCanonicalName] {
+		r.mu.RUnlock()
+		return nil, fmt.Errorf("tool %q is disabled", requestedName)
+	}
+	return &ToolExecutionLease{
+		implementation: implementation,
+		requestedName:  requestedName,
+		release:        r.mu.RUnlock,
+	}, nil
+}
+
+// Generation reports the current registry capability generation.
+func (r *Registry) Generation() uint64 {
+	if r == nil {
+		return 0
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.generation
+}
+
 // Update replaces the implementation of an already-registered tool.
 // Does nothing if the tool is not registered.
 func (r *Registry) Update(name string, impl ToolImpl) {
@@ -296,10 +520,26 @@ func (r *Registry) Update(name string, impl ToolImpl) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, exists := r.tools[name]; !exists {
+	current, exists := r.tools[name]
+	if !exists || current.Info == nil || impl.Info == nil {
 		return
 	}
-	r.tools[name] = impl
+	canonicalName := current.Info.Name
+	if canonicalName == "" || impl.Info.Name != canonicalName {
+		return
+	}
+	r.tools[canonicalName] = impl
+	for _, alias := range current.Aliases {
+		if alias != "" && alias != canonicalName {
+			delete(r.tools, alias)
+		}
+	}
+	for _, alias := range impl.Aliases {
+		if alias != "" && alias != canonicalName {
+			r.tools[alias] = impl
+		}
+	}
+	r.generation++
 }
 
 // RegisterDefaults registers all built-in tools on the registry.
@@ -368,25 +608,25 @@ func (r *Registry) GetToolPrompts() map[string]string {
 
 // readOnlyTools lists tools that only read state and are safe in plan mode.
 var readOnlyTools = map[string]bool{
-	"Grep":             true,
-	"Glob":             true,
-	"Read":             true,
-	"WebFetch":         true,
-	"WebSearch":        true,
-	"AskUserQuestion":  true,
-	"TaskGet":          true,
-	"TaskList":         true,
-	"TaskOutput":       true,
-	"ToolSearch":       true,
-	"Monitor":          true,
-	"Sleep":            true,
-	"Skill":            true,
-	"Brief":            true,
-	"ListMcpResources": true,
-	"ReadMcpResource":  true,
-	"LSP":              true,
-	"EnterPlanMode":    true,
-	"ScheduleWakeup":   true,
+	"Grep":                 true,
+	"Glob":                 true,
+	"Read":                 true,
+	"WebFetch":             true,
+	"WebSearch":            true,
+	"AskUserQuestion":      true,
+	"TaskGet":              true,
+	"TaskList":             true,
+	"TaskOutput":           true,
+	"ToolSearch":           true,
+	"Monitor":              true,
+	"Sleep":                true,
+	"Skill":                true,
+	"Brief":                true,
+	"LSP":                  true,
+	"EnterPlanMode":        true,
+	"ScheduleWakeup":       true,
+	"ListMcpResourcesTool": true,
+	"ReadMcpResourceTool":  true,
 }
 
 var planModeTransitionTools = map[string]bool{
@@ -402,25 +642,27 @@ var defaultPermissionAllowedTools = map[string]bool{
 
 // permissionRequiredTools lists tools that require permission checks.
 var permissionRequiredTools = map[string]bool{
-	"Bash":         true,
-	"BashOutput":   true,
-	"KillShell":    true,
-	"Edit":         true,
-	"Write":        true,
-	"NotebookEdit": true,
-	"MCP":          true,
-	"McpAuth":      true,
-	"ScheduleCron": true,
-	"Agent":        true,
-	"Task":         true,
-	"TaskCreate":   true,
-	"TaskUpdate":   true,
-	"TaskStop":     true,
-	"TeamCreate":   true,
-	"TeamDelete":   true,
-	"SendMessage":  true,
-	"Config":       true,
-	"ExitPlanMode": true,
+	"Bash":                 true,
+	"BashOutput":           true,
+	"KillShell":            true,
+	"Edit":                 true,
+	"Write":                true,
+	"NotebookEdit":         true,
+	"mcp_tool":             true,
+	"McpAuth":              true,
+	"ListMcpResourcesTool": true,
+	"ReadMcpResourceTool":  true,
+	"ScheduleCron":         true,
+	"Agent":                true,
+	"Task":                 true,
+	"TaskCreate":           true,
+	"TaskUpdate":           true,
+	"TaskStop":             true,
+	"TeamCreate":           true,
+	"TeamDelete":           true,
+	"SendMessage":          true,
+	"Config":               true,
+	"ExitPlanMode":         true,
 }
 
 // destructiveTools lists tools that perform irreversible actions.
@@ -430,10 +672,56 @@ var destructiveTools = map[string]bool{
 	"Write":     true,
 }
 
+var builtInToolCapabilities = map[string]ToolCapabilities{
+	"Agent":                {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionChild, Child: true},
+	"Task":                 {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionChild, Child: true},
+	"TaskOutput":           {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	"Bash":                 {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionShell, ShellComplete: false},
+	"BashOutput":           {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionShell, ShellComplete: false},
+	"KillShell":            {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionShell, ShellComplete: false},
+	"Grep":                 {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	"Glob":                 {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	"Read":                 {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	"Edit":                 {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionWrite},
+	"Write":                {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionWrite},
+	"NotebookEdit":         {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionWrite},
+	"WebFetch":             {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionNetwork, Network: true},
+	"WebSearch":            {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionNetwork, Network: true},
+	"AskUserQuestion":      {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionUserInteraction, RequiresUserInteraction: true},
+	"TaskStop":             {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRuntimeState},
+	"TaskCreate":           {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRuntimeState},
+	"TaskGet":              {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	"TaskUpdate":           {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRuntimeState},
+	"TaskList":             {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	"EnterPlanMode":        {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionPlanTransition},
+	"ExitPlanMode":         {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionPlanTransition, RequiresUserInteraction: true},
+	"Monitor":              {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	"Sleep":                {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	"ToolSearch":           {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	"Skill":                {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	"SendMessage":          {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionChild, Child: true},
+	"TodoWrite":            {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionProcessLocal},
+	"ScheduleCron":         {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRuntimeState},
+	"ScheduleWakeup":       {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRuntimeState},
+	"TeamCreate":           {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionChild, Child: true},
+	"TeamDelete":           {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionChild, Child: true},
+	"LSP":                  {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionDynamic, Dynamic: true},
+	"mcp_tool":             {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionDynamic, Network: true, Dynamic: true},
+	"ListMcpResourcesTool": {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionDynamic, Network: true, Dynamic: true},
+	"ReadMcpResourceTool":  {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionDynamic, Network: true, Dynamic: true},
+	"Brief":                {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	"Config":               {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionWrite},
+	"McpAuth":              {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionDynamic, Network: true, Dynamic: true, RequiresUserInteraction: true},
+}
+
 // applyToolContracts sets behavioral metadata on all registered tools based on
 // the classification maps above.
-// Must be called under write lock or during single-threaded init.
 func applyToolContracts(r *Registry) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for _, name := range r.order {
 		impl, ok := r.tools[name]
 		if !ok {
@@ -454,8 +742,12 @@ func applyToolContracts(r *Registry) {
 		if destructiveTools[name] {
 			impl.IsDestructive = true
 		}
+		if capabilities, declared := builtInToolCapabilities[name]; declared {
+			impl.Capabilities = capabilities
+		}
 		r.tools[name] = impl
 	}
+	r.generation++
 }
 
 // ToolProgressEvent carries incremental progress from a running tool.

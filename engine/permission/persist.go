@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/abietic/yhc/engine/config"
 )
@@ -19,17 +20,26 @@ const (
 	DestLocalSettings   SettingsDestination = "localSettings"
 )
 
+// settingsPersistenceMu serializes process-local read-modify-write operations
+// across every settings destination. Writes are rare and must not lose an
+// exact rule when concurrent permission decisions settle in one process.
+var settingsPersistenceMu sync.Mutex
+
 // PersistPermissionRules adds permission rules to the specified settings file.
 // It performs a read-merge-write cycle, preserving all other keys in the JSON.
 // Duplicate rules (after normalization) are skipped.
 func PersistPermissionRules(projectDir string, rules []string, action PermissionAction, dest SettingsDestination) error {
 	filePath := settingsPathForDest(projectDir, dest)
+	settingsPersistenceMu.Lock()
+	defer settingsPersistenceMu.Unlock()
 	return addRulesToSettingsFile(filePath, rules, action)
 }
 
 // RemovePermissionRules removes matching permission rules from the specified settings file.
 func RemovePermissionRules(projectDir string, rules []string, action PermissionAction, dest SettingsDestination) error {
 	filePath := settingsPathForDest(projectDir, dest)
+	settingsPersistenceMu.Lock()
+	defer settingsPersistenceMu.Unlock()
 	return removeRulesFromSettingsFile(filePath, rules, action)
 }
 
@@ -77,6 +87,127 @@ func BuildRuleFromInvocation(toolName string, input map[string]any, cwd string) 
 	default:
 		return toolName
 	}
+}
+
+// ExactInvocationRule is the lossless existing-schema representation of one
+// final permission action. Value is suitable for settings persistence; Rule
+// is the same parsed authority used for process-local coalescing.
+type ExactInvocationRule struct {
+	Value string
+	Rule  PermissionRule
+}
+
+// BuildExactRuleFromInvocation encodes one invocation without widening its
+// authority. It never falls back to a tool-wide or wildcard rule.
+func BuildExactRuleFromInvocation(
+	toolName string,
+	input map[string]any,
+	cwd string,
+) (ExactInvocationRule, error) {
+	toolName = strings.TrimSpace(toolName)
+	if toolName == "" {
+		return ExactInvocationRule{}, fmt.Errorf("cannot persist exact permission rule without a tool name")
+	}
+	if len(input) == 0 {
+		return ExactInvocationRule{}, fmt.Errorf("cannot persist exact permission rule for %s without scoped input", toolName)
+	}
+
+	pattern, roundTripInput, err := exactInvocationRulePattern(toolName, input, cwd)
+	if err != nil {
+		return ExactInvocationRule{}, err
+	}
+	if pattern == "" {
+		return ExactInvocationRule{}, fmt.Errorf("cannot persist exact permission rule for %s without a representable input", toolName)
+	}
+	value := FormatRuleString(toolName, escapeExactRuleWildcards(pattern))
+	rule := parseRuleValue(value, ActionAllow, "")
+	decision := NewRulesEngine([]PermissionRule{rule}).EvaluateDecision(
+		toolName,
+		roundTripInput,
+	)
+	if !decision.Matched ||
+		decision.Action != ActionAllow ||
+		!decision.ToolExact ||
+		!decision.InputExact {
+		return ExactInvocationRule{}, fmt.Errorf("exact permission rule for %s does not round-trip to the same action", toolName)
+	}
+	return ExactInvocationRule{Value: value, Rule: rule}, nil
+}
+
+func exactInvocationRulePattern(
+	toolName string,
+	input map[string]any,
+	cwd string,
+) (string, map[string]any, error) {
+	roundTripInput := cloneRuleInput(input)
+	switch toolName {
+	case "Bash":
+		command, _ := input["command"].(string)
+		command = strings.TrimSpace(command)
+		if command == "" {
+			return "", nil, fmt.Errorf("cannot persist exact permission rule for Bash without a command")
+		}
+		roundTripInput["command"] = command
+		return command, roundTripInput, nil
+	case "Read", "Write", "Edit":
+		return exactResolvedPathRule(toolName, "file_path", input, roundTripInput, cwd)
+	case "NotebookEdit":
+		return exactResolvedPathRule(toolName, "notebook_path", input, roundTripInput, cwd)
+	case "Grep", "Glob":
+		path, _ := input["path"].(string)
+		if strings.TrimSpace(path) == "" {
+			path = cwd
+		}
+		roundTripInput["path"] = path
+		return exactResolvedPathRule(toolName, "path", roundTripInput, roundTripInput, cwd)
+	default:
+		encoded, err := json.Marshal(input)
+		if err != nil {
+			return "", nil, fmt.Errorf("cannot persist exact permission rule for %s: %w", toolName, err)
+		}
+		return string(encoded), roundTripInput, nil
+	}
+}
+
+func exactResolvedPathRule(
+	toolName string,
+	key string,
+	input map[string]any,
+	roundTripInput map[string]any,
+	cwd string,
+) (string, map[string]any, error) {
+	rawPath, _ := input[key].(string)
+	if strings.TrimSpace(rawPath) == "" {
+		return "", nil, fmt.Errorf("cannot persist exact permission rule for %s without %s", toolName, key)
+	}
+	resolution := ResolvePermissionPath(rawPath, cwd)
+	if resolution.Unsafe || resolution.Effective() == "" {
+		return "", nil, fmt.Errorf("cannot persist exact permission rule for %s with an unsafe or unresolved path", toolName)
+	}
+	effective := resolution.Effective()
+	roundTripInput[key] = effective
+	return effective, roundTripInput, nil
+}
+
+func cloneRuleInput(input map[string]any) map[string]any {
+	cloned := make(map[string]any, len(input))
+	for key, value := range input {
+		cloned[key] = value
+	}
+	return cloned
+}
+
+func escapeExactRuleWildcards(pattern string) string {
+	var builder strings.Builder
+	builder.Grow(len(pattern))
+	for index := 0; index < len(pattern); index++ {
+		switch pattern[index] {
+		case '*', '\\':
+			builder.WriteByte('\\')
+		}
+		builder.WriteByte(pattern[index])
+	}
+	return builder.String()
 }
 
 // addRulesToSettingsFile performs the read-merge-write cycle for adding rules.

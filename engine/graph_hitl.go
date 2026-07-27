@@ -840,14 +840,52 @@ func (e *QueryEngine) resolveProjectGraphHITLPermission(
 			SetPlanApprovalDecision(ctx, result.PlanApproval)
 		}
 	} else {
-		result = e.commitPermissionInteraction(
+		initialAction := request.action
+		if initialAction == nil {
+			action, actionErr := e.buildPermissionActionDescriptor(
+				request.ToolName,
+				request.Input,
+				request.ToolContext,
+			)
+			if actionErr != nil {
+				result = PermissionInteractionResult{
+					Decision: PermissionDeny,
+					Message:  actionErr.Error(),
+				}
+			} else {
+				initialAction = &action
+			}
+		}
+		if initialAction != nil {
+			result = e.settlePermissionInteraction(
+				*initialAction,
+				request.ToolContext,
+				result,
+			)
+		}
+	}
+	if durable.PlanApproval != nil && result.Allowed() {
+		dispatchAction, actionErr := e.buildPermissionActionDescriptor(
 			request.ToolName,
 			request.Input,
-			result,
+			request.ToolContext,
 		)
+		if actionErr != nil {
+			result = PermissionInteractionResult{
+				Decision: PermissionDeny,
+				Message: "Plan permission dispatch action rebuild failed: " +
+					actionErr.Error(),
+			}
+		} else {
+			result.UpdatedInput = dispatchAction.Input
+			result.settledAction = &dispatchAction
+		}
 	}
 	if result.UpdatedInput != nil {
 		SetUpdatedInput(ctx, result.UpdatedInput)
+	}
+	if result.settledAction != nil {
+		setSettledPermissionAction(ctx, result.settledAction)
 	}
 	emitProjectGraphPermissionResolved(
 		emit,
@@ -1215,7 +1253,7 @@ func projectGraphHITLValidatedInput(
 	if runtime == nil || call == nil {
 		return nil, fmt.Errorf("project graph HITL tool call is missing")
 	}
-	input, _, err := parseToolInput(call.Function.Arguments)
+	input, err := parseToolInput(call.Function.Arguments)
 	if err != nil {
 		return nil, err
 	}

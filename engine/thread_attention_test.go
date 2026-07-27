@@ -7,6 +7,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/tools"
 )
 
 func TestPermissionPromptReporterEmitsCallbackLifecycle(t *testing.T) {
@@ -38,7 +39,10 @@ func TestPermissionPromptReporterEmitsCallbackLifecycle(t *testing.T) {
 
 func TestExecuteToolCallConnectsInteractiveReporterToYieldStream(t *testing.T) {
 	var events []QueryEvent
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
 	outcome := executeToolCall(context.Background(), QueryParams{
+		ToolRegistry: registry,
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, _ *ToolUseContext) (bool, string) {
 			ReportPermissionPromptRequested(ctx, toolName, input, "approve")
 			ReportPermissionPromptResolved(ctx, true, "")

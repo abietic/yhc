@@ -41,7 +41,7 @@ func isToolConcurrencySafe(toolCall *schema.ToolCall, registry *tools.Registry) 
 	if !ok || impl.IsConcurrencySafe == nil {
 		return false
 	}
-	input, _, err := parseToolInput(toolCall.Function.Arguments)
+	input, err := parseToolInput(toolCall.Function.Arguments)
 	if err != nil {
 		return false
 	}

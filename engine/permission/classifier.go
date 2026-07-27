@@ -27,41 +27,6 @@ const (
 	ClassifierAsk ClassifierDecision = "ask"
 )
 
-// SafeToolAllowlist contains tools that never need classifier approval because
-// they are read-only, metadata-only, or inherently safe user interactions.
-// Tools on this list skip the expensive AI classifier entirely and are
-// immediately allowed in auto mode.
-// Mirrors classifierDecision.ts safe-tool allowlist.
-var SafeToolAllowlist = map[string]bool{
-	// Read-only file operations
-	"Read": true,
-	// Search / read-only
-	"Grep":      true,
-	"Glob":      true,
-	"WebFetch":  true,
-	"WebSearch": true,
-	// Plan mode entry (no side effects, auto-allowed like Shift+Tab)
-	"EnterPlanMode": true,
-	// NOTE: ExitPlanMode and AskUserQuestion are NOT in this list.
-	// They require interactive user dialogs (plan approval, question picker).
-	// Task management (metadata only, no execution)
-	"TaskCreate": true,
-	"TaskGet":    true,
-	"TaskUpdate": true,
-	"TaskList":   true,
-	"TaskStop":   true,
-	"TaskOutput": true,
-	// Sub-agent dispatch (sandboxed execution)
-	"Agent": true,
-}
-
-// IsSafeToolAllowlisted returns true if the tool is on the safe allowlist
-// and should skip the classifier in auto mode.
-// Mirrors classifierDecision.ts:isSafeToolAllowlisted.
-func IsSafeToolAllowlisted(toolName string) bool {
-	return SafeToolAllowlist[toolName]
-}
-
 const (
 	classifierQuerySource  = "yolo_classifier"
 	classifierMaxTokens    = 256
@@ -84,13 +49,13 @@ type ClassifierConfig struct {
 }
 
 // ClassifyToolUse runs the auto-mode permission classifier pipeline:
-//  1. Check SafeToolAllowlist → allow immediately
-//  2. If no ChatModel configured → return "ask" (fail safe to prompting)
-//  3. Build classification prompt and call LLM
-//  4. Parse response for <allow/> or <block/> tags
-//  5. Return ClassifierDeny on parse failure (fail closed)
+//  1. If no ChatModel is configured, return "ask" (fail safe to prompting)
+//  2. Build the classification prompt and call the LLM
+//  3. Parse the response for <allow/> or <block/> tags
+//  4. Return ClassifierDeny on parse failure (fail closed)
 //
-// Mirrors yoloClassifier.ts:classifyToolUse.
+// QueryEngine's canonical action descriptor is the sole owner of deterministic
+// Auto admission; this classifier never maintains a second name allowlist.
 func ClassifyToolUse(
 	ctx context.Context,
 	cfg *ClassifierConfig,
@@ -98,17 +63,12 @@ func ClassifyToolUse(
 	toolInput map[string]any,
 	conversationContext []*schema.Message,
 ) (ClassifierDecision, error) {
-	// Step 1: Safe tool allowlist — skip classifier entirely
-	if IsSafeToolAllowlisted(toolName) {
-		return ClassifierAllow, nil
-	}
-
-	// Step 2: No model configured — fail safe to prompting
+	// No model configured — fail safe to prompting.
 	if cfg == nil || cfg.ChatModel == nil {
 		return ClassifierAsk, nil
 	}
 
-	// Step 3: Build prompt and call LLM
+	// Build prompt and call the LLM.
 	systemPrompt := buildClassifierSystemPrompt(cfg)
 	userPrompt := buildClassifierUserPrompt(toolName, toolInput, conversationContext)
 
@@ -124,7 +84,7 @@ func ClassifyToolUse(
 		return ClassifierAsk, fmt.Errorf("classifier side query failed: %w", err)
 	}
 
-	// Step 4: Parse response
+	// Parse the response.
 	return parseClassifierResponse(msg), nil
 }
 

@@ -136,7 +136,7 @@ func TestPersistentMemoryPathsUseEngineOwnedPermissionFastPath(t *testing.T) {
 		input map[string]any
 	}{
 		{tool: "Read", input: map[string]any{"file_path": filepath.Join(privatePath, "anything.md")}},
-		{tool: "Write", input: map[string]any{"file_path": teamPath}},
+		{tool: "Write", input: map[string]any{"file_path": teamPath, "content": "team memory"}},
 	} {
 		allowed, reason := eng.wrappedCanUseTool(context.Background(), call.tool, call.input, &ToolUseContext{})
 		if !allowed || reason != "" {
@@ -146,7 +146,10 @@ func TestPersistentMemoryPathsUseEngineOwnedPermissionFastPath(t *testing.T) {
 	if prompts != 0 {
 		t.Fatalf("memory fast paths prompted %d times", prompts)
 	}
-	allowed, reason := eng.wrappedCanUseTool(context.Background(), "Write", map[string]any{"file_path": teamPath}, &ToolUseContext{
+	allowed, reason := eng.wrappedCanUseTool(context.Background(), "Write", map[string]any{
+		"file_path": teamPath,
+		"content":   "team memory",
+	}, &ToolUseContext{
 		Options: &ToolUseOptions{PermissionMode: permission.ModePlan},
 	})
 	if allowed ||

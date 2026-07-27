@@ -839,6 +839,13 @@ func (m *MCPToolManager) RegisterToolsInRegistry(registry *Registry) {
 			IsConcurrencySafe: func(input map[string]any) bool {
 				return true
 			},
+			Capabilities: ToolCapabilities{
+				Declared:   true,
+				Origin:     ToolOriginMCP,
+				ActionKind: ToolActionDynamic,
+				Network:    true,
+				Dynamic:    true,
+			},
 		}
 
 		// Build ParamsOneOf from the tool's InputSchema if available

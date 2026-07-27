@@ -7,6 +7,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/tools"
 )
 
 func TestPermissionDeniedHookRetryEmitsMetaMessage(t *testing.T) {
@@ -32,6 +33,7 @@ func TestPermissionDeniedHookRetryEmitsMetaMessage(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
 		HookExecutor: hookExec,
+		ToolRegistry: permissionDeniedHookTestRegistry(),
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			return false, "dangerous command"
 		},
@@ -90,6 +92,7 @@ func TestPermissionDeniedHookNoRetrySkipsMetaMessage(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
 		HookExecutor: hookExec,
+		ToolRegistry: permissionDeniedHookTestRegistry(),
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			return false, "blocked"
 		},
@@ -138,6 +141,7 @@ func TestPermissionDeniedHookReceivesCorrectParams(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
 		HookExecutor: hookExec,
+		ToolRegistry: permissionDeniedHookTestRegistry(),
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			return false, "no access"
 		},
@@ -189,6 +193,7 @@ func TestPermissionDeniedHookAttachmentsEmitted(t *testing.T) {
 		MaxTurns:     &maxTurns,
 		ChatModel:    mdl,
 		HookExecutor: hookExec,
+		ToolRegistry: permissionDeniedHookTestRegistry(),
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			return false, "blocked"
 		},
@@ -211,4 +216,10 @@ func TestPermissionDeniedHookAttachmentsEmitted(t *testing.T) {
 	if !foundCustomAttachment {
 		t.Fatal("expected custom_hook_output attachment from permission denied hook")
 	}
+}
+
+func permissionDeniedHookTestRegistry() *tools.Registry {
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
+	return registry
 }

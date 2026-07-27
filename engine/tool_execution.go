@@ -62,62 +62,26 @@ func executeToolCall(
 			ticket.release(false)
 		}
 	}()
-	canonicalToolName := strings.TrimSpace(toolName)
-	input, originalJSON, parseErr := parseToolInput(toolCall.Function.Arguments)
+	input, parseErr := parseToolInput(toolCall.Function.Arguments)
 	if parseErr != nil {
 		return &toolExecutionOutcome{
 			Result: newToolResultMessage(toolCall, fmt.Sprintf("invalid tool input JSON for %s: %v", toolName, parseErr), true),
 		}
 	}
 
-	// Validate tool input against schema before execution.
-	// Mirrors TS reference toolExecution.ts JSON Schema validation.
-	if params.ToolRegistry != nil {
-		impl, ok := params.ToolRegistry.Get(toolName)
-		// Unknown tool: return specific error (mirrors TS toolExecution.ts:369-411).
-		if !ok {
-			return &toolExecutionOutcome{
-				Result: newToolResultMessage(toolCall, fmt.Sprintf("Error: No such tool available: %s", toolName), true),
-			}
-		}
-		if impl.Info != nil {
-			canonicalToolName = strings.TrimSpace(impl.Info.Name)
-			// Semantic type coercion: fix model sending "true" for bool, "5" for int.
-			// Mirrors TS semanticNumber/semanticBoolean coercion.
-			input = tools.CoerceToolInput(impl.Info, input)
-
-			if valErr := tools.ValidateToolInput(impl.Info, input); valErr != nil {
-				return &toolExecutionOutcome{
-					Result: newToolResultMessage(toolCall, valErr.Error(), true),
-				}
-			}
-
-			// Custom per-tool input validation (from ToolImpl.ValidateInput).
-			if impl.ValidateInput != nil {
-				if valErr := impl.ValidateInput(input); valErr != nil {
-					return &toolExecutionOutcome{
-						Result: newToolResultMessage(toolCall, fmt.Sprintf("input validation failed for %s: %v", toolName, valErr), true),
-					}
-				}
-			}
-
-		}
-	}
-	planDecision := evaluateToolContextPlanPolicy(
-		toolCtx,
+	preparedInput, prepareErr := prepareToolInputForExecution(
 		params.ToolRegistry,
-		canonicalToolName,
+		toolName,
 		input,
+		params.CanUseTool != nil,
 	)
-	if !planDecision.Allowed {
+	if prepareErr != nil {
 		return &toolExecutionOutcome{
-			Result: newToolResultMessage(
-				toolCall,
-				planDecision.Reason,
-				true,
-			),
+			Result: newToolResultMessage(toolCall, prepareErr.Error(), true),
 		}
 	}
+	canonicalToolName := preparedInput.resolution.CanonicalName
+	input = preparedInput.input
 
 	if ticket != nil {
 		fingerprint := repeatedToolCallFingerprint(canonicalToolName, input)
@@ -192,7 +156,6 @@ func executeToolCall(
 
 	outcome := &toolExecutionOutcome{}
 	currentInput := cloneInputMap(input)
-	inputChanged := false
 	var planApprovalDecision *PlanApprovalDecision
 	preToolPreventContinuation := false
 	preToolStopReason := ""
@@ -204,7 +167,6 @@ func executeToolCall(
 			outcome.BeforeResults = append(outcome.BeforeResults, preResult.Attachments...)
 			if preResult.UpdatedInput != nil {
 				currentInput = cloneInputMap(preResult.UpdatedInput)
-				inputChanged = true
 			}
 			if preResult.PreventContinuation {
 				outcome.PreventContinuation = true
@@ -235,7 +197,19 @@ func executeToolCall(
 			}
 		}
 	}
-	planDecision = evaluateToolContextPlanPolicy(
+	preparedInput, prepareErr = prepareToolInputForExecution(
+		params.ToolRegistry,
+		toolName,
+		currentInput,
+		params.CanUseTool != nil,
+	)
+	if prepareErr != nil {
+		outcome.Result = newToolResultMessage(toolCall, prepareErr.Error(), true)
+		return outcome
+	}
+	canonicalToolName = preparedInput.resolution.CanonicalName
+	currentInput = preparedInput.input
+	planDecision := evaluateToolContextPlanPolicy(
 		toolCtx,
 		params.ToolRegistry,
 		canonicalToolName,
@@ -250,6 +224,7 @@ func executeToolCall(
 		return outcome
 	}
 
+	var settledPermissionAction *PermissionActionDescriptor
 	if params.CanUseTool != nil {
 		// If hook says "allow", we still check rule-based deny but skip
 		// interactive prompting. Pass this via context so the permission
@@ -267,6 +242,10 @@ func executeToolCall(
 			callCtx := withUpdatedInputPtr(
 				withToolUseID(innerCtx, toolUseID),
 				&canUseUpdatedInput,
+			)
+			callCtx = withSettledPermissionActionPtr(
+				callCtx,
+				&settledPermissionAction,
 			)
 			callCtx = withPlanApprovalDecisionPtr(
 				callCtx,
@@ -314,8 +293,31 @@ func executeToolCall(
 		// Mirrors toolExecution.ts updatedInput handling.
 		if permResult.UpdatedInput != nil {
 			currentInput = cloneInputMap(permResult.UpdatedInput)
-			inputChanged = true
 		}
+	}
+	preparedInput, prepareErr = prepareToolInputForExecution(
+		params.ToolRegistry,
+		toolName,
+		currentInput,
+		params.CanUseTool != nil,
+	)
+	if prepareErr != nil {
+		outcome.Result = newToolResultMessage(toolCall, prepareErr.Error(), true)
+		return outcome
+	}
+	canonicalToolName = preparedInput.resolution.CanonicalName
+	currentInput = preparedInput.input
+	if settledPermissionAction != nil &&
+		!permissionActionMatchesPreparedInput(
+			*settledPermissionAction,
+			preparedInput,
+		) {
+		outcome.Result = newToolResultMessage(
+			toolCall,
+			"permission action changed before tool dispatch",
+			true,
+		)
+		return outcome
 	}
 	if canonicalToolName == "ExitPlanMode" &&
 		!planApprovalAllowsExit(planApprovalDecision, toolUseID) {
@@ -341,15 +343,12 @@ func executeToolCall(
 		return outcome
 	}
 
-	jsonInput := originalJSON
-	if inputChanged {
-		encoded, err := json.Marshal(currentInput)
-		if err != nil {
-			outcome.Result = newToolResultMessage(toolCall, fmt.Sprintf("failed to encode tool input for %s: %v", toolName, err), true)
-			return outcome
-		}
-		jsonInput = string(encoded)
+	encoded, err := json.Marshal(currentInput)
+	if err != nil {
+		outcome.Result = newToolResultMessage(toolCall, fmt.Sprintf("failed to encode tool input for %s: %v", toolName, err), true)
+		return outcome
 	}
+	jsonInput := string(encoded)
 
 	if params.ToolExecutor == nil {
 		outcome.Result = newToolResultMessage(toolCall, "tool executor not configured", true)
@@ -363,6 +362,13 @@ func executeToolCall(
 		ctx = tools.WithPlanFileIdentity(
 			ctx,
 			toolCtx.Options.PlanFilePath,
+		)
+	}
+	if settledPermissionAction != nil {
+		ctx = withPermissionDispatchAction(
+			ctx,
+			*settledPermissionAction,
+			toolCtx,
 		)
 	}
 	ctx = tools.WithToolUseID(ctx, toolUseID)
@@ -639,18 +645,18 @@ func emitClassifierStatus(ctx context.Context, toolName, toolUseID string, phase
 	yield(newClassifierStatusEvent(toolName, toolUseID, phase, result))
 }
 
-func parseToolInput(raw string) (map[string]any, string, error) {
+func parseToolInput(raw string) (map[string]any, error) {
 	if raw == "" {
 		raw = "{}"
 	}
 	var input map[string]any
 	if err := json.Unmarshal([]byte(raw), &input); err != nil {
-		return nil, raw, err
+		return nil, err
 	}
 	if input == nil {
 		input = make(map[string]any)
 	}
-	return input, raw, nil
+	return input, nil
 }
 
 func cloneInputMap(input map[string]any) map[string]any {

@@ -986,9 +986,9 @@ func TestP135c2ProjectGraphCanonicalToolRoundUsesLiveRegistryAndRepeatedGuard(
 		if result.Kind != projectGraphResultTerminal || result.Value != "done" {
 			t.Fatalf("graph result = %#v", result)
 		}
-		if validations.Load() != 1 || executions.Load() != 1 {
+		if validations.Load() != 3 || executions.Load() != 1 {
 			t.Fatalf(
-				"validation/execution counts = %d/%d, want 1/1",
+				"validation/execution counts = %d/%d, want 3/1",
 				validations.Load(),
 				executions.Load(),
 			)
@@ -1103,12 +1103,23 @@ func TestP135c2ProjectGraphCanonicalToolRoundUsesLiveRegistryAndRepeatedGuard(
 		root := t.TempDir()
 		promptEntered := make(chan string, 2)
 		promptRelease := make(chan PermissionInteractionResult, 2)
+		registry := toolpkg.NewRegistry()
+		toolpkg.RegisterDefaults(registry)
+		bash, ok := registry.Get("Bash")
+		if !ok {
+			t.Fatal("default Bash tool not registered")
+		}
+		bash.IsConcurrencySafe = func(map[string]any) bool {
+			return true
+		}
+		registry.Update("Bash", bash)
 		eng := NewQueryEngine(QueryEngineConfig{
 			SessionID:             "graph-session",
 			RootSessionID:         "graph-session",
 			CWD:                   root,
 			PermissionProjectRoot: root,
 			PermissionRegistry:    NewPermissionCoordinatorRegistry(),
+			ToolRegistry:          registry,
 			PermissionPrompt: func(
 				ctx context.Context,
 				request PermissionPromptRequest,
@@ -1127,13 +1138,6 @@ func TestP135c2ProjectGraphCanonicalToolRoundUsesLiveRegistryAndRepeatedGuard(
 		})
 		t.Cleanup(eng.Close)
 
-		registry := toolpkg.NewRegistry()
-		registry.Register(toolpkg.ToolImpl{
-			Info: &schema.ToolInfo{Name: "Bash"},
-			IsConcurrencySafe: func(map[string]any) bool {
-				return true
-			},
-		})
 		var executions atomic.Int32
 		var eventsMu sync.Mutex
 		var permissionEvents []QueryEvent
@@ -1230,8 +1234,19 @@ func TestP135c2ProjectGraphCanonicalToolRoundUsesLiveRegistryAndRepeatedGuard(
 			invocation.result.Value != "done" {
 			t.Fatalf("graph result = %#v", invocation.result)
 		}
+		eventsMu.Lock()
+		gotEvents := append([]QueryEvent(nil), permissionEvents...)
+		eventsMu.Unlock()
 		if executions.Load() != 2 {
-			t.Fatalf("tool executions = %d, want 2", executions.Load())
+			t.Fatalf(
+				"tool executions = %d, want 2; tool messages = %#v; "+
+					"permission events = %#v; approvals = %#v; denials = %#v",
+				executions.Load(),
+				invocation.result.ToolMessages,
+				gotEvents,
+				eng.approvalTracker.List(),
+				eng.GetPermissionDenials(),
+			)
 		}
 		if eng.approvalTracker.Count() != 1 {
 			t.Fatalf(
@@ -1239,9 +1254,6 @@ func TestP135c2ProjectGraphCanonicalToolRoundUsesLiveRegistryAndRepeatedGuard(
 				eng.approvalTracker.Count(),
 			)
 		}
-		eventsMu.Lock()
-		gotEvents := append([]QueryEvent(nil), permissionEvents...)
-		eventsMu.Unlock()
 		resolved := 0
 		coalesced := 0
 		for _, event := range gotEvents {

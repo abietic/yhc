@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/tools"
 
 	"github.com/cloudwego/eino/components/model"
@@ -380,19 +379,35 @@ func TestGoldenToolRegistryHas39ToolsAndNoProcessGlobalWorktree(t *testing.T) {
 	}
 }
 
-func TestGoldenSafeToolAllowlist(t *testing.T) {
-	safes := []string{"Read", "Grep", "Glob", "WebFetch", "WebSearch", "EnterPlanMode"}
-	for _, name := range safes {
-		if !permission.IsSafeToolAllowlisted(name) {
-			t.Errorf("%s should be in safe tool allowlist", name)
+func TestGoldenRegistryOwnsEveryBuiltinCapability(t *testing.T) {
+	reg := tools.NewRegistry()
+	tools.RegisterDefaults(reg)
+	for _, name := range reg.Names() {
+		resolution := reg.Resolve(name)
+		if !resolution.Registered || !resolution.Enabled {
+			t.Fatalf("%s did not resolve as an enabled registered builtin", name)
+		}
+		capabilities := resolution.Implementation.Capabilities
+		if !capabilities.Declared ||
+			capabilities.Origin != tools.ToolOriginBuiltin ||
+			capabilities.ActionKind == tools.ToolActionUnknown {
+			t.Fatalf("%s has incomplete builtin capabilities: %#v", name, capabilities)
 		}
 	}
-	// AskUserQuestion and ExitPlanMode require interactive dialogs.
-	unsafes := []string{"Bash", "Write", "Edit", "AskUserQuestion", "ExitPlanMode"}
-	for _, name := range unsafes {
-		if permission.IsSafeToolAllowlisted(name) {
-			t.Errorf("%s should NOT be in safe tool allowlist", name)
+
+	for _, name := range []string{"WebFetch", "WebSearch"} {
+		if capabilities := reg.Resolve(name).Implementation.Capabilities; !capabilities.Network {
+			t.Fatalf("%s must remain network-capable: %#v", name, capabilities)
 		}
+	}
+	if capabilities := reg.Resolve("Agent").Implementation.Capabilities; !capabilities.Child {
+		t.Fatalf("Agent must remain a child action: %#v", capabilities)
+	}
+	if capabilities := reg.Resolve("Bash").Implementation.Capabilities; capabilities.ShellComplete {
+		t.Fatalf("Bash must remain incomplete until P22.1c: %#v", capabilities)
+	}
+	if capabilities := reg.Resolve("TodoWrite").Implementation.Capabilities; capabilities.ActionKind != tools.ToolActionProcessLocal {
+		t.Fatalf("TodoWrite must remain process-local: %#v", capabilities)
 	}
 }
 

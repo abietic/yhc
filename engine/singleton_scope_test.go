@@ -98,6 +98,50 @@ func TestAgentRunnerIsolationBetweenEngines(t *testing.T) {
 	}
 }
 
+func TestAgentDescriptionsStayScopedToEngineRegistry(t *testing.T) {
+	originalDefaultRegistry := tools.DefaultRegistry
+	t.Cleanup(func() {
+		tools.DefaultRegistry = originalDefaultRegistry
+	})
+
+	compatibilityRegistry := tools.NewRegistry()
+	compatibilityRegistry.Register(tools.AgentTool())
+	engineRegistry := tools.NewRegistry()
+	engineRegistry.Register(tools.AgentTool())
+	tools.DefaultRegistry = compatibilityRegistry
+
+	before := compatibilityRegistry.Resolve("Agent")
+	engine := NewQueryEngine(QueryEngineConfig{
+		ChatModel:          &fixedResponseModel{response: "unused"},
+		CWD:                t.TempDir(),
+		TranscriptDir:      t.TempDir(),
+		ToolRegistry:       engineRegistry,
+		SkillRegistry:      skills.NewSkillRegistry(),
+		PermissionRegistry: NewPermissionCoordinatorRegistry(),
+	})
+	t.Cleanup(engine.Close)
+
+	after := compatibilityRegistry.Resolve("Agent")
+	if after.Generation != before.Generation {
+		t.Fatalf(
+			"compatibility registry generation = %d, want unchanged %d",
+			after.Generation,
+			before.Generation,
+		)
+	}
+	if after.Implementation.Info.Desc != before.Implementation.Info.Desc {
+		t.Fatal("engine initialization mutated the compatibility Agent description")
+	}
+	scopedAgent, ok := engineRegistry.Get("Agent")
+	if !ok || scopedAgent.Info == nil ||
+		!strings.Contains(scopedAgent.Info.Desc, "Available agent types") {
+		t.Fatalf(
+			"engine-scoped Agent description was not updated: %#v",
+			scopedAgent.Info,
+		)
+	}
+}
+
 func TestMCPManagerIsolationBetweenEngines(t *testing.T) {
 	mgr1 := tools.NewMCPToolManager()
 	mgr2 := tools.NewMCPToolManager()

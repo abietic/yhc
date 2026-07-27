@@ -525,8 +525,25 @@ func TestACP_AllowAlwaysPersistsRuleThroughEngineCoordinator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read persisted permission rule: %v", err)
 	}
-	if !strings.Contains(string(settings), `"Bash(echo *)"`) {
-		t.Fatalf("always decision did not persist expected rule: %s", settings)
+	exactRule, err := permission.BuildExactRuleFromInvocation(
+		"Bash",
+		map[string]any{"command": "echo approved"},
+		root,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedRule, err := json.Marshal(exactRule.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(settings), string(encodedRule)) != 1 ||
+		strings.Contains(string(settings), `"Bash(echo *)"`) {
+		t.Fatalf(
+			"always decision did not persist only exact rule %s: %s",
+			encodedRule,
+			settings,
+		)
 	}
 	client.mu.Lock()
 	callIDs := append([]acpsdk.ToolCallId(nil), client.permissionRequestCallIDs...)
@@ -636,7 +653,7 @@ func TestP138ACPDrivesProjectGraphPermissionResume(t *testing.T) {
 	}
 }
 
-func TestACP_ProjectGraphSerializesMatchingAllowAlwaysDecisions(
+func TestACP_ProjectGraphSerializesDistinctExactAllowAlwaysDecisions(
 	t *testing.T,
 ) {
 	external := t.TempDir()
@@ -705,9 +722,29 @@ func TestACP_ProjectGraphSerializesMatchingAllowAlwaysDecisions(
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRule := fmt.Sprintf(`"Read(%s/*)"`, external)
-	if strings.Count(string(settings), wantRule) != 1 {
-		t.Fatalf("settings = %s, want one %s", settings, wantRule)
+	for _, path := range []string{firstPath, secondPath} {
+		exactRule, buildErr := permission.BuildExactRuleFromInvocation(
+			"Read",
+			map[string]any{"file_path": path},
+			root,
+		)
+		if buildErr != nil {
+			t.Fatal(buildErr)
+		}
+		encodedRule, marshalErr := json.Marshal(exactRule.Value)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		if strings.Count(string(settings), string(encodedRule)) != 1 {
+			t.Fatalf(
+				"settings = %s, want one exact rule %s",
+				settings,
+				encodedRule,
+			)
+		}
+	}
+	if strings.Contains(string(settings), "/*)") {
+		t.Fatalf("settings widened exact ACP grants: %s", settings)
 	}
 }
 

@@ -283,7 +283,8 @@ func TestQueryEngineStructuredSessionApprovalAndEvents(t *testing.T) {
 	t.Cleanup(eng.Close)
 	var events []QueryEvent
 	outcome := executeToolCall(context.Background(), QueryParams{
-		CanUseTool: eng.wrappedCanUseTool,
+		CanUseTool:   eng.wrappedCanUseTool,
+		ToolRegistry: eng.toolRegistry,
 		ToolExecutor: func(context.Context, string, string) (string, error) {
 			return "ok", nil
 		},
@@ -490,6 +491,31 @@ func TestPermissionSessionGrantCoalescesOnlyMatchingScope(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			toolRegistry := tools.NewRegistry()
+			tools.RegisterDefaults(toolRegistry)
+			if tools.IsMCPToolName(test.toolName) {
+				toolRegistry.Register(tools.ToolImpl{
+					Info: &schema.ToolInfo{
+						Name: test.toolName,
+						ParamsOneOf: schema.NewParamsOneOfByParams(
+							map[string]*schema.ParameterInfo{
+								"query": {
+									Type:     schema.String,
+									Required: true,
+								},
+								"limit": {Type: schema.Number},
+							},
+						),
+					},
+					Capabilities: tools.ToolCapabilities{
+						Declared:   true,
+						Origin:     tools.ToolOriginMCP,
+						ActionKind: tools.ToolActionDynamic,
+						Network:    true,
+						Dynamic:    true,
+					},
+				})
+			}
 			registry := NewPermissionCoordinatorRegistry()
 			approvals := permission.NewApprovalTracker()
 			sourceDecision := make(chan PermissionInteractionResult, 1)
@@ -502,16 +528,22 @@ func TestPermissionSessionGrantCoalescesOnlyMatchingScope(t *testing.T) {
 				SessionID: "source", RootSessionID: "root", CWD: projectRoot,
 				PermissionRegistry: registry, ApprovalTracker: approvals,
 				PermissionPrompt: blockingPermissionPrompt(sourceEntered, sourceDecision),
+				ToolRegistry:     toolRegistry,
 			})
 			matching := NewQueryEngine(QueryEngineConfig{
 				SessionID: "matching", RootSessionID: "root", CWD: projectRoot,
 				PermissionRegistry: registry, ApprovalTracker: approvals,
-				PermissionPrompt: blockingPermissionPrompt(matchingEntered, make(chan PermissionInteractionResult)),
+				PermissionPrompt: blockingPermissionPrompt(
+					matchingEntered,
+					make(chan PermissionInteractionResult),
+				),
+				ToolRegistry: toolRegistry,
 			})
 			near := NewQueryEngine(QueryEngineConfig{
 				SessionID: "near", RootSessionID: "root", CWD: projectRoot,
 				PermissionRegistry: registry, ApprovalTracker: approvals,
 				PermissionPrompt: blockingPermissionPrompt(nearEntered, nearDecision),
+				ToolRegistry:     toolRegistry,
 			})
 			t.Cleanup(source.Close)
 			t.Cleanup(matching.Close)
@@ -551,24 +583,24 @@ func TestPermissionSessionGrantCoalescesOnlyMatchingScope(t *testing.T) {
 	}
 }
 
-func TestPermissionAlwaysGrantCoalescesOnlyPersistedRuleScope(t *testing.T) {
+func TestPermissionAlwaysGrantCoalescesOnlyExactPersistedRuleScope(t *testing.T) {
 	tests := []struct {
 		name     string
 		build    func(t *testing.T, externalRoot string) (string, map[string]any, map[string]any, map[string]any)
 		wantRule string
 	}{
 		{
-			name: "bash command family",
+			name: "exact bash command",
 			build: func(_ *testing.T, _ string) (string, map[string]any, map[string]any, map[string]any) {
 				return "Bash",
 					map[string]any{"command": "npm test"},
-					map[string]any{"command": "npm run lint"},
+					map[string]any{"command": "npm test"},
 					map[string]any{"command": "go test ./..."}
 			},
-			wantRule: `"Bash(npm *)"`,
+			wantRule: `"Bash(npm test)"`,
 		},
 		{
-			name: "write directory",
+			name: "exact write path",
 			build: func(t *testing.T, externalRoot string) (string, map[string]any, map[string]any, map[string]any) {
 				allowedDir := filepath.Join(externalRoot, "allowed")
 				nearDir := filepath.Join(externalRoot, "allowed-sibling")
@@ -580,7 +612,7 @@ func TestPermissionAlwaysGrantCoalescesOnlyPersistedRuleScope(t *testing.T) {
 				}
 				return "Write",
 					map[string]any{"file_path": filepath.Join(allowedDir, "source.go"), "content": "one"},
-					map[string]any{"file_path": filepath.Join(allowedDir, "matching.go"), "content": "two"},
+					map[string]any{"file_path": filepath.Join(allowedDir, "source.go"), "content": "two"},
 					map[string]any{"file_path": filepath.Join(nearDir, "near.go"), "content": "three"}
 			},
 		},
@@ -695,14 +727,16 @@ func TestPermissionAlwaysGrantRespectsCurrentAskAndDenyPrecedence(t *testing.T) 
 			<-sourceEntered
 			<-candidateEntered
 
-			settingsDir := filepath.Join(root, ".claude")
-			if err := os.MkdirAll(settingsDir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			settings := fmt.Sprintf(`{"permissions":{"%s":["Bash(npm run secret)"]}}`, action)
-			if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), []byte(settings), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			candidate.mu.Lock()
+			candidate.permissionRules = permission.NewRulesEngine(
+				[]permission.PermissionRule{{
+					ToolName:     "Bash",
+					InputPattern: "npm run secret",
+					Action:       action,
+					Source:       permission.SourceProject,
+				}},
+			)
+			candidate.mu.Unlock()
 
 			sourceDecision <- PermissionInteractionResult{Decision: PermissionAllowAlways}
 			if result := awaitPermissionCallResult(t, sourceResult); !result.allowed {
@@ -880,7 +914,8 @@ func TestPermissionPendingRequestDoesNotReplayAfterEngineRestart(t *testing.T) {
 
 	go func() {
 		outcomeCh <- executeToolCall(context.Background(), QueryParams{
-			CanUseTool: old.wrappedCanUseTool,
+			CanUseTool:   old.wrappedCanUseTool,
+			ToolRegistry: old.toolRegistry,
 			ToolExecutor: func(context.Context, string, string) (string, error) {
 				executions.Add(1)
 				return "executed", nil
@@ -1093,10 +1128,18 @@ func TestPermissionCoalescingCandidateShutdownWinsDuringScan(t *testing.T) {
 				}
 				return result
 			},
-			func(permissionCoalescingGrant) bool {
+			func(
+				permissionCoalescingGrant,
+			) (PermissionActionDescriptor, bool) {
 				close(evaluationStarted)
 				<-releaseEvaluation
-				return true
+				return PermissionActionDescriptor{
+					RequestedToolName: "Bash",
+					CanonicalToolName: "Bash",
+					Input: map[string]any{
+						"command": "go test ./...",
+					},
+				}, true
 			},
 		)
 	}()
@@ -1182,7 +1225,9 @@ func TestRootAndChildShareSessionApprovalWithoutSharingOtherRoots(t *testing.T) 
 	}
 }
 
-func TestConcurrentProjectAlwaysGrantsPersistWithoutLostUpdate(t *testing.T) {
+func TestConcurrentProjectAlwaysGrantsFailClosedWithoutLostPersistence(
+	t *testing.T,
+) {
 	root := t.TempDir()
 	var ready sync.WaitGroup
 	ready.Add(2)
@@ -1209,33 +1254,78 @@ func TestConcurrentProjectAlwaysGrantsPersistWithoutLostUpdate(t *testing.T) {
 		callID  string
 		command string
 	}
-	results := make(chan bool, 2)
+	type grantResult struct {
+		engine  *QueryEngine
+		command string
+		allowed bool
+		reason  string
+	}
+	results := make(chan grantResult, 2)
 	for _, call := range []grantCall{
 		{engine: first, callID: "always-echo", command: "echo approved"},
 		{engine: second, callID: "always-printf", command: "printf approved"},
 	} {
 		go func(call grantCall) {
 			ctx := withToolUseID(context.Background(), call.callID)
-			allowed, _ := call.engine.wrappedCanUseTool(ctx, "Bash", map[string]any{"command": call.command}, nil)
-			results <- allowed
+			allowed, reason := call.engine.wrappedCanUseTool(
+				ctx,
+				"Bash",
+				map[string]any{"command": call.command},
+				nil,
+			)
+			results <- grantResult{
+				engine:  call.engine,
+				command: call.command,
+				allowed: allowed,
+				reason:  reason,
+			}
 		}(call)
 	}
 	ready.Wait()
 	close(release)
-	firstAllowed := <-results
-	secondAllowed := <-results
-	if !firstAllowed || !secondAllowed {
-		t.Fatal("concurrent always grant was downgraded")
+	firstResult := <-results
+	secondResult := <-results
+	var denied grantResult
+	switch {
+	case firstResult.allowed && !secondResult.allowed:
+		denied = secondResult
+	case secondResult.allowed && !firstResult.allowed:
+		denied = firstResult
+	default:
+		t.Fatalf(
+			"concurrent results = %#v / %#v, want one allowed and one fail-closed",
+			firstResult,
+			secondResult,
+		)
+	}
+	if !strings.Contains(denied.reason, "policy changed") {
+		t.Fatalf("concurrent denial reason = %q", denied.reason)
 	}
 
 	settings, err := os.ReadFile(filepath.Join(root, ".claude", "settings.local.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{`"Bash(echo *)"`, `"Bash(printf *)"`} {
+	for _, rule := range []string{
+		`"Bash(echo approved)"`,
+		`"Bash(printf approved)"`,
+	} {
 		if !strings.Contains(string(settings), rule) {
 			t.Fatalf("persisted settings missing %s: %s", rule, settings)
 		}
+	}
+	denied.engine.reloadPermissionRules()
+	if allowed, reason := denied.engine.wrappedCanUseTool(
+		withToolUseID(context.Background(), "retry-"+denied.command),
+		"Bash",
+		map[string]any{"command": denied.command},
+		nil,
+	); !allowed || reason != "" {
+		t.Fatalf(
+			"persisted exact grant did not authorize retry: (%v, %q)",
+			allowed,
+			reason,
+		)
 	}
 }
 

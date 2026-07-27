@@ -164,7 +164,10 @@ func TestQueryEngineSDKCompatPermissionToolNameForAgent(t *testing.T) {
 		},
 	})
 
-	allowed, reason := eng.wrappedCanUseTool(context.Background(), "Agent", map[string]any{"prompt": "do work"}, nil)
+	allowed, reason := eng.wrappedCanUseTool(context.Background(), "Agent", map[string]any{
+		"description": "bounded work",
+		"prompt":      "do work",
+	}, nil)
 	if allowed || reason != "blocked" {
 		t.Fatalf("expected wrapped canUseTool to deny, got allowed=%v reason=%q", allowed, reason)
 	}
@@ -188,8 +191,8 @@ func TestQueryEngineDenialTrackingCountersAccumulate(t *testing.T) {
 	autoCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}
 
 	// Record multiple denials
-	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{}, autoCtx)
-	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{}, autoCtx)
+	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, autoCtx)
+	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, autoCtx)
 
 	consecutive, total := eng.GetDenialTrackingState()
 	if consecutive != 2 {
@@ -214,11 +217,11 @@ func TestQueryEngineDenialTrackingSuccessResetsConsecutive(t *testing.T) {
 
 	autoCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}
 
-	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{}, autoCtx)
-	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{}, autoCtx)
+	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, autoCtx)
+	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, autoCtx)
 
 	allowNext = true
-	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{}, autoCtx)
+	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, autoCtx)
 
 	consecutive, total := eng.GetDenialTrackingState()
 	if consecutive != 0 {
@@ -240,14 +243,14 @@ func TestQueryEngineShouldFallbackToPromptingAfterConsecutiveDenials(t *testing.
 	autoCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}
 
 	// 2 denials - below threshold
-	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{}, autoCtx)
-	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{}, autoCtx)
+	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, autoCtx)
+	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, autoCtx)
 	if eng.ShouldFallbackToPrompting() {
 		t.Fatal("should not fallback with only 2 consecutive denials")
 	}
 
 	// 3rd denial - at threshold
-	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{}, autoCtx)
+	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, autoCtx)
 	if !eng.ShouldFallbackToPrompting() {
 		t.Fatal("should fallback after 3 consecutive denials")
 	}
@@ -286,8 +289,8 @@ func TestQueryEngineDefaultModeDoesNotTrackDenials(t *testing.T) {
 	})
 
 	defaultCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeDefault}}
-	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{}, defaultCtx)
-	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{}, defaultCtx)
+	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, defaultCtx)
+	eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, defaultCtx)
 
 	// Denials are still recorded in the denial list (for SDK consumers)
 	if len(eng.GetPermissionDenials()) != 2 {
@@ -390,7 +393,7 @@ func TestQueryEngineToolContextModeOverridesEngineConfig(t *testing.T) {
 
 	// But toolCtx says bypass — toolCtx should win
 	bypassCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeBypassPermissions}}
-	allowed, _ := eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{}, bypassCtx)
+	allowed, _ := eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, bypassCtx)
 
 	if !allowed {
 		t.Fatal("expected toolCtx bypass mode to override engine default mode")
@@ -409,7 +412,7 @@ func TestQueryEngineDontAskModeDeniesButDoesNotTrack(t *testing.T) {
 	})
 
 	dontAskCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeDontAsk}}
-	allowed, reason := eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{}, dontAskCtx)
+	allowed, reason := eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, dontAskCtx)
 
 	if allowed {
 		t.Fatal("expected dontAsk mode to respect denial from inner check")
@@ -531,7 +534,10 @@ func TestQueryEngineAcceptEditsModeAllowsWriteInCWD(t *testing.T) {
 
 	acceptEditsCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAcceptEdits}}
 	allowed, _ := eng.wrappedCanUseTool(context.Background(), "Write",
-		map[string]any{"file_path": "/home/user/project/new_file.go"}, acceptEditsCtx)
+		map[string]any{
+			"file_path": "/home/user/project/new_file.go",
+			"content":   "package project",
+		}, acceptEditsCtx)
 
 	if !allowed {
 		t.Fatal("expected acceptEdits to auto-allow Write in cwd")
@@ -568,7 +574,7 @@ func TestQueryEngineAcceptEditsModeDenieWriteOutsideCWD(t *testing.T) {
 
 	acceptEditsCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAcceptEdits}}
 	allowed, reason := eng.wrappedCanUseTool(context.Background(), "Write",
-		map[string]any{"file_path": "/etc/passwd"}, acceptEditsCtx)
+		map[string]any{"file_path": "/etc/passwd", "content": "blocked"}, acceptEditsCtx)
 
 	if allowed {
 		t.Fatal("expected acceptEdits to deny Write outside cwd")
@@ -630,7 +636,10 @@ func TestQueryEngineAcceptEditsModeDoesNotAffectOtherTools(t *testing.T) {
 
 	acceptEditsCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAcceptEdits}}
 	allowed, reason := eng.wrappedCanUseTool(context.Background(), "Agent",
-		map[string]any{"query": "do something"}, acceptEditsCtx)
+		map[string]any{
+			"description": "bounded work",
+			"prompt":      "do something",
+		}, acceptEditsCtx)
 
 	if allowed {
 		t.Fatal("expected acceptEdits to not auto-allow Agent tool")
@@ -652,7 +661,10 @@ func TestQueryEngineAutoModeAcceptEditsFastPathAllowsWriteInCWD(t *testing.T) {
 
 	autoCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}
 	allowed, _ := eng.wrappedCanUseTool(context.Background(), "Write",
-		map[string]any{"file_path": "/home/user/project/src/main.go"}, autoCtx)
+		map[string]any{
+			"file_path": "/home/user/project/src/main.go",
+			"content":   "package main",
+		}, autoCtx)
 
 	if !allowed {
 		t.Fatal("expected auto mode fast-path to auto-allow Write in cwd")
@@ -684,35 +696,38 @@ func TestQueryEngineAutoModeBashSkipsAcceptEditsFastPath(t *testing.T) {
 	}
 }
 
-func TestQueryEngineAutoModeFastPathDoesNotApplyToAgent(t *testing.T) {
-	classifierCalled := false
+func TestQueryEngineAutoModeAgentRequiresHuman(t *testing.T) {
+	humanCalled := false
 	eng := NewQueryEngine(QueryEngineConfig{
 		CWD: "/home/user/project",
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
-			classifierCalled = true
-			return true, "" // classifier would allow
+			humanCalled = true
+			return true, ""
 		},
 	})
 
 	autoCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}
 	allowed, _ := eng.wrappedCanUseTool(context.Background(), "Agent",
-		map[string]any{"query": "do something"}, autoCtx)
+		map[string]any{
+			"description": "bounded work",
+			"prompt":      "do something",
+		}, autoCtx)
 
 	if !allowed {
-		t.Fatal("expected Agent to be allowed by classifier")
+		t.Fatal("expected Agent to accept an explicit human decision")
 	}
-	if !classifierCalled {
-		t.Fatal("expected fast-path to NOT skip classifier for Agent tool")
+	if !humanCalled {
+		t.Fatal("expected Agent to require the human callback")
 	}
 }
 
-func TestQueryEngineAutoModeFallsThroughWhenFastPathFails(t *testing.T) {
-	classifierCalled := false
+func TestQueryEngineAutoModeIncompleteShellRequiresHuman(t *testing.T) {
+	humanCalled := false
 	eng := NewQueryEngine(QueryEngineConfig{
 		CWD: "/home/user/project",
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
-			classifierCalled = true
-			return false, "classifier denied curl"
+			humanCalled = true
+			return false, "human denied curl"
 		},
 	})
 
@@ -723,20 +738,38 @@ func TestQueryEngineAutoModeFallsThroughWhenFastPathFails(t *testing.T) {
 	if allowed {
 		t.Fatal("expected curl to be denied")
 	}
-	if !classifierCalled {
-		t.Fatal("expected fast-path to fall through to classifier for non-filesystem command")
+	if !humanCalled {
+		t.Fatal("expected incomplete shell action to require the human callback")
 	}
-	if reason != "classifier denied curl" {
-		t.Fatalf("expected classifier reason, got %q", reason)
+	if reason != "human denied curl" {
+		t.Fatalf("expected human reason, got %q", reason)
 	}
 }
 
-func TestQueryEngineAutoModeSafeAllowlistSkipsClassifier(t *testing.T) {
-	safeTools := []string{"Read", "Grep", "Glob", "TaskCreate", "TaskGet", "TaskUpdate", "TaskList", "TaskStop", "TaskOutput"}
-	for _, toolName := range safeTools {
+func TestQueryEngineAutoModeTypedLocalFastPathsSkipClassifier(t *testing.T) {
+	root := t.TempDir()
+	cases := []struct {
+		toolName string
+		input    map[string]any
+	}{
+		{toolName: "TodoWrite", input: map[string]any{"todos": []any{}}},
+		{toolName: "Read", input: map[string]any{"file_path": filepath.Join(root, "README.md")}},
+		{toolName: "Grep", input: map[string]any{"pattern": "needle", "path": root}},
+		{toolName: "Glob", input: map[string]any{"pattern": "**/*.go", "path": root}},
+		{toolName: "Write", input: map[string]any{
+			"file_path": filepath.Join(root, "new.go"),
+			"content":   "package project",
+		}},
+		{toolName: "Edit", input: map[string]any{
+			"file_path":  filepath.Join(root, "existing.go"),
+			"old_string": "old",
+			"new_string": "new",
+		}},
+	}
+	for _, test := range cases {
 		classifierCalled := false
 		eng := NewQueryEngine(QueryEngineConfig{
-			CWD: "/home/user/project",
+			CWD: root,
 			CanUseTool: func(ctx context.Context, tn string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 				classifierCalled = true
 				return false, "classifier denied"
@@ -744,14 +777,18 @@ func TestQueryEngineAutoModeSafeAllowlistSkipsClassifier(t *testing.T) {
 		})
 
 		autoCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}
-		allowed, _ := eng.wrappedCanUseTool(context.Background(), toolName,
-			map[string]any{}, autoCtx)
+		allowed, _ := eng.wrappedCanUseTool(
+			context.Background(),
+			test.toolName,
+			test.input,
+			autoCtx,
+		)
 
 		if !allowed {
-			t.Fatalf("expected safe tool %q to be auto-allowed in auto mode", toolName)
+			t.Fatalf("expected typed local action %q to be auto-allowed in auto mode", test.toolName)
 		}
 		if classifierCalled {
-			t.Fatalf("expected safe tool %q to skip classifier", toolName)
+			t.Fatalf("expected typed local action %q to skip classifier", test.toolName)
 		}
 	}
 }
@@ -796,17 +833,18 @@ func TestQueryEngineEmitsClassifierStatusOnlyWhenAutoModeClassifierReports(t *te
 	var statuses []ClassifierStatusEvent
 	outcome := executeToolCall(context.Background(), QueryParams{
 		CanUseTool:   eng.wrappedCanUseTool,
+		ToolRegistry: eng.toolRegistry,
 		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) { return "ok", nil },
 	}, nil, &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}, &schema.ToolCall{
 		ID:   "call_classifier_1",
 		Type: "function",
 		Function: schema.FunctionCall{
-			Name:      "Bash",
-			Arguments: `{"command":"curl https://example.com"}`,
+			Name:      "TaskCreate",
+			Arguments: `{"subject":"check","description":"check state"}`,
 		},
 	}, func(evt QueryEvent) {
 		if evt.Type == EventClassifierStatus && evt.ClassifierStatus != nil {
-			if evt.ClassifierStatus.ToolUseID != "call_classifier_1" || evt.ClassifierStatus.ToolName != "Bash" {
+			if evt.ClassifierStatus.ToolUseID != "call_classifier_1" || evt.ClassifierStatus.ToolName != "TaskCreate" {
 				t.Fatalf("unexpected classifier status identity: %#v", evt.ClassifierStatus)
 				return
 			}
@@ -850,6 +888,7 @@ func TestQueryEngineDoesNotEmitClassifierStatusForGenericAutoModeCallback(t *tes
 	var classifierEvents int
 	outcome := executeToolCall(context.Background(), QueryParams{
 		CanUseTool:   eng.wrappedCanUseTool,
+		ToolRegistry: eng.toolRegistry,
 		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) { return "ok", nil },
 	}, nil, &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}, &schema.ToolCall{
 		ID:   "call_generic_permission_1",
@@ -885,6 +924,7 @@ func TestQueryEngineDoesNotEmitClassifierStatusForAutoModeFastPaths(t *testing.T
 	var classifierEvents int
 	outcome := executeToolCall(context.Background(), QueryParams{
 		CanUseTool:   eng.wrappedCanUseTool,
+		ToolRegistry: eng.toolRegistry,
 		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) { return "ok", nil },
 	}, nil, &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}, &schema.ToolCall{
 		ID:   "call_fast_path_1",
@@ -908,37 +948,35 @@ func TestQueryEngineDoesNotEmitClassifierStatusForAutoModeFastPaths(t *testing.T
 	}
 }
 
-func TestQueryEngineAutoModeFallbackToPromptingContextSignal(t *testing.T) {
-	var receivedFallbackSignal bool
+func TestQueryEngineAutoModeHumanRequiredActionDoesNotMasqueradeAsClassifierFallback(t *testing.T) {
+	var sawFallbackSignal bool
+	var calls int
 	eng := NewQueryEngine(QueryEngineConfig{
 		PermissionMode: permission.ModeAuto,
 		CWD:            "/home/user/project",
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			if permission.IsFallbackPrompting(ctx) {
-				receivedFallbackSignal = true
-				return true, "" // simulate user approving after prompt
+				sawFallbackSignal = true
 			}
-			return false, "classifier denied"
+			calls++
+			return false, "human denied"
 		},
 	})
 
 	autoCtx := &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}}
 
-	// First 3 denials — no fallback signal yet
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 4; i++ {
 		eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, autoCtx)
 	}
-	if receivedFallbackSignal {
-		t.Fatal("should not have received fallback signal before threshold")
+	if calls != 4 {
+		t.Fatalf("human callback calls = %d, want 4", calls)
 	}
-
-	// 4th call — threshold exceeded, should signal fallback
-	allowed, _ := eng.wrappedCanUseTool(context.Background(), "Bash", map[string]any{"command": "dangerous"}, autoCtx)
-	if !receivedFallbackSignal {
-		t.Fatal("expected fallback-to-prompting context signal after 3 consecutive denials")
+	if sawFallbackSignal {
+		t.Fatal("human-required shell action was mislabeled as classifier fallback")
 	}
-	if !allowed {
-		t.Fatal("expected user approval via fallback prompting path")
+	consecutive, total := eng.GetDenialTrackingState()
+	if consecutive != 4 || total != 4 {
+		t.Fatalf("denial accounting = %d/%d, want 4/4", consecutive, total)
 	}
 }
 

@@ -110,6 +110,7 @@ type QueryEngine struct {
 	asyncHookClosed              bool
 	asyncHookSubscribed          bool
 	administrationOnly           bool
+	supportedInvocationPolicy    bool
 	closeOnce                    sync.Once
 }
 
@@ -197,6 +198,18 @@ func newQueryEngineWithOptions(
 	config QueryEngineConfig,
 	construction queryEngineConstructionOptions,
 ) *QueryEngine {
+	supportedInvocationPolicy := config.CommandEntrypoint != "" ||
+		strings.TrimSpace(config.AgentID) != ""
+	policyInstalled := invocationPolicyBoundaryFor(
+		config.CanUseTool,
+		config.PermissionPrompt,
+	) == invocationPolicyInstalled ||
+		config.PermissionMode == permission.ModeAuto &&
+			supportedInvocationPolicy
+	if config.ToolRegistry == nil && policyInstalled {
+		config.ToolRegistry = tools.NewRegistry()
+		tools.RegisterDefaults(config.ToolRegistry)
+	}
 	clock := config.Clock
 	if clock == nil {
 		clock = time.Now
@@ -330,9 +343,10 @@ func newQueryEngineWithOptions(
 				"session project Graph query kernel selection is not initialized",
 			),
 		},
-		asyncHookEvents:    make(chan QueryEvent, 64),
-		asyncHookDone:      make(chan struct{}),
-		administrationOnly: construction.administration,
+		asyncHookEvents:           make(chan QueryEvent, 64),
+		asyncHookDone:             make(chan struct{}),
+		administrationOnly:        construction.administration,
+		supportedInvocationPolicy: supportedInvocationPolicy,
 	}
 	eng.sessionService = &SessionService{engine: eng}
 	eng.worktreeLifecycle = eng.newWorktreeLifecycleService(
@@ -492,7 +506,7 @@ func newQueryEngineWithOptions(
 				Tools:     def.Tools,
 			})
 		}
-		tools.SetAgentTypeDescriptions(agentTypes)
+		tools.SetAgentTypeDescriptionsForRegistry(eng.toolRegistry, agentTypes)
 	}
 
 	// Start background services (session memory, auto-dream).
@@ -1466,9 +1480,39 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	if e.toolRegistry == nil {
 		return "tool registry not configured", nil
 	}
-	impl, ok := e.toolRegistry.Get(toolName)
-	if !ok {
-		return "tool not found: " + toolName, nil
+	var impl tools.ToolImpl
+	binding, hasBinding := permissionDispatchActionFromContext(ctx)
+	if hasBinding {
+		input, err := parseToolInput(jsonInput)
+		if err != nil {
+			return "", fmt.Errorf(
+				"permission dispatch input for %s is invalid: %w",
+				toolName,
+				err,
+			)
+		}
+		currentAction, err := e.buildPermissionActionDescriptor(
+			toolName,
+			input,
+			binding.toolCtx,
+		)
+		if err != nil ||
+			!samePermissionActionBinding(binding.action, currentAction) ||
+			binding.action.CanonicalInput != currentAction.CanonicalInput {
+			if err != nil {
+				return "", fmt.Errorf(
+					"permission action changed before dispatch: %w",
+					err,
+				)
+			}
+			return "", fmt.Errorf("permission action or policy changed before dispatch")
+		}
+	} else {
+		var ok bool
+		impl, ok = e.toolRegistry.Get(toolName)
+		if !ok {
+			return "tool not found: " + toolName, nil
+		}
 	}
 	// Inject per-engine singletons into tool execution context.
 	ctx = tools.WithSessionID(ctx, e.config.SessionID)
@@ -1493,6 +1537,21 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 		ctx = tools.WithWebFetchModel(ctx, e.webFetchModel)
 	}
 	ctx = tools.WithMediaSupport(ctx, modelcaps.GetCapabilities(e.config.Model).SupportsImages)
+	if hasBinding {
+		lease, err := e.toolRegistry.AcquireExecution(
+			toolName,
+			binding.action.CanonicalToolName,
+			binding.action.CapabilityGeneration,
+		)
+		if err != nil {
+			return "", fmt.Errorf(
+				"permission action changed before dispatch: %w",
+				err,
+			)
+		}
+		defer lease.Cancel()
+		return lease.Execute(ctx, jsonInput)
+	}
 	// Prefer context-aware execution when available (supports progress streaming).
 	if impl.ExecuteCtx != nil {
 		return impl.ExecuteCtx(ctx, jsonInput)
@@ -1951,13 +2010,21 @@ func toolSelectionDenyRules(registry *tools.Registry, selection *tools.ToolSelec
 }
 
 func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
-	if invocationPolicyBoundaryFor(inner, e.config.PermissionPrompt) == invocationPolicyNoPolicyInstalled {
+	if invocationPolicyBoundaryFor(inner, e.config.PermissionPrompt) == invocationPolicyNoPolicyInstalled &&
+		!e.supportedAutoInvocationPolicyRequired() {
 		return nil
 	}
 	return func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 		outcome := e.evaluateInvocationPolicy(ctx, inner, toolName, input, toolCtx)
 		return outcome.Allowed, outcome.Reason
 	}
+}
+
+func (e *QueryEngine) supportedAutoInvocationPolicyRequired() bool {
+	if e == nil || e.config.PermissionMode != permission.ModeAuto {
+		return false
+	}
+	return e.supportedInvocationPolicy
 }
 
 // evaluateInvocationPolicy is the QueryEngine-owned decision seam. It keeps
@@ -1971,16 +2038,22 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 	input map[string]any,
 	toolCtx *ToolUseContext,
 ) invocationPolicyOutcome {
-	if !e.toolAllowedBySelection(toolName) {
+	actionDescriptor, actionErr := e.buildPermissionActionDescriptor(
+		toolName,
+		input,
+		toolCtx,
+	)
+	if actionErr != nil {
+		return denyInvocationPolicy(actionErr.Error())
+	}
+	setSettledPermissionAction(ctx, &actionDescriptor)
+	if !actionDescriptor.Selected {
 		return denyInvocationPolicy("tool excluded by --tools selection")
 	}
-	mode := e.activePermissionMode(toolCtx)
-	planActive := mode == permission.ModePlan ||
-		toolContextPlanActive(toolCtx)
-	canonicalToolName := canonicalPlanToolName(
-		e.toolRegistry,
-		toolName,
-	)
+	input = actionDescriptor.Input
+	mode := actionDescriptor.Mode
+	planActive := actionDescriptor.PlanActive
+	canonicalToolName := actionDescriptor.CanonicalToolName
 	planDecision := evaluatePlanToolPolicy(planToolPolicyRequest{
 		Active:    planActive,
 		ToolName:  canonicalToolName,
@@ -2002,6 +2075,7 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 			toolName,
 			input,
 			toolCtx,
+			&actionDescriptor,
 		)
 		return requireHumanInvocationPolicy(allowed, reason)
 	}
@@ -2010,38 +2084,42 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 	// An admitted exact Plan-file capability then bypasses only ordinary
 	// allow/ask, modes, grants, prompting, and classifier behavior.
 	rules := e.permissionRulesSnapshot()
-	action, matched := evaluatePermissionRules(
+	ruleDecision := evaluatePermissionRuleDecision(
 		rules,
 		e.config.PermissionProjectRoot,
 		toolName,
+		canonicalToolName,
 		input,
 	)
-	if matched && action == permission.ActionDeny {
+	if ruleDecision.Matched && ruleDecision.Action == permission.ActionDeny {
 		return denyInvocationPolicy("permission rule denied tool use")
-	}
-	if planDecision.hasExactFileCapability() &&
-		canonicalToolName != toolName {
-		canonicalAction, canonicalMatched := evaluatePermissionRules(
-			rules,
-			e.config.PermissionProjectRoot,
-			canonicalToolName,
-			input,
-		)
-		if canonicalMatched &&
-			canonicalAction == permission.ActionDeny {
-			return denyInvocationPolicy("permission rule denied tool use")
-		}
 	}
 	if planDecision.hasExactFileCapability() {
 		return allowInvocationPolicy()
 	}
-	if matched {
-		switch action {
-		case permission.ActionAllow:
+	if ruleDecision.Matched &&
+		ruleDecision.Action == permission.ActionAsk {
+		allowed, reason := e.promptForTool(
+			ctx,
+			inner,
+			toolName,
+			input,
+			toolCtx,
+			&actionDescriptor,
+		)
+		return e.recordPromptPolicyOutcome(
+			ctx,
+			actionDescriptor,
+			allowed,
+			reason,
+			false,
+		)
+	}
+	if ruleDecision.Matched &&
+		ruleDecision.Action == permission.ActionAllow {
+		if mode != permission.ModeAuto ||
+			autoRuleAuthorizes(ruleDecision) {
 			return allowInvocationPolicy()
-		case permission.ActionAsk:
-			allowed, reason := e.promptForTool(ctx, inner, toolName, input, toolCtx)
-			return requireHumanInvocationPolicy(allowed, reason)
 		}
 	}
 
@@ -2050,7 +2128,7 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 	if mode.ShouldAutoAllow() {
 		return allowInvocationPolicy()
 	}
-	if e.isDefaultPermissionAllowedTool(canonicalToolName) {
+	if actionDescriptor.ProcessLocalDefaultSafe {
 		return allowInvocationPolicy()
 	}
 
@@ -2062,12 +2140,14 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 		return denyInvocationPolicy("permission denied (dont-ask mode: no interactive prompting)")
 	}
 
-	command, scopedPath, fingerprint := permissionInvocation(e.config.PermissionProjectRoot, toolName, input)
-	if e.approvalTracker.IsApprovedInvocationForRootSession(
-		toolName, command, scopedPath, fingerprint, e.permissionRootSessionID,
-	) {
+	if e.approvalAuthorizesAction(actionDescriptor) {
 		return allowInvocationPolicy()
 	}
+	_, scopedPath, _ := permissionInvocation(
+		e.config.PermissionProjectRoot,
+		canonicalToolName,
+		input,
+	)
 	if isMemoryReadTool(toolName) && e.memoryPathAllowed(scopedPath) {
 		return allowInvocationPolicy()
 	}
@@ -2075,18 +2155,18 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 	// The reference grants local filesystem reads and searches inside the
 	// working directory in normal modes. Outside paths still require a prompt.
 	workingDirs := e.GetWorkingDirectories()
-	if isAllowedWorkingDirectoryRead(workingDirs, toolName, input) {
+	if isAllowedWorkingDirectoryRead(workingDirs, canonicalToolName, input) {
 		return allowInvocationPolicy()
 	}
 
-	if mode != permission.ModePlan && isMemoryWriteTool(toolName) && e.memoryPathAllowed(scopedPath) {
+	if mode != permission.ModePlan && isMemoryWriteTool(canonicalToolName) && e.memoryPathAllowed(scopedPath) {
 		return allowInvocationPolicy()
 	}
 
 	// In acceptEdits mode, auto-allow contained file writes and edits.
 	// Mirrors filesystem.ts:1360-1375.
 	if mode == permission.ModeAcceptEdits {
-		if permission.AcceptEditsCheck(toolName, input, e.config.CWD, workingDirs[1:]...) {
+		if permission.AcceptEditsCheck(canonicalToolName, input, e.config.CWD, workingDirs[1:]...) {
 			return allowInvocationPolicy()
 		}
 	}
@@ -2096,17 +2176,33 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 	// Excludes Agent tool (its checkPermissions returns allow in acceptEdits,
 	// which would silently bypass the classifier).
 	// Mirrors permissions.ts:593-655.
-	if mode == permission.ModeAuto && toolName != "Agent" {
-		if permission.AcceptEditsCheck(toolName, input, e.config.CWD, workingDirs[1:]...) {
+	if mode == permission.ModeAuto {
+		if permission.AcceptEditsCheck(canonicalToolName, input, e.config.CWD, workingDirs[1:]...) {
 			return allowInvocationPolicy()
 		}
 	}
 
-	// In auto mode, safe-allowlisted tools (read-only, metadata-only)
-	// skip the classifier entirely.
-	// Mirrors classifierDecision.ts:56-94 and permissions.ts:658-686.
-	if mode == permission.ModeAuto && permission.IsAutoModeAllowlistedTool(toolName) {
-		return allowInvocationPolicy()
+	if mode == permission.ModeAuto {
+		if requiresHuman, reason := actionDescriptor.requiresHumanCapabilityInAuto(); requiresHuman {
+			allowed, promptReason := e.promptForTool(
+				ctx,
+				inner,
+				toolName,
+				input,
+				toolCtx,
+				&actionDescriptor,
+			)
+			if strings.TrimSpace(promptReason) == "" {
+				promptReason = reason
+			}
+			return e.recordPromptPolicyOutcome(
+				ctx,
+				actionDescriptor,
+				allowed,
+				promptReason,
+				false,
+			)
+		}
 	}
 
 	reviewFallback := false
@@ -2118,7 +2214,7 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 		ReportClassifierStatusChecking(ctx, toolName)
 		decision, classifyErr := permission.ClassifyToolUse(ctx, &permission.ClassifierConfig{
 			ChatModel: e.config.ChatModel,
-		}, toolName, input, e.GetMessages())
+		}, canonicalToolName, input, e.GetMessages())
 		if classifyErr != nil || decision == permission.ClassifierAsk {
 			ReportClassifierStatusCleared(ctx, toolName)
 		} else {
@@ -2165,7 +2261,30 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 		}
 	}
 
-	allowed, reason := e.promptForTool(callCtx, inner, toolName, input, toolCtx)
+	allowed, reason := e.promptForTool(
+		callCtx,
+		inner,
+		toolName,
+		input,
+		toolCtx,
+		&actionDescriptor,
+	)
+	return e.recordPromptPolicyOutcome(
+		ctx,
+		actionDescriptor,
+		allowed,
+		reason,
+		reviewFallback,
+	)
+}
+
+func (e *QueryEngine) recordPromptPolicyOutcome(
+	ctx context.Context,
+	action PermissionActionDescriptor,
+	allowed bool,
+	reason string,
+	reviewFallback bool,
+) invocationPolicyOutcome {
 	if probe := projectGraphHITLProbeFromContext(ctx); probe != nil &&
 		probe.captured != nil {
 		if reviewFallback {
@@ -2173,19 +2292,23 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 		}
 		return requireHumanInvocationPolicy(allowed, reason)
 	}
+	input := action.Input
+	if updated := updatedInputFromContext(ctx); updated != nil {
+		input = updated
+	}
 	e.mu.Lock()
 	if !allowed {
 		e.permissionDenials = append(e.permissionDenials, permission.Denial{
-			ToolName:  sdkCompatToolName(toolName),
+			ToolName:  sdkCompatToolName(action.RequestedToolName),
 			ToolUseID: currentToolUseID(ctx),
 			Input:     cloneInputMap(input),
 		})
 		// Only track denials for auto mode (fallback-to-prompting threshold).
 		// Mirrors permissions.ts:879-901.
-		if mode.IsDenialTrackingEnabled() {
+		if action.Mode.IsDenialTrackingEnabled() {
 			e.denialTracking.RecordDenial()
 		}
-	} else if mode.IsDenialTrackingEnabled() {
+	} else if action.Mode.IsDenialTrackingEnabled() {
 		e.denialTracking.RecordSuccess()
 	}
 	e.mu.Unlock()
@@ -2193,14 +2316,6 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 		return reviewInvocationPolicy(allowed, reason)
 	}
 	return requireHumanInvocationPolicy(allowed, reason)
-}
-
-func (e *QueryEngine) isDefaultPermissionAllowedTool(toolName string) bool {
-	if e.toolRegistry == nil {
-		return false
-	}
-	impl, ok := e.toolRegistry.Get(toolName)
-	return ok && impl.DefaultPermissionAllowed
 }
 
 func (e *QueryEngine) memoryPathAllowed(path string) bool {
@@ -2230,27 +2345,45 @@ func isMemoryWriteTool(toolName string) bool {
 	}
 }
 
-func (e *QueryEngine) toolAllowedBySelection(toolName string) bool {
+func (e *QueryEngine) toolAllowedBySelectionNames(
+	requestedToolName string,
+	canonicalToolName string,
+	origin tools.ToolOrigin,
+) bool {
 	selection := e.config.ToolSelection
-	if selection == nil || tools.IsMCPToolName(toolName) {
+	if selection == nil ||
+		origin == tools.ToolOriginMCP ||
+		tools.IsMCPToolName(requestedToolName) ||
+		tools.IsMCPToolName(canonicalToolName) {
 		return true
 	}
 	if e.toolRegistry == nil && selection.Preset != "" {
 		return true
 	}
 	for _, selected := range tools.ResolveToolSelection(e.toolRegistry, *selection) {
-		if selected == toolName {
+		if selected == requestedToolName || selected == canonicalToolName {
 			return true
 		}
 	}
 	return false
 }
 
-func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
-	isPlanApproval := canonicalPlanToolName(
-		e.toolRegistry,
-		toolName,
-	) == "ExitPlanMode"
+func (e *QueryEngine) promptForTool(
+	ctx context.Context,
+	inner CanUseToolFn,
+	toolName string,
+	input map[string]any,
+	toolCtx *ToolUseContext,
+	initialAction *PermissionActionDescriptor,
+) (bool, string) {
+	if initialAction == nil {
+		action, err := e.buildPermissionActionDescriptor(toolName, input, toolCtx)
+		if err != nil {
+			return false, err.Error()
+		}
+		initialAction = &action
+	}
+	isPlanApproval := initialAction.CanonicalToolName == "ExitPlanMode"
 	graphHITL := projectGraphHITLProbeFromContext(ctx) != nil ||
 		projectGraphHITLExecutionFromContext(ctx) != nil
 	if graphHITL &&
@@ -2262,7 +2395,14 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 		// policy layer behind a persisted Graph decision, so Graph calls it live
 		// rather than converting or bypassing its result. ExitPlanMode is
 		// excluded because its revision-bound decision must stay structured.
-		return inner(ctx, toolName, input, toolCtx)
+		return e.invokeLegacyPermissionCallback(
+			ctx,
+			inner,
+			toolName,
+			input,
+			toolCtx,
+			*initialAction,
+		)
 	}
 	if e.config.PermissionPrompt == nil && !graphHITL {
 		if isPlanApproval {
@@ -2271,7 +2411,14 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 		if inner == nil {
 			return false, "interactive permission prompting not available"
 		}
-		return inner(ctx, toolName, input, toolCtx)
+		return e.invokeLegacyPermissionCallback(
+			ctx,
+			inner,
+			toolName,
+			input,
+			toolCtx,
+			*initialAction,
+		)
 	}
 	emit := permissionPromptEmitter(ctx)
 	requestID := currentToolUseID(ctx)
@@ -2310,7 +2457,7 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 			agentID = toolCtx.AgentID
 		}
 	}
-	grantEvaluator := e.permissionGrantEvaluator(toolName, input, toolCtx)
+	grantEvaluator := e.permissionGrantEvaluator(*initialAction, toolCtx)
 	if planApproval != nil {
 		// Plan approval is never a coalescing candidate. A grant committed by
 		// another ordinary permission request cannot answer this exact revision.
@@ -2329,6 +2476,7 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 		AgentID:         agentID,
 		ToolContext:     toolCtx,
 		PlanApproval:    planApproval,
+		action:          initialAction,
 	}
 	if graphHITL {
 		return e.resolveProjectGraphHITLPermission(ctx, request, emit)
@@ -2347,12 +2495,33 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 					emit,
 				)
 			}
-			return e.commitPermissionInteraction(toolName, input, winner)
+			return e.settlePermissionInteraction(
+				*initialAction,
+				toolCtx,
+				winner,
+			)
 		},
 		grantEvaluator,
 	)
 	if planApproval != nil {
 		result = e.ensurePlanApprovalSettled(planApproval, result, emit)
+		if result.Allowed() {
+			dispatchAction, actionErr := e.buildPermissionActionDescriptor(
+				initialAction.RequestedToolName,
+				initialAction.Input,
+				toolCtx,
+			)
+			if actionErr != nil {
+				result = PermissionInteractionResult{
+					Decision: PermissionDeny,
+					Message: "Plan permission dispatch action rebuild failed: " +
+						actionErr.Error(),
+				}
+			} else {
+				result.UpdatedInput = dispatchAction.Input
+				result.settledAction = &dispatchAction
+			}
+		}
 		if result.PlanApproval != nil {
 			SetPlanApprovalDecision(ctx, result.PlanApproval)
 		}
@@ -2360,70 +2529,355 @@ func (e *QueryEngine) promptForTool(ctx context.Context, inner CanUseToolFn, too
 	if result.UpdatedInput != nil {
 		SetUpdatedInput(ctx, result.UpdatedInput)
 	}
+	if result.settledAction != nil {
+		setSettledPermissionAction(ctx, result.settledAction)
+	}
 	return result.Allowed(), result.Message
 }
 
-func (e *QueryEngine) commitPermissionInteraction(toolName string, input map[string]any, result PermissionInteractionResult) PermissionInteractionResult {
+func (e *QueryEngine) invokeLegacyPermissionCallback(
+	ctx context.Context,
+	inner CanUseToolFn,
+	toolName string,
+	input map[string]any,
+	toolCtx *ToolUseContext,
+	initialAction PermissionActionDescriptor,
+) (bool, string) {
+	if inner == nil {
+		return false, "interactive permission prompting not available"
+	}
+	var updatedInput map[string]any
+	callbackCtx := withUpdatedInputPtr(ctx, &updatedInput)
+	allowed, reason := inner(callbackCtx, toolName, cloneInputMap(input), toolCtx)
+	result := PermissionInteractionResult{
+		Decision: PermissionDeny,
+		Message:  reason,
+	}
+	if allowed {
+		result.Decision = PermissionAllowOnce
+		result.UpdatedInput = updatedInput
+	}
+	result = e.settlePermissionInteraction(initialAction, toolCtx, result)
+	if result.UpdatedInput != nil {
+		SetUpdatedInput(ctx, result.UpdatedInput)
+	}
+	if result.settledAction != nil {
+		setSettledPermissionAction(ctx, result.settledAction)
+	}
+	return result.Allowed(), result.Message
+}
+
+func (e *QueryEngine) settlePermissionInteraction(
+	initialAction PermissionActionDescriptor,
+	toolCtx *ToolUseContext,
+	result PermissionInteractionResult,
+) PermissionInteractionResult {
+	result = normalizePermissionInteractionResult(result)
+	if !result.Allowed() {
+		return result
+	}
+	finalInput := initialAction.Input
+	if result.UpdatedInput != nil {
+		finalInput = result.UpdatedInput
+	}
+	finalAction, err := e.buildPermissionActionDescriptor(
+		initialAction.RequestedToolName,
+		finalInput,
+		toolCtx,
+	)
+	if err != nil {
+		return PermissionInteractionResult{
+			Decision:     PermissionDeny,
+			Message:      "permission final action rebuild failed: " + err.Error(),
+			UpdatedInput: cloneInputMap(finalInput),
+		}
+	}
+	bindingMatches := samePermissionActionAuthorityBinding(
+		initialAction,
+		finalAction,
+	)
+	if initialAction.CanonicalInput == finalAction.CanonicalInput {
+		bindingMatches = samePermissionActionBinding(
+			initialAction,
+			finalAction,
+		)
+	}
+	if !bindingMatches {
+		return PermissionInteractionResult{
+			Decision:      PermissionDeny,
+			Message:       "permission action or policy changed while awaiting confirmation",
+			UpdatedInput:  finalAction.Input,
+			settledAction: &finalAction,
+		}
+	}
+	if !finalAction.Selected {
+		return PermissionInteractionResult{
+			Decision:      PermissionDeny,
+			Message:       "tool excluded by --tools selection",
+			UpdatedInput:  finalAction.Input,
+			settledAction: &finalAction,
+		}
+	}
+	planDecision := evaluatePlanToolPolicy(planToolPolicyRequest{
+		Active:    finalAction.PlanActive,
+		ToolName:  finalAction.CanonicalToolName,
+		Input:     finalAction.Input,
+		SessionID: finalAction.SessionID,
+		AgentID:   finalAction.AgentID,
+		Registry:  e.toolRegistry,
+	})
+	if !planDecision.Allowed {
+		return PermissionInteractionResult{
+			Decision:      PermissionDeny,
+			Message:       planDecision.Reason,
+			UpdatedInput:  finalAction.Input,
+			settledAction: &finalAction,
+		}
+	}
+	ruleDecision := evaluatePermissionRuleDecision(
+		e.permissionRulesSnapshot(),
+		e.config.PermissionProjectRoot,
+		finalAction.RequestedToolName,
+		finalAction.CanonicalToolName,
+		finalAction.Input,
+	)
+	if ruleDecision.Matched &&
+		ruleDecision.Action == permission.ActionDeny {
+		return PermissionInteractionResult{
+			Decision:      PermissionDeny,
+			Message:       "permission rule denied final tool use",
+			UpdatedInput:  finalAction.Input,
+			settledAction: &finalAction,
+		}
+	}
+	preCommitPolicy := e.effectivePolicySnapshot(toolCtx)
+	if preCommitPolicy.ID() != finalAction.PolicySnapshotID {
+		return PermissionInteractionResult{
+			Decision:      PermissionDeny,
+			Message:       "permission policy changed before grant settlement",
+			UpdatedInput:  finalAction.Input,
+			settledAction: &finalAction,
+		}
+	}
+	result.UpdatedInput = finalAction.Input
+	result = e.commitPermissionInteraction(finalAction, result)
+	if !result.Allowed() {
+		return result
+	}
+	postCommitPolicy := e.effectivePolicySnapshot(toolCtx)
+	if !e.permissionCommitTransitionExpected(
+		preCommitPolicy,
+		postCommitPolicy,
+		finalAction,
+		result.Decision,
+	) {
+		return PermissionInteractionResult{
+			Decision:      PermissionDeny,
+			Message:       "permission policy changed while settling grant",
+			UpdatedInput:  finalAction.Input,
+			settledAction: &finalAction,
+		}
+	}
+	dispatchAction, err := e.buildPermissionActionDescriptor(
+		initialAction.RequestedToolName,
+		finalAction.Input,
+		toolCtx,
+	)
+	if err != nil {
+		return PermissionInteractionResult{
+			Decision:     PermissionDeny,
+			Message:      "permission dispatch action rebuild failed: " + err.Error(),
+			UpdatedInput: finalAction.Input,
+		}
+	}
+	expectedDispatchBinding := finalAction
+	expectedDispatchBinding.PolicySnapshotID = postCommitPolicy.ID()
+	if !samePermissionActionBinding(
+		expectedDispatchBinding,
+		dispatchAction,
+	) {
+		return PermissionInteractionResult{
+			Decision:      PermissionDeny,
+			Message:       "permission action changed while settling confirmation",
+			UpdatedInput:  dispatchAction.Input,
+			settledAction: &dispatchAction,
+		}
+	}
+	dispatchPlanDecision := evaluatePlanToolPolicy(planToolPolicyRequest{
+		Active:    dispatchAction.PlanActive,
+		ToolName:  dispatchAction.CanonicalToolName,
+		Input:     dispatchAction.Input,
+		SessionID: dispatchAction.SessionID,
+		AgentID:   dispatchAction.AgentID,
+		Registry:  e.toolRegistry,
+	})
+	if !dispatchAction.Selected || !dispatchPlanDecision.Allowed {
+		reason := dispatchPlanDecision.Reason
+		if !dispatchAction.Selected {
+			reason = "tool excluded by --tools selection"
+		}
+		return PermissionInteractionResult{
+			Decision:      PermissionDeny,
+			Message:       reason,
+			UpdatedInput:  dispatchAction.Input,
+			settledAction: &dispatchAction,
+		}
+	}
+	dispatchRuleDecision := evaluatePermissionRuleDecision(
+		e.permissionRulesSnapshot(),
+		e.config.PermissionProjectRoot,
+		dispatchAction.RequestedToolName,
+		dispatchAction.CanonicalToolName,
+		dispatchAction.Input,
+	)
+	if dispatchRuleDecision.Matched &&
+		dispatchRuleDecision.Action == permission.ActionDeny {
+		return PermissionInteractionResult{
+			Decision:      PermissionDeny,
+			Message:       "permission rule denied settled tool use",
+			UpdatedInput:  dispatchAction.Input,
+			settledAction: &dispatchAction,
+		}
+	}
+	result.UpdatedInput = dispatchAction.Input
+	result.settledAction = &dispatchAction
+	return result
+}
+
+func (e *QueryEngine) commitPermissionInteraction(
+	action PermissionActionDescriptor,
+	result PermissionInteractionResult,
+) PermissionInteractionResult {
 	switch result.Decision {
 	case PermissionAllowSession:
-		if err := e.ApproveForSession(toolName, input); err != nil {
-			return PermissionInteractionResult{Decision: PermissionDeny, Message: "session approval failed: " + err.Error()}
+		if err := e.ApproveForSession(action.CanonicalToolName, action.Input); err != nil {
+			return PermissionInteractionResult{
+				Decision:      PermissionDeny,
+				Message:       "session approval failed: " + err.Error(),
+				UpdatedInput:  action.Input,
+				settledAction: &action,
+			}
 		}
 	case PermissionAllowAlways:
-		if err := e.PersistPermissionRule(toolName, input); err != nil {
-			return PermissionInteractionResult{Decision: PermissionDeny, Message: "always-allow failed: " + err.Error()}
+		if err := e.PersistPermissionRule(action.CanonicalToolName, action.Input); err != nil {
+			return PermissionInteractionResult{
+				Decision:      PermissionDeny,
+				Message:       "always-allow failed: " + err.Error(),
+				UpdatedInput:  action.Input,
+				settledAction: &action,
+			}
 		}
 	}
 	return result
 }
 
 func (e *QueryEngine) permissionGrantEvaluator(
-	toolName string,
-	input map[string]any,
+	initialAction PermissionActionDescriptor,
 	toolCtx *ToolUseContext,
-) func(permissionCoalescingGrant) bool {
-	candidateInput := cloneInputMap(input)
-	mode := e.activePermissionMode(toolCtx)
-	return func(grant permissionCoalescingGrant) bool {
-		if e == nil || !e.toolAllowedBySelection(toolName) {
-			return false
+) func(permissionCoalescingGrant) (PermissionActionDescriptor, bool) {
+	return func(
+		grant permissionCoalescingGrant,
+	) (PermissionActionDescriptor, bool) {
+		if e == nil {
+			return PermissionActionDescriptor{}, false
 		}
+		action, err := e.buildPermissionActionDescriptor(
+			initialAction.RequestedToolName,
+			initialAction.Input,
+			toolCtx,
+		)
+		if err != nil ||
+			!action.Selected ||
+			action.CanonicalToolName != initialAction.CanonicalToolName ||
+			action.CapabilityGeneration != initialAction.CapabilityGeneration ||
+			action.Mode != initialAction.Mode ||
+			action.PlanActive != initialAction.PlanActive ||
+			action.PlanRevision != initialAction.PlanRevision ||
+			action.PlanFileIdentity != initialAction.PlanFileIdentity {
+			return PermissionActionDescriptor{}, false
+		}
+		ruleDecision := evaluatePermissionRuleDecision(
+			e.permissionRulesSnapshot(),
+			e.config.PermissionProjectRoot,
+			action.RequestedToolName,
+			action.CanonicalToolName,
+			action.Input,
+		)
+		if ruleDecision.Matched &&
+			ruleDecision.Action != permission.ActionAllow {
+			return PermissionActionDescriptor{}, false
+		}
+		command, scopedPath, fingerprint := permissionInvocation(
+			e.config.PermissionProjectRoot,
+			action.CanonicalToolName,
+			action.Input,
+		)
 
 		switch grant.Decision {
 		case PermissionAllowSession:
-			if mode == permission.ModeDontAsk {
-				return false
+			if action.Mode == permission.ModeDontAsk {
+				return PermissionActionDescriptor{}, false
 			}
-			if action, matched := evaluatePermissionRules(
-				e.permissionRulesSnapshot(), e.config.PermissionProjectRoot, toolName, candidateInput,
-			); matched && action != permission.ActionAllow {
-				return false
+			if !grant.SessionKey.MatchesInvocation(
+				action.CanonicalToolName,
+				command,
+				scopedPath,
+				fingerprint,
+			) ||
+				!e.approvalTracker.IsApprovedInvocationForRootSession(
+					action.CanonicalToolName,
+					command,
+					scopedPath,
+					fingerprint,
+					e.permissionRootSessionID,
+				) {
+				return PermissionActionDescriptor{}, false
 			}
-			command, scopedPath, fingerprint := permissionInvocation(
-				e.config.PermissionProjectRoot, toolName, candidateInput,
-			)
-			return grant.SessionKey.MatchesInvocation(toolName, command, scopedPath, fingerprint) &&
-				e.approvalTracker.IsApprovedInvocationForRootSession(
-					toolName, command, scopedPath, fingerprint, e.permissionRootSessionID,
-				)
+			if action.Mode != permission.ModeAuto {
+				return action, true
+			}
+			return action, grant.SessionKey.ExactCommand ||
+				grant.SessionKey.ExactPath ||
+				grant.SessionKey.InputFingerprint != "" ||
+				(grant.SessionKey.RecursivePath &&
+					action.PathWithinRoots &&
+					isContainedReadAction(action.CanonicalToolName))
 
 		case PermissionAllowAlways:
 			// The source commit is durable before the coordinator scans. Reloading
 			// here gives every candidate engine the same effective project rules.
 			e.reloadPermissionRules()
-			action, matched := evaluatePermissionRules(
-				e.permissionRulesSnapshot(), e.config.PermissionProjectRoot, toolName, candidateInput,
+			committedDecision := evaluatePermissionRuleDecision(
+				e.permissionRulesSnapshot(),
+				e.config.PermissionProjectRoot,
+				action.RequestedToolName,
+				action.CanonicalToolName,
+				action.Input,
 			)
-			if !matched || action != permission.ActionAllow {
-				return false
+			if !committedDecision.Matched ||
+				committedDecision.Action != permission.ActionAllow {
+				return PermissionActionDescriptor{}, false
 			}
 			sourceRule := permission.NewRulesEngine([]permission.PermissionRule{grant.AlwaysRule})
-			sourceAction, sourceMatched := evaluatePermissionRules(
-				sourceRule, e.config.PermissionProjectRoot, toolName, candidateInput,
+			sourceDecision := evaluatePermissionRuleDecision(
+				sourceRule,
+				e.config.PermissionProjectRoot,
+				action.CanonicalToolName,
+				action.CanonicalToolName,
+				action.Input,
 			)
-			return sourceMatched && sourceAction == permission.ActionAllow
+			if !sourceDecision.Matched ||
+				sourceDecision.Action != permission.ActionAllow ||
+				!sourceDecision.ToolExact ||
+				!sourceDecision.InputExact {
+				return PermissionActionDescriptor{}, false
+			}
+			if action.Mode == permission.ModeAuto {
+				return action, autoRuleAuthorizes(committedDecision)
+			}
+			return action, true
 		default:
-			return false
+			return PermissionActionDescriptor{}, false
 		}
 	}
 }
@@ -2490,6 +2944,17 @@ func SetUpdatedInput(ctx context.Context, input map[string]any) {
 	if ptr, ok := ctx.Value(updatedInputPtrKey{}).(*map[string]any); ok && ptr != nil {
 		*ptr = input
 	}
+}
+
+func updatedInputFromContext(ctx context.Context) map[string]any {
+	if ctx == nil {
+		return nil
+	}
+	ptr, ok := ctx.Value(updatedInputPtrKey{}).(*map[string]any)
+	if !ok || ptr == nil || *ptr == nil {
+		return nil
+	}
+	return cloneInputMap(*ptr)
 }
 
 func withPlanApprovalDecisionPtr(
@@ -3426,10 +3891,17 @@ func (e *QueryEngine) PersistPermissionRule(toolName string, input map[string]an
 	if projectRoot == "" {
 		projectRoot = e.config.PermissionProjectRoot
 	}
-	ruleStr := permission.BuildRuleFromInvocation(toolName, input, projectRoot)
+	exactRule, err := permission.BuildExactRuleFromInvocation(
+		toolName,
+		input,
+		projectRoot,
+	)
+	if err != nil {
+		return err
+	}
 	if err := permission.PersistPermissionRules(
 		projectRoot,
-		[]string{ruleStr},
+		[]string{exactRule.Value},
 		permission.ActionAllow,
 		permission.DestLocalSettings,
 	); err != nil {

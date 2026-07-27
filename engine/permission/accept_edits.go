@@ -1,31 +1,5 @@
 package permission
 
-// SafeAutoModeAllowlistedTools are tools that are inherently safe (read-only,
-// metadata-only, or UI interaction) and should auto-approve in auto mode
-// without calling the expensive AI classifier.
-// Mirrors classifierDecision.ts:56-94.
-var SafeAutoModeAllowlistedTools = map[string]bool{
-	// Read-only file operations
-	"Read": true,
-	// Search / read-only
-	"Grep": true,
-	"Glob": true,
-	// Task management (metadata only)
-	"TaskCreate": true,
-	"TaskGet":    true,
-	"TaskUpdate": true,
-	"TaskList":   true,
-	"TaskStop":   true,
-	"TaskOutput": true,
-}
-
-// IsAutoModeAllowlistedTool returns true if the tool is on the safe allowlist
-// and should skip the classifier in auto mode.
-// Mirrors classifierDecision.ts:96-98.
-func IsAutoModeAllowlistedTool(toolName string) bool {
-	return SafeAutoModeAllowlistedTools[toolName]
-}
-
 // FileEditToolNames are tools that perform file writes/edits.
 // Auto-allowed in acceptEdits mode when the target path is within the working directory.
 var FileEditToolNames = map[string]bool{

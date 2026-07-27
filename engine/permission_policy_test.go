@@ -24,12 +24,27 @@ func TestP221aInvocationPolicyProjectionAndLegacyReview(t *testing.T) {
 	if got := p221aPolicyEngine().evaluateInvocationPolicy(context.Background(), nil, "Bash", nil, nil); got.Decision != invocationPolicyDeny {
 		t.Fatalf("selection deny projection = %#v", got)
 	}
-	allowEngine := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), PermissionMode: permission.ModeBypassPermissions})
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
+	allowEngine := NewQueryEngine(QueryEngineConfig{
+		CWD:            t.TempDir(),
+		PermissionMode: permission.ModeBypassPermissions,
+		ToolRegistry:   registry,
+	})
 	t.Cleanup(allowEngine.Close)
-	if got := allowEngine.evaluateInvocationPolicy(context.Background(), nil, "Bash", nil, nil); got.Decision != invocationPolicyAllow || !got.Allowed {
+	if got := allowEngine.evaluateInvocationPolicy(
+		context.Background(),
+		nil,
+		"Bash",
+		map[string]any{"command": "true"},
+		nil,
+	); got.Decision != invocationPolicyAllow || !got.Allowed {
 		t.Fatalf("bypass allow projection = %#v", got)
 	}
-	promptEngine := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir()})
+	promptEngine := NewQueryEngine(QueryEngineConfig{
+		CWD:          t.TempDir(),
+		ToolRegistry: registry,
+	})
 	t.Cleanup(promptEngine.Close)
 	if got := promptEngine.evaluateInvocationPolicy(context.Background(), func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
 		return true, "prompted"
@@ -71,7 +86,18 @@ func TestP221aInvocationPolicyProjectionAndLegacyReview(t *testing.T) {
 			ctx := withClassifierStatusEmitter(context.Background(), func(event QueryEvent) {
 				events = append(events, event)
 			})
-			outcome := eng.evaluateInvocationPolicy(ctx, eng.config.CanUseTool, "Bash", map[string]any{"command": "rm -rf generated"}, &ToolUseContext{Options: &ToolUseOptions{PermissionMode: permission.ModeAuto}})
+			outcome := eng.evaluateInvocationPolicy(
+				ctx,
+				eng.config.CanUseTool,
+				"TaskCreate",
+				map[string]any{
+					"subject":     "review state",
+					"description": "review state",
+				},
+				&ToolUseContext{Options: &ToolUseOptions{
+					PermissionMode: permission.ModeAuto,
+				}},
+			)
 			if outcome.Decision != invocationPolicyReview || outcome.Allowed != tt.allowed || prompts != tt.prompts {
 				t.Fatalf("outcome=%#v prompts=%d, want review/%v/%d", outcome, prompts, tt.allowed, tt.prompts)
 			}

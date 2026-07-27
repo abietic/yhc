@@ -42,10 +42,11 @@ const (
 // UpdatedInput is used by structured question adapters such as
 // AskUserQuestion.
 type PermissionInteractionResult struct {
-	Decision     PermissionInteractionDecision `json:"decision"`
-	Message      string                        `json:"message,omitempty"`
-	UpdatedInput map[string]any                `json:"updated_input,omitempty"`
-	PlanApproval *PlanApprovalDecision         `json:"plan_approval,omitempty"`
+	Decision      PermissionInteractionDecision `json:"decision"`
+	Message       string                        `json:"message,omitempty"`
+	UpdatedInput  map[string]any                `json:"updated_input,omitempty"`
+	PlanApproval  *PlanApprovalDecision         `json:"plan_approval,omitempty"`
+	settledAction *PermissionActionDescriptor
 }
 
 func clonePermissionInteractionResult(
@@ -69,6 +70,13 @@ func clonePermissionInteractionResult(
 		result.UpdatedInput = updated
 	}
 	result.PlanApproval = clonePlanApprovalDecision(result.PlanApproval)
+	if result.settledAction != nil {
+		settled := *result.settledAction
+		settled.Input, _ = detachedJSONInput(result.settledAction.Input)
+		settled.WorkingRoots = append([]string(nil), result.settledAction.WorkingRoots...)
+		settled.Path.Paths = append([]string(nil), result.settledAction.Path.Paths...)
+		result.settledAction = &settled
+	}
 	return result
 }
 
@@ -98,6 +106,7 @@ type PermissionPromptRequest struct {
 	AgentID         string
 	ToolContext     *ToolUseContext
 	PlanApproval    *PlanApprovalRequest
+	action          *PermissionActionDescriptor
 }
 
 // PlanApprovalRequest is the immutable engine-owned identity presented for one
@@ -199,7 +208,9 @@ type permissionPendingRequest struct {
 	cancel      context.CancelFunc
 	emit        func(QueryEvent)
 	commit      func(PermissionInteractionResult) PermissionInteractionResult
-	grantAllows func(permissionCoalescingGrant) bool
+	grantAllows func(
+		permissionCoalescingGrant,
+	) (PermissionActionDescriptor, bool)
 }
 
 type permissionCoalescingGrant struct {
@@ -428,7 +439,9 @@ func (c *PermissionCoordinator) request(
 	prompt PermissionPromptFn,
 	emit func(QueryEvent),
 	commit func(PermissionInteractionResult) PermissionInteractionResult,
-	grantAllows func(permissionCoalescingGrant) bool,
+	grantAllows func(
+		permissionCoalescingGrant,
+	) (PermissionActionDescriptor, bool),
 ) PermissionInteractionResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -514,6 +527,7 @@ func callPermissionPrompt(ctx context.Context, prompt PermissionPromptFn, reques
 }
 
 func normalizePermissionInteractionResult(result PermissionInteractionResult) PermissionInteractionResult {
+	result = clonePermissionInteractionResult(result)
 	result.PlanApproval = clonePlanApprovalDecision(result.PlanApproval)
 	switch result.Decision {
 	case PermissionAllowOnce, PermissionAllowSession, PermissionAllowAlways,
@@ -625,21 +639,30 @@ func (c *PermissionCoordinator) coalescingGrant(
 		Decision:      result.Decision,
 		RootSessionID: pending.request.RootSessionID,
 	}
+	toolName := pending.request.ToolName
+	input := pending.request.Input
+	if result.settledAction != nil {
+		toolName = result.settledAction.CanonicalToolName
+		input = result.settledAction.Input
+	}
 	switch result.Decision {
 	case PermissionAllowSession:
-		key, _, err := sessionApprovalKey(c.identity.Root, pending.request.ToolName, pending.request.Input)
+		key, _, err := sessionApprovalKey(c.identity.Root, toolName, input)
 		if err != nil {
 			return permissionCoalescingGrant{}, false
 		}
 		grant.SessionKey = key
 	case PermissionAllowAlways:
-		ruleValue := permission.BuildRuleFromInvocation(pending.request.ToolName, pending.request.Input, c.identity.Root)
-		rule, err := permission.ParseRuleString(ruleValue + ":" + string(permission.ActionAllow))
+		exactRule, err := permission.BuildExactRuleFromInvocation(
+			toolName,
+			input,
+			c.identity.Root,
+		)
 		if err != nil {
 			return permissionCoalescingGrant{}, false
 		}
-		rule.Source = "coalesced-grant"
-		grant.AlwaysRule = rule
+		exactRule.Rule.Source = "coalesced-grant"
+		grant.AlwaysRule = exactRule.Rule
 	default:
 		return permissionCoalescingGrant{}, false
 	}
@@ -673,7 +696,8 @@ func (c *PermissionCoordinator) coalescePending(sourceKey permissionRequestKey, 
 	})
 
 	for _, candidate := range candidates {
-		if !candidateAllowsGrant(candidate.pending, grant) {
+		action, allowed := candidateAllowsGrant(candidate.pending, grant)
+		if !allowed {
 			continue
 		}
 		message := "allowed by a newly committed session permission"
@@ -681,18 +705,24 @@ func (c *PermissionCoordinator) coalescePending(sourceKey permissionRequestKey, 
 			message = "allowed by a newly committed project permission"
 		}
 		c.settleRequest(candidate.key, PermissionInteractionResult{
-			Decision: grant.Decision,
-			Message:  message,
+			Decision:      grant.Decision,
+			Message:       message,
+			UpdatedInput:  action.Input,
+			settledAction: &action,
 		}, "coalesced", false)
 	}
 }
 
-func candidateAllowsGrant(pending *permissionPendingRequest, grant permissionCoalescingGrant) (allowed bool) {
+func candidateAllowsGrant(
+	pending *permissionPendingRequest,
+	grant permissionCoalescingGrant,
+) (action PermissionActionDescriptor, allowed bool) {
 	if pending == nil || pending.grantAllows == nil {
-		return false
+		return PermissionActionDescriptor{}, false
 	}
 	defer func() {
 		if recover() != nil {
+			action = PermissionActionDescriptor{}
 			allowed = false
 		}
 	}()

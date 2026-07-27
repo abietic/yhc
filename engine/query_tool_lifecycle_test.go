@@ -57,6 +57,8 @@ func TestQueryPermissionDeniedSkipsToolExecutor(t *testing.T) {
 	model := &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`}
 	var executed bool
 	maxTurns := 4
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
 
 	events, terminal := collectEvents(ctx, QueryParams{
 		Messages:     []*schema.Message{{Role: schema.User, Content: "run pwd"}},
@@ -64,6 +66,7 @@ func TestQueryPermissionDeniedSkipsToolExecutor(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
+		ToolRegistry: registry,
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			return false, "policy rejected"
 		},
@@ -104,6 +107,8 @@ func TestQueryPermissionAllowExecutesToolOnce(t *testing.T) {
 	model := &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`}
 	calls := 0
 	maxTurns := 4
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
 
 	_, terminal := collectEvents(ctx, QueryParams{
 		Messages:     []*schema.Message{{Role: schema.User, Content: "run pwd"}},
@@ -111,6 +116,7 @@ func TestQueryPermissionAllowExecutesToolOnce(t *testing.T) {
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
+		ToolRegistry: registry,
 		CanUseTool: func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
 			if toolName != "Bash" {
 				t.Fatalf("unexpected tool %q", toolName)
@@ -586,7 +592,7 @@ func TestQueryUnknownToolError(t *testing.T) {
 		t.Fatal("expected a tool result event for unknown tool")
 		return
 	}
-	if !strings.Contains(toolMsg.Content, "No such tool available") {
+	if !strings.Contains(toolMsg.Content, "is not registered") {
 		t.Errorf("expected unknown tool error message, got %q", toolMsg.Content)
 	}
 }

@@ -372,7 +372,7 @@ func TestP17H0RuntimeAdmissionPrecedesHooksPermissionAndExecution(
 		nil,
 	)
 	if outcome == nil || outcome.Result == nil ||
-		!strings.Contains(outcome.Result.Content, "not available") {
+		!strings.Contains(outcome.Result.Content, "no tool registry") {
 		t.Fatalf("registry-free Plan outcome = %#v", outcome)
 	}
 	inactive := &ToolUseContext{
