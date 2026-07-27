@@ -43,6 +43,8 @@ type runtimeFlags struct {
 	approvalReviewAPIKey   string
 	approvalReviewBaseURL  string
 	approvalReviewTimeout  time.Duration
+	approvalReviewAudit    bool
+	approvalReviewAuditDir string
 	maxTurns               int
 	maxTurnsSet            bool
 	tools                  []string
@@ -83,6 +85,7 @@ func newRootCommand() *cobra.Command {
 	doctorCommand := newDoctorCommand()
 	mcpCommand := newMCPInspectionCommand()
 	pluginsCommand := newPluginsCommand()
+	permissionReviewAuditCommand := newPermissionReviewAuditCommand()
 	root.AddCommand(
 		newExecCommand(),
 		newServeCommand(),
@@ -92,6 +95,7 @@ func newRootCommand() *cobra.Command {
 		doctorCommand,
 		mcpCommand,
 		pluginsCommand,
+		permissionReviewAuditCommand,
 		newVersionCommand(),
 		newCompletionCommand(root),
 	)
@@ -136,6 +140,8 @@ func bindRuntimeFlags(flags *pflag.FlagSet, values *runtimeFlags) {
 	flags.StringVar(&values.approvalReviewAPIKey, "permission-review-api-key", "", "API key for the separate permission reviewer")
 	flags.StringVar(&values.approvalReviewBaseURL, "permission-review-base-url", "", "Base URL for the separate permission reviewer")
 	flags.DurationVar(&values.approvalReviewTimeout, "permission-review-timeout", 8*time.Second, "Absolute timeout for one permission shadow review")
+	flags.BoolVar(&values.approvalReviewAudit, "permission-review-audit", false, "Retain bounded local redacted permission reviewer measurements")
+	flags.StringVar(&values.approvalReviewAuditDir, "permission-review-audit-dir", "", "Override the local permission reviewer audit directory")
 	flags.IntVar(&values.maxTurns, "max-turns", 0, "Max conversation turns (0 = unlimited)")
 	flags.StringSliceVar(&values.tools, "tools", nil, "Available built-in tools: empty disables all, default enables all, or provide a comma-separated list")
 }
@@ -1052,6 +1058,40 @@ func resolveApprovalReviewer(
 	return runtime, nil
 }
 
+func resolveApprovalReviewAudit(
+	flags runtimeFlags,
+	stderr io.Writer,
+) (*permission.ReviewAuditStore, error) {
+	if !flags.approvalReviewAudit {
+		if strings.TrimSpace(flags.approvalReviewAuditDir) != "" {
+			return nil, fmt.Errorf(
+				"--permission-review-audit-dir requires --permission-review-audit",
+			)
+		}
+		return nil, nil
+	}
+	if !flags.approvalReviewShadow {
+		return nil, fmt.Errorf(
+			"--permission-review-audit requires --permission-review-shadow",
+		)
+	}
+	store, err := permission.NewReviewAuditStore(permission.ReviewAuditStoreOptions{
+		Dir: flags.approvalReviewAuditDir,
+	})
+	if err != nil {
+		return nil, fmt.Errorf(
+			"initialize permission review audit store: local store unavailable",
+		)
+	}
+	if stderr != nil {
+		fmt.Fprintln(
+			stderr,
+			"Permission reviewer audit enabled (local redacted size-window; non-authoritative)",
+		)
+	}
+	return store, nil
+}
+
 func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer) (engine.QueryEngineConfig, provider.ResolvedConfig, *config.Config, error) {
 	cwd := mustCwd()
 	if stderr == nil {
@@ -1092,6 +1132,10 @@ func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer
 		}
 	}
 	approvalReviewer, err := resolveApprovalReviewer(ctx, flags, stderr)
+	if err != nil {
+		return engine.QueryEngineConfig{}, provCfg, appConfig, err
+	}
+	approvalReviewAudit, err := resolveApprovalReviewAudit(flags, stderr)
 	if err != nil {
 		return engine.QueryEngineConfig{}, provCfg, appConfig, err
 	}
@@ -1142,6 +1186,9 @@ func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer
 		engineCfg.ApprovalReviewer = approvalReviewer.Reviewer
 		engineCfg.ApprovalReviewerRoute = approvalReviewer.Route
 		engineCfg.ApprovalReviewTimeout = flags.approvalReviewTimeout
+	}
+	if approvalReviewAudit != nil {
+		engineCfg.ApprovalReviewAudit = approvalReviewAudit
 	}
 
 	return engineCfg, provCfg, appConfig, nil

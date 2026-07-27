@@ -1639,6 +1639,43 @@ func TestACPApprovalReviewShadowRequiresExplicitRoute(t *testing.T) {
 	}
 }
 
+func TestACPApprovalReviewAuditRequiresShadowAndOwnsOneStore(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "audit")
+	for _, cfg := range []Config{
+		{ApprovalReviewAudit: true},
+		{ApprovalReviewAuditDir: dir},
+	} {
+		agent, err := NewAgent(cfg)
+		if agent != nil || err == nil {
+			t.Fatalf("invalid audit config was accepted: %#v", cfg)
+		}
+		if strings.Contains(err.Error(), dir) {
+			t.Fatalf("audit config error leaked absolute path: %v", err)
+		}
+	}
+
+	agent, err := NewAgent(Config{
+		ApprovalReviewShadow:   true,
+		ApprovalReviewProvider: "openai",
+		ApprovalReviewModel:    "review-model",
+		ApprovalReviewAudit:    true,
+		ApprovalReviewAuditDir: dir,
+	})
+	if err != nil {
+		t.Fatalf("valid audit config: %v", err)
+	}
+	if agent.approvalReviewAudit == nil {
+		t.Fatal("ACP agent did not create its shared audit store")
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("audit directory mode: info=%v err=%v", info, err)
+	}
+	owned := agent.approvalReviewAudit
+	if agent.approvalReviewAudit != owned {
+		t.Fatal("ACP agent replaced its process-local audit store")
+	}
+}
+
 func TestACP_PermissionDelegation(t *testing.T) {
 	mockModel := &mockChatModel{
 		responses: []*schema.Message{

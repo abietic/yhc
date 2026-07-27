@@ -47,6 +47,13 @@ type PermissionInteractionResult struct {
 	UpdatedInput  map[string]any                `json:"updated_input,omitempty"`
 	PlanApproval  *PlanApprovalDecision         `json:"plan_approval,omitempty"`
 	settledAction *PermissionActionDescriptor
+
+	// submittedDecision and settlementSource are process-local audit
+	// provenance. They distinguish the direct adapter response from a
+	// post-response fail-closed rewrite or a coalesced/context settlement.
+	submittedDecision         PermissionInteractionDecision
+	submittedDecisionCaptured bool
+	settlementSource          string
 }
 
 func clonePermissionInteractionResult(
@@ -520,8 +527,13 @@ func callPermissionPrompt(ctx context.Context, prompt PermissionPromptFn, reques
 				Decision: PermissionDeny,
 				Message:  fmt.Sprintf("permission adapter panicked: %v", recovered),
 			}
+			result = normalizePermissionInteractionResult(result)
+			return
 		}
+		submittedDecision := result.Decision
 		result = normalizePermissionInteractionResult(result)
+		result.submittedDecision = submittedDecision
+		result.submittedDecisionCaptured = true
 	}()
 	return prompt(withCoordinatorOwnedPermissionPrompt(ctx), request)
 }
@@ -564,6 +576,12 @@ func (c *PermissionCoordinator) settleRequest(
 	pending.cancel()
 
 	result = normalizePermissionInteractionResult(result)
+	submittedDecision := result.Decision
+	submittedDecisionCaptured := false
+	if result.submittedDecisionCaptured {
+		submittedDecision = result.submittedDecision
+		submittedDecisionCaptured = true
+	}
 	if commitGrant && pending.commit != nil {
 		if result.Decision == PermissionAllowAlways {
 			c.grantMu.Lock()
@@ -573,6 +591,9 @@ func (c *PermissionCoordinator) settleRequest(
 			result = normalizePermissionInteractionResult(pending.commit(result))
 		}
 	}
+	result.submittedDecision = submittedDecision
+	result.submittedDecisionCaptured = submittedDecisionCaptured
+	result.settlementSource = source
 	grant, scan := c.coalescingGrant(pending, result, commitGrant)
 	if pending.emit != nil {
 		pending.emit(QueryEvent{

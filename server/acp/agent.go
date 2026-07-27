@@ -56,6 +56,8 @@ type Config struct {
 	ApprovalReviewAPIKey   string
 	ApprovalReviewBaseURL  string
 	ApprovalReviewTimeout  time.Duration
+	ApprovalReviewAudit    bool
+	ApprovalReviewAuditDir string
 	YoloMode               bool
 	MaxTurns               int
 	CWD                    string
@@ -70,13 +72,14 @@ type Agent struct {
 	// sessionLifecycleMu serializes session creation, restore, fork/import,
 	// close, and durable deletion so an in-flight transition cannot escape the
 	// active registry check.
-	sessionLifecycleMu sync.Mutex
-	mu                 sync.Mutex
-	sessions           map[acpsdk.SessionId]*Session
-	conn               *acpsdk.AgentSideConnection
-	config             Config
-	callID             atomic.Int64
-	permissionRegistry *engine.PermissionCoordinatorRegistry
+	sessionLifecycleMu  sync.Mutex
+	mu                  sync.Mutex
+	sessions            map[acpsdk.SessionId]*Session
+	conn                *acpsdk.AgentSideConnection
+	config              Config
+	callID              atomic.Int64
+	permissionRegistry  *engine.PermissionCoordinatorRegistry
+	approvalReviewAudit *permission.ReviewAuditStore
 
 	// permissionTimeout overrides the default PermissionTimeout for testing.
 	permissionTimeout       time.Duration
@@ -263,10 +266,36 @@ func NewAgent(cfg Config) (*Agent, error) {
 			return nil, fmt.Errorf("permission review timeout must be positive")
 		}
 	}
+	if !cfg.ApprovalReviewAudit &&
+		strings.TrimSpace(cfg.ApprovalReviewAuditDir) != "" {
+		return nil, fmt.Errorf(
+			"permission review audit directory requires audit opt-in",
+		)
+	}
+	if cfg.ApprovalReviewAudit && !cfg.ApprovalReviewShadow {
+		return nil, fmt.Errorf(
+			"permission review audit requires permission review shadow",
+		)
+	}
+	var approvalReviewAudit *permission.ReviewAuditStore
+	if cfg.ApprovalReviewAudit {
+		store, err := permission.NewReviewAuditStore(
+			permission.ReviewAuditStoreOptions{
+				Dir: cfg.ApprovalReviewAuditDir,
+			},
+		)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"initialize permission review audit store: local store unavailable",
+			)
+		}
+		approvalReviewAudit = store
+	}
 	return &Agent{
-		sessions:           make(map[acpsdk.SessionId]*Session),
-		config:             cfg,
-		permissionRegistry: engine.NewPermissionCoordinatorRegistry(),
+		sessions:            make(map[acpsdk.SessionId]*Session),
+		config:              cfg,
+		permissionRegistry:  engine.NewPermissionCoordinatorRegistry(),
+		approvalReviewAudit: approvalReviewAudit,
 	}, nil
 }
 
@@ -1098,6 +1127,9 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string)
 		if engineCfg.ApprovalReviewTimeout <= 0 {
 			engineCfg.ApprovalReviewTimeout = 8 * time.Second
 		}
+	}
+	if a.approvalReviewAudit != nil {
+		engineCfg.ApprovalReviewAudit = a.approvalReviewAudit
 	}
 
 	// Keep the prompt adapter installed even when the initial mode is bypass;
@@ -1932,6 +1964,9 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 		if engineCfg.ApprovalReviewTimeout <= 0 {
 			engineCfg.ApprovalReviewTimeout = 8 * time.Second
 		}
+	}
+	if a.approvalReviewAudit != nil {
+		engineCfg.ApprovalReviewAudit = a.approvalReviewAudit
 	}
 
 	engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(acpsdk.SessionId(sessionID))

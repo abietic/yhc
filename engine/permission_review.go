@@ -83,12 +83,47 @@ func emitPermissionReview(ctx context.Context, event PermissionReviewEvent) {
 	}
 }
 
+type permissionReviewAuditRefKey struct{}
+
+// permissionReviewAuditRef is process-local correlation only. Its EventID is
+// the sole persisted identity; the action remains host-local for exact
+// same-action comparison checks.
+type permissionReviewAuditRef struct {
+	EventID     string
+	Action      PermissionActionDescriptor
+	ToolContext *ToolUseContext
+}
+
+func withPermissionReviewAuditRef(
+	ctx context.Context,
+	ref *permissionReviewAuditRef,
+) context.Context {
+	if ref == nil {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, permissionReviewAuditRefKey{}, ref)
+}
+
+func permissionReviewAuditRefFromContext(
+	ctx context.Context,
+) *permissionReviewAuditRef {
+	if ctx == nil {
+		return nil
+	}
+	ref, _ := ctx.Value(permissionReviewAuditRefKey{}).(*permissionReviewAuditRef)
+	return ref
+}
+
 type pendingPermissionReview struct {
 	request      permission.PermissionReviewRequest
 	action       PermissionActionDescriptor
 	actionDigest [sha256.Size]byte
 	toolContext  *ToolUseContext
 	route        permission.ApprovalReviewerRoute
+	auditRef     *permissionReviewAuditRef
 	cancel       context.CancelFunc
 	startedAt    time.Time
 }
@@ -97,7 +132,7 @@ func (e *QueryEngine) launchPermissionReview(
 	ctx context.Context,
 	action PermissionActionDescriptor,
 	toolCtx *ToolUseContext,
-) {
+) *permissionReviewAuditRef {
 	if e == nil ||
 		!e.config.ApprovalReviewShadow ||
 		e.config.ApprovalReviewer == nil ||
@@ -105,11 +140,11 @@ func (e *QueryEngine) launchPermissionReview(
 		action.Mode != permission.ModeAuto ||
 		action.AgentID != "" ||
 		projectGraphHITLProbeFromContext(ctx) != nil {
-		return
+		return nil
 	}
 	toolUseID := strings.TrimSpace(currentToolUseID(ctx))
 	if toolUseID == "" {
-		return
+		return nil
 	}
 	action = clonePermissionActionDescriptor(action)
 	actionDigest, err := permissionReviewActionDigest(action)
@@ -120,21 +155,41 @@ func (e *QueryEngine) launchPermissionReview(
 			toolUseID,
 			"",
 			"projection_unavailable",
+			nil,
 		)
-		return
+		return nil
 	}
 	seenKey := permissionReviewSeenKey(toolUseID, actionDigest)
 	e.permissionReviewMu.Lock()
 	if e.permissionReviewClosed {
 		e.permissionReviewMu.Unlock()
-		return
+		return nil
 	}
 	if _, seen := e.permissionReviewSeen[seenKey]; seen {
 		e.permissionReviewMu.Unlock()
-		return
+		return nil
 	}
 	e.rememberPermissionReviewLocked(seenKey)
 	e.permissionReviewMu.Unlock()
+
+	var auditRef *permissionReviewAuditRef
+	if e.config.ApprovalReviewAudit != nil {
+		eventID, auditErr := randomReviewOpaqueID(16)
+		if auditErr == nil {
+			auditRef = &permissionReviewAuditRef{
+				EventID:     eventID,
+				Action:      clonePermissionActionDescriptor(action),
+				ToolContext: clonePermissionReviewToolContext(toolCtx),
+			}
+			e.recordPermissionReviewAudit(ctx, permission.ReviewAuditRecord{
+				EventID:            eventID,
+				Kind:               permission.ReviewAuditKindEligible,
+				CanonicalTool:      action.CanonicalToolName,
+				ActionKind:         string(action.ActionKind),
+				DeterministicClass: "review",
+			})
+		}
+	}
 
 	requestID, err := randomReviewOpaqueID(16)
 	if err != nil {
@@ -144,8 +199,9 @@ func (e *QueryEngine) launchPermissionReview(
 			toolUseID,
 			"",
 			"identity_unavailable",
+			auditRef,
 		)
-		return
+		return auditRef
 	}
 	nonce, err := randomReviewOpaqueID(32)
 	if err != nil {
@@ -155,8 +211,9 @@ func (e *QueryEngine) launchPermissionReview(
 			toolUseID,
 			requestID,
 			"identity_unavailable",
+			auditRef,
 		)
-		return
+		return auditRef
 	}
 	projection, err := buildPermissionReviewProjection(
 		action,
@@ -169,8 +226,9 @@ func (e *QueryEngine) launchPermissionReview(
 			toolUseID,
 			requestID,
 			"projection_unavailable",
+			auditRef,
 		)
-		return
+		return auditRef
 	}
 	request := permission.PermissionReviewRequest{
 		SchemaVersion: permission.PermissionReviewSchemaVersion,
@@ -186,8 +244,9 @@ func (e *QueryEngine) launchPermissionReview(
 			toolUseID,
 			requestID,
 			"projection_unavailable",
+			auditRef,
 		)
-		return
+		return auditRef
 	}
 	timeout := e.config.ApprovalReviewTimeout
 	if timeout <= 0 {
@@ -201,6 +260,7 @@ func (e *QueryEngine) launchPermissionReview(
 		actionDigest: actionDigest,
 		toolContext:  clonePermissionReviewToolContext(toolCtx),
 		route:        e.config.ApprovalReviewerRoute,
+		auditRef:     auditRef,
 		cancel:       cancel,
 		startedAt:    startedAt,
 	}
@@ -208,7 +268,15 @@ func (e *QueryEngine) launchPermissionReview(
 	if e.permissionReviewClosed {
 		e.permissionReviewMu.Unlock()
 		cancel()
-		return
+		e.recordPermissionReviewTerminal(
+			ctx,
+			auditRef,
+			PermissionReviewUnavailable,
+			"",
+			"cancelled",
+			0,
+		)
+		return auditRef
 	}
 	if len(e.permissionReviewPending) >= maxPermissionReviewPending {
 		e.permissionReviewMu.Unlock()
@@ -219,8 +287,9 @@ func (e *QueryEngine) launchPermissionReview(
 			toolUseID,
 			requestID,
 			"capacity_exceeded",
+			auditRef,
 		)
-		return
+		return auditRef
 	}
 	if _, collision := e.permissionReviewPending[request.RequestID]; collision {
 		e.permissionReviewMu.Unlock()
@@ -231,8 +300,9 @@ func (e *QueryEngine) launchPermissionReview(
 			toolUseID,
 			requestID,
 			"identity_unavailable",
+			auditRef,
 		)
-		return
+		return auditRef
 	}
 	e.permissionReviewPending[request.RequestID] = pending
 	e.permissionReviewWG.Add(1)
@@ -244,6 +314,7 @@ func (e *QueryEngine) launchPermissionReview(
 		startedAt,
 	))
 	go e.runPermissionReview(ctx, reviewCtx, pending)
+	return auditRef
 }
 
 func (e *QueryEngine) runPermissionReview(
@@ -252,6 +323,15 @@ func (e *QueryEngine) runPermissionReview(
 	pending pendingPermissionReview,
 ) {
 	defer e.permissionReviewWG.Done()
+	if pending.auditRef != nil {
+		e.recordPermissionReviewAudit(eventCtx, permission.ReviewAuditRecord{
+			EventID:      pending.auditRef.EventID,
+			Kind:         permission.ReviewAuditKindAttempt,
+			Provider:     pending.route.Provider,
+			Model:        pending.route.Model,
+			DataBoundary: pending.route.DataBoundary,
+		})
+	}
 	result, reviewErr := e.config.ApprovalReviewer.Review(
 		reviewCtx,
 		pending.request,
@@ -286,6 +366,14 @@ func (e *QueryEngine) settlePermissionReview(
 			finishedAt,
 		)
 		event.LatencyMS = latency.Milliseconds()
+		e.recordPermissionReviewTerminal(
+			reviewCtx,
+			pending.auditRef,
+			PermissionReviewUnavailable,
+			"",
+			reason,
+			event.LatencyMS,
+		)
 		return &event
 	}
 	if reviewCtx == nil {
@@ -325,6 +413,14 @@ func (e *QueryEngine) settlePermissionReview(
 		finishedAt,
 	)
 	event.LatencyMS = latency.Milliseconds()
+	e.recordPermissionReviewTerminal(
+		reviewCtx,
+		pending.auditRef,
+		PermissionReviewCompleted,
+		result.Decision,
+		result.ReasonCode,
+		event.LatencyMS,
+	)
 	return &event
 }
 
@@ -376,7 +472,16 @@ func (e *QueryEngine) emitPermissionReviewUnavailable(
 	toolUseID string,
 	requestID string,
 	reason string,
+	auditRef *permissionReviewAuditRef,
 ) {
+	e.recordPermissionReviewTerminal(
+		ctx,
+		auditRef,
+		PermissionReviewUnavailable,
+		"",
+		reason,
+		0,
+	)
 	emitPermissionReview(ctx, PermissionReviewEvent{
 		Phase:         PermissionReviewUnavailable,
 		RequestID:     requestID,
@@ -411,6 +516,119 @@ func (p pendingPermissionReview) permissionReviewEvent(
 		DataBoundary:  p.route.DataBoundary,
 		UpdatedAt:     updatedAt,
 	}
+}
+
+// recordPermissionReviewAudit is deliberately non-authoritative. Sink errors
+// and panics are contained so local measurement can never change a permission
+// decision, prompt, grant, or reviewer lifecycle.
+func (e *QueryEngine) recordPermissionReviewAudit(
+	ctx context.Context,
+	record permission.ReviewAuditRecord,
+) {
+	if e == nil || e.config.ApprovalReviewAudit == nil {
+		return
+	}
+	defer func() {
+		_ = recover()
+	}()
+	if record.SchemaVersion == 0 {
+		record.SchemaVersion = permission.ReviewAuditSchemaVersion
+	}
+	record.OccurredAt = e.permissionReviewNow()
+	auditCtx := context.Background()
+	if ctx != nil {
+		auditCtx = context.WithoutCancel(ctx)
+	}
+	_ = e.config.ApprovalReviewAudit.Record(auditCtx, record)
+}
+
+func (e *QueryEngine) recordPermissionReviewTerminal(
+	ctx context.Context,
+	ref *permissionReviewAuditRef,
+	phase PermissionReviewPhase,
+	decision string,
+	reason string,
+	latencyMS int64,
+) {
+	if ref == nil {
+		return
+	}
+	e.recordPermissionReviewAudit(ctx, permission.ReviewAuditRecord{
+		EventID:          ref.EventID,
+		Kind:             permission.ReviewAuditKindTerminal,
+		ReviewerStatus:   string(phase),
+		ReviewerDecision: decision,
+		ReasonCode:       reason,
+		LatencyMS:        latencyMS,
+	})
+}
+
+func (e *QueryEngine) recordPermissionReviewComparison(
+	ctx context.Context,
+	ref *permissionReviewAuditRef,
+	source string,
+	expected string,
+) {
+	if ref == nil {
+		return
+	}
+	e.recordPermissionReviewAudit(ctx, permission.ReviewAuditRecord{
+		EventID:          ref.EventID,
+		Kind:             permission.ReviewAuditKindComparison,
+		ComparisonSource: source,
+		ExpectedDecision: expected,
+	})
+}
+
+func (e *QueryEngine) recordPermissionReviewHumanComparison(
+	ctx context.Context,
+	action PermissionActionDescriptor,
+	result PermissionInteractionResult,
+) {
+	ref := permissionReviewAuditRefFromContext(ctx)
+	if ref == nil ||
+		result.settlementSource != "adapter" ||
+		!result.submittedDecisionCaptured ||
+		!samePermissionActionBinding(ref.Action, action) {
+		return
+	}
+
+	var expected string
+	switch result.submittedDecision {
+	case PermissionAllowOnce, PermissionAllowSession, PermissionAllowAlways:
+		if !result.Allowed() || result.settledAction == nil ||
+			!samePermissionReviewAuditAction(ref.Action, *result.settledAction) {
+			return
+		}
+		expected = "allow"
+	case PermissionDeny:
+		if result.Decision != PermissionDeny || result.UpdatedInput != nil {
+			return
+		}
+		current, err := e.buildPermissionActionDescriptor(
+			action.RequestedToolName,
+			action.Input,
+			ref.ToolContext,
+		)
+		if err != nil || !samePermissionActionBinding(ref.Action, current) {
+			return
+		}
+		expected = "deny"
+	default:
+		return
+	}
+	e.recordPermissionReviewComparison(ctx, ref, "human", expected)
+}
+
+func samePermissionReviewAuditAction(
+	reviewed PermissionActionDescriptor,
+	settled PermissionActionDescriptor,
+) bool {
+	// A session/always grant can legitimately advance only the effective
+	// policy snapshot during settlement. Every action/input/capability field
+	// must still match the reviewer-bound action.
+	settled.PolicySnapshotID = reviewed.PolicySnapshotID
+	return samePermissionActionBinding(reviewed, settled)
 }
 
 func (e *QueryEngine) permissionReviewNow() time.Time {

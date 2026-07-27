@@ -26,7 +26,7 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 		names = append(names, command.Name())
 	}
 	sort.Strings(names)
-	if got, want := strings.Join(names, ","), "completion,config,doctor,exec,mcp,plugins,resume,serve,sessions,version"; got != want {
+	if got, want := strings.Join(names, ","), "completion,config,doctor,exec,mcp,permission-review-audit,plugins,resume,serve,sessions,version"; got != want {
 		t.Fatalf("root commands = %q, want %q", got, want)
 	}
 	if root.PersistentFlags().HasFlags() {
@@ -45,9 +45,33 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 	doctorCommand := findCommand(t, root, "doctor")
 	inspectionMCPCommand := findCommand(t, root, "mcp")
 	pluginsCommand := findCommand(t, root, "plugins")
+	permissionReviewAuditCommand := findCommand(
+		t,
+		root,
+		"permission-review-audit",
+	)
+	permissionReviewAuditReportCommand := findCommand(
+		t,
+		root,
+		"permission-review-audit",
+		"report",
+	)
+	permissionReviewAuditDeleteCommand := findCommand(
+		t,
+		root,
+		"permission-review-audit",
+		"delete",
+	)
 
 	for _, command := range []*cobra.Command{root, execCommand, resumeCommand, acpCommand} {
-		for _, flag := range []string{"provider", "model", "api-key", "base-url", "fallback-model", "provider-preflight", "permission-mode", "yolo", "max-turns", "tools"} {
+		for _, flag := range []string{
+			"provider", "model", "api-key", "base-url", "fallback-model",
+			"provider-preflight", "permission-mode", "yolo", "max-turns",
+			"tools", "permission-review-shadow", "permission-review-provider",
+			"permission-review-model", "permission-review-api-key",
+			"permission-review-base-url", "permission-review-timeout",
+			"permission-review-audit", "permission-review-audit-dir",
+		} {
 			if command.Flags().Lookup(flag) == nil {
 				t.Fatalf("%s missing runtime flag --%s", command.CommandPath(), flag)
 			}
@@ -63,8 +87,15 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 		doctorCommand,
 		inspectionMCPCommand,
 		pluginsCommand,
+		permissionReviewAuditCommand,
+		permissionReviewAuditReportCommand,
+		permissionReviewAuditDeleteCommand,
 	} {
-		for _, flag := range []string{"provider", "model", "api-key", "permission-mode", "max-turns", "tools", "mouse"} {
+		for _, flag := range []string{
+			"provider", "model", "api-key", "permission-mode", "max-turns",
+			"tools", "mouse", "permission-review-shadow",
+			"permission-review-audit", "permission-review-audit-dir",
+		} {
 			if command.Flags().Lookup(flag) != nil || command.InheritedFlags().Lookup(flag) != nil {
 				t.Fatalf("%s unexpectedly exposes --%s", command.CommandPath(), flag)
 			}
@@ -80,6 +111,11 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 	}
 	if doctorCommand.Flags().Lookup("output-format") == nil {
 		t.Fatal("doctor is missing its scoped --output-format flag")
+	}
+	if permissionReviewAuditCommand.PersistentFlags().Lookup("output-format") == nil ||
+		permissionReviewAuditCommand.PersistentFlags().Lookup("dir") == nil ||
+		permissionReviewAuditDeleteCommand.Flags().Lookup("confirm") == nil {
+		t.Fatal("permission-review-audit scoped flags are incomplete")
 	}
 	for _, name := range []string{"archive", "delete"} {
 		if command, _, err := sessionsCommand.Find([]string{name}); err == nil && command != sessionsCommand {

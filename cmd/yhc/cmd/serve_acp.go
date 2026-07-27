@@ -53,6 +53,8 @@ func runServeACP(cmd *cobra.Command, flags runtimeFlags) error {
 		ApprovalReviewAPIKey:   flags.approvalReviewAPIKey,
 		ApprovalReviewBaseURL:  flags.approvalReviewBaseURL,
 		ApprovalReviewTimeout:  flags.approvalReviewTimeout,
+		ApprovalReviewAudit:    flags.approvalReviewAudit,
+		ApprovalReviewAuditDir: flags.approvalReviewAuditDir,
 		YoloMode:               flags.yolo,
 		MaxTurns:               maxTurns,
 		CWD:                    cwd,
@@ -64,6 +66,12 @@ func runServeACP(cmd *cobra.Command, flags runtimeFlags) error {
 		return fmt.Errorf("failed to create ACP agent: %w", err)
 	}
 	defer agent.Close()
+	if flags.approvalReviewAudit {
+		fmt.Fprintln(
+			os.Stderr,
+			"Permission reviewer audit enabled (local redacted size-window; non-authoritative)",
+		)
+	}
 
 	conn := acp.NewAgentSideConnection(agent, os.Stdout, os.Stdin)
 	agent.SetConnection(conn)

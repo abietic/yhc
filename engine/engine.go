@@ -187,6 +187,7 @@ type QueryEngineConfig struct {
 	ApprovalReviewer            permission.ApprovalReviewer
 	ApprovalReviewerRoute       permission.ApprovalReviewerRoute
 	ApprovalReviewTimeout       time.Duration
+	ApprovalReviewAudit         permission.ReviewAuditSink
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -2224,7 +2225,8 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 
 	// The reviewer is a best-effort, non-authoritative shadow. It starts only
 	// after all deterministic Auto gates and before the legacy fallback.
-	e.launchPermissionReview(ctx, actionDescriptor, toolCtx)
+	reviewAuditRef := e.launchPermissionReview(ctx, actionDescriptor, toolCtx)
+	ctx = withPermissionReviewAuditRef(ctx, reviewAuditRef)
 
 	reviewFallback := false
 	if mode == permission.ModeAuto &&
@@ -2245,12 +2247,24 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 			}
 			switch decision {
 			case permission.ClassifierAllow:
+				e.recordPermissionReviewComparison(
+					ctx,
+					reviewAuditRef,
+					"legacy_classifier",
+					"allow",
+				)
 				result.Decision = permission.DecisionAllow
 				result.Message = "auto classifier approved"
 				ReportClassifierStatusCompleted(ctx, result)
 				e.denialTracking.RecordSuccess()
 				return reviewInvocationPolicy(true, "")
 			case permission.ClassifierDeny:
+				e.recordPermissionReviewComparison(
+					ctx,
+					reviewAuditRef,
+					"legacy_classifier",
+					"deny",
+				)
 				result.Decision = permission.DecisionDeny
 				result.Message = "auto classifier denied"
 				ReportClassifierStatusCompleted(ctx, result)
@@ -2553,6 +2567,7 @@ func (e *QueryEngine) promptForTool(
 	if result.settledAction != nil {
 		setSettledPermissionAction(ctx, result.settledAction)
 	}
+	e.recordPermissionReviewHumanComparison(ctx, *initialAction, result)
 	return result.Allowed(), result.Message
 }
 

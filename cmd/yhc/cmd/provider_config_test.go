@@ -129,3 +129,49 @@ func TestResolveApprovalReviewerRequiresExplicitOptInRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveApprovalReviewAuditRequiresBothOptIns(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		flags runtimeFlags
+		want  string
+	}{
+		{
+			name: "directory without audit",
+			flags: runtimeFlags{
+				approvalReviewAuditDir: t.TempDir(),
+			},
+			want: "--permission-review-audit-dir requires",
+		},
+		{
+			name: "audit without shadow",
+			flags: runtimeFlags{
+				approvalReviewAudit: true,
+			},
+			want: "--permission-review-shadow",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store, err := resolveApprovalReviewAudit(test.flags, io.Discard)
+			if store != nil || err == nil ||
+				!strings.Contains(err.Error(), test.want) {
+				t.Fatalf("store=%#v err=%v, want %q", store, err, test.want)
+			}
+		})
+	}
+
+	dir := t.TempDir() + "/audit"
+	stderr := &strings.Builder{}
+	store, err := resolveApprovalReviewAudit(runtimeFlags{
+		approvalReviewShadow:   true,
+		approvalReviewAudit:    true,
+		approvalReviewAuditDir: dir,
+	}, stderr)
+	if err != nil || store == nil {
+		t.Fatalf("enabled audit store=%#v err=%v", store, err)
+	}
+	if strings.Contains(stderr.String(), dir) ||
+		!strings.Contains(stderr.String(), "local redacted size-window") {
+		t.Fatalf("startup diagnostic = %q", stderr.String())
+	}
+}

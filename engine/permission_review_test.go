@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,12 +27,326 @@ type permissionReviewTestReviewer struct {
 	) (permission.PermissionReviewResult, error)
 }
 
+type permissionReviewAuditCapture struct {
+	mu      sync.Mutex
+	records []permission.ReviewAuditRecord
+}
+
+func (s *permissionReviewAuditCapture) Record(
+	_ context.Context,
+	record permission.ReviewAuditRecord,
+) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.records = append(s.records, record)
+	return nil
+}
+
+func (s *permissionReviewAuditCapture) snapshot() []permission.ReviewAuditRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]permission.ReviewAuditRecord(nil), s.records...)
+}
+
+type permissionReviewAuditSinkFunc func(
+	context.Context,
+	permission.ReviewAuditRecord,
+) error
+
+func (f permissionReviewAuditSinkFunc) Record(
+	ctx context.Context,
+	record permission.ReviewAuditRecord,
+) error {
+	return f(ctx, record)
+}
+
 func (r *permissionReviewTestReviewer) Review(
 	ctx context.Context,
 	request permission.PermissionReviewRequest,
 ) (permission.PermissionReviewResult, error) {
 	r.calls.Add(1)
 	return r.fn(ctx, request)
+}
+
+func TestPermissionReviewAuditClassifierCorrelation(t *testing.T) {
+	reviewer := permissionReviewImmediateReviewer()
+	audit := &permissionReviewAuditCapture{}
+	engine := newPermissionReviewTestEngine(
+		t,
+		reviewer,
+		true,
+		time.Second,
+		"",
+	)
+	engine.config.ApprovalReviewAudit = audit
+	engine.config.ChatModel = &fixedResponseModel{response: "<block/>"}
+	events := make(chan QueryEvent, 8)
+	outcome := evaluatePermissionReviewTestAction(
+		permissionReviewTestContext(
+			context.Background(),
+			"audit-classifier",
+			events,
+		),
+		engine,
+		map[string]any{
+			"subject":     "audit classifier",
+			"description": "audit classifier",
+		},
+	)
+	if outcome.Allowed || outcome.Reason != "auto classifier denied" {
+		t.Fatalf("classifier outcome = %#v", outcome)
+	}
+	waitPermissionReviewEvent(t, events, PermissionReviewCompleted)
+
+	records := audit.snapshot()
+	assertPermissionReviewAuditKinds(t, records, map[permission.ReviewAuditKind]int{
+		permission.ReviewAuditKindEligible:   1,
+		permission.ReviewAuditKindAttempt:    1,
+		permission.ReviewAuditKindTerminal:   1,
+		permission.ReviewAuditKindComparison: 1,
+	})
+	eventID := records[0].EventID
+	for _, record := range records {
+		if record.SchemaVersion != permission.ReviewAuditSchemaVersion ||
+			record.EventID != eventID ||
+			record.OccurredAt.IsZero() ||
+			record.OccurredAt.Location() != time.UTC {
+			t.Fatalf("audit correlation/defaults = %+v", record)
+		}
+	}
+	report := permission.BuildReviewAuditReport(
+		permission.ReviewAuditLoadResult{Records: records},
+		permission.ReviewAuditRetentionReport{Basis: "test_window"},
+	)
+	if report.LegacyClassifier.Denominator != 1 ||
+		report.LegacyClassifier.Disagreements != 1 ||
+		report.LegacyClassifier.FalseAllowCount != 1 {
+		t.Fatalf("classifier comparison = %+v", report.LegacyClassifier)
+	}
+	if report.Human.Status != permission.ReviewAuditEvidenceUnavailable {
+		t.Fatalf("unexpected human evidence = %+v", report.Human)
+	}
+}
+
+func TestPermissionReviewAuditDirectHumanComparison(t *testing.T) {
+	tests := []struct {
+		name             string
+		result           PermissionInteractionResult
+		wantAllowed      bool
+		wantComparison   bool
+		wantExpected     string
+		wantFinalMessage string
+	}{
+		{
+			name: "allow once",
+			result: PermissionInteractionResult{
+				Decision: PermissionAllowOnce,
+				Message:  "human allowed",
+			},
+			wantAllowed:      true,
+			wantComparison:   true,
+			wantExpected:     "allow",
+			wantFinalMessage: "human allowed",
+		},
+		{
+			name: "deny",
+			result: PermissionInteractionResult{
+				Decision: PermissionDeny,
+				Message:  "human denied",
+			},
+			wantComparison:   true,
+			wantExpected:     "deny",
+			wantFinalMessage: "human denied",
+		},
+		{
+			name: "changed input",
+			result: PermissionInteractionResult{
+				Decision: PermissionAllowOnce,
+				Message:  "human changed input",
+				UpdatedInput: map[string]any{
+					"subject":     "changed",
+					"description": "changed",
+				},
+			},
+			wantAllowed:      true,
+			wantFinalMessage: "human changed input",
+		},
+		{
+			name: "invalid adapter decision",
+			result: PermissionInteractionResult{
+				Decision: "invalid",
+				Message:  "invalid adapter response",
+			},
+			wantFinalMessage: "invalid permission adapter decision",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			audit := &permissionReviewAuditCapture{}
+			engine := newPermissionReviewTestEngine(
+				t,
+				permissionReviewImmediateReviewer(),
+				true,
+				time.Second,
+				"",
+			)
+			engine.config.ApprovalReviewAudit = audit
+			engine.config.PermissionPrompt = func(
+				context.Context,
+				PermissionPromptRequest,
+			) PermissionInteractionResult {
+				return tt.result
+			}
+			events := make(chan QueryEvent, 8)
+			outcome := evaluatePermissionReviewTestAction(
+				permissionReviewTestContext(
+					context.Background(),
+					"audit-human-"+strings.ReplaceAll(tt.name, " ", "-"),
+					events,
+				),
+				engine,
+				map[string]any{
+					"subject":     "original",
+					"description": "original",
+				},
+			)
+			if outcome.Allowed != tt.wantAllowed ||
+				outcome.Reason != tt.wantFinalMessage {
+				t.Fatalf("outcome = %#v", outcome)
+			}
+			waitPermissionReviewEvent(t, events, PermissionReviewCompleted)
+			records := audit.snapshot()
+			comparisons := make([]permission.ReviewAuditRecord, 0, 1)
+			for _, record := range records {
+				if record.Kind == permission.ReviewAuditKindComparison &&
+					record.ComparisonSource == "human" {
+					comparisons = append(comparisons, record)
+				}
+			}
+			if len(comparisons) != 0 && !tt.wantComparison {
+				t.Fatalf("excluded human result produced comparison %+v", comparisons)
+			}
+			if tt.wantComparison {
+				if len(comparisons) != 1 ||
+					comparisons[0].ExpectedDecision != tt.wantExpected {
+					t.Fatalf(
+						"human comparisons = %+v, want one %s",
+						comparisons,
+						tt.wantExpected,
+					)
+				}
+			}
+		})
+	}
+}
+
+func TestPermissionReviewAuditFailureNeverChangesPermissionOutcome(t *testing.T) {
+	tests := []struct {
+		name string
+		sink permission.ReviewAuditSink
+	}{
+		{
+			name: "error",
+			sink: permissionReviewAuditSinkFunc(func(
+				context.Context,
+				permission.ReviewAuditRecord,
+			) error {
+				return errors.New("audit unavailable")
+			}),
+		},
+		{
+			name: "panic",
+			sink: permissionReviewAuditSinkFunc(func(
+				context.Context,
+				permission.ReviewAuditRecord,
+			) error {
+				panic("audit panic")
+			}),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			engine := newPermissionReviewTestEngine(
+				t,
+				permissionReviewImmediateReviewer(),
+				true,
+				time.Second,
+				"",
+			)
+			engine.config.ApprovalReviewAudit = tt.sink
+			events := make(chan QueryEvent, 8)
+			outcome := evaluatePermissionReviewTestAction(
+				permissionReviewTestContext(
+					context.Background(),
+					"audit-failure-"+tt.name,
+					events,
+				),
+				engine,
+				map[string]any{
+					"subject":     "audit failure",
+					"description": "audit failure",
+				},
+			)
+			if outcome.Allowed || outcome.Reason != "legacy denied" {
+				t.Fatalf("audit failure changed outcome = %#v", outcome)
+			}
+			waitPermissionReviewEvent(t, events, PermissionReviewCompleted)
+		})
+	}
+}
+
+func TestPermissionReviewAuditRequiresShadowOptIn(t *testing.T) {
+	audit := &permissionReviewAuditCapture{}
+	engine := newPermissionReviewTestEngine(
+		t,
+		permissionReviewImmediateReviewer(),
+		false,
+		time.Second,
+		"",
+	)
+	engine.config.ApprovalReviewAudit = audit
+	events := make(chan QueryEvent, 4)
+	outcome := evaluatePermissionReviewTestAction(
+		permissionReviewTestContext(
+			context.Background(),
+			"audit-disabled",
+			events,
+		),
+		engine,
+		map[string]any{
+			"subject":     "disabled",
+			"description": "disabled",
+		},
+	)
+	if outcome.Allowed || outcome.Reason != "legacy denied" {
+		t.Fatalf("outcome = %#v", outcome)
+	}
+	if records := audit.snapshot(); len(records) != 0 {
+		t.Fatalf("audit wrote without shadow opt-in: %+v", records)
+	}
+}
+
+func assertPermissionReviewAuditKinds(
+	t *testing.T,
+	records []permission.ReviewAuditRecord,
+	want map[permission.ReviewAuditKind]int,
+) {
+	t.Helper()
+	got := make(map[permission.ReviewAuditKind]int)
+	for _, record := range records {
+		got[record.Kind]++
+	}
+	if len(records) == 0 {
+		t.Fatal("no permission review audit records")
+	}
+	for kind, count := range want {
+		if got[kind] != count {
+			t.Fatalf("audit kind %s count = %d, want %d; records=%+v", kind, got[kind], count, records)
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("unexpected audit kinds = %+v, want %+v", got, want)
+	}
 }
 
 func TestPermissionReviewProjectionSeparatesTrustAndRedactsHostData(t *testing.T) {
