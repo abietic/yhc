@@ -29,6 +29,37 @@ type renderCacheEntry struct {
 	environment renderEnvironmentIdentity
 }
 
+// chatViewportRowKind describes one final published chat row. Only transcript
+// rows can participate in application-managed selection.
+type chatViewportRowKind uint8
+
+const (
+	chatViewportRowEmpty chatViewportRowKind = iota
+	chatViewportRowSticky
+	chatViewportRowPadding
+	chatViewportRowTranscript
+	chatViewportRowItemGap
+	chatViewportRowPill
+)
+
+type chatViewportRow struct {
+	kind       chatViewportRowKind
+	itemIdx    int
+	lineInItem int
+}
+
+// chatViewportProjection is the immutable, viewport-bounded counterpart of
+// the exact string returned by Render.
+type chatViewportProjection struct {
+	width, height int
+	environment   renderEnvironmentIdentity
+	frameGen      uint64
+	contentGen    uint64
+	contentRect   layoutRect
+	rows          []chatViewportRow
+	pill          chatPillGeometry
+}
+
 // ChatView manages the scrollable list of chat messages.
 type ChatView struct {
 	items        []ChatItem
@@ -56,10 +87,18 @@ type ChatView struct {
 
 	// Viewport cache — avoids re-assembly when nothing changed between View() calls
 	viewDirty bool
-	viewCache string
+	// contentDirty distinguishes endpoint/reflow invalidation from a final-frame
+	// only change such as scroll, follow, sticky chrome, or a pill overlay.
+	contentDirty bool
+	viewCache    string
 	// viewCacheEnvironment binds the assembled viewport to the same immutable
 	// geometry input as its per-item entries.
 	viewCacheEnvironment renderEnvironmentIdentity
+	viewCacheWidth       int
+	viewCacheHeight      int
+	viewportProjection   *chatViewportProjection
+	frameGeneration      uint64
+	contentGeneration    uint64
 	pillGeometryCache    chatPillGeometry
 
 	// For streaming assistant/thinking messages
@@ -210,113 +249,84 @@ func (c *ChatView) Height() int {
 // viewportPosToItemPoint converts a viewport-relative (col, row) position
 // to an item-based coordinate. Returns nil if the position is outside content.
 func (c *ChatView) viewportPosToItemPoint(col, row int) *selItemPoint {
-	if len(c.items) == 0 || row < 0 {
+	p := c.currentViewportProjection()
+	if p == nil || row < 0 || row >= len(p.rows) {
 		return nil
 	}
-	// Account for bottom-gravity padding at top of viewport.
-	contentH := c.visibleContentHeight()
-	if contentH < c.height {
-		row -= c.height - contentH
-		if row < 0 {
-			return nil // clicked on padding area
-		}
+	descriptor := p.rows[row]
+	if descriptor.kind != chatViewportRowTranscript {
+		return nil
 	}
-	rw := c.renderWidth()
-	// Walk visible items from offsetIdx, accounting for offsetLine.
-	budget := row
-	for idx := c.offsetIdx; idx < len(c.items); idx++ {
-		entry := c.renderItem(c.items[idx], rw)
-		startLine := 0
-		if idx == c.offsetIdx {
-			startLine = c.offsetLine
-		}
-		avail := entry.height - startLine
-		if budget < avail {
-			lineInItem := startLine + budget
-			// Clamp the terminal cell column through the exact profile that
-			// rendered this cached row.
-			cell := col
-			lineCells := selectionLineCells(c.environment.profile, entry.lines[lineInItem])
-			if cell > lineCells {
-				cell = lineCells
-			}
-			if cell < 0 {
-				cell = 0
-			}
-			return &selItemPoint{itemIdx: idx, lineInItem: lineInItem, col: cell}
-		}
-		budget -= avail
-		// Account for gap line between items
-		if idx < len(c.items)-1 {
-			if budget == 0 {
-				// On the gap line — attribute to end of current item
-				last := entry.height - 1
-				lineCells := selectionLineCells(c.environment.profile, entry.lines[last])
-				return &selItemPoint{itemIdx: idx, lineInItem: last, col: lineCells}
-			}
-			budget--
-		}
-	}
-	// Past end — clamp to last item last line
-	if len(c.items) > 0 {
-		lastIdx := len(c.items) - 1
-		entry := c.renderItem(c.items[lastIdx], rw)
-		lastLine := entry.height - 1
-		lineCells := selectionLineCells(c.environment.profile, entry.lines[lastLine])
-		return &selItemPoint{itemIdx: lastIdx, lineInItem: lastLine, col: lineCells}
-	}
-	return nil
+	lineCells := selectionLineCells(c.environment.profile, c.GetItemLine(descriptor.itemIdx, descriptor.lineInItem))
+	return &selItemPoint{itemIdx: descriptor.itemIdx, lineInItem: descriptor.lineInItem, col: min(max(col, 0), lineCells)}
 }
 
 // ItemPointToViewportRow converts an item-based coordinate to a viewport-relative
 // row. Returns negative if above viewport, >= height if below.
 func (c *ChatView) ItemPointToViewportRow(itemIdx, lineInItem int) int {
-	if itemIdx < c.offsetIdx {
-		return -1 // above viewport
+	p := c.currentViewportProjection()
+	if p == nil {
+		return -1
 	}
-	rw := c.renderWidth()
-	row := 0
-	for idx := c.offsetIdx; idx <= itemIdx && idx < len(c.items); idx++ {
-		entry := c.renderItem(c.items[idx], rw)
-		startLine := 0
-		if idx == c.offsetIdx {
-			startLine = c.offsetLine
+	for row, descriptor := range p.rows {
+		if descriptor.kind == chatViewportRowTranscript && descriptor.itemIdx == itemIdx && descriptor.lineInItem == lineInItem {
+			return row
 		}
-		if idx == itemIdx {
-			row += lineInItem - startLine
-			break
+	}
+	first, last := -1, -1
+	for row, descriptor := range p.rows {
+		if descriptor.kind != chatViewportRowTranscript {
+			continue
 		}
-		row += entry.height - startLine + 1 // +1 for gap
+		if first < 0 {
+			first = row
+		}
+		last = row
 	}
-	// Account for bottom-gravity padding: when content is shorter than
-	// the viewport, empty lines are prepended (content shifts down).
-	contentHeight := c.visibleContentHeight()
-	if contentHeight < c.height {
-		row += c.height - contentHeight
+	if first < 0 {
+		return -1
 	}
-	return row
+	firstPoint, lastPoint := p.rows[first], p.rows[last]
+	if itemIdx < firstPoint.itemIdx || (itemIdx == firstPoint.itemIdx && lineInItem < firstPoint.lineInItem) {
+		return -1
+	}
+	if itemIdx > lastPoint.itemIdx || (itemIdx == lastPoint.itemIdx && lineInItem > lastPoint.lineInItem) {
+		return p.height
+	}
+	return -1
 }
 
-// visibleContentHeight returns the number of content lines visible from
-// the current scroll position (without padding).
-func (c *ChatView) visibleContentHeight() int {
-	rw := c.renderWidth()
-	total := 0
-	for idx := c.offsetIdx; idx < len(c.items); idx++ {
-		entry := c.renderItem(c.items[idx], rw)
-		startLine := 0
-		if idx == c.offsetIdx {
-			startLine = c.offsetLine
-		}
-		total += entry.height - startLine
-		if idx < len(c.items)-1 {
-			total++ // gap
-		}
-		if total >= c.height {
-			return c.height
+func (c *ChatView) currentViewportProjection() *chatViewportProjection {
+	if c == nil {
+		return nil
+	}
+	p := c.viewportProjection
+	if c.viewDirty || c.viewCache == "" || p == nil ||
+		p.environment != c.environment.identity() ||
+		p.width != c.viewCacheWidth || p.height != c.viewCacheHeight ||
+		p.frameGen != c.frameGeneration || p.contentGen != c.contentGeneration ||
+		len(p.rows) != p.height {
+		return nil
+	}
+	return p
+}
+
+func (c *ChatView) nearestSelectableViewportPoint(col, row int) *selItemPoint {
+	p := c.currentViewportProjection()
+	if p == nil {
+		return nil
+	}
+	row = min(max(row, 0), len(p.rows)-1)
+	for distance := 0; distance < len(p.rows); distance++ {
+		for _, candidate := range []int{row - distance, row + distance} {
+			if candidate >= 0 && candidate < len(p.rows) {
+				if point := c.viewportPosToItemPoint(col, candidate); point != nil {
+					return point
+				}
+			}
 		}
 	}
-	return total
+	return nil
 }
 
 // GetItemLine returns a specific rendered line from an item.
@@ -408,6 +418,7 @@ func NewChatView(styles Styles) *ChatView {
 func newChatViewWithRenderEnvironment(env RenderEnvironment) *ChatView {
 	env = env.normalized()
 	return &ChatView{
+		contentDirty:     true,
 		followState:      newChatFollowState(),
 		styles:           env.styles,
 		environment:      env,
@@ -430,12 +441,24 @@ func (c *ChatView) SetRenderEnvironment(env RenderEnvironment) {
 	c.environment = env.normalized()
 	c.styles = c.environment.styles
 	c.themeGen = c.environment.themeGen // retained for compatibility tests
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 func (c *ChatView) SetSize(width, height int) {
+	widthChanged := c.width != width
 	c.width = width
 	c.height = height
+	if widthChanged {
+		c.invalidateContent()
+		return
+	}
+	c.invalidateFrame()
+}
+
+func (c *ChatView) invalidateFrame() { c.viewDirty = true }
+
+func (c *ChatView) invalidateContent() {
+	c.contentDirty = true
 	c.viewDirty = true
 }
 
@@ -445,7 +468,7 @@ func (c *ChatView) SetSize(width, height int) {
 func (c *ChatView) SetSpinnerCount(count int) {
 	c.spinnerCount = count
 	if c.followState.following {
-		c.viewDirty = true
+		c.invalidateFrame()
 	}
 }
 
@@ -455,12 +478,12 @@ func (c *ChatView) ResetFollow() {
 		return
 	}
 	c.followState.follow()
-	c.viewDirty = true
+	c.invalidateFrame()
 }
 
 func (c *ChatView) restoreAway() {
 	c.followState.restoreAway()
-	c.viewDirty = true
+	c.invalidateFrame()
 }
 
 // Reset removes all rendered conversation state while preserving dimensions
@@ -478,7 +501,7 @@ func (c *ChatView) Reset() {
 	c.historyKeyOwners = make(map[string]ChatItem)
 	c.historySequence = 0
 	c.renderCache = make(map[string]*renderCacheEntry)
-	c.viewDirty = true
+	c.invalidateContent()
 	c.viewCache = ""
 	c.viewCacheEnvironment = renderEnvironmentIdentity{}
 }
@@ -501,7 +524,7 @@ func (c *ChatView) appendHistoryItem(item HistoryItem, intent chatAppendIntent) 
 	c.items = append(c.items, legacy)
 	c.registerHistoryItem(legacy, item)
 	c.followState.recordAppend(intent)
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 func (c *ChatView) appendChatItem(item ChatItem) {
@@ -515,6 +538,7 @@ func (c *ChatView) appendChatItemWithIntent(item ChatItem, intent chatAppendInte
 	c.items = append(c.items, item)
 	c.registerHistoryItem(item, nil)
 	c.followState.recordAppend(intent)
+	c.invalidateContent()
 }
 
 func (c *ChatView) withHydrationIntent(fn func()) {
@@ -682,7 +706,7 @@ func (c *ChatView) forgetHistoryItem(item ChatItem) {
 func (c *ChatView) AppendUser(content string) {
 	c.appendChatItem(&UserMessage{content: content})
 	c.retireCurrentAssistant()
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 func (c *ChatView) AppendUserWithComposer(content string, elements []threadComposerElement) {
@@ -690,19 +714,19 @@ func (c *ChatView) AppendUserWithComposer(content string, elements []threadCompo
 		content: content, composerElements: cloneThreadComposerElements(elements),
 	})
 	c.retireCurrentAssistant()
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // AppendSystem adds a system/info message.
 func (c *ChatView) AppendSystem(content string) {
 	c.appendChatItem(&SystemMessage{content: content})
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // AppendCompactBoundary adds a compact boundary marker with dedicated styling.
 func (c *ChatView) AppendCompactBoundary(stats string) {
 	c.appendChatItem(&CompactBoundaryMessage{stats: stats})
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // AppendCompactBoundaryWithStats adds a compact boundary marker with structured metrics.
@@ -713,32 +737,32 @@ func (c *ChatView) AppendCompactBoundaryWithStats(messagesCompacted, tokensBefor
 		tokensAfter:       tokensAfter,
 		contextPercent:    contextPercent,
 	})
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // AppendInterruption adds a styled interruption marker.
 func (c *ChatView) AppendInterruption() {
 	c.appendChatItem(&InterruptionMessage{})
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // AppendCompactSummary adds a structured summary message for resumed sessions.
 func (c *ChatView) AppendCompactSummary(messageCount int) {
 	c.appendChatItem(&CompactSummaryMessage{messageCount: messageCount})
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // AppendHelp adds a styled help menu to the chat.
 func (c *ChatView) AppendHelp(entries []HelpEntry) {
 	c.appendChatItem(&HelpMessage{entries: entries})
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // FinishAssistant marks the current assistant message as finished.
 func (c *ChatView) FinishAssistant() {
 	if c.currentAssistant != nil {
 		if c.currentAssistant.Finalize() {
-			c.viewDirty = true
+			c.invalidateContent()
 		}
 	}
 	c.FinishThinking()
@@ -751,7 +775,7 @@ func (c *ChatView) FinishThinking() {
 		c.currentThinking.finishedAt = time.Now()
 		c.currentThinking.expanded = false
 		c.currentThinking.version++
-		c.viewDirty = true
+		c.invalidateContent()
 	}
 }
 
@@ -772,7 +796,7 @@ func (c *ChatView) AppendOrUpdateAssistant(content string) {
 		c.appendChatItem(c.currentAssistant)
 	}
 	c.currentAssistant.ReplaceContent(content)
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // StreamThinkingDelta appends streaming reasoning content to the current thinking message.
@@ -785,7 +809,7 @@ func (c *ChatView) StreamThinkingDelta(delta string) {
 		c.appendChatItem(c.currentThinking)
 	}
 	c.currentThinking.AppendDelta(delta)
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // StreamAssistantDelta appends streaming content to the current assistant message.
@@ -796,7 +820,7 @@ func (c *ChatView) StreamAssistantDelta(delta string) {
 		c.appendChatItem(c.currentAssistant)
 	}
 	c.currentAssistant.AppendDelta(delta)
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // AppendOrUpdateTool creates or updates a tool item by ID.
@@ -813,7 +837,7 @@ func (c *ChatView) AppendOrUpdateTool(toolCallID, toolName, input string) {
 				existing.updateDescription()
 			}
 			existing.version++
-			c.viewDirty = true
+			c.invalidateContent()
 			return
 		}
 	} else {
@@ -828,7 +852,7 @@ func (c *ChatView) AppendOrUpdateTool(toolCallID, toolName, input string) {
 					t.updateDescription()
 				}
 				t.version++
-				c.viewDirty = true
+				c.invalidateContent()
 				return
 			}
 		}
@@ -847,7 +871,7 @@ func (c *ChatView) AppendOrUpdateTool(toolCallID, toolName, input string) {
 		c.toolsByID[toolCallID] = tool
 	}
 	c.retireCurrentAssistant()
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // AppendToolStart adds a new running tool item, tracked by ID.
@@ -865,7 +889,7 @@ func (c *ChatView) AppendToolStart(toolCallID, toolName, input string) {
 		c.toolsByID[toolCallID] = tool
 	}
 	c.retireCurrentAssistant()
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // findTool locates a tool message by ID first, then falls back to last running match by name.
@@ -908,7 +932,7 @@ func (c *ChatView) UpdateToolResult(toolCallID, toolName, result string) {
 	}
 	c.retireCurrentAssistant()
 	c.tryCollapseTools()
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // UpdateToolProgress shows streaming progress on a running tool (e.g. Bash stdout).
@@ -918,7 +942,7 @@ func (c *ChatView) UpdateToolProgress(toolCallID, toolName, content string) {
 	if tool != nil && tool.status == ToolRunning {
 		tool.output = content
 		tool.version++
-		c.viewDirty = true
+		c.invalidateContent()
 	}
 }
 
@@ -935,7 +959,7 @@ func (c *ChatView) UpdateAgentToolTrace(toolCallID string, trace agentToolTrace)
 	}
 	tool.agentTrace = &cloned
 	tool.version++
-	c.viewDirty = true
+	c.invalidateContent()
 	return true
 }
 
@@ -988,7 +1012,7 @@ func (c *ChatView) UpdateToolError(toolCallID, toolName, errMsg string) {
 			c.toolsByID[toolCallID] = newTool
 		}
 	}
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // tryCollapseTools checks if the last 2+ items are consecutive finished
@@ -1047,7 +1071,7 @@ func (c *ChatView) ScrollUp(n int) {
 		c.computeFollowOffset(c.renderWidth(), c.height)
 	}
 	c.followState.leave()
-	c.viewDirty = true
+	c.invalidateFrame()
 	for n > 0 {
 		if c.offsetLine > 0 {
 			step := n
@@ -1073,7 +1097,7 @@ func (c *ChatView) ScrollDown(n int) {
 	if n <= 0 || c.followState.following {
 		return
 	}
-	c.viewDirty = true
+	c.invalidateFrame()
 	rw := c.renderWidth()
 	for n > 0 {
 		if c.offsetIdx >= len(c.items) {
@@ -1134,7 +1158,7 @@ func (c *ChatView) ScrollToTop() {
 	c.followState.leave()
 	c.offsetIdx = 0
 	c.offsetLine = 0
-	c.viewDirty = true
+	c.invalidateFrame()
 }
 
 // ScrollToBottom scrolls to the bottom.
@@ -1143,7 +1167,7 @@ func (c *ChatView) ScrollToBottom() {
 		return // already at bottom
 	}
 	c.followState.follow()
-	c.viewDirty = true
+	c.invalidateFrame()
 }
 
 // ScrollAnimated initiates an animated scroll over multiple frames.
@@ -1208,7 +1232,7 @@ func (c *ChatView) ScrollToItem(idx int) {
 	c.followState.leave()
 	c.offsetIdx = idx
 	c.offsetLine = 0
-	c.viewDirty = true
+	c.invalidateFrame()
 }
 
 func (c *ChatView) canScrollAway() bool {
@@ -1252,7 +1276,7 @@ func (c *ChatView) TruncateFrom(fromIdx int) {
 	c.currentAssistant = nil
 	c.currentThinking = nil
 	c.followState.follow()
-	c.viewDirty = true
+	c.invalidateContent()
 }
 
 // ToggleExpand toggles the newest item that exposes semantic expansion.
@@ -1263,7 +1287,7 @@ func (c *ChatView) ToggleExpand() {
 			continue
 		}
 		item.ToggleExpanded()
-		c.viewDirty = true
+		c.invalidateContent()
 		return
 	}
 }
@@ -1412,6 +1436,13 @@ func (c *ChatView) Render(width, height int) string {
 		width = 10
 	}
 	chatHeight := height
+	environment := c.environment.identity()
+	if projection := c.currentViewportProjection(); projection != nil &&
+		c.viewCacheEnvironment == environment &&
+		c.viewCacheWidth == width && c.viewCacheHeight == chatHeight &&
+		projection.width == width && projection.height == chatHeight {
+		return c.viewCache
+	}
 	if len(c.items) == 0 {
 		empty := contentRenderStyleBox(
 			c.environment.normalized().profile,
@@ -1420,14 +1451,8 @@ func (c *ChatView) Render(width, height int) string {
 			height,
 			"No messages yet. Type a prompt to begin.",
 		)
+		c.publishViewportFrame(empty, width, height, make([]chatViewportRow, height), chatPillGeometry{})
 		return empty
-	}
-
-	// Viewport cache: if nothing changed since last render, return cached string.
-	environment := c.environment.identity()
-	if !c.viewDirty && c.viewCache != "" &&
-		c.viewCacheEnvironment == environment {
-		return c.viewCache
 	}
 
 	renderWidth := c.renderWidth()
@@ -1475,6 +1500,7 @@ func (c *ChatView) Render(width, height int) string {
 	// Pre-allocate to avoid repeated grow.
 	budget := height
 	lines := make([]string, 0, height)
+	rows := make([]chatViewportRow, 0, chatHeight)
 
 	for idx := c.offsetIdx; idx < len(c.items) && budget > 0; idx++ {
 		entry := c.renderItem(c.items[idx], renderWidth)
@@ -1493,11 +1519,15 @@ func (c *ChatView) Render(width, height int) string {
 			take = budget
 		}
 		lines = append(lines, available[:take]...)
+		for line := 0; line < take; line++ {
+			rows = append(rows, chatViewportRow{kind: chatViewportRowTranscript, itemIdx: idx, lineInItem: startLine + line})
+		}
 		budget -= take
 
 		// Gap between items
 		if budget > 0 && idx < len(c.items)-1 {
 			lines = append(lines, "")
+			rows = append(rows, chatViewportRow{kind: chatViewportRowItemGap})
 			budget--
 		}
 	}
@@ -1506,10 +1536,16 @@ func (c *ChatView) Render(width, height int) string {
 	if len(lines) < height {
 		pad := make([]string, height-len(lines))
 		lines = append(pad, lines...)
+		padding := make([]chatViewportRow, len(pad))
+		for i := range padding {
+			padding[i].kind = chatViewportRowPadding
+		}
+		rows = append(padding, rows...)
 	}
 
 	if stickyLine != "" {
 		lines = append([]string{stickyLine}, lines...)
+		rows = append([]chatViewportRow{{kind: chatViewportRowSticky}}, rows...)
 	}
 
 	// New messages pill overlays its published final row using shared
@@ -1517,13 +1553,51 @@ func (c *ChatView) Render(width, height int) string {
 	if geometry := c.pillGeometry(width, chatHeight); geometry.visible &&
 		geometry.row >= 0 && geometry.row < len(lines) {
 		lines[geometry.row] = geometry.renderedLine
+		rows[geometry.row] = chatViewportRow{kind: chatViewportRowPill}
 	}
 
 	result := strings.Join(lines, "\n")
-	c.viewCache = result
-	c.viewCacheEnvironment = environment
-	c.viewDirty = false
+	c.publishViewportFrame(result, width, chatHeight, rows, c.pillGeometry(width, chatHeight))
 	return result
+}
+
+func (c *ChatView) publishViewportFrame(frame string, width, height int, rows []chatViewportRow, pill chatPillGeometry) {
+	if len(rows) != height {
+		rows = make([]chatViewportRow, height)
+		for i := range rows {
+			rows[i].kind = chatViewportRowEmpty
+		}
+	}
+	publishedRows := append([]chatViewportRow(nil), rows...)
+	if c.frameGeneration < ^uint64(0) {
+		c.frameGeneration++
+	}
+	if c.contentDirty && c.contentGeneration < ^uint64(0) {
+		c.contentGeneration++
+	}
+	first, last := -1, -1
+	for i, row := range publishedRows {
+		if row.kind == chatViewportRowTranscript {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	contentRect := layoutRect{Width: width}
+	if first >= 0 {
+		contentRect.Y, contentRect.Height = first, last-first+1
+	}
+	projection := &chatViewportProjection{
+		width: width, height: height, environment: c.environment.identity(),
+		frameGen: c.frameGeneration, contentGen: c.contentGeneration,
+		contentRect: contentRect, rows: publishedRows, pill: pill,
+	}
+	c.viewCache, c.viewCacheEnvironment = frame, projection.environment
+	c.viewCacheWidth, c.viewCacheHeight = width, height
+	c.viewportProjection = projection
+	c.viewDirty = false
+	c.contentDirty = false
 }
 
 // findLastUserPromptBefore walks backward from idx-1 to find the most recent

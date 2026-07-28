@@ -62,14 +62,15 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	}
 	waitPTYContains(t, command, output, "100x28")
 
-	writePTY(t, terminal, "\x1b[<0;3;6M")
-	writePTY(t, terminal, "\x1b[<32;16;6M")
-	waitPTYContains(t, command, output, "SEL")
-	writePTY(t, terminal, "\x1b[<0;16;6m")
+	mark := output.size()
+	writePTY(t, terminal, "\x1b[<0;3;5M")
+	writePTY(t, terminal, "\x1b[<32;16;5M")
+	waitPTYContainsAfter(t, command, output, mark, "100x28 SEL DRAFT")
+	writePTY(t, terminal, "\x1b[<0;16;5m")
 
 	// Escape must be sent as separate terminal keys; adjacent ESC bytes are an
 	// ambiguous Alt sequence in a real parser.
-	mark := output.size()
+	mark = output.size()
 	writePTY(t, terminal, "\x1b")
 	waitPTYContainsAfter(t, command, output, mark, "NOSEL DRAFT")
 	mark = output.size()

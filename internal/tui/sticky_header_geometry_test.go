@@ -83,6 +83,7 @@ func TestJumpToBottomPillHitbox(t *testing.T) {
 	}
 	app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
 	app.chat.ScrollUp(1)
+	app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
 
 	row := app.layout.chatHeight - 1
 	width := app.layout.chatRect.Width
@@ -109,6 +110,7 @@ func TestJumpToBottomPillClickRestoresFollow(t *testing.T) {
 	}
 	app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
 	app.chat.ScrollUp(1)
+	app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
 	if app.chat.Following() {
 		t.Fatal("precondition: chat should be scrolled away")
 	}

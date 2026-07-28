@@ -115,9 +115,21 @@ func TestAppSyncAgentTraceAndCtrlBOpensExistingDetail(t *testing.T) {
 
 	app.popDialog(StateBackgroundTasks)
 	app.backgroundTasks.Close()
+	app.state = StateChat
 	_, _ = app.Update(tea.WindowSizeMsg{Width: 72, Height: 20})
 	_ = app.View()
-	linkY := app.layout.chatRect.bottom() - 1
+	projection := app.chat.currentViewportProjection()
+	linkRow := -1
+	for row := range projection.rows {
+		if agentID, ok := app.chat.AgentTraceTargetAtViewportRow(row); ok && agentID == "agent-1" {
+			linkRow = row
+			break
+		}
+	}
+	if linkRow < 0 {
+		t.Fatalf("published Agent trace link row not found: %#v", projection.rows)
+	}
+	linkY := app.layout.chatRect.Y + linkRow
 	_, _ = app.Update(tea.MouseMsg{X: 8, Y: linkY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 	_, _ = app.Update(tea.MouseMsg{X: 8, Y: linkY, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
 	if app.state != StateBackgroundTasks || app.backgroundTasks.detailAgent != "agent-1" {

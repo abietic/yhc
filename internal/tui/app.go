@@ -909,12 +909,22 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Edge-scroll during drag: auto-scroll when dragging near/beyond edges.
 		if a.selection.IsDragging() && msg.Action == tea.MouseActionMotion {
-			if chatY <= 0 {
+			projection := a.chat.currentViewportProjection()
+			if projection == nil || projection.contentRect.Height == 0 {
+				return a, nil
+			}
+			if chatY <= projection.contentRect.Y {
 				a.chat.ScrollUp(1)
-				a.selection.UpdateFocusForEdgeScroll(chatX, 0, a.chat)
-			} else if chatY >= a.layout.chatHeight-1 {
+				a.chat.Render(a.layout.chatRect.Width, a.layout.chatHeight)
+				if updated := a.chat.currentViewportProjection(); updated != nil {
+					a.selection.UpdateFocusForEdgeScroll(chatX, updated.contentRect.Y, a.chat)
+				}
+			} else if chatY >= projection.contentRect.bottom()-1 {
 				a.chat.ScrollDown(1)
-				a.selection.UpdateFocusForEdgeScroll(chatX, a.layout.chatHeight-1, a.chat)
+				a.chat.Render(a.layout.chatRect.Width, a.layout.chatHeight)
+				if updated := a.chat.currentViewportProjection(); updated != nil {
+					a.selection.UpdateFocusForEdgeScroll(chatX, updated.contentRect.bottom()-1, a.chat)
+				}
 			} else {
 				a.selection.updateForChat(chatX, chatY, a.chat)
 			}
@@ -2492,9 +2502,16 @@ func (a *App) applyViewportHighlight(rendered string) string {
 	if !ok {
 		return rendered
 	}
+	projection := a.chat.currentViewportProjection()
+	if projection == nil {
+		return rendered
+	}
 	lines := strings.Split(rendered, "\n")
 	for row := startRow; row <= endRow && row < len(lines); row++ {
 		if row < 0 {
+			continue
+		}
+		if row >= len(projection.rows) || projection.rows[row].kind != chatViewportRowTranscript {
 			continue
 		}
 		fromCell := 0
@@ -5537,7 +5554,11 @@ func (a *App) pillClickHits(chatX, chatY int) bool {
 	if a == nil || a.chat == nil {
 		return false
 	}
-	geometry := a.chat.pillGeometry(a.layout.chatRect.Width, a.layout.chatHeight)
+	projection := a.chat.currentViewportProjection()
+	if projection == nil {
+		return false
+	}
+	geometry := projection.pill
 	if geometry.action != chatPillActionFollow {
 		return false
 	}

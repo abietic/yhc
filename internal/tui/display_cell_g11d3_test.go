@@ -133,7 +133,8 @@ func TestG11D3PillGeometryPublishedHitBounds(t *testing.T) {
 	}
 	app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
 	app.chat.ScrollToTop()
-	geometry := app.chat.pillGeometry(app.layout.chatRect.Width, app.layout.chatHeight)
+	app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
+	geometry := app.chat.currentViewportProjection().pill
 	if !app.pillClickHits(geometry.start, geometry.row) || !app.pillClickHits(geometry.end-1, geometry.row) {
 		t.Fatalf("published boundary did not hit: %#v", geometry)
 	}

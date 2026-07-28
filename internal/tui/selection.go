@@ -100,6 +100,9 @@ func (s *Selection) HandleMouseForChat(msg tea.MouseMsg, chatX, chatY int, chat 
 			s.finishForChat(chatX, chatY, chat)
 			return true
 		}
+		// Double/triple click selections are complete on press, but their
+		// matching release must still consume/copy before business actions.
+		return s.HasSelection()
 	}
 	return false
 }
@@ -144,7 +147,10 @@ func (s *Selection) updateForChat(col, row int, chat *ChatView) {
 	}
 	pt := chat.viewportPosToItemPoint(col, row)
 	if pt == nil {
-		return
+		pt = chat.nearestSelectableViewportPoint(col, row)
+		if pt == nil {
+			return
+		}
 	}
 	if s.focus == nil && *pt == *s.anchor {
 		return
@@ -159,6 +165,9 @@ func (s *Selection) finishForChat(col, row int, chat *ChatView) {
 		return
 	}
 	pt := chat.viewportPosToItemPoint(col, row)
+	if pt == nil {
+		pt = chat.nearestSelectableViewportPoint(col, row)
+	}
 	if pt != nil {
 		s.focus = pt
 	}
@@ -205,6 +214,9 @@ func (s *Selection) UpdateFocusForEdgeScroll(col, clampedRow int, chat *ChatView
 		return
 	}
 	pt := chat.viewportPosToItemPoint(col, clampedRow)
+	if pt == nil {
+		pt = chat.nearestSelectableViewportPoint(col, clampedRow)
+	}
 	if pt != nil {
 		s.focus = pt
 	}
@@ -230,7 +242,11 @@ func (s *Selection) GetViewportHighlightRange(chat *ChatView) (startRow, startCo
 	sr := chat.ItemPointToViewportRow(start.itemIdx, start.lineInItem)
 	er := chat.ItemPointToViewportRow(end.itemIdx, end.lineInItem)
 
-	height := chat.Height()
+	p := chat.currentViewportProjection()
+	if p == nil {
+		return 0, 0, 0, 0, false
+	}
+	height := p.height
 	if sr >= height && er >= height {
 		return 0, 0, 0, 0, false
 	}

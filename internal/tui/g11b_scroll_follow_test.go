@@ -188,6 +188,7 @@ func TestG11BPositiveScrollAndPillClickRestoreFollow(t *testing.T) {
 	}
 	app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
 	app.chat.ScrollToTop()
+	app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
 	x := app.layout.chatRect.Width / 2
 	y := app.layout.chatRect.Y + app.layout.chatHeight - 1
 	if !app.pillClickHits(x, app.layout.chatHeight-1) {
