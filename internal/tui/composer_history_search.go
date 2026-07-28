@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/internal/tui/keybindings"
 )
@@ -35,21 +35,21 @@ func (a *App) startHistorySearch() {
 	a.updateLayout()
 }
 
-func (a *App) handleHistorySearchKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) handleHistorySearchKey(msg tea.KeyPressMsg) tea.Cmd {
 	if !a.historySearch.Active {
 		return nil
 	}
 	if handled, cmd := a.resolveKeyAction(msg, keybindings.ContextHistorySearch); handled {
 		return cmd
 	}
-	switch msg.Type {
-	case tea.KeyRunes:
-		if msg.Alt || len(msg.Runes) == 0 {
+	switch {
+	case msg.Text != "":
+		if msg.Mod.Contains(tea.ModAlt) {
 			return nil
 		}
-		a.historySearch.Query += string(msg.Runes)
+		a.historySearch.Query += msg.Text
 		a.refreshHistorySearch()
-	case tea.KeyBackspace, tea.KeyCtrlH:
+	case msg.Code == tea.KeyBackspace || msg.String() == "ctrl+h":
 		query := []rune(a.historySearch.Query)
 		if len(query) > 0 {
 			a.historySearch.Query = string(query[:len(query)-1])

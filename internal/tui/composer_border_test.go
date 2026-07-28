@@ -6,18 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 
 	"github.com/abietic/yhc/engine/permission"
 )
 
 func TestComposerBorderFollowsCurrentMode(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	defer lipgloss.SetColorProfile(previous)
-
 	for _, theme := range []ThemeName{ThemePolarNight, ThemeDaybreak, ThemeDarkAnsi} {
 		t.Run(string(theme), func(t *testing.T) {
-			lipgloss.SetColorProfile(toolBadgeColorProfile(theme))
 			app := newTestApp(80, 24)
 			app.styles = StylesForTheme(theme)
 
@@ -25,7 +21,7 @@ func TestComposerBorderFollowsCurrentMode(t *testing.T) {
 				name      string
 				inputMode InputMode
 				permMode  permission.Mode
-				want      lipgloss.TerminalColor
+				want      tuiColor
 			}{
 				{"default", InputNormal, permission.ModeDefault, app.styles.AssistantPrefix.GetForeground()},
 				{"plan", InputNormal, permission.ModePlan, app.styles.AuroraSky.GetForeground()},
@@ -57,10 +53,6 @@ func TestComposerBorderFollowsCurrentMode(t *testing.T) {
 }
 
 func TestComposerBorderTracksModeOnNextFrame(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(toolBadgeColorProfile(ThemePolarNight))
-	defer lipgloss.SetColorProfile(previous)
-
 	app := newTestApp(80, 24)
 	app.styles = StylesForTheme(ThemePolarNight)
 
@@ -68,7 +60,7 @@ func TestComposerBorderTracksModeOnNextFrame(t *testing.T) {
 		name      string
 		inputMode InputMode
 		permMode  permission.Mode
-		want      lipgloss.TerminalColor
+		want      tuiColor
 	}{
 		{"default", InputNormal, permission.ModeDefault, app.styles.AssistantPrefix.GetForeground()},
 		{"plan", InputNormal, permission.ModePlan, app.styles.AuroraSky.GetForeground()},
@@ -97,9 +89,6 @@ func TestComposerBorderTracksModeOnNextFrame(t *testing.T) {
 }
 
 func TestComposerBorderPreservesGeometry(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	defer lipgloss.SetColorProfile(previous)
-
 	viewports := []struct {
 		name          string
 		width         int
@@ -119,7 +108,6 @@ func TestComposerBorderPreservesGeometry(t *testing.T) {
 		{InputNormal, permission.ModeBypassPermissions},
 	}
 	for _, theme := range []ThemeName{ThemePolarNight, ThemeDaybreak, ThemeDarkAnsi} {
-		lipgloss.SetColorProfile(toolBadgeColorProfile(theme))
 		for _, viewport := range viewports {
 			app := newTestApp(viewport.width, viewport.height)
 			app.styles = StylesForTheme(theme)
@@ -147,12 +135,8 @@ func TestComposerBorderPreservesGeometry(t *testing.T) {
 }
 
 func TestComposerBorderGolden(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	defer lipgloss.SetColorProfile(previous)
-
 	var got strings.Builder
 	for _, theme := range []ThemeName{ThemePolarNight, ThemeDaybreak, ThemeDarkAnsi} {
-		lipgloss.SetColorProfile(toolBadgeColorProfile(theme))
 		app := newTestApp(80, 24)
 		app.styles = StylesForTheme(theme)
 		fmt.Fprintf(&got, "[%s]\n", theme)

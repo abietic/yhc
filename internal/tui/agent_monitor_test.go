@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
@@ -56,7 +56,7 @@ func TestAgentMonitorNoColorReducedMotionKeepsTextualMeaning(t *testing.T) {
 	app.teamsPanel.SetThreadCatalogProvider(func() engine.RuntimeThreadCatalogSnapshot { return catalog })
 	app.enterTeams()
 
-	view := app.View()
+	view := app.renderView()
 	if strings.Contains(view, "\x1b") {
 		t.Fatalf("NO_COLOR monitor contains terminal styles: %q", view)
 	}
@@ -65,7 +65,7 @@ func TestAgentMonitorNoColorReducedMotionKeepsTextualMeaning(t *testing.T) {
 			t.Fatalf("NO_COLOR monitor omitted %q:\n%s", want, view)
 		}
 	}
-	if cmd := app.handleTeamsDialogKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}}); cmd != nil {
+	if cmd := app.handleTeamsDialogKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'r'})}); cmd != nil {
 		t.Fatal("read-only refresh unexpectedly scheduled runtime work")
 	}
 }
@@ -92,7 +92,7 @@ func TestAgentMonitorPeekHasStableControlsAndRejectsStalePage(t *testing.T) {
 	})
 	panel.Show()
 
-	_, alphaCmd := panel.HandleKeyWithCmd(tea.KeyMsg{Type: tea.KeyTab}, 24)
+	_, alphaCmd := panel.HandleKeyWithCmd(tea.KeyPressMsg{Code: tea.KeyTab}, 24)
 	if alphaCmd == nil {
 		t.Fatal("peek did not start the lazy alpha page")
 	}
@@ -106,9 +106,9 @@ func TestAgentMonitorPeekHasStableControlsAndRejectsStalePage(t *testing.T) {
 	}
 	alphaLoaded := alphaCmd().(agentTranscriptPageLoadedMsg)
 
-	panel.HandleKeyWithCmd(tea.KeyMsg{Type: tea.KeyEsc}, 24)
-	panel.HandleKeyWithCmd(tea.KeyMsg{Type: tea.KeyDown}, 24)
-	_, betaCmd := panel.HandleKeyWithCmd(tea.KeyMsg{Type: tea.KeyTab}, 24)
+	panel.HandleKeyWithCmd(tea.KeyPressMsg{Code: tea.KeyEsc}, 24)
+	panel.HandleKeyWithCmd(tea.KeyPressMsg{Code: tea.KeyDown}, 24)
+	_, betaCmd := panel.HandleKeyWithCmd(tea.KeyPressMsg{Code: tea.KeyTab}, 24)
 	if betaCmd == nil {
 		t.Fatal("peek did not start the lazy beta page")
 	}
@@ -137,18 +137,18 @@ func TestAgentMonitorSwitchAndReturnPreserveLeaderDraftCursorAndFocus(t *testing
 	app.teamsPanel.SetDetailProvider(app.agentDetailProvider)
 
 	app.textarea.SetValue("leader draft")
-	app.textarea.SetCursor(3)
+	app.textarea.SetCursorColumn(3)
 	app.textarea.Focus()
 	app.enterTeams()
-	app.handleTeamsDialogKey(tea.KeyMsg{Type: tea.KeyTab})
-	app.handleTeamsDialogKey(tea.KeyMsg{Type: tea.KeyEsc})
-	app.handleTeamsDialogKey(tea.KeyMsg{Type: tea.KeyEsc})
+	app.handleTeamsDialogKey(tea.KeyPressMsg{Code: tea.KeyTab})
+	app.handleTeamsDialogKey(tea.KeyPressMsg{Code: tea.KeyEsc})
+	app.handleTeamsDialogKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if app.activeThreadViewID() != "leader-thread" || app.textarea.Value() != "leader draft" || !app.textarea.Focused() {
 		t.Fatalf("closing peek changed leader state: thread=%q draft=%q focused=%v", app.activeThreadViewID(), app.textarea.Value(), app.textarea.Focused())
 	}
 
 	app.enterTeams()
-	app.handleTeamsDialogKey(tea.KeyMsg{Type: tea.KeyEnter})
+	app.handleTeamsDialogKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if app.activeThreadViewID() != "child-beta" {
 		t.Fatalf("monitor switch selected %q, want child-beta; catalog=%#v details=%#v", app.activeThreadViewID(), catalog.Threads, details)
 	}

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/permission"
@@ -48,25 +48,25 @@ func TestPermissionDialogArrowKeyNavigation(t *testing.T) {
 	}
 
 	// Press down to move to index 1
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	if dialog.selectedIdx != 1 {
 		t.Fatalf("expected selectedIdx=1 after down, got %d", dialog.selectedIdx)
 	}
 
 	// Press down again to move to index 2 (No)
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	if dialog.selectedIdx != 2 {
 		t.Fatalf("expected selectedIdx=2 after second down, got %d", dialog.selectedIdx)
 	}
 
 	// Press down at bottom wraps to 0
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	if dialog.selectedIdx != 0 {
 		t.Fatalf("expected selectedIdx=0 after wrap, got %d", dialog.selectedIdx)
 	}
 
 	// Press up at top wraps to last
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyUp})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyUp})
 	if dialog.selectedIdx != 2 {
 		t.Fatalf("expected selectedIdx=2 after up wrap, got %d", dialog.selectedIdx)
 	}
@@ -78,11 +78,11 @@ func TestPermissionDialogEnterSelectsOption(t *testing.T) {
 	dialog.Show("Read", `{}`, "", ch)
 
 	// Move to "No" (index 2)
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 
 	// Press enter
-	done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	done, _ := dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !done {
 		t.Fatal("expected dialog to close after enter")
 	}
@@ -99,7 +99,7 @@ func TestPermissionDialogSingleKeyAccelerators(t *testing.T) {
 	dialog.Show("Bash", `{}`, "", ch)
 
 	// 'a' should still work as accelerator for Allow
-	done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	done, _ := dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'a'})})
 	if !done {
 		t.Fatal("expected 'a' accelerator to close dialog")
 	}
@@ -174,7 +174,7 @@ func TestPermissionDialogRepeatedToolRejectsSessionAndAlwaysShortcuts(t *testing
 	ch := make(chan PermissionResponse, 1)
 	dialog := NewPermissionDialog(defaultStyles())
 	dialog.ShowRepeatedTool("Bash", "repeated", 3, ch)
-	for _, msg := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune{'s'}}, {Type: tea.KeyRunes, Runes: []rune{'A'}}} {
+	for _, msg := range []tea.KeyPressMsg{{Code: 's', Text: "s"}, {Code: 'A', Text: "A"}} {
 		done, _ := dialog.HandleKey(msg)
 		if done {
 			t.Fatalf("shortcut %q closed repeated-tool dialog", msg.String())
@@ -225,21 +225,21 @@ func TestPlanDialogUsesEngineIdentityAndExplicitTargets(t *testing.T) {
 			dialog.ReviewedPlanDigest(),
 		)
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyTab})
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyTab})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeAcceptEdits || confirmed {
 		t.Fatalf("accept-edits target = %q confirmed=%v", target, confirmed)
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	if target, confirmed := dialog.ApprovalTarget(); target != permission.ModeBypassPermissions || confirmed {
 		t.Fatalf("bypass target = %q confirmed=%v", target, confirmed)
 	}
-	done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	done, _ := dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if done || dialog.focus != planFocusBypassConfirmation {
 		t.Fatal("bypass did not open confirmation")
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyUp})
-	done, _ = dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyUp})
+	done, _ = dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !done || <-responseCh != PermissionAllow || dialog.PlanResult() == nil || !dialog.PlanResult().Confirmed {
 		t.Fatal("confirmed bypass did not approve")
 	}

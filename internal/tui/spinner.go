@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // spinnerTickMsg triggers a spinner frame update.
@@ -35,11 +35,7 @@ func spinnerBreathIntensity(counter int) float64 {
 }
 
 func styleForegroundString(style lipgloss.Style) string {
-	color, ok := style.GetForeground().(lipgloss.Color)
-	if !ok {
-		return ""
-	}
-	return string(color)
+	return tuiColorString(style.GetForeground())
 }
 
 func truecolorRGB(color string) ([3]uint8, bool) {
@@ -253,7 +249,7 @@ func (s *SpinnerState) StallIntensity() float64 {
 // reads the DialogTitle foreground, which carries the palette permission
 // color. ANSI palettes skip interpolation entirely and return the flat
 // SpinnerShimmer semantic without constructing a truecolor value.
-func auroraShimmerColor(styles Styles, phase float64) lipgloss.Color {
+func auroraShimmerColor(styles Styles, phase float64) tuiColor {
 	if phase < 0 {
 		phase = 0
 	}
@@ -346,7 +342,7 @@ func ComputeShimmerSegments(text string, glimmerIndex int) ShimmerSegments {
 // RenderShimmerText renders text with a per-character glimmer highlight.
 // The glimmer position is determined by the tick counter.
 // messageColor is the base color, shimmerColor is the highlight.
-func RenderShimmerText(text string, tick int, messageColor, shimmerColor lipgloss.Color) string {
+func RenderShimmerText(text string, tick int, messageColor, shimmerColor tuiColor) string {
 	runes := []rune(text)
 	glimmerIdx := computeGlimmerIndex(tick, len(runes))
 	segments := ComputeShimmerSegments(text, glimmerIdx)

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	charmterm "github.com/charmbracelet/x/term"
 	"github.com/creack/pty"
 
@@ -24,17 +24,24 @@ const terminalLifecycleHelperEnv = "EINO_AGENT_TERMINAL_LIFECYCLE_HELPER"
 type panicLifecycleModel struct{}
 
 func (panicLifecycleModel) Init() tea.Cmd {
-	return tea.Batch(tea.EnableReportFocus, tea.SetWindowTitle("eino-agent-panic-test"))
+	return nil
 }
 
 func (panicLifecycleModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if _, ok := msg.(tea.KeyMsg); ok {
+	if _, ok := msg.(tea.KeyPressMsg); ok {
 		panic("intentional TUI lifecycle panic")
 	}
 	return panicLifecycleModel{}, nil
 }
 
-func (panicLifecycleModel) View() string { return "panic lifecycle test" }
+func (panicLifecycleModel) View() tea.View {
+	view := tea.NewView("panic lifecycle test")
+	view.WindowTitle = "eino-agent-panic-test"
+	view.AltScreen = true
+	view.ReportFocus = true
+	view.MouseMode = tea.MouseModeCellMotion
+	return view
+}
 
 func TestTUITerminalRestorationPTY(t *testing.T) {
 	if mode := os.Getenv(terminalLifecycleHelperEnv); mode != "" {
@@ -114,8 +121,7 @@ func runTerminalLifecycleHelper(mode string) {
 	if _, ok := any(programOutput).(charmterm.File); !ok {
 		panic("TUI program output does not preserve the terminal file contract")
 	}
-	options := append(tuiProgramOptions(caps), tea.WithOutput(programOutput))
-	program := tea.NewProgram(model, options...)
+	program := tea.NewProgram(model, tea.WithOutput(programOutput))
 	if err := runTUIProgram(program, output, state.Restore); err != nil {
 		panic(err)
 	}

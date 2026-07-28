@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -92,7 +92,7 @@ func TestG11F2SteadyFramePerformanceBudgets(t *testing.T) {
 		g11F2SidebarSteadyP95Budget,
 		80,
 		func() {
-			app.View()
+			app.renderView()
 		},
 	)
 }
@@ -115,7 +115,7 @@ func BenchmarkG11F2SteadyManyLiveSidebarRows(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		app.View()
+		app.renderView()
 	}
 }
 
@@ -163,7 +163,7 @@ func g11F2LiveSidebarApp(tb testing.TB, rows int) *App {
 		ReducedMotion: true,
 	})
 	updateAppSilent(app, tea.WindowSizeMsg{Width: 180, Height: 40})
-	app.View()
+	app.renderView()
 	if app.layout.mode != layoutModeWide || app.layout.sidebarRect.Width == 0 {
 		tb.Fatalf("G11.F2 sidebar fixture did not enter wide layout: %#v", app.layout)
 	}

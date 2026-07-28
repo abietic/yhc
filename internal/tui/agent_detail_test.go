@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
@@ -23,16 +23,16 @@ func TestBackgroundTasksAgentDetailProvidesAllViewsAndRevisionRefresh(t *testing
 		return detail, agentID == detail.Agent.AgentID
 	})
 	panel.Show()
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyEnter}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 30)
 
 	assertAgentDetailViewContains(t, panel.renderOutputView(72, 30), "Overview", "Status: failed", "Pending input: 2", "Attention: 1 unresolved", "Terminal: model_error")
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRight}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyRight}, 30)
 	assertAgentDetailViewContains(t, panel.renderOutputView(72, 30), "Activity", "Task: Inspect the runtime", "Recent activity", "Read: Reading runtime_state.go")
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRight}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyRight}, 30)
 	assertAgentDetailViewContains(t, panel.renderOutputView(72, 30), "Transcript", "USER", "Inspect the runtime", "ASSISTANT", "Tool: Read")
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRight}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyRight}, 30)
 	assertAgentDetailViewContains(t, panel.renderOutputView(72, 30), "Output", "bounded final output", "agent-detail.out")
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRight}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyRight}, 30)
 	assertAgentDetailViewContains(t, panel.renderOutputView(72, 30), "Lineage", "Parent thread: leader-thread", "Spawn tool: spawn-detail", "Transcript:")
 
 	panel.Refresh()
@@ -63,7 +63,7 @@ func TestTeamsAndBackgroundPanelsShareAgentTranscriptDetail(t *testing.T) {
 	background.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
 	background.SetDetailProvider(provider)
 	background.Show()
-	background.HandleKey(tea.KeyMsg{Type: tea.KeyEnter}, 30)
+	background.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 30)
 	background.detailTab = agentDetailTranscript
 	backgroundView := stripANSIForTest(background.renderOutputView(72, 30))
 
@@ -71,7 +71,7 @@ func TestTeamsAndBackgroundPanelsShareAgentTranscriptDetail(t *testing.T) {
 	teams.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
 	teams.SetDetailProvider(provider)
 	teams.Show()
-	teams.HandleKey(tea.KeyMsg{Type: tea.KeyTab}, 30)
+	teams.HandleKey(tea.KeyPressMsg{Code: tea.KeyTab}, 30)
 	teamsView := stripANSIForTest(teams.renderDetailView(72, 30))
 
 	for _, expected := range []string{"USER", "Inspect the runtime", "ASSISTANT", "Tool: Read"} {
@@ -155,36 +155,36 @@ func TestBackgroundAgentDetailKeyboardControlsSendResumeAndAbort(t *testing.T) {
 		return nil
 	})
 	panel.Show()
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyEnter}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 30)
 	panel.detailTab = agentDetailTranscript
 
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'i'})}, 30)
 	if !panel.control.active {
 		t.Fatal("i did not enter Agent message input")
 	}
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("follow up now")}, 30)
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyEnter}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("follow up now"))}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 30)
 	if sentAgent != detail.Agent.AgentID || sentContent != "follow up now" || panel.control.notice != "Message queued" {
 		t.Fatalf("queued detail input: agent=%q content=%q control=%#v", sentAgent, sentContent, panel.control)
 	}
 	assertAgentDetailViewContains(t, panel.renderOutputView(72, 30), "follow up now", "Message queued")
 
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}}, 30)
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyEsc}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'i'})}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc}, 30)
 	if panel.control.active || panel.subView != bgTaskViewOutput {
 		t.Fatalf("Esc input cancellation changed detail view: control=%#v subview=%v", panel.control, panel.subView)
 	}
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'p'})}, 30)
 	if pauseCalls != 1 || panel.detail.SteeringState != "paused" || panel.control.notice != "Pause requested" {
 		t.Fatalf("pause detail action: calls=%d detail=%#v control=%#v", pauseCalls, panel.detail, panel.control)
 	}
 	panel.detailTab = agentDetailOverview
 	assertAgentDetailViewContains(t, panel.renderOutputView(72, 30), "Steering: paused", "p resume", "Pause requested")
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'p'})}, 30)
 	if resumeCalls != 1 || panel.detail.SteeringState != "running" || panel.control.notice != "Agent resumed" {
 		t.Fatalf("resume detail action: calls=%d detail=%#v control=%#v", resumeCalls, panel.detail, panel.control)
 	}
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'x'})}, 30)
 	if abortCalls != 1 || panel.detail.Agent.Status != "aborted" || panel.control.notice != "Abort requested" {
 		t.Fatalf("abort detail action: calls=%d detail=%#v control=%#v", abortCalls, panel.detail.Agent, panel.control)
 	}
@@ -198,9 +198,9 @@ func TestBackgroundAgentDetailKeyboardControlsSendResumeAndAbort(t *testing.T) {
 		sentAgent, sentContent = agentID, content
 		return engine.AgentMessageResult{AgentID: agentID, Disposition: "resumed", MessageID: "resume-1"}, nil
 	}, nil)
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}}, 30)
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("resume work")}, 30)
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyEnter}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'i'})}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("resume work"))}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 30)
 	if sentContent != "resume work" || panel.control.notice != "Agent resumed" {
 		t.Fatalf("terminal resume control: content=%q control=%#v", sentContent, panel.control)
 	}
@@ -228,22 +228,22 @@ func TestTeamsAgentPeekIsReadOnlyAndSelectsExistingThread(t *testing.T) {
 	})
 	panel.Show()
 	for _, key := range []string{"i", "x", "p", "s"} {
-		panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}, 30)
+		panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune(key))}, 30)
 	}
 	if !panel.visible || panel.subView != teamsViewList || panel.switchThread != "" {
 		t.Fatalf("mutation-like keys changed monitor: visible=%v subview=%v switch=%q", panel.visible, panel.subView, panel.switchThread)
 	}
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyTab}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyTab}, 30)
 	if panel.subView != teamsViewDetail {
 		t.Fatal("Tab did not open the read-only peek")
 	}
 	for _, key := range []string{"i", "x", "p", "s"} {
-		panel.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}, 30)
+		panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune(key))}, 30)
 	}
 	if panel.detail.SteeringState != detail.SteeringState || panel.switchThread != "" {
 		t.Fatalf("mutation-like keys changed peek: detail=%#v switch=%q", panel.detail, panel.switchThread)
 	}
-	panel.HandleKey(tea.KeyMsg{Type: tea.KeyEnter}, 30)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 30)
 	if panel.visible || panel.takeSwitchThread() != detail.Agent.ThreadID {
 		t.Fatalf("Enter selection did not request existing thread: visible=%v", panel.visible)
 	}

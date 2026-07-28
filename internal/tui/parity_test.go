@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine/commands"
 )
@@ -66,9 +66,9 @@ func TestCommandPaletteFuzzyFilter(t *testing.T) {
 	palette.Show(reg)
 
 	// Type "hel" to filter — should match only help
-	palette.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}})
-	palette.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
-	palette.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+	palette.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'h'})})
+	palette.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'e'})})
+	palette.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'l'})})
 	if len(palette.filtered) != 1 {
 		t.Fatalf("expected 1 filtered result for 'hel', got %d", len(palette.filtered))
 	}
@@ -86,7 +86,7 @@ func TestCommandPaletteExecuteOnEnter(t *testing.T) {
 
 	palette.Show(reg)
 
-	selected, dismissed := palette.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	selected, dismissed := palette.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !dismissed {
 		t.Fatal("expected dismissed on Enter")
 	}
@@ -106,7 +106,7 @@ func TestCommandPaletteEscDismisses(t *testing.T) {
 	registerPaletteTestCommand(reg, "help", "Show help")
 	palette.Show(reg)
 
-	selected, dismissed := palette.HandleKey(tea.KeyMsg{Type: tea.KeyEscape})
+	selected, dismissed := palette.HandleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if !dismissed {
 		t.Fatal("expected dismissed on Esc")
 	}

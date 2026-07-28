@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/rivo/uniseg"
 
@@ -250,7 +250,7 @@ func TestG11D2WideAppTableSidebarProfileColumns(t *testing.T) {
 	app.chat.AppendOrUpdateAssistant("| `eino-agent` | **Codebase** |\n| --- | --- |\n| 🏷 | क्ष |")
 	app.chat.FinishAssistant()
 	updateAppSilent(app, tea.WindowSizeMsg{Width: 180, Height: 30})
-	view := app.View()
+	view := app.renderView()
 	plain := xansi.Strip(view)
 	for _, want := range []string{"eino-agent", "Codebase", "🏷", "क्ष", "WORK", "RUN", "live sidebar row"} {
 		if !strings.Contains(plain, want) {

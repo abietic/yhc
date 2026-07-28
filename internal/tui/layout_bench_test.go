@@ -38,10 +38,10 @@ func BenchmarkAppViewExplicitLayout(b *testing.B) {
 		app.chat.FinishAssistant()
 	}
 	app.updateLayout()
-	app.View()
+	app.renderView()
 
 	b.ResetTimer()
 	for range b.N {
-		app.View()
+		app.renderView()
 	}
 }

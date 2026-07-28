@@ -6,7 +6,7 @@ package vim
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // Mode represents the current vim editing mode.
@@ -94,7 +94,7 @@ func (m *Model) SetCursor(position int) {
 
 // Update processes a key message and returns the updated model and any
 // commands to execute. Returns true if the key was consumed.
-func (m *Model) Update(msg tea.KeyMsg) (consumed bool, cmd tea.Cmd) {
+func (m *Model) Update(msg tea.KeyPressMsg) (consumed bool, cmd tea.Cmd) {
 	if !m.enabled {
 		return false, nil
 	}
@@ -110,7 +110,7 @@ func (m *Model) Update(msg tea.KeyMsg) (consumed bool, cmd tea.Cmd) {
 	return false, nil
 }
 
-func (m *Model) updateNormal(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (m *Model) updateNormal(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	switch msg.String() {
 	case "i":
 		m.mode = ModeInsert
@@ -216,7 +216,7 @@ func (m *Model) updateNormal(msg tea.KeyMsg) (bool, tea.Cmd) {
 	return true, nil
 }
 
-func (m *Model) updateInsert(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (m *Model) updateInsert(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		m.mode = ModeNormal
@@ -235,8 +235,8 @@ func (m *Model) updateInsert(msg tea.KeyMsg) (bool, tea.Cmd) {
 		m.cursor++
 		return true, nil
 	default:
-		if len(msg.Runes) > 0 {
-			for _, r := range msg.Runes {
+		if msg.Text != "" {
+			for _, r := range msg.Text {
 				m.buffer = append(m.buffer[:m.cursor], append([]rune{r}, m.buffer[m.cursor:]...)...)
 				m.cursor++
 			}
@@ -246,7 +246,7 @@ func (m *Model) updateInsert(msg tea.KeyMsg) (bool, tea.Cmd) {
 	return false, nil
 }
 
-func (m *Model) updateVisual(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (m *Model) updateVisual(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		m.mode = ModeNormal

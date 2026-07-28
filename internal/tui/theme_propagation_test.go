@@ -4,9 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
-
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/internal/tui/terminalcap"
 )
@@ -15,7 +12,7 @@ func assertSameThemeColors(t *testing.T, component string, got, want Styles) {
 	t.Helper()
 	checks := []struct {
 		name      string
-		got, want lipgloss.TerminalColor
+		got, want tuiColor
 	}{
 		{"Header", got.Header.GetForeground(), want.Header.GetForeground()},
 		{"StatusBar", got.StatusBar.GetForeground(), want.StatusBar.GetForeground()},
@@ -144,10 +141,6 @@ func TestChatSetStylesInvalidatesFrozenRenderCache(t *testing.T) {
 
 func TestApplyThemeRestylesRenderedOutput(t *testing.T) {
 	t.Setenv("EINO_THEME", "")
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	caps := terminalcap.Capabilities{Color: terminalcap.ColorTrueColor}
 	app := New(Config{Resumed: true, TerminalCaps: &caps})
 	app.width = 80

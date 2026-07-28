@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -18,15 +18,15 @@ func TestReverseHistorySearchCyclesOlderAndCancelRestoresRichDraft(t *testing.T)
 		ID: "draft", Kind: composerElementKindPaste, Label: "build", Value: "original", Start: 0, End: 5,
 	}}
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR})
+	app.handleKey(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
 	if !app.historySearch.Active || app.textarea.Value() != "build debug" || len(app.historySearch.Matches) != 2 {
 		t.Fatalf("opened search = %#v draft=%q", app.historySearch, app.textarea.Value())
 	}
-	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR})
+	app.handleKey(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
 	if app.textarea.Value() != "build release" || app.historySearch.Selected != 1 {
 		t.Fatalf("older match = %q search=%#v", app.textarea.Value(), app.historySearch)
 	}
-	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlC})
+	app.handleKey(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if app.historySearch.Active || app.textarea.Value() != "build" || len(app.composerElements) != 1 || app.composerElements[0].Value != "original" {
 		t.Fatalf("cancel did not restore rich draft: search=%#v text=%q elements=%#v", app.historySearch, app.textarea.Value(), app.composerElements)
 	}
@@ -40,19 +40,19 @@ func TestReverseHistorySearchQueryAcceptAndNoMatch(t *testing.T) {
 
 	app.startHistorySearch()
 	for _, r := range "staging" {
-		app.handleHistorySearchKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		app.handleHistorySearchKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{r})})
 	}
 	if app.textarea.Value() != "deploy staging" || !strings.Contains(stripANSIForTest(app.renderHistorySearch()), "1/1") {
 		t.Fatalf("query match text=%q hint=%q", app.textarea.Value(), app.renderHistorySearch())
 	}
-	app.handleHistorySearchKey(tea.KeyMsg{Type: tea.KeyEnter})
+	app.handleHistorySearchKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if app.historySearch.Active || app.textarea.Value() != "deploy staging" || len(app.composerUndo) == 0 {
 		t.Fatalf("accepted search active=%v text=%q undo=%#v", app.historySearch.Active, app.textarea.Value(), app.composerUndo)
 	}
 
 	app.startHistorySearch()
 	for _, r := range " missing" {
-		app.handleHistorySearchKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		app.handleHistorySearchKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{r})})
 	}
 	if len(app.historySearch.Matches) != 0 || app.textarea.Value() != "deploy staging" {
 		t.Fatalf("no-match search changed draft: %#v text=%q", app.historySearch, app.textarea.Value())
@@ -95,11 +95,11 @@ func TestHistorySearchAndExternalEditorDoNotTakeOverCommandOrShellMode(t *testin
 			app := New(Config{Resumed: true})
 			app.inputMode = test.mode
 			app.textarea.SetValue(test.value)
-			app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR})
+			app.handleKey(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
 			if app.historySearch.Active || app.textarea.Value() != test.value {
 				t.Fatalf("history search captured %s mode: active=%v text=%q", test.name, app.historySearch.Active, app.textarea.Value())
 			}
-			app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlG})
+			app.handleKey(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})
 			if app.externalEditorActive || app.textarea.Value() != test.value {
 				t.Fatalf("external editor captured %s mode: active=%v text=%q", test.name, app.externalEditorActive, app.textarea.Value())
 			}

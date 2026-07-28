@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
@@ -158,7 +158,7 @@ func (d *ResumeDialog) SetPage(page *session.SessionPage, generation uint64, res
 
 func (d *ResumeDialog) Close() { d.visible = false }
 
-func (d *ResumeDialog) handleKey(msg tea.KeyMsg) (sessionPickerSelection, bool, tea.Cmd) {
+func (d *ResumeDialog) handleKey(msg tea.KeyPressMsg) (sessionPickerSelection, bool, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "ctrl+c":
 		d.Close()
@@ -230,8 +230,8 @@ func (d *ResumeDialog) handleKey(msg tea.KeyMsg) (sessionPickerSelection, bool, 
 			}
 		}
 	default:
-		if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
-			d.query += string(msg.Runes)
+		if msg.Text != "" {
+			d.query += msg.Text
 			if d.paged {
 				command = d.resetQueryAfter(120 * time.Millisecond)
 			} else {

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/internal/tui/terminalcap"
 )
@@ -111,7 +111,7 @@ func TestSuspendDegradesWhenUnsupported(t *testing.T) {
 
 func TestCtrlDEOFRequestsCleanQuit(t *testing.T) {
 	app := New(Config{Resumed: true})
-	_, cmd := app.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
+	_, cmd := app.Update(tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl})
 	if cmd == nil || !app.quitting {
 		t.Fatalf("Ctrl+D did not request clean quit: quitting=%v cmd=%v", app.quitting, cmd)
 	}

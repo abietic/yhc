@@ -26,7 +26,7 @@ func TestThreadViewSwitchPreservesConversationViewState(t *testing.T) {
 
 	app.textarea.SetValue("first line\nsecond line\nthird line")
 	app.textarea.CursorUp()
-	app.textarea.SetCursor(3)
+	app.textarea.SetCursorColumn(3)
 	app.history = []string{"old prompt"}
 	app.historyIdx = 0
 	app.draft = "history draft"

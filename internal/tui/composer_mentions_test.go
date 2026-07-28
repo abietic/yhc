@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 	enginemcp "github.com/abietic/yhc/engine/mcp"
@@ -125,8 +125,8 @@ func TestMentionPayloadResultDoesNotResurrectEditedElement(t *testing.T) {
 		t.Fatal("file mention did not schedule loading")
 	}
 
-	app.textarea.SetCursor(len([]rune("@main.go")))
-	app.handleEditorKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	app.textarea.SetCursorColumn(len([]rune("@main.go")))
+	app.handleEditorKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if len(app.composerElements) != 0 {
 		t.Fatalf("edited mention retained element: %#v", app.composerElements)
 	}

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
@@ -247,11 +247,10 @@ func runTUI(ctx context.Context, flags runtimeFlags, mouse bool, resumeID string
 	}
 	defer terminalOutput.Close() //nolint:errcheck
 
-	options := append(
-		tuiProgramOptions(terminalCaps),
+	options := []tea.ProgramOption{
 		tea.WithContext(ctx),
 		tea.WithOutput(tuiProgramOutput{Writer: terminalOutput, terminal: os.Stdout}),
-	)
+	}
 	p := tea.NewProgram(app, options...)
 	app.SetProgram(p)
 
@@ -260,16 +259,6 @@ func runTUI(ctx context.Context, flags runtimeFlags, mouse bool, resumeID string
 		return ctx.Err()
 	}
 	return err
-}
-
-// tuiProgramOptions configures terminal ownership from one capability snapshot.
-// Shift+drag remains available for native selection in most mouse-capable terminals.
-func tuiProgramOptions(caps terminalcap.Capabilities) []tea.ProgramOption {
-	options := []tea.ProgramOption{tea.WithAltScreen()}
-	if caps.Mouse {
-		options = append(options, tea.WithMouseCellMotion())
-	}
-	return options
 }
 
 func runTUIProgram(

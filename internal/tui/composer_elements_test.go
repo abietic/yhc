@@ -7,21 +7,25 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/internal/tui/attachments"
 )
 
-func pasteKey(text string) tea.KeyMsg {
-	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text), Paste: true}
+func pasteKey(text string) tea.PasteMsg {
+	return tea.PasteMsg{Content: text}
+}
+
+func handlePaste(app *App, text string) tea.Cmd {
+	return app.handleComposerPaste(pasteKey(text))
 }
 
 func TestLargePasteUsesRangeElementAndExpandsForSubmission(t *testing.T) {
 	app := New(Config{})
 	pasted := strings.Repeat("内容", attachments.PasteThreshold/2+1)
 
-	app.handleEditorKey(pasteKey(pasted))
+	handlePaste(app, pasted)
 
 	if len(app.composerElements) != 1 {
 		t.Fatalf("composer elements = %#v", app.composerElements)
@@ -45,11 +49,11 @@ func TestLargePasteUsesRangeElementAndExpandsForSubmission(t *testing.T) {
 func TestComposerElementRebasesBeforeEditAndPrunesOverlap(t *testing.T) {
 	app := New(Config{})
 	pasted := strings.Repeat("x", attachments.PasteThreshold+1)
-	app.handleEditorKey(pasteKey(pasted))
+	handlePaste(app, pasted)
 	original := app.composerElements[0]
 
 	app.textarea.CursorStart()
-	app.handleEditorKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("prefix ")})
+	app.handleEditorKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("prefix "))})
 	if len(app.composerElements) != 1 {
 		t.Fatalf("element was lost after prefix edit: %#v", app.composerElements)
 	}
@@ -59,7 +63,7 @@ func TestComposerElementRebasesBeforeEditAndPrunesOverlap(t *testing.T) {
 	}
 
 	app.textarea.CursorEnd()
-	app.handleEditorKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	app.handleEditorKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if len(app.composerElements) != 0 {
 		t.Fatalf("overlapping edit retained payload: %#v", app.composerElements)
 	}
@@ -71,7 +75,7 @@ func TestComposerElementRebasesBeforeEditAndPrunesOverlap(t *testing.T) {
 func TestLargePasteSurvivesThreadSwitchWithoutPayloadTruncation(t *testing.T) {
 	app := New(Config{})
 	pasted := strings.Repeat("z", attachments.PasteThreshold+500)
-	app.handleEditorKey(pasteKey(pasted))
+	handlePaste(app, pasted)
 	leaderID := app.activeThreadViewID()
 
 	if err := app.switchThreadView("agent-thread", engine.ThreadModeLiveAttach); err != nil {
@@ -98,7 +102,7 @@ func TestComposerHistoryKeepsRecentRichEntryAndDegradesOldestToText(t *testing.T
 		pasted := strings.Repeat(string(rune('a'+i%20)), attachments.PasteThreshold+1)
 		app.textarea.Reset()
 		app.composerElements = nil
-		app.handleEditorKey(pasteKey(pasted))
+		handlePaste(app, pasted)
 		_, expanded := app.composerSubmissionTexts()
 		latestExpanded = expanded
 		app.recordComposerHistory(expanded)
@@ -129,7 +133,7 @@ func TestComposerHistoryKeepsRecentRichEntryAndDegradesOldestToText(t *testing.T
 
 func TestPasteBypassesConfiguredSingleKeyAction(t *testing.T) {
 	app := New(Config{})
-	app.handleEditorKey(pasteKey("?"))
+	handlePaste(app, "?")
 	if app.textarea.Value() != "?" || app.state == StateHelp {
 		t.Fatalf("paste was dispatched as shortcut: value=%q state=%v", app.textarea.Value(), app.state)
 	}
@@ -143,7 +147,7 @@ func TestPastedLocalImageBecomesStableMultimodalElement(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := app.handleEditorKey(pasteKey(path))
+	cmd := handlePaste(app, path)
 	if cmd == nil {
 		t.Fatal("image path paste did not schedule attachment loading")
 	}
@@ -168,7 +172,7 @@ func TestPastedLocalImageBecomesStableMultimodalElement(t *testing.T) {
 	}
 
 	app.textarea.CursorEnd()
-	app.handleEditorKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	app.handleEditorKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if len(app.composerElements) != 0 || len(app.composerSubmissionImages()) != 0 {
 		t.Fatal("editing an image placeholder retained the hidden image payload")
 	}
@@ -177,7 +181,7 @@ func TestPastedLocalImageBecomesStableMultimodalElement(t *testing.T) {
 func TestMissingPastedImagePathFallsBackToText(t *testing.T) {
 	app := New(Config{})
 	missing := filepath.Join(t.TempDir(), "missing.png")
-	cmd := app.handleEditorKey(pasteKey(missing))
+	cmd := handlePaste(app, missing)
 	if cmd == nil {
 		t.Fatal("image-looking paste did not schedule resolution")
 	}
@@ -190,7 +194,7 @@ func TestMissingPastedImagePathFallsBackToText(t *testing.T) {
 func TestUserMessageRewriteRestoresRichComposerPayload(t *testing.T) {
 	app := New(Config{})
 	pasted := strings.Repeat("history", attachments.PasteThreshold)
-	app.handleEditorKey(pasteKey(pasted))
+	handlePaste(app, pasted)
 	display, _ := app.composerSubmissionTexts()
 	app.chat.AppendUserWithComposer(display, app.composerDisplayElements())
 	message := app.chat.Items()[0].(*UserMessage)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"github.com/muesli/termenv"
 )
 
@@ -202,15 +203,15 @@ func normalizeThemeVisible(rendered string) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-func expectedColorSGR(profile termenv.Profile, foreground, background string) string {
-	styled := termenv.String("marker")
+func expectedColorSGR(_ termenv.Profile, foreground, background string) string {
+	style := lipgloss.NewStyle()
 	if foreground != "" {
-		styled = styled.Foreground(profile.Color(foreground))
+		style = style.Foreground(lipgloss.Color(foreground))
 	}
 	if background != "" {
-		styled = styled.Background(profile.Color(background))
+		style = style.Background(lipgloss.Color(background))
 	}
-	sgr := lastSGRBefore(styled.String(), "marker", false)
+	sgr := lastSGRBefore(style.Render("marker"), "marker", false)
 	sgr = strings.TrimPrefix(sgr, "<ESC>[")
 	return strings.TrimSuffix(sgr, "m")
 }

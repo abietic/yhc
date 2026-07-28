@@ -389,7 +389,7 @@ func (a *App) restoreThreadEditorState(editor threadEditorState) {
 	for moves := 0; a.textarea.Line() < editor.CursorLine && moves < maxMoves; moves++ {
 		a.textarea.CursorDown()
 	}
-	a.textarea.SetCursor(editor.CursorColumn)
+	a.textarea.SetCursorColumn(editor.CursorColumn)
 	a.inputMode = editor.InputMode
 	a.historyIdx = editor.HistoryIndex
 	if a.historyIdx < 0 {

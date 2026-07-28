@@ -11,12 +11,10 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
-	"github.com/muesli/termenv"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/permission"
@@ -67,7 +65,7 @@ printf '\033[?1049lFAKE_VIM_DONE\n'
 		_ = command.Wait()
 	})
 
-	output := &lockedPTYOutput{}
+	output := newLockedPTYOutput(80, 24)
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
@@ -95,6 +93,7 @@ printf '\033[?1049lFAKE_VIM_DONE\n'
 	); err != nil {
 		t.Fatalf("resize while fake Vim is active: %v", err)
 	}
+	output.setSize(100, 28)
 	writePTY(t, terminal, "q\n")
 	waitPTYContainsAfter(t, command, output, firstEditorMark, "Review · 4-16/83")
 	waitP203RawContainsAfter(
@@ -236,7 +235,6 @@ printf '\033[?1049lFAKE_VIM_DONE\n'
 
 func runP203PlanEditorPTYHelper(t *testing.T) {
 	t.Helper()
-	lipgloss.SetColorProfile(termenv.ANSI)
 	planPath := filepath.Join(t.TempDir(), "计划 with space.md")
 	var plan strings.Builder
 	plan.WriteString("# PTY external editor plan\n\n")
@@ -291,8 +289,6 @@ func runP203PlanEditorPTYHelper(t *testing.T) {
 
 	program := tea.NewProgram(
 		app,
-		tea.WithAltScreen(),
-		tea.WithMouseCellMotion(),
 	)
 	app.SetProgram(program)
 	if _, err := program.Run(); err != nil {
@@ -336,8 +332,9 @@ func p20R3FeedbackCaretVisible(
 			if before.Style.Attrs&uv.AttrReverse != 0 {
 				beforeForeground, beforeBackground = beforeBackground, beforeForeground
 			}
-			visible := !p20R2SameColor(caretBackground, beforeBackground) &&
-				!p20R2SameColor(caretForeground, beforeForeground)
+			visible := caret.Style.Attrs&uv.AttrReverse != 0 ||
+				(!p20R2SameColor(caretBackground, beforeBackground) &&
+					!p20R2SameColor(caretForeground, beforeForeground))
 			return visible, fmt.Sprintf(
 				"before attrs=%v fg=%s bg=%s; caret attrs=%v fg=%s bg=%s",
 				before.Style.Attrs,

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine/commands"
 )
@@ -112,7 +112,7 @@ func TestP165aCommandPaletteUsesRuntimeEffortCapability(t *testing.T) {
 	palette.ShowFor(registry, &commands.CommandContext{
 		Engine: tuiEffortCapabilityStub{supported: true},
 	})
-	palette.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("effort")})
+	palette.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("effort"))})
 	if !containsEffort() {
 		t.Fatal("palette hid /effort for a compatible provider/model")
 	}
@@ -124,7 +124,7 @@ func TestCommandPaletteFilterExactPrefix(t *testing.T) {
 	p.Show(testRegistry())
 
 	// Type "cl" - should match "clear" and "compact" (both have "c" prefix)
-	p.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("cl")})
+	p.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("cl"))})
 
 	// Should filter down to "clear" (prefix match) only
 	found := false
@@ -145,7 +145,7 @@ func TestCommandPaletteFilterNoMatches(t *testing.T) {
 	p.Show(testRegistry())
 
 	// Type something that matches nothing
-	p.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("zzz")})
+	p.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("zzz"))})
 
 	if len(p.filtered) != 0 {
 		t.Fatalf("expected 0 filtered items for 'zzz', got %d", len(p.filtered))
@@ -163,19 +163,19 @@ func TestCommandPaletteNavigate(t *testing.T) {
 	}
 
 	// Move down
-	p.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	p.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	if p.cursor != 1 {
 		t.Fatalf("expected cursor at 1 after down, got %d", p.cursor)
 	}
 
 	// Move up wraps to end
-	p.HandleKey(tea.KeyMsg{Type: tea.KeyUp})
+	p.HandleKey(tea.KeyPressMsg{Code: tea.KeyUp})
 	if p.cursor != 0 {
 		t.Fatalf("expected cursor at 0 after up from 1, got %d", p.cursor)
 	}
 
 	// Move up from 0 wraps to end
-	p.HandleKey(tea.KeyMsg{Type: tea.KeyUp})
+	p.HandleKey(tea.KeyPressMsg{Code: tea.KeyUp})
 	expected := len(p.filtered) - 1
 	if p.cursor != expected {
 		t.Fatalf("expected cursor at %d after wrap, got %d", expected, p.cursor)
@@ -188,7 +188,7 @@ func TestCommandPaletteSelectCommand(t *testing.T) {
 	p.Show(testRegistry())
 
 	// Select first item with Enter
-	selected, dismissed := p.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	selected, dismissed := p.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !dismissed {
 		t.Fatal("expected dismissed after Enter")
 	}
@@ -205,7 +205,7 @@ func TestCommandPaletteEscDismiss(t *testing.T) {
 	p := NewCommandPalette(styles)
 	p.Show(testRegistry())
 
-	selected, dismissed := p.HandleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	selected, dismissed := p.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if !dismissed {
 		t.Fatal("expected dismissed after Esc")
 	}
@@ -223,13 +223,13 @@ func TestCommandPaletteBackspace(t *testing.T) {
 	p.Show(testRegistry())
 
 	// Type "hel"
-	p.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hel")})
+	p.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("hel"))})
 	if p.query != "hel" {
 		t.Fatalf("expected query 'hel', got %q", p.query)
 	}
 
 	// Backspace
-	p.HandleKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	p.HandleKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if p.query != "he" {
 		t.Fatalf("expected query 'he' after backspace, got %q", p.query)
 	}
@@ -241,7 +241,7 @@ func TestCommandPaletteFuzzyMatchAlias(t *testing.T) {
 	p.Show(testRegistry())
 
 	// Type "reset" — should match "clear" via its alias
-	p.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("reset")})
+	p.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("reset"))})
 
 	found := false
 	for _, item := range p.filtered {

@@ -76,11 +76,11 @@ func TestAppViewHonorsTerminalBounds(t *testing.T) {
 	app.activeToolsOrder = []string{"one", "two"}
 	app.updateLayout()
 
-	assertViewBounds(t, app.View(), 52, 16)
+	assertViewBounds(t, app.renderView(), 52, 16)
 
 	app.dialog.Show("Read", `{"file_path":"/tmp/example"}`, "", make(chan PermissionResponse, 1))
 	app.state = StatePermission
-	assertViewBounds(t, app.View(), 52, 16)
+	assertViewBounds(t, app.renderView(), 52, 16)
 }
 
 func assertViewBounds(t *testing.T, view string, width, height int) {

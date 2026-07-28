@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
@@ -70,8 +70,8 @@ func TestAgentThreadNavigationRestoresLeaderAndProjectsClosedChild(t *testing.T)
 	if app.state != StateAgentPicker || !app.agentPicker.Visible() {
 		t.Fatal("exact Agent picker did not open")
 	}
-	app.handleKey(tea.KeyMsg{Type: tea.KeyDown})
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if app.activeThreadViewID() != "child-alpha" || app.activeThreadViewMode() != engine.ThreadModeReplayOnly {
 		t.Fatalf("active child = %q mode=%q", app.activeThreadViewID(), app.activeThreadViewMode())
 	}
@@ -86,7 +86,7 @@ func TestAgentThreadNavigationRestoresLeaderAndProjectsClosedChild(t *testing.T)
 	}
 
 	app.textarea.SetValue("child draft")
-	app.handleEditorKey(tea.KeyMsg{Type: tea.KeyLeft, Alt: true})
+	app.handleEditorKey(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt})
 	if app.activeThreadViewID() != "leader-thread" || app.textarea.Value() != "leader draft" || len(app.chat.Items()) != 1 {
 		t.Fatalf("leader restore = thread:%q draft:%q items:%d", app.activeThreadViewID(), app.textarea.Value(), len(app.chat.Items()))
 	}
@@ -97,7 +97,7 @@ func TestAgentThreadNavigationRestoresLeaderAndProjectsClosedChild(t *testing.T)
 			"alt+up": keybindings.ActionChatNextAgent,
 		},
 	}})
-	app.handleEditorKey(tea.KeyMsg{Type: tea.KeyUp, Alt: true})
+	app.handleEditorKey(tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt})
 	if app.activeThreadViewID() != "child-alpha" || app.textarea.Value() != "child draft" {
 		t.Fatalf("custom next-Agent binding = thread:%q draft:%q", app.activeThreadViewID(), app.textarea.Value())
 	}

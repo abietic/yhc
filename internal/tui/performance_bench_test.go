@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine"
@@ -49,7 +49,7 @@ func BenchmarkStreamBatch64(b *testing.B) {
 		app.queryID = 1
 		app.running = true
 		app.Update(engineBatchMsg{events: events, queryID: 1, done: true})
-		app.View()
+		app.renderView()
 	}
 }
 
@@ -63,7 +63,7 @@ func BenchmarkThreadSwitch20Agents(b *testing.B) {
 		if err := app.switchThreadView(threadID, engine.ThreadModeLiveAttach); err != nil {
 			b.Fatal(err)
 		}
-		app.View()
+		app.renderView()
 	}
 }
 
@@ -87,7 +87,7 @@ func TestTUIHotPathPerformanceBudgets(t *testing.T) {
 		if err := agentApp.switchThreadView(threadID, engine.ThreadModeLiveAttach); err != nil {
 			t.Fatal(err)
 		}
-		agentApp.View()
+		agentApp.renderView()
 	})
 
 	workflowApp, _ := performanceAgentAppWithMessages(20, 256)
@@ -99,7 +99,7 @@ func TestTUIHotPathPerformanceBudgets(t *testing.T) {
 			workflowApp.leaderThreadViewID(),
 		)
 		for _, value := range "agent-17" {
-			workflowApp.agentPicker.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{value}})
+			workflowApp.agentPicker.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{value})})
 		}
 		overlay := stripANSIForTest(workflowApp.agentPicker.Overlay("", 100, 30))
 		if !strings.Contains(overlay, "agent-17") || !strings.Contains(overlay, "!1") {
@@ -119,7 +119,7 @@ func TestTUIHotPathPerformanceBudgets(t *testing.T) {
 		if err := workflowApp.activateThreadByID(attentionThreadID); err != nil {
 			t.Fatal(err)
 		}
-		if rendered := stripANSIForTest(workflowApp.View()); !strings.Contains(rendered, "usable transcript agent-17") {
+		if rendered := stripANSIForTest(workflowApp.renderView()); !strings.Contains(rendered, "usable transcript agent-17") {
 			t.Fatalf("first usable transcript did not reach the visible frame:\n%s", rendered)
 		}
 	})
@@ -131,7 +131,7 @@ func TestTUIHotPathPerformanceBudgets(t *testing.T) {
 		streamApp.queryID = 1
 		streamApp.running = true
 		streamApp.Update(engineBatchMsg{events: streamEvents, queryID: 1, done: true})
-		streamApp.View()
+		streamApp.renderView()
 	})
 
 	progressApp := newTestApp(120, 40)
@@ -145,17 +145,17 @@ func TestTUIHotPathPerformanceBudgets(t *testing.T) {
 			t.Fatal(err)
 		}
 		progressApp.updateLayout()
-		progressApp.View()
+		progressApp.renderView()
 	})
-	if rendered := stripANSIForTest(progressApp.View()); !strings.Contains(rendered, "Visible progress budget") {
+	if rendered := stripANSIForTest(progressApp.renderView()); !strings.Contains(rendered, "Visible progress budget") {
 		t.Fatalf("background progress did not reach the visible frame:\n%s", rendered)
 	}
 
 	keyApp := newTestApp(120, 40)
 	assertPerformanceP95(t, "ordinary key to frame", 50*time.Millisecond, 80, func() {
 		keyApp.textarea.Reset()
-		keyApp.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
-		keyApp.View()
+		keyApp.Update(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'x'})})
+		keyApp.renderView()
 	})
 }
 

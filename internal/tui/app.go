@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/bubbles/textarea"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textarea"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/cloudwego/eino/schema"
 
@@ -750,7 +750,7 @@ func (a *App) MakeRepeatedToolCallPromptFn() engine.RepeatedToolCallPromptFn {
 
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd {
-	cmds := []tea.Cmd{tea.SetWindowTitle("eino-agent")}
+	var cmds []tea.Cmd
 	if wait := a.waitForAsyncHookEvent(); wait != nil {
 		cmds = append(cmds, wait)
 	}
@@ -759,9 +759,6 @@ func (a *App) Init() tea.Cmd {
 	}
 	if !a.reducedMotion {
 		cmds = append(cmds, textarea.Blink)
-	}
-	if a.terminalCaps.FocusReporting {
-		cmds = append(cmds, tea.EnableReportFocus)
 	}
 	return tea.Batch(cmds...)
 }
@@ -813,7 +810,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := a.ensureMascotIdleTick()
 		return a, cmd
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		a.stopSelectionEdgeScroll()
 		cmd := a.handleKey(msg)
 		if cmd != nil {
@@ -834,6 +831,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, tea.Batch(cmds...)
 
+	case tea.PasteMsg:
+		// Modal editors consume paste through their own update paths below.
+		if _, modalActive := a.activeDialogState(); modalActive {
+			break
+		}
+		cmd := a.handleComposerPaste(msg)
+		a.updateLayout()
+		if save := a.scheduleSessionViewSave(); save != nil {
+			return a, tea.Batch(cmd, a.ensureMentionIndex(), save)
+		}
+		return a, tea.Batch(cmd, a.ensureMentionIndex())
+
 	case sessionViewSaveDueMsg:
 		if msg.generation == a.sessionViewSaveGeneration && !a.sessionRestorePending {
 			if err := a.persistSessionViewState(); err != nil {
@@ -848,124 +857,127 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.MouseMsg:
-		if msg.Shift {
-			a.stopSelectionEdgeScroll()
-			if a.selection.IsDragging() {
-				a.selection.Clear()
+		{
+			msg := normalizeMouseMsg(msg)
+			if msg.Shift {
+				a.stopSelectionEdgeScroll()
+				if a.selection.IsDragging() {
+					a.selection.Clear()
+				}
+				return a, nil
 			}
-			return a, nil
-		}
-		if msg.Button == tea.MouseButtonLeft &&
-			(msg.Action == tea.MouseActionPress ||
-				msg.Action == tea.MouseActionRelease) {
-			a.stopSelectionEdgeScroll()
-		}
-		if cmd, handled := a.handleMascotMouse(msg); handled {
-			return a, cmd
-		}
-		// Modal layers own pointer input; never leak clicks to the chat below.
-		if dialogState, ok := a.activeDialogState(); ok {
-			if dialogState == StatePlanApproval {
-				a.planDialog.HandleMouse(msg)
+			if msg.Button == tea.MouseLeft &&
+				(msg.Action == mouseActionPress ||
+					msg.Action == mouseActionRelease) {
+				a.stopSelectionEdgeScroll()
 			}
-			return a, nil
-		}
-		if a.layout.sidebarRect.Width > 0 && msg.X >= a.layout.sidebarRect.X {
-			return a, nil
-		}
+			if cmd, handled := a.handleMascotMouse(msg); handled {
+				return a, cmd
+			}
+			// Modal layers own pointer input; never leak clicks to the chat below.
+			if dialogState, ok := a.activeDialogState(); ok {
+				if dialogState == StatePlanApproval {
+					a.planDialog.HandleMouse(msg)
+				}
+				return a, nil
+			}
+			if a.layout.sidebarRect.Width > 0 && msg.X >= a.layout.sidebarRect.X {
+				return a, nil
+			}
 
-		// Expand view: handle selection and scroll
-		if a.state == StateExpand {
-			switch msg.Button {
-			case tea.MouseButtonWheelUp:
-				a.expandOffset -= 3
-				if a.expandOffset < 0 {
-					a.expandOffset = 0
-				}
-			case tea.MouseButtonWheelDown:
-				a.expandOffset += 3
-				max := len(a.expandLines) - a.height + 4
-				if max < 0 {
-					max = 0
-				}
-				if a.expandOffset > max {
-					a.expandOffset = max
-				}
-			default:
-				// Selection in expand view
-				contentRow, selectable := a.expandMouseSelectionRow(msg)
-				if selectable && a.selection.HandleExpandMouse(msg, msg.X, contentRow, a.expandLines) {
-					if !a.selection.isDragging && a.selection.HasExpandSelection() {
-						text := a.selection.ExtractExpandText(
-							a.expandLines,
-							a.renderEnvironment.normalized().profile,
-						)
-						if text != "" {
-							CopyToClipboard(text)
-							a.showToast("Copied to clipboard")
+			// Expand view: handle selection and scroll
+			if a.state == StateExpand {
+				switch msg.Button {
+				case tea.MouseWheelUp:
+					a.expandOffset -= 3
+					if a.expandOffset < 0 {
+						a.expandOffset = 0
+					}
+				case tea.MouseWheelDown:
+					a.expandOffset += 3
+					max := len(a.expandLines) - a.height + 4
+					if max < 0 {
+						max = 0
+					}
+					if a.expandOffset > max {
+						a.expandOffset = max
+					}
+				default:
+					// Selection in expand view
+					contentRow, selectable := a.expandMouseSelectionRow(msg)
+					if selectable && a.selection.HandleExpandMouse(msg, msg.X, contentRow, a.expandLines) {
+						if !a.selection.isDragging && a.selection.HasExpandSelection() {
+							text := a.selection.ExtractExpandText(
+								a.expandLines,
+								a.renderEnvironment.normalized().profile,
+							)
+							if text != "" {
+								CopyToClipboard(text)
+								a.showToast("Copied to clipboard")
+							}
 						}
 					}
 				}
-			}
-			return a, nil
-		}
-
-		// Adjust mouse coordinates to be relative to chat viewport.
-		chatX := msg.X
-		chatY := msg.Y - a.layout.chatRect.Y
-
-		// Click on the new-messages / jump-to-bottom pill: snap to bottom.
-		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
-			if a.pillClickHits(chatX, chatY) {
-				a.chat.ResetFollow()
 				return a, nil
 			}
-		}
 
-		// Edge-scroll during drag: auto-scroll when dragging near/beyond edges.
-		if a.selection.IsDragging() && msg.Action == tea.MouseActionMotion {
-			cmd := a.handleSelectionEdgeMotion(chatX, chatY)
-			return a, cmd
-		}
+			// Adjust mouse coordinates to be relative to chat viewport.
+			chatX := msg.X
+			chatY := msg.Y - a.layout.chatRect.Y
 
-		// Text selection: handle drag/multi-click events for copy-on-select.
-		if a.selection.HandleMouseForChat(msg, chatX, chatY, a.chat) {
-			// On drag finish or multi-click selection, copy selected text.
-			if !a.selection.isDragging && a.selection.HasSelection() {
-				text := a.selection.ExtractTextFromChat(a.chat)
-				if text != "" {
-					CopyToClipboard(text)
-					a.showToast("Copied to clipboard")
+			// Click on the new-messages / jump-to-bottom pill: snap to bottom.
+			if msg.Button == tea.MouseLeft && msg.Action == mouseActionPress {
+				if a.pillClickHits(chatX, chatY) {
+					a.chat.ResetFollow()
+					return a, nil
 				}
-			} else if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionRelease {
+			}
+
+			// Edge-scroll during drag: auto-scroll when dragging near/beyond edges.
+			if a.selection.IsDragging() && msg.Action == mouseActionMotion {
+				cmd := a.handleSelectionEdgeMotion(chatX, chatY)
+				return a, cmd
+			}
+
+			// Text selection: handle drag/multi-click events for copy-on-select.
+			if a.selection.HandleMouseForChat(msg, chatX, chatY, a.chat) {
+				// On drag finish or multi-click selection, copy selected text.
+				if !a.selection.isDragging && a.selection.HasSelection() {
+					text := a.selection.ExtractTextFromChat(a.chat)
+					if text != "" {
+						CopyToClipboard(text)
+						a.showToast("Copied to clipboard")
+					}
+				} else if msg.Button == tea.MouseLeft && msg.Action == mouseActionRelease {
+					if agentID, ok := a.chat.AgentTraceTargetAtViewportRow(chatY); ok {
+						cmd := a.openAgentDetail(agentID)
+						return a, cmd
+					}
+				}
+				return a, nil
+			}
+			if msg.Button == tea.MouseLeft &&
+				msg.Action == mouseActionRelease &&
+				!a.selection.HasSelection() {
 				if agentID, ok := a.chat.AgentTraceTargetAtViewportRow(chatY); ok {
 					cmd := a.openAgentDetail(agentID)
 					return a, cmd
 				}
 			}
+			switch msg.Button {
+			case tea.MouseWheelUp:
+				a.stopSelectionEdgeScroll()
+				a.selection.Clear()
+				a.chat.ScrollUp(3)
+				cmd := a.loadOlderActiveAgentTranscript()
+				return a, cmd
+			case tea.MouseWheelDown:
+				a.stopSelectionEdgeScroll()
+				a.selection.Clear()
+				a.chat.ScrollDown(3)
+			}
 			return a, nil
 		}
-		if msg.Button == tea.MouseButtonLeft &&
-			msg.Action == tea.MouseActionRelease &&
-			!a.selection.HasSelection() {
-			if agentID, ok := a.chat.AgentTraceTargetAtViewportRow(chatY); ok {
-				cmd := a.openAgentDetail(agentID)
-				return a, cmd
-			}
-		}
-		switch msg.Button {
-		case tea.MouseButtonWheelUp:
-			a.stopSelectionEdgeScroll()
-			a.selection.Clear()
-			a.chat.ScrollUp(3)
-			cmd := a.loadOlderActiveAgentTranscript()
-			return a, cmd
-		case tea.MouseButtonWheelDown:
-			a.stopSelectionEdgeScroll()
-			a.selection.Clear()
-			a.chat.ScrollDown(3)
-		}
-		return a, nil
 
 	case selectionEdgeScrollTickMsg:
 		cmd := a.handleSelectionEdgeScrollTick(msg)
@@ -1361,8 +1373,22 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, tea.Batch(cmds...)
 }
 
-// View implements tea.Model. Side-effect-free.
-func (a *App) View() string {
+// View implements tea.Model. Terminal capabilities are declared with the
+// rendered frame so Bubble Tea v2 can restore them after suspend and external
+// process handoff without imperative re-enable commands.
+func (a *App) View() tea.View {
+	view := tea.NewView(a.renderView())
+	view.WindowTitle = "eino-agent"
+	view.AltScreen = a.fullscreen
+	view.ReportFocus = a.terminalCaps.FocusReporting
+	if a.mouseEnabled {
+		view.MouseMode = tea.MouseModeCellMotion
+	}
+	return view
+}
+
+// renderView builds the terminal content without changing presentation state.
+func (a *App) renderView() string {
 	if a.quitting {
 		return a.finalizeView(a.renderGoodbye())
 	}
@@ -1596,7 +1622,7 @@ func (a *App) renderWindowTooSmall() string {
 	return view
 }
 
-func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	// Track idle state: show welcome-back toast when returning from idle
 	if idleDur, wasIdle := a.idle.recordInput(); wasIdle {
 		a.showToast(idleReturnMessage(idleDur))
@@ -1604,7 +1630,7 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 
 	// Ctrl+C remains non-rebindable. History search consumes it as local
 	// cancellation before the active-turn interrupt path.
-	if msg.Type == tea.KeyCtrlC {
+	if msg.String() == "ctrl+c" {
 		if a.historySearch.Active {
 			a.cancelHistorySearch()
 			return nil
@@ -1646,10 +1672,7 @@ func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 	return a.handleEditorKey(msg)
 }
 
-func (a *App) handleEditorKey(msg tea.KeyMsg) tea.Cmd {
-	if handled, cmd := a.handleComposerPaste(msg); handled {
-		return tea.Batch(cmd, a.ensureMentionIndex())
-	}
+func (a *App) handleEditorKey(msg tea.KeyPressMsg) tea.Cmd {
 	if handled, cmd := a.handleVimEditorKey(msg); handled {
 		return tea.Batch(cmd, a.ensureMentionIndex())
 	}
@@ -2424,8 +2447,8 @@ func (a *App) navigateHistory(direction int) {
 // setEditorPrompt updates the textarea prompt character, showing it only
 // on the first display line with blank indent on continuation lines.
 func (a *App) setEditorPrompt() {
-	a.textarea.SetPromptFunc(2, func(lineIdx int) string {
-		if lineIdx == 0 {
+	a.textarea.SetPromptFunc(2, func(info textarea.PromptInfo) string {
+		if info.LineNumber == 0 {
 			return "❯ "
 		}
 		return "  "
@@ -2552,7 +2575,7 @@ func (a *App) applyViewportHighlight(rendered string) string {
 	return strings.Join(lines, "\n")
 }
 
-func (a *App) expandMouseSelectionRow(msg tea.MouseMsg) (int, bool) {
+func (a *App) expandMouseSelectionRow(msg tuiMouseMsg) (int, bool) {
 	contentStartRow := 0
 	if a.expandSearch.Visible() {
 		contentStartRow = 1
@@ -2569,7 +2592,7 @@ func (a *App) expandMouseSelectionRow(msg tea.MouseMsg) (int, bool) {
 	// clamps to the nearest content edge so leaving through search/status rows
 	// cannot keep the drag open or select a non-content row.
 	if !a.selection.isDragging ||
-		(msg.Action != tea.MouseActionMotion && msg.Action != tea.MouseActionRelease) {
+		(msg.Action != mouseActionMotion && msg.Action != mouseActionRelease) {
 		return 0, false
 	}
 	if row < 0 {
@@ -2689,8 +2712,9 @@ func (a *App) renderEditor() string {
 		inner += " " + lineInd
 	}
 
-	// Apply border - width adjusted for border chars. The border color carries
-	// the current mode: teal default, sky plan, amber shell, red bypass.
+	// Apply border - width adjusted for border chars. The compatibility
+	// rendering boundary restores Lip Gloss v1's border-outside-Width
+	// semantics. The border color carries the current mode.
 	borderWidth := a.layout.width - 2 // -2 for left+right border chars
 	if borderWidth < 20 {
 		borderWidth = 20
@@ -2705,7 +2729,7 @@ func (a *App) renderEditor() string {
 	return editor
 }
 
-func (a *App) composerBorderColor() lipgloss.TerminalColor {
+func (a *App) composerBorderColor() tuiColor {
 	permMode := a.permissionMode()
 	switch {
 	case a.inputMode == InputShell:
@@ -4411,7 +4435,7 @@ func (a *App) openSearch() {
 }
 
 // handleSearchKey processes key events when the search overlay is active.
-func (a *App) handleSearchKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) handleSearchKey(msg tea.KeyPressMsg) tea.Cmd {
 	prevQuery := a.search.Query()
 	scrollTo, dismissed, cmd := a.search.HandleKey(msg)
 
@@ -4465,7 +4489,7 @@ func (a *App) openMessageSelector() {
 }
 
 // handleMessageSelectKey processes key events when in message selection mode.
-func (a *App) handleMessageSelectKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) handleMessageSelectKey(msg tea.KeyPressMsg) tea.Cmd {
 	resolution := a.keybindResolver.ResolveEvent(msg, keybindings.ContextMessageSelector)
 	if resolution.Kind == keybindings.ResolutionChordStarted || resolution.Kind == keybindings.ResolutionChordCancelled {
 		return nil
@@ -4743,7 +4767,7 @@ func (a *App) leaveExpandView() {
 	}
 }
 
-func (a *App) handleExpandKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) handleExpandKey(msg tea.KeyPressMsg) tea.Cmd {
 	// If expand search is active, delegate to it first
 	if a.expandSearch.Visible() {
 		return a.handleExpandSearchKey(msg)
@@ -4829,7 +4853,7 @@ func (a *App) toggleExpandRawProjection() {
 
 // handleExpandSearchKey processes key events when the search bar within the
 // expand view is active.
-func (a *App) handleExpandSearchKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) handleExpandSearchKey(msg tea.KeyPressMsg) tea.Cmd {
 	prevQuery := a.expandSearch.Query()
 	scrollToLine, dismissed, cmd := a.expandSearch.HandleKey(msg)
 
@@ -5368,7 +5392,7 @@ func (a *App) truncateTaskPanelText(text string, maxWidth int) string {
 	return modalEllipsize(a.renderEnvironment.profile, text, maxWidth, 0, "...")
 }
 
-func (a *App) handleTaskPanelKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) handleTaskPanelKey(msg tea.KeyPressMsg) tea.Cmd {
 	maxOffset := len(a.taskPanelLines) - a.height + 2
 	if maxOffset < 0 {
 		maxOffset = 0

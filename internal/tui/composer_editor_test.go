@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/internal/tui/attachments"
 )
@@ -59,7 +59,7 @@ func TestExternalEditorExpandsPasteConservativelyAndUndoRestoresRichDraft(t *tes
 	if app.running != true || app.externalEditorActive || !strings.Contains(app.textarea.Value(), "expanded content") || len(app.composerElements) != 0 {
 		t.Fatalf("external apply running=%v active=%v text=%q elements=%#v", app.running, app.externalEditorActive, app.textarea.Value(), app.composerElements)
 	}
-	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlZ})
+	app.handleKey(tea.KeyPressMsg{Code: 'z', Mod: tea.ModCtrl})
 	if app.textarea.Value() != display || len(app.composerElements) != 1 || app.composerElements[0].Value != pasted {
 		t.Fatalf("undo external edit text=%q elements=%#v", app.textarea.Value(), app.composerElements)
 	}

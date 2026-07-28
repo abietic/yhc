@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -80,7 +80,7 @@ func (p *AgentThreadPicker) Visible() bool {
 	return p != nil && p.visible
 }
 
-func (p *AgentThreadPicker) HandleKey(msg tea.KeyMsg) (threadID string, selected, dismissed bool, cmd tea.Cmd) {
+func (p *AgentThreadPicker) HandleKey(msg tea.KeyPressMsg) (threadID string, selected, dismissed bool, cmd tea.Cmd) {
 	if p == nil || !p.visible {
 		return "", false, false, nil
 	}
@@ -206,7 +206,7 @@ func (p *AgentThreadPicker) Overlay(base string, width, height int) string {
 		dialogWidth = width
 	}
 	innerWidth := dialogWidth - 4
-	p.input.Width = max(12, innerWidth-2)
+	p.input.SetWidth(max(12, innerWidth-2))
 	maxVisible := p.maxVisibleRows()
 	p.ensureVisible(maxVisible)
 

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // MCPApprovalResponse represents the user's decision on an MCP server approval request.
@@ -90,7 +90,7 @@ func (d *MCPApprovalDialog) Show(req MCPApprovalRequest, responseCh chan<- MCPAp
 
 // HandleKey processes key events for the MCP approval dialog.
 // Returns (done, cmd) where done means the dialog should close.
-func (d *MCPApprovalDialog) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (d *MCPApprovalDialog) HandleKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		// Esc defaults to Deny (safe default)

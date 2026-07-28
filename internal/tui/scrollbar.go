@@ -1,6 +1,6 @@
 package tui
 
-import "github.com/charmbracelet/lipgloss"
+import "charm.land/lipgloss/v2"
 
 // renderScrollbar renders a vertical scrollbar as a single-column string.
 // Returns empty string if all content fits in the viewport.

@@ -12,11 +12,9 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
 	"github.com/creack/pty"
-	"github.com/muesli/termenv"
 	"golang.org/x/sys/unix"
 
 	"github.com/abietic/yhc/engine"
@@ -49,7 +47,7 @@ func (m *g11F2PTYModel) Init() tea.Cmd {
 
 func (m *g11F2PTYModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch message := message.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch message.String() {
 		case "s":
 			m.app.chat.AppendOrUpdateAssistant(
@@ -69,7 +67,7 @@ func (m *g11F2PTYModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		case "n":
 			m.app.terminalCaps.Color = terminalcap.ColorNone
 			m.phase = "N"
-			if strings.Contains(m.app.View(), "\x1b") {
+			if strings.Contains(m.app.renderView(), "\x1b") {
 				m.phase = "X"
 			}
 			return m, nil
@@ -99,7 +97,7 @@ func (m *g11F2PTYModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	return m, command
 }
 
-func (m *g11F2PTYModel) View() string {
+func (m *g11F2PTYModel) View() tea.View {
 	return m.app.View()
 }
 
@@ -138,7 +136,7 @@ func runG11F2PTYMatrix(t *testing.T, widths []uint16) {
 	}
 	defer terminal.Close() //nolint:errcheck
 
-	output := &lockedPTYOutput{}
+	output := newLockedPTYOutput(int(initialWidth), 24)
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
@@ -190,6 +188,7 @@ func runG11F2PTYMatrix(t *testing.T, widths []uint16) {
 		); err != nil {
 			t.Fatalf("resize G11.F2 PTY to %d columns: %v", width, err)
 		}
+		output.setSize(int(width), int(currentHeight))
 		lastRepaintMarker = fmt.Sprintf(
 			"F2STATUS:R %dx%d",
 			width,
@@ -342,10 +341,6 @@ func runG11F2PTYHelper(t *testing.T) {
 		t.Fatalf("invalid G11.F2 PTY width %q", os.Getenv(g11F2PTYWidthEnv))
 	}
 
-	previousColorProfile := lipgloss.ColorProfile()
-	defer lipgloss.SetColorProfile(previousColorProfile)
-	lipgloss.SetColorProfile(termenv.TrueColor)
-
 	query := responsiveTestEngine(t)
 	query.ObserveAppStateEvent(engine.QueryEvent{
 		Type: engine.EventTaskProgress,
@@ -416,8 +411,6 @@ func runG11F2PTYHelper(t *testing.T) {
 
 	program := tea.NewProgram(
 		model,
-		tea.WithAltScreen(),
-		tea.WithMouseCellMotion(),
 	)
 	app.SetProgram(program)
 	if _, err := program.Run(); err != nil {

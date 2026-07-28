@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 const (
@@ -111,25 +111,25 @@ func (s *Selection) getItemBounds() (start, end selItemPoint) {
 // ChatView to resolve viewport coordinates to item-based coordinates.
 // chatX, chatY are viewport-relative (0,0 = top-left of chat area).
 // Returns true if the event was consumed.
-func (s *Selection) HandleMouseForChat(msg tea.MouseMsg, chatX, chatY int, chat *ChatView) bool {
+func (s *Selection) HandleMouseForChat(msg tuiMouseMsg, chatX, chatY int, chat *ChatView) bool {
 	if msg.Shift {
 		return false
 	}
 	if (s.anchor != nil || s.focus != nil) && !s.ensureCompatible(chat) {
 		// A stale motion or release remains owned by selection so it cannot
 		// fall through to a link, expansion, or Agent action.
-		return msg.Action == tea.MouseActionMotion ||
-			msg.Action == tea.MouseActionRelease
+		return msg.Action == mouseActionMotion ||
+			msg.Action == mouseActionRelease
 	}
 
 	switch {
-	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
+	case msg.Button == tea.MouseLeft && msg.Action == mouseActionPress:
 		s.handlePressForChat(chatX, chatY, chat)
 		return false
-	case msg.Action == tea.MouseActionMotion && s.isDragging:
+	case msg.Action == mouseActionMotion && s.isDragging:
 		s.updateForChat(chatX, chatY, chat)
 		return true
-	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionRelease:
+	case msg.Button == tea.MouseLeft && msg.Action == mouseActionRelease:
 		if s.isDragging {
 			s.finishForChat(chatX, chatY, chat)
 			return true
@@ -601,23 +601,23 @@ type expandSelPoint struct {
 }
 
 // HandleExpandMouse processes mouse events for the expand view flat-line selection.
-func (s *Selection) HandleExpandMouse(msg tea.MouseMsg, col, row int, lines []string) bool {
+func (s *Selection) HandleExpandMouse(msg tuiMouseMsg, col, row int, lines []string) bool {
 	if msg.Shift {
 		return false
 	}
 	switch {
-	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
+	case msg.Button == tea.MouseLeft && msg.Action == mouseActionPress:
 		s.expandAnchor = &expandSelPoint{col: col, row: row}
 		s.expandFocus = nil
 		s.isDragging = true
 		return false
-	case msg.Action == tea.MouseActionMotion && s.isDragging && s.expandAnchor != nil:
+	case msg.Action == mouseActionMotion && s.isDragging && s.expandAnchor != nil:
 		if s.expandFocus == nil && col == s.expandAnchor.col && row == s.expandAnchor.row {
 			return true
 		}
 		s.expandFocus = &expandSelPoint{col: col, row: row}
 		return true
-	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionRelease:
+	case msg.Button == tea.MouseLeft && msg.Action == mouseActionRelease:
 		if s.isDragging && s.expandAnchor != nil {
 			s.isDragging = false
 			if s.expandFocus == nil {

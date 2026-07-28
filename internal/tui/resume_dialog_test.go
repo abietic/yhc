@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/session"
@@ -44,7 +44,7 @@ func TestResumeCommandOpensSessionPicker(t *testing.T) {
 	if !strings.Contains(view, "newer permission work") || !strings.Contains(view, "10m ago") {
 		t.Fatalf("picker does not show summary and activity: %q", view)
 	}
-	resumeCmd := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	resumeCmd := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if resumeCmd == nil {
 		t.Fatal("selecting a session did not start resume")
 		return
@@ -72,11 +72,11 @@ func TestResumePickerFiltersAndSelectsSession(t *testing.T) {
 		{SessionID: "session-two", Summary: "MCP transport"},
 	}, nil)
 
-	dialog.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("mcp")})
+	dialog.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("mcp"))})
 	if len(dialog.filtered) != 1 || dialog.filtered[0].SessionID != "session-two" {
 		t.Fatalf("unexpected filtered sessions: %#v", dialog.filtered)
 	}
-	selection, done, _ := dialog.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	selection, done, _ := dialog.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !done || selection.Info.SessionID != "session-two" || selection.Mode != sessionPickerResume {
 		t.Fatalf("selection = %#v, done=%v", selection, done)
 	}
@@ -94,7 +94,7 @@ func TestResumePickerMergesMovingPagesAndPreservesSelection(t *testing.T) {
 		NextCursor: "next",
 		HasMore:    true,
 	}, generation, true, nil)
-	dialog.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+	dialog.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	if dialog.selectionKey != "/tmp/two.jsonl" {
 		t.Fatalf("selection key = %q", dialog.selectionKey)
 	}
@@ -120,8 +120,8 @@ func TestResumePickerRapidSearchRejectsStaleGeneration(t *testing.T) {
 	_, generation := dialog.beginPage(true)
 	dialog.SetPage(&session.SessionPage{}, generation, true, nil)
 
-	_, _, firstCommand := dialog.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
-	_, _, secondCommand := dialog.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
+	_, _, firstCommand := dialog.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("a"))})
+	_, _, secondCommand := dialog.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("b"))})
 	if firstCommand == nil || secondCommand == nil || dialog.query != "ab" {
 		t.Fatalf("rapid query = %q, commands nil=%v/%v", dialog.query, firstCommand == nil, secondCommand == nil)
 	}
@@ -142,13 +142,13 @@ func TestResumePickerScopeAndSortProduceFreshQueries(t *testing.T) {
 	_, generation := dialog.beginPage(true)
 	dialog.SetPage(&session.SessionPage{}, generation, true, nil)
 
-	_, _, scopeCommand := dialog.handleKey(tea.KeyMsg{Type: tea.KeyTab})
+	_, _, scopeCommand := dialog.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	scopeRequest := scopeCommand().(resumeSessionPageRequestMsg)
 	if scopeRequest.query.Scope != session.SessionScopeAll || !scopeRequest.reset {
 		t.Fatalf("scope request = %#v", scopeRequest)
 	}
 	dialog.SetPage(&session.SessionPage{}, scopeRequest.generation, true, nil)
-	_, _, sortCommand := dialog.handleKey(tea.KeyMsg{Type: tea.KeyCtrlS})
+	_, _, sortCommand := dialog.handleKey(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	sortRequest := sortCommand().(resumeSessionPageRequestMsg)
 	if sortRequest.query.Sort != session.SortOldestFirst || sortRequest.generation <= scopeRequest.generation {
 		t.Fatalf("sort request = %#v", sortRequest)
@@ -173,7 +173,7 @@ func TestResumeCommandLoadsAdditionalPageNearEnd(t *testing.T) {
 		t.Fatalf("first page = %d, hasMore=%v", len(app.resume.sessions), app.resume.hasMore)
 	}
 	app.resume.selected = len(app.resume.filtered) - 3
-	_, _, requestCommand := app.resume.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+	_, _, requestCommand := app.resume.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	batch := requestCommand().(tea.BatchMsg)
 	var request resumeSessionPageRequestMsg
 	for _, command := range batch {
@@ -240,7 +240,7 @@ func TestResumePickerFullTranscriptSearchReturnsToPicker(t *testing.T) {
 	app.Update(tea.WindowSizeMsg{Width: 100, Height: 34})
 	app.Update(app.openResumeSelector()().(resumeSessionsLoadedMsg))
 
-	requestCommand := app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlT})
+	requestCommand := app.handleKey(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
 	request := requestCommand().(resumeSessionTranscriptRequestMsg)
 	_, load := app.Update(request)
 	loaded := load().(resumeSessionTranscriptLoadedMsg)
@@ -251,15 +251,15 @@ func TestResumePickerFullTranscriptSearchReturnsToPicker(t *testing.T) {
 	if text := stripANSIForTest(app.expandContent); !strings.Contains(text, "needle transcript") {
 		t.Fatalf("transcript overlay = %q", text)
 	}
-	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlF})
+	app.handleKey(tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
 	for _, character := range "needle" {
-		app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{character}})
+		app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{character})})
 	}
 	if !app.expandSearch.Visible() || app.expandSearch.MatchCount() == 0 {
 		t.Fatal("transcript search did not find content")
 	}
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if !app.hasDialog(StateResume) || app.state != StateResume {
 		t.Fatalf("picker was not restored: state=%v dialog=%v", app.state, app.hasDialog(StateResume))
 	}
@@ -286,11 +286,11 @@ func TestResumePickerForkModeAndMetadataRendering(t *testing.T) {
 		}
 	}
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlF})
+	app.handleKey(tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
 	if app.resume.mode != sessionPickerFork {
 		t.Fatalf("picker mode = %q", app.resume.mode)
 	}
-	action := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	action := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	finished := action().(resumeSessionActionFinishedMsg)
 	if finished.err != nil || finished.forkedID == "" || finished.forkedID == "parent" {
 		t.Fatalf("fork action = %#v", finished)
@@ -311,12 +311,12 @@ func TestResumePickerForkFailureKeepsSourceAndPickerActive(t *testing.T) {
 	t.Cleanup(eng.Close)
 	app := New(Config{Engine: eng})
 	app.Update(app.openResumeSelector()().(resumeSessionsLoadedMsg))
-	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlF})
+	app.handleKey(tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
 	if err := os.Remove(filepath.Join(transcriptDir, "parent.jsonl")); err != nil {
 		t.Fatal(err)
 	}
 
-	action := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	action := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	finished := action().(resumeSessionActionFinishedMsg)
 	if finished.err == nil || finished.forkedID != "" {
 		t.Fatalf("failed fork action = %#v", finished)
@@ -416,7 +416,7 @@ func TestP1310ResumePickerRejectsUnsupportedSessionWithoutRemapOrRewrite(
 				)
 			}
 
-			action := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+			action := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 			if action == nil {
 				t.Fatal("unsupported session selection did not return an action")
 			}

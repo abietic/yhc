@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func prepareViewSizedApp(app *App) *App {
@@ -21,7 +21,7 @@ func TestWelcomeStateRetainsPreSubmitEditingNavigationAndControl(t *testing.T) {
 	t.Run("rune editing stays on welcome", func(t *testing.T) {
 		app := New(Config{})
 
-		app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("h")})
+		app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("h"))})
 		if app.state != StateWelcome {
 			t.Fatalf("state after typing = %v, want welcome", app.state)
 		}
@@ -29,7 +29,7 @@ func TestWelcomeStateRetainsPreSubmitEditingNavigationAndControl(t *testing.T) {
 			t.Fatalf("textarea after typing = %q", got)
 		}
 
-		app.handleKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		app.handleKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		if app.state != StateWelcome {
 			t.Fatalf("state after backspace = %v, want welcome", app.state)
 		}
@@ -42,7 +42,7 @@ func TestWelcomeStateRetainsPreSubmitEditingNavigationAndControl(t *testing.T) {
 		app := New(Config{})
 		app.textarea.SetValue("hello")
 
-		app.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+		app.handleKey(tea.KeyPressMsg{Code: tea.KeyLeft})
 		if app.state != StateWelcome {
 			t.Fatalf("state after left = %v, want welcome", app.state)
 		}
@@ -53,7 +53,7 @@ func TestWelcomeStateRetainsPreSubmitEditingNavigationAndControl(t *testing.T) {
 
 	t.Run("command and shell mode triggers stay on welcome", func(t *testing.T) {
 		commandApp := New(Config{})
-		commandApp.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+		commandApp.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("/"))})
 		if commandApp.state != StateWelcome {
 			t.Fatalf("state after slash trigger = %v, want welcome", commandApp.state)
 		}
@@ -65,7 +65,7 @@ func TestWelcomeStateRetainsPreSubmitEditingNavigationAndControl(t *testing.T) {
 		}
 
 		shellApp := New(Config{})
-		shellApp.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("!")})
+		shellApp.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("!"))})
 		if shellApp.state != StateWelcome {
 			t.Fatalf("state after shell trigger = %v, want welcome", shellApp.state)
 		}
@@ -77,7 +77,7 @@ func TestWelcomeStateRetainsPreSubmitEditingNavigationAndControl(t *testing.T) {
 	t.Run("first ctrl+c stays on welcome", func(t *testing.T) {
 		app := New(Config{})
 
-		app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlC})
+		app.handleKey(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 		if app.state != StateWelcome {
 			t.Fatalf("state after first ctrl+c = %v, want welcome", app.state)
 		}
@@ -89,7 +89,7 @@ func TestWelcomeStateRetainsPreSubmitEditingNavigationAndControl(t *testing.T) {
 		}
 
 		app.lastCtrlC = time.Now()
-		app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlC})
+		app.handleKey(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 		if !app.quitting {
 			t.Fatal("second ctrl+c should still quit from welcome")
 		}
@@ -99,7 +99,7 @@ func TestWelcomeStateRetainsPreSubmitEditingNavigationAndControl(t *testing.T) {
 func TestWelcomeEmptySubmitDoesNotDismiss(t *testing.T) {
 	app := New(Config{})
 
-	cmd := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	cmd := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd != nil {
 		t.Fatal("empty enter returned unexpected command")
 		return
@@ -116,7 +116,7 @@ func TestWelcomeFirstNormalSubmitTransitionsToChat(t *testing.T) {
 	app := New(Config{})
 	app.textarea.SetValue("hello welcome")
 
-	cmd := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	cmd := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd != nil {
 		t.Fatal("normal submit should not return a command without an engine")
 		return
@@ -180,7 +180,7 @@ func TestWelcomeFirstShellSubmitTransitionsToChat(t *testing.T) {
 func TestWelcomeHintsRenderNavigateAndStayOnWelcome(t *testing.T) {
 	app := prepareViewSizedApp(New(Config{}))
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("/"))})
 	if app.state != StateWelcome {
 		t.Fatalf("state after slash trigger = %v, want welcome", app.state)
 	}
@@ -188,13 +188,13 @@ func TestWelcomeHintsRenderNavigateAndStayOnWelcome(t *testing.T) {
 		t.Fatal("expected slash trigger to populate command hints")
 	}
 
-	view := stripANSIForTest(app.View())
+	view := stripANSIForTest(app.renderView())
 	if !strings.Contains(view, "/new") ||
 		!strings.Contains(view, "Start a fresh session") {
 		t.Fatalf("expected visible command hints in welcome view, got %q", view)
 	}
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	if app.state != StateWelcome {
 		t.Fatalf("state after hint navigation = %v, want welcome", app.state)
 	}
@@ -202,13 +202,13 @@ func TestWelcomeHintsRenderNavigateAndStayOnWelcome(t *testing.T) {
 		t.Fatalf("command hint index after down = %d, want 0", app.commandHintIdx)
 	}
 
-	view = stripANSIForTest(app.View())
+	view = stripANSIForTest(app.renderView())
 	if !strings.Contains(view, "/new") {
 		t.Fatalf("expected command hints to remain visible after navigation, got %q", view)
 	}
 
 	selected := app.commandHints[app.commandHintIdx].Name
-	app.handleKey(tea.KeyMsg{Type: tea.KeyTab})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	if app.state != StateWelcome {
 		t.Fatalf("state after accepting hint = %v, want welcome", app.state)
 	}
@@ -259,7 +259,7 @@ func TestWelcomeFileHintsRenderAfterCommandSelection(t *testing.T) {
 		t.Fatal("expected file hints after valid command plus space")
 	}
 
-	view := stripANSIForTest(app.View())
+	view := stripANSIForTest(app.renderView())
 	if !strings.Contains(view, "alpha.txt") {
 		t.Fatalf("expected visible file hints in welcome view, got %q", view)
 	}
@@ -275,7 +275,7 @@ func TestChatCommandHintsStillRenderOutsideWelcome(t *testing.T) {
 		t.Fatalf("state before chat hint render = %v, want chat", app.state)
 	}
 
-	view := stripANSIForTest(app.View())
+	view := stripANSIForTest(app.renderView())
 	if !strings.Contains(view, "/help") || !strings.Contains(view, "List available commands") {
 		t.Fatalf("expected visible command hints in chat view, got %q", view)
 	}
@@ -285,23 +285,23 @@ func TestCompactChatCommandHintsRemainVisibleAfterWelcome(t *testing.T) {
 	app := New(Config{})
 	updateAppSilent(app, tea.WindowSizeMsg{Width: 72, Height: 24})
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
-	if view := stripANSIForTest(app.View()); !strings.Contains(view, "/new") {
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("/"))})
+	if view := stripANSIForTest(app.renderView()); !strings.Contains(view, "/new") {
 		t.Fatalf("welcome slash hints are not visible: %q", view)
 	}
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
-	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hello")})
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("hello"))})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if app.state != StateChat {
 		t.Fatalf("state after first submission = %v, want chat", app.state)
 	}
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("/"))})
 	if len(app.commandHints) == 0 {
 		t.Fatal("second slash did not populate command hint state")
 	}
-	if view := stripANSIForTest(app.View()); !strings.Contains(view, "/new") {
+	if view := stripANSIForTest(app.renderView()); !strings.Contains(view, "/new") {
 		t.Fatalf("compact chat hid second slash hints: %q", view)
 	}
 }
@@ -315,15 +315,15 @@ func TestCompactChatKeepsSelectedCommandHintAboveQueuedPreviews(t *testing.T) {
 		{ID: "queue-3", Content: "third queued prompt"},
 	}
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("/"))})
 	for range 6 {
-		app.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+		app.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	}
 	if app.commandHintIdx < 0 || app.commandHintIdx >= len(app.commandHints) {
 		t.Fatalf("selected command index = %d for %d hints", app.commandHintIdx, len(app.commandHints))
 	}
 	selected := "/" + app.commandHints[app.commandHintIdx].Name
-	if view := stripANSIForTest(app.View()); !strings.Contains(view, selected) {
+	if view := stripANSIForTest(app.renderView()); !strings.Contains(view, selected) {
 		t.Fatalf("compact queued previews hid selected command %q: %q", selected, view)
 	}
 }
@@ -335,7 +335,7 @@ func TestResumedConfigStartsInChat(t *testing.T) {
 		t.Fatalf("resumed state = %v, want chat", app.state)
 	}
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("h")})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("h"))})
 	if app.state != StateChat {
 		t.Fatalf("state after resumed typing = %v, want chat", app.state)
 	}

@@ -6,18 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/muesli/termenv"
 
 	"github.com/abietic/yhc/internal/tui/terminalcap"
 )
 
 func TestWelcomeWordmarkTrueColorGolden(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	var actual strings.Builder
 	for _, theme := range []ThemeName{ThemePolarNight, ThemeDaybreak} {
 		actual.WriteString("== " + string(theme) + " ==\n")
@@ -36,10 +30,6 @@ func TestWelcomeWordmarkTrueColorGolden(t *testing.T) {
 }
 
 func TestWelcomeWordmarkFallbacksStayFlat(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	for _, test := range []struct {
 		name      string
 		theme     ThemeName
@@ -69,10 +59,6 @@ func TestWelcomeWordmarkFallbacksStayFlat(t *testing.T) {
 }
 
 func TestWelcomeWordmarkCoversResponsiveWelcomeTiers(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	caps := terminalcap.Capabilities{Color: terminalcap.ColorTrueColor}
 	for _, viewport := range []struct {
 		name          string
@@ -109,7 +95,7 @@ func TestWelcomeWordmarkNoColorFinalFrameHasNoStyles(t *testing.T) {
 		TerminalCaps: &caps,
 		Chooser:      func(int) int { return 0 },
 	})
-	view := app.View()
+	view := app.renderView()
 	if strings.Contains(view, "\x1b[") {
 		t.Fatalf("no-color welcome contains terminal styles: %q", view)
 	}
@@ -119,10 +105,6 @@ func TestWelcomeWordmarkNoColorFinalFrameHasNoStyles(t *testing.T) {
 }
 
 func TestWelcomeWordmarkUsesLiveThemeSnapshot(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	caps := terminalcap.Capabilities{Color: terminalcap.ColorTrueColor}
 	app := sizedWelcomeApp(80, 24, Config{
 		Theme:        string(ThemePolarNight),

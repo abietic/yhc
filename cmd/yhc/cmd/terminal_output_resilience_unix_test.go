@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/creack/pty"
 )
 
@@ -21,6 +21,7 @@ const (
 	p150SlowPTYHelperEnv = "EINO_AGENT_P150_SLOW_PTY_HELPER"
 	p150PTYReady         = "P150_PTY_READY"
 	p150PTYHeldFrame     = "P150_PTY_HELD_FRAME"
+	p150PTYHeldDiff      = "HELD_FRAME"
 	p150ShellUsable      = "P150_SHELL_USABLE"
 )
 
@@ -34,10 +35,10 @@ type p150PTYModel struct {
 }
 
 func (m *p150PTYModel) Init() tea.Cmd {
-	return tea.Batch(tea.EnableReportFocus, func() tea.Msg {
+	return func() tea.Msg {
 		<-m.initialSeen
 		return p150PTYProgressMsg{}
-	})
+	}
 }
 
 func (m *p150PTYModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -59,8 +60,8 @@ func (m *p150PTYModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.mu.Lock()
 		m.view = frame.String()
 		m.mu.Unlock()
-	case tea.KeyMsg:
-		if msg.Type == tea.KeyCtrlD {
+	case tea.KeyPressMsg:
+		if msg.String() == "ctrl+d" {
 			_, _ = io.WriteString(m.status, "Q")
 			return m, tea.Quit
 		}
@@ -68,10 +69,14 @@ func (m *p150PTYModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *p150PTYModel) View() string {
+func (m *p150PTYModel) View() tea.View {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.view
+	view := tea.NewView(m.view)
+	view.AltScreen = true
+	view.ReportFocus = true
+	view.MouseMode = tea.MouseModeCellMotion
+	return view
 }
 
 type p150PTYGateWriter struct {
@@ -84,7 +89,9 @@ type p150PTYGateWriter struct {
 }
 
 func (w *p150PTYGateWriter) Write(p []byte) (int, error) {
-	if bytes.Contains(p, []byte(p150PTYHeldFrame)) {
+	// Bubble Tea v2 emits cell diffs, so the changed suffix is the stable
+	// observable write rather than the complete logical frame.
+	if bytes.Contains(p, []byte(p150PTYHeldDiff)) {
 		var control [1]byte
 		w.blockOnce.Do(func() {
 			_, _ = io.WriteString(w.status, "F")
@@ -125,7 +132,7 @@ func TestP150SlowPTYRestoresParentShellAfterSustainedProgress(t *testing.T) {
 	command := exec.Command("/bin/sh", "-c", script, "p150-shell", os.Args[0])
 	command.Env = append(os.Environ(), p150SlowPTYHelperEnv+"=1")
 	command.ExtraFiles = []*os.File{statusWrite, controlRead}
-	terminal, err := pty.Start(command)
+	terminal, err := pty.StartWithSize(command, &pty.Winsize{Cols: 80, Rows: 24})
 	if err != nil {
 		t.Fatalf("start slow-reader PTY helper: %v", err)
 	}
@@ -166,7 +173,14 @@ func TestP150SlowPTYRestoresParentShellAfterSustainedProgress(t *testing.T) {
 		}
 	}()
 
-	waitP150Closed(t, readerPaused, "PTY startup and reader pause")
+	select {
+	case <-readerPaused:
+	case <-time.After(3 * time.Second):
+		outputMu.Lock()
+		got := output.String()
+		outputMu.Unlock()
+		t.Fatalf("PTY startup and reader pause timed out\noutput=%q", got)
+	}
 	assertP150StatusByte(t, statusRead, 'F', "blocked PTY frame")
 	if _, err := terminal.Write([]byte{0x04}); err != nil {
 		t.Fatalf("write Ctrl+D to PTY: %v", err)
@@ -200,10 +214,13 @@ func TestP150SlowPTYRestoresParentShellAfterSustainedProgress(t *testing.T) {
 	got := append([]byte(nil), output.Bytes()...)
 	outputMu.Unlock()
 	for _, marker := range []string{
-		p150PTYHeldFrame,
-		"streaming-255",
-		"tool-progress=255",
-		"Agent-progress=255",
+		p150PTYHeldDiff,
+		// Bubble Tea v2's cell renderer clips an oversized view to the
+		// terminal grid. Row 22 is the last logical progress row visible
+		// below the held-frame header in a 24-row PTY.
+		"streaming-022",
+		"tool-progress=022",
+		"Agent-progress=022",
 		"\x1b[?1049l",
 		"\x1b[?2004l",
 		"\x1b[?1004l",
@@ -244,9 +261,8 @@ func runP150SlowPTYHelper() {
 	program := tea.NewProgram(
 		model,
 		tea.WithOutput(writer),
-		tea.WithAltScreen(),
-		tea.WithMouseCellMotion(),
 		tea.WithFPS(120),
+		tea.WithWindowSize(80, 24),
 		tea.WithoutSignals(),
 	)
 	if _, err := program.Run(); err != nil {

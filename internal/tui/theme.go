@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 
 	"github.com/abietic/yhc/internal/tui/terminalcap"
 )
@@ -57,37 +57,37 @@ func isSupportedTheme(name ThemeName) bool {
 
 // colorPalette holds all the semantic color values for a theme.
 type colorPalette struct {
-	brand       lipgloss.Color
-	permission  lipgloss.Color
-	border      lipgloss.Color
-	green       lipgloss.Color
-	red         lipgloss.Color
-	warning     lipgloss.Color
-	subtle      lipgloss.Color
-	inactive    lipgloss.Color
-	hintBorder  lipgloss.Color
-	placeholder lipgloss.Color
-	userMsgBg   lipgloss.Color
-	shimmer     lipgloss.Color
-	stalled     lipgloss.Color
-	clawdBody   lipgloss.Color
-	clawdBg     lipgloss.Color
+	brand       tuiColor
+	permission  tuiColor
+	border      tuiColor
+	green       tuiColor
+	red         tuiColor
+	warning     tuiColor
+	subtle      tuiColor
+	inactive    tuiColor
+	hintBorder  tuiColor
+	placeholder tuiColor
+	userMsgBg   tuiColor
+	shimmer     tuiColor
+	stalled     tuiColor
+	clawdBody   tuiColor
+	clawdBg     tuiColor
 
 	// Revontuli schema fields. P19.0.2 owns their project-native values,
 	// assigned explicitly per palette.
-	auroraSky  lipgloss.Color
-	selection  lipgloss.Color
-	element    lipgloss.Color
-	enoBody    lipgloss.Color
-	enoOutline lipgloss.Color
+	auroraSky  tuiColor
+	selection  tuiColor
+	element    tuiColor
+	enoBody    tuiColor
+	enoOutline tuiColor
 
 	// Diff
-	diffAddedBg      lipgloss.Color
-	diffRemovedBg    lipgloss.Color
-	diffAddedDimBg   lipgloss.Color
-	diffRemovedDimBg lipgloss.Color
-	diffAddedWord    lipgloss.Color
-	diffRemovedWord  lipgloss.Color
+	diffAddedBg      tuiColor
+	diffRemovedBg    tuiColor
+	diffAddedDimBg   tuiColor
+	diffRemovedDimBg tuiColor
+	diffAddedWord    tuiColor
+	diffRemovedWord  tuiColor
 }
 
 // polarNightPalette is the default dark theme (truecolor). Values come from
@@ -476,7 +476,7 @@ func stylesFromPalette(p colorPalette) Styles {
 	}
 
 	// Only apply user message background if it's set (ANSI themes skip it)
-	if p.userMsgBg != "" {
+	if tuiColorString(p.userMsgBg) != "" {
 		s.UserMessageBlock = s.UserMessageBlock.Background(p.userMsgBg)
 	}
 

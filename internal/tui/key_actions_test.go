@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/internal/tui/keybindings"
@@ -20,7 +20,7 @@ func TestConfigurableSubmitActionUsesActiveComposer(t *testing.T) {
 	}})
 	app.textarea.SetValue("custom submit")
 
-	app.handleEditorKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}, Alt: true})
+	app.handleEditorKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'s'}), Mod: tea.ModAlt})
 	if got := submittedUserContent(t, app); got != "custom submit" {
 		t.Fatalf("submitted content = %q", got)
 	}
@@ -42,7 +42,7 @@ func TestAutocompleteContextPrecedesChatHistory(t *testing.T) {
 	app.history = []string{"history"}
 	app.historyIdx = len(app.history)
 
-	app.handleEditorKey(tea.KeyMsg{Type: tea.KeyUp})
+	app.handleEditorKey(tea.KeyPressMsg{Code: tea.KeyUp})
 	if app.commandHintIdx != 0 {
 		t.Fatalf("command hint index = %d", app.commandHintIdx)
 	}
@@ -60,7 +60,7 @@ func TestGlobalConfiguredActionIsReachableFromComposer(t *testing.T) {
 		},
 	}})
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}, Alt: true})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'t'}), Mod: tea.ModAlt})
 	if app.state != StateTaskPanel {
 		t.Fatalf("state = %v, want task panel", app.state)
 	}
@@ -103,7 +103,7 @@ func TestVimEditingPrecedesConfigurablePlainKey(t *testing.T) {
 	app.vimModel.SetValue("abc")
 	app.vimModel.SetCursor(3)
 
-	app.handleEditorKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}})
+	app.handleEditorKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'h'})})
 	if len(app.chat.Items()) != 0 {
 		t.Fatal("resolver stole a Vim normal-mode editing key")
 	}
@@ -121,11 +121,11 @@ func TestKeybindingChordIsConsumedUntilActionCompletes(t *testing.T) {
 		},
 	}})
 
-	app.handleEditorKey(tea.KeyMsg{Type: tea.KeyCtrlX})
+	app.handleEditorKey(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
 	if app.textarea.Value() != "" {
 		t.Fatalf("chord prefix leaked to editor: %q", app.textarea.Value())
 	}
-	app.handleEditorKey(tea.KeyMsg{Type: tea.KeyCtrlT})
+	app.handleEditorKey(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
 	if app.textarea.Value() != "" {
 		t.Fatalf("chord completion leaked to editor: %q", app.textarea.Value())
 	}
@@ -139,7 +139,7 @@ func TestConfiguredContextActionsReachActiveSurfaces(t *testing.T) {
 			Bindings: map[string]keybindings.Action{"alt+h": keybindings.ActionHelpDismiss},
 		}})
 		app.openHelpOverlay()
-		app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}, Alt: true})
+		app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'h'}), Mod: tea.ModAlt})
 		if app.hasDialog(StateHelp) {
 			t.Fatal("custom Help dismissal did not close the dialog")
 		}
@@ -153,7 +153,7 @@ func TestConfiguredContextActionsReachActiveSurfaces(t *testing.T) {
 		}})
 		app.state = StateExpand
 		app.expandLines = []string{"one", "two"}
-		app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}, Alt: true})
+		app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'x'}), Mod: tea.ModAlt})
 		if app.state != StateChat {
 			t.Fatalf("transcript state = %v", app.state)
 		}
@@ -166,7 +166,7 @@ func TestConfiguredContextActionsReachActiveSurfaces(t *testing.T) {
 			Bindings: map[string]keybindings.Action{"alt+x": keybindings.ActionTaskClose},
 		}})
 		app.state = StateTaskPanel
-		app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}, Alt: true})
+		app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'x'}), Mod: tea.ModAlt})
 		if app.state != StateChat {
 			t.Fatalf("task state = %v", app.state)
 		}
@@ -181,7 +181,7 @@ func TestConfiguredContextActionsReachActiveSurfaces(t *testing.T) {
 			Context:  keybindings.ContextMessageSelector,
 			Bindings: map[string]keybindings.Action{"alt+u": keybindings.ActionMessageSelectorUp},
 		}})
-		app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'u'}, Alt: true})
+		app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'u'}), Mod: tea.ModAlt})
 		if app.msgSelector.selectedPos != 0 {
 			t.Fatalf("selector position = %d", app.msgSelector.selectedPos)
 		}
@@ -196,7 +196,7 @@ func TestConfiguredContextActionsReachActiveSurfaces(t *testing.T) {
 			Context:  keybindings.ContextScroll,
 			Bindings: map[string]keybindings.Action{"alt+d": keybindings.ActionScrollPageDown},
 		}})
-		app.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}, Alt: true})
+		app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'d'}), Mod: tea.ModAlt})
 		if app.expandOffset == 0 {
 			t.Fatal("custom scroll binding did not move the transcript")
 		}

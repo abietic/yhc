@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	charmeditor "github.com/charmbracelet/x/editor"
 )
 

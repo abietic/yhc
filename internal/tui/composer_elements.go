@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/internal/tui/attachments"
@@ -35,31 +35,28 @@ type composerImageLoadedMsg struct {
 	err      error
 }
 
-func (a *App) handleComposerPaste(msg tea.KeyMsg) (bool, tea.Cmd) {
-	if !msg.Paste || msg.Type != tea.KeyRunes {
-		return false, nil
-	}
-
-	pasted := strings.ReplaceAll(string(msg.Runes), "\r\n", "\n")
+func (a *App) handleComposerPaste(msg tea.PasteMsg) tea.Cmd {
+	pasted := strings.ReplaceAll(msg.Content, "\r\n", "\n")
 	pasted = strings.ReplaceAll(pasted, "\r", "\n")
 	if path, ok := attachments.NormalizePastedImagePath(pasted); ok {
-		return true, loadComposerImagePath(path, pasted)
+		return loadComposerImagePath(path, pasted)
 	}
 	if !attachments.IsLargePaste(pasted) {
-		return true, a.insertPastedComposerText(pasted, msg.Alt)
+		a.insertPastedComposerText(pasted)
+		return nil
 	}
 
 	if len(pasted) > attachments.MaxAttachmentBytes {
 		a.showNotification("Paste is too large (maximum 5 MiB)", NotifyError)
-		return true, nil
+		return nil
 	}
 	if a.composerPayloadBytes()+len(pasted) > maxComposerPayloadBytes {
 		a.showNotification("Composer attachments exceed the 10 MiB draft limit", NotifyError)
-		return true, nil
+		return nil
 	}
 	if len(a.composerElements) >= maxThreadComposerElements {
 		a.showNotification("Composer attachment limit reached (32)", NotifyError)
-		return true, nil
+		return nil
 	}
 
 	before := a.captureComposerUndoEntry()
@@ -80,22 +77,15 @@ func (a *App) handleComposerPaste(msg tea.KeyMsg) (bool, tea.Cmd) {
 	a.syncInputModeFromText()
 	a.updateLayout()
 	a.showToast(fmt.Sprintf("Pasted %d lines (%d chars)", strings.Count(pasted, "\n")+1, charCount))
-	return true, nil
+	return nil
 }
 
-func (a *App) insertPastedComposerText(pasted string, alt bool) tea.Cmd {
+func (a *App) insertPastedComposerText(pasted string) {
 	before := a.captureComposerUndoEntry()
-	var cmd tea.Cmd
-	a.textarea, cmd = a.textarea.Update(tea.KeyMsg{
-		Type:  tea.KeyRunes,
-		Runes: []rune(pasted),
-		Alt:   alt,
-		Paste: true,
-	})
+	a.textarea.InsertString(pasted)
 	a.reconcileComposerElements(before.Text, a.textarea.Value())
 	a.recordComposerUndo(before)
 	a.syncInputModeFromText()
-	return cmd
 }
 
 func loadComposerImagePath(path, fallback string) tea.Cmd {
@@ -137,7 +127,7 @@ func (a *App) pasteClipboardImage() tea.Cmd {
 func (a *App) handleComposerImageLoaded(msg composerImageLoadedMsg) {
 	if !msg.found {
 		if msg.fallback != "" {
-			a.insertPastedComposerText(msg.fallback, false)
+			a.insertPastedComposerText(msg.fallback)
 			return
 		}
 		if msg.err != nil {

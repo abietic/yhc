@@ -49,7 +49,7 @@ func TestG9ESemanticTablePTYGeometry(t *testing.T) {
 			}
 			defer terminal.Close() //nolint:errcheck
 
-			output := &lockedPTYOutput{}
+			output := newLockedPTYOutput(int(width), 24)
 			readDone := make(chan struct{})
 			go func() {
 				defer close(readDone)

@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/internal/tui"
 )
@@ -68,10 +67,12 @@ func (m *p150ProbeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *p150ProbeModel) View() string {
+func (m *p150ProbeModel) View() tea.View {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.view
+	view := tea.NewView(m.view)
+	view.AltScreen = true
+	return view
 }
 
 type p150BarrierWriter struct {
@@ -157,8 +158,8 @@ func startP150Program(t *testing.T, model tea.Model, output io.Writer) *p150Prog
 		model,
 		tea.WithInput(bytes.NewReader(nil)),
 		tea.WithOutput(output),
-		tea.WithAltScreen(),
 		tea.WithFPS(120),
+		tea.WithWindowSize(80, 24),
 		tea.WithoutSignals(),
 	)
 	run := &p150ProgramRun{program: program, done: make(chan struct{})}
@@ -215,26 +216,6 @@ func assertP150Open(t *testing.T, ch <-chan struct{}, operation string) {
 	}
 }
 
-func waitP150RendererBlocked(t *testing.T, method string) {
-	t.Helper()
-	want := []byte("(*standardRenderer)." + method)
-	deadline := time.NewTimer(3 * time.Second)
-	defer deadline.Stop()
-	for {
-		stack := make([]byte, 1<<20)
-		n := runtime.Stack(stack, true)
-		if bytes.Contains(stack[:n], want) {
-			return
-		}
-		select {
-		case <-deadline.C:
-			t.Fatalf("renderer %s did not reach the blocked path", method)
-		default:
-			runtime.Gosched()
-		}
-	}
-}
-
 func assertP150RestoreOrder(t *testing.T, output []byte, marker string) {
 	t.Helper()
 	restore := []byte("\x1b[?1049l")
@@ -270,7 +251,6 @@ func TestP150GracefulQuitHoldsFrameUntilWriteReleased(t *testing.T) {
 		close(quitSent)
 	}()
 	waitP150Closed(t, quitSent, "quit request")
-	waitP150RendererBlocked(t, "write")
 	assertP150Open(t, run.done, "graceful shutdown")
 
 	writer.Release()
@@ -293,7 +273,6 @@ func TestP150ModelPanicHoldsFrameUntilWriteReleased(t *testing.T) {
 
 	run.program.Send(p150PanicMsg{})
 	waitP150Closed(t, model.panicEntered, "model panic")
-	waitP150RendererBlocked(t, "kill")
 	assertP150Open(t, run.done, "panic shutdown")
 
 	writer.Release()
@@ -321,7 +300,6 @@ func TestP150ReleaseTerminalWaitsForFrameThenRestore(t *testing.T) {
 		releaseDone <- run.program.ReleaseTerminal()
 	}()
 	waitP150Closed(t, releaseStarted, "release request")
-	waitP150RendererBlocked(t, "stop")
 	select {
 	case err := <-releaseDone:
 		t.Fatalf("ReleaseTerminal returned before the pending frame was released: %v", err)
@@ -386,7 +364,11 @@ type p150QuitModel struct{}
 
 func (p150QuitModel) Init() tea.Cmd                       { return tea.Quit }
 func (p150QuitModel) Update(tea.Msg) (tea.Model, tea.Cmd) { return p150QuitModel{}, nil }
-func (p150QuitModel) View() string                        { return "P150_WRITER_ERROR_FRAME" }
+func (p150QuitModel) View() tea.View {
+	view := tea.NewView("P150_WRITER_ERROR_FRAME")
+	view.AltScreen = true
+	return view
+}
 
 func TestP150WriterErrorIsSilentlyIgnored(t *testing.T) {
 	sinkErr := errors.New("p150 writer failure")
@@ -395,7 +377,6 @@ func TestP150WriterErrorIsSilentlyIgnored(t *testing.T) {
 		p150QuitModel{},
 		tea.WithInput(nil),
 		tea.WithOutput(writer),
-		tea.WithAltScreen(),
 		tea.WithoutSignals(),
 	)
 	if _, err := program.Run(); err != nil {
@@ -415,6 +396,14 @@ func TestP150ResizeAndRapidInvalidationBackpressureIsBounded(t *testing.T) {
 	writer := newP150BarrierWriter(p150HeldFrame)
 	run := startP150Program(t, model, writer)
 	waitP150Closed(t, model.started, "program start")
+	select {
+	case initial := <-model.resized:
+		if initial != (tea.WindowSizeMsg{Width: 80, Height: 24}) {
+			t.Fatalf("initial resize = %+v, want 80x24", initial)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for initial resize")
+	}
 
 	run.program.Send(p150SetFrameMsg(p150HeldFrame))
 	waitP150Value(t, model.updated, p150HeldFrame)
@@ -427,7 +416,6 @@ func TestP150ResizeAndRapidInvalidationBackpressureIsBounded(t *testing.T) {
 		close(resizeSent)
 	}()
 	waitP150Closed(t, resizeSent, "resize send")
-	waitP150RendererBlocked(t, "handleMessages")
 
 	const blocked = "P150_BACKPRESSURED_INVALIDATION"
 	invalidationSent := make(chan struct{})
@@ -495,8 +483,8 @@ func TestP151BlockedWriterFailsClosedAndRestoresAfterWriterStops(t *testing.T) {
 		model,
 		tea.WithInput(bytes.NewReader(nil)),
 		tea.WithOutput(output),
-		tea.WithAltScreen(),
 		tea.WithFPS(120),
+		tea.WithWindowSize(80, 24),
 		tea.WithoutSignals(),
 	)
 	t.Cleanup(func() {

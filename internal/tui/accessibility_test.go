@@ -6,7 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
@@ -27,7 +27,7 @@ func TestNoColorFinalFrameContainsNoTerminalStyles(t *testing.T) {
 	app.activeToolsOrder = []string{"tool"}
 	app.updateLayout()
 
-	view := app.View()
+	view := app.renderView()
 	if strings.Contains(view, "\x1b") {
 		t.Fatalf("NO_COLOR frame contains terminal escape sequences: %q", view)
 	}
@@ -78,8 +78,16 @@ func TestStatusMeaningDoesNotDependOnColor(t *testing.T) {
 func TestReducedMotionKeepsPollingWithoutAdvancingAnimation(t *testing.T) {
 	caps := interactiveTerminalCaps()
 	app := New(Config{Resumed: true, ReducedMotion: true, TerminalCaps: &caps})
-	if batch, ok := app.Init()().(tea.BatchMsg); !ok || len(batch) != 2 {
-		t.Fatalf("reduced-motion Init should contain title+focus only, got %T %#v", app.Init()(), app.Init()())
+	if cmd := app.Init(); cmd != nil {
+		t.Fatalf("reduced-motion Init should not issue terminal-control commands, got %T", cmd())
+	}
+	view := app.View()
+	if view.WindowTitle != "eino-agent" || !view.ReportFocus {
+		t.Fatalf(
+			"reduced-motion View terminal contract = title:%q focus:%v",
+			view.WindowTitle,
+			view.ReportFocus,
+		)
 	}
 
 	app.running = true
@@ -125,7 +133,7 @@ func TestExpandViewRawProjectionIsReachableAndANSIIndependent(t *testing.T) {
 		t.Fatalf("expand view did not start expanded: state=%v raw=%v", app.state, app.expandRaw)
 	}
 
-	app.handleExpandKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	app.handleExpandKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'r'})})
 	if !app.expandRaw {
 		t.Fatal("r did not switch expand view to raw projection")
 	}
@@ -141,7 +149,7 @@ func TestExpandViewRawProjectionIsReachableAndANSIIndependent(t *testing.T) {
 		t.Fatalf("raw projection is not visible in status:\n%s", status)
 	}
 
-	app.handleExpandKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	app.handleExpandKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'r'})})
 	if app.expandRaw {
 		t.Fatal("second r did not restore expanded projection")
 	}
@@ -162,7 +170,7 @@ func TestUnicodeAccessibilityMatrixStaysValidAndBounded(t *testing.T) {
 	for _, size := range []struct{ width, height int }{{40, 20}, {80, 30}, {120, 50}} {
 		app.width, app.height = size.width, size.height
 		app.updateLayout()
-		view := app.View()
+		view := app.renderView()
 		if !utf8.ValidString(view) {
 			t.Fatalf("%dx%d frame contains invalid UTF-8", size.width, size.height)
 		}

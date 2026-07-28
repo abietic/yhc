@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -85,7 +85,7 @@ func TestPermissionReviewPresentationFitsRepresentativeWidths(t *testing.T) {
 
 	for _, width := range []int{40, 80, 120, 180} {
 		updateAppSilent(app, tea.WindowSizeMsg{Width: width, Height: 30})
-		for row, line := range strings.Split(app.View(), "\n") {
+		for row, line := range strings.Split(app.renderView(), "\n") {
 			if got := app.renderEnvironment.profile.width(line); got > width {
 				t.Fatalf(
 					"width=%d row=%d measured=%d line=%q",

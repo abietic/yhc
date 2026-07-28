@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
@@ -130,8 +130,8 @@ func TestAppSyncAgentTraceAndCtrlBOpensExistingDetail(t *testing.T) {
 		t.Fatalf("published Agent trace link row not found: %#v", projection.rows)
 	}
 	linkY := app.layout.chatRect.Y + linkRow
-	_, _ = app.Update(tea.MouseMsg{X: 8, Y: linkY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-	_, _ = app.Update(tea.MouseMsg{X: 8, Y: linkY, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
+	_, _ = app.Update(tuiMouseMsg{X: 8, Y: linkY, Button: tea.MouseLeft, Action: mouseActionPress})
+	_, _ = app.Update(tuiMouseMsg{X: 8, Y: linkY, Button: tea.MouseLeft, Action: mouseActionRelease})
 	if app.state != StateBackgroundTasks || app.backgroundTasks.detailAgent != "agent-1" {
 		t.Fatalf("Agent trace link click did not open detail: state=%v panel=%#v", app.state, app.backgroundTasks)
 	}

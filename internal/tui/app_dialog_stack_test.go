@@ -3,7 +3,7 @@ package tui
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestAppDialogStackRestoresUnderlyingMode(t *testing.T) {
@@ -27,7 +27,7 @@ func TestAppDialogStackRestoresUnderlyingMode(t *testing.T) {
 	if app.state != StateHelp || app.dialogs.Len() != 1 {
 		t.Fatalf("closing top did not reveal help: state:%v depth:%d", app.state, app.dialogs.Len())
 	}
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if app.state != StateSearch || app.dialogs.Len() != 0 {
 		t.Fatalf("closing help did not restore search: state:%v depth:%d", app.state, app.dialogs.Len())
 	}
@@ -43,7 +43,7 @@ func TestAppDialogStackPermissionRestoresSearch(t *testing.T) {
 	app.dialog.Show("Read", `{}`, "", response)
 	app.pushDialog(StatePermission)
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if app.state != StateSearch || app.dialogs.Len() != 0 {
 		t.Fatalf("permission close lost underlying search: state:%v depth:%d", app.state, app.dialogs.Len())
 	}
@@ -68,7 +68,7 @@ func TestAppDialogStackBlocksMouseFromUnderlyingChat(t *testing.T) {
 	beforeIdx, beforeLine := app.chat.offsetIdx, app.chat.offsetLine
 	app.openHelpOverlay()
 
-	updateAppSilent(app, tea.MouseMsg{Button: tea.MouseButtonWheelDown, X: 2, Y: 2})
+	updateAppSilent(app, tuiMouseMsg{Button: tea.MouseWheelDown, X: 2, Y: 2})
 	if app.chat.offsetIdx != beforeIdx || app.chat.offsetLine != beforeLine {
 		t.Fatalf("modal mouse leaked to chat: before=%d/%d after=%d/%d",
 			beforeIdx, beforeLine, app.chat.offsetIdx, app.chat.offsetLine)
@@ -83,7 +83,7 @@ func TestAppDialogStackCtrlCClosesPassiveTopOnly(t *testing.T) {
 	app.state = StateSearch
 	app.openHelpOverlay()
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlC})
+	app.handleKey(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if app.state != StateSearch || app.dialogs.Len() != 0 || app.quitting {
 		t.Fatalf("ctrl+c did not close passive top only: state=%v depth=%d quitting=%v",
 			app.state, app.dialogs.Len(), app.quitting)

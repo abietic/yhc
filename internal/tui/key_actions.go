@@ -6,14 +6,14 @@ import (
 	"time"
 	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/internal/tui/keybindings"
 	"github.com/abietic/yhc/internal/tui/vim"
 )
 
-func (a *App) resolveKeyAction(msg tea.KeyMsg, contexts ...keybindings.Context) (bool, tea.Cmd) {
+func (a *App) resolveKeyAction(msg tea.KeyPressMsg, contexts ...keybindings.Context) (bool, tea.Cmd) {
 	if a.keybindResolver == nil {
 		return false, nil
 	}
@@ -32,7 +32,7 @@ func (a *App) resolveKeyAction(msg tea.KeyMsg, contexts ...keybindings.Context) 
 	}
 }
 
-func (a *App) resolveEditorKeyAction(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (a *App) resolveEditorKeyAction(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	contexts := make([]keybindings.Context, 0, 3)
 	if a.autocompleteOwnsKey(msg) {
 		contexts = append(contexts, keybindings.ContextAutocomplete)
@@ -42,7 +42,7 @@ func (a *App) resolveEditorKeyAction(msg tea.KeyMsg) (bool, tea.Cmd) {
 	return a.resolveKeyAction(msg, contexts...)
 }
 
-func (a *App) handleKeyAction(action keybindings.Action, msg tea.KeyMsg) (bool, tea.Cmd) {
+func (a *App) handleKeyAction(action keybindings.Action, msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	switch action {
 	case keybindings.ActionAppInterrupt:
 		return true, a.handleInterrupt()
@@ -274,9 +274,9 @@ func (a *App) cancelEditorInput() {
 	}
 }
 
-func (a *App) handleHistoryAction(msg tea.KeyMsg, direction int) tea.Cmd {
+func (a *App) handleHistoryAction(msg tea.KeyPressMsg, direction int) tea.Cmd {
 	if direction < 0 {
-		if msg.Type != tea.KeyUp {
+		if msg.Code != tea.KeyUp {
 			a.navigateHistory(-1)
 			return nil
 		}
@@ -291,7 +291,7 @@ func (a *App) handleHistoryAction(msg tea.KeyMsg, direction int) tea.Cmd {
 		return cmd
 	}
 
-	if msg.Type != tea.KeyDown {
+	if msg.Code != tea.KeyDown {
 		a.navigateHistory(1)
 		return nil
 	}
@@ -353,7 +353,7 @@ func (a *App) moveAutocomplete(direction int) {
 	}
 }
 
-func (a *App) acceptAutocomplete(msg tea.KeyMsg) tea.Cmd {
+func (a *App) acceptAutocomplete(msg tea.KeyPressMsg) tea.Cmd {
 	if a.mentionHintIdx >= 0 && a.mentionHintIdx < len(a.mentionHints) {
 		return a.acceptMentionHint()
 	}
@@ -365,17 +365,17 @@ func (a *App) acceptAutocomplete(msg tea.KeyMsg) tea.Cmd {
 		a.acceptFileHint()
 		return nil
 	}
-	if msg.Type == tea.KeyTab && len(a.fileHints) > 0 {
+	if msg.Code == tea.KeyTab && len(a.fileHints) > 0 {
 		a.fileHintIdx = 0
 		return nil
 	}
-	if msg.Type == tea.KeyEnter || msg.Type == tea.KeyCtrlM {
+	if msg.Code == tea.KeyEnter || msg.Code == tea.KeyReturn {
 		return a.sendMessage()
 	}
 	return nil
 }
 
-func (a *App) autocompleteOwnsKey(msg tea.KeyMsg) bool {
+func (a *App) autocompleteOwnsKey(msg tea.KeyPressMsg) bool {
 	if a.suppressingHistoryHints() {
 		return false
 	}
@@ -384,7 +384,7 @@ func (a *App) autocompleteOwnsKey(msg tea.KeyMsg) bool {
 	if !mentionActive && !commandActive {
 		return false
 	}
-	switch msg.Type {
+	switch msg.Code {
 	case tea.KeyUp, tea.KeyDown, tea.KeyTab, tea.KeyEnter, tea.KeyEscape:
 		return true
 	default:
@@ -392,7 +392,7 @@ func (a *App) autocompleteOwnsKey(msg tea.KeyMsg) bool {
 	}
 }
 
-func (a *App) handleVimEditorKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (a *App) handleVimEditorKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if !a.vimModel.IsEnabled() || !vimOwnsKey(a.vimModel.GetMode(), msg) {
 		return false, nil
 	}
@@ -412,20 +412,20 @@ func (a *App) handleVimEditorKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	return true, cmd
 }
 
-func vimOwnsKey(mode vim.Mode, msg tea.KeyMsg) bool {
-	if msg.Alt {
+func vimOwnsKey(mode vim.Mode, msg tea.KeyPressMsg) bool {
+	if msg.Mod.Contains(tea.ModAlt) {
 		return false
 	}
-	if msg.Type == tea.KeyEscape {
+	if msg.Code == tea.KeyEscape {
 		return true
 	}
 	if mode == vim.ModeInsert {
-		return msg.Type == tea.KeyRunes || msg.Type == tea.KeyBackspace
+		return msg.Text != "" || msg.Code == tea.KeyBackspace
 	}
-	if msg.Type == tea.KeyRunes {
-		return len(msg.Runes) == 1
+	if msg.Text != "" {
+		return len([]rune(msg.Text)) == 1
 	}
-	switch msg.Type {
+	switch msg.Code {
 	case tea.KeyUp, tea.KeyDown, tea.KeyLeft, tea.KeyRight:
 		return true
 	default:
@@ -456,7 +456,7 @@ func (a *App) syncTextareaFromVim() {
 	for a.textarea.Line() > line {
 		a.textarea.CursorUp()
 	}
-	a.textarea.SetCursor(column)
+	a.textarea.SetCursorColumn(column)
 }
 
 func (a *App) shortcut(context keybindings.Context, action keybindings.Action, fallback string) string {

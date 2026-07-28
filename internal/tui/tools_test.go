@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/permission"
@@ -84,7 +84,7 @@ func TestCommandModeShowsHintsInEditor(t *testing.T) {
 	app.inputMode = InputCommand
 	app.textarea.SetValue("/h")
 	app.updateCommandHints()
-	view := stripANSIForTest(app.View())
+	view := stripANSIForTest(app.renderView())
 	if !strings.Contains(view, "/help") || !strings.Contains(view, "List available commands") {
 		t.Fatalf("expected command hint popup in view, got %q", view)
 	}
@@ -105,7 +105,7 @@ func TestTogglePlanModeUpdatesEngine(t *testing.T) {
 		eng.PermissionMode() != permission.ModePlan {
 		t.Fatalf("expected Plan-preserving bypass confirmation, dialogs=%v app=%v engine=%q", app.dialogs, app.permissionMode(), eng.PermissionMode())
 	}
-	app.handleBypassConfirmKey(tea.KeyMsg{Type: tea.KeyEsc})
+	app.handleBypassConfirmKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if app.hasDialog(StateBypassConfirm) ||
 		app.permissionMode() != permission.ModePlan ||
 		eng.PermissionMode() != permission.ModePlan {
@@ -166,7 +166,7 @@ func TestShiftTabIgnoredWhileQueryRunning(t *testing.T) {
 	app := New(Config{Engine: eng, Model: "test-model", Resumed: true})
 	app.running = true
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyShiftTab})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 
 	if app.permissionMode() != permission.ModeDefault || eng.PermissionMode() != permission.ModeDefault {
 		t.Fatalf("Shift-Tab changed mode while running: app=%q engine=%q", app.permissionMode(), eng.PermissionMode())
@@ -218,7 +218,7 @@ func TestTaskProgressEventUpdatesTaskTree(t *testing.T) {
 		return
 	}
 
-	plain := stripANSIForTest(app.View())
+	plain := stripANSIForTest(app.renderView())
 	if !strings.Contains(plain, "Investigate flaky tests") || !strings.Contains(plain, "Grep") {
 		t.Fatalf("expected visible task progress with description and last tool, got %q", plain)
 	}
@@ -333,7 +333,7 @@ func TestTaskPanelCtrlTRendersAppStateTasks(t *testing.T) {
 	app, eng := newTaskPanelTestApp(t, 80, 24)
 	addAppStateTask(eng, "1", "Inspect AppState task", "pending", time.Now())
 
-	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyCtrlT})
+	_, _ = app.Update(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
 
 	if app.state != StateTaskPanel {
 		t.Fatalf("expected ctrl+t to open task panel, state=%v", app.state)
@@ -382,15 +382,15 @@ func TestTaskPanelScrollAndCloseKeysRemainStable(t *testing.T) {
 	}
 	app.enterTaskPanel()
 
-	app.handleTaskPanelKey(tea.KeyMsg{Type: tea.KeyDown})
+	app.handleTaskPanelKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	if app.taskPanelOffset != 1 {
 		t.Fatalf("expected down to increment task panel offset, got %d", app.taskPanelOffset)
 	}
-	app.handleTaskPanelKey(tea.KeyMsg{Type: tea.KeyUp})
+	app.handleTaskPanelKey(tea.KeyPressMsg{Code: tea.KeyUp})
 	if app.taskPanelOffset != 0 {
 		t.Fatalf("expected up to decrement task panel offset, got %d", app.taskPanelOffset)
 	}
-	app.handleTaskPanelKey(tea.KeyMsg{Type: tea.KeyCtrlT})
+	app.handleTaskPanelKey(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
 	if app.state != StateChat {
 		t.Fatalf("expected ctrl+t to close task panel, state=%v", app.state)
 	}

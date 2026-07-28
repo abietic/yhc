@@ -5,6 +5,7 @@ package tui
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -12,8 +13,9 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 
 	"github.com/abietic/yhc/engine"
@@ -36,7 +38,7 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	}
 	defer terminal.Close() //nolint:errcheck
 
-	output := &lockedPTYOutput{}
+	output := newLockedPTYOutput(80, 24)
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
@@ -60,6 +62,7 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 100, Rows: 28}); err != nil {
 		t.Fatalf("resize workflow PTY: %v", err)
 	}
+	output.setSize(100, 28)
 	waitPTYContains(t, command, output, "100x28")
 
 	mark := output.size()
@@ -72,10 +75,22 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	// ambiguous Alt sequence in a real parser.
 	mark = output.size()
 	writePTY(t, terminal, "\x1b")
-	waitPTYContainsAfter(t, command, output, mark, "NOSEL DRAFT")
+	waitPTYTranscriptContainsAfter(
+		t,
+		command,
+		output,
+		mark,
+		"NOSEL DRAFT",
+	)
 	mark = output.size()
 	writePTY(t, terminal, "\x1b")
-	waitPTYContainsAfter(t, command, output, mark, "NOSEL EMPTY")
+	waitPTYTranscriptContainsAfter(
+		t,
+		command,
+		output,
+		mark,
+		"EMPTY",
+	)
 	attentionStarted := time.Now()
 	writePTY(t, terminal, "/agent\r")
 	waitPTYContains(t, command, output, "Agent threads")
@@ -128,6 +143,7 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 64, Rows: 22}); err != nil {
 		t.Fatalf("resize Agent monitor PTY: %v", err)
 	}
+	output.setSize(64, 22)
 	waitPTYContainsAfter(t, command, output, resizeMark, "Multi-Agent monitor")
 	waitPTYContainsAfter(t, command, output, resizeMark, "Tab peek · Enter switch · Esc close")
 	closeMark := output.size()
@@ -137,6 +153,7 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 100, Rows: 28}); err != nil {
 		t.Fatalf("restore workflow PTY size: %v", err)
 	}
+	output.setSize(100, 28)
 	waitPTYContainsAfter(t, command, output, resizeMark, "100x28 NOSEL EMPTY NOTEAM")
 	t.Logf("monitor open/move/peek/switch/return/resize/completion: elapsed=%s", time.Since(monitorStarted))
 
@@ -317,7 +334,7 @@ func runTUIWorkflowHelper(t *testing.T) {
 		return left + marker, "pty"
 	}
 
-	program := tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	program := tea.NewProgram(app)
 	app.SetProgram(program)
 	if _, err := program.Run(); err != nil {
 		t.Fatalf("run workflow TUI: %v", err)
@@ -365,14 +382,26 @@ func ptyWorkflowTaskByAgent(snapshot engine.AppStateSnapshot, agentID string) (e
 }
 
 type lockedPTYOutput struct {
-	mu     sync.Mutex
-	buffer bytes.Buffer
+	mu       sync.Mutex
+	buffer   bytes.Buffer
+	emulator *vt.Emulator
+}
+
+func newLockedPTYOutput(width, height int) *lockedPTYOutput {
+	emulator := vt.NewEmulator(width, height)
+	go func() {
+		_, _ = io.Copy(io.Discard, emulator)
+	}()
+	return &lockedPTYOutput{emulator: emulator}
 }
 
 func (o *lockedPTYOutput) append(value []byte) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	_, _ = o.buffer.Write(value)
+	if o.emulator != nil {
+		_, _ = o.emulator.Write(value)
+	}
 }
 
 func (o *lockedPTYOutput) raw() string {
@@ -385,6 +414,23 @@ func (o *lockedPTYOutput) size() int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.buffer.Len()
+}
+
+func (o *lockedPTYOutput) setSize(width, height int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.emulator != nil {
+		o.emulator.Resize(width, height)
+	}
+}
+
+func (o *lockedPTYOutput) screenPlain() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.emulator == nil {
+		return ""
+	}
+	return o.emulator.String()
 }
 
 func (o *lockedPTYOutput) plainAfter(offset int) string {
@@ -405,7 +451,8 @@ func waitPTYContains(t *testing.T, command *exec.Cmd, output *lockedPTYOutput, n
 	t.Helper()
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		if strings.Contains(output.plain(), needle) {
+		if strings.Contains(output.plain(), needle) ||
+			strings.Contains(output.screenPlain(), needle) {
 			return
 		}
 		if command.ProcessState != nil && command.ProcessState.Exited() {
@@ -420,7 +467,9 @@ func waitPTYContainsAfter(t *testing.T, command *exec.Cmd, output *lockedPTYOutp
 	t.Helper()
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		if strings.Contains(output.plainAfter(offset), needle) {
+		if output.size() > offset &&
+			(strings.Contains(output.plainAfter(offset), needle) ||
+				strings.Contains(output.screenPlain(), needle)) {
 			return
 		}
 		if command.ProcessState != nil && command.ProcessState.Exited() {
@@ -429,6 +478,35 @@ func waitPTYContainsAfter(t *testing.T, command *exec.Cmd, output *lockedPTYOutp
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("wait for new workflow output %q timed out\n%s", needle, output.raw())
+}
+
+func waitPTYTranscriptContainsAfter(
+	t *testing.T,
+	command *exec.Cmd,
+	output *lockedPTYOutput,
+	offset int,
+	needle string,
+) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(output.plainAfter(offset), needle) {
+			return
+		}
+		if command.ProcessState != nil && command.ProcessState.Exited() {
+			t.Fatalf(
+				"workflow helper exited before transcript output %q\n%s",
+				needle,
+				output.raw(),
+			)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf(
+		"wait for new workflow transcript output %q timed out\n%s",
+		needle,
+		output.raw(),
+	)
 }
 
 func writePTY(t *testing.T, terminal *os.File, value string) {

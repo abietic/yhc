@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/internal/tui/keybindings"
@@ -87,7 +87,7 @@ func (h *HelpOverlay) Visible() bool {
 
 // HandleKey processes key events for the help overlay.
 // Returns true if the overlay consumed the key (and should close on dismiss keys).
-func (h *HelpOverlay) HandleKey(msg tea.KeyMsg, viewHeight int) (dismissed bool) {
+func (h *HelpOverlay) HandleKey(msg tea.KeyPressMsg, viewHeight int) (dismissed bool) {
 	maxOffset := h.totalLines - viewHeight + 4 // +4 for chrome (title, footer, borders)
 	if maxOffset < 0 {
 		maxOffset = 0

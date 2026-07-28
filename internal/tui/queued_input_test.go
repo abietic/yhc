@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine"
@@ -59,7 +59,7 @@ func TestBusyQueuePreservesRichPasteAndImageSnapshot(t *testing.T) {
 	app.running = true
 	app.width = 120
 	pasted := strings.Repeat("context", attachments.PasteThreshold)
-	app.handleEditorKey(pasteKey(pasted))
+	handlePaste(app, pasted)
 	app.textarea.InsertRune(' ')
 	if err := app.addComposerImage("screen.png", "/tmp/screen.png", "image/png", "cG5n"); err != nil {
 		t.Fatal(err)

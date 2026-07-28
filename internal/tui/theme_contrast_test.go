@@ -5,8 +5,6 @@ import (
 	"math"
 	"strconv"
 	"testing"
-
-	"github.com/charmbracelet/lipgloss"
 )
 
 // TestAuroraDesignSwatchContrastGate guards the P19.0.2 design-reference floor:
@@ -33,7 +31,7 @@ func TestAuroraDesignSwatchContrastGate(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(string(tc.theme), func(t *testing.T) {
 			p := getPalette(tc.theme)
-			foregrounds := map[string]lipgloss.Color{
+			foregrounds := map[string]tuiColor{
 				"brand":       p.brand,
 				"permission":  p.permission,
 				"auroraSky":   p.auroraSky,
@@ -47,7 +45,7 @@ func TestAuroraDesignSwatchContrastGate(t *testing.T) {
 				"diffRemoved": p.diffRemovedWord,
 			}
 			for field, fg := range foregrounds {
-				ratio, err := contrastRatio(string(fg), tc.swatch)
+				ratio, err := contrastRatio(tuiColorString(fg), tc.swatch)
 				if err != nil {
 					t.Errorf("%s: %v", field, err)
 					continue
@@ -72,8 +70,8 @@ func TestP202DialogInputTextContrastGate(t *testing.T) {
 		t.Run(string(theme), func(t *testing.T) {
 			palette := getPalette(theme)
 			ratio, err := contrastRatio(
-				string(palette.permission),
-				string(palette.element),
+				tuiColorString(palette.permission),
+				tuiColorString(palette.element),
 			)
 			if err != nil {
 				t.Fatal(err)

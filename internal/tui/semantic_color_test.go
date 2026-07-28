@@ -9,8 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	"charm.land/lipgloss/v2"
 
 	"github.com/abietic/yhc/engine/permission"
 )
@@ -61,7 +60,7 @@ func TestSemanticStatusColorsFollowThemeTokens(t *testing.T) {
 			cases := []struct {
 				name     string
 				severity ErrorSeverity
-				want     lipgloss.TerminalColor
+				want     tuiColor
 			}{
 				{"info", SeverityInfo, styles.ToolRunning.GetForeground()},
 				{"warning", SeverityWarning, styles.Warning.GetForeground()},
@@ -77,10 +76,6 @@ func TestSemanticStatusColorsFollowThemeTokens(t *testing.T) {
 }
 
 func TestHeaderModeBadgesUseSemanticTokens(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	styles := StylesForTheme(ThemePolarNight)
 	app := New(Config{Model: "test-model", Resumed: true})
 	app.styles = styles
@@ -109,12 +104,8 @@ func TestHeaderModeBadgesUseSemanticTokens(t *testing.T) {
 }
 
 func TestSemanticColorGolden(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	defer lipgloss.SetColorProfile(previous)
-
 	var got strings.Builder
 	for _, theme := range []ThemeName{ThemePolarNight, ThemeDaybreak, ThemeDarkAnsi} {
-		lipgloss.SetColorProfile(toolBadgeColorProfile(theme))
 		styles := StylesForTheme(theme)
 		fmt.Fprintf(&got, "[%s]\n", theme)
 

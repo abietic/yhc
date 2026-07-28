@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // SearchMatch represents a single search hit within the chat items.
@@ -33,7 +33,7 @@ func NewSearchOverlay(styles Styles) *SearchOverlay {
 	ti := textinput.New()
 	ti.Placeholder = "Search..."
 	ti.CharLimit = 256
-	ti.Width = 40
+	ti.SetWidth(40)
 	ti.Prompt = ""
 
 	return &SearchOverlay{
@@ -105,7 +105,7 @@ func (s *SearchOverlay) CurrentMatchIndex() int {
 
 // HandleKey processes key events for the search overlay.
 // Returns: scrollToItem (item index to scroll to, -1 if none), dismissed bool, cmd.
-func (s *SearchOverlay) HandleKey(msg tea.KeyMsg) (scrollToItem int, dismissed bool, cmd tea.Cmd) {
+func (s *SearchOverlay) HandleKey(msg tea.KeyPressMsg) (scrollToItem int, dismissed bool, cmd tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		s.Close()
@@ -210,7 +210,7 @@ func (s *SearchOverlay) Render(width int) string {
 	if inputWidth > 60 {
 		inputWidth = 60
 	}
-	s.input.Width = inputWidth
+	s.input.SetWidth(inputWidth)
 
 	// Build the search bar content
 	searchIcon := s.styles.Subtle.Render("/ ")

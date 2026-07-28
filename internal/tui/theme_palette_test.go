@@ -4,8 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
-
 	"github.com/abietic/yhc/internal/tui/terminalcap"
 )
 
@@ -129,16 +127,16 @@ func TestThemeAliasesPaletteEquivalence(t *testing.T) {
 // accepted aurora retones for snowy and aubergine.
 func TestRevontuliExactPalettes(t *testing.T) {
 	type want struct {
-		brand      lipgloss.Color
-		permission lipgloss.Color
-		green      lipgloss.Color
-		red        lipgloss.Color
-		warning    lipgloss.Color
-		auroraSky  lipgloss.Color
-		selection  lipgloss.Color
-		element    lipgloss.Color
-		enoBody    lipgloss.Color
-		enoOutline lipgloss.Color
+		brand      string
+		permission string
+		green      string
+		red        string
+		warning    string
+		auroraSky  string
+		selection  string
+		element    string
+		enoBody    string
+		enoOutline string
 	}
 	cases := map[ThemeName]want{
 		ThemePolarNight: {
@@ -184,7 +182,10 @@ func TestRevontuliExactPalettes(t *testing.T) {
 			t.Fatalf("%s: missing exact-palette expectations", name)
 		}
 		p := getPalette(name)
-		checks := map[string]struct{ got, want lipgloss.Color }{
+		checks := map[string]struct {
+			got  tuiColor
+			want string
+		}{
 			"brand":      {p.brand, w.brand},
 			"permission": {p.permission, w.permission},
 			"green":      {p.green, w.green},
@@ -197,7 +198,7 @@ func TestRevontuliExactPalettes(t *testing.T) {
 			"enoOutline": {p.enoOutline, w.enoOutline},
 		}
 		for field, c := range checks {
-			if c.got != c.want {
+			if tuiColorString(c.got) != c.want {
 				t.Errorf("%s: %s = %q, want %q", name, field, c.got, c.want)
 			}
 		}
@@ -208,7 +209,7 @@ func TestRevontuliExactPalettes(t *testing.T) {
 // are not foreground accents. The TUI deliberately has no bg0 field because
 // it does not paint the user's global terminal background.
 func TestCanonicalRevontuliOwnedSurfaces(t *testing.T) {
-	cases := map[ThemeName]map[string]lipgloss.Color{
+	cases := map[ThemeName]map[string]string{
 		ThemePolarNight: {
 			"border": "#2C3A5E", "hintBorder": "#1E2942",
 			"subtle": "#566180", "inactive": "#8B95AE", "placeholder": "#566180",
@@ -231,7 +232,7 @@ func TestCanonicalRevontuliOwnedSurfaces(t *testing.T) {
 	for name, want := range cases {
 		got := allPaletteColors(getPalette(name))
 		for field, wantValue := range want {
-			if gotValue := got[field]; gotValue != wantValue {
+			if gotValue := tuiColorString(got[field]); gotValue != wantValue {
 				t.Errorf("%s: %s = %q, want %q", name, field, gotValue, wantValue)
 			}
 		}
@@ -244,40 +245,40 @@ func TestRevontuliStylesWiring(t *testing.T) {
 	for _, name := range supportedThemeNames {
 		palette := getPalette(name)
 		styles := StylesForTheme(name)
-		if got := styles.AuroraSky.GetForeground(); got != lipgloss.TerminalColor(palette.auroraSky) {
+		if got := styles.AuroraSky.GetForeground(); got != palette.auroraSky {
 			t.Errorf("%s: AuroraSky foreground = %v, want %q", name, got, palette.auroraSky)
 		}
-		if got := styles.Selection.GetBackground(); got != lipgloss.TerminalColor(palette.selection) {
+		if got := styles.Selection.GetBackground(); got != palette.selection {
 			t.Errorf("%s: Selection background = %v, want %q", name, got, palette.selection)
 		}
-		if got := styles.Element.GetBackground(); got != lipgloss.TerminalColor(palette.element) {
+		if got := styles.Element.GetBackground(); got != palette.element {
 			t.Errorf("%s: Element background = %v, want %q", name, got, palette.element)
 		}
-		if got := styles.EnoBody.GetForeground(); got != lipgloss.TerminalColor(palette.enoBody) {
+		if got := styles.EnoBody.GetForeground(); got != palette.enoBody {
 			t.Errorf("%s: EnoBody foreground = %v, want %q", name, got, palette.enoBody)
 		}
-		if got := styles.EnoOutline.GetForeground(); got != lipgloss.TerminalColor(palette.enoOutline) {
+		if got := styles.EnoOutline.GetForeground(); got != palette.enoOutline {
 			t.Errorf("%s: EnoOutline foreground = %v, want %q", name, got, palette.enoOutline)
 		}
-		if got := styles.DialogInputSurface.GetBackground(); got != lipgloss.TerminalColor(palette.element) {
+		if got := styles.DialogInputSurface.GetBackground(); got != palette.element {
 			t.Errorf("%s: DialogInputSurface background = %v, want %q", name, got, palette.element)
 		}
-		if got := styles.DialogInputBorder.GetBorderTopForeground(); got != lipgloss.TerminalColor(palette.border) {
+		if got := styles.DialogInputBorder.GetBorderTopForeground(); got != palette.border {
 			t.Errorf("%s: DialogInputBorder = %v, want %q", name, got, palette.border)
 		}
-		if got := styles.DialogInputBorderFocused.GetBorderTopForeground(); got != lipgloss.TerminalColor(palette.permission) {
+		if got := styles.DialogInputBorderFocused.GetBorderTopForeground(); got != palette.permission {
 			t.Errorf("%s: DialogInputBorderFocused = %v, want %q", name, got, palette.permission)
 		}
-		if got := styles.DialogInputText.GetForeground(); got != lipgloss.TerminalColor(palette.permission) {
+		if got := styles.DialogInputText.GetForeground(); got != palette.permission {
 			t.Errorf("%s: DialogInputText foreground = %v, want %q", name, got, palette.permission)
 		}
-		if got := styles.DialogInputPlaceholder.GetForeground(); got != lipgloss.TerminalColor(palette.placeholder) {
+		if got := styles.DialogInputPlaceholder.GetForeground(); got != palette.placeholder {
 			t.Errorf("%s: DialogInputPlaceholder = %v, want %q", name, got, palette.placeholder)
 		}
-		if got := styles.DialogInputCursor.GetBackground(); got != lipgloss.TerminalColor(palette.element) {
+		if got := styles.DialogInputCursor.GetBackground(); got != palette.element {
 			t.Errorf("%s: DialogInputCursor pre-reversal background = %v, want %q", name, got, palette.element)
 		}
-		if got := styles.DialogInputCursor.GetForeground(); got != lipgloss.TerminalColor(palette.brand) {
+		if got := styles.DialogInputCursor.GetForeground(); got != palette.brand {
 			t.Errorf("%s: DialogInputCursor pre-reversal foreground = %v, want %q", name, got, palette.brand)
 		}
 	}
@@ -289,9 +290,9 @@ func TestRevontuliStylesWiring(t *testing.T) {
 func TestRevontuliANSIFallback(t *testing.T) {
 	cases := []struct {
 		name       ThemeName
-		wantBrand  lipgloss.Color
-		wantSky    lipgloss.Color
-		wantViolet lipgloss.Color
+		wantBrand  string
+		wantSky    string
+		wantViolet string
 	}{
 		{ThemeDarkAnsi, "14", "12", "13"},
 		{ThemeLightAnsi, "6", "4", "5"},
@@ -299,7 +300,7 @@ func TestRevontuliANSIFallback(t *testing.T) {
 	for _, tc := range cases {
 		name := tc.name
 		palette := getPalette(name)
-		accents := map[string]lipgloss.Color{
+		accents := map[string]tuiColor{
 			"brand (teal→cyan)":       palette.brand,
 			"auroraSky (sky→blue)":    palette.auroraSky,
 			"permission (violet→mag)": palette.permission,
@@ -307,7 +308,7 @@ func TestRevontuliANSIFallback(t *testing.T) {
 			"warning":                 palette.warning,
 			"red (error)":             palette.red,
 		}
-		wantAccents := map[string]lipgloss.Color{
+		wantAccents := map[string]string{
 			"brand (teal→cyan)":       tc.wantBrand,
 			"auroraSky (sky→blue)":    tc.wantSky,
 			"permission (violet→mag)": tc.wantViolet,
@@ -316,21 +317,21 @@ func TestRevontuliANSIFallback(t *testing.T) {
 			"red (error)":             "1",
 		}
 		for field, value := range accents {
-			if value != wantAccents[field] {
+			if tuiColorString(value) != wantAccents[field] {
 				t.Errorf("%s: %s = %q, want ANSI %q", name, field, value, wantAccents[field])
 			}
 		}
 
 		for field, value := range allPaletteColors(palette) {
-			if strings.HasPrefix(string(value), "#") {
+			if strings.HasPrefix(tuiColorString(value), "#") {
 				t.Errorf("%s: %s = %q, ANSI palette must not contain truecolor", name, field, value)
 			}
 		}
 	}
 }
 
-func allPaletteColors(p colorPalette) map[string]lipgloss.Color {
-	return map[string]lipgloss.Color{
+func allPaletteColors(p colorPalette) map[string]tuiColor {
+	return map[string]tuiColor{
 		"brand": p.brand, "permission": p.permission, "border": p.border,
 		"green": p.green, "red": p.red, "warning": p.warning,
 		"subtle": p.subtle, "inactive": p.inactive, "hintBorder": p.hintBorder,

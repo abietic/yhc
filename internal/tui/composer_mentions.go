@@ -12,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	enginemcp "github.com/abietic/yhc/engine/mcp"
 	"github.com/abietic/yhc/internal/tui/attachments"

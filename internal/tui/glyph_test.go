@@ -3,9 +3,6 @@ package tui
 import (
 	"strings"
 	"testing"
-
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
 )
 
 // Revontuli identity glyph contract (P19.2.0):
@@ -52,10 +49,6 @@ func TestGlyphHelpEmptyUsesOutlineStar(t *testing.T) {
 }
 
 func TestGlyphAssistantMessageUsesFilledStarBrandPrefix(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	styles := StylesForTheme(ThemePolarNight)
 	msg := &AssistantMessage{content: "first line\n\nsecond line", finished: true, version: 1}
 	lines := msg.RenderLines(80, styles)
@@ -92,10 +85,6 @@ func TestGlyphStreamingMessageUsesFilledStarBrandPrefix(t *testing.T) {
 }
 
 func TestGlyphModelStatusUsesFilledStarBrandIcon(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	app := New(Config{Resumed: true, Model: "test-model"})
 	app.width = 150
 	app.height = 24

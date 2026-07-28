@@ -4,7 +4,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/internal/tui/keybindings"
@@ -22,7 +22,7 @@ func TestPlanDialogFeedbackBackspacesUnicodeByRune(t *testing.T) {
 	enterP202Feedback(t, dialog)
 	typeP202Feedback(dialog, "你好")
 
-	if done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyBackspace}); done {
+	if done, _ := dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyBackspace}); done {
 		t.Fatal("backspace unexpectedly closed the dialog")
 	}
 	if got := dialog.feedbackEditor.Value(); got != "你" || !utf8.ValidString(got) {
@@ -35,7 +35,7 @@ func TestQuestionDialogOtherAnswerBackspacesUnicodeByRune(t *testing.T) {
 	dialog.inOther = true
 	dialog.otherText = "你好"
 
-	if done, _ := dialog.handleOtherInput(tea.KeyMsg{Type: tea.KeyBackspace}); done {
+	if done, _ := dialog.handleOtherInput(tea.KeyPressMsg{Code: tea.KeyBackspace}); done {
 		t.Fatal("backspace unexpectedly closed the dialog")
 	}
 	if dialog.otherText != "你" || !utf8.ValidString(dialog.otherText) {

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/internal/tui/keybindings"
 )
@@ -33,11 +33,11 @@ func TestAppUpdateSubmitKeys(t *testing.T) {
 	tests := []struct {
 		name  string
 		input string
-		key   tea.KeyType
+		key   rune
 	}{
 		{name: "single line enter", input: "hello", key: tea.KeyEnter},
 		{name: "multiline enter", input: "first line\nsecond line", key: tea.KeyEnter},
-		{name: "terminal ctrl m variant", input: "from ctrl-m", key: tea.KeyCtrlM},
+		{name: "terminal ctrl m variant", input: "from ctrl-m", key: tea.KeyReturn},
 	}
 
 	for _, tt := range tests {
@@ -45,7 +45,7 @@ func TestAppUpdateSubmitKeys(t *testing.T) {
 			app := New(Config{})
 			app.textarea.SetValue(tt.input)
 
-			updateApp(t, app, tea.KeyMsg{Type: tt.key})
+			updateApp(t, app, tea.KeyPressMsg{Code: tt.key})
 
 			if got := submittedUserContent(t, app); got != tt.input {
 				t.Fatalf("submitted payload = %q, want %q", got, tt.input)
@@ -59,16 +59,16 @@ func TestAppUpdateSubmitKeys(t *testing.T) {
 
 func TestAppUpdateCtrlJThenEnterSubmitsExactMultilinePayload(t *testing.T) {
 	app := New(Config{})
-	updateApp(t, app, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("first line")})
-	updateApp(t, app, tea.KeyMsg{Type: tea.KeyCtrlJ})
-	updateApp(t, app, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("second line")})
+	updateApp(t, app, tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("first line"))})
+	updateApp(t, app, tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
+	updateApp(t, app, tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("second line"))})
 
 	const want = "first line\nsecond line"
 	if got := app.textarea.Value(); got != want {
 		t.Fatalf("textarea before submit = %q, want %q", got, want)
 	}
 
-	updateApp(t, app, tea.KeyMsg{Type: tea.KeyEnter})
+	updateApp(t, app, tea.KeyPressMsg{Code: tea.KeyEnter})
 	if got := submittedUserContent(t, app); got != want {
 		t.Fatalf("submitted payload = %q, want %q", got, want)
 	}
@@ -80,17 +80,17 @@ func TestAppUpdateCtrlJThenEnterSubmitsExactMultilinePayload(t *testing.T) {
 func TestAppUpdateRuneInputDoesNotSubmit(t *testing.T) {
 	tests := []struct {
 		name string
-		msg  tea.KeyMsg
+		msg  tea.Msg
 		want string
 	}{
 		{
 			name: "pasted multiline runes",
-			msg:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("pasted\ntext"), Paste: true},
+			msg:  tea.PasteMsg{Content: "pasted\ntext"},
 			want: "pasted\ntext",
 		},
 		{
 			name: "ime multi-rune input",
-			msg:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("你好")},
+			msg:  tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("你好"))},
 			want: "你好",
 		},
 	}
@@ -115,7 +115,7 @@ func TestAppUpdateWhitespaceEnterRemainsNoOp(t *testing.T) {
 	app.textarea.SetValue(" \t\n ")
 	want := app.textarea.Value()
 
-	updateApp(t, app, tea.KeyMsg{Type: tea.KeyEnter})
+	updateApp(t, app, tea.KeyPressMsg{Code: tea.KeyEnter})
 
 	if got := app.textarea.Value(); got != want {
 		t.Fatalf("textarea = %q, want whitespace input preserved", got)
@@ -142,7 +142,7 @@ func TestViewDoesNotMutateEditorState(t *testing.T) {
 	beforeValue := app.textarea.Value()
 	beforeLayout := app.layout
 
-	view := app.View()
+	view := app.renderView()
 
 	if !strings.Contains(view, "[2 lines]") {
 		t.Fatalf("view does not contain multiline indicator: %q", view)

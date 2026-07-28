@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
@@ -239,11 +239,11 @@ func TestG11E4PickerAndResidualDialogsRemainKeyboardOnly(t *testing.T) {
 			test.mutate(app)
 			before := test.got(app)
 			app.pushDialog(test.state)
-			updateAppSilent(app, tea.MouseMsg{
+			updateAppSilent(app, tuiMouseMsg{
 				X:      10,
 				Y:      10,
-				Button: tea.MouseButtonLeft,
-				Action: tea.MouseActionPress,
+				Button: tea.MouseLeft,
+				Action: mouseActionPress,
 			})
 			if got := test.got(app); got != before {
 				t.Fatalf("mouse changed keyboard-only state: got %d want %d", got, before)
@@ -267,25 +267,25 @@ func TestG11E4ExpandMouseMapsSearchChromeToContentRows(t *testing.T) {
 	app.expandSearch.Show()
 
 	// Search and status chrome do not start a content selection.
-	updateAppSilent(app, tea.MouseMsg{
-		X: 0, Y: 0, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
+	updateAppSilent(app, tuiMouseMsg{
+		X: 0, Y: 0, Button: tea.MouseLeft, Action: mouseActionPress,
 	})
 	if app.selection.expandAnchor != nil {
 		t.Fatalf("search row started content selection: %#v", app.selection.expandAnchor)
 	}
-	updateAppSilent(app, tea.MouseMsg{
-		X: 0, Y: 4, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
+	updateAppSilent(app, tuiMouseMsg{
+		X: 0, Y: 4, Button: tea.MouseLeft, Action: mouseActionPress,
 	})
 	if app.selection.expandAnchor != nil {
 		t.Fatalf("status row started content selection: %#v", app.selection.expandAnchor)
 	}
 
 	// The first screen content row maps to expandLines[0], not [1].
-	updateAppSilent(app, tea.MouseMsg{
-		X: 0, Y: 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
+	updateAppSilent(app, tuiMouseMsg{
+		X: 0, Y: 1, Button: tea.MouseLeft, Action: mouseActionPress,
 	})
-	updateAppSilent(app, tea.MouseMsg{
-		X: 3, Y: 2, Button: tea.MouseButtonNone, Action: tea.MouseActionMotion,
+	updateAppSilent(app, tuiMouseMsg{
+		X: 3, Y: 2, Button: tea.MouseNone, Action: mouseActionMotion,
 	})
 	if app.selection.expandAnchor == nil || app.selection.expandAnchor.row != 0 ||
 		app.selection.expandFocus == nil || app.selection.expandFocus.row != 1 {
@@ -303,19 +303,19 @@ func TestG11E4ExpandMouseMapsSearchChromeToContentRows(t *testing.T) {
 	// chrome during a drag clamps release to the nearest content edge.
 	app.selection = &Selection{}
 	app.expandOffset = 2
-	updateAppSilent(app, tea.MouseMsg{
-		X: 0, Y: 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
+	updateAppSilent(app, tuiMouseMsg{
+		X: 0, Y: 1, Button: tea.MouseLeft, Action: mouseActionPress,
 	})
 	if app.selection.expandAnchor == nil || app.selection.expandAnchor.row != 2 {
 		t.Fatalf("offset mouse anchor = %#v", app.selection.expandAnchor)
 	}
-	if row, ok := app.expandMouseSelectionRow(tea.MouseMsg{
-		Y: 0, Action: tea.MouseActionRelease,
+	if row, ok := app.expandMouseSelectionRow(tuiMouseMsg{
+		Y: 0, Action: mouseActionRelease,
 	}); !ok || row != 2 {
 		t.Fatalf("search-edge release row = %d ok=%v", row, ok)
 	}
-	if row, ok := app.expandMouseSelectionRow(tea.MouseMsg{
-		Y: 4, Action: tea.MouseActionRelease,
+	if row, ok := app.expandMouseSelectionRow(tuiMouseMsg{
+		Y: 4, Action: mouseActionRelease,
 	}); !ok || row != 4 {
 		t.Fatalf("status-edge release row = %d ok=%v", row, ok)
 	}

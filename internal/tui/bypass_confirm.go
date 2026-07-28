@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // bypassConfirmOptions defines the options shown in the bypass confirmation dialog.
@@ -30,7 +30,7 @@ func (a *App) showBypassConfirm() {
 // - Enter: confirm selection
 // - Esc/n: cancel (go back without changes)
 // - y: quick-accept shortcut
-func (a *App) handleBypassConfirmKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) handleBypassConfirmKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "up", "k":
 		if a.bypassConfirmIdx > 0 {

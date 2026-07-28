@@ -1,6 +1,34 @@
 package tui
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"fmt"
+	"image/color"
+	"strconv"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+type tuiColor = color.Color
+
+func tuiColorString(value tuiColor) string {
+	switch value := value.(type) {
+	case nil, lipgloss.NoColor:
+		return ""
+	case ansi.BasicColor:
+		return strconv.Itoa(int(value))
+	case ansi.IndexedColor:
+		return strconv.Itoa(int(value))
+	case color.RGBA:
+		return fmt.Sprintf("#%02X%02X%02X", value.R, value.G, value.B)
+	default:
+		red, green, blue, alpha := value.RGBA()
+		if alpha == 0 {
+			return ""
+		}
+		return fmt.Sprintf("#%02X%02X%02X", uint8(red>>8), uint8(green>>8), uint8(blue>>8))
+	}
+}
 
 const (
 	systemIdentityGlyph    = "\u2727" // ✧ Revontuli outline star for system voice.
@@ -87,8 +115,8 @@ type Styles struct {
 	DiffRemovedWord lipgloss.Style // word-level removed highlight
 
 	// Scrollbar
-	ScrollThumb lipgloss.Color
-	ScrollTrack lipgloss.Color
+	ScrollThumb tuiColor
+	ScrollTrack tuiColor
 }
 
 func defaultStyles() Styles {

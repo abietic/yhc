@@ -3,8 +3,8 @@ package tui
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // MessageSelector provides a mode for selecting a prior user message to edit/rewrite.
@@ -114,7 +114,7 @@ func (ms *MessageSelector) UserMessageCount() int {
 //   - selected: true if user pressed Enter (message was selected for rewrite)
 //   - dismissed: true if user pressed Esc (mode was cancelled)
 //   - cmd: any tea.Cmd to execute
-func (ms *MessageSelector) HandleKey(msg tea.KeyMsg) (selected, dismissed bool, cmd tea.Cmd) {
+func (ms *MessageSelector) HandleKey(msg tea.KeyPressMsg) (selected, dismissed bool, cmd tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		ms.Close()

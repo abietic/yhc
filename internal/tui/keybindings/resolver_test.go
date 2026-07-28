@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestNormalizeKeyPatternAndChord(t *testing.T) {
@@ -41,11 +41,11 @@ func TestResolverContextPriorityAndGlobalFallback(t *testing.T) {
 		{Context: ContextChat, Bindings: map[string]Action{"ctrl+t": ActionChatNextAgent}},
 	})
 
-	action, ok := resolver.Resolve(tea.KeyMsg{Type: tea.KeyCtrlT}, ContextChat)
+	action, ok := resolver.Resolve(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl}, ContextChat)
 	if !ok || action != ActionChatNextAgent {
 		t.Fatalf("specific action = %q ok=%v", action, ok)
 	}
-	action, ok = resolver.Resolve(tea.KeyMsg{Type: tea.KeyCtrlT}, ContextTranscript)
+	action, ok = resolver.Resolve(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl}, ContextTranscript)
 	if !ok || action != ActionAppToggleTodos {
 		t.Fatalf("global fallback = %q ok=%v", action, ok)
 	}
@@ -60,17 +60,17 @@ func TestResolverChordLifecycle(t *testing.T) {
 		},
 	}})
 
-	first := resolver.ResolveEvent(tea.KeyMsg{Type: tea.KeyCtrlX}, ContextChat)
+	first := resolver.ResolveEvent(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl}, ContextChat)
 	if first.Kind != ResolutionChordStarted || first.Pending != "ctrl+x" {
 		t.Fatalf("first chord result = %#v", first)
 	}
-	second := resolver.ResolveEvent(tea.KeyMsg{Type: tea.KeyCtrlT}, ContextChat)
+	second := resolver.ResolveEvent(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl}, ContextChat)
 	if second.Kind != ResolutionMatch || second.Action != ActionChatNextAgent {
 		t.Fatalf("second chord result = %#v", second)
 	}
 
-	resolver.ResolveEvent(tea.KeyMsg{Type: tea.KeyCtrlX}, ContextChat)
-	cancel := resolver.ResolveEvent(tea.KeyMsg{Type: tea.KeyEscape}, ContextChat)
+	resolver.ResolveEvent(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl}, ContextChat)
+	cancel := resolver.ResolveEvent(tea.KeyPressMsg{Code: tea.KeyEscape}, ContextChat)
 	if cancel.Kind != ResolutionChordCancelled {
 		t.Fatalf("escape chord result = %#v", cancel)
 	}
@@ -85,7 +85,7 @@ func TestResolverResetPendingPreventsEditorChordLeak(t *testing.T) {
 		},
 	}})
 	started := resolver.ResolveEvent(
-		tea.KeyMsg{Type: tea.KeyCtrlX},
+		tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl},
 		ContextChat,
 	)
 	if started.Kind != ResolutionChordStarted {
@@ -94,7 +94,7 @@ func TestResolverResetPendingPreventsEditorChordLeak(t *testing.T) {
 
 	resolver.ResetPending()
 	got := resolver.ResolveEvent(
-		tea.KeyMsg{Type: tea.KeyCtrlS},
+		tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl},
 		ContextChat,
 	)
 	if got.Kind != ResolutionNone {
@@ -108,7 +108,7 @@ func TestResolverSetBindingsDefensiveCopy(t *testing.T) {
 	resolver.SetBindings(blocks)
 	blocks[0].Bindings["alt+up"] = ActionChatPreviousAgent
 
-	action, ok := resolver.Resolve(tea.KeyMsg{Type: tea.KeyUp, Alt: true}, ContextChat)
+	action, ok := resolver.Resolve(tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt}, ContextChat)
 	if !ok || action != ActionChatNextAgent {
 		t.Fatalf("resolver changed through caller map: %q ok=%v", action, ok)
 	}
@@ -153,10 +153,10 @@ func TestLoadUserBindingsAppliesValidConfigAndRejectsInvalidConfig(t *testing.T)
 	if err != nil || len(issues) != 0 {
 		t.Fatalf("load valid config err=%v issues=%#v", err, issues)
 	}
-	if _, ok := resolver.Resolve(tea.KeyMsg{Type: tea.KeyRight, Alt: true}, ContextChat); ok {
+	if _, ok := resolver.Resolve(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModAlt}, ContextChat); ok {
 		t.Fatal("null unbind left the default active")
 	}
-	action, ok := resolver.Resolve(tea.KeyMsg{Type: tea.KeyUp, Alt: true}, ContextChat)
+	action, ok := resolver.Resolve(tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt}, ContextChat)
 	if !ok || action != ActionChatNextAgent {
 		t.Fatalf("custom action = %q ok=%v", action, ok)
 	}
@@ -169,7 +169,7 @@ func TestLoadUserBindingsAppliesValidConfigAndRejectsInvalidConfig(t *testing.T)
 	if err != nil || !HasValidationErrors(issues) {
 		t.Fatalf("invalid load err=%v issues=%#v", err, issues)
 	}
-	if action, ok = resolver.Resolve(tea.KeyMsg{Type: tea.KeyUp, Alt: true}, ContextChat); !ok || action != ActionChatNextAgent {
+	if action, ok = resolver.Resolve(tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt}, ContextChat); !ok || action != ActionChatNextAgent {
 		t.Fatalf("invalid config replaced last valid bindings: %q ok=%v", action, ok)
 	}
 }

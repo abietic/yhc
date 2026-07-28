@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine/commands"
 )
@@ -227,7 +227,7 @@ func TestP21PaletteSelectionRechecksAdmissionBeforeRecording(t *testing.T) {
 		}
 
 		app.running = true
-		handled, cmd := app.handleActiveDialogKey(tea.KeyMsg{Type: tea.KeyEnter})
+		handled, cmd := app.handleActiveDialogKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if !handled || cmd != nil {
 			t.Fatalf("selection handled=%v cmd=%v", handled, cmd)
 		}
@@ -265,7 +265,7 @@ func TestP21PaletteSelectionRechecksAdmissionBeforeRecording(t *testing.T) {
 		app.openCommandPalette()
 		app.commandPalette.query = "needs-arg"
 		app.commandPalette.applyFilter()
-		app.handleActiveDialogKey(tea.KeyMsg{Type: tea.KeyEnter})
+		app.handleActiveDialogKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if len(app.commandPalette.recent) != 0 {
 			t.Fatalf("invalid selection was recorded: %v", app.commandPalette.recent)
 		}
@@ -274,7 +274,7 @@ func TestP21PaletteSelectionRechecksAdmissionBeforeRecording(t *testing.T) {
 	t.Run("dismissed", func(t *testing.T) {
 		app := newTestApp(100, 30)
 		app.openCommandPalette()
-		app.handleActiveDialogKey(tea.KeyMsg{Type: tea.KeyEsc})
+		app.handleActiveDialogKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 		if len(app.commandPalette.recent) != 0 {
 			t.Fatalf("dismissed palette changed recents: %v", app.commandPalette.recent)
 		}

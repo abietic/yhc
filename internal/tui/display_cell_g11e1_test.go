@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine/permission"
@@ -415,11 +415,11 @@ func TestG11E1PlanFeedbackRowsPublishRenderedProfileGeometry(t *testing.T) {
 	}
 
 	dialog.focus = planFocusReview
-	dialog.HandleMouse(tea.MouseMsg{
+	dialog.HandleMouse(tuiMouseMsg{
 		X:      rect.X,
 		Y:      rect.Y,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseLeft,
+		Action: mouseActionPress,
 	})
 	if dialog.focus != planFocusFeedback || !dialog.feedbackEditor.Focused() {
 		t.Fatalf("feedback hit did not consume published geometry: focus=%v", dialog.focus)
@@ -465,11 +465,11 @@ func TestG11E1NonPlanModalMouseRemainsKeyboardOnly(t *testing.T) {
 			test.mutate(app)
 			before := test.got(app)
 			app.pushDialog(test.state)
-			updateAppSilent(app, tea.MouseMsg{
+			updateAppSilent(app, tuiMouseMsg{
 				X:      1,
 				Y:      1,
-				Button: tea.MouseButtonLeft,
-				Action: tea.MouseActionPress,
+				Button: tea.MouseLeft,
+				Action: mouseActionPress,
 			})
 			if got := test.got(app); got != before {
 				t.Fatalf("mouse changed keyboard-only selection: got %d want %d", got, before)

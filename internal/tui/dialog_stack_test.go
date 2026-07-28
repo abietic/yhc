@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestDialogStackPushPop(t *testing.T) {
@@ -78,7 +78,7 @@ func TestDialogStackGracePeriod(t *testing.T) {
 	ds := &DialogStack{}
 	ds.PushWithGrace(&mockDialog{id: "grace"})
 
-	msg := tea.KeyMsg{Type: tea.KeyEnter}
+	msg := tea.KeyPressMsg{Code: tea.KeyEnter}
 
 	// Immediately after push, key should be absorbed
 	action, consumed := ds.HandleKey(msg)
@@ -108,7 +108,7 @@ type mockDialog struct {
 
 func (m *mockDialog) DialogID() string { return m.id }
 
-func (m *mockDialog) HandleDialogKey(_ tea.KeyMsg) DialogAction {
+func (m *mockDialog) HandleDialogKey(_ tea.KeyPressMsg) DialogAction {
 	return DialogActionClose{}
 }
 

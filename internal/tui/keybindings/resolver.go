@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // ResolutionKind describes how a key event affected resolver state.
@@ -100,7 +100,7 @@ func (r *Resolver) setBindingsLocked(blocks []Block) {
 }
 
 // ResolveEvent resolves one key and reports chord-prefix consumption.
-func (r *Resolver) ResolveEvent(msg tea.KeyMsg, activeContexts ...Context) Resolution {
+func (r *Resolver) ResolveEvent(msg tea.KeyPressMsg, activeContexts ...Context) Resolution {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -151,7 +151,7 @@ func (r *Resolver) ResolveEvent(msg tea.KeyMsg, activeContexts ...Context) Resol
 
 // Resolve is the compatibility helper for callers that only need exact
 // matches. Chord prefixes are consumed but return no action until completed.
-func (r *Resolver) Resolve(msg tea.KeyMsg, activeContexts ...Context) (Action, bool) {
+func (r *Resolver) Resolve(msg tea.KeyPressMsg, activeContexts ...Context) (Action, bool) {
 	resolution := r.ResolveEvent(msg, activeContexts...)
 	return resolution.Action, resolution.Kind == ResolutionMatch
 }
@@ -329,7 +329,7 @@ func chordString(chord []KeyPattern) string {
 	return strings.Join(parts, " ")
 }
 
-func keyPatternFromMsg(msg tea.KeyMsg) KeyPattern {
+func keyPatternFromMsg(msg tea.KeyPressMsg) KeyPattern {
 	canonical := canonicalKeyMsg(msg)
 	parsed, _ := ParseKeyPatternStrict(canonical)
 	return parsed

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/permission"
@@ -41,8 +41,8 @@ func (m threadAttentionCaptureModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m threadAttentionCaptureModel) View() string {
-	return ""
+func (m threadAttentionCaptureModel) View() tea.View {
+	return tea.NewView("")
 }
 
 func TestThreadAttentionSubmittedResponseSurvivesPresentationSwitch(t *testing.T) {
@@ -140,7 +140,7 @@ func TestThreadAttentionLateOwnerResponsePreservesNewOwnerDialog(t *testing.T) {
 		responseCh: oldResponse,
 	}
 	app.enqueueThreadAttention(oldRequest)
-	updateApp(t, app, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	updateApp(t, app, tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'a'})})
 
 	if err := app.switchThreadView("new-owner-thread", engine.ThreadModeReplayOnly); err != nil {
 		t.Fatal(err)
@@ -190,7 +190,7 @@ func TestThreadAttentionLatePlanResponseUsesFrozenOwnerData(t *testing.T) {
 	app.enqueueThreadAttention(oldRequest)
 	app.planDialog.focus = planFocusFeedback
 	app.planDialog.feedbackEditor.SetValue("old owner feedback")
-	updateApp(t, app, tea.KeyMsg{Type: tea.KeyEnter})
+	updateApp(t, app, tea.KeyPressMsg{Code: tea.KeyEnter})
 	stored, _ := app.threadAttention.get(oldRequest.ID)
 	if !stored.dataCaptured || stored.responseData.feedback != "old owner feedback" {
 		t.Fatalf("submitted Plan data was not frozen: %#v", stored)

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -67,7 +67,7 @@ func TestResponsiveAppMatrixBoundsAndWideSidebar(t *testing.T) {
 	for _, width := range []int{40, 80, 120, 180} {
 		for _, height := range []int{20, 30, 50} {
 			updateAppSilent(app, tea.WindowSizeMsg{Width: width, Height: height})
-			view := app.View()
+			view := app.renderView()
 			assertViewBounds(t, view, width, height)
 			wide := width >= wideWidth && height >= wideHeight
 			if wide != (app.layout.mode == layoutModeWide) {
@@ -97,12 +97,12 @@ func TestCompactModeKeepsPanelCommandsReachable(t *testing.T) {
 		t.Fatalf("compact layout = %#v", app.layout)
 	}
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlB})
+	app.handleKey(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
 	if !app.hasDialog(StateBackgroundTasks) {
 		t.Fatal("Ctrl+B did not open task details without a sidebar")
 	}
 	app.popDialog(StateBackgroundTasks)
-	app.handleKey(tea.KeyMsg{Type: tea.KeyCtrlK})
+	app.handleKey(tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl})
 	if !app.hasDialog(StateCommandPalette) {
 		t.Fatal("Ctrl+K did not open the command palette in compact mode")
 	}

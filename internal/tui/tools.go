@@ -13,7 +13,6 @@ import (
 	"github.com/alecthomas/chroma/v2/formatters"
 	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/alecthomas/chroma/v2/styles"
-	"github.com/charmbracelet/lipgloss"
 )
 
 // renderToolHeader renders a Claude-Code-like tool invocation row.
@@ -48,7 +47,7 @@ func toolNameStyled(styles Styles, name string) string {
 // toolCategoryForeground maps the existing tool categories onto Revontuli
 // semantic accents. Task and To-Do retain their established sky and green
 // category meanings while sharing the neutral element surface.
-func toolCategoryForeground(styles Styles, name string) (lipgloss.TerminalColor, bool) {
+func toolCategoryForeground(styles Styles, name string) (tuiColor, bool) {
 	switch name {
 	case "Bash", "BashOutput", "KillShell", "Shell", "MCP":
 		return styles.AssistantPrefix.GetForeground(), true

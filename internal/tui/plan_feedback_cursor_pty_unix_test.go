@@ -10,9 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
 	"github.com/creack/pty"
-	"github.com/muesli/termenv"
 
 	"github.com/abietic/yhc/internal/tui/terminalcap"
 )
@@ -49,7 +47,7 @@ func TestP20R2FeedbackCursorPTY(t *testing.T) {
 			}
 			defer terminal.Close() //nolint:errcheck
 
-			output := &lockedPTYOutput{}
+			output := newLockedPTYOutput(80, 24)
 			readDone := make(chan struct{})
 			go func() {
 				defer close(readDone)
@@ -137,11 +135,9 @@ func runP20R2FeedbackCursorPTYHelper(t *testing.T, mode string) {
 	}
 	switch mode {
 	case "color":
-		lipgloss.SetColorProfile(termenv.ANSI)
 	case "no-color":
 		// Keep semantic styling enabled before App.finalizeView. ColorNone must
 		// both select the literal caret and strip the complete final frame.
-		lipgloss.SetColorProfile(termenv.TrueColor)
 		caps.Color = terminalcap.ColorNone
 	default:
 		t.Fatalf("unsupported PTY helper mode %q", mode)
@@ -166,13 +162,13 @@ func runP20R2FeedbackCursorPTYHelper(t *testing.T, mode string) {
 	app.planDialog.feedbackEditor.SetValue("Q current")
 	setTextareaRuneCursor(&app.planDialog.feedbackEditor, 0)
 	app.planDialog.feedbackEditor.Focus()
-	app.planDialog.feedbackEditor.Cursor.Blink = false
+	p20R2SetStaticCursor(app.planDialog)
 	app.pushDialog(StatePlanApproval)
 
 	fmt.Printf(
 		"%s\n%s\n%s\n",
 		p20R2FeedbackCursorPTYBegin,
-		app.View(),
+		app.renderView(),
 		p20R2FeedbackCursorPTYEnd,
 	)
 }

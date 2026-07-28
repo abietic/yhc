@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
@@ -142,16 +142,16 @@ func TestP20R1BypassConfirmationBackPreservesPresentationAndCancelIsExplicit(t *
 	dialog.feedbackUndo = []textEditorSnapshot{captureTextEditorSnapshot(dialog.feedbackEditor)}
 	dialog.focus = planFocusActions
 	dialog.selectedIdx = 2 // bypass for the default target set.
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if dialog.focus != planFocusBypassConfirmation {
 		t.Fatalf("focus = %v", dialog.focus)
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if dialog.focus != planFocusActions || dialog.selectedIdx != 2 || dialog.viewport.offset != 3 || dialog.Feedback() != "retained draft" || dialog.feedbackCursorOffset() != cursor || len(dialog.feedbackUndo) != 1 {
 		t.Fatalf("Back lost presentation state")
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter}) // default No
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}) // default No
 	if dialog.focus != planFocusActions || dialog.selectedIdx != 2 || dialog.viewport.offset != 3 || dialog.Feedback() != "retained draft" || dialog.feedbackCursorOffset() != cursor || len(dialog.feedbackUndo) != 1 {
 		t.Fatal("No lost presentation state")
 	}
@@ -165,7 +165,7 @@ func TestP20R1BypassConfirmationBackPreservesPresentationAndCancelIsExplicit(t *
 		other.Show("main", "s", "", &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1}, make(chan PermissionResponse, 1))
 		other.focus = focus
 		other.feedbackEditor.SetValue("retained draft")
-		other.HandleKey(tea.KeyMsg{Type: tea.KeyEsc})
+		other.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 		if got := other.PlanResult(); got == nil || got.Outcome != engine.PlanApprovalCancel || got.Feedback != "" {
 			t.Fatalf("%v Esc result = %#v", focus, got)
 		}
@@ -181,7 +181,7 @@ func TestP20R3BypassConfirmationIsVisibleAndRequiresDistinctChoice(t *testing.T)
 	dialog.focus = planFocusActions
 	dialog.selectedIdx = 2
 
-	done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	done, _ := dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if done || dialog.focus != planFocusBypassConfirmation ||
 		dialog.PlanResult() != nil {
 		t.Fatalf(
@@ -203,7 +203,7 @@ func TestP20R3BypassConfirmationIsVisibleAndRequiresDistinctChoice(t *testing.T)
 		}
 	}
 
-	done, _ = dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	done, _ = dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if done || dialog.focus != planFocusActions || dialog.PlanResult() != nil {
 		t.Fatalf(
 			"default No settled bypass: done=%v focus=%v result=%#v",
@@ -213,13 +213,13 @@ func TestP20R3BypassConfirmationIsVisibleAndRequiresDistinctChoice(t *testing.T)
 		)
 	}
 
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	rendered = xansi.Strip(dialog.Overlay("", 80, 24))
 	if !strings.Contains(rendered, "❯ Yes, bypass permissions") {
 		t.Fatalf("explicit Yes selection is not visible:\n%s", rendered)
 	}
-	done, _ = dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	done, _ = dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	result := dialog.PlanResult()
 	if !done || result == nil ||
 		result.Outcome != engine.PlanApprovalApprove ||
@@ -259,7 +259,7 @@ func TestP201PlanFocusRoutesKeysByRegion(t *testing.T) {
 		t.Fatalf("initial focus=%s selection=%d", dialog.focus, dialog.selectedIdx)
 	}
 
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	if dialog.viewport.offset != 1 || dialog.selectedIdx != 0 {
 		t.Fatalf(
 			"review Down offset=%d selection=%d",
@@ -267,15 +267,15 @@ func TestP201PlanFocusRoutesKeysByRegion(t *testing.T) {
 			dialog.selectedIdx,
 		)
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyPgDown})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyPgDown})
 	if dialog.viewport.offset <= 1 {
 		t.Fatalf("review PageDown offset=%d", dialog.viewport.offset)
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyHome})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyHome})
 	if dialog.viewport.offset != 0 {
 		t.Fatalf("review Home offset=%d", dialog.viewport.offset)
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnd})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnd})
 	if dialog.viewport.offset != dialog.viewport.maxOffset() ||
 		dialog.viewport.offset == 0 {
 		t.Fatalf(
@@ -285,19 +285,17 @@ func TestP201PlanFocusRoutesKeysByRegion(t *testing.T) {
 		)
 	}
 
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyTab})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	if dialog.focus != planFocusActions {
 		t.Fatalf("Tab focus=%s", dialog.focus)
 	}
-	dialog.HandleKey(tea.KeyMsg{
-		Type: tea.KeyShiftTab,
-	})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	if dialog.focus != planFocusReview {
 		t.Fatalf("Shift+Tab focus=%s", dialog.focus)
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyTab})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	reviewOffset := dialog.viewport.offset
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDown})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	if dialog.selectedIdx != 1 || dialog.viewport.offset != reviewOffset {
 		t.Fatalf(
 			"actions Down selection=%d offset=%d",
@@ -305,7 +303,7 @@ func TestP201PlanFocusRoutesKeysByRegion(t *testing.T) {
 			dialog.viewport.offset,
 		)
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyPgUp})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyPgUp})
 	if dialog.viewport.offset >= reviewOffset {
 		t.Fatalf(
 			"actions PageUp offset=%d, started %d",
@@ -313,17 +311,17 @@ func TestP201PlanFocusRoutesKeysByRegion(t *testing.T) {
 			reviewOffset,
 		)
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnd})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnd})
 	if dialog.selectedIdx != len(dialog.options)-1 {
 		t.Fatalf("actions End selection=%d", dialog.selectedIdx)
 	}
-	done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	done, _ := dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if done || dialog.focus != planFocusFeedback {
 		t.Fatalf("Revise action done=%v focus=%s", done, dialog.focus)
 	}
 	dialog.viewport.offset = dialog.viewport.maxOffset()
 	feedbackOffset := dialog.viewport.offset
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyPgUp})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyPgUp})
 	if dialog.viewport.offset >= feedbackOffset {
 		t.Fatalf(
 			"feedback PageUp offset=%d, started %d",
@@ -331,11 +329,8 @@ func TestP201PlanFocusRoutesKeysByRegion(t *testing.T) {
 			feedbackOffset,
 		)
 	}
-	dialog.HandleKey(tea.KeyMsg{
-		Type:  tea.KeyRunes,
-		Runes: []rune("cover rollback"),
-	})
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("cover rollback"))})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if dialog.focus != planFocusActions ||
 		dialog.Feedback() != "cover rollback" {
 		t.Fatalf(
@@ -344,8 +339,8 @@ func TestP201PlanFocusRoutesKeysByRegion(t *testing.T) {
 			dialog.Feedback(),
 		)
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
-	done, _ = dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	done, _ = dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !done || dialog.IsVisible() {
 		t.Fatalf("feedback submit done=%v visible=%v", done, dialog.IsVisible())
 	}
@@ -368,22 +363,22 @@ func TestP201PlanPointerUsesPublishedHitboxes(t *testing.T) {
 	}
 
 	actionPoint := dialog.geometry.actions[0]
-	dialog.HandleMouse(tea.MouseMsg{
+	dialog.HandleMouse(tuiMouseMsg{
 		X:      actionPoint.X + 1,
 		Y:      actionPoint.Y,
-		Button: tea.MouseButtonWheelDown,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseWheelDown,
+		Action: mouseActionPress,
 	})
 	if dialog.viewport.offset != 0 {
 		t.Fatalf("wheel over actions offset=%d", dialog.viewport.offset)
 	}
 
 	reviewPoint := dialog.geometry.review
-	dialog.HandleMouse(tea.MouseMsg{
+	dialog.HandleMouse(tuiMouseMsg{
 		X:      reviewPoint.X,
 		Y:      reviewPoint.Y,
-		Button: tea.MouseButtonWheelDown,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseWheelDown,
+		Action: mouseActionPress,
 	})
 	if dialog.viewport.offset == 0 {
 		t.Fatal("wheel inside Review did not scroll")
@@ -391,20 +386,20 @@ func TestP201PlanPointerUsesPublishedHitboxes(t *testing.T) {
 
 	last := len(dialog.geometry.actions) - 1
 	actionPoint = dialog.geometry.actions[last]
-	dialog.HandleMouse(tea.MouseMsg{
+	dialog.HandleMouse(tuiMouseMsg{
 		X:      actionPoint.X + 2,
 		Y:      actionPoint.Y,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseLeft,
+		Action: mouseActionPress,
 	})
 	if dialog.focus != planFocusActions || dialog.selectedIdx != last {
 		t.Fatalf("action click focus=%s selection=%d", dialog.focus, dialog.selectedIdx)
 	}
-	dialog.HandleMouse(tea.MouseMsg{
+	dialog.HandleMouse(tuiMouseMsg{
 		X:      reviewPoint.X,
 		Y:      reviewPoint.Y,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseLeft,
+		Action: mouseActionPress,
 	})
 	if dialog.focus != planFocusReview || dialog.selectedIdx != last {
 		t.Fatalf("review click focus=%s selection=%d", dialog.focus, dialog.selectedIdx)
@@ -427,13 +422,13 @@ func TestP201PlanModalPointerDoesNotLeakToChat(t *testing.T) {
 	dialog, _ := p201PlanDialog(t, permission.ModeDefault, 48)
 	app.planDialog = dialog
 	app.pushDialog(StatePlanApproval)
-	_ = app.View()
+	_ = app.renderView()
 	review := app.planDialog.geometry.review
-	_, _ = app.Update(tea.MouseMsg{
+	_, _ = app.Update(tuiMouseMsg{
 		X:      review.X,
 		Y:      review.Y,
-		Button: tea.MouseButtonWheelDown,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseWheelDown,
+		Action: mouseActionPress,
 	})
 	if app.planDialog.viewport.offset == 0 {
 		t.Fatal("modal review did not receive its wheel event")

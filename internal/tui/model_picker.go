@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	modelcaps "github.com/abietic/yhc/engine/model"
 )
@@ -73,7 +73,7 @@ func (p *ModelPicker) Visible() bool {
 
 // HandleKey processes key events for the model picker.
 // Returns the selected model ID (non-empty on confirm) and whether the overlay was dismissed.
-func (p *ModelPicker) HandleKey(msg tea.KeyMsg) (selectedModel string, dismissed bool) {
+func (p *ModelPicker) HandleKey(msg tea.KeyPressMsg) (selectedModel string, dismissed bool) {
 	switch msg.String() {
 	case "esc", "q", "ctrl+c":
 		p.Close()

@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	"charm.land/lipgloss/v2"
 )
 
 // auroraTestPhases are the three gradient stops plus both segment midpoints.
@@ -43,14 +42,14 @@ func TestAuroraShimmerTruecolorStops(t *testing.T) {
 				1:    styleForegroundString(styles.DialogTitle),
 			}
 			for _, phase := range auroraTestPhases {
-				if got := string(auroraShimmerColor(styles, phase)); got != want[phase] {
+				if got := tuiColorString(auroraShimmerColor(styles, phase)); got != want[phase] {
 					t.Fatalf("%s phase %.2f = %q, want %q", theme, phase, got, want[phase])
 				}
 			}
-			if got := string(auroraShimmerColor(styles, -1)); got != want[0] {
+			if got := tuiColorString(auroraShimmerColor(styles, -1)); got != want[0] {
 				t.Fatalf("%s low clamp = %q, want %q", theme, got, want[0])
 			}
-			if got := string(auroraShimmerColor(styles, 2)); got != want[1] {
+			if got := tuiColorString(auroraShimmerColor(styles, 2)); got != want[1] {
 				t.Fatalf("%s high clamp = %q, want %q", theme, got, want[1])
 			}
 		})
@@ -58,16 +57,12 @@ func TestAuroraShimmerTruecolorStops(t *testing.T) {
 }
 
 func TestAuroraShimmerANSIStaysFlatSpinnerShimmer(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	for _, theme := range []ThemeName{ThemeDarkAnsi, ThemeLightAnsi} {
 		t.Run(string(theme), func(t *testing.T) {
 			styles := StylesForTheme(theme)
 			want := styleForegroundString(styles.SpinnerShimmer)
 			for _, phase := range auroraTestPhases {
-				got := string(auroraShimmerColor(styles, phase))
+				got := tuiColorString(auroraShimmerColor(styles, phase))
 				if strings.HasPrefix(got, "#") {
 					t.Fatalf("%s phase %.2f constructed truecolor %q", theme, phase, got)
 				}
@@ -125,10 +120,6 @@ func TestAuroraShimmerPhaseSinglePeriod(t *testing.T) {
 }
 
 func TestSpinnerWaitingUsesAuroraSkyThenStalledToken(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	newWaitingApp := func(lastEvent time.Time) *App {
 		app := New(Config{Resumed: true, Model: "test-model"})
 		app.styles = StylesForTheme(ThemePolarNight)
@@ -159,10 +150,6 @@ func TestSpinnerWaitingUsesAuroraSkyThenStalledToken(t *testing.T) {
 }
 
 func TestReducedMotionSpinnerShimmerFlatBrandVerb(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	app := New(Config{Resumed: true, Model: "test-model", ReducedMotion: true})
 	app.styles = StylesForTheme(ThemePolarNight)
 	app.running = true
@@ -184,10 +171,6 @@ func TestReducedMotionSpinnerShimmerFlatBrandVerb(t *testing.T) {
 }
 
 func TestRenderAuroraShimmerTextUsesDeterministicPhase(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	styles := StylesForTheme(ThemePolarNight)
 	baseColor := lipgloss.Color(styleForegroundString(styles.AssistantPrefix))
 	for _, phase := range []float64{0, 0.5, 1} {
@@ -208,7 +191,13 @@ func TestRenderSpinnerAuroraGolden(t *testing.T) {
 	for _, theme := range []ThemeName{ThemePolarNight, ThemeDaybreak, ThemeDarkAnsi, ThemeLightAnsi} {
 		styles := StylesForTheme(theme)
 		for _, phase := range auroraTestPhases {
-			fmt.Fprintf(&got, "%s phase %.2f %s\n", theme, phase, auroraShimmerColor(styles, phase))
+			fmt.Fprintf(
+				&got,
+				"%s phase %.2f %s\n",
+				theme,
+				phase,
+				tuiColorString(auroraShimmerColor(styles, phase)),
+			)
 		}
 	}
 

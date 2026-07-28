@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/internal/tui/terminalcap"
 )
@@ -45,7 +45,7 @@ func TestG11D2FinalFrameUsesSelectedProfileAtRepresentativeWidths(t *testing.T) 
 	app.chat.AppendOrUpdateAssistant("assistant streaming 🏷\tक्ष output")
 	for _, width := range []int{40, 80, 120, 150, 180} {
 		updateAppSilent(app, teaWindowSize(width, 30))
-		for row, line := range strings.Split(app.View(), "\n") {
+		for row, line := range strings.Split(app.renderView(), "\n") {
 			if got := app.renderEnvironment.profile.width(line); got > width {
 				t.Fatalf("width=%d row=%d measured=%d line=%q", width, row, got, line)
 			}
@@ -53,7 +53,7 @@ func TestG11D2FinalFrameUsesSelectedProfileAtRepresentativeWidths(t *testing.T) 
 		}
 	}
 	app.terminalCaps.Color = terminalcap.ColorNone
-	if view := app.View(); strings.Contains(view, "\x1b") {
+	if view := app.renderView(); strings.Contains(view, "\x1b") {
 		t.Fatalf("no-color final frame retained control bytes: %q", view)
 	}
 }

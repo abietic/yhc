@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 )
@@ -17,55 +16,51 @@ type toolBadgeGoldenCase struct {
 	displayName string
 	input       string
 	output      string
-	foreground  func(colorPalette) lipgloss.Color
+	foreground  func(colorPalette) tuiColor
 }
 
 var toolBadgeGoldenCases = []toolBadgeGoldenCase{
 	{
 		label: "bash", name: "Bash", displayName: "Bash",
 		input: `{"command":"printf badge"}`, output: "badge",
-		foreground: func(p colorPalette) lipgloss.Color { return p.brand },
+		foreground: func(p colorPalette) tuiColor { return p.brand },
 	},
 	{
 		label: "file", name: "Read", displayName: "Read",
 		input: `{"file_path":"README.md"}`, output: "content",
-		foreground: func(p colorPalette) lipgloss.Color { return p.green },
+		foreground: func(p colorPalette) tuiColor { return p.green },
 	},
 	{
 		label: "search", name: "Grep", displayName: "Grep",
 		input: `{"pattern":"badge"}`, output: "internal/tui/tools.go: badge",
-		foreground: func(p colorPalette) lipgloss.Color { return p.auroraSky },
+		foreground: func(p colorPalette) tuiColor { return p.auroraSky },
 	},
 	{
 		label: "agent", name: "Agent", displayName: "Agent",
 		input: `{"description":"inspect badges"}`, output: "done",
-		foreground: func(p colorPalette) lipgloss.Color { return p.permission },
+		foreground: func(p colorPalette) tuiColor { return p.permission },
 	},
 	{
 		label: "plan", name: "EnterPlanMode", displayName: "Plan",
 		input: `{}`, output: "entered plan mode",
-		foreground: func(p colorPalette) lipgloss.Color { return p.permission },
+		foreground: func(p colorPalette) tuiColor { return p.permission },
 	},
 	{
 		label: "mcp", name: "mcp__docs__lookup", displayName: "MCP",
 		input: `{"query":"badge"}`, output: `{"content":[{"type":"text","text":"found"}]}`,
-		foreground: func(p colorPalette) lipgloss.Color { return p.brand },
+		foreground: func(p colorPalette) tuiColor { return p.brand },
 	},
 	{
 		label: "web", name: "WebSearch", displayName: "Web",
 		input: `{"query":"badge"}`, output: `{"results":[]}`,
-		foreground: func(p colorPalette) lipgloss.Color { return p.auroraSky },
+		foreground: func(p colorPalette) tuiColor { return p.auroraSky },
 	},
 }
 
 func TestToolBadgeThemeGolden(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	defer lipgloss.SetColorProfile(previous)
-
 	var got strings.Builder
 	for _, theme := range []ThemeName{ThemePolarNight, ThemeDaybreak, ThemeDarkAnsi} {
 		profile := toolBadgeColorProfile(theme)
-		lipgloss.SetColorProfile(profile)
 		styles := StylesForTheme(theme)
 		palette := getPalette(theme)
 
@@ -89,8 +84,8 @@ func TestToolBadgeThemeGolden(t *testing.T) {
 			sgr := lastSGRBefore(rendered, tc.displayName, false)
 			wantColor := expectedColorSGR(
 				profile,
-				string(tc.foreground(palette)),
-				string(palette.element),
+				tuiColorString(tc.foreground(palette)),
+				tuiColorString(palette.element),
 			)
 			if !strings.Contains(sgr, wantColor) {
 				t.Errorf("%s %s SGR = %q, want color fragment %q", theme, tc.label, sgr, wantColor)
@@ -114,15 +109,11 @@ func TestToolBadgeThemeGolden(t *testing.T) {
 }
 
 func TestToolBadgeKnownAliasesAndUnknownFallback(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(previous)
-
 	styles := StylesForTheme(ThemePolarNight)
 	categoryAliases := []struct {
 		category   string
 		names      []string
-		foreground lipgloss.TerminalColor
+		foreground tuiColor
 	}{
 		{
 			category: "brand", names: []string{"Bash", "BashOutput", "KillShell", "Shell", "MCP"},
@@ -163,7 +154,7 @@ func TestToolBadgeKnownAliasesAndUnknownFallback(t *testing.T) {
 				expectedColorSGR(
 					termenv.TrueColor,
 					fmt.Sprint(tc.foreground),
-					string(getPalette(ThemePolarNight).element),
+					tuiColorString(getPalette(ThemePolarNight).element),
 				),
 			) {
 				t.Errorf("%s tool %q does not use its semantic foreground on Element: %q", tc.category, name, background)
@@ -181,10 +172,6 @@ func TestToolBadgeKnownAliasesAndUnknownFallback(t *testing.T) {
 }
 
 func TestToolBadgeDarkANSIUsesOnlyANSI16(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.ANSI)
-	defer lipgloss.SetColorProfile(previous)
-
 	styles := StylesForTheme(ThemeDarkAnsi)
 	for _, tc := range toolBadgeGoldenCases {
 		rendered := renderToolBadgeHistoryCase(tc, styles)

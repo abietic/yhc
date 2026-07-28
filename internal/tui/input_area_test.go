@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func newTestApp(width, height int) *App {
@@ -129,7 +129,7 @@ func TestInputAreaUpDownInWrappedLine(t *testing.T) {
 
 	// Press Up — should move within the wrapped line, NOT navigate history
 	initialHistIdx := app.historyIdx
-	updateAppSilent(app, tea.KeyMsg{Type: tea.KeyUp})
+	updateAppSilent(app, tea.KeyPressMsg{Code: tea.KeyUp})
 
 	// History index should NOT have changed (up arrow should move within wrap)
 	if app.historyIdx != initialHistIdx {

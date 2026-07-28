@@ -6,16 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 func TestUserMessagePanelUsesBrandBarForEveryLine(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	defer lipgloss.SetColorProfile(previous)
-
 	for _, theme := range []ThemeName{ThemePolarNight, ThemeDaybreak, ThemeDarkAnsi} {
 		t.Run(string(theme), func(t *testing.T) {
-			lipgloss.SetColorProfile(toolBadgeColorProfile(theme))
 			styles := StylesForTheme(theme)
 			rendered := (&UserMessage{content: "first line\nsecond line"}).Render(32, styles)
 			barStyle, _ := userMessagePanelRunStyles(styles)
@@ -56,10 +52,6 @@ func TestUserMessagePanelUsesBrandBarForEveryLine(t *testing.T) {
 }
 
 func TestUserMessagePanelPreservesWrappingAndRawContent(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(toolBadgeColorProfile(ThemePolarNight))
-	defer lipgloss.SetColorProfile(previous)
-
 	const width = 32
 	content := strings.Repeat("wrapped user content ", 8)
 	message := &UserMessage{content: content}
@@ -83,10 +75,6 @@ func TestUserMessagePanelPreservesWrappingAndRawContent(t *testing.T) {
 }
 
 func TestUserMessagePanelStickyProjectionUsesSameBar(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(toolBadgeColorProfile(ThemePolarNight))
-	defer lipgloss.SetColorProfile(previous)
-
 	styles := StylesForTheme(ThemePolarNight)
 	chat := NewChatView(styles)
 	chat.SetSize(48, 5)
@@ -118,12 +106,8 @@ func TestUserMessagePanelStickyProjectionUsesSameBar(t *testing.T) {
 }
 
 func TestUserMessagePanelGolden(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	defer lipgloss.SetColorProfile(previous)
-
 	var got strings.Builder
 	for _, theme := range []ThemeName{ThemePolarNight, ThemeDaybreak, ThemeDarkAnsi} {
-		lipgloss.SetColorProfile(toolBadgeColorProfile(theme))
 		styles := StylesForTheme(theme)
 		rendered := (&UserMessage{content: "first line\nsecond line"}).Render(32, styles)
 		fmt.Fprintf(&got, "[%s]\nrender=%q\n\n", theme, rendered)

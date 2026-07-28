@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 )
 
@@ -115,11 +115,11 @@ func TestJumpToBottomPillClickRestoresFollow(t *testing.T) {
 		t.Fatal("precondition: chat should be scrolled away")
 	}
 
-	_, _ = app.Update(tea.MouseMsg{
+	_, _ = app.Update(tuiMouseMsg{
 		X:      app.layout.chatRect.Width / 2,
 		Y:      app.layout.chatRect.Y + app.layout.chatHeight - 1,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseLeft,
+		Action: mouseActionPress,
 	})
 	if !app.chat.Following() {
 		t.Fatal("clicking the visible jump-to-bottom pill did not restore follow")

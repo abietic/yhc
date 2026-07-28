@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -294,11 +294,11 @@ func TestG11E2AgentAndTaskSurfacesRemainKeyboardOnly(t *testing.T) {
 			test.mutate(app)
 			before := test.got(app)
 			app.state = test.state
-			updateAppSilent(app, tea.MouseMsg{
+			updateAppSilent(app, tuiMouseMsg{
 				X:      1,
 				Y:      1,
-				Button: tea.MouseButtonLeft,
-				Action: tea.MouseActionPress,
+				Button: tea.MouseLeft,
+				Action: mouseActionPress,
 			})
 			if got := test.got(app); got != before {
 				t.Fatalf("mouse changed keyboard-only state: got %d want %d", got, before)

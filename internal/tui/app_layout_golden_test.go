@@ -40,11 +40,11 @@ func TestAppLayoutCurrentOutputGolden(t *testing.T) {
 
 	var got strings.Builder
 	got.WriteString("== base ==\n")
-	got.WriteString(normalizeAppLayoutGolden(app.View()))
+	got.WriteString(normalizeAppLayoutGolden(app.renderView()))
 	got.WriteString("\n== permission ==\n")
 	app.dialog.Show("Bash", `{"command":"go test ./..."}`, "project", make(chan PermissionResponse, 1))
 	app.state = StatePermission
-	got.WriteString(normalizeAppLayoutGolden(app.View()))
+	got.WriteString(normalizeAppLayoutGolden(app.renderView()))
 
 	want, err := os.ReadFile("testdata/app_layout.golden")
 	if err != nil {

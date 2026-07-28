@@ -156,20 +156,20 @@ func TestG11F1ProductionGeometrySelectorsAreClassified(t *testing.T) {
 		{"layout.go", "countWrappedLines", "github.com/rivo/uniseg.StringWidth"}: {
 			owner: "Bubbles textarea adapter", removalCondition: "Bubbles exposes wrapped rows", calls: 2,
 		},
-		{"plan_dialog.go", "PlanDialog.feedbackEditorView", "github.com/charmbracelet/bubbles/textarea.Width"}: {
+		{"plan_dialog.go", "PlanDialog.feedbackEditorView", "charm.land/bubbles/v2/textarea.Width"}: {
 			owner: "Bubbles textarea adapter", removalCondition: "Bubbles exposes editor content width", calls: 1,
 		},
 		// Owner: the single Lip Gloss fixed-size renderer adapter. Removal
 		// condition: Lip Gloss accepts DisplayCellProfile for wrap/alignment.
-		{"content_geometry.go", "contentRenderStyleWidth", "github.com/charmbracelet/lipgloss.Width"}: {
+		{"content_geometry.go", "contentRenderStyleWidth", "charm.land/lipgloss/v2.Width"}: {
 			owner: "Lip Gloss renderer adapter", removalCondition: "renderer accepts DisplayCellProfile", calls: 1,
 		},
-		{"content_geometry.go", "contentRenderStyleBox", "github.com/charmbracelet/lipgloss.Height"}: {
+		{"content_geometry.go", "contentRenderStyleBox", "charm.land/lipgloss/v2.Height"}: {
 			owner: "Lip Gloss renderer adapter", removalCondition: "renderer accepts DisplayCellProfile", calls: 1,
 		},
 		// Owner: rendered-widget row accounting. Removal condition: hint and
 		// task-tree renderers return their row count with the rendered value.
-		{"app.go", "App.updateLayout", "github.com/charmbracelet/lipgloss.Height"}: {
+		{"app.go", "App.updateLayout", "charm.land/lipgloss/v2.Height"}: {
 			owner: "rendered widget row accounting", removalCondition: "renderers return row count", calls: 2,
 		},
 	}
@@ -190,7 +190,7 @@ func TestG11F1ProductionGeometrySelectorsAreClassified(t *testing.T) {
 		"cellMinWidth":              true,
 	}
 	forbiddenSelectors := map[string]map[string]bool{
-		"github.com/charmbracelet/lipgloss": {
+		"charm.land/lipgloss/v2": {
 			"Width": true, "Height": true, "Place": true,
 			"PlaceHorizontal": true, "PlaceVertical": true,
 		},
@@ -198,7 +198,7 @@ func TestG11F1ProductionGeometrySelectorsAreClassified(t *testing.T) {
 			"StringWidth": true, "Truncate": true, "TruncateLeft": true,
 			"TruncateRight": true, "Wrap": true,
 		},
-		"github.com/charmbracelet/glamour/ansi": {
+		"charm.land/glamour/v2/ansi": {
 			"StringWidth": true, "Truncate": true, "TruncateLeft": true,
 			"TruncateRight": true, "Wrap": true,
 		},

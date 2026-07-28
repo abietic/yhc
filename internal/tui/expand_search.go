@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // ExpandSearchOverlay provides text search within the expanded view content.
@@ -34,7 +34,7 @@ func NewExpandSearchOverlay(styles Styles) *ExpandSearchOverlay {
 	ti := textinput.New()
 	ti.Placeholder = "Search in expanded view..."
 	ti.CharLimit = 256
-	ti.Width = 40
+	ti.SetWidth(40)
 	ti.Prompt = ""
 
 	return &ExpandSearchOverlay{
@@ -106,7 +106,7 @@ func (s *ExpandSearchOverlay) CurrentMatch() *ExpandSearchMatch {
 
 // HandleKey processes key events for the expand search overlay.
 // Returns: scrollToLine (line index to scroll to, -1 if none), dismissed bool, cmd.
-func (s *ExpandSearchOverlay) HandleKey(msg tea.KeyMsg) (scrollToLine int, dismissed bool, cmd tea.Cmd) {
+func (s *ExpandSearchOverlay) HandleKey(msg tea.KeyPressMsg) (scrollToLine int, dismissed bool, cmd tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		s.Close()
@@ -214,7 +214,7 @@ func (s *ExpandSearchOverlay) Render(width int) string {
 	if inputWidth > 60 {
 		inputWidth = 60
 	}
-	s.input.Width = inputWidth
+	s.input.SetWidth(inputWidth)
 
 	// Build the search bar content
 	searchIcon := s.styles.Subtle.Render("/ ")

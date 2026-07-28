@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textarea"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textarea"
+	tea "charm.land/bubbletea/v2"
 	charmeditor "github.com/charmbracelet/x/editor"
 )
 
@@ -60,22 +60,16 @@ func externalEditorDisplayName() string {
 	return "nano"
 }
 
-// restoreTerminalCapabilitiesCmd restores every App-owned terminal capability
-// after Bubble Tea reacquires the terminal. Bubble Tea v1.3.10 restores the
-// alternate screen, paste, and renderer focus state after ExecProcess, but it
-// does not restore mouse tracking or the App's observed focus snapshot.
+// restoreTerminalCapabilitiesCmd restores presentation state after Bubble Tea
+// reacquires the terminal. Bubble Tea v2 restores App-owned terminal modes
+// from the next declarative View; this command only resets observed focus,
+// requests a full repaint, and restarts the virtual cursor when enabled.
 func (a *App) restoreTerminalCapabilitiesCmd() tea.Cmd {
 	if a == nil {
 		return nil
 	}
 	a.focusState.Reset()
 	cmds := []tea.Cmd{tea.ClearScreen}
-	if a.terminalCaps.FocusReporting {
-		cmds = append(cmds, tea.EnableReportFocus)
-	}
-	if a.mouseEnabled {
-		cmds = append(cmds, tea.EnableMouseCellMotion)
-	}
 	if !a.reducedMotion {
 		cmds = append(cmds, textarea.Blink)
 	}

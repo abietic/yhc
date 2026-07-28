@@ -3,15 +3,15 @@ package vim
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
-func key(s string) tea.KeyMsg {
-	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+func key(s string) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune(s))}
 }
 
-func special(t tea.KeyType) tea.KeyMsg {
-	return tea.KeyMsg{Type: t}
+func special(t rune) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: t}
 }
 
 func TestNewModel_Disabled(t *testing.T) {

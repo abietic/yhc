@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
 )
 
 // PermissionResponse represents the user's decision on a permission request.
@@ -150,7 +150,7 @@ func (d *PermissionDialog) ShowRepeatedTool(toolName, message string, attempt in
 
 // HandleKey processes key events for the dialog.
 // Returns (done, cmd) where done means the dialog should close.
-func (d *PermissionDialog) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (d *PermissionDialog) HandleKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	// Tab toggles feedback mode
 	if msg.String() == "tab" {
 		d.feedbackMode = !d.feedbackMode
@@ -179,8 +179,8 @@ func (d *PermissionDialog) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 			d.feedbackMode = false
 		default:
 			// Append printable characters
-			if len(msg.String()) == 1 || msg.Type == tea.KeyRunes {
-				d.feedback += msg.String()
+			if msg.Text != "" {
+				d.feedback += msg.Text
 			}
 		}
 		return false, nil

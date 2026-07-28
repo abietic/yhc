@@ -5,7 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // contentRenderStyleWidth is the single Lip Gloss fixed-width adapter.
@@ -21,7 +21,11 @@ func contentRenderStyleWidth(
 	if !profile.valid() {
 		profile = DefaultDisplayCellProfile()
 	}
-	return style.Width(width).Render(profile.expandTabs(content, 0))
+	// Lip Gloss v1 kept borders outside Width while v2 includes them. This
+	// boundary remains content-and-padding relative so existing layout owners
+	// can continue reserving border cells explicitly.
+	return style.Width(width + style.GetHorizontalBorderSize()).
+		Render(profile.expandTabs(content, 0))
 }
 
 func contentRenderStyleBox(

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -64,7 +64,7 @@ func (c *agentDetailControl) reset() {
 	c.input.SetValue("")
 }
 
-func (c *agentDetailControl) handleKey(agentID, status, steeringState string, writable bool, msg tea.KeyMsg) (handled, changed bool, cmd tea.Cmd) {
+func (c *agentDetailControl) handleKey(agentID, status, steeringState string, writable bool, msg tea.KeyPressMsg) (handled, changed bool, cmd tea.Cmd) {
 	if !writable {
 		c.reset()
 		switch msg.String() {
@@ -190,7 +190,7 @@ func (c *agentDetailControl) viewWithProfile(
 ) string {
 	width = max(8, width)
 	if c.active {
-		c.input.Width = max(4, width-2)
+		c.input.SetWidth(max(4, width-2))
 		return modalProjectLine(profile, c.input.View(), width, 0)
 	}
 	if c.notice == "" {

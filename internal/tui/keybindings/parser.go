@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // KeyPattern represents one keystroke in a possibly multi-step chord.
@@ -101,7 +101,7 @@ func NormalizeKeyPattern(pattern string) (string, error) {
 }
 
 // MatchesKeyMsg reports whether this single step matches a Bubble Tea event.
-func (kp KeyPattern) MatchesKeyMsg(msg tea.KeyMsg) bool {
+func (kp KeyPattern) MatchesKeyMsg(msg tea.KeyPressMsg) bool {
 	want := kp.String()
 	got := canonicalKeyMsg(msg)
 	if want == got {
@@ -109,7 +109,7 @@ func (kp KeyPattern) MatchesKeyMsg(msg tea.KeyMsg) bool {
 	}
 
 	// Terminals commonly encode Ctrl+M and Enter identically.
-	return want == "enter" && (msg.Type == tea.KeyEnter || msg.Type == tea.KeyCtrlM)
+	return want == "enter" && (msg.Code == tea.KeyEnter || msg.Code == tea.KeyReturn)
 }
 
 // String returns the canonical representation of one keystroke.
@@ -133,11 +133,12 @@ func (kp KeyPattern) String() string {
 	return strings.Join(parts, "+")
 }
 
-func canonicalKeyMsg(msg tea.KeyMsg) string {
-	if msg.Type == tea.KeyRunes && len(msg.Runes) == 1 {
-		r := msg.Runes[0]
+func canonicalKeyMsg(msg tea.KeyPressMsg) string {
+	text := []rune(msg.Text)
+	if len(text) == 1 {
+		r := text[0]
 		parts := make([]string, 0, 3)
-		if msg.Alt {
+		if msg.Mod.Contains(tea.ModAlt) {
 			parts = append(parts, "alt")
 		}
 		if unicode.IsUpper(r) {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/tools"
@@ -206,13 +206,13 @@ func (p *BackgroundTasksPanel) Refresh() {
 
 // HandleKey processes key events for the background tasks panel.
 // Returns true if the panel was dismissed (should return to StateChat).
-func (p *BackgroundTasksPanel) HandleKey(msg tea.KeyMsg, viewHeight int) (dismissed bool) {
+func (p *BackgroundTasksPanel) HandleKey(msg tea.KeyPressMsg, viewHeight int) (dismissed bool) {
 	dismissed, _ = p.HandleKeyWithCmd(msg, viewHeight)
 	return dismissed
 }
 
 // HandleKeyWithCmd preserves text-input cursor commands for the App event loop.
-func (p *BackgroundTasksPanel) HandleKeyWithCmd(msg tea.KeyMsg, viewHeight int) (dismissed bool, cmd tea.Cmd) {
+func (p *BackgroundTasksPanel) HandleKeyWithCmd(msg tea.KeyPressMsg, viewHeight int) (dismissed bool, cmd tea.Cmd) {
 	if p.subView == bgTaskViewOutput && p.detailAgent != "" {
 		handled, changed, controlCmd := p.control.handleKey(
 			p.detailAgent, p.detail.Agent.Status, p.detail.SteeringState, p.transcript.selection.writable(), msg,
@@ -235,7 +235,7 @@ func (p *BackgroundTasksPanel) HandleKeyWithCmd(msg tea.KeyMsg, viewHeight int) 
 	return dismissed, cmd
 }
 
-func (p *BackgroundTasksPanel) handleListKey(msg tea.KeyMsg, viewHeight int) (bool, tea.Cmd) {
+func (p *BackgroundTasksPanel) handleListKey(msg tea.KeyPressMsg, viewHeight int) (bool, tea.Cmd) {
 	maxVisible := viewHeight - 10 // room for chrome
 	if maxVisible < 3 {
 		maxVisible = 3
@@ -312,7 +312,7 @@ func (p *BackgroundTasksPanel) handleListKey(msg tea.KeyMsg, viewHeight int) (bo
 	return false, nil
 }
 
-func (p *BackgroundTasksPanel) handleOutputKey(msg tea.KeyMsg, viewHeight int) tea.Cmd {
+func (p *BackgroundTasksPanel) handleOutputKey(msg tea.KeyPressMsg, viewHeight int) tea.Cmd {
 	maxLines := viewHeight - 8
 	if maxLines < 3 {
 		maxLines = 3

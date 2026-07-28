@@ -35,7 +35,7 @@ type Info struct {
 
 var keyDependencies = []string{
 	"github.com/cloudwego/eino",
-	"github.com/charmbracelet/bubbletea",
+	"charm.land/bubbletea/v2",
 	"github.com/spf13/cobra",
 }
 

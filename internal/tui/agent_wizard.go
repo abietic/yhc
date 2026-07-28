@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textarea"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textarea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // AgentWizardStep represents the current step in the agent creation wizard.
@@ -59,22 +59,22 @@ func NewAgentWizard(styles Styles) *AgentWizard {
 	nameIn := textinput.New()
 	nameIn.Placeholder = "my-agent"
 	nameIn.CharLimit = 64
-	nameIn.Width = 40
+	nameIn.SetWidth(40)
 
 	descIn := textinput.New()
 	descIn.Placeholder = "A helpful description of what this agent does"
 	descIn.CharLimit = 200
-	descIn.Width = 40
+	descIn.SetWidth(40)
 
 	modelIn := textinput.New()
 	modelIn.Placeholder = "claude-sonnet-4-20250514 (or leave empty to inherit)"
 	modelIn.CharLimit = 100
-	modelIn.Width = 40
+	modelIn.SetWidth(40)
 
 	toolsIn := textinput.New()
 	toolsIn.Placeholder = "Read, Grep, Glob (comma-separated, or empty for all)"
 	toolsIn.CharLimit = 500
-	toolsIn.Width = 40
+	toolsIn.SetWidth(40)
 
 	instrArea := textarea.New()
 	instrArea.Placeholder = "Enter the system prompt / instructions for this agent..."
@@ -166,7 +166,7 @@ type AgentWizardResult struct {
 
 // HandleKey processes key events for the wizard.
 // Returns (result, dismissed) where result is non-nil on confirm.
-func (w *AgentWizard) HandleKey(msg tea.KeyMsg) (*AgentWizardResult, bool) {
+func (w *AgentWizard) HandleKey(msg tea.KeyPressMsg) (*AgentWizardResult, bool) {
 	key := msg.String()
 
 	switch key {
@@ -293,7 +293,7 @@ func (w *AgentWizard) blurAll() {
 }
 
 // updateActiveInput forwards the key to the currently active input field.
-func (w *AgentWizard) updateActiveInput(msg tea.KeyMsg) {
+func (w *AgentWizard) updateActiveInput(msg tea.KeyPressMsg) {
 	switch w.step {
 	case WizardStepName:
 		if w.fieldFocus == 0 {
@@ -366,10 +366,10 @@ func (w *AgentWizard) Overlay(base string, width, height int) string {
 	if inputWidth < 20 {
 		inputWidth = 20
 	}
-	w.nameInput.Width = inputWidth
-	w.descriptionInput.Width = inputWidth
-	w.modelInput.Width = inputWidth
-	w.toolsInput.Width = inputWidth
+	w.nameInput.SetWidth(inputWidth)
+	w.descriptionInput.SetWidth(inputWidth)
+	w.modelInput.SetWidth(inputWidth)
+	w.toolsInput.SetWidth(inputWidth)
 	w.instructionsArea.SetWidth(inputWidth)
 
 	var parts []string

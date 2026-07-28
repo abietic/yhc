@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine/commands"
 )
@@ -54,7 +54,7 @@ func TestHistoryRecallSuppressesCommandHints(t *testing.T) {
 	if got := app.textarea.Value(); got != "/resume" {
 		t.Fatalf("down traversal blocked, value = %q", got)
 	}
-	if app.autocompleteOwnsKey(tea.KeyMsg{Type: tea.KeyUp}) {
+	if app.autocompleteOwnsKey(tea.KeyPressMsg{Code: tea.KeyUp}) {
 		t.Fatal("up key claimed by autocomplete during history traversal")
 	}
 

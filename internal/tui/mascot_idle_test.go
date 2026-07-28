@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 type mascotIdleScheduleProbe struct {
@@ -310,9 +310,9 @@ func TestMascotClickInvalidatesDelayAndPreemptsIdleWithoutSecondFrameChain(t *te
 	if !ok {
 		t.Fatal("visible mascot has no click bounds")
 	}
-	click := tea.MouseMsg{
+	click := tuiMouseMsg{
 		X: bounds.x, Y: bounds.y,
-		Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
+		Button: tea.MouseLeft, Action: mouseActionPress,
 	}
 
 	if _, cmd := app.Update(click); cmd == nil {

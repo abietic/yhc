@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/abietic/yhc/engine/commands"
 )
 
@@ -37,7 +37,7 @@ func (dialogActionDelegate) dialogAction() {}
 // StackableDialog is the common focus and overlay boundary for modal layers.
 type StackableDialog interface {
 	DialogID() string
-	HandleDialogKey(msg tea.KeyMsg) DialogAction
+	HandleDialogKey(msg tea.KeyPressMsg) DialogAction
 	RenderOverlay(base string, width, height int) string
 }
 
@@ -90,7 +90,7 @@ func (ds *DialogStack) Contains(id string) bool {
 	return false
 }
 
-func (ds *DialogStack) HandleKey(msg tea.KeyMsg) (DialogAction, bool) {
+func (ds *DialogStack) HandleKey(msg tea.KeyPressMsg) (DialogAction, bool) {
 	if len(ds.stack) == 0 {
 		return nil, false
 	}
@@ -150,7 +150,7 @@ type appDialogLayer struct {
 
 func (d *appDialogLayer) DialogID() string { return dialogStateID(d.state) }
 
-func (d *appDialogLayer) HandleDialogKey(tea.KeyMsg) DialogAction {
+func (d *appDialogLayer) HandleDialogKey(tea.KeyPressMsg) DialogAction {
 	return dialogActionDelegate{state: d.state}
 }
 
@@ -322,7 +322,7 @@ func (a *App) renderDialogState(state AppState, base string) string {
 	}
 }
 
-func (a *App) handleActiveDialogKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (a *App) handleActiveDialogKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	state, ok := a.activeDialogState()
 	if !ok {
 		return false, nil
@@ -464,7 +464,7 @@ func (a *App) handleActiveDialogKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	}
 }
 
-func (a *App) handleBackgroundTasksDialogKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) handleBackgroundTasksDialogKey(msg tea.KeyPressMsg) tea.Cmd {
 	wasDetail := a.backgroundTasks.subView == bgTaskViewOutput && a.backgroundTasks.detailAgent != ""
 	previousTab := a.backgroundTasks.detailTab
 	dismissed, cmd := a.backgroundTasks.HandleKeyWithCmd(msg, a.height)
@@ -487,7 +487,7 @@ func (a *App) handleBackgroundTasksDialogKey(msg tea.KeyMsg) tea.Cmd {
 	return cmd
 }
 
-func (a *App) handleTeamsDialogKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) handleTeamsDialogKey(msg tea.KeyPressMsg) tea.Cmd {
 	dismissed, cmd := a.teamsPanel.HandleKeyWithCmd(msg, a.height)
 	if dismissed {
 		a.popDialog(StateTeams)

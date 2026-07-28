@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine/mcp"
 	"github.com/abietic/yhc/tools"
@@ -150,14 +150,14 @@ func (p *MCPSettingsPanel) Refresh() {
 // HandleKey processes key events for the MCP settings panel.
 // Returns (dismissed, actionCmd) where dismissed means close panel and
 // actionCmd is a tea.Cmd to execute (for async actions).
-func (p *MCPSettingsPanel) HandleKey(msg tea.KeyMsg, viewHeight int) (dismissed bool, actionCmd tea.Cmd) {
+func (p *MCPSettingsPanel) HandleKey(msg tea.KeyPressMsg, viewHeight int) (dismissed bool, actionCmd tea.Cmd) {
 	if p.subView == mcpViewToolList {
 		return p.handleToolListKey(msg, viewHeight)
 	}
 	return p.handleServerListKey(msg, viewHeight)
 }
 
-func (p *MCPSettingsPanel) handleServerListKey(msg tea.KeyMsg, viewHeight int) (bool, tea.Cmd) {
+func (p *MCPSettingsPanel) handleServerListKey(msg tea.KeyPressMsg, viewHeight int) (bool, tea.Cmd) {
 	maxVisible := viewHeight - 10
 	if maxVisible < 3 {
 		maxVisible = 3
@@ -228,7 +228,7 @@ func (p *MCPSettingsPanel) handleServerListKey(msg tea.KeyMsg, viewHeight int) (
 	return false, nil
 }
 
-func (p *MCPSettingsPanel) handleToolListKey(msg tea.KeyMsg, viewHeight int) (bool, tea.Cmd) {
+func (p *MCPSettingsPanel) handleToolListKey(msg tea.KeyPressMsg, viewHeight int) (bool, tea.Cmd) {
 	maxVisible := viewHeight - 8
 	if maxVisible < 3 {
 		maxVisible = 3

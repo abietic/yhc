@@ -1,10 +1,9 @@
 package tui
 
 import (
-	"github.com/charmbracelet/bubbles/cursor"
-	"github.com/charmbracelet/bubbles/textarea"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textarea"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 const maxTextEditorUndoEntries = 100
@@ -28,13 +27,15 @@ func newBoundedTextarea(
 	model.SetWidth(max(1, width))
 	model.SetHeight(max(1, height))
 	if prompt != nil {
-		model.SetPromptFunc(promptWidth, prompt)
+		model.SetPromptFunc(promptWidth, func(info textarea.PromptInfo) string {
+			return prompt(info.LineNumber)
+		})
 	}
-	model.FocusedStyle.CursorLine = lipgloss.NewStyle()
-	model.BlurredStyle.CursorLine = lipgloss.NewStyle()
-	if reducedMotion {
-		model.Cursor.SetMode(cursor.CursorStatic)
-	}
+	styles := model.Styles()
+	styles.Focused.CursorLine = lipgloss.NewStyle()
+	styles.Blurred.CursorLine = lipgloss.NewStyle()
+	styles.Cursor.Blink = !reducedMotion
+	model.SetStyles(styles)
 	model.Focus()
 	return model
 }
@@ -119,5 +120,5 @@ func setTextareaRuneCursor(model *textarea.Model, position int) {
 	for model.Line() < line {
 		model.CursorDown()
 	}
-	model.SetCursor(column)
+	model.SetCursorColumn(column)
 }

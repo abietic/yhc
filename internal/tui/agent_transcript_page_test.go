@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine"
@@ -214,8 +214,8 @@ func TestP142cPanelsShareLazyTranscriptProjectionAndReadonlyControls(t *testing.
 	background.applyTranscriptPage(cmd().(agentTranscriptPageLoadedMsg))
 	background.detailTab = agentDetailTranscript
 	background.rebuildAgentDetailLines()
-	background.HandleKeyWithCmd(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("i")}, 20)
-	background.HandleKeyWithCmd(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")}, 20)
+	background.HandleKeyWithCmd(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("i"))}, 20)
+	background.HandleKeyWithCmd(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("x"))}, 20)
 	if controls != 0 {
 		t.Fatalf("evicted background controls invoked runtime %d time(s)", controls)
 	}
@@ -226,14 +226,14 @@ func TestP142cPanelsShareLazyTranscriptProjectionAndReadonlyControls(t *testing.
 	teams.SetTranscriptProvider(pageProvider)
 	teams.SetTranscriptSelectionProvider(selectionProvider)
 	teams.Show()
-	_, teamsCmd := teams.HandleKeyWithCmd(tea.KeyMsg{Type: tea.KeyTab}, 20)
+	_, teamsCmd := teams.HandleKeyWithCmd(tea.KeyPressMsg{Code: tea.KeyTab}, 20)
 	if teamsCmd == nil {
 		t.Fatal("teams detail did not issue first lazy page")
 	}
 	teams.applyTranscriptPage(teamsCmd().(agentTranscriptPageLoadedMsg))
 	teams.rebuildAgentDetailLines()
 	for _, key := range []string{"i", "x", "p", "s"} {
-		teams.HandleKeyWithCmd(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}, 20)
+		teams.HandleKeyWithCmd(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune(key))}, 20)
 	}
 	if controls != 0 {
 		t.Fatalf("evicted teams controls invoked runtime %d time(s)", controls)
@@ -262,7 +262,7 @@ func TestP142cNoColorThreadProjectionContainsNoTerminalStyles(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyP142cCmd(t, app, cmd)
-	frame := app.View()
+	frame := app.renderView()
 	if strings.Contains(frame, "\x1b") || !strings.Contains(frame, "readable without color") {
 		t.Fatalf("NO_COLOR child frame = %q", frame)
 	}

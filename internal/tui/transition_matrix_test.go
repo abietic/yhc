@@ -3,7 +3,7 @@ package tui
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/internal/tui/keybindings"
@@ -34,12 +34,12 @@ func TestBubbleTeaThreadSwitchPreservesDraftAndPresentsOwnerAttention(t *testing
 		t.Fatalf("inactive attention stole focus: state=%v thread=%q dialogs=%d", app.state, app.activeThreadViewID(), app.dialogs.Len())
 	}
 
-	updateApp(t, app, tea.KeyMsg{Type: tea.KeyRight, Alt: true})
+	updateApp(t, app, tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModAlt})
 	if app.activeThreadViewID() != "child-alpha" || app.state != StatePermission || !app.hasDialog(StatePermission) {
 		t.Fatalf("owner switch did not present permission: state=%v thread=%q", app.state, app.activeThreadViewID())
 	}
 	app.textarea.SetValue("child draft")
-	updateApp(t, app, tea.KeyMsg{Type: tea.KeyLeft, Alt: true})
+	updateApp(t, app, tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt})
 	if app.activeThreadViewID() != "child-alpha" {
 		t.Fatal("permission modal leaked navigation key to the underlying thread")
 	}
@@ -57,11 +57,11 @@ func TestBubbleTeaThreadSwitchPreservesDraftAndPresentsOwnerAttention(t *testing
 		t.Fatalf("resolved owner permission remained: state=%v dialogs=%d", app.state, app.dialogs.Len())
 	}
 
-	updateApp(t, app, tea.KeyMsg{Type: tea.KeyLeft, Alt: true})
+	updateApp(t, app, tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt})
 	if app.activeThreadViewID() != "leader-thread" || app.textarea.Value() != "leader draft" {
 		t.Fatalf("leader restore = thread:%q draft:%q", app.activeThreadViewID(), app.textarea.Value())
 	}
-	updateApp(t, app, tea.KeyMsg{Type: tea.KeyRight, Alt: true})
+	updateApp(t, app, tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModAlt})
 	if app.activeThreadViewID() != "child-alpha" || app.textarea.Value() != "child draft" {
 		t.Fatalf("child restore = thread:%q draft:%q", app.activeThreadViewID(), app.textarea.Value())
 	}
@@ -128,7 +128,7 @@ func TestBubbleTeaCoveredAttentionResolutionMatrix(t *testing.T) {
 				t.Fatal("callback was not released")
 			}
 
-			updateApp(t, app, tea.KeyMsg{Type: tea.KeyEsc})
+			updateApp(t, app, tea.KeyPressMsg{Code: tea.KeyEsc})
 			if app.state != StateChat || app.dialogs.Len() != 0 {
 				t.Fatalf("help did not return to base state: state=%v depth=%d", app.state, app.dialogs.Len())
 			}

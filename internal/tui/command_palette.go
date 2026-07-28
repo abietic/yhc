@@ -5,8 +5,8 @@ import (
 	"strings"
 	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/abietic/yhc/engine/commands"
 )
@@ -91,7 +91,7 @@ func (p *CommandPalette) Visible() bool {
 
 // HandleKey processes key events for the command palette.
 // Returns the selected command name (non-empty on confirm) and whether the overlay was dismissed.
-func (p *CommandPalette) HandleKey(msg tea.KeyMsg) (selectedCommand string, dismissed bool) {
+func (p *CommandPalette) HandleKey(msg tea.KeyPressMsg) (selectedCommand string, dismissed bool) {
 	switch msg.String() {
 	case "esc", "ctrl+c", "ctrl+k":
 		p.Close()
@@ -147,8 +147,8 @@ func (p *CommandPalette) HandleKey(msg tea.KeyMsg) (selectedCommand string, dism
 		}
 
 	default:
-		if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
-			p.query += string(msg.Runes)
+		if msg.Text != "" {
+			p.query += msg.Text
 			p.applyFilter()
 		}
 	}

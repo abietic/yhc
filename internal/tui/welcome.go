@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/abietic/yhc/engine/services"
@@ -545,8 +545,8 @@ func (a *App) welcomeMascotBounds() (mascotBounds, bool) {
 	return mascotBounds{}, false
 }
 
-func (a *App) handleMascotMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
-	if msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionPress || !a.fullscreen || !a.mouseEnabled || a.reducedMotion {
+func (a *App) handleMascotMouse(msg tuiMouseMsg) (tea.Cmd, bool) {
+	if msg.Button != tea.MouseLeft || msg.Action != mouseActionPress || !a.fullscreen || !a.mouseEnabled || a.reducedMotion {
 		return nil, false
 	}
 	bounds, ok := a.welcomeMascotBounds()

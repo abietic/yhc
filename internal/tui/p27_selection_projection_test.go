@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -232,7 +232,7 @@ func TestP271ProjectionChromeAndReleaseBoundaries(t *testing.T) {
 		t.Fatal("active drag outside the viewport did not clamp")
 	}
 	s := &Selection{anchor: &selItemPoint{itemIdx: 0, lineInItem: 0, col: 0}, focus: &selItemPoint{itemIdx: 0, lineInItem: 0, col: 4}}
-	if !s.HandleMouseForChat(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease}, 0, 0, chat) {
+	if !s.HandleMouseForChat(tuiMouseMsg{Button: tea.MouseLeft, Action: mouseActionRelease}, 0, 0, chat) {
 		t.Fatal("completed multi-click selection release was not consumed")
 	}
 
@@ -284,21 +284,21 @@ func TestP271AgentLinkSelectionSuppressesActionAndClickStillOpens(t *testing.T) 
 	descriptor := projection.rows[linkRow]
 	app.selection.anchor = &selItemPoint{itemIdx: descriptor.itemIdx, lineInItem: descriptor.lineInItem, col: 0}
 	app.selection.focus = &selItemPoint{itemIdx: descriptor.itemIdx, lineInItem: descriptor.lineInItem, col: 4}
-	_, _ = app.Update(tea.MouseMsg{
+	_, _ = app.Update(tuiMouseMsg{
 		X: 4, Y: app.layout.chatRect.Y + linkRow,
-		Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease,
+		Button: tea.MouseLeft, Action: mouseActionRelease,
 	})
 	if app.state != StateChat || app.backgroundTasks.Visible() {
 		t.Fatalf("non-empty selection triggered Agent action: state=%v visible=%v", app.state, app.backgroundTasks.Visible())
 	}
 
 	app.selection.Clear()
-	click := tea.MouseMsg{
+	click := tuiMouseMsg{
 		X: 4, Y: app.layout.chatRect.Y + linkRow,
-		Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
+		Button: tea.MouseLeft, Action: mouseActionPress,
 	}
 	_, _ = app.Update(click)
-	click.Action = tea.MouseActionRelease
+	click.Action = mouseActionRelease
 	_, _ = app.Update(click)
 	if app.state != StateBackgroundTasks || app.backgroundTasks.detailAgent != "agent-1" {
 		t.Fatalf("plain Agent link click did not open detail: state=%v panel=%#v", app.state, app.backgroundTasks)
@@ -317,11 +317,11 @@ func TestP271PillPressOwnsOverlayBeforeSelection(t *testing.T) {
 	if projection == nil || !projection.pill.visible || projection.rows[projection.pill.row].kind != chatViewportRowPill {
 		t.Fatalf("published pill projection = %#v", projection)
 	}
-	_, _ = app.Update(tea.MouseMsg{
+	_, _ = app.Update(tuiMouseMsg{
 		X:      projection.pill.start,
 		Y:      app.layout.chatRect.Y + projection.pill.row,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseLeft,
+		Action: mouseActionPress,
 	})
 	if !app.chat.Following() || app.selection.anchor != nil || app.selection.IsDragging() {
 		t.Fatalf("pill press leaked into selection: following=%v selection=%#v", app.chat.Following(), app.selection)

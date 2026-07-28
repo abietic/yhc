@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/bubbles/key"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/tools"
 )
@@ -95,7 +95,7 @@ func (d *QuestionDialog) allAnswered() bool {
 }
 
 // HandleKey processes key events.
-func (d *QuestionDialog) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (d *QuestionDialog) HandleKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if len(d.questions) == 0 {
 		d.respond(PermissionDeny)
 		return true, nil
@@ -156,7 +156,7 @@ func (d *QuestionDialog) updateView() {
 	}
 }
 
-func (d *QuestionDialog) handleQuestionKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (d *QuestionDialog) handleQuestionKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	q := d.questions[d.currentIdx]
 	numOptions := len(q.Options) + 2 // options + "Type something" + "Chat about this"
 
@@ -198,7 +198,7 @@ func (d *QuestionDialog) handleQuestionKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	return false, nil
 }
 
-func (d *QuestionDialog) handleOtherInput(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (d *QuestionDialog) handleOtherInput(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	switch {
 	case key.Matches(msg, key.NewBinding(key.WithKeys("enter"))):
 		if d.otherText != "" {
@@ -223,16 +223,14 @@ func (d *QuestionDialog) handleOtherInput(msg tea.KeyMsg) (bool, tea.Cmd) {
 			}
 		}
 	default:
-		if msg.Type == tea.KeyRunes {
-			d.otherText += msg.String()
-		} else if msg.String() == " " {
-			d.otherText += " "
+		if msg.Text != "" {
+			d.otherText += msg.Text
 		}
 	}
 	return false, nil
 }
 
-func (d *QuestionDialog) handleSubmitKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (d *QuestionDialog) handleSubmitKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	switch {
 	case key.Matches(msg, key.NewBinding(key.WithKeys("up", "k"))):
 		if d.submitIdx > 0 {

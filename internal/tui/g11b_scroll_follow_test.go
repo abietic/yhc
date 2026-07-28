@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/cloudwego/eino/schema"
 
@@ -194,8 +194,8 @@ func TestG11BPositiveScrollAndPillClickRestoreFollow(t *testing.T) {
 	if !app.pillClickHits(x, app.layout.chatHeight-1) {
 		t.Fatal("semantic pill model did not produce a clickable hitbox")
 	}
-	updateAppSilent(app, tea.MouseMsg{
-		X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
+	updateAppSilent(app, tuiMouseMsg{
+		X: x, Y: y, Button: tea.MouseLeft, Action: mouseActionPress,
 	})
 	if !app.chat.Following() {
 		t.Fatal("pill click did not restore follow")
@@ -210,21 +210,21 @@ func TestG11BLinePageWheelTopItemAndSearchDepartures(t *testing.T) {
 		{
 			name: "line",
 			depart: func(app *App) {
-				app.handleKeyAction(keybindings.ActionScrollLineUp, tea.KeyMsg{})
+				app.handleKeyAction(keybindings.ActionScrollLineUp, tea.KeyPressMsg{})
 			},
 		},
 		{
 			name: "page",
 			depart: func(app *App) {
-				app.handleKeyAction(keybindings.ActionScrollPageUp, tea.KeyMsg{})
+				app.handleKeyAction(keybindings.ActionScrollPageUp, tea.KeyPressMsg{})
 			},
 		},
 		{
 			name: "wheel",
 			depart: func(app *App) {
-				updateAppSilent(app, tea.MouseMsg{
+				updateAppSilent(app, tuiMouseMsg{
 					X: 1, Y: app.layout.chatRect.Y + 1,
-					Button: tea.MouseButtonWheelUp,
+					Button: tea.MouseWheelUp,
 				})
 			},
 		},
@@ -264,7 +264,7 @@ func TestG11BLinePageWheelTopItemAndSearchDepartures(t *testing.T) {
 	}
 	search.chat.Render(search.layout.chatRect.Width, search.layout.chatHeight)
 	search.openSearch()
-	search.handleSearchKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("needle")})
+	search.handleSearchKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("needle"))})
 	if search.search.MatchCount() != 1 || search.chat.Following() {
 		t.Fatalf("search departure = matches:%d state:%#v", search.search.MatchCount(), search.chat.followState)
 	}
@@ -353,7 +353,7 @@ func TestG11BDurableRestoreUsesCountFreeJumpAction(t *testing.T) {
 }
 
 func TestG11BModalExpandAndSidebarPreemptPillClick(t *testing.T) {
-	newAwayApp := func() (*App, tea.MouseMsg) {
+	newAwayApp := func() (*App, tuiMouseMsg) {
 		app := newTestApp(80, 24)
 		app.chat.SetSize(app.layout.chatRect.Width, app.layout.chatHeight)
 		for i := 0; i < 20; i++ {
@@ -361,11 +361,11 @@ func TestG11BModalExpandAndSidebarPreemptPillClick(t *testing.T) {
 		}
 		app.chat.Render(app.layout.chatRect.Width, app.layout.chatHeight)
 		app.chat.ScrollToTop()
-		return app, tea.MouseMsg{
+		return app, tuiMouseMsg{
 			X:      app.layout.chatRect.Width / 2,
 			Y:      app.layout.chatRect.Y + app.layout.chatHeight - 1,
-			Button: tea.MouseButtonLeft,
-			Action: tea.MouseActionPress,
+			Button: tea.MouseLeft,
+			Action: mouseActionPress,
 		}
 	}
 

@@ -8,13 +8,11 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/bubbles/cursor"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
-	"github.com/muesli/termenv"
 
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/internal/tui/keybindings"
@@ -30,45 +28,41 @@ func TestP202FeedbackEditorSupportsComposerEditingContract(t *testing.T) {
 	enterP202Feedback(t, dialog)
 
 	typeP202Feedback(dialog, "alpha 世界 e\u0301 👩‍💻")
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyCtrlJ})
+	dialog.HandleKey(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
 	typeP202Feedback(dialog, "second word")
 	if got, want := dialog.Feedback(),
 		"alpha 世界 e\u0301 👩‍💻\nsecond word"; got != want {
 		t.Fatalf("multiline feedback = %q, want %q", got, want)
 	}
 
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyHome})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyHome})
 	typeP202Feedback(dialog, ">")
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnd})
-	dialog.HandleKey(tea.KeyMsg{
-		Type:  tea.KeyRunes,
-		Runes: []rune{'b'},
-		Alt:   true,
-	})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnd})
+	dialog.HandleKey(tea.KeyPressMsg{Code: 'b', Mod: tea.ModAlt})
 	typeP202Feedback(dialog, "X")
 	if !strings.HasSuffix(dialog.Feedback(), "\n>second Xword") {
 		t.Fatalf("word movement feedback = %q", dialog.Feedback())
 	}
 
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyCtrlZ})
+	dialog.HandleKey(tea.KeyPressMsg{Code: 'z', Mod: tea.ModCtrl})
 	if !strings.HasSuffix(dialog.Feedback(), "\n>second word") {
 		t.Fatalf("undo feedback = %q", dialog.Feedback())
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyHome})
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyDelete})
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnd})
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyHome})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDelete})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnd})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if !strings.HasSuffix(dialog.Feedback(), "\nsecond wor") {
 		t.Fatalf("delete/backspace feedback = %q", dialog.Feedback())
 	}
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyCtrlZ})
+	dialog.HandleKey(tea.KeyPressMsg{Code: 'z', Mod: tea.ModCtrl})
 	if !strings.HasSuffix(dialog.Feedback(), "\nsecond word") {
 		t.Fatalf("delete undo feedback = %q", dialog.Feedback())
 	}
 
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyLeft})
 	cursorOffset := dialog.feedbackCursorOffset()
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if dialog.focus != planFocusActions ||
 		dialog.Feedback() == "" ||
 		dialog.feedbackCursorOffset() != cursorOffset {
@@ -89,7 +83,7 @@ func TestP202FeedbackEditorSupportsComposerEditingContract(t *testing.T) {
 		)
 	}
 
-	done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	done, _ := dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !done || dialog.IsVisible() {
 		t.Fatalf("submit done=%v visible=%v", done, dialog.IsVisible())
 	}
@@ -123,13 +117,9 @@ func TestP202FeedbackUsesConfiguredSubmitNewlineAndUndoKeys(t *testing.T) {
 	enterP202Feedback(t, dialog)
 
 	typeP202Feedback(dialog, "first")
-	dialog.HandleKey(tea.KeyMsg{
-		Type:  tea.KeyRunes,
-		Runes: []rune{'n'},
-		Alt:   true,
-	})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'n'}), Mod: tea.ModAlt})
 	typeP202Feedback(dialog, "second")
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyCtrlU})
+	dialog.HandleKey(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
 	if got := dialog.Feedback(); got != "first\n" {
 		t.Fatalf("configured undo feedback = %q", got)
 	}
@@ -150,11 +140,7 @@ func TestP202FeedbackUsesConfiguredSubmitNewlineAndUndoKeys(t *testing.T) {
 		t.Fatalf("stale default submit hint rendered:\n%s", rendered)
 	}
 
-	done, _ := dialog.HandleKey(tea.KeyMsg{
-		Type:  tea.KeyRunes,
-		Runes: []rune{'s'},
-		Alt:   true,
-	})
+	done, _ := dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'s'}), Mod: tea.ModAlt})
 	if !done || dialog.Feedback() != "first\nsecond" {
 		t.Fatalf("configured submit done=%v feedback=%q", done, dialog.Feedback())
 	}
@@ -178,22 +164,22 @@ func TestP202PointerFocusChangeClearsPendingFeedbackChord(t *testing.T) {
 	enterP202Feedback(t, dialog)
 	dialog.Overlay("", 80, 24)
 
-	done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyCtrlX})
+	done, _ := dialog.HandleKey(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
 	if done {
 		t.Fatal("pending chord unexpectedly settled feedback")
 	}
 	action := dialog.geometry.actions[0]
-	dialog.HandleMouse(tea.MouseMsg{
+	dialog.HandleMouse(tuiMouseMsg{
 		X:      action.X,
 		Y:      action.Y,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseLeft,
+		Action: mouseActionPress,
 	})
 	if dialog.focus != planFocusActions {
 		t.Fatalf("pointer focus = %s, want Actions", dialog.focus)
 	}
 	if got := resolver.ResolveEvent(
-		tea.KeyMsg{Type: tea.KeyCtrlS},
+		tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl},
 		keybindings.ContextChat,
 	); got.Kind != keybindings.ResolutionNone {
 		t.Fatalf("post-pointer chord resolution = %#v", got)
@@ -209,7 +195,7 @@ func TestP202EmptyFeedbackReturnsToActionsWithoutSettling(t *testing.T) {
 	enterP202Feedback(t, dialog)
 	typeP202Feedback(dialog, " \n")
 
-	done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	done, _ := dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if done || dialog.focus != planFocusActions || !dialog.IsVisible() {
 		t.Fatalf(
 			"empty submit = done:%v focus:%s visible:%v",
@@ -236,7 +222,7 @@ func TestP20R2NoColorFeedbackCaretIsRenderOnly(t *testing.T) {
 	dialog.feedbackNoColor = true
 	enterP202Feedback(t, dialog)
 	typeP202Feedback(dialog, "a世e\u0301👩‍💻")
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyLeft})
 	wantValue := dialog.Feedback()
 	wantCursor := dialog.feedbackCursorOffset()
 	wantUndo := len(dialog.feedbackUndo)
@@ -249,7 +235,7 @@ func TestP20R2NoColorFeedbackCaretIsRenderOnly(t *testing.T) {
 		t.Fatalf("render changed editor: value=%q cursor=%d undo=%d", dialog.Feedback(), dialog.feedbackCursorOffset(), len(dialog.feedbackUndo))
 	}
 
-	dialog.feedbackEditor.Cursor.Blink = true
+	dialog.feedbackEditor.SetVirtualCursor(false)
 	hidden := xansi.Strip(dialog.Overlay("", 48, 24))
 	if strings.Contains(hidden, "▏") {
 		t.Fatalf("blink-hidden no-color caret remained visible: %q", hidden)
@@ -262,25 +248,19 @@ func TestP20R2NoColorFeedbackCaretIsRenderOnly(t *testing.T) {
 func TestP20R2FeedbackCursorFinalCellsAcrossProfilesAndPositions(
 	t *testing.T,
 ) {
-	previous := lipgloss.ColorProfile()
-	t.Cleanup(func() { lipgloss.SetColorProfile(previous) })
-
 	profiles := []struct {
-		name    string
-		theme   ThemeName
-		profile termenv.Profile
+		name  string
+		theme ThemeName
 	}{
-		{name: "polar-night", theme: ThemePolarNight, profile: termenv.TrueColor},
-		{name: "daybreak", theme: ThemeDaybreak, profile: termenv.TrueColor},
-		{name: "snowy", theme: ThemeSnowy, profile: termenv.TrueColor},
-		{name: "aubergine", theme: ThemeAubergine, profile: termenv.TrueColor},
-		{name: "ansi-256", theme: ThemeDarkAnsi, profile: termenv.ANSI256},
-		{name: "ansi-16", theme: ThemeDarkAnsi, profile: termenv.ANSI},
+		{name: "polar-night", theme: ThemePolarNight},
+		{name: "daybreak", theme: ThemeDaybreak},
+		{name: "snowy", theme: ThemeSnowy},
+		{name: "aubergine", theme: ThemeAubergine},
+		{name: "ansi-16", theme: ThemeDarkAnsi},
 	}
 
 	var golden strings.Builder
 	for _, profile := range profiles {
-		lipgloss.SetColorProfile(profile.profile)
 		palette := getPalette(profile.theme)
 		wantBackground := p20R2RenderedBackground(t, palette.brand)
 		wantForeground := p20R2RenderedBackground(t, palette.element)
@@ -345,7 +325,6 @@ func TestP20R2FeedbackCursorFinalCellsAcrossProfilesAndPositions(
 		}
 	}
 
-	lipgloss.SetColorProfile(termenv.Ascii)
 	if width := xansi.StringWidth(planFeedbackNoColorCaret); width != 1 {
 		t.Fatalf("no-color caret width=%d, want 1", width)
 	}
@@ -413,10 +392,6 @@ func TestP20R2FeedbackCursorFinalCellsAcrossProfilesAndPositions(
 }
 
 func TestP20R2FeedbackCursorFocusBlinkAndReducedMotion(t *testing.T) {
-	previous := lipgloss.ColorProfile()
-	t.Cleanup(func() { lipgloss.SetColorProfile(previous) })
-	lipgloss.SetColorProfile(termenv.TrueColor)
-
 	dialog, _ := p202PlanDialog(
 		t,
 		keybindings.NewResolver(),
@@ -432,7 +407,7 @@ func TestP20R2FeedbackCursorFocusBlinkAndReducedMotion(t *testing.T) {
 		getPalette(ThemePolarNight).brand,
 	)
 
-	dialog.feedbackEditor.Cursor.Blink = false
+	p20R2SetStaticCursor(dialog)
 	visible := dialog.Overlay("", 80, 24)
 	visibleCells := p20R2CellsWithBackground(
 		t,
@@ -445,7 +420,7 @@ func TestP20R2FeedbackCursorFocusBlinkAndReducedMotion(t *testing.T) {
 		t.Fatalf("blink-visible cursor cells=%d, want 1", len(visibleCells))
 	}
 
-	dialog.feedbackEditor.Cursor.Blink = true
+	dialog.feedbackEditor.SetVirtualCursor(false)
 	hidden := dialog.Overlay("", 80, 24)
 	if cells := p20R2CellsWithBackground(
 		t,
@@ -457,7 +432,7 @@ func TestP20R2FeedbackCursorFocusBlinkAndReducedMotion(t *testing.T) {
 		t.Fatalf("blink-hidden cursor cells=%d, want 0", len(cells))
 	}
 
-	dialog.feedbackEditor.Cursor.Blink = false
+	p20R2SetStaticCursor(dialog)
 	restored := dialog.Overlay("", 80, 24)
 	restoredCells := p20R2CellsWithBackground(
 		t,
@@ -489,7 +464,6 @@ func TestP20R2FeedbackCursorFocusBlinkAndReducedMotion(t *testing.T) {
 	}
 	dialog.feedbackEditor.Focus()
 
-	lipgloss.SetColorProfile(termenv.Ascii)
 	reduced, _ := p202PlanDialog(
 		t,
 		keybindings.NewResolver(),
@@ -500,7 +474,7 @@ func TestP20R2FeedbackCursorFocusBlinkAndReducedMotion(t *testing.T) {
 	reduced.feedbackNoColor = true
 	enterP202Feedback(t, reduced)
 	p20R2SetCursorPosition(reduced, p20R2CursorPositions[1])
-	if reduced.feedbackEditor.Cursor.Mode() != cursor.CursorStatic {
+	if reduced.feedbackEditor.Styles().Cursor.Blink {
 		t.Fatal("reduced-motion cursor is not static")
 	}
 	reducedFrame := xansi.Strip(reduced.Overlay("", 80, 24))
@@ -524,10 +498,6 @@ func TestP20R2FeedbackCursorFocusBlinkAndReducedMotion(t *testing.T) {
 func TestP20R2FeedbackCursorGeometryAndUnicodeStateAcrossResizeTheme(
 	t *testing.T,
 ) {
-	previous := lipgloss.ColorProfile()
-	t.Cleanup(func() { lipgloss.SetColorProfile(previous) })
-	lipgloss.SetColorProfile(termenv.TrueColor)
-
 	dialog, _ := p202PlanDialog(
 		t,
 		keybindings.NewResolver(),
@@ -612,7 +582,6 @@ func TestP20R2FeedbackCursorGeometryAndUnicodeStateAcrossResizeTheme(
 		)
 	}
 
-	lipgloss.SetColorProfile(termenv.Ascii)
 	dialog.feedbackNoColor = true
 	for _, viewport := range viewports {
 		rendered := xansi.Strip(
@@ -661,7 +630,7 @@ func TestP202FeedbackThemeResizeAndReloadPreserveState(t *testing.T) {
 	)
 	enterP202Feedback(t, dialog)
 	typeP202Feedback(dialog, "保留 e\u0301 👩‍💻\nrollback detail")
-	dialog.HandleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyLeft})
 	dialog.Overlay("", 80, 24)
 	dialog.viewport.offset = min(2, dialog.viewport.maxOffset())
 
@@ -709,12 +678,8 @@ func TestP202FeedbackThemeResizeAndReloadPreserveState(t *testing.T) {
 func TestP202FeedbackPresentationAcrossThemesAndAccessibilityModes(
 	t *testing.T,
 ) {
-	previous := lipgloss.ColorProfile()
-	t.Cleanup(func() { lipgloss.SetColorProfile(previous) })
-
 	for _, theme := range supportedThemeNames {
 		t.Run(string(theme), func(t *testing.T) {
-			lipgloss.SetColorProfile(termenv.TrueColor)
 			dialog, _ := p202PlanDialog(
 				t,
 				keybindings.NewResolver(),
@@ -725,7 +690,7 @@ func TestP202FeedbackPresentationAcrossThemesAndAccessibilityModes(
 			dialog.SetStyles(StylesForTheme(theme))
 			enterP202Feedback(t, dialog)
 			typeP202Feedback(dialog, "宽度 e\u0301 👩‍💻")
-			if dialog.feedbackEditor.Cursor.Mode() != cursor.CursorStatic {
+			if dialog.feedbackEditor.Styles().Cursor.Blink {
 				t.Fatal("reduced motion feedback cursor is not static")
 			}
 			for _, viewport := range []struct {
@@ -773,7 +738,6 @@ func TestP202FeedbackPresentationAcrossThemesAndAccessibilityModes(
 		})
 	}
 
-	lipgloss.SetColorProfile(termenv.Ascii)
 	dialog, _ := p202PlanDialog(
 		t,
 		keybindings.NewResolver(),
@@ -796,7 +760,7 @@ func TestP202FeedbackPresentationAcrossThemesAndAccessibilityModes(
 	app.updateLayout()
 	app.planDialog = dialog
 	app.pushDialog(StatePlanApproval)
-	frame := app.View()
+	frame := app.renderView()
 	if strings.Contains(frame, "\x1b[") ||
 		!strings.Contains(frame, "no color feedback") {
 		t.Fatalf("no-color final frame = %q", frame)
@@ -807,17 +771,14 @@ func enterP202Feedback(t *testing.T, dialog *PlanDialog) {
 	t.Helper()
 	dialog.focus = planFocusActions
 	dialog.selectedIdx = len(dialog.options) - 1
-	done, _ := dialog.HandleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	done, _ := dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if done || dialog.focus != planFocusFeedback {
 		t.Fatalf("enter Feedback done=%v focus=%s", done, dialog.focus)
 	}
 }
 
 func typeP202Feedback(dialog *PlanDialog, value string) {
-	dialog.HandleKey(tea.KeyMsg{
-		Type:  tea.KeyRunes,
-		Runes: []rune(value),
-	})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune(value))})
 }
 
 func p202PlanDialog(
@@ -898,12 +859,19 @@ func p20R2SetCursorPosition(
 	dialog.feedbackEditor.SetValue(position.value)
 	setTextareaRuneCursor(&dialog.feedbackEditor, position.runeOffset)
 	dialog.feedbackEditor.Focus()
-	dialog.feedbackEditor.Cursor.Blink = false
+	p20R2SetStaticCursor(dialog)
+}
+
+func p20R2SetStaticCursor(dialog *PlanDialog) {
+	styles := dialog.feedbackEditor.Styles()
+	styles.Cursor.Blink = false
+	dialog.feedbackEditor.SetStyles(styles)
+	dialog.feedbackEditor.SetVirtualCursor(true)
 }
 
 func p20R2RenderedBackground(
 	t *testing.T,
-	terminalColor lipgloss.TerminalColor,
+	terminalColor tuiColor,
 ) color.Color {
 	t.Helper()
 	rendered := lipgloss.NewStyle().

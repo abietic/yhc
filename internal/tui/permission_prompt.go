@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/key"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // RiskLevel represents the assessed risk of a tool operation.
@@ -135,7 +135,7 @@ func (p *PermissionPrompt) ShowWithTimeout(toolName, toolInput, sessionScope str
 
 // HandleKey processes key events for the permission prompt.
 // Returns (done, cmd) where done means the prompt should close.
-func (p *PermissionPrompt) HandleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+func (p *PermissionPrompt) HandleKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if !p.visible {
 		return false, nil
 	}

@@ -88,7 +88,7 @@ func renderProductAgentGolden(t *testing.T) string {
 		return "  default · thread:@alpha scout", "test-model"
 	}
 	app.updateLayout()
-	return app.View()
+	return app.renderView()
 }
 
 func renderProductPermissionGolden() string {
@@ -96,20 +96,20 @@ func renderProductPermissionGolden() string {
 	app.chat.AppendUser("Run the complete verification gates.")
 	app.dialog.Show("Bash", `{"command":"make fmt && make lint && make test"}`, "project tests", make(chan PermissionResponse, 1))
 	app.pushDialog(StatePermission)
-	return app.View()
+	return app.renderView()
 }
 
 func renderProductComposerGolden() string {
 	app := productGoldenApp(80, 24, nil)
 	app.chat.AppendSystem("Ready for the next change.")
 	pasted := strings.Repeat("fixture line\n", attachments.PasteThreshold/len("fixture line\n")+2)
-	app.handleEditorKey(pasteKey(pasted))
+	handlePaste(app, pasted)
 	app.textarea.InsertString(" verify after paste")
 	app.queuedInputPreview = []threadQueuedInput{{
 		ID: "queued-1", Content: "Run focused tests after the current turn",
 	}}
 	app.updateLayout()
-	return app.View()
+	return app.renderView()
 }
 
 func renderProductResponsiveGolden(t *testing.T) string {
@@ -142,7 +142,7 @@ func renderProductResponsiveGolden(t *testing.T) string {
 		output.WriteString("-- ")
 		output.WriteString(productViewportLabel(viewport.width, viewport.height, app.layout.mode))
 		output.WriteString(" --\n")
-		output.WriteString(app.View())
+		output.WriteString(app.renderView())
 		output.WriteString("\n")
 	}
 	return output.String()
@@ -196,7 +196,7 @@ func renderProductSurfaceMatrix(build func(int, int) *App) string {
 		output.WriteString(" height=")
 		output.WriteString(productInt(height))
 		output.WriteString(" --\n")
-		output.WriteString(app.View())
+		output.WriteString(app.renderView())
 		output.WriteString("\n")
 	}
 	return output.String()

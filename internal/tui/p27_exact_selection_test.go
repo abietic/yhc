@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -369,9 +369,9 @@ func TestP272ContentIdentityClearsBeforeConsumerAndReleaseFallthrough(t *testing
 	item.version++
 	chat.invalidateContent()
 	chat.Render(30, 2)
-	consumed := selection.HandleMouseForChat(tea.MouseMsg{
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionRelease,
+	consumed := selection.HandleMouseForChat(tuiMouseMsg{
+		Button: tea.MouseLeft,
+		Action: mouseActionRelease,
 	}, 5, row, chat)
 	if !consumed {
 		t.Fatal("stale release must be consumed")
@@ -497,9 +497,9 @@ func TestP272EdgeScrollStopsOnReleaseStateAndNoMovement(t *testing.T) {
 		*releasePoint,
 		nil,
 	)
-	_, _ = app.Update(tea.MouseMsg{
+	_, _ = app.Update(tuiMouseMsg{
 		X: 3, Y: app.layout.chatRect.Y + releaseRow,
-		Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease,
+		Button: tea.MouseLeft, Action: mouseActionRelease,
 	})
 	if app.selectionEdgeScroll.active {
 		t.Fatal("release did not stop edge scroll")
@@ -555,13 +555,13 @@ func TestP272AppMouseMotionCreatesSemanticSelection(t *testing.T) {
 	_ = app.View()
 	projection := app.chat.currentViewportProjection()
 	row := projection.contentRect.Y
-	_, _ = app.Update(tea.MouseMsg{
+	_, _ = app.Update(tuiMouseMsg{
 		X: 4, Y: app.layout.chatRect.Y + row,
-		Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
+		Button: tea.MouseLeft, Action: mouseActionPress,
 	})
-	_, _ = app.Update(tea.MouseMsg{
+	_, _ = app.Update(tuiMouseMsg{
 		X: 15, Y: app.layout.chatRect.Y + row,
-		Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion,
+		Button: tea.MouseLeft, Action: mouseActionMotion,
 	})
 	if !app.selection.HasSelection() || !app.selection.IsDragging() {
 		t.Fatalf("semantic mouse drag state = %#v", app.selection)
