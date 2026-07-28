@@ -22,9 +22,11 @@ type renderCacheEntry struct {
 	version     uint64
 	width       int
 	lines       []string // pre-split for O(1) line access
-	height      int      // len(lines)
-	frozen      bool     // Finished() items never change again
-	themeGen    uint64   // active ChatView style generation
+	selection   []selectionRowMetadata
+	cacheKey    string
+	height      int    // len(lines)
+	frozen      bool   // Finished() items never change again
+	themeGen    uint64 // active ChatView style generation
 	geometryGen uint64
 	environment renderEnvironmentIdentity
 }
@@ -257,8 +259,18 @@ func (c *ChatView) viewportPosToItemPoint(col, row int) *selItemPoint {
 	if descriptor.kind != chatViewportRowTranscript {
 		return nil
 	}
-	lineCells := selectionLineCells(c.environment.profile, c.GetItemLine(descriptor.itemIdx, descriptor.lineInItem))
-	return &selItemPoint{itemIdx: descriptor.itemIdx, lineInItem: descriptor.lineInItem, col: min(max(col, 0), lineCells)}
+	metadata, _, ok := c.selectionMetadata(
+		descriptor.itemIdx,
+		descriptor.lineInItem,
+	)
+	if !ok || !selectionCellSelectable(metadata, col) {
+		return nil
+	}
+	return &selItemPoint{
+		itemIdx:    descriptor.itemIdx,
+		lineInItem: descriptor.lineInItem,
+		col:        selectionClampCell(metadata, col),
+	}
 }
 
 // ItemPointToViewportRow converts an item-based coordinate to a viewport-relative
@@ -320,13 +332,152 @@ func (c *ChatView) nearestSelectableViewportPoint(col, row int) *selItemPoint {
 	for distance := 0; distance < len(p.rows); distance++ {
 		for _, candidate := range []int{row - distance, row + distance} {
 			if candidate >= 0 && candidate < len(p.rows) {
-				if point := c.viewportPosToItemPoint(col, candidate); point != nil {
+				descriptor := p.rows[candidate]
+				if descriptor.kind != chatViewportRowTranscript {
+					continue
+				}
+				if point := c.nearestSelectionPointInRow(
+					descriptor.itemIdx,
+					descriptor.lineInItem,
+					col,
+				); point != nil {
 					return point
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func (c *ChatView) selectionMetadata(
+	itemIdx, lineInItem int,
+) (selectionRowMetadata, *renderCacheEntry, bool) {
+	if itemIdx < 0 || itemIdx >= len(c.items) {
+		return selectionRowMetadata{}, nil, false
+	}
+	entry := c.renderItem(c.items[itemIdx], c.renderWidth())
+	if lineInItem < 0 || lineInItem >= len(entry.selection) {
+		return selectionRowMetadata{}, entry, false
+	}
+	row := entry.selection[lineInItem]
+	return row, entry, row.selectable
+}
+
+func (c *ChatView) nearestSelectionPointInRow(
+	itemIdx, lineInItem, col int,
+) *selItemPoint {
+	row, _, ok := c.selectionMetadata(itemIdx, lineInItem)
+	if !ok {
+		return nil
+	}
+	start, end, ok := selectionRowCellBounds(row)
+	if !ok {
+		return nil
+	}
+	col = min(max(col, start), end)
+	return &selItemPoint{
+		itemIdx: itemIdx, lineInItem: lineInItem, col: col,
+	}
+}
+
+func selectionCellSelectable(row selectionRowMetadata, cell int) bool {
+	if !row.selectable {
+		return false
+	}
+	for _, span := range row.spans {
+		if cell >= span.startCell && cell < span.endCell {
+			return true
+		}
+	}
+	return false
+}
+
+func selectionClampCell(row selectionRowMetadata, cell int) int {
+	for _, span := range row.spans {
+		if cell >= span.startCell && cell < span.endCell {
+			return min(max(cell, span.startCell), span.endCell)
+		}
+	}
+	return cell
+}
+
+func (c *ChatView) selectionIdentityFor(
+	anchor selItemPoint,
+	focus *selItemPoint,
+) (*selectionContentIdentity, bool) {
+	projection := c.currentViewportProjection()
+	if projection == nil {
+		return nil, false
+	}
+	_, anchorEntry, ok := c.selectionMetadata(
+		anchor.itemIdx,
+		anchor.lineInItem,
+	)
+	if !ok {
+		return nil, false
+	}
+	identity := &selectionContentIdentity{
+		contentGen:  projection.contentGen,
+		environment: projection.environment,
+		renderWidth: c.renderWidth(),
+		anchor: selectionEndpointIdentity{
+			cacheKey: anchorEntry.cacheKey,
+			version:  anchorEntry.version,
+		},
+	}
+	if focus == nil {
+		return identity, true
+	}
+	_, focusEntry, ok := c.selectionMetadata(
+		focus.itemIdx,
+		focus.lineInItem,
+	)
+	if !ok {
+		return nil, false
+	}
+	identity.focus = selectionEndpointIdentity{
+		cacheKey: focusEntry.cacheKey,
+		version:  focusEntry.version,
+	}
+	identity.hasFocus = true
+	return identity, true
+}
+
+func (c *ChatView) selectionIdentityCompatible(
+	identity *selectionContentIdentity,
+	anchor *selItemPoint,
+	focus *selItemPoint,
+) bool {
+	if identity == nil || anchor == nil {
+		return false
+	}
+	projection := c.currentViewportProjection()
+	if projection == nil ||
+		projection.contentGen != identity.contentGen ||
+		projection.environment != identity.environment ||
+		c.renderWidth() != identity.renderWidth {
+		return false
+	}
+	current, ok := c.selectionIdentityFor(*anchor, focus)
+	if !ok ||
+		current.contentGen != identity.contentGen ||
+		current.environment != identity.environment ||
+		current.renderWidth != identity.renderWidth ||
+		current.anchor != identity.anchor ||
+		current.hasFocus != identity.hasFocus {
+		return false
+	}
+	return !current.hasFocus || current.focus == identity.focus
+}
+
+func (c *ChatView) selectionHighlightRanges(
+	itemIdx, lineInItem, startCell, endCell int,
+) [][2]int {
+	row, _, ok := c.selectionMetadata(itemIdx, lineInItem)
+	if !ok {
+		return nil
+	}
+	return selectionRowRanges(row, startCell, endCell)
 }
 
 // GetItemLine returns a specific rendered line from an item.
@@ -356,11 +507,24 @@ func (c *ChatView) RenderItemRange(startItem, startLine, startCol, endItem, endL
 	if endItem >= len(c.items) {
 		endItem = len(c.items) - 1
 	}
+	if startItem > endItem {
+		return ""
+	}
+	if _, _, ok := c.selectionMetadata(startItem, startLine); !ok {
+		return ""
+	}
+	if _, _, ok := c.selectionMetadata(endItem, endLine); !ok {
+		return ""
+	}
 	rw := c.renderWidth()
-	var result strings.Builder
+	var (
+		result      strings.Builder
+		emitted     bool
+		lastItem    = -1
+		pendingHard bool
+	)
 	for idx := startItem; idx <= endItem; idx++ {
 		entry := c.renderItem(c.items[idx], rw)
-		nsp := c.items[idx].NoSelectPrefix()
 		fromLine := 0
 		if idx == startItem {
 			fromLine = startLine
@@ -376,36 +540,41 @@ func (c *ChatView) RenderItemRange(startItem, startLine, startCol, endItem, endL
 			toLine = entry.height - 1
 		}
 		for li := fromLine; li <= toLine; li++ {
-			cs := nsp
-			ce := selectionLineCells(c.environment.profile, entry.lines[li])
+			if li < 0 || li >= len(entry.selection) {
+				continue
+			}
+			row := entry.selection[li]
+			cs, ce, selectable := selectionRowCellBounds(row)
+			if !selectable {
+				if row.boundary == selectionBoundaryHard {
+					pendingHard = true
+				}
+				continue
+			}
 			if idx == startItem && li == startLine {
 				cs = startCol
-				if cs < nsp {
-					cs = nsp
-				}
 			}
 			if idx == endItem && li == endLine {
 				ce = endCol
 			}
-			if cs < 0 {
-				cs = 0
-			}
-			lineCells := selectionLineCells(c.environment.profile, entry.lines[li])
-			if ce > lineCells {
-				ce = lineCells
-			}
-			if cs > ce {
-				cs = ce
-			}
-			if result.Len() > 0 {
-				result.WriteByte('\n')
-			}
-			result.WriteString(selectionSliceCells(
+			text := selectionRowText(
 				c.environment.profile,
-				entry.lines[li],
+				row,
 				cs,
 				ce,
-			))
+			)
+			if text != "" {
+				if emitted && (idx != lastItem || pendingHard) {
+					result.WriteByte('\n')
+				}
+				result.WriteString(text)
+				emitted = true
+				lastItem = idx
+				pendingHard = false
+			}
+			if row.boundary == selectionBoundaryHard {
+				pendingHard = true
+			}
 		}
 	}
 	return result.String()
@@ -976,16 +1145,21 @@ func (c *ChatView) LatestAgentTraceTarget() (string, bool) {
 // AgentTraceTargetAtViewportRow resolves clicks on the final underlined link
 // line without making the whole tool output consume selection clicks.
 func (c *ChatView) AgentTraceTargetAtViewportRow(row int) (string, bool) {
-	point := c.viewportPosToItemPoint(0, row)
-	if point == nil || point.itemIdx < 0 || point.itemIdx >= len(c.items) {
+	projection := c.currentViewportProjection()
+	if projection == nil || row < 0 || row >= len(projection.rows) {
 		return "", false
 	}
-	tool, ok := c.items[point.itemIdx].(*ToolMessage)
+	descriptor := projection.rows[row]
+	if descriptor.kind != chatViewportRowTranscript ||
+		descriptor.itemIdx < 0 || descriptor.itemIdx >= len(c.items) {
+		return "", false
+	}
+	tool, ok := c.items[descriptor.itemIdx].(*ToolMessage)
 	if !ok || tool.agentTrace == nil || tool.agentTrace.AgentID == "" {
 		return "", false
 	}
 	entry := c.renderItem(tool, c.renderWidth())
-	if point.lineInItem != entry.height-1 {
+	if descriptor.lineInItem != entry.height-1 {
 		return "", false
 	}
 	return tool.agentTrace.AgentID, true
@@ -1393,22 +1567,54 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 	if animated, ok := historyCapabilitySource(item).(HistoryAnimatableItem); ok {
 		animated.PrepareHistoryAnimation(uint64(c.spinnerCount))
 	}
-	// Use RenderLines for AssistantMessage to avoid Join→Split roundtrip
-	var lines []string
-	if am, isAssistant := item.(*AssistantMessage); isAssistant {
+	ctx := HistoryRenderContext{
+		Width:       width,
+		Environment: c.environment,
+		Mode:        HistoryRenderRich,
+	}
+	var (
+		lines         []string
+		selectionRows []selectionRowMetadata
+	)
+	if selectable, ok := historyCapabilitySource(item).(historySelectionRenderItem); ok {
+		result := selectable.renderSelection(ctx)
+		annotatedLines := strings.Split(result.rendered, "\n")
+		for index, line := range annotatedLines {
+			if result.annotated {
+				annotatedLines[index] = selectionTruncateAnnotatedLine(
+					c.environment.profile,
+					line,
+					width,
+				)
+			} else {
+				annotatedLines[index] = c.environment.profile.truncate(
+					line,
+					width,
+				)
+			}
+		}
+		if result.annotated {
+			lines, selectionRows, _ = parseSelectionAnnotations(
+				c.environment.profile,
+				strings.Join(annotatedLines, "\n"),
+			)
+		} else {
+			lines = annotatedLines
+		}
+	} else if am, isAssistant := item.(*AssistantMessage); isAssistant {
+		// Legacy compatibility for out-of-tree items. Built-in selectable
+		// renderers implement historySelectionRenderItem.
 		lines = am.RenderLinesWithEnvironment(width, c.environment)
 	} else {
-		rendered := renderHistoryItem(semantic, HistoryRenderContext{
-			Width:       width,
-			Environment: c.environment,
-			Mode:        HistoryRenderRich,
-		})
-		lines = strings.Split(rendered, "\n")
+		lines = strings.Split(renderHistoryItem(semantic, ctx), "\n")
 	}
 	// Every history row shares the App-selected cell grid, including finished
 	// and streaming assistant output. This is a presentation boundary only.
 	for i, line := range lines {
 		lines[i] = c.environment.profile.truncate(line, width)
+	}
+	if len(selectionRows) != len(lines) {
+		selectionRows = make([]selectionRowMetadata, len(lines))
 	}
 
 	// Only freeze if the item is truly done rendering
@@ -1418,6 +1624,8 @@ func (c *ChatView) renderItem(item ChatItem, width int) *renderCacheEntry {
 		version:     ver,
 		width:       width,
 		lines:       lines,
+		selection:   selectionRows,
+		cacheKey:    cacheKey,
 		height:      len(lines),
 		frozen:      canFreeze,
 		themeGen:    c.themeGen,
@@ -1666,6 +1874,45 @@ func (m *UserMessage) RenderWithEnvironment(
 	return contentRenderStyleWidth(env.profile, styles.UserMessageBlock, width, inner)
 }
 
+func (m *UserMessage) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	env := ctx.Environment
+	contentWidth := ctx.Width - 4
+	if contentWidth < 10 {
+		contentWidth = 10
+	}
+	content, ok := selectionAnnotatedWrappedText(
+		env.profile,
+		m.content,
+		contentWidth,
+	)
+	if !ok {
+		return selectionAnnotatedRender{
+			rendered: m.RenderWithEnvironment(ctx.Width, env),
+		}
+	}
+	lines := strings.Split(content, "\n")
+	result := make([]string, 0, len(lines))
+	barStyle, bodyStyle := userMessagePanelRunStyles(env.styles)
+	bar := selectionPresentation(
+		barStyle.Render(userMessageBarGlyph) + bodyStyle.Render(" "),
+	)
+	for _, line := range lines {
+		result = append(result, bar+bodyStyle.Render(line))
+	}
+	return selectionAnnotatedRender{
+		rendered: contentRenderStyleWidth(
+			env.profile,
+			env.styles.UserMessageBlock,
+			ctx.Width,
+			strings.Join(result, "\n"),
+		),
+		annotated: true,
+	}
+}
+
 func (m *UserMessage) Finished() bool  { return true }
 func (m *UserMessage) Version() uint64 { return 1 }
 
@@ -1699,13 +1946,42 @@ func (m *ThinkingMessage) RenderWithEnvironment(
 	return m.renderWithEnvironment(width, env, m.expanded)
 }
 
+func (m *ThinkingMessage) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	return m.renderWithEnvironmentMode(
+		ctx.Width,
+		ctx.Environment,
+		m.expanded,
+		true,
+	)
+}
+
 func (m *ThinkingMessage) renderWithEnvironment(
 	width int,
 	env RenderEnvironment,
 	expanded bool,
 ) string {
+	return m.renderWithEnvironmentMode(
+		width,
+		env,
+		expanded,
+		false,
+	).rendered
+}
+
+func (m *ThinkingMessage) renderWithEnvironmentMode(
+	width int,
+	env RenderEnvironment,
+	expanded bool,
+	selection bool,
+) selectionAnnotatedRender {
 	env = env.normalized()
 	styles := env.styles
+	if selection && selectionAnnotationsCollide(m.content) {
+		return m.renderWithEnvironmentMode(width, env, expanded, false)
+	}
 	if m.startedAt.IsZero() {
 		m.startedAt = time.Now()
 	}
@@ -1718,30 +1994,77 @@ func (m *ThinkingMessage) renderWithEnvironment(
 	}
 	summary := fmt.Sprintf("  Thinking (%s)", formatDurationShort(elapsed))
 	if m.finished && !expanded {
-		return styles.Subtle.Render(summary)
+		if selection {
+			summary = selectionPresentation("  ") +
+				selectionSemantic(strings.TrimPrefix(summary, "  "))
+		}
+		return selectionAnnotatedRender{
+			rendered:  styles.Subtle.Render(summary),
+			annotated: selection,
+		}
 	}
 
 	header := styles.Subtle.Render("  Thinking...")
+	if selection {
+		header = selectionPresentation(styles.Subtle.Render("  ")) +
+			styles.Subtle.Render(selectionSemantic("Thinking..."))
+	}
 	contentWidth := width - 4
 	if contentWidth < 10 {
 		contentWidth = 10
 	}
-	body := wrapTextWithProfile(
-		env.profile,
-		strings.TrimSpace(m.content),
-		contentWidth,
-	)
+	source := strings.TrimSpace(m.content)
+	body := wrapTextWithProfile(env.profile, source, contentWidth)
+	if selection {
+		var ok bool
+		body, ok = selectionAnnotatedWrappedText(
+			env.profile,
+			source,
+			contentWidth,
+		)
+		if !ok {
+			return m.renderWithEnvironmentMode(width, env, expanded, false)
+		}
+	}
 	if body == "" {
-		return header
+		return selectionAnnotatedRender{
+			rendered: header, annotated: selection,
+		}
 	}
 	lines := strings.Split(body, "\n")
 	for i, line := range lines {
-		lines[i] = "    " + styles.Subtle.Render(line)
+		if selection {
+			lines[i] = selectionPresentation("    ") +
+				styles.Subtle.Render(line)
+		} else {
+			lines[i] = "    " + styles.Subtle.Render(line)
+		}
 	}
 	if m.finished {
-		lines = append(lines, "    "+styles.Subtle.Render("(expand for details)"))
+		if selection {
+			lines[len(lines)-1] += selectionMarkHardBoundary
+			lines = append(
+				lines,
+				selectionPresentation("    ")+
+					styles.Subtle.Render(
+						selectionSemantic("(expand for details)"),
+					),
+			)
+		} else {
+			lines = append(
+				lines,
+				"    "+styles.Subtle.Render("(expand for details)"),
+			)
+		}
 	}
-	return header + "\n" + strings.Join(lines, "\n")
+	separator := "\n"
+	if selection {
+		separator = selectionHardBreak()
+	}
+	return selectionAnnotatedRender{
+		rendered:  header + separator + strings.Join(lines, "\n"),
+		annotated: selection,
+	}
 }
 
 func (m *ThinkingMessage) Finished() bool  { return m.finished }
@@ -1879,6 +2202,57 @@ func (m *AssistantMessage) RenderLinesWithEnvironment(width int, env RenderEnvir
 	return result
 }
 
+func (m *AssistantMessage) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	env := ctx.Environment
+	if m.content == "" {
+		return selectionAnnotatedRender{
+			rendered: selectionPresentation("  ") +
+				env.styles.Subtle.Render(selectionSemantic("...")),
+			annotated: true,
+		}
+	}
+	contentWidth := ctx.Width - 4
+	if contentWidth > 120 {
+		contentWidth = 120
+	}
+	if contentWidth < 10 {
+		contentWidth = 10
+	}
+	rendered, annotated := m.streamingMd.renderSelectionWithEnvironment(
+		m.content,
+		contentWidth,
+		env,
+	)
+	renderedLines := strings.Split(rendered, "\n")
+	result := make([]string, 0, len(renderedLines))
+	for index, line := range renderedLines {
+		line = selectionTruncateAnnotatedLine(
+			env.profile,
+			line,
+			contentWidth,
+		)
+		if index == 0 {
+			result = append(
+				result,
+				selectionPresentation(
+					env.styles.AssistantPrefix.Render(
+						assistantIdentityGlyph,
+					)+" ",
+				)+line,
+			)
+		} else {
+			result = append(result, selectionPresentation("  ")+line)
+		}
+	}
+	return selectionAnnotatedRender{
+		rendered:  strings.Join(result, "\n"),
+		annotated: annotated,
+	}
+}
+
 func (m *AssistantMessage) Finished() bool  { return m.finished }
 func (m *AssistantMessage) Version() uint64 { return m.version }
 
@@ -1893,6 +2267,22 @@ type SystemMessage struct {
 
 func (m *SystemMessage) Render(width int, styles Styles) string {
 	return styles.SystemMessage.Render(systemIdentityGlyph + " " + m.content)
+}
+
+func (m *SystemMessage) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	if selectionAnnotationsCollide(m.content) {
+		return selectionAnnotatedRender{rendered: m.Render(ctx.Width, ctx.Styles)}
+	}
+	return selectionAnnotatedRender{
+		rendered: ctx.Styles.SystemMessage.Render(
+			selectionPresentation(systemIdentityGlyph+" ") +
+				selectionSemantic(selectionAnnotateTabs(m.content)),
+		),
+		annotated: true,
+	}
 }
 
 func (m *SystemMessage) Finished() bool  { return true }
@@ -1967,6 +2357,29 @@ func (m *CompactBoundaryMessage) Render(width int, styles Styles) string {
 func (m *CompactBoundaryMessage) Finished() bool  { return true }
 func (m *CompactBoundaryMessage) Version() uint64 { return 1 }
 
+func (m *CompactBoundaryMessage) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	rendered := m.Render(ctx.Width, ctx.Styles)
+	prefixes := []int{-1, 2, -1}
+	if m.messagesCompacted > 0 ||
+		(m.tokensBefore > 0 && m.tokensAfter > 0 &&
+			m.tokensBefore > m.tokensAfter) ||
+		m.contextPercent > 0 || m.stats != "" {
+		prefixes = []int{-1, 2, 2, -1}
+	}
+	annotated, ok := selectionAnnotateKnownRows(
+		ctx.displayCellProfile(),
+		rendered,
+		prefixes,
+	)
+	if !ok {
+		return selectionAnnotatedRender{rendered: rendered}
+	}
+	return selectionAnnotatedRender{rendered: annotated, annotated: true}
+}
+
 // formatTokensShort formats a token count compactly for display (e.g., "12k", "1.2M").
 func formatTokensShort(n int) string {
 	if n >= 1_000_000 {
@@ -1987,6 +2400,18 @@ type InterruptionMessage struct{}
 
 func (m *InterruptionMessage) Render(width int, styles Styles) string {
 	return styles.Warning.Render("⏎") + " " + styles.Subtle.Render("Request interrupted.")
+}
+
+func (m *InterruptionMessage) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	return selectionAnnotatedRender{
+		rendered: selectionPresentation(
+			ctx.Styles.Warning.Render("⏎")+" ",
+		) + ctx.Styles.Subtle.Render(selectionSemantic("Request interrupted.")),
+		annotated: true,
+	}
 }
 
 func (m *InterruptionMessage) Finished() bool  { return true }
@@ -2010,6 +2435,22 @@ func (m *CompactSummaryMessage) Render(width int, styles Styles) string {
 
 func (m *CompactSummaryMessage) Finished() bool  { return true }
 func (m *CompactSummaryMessage) Version() uint64 { return 1 }
+
+func (m *CompactSummaryMessage) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	rendered := m.Render(ctx.Width, ctx.Styles)
+	annotated, ok := selectionAnnotateKnownRows(
+		ctx.displayCellProfile(),
+		rendered,
+		[]int{2, 5, 5},
+	)
+	if !ok {
+		return selectionAnnotatedRender{rendered: rendered}
+	}
+	return selectionAnnotatedRender{rendered: annotated, annotated: true}
+}
 
 // HelpEntry is a single row in the help menu.
 type HelpEntry struct {
@@ -2052,6 +2493,37 @@ func (m *HelpMessage) Render(width int, styles Styles) string {
 
 func (m *HelpMessage) Finished() bool  { return true }
 func (m *HelpMessage) Version() uint64 { return 1 }
+
+func (m *HelpMessage) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	for _, entry := range m.entries {
+		if selectionAnnotationsCollide(entry.Name, entry.Desc) {
+			return selectionAnnotatedRender{
+				rendered: m.Render(ctx.Width, ctx.Styles),
+			}
+		}
+	}
+	rendered := m.Render(ctx.Width, ctx.Styles)
+	prefixes := make([]int, len(m.entries)+1)
+	if len(m.entries) == 0 {
+		prefixes = []int{4}
+	} else {
+		for index := 1; index < len(prefixes); index++ {
+			prefixes[index] = 2
+		}
+	}
+	annotated, ok := selectionAnnotateKnownRows(
+		ctx.displayCellProfile(),
+		rendered,
+		prefixes,
+	)
+	if !ok {
+		return selectionAnnotatedRender{rendered: rendered}
+	}
+	return selectionAnnotatedRender{rendered: annotated, annotated: true}
+}
 
 // ToolGroupMessage groups consecutive collapsible tool calls (Read, Grep, Glob)
 // into a single summary line when collapsed, or shows individual items when expanded.
@@ -2165,6 +2637,52 @@ func (m *ToolGroupMessage) NestedHistoryItems() []HistoryItem {
 		items = append(items, adaptChatItem(id, tool))
 	}
 	return items
+}
+
+func (m *ToolGroupMessage) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	for _, tool := range m.tools {
+		if selectionAnnotationsCollide(
+			tool.input,
+			tool.output,
+			tool.description,
+		) {
+			return selectionAnnotatedRender{
+				rendered: m.Render(ctx.Width, ctx.Styles),
+			}
+		}
+	}
+	if m.expanded {
+		parts := make([]string, 0, len(m.tools))
+		for _, tool := range m.tools {
+			result := tool.renderSelectionHistory(ctx, true)
+			if !result.annotated {
+				return selectionAnnotatedRender{
+					rendered: m.Render(ctx.Width, ctx.Styles),
+				}
+			}
+			parts = append(parts, result.rendered)
+		}
+		return selectionAnnotatedRender{
+			rendered: strings.Join(
+				parts,
+				selectionMarkHardBoundary+"\n\n",
+			),
+			annotated: true,
+		}
+	}
+	rendered := m.Render(ctx.Width, ctx.Styles)
+	annotated, ok := selectionAnnotateRenderedRows(
+		ctx.displayCellProfile(),
+		rendered,
+		2,
+	)
+	if !ok {
+		return selectionAnnotatedRender{rendered: rendered}
+	}
+	return selectionAnnotatedRender{rendered: annotated, annotated: true}
 }
 
 // isCollapsibleTool returns true for tools that can be grouped into a collapsed summary.
@@ -2309,6 +2827,35 @@ func (m *ToolMessage) RenderTranscript(ctx HistoryRenderContext) string {
 
 func (m *ToolMessage) NestedHistoryItems() []HistoryItem {
 	return agentNestedHistoryItems(m)
+}
+
+func (m *ToolMessage) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	return m.renderSelectionHistory(ctx, m.expanded)
+}
+
+func (m *ToolMessage) renderSelectionHistory(
+	ctx HistoryRenderContext,
+	expanded bool,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	if selectionAnnotationsCollide(m.input, m.output, m.description) {
+		return selectionAnnotatedRender{
+			rendered: m.renderHistory(ctx, expanded),
+		}
+	}
+	ctx.selection = true
+	rendered := m.renderHistory(ctx, expanded)
+	annotated, ok := selectionAnnotateRenderedRows(
+		ctx.displayCellProfile(),
+		rendered,
+		m.NoSelectPrefix(),
+	)
+	if !ok {
+		return selectionAnnotatedRender{rendered: rendered}
+	}
+	return selectionAnnotatedRender{rendered: annotated, annotated: true}
 }
 
 func (m *ToolMessage) PrepareHistoryAnimation(frame uint64) {

@@ -15,7 +15,19 @@ import (
 const (
 	doubleClickThreshold = 400 * time.Millisecond
 	clickTolerance       = 2
+	selectionEdgeTick    = 50 * time.Millisecond
 )
+
+type selectionEdgeScrollTickMsg struct {
+	generation uint64
+}
+
+type selectionEdgeScrollState struct {
+	generation uint64
+	active     bool
+	direction  int
+	x          int
+}
 
 // selItemPoint represents a position within a specific chat item.
 // This is scroll-independent: survives scrolling and item height changes.
@@ -25,6 +37,20 @@ type selItemPoint struct {
 	col        int
 }
 
+type selectionEndpointIdentity struct {
+	cacheKey string
+	version  uint64
+}
+
+type selectionContentIdentity struct {
+	contentGen  uint64
+	environment renderEnvironmentIdentity
+	renderWidth int
+	anchor      selectionEndpointIdentity
+	focus       selectionEndpointIdentity
+	hasFocus    bool
+}
+
 // Selection tracks mouse text selection state for copy-on-select.
 // Uses item-based coordinates that are stable across scrolling and
 // item height mutations (streaming growth, tool collapse).
@@ -32,6 +58,7 @@ type Selection struct {
 	anchor     *selItemPoint
 	focus      *selItemPoint
 	isDragging bool
+	identity   *selectionContentIdentity
 
 	// Expand-view flat-line selection (separate from item-based)
 	expandAnchor *expandSelPoint
@@ -62,6 +89,7 @@ func (s *Selection) Clear() {
 	s.anchor = nil
 	s.focus = nil
 	s.isDragging = false
+	s.identity = nil
 }
 
 // getItemBounds returns normalized selection bounds in item coordinates
@@ -86,6 +114,12 @@ func (s *Selection) getItemBounds() (start, end selItemPoint) {
 func (s *Selection) HandleMouseForChat(msg tea.MouseMsg, chatX, chatY int, chat *ChatView) bool {
 	if msg.Shift {
 		return false
+	}
+	if (s.anchor != nil || s.focus != nil) && !s.ensureCompatible(chat) {
+		// A stale motion or release remains owned by selection so it cannot
+		// fall through to a link, expansion, or Agent action.
+		return msg.Action == tea.MouseActionMotion ||
+			msg.Action == tea.MouseActionRelease
 	}
 
 	switch {
@@ -132,6 +166,7 @@ func (s *Selection) handlePressForChat(col, row int, chat *ChatView) {
 }
 
 func (s *Selection) startForChat(col, row int, chat *ChatView) {
+	s.Clear()
 	pt := chat.viewportPosToItemPoint(col, row)
 	if pt == nil {
 		return
@@ -139,6 +174,7 @@ func (s *Selection) startForChat(col, row int, chat *ChatView) {
 	s.anchor = pt
 	s.focus = nil
 	s.isDragging = true
+	s.identity, _ = chat.selectionIdentityFor(*pt, nil)
 }
 
 func (s *Selection) updateForChat(col, row int, chat *ChatView) {
@@ -156,6 +192,7 @@ func (s *Selection) updateForChat(col, row int, chat *ChatView) {
 		return
 	}
 	s.focus = pt
+	s.identity, _ = chat.selectionIdentityFor(*s.anchor, s.focus)
 }
 
 func (s *Selection) finishForChat(col, row int, chat *ChatView) {
@@ -170,6 +207,7 @@ func (s *Selection) finishForChat(col, row int, chat *ChatView) {
 	}
 	if pt != nil {
 		s.focus = pt
+		s.identity, _ = chat.selectionIdentityFor(*s.anchor, s.focus)
 	}
 }
 
@@ -178,39 +216,146 @@ func (s *Selection) selectWordForChat(col, row int, chat *ChatView) {
 	if pt == nil {
 		return
 	}
-	line := chat.GetItemLine(pt.itemIdx, pt.lineInItem)
-	if line == "" {
+	clusters := selectionLogicalLineClusters(chat, *pt)
+	clicked := -1
+	for index, cluster := range clusters {
+		if pt.lineInItem == cluster.start.lineInItem &&
+			pt.col >= cluster.start.col && pt.col < cluster.end.col {
+			clicked = index
+			break
+		}
+	}
+	if clicked < 0 || selectionClusterWhitespace(clusters[clicked].text) {
 		return
 	}
-	startCol, endCol := selectionWordCellBoundaries(
-		chat.environment.normalized().profile,
-		line,
-		pt.col,
-	)
-	if startCol == endCol {
-		return
+	start, end := clicked, clicked+1
+	if selectionClusterWord(clusters[clicked].text) {
+		for start > 0 && selectionClusterWord(clusters[start-1].text) {
+			start--
+		}
+		for end < len(clusters) && selectionClusterWord(clusters[end].text) {
+			end++
+		}
 	}
-	s.anchor = &selItemPoint{itemIdx: pt.itemIdx, lineInItem: pt.lineInItem, col: startCol}
-	s.focus = &selItemPoint{itemIdx: pt.itemIdx, lineInItem: pt.lineInItem, col: endCol}
+	anchor, focus := clusters[start].start, clusters[end-1].end
+	s.anchor = &anchor
+	s.focus = &focus
 	s.isDragging = false
+	s.identity, _ = chat.selectionIdentityFor(*s.anchor, s.focus)
 }
 
 func (s *Selection) selectLineForChat(row int, chat *ChatView) {
-	pt := chat.viewportPosToItemPoint(0, row)
+	projection := chat.currentViewportProjection()
+	if projection == nil || row < 0 || row >= len(projection.rows) {
+		return
+	}
+	descriptor := projection.rows[row]
+	if descriptor.kind != chatViewportRowTranscript {
+		return
+	}
+	pt := chat.nearestSelectionPointInRow(
+		descriptor.itemIdx,
+		descriptor.lineInItem,
+		0,
+	)
 	if pt == nil {
 		return
 	}
-	line := chat.GetItemLine(pt.itemIdx, pt.lineInItem)
-	profile := chat.environment.normalized().profile
-	lineLen := selectionLineCells(profile, strings.TrimRight(line, " \t"))
-	s.anchor = &selItemPoint{itemIdx: pt.itemIdx, lineInItem: pt.lineInItem, col: 0}
-	s.focus = &selItemPoint{itemIdx: pt.itemIdx, lineInItem: pt.lineInItem, col: lineLen}
+	clusters := selectionLogicalLineClusters(chat, *pt)
+	if len(clusters) == 0 {
+		return
+	}
+	anchor, focus := clusters[0].start, clusters[len(clusters)-1].end
+	s.anchor = &anchor
+	s.focus = &focus
 	s.isDragging = false
+	s.identity, _ = chat.selectionIdentityFor(*s.anchor, s.focus)
+}
+
+type selectionLogicalCluster struct {
+	text       string
+	start, end selItemPoint
+}
+
+func selectionLogicalLineClusters(
+	chat *ChatView,
+	point selItemPoint,
+) []selectionLogicalCluster {
+	if point.itemIdx < 0 || point.itemIdx >= len(chat.items) {
+		return nil
+	}
+	entry := chat.renderItem(chat.items[point.itemIdx], chat.renderWidth())
+	if point.lineInItem < 0 || point.lineInItem >= len(entry.selection) {
+		return nil
+	}
+	startLine := point.lineInItem
+	for startLine > 0 &&
+		entry.selection[startLine-1].boundary == selectionBoundarySoft {
+		startLine--
+	}
+	endLine := point.lineInItem
+	for endLine < len(entry.selection)-1 &&
+		entry.selection[endLine].boundary == selectionBoundarySoft {
+		endLine++
+	}
+
+	profile := chat.environment.normalized().profile
+	var result []selectionLogicalCluster
+	for line := startLine; line <= endLine; line++ {
+		for _, span := range entry.selection[line].spans {
+			for _, cluster := range profile.clusters(span.text, span.startCell) {
+				if cluster.cells <= 0 || cluster.control {
+					continue
+				}
+				result = append(result, selectionLogicalCluster{
+					text: cluster.source,
+					start: selItemPoint{
+						itemIdx: point.itemIdx, lineInItem: line,
+						col: cluster.startColumn,
+					},
+					end: selItemPoint{
+						itemIdx: point.itemIdx, lineInItem: line,
+						col: cluster.endColumn,
+					},
+				})
+			}
+		}
+	}
+	return result
+}
+
+func selectionClusterWhitespace(value string) bool {
+	runes := []rune(value)
+	if len(runes) == 0 {
+		return false
+	}
+	for _, r := range runes {
+		if !unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func selectionClusterWord(value string) bool {
+	runes := []rune(value)
+	if len(runes) == 0 ||
+		(!unicode.IsLetter(runes[0]) && !unicode.IsDigit(runes[0]) &&
+			runes[0] != '_') {
+		return false
+	}
+	for _, r := range runes[1:] {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) &&
+			!unicode.IsMark(r) && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 // UpdateFocusForEdgeScroll updates the focus point during edge-scroll drag.
 func (s *Selection) UpdateFocusForEdgeScroll(col, clampedRow int, chat *ChatView) {
-	if s.anchor == nil {
+	if s.anchor == nil || !s.ensureCompatible(chat) {
 		return
 	}
 	pt := chat.viewportPosToItemPoint(col, clampedRow)
@@ -219,12 +364,136 @@ func (s *Selection) UpdateFocusForEdgeScroll(col, clampedRow int, chat *ChatView
 	}
 	if pt != nil {
 		s.focus = pt
+		s.identity, _ = chat.selectionIdentityFor(*s.anchor, s.focus)
 	}
+}
+
+func (a *App) handleSelectionEdgeMotion(chatX, chatY int) tea.Cmd {
+	projection := a.chat.currentViewportProjection()
+	if projection == nil || projection.contentRect.Height == 0 {
+		a.stopSelectionEdgeScroll()
+		return nil
+	}
+
+	direction := 0
+	clampedRow := chatY
+	switch {
+	case chatY <= projection.contentRect.Y:
+		direction = -1
+		clampedRow = projection.contentRect.Y
+	case chatY >= projection.contentRect.bottom()-1:
+		direction = 1
+		clampedRow = projection.contentRect.bottom() - 1
+	}
+	if direction == 0 {
+		a.stopSelectionEdgeScroll()
+		a.selection.updateForChat(chatX, chatY, a.chat)
+		return nil
+	}
+
+	if a.selectionEdgeScroll.active &&
+		a.selectionEdgeScroll.direction == direction {
+		a.selectionEdgeScroll.x = chatX
+		a.selection.UpdateFocusForEdgeScroll(
+			chatX,
+			clampedRow,
+			a.chat,
+		)
+		return nil
+	}
+
+	a.stopSelectionEdgeScroll()
+	a.selectionEdgeScroll.generation++
+	a.selectionEdgeScroll.active = true
+	a.selectionEdgeScroll.direction = direction
+	a.selectionEdgeScroll.x = chatX
+	generation := a.selectionEdgeScroll.generation
+	if !a.stepSelectionEdgeScroll() {
+		a.stopSelectionEdgeScroll()
+		return nil
+	}
+	return selectionEdgeScrollTick(generation)
+}
+
+func (a *App) handleSelectionEdgeScrollTick(
+	msg selectionEdgeScrollTickMsg,
+) tea.Cmd {
+	if !a.selectionEdgeScroll.active ||
+		msg.generation != a.selectionEdgeScroll.generation {
+		return nil
+	}
+	if !a.stepSelectionEdgeScroll() {
+		a.stopSelectionEdgeScroll()
+		return nil
+	}
+	return selectionEdgeScrollTick(msg.generation)
+}
+
+func (a *App) stepSelectionEdgeScroll() bool {
+	if a == nil || a.state != StateChat || a.selection == nil ||
+		!a.selection.IsDragging() ||
+		!a.selection.ensureCompatible(a.chat) {
+		return false
+	}
+	if _, modal := a.activeDialogState(); modal {
+		return false
+	}
+	projection := a.chat.currentViewportProjection()
+	if projection == nil || projection.contentRect.Height == 0 {
+		return false
+	}
+
+	beforeFollowing := a.chat.followState.following
+	beforeIdx, beforeLine := a.chat.offsetIdx, a.chat.offsetLine
+	switch a.selectionEdgeScroll.direction {
+	case -1:
+		a.chat.ScrollUp(1)
+	case 1:
+		a.chat.ScrollDown(1)
+	default:
+		return false
+	}
+	moved := beforeFollowing != a.chat.followState.following ||
+		beforeIdx != a.chat.offsetIdx ||
+		beforeLine != a.chat.offsetLine
+
+	if a.chat.viewDirty {
+		a.chat.Render(a.layout.chatRect.Width, a.layout.chatHeight)
+	}
+	if updated := a.chat.currentViewportProjection(); updated != nil &&
+		updated.contentRect.Height > 0 {
+		row := updated.contentRect.Y
+		if a.selectionEdgeScroll.direction > 0 {
+			row = updated.contentRect.bottom() - 1
+		}
+		a.selection.UpdateFocusForEdgeScroll(
+			a.selectionEdgeScroll.x,
+			row,
+			a.chat,
+		)
+	}
+	return moved && a.selection.IsDragging()
+}
+
+func (a *App) stopSelectionEdgeScroll() {
+	if a == nil || !a.selectionEdgeScroll.active {
+		return
+	}
+	a.selectionEdgeScroll.generation++
+	a.selectionEdgeScroll.active = false
+	a.selectionEdgeScroll.direction = 0
+	a.selectionEdgeScroll.x = 0
+}
+
+func selectionEdgeScrollTick(generation uint64) tea.Cmd {
+	return tea.Tick(selectionEdgeTick, func(time.Time) tea.Msg {
+		return selectionEdgeScrollTickMsg{generation: generation}
+	})
 }
 
 // ExtractTextFromChat extracts selected text using item coordinates.
 func (s *Selection) ExtractTextFromChat(chat *ChatView) string {
-	if !s.HasSelection() {
+	if !s.HasSelection() || !s.ensureCompatible(chat) {
 		return ""
 	}
 	start, end := s.getItemBounds()
@@ -234,7 +503,7 @@ func (s *Selection) ExtractTextFromChat(chat *ChatView) string {
 // GetViewportHighlightRange returns the selection bounds translated to
 // viewport-relative rows for highlight rendering.
 func (s *Selection) GetViewportHighlightRange(chat *ChatView) (startRow, startCol, endRow, endCol int, ok bool) {
-	if !s.HasSelection() {
+	if !s.HasSelection() || !s.ensureCompatible(chat) {
 		return 0, 0, 0, 0, false
 	}
 	start, end := s.getItemBounds()
@@ -265,6 +534,26 @@ func (s *Selection) GetViewportHighlightRange(chat *ChatView) (startRow, startCo
 		ec = 9999
 	}
 	return sr, sc, er, ec, true
+}
+
+func (s *Selection) ensureCompatible(chat *ChatView) bool {
+	if s.anchor == nil {
+		return false
+	}
+	if s.identity == nil {
+		identity, ok := chat.selectionIdentityFor(*s.anchor, s.focus)
+		if !ok {
+			s.Clear()
+			return false
+		}
+		s.identity = identity
+		return true
+	}
+	if chat.selectionIdentityCompatible(s.identity, s.anchor, s.focus) {
+		return true
+	}
+	s.Clear()
+	return false
 }
 
 // --- Helpers ---
@@ -409,32 +698,61 @@ func (s *Selection) GetExpandBounds() (startRow, startCol, endRow, endCol int) {
 // ExtendUp extends the focus point one line up (Shift+Up).
 // Only works when a selection already exists.
 func (s *Selection) ExtendUp(chat *ChatView) {
-	if s.focus == nil {
+	if s.focus == nil || !s.ensureCompatible(chat) {
 		return
 	}
-	if s.focus.lineInItem > 0 {
-		s.focus.lineInItem--
-	} else if s.focus.itemIdx > 0 {
-		s.focus.itemIdx--
-		rw := chat.renderWidth()
-		entry := chat.renderItem(chat.items[s.focus.itemIdx], rw)
-		s.focus.lineInItem = entry.height - 1
+	if point := selectionAdjacentSemanticRow(chat, *s.focus, -1); point != nil {
+		s.focus = point
+		s.identity, _ = chat.selectionIdentityFor(*s.anchor, s.focus)
 	}
 }
 
 // ExtendDown extends the focus point one line down (Shift+Down).
 func (s *Selection) ExtendDown(chat *ChatView) {
-	if s.focus == nil {
+	if s.focus == nil || !s.ensureCompatible(chat) {
 		return
 	}
-	rw := chat.renderWidth()
-	entry := chat.renderItem(chat.items[s.focus.itemIdx], rw)
-	if s.focus.lineInItem < entry.height-1 {
-		s.focus.lineInItem++
-	} else if s.focus.itemIdx < len(chat.items)-1 {
-		s.focus.itemIdx++
-		s.focus.lineInItem = 0
+	if point := selectionAdjacentSemanticRow(chat, *s.focus, 1); point != nil {
+		s.focus = point
+		s.identity, _ = chat.selectionIdentityFor(*s.anchor, s.focus)
 	}
+}
+
+func selectionAdjacentSemanticRow(
+	chat *ChatView,
+	from selItemPoint,
+	direction int,
+) *selItemPoint {
+	if direction == 0 {
+		return nil
+	}
+	item, line := from.itemIdx, from.lineInItem
+	for item >= 0 && item < len(chat.items) {
+		entry := chat.renderItem(chat.items[item], chat.renderWidth())
+		line += direction
+		for line >= 0 && line < len(entry.selection) {
+			if start, end, ok := selectionRowCellBounds(entry.selection[line]); ok {
+				col := min(max(from.col, start), end)
+				return &selItemPoint{
+					itemIdx: item, lineInItem: line, col: col,
+				}
+			}
+			line += direction
+		}
+		item += direction
+		if item < 0 || item >= len(chat.items) {
+			return nil
+		}
+		if direction > 0 {
+			line = -1
+		} else {
+			line = len(chat.renderItem(
+				chat.items[item],
+				chat.renderWidth(),
+			).selection)
+		}
+	}
+	return nil
 }
 
 // --- Clipboard ---

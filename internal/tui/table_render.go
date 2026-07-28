@@ -43,6 +43,22 @@ type parsedTable struct {
 // renderTableWithThemeAndProfile renders a parsed Markdown table with the
 // caller-selected App geometry profile.
 func renderTableWithThemeAndProfile(tbl *parsedTable, termWidth int, theme markdownTheme, profile DisplayCellProfile) string {
+	return renderTableWithThemeAndProfileMode(
+		tbl,
+		termWidth,
+		theme,
+		profile,
+		false,
+	)
+}
+
+func renderTableWithThemeAndProfileMode(
+	tbl *parsedTable,
+	termWidth int,
+	theme markdownTheme,
+	profile DisplayCellProfile,
+	selection bool,
+) string {
 	numCols := len(tbl.headers)
 	if numCols == 0 {
 		return ""
@@ -106,16 +122,40 @@ func renderTableWithThemeAndProfile(tbl *parsedTable, termWidth int, theme markd
 	// Step 4: Check if vertical format is needed.
 	maxLines := calcMaxRowLines(tbl, colWidths, needsHardWrap, theme, profile)
 	if maxLines > tableMaxRowLines {
-		return renderVerticalTable(tbl, termWidth, theme, profile)
+		return renderVerticalTableMode(
+			tbl,
+			termWidth,
+			theme,
+			profile,
+			selection,
+		)
 	}
 
 	// Step 5: Render horizontal table.
 	var lines []string
 	lines = append(lines, renderBorder(colWidths, "top"))
-	lines = append(lines, renderRow(tbl.headers, colWidths, tbl.aligns, needsHardWrap, true, theme, profile)...)
+	lines = append(lines, renderRowMode(
+		tbl.headers,
+		colWidths,
+		tbl.aligns,
+		needsHardWrap,
+		true,
+		theme,
+		profile,
+		selection,
+	)...)
 	lines = append(lines, renderBorder(colWidths, "middle"))
 	for i, row := range tbl.rows {
-		lines = append(lines, renderRow(row, colWidths, tbl.aligns, needsHardWrap, false, theme, profile)...)
+		lines = append(lines, renderRowMode(
+			row,
+			colWidths,
+			tbl.aligns,
+			needsHardWrap,
+			false,
+			theme,
+			profile,
+			selection,
+		)...)
 		if i < len(tbl.rows)-1 {
 			lines = append(lines, renderBorder(colWidths, "middle"))
 		}
@@ -125,15 +165,32 @@ func renderTableWithThemeAndProfile(tbl *parsedTable, termWidth int, theme markd
 	// Safety: if any line exceeds terminal width, fall back to vertical.
 	for _, line := range lines {
 		if profile.width(line) > termWidth-tableSafeMargin {
-			return renderVerticalTable(tbl, termWidth, theme, profile)
+			return renderVerticalTableMode(
+				tbl,
+				termWidth,
+				theme,
+				profile,
+				selection,
+			)
 		}
 	}
 
-	return strings.Join(lines, "\n")
+	rendered := strings.Join(lines, "\n")
+	if selection {
+		return selectionHardRows(rendered)
+	}
+	return rendered
 }
 
-// renderRow renders a single table row, handling multi-line cell wrapping.
-func renderRow(cells []tableCell, colWidths []int, aligns []string, hardWrap, isHeader bool, theme markdownTheme, profile DisplayCellProfile) []string {
+func renderRowMode(
+	cells []tableCell,
+	colWidths []int,
+	aligns []string,
+	hardWrap, isHeader bool,
+	theme markdownTheme,
+	profile DisplayCellProfile,
+	selection bool,
+) []string {
 	numCols := len(colWidths)
 	cellLines := make([][]string, numCols)
 	maxHeight := 1
@@ -144,6 +201,15 @@ func renderRow(cells []tableCell, colWidths []int, aligns []string, hardWrap, is
 			content = renderTableCell(cells[col], theme)
 		}
 		wrapped := wrapCell(content, colWidths[col], hardWrap, profile)
+		if selection {
+			for index, line := range wrapped {
+				if line != "" {
+					wrapped[index] = selectionSemantic(
+						selectionAnnotateTabs(line),
+					)
+				}
+			}
+		}
 		cellLines[col] = wrapped
 		if len(wrapped) > maxHeight {
 			maxHeight = len(wrapped)
@@ -202,8 +268,13 @@ func renderBorder(colWidths []int, position string) string {
 	return sb.String()
 }
 
-// renderVerticalTable renders a table in key-value format for narrow terminals.
-func renderVerticalTable(tbl *parsedTable, termWidth int, theme markdownTheme, profile DisplayCellProfile) string {
+func renderVerticalTableMode(
+	tbl *parsedTable,
+	termWidth int,
+	theme markdownTheme,
+	profile DisplayCellProfile,
+	selection bool,
+) string {
 	var lines []string
 	headers := make([]string, len(tbl.headers))
 	for i, h := range tbl.headers {
@@ -230,11 +301,21 @@ func renderVerticalTable(tbl *parsedTable, termWidth int, theme markdownTheme, p
 			value = strings.ReplaceAll(value, "\n", " ")
 			lines = append(
 				lines,
-				renderVerticalField(label, value, termWidth, profile)...,
+				renderVerticalFieldMode(
+					label,
+					value,
+					termWidth,
+					profile,
+					selection,
+				)...,
 			)
 		}
 	}
-	return strings.Join(lines, "\n")
+	rendered := strings.Join(lines, "\n")
+	if selection {
+		return selectionHardRows(rendered)
+	}
+	return rendered
 }
 
 func renderVerticalField(
@@ -243,8 +324,26 @@ func renderVerticalField(
 	width int,
 	profile DisplayCellProfile,
 ) []string {
+	return renderVerticalFieldMode(label, value, width, profile, false)
+}
+
+func renderVerticalFieldMode(
+	label string,
+	value string,
+	width int,
+	profile DisplayCellProfile,
+	selection bool,
+) []string {
 	width = maxInt(width, 1)
-	styledLabel := "\x1b[1m" + label + ":\x1b[0m"
+	labelContent := label
+	if selection {
+		labelContent = selectionSemantic(selectionAnnotateTabs(label))
+	}
+	labelSuffix := ":"
+	if selection {
+		labelSuffix = selectionPresentation(labelSuffix)
+	}
+	styledLabel := "\x1b[1m" + labelContent + labelSuffix + "\x1b[0m"
 	labelWidth := profile.width(label) + 1
 	if labelWidth+1 < width {
 		valueWidth := maxInt(width-labelWidth-1, 1)
@@ -252,10 +351,27 @@ func renderVerticalField(
 		if len(wrapped) == 0 {
 			wrapped = []string{""}
 		}
-		lines := []string{styledLabel + " " + wrapped[0]}
+		if selection {
+			for index, line := range wrapped {
+				if line != "" {
+					wrapped[index] = selectionSemantic(
+						selectionAnnotateTabs(line),
+					)
+				}
+			}
+		}
+		gap := " "
+		if selection {
+			gap = selectionPresentation(gap)
+		}
+		lines := []string{styledLabel + gap + wrapped[0]}
 		indent := minInt(2, maxInt(width-1, 0))
 		for index := 1; index < len(wrapped); index++ {
-			lines = append(lines, strings.Repeat(" ", indent)+wrapped[index])
+			prefix := strings.Repeat(" ", indent)
+			if selection {
+				prefix = selectionPresentation(prefix)
+			}
+			lines = append(lines, prefix+wrapped[index])
 		}
 		return lines
 	}
@@ -267,7 +383,12 @@ func renderVerticalField(
 	indent := minInt(2, maxInt(width-1, 0))
 	valueWidth := maxInt(width-indent, 1)
 	for _, line := range wrapCell(value, valueWidth, true, profile) {
-		lines = append(lines, strings.Repeat(" ", indent)+line)
+		prefix := strings.Repeat(" ", indent)
+		if selection {
+			prefix = selectionPresentation(prefix)
+			line = selectionSemantic(selectionAnnotateTabs(line))
+		}
+		lines = append(lines, prefix+line)
 	}
 	return lines
 }
@@ -486,6 +607,24 @@ func spliceTableIslands(
 	theme markdownTheme,
 	profile DisplayCellProfile,
 ) (string, bool) {
+	return spliceTableIslandsMode(
+		rendered,
+		tables,
+		width,
+		theme,
+		profile,
+		false,
+	)
+}
+
+func spliceTableIslandsMode(
+	rendered string,
+	tables []tableIsland,
+	width int,
+	theme markdownTheme,
+	profile DisplayCellProfile,
+	selection bool,
+) (string, bool) {
 	if len(tables) == 0 {
 		return rendered, true
 	}
@@ -512,6 +651,10 @@ func spliceTableIslands(
 		tokenIndex := strings.Index(line, island.token)
 		visiblePrefix := xansi.Strip(line[:tokenIndex])
 		visibleSuffix := xansi.Strip(line[tokenIndex+len(island.token):])
+		if selection {
+			visiblePrefix = selectionStripMarkers(visiblePrefix)
+			visibleSuffix = selectionStripMarkers(visibleSuffix)
+		}
 		if !strings.HasSuffix(visiblePrefix, "  ") ||
 			strings.TrimSpace(visibleSuffix) != "" {
 			return "", false
@@ -529,16 +672,31 @@ func spliceTableIslands(
 				contentWidth,
 				profile,
 			)
+			if selection {
+				annotated, ok := selectionAnnotateVisibleRows(
+					profile,
+					replacement,
+					0,
+				)
+				if !ok {
+					return "", false
+				}
+				replacement = annotated
+			}
 		} else {
-			replacement = renderTableWithThemeAndProfile(
+			replacement = renderTableWithThemeAndProfileMode(
 				island.table,
 				contentWidth,
 				theme,
 				profile,
+				selection,
 			)
 		}
 
 		styledPrefix := styleTableContainerProjection(visiblePrefix, theme)
+		if selection {
+			styledPrefix = selectionPresentation(styledPrefix)
+		}
 		replacementLines := strings.Split(replacement, "\n")
 		for index := range replacementLines {
 			replacementLines[index] = styledPrefix + replacementLines[index]

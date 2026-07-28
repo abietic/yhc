@@ -223,6 +223,42 @@ func (m *ErrorMessage) Version() uint64 {
 func (m *ErrorMessage) NoSelectPrefix() int { return 0 }
 func (m *ErrorMessage) Selectable() bool    { return true }
 
+func (m *ErrorMessage) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	values := []string{
+		m.entry.Title,
+		m.entry.Message,
+		m.entry.Context,
+		m.entry.Details,
+	}
+	for _, suggestion := range m.entry.Suggestions {
+		values = append(
+			values,
+			suggestion.Label,
+			suggestion.Command,
+			suggestion.Description,
+		)
+	}
+	if selectionAnnotationsCollide(values...) {
+		return selectionAnnotatedRender{
+			rendered: m.RenderWithEnvironment(ctx.Width, ctx.Environment),
+		}
+	}
+	return selectionAnnotatedRender{
+		rendered: renderErrorEntryWithProfileMode(
+			ctx.displayCellProfile(),
+			m.entry,
+			m.expanded,
+			ctx.Width,
+			ctx.Styles,
+			true,
+		),
+		annotated: true,
+	}
+}
+
 func (m *ErrorMessage) RenderRaw(ctx HistoryRenderContext) string {
 	ctx = ctx.normalized()
 	return ansi.Strip(renderErrorEntryWithProfile(
@@ -387,6 +423,24 @@ func renderErrorEntryWithProfile(
 	width int,
 	styles Styles,
 ) string {
+	return renderErrorEntryWithProfileMode(
+		profile,
+		entry,
+		expanded,
+		width,
+		styles,
+		false,
+	)
+}
+
+func renderErrorEntryWithProfileMode(
+	profile DisplayCellProfile,
+	entry ErrorEntry,
+	expanded bool,
+	width int,
+	styles Styles,
+	selection bool,
+) string {
 	var lines []string
 	contentWidth := max(1, width-4)
 
@@ -397,19 +451,60 @@ func renderErrorEntryWithProfile(
 	timestamp := styles.Subtle.Render(entry.Timestamp.Format("15:04:05"))
 
 	headerLine := fmt.Sprintf("  %s %s %s  %s", icon, title, categoryTag, timestamp)
+	if selection {
+		headerLine = selectionPresentation("  "+icon+" ") +
+			selectionSemantic(title+" "+categoryTag+"  "+timestamp)
+	}
 	lines = append(lines, contentProjectLine(profile, headerLine, width, 0))
 
 	// Message
 	if entry.Message != "" {
-		msgLines := wrapErrorTextWithProfile(profile, entry.Message, contentWidth)
+		var msgLines []string
+		if selection {
+			annotated, ok := selectionAnnotatedContentWrap(
+				profile,
+				entry.Message,
+				contentWidth,
+				4,
+			)
+			if !ok {
+				return renderErrorEntryWithProfileMode(
+					profile,
+					entry,
+					expanded,
+					width,
+					styles,
+					false,
+				)
+			}
+			msgLines = strings.Split(annotated, "\n")
+		} else {
+			msgLines = wrapErrorTextWithProfile(
+				profile,
+				entry.Message,
+				contentWidth,
+			)
+		}
 		for _, ml := range msgLines {
-			lines = append(lines, contentProjectLine(profile, "    "+ml, width, 0))
+			prefix := "    "
+			if selection {
+				prefix = selectionPresentation(prefix)
+			}
+			lines = append(
+				lines,
+				contentProjectLine(profile, prefix+ml, width, 0),
+			)
 		}
 	}
 
 	// Context (tool name, file, etc.)
 	if entry.Context != "" {
-		ctxLine := "    " + styles.Subtle.Render("Context: "+entry.Context)
+		context := styles.Subtle.Render("Context: " + entry.Context)
+		ctxLine := "    " + context
+		if selection {
+			ctxLine = selectionPresentation("    ") +
+				selectionSemantic(context)
+		}
 		lines = append(lines, contentEllipsize(profile, ctxLine, width, 0, "..."))
 	}
 
@@ -421,56 +516,167 @@ func renderErrorEntryWithProfile(
 			if remaining < 5*time.Second {
 				countdownStyle = styles.ToolSuccess
 			}
-			countdown := countdownStyle.Render(fmt.Sprintf("    Retry available in %s", formatRetryDuration(remaining)))
+			countdownText := fmt.Sprintf(
+				"    Retry available in %s",
+				formatRetryDuration(remaining),
+			)
+			if selection {
+				countdownText = selectionPresentation("    ") +
+					selectionSemantic(strings.TrimPrefix(
+						countdownText,
+						"    ",
+					))
+			}
+			countdown := countdownStyle.Render(countdownText)
 			lines = append(lines, countdown)
 		} else {
-			lines = append(lines, "    "+styles.ToolSuccess.Render("Ready to retry"))
+			ready := styles.ToolSuccess.Render("Ready to retry")
+			if selection {
+				lines = append(
+					lines,
+					selectionPresentation("    ")+
+						selectionSemantic(ready),
+				)
+			} else {
+				lines = append(lines, "    "+ready)
+			}
 		}
 	}
 
 	// Retryable indicator
 	if entry.Retryable && entry.Category != CategoryRateLimit {
-		lines = append(lines, "    "+styles.Subtle.Render("(retryable)"))
+		retryable := styles.Subtle.Render("(retryable)")
+		if selection {
+			lines = append(
+				lines,
+				selectionPresentation("    ")+
+					selectionSemantic(retryable),
+			)
+		} else {
+			lines = append(lines, "    "+retryable)
+		}
 	}
 
 	// Collapsible details
 	if entry.Details != "" {
 		if expanded {
-			lines = append(lines, "    "+styles.Subtle.Render("\u25bc Details:")) // ▼
+			detailsLabel := styles.Subtle.Render("\u25bc Details:")
+			if selection {
+				lines = append(
+					lines,
+					selectionPresentation("    ")+
+						selectionSemantic(detailsLabel),
+				)
+			} else {
+				lines = append(lines, "    "+detailsLabel)
+			}
 			detailLines := strings.Split(entry.Details, "\n")
 			maxDetailLines := 20
 			for i, dl := range detailLines {
 				if i >= maxDetailLines {
-					lines = append(lines, "      "+styles.Subtle.Render(fmt.Sprintf("... +%d more lines", len(detailLines)-maxDetailLines)))
+					overflow := styles.Subtle.Render(fmt.Sprintf(
+						"... +%d more lines",
+						len(detailLines)-maxDetailLines,
+					))
+					if selection {
+						lines = append(
+							lines,
+							selectionPresentation("      ")+
+								selectionSemantic(overflow),
+						)
+					} else {
+						lines = append(lines, "      "+overflow)
+					}
 					break
 				}
 				detailWidth := max(1, width-6)
+				if selection {
+					dl = selectionSemantic(selectionAnnotateTabs(dl))
+				}
 				dl = contentEllipsize(profile, dl, detailWidth, 6, "...")
-				lines = append(lines, "      "+styles.Subtle.Render(dl))
+				prefix := "      "
+				if selection {
+					prefix = selectionPresentation(prefix)
+				}
+				lines = append(lines, prefix+styles.Subtle.Render(dl))
 			}
 		} else {
-			lines = append(lines, "    "+styles.Subtle.Render("\u25b6 Details (expand for details)")) // ▶
+			details := styles.Subtle.Render(
+				"\u25b6 Details (expand for details)",
+			)
+			if selection {
+				lines = append(
+					lines,
+					selectionPresentation("    ")+
+						selectionSemantic(details),
+				)
+			} else {
+				lines = append(lines, "    "+details)
+			}
 		}
 	}
 
 	// Suggested actions
 	if len(entry.Suggestions) > 0 {
 		lines = append(lines, "")
-		lines = append(lines, "    "+styles.Bold.Render("Suggested actions:"))
+		heading := styles.Bold.Render("Suggested actions:")
+		if selection {
+			lines = append(
+				lines,
+				selectionPresentation("    ")+
+					selectionSemantic(heading),
+			)
+		} else {
+			lines = append(lines, "    "+heading)
+		}
 		for _, sug := range entry.Suggestions {
 			actionLine := "      \u2022 " + sug.Label
 			if sug.Command != "" {
 				actionLine += " " + styles.Subtle.Render("("+sug.Command+")")
 			}
+			if selection {
+				actionLine = selectionPresentation("      \u2022 ") +
+					selectionSemantic(strings.TrimPrefix(
+						actionLine,
+						"      \u2022 ",
+					))
+			}
 			lines = append(lines, contentEllipsize(profile, actionLine, width, 0, "..."))
 			if sug.Description != "" {
-				descLine := "        " + styles.Subtle.Render(sug.Description)
+				description := styles.Subtle.Render(sug.Description)
+				descLine := "        " + description
+				if selection {
+					descLine = selectionPresentation("        ") +
+						selectionSemantic(description)
+				}
 				lines = append(lines, contentEllipsize(profile, descLine, width, 0, "..."))
 			}
 		}
 	}
 
-	return strings.Join(contentProjectRows(profile, lines, width, 0), "\n")
+	rendered := strings.Join(
+		contentProjectRows(profile, lines, width, 0),
+		"\n",
+	)
+	if selection {
+		annotated, ok := selectionAnnotateRenderedRows(
+			profile,
+			rendered,
+			0,
+		)
+		if ok {
+			return annotated
+		}
+		return renderErrorEntryWithProfileMode(
+			profile,
+			entry,
+			expanded,
+			width,
+			styles,
+			false,
+		)
+	}
+	return rendered
 }
 
 // --- Error creation helpers ---

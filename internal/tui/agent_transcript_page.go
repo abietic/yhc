@@ -375,6 +375,91 @@ func (i *agentTranscriptHistoryItem) Render(ctx HistoryRenderContext) string {
 	return strings.Join(lines, "\n")
 }
 
+func (i *agentTranscriptHistoryItem) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	message := i.message
+	values := []string{
+		message.Role,
+		message.ToolName,
+		message.ReasoningContent,
+		message.Content,
+	}
+	for _, call := range message.ToolCalls {
+		values = append(
+			values,
+			call.Name,
+			call.ID,
+			call.InputPreview,
+		)
+	}
+	if selectionAnnotationsCollide(values...) {
+		return selectionAnnotatedRender{rendered: i.Render(ctx)}
+	}
+
+	profile := ctx.displayCellProfile()
+	label := strings.ToUpper(firstNonEmptyTUIText(message.Role, "message"))
+	if message.ToolName != "" {
+		label += " " + message.ToolName
+	}
+	if !message.Completed {
+		label += " (live)"
+	}
+	parts := []string{modalProjectLine(
+		profile,
+		selectionSemantic(label),
+		ctx.Width,
+		0,
+	)}
+	appendWrapped := func(value string) bool {
+		if value == "" {
+			return true
+		}
+		annotated, ok := selectionAnnotatedProfileWrap(
+			profile,
+			value,
+			ctx.Width,
+		)
+		if !ok {
+			return false
+		}
+		parts = append(parts, annotated)
+		return true
+	}
+	if !appendWrapped(func() string {
+		if message.ReasoningContent == "" {
+			return ""
+		}
+		return "Thinking: " + message.ReasoningContent
+	}()) || !appendWrapped(message.Content) {
+		return selectionAnnotatedRender{rendered: i.Render(ctx)}
+	}
+	for _, call := range message.ToolCalls {
+		callText := "Tool: " + firstNonEmptyTUIText(call.Name, call.ID)
+		if call.InputPreview != "" {
+			callText += " " + call.InputPreview
+		}
+		if !appendWrapped(callText) {
+			return selectionAnnotatedRender{rendered: i.Render(ctx)}
+		}
+	}
+	if len(parts) == 1 {
+		parts = append(parts, modalProjectLine(
+			profile,
+			selectionSemantic("(empty transcript row)"),
+			ctx.Width,
+			0,
+		))
+	}
+	rendered := strings.Join(parts, selectionHardBreak())
+	lines := strings.Split(rendered, "\n")
+	lines[0] = ctx.Styles.Subtle.Render(lines[0])
+	return selectionAnnotatedRender{
+		rendered: strings.Join(lines, "\n"), annotated: true,
+	}
+}
+
 func (i *agentTranscriptHistoryItem) Raw(ctx HistoryRenderContext) string {
 	ctx = ctx.normalized()
 	return strings.Join(

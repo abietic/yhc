@@ -806,6 +806,7 @@ func renderPlanTaskTodoExpanded(state toolHistoryRenderState, header string, vis
 				state.profile(),
 				"Input:\n"+prettyPlanTaskHistoryJSONText(state.Input),
 				bodyWidth,
+				state.Context.selection,
 			),
 			bodyWidth,
 			ToolSuccess,
@@ -819,7 +820,12 @@ func renderPlanTaskTodoExpanded(state toolHistoryRenderState, header string, vis
 		sections = append(sections, renderIndentedResultWithProfile(
 			state.profile(),
 			state.Context.Styles,
-			wrapPlanTaskHistoryContent(state.profile(), "Result:\n"+state.Output, bodyWidth),
+			wrapPlanTaskHistoryContent(
+				state.profile(),
+				"Result:\n"+state.Output,
+				bodyWidth,
+				state.Context.selection,
+			),
 			bodyWidth,
 			status,
 		))
@@ -889,7 +895,18 @@ func wrapPlanTaskHistoryContent(
 	profile DisplayCellProfile,
 	content string,
 	width int,
+	selection bool,
 ) string {
+	if selection {
+		if annotated, ok := selectionAnnotatedContentWrap(
+			profile,
+			content,
+			width,
+			5,
+		); ok {
+			return annotated
+		}
+	}
 	lines := strings.Split(content, "\n")
 	wrapped := make([]string, 0, len(lines))
 	for _, line := range lines {

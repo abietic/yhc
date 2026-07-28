@@ -522,6 +522,7 @@ func renderWebHistoryExpanded(state toolHistoryRenderState, header string, visua
 				state.profile(),
 				"Input:\n"+prettyPlanTaskHistoryJSONText(state.Input),
 				bodyWidth,
+				state.Context.selection,
 			),
 			bodyWidth,
 			ToolSuccess,
@@ -536,7 +537,12 @@ func renderWebHistoryExpanded(state toolHistoryRenderState, header string, visua
 		sections = append(sections, renderIndentedResultWithProfile(
 			state.profile(),
 			state.Context.Styles,
-			wrapWebHistoryContent(state.profile(), "Result:\n"+result, bodyWidth),
+			wrapWebHistoryContent(
+				state.profile(),
+				"Result:\n"+result,
+				bodyWidth,
+				state.Context.selection,
+			),
 			bodyWidth,
 			status,
 		))
@@ -594,7 +600,18 @@ func wrapWebHistoryContent(
 	profile DisplayCellProfile,
 	content string,
 	width int,
+	selection bool,
 ) string {
+	if selection {
+		if annotated, ok := selectionAnnotatedContentWrap(
+			profile,
+			content,
+			width,
+			5,
+		); ok {
+			return annotated
+		}
+	}
 	lines := strings.Split(content, "\n")
 	wrapped := make([]string, 0, len(lines))
 	for _, line := range lines {

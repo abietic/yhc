@@ -16,6 +16,14 @@ func (i p271Item) Render(int, Styles) string { return i.text }
 func (i p271Item) Finished() bool            { return true }
 func (i p271Item) Version() uint64           { return 1 }
 func (i p271Item) NoSelectPrefix() int       { return 0 }
+func (i p271Item) renderSelection(ctx HistoryRenderContext) selectionAnnotatedRender {
+	annotated, ok := selectionAnnotateVisibleRows(
+		ctx.normalized().displayCellProfile(),
+		i.text,
+		0,
+	)
+	return selectionAnnotatedRender{rendered: annotated, annotated: ok}
+}
 
 func p271StickyChat() *ChatView {
 	chat := NewChatView(defaultStyles())
@@ -108,7 +116,7 @@ func TestP271ProjectionInvalidatesOnResizeAndUnicode(t *testing.T) {
 	chat.appendChatItem(p271Item{text: styled})
 	chat.Render(80, 4)
 	before := chat.currentViewportProjection()
-	if point := chat.viewportPosToItemPoint(999, 3); point == nil || point.col != selectionLineCells(chat.environment.profile, styled) {
+	if point := chat.nearestSelectableViewportPoint(999, 3); point == nil || point.col != selectionLineCells(chat.environment.profile, styled) {
 		t.Fatalf("cell clamp split Unicode row: %#v", point)
 	}
 	if got := stripANSIForTest(selectionSliceCells(chat.environment.profile, styled, 0, 4)); got != "中🙂" {

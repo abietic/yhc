@@ -25,6 +25,7 @@ type HistoryRenderContext struct {
 	Styles      Styles // legacy compatibility; Environment is authoritative.
 	Environment RenderEnvironment
 	Mode        HistoryRenderMode
+	selection   bool
 }
 
 func (c HistoryRenderContext) normalized() HistoryRenderContext {

@@ -119,11 +119,6 @@ func TestG11F1ProductionGeometrySelectorsAreClassified(t *testing.T) {
 		{"app.go", "App.sendSlashCommand", "unicode/utf8.RuneCountInString"}: {
 			owner: "Vim editor cursor", removalCondition: "Vim adapter accepts native editor offsets", calls: 1,
 		},
-		// Owner: selection word parsing. Removal condition: the semantic word
-		// parser accepts the profile-derived byte boundary directly.
-		{"selection_geometry.go", "selectionWordCellBoundaries", "unicode/utf8.RuneCountInString"}: {
-			owner: "selection word parser", removalCondition: "parser accepts byte boundary", calls: 1,
-		},
 		// Owner: DisplayCellProfile low-level policy. Removal condition: the
 		// selected width library exposes lone/pair regional-indicator metadata.
 		{"display_cell.go", "DisplayCellProfile.clusterWidth", "unicode/utf8.RuneCountInString"}: {

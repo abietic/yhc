@@ -2,7 +2,6 @@ package tui
 
 import (
 	"strings"
-	"unicode/utf8"
 
 	xansi "github.com/charmbracelet/x/ansi"
 )
@@ -72,24 +71,6 @@ func selectionSliceCells(
 		startByte = endByte
 	}
 	return strings.TrimRight(plain[startByte:endByte], " \t")
-}
-
-func selectionWordCellBoundaries(
-	profile DisplayCellProfile,
-	line string,
-	cell int,
-) (int, int) {
-	plain := selectionPlainLine(line)
-	byteOffset := selectionCellByteBoundary(profile, plain, cell, false)
-	runeOffset := utf8.RuneCountInString(plain[:byteOffset])
-	startRune, endRune := findWordBoundaries(plain, runeOffset)
-	if startRune == endRune {
-		return cell, cell
-	}
-	runes := []rune(plain)
-	startCell := profile.measure(string(runes[:startRune]), 0)
-	endCell := profile.measure(string(runes[:endRune]), 0)
-	return startCell, endCell
 }
 
 func selectionHighlightCells(

@@ -374,6 +374,78 @@ func (m *StreamingMessage) Version() uint64 {
 func (m *StreamingMessage) NoSelectPrefix() int { return 0 }
 func (m *StreamingMessage) Selectable() bool    { return true }
 
+func (m *StreamingMessage) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	env := ctx.Environment
+	styles, profile := env.styles, env.profile
+	if m.content == "" {
+		rendered := selectionPresentation("  ") +
+			styles.Subtle.Render(selectionSemantic("..."))
+		if m.renderer.IsStreaming() {
+			rendered += selectionPresentation(m.renderer.RenderCursor(styles))
+		}
+		return selectionAnnotatedRender{
+			rendered: rendered, annotated: true,
+		}
+	}
+	contentWidth := ctx.Width - 4
+	if contentWidth > 120 {
+		contentWidth = 120
+	}
+	if contentWidth < 10 {
+		contentWidth = 10
+	}
+	renderContent := m.content
+	if m.renderer.InCodeBlock() && !m.finished {
+		renderContent += "\n" + m.renderer.CodeBlockFence()
+	}
+	rendered, annotated := m.streamingMd.renderSelectionWithEnvironment(
+		renderContent,
+		contentWidth,
+		env,
+	)
+	renderedLines := strings.Split(rendered, "\n")
+	result := make([]string, 0, len(renderedLines)+2)
+	for index, line := range renderedLines {
+		line = selectionTruncateAnnotatedLine(
+			profile,
+			line,
+			contentWidth,
+		)
+		if index == 0 {
+			result = append(
+				result,
+				selectionPresentation(
+					styles.AssistantPrefix.Render(
+						assistantIdentityGlyph,
+					)+" ",
+				)+line,
+			)
+		} else {
+			result = append(result, selectionPresentation("  ")+line)
+		}
+	}
+	if m.renderer.IsStreaming() && len(result) > 0 {
+		last := len(result) - 1
+		result[last] += selectionPresentation(
+			m.renderer.RenderCursor(styles),
+		)
+	}
+	if indicator := m.renderer.renderStreamingIndicator(
+		profile,
+		styles,
+		ctx.Width,
+	); indicator != "" {
+		result = append(result, selectionPresentation(indicator))
+	}
+	return selectionAnnotatedRender{
+		rendered:  strings.Join(result, "\n"),
+		annotated: annotated,
+	}
+}
+
 func (m *StreamingMessage) RenderRaw(HistoryRenderContext) string {
 	return m.content
 }

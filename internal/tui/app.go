@@ -204,6 +204,7 @@ type App struct {
 	fullscreen            bool
 	mouseEnabled          bool
 	selection             *Selection
+	selectionEdgeScroll   selectionEdgeScrollState
 	reducedMotion         bool
 	terminalCaps          terminalcap.Capabilities
 	focusState            *terminalcap.FocusState
@@ -786,6 +787,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, restore
 
 	case tea.WindowSizeMsg:
+		a.stopSelectionEdgeScroll()
 		// Bubble Tea ticks cannot be cancelled. Invalidate the old delay before
 		// every resize so a delayed message cannot animate against new geometry.
 		// An active idle sequence is also reset; its already-pending frame tick
@@ -812,6 +814,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, cmd
 
 	case tea.KeyMsg:
+		a.stopSelectionEdgeScroll()
 		cmd := a.handleKey(msg)
 		if cmd != nil {
 			cmds = append(cmds, cmd)
@@ -845,6 +848,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.MouseMsg:
+		if msg.Shift {
+			a.stopSelectionEdgeScroll()
+			if a.selection.IsDragging() {
+				a.selection.Clear()
+			}
+			return a, nil
+		}
+		if msg.Button == tea.MouseButtonLeft &&
+			(msg.Action == tea.MouseActionPress ||
+				msg.Action == tea.MouseActionRelease) {
+			a.stopSelectionEdgeScroll()
+		}
 		if cmd, handled := a.handleMascotMouse(msg); handled {
 			return a, cmd
 		}
@@ -909,26 +924,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Edge-scroll during drag: auto-scroll when dragging near/beyond edges.
 		if a.selection.IsDragging() && msg.Action == tea.MouseActionMotion {
-			projection := a.chat.currentViewportProjection()
-			if projection == nil || projection.contentRect.Height == 0 {
-				return a, nil
-			}
-			if chatY <= projection.contentRect.Y {
-				a.chat.ScrollUp(1)
-				a.chat.Render(a.layout.chatRect.Width, a.layout.chatHeight)
-				if updated := a.chat.currentViewportProjection(); updated != nil {
-					a.selection.UpdateFocusForEdgeScroll(chatX, updated.contentRect.Y, a.chat)
-				}
-			} else if chatY >= projection.contentRect.bottom()-1 {
-				a.chat.ScrollDown(1)
-				a.chat.Render(a.layout.chatRect.Width, a.layout.chatHeight)
-				if updated := a.chat.currentViewportProjection(); updated != nil {
-					a.selection.UpdateFocusForEdgeScroll(chatX, updated.contentRect.bottom()-1, a.chat)
-				}
-			} else {
-				a.selection.updateForChat(chatX, chatY, a.chat)
-			}
-			return a, nil
+			cmd := a.handleSelectionEdgeMotion(chatX, chatY)
+			return a, cmd
 		}
 
 		// Text selection: handle drag/multi-click events for copy-on-select.
@@ -948,17 +945,31 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return a, nil
 		}
+		if msg.Button == tea.MouseButtonLeft &&
+			msg.Action == tea.MouseActionRelease &&
+			!a.selection.HasSelection() {
+			if agentID, ok := a.chat.AgentTraceTargetAtViewportRow(chatY); ok {
+				cmd := a.openAgentDetail(agentID)
+				return a, cmd
+			}
+		}
 		switch msg.Button {
 		case tea.MouseButtonWheelUp:
+			a.stopSelectionEdgeScroll()
 			a.selection.Clear()
 			a.chat.ScrollUp(3)
 			cmd := a.loadOlderActiveAgentTranscript()
 			return a, cmd
 		case tea.MouseButtonWheelDown:
+			a.stopSelectionEdgeScroll()
 			a.selection.Clear()
 			a.chat.ScrollDown(3)
 		}
 		return a, nil
+
+	case selectionEdgeScrollTickMsg:
+		cmd := a.handleSelectionEdgeScrollTick(msg)
+		return a, cmd
 
 	case mascotTickMsg:
 		if a.reducedMotion || !a.mascotVisible() {
@@ -2514,6 +2525,7 @@ func (a *App) applyViewportHighlight(rendered string) string {
 		if row >= len(projection.rows) || projection.rows[row].kind != chatViewportRowTranscript {
 			continue
 		}
+		descriptor := projection.rows[row]
 		fromCell := 0
 		toCell := selectionLineCells(a.renderEnvironment.profile, lines[row])
 		if row == startRow {
@@ -2522,12 +2534,20 @@ func (a *App) applyViewportHighlight(rendered string) string {
 		if row == endRow {
 			toCell = endCell
 		}
-		lines[row] = selectionHighlightCells(
-			a.renderEnvironment.profile,
-			lines[row],
+		ranges := a.chat.selectionHighlightRanges(
+			descriptor.itemIdx,
+			descriptor.lineInItem,
 			fromCell,
 			toCell,
 		)
+		for _, cellRange := range ranges {
+			lines[row] = selectionHighlightCells(
+				a.renderEnvironment.profile,
+				lines[row],
+				cellRange[0],
+				cellRange[1],
+			)
+		}
 	}
 	return strings.Join(lines, "\n")
 }

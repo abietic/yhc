@@ -63,7 +63,7 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	waitPTYContains(t, command, output, "100x28")
 
 	mark := output.size()
-	writePTY(t, terminal, "\x1b[<0;3;5M")
+	writePTY(t, terminal, "\x1b[<0;5;5M")
 	writePTY(t, terminal, "\x1b[<32;16;5M")
 	waitPTYContainsAfter(t, command, output, mark, "100x28 SEL DRAFT")
 	writePTY(t, terminal, "\x1b[<0;16;5m")

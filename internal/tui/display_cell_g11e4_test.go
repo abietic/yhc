@@ -23,6 +23,16 @@ func (item *g11E4SelectionItem) Render(int, Styles) string { return item.text }
 func (item *g11E4SelectionItem) Finished() bool            { return true }
 func (item *g11E4SelectionItem) Version() uint64           { return 1 }
 func (item *g11E4SelectionItem) NoSelectPrefix() int       { return 0 }
+func (item *g11E4SelectionItem) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	annotated, ok := selectionAnnotateVisibleRows(
+		ctx.normalized().displayCellProfile(),
+		item.text,
+		0,
+	)
+	return selectionAnnotatedRender{rendered: annotated, annotated: ok}
+}
 
 func TestG11E4AppProjectsExactEnvironmentToPickersSearchAndSelection(t *testing.T) {
 	profile := g11D1Profile(8)

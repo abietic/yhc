@@ -119,7 +119,12 @@ func renderGenericHistoryExpanded(state toolHistoryRenderState, header string) s
 		sections = append(sections, renderIndentedResultWithProfile(
 			state.profile(),
 			state.Context.Styles,
-			wrapGenericHistoryContent(state.profile(), "Input:\n"+input, bodyWidth),
+			wrapGenericHistoryContent(
+				state.profile(),
+				"Input:\n"+input,
+				bodyWidth,
+				state.Context.selection,
+			),
 			bodyWidth,
 			ToolSuccess,
 		))
@@ -136,6 +141,7 @@ func renderGenericHistoryExpanded(state toolHistoryRenderState, header string) s
 				state.profile(),
 				"Result:\n"+sanitizeGenericHistoryText(state.Output),
 				bodyWidth,
+				state.Context.selection,
 			),
 			bodyWidth,
 			status,
@@ -205,7 +211,18 @@ func wrapGenericHistoryContent(
 	profile DisplayCellProfile,
 	content string,
 	width int,
+	selection bool,
 ) string {
+	if selection {
+		if annotated, ok := selectionAnnotatedContentWrap(
+			profile,
+			content,
+			width,
+			5,
+		); ok {
+			return annotated
+		}
+	}
 	lines := strings.Split(content, "\n")
 	wrapped := make([]string, 0, len(lines))
 	for _, line := range lines {

@@ -84,7 +84,16 @@ func TestViewportPosToItemPoint(t *testing.T) {
 	chat.Render(80, 5)
 
 	// First item should be at row 0 (viewport fully filled, no padding)
-	pt := chat.viewportPosToItemPoint(0, 0)
+	descriptor := chat.currentViewportProjection().rows[0]
+	metadata, _, ok := chat.selectionMetadata(
+		descriptor.itemIdx,
+		descriptor.lineInItem,
+	)
+	start, _, selectable := selectionRowCellBounds(metadata)
+	if !ok || !selectable {
+		t.Fatal("expected semantic metadata for row 0")
+	}
+	pt := chat.viewportPosToItemPoint(start, 0)
 	if pt == nil {
 		t.Fatal("expected non-nil point for row 0")
 	}

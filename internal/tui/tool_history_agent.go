@@ -207,6 +207,22 @@ func (i *agentTraceHistoryItem) Height(ctx HistoryRenderContext) int {
 func (i *agentTraceHistoryItem) Selectable() bool    { return true }
 func (i *agentTraceHistoryItem) NoSelectPrefix() int { return 5 }
 
+func (i *agentTraceHistoryItem) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	rendered := i.Render(ctx)
+	annotated, ok := selectionAnnotateVisibleRows(
+		ctx.displayCellProfile(),
+		rendered,
+		i.NoSelectPrefix(),
+	)
+	if !ok {
+		return selectionAnnotatedRender{rendered: rendered}
+	}
+	return selectionAnnotatedRender{rendered: annotated, annotated: true}
+}
+
 func (i *agentTraceHistoryItem) NestedHistoryItems() []HistoryItem {
 	items := make([]HistoryItem, 0, len(i.trace.RecentActivities))
 	seen := make(map[uint64]int)
@@ -245,6 +261,22 @@ func (i *agentActivityHistoryItem) Height(ctx HistoryRenderContext) int {
 
 func (i *agentActivityHistoryItem) Selectable() bool    { return true }
 func (i *agentActivityHistoryItem) NoSelectPrefix() int { return 0 }
+
+func (i *agentActivityHistoryItem) renderSelection(
+	ctx HistoryRenderContext,
+) selectionAnnotatedRender {
+	ctx = ctx.normalized()
+	rendered := i.Render(ctx)
+	annotated, ok := selectionAnnotateVisibleRows(
+		ctx.displayCellProfile(),
+		rendered,
+		0,
+	)
+	if !ok {
+		return selectionAnnotatedRender{rendered: rendered}
+	}
+	return selectionAnnotatedRender{rendered: annotated, annotated: true}
+}
 
 func agentActivityHash(activity agentToolTraceActivity) uint64 {
 	hash := fnv.New64a()

@@ -52,7 +52,18 @@ func contentProjectLine(
 	if width <= 0 {
 		return ""
 	}
-	projected := profile.truncateAt(line, width, startColumn)
+	var projected string
+	if selectionAnnotationsCollide(line) &&
+		profile.measure(line, startColumn) > width {
+		projected = selectionTruncateAnnotatedFailClosedAt(
+			profile,
+			line,
+			width,
+			startColumn,
+		)
+	} else {
+		projected = profile.truncateAt(line, width, startColumn)
+	}
 	return profile.balanceControlLines([]string{projected})[0]
 }
 
@@ -76,7 +87,17 @@ func contentEllipsize(
 	if suffixWidth >= width {
 		return suffix
 	}
-	head := profile.truncateAt(line, width-suffixWidth, startColumn)
+	var head string
+	if selectionAnnotationsCollide(line) {
+		head = selectionTruncateAnnotatedFailClosedAt(
+			profile,
+			line,
+			width-suffixWidth,
+			startColumn,
+		)
+	} else {
+		head = profile.truncateAt(line, width-suffixWidth, startColumn)
+	}
 	return contentProjectLine(profile, head+suffix, width, startColumn)
 }
 

@@ -571,7 +571,12 @@ func renderMCPHistorySection(
 	wrap bool,
 ) string {
 	if wrap {
-		content = wrapMCPHistoryContent(state.profile(), content, width)
+		content = wrapMCPHistoryContent(
+			state.profile(),
+			content,
+			width,
+			state.Context.selection,
+		)
 	}
 	return renderIndentedResultWithProfile(
 		state.profile(),
@@ -586,7 +591,18 @@ func wrapMCPHistoryContent(
 	profile DisplayCellProfile,
 	content string,
 	width int,
+	selection bool,
 ) string {
+	if selection {
+		if annotated, ok := selectionAnnotatedContentWrap(
+			profile,
+			content,
+			width,
+			5,
+		); ok {
+			return annotated
+		}
+	}
 	lines := strings.Split(content, "\n")
 	wrapped := make([]string, 0, len(lines))
 	for _, line := range lines {
