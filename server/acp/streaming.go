@@ -180,32 +180,16 @@ func (tam *ToolApprovalManager) RequestApproval(
 		defer timer.Stop()
 		select {
 		case <-timer.C:
-			req.mu.Lock()
-			if !req.resolved {
-				req.resolved = true
-				req.result <- ToolApprovalResult{
-					Approved: false,
-					Reason:   "permission request timed out",
-					TimedOut: true,
-				}
-			}
-			req.mu.Unlock()
-			tam.mu.Lock()
-			delete(tam.pending, sessionID)
-			tam.mu.Unlock()
+			tam.completeApproval(sessionID, req, ToolApprovalResult{
+				Approved: false,
+				Reason:   "permission request timed out",
+				TimedOut: true,
+			})
 		case <-ctx.Done():
-			req.mu.Lock()
-			if !req.resolved {
-				req.resolved = true
-				req.result <- ToolApprovalResult{
-					Approved: false,
-					Reason:   "context cancelled",
-				}
-			}
-			req.mu.Unlock()
-			tam.mu.Lock()
-			delete(tam.pending, sessionID)
-			tam.mu.Unlock()
+			tam.completeApproval(sessionID, req, ToolApprovalResult{
+				Approved: false,
+				Reason:   "context cancelled",
+			})
 		}
 	}()
 
@@ -215,27 +199,40 @@ func (tam *ToolApprovalManager) RequestApproval(
 // Resolve resolves a pending approval request with the given decision.
 // Returns false if no pending request exists for the session.
 func (tam *ToolApprovalManager) Resolve(sessionID acpsdk.SessionId, approved bool, reason string) bool {
+	return tam.completeApproval(sessionID, nil, ToolApprovalResult{
+		Approved: approved,
+		Reason:   reason,
+	})
+}
+
+// completeApproval removes the request from the pending set before making the
+// buffered result observable. All completion paths use the same lock order so
+// timeout, cancellation, and a client decision cannot race a stale pending row.
+func (tam *ToolApprovalManager) completeApproval(
+	sessionID acpsdk.SessionId,
+	expected *ToolApprovalRequest,
+	result ToolApprovalResult,
+) bool {
 	tam.mu.Lock()
 	req, ok := tam.pending[sessionID]
-	if ok {
-		delete(tam.pending, sessionID)
-	}
-	tam.mu.Unlock()
-
-	if !ok {
+	if !ok || (expected != nil && req != expected) {
+		tam.mu.Unlock()
 		return false
 	}
 
 	req.mu.Lock()
-	defer req.mu.Unlock()
 	if req.resolved {
+		delete(tam.pending, sessionID)
+		req.mu.Unlock()
+		tam.mu.Unlock()
 		return false
 	}
 	req.resolved = true
-	req.result <- ToolApprovalResult{
-		Approved: approved,
-		Reason:   reason,
-	}
+	delete(tam.pending, sessionID)
+	req.mu.Unlock()
+	tam.mu.Unlock()
+
+	req.result <- result
 	return true
 }
 

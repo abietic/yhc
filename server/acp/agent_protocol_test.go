@@ -243,6 +243,9 @@ func TestToolApprovalManager_ContextCancel(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timeout waiting for cancel result")
 	}
+	if tam.HasPending(sessionID) {
+		t.Fatal("should not have pending after context cancellation")
+	}
 }
 
 func TestToolApprovalManager_DenyResolve(t *testing.T) {
