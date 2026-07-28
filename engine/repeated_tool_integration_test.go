@@ -114,10 +114,29 @@ func TestRepeatedToolGuardStopsBeforeHooksPermissionAndExecution(t *testing.T) {
 	if got := promptCalls.Load(); got != 1 {
 		t.Fatalf("override prompts = %d, want 1", got)
 	}
-	if len(events) != 2 || events[0].Type != EventPermissionRequest || events[1].Type != EventPermissionResolved {
+	var interactions []QueryEvent
+	for _, event := range events {
+		if event.Type == EventPermissionRequest ||
+			event.Type == EventPermissionResolved {
+			interactions = append(interactions, event)
+		}
+	}
+	if len(interactions) != 2 ||
+		interactions[0].Type != EventPermissionRequest ||
+		interactions[1].Type != EventPermissionResolved {
 		t.Fatalf("interaction events = %#v", events)
 	}
-	request := events[0].PermissionRequest
+	if canonicalProjectionKindCount(
+		events,
+		CanonicalProjectionToolStart,
+	) != 4 ||
+		canonicalProjectionKindCount(
+			events,
+			CanonicalProjectionToolInput,
+		) != 2 {
+		t.Fatalf("canonical lifecycle events = %#v", events)
+	}
+	request := interactions[0].PermissionRequest
 	if request == nil || request.Kind != "repeated_tool" || request.Attempt != 3 || request.ToolName != "Count" || request.Input != nil {
 		t.Fatalf("safe repeated-tool request = %#v", request)
 	}

@@ -4,7 +4,6 @@ package acp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,7 +15,6 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
 
@@ -117,6 +115,7 @@ type Session struct {
 	promptWG     sync.WaitGroup
 	hookWG       sync.WaitGroup
 	hookCancel   context.CancelFunc
+	toolLedger   *acpToolLifecycleLedger
 	stateNotify  chan struct{}
 	closeOnce    sync.Once
 }
@@ -124,6 +123,7 @@ type Session struct {
 func newSession(id acpsdk.SessionId, engine *engine.QueryEngine, cwd string) *Session {
 	return &Session{
 		ID: id, Engine: engine, CreatedAt: time.Now(), CWD: cwd,
+		toolLedger:  newACPToolLifecycleLedger(),
 		stateNotify: make(chan struct{}, 1),
 	}
 }
@@ -153,6 +153,7 @@ func (s *Session) beginPrompt(cancel context.CancelFunc) bool {
 	}
 	s.promptActive = true
 	s.CancelFn = cancel
+	s.toolLedger = newACPToolLifecycleLedger()
 	s.promptWG.Add(1)
 	stateNotify := s.stateNotify
 	s.mu.Unlock()
@@ -548,6 +549,11 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 					return nil
 				},
 				func(evt engine.QueryEvent, cause error) {
+					a.settleACPToolLifecycleAfterDeliveryFailure(
+						sess,
+						evt,
+						cause,
+					)
 					settleACPProjectGraphPermissionAfterDeliveryFailure(
 						sess.Engine,
 						evt,
@@ -1218,6 +1224,18 @@ func (a *Agent) makeACPPermissionPrompt(sessionID acpsdk.SessionId) engine.Permi
 				"no ACP connection",
 			)
 		}
+		if err := a.ensureACPToolStartBeforePermission(
+			ctx,
+			sessionID,
+			request.ToolUseID,
+			request.ToolName,
+		); err != nil {
+			return acpPermissionTerminalResult(
+				request,
+				engine.PermissionDeny,
+				err.Error(),
+			)
+		}
 		if request.PlanApproval != nil {
 			return a.requestACPPlanApproval(ctx, sessionID, request)
 		}
@@ -1469,6 +1487,14 @@ func (a *Agent) makeACPRepeatedToolCallPrompt(sessionID acpsdk.SessionId) engine
 		if toolCtx != nil && strings.TrimSpace(toolCtx.SessionID) != "" {
 			targetSessionID = acpsdk.SessionId(toolCtx.SessionID)
 		}
+		if err := a.ensureACPToolStartBeforePermission(
+			ctx,
+			targetSessionID,
+			toolUseID,
+			toolName,
+		); err != nil {
+			return false, err.Error()
+		}
 		callID := acpsdk.ToolCallId(toolUseID)
 		if strings.TrimSpace(toolUseID) == "" {
 			callID = acpsdk.ToolCallId(fmt.Sprintf("call_%d", a.callID.Add(1)))
@@ -1512,66 +1538,26 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 	if a.conn == nil {
 		return nil
 	}
+	if evt.Type == engine.EventCanonicalProjection {
+		return a.projectCanonicalToolLifecycle(
+			ctx,
+			sessionID,
+			evt.CanonicalProjection,
+		)
+	}
 
 	switch evt.Type {
 	case engine.EventAssistant:
 		text := ""
-		var toolCalls []schema.ToolCall
 		if evt.AssistantMessage != nil {
 			text = evt.AssistantMessage.Content
-			toolCalls = evt.AssistantMessage.ToolCalls
 		} else if evt.Message != nil {
 			text = evt.Message.Content
-			toolCalls = evt.Message.ToolCalls
-		}
-		// Stream tool call start notifications
-		if len(toolCalls) > 0 {
-			for _, tc := range toolCalls {
-				var startOpts []acpsdk.ToolCallStartOpt
-				if args := strings.TrimSpace(tc.Function.Arguments); args != "" {
-					var parsed any
-					if err := json.Unmarshal([]byte(args), &parsed); err == nil {
-						startOpts = append(startOpts, acpsdk.WithStartRawInput(parsed))
-					} else {
-						startOpts = append(startOpts, acpsdk.WithStartRawInput(args))
-					}
-				}
-				_ = a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
-					SessionId: sessionID,
-					Update: acpsdk.StartToolCall(
-						acpsdk.ToolCallId(tc.ID),
-						tc.Function.Name,
-						startOpts...,
-					),
-				})
-			}
 		}
 		if text != "" {
 			return a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
 				SessionId: sessionID,
 				Update:    acpsdk.UpdateAgentMessageText(text),
-			})
-		}
-
-	case engine.EventToolResult:
-		var toolCallID, content string
-		if evt.ToolResultMessage != nil {
-			toolCallID = evt.ToolResultMessage.ToolCallID
-			content = evt.ToolResultMessage.Content
-		} else if evt.Message != nil {
-			toolCallID = evt.Message.ToolCallID
-			content = evt.Message.Content
-		}
-		if toolCallID != "" {
-			return a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
-				SessionId: sessionID,
-				Update: acpsdk.UpdateToolCall(
-					acpsdk.ToolCallId(toolCallID),
-					acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted),
-					acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{
-						acpsdk.ToolContent(acpsdk.TextBlock(content)),
-					}),
-				),
 			})
 		}
 
@@ -1610,19 +1596,6 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 				Update: acpsdk.SessionUpdate{CurrentModeUpdate: &acpsdk.SessionCurrentModeUpdate{
 					CurrentModeId: acpsdk.SessionModeId(evt.PlanStateTransition.PermissionMode),
 				}},
-			})
-		}
-
-	case engine.EventToolProgress:
-		if evt.ToolProgress != nil && evt.ToolProgress.ToolUseID != "" {
-			return a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
-				SessionId: sessionID,
-				Update: acpsdk.UpdateToolCall(
-					acpsdk.ToolCallId(evt.ToolProgress.ToolUseID),
-					acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{
-						acpsdk.ToolContent(acpsdk.TextBlock(evt.ToolProgress.Content)),
-					}),
-				),
 			})
 		}
 

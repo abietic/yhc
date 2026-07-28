@@ -750,7 +750,8 @@ func applyToolContracts(r *Registry) {
 	r.generation++
 }
 
-// ToolProgressEvent carries incremental progress from a running tool.
+// ToolProgressEvent carries a complete replacement-safe progress snapshot from
+// a running tool. Callers must not concatenate successive Content values.
 type ToolProgressEvent struct {
 	ToolName  string
 	ToolUseID string

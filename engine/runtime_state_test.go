@@ -119,6 +119,55 @@ func TestRuntimeStateStoreRejectsInvalidTransitionsWithoutMutation(t *testing.T)
 	}
 }
 
+func TestRuntimeStateStoreRetainsOnlyCanonicalProjectionMetadata(t *testing.T) {
+	event := runtimeTestEvent(
+		1,
+		"turn-1",
+		EventCanonicalProjection,
+		func(evt *QueryEvent) {
+			evt.CanonicalProjection = &CanonicalProjectionEvent{
+				Version: CanonicalProjectionVersion,
+				Kind:    CanonicalProjectionToolInput,
+				Tool: &CanonicalToolPayload{
+					ToolCallID: "call-1",
+					EffectiveInput: []byte(
+						`{"authorization":"[redacted]","path":"private"}`,
+					),
+				},
+			}
+		},
+	)
+	store := NewRuntimeStateStore()
+	if err := store.Apply(event); err != nil {
+		t.Fatal(err)
+	}
+	thread, ok := store.ThreadSnapshot("thread-1")
+	if !ok || len(thread.Events) != 1 {
+		t.Fatalf("thread snapshot = %#v", thread)
+	}
+	record := thread.Events[0]
+	if record.ToolUseID != "call-1" ||
+		record.Summary != string(CanonicalProjectionToolInput) {
+		t.Fatalf("canonical event record = %#v", record)
+	}
+	if strings.Contains(record.Summary, "private") ||
+		strings.Contains(record.Summary, "authorization") {
+		t.Fatalf("canonical event summary retained raw input: %#v", record)
+	}
+
+	invalid := runtimeTestEvent(
+		1,
+		"turn-invalid",
+		EventCanonicalProjection,
+		nil,
+	)
+	invalid.ThreadID = "thread-invalid"
+	if err := NewRuntimeStateStore().Apply(invalid); err == nil ||
+		!strings.Contains(err.Error(), "no payload") {
+		t.Fatalf("missing canonical payload error = %v", err)
+	}
+}
+
 func TestRuntimeStateStoreRetainsTerminalAfterEventEviction(t *testing.T) {
 	store := NewRuntimeStateStore(RuntimeStoreLimits{EventsPerThread: 2, MessagesPerThread: 1, ToolsPerThread: 1})
 	events := []QueryEvent{

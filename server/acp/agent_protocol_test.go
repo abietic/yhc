@@ -1293,7 +1293,16 @@ func TestACPProjectGraphPlanDecisionUsesProductionResolver(t *testing.T) {
 				t.Fatalf("ProjectGraph Plan request = %#v", request)
 			}
 
-			agent := &Agent{permissionTimeout: time.Second}
+			agent := &Agent{
+				permissionTimeout: time.Second,
+				sessions: map[acpsdk.SessionId]*Session{
+					acpsdk.SessionId(sessionID): newSession(
+						acpsdk.SessionId(sessionID),
+						nil,
+						root,
+					),
+				},
+			}
 			client := &planSelectingPermissionClient{
 				optionID: test.optionID,
 			}
@@ -1396,7 +1405,12 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 			); err != nil {
 				t.Fatal(err)
 			}
-			agent := &Agent{permissionTimeout: time.Second}
+			agent := &Agent{
+				permissionTimeout: time.Second,
+				sessions: map[acpsdk.SessionId]*Session{
+					"session-1": newSession("session-1", nil, ""),
+				},
+			}
 			client := &planSelectingPermissionClient{optionID: test.optionID, optionIDs: test.optionIDs}
 			c2aR, c2aW := io.Pipe()
 			a2cR, a2cW := io.Pipe()
@@ -1516,7 +1530,12 @@ func TestACPPlanBypassSecondRoundFailureFailsClosed(t *testing.T) {
 			if err := os.WriteFile(planPath, []byte("# Plan"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			agent := &Agent{permissionTimeout: time.Second}
+			agent := &Agent{
+				permissionTimeout: time.Second,
+				sessions: map[acpsdk.SessionId]*Session{
+					"s": newSession("s", nil, ""),
+				},
+			}
 			client := &planSelectingPermissionClient{optionID: "plan_bypass", optionIDs: []string{"plan_bypass"}, errAt: 2, err: test.err}
 			c2aR, c2aW := io.Pipe()
 			a2cR, a2cW := io.Pipe()
@@ -1524,7 +1543,7 @@ func TestACPPlanBypassSecondRoundFailureFailsClosed(t *testing.T) {
 			agent.SetConnection(agentConn)
 			_ = acpsdk.NewClientSideConnection(client, c2aW, a2cR)
 			t.Cleanup(func() { _ = c2aW.Close(); _ = a2cW.Close(); _ = c2aR.Close(); _ = a2cR.Close() })
-			got := agent.makeACPPermissionPrompt("s")(context.Background(), engine.PermissionPromptRequest{ToolName: "ExitPlanMode", PlanApproval: &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1, PlanFileIdentity: planPath}})
+			got := agent.makeACPPermissionPrompt("s")(context.Background(), engine.PermissionPromptRequest{ToolName: "ExitPlanMode", ToolUseID: "r", PlanApproval: &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1, PlanFileIdentity: planPath}})
 			if got.Decision != test.want || got.PlanApproval == nil || got.PlanApproval.Outcome != engine.PlanApprovalCancel || got.PlanApproval.Confirmed {
 				t.Fatalf("failure result = %#v", got)
 			}
@@ -1877,6 +1896,35 @@ func TestACP_ToolApprovalFlow_Deny(t *testing.T) {
 		return
 	}
 	_ = resp
+	denyClient.mu.Lock()
+	updates := append(
+		[]acpsdk.SessionNotification(nil),
+		denyClient.updates...,
+	)
+	denyClient.mu.Unlock()
+	starts := 0
+	failedTerminals := 0
+	for _, update := range updates {
+		if update.Update.ToolCall != nil &&
+			update.Update.ToolCall.ToolCallId == "call_deny_1" {
+			starts++
+		}
+		if update.Update.ToolCallUpdate != nil &&
+			update.Update.ToolCallUpdate.ToolCallId == "call_deny_1" &&
+			update.Update.ToolCallUpdate.Status != nil &&
+			*update.Update.ToolCallUpdate.Status ==
+				acpsdk.ToolCallStatusFailed {
+			failedTerminals++
+		}
+	}
+	if starts != 1 || failedTerminals != 1 {
+		t.Fatalf(
+			"denied lifecycle starts=%d failed_terminals=%d updates=%#v",
+			starts,
+			failedTerminals,
+			updates,
+		)
+	}
 }
 
 // denyingPermissionClient always denies permission requests.

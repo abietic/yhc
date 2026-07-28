@@ -1170,6 +1170,13 @@ func validateRuntimeEventEnvelope(evt QueryEvent) error {
 		default:
 			return fmt.Errorf("runtime state: command %q has invalid result status %q", result.Command, result.Status)
 		}
+	case EventCanonicalProjection:
+		if evt.CanonicalProjection == nil {
+			return fmt.Errorf("runtime state: canonical projection event has no payload")
+		}
+		if err := evt.CanonicalProjection.Validate(); err != nil {
+			return fmt.Errorf("runtime state: invalid canonical projection: %w", err)
+		}
 	case EventTerminal:
 		if evt.TerminalInfo == nil {
 			return fmt.Errorf("runtime state: terminal event has no terminal info")
@@ -1384,6 +1391,10 @@ func runtimeEventRecord(evt QueryEvent) RuntimeEventRecord {
 
 func runtimeEventToolIdentity(evt QueryEvent) (string, string) {
 	switch {
+	case evt.CanonicalProjection != nil &&
+		evt.CanonicalProjection.Tool != nil:
+		return evt.CanonicalProjection.Tool.ToolName,
+			evt.CanonicalProjection.Tool.ToolCallID
 	case evt.ToolProgress != nil:
 		return evt.ToolProgress.ToolName, evt.ToolProgress.ToolUseID
 	case evt.TaskProgress != nil:
@@ -1407,6 +1418,8 @@ func runtimeEventToolIdentity(evt QueryEvent) (string, string) {
 
 func runtimeEventSummary(evt QueryEvent) string {
 	switch {
+	case evt.CanonicalProjection != nil:
+		return string(evt.CanonicalProjection.Kind)
 	case evt.AgentLifecycle != nil:
 		if evt.AgentLifecycle.Phase == "backgrounded" {
 			return "backgrounded"

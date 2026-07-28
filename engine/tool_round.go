@@ -91,6 +91,8 @@ func runCanonicalToolRound(
 	var toolContextMu sync.Mutex
 	var outcomesMu sync.Mutex
 	outcomeByID := make(map[string]*toolExecutionOutcome, len(schedule.Calls))
+	var projectionErrMu sync.Mutex
+	var lifecycleProjectionErr error
 
 	completed := execution.ExecuteCommittedToolCalls(
 		rootCtx,
@@ -152,6 +154,19 @@ func runCanonicalToolRound(
 				toolCtx = tools.WithProgressFn(
 					toolCtx,
 					func(event tools.ToolProgressEvent) {
+						projection, projectionErr := buildCanonicalToolProgressProjection(
+							toolCall.ID,
+							event.Content,
+						)
+						if projectionErr != nil {
+							projectionErrMu.Lock()
+							if lifecycleProjectionErr == nil {
+								lifecycleProjectionErr = projectionErr
+							}
+							projectionErrMu.Unlock()
+							return
+						}
+						yield(projection)
 						yield(QueryEvent{
 							Type: EventToolProgress,
 							ToolProgress: &ToolProgressEvent{
@@ -207,6 +222,15 @@ func runCanonicalToolRound(
 			},
 		},
 	)
+	projectionErrMu.Lock()
+	projectionErr := lifecycleProjectionErr
+	projectionErrMu.Unlock()
+	if projectionErr != nil {
+		return canonicalToolRoundResult{}, fmt.Errorf(
+			"project canonical tool progress: %w",
+			projectionErr,
+		)
+	}
 	if len(completed) != len(schedule.Calls) {
 		return canonicalToolRoundResult{}, fmt.Errorf(
 			"canonical tool round returned %d results for %d scheduled calls",
@@ -239,7 +263,13 @@ func runCanonicalToolRound(
 			CallID:  planned.CallID,
 			Outcome: outcome,
 		})
-		emitStreamingToolResult(yield, &result.toolResults, toolResult)
+		if err := emitStreamingToolResult(
+			yield,
+			&result.toolResults,
+			toolResult,
+		); err != nil {
+			return canonicalToolRoundResult{}, err
+		}
 	}
 	emitTaskLifecycleEvents(yield, input.params.TaskLifecycleDrainer)
 

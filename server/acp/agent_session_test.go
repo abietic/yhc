@@ -1320,7 +1320,7 @@ func TestACP_EventStreaming_ToolCallLifecycle(t *testing.T) {
 
 	updates := client.getUpdates()
 
-	var hasToolCallStart, hasToolCallComplete, hasText bool
+	var hasToolCallStart, hasToolCallFailed, hasText bool
 	for _, u := range updates {
 		if u.Update.ToolCall != nil {
 			hasToolCallStart = true
@@ -1328,9 +1328,10 @@ func TestACP_EventStreaming_ToolCallLifecycle(t *testing.T) {
 				t.Errorf("tool call start title mismatch: got %q", u.Update.ToolCall.Title)
 			}
 		}
-		if u.Update.ToolCallUpdate != nil && u.Update.ToolCallUpdate.Status != nil &&
-			*u.Update.ToolCallUpdate.Status == acpsdk.ToolCallStatusCompleted {
-			hasToolCallComplete = true
+		if u.Update.ToolCallUpdate != nil &&
+			u.Update.ToolCallUpdate.Status != nil &&
+			*u.Update.ToolCallUpdate.Status == acpsdk.ToolCallStatusFailed {
+			hasToolCallFailed = true
 		}
 		if u.Update.AgentMessageChunk != nil {
 			hasText = true
@@ -1340,8 +1341,8 @@ func TestACP_EventStreaming_ToolCallLifecycle(t *testing.T) {
 	if !hasToolCallStart {
 		t.Error("expected tool_call start event")
 	}
-	if !hasToolCallComplete {
-		t.Error("expected tool_call_update completed event")
+	if !hasToolCallFailed {
+		t.Error("expected failed terminal update for missing file")
 	}
 	if !hasText {
 		t.Error("expected agent_message_chunk event")
@@ -1569,11 +1570,13 @@ var (
 func TestACP_ToolCallRawInputForwarded(t *testing.T) {
 	tests := []struct {
 		name      string
+		toolName  string
 		arguments string
 		check     func(*testing.T, any)
 	}{
 		{
 			name:      "non-empty object",
+			toolName:  "Read",
 			arguments: `{"file_path": "/tmp/raw_input_test.txt"}`,
 			check: func(t *testing.T, raw any) {
 				t.Helper()
@@ -1588,6 +1591,7 @@ func TestACP_ToolCallRawInputForwarded(t *testing.T) {
 		},
 		{
 			name:      "empty object",
+			toolName:  "TaskList",
 			arguments: `{}`,
 			check: func(t *testing.T, raw any) {
 				t.Helper()
@@ -1612,7 +1616,7 @@ func TestACP_ToolCallRawInputForwarded(t *testing.T) {
 							ID:   "call_raw_1",
 							Type: "function",
 							Function: schema.FunctionCall{
-								Name:      "Read",
+								Name:      tt.toolName,
 								Arguments: tt.arguments,
 							},
 						}},
@@ -1648,12 +1652,13 @@ func TestACP_ToolCallRawInputForwarded(t *testing.T) {
 
 			var raw any
 			for _, u := range client.getUpdates() {
-				if u.Update.ToolCall != nil && u.Update.ToolCall.RawInput != nil {
-					raw = u.Update.ToolCall.RawInput
+				if u.Update.ToolCallUpdate != nil &&
+					u.Update.ToolCallUpdate.RawInput != nil {
+					raw = u.Update.ToolCallUpdate.RawInput
 				}
 			}
 			if raw == nil {
-				t.Fatal("tool call start omitted rawInput")
+				t.Fatal("tool input update omitted rawInput")
 			}
 			tt.check(t, raw)
 		})

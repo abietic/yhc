@@ -89,11 +89,24 @@ func TestEmitStreamingToolResultOrdersSupplementalAttachments(t *testing.T) {
 		BeforeMessages: []*schema.Message{before},
 		Message:        result,
 		AfterMessages:  []*schema.Message{after},
+		ToolCallID:     "tool-stream",
+		ToolName:       "Read",
+		Result:         "result",
 	}
 	var events []QueryEvent
 	var messages []*schema.Message
-	emitStreamingToolResult(func(event QueryEvent) { events = append(events, event) }, &messages, completed)
-	if len(events) != 3 || events[0].Type != EventAttachment || events[1].Type != EventToolResult || events[2].Type != EventAttachment {
+	if err := emitStreamingToolResult(
+		func(event QueryEvent) { events = append(events, event) },
+		&messages,
+		completed,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 4 ||
+		events[0].Type != EventAttachment ||
+		events[1].Type != EventCanonicalProjection ||
+		events[2].Type != EventToolResult ||
+		events[3].Type != EventAttachment {
 		t.Fatalf("streaming event order = %#v", events)
 	}
 	if len(messages) != 3 || messages[0] != before || messages[1] != result || messages[2] != after {

@@ -98,9 +98,9 @@ type QueryEvent struct {
 	// For terminal (final event when the query loop ends)
 	TerminalInfo *Terminal
 
-	// CanonicalProjection is the additive P23.1 engine-internal lifecycle
-	// envelope. It has no current producer or consumer; the embedded
-	// RuntimeEventEnvelope remains the identity and ordering owner.
+	// CanonicalProjection is the versioned engine-owned projection lifecycle
+	// envelope. The embedded RuntimeEventEnvelope remains the identity and
+	// ordering owner.
 	CanonicalProjection *CanonicalProjectionEvent
 }
 
@@ -135,6 +135,7 @@ const (
 	EventClassifierStatus    QueryEventType = "classifier_status"
 	EventPermissionReview    QueryEventType = "permission_review"
 	EventPlanStateTransition QueryEventType = "plan_state_transition"
+	EventCanonicalProjection QueryEventType = "canonical_projection"
 )
 
 // RuntimeEventEnvelope identifies and orders an event independently of its
@@ -178,7 +179,8 @@ func (e QueryEvent) Family() RuntimeEventFamily {
 		return RuntimeFamilyTurnMessage
 	case EventCommandResult:
 		return RuntimeFamilyTurnMessage
-	case EventToolResult, EventToolProgress, EventToolUseSummary:
+	case EventToolResult, EventToolProgress, EventToolUseSummary,
+		EventCanonicalProjection:
 		return RuntimeFamilyTool
 	case EventTaskProgress, EventAgentLifecycle, EventTaskLifecycle, EventWorktreeLifecycle:
 		return RuntimeFamilyAgent
@@ -206,6 +208,7 @@ func IsLosslessRuntimeEvent(eventType QueryEventType) bool {
 		EventPermissionResolved,
 		EventPlanStateTransition,
 		EventWorktreeLifecycle,
+		EventCanonicalProjection,
 		EventTerminal:
 		return true
 	default:

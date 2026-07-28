@@ -40,6 +40,19 @@ func executeToolCall(
 	if toolCall == nil {
 		return nil
 	}
+	if yieldFn != nil {
+		startEvent, err := buildCanonicalToolStartProjection(toolCall)
+		if err != nil {
+			return &toolExecutionOutcome{
+				Result: newToolResultMessage(
+					toolCall,
+					fmt.Sprintf("failed to project tool start: %v", err),
+					true,
+				),
+			}
+		}
+		yieldFn(startEvent)
+	}
 
 	toolName := toolCall.Function.Name
 	toolUseID := toolCall.ID
@@ -388,6 +401,24 @@ func executeToolCall(
 		toolAttachments = append(toolAttachments, message)
 	})
 
+	if yieldFn != nil {
+		inputEvent, projectionErr := buildCanonicalToolInputProjection(
+			toolUseID,
+			currentInput,
+		)
+		if projectionErr != nil {
+			outcome.Result = newToolResultMessage(
+				toolCall,
+				fmt.Sprintf(
+					"failed to project effective tool input: %v",
+					projectionErr,
+				),
+				true,
+			)
+			return outcome
+		}
+		yieldFn(inputEvent)
+	}
 	result, execErr := params.ToolExecutor(ctx, toolName, jsonInput)
 	attachmentMu.Lock()
 	attachmentOpen = false

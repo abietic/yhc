@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -361,7 +362,94 @@ func (r *canonicalQueryRecorder) finish(terminal Terminal, maxTurns *int) canoni
 			FinalMessageDigest: canonicalDigest(r.lastStream),
 		}},
 	)
+	normalizeConcurrentCanonicalToolProjectionBlocks(r.trace.Records)
 	return cloneTraceWithoutTesting(r.trace)
+}
+
+// normalizeConcurrentCanonicalToolProjectionBlocks gives the compatibility
+// trace one stable representation for causally independent lifecycle events.
+// Production keeps the real RuntimeEventEnvelope order: concurrent safe tools
+// may enter executeToolCall in either goroutine order. Within each contiguous
+// projection-only block, the trace orders lifecycle phases and then the stable
+// model-observation identity. It also reassigns the same sequence slots to the
+// normalized records. Non-projection boundaries, including permission and
+// legacy result events, never move.
+func normalizeConcurrentCanonicalToolProjectionBlocks(
+	records []canonicalTraceRecord,
+) {
+	for start := 0; start < len(records); {
+		if _, _, ok := canonicalToolProjectionSortKey(records[start]); !ok {
+			start++
+			continue
+		}
+		end := start + 1
+		for end < len(records) {
+			if _, _, ok := canonicalToolProjectionSortKey(records[end]); !ok {
+				break
+			}
+			end++
+		}
+		if end-start > 1 {
+			sequences := make([]uint64, 0, end-start)
+			for index := start; index < end; index++ {
+				sequences = append(
+					sequences,
+					records[index].Event.Sequence,
+				)
+			}
+			sort.Slice(sequences, func(i, j int) bool {
+				return sequences[i] < sequences[j]
+			})
+			sort.SliceStable(records[start:end], func(i, j int) bool {
+				leftID, leftPhase, _ := canonicalToolProjectionSortKey(records[start+i])
+				rightID, rightPhase, _ := canonicalToolProjectionSortKey(records[start+j])
+				if leftPhase != rightPhase {
+					return leftPhase < rightPhase
+				}
+				return leftID < rightID
+			})
+			for index := start; index < end; index++ {
+				records[index].Event.Sequence = sequences[index-start]
+			}
+		}
+		start = end
+	}
+}
+
+func canonicalToolProjectionSortKey(
+	record canonicalTraceRecord,
+) (int, int, bool) {
+	if record.Kind != "event" ||
+		record.Event == nil ||
+		record.Event.Type != string(EventCanonicalProjection) {
+		return 0, 0, false
+	}
+	var payload struct {
+		Kind       CanonicalProjectionKind `json:"canonical_kind"`
+		ToolCallID string                  `json:"tool_call_id"`
+	}
+	if json.Unmarshal([]byte(record.Event.Payload), &payload) != nil ||
+		payload.ToolCallID == "" {
+		return 0, 0, false
+	}
+	identityOrdinal := 0
+	if _, err := fmt.Sscanf(
+		payload.ToolCallID,
+		"<id-%d>",
+		&identityOrdinal,
+	); err != nil {
+		return 0, 0, false
+	}
+	phase := map[CanonicalProjectionKind]int{
+		CanonicalProjectionToolStart:    1,
+		CanonicalProjectionToolInput:    2,
+		CanonicalProjectionToolProgress: 3,
+		CanonicalProjectionToolTerminal: 4,
+	}[payload.Kind]
+	if phase == 0 {
+		return 0, 0, false
+	}
+	return identityOrdinal, phase, true
 }
 
 func runCanonicalQuery(
@@ -508,6 +596,45 @@ func canonicalEventPayload(normalizer *canonicalTraceNormalizer, event QueryEven
 	}
 	if event.TombstoneUUID != "" {
 		payload["tombstone_uuid"] = normalizer.identity(event.TombstoneUUID)
+	}
+	if event.Type == EventCanonicalProjection &&
+		event.CanonicalProjection != nil {
+		projection := event.CanonicalProjection
+		payload["canonical_kind"] = projection.Kind
+		if projection.Tool != nil {
+			payload["tool_call_id"] = normalizer.identity(
+				projection.Tool.ToolCallID,
+			)
+			if projection.Tool.ToolName != "" {
+				payload["tool_name"] = projection.Tool.ToolName
+			}
+			if len(projection.Tool.EffectiveInput) > 0 {
+				var input any
+				if json.Unmarshal(
+					projection.Tool.EffectiveInput,
+					&input,
+				) == nil {
+					payload["effective_input"] = normalizer.value(input)
+				}
+			}
+			if projection.Tool.Content != "" {
+				payload["content"] = normalizer.text(
+					projection.Tool.Content,
+				)
+			}
+			if projection.Tool.Outcome != "" {
+				payload["outcome"] = projection.Tool.Outcome
+			}
+			if len(projection.Tool.RawOutput) > 0 {
+				var output any
+				if json.Unmarshal(
+					projection.Tool.RawOutput,
+					&output,
+				) == nil {
+					payload["raw_output"] = normalizer.value(output)
+				}
+			}
+		}
 	}
 	if len(payload) == 0 {
 		return ""

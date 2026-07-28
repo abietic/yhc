@@ -4,12 +4,18 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/execution"
 )
 
 // CanonicalProjectionVersion is the only accepted envelope version for the
-// engine-internal canonical projection lifecycle (P23.1). The envelope is
-// additive and transport-neutral: no current producer populates it and no
-// consumer reads it.
+// engine-owned canonical projection lifecycle. P23.1 introduced the
+// transport-neutral shape; P23.2 activates the tool producer and ACP consumer.
 const CanonicalProjectionVersion = 1
 
 // CanonicalProjectionKind is the closed union of lifecycle kinds carried by a
@@ -43,10 +49,10 @@ const (
 )
 
 // CanonicalProjectionEvent is the engine-internal canonical projection
-// lifecycle envelope accepted under P23.1. It is transport-neutral and purely
-// additive: QueryEvent's embedded RuntimeEventEnvelope remains the identity
-// and ordering owner, and no SDK type appears in this shape. Exactly one
-// payload pointer is set, selected by Kind.
+// lifecycle envelope introduced under P23.1. It is transport-neutral:
+// QueryEvent's embedded RuntimeEventEnvelope remains the identity and ordering
+// owner, and no SDK type appears in this shape. Exactly one payload pointer is
+// set, selected by Kind.
 type CanonicalProjectionEvent struct {
 	Version   int
 	Kind      CanonicalProjectionKind
@@ -221,4 +227,293 @@ func (e *CanonicalProjectionEvent) Clone() *CanonicalProjectionEvent {
 		}
 	}
 	return out
+}
+
+// canonicalRedactedPlaceholder is the only literal ever substituted for
+// redacted credential material. Diagnostics and payloads never interpolate
+// the private bytes that were removed.
+const canonicalRedactedPlaceholder = "[redacted]"
+
+// Builder errors are bounded static values; private payload bytes are never
+// interpolated into diagnostics.
+var (
+	errCanonicalProjectionNilToolCall = errors.New("canonical projection: nil tool call")
+	errCanonicalProjectionNilResult   = errors.New("canonical projection: nil tool result")
+	errCanonicalProjectionNilInput    = errors.New("canonical projection: nil effective input")
+)
+
+// canonicalCredentialKeyMarkers are matched after separator and camelCase
+// normalization against complete object keys or underscore-delimited suffixes.
+// Matching keys have their entire value replaced.
+var canonicalCredentialKeyMarkers = []string{
+	"secret",
+	"token",
+	"password",
+	"credential",
+	"authorization",
+	"authorization_header",
+	"cookie",
+	"api_key",
+	"apikey",
+	"private_key",
+	"access_key",
+}
+
+// canonicalSecretTextPatterns are high-confidence credential byte patterns
+// (AWS/GCP/GitHub/OpenAI/Anthropic/Slack tokens and PEM private-key blocks)
+// replaced inside every string value, progress snapshot, and terminal output.
+var canonicalSecretTextPatterns = []*regexp.Regexp{
+	// PEM private-key block; an unterminated block redacts through end of
+	// string because everything after the header is key material.
+	regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)`),
+	regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`),    // AWS access key ID
+	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),        // GCP API key
+	regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{16,}\b`),   // GitHub token
+	regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}\b`), // GitHub fine-grained PAT
+	regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}\b`),        // OpenAI / Anthropic
+	regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`), // Slack token
+}
+
+var (
+	canonicalCredentialAcronymBoundary = regexp.MustCompile(
+		`([A-Z]+)([A-Z][a-z])`,
+	)
+	canonicalCredentialWordBoundary = regexp.MustCompile(
+		`([a-z0-9])([A-Z])`,
+	)
+	canonicalCredentialSeparator   = regexp.MustCompile(`[^A-Za-z0-9]+`)
+	canonicalCredentialTextPattern = regexp.MustCompile(
+		`(?i)\b([a-z0-9_.-]*(?:api[_-]?key|authorization(?:[_-]?header)?|credential|password|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|cookie))(\s*[:=]\s*)([^\s,;]+)`,
+	)
+	canonicalAuthorizationTextPattern = regexp.MustCompile(
+		`(?i)\b([a-z0-9_.-]*authorization(?:[_-]?header)?)(\s*[:=]\s*)(?:bearer|basic)\s+[^\s,;]+`,
+	)
+	canonicalBearerTextPattern = regexp.MustCompile(
+		`(?i)\bBearer\s+[^\s,;]+`,
+	)
+)
+
+// canonicalConfigNameKeys are sibling keys whose string value can name a
+// credential setting (Config tool "setting"/legacy "key" shapes, generic
+// "name"); when one does, the sibling "value" entry is redacted.
+var canonicalConfigNameKeys = []string{"setting", "key", "name"}
+
+// buildCanonicalToolStartProjection constructs the version-1 tool_start
+// projection fact for one committed tool call: call ID and name only, never
+// input. It is transport-neutral: it does not emit, reorder, or mutate any
+// execution state.
+func buildCanonicalToolStartProjection(call *schema.ToolCall) (QueryEvent, error) {
+	if call == nil {
+		return QueryEvent{}, errCanonicalProjectionNilToolCall
+	}
+	if call.ID == "" {
+		return QueryEvent{}, errCanonicalProjectionToolCallID
+	}
+	if call.Function.Name == "" {
+		return QueryEvent{}, errCanonicalProjectionToolName
+	}
+	return newCanonicalToolProjectionEvent(CanonicalProjectionToolStart, &CanonicalToolPayload{
+		ToolCallID: call.ID,
+		ToolName:   call.Function.Name,
+	})
+}
+
+// buildCanonicalToolInputProjection constructs the tool_input projection fact
+// carrying the final redacted effective input as a JSON object. The caller's
+// input map is never mutated.
+func buildCanonicalToolInputProjection(toolCallID string, input map[string]any) (QueryEvent, error) {
+	if toolCallID == "" {
+		return QueryEvent{}, errCanonicalProjectionToolCallID
+	}
+	if input == nil {
+		return QueryEvent{}, errCanonicalProjectionNilInput
+	}
+	redacted := redactCanonicalProjectionValue(input)
+	encoded, err := json.Marshal(redacted)
+	if err != nil {
+		return QueryEvent{}, fmt.Errorf("canonical projection: encode effective input: %w", err)
+	}
+	return newCanonicalToolProjectionEvent(CanonicalProjectionToolInput, &CanonicalToolPayload{
+		ToolCallID:     toolCallID,
+		EffectiveInput: json.RawMessage(encoded),
+	})
+}
+
+// buildCanonicalToolProgressProjection constructs the tool_progress
+// projection fact carrying a redacted complete replacement snapshot.
+func buildCanonicalToolProgressProjection(toolCallID, snapshot string) (QueryEvent, error) {
+	if toolCallID == "" {
+		return QueryEvent{}, errCanonicalProjectionToolCallID
+	}
+	return newCanonicalToolProjectionEvent(CanonicalProjectionToolProgress, &CanonicalToolPayload{
+		ToolCallID: toolCallID,
+		Content:    redactCanonicalProjectionText(snapshot),
+	})
+}
+
+// buildCanonicalToolTerminalProjection constructs the tool_terminal
+// projection fact for one normalized execution result: IsError maps to failed
+// and success to completed, and RawOutput carries the redacted actual result
+// string as JSON.
+func buildCanonicalToolTerminalProjection(result *execution.ToolResult) (QueryEvent, error) {
+	if result == nil {
+		return QueryEvent{}, errCanonicalProjectionNilResult
+	}
+	if result.ToolCallID == "" {
+		return QueryEvent{}, errCanonicalProjectionToolCallID
+	}
+	outcome := CanonicalToolOutcomeCompleted
+	if result.IsError {
+		outcome = CanonicalToolOutcomeFailed
+	}
+	encoded, err := json.Marshal(redactCanonicalProjectionText(result.Result))
+	if err != nil {
+		return QueryEvent{}, fmt.Errorf("canonical projection: encode raw output: %w", err)
+	}
+	return newCanonicalToolProjectionEvent(CanonicalProjectionToolTerminal, &CanonicalToolPayload{
+		ToolCallID: result.ToolCallID,
+		Outcome:    outcome,
+		RawOutput:  json.RawMessage(encoded),
+	})
+}
+
+// newCanonicalToolProjectionEvent wraps one tool payload in a version-1
+// canonical projection QueryEvent and enforces that every returned payload
+// validates against the frozen version-1 contract.
+func newCanonicalToolProjectionEvent(
+	kind CanonicalProjectionKind,
+	payload *CanonicalToolPayload,
+) (QueryEvent, error) {
+	projection := &CanonicalProjectionEvent{
+		Version: CanonicalProjectionVersion,
+		Kind:    kind,
+		Tool:    payload,
+	}
+	if err := projection.Validate(); err != nil {
+		return QueryEvent{}, err
+	}
+	return QueryEvent{
+		Type:                EventCanonicalProjection,
+		CanonicalProjection: projection,
+	}, nil
+}
+
+// redactCanonicalProjectionValue applies the project-owned diagnostic
+// redaction: JSON shape and ordinary values are preserved, values under
+// credential-like keys are replaced with the redacted placeholder, and
+// high-confidence credential byte patterns are replaced inside strings. The
+// input is never mutated; redacted containers are fresh copies.
+func redactCanonicalProjectionValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		redactSiblingValue := mapNamesCredentialSetting(typed)
+		out := make(map[string]any, len(typed))
+		for key, item := range typed {
+			if canonicalCredentialKey(key) ||
+				(redactSiblingValue && strings.EqualFold(key, "value")) {
+				out[key] = canonicalRedactedPlaceholder
+				continue
+			}
+			out[key] = redactCanonicalProjectionValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for index := range typed {
+			out[index] = redactCanonicalProjectionValue(typed[index])
+		}
+		return out
+	case string:
+		return redactCanonicalProjectionText(typed)
+	default:
+		return value
+	}
+}
+
+// canonicalCredentialKey reports whether an object key names a credential.
+// Matching normalizes separators, camelCase, and acronym prefixes; a marker
+// exact or suffix match covers compound keys such as
+// "aws_secret_access_key" without treating unrelated keys such as
+// "tokenizer" as credentials.
+func canonicalCredentialKey(key string) bool {
+	normalized := normalizeCanonicalCredentialIdentifier(key)
+	for _, marker := range canonicalCredentialKeyMarkers {
+		if normalized == marker ||
+			strings.HasSuffix(normalized, "_"+marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// mapNamesCredentialSetting reports whether any Config-style sibling key
+// ("setting", legacy "key", or "name") holds a string that names a
+// credential, in which case the sibling "value" entry must be redacted.
+func mapNamesCredentialSetting(object map[string]any) bool {
+	for key, item := range object {
+		if !canonicalConfigNameKey(key) {
+			continue
+		}
+		name, ok := item.(string)
+		if !ok {
+			continue
+		}
+		normalized := normalizeCanonicalCredentialIdentifier(name)
+		for _, marker := range canonicalCredentialKeyMarkers {
+			if normalized == marker ||
+				strings.HasSuffix(normalized, "_"+marker) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// normalizeCanonicalCredentialIdentifier converts common snake, kebab,
+// dotted, spaced, camelCase, and acronym-prefixed names into one lowercase
+// underscore form without making substring matches. That covers identifiers
+// such as clientSecret and AWSSecretAccessKey while preserving tokenizer.
+func normalizeCanonicalCredentialIdentifier(value string) string {
+	value = canonicalCredentialAcronymBoundary.ReplaceAllString(
+		value,
+		"${1}_${2}",
+	)
+	value = canonicalCredentialWordBoundary.ReplaceAllString(
+		value,
+		"${1}_${2}",
+	)
+	value = canonicalCredentialSeparator.ReplaceAllString(value, "_")
+	return strings.Trim(strings.ToLower(value), "_")
+}
+
+// canonicalConfigNameKey reports whether a key can name a setting in a
+// Config-style name/value object.
+func canonicalConfigNameKey(key string) bool {
+	for _, name := range canonicalConfigNameKeys {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// redactCanonicalProjectionText replaces high-confidence credential byte
+// patterns inside one string with the redacted placeholder.
+func redactCanonicalProjectionText(text string) string {
+	for _, pattern := range canonicalSecretTextPatterns {
+		text = pattern.ReplaceAllString(text, canonicalRedactedPlaceholder)
+	}
+	text = canonicalAuthorizationTextPattern.ReplaceAllString(
+		text,
+		"$1$2"+canonicalRedactedPlaceholder,
+	)
+	text = canonicalBearerTextPattern.ReplaceAllString(
+		text,
+		"Bearer "+canonicalRedactedPlaceholder,
+	)
+	text = canonicalCredentialTextPattern.ReplaceAllString(
+		text,
+		"$1$2"+canonicalRedactedPlaceholder,
+	)
+	return text
 }

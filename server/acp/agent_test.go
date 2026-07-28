@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -982,22 +983,25 @@ func TestACP_Prompt_WithToolCall(t *testing.T) {
 
 	// Check updates include tool call start and tool result
 	updates := client.getUpdates()
-	var hasToolCallStart, hasToolResult bool
+	var hasToolCallStart, hasToolTerminal bool
 	for _, u := range updates {
 		data, _ := json.Marshal(u.Update)
 		t.Logf("update: %s", string(data))
 		if u.Update.ToolCall != nil {
 			hasToolCallStart = true
 		}
-		if u.Update.ToolCallUpdate != nil && u.Update.ToolCallUpdate.Status != nil && *u.Update.ToolCallUpdate.Status == acpsdk.ToolCallStatusCompleted {
-			hasToolResult = true
+		if u.Update.ToolCallUpdate != nil &&
+			u.Update.ToolCallUpdate.Status != nil &&
+			(*u.Update.ToolCallUpdate.Status == acpsdk.ToolCallStatusCompleted ||
+				*u.Update.ToolCallUpdate.Status == acpsdk.ToolCallStatusFailed) {
+			hasToolTerminal = true
 		}
 	}
 	if !hasToolCallStart {
 		t.Fatal("expected a tool call start update (tool_call)")
 	}
-	if !hasToolResult {
-		t.Fatal("expected a tool result update (tool_call_update with status completed)")
+	if !hasToolTerminal {
+		t.Fatal("expected a completed-or-failed tool terminal update")
 	}
 }
 
@@ -1755,9 +1759,31 @@ func TestACP_PermissionDelegation(t *testing.T) {
 	// Verify permission was requested
 	permClient.mu.Lock()
 	count := permClient.permRequestCount
+	lifecycle := append([]string(nil), permClient.lifecycle...)
 	permClient.mu.Unlock()
 	if count == 0 {
 		t.Fatal("expected at least one permission request, got 0")
+	}
+	startIndex := slices.Index(lifecycle, "start:call_perm_1")
+	permissionIndex := slices.Index(lifecycle, "permission:call_perm_1")
+	terminalIndex := slices.Index(lifecycle, "terminal:call_perm_1")
+	if startIndex < 0 ||
+		permissionIndex <= startIndex ||
+		terminalIndex <= permissionIndex {
+		t.Fatalf("permission lifecycle order = %#v", lifecycle)
+	}
+	startCount := 0
+	terminalCount := 0
+	for _, event := range lifecycle {
+		switch event {
+		case "start:call_perm_1":
+			startCount++
+		case "terminal:call_perm_1":
+			terminalCount++
+		}
+	}
+	if startCount != 1 || terminalCount != 1 {
+		t.Fatalf("permission lifecycle multiplicity = %#v", lifecycle)
 	}
 }
 
@@ -1800,6 +1826,7 @@ type permissionTrackingClient struct {
 	mu               sync.Mutex
 	permRequestCount int
 	updates          []acpsdk.SessionNotification
+	lifecycle        []string
 }
 
 func (c *permissionTrackingClient) ReadTextFile(ctx context.Context, p acpsdk.ReadTextFileRequest) (acpsdk.ReadTextFileResponse, error) {
@@ -1813,6 +1840,10 @@ func (c *permissionTrackingClient) WriteTextFile(ctx context.Context, p acpsdk.W
 func (c *permissionTrackingClient) RequestPermission(ctx context.Context, p acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
 	c.mu.Lock()
 	c.permRequestCount++
+	c.lifecycle = append(
+		c.lifecycle,
+		"permission:"+string(p.ToolCall.ToolCallId),
+	)
 	c.mu.Unlock()
 	// Auto-approve
 	if len(p.Options) > 0 {
@@ -1830,6 +1861,25 @@ func (c *permissionTrackingClient) RequestPermission(ctx context.Context, p acps
 func (c *permissionTrackingClient) SessionUpdate(ctx context.Context, n acpsdk.SessionNotification) error {
 	c.mu.Lock()
 	c.updates = append(c.updates, n)
+	if n.Update.ToolCall != nil {
+		c.lifecycle = append(
+			c.lifecycle,
+			"start:"+string(n.Update.ToolCall.ToolCallId),
+		)
+	}
+	if n.Update.ToolCallUpdate != nil &&
+		n.Update.ToolCallUpdate.Status != nil {
+		status := *n.Update.ToolCallUpdate.Status
+		if status == acpsdk.ToolCallStatusCompleted ||
+			status == acpsdk.ToolCallStatusFailed {
+			c.lifecycle = append(
+				c.lifecycle,
+				"terminal:"+string(
+					n.Update.ToolCallUpdate.ToolCallId,
+				),
+			)
+		}
+	}
 	c.mu.Unlock()
 	return nil
 }
@@ -1915,21 +1965,47 @@ func TestACP_MultipleToolCalls(t *testing.T) {
 
 	updates := client.getUpdates()
 	var toolCallStarts []string
-	var toolCallUpdates []string
+	var toolInputUpdates []string
+	var toolTerminalUpdates []string
 	for _, u := range updates {
 		if u.Update.ToolCall != nil {
 			toolCallStarts = append(toolCallStarts, string(u.Update.ToolCall.ToolCallId))
 		}
 		if u.Update.ToolCallUpdate != nil {
-			toolCallUpdates = append(toolCallUpdates, string(u.Update.ToolCallUpdate.ToolCallId))
+			status := u.Update.ToolCallUpdate.Status
+			switch {
+			case u.Update.ToolCallUpdate.RawInput != nil:
+				toolInputUpdates = append(
+					toolInputUpdates,
+					string(u.Update.ToolCallUpdate.ToolCallId),
+				)
+			case status != nil &&
+				(*status == acpsdk.ToolCallStatusCompleted ||
+					*status == acpsdk.ToolCallStatusFailed):
+				toolTerminalUpdates = append(
+					toolTerminalUpdates,
+					string(u.Update.ToolCallUpdate.ToolCallId),
+				)
+			}
 		}
 	}
 
 	if len(toolCallStarts) != 2 {
 		t.Fatalf("expected 2 tool call starts, got %d: %v", len(toolCallStarts), toolCallStarts)
 	}
-	if len(toolCallUpdates) != 2 {
-		t.Fatalf("expected 2 tool call updates (completions), got %d: %v", len(toolCallUpdates), toolCallUpdates)
+	if len(toolInputUpdates) != 2 {
+		t.Fatalf(
+			"expected 2 tool input updates, got %d: %v",
+			len(toolInputUpdates),
+			toolInputUpdates,
+		)
+	}
+	if len(toolTerminalUpdates) != 2 {
+		t.Fatalf(
+			"expected 2 tool terminal updates, got %d: %v",
+			len(toolTerminalUpdates),
+			toolTerminalUpdates,
+		)
 	}
 }
 

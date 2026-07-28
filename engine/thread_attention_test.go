@@ -57,9 +57,28 @@ func TestExecuteToolCallConnectsInteractiveReporterToYieldStream(t *testing.T) {
 	if outcome == nil || outcome.Result == nil || outcome.Result.Content != "ok" {
 		t.Fatalf("tool outcome = %#v", outcome)
 	}
-	if len(events) != 2 || events[0].Type != EventPermissionRequest || events[1].Type != EventPermissionResolved ||
-		events[0].PermissionRequest.ToolUseID != "tool-stream-1" {
+	var permissionEvents []QueryEvent
+	for _, event := range events {
+		if event.Type == EventPermissionRequest ||
+			event.Type == EventPermissionResolved {
+			permissionEvents = append(permissionEvents, event)
+		}
+	}
+	if len(permissionEvents) != 2 ||
+		permissionEvents[0].Type != EventPermissionRequest ||
+		permissionEvents[1].Type != EventPermissionResolved ||
+		permissionEvents[0].PermissionRequest.ToolUseID != "tool-stream-1" {
 		t.Fatalf("yielded permission lifecycle = %#v", events)
+	}
+	if canonicalProjectionKindCount(
+		events,
+		CanonicalProjectionToolStart,
+	) != 1 ||
+		canonicalProjectionKindCount(
+			events,
+			CanonicalProjectionToolInput,
+		) != 1 {
+		t.Fatalf("yielded canonical lifecycle = %#v", events)
 	}
 }
 

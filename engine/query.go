@@ -189,9 +189,13 @@ func buildSkipToolNames(toolInfos []*schema.ToolInfo, registry *tools.Registry) 
 	return skip
 }
 
-func emitStreamingToolResult(yield func(QueryEvent), toolResults *[]*schema.Message, completed *execution.ToolResult) {
+func emitStreamingToolResult(
+	yield func(QueryEvent),
+	toolResults *[]*schema.Message,
+	completed *execution.ToolResult,
+) error {
 	if completed == nil {
-		return
+		return nil
 	}
 	for _, msg := range completed.BeforeMessages {
 		if msg == nil {
@@ -202,6 +206,11 @@ func emitStreamingToolResult(yield func(QueryEvent), toolResults *[]*schema.Mess
 			*toolResults = append(*toolResults, msg)
 		}
 	}
+	terminal, err := buildCanonicalToolTerminalProjection(completed)
+	if err != nil {
+		return fmt.Errorf("project canonical tool terminal: %w", err)
+	}
+	yield(terminal)
 	if completed.Message != nil {
 		yield(QueryEvent{Type: EventToolResult, ToolResultMessage: completed.Message})
 		if toolResults != nil {
@@ -221,6 +230,7 @@ func emitStreamingToolResult(yield func(QueryEvent), toolResults *[]*schema.Mess
 		completed.ContextPublisher()
 		completed.ContextPublisher = nil
 	}
+	return nil
 }
 
 func toEngineQueryEvent(evt execution.QueryEvent) QueryEvent {

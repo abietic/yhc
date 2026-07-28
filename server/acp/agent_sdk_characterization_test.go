@@ -349,9 +349,10 @@ func TestP231PromptResponseWaitsForPriorNotifications(t *testing.T) {
 	waitP231PromptIdle(t, active)
 }
 
-func TestP231CurrentProjectionWireGolden(t *testing.T) {
+func TestP232CanonicalToolProjectionWireGolden(t *testing.T) {
 	agent, wire := newP231WireCaptureAgent(t)
 	sessionID := acpsdk.SessionId("p23-1-wire")
+	installP232ToolLedgerSessions(agent, sessionID)
 	events := []engine.QueryEvent{
 		{
 			Type: engine.EventAssistant,
@@ -398,29 +399,59 @@ func TestP231CurrentProjectionWireGolden(t *testing.T) {
 			},
 		},
 		{
-			Type: engine.EventToolProgress,
-			ToolProgress: &engine.ToolProgressEvent{
-				ToolName:  "Read",
-				ToolUseID: "call-fragmented",
-				Content:   "A",
+			Type: engine.EventCanonicalProjection,
+			CanonicalProjection: &engine.CanonicalProjectionEvent{
+				Version: engine.CanonicalProjectionVersion,
+				Kind:    engine.CanonicalProjectionToolStart,
+				Tool: &engine.CanonicalToolPayload{
+					ToolCallID: "call-fragmented",
+					ToolName:   "Read",
+				},
 			},
 		},
 		{
-			Type: engine.EventToolProgress,
-			ToolProgress: &engine.ToolProgressEvent{
-				ToolName:  "Read",
-				ToolUseID: "call-fragmented",
-				Content:   "B",
+			Type: engine.EventCanonicalProjection,
+			CanonicalProjection: &engine.CanonicalProjectionEvent{
+				Version: engine.CanonicalProjectionVersion,
+				Kind:    engine.CanonicalProjectionToolInput,
+				Tool: &engine.CanonicalToolPayload{
+					ToolCallID:     "call-fragmented",
+					EffectiveInput: json.RawMessage(`{"file_path":"x"}`),
+				},
 			},
 		},
 		{
-			Type: engine.EventToolResult,
-			ToolResultMessage: &schema.Message{
-				Role:       schema.Tool,
-				ToolName:   "Read",
-				ToolCallID: "call-fragmented",
-				Content:    "failed",
-				Extra:      map[string]any{"is_error": true},
+			Type: engine.EventCanonicalProjection,
+			CanonicalProjection: &engine.CanonicalProjectionEvent{
+				Version: engine.CanonicalProjectionVersion,
+				Kind:    engine.CanonicalProjectionToolProgress,
+				Tool: &engine.CanonicalToolPayload{
+					ToolCallID: "call-fragmented",
+					Content:    "A",
+				},
+			},
+		},
+		{
+			Type: engine.EventCanonicalProjection,
+			CanonicalProjection: &engine.CanonicalProjectionEvent{
+				Version: engine.CanonicalProjectionVersion,
+				Kind:    engine.CanonicalProjectionToolProgress,
+				Tool: &engine.CanonicalToolPayload{
+					ToolCallID: "call-fragmented",
+					Content:    "B",
+				},
+			},
+		},
+		{
+			Type: engine.EventCanonicalProjection,
+			CanonicalProjection: &engine.CanonicalProjectionEvent{
+				Version: engine.CanonicalProjectionVersion,
+				Kind:    engine.CanonicalProjectionToolTerminal,
+				Tool: &engine.CanonicalToolPayload{
+					ToolCallID: "call-fragmented",
+					Outcome:    engine.CanonicalToolOutcomeFailed,
+					RawOutput:  json.RawMessage(`"failed"`),
+				},
 			},
 		},
 		{
@@ -440,14 +471,14 @@ func TestP231CurrentProjectionWireGolden(t *testing.T) {
 	actual := normalizeP231Wire(t, wire.Bytes())
 	expected, err := os.ReadFile(filepath.Join(
 		"testdata",
-		"p23-1-current-projection.golden.json",
+		"p23-2-tool-lifecycle.golden.json",
 	))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(actual, expected) {
 		t.Fatalf(
-			"P23.1 current projection wire mismatch\nactual:\n%s\nexpected:\n%s",
+			"P23.2 tool lifecycle wire mismatch\nactual:\n%s\nexpected:\n%s",
 			actual,
 			expected,
 		)
@@ -473,11 +504,12 @@ func TestP231CurrentProjectionWireGolden(t *testing.T) {
 	}
 }
 
-func TestP231CurrentProjectionFragmentedJSONAtEveryBoundary(t *testing.T) {
+func TestP232CanonicalToolInputIgnoresFragmentedProviderJSON(t *testing.T) {
 	complete := `{"file_path":"x"}`
 	for boundary := 1; boundary < len(complete); boundary++ {
 		t.Run(fmt.Sprintf("boundary_%d", boundary), func(t *testing.T) {
 			agent, wire := newP231WireCaptureAgent(t)
+			installP232ToolLedgerSessions(agent, "fragment-session")
 			for _, arguments := range []string{complete[:boundary], complete} {
 				if err := agent.streamEvent(
 					t.Context(),
@@ -500,6 +532,35 @@ func TestP231CurrentProjectionFragmentedJSONAtEveryBoundary(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			for _, projection := range []*engine.CanonicalProjectionEvent{
+				{
+					Version: engine.CanonicalProjectionVersion,
+					Kind:    engine.CanonicalProjectionToolStart,
+					Tool: &engine.CanonicalToolPayload{
+						ToolCallID: "fragment-call",
+						ToolName:   "Read",
+					},
+				},
+				{
+					Version: engine.CanonicalProjectionVersion,
+					Kind:    engine.CanonicalProjectionToolInput,
+					Tool: &engine.CanonicalToolPayload{
+						ToolCallID:     "fragment-call",
+						EffectiveInput: json.RawMessage(complete),
+					},
+				},
+			} {
+				if err := agent.streamEvent(
+					t.Context(),
+					"fragment-session",
+					engine.QueryEvent{
+						Type:                engine.EventCanonicalProjection,
+						CanonicalProjection: projection,
+					},
+				); err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			var messages []map[string]any
 			if err := json.Unmarshal(
@@ -509,15 +570,17 @@ func TestP231CurrentProjectionFragmentedJSONAtEveryBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(messages) != 2 {
-				t.Fatalf("tool starts = %d, want 2", len(messages))
+				t.Fatalf("tool lifecycle updates = %d, want 2", len(messages))
 			}
 			first := p231WireUpdate(t, messages[0])
-			if got := first["rawInput"]; got != complete[:boundary] {
+			if got := first["sessionUpdate"]; got != "tool_call" {
 				t.Fatalf(
-					"first raw input = %#v, want raw fragment %q",
+					"first update = %#v, want tool_call",
 					got,
-					complete[:boundary],
 				)
+			}
+			if _, present := first["rawInput"]; present {
+				t.Fatalf("start exposed provider fragment: %#v", first)
 			}
 			second := p231WireUpdate(t, messages[1])
 			wantInput := map[string]any{"file_path": "x"}
@@ -533,7 +596,7 @@ func TestP231CurrentProjectionFragmentedJSONAtEveryBoundary(t *testing.T) {
 	}
 }
 
-func TestP231CurrentProjectionDeliveryFailureBoundary(t *testing.T) {
+func TestP232CanonicalToolProjectionDeliveryFailureBoundary(t *testing.T) {
 	t.Run("assistant delivery failure is returned", func(t *testing.T) {
 		agent := newP231FailingWireAgent(t)
 		err := agent.streamEvent(
@@ -552,34 +615,42 @@ func TestP231CurrentProjectionDeliveryFailureBoundary(t *testing.T) {
 		}
 	})
 
-	t.Run("tool start delivery failure is currently swallowed", func(t *testing.T) {
+	t.Run("tool start delivery failure is returned and settled", func(t *testing.T) {
 		agent := newP231FailingWireAgent(t)
+		installP232ToolLedgerSessions(agent, "delivery-tool")
 		err := agent.streamEvent(
 			t.Context(),
 			"delivery-tool",
 			engine.QueryEvent{
-				Type: engine.EventAssistant,
-				AssistantMessage: &schema.Message{
-					Role: schema.Assistant,
-					ToolCalls: []schema.ToolCall{{
-						ID:   "call-delivery",
-						Type: "function",
-						Function: schema.FunctionCall{
-							Name:      "Read",
-							Arguments: `{}`,
-						},
-					}},
+				Type: engine.EventCanonicalProjection,
+				CanonicalProjection: &engine.CanonicalProjectionEvent{
+					Version: engine.CanonicalProjectionVersion,
+					Kind:    engine.CanonicalProjectionToolStart,
+					Tool: &engine.CanonicalToolPayload{
+						ToolCallID: "call-delivery",
+						ToolName:   "Read",
+					},
 				},
 			},
 		)
-		if err != nil {
-			t.Fatalf("current swallowed tool-start error changed: %v", err)
+		if err == nil || !strings.Contains(err.Error(), "delivery failed") {
+			t.Fatalf("tool-start delivery error = %v", err)
+		}
+		ledger, ledgerErr := agent.sessionToolLifecycleLedger("delivery-tool")
+		if ledgerErr != nil {
+			t.Fatal(ledgerErr)
+		}
+		if snapshot := ledger.snapshot("call-delivery"); !snapshot.LocallySettled ||
+			!snapshot.DeliveryFailed ||
+			snapshot.TerminalDelivered {
+			t.Fatalf("delivery-failure snapshot = %#v", snapshot)
 		}
 	})
 }
 
-func TestP231CurrentProjectionSameToolIDIsSessionScopedOnWire(t *testing.T) {
+func TestP232CanonicalToolProjectionSameIDIsSessionScopedOnWire(t *testing.T) {
 	agent, wire := newP231WireCaptureAgent(t)
+	installP232ToolLedgerSessions(agent, "session-a", "session-b")
 	var wg sync.WaitGroup
 	for _, sessionID := range []acpsdk.SessionId{"session-a", "session-b"} {
 		wg.Add(1)
@@ -587,26 +658,26 @@ func TestP231CurrentProjectionSameToolIDIsSessionScopedOnWire(t *testing.T) {
 			defer wg.Done()
 			for _, event := range []engine.QueryEvent{
 				{
-					Type: engine.EventAssistant,
-					AssistantMessage: &schema.Message{
-						Role: schema.Assistant,
-						ToolCalls: []schema.ToolCall{{
-							ID:   "same-call",
-							Type: "function",
-							Function: schema.FunctionCall{
-								Name:      "Read",
-								Arguments: `{}`,
-							},
-						}},
+					Type: engine.EventCanonicalProjection,
+					CanonicalProjection: &engine.CanonicalProjectionEvent{
+						Version: engine.CanonicalProjectionVersion,
+						Kind:    engine.CanonicalProjectionToolStart,
+						Tool: &engine.CanonicalToolPayload{
+							ToolCallID: "same-call",
+							ToolName:   "Read",
+						},
 					},
 				},
 				{
-					Type: engine.EventToolResult,
-					ToolResultMessage: &schema.Message{
-						Role:       schema.Tool,
-						ToolName:   "Read",
-						ToolCallID: "same-call",
-						Content:    string(sessionID),
+					Type: engine.EventCanonicalProjection,
+					CanonicalProjection: &engine.CanonicalProjectionEvent{
+						Version: engine.CanonicalProjectionVersion,
+						Kind:    engine.CanonicalProjectionToolTerminal,
+						Tool: &engine.CanonicalToolPayload{
+							ToolCallID: "same-call",
+							Outcome:    engine.CanonicalToolOutcomeCompleted,
+							RawOutput:  json.RawMessage(fmt.Sprintf("%q", sessionID)),
+						},
 					},
 				},
 			} {
@@ -680,6 +751,19 @@ func p231WireUpdate(t *testing.T, message map[string]any) map[string]any {
 		t.Fatalf("wire update = %#v", params["update"])
 	}
 	return update
+}
+
+func installP232ToolLedgerSessions(
+	agent *Agent,
+	sessionIDs ...acpsdk.SessionId,
+) {
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	for _, sessionID := range sessionIDs {
+		if agent.sessions[sessionID] == nil {
+			agent.sessions[sessionID] = newSession(sessionID, nil, "")
+		}
+	}
 }
 
 func waitP231PromptIdle(t *testing.T, session *Session) {
