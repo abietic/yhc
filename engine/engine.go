@@ -171,6 +171,7 @@ type QueryEngineConfig struct {
 	TaskManager                 *tools.TaskManager
 	ShellManager                *tools.ShellManager
 	MCPManager                  *tools.MCPToolManager
+	OwnsMCPManager              bool
 	WebFetchModel               model.BaseChatModel
 	FileStateCache              *FileStateCache
 	AgentID                     string // non-empty when this engine is running a local/background sub-agent
@@ -314,7 +315,7 @@ func newQueryEngineWithOptions(
 		shellManager = tools.NewShellManager()
 	}
 	mcpManager := config.MCPManager
-	ownsMCPManager := mcpManager == nil
+	ownsMCPManager := mcpManager == nil || config.OwnsMCPManager
 	if mcpManager == nil {
 		if construction.administration || construction.restoreStaging {
 			mcpManager = tools.NewMCPToolManager()

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"strconv"
 	"sync"
 	"time"
@@ -65,13 +64,17 @@ func (c *MCPClient) Connect(ctx context.Context) error {
 		return nil
 	}
 	c.status = StatusConnecting
+	elicitationHandler := c.elicitationHandler
 	c.mu.Unlock()
 
 	// Build SDK client with notification handlers.
 	opts := &sdkmcp.ClientOptions{
 		ToolListChangedHandler: func(_ context.Context, _ *sdkmcp.ToolListChangedRequest) {
-			if c.onToolsChanged != nil {
-				c.onToolsChanged()
+			c.mu.Lock()
+			handler := c.onToolsChanged
+			c.mu.Unlock()
+			if handler != nil {
+				handler()
 			}
 		},
 		ProgressNotificationHandler: func(ctx context.Context, req *sdkmcp.ProgressNotificationClientRequest) {
@@ -97,8 +100,8 @@ func (c *MCPClient) Connect(ctx context.Context) error {
 	}
 
 	// Wire elicitation handler if set.
-	if c.elicitationHandler != nil {
-		handler := c.elicitationHandler
+	if elicitationHandler != nil {
+		handler := elicitationHandler
 		opts.ElicitationHandler = func(ctx context.Context, req *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
 			var schema map[string]any
 			if req.Params.RequestedSchema != nil {
@@ -133,9 +136,15 @@ func (c *MCPClient) Connect(ctx context.Context) error {
 	// Connect (SDK performs initialize handshake automatically).
 	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
+		if closer, ok := transport.(interface{ Close() error }); ok {
+			_ = closer.Close()
+		}
 		c.mu.Lock()
 		c.status = StatusFailed
 		c.mu.Unlock()
+		if c.config.Type == "stdio" || c.config.Type == "" {
+			return fmt.Errorf("mcp: stdio connection failed")
+		}
 		return fmt.Errorf("mcp: connection failed: %w", err)
 	}
 
@@ -144,31 +153,44 @@ func (c *MCPClient) Connect(ctx context.Context) error {
 	c.session = session
 	c.status = StatusConnected
 	c.connected = true
-	c.done = make(chan struct{})
+	done := make(chan struct{})
+	c.done = done
 	c.mu.Unlock()
 
 	// Monitor session for disconnection in background.
-	go c.monitorSession()
+	// The protocol session intentionally outlives the request-scoped Connect
+	// context and is terminated through Disconnect or owned transport cleanup.
+	//nolint:gosec // Background lifecycle is required after Connect returns.
+	go c.monitorSession(session, done)
 
 	return nil
 }
 
 // monitorSession waits for the session to end and invokes onClose.
-func (c *MCPClient) monitorSession() {
-	defer close(c.done)
-	if c.session == nil {
+func (c *MCPClient) monitorSession(session *sdkmcp.ClientSession, done chan struct{}) {
+	defer close(done)
+	if session == nil {
 		return
 	}
 	// Wait blocks until the session is closed (by us or by the server).
-	_ = c.session.Wait()
+	_ = session.Wait()
 
 	c.mu.Lock()
+	if c.session != session {
+		c.mu.Unlock()
+		return
+	}
 	wasConnected := c.connected
 	c.connected = false
 	c.status = StatusFailed
 	onClose := c.onClose
 	reconnManager := c.reconnManager
 	c.mu.Unlock()
+
+	// Wait returning only proves the direct protocol session ended. Closing
+	// the session also closes the owned transport, which is responsible for
+	// terminating any descendants left behind by a stdio server.
+	_ = session.Close()
 
 	if wasConnected && onClose != nil {
 		onClose()
@@ -473,19 +495,7 @@ func (c *MCPClient) GetPrompt(ctx context.Context, name string, args map[string]
 func (c *MCPClient) buildTransport() (sdkmcp.Transport, error) {
 	switch c.config.Type {
 	case "stdio", "":
-		if c.config.Command == "" {
-			return nil, fmt.Errorf("mcp: stdio transport requires a command")
-		}
-		cmd := exec.Command(c.config.Command, c.config.Args...)
-		// Inherit environment and add custom vars.
-		cmd.Env = os.Environ()
-		for k, v := range c.config.Env {
-			cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
-		}
-		if c.config.CWD != "" {
-			cmd.Dir = c.config.CWD
-		}
-		return &sdkmcp.CommandTransport{Command: cmd}, nil
+		return newStdioProcessTransport(c.config)
 
 	case "http":
 		if c.config.URL == "" {

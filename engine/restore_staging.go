@@ -9,6 +9,7 @@ import (
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/tools"
 )
 
 // ErrRestoreStagingTransition reports a lifecycle operation that would weaken
@@ -44,6 +45,7 @@ type restoreStagingActivation struct {
 	restoredInputCoordinator *RuntimeInputCoordinator
 	initializeAgentMemory    bool
 	cancelPlanApprovals      bool
+	preparedMCP              *tools.MCPToolManager
 }
 
 func newRestoreStagingLifecycle(enabled bool) *restoreStagingLifecycle {
@@ -291,6 +293,7 @@ func (e *QueryEngine) activateResumedRuntime(
 		ctx,
 		activation.restoreContext.cwd,
 		activation.restoredShellHooks,
+		activation.preparedMCP,
 	)
 	if activation.initializeAgentMemory && e.subagentExecutor != nil {
 		_ = e.subagentExecutor.InitializeAgentMemorySnapshots()

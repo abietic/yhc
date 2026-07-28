@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -156,6 +157,10 @@ type ToolImpl struct {
 	SkipResultBudget  bool     // if true, results from this tool are never truncated
 	Aliases           []string // alternative names this tool can be looked up by
 	Capabilities      ToolCapabilities
+	// RegistrationOwner is an opaque process-local identity used to replace
+	// one dynamic tool generation without deleting a newer or unrelated row.
+	// It is never projected to the model or persisted.
+	RegistrationOwner string
 
 	// Contract fields mirroring Tool.ts behavioral metadata.
 	IsReadOnly               bool                             // safe in plan mode; does not modify state
@@ -173,6 +178,15 @@ type ToolImpl struct {
 	// Reference: each tool directory has prompt.ts that contributes to the system prompt.
 	Prompt func() string
 }
+
+var (
+	// ErrRegistryGenerationChanged reports that a compare-and-replace batch
+	// lost its capability-generation race.
+	ErrRegistryGenerationChanged = errors.New("tool registry generation changed")
+	// ErrRegistryNameCollision reports that an atomic batch would overwrite an
+	// existing canonical name or alias.
+	ErrRegistryNameCollision = errors.New("tool registry name collision")
+)
 
 const unavailableWorktreeToolReason = "top-level session worktree switching is unavailable; use Agent with isolation=\"worktree\""
 
@@ -510,6 +524,270 @@ func (r *Registry) Generation() uint64 {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.generation
+}
+
+type registryHookEvent struct {
+	name string
+	impl ToolImpl
+}
+
+// ReplaceOwnedTools atomically removes every row owned by removeOwners and
+// installs additions if the registry still has expectedGeneration. Canonical
+// names and aliases are collision-checked against the post-removal view before
+// any mutation. Dynamic owners use this as the publication boundary for one
+// complete capability generation.
+func (r *Registry) ReplaceOwnedTools(
+	expectedGeneration uint64,
+	removeOwners []string,
+	additions []ToolImpl,
+) (uint64, error) {
+	if r == nil {
+		return 0, errors.New("tool registry is nil")
+	}
+	removedOwners := make(map[string]struct{}, len(removeOwners))
+	for _, owner := range removeOwners {
+		if owner != "" {
+			removedOwners[owner] = struct{}{}
+		}
+	}
+
+	r.mu.Lock()
+	if r.generation != expectedGeneration {
+		actual := r.generation
+		r.mu.Unlock()
+		return actual, fmt.Errorf(
+			"%w: got %d, want %d",
+			ErrRegistryGenerationChanged,
+			actual,
+			expectedGeneration,
+		)
+	}
+
+	candidateNames := make(map[string]struct{})
+	for _, impl := range additions {
+		if impl.Info == nil ||
+			impl.Info.Name == "" ||
+			impl.RegistrationOwner == "" {
+			r.mu.Unlock()
+			return expectedGeneration, errors.New(
+				"owned tool registration requires name and owner",
+			)
+		}
+		names := append([]string{impl.Info.Name}, impl.Aliases...)
+		for _, name := range names {
+			if name == "" {
+				continue
+			}
+			if _, unavailable := UnavailableBuiltinToolReason(name); unavailable {
+				r.mu.Unlock()
+				return expectedGeneration, fmt.Errorf(
+					"%w: reserved name %q",
+					ErrRegistryNameCollision,
+					name,
+				)
+			}
+			if _, duplicate := candidateNames[name]; duplicate {
+				r.mu.Unlock()
+				return expectedGeneration, fmt.Errorf(
+					"%w: duplicate candidate %q",
+					ErrRegistryNameCollision,
+					name,
+				)
+			}
+			candidateNames[name] = struct{}{}
+			if current, exists := r.tools[name]; exists {
+				if _, replaced := removedOwners[current.RegistrationOwner]; !replaced {
+					r.mu.Unlock()
+					return expectedGeneration, fmt.Errorf(
+						"%w: %q",
+						ErrRegistryNameCollision,
+						name,
+					)
+				}
+			}
+		}
+	}
+
+	var unregistered []registryHookEvent
+	if len(removedOwners) > 0 {
+		seen := make(map[string]struct{})
+		for _, name := range r.order {
+			impl, exists := r.tools[name]
+			if !exists {
+				continue
+			}
+			if _, remove := removedOwners[impl.RegistrationOwner]; !remove {
+				continue
+			}
+			canonical := name
+			if impl.Info != nil && impl.Info.Name != "" {
+				canonical = impl.Info.Name
+			}
+			if _, duplicate := seen[canonical]; duplicate {
+				continue
+			}
+			seen[canonical] = struct{}{}
+			unregistered = append(unregistered, registryHookEvent{
+				name: canonical,
+				impl: impl,
+			})
+		}
+		for name, impl := range r.tools {
+			if _, remove := removedOwners[impl.RegistrationOwner]; !remove {
+				continue
+			}
+			canonical := name
+			if impl.Info != nil && impl.Info.Name != "" {
+				canonical = impl.Info.Name
+			}
+			if _, duplicate := seen[canonical]; duplicate {
+				continue
+			}
+			seen[canonical] = struct{}{}
+			unregistered = append(unregistered, registryHookEvent{
+				name: canonical,
+				impl: impl,
+			})
+		}
+		sort.Slice(unregistered, func(i, j int) bool {
+			return unregistered[i].name < unregistered[j].name
+		})
+	}
+
+	if len(unregistered) == 0 && len(additions) == 0 {
+		generation := r.generation
+		r.mu.Unlock()
+		return generation, nil
+	}
+
+	for name, impl := range r.tools {
+		if _, remove := removedOwners[impl.RegistrationOwner]; remove {
+			delete(r.tools, name)
+		}
+	}
+	keptOrder := r.order[:0]
+	for _, name := range r.order {
+		impl, exists := r.tools[name]
+		if !exists {
+			delete(r.disabled, name)
+			delete(r.metadata, name)
+			continue
+		}
+		keptOrder = append(keptOrder, name)
+		if impl.Info != nil && impl.Info.Name != name {
+			delete(r.disabled, name)
+			delete(r.metadata, name)
+		}
+	}
+	r.order = keptOrder
+
+	registered := make([]registryHookEvent, 0, len(additions))
+	for _, impl := range additions {
+		name := impl.Info.Name
+		r.order = append(r.order, name)
+		r.tools[name] = impl
+		for _, alias := range impl.Aliases {
+			if alias != "" && alias != name {
+				r.tools[alias] = impl
+			}
+		}
+		delete(r.disabled, name)
+		r.metadata[name] = &ToolMetadata{
+			Name:         name,
+			RegisteredAt: time.Now(),
+			Enabled:      true,
+		}
+		registered = append(registered, registryHookEvent{
+			name: name,
+			impl: impl,
+		})
+	}
+	r.generation++
+	generation := r.generation
+	unregisterHooks := append([]RegistryHook(nil), r.onUnregisterHooks...)
+	registerHooks := append([]RegistryHook(nil), r.onRegisterHooks...)
+	r.mu.Unlock()
+
+	for _, event := range unregistered {
+		for _, hook := range unregisterHooks {
+			hook(event.name, event.impl)
+		}
+	}
+	for _, event := range registered {
+		for _, hook := range registerHooks {
+			hook(event.name, event.impl)
+		}
+	}
+	return generation, nil
+}
+
+// RemoveOwnedTools removes exactly the currently registered rows belonging to
+// owners. It intentionally does not require an expected generation: connection
+// loss must remove stale dynamic capabilities even when an unrelated registry
+// mutation won a race.
+func (r *Registry) RemoveOwnedTools(owners ...string) uint64 {
+	if r == nil {
+		return 0
+	}
+	ownerSet := make(map[string]struct{}, len(owners))
+	for _, owner := range owners {
+		if owner != "" {
+			ownerSet[owner] = struct{}{}
+		}
+	}
+	if len(ownerSet) == 0 {
+		return r.Generation()
+	}
+
+	r.mu.Lock()
+	var removed []registryHookEvent
+	seen := make(map[string]struct{})
+	for name, impl := range r.tools {
+		if _, owned := ownerSet[impl.RegistrationOwner]; !owned {
+			continue
+		}
+		canonical := name
+		if impl.Info != nil && impl.Info.Name != "" {
+			canonical = impl.Info.Name
+		}
+		if _, duplicate := seen[canonical]; !duplicate {
+			seen[canonical] = struct{}{}
+			removed = append(removed, registryHookEvent{
+				name: canonical,
+				impl: impl,
+			})
+		}
+		delete(r.tools, name)
+	}
+	if len(removed) == 0 {
+		generation := r.generation
+		r.mu.Unlock()
+		return generation
+	}
+	keptOrder := r.order[:0]
+	for _, name := range r.order {
+		if _, removedName := seen[name]; removedName {
+			delete(r.disabled, name)
+			delete(r.metadata, name)
+			continue
+		}
+		keptOrder = append(keptOrder, name)
+	}
+	r.order = keptOrder
+	r.generation++
+	generation := r.generation
+	hooks := append([]RegistryHook(nil), r.onUnregisterHooks...)
+	r.mu.Unlock()
+
+	sort.Slice(removed, func(i, j int) bool {
+		return removed[i].name < removed[j].name
+	})
+	for _, event := range removed {
+		for _, hook := range hooks {
+			hook(event.name, event.impl)
+		}
+	}
+	return generation
 }
 
 // Update replaces the implementation of an already-registered tool.

@@ -267,7 +267,7 @@ func TestP23H1MalformedPromptPrecedesUnknownSessionWithoutContentLeak(t *testing
 	}
 }
 
-func TestP23H1SessionSetupRejectsAdditionalDirectoriesAndMCP(t *testing.T) {
+func TestP235SessionSetupStillRejectsAdditionalDirectoriesBeforeMCP(t *testing.T) {
 	mcpServers := []acpsdk.McpServer{{
 		Stdio: &acpsdk.McpServerStdio{
 			Name: "test", Command: "test", Args: []string{}, Env: []acpsdk.EnvVariable{},
@@ -286,13 +286,6 @@ func TestP23H1SessionSetupRejectsAdditionalDirectoriesAndMCP(t *testing.T) {
 				McpServers:            []acpsdk.McpServer{},
 			},
 			wantInput: "session.additionalDirectories",
-		},
-		{
-			name: "new MCP through SDK",
-			request: acpsdk.NewSessionRequest{
-				Cwd: t.TempDir(), McpServers: mcpServers,
-			},
-			wantInput: "session.mcpServers",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -337,21 +330,6 @@ func TestP23H1SessionSetupRejectsAdditionalDirectoriesAndMCP(t *testing.T) {
 			},
 		},
 		{
-			name:      "resume MCP",
-			wantInput: "session.mcpServers",
-			invoke: func(agent *Agent) error {
-				_, err := agent.ResumeSession(
-					context.Background(),
-					acpsdk.ResumeSessionRequest{
-						SessionId:  "missing",
-						Cwd:        t.TempDir(),
-						McpServers: mcpServers,
-					},
-				)
-				return err
-			},
-		},
-		{
 			name:      "load additional directories",
 			wantInput: "session.additionalDirectories",
 			invoke: func(agent *Agent) error {
@@ -362,21 +340,6 @@ func TestP23H1SessionSetupRejectsAdditionalDirectoriesAndMCP(t *testing.T) {
 						Cwd:                   t.TempDir(),
 						AdditionalDirectories: []string{t.TempDir()},
 						McpServers:            []acpsdk.McpServer{},
-					},
-				)
-				return err
-			},
-		},
-		{
-			name:      "load MCP",
-			wantInput: "session.mcpServers",
-			invoke: func(agent *Agent) error {
-				_, err := agent.LoadSession(
-					context.Background(),
-					acpsdk.LoadSessionRequest{
-						SessionId:  "missing",
-						Cwd:        t.TempDir(),
-						McpServers: mcpServers,
 					},
 				)
 				return err

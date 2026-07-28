@@ -104,6 +104,7 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 	ctx context.Context,
 	cwd string,
 	shellHooks *hooks.ShellHookConfig,
+	preparedMCP *tools.MCPToolManager,
 ) {
 	if e == nil {
 		return
@@ -122,7 +123,9 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 	registry, _ := skills.LoadDefaultSkills(cwd)
 	definitions, _ := LoadAgentDefinitions(cwd)
 	var reloadedMCP *tools.MCPToolManager
-	if e.ownsMCPManager && e.toolRegistry != nil {
+	if preparedMCP != nil {
+		reloadedMCP = preparedMCP
+	} else if e.ownsMCPManager && e.toolRegistry != nil {
 		reloadedMCP, _ = tools.InitMCPManager(ctx, cwd, e.toolRegistry)
 	}
 

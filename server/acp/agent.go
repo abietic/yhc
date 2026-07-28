@@ -127,6 +127,8 @@ type Session struct {
 	commandProjectionMu         sync.Mutex
 	commandDigest               string
 	commandSnapshotWasDelivered bool
+	mcpSetupFingerprint         [32]byte
+	hasMCPSetup                 bool
 }
 
 func newSession(id acpsdk.SessionId, engine *engine.QueryEngine, cwd string) *Session {
@@ -389,12 +391,15 @@ func (a *Agent) CloseSession(ctx context.Context, p acpsdk.CloseSessionRequest) 
 
 // ResumeSession resumes an existing session by loading its transcript.
 func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
-	if err := rejectUnsupportedSessionSetup(
-		p.AdditionalDirectories,
-		p.McpServers,
-	); err != nil {
+	if err := rejectUnsupportedSessionSetup(p.AdditionalDirectories); err != nil {
 		return acpsdk.ResumeSessionResponse{}, err
 	}
+	mcpSetup, err := validateACPSessionMCPSetup(p.McpServers)
+	if err != nil {
+		return acpsdk.ResumeSessionResponse{}, err
+	}
+	setupCtx, cancelSetup := acpSessionMCPContext(ctx)
+	defer cancelSetup()
 
 	a.sessionLifecycleMu.Lock()
 	defer a.sessionLifecycleMu.Unlock()
@@ -410,6 +415,22 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 	active, ok := a.sessions[sessionID]
 	if ok {
 		a.mu.Unlock()
+		if len(mcpSetup.servers) > 0 {
+			if !active.hasMCPSetup ||
+				active.mcpSetupFingerprint != mcpSetup.fingerprint {
+				return acpsdk.ResumeSessionResponse{},
+					acpSessionMCPConflictRequestError(sessionID)
+			}
+			manager := active.Engine.GetMCPManager()
+			if manager == nil {
+				return acpsdk.ResumeSessionResponse{},
+					invalidACPMCPSetup("manager_unavailable", 0)
+			}
+			if err := manager.EnsureSessionServers(setupCtx); err != nil {
+				return acpsdk.ResumeSessionResponse{},
+					acpSessionMCPRequestError(err)
+			}
+		}
 		if err := a.publishCommandSnapshot(ctx, active, true); err != nil {
 			return acpsdk.ResumeSessionResponse{}, err
 		}
@@ -420,7 +441,7 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 	}
 	a.mu.Unlock()
 
-	eng, resumed, err := a.restoreEngineForSession(
+	eng, resumed, err := a.restoreStagingEngineForSession(
 		ctx,
 		sessionID,
 		cwd,
@@ -432,21 +453,46 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 		)
 	}
 	cwd = eng.GetCWD()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = eng.AbortRestoreStaging()
+		}
+	}()
+	if len(mcpSetup.servers) > 0 {
+		if err := eng.PrepareRestoreSessionMCP(
+			setupCtx,
+			mcpSetup.forCWD(cwd),
+		); err != nil {
+			return acpsdk.ResumeSessionResponse{},
+				acpSessionMCPRequestError(err)
+		}
+	}
 
 	sess := newSession(sessionID, eng, cwd)
+	if len(mcpSetup.servers) > 0 {
+		sess.hasMCPSetup = true
+		sess.mcpSetupFingerprint = mcpSetup.fingerprint
+	}
+	if err := a.publishCommandSnapshot(ctx, sess, true); err != nil {
+		return acpsdk.ResumeSessionResponse{}, fmt.Errorf(
+			"deliver resumed session commands: %w",
+			err,
+		)
+	}
+	if err := eng.CommitRestoreStaging(); err != nil {
+		return acpsdk.ResumeSessionResponse{}, fmt.Errorf(
+			"commit resumed session: %w",
+			err,
+		)
+	}
+	committed = true
 
 	a.mu.Lock()
 	a.sessions[sessionID] = sess
 	a.mu.Unlock()
 	a.startSessionHookRuntime(sess)
 	a.notifyRestoredSession(ctx, sessionID, eng.PlanState(), resumed.Warnings)
-	if err := a.publishCommandSnapshot(ctx, sess, true); err != nil {
-		a.unregisterAndCloseSession(sess)
-		return acpsdk.ResumeSessionResponse{}, fmt.Errorf(
-			"deliver resumed session commands: %w",
-			err,
-		)
-	}
 
 	return acpsdk.ResumeSessionResponse{
 		ConfigOptions: sessionConfigOptions(ctx, eng),
@@ -456,10 +502,11 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 
 // NewSession creates a new agent session with its own QueryEngine.
 func (a *Agent) NewSession(ctx context.Context, p acpsdk.NewSessionRequest) (acpsdk.NewSessionResponse, error) {
-	if err := rejectUnsupportedSessionSetup(
-		p.AdditionalDirectories,
-		p.McpServers,
-	); err != nil {
+	if err := rejectUnsupportedSessionSetup(p.AdditionalDirectories); err != nil {
+		return acpsdk.NewSessionResponse{}, err
+	}
+	mcpSetup, err := validateACPSessionMCPSetup(p.McpServers)
+	if err != nil {
 		return acpsdk.NewSessionResponse{}, err
 	}
 
@@ -473,12 +520,27 @@ func (a *Agent) NewSession(ctx context.Context, p acpsdk.NewSessionRequest) (acp
 		cwd = a.config.CWD
 	}
 
-	eng, err := a.createEngine(sessionID, cwd)
+	setupCtx, cancelSetup := acpSessionMCPContext(ctx)
+	defer cancelSetup()
+	eng, err := a.createEngineWithSessionMCP(
+		setupCtx,
+		sessionID,
+		mcpSetup,
+		cwd,
+	)
 	if err != nil {
+		var setupErr *tools.SessionMCPSetupError
+		if errors.As(err, &setupErr) {
+			return acpsdk.NewSessionResponse{}, acpSessionMCPRequestError(err)
+		}
 		return acpsdk.NewSessionResponse{}, fmt.Errorf("failed to create engine: %w", err)
 	}
 
 	sess := newSession(sessionID, eng, cwd)
+	if len(mcpSetup.servers) > 0 {
+		sess.hasMCPSetup = true
+		sess.mcpSetupFingerprint = mcpSetup.fingerprint
+	}
 
 	a.mu.Lock()
 	a.sessions[sessionID] = sess
@@ -1166,7 +1228,24 @@ func mockACPModelResolver(defaultModel string) engine.ModelResolver {
 	})
 }
 
-func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string) (*engine.QueryEngine, error) {
+func (a *Agent) createEngine(
+	sessionID acpsdk.SessionId,
+	requestedCWD ...string,
+) (*engine.QueryEngine, error) {
+	return a.createEngineWithSessionMCP(
+		context.Background(),
+		sessionID,
+		nil,
+		requestedCWD...,
+	)
+}
+
+func (a *Agent) createEngineWithSessionMCP(
+	ctx context.Context,
+	sessionID acpsdk.SessionId,
+	setup *acpSessionMCPSetup,
+	requestedCWD ...string,
+) (*engine.QueryEngine, error) {
 	cwd := a.config.CWD
 	if len(requestedCWD) > 0 && strings.TrimSpace(requestedCWD[0]) != "" {
 		cwd = requestedCWD[0]
@@ -1177,7 +1256,6 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string)
 		appConfig = config.DefaultConfig()
 	}
 
-	ctx := context.Background()
 	chatModel, modelName, fallbackModel, modelResolver, err := a.resolveModelRuntime(ctx, appConfig)
 	if err != nil {
 		return nil, fmt.Errorf("model init: %w", err)
@@ -1194,6 +1272,18 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string)
 	tools.RegisterDefaults(reg)
 	_ = tools.InitSkills(cwd)
 	tools.WebFetchSideModel = chatModel
+	var mcpManager *tools.MCPToolManager
+	if setup != nil && len(setup.servers) > 0 {
+		mcpManager, err = tools.PrepareSessionMCPManager(
+			ctx,
+			cwd,
+			reg,
+			setup.forCWD(cwd),
+		)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	permMode := a.resolvePermissionMode(appConfig)
 	maxTurns := a.config.MaxTurns
@@ -1226,6 +1316,10 @@ func (a *Agent) createEngine(sessionID acpsdk.SessionId, requestedCWD ...string)
 		HookExecutor:              hooks.NewExecutor(),
 		EnableLongSessionServices: true,
 		CommandEntrypoint:         commands.EntrypointACP,
+	}
+	if mcpManager != nil {
+		engineCfg.MCPManager = mcpManager
+		engineCfg.OwnsMCPManager = true
 	}
 	if approvalReviewer != nil {
 		engineCfg.ApprovalReviewShadow = true
@@ -1907,13 +2001,9 @@ func promptResourceLinkFromACP(
 
 func rejectUnsupportedSessionSetup(
 	additionalDirectories []string,
-	mcpServers []acpsdk.McpServer,
 ) error {
 	if len(additionalDirectories) > 0 {
 		return unsupportedACPInput("session.additionalDirectories")
-	}
-	if len(mcpServers) > 0 {
-		return unsupportedACPInput("session.mcpServers")
 	}
 	return nil
 }
@@ -1951,6 +2041,19 @@ func acpSessionConflictRequestError(
 	}
 }
 
+func acpSessionMCPConflictRequestError(
+	sessionID acpsdk.SessionId,
+) *acpsdk.RequestError {
+	return &acpsdk.RequestError{
+		Code:    CodeSessionConflict,
+		Message: "Session MCP setup conflict",
+		Data: map[string]any{
+			"sessionId": string(sessionID),
+			"reason":    "mcp_setup_mismatch",
+		},
+	}
+}
+
 func acpSessionNotFoundRequestError(
 	sessionID acpsdk.SessionId,
 ) *acpsdk.RequestError {
@@ -1970,12 +2073,15 @@ var _ acpsdk.AgentLoader = (*Agent)(nil)
 // LoadSession loads an existing session by ID and registers it in memory.
 // Implements the acpsdk.AgentLoader interface.
 func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (acpsdk.LoadSessionResponse, error) {
-	if err := rejectUnsupportedSessionSetup(
-		p.AdditionalDirectories,
-		p.McpServers,
-	); err != nil {
+	if err := rejectUnsupportedSessionSetup(p.AdditionalDirectories); err != nil {
 		return acpsdk.LoadSessionResponse{}, err
 	}
+	mcpSetup, err := validateACPSessionMCPSetup(p.McpServers)
+	if err != nil {
+		return acpsdk.LoadSessionResponse{}, err
+	}
+	setupCtx, cancelSetup := acpSessionMCPContext(ctx)
+	defer cancelSetup()
 
 	a.sessionLifecycleMu.Lock()
 	defer a.sessionLifecycleMu.Unlock()
@@ -2046,8 +2152,21 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 			_ = eng.AbortRestoreStaging()
 		}
 	}()
+	if len(mcpSetup.servers) > 0 {
+		if err := eng.PrepareRestoreSessionMCP(
+			setupCtx,
+			mcpSetup.forCWD(cwd),
+		); err != nil {
+			return acpsdk.LoadSessionResponse{},
+				acpSessionMCPRequestError(err)
+		}
+	}
 
 	sess := newSession(sessionID, eng, cwd)
+	if len(mcpSetup.servers) > 0 {
+		sess.hasMCPSetup = true
+		sess.mcpSetupFingerprint = mcpSetup.fingerprint
+	}
 
 	if err := a.deliverACPReplay(ctx, sessionID, replay); err != nil {
 		return acpsdk.LoadSessionResponse{}, err
