@@ -389,8 +389,8 @@ func (p *CommandPalette) applyFilter() {
 	p.offset = 0
 }
 
-// RecordRecent persists a successful, freshly admitted no-argument selection
-// only on this palette instance.
+// RecordRecent persists a result-bound successful selection only on this
+// palette instance. App owns admission and exact local/query result matching.
 func (p *CommandPalette) RecordRecent(name string) {
 	name = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "/"))
 	if name == "" {

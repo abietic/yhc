@@ -74,6 +74,13 @@ const (
 	InputShell
 )
 
+type commandPaletteSubmission struct {
+	id                 uint64
+	command            string
+	queryID            uint64
+	clipboardRequestID uint64
+}
+
 // App is the main Bubble Tea model for the TUI.
 type App struct {
 	// Dimensions
@@ -135,6 +142,12 @@ type App struct {
 	running   bool // whether a query is in progress
 	cancelFn  contextPkg.CancelFunc
 	queryID   uint64 // monotonically increasing query identifier
+	// commandPaletteSubmission is live presentation provenance only. An
+	// unbound record is claimed synchronously by sendSlashCommand; an engine
+	// record is then rebound to the exact queryID until its typed result
+	// settles. Durable command events and non-TUI entrypoints remain unchanged.
+	commandPaletteSubmission       *commandPaletteSubmission
+	commandPaletteSubmissionSerial uint64
 	// pendingCommandPrompt is a presentation-level continuation requested by a
 	// completed engine-owned command (for example /plan <description>).
 	pendingCommandPrompt string
@@ -816,6 +829,14 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		a.stopSelectionEdgeScroll()
 		cmd := a.handleKey(msg)
+		if msg.String() == "ctrl+c" &&
+			a.running &&
+			a.cancelFn == nil &&
+			a.hookStatus == "Cancelling..." {
+			// handleInterrupt has accepted cancellation of the live query.
+			// Do not wait for a terminal event to invalidate palette truth.
+			a.clearCommandPaletteEngineSubmission(a.queryID)
+		}
 		if cmd != nil {
 			cmds = append(cmds, cmd)
 		}
@@ -860,7 +881,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case clipboardResultMsg:
+		liveResult := a.clipboardPending != nil &&
+			msg.requestID == a.clipboardPending.id &&
+			msg.caller == a.clipboardPending.caller
 		a.handleClipboardResult(msg)
+		a.settleCommandPaletteClipboardResult(msg, liveResult)
 		return a, nil
 
 	case tea.MouseMsg:
@@ -1019,6 +1044,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil // stale event from old query
 		}
 		cmd := a.handleEngineEvent(msg.event)
+		a.settleCommandPaletteEngineEvent(msg.queryID, msg.event)
 		if cmd != nil {
 			cmds = append(cmds, cmd)
 		}
@@ -1065,11 +1091,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		for _, evt := range msg.events {
 			cmd := a.handleEngineEvent(evt)
+			a.settleCommandPaletteEngineEvent(msg.queryID, evt)
 			if cmd != nil {
 				cmds = append(cmds, cmd)
 			}
 		}
 		if msg.done {
+			a.clearCommandPaletteEngineSubmission(msg.queryID)
 			a.running = false
 			a.eventChan = nil
 			a.cancelFn = nil
@@ -1098,6 +1126,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.queryID != a.queryID {
 			return a, nil // stale done from old query
 		}
+		a.clearCommandPaletteEngineSubmission(msg.queryID)
 		a.running = false
 		a.eventChan = nil
 		a.cancelFn = nil
@@ -1754,6 +1783,11 @@ func (a *App) sendMessage() tea.Cmd {
 	images := a.composerSubmissionImages()
 	if value == "" {
 		return nil
+	}
+	if !a.commandPaletteAdmissionMatches(value) {
+		// A newer manual submission supersedes any unmatched palette result,
+		// even when that input is queued behind the active query.
+		a.commandPaletteSubmission = nil
 	}
 	if a.inputMode == InputShell {
 		if len(images) > 0 || a.hasComposerContextElements() {
@@ -3896,6 +3930,203 @@ func (a *App) clearInputAfterSubmit(expanded string) {
 	a.updateLayout()
 }
 
+func (a *App) beginCommandPaletteSubmission(name string) {
+	if a == nil {
+		return
+	}
+	name = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "/"))
+	if name == "" {
+		a.commandPaletteSubmission = nil
+		return
+	}
+	a.commandPaletteSubmissionSerial++
+	if a.commandPaletteSubmissionSerial == 0 {
+		a.commandPaletteSubmissionSerial++
+	}
+	a.commandPaletteSubmission = &commandPaletteSubmission{
+		id:      a.commandPaletteSubmissionSerial,
+		command: name,
+	}
+}
+
+func (a *App) commandPaletteAdmissionMatches(value string) bool {
+	if a == nil {
+		return false
+	}
+	pending := a.commandPaletteSubmission
+	if pending == nil ||
+		pending.queryID != 0 ||
+		pending.clipboardRequestID != 0 ||
+		!commands.IsCommand(value) {
+		return false
+	}
+	name, _ := commands.ParseCommandInput(value)
+	if a.commandRegistry != nil {
+		if cmd := a.commandRegistry.Get(name); cmd != nil {
+			name = cmd.Name
+		}
+	}
+	return strings.EqualFold(name, pending.command)
+}
+
+func (a *App) claimCommandPaletteSubmission(name string) *commandPaletteSubmission {
+	if a == nil {
+		return nil
+	}
+	pending := a.commandPaletteSubmission
+	a.commandPaletteSubmission = nil
+	name = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "/"))
+	if pending == nil ||
+		pending.queryID != 0 ||
+		pending.clipboardRequestID != 0 ||
+		pending.command != name ||
+		pending.id != a.commandPaletteSubmissionSerial {
+		return nil
+	}
+	return pending
+}
+
+func (a *App) bindCommandPaletteEngineSubmission(
+	pending *commandPaletteSubmission,
+	queryID uint64,
+) {
+	if a == nil ||
+		pending == nil ||
+		queryID == 0 ||
+		pending.id != a.commandPaletteSubmissionSerial {
+		return
+	}
+	bound := *pending
+	bound.queryID = queryID
+	a.commandPaletteSubmission = &bound
+}
+
+func (a *App) commitCommandPaletteLocalSubmission(
+	pending *commandPaletteSubmission,
+) {
+	if a == nil ||
+		pending == nil ||
+		pending.queryID != 0 ||
+		pending.clipboardRequestID != 0 ||
+		pending.id != a.commandPaletteSubmissionSerial ||
+		a.commandPalette == nil {
+		return
+	}
+	a.commandPalette.RecordRecent(pending.command)
+}
+
+func (a *App) bindCommandPaletteClipboardSubmission(
+	pending *commandPaletteSubmission,
+	requestID uint64,
+) {
+	if a == nil ||
+		pending == nil ||
+		requestID == 0 ||
+		pending.id != a.commandPaletteSubmissionSerial {
+		return
+	}
+	bound := *pending
+	bound.clipboardRequestID = requestID
+	a.commandPaletteSubmission = &bound
+}
+
+func (a *App) settleCommandPaletteClipboardResult(
+	result clipboardResultMsg,
+	liveResult bool,
+) {
+	if a == nil || !liveResult {
+		return
+	}
+	pending := a.commandPaletteSubmission
+	if pending == nil ||
+		pending.clipboardRequestID == 0 ||
+		pending.clipboardRequestID != result.requestID ||
+		result.caller != ClipboardCallerActionCopy ||
+		pending.id != a.commandPaletteSubmissionSerial {
+		return
+	}
+	a.commandPaletteSubmission = nil
+	if result.failure != clipboardFailureNone ||
+		result.terminal != clipboardTerminalSequenceWritten ||
+		result.native != clipboardNativeSucceeded ||
+		a.commandPalette == nil ||
+		(a.clipboard != nil && a.clipboard.ctx.Err() != nil) {
+		return
+	}
+	a.commandPalette.RecordRecent(pending.command)
+}
+
+func (a *App) settleCommandPaletteEngineEvent(
+	queryID uint64,
+	evt engine.QueryEvent,
+) {
+	if a == nil {
+		return
+	}
+	pending := a.commandPaletteSubmission
+	if pending == nil ||
+		pending.queryID == 0 ||
+		pending.queryID != queryID ||
+		queryID != a.queryID {
+		return
+	}
+	switch evt.Type {
+	case engine.EventCommandResult:
+		result := evt.CommandResult
+		a.commandPaletteSubmission = nil
+		if result == nil ||
+			result.Status != engine.CommandResultSucceeded ||
+			!strings.EqualFold(result.Command, pending.command) ||
+			a.commandPalette == nil {
+			return
+		}
+		a.commandPalette.RecordRecent(pending.command)
+	case engine.EventUserInterruption, engine.EventTerminal, engine.EventMaxTurnsReached:
+		a.commandPaletteSubmission = nil
+	}
+}
+
+func (a *App) clearCommandPaletteEngineSubmission(queryID uint64) {
+	if a == nil {
+		return
+	}
+	pending := a.commandPaletteSubmission
+	if pending != nil && pending.queryID == queryID {
+		a.commandPaletteSubmission = nil
+	}
+}
+
+func (a *App) dispatchCommandPaletteLocal(
+	value string,
+	cmdCtx *commands.CommandContext,
+) (*commands.CommandResult, bool) {
+	if a.commandRegistry == nil {
+		return nil, false
+	}
+	result, err := a.commandRegistry.Dispatch(
+		contextPkg.Background(),
+		commands.EntrypointTUI,
+		cmdCtx,
+		value,
+	)
+	if err != nil {
+		a.chat.AppendSystem(err.Error())
+		return nil, false
+	}
+	if result == nil {
+		a.chat.AppendSystem("Command returned no result.")
+		return nil, false
+	}
+	if result.Availability == commands.AvailabilityDisabled ||
+		result.Availability == commands.AvailabilityUnavailable {
+		if result.Output != "" {
+			a.chat.AppendSystem(result.Output)
+		}
+		return result, false
+	}
+	return result, true
+}
+
 func (a *App) sendSlashCommand(value string) tea.Cmd {
 	if !strings.HasPrefix(value, "/") {
 		value = "/" + value
@@ -3906,6 +4137,11 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 	if a.commandRegistry != nil {
 		registeredCommand = a.commandRegistry.Get(commandName)
 	}
+	canonicalName := commandName
+	if registeredCommand != nil {
+		canonicalName = registeredCommand.Name
+	}
+	paletteSubmission := a.claimCommandPaletteSubmission(canonicalName)
 	tuiCommandAvailable := a.commandRegistry != nil &&
 		a.commandRegistry.GetForContext(
 			contextPkg.Background(),
@@ -3913,10 +4149,25 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 			cmdCtx,
 			commandName,
 		) != nil
+	palettePresentationPath := paletteSubmission != nil &&
+		registeredCommand != nil &&
+		(registeredCommand.ExecutionOwner == commands.ExecutionOwnerEntrypoint ||
+			((registeredCommand.Name == "resume" ||
+				registeredCommand.Name == "model") &&
+				len(commandArgs) == 0))
+	var paletteLocalResult *commands.CommandResult
+	if palettePresentationPath {
+		var ok bool
+		paletteLocalResult, ok = a.dispatchCommandPaletteLocal(value, cmdCtx)
+		if !ok {
+			return nil
+		}
+	}
 	if tuiCommandAvailable &&
 		(commandName == "exit" || commandName == "quit") &&
 		len(commandArgs) == 0 {
 		a.quitting = true
+		a.commitCommandPaletteLocalSubmission(paletteSubmission)
 		return nil
 	}
 	if a.state == StateWelcome {
@@ -3933,20 +4184,24 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 	// Definition-management subcommands remain serialized.
 	if tuiCommandAvailable && commandName == "agent" && len(commandArgs) == 0 {
 		a.openAgentThreadPicker()
+		a.commitCommandPaletteLocalSubmission(paletteSubmission)
 		return nil
 	}
 	if tuiCommandAvailable &&
 		(commandName == "team" || commandName == "teams") &&
 		len(commandArgs) == 0 {
 		a.enterTeams()
+		a.commitCommandPaletteLocalSubmission(paletteSubmission)
 		return teamsTickCmd()
 	}
 	if tuiCommandAvailable && commandName == "keybindings" && len(commandArgs) == 0 {
 		a.chat.AppendSystem(a.keybindingSummary())
+		a.commitCommandPaletteLocalSubmission(paletteSubmission)
 		return nil
 	}
 	if tuiCommandAvailable && commandName == "queue" {
 		a.handleQueueSlashCommand(value)
+		a.commitCommandPaletteLocalSubmission(paletteSubmission)
 		return nil
 	}
 	if a.running {
@@ -3968,6 +4223,7 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 	// Handle /search locally — opens the search overlay
 	if tuiCommandAvailable && commandName == "search" {
 		a.openSearch()
+		a.commitCommandPaletteLocalSubmission(paletteSubmission)
 		return nil
 	}
 	if registeredCommand != nil &&
@@ -3976,34 +4232,59 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		(registeredCommand.Availability == commands.AvailabilitySupported ||
 			registeredCommand.Availability == commands.AvailabilityHidden) {
 		if registeredCommand.Name == "resume" && len(commandArgs) == 0 {
-			return a.openResumeSelector()
+			cmd := a.openResumeSelector()
+			if cmd != nil {
+				a.commitCommandPaletteLocalSubmission(paletteSubmission)
+			}
+			return cmd
 		}
 		if registeredCommand.Name == "model" && len(commandArgs) == 0 {
 			a.openModelPicker()
+			a.commitCommandPaletteLocalSubmission(paletteSubmission)
 			return nil
 		}
-		return a.startEngineRequest(value)
+		cmd := a.startEngineRequest(value)
+		if cmd != nil {
+			a.bindCommandPaletteEngineSubmission(paletteSubmission, a.queryID)
+		}
+		return cmd
 	}
 	// Try local command dispatch first
 	if a.commandRegistry != nil {
-		result, err := a.commandRegistry.Dispatch(
-			contextPkg.Background(),
-			commands.EntrypointTUI,
-			cmdCtx,
-			value,
-		)
+		result := paletteLocalResult
+		var err error
+		if result == nil {
+			result, err = a.commandRegistry.Dispatch(
+				contextPkg.Background(),
+				commands.EntrypointTUI,
+				cmdCtx,
+				value,
+			)
+		}
 		if err == nil && result != nil {
 			if result.Action == commands.ActionCopy {
 				text, _ := result.Data["text"].(string)
-				return a.requestClipboardCopy(ClipboardCallerActionCopy, text)
+				cmd := a.requestClipboardCopy(ClipboardCallerActionCopy, text)
+				if cmd != nil && a.clipboardPending != nil {
+					a.bindCommandPaletteClipboardSubmission(
+						paletteSubmission,
+						a.clipboardPending.id,
+					)
+				}
+				return cmd
 			}
 			if result.Action == commands.ActionPrompt {
 				// Inject as a prompt to the AI
 				a.chat.AppendSystem("Analyzing codebase...")
-				return a.startEngineRequest(result.Output)
+				cmd := a.startEngineRequest(result.Output)
+				if cmd != nil {
+					a.commitCommandPaletteLocalSubmission(paletteSubmission)
+				}
+				return cmd
 			}
 			if result.Action == commands.ActionQuit {
 				a.quitting = true
+				a.commitCommandPaletteLocalSubmission(paletteSubmission)
 				return nil
 			}
 			if result.Action == commands.ActionSuspend {
@@ -4016,17 +4297,20 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 					if result.Output != "" {
 						a.chat.AppendSystem(result.Output)
 					}
+					a.commitCommandPaletteLocalSubmission(paletteSubmission)
 					return tea.Suspend
 				}
 				return nil
 			}
 			if result.Action == commands.ActionAgentCreate {
 				a.openAgentWizard()
+				a.commitCommandPaletteLocalSubmission(paletteSubmission)
 				return nil
 			}
 			if result.Action == commands.ActionAgentEdit {
 				if name, ok := result.Data["name"].(string); ok && name != "" {
 					a.openAgentWizardEdit(name)
+					a.commitCommandPaletteLocalSubmission(paletteSubmission)
 				}
 				return nil
 			}
@@ -4043,6 +4327,7 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 				if result.Output != "" {
 					a.chat.AppendSystem(result.Output)
 				}
+				a.commitCommandPaletteLocalSubmission(paletteSubmission)
 				return nil
 			}
 			// Vim toggle: switch input mode.
@@ -4056,26 +4341,31 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 					a.vimModel.SetCursor(utf8.RuneCountInString(a.textarea.Value()))
 					a.showNotification("Vim mode enabled (Normal mode)", NotifyInfo)
 				}
+				a.commitCommandPaletteLocalSubmission(paletteSubmission)
 				return nil
 			}
 			// Styled help overlay rendering
 			if strings.TrimPrefix(value, "/") == "help" {
 				a.openHelpOverlay()
+				a.commitCommandPaletteLocalSubmission(paletteSubmission)
 				return nil
 			}
 			// Model picker overlay: /model without args opens the picker
 			if strings.TrimPrefix(value, "/") == "model" {
 				a.openModelPicker()
+				a.commitCommandPaletteLocalSubmission(paletteSubmission)
 				return nil
 			}
 			// MCP settings panel: /mcp without args opens the browser
 			if strings.TrimPrefix(value, "/") == "mcp" {
 				a.openMCPSettings()
+				a.commitCommandPaletteLocalSubmission(paletteSubmission)
 				return nil
 			}
 			if result.Output != "" {
 				a.chat.AppendSystem(result.Output)
 			}
+			a.commitCommandPaletteLocalSubmission(paletteSubmission)
 			return nil
 		}
 		// If command not found locally, fall through to engine
@@ -4126,6 +4416,7 @@ func (a *App) startEngineRequestWithImages(prompt string, images []engine.UserIm
 }
 
 func (a *App) startEngineRequestWithMetadata(prompt string, images []engine.UserImage, extra map[string]any) tea.Cmd {
+	a.commandPaletteSubmission = nil
 	if a.engine == nil {
 		a.chat.AppendSystem("No engine configured.")
 		return nil

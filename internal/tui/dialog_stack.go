@@ -444,10 +444,12 @@ func (a *App) handleActiveDialogKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		if dismissed {
 			a.popDialog(state)
 			if selected != "" {
-				// Re-admit after a possibly stale palette snapshot before recording.
+				// Re-admit after a possibly stale palette snapshot before
+				// creating presentation provenance. Recent commits only after
+				// the matching local or engine-owned result succeeds.
 				if a.commandRegistry != nil {
 					if cmd := a.commandRegistry.GetForContext(context.Background(), commands.EntrypointTUI, a.commandCapabilityContext(), selected); cmd != nil && cmd.ValidateArgs(nil) == nil {
-						a.commandPalette.RecordRecent(cmd.Name)
+						a.beginCommandPaletteSubmission(cmd.Name)
 					}
 				}
 				a.textarea.SetValue("/" + selected)
