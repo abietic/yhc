@@ -343,6 +343,31 @@ func (o *TerminalOutput) Err() error {
 	return o.failure
 }
 
+// startIfHealthy linearizes a short-lived dependent-operation admission
+// against terminal failure publication and Close. start must return
+// immediately after starting the cancellable operation; it must not wait for
+// that operation to finish.
+func (o *TerminalOutput) startIfHealthy(start func()) error {
+	if start == nil {
+		return errors.New("terminal output dependent operation is nil")
+	}
+	o.writeMu.Lock()
+	defer o.writeMu.Unlock()
+	o.failureMu.Lock()
+	defer o.failureMu.Unlock()
+	switch {
+	case o.closed.Load():
+		return ErrTerminalOutputClosed
+	case o.failure != nil:
+		return o.failure
+	case o.stopped.Load():
+		return io.ErrClosedPipe
+	default:
+		start()
+		return nil
+	}
+}
+
 // Stopped reports whether the sole sink writer can no longer emit bytes.
 func (o *TerminalOutput) Stopped() bool {
 	return o.stopped.Load()

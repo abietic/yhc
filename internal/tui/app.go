@@ -205,6 +205,9 @@ type App struct {
 	mouseEnabled          bool
 	selection             *Selection
 	selectionEdgeScroll   selectionEdgeScrollState
+	clipboard             *ClipboardService
+	clipboardPending      *clipboardPendingRequest
+	clipboardRequestID    uint64
 	reducedMotion         bool
 	terminalCaps          terminalcap.Capabilities
 	focusState            *terminalcap.FocusState
@@ -856,6 +859,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 
+	case clipboardResultMsg:
+		a.handleClipboardResult(msg)
+		return a, nil
+
 	case tea.MouseMsg:
 		{
 			msg := normalizeMouseMsg(msg)
@@ -912,8 +919,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 								a.renderEnvironment.normalized().profile,
 							)
 							if text != "" {
-								CopyToClipboard(text)
-								a.showToast("Copied to clipboard")
+								cmd := a.requestClipboardCopy(
+									ClipboardCallerExpandSelection,
+									text,
+								)
+								return a, cmd
 							}
 						}
 					}
@@ -945,8 +955,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if !a.selection.isDragging && a.selection.HasSelection() {
 					text := a.selection.ExtractTextFromChat(a.chat)
 					if text != "" {
-						CopyToClipboard(text)
-						a.showToast("Copied to clipboard")
+						cmd := a.requestClipboardCopy(
+							ClipboardCallerChatSelection,
+							text,
+						)
+						return a, cmd
 					}
 				} else if msg.Button == tea.MouseLeft && msg.Action == mouseActionRelease {
 					if agentID, ok := a.chat.AgentTraceTargetAtViewportRow(chatY); ok {
@@ -3982,15 +3995,7 @@ func (a *App) sendSlashCommand(value string) tea.Cmd {
 		if err == nil && result != nil {
 			if result.Action == commands.ActionCopy {
 				text, _ := result.Data["text"].(string)
-				if text == "" {
-					a.chat.AppendSystem("Clipboard action did not contain a committed assistant response.")
-					return nil
-				}
-				CopyToClipboard(text)
-				chars, _ := result.Data["chars"].(int)
-				lines, _ := result.Data["lines"].(int)
-				a.showToast(fmt.Sprintf("Copied response (%d chars, %d lines)", chars, lines))
-				return nil
+				return a.requestClipboardCopy(ClipboardCallerActionCopy, text)
 			}
 			if result.Action == commands.ActionPrompt {
 				// Inject as a prompt to the AI

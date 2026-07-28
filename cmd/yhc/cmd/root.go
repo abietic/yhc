@@ -246,6 +246,7 @@ func runTUI(ctx context.Context, flags runtimeFlags, mouse bool, resumeID string
 		return err
 	}
 	defer terminalOutput.Close() //nolint:errcheck
+	app.SetClipboardService(tui.NewClipboardService(ctx, terminalOutput))
 
 	options := []tea.ProgramOption{
 		tea.WithContext(ctx),

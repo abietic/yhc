@@ -1,10 +1,6 @@
 package tui
 
 import (
-	"encoding/base64"
-	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"time"
 	"unicode"
@@ -753,59 +749,4 @@ func selectionAdjacentSemanticRow(
 		}
 	}
 	return nil
-}
-
-// --- Clipboard ---
-
-// CopyToClipboard copies text to system clipboard via OSC 52 and native tools.
-func CopyToClipboard(text string) {
-	if text == "" {
-		return
-	}
-	writeOSC52(text)
-	writeNativeClipboard(text)
-}
-
-func writeOSC52(text string) {
-	encoded := base64.StdEncoding.EncodeToString([]byte(text))
-	var seq strings.Builder
-	seq.WriteString("\x1b]52;c;")
-	seq.WriteString(encoded)
-	seq.WriteByte('\x07')
-	if os.Getenv("TMUX") != "" {
-		fmt.Fprint(os.Stdout, tmuxWrapOSC52(seq.String()))
-	} else {
-		fmt.Fprint(os.Stdout, seq.String())
-	}
-}
-
-func tmuxWrapOSC52(osc string) string {
-	escaped := strings.ReplaceAll(osc, "\x1b", "\x1b\x1b")
-	return "\x1bPtmux;" + escaped + "\x1b\\"
-}
-
-func writeNativeClipboard(text string) {
-	if os.Getenv("SSH_CONNECTION") != "" {
-		return
-	}
-	var cmd *exec.Cmd
-	switch {
-	case commandExists("pbcopy"):
-		cmd = exec.Command("pbcopy")
-	case commandExists("wl-copy"):
-		cmd = exec.Command("wl-copy")
-	case commandExists("xclip"):
-		cmd = exec.Command("xclip", "-selection", "clipboard")
-	case commandExists("xsel"):
-		cmd = exec.Command("xsel", "--clipboard", "--input")
-	default:
-		return
-	}
-	cmd.Stdin = strings.NewReader(text)
-	_ = cmd.Run()
-}
-
-func commandExists(name string) bool {
-	_, err := exec.LookPath(name)
-	return err == nil
 }

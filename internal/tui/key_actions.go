@@ -179,12 +179,15 @@ func (a *App) handleKeyAction(action keybindings.Action, msg tea.KeyPressMsg) (b
 			return false, nil
 		}
 		selected := a.selection.ExtractTextFromChat(a.chat)
-		if selected != "" {
-			CopyToClipboard(selected)
-			a.selection.Clear()
-			a.showToast("Selection copied")
+		if selected == "" {
+			return true, nil
 		}
-		return true, nil
+		cmd := a.requestClipboardCopy(ClipboardCallerKeyboardSelection, selected)
+		if cmd == nil {
+			return true, nil
+		}
+		a.selection.Clear()
+		return true, cmd
 	}
 	return false, nil
 }
