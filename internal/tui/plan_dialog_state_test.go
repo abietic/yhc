@@ -606,6 +606,418 @@ func TestP201PlanDialogGoldenStates(t *testing.T) {
 	}
 }
 
+func TestG241BypassConfirmationOwnsKeyboard(t *testing.T) {
+	dialog, responseCh := p201PlanDialog(t, permission.ModeDefault, 48)
+	dialog.viewport.offset = 3
+	dialog.feedbackEditor.SetValue("retained draft")
+	cursor := dialog.feedbackCursorOffset()
+	dialog.feedbackUndo = []textEditorSnapshot{
+		captureTextEditorSnapshot(dialog.feedbackEditor),
+	}
+	dialog.focus = planFocusActions
+	dialog.selectedIdx = 2
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if dialog.focus != planFocusBypassConfirmation {
+		t.Fatalf("focus = %v", dialog.focus)
+	}
+
+	assertIsolated := func(label string) {
+		t.Helper()
+		if dialog.focus != planFocusBypassConfirmation ||
+			dialog.selectedIdx != 2 ||
+			dialog.viewport.offset != 3 ||
+			dialog.Feedback() != "retained draft" ||
+			dialog.feedbackCursorOffset() != cursor ||
+			len(dialog.feedbackUndo) != 1 ||
+			dialog.PlanResult() != nil ||
+			dialog.EditorActive() {
+			t.Fatalf(
+				"%s mutated confirmation state: focus=%v selection=%d offset=%d draft=%q result=%#v editor=%v",
+				label,
+				dialog.focus,
+				dialog.selectedIdx,
+				dialog.viewport.offset,
+				dialog.Feedback(),
+				dialog.PlanResult(),
+				dialog.EditorActive(),
+			)
+		}
+		select {
+		case response := <-responseCh:
+			t.Fatalf("%s emitted response %v", label, response)
+		default:
+		}
+	}
+
+	for name, msg := range map[string]tea.KeyPressMsg{
+		"pgup":      {Code: tea.KeyPgUp},
+		"pgdown":    {Code: tea.KeyPgDown},
+		"home":      {Code: tea.KeyHome},
+		"end":       {Code: tea.KeyEnd},
+		"ctrl+g":    {Code: 'g', Mod: tea.ModCtrl},
+		"text":      {Code: 'x', Text: "x"},
+		"space":     {Code: tea.KeySpace},
+		"backspace": {Code: tea.KeyBackspace},
+		"delete":    {Code: tea.KeyDelete},
+		"left":      {Code: tea.KeyLeft},
+		"right":     {Code: tea.KeyRight},
+	} {
+		dialog.HandleKey(msg)
+		assertIsolated(name)
+		if dialog.bypassConfirmYes {
+			t.Fatalf("%s toggled the confirmation selection", name)
+		}
+	}
+
+	for name, msg := range map[string]tea.KeyPressMsg{
+		"up":        {Code: tea.KeyUp},
+		"k":         {Code: 'k', Text: "k"},
+		"down":      {Code: tea.KeyDown},
+		"j":         {Code: 'j', Text: "j"},
+		"tab":       {Code: tea.KeyTab},
+		"shift+tab": {Code: tea.KeyTab, Mod: tea.ModShift},
+	} {
+		before := dialog.bypassConfirmYes
+		dialog.HandleKey(msg)
+		if dialog.bypassConfirmYes == before {
+			t.Fatalf("%s did not toggle the confirmation selection", name)
+		}
+		assertIsolated(name)
+	}
+
+	// Even toggle count leaves No selected; Enter returns to actions.
+	done, _ := dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if done || dialog.focus != planFocusActions ||
+		dialog.selectedIdx != 2 ||
+		dialog.viewport.offset != 3 ||
+		dialog.Feedback() != "retained draft" ||
+		dialog.PlanResult() != nil {
+		t.Fatalf(
+			"No settled the confirmation: done=%v focus=%v result=%#v",
+			done,
+			dialog.focus,
+			dialog.PlanResult(),
+		)
+	}
+
+	// Esc returns to actions even with Yes selected and never settles.
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	done, _ = dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if done || dialog.focus != planFocusActions ||
+		dialog.selectedIdx != 2 ||
+		dialog.viewport.offset != 3 ||
+		dialog.Feedback() != "retained draft" ||
+		dialog.PlanResult() != nil {
+		t.Fatalf(
+			"Esc settled the confirmation: done=%v focus=%v result=%#v",
+			done,
+			dialog.focus,
+			dialog.PlanResult(),
+		)
+	}
+
+	// Explicit Yes emits the confirmed bypass result exactly once.
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	done, _ = dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	result := dialog.PlanResult()
+	if !done || result == nil ||
+		result.Outcome != engine.PlanApprovalApprove ||
+		result.TargetMode != permission.ModeBypassPermissions ||
+		!result.Confirmed ||
+		result.Feedback != "" {
+		t.Fatalf("explicit Yes result: done=%v result=%#v", done, result)
+	}
+	if response := <-responseCh; response != PermissionAllow {
+		t.Fatalf("explicit Yes response = %v", response)
+	}
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	dialog.HandleMouse(tuiMouseMsg{
+		X:      0,
+		Y:      0,
+		Button: tea.MouseLeft,
+		Action: mouseActionPress,
+	})
+	select {
+	case extra := <-responseCh:
+		t.Fatalf("confirmation emitted a second response %v", extra)
+	default:
+	}
+}
+
+func TestG241BypassConfirmationPublishesOnlyConfirmationHitboxes(t *testing.T) {
+	dialog, responseCh := p201PlanDialog(t, permission.ModeDefault, 48)
+	dialog.focus = planFocusActions
+	dialog.selectedIdx = len(dialog.options) - 1
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if dialog.focus != planFocusFeedback {
+		t.Fatalf("feedback focus = %v", dialog.focus)
+	}
+	dialog.feedbackEditor.SetValue("retained draft")
+	cursor := dialog.feedbackCursorOffset()
+	dialog.feedbackUndo = []textEditorSnapshot{
+		captureTextEditorSnapshot(dialog.feedbackEditor),
+	}
+	dialog.Overlay("", 80, 24)
+	staleReview := dialog.geometry.review
+	staleActions := append([]layoutRect(nil), dialog.geometry.actions...)
+	staleFeedback := dialog.geometry.feedback
+	if staleReview.Height == 0 ||
+		len(staleActions) == 0 ||
+		staleFeedback.Height == 0 {
+		t.Fatalf("pre-confirmation geometry = %#v", dialog.geometry)
+	}
+
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
+	dialog.selectedIdx = 2
+	dialog.viewport.offset = 2
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	assertIsolated := func(label string) {
+		t.Helper()
+		if dialog.focus != planFocusBypassConfirmation ||
+			dialog.selectedIdx != 2 ||
+			dialog.viewport.offset != 2 ||
+			dialog.Feedback() != "retained draft" ||
+			dialog.feedbackCursorOffset() != cursor ||
+			len(dialog.feedbackUndo) != 1 ||
+			dialog.PlanResult() != nil {
+			t.Fatalf(
+				"%s escaped the confirmation: focus=%v selection=%d offset=%d draft=%q result=%#v",
+				label,
+				dialog.focus,
+				dialog.selectedIdx,
+				dialog.viewport.offset,
+				dialog.Feedback(),
+				dialog.PlanResult(),
+			)
+		}
+		select {
+		case response := <-responseCh:
+			t.Fatalf("%s emitted response %v", label, response)
+		default:
+		}
+	}
+
+	// Before the first confirmation render, all geometry still belongs to the
+	// previous feedback frame. It must be inert rather than interpreted as a
+	// current confirmation control.
+	for label, rect := range map[string]layoutRect{
+		"pre-render review":   staleReview,
+		"pre-render action":   staleActions[0],
+		"pre-render feedback": staleFeedback,
+	} {
+		dialog.HandleMouse(tuiMouseMsg{
+			X: rect.X, Y: rect.Y,
+			Button: tea.MouseLeft, Action: mouseActionPress,
+		})
+		assertIsolated(label)
+	}
+
+	var geometry planDialogGeometry
+	for _, frame := range []struct {
+		name   string
+		height int
+	}{
+		{name: "compact", height: 18},
+		{name: "standard", height: 24},
+	} {
+		dialog.Overlay("", 80, frame.height)
+		geometry = dialog.geometry
+		if geometry.outer.Width == 0 ||
+			geometry.bypassNo.Height != 1 ||
+			geometry.bypassYes.Height != 1 ||
+			geometry.bypassNo.Y >= geometry.bypassYes.Y {
+			t.Fatalf("%s confirmation hitboxes = %#v", frame.name, geometry)
+		}
+		if geometry.review != (layoutRect{}) ||
+			geometry.feedback != (layoutRect{}) ||
+			len(geometry.actions) != 0 {
+			t.Fatalf("%s confirmation frame leaked geometry = %#v", frame.name, geometry)
+		}
+	}
+
+	// Wheel, motion, and release are exact no-ops, even over live hitboxes.
+	dialog.HandleMouse(tuiMouseMsg{
+		X: staleReview.X, Y: staleReview.Y,
+		Button: tea.MouseWheelDown, Action: mouseActionPress,
+	})
+	dialog.HandleMouse(tuiMouseMsg{
+		X: geometry.bypassYes.X, Y: geometry.bypassYes.Y,
+		Button: tea.MouseWheelUp, Action: mouseActionPress,
+	})
+	dialog.HandleMouse(tuiMouseMsg{
+		X: geometry.bypassYes.X, Y: geometry.bypassYes.Y,
+		Button: tea.MouseLeft, Action: mouseActionMotion,
+	})
+	dialog.HandleMouse(tuiMouseMsg{
+		X: geometry.bypassYes.X, Y: geometry.bypassYes.Y,
+		Button: tea.MouseLeft, Action: mouseActionRelease,
+	})
+	assertIsolated("wheel/motion/release")
+
+	// Stale review, action, and feedback coordinates no longer hit anything.
+	// Rows now occupied by the current No/Yes hitboxes act as those hitboxes;
+	// only genuinely non-overlapping stale rows must be exact no-ops.
+	dialog.HandleMouse(tuiMouseMsg{
+		X: staleReview.X, Y: staleReview.Y,
+		Button: tea.MouseLeft, Action: mouseActionPress,
+	})
+	assertIsolated("stale review")
+	clickedStale := 0
+	for index, rect := range staleActions {
+		if rect.Y >= geometry.bypassNo.Y-1 && rect.Y <= geometry.bypassYes.Y {
+			continue
+		}
+		clickedStale++
+		dialog.HandleMouse(tuiMouseMsg{
+			X: rect.X + 1, Y: rect.Y,
+			Button: tea.MouseLeft, Action: mouseActionPress,
+		})
+		assertIsolated(fmt.Sprintf("stale action %d", index))
+	}
+	if clickedStale == 0 {
+		t.Fatal("no stale action row was outside the confirmation rows")
+	}
+
+	// Clicks between and around the No/Yes rows are exact no-ops.
+	dialog.HandleMouse(tuiMouseMsg{
+		X: geometry.bypassNo.X, Y: geometry.bypassNo.Y - 1,
+		Button: tea.MouseLeft, Action: mouseActionPress,
+	})
+	dialog.HandleMouse(tuiMouseMsg{
+		X: geometry.bypassYes.X, Y: geometry.bypassYes.Y + 1,
+		Button: tea.MouseLeft, Action: mouseActionPress,
+	})
+	assertIsolated("outside hitboxes")
+
+	// Clicking No returns to actions with no settlement.
+	dialog.HandleMouse(tuiMouseMsg{
+		X: geometry.bypassNo.X + 2, Y: geometry.bypassNo.Y,
+		Button: tea.MouseLeft, Action: mouseActionPress,
+	})
+	if dialog.focus != planFocusActions ||
+		dialog.selectedIdx != 2 ||
+		dialog.viewport.offset != 2 ||
+		dialog.PlanResult() != nil {
+		t.Fatalf(
+			"No click settled the confirmation: focus=%v result=%#v",
+			dialog.focus,
+			dialog.PlanResult(),
+		)
+	}
+
+	// A previous confirmation frame cannot authorize a later confirmation
+	// before that later frame publishes its own current hitboxes.
+	staleYes := geometry.bypassYes
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	dialog.HandleMouse(tuiMouseMsg{
+		X: staleYes.X + 2, Y: staleYes.Y,
+		Button: tea.MouseLeft, Action: mouseActionPress,
+	})
+	assertIsolated("No then re-enter before render")
+
+	// Esc has the same stale-frame boundary.
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	dialog.HandleMouse(tuiMouseMsg{
+		X: staleYes.X + 2, Y: staleYes.Y,
+		Button: tea.MouseLeft, Action: mouseActionPress,
+	})
+	assertIsolated("Esc then re-enter before render")
+
+	// Clicking a Yes hitbox published by the new frame emits the confirmed
+	// bypass result exactly once.
+	dialog.Overlay("", 80, 24)
+	yes := dialog.geometry.bypassYes
+	if yes.Height != 1 {
+		t.Fatalf("re-rendered Yes hitbox = %#v", dialog.geometry)
+	}
+	dialog.HandleMouse(tuiMouseMsg{
+		X: yes.X + 2, Y: yes.Y,
+		Button: tea.MouseLeft, Action: mouseActionPress,
+	})
+	result := dialog.PlanResult()
+	if result == nil ||
+		result.Outcome != engine.PlanApprovalApprove ||
+		result.TargetMode != permission.ModeBypassPermissions ||
+		!result.Confirmed {
+		t.Fatalf("Yes click result = %#v", result)
+	}
+	if response := <-responseCh; response != PermissionAllow {
+		t.Fatalf("Yes click response = %v", response)
+	}
+	dialog.HandleMouse(tuiMouseMsg{
+		X: yes.X + 2, Y: yes.Y,
+		Button: tea.MouseLeft, Action: mouseActionPress,
+	})
+	select {
+	case extra := <-responseCh:
+		t.Fatalf("Yes click emitted a second response %v", extra)
+	default:
+	}
+}
+
+func TestG241BypassConfirmationClipsAndClearsGeometryOnResize(t *testing.T) {
+	dialog, responseCh := p201PlanDialog(t, permission.ModeDefault, 48)
+	dialog.focus = planFocusActions
+	dialog.selectedIdx = 2
+	dialog.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	dialog.Overlay("", 80, 24)
+	yes := dialog.geometry.bypassYes
+	if yes.Height == 0 {
+		t.Fatalf("initial Yes hitbox = %#v", dialog.geometry)
+	}
+
+	// An invalid frame clears every published hitbox, including the
+	// confirmation rows, so stale coordinates cannot activate Yes.
+	if rendered := dialog.Overlay("", 0, 0); rendered != "" {
+		t.Fatalf("invalid overlay = %q", rendered)
+	}
+	if dialog.geometry.outer != (layoutRect{}) ||
+		dialog.geometry.bypassNo != (layoutRect{}) ||
+		dialog.geometry.bypassYes != (layoutRect{}) {
+		t.Fatalf("invalid frame geometry = %#v", dialog.geometry)
+	}
+	dialog.HandleMouse(tuiMouseMsg{
+		X: yes.X, Y: yes.Y,
+		Button: tea.MouseLeft, Action: mouseActionPress,
+	})
+	if dialog.focus != planFocusBypassConfirmation || dialog.PlanResult() != nil {
+		t.Fatalf(
+			"stale Yes coordinate escaped: focus=%v result=%#v",
+			dialog.focus,
+			dialog.PlanResult(),
+		)
+	}
+
+	// A frame too short for the confirmation rows clips both hitboxes away.
+	if rendered := dialog.Overlay("", 80, 6); rendered == "" {
+		t.Fatal("short overlay rendered nothing")
+	}
+	if dialog.geometry.bypassNo.Height != 0 ||
+		dialog.geometry.bypassYes.Height != 0 {
+		t.Fatalf("clipped confirmation geometry = %#v", dialog.geometry)
+	}
+	dialog.HandleMouse(tuiMouseMsg{
+		X: yes.X, Y: yes.Y,
+		Button: tea.MouseLeft, Action: mouseActionPress,
+	})
+	if dialog.focus != planFocusBypassConfirmation || dialog.PlanResult() != nil {
+		t.Fatalf(
+			"clipped Yes coordinate escaped: focus=%v result=%#v",
+			dialog.focus,
+			dialog.PlanResult(),
+		)
+	}
+	select {
+	case response := <-responseCh:
+		t.Fatalf("clipped frame emitted response %v", response)
+	default:
+	}
+}
+
 func normalizeP201PlanGolden(rendered string) string {
 	lines := strings.Split(xansi.Strip(rendered), "\n")
 	for index := range lines {
