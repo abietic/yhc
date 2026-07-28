@@ -66,19 +66,39 @@ func queryWithKernel(
 		}
 	}
 
+	queryCtx := ctx
+	if queryCtx == nil {
+		queryCtx = context.Background()
+	}
+	queryCtx, cancelProjection := context.WithCancel(queryCtx)
+	defer cancelProjection()
+	projectionEmitter := newAssistantProjectionEmitter(
+		cancelProjection,
+		deps.UUID,
+		yieldFn,
+	)
+
 	consumedCommandUUIDs := make([]string, 0)
-	terminal := kernel.run(ctx, queryKernelRequest{
+	terminal := kernel.run(queryCtx, queryKernelRequest{
 		params:               params,
 		deps:                 deps,
 		consumedCommandUUIDs: &consumedCommandUUIDs,
-		yield:                yieldFn,
+		yield:                projectionEmitter.Emit,
 	})
+	if projectionErr := projectionEmitter.Err(); projectionErr != nil {
+		terminal = Terminal{
+			Reason:    TerminalModelError,
+			TurnCount: terminal.TurnCount,
+			MaxTurns:  terminal.MaxTurns,
+			Err:       projectionErr,
+		}
+	}
 
 	// Emit lifecycle completed for all commands consumed during this query.
 	// Moved from within the loop (step 24) to post-terminal to match
 	// the TS reference's query.ts:1600-1643 timing.
 	for _, uuid := range consumedCommandUUIDs {
-		yieldFn(QueryEvent{
+		projectionEmitter.Emit(QueryEvent{
 			Type: EventCommandLifecycle,
 			CommandLifecycle: &CommandLifecycleEvent{
 				CommandUUID: uuid,

@@ -172,6 +172,11 @@ const (
 
 // Family returns the reducer family for an event type.
 func (e QueryEvent) Family() RuntimeEventFamily {
+	if e.Type == EventCanonicalProjection &&
+		e.CanonicalProjection != nil &&
+		e.CanonicalProjection.Kind == CanonicalProjectionAssistantDelta {
+		return RuntimeFamilyTurnMessage
+	}
 	switch e.Type {
 	case EventStreamRequestStart:
 		return RuntimeFamilyThread

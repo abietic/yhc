@@ -14,7 +14,7 @@ func TestNormalizeMessagesForAPIStripsInternalMetadataAndReordersToolResults(t *
 		CreateUserMessage("hello"),
 		{Role: schema.User, Content: "again", Extra: map[string]any{"is_meta": true, "keep": "yes"}},
 		{Role: schema.Tool, ToolCallID: "call-1", Content: "file content"},
-		{Role: schema.Assistant, Content: "reading", ToolCalls: []schema.ToolCall{call}, Extra: map[string]any{"subtype": "internal", "api": "ok"}},
+		{Role: schema.Assistant, Content: "reading", ToolCalls: []schema.ToolCall{call}, Extra: map[string]any{"subtype": "internal", "message_id": "logical-1", "api": "ok"}},
 		{Role: schema.Assistant, Content: ""},
 	}
 
@@ -32,7 +32,9 @@ func TestNormalizeMessagesForAPIStripsInternalMetadataAndReordersToolResults(t *
 	if got[1].Role != schema.Assistant || len(got[1].ToolCalls) != 1 {
 		t.Fatalf("expected assistant tool call second, got %#v", got[1])
 	}
-	if got[1].Extra["subtype"] != nil || got[1].Extra["api"] != "ok" {
+	if got[1].Extra["subtype"] != nil ||
+		got[1].Extra["message_id"] != nil ||
+		got[1].Extra["api"] != "ok" {
 		t.Fatalf("expected assistant metadata stripped/preserved, got %#v", got[1].Extra)
 		return
 	}

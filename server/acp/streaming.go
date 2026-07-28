@@ -641,6 +641,18 @@ func (a *Agent) UnstableForkSession(ctx context.Context, p acpsdk.UnstableForkSe
 		childEngine.PlanState(),
 		resumed.Warnings,
 	)
+	if err := a.publishCommandSnapshot(
+		context.WithoutCancel(forkCtx),
+		childSession,
+		true,
+	); err != nil {
+		a.unregisterAndCloseSession(childSession)
+		rollbackErr := sourceSess.Engine.SessionService().DiscardFork(created)
+		return acpsdk.UnstableForkSessionResponse{}, errors.Join(
+			fmt.Errorf("deliver forked session commands: %w", err),
+			rollbackErr,
+		)
+	}
 
 	return acpsdk.UnstableForkSessionResponse{
 		SessionId: childID,

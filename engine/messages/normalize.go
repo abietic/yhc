@@ -18,6 +18,7 @@ var internalExtraKeys = []string{
 	"virtual",
 	"command_uuid",
 	"command_mode",
+	"message_id",
 }
 
 // CreateUserMessage constructs a standard user message.

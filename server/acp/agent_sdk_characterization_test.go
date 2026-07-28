@@ -349,23 +349,27 @@ func TestP231PromptResponseWaitsForPriorNotifications(t *testing.T) {
 	waitP231PromptIdle(t, active)
 }
 
-func TestP232CanonicalToolProjectionWireGolden(t *testing.T) {
+func TestP233CanonicalAssistantAndToolProjectionWireGolden(t *testing.T) {
 	agent, wire := newP231WireCaptureAgent(t)
 	sessionID := acpsdk.SessionId("p23-1-wire")
 	installP232ToolLedgerSessions(agent, sessionID)
+	const messageID = "550e8400-e29b-41d4-a716-446655440000"
 	events := []engine.QueryEvent{
 		{
 			Type: engine.EventAssistant,
 			AssistantMessage: &schema.Message{
 				Role:    schema.Assistant,
-				Content: "a\n\n",
+				Content: "legacy assistant bytes must not be sent",
 			},
+		},
+		{
+			Type: engine.EventCanonicalProjection,
 			CanonicalProjection: &engine.CanonicalProjectionEvent{
 				Version: engine.CanonicalProjectionVersion,
 				Kind:    engine.CanonicalProjectionAssistantDelta,
 				Assistant: &engine.CanonicalAssistantPayload{
-					MessageID: "inactive-p23-1-message",
-					Delta:     []byte("must not change client output"),
+					MessageID: messageID,
+					Delta:     []byte("a\n\n"),
 				},
 			},
 		},
@@ -458,7 +462,18 @@ func TestP232CanonicalToolProjectionWireGolden(t *testing.T) {
 			Type: engine.EventAssistant,
 			AssistantMessage: &schema.Message{
 				Role:    schema.Assistant,
-				Content: "b",
+				Content: "legacy final bytes must not be sent",
+			},
+		},
+		{
+			Type: engine.EventCanonicalProjection,
+			CanonicalProjection: &engine.CanonicalProjectionEvent{
+				Version: engine.CanonicalProjectionVersion,
+				Kind:    engine.CanonicalProjectionAssistantDelta,
+				Assistant: &engine.CanonicalAssistantPayload{
+					MessageID: messageID,
+					Delta:     []byte(" b"),
+				},
 			},
 		},
 	}
@@ -471,14 +486,14 @@ func TestP232CanonicalToolProjectionWireGolden(t *testing.T) {
 	actual := normalizeP231Wire(t, wire.Bytes())
 	expected, err := os.ReadFile(filepath.Join(
 		"testdata",
-		"p23-2-tool-lifecycle.golden.json",
+		"p23-3-assistant-tool-lifecycle.golden.json",
 	))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(actual, expected) {
 		t.Fatalf(
-			"P23.2 tool lifecycle wire mismatch\nactual:\n%s\nexpected:\n%s",
+			"P23.3 assistant/tool lifecycle wire mismatch\nactual:\n%s\nexpected:\n%s",
 			actual,
 			expected,
 		)
@@ -498,6 +513,9 @@ func TestP232CanonicalToolProjectionWireGolden(t *testing.T) {
 		content, _ := update["content"].(map[string]any)
 		text, _ := content["text"].(string)
 		assistantText.WriteString(text)
+		if got := update["messageId"]; got != messageID {
+			t.Fatalf("assistant messageId = %#v, want %q", got, messageID)
+		}
 	}
 	if got, want := assistantText.String(), "a\n\n b"; got != want {
 		t.Fatalf("assistant bytes = %q, want %q", got, want)
@@ -597,16 +615,20 @@ func TestP232CanonicalToolInputIgnoresFragmentedProviderJSON(t *testing.T) {
 }
 
 func TestP232CanonicalToolProjectionDeliveryFailureBoundary(t *testing.T) {
-	t.Run("assistant delivery failure is returned", func(t *testing.T) {
+	t.Run("canonical assistant delivery failure is returned", func(t *testing.T) {
 		agent := newP231FailingWireAgent(t)
 		err := agent.streamEvent(
 			t.Context(),
 			"delivery-text",
 			engine.QueryEvent{
-				Type: engine.EventAssistant,
-				AssistantMessage: &schema.Message{
-					Role:    schema.Assistant,
-					Content: "visible",
+				Type: engine.EventCanonicalProjection,
+				CanonicalProjection: &engine.CanonicalProjectionEvent{
+					Version: engine.CanonicalProjectionVersion,
+					Kind:    engine.CanonicalProjectionAssistantDelta,
+					Assistant: &engine.CanonicalAssistantPayload{
+						MessageID: "550e8400-e29b-41d4-a716-446655440001",
+						Delta:     []byte("visible"),
+					},
 				},
 			},
 		)
@@ -644,6 +666,88 @@ func TestP232CanonicalToolProjectionDeliveryFailureBoundary(t *testing.T) {
 			!snapshot.DeliveryFailed ||
 			snapshot.TerminalDelivered {
 			t.Fatalf("delivery-failure snapshot = %#v", snapshot)
+		}
+	})
+}
+
+func TestP233AssistantMessageIDRollbackAndSDKRoundTrip(t *testing.T) {
+	const messageID = "550e8400-e29b-41d4-a716-446655440002"
+	projection := &engine.CanonicalProjectionEvent{
+		Version: engine.CanonicalProjectionVersion,
+		Kind:    engine.CanonicalProjectionAssistantDelta,
+		Assistant: &engine.CanonicalAssistantPayload{
+			MessageID: messageID,
+			Delta:     []byte("exact\n\nbytes"),
+		},
+	}
+
+	t.Run("rollback omits only messageId", func(t *testing.T) {
+		agent, wire := newP231WireCaptureAgent(t)
+		agent.config.DisableACPAssistantMessageIDs = true
+		if err := agent.streamEvent(t.Context(), "rollback", engine.QueryEvent{
+			Type:                engine.EventCanonicalProjection,
+			CanonicalProjection: projection,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var messages []map[string]any
+		if err := json.Unmarshal(normalizeP231Wire(t, wire.Bytes()), &messages); err != nil {
+			t.Fatal(err)
+		}
+		if len(messages) != 1 {
+			t.Fatalf("wire messages = %d, want 1", len(messages))
+		}
+		update := p231WireUpdate(t, messages[0])
+		if _, present := update["messageId"]; present {
+			t.Fatalf("rollback exposed messageId: %#v", update)
+		}
+		content, _ := update["content"].(map[string]any)
+		if got := content["text"]; got != "exact\n\nbytes" {
+			t.Fatalf("rollback content = %#v", got)
+		}
+	})
+
+	t.Run("enabled extension rejects malformed UUID without delivery", func(t *testing.T) {
+		agent, wire := newP231WireCaptureAgent(t)
+		malformed := *projection
+		assistant := *projection.Assistant
+		assistant.MessageID = "not-a-uuid"
+		malformed.Assistant = &assistant
+		err := agent.streamEvent(t.Context(), "malformed", engine.QueryEvent{
+			Type:                engine.EventCanonicalProjection,
+			CanonicalProjection: &malformed,
+		})
+		if err == nil || !strings.Contains(err.Error(), "not a UUID") {
+			t.Fatalf("malformed message ID error = %v", err)
+		}
+		if len(wire.Bytes()) != 0 {
+			t.Fatalf("malformed message ID wrote wire bytes: %s", wire.Bytes())
+		}
+	})
+
+	t.Run("pinned SDK preserves messageId", func(t *testing.T) {
+		update := acpsdk.SessionUpdate{
+			AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{
+				Content:   acpsdk.TextBlock("exact\n\nbytes"),
+				MessageId: acpsdk.Ptr(messageID),
+			},
+		}
+		encoded, err := json.Marshal(update)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded acpsdk.SessionUpdate
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if decoded.AgentMessageChunk == nil ||
+			decoded.AgentMessageChunk.MessageId == nil ||
+			*decoded.AgentMessageChunk.MessageId != messageID {
+			t.Fatalf("decoded update = %#v", decoded)
+		}
+		text := decoded.AgentMessageChunk.Content.Text
+		if text == nil || text.Text != "exact\n\nbytes" {
+			t.Fatalf("decoded content = %#v", decoded.AgentMessageChunk.Content)
 		}
 	})
 }

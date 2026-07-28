@@ -601,6 +601,14 @@ func canonicalEventPayload(normalizer *canonicalTraceNormalizer, event QueryEven
 		event.CanonicalProjection != nil {
 		projection := event.CanonicalProjection
 		payload["canonical_kind"] = projection.Kind
+		if projection.Assistant != nil {
+			payload["message_id"] = normalizer.identity(
+				projection.Assistant.MessageID,
+			)
+			payload["delta"] = normalizer.text(
+				string(projection.Assistant.Delta),
+			)
+		}
 		if projection.Tool != nil {
 			payload["tool_call_id"] = normalizer.identity(
 				projection.Tool.ToolCallID,

@@ -3207,6 +3207,14 @@ func mergeAssistantChunk(dst, chunk *schema.Message) {
 	if len(chunk.AssistantGenMultiContent) > 0 {
 		dst.AssistantGenMultiContent = append(dst.AssistantGenMultiContent, chunk.AssistantGenMultiContent...)
 	}
+	if chunk.Extra != nil {
+		if messageID, ok := chunk.Extra[assistantMessageIDExtraKey]; ok {
+			if dst.Extra == nil {
+				dst.Extra = make(map[string]any)
+			}
+			dst.Extra[assistantMessageIDExtraKey] = messageID
+		}
+	}
 	mergeAssistantResponseMeta(dst, chunk)
 	for _, tc := range chunk.ToolCalls {
 		mergeAssistantToolCall(dst, tc)

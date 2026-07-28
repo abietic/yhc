@@ -61,6 +61,12 @@ func runServeACP(cmd *cobra.Command, flags runtimeFlags) error {
 		ToolsFlag:              append([]string(nil), flags.tools...),
 		ToolsFlagSet:           flags.toolsSet,
 		SimpleTools:            envFlagEnabled("EINO_AGENT_SIMPLE"),
+		DisableACPAssistantMessageIDs: envFlagEnabled(
+			"EINO_AGENT_DISABLE_ACP_ASSISTANT_MESSAGE_IDS",
+		),
+		DisableACPCommandUpdates: envFlagEnabled(
+			"EINO_AGENT_DISABLE_ACP_COMMAND_UPDATES",
+		),
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create ACP agent: %w", err)

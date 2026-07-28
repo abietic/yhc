@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/google/uuid"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -77,7 +78,7 @@ func (a *Agent) sessionToolLifecycleLedger(
 	return ledger, nil
 }
 
-func (a *Agent) projectCanonicalToolLifecycle(
+func (a *Agent) projectCanonicalProjection(
 	ctx context.Context,
 	sessionID acpsdk.SessionId,
 	projection *engine.CanonicalProjectionEvent,
@@ -85,9 +86,30 @@ func (a *Agent) projectCanonicalToolLifecycle(
 	if projection == nil {
 		return errors.New("ACP canonical projection is nil")
 	}
+	if err := projection.Validate(); err != nil {
+		return fmt.Errorf("ACP canonical projection is invalid: %w", err)
+	}
 	if projection.Assistant != nil {
-		// Stable assistant identity is owned by P23.3.
-		return nil
+		if a.conn == nil {
+			return errors.New("ACP connection is unavailable")
+		}
+		var messageID *string
+		if !a.config.DisableACPAssistantMessageIDs {
+			if _, err := uuid.Parse(projection.Assistant.MessageID); err != nil {
+				return errors.New("ACP canonical assistant message ID is not a UUID")
+			}
+			value := projection.Assistant.MessageID
+			messageID = &value
+		}
+		return a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+			SessionId: sessionID,
+			Update: acpsdk.SessionUpdate{
+				AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{
+					Content:   acpsdk.TextBlock(string(projection.Assistant.Delta)),
+					MessageId: messageID,
+				},
+			},
+		})
 	}
 	ledger, err := a.sessionToolLifecycleLedger(sessionID)
 	if err != nil {

@@ -65,6 +65,12 @@ type Config struct {
 	ToolsFlag              []string
 	ToolsFlagSet           bool
 	SimpleTools            bool
+	// DisableACPAssistantMessageIDs omits the pinned SDK's optional unstable
+	// messageId extension without changing canonical assistant content.
+	DisableACPAssistantMessageIDs bool
+	// DisableACPCommandUpdates disables available_commands_update delivery
+	// without changing the shared command registry or dispatch behavior.
+	DisableACPCommandUpdates bool
 }
 
 // Agent implements the acp.Agent interface, bridging ACP protocol
@@ -118,6 +124,10 @@ type Session struct {
 	toolLedger   *acpToolLifecycleLedger
 	stateNotify  chan struct{}
 	closeOnce    sync.Once
+
+	commandProjectionMu         sync.Mutex
+	commandDigest               string
+	commandSnapshotWasDelivered bool
 }
 
 func newSession(id acpsdk.SessionId, engine *engine.QueryEngine, cwd string) *Session {
@@ -401,6 +411,9 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 	active, ok := a.sessions[sessionID]
 	if ok {
 		a.mu.Unlock()
+		if err := a.publishCommandSnapshot(ctx, active, true); err != nil {
+			return acpsdk.ResumeSessionResponse{}, err
+		}
 		return acpsdk.ResumeSessionResponse{
 			ConfigOptions: sessionConfigOptions(ctx, active.Engine),
 			Modes:         sessionModeState(active.Engine),
@@ -428,6 +441,13 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 	a.mu.Unlock()
 	a.startSessionHookRuntime(sess)
 	a.notifyRestoredSession(ctx, sessionID, eng.PlanState(), resumed.Warnings)
+	if err := a.publishCommandSnapshot(ctx, sess, true); err != nil {
+		a.unregisterAndCloseSession(sess)
+		return acpsdk.ResumeSessionResponse{}, fmt.Errorf(
+			"deliver resumed session commands: %w",
+			err,
+		)
+	}
 
 	return acpsdk.ResumeSessionResponse{
 		ConfigOptions: sessionConfigOptions(ctx, eng),
@@ -465,6 +485,13 @@ func (a *Agent) NewSession(ctx context.Context, p acpsdk.NewSessionRequest) (acp
 	a.sessions[sessionID] = sess
 	a.mu.Unlock()
 	a.startSessionHookRuntime(sess)
+	if err := a.publishCommandSnapshot(ctx, sess, true); err != nil {
+		cleanupErr := a.cleanupFailedNewSession(sess)
+		return acpsdk.NewSessionResponse{}, errors.Join(
+			fmt.Errorf("deliver new session commands: %w", err),
+			cleanupErr,
+		)
+	}
 
 	return acpsdk.NewSessionResponse{
 		SessionId:     sessionID,
@@ -607,6 +634,12 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 	terminalReason, driveErr := driveEvents(events)
 	if driveErr != nil {
 		return acpsdk.PromptResponse{}, driveErr
+	}
+	if err := a.publishCommandSnapshot(ctx, sess, false); err != nil {
+		return acpsdk.PromptResponse{}, fmt.Errorf(
+			"deliver prompt command snapshot: %w",
+			err,
+		)
 	}
 
 	// If the prompt context was canceled (via Cancel notification), report as cancelled
@@ -851,6 +884,12 @@ func (a *Agent) SetSessionConfigOption(ctx context.Context, p acpsdk.SetSessionC
 	default:
 		return acpsdk.SetSessionConfigOptionResponse{}, fmt.Errorf("unknown session configuration option %q", configID)
 	}
+	if err := a.publishCommandSnapshot(ctx, sess, false); err != nil {
+		return acpsdk.SetSessionConfigOptionResponse{}, fmt.Errorf(
+			"deliver session command snapshot: %w",
+			err,
+		)
+	}
 
 	return acpsdk.SetSessionConfigOptionResponse{
 		ConfigOptions: sessionConfigOptions(ctx, sess.Engine),
@@ -881,6 +920,12 @@ func (a *Agent) SetSessionMode(ctx context.Context, p acpsdk.SetSessionModeReque
 		}); err != nil {
 			return acpsdk.SetSessionModeResponse{}, err
 		}
+	}
+	if err := a.publishCommandSnapshot(ctx, sess, false); err != nil {
+		return acpsdk.SetSessionModeResponse{}, fmt.Errorf(
+			"deliver session command snapshot: %w",
+			err,
+		)
 	}
 	return acpsdk.SetSessionModeResponse{}, nil
 }
@@ -1539,7 +1584,7 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 		return nil
 	}
 	if evt.Type == engine.EventCanonicalProjection {
-		return a.projectCanonicalToolLifecycle(
+		return a.projectCanonicalProjection(
 			ctx,
 			sessionID,
 			evt.CanonicalProjection,
@@ -1548,18 +1593,8 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 
 	switch evt.Type {
 	case engine.EventAssistant:
-		text := ""
-		if evt.AssistantMessage != nil {
-			text = evt.AssistantMessage.Content
-		} else if evt.Message != nil {
-			text = evt.Message.Content
-		}
-		if text != "" {
-			return a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
-				SessionId: sessionID,
-				Update:    acpsdk.UpdateAgentMessageText(text),
-			})
-		}
+		// Canonical assistant deltas are the only ACP assistant text producer.
+		return nil
 
 	case engine.EventCommandResult:
 		if evt.CommandResult != nil {
@@ -1927,6 +1962,9 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 	active, ok := a.sessions[sessionID]
 	if ok {
 		a.mu.Unlock()
+		if err := a.publishCommandSnapshot(ctx, active, true); err != nil {
+			return acpsdk.LoadSessionResponse{}, err
+		}
 		return acpsdk.LoadSessionResponse{
 			ConfigOptions: sessionConfigOptions(ctx, active.Engine),
 			Modes:         sessionModeState(active.Engine),
@@ -1951,6 +1989,13 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 	a.mu.Unlock()
 	a.startSessionHookRuntime(sess)
 	a.notifyRestoredSession(ctx, sessionID, eng.PlanState(), resumed.Warnings)
+	if err := a.publishCommandSnapshot(ctx, sess, true); err != nil {
+		a.unregisterAndCloseSession(sess)
+		return acpsdk.LoadSessionResponse{}, fmt.Errorf(
+			"deliver loaded session commands: %w",
+			err,
+		)
+	}
 
 	return acpsdk.LoadSessionResponse{
 		ConfigOptions: sessionConfigOptions(ctx, eng),

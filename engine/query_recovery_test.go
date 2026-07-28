@@ -61,6 +61,15 @@ func assistantEventMessage(evt QueryEvent) *schema.Message {
 	return nil
 }
 
+func lastAssistantEvent(events []QueryEvent) (QueryEvent, bool) {
+	for index := len(events) - 1; index >= 0; index-- {
+		if events[index].Type == EventAssistant {
+			return events[index], true
+		}
+	}
+	return QueryEvent{}, false
+}
+
 func TestQueryBlockingLimitReturnsPreflightError(t *testing.T) {
 	ctx := context.Background()
 	model := &scriptedRecoveryModel{}
@@ -95,9 +104,9 @@ func TestQueryBlockingLimitReturnsPreflightError(t *testing.T) {
 	if len(events) < 2 {
 		t.Fatalf("expected preflight events, got %d", len(events))
 	}
-	last := events[len(events)-1]
+	last, ok := lastAssistantEvent(events)
 	lastMsg := assistantEventMessage(last)
-	if last.Type != EventAssistant || lastMsg == nil {
+	if !ok || lastMsg == nil {
 		t.Fatalf("expected final assistant api error event, got %#v", last)
 		return
 	}
@@ -157,10 +166,11 @@ func TestQueryMaxOutputTokensEscalatesThenInjectsRecoveryMessage(t *testing.T) {
 	if !strings.Contains(thirdInput.Content, "Output token limit hit") {
 		t.Fatalf("unexpected recovery prompt: %q", thirdInput.Content)
 	}
-	if len(events) == 0 || events[len(events)-1].Type != EventAssistant {
+	last, ok := lastAssistantEvent(events)
+	if !ok {
 		t.Fatalf("expected final assistant success event, got %#v", events)
 	}
-	finalAssistant := assistantEventMessage(events[len(events)-1])
+	finalAssistant := assistantEventMessage(last)
 	if finalAssistant == nil || finalAssistant.Content != "finished" {
 		t.Fatalf("expected final assistant success payload, got %#v", finalAssistant)
 		return
