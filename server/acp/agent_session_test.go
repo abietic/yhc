@@ -750,8 +750,8 @@ func TestACP_InitializeCapabilities(t *testing.T) {
 	}
 
 	// Verify capabilities advertise session support.
-	if resp.AgentCapabilities.LoadSession {
-		t.Error("expected LoadSession capability to be false until replay lands")
+	if !resp.AgentCapabilities.LoadSession {
+		t.Error("expected LoadSession capability after durable replay landed")
 	}
 	if resp.AgentCapabilities.SessionCapabilities.List == nil {
 		t.Error("expected List session capability to be non-nil")

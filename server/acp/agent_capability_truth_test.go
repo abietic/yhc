@@ -5,12 +5,13 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 	acpsdk "github.com/coder/acp-go-sdk"
 )
 
-func TestP23H1InitializeCapabilityTruth(t *testing.T) {
+func TestP234bInitializeCapabilityTruth(t *testing.T) {
 	agent, err := NewAgent(Config{CWD: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -26,8 +27,8 @@ func TestP23H1InitializeCapabilityTruth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.AgentCapabilities.LoadSession {
-		t.Fatal("loadSession must remain disabled until durable replay lands")
+	if !response.AgentCapabilities.LoadSession {
+		t.Fatal("loadSession must be advertised after durable replay lands")
 	}
 	if response.AgentInfo == nil ||
 		response.AgentInfo.Name != "eino-agent" ||
@@ -425,26 +426,83 @@ func TestP23H1SessionSetupRejectsAdditionalDirectoriesAndMCP(t *testing.T) {
 	}
 }
 
-func TestP23H1ListRejectsNonEmptyCursor(t *testing.T) {
-	agent, err := NewAgent(Config{CWD: t.TempDir()})
+func TestP234bListUsesBoundedOpaqueCursorAndRejectsMalformed(t *testing.T) {
+	cwd := t.TempDir()
+	agent, err := NewAgent(Config{CWD: cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(agent.Close)
 
-	cursor := "opaque"
+	base := time.Now().Add(-time.Hour).Truncate(time.Second)
+	agent.mu.Lock()
+	for index := 0; index < 27; index++ {
+		id := acpsdk.SessionId(
+			"active-" + string(rune('a'+index)),
+		)
+		active := newSession(id, nil, cwd)
+		active.CreatedAt = base.Add(time.Duration(index) * time.Minute)
+		agent.sessions[id] = active
+	}
+	agent.mu.Unlock()
+
+	first, err := agent.ListSessions(
+		context.Background(),
+		acpsdk.ListSessionsRequest{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Sessions) != 25 ||
+		first.NextCursor == nil ||
+		*first.NextCursor == "" {
+		t.Fatalf("first page = %#v", first)
+	}
+	second, err := agent.ListSessions(
+		context.Background(),
+		acpsdk.ListSessionsRequest{Cursor: first.NextCursor},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Sessions) != 2 || second.NextCursor != nil {
+		t.Fatalf("second page = %#v", second)
+	}
+	seen := make(map[acpsdk.SessionId]struct{}, 27)
+	for _, page := range [][]acpsdk.SessionInfo{first.Sessions, second.Sessions} {
+		for _, info := range page {
+			if _, duplicate := seen[info.SessionId]; duplicate {
+				t.Fatalf("duplicate session %s across pages", info.SessionId)
+			}
+			seen[info.SessionId] = struct{}{}
+		}
+	}
+
+	agent.mu.Lock()
+	staleID := acpsdk.SessionId("active-stale")
+	stale := newSession(staleID, nil, cwd)
+	stale.CreatedAt = base.Add(2 * time.Hour)
+	agent.sessions[staleID] = stale
+	agent.mu.Unlock()
 	_, err = agent.ListSessions(
 		context.Background(),
-		acpsdk.ListSessionsRequest{Cursor: &cursor},
+		acpsdk.ListSessionsRequest{Cursor: first.NextCursor},
 	)
-	requireP23H1UnsupportedError(t, err, "session.list.cursor")
+	var staleErr *acpsdk.RequestError
+	if !errors.As(err, &staleErr) ||
+		staleErr.Code != CodeInvalidParams {
+		t.Fatalf("stale cursor error = %v", err)
+	}
 
-	empty := ""
-	if _, err := agent.ListSessions(
+	malformed := "not-a-cursor"
+	_, err = agent.ListSessions(
 		context.Background(),
-		acpsdk.ListSessionsRequest{Cursor: &empty},
-	); err != nil {
-		t.Fatalf("empty cursor changed first-page behavior: %v", err)
+		acpsdk.ListSessionsRequest{Cursor: &malformed},
+	)
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) ||
+		requestErr.Code != CodeInvalidParams {
+		t.Fatalf("malformed cursor error = %v", err)
 	}
 }
 

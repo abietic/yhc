@@ -1,0 +1,993 @@
+package acp
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/cloudwego/eino/schema"
+	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/google/uuid"
+
+	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/transcript"
+)
+
+func TestP234bACPReplayProjectionPreservesOrderBytesAndToolFacts(t *testing.T) {
+	dir := t.TempDir()
+	const sessionID = "p234b-wire"
+	p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-user", &schema.Message{
+			Role:    schema.User,
+			Content: " user\n\n",
+		}),
+		p234bReplayRecord("entry-assistant", &schema.Message{
+			Role:    schema.Assistant,
+			Content: "a\n\n b",
+			Extra: map[string]any{
+				"message_id": "11111111-1111-4111-8111-111111111111",
+			},
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call-read",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "Read",
+					Arguments: `{"path":"/tmp/input"}`,
+				},
+			}},
+		}),
+		p234bReplayRecord("entry-tool-success", &schema.Message{
+			Role:       schema.Tool,
+			ToolCallID: "call-read",
+			Content:    `{"ok":true}`,
+		}),
+		p234bReplayRecord("entry-fallback", &schema.Message{
+			Role:    schema.Assistant,
+			Content: "fallback",
+		}),
+		p234bReplayRecord("entry-tool-call-failed", &schema.Message{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call-bash",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "Bash",
+					Arguments: `{"command":"false"}`,
+				},
+			}},
+		}),
+		p234bReplayRecord("entry-tool-failed", &schema.Message{
+			Role:       schema.Tool,
+			ToolCallID: "call-bash",
+			Content:    "exit 1",
+			Extra:      map[string]any{"is_error": true},
+		}),
+	)
+	snapshot, err := session.LoadSessionReplaySnapshot(
+		t.Context(),
+		session.ResumeOptions{SessionID: sessionID, SessionDir: dir},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := buildACPReplayProjection(snapshot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.updates) != 7 {
+		t.Fatalf("updates = %d, want 7", len(projection.updates))
+	}
+	user := projection.updates[0].UserMessageChunk
+	if user == nil || user.Content.Text == nil ||
+		user.Content.Text.Text != " user\n\n" ||
+		user.MessageId == nil {
+		t.Fatalf("user update = %#v", projection.updates[0])
+	}
+	if got, want := *user.MessageId, "66013c7f-c7de-5198-823a-1cff455c3dc7"; got != want {
+		t.Fatalf("user UUID = %q, want %q", got, want)
+	}
+	assistant := projection.updates[1].AgentMessageChunk
+	if assistant == nil || assistant.Content.Text == nil ||
+		assistant.Content.Text.Text != "a\n\n b" ||
+		assistant.MessageId == nil ||
+		*assistant.MessageId != "11111111-1111-4111-8111-111111111111" {
+		t.Fatalf("assistant update = %#v", projection.updates[1])
+	}
+	start := projection.updates[2].ToolCall
+	if start == nil ||
+		start.ToolCallId != "call-read" ||
+		start.Status != acpsdk.ToolCallStatusInProgress ||
+		start.RawInput == nil ||
+		len(start.Locations) != 1 ||
+		start.Locations[0].Path != "/tmp/input" {
+		t.Fatalf("tool start = %#v", projection.updates[2])
+	}
+	terminal := projection.updates[3].ToolCallUpdate
+	if terminal == nil ||
+		terminal.ToolCallId != "call-read" ||
+		terminal.Status == nil ||
+		*terminal.Status != acpsdk.ToolCallStatusCompleted {
+		t.Fatalf("tool terminal = %#v", projection.updates[3])
+	}
+	rawOutput, ok := terminal.RawOutput.(map[string]any)
+	if !ok || rawOutput["ok"] != true ||
+		len(terminal.Content) != 1 ||
+		terminal.Content[0].Content == nil ||
+		terminal.Content[0].Content.Content.Text == nil ||
+		terminal.Content[0].Content.Content.Text.Text != `{"ok":true}` {
+		t.Fatalf("tool output = %#v", terminal)
+	}
+	fallback := projection.updates[4].AgentMessageChunk
+	if fallback == nil || fallback.MessageId == nil {
+		t.Fatalf("fallback assistant = %#v", projection.updates[4])
+	}
+	if got, want := *fallback.MessageId, "739554bf-b3ad-5b33-8b60-b26687caf85d"; got != want {
+		t.Fatalf("fallback UUID = %q, want %q", got, want)
+	}
+	failed := projection.updates[6].ToolCallUpdate
+	if failed == nil || failed.Status == nil ||
+		*failed.Status != acpsdk.ToolCallStatusFailed ||
+		failed.RawOutput != "exit 1" {
+		t.Fatalf("failed tool terminal = %#v", projection.updates[6])
+	}
+}
+
+func TestP234bACPReplaySDKWireUUIDGoldensAndRollback(t *testing.T) {
+	dir := t.TempDir()
+	const sessionID = "p234b-wire"
+	p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-user", &schema.Message{
+			Role:    schema.User,
+			Content: " user\n\n",
+		}),
+		p234bReplayRecord("entry-fallback", &schema.Message{
+			Role:    schema.Assistant,
+			Content: "fallback",
+		}),
+	)
+	snapshot, err := session.LoadSessionReplaySnapshot(
+		t.Context(),
+		session.ResumeOptions{SessionID: sessionID, SessionDir: dir},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name                       string
+		includeAssistantMessageIDs bool
+	}{
+		{name: "enabled", includeAssistantMessageIDs: true},
+		{name: "rollback", includeAssistantMessageIDs: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			projection, err := buildACPReplayProjection(
+				snapshot,
+				test.includeAssistantMessageIDs,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent := p234bNewReplayAgent(t, dir)
+			wire := newP231WireBuffer()
+			p234bAttachReplayWriter(t, agent, wire)
+			if err := agent.deliverACPReplay(
+				t.Context(),
+				sessionID,
+				projection,
+			); err != nil {
+				t.Fatal(err)
+			}
+			var messages []map[string]any
+			if err := json.Unmarshal(
+				normalizeP231Wire(t, wire.Bytes()),
+				&messages,
+			); err != nil {
+				t.Fatal(err)
+			}
+			if len(messages) != 2 {
+				t.Fatalf("wire messages = %d, want 2", len(messages))
+			}
+			user := p231WireUpdate(t, messages[0])
+			if got := user["messageId"]; got !=
+				"66013c7f-c7de-5198-823a-1cff455c3dc7" {
+				t.Fatalf("wire user messageId = %#v", got)
+			}
+			userContent, _ := user["content"].(map[string]any)
+			if got := userContent["text"]; got != " user\n\n" {
+				t.Fatalf("wire user content = %#v", got)
+			}
+			assistant := p231WireUpdate(t, messages[1])
+			assistantContent, _ := assistant["content"].(map[string]any)
+			if got := assistantContent["text"]; got != "fallback" {
+				t.Fatalf("wire assistant content = %#v", got)
+			}
+			messageID, present := assistant["messageId"]
+			if !test.includeAssistantMessageIDs {
+				if present {
+					t.Fatalf("rollback exposed messageId = %#v", messageID)
+				}
+				return
+			}
+			if !present || messageID !=
+				"739554bf-b3ad-5b33-8b60-b26687caf85d" {
+				t.Fatalf("wire assistant messageId = %#v", messageID)
+			}
+		})
+	}
+}
+
+func TestP234bACPReplayLegacyIDsUseOrdinalWithoutPrivateIdentity(t *testing.T) {
+	dir := t.TempDir()
+	const sessionID = "p234b-legacy"
+	p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bLegacyReplayRecord(&schema.Message{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "Read",
+					Arguments: `{}`,
+				},
+			}},
+		}),
+		p234bLegacyReplayRecord(&schema.Message{
+			Role:    schema.Tool,
+			Content: "ok",
+		}),
+	)
+	snapshot, err := session.LoadSessionReplaySnapshot(
+		t.Context(),
+		session.ResumeOptions{SessionID: sessionID, SessionDir: dir},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := buildACPReplayProjection(snapshot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.updates) != 2 {
+		t.Fatalf("legacy updates = %#v", projection.updates)
+	}
+	start := projection.updates[0].ToolCall
+	if start == nil {
+		t.Fatalf("legacy start = %#v", projection.updates[0])
+	}
+	const wantToolID = "81586967-ddce-5388-93eb-2efb8487202a/tool/0"
+	if got := string(start.ToolCallId); got != wantToolID {
+		t.Fatalf("legacy tool ID = %q, want %q", got, wantToolID)
+	}
+	if strings.Contains(string(start.ToolCallId), "legacy/") ||
+		strings.Contains(string(start.ToolCallId), string(snapshot.Revision)) {
+		t.Fatalf("legacy tool ID leaked private identity: %q", start.ToolCallId)
+	}
+	terminal := projection.updates[1].ToolCallUpdate
+	if terminal == nil || terminal.ToolCallId != start.ToolCallId {
+		t.Fatalf("legacy terminal = %#v", projection.updates[1])
+	}
+}
+
+func TestP234bACPReplayRejectsInvalidIdentityAndRichContentBeforeDelivery(t *testing.T) {
+	tests := []struct {
+		name     string
+		message  *schema.Message
+		wantCode int
+	}{
+		{
+			name: "present non UUID logical ID",
+			message: &schema.Message{
+				Role:    schema.Assistant,
+				Content: "text",
+				Extra:   map[string]any{"message_id": "not-a-uuid"},
+			},
+		},
+		{
+			name: "rich user content",
+			message: &schema.Message{
+				Role:    schema.User,
+				Content: "text fallback",
+				UserInputMultiContent: []schema.MessageInputPart{{
+					Type: schema.ChatMessagePartTypeText,
+					Text: "rich",
+				}},
+			},
+			wantCode: codeUnsupportedInput,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			p234bWriteReplayTranscript(
+				t,
+				dir,
+				"invalid",
+				p234bReplayRecord("entry", test.message),
+			)
+			snapshot, err := session.LoadSessionReplaySnapshot(
+				t.Context(),
+				session.ResumeOptions{
+					SessionID:  "invalid",
+					SessionDir: dir,
+				},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			projection, err := buildACPReplayProjection(snapshot, true)
+			if err == nil || projection != nil {
+				t.Fatalf("projection = %#v, err = %v", projection, err)
+			}
+			if test.wantCode != 0 {
+				var requestErr *acpsdk.RequestError
+				if !errors.As(err, &requestErr) ||
+					requestErr.Code != test.wantCode {
+					t.Fatalf("request error = %v", err)
+				}
+			}
+		})
+	}
+
+	dir := t.TempDir()
+	p234bWriteReplayTranscript(
+		t,
+		dir,
+		"invalid-tool-input",
+		p234bReplayRecord("call", &schema.Message{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID: "call-invalid-input",
+				Function: schema.FunctionCall{
+					Name:      "Read",
+					Arguments: `{} {}`,
+				},
+			}},
+		}),
+		p234bReplayRecord("result", &schema.Message{
+			Role:       schema.Tool,
+			ToolCallID: "call-invalid-input",
+			Content:    "not delivered",
+		}),
+	)
+	snapshot, err := session.LoadSessionReplaySnapshot(
+		t.Context(),
+		session.ResumeOptions{
+			SessionID:  "invalid-tool-input",
+			SessionDir: dir,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if projection, err := buildACPReplayProjection(snapshot, true); err == nil ||
+		projection != nil {
+		t.Fatalf("trailing input projection = %#v, err = %v", projection, err)
+	}
+}
+
+func TestP234bLoadDeliversBeforeCommitRegistrationAndStartsHooksAfter(t *testing.T) {
+	cwd := t.TempDir()
+	dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const sessionID = "p234b-load-order"
+	path := p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-user", &schema.Message{
+			Role:    schema.User,
+			Content: "before",
+		}),
+		p234bReplayRecord("entry-assistant", &schema.Message{
+			Role:    schema.Assistant,
+			Content: "after",
+			Extra: map[string]any{
+				"message_id": "22222222-2222-4222-8222-222222222222",
+			},
+		}),
+	)
+	p234bAppendProjectGraphMetadata(t, dir, sessionID, cwd)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := p234bNewReplayAgent(t, cwd)
+	writer := &p234bRegistrationGuardWriter{
+		agent: agent,
+		wire:  newP231WireBuffer(),
+	}
+	p234bAttachReplayWriter(t, agent, writer)
+
+	response, err := agent.LoadSession(t.Context(), acpsdk.LoadSessionRequest{
+		SessionId:  sessionID,
+		Cwd:        cwd,
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writer.registeredDuringWrite {
+		t.Fatal("load registered the session before required delivery finished")
+	}
+	agent.mu.Lock()
+	loaded := agent.sessions[sessionID]
+	agent.mu.Unlock()
+	if loaded == nil {
+		t.Fatal("load did not register the committed session")
+	}
+	loaded.mu.Lock()
+	hooksStarted := loaded.hookCancel != nil
+	loaded.mu.Unlock()
+	if !hooksStarted {
+		t.Fatal("load did not start ACP hook delivery after registration")
+	}
+	if err := loaded.Engine.AbortRestoreStaging(); !errors.Is(
+		err,
+		engine.ErrRestoreStagingTransition,
+	) {
+		t.Fatalf("loaded engine was not committed: %v", err)
+	}
+	if response.Modes == nil || len(response.ConfigOptions) == 0 {
+		t.Fatalf("load response state = %#v", response)
+	}
+	wire := writer.wire.Bytes()
+	p234bRequireWireOrder(
+		t,
+		wire,
+		`"sessionUpdate":"user_message_chunk"`,
+		`"sessionUpdate":"agent_message_chunk"`,
+		`"sessionUpdate":"config_option_update"`,
+		`"sessionUpdate":"current_mode_update"`,
+		`"sessionUpdate":"available_commands_update"`,
+	)
+	var wireMessages []map[string]any
+	if err := json.Unmarshal(
+		normalizeP231Wire(t, wire),
+		&wireMessages,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if len(wireMessages) != 5 {
+		t.Fatalf(
+			"load wire trace has %d messages, want exactly 5: %s",
+			len(wireMessages),
+			wire,
+		)
+	}
+	wantUpdates := []string{
+		"user_message_chunk",
+		"agent_message_chunk",
+		"config_option_update",
+		"current_mode_update",
+		"available_commands_update",
+	}
+	for index, want := range wantUpdates {
+		update := p231WireUpdate(t, wireMessages[index])
+		if got := update["sessionUpdate"]; got != want {
+			t.Fatalf("load wire update %d = %#v, want %q", index, got, want)
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("successful staged load rewrote the transcript before return")
+	}
+}
+
+func TestP234bLoadSetupDeliveryFailureAbortsWithoutRegistration(t *testing.T) {
+	for _, failureKind := range []string{
+		"config_option_update",
+		"current_mode_update",
+		"available_commands_update",
+	} {
+		t.Run(failureKind, func(t *testing.T) {
+			cwd := t.TempDir()
+			dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+			const sessionID = "p234b-setup-failure"
+			path := p234bWriteReplayTranscript(
+				t,
+				dir,
+				sessionID,
+				p234bReplayRecord("entry-user", &schema.Message{
+					Role:    schema.User,
+					Content: "delivered before setup",
+				}),
+			)
+			p234bAppendProjectGraphMetadata(t, dir, sessionID, cwd)
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent := p234bNewReplayAgent(t, cwd)
+			p234bAttachReplayWriter(t, agent, p234bFailUpdateWriter{
+				sessionUpdate: failureKind,
+			})
+
+			if _, err := agent.LoadSession(
+				t.Context(),
+				acpsdk.LoadSessionRequest{
+					SessionId:  sessionID,
+					Cwd:        cwd,
+					McpServers: []acpsdk.McpServer{},
+				},
+			); err == nil {
+				t.Fatalf("load succeeded after %s delivery failed", failureKind)
+			}
+			agent.mu.Lock()
+			_, active := agent.sessions[sessionID]
+			agent.mu.Unlock()
+			if active {
+				t.Fatal("failed setup delivery registered an active session")
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("failed setup delivery rewrote the transcript")
+			}
+		})
+	}
+}
+
+func TestP234bConcurrentCloseLinearizesAfterLoad(t *testing.T) {
+	cwd := t.TempDir()
+	dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const sessionID = "p234b-load-close"
+	p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-user", &schema.Message{
+			Role:    schema.User,
+			Content: "block replay",
+		}),
+	)
+	p234bAppendProjectGraphMetadata(t, dir, sessionID, cwd)
+	agent := p234bNewReplayAgent(t, cwd)
+	writer := &p234bBlockingUpdateWriter{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	p234bAttachReplayWriter(t, agent, writer)
+
+	loadDone := make(chan error, 1)
+	go func() {
+		_, err := agent.LoadSession(
+			t.Context(),
+			acpsdk.LoadSessionRequest{
+				SessionId:  sessionID,
+				Cwd:        cwd,
+				McpServers: []acpsdk.McpServer{},
+			},
+		)
+		loadDone <- err
+	}()
+	select {
+	case <-writer.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("load did not reach replay delivery")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		_, err := agent.CloseSession(
+			t.Context(),
+			acpsdk.CloseSessionRequest{SessionId: sessionID},
+		)
+		closeDone <- err
+	}()
+	select {
+	case err := <-closeDone:
+		t.Fatalf("close escaped the in-flight load lifecycle: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(writer.release)
+	select {
+	case err := <-loadDone:
+		if err != nil {
+			t.Fatalf("load failed: %v", err)
+		}
+	// Commit activates the restored runtime and revalidates durable child
+	// transcripts. The race detector makes that reconstruction substantially
+	// slower; keep this deadline about linearization, not machine speed.
+	case <-time.After(60 * time.Second):
+		t.Fatal("load did not finish")
+	}
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("close failed: %v", err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("close did not finish after load")
+	}
+	agent.mu.Lock()
+	_, active := agent.sessions[sessionID]
+	agent.mu.Unlock()
+	if active {
+		t.Fatal("close did not remove the just-loaded session")
+	}
+}
+
+func TestP234bLoadDeliveryFailureAbortsWithoutRegistrationOrPersistence(t *testing.T) {
+	cwd := t.TempDir()
+	dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const sessionID = "p234b-load-failure"
+	path := p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-user", &schema.Message{
+			Role:    schema.User,
+			Content: "delivered",
+		}),
+		p234bReplayRecord("entry-assistant", &schema.Message{
+			Role:    schema.Assistant,
+			Content: "fails",
+			Extra: map[string]any{
+				"message_id": "33333333-3333-4333-8333-333333333333",
+			},
+		}),
+	)
+	p234bAppendProjectGraphMetadata(t, dir, sessionID, cwd)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := p234bNewReplayAgent(t, cwd)
+	p234bAttachReplayWriter(t, agent, p234bFailAssistantWriter{})
+
+	if _, err := agent.LoadSession(
+		t.Context(),
+		acpsdk.LoadSessionRequest{
+			SessionId:  sessionID,
+			Cwd:        cwd,
+			McpServers: []acpsdk.McpServer{},
+		},
+	); err == nil {
+		t.Fatal("load succeeded after replay delivery failed")
+	}
+	agent.mu.Lock()
+	_, active := agent.sessions[sessionID]
+	agent.mu.Unlock()
+	if active {
+		t.Fatal("failed load registered an active session")
+	}
+	if agent.mockModel.(*mockChatModel).CallCount() != 0 {
+		t.Fatal("failed load executed the model")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("failed load rewrote the transcript")
+	}
+}
+
+func TestP234bLoadProjectionFailureSendsNothing(t *testing.T) {
+	cwd := t.TempDir()
+	dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const sessionID = "p234b-load-invalid"
+	p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-assistant", &schema.Message{
+			Role:    schema.Assistant,
+			Content: "invalid",
+			Extra:   map[string]any{"message_id": "not-a-uuid"},
+		}),
+	)
+	p234bAppendProjectGraphMetadata(t, dir, sessionID, cwd)
+	agent := p234bNewReplayAgent(t, cwd)
+	wire := newP231WireBuffer()
+	p234bAttachReplayWriter(t, agent, wire)
+
+	if _, err := agent.LoadSession(
+		t.Context(),
+		acpsdk.LoadSessionRequest{
+			SessionId:  sessionID,
+			Cwd:        cwd,
+			McpServers: []acpsdk.McpServer{},
+		},
+	); err == nil {
+		t.Fatal("load accepted a persisted non-UUID logical ID")
+	}
+	if got := len(wire.Bytes()); got != 0 {
+		t.Fatalf("projection failure sent %d wire bytes", got)
+	}
+	agent.mu.Lock()
+	_, active := agent.sessions[sessionID]
+	agent.mu.Unlock()
+	if active {
+		t.Fatal("projection failure registered a session")
+	}
+}
+
+func TestP234bResumeDoesNotReplayDurableConversation(t *testing.T) {
+	cwd := t.TempDir()
+	dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const sessionID = "p234b-resume-no-replay"
+	p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-user", &schema.Message{
+			Role:    schema.User,
+			Content: "must not replay",
+		}),
+		p234bReplayRecord("entry-assistant", &schema.Message{
+			Role:    schema.Assistant,
+			Content: "must not replay either",
+			Extra: map[string]any{
+				"message_id": "44444444-4444-4444-8444-444444444444",
+			},
+		}),
+	)
+	p234bAppendProjectGraphMetadata(t, dir, sessionID, cwd)
+	agent := p234bNewReplayAgent(t, cwd)
+	wire := newP231WireBuffer()
+	p234bAttachReplayWriter(t, agent, wire)
+
+	if _, err := agent.ResumeSession(
+		t.Context(),
+		acpsdk.ResumeSessionRequest{
+			SessionId:  sessionID,
+			Cwd:        cwd,
+			McpServers: []acpsdk.McpServer{},
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{
+		`"sessionUpdate":"user_message_chunk"`,
+		`"sessionUpdate":"agent_message_chunk"`,
+		`"sessionUpdate":"tool_call"`,
+		`"sessionUpdate":"tool_call_update"`,
+	} {
+		if bytes.Contains(wire.Bytes(), []byte(forbidden)) {
+			t.Fatalf("resume emitted durable replay %q: %s", forbidden, wire.Bytes())
+		}
+	}
+	if !bytes.Contains(
+		wire.Bytes(),
+		[]byte(`"sessionUpdate":"available_commands_update"`),
+	) {
+		t.Fatalf("resume lost its initial command snapshot: %s", wire.Bytes())
+	}
+}
+
+func TestP234bLoadMissingSessionReturnsTypedNotFound(t *testing.T) {
+	agent := p234bNewReplayAgent(t, t.TempDir())
+	_, err := agent.LoadSession(
+		t.Context(),
+		acpsdk.LoadSessionRequest{SessionId: "missing"},
+	)
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) ||
+		requestErr.Code != CodeSessionNotFound {
+		t.Fatalf("missing load error = %v", err)
+	}
+}
+
+type p234bReplayRecordValue struct {
+	Timestamp time.Time       `json:"timestamp"`
+	Kind      string          `json:"kind"`
+	EntryID   map[string]any  `json:"entry_id,omitempty"`
+	Message   *schema.Message `json:"message"`
+}
+
+func p234bReplayRecord(
+	entryID string,
+	message *schema.Message,
+) p234bReplayRecordValue {
+	return p234bReplayRecordValue{
+		Timestamp: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
+		Kind:      string(message.Role),
+		EntryID:   map[string]any{"version": 1, "id": entryID},
+		Message:   message,
+	}
+}
+
+func p234bLegacyReplayRecord(
+	message *schema.Message,
+) p234bReplayRecordValue {
+	record := p234bReplayRecord("", message)
+	record.EntryID = nil
+	return record
+}
+
+func p234bWriteReplayTranscript(
+	t *testing.T,
+	dir string,
+	sessionID string,
+	records ...p234bReplayRecordValue,
+) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var content bytes.Buffer
+	for _, record := range records {
+		encoded, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content.Write(encoded)
+		content.WriteByte('\n')
+	}
+	path := filepath.Join(dir, sessionID+".jsonl")
+	if err := os.WriteFile(path, content.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func p234bNewReplayAgent(t *testing.T, cwd string) *Agent {
+	t.Helper()
+	agent, err := NewAgent(Config{
+		CWD:          cwd,
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+	t.Cleanup(agent.Close)
+	return agent
+}
+
+func p234bAppendProjectGraphMetadata(
+	t *testing.T,
+	dir string,
+	sessionID string,
+	cwd string,
+) {
+	t.Helper()
+	recorder := transcript.NewRecorder(sessionID, dir)
+	writeACPProjectGraphRootMetadata(
+		t,
+		recorder,
+		&session.SessionMetadataFull{
+			SessionID: sessionID,
+			ThreadID:  sessionID,
+			CWD:       cwd,
+			CreatedAt: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
+			UpdatedAt: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
+		},
+	)
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func p234bAttachReplayWriter(
+	t *testing.T,
+	agent *Agent,
+	writer io.Writer,
+) {
+	t.Helper()
+	inboundReader, inboundWriter := io.Pipe()
+	agent.SetConnection(acpsdk.NewAgentSideConnection(
+		agent,
+		writer,
+		inboundReader,
+	))
+	t.Cleanup(func() {
+		_ = inboundWriter.Close()
+	})
+}
+
+type p234bRegistrationGuardWriter struct {
+	mu                    sync.Mutex
+	agent                 *Agent
+	wire                  *p231WireBuffer
+	registeredDuringWrite bool
+}
+
+func (w *p234bRegistrationGuardWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.agent.mu.Lock()
+	registered := len(w.agent.sessions) != 0
+	w.agent.mu.Unlock()
+	if registered {
+		w.registeredDuringWrite = true
+	}
+	return w.wire.Write(p)
+}
+
+type p234bFailAssistantWriter struct{}
+
+func (p234bFailAssistantWriter) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(`"sessionUpdate":"agent_message_chunk"`)) {
+		return 0, errors.New("assistant replay delivery failed")
+	}
+	return len(p), nil
+}
+
+type p234bFailUpdateWriter struct {
+	sessionUpdate string
+}
+
+func (w p234bFailUpdateWriter) Write(p []byte) (int, error) {
+	needle := []byte(`"sessionUpdate":"` + w.sessionUpdate + `"`)
+	if bytes.Contains(p, needle) {
+		return 0, errors.New("setup update delivery failed")
+	}
+	return len(p), nil
+}
+
+type p234bBlockingUpdateWriter struct {
+	once    sync.Once
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (w *p234bBlockingUpdateWriter) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(`"sessionUpdate":"user_message_chunk"`)) {
+		w.once.Do(func() {
+			close(w.entered)
+			<-w.release
+		})
+	}
+	return len(p), nil
+}
+
+func p234bRequireWireOrder(
+	t *testing.T,
+	wire []byte,
+	kinds ...string,
+) {
+	t.Helper()
+	previous := -1
+	for _, kind := range kinds {
+		index := bytes.Index(wire, []byte(kind))
+		if index < 0 || index <= previous {
+			t.Fatalf(
+				"wire order missing or invalid for %q after %d: %s",
+				kind,
+				previous,
+				wire,
+			)
+		}
+		previous = index
+	}
+}
+
+func TestP234bReplayMessageUUIDsAreUUIDv5(t *testing.T) {
+	if acpReplayMessageNamespace.Version() != 5 {
+		t.Fatalf("namespace version = %d", acpReplayMessageNamespace.Version())
+	}
+	if _, err := uuid.Parse(acpReplayMessageNamespace.String()); err != nil {
+		t.Fatal(err)
+	}
+}

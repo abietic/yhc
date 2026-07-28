@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -349,7 +348,7 @@ func (a *Agent) Initialize(ctx context.Context, p acpsdk.InitializeRequest) (acp
 			Version: buildinfo.Current().Version,
 		},
 		AgentCapabilities: acpsdk.AgentCapabilities{
-			LoadSession: false,
+			LoadSession: true,
 			SessionCapabilities: acpsdk.SessionCapabilities{
 				Close:  &acpsdk.SessionCloseCapabilities{},
 				List:   &acpsdk.SessionListCapabilities{},
@@ -791,18 +790,28 @@ func (a *Agent) Cancel(ctx context.Context, p acpsdk.CancelNotification) error {
 	return nil
 }
 
-// ListSessions returns all active sessions.
+// ListSessions returns one bounded, cursor-based durable and active page.
 func (a *Agent) ListSessions(ctx context.Context, p acpsdk.ListSessionsRequest) (acpsdk.ListSessionsResponse, error) {
-	if p.Cursor != nil && *p.Cursor != "" {
-		return acpsdk.ListSessionsResponse{}, unsupportedACPInput(
-			"session.list.cursor",
-		)
-	}
-
 	a.mu.Lock()
-	active := make(map[string]struct{}, len(a.sessions))
-	for id := range a.sessions {
-		active[string(id)] = struct{}{}
+	active := make([]session.SessionInfo, 0, len(a.sessions))
+	for id, acpSession := range a.sessions {
+		if acpSession == nil {
+			continue
+		}
+		sessionCWD := acpSession.CWD
+		transcriptDir := filepath.Join(
+			sessionCWD,
+			".eino-agent",
+			"transcripts",
+		)
+		active = append(active, session.SessionInfo{
+			SessionID:      string(id),
+			CWD:            sessionCWD,
+			CreatedAt:      acpSession.CreatedAt,
+			LastModified:   acpSession.CreatedAt,
+			TranscriptDir:  transcriptDir,
+			TranscriptPath: filepath.Join(transcriptDir, string(id)+".jsonl"),
+		})
 	}
 	a.mu.Unlock()
 
@@ -810,17 +819,32 @@ func (a *Agent) ListSessions(ctx context.Context, p acpsdk.ListSessionsRequest) 
 	if p.Cwd != nil && *p.Cwd != "" {
 		cwd = *p.Cwd
 	}
-	listed, err := session.ListSessions(session.ListOptions{
-		Dir:           cwd,
-		TranscriptDir: filepath.Join(cwd, ".eino-agent", "transcripts"),
+	cursor := ""
+	if p.Cursor != nil {
+		cursor = *p.Cursor
+	}
+	page, err := session.QuerySessions(session.SessionQuery{
+		Scope:                    session.SessionScopeCWD,
+		CWD:                      cwd,
+		TranscriptDir:            filepath.Join(cwd, ".eino-agent", "transcripts"),
+		Cursor:                   cursor,
+		Sort:                     session.SortNewestFirst,
+		ActiveOverlay:            active,
+		BindCandidateGenerations: true,
 	})
 	if err != nil {
+		if errors.Is(err, session.ErrSessionCursorInvalid) {
+			return acpsdk.ListSessionsResponse{}, invalidACPInput(
+				"session.list.cursor",
+				"cursor is malformed, mismatched, or stale",
+				-1,
+			)
+		}
 		return acpsdk.ListSessionsResponse{}, err
 	}
 
-	sessions := make([]acpsdk.SessionInfo, 0, len(listed)+len(active))
-	seen := make(map[string]struct{}, len(listed)+len(active))
-	for _, info := range listed {
+	sessions := make([]acpsdk.SessionInfo, 0, len(page.Sessions))
+	for _, info := range page.Sessions {
 		title := info.Summary
 		updatedAt := info.LastModified.UTC().Format(time.RFC3339)
 		sessionCWD := info.CWD
@@ -834,26 +858,12 @@ func (a *Agent) ListSessions(ctx context.Context, p acpsdk.ListSessionsRequest) 
 			UpdatedAt: &updatedAt,
 			Meta:      map[string]any{"summary": info.Summary, "gitBranch": info.GitBranch, "tag": info.Tag},
 		})
-		seen[info.SessionID] = struct{}{}
 	}
-	for id := range active {
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		sessions = append(sessions, acpsdk.SessionInfo{SessionId: acpsdk.SessionId(id), Cwd: cwd})
+	response := acpsdk.ListSessionsResponse{Sessions: sessions}
+	if page.NextCursor != "" {
+		response.NextCursor = stringPointer(page.NextCursor)
 	}
-	sort.SliceStable(sessions, func(i, j int) bool {
-		if sessions[i].UpdatedAt == nil {
-			return false
-		}
-		if sessions[j].UpdatedAt == nil {
-			return true
-		}
-		return *sessions[i].UpdatedAt > *sessions[j].UpdatedAt
-	})
-	return acpsdk.ListSessionsResponse{
-		Sessions: sessions,
-	}, nil
+	return response, nil
 }
 
 // SetSessionConfigOption handles config changes from the ACP client.
@@ -1931,6 +1941,26 @@ func invalidACPInput(
 	return acpsdk.NewInvalidParams(data)
 }
 
+func acpSessionConflictRequestError(
+	sessionID acpsdk.SessionId,
+) *acpsdk.RequestError {
+	return &acpsdk.RequestError{
+		Code:    CodeSessionConflict,
+		Message: "Session already active",
+		Data:    map[string]any{"sessionId": string(sessionID)},
+	}
+}
+
+func acpSessionNotFoundRequestError(
+	sessionID acpsdk.SessionId,
+) *acpsdk.RequestError {
+	return &acpsdk.RequestError{
+		Code:    CodeSessionNotFound,
+		Message: "Session not found",
+		Data:    map[string]any{"sessionId": string(sessionID)},
+	}
+}
+
 // Ensure Agent satisfies the acp.Agent interface at compile time.
 var _ acpsdk.Agent = (*Agent)(nil)
 
@@ -1956,46 +1986,93 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 		cwd = a.config.CWD
 	}
 
-	// If already active, return the same effective controls as NewSession and
-	// ResumeSession instead of making clients infer state from local cache.
 	a.mu.Lock()
-	active, ok := a.sessions[sessionID]
-	if ok {
+	_, active := a.sessions[sessionID]
+	if active {
 		a.mu.Unlock()
-		if err := a.publishCommandSnapshot(ctx, active, true); err != nil {
-			return acpsdk.LoadSessionResponse{}, err
-		}
-		return acpsdk.LoadSessionResponse{
-			ConfigOptions: sessionConfigOptions(ctx, active.Engine),
-			Modes:         sessionModeState(active.Engine),
-		}, nil
+		return acpsdk.LoadSessionResponse{},
+			acpSessionConflictRequestError(sessionID)
 	}
 	a.mu.Unlock()
 
-	eng, resumed, err := a.restoreEngineForSession(
+	snapshot, err := session.LoadSessionReplaySnapshot(
+		ctx,
+		session.ResumeOptions{
+			SessionID:  string(sessionID),
+			SessionDir: filepath.Join(cwd, ".eino-agent", "transcripts"),
+			ProjectDir: cwd,
+		},
+	)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return acpsdk.LoadSessionResponse{},
+				acpSessionNotFoundRequestError(sessionID)
+		}
+		return acpsdk.LoadSessionResponse{}, fmt.Errorf(
+			"validate load replay: %w",
+			err,
+		)
+	}
+	replay, err := buildACPReplayProjection(
+		snapshot,
+		!a.config.DisableACPAssistantMessageIDs,
+	)
+	if err != nil {
+		var requestErr *acpsdk.RequestError
+		if errors.As(err, &requestErr) {
+			return acpsdk.LoadSessionResponse{}, requestErr
+		}
+		return acpsdk.LoadSessionResponse{}, fmt.Errorf(
+			"project load replay: %w",
+			err,
+		)
+	}
+
+	eng, _, err := a.restoreStagingEngineForSession(
 		ctx,
 		sessionID,
 		cwd,
 	)
 	if err != nil {
-		return acpsdk.LoadSessionResponse{}, fmt.Errorf("failed to load session: %w", err)
+		return acpsdk.LoadSessionResponse{}, fmt.Errorf(
+			"restore staged session: %w",
+			err,
+		)
 	}
 	cwd = eng.GetCWD()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = eng.AbortRestoreStaging()
+		}
+	}()
 
 	sess := newSession(sessionID, eng, cwd)
 
-	a.mu.Lock()
-	a.sessions[sessionID] = sess
-	a.mu.Unlock()
-	a.startSessionHookRuntime(sess)
-	a.notifyRestoredSession(ctx, sessionID, eng.PlanState(), resumed.Warnings)
+	if err := a.deliverACPReplay(ctx, sessionID, replay); err != nil {
+		return acpsdk.LoadSessionResponse{}, err
+	}
+	if err := a.publishRestoredSessionState(ctx, sess); err != nil {
+		return acpsdk.LoadSessionResponse{}, err
+	}
 	if err := a.publishCommandSnapshot(ctx, sess, true); err != nil {
-		a.unregisterAndCloseSession(sess)
 		return acpsdk.LoadSessionResponse{}, fmt.Errorf(
 			"deliver loaded session commands: %w",
 			err,
 		)
 	}
+	if err := eng.CommitRestoreStaging(); err != nil {
+		return acpsdk.LoadSessionResponse{}, fmt.Errorf(
+			"commit loaded session: %w",
+			err,
+		)
+	}
+	committed = true
+
+	a.mu.Lock()
+	a.sessions[sessionID] = sess
+	a.mu.Unlock()
+	a.startSessionHookRuntime(sess)
 
 	return acpsdk.LoadSessionResponse{
 		ConfigOptions: sessionConfigOptions(ctx, eng),
@@ -2066,6 +2143,32 @@ func (a *Agent) streamStatusEvent(ctx context.Context, sessionID acpsdk.SessionI
 // existing session's transcript from disk. This is used by both ResumeSession
 // and LoadSession.
 func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngine, error) {
+	return a.createEngineForSessionWithConstructor(
+		sessionID,
+		cwd,
+		engine.NewQueryEngine,
+	)
+}
+
+func (a *Agent) createRestoreStagingEngineForSession(
+	sessionID string,
+	cwd string,
+) (*engine.QueryEngine, error) {
+	return a.createEngineForSessionWithConstructor(
+		sessionID,
+		cwd,
+		engine.NewRestoreStagingQueryEngine,
+	)
+}
+
+func (a *Agent) createEngineForSessionWithConstructor(
+	sessionID string,
+	cwd string,
+	construct func(engine.QueryEngineConfig) *engine.QueryEngine,
+) (*engine.QueryEngine, error) {
+	if construct == nil {
+		return nil, errors.New("query engine constructor is unavailable")
+	}
 	appConfig, err := config.LoadEffectiveConfig(cwd)
 	if err != nil {
 		appConfig = config.DefaultConfig()
@@ -2139,7 +2242,7 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 	engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(acpsdk.SessionId(sessionID))
 	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(acpsdk.SessionId(sessionID))
 
-	return engine.NewQueryEngine(engineCfg), nil
+	return construct(engineCfg), nil
 }
 
 func (a *Agent) restoreEngineForSession(
@@ -2168,6 +2271,26 @@ func (a *Agent) restoreEngineForSession(
 	if err != nil {
 		eng.Close()
 		return nil, nil, err
+	}
+	return eng, resumed, nil
+}
+
+func (a *Agent) restoreStagingEngineForSession(
+	ctx context.Context,
+	sessionID acpsdk.SessionId,
+	cwd string,
+) (*engine.QueryEngine, *session.ResumedSession, error) {
+	eng, err := a.createRestoreStagingEngineForSession(
+		string(sessionID),
+		cwd,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	resumed, err := eng.ResumeSession(ctx, string(sessionID))
+	if err != nil {
+		abortErr := eng.AbortRestoreStaging()
+		return nil, nil, errors.Join(err, abortErr)
 	}
 	return eng, resumed, nil
 }

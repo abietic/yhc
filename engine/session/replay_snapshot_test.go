@@ -219,6 +219,14 @@ func TestP234aReplaySnapshotLegacyIdentityAndAnonymousPairing(t *testing.T) {
 		!firstItems[1].Identity.Record.IsLegacy() {
 		t.Fatalf("legacy items = %#v", firstItems)
 	}
+	if firstItems[0].RecordOrdinal != 0 ||
+		firstItems[1].RecordOrdinal != 1 ||
+		!reflect.DeepEqual(
+			firstItems[0].AnonymousToolCallIndexes,
+			[]int{0},
+		) {
+		t.Fatalf("legacy physical projection = %#v", firstItems)
+	}
 	resolvedID := firstItems[0].Message.ToolCalls[0].ID
 	if resolvedID == "" ||
 		resolvedID != firstItems[1].Message.ToolCallID ||
@@ -230,6 +238,13 @@ func TestP234aReplaySnapshotLegacyIdentityAndAnonymousPairing(t *testing.T) {
 	if first.Revision != second.Revision ||
 		firstItems[0].Identity.Key() != secondItems[0].Identity.Key() {
 		t.Fatal("legacy identities changed within one transcript revision")
+	}
+	firstItems[0].AnonymousToolCallIndexes[0] = 9
+	if got := first.Items()[0].AnonymousToolCallIndexes; !reflect.DeepEqual(
+		got,
+		[]int{0},
+	) {
+		t.Fatalf("anonymous tool indexes were not clone-on-read: %v", got)
 	}
 	if !bytes.Equal(before, readP234aReplayBytes(t, path)) {
 		t.Fatal("legacy snapshot changed transcript bytes")

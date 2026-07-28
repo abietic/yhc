@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/cloudwego/eino/schema"
@@ -30,10 +31,12 @@ const (
 // SessionReplayItem is one active-context message with its exact physical
 // transcript identity and persisted logical assistant identity, when present.
 type SessionReplayItem struct {
-	Identity         transcript.MessageEntryIdentity
-	LogicalMessageID string
-	Message          *schema.Message
-	ToolOutcome      SessionReplayToolOutcome
+	Identity                 transcript.MessageEntryIdentity
+	RecordOrdinal            uint64
+	LogicalMessageID         string
+	AnonymousToolCallIndexes []int
+	Message                  *schema.Message
+	ToolOutcome              SessionReplayToolOutcome
 }
 
 // SessionReplaySnapshot is one immutable view bound to exact transcript bytes.
@@ -53,6 +56,10 @@ func (s *SessionReplaySnapshot) Items() []SessionReplayItem {
 	items := make([]SessionReplayItem, len(s.items))
 	for index, item := range s.items {
 		items[index] = item
+		items[index].AnonymousToolCallIndexes = append(
+			[]int(nil),
+			item.AnonymousToolCallIndexes...,
+		)
 		items[index].Message = mustCloneReplayMessage(item.Message)
 	}
 	return items
@@ -77,6 +84,9 @@ func LoadSessionReplaySnapshot(
 	recorder := transcript.NewRecorder(sessionID, sessionDir)
 	if recorder.Path() == "" {
 		return nil, errors.New("session transcript path is empty")
+	}
+	if _, err := os.Stat(recorder.Path()); err != nil {
+		return nil, fmt.Errorf("stat session transcript: %w", err)
 	}
 	loaded, err := recorder.LoadFull()
 	if err != nil {
@@ -117,8 +127,9 @@ func LoadSessionReplaySnapshot(
 }
 
 type selectedReplayMessage struct {
-	identity transcript.MessageEntryIdentity
-	message  *schema.Message
+	identity      transcript.MessageEntryIdentity
+	recordOrdinal uint64
+	message       *schema.Message
 }
 
 type pendingReplayToolCall struct {
@@ -137,7 +148,8 @@ func buildSessionReplayItems(
 				identity: transcript.MessageEntryIdentity{
 					Record: entry.Identity,
 				},
-				message: entry.Message,
+				recordOrdinal: entry.Ordinal,
+				message:       entry.Message,
 			})
 		}
 		if replayLifecycleBoundary(entry.Kind) {
@@ -148,7 +160,8 @@ func buildSessionReplayItems(
 						Record: entry.Identity,
 						Index:  index,
 					},
-					message: message,
+					recordOrdinal: entry.Ordinal,
+					message:       message,
 				})
 			}
 		}
@@ -189,9 +202,10 @@ func buildSessionReplayItems(
 			)
 		}
 		item := SessionReplayItem{
-			Identity:    selectedMessage.identity,
-			Message:     cloned,
-			ToolOutcome: SessionReplayToolOutcomeNone,
+			Identity:      selectedMessage.identity,
+			RecordOrdinal: selectedMessage.recordOrdinal,
+			Message:       cloned,
+			ToolOutcome:   SessionReplayToolOutcomeNone,
 		}
 
 		switch message.Role {
@@ -213,6 +227,10 @@ func buildSessionReplayItems(
 					)
 				}
 				if call.ID == "" {
+					item.AnonymousToolCallIndexes = append(
+						item.AnonymousToolCallIndexes,
+						callIndex,
+					)
 					pendingAnonymous = append(
 						pendingAnonymous,
 						pendingReplayToolCall{

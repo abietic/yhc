@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,6 +133,138 @@ func TestQuerySessionsModelFilterUsesLiteMetadata(t *testing.T) {
 	if page.Sessions[0].Model != "claude-sonnet-4" {
 		t.Fatalf("model metadata = %#v", page.Sessions[0])
 	}
+}
+
+func TestP234bQuerySessionsMergesActiveOverlayWithinBounds(t *testing.T) {
+	cwd := t.TempDir()
+	dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	base := time.Now().Add(-time.Hour).Truncate(time.Second)
+	writeQuerySession(t, dir, "durable-old", "old", base, nil)
+	writeQuerySession(
+		t,
+		dir,
+		"durable-active",
+		"active durable",
+		base.Add(time.Minute),
+		nil,
+	)
+	active := []SessionInfo{
+		{
+			SessionID:      "durable-active",
+			CWD:            cwd,
+			CreatedAt:      base.Add(time.Minute),
+			LastModified:   base.Add(time.Minute),
+			TranscriptDir:  dir,
+			TranscriptPath: filepath.Join(dir, "durable-active.jsonl"),
+		},
+		{
+			SessionID:      "active-only",
+			CWD:            cwd,
+			CreatedAt:      base.Add(2 * time.Minute),
+			LastModified:   base.Add(2 * time.Minute),
+			TranscriptDir:  dir,
+			TranscriptPath: filepath.Join(dir, "active-only.jsonl"),
+		},
+	}
+	query := SessionQuery{
+		Scope:                    SessionScopeCWD,
+		CWD:                      cwd,
+		TranscriptDir:            dir,
+		Limit:                    2,
+		ActiveOverlay:            active,
+		BindCandidateGenerations: true,
+	}
+
+	var got []string
+	for pageNumber := 0; pageNumber < 3; pageNumber++ {
+		page, err := QuerySessions(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Sessions) > query.Limit {
+			t.Fatalf("page %d exceeded limit: %#v", pageNumber, page)
+		}
+		got = append(got, querySessionIDs(page.Sessions)...)
+		if !page.HasMore {
+			break
+		}
+		if page.NextCursor == "" {
+			t.Fatalf("page %d has no cursor: %#v", pageNumber, page)
+		}
+		query.Cursor = page.NextCursor
+	}
+	if joined := strings.Join(got, ","); joined !=
+		"active-only,durable-active,durable-old" {
+		t.Fatalf("merged pages = %s", joined)
+	}
+}
+
+func TestP234bQuerySessionsGenerationBoundCursorFailsClosed(t *testing.T) {
+	t.Run("durable generation", func(t *testing.T) {
+		cwd := t.TempDir()
+		dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+		base := time.Now().Add(-time.Hour).Truncate(time.Second)
+		writeQuerySession(t, dir, "one", "one", base, nil)
+		writeQuerySession(t, dir, "two", "two", base.Add(time.Minute), nil)
+		query := SessionQuery{
+			Scope:                    SessionScopeCWD,
+			CWD:                      cwd,
+			TranscriptDir:            dir,
+			Limit:                    1,
+			BindCandidateGenerations: true,
+		}
+		first, err := QuerySessions(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeQuerySession(t, dir, "three", "three", base.Add(2*time.Minute), nil)
+		query.Cursor = first.NextCursor
+		if _, err := QuerySessions(query); !errors.Is(
+			err,
+			ErrSessionCursorInvalid,
+		) {
+			t.Fatalf("durable generation error = %v", err)
+		}
+	})
+
+	t.Run("active generation", func(t *testing.T) {
+		cwd := t.TempDir()
+		dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+		base := time.Now().Add(-time.Hour).Truncate(time.Second)
+		active := func(id string, offset time.Duration) SessionInfo {
+			return SessionInfo{
+				SessionID:      id,
+				CWD:            cwd,
+				CreatedAt:      base.Add(offset),
+				LastModified:   base.Add(offset),
+				TranscriptDir:  dir,
+				TranscriptPath: filepath.Join(dir, id+".jsonl"),
+			}
+		}
+		query := SessionQuery{
+			Scope:                    SessionScopeCWD,
+			CWD:                      cwd,
+			TranscriptDir:            dir,
+			Limit:                    1,
+			ActiveOverlay:            []SessionInfo{active("one", 0), active("two", time.Minute)},
+			BindCandidateGenerations: true,
+		}
+		first, err := QuerySessions(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		query.ActiveOverlay = append(
+			query.ActiveOverlay,
+			active("three", 2*time.Minute),
+		)
+		query.Cursor = first.NextCursor
+		if _, err := QuerySessions(query); !errors.Is(
+			err,
+			ErrSessionCursorInvalid,
+		) {
+			t.Fatalf("active generation error = %v", err)
+		}
+	})
 }
 
 func TestQuerySessionsScopesUseCatalogAndGitCommonDir(t *testing.T) {

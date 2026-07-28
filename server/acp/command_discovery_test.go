@@ -139,15 +139,17 @@ func TestP233CommandSnapshotProtocolBoundaries(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.LoadSession(t.Context(), acpsdk.LoadSessionRequest{
+	_, err = agent.LoadSession(t.Context(), acpsdk.LoadSessionRequest{
 		SessionId:  created.SessionId,
 		Cwd:        cwd,
 		McpServers: []acpsdk.McpServer{},
-	}); err != nil {
-		t.Fatal(err)
+	})
+	var conflict *acpsdk.RequestError
+	if !errors.As(err, &conflict) || conflict.Code != CodeSessionConflict {
+		t.Fatalf("active load conflict = %v", err)
 	}
-	if got := len(p233AvailableCommandUpdates(t, wire.Bytes())); got != 3 {
-		t.Fatalf("active resume/load forced updates = %d, want 3", got)
+	if got := len(p233AvailableCommandUpdates(t, wire.Bytes())); got != 2 {
+		t.Fatalf("new/active-resume updates = %d, want 2", got)
 	}
 
 	agent.mu.Lock()
@@ -167,8 +169,8 @@ func TestP233CommandSnapshotProtocolBoundaries(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(p233AvailableCommandUpdates(t, wire.Bytes())); got != 4 {
-		t.Fatalf("config-boundary updates = %d, want 4", got)
+	if got := len(p233AvailableCommandUpdates(t, wire.Bytes())); got != 3 {
+		t.Fatalf("config-boundary updates = %d, want 3", got)
 	}
 
 	registerP233ACPCommand(t, acpSession.Engine, "p233-mode", "/p233-mode")
@@ -178,8 +180,8 @@ func TestP233CommandSnapshotProtocolBoundaries(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(p233AvailableCommandUpdates(t, wire.Bytes())); got != 5 {
-		t.Fatalf("mode-boundary updates = %d, want 5", got)
+	if got := len(p233AvailableCommandUpdates(t, wire.Bytes())); got != 4 {
+		t.Fatalf("mode-boundary updates = %d, want 4", got)
 	}
 
 	registerP233ACPCommand(t, acpSession.Engine, "p233-prompt", "/p233-prompt")
@@ -189,8 +191,8 @@ func TestP233CommandSnapshotProtocolBoundaries(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(p233AvailableCommandUpdates(t, wire.Bytes())); got != 6 {
-		t.Fatalf("prompt-boundary updates = %d, want 6", got)
+	if got := len(p233AvailableCommandUpdates(t, wire.Bytes())); got != 5 {
+		t.Fatalf("prompt-boundary updates = %d, want 5", got)
 	}
 	if _, err := agent.Prompt(t.Context(), acpsdk.PromptRequest{
 		SessionId: created.SessionId,
@@ -198,8 +200,8 @@ func TestP233CommandSnapshotProtocolBoundaries(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(p233AvailableCommandUpdates(t, wire.Bytes())); got != 6 {
-		t.Fatalf("unchanged prompt update count = %d, want 6", got)
+	if got := len(p233AvailableCommandUpdates(t, wire.Bytes())); got != 5 {
+		t.Fatalf("unchanged prompt update count = %d, want 5", got)
 	}
 
 	forked, err := agent.UnstableForkSession(
@@ -216,8 +218,8 @@ func TestP233CommandSnapshotProtocolBoundaries(t *testing.T) {
 		t.Fatal("fork returned an empty child ID")
 	}
 	updates := p233AvailableCommandUpdates(t, wire.Bytes())
-	if len(updates) != 7 {
-		t.Fatalf("fork-boundary updates = %d, want 7", len(updates))
+	if len(updates) != 6 {
+		t.Fatalf("fork-boundary updates = %d, want 6", len(updates))
 	}
 }
 

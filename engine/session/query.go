@@ -21,6 +21,10 @@ const (
 	sessionCursorVersion   = 1
 )
 
+// ErrSessionCursorInvalid reports an opaque cursor that cannot safely
+// continue the requested query.
+var ErrSessionCursorInvalid = errors.New("session cursor is invalid")
+
 // SessionScope controls which registered transcript roots participate in a query.
 type SessionScope string
 
@@ -42,6 +46,12 @@ type SessionQuery struct {
 	ScanLimit     int
 	Filter        ListFilter
 	Sort          SortOrder
+	// ActiveOverlay is a caller-frozen process-local projection merged under
+	// the same scope, ordering, de-duplication, and page bounds as durable rows.
+	ActiveOverlay []SessionInfo
+	// BindCandidateGenerations makes cursor continuation fail closed when the
+	// durable candidate set or process-local overlay changes.
+	BindCandidateGenerations bool
 }
 
 // SessionPage is one bounded query result. Total is intentionally omitted:
@@ -54,11 +64,13 @@ type SessionPage struct {
 }
 
 type sessionCursor struct {
-	Version     int    `json:"v"`
-	Fingerprint string `json:"q"`
-	SortValue   int64  `json:"s"`
-	SessionID   string `json:"id"`
-	Path        string `json:"p"`
+	Version           int    `json:"v"`
+	Fingerprint       string `json:"q"`
+	DurableGeneration string `json:"d,omitempty"`
+	ActiveGeneration  string `json:"a,omitempty"`
+	SortValue         int64  `json:"s"`
+	SessionID         string `json:"id"`
+	Path              string `json:"p"`
 }
 
 type sessionCandidate struct {
@@ -67,6 +79,7 @@ type sessionCandidate struct {
 	path      string
 	mtimeNano int64
 	size      int64
+	active    *SessionInfo
 }
 
 // QuerySessions discovers candidates with stat-only IO, then reads head/tail
@@ -81,10 +94,20 @@ func QuerySessions(query SessionQuery) (*SessionPage, error) {
 	if err != nil {
 		return nil, err
 	}
+	durableGeneration := sessionCandidateGeneration(candidates)
+	activeCandidates := activeSessionCandidates(query, roots)
+	activeGeneration := sessionCandidateGeneration(activeCandidates)
+	candidates = mergeSessionCandidates(candidates, activeCandidates)
 	sortSessionCandidates(candidates, query.Sort)
 
 	fingerprint := sessionQueryFingerprint(query)
-	cursor, err := decodeSessionCursor(query.Cursor, fingerprint)
+	cursor, err := decodeSessionCursor(
+		query.Cursor,
+		fingerprint,
+		query.BindCandidateGenerations,
+		durableGeneration,
+		activeGeneration,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -96,17 +119,9 @@ func QuerySessions(query SessionQuery) (*SessionPage, error) {
 		candidate := candidates[index]
 		page.Scanned++
 		lastScanned = index
-		info, readErr := ReadSessionLite(candidate.path)
+		info, readErr := readSessionCandidate(candidate)
 		if readErr != nil || info == nil {
 			continue
-		}
-		info.SessionID = candidate.sessionID
-		info.LastModified = time.Unix(0, candidate.mtimeNano)
-		info.FileSize = candidate.size
-		info.TranscriptDir = candidate.root.TranscriptDir
-		info.TranscriptPath = candidate.path
-		if info.CWD == "" {
-			info.CWD = candidate.root.CWD
 		}
 		if !matchesFilter(info, &query.Filter) {
 			continue
@@ -123,7 +138,13 @@ func QuerySessions(query SessionQuery) (*SessionPage, error) {
 	}
 	if lastScanned >= 0 && lastScanned+1 < len(candidates) {
 		page.HasMore = true
-		page.NextCursor, err = encodeSessionCursor(fingerprint, candidates[lastScanned], query.Sort)
+		page.NextCursor, err = encodeSessionCursor(
+			fingerprint,
+			durableGeneration,
+			activeGeneration,
+			candidates[lastScanned],
+			query.Sort,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -251,6 +272,157 @@ func gatherSessionCandidates(roots []SessionRoot, filter ListFilter) ([]sessionC
 	return candidates, nil
 }
 
+func activeSessionCandidates(
+	query SessionQuery,
+	roots []SessionRoot,
+) []sessionCandidate {
+	overlay := append([]SessionInfo(nil), query.ActiveOverlay...)
+	candidates := make([]sessionCandidate, 0, len(overlay))
+	for index := range overlay {
+		info := overlay[index]
+		if strings.TrimSpace(info.SessionID) == "" {
+			continue
+		}
+		if info.CWD == "" {
+			info.CWD = query.CWD
+		}
+		root, ok := activeSessionRoot(info, roots)
+		if !ok {
+			continue
+		}
+		info.CWD = root.CWD
+		info.TranscriptDir = root.TranscriptDir
+		info.TranscriptPath = filepath.Join(
+			root.TranscriptDir,
+			info.SessionID+".jsonl",
+		)
+		if info.LastModified.IsZero() {
+			info.LastModified = info.CreatedAt
+		}
+		if !query.Filter.After.IsZero() &&
+			info.LastModified.Before(query.Filter.After) {
+			continue
+		}
+		if !query.Filter.Before.IsZero() &&
+			info.LastModified.After(query.Filter.Before) {
+			continue
+		}
+		copied := info
+		candidates = append(candidates, sessionCandidate{
+			root:      root,
+			sessionID: copied.SessionID,
+			path:      copied.StableKey(),
+			mtimeNano: copied.LastModified.UnixNano(),
+			size:      copied.FileSize,
+			active:    &copied,
+		})
+	}
+	return candidates
+}
+
+func activeSessionRoot(
+	info SessionInfo,
+	roots []SessionRoot,
+) (SessionRoot, bool) {
+	activeCWD, err := canonicalPath(info.CWD)
+	if err != nil {
+		return SessionRoot{}, false
+	}
+	for _, root := range roots {
+		if samePath(activeCWD, root.CWD) {
+			return root, true
+		}
+	}
+	return SessionRoot{}, false
+}
+
+func mergeSessionCandidates(
+	durable []sessionCandidate,
+	active []sessionCandidate,
+) []sessionCandidate {
+	merged := make([]sessionCandidate, 0, len(durable)+len(active))
+	seen := make(map[string]struct{}, len(durable)+len(active))
+	for _, candidate := range durable {
+		key := candidateStableKey(candidate)
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		merged = append(merged, candidate)
+	}
+	for _, candidate := range active {
+		key := candidateStableKey(candidate)
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		merged = append(merged, candidate)
+	}
+	return merged
+}
+
+func candidateStableKey(candidate sessionCandidate) string {
+	if candidate.path != "" {
+		return filepath.Clean(candidate.path)
+	}
+	return candidate.sessionID
+}
+
+func sessionCandidateGeneration(candidates []sessionCandidate) string {
+	type generationRow struct {
+		Active        bool   `json:"active"`
+		SessionID     string `json:"session_id"`
+		Path          string `json:"path"`
+		CWD           string `json:"cwd"`
+		TranscriptDir string `json:"transcript_dir"`
+		Modified      int64  `json:"modified"`
+		Size          int64  `json:"size"`
+	}
+	rows := make([]generationRow, 0, len(candidates))
+	for _, candidate := range candidates {
+		rows = append(rows, generationRow{
+			Active:        candidate.active != nil,
+			SessionID:     candidate.sessionID,
+			Path:          candidate.path,
+			CWD:           candidate.root.CWD,
+			TranscriptDir: candidate.root.TranscriptDir,
+			Modified:      candidate.mtimeNano,
+			Size:          candidate.size,
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Path != rows[j].Path {
+			return rows[i].Path < rows[j].Path
+		}
+		return rows[i].SessionID < rows[j].SessionID
+	})
+	data, _ := json.Marshal(rows)
+	sum := sha256.Sum256(data)
+	return base64.RawURLEncoding.EncodeToString(sum[:12])
+}
+
+func readSessionCandidate(
+	candidate sessionCandidate,
+) (*SessionInfo, error) {
+	if candidate.active != nil {
+		copied := *candidate.active
+		return &copied, nil
+	}
+	info, err := ReadSessionLite(candidate.path)
+	if err != nil || info == nil {
+		return info, err
+	}
+	info.SessionID = candidate.sessionID
+	info.LastModified = time.Unix(0, candidate.mtimeNano)
+	info.FileSize = candidate.size
+	info.TranscriptDir = candidate.root.TranscriptDir
+	info.TranscriptPath = candidate.path
+	if info.CWD == "" {
+		info.CWD = candidate.root.CWD
+	}
+	return info, nil
+}
+
 func sortSessionCandidates(candidates []sessionCandidate, order SortOrder) {
 	sort.Slice(candidates, func(i, j int) bool {
 		return sessionCandidateLess(candidates[i], candidates[j], order)
@@ -311,24 +483,42 @@ func candidateComesAfter(candidate, anchor sessionCandidate, order SortOrder) bo
 
 func sessionQueryFingerprint(query SessionQuery) string {
 	contextPath, _ := canonicalPath(query.CWD)
+	transcriptDir, _ := canonicalPath(query.TranscriptDir)
 	payload := struct {
-		Scope   SessionScope `json:"scope"`
-		Sort    SortOrder    `json:"sort"`
-		Filter  ListFilter   `json:"filter"`
-		Context string       `json:"context"`
-	}{query.Scope, query.Sort, query.Filter, contextPath}
+		Scope           SessionScope `json:"scope"`
+		Sort            SortOrder    `json:"sort"`
+		Filter          ListFilter   `json:"filter"`
+		Context         string       `json:"context"`
+		TranscriptDir   string       `json:"transcript_dir"`
+		BindGenerations bool         `json:"bind_generations"`
+	}{
+		query.Scope,
+		query.Sort,
+		query.Filter,
+		contextPath,
+		transcriptDir,
+		query.BindCandidateGenerations,
+	}
 	data, _ := json.Marshal(payload)
 	sum := sha256.Sum256(data)
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
 }
 
-func encodeSessionCursor(fingerprint string, candidate sessionCandidate, order SortOrder) (string, error) {
+func encodeSessionCursor(
+	fingerprint string,
+	durableGeneration string,
+	activeGeneration string,
+	candidate sessionCandidate,
+	order SortOrder,
+) (string, error) {
 	cursor := sessionCursor{
-		Version:     sessionCursorVersion,
-		Fingerprint: fingerprint,
-		SortValue:   candidateSortValue(candidate, order),
-		SessionID:   candidate.sessionID,
-		Path:        candidate.path,
+		Version:           sessionCursorVersion,
+		Fingerprint:       fingerprint,
+		DurableGeneration: durableGeneration,
+		ActiveGeneration:  activeGeneration,
+		SortValue:         candidateSortValue(candidate, order),
+		SessionID:         candidate.sessionID,
+		Path:              candidate.path,
 	}
 	data, err := json.Marshal(cursor)
 	if err != nil {
@@ -337,20 +527,41 @@ func encodeSessionCursor(fingerprint string, candidate sessionCandidate, order S
 	return base64.RawURLEncoding.EncodeToString(data), nil
 }
 
-func decodeSessionCursor(value, fingerprint string) (*sessionCursor, error) {
+func decodeSessionCursor(
+	value string,
+	fingerprint string,
+	bindGenerations bool,
+	durableGeneration string,
+	activeGeneration string,
+) (*sessionCursor, error) {
 	if value == "" {
 		return nil, nil
 	}
 	data, err := base64.RawURLEncoding.DecodeString(value)
 	if err != nil {
-		return nil, fmt.Errorf("invalid session cursor: %w", err)
+		return nil, fmt.Errorf("%w: decode: %w", ErrSessionCursorInvalid, err)
 	}
 	var cursor sessionCursor
 	if err := json.Unmarshal(data, &cursor); err != nil {
-		return nil, fmt.Errorf("invalid session cursor: %w", err)
+		return nil, fmt.Errorf(
+			"%w: decode payload: %w",
+			ErrSessionCursorInvalid,
+			err,
+		)
 	}
 	if cursor.Version != sessionCursorVersion || cursor.Fingerprint != fingerprint {
-		return nil, errors.New("session cursor does not match the current query")
+		return nil, fmt.Errorf(
+			"%w: cursor does not match the current query",
+			ErrSessionCursorInvalid,
+		)
+	}
+	if bindGenerations &&
+		(cursor.DurableGeneration != durableGeneration ||
+			cursor.ActiveGeneration != activeGeneration) {
+		return nil, fmt.Errorf(
+			"%w: candidate generation changed",
+			ErrSessionCursorInvalid,
+		)
 	}
 	return &cursor, nil
 }

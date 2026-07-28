@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -308,16 +309,14 @@ func TestP165aACPExecutionControlsValidateAndReportEffectiveState(t *testing.T) 
 		created.Modes.CurrentModeId != acpsdk.SessionModeId(permission.ModeBypassPermissions) {
 		t.Fatalf("new-session effective modes = %#v", created.Modes)
 	}
-	loaded, err := agent.LoadSession(context.Background(), acpsdk.LoadSessionRequest{
+	_, err = agent.LoadSession(context.Background(), acpsdk.LoadSessionRequest{
 		SessionId: created.SessionId,
 		Cwd:       t.TempDir(),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, ok := acpConfigOptionValue(loaded.ConfigOptions, "model"); !ok || got != "mock-model" ||
-		loaded.Modes == nil || loaded.Modes.CurrentModeId != created.Modes.CurrentModeId {
-		t.Fatalf("load-session controls = %q, %v / %#v", got, ok, loaded.Modes)
+	var loadConflict *acpsdk.RequestError
+	if !errors.As(err, &loadConflict) ||
+		loadConflict.Code != CodeSessionConflict {
+		t.Fatalf("active load conflict = %v", err)
 	}
 	valueRequest := func(configID, value string) acpsdk.SetSessionConfigOptionRequest {
 		return acpsdk.SetSessionConfigOptionRequest{
@@ -1027,20 +1026,21 @@ func TestACP_ListSessions(t *testing.T) {
 		return
 	}
 
-	// Create two sessions
-	sess1, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	// Create two sessions in the same requested CWD.
+	cwd := t.TempDir()
+	sess1, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: cwd, McpServers: []acpsdk.McpServer{}})
 	if err != nil {
 		t.Fatalf("NewSession 1: %v", err)
 		return
 	}
-	sess2, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	sess2, err := conn.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: cwd, McpServers: []acpsdk.McpServer{}})
 	if err != nil {
 		t.Fatalf("NewSession 2: %v", err)
 		return
 	}
 
 	// List sessions
-	list, err := conn.ListSessions(ctx, acpsdk.ListSessionsRequest{})
+	list, err := conn.ListSessions(ctx, acpsdk.ListSessionsRequest{Cwd: &cwd})
 	if err != nil {
 		t.Fatalf("ListSessions: %v", err)
 		return
@@ -1057,7 +1057,7 @@ func TestACP_ListSessions(t *testing.T) {
 	}
 
 	// List again
-	list, err = conn.ListSessions(ctx, acpsdk.ListSessionsRequest{})
+	list, err = conn.ListSessions(ctx, acpsdk.ListSessionsRequest{Cwd: &cwd})
 	if err != nil {
 		t.Fatalf("ListSessions after close: %v", err)
 		return
