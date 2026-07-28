@@ -167,6 +167,37 @@ func (s *SessionService) ResumeInfo(ctx context.Context, info session.SessionInf
 	}, "")
 }
 
+// ReplaySnapshot returns one immutable, revision-bound view of the exact
+// durable session row without activating or persisting a QueryEngine.
+func (s *SessionService) ReplaySnapshot(
+	ctx context.Context,
+	info session.SessionInfo,
+) (*session.SessionReplaySnapshot, error) {
+	if s == nil || s.engine == nil {
+		return nil, errors.New("session service is unavailable")
+	}
+	if strings.TrimSpace(info.SessionID) == "" {
+		return nil, errors.New("session ID is required")
+	}
+	snapshot := s.snapshot()
+	sourceDir := info.TranscriptDir
+	if sourceDir == "" && info.TranscriptPath != "" {
+		sourceDir = filepath.Dir(info.TranscriptPath)
+	}
+	if sourceDir == "" {
+		sourceDir = snapshot.transcriptDir
+	}
+	projectDir := info.CWD
+	if projectDir == "" {
+		projectDir = snapshot.cwd
+	}
+	return session.LoadSessionReplaySnapshot(ctx, session.ResumeOptions{
+		SessionID:  info.SessionID,
+		SessionDir: sourceDir,
+		ProjectDir: projectDir,
+	})
+}
+
 func (s *SessionService) resumeForTurn(
 	ctx context.Context,
 	sessionID string,

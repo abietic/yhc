@@ -162,6 +162,9 @@ type RuntimeInputCoordinatorConfig struct {
 	Path           string
 	Clock          func() time.Time
 	DeliveryLookup func([]string) (map[string]struct{}, error)
+	// DeferRecoveryPersistence keeps crash recovery in memory until the
+	// restore-staging owner commits.
+	DeferRecoveryPersistence bool
 }
 
 type runtimeInputEnvelope struct {
@@ -175,16 +178,17 @@ type runtimeInputEnvelope struct {
 // File state is committed before memory state, so callers never observe an
 // enqueue, claim, cancellation, or settlement that was not durably accepted.
 type RuntimeInputCoordinator struct {
-	mu             sync.Mutex
-	scope          RuntimeInputScope
-	path           string
-	clock          func() time.Time
-	revision       uint64
-	nextSequence   uint64
-	items          []RuntimeItem
-	delivered      map[string]struct{}
-	deliveryLookup func([]string) (map[string]struct{}, error)
-	notify         chan struct{}
+	mu              sync.Mutex
+	scope           RuntimeInputScope
+	path            string
+	clock           func() time.Time
+	revision        uint64
+	nextSequence    uint64
+	items           []RuntimeItem
+	delivered       map[string]struct{}
+	deliveryLookup  func([]string) (map[string]struct{}, error)
+	recoveryPending bool
+	notify          chan struct{}
 }
 
 // NewRuntimeInputCoordinator constructs and recovers one coordinator. Delivered
@@ -262,19 +266,44 @@ func NewRuntimeInputCoordinator(
 	}
 	coordinator.items = recovered
 	if changed {
-		if err := coordinator.persistLocked(
-			coordinator.items,
-			coordinator.nextSequence,
-			coordinator.revision+1,
-		); err != nil {
-			return nil, fmt.Errorf("runtime input coordinator: persist recovery: %w", err)
+		if config.DeferRecoveryPersistence {
+			coordinator.recoveryPending = true
+		} else {
+			if err := coordinator.persistLocked(
+				coordinator.items,
+				coordinator.nextSequence,
+				coordinator.revision+1,
+			); err != nil {
+				return nil, fmt.Errorf("runtime input coordinator: persist recovery: %w", err)
+			}
+			coordinator.revision++
 		}
-		coordinator.revision++
 	}
 	if len(coordinator.items) > 0 {
 		coordinator.signal()
 	}
 	return coordinator, nil
+}
+
+func (c *RuntimeInputCoordinator) commitDeferredRecovery() error {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.recoveryPending {
+		return nil
+	}
+	if err := c.persistLocked(
+		c.items,
+		c.nextSequence,
+		c.revision+1,
+	); err != nil {
+		return fmt.Errorf("runtime input coordinator: persist recovery: %w", err)
+	}
+	c.revision++
+	c.recoveryPending = false
+	return nil
 }
 
 // RuntimeInputPersistencePath returns the session-scoped ledger path.

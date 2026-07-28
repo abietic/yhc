@@ -110,6 +110,8 @@ type QueryEngine struct {
 	asyncHookClosed              bool
 	asyncHookSubscribed          bool
 	administrationOnly           bool
+	restoreStaging               *restoreStagingLifecycle
+	pendingRestoreActivation     *restoreStagingActivation
 	supportedInvocationPolicy    bool
 	closeOnce                    sync.Once
 	permissionReviewMu           sync.Mutex
@@ -198,11 +200,21 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 type queryEngineConstructionOptions struct {
 	foregroundChild bool
 	administration  bool
+	restoreStaging  bool
 }
 
 func newForegroundChildQueryEngine(config QueryEngineConfig) *QueryEngine {
 	return newQueryEngineWithOptions(config, queryEngineConstructionOptions{
 		foregroundChild: true,
+	})
+}
+
+// NewRestoreStagingQueryEngine constructs a QueryEngine whose first restore is
+// non-persisting until CommitRestoreStaging succeeds. Callers must abort the
+// staging owner when delivery or setup fails.
+func NewRestoreStagingQueryEngine(config QueryEngineConfig) *QueryEngine {
+	return newQueryEngineWithOptions(config, queryEngineConstructionOptions{
+		restoreStaging: true,
 	})
 }
 
@@ -304,7 +316,7 @@ func newQueryEngineWithOptions(
 	mcpManager := config.MCPManager
 	ownsMCPManager := mcpManager == nil
 	if mcpManager == nil {
-		if construction.administration {
+		if construction.administration || construction.restoreStaging {
 			mcpManager = tools.NewMCPToolManager()
 		} else {
 			mcpManager, _ = tools.InitMCPManager(context.Background(), config.CWD, config.ToolRegistry)
@@ -360,13 +372,14 @@ func newQueryEngineWithOptions(
 		permissionReviewPending:   make(map[string]pendingPermissionReview),
 		permissionReviewSeen:      make(map[string]struct{}),
 		administrationOnly:        construction.administration,
+		restoreStaging:            newRestoreStagingLifecycle(construction.restoreStaging),
 		supportedInvocationPolicy: supportedInvocationPolicy,
 	}
 	eng.sessionService = &SessionService{engine: eng}
 	eng.worktreeLifecycle = eng.newWorktreeLifecycleService(
 		config.MemoryProjectRoot,
 	)
-	if !construction.administration {
+	if !construction.administration && !construction.restoreStaging {
 		eng.worktreeRecoveryWarnings = eng.restoreWorktreeRecoveryMetadata(
 			context.Background(),
 		)
@@ -386,7 +399,7 @@ func newQueryEngineWithOptions(
 	if eng.webFetchModel == nil {
 		eng.webFetchModel = tools.WebFetchSideModel
 	}
-	if config.SessionCatalogPath != "" {
+	if config.SessionCatalogPath != "" && !construction.restoreStaging {
 		_ = session.RegisterSessionRoot(
 			config.SessionCatalogPath,
 			config.CWD,
@@ -405,7 +418,9 @@ func newQueryEngineWithOptions(
 	eng.wrappedCanUseTool = eng.wrapCanUseTool(config.CanUseTool)
 
 	// Load and register shell hooks from .claude/hooks.json (or .eino-agent/hooks.json).
-	if config.HookExecutor != nil && !construction.administration {
+	if config.HookExecutor != nil &&
+		!construction.administration &&
+		!construction.restoreStaging {
 		shellCfg, _ := hooks.LoadShellHooks(config.CWD)
 		if shellCfg != nil && (len(shellCfg.PreToolHooks) > 0 || len(shellCfg.PostToolHooks) > 0 || len(shellCfg.UserPromptHooks) > 0) {
 			config.HookExecutor.RegisterShellHooks(shellCfg)
@@ -436,8 +451,9 @@ func newQueryEngineWithOptions(
 			Path: RuntimeInputPersistencePath(
 				eng.transcript.Path(),
 			),
-			Clock:          config.Clock,
-			DeliveryLookup: eng.transcript.RuntimeItemDeliveryCoverage,
+			Clock:                    config.Clock,
+			DeliveryLookup:           eng.transcript.RuntimeItemDeliveryCoverage,
+			DeferRecoveryPersistence: construction.restoreStaging,
 		},
 		runtimeItemIDsFromLoadedTranscript(loadedTranscript),
 	)
@@ -464,7 +480,7 @@ func newQueryEngineWithOptions(
 	}
 
 	// Start settings hot-reload watcher.
-	if !construction.administration {
+	if !construction.administration && !construction.restoreStaging {
 		eng.settingsWatcher = enginecfg.NewSettingsWatcher(config.PermissionProjectRoot, 0, func(newSettings *enginecfg.Settings) {
 			// Reload permission rules on settings change.
 			eng.reloadPermissionRules()
@@ -501,7 +517,9 @@ func newQueryEngineWithOptions(
 			config.SessionID,
 		)
 		subExec.ParentFileState = eng.fileStateCache
-		_ = subExec.InitializeAgentMemorySnapshots()
+		if !construction.restoreStaging {
+			_ = subExec.InitializeAgentMemorySnapshots()
+		}
 		if config.SubagentModel != nil {
 			subExec.SubagentModel = config.SubagentModel
 		}
@@ -524,7 +542,10 @@ func newQueryEngineWithOptions(
 	}
 
 	// Start background services (session memory, auto-dream).
-	if config.ChatModel != nil && config.AgentID == "" && config.EnableLongSessionServices {
+	if config.ChatModel != nil &&
+		config.AgentID == "" &&
+		config.EnableLongSessionServices &&
+		!construction.restoreStaging {
 		eng.backgroundServices = newEngineBackgroundServices(config.ChatModel, config.TranscriptDir, config.SessionID, eng.memoryStore)
 		eng.backgroundServices.Start()
 	}
@@ -636,6 +657,15 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 	runtimeItem *RuntimeItem,
 ) (<-chan QueryEvent, Terminal) {
 	events := make(chan QueryEvent, 256)
+	if err := e.ensureRestoreStagingCommitted(); err != nil {
+		terminal := Terminal{
+			Reason: TerminalModelError,
+			Err:    err,
+		}
+		events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
+		close(events)
+		return events, terminal
+	}
 	turnID := generateUUID()
 	emitter := newTurnEventEmitter(ctx, e, events, turnID)
 	initialRuntimeItemID := runtimeItemIDFromMetadata(extra)
@@ -1592,6 +1622,16 @@ func (e *QueryEngine) Close() {
 	if e == nil {
 		return
 	}
+	persist := e.closePersistenceForLifecycle()
+	if !persist {
+		e.mu.Lock()
+		e.pendingRestoreActivation = nil
+		e.mu.Unlock()
+	}
+	e.closeWithPersistence(persist)
+}
+
+func (e *QueryEngine) closeWithPersistence(persist bool) {
 	e.closeOnce.Do(func() {
 		e.cancelPermissionReviews()
 		if e.permissionRegistry != nil {
@@ -1615,10 +1655,10 @@ func (e *QueryEngine) Close() {
 		}
 		e.asyncHookWG.Wait()
 		close(e.asyncHookEvents)
-		if !e.administrationOnly {
+		if persist && !e.administrationOnly {
 			_ = e.persistSessionCheckpoint("")
 		}
-		if e.transcript != nil {
+		if persist && e.transcript != nil {
 			_ = e.transcript.Close()
 		}
 		if e.settingsWatcher != nil {
@@ -3391,6 +3431,12 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	opts session.ResumeOptions,
 	turnID string,
 ) (*session.ResumedSession, error) {
+	stagedRestore, releaseRestore, err := e.beginRestoreLifecycle()
+	if err != nil {
+		return nil, err
+	}
+	defer releaseRestore()
+
 	turnID = strings.TrimSpace(turnID)
 	e.planMu.Lock()
 	planLocked := true
@@ -3438,8 +3484,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 			Path: RuntimeInputPersistencePath(
 				recorder.Path(),
 			),
-			Clock:          e.config.Clock,
-			DeliveryLookup: recorder.RuntimeItemDeliveryCoverage,
+			Clock:                    e.config.Clock,
+			DeliveryLookup:           recorder.RuntimeItemDeliveryCoverage,
+			DeferRecoveryPersistence: stagedRestore,
 		},
 		runtimeItemIDsFromLoadedTranscript(loaded),
 	)
@@ -3583,7 +3630,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 				restoredThreadID,
 				resumed.Metadata.PlanState,
 			))
-	if !preserveLivePlanApproval {
+	if !stagedRestore && !preserveLivePlanApproval {
 		if cancelled := e.permissionCoordinator.cancelPlanApprovals(
 			e.permissionEngineID,
 			resumed.SessionID,
@@ -3657,7 +3704,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		e.config.PermissionPrompt,
 		restoredKernelSelection,
 	)
-	e.inputCoordinator = restoredInputCoordinator
+	if stagedRestore {
+		e.inputCoordinator = nil
+	} else {
+		e.inputCoordinator = restoredInputCoordinator
+	}
 	e.inputCoordinatorErr = nil
 	e.projectGraphCheckpoint = restoredGraphCheckpoint
 	e.projectGraphCheckpointErr = nil
@@ -3695,22 +3746,32 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.planState = restoredPlanState
 	e.planActiveTurnID = turnID
 	e.mu.Unlock()
-	e.rebindPermissionRuntime(restoreContext.cwd, resumed.SessionID)
-	if !preserveLivePlanApproval {
-		if err := e.runtimeState.RestorePlanSnapshot(
-			resumed.SessionID,
-			restoredThreadID,
-			resumed.Metadata.AgentID,
-			restoredPlanState,
-			string(restoredPermissionMode),
-			resumed.Metadata.LastActiveAt,
-		); err != nil {
-			resumed.Warnings = append(
-				resumed.Warnings,
-				"could not rebuild the runtime Plan projection: "+err.Error(),
-			)
-		}
+
+	activation := &restoreStagingActivation{
+		result:                   resumed,
+		sessionID:                resumed.SessionID,
+		threadID:                 restoredThreadID,
+		metadata:                 cloneRestoreSessionMetadata(resumed.Metadata),
+		restoreContext:           restoreContext,
+		restoredShellHooks:       restoredShellHooks,
+		restoredGraphInterrupt:   restoredGraphInterrupt,
+		restoredPlanState:        restoredPlanState,
+		restoredPermissionMode:   restoredPermissionMode,
+		preserveLivePlanApproval: preserveLivePlanApproval,
+		restoredInputCoordinator: restoredInputCoordinator,
+		initializeAgentMemory:    stagedRestore,
+		cancelPlanApprovals:      stagedRestore && !preserveLivePlanApproval,
 	}
+	if stagedRestore {
+		e.mu.Lock()
+		e.pendingRestoreActivation = activation
+		e.mu.Unlock()
+		e.planMu.Unlock()
+		planLocked = false
+		return resumed, nil
+	}
+
+	e.activateResumedRuntime(context.WithoutCancel(ctx), activation)
 	if e.administrationOnly {
 		// The provider-free CLI needs the canonical durable restore and kernel
 		// validation above, but it must not activate project runtime dependencies.
@@ -3722,35 +3783,6 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		_ = e.persistSessionCheckpoint("")
 		return resumed, nil
 	}
-	e.rebindLongSessionServices()
-
-	if restoredGraphInterrupt != nil {
-		e.reprojectProjectGraphInterrupt(*restoredGraphInterrupt)
-	}
-
-	e.reloadResumedExecutionContext(
-		context.WithoutCancel(ctx),
-		restoreContext.cwd,
-		restoredShellHooks,
-	)
-	e.rebindWorktreeLifecycle(restoreContext.cwd)
-	worktreeWarnings := e.restoreWorktreeRecoveryMetadata(
-		context.WithoutCancel(ctx),
-	)
-	e.mu.Lock()
-	e.worktreeRecoveryWarnings = append(
-		[]string(nil),
-		worktreeWarnings...,
-	)
-	e.mu.Unlock()
-	resumed.Warnings = append(resumed.Warnings, worktreeWarnings...)
-	restoredAgents, agentWarnings := e.restoreSessionAgents(
-		resumed.SessionID,
-		restoredThreadID,
-		resumed.Metadata,
-	)
-	resumed.RestoredAgents = restoredAgents
-	resumed.Warnings = append(resumed.Warnings, agentWarnings...)
 	e.planMu.Unlock()
 	planLocked = false
 	_ = e.persistSessionCheckpoint("")

@@ -103,11 +103,14 @@ func productionProjectGraphQueryKernel() (*projectGraphQueryKernel, error) {
 }
 
 func (e *QueryEngine) queryKernelForTurn(ctx context.Context) (queryKernel, error) {
-	if fixtureKernel := fixtureQueryKernelFromContext(ctx); fixtureKernel != nil {
-		return fixtureKernel, nil
-	}
 	if e == nil {
 		return nil, fmt.Errorf("query engine is nil")
+	}
+	if err := e.ensureRestoreStagingCommitted(); err != nil {
+		return nil, err
+	}
+	if fixtureKernel := fixtureQueryKernelFromContext(ctx); fixtureKernel != nil {
+		return fixtureKernel, nil
 	}
 	e.mu.Lock()
 	selection := e.queryKernelSelection
