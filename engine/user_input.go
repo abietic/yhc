@@ -3,7 +3,6 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -168,18 +167,6 @@ func (e *UserImageValidationError) Error() string {
 	return fmt.Sprintf("user image validation: image=%d reason=%s", e.ImageIndex, e.ReasonCode)
 }
 
-func validateUserImages(images []UserImage) error {
-	for i, image := range images {
-		if image.Base64Data == "" {
-			return &UserImageValidationError{ImageIndex: i, ReasonCode: "missing_base64_data"}
-		}
-		if strings.TrimSpace(image.MIMEType) == "" {
-			return &UserImageValidationError{ImageIndex: i, ReasonCode: "missing_mime_type"}
-		}
-	}
-	return nil
-}
-
 func newUserMessage(prompt string, extra map[string]any, images []UserImage) *schema.Message {
 	message := &schema.Message{
 		Role:    schema.User,
@@ -199,17 +186,14 @@ func newUserMessage(prompt string, extra map[string]any, images []UserImage) *sc
 	}
 	for _, image := range images {
 		data := image.Base64Data
+		mediaType, _ := normalizedUserImageMIME(image.MIMEType)
 		parts = append(parts, schema.MessageInputPart{
 			Type: schema.ChatMessagePartTypeImageURL,
 			Image: &schema.MessageInputImage{
 				MessagePartCommon: schema.MessagePartCommon{
 					Base64Data: &data,
-					MIMEType:   image.MIMEType,
+					MIMEType:   mediaType,
 				},
-			},
-			Extra: map[string]any{
-				"name": image.Name,
-				"path": image.Path,
 			},
 		})
 	}

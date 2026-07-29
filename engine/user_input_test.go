@@ -144,7 +144,10 @@ func TestPromptInputRenderRejectsInvalidBlocksWithoutContentLeak(t *testing.T) {
 func TestNewUserMessageBuildsMultimodalParts(t *testing.T) {
 	extra := map[string]any{"request_id": "req-1"}
 	message := newUserMessage("describe this", extra, []UserImage{
-		{Name: "screen.png", Path: "/tmp/screen.png", MIMEType: "image/png", Base64Data: "cG5n"},
+		{
+			Name: "screen.png", Path: "/tmp/screen.png",
+			MIMEType: "image/png", Base64Data: testUserImagePNGBase64,
+		},
 	})
 
 	if message.Role != schema.User || message.Content != "describe this" {
@@ -159,12 +162,13 @@ func TestNewUserMessageBuildsMultimodalParts(t *testing.T) {
 	}
 	image := message.UserInputMultiContent[1]
 	if image.Type != schema.ChatMessagePartTypeImageURL || image.Image == nil ||
-		image.Image.Base64Data == nil || *image.Image.Base64Data != "cG5n" ||
+		image.Image.Base64Data == nil ||
+		*image.Image.Base64Data != testUserImagePNGBase64 ||
 		image.Image.MIMEType != "image/png" {
 		t.Fatalf("image part = %#v", image)
 	}
-	if image.Extra["path"] != "/tmp/screen.png" || image.Extra["name"] != "screen.png" {
-		t.Fatalf("image metadata = %#v", image.Extra)
+	if len(image.Extra) != 0 {
+		t.Fatalf("image leaked provenance metadata = %#v", image.Extra)
 	}
 
 	extra["request_id"] = "mutated"
@@ -181,7 +185,7 @@ func TestP300FlattenedPromptPrecedesAllImages(t *testing.T) {
 			Name:       "screen.png",
 			Path:       "/tmp/screen.png",
 			MIMEType:   "image/png",
-			Base64Data: "cG5n",
+			Base64Data: testUserImagePNGBase64,
 		}},
 	)
 
@@ -245,9 +249,21 @@ func TestSubmitMessageWithImagesReachesModelAndHistory(t *testing.T) {
 		ChatModel: chatModel, CWD: t.TempDir(), TranscriptDir: t.TempDir(), MaxTurns: 2,
 	})
 	t.Cleanup(engine.Close)
-	events, _ := engine.SubmitMessageWithImages(context.Background(), "inspect", []UserImage{{
-		Name: "screen.png", MIMEType: "image/png", Base64Data: "cG5n",
-	}})
+	images := []UserImage{{
+		Name: "screen.png", Path: "/private/screen.png",
+		MIMEType: " IMAGE/PNG ", Base64Data: testUserImagePNGBase64,
+	}}
+	events, _ := engine.SubmitMessageWithImages(
+		context.Background(),
+		"inspect",
+		images,
+	)
+	images[0] = UserImage{
+		Name:       "mutated-secret",
+		Path:       "/mutated-secret",
+		MIMEType:   "image/jpeg",
+		Base64Data: "mutated-secret",
+	}
 	for range events {
 	}
 
@@ -264,9 +280,20 @@ func TestSubmitMessageWithImagesReachesModelAndHistory(t *testing.T) {
 	if user == nil || len(user.UserInputMultiContent) != 2 || user.UserInputMultiContent[1].Image == nil {
 		t.Fatalf("model user input = %#v", user)
 	}
+	if user.UserInputMultiContent[1].Image.Base64Data == nil ||
+		*user.UserInputMultiContent[1].Image.Base64Data != testUserImagePNGBase64 ||
+		user.UserInputMultiContent[1].Image.MIMEType != "image/png" {
+		t.Fatalf("model input did not retain admitted snapshot: %#v", user.UserInputMultiContent[1])
+	}
+	if len(user.UserInputMultiContent[1].Extra) != 0 {
+		t.Fatalf("model input leaked image provenance: %#v", user.UserInputMultiContent[1].Extra)
+	}
 	messages := engine.GetMessages()
 	if len(messages) < 2 || len(messages[0].UserInputMultiContent) != 2 {
 		t.Fatalf("conversation history lost image parts: %#v", messages)
+	}
+	if len(messages[0].UserInputMultiContent[1].Extra) != 0 {
+		t.Fatalf("history leaked image provenance: %#v", messages[0].UserInputMultiContent[1].Extra)
 	}
 }
 

@@ -12,7 +12,10 @@ func TestQueryEngineOwnsQueueAndClaimsPendingUserInput(t *testing.T) {
 
 	queued, err := engine.EnqueueUserInput(UserTurnInput{
 		Display: "compact label", Prompt: "full prompt",
-		Images: []UserImage{{Name: "a.png", MIMEType: "image/png", Base64Data: "cG5n"}},
+		Images: []UserImage{{
+			Name: "a.png", Path: "/private/a.png",
+			MIMEType: "image/png", Base64Data: testUserImagePNGBase64,
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -20,13 +23,16 @@ func TestQueryEngineOwnsQueueAndClaimsPendingUserInput(t *testing.T) {
 	if queued.ID == "" || queued.State != RuntimeItemPending {
 		t.Fatalf("queued input = %#v", queued)
 	}
+	if queued.Images[0].Name != "" || queued.Images[0].Path != "" {
+		t.Fatalf("queued input retained image provenance: %#v", queued.Images[0])
+	}
 
 	snapshot := engine.QueuedUserInputs()
 	if len(snapshot) != 1 || snapshot[0].Prompt != "full prompt" || len(snapshot[0].Images) != 1 {
 		t.Fatalf("queue snapshot = %#v", snapshot)
 	}
 	snapshot[0].Images[0].Base64Data = "mutated"
-	if engine.QueuedUserInputs()[0].Images[0].Base64Data != "cG5n" {
+	if engine.QueuedUserInputs()[0].Images[0].Base64Data != testUserImagePNGBase64 {
 		t.Fatal("queue image snapshot aliases manager state")
 	}
 
@@ -114,12 +120,12 @@ func TestCommandToAttachmentMessagePreservesQueuedImages(t *testing.T) {
 	message := runtimeItemToAttachmentMessage(RuntimeItem{
 		ID: "queued-image", Kind: RuntimeItemUserPrompt, Priority: RuntimePriorityNext,
 		UserPrompt: &RuntimeUserPrompt{Prompt: "inspect", Images: []UserImage{{
-			Name: "screen.png", MIMEType: "image/png", Base64Data: "cG5n",
+			Name: "screen.png", MIMEType: "image/png", Base64Data: testUserImagePNGBase64,
 		}}},
 	})
 	if len(message.UserInputMultiContent) != 2 || message.UserInputMultiContent[1].Image == nil ||
 		message.UserInputMultiContent[1].Image.Base64Data == nil ||
-		*message.UserInputMultiContent[1].Image.Base64Data != "cG5n" {
+		*message.UserInputMultiContent[1].Image.Base64Data != testUserImagePNGBase64 {
 		t.Fatalf("queued multimodal message = %#v", message)
 	}
 }

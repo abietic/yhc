@@ -11,6 +11,8 @@ import (
 	"github.com/abietic/yhc/internal/tui/attachments"
 )
 
+const queueTestPNGBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
 func newQueueTestApp(t *testing.T) (*App, *engine.QueryEngine) {
 	t.Helper()
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
@@ -61,7 +63,12 @@ func TestBusyQueuePreservesRichPasteAndImageSnapshot(t *testing.T) {
 	pasted := strings.Repeat("context", attachments.PasteThreshold)
 	handlePaste(app, pasted)
 	app.textarea.InsertRune(' ')
-	if err := app.addComposerImage("screen.png", "/tmp/screen.png", "image/png", "cG5n"); err != nil {
+	if err := app.addComposerImage(
+		"screen.png",
+		"/tmp/screen.png",
+		"image/png",
+		queueTestPNGBase64,
+	); err != nil {
 		t.Fatal(err)
 	}
 

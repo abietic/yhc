@@ -285,9 +285,8 @@ func NewRuntimeInputCoordinator(
 	recovered := make([]RuntimeItem, 0, len(coordinator.items))
 	changed := false
 	for _, item := range coordinator.items {
-		normalizeRuntimeItemPayload(&item)
-		if err := validateRuntimeItemUserImages(item); err != nil {
-			return nil, fmt.Errorf("runtime input coordinator: recover item %q: %w", item.ID, err)
+		if normalizeRuntimeItemPayload(&item) {
+			changed = true
 		}
 		if err := coordinator.validateItem(item); err != nil {
 			return nil, fmt.Errorf("runtime input coordinator: recover item %q: %w", item.ID, err)
@@ -545,10 +544,26 @@ func (c *RuntimeInputCoordinator) enqueueBatchLocked(
 	return accepted, nil
 }
 
-func normalizeRuntimeItemPayload(item *RuntimeItem) {
-	if item == nil || item.Kind != RuntimeItemAgentNotification ||
+func normalizeRuntimeItemPayload(item *RuntimeItem) bool {
+	if item == nil {
+		return false
+	}
+	changed := false
+	if (item.Kind == RuntimeItemUserPrompt ||
+		item.Kind == RuntimeItemSteering) &&
+		item.UserPrompt != nil {
+		for index := range item.UserPrompt.Images {
+			if item.UserPrompt.Images[index].Name != "" ||
+				item.UserPrompt.Images[index].Path != "" {
+				changed = true
+			}
+			item.UserPrompt.Images[index].Name = ""
+			item.UserPrompt.Images[index].Path = ""
+		}
+	}
+	if item.Kind != RuntimeItemAgentNotification ||
 		item.AgentNotification == nil {
-		return
+		return changed
 	}
 	notification := item.AgentNotification
 	if notification.ReceiptVersion == 0 {
@@ -563,6 +578,7 @@ func normalizeRuntimeItemPayload(item *RuntimeItem) {
 	if notification.TerminalSequence == 0 {
 		notification.TerminalSequence = uint64(notification.Generation)
 	}
+	return changed
 }
 
 // ClaimSafePoint claims every eligible item for one query safe point. User

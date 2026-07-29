@@ -214,7 +214,7 @@ func TestRuntimeInputCoordinatorRoundTripsCheckpointSafeImagePayload(t *testing.
 			Prompt: "inspect",
 			Images: []UserImage{{
 				Name: "screen.png", Path: "/tmp/screen.png",
-				MIMEType: "image/png", Base64Data: "cG5n",
+				MIMEType: "image/png", Base64Data: testUserImagePNGBase64,
 			}},
 		},
 	}
@@ -233,7 +233,7 @@ func TestRuntimeInputCoordinatorRoundTripsCheckpointSafeImagePayload(t *testing.
 	if len(message.UserInputMultiContent) != 2 ||
 		message.UserInputMultiContent[1].Image == nil ||
 		message.UserInputMultiContent[1].Image.Base64Data == nil ||
-		*message.UserInputMultiContent[1].Image.Base64Data != "cG5n" {
+		*message.UserInputMultiContent[1].Image.Base64Data != testUserImagePNGBase64 {
 		t.Fatalf("image projection = %#v", message)
 	}
 }
@@ -247,13 +247,49 @@ func TestRuntimeInputCoordinatorDurableImageAdmission(t *testing.T) {
 	}
 	item := runtimePromptTestItem("image", RuntimePriorityNext, false)
 	item.Scope.SessionID = "image-session"
-	item.UserPrompt.Images = []UserImage{{Name: "a.png", Path: "/tmp/a.png", MIMEType: "image/png", Base64Data: "cG5n"}}
+	item.UserPrompt.Images = []UserImage{{
+		Name: "a.png", Path: "/tmp/a.png",
+		MIMEType: "image/png", Base64Data: testUserImagePNGBase64,
+	}}
 	if _, err := coordinator.Enqueue(item); err != nil {
+		t.Fatal(err)
+	}
+	if got := item.UserPrompt.Images[0]; got.Name != "a.png" ||
+		got.Path != "/tmp/a.png" {
+		t.Fatalf("enqueue mutated caller image provenance: %#v", got)
+	}
+	persisted, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(persisted, []byte("/tmp/a.png")) ||
+		bytes.Contains(persisted, []byte("a.png")) {
+		t.Fatalf("durable ledger retained image provenance: %s", persisted)
+	}
+	var legacy runtimeInputEnvelope
+	if err := json.Unmarshal(persisted, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	legacy.Items[0].UserPrompt.Images[0].Name = "legacy.png"
+	legacy.Items[0].UserPrompt.Images[0].Path = "/legacy/screen.png"
+	persisted, err = json.MarshalIndent(legacy, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, persisted, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := NewRuntimeInputCoordinator(config, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	persisted, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(persisted, []byte("legacy.png")) ||
+		bytes.Contains(persisted, []byte("/legacy/screen.png")) {
+		t.Fatalf("recovery retained legacy image provenance: %s", persisted)
 	}
 	claimed, err := reopened.ClaimSafePoint(RuntimeInputScope{SessionID: "image-session"}, true, true)
 	if err != nil || len(claimed) != 1 {
@@ -263,8 +299,11 @@ func TestRuntimeInputCoordinatorDurableImageAdmission(t *testing.T) {
 	if len(projected.UserInputMultiContent) != 2 ||
 		projected.UserInputMultiContent[1].Image == nil ||
 		projected.UserInputMultiContent[1].Image.Base64Data == nil ||
-		*projected.UserInputMultiContent[1].Image.Base64Data != "cG5n" {
+		*projected.UserInputMultiContent[1].Image.Base64Data != testUserImagePNGBase64 {
 		t.Fatalf("projected=%#v", projected)
+	}
+	if got := claimed[0].UserPrompt.Images[0]; got.Name != "" || got.Path != "" {
+		t.Fatalf("durable image retained provenance: %#v", got)
 	}
 	for _, tc := range []struct {
 		image UserImage
@@ -299,7 +338,12 @@ func TestRuntimeInputCoordinatorDurableImageAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data = []byte(strings.Replace(string(data), "cG5n", "", 1))
+	data = []byte(strings.Replace(
+		string(data),
+		testUserImagePNGBase64,
+		"",
+		1,
+	))
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +381,7 @@ func TestRuntimeInputCoordinatorRejectsInvalidImagesForDeliveredIDs(t *testing.T
 	item := runtimePromptTestItem("delivered-image", RuntimePriorityNext, false)
 	item.Scope.SessionID = "delivered-image-session"
 	item.UserPrompt.Images = []UserImage{{
-		MIMEType: "image/png", Base64Data: "cG5n",
+		MIMEType: "image/png", Base64Data: testUserImagePNGBase64,
 	}}
 	if _, err := coordinator.Enqueue(item); err != nil {
 		t.Fatal(err)

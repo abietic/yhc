@@ -638,7 +638,9 @@ func (e *QueryEngine) ResolveAgentMemorySnapshot(agentType string, resolution Ag
 }
 
 // UserImage is an immutable image snapshot submitted with a user prompt.
-// Base64Data contains raw base64 without a data-URL prefix.
+// Base64Data contains raw base64 without a data-URL prefix. Name and Path are
+// untrusted entrypoint provenance and never enter model-visible or durable
+// prompt metadata.
 type UserImage struct {
 	Name       string
 	Path       string
@@ -653,6 +655,7 @@ func (e *QueryEngine) SubmitMessageWithImages(
 	prompt string,
 	images []UserImage,
 ) (<-chan QueryEvent, Terminal) {
+	images = append([]UserImage(nil), images...)
 	if err := validateUserImages(images); err != nil {
 		terminal := Terminal{Reason: TerminalImageError, Err: err}
 		events := make(chan QueryEvent, 1)
