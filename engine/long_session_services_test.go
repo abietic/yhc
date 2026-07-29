@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
@@ -128,5 +130,89 @@ func TestResumeRebindsLongSessionServicesToSelectedStorage(t *testing.T) {
 	initialMemory := filepath.Join(initialDir, "initial-session", "session-memory-initial-session.md")
 	if _, err := os.Stat(initialMemory); !os.IsNotExist(err) {
 		t.Fatalf("resumed services wrote stale initial storage: %v", err)
+	}
+}
+
+func TestP242bQueuedLongSessionCallRechecksProviderBoundaryAtDispatch(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	chatModel := &longSessionServicesModel{}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enteredOnce sync.Once
+	var goalActive atomic.Bool
+	background := newEngineBackgroundServices(
+		chatModel,
+		root,
+		"queued-before-goal",
+		compact.NewMemoryStore(filepath.Join(root, "memory"), 10),
+		func(
+			ctx context.Context,
+			chatModel model.BaseChatModel,
+			messages []*schema.Message,
+			opts ...model.Option,
+		) (*schema.Message, error) {
+			enteredOnce.Do(func() { close(entered) })
+			<-release
+			if goalActive.Load() {
+				return nil, errGoalUsageCapabilityUnavailable
+			}
+			return chatModel.Generate(ctx, messages, opts...)
+		},
+	)
+	background.Start()
+	for range 5 {
+		background.RecordToolCall([]string{"queued before Goal activation"})
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("queued long-session call did not reach provider boundary")
+	}
+	goalActive.Store(true)
+	close(release)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := background.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := chatModel.generateCalls.Load(); got != 0 {
+		t.Fatalf("queued long-session provider calls = %d, want zero", got)
+	}
+}
+
+func TestP242bLongSessionProviderEntryRejectsUnfinishedGoal(t *testing.T) {
+	root := t.TempDir()
+	chatModel := &longSessionServicesModel{}
+	query := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "long-session-goal-boundary",
+		ThreadID:      "long-session-goal-boundary",
+		CWD:           root,
+		TranscriptDir: filepath.Join(root, "transcripts"),
+		ChatModel:     chatModel,
+	})
+	t.Cleanup(query.Close)
+	budget := uint64(100)
+	if _, err := query.goalService.create(goalCreateRequest{
+		Objective:   "block unrelated background provider calls",
+		TokenBudget: &budget,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := query.callBackgroundProvider(
+		context.Background(),
+		chatModel,
+		[]*schema.Message{{Role: schema.User, Content: "must not dispatch"}},
+	)
+	if err == nil ||
+		!strings.Contains(err.Error(), "unfinished Goal") ||
+		chatModel.generateCalls.Load() != 0 {
+		t.Fatalf(
+			"Goal background provider error=%v calls=%d",
+			err,
+			chatModel.generateCalls.Load(),
+		)
 	}
 }

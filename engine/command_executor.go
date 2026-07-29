@@ -195,12 +195,20 @@ func (e *QueryEngine) applyCommandAction(
 			result.Output = "Nothing to compact."
 			return nil, "", nil
 		}
+		providerUsage, usageErr := e.providerUsageForPotentialGoalCall()
+		if usageErr != nil {
+			return nil, "", fmt.Errorf(
+				"compact conversation provider accounting: %w",
+				usageErr,
+			)
+		}
 		preTokens := compact.EstimateTokenCount(messages)
 		compactedResult, err := compact.BuildLLMAutoCompact(ctx, messages, preTokens, compact.LLMCompactOptions{
 			ChatModel:                 e.config.ChatModel,
 			ModelName:                 e.config.Model,
 			CustomInstructions:        customInstructions,
 			SuppressFollowUpQuestions: true,
+			ProviderUsage:             providerUsage,
 		})
 		if err != nil {
 			return nil, "", fmt.Errorf("compact conversation: %w", err)

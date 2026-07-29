@@ -64,7 +64,8 @@ type QueryDeps struct {
 		tools []*schema.ToolInfo,
 		opts execution.CallModelOptions,
 	) (*execution.CallModelResult, error)
-	Transcript *transcript.Recorder
+	Transcript    *transcript.Recorder
+	ProviderUsage execution.ProviderUsageAdmitter
 }
 
 // ToolExecutor executes a tool by name with the given JSON input and returns the result.

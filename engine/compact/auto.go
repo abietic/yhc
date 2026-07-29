@@ -11,6 +11,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/execution"
 	modelcap "github.com/abietic/yhc/engine/model"
 )
 
@@ -244,6 +245,8 @@ type AutoCompactParams struct {
 	// When true and enough messages exist, AutoCompact will compact only the
 	// older half of the conversation, preserving recent messages verbatim.
 	PreferPartial bool
+	// ProviderUsage attributes compaction requests to an active root Goal.
+	ProviderUsage execution.ProviderUsageAdmitter
 }
 
 // AutoCompact runs proactive compaction when the conversation approaches
@@ -298,6 +301,7 @@ func AutoCompact(
 			SuppressFollowUpQuestions: params.SuppressFollowUpQuestions,
 			TranscriptPath:            params.TranscriptPath,
 			IsAutoCompact:             true,
+			ProviderUsage:             params.ProviderUsage,
 		}
 
 		// Try partial compact first when preferred and feasible.

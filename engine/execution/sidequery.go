@@ -25,14 +25,16 @@ type SideQueryRetryConfig struct {
 // SideQueryOptions holds the narrow set of direct-model options needed by
 // helper/classifier-style calls outside the main query loop.
 type SideQueryOptions struct {
-	SystemPrompt    string
-	Messages        []*schema.Message
-	Tools           []*schema.ToolInfo
-	Model           string
-	ToolChoice      string
-	ForcedToolName  string
-	MaxOutputTokens *int
-	QuerySource     string
+	SystemPrompt        string
+	Messages            []*schema.Message
+	Tools               []*schema.ToolInfo
+	Model               string
+	ToolChoice          string
+	ForcedToolName      string
+	MaxOutputTokens     *int
+	QuerySource         string
+	ProviderUsage       ProviderUsageAdmitter
+	UsageLogicalRoundID string
 }
 
 // SideQuery performs a lightweight direct model call that still reuses the
@@ -52,13 +54,15 @@ func SideQuery(ctx context.Context, chatModel model.BaseChatModel, opts SideQuer
 	}
 
 	callResult, err := CallModel(ctx, chatModel, opts.Messages, systemPrompt, opts.Tools, CallModelOptions{
-		SystemPrompt:    systemPrompt,
-		Signal:          ctx,
-		Model:           opts.Model,
-		ToolChoice:      opts.ToolChoice,
-		ForcedToolName:  opts.ForcedToolName,
-		MaxOutputTokens: opts.MaxOutputTokens,
-		QuerySource:     opts.QuerySource,
+		SystemPrompt:        systemPrompt,
+		Signal:              ctx,
+		Model:               opts.Model,
+		ToolChoice:          opts.ToolChoice,
+		ForcedToolName:      opts.ForcedToolName,
+		MaxOutputTokens:     opts.MaxOutputTokens,
+		QuerySource:         opts.QuerySource,
+		ProviderUsage:       opts.ProviderUsage,
+		UsageLogicalRoundID: opts.UsageLogicalRoundID,
 	})
 	if err != nil {
 		return nil, err
@@ -66,6 +70,12 @@ func SideQuery(ctx context.Context, chatModel model.BaseChatModel, opts SideQuer
 
 	streamResult, err := ProcessStream(ctx, callResult.StreamReader, nil, func(QueryEvent) {})
 	if err != nil {
+		return nil, MarkProviderUsageAmbiguous(callResult.ProviderUsageCall, err)
+	}
+	if err := CompleteProviderUsage(
+		callResult.ProviderUsageCall,
+		streamResult.AssistantMessages,
+	); err != nil {
 		return nil, err
 	}
 	if streamResult.Withheld != nil {
@@ -104,6 +114,9 @@ func SideQueryWithRetry(ctx context.Context, chatModel model.BaseChatModel, opts
 		result, err := SideQuery(ctx, chatModel, opts)
 		if err == nil {
 			return result, nil
+		}
+		if IsProviderUsageTerminalError(err) {
+			return nil, err
 		}
 
 		// Context cancelled — abort immediately

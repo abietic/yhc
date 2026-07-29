@@ -226,8 +226,9 @@ func runCanonicalRoundPreparation(
 			snipTokensFreed,
 			modelName,
 			&compact.AutoCompactParams{
-				Ctx:       ctx,
-				ChatModel: input.params.SummaryModel,
+				Ctx:           ctx,
+				ChatModel:     input.params.SummaryModel,
+				ProviderUsage: input.deps.ProviderUsage,
 			},
 		)
 		*input.compactTracking = updatedTracking

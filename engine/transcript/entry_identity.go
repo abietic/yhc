@@ -91,6 +91,7 @@ type DurableEntry struct {
 	MetaValue    string
 	FileStates   map[string]FileState
 	Usage        *UsageSummary
+	GoalUsage    *GoalUsageRecord
 }
 
 type trackedMessageIdentity struct {
@@ -177,6 +178,7 @@ func transcriptEntryPayloadDigest(entry recordEntry) (string, error) {
 		MetaValue    string               `json:"meta_value,omitempty"`
 		FileStates   map[string]FileState `json:"file_states,omitempty"`
 		Usage        *UsageSummary        `json:"usage,omitempty"`
+		GoalUsage    *GoalUsageRecord     `json:"goal_usage,omitempty"`
 	}{
 		Message:      entry.Message,
 		Messages:     entry.Messages,
@@ -185,6 +187,7 @@ func transcriptEntryPayloadDigest(entry recordEntry) (string, error) {
 		MetaValue:    entry.MetaValue,
 		FileStates:   entry.FileStates,
 		Usage:        entry.Usage,
+		GoalUsage:    entry.GoalUsage,
 	})
 	if err != nil {
 		return "", fmt.Errorf("encode transcript entry payload: %w", err)
@@ -218,6 +221,11 @@ func durableEntryFromRecord(
 		copied := *entry.Usage
 		usage = &copied
 	}
+	var goalUsage *GoalUsageRecord
+	if entry.GoalUsage != nil {
+		copied := *entry.GoalUsage
+		goalUsage = &copied
+	}
 	return DurableEntry{
 		Ordinal:      ordinal,
 		Identity:     identity,
@@ -230,6 +238,7 @@ func durableEntryFromRecord(
 		MetaValue:    entry.MetaValue,
 		FileStates:   cloneFileStates(entry.FileStates),
 		Usage:        usage,
+		GoalUsage:    goalUsage,
 	}
 }
 

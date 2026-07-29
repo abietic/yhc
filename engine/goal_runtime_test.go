@@ -220,7 +220,14 @@ func TestP242aProjectGraphPermissionResumeKeepsGoalIdentityInProduction(t *testi
 				}},
 				ResponseMeta: &schema.ResponseMeta{
 					FinishReason: "tool_calls",
+					Usage:        &schema.TokenUsage{},
 				},
+			}},
+		}, {
+			chunks: []*schema.Message{{
+				Role:         schema.Assistant,
+				Content:      "done",
+				ResponseMeta: &schema.ResponseMeta{Usage: &schema.TokenUsage{}},
 			}},
 		}},
 	}
@@ -308,8 +315,21 @@ func TestP242aProjectGraphPermissionResumeKeepsGoalIdentityInProduction(t *testi
 	state := eng.goalService.snapshot()
 	if state.LastGoalTurnID != goalTurnID ||
 		state.LastTerminalSequence != resumed[len(resumed)-1].Sequence ||
+		state.UsageLedgerRevision != 2 ||
+		state.TokensUsed != 0 ||
+		state.PendingUsageAdmission != nil ||
 		eng.currentGoalExecutionIdentity() != nil {
 		t.Fatalf("completed Goal Graph state = %#v", state)
+	}
+	loaded, err := eng.transcript.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.GoalUsageRecords) != 2 {
+		t.Fatalf(
+			"Goal Graph provider usage records = %#v",
+			loaded.GoalUsageRecords,
+		)
 	}
 }
 

@@ -20,8 +20,9 @@ const (
 
 // CallModelResult wraps the result of a model call.
 type CallModelResult struct {
-	StreamReader *schema.StreamReader[*schema.Message]
-	Model        string
+	StreamReader      *schema.StreamReader[*schema.Message]
+	Model             string
+	ProviderUsageCall ProviderUsageCall
 }
 
 // TaskBudget carries API task_budget values through the model-call seam.
@@ -44,25 +45,28 @@ type ThinkingConfig struct {
 
 // CallModelOptions holds parameters for the model call.
 type CallModelOptions struct {
-	SystemPrompt     *schema.Message
-	UserContext      map[string]string
-	ThinkingConfig   *ThinkingConfig
-	Tools            []*schema.ToolInfo
-	Signal           context.Context
-	Model            string
-	FastMode         bool
-	ToolChoice       string
-	ForcedToolName   string
-	IsNonInteractive bool
-	FallbackModel    string
-	QuerySource      string
-	QueryTracking    *QueryTracking
-	AgentID          string
-	SessionID        string
-	SkipCacheWrite   bool
-	MaxOutputTokens  *int
-	TaskBudget       *TaskBudget
-	EffortValue      string
+	SystemPrompt        *schema.Message
+	UserContext         map[string]string
+	ThinkingConfig      *ThinkingConfig
+	Tools               []*schema.ToolInfo
+	Signal              context.Context
+	Model               string
+	FastMode            bool
+	ToolChoice          string
+	ForcedToolName      string
+	IsNonInteractive    bool
+	FallbackModel       string
+	QuerySource         string
+	QueryTracking       *QueryTracking
+	AgentID             string
+	SessionID           string
+	SkipCacheWrite      bool
+	MaxOutputTokens     *int
+	TaskBudget          *TaskBudget
+	EffortValue         string
+	ProviderUsage       ProviderUsageAdmitter
+	UsageLogicalRoundID string
+	ProviderCallID      string
 }
 
 // CallModel wraps eino BaseChatModel.Stream() for the query loop.
@@ -95,6 +99,35 @@ func CallModel(
 		}
 	}
 
+	var providerUsageCall ProviderUsageCall
+	if opts.ProviderUsage != nil {
+		if strings.TrimSpace(opts.UsageLogicalRoundID) == "" {
+			return nil, fmt.Errorf("goal provider usage requires a logical round identity")
+		}
+		var err error
+		providerUsageCall, err = opts.ProviderUsage.AdmitProviderUsage(
+			ctx,
+			ProviderUsageDescriptor{
+				LogicalRoundID: opts.UsageLogicalRoundID,
+				Model:          opts.Model,
+				QuerySource:    opts.QuerySource,
+			},
+		)
+		if err != nil {
+			return nil, err
+		}
+		if providerUsageCall == nil ||
+			strings.TrimSpace(providerUsageCall.ProviderCallID()) == "" {
+			return nil, fmt.Errorf(
+				"goal provider usage admission returned no call identity",
+			)
+		}
+		opts.ProviderCallID = providerUsageCall.ProviderCallID()
+		if err := ctx.Err(); err != nil {
+			return nil, ReleaseProviderUsageBeforeDispatch(providerUsageCall, err)
+		}
+	}
+
 	streamOpts := make([]model.Option, 0, 6)
 	if name := strings.TrimSpace(opts.Model); name != "" {
 		streamOpts = append(streamOpts, model.WithModel(name))
@@ -115,12 +148,14 @@ func CallModel(
 	// Stream from the model
 	sr, err := chatModel.Stream(ctx, fullMessages, streamOpts...)
 	if err != nil {
-		return nil, fmt.Errorf("model stream: %w", err)
+		streamErr := fmt.Errorf("model stream: %w", err)
+		return nil, MarkProviderUsageAmbiguous(providerUsageCall, streamErr)
 	}
 
 	return &CallModelResult{
-		StreamReader: sr,
-		Model:        opts.Model,
+		StreamReader:      sr,
+		Model:             opts.Model,
+		ProviderUsageCall: providerUsageCall,
 	}, nil
 }
 
@@ -136,7 +171,10 @@ func buildClaudeCustomHeaders(opts CallModelOptions) map[string]string {
 	}
 
 	// Per-request correlation ID — mirrors x-client-request-id in the reference.
-	headers["x-client-request-id"] = uuid.New().String()
+	headers["x-client-request-id"] = firstNonEmptyProviderCallID(
+		opts.ProviderCallID,
+		uuid.New().String(),
+	)
 
 	// Beta feature header for task budgets.
 	if opts.TaskBudget != nil {
@@ -144,6 +182,13 @@ func buildClaudeCustomHeaders(opts CallModelOptions) map[string]string {
 	}
 
 	return headers
+}
+
+func firstNonEmptyProviderCallID(primary, fallback string) string {
+	if value := strings.TrimSpace(primary); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func buildClaudeExtraFields(opts CallModelOptions) map[string]any {

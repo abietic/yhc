@@ -285,6 +285,7 @@ func ReactiveCompact(ctx context.Context, messages []*schema.Message, req *React
 			SuppressFollowUpQuestions: opts.SuppressFollowUpQuestions,
 			TranscriptPath:            opts.TranscriptPath,
 			IsAutoCompact:             false,
+			ProviderUsage:             opts.ProviderUsage,
 		}
 
 		llmResult, err := RunLLMCompact(ctx, toCompact, llmOpts)

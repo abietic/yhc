@@ -474,9 +474,32 @@ type PersistedPlanState struct {
 }
 
 const (
-	PersistedGoalStateVersion   uint16 = 1
-	PersistedGoalBindingVersion uint16 = 1
+	PersistedGoalStateLegacyVersion    uint16 = 1
+	PersistedGoalStateVersion          uint16 = 2
+	PersistedGoalBindingVersion        uint16 = 1
+	PersistedGoalUsageAdmissionVersion uint16 = 1
 )
+
+// PersistedGoalUsageAdmission is the positive-version durable gate written
+// before one Goal-bound provider entry. It contains identity only; final usage
+// is committed separately in the root transcript ledger.
+type PersistedGoalUsageAdmission struct {
+	Version                  uint16    `json:"version"`
+	LedgerRevision           uint64    `json:"ledger_revision"`
+	GoalID                   string    `json:"goal_id"`
+	ObjectiveRevision        uint64    `json:"objective_revision"`
+	RootSessionID            string    `json:"root_session_id"`
+	RootThreadID             string    `json:"root_thread_id"`
+	RootAgentID              string    `json:"root_agent_id,omitempty"`
+	ExecutingSessionID       string    `json:"executing_session_id"`
+	ExecutingThreadID        string    `json:"executing_thread_id"`
+	ExecutingAgentID         string    `json:"executing_agent_id,omitempty"`
+	ExecutingAgentGeneration int64     `json:"executing_agent_generation,omitempty"`
+	GoalTurnID               string    `json:"goal_turn_id"`
+	LogicalRoundID           string    `json:"logical_round_id"`
+	ProviderCallID           string    `json:"provider_call_id"`
+	AdmittedAt               time.Time `json:"admitted_at"`
+}
 
 // PersistedGoalBinding attributes one child Session generation to the exact
 // root Goal turn that created it. It is inert identity only and carries no
@@ -496,27 +519,28 @@ type PersistedGoalBinding struct {
 // handles, tool registries, permission authority, and execution grants are
 // never persisted here.
 type PersistedGoalState struct {
-	Version                          uint16    `json:"version"`
-	GoalID                           string    `json:"goal_id"`
-	Objective                        string    `json:"objective"`
-	ObjectiveRevision                uint64    `json:"objective_revision"`
-	Status                           string    `json:"status"`
-	StatusReasonCode                 string    `json:"status_reason_code,omitempty"`
-	StatusReason                     string    `json:"status_reason,omitempty"`
-	Revision                         uint64    `json:"revision"`
-	TokenBudget                      *uint64   `json:"token_budget,omitempty"`
-	TokensUsed                       uint64    `json:"tokens_used,omitempty"`
-	UsageLedgerRevision              uint64    `json:"usage_ledger_revision,omitempty"`
-	RootActiveTimeMillis             int64     `json:"root_active_time_millis,omitempty"`
-	ContinuationOrdinal              uint64    `json:"continuation_ordinal,omitempty"`
-	LastGoalTurnID                   string    `json:"last_goal_turn_id,omitempty"`
-	LastTerminalSequence             uint64    `json:"last_terminal_sequence,omitempty"`
-	PendingCompleteTurnID            string    `json:"pending_complete_turn_id,omitempty"`
-	PendingCompleteObjectiveRevision uint64    `json:"pending_complete_objective_revision,omitempty"`
-	BlockerKey                       string    `json:"blocker_key,omitempty"`
-	BlockerTurnIDs                   []string  `json:"blocker_turn_ids,omitempty"`
-	CreatedAt                        time.Time `json:"created_at"`
-	UpdatedAt                        time.Time `json:"updated_at"`
+	Version                          uint16                       `json:"version"`
+	GoalID                           string                       `json:"goal_id"`
+	Objective                        string                       `json:"objective"`
+	ObjectiveRevision                uint64                       `json:"objective_revision"`
+	Status                           string                       `json:"status"`
+	StatusReasonCode                 string                       `json:"status_reason_code,omitempty"`
+	StatusReason                     string                       `json:"status_reason,omitempty"`
+	Revision                         uint64                       `json:"revision"`
+	TokenBudget                      *uint64                      `json:"token_budget,omitempty"`
+	TokensUsed                       uint64                       `json:"tokens_used,omitempty"`
+	UsageLedgerRevision              uint64                       `json:"usage_ledger_revision,omitempty"`
+	RootActiveTimeMillis             int64                        `json:"root_active_time_millis,omitempty"`
+	ContinuationOrdinal              uint64                       `json:"continuation_ordinal,omitempty"`
+	LastGoalTurnID                   string                       `json:"last_goal_turn_id,omitempty"`
+	LastTerminalSequence             uint64                       `json:"last_terminal_sequence,omitempty"`
+	PendingCompleteTurnID            string                       `json:"pending_complete_turn_id,omitempty"`
+	PendingCompleteObjectiveRevision uint64                       `json:"pending_complete_objective_revision,omitempty"`
+	PendingUsageAdmission            *PersistedGoalUsageAdmission `json:"pending_usage_admission,omitempty"`
+	BlockerKey                       string                       `json:"blocker_key,omitempty"`
+	BlockerTurnIDs                   []string                     `json:"blocker_turn_ids,omitempty"`
+	CreatedAt                        time.Time                    `json:"created_at"`
+	UpdatedAt                        time.Time                    `json:"updated_at"`
 	invalidEncoding                  bool
 	rawEncoding                      json.RawMessage
 }

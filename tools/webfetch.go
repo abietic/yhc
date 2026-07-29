@@ -13,6 +13,8 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/execution"
 )
 
 const (
@@ -66,11 +68,16 @@ func WebFetchTool() ToolImpl {
 		IsConcurrencySafe: func(input map[string]any) bool {
 			return true
 		},
-		Execute: executeWebFetch,
+		Execute:    executeWebFetch,
+		ExecuteCtx: executeWebFetchCtx,
 	}
 }
 
 func executeWebFetch(input string) (string, error) {
+	return executeWebFetchCtx(context.Background(), input)
+}
+
+func executeWebFetchCtx(ctx context.Context, input string) (string, error) {
 	var params struct {
 		URI     string `json:"url"`
 		Prompt  string `json:"prompt"`
@@ -122,8 +129,9 @@ func executeWebFetch(input string) (string, error) {
 		return text, nil
 	}
 
+	sideModel := WebFetchModelFromCtx(ctx)
 	// If no side model configured, fall back to returning content with prompt context.
-	if WebFetchSideModel == nil {
+	if sideModel == nil {
 		var result strings.Builder
 		result.WriteString("Content fetched from: ")
 		result.WriteString(finalURL)
@@ -137,8 +145,17 @@ func executeWebFetch(input string) (string, error) {
 	}
 
 	// Call the side model with the fetched content and user prompt.
-	aiResult, err := webFetchAIProcess(params.Prompt, text, finalURL)
+	aiResult, err := webFetchAIProcess(
+		ctx,
+		sideModel,
+		params.Prompt,
+		text,
+		finalURL,
+	)
 	if err != nil {
+		if execution.IsProviderUsageTerminalError(err) {
+			return "", err
+		}
 		// On model failure, fall back to raw content with prompt.
 		var result strings.Builder
 		result.WriteString("Content fetched from: ")
@@ -315,8 +332,14 @@ var (
 )
 
 // webFetchAIProcess calls the side model to analyze/summarize fetched content.
-func webFetchAIProcess(prompt, content, sourceURL string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+func webFetchAIProcess(
+	ctx context.Context,
+	sideModel model.BaseChatModel,
+	prompt string,
+	content string,
+	sourceURL string,
+) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
 	// Trim content for the model context window (keep ~50KB for the model).
@@ -326,22 +349,36 @@ func webFetchAIProcess(prompt, content, sourceURL string) (string, error) {
 		modelContent = modelContent[:maxContentForModel] + "\n\n[...content truncated for processing...]"
 	}
 
-	systemMsg := &schema.Message{
-		Role: schema.System,
-		Content: "You are a content analysis assistant. The user will provide web page content and a question/prompt. " +
-			"Analyze the content and provide a focused, concise answer to the user's prompt. " +
-			"Only include information that is directly relevant to what was asked.",
-	}
-
 	userMsg := &schema.Message{
 		Role: schema.User,
 		Content: fmt.Sprintf("Source URL: %s\n\nUser's prompt: %s\n\n--- Web Page Content ---\n\n%s",
 			sourceURL, prompt, modelContent),
 	}
 
-	messages := []*schema.Message{systemMsg, userMsg}
-
-	resp, err := WebFetchSideModel.Generate(ctx, messages)
+	providerUsage, required := execution.ProviderUsageScopeFromContext(ctx)
+	if required && providerUsage == nil {
+		return "", fmt.Errorf(
+			"goal provider usage capability is required for WebFetch AI processing",
+		)
+	}
+	var logicalRoundID string
+	if providerUsage != nil {
+		logicalRoundID = providerUsage.NewLogicalRoundID()
+	}
+	resp, err := execution.SideQueryWithRetry(
+		ctx,
+		sideModel,
+		execution.SideQueryOptions{
+			SystemPrompt: "You are a content analysis assistant. The user will provide web page content and a question/prompt. " +
+				"Analyze the content and provide a focused, concise answer to the user's prompt. " +
+				"Only include information that is directly relevant to what was asked.",
+			Messages:            []*schema.Message{userMsg},
+			QuerySource:         "webfetch_ai_processing",
+			ProviderUsage:       providerUsage,
+			UsageLogicalRoundID: logicalRoundID,
+		},
+		nil,
+	)
 	if err != nil {
 		return "", fmt.Errorf("model call failed: %w", err)
 	}

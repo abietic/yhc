@@ -108,6 +108,10 @@ func runCanonicalModelRound(
 		SkipCacheWrite:   input.params.SkipCacheWrite,
 		MaxOutputTokens:  input.maxOutputTokensOverride,
 		EffortValue:      effortValue,
+		ProviderUsage:    input.deps.ProviderUsage,
+	}
+	if input.deps.ProviderUsage != nil {
+		callOpts.UsageLogicalRoundID = input.deps.ProviderUsage.NewLogicalRoundID()
 	}
 	initialModel := currentModel
 	if input.params.TaskBudget != nil {
@@ -247,6 +251,12 @@ func runCanonicalModelRound(
 			},
 		)
 		streamingExecutor.Discard()
+		if streamErr != nil {
+			streamErr = execution.MarkProviderUsageAmbiguous(
+				callResult.ProviderUsageCall,
+				streamErr,
+			)
+		}
 		if fallbackErr, retryModel, ok := resolveFallbackRetry(
 			streamErr,
 			currentModel,
@@ -280,6 +290,27 @@ func runCanonicalModelRound(
 				},
 			})
 			terminal := Terminal{Reason: TerminalModelError, Err: streamErr}
+			result.terminal = &terminal
+			return result
+		}
+		if usageErr := execution.CompleteProviderUsage(
+			callResult.ProviderUsageCall,
+			streamResult.AssistantMessages,
+		); usageErr != nil {
+			input.yield(QueryEvent{
+				Type: EventAttachment,
+				AttachmentMessage: &schema.Message{
+					Role:    schema.User,
+					Content: "Provider usage error: " + usageErr.Error(),
+					Extra: map[string]any{
+						"is_meta":         true,
+						"attachment_kind": "provider_usage_error",
+						"level":           "error",
+						"api_error":       true,
+					},
+				},
+			})
+			terminal := Terminal{Reason: TerminalModelError, Err: usageErr}
 			result.terminal = &terminal
 			return result
 		}

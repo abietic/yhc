@@ -14,22 +14,46 @@ import (
 type GoalLifecyclePhase string
 
 const (
-	GoalLifecycleCreated             GoalLifecyclePhase = "created"
-	GoalLifecycleObjectiveEdited     GoalLifecyclePhase = "objective_edited"
-	GoalLifecyclePaused              GoalLifecyclePhase = "paused"
-	GoalLifecycleResumed             GoalLifecyclePhase = "resumed"
-	GoalLifecycleBudgetUpdated       GoalLifecyclePhase = "budget_updated"
-	GoalLifecycleCleared             GoalLifecyclePhase = "cleared"
-	GoalLifecycleTurnStarted         GoalLifecyclePhase = "turn_started"
-	GoalLifecyclePermissionWaiting   GoalLifecyclePhase = "permission_waiting"
-	GoalLifecyclePermissionResumed   GoalLifecyclePhase = "permission_resumed"
-	GoalLifecycleChildWaiting        GoalLifecyclePhase = "child_waiting"
-	GoalLifecycleChildResumed        GoalLifecyclePhase = "child_resumed"
-	GoalLifecycleCompletionRequested GoalLifecyclePhase = "completion_requested"
-	GoalLifecycleBlockerReported     GoalLifecyclePhase = "blocker_reported"
-	GoalLifecycleBlocked             GoalLifecyclePhase = "blocked"
-	GoalLifecycleTurnFinished        GoalLifecyclePhase = "turn_finished"
+	GoalLifecycleCreated                GoalLifecyclePhase = "created"
+	GoalLifecycleObjectiveEdited        GoalLifecyclePhase = "objective_edited"
+	GoalLifecyclePaused                 GoalLifecyclePhase = "paused"
+	GoalLifecycleResumed                GoalLifecyclePhase = "resumed"
+	GoalLifecycleBudgetUpdated          GoalLifecyclePhase = "budget_updated"
+	GoalLifecycleCleared                GoalLifecyclePhase = "cleared"
+	GoalLifecycleTurnStarted            GoalLifecyclePhase = "turn_started"
+	GoalLifecyclePermissionWaiting      GoalLifecyclePhase = "permission_waiting"
+	GoalLifecyclePermissionResumed      GoalLifecyclePhase = "permission_resumed"
+	GoalLifecycleChildWaiting           GoalLifecyclePhase = "child_waiting"
+	GoalLifecycleChildResumed           GoalLifecyclePhase = "child_resumed"
+	GoalLifecycleCompletionRequested    GoalLifecyclePhase = "completion_requested"
+	GoalLifecycleBlockerReported        GoalLifecyclePhase = "blocker_reported"
+	GoalLifecycleBlocked                GoalLifecyclePhase = "blocked"
+	GoalLifecycleTurnFinished           GoalLifecyclePhase = "turn_finished"
+	GoalLifecycleUsageRecorded          GoalLifecyclePhase = "usage_recorded"
+	GoalLifecycleUsageLimited           GoalLifecyclePhase = "usage_limited"
+	GoalLifecycleBudgetLimited          GoalLifecyclePhase = "budget_limited"
+	GoalLifecycleUsageAdmissionReleased GoalLifecyclePhase = "usage_admission_released"
 )
+
+// GoalUsageAdmissionSnapshot is a detached durable identity projection. It
+// carries no provider handle or mutation authority.
+type GoalUsageAdmissionSnapshot struct {
+	Version                  uint16
+	LedgerRevision           uint64
+	GoalID                   string
+	ObjectiveRevision        uint64
+	RootSessionID            string
+	RootThreadID             string
+	RootAgentID              string
+	ExecutingSessionID       string
+	ExecutingThreadID        string
+	ExecutingAgentID         string
+	ExecutingAgentGeneration int64
+	GoalTurnID               string
+	LogicalRoundID           string
+	ProviderCallID           string
+	AdmittedAt               time.Time
+}
 
 // GoalSnapshot is a detached, presentation-free inspection result. It exposes
 // durable facts only and grants no continuation, tool, provider, or mutation
@@ -45,6 +69,8 @@ type GoalSnapshot struct {
 	TokenBudget                      *uint64
 	TokensUsed                       uint64
 	UsageLedgerRevision              uint64
+	UsageCoverage                    string
+	PendingUsageAdmission            *GoalUsageAdmissionSnapshot
 	RootActiveTimeMillis             int64
 	ContinuationOrdinal              uint64
 	LastGoalTurnID                   string
@@ -127,6 +153,8 @@ func goalSnapshotFromState(state *goalState) GoalSnapshot {
 		TokenBudget:                      cloneUint64(state.TokenBudget),
 		TokensUsed:                       state.TokensUsed,
 		UsageLedgerRevision:              state.UsageLedgerRevision,
+		UsageCoverage:                    goalUsageCoverage(state),
+		PendingUsageAdmission:            goalUsageAdmissionSnapshot(state.PendingUsageAdmission),
 		RootActiveTimeMillis:             state.RootActiveTimeMillis,
 		ContinuationOrdinal:              state.ContinuationOrdinal,
 		LastGoalTurnID:                   state.LastGoalTurnID,
@@ -145,6 +173,10 @@ func cloneGoalSnapshot(snapshot GoalSnapshot) GoalSnapshot {
 	cloned := snapshot
 	cloned.TokenBudget = cloneUint64(snapshot.TokenBudget)
 	cloned.BlockerTurnIDs = append([]string(nil), snapshot.BlockerTurnIDs...)
+	if snapshot.PendingUsageAdmission != nil {
+		pending := *snapshot.PendingUsageAdmission
+		cloned.PendingUsageAdmission = &pending
+	}
 	return cloned
 }
 
@@ -302,6 +334,9 @@ func (s *goalService) beginTurn(
 	current := e.goalState
 	if current == nil || current.unavailable || current.Status != goalStatusActive {
 		return QueryEvent{}, nil, nil
+	}
+	if current.PendingUsageAdmission != nil {
+		return QueryEvent{}, nil, errGoalUsageAdmissionPending
 	}
 	if err := e.validateGoalScopeLocked(); err != nil {
 		return QueryEvent{}, nil, err
@@ -774,6 +809,7 @@ func goalStateFromLifecycleEvent(event *GoalLifecycleEvent) *goalState {
 		TokenBudget:                      cloneUint64(snapshot.TokenBudget),
 		TokensUsed:                       snapshot.TokensUsed,
 		UsageLedgerRevision:              snapshot.UsageLedgerRevision,
+		PendingUsageAdmission:            goalUsageAdmissionFromSnapshot(snapshot.PendingUsageAdmission),
 		RootActiveTimeMillis:             snapshot.RootActiveTimeMillis,
 		ContinuationOrdinal:              snapshot.ContinuationOrdinal,
 		LastGoalTurnID:                   snapshot.LastGoalTurnID,

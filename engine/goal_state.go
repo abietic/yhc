@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/transcript"
 )
 
 type goalStatus string
@@ -27,18 +30,23 @@ const (
 	goalReasonColdContinuationUnavailable = "cold-continuation-unavailable"
 	goalReasonUnsupportedVersion          = "unsupported-version"
 	goalReasonCorruptState                = "corrupt-state"
+	goalReasonUsageCoverageIncomplete     = "usage-coverage-incomplete"
+	goalReasonBudgetExhausted             = "budget-exhausted"
 )
 
 var (
-	errGoalNotFound           = errors.New("goal does not exist")
-	errGoalAlreadyExists      = errors.New("an unfinished goal already exists")
-	errGoalUnavailable        = errors.New("goal state is unavailable")
-	errGoalUnsupportedScope   = errors.New("goal requires a saved root session")
-	errGoalPlanConflict       = errors.New("goal and Plan cannot be active together")
-	errGoalTerminal           = errors.New("completed goal cannot transition")
-	errGoalBudget             = errors.New("goal requires a positive remaining token budget")
-	errGoalUsageUnavailable   = errors.New("goal usage availability has not been revalidated")
-	errGoalTransitionInFlight = errors.New("cannot change Goal state while a Goal turn is active")
+	errGoalNotFound                   = errors.New("goal does not exist")
+	errGoalAlreadyExists              = errors.New("an unfinished goal already exists")
+	errGoalUnavailable                = errors.New("goal state is unavailable")
+	errGoalUnsupportedScope           = errors.New("goal requires a saved root session")
+	errGoalPlanConflict               = errors.New("goal and Plan cannot be active together")
+	errGoalTerminal                   = errors.New("completed goal cannot transition")
+	errGoalBudget                     = errors.New("goal requires a positive remaining token budget")
+	errGoalUsageUnavailable           = errors.New("goal usage availability has not been revalidated")
+	errGoalTransitionInFlight         = errors.New("cannot change Goal state while a Goal turn is active")
+	errGoalUsageCapabilityUnavailable = errors.New("goal usage reporting capability is unavailable")
+	errGoalUsageAdmissionPending      = errors.New("a Goal provider admission is still unaccounted")
+	errGoalUsageCoverageIncomplete    = errors.New("goal provider usage coverage is incomplete")
 )
 
 // goalState is the QueryEngine-owned lifecycle snapshot. It is deliberately
@@ -61,6 +69,7 @@ type goalState struct {
 	LastTerminalSequence               uint64
 	PendingCompleteTurnID              string
 	PendingCompleteObjectiveRevision   uint64
+	PendingUsageAdmission              *goalUsageAdmission
 	BlockerKey                         string
 	BlockerTurnIDs                     []string
 	CreatedAt                          time.Time
@@ -77,7 +86,11 @@ type goalCreateRequest struct {
 // goalService is the sole transition owner for one QueryEngine Goal. Callers
 // must not mutate QueryEngine.goalState directly.
 type goalService struct {
-	engine *QueryEngine
+	engine            *QueryEngine
+	usageGateOnce     sync.Once
+	usageGate         chan struct{}
+	usageUncertain    atomic.Bool
+	recordGoalUsageFn func(transcript.GoalUsageRecord) error
 }
 
 func (s *goalService) snapshot() *goalState {
@@ -272,6 +285,9 @@ func (s *goalService) clear() error {
 	if e.goalState == nil {
 		return nil
 	}
+	if e.goalState.PendingUsageAdmission != nil {
+		return errGoalUsageAdmissionPending
+	}
 	if err := e.validateGoalScopeLocked(); err != nil {
 		return err
 	}
@@ -319,6 +335,8 @@ func (s *goalService) transition(
 		return nil, errGoalUnsupportedScope
 	}
 	e := s.engine
+	e.goalProviderBoundary.Lock()
+	defer e.goalProviderBoundary.Unlock()
 	e.planMu.Lock()
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
@@ -390,6 +408,8 @@ func mutableGoalStateError(state *goalState) error {
 		return errGoalNotFound
 	case state.unavailable:
 		return errGoalUnavailable
+	case state.PendingUsageAdmission != nil:
+		return errGoalUsageAdmissionPending
 	default:
 		return nil
 	}
@@ -429,6 +449,9 @@ func cloneGoalState(state *goalState) *goalState {
 	cloned := *state
 	cloned.TokenBudget = cloneUint64(state.TokenBudget)
 	cloned.BlockerTurnIDs = append([]string(nil), state.BlockerTurnIDs...)
+	cloned.PendingUsageAdmission = cloneGoalUsageAdmission(
+		state.PendingUsageAdmission,
+	)
 	return &cloned
 }
 

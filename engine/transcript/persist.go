@@ -76,7 +76,8 @@ type recordEntry struct {
 	// Usage is a cumulative provider-reported snapshot written with lifecycle
 	// boundaries. It closes checkpoint/compaction repair gaps without treating
 	// repeated boundary messages as new model calls.
-	Usage *UsageSummary `json:"usage,omitempty"`
+	Usage     *UsageSummary    `json:"usage,omitempty"`
+	GoalUsage *GoalUsageRecord `json:"goal_usage,omitempty"`
 }
 
 // LifecycleBoundaryKind identifies one durable active-context transition.
@@ -149,12 +150,19 @@ type LoadResult struct {
 	FileSnapshots           []map[string]FileState
 	LifecycleBoundaries     []LifecycleBoundary
 	AgentCompletionReceipts []AgentCompletionReceipt
+	// GoalUsageRecords is the append-only provider-attribution ledger. It is
+	// separate from the cumulative Session Usage diagnostic above.
+	GoalUsageRecords []GoalUsageRecord
 	// Usage aggregates provider metadata from append-only message entries and
 	// the latest cumulative lifecycle snapshot. It contains no estimates.
 	Usage UsageSummary
 	// Corruptions lists any corrupt/malformed entries skipped during loading.
 	// When non-empty, the load succeeded partially — valid entries were recovered.
 	Corruptions []CorruptionInfo
+	// GoalUsageCorruptions identifies malformed records that may have been
+	// intended for the Goal ledger. Goal recovery treats any such coverage as
+	// fail-closed instead of borrowing Session totals.
+	GoalUsageCorruptions []CorruptionInfo
 }
 
 // NewRecorder creates a new transcript recorder.
@@ -221,6 +229,7 @@ func loadTranscriptFile(path string) (*LoadResult, []recordEntry, error) {
 		FileSnapshots:           make([]map[string]FileState, 0),
 		LifecycleBoundaries:     make([]LifecycleBoundary, 0),
 		AgentCompletionReceipts: make([]AgentCompletionReceipt, 0),
+		GoalUsageRecords:        make([]GoalUsageRecord, 0),
 	}
 	entries := make([]recordEntry, 0)
 	entryLines := make([]int, 0)
@@ -245,11 +254,19 @@ func loadTranscriptFile(path string) (*LoadResult, []recordEntry, error) {
 		var entry recordEntry
 		if err := json.Unmarshal(line, &entry); err != nil {
 			// Record corruption but continue loading remaining lines.
-			result.Corruptions = append(result.Corruptions, CorruptionInfo{
+			corruption := CorruptionInfo{
 				Line:    lineNum,
 				Err:     fmt.Errorf("json unmarshal: %w", err),
 				RawLine: truncateRawLine(string(line)),
-			})
+			}
+			result.Corruptions = append(result.Corruptions, corruption)
+			if bytes.Contains(line, []byte(GoalUsageRecordKind)) ||
+				bytes.Contains(line, []byte(`"goal_usage"`)) {
+				result.GoalUsageCorruptions = append(
+					result.GoalUsageCorruptions,
+					corruption,
+				)
+			}
 			continue
 		}
 		entries = append(entries, entry)
@@ -276,6 +293,24 @@ func loadTranscriptFile(path string) (*LoadResult, []recordEntry, error) {
 		}
 		if entry.Kind == "file-history-snapshot" && len(entry.FileStates) > 0 {
 			result.FileSnapshots = append(result.FileSnapshots, entry.FileStates)
+		}
+		if entry.Kind == GoalUsageRecordKind {
+			if entry.GoalUsage == nil {
+				corruption := CorruptionInfo{
+					Line: lineNum,
+					Err:  errors.New("goal usage record has no payload"),
+				}
+				result.Corruptions = append(result.Corruptions, corruption)
+				result.GoalUsageCorruptions = append(
+					result.GoalUsageCorruptions,
+					corruption,
+				)
+			} else {
+				result.GoalUsageRecords = append(
+					result.GoalUsageRecords,
+					*entry.GoalUsage,
+				)
+			}
 		}
 		if kind := LifecycleBoundaryKind(entry.Kind); isLifecycleBoundaryKind(kind) {
 			var usageSnapshot *UsageSummary

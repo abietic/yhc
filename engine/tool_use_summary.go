@@ -33,7 +33,7 @@ func generateToolUseSummaryAsync(
 	toolUseBlocks []*schema.ToolCall,
 	toolResults []*schema.Message,
 	assistantMessages []*schema.Message,
-	_ *QueryDeps,
+	deps *QueryDeps,
 ) *ToolUseSummaryPromise {
 	// Collect tool use IDs
 	toolUseIDs := make([]string, 0, len(toolUseBlocks))
@@ -44,9 +44,20 @@ func generateToolUseSummaryAsync(
 	}
 
 	promise := NewToolUseSummaryPromise(toolUseIDs)
+	var providerUsage execution.ProviderUsageAdmitter
+	if deps != nil {
+		providerUsage = deps.ProviderUsage
+	}
 
 	go func() {
-		summary := generateToolUseSummary(ctx, summaryModel, toolUseBlocks, toolResults, assistantMessages)
+		summary := generateToolUseSummary(
+			ctx,
+			summaryModel,
+			toolUseBlocks,
+			toolResults,
+			assistantMessages,
+			providerUsage,
+		)
 		promise.Resolve(summary)
 	}()
 
@@ -60,6 +71,7 @@ func generateToolUseSummary(
 	toolUseBlocks []*schema.ToolCall,
 	toolResults []*schema.Message,
 	assistantMessages []*schema.Message,
+	providerUsage execution.ProviderUsageAdmitter,
 ) string {
 	if summaryModel == nil {
 		return ""
@@ -108,12 +120,18 @@ func generateToolUseSummary(
 	summaryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
+	var logicalRoundID string
+	if providerUsage != nil {
+		logicalRoundID = providerUsage.NewLogicalRoundID()
+	}
 	result, err := execution.SideQueryWithRetry(summaryCtx, summaryModel, execution.SideQueryOptions{
 		SystemPrompt: toolUseSummarySystemPrompt,
 		Messages: []*schema.Message{
 			{Role: schema.User, Content: sb.String()},
 		},
-		QuerySource: "tool_use_summary_generation",
+		QuerySource:         "tool_use_summary_generation",
+		ProviderUsage:       providerUsage,
+		UsageLogicalRoundID: logicalRoundID,
 	}, nil)
 	if err != nil {
 		return ""

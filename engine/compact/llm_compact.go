@@ -39,6 +39,9 @@ type LLMCompactOptions struct {
 	// Direction controls which portion of the conversation to compact.
 	// Defaults to CompactDirectionFull if empty.
 	Direction CompactDirection
+	// ProviderUsage is present only for an active root Goal or one exact bound
+	// descendant. Non-Goal compaction retains its existing behavior.
+	ProviderUsage execution.ProviderUsageAdmitter
 }
 
 // LLMCompactResult is the output of an LLM-driven compaction.
@@ -81,9 +84,21 @@ func RunLLMCompact(ctx context.Context, messages []*schema.Message, opts LLMComp
 	var rawSummary string
 	var compactUsage *schema.TokenUsage
 	var ptlAttempts int
+	var usageLogicalRoundID string
+	if opts.ProviderUsage != nil {
+		usageLogicalRoundID = opts.ProviderUsage.NewLogicalRoundID()
+	}
 
 	for {
-		summary, usage, err := callCompactModel(ctx, opts.ChatModel, stripped, compactPrompt, opts.ModelName)
+		summary, usage, err := callCompactModel(
+			ctx,
+			opts.ChatModel,
+			stripped,
+			compactPrompt,
+			opts.ModelName,
+			opts.ProviderUsage,
+			usageLogicalRoundID,
+		)
 		if err != nil {
 			return nil, fmt.Errorf("compact summarization failed: %w", err)
 		}
@@ -122,7 +137,15 @@ func RunLLMCompact(ctx context.Context, messages []*schema.Message, opts LLMComp
 }
 
 // callCompactModel performs the actual model call for summarization.
-func callCompactModel(ctx context.Context, chatModel model.BaseChatModel, messages []*schema.Message, compactPrompt, modelName string) (string, *schema.TokenUsage, error) {
+func callCompactModel(
+	ctx context.Context,
+	chatModel model.BaseChatModel,
+	messages []*schema.Message,
+	compactPrompt string,
+	modelName string,
+	providerUsage execution.ProviderUsageAdmitter,
+	usageLogicalRoundID string,
+) (string, *schema.TokenUsage, error) {
 	// Build the messages to send: conversation + compact prompt as last user message
 	apiMessages := make([]*schema.Message, 0, len(messages)+1)
 	apiMessages = append(apiMessages, messages...)
@@ -137,11 +160,13 @@ func callCompactModel(ctx context.Context, chatModel model.BaseChatModel, messag
 
 	maxTokens := CompactMaxOutputTokens
 	result, err := execution.SideQueryWithRetry(ctx, chatModel, execution.SideQueryOptions{
-		SystemPrompt:    "You are a helpful AI assistant tasked with summarizing conversations.",
-		Messages:        apiMessages,
-		MaxOutputTokens: &maxTokens,
-		QuerySource:     "compact",
-		Model:           modelName,
+		SystemPrompt:        "You are a helpful AI assistant tasked with summarizing conversations.",
+		Messages:            apiMessages,
+		MaxOutputTokens:     &maxTokens,
+		QuerySource:         "compact",
+		Model:               modelName,
+		ProviderUsage:       providerUsage,
+		UsageLogicalRoundID: usageLogicalRoundID,
 	}, nil)
 	if err != nil {
 		return "", nil, err

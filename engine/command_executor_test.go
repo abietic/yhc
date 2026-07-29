@@ -1106,6 +1106,84 @@ func TestCommandExecutorCompactAppendsExactlyOneDurableBoundary(t *testing.T) {
 	}
 }
 
+func TestP242bCommandCompactFailsBeforeProviderWithoutExactGoalTurn(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	transcriptDir := filepath.Join(root, "transcripts")
+	sessionID := "goal-compact-without-turn"
+	recorder := transcript.NewRecorder(sessionID, transcriptDir)
+	messages := []*schema.Message{
+		{Role: schema.User, Content: strings.Repeat("question ", 200)},
+		{Role: schema.Assistant, Content: strings.Repeat("answer ", 200)},
+	}
+	if err := recorder.RecordLifecycleBoundary(
+		transcript.LifecycleCheckpoint,
+		messages,
+		nil,
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WriteSessionMetadata(
+		recorder,
+		&session.SessionMetadataFull{
+			SessionID:          sessionID,
+			QueryKernelVersion: queryKernelVersionProjectGraph,
+			QueryKernelStage:   string(queryKernelStageFull),
+			CreatedAt:          time.Now().UTC(),
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	model := &canonicalScriptModel{responses: []canonicalModelResponse{{
+		chunks: []*schema.Message{{
+			Role:    schema.Assistant,
+			Content: "must not dispatch",
+			ResponseMeta: &schema.ResponseMeta{Usage: &schema.TokenUsage{
+				TotalTokens: 10,
+			}},
+		}},
+	}}}
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:         sessionID,
+		ThreadID:          sessionID,
+		CWD:               root,
+		TranscriptDir:     transcriptDir,
+		ChatModel:         model,
+		Model:             "test-model",
+		CommandEntrypoint: commands.EntrypointPlain,
+	})
+	t.Cleanup(eng.Close)
+	budget := uint64(100)
+	if _, err := eng.goalService.create(goalCreateRequest{
+		Objective:   "keep every provider call exactly accounted",
+		TokenBudget: &budget,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	result := assertSingleCommandResultThenTerminal(
+		t,
+		drainRuntimeEvents(t, eng, "/compact"),
+		CommandResultFailed,
+	)
+	if !strings.Contains(result.Error, "provider accounting") ||
+		!strings.Contains(result.Error, "capability is unavailable") {
+		t.Fatalf("compact Goal accounting error = %#v", result)
+	}
+	if model.callCount != 0 {
+		t.Fatalf("compact provider calls = %d, want zero", model.callCount)
+	}
+	state := eng.goalService.snapshot()
+	if state.Status != goalStatusActive ||
+		state.PendingUsageAdmission != nil ||
+		state.UsageLedgerRevision != 0 ||
+		state.TokensUsed != 0 {
+		t.Fatalf("compact rejection mutated Goal usage = %#v", state)
+	}
+}
+
 func TestIdentityChangingCommandsRejectACPBeforeMutation(t *testing.T) {
 	root := t.TempDir()
 	eng := NewQueryEngine(QueryEngineConfig{

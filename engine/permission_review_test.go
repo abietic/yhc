@@ -1019,6 +1019,163 @@ func TestPermissionReviewConcurrentExactDeduplicationAndChangedInput(t *testing.
 	}
 }
 
+func TestP242bPermissionClassifierAccountsAndReviewerSkipsGoalTurn(
+	t *testing.T,
+) {
+	reviewer := permissionReviewImmediateReviewer()
+	engine := newPermissionReviewTestEngine(
+		t,
+		reviewer,
+		true,
+		time.Second,
+		"",
+	)
+	model := &canonicalScriptModel{responses: []canonicalModelResponse{{
+		chunks: []*schema.Message{{
+			Role:    schema.Assistant,
+			Content: "<allow/>",
+			ResponseMeta: &schema.ResponseMeta{Usage: &schema.TokenUsage{
+				PromptTokens:     5,
+				CompletionTokens: 2,
+				TotalTokens:      7,
+			}},
+		}},
+	}}}
+	engine.config.ChatModel = model
+	budget := uint64(100)
+	if _, err := engine.goalService.create(goalCreateRequest{
+		Objective:   "account the auto permission classifier",
+		TokenBudget: &budget,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	turnID := "goal-classifier-turn"
+	if _, err := engine.beginPlanTurn(turnID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		engine.goalService.abandonTurn(turnID)
+		engine.endPlanTurn(turnID)
+	})
+	if _, identity, err := engine.goalService.beginTurn(
+		turnID,
+		true,
+		time.Now().UTC(),
+	); err != nil {
+		t.Fatal(err)
+	} else if identity == nil {
+		t.Fatal("Goal classifier turn identity is missing")
+	}
+
+	events := make(chan QueryEvent, 8)
+	outcome := evaluatePermissionReviewTestAction(
+		permissionReviewTestContext(
+			context.Background(),
+			"goal-classifier-tool",
+			events,
+		),
+		engine,
+		map[string]any{
+			"subject":     "Goal classifier",
+			"description": "verify exact provider accounting",
+		},
+	)
+	if !outcome.Allowed {
+		t.Fatalf("Goal classifier outcome = %#v", outcome)
+	}
+	if reviewer.calls.Load() != 0 {
+		t.Fatalf(
+			"unsupported Goal reviewer calls = %d, want zero",
+			reviewer.calls.Load(),
+		)
+	}
+	assertNoPermissionReviewEvent(t, events)
+	if model.callCount != 1 {
+		t.Fatalf("Goal classifier provider calls = %d, want one", model.callCount)
+	}
+	state := engine.goalService.snapshot()
+	if state.TokensUsed != 7 ||
+		state.UsageLedgerRevision != 1 ||
+		state.PendingUsageAdmission != nil {
+		t.Fatalf("Goal classifier usage state = %#v", state)
+	}
+	loaded, err := engine.transcript.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.GoalUsageRecords) != 1 ||
+		loaded.GoalUsageRecords[0].BillableTokens != 7 {
+		t.Fatalf(
+			"Goal classifier usage records = %#v",
+			loaded.GoalUsageRecords,
+		)
+	}
+}
+
+func TestP242bPermissionClassifierFailsBeforeProviderWithoutExactGoalTurn(
+	t *testing.T,
+) {
+	reviewer := permissionReviewImmediateReviewer()
+	engine := newPermissionReviewTestEngine(
+		t,
+		reviewer,
+		true,
+		time.Second,
+		"",
+	)
+	model := &canonicalScriptModel{responses: []canonicalModelResponse{{
+		chunks: []*schema.Message{{
+			Role:    schema.Assistant,
+			Content: "<allow/>",
+			ResponseMeta: &schema.ResponseMeta{Usage: &schema.TokenUsage{
+				TotalTokens: 7,
+			}},
+		}},
+	}}}
+	engine.config.ChatModel = model
+	budget := uint64(100)
+	if _, err := engine.goalService.create(goalCreateRequest{
+		Objective:   "block classifier calls outside an exact Goal turn",
+		TokenBudget: &budget,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	events := make(chan QueryEvent, 8)
+	outcome := evaluatePermissionReviewTestAction(
+		permissionReviewTestContext(
+			context.Background(),
+			"goal-classifier-without-turn",
+			events,
+		),
+		engine,
+		map[string]any{
+			"subject":     "Goal classifier without exact turn",
+			"description": "must fail before provider dispatch",
+		},
+	)
+	if outcome.Allowed ||
+		!strings.Contains(outcome.Reason, "provider accounting") ||
+		!strings.Contains(outcome.Reason, "capability is unavailable") {
+		t.Fatalf("Goal classifier fail-closed outcome = %#v", outcome)
+	}
+	if reviewer.calls.Load() != 0 || model.callCount != 0 {
+		t.Fatalf(
+			"Goal calls reviewer=%d classifier=%d, want zero",
+			reviewer.calls.Load(),
+			model.callCount,
+		)
+	}
+	assertNoPermissionReviewEvent(t, events)
+	state := engine.goalService.snapshot()
+	if state.Status != goalStatusActive ||
+		state.PendingUsageAdmission != nil ||
+		state.UsageLedgerRevision != 0 ||
+		state.TokensUsed != 0 {
+		t.Fatalf("Goal classifier rejection mutated usage = %#v", state)
+	}
+}
+
 func TestPermissionReviewDigestIncludesSchemaAndPendingIsBounded(t *testing.T) {
 	reviewer := permissionReviewImmediateReviewer()
 	engine := newPermissionReviewTestEngine(

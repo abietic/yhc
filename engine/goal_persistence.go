@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/transcript"
 )
 
 func persistedGoalState(state *goalState) *session.PersistedGoalState {
@@ -35,6 +36,7 @@ func persistedGoalState(state *goalState) *session.PersistedGoalState {
 		LastTerminalSequence:             state.LastTerminalSequence,
 		PendingCompleteTurnID:            state.PendingCompleteTurnID,
 		PendingCompleteObjectiveRevision: state.PendingCompleteObjectiveRevision,
+		PendingUsageAdmission:            persistedGoalUsageAdmission(state.PendingUsageAdmission),
 		BlockerKey:                       state.BlockerKey,
 		BlockerTurnIDs:                   append([]string(nil), state.BlockerTurnIDs...),
 		CreatedAt:                        state.CreatedAt,
@@ -46,6 +48,16 @@ func restorePersistedGoalState(
 	record *session.PersistedGoalState,
 	agentID string,
 	now time.Time,
+) (*goalState, []string, bool) {
+	return restorePersistedGoalStateWithUsage(record, agentID, now, nil, false)
+}
+
+func restorePersistedGoalStateWithUsage(
+	record *session.PersistedGoalState,
+	agentID string,
+	now time.Time,
+	loaded *transcript.LoadResult,
+	reconcileUsage bool,
 ) (*goalState, []string, bool) {
 	if record == nil {
 		return nil, nil, false
@@ -63,7 +75,8 @@ func restorePersistedGoalState(
 			reason,
 		), []string{reason}, false
 	}
-	if record.Version != session.PersistedGoalStateVersion {
+	legacyVersion := record.Version == session.PersistedGoalStateLegacyVersion
+	if record.Version != session.PersistedGoalStateVersion && !legacyVersion {
 		reason := fmt.Sprintf(
 			"unsupported persisted Goal state version %d; Goal is unavailable",
 			record.Version,
@@ -74,7 +87,19 @@ func restorePersistedGoalState(
 			reason,
 		), []string{reason}, false
 	}
-	if err := validatePersistedGoalState(record); err != nil {
+	working := clonePersistedGoalState(record)
+	if legacyVersion {
+		if working.PendingUsageAdmission != nil {
+			reason := "legacy persisted Goal state contains unsupported usage admission; Goal is unavailable"
+			return unavailableGoalState(
+				record,
+				goalReasonUnsupportedVersion,
+				reason,
+			), []string{reason}, false
+		}
+		working.Version = session.PersistedGoalStateVersion
+	}
+	if err := validatePersistedGoalState(working); err != nil {
 		reason := "persisted Goal state is invalid; Goal is unavailable"
 		return unavailableGoalState(
 			record,
@@ -83,7 +108,32 @@ func restorePersistedGoalState(
 		), []string{reason + ": " + err.Error()}, false
 	}
 
-	state := goalStateFromPersisted(record)
+	state := goalStateFromPersisted(working)
+	warnings := make([]string, 0, 2)
+	checkpointRequired := legacyVersion
+	if legacyVersion {
+		warnings = append(
+			warnings,
+			"migrated persisted Goal state from version 1 to version 2",
+		)
+	}
+	if reconcileUsage {
+		reconciled, changed, usageErr := reconcileGoalUsageState(
+			state,
+			loaded,
+			now,
+		)
+		if changed {
+			state = reconciled
+			checkpointRequired = true
+		}
+		if usageErr != nil {
+			warnings = append(
+				warnings,
+				"Goal provider usage recovery failed closed: "+usageErr.Error(),
+			)
+		}
+	}
 	if state.Status == goalStatusActive {
 		if state.Revision == math.MaxUint64 {
 			reason := "persisted active Goal revision is exhausted; Goal is unavailable"
@@ -99,11 +149,13 @@ func restorePersistedGoalState(
 		state.Revision++
 		state.UpdatedAt = now
 		resetGoalTurnEvidence(state)
-		return state, []string{
+		warnings = append(
+			warnings,
 			"normalized persisted active Goal to paused because no durable continuation cursor exists",
-		}, true
+		)
+		return state, warnings, true
 	}
-	return state, nil, false
+	return state, warnings, checkpointRequired
 }
 
 func validatePersistedGoalState(record *session.PersistedGoalState) error {
@@ -199,6 +251,24 @@ func validatePersistedGoalState(record *session.PersistedGoalState) error {
 			return fmt.Errorf("invalid last Goal turn identity")
 		}
 	}
+	if record.PendingUsageAdmission != nil {
+		admission := goalUsageAdmissionFromPersisted(
+			record.PendingUsageAdmission,
+		)
+		if err := validateGoalUsageAdmission(admission); err != nil {
+			return fmt.Errorf("invalid pending usage admission: %w", err)
+		}
+		if admission.GoalID != record.GoalID ||
+			admission.ObjectiveRevision != record.ObjectiveRevision ||
+			admission.LedgerRevision != record.UsageLedgerRevision+1 ||
+			admission.GoalTurnID != record.LastGoalTurnID {
+			return fmt.Errorf("stale pending usage admission")
+		}
+		if admission.AdmittedAt.Before(record.CreatedAt) ||
+			admission.AdmittedAt.After(record.UpdatedAt) {
+			return fmt.Errorf("invalid pending usage admission timestamp")
+		}
+	}
 	return nil
 }
 
@@ -247,6 +317,7 @@ func goalStateFromPersisted(record *session.PersistedGoalState) *goalState {
 		LastTerminalSequence:             record.LastTerminalSequence,
 		PendingCompleteTurnID:            record.PendingCompleteTurnID,
 		PendingCompleteObjectiveRevision: record.PendingCompleteObjectiveRevision,
+		PendingUsageAdmission:            goalUsageAdmissionFromPersisted(record.PendingUsageAdmission),
 		BlockerKey:                       record.BlockerKey,
 		BlockerTurnIDs:                   append([]string(nil), record.BlockerTurnIDs...),
 		CreatedAt:                        record.CreatedAt,
@@ -281,5 +352,9 @@ func clonePersistedGoalState(
 	cloned := *record
 	cloned.TokenBudget = cloneUint64(record.TokenBudget)
 	cloned.BlockerTurnIDs = append([]string(nil), record.BlockerTurnIDs...)
+	if record.PendingUsageAdmission != nil {
+		pending := *record.PendingUsageAdmission
+		cloned.PendingUsageAdmission = &pending
+	}
 	return &cloned
 }

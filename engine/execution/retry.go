@@ -79,6 +79,9 @@ func CallModelWithRetry(
 		if err == nil {
 			return result, nil
 		}
+		if IsProviderUsageTerminalError(err) {
+			return nil, err
+		}
 
 		// Context cancelled — abort immediately
 		if ctx.Err() != nil {

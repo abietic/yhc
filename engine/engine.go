@@ -16,6 +16,7 @@ import (
 	"github.com/abietic/yhc/engine/compact"
 	enginecfg "github.com/abietic/yhc/engine/config"
 	promptctx "github.com/abietic/yhc/engine/context"
+	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/memdir"
 	modelcaps "github.com/abietic/yhc/engine/model"
@@ -38,6 +39,7 @@ type QueryEngine struct {
 	mu                           sync.Mutex
 	planMu                       sync.Mutex
 	goalMu                       sync.Mutex
+	goalProviderBoundary         sync.RWMutex
 	planState                    PlanState
 	goalState                    *goalState
 	goalTurnRuntime              *goalTurnRuntime
@@ -181,6 +183,7 @@ type QueryEngineConfig struct {
 	AgentID                     string // non-empty when this engine is running a local/background sub-agent
 	AgentGeneration             int64  // current durable child execution generation
 	goalBinding                 *goalExecutionIdentity
+	goalUsageReporter           *goalUsageReporter
 	RuntimeState                *RuntimeStateStore
 	AdditionalDirs              []string // extra working directories added via /add-dir
 	PluginDirs                  []string // explicit plugin roots; defaults to user and project plugin directories
@@ -520,6 +523,7 @@ func newQueryEngineWithOptions(
 		subExec.SkillRegistry = eng.skillRegistry
 		subExec.WebFetchModel = eng.webFetchModel
 		subExec.goalBindingSnapshot = eng.currentGoalExecutionIdentity
+		subExec.goalUsageReporterFactory = eng.bindGoalUsageReporterForChild
 		if strings.TrimSpace(config.AgentID) == "" {
 			subExec.beginGoalChildWait = eng.goalService.beginForegroundChildWait
 		}
@@ -558,7 +562,13 @@ func newQueryEngineWithOptions(
 		config.AgentID == "" &&
 		config.EnableLongSessionServices &&
 		!construction.restoreStaging {
-		eng.backgroundServices = newEngineBackgroundServices(config.ChatModel, config.TranscriptDir, config.SessionID, eng.memoryStore)
+		eng.backgroundServices = newEngineBackgroundServices(
+			config.ChatModel,
+			config.TranscriptDir,
+			config.SessionID,
+			eng.memoryStore,
+			eng.callBackgroundProvider,
+		)
 		eng.backgroundServices.Start()
 	}
 	if construction.administration {
@@ -1200,7 +1210,10 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				return e.agentRunner.PollAgentProgress()
 			},
 			TaskLifecycleDrainer: e.taskManager.DrainLifecycleEvents,
-			Deps:                 &QueryDeps{Transcript: e.transcript},
+			Deps: &QueryDeps{
+				Transcript:    e.transcript,
+				ProviderUsage: e.currentGoalProviderUsageAdmitter(),
+			},
 		}
 
 		compactBoundaryCheckpointPending := false
@@ -1234,7 +1247,9 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			if evt.Type == EventCompactBoundary {
 				e.observeCompactBoundaryUsageMessage(evt.CompactBoundaryMessage)
 			}
-			if evt.Type == EventToolResult && e.backgroundServices != nil {
+			if evt.Type == EventToolResult &&
+				e.backgroundServices != nil &&
+				!e.goalProviderUsageRequired() {
 				e.backgroundServices.RecordToolCall(backgroundMessageStrings(history.Messages()))
 			}
 			if evt.Type == EventCompactBoundary {
@@ -1391,7 +1406,8 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					_ = e.memoryStore.AddAll(entries)
 				}
 			}
-			if e.backgroundServices != nil {
+			if e.backgroundServices != nil &&
+				!e.goalProviderUsageRequired() {
 				e.backgroundServices.RecordTurn(
 					backgroundMessageStrings(finalMessages),
 				)
@@ -1646,6 +1662,11 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	if e.webFetchModel != nil {
 		ctx = tools.WithWebFetchModel(ctx, e.webFetchModel)
 	}
+	ctx = execution.WithProviderUsageScope(
+		ctx,
+		e.currentGoalProviderUsageAdmitter(),
+		e.goalProviderUsageRequired(),
+	)
 	ctx = tools.WithMediaSupport(ctx, modelcaps.GetCapabilities(e.config.Model).SupportsImages)
 	if hasBinding {
 		lease, err := e.toolRegistry.AcquireExecution(
@@ -1839,14 +1860,30 @@ func backgroundMessageStrings(messages []*schema.Message) []string {
 	return result
 }
 
-func newEngineBackgroundServices(chatModel model.BaseChatModel, transcriptDir, sessionID string, store *compact.MemoryStore) *services.BackgroundServices {
+func newEngineBackgroundServices(
+	chatModel model.BaseChatModel,
+	transcriptDir string,
+	sessionID string,
+	store *compact.MemoryStore,
+	callProvider func(
+		context.Context,
+		model.BaseChatModel,
+		[]*schema.Message,
+		...model.Option,
+	) (*schema.Message, error),
+) *services.BackgroundServices {
 	return services.NewBackgroundServices(services.BackgroundServicesConfig{
 		ModelFn: func(ctx context.Context, systemPrompt string, messages []string) (string, error) {
 			modelMessages := []*schema.Message{{Role: schema.System, Content: systemPrompt}}
 			for _, message := range messages {
 				modelMessages = append(modelMessages, &schema.Message{Role: schema.User, Content: message})
 			}
-			response, err := chatModel.Generate(ctx, modelMessages)
+			if callProvider == nil {
+				return "", fmt.Errorf(
+					"long-session provider entry is unavailable",
+				)
+			}
+			response, err := callProvider(ctx, chatModel, modelMessages)
 			if err != nil {
 				return "", err
 			}
@@ -1858,6 +1895,25 @@ func newEngineBackgroundServices(chatModel model.BaseChatModel, transcriptDir, s
 		MemoryDir: filepath.Join(transcriptDir, sessionID), TranscriptDir: transcriptDir,
 		SessionID: sessionID, MemoryStore: store,
 	})
+}
+
+func (e *QueryEngine) callBackgroundProvider(
+	ctx context.Context,
+	chatModel model.BaseChatModel,
+	messages []*schema.Message,
+	opts ...model.Option,
+) (*schema.Message, error) {
+	if e == nil || chatModel == nil {
+		return nil, fmt.Errorf("long-session provider entry is unavailable")
+	}
+	e.goalProviderBoundary.RLock()
+	defer e.goalProviderBoundary.RUnlock()
+	if e.goalProviderUsageRequired() {
+		return nil, fmt.Errorf(
+			"long-session provider entry is disabled while an unfinished Goal requires exact provider accounting",
+		)
+	}
+	return chatModel.Generate(ctx, messages, opts...)
 }
 
 func (e *QueryEngine) rebindLongSessionServices() {
@@ -1884,7 +1940,13 @@ func (e *QueryEngine) rebindLongSessionServices() {
 	store := compact.NewMemoryStore(memoryDir, memoryLimit)
 	var background *services.BackgroundServices
 	if enabled {
-		background = newEngineBackgroundServices(chatModel, transcriptDir, sessionID, store)
+		background = newEngineBackgroundServices(
+			chatModel,
+			transcriptDir,
+			sessionID,
+			store,
+			e.callBackgroundProvider,
+		)
 		background.Start()
 	}
 	e.mu.Lock()
@@ -1999,6 +2061,13 @@ func (e *QueryEngine) GeneratePermissionExplanation(
 	e.mu.Lock()
 	messages := append([]*schema.Message(nil), e.messages...)
 	e.mu.Unlock()
+	providerUsage, err := e.providerUsageForPotentialGoalCall()
+	if err != nil {
+		return nil, fmt.Errorf(
+			"permission explanation provider accounting: %w",
+			err,
+		)
+	}
 
 	return permission.GenerateExplanation(ctx, permission.GenerateExplanationParams{
 		ToolName:        toolName,
@@ -2006,6 +2075,7 @@ func (e *QueryEngine) GeneratePermissionExplanation(
 		ToolDescription: toolDescription,
 		Messages:        messages,
 		ChatModel:       e.config.ChatModel,
+		ProviderUsage:   providerUsage,
 	})
 }
 
@@ -2338,8 +2408,20 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 		!e.denialTracking.ShouldFallbackToPrompting() {
 		reviewFallback = true
 		ReportClassifierStatusChecking(ctx, toolName)
+		providerUsage, usageErr := e.providerUsageForPotentialGoalCall()
+		if usageErr != nil {
+			ReportClassifierStatusCleared(ctx, toolName)
+			return reviewInvocationPolicy(
+				false,
+				fmt.Sprintf(
+					"auto classifier provider accounting: %v",
+					usageErr,
+				),
+			)
+		}
 		decision, classifyErr := permission.ClassifyToolUse(ctx, &permission.ClassifierConfig{
-			ChatModel: e.config.ChatModel,
+			ChatModel:     e.config.ChatModel,
+			ProviderUsage: providerUsage,
 		}, canonicalToolName, input, e.GetMessages())
 		if classifyErr != nil || decision == permission.ClassifierAsk {
 			ReportClassifierStatusCleared(ctx, toolName)
@@ -3501,6 +3583,13 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	defer releaseRestore()
 
 	turnID = strings.TrimSpace(turnID)
+	e.goalProviderBoundary.Lock()
+	providerBoundaryLocked := true
+	defer func() {
+		if providerBoundaryLocked {
+			e.goalProviderBoundary.Unlock()
+		}
+	}()
 	e.planMu.Lock()
 	planLocked := true
 	defer func() {
@@ -3720,10 +3809,12 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if restoreClock == nil {
 		restoreClock = time.Now
 	}
-	restoredGoalState, goalWarnings, goalCheckpointRequired := restorePersistedGoalState(
+	restoredGoalState, goalWarnings, goalCheckpointRequired := restorePersistedGoalStateWithUsage(
 		resumed.Metadata.GoalState,
 		resumed.Metadata.AgentID,
 		restoreClock().UTC(),
+		loaded,
+		true,
 	)
 	resumed.Warnings = append(resumed.Warnings, goalWarnings...)
 	restoredGoalBinding, goalBindingWarnings := restoreGoalBinding(
@@ -3761,6 +3852,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.config.AgentID = resumed.Metadata.AgentID
 	e.config.AgentGeneration = resumed.Metadata.AgentGeneration
 	e.config.goalBinding = cloneGoalExecutionIdentity(restoredGoalBinding)
+	e.config.goalUsageReporter = nil
 	e.config.ParentSessionID = resumed.Metadata.ParentSessionID
 	e.config.ParentThreadID = resumed.Metadata.ParentThreadID
 	e.config.ParentAgentID = resumed.Metadata.ParentAgentID
@@ -3803,6 +3895,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		e.subagentExecutor.ParentModelName = e.config.Model
 		e.subagentExecutor.ParentFileState = e.fileStateCache
 		e.subagentExecutor.goalBindingSnapshot = e.currentGoalExecutionIdentity
+		e.subagentExecutor.goalUsageReporterFactory = e.bindGoalUsageReporterForChild
 		if strings.TrimSpace(e.config.AgentID) == "" {
 			e.subagentExecutor.beginGoalChildWait = e.goalService.beginForegroundChildWait
 		} else {
@@ -3837,6 +3930,8 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.planActiveTurnID = turnID
 	e.mu.Unlock()
 	e.goalMu.Unlock()
+	e.goalProviderBoundary.Unlock()
+	providerBoundaryLocked = false
 
 	activation := &restoreStagingActivation{
 		result:                   resumed,

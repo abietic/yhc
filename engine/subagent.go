@@ -79,13 +79,17 @@ type SubAgentExecutor struct {
 	WebFetchModel   model.BaseChatModel
 	WorktreeService *worktree.Service
 
-	agentDefinitionsMu  sync.RWMutex
-	worktreeBindingMu   sync.RWMutex
-	worktreeGeneration  uint64
-	goalBindingMu       sync.Mutex
-	goalBindings        map[string]goalExecutionIdentity
-	goalBindingSnapshot func() *goalExecutionIdentity
-	beginGoalChildWait  func(string, int64) func()
+	agentDefinitionsMu       sync.RWMutex
+	worktreeBindingMu        sync.RWMutex
+	worktreeGeneration       uint64
+	goalBindingMu            sync.Mutex
+	goalBindings             map[string]goalExecutionIdentity
+	goalBindingSnapshot      func() *goalExecutionIdentity
+	beginGoalChildWait       func(string, int64) func()
+	goalUsageReporterFactory func(
+		*goalExecutionIdentity,
+		goalUsageSubject,
+	) *goalUsageReporter
 }
 
 // NewSubAgentExecutor creates a SubAgentExecutor with the given dependencies.
@@ -683,6 +687,21 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	}
 	goalBinding := e.frozenGoalBinding(opts.AgentID, opts.Generation)
 	defer e.releaseGoalBinding(opts.AgentID, opts.Generation)
+	var goalUsageReporter *goalUsageReporter
+	if goalBinding != nil && e.goalUsageReporterFactory != nil {
+		goalUsageReporter = e.goalUsageReporterFactory(
+			goalBinding,
+			goalUsageSubject{
+				SessionID:       opts.SessionID,
+				ThreadID:        opts.ThreadID,
+				AgentID:         opts.AgentID,
+				AgentGeneration: opts.Generation,
+			},
+		)
+		if goalUsageReporter != nil {
+			defer goalUsageReporter.revoke()
+		}
+	}
 	if opts.IsForegroundExecution() && e.beginGoalChildWait != nil {
 		finishWait := e.beginGoalChildWait(opts.AgentID, opts.Generation)
 		defer finishWait()
@@ -801,6 +820,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		AgentID:                     opts.AgentID,
 		AgentGeneration:             opts.Generation,
 		goalBinding:                 cloneGoalExecutionIdentity(goalBinding),
+		goalUsageReporter:           goalUsageReporter,
 		RuntimeState:                e.RuntimeState,
 		CustomSystemPrompt:          systemPrompt,
 		MaxTurns:                    maxTurns,

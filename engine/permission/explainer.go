@@ -40,6 +40,7 @@ type Explanation struct {
 // GenerateExplanationParams holds the narrow request shape for permission-explainer side queries.
 type GenerateExplanationParams struct {
 	ChatModel       model.BaseChatModel
+	ProviderUsage   execution.ProviderUsageAdmitter
 	Model           string
 	ToolName        string
 	ToolInput       any
@@ -64,14 +65,20 @@ func GenerateExplanation(ctx context.Context, params GenerateExplanationParams) 
 		maxTokens = *params.MaxOutputTokens
 	}
 
+	var logicalRoundID string
+	if params.ProviderUsage != nil {
+		logicalRoundID = params.ProviderUsage.NewLogicalRoundID()
+	}
 	assistantMessage, err := execution.SideQueryWithRetry(ctx, params.ChatModel, execution.SideQueryOptions{
-		SystemPrompt:    permissionExplainerSystemPrompt,
-		Messages:        []*schema.Message{{Role: schema.User, Content: buildExplanationPrompt(params)}},
-		Tools:           []*schema.ToolInfo{explainCommandToolInfo()},
-		Model:           params.Model,
-		ForcedToolName:  explainCommandToolName,
-		MaxOutputTokens: &maxTokens,
-		QuerySource:     permissionExplainerQuerySource,
+		SystemPrompt:        permissionExplainerSystemPrompt,
+		Messages:            []*schema.Message{{Role: schema.User, Content: buildExplanationPrompt(params)}},
+		Tools:               []*schema.ToolInfo{explainCommandToolInfo()},
+		Model:               params.Model,
+		ForcedToolName:      explainCommandToolName,
+		MaxOutputTokens:     &maxTokens,
+		QuerySource:         permissionExplainerQuerySource,
+		ProviderUsage:       params.ProviderUsage,
+		UsageLogicalRoundID: logicalRoundID,
 	}, nil)
 	if err != nil {
 		return nil, err

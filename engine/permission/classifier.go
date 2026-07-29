@@ -38,6 +38,8 @@ const (
 type ClassifierConfig struct {
 	// ChatModel is the LLM used for classification decisions.
 	ChatModel model.BaseChatModel
+	// ProviderUsage attributes this helper call to an exact active Goal.
+	ProviderUsage execution.ProviderUsageAdmitter
 	// AllowRules are user-supplied glob/regex patterns for auto-allowing tool uses.
 	AllowRules []string
 	// DenyRules are user-supplied glob/regex patterns for auto-denying tool uses.
@@ -73,11 +75,17 @@ func ClassifyToolUse(
 	userPrompt := buildClassifierUserPrompt(toolName, toolInput, conversationContext)
 
 	maxTokens := classifierMaxTokens
+	var logicalRoundID string
+	if cfg.ProviderUsage != nil {
+		logicalRoundID = cfg.ProviderUsage.NewLogicalRoundID()
+	}
 	msg, err := execution.SideQueryWithRetry(ctx, cfg.ChatModel, execution.SideQueryOptions{
-		SystemPrompt:    systemPrompt,
-		Messages:        []*schema.Message{{Role: schema.User, Content: userPrompt}},
-		MaxOutputTokens: &maxTokens,
-		QuerySource:     classifierQuerySource,
+		SystemPrompt:        systemPrompt,
+		Messages:            []*schema.Message{{Role: schema.User, Content: userPrompt}},
+		MaxOutputTokens:     &maxTokens,
+		QuerySource:         classifierQuerySource,
+		ProviderUsage:       cfg.ProviderUsage,
+		UsageLogicalRoundID: logicalRoundID,
 	}, nil)
 	if err != nil {
 		// On LLM error, fail safe to prompting rather than blocking

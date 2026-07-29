@@ -137,6 +137,7 @@ func (e *QueryEngine) launchPermissionReview(
 		!e.config.ApprovalReviewShadow ||
 		e.config.ApprovalReviewer == nil ||
 		!permission.IsSafeReviewRoute(e.config.ApprovalReviewerRoute) ||
+		e.goalProviderUsageRequired() ||
 		action.Mode != permission.ModeAuto ||
 		action.AgentID != "" ||
 		projectGraphHITLProbeFromContext(ctx) != nil {
