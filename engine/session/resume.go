@@ -107,6 +107,7 @@ type SessionMetadata struct {
 	QueryKernelIncompatibility string
 	PlanState                  *PersistedPlanState
 	GoalState                  *PersistedGoalState
+	GoalBinding                *PersistedGoalBinding
 	GraphInterrupt             *PersistedGraphInterrupt
 	WorktreePath               string
 	WorktreeBranch             string
@@ -543,6 +544,10 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 					full.GoalState.BlockerTurnIDs...,
 				)
 				meta.GoalState = &goalState
+			}
+			if full.GoalBinding != nil {
+				goalBinding := *full.GoalBinding
+				meta.GoalBinding = &goalBinding
 			}
 			if full.GraphInterrupt != nil {
 				graphInterrupt := *full.GraphInterrupt

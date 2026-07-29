@@ -188,6 +188,12 @@ type RuntimeAgentSnapshot struct {
 	DisplayMode               string
 	Error                     string
 	Generation                int64
+	GoalID                    string
+	GoalObjectiveRevision     uint64
+	GoalRootSessionID         string
+	GoalRootThreadID          string
+	GoalRootAgentID           string
+	GoalTurnID                string
 	DeliveredCompletionID     string
 	DeliveredTerminalSequence uint64
 	Progress                  RuntimeAgentProgressSnapshot
@@ -257,6 +263,7 @@ type RuntimeThreadSnapshot struct {
 	ParentThreadID      string
 	ParentAgentID       string
 	ParentToolUseID     string
+	AgentGeneration     int64
 	Status              RuntimeThreadStatus
 	ActiveTurnID        string
 	Revision            uint64
@@ -276,6 +283,7 @@ type RuntimeThreadSnapshot struct {
 	ToolOrder           []string
 	PendingInteractions map[string]RuntimeInteractionSnapshot
 	Plan                *RuntimePlanSnapshot
+	Goal                *GoalSnapshot
 	LastTerminal        *RuntimeTerminalSnapshot
 }
 
@@ -451,6 +459,9 @@ func (s *RuntimeStateStore) apply(evt QueryEvent) error {
 	if err := s.validateWorktreeTransitionLocked(evt); err != nil {
 		return err
 	}
+	if err := s.validateGoalTransitionLocked(thread, evt); err != nil {
+		return err
+	}
 	if evt.Type == EventPermissionRequest {
 		_, exists := threadInteraction(thread, evt.PermissionRequest.ToolUseID)
 		if !exists && thread != nil && len(thread.PendingInteractions) >= s.limits.InteractionsPerThread {
@@ -469,6 +480,7 @@ func (s *RuntimeStateStore) apply(evt QueryEvent) error {
 			ParentThreadID:      evt.ParentThreadID,
 			ParentAgentID:       evt.ParentAgentID,
 			ParentToolUseID:     evt.ParentToolUseID,
+			AgentGeneration:     evt.AgentGeneration,
 			Status:              RuntimeThreadRunning,
 			StartedAt:           evt.Timestamp,
 			Tools:               make(map[string]RuntimeToolSnapshot),
@@ -477,7 +489,8 @@ func (s *RuntimeStateStore) apply(evt QueryEvent) error {
 		s.threads[evt.ThreadID] = thread
 	}
 
-	if isExternalPlanStateTransition(evt) {
+	if isExternalPlanStateTransition(evt) ||
+		isExternalGoalLifecycle(evt) {
 		thread.ActiveTurnID = ""
 		thread.LiveMessage = nil
 		if thread.Status == "" || thread.Status == RuntimeThreadRunning {
@@ -505,6 +518,14 @@ func (s *RuntimeStateStore) apply(evt QueryEvent) error {
 		thread.LiveMessage = nil
 		thread.CompletedAt = time.Time{}
 		thread.Status = runtimeStatusForAgentLifecycle(evt.AgentLifecycle.Status)
+		thread.AgentGeneration = evt.AgentGeneration
+	} else if evt.Type == EventGoalLifecycle &&
+		evt.GoalLifecycle != nil &&
+		evt.GoalLifecycle.Phase == GoalLifecycleTurnFinished &&
+		isRuntimeTerminalStatus(thread.Status) {
+		// Replay remains tolerant of older event captures that reduced durable
+		// Goal aftercare after the terminal event. New producers commit it
+		// immediately before terminal so terminal stays the final publication.
 	} else {
 		if thread.ActiveTurnID != evt.TurnID {
 			thread.ActiveTurnID = evt.TurnID
@@ -527,6 +548,7 @@ func (s *RuntimeStateStore) apply(evt QueryEvent) error {
 	s.reduceToolLocked(thread, evt)
 	s.reduceInteractionLocked(thread, evt)
 	s.reducePlanLocked(thread, evt)
+	s.reduceGoalLocked(thread, evt)
 	s.reduceTerminalLocked(thread, evt)
 	s.reduceAgentLocked(thread, evt)
 	s.reduceTaskLocked(evt)
@@ -838,6 +860,7 @@ func (s *RuntimeStateStore) RestoreAgentSnapshot(agent RuntimeAgentSnapshot, mes
 		ParentThreadID:      agent.ParentThreadID,
 		ParentAgentID:       agent.ParentAgentID,
 		ParentToolUseID:     agent.ParentToolUseID,
+		AgentGeneration:     agent.Generation,
 		Status:              status,
 		StartedAt:           agent.StartedAt,
 		UpdatedAt:           now,
@@ -1025,6 +1048,67 @@ func (s *RuntimeStateStore) RestorePlanSnapshot(
 	return nil
 }
 
+// RestoreGoalSnapshot installs durable Goal read state without synthesizing an
+// event or granting continuation authority. Active records have already been
+// normalized fail-closed by restorePersistedGoalState before this projection.
+func (s *RuntimeStateStore) RestoreGoalSnapshot(
+	sessionID string,
+	threadID string,
+	agentID string,
+	state *goalState,
+	updatedAt time.Time,
+) error {
+	if s == nil {
+		return nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	threadID = strings.TrimSpace(threadID)
+	if sessionID == "" || threadID == "" {
+		return fmt.Errorf("runtime state: restored Goal snapshot requires session and thread identity")
+	}
+	if strings.TrimSpace(agentID) != "" && state != nil {
+		return fmt.Errorf("runtime state: child Session cannot own a Goal snapshot")
+	}
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	thread := s.threads[threadID]
+	if thread == nil {
+		if err := s.ensureThreadCapacityLocked(); err != nil {
+			return err
+		}
+		thread = &runtimeThreadState{RuntimeThreadSnapshot: RuntimeThreadSnapshot{
+			SessionID:           sessionID,
+			ThreadID:            threadID,
+			AgentID:             agentID,
+			Status:              RuntimeThreadCompleted,
+			StartedAt:           updatedAt,
+			UpdatedAt:           updatedAt,
+			Tools:               make(map[string]RuntimeToolSnapshot),
+			PendingInteractions: make(map[string]RuntimeInteractionSnapshot),
+		}}
+		s.threads[threadID] = thread
+	} else if thread.SessionID != sessionID || thread.AgentID != agentID {
+		return fmt.Errorf(
+			"runtime state: thread %q identity conflicts with restored Goal",
+			threadID,
+		)
+	}
+	if state == nil {
+		thread.Goal = nil
+	} else {
+		goal := goalSnapshotFromState(state)
+		thread.Goal = &goal
+	}
+	thread.UpdatedAt = updatedAt
+	thread.Revision++
+	s.revision++
+	return nil
+}
+
 // ActionableRequestIDs intersects persisted diagnostic IDs with unresolved
 // requests that still exist in this process for the same session.
 func (s *RuntimeStateStore) ActionableRequestIDs(sessionID string, persisted []string) []string {
@@ -1120,6 +1204,9 @@ func validateRuntimeEventEnvelope(evt QueryEvent) error {
 	case evt.Type == "":
 		return fmt.Errorf("runtime state: event has no type")
 	}
+	if err := validateGoalRuntimeIdentity(evt); err != nil {
+		return err
+	}
 	switch evt.Type {
 	case EventPermissionRequest:
 		if evt.PermissionRequest == nil || strings.TrimSpace(evt.PermissionRequest.ToolUseID) == "" {
@@ -1160,6 +1247,34 @@ func validateRuntimeEventEnvelope(evt QueryEvent) error {
 				"runtime state: Plan transition has incomplete identity",
 			)
 		}
+	case EventGoalLifecycle:
+		lifecycle := evt.GoalLifecycle
+		if lifecycle == nil ||
+			lifecycle.Phase == "" ||
+			strings.TrimSpace(lifecycle.Goal.GoalID) == "" ||
+			lifecycle.Goal.ObjectiveRevision == 0 ||
+			lifecycle.Goal.Revision == 0 ||
+			!lifecycle.Goal.Available ||
+			lifecycle.Goal.GoalID != evt.GoalID ||
+			lifecycle.Goal.ObjectiveRevision != evt.GoalObjectiveRevision ||
+			evt.SessionID != evt.GoalRootSessionID ||
+			evt.ThreadID != evt.GoalRootThreadID ||
+			evt.AgentID != evt.GoalRootAgentID {
+			return fmt.Errorf(
+				"runtime state: Goal lifecycle event has incomplete identity",
+			)
+		}
+		if err := validatePersistedGoalState(
+			persistedGoalState(goalStateFromLifecycleEvent(lifecycle)),
+		); err != nil {
+			return fmt.Errorf(
+				"runtime state: Goal lifecycle snapshot is invalid: %w",
+				err,
+			)
+		}
+		if err := validateGoalLifecycleEvent(evt); err != nil {
+			return err
+		}
 	case EventCommandResult:
 		result := evt.CommandResult
 		if result == nil || strings.TrimSpace(result.Command) == "" {
@@ -1182,8 +1297,16 @@ func validateRuntimeEventEnvelope(evt QueryEvent) error {
 			return fmt.Errorf("runtime state: terminal event has no terminal info")
 		}
 	case EventAgentLifecycle:
-		if evt.AgentLifecycle == nil || strings.TrimSpace(evt.AgentID) == "" {
+		if evt.AgentLifecycle == nil ||
+			strings.TrimSpace(evt.AgentID) == "" {
 			return fmt.Errorf("runtime state: Agent lifecycle event has no Agent metadata")
+		}
+		if evt.GoalID != "" &&
+			(evt.AgentLifecycle.Generation <= 0 ||
+				evt.AgentGeneration != evt.AgentLifecycle.Generation) {
+			return fmt.Errorf(
+				"runtime state: Goal-bound Agent lifecycle has no exact generation",
+			)
 		}
 	case EventWorktreeLifecycle:
 		lifecycle := evt.WorktreeLifecycle
@@ -1197,6 +1320,112 @@ func validateRuntimeEventEnvelope(evt QueryEvent) error {
 			strings.TrimSpace(lifecycle.Branch) == "" {
 			return fmt.Errorf("runtime state: worktree lifecycle event has incomplete identity")
 		}
+	}
+	return nil
+}
+
+func validateGoalRuntimeIdentity(evt QueryEvent) error {
+	hasGoalIdentity := evt.GoalID != "" ||
+		evt.GoalObjectiveRevision != 0 ||
+		evt.GoalRootSessionID != "" ||
+		evt.GoalRootThreadID != "" ||
+		evt.GoalRootAgentID != "" ||
+		evt.GoalTurnID != ""
+	if !hasGoalIdentity {
+		return nil
+	}
+	if !validGoalBindingText(evt.GoalID, true) ||
+		evt.GoalObjectiveRevision == 0 ||
+		!validGoalBindingText(evt.GoalRootSessionID, true) ||
+		!validGoalBindingText(evt.GoalRootThreadID, true) ||
+		!validGoalBindingText(evt.GoalRootAgentID, false) {
+		return fmt.Errorf("runtime state: event %q has incomplete Goal identity", evt.Type)
+	}
+	if evt.AgentID != "" && evt.AgentGeneration <= 0 {
+		return fmt.Errorf(
+			"runtime state: Goal-bound child event %q has no Agent generation",
+			evt.Type,
+		)
+	}
+	if evt.AgentID == "" && evt.AgentGeneration != 0 {
+		return fmt.Errorf(
+			"runtime state: Goal-bound root event %q has an Agent generation",
+			evt.Type,
+		)
+	}
+	if evt.GoalTurnID != "" {
+		if err := validateGoalTurnID(evt.GoalTurnID); err != nil {
+			return fmt.Errorf("runtime state: event %q has invalid Goal turn identity", evt.Type)
+		}
+	}
+	return nil
+}
+
+func validateGoalLifecycleEvent(evt QueryEvent) error {
+	lifecycle := evt.GoalLifecycle
+	if lifecycle == nil {
+		return fmt.Errorf("runtime state: Goal lifecycle event has no payload")
+	}
+	goal := lifecycle.Goal
+	if goal.LastGoalTurnID != evt.GoalTurnID {
+		return fmt.Errorf(
+			"runtime state: Goal lifecycle turn identity conflicts with snapshot",
+		)
+	}
+	switch lifecycle.Phase {
+	case GoalLifecycleCreated,
+		GoalLifecycleObjectiveEdited,
+		GoalLifecycleBudgetUpdated,
+		GoalLifecycleCleared:
+	case GoalLifecyclePaused:
+		if goal.Status != string(goalStatusPaused) {
+			return fmt.Errorf("runtime state: paused Goal lifecycle has status %q", goal.Status)
+		}
+	case GoalLifecycleResumed:
+		if goal.Status != string(goalStatusActive) {
+			return fmt.Errorf("runtime state: resumed Goal lifecycle has status %q", goal.Status)
+		}
+	case GoalLifecycleTurnStarted,
+		GoalLifecyclePermissionWaiting,
+		GoalLifecyclePermissionResumed,
+		GoalLifecycleChildWaiting,
+		GoalLifecycleChildResumed:
+		if evt.GoalTurnID == "" {
+			return fmt.Errorf("runtime state: Goal turn lifecycle has no Goal turn identity")
+		}
+	case GoalLifecycleCompletionRequested:
+		if evt.GoalTurnID == "" ||
+			goal.PendingCompleteTurnID != evt.GoalTurnID ||
+			goal.PendingCompleteObjectiveRevision != goal.ObjectiveRevision {
+			return fmt.Errorf("runtime state: Goal completion intent has conflicting identity")
+		}
+	case GoalLifecycleBlockerReported:
+		if evt.GoalTurnID == "" ||
+			goal.Status == string(goalStatusBlocked) ||
+			goal.BlockerKey == "" ||
+			len(goal.BlockerTurnIDs) == 0 ||
+			goal.BlockerTurnIDs[len(goal.BlockerTurnIDs)-1] != evt.GoalTurnID {
+			return fmt.Errorf("runtime state: Goal blocker report has conflicting evidence")
+		}
+	case GoalLifecycleBlocked:
+		if evt.GoalTurnID == "" ||
+			goal.Status != string(goalStatusBlocked) ||
+			goal.BlockerKey == "" ||
+			len(goal.BlockerTurnIDs) != 3 ||
+			goal.BlockerTurnIDs[2] != evt.GoalTurnID {
+			return fmt.Errorf("runtime state: blocked Goal lifecycle has conflicting evidence")
+		}
+	case GoalLifecycleTurnFinished:
+		if evt.GoalTurnID == "" ||
+			evt.Sequence == ^uint64(0) ||
+			goal.LastTerminalSequence != evt.Sequence+1 {
+			return fmt.Errorf("runtime state: Goal terminal sequence binding is invalid")
+		}
+	default:
+		return fmt.Errorf(
+			"runtime state: unknown Goal lifecycle phase %q",
+			lifecycle.Phase,
+		)
 	}
 	return nil
 }
@@ -1216,6 +1445,21 @@ func validateRuntimeTransition(thread *runtimeThreadState, evt QueryEvent) error
 		evt.ParentAgentID != thread.ParentAgentID || evt.ParentToolUseID != thread.ParentToolUseID {
 		return fmt.Errorf("runtime state: immutable identity changed for thread %q", evt.ThreadID)
 	}
+	if evt.AgentGeneration != thread.AgentGeneration &&
+		(evt.GoalID != "" ||
+			evt.Type == EventAgentLifecycle && evt.AgentGeneration > 0) {
+		if evt.Type != EventAgentLifecycle ||
+			evt.AgentLifecycle == nil ||
+			(evt.AgentLifecycle.Phase != "launched" &&
+				evt.AgentLifecycle.Phase != "resumed") ||
+			evt.AgentGeneration <= thread.AgentGeneration ||
+			!isRuntimeTerminalStatus(thread.Status) {
+			return fmt.Errorf(
+				"runtime state: Agent generation changed for thread %q",
+				evt.ThreadID,
+			)
+		}
+	}
 	wantSequence := thread.LastSequence + 1
 	if evt.Sequence != wantSequence {
 		return fmt.Errorf("runtime state: thread %q sequence %d, want %d", evt.ThreadID, evt.Sequence, wantSequence)
@@ -1225,7 +1469,8 @@ func validateRuntimeTransition(thread *runtimeThreadState, evt QueryEvent) error
 		!isRuntimeTerminalStatus(thread.Status) &&
 		thread.Status != RuntimeThreadWaitingInput &&
 		!isExternalPlanStateTransition(evt) &&
-		!isExternalWorktreeLifecycle(evt) {
+		!isExternalWorktreeLifecycle(evt) &&
+		!isExternalGoalLifecycle(evt) {
 		return fmt.Errorf("runtime state: thread %q started turn %q while turn %q is %s", evt.ThreadID, evt.TurnID, thread.ActiveTurnID, thread.Status)
 	}
 	if thread.ActiveTurnID == evt.TurnID &&
@@ -1234,7 +1479,11 @@ func validateRuntimeTransition(thread *runtimeThreadState, evt QueryEvent) error
 		evt.Type != EventPermissionResolved &&
 		evt.Type != EventHookResponse &&
 		!isExternalPlanStateTransition(evt) &&
-		!isExternalWorktreeLifecycle(evt) {
+		!isExternalWorktreeLifecycle(evt) &&
+		!isExternalGoalLifecycle(evt) &&
+		(evt.Type != EventGoalLifecycle ||
+			evt.GoalLifecycle == nil ||
+			evt.GoalLifecycle.Phase != GoalLifecycleTurnFinished) {
 		return fmt.Errorf("runtime state: event %q follows terminal state for turn %q", evt.Type, evt.TurnID)
 	}
 	if evt.Type == EventPermissionResolved {
@@ -1405,6 +1654,8 @@ func runtimeEventToolIdentity(evt QueryEvent) (string, string) {
 		return "", evt.PermissionResolved.ToolUseID
 	case evt.PlanStateTransition != nil:
 		return "", evt.PlanStateTransition.RequestID
+	case evt.GoalLifecycle != nil:
+		return "", evt.GoalLifecycle.Goal.GoalID
 	case evt.WorktreeLifecycle != nil:
 		return "", evt.WorktreeLifecycle.RecordID
 	case evt.ClassifierStatus != nil:
@@ -1436,6 +1687,13 @@ func runtimeEventSummary(evt QueryEvent) string {
 			evt.PlanStateTransition.Phase,
 			evt.PlanStateTransition.PermissionMode,
 			evt.PlanStateTransition.Revision,
+		)
+	case evt.GoalLifecycle != nil:
+		return fmt.Sprintf(
+			"%s (%s, revision %d)",
+			evt.GoalLifecycle.Phase,
+			evt.GoalLifecycle.Goal.Status,
+			evt.GoalLifecycle.Goal.Revision,
 		)
 	case evt.WorktreeLifecycle != nil:
 		return fmt.Sprintf(
@@ -1761,6 +2019,92 @@ func (s *RuntimeStateStore) reducePlanLocked(
 	}
 }
 
+func (s *RuntimeStateStore) validateGoalTransitionLocked(
+	thread *runtimeThreadState,
+	evt QueryEvent,
+) error {
+	if evt.Type != EventGoalLifecycle || evt.GoalLifecycle == nil {
+		if evt.GoalID == "" || evt.AgentID == "" {
+			return nil
+		}
+		current, exists := s.agents[evt.AgentID]
+		if !exists || current.Generation < evt.AgentGeneration {
+			return nil
+		}
+		if current.Generation > evt.AgentGeneration ||
+			current.GoalID != evt.GoalID ||
+			current.GoalObjectiveRevision != evt.GoalObjectiveRevision ||
+			current.GoalRootSessionID != evt.GoalRootSessionID ||
+			current.GoalRootThreadID != evt.GoalRootThreadID ||
+			current.GoalRootAgentID != evt.GoalRootAgentID ||
+			current.GoalTurnID != evt.GoalTurnID {
+			return fmt.Errorf(
+				"runtime state: stale or conflicting Goal-bound Agent generation %q",
+				evt.AgentID,
+			)
+		}
+		return nil
+	}
+	next := evt.GoalLifecycle.Goal
+	if thread == nil || thread.Goal == nil {
+		return nil
+	}
+	current := thread.Goal
+	if evt.GoalLifecycle.Phase == GoalLifecycleCleared {
+		if current.GoalID != next.GoalID ||
+			current.ObjectiveRevision != next.ObjectiveRevision ||
+			current.Revision != next.Revision {
+			return fmt.Errorf("runtime state: stale Goal clear")
+		}
+		return nil
+	}
+	if current.GoalID != next.GoalID {
+		if evt.GoalLifecycle.Phase != GoalLifecycleCreated ||
+			current.Status != string(goalStatusComplete) {
+			return fmt.Errorf("runtime state: Goal identity changed without completed replacement")
+		}
+		return nil
+	}
+	if next.Revision <= current.Revision {
+		return fmt.Errorf(
+			"runtime state: Goal revision %d is not newer than %d",
+			next.Revision,
+			current.Revision,
+		)
+	}
+	if next.ObjectiveRevision < current.ObjectiveRevision ||
+		next.ObjectiveRevision > current.ObjectiveRevision+1 {
+		return fmt.Errorf(
+			"runtime state: Goal objective revision changed from %d to %d",
+			current.ObjectiveRevision,
+			next.ObjectiveRevision,
+		)
+	}
+	if next.ObjectiveRevision > current.ObjectiveRevision &&
+		evt.GoalLifecycle.Phase != GoalLifecycleObjectiveEdited {
+		return fmt.Errorf("runtime state: Goal objective changed outside edit transition")
+	}
+	if next.RootActiveTimeMillis < current.RootActiveTimeMillis {
+		return fmt.Errorf("runtime state: Goal active time moved backwards")
+	}
+	return nil
+}
+
+func (s *RuntimeStateStore) reduceGoalLocked(
+	thread *runtimeThreadState,
+	evt QueryEvent,
+) {
+	if evt.Type != EventGoalLifecycle || evt.GoalLifecycle == nil {
+		return
+	}
+	if evt.GoalLifecycle.Phase == GoalLifecycleCleared {
+		thread.Goal = nil
+		return
+	}
+	goal := cloneGoalSnapshot(evt.GoalLifecycle.Goal)
+	thread.Goal = &goal
+}
+
 func isExternalPlanStateTransition(evt QueryEvent) bool {
 	if evt.Type != EventPlanStateTransition ||
 		evt.PlanStateTransition == nil {
@@ -1772,6 +2116,23 @@ func isExternalPlanStateTransition(evt QueryEvent) bool {
 		// Both sources are emitted by the external execution-control adapter,
 		// outside a query turn. User confirmation changes the authorization
 		// contract for bypass mode; it does not make the transition turn-owned.
+		return true
+	default:
+		return false
+	}
+}
+
+func isExternalGoalLifecycle(evt QueryEvent) bool {
+	if evt.Type != EventGoalLifecycle || evt.GoalLifecycle == nil {
+		return false
+	}
+	switch evt.GoalLifecycle.Phase {
+	case GoalLifecycleCreated,
+		GoalLifecycleObjectiveEdited,
+		GoalLifecyclePaused,
+		GoalLifecycleResumed,
+		GoalLifecycleBudgetUpdated,
+		GoalLifecycleCleared:
 		return true
 	default:
 		return false
@@ -1821,6 +2182,26 @@ func (s *RuntimeStateStore) reduceAgentLocked(thread *runtimeThreadState, evt Qu
 		agent.ParentThreadID = evt.ParentThreadID
 		agent.ParentAgentID = evt.ParentAgentID
 		agent.ParentToolUseID = evt.ParentToolUseID
+		if evt.AgentGeneration > agent.Generation &&
+			evt.GoalID == "" {
+			agent.GoalID = ""
+			agent.GoalObjectiveRevision = 0
+			agent.GoalRootSessionID = ""
+			agent.GoalRootThreadID = ""
+			agent.GoalRootAgentID = ""
+			agent.GoalTurnID = ""
+		}
+		if evt.AgentGeneration > 0 {
+			agent.Generation = evt.AgentGeneration
+		}
+		if evt.GoalID != "" {
+			agent.GoalID = evt.GoalID
+			agent.GoalObjectiveRevision = evt.GoalObjectiveRevision
+			agent.GoalRootSessionID = evt.GoalRootSessionID
+			agent.GoalRootThreadID = evt.GoalRootThreadID
+			agent.GoalRootAgentID = evt.GoalRootAgentID
+			agent.GoalTurnID = evt.GoalTurnID
+		}
 		agent.Status = string(thread.Status)
 		agent.UpdatedAt = evt.Timestamp
 		if isRuntimeTerminalStatus(thread.Status) {
@@ -2182,6 +2563,10 @@ func cloneRuntimeThreadSnapshot(in RuntimeThreadSnapshot) RuntimeThreadSnapshot 
 	if in.Plan != nil {
 		plan := *in.Plan
 		out.Plan = &plan
+	}
+	if in.Goal != nil {
+		goal := cloneGoalSnapshot(*in.Goal)
+		out.Goal = &goal
 	}
 	return out
 }

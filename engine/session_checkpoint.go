@@ -80,6 +80,7 @@ func (e *QueryEngine) persistSessionCheckpointMessagesLocked(
 			incompatibility,
 		PlanState:      persistedPlanState(planState),
 		GoalState:      persistedGoalState(goalState),
+		GoalBinding:    persistedGoalBinding(e.config.goalBinding),
 		WorktreePath:   e.config.WorktreePath,
 		WorktreeBranch: e.config.WorktreeBranch,
 		AdditionalDirs: append([]string(nil), e.config.AdditionalDirs...),

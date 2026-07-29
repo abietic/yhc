@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -53,17 +54,84 @@ func (e *turnEventEmitter) Emit(evt QueryEvent) bool {
 	if e.closed {
 		return false
 	}
-	reducerAccepted, delivered := e.emitOneLocked(evt)
+	ownsGoalTurn := e.identity.GoalID != "" &&
+		e.identity.SessionID == e.identity.GoalRootSessionID &&
+		e.identity.ThreadID == e.identity.GoalRootThreadID &&
+		e.identity.AgentID == e.identity.GoalRootAgentID
+	if evt.Type == EventPermissionRequest &&
+		evt.PermissionRequest != nil &&
+		ownsGoalTurn {
+		waitEvent, changed, err := e.engine.goalService.pauseTurnFor(
+			"permission:"+evt.PermissionRequest.ToolUseID,
+			GoalLifecyclePermissionWaiting,
+			e.clock().UTC(),
+		)
+		if err != nil {
+			e.engine.recordRuntimeStateError(err)
+		} else if changed {
+			_, _, _ = e.emitOneLocked(waitEvent)
+		}
+	}
+	if evt.Type == EventTerminal &&
+		evt.TerminalInfo != nil &&
+		ownsGoalTurn {
+		if evt.TerminalInfo.Reason == TerminalWaitingInput {
+			// ProjectGraph permission handling returns control to the
+			// transport and later resumes through a new query turn. Keep the
+			// logical Goal turn and its excluded wait interval open.
+			_, _, delivered := e.emitOneLocked(evt)
+			return delivered
+		}
+		goalEvent, terminalEvent, err := e.engine.commitGoalTerminalEvents(
+			e.turnID,
+			e.identity,
+			e.clock,
+			evt,
+		)
+		if err != nil {
+			e.engine.goalService.abandonTurn(e.identity.GoalTurnID)
+			failure := Terminal{
+				Reason:    TerminalPersistenceError,
+				TurnCount: evt.TerminalInfo.TurnCount,
+				MaxTurns:  evt.TerminalInfo.MaxTurns,
+				Err:       fmt.Errorf("commit Goal terminal boundary: %w", err),
+			}
+			_, _, delivered := e.emitOneLocked(QueryEvent{
+				Type:         EventTerminal,
+				TerminalInfo: &failure,
+			})
+			return delivered
+		}
+		e.events <- goalEvent
+		e.events <- terminalEvent
+		return true
+	}
+	decorated, reducerAccepted, delivered := e.emitOneLocked(evt)
 	if reducerAccepted {
 		derived := e.engine.deriveSubagentProgressEvent(evt)
 		if derived != nil {
-			e.emitOneLocked(*derived)
+			_, _, _ = e.emitOneLocked(*derived)
+		}
+	}
+	if reducerAccepted &&
+		evt.Type == EventPermissionResolved &&
+		evt.PermissionResolved != nil &&
+		ownsGoalTurn {
+		resumeEvent, changed, err := e.engine.goalService.resumeTurnFor(
+			"permission:"+evt.PermissionResolved.ToolUseID,
+			GoalLifecyclePermissionResumed,
+			decorated.Timestamp,
+		)
+		if err != nil {
+			e.engine.recordRuntimeStateError(err)
+		} else if changed {
+			_, _, _ = e.emitOneLocked(resumeEvent)
 		}
 	}
 	return delivered
 }
 
-func (e *turnEventEmitter) emitOneLocked(evt QueryEvent) (bool, bool) {
+func (e *turnEventEmitter) emitOneLocked(evt QueryEvent) (QueryEvent, bool, bool) {
 	var reducerAccepted bool
 	evt, reducerAccepted = e.engine.decorateRuntimeEventWithIdentity(
 		e.turnID,
@@ -72,21 +140,35 @@ func (e *turnEventEmitter) emitOneLocked(evt QueryEvent) (bool, bool) {
 		evt,
 	)
 	if !reducerAccepted {
-		return false, false
+		return evt, false, false
 	}
 	if evt.Type == EventTerminal && evt.TerminalInfo != nil {
 		_ = e.engine.persistSessionCheckpoint(string(evt.TerminalInfo.Reason))
 	}
 	if IsLosslessRuntimeEvent(evt.Type) {
 		e.events <- evt
-		return true, true
+		return evt, true, true
 	}
 	select {
 	case e.events <- evt:
-		return true, true
+		return evt, true, true
 	case <-e.ctx.Done():
-		return true, false
+		return evt, true, false
 	}
+}
+
+// BindGoal freezes exact root Goal attribution for this already-admitted
+// turn. It must run before the first turn event is emitted.
+func (e *turnEventEmitter) BindGoal(identity *goalExecutionIdentity) {
+	if e == nil || identity == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return
+	}
+	identity.decorate(&e.identity)
 }
 
 func (e *turnEventEmitter) Close() {
@@ -119,10 +201,25 @@ func (e *QueryEngine) runtimeIdentitySnapshot() (RuntimeEventEnvelope, func() ti
 		ParentThreadID:  e.config.ParentThreadID,
 		ParentAgentID:   e.config.ParentAgentID,
 		ParentToolUseID: e.config.ParentToolUseID,
+		AgentGeneration: e.config.AgentGeneration,
+	}
+	if e.config.goalBinding != nil {
+		e.config.goalBinding.decorate(&identity)
 	}
 	clock := e.config.Clock
 	e.mu.Unlock()
 	return identity, clock
+}
+
+func (e *QueryEngine) recordRuntimeStateError(err error) {
+	if e == nil || err == nil {
+		return
+	}
+	e.runtimeMu.Lock()
+	if e.runtimeStateErr == nil {
+		e.runtimeStateErr = err
+	}
+	e.runtimeMu.Unlock()
 }
 
 func (e *QueryEngine) decorateRuntimeEventWithIdentity(
@@ -133,7 +230,20 @@ func (e *QueryEngine) decorateRuntimeEventWithIdentity(
 ) (QueryEvent, bool) {
 	e.runtimeMu.Lock()
 	defer e.runtimeMu.Unlock()
+	return e.decorateRuntimeEventWithIdentityLocked(
+		turnID,
+		identity,
+		clock,
+		evt,
+	)
+}
 
+func (e *QueryEngine) decorateRuntimeEventWithIdentityLocked(
+	turnID string,
+	identity RuntimeEventEnvelope,
+	clock func() time.Time,
+	evt QueryEvent,
+) (QueryEvent, bool) {
 	sequence := e.runtimeSequences[identity.ThreadID]
 	if e.runtimeState != nil {
 		// A shared child QueryEngine can advance the same thread between
@@ -189,6 +299,12 @@ func runtimeEventCausationID(evt QueryEvent) string {
 		return evt.ToolUseSummary.UUID
 	case evt.PlanStateTransition != nil:
 		return evt.PlanStateTransition.RequestID
+	case evt.GoalLifecycle != nil:
+		return fmt.Sprintf(
+			"goal:%s:%d",
+			evt.GoalLifecycle.Goal.GoalID,
+			evt.GoalLifecycle.Goal.Revision,
+		)
 	case evt.WorktreeLifecycle != nil:
 		return evt.WorktreeLifecycle.RecordID
 	case evt.TombstoneUUID != "":

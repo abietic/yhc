@@ -79,9 +79,13 @@ type SubAgentExecutor struct {
 	WebFetchModel   model.BaseChatModel
 	WorktreeService *worktree.Service
 
-	agentDefinitionsMu sync.RWMutex
-	worktreeBindingMu  sync.RWMutex
-	worktreeGeneration uint64
+	agentDefinitionsMu  sync.RWMutex
+	worktreeBindingMu   sync.RWMutex
+	worktreeGeneration  uint64
+	goalBindingMu       sync.Mutex
+	goalBindings        map[string]goalExecutionIdentity
+	goalBindingSnapshot func() *goalExecutionIdentity
+	beginGoalChildWait  func(string, int64) func()
 }
 
 // NewSubAgentExecutor creates a SubAgentExecutor with the given dependencies.
@@ -93,6 +97,7 @@ func NewSubAgentExecutor(chatModel model.BaseChatModel, registry *tools.Registry
 		CWD:               cwd,
 		MemoryProjectRoot: cwd,
 		AgentDefinitions:  defs,
+		goalBindings:      make(map[string]goalExecutionIdentity),
 	}
 }
 
@@ -170,20 +175,25 @@ func (e *SubAgentExecutor) recordAgentLifecycle(
 	if launch.Phase == "backgrounded" {
 		turnPrefix = "agent-lifecycle:backgrounded"
 	}
+	envelope := RuntimeEventEnvelope{
+		SessionID:       launch.SessionID,
+		ThreadID:        launch.ThreadID,
+		TurnID:          fmt.Sprintf("%s:%s:%d", turnPrefix, launch.AgentID, launch.Generation),
+		AgentID:         launch.AgentID,
+		ParentSessionID: launch.ParentSessionID,
+		ParentThreadID:  launch.ParentThreadID,
+		ParentAgentID:   launch.ParentAgentID,
+		ParentToolUseID: launch.ParentToolUseID,
+		Timestamp:       timestamp,
+		CausationID:     launch.ParentToolUseID,
+		AgentGeneration: launch.Generation,
+	}
+	if binding := e.goalBindingForLaunch(launch); binding != nil {
+		binding.decorate(&envelope)
+	}
 	event := QueryEvent{
-		RuntimeEventEnvelope: RuntimeEventEnvelope{
-			SessionID:       launch.SessionID,
-			ThreadID:        launch.ThreadID,
-			TurnID:          fmt.Sprintf("%s:%s:%d", turnPrefix, launch.AgentID, launch.Generation),
-			AgentID:         launch.AgentID,
-			ParentSessionID: launch.ParentSessionID,
-			ParentThreadID:  launch.ParentThreadID,
-			ParentAgentID:   launch.ParentAgentID,
-			ParentToolUseID: launch.ParentToolUseID,
-			Timestamp:       timestamp,
-			CausationID:     launch.ParentToolUseID,
-		},
-		Type: EventAgentLifecycle,
+		RuntimeEventEnvelope: envelope,
+		Type:                 EventAgentLifecycle,
 		AgentLifecycle: &AgentLifecycleEvent{
 			Phase:          launch.Phase,
 			Name:           launch.Name,
@@ -204,7 +214,81 @@ func (e *SubAgentExecutor) recordAgentLifecycle(
 			StartedAt:      launch.StartedAt,
 		},
 	}
-	return e.RuntimeState.applyNextAgentLifecycle(event)
+	err := e.RuntimeState.applyNextAgentLifecycle(event)
+	if launch.Phase == "launch_failed" ||
+		(err != nil &&
+			(launch.Phase == "launched" || launch.Phase == "resumed")) {
+		e.releaseGoalBinding(launch.AgentID, launch.Generation)
+	}
+	return err
+}
+
+func goalAgentGenerationKey(agentID string, generation int64) string {
+	return fmt.Sprintf("%s:%d", strings.TrimSpace(agentID), generation)
+}
+
+func (e *SubAgentExecutor) goalBindingForLaunch(
+	launch tools.AgentLaunchSnapshot,
+) *goalExecutionIdentity {
+	if e == nil || strings.TrimSpace(launch.AgentID) == "" ||
+		launch.Generation <= 0 {
+		return nil
+	}
+	key := goalAgentGenerationKey(launch.AgentID, launch.Generation)
+	e.goalBindingMu.Lock()
+	binding, exists := e.goalBindings[key]
+	e.goalBindingMu.Unlock()
+	if exists {
+		return cloneGoalExecutionIdentity(&binding)
+	}
+	if launch.Phase != "launched" && launch.Phase != "resumed" {
+		return nil
+	}
+	if e.goalBindingSnapshot == nil {
+		return nil
+	}
+	frozen := e.goalBindingSnapshot()
+	if frozen == nil || !frozen.valid() {
+		return nil
+	}
+	e.goalBindingMu.Lock()
+	if existing, loaded := e.goalBindings[key]; loaded {
+		binding = existing
+	} else {
+		binding = *frozen
+		e.goalBindings[key] = binding
+	}
+	e.goalBindingMu.Unlock()
+	return cloneGoalExecutionIdentity(&binding)
+}
+
+func (e *SubAgentExecutor) frozenGoalBinding(
+	agentID string,
+	generation int64,
+) *goalExecutionIdentity {
+	if e == nil {
+		return nil
+	}
+	key := goalAgentGenerationKey(agentID, generation)
+	e.goalBindingMu.Lock()
+	defer e.goalBindingMu.Unlock()
+	binding, ok := e.goalBindings[key]
+	if !ok {
+		return nil
+	}
+	return cloneGoalExecutionIdentity(&binding)
+}
+
+func (e *SubAgentExecutor) releaseGoalBinding(
+	agentID string,
+	generation int64,
+) {
+	if e == nil {
+		return
+	}
+	e.goalBindingMu.Lock()
+	delete(e.goalBindings, goalAgentGenerationKey(agentID, generation))
+	e.goalBindingMu.Unlock()
 }
 
 // RecordAgentExecutionAdmission durably pins a newly admitted child Session to
@@ -256,6 +340,36 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 			return fmt.Errorf(
 				"subagent: existing %s Session has incompatible execution admission",
 				executionKind,
+			)
+		}
+		goalBinding := persistedGoalBinding(
+			e.frozenGoalBinding(opts.AgentID, opts.Generation),
+		)
+		if metadata.AgentGeneration > opts.Generation ||
+			(metadata.AgentGeneration == opts.Generation &&
+				!samePersistedGoalBinding(metadata.GoalBinding, goalBinding)) {
+			return fmt.Errorf(
+				"subagent: existing %s Session has stale or conflicting Goal generation binding",
+				executionKind,
+			)
+		}
+		metadata.AgentGeneration = opts.Generation
+		metadata.GoalBinding = goalBinding
+		metadata.Status = "running"
+		metadata.UpdatedAt = time.Now().UTC()
+		metadata.MessageCount = len(loaded.Messages)
+		if err := session.WriteSessionMetadata(recorder, metadata); err != nil {
+			return fmt.Errorf(
+				"subagent: update %s execution admission: %w",
+				executionKind,
+				err,
+			)
+		}
+		if err := recorder.Close(); err != nil {
+			return fmt.Errorf(
+				"subagent: commit %s execution admission update: %w",
+				executionKind,
+				err,
 			)
 		}
 		return nil
@@ -316,6 +430,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 		)
 	}
 	now := time.Now().UTC()
+	goalBinding := e.frozenGoalBinding(opts.AgentID, opts.Generation)
 	metadata := &session.SessionMetadataFull{
 		SessionID:                  opts.SessionID,
 		ParentSessionID:            opts.ParentSessionID,
@@ -326,7 +441,8 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 		Provider:                   auth.DetectProvider(opts.Model),
 		ThreadID:                   opts.ThreadID,
 		AgentID:                    opts.AgentID,
-		AgentGeneration:            1,
+		AgentGeneration:            opts.Generation,
+		GoalBinding:                persistedGoalBinding(goalBinding),
 		Status:                     "running",
 		PermissionMode:             string(e.resolvePermissionMode(opts)),
 		QueryKernelVersion:         queryKernelVersionProjectGraph,
@@ -403,6 +519,8 @@ func childExecutionAdmissionMatches(
 		metadata.SessionID != opts.SessionID ||
 		metadata.ThreadID != opts.ThreadID ||
 		metadata.AgentID != opts.AgentID ||
+		metadata.AgentGeneration <= 0 ||
+		opts.Generation <= 0 ||
 		metadata.ParentSessionID != opts.ParentSessionID ||
 		metadata.ParentThreadID != opts.ParentThreadID ||
 		metadata.ParentAgentID != opts.ParentAgentID ||
@@ -551,6 +669,24 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	if e.ChatModel == nil {
 		return nil, fmt.Errorf("subagent: no chat model configured")
 	}
+	if opts.Generation <= 0 {
+		// Preserve the historical direct-executor test/embedding contract only
+		// when no Goal identity could be attributed. AgentRunner always
+		// supplies an exact positive generation before executor entry.
+		if e.goalBindingSnapshot != nil &&
+			e.goalBindingSnapshot() != nil {
+			return nil, fmt.Errorf(
+				"subagent: Goal-bound execution requires a positive Agent generation",
+			)
+		}
+		opts.Generation = 1
+	}
+	goalBinding := e.frozenGoalBinding(opts.AgentID, opts.Generation)
+	defer e.releaseGoalBinding(opts.AgentID, opts.Generation)
+	if opts.IsForegroundExecution() && e.beginGoalChildWait != nil {
+		finishWait := e.beginGoalChildWait(opts.AgentID, opts.Generation)
+		defer finishWait()
+	}
 
 	// If the parent context is set, derive from it so parent abort propagates.
 	if e.ParentAbort != nil {
@@ -663,7 +799,8 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		MemoryProjectRoot:           e.MemoryProjectRoot,
 		EnablePersistentMemory:      e.EnablePersistentMemory,
 		AgentID:                     opts.AgentID,
-		AgentGeneration:             1,
+		AgentGeneration:             opts.Generation,
+		goalBinding:                 cloneGoalExecutionIdentity(goalBinding),
 		RuntimeState:                e.RuntimeState,
 		CustomSystemPrompt:          systemPrompt,
 		MaxTurns:                    maxTurns,

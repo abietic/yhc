@@ -279,6 +279,29 @@ func (e *QueryEngine) restoreSessionAgents(
 			))
 		}
 		snapshot := runtimeAgentSnapshotFromRunner(durable)
+		if childFound &&
+			child.metadata.AgentGeneration > 0 &&
+			snapshot.Generation == child.metadata.AgentGeneration {
+			if binding, bindingWarnings := restoreGoalBinding(
+				child.metadata.GoalBinding,
+				child.metadata.AgentID,
+			); binding != nil {
+				snapshot.GoalID = binding.GoalID
+				snapshot.GoalObjectiveRevision = binding.ObjectiveRevision
+				snapshot.GoalRootSessionID = binding.RootSessionID
+				snapshot.GoalRootThreadID = binding.RootThreadID
+				snapshot.GoalRootAgentID = binding.RootAgentID
+				snapshot.GoalTurnID = binding.GoalTurnID
+			} else {
+				for _, warning := range bindingWarnings {
+					warnings = append(warnings, fmt.Sprintf(
+						"Agent %s Goal binding: %s",
+						agentID,
+						warning,
+					))
+				}
+			}
+		}
 		if orphaned {
 			snapshot.Generation = child.metadata.AgentGeneration
 			if snapshot.Generation <= 0 {
@@ -418,7 +441,9 @@ func durableAgentMatchesChildTranscript(
 		agent.ParentSessionID == metadata.ParentSessionID &&
 		agent.ParentThreadID == metadata.ParentThreadID &&
 		agent.ParentAgentID == metadata.ParentAgentID &&
-		agent.ToolUseID == metadata.ParentToolUseID
+		agent.ToolUseID == metadata.ParentToolUseID &&
+		(metadata.AgentGeneration == 0 ||
+			agent.ExecutionGeneration() == metadata.AgentGeneration)
 }
 
 func orphanedDurableChildSnapshot(child durableChildTranscript) tools.RunningAgent {
@@ -574,8 +599,7 @@ func discoverDurableProjectGraphChildrenWithLimit(
 			strings.TrimSpace(metadata.AgentID) == "" ||
 			strings.TrimSpace(metadata.ThreadID) == "" ||
 			strings.TrimSpace(metadata.ParentSessionID) == "" ||
-			metadata.AgentGeneration < 0 ||
-			metadata.AgentGeneration > 1 {
+			metadata.AgentGeneration < 0 {
 			warnings = append(warnings, fmt.Sprintf(
 				"ignored invalid ProjectGraph child Session %s",
 				sessionID,

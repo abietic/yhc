@@ -486,7 +486,13 @@ func TestProjectGraphSessionOnlyOrphanConvergesToInertReplay(t *testing.T) {
 		ParentSessionID: "selected", ParentThreadID: "selected-thread",
 		QueryKernelVersion: queryKernelVersionProjectGraph,
 		QueryKernelStage:   string(queryKernelStageForegroundChild),
-		Status:             "running", CWD: cwd, CreatedAt: now, UpdatedAt: now, MessageCount: 1,
+		GoalBinding: &session.PersistedGoalBinding{
+			Version: session.PersistedGoalBindingVersion,
+			GoalID:  "untrusted-legacy-goal", ObjectiveRevision: 1,
+			RootSessionID: "selected", RootThreadID: "selected-thread",
+			GoalTurnID: "untrusted-legacy-turn",
+		},
+		Status: "running", CWD: cwd, CreatedAt: now, UpdatedAt: now, MessageCount: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -525,6 +531,11 @@ func TestProjectGraphSessionOnlyOrphanConvergesToInertReplay(t *testing.T) {
 	}
 	detail, ok := query.AgentDetailSnapshot("orphan-agent")
 	if !ok || detail.Agent.Generation != 1 ||
+		detail.Agent.GoalID != "" ||
+		detail.Agent.GoalObjectiveRevision != 0 ||
+		detail.Agent.GoalRootSessionID != "" ||
+		detail.Agent.GoalRootThreadID != "" ||
+		detail.Agent.GoalTurnID != "" ||
 		detail.Agent.Error != "project_graph_orphan: child Session committed before durable Agent metadata" ||
 		detail.Thread.Status != RuntimeThreadAborted ||
 		len(detail.Thread.PendingInteractions) != 0 ||
@@ -791,6 +802,191 @@ func TestProjectGraphNegativeAdmissionGenerationFailsClosed(t *testing.T) {
 		!containsSessionWarning(warnings, "invalid ProjectGraph child Session negative-generation") ||
 		containsSessionWarning(warnings, "inferred generation 1") {
 		t.Fatalf("discovered=%#v warnings=%#v", discovered, warnings)
+	}
+}
+
+func TestP242aRootRestoreRequiresExactResumedChildGoalGeneration(t *testing.T) {
+	cwd := t.TempDir()
+	rootTranscriptDir := filepath.Join(cwd, "root-transcripts")
+	outputDir := filepath.Join(cwd, "agent-output")
+	const (
+		rootSessionID  = "goal-root-session"
+		rootThreadID   = "goal-root-thread"
+		childAgentID   = "goal-child-agent"
+		childSessionID = "goal-child-session"
+		childThreadID  = "goal-child-thread"
+		parentToolID   = "goal-child-tool"
+	)
+
+	secondStarted := make(chan struct{})
+	producer := tools.NewAgentRunner(1)
+	producer.SetOutputDir(outputDir)
+	producer.SetExecutor(replayAgentExecutorFunc(func(
+		ctx context.Context,
+		opts tools.AgentExecOptions,
+	) (*tools.AgentExecResult, error) {
+		if opts.Generation == 2 {
+			close(secondStarted)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return &tools.AgentExecResult{Result: "generation one complete"}, nil
+	}))
+	if _, err := tools.RunAgent(t.Context(), producer, tools.AgentExecOptions{
+		AgentID: childAgentID, SessionID: childSessionID,
+		ThreadID: childThreadID, ParentSessionID: rootSessionID,
+		ParentThreadID: rootThreadID, ToolUseID: parentToolID,
+		Task: "generation one",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, disposition, err := producer.SendOrResumeAgentMessage(
+		childAgentID,
+		tools.MessagePayload{Content: "generation two"},
+	); err != nil || disposition != "resumed" {
+		t.Fatalf("resume child = disposition %q, err %v", disposition, err)
+	}
+	<-secondStarted
+	if err := producer.AbortAgent(childAgentID); err != nil {
+		t.Fatal(err)
+	}
+	shutdownCtx, cancelShutdown := context.WithTimeout(
+		context.Background(),
+		2*time.Second,
+	)
+	defer cancelShutdown()
+	if err := producer.Shutdown(shutdownCtx); err != nil {
+		t.Fatal(err)
+	}
+	durable, err := producer.LoadPersistedAgentSnapshot(childAgentID)
+	if err != nil || durable.ExecutionGeneration() != 2 {
+		t.Fatalf("durable resumed child = %#v, err %v", durable, err)
+	}
+
+	parent := writeEngineSelectedSession(
+		t,
+		rootTranscriptDir,
+		rootSessionID,
+		"restore Goal descendants",
+	)
+	now := time.Now().UTC()
+	writeProjectGraphRootTestMetadata(t, parent, &session.SessionMetadataFull{
+		SessionID: rootSessionID, ThreadID: rootThreadID, CWD: cwd,
+		AgentIDs: []string{childAgentID},
+		GoalState: &session.PersistedGoalState{
+			Version: session.PersistedGoalStateVersion,
+			GoalID:  "goal-restore", Objective: "restore exact generation",
+			ObjectiveRevision: 1, Status: string(goalStatusPaused),
+			Revision: 4, LastGoalTurnID: "goal-turn-2",
+			CreatedAt: now.Add(-time.Minute), UpdatedAt: now,
+		},
+		CreatedAt: now.Add(-time.Minute), UpdatedAt: now, MessageCount: 2,
+	})
+	childRecorder := transcript.NewRecorder(
+		childSessionID,
+		filepath.Join(outputDir, "transcripts"),
+	)
+	if err := childRecorder.Replace([]*schema.Message{{
+		Role: schema.User, Content: "generation two",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	writeChildMetadata := func(generation int64) {
+		t.Helper()
+		if err := session.WriteSessionMetadata(
+			childRecorder,
+			&session.SessionMetadataFull{
+				SessionID: childSessionID, ThreadID: childThreadID,
+				AgentID: childAgentID, AgentGeneration: generation,
+				ParentSessionID: rootSessionID, ParentThreadID: rootThreadID,
+				ParentToolUseID:    parentToolID,
+				QueryKernelVersion: queryKernelVersionProjectGraph,
+				QueryKernelStage:   string(queryKernelStageBackgroundChild),
+				Status:             "aborted",
+				GoalBinding: &session.PersistedGoalBinding{
+					Version: session.PersistedGoalBindingVersion,
+					GoalID:  "goal-restore", ObjectiveRevision: 1,
+					RootSessionID: rootSessionID, RootThreadID: rootThreadID,
+					GoalTurnID: "goal-turn-2",
+				},
+				CWD: cwd, CreatedAt: now.Add(-time.Minute),
+				UpdatedAt: now, MessageCount: 1,
+			},
+		); err != nil {
+			t.Fatal(err)
+		}
+		if err := childRecorder.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeChildMetadata(3)
+	mismatchRunner := tools.NewAgentRunner(1)
+	mismatchRunner.SetOutputDir(outputDir)
+	mismatch := NewQueryEngine(QueryEngineConfig{
+		SessionID: "mismatch-process", CWD: cwd,
+		TranscriptDir: rootTranscriptDir, AgentRunner: mismatchRunner,
+	})
+	mismatchResult, err := mismatch.ResumeSessionInfo(
+		t.Context(),
+		session.SessionInfo{
+			SessionID: rootSessionID, CWD: cwd,
+			TranscriptDir:  rootTranscriptDir,
+			TranscriptPath: parent.Path(),
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mismatchResult.RestoredAgents) != 0 ||
+		!containsSessionWarning(
+			mismatchResult.Warnings,
+			"identity conflicts with its ProjectGraph child Session",
+		) {
+		t.Fatalf(
+			"mismatched generation restore = %#v warnings=%#v",
+			mismatchResult.RestoredAgents,
+			mismatchResult.Warnings,
+		)
+	}
+	mismatch.Close()
+
+	writeChildMetadata(2)
+	restoreRunner := tools.NewAgentRunner(1)
+	restoreRunner.SetOutputDir(outputDir)
+	restoredEngine := NewQueryEngine(QueryEngineConfig{
+		SessionID: "restored-process", CWD: cwd,
+		TranscriptDir: rootTranscriptDir, AgentRunner: restoreRunner,
+	})
+	t.Cleanup(restoredEngine.Close)
+	restored, err := restoredEngine.ResumeSessionInfo(
+		t.Context(),
+		session.SessionInfo{
+			SessionID: rootSessionID, CWD: cwd,
+			TranscriptDir:  rootTranscriptDir,
+			TranscriptPath: parent.Path(),
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(restored.RestoredAgents) != 1 ||
+		restored.RestoredAgents[0].AgentID != childAgentID {
+		t.Fatalf(
+			"exact generation restore = %#v warnings=%#v",
+			restored.RestoredAgents,
+			restored.Warnings,
+		)
+	}
+	detail, ok := restoredEngine.AgentDetailSnapshot(childAgentID)
+	if !ok ||
+		detail.Agent.Generation != 2 ||
+		detail.Agent.GoalID != "goal-restore" ||
+		detail.Agent.GoalObjectiveRevision != 1 ||
+		detail.Agent.GoalRootSessionID != rootSessionID ||
+		detail.Agent.GoalRootThreadID != rootThreadID ||
+		detail.Agent.GoalTurnID != "goal-turn-2" {
+		t.Fatalf("restored Goal-bound generation = ok:%v %#v", ok, detail.Agent)
 	}
 }
 

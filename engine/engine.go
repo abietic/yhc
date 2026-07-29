@@ -40,6 +40,7 @@ type QueryEngine struct {
 	goalMu                       sync.Mutex
 	planState                    PlanState
 	goalState                    *goalState
+	goalTurnRuntime              *goalTurnRuntime
 	goalService                  *goalService
 	planActiveTurnID             string
 	messages                     []*schema.Message
@@ -178,7 +179,8 @@ type QueryEngineConfig struct {
 	WebFetchModel               model.BaseChatModel
 	FileStateCache              *FileStateCache
 	AgentID                     string // non-empty when this engine is running a local/background sub-agent
-	AgentGeneration             int64  // first durable child Session admission generation
+	AgentGeneration             int64  // current durable child execution generation
+	goalBinding                 *goalExecutionIdentity
 	RuntimeState                *RuntimeStateStore
 	AdditionalDirs              []string // extra working directories added via /add-dir
 	PluginDirs                  []string // explicit plugin roots; defaults to user and project plugin directories
@@ -246,6 +248,7 @@ func newQueryEngineWithOptions(
 		config.HookExecutor = hooks.NewExecutor()
 	}
 	config.Clock = clock
+	config.goalBinding = cloneGoalExecutionIdentity(config.goalBinding)
 	if config.SessionID == "" {
 		config.SessionID = fmt.Sprintf("session-%d", clock().UnixNano())
 	}
@@ -516,6 +519,10 @@ func newQueryEngineWithOptions(
 		subExec.MCPManager = eng.mcpManager
 		subExec.SkillRegistry = eng.skillRegistry
 		subExec.WebFetchModel = eng.webFetchModel
+		subExec.goalBindingSnapshot = eng.currentGoalExecutionIdentity
+		if strings.TrimSpace(config.AgentID) == "" {
+			subExec.beginGoalChildWait = eng.goalService.beginForegroundChildWait
+		}
 		subExec.bindAgentWorktreeRuntime(
 			eng.worktreeLifecycle,
 			config.CWD,
@@ -832,6 +839,13 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}()
 		return events, terminal
 	}
+	if isGraphResume {
+		// A ProjectGraph permission decision resumes the same logical Goal
+		// turn through a fresh query transport turn. Rebind the retained
+		// process-local Goal identity without advancing Goal revision or
+		// treating the decision as user steering.
+		emitter.BindGoal(e.currentGoalExecutionIdentity())
+	}
 	if !isGraphResume &&
 		turnKernel.kind() == queryKernelProjectGraph &&
 		e.projectGraphCheckpoint != nil {
@@ -853,6 +867,50 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				})
 			}()
 			return events, terminal
+		}
+	}
+	if !isGraphResume {
+		goalEvent, goalIdentity, goalErr := e.goalService.beginTurn(
+			turnID,
+			true,
+			emitter.clock().UTC(),
+		)
+		if goalErr != nil {
+			e.releaseRuntimeItem(initialRuntimeItemID)
+			terminal := Terminal{
+				Reason: TerminalPersistenceError,
+				Err:    goalErr,
+			}
+			go func() {
+				defer close(events)
+				defer emitter.Close()
+				defer e.endPlanTurn(turnID)
+				emitter.Emit(QueryEvent{
+					Type:         EventTerminal,
+					TerminalInfo: &terminal,
+				})
+			}()
+			return events, terminal
+		}
+		if goalIdentity != nil {
+			emitter.BindGoal(goalIdentity)
+			if !emitter.Emit(goalEvent) {
+				e.releaseRuntimeItem(initialRuntimeItemID)
+				terminal := Terminal{
+					Reason: TerminalPersistenceError,
+					Err:    fmt.Errorf("goal turn projection was rejected"),
+				}
+				go func() {
+					defer close(events)
+					defer emitter.Close()
+					defer e.endPlanTurn(turnID)
+					emitter.Emit(QueryEvent{
+						Type:         EventTerminal,
+						TerminalInfo: &terminal,
+					})
+				}()
+				return events, terminal
+			}
 		}
 	}
 
@@ -3668,6 +3726,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		restoreClock().UTC(),
 	)
 	resumed.Warnings = append(resumed.Warnings, goalWarnings...)
+	restoredGoalBinding, goalBindingWarnings := restoreGoalBinding(
+		resumed.Metadata.GoalBinding,
+		resumed.Metadata.AgentID,
+	)
+	resumed.Warnings = append(resumed.Warnings, goalBindingWarnings...)
 	restoredUsage := transcript.UsageSummary{}
 	if loaded != nil {
 		restoredUsage = loaded.Usage
@@ -3697,6 +3760,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.config.ThreadID = restoredThreadID
 	e.config.AgentID = resumed.Metadata.AgentID
 	e.config.AgentGeneration = resumed.Metadata.AgentGeneration
+	e.config.goalBinding = cloneGoalExecutionIdentity(restoredGoalBinding)
 	e.config.ParentSessionID = resumed.Metadata.ParentSessionID
 	e.config.ParentThreadID = resumed.Metadata.ParentThreadID
 	e.config.ParentAgentID = resumed.Metadata.ParentAgentID
@@ -3738,6 +3802,12 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		e.subagentExecutor.PermissionMode = e.config.PermissionMode
 		e.subagentExecutor.ParentModelName = e.config.Model
 		e.subagentExecutor.ParentFileState = e.fileStateCache
+		e.subagentExecutor.goalBindingSnapshot = e.currentGoalExecutionIdentity
+		if strings.TrimSpace(e.config.AgentID) == "" {
+			e.subagentExecutor.beginGoalChildWait = e.goalService.beginForegroundChildWait
+		} else {
+			e.subagentExecutor.beginGoalChildWait = nil
+		}
 	}
 
 	if loaded != nil {
@@ -3763,6 +3833,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.transcript = recorder
 	e.planState = restoredPlanState
 	e.goalState = restoredGoalState
+	e.goalTurnRuntime = nil
 	e.planActiveTurnID = turnID
 	e.mu.Unlock()
 	e.goalMu.Unlock()

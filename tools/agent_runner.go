@@ -144,6 +144,7 @@ type AgentExecOptions struct {
 	ToolUseID               string   // Tool use ID that spawned this agent, if available
 	SubagentType            string   // The type of specialized agent (e.g., "Explore", "Plan")
 	AgentID                 string   // Runtime-assigned local/background agent ID
+	Generation              int64    `json:"-"` // Runner-owned execution generation for the current call
 	Name                    string   // Addressable name for SendMessage
 	TeamName                string   // Team context for spawning
 	Mode                    string   // Permission mode (e.g., "plan")
@@ -1135,6 +1136,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	})
 	storedOpts := cloneAgentExecOptions(opts)
 	storedOpts.AgentID = agentID
+	storedOpts.Generation = 1
 	storedOpts.ResumeMessages = nil
 	transcriptPath := transcript.NewRecorder(
 		sessionID,
@@ -1220,6 +1222,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	r.mu.Unlock()
 
 	execOpts := cloneAgentExecOptions(opts)
+	execOpts.Generation = running.runGeneration
 	return running, executor, agentCtx, cancel, execOpts, nil
 }
 
@@ -2177,6 +2180,7 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	agent.PendingMessageCount = 0
 	agent.runGeneration++
 	generation := agent.runGeneration
+	resumeOpts.Generation = generation
 	agent.Messages = append(cloneSchemaMessages(resumeMessages), &schema.Message{
 		Role:    schema.User,
 		Content: resumeOpts.Task,
@@ -2321,6 +2325,8 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 
 	agentCtx, cancel := context.WithCancel(WithAgentRunner(context.Background(), r))
 	now := time.Now()
+	generation := max(metadata.Generation+1, 1)
+	resumeOpts.Generation = generation
 	storedOpts := cloneAgentExecOptions(resumeOpts)
 	storedOpts.ResumeMessages = nil
 	running := &RunningAgent{
@@ -2350,7 +2356,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 		worktreeLifecycle: recoveredLifecycle(recoveredWorktree),
 		worktreeOwner:     recoveredOwner(recoveredWorktree),
 		cancel:            cancel,
-		runGeneration:     max(metadata.Generation+1, 1),
+		runGeneration:     generation,
 		mu:                &sync.Mutex{},
 	}
 	if err := r.prepareAgentLaunchLocked(agentCtx, executor, running); err != nil {
@@ -2365,7 +2371,6 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 	}
 	r.registerAgentSteeringLocked(agentID)
 	r.executionWG.Add(1)
-	generation := running.runGeneration
 	r.mu.Unlock()
 
 	go func() {

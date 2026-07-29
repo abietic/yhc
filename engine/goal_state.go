@@ -30,14 +30,15 @@ const (
 )
 
 var (
-	errGoalNotFound         = errors.New("goal does not exist")
-	errGoalAlreadyExists    = errors.New("an unfinished goal already exists")
-	errGoalUnavailable      = errors.New("goal state is unavailable")
-	errGoalUnsupportedScope = errors.New("goal requires a saved root session")
-	errGoalPlanConflict     = errors.New("goal and Plan cannot be active together")
-	errGoalTerminal         = errors.New("completed goal cannot transition")
-	errGoalBudget           = errors.New("goal requires a positive remaining token budget")
-	errGoalUsageUnavailable = errors.New("goal usage availability has not been revalidated")
+	errGoalNotFound           = errors.New("goal does not exist")
+	errGoalAlreadyExists      = errors.New("an unfinished goal already exists")
+	errGoalUnavailable        = errors.New("goal state is unavailable")
+	errGoalUnsupportedScope   = errors.New("goal requires a saved root session")
+	errGoalPlanConflict       = errors.New("goal and Plan cannot be active together")
+	errGoalTerminal           = errors.New("completed goal cannot transition")
+	errGoalBudget             = errors.New("goal requires a positive remaining token budget")
+	errGoalUsageUnavailable   = errors.New("goal usage availability has not been revalidated")
+	errGoalTransitionInFlight = errors.New("cannot change Goal state while a Goal turn is active")
 )
 
 // goalState is the QueryEngine-owned lifecycle snapshot. It is deliberately
@@ -96,7 +97,7 @@ func (s *goalService) create(request goalCreateRequest) (*goalState, error) {
 	if request.TokenBudget != nil && *request.TokenBudget == 0 {
 		return nil, errGoalBudget
 	}
-	return s.transition(func(
+	return s.transition(GoalLifecycleCreated, func(
 		current *goalState,
 		planState PlanState,
 		now time.Time,
@@ -132,7 +133,7 @@ func (s *goalService) edit(objective string) (*goalState, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.transition(func(
+	return s.transition(GoalLifecycleObjectiveEdited, func(
 		current *goalState,
 		_ PlanState,
 		now time.Time,
@@ -157,7 +158,7 @@ func (s *goalService) edit(objective string) (*goalState, error) {
 }
 
 func (s *goalService) pause() (*goalState, error) {
-	return s.transition(func(
+	return s.transition(GoalLifecyclePaused, func(
 		current *goalState,
 		_ PlanState,
 		now time.Time,
@@ -185,7 +186,7 @@ func (s *goalService) pause() (*goalState, error) {
 }
 
 func (s *goalService) resume() (*goalState, error) {
-	return s.transition(func(
+	return s.transition(GoalLifecycleResumed, func(
 		current *goalState,
 		planState PlanState,
 		now time.Time,
@@ -226,7 +227,7 @@ func (s *goalService) setBudget(tokenBudget uint64) (*goalState, error) {
 	if tokenBudget == 0 {
 		return nil, errGoalBudget
 	}
-	return s.transition(func(
+	return s.transition(GoalLifecycleBudgetUpdated, func(
 		current *goalState,
 		_ PlanState,
 		now time.Time,
@@ -261,6 +262,13 @@ func (s *goalService) clear() error {
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
 	defer e.goalMu.Unlock()
+	if e.planActiveTurnID != "" {
+		return fmt.Errorf(
+			"%w: turn %s owns the boundary",
+			errGoalTransitionInFlight,
+			e.planActiveTurnID,
+		)
+	}
 	if e.goalState == nil {
 		return nil
 	}
@@ -270,11 +278,41 @@ func (s *goalService) clear() error {
 	if err := e.persistSessionCheckpointMessagesLocked("", nil, nil); err != nil {
 		return fmt.Errorf("clear goal checkpoint: %w", err)
 	}
+	cleared := cloneGoalState(e.goalState)
 	e.goalState = nil
+	e.goalTurnRuntime = nil
+	e.mu.Lock()
+	clock := e.config.Clock
+	sessionID := e.config.SessionID
+	threadID := e.config.ThreadID
+	agentID := e.config.AgentID
+	e.mu.Unlock()
+	if clock == nil {
+		clock = time.Now
+	}
+	if cleared != nil &&
+		!cleared.unavailable &&
+		strings.TrimSpace(cleared.GoalID) != "" {
+		e.projectGoalLifecycle(
+			GoalLifecycleCleared,
+			cleared,
+			"",
+			clock().UTC(),
+		)
+	} else if e.runtimeState != nil {
+		_ = e.runtimeState.RestoreGoalSnapshot(
+			sessionID,
+			threadID,
+			agentID,
+			nil,
+			clock().UTC(),
+		)
+	}
 	return nil
 }
 
 func (s *goalService) transition(
+	phase GoalLifecyclePhase,
 	build func(*goalState, PlanState, time.Time) (*goalState, error),
 ) (*goalState, error) {
 	if s == nil || s.engine == nil {
@@ -287,6 +325,17 @@ func (s *goalService) transition(
 	defer e.goalMu.Unlock()
 	if err := e.validateGoalScopeLocked(); err != nil {
 		return nil, err
+	}
+	if e.planActiveTurnID != "" || e.goalTurnRuntime != nil {
+		owner := e.planActiveTurnID
+		if owner == "" && e.goalTurnRuntime != nil {
+			owner = e.goalTurnRuntime.identity.GoalTurnID
+		}
+		return nil, fmt.Errorf(
+			"%w: turn %s owns the boundary",
+			errGoalTransitionInFlight,
+			owner,
+		)
 	}
 	e.mu.Lock()
 	clock := e.config.Clock
@@ -301,10 +350,19 @@ func (s *goalService) transition(
 	if next == nil {
 		return nil, fmt.Errorf("goal transition produced no state")
 	}
+	if e.goalState != nil &&
+		next.GoalID == e.goalState.GoalID &&
+		next.Revision == e.goalState.Revision {
+		return cloneGoalState(e.goalState), nil
+	}
 	if err := e.persistSessionCheckpointMessagesLocked("", nil, next); err != nil {
 		return nil, fmt.Errorf("persist goal transition: %w", err)
 	}
 	e.goalState = cloneGoalState(next)
+	if e.goalState != nil && e.goalState.Status != goalStatusActive {
+		e.goalTurnRuntime = nil
+	}
+	e.projectGoalLifecycle(phase, next, "", next.UpdatedAt)
 	return cloneGoalState(next), nil
 }
 

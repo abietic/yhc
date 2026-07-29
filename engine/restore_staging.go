@@ -63,6 +63,7 @@ func cloneRestoreSessionMetadata(metadata session.SessionMetadata) session.Sessi
 	cloned.AgentIDs = append([]string(nil), metadata.AgentIDs...)
 	cloned.PendingRequestIDs = append([]string(nil), metadata.PendingRequestIDs...)
 	cloned.GoalState = clonePersistedGoalState(metadata.GoalState)
+	cloned.GoalBinding = clonePersistedGoalBinding(metadata.GoalBinding)
 	return cloned
 }
 
@@ -333,6 +334,20 @@ func (e *QueryEngine) activateResumedRuntime(
 				"could not rebuild the runtime Plan projection: " + err.Error(),
 			)
 		}
+	}
+	e.goalMu.Lock()
+	restoredGoal := cloneGoalState(e.goalState)
+	e.goalMu.Unlock()
+	if err := e.runtimeState.RestoreGoalSnapshot(
+		activation.sessionID,
+		activation.threadID,
+		activation.metadata.AgentID,
+		restoredGoal,
+		activation.metadata.LastActiveAt,
+	); err != nil {
+		appendWarning(
+			"could not rebuild the runtime Goal projection: " + err.Error(),
+		)
 	}
 	if e.administrationOnly {
 		return

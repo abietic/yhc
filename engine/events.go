@@ -95,6 +95,11 @@ type QueryEvent struct {
 	// For QueryEngine-owned Plan phase changes.
 	PlanStateTransition *PlanStateTransitionEvent
 
+	// GoalLifecycle is the ordered, presentation-free projection of one
+	// QueryEngine-owned Goal transition. Durable Goal state remains the
+	// lifecycle authority; reducers may only replay this detached snapshot.
+	GoalLifecycle *GoalLifecycleEvent
+
 	// For terminal (final event when the query loop ends)
 	TerminalInfo *Terminal
 
@@ -135,6 +140,7 @@ const (
 	EventClassifierStatus    QueryEventType = "classifier_status"
 	EventPermissionReview    QueryEventType = "permission_review"
 	EventPlanStateTransition QueryEventType = "plan_state_transition"
+	EventGoalLifecycle       QueryEventType = "goal_lifecycle"
 	EventCanonicalProjection QueryEventType = "canonical_projection"
 )
 
@@ -153,6 +159,16 @@ type RuntimeEventEnvelope struct {
 	Sequence        uint64
 	Timestamp       time.Time
 	CausationID     string
+	AgentGeneration int64
+	// Goal identity is additive execution attribution. Goal lifecycle events
+	// still carry the complete detached snapshot; ordinary root/child events
+	// carry only this exact immutable binding.
+	GoalID                string
+	GoalObjectiveRevision uint64
+	GoalRootSessionID     string
+	GoalRootThreadID      string
+	GoalRootAgentID       string
+	GoalTurnID            string
 }
 
 // RuntimeEventFamily groups the existing event vocabulary into stable reducer
@@ -193,7 +209,8 @@ func (e QueryEvent) Family() RuntimeEventFamily {
 		return RuntimeFamilyInteractive
 	case EventPermissionReview:
 		return RuntimeFamilyInteractive
-	case EventCompactBoundary, EventMaxTurnsReached, EventPlanStateTransition:
+	case EventCompactBoundary, EventMaxTurnsReached, EventPlanStateTransition,
+		EventGoalLifecycle:
 		return RuntimeFamilyPlanUsage
 	case EventTerminal, EventUserInterruption:
 		return RuntimeFamilyTerminal
@@ -212,6 +229,7 @@ func IsLosslessRuntimeEvent(eventType QueryEventType) bool {
 		EventPermissionRequest,
 		EventPermissionResolved,
 		EventPlanStateTransition,
+		EventGoalLifecycle,
 		EventWorktreeLifecycle,
 		EventCanonicalProjection,
 		EventTerminal:

@@ -234,6 +234,7 @@ func childForkMetadata(
 	// A fork is a distinct root thread. It must not inherit the source root's
 	// Goal lifecycle or accidentally activate its durable continuation state.
 	child.GoalState = nil
+	child.GoalBinding = nil
 	child.RuntimeRevision = 0
 	if child.PlanState != nil {
 		child.PlanState.PlanFileIdentity = opts.PlanFileIdentity
@@ -472,7 +473,23 @@ type PersistedPlanState struct {
 	Revision              uint64 `json:"revision"`
 }
 
-const PersistedGoalStateVersion uint16 = 1
+const (
+	PersistedGoalStateVersion   uint16 = 1
+	PersistedGoalBindingVersion uint16 = 1
+)
+
+// PersistedGoalBinding attributes one child Session generation to the exact
+// root Goal turn that created it. It is inert identity only and carries no
+// mutation, continuation, provider, or permission authority.
+type PersistedGoalBinding struct {
+	Version           uint16 `json:"version"`
+	GoalID            string `json:"goal_id"`
+	ObjectiveRevision uint64 `json:"objective_revision"`
+	RootSessionID     string `json:"root_session_id"`
+	RootThreadID      string `json:"root_thread_id"`
+	RootAgentID       string `json:"root_agent_id,omitempty"`
+	GoalTurnID        string `json:"goal_turn_id"`
+}
 
 // PersistedGoalState is the durable, presentation-free snapshot for one root
 // Session Goal. It contains stable data only; callbacks, model/provider
@@ -568,9 +585,9 @@ type SessionMetadataFull struct {
 	Provider string `json:"provider,omitempty"`
 	ThreadID string `json:"thread_id,omitempty"`
 	AgentID  string `json:"agent_id,omitempty"`
-	// AgentGeneration identifies the first durable execution generation that
-	// admitted this child Session. Existing child Sessions retain their pinned
-	// generation while Agent metadata owns later continuation generations.
+	// AgentGeneration identifies the current durable execution generation for
+	// this child Session. Agent metadata and GoalBinding admission must name
+	// the same generation before restore projects descendant attribution.
 	AgentGeneration int64  `json:"agent_generation,omitempty"`
 	AgentName       string `json:"agent_name,omitempty"`
 	AgentRole       string `json:"agent_role,omitempty"`
@@ -589,7 +606,11 @@ type SessionMetadataFull struct {
 	PlanState *PersistedPlanState `json:"plan_state,omitempty"`
 	// GoalState is additive and versioned independently from outer Session
 	// metadata. Older readers ignore it and retain ordinary Session behavior.
-	GoalState      *PersistedGoalState      `json:"goal_state,omitempty"`
+	GoalState *PersistedGoalState `json:"goal_state,omitempty"`
+	// GoalBinding is present only on Goal-bound descendant Sessions. The root
+	// Goal remains authoritative and child readers cannot turn this identity
+	// into mutation authority.
+	GoalBinding    *PersistedGoalBinding    `json:"goal_binding,omitempty"`
 	GraphInterrupt *PersistedGraphInterrupt `json:"graph_interrupt,omitempty"`
 	WorktreePath   string                   `json:"worktree_path,omitempty"`
 	WorktreeBranch string                   `json:"worktree_branch,omitempty"`
