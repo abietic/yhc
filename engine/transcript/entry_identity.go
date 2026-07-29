@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/internal/promptrecord"
 )
 
 const (
@@ -92,6 +93,7 @@ type DurableEntry struct {
 	FileStates   map[string]FileState
 	Usage        *UsageSummary
 	GoalUsage    *GoalUsageRecord
+	HasMediaRefs bool
 }
 
 type trackedMessageIdentity struct {
@@ -170,24 +172,29 @@ func legacyTranscriptEntryIdentity(
 }
 
 func transcriptEntryPayloadDigest(entry recordEntry) (string, error) {
+	persisted := entry.persistable()
 	payload, err := json.Marshal(struct {
-		Message      *schema.Message      `json:"message,omitempty"`
-		Messages     []*schema.Message    `json:"messages,omitempty"`
-		Replacements []Replacement        `json:"replacements,omitempty"`
-		MetaKey      string               `json:"meta_key,omitempty"`
-		MetaValue    string               `json:"meta_value,omitempty"`
-		FileStates   map[string]FileState `json:"file_states,omitempty"`
-		Usage        *UsageSummary        `json:"usage,omitempty"`
-		GoalUsage    *GoalUsageRecord     `json:"goal_usage,omitempty"`
+		Message        *schema.Message       `json:"message,omitempty"`
+		Messages       []*schema.Message     `json:"messages,omitempty"`
+		UserPrompt     *promptrecord.Record  `json:"user_prompt,omitempty"`
+		PromptMessages []promptMessageRecord `json:"prompt_messages,omitempty"`
+		Replacements   []Replacement         `json:"replacements,omitempty"`
+		MetaKey        string                `json:"meta_key,omitempty"`
+		MetaValue      string                `json:"meta_value,omitempty"`
+		FileStates     map[string]FileState  `json:"file_states,omitempty"`
+		Usage          *UsageSummary         `json:"usage,omitempty"`
+		GoalUsage      *GoalUsageRecord      `json:"goal_usage,omitempty"`
 	}{
-		Message:      entry.Message,
-		Messages:     entry.Messages,
-		Replacements: entry.Replacements,
-		MetaKey:      entry.MetaKey,
-		MetaValue:    entry.MetaValue,
-		FileStates:   entry.FileStates,
-		Usage:        entry.Usage,
-		GoalUsage:    entry.GoalUsage,
+		Message:        persisted.Message,
+		Messages:       persisted.Messages,
+		UserPrompt:     persisted.UserPrompt,
+		PromptMessages: persisted.PromptMessages,
+		Replacements:   persisted.Replacements,
+		MetaKey:        persisted.MetaKey,
+		MetaValue:      persisted.MetaValue,
+		FileStates:     persisted.FileStates,
+		Usage:          persisted.Usage,
+		GoalUsage:      persisted.GoalUsage,
 	})
 	if err != nil {
 		return "", fmt.Errorf("encode transcript entry payload: %w", err)
@@ -239,6 +246,7 @@ func durableEntryFromRecord(
 		FileStates:   cloneFileStates(entry.FileStates),
 		Usage:        usage,
 		GoalUsage:    goalUsage,
+		HasMediaRefs: entry.UserPrompt != nil || len(entry.PromptMessages) > 0,
 	}
 }
 
@@ -247,6 +255,7 @@ func (r *Recorder) trackLoadedMessageIdentitiesLocked(entries []recordEntry) {
 		return
 	}
 	r.messageIdentities = make(map[*schema.Message][]trackedMessageIdentity)
+	r.promptRecords = make(map[*schema.Message]promptrecord.Record)
 	for _, entry := range entries {
 		r.trackMessageIdentityLocked(entry)
 	}
@@ -259,13 +268,37 @@ func (r *Recorder) trackMessageIdentityLocked(entry recordEntry) {
 		return
 	}
 	if entry.Message != nil {
+		if entry.UserPrompt != nil {
+			r.trackPromptRecordLocked(entry.Message, *entry.UserPrompt)
+		}
 		r.trackOneMessageIdentityLocked(entry, entry.Message, 0)
+	}
+	for _, indexed := range entry.PromptMessages {
+		if indexed.Index >= 0 && indexed.Index < len(entry.Messages) {
+			r.trackPromptRecordLocked(
+				entry.Messages[indexed.Index],
+				indexed.Prompt,
+			)
+		}
 	}
 	for index, message := range entry.Messages {
 		if message != nil {
 			r.trackOneMessageIdentityLocked(entry, message, index)
 		}
 	}
+}
+
+func (r *Recorder) trackPromptRecordLocked(
+	message *schema.Message,
+	record promptrecord.Record,
+) {
+	if r == nil || message == nil {
+		return
+	}
+	if r.promptRecords == nil {
+		r.promptRecords = make(map[*schema.Message]promptrecord.Record)
+	}
+	r.promptRecords[message] = record.Clone()
 }
 
 func (r *Recorder) trackOneMessageIdentityLocked(
@@ -306,6 +339,84 @@ func (r *Recorder) LatestMessageEntryIdentity(message *schema.Message) (MessageE
 	}
 	latest := tracked[len(tracked)-1]
 	return MessageEntryIdentity{Record: latest.Identity, Index: latest.Index}, true
+}
+
+// RebindPromptRecords transfers durable prompt ownership from one equivalent
+// in-memory projection to another. Resume repair may clone schema messages;
+// without this explicit handoff, a later lifecycle checkpoint could serialize
+// the clone as legacy inline media.
+func (r *Recorder) RebindPromptRecords(
+	source []*schema.Message,
+	target []*schema.Message,
+) error {
+	if r == nil || len(source) == 0 || len(target) == 0 {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	type candidate struct {
+		digest     string
+		record     promptrecord.Record
+		identities []trackedMessageIdentity
+	}
+	candidates := make([]candidate, 0)
+	for _, message := range source {
+		record, ok := r.promptRecords[message]
+		if !ok {
+			continue
+		}
+		digest, err := transcriptMessageDigest(
+			messageKind(message),
+			message,
+		)
+		if err != nil {
+			return err
+		}
+		candidates = append(candidates, candidate{
+			digest: digest,
+			record: record.Clone(),
+			identities: append(
+				[]trackedMessageIdentity(nil),
+				r.messageIdentities[message]...,
+			),
+		})
+	}
+	candidateIndex := 0
+	for _, message := range target {
+		if message == nil {
+			continue
+		}
+		if _, alreadyBound := r.promptRecords[message]; alreadyBound {
+			continue
+		}
+		digest, err := transcriptMessageDigest(
+			messageKind(message),
+			message,
+		)
+		if err != nil {
+			return err
+		}
+		match := -1
+		for index := candidateIndex; index < len(candidates); index++ {
+			if candidates[index].digest == digest {
+				match = index
+				break
+			}
+		}
+		if match < 0 {
+			continue
+		}
+		current := candidates[match]
+		candidateIndex = match + 1
+		r.trackPromptRecordLocked(message, current.record)
+		if len(current.identities) > 0 {
+			r.messageIdentities[message] = append(
+				r.messageIdentities[message],
+				current.identities...,
+			)
+		}
+	}
+	return nil
 }
 
 type rewriteMessageCandidate struct {
@@ -399,6 +510,10 @@ func (r *Recorder) prepareRewriteEntriesLocked(
 			Timestamp: time.Now().UTC(),
 			Kind:      kind,
 			Message:   message,
+		}
+		if record, ok := r.promptRecords[message]; ok {
+			entry.Kind = promptrecord.Kind
+			entry.UserPrompt = userPromptPointer(record)
 		}
 		if matched {
 			identity := *candidate.entry.EntryID

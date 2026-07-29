@@ -86,7 +86,12 @@ func repairLoadedMessages(messages []*schema.Message) []*schema.Message {
 				repaired = append(repaired, toolResult)
 			}
 		default:
-			repaired = append(repaired, cloneMessage(msg))
+			if msg.Role == schema.User &&
+				len(msg.UserInputMultiContent) > 0 {
+				repaired = append(repaired, msg)
+			} else {
+				repaired = append(repaired, cloneMessage(msg))
+			}
 		}
 	}
 

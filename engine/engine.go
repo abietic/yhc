@@ -463,7 +463,18 @@ func newQueryEngineWithOptions(
 		loadedTranscript = loaded
 		eng.restoreUsageSummary(loaded.Usage)
 		if len(loaded.Messages) > 0 {
-			eng.messages, _ = repairLoadedMessagesWithInterruption(loaded.Messages)
+			repaired, _ := repairLoadedMessagesWithInterruption(loaded.Messages)
+			if err := eng.transcript.RebindPromptRecords(
+				loaded.Messages,
+				repaired,
+			); err != nil {
+				eng.messages = append(
+					[]*schema.Message(nil),
+					loaded.Messages...,
+				)
+			} else {
+				eng.messages = repaired
+			}
 		}
 		if len(loaded.Replacements) > 0 {
 			eng.contentReplacementState = ReconstructContentReplacementState(
@@ -1306,11 +1317,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 		history := newConversationHistory(baseMessages)
 		history.observeAssistant = e.observeProviderUsageMessage
-		for _, attachment := range promptHookAttachments {
-			if attachment != nil {
-				emitter.Emit(QueryEvent{Type: EventAttachment, AttachmentMessage: attachment})
-			}
-		}
 
 		userContext := promptctx.BuildUserContext(e.config.CWD, e.config.Clock())
 		systemContext := promptctx.BuildSystemContext(queryCtx, e.config.CWD)
@@ -1379,7 +1385,37 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 		e.mu.Unlock()
 		var transcriptPersistenceErr error
-		if isGraphResume {
+		durableRichPrompt := admittedPrompt != nil &&
+			admittedPrompt.hasImages() &&
+			!isGraphResume &&
+			!initialTurnTranscriptStored
+		if durableRichPrompt {
+			durableRecord, persistErr := e.persistAdmittedPromptMedia(
+				ctx,
+				turnID,
+				admittedPrompt,
+			)
+			if persistErr == nil {
+				persistErr = e.recordDurableUserPrompt(
+					durableRecord,
+					userMsg,
+					admittedPrompt,
+				)
+			}
+			if persistErr == nil {
+				if transcriptNeedsCheckpoint {
+					persistErr = e.recordTranscriptBoundary(
+						transcript.LifecycleCheckpoint,
+						baseMessages,
+					)
+				} else if len(promptHookAttachments) > 0 {
+					persistErr = e.recordTranscriptMessages(
+						promptHookAttachments,
+					)
+				}
+			}
+			transcriptPersistenceErr = persistErr
+		} else if isGraphResume {
 			transcriptPersistenceErr = nil
 			persistedMessageCount = len(baseMessages)
 		} else if initialTurnTranscriptStored {
@@ -1400,6 +1436,28 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			transcriptNeedsCheckpoint = false
 		} else {
 			transcriptNeedsCheckpoint = true
+		}
+		if durableRichPrompt && transcriptPersistenceErr != nil {
+			terminal := &Terminal{
+				Reason: TerminalPersistenceError,
+				Err: fmt.Errorf(
+					"persist durable user prompt: %w",
+					transcriptPersistenceErr,
+				),
+			}
+			emitter.Emit(QueryEvent{
+				Type:         EventTerminal,
+				TerminalInfo: terminal,
+			})
+			return
+		}
+		for _, attachment := range promptHookAttachments {
+			if attachment != nil {
+				emitter.Emit(QueryEvent{
+					Type:              EventAttachment,
+					AttachmentMessage: attachment,
+				})
+			}
 		}
 		if isGoalContinuation && transcriptPersistenceErr == nil {
 			transcriptPersistenceErr = e.goalService.markContinuationDelivered(
@@ -3956,9 +4014,15 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		sourceDir = e.config.TranscriptDir
 	}
 	recorder := transcript.NewRecorder(resumed.SessionID, sourceDir)
-	loaded, loadErr := recorder.LoadFull()
+	loaded, loadErr := recorder.LoadFullContext(ctx)
 	if loadErr != nil {
 		return nil, fmt.Errorf("load resumed execution context: %w", loadErr)
+	}
+	if err := recorder.RebindPromptRecords(
+		loaded.Messages,
+		resumed.Messages,
+	); err != nil {
+		return nil, fmt.Errorf("bind resumed durable prompts: %w", err)
 	}
 	restoredInputCoordinator, coordinatorErr := NewRuntimeInputCoordinator(
 		RuntimeInputCoordinatorConfig{

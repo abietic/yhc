@@ -241,6 +241,12 @@ type storedPromptMedia struct {
 	detail   PromptImageDetail
 }
 
+type promptMediaSnapshot struct {
+	data     []byte
+	mimeType string
+	detail   PromptImageDetail
+}
+
 type turnMediaStore struct {
 	mu         sync.Mutex
 	storeID    string
@@ -329,6 +335,30 @@ func (s *turnMediaStore) matchesPromptMedia(
 		media.mimeType == mimeType &&
 		media.detail == detail &&
 		len(media.data) == byteCount
+}
+
+func (s *turnMediaStore) snapshotPromptMedia(
+	ref MediaRef,
+) (promptMediaSnapshot, error) {
+	if s == nil {
+		return promptMediaSnapshot{}, fmt.Errorf("prompt media store unavailable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.destroyed ||
+		ref.storeID != s.storeID ||
+		ref.generation != s.generation {
+		return promptMediaSnapshot{}, fmt.Errorf("prompt media reference expired")
+	}
+	media := s.media[ref.mediaID]
+	if media == nil {
+		return promptMediaSnapshot{}, fmt.Errorf("prompt media reference unavailable")
+	}
+	return promptMediaSnapshot{
+		data:     append([]byte(nil), media.data...),
+		mimeType: media.mimeType,
+		detail:   media.detail,
+	}, nil
 }
 
 func (s *turnMediaStore) destroy() {
@@ -838,6 +868,18 @@ func (input *AdmittedPromptInput) textForHook() string {
 		}
 	}
 	return builder.String()
+}
+
+func (input *AdmittedPromptInput) hasImages() bool {
+	if input == nil {
+		return false
+	}
+	for _, part := range input.parts {
+		if part.kind == promptPartImage {
+			return true
+		}
+	}
+	return false
 }
 
 func (input *AdmittedPromptInput) withHookRewrite(

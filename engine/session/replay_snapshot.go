@@ -88,7 +88,7 @@ func LoadSessionReplaySnapshot(
 	if _, err := os.Stat(recorder.Path()); err != nil {
 		return nil, fmt.Errorf("stat session transcript: %w", err)
 	}
-	loaded, err := recorder.LoadFull()
+	loaded, err := recorder.LoadFullContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load transcript: %w", err)
 	}

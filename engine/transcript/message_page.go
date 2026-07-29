@@ -31,6 +31,9 @@ var (
 	// ErrTranscriptEntryIdentityConflict reports the same persisted record ID
 	// on different physical records. Returning the page would make dedup unsafe.
 	ErrTranscriptEntryIdentityConflict = errors.New("transcript entry identity conflict")
+	// ErrTranscriptRichPagingUnsupported prevents bounded paging from silently
+	// omitting ref-backed prompt records before P30.2c owns typed descriptors.
+	ErrTranscriptRichPagingUnsupported = errors.New("ref-backed transcript paging is unsupported")
 )
 
 // MessageEntryIdentity names one logical message within a physical durable
@@ -326,6 +329,9 @@ func selectLifecyclePage(
 	if err != nil || !isLifecycleBoundaryKind(LifecycleBoundaryKind(entry.Kind)) {
 		return fmt.Errorf("%w: lifecycle record no longer decodes", ErrTranscriptRevisionChanged)
 	}
+	if entryContainsMediaRefs(entry) {
+		return ErrTranscriptRichPagingUnsupported
+	}
 	if boundary.MessageBefore > len(entry.Messages) {
 		return fmt.Errorf("%w: lifecycle message boundary changed", ErrTranscriptRevisionChanged)
 	}
@@ -396,6 +402,9 @@ func selectReverseMessagePage(
 			result.Corruptions++
 			continue
 		}
+		if entryContainsMediaRefs(entry) {
+			return ErrTranscriptRichPagingUnsupported
+		}
 		ordinal := uint64(0)
 		if ordinalKnown {
 			if validBefore == 0 {
@@ -460,6 +469,10 @@ func selectReverseMessagePage(
 	}
 	result.HasMore = len(*selected) == limit && before > 0
 	return nil
+}
+
+func entryContainsMediaRefs(entry recordEntry) bool {
+	return entry.UserPrompt != nil || len(entry.PromptMessages) > 0
 }
 
 func readTranscriptLineBefore(

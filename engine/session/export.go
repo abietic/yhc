@@ -14,6 +14,10 @@ import (
 	"github.com/abietic/yhc/engine/transcript"
 )
 
+// ErrMediaExportUnsupported prevents presentation export from claiming a
+// portable result while private media bytes cannot be represented.
+var ErrMediaExportUnsupported = errors.New("media_export_unsupported")
+
 // ExportFormat specifies the output format for session export.
 type ExportFormat int
 
@@ -113,6 +117,9 @@ func ExportSession(opts ExportOptions) (*ExportResult, error) {
 	loadResult, err := rec.LoadFull()
 	if err != nil {
 		return nil, fmt.Errorf("load session: %w", err)
+	}
+	if loadResult.HasMediaRefs {
+		return nil, ErrMediaExportUnsupported
 	}
 	if len(loadResult.Messages) == 0 {
 		return nil, fmt.Errorf("session %s has no messages", opts.SessionID)

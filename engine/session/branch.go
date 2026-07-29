@@ -17,6 +17,10 @@ import (
 	"github.com/abietic/yhc/engine/transcript"
 )
 
+// ErrMediaBranchUnsupported is the P30.2a compatibility guard. P30.2c may
+// replace it only after prefix-exact private media copying is implemented.
+var ErrMediaBranchUnsupported = transcript.ErrMediaBranchUnsupported
+
 // BranchOptions configures session branching behavior.
 type BranchOptions struct {
 	// SourceSessionID is the session to branch from.
@@ -114,6 +118,11 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 	}
 	if copyCount <= 0 {
 		return nil, errors.New("no messages to branch from")
+	}
+	for _, index := range loaded.MediaMessageIndexes {
+		if index < copyCount {
+			return nil, ErrMediaBranchUnsupported
+		}
 	}
 
 	now := time.Now().UTC()

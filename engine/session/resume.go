@@ -144,7 +144,7 @@ func ResumeSession(ctx context.Context, opts ResumeOptions) (*ResumedSession, er
 		return nil, errors.New("session transcript path is empty")
 	}
 
-	loadResult, err := recorder.LoadFull()
+	loadResult, err := recorder.LoadFullContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load transcript: %w", err)
 	}

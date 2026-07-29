@@ -3,6 +3,7 @@ package transcript
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -10,11 +11,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sync"
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/internal/mediastore"
+	"github.com/abietic/yhc/engine/internal/promptrecord"
 )
 
 // Recorder persists messages to session storage for --resume support.
@@ -27,8 +31,10 @@ type Recorder struct {
 	parentDirSyncPending     bool
 	partialLineRepairPending bool
 	messageIdentities        map[*schema.Message][]trackedMessageIdentity
+	promptRecords            map[*schema.Message]promptrecord.Record
 	syncFile                 func(*os.File) error
 	syncDir                  func(string) error
+	beforeEncode             func(string) error
 }
 
 // DurabilityUncertainError means a write reached the operating system, but its
@@ -39,6 +45,14 @@ type DurabilityUncertainError struct {
 	Operation string
 	Err       error
 }
+
+// ErrMediaBranchUnsupported is the P30.2a fail-closed branch guard. P30.2c
+// replaces it only after prefix-exact private media copying exists.
+var ErrMediaBranchUnsupported = errors.New("media_branch_unsupported")
+
+var durablePromptKindPattern = regexp.MustCompile(
+	`"kind"[ \t\r\n]*:[ \t\r\n]*"user-prompt"`,
+)
 
 func (e *DurabilityUncertainError) Error() string {
 	if e == nil {
@@ -62,12 +76,14 @@ func IsDurabilityUncertain(err error) bool {
 }
 
 type recordEntry struct {
-	Timestamp    time.Time         `json:"timestamp"`
-	EntryID      *EntryIdentity    `json:"entry_id,omitempty"`
-	Kind         string            `json:"kind,omitempty"`
-	Message      *schema.Message   `json:"message,omitempty"`
-	Messages     []*schema.Message `json:"messages,omitempty"`
-	Replacements []Replacement     `json:"replacements,omitempty"`
+	Timestamp      time.Time             `json:"timestamp"`
+	EntryID        *EntryIdentity        `json:"entry_id,omitempty"`
+	Kind           string                `json:"kind,omitempty"`
+	Message        *schema.Message       `json:"message,omitempty"`
+	Messages       []*schema.Message     `json:"messages,omitempty"`
+	UserPrompt     *promptrecord.Record  `json:"user_prompt,omitempty"`
+	PromptMessages []promptMessageRecord `json:"prompt_messages,omitempty"`
+	Replacements   []Replacement         `json:"replacements,omitempty"`
 	// Metadata fields (used when Kind == "metadata")
 	MetaKey   string `json:"meta_key,omitempty"`
 	MetaValue string `json:"meta_value,omitempty"`
@@ -78,6 +94,27 @@ type recordEntry struct {
 	// repeated boundary messages as new model calls.
 	Usage     *UsageSummary    `json:"usage,omitempty"`
 	GoalUsage *GoalUsageRecord `json:"goal_usage,omitempty"`
+}
+
+type promptMessageRecord struct {
+	Index  int                 `json:"index"`
+	Prompt promptrecord.Record `json:"prompt"`
+}
+
+func (r *promptMessageRecord) UnmarshalJSON(data []byte) error {
+	type wirePromptMessageRecord promptMessageRecord
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var decoded wirePromptMessageRecord
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return errors.New("durable prompt snapshot has trailing data")
+	}
+	*r = promptMessageRecord(decoded)
+	return nil
 }
 
 // LifecycleBoundaryKind identifies one durable active-context transition.
@@ -163,6 +200,13 @@ type LoadResult struct {
 	// intended for the Goal ledger. Goal recovery treats any such coverage as
 	// fail-closed instead of borrowing Session totals.
 	GoalUsageCorruptions []CorruptionInfo
+	// HasMediaRefs reports that at least one valid physical record references
+	// the Session-private media sidecar. Lifecycle operations use this as a
+	// fail-closed compatibility gate until P30.2c owns ref copying and paging.
+	HasMediaRefs bool
+	// MediaMessageIndexes identifies ref-backed prompts in the final active
+	// message projection. Indexes use the same zero-based order as Messages.
+	MediaMessageIndexes []int
 }
 
 // NewRecorder creates a new transcript recorder.
@@ -192,12 +236,18 @@ func (r *Recorder) Load() ([]*schema.Message, error) {
 // recorded in LoadResult.Corruptions rather than causing a hard failure.
 // This mirrors the reference's graceful handling of partial writes from crashes.
 func (r *Recorder) LoadFull() (*LoadResult, error) {
+	return r.LoadFullContext(context.Background())
+}
+
+// LoadFullContext is LoadFull with cancellation propagated through private
+// media resolution.
+func (r *Recorder) LoadFullContext(ctx context.Context) (*LoadResult, error) {
 	if r == nil {
 		return &LoadResult{}, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	result, entries, err := loadTranscriptFile(r.Path())
+	result, entries, err := loadTranscriptFileContext(ctx, r.Path())
 	if err != nil {
 		return nil, err
 	}
@@ -206,8 +256,18 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 }
 
 func loadTranscriptFile(path string) (*LoadResult, []recordEntry, error) {
+	return loadTranscriptFileContext(context.Background(), path)
+}
+
+func loadTranscriptFileContext(
+	ctx context.Context,
+	path string,
+) (*LoadResult, []recordEntry, error) {
 	if path == "" {
 		return &LoadResult{}, nil, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -233,8 +293,12 @@ func loadTranscriptFile(path string) (*LoadResult, []recordEntry, error) {
 	}
 	entries := make([]recordEntry, 0)
 	entryLines := make([]int, 0)
+	mediaMessages := make(map[*schema.Message]struct{})
 	lineNum := 0
 	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		lineNum++
 		line := scanner.Bytes()
 		if len(line) == 0 {
@@ -253,6 +317,13 @@ func loadTranscriptFile(path string) (*LoadResult, []recordEntry, error) {
 
 		var entry recordEntry
 		if err := json.Unmarshal(line, &entry); err != nil {
+			if bytes.Contains(line, []byte(`"user_prompt"`)) ||
+				bytes.Contains(line, []byte(`"prompt_messages"`)) ||
+				durablePromptKindPattern.Match(line) {
+				return nil, nil, &promptrecord.Error{
+					Category: "malformed_record",
+				}
+			}
 			// Record corruption but continue loading remaining lines.
 			corruption := CorruptionInfo{
 				Line:    lineNum,
@@ -269,8 +340,28 @@ func loadTranscriptFile(path string) (*LoadResult, []recordEntry, error) {
 			}
 			continue
 		}
+		if err := materializePromptRecord(
+			ctx,
+			path,
+			&entry,
+		); err != nil {
+			return nil, nil, err
+		}
 		entries = append(entries, entry)
 		entryLines = append(entryLines, lineNum)
+		if entry.UserPrompt != nil || len(entry.PromptMessages) > 0 {
+			result.HasMediaRefs = true
+			if entry.UserPrompt != nil && entry.Message != nil {
+				mediaMessages[entry.Message] = struct{}{}
+			}
+			for _, indexed := range entry.PromptMessages {
+				if indexed.Index >= 0 &&
+					indexed.Index < len(entry.Messages) &&
+					entry.Messages[indexed.Index] != nil {
+					mediaMessages[entry.Messages[indexed.Index]] = struct{}{}
+				}
+			}
+		}
 		if entry.Message != nil {
 			result.Messages = append(result.Messages, entry.Message)
 			result.Usage.ObserveMessage(entry.Message)
@@ -368,6 +459,14 @@ func loadTranscriptFile(path string) (*LoadResult, []recordEntry, error) {
 	if revisionComplete {
 		result.Revision = TranscriptRevision(fmt.Sprintf("sha256:%x", revisionHash.Sum(nil)))
 	}
+	for index, message := range result.Messages {
+		if _, ok := mediaMessages[message]; ok {
+			result.MediaMessageIndexes = append(
+				result.MediaMessageIndexes,
+				index,
+			)
+		}
+	}
 	source := transcriptSourceIdentity(path)
 	seenPersistedIdentities := make(map[string]struct{}, len(entries))
 	for index := range entries {
@@ -409,6 +508,64 @@ func loadTranscriptFile(path string) (*LoadResult, []recordEntry, error) {
 		)
 	}
 	return result, entries, nil
+}
+
+func materializePromptRecord(
+	ctx context.Context,
+	path string,
+	entry *recordEntry,
+) error {
+	if entry == nil {
+		return nil
+	}
+	if entry.Kind == promptrecord.Kind {
+		if entry.UserPrompt == nil ||
+			entry.Message != nil ||
+			len(entry.Messages) != 0 ||
+			len(entry.PromptMessages) != 0 {
+			return &promptrecord.Error{Category: "invalid_record_envelope"}
+		}
+		message, err := entry.UserPrompt.Materialize(
+			ctx,
+			mediastore.New(path+".media"),
+		)
+		if err != nil {
+			return err
+		}
+		entry.Message = message
+		return nil
+	}
+	if entry.UserPrompt != nil {
+		return &promptrecord.Error{Category: "unexpected_prompt_payload"}
+	}
+	if len(entry.PromptMessages) == 0 {
+		return nil
+	}
+	kind := LifecycleBoundaryKind(entry.Kind)
+	if !isLifecycleBoundaryKind(kind) {
+		return &promptrecord.Error{Category: "unexpected_prompt_snapshot"}
+	}
+	seen := make(map[int]struct{}, len(entry.PromptMessages))
+	for _, indexed := range entry.PromptMessages {
+		if indexed.Index < 0 ||
+			indexed.Index >= len(entry.Messages) ||
+			entry.Messages[indexed.Index] != nil {
+			return &promptrecord.Error{Category: "invalid_prompt_snapshot_index"}
+		}
+		if _, exists := seen[indexed.Index]; exists {
+			return &promptrecord.Error{Category: "duplicate_prompt_snapshot_index"}
+		}
+		seen[indexed.Index] = struct{}{}
+		message, err := indexed.Prompt.Materialize(
+			ctx,
+			mediastore.New(path+".media"),
+		)
+		if err != nil {
+			return err
+		}
+		entry.Messages[indexed.Index] = message
+	}
+	return nil
 }
 
 // RecordLifecycleBoundary appends and fsyncs one active-context transition.
@@ -464,13 +621,15 @@ func (r *Recorder) RecordLifecycleBoundaryWithUsage(
 		copied := prepareUsageSnapshot(usage)
 		usageSnapshot = &copied
 	}
+	promptMessages := r.promptMessageRecordsLocked(messages)
 	if err := r.encodeEntryLocked(recordEntry{
-		Timestamp:    time.Now().UTC(),
-		Kind:         string(kind),
-		Messages:     cloneMessages(messages),
-		Replacements: cloneReplacements(replacements),
-		FileStates:   cloneFileStates(fileStates),
-		Usage:        usageSnapshot,
+		Timestamp:      time.Now().UTC(),
+		Kind:           string(kind),
+		Messages:       cloneMessages(messages),
+		PromptMessages: promptMessages,
+		Replacements:   cloneReplacements(replacements),
+		FileStates:     cloneFileStates(fileStates),
+		Usage:          usageSnapshot,
 	}, "encode lifecycle boundary"); err != nil {
 		return err
 	}
@@ -479,6 +638,26 @@ func (r *Recorder) RecordLifecycleBoundaryWithUsage(
 		return err
 	}
 	return nil
+}
+
+func (r *Recorder) promptMessageRecordsLocked(
+	messages []*schema.Message,
+) []promptMessageRecord {
+	if r == nil || len(messages) == 0 {
+		return nil
+	}
+	records := make([]promptMessageRecord, 0)
+	for index, message := range messages {
+		record, ok := r.promptRecords[message]
+		if !ok {
+			continue
+		}
+		records = append(records, promptMessageRecord{
+			Index:  index,
+			Prompt: record.Clone(),
+		})
+	}
+	return records
 }
 
 func isLifecycleBoundaryKind(kind LifecycleBoundaryKind) bool {
@@ -550,11 +729,12 @@ func (r *Recorder) Record(messages []*schema.Message, isAssistant bool) error {
 		if msg == nil {
 			continue
 		}
-		if err := r.encodeEntryLocked(recordEntry{
-			Timestamp: time.Now().UTC(),
-			Kind:      kind,
-			Message:   msg,
-		}, "encode transcript message"); err != nil {
+		entry := r.recordEntryForMessageLocked(msg)
+		entry.Kind = kind
+		if entry.UserPrompt != nil {
+			entry.Kind = promptrecord.Kind
+		}
+		if err := r.encodeEntryLocked(entry, "encode transcript message"); err != nil {
 			return err
 		}
 	}
@@ -582,15 +762,73 @@ func (r *Recorder) RecordMessages(messages []*schema.Message) error {
 		if message == nil {
 			continue
 		}
-		if err := r.encodeEntryLocked(recordEntry{
-			Timestamp: time.Now().UTC(),
-			Kind:      messageKind(message),
-			Message:   message,
-		}, "encode transcript message"); err != nil {
+		if err := r.encodeEntryLocked(
+			r.recordEntryForMessageLocked(message),
+			"encode transcript message",
+		); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (r *Recorder) recordEntryForMessageLocked(
+	message *schema.Message,
+) recordEntry {
+	entry := recordEntry{
+		Timestamp: time.Now().UTC(),
+		Kind:      messageKind(message),
+		Message:   message,
+	}
+	if record, ok := r.promptRecords[message]; ok {
+		entry.Kind = promptrecord.Kind
+		entry.UserPrompt = userPromptPointer(record)
+	}
+	return entry
+}
+
+// RecordUserPrompt appends exactly one ref-backed ordered prompt. The caller
+// must publish and sync every referenced media entry before invoking it.
+func (r *Recorder) RecordUserPrompt(
+	record promptrecord.Record,
+	message *schema.Message,
+) error {
+	if r == nil {
+		return nil
+	}
+	if message == nil {
+		return errors.New("durable user prompt requires a materialized message")
+	}
+	if err := record.Validate(); err != nil {
+		return err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.ensureFileOpen(); err != nil {
+		return err
+	}
+	if r.file == nil {
+		return nil
+	}
+	entry := recordEntry{
+		Timestamp:  time.Now().UTC(),
+		Kind:       promptrecord.Kind,
+		Message:    message,
+		UserPrompt: userPromptPointer(record),
+	}
+	if err := ensureTranscriptEntryIdentity(&entry); err != nil {
+		return err
+	}
+	if err := r.encodeEntryLocked(entry, "encode durable user prompt"); err != nil {
+		return err
+	}
+	return nil
+}
+
+func userPromptPointer(record promptrecord.Record) *promptrecord.Record {
+	cloned := record.Clone()
+	return &cloned
 }
 
 // RecordContentReplacements appends a content-replacement entry to the transcript.
@@ -655,11 +893,7 @@ func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Repl
 
 	enc := json.NewEncoder(temp)
 	for index := range rewrittenEntries {
-		if err := ensureTranscriptEntryIdentity(&rewrittenEntries[index]); err != nil {
-			_ = temp.Close()
-			return err
-		}
-		if err := enc.Encode(rewrittenEntries[index]); err != nil {
+		if err := encodeNewTranscriptEntry(enc, rewrittenEntries[index]); err != nil {
 			_ = temp.Close()
 			return err
 		}
@@ -829,10 +1063,15 @@ func (r *Recorder) encodeEntryLocked(entry recordEntry, operation string) error 
 	if r == nil || r.file == nil {
 		return nil
 	}
+	if r.beforeEncode != nil {
+		if err := r.beforeEncode(operation); err != nil {
+			return fmt.Errorf("%s: %w", operation, err)
+		}
+	}
 	if err := ensureTranscriptEntryIdentity(&entry); err != nil {
 		return fmt.Errorf("%s: %w", operation, err)
 	}
-	if err := json.NewEncoder(r.file).Encode(entry); err != nil {
+	if err := json.NewEncoder(r.file).Encode(entry.persistable()); err != nil {
 		r.partialLineRepairPending = true
 		r.closeFileAfterDurabilityFailure()
 		return &DurabilityUncertainError{
@@ -848,7 +1087,23 @@ func encodeNewTranscriptEntry(enc *json.Encoder, entry recordEntry) error {
 	if err := ensureTranscriptEntryIdentity(&entry); err != nil {
 		return err
 	}
-	return enc.Encode(entry)
+	return enc.Encode(entry.persistable())
+}
+
+func (e recordEntry) persistable() recordEntry {
+	persisted := e
+	if persisted.UserPrompt != nil {
+		persisted.Message = nil
+	}
+	if len(persisted.PromptMessages) > 0 {
+		persisted.Messages = cloneMessages(persisted.Messages)
+		for _, indexed := range persisted.PromptMessages {
+			if indexed.Index >= 0 && indexed.Index < len(persisted.Messages) {
+				persisted.Messages[indexed.Index] = nil
+			}
+		}
+	}
+	return persisted
 }
 
 func truncatePartialJSONLLine(path string) error {
@@ -981,12 +1236,7 @@ func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
 
 	enc := json.NewEncoder(f)
 	for index := range rewrittenEntries {
-		if err := ensureTranscriptEntryIdentity(&rewrittenEntries[index]); err != nil {
-			_ = f.Close()
-			_ = os.Remove(tmpPath)
-			return err
-		}
-		if err := enc.Encode(rewrittenEntries[index]); err != nil {
+		if err := encodeNewTranscriptEntry(enc, rewrittenEntries[index]); err != nil {
 			_ = f.Close()
 			_ = os.Remove(tmpPath)
 			return err
@@ -1097,6 +1347,11 @@ func (r *Recorder) BranchWithState(
 	}
 	if copyCount == 0 {
 		return nil, errors.New("no messages to branch from")
+	}
+	for _, index := range result.MediaMessageIndexes {
+		if index < copyCount {
+			return nil, ErrMediaBranchUnsupported
+		}
 	}
 
 	messagesToCopy := result.Messages[:copyCount]

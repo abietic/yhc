@@ -1,0 +1,286 @@
+package transcript
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/internal/mediastore"
+	"github.com/abietic/yhc/engine/internal/promptrecord"
+)
+
+func TestP302aPromptRecordSurvivesLifecycleRewriteWithoutInlineBytes(
+	t *testing.T,
+) {
+	dir := t.TempDir()
+	recorder := NewRecorder("rich", dir)
+	record, message := testP302aPrompt(t, recorder.Path(), "turn-1")
+	if err := recorder.RecordUserPrompt(record, message); err != nil {
+		t.Fatalf("RecordUserPrompt: %v", err)
+	}
+	assistant := &schema.Message{Role: schema.Assistant, Content: "answer"}
+	if err := recorder.RecordMessages([]*schema.Message{assistant}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	assertP302aTranscriptHasNoInlineMedia(t, recorder.Path())
+
+	fresh := NewRecorder("rich", dir)
+	loaded, err := fresh.LoadFull()
+	if err != nil {
+		t.Fatalf("LoadFull: %v", err)
+	}
+	if !loaded.HasMediaRefs ||
+		len(loaded.MediaMessageIndexes) != 1 ||
+		loaded.MediaMessageIndexes[0] != 0 ||
+		len(loaded.Messages) != 2 {
+		t.Fatalf("loaded media projection = %#v", loaded)
+	}
+	assertP302aMessage(t, loaded.Messages[0])
+
+	if err := fresh.RecordLifecycleBoundary(
+		LifecycleCheckpoint,
+		loaded.Messages,
+		nil,
+		nil,
+	); err != nil {
+		t.Fatalf("RecordLifecycleBoundary: %v", err)
+	}
+	assertP302aTranscriptHasNoInlineMedia(t, fresh.Path())
+
+	loaded, err = fresh.LoadFull()
+	if err != nil {
+		t.Fatalf("reload lifecycle: %v", err)
+	}
+	assertP302aMessage(t, loaded.Messages[0])
+	if err := fresh.Replace(loaded.Messages); err != nil {
+		t.Fatalf("Replace: %v", err)
+	}
+	assertP302aTranscriptHasNoInlineMedia(t, fresh.Path())
+	reloaded, err := fresh.LoadFull()
+	if err != nil {
+		t.Fatalf("reload rewrite: %v", err)
+	}
+	if len(reloaded.Messages) != 2 || !reloaded.HasMediaRefs {
+		t.Fatalf("rewritten projection = %#v", reloaded)
+	}
+	assertP302aMessage(t, reloaded.Messages[0])
+
+	_, err = LoadMessagePage(MessagePageRequest{
+		Path:  fresh.Path(),
+		Limit: 10,
+	})
+	if !errors.Is(err, ErrTranscriptRichPagingUnsupported) {
+		t.Fatalf("LoadMessagePage error = %v", err)
+	}
+	child, err := fresh.Branch("child", 1)
+	if !errors.Is(err, ErrMediaBranchUnsupported) || child != nil {
+		t.Fatalf("Branch = %#v, %v", child, err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "child.jsonl")); !errors.Is(
+		statErr,
+		os.ErrNotExist,
+	) {
+		t.Fatalf("branch rejection created child: %v", statErr)
+	}
+}
+
+func TestP302aPromptRecordStrictFailuresAreRedacted(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "strict.jsonl")
+	validID := strings.Repeat("a", 43)
+	cases := []string{
+		`{"timestamp":"2026-01-01T00:00:00Z","kind":"user-prompt","user_prompt":{"version":2,"turn_id":"turn-1","parts":[{"kind":"image","image":{"ref":{"version":1,"media_id":"` + validID + `","mime_type":"image/png","size_bytes":1,"width":1,"height":1},"detail":"auto"}}]}}`,
+		`{"timestamp":"2026-01-01T00:00:00Z","kind":"user-prompt","user_prompt":{"version":1,"turn_id":"turn-1","unknown":"private","parts":[{"kind":"image","image":{"ref":{"version":1,"media_id":"` + validID + `","mime_type":"image/png","size_bytes":1,"width":1,"height":1},"detail":"auto"}}]}}`,
+		`{"timestamp":"2026-01-01T00:00:00Z","kind":"user-prompt","message":{"role":"user","content":"inline"},"user_prompt":{"version":1,"turn_id":"turn-1","parts":[{"kind":"image","image":{"ref":{"version":1,"media_id":"` + validID + `","mime_type":"image/png","size_bytes":1,"width":1,"height":1},"detail":"auto"}}]}}`,
+		`{"timestamp":"2026-01-01T00:00:00Z","kind" : "user-prompt",`,
+	}
+	for index, content := range cases {
+		if err := os.WriteFile(path, []byte(content+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := NewRecorder("strict", dir).LoadFull()
+		if err == nil {
+			t.Fatalf("case %d accepted", index)
+		}
+		if strings.Contains(err.Error(), validID) ||
+			strings.Contains(err.Error(), "private") ||
+			strings.Contains(err.Error(), path) {
+			t.Fatalf("case %d leaked durable identity: %v", index, err)
+		}
+	}
+}
+
+func TestP302aTranscriptAppendAndFlushFaultsNeverReachModelVisibility(
+	t *testing.T,
+) {
+	for _, test := range []struct {
+		name  string
+		setup func(*Recorder)
+	}{
+		{
+			name: "append",
+			setup: func(recorder *Recorder) {
+				recorder.beforeEncode = func(string) error {
+					return errors.New("injected append failure")
+				}
+			},
+		},
+		{
+			name: "flush",
+			setup: func(recorder *Recorder) {
+				recorder.syncFile = func(*os.File) error {
+					return errors.New("injected flush failure")
+				}
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := NewRecorder("fault", t.TempDir())
+			record, message := testP302aPrompt(
+				t,
+				recorder.Path(),
+				"turn-fault",
+			)
+			test.setup(recorder)
+			appendErr := recorder.RecordUserPrompt(record, message)
+			if appendErr == nil {
+				appendErr = recorder.Flush()
+			}
+			if appendErr == nil {
+				t.Fatal("faulted durable prompt succeeded")
+			}
+			if strings.Contains(appendErr.Error(), "turn-fault") {
+				t.Fatalf("fault leaked prompt identity: %v", appendErr)
+			}
+			fresh := NewRecorder("fault", recorder.Dir)
+			loaded, loadErr := fresh.LoadFull()
+			if loadErr != nil {
+				t.Fatalf("recover faulted transcript: %v", loadErr)
+			}
+			if len(loaded.Messages) > 0 {
+				assertP302aMessage(t, loaded.Messages[0])
+			}
+		})
+	}
+}
+
+func testP302aPrompt(
+	t *testing.T,
+	transcriptPath string,
+	turnID string,
+) (promptrecord.Record, *schema.Message) {
+	t.Helper()
+	data := testP302aPNG(t)
+	store := mediastore.New(transcriptPath + ".media")
+	ref, err := store.Put(context.Background(), data, mediastore.Metadata{
+		MIMEType: "image/png",
+		Width:    16,
+		Height:   16,
+		Kind:     "prompt_image",
+	})
+	if err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	record := promptrecord.Record{
+		Version: promptrecord.Version1,
+		TurnID:  turnID,
+		Parts: []promptrecord.Part{
+			{
+				Kind: promptrecord.PartText,
+				Text: &promptrecord.TextPart{Text: "before"},
+			},
+			{
+				Kind: promptrecord.PartImage,
+				Image: &promptrecord.ImagePart{
+					Ref:    ref,
+					Detail: "high",
+				},
+			},
+			{
+				Kind: promptrecord.PartText,
+				Text: &promptrecord.TextPart{Text: "after"},
+			},
+		},
+	}
+	message, err := record.Materialize(context.Background(), store)
+	if err != nil {
+		t.Fatalf("Materialize: %v", err)
+	}
+	return record, message
+}
+
+func testP302aPNG(t *testing.T) []byte {
+	t.Helper()
+	source := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	for y := range 16 {
+		for x := range 16 {
+			source.SetRGBA(x, y, color.RGBA{
+				R: uint8(x * 11),
+				G: uint8(y * 13),
+				B: uint8((x + y) * 7),
+				A: 0xff,
+			})
+		}
+	}
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, source); err != nil {
+		t.Fatal(err)
+	}
+	return encoded.Bytes()
+}
+
+func assertP302aTranscriptHasNoInlineMedia(t *testing.T, path string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(`"base64_data"`)) ||
+		bytes.Contains(raw, []byte(`"digest"`)) {
+		t.Fatalf("transcript contains private media: %s", raw)
+	}
+	var records int
+	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte{'\n'}) {
+		var envelope struct {
+			Kind string `json:"kind"`
+		}
+		if err := json.Unmarshal(line, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if envelope.Kind == promptrecord.Kind {
+			records++
+		}
+	}
+	if records != 1 {
+		t.Fatalf("user-prompt records = %d", records)
+	}
+}
+
+func assertP302aMessage(t *testing.T, message *schema.Message) {
+	t.Helper()
+	if message == nil ||
+		message.Role != schema.User ||
+		message.Content != "beforeafter" ||
+		len(message.UserInputMultiContent) != 3 {
+		t.Fatalf("materialized message = %#v", message)
+	}
+	imagePart := message.UserInputMultiContent[1]
+	if imagePart.Image == nil ||
+		imagePart.Image.Base64Data == nil ||
+		imagePart.Image.MIMEType != "image/png" ||
+		imagePart.Image.Detail != "high" {
+		t.Fatalf("materialized image = %#v", imagePart)
+	}
+}

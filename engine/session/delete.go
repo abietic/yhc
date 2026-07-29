@@ -6,8 +6,11 @@ package session
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -15,6 +18,15 @@ import (
 const (
 	runtimeInputSidecarSuffix = ".runtime-inputs.json"
 	projectGraphSidecarSuffix = ".project-graph-checkpoint.json"
+	mediaSidecarSuffix        = ".media"
+	maxMediaDeleteEntries     = 262_144
+)
+
+var (
+	mediaDigestNamePattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	mediaPrefixNamePattern = regexp.MustCompile(`^[a-f0-9]{2}$`)
+	mediaTempNamePattern   = regexp.MustCompile(`^\.tmp-[A-Za-z0-9_-]{43}$`)
+	manifestTempPattern    = regexp.MustCompile(`^\.manifest\.tmp-[A-Za-z0-9_-]{43}$`)
 )
 
 // DeleteOptions configures how a session is deleted.
@@ -25,6 +37,8 @@ type DeleteOptions struct {
 	Dir string
 	// ProjectDir is used to resolve Dir when Dir is empty.
 	ProjectDir string
+	// beforeMutation is a deterministic link-replacement test seam.
+	beforeMutation func()
 }
 
 // DeleteResult contains information about a completed deletion.
@@ -37,6 +51,9 @@ type DeleteResult struct {
 	ParentUpdated bool
 	// BytesFreed is the size of the removed transcript file.
 	BytesFreed int64
+	// MediaRemoved is true when a validated private media sidecar existed and
+	// was removed after the transcript.
+	MediaRemoved bool
 }
 
 // DeleteSession removes a session's transcript file and updates lineage.
@@ -59,6 +76,16 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	mediaPlan, err := preflightMediaDelete(transcriptPath + mediaSidecarSuffix)
+	if err != nil {
+		return nil, err
+	}
+	if mediaPlan != nil {
+		defer mediaPlan.close()
+		if err := mediaPlan.revalidate(); err != nil {
+			return nil, err
+		}
+	}
 
 	bytesFreed := info.Size()
 
@@ -67,6 +94,18 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 	headData, err := readFileHead(transcriptPath, 32*1024)
 	if err == nil {
 		parentSessionID = extractMetaValue(string(headData), "parent_session_id")
+	}
+	if opts.beforeMutation != nil {
+		opts.beforeMutation()
+	}
+	_, currentInfo, err := preflightSessionDelete(dir, opts.SessionID)
+	if err != nil || !os.SameFile(info, currentInfo) {
+		return nil, errors.New("session delete target changed before mutation")
+	}
+	if mediaPlan != nil {
+		if err := mediaPlan.revalidate(); err != nil {
+			return nil, err
+		}
 	}
 
 	// Remove the transcript file.
@@ -89,11 +128,19 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 			)
 		}
 	}
+	mediaRemoved := false
+	if mediaPlan != nil {
+		if err := mediaPlan.remove(); err != nil {
+			return nil, err
+		}
+		mediaRemoved = true
+	}
 
 	result := &DeleteResult{
 		SessionID:         opts.SessionID,
 		TranscriptRemoved: true,
 		BytesFreed:        bytesFreed,
+		MediaRemoved:      mediaRemoved,
 	}
 
 	// If the deleted session had a parent, check if the parent should be marked as leaf.
@@ -109,6 +156,219 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 	}
 
 	return result, nil
+}
+
+type mediaDeletePlan struct {
+	path     string
+	root     *os.Root
+	rootInfo os.FileInfo
+	entries  map[string]os.FileInfo
+	files    []string
+	dirs     []string
+}
+
+func preflightMediaDelete(path string) (*mediaDeletePlan, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("preflight media sidecar: %w", err)
+	}
+	if err := validateMediaDirectoryInfo(info); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, fmt.Errorf("preflight media sidecar: %w", err)
+	}
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		root.Close() //nolint:errcheck
+		return nil, errors.New("preflight media sidecar changed while opening")
+	}
+	plan := &mediaDeletePlan{
+		path:     path,
+		root:     root,
+		rootInfo: info,
+		entries:  make(map[string]os.FileInfo),
+	}
+	if err := plan.scan(); err != nil {
+		plan.close()
+		return nil, err
+	}
+	return plan, nil
+}
+
+func (p *mediaDeletePlan) scan() error {
+	if p == nil || p.root == nil {
+		return nil
+	}
+	return fs.WalkDir(p.root.FS(), ".", func(
+		path string,
+		entry fs.DirEntry,
+		walkErr error,
+	) error {
+		if walkErr != nil {
+			return fmt.Errorf("preflight media sidecar entry: %w", walkErr)
+		}
+		info, err := p.root.Lstat(path)
+		if err != nil {
+			return fmt.Errorf("preflight media sidecar entry: %w", err)
+		}
+		if path == "." {
+			return validateMediaDirectoryInfo(info)
+		}
+		if len(p.entries) >= maxMediaDeleteEntries {
+			return errors.New("preflight media sidecar entry limit exceeded")
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("preflight media sidecar contains a symbolic link")
+		}
+		if !validMediaSidecarPath(path, info.IsDir()) {
+			return errors.New("preflight media sidecar contains an unexpected entry")
+		}
+		if info.IsDir() {
+			if err := validateMediaDirectoryInfo(info); err != nil {
+				return err
+			}
+			p.dirs = append(p.dirs, path)
+		} else {
+			if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+				return errors.New("preflight media sidecar contains an unsafe file")
+			}
+			p.files = append(p.files, path)
+		}
+		p.entries[path] = info
+		return nil
+	})
+}
+
+func validMediaSidecarPath(path string, directory bool) bool {
+	clean := filepath.ToSlash(filepath.Clean(path))
+	parts := strings.Split(clean, "/")
+	if directory {
+		switch {
+		case clean == "blobs", clean == "blobs/sha256":
+			return true
+		case len(parts) == 3 &&
+			parts[0] == "blobs" &&
+			parts[1] == "sha256":
+			return mediaPrefixNamePattern.MatchString(parts[2])
+		default:
+			return false
+		}
+	}
+	switch {
+	case clean == "manifest.json":
+		return true
+	case len(parts) == 1:
+		return manifestTempPattern.MatchString(parts[0])
+	case len(parts) == 4 &&
+		parts[0] == "blobs" &&
+		parts[1] == "sha256" &&
+		mediaPrefixNamePattern.MatchString(parts[2]):
+		return (mediaDigestNamePattern.MatchString(parts[3]) &&
+			strings.HasPrefix(parts[3], parts[2])) ||
+			mediaTempNamePattern.MatchString(parts[3])
+	default:
+		return false
+	}
+}
+
+func validateMediaDirectoryInfo(info os.FileInfo) error {
+	if info == nil ||
+		!info.IsDir() ||
+		info.Mode()&os.ModeSymlink != 0 ||
+		info.Mode().Perm()&0o077 != 0 {
+		return errors.New("preflight media sidecar contains an unsafe directory")
+	}
+	return nil
+}
+
+func (p *mediaDeletePlan) revalidate() error {
+	if p == nil || p.root == nil {
+		return nil
+	}
+	current, err := os.Lstat(p.path)
+	if err != nil ||
+		validateMediaDirectoryInfo(current) != nil ||
+		!os.SameFile(current, p.rootInfo) {
+		return errors.New("preflight media sidecar changed before deletion")
+	}
+	seen := make(map[string]os.FileInfo)
+	err = fs.WalkDir(p.root.FS(), ".", func(
+		path string,
+		entry fs.DirEntry,
+		walkErr error,
+	) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == "." {
+			return nil
+		}
+		info, statErr := p.root.Lstat(path)
+		if statErr != nil {
+			return statErr
+		}
+		seen[path] = info
+		return nil
+	})
+	if err != nil || len(seen) != len(p.entries) {
+		return errors.New("preflight media sidecar changed before deletion")
+	}
+	for path, expected := range p.entries {
+		current := seen[path]
+		if current == nil ||
+			current.Mode() != expected.Mode() ||
+			!os.SameFile(current, expected) {
+			return errors.New("preflight media sidecar changed before deletion")
+		}
+	}
+	return nil
+}
+
+func (p *mediaDeletePlan) remove() error {
+	if p == nil || p.root == nil {
+		return nil
+	}
+	for _, path := range p.files {
+		if err := p.root.Remove(path); err != nil {
+			return fmt.Errorf("remove media sidecar file: %w", err)
+		}
+	}
+	slices.SortFunc(p.dirs, func(left, right string) int {
+		return strings.Count(right, "/") - strings.Count(left, "/")
+	})
+	for _, path := range p.dirs {
+		if err := p.root.Remove(path); err != nil {
+			return fmt.Errorf("remove media sidecar directory: %w", err)
+		}
+	}
+	if err := p.root.Close(); err != nil {
+		p.root = nil
+		return fmt.Errorf("close media sidecar: %w", err)
+	}
+	p.root = nil
+	current, err := os.Lstat(p.path)
+	if err != nil ||
+		!current.IsDir() ||
+		!os.SameFile(current, p.rootInfo) {
+		return errors.New("media sidecar root changed during deletion")
+	}
+	if err := os.Remove(p.path); err != nil {
+		return fmt.Errorf("remove media sidecar root: %w", err)
+	}
+	return nil
+}
+
+func (p *mediaDeletePlan) close() {
+	if p == nil || p.root == nil {
+		return
+	}
+	_ = p.root.Close()
+	p.root = nil
 }
 
 // preflightSessionDelete resolves the configured root before building any target
