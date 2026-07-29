@@ -249,6 +249,22 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 			)
 		}
 	}
+	continuationWarnings, err := e.reconcileRestoredGoalContinuation(
+		activation.restoredInputCoordinator,
+	)
+	if err != nil {
+		return fmt.Errorf(
+			"%w: reconcile Goal continuation: %w",
+			ErrRestoreStagingTransition,
+			err,
+		)
+	}
+	if activation.result != nil {
+		activation.result.Warnings = append(
+			activation.result.Warnings,
+			continuationWarnings...,
+		)
+	}
 
 	e.planMu.Lock()
 	e.activateResumedRuntime(context.Background(), activation)

@@ -307,6 +307,7 @@ func (e *QueryEngine) currentGoalExecutionIdentity() *goalExecutionIdentity {
 func (s *goalService) beginTurn(
 	turnID string,
 	userSteering bool,
+	continuation *RuntimeItem,
 	now time.Time,
 ) (QueryEvent, *goalExecutionIdentity, error) {
 	if s == nil || s.engine == nil {
@@ -320,6 +321,15 @@ func (s *goalService) beginTurn(
 	}
 	now = now.UTC()
 	e := s.engine
+	var coordinator *RuntimeInputCoordinator
+	var scope RuntimeInputScope
+	if continuation != nil || userSteering {
+		var ownerErr error
+		coordinator, scope, ownerErr = e.runtimeInputOwner()
+		if ownerErr != nil {
+			return QueryEvent{}, nil, ownerErr
+		}
+	}
 	e.planMu.Lock()
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
@@ -347,16 +357,55 @@ func (s *goalService) beginTurn(
 			e.goalTurnRuntime.identity.GoalTurnID,
 		)
 	}
-	next, err := nextGoalRevision(current, now)
+	var next *goalState
+	var err error
+	if continuation != nil {
+		next, err = s.beginContinuationTurn(
+			turnID,
+			*continuation,
+			coordinator,
+			scope,
+			now,
+		)
+	} else {
+		next, err = nextGoalRevision(current, now)
+		if err == nil {
+			next.LastGoalTurnID = turnID
+			if userSteering {
+				resetGoalTurnEvidence(next)
+			}
+			if next.Continuation != nil &&
+				(next.Continuation.Disposition == goalContinuationDispositionPending ||
+					next.Continuation.Disposition == goalContinuationDispositionAdmitting) {
+				next.Continuation = cloneGoalContinuationCursor(next.Continuation)
+				next.Continuation.Disposition = goalContinuationDispositionRejected
+				next.Continuation.DispositionReason = "superseded-by-new-goal-turn"
+				if userSteering {
+					next.Continuation.DispositionReason = "superseded-by-user-steering"
+				}
+				next.Continuation.DispositionAt = now
+			}
+			err = e.persistSessionCheckpointMessagesLocked("", nil, next)
+			if err != nil {
+				err = fmt.Errorf("persist Goal turn admission: %w", err)
+			}
+		}
+	}
 	if err != nil {
 		return QueryEvent{}, nil, err
 	}
-	next.LastGoalTurnID = turnID
-	if userSteering {
-		resetGoalTurnEvidence(next)
-	}
-	if err := e.persistSessionCheckpointMessagesLocked("", nil, next); err != nil {
-		return QueryEvent{}, nil, fmt.Errorf("persist Goal turn admission: %w", err)
+	if continuation == nil &&
+		next.Continuation != nil &&
+		next.Continuation.Disposition == goalContinuationDispositionRejected {
+		if retireErr := retireGoalContinuationItem(
+			coordinator,
+			next.Continuation.ItemID,
+			next.Continuation.DispositionReason,
+			now,
+		); retireErr != nil {
+			e.goalState = cloneGoalState(next)
+			return QueryEvent{}, nil, retireErr
+		}
 	}
 	e.mu.Lock()
 	identity := goalExecutionIdentity{
@@ -663,6 +712,7 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 		clock = time.Now
 	}
 	at := clock().UTC()
+	coordinator, scope, coordinatorErr := e.runtimeInputOwner()
 	e.planMu.Lock()
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
@@ -701,6 +751,31 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 		next.PendingCompleteTurnID = ""
 		next.PendingCompleteObjectiveRevision = 0
 	}
+	if goalContinuationEligible(next, runtime, *terminal.TerminalInfo) {
+		if coordinatorErr != nil || coordinator == nil {
+			if coordinatorErr == nil {
+				coordinatorErr = fmt.Errorf(
+					"runtime input coordinator is unavailable",
+				)
+			}
+			runtime.activeSince = previousActiveSince
+			return QueryEvent{}, QueryEvent{}, coordinatorErr
+		}
+		cursor, cursorErr := newGoalContinuationCursor(
+			next,
+			scope,
+			*terminal.TerminalInfo,
+			terminalSequence,
+			at,
+			coordinator.Revision(),
+		)
+		if cursorErr != nil {
+			runtime.activeSince = previousActiveSince
+			return QueryEvent{}, QueryEvent{}, cursorErr
+		}
+		next.ContinuationOrdinal = cursor.ContinuationOrdinal
+		next.Continuation = cursor
+	}
 	if err := e.persistSessionCheckpointMessagesLocked(
 		string(terminal.TerminalInfo.Reason),
 		nil,
@@ -714,6 +789,20 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 	}
 	e.goalState = cloneGoalState(next)
 	e.goalTurnRuntime = nil
+	if next.Continuation != nil &&
+		next.Continuation.Disposition == goalContinuationDispositionPending {
+		if _, enqueueErr := coordinator.enqueueDormantGoalContinuation(
+			goalContinuationRuntimeItem(next.Continuation),
+		); enqueueErr != nil && e.runtimeStateErr == nil {
+			// The cursor is already durable. Keep the completed terminal and
+			// let restart reconcile the deterministic item without fabricating
+			// another cursor or publishing a transport wake.
+			e.runtimeStateErr = fmt.Errorf(
+				"persist Goal continuation item: %w",
+				enqueueErr,
+			)
+		}
+	}
 
 	fixedClock := func() time.Time { return at }
 	goalEvent, accepted := e.decorateRuntimeEventWithIdentityLocked(

@@ -254,6 +254,12 @@ func (e *QueryEngine) RequestStop(mode RuntimeStopMode, reason string) error {
 	if e == nil {
 		return nil
 	}
+	if err := e.goalService.pauseForCancellation(
+		reason,
+		e.config.Clock().UTC(),
+	); err != nil {
+		return err
+	}
 	e.mu.Lock()
 	abortController := e.abortController
 	if abortController == nil {

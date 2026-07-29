@@ -474,10 +474,12 @@ type PersistedPlanState struct {
 }
 
 const (
-	PersistedGoalStateLegacyVersion    uint16 = 1
-	PersistedGoalStateVersion          uint16 = 2
-	PersistedGoalBindingVersion        uint16 = 1
-	PersistedGoalUsageAdmissionVersion uint16 = 1
+	PersistedGoalStateLegacyVersion     uint16 = 1
+	PersistedGoalStateAccountingVersion uint16 = 2
+	PersistedGoalStateVersion           uint16 = 3
+	PersistedGoalBindingVersion         uint16 = 1
+	PersistedGoalUsageAdmissionVersion  uint16 = 1
+	PersistedGoalContinuationVersion    uint16 = 1
 )
 
 // PersistedGoalUsageAdmission is the positive-version durable gate written
@@ -499,6 +501,36 @@ type PersistedGoalUsageAdmission struct {
 	LogicalRoundID           string    `json:"logical_round_id"`
 	ProviderCallID           string    `json:"provider_call_id"`
 	AdmittedAt               time.Time `json:"admitted_at"`
+}
+
+// PersistedGoalContinuation is the recoverable immutable cursor for one
+// terminal-derived Goal continuation. It contains identity and disposition
+// only; the RuntimeInputCoordinator separately owns delivery state.
+type PersistedGoalContinuation struct {
+	Version                     uint16    `json:"version"`
+	ItemID                      string    `json:"item_id"`
+	CheckpointID                string    `json:"checkpoint_id"`
+	ContinuationTurnID          string    `json:"continuation_turn_id"`
+	GoalID                      string    `json:"goal_id"`
+	GoalSchemaVersion           uint16    `json:"goal_schema_version"`
+	ObjectiveRevision           uint64    `json:"objective_revision"`
+	GoalRevision                uint64    `json:"goal_revision"`
+	GoalStatus                  string    `json:"goal_status"`
+	RootSessionID               string    `json:"root_session_id"`
+	RootThreadID                string    `json:"root_thread_id"`
+	RootAgentID                 string    `json:"root_agent_id,omitempty"`
+	PredecessorGoalTurnID       string    `json:"predecessor_goal_turn_id"`
+	PredecessorTerminalSequence uint64    `json:"predecessor_terminal_sequence"`
+	PredecessorTerminalReason   string    `json:"predecessor_terminal_reason"`
+	PredecessorTerminalAt       time.Time `json:"predecessor_terminal_at"`
+	TokenBudget                 uint64    `json:"token_budget"`
+	TokensUsed                  uint64    `json:"tokens_used"`
+	UsageLedgerRevision         uint64    `json:"usage_ledger_revision"`
+	ContinuationOrdinal         uint64    `json:"continuation_ordinal"`
+	RuntimeRevision             uint64    `json:"runtime_revision"`
+	Disposition                 string    `json:"disposition"`
+	DispositionReason           string    `json:"disposition_reason,omitempty"`
+	DispositionAt               time.Time `json:"disposition_at,omitempty"`
 }
 
 // PersistedGoalBinding attributes one child Session generation to the exact
@@ -532,6 +564,7 @@ type PersistedGoalState struct {
 	UsageLedgerRevision              uint64                       `json:"usage_ledger_revision,omitempty"`
 	RootActiveTimeMillis             int64                        `json:"root_active_time_millis,omitempty"`
 	ContinuationOrdinal              uint64                       `json:"continuation_ordinal,omitempty"`
+	Continuation                     *PersistedGoalContinuation   `json:"continuation,omitempty"`
 	LastGoalTurnID                   string                       `json:"last_goal_turn_id,omitempty"`
 	LastTerminalSequence             uint64                       `json:"last_terminal_sequence,omitempty"`
 	PendingCompleteTurnID            string                       `json:"pending_complete_turn_id,omitempty"`

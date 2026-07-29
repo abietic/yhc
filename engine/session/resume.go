@@ -539,6 +539,14 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 					tokenBudget := *full.GoalState.TokenBudget
 					goalState.TokenBudget = &tokenBudget
 				}
+				if full.GoalState.PendingUsageAdmission != nil {
+					admission := *full.GoalState.PendingUsageAdmission
+					goalState.PendingUsageAdmission = &admission
+				}
+				if full.GoalState.Continuation != nil {
+					continuation := *full.GoalState.Continuation
+					goalState.Continuation = &continuation
+				}
 				goalState.BlockerTurnIDs = append(
 					[]string(nil),
 					full.GoalState.BlockerTurnIDs...,

@@ -917,7 +917,7 @@ func beginP242aGoalTurn(
 		t.Fatal(err)
 	}
 	emitter := newTurnEventEmitter(context.Background(), eng, events, turnID)
-	event, identity, err := eng.goalService.beginTurn(turnID, userSteering, now)
+	event, identity, err := eng.goalService.beginTurn(turnID, userSteering, nil, now)
 	if err != nil {
 		t.Fatal(err)
 	}

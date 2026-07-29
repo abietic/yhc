@@ -32,6 +32,7 @@ func persistedGoalState(state *goalState) *session.PersistedGoalState {
 		UsageLedgerRevision:              state.UsageLedgerRevision,
 		RootActiveTimeMillis:             state.RootActiveTimeMillis,
 		ContinuationOrdinal:              state.ContinuationOrdinal,
+		Continuation:                     persistedGoalContinuation(state.Continuation),
 		LastGoalTurnID:                   state.LastGoalTurnID,
 		LastTerminalSequence:             state.LastTerminalSequence,
 		PendingCompleteTurnID:            state.PendingCompleteTurnID,
@@ -76,7 +77,10 @@ func restorePersistedGoalStateWithUsage(
 		), []string{reason}, false
 	}
 	legacyVersion := record.Version == session.PersistedGoalStateLegacyVersion
-	if record.Version != session.PersistedGoalStateVersion && !legacyVersion {
+	accountingVersion := record.Version == session.PersistedGoalStateAccountingVersion
+	if record.Version != session.PersistedGoalStateVersion &&
+		!legacyVersion &&
+		!accountingVersion {
 		reason := fmt.Sprintf(
 			"unsupported persisted Goal state version %d; Goal is unavailable",
 			record.Version,
@@ -97,6 +101,17 @@ func restorePersistedGoalStateWithUsage(
 				reason,
 			), []string{reason}, false
 		}
+		working.Version = session.PersistedGoalStateAccountingVersion
+	}
+	if legacyVersion || accountingVersion {
+		if working.Continuation != nil {
+			reason := "older persisted Goal state contains unsupported continuation; Goal is unavailable"
+			return unavailableGoalState(
+				record,
+				goalReasonUnsupportedVersion,
+				reason,
+			), []string{reason}, false
+		}
 		working.Version = session.PersistedGoalStateVersion
 	}
 	if err := validatePersistedGoalState(working); err != nil {
@@ -110,11 +125,15 @@ func restorePersistedGoalStateWithUsage(
 
 	state := goalStateFromPersisted(working)
 	warnings := make([]string, 0, 2)
-	checkpointRequired := legacyVersion
-	if legacyVersion {
+	checkpointRequired := legacyVersion || accountingVersion
+	if legacyVersion || accountingVersion {
 		warnings = append(
 			warnings,
-			"migrated persisted Goal state from version 1 to version 2",
+			fmt.Sprintf(
+				"migrated persisted Goal state from version %d to version %d",
+				record.Version,
+				session.PersistedGoalStateVersion,
+			),
 		)
 	}
 	if reconcileUsage {
@@ -134,7 +153,10 @@ func restorePersistedGoalStateWithUsage(
 			)
 		}
 	}
-	if state.Status == goalStatusActive {
+	if state.Status == goalStatusActive &&
+		(state.Continuation == nil ||
+			(state.Continuation.Disposition != goalContinuationDispositionPending &&
+				state.Continuation.Disposition != goalContinuationDispositionAdmitting)) {
 		if state.Revision == math.MaxUint64 {
 			reason := "persisted active Goal revision is exhausted; Goal is unavailable"
 			return unavailableGoalState(
@@ -145,13 +167,13 @@ func restorePersistedGoalStateWithUsage(
 		}
 		state.Status = goalStatusPaused
 		state.StatusReasonCode = goalReasonColdContinuationUnavailable
-		state.StatusReason = "automatic continuation is unavailable until a durable cursor exists"
+		state.StatusReason = "automatic continuation is unavailable without an eligible durable cursor"
 		state.Revision++
 		state.UpdatedAt = now
 		resetGoalTurnEvidence(state)
 		warnings = append(
 			warnings,
-			"normalized persisted active Goal to paused because no durable continuation cursor exists",
+			"normalized persisted active Goal to paused because no eligible durable continuation cursor exists",
 		)
 		return state, warnings, true
 	}
@@ -251,6 +273,38 @@ func validatePersistedGoalState(record *session.PersistedGoalState) error {
 			return fmt.Errorf("invalid last Goal turn identity")
 		}
 	}
+	if record.Continuation != nil {
+		cursor := goalContinuationFromPersisted(record.Continuation)
+		if err := validateGoalContinuationCursor(cursor); err != nil {
+			return fmt.Errorf("invalid Goal continuation: %w", err)
+		}
+		if cursor.GoalID != record.GoalID ||
+			cursor.ObjectiveRevision != record.ObjectiveRevision ||
+			cursor.ContinuationOrdinal != record.ContinuationOrdinal ||
+			cursor.PredecessorTerminalSequence != record.LastTerminalSequence ||
+			cursor.TokenBudget == 0 ||
+			record.TokenBudget == nil ||
+			cursor.TokenBudget != *record.TokenBudget ||
+			cursor.TokensUsed != record.TokensUsed ||
+			cursor.UsageLedgerRevision != record.UsageLedgerRevision {
+			return fmt.Errorf("stale Goal continuation")
+		}
+		if cursor.Disposition == goalContinuationDispositionPending {
+			if record.Status != string(goalStatusActive) ||
+				cursor.PredecessorGoalTurnID != record.LastGoalTurnID ||
+				cursor.GoalRevision != record.Revision {
+				return fmt.Errorf("pending Goal continuation does not bind current state")
+			}
+		} else if cursor.Disposition == goalContinuationDispositionAdmitting {
+			if record.Status != string(goalStatusActive) ||
+				record.LastGoalTurnID != cursor.ContinuationTurnID ||
+				cursor.GoalRevision >= record.Revision {
+				return fmt.Errorf("admitting Goal continuation does not bind current turn")
+			}
+		} else if cursor.GoalRevision > record.Revision {
+			return fmt.Errorf("goal continuation revision exceeds current state")
+		}
+	}
 	if record.PendingUsageAdmission != nil {
 		admission := goalUsageAdmissionFromPersisted(
 			record.PendingUsageAdmission,
@@ -313,6 +367,7 @@ func goalStateFromPersisted(record *session.PersistedGoalState) *goalState {
 		UsageLedgerRevision:              record.UsageLedgerRevision,
 		RootActiveTimeMillis:             record.RootActiveTimeMillis,
 		ContinuationOrdinal:              record.ContinuationOrdinal,
+		Continuation:                     goalContinuationFromPersisted(record.Continuation),
 		LastGoalTurnID:                   record.LastGoalTurnID,
 		LastTerminalSequence:             record.LastTerminalSequence,
 		PendingCompleteTurnID:            record.PendingCompleteTurnID,
@@ -351,6 +406,10 @@ func clonePersistedGoalState(
 	}
 	cloned := *record
 	cloned.TokenBudget = cloneUint64(record.TokenBudget)
+	if record.Continuation != nil {
+		continuation := *record.Continuation
+		cloned.Continuation = &continuation
+	}
 	cloned.BlockerTurnIDs = append([]string(nil), record.BlockerTurnIDs...)
 	if record.PendingUsageAdmission != nil {
 		pending := *record.PendingUsageAdmission

@@ -50,7 +50,7 @@ func TestP241ColdActiveGoalNormalizesToDurablePause(t *testing.T) {
 	}
 	if !containsSessionWarning(
 		resumed.Warnings,
-		"no durable continuation cursor",
+		"no eligible durable continuation cursor",
 	) {
 		t.Fatalf("resume warnings = %v", resumed.Warnings)
 	}

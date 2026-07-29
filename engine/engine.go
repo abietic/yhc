@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -689,11 +690,19 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		return events, terminal
 	}
 	turnID := generateUUID()
-	emitter := newTurnEventEmitter(ctx, e, events, turnID)
 	initialRuntimeItemID := runtimeItemIDFromMetadata(extra)
 	isGraphResume := runtimeItem != nil &&
 		runtimeItem.Kind == RuntimeItemPermissionDecision &&
 		runtimeItem.PermissionDecision != nil
+	isGoalContinuation := runtimeItem != nil &&
+		runtimeItem.Kind == RuntimeItemGoalContinuation &&
+		runtimeItem.GoalContinuation != nil
+	if isGoalContinuation {
+		turnID = strings.TrimSpace(
+			runtimeItem.GoalContinuation.ContinuationTurnID,
+		)
+	}
+	emitter := newTurnEventEmitter(ctx, e, events, turnID)
 	if runtimeItem != nil {
 		initialRuntimeItemID = strings.TrimSpace(runtimeItem.ID)
 	}
@@ -796,7 +805,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		return events, Terminal{Reason: TerminalCompleted}
 	}
 
-	if !isGraphResume {
+	if !isGraphResume && !isGoalContinuation {
 		// Process input through the pipeline (slash commands, overrides, budget).
 		processed := e.processUserInput(prompt)
 
@@ -880,13 +889,36 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 	}
 	if !isGraphResume {
+		if err := ctx.Err(); err != nil {
+			e.releaseRuntimeItem(initialRuntimeItemID)
+			terminal := Terminal{
+				Reason: TerminalAbortedStreaming,
+				Err:    err,
+			}
+			go func() {
+				defer close(events)
+				defer emitter.Close()
+				defer e.endPlanTurn(turnID)
+				emitter.Emit(QueryEvent{
+					Type:         EventTerminal,
+					TerminalInfo: &terminal,
+				})
+			}()
+			return events, terminal
+		}
 		goalEvent, goalIdentity, goalErr := e.goalService.beginTurn(
 			turnID,
-			true,
+			!isGoalContinuation,
+			runtimeItem,
 			emitter.clock().UTC(),
 		)
 		if goalErr != nil {
-			e.releaseRuntimeItem(initialRuntimeItemID)
+			if !errors.Is(
+				goalErr,
+				errGoalContinuationPermanentlyRejected,
+			) {
+				e.releaseRuntimeItem(initialRuntimeItemID)
+			}
 			terminal := Terminal{
 				Reason: TerminalPersistenceError,
 				Err:    goalErr,
@@ -972,7 +1004,9 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 
 		var promptHookAttachments []*schema.Message
 		var promptHookResult *hooks.UserPromptSubmitHookResult
-		if !isGraphResume && !isAsyncHookRewakeMetadata(extra) {
+		if !isGraphResume &&
+			!isGoalContinuation &&
+			!isAsyncHookRewakeMetadata(extra) {
 			promptHookResult = e.config.HookExecutor.ExecuteUserPromptSubmit(queryCtx, prompt)
 		}
 		if hookResult := promptHookResult; hookResult != nil {
@@ -1127,6 +1161,30 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			transcriptNeedsCheckpoint = false
 		} else {
 			transcriptNeedsCheckpoint = true
+		}
+		if isGoalContinuation && transcriptPersistenceErr == nil {
+			transcriptPersistenceErr = e.goalService.markContinuationDelivered(
+				initialRuntimeItemID,
+				turnID,
+				emitter.clock().UTC(),
+			)
+			if transcriptPersistenceErr != nil {
+				transcriptNeedsCheckpoint = true
+			}
+		}
+		if isGoalContinuation && transcriptPersistenceErr != nil {
+			terminal := Terminal{
+				Reason: TerminalPersistenceError,
+				Err: fmt.Errorf(
+					"persist Goal continuation receipt: %w",
+					transcriptPersistenceErr,
+				),
+			}
+			emitter.Emit(QueryEvent{
+				Type:         EventTerminal,
+				TerminalInfo: &terminal,
+			})
+			return
 		}
 
 		e.resetPermissionDenials()
@@ -3967,12 +4025,40 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		// services. Close separately skips the synthetic host checkpoint.
 		e.planMu.Unlock()
 		planLocked = false
-		_ = e.persistSessionCheckpoint("")
+		if checkpointErr := e.persistSessionCheckpoint(""); checkpointErr != nil {
+			resumed.Warnings = append(
+				resumed.Warnings,
+				"could not persist restored Session checkpoint: "+checkpointErr.Error(),
+			)
+		} else if continuationWarnings, continuationErr := e.reconcileRestoredGoalContinuation(
+			restoredInputCoordinator,
+		); continuationErr != nil {
+			resumed.Warnings = append(
+				resumed.Warnings,
+				"Goal continuation recovery failed closed: "+continuationErr.Error(),
+			)
+		} else {
+			resumed.Warnings = append(resumed.Warnings, continuationWarnings...)
+		}
 		return resumed, nil
 	}
 	e.planMu.Unlock()
 	planLocked = false
-	_ = e.persistSessionCheckpoint("")
+	if checkpointErr := e.persistSessionCheckpoint(""); checkpointErr != nil {
+		resumed.Warnings = append(
+			resumed.Warnings,
+			"could not persist restored Session checkpoint: "+checkpointErr.Error(),
+		)
+	} else if continuationWarnings, continuationErr := e.reconcileRestoredGoalContinuation(
+		restoredInputCoordinator,
+	); continuationErr != nil {
+		resumed.Warnings = append(
+			resumed.Warnings,
+			"Goal continuation recovery failed closed: "+continuationErr.Error(),
+		)
+	} else {
+		resumed.Warnings = append(resumed.Warnings, continuationWarnings...)
+	}
 
 	return resumed, nil
 }

@@ -27,6 +27,7 @@ const (
 const (
 	goalReasonBudgetRequired              = "budget-required"
 	goalReasonUserPaused                  = "user-paused"
+	goalReasonUserCancelled               = "user-cancelled"
 	goalReasonColdContinuationUnavailable = "cold-continuation-unavailable"
 	goalReasonUnsupportedVersion          = "unsupported-version"
 	goalReasonCorruptState                = "corrupt-state"
@@ -65,6 +66,7 @@ type goalState struct {
 	UsageLedgerRevision                uint64
 	RootActiveTimeMillis               int64
 	ContinuationOrdinal                uint64
+	Continuation                       *goalContinuationCursor
 	LastGoalTurnID                     string
 	LastTerminalSequence               uint64
 	PendingCompleteTurnID              string
@@ -271,6 +273,7 @@ func (s *goalService) clear() error {
 		return errGoalNotFound
 	}
 	e := s.engine
+	coordinator, _, coordinatorErr := e.runtimeInputOwner()
 	e.planMu.Lock()
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
@@ -290,6 +293,45 @@ func (s *goalService) clear() error {
 	}
 	if err := e.validateGoalScopeLocked(); err != nil {
 		return err
+	}
+	if e.goalState.Continuation != nil &&
+		(e.goalState.Continuation.Disposition == goalContinuationDispositionPending ||
+			e.goalState.Continuation.Disposition == goalContinuationDispositionAdmitting) {
+		if coordinatorErr != nil {
+			return coordinatorErr
+		}
+		e.mu.Lock()
+		clock := e.config.Clock
+		e.mu.Unlock()
+		if clock == nil {
+			clock = time.Now
+		}
+		rejected, err := nextGoalRevision(e.goalState, clock().UTC())
+		if err != nil {
+			return err
+		}
+		rejected.Continuation = cloneGoalContinuationCursor(
+			e.goalState.Continuation,
+		)
+		rejected.Continuation.Disposition = goalContinuationDispositionRejected
+		rejected.Continuation.DispositionReason = "superseded-by-goal-clear"
+		rejected.Continuation.DispositionAt = rejected.UpdatedAt
+		if err := e.persistSessionCheckpointMessagesLocked(
+			"",
+			nil,
+			rejected,
+		); err != nil {
+			return fmt.Errorf("reject Goal continuation before clear: %w", err)
+		}
+		e.goalState = cloneGoalState(rejected)
+		if err := retireGoalContinuationItem(
+			coordinator,
+			rejected.Continuation.ItemID,
+			rejected.Continuation.DispositionReason,
+			rejected.Continuation.DispositionAt,
+		); err != nil {
+			return err
+		}
 	}
 	if err := e.persistSessionCheckpointMessagesLocked("", nil, nil); err != nil {
 		return fmt.Errorf("clear goal checkpoint: %w", err)
@@ -335,6 +377,7 @@ func (s *goalService) transition(
 		return nil, errGoalUnsupportedScope
 	}
 	e := s.engine
+	coordinator, _, coordinatorErr := e.runtimeInputOwner()
 	e.goalProviderBoundary.Lock()
 	defer e.goalProviderBoundary.Unlock()
 	e.planMu.Lock()
@@ -373,10 +416,34 @@ func (s *goalService) transition(
 		next.Revision == e.goalState.Revision {
 		return cloneGoalState(e.goalState), nil
 	}
+	var retiredContinuation *goalContinuationCursor
+	if e.goalState != nil &&
+		e.goalState.Continuation != nil &&
+		(e.goalState.Continuation.Disposition == goalContinuationDispositionPending ||
+			e.goalState.Continuation.Disposition == goalContinuationDispositionAdmitting) {
+		if coordinatorErr != nil {
+			return nil, coordinatorErr
+		}
+		next.Continuation = cloneGoalContinuationCursor(e.goalState.Continuation)
+		next.Continuation.Disposition = goalContinuationDispositionRejected
+		next.Continuation.DispositionReason = goalContinuationTransitionRejection(phase)
+		next.Continuation.DispositionAt = next.UpdatedAt
+		retiredContinuation = cloneGoalContinuationCursor(next.Continuation)
+	}
 	if err := e.persistSessionCheckpointMessagesLocked("", nil, next); err != nil {
 		return nil, fmt.Errorf("persist goal transition: %w", err)
 	}
 	e.goalState = cloneGoalState(next)
+	if retiredContinuation != nil {
+		if err := retireGoalContinuationItem(
+			coordinator,
+			retiredContinuation.ItemID,
+			retiredContinuation.DispositionReason,
+			retiredContinuation.DispositionAt,
+		); err != nil {
+			e.recordRuntimeStateError(err)
+		}
+	}
 	if e.goalState != nil && e.goalState.Status != goalStatusActive {
 		e.goalTurnRuntime = nil
 	}
@@ -448,6 +515,7 @@ func cloneGoalState(state *goalState) *goalState {
 	}
 	cloned := *state
 	cloned.TokenBudget = cloneUint64(state.TokenBudget)
+	cloned.Continuation = cloneGoalContinuationCursor(state.Continuation)
 	cloned.BlockerTurnIDs = append([]string(nil), state.BlockerTurnIDs...)
 	cloned.PendingUsageAdmission = cloneGoalUsageAdmission(
 		state.PendingUsageAdmission,

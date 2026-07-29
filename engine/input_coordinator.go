@@ -18,8 +18,10 @@ import (
 )
 
 const (
-	runtimeInputEnvelopeVersion = 1
-	runtimeItemVersion          = 1
+	runtimeInputEnvelopeVersion    = 1
+	runtimeItemVersion             = 1
+	runtimeGoalContinuationVersion = 1
+	runtimeItemRejectionVersion    = 1
 )
 
 // RuntimeInputPriority is the explicit scheduling priority for a RuntimeItem.
@@ -43,6 +45,7 @@ const (
 	RuntimeItemAgentNotification  RuntimeItemKind = "agent_notification"
 	RuntimeItemAsyncRewake        RuntimeItemKind = "async_rewake"
 	RuntimeItemPermissionDecision RuntimeItemKind = "permission_decision"
+	RuntimeItemGoalContinuation   RuntimeItemKind = "goal_continuation"
 	RuntimeItemStop               RuntimeItemKind = "stop"
 )
 
@@ -52,6 +55,7 @@ type RuntimeItemState string
 const (
 	RuntimeItemPending    RuntimeItemState = "pending"
 	RuntimeItemProcessing RuntimeItemState = "processing"
+	RuntimeItemRejected   RuntimeItemState = "rejected"
 )
 
 // RuntimeStopMode distinguishes a safe-boundary stop from an immediate
@@ -122,6 +126,40 @@ type RuntimePermissionDecision struct {
 	Result           PermissionInteractionResult `json:"result"`
 }
 
+// RuntimeGoalContinuation is the immutable delivery claim for one exact
+// terminal-derived Goal cursor. It is dormant until an engine-owned consumer
+// explicitly claims it.
+type RuntimeGoalContinuation struct {
+	Version                     int       `json:"version"`
+	CheckpointID                string    `json:"checkpoint_id"`
+	ContinuationTurnID          string    `json:"continuation_turn_id"`
+	GoalID                      string    `json:"goal_id"`
+	GoalSchemaVersion           uint16    `json:"goal_schema_version"`
+	ObjectiveRevision           uint64    `json:"objective_revision"`
+	GoalRevision                uint64    `json:"goal_revision"`
+	GoalStatus                  string    `json:"goal_status"`
+	RootSessionID               string    `json:"root_session_id"`
+	RootThreadID                string    `json:"root_thread_id"`
+	RootAgentID                 string    `json:"root_agent_id,omitempty"`
+	PredecessorGoalTurnID       string    `json:"predecessor_goal_turn_id"`
+	PredecessorTerminalSequence uint64    `json:"predecessor_terminal_sequence"`
+	PredecessorTerminalReason   string    `json:"predecessor_terminal_reason"`
+	PredecessorTerminalAt       time.Time `json:"predecessor_terminal_at"`
+	TokenBudget                 uint64    `json:"token_budget"`
+	TokensUsed                  uint64    `json:"tokens_used"`
+	UsageLedgerRevision         uint64    `json:"usage_ledger_revision"`
+	ContinuationOrdinal         uint64    `json:"continuation_ordinal"`
+	RuntimeRevision             uint64    `json:"runtime_revision"`
+}
+
+// RuntimeItemRejection is a typed durable disposition written before a
+// permanently rejected Goal continuation is settled from the coordinator.
+type RuntimeItemRejection struct {
+	Version    int       `json:"version"`
+	Code       string    `json:"code"`
+	RejectedAt time.Time `json:"rejected_at"`
+}
+
 // RuntimeStop is the durable control variant.
 type RuntimeStop struct {
 	Mode   RuntimeStopMode `json:"mode"`
@@ -150,7 +188,9 @@ type RuntimeItem struct {
 	AgentNotification  *RuntimeAgentNotification  `json:"agent_notification,omitempty"`
 	AsyncRewake        *RuntimeAsyncRewake        `json:"async_rewake,omitempty"`
 	PermissionDecision *RuntimePermissionDecision `json:"permission_decision,omitempty"`
+	GoalContinuation   *RuntimeGoalContinuation   `json:"goal_continuation,omitempty"`
 	Stop               *RuntimeStop               `json:"stop,omitempty"`
+	Rejection          *RuntimeItemRejection      `json:"rejection,omitempty"`
 }
 
 // RuntimeInputCoordinatorConfig defines one session-scoped coordinator.
@@ -247,6 +287,13 @@ func NewRuntimeInputCoordinator(
 		if err := validateRuntimeItemUserImages(item); err != nil {
 			return nil, fmt.Errorf("runtime input coordinator: recover item %q: %w", item.ID, err)
 		}
+		if err := coordinator.validateItem(item); err != nil {
+			return nil, fmt.Errorf("runtime input coordinator: recover item %q: %w", item.ID, err)
+		}
+		if item.State == RuntimeItemRejected {
+			changed = true
+			continue
+		}
 		if _, delivered := covered[item.ID]; delivered {
 			changed = true
 			continue
@@ -258,9 +305,6 @@ func NewRuntimeInputCoordinator(
 		if item.State == RuntimeItemProcessing {
 			item.State = RuntimeItemPending
 			changed = true
-		}
-		if err := coordinator.validateItem(item); err != nil {
-			return nil, fmt.Errorf("runtime input coordinator: recover item %q: %w", item.ID, err)
 		}
 		recovered = append(recovered, item)
 	}
@@ -279,7 +323,7 @@ func NewRuntimeInputCoordinator(
 			coordinator.revision++
 		}
 	}
-	if len(coordinator.items) > 0 {
+	if hasTransportEligiblePending(coordinator.items) {
 		coordinator.signal()
 	}
 	return coordinator, nil
@@ -343,12 +387,46 @@ func (c *RuntimeInputCoordinator) EnqueueBounded(
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	items, err := c.enqueueBatchLocked([]RuntimeItem{item}, item.Kind, maxPending)
+	items, err := c.enqueueBatchLocked([]RuntimeItem{item}, item.Kind, maxPending, true)
 	if err != nil {
 		return RuntimeItem{}, err
 	}
 	if len(items) != 1 {
 		return RuntimeItem{}, fmt.Errorf("runtime input coordinator: enqueue returned %d items", len(items))
+	}
+	return items[0], nil
+}
+
+// enqueueDormantGoalContinuation durably accepts one Goal continuation without
+// publishing the generic transport wake used by current TUI/plain/ACP
+// consumers. P24.4 owns the first production consumer.
+func (c *RuntimeInputCoordinator) enqueueDormantGoalContinuation(
+	item RuntimeItem,
+) (RuntimeItem, error) {
+	if c == nil {
+		return RuntimeItem{}, fmt.Errorf("runtime input coordinator is unavailable")
+	}
+	if item.Kind != RuntimeItemGoalContinuation {
+		return RuntimeItem{}, fmt.Errorf(
+			"runtime input coordinator: dormant enqueue requires a Goal continuation",
+		)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	items, err := c.enqueueBatchLocked(
+		[]RuntimeItem{item},
+		RuntimeItemGoalContinuation,
+		1,
+		false,
+	)
+	if err != nil {
+		return RuntimeItem{}, err
+	}
+	if len(items) != 1 {
+		return RuntimeItem{}, fmt.Errorf(
+			"runtime input coordinator: dormant enqueue returned %d items",
+			len(items),
+		)
 	}
 	return items[0], nil
 }
@@ -364,13 +442,14 @@ func (c *RuntimeInputCoordinator) EnqueueBatch(items []RuntimeItem) ([]RuntimeIt
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.enqueueBatchLocked(items, "", 0)
+	return c.enqueueBatchLocked(items, "", 0, true)
 }
 
 func (c *RuntimeInputCoordinator) enqueueBatchLocked(
 	items []RuntimeItem,
 	boundedKind RuntimeItemKind,
 	maxPending int,
+	publishSignal bool,
 ) ([]RuntimeItem, error) {
 	candidate := cloneRuntimeItems(c.items)
 	nextSequence := c.nextSequence
@@ -454,7 +533,9 @@ func (c *RuntimeInputCoordinator) enqueueBatchLocked(
 	c.items = candidate
 	c.nextSequence = nextSequence
 	c.revision = revision
-	c.signal()
+	if publishSignal && hasTransportEligiblePending(candidate) {
+		c.signal()
+	}
 	return accepted, nil
 }
 
@@ -497,6 +578,7 @@ func (c *RuntimeInputCoordinator) ClaimSafePoint(
 	for index, item := range c.items {
 		if item.State != RuntimeItemPending ||
 			item.Kind == RuntimeItemStop ||
+			item.Kind == RuntimeItemGoalContinuation ||
 			!runtimeScopesEqual(item.Scope, c.normalizeScope(scope)) {
 			continue
 		}
@@ -545,6 +627,7 @@ func (c *RuntimeInputCoordinator) ClaimNextIdle(scope RuntimeInputScope) (Runtim
 	for index, item := range c.items {
 		if item.State != RuntimeItemPending ||
 			item.Kind == RuntimeItemStop ||
+			item.Kind == RuntimeItemGoalContinuation ||
 			!runtimeScopesEqual(item.Scope, normalizedScope) {
 			continue
 		}
@@ -567,6 +650,87 @@ func (c *RuntimeInputCoordinator) ClaimNextIdle(scope RuntimeInputScope) (Runtim
 	c.items = candidate
 	c.revision = revision
 	return cloneRuntimeItem(candidate[best]), true, nil
+}
+
+func (c *RuntimeInputCoordinator) claimGoalContinuation(
+	id string,
+	scope RuntimeInputScope,
+) (RuntimeItem, bool, error) {
+	if c == nil || strings.TrimSpace(id) == "" {
+		return RuntimeItem{}, false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	normalizedScope := c.normalizeScope(scope)
+	index := -1
+	for candidateIndex, item := range c.items {
+		if item.State == RuntimeItemPending &&
+			item.ID == strings.TrimSpace(id) &&
+			item.Kind == RuntimeItemGoalContinuation &&
+			runtimeScopesEqual(item.Scope, normalizedScope) {
+			index = candidateIndex
+			continue
+		}
+		if item.State == RuntimeItemPending &&
+			runtimeScopesEqual(item.Scope, normalizedScope) &&
+			(item.Kind == RuntimeItemUserPrompt ||
+				item.Kind == RuntimeItemSteering) {
+			return RuntimeItem{}, false, nil
+		}
+	}
+	if index < 0 {
+		return RuntimeItem{}, false, nil
+	}
+	candidate := cloneRuntimeItems(c.items)
+	candidate[index].State = RuntimeItemProcessing
+	revision := c.revision + 1
+	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
+		return RuntimeItem{}, false, err
+	}
+	c.items = candidate
+	c.revision = revision
+	return cloneRuntimeItem(candidate[index]), true, nil
+}
+
+func (c *RuntimeInputCoordinator) withGoalContinuationAdmission(
+	id string,
+	scope RuntimeInputScope,
+	admit func(RuntimeItem, uint64) error,
+) error {
+	if c == nil || admit == nil {
+		return fmt.Errorf("runtime input coordinator: Goal admission is unavailable")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	normalizedScope := c.normalizeScope(scope)
+	var selected *RuntimeItem
+	for index := range c.items {
+		item := c.items[index]
+		if item.ID == strings.TrimSpace(id) &&
+			item.Kind == RuntimeItemGoalContinuation &&
+			item.State == RuntimeItemProcessing &&
+			runtimeScopesEqual(item.Scope, normalizedScope) {
+			cloned := cloneRuntimeItem(item)
+			selected = &cloned
+			continue
+		}
+		if item.State == RuntimeItemPending &&
+			runtimeScopesEqual(item.Scope, normalizedScope) &&
+			(item.Kind == RuntimeItemUserPrompt ||
+				item.Kind == RuntimeItemSteering) {
+			return fmt.Errorf(
+				"%w: explicit user input is pending",
+				errGoalContinuationPermanentlyRejected,
+			)
+		}
+	}
+	if selected == nil {
+		return fmt.Errorf(
+			"goal continuation %q is not the claimed processing item",
+			strings.TrimSpace(id),
+		)
+	}
+	return admit(*selected, c.revision)
 }
 
 func (c *RuntimeInputCoordinator) claimByID(id string) (RuntimeItem, bool, error) {
@@ -622,8 +786,78 @@ func (c *RuntimeInputCoordinator) Release(id string) (bool, error) {
 	}
 	c.items = candidate
 	c.revision = revision
-	c.signal()
+	if candidate[index].Kind != RuntimeItemGoalContinuation {
+		c.signal()
+	}
 	return true, nil
+}
+
+// rejectGoalContinuation durably records one permanent rejection before the
+// item is settled. Recovery discards rejected items instead of returning them
+// to pending.
+func (c *RuntimeInputCoordinator) rejectGoalContinuation(
+	id string,
+	code string,
+	at time.Time,
+) error {
+	if c == nil || strings.TrimSpace(id) == "" {
+		return nil
+	}
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return fmt.Errorf(
+			"runtime input coordinator: Goal continuation rejection code is required",
+		)
+	}
+	if at.IsZero() {
+		at = c.clock().UTC()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	index := -1
+	for candidateIndex, item := range c.items {
+		if item.ID == strings.TrimSpace(id) &&
+			item.Kind == RuntimeItemGoalContinuation {
+			index = candidateIndex
+			break
+		}
+	}
+	if index < 0 {
+		return nil
+	}
+	existing := c.items[index]
+	if existing.State == RuntimeItemRejected {
+		if existing.Rejection == nil ||
+			existing.Rejection.Version != runtimeItemRejectionVersion {
+			return fmt.Errorf(
+				"runtime input coordinator: Goal continuation %q has corrupt rejection",
+				id,
+			)
+		}
+		return nil
+	}
+	if existing.State != RuntimeItemPending &&
+		existing.State != RuntimeItemProcessing {
+		return fmt.Errorf(
+			"runtime input coordinator: Goal continuation %q cannot be rejected from state %q",
+			id,
+			existing.State,
+		)
+	}
+	candidate := cloneRuntimeItems(c.items)
+	candidate[index].State = RuntimeItemRejected
+	candidate[index].Rejection = &RuntimeItemRejection{
+		Version:    runtimeItemRejectionVersion,
+		Code:       code,
+		RejectedAt: at.UTC(),
+	}
+	revision := c.revision + 1
+	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
+		return err
+	}
+	c.items = candidate
+	c.revision = revision
+	return nil
 }
 
 // ClaimStop claims the highest-priority pending stop request for a scope.
@@ -892,6 +1126,32 @@ func (c *RuntimeInputCoordinator) validateItem(item RuntimeItem) error {
 	if item.Version != runtimeItemVersion {
 		return fmt.Errorf("runtime input coordinator: item %q has unsupported version %d", item.ID, item.Version)
 	}
+	switch item.State {
+	case RuntimeItemPending, RuntimeItemProcessing:
+		if item.Rejection != nil {
+			return fmt.Errorf(
+				"runtime input coordinator: item %q has rejection outside rejected state",
+				item.ID,
+			)
+		}
+	case RuntimeItemRejected:
+		if item.Kind != RuntimeItemGoalContinuation ||
+			item.Rejection == nil ||
+			item.Rejection.Version != runtimeItemRejectionVersion ||
+			strings.TrimSpace(item.Rejection.Code) == "" ||
+			item.Rejection.RejectedAt.IsZero() {
+			return fmt.Errorf(
+				"runtime input coordinator: item %q has invalid rejection",
+				item.ID,
+			)
+		}
+	default:
+		return fmt.Errorf(
+			"runtime input coordinator: item %q has invalid state %q",
+			item.ID,
+			item.State,
+		)
+	}
 	switch item.Priority {
 	case RuntimePriorityNow, RuntimePriorityNext, RuntimePriorityLater:
 	default:
@@ -920,6 +1180,9 @@ func (c *RuntimeInputCoordinator) validateItem(item RuntimeItem) error {
 		payloadCount++
 	}
 	if item.PermissionDecision != nil {
+		payloadCount++
+	}
+	if item.GoalContinuation != nil {
 		payloadCount++
 	}
 	if item.Stop != nil {
@@ -976,6 +1239,24 @@ func (c *RuntimeInputCoordinator) validateItem(item RuntimeItem) error {
 			return fmt.Errorf(
 				"runtime input coordinator: item %q has invalid permission result",
 				item.ID,
+			)
+		}
+	case RuntimeItemGoalContinuation:
+		if item.GoalContinuation == nil {
+			return fmt.Errorf(
+				"runtime input coordinator: item %q has no Goal continuation",
+				item.ID,
+			)
+		}
+		if err := validateRuntimeGoalContinuation(
+			item.ID,
+			item.Scope,
+			*item.GoalContinuation,
+		); err != nil {
+			return fmt.Errorf(
+				"runtime input coordinator: item %q has invalid Goal continuation: %w",
+				item.ID,
+				err,
 			)
 		}
 	case RuntimeItemStop:
@@ -1074,6 +1355,16 @@ func (c *RuntimeInputCoordinator) signal() {
 	}
 }
 
+func hasTransportEligiblePending(items []RuntimeItem) bool {
+	for _, item := range items {
+		if item.State == RuntimeItemPending &&
+			item.Kind != RuntimeItemGoalContinuation {
+			return true
+		}
+	}
+	return false
+}
+
 func loadRuntimeInputEnvelope(path string) (runtimeInputEnvelope, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -1168,9 +1459,17 @@ func cloneRuntimeItem(item RuntimeItem) RuntimeItem {
 		payload.Result = clonePermissionInteractionResult(item.PermissionDecision.Result)
 		cloned.PermissionDecision = &payload
 	}
+	if item.GoalContinuation != nil {
+		payload := *item.GoalContinuation
+		cloned.GoalContinuation = &payload
+	}
 	if item.Stop != nil {
 		payload := *item.Stop
 		cloned.Stop = &payload
+	}
+	if item.Rejection != nil {
+		rejection := *item.Rejection
+		cloned.Rejection = &rejection
 	}
 	return cloned
 }
@@ -1250,6 +1549,8 @@ func runtimeItemMetadata(item RuntimeItem) map[string]any {
 		extra["command_mode"] = "async-rewake"
 	case RuntimeItemPermissionDecision:
 		extra["command_mode"] = "graph-resume"
+	case RuntimeItemGoalContinuation:
+		extra["command_mode"] = "goal-continuation"
 	}
 	if item.Origin != "" {
 		extra["command_origin"] = item.Origin
@@ -1300,6 +1601,14 @@ func runtimeItemMetadata(item RuntimeItem) map[string]any {
 	if item.PermissionDecision != nil {
 		extra["permission_request_id"] = item.PermissionDecision.RequestID
 		extra["graph_interrupt_id"] = item.PermissionDecision.InterruptID
+	}
+	if item.GoalContinuation != nil {
+		extra["attachment_kind"] = "goal_continuation"
+		extra["goal_continuation"] = true
+		extra["goal_id"] = item.GoalContinuation.GoalID
+		extra["goal_objective_revision"] = item.GoalContinuation.ObjectiveRevision
+		extra["goal_continuation_ordinal"] = item.GoalContinuation.ContinuationOrdinal
+		extra["goal_predecessor_turn_id"] = item.GoalContinuation.PredecessorGoalTurnID
 	}
 	if _, ok := extra["attachment_kind"]; !ok {
 		extra["attachment_kind"] = "queued_command"

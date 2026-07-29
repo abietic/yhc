@@ -1060,6 +1060,7 @@ func TestP242bPermissionClassifierAccountsAndReviewerSkipsGoalTurn(
 	if _, identity, err := engine.goalService.beginTurn(
 		turnID,
 		true,
+		nil,
 		time.Now().UTC(),
 	); err != nil {
 		t.Fatal(err)

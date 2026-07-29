@@ -723,7 +723,7 @@ func newP242bGoalRuntime(
 	if _, err := eng.beginPlanTurn(turnID); err != nil {
 		t.Fatal(err)
 	}
-	if _, identity, err := eng.goalService.beginTurn(turnID, true, now); err != nil {
+	if _, identity, err := eng.goalService.beginTurn(turnID, true, nil, now); err != nil {
 		t.Fatal(err)
 	} else if identity == nil {
 		t.Fatal("Goal turn identity is missing")
