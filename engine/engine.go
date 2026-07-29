@@ -40,6 +40,7 @@ type QueryEngine struct {
 	mu                           sync.Mutex
 	planMu                       sync.Mutex
 	goalMu                       sync.Mutex
+	goalControlMu                sync.Mutex
 	goalProviderBoundary         sync.RWMutex
 	planState                    PlanState
 	goalState                    *goalState
@@ -210,6 +211,7 @@ type QueryEngineConfig struct {
 type GoalCapabilityConfig struct {
 	Enabled            bool
 	DefaultTokenBudget *uint64
+	ACPNegotiated      bool
 }
 
 // NewQueryEngine creates a new QueryEngine.

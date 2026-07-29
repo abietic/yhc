@@ -31,7 +31,7 @@ type goalToolSnapshot struct {
 func (e *QueryEngine) executeGoalTool(name, input string) (string, error) {
 	if !e.goalModelToolsVisible() {
 		return "", fmt.Errorf(
-			"%s is unavailable outside an enabled saved root TUI, Plain, or dedicated headless Goal runtime",
+			"%s is unavailable outside an enabled saved root TUI, Plain, dedicated headless Goal, or negotiated ACP runtime",
 			strings.TrimSpace(name),
 		)
 	}

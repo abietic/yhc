@@ -253,7 +253,7 @@ func (e *QueryEngine) SubmitGoalContinuation(
 	if !e.goalWorkflowEnabled() {
 		return closedRuntimeItemError(
 			fmt.Errorf(
-				"goal continuation requires an enabled saved root TUI, Plain, or dedicated headless Goal session",
+				"goal continuation requires an enabled saved root TUI, Plain, dedicated headless Goal, or negotiated ACP session",
 			),
 		)
 	}

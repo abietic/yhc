@@ -199,9 +199,11 @@ func (e *QueryEngine) SubscribeGoalContinuations() <-chan struct{} {
 func (e *QueryEngine) ClaimNextGoalContinuation() (RuntimeItem, bool, error) {
 	if !e.goalWorkflowEnabled() {
 		return RuntimeItem{}, false, fmt.Errorf(
-			"goal continuation requires an enabled saved root TUI, Plain, or dedicated headless Goal session",
+			"goal continuation requires an enabled saved root TUI, Plain, dedicated headless Goal, or negotiated ACP session",
 		)
 	}
+	e.goalControlMu.Lock()
+	defer e.goalControlMu.Unlock()
 	return e.claimGoalContinuation()
 }
 

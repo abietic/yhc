@@ -382,6 +382,7 @@ const (
 	CodeMigrationFailed  = -32003
 	CodeApprovalTimeout  = -32004
 	CodeProtocolMismatch = -32005
+	CodeGoalConflict     = -32007
 )
 
 // ProtocolError represents a structured JSON-RPC protocol error with code and data.
@@ -467,6 +468,10 @@ func NewInternalProtocolError(detail string) *ProtocolError {
 // HandleExtensionMethod implements the acpsdk.ExtensionMethodHandler interface,
 // providing custom extension methods for session migration.
 func (a *Agent) HandleExtensionMethod(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	switch method {
+	case acpGoalGetMethod, acpGoalControlMethod, acpGoalContinueMethod:
+		return a.handleGoalExtension(ctx, method, params)
+	}
 	switch method {
 	case "_session/export":
 		return a.handleSessionExport(ctx, params)

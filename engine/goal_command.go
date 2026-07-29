@@ -14,6 +14,8 @@ func (e *QueryEngine) applyGoalCommand(
 	result *commands.CommandResult,
 	turnID string,
 ) (*QueryEvent, string, error) {
+	e.goalControlMu.Lock()
+	defer e.goalControlMu.Unlock()
 	if available, reason := e.GoalCommandAvailability(); !available {
 		return nil, "", fmt.Errorf("%s", reason)
 	}

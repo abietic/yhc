@@ -78,14 +78,16 @@ type Agent struct {
 	// sessionLifecycleMu serializes session creation, restore, fork/import,
 	// close, and durable deletion so an in-flight transition cannot escape the
 	// active registry check.
-	sessionLifecycleMu  sync.Mutex
-	mu                  sync.Mutex
-	sessions            map[acpsdk.SessionId]*Session
-	conn                *acpsdk.AgentSideConnection
-	config              Config
-	callID              atomic.Int64
-	permissionRegistry  *engine.PermissionCoordinatorRegistry
-	approvalReviewAudit *permission.ReviewAuditStore
+	sessionLifecycleMu    sync.Mutex
+	mu                    sync.Mutex
+	sessions              map[acpsdk.SessionId]*Session
+	conn                  *acpsdk.AgentSideConnection
+	config                Config
+	callID                atomic.Int64
+	permissionRegistry    *engine.PermissionCoordinatorRegistry
+	approvalReviewAudit   *permission.ReviewAuditStore
+	initialized           bool
+	goalCapabilityVersion int
 
 	// permissionTimeout overrides the default PermissionTimeout for testing.
 	permissionTimeout       time.Duration
@@ -119,16 +121,17 @@ type Session struct {
 	CreatedAt time.Time
 	CWD       string
 
-	mu           sync.Mutex
-	CancelFn     context.CancelFunc
-	promptActive bool
-	closed       bool
-	promptWG     sync.WaitGroup
-	hookWG       sync.WaitGroup
-	hookCancel   context.CancelFunc
-	toolLedger   *acpToolLifecycleLedger
-	stateNotify  chan struct{}
-	closeOnce    sync.Once
+	mu                     sync.Mutex
+	CancelFn               context.CancelFunc
+	promptActive           bool
+	goalContinuationActive bool
+	closed                 bool
+	promptWG               sync.WaitGroup
+	hookWG                 sync.WaitGroup
+	hookCancel             context.CancelFunc
+	toolLedger             *acpToolLifecycleLedger
+	stateNotify            chan struct{}
+	closeOnce              sync.Once
 
 	commandProjectionMu         sync.Mutex
 	commandDigest               string
@@ -158,7 +161,11 @@ func signalSession(ch chan struct{}) {
 	}
 }
 
-func (s *Session) beginPrompt(cancel context.CancelFunc) bool {
+func (s *Session) beginExclusive(
+	cancel context.CancelFunc,
+	resetToolLedger bool,
+	goalContinuation bool,
+) bool {
 	if s == nil {
 		return false
 	}
@@ -169,13 +176,48 @@ func (s *Session) beginPrompt(cancel context.CancelFunc) bool {
 		return false
 	}
 	s.promptActive = true
+	s.goalContinuationActive = goalContinuation
 	s.CancelFn = cancel
-	s.toolLedger = newACPToolLifecycleLedger()
+	if resetToolLedger {
+		s.toolLedger = newACPToolLifecycleLedger()
+	}
 	s.promptWG.Add(1)
 	stateNotify := s.stateNotify
 	s.mu.Unlock()
 	signalSession(stateNotify)
 	return true
+}
+
+func (s *Session) beginPrompt(cancel context.CancelFunc) bool {
+	return s.beginExclusive(cancel, true, false)
+}
+
+func (s *Session) beginGoalContinuation(cancel context.CancelFunc) bool {
+	return s.beginExclusive(cancel, true, true)
+}
+
+func (s *Session) beginGoalControl() bool {
+	return s.beginExclusive(nil, false, false)
+}
+
+func (s *Session) beginRead() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return false
+	}
+	s.promptWG.Add(1)
+	s.mu.Unlock()
+	return true
+}
+
+func (s *Session) endRead() {
+	if s != nil {
+		s.promptWG.Done()
+	}
 }
 
 func (s *Session) endPrompt() {
@@ -186,29 +228,43 @@ func (s *Session) endPrompt() {
 	s.ensureSignalsLocked()
 	s.CancelFn = nil
 	s.promptActive = false
+	s.goalContinuationActive = false
 	stateNotify := s.stateNotify
 	s.mu.Unlock()
 	s.promptWG.Done()
 	signalSession(stateNotify)
 }
 
-func (s *Session) cancelPrompt() bool {
+func (s *Session) cancelPrompt() (bool, error) {
 	if s == nil {
-		return false
+		return false, nil
 	}
 	s.mu.Lock()
 	if !s.promptActive {
 		s.mu.Unlock()
-		return false
+		return false, nil
 	}
 	cancel := s.CancelFn
+	stopErr := s.stopGoalContinuationLocked(
+		"ACP Goal continuation cancelled",
+	)
 	s.CancelFn = nil
 	s.mu.Unlock()
 	if cancel == nil {
-		return false
+		return false, stopErr
 	}
 	cancel()
-	return true
+	return true, stopErr
+}
+
+func (s *Session) stopGoalContinuationLocked(reason string) error {
+	if !s.goalContinuationActive || s.Engine == nil {
+		return nil
+	}
+	// Clearing the marker under Session ownership makes repeated Cancel,
+	// request-context, and close paths converge on one durable stop.
+	s.goalContinuationActive = false
+	return s.Engine.RequestStop(engine.RuntimeStopImmediate, reason)
 }
 
 func (s *Session) close() {
@@ -220,6 +276,10 @@ func (s *Session) close() {
 		s.ensureSignalsLocked()
 		s.closed = true
 		cancel := s.CancelFn
+		s.CancelFn = nil
+		_ = s.stopGoalContinuationLocked(
+			"ACP Session closed during Goal continuation",
+		)
 		hookCancel := s.hookCancel
 		stateNotify := s.stateNotify
 		s.mu.Unlock()
@@ -347,7 +407,34 @@ func (a *Agent) Close() {
 
 // Initialize handles the ACP initialize handshake.
 func (a *Agent) Initialize(ctx context.Context, p acpsdk.InitializeRequest) (acpsdk.InitializeResponse, error) {
+	a.mu.Lock()
+	if !a.initialized {
+		a.goalCapabilityVersion = negotiateACPGoalCapability(
+			p.ClientCapabilities.Meta,
+		)
+		a.initialized = true
+	}
+	goalCapabilityVersion := a.goalCapabilityVersion
+	a.mu.Unlock()
+
 	title := "Eino Agent"
+	capabilities := acpsdk.AgentCapabilities{
+		LoadSession: true,
+		SessionCapabilities: acpsdk.SessionCapabilities{
+			Close:  &acpsdk.SessionCloseCapabilities{},
+			List:   &acpsdk.SessionListCapabilities{},
+			Resume: &acpsdk.SessionResumeCapabilities{},
+			Delete: &acpsdk.SessionDeleteCapabilities{},
+		},
+	}
+	if goalCapabilityVersion == acpGoalProtocolVersion {
+		capabilities.Meta = map[string]any{
+			acpGoalCapabilityKey: map[string]any{
+				"version":       acpGoalProtocolVersion,
+				"notifications": true,
+			},
+		}
+	}
 	return acpsdk.InitializeResponse{
 		ProtocolVersion: acpsdk.ProtocolVersionNumber,
 		AgentInfo: &acpsdk.Implementation{
@@ -355,15 +442,7 @@ func (a *Agent) Initialize(ctx context.Context, p acpsdk.InitializeRequest) (acp
 			Title:   &title,
 			Version: buildinfo.Current().Version,
 		},
-		AgentCapabilities: acpsdk.AgentCapabilities{
-			LoadSession: true,
-			SessionCapabilities: acpsdk.SessionCapabilities{
-				Close:  &acpsdk.SessionCloseCapabilities{},
-				List:   &acpsdk.SessionListCapabilities{},
-				Resume: &acpsdk.SessionResumeCapabilities{},
-				Delete: &acpsdk.SessionDeleteCapabilities{},
-			},
-		},
+		AgentCapabilities: capabilities,
 	}, nil
 }
 
@@ -616,66 +695,6 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 	// Emit processing status event
 	_ = a.streamStatusEvent(ctx, p.SessionId, "processing", "Processing prompt...")
 
-	driveEvents := func(events <-chan engine.QueryEvent) (
-		engine.TerminalReason,
-		error,
-	) {
-		var eventErr error
-		for {
-			terminalReason, currentErr := consumeACPQueryEvents(
-				events,
-				eventErr,
-				func(evt engine.QueryEvent) error {
-					if evt.Type == engine.EventPermissionRequest &&
-						evt.PermissionRequest != nil &&
-						evt.PermissionRequest.Source == "project_graph" {
-						if err := a.resolveProjectGraphPermission(
-							promptCtx,
-							p.SessionId,
-							sess.Engine,
-							*evt.PermissionRequest,
-						); err != nil {
-							cancel()
-							return err
-						}
-					}
-					if err := a.streamEvent(ctx, p.SessionId, evt); err != nil {
-						cancel()
-						return err
-					}
-					return nil
-				},
-				func(evt engine.QueryEvent, cause error) {
-					a.settleACPToolLifecycleAfterDeliveryFailure(
-						sess,
-						evt,
-						cause,
-					)
-					settleACPProjectGraphPermissionAfterDeliveryFailure(
-						sess.Engine,
-						evt,
-						cause,
-					)
-				},
-			)
-			eventErr = currentErr
-			if terminalReason != engine.TerminalWaitingInput {
-				return terminalReason, eventErr
-			}
-			item, ok, err := sess.Engine.ClaimNextRuntimeItem()
-			if err != nil {
-				if eventErr != nil {
-					return terminalReason, eventErr
-				}
-				return terminalReason, err
-			}
-			if !ok || item.Kind != engine.RuntimeItemPermissionDecision {
-				return terminalReason, eventErr
-			}
-			events, _ = sess.Engine.SubmitRuntimeItem(promptCtx, item)
-		}
-	}
-
 	if pending, ok := sess.Engine.PendingProjectGraphPermissionRequest(); ok {
 		if err := a.resolveProjectGraphPermission(
 			promptCtx,
@@ -695,13 +714,25 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 			)
 		}
 		resumeEvents, _ := sess.Engine.SubmitRuntimeItem(promptCtx, item)
-		if _, err := driveEvents(resumeEvents); err != nil {
+		if _, _, err := a.driveSessionEvents(
+			ctx,
+			promptCtx,
+			sess,
+			resumeEvents,
+			cancel,
+		); err != nil {
 			return acpsdk.PromptResponse{}, err
 		}
 	}
 
 	events, _ := sess.Engine.SubmitMessage(promptCtx, promptText)
-	terminalReason, driveErr := driveEvents(events)
+	terminalReason, _, driveErr := a.driveSessionEvents(
+		ctx,
+		promptCtx,
+		sess,
+		events,
+		cancel,
+	)
 	if driveErr != nil {
 		return acpsdk.PromptResponse{}, driveErr
 	}
@@ -741,6 +772,87 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 	}
 
 	return resp, nil
+}
+
+// driveSessionEvents is the single ACP turn adapter for ordinary prompts and
+// explicit Goal continuations. It retains event-stream ownership through
+// durable commit even after client delivery fails.
+func (a *Agent) driveSessionEvents(
+	deliveryCtx context.Context,
+	turnCtx context.Context,
+	sess *Session,
+	events <-chan engine.QueryEvent,
+	cancel context.CancelFunc,
+) (engine.TerminalReason, *engine.GoalLifecycleEvent, error) {
+	if sess == nil || sess.Engine == nil {
+		return "", nil, fmt.Errorf("ACP session engine is unavailable")
+	}
+	var (
+		eventErr      error
+		lastGoalEvent *engine.GoalLifecycleEvent
+	)
+	captureGoal := func(evt engine.QueryEvent) {
+		if evt.Type != engine.EventGoalLifecycle || evt.GoalLifecycle == nil {
+			return
+		}
+		captured := *evt.GoalLifecycle
+		lastGoalEvent = &captured
+	}
+	for {
+		terminalReason, currentErr := consumeACPQueryEvents(
+			events,
+			eventErr,
+			func(evt engine.QueryEvent) error {
+				captureGoal(evt)
+				if evt.Type == engine.EventPermissionRequest &&
+					evt.PermissionRequest != nil &&
+					evt.PermissionRequest.Source == "project_graph" {
+					if err := a.resolveProjectGraphPermission(
+						turnCtx,
+						sess.ID,
+						sess.Engine,
+						*evt.PermissionRequest,
+					); err != nil {
+						cancel()
+						return err
+					}
+				}
+				if err := a.streamEvent(deliveryCtx, sess.ID, evt); err != nil {
+					cancel()
+					return err
+				}
+				return nil
+			},
+			func(evt engine.QueryEvent, cause error) {
+				captureGoal(evt)
+				a.settleACPToolLifecycleAfterDeliveryFailure(
+					sess,
+					evt,
+					cause,
+				)
+				settleACPProjectGraphPermissionAfterDeliveryFailure(
+					sess.Engine,
+					evt,
+					cause,
+				)
+			},
+		)
+		eventErr = currentErr
+		if terminalReason != engine.TerminalWaitingInput {
+			return terminalReason, lastGoalEvent, eventErr
+		}
+		item, ok, err := sess.Engine.ClaimNextRuntimeItem()
+		if err != nil {
+			if eventErr != nil {
+				return terminalReason, lastGoalEvent, eventErr
+			}
+			return terminalReason, lastGoalEvent, err
+		}
+		if !ok || item.Kind != engine.RuntimeItemPermissionDecision {
+			return terminalReason, lastGoalEvent, eventErr
+		}
+		events, _ = sess.Engine.SubmitRuntimeItem(turnCtx, item)
+	}
 }
 
 // consumeACPQueryEvents keeps ownership of the engine event stream until the
@@ -849,16 +961,17 @@ func (a *Agent) Cancel(ctx context.Context, p acpsdk.CancelNotification) error {
 	if !ok {
 		return nil
 	}
-	if !sess.cancelPrompt() {
+	cancelled, cancelErr := sess.cancelPrompt()
+	if !cancelled {
 		return nil
 	}
 
-	// The prompt-owned context is already the parent of the engine turn and
-	// permission flow. Cancelling it stops only the prompt captured above.
-	// An engine-wide RequestStop here could race with prompt teardown and stop
-	// the next turn after a late cancellation.
+	// Ordinary prompts stop through their captured context only. A Goal
+	// continuation additionally persists its Goal pause/stop while Session
+	// ownership is still held, so a late cancellation cannot target the next
+	// turn.
 	_ = a.streamStatusEvent(ctx, p.SessionId, "cancelling", "Cancellation requested")
-	return nil
+	return cancelErr
 }
 
 // ListSessions returns one bounded, cursor-based durable and active page.
@@ -1325,6 +1438,7 @@ func (a *Agent) createEngineWithSessionMCP(
 		HookExecutor:              hooks.NewExecutor(),
 		EnableLongSessionServices: true,
 		CommandEntrypoint:         commands.EntrypointACP,
+		GoalCapability:            a.acpGoalCapabilityConfig(appConfig),
 	}
 	if mcpManager != nil {
 		engineCfg.MCPManager = mcpManager
@@ -1363,6 +1477,25 @@ func (a *Agent) resolvePermissionMode(appConfig *config.Config) permission.Mode 
 		return permission.Mode(appConfig.PermissionMode)
 	}
 	return permission.ModeDefault
+}
+
+func (a *Agent) acpGoalCapabilityConfig(
+	appConfig *config.Config,
+) *engine.GoalCapabilityConfig {
+	capability := &engine.GoalCapabilityConfig{
+		ACPNegotiated: a.acpGoalCapabilityNegotiated(),
+	}
+	if appConfig == nil || appConfig.Goal == nil {
+		return capability
+	}
+	if appConfig.Goal.Enabled != nil {
+		capability.Enabled = *appConfig.Goal.Enabled
+	}
+	if appConfig.Goal.DefaultTokenBudget != nil {
+		budget := *appConfig.Goal.DefaultTokenBudget
+		capability.DefaultTokenBudget = &budget
+	}
+	return capability
 }
 
 func (a *Agent) toolSelection() *tools.ToolSelection {
@@ -2358,6 +2491,7 @@ func (a *Agent) createEngineForSessionWithConstructor(
 		HookExecutor:              hooks.NewExecutor(),
 		EnableLongSessionServices: true,
 		CommandEntrypoint:         commands.EntrypointACP,
+		GoalCapability:            a.acpGoalCapabilityConfig(appConfig),
 	}
 	if approvalReviewer != nil {
 		engineCfg.ApprovalReviewShadow = true
