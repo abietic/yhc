@@ -168,6 +168,7 @@ type ToolImpl struct {
 	NeedsPermissions         bool                             // requires permission check before execution
 	DefaultPermissionAllowed bool                             // skips interactive permission by default after explicit rules
 	IsHidden                 bool                             // not exposed to the model in tool list
+	RequiresQueryEngine      bool                             // declaration only; execution must be intercepted by QueryEngine
 	IsDestructive            bool                             // destructive action (rm, drop, force-push)
 	ValidateInput            func(input map[string]any) error // pre-execution input validation
 	// InterruptBehavior is "cancel" or "block" (default "block").
@@ -862,6 +863,8 @@ func RegisterDefaults(r *Registry) {
 		BriefTool(),
 		ConfigTool(),
 		McpAuthTool(),
+		GetGoalTool(),
+		UpdateGoalTool(),
 	} {
 		r.Register(impl)
 	}
@@ -900,6 +903,7 @@ var readOnlyTools = map[string]bool{
 	"Sleep":                true,
 	"Skill":                true,
 	"Brief":                true,
+	GetGoalToolName:        true,
 	"LSP":                  true,
 	"EnterPlanMode":        true,
 	"ScheduleWakeup":       true,
@@ -915,7 +919,8 @@ var planModeTransitionTools = map[string]bool{
 // defaultPermissionAllowedTools mutate only process-local session state and do
 // not require an interactive prompt. Explicit deny and ask rules still win.
 var defaultPermissionAllowedTools = map[string]bool{
-	"TodoWrite": true,
+	"TodoWrite":        true,
+	UpdateGoalToolName: true,
 }
 
 // permissionRequiredTools lists tools that require permission checks.
@@ -988,6 +993,8 @@ var builtInToolCapabilities = map[string]ToolCapabilities{
 	"ListMcpResourcesTool": {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionDynamic, Network: true, Dynamic: true},
 	"ReadMcpResourceTool":  {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionDynamic, Network: true, Dynamic: true},
 	"Brief":                {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	GetGoalToolName:        {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
+	UpdateGoalToolName:     {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRuntimeState},
 	"Config":               {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionWrite},
 	"McpAuth":              {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionDynamic, Network: true, Dynamic: true, RequiresUserInteraction: true},
 }

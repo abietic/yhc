@@ -9,9 +9,16 @@ import (
 	"github.com/abietic/yhc/engine"
 )
 
-type startQueuedInputMsg struct{}
+type (
+	startQueuedInputMsg      struct{}
+	startGoalContinuationMsg struct{}
+)
 
 type runtimeInputReadyMsg struct {
+	engine *engine.QueryEngine
+}
+
+type goalContinuationReadyMsg struct {
 	engine *engine.QueryEngine
 }
 
@@ -37,10 +44,65 @@ func (a *App) enqueueLeaderInput(display, prompt string, images []engine.UserIma
 }
 
 func (a *App) scheduleNextQueuedInput() tea.Cmd {
-	if a.engine == nil || len(a.engine.RuntimeItems()) == 0 {
+	if a.engine == nil {
 		return nil
 	}
-	return func() tea.Msg { return startQueuedInputMsg{} }
+	for _, item := range a.engine.RuntimeItems() {
+		if item.Kind != engine.RuntimeItemGoalContinuation {
+			return func() tea.Msg { return startQueuedInputMsg{} }
+		}
+	}
+	return nil
+}
+
+func (a *App) scheduleNextGoalContinuation() tea.Cmd {
+	if a.engine == nil {
+		return nil
+	}
+	for _, item := range a.engine.RuntimeItems() {
+		if item.Kind == engine.RuntimeItemGoalContinuation {
+			return func() tea.Msg { return startGoalContinuationMsg{} }
+		}
+	}
+	return nil
+}
+
+func (a *App) scheduleNextRuntimeWork() tea.Cmd {
+	if next := a.scheduleNextQueuedInput(); next != nil {
+		return next
+	}
+	return a.scheduleNextGoalContinuation()
+}
+
+func (a *App) startNextGoalContinuation() tea.Cmd {
+	if a.engine == nil || a.running {
+		return nil
+	}
+	item, ok, err := a.engine.ClaimNextGoalContinuation()
+	if err != nil {
+		a.showNotification("Goal continuation was not claimed: "+err.Error(), NotifyError)
+		return nil
+	}
+	if !ok {
+		return nil
+	}
+	a.showToast("Continuing active Goal")
+	return a.startEngineGoalContinuation(item)
+}
+
+func (a *App) waitForGoalContinuation() tea.Cmd {
+	if a == nil || a.engine == nil {
+		return nil
+	}
+	eng := a.engine
+	ready := eng.SubscribeGoalContinuations()
+	if ready == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		<-ready
+		return goalContinuationReadyMsg{engine: eng}
+	}
 }
 
 func (a *App) startNextQueuedInput() tea.Cmd {

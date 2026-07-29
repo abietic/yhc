@@ -28,6 +28,8 @@ var auditedGenericToolNames = []string{
 	"TeamCreate",
 	"TeamDelete",
 	"ToolSearch",
+	"get_goal",
+	"update_goal",
 }
 
 func TestToolHistoryRendererInventoryClassifiesEveryDefaultTool(t *testing.T) {
@@ -39,8 +41,8 @@ func TestToolHistoryRendererInventoryClassifiesEveryDefaultTool(t *testing.T) {
 	})
 
 	infos := registry.List()
-	if len(infos) != 39 {
-		t.Fatalf("default tool inventory = %d, want 39", len(infos))
+	if len(infos) != 41 {
+		t.Fatalf("default tool inventory = %d, want 41", len(infos))
 	}
 	genericNames := make([]string, 0, len(auditedGenericToolNames))
 	for _, info := range infos {

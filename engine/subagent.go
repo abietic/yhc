@@ -1008,7 +1008,10 @@ func (e *SubAgentExecutor) resolvePermissionMode(opts tools.AgentExecOptions) pe
 // disallowed tools from the agent definition, and the agent type.
 // Read-only agent types get a restricted set; DisallowedTools are always removed.
 func (e *SubAgentExecutor) buildScopedTools(allowedTools []string, agentType string) []*schema.ToolInfo {
-	allTools := e.ToolRegistry.List()
+	// Goal tools are root-turn authorities intercepted by the parent
+	// QueryEngine. They must not enter a child allowlist or system prompt even
+	// though their declarations live in the shared registry.
+	allTools := filterGoalToolInfos(e.ToolRegistry.List())
 
 	// Look up the built-in definition for disallowed tools.
 	def, hasDef := e.lookupAgentDefinition(agentType)

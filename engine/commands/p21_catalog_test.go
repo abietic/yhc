@@ -10,8 +10,8 @@ import (
 func TestP21CatalogSnapshotAndTombstones(t *testing.T) {
 	r := NewRegistry()
 	RegisterDefaults(r)
-	if got := len(r.List()); got != 39 {
-		t.Fatalf("active commands = %d, want 39", got)
+	if got := len(r.List()); got != 40 {
+		t.Fatalf("active commands = %d, want 40", got)
 	}
 	removed := r.ListRemoved()
 	if got := len(removed); got != 27 {

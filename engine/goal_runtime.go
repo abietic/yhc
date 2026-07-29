@@ -711,6 +711,9 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 	if clock == nil {
 		clock = time.Now
 	}
+	e.goalProviderBoundary.Lock()
+	defer e.goalProviderBoundary.Unlock()
+	completeEnabled := e.goalWorkflowEnabled()
 	at := clock().UTC()
 	coordinator, scope, coordinatorErr := e.runtimeInputOwner()
 	e.planMu.Lock()
@@ -750,6 +753,20 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 		next.PendingCompleteTurnID == identity.GoalTurnID {
 		next.PendingCompleteTurnID = ""
 		next.PendingCompleteObjectiveRevision = 0
+	}
+	if completeEnabled &&
+		terminal.TerminalInfo.Reason == TerminalCompleted &&
+		next.PendingCompleteTurnID == identity.GoalTurnID &&
+		next.PendingCompleteObjectiveRevision == identity.GoalObjectiveRevision &&
+		next.PendingUsageAdmission == nil &&
+		coordinatorErr == nil &&
+		coordinator != nil &&
+		!hasPendingGoalSteering(coordinator.Snapshot(scope)) &&
+		len(runtime.waiting) == 0 {
+		next.Status = goalStatusComplete
+		next.StatusReasonCode = ""
+		next.StatusReason = "matching completion request reached the safe terminal boundary"
+		resetGoalTurnEvidence(next)
 	}
 	if goalContinuationEligible(next, runtime, *terminal.TerminalInfo) {
 		if coordinatorErr != nil || coordinator == nil {
@@ -828,6 +845,20 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 		)
 	}
 	return goalEvent, terminalEvent, nil
+}
+
+func hasPendingGoalSteering(items []RuntimeItem) bool {
+	for _, item := range items {
+		if item.State != RuntimeItemPending &&
+			item.State != RuntimeItemProcessing {
+			continue
+		}
+		if item.Kind == RuntimeItemUserPrompt ||
+			item.Kind == RuntimeItemSteering {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *goalService) beginForegroundChildWait(

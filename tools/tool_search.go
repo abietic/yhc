@@ -53,6 +53,12 @@ func executeToolSearch(input string) (string, error) {
 		if info == nil {
 			continue
 		}
+		implementation, registered := DefaultRegistry.Get(info.Name)
+		if !registered ||
+			implementation.IsHidden ||
+			implementation.RequiresQueryEngine {
+			continue
+		}
 		nameLower := strings.ToLower(info.Name)
 		descLower := strings.ToLower(info.Desc)
 

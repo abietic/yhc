@@ -1170,6 +1170,7 @@ func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer
 		NotifyManager:          notifyMgr,
 		WebFetchModel:          chatModel,
 		SessionCatalogPath:     session.DefaultCatalogPath(),
+		GoalCapability:         goalCapabilityConfig(appConfig),
 	}
 	if approvalReviewer != nil {
 		engineCfg.ApprovalReviewShadow = true
@@ -1182,6 +1183,21 @@ func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer
 	}
 
 	return engineCfg, provCfg, appConfig, nil
+}
+
+func goalCapabilityConfig(appConfig *config.Config) *engine.GoalCapabilityConfig {
+	capability := &engine.GoalCapabilityConfig{}
+	if appConfig == nil || appConfig.Goal == nil {
+		return capability
+	}
+	if appConfig.Goal.Enabled != nil {
+		capability.Enabled = *appConfig.Goal.Enabled
+	}
+	if appConfig.Goal.DefaultTokenBudget != nil {
+		budget := *appConfig.Goal.DefaultTokenBudget
+		capability.DefaultTokenBudget = &budget
+	}
+	return capability
 }
 
 func resumeConfiguredSession(ctx context.Context, eng *engine.QueryEngine, resumeID string, stderr io.Writer) error {

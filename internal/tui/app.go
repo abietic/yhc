@@ -4,6 +4,7 @@ import (
 	contextPkg "context"
 	jsonPkg "encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -773,6 +774,9 @@ func (a *App) Init() tea.Cmd {
 	if wait := a.waitForRuntimeInput(); wait != nil {
 		cmds = append(cmds, wait)
 	}
+	if wait := a.waitForGoalContinuation(); wait != nil {
+		cmds = append(cmds, wait)
+	}
 	if !a.reducedMotion {
 		cmds = append(cmds, textarea.Blink)
 	}
@@ -1085,6 +1089,21 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, tea.Batch(cmds...)
 
+	case goalContinuationReadyMsg:
+		if msg.engine != a.engine {
+			wait := a.waitForGoalContinuation()
+			return a, wait
+		}
+		if !a.running {
+			if next := a.scheduleNextRuntimeWork(); next != nil {
+				cmds = append(cmds, next)
+			}
+		}
+		if wait := a.waitForGoalContinuation(); wait != nil {
+			cmds = append(cmds, wait)
+		}
+		return a, tea.Batch(cmds...)
+
 	case engineBatchMsg:
 		if msg.queryID != a.queryID {
 			return a, nil
@@ -1103,7 +1122,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.cancelFn = nil
 			a.chat.FinishAssistant()
 			a.updateLayout()
-			if next := a.scheduleNextQueuedInput(); next != nil {
+			if next := a.scheduleNextRuntimeWork(); next != nil {
 				cmds = append(cmds, next)
 			}
 			if save := a.scheduleSessionViewSave(); save != nil {
@@ -1134,7 +1153,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.streamingCtx.EndStreaming()
 		a.toolProgress.Reset()
 		a.updateLayout()
-		next := a.scheduleNextQueuedInput()
+		next := a.scheduleNextRuntimeWork()
 		return a, tea.Batch(next, a.scheduleSessionViewSave())
 
 	case permissionRequestMsg:
@@ -1277,8 +1296,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			a.showNotification("Resumed session "+msg.resumedID, NotifySuccess)
 		}
-		save := a.scheduleSessionViewSave()
-		return a, save
+		return a, tea.Batch(
+			a.scheduleSessionViewSave(),
+			a.scheduleNextRuntimeWork(),
+			a.waitForRuntimeInput(),
+			a.waitForGoalContinuation(),
+		)
 
 	case composerImageLoadedMsg:
 		a.handleComposerImageLoaded(msg)
@@ -1297,6 +1320,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case startQueuedInputMsg:
 		start := a.startNextQueuedInput()
+		return a, start
+
+	case startGoalContinuationMsg:
+		start := a.startNextGoalContinuation()
 		return a, start
 
 	case spinnerTickMsg:
@@ -2213,7 +2240,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		if followUpPrompt != "" {
 			return a.startEngineRequest(followUpPrompt)
 		}
-		return a.scheduleNextQueuedInput()
+		return a.scheduleNextRuntimeWork()
 
 	case engine.EventMaxTurnsReached:
 		a.chat.FinishAssistant()
@@ -2816,6 +2843,9 @@ func (a *App) renderStatus() string {
 		}
 	}
 	parts = append(parts, a.styles.Subtle.Render(a.activeThreadDisplayLabel()))
+	if goal := a.goalStatusProjection(); goal != "" {
+		parts = append(parts, a.styles.AssistantPrefix.Render(goal))
+	}
 	if attention := a.threadAttentionStatus(); attention != "" {
 		parts = append(parts, a.styles.Warning.Render(attention))
 	}
@@ -2935,6 +2965,66 @@ func (a *App) renderStatus() string {
 	}
 	// StatusBar contributes one column of left padding.
 	return a.styles.StatusBar.Render(alignStatusLine(a.renderEnvironment.profile, left, right, max(1, a.layout.width-1)))
+}
+
+func (a *App) goalStatusProjection() string {
+	if a == nil || a.engine == nil {
+		return ""
+	}
+	snapshot := a.engine.RuntimeSnapshot()
+	thread, ok := snapshot.Threads[snapshot.ActiveThreadID]
+	if !ok || thread.Goal == nil || !thread.Goal.Available {
+		return ""
+	}
+	goal := thread.Goal
+	progress := humanGoalTokens(goal.TokensUsed)
+	if goal.TokenBudget != nil {
+		progress += "/" + humanGoalTokens(*goal.TokenBudget)
+	}
+	projection := "goal " + goal.Status + " " + progress +
+		" active:" + formatActiveDuration(goalActiveDuration(goal.RootActiveTimeMillis))
+	if coverage := strings.TrimSpace(goal.UsageCoverage); coverage != "" &&
+		coverage != "complete" {
+		projection += " coverage:" + coverage
+	}
+	if objective := boundedGoalStatusText(goal.Objective); objective != "" {
+		projection += " [" + objective + "]"
+	}
+	if reason := boundedGoalStatusText(goal.StatusReason); reason != "" {
+		projection += " reason:" + reason
+	}
+	return projection
+}
+
+func goalActiveDuration(millis int64) time.Duration {
+	if millis <= 0 {
+		return 0
+	}
+	if millis > math.MaxInt64/int64(time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(millis) * time.Millisecond
+}
+
+func humanGoalTokens(value uint64) string {
+	switch {
+	case value >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(value)/1_000_000)
+	case value >= 1_000:
+		return fmt.Sprintf("%.1fk", float64(value)/1_000)
+	default:
+		return fmt.Sprintf("%d", value)
+	}
+}
+
+func boundedGoalStatusText(value string) string {
+	value = strings.Join(strings.Fields(value), " ")
+	const maxRunes = 32
+	runes := []rune(value)
+	if len(runes) <= maxRunes {
+		return value
+	}
+	return string(runes[:maxRunes-1]) + "…"
 }
 
 // renderSpinner renders the contextual spinner line between chat and editor.
@@ -4468,6 +4558,30 @@ func (a *App) startEngineRuntimeItem(item engine.RuntimeItem) tea.Cmd {
 	a.cancelFn = cancel
 	return func() tea.Msg {
 		events, _ := a.engine.SubmitRuntimeItem(ctx, item)
+		return engineStartMsg{events: events, queryID: qid}
+	}
+}
+
+func (a *App) startEngineGoalContinuation(item engine.RuntimeItem) tea.Cmd {
+	if a.engine == nil {
+		a.chat.AppendSystem("No engine configured.")
+		return nil
+	}
+	a.running = true
+	a.spinnerCount = 0
+	a.streamingCtx.Reset()
+	a.thinkingInd.Stop()
+	a.toolProgress.Reset()
+	a.spinnerState = SpinnerState{
+		Mode:      SpinnerThinking,
+		StartTime: time.Now(),
+	}
+	a.queryID++
+	qid := a.queryID
+	ctx, cancel := contextPkg.WithCancel(contextPkg.Background())
+	a.cancelFn = cancel
+	return func() tea.Msg {
+		events, _ := a.engine.SubmitGoalContinuation(ctx, item)
 		return engineStartMsg{events: events, queryID: qid}
 	}
 }

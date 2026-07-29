@@ -863,6 +863,26 @@ func (e *QueryEngine) reconcileRestoredGoalContinuation(
 			"paused Goal after recovering an already delivered continuation receipt",
 		}, nil
 	}
+	if e.goalCapabilityConfigured() &&
+		(!e.goalCapabilityEnabled() ||
+			(e.goalWorkflowEnabled() &&
+				planPhaseRequiresContainment(e.PlanState().Phase))) {
+		disposition := goalContinuationDispositionRejected
+		if cursor.Disposition == goalContinuationDispositionDelivered {
+			disposition = goalContinuationDispositionDelivered
+		}
+		if err := e.pauseRestoredGoalContinuation(
+			coordinator,
+			cursor.ItemID,
+			disposition,
+			"goal-capability-disabled",
+		); err != nil {
+			return nil, err
+		}
+		return []string{
+			"paused Goal because automatic continuation is disabled for this runtime",
+		}, nil
+	}
 	switch cursor.Disposition {
 	case goalContinuationDispositionRejected,
 		goalContinuationDispositionDelivered:

@@ -170,6 +170,7 @@ func Serve(ctx context.Context, cfg Config) error {
 func standaloneMCPToolExposable(impl tools.ToolImpl) bool {
 	return !impl.IsHidden &&
 		!impl.IsPlanModeTransition &&
+		!impl.RequiresQueryEngine &&
 		(impl.Execute != nil || impl.ExecuteCtx != nil)
 }
 

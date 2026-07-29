@@ -396,6 +396,8 @@ func (e *QueryEngine) applyCommandAction(
 			return nil, "", err
 		}
 		return nil, description, nil
+	case commands.ActionGoal:
+		return e.applyGoalCommand(result, turnID)
 	case commands.ActionSetEffort:
 		level, err := result.RequiredString("level")
 		if err != nil {

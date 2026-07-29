@@ -200,6 +200,16 @@ type QueryEngineConfig struct {
 	ApprovalReviewerRoute       permission.ApprovalReviewerRoute
 	ApprovalReviewTimeout       time.Duration
 	ApprovalReviewAudit         permission.ReviewAuditSink
+	GoalCapability              *GoalCapabilityConfig
+}
+
+// GoalCapabilityConfig carries the production capability decision into the
+// engine. Nil preserves the P24.3 internal seam for focused compatibility
+// tests; production construction always supplies an explicit enabled/disabled
+// value.
+type GoalCapabilityConfig struct {
+	Enabled            bool
+	DefaultTokenBudget *uint64
 }
 
 // NewQueryEngine creates a new QueryEngine.
@@ -253,6 +263,7 @@ func newQueryEngineWithOptions(
 	}
 	config.Clock = clock
 	config.goalBinding = cloneGoalExecutionIdentity(config.goalBinding)
+	config.GoalCapability = cloneGoalCapabilityConfig(config.GoalCapability)
 	if config.SessionID == "" {
 		config.SessionID = fmt.Sprintf("session-%d", clock().UnixNano())
 	}
@@ -1698,6 +1709,9 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 			return "tool not found: " + toolName, nil
 		}
 	}
+	if isGoalToolName(toolName) {
+		return e.executeGoalTool(toolName, jsonInput)
+	}
 	// Inject per-engine singletons into tool execution context.
 	ctx = tools.WithSessionID(ctx, e.config.SessionID)
 	ctx = tools.WithThreadID(ctx, e.config.ThreadID)
@@ -2183,7 +2197,22 @@ func (e *QueryEngine) modelVisibleTools() []*schema.ToolInfo {
 		)
 		projected = filterPlanModelVisibleTools(projected, active, e.toolRegistry)
 	}
-	return filterUnavailableBuiltinToolInfos(projected)
+	projected = filterUnavailableBuiltinToolInfos(projected)
+	if !e.goalModelToolsVisible() {
+		projected = filterGoalToolInfos(projected)
+	}
+	return projected
+}
+
+func filterGoalToolInfos(infos []*schema.ToolInfo) []*schema.ToolInfo {
+	filtered := make([]*schema.ToolInfo, 0, len(infos))
+	for _, info := range infos {
+		if info == nil || isGoalToolName(info.Name) {
+			continue
+		}
+		filtered = append(filtered, info)
+	}
+	return filtered
 }
 
 func filterUnavailableBuiltinToolInfos(infos []*schema.ToolInfo) []*schema.ToolInfo {

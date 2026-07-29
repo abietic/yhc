@@ -65,6 +65,18 @@ func TestStandaloneMCPExcludesPlanModeTransitions(t *testing.T) {
 			t.Fatalf("standalone MCP exposed %s without QueryEngine approval", name)
 		}
 	}
+	for _, name := range []string{tools.GetGoalToolName, tools.UpdateGoalToolName} {
+		impl, ok := registry.Get(name)
+		if !ok {
+			t.Fatalf("default registry missing %s", name)
+		}
+		if !impl.RequiresQueryEngine {
+			t.Fatalf("%s is not marked as QueryEngine-owned", name)
+		}
+		if standaloneMCPToolExposable(impl) {
+			t.Fatalf("standalone MCP exposed QueryEngine-owned %s", name)
+		}
+	}
 
 	read, ok := registry.Get("Read")
 	if !ok {

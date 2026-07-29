@@ -362,12 +362,12 @@ func TestGoldenAllContinueReasonsExist(t *testing.T) {
 	}
 }
 
-func TestGoldenToolRegistryHas39ToolsAndNoProcessGlobalWorktree(t *testing.T) {
+func TestGoldenToolRegistryHas41ToolsAndNoProcessGlobalWorktree(t *testing.T) {
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
 	names := reg.Names()
-	if len(names) != 39 {
-		t.Fatalf("registered tools = %d, want 39: %v", len(names), names)
+	if len(names) != 41 {
+		t.Fatalf("registered tools = %d, want 41: %v", len(names), names)
 	}
 	for _, unavailable := range []string{"EnterWorktree", "ExitWorktree"} {
 		if _, ok := reg.Get(unavailable); ok {

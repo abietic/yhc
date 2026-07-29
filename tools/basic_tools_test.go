@@ -62,6 +62,23 @@ func TestToolSearchToolCreation(t *testing.T) {
 	}
 }
 
+func TestP244ToolSearchExcludesQueryEngineOwnedGoalDeclarations(t *testing.T) {
+	previous := DefaultRegistry
+	t.Cleanup(func() { DefaultRegistry = previous })
+	registry := NewRegistry()
+	RegisterDefaults(registry)
+
+	result, err := executeToolSearch(`{"query":"goal"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(result, GetGoalToolName) ||
+		strings.Contains(result, UpdateGoalToolName) ||
+		!strings.Contains(result, "No tools found") {
+		t.Fatalf("ToolSearch leaked Goal declarations: %q", result)
+	}
+}
+
 func TestTodoWriteToolCreation(t *testing.T) {
 	tool := TodoWriteTool()
 	if tool.Info.Name != "TodoWrite" {

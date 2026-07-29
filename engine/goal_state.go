@@ -104,7 +104,10 @@ func (s *goalService) snapshot() *goalState {
 	return cloneGoalState(s.engine.goalState)
 }
 
-func (s *goalService) create(request goalCreateRequest) (*goalState, error) {
+func (s *goalService) create(
+	request goalCreateRequest,
+	ownerTurnID ...string,
+) (*goalState, error) {
 	objective, err := normalizeGoalObjective(request.Objective)
 	if err != nil {
 		return nil, err
@@ -112,7 +115,7 @@ func (s *goalService) create(request goalCreateRequest) (*goalState, error) {
 	if request.TokenBudget != nil && *request.TokenBudget == 0 {
 		return nil, errGoalBudget
 	}
-	return s.transition(GoalLifecycleCreated, func(
+	return s.transition(GoalLifecycleCreated, firstGoalOwnerTurnID(ownerTurnID), func(
 		current *goalState,
 		planState PlanState,
 		now time.Time,
@@ -143,37 +146,44 @@ func (s *goalService) create(request goalCreateRequest) (*goalState, error) {
 	})
 }
 
-func (s *goalService) edit(objective string) (*goalState, error) {
+func (s *goalService) edit(
+	objective string,
+	ownerTurnID ...string,
+) (*goalState, error) {
 	normalized, err := normalizeGoalObjective(objective)
 	if err != nil {
 		return nil, err
 	}
-	return s.transition(GoalLifecycleObjectiveEdited, func(
-		current *goalState,
-		_ PlanState,
-		now time.Time,
-	) (*goalState, error) {
-		if err := mutableGoalStateError(current); err != nil {
-			return nil, err
-		}
-		if current.Status == goalStatusComplete {
-			return nil, errGoalTerminal
-		}
-		next := cloneGoalState(current)
-		if next.ObjectiveRevision == math.MaxUint64 || next.Revision == math.MaxUint64 {
-			return nil, fmt.Errorf("goal revision exhausted")
-		}
-		next.Objective = normalized
-		next.ObjectiveRevision++
-		next.Revision++
-		next.UpdatedAt = now
-		resetGoalTurnEvidence(next)
-		return next, nil
-	})
+	return s.transition(
+		GoalLifecycleObjectiveEdited,
+		firstGoalOwnerTurnID(ownerTurnID),
+		func(
+			current *goalState,
+			_ PlanState,
+			now time.Time,
+		) (*goalState, error) {
+			if err := mutableGoalStateError(current); err != nil {
+				return nil, err
+			}
+			if current.Status == goalStatusComplete {
+				return nil, errGoalTerminal
+			}
+			next := cloneGoalState(current)
+			if next.ObjectiveRevision == math.MaxUint64 || next.Revision == math.MaxUint64 {
+				return nil, fmt.Errorf("goal revision exhausted")
+			}
+			next.Objective = normalized
+			next.ObjectiveRevision++
+			next.Revision++
+			next.UpdatedAt = now
+			resetGoalTurnEvidence(next)
+			return next, nil
+		},
+	)
 }
 
-func (s *goalService) pause() (*goalState, error) {
-	return s.transition(GoalLifecyclePaused, func(
+func (s *goalService) pause(ownerTurnID ...string) (*goalState, error) {
+	return s.transition(GoalLifecyclePaused, firstGoalOwnerTurnID(ownerTurnID), func(
 		current *goalState,
 		_ PlanState,
 		now time.Time,
@@ -200,8 +210,8 @@ func (s *goalService) pause() (*goalState, error) {
 	})
 }
 
-func (s *goalService) resume() (*goalState, error) {
-	return s.transition(GoalLifecycleResumed, func(
+func (s *goalService) resume(ownerTurnID ...string) (*goalState, error) {
+	return s.transition(GoalLifecycleResumed, firstGoalOwnerTurnID(ownerTurnID), func(
 		current *goalState,
 		planState PlanState,
 		now time.Time,
@@ -238,37 +248,48 @@ func (s *goalService) resume() (*goalState, error) {
 	})
 }
 
-func (s *goalService) setBudget(tokenBudget uint64) (*goalState, error) {
+func (s *goalService) setBudget(
+	tokenBudget uint64,
+	ownerTurnID ...string,
+) (*goalState, error) {
 	if tokenBudget == 0 {
 		return nil, errGoalBudget
 	}
-	return s.transition(GoalLifecycleBudgetUpdated, func(
-		current *goalState,
-		_ PlanState,
-		now time.Time,
-	) (*goalState, error) {
-		if err := mutableGoalStateError(current); err != nil {
-			return nil, err
-		}
-		if current.Status == goalStatusComplete {
-			return nil, errGoalTerminal
-		}
-		next, err := nextGoalRevision(current, now)
-		if err != nil {
-			return nil, err
-		}
-		next.TokenBudget = &tokenBudget
-		if next.Status == goalStatusActive && tokenBudget <= next.TokensUsed {
-			next.Status = goalStatusBudgetLimited
-			next.StatusReasonCode = "budget-exhausted"
-			next.StatusReason = "the Goal token budget has been reached"
-			resetGoalTurnEvidence(next)
-		}
-		return next, nil
-	})
+	return s.transition(
+		GoalLifecycleBudgetUpdated,
+		firstGoalOwnerTurnID(ownerTurnID),
+		func(
+			current *goalState,
+			_ PlanState,
+			now time.Time,
+		) (*goalState, error) {
+			if err := mutableGoalStateError(current); err != nil {
+				return nil, err
+			}
+			if current.Status == goalStatusComplete {
+				return nil, errGoalTerminal
+			}
+			next, err := nextGoalRevision(current, now)
+			if err != nil {
+				return nil, err
+			}
+			next.TokenBudget = &tokenBudget
+			if next.Status == goalStatusActive && tokenBudget <= next.TokensUsed {
+				next.Status = goalStatusBudgetLimited
+				next.StatusReasonCode = "budget-exhausted"
+				next.StatusReason = "the Goal token budget has been reached"
+				resetGoalTurnEvidence(next)
+			}
+			return next, nil
+		},
+	)
 }
 
 func (s *goalService) clear() error {
+	return s.clearForTurn("")
+}
+
+func (s *goalService) clearForTurn(ownerTurnID string) error {
 	if s == nil || s.engine == nil {
 		return errGoalNotFound
 	}
@@ -278,7 +299,8 @@ func (s *goalService) clear() error {
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
 	defer e.goalMu.Unlock()
-	if e.planActiveTurnID != "" {
+	owner := strings.TrimSpace(ownerTurnID)
+	if e.planActiveTurnID != "" && e.planActiveTurnID != owner {
 		return fmt.Errorf(
 			"%w: turn %s owns the boundary",
 			errGoalTransitionInFlight,
@@ -371,6 +393,7 @@ func (s *goalService) clear() error {
 
 func (s *goalService) transition(
 	phase GoalLifecyclePhase,
+	ownerTurnID string,
 	build func(*goalState, PlanState, time.Time) (*goalState, error),
 ) (*goalState, error) {
 	if s == nil || s.engine == nil {
@@ -387,7 +410,8 @@ func (s *goalService) transition(
 	if err := e.validateGoalScopeLocked(); err != nil {
 		return nil, err
 	}
-	if e.planActiveTurnID != "" || e.goalTurnRuntime != nil {
+	if (e.planActiveTurnID != "" && e.planActiveTurnID != ownerTurnID) ||
+		e.goalTurnRuntime != nil {
 		owner := e.planActiveTurnID
 		if owner == "" && e.goalTurnRuntime != nil {
 			owner = e.goalTurnRuntime.identity.GoalTurnID
@@ -449,6 +473,13 @@ func (s *goalService) transition(
 	}
 	e.projectGoalLifecycle(phase, next, "", next.UpdatedAt)
 	return cloneGoalState(next), nil
+}
+
+func firstGoalOwnerTurnID(ownerTurnIDs []string) string {
+	if len(ownerTurnIDs) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(ownerTurnIDs[0])
 }
 
 // validateGoalScopeLocked requires planMu and goalMu. It reads engine identity

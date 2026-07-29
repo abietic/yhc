@@ -9,6 +9,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 )
@@ -49,8 +50,19 @@ type Config struct {
 	ReducedMotion bool `json:"reduced_motion,omitempty"`
 	// Verbose enables verbose output
 	Verbose bool `json:"verbose,omitempty"`
+	// Goal gates the saved-root TUI Goal workflow. It is disabled by default,
+	// and no token budget is implied unless a positive value is configured.
+	Goal *GoalConfig `json:"goal,omitempty"`
 
 	maxTurnsSet bool
+}
+
+// GoalConfig is the field-presence-aware configuration for the opt-in Goal
+// workflow. Pointer fields let project settings override one field without
+// erasing a user-level choice for the other.
+type GoalConfig struct {
+	Enabled            *bool   `json:"enabled,omitempty"`
+	DefaultTokenBudget *uint64 `json:"default_token_budget,omitempty"`
 }
 
 // MCPServerConfig describes how to connect to an MCP tool server.
@@ -68,12 +80,16 @@ const DefaultMaxTurns = 0
 
 // DefaultConfig returns the default configuration.
 func DefaultConfig() *Config {
+	disabled := false
 	return &Config{
 		Model:          "default",
 		MaxTurns:       DefaultMaxTurns,
 		PermissionMode: "default",
 		AutoCompact:    true,
 		Theme:          "dark",
+		Goal: &GoalConfig{
+			Enabled: &disabled,
+		},
 	}
 }
 
@@ -232,6 +248,19 @@ func applyOverrides(dst, src *Config) {
 	if src.Verbose {
 		dst.Verbose = true
 	}
+	if src.Goal != nil {
+		if dst.Goal == nil {
+			dst.Goal = &GoalConfig{}
+		}
+		if src.Goal.Enabled != nil {
+			enabled := *src.Goal.Enabled
+			dst.Goal.Enabled = &enabled
+		}
+		if src.Goal.DefaultTokenBudget != nil {
+			budget := *src.Goal.DefaultTokenBudget
+			dst.Goal.DefaultTokenBudget = &budget
+		}
+	}
 }
 
 // ---------- Saving ----------
@@ -268,6 +297,11 @@ func loadConfigFromPath(path string) (*Config, error) {
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, err
+	}
+	if cfg.Goal != nil &&
+		cfg.Goal.DefaultTokenBudget != nil &&
+		*cfg.Goal.DefaultTokenBudget == 0 {
+		return nil, fmt.Errorf("goal.default_token_budget must be positive")
 	}
 	return &cfg, nil
 }

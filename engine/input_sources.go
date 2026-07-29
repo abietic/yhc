@@ -244,6 +244,22 @@ func (e *QueryEngine) SubmitRuntimeItem(
 	return e.submitMessage(ctx, prompt, runtimeItemMetadata(item), images)
 }
 
+// SubmitGoalContinuation admits a cursor claimed through the dedicated Goal
+// API. Generic SubmitRuntimeItem continues to reject this kind.
+func (e *QueryEngine) SubmitGoalContinuation(
+	ctx context.Context,
+	item RuntimeItem,
+) (<-chan QueryEvent, Terminal) {
+	if !e.goalWorkflowEnabled() {
+		return closedRuntimeItemError(
+			fmt.Errorf(
+				"goal continuation requires an enabled saved root TUI session",
+			),
+		)
+	}
+	return e.submitGoalContinuation(ctx, item)
+}
+
 // RequestStop records one explicit stop control. Immediate mode also triggers
 // the existing abort controller; graceful mode waits for the next safe round
 // boundary.

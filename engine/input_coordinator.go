@@ -229,6 +229,7 @@ type RuntimeInputCoordinator struct {
 	deliveryLookup  func([]string) (map[string]struct{}, error)
 	recoveryPending bool
 	notify          chan struct{}
+	goalNotify      chan struct{}
 }
 
 // NewRuntimeInputCoordinator constructs and recovers one coordinator. Delivered
@@ -254,6 +255,7 @@ func NewRuntimeInputCoordinator(
 		delivered:      make(map[string]struct{}, len(deliveredIDs)),
 		deliveryLookup: config.DeliveryLookup,
 		notify:         make(chan struct{}, 1),
+		goalNotify:     make(chan struct{}, 1),
 	}
 	for id := range deliveredIDs {
 		coordinator.delivered[id] = struct{}{}
@@ -325,6 +327,9 @@ func NewRuntimeInputCoordinator(
 	}
 	if hasTransportEligiblePending(coordinator.items) {
 		coordinator.signal()
+	}
+	if hasPendingGoalContinuation(coordinator.items) {
+		coordinator.signalGoal()
 	}
 	return coordinator, nil
 }
@@ -428,6 +433,7 @@ func (c *RuntimeInputCoordinator) enqueueDormantGoalContinuation(
 			len(items),
 		)
 	}
+	c.signalGoal()
 	return items[0], nil
 }
 
@@ -786,7 +792,9 @@ func (c *RuntimeInputCoordinator) Release(id string) (bool, error) {
 	}
 	c.items = candidate
 	c.revision = revision
-	if candidate[index].Kind != RuntimeItemGoalContinuation {
+	if candidate[index].Kind == RuntimeItemGoalContinuation {
+		c.signalGoal()
+	} else {
 		c.signal()
 	}
 	return true, nil
@@ -1011,6 +1019,15 @@ func (c *RuntimeInputCoordinator) Subscribe() <-chan struct{} {
 		return nil
 	}
 	return c.notify
+}
+
+// SubscribeGoalContinuation returns the independent Goal-ready signal. Generic
+// transports never observe this channel.
+func (c *RuntimeInputCoordinator) SubscribeGoalContinuation() <-chan struct{} {
+	if c == nil {
+		return nil
+	}
+	return c.goalNotify
 }
 
 // Revision returns the current durable generation.
@@ -1353,6 +1370,26 @@ func (c *RuntimeInputCoordinator) signal() {
 	case c.notify <- struct{}{}:
 	default:
 	}
+}
+
+func (c *RuntimeInputCoordinator) signalGoal() {
+	if c == nil {
+		return
+	}
+	select {
+	case c.goalNotify <- struct{}{}:
+	default:
+	}
+}
+
+func hasPendingGoalContinuation(items []RuntimeItem) bool {
+	for _, item := range items {
+		if item.State == RuntimeItemPending &&
+			item.Kind == RuntimeItemGoalContinuation {
+			return true
+		}
+	}
+	return false
 }
 
 func hasTransportEligiblePending(items []RuntimeItem) bool {

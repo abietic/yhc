@@ -382,7 +382,7 @@ func (a *App) resolveThreadAttention(requestID string, response PermissionRespon
 	}
 	next := a.presentNextThreadAttention()
 	if directGraphResume {
-		return tea.Batch(next, a.scheduleNextQueuedInput())
+		return tea.Batch(next, a.scheduleNextRuntimeWork())
 	}
 	return next
 }

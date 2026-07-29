@@ -29,6 +29,8 @@ type QueuedUserInput struct {
 // EnqueueUserInput adds a user input to the engine-owned durable coordinator.
 // It never starts or interrupts a turn by itself.
 func (e *QueryEngine) EnqueueUserInput(input UserTurnInput) (QueuedUserInput, error) {
+	e.goalProviderBoundary.RLock()
+	defer e.goalProviderBoundary.RUnlock()
 	coordinator, scope, err := e.runtimeInputOwner()
 	if err != nil {
 		return QueuedUserInput{}, err
@@ -177,6 +179,29 @@ func (e *QueryEngine) SubscribeRuntimeItems() <-chan struct{} {
 		return nil
 	}
 	return coordinator.Subscribe()
+}
+
+// SubscribeGoalContinuations exposes the dedicated TUI-only Goal wake channel.
+func (e *QueryEngine) SubscribeGoalContinuations() <-chan struct{} {
+	if !e.goalWorkflowEnabled() {
+		return nil
+	}
+	coordinator, _, err := e.runtimeInputOwner()
+	if err != nil {
+		return nil
+	}
+	return coordinator.SubscribeGoalContinuation()
+}
+
+// ClaimNextGoalContinuation transfers only the exact active Goal cursor. It
+// does not widen ClaimNextRuntimeItem or any generic transport contract.
+func (e *QueryEngine) ClaimNextGoalContinuation() (RuntimeItem, bool, error) {
+	if !e.goalWorkflowEnabled() {
+		return RuntimeItem{}, false, fmt.Errorf(
+			"goal continuation requires an enabled saved root TUI session",
+		)
+	}
+	return e.claimGoalContinuation()
 }
 
 func (e *QueryEngine) runtimeInputOwner() (
