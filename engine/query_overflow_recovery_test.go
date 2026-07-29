@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/hooks"
 )
 
@@ -326,6 +327,52 @@ func TestQueryMediaSizeRetriesWithStrippedContext(t *testing.T) {
 	}
 	if unrelated.Content != "keep me" || unrelated.Extra["stable"] != true {
 		t.Fatalf("media recovery mutated unrelated context: %#v", unrelated)
+	}
+}
+
+func TestP300MediaRecoveryStripsHistoricalAndCurrentTurnWithoutMutatingSource(t *testing.T) {
+	historical := &schema.Message{
+		Role:    schema.User,
+		Content: "historical media",
+		UserInputMultiContent: []schema.MessageInputPart{
+			{Type: schema.ChatMessagePartTypeText, Text: "historical media"},
+			{Type: schema.ChatMessagePartTypeImageURL},
+		},
+	}
+	current := &schema.Message{
+		Role:    schema.User,
+		Content: "current turn media",
+		UserInputMultiContent: []schema.MessageInputPart{
+			{Type: schema.ChatMessagePartTypeText, Text: "current turn media"},
+			{Type: schema.ChatMessagePartTypeImageURL},
+		},
+	}
+
+	result := compact.TryReactiveCompact(
+		[]*schema.Message{historical, current},
+		string(QuerySourceSDK),
+		"media_size",
+	)
+	if result == nil {
+		t.Fatal("media recovery returned nil")
+	}
+
+	stripped := map[string]bool{}
+	for _, msg := range result.Messages {
+		if msg == nil || msg.Extra == nil || msg.Extra["media_stripped"] != true {
+			continue
+		}
+		if len(msg.UserInputMultiContent) != 0 {
+			t.Fatalf("stripped message retained media: %#v", msg)
+		}
+		stripped[msg.Content] = true
+	}
+	if !stripped["historical media"] || !stripped["current turn media"] {
+		t.Fatalf("recovery did not strip both historical and current media: %#v", result.Messages)
+	}
+	if len(historical.UserInputMultiContent) != 2 ||
+		len(current.UserInputMultiContent) != 2 {
+		t.Fatalf("source messages mutated: historical=%#v current=%#v", historical, current)
 	}
 }
 

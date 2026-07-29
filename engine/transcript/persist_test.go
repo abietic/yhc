@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/internal/tui/attachments"
 )
 
 func TestRecorderRoundTrip(t *testing.T) {
@@ -43,6 +46,68 @@ func TestRecorderRoundTrip(t *testing.T) {
 	}
 	if loaded[0].Content != "hello" || loaded[1].Content != "world" {
 		t.Fatalf("unexpected transcript contents: %#v", loaded)
+	}
+}
+
+func TestP300TUILegalImageTurnExceedsTranscriptScannerBudget(t *testing.T) {
+	const scannerBudget = 8 * 1024 * 1024
+	imageBytes := 3*1024*1024 + 256*1024
+	if imageBytes >= attachments.MaxAttachmentBytes ||
+		2*imageBytes >= 2*attachments.MaxAttachmentBytes {
+		t.Fatal("fixture no longer fits the current TUI per-image and aggregate bounds")
+	}
+	encoded := base64.StdEncoding.EncodeToString(make([]byte, imageBytes))
+	message := &schema.Message{
+		Role:    schema.User,
+		Content: "compare the images",
+		UserInputMultiContent: []schema.MessageInputPart{
+			{Type: schema.ChatMessagePartTypeText, Text: "before"},
+			{
+				Type: schema.ChatMessagePartTypeImageURL,
+				Image: &schema.MessageInputImage{
+					MessagePartCommon: schema.MessagePartCommon{
+						Base64Data: &encoded,
+						MIMEType:   "image/png",
+					},
+				},
+			},
+			{Type: schema.ChatMessagePartTypeText, Text: "between"},
+			{
+				Type: schema.ChatMessagePartTypeImageURL,
+				Image: &schema.MessageInputImage{
+					MessagePartCommon: schema.MessagePartCommon{
+						Base64Data: &encoded,
+						MIMEType:   "image/png",
+					},
+				},
+			},
+			{Type: schema.ChatMessagePartTypeText, Text: "after"},
+		},
+	}
+
+	recorder := NewRecorder("p30-inline-media", t.TempDir())
+	if err := recorder.RecordMessages([]*schema.Message{message}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(recorder.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() <= scannerBudget {
+		t.Fatalf("encoded record size = %d, want > %d", info.Size(), scannerBudget)
+	}
+
+	loaded, err := recorder.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Messages) != 0 ||
+		len(loaded.Corruptions) != 1 ||
+		!strings.Contains(loaded.Corruptions[0].Err.Error(), "token too long") {
+		t.Fatalf("load result messages=%d corruptions=%#v", len(loaded.Messages), loaded.Corruptions)
 	}
 }
 

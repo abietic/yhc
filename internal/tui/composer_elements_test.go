@@ -178,6 +178,74 @@ func TestPastedLocalImageBecomesStableMultimodalElement(t *testing.T) {
 	}
 }
 
+func TestP300ComposerImageDraftOrderDiffersFromEngineSubmissionShape(t *testing.T) {
+	app := New(Config{})
+	app.insertPastedComposerText("before ")
+	if err := app.addComposerImage(
+		"screen.png",
+		"/tmp/screen.png",
+		"image/png",
+		base64.StdEncoding.EncodeToString([]byte("fake-png-data")),
+	); err != nil {
+		t.Fatal(err)
+	}
+	app.insertPastedComposerText(" after")
+
+	display, prompt, err := app.composerSubmissionPrompt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "before [Image #1] after"
+	if display != want || prompt != want {
+		t.Fatalf("display=%q prompt=%q, want %q", display, prompt, want)
+	}
+	images := app.composerSubmissionImages()
+	if len(images) != 1 ||
+		images[0].Name != "screen.png" ||
+		images[0].MIMEType != "image/png" {
+		t.Fatalf("submission images = %#v", images)
+	}
+
+	// The composer preserves the image's interleaved placeholder range, but its
+	// production handoff is one flattened prompt plus a separate image slice.
+	// TestP300FlattenedPromptPrecedesAllImages pins the resulting engine order.
+	element := app.composerElements[0]
+	if element.Start != len([]rune("before ")) ||
+		element.End != len([]rune("before [Image #1]")) {
+		t.Fatalf("image range = %d..%d", element.Start, element.End)
+	}
+}
+
+func TestP300CurrentModelSupportsImagesCharacterizesMissingFactsAsFailOpen(t *testing.T) {
+	if !(&App{}).currentModelSupportsImages() {
+		t.Fatal("nil engine currently fails closed")
+	}
+
+	for _, tc := range []struct {
+		name  string
+		model string
+		want  bool
+	}{
+		{name: "missing model name", want: true},
+		{name: "missing registry row", model: "p30-unknown-model", want: true},
+		{name: "known unsupported", model: "o3-mini", want: false},
+		{name: "known supported", model: "o3", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := engine.NewQueryEngine(engine.QueryEngineConfig{
+				Model:         tc.model,
+				CWD:           t.TempDir(),
+				TranscriptDir: t.TempDir(),
+			})
+			t.Cleanup(query.Close)
+			app := &App{engine: query}
+			if got := app.currentModelSupportsImages(); got != tc.want {
+				t.Fatalf("currentModelSupportsImages() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMissingPastedImagePathFallsBackToText(t *testing.T) {
 	app := New(Config{})
 	missing := filepath.Join(t.TempDir(), "missing.png")

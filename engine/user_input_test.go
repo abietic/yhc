@@ -173,6 +173,31 @@ func TestNewUserMessageBuildsMultimodalParts(t *testing.T) {
 	}
 }
 
+func TestP300FlattenedPromptPrecedesAllImages(t *testing.T) {
+	message := newUserMessage(
+		"before [Image #1] after",
+		nil,
+		[]UserImage{{
+			Name:       "screen.png",
+			Path:       "/tmp/screen.png",
+			MIMEType:   "image/png",
+			Base64Data: "cG5n",
+		}},
+	)
+
+	if len(message.UserInputMultiContent) != 2 {
+		t.Fatalf("parts = %#v", message.UserInputMultiContent)
+	}
+	if got := message.UserInputMultiContent[0]; got.Type != schema.ChatMessagePartTypeText ||
+		got.Text != "before [Image #1] after" {
+		t.Fatalf("first part = %#v", got)
+	}
+	if got := message.UserInputMultiContent[1]; got.Type != schema.ChatMessagePartTypeImageURL ||
+		got.Image == nil {
+		t.Fatalf("second part = %#v", got)
+	}
+}
+
 func TestSubmitMessageWithImagesRejectsInvalidImageBeforeModel(t *testing.T) {
 	for _, tc := range []struct {
 		name, code string

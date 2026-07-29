@@ -58,7 +58,7 @@ func TestP234bInitializeCapabilityTruth(t *testing.T) {
 	}
 }
 
-func TestP23H1PromptPreservesResourceLinkOnlyAndMixedOrder(t *testing.T) {
+func TestP23H1P300PromptPreservesResourceLinkOnlyAndMixedOrderWithoutFetch(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		blocks func() []acpsdk.ContentBlock
@@ -70,11 +70,11 @@ func TestP23H1PromptPreservesResourceLinkOnlyAndMixedOrder(t *testing.T) {
 				return []acpsdk.ContentBlock{
 					acpsdk.ResourceLinkBlock(
 						"context",
-						"https://example.test/context",
+						"file:///p30-resource-link-must-not-be-fetched",
 					),
 				}
 			},
-			want: `<resource_link>{"type":"resource_link","uri":"https://example.test/context","name":"context"}</resource_link>`,
+			want: `<resource_link>{"type":"resource_link","uri":"file:///p30-resource-link-must-not-be-fetched","name":"context"}</resource_link>`,
 		},
 		{
 			name: "mixed order and metadata",
@@ -181,7 +181,7 @@ func TestP23H1ReservedResourceMetadataIsNotModelVisible(t *testing.T) {
 	}
 }
 
-func TestP23H1PromptRejectsUnsupportedRichContentBeforeModel(t *testing.T) {
+func TestP23H1P300PromptRejectsUnsupportedRichContentBeforeMutation(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		block acpsdk.ContentBlock
@@ -203,7 +203,7 @@ func TestP23H1PromptRejectsUnsupportedRichContentBeforeModel(t *testing.T) {
 			model := &mockChatModel{responses: []*schema.Message{{
 				Role: schema.Assistant, Content: "must not run",
 			}}}
-			conn, _ := setupTestACP(t, model)
+			conn, _, agent := setupTestACPWithAgent(t, model)
 			sessionResponse, err := conn.NewSession(
 				t.Context(),
 				acpsdk.NewSessionRequest{
@@ -214,14 +214,40 @@ func TestP23H1PromptRejectsUnsupportedRichContentBeforeModel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			agent.mu.Lock()
+			active := agent.sessions[sessionResponse.SessionId]
+			sessionCount := len(agent.sessions)
+			agent.mu.Unlock()
+			if active == nil {
+				t.Fatal("active session missing")
+			}
 
 			_, err = conn.Prompt(t.Context(), acpsdk.PromptRequest{
 				SessionId: sessionResponse.SessionId,
-				Prompt:    []acpsdk.ContentBlock{tc.block},
+				Prompt: []acpsdk.ContentBlock{
+					acpsdk.TextBlock("must not be committed"),
+					tc.block,
+				},
 			})
 			requireP23H1UnsupportedError(t, err, tc.input)
 			if model.CallCount() != 0 {
 				t.Fatalf("unsupported prompt reached model %d times", model.CallCount())
+			}
+			if messages := active.Engine.GetMessages(); len(messages) != 0 {
+				t.Fatalf("unsupported prompt mutated engine history: %#v", messages)
+			}
+			loaded, loadErr := active.Engine.GetTranscript().LoadFull()
+			if loadErr != nil {
+				t.Fatal(loadErr)
+			}
+			if len(loaded.Messages) != 0 {
+				t.Fatalf("unsupported prompt reached transcript: %#v", loaded.Messages)
+			}
+			agent.mu.Lock()
+			afterSessionCount := len(agent.sessions)
+			agent.mu.Unlock()
+			if afterSessionCount != sessionCount {
+				t.Fatalf("session count changed from %d to %d", sessionCount, afterSessionCount)
 			}
 		})
 	}
