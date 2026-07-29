@@ -231,6 +231,9 @@ func childForkMetadata(
 	child.AgentIDs = nil
 	child.PendingRequestIDs = nil
 	child.GraphInterrupt = nil
+	// A fork is a distinct root thread. It must not inherit the source root's
+	// Goal lifecycle or accidentally activate its durable continuation state.
+	child.GoalState = nil
 	child.RuntimeRevision = 0
 	if child.PlanState != nil {
 		child.PlanState.PlanFileIdentity = opts.PlanFileIdentity
@@ -469,6 +472,72 @@ type PersistedPlanState struct {
 	Revision              uint64 `json:"revision"`
 }
 
+const PersistedGoalStateVersion uint16 = 1
+
+// PersistedGoalState is the durable, presentation-free snapshot for one root
+// Session Goal. It contains stable data only; callbacks, model/provider
+// handles, tool registries, permission authority, and execution grants are
+// never persisted here.
+type PersistedGoalState struct {
+	Version                          uint16    `json:"version"`
+	GoalID                           string    `json:"goal_id"`
+	Objective                        string    `json:"objective"`
+	ObjectiveRevision                uint64    `json:"objective_revision"`
+	Status                           string    `json:"status"`
+	StatusReasonCode                 string    `json:"status_reason_code,omitempty"`
+	StatusReason                     string    `json:"status_reason,omitempty"`
+	Revision                         uint64    `json:"revision"`
+	TokenBudget                      *uint64   `json:"token_budget,omitempty"`
+	TokensUsed                       uint64    `json:"tokens_used,omitempty"`
+	UsageLedgerRevision              uint64    `json:"usage_ledger_revision,omitempty"`
+	RootActiveTimeMillis             int64     `json:"root_active_time_millis,omitempty"`
+	ContinuationOrdinal              uint64    `json:"continuation_ordinal,omitempty"`
+	LastGoalTurnID                   string    `json:"last_goal_turn_id,omitempty"`
+	LastTerminalSequence             uint64    `json:"last_terminal_sequence,omitempty"`
+	PendingCompleteTurnID            string    `json:"pending_complete_turn_id,omitempty"`
+	PendingCompleteObjectiveRevision uint64    `json:"pending_complete_objective_revision,omitempty"`
+	BlockerKey                       string    `json:"blocker_key,omitempty"`
+	BlockerTurnIDs                   []string  `json:"blocker_turn_ids,omitempty"`
+	CreatedAt                        time.Time `json:"created_at"`
+	UpdatedAt                        time.Time `json:"updated_at"`
+	invalidEncoding                  bool
+	rawEncoding                      json.RawMessage
+}
+
+// UnmarshalJSON contains malformed-but-valid nested Goal JSON so one damaged
+// optional record cannot make the enclosing Session metadata unreadable.
+// Semantic validation and fail-closed recovery remain the engine's job.
+func (s *PersistedGoalState) UnmarshalJSON(data []byte) error {
+	type persistedGoalStateAlias PersistedGoalState
+	var decoded persistedGoalStateAlias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		*s = PersistedGoalState{
+			invalidEncoding: true,
+			rawEncoding:     append(json.RawMessage(nil), data...),
+		}
+		return nil
+	}
+	*s = PersistedGoalState(decoded)
+	return nil
+}
+
+// MarshalJSON preserves an unavailable malformed record as its original JSON
+// value when a later Session checkpoint rewrites otherwise healthy metadata.
+func (s PersistedGoalState) MarshalJSON() ([]byte, error) {
+	if s.invalidEncoding && json.Valid(s.rawEncoding) {
+		return append([]byte(nil), s.rawEncoding...), nil
+	}
+	type persistedGoalStateAlias PersistedGoalState
+	return json.Marshal(persistedGoalStateAlias(s))
+}
+
+// HasInvalidEncoding reports whether nested Goal JSON could not be decoded.
+// Callers must keep such state inert and may only preserve or explicitly clear
+// it.
+func (s *PersistedGoalState) HasInvalidEncoding() bool {
+	return s != nil && s.invalidEncoding
+}
+
 // PersistedGraphInterrupt mirrors only the stable identity of one project
 // Graph interrupt. Exact invocation data remains in the protected Eino
 // checkpoint sidecar and this record never grants permission.
@@ -517,7 +586,10 @@ type SessionMetadataFull struct {
 	QueryKernelIncompatibility string `json:"query_kernel_incompatibility,omitempty"`
 	// PlanState is additive and versioned independently from the outer session
 	// metadata so older binaries continue to read the existing fields.
-	PlanState      *PersistedPlanState      `json:"plan_state,omitempty"`
+	PlanState *PersistedPlanState `json:"plan_state,omitempty"`
+	// GoalState is additive and versioned independently from outer Session
+	// metadata. Older readers ignore it and retain ordinary Session behavior.
+	GoalState      *PersistedGoalState      `json:"goal_state,omitempty"`
 	GraphInterrupt *PersistedGraphInterrupt `json:"graph_interrupt,omitempty"`
 	WorktreePath   string                   `json:"worktree_path,omitempty"`
 	WorktreeBranch string                   `json:"worktree_branch,omitempty"`

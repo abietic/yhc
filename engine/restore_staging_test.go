@@ -93,6 +93,21 @@ func TestP234aRestoreStagingCommitRestoresOrdinaryClose(t *testing.T) {
 	}
 }
 
+func TestP234aRestoreStagingCommitBeforeResumeRemainsAbortable(t *testing.T) {
+	t.Parallel()
+
+	eng := newP234aRestoreStagingEngine(t, t.TempDir(), "commit-before-resume")
+	if err := eng.CommitRestoreStaging(); !errors.Is(
+		err,
+		ErrRestoreStagingTransition,
+	) {
+		t.Fatalf("commit before resume error = %v", err)
+	}
+	if err := eng.AbortRestoreStaging(); err != nil {
+		t.Fatalf("abort after rejected commit = %v", err)
+	}
+}
+
 func TestP234aRestoreStagingRejectsRuntimeBeforeCommit(t *testing.T) {
 	t.Parallel()
 

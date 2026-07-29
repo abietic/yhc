@@ -20,6 +20,7 @@ type restoreStagingState uint8
 
 const (
 	restoreStagingStateStaged restoreStagingState = iota
+	restoreStagingStateCommitting
 	restoreStagingStateCommitted
 	restoreStagingStateAborted
 )
@@ -45,6 +46,7 @@ type restoreStagingActivation struct {
 	restoredInputCoordinator *RuntimeInputCoordinator
 	initializeAgentMemory    bool
 	cancelPlanApprovals      bool
+	persistGoalCheckpoint    bool
 	preparedMCP              *tools.MCPToolManager
 }
 
@@ -60,6 +62,7 @@ func cloneRestoreSessionMetadata(metadata session.SessionMetadata) session.Sessi
 	cloned.AdditionalDirs = append([]string(nil), metadata.AdditionalDirs...)
 	cloned.AgentIDs = append([]string(nil), metadata.AgentIDs...)
 	cloned.PendingRequestIDs = append([]string(nil), metadata.PendingRequestIDs...)
+	cloned.GoalState = clonePersistedGoalState(metadata.GoalState)
 	return cloned
 }
 
@@ -84,6 +87,12 @@ func (e *QueryEngine) beginRestoreLifecycle() (bool, func(), error) {
 		return true, lifecycle.mu.RUnlock, nil
 	case restoreStagingStateCommitted:
 		return false, lifecycle.mu.RUnlock, nil
+	case restoreStagingStateCommitting:
+		lifecycle.mu.RUnlock()
+		return false, func() {}, fmt.Errorf(
+			"%w: staging commit is incomplete and must be retried",
+			ErrRestoreStagingTransition,
+		)
 	default:
 		lifecycle.mu.RUnlock()
 		return false, func() {}, fmt.Errorf(
@@ -104,6 +113,12 @@ func (e *QueryEngine) closePersistenceForLifecycle() bool {
 		lifecycle.closeDecisionSet = true
 		switch lifecycle.state {
 		case restoreStagingStateStaged:
+			lifecycle.state = restoreStagingStateAborted
+			lifecycle.closePersistence = false
+		case restoreStagingStateCommitting:
+			// A commit attempt may have durably advanced one of several
+			// monotonic recovery owners. Close performs no additional write;
+			// the next process reconciles the remaining owner.
 			lifecycle.state = restoreStagingStateAborted
 			lifecycle.closePersistence = false
 		case restoreStagingStateAborted:
@@ -137,6 +152,12 @@ func (e *QueryEngine) AbortRestoreStaging() error {
 		lifecycle.mu.Unlock()
 		e.closeWithPersistence(false)
 		return nil
+	case restoreStagingStateCommitting:
+		lifecycle.mu.Unlock()
+		return fmt.Errorf(
+			"%w: staging commit has started; retry commit or close",
+			ErrRestoreStagingTransition,
+		)
 	case restoreStagingStateStaged:
 		lifecycle.state = restoreStagingStateAborted
 		if !lifecycle.closeDecisionSet {
@@ -158,8 +179,11 @@ func (e *QueryEngine) AbortRestoreStaging() error {
 	}
 }
 
-// CommitRestoreStaging activates the already-restored runtime and permanently
-// restores the ordinary QueryEngine.Close persistence contract.
+// CommitRestoreStaging durably commits every prepared recovery owner, activates
+// the already-restored runtime, and restores the ordinary QueryEngine.Close
+// persistence contract. Once a prepared commit starts, failures are retry-only
+// because separate monotonic durable owners cannot be truthfully rolled back
+// as one write-free operation.
 func (e *QueryEngine) CommitRestoreStaging() error {
 	if e == nil || e.restoreStaging == nil {
 		return fmt.Errorf(
@@ -178,6 +202,14 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 			"%w: aborted staging owner cannot commit",
 			ErrRestoreStagingTransition,
 		)
+	case restoreStagingStateStaged:
+	case restoreStagingStateCommitting:
+		// Retry the idempotent owner commits below.
+	default:
+		return fmt.Errorf(
+			"%w: unknown staging state",
+			ErrRestoreStagingTransition,
+		)
 	}
 	if lifecycle.closeDecisionSet {
 		return fmt.Errorf(
@@ -194,12 +226,27 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 			ErrRestoreStagingTransition,
 		)
 	}
+	if lifecycle.state == restoreStagingStateStaged {
+		// Commit spans the transcript checkpoint and runtime-input recovery
+		// ledger. They are separate monotonic durable owners, so a failed
+		// attempt is retry-only rather than falsely abortable as write-free.
+		lifecycle.state = restoreStagingStateCommitting
+	}
 	if err := activation.restoredInputCoordinator.commitDeferredRecovery(); err != nil {
 		return fmt.Errorf(
 			"%w: commit runtime input recovery: %w",
 			ErrRestoreStagingTransition,
 			err,
 		)
+	}
+	if activation.persistGoalCheckpoint {
+		if err := e.persistSessionCheckpoint(""); err != nil {
+			return fmt.Errorf(
+				"%w: persist normalized Goal checkpoint: %w",
+				ErrRestoreStagingTransition,
+				err,
+			)
+		}
 	}
 
 	e.planMu.Lock()
@@ -225,6 +272,11 @@ func (e *QueryEngine) ensureRestoreStagingCommitted() error {
 	case restoreStagingStateStaged:
 		return fmt.Errorf(
 			"%w: staging owner is not committed",
+			ErrRestoreStagingTransition,
+		)
+	case restoreStagingStateCommitting:
+		return fmt.Errorf(
+			"%w: staging commit is incomplete and must be retried",
 			ErrRestoreStagingTransition,
 		)
 	default:

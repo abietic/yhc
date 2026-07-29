@@ -548,6 +548,156 @@ func TestP234bLoadSetupDeliveryFailureAbortsWithoutRegistration(t *testing.T) {
 	}
 }
 
+func TestP241ACPCommitFailureClosesCommittingStagingEngine(t *testing.T) {
+	for _, operation := range []string{"resume", "load"} {
+		t.Run(operation, func(t *testing.T) {
+			cwd := t.TempDir()
+			dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+			sessionID := "p241-commit-failure-" + operation
+			path := p234bWriteReplayTranscript(
+				t,
+				dir,
+				sessionID,
+				p234bReplayRecord("entry-user", &schema.Message{
+					Role:    schema.User,
+					Content: "restore Goal safely",
+				}),
+				p234bReplayRecord("entry-assistant", &schema.Message{
+					Role:    schema.Assistant,
+					Content: "checkpoint before activation",
+				}),
+			)
+			now := time.Date(2026, 7, 28, 19, 0, 0, 0, time.UTC)
+			recorder := transcript.NewRecorder(sessionID, dir)
+			budget := uint64(100)
+			writeACPProjectGraphRootMetadata(
+				t,
+				recorder,
+				&session.SessionMetadataFull{
+					SessionID: sessionID,
+					ThreadID:  sessionID,
+					CWD:       cwd,
+					GoalState: &session.PersistedGoalState{
+						Version:           session.PersistedGoalStateVersion,
+						GoalID:            "goal-acp-commit",
+						Objective:         "finish restore safely",
+						ObjectiveRevision: 1,
+						Status:            "active",
+						Revision:          1,
+						TokenBudget:       &budget,
+						CreatedAt:         now,
+						UpdatedAt:         now,
+					},
+					CreatedAt: now,
+					UpdatedAt: now,
+				},
+			)
+			if err := recorder.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			if err := recorder.Close(); err != nil {
+				t.Fatal(err)
+			}
+			originalTranscript, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			agent := p234bNewReplayAgent(t, cwd)
+			var captured *engine.QueryEngine
+			agent.createRestoreStagingEngineFn = func(
+				id string,
+				projectDir string,
+			) (*engine.QueryEngine, error) {
+				eng, createErr := agent.createEngineForSessionWithConstructor(
+					id,
+					projectDir,
+					engine.NewRestoreStagingQueryEngine,
+				)
+				if createErr == nil {
+					captured = eng
+				}
+				return eng, createErr
+			}
+			writer := &p241ACPCommitFailureWriter{
+				path:   path,
+				engine: func() *engine.QueryEngine { return captured },
+			}
+			p234bAttachReplayWriter(t, agent, writer)
+
+			switch operation {
+			case "resume":
+				_, err = agent.ResumeSession(
+					t.Context(),
+					acpsdk.ResumeSessionRequest{
+						SessionId:  acpsdk.SessionId(sessionID),
+						Cwd:        cwd,
+						McpServers: []acpsdk.McpServer{},
+					},
+				)
+			case "load":
+				_, err = agent.LoadSession(
+					t.Context(),
+					acpsdk.LoadSessionRequest{
+						SessionId:  acpsdk.SessionId(sessionID),
+						Cwd:        cwd,
+						McpServers: []acpsdk.McpServer{},
+					},
+				)
+			default:
+				t.Fatalf("unknown operation %q", operation)
+			}
+			if err == nil || !strings.Contains(err.Error(), "commit") {
+				t.Fatalf("%s commit error = %v", operation, err)
+			}
+			if writer.err != nil {
+				t.Fatalf("inject checkpoint failure: %v", writer.err)
+			}
+			if captured == nil {
+				t.Fatal("restore-staging engine was not captured")
+			}
+			agent.mu.Lock()
+			_, active := agent.sessions[acpsdk.SessionId(sessionID)]
+			agent.mu.Unlock()
+			if active {
+				t.Fatal("failed commit registered an active ACP session")
+			}
+			if err := captured.AbortRestoreStaging(); err != nil {
+				t.Fatalf("ACP failure did not close staging engine: %v", err)
+			}
+
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, originalTranscript, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			retry := p234bNewReplayAgent(t, cwd)
+			p234bAttachReplayWriter(t, retry, io.Discard)
+			if _, err := retry.LoadSession(
+				t.Context(),
+				acpsdk.LoadSessionRequest{
+					SessionId:  acpsdk.SessionId(sessionID),
+					Cwd:        cwd,
+					McpServers: []acpsdk.McpServer{},
+				},
+			); err != nil {
+				t.Fatalf("retry load: %v", err)
+			}
+			loaded, err := transcript.NewRecorder(sessionID, dir).LoadFull()
+			if err != nil {
+				t.Fatal(err)
+			}
+			metadata := session.ReadSessionMetadataFull(loaded)
+			if metadata == nil ||
+				metadata.GoalState == nil ||
+				metadata.GoalState.Status != "paused" {
+				t.Fatalf("retried Goal metadata = %#v", metadata)
+			}
+		})
+	}
+}
+
 func TestP234bConcurrentCloseLinearizesAfterLoad(t *testing.T) {
 	cwd := t.TempDir()
 	dir := filepath.Join(cwd, ".eino-agent", "transcripts")
@@ -943,6 +1093,42 @@ func (w p234bFailUpdateWriter) Write(p []byte) (int, error) {
 	if bytes.Contains(p, needle) {
 		return 0, errors.New("setup update delivery failed")
 	}
+	return len(p), nil
+}
+
+type p241ACPCommitFailureWriter struct {
+	mu     sync.Mutex
+	once   sync.Once
+	path   string
+	engine func() *engine.QueryEngine
+	err    error
+}
+
+func (w *p241ACPCommitFailureWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !bytes.Contains(
+		p,
+		[]byte(`"sessionUpdate":"available_commands_update"`),
+	) {
+		return len(p), nil
+	}
+	w.once.Do(func() {
+		eng := w.engine()
+		if eng == nil {
+			w.err = errors.New("restore-staging engine is unavailable")
+			return
+		}
+		if err := eng.GetTranscript().Close(); err != nil {
+			w.err = err
+			return
+		}
+		if err := os.Remove(w.path); err != nil {
+			w.err = err
+			return
+		}
+		w.err = os.Mkdir(w.path, 0o700)
+	})
 	return len(p), nil
 }
 

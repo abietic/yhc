@@ -37,7 +37,10 @@ type QueryEngine struct {
 	config                       QueryEngineConfig
 	mu                           sync.Mutex
 	planMu                       sync.Mutex
+	goalMu                       sync.Mutex
 	planState                    PlanState
+	goalState                    *goalState
+	goalService                  *goalService
 	planActiveTurnID             string
 	messages                     []*schema.Message
 	totalUsage                   *schema.TokenUsage
@@ -377,6 +380,7 @@ func newQueryEngineWithOptions(
 		supportedInvocationPolicy: supportedInvocationPolicy,
 	}
 	eng.sessionService = &SessionService{engine: eng}
+	eng.goalService = &goalService{engine: eng}
 	eng.worktreeLifecycle = eng.newWorktreeLifecycleService(
 		config.MemoryProjectRoot,
 	)
@@ -3652,6 +3656,18 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		preserveLivePlanApproval,
 	)
 	resumed.Warnings = append(resumed.Warnings, planWarnings...)
+	e.mu.Lock()
+	restoreClock := e.config.Clock
+	e.mu.Unlock()
+	if restoreClock == nil {
+		restoreClock = time.Now
+	}
+	restoredGoalState, goalWarnings, goalCheckpointRequired := restorePersistedGoalState(
+		resumed.Metadata.GoalState,
+		resumed.Metadata.AgentID,
+		restoreClock().UTC(),
+	)
+	resumed.Warnings = append(resumed.Warnings, goalWarnings...)
 	restoredUsage := transcript.UsageSummary{}
 	if loaded != nil {
 		restoredUsage = loaded.Usage
@@ -3660,6 +3676,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if e.ownsShellManager && e.shellManager != nil {
 		_ = e.shellManager.KillAll()
 	}
+	e.goalMu.Lock()
 	e.mu.Lock()
 	e.messages = append([]*schema.Message(nil), resumed.Messages...)
 	e.transcriptCheckpointRequired = false
@@ -3745,8 +3762,10 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	}
 	e.transcript = recorder
 	e.planState = restoredPlanState
+	e.goalState = restoredGoalState
 	e.planActiveTurnID = turnID
 	e.mu.Unlock()
+	e.goalMu.Unlock()
 
 	activation := &restoreStagingActivation{
 		result:                   resumed,
@@ -3762,6 +3781,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		restoredInputCoordinator: restoredInputCoordinator,
 		initializeAgentMemory:    stagedRestore,
 		cancelPlanApprovals:      stagedRestore && !preserveLivePlanApproval,
+		persistGoalCheckpoint:    stagedRestore && goalCheckpointRequired,
 	}
 	if stagedRestore {
 		e.mu.Lock()

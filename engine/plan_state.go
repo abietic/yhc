@@ -205,6 +205,15 @@ func (e *QueryEngine) applyPlanTransition(
 			request.Mode,
 		)
 	}
+	if request.Mode == permission.ModePlan &&
+		e.planState.Phase != PlanPhaseActive {
+		e.goalMu.Lock()
+		blockedByGoal := goalBlocksPlan(e.goalState)
+		e.goalMu.Unlock()
+		if blockedByGoal {
+			return nil, false, errGoalPlanConflict
+		}
+	}
 
 	e.mu.Lock()
 	currentMode := e.config.PermissionMode

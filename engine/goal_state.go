@@ -1,0 +1,383 @@
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/abietic/yhc/engine/session"
+)
+
+type goalStatus string
+
+const (
+	goalStatusActive        goalStatus = "active"
+	goalStatusPaused        goalStatus = "paused"
+	goalStatusBlocked       goalStatus = "blocked"
+	goalStatusUsageLimited  goalStatus = "usage_limited"
+	goalStatusBudgetLimited goalStatus = "budget_limited"
+	goalStatusComplete      goalStatus = "complete"
+)
+
+const (
+	goalReasonBudgetRequired              = "budget-required"
+	goalReasonUserPaused                  = "user-paused"
+	goalReasonColdContinuationUnavailable = "cold-continuation-unavailable"
+	goalReasonUnsupportedVersion          = "unsupported-version"
+	goalReasonCorruptState                = "corrupt-state"
+)
+
+var (
+	errGoalNotFound         = errors.New("goal does not exist")
+	errGoalAlreadyExists    = errors.New("an unfinished goal already exists")
+	errGoalUnavailable      = errors.New("goal state is unavailable")
+	errGoalUnsupportedScope = errors.New("goal requires a saved root session")
+	errGoalPlanConflict     = errors.New("goal and Plan cannot be active together")
+	errGoalTerminal         = errors.New("completed goal cannot transition")
+	errGoalBudget           = errors.New("goal requires a positive remaining token budget")
+	errGoalUsageUnavailable = errors.New("goal usage availability has not been revalidated")
+)
+
+// goalState is the QueryEngine-owned lifecycle snapshot. It is deliberately
+// presentation-free and cannot carry callbacks, provider handles, permission
+// authority, or runtime-input ownership.
+type goalState struct {
+	GoalID                             string
+	Objective                          string
+	ObjectiveRevision                  uint64
+	Status                             goalStatus
+	StatusReasonCode                   string
+	StatusReason                       string
+	Revision                           uint64
+	TokenBudget                        *uint64
+	TokensUsed                         uint64
+	UsageLedgerRevision                uint64
+	RootActiveTimeMillis               int64
+	ContinuationOrdinal                uint64
+	LastGoalTurnID                     string
+	LastTerminalSequence               uint64
+	PendingCompleteTurnID              string
+	PendingCompleteObjectiveRevision   uint64
+	BlockerKey                         string
+	BlockerTurnIDs                     []string
+	CreatedAt                          time.Time
+	UpdatedAt                          time.Time
+	unavailable                        bool
+	unavailablePersistedRepresentation *session.PersistedGoalState
+}
+
+type goalCreateRequest struct {
+	Objective   string
+	TokenBudget *uint64
+}
+
+// goalService is the sole transition owner for one QueryEngine Goal. Callers
+// must not mutate QueryEngine.goalState directly.
+type goalService struct {
+	engine *QueryEngine
+}
+
+func (s *goalService) snapshot() *goalState {
+	if s == nil || s.engine == nil {
+		return nil
+	}
+	s.engine.goalMu.Lock()
+	defer s.engine.goalMu.Unlock()
+	return cloneGoalState(s.engine.goalState)
+}
+
+func (s *goalService) create(request goalCreateRequest) (*goalState, error) {
+	objective, err := normalizeGoalObjective(request.Objective)
+	if err != nil {
+		return nil, err
+	}
+	if request.TokenBudget != nil && *request.TokenBudget == 0 {
+		return nil, errGoalBudget
+	}
+	return s.transition(func(
+		current *goalState,
+		planState PlanState,
+		now time.Time,
+	) (*goalState, error) {
+		if planPhaseRequiresContainment(planState.Phase) {
+			return nil, errGoalPlanConflict
+		}
+		if current != nil && current.Status != goalStatusComplete {
+			return nil, errGoalAlreadyExists
+		}
+		budget := cloneUint64(request.TokenBudget)
+		next := &goalState{
+			GoalID:            generateUUID(),
+			Objective:         objective,
+			ObjectiveRevision: 1,
+			Status:            goalStatusActive,
+			Revision:          1,
+			TokenBudget:       budget,
+			CreatedAt:         now,
+			UpdatedAt:         now,
+		}
+		if budget == nil {
+			next.Status = goalStatusPaused
+			next.StatusReasonCode = goalReasonBudgetRequired
+			next.StatusReason = "a positive token budget is required before activation"
+		}
+		return next, nil
+	})
+}
+
+func (s *goalService) edit(objective string) (*goalState, error) {
+	normalized, err := normalizeGoalObjective(objective)
+	if err != nil {
+		return nil, err
+	}
+	return s.transition(func(
+		current *goalState,
+		_ PlanState,
+		now time.Time,
+	) (*goalState, error) {
+		if err := mutableGoalStateError(current); err != nil {
+			return nil, err
+		}
+		if current.Status == goalStatusComplete {
+			return nil, errGoalTerminal
+		}
+		next := cloneGoalState(current)
+		if next.ObjectiveRevision == math.MaxUint64 || next.Revision == math.MaxUint64 {
+			return nil, fmt.Errorf("goal revision exhausted")
+		}
+		next.Objective = normalized
+		next.ObjectiveRevision++
+		next.Revision++
+		next.UpdatedAt = now
+		resetGoalTurnEvidence(next)
+		return next, nil
+	})
+}
+
+func (s *goalService) pause() (*goalState, error) {
+	return s.transition(func(
+		current *goalState,
+		_ PlanState,
+		now time.Time,
+	) (*goalState, error) {
+		if err := mutableGoalStateError(current); err != nil {
+			return nil, err
+		}
+		if current.Status == goalStatusComplete {
+			return nil, errGoalTerminal
+		}
+		if current.Status == goalStatusPaused &&
+			current.StatusReasonCode == goalReasonUserPaused {
+			return cloneGoalState(current), nil
+		}
+		next, err := nextGoalRevision(current, now)
+		if err != nil {
+			return nil, err
+		}
+		next.Status = goalStatusPaused
+		next.StatusReasonCode = goalReasonUserPaused
+		next.StatusReason = "paused by user"
+		resetGoalTurnEvidence(next)
+		return next, nil
+	})
+}
+
+func (s *goalService) resume() (*goalState, error) {
+	return s.transition(func(
+		current *goalState,
+		planState PlanState,
+		now time.Time,
+	) (*goalState, error) {
+		if err := mutableGoalStateError(current); err != nil {
+			return nil, err
+		}
+		if planPhaseRequiresContainment(planState.Phase) {
+			return nil, errGoalPlanConflict
+		}
+		if current.Status == goalStatusComplete {
+			return nil, errGoalTerminal
+		}
+		if current.Status == goalStatusActive {
+			return cloneGoalState(current), nil
+		}
+		if current.Status == goalStatusUsageLimited {
+			return nil, errGoalUsageUnavailable
+		}
+		if current.TokenBudget == nil ||
+			*current.TokenBudget == 0 ||
+			*current.TokenBudget <= current.TokensUsed {
+			return nil, errGoalBudget
+		}
+		next, err := nextGoalRevision(current, now)
+		if err != nil {
+			return nil, err
+		}
+		next.Status = goalStatusActive
+		next.StatusReasonCode = ""
+		next.StatusReason = ""
+		resetGoalTurnEvidence(next)
+		return next, nil
+	})
+}
+
+func (s *goalService) setBudget(tokenBudget uint64) (*goalState, error) {
+	if tokenBudget == 0 {
+		return nil, errGoalBudget
+	}
+	return s.transition(func(
+		current *goalState,
+		_ PlanState,
+		now time.Time,
+	) (*goalState, error) {
+		if err := mutableGoalStateError(current); err != nil {
+			return nil, err
+		}
+		if current.Status == goalStatusComplete {
+			return nil, errGoalTerminal
+		}
+		next, err := nextGoalRevision(current, now)
+		if err != nil {
+			return nil, err
+		}
+		next.TokenBudget = &tokenBudget
+		if next.Status == goalStatusActive && tokenBudget <= next.TokensUsed {
+			next.Status = goalStatusBudgetLimited
+			next.StatusReasonCode = "budget-exhausted"
+			next.StatusReason = "the Goal token budget has been reached"
+			resetGoalTurnEvidence(next)
+		}
+		return next, nil
+	})
+}
+
+func (s *goalService) clear() error {
+	if s == nil || s.engine == nil {
+		return errGoalNotFound
+	}
+	e := s.engine
+	e.planMu.Lock()
+	defer e.planMu.Unlock()
+	e.goalMu.Lock()
+	defer e.goalMu.Unlock()
+	if e.goalState == nil {
+		return nil
+	}
+	if err := e.validateGoalScopeLocked(); err != nil {
+		return err
+	}
+	if err := e.persistSessionCheckpointMessagesLocked("", nil, nil); err != nil {
+		return fmt.Errorf("clear goal checkpoint: %w", err)
+	}
+	e.goalState = nil
+	return nil
+}
+
+func (s *goalService) transition(
+	build func(*goalState, PlanState, time.Time) (*goalState, error),
+) (*goalState, error) {
+	if s == nil || s.engine == nil {
+		return nil, errGoalUnsupportedScope
+	}
+	e := s.engine
+	e.planMu.Lock()
+	defer e.planMu.Unlock()
+	e.goalMu.Lock()
+	defer e.goalMu.Unlock()
+	if err := e.validateGoalScopeLocked(); err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	clock := e.config.Clock
+	e.mu.Unlock()
+	if clock == nil {
+		clock = time.Now
+	}
+	next, err := build(cloneGoalState(e.goalState), e.planState, clock().UTC())
+	if err != nil {
+		return nil, err
+	}
+	if next == nil {
+		return nil, fmt.Errorf("goal transition produced no state")
+	}
+	if err := e.persistSessionCheckpointMessagesLocked("", nil, next); err != nil {
+		return nil, fmt.Errorf("persist goal transition: %w", err)
+	}
+	e.goalState = cloneGoalState(next)
+	return cloneGoalState(next), nil
+}
+
+// validateGoalScopeLocked requires planMu and goalMu. It reads engine identity
+// under engine.mu, preserving the global planMu -> goalMu -> engine.mu order.
+func (e *QueryEngine) validateGoalScopeLocked() error {
+	if e == nil || e.administrationOnly {
+		return errGoalUnsupportedScope
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if strings.TrimSpace(e.config.SessionID) == "" ||
+		strings.TrimSpace(e.config.ThreadID) == "" ||
+		strings.TrimSpace(e.config.AgentID) != "" ||
+		e.transcript == nil ||
+		strings.TrimSpace(e.transcript.Path()) == "" {
+		return errGoalUnsupportedScope
+	}
+	return nil
+}
+
+func mutableGoalStateError(state *goalState) error {
+	switch {
+	case state == nil:
+		return errGoalNotFound
+	case state.unavailable:
+		return errGoalUnavailable
+	default:
+		return nil
+	}
+}
+
+func nextGoalRevision(state *goalState, now time.Time) (*goalState, error) {
+	if state == nil {
+		return nil, errGoalNotFound
+	}
+	if state.Revision == math.MaxUint64 {
+		return nil, fmt.Errorf("goal revision exhausted")
+	}
+	next := cloneGoalState(state)
+	next.Revision++
+	next.UpdatedAt = now
+	return next, nil
+}
+
+func resetGoalTurnEvidence(state *goalState) {
+	if state == nil {
+		return
+	}
+	state.PendingCompleteTurnID = ""
+	state.PendingCompleteObjectiveRevision = 0
+	state.BlockerKey = ""
+	state.BlockerTurnIDs = nil
+}
+
+func goalBlocksPlan(state *goalState) bool {
+	return state != nil && !state.unavailable && state.Status == goalStatusActive
+}
+
+func cloneGoalState(state *goalState) *goalState {
+	if state == nil {
+		return nil
+	}
+	cloned := *state
+	cloned.TokenBudget = cloneUint64(state.TokenBudget)
+	cloned.BlockerTurnIDs = append([]string(nil), state.BlockerTurnIDs...)
+	return &cloned
+}
+
+func cloneUint64(value *uint64) *uint64 {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
+}

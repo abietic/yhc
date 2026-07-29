@@ -101,6 +101,12 @@ type Agent struct {
 		acpsdk.SessionId,
 		string,
 	) (*engine.QueryEngine, *session.ResumedSession, error)
+	// createRestoreStagingEngineFn observes or replaces restore-staging engine
+	// construction in lifecycle failure tests.
+	createRestoreStagingEngineFn func(
+		string,
+		string,
+	) (*engine.QueryEngine, error)
 
 	// createImportedEngineFn injects import lifecycle barriers in tests.
 	createImportedEngineFn func(string, string) (*engine.QueryEngine, error)
@@ -456,7 +462,10 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 	committed := false
 	defer func() {
 		if !committed {
-			_ = eng.AbortRestoreStaging()
+			// A prepared commit is retry-only once any monotonic durable owner
+			// may have advanced. Close handles both still-staged and incomplete
+			// committing engines without adding another persistence write.
+			eng.Close()
 		}
 	}()
 	if len(mcpSetup.servers) > 0 {
@@ -2149,7 +2158,9 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 	committed := false
 	defer func() {
 		if !committed {
-			_ = eng.AbortRestoreStaging()
+			// See ResumeSession: Close is the truthful cleanup for both a
+			// write-free staged failure and a partially advanced commit.
+			eng.Close()
 		}
 	}()
 	if len(mcpSetup.servers) > 0 {
@@ -2273,6 +2284,9 @@ func (a *Agent) createRestoreStagingEngineForSession(
 	sessionID string,
 	cwd string,
 ) (*engine.QueryEngine, error) {
+	if a.createRestoreStagingEngineFn != nil {
+		return a.createRestoreStagingEngineFn(sessionID, cwd)
+	}
 	return a.createEngineForSessionWithConstructor(
 		sessionID,
 		cwd,

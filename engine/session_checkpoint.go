@@ -27,10 +27,28 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 	if e == nil {
 		return nil
 	}
-	// Plan transitions use planMu -> mu. Keep checkpoint sampling on the same
-	// lock order so the durable Plan record and permission mode are one
-	// coherent snapshot.
+	// Plan and Goal transitions use planMu -> goalMu -> mu. Keep checkpoint
+	// sampling on the same lock order so their durable records and permission
+	// mode are one coherent snapshot.
 	e.planMu.Lock()
+	defer e.planMu.Unlock()
+	e.goalMu.Lock()
+	defer e.goalMu.Unlock()
+	return e.persistSessionCheckpointMessagesLocked(
+		status,
+		checkpointMessages,
+		e.goalState,
+	)
+}
+
+// persistSessionCheckpointMessagesLocked requires planMu and goalMu. It may
+// hold them across transcript flush so a Goal candidate is durably committed
+// before the transition service publishes it as live state.
+func (e *QueryEngine) persistSessionCheckpointMessagesLocked(
+	status string,
+	checkpointMessages []*schema.Message,
+	goalState *goalState,
+) error {
 	planState := e.planState
 	e.mu.Lock()
 	if strings.TrimSpace(status) != "" {
@@ -61,6 +79,7 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 		QueryKernelIncompatibility: e.queryKernelSelection.
 			incompatibility,
 		PlanState:      persistedPlanState(planState),
+		GoalState:      persistedGoalState(goalState),
 		WorktreePath:   e.config.WorktreePath,
 		WorktreeBranch: e.config.WorktreeBranch,
 		AdditionalDirs: append([]string(nil), e.config.AdditionalDirs...),
@@ -76,7 +95,6 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 	graphCheckpoint := e.projectGraphCheckpoint
 	kernelSelectionErr := e.queryKernelSelection.err
 	e.mu.Unlock()
-	e.planMu.Unlock()
 
 	if kernelSelectionErr != nil {
 		return fmt.Errorf(
