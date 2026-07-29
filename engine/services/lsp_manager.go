@@ -50,6 +50,7 @@ type LSPServer struct {
 	StartedAt time.Time
 	cmd       *exec.Cmd
 	cancel    context.CancelFunc
+	done      chan struct{}
 }
 
 // LSPServiceManager manages the lifecycle of LSP servers.
@@ -112,6 +113,7 @@ func (m *LSPServiceManager) Start(ctx context.Context, language string) error {
 		StartedAt: time.Now(),
 		cmd:       cmd,
 		cancel:    cancel,
+		done:      make(chan struct{}),
 	}
 	m.servers[language] = srv
 
@@ -121,6 +123,7 @@ func (m *LSPServiceManager) Start(ctx context.Context, language string) error {
 		if s, ok := m.servers[language]; ok && s == srv {
 			s.State = LSPServerStopped
 		}
+		close(srv.done)
 		m.mu.Unlock()
 	}()
 
@@ -141,24 +144,21 @@ func (m *LSPServiceManager) Stop(language string) error {
 
 	srv.cancel()
 
-	done := make(chan struct{})
-	go func() {
-		if srv.cmd.Process != nil {
-			_ = srv.cmd.Wait()
-		}
-		close(done)
-	}()
-
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
 	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-srv.done:
+	case <-timer.C:
 		if srv.cmd.Process != nil {
 			_ = srv.cmd.Process.Kill()
 		}
+		<-srv.done
 	}
 
 	m.mu.Lock()
-	srv.State = LSPServerStopped
+	if current, exists := m.servers[language]; exists && current == srv {
+		srv.State = LSPServerStopped
+	}
 	m.mu.Unlock()
 
 	log.Printf("[lsp] stopped %s server", language)
@@ -177,9 +177,10 @@ func (m *LSPServiceManager) Restart(ctx context.Context, language string) error 
 func (m *LSPServiceManager) EnsureRunning(ctx context.Context, language string) error {
 	m.mu.Lock()
 	srv, ok := m.servers[language]
+	running := ok && srv.State == LSPServerRunning
 	m.mu.Unlock()
 
-	if ok && srv.State == LSPServerRunning {
+	if running {
 		return nil
 	}
 	return m.Start(ctx, language)

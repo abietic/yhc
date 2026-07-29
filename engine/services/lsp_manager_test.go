@@ -27,6 +27,10 @@ func TestLSPServiceManager_RegisterAndStart(t *testing.T) {
 		t.Errorf("expected running, got %v", state)
 	}
 
+	mgr.mu.Lock()
+	done := mgr.servers["test"].done
+	mgr.mu.Unlock()
+
 	running := mgr.ListRunning()
 	if len(running) != 1 || running[0] != "test" {
 		t.Errorf("ListRunning: got %v", running)
@@ -38,6 +42,11 @@ func TestLSPServiceManager_RegisterAndStart(t *testing.T) {
 
 	if state := mgr.GetState("test"); state != LSPServerStopped {
 		t.Errorf("expected stopped, got %v", state)
+	}
+	select {
+	case <-done:
+	default:
+		t.Error("Stop returned before the process wait owner finished")
 	}
 }
 
