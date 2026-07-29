@@ -176,6 +176,7 @@ func runG11F2PTYMatrix(t *testing.T, widths []uint16) {
 	waitPTYContainsAfter(t, command, output, mark, "G11F2_STREAM")
 
 	lastRepaintMarker := ""
+	lastRepaintObservedAt := -1
 	currentWidth := initialWidth
 	currentHeight := uint16(24)
 	for _, width := range widths[1:] {
@@ -201,6 +202,10 @@ func runG11F2PTYMatrix(t *testing.T, widths []uint16) {
 			mark,
 			lastRepaintMarker,
 		)
+		// The emulator proves the marker was visibly rendered. Record the raw
+		// output boundary here instead of requiring the text to be contiguous
+		// among Bubble Tea's ANSI cursor movements.
+		lastRepaintObservedAt = output.size()
 		waitPTYContainsAfter(t, command, output, mark, "G11F2_STREAM")
 
 		mark = output.size()
@@ -278,16 +283,15 @@ func runG11F2PTYMatrix(t *testing.T, widths []uint16) {
 			t.Fatalf("G11.F2 terminal output missing lifecycle sequence %q", sequence)
 		}
 	}
-	repaintIndex := strings.LastIndex(raw, lastRepaintMarker)
 	altEnterIndex := strings.LastIndex(raw, "\x1b[?1049h")
 	altExitIndex := strings.LastIndex(raw, "\x1b[?1049l")
 	restoredIndex := strings.LastIndex(raw, "G11F2_TERMINAL_RESTORED")
-	if altEnterIndex < 0 || repaintIndex <= altEnterIndex ||
-		altExitIndex <= repaintIndex || restoredIndex <= altExitIndex {
+	if altEnterIndex < 0 || lastRepaintObservedAt <= altEnterIndex ||
+		altExitIndex < lastRepaintObservedAt || restoredIndex <= altExitIndex {
 		t.Fatalf(
-			"G11.F2 alternate-screen repaint/restoration order invalid: enter=%d repaint=%d exit=%d restored=%d",
+			"G11.F2 alternate-screen repaint/restoration order invalid: enter=%d repaint-observed=%d exit=%d restored=%d",
 			altEnterIndex,
-			repaintIndex,
+			lastRepaintObservedAt,
 			altExitIndex,
 			restoredIndex,
 		)
