@@ -88,6 +88,7 @@ func newRootCommand() *cobra.Command {
 	permissionReviewAuditCommand := newPermissionReviewAuditCommand()
 	root.AddCommand(
 		newExecCommand(),
+		newGoalCommand(),
 		newServeCommand(),
 		newResumeCommand(),
 		sessionsCommand,

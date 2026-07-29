@@ -205,7 +205,7 @@ func TestP244PlanAndDisabledScopesExposeNoGoalAuthority(t *testing.T) {
 			name:       "disabled",
 			permission: permission.ModeDefault,
 			enabled:    false,
-			wantReason: "saved root TUI or Plain session",
+			wantReason: "saved root TUI, Plain, or dedicated headless Goal session",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -587,6 +587,31 @@ func TestP244UnsupportedEntrypointLeavesEnabledGoalDormant(t *testing.T) {
 				t.Fatalf("unsupported entrypoint leaked Goal tools = %v", names)
 			}
 		})
+	}
+}
+
+func TestP245bDedicatedHeadlessGoalEntrypointDoesNotWidenSlashCommands(
+	t *testing.T,
+) {
+	eng := newP241GoalEngine(t, QueryEngineConfig{
+		CommandEntrypoint: commands.EntrypointHeadlessGoal,
+		GoalCapability:    &GoalCapabilityConfig{Enabled: true},
+	})
+	if available, reason := eng.GoalCommandAvailability(); !available {
+		t.Fatalf("dedicated headless Goal unavailable: %s", reason)
+	}
+	if command := eng.GetCommandRegistry().GetFor(
+		commands.EntrypointHeadlessGoal,
+		"goal",
+	); command != nil {
+		t.Fatalf("dedicated headless Goal exposed slash command: %#v", command)
+	}
+
+	eng.mu.Lock()
+	eng.config.CommandEntrypoint = commands.EntrypointHeadless
+	eng.mu.Unlock()
+	if available, _ := eng.GoalCommandAvailability(); available {
+		t.Fatal("ordinary headless unexpectedly gained Goal capability")
 	}
 }
 

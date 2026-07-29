@@ -52,7 +52,8 @@ func (e *QueryEngine) goalWorkflowEnabled() bool {
 	return capability != nil &&
 		capability.Enabled &&
 		(entrypoint == commands.EntrypointTUI ||
-			entrypoint == commands.EntrypointPlain) &&
+			entrypoint == commands.EntrypointPlain ||
+			entrypoint == commands.EntrypointHeadlessGoal) &&
 		strings.TrimSpace(sessionID) != "" &&
 		strings.TrimSpace(threadID) != "" &&
 		strings.TrimSpace(agentID) == "" &&
@@ -73,7 +74,7 @@ func (e *QueryEngine) GoalCommandAvailability() (bool, string) {
 		return false, "Goal requires an engine runtime"
 	}
 	if !e.goalWorkflowEnabled() {
-		return false, "Goal is available only when enabled for a saved root TUI or Plain session"
+		return false, "Goal is available only when enabled for a saved root TUI, Plain, or dedicated headless Goal session"
 	}
 	if planPhaseRequiresContainment(e.PlanState().Phase) {
 		return false, "Goal is unavailable while Plan mode is active"

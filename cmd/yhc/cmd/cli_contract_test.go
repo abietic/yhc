@@ -26,7 +26,7 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 		names = append(names, command.Name())
 	}
 	sort.Strings(names)
-	if got, want := strings.Join(names, ","), "completion,config,doctor,exec,mcp,permission-review-audit,plugins,resume,serve,sessions,version"; got != want {
+	if got, want := strings.Join(names, ","), "completion,config,doctor,exec,goal,mcp,permission-review-audit,plugins,resume,serve,sessions,version"; got != want {
 		t.Fatalf("root commands = %q, want %q", got, want)
 	}
 	if root.PersistentFlags().HasFlags() {
@@ -34,6 +34,8 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 	}
 
 	execCommand := findCommand(t, root, "exec")
+	goalCommand := findCommand(t, root, "goal")
+	goalRunCommand := findCommand(t, root, "goal", "run")
 	resumeCommand := findCommand(t, root, "resume")
 	acpCommand := findCommand(t, root, "serve", "acp")
 	mcpCommand := findCommand(t, root, "serve", "mcp")
@@ -63,7 +65,13 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 		"delete",
 	)
 
-	for _, command := range []*cobra.Command{root, execCommand, resumeCommand, acpCommand} {
+	for _, command := range []*cobra.Command{
+		root,
+		execCommand,
+		goalRunCommand,
+		resumeCommand,
+		acpCommand,
+	} {
 		for _, flag := range []string{
 			"provider", "model", "api-key", "base-url", "fallback-model",
 			"provider-preflight", "permission-mode", "yolo", "max-turns",
@@ -79,6 +87,7 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 	}
 	for _, command := range []*cobra.Command{
 		mcpCommand,
+		goalCommand,
 		versionCommand,
 		completionCommand,
 		sessionsCommand,
@@ -124,6 +133,11 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 	}
 	if execCommand.Flags().Lookup("mouse") != nil || execCommand.Flags().Lookup("plain") != nil || execCommand.Flags().Lookup("print") != nil {
 		t.Fatalf("exec exposes interactive root flags: %s", execCommand.Flags().FlagUsages())
+	}
+	if goalRunCommand.Flags().Lookup("resume") == nil ||
+		goalRunCommand.Flags().Lookup("max-continuations") == nil ||
+		goalRunCommand.Flags().Lookup("output-format") == nil {
+		t.Fatalf("goal run scoped flags are incomplete: %s", goalRunCommand.Flags().FlagUsages())
 	}
 }
 
