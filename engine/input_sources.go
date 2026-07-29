@@ -253,7 +253,7 @@ func (e *QueryEngine) SubmitGoalContinuation(
 	if !e.goalWorkflowEnabled() {
 		return closedRuntimeItemError(
 			fmt.Errorf(
-				"goal continuation requires an enabled saved root TUI session",
+				"goal continuation requires an enabled saved root TUI or Plain session",
 			),
 		)
 	}

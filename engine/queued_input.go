@@ -181,7 +181,8 @@ func (e *QueryEngine) SubscribeRuntimeItems() <-chan struct{} {
 	return coordinator.Subscribe()
 }
 
-// SubscribeGoalContinuations exposes the dedicated TUI-only Goal wake channel.
+// SubscribeGoalContinuations exposes the dedicated interactive Goal wake
+// channel without widening the generic runtime-item subscription.
 func (e *QueryEngine) SubscribeGoalContinuations() <-chan struct{} {
 	if !e.goalWorkflowEnabled() {
 		return nil
@@ -198,7 +199,7 @@ func (e *QueryEngine) SubscribeGoalContinuations() <-chan struct{} {
 func (e *QueryEngine) ClaimNextGoalContinuation() (RuntimeItem, bool, error) {
 	if !e.goalWorkflowEnabled() {
 		return RuntimeItem{}, false, fmt.Errorf(
-			"goal continuation requires an enabled saved root TUI session",
+			"goal continuation requires an enabled saved root TUI or Plain session",
 		)
 	}
 	return e.claimGoalContinuation()

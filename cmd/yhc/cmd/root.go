@@ -336,8 +336,8 @@ func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) erro
 	engineCfg.EnableLongSessionServices = true
 	engineCfg.CommandEntrypoint = commands.EntrypointPlain
 
-	stdinReader := bufio.NewReader(os.Stdin)
-	plainPrompt := makePlainPermissionPrompt(stdinReader, os.Stdout)
+	input := newPlainInputBroker(bufio.NewReader(os.Stdin))
+	plainPrompt := makePlainPermissionPrompt(input, os.Stdout)
 	engineCfg.PermissionPrompt = plainPrompt
 
 	eng := engine.NewQueryEngine(engineCfg)
@@ -358,87 +358,18 @@ func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) erro
 
 	cmdRegistry := eng.GetCommandRegistry()
 
-	fmt.Printf("Model: %s:%s\n", provCfg.Provider, provCfg.Model)
-	fmt.Println("Type a prompt or /exit")
+	fmt.Fprintf(os.Stdout, "Model: %s:%s\n", provCfg.Provider, provCfg.Model)
+	fmt.Fprintln(os.Stdout, "Type a prompt or /exit")
 
-	for {
-		fmt.Print("> ")
-		line, readErr := readLineContext(ctx, stdinReader)
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
-				return readErr
-			}
-			return fmt.Errorf("read plain REPL input: %w", readErr)
-		}
-		if len(line) == 0 && errors.Is(readErr, io.EOF) {
-			break
-		}
-		input := strings.TrimSpace(line)
-		if input == "/exit" || input == "/quit" || input == "exit" {
-			fmt.Println("Goodbye.")
-			break
-		}
-		if input == "" {
-			continue
-		}
-
-		// Slash command dispatch
-		if commands.IsCommand(input) {
-			if plainCommandRunsThroughEngine(cmdRegistry, input) {
-				outcome, err := runPlainEngineCommand(ctx, eng, input)
-				if err != nil {
-					fmt.Printf("Command error: %v\n", err)
-					continue
-				}
-				if outcome.Output != "" {
-					fmt.Println(outcome.Output)
-				}
-				if outcome.FollowUpPrompt != "" &&
-					outcome.Status == engine.CommandResultSucceeded {
-					input = outcome.FollowUpPrompt
-				} else {
-					continue
-				}
-			} else {
-				cmdCtx := eng.CommandContext()
-				result, err := cmdRegistry.Dispatch(ctx, commands.EntrypointPlain, cmdCtx, input)
-				if err != nil {
-					fmt.Printf("Command error: %v\n", err)
-					continue
-				}
-				if result == nil {
-					continue
-				}
-				if result.Output != "" {
-					fmt.Println(result.Output)
-				}
-				action := plainREPLHandleAction(result)
-				if action == "quit" {
-					return nil
-				}
-				if action == "prompt" {
-					input = result.Output
-					// Fall through to engine submission below
-				} else {
-					continue
-				}
-			}
-		}
-
-		events, _ := eng.SubmitMessage(ctx, input)
-		if err := drivePlainQueryEvents(
-			ctx,
-			eng,
-			plainPrompt,
-			os.Stdout,
-			os.Stderr,
-			events,
-		); err != nil {
-			return fmt.Errorf("drive plain query events: %w", err)
-		}
-		fmt.Println()
-	}
-	return nil
+	return drivePlainREPL(
+		ctx,
+		eng,
+		cmdRegistry,
+		input,
+		plainPrompt,
+		os.Stdout,
+		os.Stderr,
+	)
 }
 
 func drivePlainPendingProjectGraphPermission(
@@ -496,6 +427,7 @@ func drivePlainQueryEvents(
 	}
 	for {
 		waitingForResume := false
+		var terminalErr error
 		for evt := range events {
 			switch evt.Type {
 			case engine.EventAssistant:
@@ -530,6 +462,19 @@ func drivePlainQueryEvents(
 				if diagnostic := permissionReviewDiagnostic(evt.PermissionReview); diagnostic != "" {
 					fmt.Fprintf(stderr, "\n[%s]\n", diagnostic)
 				}
+			case engine.EventGoalLifecycle:
+				if evt.GoalLifecycle != nil {
+					goal := evt.GoalLifecycle.Goal
+					fmt.Fprintf(
+						stdout,
+						"\n[Goal %s] status=%s revision=%d tokens=%d continuation=%d\n",
+						evt.GoalLifecycle.Phase,
+						goal.Status,
+						goal.Revision,
+						goal.TokensUsed,
+						goal.ContinuationOrdinal,
+					)
+				}
 			case engine.EventPermissionRequest:
 				if evt.PermissionRequest != nil &&
 					evt.PermissionRequest.Source == "project_graph" {
@@ -547,6 +492,9 @@ func drivePlainQueryEvents(
 					continue
 				}
 				waitingForResume = evt.TerminalInfo.Reason == engine.TerminalWaitingInput
+				if evt.TerminalInfo.Err != nil {
+					terminalErr = evt.TerminalInfo.Err
+				}
 				if !waitingForResume && evt.TerminalInfo.Reason != "" {
 					fmt.Fprintf(
 						stderr,
@@ -555,6 +503,9 @@ func drivePlainQueryEvents(
 					)
 				}
 			}
+		}
+		if terminalErr != nil {
+			return terminalErr
 		}
 		if !waitingForResume {
 			return nil
@@ -697,7 +648,7 @@ func runPlainEngineCommand(
 	return outcome, nil
 }
 
-func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.PermissionPromptFn {
+func makePlainPermissionPrompt(input *plainInputBroker, writer io.Writer) engine.PermissionPromptFn {
 	promptGate := make(chan struct{}, 1)
 	promptGate <- struct{}{}
 	return func(ctx context.Context, request engine.PermissionPromptRequest) engine.PermissionInteractionResult {
@@ -714,7 +665,7 @@ func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.Pe
 			return plainPermissionContextResult(ctx)
 		}
 		if request.PlanApproval != nil {
-			return readPlainPlanApproval(ctx, reader, writer, request.PlanApproval)
+			return readPlainPlanApproval(ctx, input, writer, request.PlanApproval)
 		}
 
 		desc := request.ToolName
@@ -722,7 +673,8 @@ func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.Pe
 			desc += ": " + command
 		}
 		fmt.Fprintf(writer, "Allow %s? [y] once / [s] session / [a] always / [n] deny: ", desc)
-		line, err := readLineContext(ctx, reader)
+		result := input.next(ctx)
+		line, err := result.line, result.err
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return plainPermissionContextResult(ctx)
 		}
@@ -745,7 +697,7 @@ func makePlainPermissionPrompt(reader *bufio.Reader, writer io.Writer) engine.Pe
 
 func readPlainPlanApproval(
 	ctx context.Context,
-	reader *bufio.Reader,
+	input *plainInputBroker,
 	writer io.Writer,
 	request *engine.PlanApprovalRequest,
 ) engine.PermissionInteractionResult {
@@ -792,7 +744,8 @@ func readPlainPlanApproval(
 	}
 	for {
 		fmt.Fprintf(writer, "Plan revision %d (%s):\n%s\n--- end plan ---\nApprove? %s / [r <feedback>] revise / [n] cancel: ", request.PlanRevision, request.PlanFileIdentity, string(planBytes), actionPrompt)
-		line, err := readLineContext(ctx, reader)
+		readResult := input.next(ctx)
+		line, err := readResult.line, readResult.err
 		if err != nil {
 			return terminal(err)
 		}
@@ -828,7 +781,7 @@ func readPlainPlanApproval(
 			result.Message = ""
 			return result
 		}
-		confirmed, back, err := readPlainBypassConfirmation(ctx, reader, writer)
+		confirmed, back, err := readPlainBypassConfirmation(ctx, input, writer)
 		if err != nil {
 			return terminal(err)
 		}
@@ -873,11 +826,12 @@ func containsPlanTarget(targets []permission.Mode, target permission.Mode) bool 
 
 // readPlainBypassConfirmation is a separate round. Only the displayed token
 // grants bypass; negative input returns to targets and other input repeats it.
-func readPlainBypassConfirmation(ctx context.Context, reader *bufio.Reader, writer io.Writer) (bool, bool, error) {
+func readPlainBypassConfirmation(ctx context.Context, input *plainInputBroker, writer io.Writer) (bool, bool, error) {
 	const token = "BYPASS"
 	for {
 		fmt.Fprintf(writer, "Bypass permissions is risky. Type %s to confirm, or n to go back: ", token)
-		line, err := readLineContext(ctx, reader)
+		readResult := input.next(ctx)
+		line, err := readResult.line, readResult.err
 		if err != nil {
 			return false, false, err
 		}
@@ -887,28 +841,6 @@ func readPlainBypassConfirmation(ctx context.Context, reader *bufio.Reader, writ
 		if lower := strings.ToLower(strings.TrimSpace(line)); lower == "n" || lower == "no" || lower == "back" {
 			return false, true, nil
 		}
-	}
-}
-
-type readStringResult struct {
-	value string
-	err   error
-}
-
-func readLineContext(ctx context.Context, reader *bufio.Reader) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	result := make(chan readStringResult, 1)
-	go func() {
-		value, err := reader.ReadString('\n')
-		result <- readStringResult{value: value, err: err}
-	}()
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case outcome := <-result:
-		return outcome.value, outcome.err
 	}
 }
 
@@ -927,7 +859,7 @@ func plainPermissionContextResult(ctx context.Context) engine.PermissionInteract
 
 // plainREPLHandleAction processes a command action result in the plain REPL.
 // Returns "quit" to exit, "prompt" to feed result.Output as a prompt, or "" to continue.
-func plainREPLHandleAction(result *commands.CommandResult) string {
+func plainREPLHandleAction(result *commands.CommandResult, writer io.Writer) string {
 	switch result.Action {
 	case commands.ActionQuit:
 		return "quit"
@@ -935,7 +867,7 @@ func plainREPLHandleAction(result *commands.CommandResult) string {
 		return "prompt"
 	case commands.ActionToggleVim, commands.ActionChangeTheme,
 		commands.ActionAgentCreate, commands.ActionAgentEdit:
-		fmt.Println("This command requires the TUI. Run without --plain.")
+		fmt.Fprintln(writer, "This command requires the TUI. Run without --plain.")
 	}
 	return ""
 }

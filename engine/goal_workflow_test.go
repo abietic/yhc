@@ -205,7 +205,7 @@ func TestP244PlanAndDisabledScopesExposeNoGoalAuthority(t *testing.T) {
 			name:       "disabled",
 			permission: permission.ModeDefault,
 			enabled:    false,
-			wantReason: "saved root TUI session",
+			wantReason: "saved root TUI or Plain session",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -467,9 +467,66 @@ func TestP244RecoveredGoalItemSignalsDedicatedOnly(t *testing.T) {
 	}
 }
 
+func TestP245aPlainUsesDedicatedGoalCapabilityWithoutGenericWidening(t *testing.T) {
+	now := time.Date(2026, 7, 29, 7, 45, 0, 0, time.UTC)
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
+	eng := newP241GoalEngine(t, QueryEngineConfig{
+		Clock:             func() time.Time { return now },
+		CommandEntrypoint: commands.EntrypointPlain,
+		GoalCapability:    &GoalCapabilityConfig{Enabled: true},
+		ToolRegistry:      registry,
+	})
+	if available, reason := eng.GoalCommandAvailability(); !available {
+		t.Fatalf("Plain Goal command unavailable: %s", reason)
+	}
+	result := submitP244Command(t, eng, "/goal finish the Plain Goal consumer")
+	if result.Status != CommandResultSucceeded {
+		t.Fatalf("Plain Goal command = %#v", result)
+	}
+	result = submitP244Command(t, eng, "/goal budget 10000")
+	if result.Status != CommandResultSucceeded {
+		t.Fatalf("Plain Goal budget = %#v", result)
+	}
+	result = submitP244Command(t, eng, "/goal resume")
+	if result.Status != CommandResultSucceeded ||
+		result.FollowUpPrompt != goalInitialPrompt {
+		t.Fatalf("Plain Goal resume = %#v", result)
+	}
+
+	genericReady := eng.SubscribeRuntimeItems()
+	goalReady := eng.SubscribeGoalContinuations()
+	finishP243EligibleTurn(t, eng, "p24-5a-plain-predecessor", &now)
+	select {
+	case <-genericReady:
+		t.Fatal("Plain Goal continuation signalled the generic runtime channel")
+	default:
+	}
+	select {
+	case <-goalReady:
+	default:
+		t.Fatal("Plain Goal continuation did not signal its dedicated channel")
+	}
+	if item, ok, err := eng.ClaimNextRuntimeItem(); err != nil || ok {
+		t.Fatalf("generic Plain claim = %#v, %v, %v", item, ok, err)
+	}
+	item, ok, err := eng.ClaimNextGoalContinuation()
+	if err != nil || !ok || item.Kind != RuntimeItemGoalContinuation {
+		t.Fatalf("dedicated Plain claim = %#v, %v, %v", item, ok, err)
+	}
+	if duplicate, duplicateOK, duplicateErr := eng.ClaimNextGoalContinuation(); duplicateErr != nil ||
+		duplicateOK {
+		t.Fatalf(
+			"duplicate Plain Goal claim = %#v, %v, %v",
+			duplicate,
+			duplicateOK,
+			duplicateErr,
+		)
+	}
+}
+
 func TestP244UnsupportedEntrypointLeavesEnabledGoalDormant(t *testing.T) {
 	for _, entrypoint := range []commands.Entrypoint{
-		commands.EntrypointPlain,
 		commands.EntrypointHeadless,
 		commands.EntrypointACP,
 		commands.EntrypointAdministration,

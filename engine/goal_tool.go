@@ -31,7 +31,7 @@ type goalToolSnapshot struct {
 func (e *QueryEngine) executeGoalTool(name, input string) (string, error) {
 	if !e.goalModelToolsVisible() {
 		return "", fmt.Errorf(
-			"%s is unavailable outside an enabled saved root TUI Goal runtime",
+			"%s is unavailable outside an enabled saved root TUI or Plain Goal runtime",
 			strings.TrimSpace(name),
 		)
 	}

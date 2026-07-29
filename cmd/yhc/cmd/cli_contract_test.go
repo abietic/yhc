@@ -372,9 +372,9 @@ func TestBlockingCLIEntrypointsObserveCancellation(t *testing.T) {
 			_ = writer.Close()
 		})
 		result := make(chan error, 1)
+		input := newPlainInputBroker(bufio.NewReader(reader))
 		go func() {
-			_, err := readLineContext(ctx, bufio.NewReader(reader))
-			result <- err
+			result <- input.next(ctx).err
 		}()
 		cancel()
 		select {

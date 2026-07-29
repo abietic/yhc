@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/spf13/pflag"
 
@@ -34,7 +36,10 @@ func TestPlainPermissionPromptUsesTruthfulGrantScopes(t *testing.T) {
 	}
 	for _, test := range tests {
 		var output bytes.Buffer
-		prompt := makePlainPermissionPrompt(bufio.NewReader(strings.NewReader(test.input)), &output)
+		prompt := makePlainPermissionPrompt(
+			newPlainInputBroker(bufio.NewReader(strings.NewReader(test.input))),
+			&output,
+		)
 		result := prompt(context.Background(), engine.PermissionPromptRequest{
 			ToolName: "Bash",
 			Input:    map[string]any{"command": "make test"},
@@ -77,7 +82,7 @@ func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 			}
 			var output bytes.Buffer
 			prompt := makePlainPermissionPrompt(
-				bufio.NewReader(strings.NewReader(test.input)),
+				newPlainInputBroker(bufio.NewReader(strings.NewReader(test.input))),
 				&output,
 			)
 			result := prompt(context.Background(), engine.PermissionPromptRequest{
@@ -151,7 +156,7 @@ func TestPlainPlanBypassBackAndWrongTokenLoop(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var output bytes.Buffer
-			got := readPlainPlanApproval(context.Background(), bufio.NewReader(strings.NewReader(test.input)), &output, &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1, PlanFileIdentity: planPath, ReturnMode: test.mode})
+			got := readPlainPlanApproval(context.Background(), newPlainInputBroker(bufio.NewReader(strings.NewReader(test.input))), &output, &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1, PlanFileIdentity: planPath, ReturnMode: test.mode})
 			if got.Decision != engine.PermissionAllowOnce || got.PlanApproval == nil || got.PlanApproval.TargetMode != test.want || got.PlanApproval.Confirmed != test.confirmed {
 				t.Fatalf("result = %#v", got)
 			}
@@ -167,7 +172,7 @@ func TestPlainPlanEOFEmitsTypedCancel(t *testing.T) {
 	if err := os.WriteFile(planPath, []byte("# Plan"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := readPlainPlanApproval(context.Background(), bufio.NewReader(strings.NewReader("")), io.Discard, &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1, PlanFileIdentity: planPath})
+	got := readPlainPlanApproval(context.Background(), newPlainInputBroker(bufio.NewReader(strings.NewReader(""))), io.Discard, &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1, PlanFileIdentity: planPath})
 	if got.Decision != engine.PermissionDeny || got.PlanApproval == nil || got.PlanApproval.Outcome != engine.PlanApprovalCancel {
 		t.Fatalf("EOF result = %#v", got)
 	}
@@ -178,7 +183,7 @@ func TestDrivePlainQueryEventsResolvesProjectGraphPlanApproval(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	prompt := makePlainPermissionPrompt(
-		bufio.NewReader(strings.NewReader("p\n")),
+		newPlainInputBroker(bufio.NewReader(strings.NewReader("p\n"))),
 		&stdout,
 	)
 	events, _ := eng.SubmitMessage(context.Background(), "review Plan")
@@ -256,6 +261,320 @@ func TestDrivePlainQueryEventsProjectsPermissionReviewStatus(t *testing.T) {
 	}
 }
 
+func TestP245aDrivePlainQueryEventsHasStableGoalAttribution(t *testing.T) {
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:     "plain-goal-output",
+		ThreadID:      "plain-goal-output-thread",
+		TranscriptDir: t.TempDir(),
+		CWD:           t.TempDir(),
+	})
+	t.Cleanup(eng.Close)
+	events := make(chan engine.QueryEvent, 3)
+	events <- engine.QueryEvent{
+		Type: engine.EventGoalLifecycle,
+		GoalLifecycle: &engine.GoalLifecycleEvent{
+			Phase: engine.GoalLifecycleTurnStarted,
+			Goal: engine.GoalSnapshot{
+				Status:              "active",
+				Revision:            7,
+				TokensUsed:          321,
+				ContinuationOrdinal: 4,
+			},
+		},
+	}
+	events <- engine.QueryEvent{
+		Type:             engine.EventAssistant,
+		AssistantMessage: &schema.Message{Content: "continuation answer"},
+	}
+	events <- engine.QueryEvent{
+		Type: engine.EventTerminal,
+		TerminalInfo: &engine.Terminal{
+			Reason: engine.TerminalCompleted,
+		},
+	}
+	close(events)
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	if err := drivePlainQueryEvents(
+		context.Background(),
+		eng,
+		nil,
+		&stdout,
+		&stderr,
+		events,
+	); err != nil {
+		t.Fatal(err)
+	}
+	const wantStdout = "\n[Goal turn_started] status=active revision=7 tokens=321 continuation=4\ncontinuation answer"
+	if stdout.String() != wantStdout {
+		t.Fatalf("Plain Goal stdout = %q, want %q", stdout.String(), wantStdout)
+	}
+	if stderr.String() != "\n[session ended: completed]\n" {
+		t.Fatalf("Plain Goal stderr = %q", stderr.String())
+	}
+}
+
+func TestP245aPlainCompletedInputSupersedesGoalWakeBeforeClaim(t *testing.T) {
+	budget := uint64(10_000)
+	model := &headlessRecoveryModel{responses: []*schema.Message{{
+		Role:    schema.Assistant,
+		Content: "first Goal step",
+		ResponseMeta: &schema.ResponseMeta{
+			Usage: &schema.TokenUsage{
+				PromptTokens:     5,
+				CompletionTokens: 3,
+				TotalTokens:      8,
+			},
+		},
+	}}}
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
+	root := t.TempDir()
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:         "plain-goal-precedence",
+		ThreadID:          "plain-goal-precedence-thread",
+		CWD:               root,
+		TranscriptDir:     filepath.Join(root, "transcripts"),
+		CommandEntrypoint: commands.EntrypointPlain,
+		GoalCapability: &engine.GoalCapabilityConfig{
+			Enabled:            true,
+			DefaultTokenBudget: &budget,
+		},
+		ChatModel:     model,
+		ToolRegistry:  registry,
+		ToolSelection: &tools.ToolSelection{},
+		MaxTurns:      2,
+	})
+	t.Cleanup(eng.Close)
+	input := newPlainInputBroker(bufio.NewReader(strings.NewReader(
+		"/goal finish the Plain consumer\n/exit\n",
+	)))
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	prompt := makePlainPermissionPrompt(input, &stdout)
+	if err := drivePlainREPL(
+		context.Background(),
+		eng,
+		eng.GetCommandRegistry(),
+		input,
+		prompt,
+		&stdout,
+		&stderr,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if model.calls() != 1 {
+		t.Fatalf("model calls = %d, want one user-admitted Goal turn", model.calls())
+	}
+	if strings.Contains(stdout.String(), "[Goal continuation]") {
+		t.Fatalf("completed /exit lost precedence over Goal wake: %q", stdout.String())
+	}
+	goal, ok := eng.GoalSnapshot()
+	if !ok ||
+		goal.Status != "paused" ||
+		goal.StatusReasonCode != "user-cancelled" {
+		t.Fatalf("Goal after Plain exit = %#v, available=%v", goal, ok)
+	}
+	for _, item := range eng.RuntimeItems() {
+		if item.Kind == engine.RuntimeItemGoalContinuation {
+			t.Fatalf("Plain exit retained an unadmitted Goal item: %#v", item)
+		}
+	}
+}
+
+func TestP245aPlainEventuallyConsumesEligibleGoalWake(t *testing.T) {
+	budget := uint64(10_000)
+	modelCalls := make(chan int, 4)
+	model := &signalingPlainGoalModel{
+		headlessRecoveryModel: &headlessRecoveryModel{
+			responses: []*schema.Message{
+				{
+					Role:    schema.Assistant,
+					Content: "first Goal step",
+					ResponseMeta: &schema.ResponseMeta{
+						Usage: &schema.TokenUsage{TotalTokens: 8},
+					},
+				},
+				{
+					Role: schema.Assistant,
+					ToolCalls: []schema.ToolCall{{
+						ID:   "plain-goal-complete",
+						Type: "function",
+						Function: schema.FunctionCall{
+							Name:      tools.UpdateGoalToolName,
+							Arguments: `{"status":"complete"}`,
+						},
+					}},
+					ResponseMeta: &schema.ResponseMeta{
+						FinishReason: "tool_calls",
+						Usage:        &schema.TokenUsage{TotalTokens: 4},
+					},
+				},
+				{
+					Role:    schema.Assistant,
+					Content: "Goal complete",
+					ResponseMeta: &schema.ResponseMeta{
+						Usage: &schema.TokenUsage{TotalTokens: 3},
+					},
+				},
+			},
+		},
+		calls: modelCalls,
+	}
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
+	root := t.TempDir()
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:         "plain-goal-eventual",
+		ThreadID:          "plain-goal-eventual-thread",
+		CWD:               root,
+		TranscriptDir:     filepath.Join(root, "transcripts"),
+		CommandEntrypoint: commands.EntrypointPlain,
+		GoalCapability: &engine.GoalCapabilityConfig{
+			Enabled:            true,
+			DefaultTokenBudget: &budget,
+		},
+		ChatModel:    model,
+		ToolRegistry: registry,
+		MaxTurns:     4,
+	})
+	t.Cleanup(eng.Close)
+	reader, writer := io.Pipe()
+	t.Cleanup(func() {
+		_ = reader.Close()
+		_ = writer.Close()
+	})
+	input := newPlainInputBroker(bufio.NewReader(reader))
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	prompt := makePlainPermissionPrompt(input, &stdout)
+	result := make(chan error, 1)
+	go func() {
+		result <- drivePlainREPL(
+			context.Background(),
+			eng,
+			eng.GetCommandRegistry(),
+			input,
+			prompt,
+			&stdout,
+			&stderr,
+		)
+	}()
+	if _, err := io.WriteString(
+		writer,
+		"/goal finish the automatic Plain continuation\n",
+	); err != nil {
+		t.Fatal(err)
+	}
+	for want := 1; want <= 3; want++ {
+		select {
+		case got := <-modelCalls:
+			if got != want {
+				t.Fatalf("model call signal = %d, want %d", got, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("model call %d was not reached", want)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Plain Goal driver did not terminate after EOF")
+	}
+	if count := strings.Count(stdout.String(), "[Goal continuation]"); count != 1 {
+		t.Fatalf("Goal continuation attribution count = %d, output=%q", count, stdout.String())
+	}
+	goal, ok := eng.GoalSnapshot()
+	if !ok || goal.Status != "complete" {
+		t.Fatalf("completed Plain Goal = %#v, available=%v", goal, ok)
+	}
+	if items := eng.RuntimeItems(); len(items) != 0 {
+		t.Fatalf("completed Plain Goal retained runtime items: %#v", items)
+	}
+}
+
+func TestP245aPlainContextCancellationUsesStopOwner(t *testing.T) {
+	root := t.TempDir()
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:         "plain-goal-context-cancel",
+		ThreadID:          "plain-goal-context-cancel-thread",
+		CWD:               root,
+		TranscriptDir:     filepath.Join(root, "transcripts"),
+		CommandEntrypoint: commands.EntrypointPlain,
+		GoalCapability:    &engine.GoalCapabilityConfig{Enabled: true},
+	})
+	t.Cleanup(eng.Close)
+	for _, command := range []string{
+		"/goal finish cancellation closeout",
+		"/goal budget 10000",
+		"/goal resume",
+	} {
+		outcome, err := runPlainEngineCommand(context.Background(), eng, command)
+		if err != nil || outcome.Status != engine.CommandResultSucceeded {
+			t.Fatalf("prepare Plain Goal with %q: outcome=%#v err=%v", command, outcome, err)
+		}
+	}
+	reader, writer := io.Pipe()
+	t.Cleanup(func() {
+		_ = reader.Close()
+		_ = writer.Close()
+	})
+	input := newPlainInputBroker(bufio.NewReader(reader))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := drivePlainREPL(
+		ctx,
+		eng,
+		eng.GetCommandRegistry(),
+		input,
+		nil,
+		io.Discard,
+		io.Discard,
+	)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Plain cancellation error = %v", err)
+	}
+	goal, available := eng.GoalSnapshot()
+	if !available ||
+		goal.Status != "paused" ||
+		goal.StatusReasonCode != "user-cancelled" {
+		t.Fatalf("Plain cancellation did not pause Goal: %#v", goal)
+	}
+}
+
+type signalingPlainGoalModel struct {
+	*headlessRecoveryModel
+	calls chan<- int
+}
+
+func (m *signalingPlainGoalModel) Generate(
+	ctx context.Context,
+	messages []*schema.Message,
+	options ...model.Option,
+) (*schema.Message, error) {
+	response, err := m.headlessRecoveryModel.Generate(ctx, messages, options...)
+	m.calls <- m.headlessRecoveryModel.calls()
+	return response, err
+}
+
+func (m *signalingPlainGoalModel) Stream(
+	ctx context.Context,
+	messages []*schema.Message,
+	options ...model.Option,
+) (*schema.StreamReader[*schema.Message], error) {
+	response, err := m.headlessRecoveryModel.Stream(ctx, messages, options...)
+	m.calls <- m.headlessRecoveryModel.calls()
+	return response, err
+}
+
 func TestDrivePlainPendingProjectGraphPlanCancellation(t *testing.T) {
 	eng, executions := newPlainPlanTestEngine(t, "plain-plan-pending")
 	events, _ := eng.SubmitMessage(context.Background(), "review Plan")
@@ -269,7 +588,7 @@ func TestDrivePlainPendingProjectGraphPlanCancellation(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	prompt := makePlainPermissionPrompt(
-		bufio.NewReader(strings.NewReader("n\n")),
+		newPlainInputBroker(bufio.NewReader(strings.NewReader("n\n"))),
 		&stdout,
 	)
 	if err := drivePlainPendingProjectGraphPermission(
@@ -363,7 +682,10 @@ func TestPlainPlanApprovalContextCancellationEmitsTypedCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer := newSignalingWriter()
-	prompt := makePlainPermissionPrompt(bufio.NewReader(reader), writer)
+	prompt := makePlainPermissionPrompt(
+		newPlainInputBroker(bufio.NewReader(reader)),
+		writer,
+	)
 	ctx, cancel := context.WithCancel(context.Background())
 	resultCh := make(chan engine.PermissionInteractionResult, 1)
 	go func() {
@@ -400,7 +722,10 @@ func TestPlainPermissionPromptCancelsQueuedFollowerWithoutSecondPrompt(t *testin
 		_ = input.Close()
 	})
 	writer := newSignalingWriter()
-	prompt := makePlainPermissionPrompt(bufio.NewReader(reader), writer)
+	prompt := makePlainPermissionPrompt(
+		newPlainInputBroker(bufio.NewReader(reader)),
+		writer,
+	)
 	sourceResult := make(chan engine.PermissionInteractionResult, 1)
 	go func() {
 		sourceResult <- prompt(context.Background(), engine.PermissionPromptRequest{
@@ -522,7 +847,7 @@ func TestPlainREPLHandleAction(t *testing.T) {
 				Output: "test output",
 				Data:   tt.data,
 			}
-			got := plainREPLHandleAction(result)
+			got := plainREPLHandleAction(result, io.Discard)
 			if got != tt.wantReturn {
 				t.Errorf("plainREPLHandleAction(%s) = %q, want %q", tt.action, got, tt.wantReturn)
 			}

@@ -194,7 +194,7 @@ func TestQueryEngineLoadsBundledWorkflowsIntoProductionSurface(t *testing.T) {
 	registry := eng.GetCommandRegistry()
 	wantCounts := map[commands.Entrypoint]int{
 		commands.EntrypointTUI:            42,
-		commands.EntrypointPlain:          31,
+		commands.EntrypointPlain:          32,
 		commands.EntrypointHeadless:       18,
 		commands.EntrypointACP:            14,
 		commands.EntrypointAdministration: 0,
