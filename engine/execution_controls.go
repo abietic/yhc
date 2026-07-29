@@ -221,6 +221,9 @@ func (e *QueryEngine) changeModel(
 		return ModelControlState{}, err
 	}
 	e.mu.Lock()
+	if e.config.Model != state.Requested {
+		e.promptRouteGeneration++
+	}
 	e.config.Model = state.Requested
 	e.deprecationWarning = modelcaps.CheckDeprecation(state.Model)
 	if !state.SupportsReasoningEffort {

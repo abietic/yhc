@@ -276,6 +276,9 @@ func (e *QueryEngine) applyPlanTransition(
 	next.Revision++
 	e.planState = next
 	e.config.PermissionMode = request.Mode
+	if fromPhase != targetPhase {
+		e.promptRouteGeneration++
+	}
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.PermissionMode = request.Mode
 	}

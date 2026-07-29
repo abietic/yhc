@@ -224,6 +224,7 @@ func (e *QueryEngine) SubmitRuntimeItem(
 			runtimeItemMetadata(item),
 			nil,
 			&item,
+			nil,
 		)
 	}
 	prompt := strings.TrimSpace(runtimeItemPrompt(item))

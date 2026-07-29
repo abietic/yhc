@@ -129,6 +129,9 @@ type QueryEngine struct {
 	permissionReviewSeen         map[string]struct{}
 	permissionReviewSeenOrder    []string
 	permissionReviewUserIntent   []string
+	promptRouteGeneration        uint64
+	promptRouteClosed            bool
+	activePromptMedia            map[*turnMediaStore]struct{}
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
@@ -155,6 +158,7 @@ type QueryEngineConfig struct {
 	Model                       string
 	FallbackModel               string
 	ModelResolver               ModelResolver
+	PromptCapabilityResolver    PromptCapabilityResolver
 	MaxTurns                    int
 	MaxBudgetUSD                float64
 	TaskBudget                  *TaskBudget
@@ -395,6 +399,8 @@ func newQueryEngineWithOptions(
 		asyncHookDone:             make(chan struct{}),
 		permissionReviewPending:   make(map[string]pendingPermissionReview),
 		permissionReviewSeen:      make(map[string]struct{}),
+		promptRouteGeneration:     1,
+		activePromptMedia:         make(map[*turnMediaStore]struct{}),
 		administrationOnly:        construction.administration,
 		restoreStaging:            newRestoreStagingLifecycle(construction.restoreStaging),
 		supportedInvocationPolicy: supportedInvocationPolicy,
@@ -528,6 +534,7 @@ func newQueryEngineWithOptions(
 		subExec.RootSessionID = config.RootSessionID
 		subExec.ParentModelName = config.Model
 		subExec.ModelResolver = config.ModelResolver
+		subExec.PromptCapabilityResolver = config.PromptCapabilityResolver
 		subExec.RuntimeState = eng.runtimeState
 		subExec.ToolSelection = config.ToolSelection
 		subExec.SimpleTools = config.SimpleTools
@@ -620,6 +627,26 @@ func (e *QueryEngine) SubmitMessage(
 	return e.submitMessage(ctx, prompt, nil, nil)
 }
 
+// SubmitPromptInput admits a literal, ordered version-1 prompt. Unlike string
+// entrypoints, it never interprets slash commands or @model overrides.
+func (e *QueryEngine) SubmitPromptInput(
+	ctx context.Context,
+	input UntrustedPromptInput,
+) (<-chan QueryEvent, Terminal) {
+	admitted, err := e.admitPromptInput(ctx, input, "")
+	if err != nil {
+		return closedPromptInputError(err)
+	}
+	return e.submitMessageWithRuntimeItem(
+		ctx,
+		admitted.textForHook(),
+		nil,
+		nil,
+		nil,
+		admitted,
+	)
+}
+
 // PendingAgentMemorySnapshots returns custom-agent seed updates awaiting an
 // explicit keep or replace decision.
 func (e *QueryEngine) PendingAgentMemorySnapshots() map[string]AgentSnapshotUpdate {
@@ -663,8 +690,47 @@ func (e *QueryEngine) SubmitMessageWithImages(
 		close(events)
 		return events, terminal
 	}
-	e.recordPermissionReviewUserIntent(prompt)
-	return e.submitMessage(ctx, prompt, nil, images)
+	if len(images) == 0 ||
+		commands.IsCommand(strings.TrimSpace(prompt)) {
+		e.recordPermissionReviewUserIntent(prompt)
+		return e.submitMessage(ctx, prompt, nil, images)
+	}
+	processed := e.processUserInput(prompt)
+	parts := make([]UntrustedPromptPart, 0, len(images)+1)
+	if processed.Prompt != "" {
+		parts = append(parts, NewPromptTextPart(processed.Prompt))
+	}
+	for _, image := range images {
+		parts = append(parts, NewPromptImagePart(
+			image.Base64Data,
+			image.MIMEType,
+			PromptImageDetailAuto,
+		))
+	}
+	admitted, err := e.admitPromptInput(
+		ctx,
+		NewUntrustedPromptInput(parts...),
+		processed.ModelOverride,
+	)
+	if err != nil {
+		return closedPromptInputError(err)
+	}
+	return e.submitMessageWithRuntimeItem(
+		ctx,
+		admitted.textForHook(),
+		nil,
+		nil,
+		nil,
+		admitted,
+	)
+}
+
+func closedPromptInputError(err error) (<-chan QueryEvent, Terminal) {
+	terminal := Terminal{Reason: TerminalPromptInputError, Err: err}
+	events := make(chan QueryEvent, 1)
+	events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
+	close(events)
+	return events, terminal
 }
 
 // SubmitMessageWithMetadata submits a user message with stable transport
@@ -685,7 +751,7 @@ func (e *QueryEngine) submitMessage(
 	extra map[string]any,
 	images []UserImage,
 ) (<-chan QueryEvent, Terminal) {
-	return e.submitMessageWithRuntimeItem(ctx, prompt, extra, images, nil)
+	return e.submitMessageWithRuntimeItem(ctx, prompt, extra, images, nil, nil)
 }
 
 func (e *QueryEngine) submitMessageWithRuntimeItem(
@@ -694,7 +760,14 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 	extra map[string]any,
 	images []UserImage,
 	runtimeItem *RuntimeItem,
+	admittedPrompt *AdmittedPromptInput,
 ) (<-chan QueryEvent, Terminal) {
+	ownsAdmittedPrompt := admittedPrompt != nil
+	defer func() {
+		if ownsAdmittedPrompt {
+			e.releaseAdmittedPrompt(admittedPrompt)
+		}
+	}()
 	events := make(chan QueryEvent, 256)
 	if err := e.ensureRestoreStagingCommitted(); err != nil {
 		terminal := Terminal{
@@ -723,7 +796,8 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		initialRuntimeItemID = strings.TrimSpace(runtimeItem.ID)
 	}
 
-	isCommand := !isGraphResume &&
+	isCommand := admittedPrompt == nil &&
+		!isGraphResume &&
 		initialRuntimeItemID == "" &&
 		commands.IsCommand(strings.TrimSpace(prompt))
 	var turnKernel queryKernel
@@ -821,13 +895,16 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		return events, Terminal{Reason: TerminalCompleted}
 	}
 
-	if !isGraphResume && !isGoalContinuation {
+	if admittedPrompt == nil && !isGraphResume && !isGoalContinuation {
 		// Process input through the pipeline (slash commands, overrides, budget).
 		processed := e.processUserInput(prompt)
 
 		// Apply model override if present.
 		if processed.ModelOverride != "" {
 			e.mu.Lock()
+			if e.config.Model != processed.ModelOverride {
+				e.promptRouteGeneration++
+			}
 			e.config.Model = processed.ModelOverride
 			e.mu.Unlock()
 		}
@@ -853,6 +930,27 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			}
 		}()
 		return events, terminal
+	}
+	if admittedPrompt != nil {
+		if err := e.activateAdmittedPrompt(
+			admittedPrompt,
+			planTurn,
+		); err != nil {
+			terminal := Terminal{
+				Reason: TerminalPromptInputError,
+				Err:    err,
+			}
+			go func() {
+				defer close(events)
+				defer emitter.Close()
+				defer e.endPlanTurn(turnID)
+				emitter.Emit(QueryEvent{
+					Type:         EventTerminal,
+					TerminalInfo: &terminal,
+				})
+			}()
+			return events, terminal
+		}
 	}
 	if isGraphResume && turnKernel.kind() != queryKernelProjectGraph {
 		e.releaseRuntimeItem(initialRuntimeItemID)
@@ -904,7 +1002,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			return events, terminal
 		}
 	}
-	if !isGraphResume {
+	if !isGraphResume && admittedPrompt == nil {
 		if err := ctx.Err(); err != nil {
 			e.releaseRuntimeItem(initialRuntimeItemID)
 			terminal := Terminal{
@@ -984,25 +1082,37 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 	}
 	e.mu.Unlock()
 
+	if admittedPrompt != nil {
+		ownsAdmittedPrompt = false
+	}
 	go func() {
 		defer close(events)
 		defer emitter.Close()
 		defer e.endPlanTurn(turnID)
+		if admittedPrompt != nil {
+			defer e.releaseAdmittedPrompt(admittedPrompt)
+		}
 		defer e.finishRuntimeInputTurn(
 			turnAbortController,
 			inputCoordinator,
 			runtimeInputScope,
 		)
+		bufferedHookStatuses := make([]QueryEvent, 0)
 		queryCtx := hooks.WithHookTurnID(ctx, turnID)
 		queryCtx = hooks.WithHookStatusEmitter(queryCtx, func(hookCommand, statusMessage, phase string) {
-			emitter.Emit(QueryEvent{
+			event := QueryEvent{
 				Type: EventHookStatus,
 				HookStatus: &HookStatusEvent{
 					HookName:      hookCommand,
 					StatusMessage: statusMessage,
 					Phase:         phase,
 				},
-			})
+			}
+			if admittedPrompt != nil {
+				bufferedHookStatuses = append(bufferedHookStatuses, event)
+				return
+			}
+			emitter.Emit(event)
 		})
 		e.sessionState.TransitionToRunning()
 		e.activityTracker.Start(session.ActivityAPICall)
@@ -1026,45 +1136,28 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			promptHookResult = e.config.HookExecutor.ExecuteUserPromptSubmit(queryCtx, prompt)
 		}
 		if hookResult := promptHookResult; hookResult != nil {
-			if hookResult.Reject {
-				reason := strings.TrimSpace(hookResult.RejectReason)
-				if reason == "" {
-					reason = "rejected by user-prompt-submit hook"
-				}
-				rejectionExtra := cloneMessageExtra(extra)
-				if rejectionExtra == nil {
-					rejectionExtra = make(map[string]any)
-				}
-				rejectionExtra["is_meta"] = true
-				rejectionExtra["attachment_kind"] = "user_prompt_hook_rejection"
-				rejection := &schema.Message{
-					Role: schema.User, Content: reason, Extra: rejectionExtra,
-				}
-				emitter.Emit(QueryEvent{Type: EventAttachment, AttachmentMessage: rejection})
-				if err := e.recordTranscriptMessages([]*schema.Message{rejection}); err != nil {
-					e.releaseRuntimeItem(initialRuntimeItemID)
-					terminal := &Terminal{
-						Reason: TerminalPersistenceError,
-						Err:    fmt.Errorf("persist user prompt rejection: %w", err),
+			if !hookResult.Reject &&
+				strings.TrimSpace(hookResult.UpdatedPrompt) != "" {
+				if admittedPrompt == nil {
+					prompt = hookResult.UpdatedPrompt
+				} else {
+					rewritten, err := admittedPrompt.withHookRewrite(
+						hookResult.UpdatedPrompt,
+					)
+					if err != nil {
+						terminal := &Terminal{
+							Reason: TerminalPromptInputError,
+							Err:    err,
+						}
+						emitter.Emit(QueryEvent{
+							Type:         EventTerminal,
+							TerminalInfo: terminal,
+						})
+						return
 					}
-					emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: terminal})
-					return
+					admittedPrompt = rewritten
+					prompt = admittedPrompt.textForHook()
 				}
-				if initialRuntimeItemID != "" {
-					emitter.Emit(QueryEvent{
-						Type: EventCommandLifecycle,
-						CommandLifecycle: &CommandLifecycleEvent{
-							CommandUUID: initialRuntimeItemID,
-							Phase:       CommandLifecycleCompleted,
-						},
-					})
-				}
-				terminal := &Terminal{Reason: TerminalHookStopped}
-				emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: terminal})
-				return
-			}
-			if strings.TrimSpace(hookResult.UpdatedPrompt) != "" {
-				prompt = hookResult.UpdatedPrompt
 			}
 			promptHookAttachments = append(promptHookAttachments, hookResult.Attachments...)
 			if strings.TrimSpace(hookResult.AdditionalContext) != "" {
@@ -1075,9 +1168,139 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			}
 		}
 
+		if admittedPrompt != nil {
+			currentModel := ""
+			if admittedPrompt.binding != nil {
+				currentModel = admittedPrompt.binding.selectedModelSpec
+			}
+			if err := e.checkAdmittedPromptRoute(
+				admittedPrompt,
+				currentModel,
+			); err != nil {
+				terminal := &Terminal{
+					Reason: TerminalPromptInputError,
+					Err:    err,
+				}
+				emitter.Emit(QueryEvent{
+					Type:         EventTerminal,
+					TerminalInfo: terminal,
+				})
+				return
+			}
+			if err := ctx.Err(); err != nil {
+				terminal := &Terminal{
+					Reason: TerminalAbortedStreaming,
+					Err:    err,
+				}
+				emitter.Emit(QueryEvent{
+					Type:         EventTerminal,
+					TerminalInfo: terminal,
+				})
+				return
+			}
+			goalEvent, goalIdentity, goalErr := e.goalService.beginTurn(
+				turnID,
+				true,
+				nil,
+				emitter.clock().UTC(),
+			)
+			if goalErr != nil {
+				terminal := &Terminal{
+					Reason: TerminalPersistenceError,
+					Err:    goalErr,
+				}
+				emitter.Emit(QueryEvent{
+					Type:         EventTerminal,
+					TerminalInfo: terminal,
+				})
+				return
+			}
+			if goalIdentity != nil {
+				emitter.BindGoal(goalIdentity)
+				if !emitter.Emit(goalEvent) {
+					terminal := &Terminal{
+						Reason: TerminalPersistenceError,
+						Err:    fmt.Errorf("goal turn projection was rejected"),
+					}
+					emitter.Emit(QueryEvent{
+						Type:         EventTerminal,
+						TerminalInfo: terminal,
+					})
+					return
+				}
+			}
+			for _, event := range bufferedHookStatuses {
+				emitter.Emit(event)
+			}
+			e.recordPermissionReviewUserIntent(admittedPrompt.textForHook())
+		}
+
+		if promptHookResult != nil && promptHookResult.Reject {
+			reason := strings.TrimSpace(promptHookResult.RejectReason)
+			if reason == "" {
+				reason = "rejected by user-prompt-submit hook"
+			}
+			rejectionExtra := cloneMessageExtra(extra)
+			if rejectionExtra == nil {
+				rejectionExtra = make(map[string]any)
+			}
+			rejectionExtra["is_meta"] = true
+			rejectionExtra["attachment_kind"] = "user_prompt_hook_rejection"
+			rejection := &schema.Message{
+				Role: schema.User, Content: reason, Extra: rejectionExtra,
+			}
+			emitter.Emit(QueryEvent{
+				Type:              EventAttachment,
+				AttachmentMessage: rejection,
+			})
+			if err := e.recordTranscriptMessages([]*schema.Message{rejection}); err != nil {
+				e.releaseRuntimeItem(initialRuntimeItemID)
+				terminal := &Terminal{
+					Reason: TerminalPersistenceError,
+					Err:    fmt.Errorf("persist user prompt rejection: %w", err),
+				}
+				emitter.Emit(QueryEvent{
+					Type:         EventTerminal,
+					TerminalInfo: terminal,
+				})
+				return
+			}
+			if initialRuntimeItemID != "" {
+				emitter.Emit(QueryEvent{
+					Type: EventCommandLifecycle,
+					CommandLifecycle: &CommandLifecycleEvent{
+						CommandUUID: initialRuntimeItemID,
+						Phase:       CommandLifecycleCompleted,
+					},
+				})
+			}
+			terminal := &Terminal{Reason: TerminalHookStopped}
+			emitter.Emit(QueryEvent{
+				Type:         EventTerminal,
+				TerminalInfo: terminal,
+			})
+			return
+		}
+
 		var userMsg *schema.Message
 		if !isGraphResume {
-			userMsg = newUserMessage(prompt, extra, images)
+			if admittedPrompt == nil {
+				userMsg = newUserMessage(prompt, extra, images)
+			} else {
+				var err error
+				userMsg, err = admittedPrompt.message(extra)
+				if err != nil {
+					terminal := &Terminal{
+						Reason: TerminalPromptInputError,
+						Err:    err,
+					}
+					emitter.Emit(QueryEvent{
+						Type:         EventTerminal,
+						TerminalInfo: terminal,
+					})
+					return
+				}
+			}
 			baseMessages = append(baseMessages, userMsg)
 			baseMessages = append(baseMessages, promptHookAttachments...)
 		}
@@ -1288,6 +1511,14 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				Transcript:    e.transcript,
 				ProviderUsage: e.currentGoalProviderUsageAdmitter(),
 			},
+		}
+		if admittedPrompt != nil && admittedPrompt.binding != nil {
+			params.promptRouteGuard = func(currentModel string) error {
+				return e.checkAdmittedPromptRoute(
+					admittedPrompt,
+					currentModel,
+				)
+			}
 		}
 
 		compactBoundaryCheckpointPending := false
@@ -1794,6 +2025,18 @@ func (e *QueryEngine) Close() {
 
 func (e *QueryEngine) closeWithPersistence(persist bool) {
 	e.closeOnce.Do(func() {
+		e.mu.Lock()
+		e.promptRouteClosed = true
+		e.promptRouteGeneration++
+		activePromptMedia := make([]*turnMediaStore, 0, len(e.activePromptMedia))
+		for store := range e.activePromptMedia {
+			activePromptMedia = append(activePromptMedia, store)
+			delete(e.activePromptMedia, store)
+		}
+		e.mu.Unlock()
+		for _, store := range activePromptMedia {
+			store.destroy()
+		}
 		e.cancelPermissionReviews()
 		if e.permissionRegistry != nil {
 			e.permissionRegistry.release(e.permissionProjectIdentity, e.permissionEngineID)
@@ -1888,7 +2131,7 @@ func mapTerminalToStopReason(reason TerminalReason) hooks.StopReason {
 		return hooks.StopReasonInterrupt
 	case TerminalHookStopped, TerminalStopHookPrevented:
 		return hooks.StopReasonStopTool
-	case TerminalModelError, TerminalPersistenceError, TerminalPromptTooLong, TerminalImageError, TerminalBlockingLimit:
+	case TerminalModelError, TerminalPersistenceError, TerminalPromptTooLong, TerminalImageError, TerminalPromptInputError, TerminalBlockingLimit:
 		return hooks.StopReasonError
 	default:
 		return hooks.StopReasonEndTurn
@@ -3949,6 +4192,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.config.ParentThreadID = resumed.Metadata.ParentThreadID
 	e.config.ParentAgentID = resumed.Metadata.ParentAgentID
 	e.config.ParentToolUseID = resumed.Metadata.ParentToolUseID
+	// Session activation is a route-generation boundary even when the restored
+	// model spelling matches the previous session.
+	e.promptRouteGeneration++
 	e.config.Model = firstSessionValue(resumed.Metadata.Model, e.config.Model)
 	e.config.PermissionMode = restoredPermissionMode
 	e.config.CWD = restoreContext.cwd

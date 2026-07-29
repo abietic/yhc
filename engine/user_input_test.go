@@ -9,6 +9,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/provider"
 )
 
 func TestPromptInputRenderPreservesOrderAndResourceMetadata(t *testing.T) {
@@ -247,6 +248,16 @@ func TestSubmitMessageWithImagesReachesModelAndHistory(t *testing.T) {
 	chatModel := &captureInputModel{}
 	engine := NewQueryEngine(QueryEngineConfig{
 		ChatModel: chatModel, CWD: t.TempDir(), TranscriptDir: t.TempDir(), MaxTurns: 2,
+		Model: "gpt-4o",
+		ModelResolver: ModelResolverFunc(func(string) (provider.ResolvedConfig, error) {
+			return provider.ResolvedConfig{
+				Config: provider.Config{
+					Provider: provider.ProviderAgenticOpenAI,
+					Model:    "gpt-4o",
+				},
+			}, nil
+		}),
+		PromptCapabilityResolver: DefaultPromptCapabilityResolver(),
 	})
 	t.Cleanup(engine.Close)
 	images := []UserImage{{

@@ -500,6 +500,7 @@ func (e *QueryEngine) submitGoalContinuation(
 		extra,
 		nil,
 		&item,
+		nil,
 	)
 }
 

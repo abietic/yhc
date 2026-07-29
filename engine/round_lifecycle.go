@@ -217,6 +217,14 @@ func runCanonicalRoundPreparation(
 	var compactResult *compact.AutoCompactResult
 	var consecutiveFailures int
 	if !preCompactCancelled {
+		summaryModel := input.params.SummaryModel
+		if input.params.promptRouteGuard != nil {
+			// The current rich turn is admitted only for the selected main
+			// route. SummaryModel has no independently bound route or media
+			// capability in P30.1c, so keep auto-compaction deterministic
+			// instead of forwarding rich parts to an unadmitted model.
+			summaryModel = nil
+		}
 		var updatedTracking *compact.CompactTracking
 		currentTracking := *input.compactTracking
 		compactResult, consecutiveFailures, updatedTracking = compact.AutoCompact(
@@ -227,7 +235,7 @@ func runCanonicalRoundPreparation(
 			modelName,
 			&compact.AutoCompactParams{
 				Ctx:           ctx,
-				ChatModel:     input.params.SummaryModel,
+				ChatModel:     summaryModel,
 				ProviderUsage: input.deps.ProviderUsage,
 			},
 		)

@@ -154,6 +154,16 @@ func runCanonicalModelRound(
 		result.withheldError = nil
 		result.withheldReason = ""
 
+		if input.params.promptRouteGuard != nil {
+			if err := input.params.promptRouteGuard(currentModel); err != nil {
+				terminal := Terminal{
+					Reason: TerminalPromptInputError,
+					Err:    err,
+				}
+				result.terminal = &terminal
+				return result
+			}
+		}
 		callOpts.Model = currentModel
 		callOpts.EffortValue = effortValue
 		if currentModel != initialModel {
@@ -204,6 +214,16 @@ func runCanonicalModelRound(
 			currentModel,
 			input.params.FallbackModel,
 		); ok {
+			if input.params.promptRouteGuard != nil {
+				if err := input.params.promptRouteGuard(retryModel); err != nil {
+					terminal := Terminal{
+						Reason: TerminalPromptInputError,
+						Err:    err,
+					}
+					result.terminal = &terminal
+					return result
+				}
+			}
 			currentModel = retryModel
 			handleFallbackRetry(
 				input.yield,
@@ -262,6 +282,16 @@ func runCanonicalModelRound(
 			currentModel,
 			input.params.FallbackModel,
 		); ok {
+			if input.params.promptRouteGuard != nil {
+				if err := input.params.promptRouteGuard(retryModel); err != nil {
+					terminal := Terminal{
+						Reason: TerminalPromptInputError,
+						Err:    err,
+					}
+					result.terminal = &terminal
+					return result
+				}
+			}
 			currentModel = retryModel
 			handleFallbackRetry(
 				input.yield,

@@ -1,0 +1,1007 @@
+package engine
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode"
+
+	"github.com/cloudwego/eino/schema"
+	modelcaps "github.com/abietic/yhc/engine/model"
+	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/provider"
+)
+
+const UntrustedPromptInputVersion1 = 1
+
+const maxPromptInputParts = 32
+
+// UntrustedPromptInput is the versioned, ordered public prompt boundary.
+// Parts are immutable values created by the constructors in this package.
+type UntrustedPromptInput struct {
+	Version int
+	Parts   []UntrustedPromptPart
+}
+
+// NewUntrustedPromptInput creates a version-1 ordered prompt snapshot.
+func NewUntrustedPromptInput(parts ...UntrustedPromptPart) UntrustedPromptInput {
+	return UntrustedPromptInput{
+		Version: UntrustedPromptInputVersion1,
+		Parts:   append([]UntrustedPromptPart(nil), parts...),
+	}
+}
+
+// UntrustedPromptPart is a closed union of text and image parts.
+type UntrustedPromptPart interface {
+	promptInputPart()
+}
+
+type untrustedPromptTextPart struct {
+	text string
+}
+
+func (untrustedPromptTextPart) promptInputPart() {}
+
+type untrustedPromptImagePart struct {
+	base64Data string
+	mimeType   string
+	detail     PromptImageDetail
+}
+
+func (untrustedPromptImagePart) promptInputPart() {}
+
+// NewPromptTextPart creates one immutable text part.
+func NewPromptTextPart(text string) UntrustedPromptPart {
+	return untrustedPromptTextPart{text: text}
+}
+
+// PromptImageDetail is the provider-neutral image detail hint.
+type PromptImageDetail string
+
+const (
+	PromptImageDetailAuto PromptImageDetail = "auto"
+	PromptImageDetailLow  PromptImageDetail = "low"
+	PromptImageDetailHigh PromptImageDetail = "high"
+)
+
+// NewPromptImagePart creates one immutable inline image part. Base64 data must
+// not contain a data-URL prefix.
+func NewPromptImagePart(
+	base64Data string,
+	mimeType string,
+	detail PromptImageDetail,
+) UntrustedPromptPart {
+	return untrustedPromptImagePart{
+		base64Data: base64Data,
+		mimeType:   mimeType,
+		detail:     detail,
+	}
+}
+
+// AdmittedPromptInput is an engine-owned immutable prompt snapshot. Its fields
+// intentionally remain private so callers cannot mint or alter admitted media.
+type AdmittedPromptInput struct {
+	parts   []admittedPromptPart
+	store   *turnMediaStore
+	binding *promptRouteBinding
+}
+
+type admittedPromptPart struct {
+	kind      promptPartKind
+	text      string
+	mediaRef  MediaRef
+	mimeType  string
+	detail    PromptImageDetail
+	byteCount int
+}
+
+type promptPartKind string
+
+const (
+	promptPartText  promptPartKind = "text"
+	promptPartImage promptPartKind = "image"
+)
+
+// MediaRef is a turn-local, generation-bound opaque media capability.
+type MediaRef struct {
+	storeID    string
+	mediaID    string
+	generation uint64
+}
+
+// PromptInputAdmissionError identifies a rejected part without exposing prompt
+// text, media bytes, references, filenames, paths, or provider response bodies.
+type PromptInputAdmissionError struct {
+	PartIndex  int
+	PartKind   string
+	ReasonCode string
+	Provider   string
+	Model      string
+}
+
+func (e *PromptInputAdmissionError) Error() string {
+	if e == nil {
+		return "prompt input admission failed"
+	}
+	message := fmt.Sprintf(
+		"prompt input admission: part=%d kind=%s reason=%s",
+		e.PartIndex,
+		e.PartKind,
+		e.ReasonCode,
+	)
+	if providerName := boundedRouteIdentity(e.Provider); providerName != "" {
+		message += " provider=" + providerName
+	}
+	if modelName := boundedRouteIdentity(e.Model); modelName != "" {
+		message += " model=" + modelName
+	}
+	return message
+}
+
+// PromptCapabilityStatus is a three-state route capability decision.
+type PromptCapabilityStatus string
+
+const (
+	PromptCapabilitySupported   PromptCapabilityStatus = "supported"
+	PromptCapabilityUnsupported PromptCapabilityStatus = "unsupported"
+	PromptCapabilityUnknown     PromptCapabilityStatus = "unknown"
+)
+
+// PromptCapabilityDecision binds a capability result to its source identity.
+type PromptCapabilityDecision struct {
+	Status PromptCapabilityStatus
+	Source string
+}
+
+// PromptCapabilityResolver resolves image-input support for one exact provider
+// route. Production roots install DefaultPromptCapabilityResolver explicitly.
+type PromptCapabilityResolver interface {
+	ResolvePromptCapability(
+		provider.Provider,
+		string,
+	) PromptCapabilityDecision
+}
+
+// PromptCapabilityResolverFunc adapts deterministic fixtures and custom model
+// inventories to PromptCapabilityResolver.
+type PromptCapabilityResolverFunc func(
+	provider.Provider,
+	string,
+) PromptCapabilityDecision
+
+func (f PromptCapabilityResolverFunc) ResolvePromptCapability(
+	providerID provider.Provider,
+	modelID string,
+) PromptCapabilityDecision {
+	return f(providerID, modelID)
+}
+
+type defaultPromptCapabilityResolver struct{}
+
+// DefaultPromptCapabilityResolver returns the project-owned exact model
+// inventory used by standard CLI, TUI, and ACP composition roots.
+func DefaultPromptCapabilityResolver() PromptCapabilityResolver {
+	return defaultPromptCapabilityResolver{}
+}
+
+func (defaultPromptCapabilityResolver) ResolvePromptCapability(
+	providerID provider.Provider,
+	modelID string,
+) PromptCapabilityDecision {
+	const source = "default-model-registry-v1"
+	entry := modelcaps.DefaultRegistry().Lookup(modelID)
+	if entry == nil {
+		return PromptCapabilityDecision{
+			Status: PromptCapabilityUnknown,
+			Source: source,
+		}
+	}
+	entryProvider, err := normalizeRegistryProvider(entry.Provider)
+	if err != nil || entryProvider != providerID {
+		return PromptCapabilityDecision{
+			Status: PromptCapabilityUnknown,
+			Source: source,
+		}
+	}
+	status := PromptCapabilityUnsupported
+	if entry.SupportsMedia {
+		status = PromptCapabilitySupported
+	}
+	return PromptCapabilityDecision{Status: status, Source: source}
+}
+
+func normalizeRegistryProvider(raw string) (provider.Provider, error) {
+	if strings.EqualFold(strings.TrimSpace(raw), "ByteDance") {
+		return provider.ProviderAgenticArk, nil
+	}
+	return provider.NormalizeProvider(provider.Provider(raw))
+}
+
+// ProviderMediaPreparer is the sole lowering boundary from opaque MediaRef
+// values to provider-ready inline media. External packages cannot implement it.
+type ProviderMediaPreparer interface {
+	preparePromptMedia(MediaRef) (preparedPromptMedia, error)
+}
+
+type preparedPromptMedia struct {
+	base64Data string
+	mimeType   string
+	detail     PromptImageDetail
+}
+
+type storedPromptMedia struct {
+	data     []byte
+	mimeType string
+	detail   PromptImageDetail
+}
+
+type turnMediaStore struct {
+	mu         sync.Mutex
+	storeID    string
+	generation uint64
+	media      map[string]*storedPromptMedia
+	destroyed  bool
+}
+
+func newTurnMediaStore() (*turnMediaStore, error) {
+	storeID, err := newPromptMediaToken()
+	if err != nil {
+		return nil, err
+	}
+	return &turnMediaStore{
+		storeID:    storeID,
+		generation: 1,
+		media:      make(map[string]*storedPromptMedia),
+	}, nil
+}
+
+func (s *turnMediaStore) add(
+	data []byte,
+	mimeType string,
+	detail PromptImageDetail,
+) (MediaRef, error) {
+	mediaID, err := newPromptMediaToken()
+	if err != nil {
+		return MediaRef{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.media[mediaID] = &storedPromptMedia{
+		data:     append([]byte(nil), data...),
+		mimeType: mimeType,
+		detail:   detail,
+	}
+	return MediaRef{
+		storeID:    s.storeID,
+		mediaID:    mediaID,
+		generation: s.generation,
+	}, nil
+}
+
+func (s *turnMediaStore) preparePromptMedia(
+	ref MediaRef,
+) (preparedPromptMedia, error) {
+	if s == nil {
+		return preparedPromptMedia{}, fmt.Errorf("prompt media store unavailable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.destroyed ||
+		ref.storeID != s.storeID ||
+		ref.generation != s.generation {
+		return preparedPromptMedia{}, fmt.Errorf("prompt media reference expired")
+	}
+	media := s.media[ref.mediaID]
+	if media == nil {
+		return preparedPromptMedia{}, fmt.Errorf("prompt media reference unavailable")
+	}
+	return preparedPromptMedia{
+		base64Data: base64.StdEncoding.EncodeToString(media.data),
+		mimeType:   media.mimeType,
+		detail:     media.detail,
+	}, nil
+}
+
+func (s *turnMediaStore) matchesPromptMedia(
+	ref MediaRef,
+	mimeType string,
+	detail PromptImageDetail,
+	byteCount int,
+) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.destroyed ||
+		ref.storeID != s.storeID ||
+		ref.generation != s.generation {
+		return false
+	}
+	media := s.media[ref.mediaID]
+	return media != nil &&
+		media.mimeType == mimeType &&
+		media.detail == detail &&
+		len(media.data) == byteCount
+}
+
+func (s *turnMediaStore) destroy() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.destroyed {
+		return
+	}
+	for key, media := range s.media {
+		if media != nil {
+			clear(media.data)
+			media.data = nil
+		}
+		delete(s.media, key)
+	}
+	s.generation++
+	s.destroyed = true
+}
+
+type promptRouteBinding struct {
+	baseGeneration        uint64
+	expectedGeneration    uint64
+	baseModelSpec         string
+	requestedModelSpec    string
+	selectedModelSpec     string
+	applyModelOverride    bool
+	provider              provider.Provider
+	model                 string
+	capabilitySource      string
+	firstImagePart        int
+	admittedPartSignature string
+}
+
+func (e *QueryEngine) admitPromptInput(
+	ctx context.Context,
+	input UntrustedPromptInput,
+	modelOverride string,
+) (*AdmittedPromptInput, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, newPromptAdmissionError(-1, "input", "canceled", "", "")
+	}
+	if input.Version != UntrustedPromptInputVersion1 {
+		return nil, newPromptAdmissionError(
+			-1,
+			"input",
+			"unsupported_version",
+			"",
+			"",
+		)
+	}
+
+	parts := append([]UntrustedPromptPart(nil), input.Parts...)
+	if len(parts) > maxPromptInputParts {
+		return nil, newPromptAdmissionError(
+			maxPromptInputParts,
+			"input",
+			"too_many_parts",
+			"",
+			"",
+		)
+	}
+	admitted := &AdmittedPromptInput{
+		parts: make([]admittedPromptPart, 0, len(parts)),
+	}
+	images := make([]UserImage, 0)
+	imagePartIndexes := make([]int, 0)
+	imageDetails := make([]PromptImageDetail, 0)
+	for index, part := range parts {
+		switch typed := part.(type) {
+		case untrustedPromptTextPart:
+			admitted.parts = append(admitted.parts, admittedPromptPart{
+				kind: promptPartText,
+				text: typed.text,
+			})
+		case untrustedPromptImagePart:
+			detail := typed.detail
+			if detail == "" {
+				detail = PromptImageDetailAuto
+			}
+			if !validPromptImageDetail(detail) {
+				return nil, newPromptAdmissionError(
+					index,
+					string(promptPartImage),
+					"invalid_detail",
+					"",
+					"",
+				)
+			}
+			admitted.parts = append(admitted.parts, admittedPromptPart{
+				kind:     promptPartImage,
+				mimeType: typed.mimeType,
+				detail:   detail,
+			})
+			images = append(images, UserImage{
+				MIMEType:   typed.mimeType,
+				Base64Data: typed.base64Data,
+			})
+			imagePartIndexes = append(imagePartIndexes, index)
+			imageDetails = append(imageDetails, detail)
+		default:
+			return nil, newPromptAdmissionError(
+				index,
+				"unknown",
+				"invalid_part_union",
+				"",
+				"",
+			)
+		}
+	}
+	if len(images) == 0 {
+		return admitted, nil
+	}
+	if err := validateUserImages(images); err != nil {
+		var imageErr *UserImageValidationError
+		if !errors.As(err, &imageErr) ||
+			imageErr.ImageIndex < 0 ||
+			imageErr.ImageIndex >= len(imagePartIndexes) {
+			return nil, newPromptAdmissionError(
+				imagePartIndexes[0],
+				string(promptPartImage),
+				"invalid_image",
+				"",
+				"",
+			)
+		}
+		return nil, newPromptAdmissionError(
+			imagePartIndexes[imageErr.ImageIndex],
+			string(promptPartImage),
+			imageErr.ReasonCode,
+			"",
+			"",
+		)
+	}
+
+	e.planMu.Lock()
+	e.mu.Lock()
+	baseGeneration := e.promptRouteGeneration
+	baseModelSpec := e.config.Model
+	requestedModelSpec := strings.TrimSpace(modelOverride)
+	if requestedModelSpec == "" {
+		requestedModelSpec = baseModelSpec
+	}
+	modelResolver := e.config.ModelResolver
+	capabilityResolver := e.config.PromptCapabilityResolver
+	closed := e.promptRouteClosed
+	permissionMode := e.config.PermissionMode
+	routeMessages := append([]*schema.Message(nil), e.messages...)
+	e.mu.Unlock()
+	if permissionMode == "" {
+		permissionMode = permission.ModeDefault
+	}
+	if planPhaseRequiresContainment(e.planState.Phase) {
+		permissionMode = permission.ModePlan
+	}
+	selectedModelSpec := getRuntimeMainLoopModel(
+		&ToolUseOptions{
+			MainLoopModel:  requestedModelSpec,
+			PermissionMode: permissionMode,
+		},
+		routeMessages,
+	)
+	e.planMu.Unlock()
+	firstImagePart := imagePartIndexes[0]
+	if closed {
+		return nil, newPromptAdmissionError(
+			firstImagePart,
+			string(promptPartImage),
+			"engine_closed",
+			"",
+			"",
+		)
+	}
+	if strings.TrimSpace(selectedModelSpec) == "" || modelResolver == nil {
+		return nil, newPromptAdmissionError(
+			firstImagePart,
+			string(promptPartImage),
+			"route_unknown",
+			"",
+			selectedModelSpec,
+		)
+	}
+	resolved, err := modelResolver.ResolveModel(selectedModelSpec)
+	if err != nil ||
+		strings.TrimSpace(string(resolved.Provider)) == "" ||
+		strings.TrimSpace(resolved.Model) == "" {
+		return nil, newPromptAdmissionError(
+			firstImagePart,
+			string(promptPartImage),
+			"route_unknown",
+			string(resolved.Provider),
+			resolved.Model,
+		)
+	}
+	if capabilityResolver == nil {
+		return nil, newPromptAdmissionError(
+			firstImagePart,
+			string(promptPartImage),
+			"capability_unknown",
+			string(resolved.Provider),
+			resolved.Model,
+		)
+	}
+	decision := capabilityResolver.ResolvePromptCapability(
+		resolved.Provider,
+		resolved.Model,
+	)
+	source := boundedRouteIdentity(decision.Source)
+	if source == "" ||
+		decision.Status != PromptCapabilitySupported &&
+			decision.Status != PromptCapabilityUnsupported {
+		return nil, newPromptAdmissionError(
+			firstImagePart,
+			string(promptPartImage),
+			"capability_unknown",
+			string(resolved.Provider),
+			resolved.Model,
+		)
+	}
+	if decision.Status != PromptCapabilitySupported {
+		return nil, newPromptAdmissionError(
+			firstImagePart,
+			string(promptPartImage),
+			"capability_unsupported",
+			string(resolved.Provider),
+			resolved.Model,
+		)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, newPromptAdmissionError(
+			firstImagePart,
+			string(promptPartImage),
+			"canceled",
+			string(resolved.Provider),
+			resolved.Model,
+		)
+	}
+	store, err := newTurnMediaStore()
+	if err != nil {
+		return nil, newPromptAdmissionError(
+			firstImagePart,
+			string(promptPartImage),
+			"media_store_unavailable",
+			string(resolved.Provider),
+			resolved.Model,
+		)
+	}
+	imageIndex := 0
+	for partIndex := range admitted.parts {
+		if admitted.parts[partIndex].kind != promptPartImage {
+			continue
+		}
+		decoded, reason := decodeUserImageBase64(images[imageIndex].Base64Data)
+		if reason != "" {
+			store.destroy()
+			return nil, newPromptAdmissionError(
+				imagePartIndexes[imageIndex],
+				string(promptPartImage),
+				reason,
+				string(resolved.Provider),
+				resolved.Model,
+			)
+		}
+		mimeType, _ := normalizedUserImageMIME(images[imageIndex].MIMEType)
+		byteCount := len(decoded)
+		ref, addErr := store.add(
+			decoded,
+			mimeType,
+			imageDetails[imageIndex],
+		)
+		clear(decoded)
+		if addErr != nil {
+			store.destroy()
+			return nil, newPromptAdmissionError(
+				imagePartIndexes[imageIndex],
+				string(promptPartImage),
+				"media_store_unavailable",
+				string(resolved.Provider),
+				resolved.Model,
+			)
+		}
+		admitted.parts[partIndex].mediaRef = ref
+		admitted.parts[partIndex].mimeType = mimeType
+		admitted.parts[partIndex].detail = imageDetails[imageIndex]
+		admitted.parts[partIndex].byteCount = byteCount
+		imageIndex++
+	}
+	binding := &promptRouteBinding{
+		baseGeneration:        baseGeneration,
+		expectedGeneration:    baseGeneration,
+		baseModelSpec:         baseModelSpec,
+		requestedModelSpec:    requestedModelSpec,
+		selectedModelSpec:     selectedModelSpec,
+		applyModelOverride:    strings.TrimSpace(modelOverride) != "",
+		provider:              resolved.Provider,
+		model:                 resolved.Model,
+		capabilitySource:      source,
+		firstImagePart:        firstImagePart,
+		admittedPartSignature: promptPartSignature(admitted.parts),
+	}
+	admitted.store = store
+	admitted.binding = binding
+
+	e.mu.Lock()
+	if e.promptRouteClosed ||
+		e.promptRouteGeneration != baseGeneration ||
+		e.config.Model != baseModelSpec {
+		e.mu.Unlock()
+		store.destroy()
+		return nil, newPromptAdmissionError(
+			firstImagePart,
+			string(promptPartImage),
+			"route_stale",
+			string(resolved.Provider),
+			resolved.Model,
+		)
+	}
+	if e.activePromptMedia == nil {
+		e.activePromptMedia = make(map[*turnMediaStore]struct{})
+	}
+	e.activePromptMedia[store] = struct{}{}
+	e.mu.Unlock()
+	return admitted, nil
+}
+
+func (e *QueryEngine) activateAdmittedPrompt(
+	input *AdmittedPromptInput,
+	planTurn planTurnSnapshot,
+) error {
+	if input == nil || input.binding == nil {
+		return nil
+	}
+	binding := input.binding
+	e.mu.Lock()
+	if e.promptRouteClosed ||
+		e.promptRouteGeneration != binding.baseGeneration ||
+		e.config.Model != binding.baseModelSpec {
+		e.mu.Unlock()
+		return newPromptAdmissionError(
+			binding.firstImagePart,
+			string(promptPartImage),
+			"route_stale",
+			string(binding.provider),
+			binding.model,
+		)
+	}
+	selectedModelSpec := getRuntimeMainLoopModel(
+		&ToolUseOptions{
+			MainLoopModel:  binding.requestedModelSpec,
+			PermissionMode: planTurn.Mode,
+		},
+		e.messages,
+	)
+	if selectedModelSpec != binding.selectedModelSpec {
+		e.mu.Unlock()
+		return newPromptAdmissionError(
+			binding.firstImagePart,
+			string(promptPartImage),
+			"route_stale",
+			string(binding.provider),
+			binding.model,
+		)
+	}
+	if binding.applyModelOverride &&
+		e.config.Model != binding.requestedModelSpec {
+		e.config.Model = binding.requestedModelSpec
+		e.deprecationWarning = modelcaps.CheckDeprecation(binding.model)
+		if e.subagentExecutor != nil {
+			e.subagentExecutor.ParentModelName = binding.requestedModelSpec
+		}
+		e.promptRouteGeneration++
+	}
+	binding.expectedGeneration = e.promptRouteGeneration
+	e.mu.Unlock()
+	return e.checkAdmittedPromptRoute(input, binding.selectedModelSpec)
+}
+
+func (e *QueryEngine) checkAdmittedPromptRoute(
+	input *AdmittedPromptInput,
+	currentModel string,
+) error {
+	if input == nil || input.binding == nil {
+		return nil
+	}
+	binding := input.binding
+	e.mu.Lock()
+	generation := e.promptRouteGeneration
+	closed := e.promptRouteClosed
+	modelResolver := e.config.ModelResolver
+	capabilityResolver := e.config.PromptCapabilityResolver
+	e.mu.Unlock()
+	if closed ||
+		generation != binding.expectedGeneration ||
+		strings.TrimSpace(currentModel) != binding.selectedModelSpec {
+		return newPromptAdmissionError(
+			binding.firstImagePart,
+			string(promptPartImage),
+			"route_stale",
+			string(binding.provider),
+			binding.model,
+		)
+	}
+	if modelResolver == nil || capabilityResolver == nil {
+		return newPromptAdmissionError(
+			binding.firstImagePart,
+			string(promptPartImage),
+			"capability_unknown",
+			string(binding.provider),
+			binding.model,
+		)
+	}
+	resolved, err := modelResolver.ResolveModel(currentModel)
+	if err != nil ||
+		resolved.Provider != binding.provider ||
+		resolved.Model != binding.model {
+		return newPromptAdmissionError(
+			binding.firstImagePart,
+			string(promptPartImage),
+			"route_stale",
+			string(binding.provider),
+			binding.model,
+		)
+	}
+	decision := capabilityResolver.ResolvePromptCapability(
+		resolved.Provider,
+		resolved.Model,
+	)
+	if decision.Status != PromptCapabilitySupported ||
+		boundedRouteIdentity(decision.Source) != binding.capabilitySource {
+		return newPromptAdmissionError(
+			binding.firstImagePart,
+			string(promptPartImage),
+			"capability_stale",
+			string(binding.provider),
+			binding.model,
+		)
+	}
+	if binding.admittedPartSignature != promptPartSignature(input.parts) {
+		return newPromptAdmissionError(
+			binding.firstImagePart,
+			string(promptPartImage),
+			"media_binding_stale",
+			string(binding.provider),
+			binding.model,
+		)
+	}
+	for index, part := range input.parts {
+		if part.kind != promptPartImage {
+			continue
+		}
+		if !input.store.matchesPromptMedia(
+			part.mediaRef,
+			part.mimeType,
+			part.detail,
+			part.byteCount,
+		) {
+			return newPromptAdmissionError(
+				index,
+				string(promptPartImage),
+				"media_binding_stale",
+				string(binding.provider),
+				binding.model,
+			)
+		}
+	}
+	e.mu.Lock()
+	stillCurrent := !e.promptRouteClosed &&
+		e.promptRouteGeneration == binding.expectedGeneration
+	e.mu.Unlock()
+	if !stillCurrent {
+		return newPromptAdmissionError(
+			binding.firstImagePart,
+			string(promptPartImage),
+			"route_stale",
+			string(binding.provider),
+			binding.model,
+		)
+	}
+	return nil
+}
+
+func (e *QueryEngine) releaseAdmittedPrompt(input *AdmittedPromptInput) {
+	if input == nil || input.store == nil {
+		return
+	}
+	store := input.store
+	e.mu.Lock()
+	delete(e.activePromptMedia, store)
+	e.mu.Unlock()
+	store.destroy()
+}
+
+func (input *AdmittedPromptInput) textForHook() string {
+	if input == nil {
+		return ""
+	}
+	var builder strings.Builder
+	for _, part := range input.parts {
+		if part.kind == promptPartText {
+			builder.WriteString(part.text)
+		}
+	}
+	return builder.String()
+}
+
+func (input *AdmittedPromptInput) withHookRewrite(
+	updatedPrompt string,
+) (*AdmittedPromptInput, error) {
+	if input == nil || updatedPrompt == input.textForHook() {
+		return input, nil
+	}
+	textIndex := -1
+	for index, part := range input.parts {
+		if part.kind != promptPartText {
+			continue
+		}
+		if textIndex >= 0 {
+			return nil, newPromptAdmissionError(
+				index,
+				string(promptPartText),
+				"ambiguous_hook_rewrite",
+				"",
+				"",
+			)
+		}
+		textIndex = index
+	}
+	if textIndex < 0 {
+		return nil, newPromptAdmissionError(
+			-1,
+			string(promptPartText),
+			"ambiguous_hook_rewrite",
+			"",
+			"",
+		)
+	}
+	cloned := &AdmittedPromptInput{
+		parts:   append([]admittedPromptPart(nil), input.parts...),
+		store:   input.store,
+		binding: input.binding,
+	}
+	cloned.parts[textIndex].text = updatedPrompt
+	return cloned, nil
+}
+
+func (input *AdmittedPromptInput) message(
+	extra map[string]any,
+) (*schema.Message, error) {
+	message := &schema.Message{
+		Role:    schema.User,
+		Content: input.textForHook(),
+		Extra:   cloneMessageExtra(extra),
+	}
+	parts := make([]schema.MessageInputPart, 0, len(input.parts))
+	for index, part := range input.parts {
+		switch part.kind {
+		case promptPartText:
+			parts = append(parts, schema.MessageInputPart{
+				Type: schema.ChatMessagePartTypeText,
+				Text: part.text,
+			})
+		case promptPartImage:
+			prepared, err := input.store.preparePromptMedia(part.mediaRef)
+			if err != nil {
+				return nil, newPromptAdmissionError(
+					index,
+					string(promptPartImage),
+					"media_binding_stale",
+					"",
+					"",
+				)
+			}
+			data := prepared.base64Data
+			parts = append(parts, schema.MessageInputPart{
+				Type: schema.ChatMessagePartTypeImageURL,
+				Image: &schema.MessageInputImage{
+					MessagePartCommon: schema.MessagePartCommon{
+						Base64Data: &data,
+						MIMEType:   prepared.mimeType,
+					},
+					Detail: schema.ImageURLDetail(prepared.detail),
+				},
+			})
+		default:
+			return nil, newPromptAdmissionError(
+				index,
+				"unknown",
+				"invalid_admitted_part",
+				"",
+				"",
+			)
+		}
+	}
+	message.UserInputMultiContent = parts
+	return message, nil
+}
+
+func validPromptImageDetail(detail PromptImageDetail) bool {
+	switch detail {
+	case PromptImageDetailAuto, PromptImageDetailLow, PromptImageDetailHigh:
+		return true
+	default:
+		return false
+	}
+}
+
+func promptPartSignature(parts []admittedPromptPart) string {
+	var builder strings.Builder
+	for _, part := range parts {
+		builder.WriteString(string(part.kind))
+		builder.WriteByte(':')
+		switch part.kind {
+		case promptPartText:
+			builder.WriteString("ordered")
+		case promptPartImage:
+			builder.WriteString(part.mediaRef.storeID)
+			builder.WriteByte(':')
+			builder.WriteString(part.mediaRef.mediaID)
+			builder.WriteByte(':')
+			builder.WriteString(part.mimeType)
+			builder.WriteByte(':')
+			builder.WriteString(string(part.detail))
+			builder.WriteByte(':')
+			builder.WriteString(strconv.Itoa(part.byteCount))
+		}
+		builder.WriteByte(';')
+	}
+	return builder.String()
+}
+
+func newPromptAdmissionError(
+	partIndex int,
+	partKind string,
+	reason string,
+	providerName string,
+	modelName string,
+) error {
+	return &PromptInputAdmissionError{
+		PartIndex:  partIndex,
+		PartKind:   partKind,
+		ReasonCode: reason,
+		Provider:   boundedRouteIdentity(providerName),
+		Model:      boundedRouteIdentity(modelName),
+	}
+}
+
+func boundedRouteIdentity(value string) string {
+	const maxBytes = 96
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > maxBytes {
+		return ""
+	}
+	for _, r := range value {
+		if unicode.IsLetter(r) ||
+			unicode.IsDigit(r) ||
+			strings.ContainsRune("._:/@+-", r) {
+			continue
+		}
+		return ""
+	}
+	return value
+}
+
+func newPromptMediaToken() (string, error) {
+	var value [32]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(value[:]), nil
+}

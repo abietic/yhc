@@ -40,8 +40,9 @@ type SubAgentExecutor struct {
 	// If nil, uses the same ChatModel as the parent.
 	SubagentModel model.BaseChatModel
 	// ParentModelName is the name of the parent model (for routing decisions).
-	ParentModelName string
-	ModelResolver   ModelResolver
+	ParentModelName          string
+	ModelResolver            ModelResolver
+	PromptCapabilityResolver PromptCapabilityResolver
 	// ParentApprovals is shared with the root session lineage so session-scoped
 	// grants apply consistently to parent and child engines.
 	ParentApprovals *permission.ApprovalTracker
@@ -827,6 +828,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		ChatModel:                   chatModel,
 		Model:                       modelName,
 		ModelResolver:               e.ModelResolver,
+		PromptCapabilityResolver:    e.PromptCapabilityResolver,
 		ToolRegistry:                e.ToolRegistry,
 		Tools:                       scopedTools,
 		ToolSelection:               e.ToolSelection,

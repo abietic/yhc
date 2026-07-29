@@ -22,6 +22,7 @@ const (
 	TerminalCompleted                  TerminalReason = "completed"
 	TerminalBlockingLimit              TerminalReason = "blocking_limit"
 	TerminalImageError                 TerminalReason = "image_error"
+	TerminalPromptInputError           TerminalReason = "prompt_input_error"
 	TerminalPromptTooLong              TerminalReason = "prompt_too_long"
 	TerminalAbortedStreaming           TerminalReason = "aborted_streaming"
 	TerminalAbortedTools               TerminalReason = "aborted_tools"

@@ -145,6 +145,7 @@ type QueryParams struct {
 	JSONSchema                 map[string]any
 	MaxStructuredOutputRetries int
 	repeatedToolGuard          *repeatedToolCallGuard
+	promptRouteGuard           func(currentModel string) error
 }
 
 // ToolUseContext carries tool execution context through the loop.
