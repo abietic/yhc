@@ -178,8 +178,7 @@ func AuthorizationCodeFlow(ctx context.Context, opts AuthFlowOptions) (*AuthFlow
 	case code = <-codeCh:
 		// Success - received authorization code.
 	case err := <-errCh:
-		_ = server.Close()
-		wg.Wait()
+		shutdownCallbackServer(server, &wg)
 		return nil, err
 	case <-time.After(timeout):
 		_ = server.Close()
@@ -192,8 +191,7 @@ func AuthorizationCodeFlow(ctx context.Context, opts AuthFlowOptions) (*AuthFlow
 	}
 
 	// Shutdown callback server.
-	_ = server.Close()
-	wg.Wait()
+	shutdownCallbackServer(server, &wg)
 
 	// Exchange authorization code for tokens.
 	token, err := exchangeCodeForToken(ctx, code, redirectURI, pkce.CodeVerifier, opts.Config)
@@ -209,6 +207,15 @@ func AuthorizationCodeFlow(ctx context.Context, opts AuthFlowOptions) (*AuthFlow
 	}
 
 	return &AuthFlowResult{Token: token}, nil
+}
+
+func shutdownCallbackServer(server *http.Server, wg *sync.WaitGroup) {
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		_ = server.Close()
+	}
+	cancel()
+	wg.Wait()
 }
 
 // buildAuthorizationURL constructs the full authorization URL with all required parameters.
@@ -291,38 +298,38 @@ func (h *callbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if errDesc == "" {
 				errDesc = errCode
 			}
-			h.errCh <- fmt.Errorf("oauth: authorization denied: %s", errDesc)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
 			_, _ = fmt.Fprint(w, authFailureHTML)
+			h.errCh <- fmt.Errorf("oauth: authorization denied: %s", errDesc)
 			return
 		}
 
 		// Validate state parameter.
 		receivedState := query.Get("state")
 		if receivedState != h.expectedState {
-			h.errCh <- fmt.Errorf("oauth: state mismatch (possible CSRF attack)")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = fmt.Fprint(w, authFailureHTML)
+			h.errCh <- fmt.Errorf("oauth: state mismatch (possible CSRF attack)")
 			return
 		}
 
 		// Extract authorization code.
 		code := query.Get("code")
 		if code == "" {
-			h.errCh <- fmt.Errorf("oauth: no authorization code in callback")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = fmt.Fprint(w, authFailureHTML)
+			h.errCh <- fmt.Errorf("oauth: no authorization code in callback")
 			return
 		}
 
 		// Success.
-		h.codeCh <- code
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprint(w, authSuccessHTML)
+		h.codeCh <- code
 	})
 }
 

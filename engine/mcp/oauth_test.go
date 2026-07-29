@@ -957,6 +957,71 @@ func TestCallbackHandler_Success(t *testing.T) {
 	}
 }
 
+func TestCallbackHandlerSignalsAfterResponseWrite(t *testing.T) {
+	codeCh := make(chan string, 1)
+	errCh := make(chan error, 1)
+	releaseWrite := make(chan struct{})
+	writeStarted := make(chan struct{}, 1)
+	writer := &blockingCallbackResponseWriter{
+		header:       make(http.Header),
+		releaseWrite: releaseWrite,
+		writeStarted: writeStarted,
+	}
+	handler := &callbackHandler{
+		expectedState: "state",
+		codeCh:        codeCh,
+		errCh:         errCh,
+	}
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/callback?code=code&state=state",
+		nil,
+	)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handler.ServeHTTP(writer, request)
+	}()
+
+	<-writeStarted
+	select {
+	case code := <-codeCh:
+		t.Fatalf("callback signaled %q before response write completed", code)
+	default:
+	}
+	close(releaseWrite)
+	<-done
+	select {
+	case code := <-codeCh:
+		if code != "code" {
+			t.Fatalf("callback code = %q, want code", code)
+		}
+	default:
+		t.Fatal("callback did not signal after response write completed")
+	}
+}
+
+type blockingCallbackResponseWriter struct {
+	header       http.Header
+	releaseWrite <-chan struct{}
+	writeStarted chan<- struct{}
+}
+
+func (w *blockingCallbackResponseWriter) Header() http.Header {
+	return w.header
+}
+
+func (*blockingCallbackResponseWriter) WriteHeader(int) {}
+
+func (w *blockingCallbackResponseWriter) Write(data []byte) (int, error) {
+	select {
+	case w.writeStarted <- struct{}{}:
+	default:
+	}
+	<-w.releaseWrite
+	return len(data), nil
+}
+
 func TestCallbackHandler_StateMismatch(t *testing.T) {
 	codeCh := make(chan string, 1)
 	errCh := make(chan error, 1)
