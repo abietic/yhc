@@ -277,13 +277,18 @@ func TestQueryPromptTooLongSecondFailureSurfacesTerminalError(t *testing.T) {
 	}
 }
 
-func TestQueryMediaSizeRetriesWithStrippedContext(t *testing.T) {
+func TestQueryMediaSizeFirstFailureReturnsImageError(t *testing.T) {
 	ctx := context.Background()
 	model := &scriptedOverflowModel{streams: [][]*schema.Message{
 		{overflowAPIError("media_size", "media too large")},
 		{{Role: schema.Assistant, Content: "continued without media"}},
 	}}
 	maxTurns := 5
+	hookExec := hooks.NewExecutor()
+	stopFailureCalled := make(chan *schema.Message, 2)
+	hookExec.RegisterStopFailure(func(lastMessage *schema.Message) {
+		stopFailureCalled <- lastMessage
+	})
 
 	userWithMedia := &schema.Message{
 		Role:    schema.User,
@@ -295,32 +300,37 @@ func TestQueryMediaSizeRetriesWithStrippedContext(t *testing.T) {
 	}
 	unrelated := &schema.Message{Role: schema.Assistant, Content: "keep me", Extra: map[string]any{"stable": true}}
 
-	terminal := Query(ctx, QueryParams{
+	events, terminal := collectEvents(ctx, QueryParams{
 		Messages:     []*schema.Message{unrelated, userWithMedia},
 		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
 		ChatModel:    model,
-	}, func(QueryEvent) {})
+		HookExecutor: hookExec,
+	})
 
-	if terminal.Reason != TerminalCompleted {
-		t.Fatalf("expected completed terminal, got %q", terminal.Reason)
+	if terminal.Reason != TerminalImageError {
+		t.Fatalf("expected image_error terminal, got %q", terminal.Reason)
 	}
-	if model.callCount != 2 {
-		t.Fatalf("expected retry after media stripping, got %d calls", model.callCount)
+	if model.callCount != 1 {
+		t.Fatalf("expected one model call without media retry, got %d", model.callCount)
 	}
-	secondInput := model.inputs[1]
-	foundStripped := false
-	for _, msg := range secondInput {
-		if msg != nil && msg.Extra != nil && msg.Extra["media_stripped"] == true {
-			foundStripped = true
-			if len(msg.UserInputMultiContent) != 0 {
-				t.Fatalf("expected stripped retry input to omit multimodal payloads, got %#v", msg.UserInputMultiContent)
+	var withheldCount int
+	for _, evt := range events {
+		if evt.Type == EventCompactBoundary {
+			t.Fatalf("media failure emitted compact boundary: %#v", evt)
+		}
+		if msg := assistantEventMessage(evt); msg != nil {
+			if msg.Content == "continued without media" {
+				t.Fatal("media failure emitted a successful answer after terminalization")
+			}
+			if msg.Content == "media too large" {
+				withheldCount++
 			}
 		}
 	}
-	if !foundStripped {
-		t.Fatalf("expected stripped media marker in retry input, got %#v", secondInput)
+	if withheldCount != 1 {
+		t.Fatalf("expected withheld media error once, got %d events: %#v", withheldCount, events)
 	}
 	if len(userWithMedia.UserInputMultiContent) != 2 || userWithMedia.UserInputMultiContent[1].File == nil {
 		t.Fatalf("media recovery mutated the original media message: %#v", userWithMedia)
@@ -328,9 +338,25 @@ func TestQueryMediaSizeRetriesWithStrippedContext(t *testing.T) {
 	if unrelated.Content != "keep me" || unrelated.Extra["stable"] != true {
 		t.Fatalf("media recovery mutated unrelated context: %#v", unrelated)
 	}
+	select {
+	case got := <-stopFailureCalled:
+		if got == nil || got.Content != "media too large" {
+			t.Fatalf("unexpected stop-failure payload: %#v", got)
+		}
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("expected stop-failure hook for media error")
+	}
+	select {
+	case got := <-stopFailureCalled:
+		t.Fatalf("stop-failure hook ran more than once: %#v", got)
+	default:
+	}
 }
 
 func TestP300MediaRecoveryStripsHistoricalAndCurrentTurnWithoutMutatingSource(t *testing.T) {
+	// Retain the P30.0 characterization until P30.3 replaces this helper with
+	// historical-only recovery. P30.1a no longer wires it into media_size
+	// production recovery because it cannot distinguish the current turn.
 	historical := &schema.Message{
 		Role:    schema.User,
 		Content: "historical media",
@@ -376,19 +402,23 @@ func TestP300MediaRecoveryStripsHistoricalAndCurrentTurnWithoutMutatingSource(t 
 	}
 }
 
-func TestQueryMediaSizeSecondFailureReturnsImageError(t *testing.T) {
+func TestP301aMediaSizeHistoricalOnlyFailsClosed(t *testing.T) {
 	ctx := context.Background()
 	model := &scriptedOverflowModel{streams: [][]*schema.Message{
 		{overflowAPIError("media_size", "media too large")},
-		{overflowAPIError("media_size", "media still too large")},
+		{{Role: schema.Assistant, Content: "continued after historical omission"}},
 	}}
 	maxTurns := 5
 	terminal := Query(ctx, QueryParams{
-		Messages: []*schema.Message{{
-			Role:                  schema.User,
-			Content:               "See attached",
-			UserInputMultiContent: []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeImageURL}},
-		}},
+		Messages: []*schema.Message{
+			{
+				Role:                  schema.User,
+				Content:               "historical attachment",
+				UserInputMultiContent: []schema.MessageInputPart{{Type: schema.ChatMessagePartTypeImageURL}},
+			},
+			{Role: schema.Assistant, Content: "historical answer"},
+			{Role: schema.User, Content: "current text-only question"},
+		},
 		SystemPrompt: &schema.Message{Role: schema.System, Content: "You are helpful."},
 		QuerySource:  QuerySourceSDK,
 		MaxTurns:     &maxTurns,
@@ -398,7 +428,7 @@ func TestQueryMediaSizeSecondFailureReturnsImageError(t *testing.T) {
 	if terminal.Reason != TerminalImageError {
 		t.Fatalf("expected image_error terminal, got %q", terminal.Reason)
 	}
-	if model.callCount != 2 {
-		t.Fatalf("expected one retry before surfacing image error, got %d calls", model.callCount)
+	if model.callCount != 1 {
+		t.Fatalf("expected historical-only media failure to terminalize without retry, got %d calls", model.callCount)
 	}
 }

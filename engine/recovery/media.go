@@ -11,30 +11,16 @@ type MediaResult struct {
 	Messages []*schema.Message
 }
 
-// TryMediaRecovery attempts reactive compact strip-retry for media-size errors.
-// Skips collapse drain (can't strip images from collapses).
-// Mirrors query.ts:626-627, :1119-1175.
+// TryMediaRecovery fails closed for media-size errors until the runtime has
+// durable current-turn identity. The parameters are retained so P30.3 can add
+// bounded historical-only recovery without introducing a second policy seam.
+// The reactive callback must not run while current and historical media are
+// indistinguishable.
 func TryMediaRecovery(
-	messages []*schema.Message,
-	querySource string,
-	hasAttemptedReactiveCompact bool,
-	tryReactiveCompact func(messages []*schema.Message, querySource string) []*schema.Message,
+	_ []*schema.Message,
+	_ string,
+	_ bool,
+	_ func(messages []*schema.Message, querySource string) []*schema.Message,
 ) *MediaResult {
-	if hasAttemptedReactiveCompact {
-		return &MediaResult{Terminal: true, Reason: "image_error"}
-	}
-
-	if tryReactiveCompact != nil {
-		compacted := tryReactiveCompact(messages, querySource)
-		if len(compacted) > 0 {
-			return &MediaResult{
-				Retry:    true,
-				Continue: true,
-				Reason:   "reactive_compact_retry",
-				Messages: compacted,
-			}
-		}
-	}
-
 	return &MediaResult{Terminal: true, Reason: "image_error"}
 }

@@ -546,35 +546,8 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 				messagesForQuery,
 				string(querySource),
 				hasAttemptedReactiveCompact,
-				func(
-					messages []*schema.Message,
-					source string,
-				) []*schema.Message {
-					reactive := compact.TryReactiveCompact(
-						messages,
-						source,
-						"media_size",
-					)
-					if reactive == nil {
-						return nil
-					}
-					return reactive.Messages
-				},
+				nil,
 			)
-			if mediaResult.Continue {
-				input.yield(QueryEvent{
-					Type: EventCompactBoundary,
-					CompactBoundaryMessage: newRecoveryBoundaryMessage(
-						withheldError,
-						mediaResult.Reason,
-					),
-				})
-				state.Messages = mediaResult.Messages
-				state.HasAttemptedReactiveCompact = true
-				state.Transition = ContinueReactiveCompactRetry
-				result.action = canonicalLoopContinue
-				return result
-			}
 			if mediaResult.Terminal {
 				input.yield(QueryEvent{
 					Type:             EventAssistant,

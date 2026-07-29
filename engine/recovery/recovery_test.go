@@ -83,27 +83,34 @@ func TestTryPTLRecoveryCascade(t *testing.T) {
 func TestTryMediaRecovery(t *testing.T) {
 	messages := []*schema.Message{{Role: schema.User, Content: "see attached"}}
 
-	result := TryMediaRecovery(messages, "sdk", false, func(got []*schema.Message, source string) []*schema.Message {
-		if source != "sdk" {
-			t.Fatalf("unexpected query source %q", source)
-		}
-		return []*schema.Message{{Role: schema.User, Content: "stripped"}}
-	})
-	if result == nil || !result.Retry || !result.Continue || result.Terminal {
-		t.Fatalf("expected media reactive compact retry, got %#v", result)
-		return
+	tests := []struct {
+		name      string
+		attempted bool
+	}{
+		{name: "first failure", attempted: false},
+		{name: "already attempted", attempted: true},
 	}
-	if result.Reason != "reactive_compact_retry" {
-		t.Fatalf("unexpected media retry reason %q", result.Reason)
-	}
-
-	exhausted := TryMediaRecovery(messages, "sdk", true, func(got []*schema.Message, source string) []*schema.Message {
-		t.Fatal("reactive compact should not run after media recovery was attempted")
-		return got
-	})
-	if exhausted == nil || !exhausted.Terminal || exhausted.Reason != "image_error" {
-		t.Fatalf("expected terminal image_error, got %#v", exhausted)
-		return
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reactiveCalls := 0
+			result := TryMediaRecovery(messages, "sdk", tt.attempted, func(got []*schema.Message, source string) []*schema.Message {
+				reactiveCalls++
+				return []*schema.Message{{Role: schema.User, Content: "stripped"}}
+			})
+			if reactiveCalls != 0 {
+				t.Fatalf("reactive callback called %d times", reactiveCalls)
+			}
+			if result == nil || !result.Terminal || result.Retry || result.Continue {
+				t.Fatalf("expected terminal media result, got %#v", result)
+				return
+			}
+			if result.Reason != "image_error" {
+				t.Fatalf("expected image_error reason, got %q", result.Reason)
+			}
+			if len(result.Messages) != 0 {
+				t.Fatalf("terminal media result returned replacement messages: %#v", result.Messages)
+			}
+		})
 	}
 }
 
@@ -250,59 +257,17 @@ func TestTryPTLRecoveryEmptyTransformsTerminal(t *testing.T) {
 	})
 }
 
-func TestTryMediaRecoveryReactiveCallbackContract(t *testing.T) {
+func TestTryMediaRecoveryDoesNotInspectOrMutateMessages(t *testing.T) {
 	messages := []*schema.Message{{Role: schema.User, Content: "see attached"}}
-	stripped := []*schema.Message{{Role: schema.User, Content: "stripped"}}
+	original := messages[0]
 
-	var reactiveCalls int
-
-	result := TryMediaRecovery(messages, "sdk", false, func(got []*schema.Message, source string) []*schema.Message {
-		reactiveCalls++
-		if source != "sdk" {
-			t.Fatalf("unexpected query source %q", source)
-		}
-		if len(got) != len(messages) {
-			t.Fatalf("unexpected messages passed to reactive: got %d, want %d", len(got), len(messages))
-		}
-		return stripped
-	})
-
-	if reactiveCalls != 1 {
-		t.Fatalf("expected reactive callback called once, got %d", reactiveCalls)
+	result := TryMediaRecovery(messages, "sdk", false, nil)
+	if result == nil || !result.Terminal || result.Reason != "image_error" {
+		t.Fatalf("expected terminal image_error, got %#v", result)
 	}
-	if result == nil || !result.Retry || !result.Continue || result.Terminal {
-		t.Fatalf("expected media reactive compact retry, got %#v", result)
+	if len(messages) != 1 || messages[0] != original || messages[0].Content != "see attached" {
+		t.Fatalf("media recovery mutated source messages: %#v", messages)
 	}
-	if result.Reason != string(ReasonReactiveCompactRetry) {
-		t.Fatalf("expected reason %q, got %q", ReasonReactiveCompactRetry, result.Reason)
-	}
-	if len(result.Messages) != len(stripped) || result.Messages[0].Content != stripped[0].Content {
-		t.Fatalf("expected result.Messages to match stripped slice, got %#v", result.Messages)
-	}
-
-	t.Run("nil reactive result is terminal", func(t *testing.T) {
-		result := TryMediaRecovery(messages, "sdk", false, func(got []*schema.Message, source string) []*schema.Message {
-			return nil
-		})
-		if result == nil || !result.Terminal || result.Retry || result.Continue {
-			t.Fatalf("expected terminal result for nil reactive messages, got %#v", result)
-		}
-		if result.Reason != "image_error" {
-			t.Fatalf("expected reason image_error, got %q", result.Reason)
-		}
-	})
-
-	t.Run("empty reactive result is terminal", func(t *testing.T) {
-		result := TryMediaRecovery(messages, "sdk", false, func(got []*schema.Message, source string) []*schema.Message {
-			return []*schema.Message{}
-		})
-		if result == nil || !result.Terminal || result.Retry || result.Continue {
-			t.Fatalf("expected terminal result for empty reactive messages, got %#v", result)
-		}
-		if result.Reason != "image_error" {
-			t.Fatalf("expected reason image_error, got %q", result.Reason)
-		}
-	})
 }
 
 func TestTryMaxTokensRecoveryStages(t *testing.T) {
