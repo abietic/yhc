@@ -193,7 +193,7 @@ func (b *PersistedModelBinding) ValidateV1() error {
 		return fmt.Errorf("invalid model binding reasoning effort")
 	}
 	switch b.ReasoningEffort {
-	case "", "low", "medium", "high", "max":
+	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max":
 	default:
 		return fmt.Errorf("unsupported model binding reasoning effort")
 	}

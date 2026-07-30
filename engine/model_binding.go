@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -12,6 +13,10 @@ import (
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/session"
+)
+
+var errModelReasoningUnsupported = errors.New(
+	"model reasoning effort is unsupported",
 )
 
 const (
@@ -150,6 +155,27 @@ func (e *QueryEngine) initializeModelBinding() {
 	}
 	e.config.Model = state.Requested
 	e.modelBinding = binding
+	e.reasoningEffort = state.ReasoningEffort
+}
+
+func (e *QueryEngine) initializeAdmittedModelBinding(
+	persisted *session.PersistedModelBinding,
+) {
+	if e == nil {
+		return
+	}
+	admission := e.admitResumedModelBinding(
+		context.Background(),
+		persisted,
+		e.config.Model,
+		0,
+	)
+	if strings.TrimSpace(admission.selector) != "" {
+		e.config.Model = admission.selector
+	}
+	e.modelBinding = admission.binding.Clone()
+	e.modelDispatchBlock = cloneModelDispatchBlock(admission.block)
+	e.reasoningEffort = admission.reasoning
 }
 
 func (e *QueryEngine) resolveModelBindingCandidate(
@@ -190,16 +216,37 @@ func (e *QueryEngine) resolveModelBindingCandidate(
 		Requested: entry.Selector,
 		Provider:  resolved.Provider,
 		Model:     resolved.Model,
-		SupportsReasoningEffort: resolved.Provider == provider.ProviderAgenticClaude &&
+	}
+	_, legacyRoute := splitEngineLegacySelector(entry.Selector)
+	state.SupportsReasoningEffort = inventoryHasAdapterReasoningEffort(
+		entry,
+		legacyRoute,
+	)
+	reasoning = strings.ToLower(strings.TrimSpace(reasoning))
+	if reasoning == "" {
+		reasoning = strings.ToLower(strings.TrimSpace(entry.ReasoningDefault))
+	}
+	if reasoning != "" {
+		metadataSupported := inventoryReasoningEffortSupported(entry, reasoning)
+		if legacyRoute &&
+			resolved.Provider == provider.ProviderAgenticClaude &&
 			entry.Metadata.Thinking.Source != "" &&
 			entry.Metadata.Thinking.Source != "unknown" &&
-			entry.Metadata.Thinking.Value,
-	}
-	reasoning = strings.ToLower(strings.TrimSpace(reasoning))
-	if reasoning != "" &&
-		(!state.SupportsReasoningEffort ||
-			!inventoryReasoningEffortSupported(entry, reasoning)) {
-		reasoning = ""
+			entry.Metadata.Thinking.Value {
+			metadataSupported = true
+		}
+		if !metadataSupported ||
+			!modelcaps.SupportsAdapterReasoningEffort(
+				entry.Provider,
+				reasoning,
+			) {
+			return ModelControlState{}, nil, fmt.Errorf(
+				"%w: model selector %q does not support reasoning effort %q",
+				errModelReasoningUnsupported,
+				entry.Selector,
+				reasoning,
+			)
+		}
 	}
 	state.ReasoningEffort = reasoning
 
@@ -240,10 +287,36 @@ func inventoryReasoningEffortSupported(
 ) bool {
 	field := entry.Metadata.SupportedReasoningEfforts
 	if field.Source == "" || field.Source == "unknown" {
-		return true
+		return false
 	}
 	for _, supported := range field.Value {
 		if strings.EqualFold(strings.TrimSpace(supported), effort) {
+			return true
+		}
+	}
+	return false
+}
+
+func inventoryHasAdapterReasoningEffort(
+	entry provider.RuntimeInventoryEntry,
+	legacyRoute bool,
+) bool {
+	if legacyRoute &&
+		entry.Provider == string(provider.ProviderAgenticClaude) &&
+		entry.Metadata.Thinking.Source != "" &&
+		entry.Metadata.Thinking.Source != "unknown" &&
+		entry.Metadata.Thinking.Value {
+		return true
+	}
+	field := entry.Metadata.SupportedReasoningEfforts
+	if field.Source == "" || field.Source == "unknown" {
+		return false
+	}
+	for _, effort := range field.Value {
+		if modelcaps.SupportsAdapterReasoningEffort(
+			entry.Provider,
+			effort,
+		) {
 			return true
 		}
 	}
@@ -354,10 +427,40 @@ func (e *QueryEngine) admitResumedModelBinding(
 	if projection.Kind == session.ModelBindingKindLegacy {
 		selector = "legacy:" + projection.Value
 	}
+	resumeReasoning := persisted.ReasoningEffort
+	clearPersistedReasoning := false
+	if resumeReasoning != "" {
+		if inventory, ok := e.config.ModelResolver.(runtimeModelInventory); ok {
+			if entry, resolveErr := inventory.ResolveInventorySelector(
+				selector,
+			); resolveErr == nil {
+				metadataSupported := inventoryReasoningEffortSupported(
+					entry,
+					resumeReasoning,
+				)
+				_, legacyRoute := splitEngineLegacySelector(entry.Selector)
+				if legacyRoute &&
+					entry.Provider == string(provider.ProviderAgenticClaude) &&
+					entry.Metadata.Thinking.Source != "" &&
+					entry.Metadata.Thinking.Source != "unknown" &&
+					entry.Metadata.Thinking.Value {
+					metadataSupported = true
+				}
+				if !metadataSupported ||
+					!modelcaps.SupportsAdapterReasoningEffort(
+						entry.Provider,
+						resumeReasoning,
+					) {
+					resumeReasoning = ""
+					clearPersistedReasoning = true
+				}
+			}
+		}
+	}
 	state, candidate, err := e.resolveModelBindingCandidate(
 		ctx,
 		selector,
-		persisted.ReasoningEffort,
+		resumeReasoning,
 	)
 	if err != nil {
 		code := ModelDispatchBlockRebindRequired
@@ -387,6 +490,12 @@ func (e *QueryEngine) admitResumedModelBinding(
 		selector:  state.Requested,
 		binding:   candidate,
 		reasoning: state.ReasoningEffort,
+	}
+	if clearPersistedReasoning {
+		state.ReasoningEffort = ""
+		candidate.ReasoningEffort = ""
+		admission.binding = candidate
+		admission.reasoning = ""
 	}
 	if persisted.Provider != candidate.Provider ||
 		persisted.APIModel != candidate.APIModel {

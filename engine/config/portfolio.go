@@ -131,11 +131,14 @@ type ResolvedFailoverPolicy struct {
 // PortfolioSnapshot is immutable by convention and contains only canonical,
 // non-secret definitions. Callers receive detached copies.
 type PortfolioSnapshot struct {
-	Revision        string                               `json:"revision"`
-	Default         ProfileID                            `json:"default"`
-	Accounts        map[AccountID]ResolvedAccount        `json:"accounts"`
-	Profiles        map[ProfileID]ResolvedProfile        `json:"profiles"`
-	Roles           map[ModelRole]ProfileID              `json:"roles"`
+	Revision string                        `json:"revision"`
+	Default  ProfileID                     `json:"default"`
+	Accounts map[AccountID]ResolvedAccount `json:"accounts"`
+	Profiles map[ProfileID]ResolvedProfile `json:"profiles"`
+	Roles    map[ModelRole]ProfileID       `json:"roles"`
+	// ExplicitRoles retains only user-configured optional role bindings.
+	// Roles remains the effective compatibility projection.
+	ExplicitRoles   map[ModelRole]ProfileID              `json:"explicit_roles"`
 	Failover        map[ModelRole]ResolvedFailoverPolicy `json:"failover"`
 	SelectionSource string                               `json:"selection_source"`
 	Diagnostics     []PortfolioDiagnostic                `json:"-"`
@@ -257,6 +260,9 @@ func CompilePortfolio(input PortfolioCompileInput) (*PortfolioSnapshot, error) {
 		for id, profile := range profiles {
 			snapshot.Profiles[id] = profile
 		}
+		if snapshot.ExplicitRoles == nil {
+			snapshot.ExplicitRoles = make(map[ModelRole]ProfileID)
+		}
 		snapshot.Diagnostics = appendDetachedDiagnostics(snapshot.Diagnostics, diagnostics)
 		if project.APIBaseURL != "" {
 			snapshot.Diagnostics = append(snapshot.Diagnostics, legacyProjectRouteDiagnostic(sources.ProjectPath))
@@ -281,7 +287,11 @@ func CompilePortfolio(input PortfolioCompileInput) (*PortfolioSnapshot, error) {
 	if input.LegacyFallbackConfigured && len(user.FailoverPolicies) > 0 {
 		return nil, fmt.Errorf("failover_policies cannot be combined with legacy fallback_model")
 	}
-	roles, err := compileRoles(user.ModelRoles, profiles, ProfileID(selectedID))
+	roles, explicitRoles, err := compileRoles(
+		user.ModelRoles,
+		profiles,
+		ProfileID(selectedID),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -295,6 +305,7 @@ func CompilePortfolio(input PortfolioCompileInput) (*PortfolioSnapshot, error) {
 		Accounts:        accounts,
 		Profiles:        profiles,
 		Roles:           roles,
+		ExplicitRoles:   explicitRoles,
 		Failover:        failover,
 		SelectionSource: selectionSource,
 		Diagnostics:     diagnostics,
@@ -421,34 +432,36 @@ func compileRoles(
 	raw map[string]string,
 	profiles map[ProfileID]ResolvedProfile,
 	selected ProfileID,
-) (map[ModelRole]ProfileID, error) {
+) (map[ModelRole]ProfileID, map[ModelRole]ProfileID, error) {
 	result := map[ModelRole]ProfileID{
 		RoleMain: selected, RoleExplore: selected, RolePlan: selected, RoleGeneral: selected, RoleSummary: selected,
 	}
+	explicit := make(map[ModelRole]ProfileID, len(raw))
 	seen := make(map[ModelRole]struct{}, len(raw))
 	for _, rawRole := range sortedStringKeys(raw) {
 		role := ModelRole(strings.ToLower(strings.TrimSpace(rawRole)))
 		if _, duplicate := seen[role]; duplicate {
-			return nil, fmt.Errorf("model role collision after normalization: %q", role)
+			return nil, nil, fmt.Errorf("model role collision after normalization: %q", role)
 		}
 		seen[role] = struct{}{}
 		if role == RoleMain {
-			return nil, fmt.Errorf("model_roles.main is forbidden; model_profile owns the main binding")
+			return nil, nil, fmt.Errorf("model_roles.main is forbidden; model_profile owns the main binding")
 		}
 		if !isOptionalModelRole(role) {
-			return nil, fmt.Errorf("unknown model role %q", rawRole)
+			return nil, nil, fmt.Errorf("unknown model role %q", rawRole)
 		}
 		profileIDValue, err := normalizePortfolioID("role profile", raw[rawRole])
 		if err != nil {
-			return nil, fmt.Errorf("model role %q: %w", role, err)
+			return nil, nil, fmt.Errorf("model role %q: %w", role, err)
 		}
 		profileID := ProfileID(profileIDValue)
 		if _, ok := profiles[profileID]; !ok {
-			return nil, fmt.Errorf("model role %q references missing or disabled profile %q", role, profileID)
+			return nil, nil, fmt.Errorf("model role %q references missing or disabled profile %q", role, profileID)
 		}
 		result[role] = profileID
+		explicit[role] = profileID
 	}
-	return result, nil
+	return result, explicit, nil
 }
 
 func compileFailover(
@@ -697,15 +710,16 @@ func isOptionalModelRole(role ModelRole) bool {
 
 func assignPortfolioRevision(snapshot *PortfolioSnapshot) error {
 	type revisionView struct {
-		Default  ProfileID                            `json:"default"`
-		Accounts map[AccountID]ResolvedAccount        `json:"accounts"`
-		Profiles map[ProfileID]ResolvedProfile        `json:"profiles"`
-		Roles    map[ModelRole]ProfileID              `json:"roles"`
-		Failover map[ModelRole]ResolvedFailoverPolicy `json:"failover"`
+		Default       ProfileID                            `json:"default"`
+		Accounts      map[AccountID]ResolvedAccount        `json:"accounts"`
+		Profiles      map[ProfileID]ResolvedProfile        `json:"profiles"`
+		Roles         map[ModelRole]ProfileID              `json:"roles"`
+		ExplicitRoles map[ModelRole]ProfileID              `json:"explicit_roles"`
+		Failover      map[ModelRole]ResolvedFailoverPolicy `json:"failover"`
 	}
 	encoded, err := json.Marshal(revisionView{
 		Default: snapshot.Default, Accounts: snapshot.Accounts, Profiles: snapshot.Profiles,
-		Roles: snapshot.Roles, Failover: snapshot.Failover,
+		Roles: snapshot.Roles, ExplicitRoles: snapshot.ExplicitRoles, Failover: snapshot.Failover,
 	})
 	if err != nil {
 		return fmt.Errorf("encode portfolio revision: %w", err)
@@ -731,6 +745,10 @@ func clonePortfolioSnapshot(snapshot *PortfolioSnapshot) *PortfolioSnapshot {
 	clone.Roles = make(map[ModelRole]ProfileID, len(snapshot.Roles))
 	for role, profile := range snapshot.Roles {
 		clone.Roles[role] = profile
+	}
+	clone.ExplicitRoles = make(map[ModelRole]ProfileID, len(snapshot.ExplicitRoles))
+	for role, profile := range snapshot.ExplicitRoles {
+		clone.ExplicitRoles[role] = profile
 	}
 	clone.Failover = make(map[ModelRole]ResolvedFailoverPolicy, len(snapshot.Failover))
 	for role, policy := range snapshot.Failover {

@@ -29,6 +29,10 @@ type SideQueryOptions struct {
 	Messages            []*schema.Message
 	Tools               []*schema.ToolInfo
 	Model               string
+	Provider            string
+	ModelRole           string
+	ModelProfile        string
+	EffortValue         string
 	ToolChoice          string
 	ForcedToolName      string
 	MaxOutputTokens     *int
@@ -57,6 +61,10 @@ func SideQuery(ctx context.Context, chatModel model.BaseChatModel, opts SideQuer
 		SystemPrompt:        systemPrompt,
 		Signal:              ctx,
 		Model:               opts.Model,
+		Provider:            opts.Provider,
+		ModelRole:           opts.ModelRole,
+		ModelProfile:        opts.ModelProfile,
+		EffortValue:         opts.EffortValue,
 		ToolChoice:          opts.ToolChoice,
 		ForcedToolName:      opts.ForcedToolName,
 		MaxOutputTokens:     opts.MaxOutputTokens,

@@ -32,21 +32,6 @@ func (c *ModelCapabilities) IsDeprecated() bool {
 	return c.DeprecatedAt != ""
 }
 
-// SubagentModelFor returns a smaller/cheaper model suitable for sub-agent usage.
-// Read-only agents (Explore, Plan) use Haiku by default; others use the parent model.
-// If the agent def specifies a model, it's validated via AliasMatchesParentTier
-// to prevent accidental downgrades.
-func SubagentModelFor(parentModel, agentType string) string {
-	switch strings.ToLower(agentType) {
-	case "explore", "plan":
-		// Prefer the cheapest capable model for read-only agents.
-		return "claude-haiku-4-5-20251001"
-	default:
-		// General-purpose sub-agents inherit the parent model.
-		return parentModel
-	}
-}
-
 // ModelTier represents the capability tier of a model.
 // Higher tiers are more capable (and typically more expensive).
 // Mirrors the reference's aliasMatchesParentTier tier comparison.
@@ -143,29 +128,6 @@ func AliasMatchesParentTier(agentModel, parentModel string) bool {
 	}
 
 	return agentTier >= parentTier
-}
-
-// ResolveSubagentModel picks the appropriate model for a sub-agent, preventing
-// downgrades. If the agent definition specifies a model that would be a downgrade
-// from the parent, the parent model is used instead.
-func ResolveSubagentModel(defModel, parentModel, agentType string) string {
-	// If definition doesn't specify a model, use the standard routing.
-	if defModel == "" {
-		return SubagentModelFor(parentModel, agentType)
-	}
-
-	// For read-only agents, the definition model is acceptable (it's intentionally cheap).
-	switch strings.ToLower(agentType) {
-	case "explore", "plan":
-		return SubagentModelFor(parentModel, agentType)
-	}
-
-	// For non-read-only agents, check tier.
-	if AliasMatchesParentTier(defModel, parentModel) {
-		return defModel
-	}
-	// Would downgrade — use parent instead.
-	return parentModel
 }
 
 // CheckDeprecation returns a deprecation warning message if the model is deprecated,

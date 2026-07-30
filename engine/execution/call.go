@@ -7,15 +7,30 @@ import (
 	"os"
 	"strings"
 
+	"github.com/cloudwego/eino-ext/components/model/agenticark"
 	"github.com/cloudwego/eino-ext/components/model/agenticclaude"
+	"github.com/cloudwego/eino-ext/components/model/agenticgemini"
+	"github.com/cloudwego/eino-ext/components/model/agenticopenai"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
+	openairesponses "github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v3/shared"
+	arkresponses "github.com/volcengine/volcengine-go-sdk/service/arkruntime/model/responses"
+	"google.golang.org/genai"
+
+	enginemodel "github.com/abietic/yhc/engine/model"
 )
 
 const (
 	claudeAnthropicBetaHeader   = "anthropic-beta"
 	claudeTaskBudgetsBetaHeader = "task-budgets-2026-03-13"
+	providerAgenticDeepSeek     = "agenticdeepseek"
+	providerAgenticClaude       = "agenticclaude"
+	providerAgenticGemini       = "agenticgemini"
+	providerAgenticOpenAI       = "agenticopenai"
+	providerAgenticArk          = "agenticark"
+	providerAgenticQwen         = "agenticqwen"
 )
 
 // CallModelResult wraps the result of a model call.
@@ -51,6 +66,9 @@ type CallModelOptions struct {
 	Tools               []*schema.ToolInfo
 	Signal              context.Context
 	Model               string
+	Provider            string
+	ModelRole           string
+	ModelProfile        string
 	FastMode            bool
 	ToolChoice          string
 	ForcedToolName      string
@@ -99,6 +117,14 @@ func CallModel(
 		}
 	}
 
+	effortOption, hasEffortOption, err := buildProviderEffortOption(
+		opts.Provider,
+		opts.EffortValue,
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	var providerUsageCall ProviderUsageCall
 	if opts.ProviderUsage != nil {
 		if strings.TrimSpace(opts.UsageLogicalRoundID) == "" {
@@ -111,6 +137,11 @@ func CallModel(
 				LogicalRoundID: opts.UsageLogicalRoundID,
 				Model:          opts.Model,
 				QuerySource:    opts.QuerySource,
+				ModelRole:      opts.ModelRole,
+				ModelProfile:   opts.ModelProfile,
+				ReasoningEffort: strings.ToLower(
+					strings.TrimSpace(opts.EffortValue),
+				),
 			},
 		)
 		if err != nil {
@@ -128,7 +159,7 @@ func CallModel(
 		}
 	}
 
-	streamOpts := make([]model.Option, 0, 6)
+	streamOpts := make([]model.Option, 0, 7)
 	if name := strings.TrimSpace(opts.Model); name != "" {
 		streamOpts = append(streamOpts, model.WithModel(name))
 	}
@@ -138,11 +169,16 @@ func CallModel(
 	if toolChoice, allowedToolNames, ok := resolveToolChoice(opts.ToolChoice, opts.ForcedToolName); ok {
 		streamOpts = append(streamOpts, model.WithToolChoice(toolChoice, allowedToolNames...))
 	}
-	if headers := buildClaudeCustomHeaders(opts); len(headers) > 0 {
-		streamOpts = append(streamOpts, agenticclaude.WithCustomHeaders(headers))
+	if isClaudeCallProvider(opts.Provider) {
+		if headers := buildClaudeCustomHeaders(opts); len(headers) > 0 {
+			streamOpts = append(streamOpts, agenticclaude.WithCustomHeaders(headers))
+		}
+		if extraFields := buildClaudeExtraFields(opts); len(extraFields) > 0 {
+			streamOpts = append(streamOpts, agenticclaude.WithExtraFields(extraFields))
+		}
 	}
-	if extraFields := buildClaudeExtraFields(opts); len(extraFields) > 0 {
-		streamOpts = append(streamOpts, agenticclaude.WithExtraFields(extraFields))
+	if hasEffortOption {
+		streamOpts = append(streamOpts, effortOption)
 	}
 
 	// Stream from the model
@@ -157,6 +193,78 @@ func CallModel(
 		Model:             opts.Model,
 		ProviderUsageCall: providerUsageCall,
 	}, nil
+}
+
+func isClaudeCallProvider(raw string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(raw))
+	return normalized == "" ||
+		normalized == providerAgenticClaude
+}
+
+func buildProviderEffortOption(
+	rawProvider string,
+	rawEffort string,
+) (model.Option, bool, error) {
+	effort := strings.ToLower(strings.TrimSpace(rawEffort))
+	if effort == "" {
+		return model.Option{}, false, nil
+	}
+	normalizedProvider := strings.ToLower(strings.TrimSpace(rawProvider))
+	// Empty provider retains the pre-P29.3 trusted embedding contract, whose
+	// only typed effort path was Claude output_config.effort.
+	if normalizedProvider == "" {
+		normalizedProvider = providerAgenticClaude
+	}
+	if !enginemodel.SupportsAdapterReasoningEffort(
+		normalizedProvider,
+		effort,
+	) {
+		return model.Option{}, false, fmt.Errorf(
+			"provider %q does not support reasoning effort %q",
+			normalizedProvider,
+			effort,
+		)
+	}
+	switch normalizedProvider {
+	case providerAgenticClaude:
+		return model.Option{}, false, nil
+	case providerAgenticOpenAI:
+		return agenticopenai.WithReasoning(&openairesponses.ReasoningParam{
+			Effort: shared.ReasoningEffort(effort),
+		}), true, nil
+	case providerAgenticArk:
+		enumValue, ok := arkresponses.ReasoningEffort_Enum_value[effort]
+		if !ok {
+			return model.Option{}, false, fmt.Errorf(
+				"provider %q has no typed reasoning effort %q",
+				normalizedProvider,
+				effort,
+			)
+		}
+		return agenticark.WithReasoning(&arkresponses.ResponsesReasoning{
+			Effort: arkresponses.ReasoningEffort_Enum(enumValue),
+		}), true, nil
+	case providerAgenticGemini:
+		level := genai.ThinkingLevelLow
+		if effort == "high" {
+			level = genai.ThinkingLevelHigh
+		}
+		return agenticgemini.WithThinkingConfig(&genai.ThinkingConfig{
+			ThinkingLevel: level,
+		}), true, nil
+	case providerAgenticDeepSeek, providerAgenticQwen:
+		// These pinned adapters have no per-call graded effort option.
+	default:
+		return model.Option{}, false, fmt.Errorf(
+			"unknown provider %q for reasoning effort",
+			rawProvider,
+		)
+	}
+	return model.Option{}, false, fmt.Errorf(
+		"provider %q does not support reasoning effort %q",
+		normalizedProvider,
+		effort,
+	)
 }
 
 func buildClaudeCustomHeaders(opts CallModelOptions) map[string]string {

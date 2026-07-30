@@ -353,6 +353,11 @@ func (e *QueryEngine) applyCommandAction(
 		if state.ReasoningEffort != "" {
 			result.Output += " Reasoning effort: " + state.ReasoningEffort + "."
 		}
+		for _, warning := range state.Warnings {
+			if warning != "" {
+				result.Output += " Warning: " + warning + "."
+			}
+		}
 		return nil, "", nil
 	case commands.ActionChangeMode:
 		mode, err := result.RequiredString("mode")

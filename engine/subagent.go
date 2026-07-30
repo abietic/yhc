@@ -17,7 +17,6 @@ import (
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/memdir"
-	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
@@ -38,7 +37,8 @@ type SubAgentExecutor struct {
 	PermissionMode         permission.Mode
 	// SubagentModel is an optional smaller/cheaper model for read-only sub-agents.
 	// If nil, uses the same ChatModel as the parent.
-	SubagentModel model.BaseChatModel
+	SubagentModel         model.BaseChatModel
+	SubagentModelSelector string
 	// ParentModelName is the name of the parent model (for routing decisions).
 	ParentModelName          string
 	ModelResolver            ModelResolver
@@ -86,23 +86,27 @@ type SubAgentExecutor struct {
 	goalBindingMu            sync.Mutex
 	goalBindings             map[string]goalExecutionIdentity
 	goalBindingSnapshot      func() *goalExecutionIdentity
+	parentModelCallSnapshot  func() *modelCallIdentity
 	beginGoalChildWait       func(string, int64) func()
 	goalUsageReporterFactory func(
 		*goalExecutionIdentity,
 		goalUsageSubject,
 	) *goalUsageReporter
+	admittedModelCallsMu sync.Mutex
+	admittedModelCalls   map[string]roleModelCall
 }
 
 // NewSubAgentExecutor creates a SubAgentExecutor with the given dependencies.
 func NewSubAgentExecutor(chatModel model.BaseChatModel, registry *tools.Registry, cwd string) *SubAgentExecutor {
 	defs, _ := LoadAgentDefinitions(cwd)
 	return &SubAgentExecutor{
-		ChatModel:         chatModel,
-		ToolRegistry:      registry,
-		CWD:               cwd,
-		MemoryProjectRoot: cwd,
-		AgentDefinitions:  defs,
-		goalBindings:      make(map[string]goalExecutionIdentity),
+		ChatModel:          chatModel,
+		ToolRegistry:       registry,
+		CWD:                cwd,
+		MemoryProjectRoot:  cwd,
+		AgentDefinitions:   defs,
+		goalBindings:       make(map[string]goalExecutionIdentity),
+		admittedModelCalls: make(map[string]roleModelCall),
 	}
 }
 
@@ -326,6 +330,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 		cwd = e.AgentWorktreeBindingSnapshot().SourceDir
 	}
 	recorder := transcript.NewRecorder(opts.SessionID, opts.TranscriptDir)
+	roleRoutingEnabled := e.modelRoleAdmissionEnabled()
 	if _, err := os.Stat(recorder.Path()); err == nil {
 		loaded, loadErr := recorder.LoadFull()
 		if loadErr != nil {
@@ -336,6 +341,87 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 			)
 		}
 		metadata := session.ReadSessionMetadataFull(loaded)
+		if metadata == nil {
+			return fmt.Errorf(
+				"subagent: existing %s Session has incompatible execution admission: missing durable metadata",
+				executionKind,
+			)
+		}
+		var admittedCall roleModelCall
+		legacyRoleUpgrade := false
+		switch {
+		case strings.TrimSpace(metadata.ModelRole) == "" &&
+			metadata.ModelBinding == nil:
+			if roleRoutingEnabled {
+				legacyRoleUpgrade = true
+				admittedCall, loadErr = e.resolveLegacyChildModelCall(
+					opts,
+					initialMessages,
+				)
+			}
+		case strings.TrimSpace(metadata.ModelRole) != "" &&
+			metadata.ModelBinding != nil:
+			admittedCall, loadErr = e.reAdmitPersistedChildModelCall(
+				ctx,
+				metadata,
+			)
+		default:
+			loadErr = fmt.Errorf(
+				"persisted model role and binding must be present together",
+			)
+		}
+		if loadErr != nil {
+			return fmt.Errorf(
+				"subagent: admit existing %s model role: %w",
+				executionKind,
+				loadErr,
+			)
+		}
+		if roleRoutingEnabled &&
+			(admittedCall.Identity == nil ||
+				admittedCall.Identity.binding == nil) {
+			return fmt.Errorf(
+				"subagent: existing %s model role has no durable binding",
+				executionKind,
+			)
+		}
+		if admittedCall.Identity != nil &&
+			admittedCall.Identity.Role !=
+				modelRoleForAgentType(opts.SubagentType) {
+			return fmt.Errorf(
+				"subagent: existing %s Session has incompatible Agent/model role",
+				executionKind,
+			)
+		}
+		if admittedCall.Identity != nil {
+			switch {
+			case legacyRoleUpgrade:
+				if strings.TrimSpace(metadata.AgentRole) != "" &&
+					!strings.EqualFold(metadata.AgentRole, opts.SubagentType) {
+					return fmt.Errorf(
+						"subagent: existing %s Session has incompatible Agent role",
+						executionKind,
+					)
+				}
+				if strings.TrimSpace(metadata.AgentName) != "" &&
+					metadata.AgentName != opts.Name {
+					return fmt.Errorf(
+						"subagent: existing %s Session has incompatible Agent name",
+						executionKind,
+					)
+				}
+			case !strings.EqualFold(metadata.AgentRole, opts.SubagentType):
+				return fmt.Errorf(
+					"subagent: existing %s Session has incompatible Agent role",
+					executionKind,
+				)
+			case metadata.AgentName != opts.Name:
+				return fmt.Errorf(
+					"subagent: existing %s Session has incompatible Agent name",
+					executionKind,
+				)
+			}
+		}
 		if !childExecutionAdmissionMatches(
 			metadata,
 			opts,
@@ -360,6 +446,16 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 		}
 		metadata.AgentGeneration = opts.Generation
 		metadata.GoalBinding = goalBinding
+		if strings.TrimSpace(metadata.AgentName) == "" {
+			metadata.AgentName = opts.Name
+		}
+		if admittedCall.Identity != nil {
+			metadata.AgentRole = opts.SubagentType
+			metadata.ModelRole = admittedCall.Identity.Role
+			metadata.ModelBinding = admittedCall.Identity.binding.Clone()
+			metadata.Model = admittedCall.Identity.APIModel
+			metadata.Provider = admittedCall.Identity.Provider
+		}
 		metadata.Status = "running"
 		metadata.UpdatedAt = time.Now().UTC()
 		metadata.MessageCount = len(loaded.Messages)
@@ -377,6 +473,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 				err,
 			)
 		}
+		e.storeAdmittedChildModelCall(opts, admittedCall)
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf(
@@ -384,6 +481,29 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 			executionKind,
 			err,
 		)
+	}
+	var admittedCall roleModelCall
+	if roleRoutingEnabled {
+		resolvedCall, resolveErr := e.resolveNewChildModelCall(
+			ctx,
+			opts,
+			initialMessages,
+		)
+		if resolveErr != nil {
+			return fmt.Errorf(
+				"subagent: admit %s model role: %w",
+				executionKind,
+				resolveErr,
+			)
+		}
+		admittedCall = resolvedCall
+		if admittedCall.Identity == nil ||
+			admittedCall.Identity.binding == nil {
+			return fmt.Errorf(
+				"subagent: %s model role has no durable binding",
+				executionKind,
+			)
+		}
 	}
 
 	if err := os.MkdirAll(opts.TranscriptDir, 0o755); err != nil {
@@ -436,18 +556,34 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 	}
 	now := time.Now().UTC()
 	goalBinding := e.frozenGoalBinding(opts.AgentID, opts.Generation)
+	admittedModel := opts.Model
+	admittedProvider := auth.DetectProvider(opts.Model)
+	admittedAgentRole := ""
+	admittedModelRole := ""
+	var admittedBinding *session.PersistedModelBinding
+	if admittedCall.Identity != nil {
+		admittedModel = admittedCall.Identity.APIModel
+		admittedProvider = admittedCall.Identity.Provider
+		admittedAgentRole = opts.SubagentType
+		admittedModelRole = admittedCall.Identity.Role
+		admittedBinding = admittedCall.Identity.binding.Clone()
+	}
 	metadata := &session.SessionMetadataFull{
 		SessionID:                  opts.SessionID,
 		ParentSessionID:            opts.ParentSessionID,
 		ParentThreadID:             opts.ParentThreadID,
 		ParentAgentID:              opts.ParentAgentID,
 		ParentToolUseID:            opts.ToolUseID,
-		Model:                      opts.Model,
-		Provider:                   auth.DetectProvider(opts.Model),
+		Model:                      admittedModel,
+		Provider:                   admittedProvider,
 		ThreadID:                   opts.ThreadID,
 		AgentID:                    opts.AgentID,
 		AgentGeneration:            opts.Generation,
+		AgentName:                  opts.Name,
+		AgentRole:                  admittedAgentRole,
+		ModelRole:                  admittedModelRole,
 		GoalBinding:                persistedGoalBinding(goalBinding),
+		ModelBinding:               admittedBinding,
 		Status:                     "running",
 		PermissionMode:             string(e.resolvePermissionMode(opts)),
 		QueryKernelVersion:         queryKernelVersionProjectGraph,
@@ -498,6 +634,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 		)
 	}
 	created = false
+	e.storeAdmittedChildModelCall(opts, admittedCall)
 	return nil
 }
 
@@ -686,6 +823,19 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		}
 		opts.Generation = 1
 	}
+	admittedCall, hasAdmittedCall := e.admittedChildModelCall(opts)
+	_, executionKind, runnerAdmitted := childExecutionAdmission(opts)
+	if runnerAdmitted &&
+		!hasAdmittedCall &&
+		e.modelRoleAdmissionEnabled() {
+		return nil, fmt.Errorf(
+			"subagent: %s execution has no admitted model role",
+			executionKind,
+		)
+	}
+	if hasAdmittedCall {
+		defer e.releaseAdmittedChildModelCall(opts)
+	}
 	goalBinding := e.frozenGoalBinding(opts.AgentID, opts.Generation)
 	defer e.releaseGoalBinding(opts.AgentID, opts.Generation)
 	var goalUsageReporter *goalUsageReporter
@@ -785,12 +935,27 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		canUseTool = e.ParentCanUseTool
 	}
 
-	// Select model for sub-agent: use SubagentModel for read-only agents if available.
+	// Consume the role call frozen by durable execution admission. Direct
+	// executor embeddings retain the compatibility seam without a fixed
+	// provider-specific model name.
 	chatModel := e.ChatModel
 	modelName := e.ParentModelName
-	if e.isReadOnlyAgentType(opts.SubagentType) && e.SubagentModel != nil {
+	modelRole := ""
+	var modelBinding *session.PersistedModelBinding
+	if hasAdmittedCall {
+		if admittedCall.Model != nil {
+			chatModel = admittedCall.Model
+		}
+		modelName = admittedCall.Identity.Selector
+		modelRole = admittedCall.Identity.Role
+		modelBinding = admittedCall.Identity.binding.Clone()
+	} else if e.isReadOnlyAgentType(opts.SubagentType) &&
+		e.SubagentModel != nil {
 		chatModel = e.SubagentModel
-		modelName = modelcaps.SubagentModelFor(e.ParentModelName, opts.SubagentType)
+		modelName = firstNonEmptyString(
+			e.SubagentModelSelector,
+			e.ParentModelName,
+		)
 	}
 
 	// Create a minimal QueryEngineConfig for the sub-agent.
@@ -819,6 +984,8 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		MemoryProjectRoot:           e.MemoryProjectRoot,
 		EnablePersistentMemory:      e.EnablePersistentMemory,
 		AgentID:                     opts.AgentID,
+		AgentName:                   opts.Name,
+		AgentRole:                   opts.SubagentType,
 		AgentGeneration:             opts.Generation,
 		goalBinding:                 cloneGoalExecutionIdentity(goalBinding),
 		goalUsageReporter:           goalUsageReporter,
@@ -827,6 +994,8 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		MaxTurns:                    maxTurns,
 		ChatModel:                   chatModel,
 		Model:                       modelName,
+		ModelRole:                   modelRole,
+		ModelBinding:                modelBinding,
 		ModelResolver:               e.ModelResolver,
 		PromptCapabilityResolver:    e.PromptCapabilityResolver,
 		ToolRegistry:                e.ToolRegistry,

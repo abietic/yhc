@@ -116,8 +116,11 @@ type QueryParams struct {
 	TokenBudgetTracker        *budget.TokenBudget
 	Deps                      *QueryDeps
 	ChatModel                 model.BaseChatModel
-	SummaryModel              model.BaseChatModel // small/fast model for tool use summaries (e.g. Haiku)
-	EmitToolUseSummaries      bool                // feature gate for tool use summary generation
+	modelCall                 *modelCallIdentity
+	SummaryModel              model.BaseChatModel // compatibility owner for compaction and memory side calls
+	ToolUseSummaryModel       model.BaseChatModel // role-routed model used only by root tool-use summaries
+	toolUseSummaryCall        *modelCallIdentity
+	EmitToolUseSummaries      bool // feature gate for root tool use summary generation
 	InputCoordinator          *RuntimeInputCoordinator
 	CollectRuntimeItems       RuntimeItemCollector
 	AdmitRuntimeItem          RuntimeItemAdmission

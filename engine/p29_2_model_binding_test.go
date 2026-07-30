@@ -38,6 +38,9 @@ func newP292InventoryResolver(contextWindow int) *p292InventoryResolver {
 		Images:              p292MetadataField(false),
 		PDFs:                p292MetadataField(false),
 		Thinking:            p292MetadataField(true),
+		SupportedReasoningEfforts: p292MetadataField(
+			[]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		),
 	}
 	return &p292InventoryResolver{
 		snapshot: provider.RuntimeInventorySnapshot{
@@ -609,6 +612,7 @@ func TestP292ResumeAdmissionFailsClosedAndWarnsOnlyOnCompatibleDrift(
 		t.Fatalf("metadata-incompatible admission block = %#v", block)
 	}
 	resolver.snapshot.Entries[0].Metadata = originalMetadata
+	resolver.snapshot.Entries[1].Metadata.SupportedReasoningEfforts = p292MetadataField([]string{"low"})
 
 	_, secondary, err := engine.resolveModelBindingCandidate(
 		context.Background(),

@@ -500,6 +500,10 @@ func childForkMetadata(
 	child.AgentGeneration = 0
 	child.AgentName = ""
 	child.AgentRole = ""
+	child.ModelRole = ""
+	if child.ModelBinding != nil {
+		child.ModelRole = "main"
+	}
 	child.Status = "idle"
 	child.WorktreePath = ""
 	child.WorktreeBranch = ""
@@ -1076,8 +1080,11 @@ type SessionMetadataFull struct {
 	AgentGeneration int64  `json:"agent_generation,omitempty"`
 	AgentName       string `json:"agent_name,omitempty"`
 	AgentRole       string `json:"agent_role,omitempty"`
-	Status          string `json:"status,omitempty"`
-	PermissionMode  string `json:"permission_mode,omitempty"`
+	// ModelRole is the fixed provider-routing role admitted for this Session.
+	// AgentRole remains the original Agent type that owns prompt/tool policy.
+	ModelRole      string `json:"model_role,omitempty"`
+	Status         string `json:"status,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
 	// QueryKernelVersion pins one query-loop owner for the lifetime of this
 	// session. Unknown versions must fail closed rather than reinterpret the
 	// transcript through another kernel.

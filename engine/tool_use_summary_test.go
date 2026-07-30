@@ -45,6 +45,7 @@ func TestQueryEmitsToolUseSummaryBetweenTurns(t *testing.T) {
 		QuerySource:          QuerySourceSDK,
 		ChatModel:            &callModelOptionsModel{},
 		SummaryModel:         summaryMdl,
+		ToolUseSummaryModel:  summaryMdl,
 		EmitToolUseSummaries: true,
 		MaxTurns:             &maxTurns,
 		Deps: &QueryDeps{
@@ -129,6 +130,7 @@ func TestQuerySkipsSummaryWhenGateDisabled(t *testing.T) {
 		QuerySource:          QuerySourceSDK,
 		ChatModel:            &callModelOptionsModel{},
 		SummaryModel:         summaryMdl,
+		ToolUseSummaryModel:  summaryMdl,
 		EmitToolUseSummaries: false, // gate disabled
 		MaxTurns:             &maxTurns,
 		Deps: &QueryDeps{
@@ -191,6 +193,7 @@ func TestQuerySkipsSummaryForSubagents(t *testing.T) {
 		QuerySource:          QuerySourceSDK,
 		ChatModel:            &callModelOptionsModel{},
 		SummaryModel:         summaryMdl,
+		ToolUseSummaryModel:  summaryMdl,
 		EmitToolUseSummaries: true,
 		MaxTurns:             &maxTurns,
 		Deps: &QueryDeps{

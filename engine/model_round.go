@@ -95,6 +95,20 @@ func runCanonicalModelRound(
 	if override := strings.TrimSpace(input.modelOverride); override != "" {
 		currentModel = override
 	}
+	modelRole := ""
+	modelProfile := ""
+	modelProvider := ""
+	modelEffort := effortValue
+	if identity := input.params.modelCall; identity != nil {
+		modelRole = identity.Role
+		if modelCallIdentityMatches(identity, currentModel) {
+			modelProfile = identity.Profile
+			modelProvider = identity.Provider
+			modelEffort = identity.Reasoning
+		} else {
+			modelEffort = ""
+		}
+	}
 
 	modelCtx := ctx
 	if result.toolUseContext != nil &&
@@ -112,6 +126,9 @@ func runCanonicalModelRound(
 		Tools:            toolInfos,
 		Signal:           modelCtx,
 		Model:            currentModel,
+		Provider:         modelProvider,
+		ModelRole:        modelRole,
+		ModelProfile:     modelProfile,
 		ToolChoice:       toolChoice,
 		ForcedToolName:   forcedToolName,
 		IsNonInteractive: isNonInteractive,
@@ -122,7 +139,7 @@ func runCanonicalModelRound(
 		SessionID:        getSessionID(input.params, result.toolUseContext),
 		SkipCacheWrite:   input.params.SkipCacheWrite,
 		MaxOutputTokens:  input.maxOutputTokensOverride,
-		EffortValue:      effortValue,
+		EffortValue:      modelEffort,
 		ProviderUsage:    input.deps.ProviderUsage,
 	}
 	if input.usageLogicalRoundID != "" {
@@ -227,13 +244,15 @@ func runCanonicalModelRound(
 			}
 		}
 		callOpts.Model = currentModel
-		callOpts.EffortValue = effortValue
+		callOpts.EffortValue = modelEffort
 		if currentModel != initialModel ||
 			input.mediaRecoveryAttempt == mediaRecoveryAttemptFallback {
 			// The active-model capability gate does not authorize a fallback
 			// provider. A fallback is therefore sent without provider-specific
 			// reasoning effort unless a future resolver proves that route too.
 			callOpts.EffortValue = ""
+			callOpts.Provider = ""
+			callOpts.ModelProfile = ""
 		}
 		retryConfig := execution.RetryConfig{
 			MaxRetries:    0,

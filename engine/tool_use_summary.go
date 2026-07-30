@@ -30,6 +30,7 @@ Examples:
 func generateToolUseSummaryAsync(
 	ctx context.Context,
 	summaryModel model.BaseChatModel,
+	summaryCall *modelCallIdentity,
 	toolUseBlocks []*schema.ToolCall,
 	toolResults []*schema.Message,
 	assistantMessages []*schema.Message,
@@ -48,15 +49,21 @@ func generateToolUseSummaryAsync(
 	if deps != nil {
 		providerUsage = deps.ProviderUsage
 	}
+	var logicalRoundID string
+	if providerUsage != nil {
+		logicalRoundID = providerUsage.NewLogicalRoundID()
+	}
 
 	go func() {
-		summary := generateToolUseSummary(
+		summary := generateToolUseSummaryWithCall(
 			ctx,
 			summaryModel,
+			summaryCall,
 			toolUseBlocks,
 			toolResults,
 			assistantMessages,
 			providerUsage,
+			logicalRoundID,
 		)
 		promise.Resolve(summary)
 	}()
@@ -72,6 +79,32 @@ func generateToolUseSummary(
 	toolResults []*schema.Message,
 	assistantMessages []*schema.Message,
 	providerUsage execution.ProviderUsageAdmitter,
+) string {
+	var logicalRoundID string
+	if providerUsage != nil {
+		logicalRoundID = providerUsage.NewLogicalRoundID()
+	}
+	return generateToolUseSummaryWithCall(
+		ctx,
+		summaryModel,
+		nil,
+		toolUseBlocks,
+		toolResults,
+		assistantMessages,
+		providerUsage,
+		logicalRoundID,
+	)
+}
+
+func generateToolUseSummaryWithCall(
+	ctx context.Context,
+	summaryModel model.BaseChatModel,
+	summaryCall *modelCallIdentity,
+	toolUseBlocks []*schema.ToolCall,
+	toolResults []*schema.Message,
+	assistantMessages []*schema.Message,
+	providerUsage execution.ProviderUsageAdmitter,
+	logicalRoundID string,
 ) string {
 	if summaryModel == nil {
 		return ""
@@ -120,11 +153,7 @@ func generateToolUseSummary(
 	summaryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	var logicalRoundID string
-	if providerUsage != nil {
-		logicalRoundID = providerUsage.NewLogicalRoundID()
-	}
-	result, err := execution.SideQueryWithRetry(summaryCtx, summaryModel, execution.SideQueryOptions{
+	sideQuery := execution.SideQueryOptions{
 		SystemPrompt: toolUseSummarySystemPrompt,
 		Messages: []*schema.Message{
 			{Role: schema.User, Content: sb.String()},
@@ -132,7 +161,20 @@ func generateToolUseSummary(
 		QuerySource:         "tool_use_summary_generation",
 		ProviderUsage:       providerUsage,
 		UsageLogicalRoundID: logicalRoundID,
-	}, nil)
+	}
+	if summaryCall != nil {
+		sideQuery.Model = summaryCall.Selector
+		sideQuery.Provider = summaryCall.Provider
+		sideQuery.ModelRole = summaryCall.Role
+		sideQuery.ModelProfile = summaryCall.Profile
+		sideQuery.EffortValue = summaryCall.Reasoning
+	}
+	result, err := execution.SideQueryWithRetry(
+		summaryCtx,
+		summaryModel,
+		sideQuery,
+		nil,
+	)
 	if err != nil {
 		return ""
 	}

@@ -43,6 +43,9 @@ func TestCompilePortfolioNamedProfile(t *testing.T) {
 			t.Fatalf("role %q = %q", role, snapshot.Roles[role])
 		}
 	}
+	if len(snapshot.ExplicitRoles) != 0 {
+		t.Fatalf("absent optional roles became explicit: %#v", snapshot.ExplicitRoles)
+	}
 	if len(snapshot.Revision) != 64 {
 		t.Fatalf("revision = %q", snapshot.Revision)
 	}
@@ -301,8 +304,14 @@ func TestCompilePortfolioValidatesRoleAndFailoverDefinitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if snapshot.Roles[RoleExplore] != "secondary" ||
+		snapshot.ExplicitRoles[RoleExplore] != "secondary" ||
 		len(snapshot.Failover[RoleMain].Alternates) != 1 {
-		t.Fatalf("role/failover snapshot = %#v/%#v", snapshot.Roles, snapshot.Failover)
+		t.Fatalf(
+			"role/explicit/failover snapshot = %#v/%#v/%#v",
+			snapshot.Roles,
+			snapshot.ExplicitRoles,
+			snapshot.Failover,
+		)
 	}
 	if _, err := CompilePortfolio(PortfolioCompileInput{
 		Sources:                  sources,
@@ -310,6 +319,51 @@ func TestCompilePortfolioValidatesRoleAndFailoverDefinitions(t *testing.T) {
 		Getenv:                   func(string) string { return "" },
 	}); err == nil || !strings.Contains(err.Error(), "legacy fallback_model") {
 		t.Fatalf("mixed failover ownership error = %v", err)
+	}
+}
+
+func TestCompilePortfolioExplicitRolePresenceIsDetachedAndRevisioned(t *testing.T) {
+	absentSources := validPortfolioSources()
+	absent, err := CompilePortfolio(PortfolioCompileInput{
+		Sources: absentSources,
+		Getenv:  func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	explicitSources := validPortfolioSources()
+	explicitSources.User.ModelRoles = map[string]string{"summary": "primary"}
+	explicit, err := CompilePortfolio(PortfolioCompileInput{
+		Sources: explicitSources,
+		Getenv:  func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if absent.Roles[RoleSummary] != explicit.Roles[RoleSummary] {
+		t.Fatalf("effective role compatibility changed: %#v %#v", absent.Roles, explicit.Roles)
+	}
+	if _, exists := absent.ExplicitRoles[RoleSummary]; exists {
+		t.Fatal("absent summary role was materialized as explicit")
+	}
+	if explicit.ExplicitRoles[RoleSummary] != "primary" {
+		t.Fatalf("explicit role = %#v", explicit.ExplicitRoles)
+	}
+	if absent.Revision == explicit.Revision {
+		t.Fatal("explicit role presence did not affect portfolio revision")
+	}
+
+	explicit.ExplicitRoles[RoleSummary] = "mutated"
+	again, err := CompilePortfolio(PortfolioCompileInput{
+		Sources: explicitSources,
+		Getenv:  func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.ExplicitRoles[RoleSummary] != "primary" {
+		t.Fatalf("returned explicit role map retained caller mutation: %#v", again.ExplicitRoles)
 	}
 }
 

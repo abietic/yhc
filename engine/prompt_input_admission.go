@@ -445,6 +445,48 @@ func (defaultPromptCapabilityResolver) ResolvePromptCapability(
 	return PromptCapabilityDecision{Status: status, Source: source}
 }
 
+func selectedPromptCapabilityDecision(
+	modelResolver ModelResolver,
+	fallback PromptCapabilityResolver,
+	selector string,
+	resolved provider.ResolvedConfig,
+) PromptCapabilityDecision {
+	if inventory, ok := modelResolver.(runtimeModelInventory); ok {
+		entry, err := inventory.ResolveInventorySelector(selector)
+		if err == nil &&
+			strings.TrimSpace(entry.ProfileID) != "" &&
+			!strings.HasPrefix(
+				strings.ToLower(strings.TrimSpace(entry.Selector)),
+				"legacy:",
+			) &&
+			entry.Provider == string(resolved.Provider) &&
+			entry.APIModel == resolved.Model {
+			source := "profile-metadata:" + strings.TrimSpace(
+				entry.Metadata.Images.Source,
+			)
+			if entry.Metadata.Images.Source == "" ||
+				entry.Metadata.Images.Source == "unknown" {
+				return PromptCapabilityDecision{
+					Status: PromptCapabilityUnknown,
+					Source: source,
+				}
+			}
+			status := PromptCapabilityUnsupported
+			if entry.Metadata.Images.Value {
+				status = PromptCapabilitySupported
+			}
+			return PromptCapabilityDecision{Status: status, Source: source}
+		}
+	}
+	if fallback == nil {
+		return PromptCapabilityDecision{Status: PromptCapabilityUnknown}
+	}
+	return fallback.ResolvePromptCapability(
+		resolved.Provider,
+		resolved.Model,
+	)
+}
+
 func normalizeRegistryProvider(raw string) (provider.Provider, error) {
 	if strings.EqualFold(strings.TrimSpace(raw), "ByteDance") {
 		return provider.ProviderAgenticArk, nil
@@ -876,18 +918,11 @@ func (e *QueryEngine) admitPromptInput(
 			resolved.Model,
 		)
 	}
-	if capabilityResolver == nil {
-		return nil, newPromptAdmissionError(
-			firstImagePart,
-			string(firstImageKind),
-			"capability_unknown",
-			string(resolved.Provider),
-			resolved.Model,
-		)
-	}
-	decision := capabilityResolver.ResolvePromptCapability(
-		resolved.Provider,
-		resolved.Model,
+	decision := selectedPromptCapabilityDecision(
+		modelResolver,
+		capabilityResolver,
+		selectedModelSpec,
+		resolved,
 	)
 	source := boundedRouteIdentity(decision.Source)
 	if source == "" ||
@@ -1100,8 +1135,7 @@ func (e *QueryEngine) bindAdmittedPromptRecoveryRoute(
 	capabilityResolver := e.config.PromptCapabilityResolver
 	baseModelSpec := e.config.Model
 	e.mu.Unlock()
-	if closed || currentModel == "" ||
-		modelResolver == nil || capabilityResolver == nil {
+	if closed || currentModel == "" || modelResolver == nil {
 		return nil, newPromptAdmissionError(
 			input.binding.firstImagePart,
 			string(input.binding.firstImageKind),
@@ -1122,9 +1156,11 @@ func (e *QueryEngine) bindAdmittedPromptRecoveryRoute(
 			resolved.Model,
 		)
 	}
-	decision := capabilityResolver.ResolvePromptCapability(
-		resolved.Provider,
-		resolved.Model,
+	decision := selectedPromptCapabilityDecision(
+		modelResolver,
+		capabilityResolver,
+		currentModel,
+		resolved,
 	)
 	source := boundedRouteIdentity(decision.Source)
 	if decision.Status != PromptCapabilitySupported || source == "" {
@@ -1190,7 +1226,7 @@ func (e *QueryEngine) checkAdmittedPromptBinding(
 			binding.model,
 		)
 	}
-	if modelResolver == nil || capabilityResolver == nil {
+	if modelResolver == nil {
 		return newPromptAdmissionError(
 			binding.firstImagePart,
 			string(binding.firstImageKind),
@@ -1211,9 +1247,11 @@ func (e *QueryEngine) checkAdmittedPromptBinding(
 			binding.model,
 		)
 	}
-	decision := capabilityResolver.ResolvePromptCapability(
-		resolved.Provider,
-		resolved.Model,
+	decision := selectedPromptCapabilityDecision(
+		modelResolver,
+		capabilityResolver,
+		currentModel,
+		resolved,
 	)
 	if decision.Status != PromptCapabilitySupported ||
 		boundedRouteIdentity(decision.Source) != binding.capabilitySource {

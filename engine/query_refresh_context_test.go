@@ -224,6 +224,7 @@ func TestQueryToolUseSummaryAsyncResolvedOnNextTurn(t *testing.T) {
 		MaxTurns:             &maxTurns,
 		ChatModel:            mdl,
 		SummaryModel:         summaryMdl,
+		ToolUseSummaryModel:  summaryMdl,
 		EmitToolUseSummaries: true,
 		ToolExecutor: func(ctx context.Context, toolName, jsonInput string) (string, error) {
 			return "content", nil

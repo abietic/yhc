@@ -4737,6 +4737,13 @@ func (a *App) applyModelSelection(modelID string) {
 		}
 		a.showNotification(message, NotifySuccess)
 		a.chat.AppendSystem(message)
+		for _, warning := range state.Warnings {
+			if warning == "" {
+				continue
+			}
+			a.showNotification(warning, NotifyWarning)
+			a.chat.AppendSystem("model change warning: " + warning)
+		}
 		return
 	}
 	a.showNotification("No engine configured", NotifyWarning)

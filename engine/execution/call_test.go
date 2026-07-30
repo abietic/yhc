@@ -545,6 +545,253 @@ func TestCallModelEffortCoexistsWithTaskBudget(t *testing.T) {
 	}
 }
 
+func TestCallModelLowersProviderReasoningEffortThroughTypedOptions(t *testing.T) {
+	tests := []struct {
+		name         string
+		provider     string
+		effort       string
+		typeFragment string
+		field        string
+		want         string
+	}{
+		{
+			name:         "openai xhigh",
+			provider:     providerAgenticOpenAI,
+			effort:       "xhigh",
+			typeFragment: "agenticopenai.openaiOptions",
+			field:        "reasoning",
+			want:         "xhigh",
+		},
+		{
+			name:         "ark minimal",
+			provider:     providerAgenticArk,
+			effort:       "minimal",
+			typeFragment: "agenticark.arkOptions",
+			field:        "reasoning",
+			want:         "minimal",
+		},
+		{
+			name:         "gemini high",
+			provider:     providerAgenticGemini,
+			effort:       "high",
+			typeFragment: "agenticgemini.options",
+			field:        "ThinkingConfig",
+			want:         "HIGH",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			chatModel := &captureCallOptionsModel{}
+			_, err := CallModel(
+				context.Background(),
+				chatModel,
+				[]*schema.Message{{Role: schema.User, Content: "hello"}},
+				nil,
+				nil,
+				CallModelOptions{
+					Provider:    tc.provider,
+					EffortValue: tc.effort,
+				},
+			)
+			if err != nil {
+				t.Fatalf("CallModel returned error: %v", err)
+			}
+			got, ok := extractReasoningOptionValue(
+				chatModel.streamOptions,
+				tc.typeFragment,
+				tc.field,
+			)
+			if !ok {
+				t.Fatalf(
+					"expected typed %s option in %#v",
+					tc.typeFragment,
+					chatModel.streamOptions,
+				)
+			}
+			if got != tc.want {
+				t.Fatalf("expected typed effort %q, got %q", tc.want, got)
+			}
+			if _, _, _, ok := findClaudeExtraFields(chatModel.streamOptions); ok {
+				t.Fatal("non-Claude effort must not use Claude extra fields")
+			}
+		})
+	}
+}
+
+func TestCallModelRejectsUnsupportedEffortBeforeProviderUse(t *testing.T) {
+	for _, tc := range []struct {
+		provider string
+		effort   string
+	}{
+		{provider: providerAgenticDeepSeek, effort: "high"},
+		{provider: providerAgenticQwen, effort: "low"},
+		{provider: providerAgenticGemini, effort: "medium"},
+		{provider: providerAgenticArk, effort: "xhigh"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			chatModel := &captureCallOptionsModel{}
+			usage := &countingProviderUsageAdmitter{}
+			_, err := CallModel(
+				context.Background(),
+				chatModel,
+				[]*schema.Message{{Role: schema.User, Content: "hello"}},
+				nil,
+				nil,
+				CallModelOptions{
+					Provider:            tc.provider,
+					EffortValue:         tc.effort,
+					ProviderUsage:       usage,
+					UsageLogicalRoundID: "round-1",
+				},
+			)
+			if err == nil {
+				t.Fatal("expected unsupported effort error")
+			}
+			if usage.admissions != 0 {
+				t.Fatalf("expected zero usage admissions, got %d", usage.admissions)
+			}
+			if len(chatModel.streamOptions) != 0 {
+				t.Fatalf("expected zero provider calls, got %#v", chatModel.streamOptions)
+			}
+		})
+	}
+}
+
+func TestCallModelAttributesFixedRoleAndProfileToProviderUsage(t *testing.T) {
+	chatModel := &captureCallOptionsModel{}
+	usage := &countingProviderUsageAdmitter{}
+	_, err := CallModel(
+		context.Background(),
+		chatModel,
+		[]*schema.Message{{Role: schema.User, Content: "hello"}},
+		nil,
+		nil,
+		CallModelOptions{
+			Model:               "secondary",
+			Provider:            providerAgenticOpenAI,
+			ModelRole:           "explore",
+			ModelProfile:        "secondary",
+			EffortValue:         "high",
+			ProviderUsage:       usage,
+			UsageLogicalRoundID: "round-1",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage.admissions != 1 ||
+		usage.descriptor.LogicalRoundID != "round-1" ||
+		usage.descriptor.ModelRole != "explore" ||
+		usage.descriptor.ModelProfile != "secondary" ||
+		usage.descriptor.ReasoningEffort != "high" {
+		t.Fatalf("usage descriptor = %#v", usage.descriptor)
+	}
+}
+
+type countingProviderUsageAdmitter struct {
+	admissions int
+	descriptor ProviderUsageDescriptor
+}
+
+func (a *countingProviderUsageAdmitter) NewLogicalRoundID() string {
+	return "round"
+}
+
+func (a *countingProviderUsageAdmitter) AdmitProviderUsage(
+	_ context.Context,
+	descriptor ProviderUsageDescriptor,
+) (ProviderUsageCall, error) {
+	a.admissions++
+	a.descriptor = descriptor
+	return countingProviderUsageCall{}, nil
+}
+
+type countingProviderUsageCall struct{}
+
+func (countingProviderUsageCall) ProviderCallID() string { return "counting-call" }
+func (countingProviderUsageCall) CompleteProviderUsage(*schema.TokenUsage) error {
+	return nil
+}
+
+func (countingProviderUsageCall) ReleaseProviderUsageBeforeDispatch() error {
+	return nil
+}
+
+func (countingProviderUsageCall) MarkProviderUsageAmbiguous(error) error {
+	return nil
+}
+
+func extractReasoningOptionValue(
+	options []model.Option,
+	typeFragment string,
+	fieldName string,
+) (string, bool) {
+	for _, option := range options {
+		payload, ok := extractImplSpecificPayload(option, typeFragment)
+		if !ok {
+			continue
+		}
+		field := payload.FieldByName(fieldName)
+		if !field.IsValid() {
+			continue
+		}
+		field = reflect.NewAt(
+			field.Type(),
+			unsafe.Pointer(field.UnsafeAddr()),
+		).Elem()
+		if field.IsNil() {
+			continue
+		}
+		value := field.Elem()
+		switch fieldName {
+		case "ThinkingConfig":
+			level := value.FieldByName("ThinkingLevel")
+			return level.String(), true
+		default:
+			effort := value.FieldByName("Effort")
+			if effort.Kind() == reflect.String {
+				return effort.String(), true
+			}
+			if method := effort.MethodByName("String"); method.IsValid() {
+				result := method.Call(nil)
+				if len(result) == 1 {
+					return result[0].String(), true
+				}
+			}
+			if effort.CanInterface() {
+				if text, ok := effort.Interface().(interface{ String() string }); ok {
+					return text.String(), true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+func extractImplSpecificPayload(
+	option model.Option,
+	typeFragment string,
+) (reflect.Value, bool) {
+	field := reflect.ValueOf(&option).Elem().FieldByName("implSpecificOptFn")
+	if !field.IsValid() {
+		return reflect.Value{}, false
+	}
+	field = reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem()
+	if field.IsNil() {
+		return reflect.Value{}, false
+	}
+	fnValue := reflect.ValueOf(field.Interface())
+	fnType := fnValue.Type()
+	if fnType.Kind() != reflect.Func ||
+		fnType.NumIn() != 1 ||
+		!strings.Contains(fnType.In(0).String(), typeFragment) {
+		return reflect.Value{}, false
+	}
+	arg := reflect.New(fnType.In(0).Elem())
+	fnValue.Call([]reflect.Value{arg})
+	return arg.Elem(), true
+}
+
 func TestCallModelForwardsFastModeAsSpeedField(t *testing.T) {
 	chatModel := &captureCallOptionsModel{}
 	_, err := CallModel(context.Background(), chatModel, []*schema.Message{{Role: schema.User, Content: "hello"}}, nil, nil, CallModelOptions{

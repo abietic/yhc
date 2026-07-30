@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -132,6 +133,7 @@ type ModelControlState struct {
 	SupportsReasoningEffort bool
 	ReasoningEffort         string
 	Durable                 bool
+	Warnings                []string
 }
 
 func (e *QueryEngine) resolveModelControl(
@@ -232,6 +234,21 @@ func (e *QueryEngine) changeModel(
 		modelSpec,
 		currentReasoning,
 	)
+	if err != nil &&
+		currentReasoning != "" &&
+		errors.Is(err, errModelReasoningUnsupported) {
+		state, binding, err = e.resolveModelBindingCandidate(
+			ctx,
+			modelSpec,
+			"",
+		)
+		if err == nil {
+			state.Warnings = append(
+				state.Warnings,
+				"model_reasoning_cleared: target route does not support the previous effort",
+			)
+		}
+	}
 	if err != nil {
 		return ModelControlState{}, err
 	}
@@ -345,7 +362,7 @@ func (e *QueryEngine) changeReasoningEffort(
 ) (string, error) {
 	level = strings.ToLower(strings.TrimSpace(level))
 	switch level {
-	case "default", "low", "medium", "high", "max":
+	case "default", "none", "minimal", "low", "medium", "high", "xhigh", "max":
 	default:
 		return "", fmt.Errorf("unsupported reasoning effort %q", level)
 	}
@@ -372,7 +389,7 @@ func (e *QueryEngine) changeReasoningEffort(
 	if err != nil {
 		return "", err
 	}
-	if !state.SupportsReasoningEffort {
+	if requested != "" && !state.SupportsReasoningEffort {
 		return "", fmt.Errorf(
 			"%s model %q does not support compatible reasoning effort",
 			state.Provider,
@@ -421,7 +438,7 @@ func (e *QueryEngine) changeReasoningEffort(
 		)
 	}
 	e.mu.Lock()
-	e.reasoningEffort = requested
+	e.reasoningEffort = state.ReasoningEffort
 	if binding != nil {
 		e.modelBinding = binding.Clone()
 	}

@@ -1071,7 +1071,7 @@ func runCanonicalAfterToolRound(
 
 	var nextPendingToolUseSummary *ToolUseSummaryPromise
 	if input.params.EmitToolUseSummaries &&
-		input.params.SummaryModel != nil &&
+		input.params.ToolUseSummaryModel != nil &&
 		len(input.toolUseBlocks) > 0 &&
 		(toolUseContext == nil || toolUseContext.AgentID == "") &&
 		(toolUseContext == nil ||
@@ -1079,7 +1079,8 @@ func runCanonicalAfterToolRound(
 			!toolUseContext.AbortController.Aborted()) {
 		nextPendingToolUseSummary = generateToolUseSummaryAsync(
 			ctx,
-			input.params.SummaryModel,
+			input.params.ToolUseSummaryModel,
+			input.params.toolUseSummaryCall,
 			input.toolUseBlocks,
 			toolResults,
 			input.assistantMessages,

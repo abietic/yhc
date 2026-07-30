@@ -162,56 +162,66 @@ type QueryEngineConfig struct {
 	CustomSystemPrompt          string
 	AppendSystemPrompt          string
 	Model                       string
-	FallbackModel               string
-	ModelResolver               ModelResolver
-	PromptCapabilityResolver    PromptCapabilityResolver
-	MaxTurns                    int
-	MaxBudgetUSD                float64
-	TaskBudget                  *TaskBudget
-	TokenBudgetTracker          *budget.TokenBudget
-	JSONSchema                  map[string]any
-	Clock                       func() time.Time
-	CanUseTool                  CanUseToolFn
-	PermissionPrompt            PermissionPromptFn
-	PermissionRegistry          *PermissionCoordinatorRegistry
-	PermissionProjectRoot       string
-	RootSessionID               string
-	ApprovalTracker             *permission.ApprovalTracker
-	RepeatedToolCallPrompt      RepeatedToolCallPromptFn
-	PermissionMode              permission.Mode
-	HookExecutor                *hooks.Executor
-	SummaryModel                model.BaseChatModel         // small/fast model for tool use summaries
-	SubagentModel               model.BaseChatModel         // smaller model for read-only sub-agents (explore, plan)
-	EmitToolUseSummaries        bool                        // feature gate for tool use summary generation
-	NotifyManager               *notify.NotificationManager // notification dispatcher
-	SkillRegistry               *skills.SkillRegistry
-	AgentRunner                 *tools.AgentRunner
-	TaskManager                 *tools.TaskManager
-	ShellManager                *tools.ShellManager
-	MCPManager                  *tools.MCPToolManager
-	OwnsMCPManager              bool
-	WebFetchModel               model.BaseChatModel
-	FileStateCache              *FileStateCache
-	AgentID                     string // non-empty when this engine is running a local/background sub-agent
-	AgentGeneration             int64  // current durable child execution generation
-	goalBinding                 *goalExecutionIdentity
-	goalUsageReporter           *goalUsageReporter
-	RuntimeState                *RuntimeStateStore
-	AdditionalDirs              []string // extra working directories added via /add-dir
-	PluginDirs                  []string // explicit plugin roots; defaults to user and project plugin directories
-	DisableBundledWorkflows     bool     // keep core commands while omitting the embedded prompt-workflow pack
-	WorktreePath                string
-	WorktreeBranch              string
-	EnableLongSessionServices   bool // interactive main-thread memory, extraction, and auto-dream
-	CommandEntrypoint           commands.Entrypoint
-	WorkspaceCommandRunner      WorkspaceCommandRunner
-	WorkspaceCommandTimeout     time.Duration
-	ApprovalReviewShadow        bool
-	ApprovalReviewer            permission.ApprovalReviewer
-	ApprovalReviewerRoute       permission.ApprovalReviewerRoute
-	ApprovalReviewTimeout       time.Duration
-	ApprovalReviewAudit         permission.ReviewAuditSink
-	GoalCapability              *GoalCapabilityConfig
+	// ModelRole is the fixed provider-routing role for this engine. Empty means
+	// main for root engines and preserves legacy child behavior.
+	ModelRole string
+	// ModelBinding seeds a child engine from its already committed execution
+	// admission. The engine re-admits this exact binding before provider use.
+	ModelBinding              *session.PersistedModelBinding
+	FallbackModel             string
+	ModelResolver             ModelResolver
+	PromptCapabilityResolver  PromptCapabilityResolver
+	MaxTurns                  int
+	MaxBudgetUSD              float64
+	TaskBudget                *TaskBudget
+	TokenBudgetTracker        *budget.TokenBudget
+	JSONSchema                map[string]any
+	Clock                     func() time.Time
+	CanUseTool                CanUseToolFn
+	PermissionPrompt          PermissionPromptFn
+	PermissionRegistry        *PermissionCoordinatorRegistry
+	PermissionProjectRoot     string
+	RootSessionID             string
+	ApprovalTracker           *permission.ApprovalTracker
+	RepeatedToolCallPrompt    RepeatedToolCallPromptFn
+	PermissionMode            permission.Mode
+	HookExecutor              *hooks.Executor
+	SummaryModel              model.BaseChatModel         // small/fast model for tool use summaries
+	SummaryModelSelector      string                      // truthful selector for trusted summary compatibility injection
+	SubagentModel             model.BaseChatModel         // smaller model for read-only sub-agents (explore, plan)
+	SubagentModelSelector     string                      // truthful selector for trusted Explore/Plan compatibility injection
+	EmitToolUseSummaries      bool                        // feature gate for tool use summary generation
+	NotifyManager             *notify.NotificationManager // notification dispatcher
+	SkillRegistry             *skills.SkillRegistry
+	AgentRunner               *tools.AgentRunner
+	TaskManager               *tools.TaskManager
+	ShellManager              *tools.ShellManager
+	MCPManager                *tools.MCPToolManager
+	OwnsMCPManager            bool
+	WebFetchModel             model.BaseChatModel
+	FileStateCache            *FileStateCache
+	AgentID                   string // non-empty when this engine is running a local/background sub-agent
+	AgentName                 string // original addressable Agent name, when configured
+	AgentRole                 string // original Agent type that owns prompt/tool policy
+	AgentGeneration           int64  // current durable child execution generation
+	goalBinding               *goalExecutionIdentity
+	goalUsageReporter         *goalUsageReporter
+	RuntimeState              *RuntimeStateStore
+	AdditionalDirs            []string // extra working directories added via /add-dir
+	PluginDirs                []string // explicit plugin roots; defaults to user and project plugin directories
+	DisableBundledWorkflows   bool     // keep core commands while omitting the embedded prompt-workflow pack
+	WorktreePath              string
+	WorktreeBranch            string
+	EnableLongSessionServices bool // interactive main-thread memory, extraction, and auto-dream
+	CommandEntrypoint         commands.Entrypoint
+	WorkspaceCommandRunner    WorkspaceCommandRunner
+	WorkspaceCommandTimeout   time.Duration
+	ApprovalReviewShadow      bool
+	ApprovalReviewer          permission.ApprovalReviewer
+	ApprovalReviewerRoute     permission.ApprovalReviewerRoute
+	ApprovalReviewTimeout     time.Duration
+	ApprovalReviewAudit       permission.ReviewAuditSink
+	GoalCapability            *GoalCapabilityConfig
 }
 
 // GoalCapabilityConfig carries the production capability decision into the
@@ -411,7 +421,11 @@ func newQueryEngineWithOptions(
 		restoreStaging:            newRestoreStagingLifecycle(construction.restoreStaging),
 		supportedInvocationPolicy: supportedInvocationPolicy,
 	}
-	eng.initializeModelBinding()
+	if config.ModelBinding != nil {
+		eng.initializeAdmittedModelBinding(config.ModelBinding)
+	} else {
+		eng.initializeModelBinding()
+	}
 	eng.sessionService = &SessionService{engine: eng}
 	eng.goalService = &goalService{engine: eng}
 	eng.worktreeLifecycle = eng.newWorktreeLifecycleService(
@@ -559,6 +573,7 @@ func newQueryEngineWithOptions(
 		subExec.PermissionProjectRoot = config.PermissionProjectRoot
 		subExec.RootSessionID = config.RootSessionID
 		subExec.ParentModelName = eng.config.Model
+		subExec.parentModelCallSnapshot = eng.modelCallIdentitySnapshot
 		subExec.ModelResolver = config.ModelResolver
 		subExec.PromptCapabilityResolver = config.PromptCapabilityResolver
 		subExec.RuntimeState = eng.runtimeState
@@ -585,6 +600,7 @@ func newQueryEngineWithOptions(
 		}
 		if config.SubagentModel != nil {
 			subExec.SubagentModel = config.SubagentModel
+			subExec.SubagentModelSelector = config.SubagentModelSelector
 		}
 		if eng.ownsAgentRunner || !eng.agentRunner.HasExecutor() {
 			eng.agentRunner.SetExecutor(subExec)
@@ -1541,6 +1557,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		if e.config.AgentID != "" {
 			querySource = QuerySourceAgent
 		}
+		toolUseSummary := e.toolUseSummaryModelCall(ctx)
 
 		params := QueryParams{
 			Messages:                baseMessages,
@@ -1557,7 +1574,10 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			TaskBudget:              e.config.TaskBudget,
 			TokenBudgetTracker:      e.config.TokenBudgetTracker,
 			ChatModel:               e.config.ChatModel,
+			modelCall:               e.modelCallIdentitySnapshot(),
 			SummaryModel:            e.config.SummaryModel,
+			ToolUseSummaryModel:     toolUseSummary.Model,
+			toolUseSummaryCall:      toolUseSummary.Identity,
 			EmitToolUseSummaries:    e.config.EmitToolUseSummaries,
 			InputCoordinator:        inputCoordinator,
 			ProjectGraphCheckpoint:  e.projectGraphCheckpoint,
@@ -4364,6 +4384,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if loaded != nil {
 		restoredUsage = loaded.Usage
 	}
+	if err := validateResumedModelRole(resumed.Metadata); err != nil {
+		return nil, err
+	}
 	modelAdmission := e.admitResumedModelBinding(
 		ctx,
 		resumed.Metadata.ModelBinding,
@@ -4399,6 +4422,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.config.ThreadID = restoredThreadID
 	e.config.AgentID = resumed.Metadata.AgentID
 	e.config.AgentGeneration = resumed.Metadata.AgentGeneration
+	e.config.AgentName = resumed.Metadata.AgentName
+	e.config.AgentRole = resumed.Metadata.AgentRole
+	e.config.ModelRole = resumed.Metadata.ModelRole
 	e.config.goalBinding = cloneGoalExecutionIdentity(restoredGoalBinding)
 	e.config.goalUsageReporter = nil
 	e.config.ParentSessionID = resumed.Metadata.ParentSessionID
