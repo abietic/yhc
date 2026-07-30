@@ -307,6 +307,9 @@ func runtimeEventCausationID(evt QueryEvent) string {
 		)
 	case evt.WorktreeLifecycle != nil:
 		return evt.WorktreeLifecycle.RecordID
+	case evt.ModelAttempt != nil &&
+		evt.ModelAttempt.AttemptID != "":
+		return evt.ModelAttempt.AttemptID
 	case evt.TombstoneUUID != "":
 		return evt.TombstoneUUID
 	default:

@@ -32,7 +32,7 @@ func TestP293ExcludedModelOwnersRemainOutsideRoleRouting(t *testing.T) {
 	}
 }
 
-func TestP293RoleRoutingAddsNoFailoverOrAdaptiveHealthOwner(t *testing.T) {
+func TestP293RoleRoutingAddsNoAdaptiveHealthOwner(t *testing.T) {
 	engineDir := p293SourceEngineDir(t)
 	roleFiles := []string{
 		filepath.Join(engineDir, "model_role.go"),
@@ -41,9 +41,6 @@ func TestP293RoleRoutingAddsNoFailoverOrAdaptiveHealthOwner(t *testing.T) {
 		filepath.Join(engineDir, "model", "reasoning_effort.go"),
 	}
 	forbidden := []string{
-		"FallbackModel",
-		"ResolvedFailoverPolicy",
-		"Failover",
 		"adaptiveHealth",
 		"routeHealth",
 	}

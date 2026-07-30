@@ -94,6 +94,9 @@ func (r *canonicalQueryRecorder) callModel(
 	toolInfos []*schema.ToolInfo,
 	opts execution.CallModelOptions,
 ) (*execution.CallModelResult, error) {
+	if err := opts.ProviderCallBudget.ReserveProviderCall(ctx); err != nil {
+		return nil, err
+	}
 	r.mu.Lock()
 	r.requestOrdinal++
 	request := canonicalModelRequest{
@@ -596,6 +599,51 @@ func canonicalEventPayload(normalizer *canonicalTraceNormalizer, event QueryEven
 	}
 	if event.TombstoneUUID != "" {
 		payload["tombstone_uuid"] = normalizer.identity(event.TombstoneUUID)
+	}
+	if event.ModelAttempt != nil {
+		attempt := event.ModelAttempt
+		payload["logical_request_id"] = normalizer.identity(
+			attempt.LogicalRequestID,
+		)
+		if attempt.LogicalRoundID != "" {
+			payload["logical_round_id"] = normalizer.identity(
+				attempt.LogicalRoundID,
+			)
+		}
+		if attempt.AttemptID != "" {
+			payload["attempt_id"] = normalizer.identity(attempt.AttemptID)
+		}
+		payload["attempt_index"] = attempt.AttemptIndex
+		if attempt.Role != "" {
+			payload["role"] = attempt.Role
+		}
+		if attempt.Profile != "" {
+			payload["profile"] = attempt.Profile
+		}
+		if attempt.Provider != "" {
+			payload["provider"] = attempt.Provider
+		}
+		if attempt.APIModel != "" {
+			payload["api_model"] = attempt.APIModel
+		}
+		if attempt.RouteIdentityDigest != "" {
+			payload["route_identity_digest"] = attempt.RouteIdentityDigest
+		}
+		if attempt.Phase != "" {
+			payload["attempt_phase"] = attempt.Phase
+		}
+		if attempt.FailureClass != "" {
+			payload["failure_class"] = attempt.FailureClass
+		}
+		if attempt.AdmissionCode != "" {
+			payload["admission_code"] = attempt.AdmissionCode
+		}
+		payload["retry_count"] = attempt.RetryCount
+		payload["switch_count"] = attempt.SwitchCount
+		payload["provider_call_count"] = attempt.ProviderCallCount
+		if attempt.OutputDisposition != "" {
+			payload["output_disposition"] = attempt.OutputDisposition
+		}
 	}
 	if event.Type == EventCanonicalProjection &&
 		event.CanonicalProjection != nil {
@@ -1205,16 +1253,27 @@ func canonicalPermissionHookTrace(t *testing.T, kernel queryKernel) canonicalTra
 func canonicalRetryFallbackTrace(t *testing.T, kernel queryKernel) canonicalTrace {
 	maxTurns := 3
 	retryModel := &canonicalScriptModel{}
+	resolver := &p294FailoverResolver{chain: p294Chain()}
 	var recorder *canonicalQueryRecorder
 	trace := runCanonicalQuery(t, "retry_fallback", QueryParams{
-		Messages:      []*schema.Message{{Role: schema.User, Content: "retry safely"}},
-		SystemPrompt:  &schema.Message{Role: schema.System, Content: "system"},
-		ChatModel:     retryModel,
-		FallbackModel: "fallback-model",
-		QuerySource:   QuerySourceSDK,
-		MaxTurns:      &maxTurns,
+		Messages:          []*schema.Message{{Role: schema.User, Content: "retry safely"}},
+		SystemPrompt:      &schema.Message{Role: schema.System, Content: "system"},
+		ChatModel:         retryModel,
+		QuerySource:       QuerySourceSDK,
+		MaxTurns:          &maxTurns,
+		modelResolver:     resolver,
+		commandEntrypoint: "headless",
+		retryBaseDelay:    time.Millisecond,
+		modelCall: &modelCallIdentity{
+			Role:      "main",
+			Selector:  "primary",
+			Profile:   "primary",
+			Provider:  "agenticopenai",
+			APIModel:  "primary-api",
+			Reasoning: "medium",
+		},
 		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{
-			MainLoopModel: "primary-model",
+			MainLoopModel: "primary",
 		}},
 	}, func(value *canonicalQueryRecorder) {
 		recorder = value
@@ -1239,7 +1298,9 @@ func canonicalRetryFallbackTrace(t *testing.T, kernel queryKernel) canonicalTrac
 		}
 	}, kernel)
 	requests := traceModelRequests(trace)
-	if len(requests) != 5 || requests[0].Model != "primary-model" || requests[4].Model != "fallback-model" {
+	if len(requests) != 5 ||
+		requests[0].Model != "primary" ||
+		requests[4].Model != "alternate" {
 		t.Fatalf("request route = %#v", requests)
 	}
 	for _, message := range requests[4].Messages {

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -117,6 +118,9 @@ type QueryParams struct {
 	Deps                      *QueryDeps
 	ChatModel                 model.BaseChatModel
 	modelCall                 *modelCallIdentity
+	modelResolver             ModelResolver
+	commandEntrypoint         string
+	retryBaseDelay            time.Duration
 	SummaryModel              model.BaseChatModel // compatibility owner for compaction and memory side calls
 	ToolUseSummaryModel       model.BaseChatModel // role-routed model used only by root tool-use summaries
 	toolUseSummaryCall        *modelCallIdentity

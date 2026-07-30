@@ -247,9 +247,7 @@ func TestAgenticInputConversionErrorDoesNotRetryOrFallback(t *testing.T) {
 	_, err := execution.CallModelWithRetry(
 		context.Background(),
 		execution.RetryConfig{
-			Model:         "primary",
-			FallbackModel: "fallback",
-			MaxRetries:    3,
+			MaxRetries: 3,
 		},
 		func(ctx context.Context, _ int) (*execution.CallModelResult, error) {
 			attempts++
@@ -259,9 +257,7 @@ func TestAgenticInputConversionErrorDoesNotRetryOrFallback(t *testing.T) {
 		nil,
 	)
 	var conversionErr *AgenticInputConversionError
-	var fallbackErr *execution.FallbackTriggeredError
 	if !errors.As(err, &conversionErr) ||
-		errors.As(err, &fallbackErr) ||
 		attempts != 1 ||
 		inner.streamCalls != 0 {
 		t.Fatalf(

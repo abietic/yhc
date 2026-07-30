@@ -117,7 +117,7 @@ func runProviderStressQuery(
 ) ([]QueryEvent, Terminal) {
 	t.Helper()
 	maxTurns := 2
-	return collectEvents(context.Background(), QueryParams{
+	params := QueryParams{
 		Messages:      []*schema.Message{{Role: schema.User, Content: "test provider stress"}},
 		SystemPrompt:  &schema.Message{Role: schema.System, Content: "test"},
 		QuerySource:   QuerySourceSDK,
@@ -130,17 +130,41 @@ func runProviderStressQuery(
 		Deps: &QueryDeps{
 			UUID: func() string { return "provider-stress-chain" },
 			CallModel: func(
-				_ context.Context,
+				ctx context.Context,
 				_ model.BaseChatModel,
 				_ []*schema.Message,
 				_ *schema.Message,
 				_ []*schema.ToolInfo,
 				opts execution.CallModelOptions,
 			) (*execution.CallModelResult, error) {
+				if err := opts.ProviderCallBudget.ReserveProviderCall(ctx); err != nil {
+					return nil, err
+				}
 				return call(opts)
 			},
 		},
-	})
+	}
+	if fallbackModel != "" {
+		chain := p294Chain()
+		chain.Primary.Selector = "main-model"
+		chain.Primary.APIModel = "main-model"
+		chain.Alternates[0].ProfileID = "fallback"
+		chain.Alternates[0].Call.Selector = fallbackModel
+		chain.Alternates[0].Call.ProfileID = "fallback"
+		chain.Alternates[0].Call.APIModel = fallbackModel
+		params.modelResolver = &p294FailoverResolver{chain: chain}
+		params.commandEntrypoint = "headless"
+		params.modelCall = &modelCallIdentity{
+			Role:      "main",
+			Selector:  "main-model",
+			Profile:   "primary",
+			Provider:  "agenticopenai",
+			APIModel:  "main-model",
+			Reasoning: "medium",
+		}
+		params.retryBaseDelay = time.Millisecond
+	}
+	return collectEvents(context.Background(), params)
 }
 
 func providerStressResult(content, modelName string) *execution.CallModelResult {

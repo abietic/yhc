@@ -162,6 +162,46 @@ func TestP242bGoalProviderUsageAdmissionAggregateAndBudget(t *testing.T) {
 	}
 }
 
+func TestP294GoalUsageKeepsExactAttemptAttribution(t *testing.T) {
+	eng, reporter, finish := newP242bGoalRuntime(t, 80)
+	defer finish()
+
+	call, err := reporter.AdmitProviderUsage(
+		context.Background(),
+		execution.ProviderUsageDescriptor{
+			LogicalRoundID:    reporter.NewLogicalRoundID(),
+			LogicalRequestID:  "request-1",
+			ModelAttemptID:    "attempt-2",
+			ModelAttemptIndex: 1,
+			ModelRetryIndex:   2,
+			ModelProfile:      "fallback-profile",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := call.CompleteProviderUsage(&schema.TokenUsage{
+		PromptTokens: 5, CompletionTokens: 2, TotalTokens: 7,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := eng.transcript.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.GoalUsageRecords) != 1 {
+		t.Fatalf("usage records = %#v", loaded.GoalUsageRecords)
+	}
+	record := loaded.GoalUsageRecords[0]
+	if record.LogicalRequestID != "request-1" ||
+		record.ModelAttemptID != "attempt-2" ||
+		record.ModelAttemptIndex != 1 ||
+		record.ModelRetryIndex != 2 ||
+		record.ModelProfile != "fallback-profile" {
+		t.Fatalf("attempt attribution = %#v", record)
+	}
+}
+
 func TestP242bGoalProviderUsagePreDispatchReleaseAndAmbiguousFailure(
 	t *testing.T,
 ) {
@@ -757,6 +797,11 @@ func p242bGoalUsageRecordForAdmission(
 		ExecutingAgentGeneration: admission.ExecutingAgentGeneration,
 		GoalTurnID:               admission.GoalTurnID,
 		LogicalRoundID:           admission.LogicalRoundID,
+		LogicalRequestID:         admission.LogicalRequestID,
+		ModelAttemptID:           admission.ModelAttemptID,
+		ModelAttemptIndex:        admission.ModelAttemptIndex,
+		ModelProfile:             admission.ModelProfile,
+		ModelRetryIndex:          admission.ModelRetryIndex,
 		ProviderCallID:           admission.ProviderCallID,
 		PromptTokens:             billable,
 		TotalTokens:              billable,

@@ -9,7 +9,6 @@ import (
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
-	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/provider"
@@ -377,44 +376,6 @@ func TestSubmitPromptInputHookRewriteIsUnambiguous(t *testing.T) {
 		assertEmptyPromptTranscript(t, engine)
 		assertNoActivePromptMedia(t, engine)
 	})
-}
-
-func TestSubmitPromptInputRejectsFallbackBeforeAlternateModelCall(t *testing.T) {
-	chatModel := &promptInputFallbackModel{}
-	engine := newPromptInputTestEngine(
-		t,
-		chatModel,
-		hooks.NewExecutor(),
-		DefaultPromptCapabilityResolver(),
-	)
-	engine.mu.Lock()
-	engine.config.FallbackModel = "fallback-model"
-	engine.mu.Unlock()
-
-	events, _ := engine.SubmitPromptInput(
-		context.Background(),
-		NewUntrustedPromptInput(
-			NewPromptTextPart("inspect"),
-			NewPromptImagePart(
-				testUserImagePNGBase64,
-				"image/png",
-				PromptImageDetailAuto,
-			),
-		),
-	)
-	terminal, observed := collectPromptInputEvents(t, events)
-	if terminal.Reason != TerminalPromptInputError {
-		t.Fatalf("terminal = %#v", terminal)
-	}
-	for _, event := range observed {
-		if event.Type == EventTombstone {
-			t.Fatalf("rich fallback transition became observable: %#v", observed)
-		}
-	}
-	if chatModel.calls != 1 {
-		t.Fatalf("model calls = %d, want only bound route", chatModel.calls)
-	}
-	assertNoActivePromptMedia(t, engine)
 }
 
 func TestP303RecoveryRouteBindingFreezesCandidateCapabilityAndGeneration(
@@ -844,33 +805,6 @@ func TestPromptRouteGenerationAdvancesOnPlanPhaseChanges(t *testing.T) {
 			engine.promptRouteGeneration,
 			initial+2,
 		)
-	}
-}
-
-type promptInputFallbackModel struct {
-	calls int
-}
-
-func (m *promptInputFallbackModel) Generate(
-	context.Context,
-	[]*schema.Message,
-	...einomodel.Option,
-) (*schema.Message, error) {
-	return nil, &execution.FallbackTriggeredError{
-		OriginalModel: "gpt-4o",
-		FallbackModel: "fallback-model",
-	}
-}
-
-func (m *promptInputFallbackModel) Stream(
-	context.Context,
-	[]*schema.Message,
-	...einomodel.Option,
-) (*schema.StreamReader[*schema.Message], error) {
-	m.calls++
-	return nil, &execution.FallbackTriggeredError{
-		OriginalModel: "gpt-4o",
-		FallbackModel: "fallback-model",
 	}
 }
 

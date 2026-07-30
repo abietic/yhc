@@ -398,6 +398,183 @@ func TestRoleResolverSnapshotsReachSharedRuntimeAcrossProvidersAndProfiles(
 	}
 }
 
+func TestResolveFailoverChainIsDetachedOrderedAndAdmissionAware(t *testing.T) {
+	primary := roleTestEntry(
+		"primary",
+		ProviderAgenticOpenAI,
+		"gpt-5",
+		"medium",
+	)
+	alternate := roleTestEntry(
+		"alternate",
+		ProviderAgenticOpenAI,
+		"gpt-5-mini",
+		"medium",
+	)
+	incompatible := roleTestEntry(
+		"incompatible",
+		ProviderAgenticOpenAI,
+		"gpt-5-nano",
+		"medium",
+	)
+	incompatible.Metadata.Images = enginemodel.MetadataField[bool]{
+		Value:  false,
+		Source: "test",
+	}
+	runtime := roleTestRuntime(nil, primary, alternate, incompatible)
+	runtime.portfolio.Failover = map[engineconfig.ModelRole]engineconfig.ResolvedFailoverPolicy{
+		engineconfig.RoleMain: {
+			Alternates: []engineconfig.ProfileID{
+				"alternate",
+				"incompatible",
+			},
+			On:               []string{"overloaded"},
+			MaxSwitches:      2,
+			MaxProviderCalls: 7,
+			MaxElapsedMS:     1234,
+		},
+	}
+
+	snapshot, err := runtime.ResolveFailoverChain(RoleResolutionInput{
+		Role:         engineconfig.RoleMain,
+		MainSelector: "primary",
+		Requirements: RoleRequirements{
+			NeedImage:       true,
+			RequestedEffort: "medium",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Primary.ProfileID != "primary" ||
+		snapshot.PortfolioRevision != "portfolio-revision" ||
+		snapshot.MaxSwitches != 2 ||
+		snapshot.MaxProviderCalls != 7 ||
+		snapshot.MaxElapsedMS != 1234 {
+		t.Fatalf("unexpected failover snapshot: %#v", snapshot)
+	}
+	if len(snapshot.Alternates) != 2 {
+		t.Fatalf("alternate count = %d, want 2", len(snapshot.Alternates))
+	}
+	if snapshot.Alternates[0].Call.ProfileID != "alternate" ||
+		snapshot.Alternates[0].AdmissionCode != "" {
+		t.Fatalf("admitted alternate = %#v", snapshot.Alternates[0])
+	}
+	if snapshot.Alternates[1].ProfileID != "incompatible" ||
+		snapshot.Alternates[1].AdmissionCode != "capability_image" {
+		t.Fatalf("incompatible alternate = %#v", snapshot.Alternates[1])
+	}
+	if len(runtime.routes.models) != 0 {
+		t.Fatalf("detached resolution initialized %d routes", len(runtime.routes.models))
+	}
+
+	snapshot.On[0] = "mutated"
+	if runtime.portfolio.Failover[engineconfig.RoleMain].On[0] != "overloaded" {
+		t.Fatal("failover snapshot aliases portfolio policy")
+	}
+}
+
+func TestP294FailoverCandidateAdmissionCodesAreStableAndNoCall(t *testing.T) {
+	tests := []struct {
+		name         string
+		requirements RoleRequirements
+		mutate       func(*RuntimeInventoryEntry)
+		wantCode     string
+	}{
+		{
+			name:         "image",
+			requirements: RoleRequirements{NeedImage: true},
+			mutate: func(entry *RuntimeInventoryEntry) {
+				entry.Metadata.Images.Value = false
+			},
+			wantCode: "capability_image",
+		},
+		{
+			name:         "pdf",
+			requirements: RoleRequirements{NeedPDF: true},
+			mutate: func(entry *RuntimeInventoryEntry) {
+				entry.Metadata.PDFs.Value = false
+			},
+			wantCode: "capability_pdf",
+		},
+		{
+			name:         "reasoning history",
+			requirements: RoleRequirements{NeedReasoningHistory: true},
+			mutate: func(entry *RuntimeInventoryEntry) {
+				entry.Metadata.Thinking.Value = false
+			},
+			wantCode: "capability_reasoning_history",
+		},
+		{
+			name:         "reasoning effort",
+			requirements: RoleRequirements{RequestedEffort: "medium"},
+			mutate: func(entry *RuntimeInventoryEntry) {
+				entry.Metadata.SupportedReasoningEfforts.Value = []string{"low"}
+			},
+			wantCode: "capability_reasoning_effort",
+		},
+		{
+			name:         "smaller context",
+			requirements: RoleRequirements{PromptTokens: 9},
+			mutate: func(entry *RuntimeInventoryEntry) {
+				entry.Metadata.ContextWindowTokens.Value = 8
+			},
+			wantCode: "context_window",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			primary := roleTestEntry(
+				"primary",
+				ProviderAgenticOpenAI,
+				"gpt-5",
+				"medium",
+			)
+			alternate := roleTestEntry(
+				"alternate",
+				ProviderAgenticOpenAI,
+				"gpt-5-mini",
+				"medium",
+			)
+			test.mutate(&alternate)
+			runtime := roleTestRuntime(nil, primary, alternate)
+			runtime.portfolio.Failover = map[engineconfig.ModelRole]engineconfig.ResolvedFailoverPolicy{
+				engineconfig.RoleMain: {
+					Alternates:       []engineconfig.ProfileID{"alternate"},
+					On:               []string{"overloaded"},
+					MaxSwitches:      1,
+					MaxProviderCalls: 6,
+					MaxElapsedMS:     45000,
+				},
+			}
+			snapshot, err := runtime.ResolveFailoverChain(
+				RoleResolutionInput{
+					Role:         engineconfig.RoleMain,
+					MainSelector: "primary",
+					Requirements: test.requirements,
+				},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(snapshot.Alternates) != 1 ||
+				snapshot.Alternates[0].AdmissionCode != test.wantCode {
+				t.Fatalf(
+					"candidate = %#v, want code %q",
+					snapshot.Alternates,
+					test.wantCode,
+				)
+			}
+			if len(runtime.routes.models) != 0 {
+				t.Fatalf(
+					"candidate admission initialized %d routes",
+					len(runtime.routes.models),
+				)
+			}
+		})
+	}
+}
+
 func roleTestRuntime(
 	explicit map[engineconfig.ModelRole]engineconfig.ProfileID,
 	entries ...RuntimeInventoryEntry,

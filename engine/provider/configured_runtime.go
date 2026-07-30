@@ -514,7 +514,7 @@ func compileLegacyPortfolio(
 		Alternates:       []engineconfig.ProfileID{fallbackProfileID},
 		On:               []string{"overloaded"},
 		MaxSwitches:      1,
-		MaxProviderCalls: 2,
+		MaxProviderCalls: 6,
 		MaxElapsedMS:     45000,
 	}
 	return snapshot, nil

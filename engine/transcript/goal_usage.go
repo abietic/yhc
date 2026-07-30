@@ -32,6 +32,11 @@ type GoalUsageRecord struct {
 	ExecutingAgentGeneration int64  `json:"executing_agent_generation,omitempty"`
 	GoalTurnID               string `json:"goal_turn_id"`
 	LogicalRoundID           string `json:"logical_round_id"`
+	LogicalRequestID         string `json:"logical_request_id,omitempty"`
+	ModelAttemptID           string `json:"model_attempt_id,omitempty"`
+	ModelAttemptIndex        int    `json:"model_attempt_index,omitempty"`
+	ModelProfile             string `json:"model_profile,omitempty"`
+	ModelRetryIndex          int    `json:"model_retry_index,omitempty"`
 	ProviderCallID           string `json:"provider_call_id"`
 	PromptTokens             uint64 `json:"prompt_tokens"`
 	CachedPromptTokens       uint64 `json:"cached_prompt_tokens,omitempty"`
@@ -64,6 +69,24 @@ func ValidateGoalUsageRecord(record GoalUsageRecord) error {
 		if strings.TrimSpace(value) == "" || value != strings.TrimSpace(value) ||
 			strings.ContainsRune(value, '\x00') {
 			return fmt.Errorf("invalid %s", name)
+		}
+	}
+	if record.LogicalRequestID != "" ||
+		record.ModelAttemptID != "" ||
+		record.ModelProfile != "" {
+		for name, value := range map[string]string{
+			"logical request ID": record.LogicalRequestID,
+			"model attempt ID":   record.ModelAttemptID,
+			"model profile":      record.ModelProfile,
+		} {
+			if strings.TrimSpace(value) == "" ||
+				value != strings.TrimSpace(value) ||
+				strings.ContainsRune(value, '\x00') {
+				return fmt.Errorf("invalid %s", name)
+			}
+		}
+		if record.ModelAttemptIndex < 0 || record.ModelRetryIndex < 0 {
+			return errors.New("invalid model attempt or retry index")
 		}
 	}
 	if strings.TrimSpace(record.RootAgentID) != "" {

@@ -7,11 +7,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine/execution"
+	"github.com/abietic/yhc/engine/provider"
 )
 
 type p135c1ModelRequest struct {
@@ -320,6 +322,43 @@ func TestP135c1ProjectGraphPreservesFallbackRequestCountAndTerminalMapping(t *te
 		ChatModel:     &canonicalScriptModel{},
 		FallbackModel: "fallback-model",
 		QuerySource:   QuerySourceSDK,
+		modelResolver: &p294FailoverResolver{chain: provider.FailoverChainSnapshot{
+			Role: "main",
+			Primary: provider.RoleCallSnapshot{
+				Role:                "main",
+				Selector:            "primary-model",
+				ProfileID:           "primary",
+				Provider:            "agenticclaude",
+				APIModel:            "primary-model",
+				RouteIdentityDigest: "primary-route",
+				ReasoningEffort:     "high",
+			},
+			Alternates: []provider.FailoverCandidateSnapshot{{
+				ProfileID: "fallback",
+				Call: provider.RoleCallSnapshot{
+					Role:                "main",
+					Selector:            "fallback-model",
+					ProfileID:           "fallback",
+					Provider:            "agenticclaude",
+					APIModel:            "fallback-model",
+					RouteIdentityDigest: "fallback-route",
+				},
+			}},
+			On:               []string{"overloaded"},
+			MaxSwitches:      1,
+			MaxProviderCalls: 6,
+			MaxElapsedMS:     45000,
+		}},
+		commandEntrypoint: "headless",
+		modelCall: &modelCallIdentity{
+			Role:      "main",
+			Selector:  "primary-model",
+			Profile:   "primary",
+			Provider:  "agenticclaude",
+			APIModel:  "primary-model",
+			Reasoning: "high",
+		},
+		retryBaseDelay: time.Millisecond,
 		ToolUseContext: &ToolUseContext{Options: &ToolUseOptions{
 			MainLoopModel: "primary-model",
 			EffortValue:   "high",
@@ -335,8 +374,30 @@ func TestP135c1ProjectGraphPreservesFallbackRequestCountAndTerminalMapping(t *te
 			projectGraphRound,
 		) (canonicalModelRoundInput, error) {
 			return canonicalModelRoundInput{
-				params:            params,
-				deps:              &QueryDeps{UUID: func() string { return "uuid" }, CallModel: recorder.callModel},
+				params: params,
+				deps: &QueryDeps{
+					UUID: func() string { return "uuid" },
+					CallModel: func(
+						ctx context.Context,
+						chatModel model.BaseChatModel,
+						messages []*schema.Message,
+						systemPrompt *schema.Message,
+						toolInfos []*schema.ToolInfo,
+						opts execution.CallModelOptions,
+					) (*execution.CallModelResult, error) {
+						if err := opts.ProviderCallBudget.ReserveProviderCall(ctx); err != nil {
+							return nil, err
+						}
+						return recorder.callModel(
+							ctx,
+							chatModel,
+							messages,
+							systemPrompt,
+							toolInfos,
+							opts,
+						)
+					},
+				},
 				messagesForQuery:  []*schema.Message{{Role: schema.User, Content: "retry"}},
 				toolUseContext:    params.ToolUseContext,
 				cancellationChain: NewCancellationChain(context.Background()),

@@ -39,6 +39,10 @@ type QueryEvent struct {
 	// For tombstones
 	TombstoneUUID string
 
+	// ModelAttempt carries bounded non-secret identity for model-attempt
+	// lifecycle events and attempt-owned assistant projections.
+	ModelAttempt *ModelAttemptEvent
+
 	// For user interruption
 	InterruptionToolUse bool
 
@@ -148,6 +152,7 @@ const (
 	EventPlanStateTransition QueryEventType = "plan_state_transition"
 	EventGoalLifecycle       QueryEventType = "goal_lifecycle"
 	EventCanonicalProjection QueryEventType = "canonical_projection"
+	EventModelAttempt        QueryEventType = "model_attempt"
 )
 
 // RuntimeEventEnvelope identifies and orders an event independently of its
@@ -202,7 +207,8 @@ func (e QueryEvent) Family() RuntimeEventFamily {
 	switch e.Type {
 	case EventStreamRequestStart:
 		return RuntimeFamilyThread
-	case EventAssistant, EventStream, EventAttachment, EventTombstone:
+	case EventAssistant, EventStream, EventAttachment, EventTombstone,
+		EventModelAttempt:
 		return RuntimeFamilyTurnMessage
 	case EventCommandResult:
 		return RuntimeFamilyTurnMessage
@@ -238,11 +244,52 @@ func IsLosslessRuntimeEvent(eventType QueryEventType) bool {
 		EventGoalLifecycle,
 		EventWorktreeLifecycle,
 		EventCanonicalProjection,
+		EventModelAttempt,
 		EventTerminal:
 		return true
 	default:
 		return false
 	}
+}
+
+type ModelAttemptPhase string
+
+const (
+	ModelAttemptCandidateSkipped ModelAttemptPhase = "candidate_skipped"
+	ModelAttemptStarted          ModelAttemptPhase = "started"
+	ModelAttemptRetryWait        ModelAttemptPhase = "retry_wait"
+	ModelAttemptFailed           ModelAttemptPhase = "failed"
+	ModelAttemptCommitted        ModelAttemptPhase = "committed"
+)
+
+type ModelAttemptOutputDisposition string
+
+const (
+	ModelAttemptOutputNeverStarted ModelAttemptOutputDisposition = "never_started"
+	ModelAttemptOutputDiscarded    ModelAttemptOutputDisposition = "discarded"
+	ModelAttemptOutputCommitted    ModelAttemptOutputDisposition = "committed"
+)
+
+// ModelAttemptEvent is a bounded safe attempt projection. It intentionally
+// excludes account, endpoint, authentication, raw response, and prompt data.
+type ModelAttemptEvent struct {
+	LogicalRequestID    string
+	LogicalRoundID      string
+	AttemptID           string
+	AttemptIndex        int
+	Role                string
+	Profile             string
+	Provider            string
+	APIModel            string
+	RouteIdentityDigest string
+	Phase               ModelAttemptPhase
+	FailureClass        string
+	AdmissionCode       string
+	RetryCount          int
+	SwitchCount         int
+	ProviderCallCount   int
+	LatencyMS           int64
+	OutputDisposition   ModelAttemptOutputDisposition
 }
 
 // CommandResultStatus is the renderer-neutral outcome of one slash command.

@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/cloudwego/eino/schema"
@@ -185,17 +187,79 @@ func runCanonicalModelRound(
 		input.userContext,
 	)
 	preparedMessagesForCall = normalizeMessagesForAPI(preparedMessagesForCall)
+	immutablePreparedMessages, cloneErr := cloneModelRequestMessages(
+		preparedMessagesForCall,
+	)
+	if cloneErr != nil {
+		terminal := Terminal{
+			Reason: TerminalPersistenceError,
+			Err:    fmt.Errorf("snapshot model request: %w", cloneErr),
+		}
+		result.terminal = &terminal
+		return result
+	}
+	immutableSystemPrompt, cloneErr := cloneModelRequestSystemPrompt(
+		input.fullSystemPrompt,
+	)
+	if cloneErr != nil {
+		terminal := Terminal{
+			Reason: TerminalPersistenceError,
+			Err:    fmt.Errorf("snapshot model system prompt: %w", cloneErr),
+		}
+		result.terminal = &terminal
+		return result
+	}
+	immutableToolInfos, cloneErr := cloneModelRequestToolInfos(toolInfos)
+	if cloneErr != nil {
+		terminal := Terminal{
+			Reason: TerminalPersistenceError,
+			Err:    fmt.Errorf("snapshot model tool schemas: %w", cloneErr),
+		}
+		result.terminal = &terminal
+		return result
+	}
 
 	routeGuard := input.routeGuard
 	if routeGuard == nil {
 		routeGuard = input.params.promptRouteGuard
 	}
 	dispatchGuard := input.params.modelDispatchGuard
-	fallbackModel := input.params.FallbackModel
-	if input.disableGenericFallback {
-		fallbackModel = ""
+	callOpts.FallbackModel = ""
+	coordinator, coordinatorErr := newModelAttemptCoordinator(
+		input.params,
+		immutablePreparedMessages,
+		callOpts.UsageLogicalRoundID,
+		input.deps.UUID,
+	)
+	if coordinatorErr != nil {
+		terminal := Terminal{
+			Reason: TerminalPromptInputError,
+			Err:    coordinatorErr,
+		}
+		result.terminal = &terminal
+		return result
 	}
-	callOpts.FallbackModel = fallbackModel
+	if input.disableGenericFallback ||
+		input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
+		coordinator.enabled = false
+	}
+	var activeAttempt *activeModelAttempt
+	var modelPreparer runtimeModelPreparer
+	if preparer, ok := input.params.modelResolver.(runtimeModelPreparer); ok {
+		modelPreparer = preparer
+	}
+	if coordinator.enabled {
+		var ok bool
+		activeAttempt, ok = coordinator.next(input.yield)
+		if !ok {
+			terminal := Terminal{
+				Reason: TerminalModelError,
+				Err:    fmt.Errorf("model failover policy has no admitted primary"),
+			}
+			result.terminal = &terminal
+			return result
+		}
+	}
 	for {
 		result.assistantMessages = nil
 		result.toolUseBlocks = nil
@@ -204,6 +268,32 @@ func runCanonicalModelRound(
 		result.shouldPreventContinuation = input.shouldPreventContinuation
 		result.withheldError = nil
 		result.withheldReason = ""
+		if activeAttempt != nil {
+			currentModel = activeAttempt.candidate.call.Selector
+			modelRole = string(activeAttempt.candidate.call.Role)
+			modelProfile = activeAttempt.candidate.call.ProfileID
+			modelProvider = activeAttempt.candidate.call.Provider
+			modelEffort = activeAttempt.candidate.call.ReasoningEffort
+			preparedMessagesForCall, cloneErr = cloneModelRequestMessages(
+				immutablePreparedMessages,
+			)
+			if cloneErr != nil {
+				terminal := Terminal{
+					Reason: TerminalPersistenceError,
+					Err: fmt.Errorf(
+						"restore immutable model request: %w",
+						cloneErr,
+					),
+				}
+				result.terminal = &terminal
+				return result
+			}
+			if activeAttempt.index > 0 {
+				preparedMessagesForCall = stripSignatureBlocks(
+					preparedMessagesForCall,
+				)
+			}
+		}
 
 		if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
 			if err := modelCtx.Err(); err != nil {
@@ -243,10 +333,40 @@ func runCanonicalModelRound(
 				return result
 			}
 		}
+		if activeAttempt != nil && !activeAttempt.routePrepared {
+			if modelPreparer != nil {
+				if _, err := modelPreparer.PrepareModel(
+					modelCtx,
+					currentModel,
+				); err != nil {
+					coordinator.emit(
+						input.yield,
+						activeAttempt,
+						ModelAttemptFailed,
+						execution.ModelFailureUnknown,
+						"route_construction",
+						ModelAttemptOutputNeverStarted,
+					)
+					terminal := Terminal{
+						Reason: TerminalModelError,
+						Err: fmt.Errorf(
+							"construct admitted model route: %w",
+							err,
+						),
+					}
+					result.terminal = &terminal
+					return result
+				}
+			}
+		}
 		callOpts.Model = currentModel
+		callOpts.ModelRole = modelRole
+		callOpts.ModelProfile = modelProfile
+		callOpts.Provider = modelProvider
 		callOpts.EffortValue = modelEffort
-		if currentModel != initialModel ||
-			input.mediaRecoveryAttempt == mediaRecoveryAttemptFallback {
+		if activeAttempt == nil &&
+			(currentModel != initialModel ||
+				input.mediaRecoveryAttempt == mediaRecoveryAttemptFallback) {
 			// The active-model capability gate does not authorize a fallback
 			// provider. A fallback is therefore sent without provider-specific
 			// reasoning effort unless a future resolver proves that route too.
@@ -255,10 +375,23 @@ func runCanonicalModelRound(
 			callOpts.ModelProfile = ""
 		}
 		retryConfig := execution.RetryConfig{
-			MaxRetries:    0,
-			Model:         currentModel,
-			FallbackModel: fallbackModel,
-			QuerySource:   string(input.params.QuerySource),
+			MaxRetries: 0,
+			BaseDelay:  input.params.retryBaseDelay,
+		}
+		var attemptDispatchErr error
+		if dispatchGuard != nil {
+			retryConfig.BeforeDispatch = func(
+				_ context.Context,
+				_ int,
+			) error {
+				attemptDispatchErr = dispatchGuard(currentModel)
+				return attemptDispatchErr
+			}
+		}
+		if activeAttempt != nil {
+			retryConfig.MaxConsecutiveOverloadErrors = execution.Max529Retries
+			retryConfig.Budget = coordinator.budget
+			callOpts.ProviderCallBudget = coordinator.budget
 		}
 		if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
 			if err := modelCtx.Err(); err != nil {
@@ -270,31 +403,72 @@ func runCanonicalModelRound(
 				return result
 			}
 		}
-		var attemptDispatchErr error
 		callResult, callErr := execution.CallModelWithRetry(
 			modelCtx,
 			retryConfig,
-			func(retryCtx context.Context, _ int) (*execution.CallModelResult, error) {
-				if dispatchGuard != nil {
-					if err := dispatchGuard(currentModel); err != nil {
-						attemptDispatchErr = err
-						return nil, err
-					}
+			func(retryCtx context.Context, retryIndex int) (*execution.CallModelResult, error) {
+				dispatchMessages, restoreErr := cloneModelRequestMessages(
+					preparedMessagesForCall,
+				)
+				if restoreErr != nil {
+					return nil, fmt.Errorf(
+						"restore immutable model messages: %w",
+						restoreErr,
+					)
+				}
+				dispatchSystemPrompt, restoreErr := cloneModelRequestSystemPrompt(
+					immutableSystemPrompt,
+				)
+				if restoreErr != nil {
+					return nil, fmt.Errorf(
+						"restore immutable model system prompt: %w",
+						restoreErr,
+					)
+				}
+				dispatchToolInfos, restoreErr := cloneModelRequestToolInfos(
+					immutableToolInfos,
+				)
+				if restoreErr != nil {
+					return nil, fmt.Errorf(
+						"restore immutable model tool schemas: %w",
+						restoreErr,
+					)
+				}
+				dispatchCallOpts := callOpts
+				dispatchCallOpts.SystemPrompt = dispatchSystemPrompt
+				dispatchCallOpts.Tools = dispatchToolInfos
+				if activeAttempt != nil {
+					activeAttempt.retries = retryIndex
+					dispatchCallOpts.UsageLogicalRequestID = coordinator.logicalRequestID
+					dispatchCallOpts.UsageModelAttemptID = activeAttempt.id
+					dispatchCallOpts.UsageModelAttemptIndex = activeAttempt.index
+					dispatchCallOpts.UsageModelRetryIndex = retryIndex
 				}
 				return input.deps.CallModel(
 					retryCtx,
 					input.params.ChatModel,
-					preparedMessagesForCall,
-					input.fullSystemPrompt,
-					toolInfos,
-					callOpts,
+					dispatchMessages,
+					dispatchSystemPrompt,
+					dispatchToolInfos,
+					dispatchCallOpts,
 				)
 			},
 			func(info execution.RetryWaitInfo) {
 				if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
 					return
 				}
-				input.yield(QueryEvent{
+				if activeAttempt != nil {
+					activeAttempt.retries = info.Attempt + 1
+					coordinator.emit(
+						input.yield,
+						activeAttempt,
+						ModelAttemptRetryWait,
+						execution.ClassifyModelFailure(info.Error),
+						"",
+						ModelAttemptOutputNeverStarted,
+					)
+				}
+				event := QueryEvent{
 					Type: EventAttachment,
 					AttachmentMessage: &schema.Message{
 						Role:    schema.User,
@@ -308,10 +482,21 @@ func runCanonicalModelRound(
 							"is_529":          info.Is529,
 						},
 					},
-				})
+				}
+				input.yield(coordinator.annotate(event, activeAttempt))
 			},
 		)
 		if attemptDispatchErr != nil {
+			if activeAttempt != nil {
+				coordinator.emit(
+					input.yield,
+					activeAttempt,
+					ModelAttemptFailed,
+					execution.ModelFailureUnknown,
+					"dispatch_guard",
+					ModelAttemptOutputNeverStarted,
+				)
+			}
 			terminal := Terminal{
 				Reason: TerminalPromptInputError,
 				Err:    attemptDispatchErr,
@@ -319,43 +504,41 @@ func runCanonicalModelRound(
 			result.terminal = &terminal
 			return result
 		}
-		if fallbackErr, retryModel, ok := resolveFallbackRetry(
-			callErr,
-			currentModel,
-			fallbackModel,
-		); ok {
-			if dispatchGuard != nil {
-				if err := dispatchGuard(retryModel); err != nil {
-					terminal := Terminal{
-						Reason: TerminalPromptInputError,
-						Err:    err,
-					}
-					result.terminal = &terminal
-					return result
-				}
-			}
-			if routeGuard != nil {
-				if err := routeGuard(retryModel); err != nil {
-					terminal := Terminal{
-						Reason: TerminalPromptInputError,
-						Err:    err,
-					}
-					result.terminal = &terminal
-					return result
-				}
-			}
-			currentModel = retryModel
-			handleFallbackRetry(
+		callFailure := execution.ClassifyModelFailure(callErr)
+		nextCandidate, canSwitch := coordinator.nextSwitchCandidate(
+			modelCtx,
+			activeAttempt,
+			callFailure,
+			modelPreparer,
+			input.yield,
+		)
+		if canSwitch {
+			coordinator.discard(input.yield, activeAttempt, callFailure)
+			activeAttempt = coordinator.startCandidate(
 				input.yield,
-				result.toolUseContext,
-				result.assistantMessages,
-				fallbackErr,
-				retryModel,
-				&preparedMessagesForCall,
+				nextCandidate,
+				true,
 			)
 			continue
 		}
 		if callErr != nil {
+			if activeAttempt != nil &&
+				callFailure == execution.ModelFailureOverloaded {
+				callErr = coordinator.safeTerminalError(
+					activeAttempt,
+					callFailure,
+				)
+			}
+			if activeAttempt != nil {
+				coordinator.emit(
+					input.yield,
+					activeAttempt,
+					ModelAttemptFailed,
+					callFailure,
+					"",
+					coordinator.terminalDisposition(activeAttempt),
+				)
+			}
 			if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
 				result.withheldError = recovery.TerminalMessage(
 					mediaRecoveryStage(input.mediaRecoveryAttempt),
@@ -395,7 +578,12 @@ func runCanonicalModelRound(
 			callResult.StreamReader,
 			streamingExecutor,
 			func(event execution.QueryEvent) {
-				input.yield(toEngineQueryEvent(event))
+				input.yield(
+					coordinator.annotate(
+						toEngineQueryEvent(event),
+						activeAttempt,
+					),
+				)
 			},
 		)
 		streamingExecutor.Discard()
@@ -405,43 +593,45 @@ func runCanonicalModelRound(
 				streamErr,
 			)
 		}
-		if fallbackErr, retryModel, ok := resolveFallbackRetry(
-			streamErr,
-			currentModel,
-			fallbackModel,
-		); ok {
-			if dispatchGuard != nil {
-				if err := dispatchGuard(retryModel); err != nil {
-					terminal := Terminal{
-						Reason: TerminalPromptInputError,
-						Err:    err,
-					}
-					result.terminal = &terminal
-					return result
-				}
-			}
-			if routeGuard != nil {
-				if err := routeGuard(retryModel); err != nil {
-					terminal := Terminal{
-						Reason: TerminalPromptInputError,
-						Err:    err,
-					}
-					result.terminal = &terminal
-					return result
-				}
-			}
-			currentModel = retryModel
-			handleFallbackRetry(
+		streamFailure := execution.ClassifyModelFailure(streamErr)
+		nextCandidate, canSwitch = coordinator.nextSwitchCandidate(
+			modelCtx,
+			activeAttempt,
+			streamFailure,
+			modelPreparer,
+			input.yield,
+		)
+		if canSwitch {
+			coordinator.discard(
 				input.yield,
-				result.toolUseContext,
-				result.assistantMessages,
-				fallbackErr,
-				retryModel,
-				&preparedMessagesForCall,
+				activeAttempt,
+				streamFailure,
+			)
+			activeAttempt = coordinator.startCandidate(
+				input.yield,
+				nextCandidate,
+				true,
 			)
 			continue
 		}
 		if streamErr != nil {
+			if activeAttempt != nil &&
+				streamFailure == execution.ModelFailureOverloaded {
+				streamErr = coordinator.safeTerminalError(
+					activeAttempt,
+					streamFailure,
+				)
+			}
+			if activeAttempt != nil {
+				coordinator.emit(
+					input.yield,
+					activeAttempt,
+					ModelAttemptFailed,
+					streamFailure,
+					"",
+					coordinator.terminalDisposition(activeAttempt),
+				)
+			}
 			if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
 				result.withheldError = recovery.TerminalMessage(
 					mediaRecoveryStage(input.mediaRecoveryAttempt),
@@ -473,6 +663,16 @@ func runCanonicalModelRound(
 			callResult.ProviderUsageCall,
 			streamResult.AssistantMessages,
 		); usageErr != nil {
+			if activeAttempt != nil {
+				coordinator.emit(
+					input.yield,
+					activeAttempt,
+					ModelAttemptFailed,
+					execution.ModelFailureUsageAmbiguous,
+					"",
+					coordinator.terminalDisposition(activeAttempt),
+				)
+			}
 			if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
 				result.withheldError = recovery.TerminalMessage(
 					mediaRecoveryStage(input.mediaRecoveryAttempt),
@@ -510,7 +710,156 @@ func runCanonicalModelRound(
 			result.withheldReason = streamResult.WithheldReason
 		}
 		result.attemptedModel = currentModel
+		if activeAttempt != nil {
+			coordinator.commit(input.yield, activeAttempt)
+		}
 		return result
+	}
+}
+
+func cloneModelRequestSystemPrompt(
+	systemPrompt *schema.Message,
+) (*schema.Message, error) {
+	if systemPrompt == nil {
+		return nil, nil
+	}
+	cloned, err := cloneModelRequestMessages([]*schema.Message{systemPrompt})
+	if err != nil {
+		return nil, err
+	}
+	return cloned[0], nil
+}
+
+func cloneModelRequestToolInfos(
+	toolInfos []*schema.ToolInfo,
+) ([]*schema.ToolInfo, error) {
+	if toolInfos == nil {
+		return nil, nil
+	}
+	var cloned []*schema.ToolInfo
+	if err := cloneProjectGraphJSON(toolInfos, &cloned); err != nil {
+		return nil, fmt.Errorf("clone tool schemas: %w", err)
+	}
+	preserveModelRequestMetadata(
+		reflect.ValueOf(toolInfos),
+		reflect.ValueOf(cloned),
+	)
+	return cloned, nil
+}
+
+func cloneModelRequestMessages(
+	messages []*schema.Message,
+) ([]*schema.Message, error) {
+	cloned, err := cloneProjectGraphMessages(messages)
+	if err != nil {
+		return nil, err
+	}
+	preserveModelRequestMetadata(
+		reflect.ValueOf(messages),
+		reflect.ValueOf(cloned),
+	)
+	return cloned, nil
+}
+
+var modelRequestMetadataType = reflect.TypeOf(map[string]any(nil))
+
+func preserveModelRequestMetadata(source, target reflect.Value) {
+	if !source.IsValid() || !target.IsValid() {
+		return
+	}
+	if source.Type() == modelRequestMetadataType {
+		if target.CanSet() {
+			target.Set(cloneModelRequestMetadataValue(source))
+		}
+		return
+	}
+	if source.Type() != target.Type() {
+		return
+	}
+	switch source.Kind() {
+	case reflect.Interface:
+		if source.IsNil() || target.IsNil() {
+			return
+		}
+		preserveModelRequestMetadata(source.Elem(), target.Elem())
+	case reflect.Pointer:
+		if source.IsNil() || target.IsNil() {
+			return
+		}
+		preserveModelRequestMetadata(source.Elem(), target.Elem())
+	case reflect.Struct:
+		for index := 0; index < source.NumField(); index++ {
+			if target.Field(index).CanSet() {
+				preserveModelRequestMetadata(
+					source.Field(index),
+					target.Field(index),
+				)
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for index := 0; index < source.Len() && index < target.Len(); index++ {
+			preserveModelRequestMetadata(
+				source.Index(index),
+				target.Index(index),
+			)
+		}
+	}
+}
+
+func cloneModelRequestMetadataValue(value reflect.Value) reflect.Value {
+	if !value.IsValid() {
+		return value
+	}
+	switch value.Kind() {
+	case reflect.Interface:
+		if value.IsNil() {
+			return reflect.Zero(value.Type())
+		}
+		cloned := cloneModelRequestMetadataValue(value.Elem())
+		result := reflect.New(value.Type()).Elem()
+		result.Set(cloned)
+		return result
+	case reflect.Pointer:
+		if value.IsNil() {
+			return reflect.Zero(value.Type())
+		}
+		result := reflect.New(value.Type().Elem())
+		result.Elem().Set(cloneModelRequestMetadataValue(value.Elem()))
+		return result
+	case reflect.Map:
+		if value.IsNil() {
+			return reflect.Zero(value.Type())
+		}
+		result := reflect.MakeMapWithSize(value.Type(), value.Len())
+		iterator := value.MapRange()
+		for iterator.Next() {
+			result.SetMapIndex(
+				cloneModelRequestMetadataValue(iterator.Key()),
+				cloneModelRequestMetadataValue(iterator.Value()),
+			)
+		}
+		return result
+	case reflect.Slice:
+		if value.IsNil() {
+			return reflect.Zero(value.Type())
+		}
+		result := reflect.MakeSlice(value.Type(), value.Len(), value.Len())
+		for index := 0; index < value.Len(); index++ {
+			result.Index(index).Set(
+				cloneModelRequestMetadataValue(value.Index(index)),
+			)
+		}
+		return result
+	case reflect.Array:
+		result := reflect.New(value.Type()).Elem()
+		for index := 0; index < value.Len(); index++ {
+			result.Index(index).Set(
+				cloneModelRequestMetadataValue(value.Index(index)),
+			)
+		}
+		return result
+	default:
+		return value
 	}
 }
 

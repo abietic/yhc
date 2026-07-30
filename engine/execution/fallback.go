@@ -6,33 +6,6 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-// FallbackTriggeredError signals that the model requested fallback.
-type FallbackTriggeredError struct {
-	OriginalModel string
-	FallbackModel string
-}
-
-func (e *FallbackTriggeredError) Error() string {
-	return "model fallback triggered: " + e.OriginalModel + " -> " + e.FallbackModel
-}
-
-// FallbackHandler handles model fallback transitions.
-// Mirrors query.ts:893-953.
-type FallbackHandler struct {
-	CurrentModel  string
-	FallbackModel string
-}
-
-// HandleFallback resets state for a fallback retry.
-func (h *FallbackHandler) HandleFallback(
-	assistantMessages []*schema.Message,
-	executor *StreamingToolExecutor,
-) {
-	if executor != nil {
-		executor.Discard()
-	}
-}
-
 // YieldMissingToolResults yields synthetic tool_result blocks for orphaned tool_use blocks.
 // Mirrors query.ts:123-149.
 func YieldMissingToolResults(

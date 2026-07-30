@@ -12,12 +12,16 @@ import (
 // provider attempt is admitted. The root Goal service supplies the durable
 // provider-call identity.
 type ProviderUsageDescriptor struct {
-	LogicalRoundID  string
-	Model           string
-	QuerySource     string
-	ModelRole       string
-	ModelProfile    string
-	ReasoningEffort string
+	LogicalRoundID    string
+	LogicalRequestID  string
+	ModelAttemptID    string
+	ModelAttemptIndex int
+	ModelRetryIndex   int
+	Model             string
+	QuerySource       string
+	ModelRole         string
+	ModelProfile      string
+	ReasoningEffort   string
 }
 
 // ProviderUsageAdmitter is the narrow provider-facing capability exposed by a

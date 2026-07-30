@@ -37,6 +37,11 @@ type goalUsageAdmission struct {
 	ExecutingAgentGeneration int64
 	GoalTurnID               string
 	LogicalRoundID           string
+	LogicalRequestID         string
+	ModelAttemptID           string
+	ModelAttemptIndex        int
+	ModelProfile             string
+	ModelRetryIndex          int
 	ProviderCallID           string
 	AdmittedAt               time.Time
 }
@@ -73,7 +78,7 @@ func (r *goalUsageReporter) AdmitProviderUsage(
 	return r.service.admitProviderUsage(
 		ctx,
 		r,
-		strings.TrimSpace(descriptor.LogicalRoundID),
+		descriptor,
 		providerCallID,
 	)
 }
@@ -154,7 +159,7 @@ func (s *goalService) providerUsageGate() chan struct{} {
 func (s *goalService) admitProviderUsage(
 	ctx context.Context,
 	reporter *goalUsageReporter,
-	logicalRoundID string,
+	descriptor execution.ProviderUsageDescriptor,
 	providerCallID string,
 ) (_ execution.ProviderUsageCall, err error) {
 	if s == nil || s.engine == nil || reporter == nil {
@@ -252,7 +257,12 @@ func (s *goalService) admitProviderUsage(
 		ExecutingAgentID:         reporter.subject.AgentID,
 		ExecutingAgentGeneration: reporter.subject.AgentGeneration,
 		GoalTurnID:               reporter.binding.GoalTurnID,
-		LogicalRoundID:           logicalRoundID,
+		LogicalRoundID:           strings.TrimSpace(descriptor.LogicalRoundID),
+		LogicalRequestID:         strings.TrimSpace(descriptor.LogicalRequestID),
+		ModelAttemptID:           strings.TrimSpace(descriptor.ModelAttemptID),
+		ModelAttemptIndex:        descriptor.ModelAttemptIndex,
+		ModelProfile:             strings.TrimSpace(descriptor.ModelProfile),
+		ModelRetryIndex:          descriptor.ModelRetryIndex,
 		ProviderCallID:           providerCallID,
 		AdmittedAt:               now,
 	}
@@ -295,6 +305,11 @@ func (s *goalService) completeProviderUsage(
 		ExecutingAgentGeneration: admission.ExecutingAgentGeneration,
 		GoalTurnID:               admission.GoalTurnID,
 		LogicalRoundID:           admission.LogicalRoundID,
+		LogicalRequestID:         admission.LogicalRequestID,
+		ModelAttemptID:           admission.ModelAttemptID,
+		ModelAttemptIndex:        admission.ModelAttemptIndex,
+		ModelProfile:             admission.ModelProfile,
+		ModelRetryIndex:          admission.ModelRetryIndex,
 		ProviderCallID:           admission.ProviderCallID,
 		PromptTokens:             normalized.PromptTokens,
 		CachedPromptTokens:       normalized.CachedPromptTokens,
@@ -495,6 +510,11 @@ func validateGoalUsageAdmission(admission *goalUsageAdmission) error {
 		ExecutingAgentGeneration: admission.ExecutingAgentGeneration,
 		GoalTurnID:               admission.GoalTurnID,
 		LogicalRoundID:           admission.LogicalRoundID,
+		LogicalRequestID:         admission.LogicalRequestID,
+		ModelAttemptID:           admission.ModelAttemptID,
+		ModelAttemptIndex:        admission.ModelAttemptIndex,
+		ModelProfile:             admission.ModelProfile,
+		ModelRetryIndex:          admission.ModelRetryIndex,
 		ProviderCallID:           admission.ProviderCallID,
 	}
 	if admission.Version != session.PersistedGoalUsageAdmissionVersion ||
@@ -678,6 +698,14 @@ func goalUsageRecordMatchesAdmission(
 	admission *goalUsageAdmission,
 ) bool {
 	if admission == nil {
+		return false
+	}
+	if admission.LogicalRequestID != "" &&
+		(record.LogicalRequestID != admission.LogicalRequestID ||
+			record.ModelAttemptID != admission.ModelAttemptID ||
+			record.ModelAttemptIndex != admission.ModelAttemptIndex ||
+			record.ModelRetryIndex != admission.ModelRetryIndex ||
+			record.ModelProfile != admission.ModelProfile) {
 		return false
 	}
 	return record.LedgerRevision == admission.LedgerRevision &&

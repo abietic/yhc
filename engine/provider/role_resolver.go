@@ -50,6 +50,29 @@ type RoleCallSnapshot struct {
 	Metadata            enginemodel.EffectiveModelMetadata
 }
 
+// FailoverCandidateSnapshot is one detached, non-secret candidate admission
+// result. Admission failures are safe bounded diagnostics; resolving a
+// candidate never constructs a provider route or admits provider usage.
+type FailoverCandidateSnapshot struct {
+	ProfileID     string
+	Call          RoleCallSnapshot
+	AdmissionCode string
+}
+
+// FailoverChainSnapshot freezes one role's current primary, ordered
+// alternates, and shared request budgets. It is an immutable request input,
+// not permission to construct or dispatch any route.
+type FailoverChainSnapshot struct {
+	Role              engineconfig.ModelRole
+	PortfolioRevision string
+	Primary           RoleCallSnapshot
+	Alternates        []FailoverCandidateSnapshot
+	On                []string
+	MaxSwitches       int
+	MaxProviderCalls  int
+	MaxElapsedMS      int64
+}
+
 // ResolveRoleCall selects and admits one immutable role route without
 // constructing a provider client or mutating runtime state.
 func (r *Runtime) ResolveRoleCall(
@@ -81,7 +104,15 @@ func (r *Runtime) ResolveRoleCall(
 			role,
 		)
 	}
+	return r.resolveExactRoleCall(input, role, selector, source)
+}
 
+func (r *Runtime) resolveExactRoleCall(
+	input RoleResolutionInput,
+	role engineconfig.ModelRole,
+	selector string,
+	source RoleCallSource,
+) (RoleCallSnapshot, error) {
 	entry, err := r.ResolveInventorySelector(selector)
 	if err != nil {
 		return RoleCallSnapshot{}, fmt.Errorf(
@@ -157,6 +188,87 @@ func (r *Runtime) ResolveRoleCall(
 		snapshot.MaxOutputTokens = &value
 	}
 	return snapshot, nil
+}
+
+// ResolveFailoverChain freezes one role's configured failover policy and
+// admits every ordered candidate without constructing provider clients.
+// Candidate admission failures are returned as bounded codes so the engine
+// can skip them without losing the remaining configured order.
+func (r *Runtime) ResolveFailoverChain(
+	input RoleResolutionInput,
+) (FailoverChainSnapshot, error) {
+	if r == nil {
+		return FailoverChainSnapshot{}, fmt.Errorf(
+			"provider runtime is not initialized",
+		)
+	}
+	primary, err := r.ResolveRoleCall(input)
+	if err != nil {
+		return FailoverChainSnapshot{}, err
+	}
+	result := FailoverChainSnapshot{
+		Role:              primary.Role,
+		PortfolioRevision: primary.PortfolioRevision,
+		Primary:           primary,
+	}
+	if r.portfolio == nil {
+		return result, nil
+	}
+	policy, ok := r.portfolio.Failover[primary.Role]
+	if !ok {
+		return result, nil
+	}
+	result.On = append([]string(nil), policy.On...)
+	result.MaxSwitches = policy.MaxSwitches
+	result.MaxProviderCalls = policy.MaxProviderCalls
+	result.MaxElapsedMS = policy.MaxElapsedMS
+	result.Alternates = make(
+		[]FailoverCandidateSnapshot,
+		0,
+		len(policy.Alternates),
+	)
+	for _, profileID := range policy.Alternates {
+		candidate := FailoverCandidateSnapshot{ProfileID: string(profileID)}
+		candidateInput := input
+		candidateInput.MainSelector = string(profileID)
+		candidateInput.MainReasoning = ""
+		candidateInput.Requirements.RequestedEffort = primary.ReasoningEffort
+		call, candidateErr := r.resolveExactRoleCall(
+			candidateInput,
+			primary.Role,
+			string(profileID),
+			RoleCallSourceConfigured,
+		)
+		if candidateErr != nil {
+			candidate.AdmissionCode = failoverAdmissionCode(candidateErr)
+		} else {
+			candidate.Call = call
+		}
+		result.Alternates = append(result.Alternates, candidate)
+	}
+	return result, nil
+}
+
+func failoverAdmissionCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	message := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(message, "requires authoritative images"):
+		return "capability_image"
+	case strings.Contains(message, "requires authoritative pdfs"):
+		return "capability_pdf"
+	case strings.Contains(message, "requires authoritative thinking"):
+		return "capability_reasoning_history"
+	case strings.Contains(message, "reasoning effort"):
+		return "capability_reasoning_effort"
+	case strings.Contains(message, "context window"),
+		strings.Contains(message, "exceed context"):
+		return "context_window"
+	default:
+		return "incompatible"
+	}
 }
 
 func normalizeRole(

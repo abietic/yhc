@@ -126,6 +126,36 @@ func TestConfiguredRuntimeNamedRouteIsolationReuseAndLaziness(t *testing.T) {
 	}
 }
 
+func TestP294LegacyFallbackCompilesCanonicalCompatibilityBudget(t *testing.T) {
+	snapshot, err := compileLegacyPortfolio(
+		ResolveInput{
+			Explicit: Config{
+				Provider: ProviderAgenticOpenAI,
+				Model:    "gpt-4o",
+				APIKey:   "test-key",
+			},
+			Getenv: func(string) string { return "" },
+		},
+		"gpt-4o-mini",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, ok := snapshot.Failover[engineconfig.RoleMain]
+	if !ok {
+		t.Fatal("legacy fallback did not compile a main failover policy")
+	}
+	if len(policy.Alternates) != 1 ||
+		policy.Alternates[0] != "legacy.fallback" ||
+		len(policy.On) != 1 ||
+		policy.On[0] != "overloaded" ||
+		policy.MaxSwitches != 1 ||
+		policy.MaxProviderCalls != 6 ||
+		policy.MaxElapsedMS != 45000 {
+		t.Fatalf("legacy compatibility policy = %#v", policy)
+	}
+}
+
 func TestConfiguredRuntimeConstructsNamedRouteOnceConcurrently(t *testing.T) {
 	ctx := context.Background()
 	sources := namedRuntimeSources()

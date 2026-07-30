@@ -1575,6 +1575,8 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			TokenBudgetTracker:      e.config.TokenBudgetTracker,
 			ChatModel:               e.config.ChatModel,
 			modelCall:               e.modelCallIdentitySnapshot(),
+			modelResolver:           e.config.ModelResolver,
+			commandEntrypoint:       string(e.config.CommandEntrypoint),
 			SummaryModel:            e.config.SummaryModel,
 			ToolUseSummaryModel:     toolUseSummary.Model,
 			toolUseSummaryCall:      toolUseSummary.Identity,

@@ -675,6 +675,64 @@ func (c *ChatView) Reset() {
 	c.viewCacheEnvironment = renderEnvironmentIdentity{}
 }
 
+// RemoveModelAttempt removes assistant, thinking, and uncommitted tool
+// presentation owned by one failed model attempt. Runtime tombstones carry
+// the exact identity; no positional "last message" heuristic is used.
+func (c *ChatView) RemoveModelAttempt(
+	attemptID string,
+) (bool, []string) {
+	attemptID = strings.TrimSpace(attemptID)
+	if attemptID == "" {
+		return false, nil
+	}
+	removed := false
+	removedToolIDs := make([]string, 0)
+	retained := c.items[:0]
+	for _, item := range c.items {
+		owned := false
+		switch typed := item.(type) {
+		case *AssistantMessage:
+			owned = typed.attemptID == attemptID
+		case *ThinkingMessage:
+			owned = typed.attemptID == attemptID
+		case *ToolMessage:
+			owned = typed.attemptID == attemptID
+			if owned && typed.toolCallID != "" {
+				if indexed := c.toolsByID[typed.toolCallID]; indexed == typed {
+					delete(c.toolsByID, typed.toolCallID)
+				}
+				removedToolIDs = append(removedToolIDs, typed.toolCallID)
+			}
+		}
+		if owned {
+			c.forgetHistoryItem(item)
+			removed = true
+			continue
+		}
+		retained = append(retained, item)
+	}
+	c.items = retained
+	if c.currentAssistant != nil &&
+		c.currentAssistant.attemptID == attemptID {
+		c.currentAssistant = nil
+	}
+	if c.currentThinking != nil &&
+		c.currentThinking.attemptID == attemptID {
+		c.currentThinking = nil
+	}
+	if !removed {
+		return false, nil
+	}
+	if len(c.items) == 0 {
+		c.offsetIdx = 0
+	} else if c.offsetIdx >= len(c.items) {
+		c.offsetIdx = len(c.items) - 1
+	}
+	c.offsetLine = 0
+	c.invalidateContent()
+	return true, removedToolIDs
+}
+
 // AppendHistoryItem adds one live native semantic item. Existing message
 // families use appendChatItem until their dedicated M4 renderer is ported.
 func (c *ChatView) AppendHistoryItem(item HistoryItem) {
@@ -960,8 +1018,20 @@ func (c *ChatView) retireCurrentAssistant() {
 
 // AppendOrUpdateAssistant sets the full assistant message content.
 func (c *ChatView) AppendOrUpdateAssistant(content string) {
-	if c.currentAssistant == nil || c.currentAssistant.finished {
-		c.currentAssistant = &AssistantMessage{version: 1}
+	c.AppendOrUpdateAssistantAttempt(content, "")
+}
+
+func (c *ChatView) AppendOrUpdateAssistantAttempt(
+	content string,
+	attemptID string,
+) {
+	if c.currentAssistant == nil ||
+		c.currentAssistant.finished ||
+		c.currentAssistant.attemptID != attemptID {
+		c.currentAssistant = &AssistantMessage{
+			attemptID: attemptID,
+			version:   1,
+		}
 		c.appendChatItem(c.currentAssistant)
 	}
 	c.currentAssistant.ReplaceContent(content)
@@ -970,11 +1040,25 @@ func (c *ChatView) AppendOrUpdateAssistant(content string) {
 
 // StreamThinkingDelta appends streaming reasoning content to the current thinking message.
 func (c *ChatView) StreamThinkingDelta(delta string) {
+	c.StreamThinkingDeltaAttempt(delta, "")
+}
+
+func (c *ChatView) StreamThinkingDeltaAttempt(
+	delta string,
+	attemptID string,
+) {
 	if delta == "" {
 		return
 	}
-	if c.currentThinking == nil || c.currentThinking.finished {
-		c.currentThinking = &ThinkingMessage{startedAt: time.Now(), expanded: true, version: 1}
+	if c.currentThinking == nil ||
+		c.currentThinking.finished ||
+		c.currentThinking.attemptID != attemptID {
+		c.currentThinking = &ThinkingMessage{
+			attemptID: attemptID,
+			startedAt: time.Now(),
+			expanded:  true,
+			version:   1,
+		}
 		c.appendChatItem(c.currentThinking)
 	}
 	c.currentThinking.AppendDelta(delta)
@@ -983,9 +1067,21 @@ func (c *ChatView) StreamThinkingDelta(delta string) {
 
 // StreamAssistantDelta appends streaming content to the current assistant message.
 func (c *ChatView) StreamAssistantDelta(delta string) {
+	c.StreamAssistantDeltaAttempt(delta, "")
+}
+
+func (c *ChatView) StreamAssistantDeltaAttempt(
+	delta string,
+	attemptID string,
+) {
 	c.FinishThinking()
-	if c.currentAssistant == nil || c.currentAssistant.finished {
-		c.currentAssistant = &AssistantMessage{version: 1}
+	if c.currentAssistant == nil ||
+		c.currentAssistant.finished ||
+		c.currentAssistant.attemptID != attemptID {
+		c.currentAssistant = &AssistantMessage{
+			attemptID: attemptID,
+			version:   1,
+		}
 		c.appendChatItem(c.currentAssistant)
 	}
 	c.currentAssistant.AppendDelta(delta)
@@ -996,23 +1092,37 @@ func (c *ChatView) StreamAssistantDelta(delta string) {
 // If toolCallID is provided, uses it for deduplication.
 // If toolCallID is empty (streaming incremental chunks), updates the last running tool.
 func (c *ChatView) AppendOrUpdateTool(toolCallID, toolName, input string) {
+	c.AppendOrUpdateToolAttempt(toolCallID, toolName, input, "")
+}
+
+// AppendOrUpdateToolAttempt creates or updates an attempt-owned tool
+// projection. Failed model attempts can emit tool-call chunks, but those
+// chunks remain presentation-only until the canonical tool round commits.
+func (c *ChatView) AppendOrUpdateToolAttempt(
+	toolCallID, toolName, input, attemptID string,
+) {
 	if toolCallID != "" {
 		if existing, ok := c.toolsByID[toolCallID]; ok {
-			if toolName != "" {
-				existing.name = toolName
+			if attemptID == "" || existing.attemptID == attemptID {
+				if toolName != "" {
+					existing.name = toolName
+				}
+				if input != "" && input != "{}" {
+					existing.input = input
+					existing.updateDescription()
+				}
+				existing.version++
+				c.invalidateContent()
+				return
 			}
-			if input != "" && input != "{}" {
-				existing.input = input
-				existing.updateDescription()
-			}
-			existing.version++
-			c.invalidateContent()
-			return
 		}
 	} else {
 		// No ID — try to update the last running tool (streaming argument chunks)
 		for i := len(c.items) - 1; i >= 0; i-- {
 			if t, ok := c.items[i].(*ToolMessage); ok && t.status == ToolRunning {
+				if attemptID != "" && t.attemptID != attemptID {
+					continue
+				}
 				if toolName != "" {
 					t.name = toolName
 				}
@@ -1032,6 +1142,7 @@ func (c *ChatView) AppendOrUpdateTool(toolCallID, toolName, input string) {
 		name:       toolName,
 		input:      input,
 		status:     ToolRunning,
+		attemptID:  attemptID,
 		version:    1,
 	}
 	tool.updateDescription()
@@ -1920,6 +2031,7 @@ func (m *UserMessage) RenderRaw(HistoryRenderContext) string { return m.content 
 
 // ThinkingMessage represents streamed model reasoning content.
 type ThinkingMessage struct {
+	attemptID  string
 	builder    strings.Builder
 	content    string
 	startedAt  time.Time
@@ -2110,10 +2222,11 @@ func formatDurationShort(d time.Duration) string {
 
 // AssistantMessage represents an AI response (may be streaming).
 type AssistantMessage struct {
-	builder  strings.Builder // accumulates streaming deltas efficiently
-	content  string          // materialized content
-	finished bool
-	version  uint64
+	attemptID string
+	builder   strings.Builder // accumulates streaming deltas efficiently
+	content   string          // materialized content
+	finished  bool
+	version   uint64
 
 	// Per-message streaming markdown renderer (crush pattern: synchronous
 	// prefix-cached glamour). Each message owns its own cache so that
@@ -2707,6 +2820,7 @@ const (
 // ToolMessage represents a tool invocation and its result.
 type ToolMessage struct {
 	toolCallID   string
+	attemptID    string
 	name         string
 	input        string
 	output       string

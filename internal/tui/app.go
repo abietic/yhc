@@ -1887,13 +1887,20 @@ func (a *App) sendMessage() tea.Cmd {
 }
 
 func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unparam
+	attemptID := ""
+	if evt.ModelAttempt != nil {
+		attemptID = evt.ModelAttempt.AttemptID
+	}
 	switch evt.Type {
 	case engine.EventAssistant:
 		if evt.AssistantMessage != nil {
 			// Complete assistant message (non-streaming path)
 			a.spinnerState.RecordEvent()
 			if evt.AssistantMessage.ReasoningContent != "" {
-				a.chat.StreamThinkingDelta(evt.AssistantMessage.ReasoningContent)
+				a.chat.StreamThinkingDeltaAttempt(
+					evt.AssistantMessage.ReasoningContent,
+					attemptID,
+				)
 				if !a.thinkingInd.IsActive() {
 					a.thinkingInd.Start()
 				}
@@ -1902,7 +1909,10 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			}
 			if evt.AssistantMessage.Content != "" {
 				a.spinnerState.Mode = SpinnerResponding
-				a.chat.AppendOrUpdateAssistant(evt.AssistantMessage.Content)
+				a.chat.AppendOrUpdateAssistantAttempt(
+					evt.AssistantMessage.Content,
+					attemptID,
+				)
 			}
 			if len(evt.AssistantMessage.ToolCalls) > 0 {
 				a.chat.FinishThinking()
@@ -1910,15 +1920,28 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 				for _, tc := range evt.AssistantMessage.ToolCalls {
 					a.spinnerState.Mode = SpinnerToolUse
 					a.spinnerState.ToolName = tc.Function.Name
-					a.chat.AppendOrUpdateTool(tc.ID, tc.Function.Name, tc.Function.Arguments)
-					a.trackToolStart(tc.ID, tc.Function.Name, tc.Function.Arguments)
+					a.chat.AppendOrUpdateToolAttempt(
+						tc.ID,
+						tc.Function.Name,
+						tc.Function.Arguments,
+						attemptID,
+					)
+					a.trackToolStart(
+						tc.ID,
+						tc.Function.Name,
+						tc.Function.Arguments,
+						attemptID,
+					)
 				}
 			}
 		} else if evt.Message != nil {
 			// Streaming delta — accumulate, don't replace
 			a.spinnerState.RecordEvent()
 			if evt.Message.ReasoningContent != "" {
-				a.chat.StreamThinkingDelta(evt.Message.ReasoningContent)
+				a.chat.StreamThinkingDeltaAttempt(
+					evt.Message.ReasoningContent,
+					attemptID,
+				)
 				if !a.thinkingInd.IsActive() {
 					a.thinkingInd.Start()
 				}
@@ -1930,7 +1953,10 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 					a.streamingCtx.BeginStreaming()
 				}
 				a.streamingCtx.OnStreamDelta(evt.Message.Content)
-				a.chat.StreamAssistantDelta(evt.Message.Content)
+				a.chat.StreamAssistantDeltaAttempt(
+					evt.Message.Content,
+					attemptID,
+				)
 			}
 			if len(evt.Message.ToolCalls) > 0 {
 				a.chat.FinishThinking()
@@ -1938,8 +1964,18 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 				for _, tc := range evt.Message.ToolCalls {
 					a.spinnerState.Mode = SpinnerToolUse
 					a.spinnerState.ToolName = tc.Function.Name
-					a.chat.AppendOrUpdateTool(tc.ID, tc.Function.Name, tc.Function.Arguments)
-					a.trackToolStart(tc.ID, tc.Function.Name, tc.Function.Arguments)
+					a.chat.AppendOrUpdateToolAttempt(
+						tc.ID,
+						tc.Function.Name,
+						tc.Function.Arguments,
+						attemptID,
+					)
+					a.trackToolStart(
+						tc.ID,
+						tc.Function.Name,
+						tc.Function.Arguments,
+						attemptID,
+					)
 				}
 			}
 		}
@@ -1948,14 +1984,20 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		if evt.StreamEvent != nil {
 			a.spinnerState.RecordEvent()
 			if evt.StreamEvent.ReasoningContent != "" {
-				a.chat.StreamThinkingDelta(evt.StreamEvent.ReasoningContent)
+				a.chat.StreamThinkingDeltaAttempt(
+					evt.StreamEvent.ReasoningContent,
+					attemptID,
+				)
 				if !a.thinkingInd.IsActive() {
 					a.thinkingInd.Start()
 				}
 			}
 			if evt.StreamEvent.Content != "" {
 				a.spinnerState.Mode = SpinnerResponding
-				a.chat.StreamAssistantDelta(evt.StreamEvent.Content)
+				a.chat.StreamAssistantDeltaAttempt(
+					evt.StreamEvent.Content,
+					attemptID,
+				)
 				if !a.streamingCtx.IsStreaming() {
 					a.streamingCtx.BeginStreaming()
 				}
@@ -2336,7 +2378,24 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		}
 
 	case engine.EventTombstone:
-		// Message removal - no-op
+		if attemptID == "" {
+			attemptID = evt.TombstoneUUID
+		}
+		if removed, toolIDs := a.chat.RemoveModelAttempt(attemptID); removed {
+			for _, toolCallID := range toolIDs {
+				a.trackToolCompleteAttempt(
+					toolCallID,
+					ToolError,
+					attemptID,
+				)
+			}
+			a.streamingCtx.Reset()
+			a.thinkingInd.Stop()
+		}
+
+	case engine.EventModelAttempt:
+		// Runtime state owns bounded attempt facts. The App only renders
+		// assistant deltas and exact tombstones.
 
 	case engine.EventPermissionRequest:
 		if evt.PermissionRequest != nil {
@@ -3351,6 +3410,7 @@ func firstNonEmptyTUIText(values ...string) string {
 // inlineToolEntry tracks an active tool call for the inline spinner tree.
 type inlineToolEntry struct {
 	toolCallID  string
+	attemptID   string
 	name        string
 	description string // short description parsed from input (e.g. file path, command)
 	status      ToolStatus
@@ -3358,25 +3418,33 @@ type inlineToolEntry struct {
 }
 
 // trackToolStart records a new tool call in the inline tool tracker.
-func (a *App) trackToolStart(toolCallID, name, input string) {
+func (a *App) trackToolStart(
+	toolCallID, name, input, attemptID string,
+) {
 	if toolCallID == "" {
 		return // streaming deltas without ID are not tracked individually
 	}
 	// Avoid duplicates (streaming may emit tool call multiple times)
-	if _, exists := a.activeTools[toolCallID]; exists {
-		return
+	if existing := a.activeTools[toolCallID]; existing != nil {
+		if attemptID == "" || existing.attemptID == attemptID {
+			return
+		}
 	}
 	entry := &inlineToolEntry{
 		toolCallID:  toolCallID,
+		attemptID:   attemptID,
 		name:        name,
 		description: getToolDescription(name, input, ToolRunning),
 		status:      ToolRunning,
 		startTime:   time.Now(),
 	}
+	_, exists := a.activeTools[toolCallID]
 	a.activeTools[toolCallID] = entry
-	a.activeToolsOrder = append(a.activeToolsOrder, toolCallID)
+	if !exists {
+		a.activeToolsOrder = append(a.activeToolsOrder, toolCallID)
+	}
 	// Also track in tool progress display
-	a.toolProgress.StartTool(toolCallID, name, input)
+	a.toolProgress.StartToolAttempt(toolCallID, name, input, attemptID)
 	// End streaming when tools start (model output is done)
 	if a.streamingCtx.IsStreaming() {
 		a.streamingCtx.EndStreaming()
@@ -3401,6 +3469,31 @@ func (a *App) trackToolComplete(toolCallID string, status ToolStatus) {
 	}
 	// Also complete in tool progress display
 	a.toolProgress.CompleteTool(toolCallID, status)
+}
+
+func (a *App) trackToolCompleteAttempt(
+	toolCallID string,
+	status ToolStatus,
+	attemptID string,
+) {
+	if toolCallID == "" {
+		return
+	}
+	entry, ok := a.activeTools[toolCallID]
+	if ok && entry.attemptID == attemptID {
+		entry.status = status
+		delete(a.activeTools, toolCallID)
+		for index, id := range a.activeToolsOrder {
+			if id == toolCallID {
+				a.activeToolsOrder = append(
+					a.activeToolsOrder[:index],
+					a.activeToolsOrder[index+1:]...,
+				)
+				break
+			}
+		}
+	}
+	a.toolProgress.CompleteToolAttempt(toolCallID, status, attemptID)
 }
 
 // maxInlineTreeItems is the maximum number of items shown in the inline tree

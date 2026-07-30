@@ -21,6 +21,7 @@ func TestP242bCallModelProviderUsageIdentityAndPreProviderRetry(t *testing.T) {
 		},
 	}
 	logicalRoundID := reporter.NewLogicalRoundID()
+	budget := NewModelAttemptBudget(2, time.Minute)
 	result, err := CallModelWithRetry(
 		context.Background(),
 		RetryConfig{MaxRetries: 1, BaseDelay: time.Nanosecond},
@@ -34,6 +35,7 @@ func TestP242bCallModelProviderUsageIdentityAndPreProviderRetry(t *testing.T) {
 				CallModelOptions{
 					ProviderUsage:       reporter,
 					UsageLogicalRoundID: logicalRoundID,
+					ProviderCallBudget:  budget,
 				},
 			)
 		},
@@ -44,11 +46,13 @@ func TestP242bCallModelProviderUsageIdentityAndPreProviderRetry(t *testing.T) {
 	}
 	if len(reporter.calls) != 1 ||
 		chatModel.streamCalls != 1 ||
+		budget.ProviderCalls() != 1 ||
 		result.ProviderUsageCall == nil {
 		t.Fatalf(
-			"pre-provider retry usage calls=%d streams=%d result=%#v",
+			"pre-provider retry usage calls=%d streams=%d budget=%d result=%#v",
 			len(reporter.calls),
 			chatModel.streamCalls,
+			budget.ProviderCalls(),
 			result,
 		)
 	}
@@ -134,6 +138,7 @@ func TestP242bCallModelCancellationAfterAdmissionReleasesPreDispatch(
 	ctx, cancel := context.WithCancel(context.Background())
 	reporter := &p242bUsageReporter{onAdmit: cancel}
 	chatModel := &p242bStreamErrorModel{}
+	budget := NewModelAttemptBudget(1, time.Minute)
 	_, err := CallModel(
 		ctx,
 		chatModel,
@@ -143,17 +148,20 @@ func TestP242bCallModelCancellationAfterAdmissionReleasesPreDispatch(
 		CallModelOptions{
 			ProviderUsage:       reporter,
 			UsageLogicalRoundID: reporter.NewLogicalRoundID(),
+			ProviderCallBudget:  budget,
 		},
 	)
 	if !errors.Is(err, context.Canceled) ||
 		chatModel.calls != 0 ||
+		budget.ProviderCalls() != 0 ||
 		len(reporter.calls) != 1 ||
 		reporter.calls[0].released != 1 ||
 		reporter.calls[0].ambiguous != 0 {
 		t.Fatalf(
-			"pre-dispatch cancellation err=%v streams=%d usage=%#v",
+			"pre-dispatch cancellation err=%v streams=%d budget=%d usage=%#v",
 			err,
 			chatModel.calls,
+			budget.ProviderCalls(),
 			reporter.calls,
 		)
 	}

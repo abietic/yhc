@@ -14,7 +14,7 @@ func TestCallModelWithRetry_SuccessOnFirstAttempt(t *testing.T) {
 	calls := 0
 	result, err := CallModelWithRetry(
 		context.Background(),
-		RetryConfig{Model: "claude-sonnet-4-20250514"},
+		RetryConfig{},
 		func(ctx context.Context, attempt int) (*CallModelResult, error) {
 			calls++
 			return &CallModelResult{Model: "claude-sonnet-4-20250514"}, nil
@@ -37,7 +37,7 @@ func TestCallModelWithRetry_SuccessAfterTransientError(t *testing.T) {
 	calls := 0
 	result, err := CallModelWithRetry(
 		context.Background(),
-		RetryConfig{MaxRetries: 5, Model: "claude-sonnet-4-20250514", BaseDelay: time.Millisecond},
+		RetryConfig{MaxRetries: 5, BaseDelay: time.Millisecond},
 		func(ctx context.Context, attempt int) (*CallModelResult, error) {
 			calls++
 			if attempt < 2 {
@@ -64,7 +64,7 @@ func TestCallModelWithRetry_MaxRetriesExhausted(t *testing.T) {
 	calls := 0
 	_, err := CallModelWithRetry(
 		context.Background(),
-		RetryConfig{MaxRetries: 3, Model: "claude-sonnet-4-20250514", BaseDelay: time.Millisecond},
+		RetryConfig{MaxRetries: 3, BaseDelay: time.Millisecond},
 		func(ctx context.Context, attempt int) (*CallModelResult, error) {
 			calls++
 			return nil, fmt.Errorf("POST \"url\": 429 Too Many Requests rate_limit_error")
@@ -81,15 +81,16 @@ func TestCallModelWithRetry_MaxRetriesExhausted(t *testing.T) {
 	}
 }
 
-func TestCallModelWithRetry_Consecutive529TriggersFallback(t *testing.T) {
+func TestCallModelWithRetry_Consecutive529ReturnsOverloadToCoordinator(
+	t *testing.T,
+) {
 	calls := 0
 	_, err := CallModelWithRetry(
 		context.Background(),
 		RetryConfig{
-			MaxRetries:    10,
-			Model:         "claude-sonnet-4-20250514",
-			FallbackModel: "claude-3-haiku-20240307",
-			BaseDelay:     time.Millisecond,
+			MaxRetries:                   10,
+			MaxConsecutiveOverloadErrors: Max529Retries,
+			BaseDelay:                    time.Millisecond,
 		},
 		func(ctx context.Context, attempt int) (*CallModelResult, error) {
 			calls++
@@ -101,31 +102,21 @@ func TestCallModelWithRetry_Consecutive529TriggersFallback(t *testing.T) {
 		t.Fatal("expected error")
 		return
 	}
-	var fallbackErr *FallbackTriggeredError
-	if !errors.As(err, &fallbackErr) {
-		t.Fatalf("expected FallbackTriggeredError, got: %v", err)
+	if ClassifyModelFailure(err) != ModelFailureOverloaded {
+		t.Fatalf("failure class = %q, want overloaded", ClassifyModelFailure(err))
 	}
-	if fallbackErr.OriginalModel != "claude-sonnet-4-20250514" {
-		t.Fatalf("expected original model claude-sonnet-4-20250514, got %s", fallbackErr.OriginalModel)
-	}
-	if fallbackErr.FallbackModel != "claude-3-haiku-20240307" {
-		t.Fatalf("expected fallback model claude-3-haiku-20240307, got %s", fallbackErr.FallbackModel)
-	}
-	// Should trigger after Max529Retries (3) consecutive 529 errors
 	if calls != Max529Retries {
-		t.Fatalf("expected %d calls before fallback, got %d", Max529Retries, calls)
+		t.Fatalf("expected %d calls before coordinator decision, got %d", Max529Retries, calls)
 	}
 }
 
-func TestCallModelWithRetry_NoFallbackWithoutFallbackModel(t *testing.T) {
+func TestCallModelWithRetry_NoCoordinatorCeilingExhaustsRetries(t *testing.T) {
 	calls := 0
 	_, err := CallModelWithRetry(
 		context.Background(),
 		RetryConfig{
 			MaxRetries: 3,
-			Model:      "claude-sonnet-4-20250514",
 			BaseDelay:  time.Millisecond,
-			// No FallbackModel set
 		},
 		func(ctx context.Context, attempt int) (*CallModelResult, error) {
 			calls++
@@ -137,11 +128,9 @@ func TestCallModelWithRetry_NoFallbackWithoutFallbackModel(t *testing.T) {
 		t.Fatal("expected error")
 		return
 	}
-	var fallbackErr *FallbackTriggeredError
-	if errors.As(err, &fallbackErr) {
-		t.Fatal("should NOT trigger FallbackTriggeredError without fallback model configured")
+	if ClassifyModelFailure(err) != ModelFailureOverloaded {
+		t.Fatalf("failure class = %q, want overloaded", ClassifyModelFailure(err))
 	}
-	// Should exhaust retries instead
 	if calls != 4 { // initial + 3 retries
 		t.Fatalf("expected 4 calls, got %d", calls)
 	}
@@ -152,10 +141,9 @@ func TestCallModelWithRetry_429Resets529Counter(t *testing.T) {
 	_, err := CallModelWithRetry(
 		context.Background(),
 		RetryConfig{
-			MaxRetries:    10,
-			Model:         "claude-sonnet-4-20250514",
-			FallbackModel: "claude-3-haiku-20240307",
-			BaseDelay:     time.Millisecond,
+			MaxRetries:                   10,
+			MaxConsecutiveOverloadErrors: Max529Retries,
+			BaseDelay:                    time.Millisecond,
 		},
 		func(ctx context.Context, attempt int) (*CallModelResult, error) {
 			calls++
@@ -171,12 +159,9 @@ func TestCallModelWithRetry_429Resets529Counter(t *testing.T) {
 		t.Fatal("expected error")
 		return
 	}
-	// Should NOT trigger fallback because 429 resets the consecutive 529 counter
-	var fallbackErr *FallbackTriggeredError
-	if errors.As(err, &fallbackErr) {
-		t.Fatal("should not trigger fallback when 429s reset consecutive 529 counter")
+	if ClassifyModelFailure(err) != ModelFailureOverloaded {
+		t.Fatalf("failure class = %q, want overloaded", ClassifyModelFailure(err))
 	}
-	// Should exhaust all retries
 	if calls != 11 { // initial + 10 retries
 		t.Fatalf("expected 11 calls, got %d", calls)
 	}
@@ -186,7 +171,7 @@ func TestCallModelWithRetry_NonTransientErrorNotRetried(t *testing.T) {
 	calls := 0
 	_, err := CallModelWithRetry(
 		context.Background(),
-		RetryConfig{MaxRetries: 5, Model: "claude-sonnet-4-20250514", BaseDelay: time.Millisecond},
+		RetryConfig{MaxRetries: 5, BaseDelay: time.Millisecond},
 		func(ctx context.Context, attempt int) (*CallModelResult, error) {
 			calls++
 			return nil, fmt.Errorf("invalid_request_error: messages.0.content too long")
@@ -213,7 +198,7 @@ func TestCallModelWithRetry_ContextCancellation(t *testing.T) {
 
 	_, err := CallModelWithRetry(
 		ctx,
-		RetryConfig{MaxRetries: 100, Model: "claude-sonnet-4-20250514", BaseDelay: time.Millisecond},
+		RetryConfig{MaxRetries: 100, BaseDelay: time.Millisecond},
 		func(callCtx context.Context, attempt int) (*CallModelResult, error) {
 			atomic.AddInt32(&calls, 1)
 			return nil, fmt.Errorf("POST \"url\": 429 rate_limit_error")
@@ -229,11 +214,171 @@ func TestCallModelWithRetry_ContextCancellation(t *testing.T) {
 	}
 }
 
+func TestCallModelWithRetrySharesProviderCallBudget(t *testing.T) {
+	budget := NewModelAttemptBudget(2, time.Minute)
+	calls := 0
+	_, err := CallModelWithRetry(
+		context.Background(),
+		RetryConfig{
+			MaxRetries: 10,
+			BaseDelay:  time.Millisecond,
+			Budget:     budget,
+		},
+		func(ctx context.Context, _ int) (*CallModelResult, error) {
+			if err := budget.ReserveProviderCall(ctx); err != nil {
+				return nil, err
+			}
+			calls++
+			return nil, errors.New("429 rate_limit_error")
+		},
+		nil,
+	)
+	if !errors.Is(err, ErrProviderCallBudgetExhausted) {
+		t.Fatalf("error = %v, want provider-call exhaustion", err)
+	}
+	if calls != 2 || budget.ProviderCalls() != 2 {
+		t.Fatalf(
+			"operation calls=%d budget calls=%d, want 2/2",
+			calls,
+			budget.ProviderCalls(),
+		)
+	}
+}
+
+func TestCallModelWithRetryCancellationStopsWaitAndNewDispatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	budget := NewModelAttemptBudget(6, time.Minute)
+	calls := 0
+	_, err := CallModelWithRetry(
+		ctx,
+		RetryConfig{
+			MaxRetries: 10,
+			BaseDelay:  time.Hour,
+			Budget:     budget,
+		},
+		func(callCtx context.Context, _ int) (*CallModelResult, error) {
+			if err := budget.ReserveProviderCall(callCtx); err != nil {
+				return nil, err
+			}
+			calls++
+			return nil, errors.New("529 overloaded_error")
+		},
+		func(RetryWaitInfo) {
+			cancel()
+		},
+	)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context cancellation", err)
+	}
+	if calls != 1 || budget.ProviderCalls() != 1 {
+		t.Fatalf(
+			"operation calls=%d budget calls=%d, want 1/1",
+			calls,
+			budget.ProviderCalls(),
+		)
+	}
+}
+
+func TestModelAttemptBudgetCapsWaitAtAbsoluteDeadline(t *testing.T) {
+	base := time.Unix(100, 0)
+	now := base
+	budget := NewModelAttemptBudget(6, time.Second)
+	budget.now = func() time.Time { return now }
+	budget.deadline = base.Add(time.Second)
+	var waited time.Duration
+	budget.wait = func(
+		_ context.Context,
+		delay time.Duration,
+	) error {
+		waited = delay
+		now = now.Add(delay)
+		return nil
+	}
+	err := budget.waitRetry(context.Background(), 5*time.Second)
+	if !errors.Is(err, ErrModelAttemptDeadlineExceeded) {
+		t.Fatalf("error = %v, want deadline exhaustion", err)
+	}
+	if waited != time.Second {
+		t.Fatalf("waited = %s, want 1s", waited)
+	}
+}
+
+func TestP294ClassifyModelFailureTaxonomy(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want ModelFailureClass
+	}{
+		{
+			name: "overloaded",
+			err:  errors.New("POST \"url\": 529 overloaded_error"),
+			want: ModelFailureOverloaded,
+		},
+		{
+			name: "rate limited",
+			err:  errors.New("POST \"url\": 429 rate_limit_error"),
+			want: ModelFailureRateLimited,
+		},
+		{name: "timeout", err: context.DeadlineExceeded, want: ModelFailureTimeout},
+		{
+			name: "transport",
+			err:  errors.New("dial tcp: connection refused"),
+			want: ModelFailureTransportUnavailable,
+		},
+		{
+			name: "authentication",
+			err:  errors.New("401 unauthorized: invalid API key"),
+			want: ModelFailureAuthentication,
+		},
+		{
+			name: "authorization",
+			err:  errors.New("403 forbidden"),
+			want: ModelFailureAuthorization,
+		},
+		{
+			name: "invalid request",
+			err:  errors.New("invalid_request: unsupported parameter"),
+			want: ModelFailureInvalidRequest,
+		},
+		{
+			name: "policy",
+			err:  errors.New("content policy rejection"),
+			want: ModelFailurePolicyRejected,
+		},
+		{
+			name: "context",
+			err:  errors.New("context length exceeds limit"),
+			want: ModelFailureContextTooLong,
+		},
+		{name: "cancelled", err: context.Canceled, want: ModelFailureCancelled},
+		{
+			name: "usage ambiguous",
+			err: &ProviderUsageTerminalError{
+				Err: errors.New("settlement failed"),
+			},
+			want: ModelFailureUsageAmbiguous,
+		},
+		{
+			name: "budget",
+			err:  ErrProviderCallBudgetExhausted,
+			want: ModelFailureBudgetExhausted,
+		},
+		{name: "unknown", err: errors.New("opaque failure"), want: ModelFailureUnknown},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := ClassifyModelFailure(test.err); got != test.want {
+				t.Fatalf("classification = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestCallModelWithRetry_OnRetryWaitCalled(t *testing.T) {
 	var waitInfos []RetryWaitInfo
 	_, _ = CallModelWithRetry(
 		context.Background(),
-		RetryConfig{MaxRetries: 2, Model: "claude-sonnet-4-20250514", BaseDelay: 10 * time.Millisecond},
+		RetryConfig{MaxRetries: 2, BaseDelay: 10 * time.Millisecond},
 		func(ctx context.Context, attempt int) (*CallModelResult, error) {
 			if attempt < 2 {
 				return nil, fmt.Errorf("POST \"url\": 529 overloaded_error")
@@ -277,7 +422,7 @@ func TestCallModelWithRetry_PersistentMode(t *testing.T) {
 
 	_, _ = CallModelWithRetry(
 		ctx,
-		RetryConfig{MaxRetries: 2, Model: "claude-sonnet-4-20250514", BaseDelay: time.Millisecond},
+		RetryConfig{MaxRetries: 2, BaseDelay: time.Millisecond},
 		func(callCtx context.Context, attempt int) (*CallModelResult, error) {
 			calls++
 			if attempt >= 5 {
@@ -300,7 +445,7 @@ func TestCallModelWithRetry_EnvMaxRetries(t *testing.T) {
 	calls := 0
 	_, _ = CallModelWithRetry(
 		context.Background(),
-		RetryConfig{MaxRetries: 10, Model: "claude-sonnet-4-20250514", BaseDelay: time.Millisecond},
+		RetryConfig{MaxRetries: 10, BaseDelay: time.Millisecond},
 		func(ctx context.Context, attempt int) (*CallModelResult, error) {
 			calls++
 			return nil, fmt.Errorf("POST \"url\": 429 rate_limit_error")

@@ -91,8 +91,11 @@ func TestQueryPassesExpandedCallModelOptions(t *testing.T) {
 	if !capturedOpts.IsNonInteractive {
 		t.Fatal("expected non-interactive session flag to be forwarded")
 	}
-	if capturedOpts.FallbackModel != "fallback-model" {
-		t.Fatalf("expected fallback model to be forwarded, got %q", capturedOpts.FallbackModel)
+	if capturedOpts.FallbackModel != "" {
+		t.Fatalf(
+			"legacy fallback escaped the canonical coordinator: %q",
+			capturedOpts.FallbackModel,
+		)
 	}
 	if capturedOpts.QuerySource != string(QuerySourceSDK) {
 		t.Fatalf("expected query source to be forwarded, got %q", capturedOpts.QuerySource)

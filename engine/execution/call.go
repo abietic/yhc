@@ -60,31 +60,36 @@ type ThinkingConfig struct {
 
 // CallModelOptions holds parameters for the model call.
 type CallModelOptions struct {
-	SystemPrompt        *schema.Message
-	UserContext         map[string]string
-	ThinkingConfig      *ThinkingConfig
-	Tools               []*schema.ToolInfo
-	Signal              context.Context
-	Model               string
-	Provider            string
-	ModelRole           string
-	ModelProfile        string
-	FastMode            bool
-	ToolChoice          string
-	ForcedToolName      string
-	IsNonInteractive    bool
-	FallbackModel       string
-	QuerySource         string
-	QueryTracking       *QueryTracking
-	AgentID             string
-	SessionID           string
-	SkipCacheWrite      bool
-	MaxOutputTokens     *int
-	TaskBudget          *TaskBudget
-	EffortValue         string
-	ProviderUsage       ProviderUsageAdmitter
-	UsageLogicalRoundID string
-	ProviderCallID      string
+	SystemPrompt           *schema.Message
+	UserContext            map[string]string
+	ThinkingConfig         *ThinkingConfig
+	Tools                  []*schema.ToolInfo
+	Signal                 context.Context
+	Model                  string
+	Provider               string
+	ModelRole              string
+	ModelProfile           string
+	FastMode               bool
+	ToolChoice             string
+	ForcedToolName         string
+	IsNonInteractive       bool
+	FallbackModel          string
+	QuerySource            string
+	QueryTracking          *QueryTracking
+	AgentID                string
+	SessionID              string
+	SkipCacheWrite         bool
+	MaxOutputTokens        *int
+	TaskBudget             *TaskBudget
+	EffortValue            string
+	ProviderUsage          ProviderUsageAdmitter
+	UsageLogicalRoundID    string
+	UsageLogicalRequestID  string
+	UsageModelAttemptID    string
+	UsageModelAttemptIndex int
+	UsageModelRetryIndex   int
+	ProviderCallID         string
+	ProviderCallBudget     *ModelAttemptBudget
 }
 
 // CallModel wraps eino BaseChatModel.Stream() for the query loop.
@@ -134,11 +139,15 @@ func CallModel(
 		providerUsageCall, err = opts.ProviderUsage.AdmitProviderUsage(
 			ctx,
 			ProviderUsageDescriptor{
-				LogicalRoundID: opts.UsageLogicalRoundID,
-				Model:          opts.Model,
-				QuerySource:    opts.QuerySource,
-				ModelRole:      opts.ModelRole,
-				ModelProfile:   opts.ModelProfile,
+				LogicalRoundID:    opts.UsageLogicalRoundID,
+				LogicalRequestID:  opts.UsageLogicalRequestID,
+				ModelAttemptID:    opts.UsageModelAttemptID,
+				ModelAttemptIndex: opts.UsageModelAttemptIndex,
+				ModelRetryIndex:   opts.UsageModelRetryIndex,
+				Model:             opts.Model,
+				QuerySource:       opts.QuerySource,
+				ModelRole:         opts.ModelRole,
+				ModelProfile:      opts.ModelProfile,
 				ReasoningEffort: strings.ToLower(
 					strings.TrimSpace(opts.EffortValue),
 				),
@@ -179,6 +188,10 @@ func CallModel(
 	}
 	if hasEffortOption {
 		streamOpts = append(streamOpts, effortOption)
+	}
+
+	if err := opts.ProviderCallBudget.ReserveProviderCall(ctx); err != nil {
+		return nil, ReleaseProviderUsageBeforeDispatch(providerUsageCall, err)
 	}
 
 	// Stream from the model

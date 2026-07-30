@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -262,75 +261,6 @@ func toEngineQueryEvent(evt execution.QueryEvent) QueryEvent {
 		engineEvt.AttachmentMessage = evt.Message
 	}
 	return engineEvt
-}
-
-func resolveFallbackRetry(err error, currentModel, configuredFallback string) (*execution.FallbackTriggeredError, string, bool) {
-	if err == nil {
-		return nil, "", false
-	}
-	var fallbackErr *execution.FallbackTriggeredError
-	if !errors.As(err, &fallbackErr) {
-		return nil, "", false
-	}
-	retryModel := strings.TrimSpace(fallbackErr.FallbackModel)
-	if retryModel == "" {
-		retryModel = strings.TrimSpace(configuredFallback)
-	}
-	if retryModel == "" || retryModel == strings.TrimSpace(currentModel) {
-		return nil, "", false
-	}
-	return fallbackErr, retryModel, true
-}
-
-func handleFallbackRetry(
-	yield func(QueryEvent),
-	toolUseContext *ToolUseContext,
-	assistantMessages []*schema.Message,
-	fallbackErr *execution.FallbackTriggeredError,
-	retryModel string,
-	preparedMessages *[]*schema.Message,
-) {
-	yield(QueryEvent{Type: EventTombstone})
-	execution.YieldMissingToolResults(assistantMessages, "Model fallback triggered", func(evt execution.QueryEvent) {
-		yield(toEngineQueryEvent(evt))
-	})
-	if toolUseContext != nil && toolUseContext.Options != nil {
-		toolUseContext.Options.MainLoopModel = retryModel
-	}
-
-	// Strip signature blocks (thinking/redacted_thinking) from messages before retry.
-	// Thinking signatures are model-bound; replaying protected-thinking blocks
-	// from one model to a different fallback model causes 400 errors.
-	// Mirrors query.ts:927-929.
-	if preparedMessages != nil && os.Getenv("USER_TYPE") == "ant" {
-		*preparedMessages = stripSignatureBlocks(*preparedMessages)
-	}
-
-	yield(QueryEvent{Type: EventAttachment, AttachmentMessage: newFallbackWarningMessage(fallbackErr, retryModel)})
-}
-
-func newFallbackWarningMessage(fallbackErr *execution.FallbackTriggeredError, retryModel string) *schema.Message {
-	originalModel := ""
-	if fallbackErr != nil {
-		originalModel = fallbackErr.OriginalModel
-		if retryModel == "" {
-			retryModel = fallbackErr.FallbackModel
-		}
-	}
-	if originalModel == "" {
-		originalModel = "the original model"
-	}
-	return &schema.Message{
-		Role:    schema.User,
-		Content: fmt.Sprintf("Switched to %s due to high demand for %s", retryModel, originalModel),
-		Extra: map[string]any{
-			"is_meta":         true,
-			"attachment_kind": "model_fallback",
-			"level":           "warning",
-			"original_model":  originalModel,
-			"fallback_model":  retryModel,
-		},
-	}
 }
 
 func newAPIErrorMessage(content, errorType string) *schema.Message {

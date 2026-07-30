@@ -104,6 +104,7 @@ type RuntimeToolCallSnapshot struct {
 type RuntimeMessageSnapshot struct {
 	ID                string
 	TranscriptEntryID string
+	ModelAttemptID    string
 	TurnID            string
 	Sequence          uint64
 	Role              string
@@ -252,6 +253,10 @@ type RuntimeEventRecord struct {
 	CommandStatus  CommandResultStatus
 	CommandError   string
 	CommandPrompt  string
+	ModelAttemptID string
+	ModelProfile   string
+	ModelPhase     ModelAttemptPhase
+	FailureClass   string
 }
 
 // RuntimeThreadSnapshot is a defensive point-in-time thread read model.
@@ -1619,6 +1624,12 @@ func runtimeEventRecord(evt QueryEvent) RuntimeEventRecord {
 		ToolUseID:            toolUseID,
 		Summary:              truncateRuntimeText(runtimeEventSummary(evt), maxRuntimeEventSummaryRunes),
 	}
+	if evt.ModelAttempt != nil {
+		record.ModelAttemptID = evt.ModelAttempt.AttemptID
+		record.ModelProfile = evt.ModelAttempt.Profile
+		record.ModelPhase = evt.ModelAttempt.Phase
+		record.FailureClass = evt.ModelAttempt.FailureClass
+	}
 	if evt.TerminalInfo != nil {
 		record.TerminalReason = evt.TerminalInfo.Reason
 	}
@@ -1702,6 +1713,13 @@ func runtimeEventSummary(evt QueryEvent) string {
 			evt.WorktreeLifecycle.State,
 			evt.WorktreeLifecycle.RecordRevision,
 		)
+	case evt.ModelAttempt != nil:
+		return fmt.Sprintf(
+			"%s attempt %d profile %s",
+			evt.ModelAttempt.Phase,
+			evt.ModelAttempt.AttemptIndex,
+			evt.ModelAttempt.Profile,
+		)
 	case evt.CommandResult != nil:
 		return firstNonEmptyString(evt.CommandResult.Output, evt.CommandResult.Error, string(evt.CommandResult.Status))
 	case evt.ToolProgress != nil:
@@ -1733,6 +1751,27 @@ func runtimeEventSummary(evt QueryEvent) string {
 }
 
 func (s *RuntimeStateStore) reduceMessageLocked(thread *runtimeThreadState, evt QueryEvent) {
+	if evt.Type == EventTombstone {
+		attemptID := strings.TrimSpace(evt.TombstoneUUID)
+		if evt.ModelAttempt != nil &&
+			strings.TrimSpace(evt.ModelAttempt.AttemptID) != "" {
+			attemptID = strings.TrimSpace(evt.ModelAttempt.AttemptID)
+		}
+		if attemptID != "" {
+			if thread.LiveMessage != nil &&
+				thread.LiveMessage.ModelAttemptID == attemptID {
+				thread.LiveMessage = nil
+			}
+			retained := thread.Messages[:0]
+			for _, message := range thread.Messages {
+				if message.ModelAttemptID != attemptID {
+					retained = append(retained, message)
+				}
+			}
+			thread.Messages = retained
+		}
+		return
+	}
 	msg, completed := runtimeMessageForEvent(evt)
 	if msg != nil {
 		if completed {
@@ -1786,6 +1825,7 @@ func newRuntimeMessageSnapshot(evt QueryEvent, msg *schema.Message, completed bo
 	snapshot := RuntimeMessageSnapshot{
 		ID:                runtimeMessageID(evt, msg),
 		TranscriptEntryID: evt.TranscriptEntryID,
+		ModelAttemptID:    runtimeModelAttemptID(evt),
 		TurnID:            evt.TurnID,
 		Sequence:          evt.Sequence,
 		Role:              string(msg.Role),
@@ -1809,6 +1849,13 @@ func newRuntimeMessageSnapshot(evt QueryEvent, msg *schema.Message, completed bo
 	return snapshot
 }
 
+func runtimeModelAttemptID(evt QueryEvent) string {
+	if evt.ModelAttempt == nil {
+		return ""
+	}
+	return strings.TrimSpace(evt.ModelAttempt.AttemptID)
+}
+
 func runtimeMessageID(evt QueryEvent, msg *schema.Message) string {
 	if msg != nil && msg.Extra != nil {
 		for _, key := range []string{"uuid", "message_id", "id", "command_uuid"} {
@@ -1821,7 +1868,11 @@ func runtimeMessageID(evt QueryEvent, msg *schema.Message) string {
 }
 
 func (s *RuntimeStateStore) reduceLiveAssistantLocked(thread *runtimeThreadState, evt QueryEvent, msg *schema.Message) {
-	if thread.LiveMessage == nil || thread.LiveMessage.TurnID != evt.TurnID {
+	attemptID := runtimeModelAttemptID(evt)
+	if thread.LiveMessage == nil ||
+		thread.LiveMessage.TurnID != evt.TurnID ||
+		(attemptID != "" &&
+			thread.LiveMessage.ModelAttemptID != attemptID) {
 		live := newRuntimeMessageSnapshot(evt, msg, false)
 		thread.LiveMessage = &live
 		return

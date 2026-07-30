@@ -369,6 +369,7 @@ func (t *ThinkingIndicator) Render(styles Styles) string {
 // ToolProgressEntry represents a single tool's execution progress.
 type ToolProgressEntry struct {
 	ToolCallID string
+	AttemptID  string
 	Name       string
 	Desc       string
 	StartTime  time.Time
@@ -393,21 +394,34 @@ func NewToolProgressDisplay() *ToolProgressDisplay {
 
 // StartTool records a new tool execution.
 func (d *ToolProgressDisplay) StartTool(toolCallID, name, input string) {
+	d.StartToolAttempt(toolCallID, name, input, "")
+}
+
+// StartToolAttempt records one attempt-owned model tool projection. A reused
+// call ID from a later attempt replaces only the progress owner for that ID.
+func (d *ToolProgressDisplay) StartToolAttempt(
+	toolCallID, name, input, attemptID string,
+) {
 	if toolCallID == "" {
 		return
 	}
-	if _, exists := d.entries[toolCallID]; exists {
+	_, exists := d.entries[toolCallID]
+	if existing := d.entries[toolCallID]; existing != nil &&
+		(attemptID == "" || existing.AttemptID == attemptID) {
 		return
 	}
 	entry := &ToolProgressEntry{
 		ToolCallID: toolCallID,
+		AttemptID:  attemptID,
 		Name:       name,
 		Desc:       getToolDescription(name, input, ToolRunning),
 		StartTime:  time.Now(),
 		Status:     ToolRunning,
 	}
 	d.entries[toolCallID] = entry
-	d.order = append(d.order, toolCallID)
+	if !exists {
+		d.order = append(d.order, toolCallID)
+	}
 }
 
 // UpdateProgress updates the live output for a running tool.
@@ -419,13 +433,25 @@ func (d *ToolProgressDisplay) UpdateProgress(toolCallID, content string) {
 
 // CompleteTool marks a tool as finished and removes it from display.
 func (d *ToolProgressDisplay) CompleteTool(toolCallID string, status ToolStatus) {
-	if _, ok := d.entries[toolCallID]; ok {
-		delete(d.entries, toolCallID)
-		for i, id := range d.order {
-			if id == toolCallID {
-				d.order = append(d.order[:i], d.order[i+1:]...)
-				break
-			}
+	d.CompleteToolAttempt(toolCallID, status, "")
+}
+
+// CompleteToolAttempt removes progress only when the tombstoned attempt still
+// owns the call ID. An empty attempt ID retains the canonical completion path.
+func (d *ToolProgressDisplay) CompleteToolAttempt(
+	toolCallID string,
+	_ ToolStatus,
+	attemptID string,
+) {
+	entry, ok := d.entries[toolCallID]
+	if !ok || (attemptID != "" && entry.AttemptID != attemptID) {
+		return
+	}
+	delete(d.entries, toolCallID)
+	for i, id := range d.order {
+		if id == toolCallID {
+			d.order = append(d.order[:i], d.order[i+1:]...)
+			break
 		}
 	}
 }

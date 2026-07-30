@@ -19,6 +19,16 @@ type runtimeModelRoles interface {
 	UsesNamedPortfolio() bool
 }
 
+type runtimeModelFailover interface {
+	ResolveFailoverChain(
+		provider.RoleResolutionInput,
+	) (provider.FailoverChainSnapshot, error)
+}
+
+type runtimeModelPreparer interface {
+	PrepareModel(context.Context, string) (provider.ResolvedConfig, error)
+}
+
 type modelCallIdentity struct {
 	Role      string
 	Source    provider.RoleCallSource

@@ -436,15 +436,13 @@ func TestScenario_RetryThenSuccess(t *testing.T) {
 	}
 }
 
-func TestScenario_FallbackTriggered(t *testing.T) {
-	// Scenario: consecutive 529s trigger model fallback.
+func TestScenario_OverloadCeilingReturnsToCoordinator(t *testing.T) {
 	_, err := CallModelWithRetry(
 		context.Background(),
 		RetryConfig{
-			MaxRetries:    10,
-			Model:         "claude-primary",
-			FallbackModel: "claude-fallback",
-			BaseDelay:     1 * time.Millisecond,
+			MaxRetries:                   10,
+			MaxConsecutiveOverloadErrors: Max529Retries,
+			BaseDelay:                    1 * time.Millisecond,
 		},
 		func(ctx context.Context, attempt int) (*CallModelResult, error) {
 			// Always return 529 overloaded.
@@ -454,19 +452,11 @@ func TestScenario_FallbackTriggered(t *testing.T) {
 	)
 
 	if err == nil {
-		t.Fatal("expected fallback error")
+		t.Fatal("expected overload error")
 		return
 	}
-
-	fallbackErr, ok := err.(*FallbackTriggeredError)
-	if !ok {
-		t.Fatalf("expected FallbackTriggeredError, got %T: %v", err, err)
-	}
-	if fallbackErr.OriginalModel != "claude-primary" {
-		t.Errorf("expected original model 'claude-primary', got %q", fallbackErr.OriginalModel)
-	}
-	if fallbackErr.FallbackModel != "claude-fallback" {
-		t.Errorf("expected fallback model 'claude-fallback', got %q", fallbackErr.FallbackModel)
+	if ClassifyModelFailure(err) != ModelFailureOverloaded {
+		t.Fatalf("failure class = %q, want overloaded", ClassifyModelFailure(err))
 	}
 }
 
