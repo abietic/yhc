@@ -24,6 +24,7 @@ const (
 	runtimeItemVersion             = 1
 	runtimeGoalContinuationVersion = 1
 	runtimeItemRejectionVersion    = 1
+	runtimeInlineImagesDecodeOnly  = "runtime input coordinator: inline user images are decode-only; use EnqueuePromptInput"
 )
 
 // RuntimeInputPriority is the explicit scheduling priority for a RuntimeItem.
@@ -485,6 +486,9 @@ func (c *RuntimeInputCoordinator) enqueueBatchLocked(
 			return nil, fmt.Errorf("runtime input coordinator: item ID is required")
 		}
 		normalizeRuntimeItemPayload(&item)
+		if item.UserPrompt != nil && len(item.UserPrompt.Images) > 0 {
+			return nil, errors.New(runtimeInlineImagesDecodeOnly)
+		}
 		if _, delivered := c.delivered[item.ID]; delivered {
 			if err := validateRuntimeItemUserImages(item); err != nil {
 				return nil, err

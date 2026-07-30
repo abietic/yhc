@@ -4519,14 +4519,6 @@ func (a *App) sendShellCommand(command string) tea.Cmd {
 }
 
 func (a *App) startEngineRequest(prompt string) tea.Cmd {
-	return a.startEngineRequestWithImages(prompt, nil)
-}
-
-func (a *App) startEngineRequestWithImages(prompt string, images []engine.UserImage) tea.Cmd {
-	return a.startEngineRequestWithMetadata(prompt, images, nil)
-}
-
-func (a *App) startEngineRequestWithMetadata(prompt string, images []engine.UserImage, extra map[string]any) tea.Cmd {
 	a.commandPaletteSubmission = nil
 	if a.engine == nil {
 		a.chat.AppendSystem("No engine configured.")
@@ -4547,14 +4539,7 @@ func (a *App) startEngineRequestWithMetadata(prompt string, images []engine.User
 	ctx, cancel := contextPkg.WithCancel(contextPkg.Background())
 	a.cancelFn = cancel
 	return func() tea.Msg {
-		var events <-chan engine.QueryEvent
-		if len(extra) > 0 {
-			events, _ = a.engine.SubmitMessageWithMetadata(ctx, prompt, extra)
-		} else if len(images) > 0 {
-			events, _ = a.engine.SubmitMessageWithImages(ctx, prompt, images)
-		} else {
-			events, _ = a.engine.SubmitMessage(ctx, prompt)
-		}
+		events, _ := a.engine.SubmitMessage(ctx, prompt)
 		return engineStartMsg{events: events, queryID: qid}
 	}
 }

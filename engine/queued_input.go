@@ -197,6 +197,46 @@ func (e *QueryEngine) EnqueuePromptInput(
 // EnqueueUserInput adds a user input to the engine-owned durable coordinator.
 // It never starts or interrupts a turn by itself.
 func (e *QueryEngine) EnqueueUserInput(input UserTurnInput) (QueuedUserInput, error) {
+	input.Prompt = strings.TrimSpace(input.Prompt)
+	input.Display = strings.TrimSpace(input.Display)
+	if input.Prompt == "" {
+		return QueuedUserInput{}, fmt.Errorf("queued input is empty")
+	}
+	if input.Display == "" {
+		input.Display = input.Prompt
+	}
+	if len(input.Images) > 0 {
+		parts := make([]UntrustedPromptPart, 0, len(input.Images)+1)
+		parts = append(parts, NewPromptTextPart(input.Prompt))
+		for _, image := range input.Images {
+			parts = append(parts, NewPromptImagePart(
+				image.Base64Data,
+				image.MIMEType,
+				PromptImageDetailAuto,
+			))
+		}
+		snapshot, err := e.EnqueuePromptInput(
+			context.Background(),
+			input.Display,
+			NewUntrustedPromptInput(parts...),
+		)
+		if err != nil {
+			return QueuedUserInput{}, err
+		}
+		images := append([]UserImage(nil), input.Images...)
+		for index := range images {
+			images[index].Name = ""
+			images[index].Path = ""
+		}
+		return QueuedUserInput{
+			ID:         snapshot.ID,
+			Display:    snapshot.Display,
+			Prompt:     input.Prompt,
+			Images:     images,
+			EnqueuedAt: snapshot.EnqueuedAt,
+			State:      snapshot.State,
+		}, nil
+	}
 	e.goalProviderBoundary.RLock()
 	defer e.goalProviderBoundary.RUnlock()
 	coordinator, scope, err := e.runtimeInputOwner()
@@ -216,6 +256,11 @@ func (e *QueryEngine) enqueueUserInputWithOwner(
 	if input.Prompt == "" {
 		return QueuedUserInput{}, fmt.Errorf("queued input is empty")
 	}
+	if len(input.Images) > 0 {
+		return QueuedUserInput{}, fmt.Errorf(
+			"queued rich input requires typed prompt admission",
+		)
+	}
 	if input.Display == "" {
 		input.Display = input.Prompt
 	}
@@ -231,44 +276,11 @@ func (e *QueryEngine) enqueueUserInputWithOwner(
 		UserPrompt: &RuntimeUserPrompt{
 			Display: input.Display,
 			Prompt:  input.Prompt,
-			Images:  append([]UserImage(nil), input.Images...),
 		},
 	}
-	var err error
-	if len(input.Images) > 0 && coordinator.Durable() {
-		if err := e.beginMediaLifecycleWrite(); err != nil {
-			return QueuedUserInput{}, err
-		}
-		defer e.endMediaLifecycleWrite()
-		record, recordErr := buildDurableRuntimePrompt(
-			context.Background(),
-			coordinator.mediaStore,
-			generateUUID(),
-			input.Prompt,
-			append([]UserImage(nil), input.Images...),
-		)
-		if recordErr != nil {
-			return QueuedUserInput{}, recordErr
-		}
-		item, err = coordinator.enqueueDurableUserPrompt(
-			item,
-			record,
-			maxQueuedUserInputs,
-		)
-	} else {
-		item, err = coordinator.EnqueueBounded(item, maxQueuedUserInputs)
-	}
+	item, err := coordinator.EnqueueBounded(item, maxQueuedUserInputs)
 	if err != nil {
 		return QueuedUserInput{}, err
-	}
-	if item.UserPrompt != nil && item.UserPrompt.durablePrompt != nil {
-		queued := queuedUserInput(item)
-		queued.Images = append([]UserImage(nil), input.Images...)
-		for index := range queued.Images {
-			queued.Images[index].Name = ""
-			queued.Images[index].Path = ""
-		}
-		return queued, nil
 	}
 	return queuedUserInput(item), nil
 }

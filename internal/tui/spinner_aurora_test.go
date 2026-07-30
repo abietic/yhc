@@ -133,7 +133,10 @@ func TestSpinnerWaitingUsesAuroraSkyThenStalledToken(t *testing.T) {
 	}
 
 	// Early stall (intensity <= 0.5) renders the waiting verb in AuroraSky.
-	early := newWaitingApp(time.Now().Add(-stallThreshold - 500*time.Millisecond))
+	// Keep almost the whole one-second early-stall window available because
+	// race instrumentation can make renderSpinner itself take hundreds of
+	// milliseconds.
+	early := newWaitingApp(time.Now().Add(-stallThreshold - time.Millisecond))
 	wantEarly := "  " + early.spinnerPulseIcon(early.styles.AuroraSky, early.spinnerCount) +
 		" " + early.styles.AuroraSky.Render("Thinking… (waiting)")
 	if got := early.renderSpinner(); got != wantEarly {

@@ -6,10 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/transcript"
@@ -238,8 +238,9 @@ func TestRuntimeInputCoordinatorRoundTripsCheckpointSafeImagePayload(t *testing.
 	}
 }
 
-func TestRuntimeInputCoordinatorDurableImageAdmission(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "runtime-inputs.json")
+func TestP306RuntimeInputCoordinatorInlineImagesAreDecodeOnly(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "runtime-inputs.json")
 	config := RuntimeInputCoordinatorConfig{SessionID: "image-session", Path: path}
 	coordinator, err := NewRuntimeInputCoordinator(config, nil)
 	if err != nil {
@@ -251,28 +252,59 @@ func TestRuntimeInputCoordinatorDurableImageAdmission(t *testing.T) {
 		Name: "a.png", Path: "/tmp/a.png",
 		MIMEType: "image/png", Base64Data: testUserImagePNGBase64,
 	}}
-	if _, err := coordinator.Enqueue(item); err != nil {
-		t.Fatal(err)
+	for name, enqueue := range map[string]func() error{
+		"bounded": func() error {
+			_, enqueueErr := coordinator.EnqueueBounded(item, 1)
+			return enqueueErr
+		},
+		"batch": func() error {
+			_, enqueueErr := coordinator.EnqueueBatch([]RuntimeItem{item})
+			return enqueueErr
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if enqueueErr := enqueue(); enqueueErr == nil ||
+				enqueueErr.Error() != runtimeInlineImagesDecodeOnly {
+				t.Fatalf("enqueue error = %v", enqueueErr)
+			}
+			if items := coordinator.Snapshot(
+				RuntimeInputScope{SessionID: "image-session"},
+			); len(items) != 0 {
+				t.Fatalf("inline image entered queue: %#v", items)
+			}
+			if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+				t.Fatalf("rejected enqueue mutated ledger: %v", statErr)
+			}
+		})
 	}
 	if got := item.UserPrompt.Images[0]; got.Name != "a.png" ||
 		got.Path != "/tmp/a.png" {
 		t.Fatalf("enqueue mutated caller image provenance: %#v", got)
 	}
-	persisted, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+
+	legacy := runtimeInputEnvelope{
+		Version:      runtimeInputEnvelopeVersion,
+		Revision:     1,
+		NextSequence: 1,
+		Items: []RuntimeItem{{
+			Version:    runtimeItemVersion,
+			ID:         "legacy-image",
+			Kind:       RuntimeItemUserPrompt,
+			Priority:   RuntimePriorityNext,
+			Scope:      RuntimeInputScope{SessionID: "image-session"},
+			Sequence:   1,
+			EnqueuedAt: time.Unix(1, 0).UTC(),
+			State:      RuntimeItemPending,
+			UserPrompt: &RuntimeUserPrompt{
+				Prompt: "inspect",
+				Images: []UserImage{{
+					Name: "legacy.png", Path: "/legacy/screen.png",
+					MIMEType: "image/png", Base64Data: testUserImagePNGBase64,
+				}},
+			},
+		}},
 	}
-	if bytes.Contains(persisted, []byte("/tmp/a.png")) ||
-		bytes.Contains(persisted, []byte("a.png")) {
-		t.Fatalf("durable ledger retained image provenance: %s", persisted)
-	}
-	var legacy runtimeInputEnvelope
-	if err := json.Unmarshal(persisted, &legacy); err != nil {
-		t.Fatal(err)
-	}
-	legacy.Items[0].UserPrompt.Images[0].Name = "legacy.png"
-	legacy.Items[0].UserPrompt.Images[0].Path = "/legacy/screen.png"
-	persisted, err = json.MarshalIndent(legacy, "", "  ")
+	persisted, err := json.MarshalIndent(legacy, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +323,11 @@ func TestRuntimeInputCoordinatorDurableImageAdmission(t *testing.T) {
 		bytes.Contains(persisted, []byte("/legacy/screen.png")) {
 		t.Fatalf("recovery retained legacy image provenance: %s", persisted)
 	}
-	claimed, err := reopened.ClaimSafePoint(RuntimeInputScope{SessionID: "image-session"}, true, true)
+	claimed, err := reopened.ClaimSafePoint(
+		RuntimeInputScope{SessionID: "image-session"},
+		true,
+		true,
+	)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claim=%#v err=%v", claimed, err)
 	}
@@ -303,70 +339,54 @@ func TestRuntimeInputCoordinatorDurableImageAdmission(t *testing.T) {
 		t.Fatalf("projected=%#v", projected)
 	}
 	if got := claimed[0].UserPrompt.Images[0]; got.Name != "" || got.Path != "" {
-		t.Fatalf("durable image retained provenance: %#v", got)
+		t.Fatalf("legacy image retained provenance: %#v", got)
 	}
 	for _, tc := range []struct {
+		name  string
 		image UserImage
 		code  string
 	}{
-		{image: UserImage{MIMEType: "image/png"}, code: "missing_base64_data"},
-		{image: UserImage{Base64Data: "cG5n"}, code: "missing_mime_type"},
+		{
+			name:  "missing data",
+			image: UserImage{MIMEType: "image/png"},
+			code:  "missing_base64_data",
+		},
+		{
+			name:  "missing MIME",
+			image: UserImage{Base64Data: "cG5n"},
+			code:  "missing_mime_type",
+		},
 	} {
-		before, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		bad := runtimePromptTestItem(generateUUID(), RuntimePriorityNext, false)
-		bad.Scope.SessionID = "image-session"
-		bad.UserPrompt.Images = []UserImage{tc.image}
-		_, err = reopened.Enqueue(bad)
-		var imageErr *UserImageValidationError
-		if !errors.As(err, &imageErr) ||
-			imageErr.ImageIndex != 0 ||
-			imageErr.ReasonCode != tc.code {
-			t.Fatalf("enqueue error=%v", err)
-		}
-		after, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(before, after) {
-			t.Fatal("rejected image mutated durable ledger")
-		}
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data = []byte(strings.Replace(
-		string(data),
-		testUserImagePNGBase64,
-		"",
-		1,
-	))
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, err = NewRuntimeInputCoordinator(config, nil)
-	var imageErr *UserImageValidationError
-	if !errors.As(err, &imageErr) ||
-		imageErr.ImageIndex != 0 ||
-		imageErr.ReasonCode != "missing_base64_data" {
-		t.Fatalf("recovery err=%v", err)
-	}
-	_, err = NewRuntimeInputCoordinator(
-		config,
-		map[string]struct{}{"image": {}},
-	)
-	imageErr = nil
-	if !errors.As(err, &imageErr) ||
-		imageErr.ImageIndex != 0 ||
-		imageErr.ReasonCode != "missing_base64_data" {
-		t.Fatalf("transcript-covered recovery err=%v", err)
+		t.Run("legacy "+tc.name, func(t *testing.T) {
+			corruptPath := filepath.Join(root, tc.name+".json")
+			corrupt := legacy
+			corrupt.Items = cloneRuntimeItems(legacy.Items)
+			corrupt.Items[0].UserPrompt.Images = []UserImage{tc.image}
+			data, marshalErr := json.MarshalIndent(corrupt, "", "  ")
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
+			}
+			if writeErr := os.WriteFile(corruptPath, data, 0o600); writeErr != nil {
+				t.Fatal(writeErr)
+			}
+			_, loadErr := NewRuntimeInputCoordinator(
+				RuntimeInputCoordinatorConfig{
+					SessionID: "image-session",
+					Path:      corruptPath,
+				},
+				nil,
+			)
+			var imageErr *UserImageValidationError
+			if !errors.As(loadErr, &imageErr) ||
+				imageErr.ImageIndex != 0 ||
+				imageErr.ReasonCode != tc.code {
+				t.Fatalf("legacy recovery error = %v", loadErr)
+			}
+		})
 	}
 }
 
-func TestRuntimeInputCoordinatorRejectsInvalidImagesForDeliveredIDs(t *testing.T) {
+func TestP306RuntimeInputCoordinatorRejectsInlineImagesForDeliveredIDs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runtime-inputs.json")
 	coordinator, err := NewRuntimeInputCoordinator(
 		RuntimeInputCoordinatorConfig{
@@ -380,9 +400,6 @@ func TestRuntimeInputCoordinatorRejectsInvalidImagesForDeliveredIDs(t *testing.T
 	}
 	item := runtimePromptTestItem("delivered-image", RuntimePriorityNext, false)
 	item.Scope.SessionID = "delivered-image-session"
-	item.UserPrompt.Images = []UserImage{{
-		MIMEType: "image/png", Base64Data: testUserImagePNGBase64,
-	}}
 	if _, err := coordinator.Enqueue(item); err != nil {
 		t.Fatal(err)
 	}
@@ -393,12 +410,11 @@ func TestRuntimeInputCoordinatorRejectsInvalidImagesForDeliveredIDs(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	item.UserPrompt.Images[0].Base64Data = ""
+	item.UserPrompt.Images = []UserImage{{
+		MIMEType: "image/png", Base64Data: testUserImagePNGBase64,
+	}}
 	_, err = coordinator.Enqueue(item)
-	var imageErr *UserImageValidationError
-	if !errors.As(err, &imageErr) ||
-		imageErr.ImageIndex != 0 ||
-		imageErr.ReasonCode != "missing_base64_data" {
+	if err == nil || err.Error() != runtimeInlineImagesDecodeOnly {
 		t.Fatalf("delivered-ID enqueue err=%v", err)
 	}
 	after, err := os.ReadFile(path)

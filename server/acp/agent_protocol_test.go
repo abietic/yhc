@@ -534,11 +534,13 @@ func TestP302cSessionMigrationRejectsPrivateMedia(t *testing.T) {
 	sessionID := acpsdk.SessionId("p302c-private-export")
 	sessionCWD := t.TempDir()
 	exportEngine := engine.NewQueryEngine(engine.QueryEngineConfig{
-		SessionID:     string(sessionID),
-		TranscriptDir: t.TempDir(),
-		CWD:           sessionCWD,
-		ChatModel:     &mockChatModel{},
-		Model:         "mock-model",
+		SessionID:                string(sessionID),
+		TranscriptDir:            t.TempDir(),
+		CWD:                      sessionCWD,
+		ChatModel:                &mockChatModel{},
+		Model:                    "gpt-4o",
+		ModelResolver:            mockACPModelResolver("gpt-4o"),
+		PromptCapabilityResolver: engine.DefaultPromptCapabilityResolver(),
 	})
 	agent.mu.Lock()
 	agent.sessions[sessionID] = &Session{
@@ -594,11 +596,13 @@ func TestP302cSessionMigrationRejectsPrivateMedia(t *testing.T) {
 	) (*engine.QueryEngine, error) {
 		importedEngineCreated = true
 		eng := engine.NewQueryEngine(engine.QueryEngineConfig{
-			SessionID:     sessionID,
-			TranscriptDir: t.TempDir(),
-			CWD:           cwd,
-			ChatModel:     &mockChatModel{},
-			Model:         "mock-model",
+			SessionID:                sessionID,
+			TranscriptDir:            t.TempDir(),
+			CWD:                      cwd,
+			ChatModel:                &mockChatModel{},
+			Model:                    "gpt-4o",
+			ModelResolver:            mockACPModelResolver("gpt-4o"),
+			PromptCapabilityResolver: engine.DefaultPromptCapabilityResolver(),
 		})
 		if _, enqueueErr := eng.EnqueueUserInput(engine.UserTurnInput{
 			Prompt: "locally discovered private media",

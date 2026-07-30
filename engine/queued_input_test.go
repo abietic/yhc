@@ -7,8 +7,14 @@ import (
 )
 
 func TestQueryEngineOwnsQueueAndClaimsPendingUserInput(t *testing.T) {
-	engine := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), TranscriptDir: t.TempDir()})
-	t.Cleanup(engine.Close)
+	engine := newP302bTestEngine(
+		t,
+		"queued-input-owner",
+		t.TempDir(),
+		t.TempDir(),
+		&captureInputModel{},
+		DefaultPromptCapabilityResolver(),
+	)
 
 	queued, err := engine.EnqueueUserInput(UserTurnInput{
 		Display: "compact label", Prompt: "full prompt",
@@ -72,10 +78,11 @@ func TestQueryEngineQueueRejectsInvalidUserImages(t *testing.T) {
 				Prompt: "inspect",
 				Images: []UserImage{tc.image},
 			})
-			var imageErr *UserImageValidationError
-			if !errors.As(err, &imageErr) ||
-				imageErr.ImageIndex != 0 ||
-				imageErr.ReasonCode != tc.code {
+			var admissionErr *PromptInputAdmissionError
+			if !errors.As(err, &admissionErr) ||
+				admissionErr.PartIndex != 1 ||
+				admissionErr.PartKind != string(promptPartImage) ||
+				admissionErr.ReasonCode != tc.code {
 				t.Fatalf("error = %#v", err)
 			}
 			if items := engine.RuntimeItems(); len(items) != 0 {

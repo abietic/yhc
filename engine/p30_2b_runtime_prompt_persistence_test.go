@@ -910,18 +910,13 @@ func TestP302bDurablePromptUnionAndWriterAreSealed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := buildDurableRuntimePrompt(
-		context.Background(),
-		store,
-		"sealed-turn",
-		"inspect",
-		[]UserImage{{
-			MIMEType:   "image/png",
-			Base64Data: testUserImagePNGBase64,
+	record := promptrecord.Record{
+		Version: promptrecord.Version1,
+		TurnID:  "sealed-turn",
+		Parts: []promptrecord.Part{{
+			Kind: promptrecord.PartText,
+			Text: &promptrecord.TextPart{Text: "inspect"},
 		}},
-	)
-	if err != nil {
-		t.Fatal(err)
 	}
 	_, err = coordinator.Enqueue(RuntimeItem{
 		ID:       "caller-injected",
