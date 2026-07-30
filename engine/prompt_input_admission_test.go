@@ -417,6 +417,72 @@ func TestSubmitPromptInputRejectsFallbackBeforeAlternateModelCall(t *testing.T) 
 	assertNoActivePromptMedia(t, engine)
 }
 
+func TestP303RecoveryRouteBindingFreezesCandidateCapabilityAndGeneration(
+	t *testing.T,
+) {
+	engine := newPromptInputTestEngine(
+		t,
+		&captureInputModel{},
+		hooks.NewExecutor(),
+		PromptCapabilityResolverFunc(func(
+			provider.Provider,
+			string,
+		) PromptCapabilityDecision {
+			return PromptCapabilityDecision{
+				Status: PromptCapabilitySupported,
+				Source: "p303-fixture-v1",
+			}
+		}),
+	)
+	admitted, err := engine.admitPromptInput(
+		context.Background(),
+		NewUntrustedPromptInput(
+			NewPromptTextPart("inspect"),
+			NewPromptImagePart(
+				testUserImagePNGBase64,
+				"image/png",
+				PromptImageDetailAuto,
+			),
+		),
+		"",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		engine.releaseAdmittedPrompt(admitted)
+	})
+	binding, err := engine.bindAdmittedPromptRecoveryRoute(
+		admitted,
+		"fallback-model",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.selectedModelSpec != "fallback-model" ||
+		binding.model != "fallback-model" ||
+		binding.capabilitySource != "p303-fixture-v1" {
+		t.Fatalf("candidate binding = %#v", binding)
+	}
+	if err := engine.checkAdmittedPromptBinding(
+		admitted,
+		binding,
+		"fallback-model",
+	); err != nil {
+		t.Fatalf("fresh candidate binding: %v", err)
+	}
+	engine.mu.Lock()
+	engine.promptRouteGeneration++
+	engine.mu.Unlock()
+	if err := engine.checkAdmittedPromptBinding(
+		admitted,
+		binding,
+		"fallback-model",
+	); err == nil {
+		t.Fatal("stale recovery route binding remained eligible")
+	}
+}
+
 func TestSubmitPromptInputDoesNotSendRichTurnToUnadmittedSummaryModel(
 	t *testing.T,
 ) {

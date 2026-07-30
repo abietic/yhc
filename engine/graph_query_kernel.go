@@ -265,6 +265,18 @@ func runProjectGraphQueryModelRound(
 			}, nil
 		}
 	}
+	attempt := runtime.state.MediaRecovery.PendingAttempt
+	var routeGuard func(string) error
+	usageLogicalRoundID := ""
+	if attempt == mediaRecoveryAttemptFallback &&
+		runtime.params.mediaRecovery != nil {
+		routeGuard = runtime.params.mediaRecovery.fallbackRouteGuard
+	} else if attempt == mediaRecoveryAttemptSelected {
+		routeGuard = runtime.params.promptRouteGuard
+	}
+	if attempt != mediaRecoveryAttemptNone {
+		usageLogicalRoundID = runtime.state.MediaRecovery.UsageLogicalRoundID
+	}
 	runtime.model = runCanonicalModelRound(ctx, canonicalModelRoundInput{
 		params:                    runtime.params,
 		deps:                      runtime.deps,
@@ -277,8 +289,17 @@ func runProjectGraphQueryModelRound(
 		toolUseContext:            prepared.toolUseContext,
 		cancellationChain:         prepared.cancellationChain,
 		shouldPreventContinuation: runtime.state.ShouldPreventContinuation,
+		providerMessagesForCall:   runtime.state.MediaRecovery.ProviderMessages,
+		modelOverride:             runtime.state.MediaRecovery.RouteModel,
+		routeGuard:                routeGuard,
+		disableGenericFallback:    attempt != mediaRecoveryAttemptNone,
+		usageLogicalRoundID:       usageLogicalRoundID,
+		mediaRecoveryAttempt:      attempt,
 		yield:                     runtime.yield,
 	})
+	if attempt != mediaRecoveryAttemptNone {
+		releasePendingMediaRecovery(runtime.state)
+	}
 	runtime.cancellationChain = prepared.cancellationChain
 	if runtime.model.terminal != nil {
 		return projectGraphModelRound{
@@ -424,6 +445,7 @@ func reconcileProjectGraphQueryRound(
 	case projectGraphReconcileAfterModel:
 		afterModel := runCanonicalAfterModelRound(
 			canonicalAfterModelInput{
+				ctx:               ctx,
 				params:            runtime.params,
 				deps:              runtime.deps,
 				state:             runtime.state,

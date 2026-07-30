@@ -2,11 +2,13 @@ package engine
 
 import (
 	"context"
+	"strings"
 
 	"github.com/cloudwego/eino/schema"
 
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/execution"
+	"github.com/abietic/yhc/engine/recovery"
 )
 
 // canonicalModelRoundInput contains the live dependencies for one model
@@ -24,6 +26,12 @@ type canonicalModelRoundInput struct {
 	toolUseContext            *ToolUseContext
 	cancellationChain         *CancellationChain
 	shouldPreventContinuation bool
+	providerMessagesForCall   []*schema.Message
+	modelOverride             string
+	routeGuard                func(string) error
+	disableGenericFallback    bool
+	usageLogicalRoundID       string
+	mediaRecoveryAttempt      mediaRecoveryAttempt
 	yield                     func(QueryEvent)
 }
 
@@ -41,6 +49,9 @@ type canonicalModelRoundResult struct {
 	withheldError             *schema.Message
 	withheldReason            string
 	toolUseContext            *ToolUseContext
+	attemptedModel            string
+	usageLogicalRoundID       string
+	mediaRecoveryAttempt      mediaRecoveryAttempt
 	terminal                  *Terminal
 }
 
@@ -56,6 +67,7 @@ func runCanonicalModelRound(
 		messagesForQuery:          input.messagesForQuery,
 		shouldPreventContinuation: input.shouldPreventContinuation,
 		toolUseContext:            input.toolUseContext,
+		mediaRecoveryAttempt:      input.mediaRecoveryAttempt,
 	}
 	if input.params.ChatModel == nil {
 		result.assistantMessages = make([]*schema.Message, 0)
@@ -79,6 +91,9 @@ func runCanonicalModelRound(
 		currentModel = getRuntimeMainLoopModel(result.toolUseContext.Options, result.messagesForQuery)
 		isNonInteractive = result.toolUseContext.Options.IsNonInteractiveSession
 		effortValue = result.toolUseContext.Options.EffortValue
+	}
+	if override := strings.TrimSpace(input.modelOverride); override != "" {
+		currentModel = override
 	}
 
 	modelCtx := ctx
@@ -110,9 +125,12 @@ func runCanonicalModelRound(
 		EffortValue:      effortValue,
 		ProviderUsage:    input.deps.ProviderUsage,
 	}
-	if input.deps.ProviderUsage != nil {
+	if input.usageLogicalRoundID != "" {
+		callOpts.UsageLogicalRoundID = input.usageLogicalRoundID
+	} else if input.deps.ProviderUsage != nil {
 		callOpts.UsageLogicalRoundID = input.deps.ProviderUsage.NewLogicalRoundID()
 	}
+	result.usageLogicalRoundID = callOpts.UsageLogicalRoundID
 	initialModel := currentModel
 	if input.params.TaskBudget != nil {
 		callOpts.TaskBudget = &execution.TaskBudget{
@@ -123,7 +141,9 @@ func runCanonicalModelRound(
 		}
 	}
 
-	if result.toolUseContext != nil && result.toolUseContext.ContentReplacementState != nil {
+	if input.providerMessagesForCall == nil &&
+		result.toolUseContext != nil &&
+		result.toolUseContext.ContentReplacementState != nil {
 		var skipTools map[string]bool
 		if result.toolUseContext.Options != nil {
 			skipTools = buildSkipToolNames(result.toolUseContext.Options.Tools, input.params.ToolRegistry)
@@ -139,12 +159,25 @@ func runCanonicalModelRound(
 		}
 	}
 
+	messagesForCall := result.messagesForQuery
+	if input.providerMessagesForCall != nil {
+		messagesForCall = input.providerMessagesForCall
+	}
 	preparedMessagesForCall := promptctx.PrependUserContext(
-		result.messagesForQuery,
+		messagesForCall,
 		input.userContext,
 	)
 	preparedMessagesForCall = normalizeMessagesForAPI(preparedMessagesForCall)
 
+	routeGuard := input.routeGuard
+	if routeGuard == nil {
+		routeGuard = input.params.promptRouteGuard
+	}
+	fallbackModel := input.params.FallbackModel
+	if input.disableGenericFallback {
+		fallbackModel = ""
+	}
+	callOpts.FallbackModel = fallbackModel
 	for {
 		result.assistantMessages = nil
 		result.toolUseBlocks = nil
@@ -154,8 +187,26 @@ func runCanonicalModelRound(
 		result.withheldError = nil
 		result.withheldReason = ""
 
-		if input.params.promptRouteGuard != nil {
-			if err := input.params.promptRouteGuard(currentModel); err != nil {
+		if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
+			if err := modelCtx.Err(); err != nil {
+				terminal := Terminal{
+					Reason: TerminalAbortedStreaming,
+					Err:    err,
+				}
+				result.terminal = &terminal
+				return result
+			}
+		}
+		if routeGuard != nil {
+			if err := routeGuard(currentModel); err != nil {
+				if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
+					result.withheldError = recovery.TerminalMessage(
+						mediaRecoveryStage(input.mediaRecoveryAttempt),
+					)
+					result.withheldReason = "media_recovery_failure"
+					result.attemptedModel = currentModel
+					return result
+				}
 				terminal := Terminal{
 					Reason: TerminalPromptInputError,
 					Err:    err,
@@ -166,7 +217,8 @@ func runCanonicalModelRound(
 		}
 		callOpts.Model = currentModel
 		callOpts.EffortValue = effortValue
-		if currentModel != initialModel {
+		if currentModel != initialModel ||
+			input.mediaRecoveryAttempt == mediaRecoveryAttemptFallback {
 			// The active-model capability gate does not authorize a fallback
 			// provider. A fallback is therefore sent without provider-specific
 			// reasoning effort unless a future resolver proves that route too.
@@ -175,8 +227,18 @@ func runCanonicalModelRound(
 		retryConfig := execution.RetryConfig{
 			MaxRetries:    0,
 			Model:         currentModel,
-			FallbackModel: input.params.FallbackModel,
+			FallbackModel: fallbackModel,
 			QuerySource:   string(input.params.QuerySource),
+		}
+		if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
+			if err := modelCtx.Err(); err != nil {
+				terminal := Terminal{
+					Reason: TerminalAbortedStreaming,
+					Err:    err,
+				}
+				result.terminal = &terminal
+				return result
+			}
 		}
 		callResult, callErr := execution.CallModelWithRetry(
 			modelCtx,
@@ -192,6 +254,9 @@ func runCanonicalModelRound(
 				)
 			},
 			func(info execution.RetryWaitInfo) {
+				if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
+					return
+				}
 				input.yield(QueryEvent{
 					Type: EventAttachment,
 					AttachmentMessage: &schema.Message{
@@ -212,10 +277,10 @@ func runCanonicalModelRound(
 		if fallbackErr, retryModel, ok := resolveFallbackRetry(
 			callErr,
 			currentModel,
-			input.params.FallbackModel,
+			fallbackModel,
 		); ok {
-			if input.params.promptRouteGuard != nil {
-				if err := input.params.promptRouteGuard(retryModel); err != nil {
+			if routeGuard != nil {
+				if err := routeGuard(retryModel); err != nil {
 					terminal := Terminal{
 						Reason: TerminalPromptInputError,
 						Err:    err,
@@ -236,6 +301,14 @@ func runCanonicalModelRound(
 			continue
 		}
 		if callErr != nil {
+			if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
+				result.withheldError = recovery.TerminalMessage(
+					mediaRecoveryStage(input.mediaRecoveryAttempt),
+				)
+				result.withheldReason = "media_recovery_failure"
+				result.attemptedModel = currentModel
+				return result
+			}
 			execution.YieldMissingToolResults(
 				result.assistantMessages,
 				callErr.Error(),
@@ -280,10 +353,10 @@ func runCanonicalModelRound(
 		if fallbackErr, retryModel, ok := resolveFallbackRetry(
 			streamErr,
 			currentModel,
-			input.params.FallbackModel,
+			fallbackModel,
 		); ok {
-			if input.params.promptRouteGuard != nil {
-				if err := input.params.promptRouteGuard(retryModel); err != nil {
+			if routeGuard != nil {
+				if err := routeGuard(retryModel); err != nil {
 					terminal := Terminal{
 						Reason: TerminalPromptInputError,
 						Err:    err,
@@ -304,6 +377,14 @@ func runCanonicalModelRound(
 			continue
 		}
 		if streamErr != nil {
+			if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
+				result.withheldError = recovery.TerminalMessage(
+					mediaRecoveryStage(input.mediaRecoveryAttempt),
+				)
+				result.withheldReason = "media_recovery_failure"
+				result.attemptedModel = currentModel
+				return result
+			}
 			execution.YieldMissingToolResults(
 				result.assistantMessages,
 				streamErr.Error(),
@@ -327,6 +408,14 @@ func runCanonicalModelRound(
 			callResult.ProviderUsageCall,
 			streamResult.AssistantMessages,
 		); usageErr != nil {
+			if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
+				result.withheldError = recovery.TerminalMessage(
+					mediaRecoveryStage(input.mediaRecoveryAttempt),
+				)
+				result.withheldReason = "media_recovery_failure"
+				result.attemptedModel = currentModel
+				return result
+			}
 			input.yield(QueryEvent{
 				Type: EventAttachment,
 				AttachmentMessage: &schema.Message{
@@ -355,6 +444,14 @@ func runCanonicalModelRound(
 			result.withheldError = streamResult.Withheld
 			result.withheldReason = streamResult.WithheldReason
 		}
+		result.attemptedModel = currentModel
 		return result
 	}
+}
+
+func mediaRecoveryStage(attempt mediaRecoveryAttempt) string {
+	if attempt == mediaRecoveryAttemptFallback {
+		return recovery.MediaStageFallback
+	}
+	return recovery.MediaStageSelected
 }

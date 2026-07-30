@@ -1619,6 +1619,35 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					currentModel,
 				)
 			}
+			params.mediaRecovery = e.bindMediaRecoveryContext(
+				turnID,
+				userMsg,
+				admittedPrompt,
+			)
+			if params.mediaRecovery != nil {
+				params.mediaRecovery.commitBoundary = func(
+					commitCtx context.Context,
+					messages []*schema.Message,
+				) error {
+					if err := commitCtx.Err(); err != nil {
+						return err
+					}
+					if err := e.recordTranscriptBoundary(
+						transcript.LifecycleCompact,
+						messages,
+					); err != nil {
+						return err
+					}
+					// The successful fsync is the active-context commit point.
+					// Mirror it before returning even if cancellation races the
+					// later presentation event.
+					history.Replace(messages)
+					persistedMessageCount = len(messages)
+					transcriptNeedsCheckpoint = false
+					transcriptPersistenceErr = nil
+					return nil
+				}
+			}
 		}
 
 		compactBoundaryCheckpointPending := false
@@ -1657,7 +1686,17 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				!e.goalProviderUsageRequired() {
 				e.backgroundServices.RecordToolCall(backgroundMessageStrings(history.Messages()))
 			}
-			if evt.Type == EventCompactBoundary {
+			if evt.Type == EventCompactBoundary &&
+				evt.compactBoundaryCommitted {
+				compactBoundaryCheckpointPending = false
+				persistedMessageCount = len(history.Messages())
+				transcriptNeedsCheckpoint = false
+				transcriptPersistenceErr = nil
+				_ = e.persistSessionCheckpointMessages(
+					"running",
+					history.Messages(),
+				)
+			} else if evt.Type == EventCompactBoundary {
 				compactBoundaryCheckpointPending = true
 			} else if !compactBoundaryCheckpointPending &&
 				shouldCheckpointTranscript(evt) {
@@ -3774,6 +3813,13 @@ func (h *conversationHistory) Observe(evt QueryEvent) {
 		}
 	case EventCompactBoundary:
 		h.flushPendingAssistant()
+		if len(evt.compactBoundaryMessages) > 0 {
+			h.messages = append(
+				[]*schema.Message(nil),
+				evt.compactBoundaryMessages...,
+			)
+			return
+		}
 		if evt.CompactBoundaryMessage != nil {
 			if isCompactBoundaryStart(evt.CompactBoundaryMessage) {
 				h.messages = []*schema.Message{evt.CompactBoundaryMessage}
@@ -3818,6 +3864,14 @@ func newMaxTurnsAttachmentMessage(info *MaxTurnsInfo) *schema.Message {
 func (h *conversationHistory) Messages() []*schema.Message {
 	h.flushPendingAssistant()
 	return append([]*schema.Message(nil), h.messages...)
+}
+
+func (h *conversationHistory) Replace(messages []*schema.Message) {
+	if h == nil {
+		return
+	}
+	h.pendingAssistant = nil
+	h.messages = append([]*schema.Message(nil), messages...)
 }
 
 func (h *conversationHistory) flushPendingAssistant() {

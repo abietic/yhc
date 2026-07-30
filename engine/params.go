@@ -151,6 +151,7 @@ type QueryParams struct {
 	MaxStructuredOutputRetries int
 	repeatedToolGuard          *repeatedToolCallGuard
 	promptRouteGuard           func(currentModel string) error
+	mediaRecovery              *mediaRecoveryContext
 }
 
 // ToolUseContext carries tool execution context through the loop.

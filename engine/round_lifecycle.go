@@ -82,6 +82,9 @@ func runCanonicalRoundPreparation(
 		result.terminal = terminal
 		return result
 	}
+	if state.MediaRecovery.PendingAttempt != mediaRecoveryAttemptNone {
+		return prepareMediaRecoveryRound(ctx, input)
+	}
 	runtimeMessages, runtimeErr := collectRuntimeItemsAtSafePoint(
 		ctx,
 		input.params,
@@ -362,7 +365,62 @@ func runCanonicalRoundPreparation(
 	return result
 }
 
+func prepareMediaRecoveryRound(
+	ctx context.Context,
+	input canonicalRoundPreparationInput,
+) canonicalRoundPreparationResult {
+	state := input.state
+	if state == nil {
+		terminal := Terminal{
+			Reason: TerminalModelError,
+			Err:    errors.New("media recovery preparation requires query state"),
+		}
+		return canonicalRoundPreparationResult{
+			canonicalLoopDecision: canonicalLoopDecision{
+				action:   canonicalLoopTerminal,
+				terminal: &terminal,
+			},
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		terminal := Terminal{Reason: TerminalAbortedStreaming, Err: err}
+		return canonicalRoundPreparationResult{
+			canonicalLoopDecision: canonicalLoopDecision{
+				action:   canonicalLoopTerminal,
+				terminal: &terminal,
+			},
+		}
+	}
+	messages := state.MediaRecovery.CanonicalMessages
+	if len(messages) == 0 {
+		messages = compact.GetMessagesAfterCompactBoundary(state.Messages)
+	}
+	toolUseContext := state.ToolUseContext
+	var queryTracking *QueryTracking
+	if toolUseContext != nil {
+		toolUseContext.Messages = messages
+		queryTracking = toolUseContext.QueryTracking
+	}
+	skillPrefetch := prefetch.NewSkillPrefetch(input.params.SkillRegistry)
+	skillPrefetch.Start(messages)
+	return canonicalRoundPreparationResult{
+		canonicalLoopDecision: canonicalLoopDecision{
+			action: canonicalLoopModel,
+		},
+		messagesForQuery: messages,
+		fullSystemPrompt: promptctx.AppendSystemContext(
+			input.params.SystemPrompt,
+			input.params.SystemContext,
+		),
+		queryTracking:     queryTracking,
+		toolUseContext:    toolUseContext,
+		cancellationChain: NewCancellationChain(ctx),
+		skillPrefetch:     skillPrefetch,
+	}
+}
+
 type canonicalAfterModelInput struct {
+	ctx               context.Context
 	params            QueryParams
 	deps              *QueryDeps
 	state             *QueryState
@@ -469,6 +527,16 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 	maxOutputTokensOverride := state.MaxOutputTokensOverride
 	querySource := input.params.QuerySource
 	if withheldError != nil {
+		if modelRound.mediaRecoveryAttempt != mediaRecoveryAttemptNone &&
+			withheldReason != "media_size" {
+			mediaOutcome := handleActiveMediaRecoveryFailure(
+				input,
+				modelRound.mediaRecoveryAttempt,
+			)
+			result.action = canonicalLoopTerminal
+			result.terminal = mediaOutcome.terminal
+			return result
+		}
 		switch withheldReason {
 		case "413":
 			recoveryPlan := input.recoveryManager.TryRecover(
@@ -550,21 +618,18 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 				return result
 			}
 		case "media_size":
-			mediaResult := recovery.TryMediaRecovery(
+			mediaOutcome := handleMediaSizeFailure(
+				input,
+				modelRound,
 				messagesForQuery,
-				string(querySource),
-				hasAttemptedReactiveCompact,
-				nil,
 			)
-			if mediaResult.Terminal {
-				input.yield(QueryEvent{
-					Type:             EventAssistant,
-					AssistantMessage: withheldError,
-				})
-				input.hookExecutor.ExecuteStopFailure(withheldError)
-				terminal := Terminal{Reason: TerminalImageError}
+			if mediaOutcome.continueRound {
+				result.action = canonicalLoopContinue
+				return result
+			}
+			if mediaOutcome.terminal != nil {
 				result.action = canonicalLoopTerminal
-				result.terminal = &terminal
+				result.terminal = mediaOutcome.terminal
 				return result
 			}
 		case "max_output_tokens":

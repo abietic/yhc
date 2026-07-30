@@ -80,40 +80,6 @@ func TestTryPTLRecoveryCascade(t *testing.T) {
 	})
 }
 
-func TestTryMediaRecovery(t *testing.T) {
-	messages := []*schema.Message{{Role: schema.User, Content: "see attached"}}
-
-	tests := []struct {
-		name      string
-		attempted bool
-	}{
-		{name: "first failure", attempted: false},
-		{name: "already attempted", attempted: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			reactiveCalls := 0
-			result := TryMediaRecovery(messages, "sdk", tt.attempted, func(got []*schema.Message, source string) []*schema.Message {
-				reactiveCalls++
-				return []*schema.Message{{Role: schema.User, Content: "stripped"}}
-			})
-			if reactiveCalls != 0 {
-				t.Fatalf("reactive callback called %d times", reactiveCalls)
-			}
-			if result == nil || !result.Terminal || result.Retry || result.Continue {
-				t.Fatalf("expected terminal media result, got %#v", result)
-				return
-			}
-			if result.Reason != "image_error" {
-				t.Fatalf("expected image_error reason, got %q", result.Reason)
-			}
-			if len(result.Messages) != 0 {
-				t.Fatalf("terminal media result returned replacement messages: %#v", result.Messages)
-			}
-		})
-	}
-}
-
 func TestTryPTLRecoveryCollapseCallbackContract(t *testing.T) {
 	messages := []*schema.Message{
 		{Role: schema.User, Content: "first"},
@@ -255,19 +221,6 @@ func TestTryPTLRecoveryEmptyTransformsTerminal(t *testing.T) {
 			t.Fatalf("expected reason prompt_too_long, got %q", result.Reason)
 		}
 	})
-}
-
-func TestTryMediaRecoveryDoesNotInspectOrMutateMessages(t *testing.T) {
-	messages := []*schema.Message{{Role: schema.User, Content: "see attached"}}
-	original := messages[0]
-
-	result := TryMediaRecovery(messages, "sdk", false, nil)
-	if result == nil || !result.Terminal || result.Reason != "image_error" {
-		t.Fatalf("expected terminal image_error, got %#v", result)
-	}
-	if len(messages) != 1 || messages[0] != original || messages[0].Content != "see attached" {
-		t.Fatalf("media recovery mutated source messages: %#v", messages)
-	}
 }
 
 func TestTryMaxTokensRecoveryStages(t *testing.T) {

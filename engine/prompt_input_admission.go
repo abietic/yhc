@@ -749,7 +749,106 @@ func (e *QueryEngine) checkAdmittedPromptRoute(
 	if input == nil || input.binding == nil {
 		return nil
 	}
-	binding := input.binding
+	return e.checkAdmittedPromptBinding(
+		input,
+		input.binding,
+		currentModel,
+	)
+}
+
+func (e *QueryEngine) bindAdmittedPromptRecoveryRoute(
+	input *AdmittedPromptInput,
+	currentModel string,
+) (*promptRouteBinding, error) {
+	if input == nil || input.binding == nil {
+		return nil, newPromptAdmissionError(
+			-1,
+			string(promptPartImage),
+			"route_unknown",
+			"",
+			"",
+		)
+	}
+	currentModel = strings.TrimSpace(currentModel)
+	e.mu.Lock()
+	generation := e.promptRouteGeneration
+	closed := e.promptRouteClosed
+	modelResolver := e.config.ModelResolver
+	capabilityResolver := e.config.PromptCapabilityResolver
+	baseModelSpec := e.config.Model
+	e.mu.Unlock()
+	if closed || currentModel == "" ||
+		modelResolver == nil || capabilityResolver == nil {
+		return nil, newPromptAdmissionError(
+			input.binding.firstImagePart,
+			string(promptPartImage),
+			"route_unknown",
+			"",
+			"",
+		)
+	}
+	resolved, err := modelResolver.ResolveModel(currentModel)
+	if err != nil ||
+		strings.TrimSpace(string(resolved.Provider)) == "" ||
+		strings.TrimSpace(resolved.Model) == "" {
+		return nil, newPromptAdmissionError(
+			input.binding.firstImagePart,
+			string(promptPartImage),
+			"route_unknown",
+			string(resolved.Provider),
+			resolved.Model,
+		)
+	}
+	decision := capabilityResolver.ResolvePromptCapability(
+		resolved.Provider,
+		resolved.Model,
+	)
+	source := boundedRouteIdentity(decision.Source)
+	if decision.Status != PromptCapabilitySupported || source == "" {
+		return nil, newPromptAdmissionError(
+			input.binding.firstImagePart,
+			string(promptPartImage),
+			"capability_unknown",
+			string(resolved.Provider),
+			resolved.Model,
+		)
+	}
+	binding := &promptRouteBinding{
+		baseGeneration:        generation,
+		expectedGeneration:    generation,
+		baseModelSpec:         baseModelSpec,
+		requestedModelSpec:    currentModel,
+		selectedModelSpec:     currentModel,
+		provider:              resolved.Provider,
+		model:                 resolved.Model,
+		capabilitySource:      source,
+		firstImagePart:        input.binding.firstImagePart,
+		admittedPartSignature: promptPartSignature(input.parts),
+	}
+	if err := e.checkAdmittedPromptBinding(
+		input,
+		binding,
+		currentModel,
+	); err != nil {
+		return nil, err
+	}
+	return binding, nil
+}
+
+func (e *QueryEngine) checkAdmittedPromptBinding(
+	input *AdmittedPromptInput,
+	binding *promptRouteBinding,
+	currentModel string,
+) error {
+	if input == nil || binding == nil {
+		return newPromptAdmissionError(
+			-1,
+			string(promptPartImage),
+			"route_unknown",
+			"",
+			"",
+		)
+	}
 	e.mu.Lock()
 	generation := e.promptRouteGeneration
 	closed := e.promptRouteClosed

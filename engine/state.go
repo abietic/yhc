@@ -13,6 +13,15 @@ const (
 	ContinueMaxOutputTokensRecovery ContinueReason = "max_output_tokens_recovery"
 	ContinueStopHookBlocking        ContinueReason = "stop_hook_blocking"
 	ContinueTokenBudgetContinuation ContinueReason = "token_budget_continuation"
+	ContinueMediaRecovery           ContinueReason = "media_recovery"
+)
+
+type mediaRecoveryAttempt string
+
+const (
+	mediaRecoveryAttemptNone     mediaRecoveryAttempt = ""
+	mediaRecoveryAttemptSelected mediaRecoveryAttempt = "selected_route_recovery"
+	mediaRecoveryAttemptFallback mediaRecoveryAttempt = "fallback"
 )
 
 // TerminalReason marks why the query loop ended.
@@ -51,6 +60,21 @@ type AutoCompactTracking struct {
 	ConsecutiveFailures int
 }
 
+// MediaRecoveryState is query-local bounded recovery state. ProviderMessages
+// is an attempt-local deep clone and must be cleared immediately after its one
+// model call.
+type MediaRecoveryState struct {
+	ProjectionAttempted  bool
+	FallbackAttempted    bool
+	PendingAttempt       mediaRecoveryAttempt
+	CanonicalMessages    []*schema.Message
+	ProviderMessages     []*schema.Message
+	RouteModel           string
+	OmittedImageCount    int
+	DerivativeImageCount int
+	UsageLogicalRoundID  string
+}
+
 // QueryState is the mutable cross-iteration state carried through the eino graph.
 type QueryState struct {
 	Messages                     []*schema.Message
@@ -76,4 +100,5 @@ type QueryState struct {
 	SnipTokensFreed              int
 	TaskBudgetRemaining          *int
 	Aborted                      bool
+	MediaRecovery                MediaRecoveryState
 }

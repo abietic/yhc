@@ -277,7 +277,9 @@ func TestQueryPromptTooLongSecondFailureSurfacesTerminalError(t *testing.T) {
 	}
 }
 
-func TestQueryMediaSizeFirstFailureReturnsImageError(t *testing.T) {
+func TestQueryMediaSizeWithoutExactBindingReturnsRedactedImageError(
+	t *testing.T,
+) {
 	ctx := context.Background()
 	model := &scriptedOverflowModel{streams: [][]*schema.Message{
 		{overflowAPIError("media_size", "media too large")},
@@ -315,7 +317,7 @@ func TestQueryMediaSizeFirstFailureReturnsImageError(t *testing.T) {
 	if model.callCount != 1 {
 		t.Fatalf("expected one model call without media retry, got %d", model.callCount)
 	}
-	var withheldCount int
+	var redactedCount int
 	for _, evt := range events {
 		if evt.Type == EventCompactBoundary {
 			t.Fatalf("media failure emitted compact boundary: %#v", evt)
@@ -325,12 +327,16 @@ func TestQueryMediaSizeFirstFailureReturnsImageError(t *testing.T) {
 				t.Fatal("media failure emitted a successful answer after terminalization")
 			}
 			if msg.Content == "media too large" {
-				withheldCount++
+				t.Fatal("raw media-size provider body reached an event")
+			}
+			if msg.Content ==
+				"Image input could not be accepted after bounded media recovery." {
+				redactedCount++
 			}
 		}
 	}
-	if withheldCount != 1 {
-		t.Fatalf("expected withheld media error once, got %d events: %#v", withheldCount, events)
+	if redactedCount != 1 {
+		t.Fatalf("expected one redacted media error, got %d events: %#v", redactedCount, events)
 	}
 	if len(userWithMedia.UserInputMultiContent) != 2 || userWithMedia.UserInputMultiContent[1].File == nil {
 		t.Fatalf("media recovery mutated the original media message: %#v", userWithMedia)
@@ -340,7 +346,9 @@ func TestQueryMediaSizeFirstFailureReturnsImageError(t *testing.T) {
 	}
 	select {
 	case got := <-stopFailureCalled:
-		if got == nil || got.Content != "media too large" {
+		if got == nil ||
+			got.Content !=
+				"Image input could not be accepted after bounded media recovery." {
 			t.Fatalf("unexpected stop-failure payload: %#v", got)
 		}
 	case <-time.After(300 * time.Millisecond):

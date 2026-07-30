@@ -268,6 +268,32 @@ type PromptRecordBinding struct {
 	RuntimeItemID string
 }
 
+// PromptRecordBindings returns recorder-owned prompt records for the exact
+// message objects in one active projection. It never resolves or copies media
+// bytes and never infers identity from message content or position.
+func (r *Recorder) PromptRecordBindings(
+	messages []*schema.Message,
+) []PromptRecordBinding {
+	if r == nil || len(messages) == 0 {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	bindings := make([]PromptRecordBinding, 0)
+	for index, message := range messages {
+		record, ok := r.promptRecords[message]
+		if !ok {
+			continue
+		}
+		bindings = append(bindings, PromptRecordBinding{
+			MessageIndex:  index,
+			Record:        record.Clone(),
+			RuntimeItemID: runtimeItemDeliveryID(message),
+		})
+	}
+	return bindings
+}
+
 // NewRecorder creates a new transcript recorder.
 func NewRecorder(sessionID, dir string) *Recorder {
 	return &Recorder{SessionID: sessionID, Dir: dir}

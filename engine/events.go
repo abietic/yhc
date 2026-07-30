@@ -107,6 +107,12 @@ type QueryEvent struct {
 	// envelope. The embedded RuntimeEventEnvelope remains the identity and
 	// ordering owner.
 	CanonicalProjection *CanonicalProjectionEvent
+
+	// compactBoundaryMessages is an engine-private exact active projection.
+	// It is never serialized or exposed as model input. The outer QueryEngine
+	// history owner uses it to mirror a boundary that was already committed.
+	compactBoundaryMessages  []*schema.Message
+	compactBoundaryCommitted bool
 }
 
 // QueryEventType enumerates all event types.
