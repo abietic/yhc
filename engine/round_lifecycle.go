@@ -1070,6 +1070,30 @@ func collectRuntimeItemsAtSafePoint(
 	if len(items) == 0 {
 		return nil, nil
 	}
+	if params.AdmitRuntimeItem != nil {
+		for _, item := range items {
+			if err := params.AdmitRuntimeItem(ctx, item); err != nil {
+				var releaseErr error
+				for _, claimed := range items {
+					if _, currentErr := params.InputCoordinator.Release(
+						claimed.ID,
+					); currentErr != nil && releaseErr == nil {
+						releaseErr = currentErr
+					}
+				}
+				if releaseErr != nil {
+					return nil, fmt.Errorf(
+						"release runtime inputs after admission failure: %w",
+						releaseErr,
+					)
+				}
+				return nil, fmt.Errorf(
+					"admit runtime input: %w",
+					err,
+				)
+			}
+		}
+	}
 	if params.repeatedToolGuard != nil {
 		params.repeatedToolGuard.reset()
 	}

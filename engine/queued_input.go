@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -43,8 +44,9 @@ func (e *QueryEngine) EnqueueUserInput(input UserTurnInput) (QueuedUserInput, er
 	if input.Display == "" {
 		input.Display = input.Prompt
 	}
-	item, err := coordinator.EnqueueBounded(RuntimeItem{
-		ID:         generateUUID(),
+	itemID := generateUUID()
+	item := RuntimeItem{
+		ID:         itemID,
 		Kind:       RuntimeItemUserPrompt,
 		Priority:   RuntimePriorityNext,
 		Scope:      scope,
@@ -56,9 +58,37 @@ func (e *QueryEngine) EnqueueUserInput(input UserTurnInput) (QueuedUserInput, er
 			Prompt:  input.Prompt,
 			Images:  append([]UserImage(nil), input.Images...),
 		},
-	}, maxQueuedUserInputs)
+	}
+	if len(input.Images) > 0 && coordinator.Durable() {
+		record, recordErr := buildDurableRuntimePrompt(
+			context.Background(),
+			coordinator.mediaStore,
+			generateUUID(),
+			input.Prompt,
+			append([]UserImage(nil), input.Images...),
+		)
+		if recordErr != nil {
+			return QueuedUserInput{}, recordErr
+		}
+		item, err = coordinator.enqueueDurableUserPrompt(
+			item,
+			record,
+			maxQueuedUserInputs,
+		)
+	} else {
+		item, err = coordinator.EnqueueBounded(item, maxQueuedUserInputs)
+	}
 	if err != nil {
 		return QueuedUserInput{}, err
+	}
+	if item.UserPrompt != nil && item.UserPrompt.durablePrompt != nil {
+		queued := queuedUserInput(item)
+		queued.Images = append([]UserImage(nil), input.Images...)
+		for index := range queued.Images {
+			queued.Images[index].Name = ""
+			queued.Images[index].Path = ""
+		}
+		return queued, nil
 	}
 	return queuedUserInput(item), nil
 }
@@ -75,6 +105,12 @@ func (e *QueryEngine) QueuedUserInputs() []QueuedUserInput {
 	for _, item := range items {
 		if item.Kind != RuntimeItemUserPrompt {
 			continue
+		}
+		if item.UserPrompt != nil && item.UserPrompt.durablePrompt != nil {
+			materialized, materializeErr := coordinator.materializeRuntimePrompt(item)
+			if materializeErr == nil {
+				item = materialized
+			}
 		}
 		result = append(result, queuedUserInput(item))
 	}
@@ -160,7 +196,20 @@ func (e *QueryEngine) ClaimNextRuntimeItem() (RuntimeItem, bool, error) {
 			return RuntimeItem{}, false, nil
 		}
 	}
-	return coordinator.ClaimNextIdle(scope)
+	item, ok, err := coordinator.ClaimNextIdle(scope)
+	if err != nil || !ok {
+		return item, ok, err
+	}
+	if err := e.preflightClaimedRuntimeItem(
+		context.Background(),
+		item,
+	); err != nil {
+		if _, releaseErr := coordinator.Release(item.ID); releaseErr != nil {
+			return RuntimeItem{}, false, releaseErr
+		}
+		return RuntimeItem{}, false, err
+	}
+	return item, true, nil
 }
 
 // RuntimeItems returns detached pending inputs for the current runtime scope.
@@ -244,8 +293,8 @@ func queuedUserInput(item RuntimeItem) QueuedUserInput {
 		return QueuedUserInput{}
 	}
 	return QueuedUserInput{
-		ID: item.ID, Display: item.UserPrompt.Display, Prompt: item.UserPrompt.Prompt,
-		Images:     append([]UserImage(nil), item.UserPrompt.Images...),
+		ID: item.ID, Display: item.UserPrompt.Display, Prompt: runtimeItemPrompt(item),
+		Images:     runtimeItemUserImages(item),
 		EnqueuedAt: item.EnqueuedAt, State: item.State,
 	}
 }

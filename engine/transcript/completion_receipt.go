@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/internal/promptrecord"
 )
 
 const (
@@ -146,6 +147,17 @@ func (r *Recorder) RuntimeItemDeliveryCoverage(
 				err,
 			)
 		}
+		if err := collectPromptDeliveryCoverage(
+			entry,
+			targets,
+			covered,
+		); err != nil {
+			return nil, fmt.Errorf(
+				"scan runtime-item delivery coverage at line %d: %w",
+				line,
+				err,
+			)
+		}
 		collectMessageDeliveryCoverage(entry.Message, targets, covered)
 		for _, message := range entry.Messages {
 			collectMessageDeliveryCoverage(message, targets, covered)
@@ -158,6 +170,52 @@ func (r *Recorder) RuntimeItemDeliveryCoverage(
 		return nil, fmt.Errorf("scan runtime-item delivery coverage: %w", err)
 	}
 	return covered, nil
+}
+
+func collectPromptDeliveryCoverage(
+	entry recordEntry,
+	targets map[string]struct{},
+	covered map[string]struct{},
+) error {
+	if entry.Kind == promptrecord.Kind {
+		if entry.UserPrompt == nil ||
+			entry.Message != nil ||
+			len(entry.Messages) != 0 ||
+			len(entry.PromptMessages) != 0 ||
+			entry.RuntimeItemID != "" &&
+				!validRuntimeItemDeliveryID(entry.RuntimeItemID) {
+			return errors.New("invalid durable prompt delivery envelope")
+		}
+		if _, wanted := targets[entry.RuntimeItemID]; wanted {
+			covered[entry.RuntimeItemID] = struct{}{}
+		}
+		return nil
+	}
+	if entry.UserPrompt != nil || entry.RuntimeItemID != "" {
+		return errors.New("unexpected durable prompt delivery payload")
+	}
+	if len(entry.PromptMessages) == 0 {
+		return nil
+	}
+	if !isLifecycleBoundaryKind(LifecycleBoundaryKind(entry.Kind)) {
+		return errors.New("unexpected durable prompt delivery snapshot")
+	}
+	seen := make(map[int]struct{}, len(entry.PromptMessages))
+	for _, prompt := range entry.PromptMessages {
+		if prompt.Index < 0 ||
+			prompt.Index >= len(entry.Messages) ||
+			entry.Messages[prompt.Index] != nil {
+			return errors.New("invalid durable prompt delivery snapshot index")
+		}
+		if _, exists := seen[prompt.Index]; exists {
+			return errors.New("duplicate durable prompt delivery snapshot index")
+		}
+		seen[prompt.Index] = struct{}{}
+		if _, wanted := targets[prompt.RuntimeItemID]; wanted {
+			covered[prompt.RuntimeItemID] = struct{}{}
+		}
+	}
+	return nil
 }
 
 func collectMessageDeliveryCoverage(

@@ -92,6 +92,10 @@ type AgentPauseCheckpointFn func(
 // session coordinator and acknowledges the source only after durable enqueue.
 type RuntimeItemCollector func(context.Context) error
 
+// RuntimeItemAdmission revalidates a claimed durable prompt against the
+// current selected route before it becomes model-visible.
+type RuntimeItemAdmission func(context.Context, RuntimeItem) error
+
 // QueryParams holds immutable parameters for a single query() call.
 // Mirrors query.ts:181-199.
 type QueryParams struct {
@@ -116,6 +120,7 @@ type QueryParams struct {
 	EmitToolUseSummaries      bool                // feature gate for tool use summary generation
 	InputCoordinator          *RuntimeInputCoordinator
 	CollectRuntimeItems       RuntimeItemCollector
+	AdmitRuntimeItem          RuntimeItemAdmission
 	ProjectGraphCheckpoint    *projectGraphCheckpointStore
 	ProjectGraphHITLEnabled   bool
 	RuntimePermissionDecision *RuntimePermissionDecision

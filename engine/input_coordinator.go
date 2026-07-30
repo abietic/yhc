@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/internal/mediastore"
+	"github.com/abietic/yhc/engine/internal/promptrecord"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -80,6 +82,11 @@ type RuntimeUserPrompt struct {
 	Display string      `json:"display,omitempty"`
 	Prompt  string      `json:"prompt"`
 	Images  []UserImage `json:"images,omitempty"`
+
+	durablePrompt     *promptrecord.Record
+	materializedInput *UntrustedPromptInput
+	writer            *runtimePromptWriter
+	writerItemID      string
 }
 
 // RuntimeAgentMessage is the durable SendMessage variant.
@@ -205,6 +212,7 @@ type RuntimeInputCoordinatorConfig struct {
 	// DeferRecoveryPersistence keeps crash recovery in memory until the
 	// restore-staging owner commits.
 	DeferRecoveryPersistence bool
+	mediaStore               *mediastore.Store
 }
 
 type runtimeInputEnvelope struct {
@@ -227,6 +235,9 @@ type RuntimeInputCoordinator struct {
 	items           []RuntimeItem
 	delivered       map[string]struct{}
 	deliveryLookup  func([]string) (map[string]struct{}, error)
+	mediaStore      *mediastore.Store
+	promptWriter    *runtimePromptWriter
+	submitting      map[string]struct{}
 	recoveryPending bool
 	notify          chan struct{}
 	goalNotify      chan struct{}
@@ -254,6 +265,9 @@ func NewRuntimeInputCoordinator(
 		clock:          clock,
 		delivered:      make(map[string]struct{}, len(deliveredIDs)),
 		deliveryLookup: config.DeliveryLookup,
+		mediaStore:     config.mediaStore,
+		promptWriter:   &runtimePromptWriter{},
+		submitting:     make(map[string]struct{}),
 		notify:         make(chan struct{}, 1),
 		goalNotify:     make(chan struct{}, 1),
 	}
@@ -285,6 +299,10 @@ func NewRuntimeInputCoordinator(
 	recovered := make([]RuntimeItem, 0, len(coordinator.items))
 	changed := false
 	for _, item := range coordinator.items {
+		if item.UserPrompt != nil && item.UserPrompt.durablePrompt != nil {
+			item.UserPrompt.writer = coordinator.promptWriter
+			item.UserPrompt.writerItemID = item.ID
+		}
 		if normalizeRuntimeItemPayload(&item) {
 			changed = true
 		}
@@ -626,7 +644,11 @@ func (c *RuntimeInputCoordinator) ClaimSafePoint(
 	claimed := make([]RuntimeItem, 0, len(indexes))
 	for _, index := range indexes {
 		candidate[index].State = RuntimeItemProcessing
-		claimed = append(claimed, cloneRuntimeItem(candidate[index]))
+		materialized, err := c.materializeRuntimePrompt(candidate[index])
+		if err != nil {
+			return nil, err
+		}
+		claimed = append(claimed, materialized)
 	}
 	revision := c.revision + 1
 	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
@@ -665,13 +687,17 @@ func (c *RuntimeInputCoordinator) ClaimNextIdle(scope RuntimeInputScope) (Runtim
 	}
 	candidate := cloneRuntimeItems(c.items)
 	candidate[best].State = RuntimeItemProcessing
+	materialized, err := c.materializeRuntimePrompt(candidate[best])
+	if err != nil {
+		return RuntimeItem{}, false, err
+	}
 	revision := c.revision + 1
 	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
 		return RuntimeItem{}, false, err
 	}
 	c.items = candidate
 	c.revision = revision
-	return cloneRuntimeItem(candidate[best]), true, nil
+	return materialized, true, nil
 }
 
 func (c *RuntimeInputCoordinator) claimGoalContinuation(
@@ -705,13 +731,17 @@ func (c *RuntimeInputCoordinator) claimGoalContinuation(
 	}
 	candidate := cloneRuntimeItems(c.items)
 	candidate[index].State = RuntimeItemProcessing
+	materialized, err := c.materializeRuntimePrompt(candidate[index])
+	if err != nil {
+		return RuntimeItem{}, false, err
+	}
 	revision := c.revision + 1
 	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
 		return RuntimeItem{}, false, err
 	}
 	c.items = candidate
 	c.revision = revision
-	return cloneRuntimeItem(candidate[index]), true, nil
+	return materialized, true, nil
 }
 
 func (c *RuntimeInputCoordinator) withGoalContinuationAdmission(
@@ -773,13 +803,17 @@ func (c *RuntimeInputCoordinator) claimByID(id string) (RuntimeItem, bool, error
 	}
 	candidate := cloneRuntimeItems(c.items)
 	candidate[index].State = RuntimeItemProcessing
+	materialized, err := c.materializeRuntimePrompt(candidate[index])
+	if err != nil {
+		return RuntimeItem{}, false, err
+	}
 	revision := c.revision + 1
 	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
 		return RuntimeItem{}, false, err
 	}
 	c.items = candidate
 	c.revision = revision
-	return cloneRuntimeItem(candidate[index]), true, nil
+	return materialized, true, nil
 }
 
 // Release returns one processing item to pending when invocation admission
@@ -808,6 +842,7 @@ func (c *RuntimeInputCoordinator) Release(id string) (bool, error) {
 	}
 	c.items = candidate
 	c.revision = revision
+	delete(c.submitting, id)
 	if candidate[index].Kind == RuntimeItemGoalContinuation {
 		c.signalGoal()
 	} else {
@@ -945,6 +980,7 @@ func (c *RuntimeInputCoordinator) Settle(ids ...string) error {
 	if !changed {
 		for id := range set {
 			c.delivered[id] = struct{}{}
+			delete(c.submitting, id)
 		}
 		return nil
 	}
@@ -956,6 +992,7 @@ func (c *RuntimeInputCoordinator) Settle(ids ...string) error {
 	c.revision = revision
 	for id := range set {
 		c.delivered[id] = struct{}{}
+		delete(c.submitting, id)
 	}
 	return nil
 }
@@ -1226,8 +1263,16 @@ func (c *RuntimeInputCoordinator) validateItem(item RuntimeItem) error {
 	}
 	switch item.Kind {
 	case RuntimeItemUserPrompt, RuntimeItemSteering:
-		if item.UserPrompt == nil || strings.TrimSpace(item.UserPrompt.Prompt) == "" {
+		if item.UserPrompt == nil || strings.TrimSpace(runtimeItemPrompt(item)) == "" {
 			return fmt.Errorf("runtime input coordinator: item %q has no user prompt", item.ID)
+		}
+		if item.UserPrompt.durablePrompt != nil &&
+			(item.UserPrompt.writer != c.promptWriter ||
+				item.UserPrompt.writerItemID != item.ID) {
+			return fmt.Errorf(
+				"runtime input coordinator: item %q has unauthorized durable prompt",
+				item.ID,
+			)
 		}
 		if err := validateRuntimeItemUserImages(item); err != nil {
 			return err
@@ -1312,6 +1357,22 @@ func validateRuntimeItemUserImages(item RuntimeItem) error {
 		return nil
 	}
 	if item.UserPrompt == nil {
+		return nil
+	}
+	if item.UserPrompt.durablePrompt != nil {
+		if len(item.UserPrompt.Images) != 0 ||
+			strings.TrimSpace(item.UserPrompt.Prompt) != "" {
+			return fmt.Errorf(
+				"runtime input coordinator: item %q mixes durable and inline prompt media",
+				item.ID,
+			)
+		}
+		if err := item.UserPrompt.durablePrompt.Validate(); err != nil {
+			return fmt.Errorf(
+				"runtime input coordinator: item %q has invalid durable prompt",
+				item.ID,
+			)
+		}
 		return nil
 	}
 	if err := validateUserImages(item.UserPrompt.Images); err != nil {
@@ -1493,6 +1554,14 @@ func cloneRuntimeItem(item RuntimeItem) RuntimeItem {
 	if item.UserPrompt != nil {
 		payload := *item.UserPrompt
 		payload.Images = append([]UserImage(nil), item.UserPrompt.Images...)
+		if item.UserPrompt.durablePrompt != nil {
+			record := item.UserPrompt.durablePrompt.Clone()
+			payload.durablePrompt = &record
+		}
+		if item.UserPrompt.materializedInput != nil {
+			input := cloneUntrustedPromptInput(*item.UserPrompt.materializedInput)
+			payload.materializedInput = &input
+		}
 		cloned.UserPrompt = &payload
 	}
 	if item.AgentMessage != nil {
@@ -1564,6 +1633,9 @@ func runtimeItemPrompt(item RuntimeItem) string {
 	switch item.Kind {
 	case RuntimeItemUserPrompt, RuntimeItemSteering:
 		if item.UserPrompt != nil {
+			if item.UserPrompt.durablePrompt != nil {
+				return durablePromptText(*item.UserPrompt.durablePrompt)
+			}
 			return item.UserPrompt.Prompt
 		}
 	case RuntimeItemAgentMessage:
@@ -1670,9 +1742,15 @@ func runtimeItemMetadata(item RuntimeItem) map[string]any {
 }
 
 func runtimeItemToAttachmentMessage(item RuntimeItem) *schema.Message {
-	var images []UserImage
-	if item.UserPrompt != nil {
-		images = item.UserPrompt.Images
+	if item.UserPrompt != nil && item.UserPrompt.materializedInput != nil {
+		return untrustedPromptMessage(
+			*item.UserPrompt.materializedInput,
+			runtimeItemMetadata(item),
+		)
 	}
-	return newUserMessage(runtimeItemPrompt(item), runtimeItemMetadata(item), images)
+	return newUserMessage(
+		runtimeItemPrompt(item),
+		runtimeItemMetadata(item),
+		runtimeItemUserImages(item),
+	)
 }

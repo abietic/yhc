@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -227,6 +228,39 @@ func (e *QueryEngine) SubmitRuntimeItem(
 			nil,
 		)
 	}
+	if item.Kind == RuntimeItemUserPrompt &&
+		item.UserPrompt != nil &&
+		item.UserPrompt.durablePrompt != nil {
+		coordinator, _, err := e.runtimeInputOwner()
+		if err != nil {
+			return closedPromptInputError(err)
+		}
+		authoritative, err := coordinator.processingDurableRuntimePrompt(item)
+		if err != nil {
+			if !errors.Is(err, errRuntimePromptAlreadySubmitting) {
+				e.releaseRuntimeItem(item.ID)
+			}
+			return closedPromptInputError(err)
+		}
+		item = authoritative
+		admitted, err := e.admitPromptInput(
+			ctx,
+			*item.UserPrompt.materializedInput,
+			"",
+		)
+		if err != nil {
+			e.releaseRuntimeItem(item.ID)
+			return closedPromptInputError(err)
+		}
+		return e.submitMessageWithRuntimeItem(
+			ctx,
+			admitted.textForHook(),
+			runtimeItemMetadata(item),
+			nil,
+			&item,
+			admitted,
+		)
+	}
 	prompt := strings.TrimSpace(runtimeItemPrompt(item))
 	if prompt == "" {
 		events := make(chan QueryEvent, 1)
@@ -243,6 +277,30 @@ func (e *QueryEngine) SubmitRuntimeItem(
 		images = append([]UserImage(nil), item.UserPrompt.Images...)
 	}
 	return e.submitMessage(ctx, prompt, runtimeItemMetadata(item), images)
+}
+
+func (e *QueryEngine) preflightClaimedRuntimeItem(
+	ctx context.Context,
+	item RuntimeItem,
+) error {
+	if item.Kind != RuntimeItemUserPrompt ||
+		item.UserPrompt == nil ||
+		item.UserPrompt.durablePrompt == nil {
+		return nil
+	}
+	if item.UserPrompt.materializedInput == nil {
+		return fmt.Errorf("durable queued prompt was not materialized")
+	}
+	admitted, err := e.admitPromptInput(
+		ctx,
+		*item.UserPrompt.materializedInput,
+		"",
+	)
+	if err != nil {
+		return err
+	}
+	e.releaseAdmittedPrompt(admitted)
+	return nil
 }
 
 // SubmitGoalContinuation admits a cursor claimed through the dedicated Goal

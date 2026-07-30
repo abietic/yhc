@@ -19,6 +19,7 @@ import (
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/internal/mediastore"
 	"github.com/abietic/yhc/engine/memdir"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/notify"
@@ -496,6 +497,9 @@ func newQueryEngineWithOptions(
 			Clock:                    config.Clock,
 			DeliveryLookup:           eng.transcript.RuntimeItemDeliveryCoverage,
 			DeferRecoveryPersistence: construction.restoreStaging,
+			mediaStore: mediastore.New(
+				eng.transcript.Path() + ".media",
+			),
 		},
 		runtimeItemIDsFromLoadedTranscript(loadedTranscript),
 	)
@@ -791,6 +795,15 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 	}
 	turnID := generateUUID()
 	initialRuntimeItemID := runtimeItemIDFromMetadata(extra)
+	isDurableRuntimePrompt := runtimeItem != nil &&
+		runtimeItem.Kind == RuntimeItemUserPrompt &&
+		runtimeItem.UserPrompt != nil &&
+		runtimeItem.UserPrompt.durablePrompt != nil
+	if isDurableRuntimePrompt {
+		turnID = strings.TrimSpace(
+			runtimeItem.UserPrompt.durablePrompt.TurnID,
+		)
+	}
 	isGraphResume := runtimeItem != nil &&
 		runtimeItem.Kind == RuntimeItemPermissionDecision &&
 		runtimeItem.PermissionDecision != nil
@@ -947,6 +960,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			admittedPrompt,
 			planTurn,
 		); err != nil {
+			e.releaseRuntimeItem(initialRuntimeItemID)
 			terminal := Terminal{
 				Reason: TerminalPromptInputError,
 				Err:    err,
@@ -1156,6 +1170,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 						hookResult.UpdatedPrompt,
 					)
 					if err != nil {
+						e.releaseRuntimeItem(initialRuntimeItemID)
 						terminal := &Terminal{
 							Reason: TerminalPromptInputError,
 							Err:    err,
@@ -1188,6 +1203,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				admittedPrompt,
 				currentModel,
 			); err != nil {
+				e.releaseRuntimeItem(initialRuntimeItemID)
 				terminal := &Terminal{
 					Reason: TerminalPromptInputError,
 					Err:    err,
@@ -1199,6 +1215,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				return
 			}
 			if err := ctx.Err(); err != nil {
+				e.releaseRuntimeItem(initialRuntimeItemID)
 				terminal := &Terminal{
 					Reason: TerminalAbortedStreaming,
 					Err:    err,
@@ -1216,6 +1233,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				emitter.clock().UTC(),
 			)
 			if goalErr != nil {
+				e.releaseRuntimeItem(initialRuntimeItemID)
 				terminal := &Terminal{
 					Reason: TerminalPersistenceError,
 					Err:    goalErr,
@@ -1229,6 +1247,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			if goalIdentity != nil {
 				emitter.BindGoal(goalIdentity)
 				if !emitter.Emit(goalEvent) {
+					e.releaseRuntimeItem(initialRuntimeItemID)
 					terminal := &Terminal{
 						Reason: TerminalPersistenceError,
 						Err:    fmt.Errorf("goal turn projection was rejected"),
@@ -1301,6 +1320,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				var err error
 				userMsg, err = admittedPrompt.message(extra)
 				if err != nil {
+					e.releaseRuntimeItem(initialRuntimeItemID)
 					terminal := &Terminal{
 						Reason: TerminalPromptInputError,
 						Err:    err,
@@ -1390,11 +1410,24 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			!isGraphResume &&
 			!initialTurnTranscriptStored
 		if durableRichPrompt {
-			durableRecord, persistErr := e.persistAdmittedPromptMedia(
-				ctx,
-				turnID,
-				admittedPrompt,
-			)
+			var durableRecordErr error
+			durableRecord := runtimeItemDurablePrompt(runtimeItem)
+			if isDurableRuntimePrompt {
+				durableRecord, durableRecordErr = durablePromptWithAdmittedText(
+					durableRecord,
+					admittedPrompt,
+				)
+			} else {
+				durableRecord, durableRecordErr = e.persistAdmittedPromptMedia(
+					ctx,
+					turnID,
+					admittedPrompt,
+				)
+			}
+			persistErr := durableRecordErr
+			if durableRecordErr != nil && isDurableRuntimePrompt {
+				e.releaseRuntimeItem(initialRuntimeItemID)
+			}
 			if persistErr == nil {
 				persistErr = e.recordDurableUserPrompt(
 					durableRecord,
@@ -1529,8 +1562,9 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					runtimeInputScope,
 				)
 			},
-			ToolRegistry: e.toolRegistry,
-			ToolExecutor: e.toolExecutor,
+			AdmitRuntimeItem: e.preflightClaimedRuntimeItem,
+			ToolRegistry:     e.toolRegistry,
+			ToolExecutor:     e.toolExecutor,
 			TransitionPermissionMode: func(
 				current *ToolUseContext,
 				mode permission.Mode,
@@ -1883,14 +1917,40 @@ func (e *QueryEngine) recordTranscriptMessages(messages []*schema.Message) error
 	if recorder == nil {
 		return nil
 	}
-	if err := recorder.RecordMessages(messages); err != nil {
-		return err
+	for _, message := range messages {
+		itemID := durableRuntimePromptDeliveryItemID(message)
+		if record, ok := e.inputCoordinator.durablePromptRecord(itemID); ok {
+			if err := recorder.RecordRuntimeUserPrompt(
+				record,
+				message,
+				itemID,
+			); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := recorder.RecordMessages([]*schema.Message{message}); err != nil {
+			return err
+		}
 	}
 	if err := recorder.Flush(); err != nil {
 		return err
 	}
 	e.settleRuntimeItemsFromMessages(messages)
 	return nil
+}
+
+func durableRuntimePromptDeliveryItemID(message *schema.Message) string {
+	if message == nil || message.Extra == nil {
+		return ""
+	}
+	runtimeKind, _ := message.Extra["runtime_item_kind"].(string)
+	attachmentKind, _ := message.Extra["attachment_kind"].(string)
+	if runtimeKind != string(RuntimeItemUserPrompt) ||
+		attachmentKind != "queued_command" {
+		return ""
+	}
+	return runtimeItemIDFromMetadata(message.Extra)
 }
 
 func (e *QueryEngine) attachTranscriptEntryIdentity(evt *QueryEvent) {
@@ -4038,6 +4098,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 			Clock:                    e.config.Clock,
 			DeliveryLookup:           recorder.RuntimeItemDeliveryCoverage,
 			DeferRecoveryPersistence: stagedRestore,
+			mediaStore: mediastore.New(
+				recorder.Path() + ".media",
+			),
 		},
 		runtimeItemIDsFromLoadedTranscript(loaded),
 	)

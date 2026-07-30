@@ -102,7 +102,21 @@ func (e *QueryEngine) recordDurableUserPrompt(
 	if recorder == nil {
 		return durablePromptError(input, firstPromptImagePart(input))
 	}
-	if err := recorder.RecordUserPrompt(record, message); err != nil {
+	runtimeItemID := ""
+	if message != nil {
+		runtimeItemID = runtimeItemIDFromMetadata(message.Extra)
+	}
+	var err error
+	if runtimeItemID == "" {
+		err = recorder.RecordUserPrompt(record, message)
+	} else {
+		err = recorder.RecordRuntimeUserPrompt(
+			record,
+			message,
+			runtimeItemID,
+		)
+	}
+	if err != nil {
 		return durablePromptError(input, firstPromptImagePart(input))
 	}
 	if err := recorder.Flush(); err != nil {

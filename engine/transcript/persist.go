@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -82,6 +83,7 @@ type recordEntry struct {
 	Message        *schema.Message       `json:"message,omitempty"`
 	Messages       []*schema.Message     `json:"messages,omitempty"`
 	UserPrompt     *promptrecord.Record  `json:"user_prompt,omitempty"`
+	RuntimeItemID  string                `json:"runtime_item_id,omitempty"`
 	PromptMessages []promptMessageRecord `json:"prompt_messages,omitempty"`
 	Replacements   []Replacement         `json:"replacements,omitempty"`
 	// Metadata fields (used when Kind == "metadata")
@@ -97,8 +99,45 @@ type recordEntry struct {
 }
 
 type promptMessageRecord struct {
-	Index  int                 `json:"index"`
-	Prompt promptrecord.Record `json:"prompt"`
+	Index         int                 `json:"index"`
+	Prompt        promptrecord.Record `json:"prompt"`
+	RuntimeItemID string              `json:"runtime_item_id,omitempty"`
+}
+
+var runtimeItemDeliveryIDPattern = regexp.MustCompile(
+	`^[A-Za-z0-9._:-]{1,128}$`,
+)
+
+func validRuntimeItemDeliveryID(id string) bool {
+	return runtimeItemDeliveryIDPattern.MatchString(id)
+}
+
+func runtimeItemDeliveryID(message *schema.Message) string {
+	if message == nil || message.Extra == nil {
+		return ""
+	}
+	for _, key := range []string{"runtime_item_id", "command_uuid"} {
+		id, _ := message.Extra[key].(string)
+		id = strings.TrimSpace(id)
+		if validRuntimeItemDeliveryID(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+func attachRuntimeItemDeliveryIdentity(
+	message *schema.Message,
+	runtimeItemID string,
+) {
+	if message == nil || runtimeItemID == "" {
+		return
+	}
+	if message.Extra == nil {
+		message.Extra = make(map[string]any)
+	}
+	message.Extra["runtime_item_id"] = runtimeItemID
+	message.Extra["command_uuid"] = runtimeItemID
 }
 
 func (r *promptMessageRecord) UnmarshalJSON(data []byte) error {
@@ -112,6 +151,10 @@ func (r *promptMessageRecord) UnmarshalJSON(data []byte) error {
 	var trailing json.RawMessage
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return errors.New("durable prompt snapshot has trailing data")
+	}
+	if decoded.RuntimeItemID != "" &&
+		!validRuntimeItemDeliveryID(decoded.RuntimeItemID) {
+		return errors.New("durable prompt snapshot has invalid runtime item identity")
 	}
 	*r = promptMessageRecord(decoded)
 	return nil
@@ -522,7 +565,9 @@ func materializePromptRecord(
 		if entry.UserPrompt == nil ||
 			entry.Message != nil ||
 			len(entry.Messages) != 0 ||
-			len(entry.PromptMessages) != 0 {
+			len(entry.PromptMessages) != 0 ||
+			entry.RuntimeItemID != "" &&
+				!validRuntimeItemDeliveryID(entry.RuntimeItemID) {
 			return &promptrecord.Error{Category: "invalid_record_envelope"}
 		}
 		message, err := entry.UserPrompt.Materialize(
@@ -532,10 +577,11 @@ func materializePromptRecord(
 		if err != nil {
 			return err
 		}
+		attachRuntimeItemDeliveryIdentity(message, entry.RuntimeItemID)
 		entry.Message = message
 		return nil
 	}
-	if entry.UserPrompt != nil {
+	if entry.UserPrompt != nil || entry.RuntimeItemID != "" {
 		return &promptrecord.Error{Category: "unexpected_prompt_payload"}
 	}
 	if len(entry.PromptMessages) == 0 {
@@ -563,6 +609,10 @@ func materializePromptRecord(
 		if err != nil {
 			return err
 		}
+		attachRuntimeItemDeliveryIdentity(
+			message,
+			indexed.RuntimeItemID,
+		)
 		entry.Messages[indexed.Index] = message
 	}
 	return nil
@@ -653,8 +703,9 @@ func (r *Recorder) promptMessageRecordsLocked(
 			continue
 		}
 		records = append(records, promptMessageRecord{
-			Index:  index,
-			Prompt: record.Clone(),
+			Index:         index,
+			Prompt:        record.Clone(),
+			RuntimeItemID: runtimeItemDeliveryID(message),
 		})
 	}
 	return records
@@ -783,6 +834,7 @@ func (r *Recorder) recordEntryForMessageLocked(
 	if record, ok := r.promptRecords[message]; ok {
 		entry.Kind = promptrecord.Kind
 		entry.UserPrompt = userPromptPointer(record)
+		entry.RuntimeItemID = runtimeItemDeliveryID(message)
 	}
 	return entry
 }
@@ -792,6 +844,31 @@ func (r *Recorder) recordEntryForMessageLocked(
 func (r *Recorder) RecordUserPrompt(
 	record promptrecord.Record,
 	message *schema.Message,
+) error {
+	return r.recordUserPrompt(record, message, "")
+}
+
+// RecordRuntimeUserPrompt appends a ref-backed ordered prompt together with
+// the exact runtime-input delivery identity used for crash settlement.
+func (r *Recorder) RecordRuntimeUserPrompt(
+	record promptrecord.Record,
+	message *schema.Message,
+	runtimeItemID string,
+) error {
+	runtimeItemID = strings.TrimSpace(runtimeItemID)
+	if !validRuntimeItemDeliveryID(runtimeItemID) {
+		return errors.New("durable user prompt has invalid runtime item identity")
+	}
+	if runtimeItemDeliveryID(message) != runtimeItemID {
+		return errors.New("durable user prompt has mismatched runtime item identity")
+	}
+	return r.recordUserPrompt(record, message, runtimeItemID)
+}
+
+func (r *Recorder) recordUserPrompt(
+	record promptrecord.Record,
+	message *schema.Message,
+	runtimeItemID string,
 ) error {
 	if r == nil {
 		return nil
@@ -812,10 +889,11 @@ func (r *Recorder) RecordUserPrompt(
 		return nil
 	}
 	entry := recordEntry{
-		Timestamp:  time.Now().UTC(),
-		Kind:       promptrecord.Kind,
-		Message:    message,
-		UserPrompt: userPromptPointer(record),
+		Timestamp:     time.Now().UTC(),
+		Kind:          promptrecord.Kind,
+		Message:       message,
+		UserPrompt:    userPromptPointer(record),
+		RuntimeItemID: runtimeItemID,
 	}
 	if err := ensureTranscriptEntryIdentity(&entry); err != nil {
 		return err
