@@ -25,6 +25,7 @@ import (
 	"github.com/abietic/yhc/engine/onboarding"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/internal/tui/attachments"
 	"github.com/abietic/yhc/internal/tui/keybindings"
 	"github.com/abietic/yhc/internal/tui/terminalcap"
 	"github.com/abietic/yhc/internal/tui/vim"
@@ -185,6 +186,12 @@ type App struct {
 	threadViews               *threadViewStore
 	composerElements          []threadComposerElement
 	nextComposerElementID     uint64
+	draftMedia                map[string]*composerDraftImage
+	composerRevision          uint64
+	composerImageLoadPending  *composerImageLoadRequest
+	composerImageLoadSerial   uint64
+	composerAdmissionPending  *composerAdmissionRequest
+	composerAdmissionSerial   uint64
 	queuedInputPreview        []threadQueuedInput
 	threadDetailTab           agentDetailTab
 	threadAttentionResponses  sync.Map
@@ -220,6 +227,7 @@ type App struct {
 	selection             *Selection
 	selectionEdgeScroll   selectionEdgeScrollState
 	clipboard             *ClipboardService
+	clipboardImageReader  func(contextPkg.Context) attachments.ImagePasteResult
 	clipboardPending      *clipboardPendingRequest
 	clipboardRequestID    uint64
 	reducedMotion         bool
@@ -275,6 +283,9 @@ type Config struct {
 	Chooser        ChoiceFunc     // optional stable chooser for session content/tests
 	TerminalCaps   *terminalcap.Capabilities
 	FocusState     *terminalcap.FocusState
+	// ClipboardImageReader injects the bounded, typed clipboard-image boundary.
+	// Nil selects the platform adapter in internal/tui/attachments.
+	ClipboardImageReader func(contextPkg.Context) attachments.ImagePasteResult
 	// DisplayCellProfile injects one immutable session profile. Nil or an
 	// invalid zero value selects DefaultDisplayCellProfile.
 	DisplayCellProfile *DisplayCellProfile
@@ -329,6 +340,10 @@ func New(cfg Config) *App {
 	if chooser == nil {
 		chooser = randomChoice()
 	}
+	clipboardImageReader := cfg.ClipboardImageReader
+	if clipboardImageReader == nil {
+		clipboardImageReader = attachments.ReadClipboardImage
+	}
 	app := &App{
 		focus:             FocusEditor,
 		state:             initialState,
@@ -362,31 +377,33 @@ func New(cfg Config) *App {
 			cfg.ReducedMotion,
 			caps.Color == terminalcap.ColorNone,
 		),
-		questionDialog:  NewQuestionDialog(styles),
-		agentPicker:     NewAgentThreadPicker(styles),
-		expandSearch:    NewExpandSearchOverlay(styles),
-		engine:          cfg.Engine,
-		model:           cfg.Model,
-		activeTasks:     make(map[string]*taskEntry),
-		activeTools:     make(map[string]*inlineToolEntry),
-		idle:            newIdleTracker(),
-		sessionStart:    time.Now(),
-		notifications:   NewNotificationStack(),
-		streamingCtx:    NewChatStreamingContext(),
-		permQueue:       NewPermissionQueue(styles),
-		threadAttention: newThreadAttentionStore(defaultThreadAttentionLimit),
-		thinkingInd:     NewThinkingIndicator(),
-		toolProgress:    NewToolProgressDisplay(),
-		keybindResolver: resolver,
-		vimModel:        vim.New(),
-		fullscreen:      cfg.Fullscreen,
-		mouseEnabled:    cfg.MouseEnabled && (cfg.TerminalCaps == nil || caps.Mouse),
-		selection:       &Selection{},
-		reducedMotion:   cfg.ReducedMotion,
-		terminalCaps:    caps,
-		focusState:      focusState,
-		welcomeGreeting: welcomeGreetings[chooseIndex(chooser, len(welcomeGreetings))],
-		welcomeTip:      welcomeTips[chooseIndex(chooser, len(welcomeTips))],
+		questionDialog:       NewQuestionDialog(styles),
+		agentPicker:          NewAgentThreadPicker(styles),
+		expandSearch:         NewExpandSearchOverlay(styles),
+		engine:               cfg.Engine,
+		model:                cfg.Model,
+		activeTasks:          make(map[string]*taskEntry),
+		activeTools:          make(map[string]*inlineToolEntry),
+		idle:                 newIdleTracker(),
+		sessionStart:         time.Now(),
+		notifications:        NewNotificationStack(),
+		streamingCtx:         NewChatStreamingContext(),
+		permQueue:            NewPermissionQueue(styles),
+		threadAttention:      newThreadAttentionStore(defaultThreadAttentionLimit),
+		thinkingInd:          NewThinkingIndicator(),
+		toolProgress:         NewToolProgressDisplay(),
+		keybindResolver:      resolver,
+		vimModel:             vim.New(),
+		fullscreen:           cfg.Fullscreen,
+		mouseEnabled:         cfg.MouseEnabled && (cfg.TerminalCaps == nil || caps.Mouse),
+		selection:            &Selection{},
+		draftMedia:           make(map[string]*composerDraftImage),
+		clipboardImageReader: clipboardImageReader,
+		reducedMotion:        cfg.ReducedMotion,
+		terminalCaps:         caps,
+		focusState:           focusState,
+		welcomeGreeting:      welcomeGreetings[chooseIndex(chooser, len(welcomeGreetings))],
+		welcomeTip:           welcomeTips[chooseIndex(chooser, len(welcomeTips))],
 	}
 	app.projectModalRenderEnvironment()
 
@@ -1308,6 +1325,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.updateLayout()
 		return a, nil
 
+	case composerAdmissionSettledMsg:
+		cmd := a.handleComposerAdmissionSettled(msg)
+		a.updateLayout()
+		return a, cmd
+
 	case composerMentionIndexLoadedMsg:
 		a.handleMentionIndexLoaded(msg)
 		a.updateLayout()
@@ -1742,6 +1764,10 @@ func (a *App) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (a *App) handleEditorKey(msg tea.KeyPressMsg) tea.Cmd {
+	if a.composerInputBlocked() {
+		a.showNotification("Wait for the current composer submission to finish", NotifyWarning)
+		return nil
+	}
 	if handled, cmd := a.handleVimEditorKey(msg); handled {
 		return tea.Batch(cmd, a.ensureMentionIndex())
 	}
@@ -1796,19 +1822,30 @@ func (a *App) handleEditorKey(msg tea.KeyPressMsg) tea.Cmd {
 	var cmd tea.Cmd
 	a.textarea, cmd = a.textarea.Update(msg)
 	a.reconcileComposerElements(before.Text, a.textarea.Value())
+	if before.Text != a.textarea.Value() {
+		a.markComposerChanged()
+	}
 	a.recordComposerUndo(before)
 	a.syncInputModeFromText()
 	return tea.Batch(cmd, a.ensureMentionIndex())
 }
 
 func (a *App) sendMessage() tea.Cmd {
-	display, value, composerErr := a.composerSubmissionPrompt()
+	if a.composerAdmissionPending != nil {
+		a.showNotification("A composer submission is already being accepted", NotifyWarning)
+		return nil
+	}
+	if a.composerImageLoadPending != nil {
+		a.showNotification("Wait for the image attachment to finish loading", NotifyWarning)
+		return nil
+	}
+	snapshot, composerErr := a.captureComposerSubmission()
 	if composerErr != nil {
 		a.showNotification(composerErr.Error(), NotifyWarning)
 		return nil
 	}
-	images := a.composerSubmissionImages()
-	if value == "" {
+	value := snapshot.Text
+	if len(snapshot.Input.Parts) == 0 {
 		return nil
 	}
 	if !a.commandPaletteAdmissionMatches(value) {
@@ -1817,14 +1854,14 @@ func (a *App) sendMessage() tea.Cmd {
 		a.commandPaletteSubmission = nil
 	}
 	if a.inputMode == InputShell {
-		if len(images) > 0 || a.hasComposerContextElements() {
+		if snapshot.HasImages || snapshot.HasContext {
 			a.showNotification("Attachments cannot be submitted in shell mode", NotifyWarning)
 			return nil
 		}
 		return a.sendShellCommand(value)
 	}
 	if a.inputMode == InputCommand || commands.IsCommand(value) {
-		if len(images) > 0 || a.hasComposerContextElements() {
+		if snapshot.HasImages || snapshot.HasContext {
 			a.showNotification("Attachments cannot be submitted with slash commands", NotifyWarning)
 			return nil
 		}
@@ -1835,31 +1872,18 @@ func (a *App) sendMessage() tea.Cmd {
 		return nil
 	}
 	if !a.isLeaderThreadView() {
-		if len(images) > 0 {
+		if snapshot.HasImages {
 			a.showNotification("Image input is available only in the leader thread", NotifyWarning)
 			return nil
 		}
 		return a.sendActiveAgentThreadMessage(value)
 	}
-	if len(images) > 0 && !a.currentModelSupportsImages() {
-		a.showNotification("The selected model does not support image input", NotifyWarning)
-		return nil
-	}
 
 	// Busy Enter queues/steers. Ctrl+C remains the explicit cancellation path.
 	if a.running {
-		return a.enqueueLeaderInput(display, value, images)
+		return a.beginComposerAdmission(snapshot, true)
 	}
-
-	// Snap chat to bottom and add user message
-	if a.state == StateWelcome {
-		a.state = StateChat
-		a.stopMascotIdle()
-	}
-	a.chat.ResetFollow()
-	a.chat.AppendUserWithComposer(display, a.composerDisplayElements())
-	a.clearInputAfterSubmit(value)
-	return a.startEngineRequestWithImages(value, images)
+	return a.beginComposerAdmission(snapshot, false)
 }
 
 func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unparam
@@ -4003,10 +4027,7 @@ func (a *App) clearInputAfterSubmit(expanded string) {
 	a.draft = ""
 	a.draftElements = nil
 	a.composerUndo = nil
-	persisted := strings.TrimSpace(expandComposerElementsForPersistence(a.textarea.Value(), a.composerElements))
-	if persisted == "" {
-		persisted = strings.TrimSpace(expanded)
-	}
+	persisted := strings.TrimSpace(expanded)
 	_ = saveHistoryEntry(persisted)
 	a.textarea.Reset()
 	a.composerElements = nil
@@ -4971,6 +4992,17 @@ func (a *App) truncateAndLoadForRewrite(
 	elements []threadComposerElement,
 	chatItemIdx int,
 ) {
+	for _, element := range elements {
+		if element.Kind != composerElementKindImage ||
+			element.Label == "" ||
+			!strings.Contains(content, element.Label) {
+			continue
+		}
+		replacement := element.Label + " (image content not restored)"
+		if !strings.Contains(content, replacement) {
+			content = strings.Replace(content, element.Label, replacement, 1)
+		}
+	}
 	// Find the engine message index corresponding to this chat item.
 	// We count user messages in the engine's message list to find the match.
 	if a.engine != nil {
@@ -5010,7 +5042,9 @@ func (a *App) truncateAndLoadForRewrite(
 
 	// Load the message content into the editor
 	a.textarea.SetValue(content)
-	a.composerElements = cloneThreadComposerElements(elements)
+	a.composerElements = nil
+	a.markComposerChanged()
+	a.gcDraftMedia()
 	a.textarea.CursorEnd()
 	a.chat.ResetFollow()
 }

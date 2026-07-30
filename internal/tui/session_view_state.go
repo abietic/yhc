@@ -93,6 +93,8 @@ func (a *App) resetAndRestoreSessionViews() error {
 	a.inputMode = InputNormal
 	a.threadDetailTab = agentDetailOverview
 	a.threadViews = newThreadViewStoreWithRenderEnvironment(defaultThreadViewLimit, leaderID, a.renderEnvironment)
+	a.markComposerChanged()
+	a.gcDraftMedia()
 	leader := a.threadViews.active()
 	leader.Chat = a.chat
 	leader.Search = a.search

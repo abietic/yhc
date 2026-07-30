@@ -37,6 +37,7 @@ func (a *App) recordComposerUndo(before composerUndoEntry) {
 			a.composerUndo[len(a.composerUndo)-maxTextEditorUndoEntries:]...,
 		)
 	}
+	a.gcDraftMedia()
 }
 
 func (a *App) undoComposerEdit() {
@@ -57,6 +58,8 @@ func (a *App) applyComposerUndoEntry(entry composerUndoEntry) {
 	a.textarea.SetValue(entry.Text)
 	a.composerElements = cloneThreadComposerElements(entry.Elements)
 	a.setTextareaRuneCursor(entry.CursorOffset)
+	a.markComposerChanged()
+	a.gcDraftMedia()
 }
 
 func cloneComposerUndoEntries(entries []composerUndoEntry) []composerUndoEntry {

@@ -93,29 +93,24 @@ func TestLargePasteSurvivesThreadSwitchWithoutPayloadTruncation(t *testing.T) {
 	}
 }
 
-func TestComposerHistoryKeepsRecentRichEntryAndDegradesOldestToText(t *testing.T) {
+func TestComposerHistoryPersistsOnlyExpandedSafeText(t *testing.T) {
 	app := New(Config{})
 	app.history = nil
 	app.historyIdx = 0
-	latestExpanded := ""
 	for i := 0; i <= maxRichComposerHistory; i++ {
 		pasted := strings.Repeat(string(rune('a'+i%20)), attachments.PasteThreshold+1)
 		app.textarea.Reset()
 		app.composerElements = nil
 		handlePaste(app, pasted)
 		_, expanded := app.composerSubmissionTexts()
-		latestExpanded = expanded
 		app.recordComposerHistory(expanded)
 	}
 
-	if len(app.richHistoryElements) != maxRichComposerHistory {
-		t.Fatalf("rich history count = %d", len(app.richHistoryElements))
-	}
-	if _, exists := app.richHistoryElements[0]; exists {
-		t.Fatal("oldest rich history payload was not pruned")
+	if len(app.richHistoryElements) != 0 {
+		t.Fatalf("history retained rich payloads: %#v", app.richHistoryElements)
 	}
 	if attachments.IsLargePaste(app.history[0]) == false || strings.Contains(app.history[0], "[Pasted Content") {
-		t.Fatalf("oldest history did not degrade to expanded text: %q", app.history[0])
+		t.Fatalf("history did not persist expanded safe text: %q", app.history[0])
 	}
 
 	latest := len(app.history) - 1
@@ -123,11 +118,9 @@ func TestComposerHistoryKeepsRecentRichEntryAndDegradesOldestToText(t *testing.T
 	app.textarea.Reset()
 	app.composerElements = nil
 	app.navigateHistory(-1)
-	if app.historyIdx != latest || len(app.composerElements) != 1 {
-		t.Fatalf("latest rich history was not restored: index=%d elements=%#v", app.historyIdx, app.composerElements)
-	}
-	if _, expanded := app.composerSubmissionTexts(); expanded != latestExpanded {
-		t.Fatal("restored rich history lost its paste payload")
+	if app.historyIdx != latest || len(app.composerElements) != 0 ||
+		!attachments.IsLargePaste(app.textarea.Value()) {
+		t.Fatalf("safe text history was not restored: index=%d elements=%#v", app.historyIdx, app.composerElements)
 	}
 }
 
@@ -159,26 +152,34 @@ func TestPastedLocalImageBecomesStableMultimodalElement(t *testing.T) {
 		t.Fatalf("image composer state: value=%q elements=%#v", app.textarea.Value(), app.composerElements)
 	}
 	element := app.composerElements[0]
-	if element.Kind != composerElementKindImage || element.Name != "screen.png" || element.Value != path {
+	if element.Kind != composerElementKindImage || element.Name != "screen.png" ||
+		element.Value != "" || element.Data != "" {
 		t.Fatalf("image element = %#v", element)
 	}
-	images := app.composerSubmissionImages()
-	if len(images) != 1 || images[0].Base64Data != base64.StdEncoding.EncodeToString(data) ||
-		images[0].MIMEType != "image/png" {
-		t.Fatalf("submission images = %#v", images)
+	image := app.draftMedia[element.ID]
+	if image == nil || string(image.Data) != string(data) {
+		t.Fatalf("draft media = %#v", image)
 	}
-	if persisted := expandComposerElementsForPersistence(app.textarea.Value(), app.composerElements); persisted != "[Image file: "+path+"]" {
+	snapshot, err := app.captureComposerSubmission()
+	if err != nil || !snapshot.HasImages || len(snapshot.Input.Parts) != 1 {
+		t.Fatalf("submission snapshot = %#v err=%v", snapshot, err)
+	}
+	if persisted := expandComposerElementsForPersistence(app.textarea.Value(), app.composerElements); persisted != "[Image #1] (image content not restored)" {
 		t.Fatalf("text-only image history = %q", persisted)
 	}
 
 	app.textarea.CursorEnd()
 	app.handleEditorKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
-	if len(app.composerElements) != 0 || len(app.composerSubmissionImages()) != 0 {
+	afterDelete, err := app.captureComposerSubmission()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(app.composerElements) != 0 || afterDelete.HasImages {
 		t.Fatal("editing an image placeholder retained the hidden image payload")
 	}
 }
 
-func TestP300ComposerImageDraftOrderDiffersFromEngineSubmissionShape(t *testing.T) {
+func TestP304ComposerCapturesOrderedImageBoundary(t *testing.T) {
 	app := New(Config{})
 	app.insertPastedComposerText("before ")
 	if err := app.addComposerImage(
@@ -191,58 +192,22 @@ func TestP300ComposerImageDraftOrderDiffersFromEngineSubmissionShape(t *testing.
 	}
 	app.insertPastedComposerText(" after")
 
-	display, prompt, err := app.composerSubmissionPrompt()
+	snapshot, err := app.captureComposerSubmission()
 	if err != nil {
 		t.Fatal(err)
 	}
 	const want = "before [Image #1] after"
-	if display != want || prompt != want {
-		t.Fatalf("display=%q prompt=%q, want %q", display, prompt, want)
+	if snapshot.Display != want || len(snapshot.Input.Parts) != 3 || !snapshot.HasImages {
+		t.Fatalf("snapshot = %#v, want ordered text/image/text", snapshot)
 	}
-	images := app.composerSubmissionImages()
-	if len(images) != 1 ||
-		images[0].Name != "screen.png" ||
-		images[0].MIMEType != "image/png" {
-		t.Fatalf("submission images = %#v", images)
+	if snapshot.SafeText != "before [Image #1] (image content not restored) after" {
+		t.Fatalf("safe text = %q", snapshot.SafeText)
 	}
 
-	// The composer preserves the image's interleaved placeholder range, but its
-	// production handoff is one flattened prompt plus a separate image slice.
-	// TestP300FlattenedPromptPrecedesAllImages pins the resulting engine order.
 	element := app.composerElements[0]
 	if element.Start != len([]rune("before ")) ||
 		element.End != len([]rune("before [Image #1]")) {
 		t.Fatalf("image range = %d..%d", element.Start, element.End)
-	}
-}
-
-func TestP300CurrentModelSupportsImagesCharacterizesMissingFactsAsFailOpen(t *testing.T) {
-	if !(&App{}).currentModelSupportsImages() {
-		t.Fatal("nil engine currently fails closed")
-	}
-
-	for _, tc := range []struct {
-		name  string
-		model string
-		want  bool
-	}{
-		{name: "missing model name", want: true},
-		{name: "missing registry row", model: "p30-unknown-model", want: true},
-		{name: "known unsupported", model: "o3-mini", want: false},
-		{name: "known supported", model: "o3", want: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			query := engine.NewQueryEngine(engine.QueryEngineConfig{
-				Model:         tc.model,
-				CWD:           t.TempDir(),
-				TranscriptDir: t.TempDir(),
-			})
-			t.Cleanup(query.Close)
-			app := &App{engine: query}
-			if got := app.currentModelSupportsImages(); got != tc.want {
-				t.Fatalf("currentModelSupportsImages() = %v, want %v", got, tc.want)
-			}
-		})
 	}
 }
 
@@ -259,7 +224,7 @@ func TestMissingPastedImagePathFallsBackToText(t *testing.T) {
 	}
 }
 
-func TestUserMessageRewriteRestoresRichComposerPayload(t *testing.T) {
+func TestUserMessageRewriteRestoresOnlySanitizedComposerLabel(t *testing.T) {
 	app := New(Config{})
 	pasted := strings.Repeat("history", attachments.PasteThreshold)
 	handlePaste(app, pasted)
@@ -271,10 +236,10 @@ func TestUserMessageRewriteRestoresRichComposerPayload(t *testing.T) {
 	app.composerElements = nil
 	app.truncateAndLoadForRewrite(message.content, message.composerElements, 0)
 
-	if app.textarea.Value() != display || len(app.composerElements) != 1 {
+	if app.textarea.Value() != display || len(app.composerElements) != 0 {
 		t.Fatalf("rewrite draft: value=%q elements=%#v", app.textarea.Value(), app.composerElements)
 	}
-	if _, expanded := app.composerSubmissionTexts(); expanded != pasted {
-		t.Fatal("rewritten user message lost its large-paste payload")
+	if strings.Contains(app.textarea.Value(), pasted) {
+		t.Fatal("rewritten user message restored hidden rich payload")
 	}
 }

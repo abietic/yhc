@@ -211,7 +211,8 @@ func TestAgentThreadQueuedInputCanBeRestoredForEditing(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.queuedInputPreview = []threadQueuedInput{{
-		ID: "child-queued-1", Content: "refine child work", Prompt: "refine child work",
+		ID: "child-queued-1", Content: "refine child work",
+		Parts: []engine.QueuedPromptPart{{Kind: engine.QueuedPromptPartText, Text: "refine child work"}},
 	}}
 	var cancelledAgent, cancelledID string
 	app.agentCancelInputProvider = func(agentID, inputID string) (bool, error) {

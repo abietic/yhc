@@ -113,14 +113,11 @@ func TestWelcomeEmptySubmitDoesNotDismiss(t *testing.T) {
 }
 
 func TestWelcomeFirstNormalSubmitTransitionsToChat(t *testing.T) {
-	app := New(Config{})
+	app := newTextSubmissionApp(t, false)
 	app.textarea.SetValue("hello welcome")
 
 	cmd := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if cmd != nil {
-		t.Fatal("normal submit should not return a command without an engine")
-		return
-	}
+	settleComposerCommand(t, app, cmd)
 	if app.state != StateChat {
 		t.Fatalf("state after normal submit = %v, want chat", app.state)
 	}
@@ -282,7 +279,7 @@ func TestChatCommandHintsStillRenderOutsideWelcome(t *testing.T) {
 }
 
 func TestCompactChatCommandHintsRemainVisibleAfterWelcome(t *testing.T) {
-	app := New(Config{})
+	app := newTextSubmissionApp(t, false)
 	updateAppSilent(app, tea.WindowSizeMsg{Width: 72, Height: 24})
 
 	app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("/"))})
@@ -292,7 +289,7 @@ func TestCompactChatCommandHintsRemainVisibleAfterWelcome(t *testing.T) {
 
 	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	app.handleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("hello"))})
-	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	settleComposerCommand(t, app, app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}))
 	if app.state != StateChat {
 		t.Fatalf("state after first submission = %v, want chat", app.state)
 	}

@@ -283,13 +283,13 @@ func TestMascotIdleStopsOnHiddenResizeAndStateTransition(t *testing.T) {
 func TestMascotIdleStopsWhenFirstMessageLeavesWelcome(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	app, probe := newMascotIdleTestApp(t, Config{}, 0)
+	app.SetEngine(newTextSubmissionEngine(t))
 	app.ensureMascotIdleTick()
 	stale := probe.message(0)
 	app.textarea.SetValue("hello")
 
-	if cmd := app.sendMessage(); cmd != nil {
-		t.Fatal("engine-less submission unexpectedly returned a command")
-	}
+	cmd := app.sendMessage()
+	settleComposerCommand(t, app, cmd)
 	if app.state != StateChat {
 		t.Fatalf("submission state = %v, want chat", app.state)
 	}

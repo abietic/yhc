@@ -104,8 +104,11 @@ func TestG11F1ProductionGeometrySelectorsAreClassified(t *testing.T) {
 		{"composer_elements.go", "App.handleComposerPaste", "unicode/utf8.RuneCountInString"}: {
 			owner: "composer rune offsets", removalCondition: "editor offset contract changes", calls: 2,
 		},
-		{"composer_elements.go", "App.addComposerImage", "unicode/utf8.RuneCountInString"}: {
+		{"composer_elements.go", "App.addComposerImageAt", "unicode/utf8.RuneCountInString"}: {
 			owner: "composer rune offsets", removalCondition: "editor offset contract changes", calls: 1,
+		},
+		{"queued_input.go", "App.restoreQueuedPromptDraft", "unicode/utf8.RuneCountInString"}: {
+			owner: "composer rune offsets", removalCondition: "editor offset contract changes", calls: 2,
 		},
 		{"composer_elements.go", "textareaCursorRuneOffset", "unicode/utf8.RuneCountInString"}: {
 			owner: "composer rune offsets", removalCondition: "editor offset contract changes", calls: 2,

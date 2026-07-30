@@ -497,8 +497,8 @@ func (a *App) sendActiveAgentThreadMessage(content string) tea.Cmd {
 	}
 	if result.Disposition == "queued" {
 		a.queuedInputPreview = cloneThreadQueuedInputs(append(a.queuedInputPreview, threadQueuedInput{
-			ID: result.MessageID, Content: display, Prompt: content,
-			Elements: a.composerDisplayElements(),
+			ID: result.MessageID, Content: display,
+			Parts: []engine.QueuedPromptPart{{Kind: engine.QueuedPromptPartText, Text: content}},
 		}))
 	} else {
 		a.chat.ResetFollow()

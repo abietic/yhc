@@ -1042,6 +1042,60 @@ func (c *RuntimeInputCoordinator) Cancel(id string) (bool, error) {
 	return true, nil
 }
 
+func (c *RuntimeInputCoordinator) editPendingUserPrompt(
+	id string,
+	scope RuntimeInputScope,
+) (QueuedPromptDraft, bool, error) {
+	if c == nil || strings.TrimSpace(id) == "" {
+		return QueuedPromptDraft{}, false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	normalizedScope := c.normalizeScope(scope)
+	index := -1
+	var selected RuntimeItem
+	for candidateIndex, item := range c.items {
+		if item.ID != strings.TrimSpace(id) ||
+			item.Kind != RuntimeItemUserPrompt ||
+			item.State != RuntimeItemPending ||
+			!runtimeScopesEqual(item.Scope, normalizedScope) {
+			continue
+		}
+		index = candidateIndex
+		selected = cloneRuntimeItem(item)
+		break
+	}
+	if index < 0 {
+		return QueuedPromptDraft{}, false, nil
+	}
+	if selected.UserPrompt != nil && selected.UserPrompt.durablePrompt != nil {
+		materialized, err := c.materializeRuntimePrompt(selected)
+		if err != nil {
+			return QueuedPromptDraft{}, false, err
+		}
+		selected = materialized
+	}
+	draft, err := queuedPromptDraft(selected)
+	if err != nil {
+		return QueuedPromptDraft{}, false, err
+	}
+	candidate := make([]RuntimeItem, 0, len(c.items)-1)
+	for candidateIndex, item := range c.items {
+		if candidateIndex == index {
+			continue
+		}
+		candidate = append(candidate, cloneRuntimeItem(item))
+	}
+	revision := c.revision + 1
+	if err := c.persistLocked(candidate, c.nextSequence, revision); err != nil {
+		clearQueuedPromptDraft(&draft)
+		return QueuedPromptDraft{}, false, err
+	}
+	c.items = candidate
+	c.revision = revision
+	return draft, true, nil
+}
+
 // Snapshot returns detached pending items in scheduling order.
 func (c *RuntimeInputCoordinator) Snapshot(scope RuntimeInputScope) []RuntimeItem {
 	if c == nil {
@@ -1063,6 +1117,91 @@ func (c *RuntimeInputCoordinator) Snapshot(scope RuntimeInputScope) []RuntimeIte
 		return items[i].Sequence < items[j].Sequence
 	})
 	return items
+}
+
+func queuedPromptDraft(item RuntimeItem) (QueuedPromptDraft, error) {
+	if item.UserPrompt == nil {
+		return QueuedPromptDraft{}, fmt.Errorf("queued prompt is unavailable")
+	}
+	draft := QueuedPromptDraft{ID: item.ID, Display: item.UserPrompt.Display}
+	var input UntrustedPromptInput
+	if item.UserPrompt.materializedInput != nil {
+		input = cloneUntrustedPromptInput(*item.UserPrompt.materializedInput)
+	} else {
+		parts := make([]UntrustedPromptPart, 0, len(item.UserPrompt.Images)+1)
+		if item.UserPrompt.Prompt != "" {
+			parts = append(parts, NewPromptTextPart(item.UserPrompt.Prompt))
+		}
+		for _, image := range item.UserPrompt.Images {
+			parts = append(parts, NewPromptImagePart(
+				image.Base64Data,
+				image.MIMEType,
+				PromptImageDetailAuto,
+			))
+		}
+		input = NewUntrustedPromptInput(parts...)
+	}
+	draft.Parts = make([]QueuedPromptDraftPart, 0, len(input.Parts))
+	for _, part := range input.Parts {
+		switch typed := part.(type) {
+		case untrustedPromptTextPart:
+			draft.Parts = append(draft.Parts, QueuedPromptDraftPart{
+				Kind: QueuedPromptPartText,
+				Text: typed.text,
+			})
+		case untrustedPromptImagePart:
+			decoded, reason := decodeUserImageBase64(typed.base64Data)
+			if reason != "" {
+				clearQueuedPromptDraft(&draft)
+				return QueuedPromptDraft{}, newPromptAdmissionError(
+					len(draft.Parts),
+					string(promptPartImage),
+					reason,
+					"",
+					"",
+				)
+			}
+			mimeType, reason := normalizedUserImageMIME(typed.mimeType)
+			if reason != "" {
+				clear(decoded)
+				clearQueuedPromptDraft(&draft)
+				return QueuedPromptDraft{}, newPromptAdmissionError(
+					len(draft.Parts),
+					string(promptPartImage),
+					reason,
+					"",
+					"",
+				)
+			}
+			draft.Parts = append(draft.Parts, QueuedPromptDraftPart{
+				Kind: QueuedPromptPartImage,
+				Image: &QueuedPromptDraftImage{
+					MIMEType: mimeType,
+					Data:     decoded,
+					Detail:   typed.detail,
+				},
+			})
+		default:
+			clearQueuedPromptDraft(&draft)
+			return QueuedPromptDraft{}, fmt.Errorf(
+				"queued prompt has invalid materialized part",
+			)
+		}
+	}
+	return draft, nil
+}
+
+func clearQueuedPromptDraft(draft *QueuedPromptDraft) {
+	if draft == nil {
+		return
+	}
+	for index := range draft.Parts {
+		if draft.Parts[index].Image != nil {
+			clear(draft.Parts[index].Image.Data)
+			draft.Parts[index].Image.Data = nil
+		}
+	}
+	draft.Parts = nil
 }
 
 // Subscribe returns a coalesced ready signal. Callers must re-snapshot or
@@ -1263,7 +1402,9 @@ func (c *RuntimeInputCoordinator) validateItem(item RuntimeItem) error {
 	}
 	switch item.Kind {
 	case RuntimeItemUserPrompt, RuntimeItemSteering:
-		if item.UserPrompt == nil || strings.TrimSpace(runtimeItemPrompt(item)) == "" {
+		if item.UserPrompt == nil ||
+			item.UserPrompt.durablePrompt == nil &&
+				strings.TrimSpace(runtimeItemPrompt(item)) == "" {
 			return fmt.Errorf("runtime input coordinator: item %q has no user prompt", item.ID)
 		}
 		if item.UserPrompt.durablePrompt != nil &&

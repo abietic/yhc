@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -16,9 +17,8 @@ const (
 	fallbackLeaderThreadID       = "__leader__"
 )
 
-// threadComposerElement owns a typed composer payload and the rune range of
-// its visible placeholder. Range-bearing elements survive thread switches and
-// are expanded or attached only at submission time.
+// threadComposerElement owns only a typed placeholder and its rune range.
+// Image bytes live once in App.draftMedia and are addressed by ID.
 type threadComposerElement struct {
 	ID       string
 	Kind     string
@@ -31,15 +31,15 @@ type threadComposerElement struct {
 	End      int
 }
 
-// threadQueuedInput is the rich UI projection of an engine/Agent-owned pending
-// input. Prompt and image snapshots are immutable dispatch data; Elements keep
-// local edit/restore semantics.
+// threadQueuedInput is a non-dispatchable projection of an engine-owned
+// pending input. It never carries prompt media bytes, paths, refs, or IDs.
 type threadQueuedInput struct {
-	ID       string
-	Content  string
-	Prompt   string
-	Images   []engine.UserImage
-	Elements []threadComposerElement
+	ID          string
+	Content     string
+	Parts       []engine.QueuedPromptPart
+	EnqueuedAt  time.Time
+	State       engine.RuntimeItemState
+	Unavailable bool
 }
 
 type threadEditorState struct {
@@ -316,6 +316,9 @@ func (a *App) switchThreadView(threadID string, mode engine.ThreadAttachmentMode
 	if a == nil || a.threadViews == nil {
 		return fmt.Errorf("thread view: app is not initialized")
 	}
+	if a.composerAdmissionPending != nil {
+		return fmt.Errorf("thread view: wait for the composer submission to finish")
+	}
 	if _, err := normalizeThreadAttachmentMode(mode); err != nil {
 		return err
 	}
@@ -328,6 +331,8 @@ func (a *App) switchThreadView(threadID string, mode engine.ThreadAttachmentMode
 	}
 	a.suspendThreadAttentionPresentation(previousThreadID, view.ThreadID)
 	a.restoreThreadView(view)
+	a.markComposerChanged()
+	a.gcDraftMedia()
 	return nil
 }
 
@@ -459,6 +464,10 @@ func cloneThreadComposerElements(elements []threadComposerElement) []threadCompo
 		cloned[i].Label = truncateThreadViewText(cloned[i].Label, maxThreadElementValueRunes)
 		cloned[i].Name = truncateThreadViewText(cloned[i].Name, maxThreadElementValueRunes)
 		cloned[i].MIMEType = truncateThreadViewText(cloned[i].MIMEType, maxThreadElementValueRunes)
+		if cloned[i].Kind == composerElementKindImage {
+			cloned[i].Value = ""
+			cloned[i].Data = ""
+		}
 	}
 	return cloned
 }
@@ -471,8 +480,19 @@ func cloneThreadQueuedInputs(queued []threadQueuedInput) []threadQueuedInput {
 	for i := range cloned {
 		cloned[i].ID = truncateThreadViewText(cloned[i].ID, maxThreadElementValueRunes)
 		cloned[i].Content = truncateThreadViewText(cloned[i].Content, maxThreadQueuedInputRunes)
-		cloned[i].Images = append([]engine.UserImage(nil), cloned[i].Images...)
-		cloned[i].Elements = cloneThreadComposerElements(cloned[i].Elements)
+		cloned[i].Parts = cloneQueuedPromptParts(cloned[i].Parts)
+	}
+	return cloned
+}
+
+func cloneQueuedPromptParts(parts []engine.QueuedPromptPart) []engine.QueuedPromptPart {
+	cloned := append([]engine.QueuedPromptPart(nil), parts...)
+	for i := range cloned {
+		cloned[i].Text = truncateThreadViewText(cloned[i].Text, maxThreadQueuedInputRunes)
+		if cloned[i].Image != nil {
+			descriptor := *cloned[i].Image
+			cloned[i].Image = &descriptor
+		}
 	}
 	return cloned
 }

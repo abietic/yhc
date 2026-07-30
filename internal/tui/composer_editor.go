@@ -111,6 +111,7 @@ func (a *App) applyComposerEditorResult(message composerEditorFinishedMsg) {
 	before := a.captureComposerUndoEntry()
 	a.textarea.SetValue(message.content)
 	a.reconcileComposerElements(before.Text, message.content)
+	a.markComposerChanged()
 	a.textarea.CursorEnd()
 	a.recordComposerUndo(before)
 	a.syncInputModeFromText()

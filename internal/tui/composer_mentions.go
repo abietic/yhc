@@ -329,6 +329,7 @@ func (a *App) acceptMentionHint() tea.Cmd {
 		Value: hint.Value, MIMEType: hint.MIMEType, Data: hint.Data,
 		Start: start, End: start + utf8.RuneCountInString(hint.Label),
 	})
+	a.markComposerChanged()
 	a.recordComposerUndo(before)
 	a.dismissMentionHints()
 	a.syncInputModeFromText()
@@ -413,11 +414,13 @@ func (a *App) handleMentionPayload(msg composerMentionPayloadMsg) {
 	}
 	if msg.err != nil {
 		a.composerElements = append(a.composerElements[:index], a.composerElements[index+1:]...)
+		a.markComposerChanged()
 		a.showNotification("Mention could not be attached: "+msg.err.Error(), NotifyError)
 		return
 	}
 	if len(msg.data) > attachments.MaxAttachmentBytes || a.composerPayloadBytes()+len(msg.data) > maxComposerPayloadBytes {
 		a.composerElements = append(a.composerElements[:index], a.composerElements[index+1:]...)
+		a.markComposerChanged()
 		a.showNotification("Mention content exceeds the composer attachment limit", NotifyError)
 		return
 	}
@@ -425,6 +428,7 @@ func (a *App) handleMentionPayload(msg composerMentionPayloadMsg) {
 	if msg.mimeType != "" {
 		a.composerElements[index].MIMEType = msg.mimeType
 	}
+	a.markComposerChanged()
 	a.showToast("Attached mention: " + a.composerElements[index].Name)
 }
 

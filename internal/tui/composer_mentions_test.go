@@ -109,7 +109,9 @@ func TestMCPResourceMentionLoadsAsynchronously(t *testing.T) {
 	if len(app.composerElements) != 1 || app.composerElements[0].Data != "resource body" {
 		t.Fatalf("MCP element = %#v", app.composerElements)
 	}
-	if persisted := expandComposerElementsForPersistence(app.textarea.Value(), app.composerElements); !strings.Contains(persisted, "[MCP resource: memo://guide]") {
+	if persisted := expandComposerElementsForPersistence(app.textarea.Value(), app.composerElements); !strings.Contains(persisted, "@mcp:knowledge/docs") ||
+		strings.Contains(persisted, "memo://guide") ||
+		strings.Contains(persisted, "resource body") {
 		t.Fatalf("MCP text history = %q", persisted)
 	}
 }

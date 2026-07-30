@@ -11,7 +11,7 @@ import (
 )
 
 func TestConfigurableSubmitActionUsesActiveComposer(t *testing.T) {
-	app := prepareViewSizedApp(New(Config{Resumed: true}))
+	app := prepareViewSizedApp(newTextSubmissionApp(t, true))
 	app.keybindResolver.SetBindings([]keybindings.Block{{
 		Context: keybindings.ContextChat,
 		Bindings: map[string]keybindings.Action{
@@ -20,7 +20,8 @@ func TestConfigurableSubmitActionUsesActiveComposer(t *testing.T) {
 	}})
 	app.textarea.SetValue("custom submit")
 
-	app.handleEditorKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'s'}), Mod: tea.ModAlt})
+	cmd := app.handleEditorKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'s'}), Mod: tea.ModAlt})
+	settleComposerCommand(t, app, cmd)
 	if got := submittedUserContent(t, app); got != "custom submit" {
 		t.Fatalf("submitted content = %q", got)
 	}

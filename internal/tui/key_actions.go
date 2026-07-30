@@ -99,6 +99,7 @@ func (a *App) handleKeyAction(action keybindings.Action, msg tea.KeyPressMsg) (b
 		before := a.captureComposerUndoEntry()
 		a.textarea.InsertRune('\n')
 		a.reconcileComposerElements(before.Text, a.textarea.Value())
+		a.markComposerChanged()
 		a.recordComposerUndo(before)
 		a.syncInputModeFromText()
 		return true, nil
@@ -210,6 +211,9 @@ func (a *App) handleInterrupt() tea.Cmd {
 	if handled, continueInterrupt := a.closeActiveDialog(); handled && !continueInterrupt {
 		return nil
 	}
+	if a.cancelComposerAdmission() {
+		return nil
+	}
 	if a.running {
 		if a.cancelFn == nil {
 			a.showToast("Cancellation in progress")
@@ -254,6 +258,7 @@ func (a *App) cancelEditorInput() {
 		before := a.captureComposerUndoEntry()
 		a.textarea.Reset()
 		a.composerElements = nil
+		a.markComposerChanged()
 		a.setEditorPrompt()
 		a.inputMode = InputNormal
 		a.commandHints = nil
@@ -272,6 +277,7 @@ func (a *App) cancelEditorInput() {
 		before := a.captureComposerUndoEntry()
 		a.textarea.Reset()
 		a.composerElements = nil
+		a.markComposerChanged()
 		a.dismissMentionHints()
 		a.recordComposerUndo(before)
 	}
@@ -456,6 +462,7 @@ func (a *App) syncTextareaFromVim() {
 		}
 	}
 	a.textarea.SetValue(value)
+	a.markComposerChanged()
 	for a.textarea.Line() > line {
 		a.textarea.CursorUp()
 	}

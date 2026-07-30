@@ -8,6 +8,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/internal/tui/attachments"
 )
 
@@ -16,10 +17,25 @@ const queueTestPNGBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lE
 func newQueueTestApp(t *testing.T) (*App, *engine.QueryEngine) {
 	t.Helper()
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
-		CWD: t.TempDir(), TranscriptDir: t.TempDir(), SessionID: "queue-test",
+		CWD: t.TempDir(), TranscriptDir: t.TempDir(), SessionID: "queue-test", Model: "gpt-4o",
+		ModelResolver: engine.ModelResolverFunc(func(modelSpec string) (provider.ResolvedConfig, error) {
+			return provider.ResolvedConfig{Config: provider.Config{
+				Provider: provider.ProviderAgenticOpenAI,
+				Model:    modelSpec,
+			}}, nil
+		}),
+		PromptCapabilityResolver: engine.DefaultPromptCapabilityResolver(),
 	})
 	t.Cleanup(eng.Close)
 	return New(Config{Engine: eng}), eng
+}
+
+func settleComposerAdmission(t *testing.T, app *App, cmd tea.Cmd) {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("composer admission command is nil")
+	}
+	app.Update(cmd())
 }
 
 func TestBusyLeaderEnterQueuesWithoutInterrupting(t *testing.T) {
@@ -30,12 +46,14 @@ func TestBusyLeaderEnterQueuesWithoutInterrupting(t *testing.T) {
 	app.cancelFn = func() { cancelled = true }
 	app.textarea.SetValue("run tests next")
 
-	if cmd := app.sendMessage(); cmd != nil {
-		t.Fatal("busy queue unexpectedly started a second query immediately")
-	}
+	cmd := app.sendMessage()
 	if cancelled || !app.running {
 		t.Fatalf("busy submit interrupted active query: cancelled=%v running=%v", cancelled, app.running)
 	}
+	if app.textarea.Value() != "run tests next" || len(app.queuedInputPreview) != 0 {
+		t.Fatalf("draft changed before engine acceptance: draft=%q preview=%#v", app.textarea.Value(), app.queuedInputPreview)
+	}
+	settleComposerAdmission(t, app, cmd)
 	if app.textarea.Value() != "" || len(app.queuedInputPreview) != 1 {
 		t.Fatalf("queue UI state: draft=%q preview=%#v", app.textarea.Value(), app.queuedInputPreview)
 	}
@@ -72,12 +90,18 @@ func TestBusyQueuePreservesRichPasteAndImageSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app.sendMessage()
-	queued := eng.QueuedUserInputs()
-	if len(queued) != 1 || !strings.Contains(queued[0].Prompt, pasted) || len(queued[0].Images) != 1 {
-		t.Fatalf("rich engine queue = %#v", queued)
+	settleComposerAdmission(t, app, app.sendMessage())
+	queued, err := eng.QueuedPromptInputs()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(app.queuedInputPreview) != 1 || len(app.queuedInputPreview[0].Elements) != 2 {
+	if len(queued) != 1 || len(queued[0].Parts) != 2 ||
+		queued[0].Parts[0].Kind != engine.QueuedPromptPartText ||
+		!strings.Contains(queued[0].Parts[0].Text, pasted) ||
+		queued[0].Parts[1].Kind != engine.QueuedPromptPartImage {
+		t.Fatalf("rich engine queue = %#v notification=%q draft=%q pending=%#v", queued, app.activeToast(), app.textarea.Value(), app.composerAdmissionPending)
+	}
+	if len(app.queuedInputPreview) != 1 || len(app.queuedInputPreview[0].Parts) != 2 {
 		t.Fatalf("rich queue preview = %#v", app.queuedInputPreview)
 	}
 	if rows := app.renderQueuedInputRows(); !strings.Contains(rows, "queued") || !strings.Contains(rows, "Pasted Content") {
@@ -91,7 +115,7 @@ func TestTerminalClaimStartsQueuedInputAsNextTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.queuedInputPreview = []threadQueuedInput{{ID: queued.ID, Content: queued.Display, Prompt: queued.Prompt}}
+	app.queuedInputPreview = []threadQueuedInput{{ID: queued.ID, Content: queued.Display}}
 	app.running = false
 
 	cmd := app.startNextQueuedInput()
@@ -194,7 +218,7 @@ func TestQueuedInputAndDraftSurviveThreadSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.queuedInputPreview = []threadQueuedInput{{ID: queued.ID, Content: queued.Display, Prompt: queued.Prompt}}
+	app.queuedInputPreview = []threadQueuedInput{{ID: queued.ID, Content: queued.Display}}
 	app.textarea.SetValue("leader draft")
 	leaderID := app.leaderThreadViewID()
 
@@ -265,7 +289,7 @@ func TestQueueEditAndRemoveOperateOnEngineOwnedInput(t *testing.T) {
 	app, eng := newQueueTestApp(t)
 	app.running = true
 	app.textarea.SetValue("edit this later")
-	app.sendMessage()
+	settleComposerAdmission(t, app, app.sendMessage())
 	queuedID := app.queuedInputPreview[0].ID
 	app.running = false
 
@@ -291,7 +315,7 @@ func TestQueueSlashCommandRemainsAvailableWhileRunning(t *testing.T) {
 	app.running = true
 	app.width = 120
 	app.textarea.SetValue("queued from slash test")
-	app.sendMessage()
+	settleComposerAdmission(t, app, app.sendMessage())
 	app.textarea.SetValue("/queue list")
 
 	if cmd := app.sendMessage(); cmd != nil {
@@ -361,7 +385,8 @@ func TestNewAppHydratesDurableQueuedInputPreview(t *testing.T) {
 	if len(app.queuedInputPreview) != 1 ||
 		app.queuedInputPreview[0].ID != queued.ID ||
 		app.queuedInputPreview[0].Content != "restored preview" ||
-		app.queuedInputPreview[0].Prompt != "restored full prompt" {
+		len(app.queuedInputPreview[0].Parts) != 1 ||
+		app.queuedInputPreview[0].Parts[0].Text != "restored full prompt" {
 		t.Fatalf("hydrated queue preview = %#v", app.queuedInputPreview)
 	}
 }

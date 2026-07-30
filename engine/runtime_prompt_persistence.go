@@ -193,6 +193,71 @@ func buildDurableRuntimePrompt(
 	return record, nil
 }
 
+func buildDurableRuntimePromptFromAdmitted(
+	ctx context.Context,
+	store *mediastore.Store,
+	turnID string,
+	input *AdmittedPromptInput,
+) (promptrecord.Record, error) {
+	if store == nil || store.Root() == "" || input == nil || input.store == nil {
+		return promptrecord.Record{}, fmt.Errorf(
+			"durable queued prompt store unavailable",
+		)
+	}
+	record := promptrecord.Record{
+		Version: promptrecord.Version1,
+		TurnID:  strings.TrimSpace(turnID),
+		Parts:   make([]promptrecord.Part, 0, len(input.parts)),
+	}
+	for index, part := range input.parts {
+		switch part.kind {
+		case promptPartText:
+			record.Parts = append(record.Parts, promptrecord.Part{
+				Kind: promptrecord.PartText,
+				Text: &promptrecord.TextPart{Text: part.text},
+			})
+		case promptPartImage:
+			snapshot, err := input.store.snapshotPromptMedia(part.mediaRef)
+			if err != nil {
+				return promptrecord.Record{}, durablePromptError(input, index)
+			}
+			info, reason := mediaimage.Inspect(snapshot.data, snapshot.mimeType)
+			if reason != "" {
+				clear(snapshot.data)
+				return promptrecord.Record{}, durablePromptError(input, index)
+			}
+			ref, err := store.Put(ctx, snapshot.data, mediastore.Metadata{
+				MIMEType: snapshot.mimeType,
+				Width:    info.Width,
+				Height:   info.Height,
+				Kind:     "prompt_image",
+			})
+			clear(snapshot.data)
+			if err != nil {
+				return promptrecord.Record{}, durablePromptError(input, index)
+			}
+			record.Parts = append(record.Parts, promptrecord.Part{
+				Kind: promptrecord.PartImage,
+				Image: &promptrecord.ImagePart{
+					Ref:    ref,
+					Detail: string(snapshot.detail),
+				},
+			})
+		default:
+			return promptrecord.Record{}, fmt.Errorf(
+				"durable queued prompt has invalid admitted part",
+			)
+		}
+	}
+	if err := record.Validate(); err != nil {
+		return promptrecord.Record{}, durablePromptError(
+			input,
+			firstPromptImagePart(input),
+		)
+	}
+	return record, nil
+}
+
 func (c *RuntimeInputCoordinator) materializeRuntimePrompt(
 	item RuntimeItem,
 ) (RuntimeItem, error) {

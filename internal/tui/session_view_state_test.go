@@ -23,7 +23,10 @@ func TestPersistSessionViewStateKeepsOnlySafePresentationFields(t *testing.T) {
 	app.textarea.SetValue("plain draft")
 	app.textarea.CursorEnd()
 	app.composerElements = []threadComposerElement{{ID: "image-secret", Kind: "image", Data: "base64-secret"}}
-	app.queuedInputPreview = []threadQueuedInput{{ID: "queue-secret", Prompt: "queued-secret"}}
+	app.queuedInputPreview = []threadQueuedInput{{
+		ID:    "queue-secret",
+		Parts: []engine.QueuedPromptPart{{Kind: engine.QueuedPromptPartText, Text: "queued-secret"}},
+	}}
 	app.composerUndo = []composerUndoEntry{{Text: "undo-secret"}}
 	app.chat.restoreAway()
 	app.chat.offsetIdx = 3

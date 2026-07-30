@@ -3,14 +3,19 @@
 package attachments
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -20,6 +25,15 @@ const PasteThreshold = 800
 // MaxAttachmentBytes bounds clipboard and composer payloads retained in memory.
 // It matches the practical limit used by modern coding-agent attachment flows.
 const MaxAttachmentBytes = 5 * 1024 * 1024
+
+const (
+	clipboardImageTimeout     = 3 * time.Second
+	clipboardProbeOutputLimit = 64 * 1024
+	clipboardImageOutputLimit = MaxAttachmentBytes + 1
+	clipboardTempFilePattern  = "eino-agent-clipboard-*.png"
+)
+
+var errClipboardOutputTooLarge = errors.New("clipboard command output exceeds limit")
 
 // ImageMaxWidth and ImageMaxHeight are the maximum dimensions for pasted images.
 const (
@@ -40,121 +54,269 @@ type Attachment struct {
 // ImagePasteResult holds the result of a clipboard image paste operation.
 type ImagePasteResult struct {
 	HasImage bool
-	Path     string
 	Data     []byte
 	Format   string // "png", "jpeg", "gif", "webp"
 	Error    error
 }
 
-// CheckClipboardImage checks if the system clipboard contains an image.
-// Mirrors the platform-specific clipboard detection from imagePaste.ts.
+type clipboardCommandRunner func(
+	context.Context,
+	string,
+	[]string,
+	int,
+) ([]byte, error)
+
+type clipboardImageBackend struct {
+	goos       string
+	run        clipboardCommandRunner
+	createTemp func(string, string) (*os.File, error)
+	readFile   func(string, int) ([]byte, error)
+	remove     func(string) error
+	timeout    time.Duration
+}
+
+// CheckClipboardImage checks if the system clipboard contains an image using
+// one bounded platform adapter. It retains no path or temporary-file identity.
 func CheckClipboardImage() ImagePasteResult {
-	switch runtime.GOOS {
-	case "darwin":
-		return checkClipboardImageDarwin()
-	case "linux":
-		return checkClipboardImageLinux()
-	case "windows":
-		return checkClipboardImageWindows()
-	default:
-		return ImagePasteResult{Error: fmt.Errorf("unsupported platform: %s", runtime.GOOS)}
+	return ReadClipboardImage(context.Background())
+}
+
+// ReadClipboardImage is the injectable, context-aware clipboard image
+// boundary used by the TUI's typed async request.
+func ReadClipboardImage(ctx context.Context) ImagePasteResult {
+	return defaultClipboardImageBackend().read(ctx)
+}
+
+func defaultClipboardImageBackend() clipboardImageBackend {
+	return clipboardImageBackend{
+		goos:       runtime.GOOS,
+		run:        runClipboardCommand,
+		createTemp: os.CreateTemp,
+		readFile:   readBoundedClipboardFile,
+		remove:     os.Remove,
+		timeout:    clipboardImageTimeout,
 	}
 }
 
-func checkClipboardImageDarwin() ImagePasteResult {
-	// Check if clipboard has PNG data
-	cmd := exec.Command("osascript", "-e", "the clipboard as «class PNGf»")
-	if err := cmd.Run(); err != nil {
+func (b clipboardImageBackend) read(parent context.Context) ImagePasteResult {
+	if parent == nil {
+		parent = context.Background()
+	}
+	timeout := b.timeout
+	if timeout <= 0 {
+		timeout = clipboardImageTimeout
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	switch b.goos {
+	case "darwin":
+		return b.readDarwin(ctx)
+	case "linux":
+		return b.readLinux(ctx)
+	case "windows":
+		return b.readWindows(ctx)
+	default:
+		return ImagePasteResult{Error: fmt.Errorf("unsupported platform: %s", b.goos)}
+	}
+}
+
+func (b clipboardImageBackend) readDarwin(ctx context.Context) ImagePasteResult {
+	probe := `try
+the clipboard as «class PNGf»
+return "has_image"
+on error
+return ""
+end try`
+	out, err := b.run(ctx, "osascript", []string{"-e", probe}, clipboardProbeOutputLimit)
+	if err != nil || !strings.Contains(string(out), "has_image") {
 		return ImagePasteResult{HasImage: false}
 	}
-
-	// Save clipboard image to temp file
-	tmpPath := filepath.Join(os.TempDir(), "eino_agent_clipboard.png")
+	file, err := b.createTemp("", clipboardTempFilePattern)
+	if err != nil {
+		return ImagePasteResult{HasImage: true, Error: err}
+	}
+	tmpPath := file.Name()
+	if chmodErr := file.Chmod(0o600); chmodErr != nil {
+		_ = file.Close()
+		_ = b.remove(tmpPath)
+		return ImagePasteResult{HasImage: true, Error: chmodErr}
+	}
+	if closeErr := file.Close(); closeErr != nil {
+		_ = b.remove(tmpPath)
+		return ImagePasteResult{HasImage: true, Error: closeErr}
+	}
+	defer func() {
+		_ = b.remove(tmpPath)
+	}()
 	script := fmt.Sprintf(
 		`set png_data to (the clipboard as «class PNGf»)
-set fp to open for access POSIX file "%s" with write permission
-write png_data to fp
-close access fp`, tmpPath)
-
-	cmd = exec.Command("osascript", "-e", script)
-	if err := cmd.Run(); err != nil {
+	set fp to open for access POSIX file "%s" with write permission
+	set eof fp to 0
+	write png_data to fp
+	close access fp`, escapeAppleScriptString(tmpPath))
+	if _, err := b.run(ctx, "osascript", []string{"-e", script}, clipboardProbeOutputLimit); err != nil {
 		return ImagePasteResult{HasImage: true, Error: err}
 	}
-
-	data, err := os.ReadFile(tmpPath)
+	data, err := b.readFile(tmpPath, clipboardImageOutputLimit)
 	if err != nil {
 		return ImagePasteResult{HasImage: true, Error: err}
 	}
-	_ = os.Remove(tmpPath)
-
-	return ImagePasteResult{
-		HasImage: true,
-		Path:     tmpPath,
-		Data:     data,
-		Format:   "png",
-	}
+	return clipboardImageResult(data, "png")
 }
 
-func checkClipboardImageLinux() ImagePasteResult {
-	// Check xclip for image content
-	cmd := exec.Command("xclip", "-selection", "clipboard", "-t", "TARGETS", "-o")
-	out, err := cmd.Output()
+func (b clipboardImageBackend) readLinux(ctx context.Context) ImagePasteResult {
+	out, err := b.run(
+		ctx,
+		"xclip",
+		[]string{"-selection", "clipboard", "-t", "TARGETS", "-o"},
+		clipboardProbeOutputLimit,
+	)
 	if err != nil {
 		return ImagePasteResult{HasImage: false}
 	}
-
 	if !strings.Contains(string(out), "image/png") {
 		return ImagePasteResult{HasImage: false}
 	}
-
-	// Read image data
-	cmd = exec.Command("xclip", "-selection", "clipboard", "-t", "image/png", "-o")
-	data, err := cmd.Output()
+	data, err := b.run(
+		ctx,
+		"xclip",
+		[]string{"-selection", "clipboard", "-t", "image/png", "-o"},
+		clipboardImageOutputLimit,
+	)
 	if err != nil {
 		return ImagePasteResult{HasImage: true, Error: err}
 	}
-
-	return ImagePasteResult{
-		HasImage: true,
-		Data:     data,
-		Format:   "png",
-	}
+	return clipboardImageResult(data, "png")
 }
 
-func checkClipboardImageWindows() ImagePasteResult {
-	// Use PowerShell to check clipboard for image
+func (b clipboardImageBackend) readWindows(ctx context.Context) ImagePasteResult {
 	script := `
 $img = Get-Clipboard -Format Image
 if ($img -ne $null) { Write-Output "has_image" }
 `
-	cmd := exec.Command("powershell", "-NoProfile", "-Command", script)
-	out, err := cmd.Output()
+	out, err := b.run(
+		ctx,
+		"powershell",
+		[]string{"-NoProfile", "-NonInteractive", "-Command", script},
+		clipboardProbeOutputLimit,
+	)
 	if err != nil || !strings.Contains(string(out), "has_image") {
 		return ImagePasteResult{HasImage: false}
 	}
-
-	// Save to temp file
-	tmpPath := filepath.Join(os.TempDir(), "eino_agent_clipboard.png")
-	saveScript := fmt.Sprintf(`
-$img = Get-Clipboard -Format Image
-$img.Save("%s")
-`, tmpPath)
-	cmd = exec.Command("powershell", "-NoProfile", "-Command", saveScript)
-	if err := cmd.Run(); err != nil {
-		return ImagePasteResult{HasImage: true, Error: err}
-	}
-
-	data, err := os.ReadFile(tmpPath)
+	file, err := b.createTemp("", clipboardTempFilePattern)
 	if err != nil {
 		return ImagePasteResult{HasImage: true, Error: err}
 	}
-	_ = os.Remove(tmpPath)
+	tmpPath := file.Name()
+	if chmodErr := file.Chmod(0o600); chmodErr != nil {
+		_ = file.Close()
+		_ = b.remove(tmpPath)
+		return ImagePasteResult{HasImage: true, Error: chmodErr}
+	}
+	if closeErr := file.Close(); closeErr != nil {
+		_ = b.remove(tmpPath)
+		return ImagePasteResult{HasImage: true, Error: closeErr}
+	}
+	defer func() {
+		_ = b.remove(tmpPath)
+	}()
+	saveScript := fmt.Sprintf(`
+$img = Get-Clipboard -Format Image
+$img.Save('%s')
+`, strings.ReplaceAll(tmpPath, "'", "''"))
+	if _, err := b.run(
+		ctx,
+		"powershell",
+		[]string{"-NoProfile", "-NonInteractive", "-Command", saveScript},
+		clipboardProbeOutputLimit,
+	); err != nil {
+		return ImagePasteResult{HasImage: true, Error: err}
+	}
+	data, err := b.readFile(tmpPath, clipboardImageOutputLimit)
+	if err != nil {
+		return ImagePasteResult{HasImage: true, Error: err}
+	}
+	return clipboardImageResult(data, "png")
+}
 
-	return ImagePasteResult{
-		HasImage: true,
-		Path:     tmpPath,
-		Data:     data,
-		Format:   "png",
+func clipboardImageResult(data []byte, format string) ImagePasteResult {
+	if len(data) == 0 {
+		return ImagePasteResult{HasImage: true, Error: fmt.Errorf("clipboard image is empty")}
+	}
+	if len(data) > MaxAttachmentBytes {
+		clearClipboardBytes(data)
+		return ImagePasteResult{HasImage: true, Error: fmt.Errorf("clipboard image is too large (maximum 5 MiB)")}
+	}
+	return ImagePasteResult{HasImage: true, Data: data, Format: format}
+}
+
+func runClipboardCommand(
+	ctx context.Context,
+	name string,
+	args []string,
+	limit int,
+) ([]byte, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("clipboard command output limit must be positive")
+	}
+	cmd := exec.CommandContext(ctx, name, args...)
+	var stdout boundedClipboardBuffer
+	stdout.limit = limit
+	var stderr boundedClipboardBuffer
+	stderr.limit = clipboardProbeOutputLimit
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if stdout.tooLarge || stderr.tooLarge {
+			return nil, errClipboardOutputTooLarge
+		}
+		return nil, err
+	}
+	if stdout.tooLarge {
+		return nil, errClipboardOutputTooLarge
+	}
+	return stdout.Bytes(), nil
+}
+
+type boundedClipboardBuffer struct {
+	bytes.Buffer
+	limit    int
+	tooLarge bool
+}
+
+func (b *boundedClipboardBuffer) Write(data []byte) (int, error) {
+	if b.limit <= 0 || b.Len()+len(data) > b.limit {
+		b.tooLarge = true
+		return 0, errClipboardOutputTooLarge
+	}
+	return b.Buffer.Write(data)
+}
+
+func readBoundedClipboardFile(path string, limit int) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, int64(limit)))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) >= limit {
+		clearClipboardBytes(data)
+		return nil, errClipboardOutputTooLarge
+	}
+	return data, nil
+}
+
+func escapeAppleScriptString(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	return strings.ReplaceAll(value, `"`, `\"`)
+}
+
+func clearClipboardBytes(data []byte) {
+	for index := range data {
+		data[index] = 0
 	}
 }
 
