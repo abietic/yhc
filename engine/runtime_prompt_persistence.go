@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -199,13 +200,14 @@ func buildDurableRuntimePromptFromAdmitted(
 	turnID string,
 	input *AdmittedPromptInput,
 ) (promptrecord.Record, error) {
-	if store == nil || store.Root() == "" || input == nil || input.store == nil {
+	if store == nil || store.Root() == "" || input == nil ||
+		input.hasImages() && input.store == nil {
 		return promptrecord.Record{}, fmt.Errorf(
 			"durable queued prompt store unavailable",
 		)
 	}
 	record := promptrecord.Record{
-		Version: promptrecord.Version1,
+		Version: durablePromptRecordVersion(input),
 		TurnID:  strings.TrimSpace(turnID),
 		Parts:   make([]promptrecord.Part, 0, len(input.parts)),
 	}
@@ -239,9 +241,48 @@ func buildDurableRuntimePromptFromAdmitted(
 			record.Parts = append(record.Parts, promptrecord.Part{
 				Kind: promptrecord.PartImage,
 				Image: &promptrecord.ImagePart{
-					Ref:    ref,
-					Detail: string(snapshot.detail),
+					Ref:         ref,
+					Detail:      string(snapshot.detail),
+					Annotations: part.annotations,
 				},
+			})
+		case promptPartResourceLink:
+			record.Parts = append(record.Parts, promptrecord.Part{
+				Kind:         promptrecord.PartResourceLink,
+				ResourceLink: part.resourceLink,
+			})
+		case promptPartEmbeddedText:
+			record.Parts = append(record.Parts, promptrecord.Part{
+				Kind:         promptrecord.PartEmbeddedText,
+				EmbeddedText: part.embeddedText,
+			})
+		case promptPartEmbeddedBlob:
+			snapshot, err := input.store.snapshotPromptMedia(part.mediaRef)
+			if err != nil {
+				return promptrecord.Record{}, durablePromptError(input, index)
+			}
+			info, reason := mediaimage.Inspect(snapshot.data, snapshot.mimeType)
+			if reason != "" {
+				clear(snapshot.data)
+				return promptrecord.Record{}, durablePromptError(input, index)
+			}
+			ref, err := store.Put(ctx, snapshot.data, mediastore.Metadata{
+				MIMEType: snapshot.mimeType,
+				Width:    info.Width,
+				Height:   info.Height,
+				Kind:     "prompt_image",
+			})
+			clear(snapshot.data)
+			if err != nil {
+				return promptrecord.Record{}, durablePromptError(input, index)
+			}
+			embedded := *part.embeddedBlob
+			embedded.Ref = ref
+			embedded.MIMEType = snapshot.mimeType
+			embedded.Detail = string(snapshot.detail)
+			record.Parts = append(record.Parts, promptrecord.Part{
+				Kind:         promptrecord.PartEmbeddedBlob,
+				EmbeddedBlob: &embedded,
 			})
 		default:
 			return promptrecord.Record{}, fmt.Errorf(
@@ -252,7 +293,7 @@ func buildDurableRuntimePromptFromAdmitted(
 	if err := record.Validate(); err != nil {
 		return promptrecord.Record{}, durablePromptError(
 			input,
-			firstPromptImagePart(input),
+			firstDurablePromptPart(input),
 		)
 	}
 	return record, nil
@@ -289,25 +330,44 @@ func materializeDurableRuntimePrompt(
 	store *mediastore.Store,
 	record promptrecord.Record,
 ) (UntrustedPromptInput, error) {
-	message, err := record.Materialize(ctx, store)
-	if err != nil {
+	if err := record.Validate(); err != nil {
 		return UntrustedPromptInput{}, err
 	}
-	parts := make([]UntrustedPromptPart, 0, len(message.UserInputMultiContent))
-	for _, part := range message.UserInputMultiContent {
-		switch part.Type {
-		case schema.ChatMessagePartTypeText:
-			parts = append(parts, NewPromptTextPart(part.Text))
-		case schema.ChatMessagePartTypeImageURL:
-			if part.Image == nil || part.Image.Base64Data == nil {
-				return UntrustedPromptInput{}, fmt.Errorf(
-					"durable queued prompt image is unavailable",
-				)
+	parts := make([]UntrustedPromptPart, 0, len(record.Parts))
+	for _, part := range record.Parts {
+		switch part.Kind {
+		case promptrecord.PartText:
+			parts = append(parts, NewPromptTextPart(part.Text.Text))
+		case promptrecord.PartImage:
+			data, err := store.Resolve(ctx, part.Image.Ref)
+			if err != nil {
+				return UntrustedPromptInput{}, err
 			}
-			parts = append(parts, NewPromptImagePart(
-				*part.Image.Base64Data,
-				part.Image.MIMEType,
+			encoded := base64.StdEncoding.EncodeToString(data)
+			clear(data)
+			parts = append(parts, NewPromptImagePartWithAnnotations(
+				encoded,
+				part.Image.Ref.MIMEType,
 				PromptImageDetail(part.Image.Detail),
+				enginePromptAnnotations(part.Image.Annotations),
+			))
+		case promptrecord.PartResourceLink:
+			parts = append(parts, NewPromptResourceLinkPart(
+				enginePromptResourceLink(*part.ResourceLink),
+			))
+		case promptrecord.PartEmbeddedText:
+			parts = append(parts, NewPromptEmbeddedTextPart(
+				enginePromptEmbeddedText(*part.EmbeddedText),
+			))
+		case promptrecord.PartEmbeddedBlob:
+			data, err := store.Resolve(ctx, part.EmbeddedBlob.Ref)
+			if err != nil {
+				return UntrustedPromptInput{}, err
+			}
+			encoded := base64.StdEncoding.EncodeToString(data)
+			clear(data)
+			parts = append(parts, NewPromptEmbeddedBlobPart(
+				enginePromptEmbeddedBlob(*part.EmbeddedBlob, encoded),
 			))
 		default:
 			return UntrustedPromptInput{}, fmt.Errorf(
@@ -395,9 +455,31 @@ func runtimeItemDurablePrompt(item *RuntimeItem) promptrecord.Record {
 }
 
 func cloneUntrustedPromptInput(input UntrustedPromptInput) UntrustedPromptInput {
+	parts := make([]UntrustedPromptPart, 0, len(input.Parts))
+	for _, part := range input.Parts {
+		switch typed := part.(type) {
+		case untrustedPromptTextPart:
+			parts = append(parts, NewPromptTextPart(typed.text))
+		case untrustedPromptImagePart:
+			parts = append(parts, NewPromptImagePartWithAnnotations(
+				typed.base64Data,
+				typed.mimeType,
+				typed.detail,
+				typed.annotations,
+			))
+		case untrustedPromptResourceLinkPart:
+			parts = append(parts, NewPromptResourceLinkPart(typed.resource))
+		case untrustedPromptEmbeddedTextPart:
+			parts = append(parts, NewPromptEmbeddedTextPart(typed.resource))
+		case untrustedPromptEmbeddedBlobPart:
+			parts = append(parts, NewPromptEmbeddedBlobPart(typed.resource))
+		default:
+			parts = append(parts, part)
+		}
+	}
 	return UntrustedPromptInput{
 		Version: input.Version,
-		Parts:   append([]UntrustedPromptPart(nil), input.Parts...),
+		Parts:   parts,
 	}
 }
 
@@ -414,14 +496,18 @@ func runtimeItemUserImages(item RuntimeItem) []UserImage {
 func untrustedPromptImages(input UntrustedPromptInput) []UserImage {
 	images := make([]UserImage, 0)
 	for _, part := range input.Parts {
-		image, ok := part.(untrustedPromptImagePart)
-		if !ok {
-			continue
+		switch typed := part.(type) {
+		case untrustedPromptImagePart:
+			images = append(images, UserImage{
+				MIMEType:   typed.mimeType,
+				Base64Data: typed.base64Data,
+			})
+		case untrustedPromptEmbeddedBlobPart:
+			images = append(images, UserImage{
+				MIMEType:   typed.resource.MIMEType,
+				Base64Data: typed.resource.Base64Data,
+			})
 		}
-		images = append(images, UserImage{
-			MIMEType:   image.mimeType,
-			Base64Data: image.base64Data,
-		})
 	}
 	return images
 }
@@ -453,6 +539,53 @@ func untrustedPromptMessage(
 						MIMEType:   typed.mimeType,
 					},
 					Detail: schema.ImageURLDetail(typed.detail),
+				},
+			})
+		case untrustedPromptResourceLinkPart:
+			rendered, err := promptrecord.RenderResourceLink(
+				promptRecordResourceLink(typed.resource),
+			)
+			if err == nil {
+				message.Content += rendered
+				parts = append(parts, schema.MessageInputPart{
+					Type: schema.ChatMessagePartTypeText,
+					Text: rendered,
+				})
+			}
+		case untrustedPromptEmbeddedTextPart:
+			rendered, err := promptrecord.RenderEmbeddedText(
+				promptRecordEmbeddedText(typed.resource),
+			)
+			if err == nil {
+				message.Content += rendered
+				parts = append(parts, schema.MessageInputPart{
+					Type: schema.ChatMessagePartTypeText,
+					Text: rendered,
+				})
+			}
+		case untrustedPromptEmbeddedBlobPart:
+			rendered, err := promptrecord.RenderEmbeddedBlob(
+				promptRecordEmbeddedBlob(
+					typed.resource,
+					typed.resource.Detail,
+				),
+			)
+			if err == nil {
+				message.Content += rendered
+				parts = append(parts, schema.MessageInputPart{
+					Type: schema.ChatMessagePartTypeText,
+					Text: rendered,
+				})
+			}
+			data := typed.resource.Base64Data
+			parts = append(parts, schema.MessageInputPart{
+				Type: schema.ChatMessagePartTypeImageURL,
+				Image: &schema.MessageInputImage{
+					MessagePartCommon: schema.MessagePartCommon{
+						Base64Data: &data,
+						MIMEType:   typed.resource.MIMEType,
+					},
+					Detail: schema.ImageURLDetail(typed.resource.Detail),
 				},
 			})
 		}
@@ -493,6 +626,41 @@ func durablePromptWithAdmittedText(
 					"durable queued prompt image shape changed after admission",
 				)
 			}
+		case promptPartResourceLink:
+			if recordPart.Kind != promptrecord.PartResourceLink ||
+				recordPart.ResourceLink == nil ||
+				recordPart.Text != nil ||
+				recordPart.Image != nil ||
+				recordPart.EmbeddedText != nil ||
+				recordPart.EmbeddedBlob != nil {
+				return promptrecord.Record{}, fmt.Errorf(
+					"durable queued prompt resource-link shape changed after admission",
+				)
+			}
+		case promptPartEmbeddedText:
+			if recordPart.Kind != promptrecord.PartEmbeddedText ||
+				recordPart.EmbeddedText == nil ||
+				recordPart.Text != nil ||
+				recordPart.Image != nil ||
+				recordPart.ResourceLink != nil ||
+				recordPart.EmbeddedBlob != nil {
+				return promptrecord.Record{}, fmt.Errorf(
+					"durable queued prompt embedded-text shape changed after admission",
+				)
+			}
+		case promptPartEmbeddedBlob:
+			if recordPart.Kind != promptrecord.PartEmbeddedBlob ||
+				recordPart.EmbeddedBlob == nil ||
+				recordPart.Text != nil ||
+				recordPart.Image != nil ||
+				recordPart.ResourceLink != nil ||
+				recordPart.EmbeddedText != nil ||
+				recordPart.EmbeddedBlob.Ref.MIMEType != admittedPart.mimeType ||
+				recordPart.EmbeddedBlob.Detail != string(admittedPart.detail) {
+				return promptrecord.Record{}, fmt.Errorf(
+					"durable queued prompt embedded-blob shape changed after admission",
+				)
+			}
 		default:
 			return promptrecord.Record{}, fmt.Errorf(
 				"durable queued prompt has invalid admitted part",
@@ -505,4 +673,55 @@ func durablePromptWithAdmittedText(
 		)
 	}
 	return updated, nil
+}
+
+func enginePromptAnnotations(
+	value *promptrecord.Annotations,
+) *PromptResourceAnnotations {
+	if value == nil {
+		return nil
+	}
+	return &PromptResourceAnnotations{
+		Audience:     append([]string(nil), value.Audience...),
+		LastModified: cloneStringPointer(value.LastModified),
+		Priority:     cloneFloatPointer(value.Priority),
+	}
+}
+
+func enginePromptResourceLink(
+	value promptrecord.ResourceLinkPart,
+) PromptResourceLink {
+	return PromptResourceLink{
+		URI:         value.URI,
+		Name:        value.Name,
+		Title:       cloneStringPointer(value.Title),
+		Description: cloneStringPointer(value.Description),
+		MIMEType:    cloneStringPointer(value.MIMEType),
+		Size:        cloneIntPointer(value.Size),
+		Annotations: enginePromptAnnotations(value.Annotations),
+	}
+}
+
+func enginePromptEmbeddedText(
+	value promptrecord.EmbeddedTextPart,
+) PromptEmbeddedTextResource {
+	return PromptEmbeddedTextResource{
+		URI:         value.URI,
+		MIMEType:    cloneStringPointer(value.MIMEType),
+		Text:        value.Text,
+		Annotations: enginePromptAnnotations(value.Annotations),
+	}
+}
+
+func enginePromptEmbeddedBlob(
+	value promptrecord.EmbeddedBlobPart,
+	base64Data string,
+) PromptEmbeddedBlobResource {
+	return PromptEmbeddedBlobResource{
+		URI:         value.URI,
+		MIMEType:    value.MIMEType,
+		Base64Data:  base64Data,
+		Detail:      PromptImageDetail(value.Detail),
+		Annotations: enginePromptAnnotations(value.Annotations),
+	}
 }

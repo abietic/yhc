@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/abietic/yhc/engine/internal/promptrecord"
 )
 
 const maxQueuedUserInputs = 32
@@ -32,8 +34,11 @@ type QueuedUserInput struct {
 type QueuedPromptPartKind string
 
 const (
-	QueuedPromptPartText  QueuedPromptPartKind = "text"
-	QueuedPromptPartImage QueuedPromptPartKind = "image"
+	QueuedPromptPartText         QueuedPromptPartKind = "text"
+	QueuedPromptPartImage        QueuedPromptPartKind = "image"
+	QueuedPromptPartResourceLink QueuedPromptPartKind = "resource_link"
+	QueuedPromptPartEmbeddedText QueuedPromptPartKind = "embedded_text"
+	QueuedPromptPartEmbeddedBlob QueuedPromptPartKind = "embedded_blob"
 )
 
 // QueuedPromptImageDescriptor is safe for queue list and restart projection.
@@ -48,14 +53,15 @@ type QueuedPromptImageDescriptor struct {
 
 // QueuedPromptPart is one ordered, presentation-safe pending-input part.
 type QueuedPromptPart struct {
-	Kind  QueuedPromptPartKind
-	Text  string
-	Image *QueuedPromptImageDescriptor
+	Kind     QueuedPromptPartKind
+	Text     string
+	MIMEType string
+	Image    *QueuedPromptImageDescriptor
 }
 
 // QueuedPromptSnapshot is the non-dispatchable public projection of one
-// pending prompt. Parts retain their exact text/image order without exposing
-// private media identity.
+// pending prompt. Parts retain their exact logical order without exposing
+// private media identity or embedded payload content.
 type QueuedPromptSnapshot struct {
 	ID          string
 	Display     string
@@ -73,11 +79,24 @@ type QueuedPromptDraftImage struct {
 	Detail   PromptImageDetail
 }
 
+// QueuedPromptDraftEmbeddedBlob is the editable form of one embedded raster.
+// URI remains metadata only; Data is detached and cleared by the caller.
+type QueuedPromptDraftEmbeddedBlob struct {
+	URI         string
+	MIMEType    string
+	Data        []byte
+	Detail      PromptImageDetail
+	Annotations *PromptResourceAnnotations
+}
+
 // QueuedPromptDraftPart is one ordered queue-edit part.
 type QueuedPromptDraftPart struct {
-	Kind  QueuedPromptPartKind
-	Text  string
-	Image *QueuedPromptDraftImage
+	Kind         QueuedPromptPartKind
+	Text         string
+	Image        *QueuedPromptDraftImage
+	ResourceLink *PromptResourceLink
+	EmbeddedText *PromptEmbeddedTextResource
+	EmbeddedBlob *QueuedPromptDraftEmbeddedBlob
 }
 
 // QueuedPromptDraft is returned only after the exact still-pending item has
@@ -108,7 +127,7 @@ func (e *QueryEngine) EnqueuePromptInput(
 	}
 	defer e.releaseAdmittedPrompt(admitted)
 	prompt := strings.TrimSpace(admitted.textForHook())
-	if !admitted.hasImages() {
+	if !admitted.requiresDurablePrompt() {
 		queued, enqueueErr := e.enqueueUserInputWithOwner(
 			coordinator,
 			scope,
@@ -128,11 +147,13 @@ func (e *QueryEngine) EnqueuePromptInput(
 		return QueuedPromptSnapshot{}, err
 	}
 	defer e.endMediaLifecycleWrite()
-	if err := e.checkAdmittedPromptRoute(
-		admitted,
-		admitted.binding.selectedModelSpec,
-	); err != nil {
-		return QueuedPromptSnapshot{}, err
+	if admitted.hasImages() {
+		if err := e.checkAdmittedPromptRoute(
+			admitted,
+			admitted.binding.selectedModelSpec,
+		); err != nil {
+			return QueuedPromptSnapshot{}, err
+		}
 	}
 	itemID := generateUUID()
 	record, err := buildDurableRuntimePromptFromAdmitted(
@@ -144,11 +165,13 @@ func (e *QueryEngine) EnqueuePromptInput(
 	if err != nil {
 		return QueuedPromptSnapshot{}, err
 	}
-	if err := e.checkAdmittedPromptRoute(
-		admitted,
-		admitted.binding.selectedModelSpec,
-	); err != nil {
-		return QueuedPromptSnapshot{}, err
+	if admitted.hasImages() {
+		if err := e.checkAdmittedPromptRoute(
+			admitted,
+			admitted.binding.selectedModelSpec,
+		); err != nil {
+			return QueuedPromptSnapshot{}, err
+		}
 	}
 	item := RuntimeItem{
 		ID:         itemID,
@@ -524,19 +547,24 @@ func queuedPromptSnapshot(item RuntimeItem) (QueuedPromptSnapshot, error) {
 	snapshot.Parts = make([]QueuedPromptPart, 0, len(descriptor.Parts))
 	for _, part := range descriptor.Parts {
 		switch part.Kind {
-		case "text":
+		case promptrecord.PartText:
 			snapshot.Parts = append(snapshot.Parts, QueuedPromptPart{
 				Kind: QueuedPromptPartText,
 				Text: part.Text,
 			})
-		case "image":
+		case promptrecord.PartImage, promptrecord.PartEmbeddedBlob:
 			if part.Image == nil {
 				return QueuedPromptSnapshot{}, fmt.Errorf(
 					"queued prompt image descriptor is unavailable",
 				)
 			}
+			kind := QueuedPromptPartImage
+			if part.Kind == promptrecord.PartEmbeddedBlob {
+				kind = QueuedPromptPartEmbeddedBlob
+			}
 			snapshot.Parts = append(snapshot.Parts, QueuedPromptPart{
-				Kind: QueuedPromptPartImage,
+				Kind:     kind,
+				MIMEType: part.MIMEType,
 				Image: &QueuedPromptImageDescriptor{
 					MIMEType:  part.Image.MIMEType,
 					SizeBytes: part.Image.SizeBytes,
@@ -544,6 +572,16 @@ func queuedPromptSnapshot(item RuntimeItem) (QueuedPromptSnapshot, error) {
 					Height:    part.Image.Height,
 					Detail:    PromptImageDetail(part.Image.Detail),
 				},
+			})
+		case promptrecord.PartResourceLink:
+			snapshot.Parts = append(snapshot.Parts, QueuedPromptPart{
+				Kind:     QueuedPromptPartResourceLink,
+				MIMEType: part.MIMEType,
+			})
+		case promptrecord.PartEmbeddedText:
+			snapshot.Parts = append(snapshot.Parts, QueuedPromptPart{
+				Kind:     QueuedPromptPartEmbeddedText,
+				MIMEType: part.MIMEType,
 			})
 		default:
 			return QueuedPromptSnapshot{}, fmt.Errorf(

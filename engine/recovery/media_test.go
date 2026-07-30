@@ -85,6 +85,124 @@ func TestP303MediaRecoveryOmitsOnlyExactHistoricalPartsInPosition(
 	}
 }
 
+func TestP305aMediaRecoveryPreservesEmbeddedMetadataAndOmitsBlobImage(
+	t *testing.T,
+) {
+	blobRef := mediastore.Ref{
+		Version:   mediastore.RefVersion,
+		MediaID:   strings.Repeat("B", 43),
+		MIMEType:  "image/png",
+		SizeBytes: 1024,
+		Width:     64,
+		Height:    64,
+	}
+	resource := promptrecord.ResourceLinkPart{
+		URI:  "file:///reference.txt",
+		Name: "reference.txt",
+	}
+	embeddedText := promptrecord.EmbeddedTextPart{
+		URI:  "file:///notes.txt",
+		Text: "embedded notes",
+	}
+	embeddedBlob := promptrecord.EmbeddedBlobPart{
+		URI:      "file:///diagram.png",
+		MIMEType: "image/png",
+		Ref:      blobRef,
+		Detail:   "auto",
+	}
+	resourceText, err := promptrecord.RenderResourceLink(resource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	embeddedTextEnvelope, err := promptrecord.RenderEmbeddedText(embeddedText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	embeddedBlobEnvelope, err := promptrecord.RenderEmbeddedBlob(embeddedBlob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := base64.StdEncoding.EncodeToString(p303PNG(t))
+	historical := &schema.Message{
+		Role: schema.User,
+		Content: resourceText +
+			embeddedTextEnvelope +
+			embeddedBlobEnvelope,
+		UserInputMultiContent: []schema.MessageInputPart{
+			{Type: schema.ChatMessagePartTypeText, Text: resourceText},
+			{Type: schema.ChatMessagePartTypeText, Text: embeddedTextEnvelope},
+			{Type: schema.ChatMessagePartTypeText, Text: embeddedBlobEnvelope},
+			{
+				Type: schema.ChatMessagePartTypeImageURL,
+				Image: &schema.MessageInputImage{
+					MessagePartCommon: schema.MessagePartCommon{
+						Base64Data: &encoded,
+						MIMEType:   "image/png",
+					},
+					Detail: schema.ImageURLDetail("auto"),
+				},
+			},
+		},
+	}
+	record := promptrecord.Record{
+		Version: promptrecord.Version2,
+		TurnID:  "turn-historical",
+		Parts: []promptrecord.Part{
+			{
+				Kind:         promptrecord.PartResourceLink,
+				ResourceLink: &resource,
+			},
+			{
+				Kind:         promptrecord.PartEmbeddedText,
+				EmbeddedText: &embeddedText,
+			},
+			{
+				Kind:         promptrecord.PartEmbeddedBlob,
+				EmbeddedBlob: &embeddedBlob,
+			},
+		},
+	}
+	current := p303PromptMessage(
+		t,
+		"inspect",
+		"now",
+		PromptImageFixture{MIME: "image/png", Detail: "low"},
+	)
+	currentBinding, err := BindCurrentTurn("turn-current", current)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	candidate, err := BuildMediaCandidate(
+		context.Background(),
+		[]*schema.Message{historical, current},
+		currentBinding,
+		[]BoundPromptRecord{{Message: historical, Record: record}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ClearProviderMessages(candidate.ProviderMessages)
+	if candidate.OmittedImageCount != 1 ||
+		candidate.OmittedTurnCount != 1 {
+		t.Fatalf("candidate counts = %#v", candidate)
+	}
+	parts := candidate.CanonicalMessages[0].UserInputMultiContent
+	if len(parts) != 4 ||
+		parts[0].Text != resourceText ||
+		parts[1].Text != embeddedTextEnvelope ||
+		parts[2].Text != embeddedBlobEnvelope ||
+		parts[3].Text !=
+			"[historical image omitted during media-size recovery: mime=image/png detail=auto]" {
+		t.Fatalf("historical projection = %#v", parts)
+	}
+	if historical.UserInputMultiContent[3].Type !=
+		schema.ChatMessagePartTypeImageURL ||
+		*historical.UserInputMultiContent[3].Image.Base64Data != encoded {
+		t.Fatal("recovery mutated the canonical embedded blob")
+	}
+}
+
 func TestP303MediaRecoveryFailsClosedForUnprovedAndReorderedHistory(
 	t *testing.T,
 ) {

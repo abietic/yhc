@@ -97,11 +97,12 @@ type ExportedMessage struct {
 	ToolCalls []ExportedToolCall `json:"tool_calls,omitempty"`
 }
 
-// ExportedPromptPart is a closed sanitized text/image union.
+// ExportedPromptPart is the closed sanitized projection of every prompt kind.
 type ExportedPromptPart struct {
-	Kind  string                   `json:"kind"`
-	Text  string                   `json:"text,omitempty"`
-	Image *ExportedImageDescriptor `json:"image,omitempty"`
+	Kind     string                   `json:"kind"`
+	Text     string                   `json:"text,omitempty"`
+	MIMEType string                   `json:"mime_type,omitempty"`
+	Image    *ExportedImageDescriptor `json:"image,omitempty"`
 }
 
 // ExportedImageDescriptor contains public presentation metadata only.
@@ -460,11 +461,21 @@ func writeMarkdownPrompt(
 			continue
 		}
 		if part.Image == nil {
+			fmt.Fprintf(sb, "[%s", part.Kind)
+			if part.MIMEType != "" {
+				fmt.Fprintf(sb, ": %s", part.MIMEType)
+			}
+			sb.WriteString("]")
 			continue
+		}
+		label := part.Kind
+		if label == promptrecord.PartImage {
+			label = "image"
 		}
 		fmt.Fprintf(
 			sb,
-			"[image: %s, %dx%d, %d bytes, detail=%s]",
+			"[%s: %s, %dx%d, %d bytes, detail=%s]",
+			label,
 			part.Image.MIMEType,
 			part.Image.Width,
 			part.Image.Height,
@@ -500,6 +511,7 @@ func formatJSON(
 		}
 		if descriptor, ok := promptDescriptors[msg]; ok {
 			em.Parts = exportedPromptParts(descriptor)
+			em.Content = exportedPromptText(descriptor)
 		}
 
 		if includeToolCalls {
@@ -529,8 +541,9 @@ func exportedPromptParts(
 	parts := make([]ExportedPromptPart, 0, len(descriptor.Parts))
 	for _, part := range descriptor.Parts {
 		exported := ExportedPromptPart{
-			Kind: part.Kind,
-			Text: part.Text,
+			Kind:     part.Kind,
+			Text:     part.Text,
+			MIMEType: part.MIMEType,
 		}
 		if part.Image != nil {
 			exported.Image = &ExportedImageDescriptor{
@@ -544,4 +557,14 @@ func exportedPromptParts(
 		parts = append(parts, exported)
 	}
 	return parts
+}
+
+func exportedPromptText(descriptor promptrecord.Descriptor) string {
+	var text strings.Builder
+	for _, part := range descriptor.Parts {
+		if part.Kind == promptrecord.PartText {
+			text.WriteString(part.Text)
+		}
+	}
+	return text.String()
 }

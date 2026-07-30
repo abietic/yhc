@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/abietic/yhc/engine/internal/mediastore"
+	"github.com/abietic/yhc/engine/internal/promptrecord"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -638,16 +640,20 @@ func validateForkPromptMapping(
 				return errors.New("fork target prompt mapping does not match")
 			}
 			switch expectedPart.Kind {
-			case "text":
+			case promptrecord.PartText:
 				if expectedPart.Text == nil ||
 					actualPart.Text == nil ||
 					expectedPart.Text.Text != actualPart.Text.Text {
 					return errors.New("fork target prompt mapping does not match")
 				}
-			case "image":
+			case promptrecord.PartImage:
 				if expectedPart.Image == nil ||
 					actualPart.Image == nil ||
 					expectedPart.Image.Detail != actualPart.Image.Detail ||
+					!reflect.DeepEqual(
+						expectedPart.Image.Annotations,
+						actualPart.Image.Annotations,
+					) ||
 					!forkRefMetadataEqual(
 						expectedPart.Image.Ref,
 						actualPart.Image.Ref,
@@ -656,23 +662,76 @@ func validateForkPromptMapping(
 						actualPart.Image.Ref.MediaID {
 					return errors.New("fork target prompt mapping does not match")
 				}
-				sourceID := expectedPart.Image.Ref.MediaID
-				childID := actualPart.Image.Ref.MediaID
-				if mapped, exists := sourceToChild[sourceID]; exists &&
-					mapped != childID {
-					return errors.New("fork target prompt mapping is inconsistent")
+				if err := rememberForkRef(
+					expectedPart.Image.Ref,
+					actualPart.Image.Ref,
+					sourceToChild,
+					childToSource,
+				); err != nil {
+					return err
 				}
-				if mapped, exists := childToSource[childID]; exists &&
-					mapped != sourceID {
-					return errors.New("fork target prompt mapping is inconsistent")
+			case promptrecord.PartResourceLink:
+				if !reflect.DeepEqual(
+					expectedPart.ResourceLink,
+					actualPart.ResourceLink,
+				) {
+					return errors.New("fork target prompt mapping does not match")
 				}
-				sourceToChild[sourceID] = childID
-				childToSource[childID] = sourceID
+			case promptrecord.PartEmbeddedText:
+				if !reflect.DeepEqual(
+					expectedPart.EmbeddedText,
+					actualPart.EmbeddedText,
+				) {
+					return errors.New("fork target prompt mapping does not match")
+				}
+			case promptrecord.PartEmbeddedBlob:
+				if expectedPart.EmbeddedBlob == nil ||
+					actualPart.EmbeddedBlob == nil {
+					return errors.New("fork target prompt mapping does not match")
+				}
+				expectedBlob := *expectedPart.EmbeddedBlob
+				actualBlob := *actualPart.EmbeddedBlob
+				expectedRef := expectedBlob.Ref
+				actualRef := actualBlob.Ref
+				expectedBlob.Ref = mediastore.Ref{}
+				actualBlob.Ref = mediastore.Ref{}
+				if !reflect.DeepEqual(expectedBlob, actualBlob) ||
+					!forkRefMetadataEqual(expectedRef, actualRef) ||
+					expectedRef.MediaID == actualRef.MediaID {
+					return errors.New("fork target prompt mapping does not match")
+				}
+				if err := rememberForkRef(
+					expectedRef,
+					actualRef,
+					sourceToChild,
+					childToSource,
+				); err != nil {
+					return err
+				}
 			default:
 				return errors.New("fork target prompt mapping is unsupported")
 			}
 		}
 	}
+	return nil
+}
+
+func rememberForkRef(
+	source mediastore.Ref,
+	child mediastore.Ref,
+	sourceToChild map[string]string,
+	childToSource map[string]string,
+) error {
+	if mapped, exists := sourceToChild[source.MediaID]; exists &&
+		mapped != child.MediaID {
+		return errors.New("fork target prompt mapping is inconsistent")
+	}
+	if mapped, exists := childToSource[child.MediaID]; exists &&
+		mapped != source.MediaID {
+		return errors.New("fork target prompt mapping is inconsistent")
+	}
+	sourceToChild[source.MediaID] = child.MediaID
+	childToSource[child.MediaID] = source.MediaID
 	return nil
 }
 

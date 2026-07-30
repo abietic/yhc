@@ -420,6 +420,11 @@ func (a *Agent) Initialize(ctx context.Context, p acpsdk.InitializeRequest) (acp
 	title := "Eino Agent"
 	capabilities := acpsdk.AgentCapabilities{
 		LoadSession: true,
+		PromptCapabilities: acpsdk.PromptCapabilities{
+			Image:           true,
+			EmbeddedContext: true,
+			Audio:           false,
+		},
 		SessionCapabilities: acpsdk.SessionCapabilities{
 			Close:  &acpsdk.SessionCloseCapabilities{},
 			List:   &acpsdk.SessionListCapabilities{},
@@ -679,7 +684,7 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 	if !ok {
 		return acpsdk.PromptResponse{}, fmt.Errorf("session not found: %s", p.SessionId)
 	}
-	if promptText == "" {
+	if promptInput.Empty(promptText) {
 		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
 	}
 
@@ -725,7 +730,21 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 		}
 	}
 
-	events, _ := sess.Engine.SubmitMessage(promptCtx, promptText)
+	var events <-chan engine.QueryEvent
+	if promptInput.Rich != nil {
+		var terminal engine.Terminal
+		events, terminal = sess.Engine.SubmitPromptInput(
+			promptCtx,
+			*promptInput.Rich,
+		)
+		if terminal.Err != nil {
+			if mapped := mapACPPromptAdmissionError(terminal.Err); mapped != nil {
+				return acpsdk.PromptResponse{}, mapped
+			}
+		}
+	} else {
+		events, _ = sess.Engine.SubmitMessage(promptCtx, promptText)
+	}
 	terminalReason, _, driveErr := a.driveSessionEvents(
 		ctx,
 		promptCtx,
@@ -734,6 +753,9 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 		cancel,
 	)
 	if driveErr != nil {
+		if mapped := mapACPPromptAdmissionError(driveErr); mapped != nil {
+			return acpsdk.PromptResponse{}, mapped
+		}
 		return acpsdk.PromptResponse{}, driveErr
 	}
 	if err := a.publishCommandSnapshot(ctx, sess, false); err != nil {
@@ -788,8 +810,9 @@ func (a *Agent) driveSessionEvents(
 		return "", nil, fmt.Errorf("ACP session engine is unavailable")
 	}
 	var (
-		eventErr      error
-		lastGoalEvent *engine.GoalLifecycleEvent
+		eventErr           error
+		promptAdmissionErr error
+		lastGoalEvent      *engine.GoalLifecycleEvent
 	)
 	captureGoal := func(evt engine.QueryEvent) {
 		if evt.Type != engine.EventGoalLifecycle || evt.GoalLifecycle == nil {
@@ -804,6 +827,14 @@ func (a *Agent) driveSessionEvents(
 			eventErr,
 			func(evt engine.QueryEvent) error {
 				captureGoal(evt)
+				if evt.Type == engine.EventTerminal &&
+					evt.TerminalInfo != nil &&
+					evt.TerminalInfo.Err != nil {
+					var admissionErr *engine.PromptInputAdmissionError
+					if errors.As(evt.TerminalInfo.Err, &admissionErr) {
+						promptAdmissionErr = evt.TerminalInfo.Err
+					}
+				}
 				if evt.Type == engine.EventPermissionRequest &&
 					evt.PermissionRequest != nil &&
 					evt.PermissionRequest.Source == "project_graph" {
@@ -839,6 +870,9 @@ func (a *Agent) driveSessionEvents(
 		)
 		eventErr = currentErr
 		if terminalReason != engine.TerminalWaitingInput {
+			if eventErr == nil && promptAdmissionErr != nil {
+				eventErr = promptAdmissionErr
+			}
 			return terminalReason, lastGoalEvent, eventErr
 		}
 		item, ok, err := sess.Engine.ClaimNextRuntimeItem()
@@ -2059,58 +2093,153 @@ func mapStopReason(reason engine.TerminalReason) acpsdk.StopReason {
 	}
 }
 
-func promptInputFromACP(blocks []acpsdk.ContentBlock) (engine.PromptInput, error) {
-	result := engine.PromptInput{
+type acpPromptInput struct {
+	Legacy engine.PromptInput
+	Rich   *engine.UntrustedPromptInput
+}
+
+func (input acpPromptInput) Render() (string, error) {
+	return input.Legacy.Render()
+}
+
+func (input acpPromptInput) Empty(rendered string) bool {
+	return input.Rich == nil && rendered == ""
+}
+
+func promptInputFromACP(blocks []acpsdk.ContentBlock) (acpPromptInput, error) {
+	legacy := engine.PromptInput{
 		Blocks: make([]engine.PromptInputBlock, 0, len(blocks)),
 	}
+	richParts := make([]engine.UntrustedPromptPart, 0, len(blocks))
+	hasRich := false
 	for index, block := range blocks {
-		variants := 0
-		if block.Text != nil {
-			variants++
-		}
-		if block.Image != nil {
-			variants++
-		}
-		if block.Audio != nil {
-			variants++
-		}
-		if block.ResourceLink != nil {
-			variants++
-		}
-		if block.Resource != nil {
-			variants++
-		}
-		if variants != 1 {
-			return engine.PromptInput{}, invalidACPInput(
+		if acpContentBlockVariants(block) != 1 {
+			return acpPromptInput{}, invalidACPInput(
 				"prompt",
 				"invalid_block_union",
 				index,
 			)
 		}
+	}
 
+	for index, block := range blocks {
 		switch {
 		case block.Text != nil:
 			text := block.Text.Text
-			result.Blocks = append(result.Blocks, engine.PromptInputBlock{
+			legacy.Blocks = append(legacy.Blocks, engine.PromptInputBlock{
 				Text: &text,
 			})
+			richParts = append(richParts, engine.NewPromptTextPart(text))
 		case block.ResourceLink != nil:
-			result.Blocks = append(result.Blocks, engine.PromptInputBlock{
+			resource := promptResourceLinkFromACP(*block.ResourceLink)
+			legacy.Blocks = append(legacy.Blocks, engine.PromptInputBlock{
 				ResourceLink: promptResourceLinkFromACP(
 					*block.ResourceLink,
 				),
 			})
-		case block.Image != nil:
-			return engine.PromptInput{}, unsupportedACPInput("prompt.image")
-		case block.Audio != nil:
-			return engine.PromptInput{}, unsupportedACPInput("prompt.audio")
-		case block.Resource != nil:
-			return engine.PromptInput{}, unsupportedACPInput(
-				"prompt.embeddedResource",
+			richParts = append(
+				richParts,
+				engine.NewPromptResourceLinkPart(*resource),
 			)
+			hasRich = true
+		case block.Image != nil:
+			richParts = append(
+				richParts,
+				engine.NewPromptImagePartWithAnnotations(
+					block.Image.Data,
+					block.Image.MimeType,
+					engine.PromptImageDetailAuto,
+					promptAnnotationsFromACP(block.Image.Annotations),
+				),
+			)
+			hasRich = true
+		case block.Audio != nil:
+			return acpPromptInput{}, unsupportedACPPromptInput(
+				"audio",
+				"capability_unsupported",
+				index,
+				"",
+				"",
+			)
+		case block.Resource != nil:
+			resource := block.Resource.Resource
+			switch {
+			case resource.TextResourceContents != nil &&
+				resource.BlobResourceContents == nil:
+				richParts = append(
+					richParts,
+					engine.NewPromptEmbeddedTextPart(
+						engine.PromptEmbeddedTextResource{
+							URI:      resource.TextResourceContents.Uri,
+							MIMEType: resource.TextResourceContents.MimeType,
+							Text:     resource.TextResourceContents.Text,
+							Annotations: promptAnnotationsFromACP(
+								block.Resource.Annotations,
+							),
+						},
+					),
+				)
+			case resource.TextResourceContents == nil &&
+				resource.BlobResourceContents != nil:
+				mimeType := ""
+				if resource.BlobResourceContents.MimeType != nil {
+					mimeType = *resource.BlobResourceContents.MimeType
+				}
+				richParts = append(
+					richParts,
+					engine.NewPromptEmbeddedBlobPart(
+						engine.PromptEmbeddedBlobResource{
+							URI:        resource.BlobResourceContents.Uri,
+							MIMEType:   mimeType,
+							Base64Data: resource.BlobResourceContents.Blob,
+							Detail:     engine.PromptImageDetailAuto,
+							Annotations: promptAnnotationsFromACP(
+								block.Resource.Annotations,
+							),
+						},
+					),
+				)
+			default:
+				return acpPromptInput{}, invalidACPInput(
+					"prompt",
+					"invalid_embedded_resource_union",
+					index,
+				)
+			}
+			hasRich = true
 		}
 	}
-	return result, nil
+	if !hasRich {
+		return acpPromptInput{Legacy: legacy}, nil
+	}
+	rich := engine.NewUntrustedPromptInput(richParts...)
+	if err := engine.ValidateUntrustedPromptInputMetadata(rich); err != nil {
+		if mapped := mapACPPromptAdmissionError(err); mapped != nil {
+			return acpPromptInput{}, mapped
+		}
+		return acpPromptInput{}, invalidACPInput(
+			"prompt",
+			"metadata_invalid",
+			-1,
+		)
+	}
+	return acpPromptInput{Legacy: legacy, Rich: &rich}, nil
+}
+
+func acpContentBlockVariants(block acpsdk.ContentBlock) int {
+	variants := 0
+	for _, present := range []bool{
+		block.Text != nil,
+		block.Image != nil,
+		block.Audio != nil,
+		block.ResourceLink != nil,
+		block.Resource != nil,
+	} {
+		if present {
+			variants++
+		}
+	}
+	return variants
 }
 
 func promptResourceLinkFromACP(
@@ -2142,6 +2271,26 @@ func promptResourceLinkFromACP(
 	return result
 }
 
+func promptAnnotationsFromACP(
+	annotations *acpsdk.Annotations,
+) *engine.PromptResourceAnnotations {
+	if annotations == nil ||
+		len(annotations.Audience) == 0 &&
+			annotations.LastModified == nil &&
+			annotations.Priority == nil {
+		return nil
+	}
+	audience := make([]string, len(annotations.Audience))
+	for index, role := range annotations.Audience {
+		audience[index] = string(role)
+	}
+	return &engine.PromptResourceAnnotations{
+		Audience:     audience,
+		LastModified: annotations.LastModified,
+		Priority:     annotations.Priority,
+	}
+}
+
 func rejectUnsupportedSessionSetup(
 	additionalDirectories []string,
 ) error {
@@ -2156,6 +2305,73 @@ func unsupportedACPInput(input string) *acpsdk.RequestError {
 		Code:    codeUnsupportedInput,
 		Message: "Unsupported input",
 		Data:    map[string]any{"input": input},
+	}
+}
+
+func unsupportedACPPromptInput(
+	kind string,
+	reason string,
+	blockIndex int,
+	providerName string,
+	modelName string,
+) *acpsdk.RequestError {
+	data := map[string]any{
+		"input":  acpPromptInputName(kind),
+		"reason": reason,
+	}
+	if blockIndex >= 0 {
+		data["block"] = blockIndex
+	}
+	if providerName != "" {
+		data["provider"] = providerName
+	}
+	if modelName != "" {
+		data["model"] = modelName
+	}
+	return &acpsdk.RequestError{
+		Code:    codeUnsupportedInput,
+		Message: "Unsupported input",
+		Data:    data,
+	}
+}
+
+func mapACPPromptAdmissionError(err error) error {
+	var admissionErr *engine.PromptInputAdmissionError
+	if !errors.As(err, &admissionErr) {
+		return nil
+	}
+	switch admissionErr.ReasonCode {
+	case "capability_unknown", "capability_unsupported", "route_unknown":
+		return unsupportedACPPromptInput(
+			admissionErr.PartKind,
+			admissionErr.ReasonCode,
+			admissionErr.PartIndex,
+			admissionErr.Provider,
+			admissionErr.Model,
+		)
+	case "media_persistence_failed", "engine_closed", "canceled":
+		return nil
+	default:
+		return invalidACPInput(
+			acpPromptInputName(admissionErr.PartKind),
+			admissionErr.ReasonCode,
+			admissionErr.PartIndex,
+		)
+	}
+}
+
+func acpPromptInputName(kind string) string {
+	switch kind {
+	case "image":
+		return "prompt.image"
+	case "embedded_blob", "embedded_text":
+		return "prompt.embeddedResource"
+	case "resource_link":
+		return "prompt.resourceLink"
+	case "audio":
+		return "prompt.audio"
+	default:
+		return "prompt"
 	}
 }
 

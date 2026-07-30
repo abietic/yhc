@@ -21,7 +21,9 @@ const (
 	// MediaRecoveryVersion is the observable bounded media recovery profile.
 	MediaRecoveryVersion = 1
 
-	maxRecoveryPromptParts = 32
+	// One admitted embedded blob is one logical prompt part but expands to an
+	// adjacent metadata/image pair in the provider message.
+	maxRecoveryPromptParts = 64
 )
 
 const (
@@ -471,21 +473,24 @@ func projectHistoricalPrompt(
 ) (*schema.Message, int, bool) {
 	if message == nil ||
 		message.Role != schema.User ||
-		len(record.Parts) == 0 ||
-		len(record.Parts) != len(message.UserInputMultiContent) {
+		len(record.Parts) == 0 {
 		return nil, 0, false
 	}
 	expectedContent := strings.Builder{}
 	projectedParts := make(
 		[]schema.MessageInputPart,
 		0,
-		len(record.Parts),
+		len(message.UserInputMultiContent),
 	)
 	imageCount := 0
-	for index, recordPart := range record.Parts {
-		messagePart := message.UserInputMultiContent[index]
+	messagePartIndex := 0
+	for _, recordPart := range record.Parts {
 		switch recordPart.Kind {
 		case promptrecord.PartText:
+			if messagePartIndex >= len(message.UserInputMultiContent) {
+				return nil, 0, false
+			}
+			messagePart := message.UserInputMultiContent[messagePartIndex]
 			if recordPart.Text == nil ||
 				messagePart.Type != schema.ChatMessagePartTypeText ||
 				messagePart.Text != recordPart.Text.Text {
@@ -493,38 +498,142 @@ func projectHistoricalPrompt(
 			}
 			expectedContent.WriteString(recordPart.Text.Text)
 			projectedParts = append(projectedParts, messagePart)
+			messagePartIndex++
 		case promptrecord.PartImage:
 			if recordPart.Image == nil ||
-				recordPart.Image.Ref.Validate() != nil ||
-				messagePart.Type != schema.ChatMessagePartTypeImageURL ||
-				messagePart.Image == nil ||
-				messagePart.Image.Base64Data == nil ||
-				*messagePart.Image.Base64Data == "" ||
-				messagePart.Image.MIMEType != recordPart.Image.Ref.MIMEType ||
-				string(messagePart.Image.Detail) != recordPart.Image.Detail ||
-				!validRecoveryMIME(recordPart.Image.Ref.MIMEType) ||
-				!validRecoveryDetail(recordPart.Image.Detail) {
+				!appendHistoricalImageProjection(
+					&projectedParts,
+					message.UserInputMultiContent,
+					&messagePartIndex,
+					recordPart.Image.Ref,
+					recordPart.Image.Detail,
+				) {
 				return nil, 0, false
 			}
-			projectedParts = append(projectedParts, schema.MessageInputPart{
-				Type: schema.ChatMessagePartTypeText,
-				Text: fmt.Sprintf(
-					historicalImageMarkerFormat,
-					recordPart.Image.Ref.MIMEType,
-					recordPart.Image.Detail,
-				),
-			})
+			imageCount++
+		case promptrecord.PartResourceLink:
+			if recordPart.ResourceLink == nil {
+				return nil, 0, false
+			}
+			rendered, err := promptrecord.RenderResourceLink(
+				*recordPart.ResourceLink,
+			)
+			if err != nil ||
+				!appendHistoricalTextProjection(
+					&projectedParts,
+					message.UserInputMultiContent,
+					&messagePartIndex,
+					rendered,
+				) {
+				return nil, 0, false
+			}
+			expectedContent.WriteString(rendered)
+		case promptrecord.PartEmbeddedText:
+			if recordPart.EmbeddedText == nil {
+				return nil, 0, false
+			}
+			rendered, err := promptrecord.RenderEmbeddedText(
+				*recordPart.EmbeddedText,
+			)
+			if err != nil ||
+				!appendHistoricalTextProjection(
+					&projectedParts,
+					message.UserInputMultiContent,
+					&messagePartIndex,
+					rendered,
+				) {
+				return nil, 0, false
+			}
+			expectedContent.WriteString(rendered)
+		case promptrecord.PartEmbeddedBlob:
+			if recordPart.EmbeddedBlob == nil {
+				return nil, 0, false
+			}
+			rendered, err := promptrecord.RenderEmbeddedBlob(
+				*recordPart.EmbeddedBlob,
+			)
+			if err != nil ||
+				!appendHistoricalTextProjection(
+					&projectedParts,
+					message.UserInputMultiContent,
+					&messagePartIndex,
+					rendered,
+				) ||
+				!appendHistoricalImageProjection(
+					&projectedParts,
+					message.UserInputMultiContent,
+					&messagePartIndex,
+					recordPart.EmbeddedBlob.Ref,
+					recordPart.EmbeddedBlob.Detail,
+				) {
+				return nil, 0, false
+			}
+			expectedContent.WriteString(rendered)
 			imageCount++
 		default:
 			return nil, 0, false
 		}
 	}
-	if message.Content != expectedContent.String() {
+	if messagePartIndex != len(message.UserInputMultiContent) ||
+		message.Content != expectedContent.String() {
 		return nil, 0, false
 	}
 	projected := *message
 	projected.UserInputMultiContent = projectedParts
 	return &projected, imageCount, true
+}
+
+func appendHistoricalTextProjection(
+	projectedParts *[]schema.MessageInputPart,
+	messageParts []schema.MessageInputPart,
+	messagePartIndex *int,
+	expected string,
+) bool {
+	if *messagePartIndex >= len(messageParts) {
+		return false
+	}
+	messagePart := messageParts[*messagePartIndex]
+	if messagePart.Type != schema.ChatMessagePartTypeText ||
+		messagePart.Text != expected {
+		return false
+	}
+	*projectedParts = append(*projectedParts, messagePart)
+	*messagePartIndex++
+	return true
+}
+
+func appendHistoricalImageProjection(
+	projectedParts *[]schema.MessageInputPart,
+	messageParts []schema.MessageInputPart,
+	messagePartIndex *int,
+	ref mediastore.Ref,
+	detail string,
+) bool {
+	if *messagePartIndex >= len(messageParts) {
+		return false
+	}
+	messagePart := messageParts[*messagePartIndex]
+	if ref.Validate() != nil ||
+		messagePart.Type != schema.ChatMessagePartTypeImageURL ||
+		messagePart.Image == nil ||
+		messagePart.Image.Base64Data == nil ||
+		*messagePart.Image.Base64Data == "" ||
+		messagePart.Image.MIMEType != ref.MIMEType ||
+		string(messagePart.Image.Detail) != detail ||
+		!validRecoveryMIME(ref.MIMEType) ||
+		!validRecoveryDetail(detail) {
+		return false
+	}
+	*projectedParts = append(*projectedParts, schema.MessageInputPart{
+		Type: schema.ChatMessagePartTypeText,
+		Text: fmt.Sprintf(
+			historicalImageMarkerFormat,
+			ref.MIMEType,
+			detail,
+		),
+	})
+	*messagePartIndex++
+	return true
 }
 
 func currentMessageSignature(

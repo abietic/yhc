@@ -51,7 +51,7 @@ func (e *QueryEngine) bindMediaRecoveryContext(
 			next.model == input.binding.model {
 			return newPromptAdmissionError(
 				input.binding.firstImagePart,
-				string(promptPartImage),
+				string(input.binding.firstImageKind),
 				"route_not_distinct",
 				"",
 				"",
@@ -64,7 +64,7 @@ func (e *QueryEngine) bindMediaRecoveryContext(
 		if candidate == nil {
 			return newPromptAdmissionError(
 				input.binding.firstImagePart,
-				string(promptPartImage),
+				string(input.binding.firstImageKind),
 				"route_unknown",
 				"",
 				"",

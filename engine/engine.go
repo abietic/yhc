@@ -644,7 +644,7 @@ func (e *QueryEngine) SubmitMessage(
 	return e.submitMessage(ctx, prompt, nil, nil)
 }
 
-// SubmitPromptInput admits a literal, ordered version-1 prompt. Unlike string
+// SubmitPromptInput admits a literal, ordered typed prompt. Unlike string
 // entrypoints, it never interprets slash commands or @model overrides.
 func (e *QueryEngine) SubmitPromptInput(
 	ctx context.Context,
@@ -1408,7 +1408,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		e.mu.Unlock()
 		var transcriptPersistenceErr error
 		durableRichPrompt := admittedPrompt != nil &&
-			admittedPrompt.hasImages() &&
+			admittedPrompt.requiresDurablePrompt() &&
 			!isGraphResume &&
 			!initialTurnTranscriptStored
 		if durableRichPrompt {

@@ -46,8 +46,8 @@ func TestP234bInitializeCapabilityTruth(t *testing.T) {
 	}
 	promptCapabilities := response.AgentCapabilities.PromptCapabilities
 	if promptCapabilities.Audio ||
-		promptCapabilities.Image ||
-		promptCapabilities.EmbeddedContext {
+		!promptCapabilities.Image ||
+		!promptCapabilities.EmbeddedContext {
 		t.Fatalf("prompt capabilities = %#v", promptCapabilities)
 	}
 	mcpCapabilities := response.AgentCapabilities.McpCapabilities
@@ -97,9 +97,9 @@ func TestP23H1P300PromptPreservesResourceLinkOnlyAndMixedOrderWithoutFetch(t *te
 					acpsdk.TextBlock("after"),
 				}
 			},
-			want: "before\n" +
+			want: "before" +
 				`<resource_link>{"type":"resource_link","uri":"file:///workspace/schema.json","name":"schema.json","title":"Schema","description":"Current API","mimeType":"application/json","size":42}</resource_link>` +
-				"\nafter",
+				"after",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -181,75 +181,50 @@ func TestP23H1ReservedResourceMetadataIsNotModelVisible(t *testing.T) {
 	}
 }
 
-func TestP23H1P300PromptRejectsUnsupportedRichContentBeforeMutation(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		block acpsdk.ContentBlock
-		input string
-	}{
-		{"image", acpsdk.ImageBlock("private-data", "image/png"), "prompt.image"},
-		{"audio", acpsdk.AudioBlock("private-data", "audio/wav"), "prompt.audio"},
-		{
-			"embedded resource",
-			acpsdk.ResourceBlock(acpsdk.EmbeddedResourceResource{
-				TextResourceContents: &acpsdk.TextResourceContents{
-					Uri: "file:///private", Text: "private-data",
-				},
-			}),
-			"prompt.embeddedResource",
+func TestP305aPromptRejectsAudioBeforeMutation(t *testing.T) {
+	model := &mockChatModel{responses: []*schema.Message{{
+		Role: schema.Assistant, Content: "must not run",
+	}}}
+	conn, _, agent := setupTestACPWithAgent(t, model)
+	sessionResponse, err := conn.NewSession(
+		t.Context(),
+		acpsdk.NewSessionRequest{
+			Cwd:        t.TempDir(),
+			McpServers: []acpsdk.McpServer{},
 		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			model := &mockChatModel{responses: []*schema.Message{{
-				Role: schema.Assistant, Content: "must not run",
-			}}}
-			conn, _, agent := setupTestACPWithAgent(t, model)
-			sessionResponse, err := conn.NewSession(
-				t.Context(),
-				acpsdk.NewSessionRequest{
-					Cwd:        t.TempDir(),
-					McpServers: []acpsdk.McpServer{},
-				},
-			)
-			if err != nil {
-				t.Fatal(err)
-			}
-			agent.mu.Lock()
-			active := agent.sessions[sessionResponse.SessionId]
-			sessionCount := len(agent.sessions)
-			agent.mu.Unlock()
-			if active == nil {
-				t.Fatal("active session missing")
-			}
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mu.Lock()
+	active := agent.sessions[sessionResponse.SessionId]
+	agent.mu.Unlock()
 
-			_, err = conn.Prompt(t.Context(), acpsdk.PromptRequest{
-				SessionId: sessionResponse.SessionId,
-				Prompt: []acpsdk.ContentBlock{
-					acpsdk.TextBlock("must not be committed"),
-					tc.block,
-				},
-			})
-			requireP23H1UnsupportedError(t, err, tc.input)
-			if model.CallCount() != 0 {
-				t.Fatalf("unsupported prompt reached model %d times", model.CallCount())
-			}
-			if messages := active.Engine.GetMessages(); len(messages) != 0 {
-				t.Fatalf("unsupported prompt mutated engine history: %#v", messages)
-			}
-			loaded, loadErr := active.Engine.GetTranscript().LoadFull()
-			if loadErr != nil {
-				t.Fatal(loadErr)
-			}
-			if len(loaded.Messages) != 0 {
-				t.Fatalf("unsupported prompt reached transcript: %#v", loaded.Messages)
-			}
-			agent.mu.Lock()
-			afterSessionCount := len(agent.sessions)
-			agent.mu.Unlock()
-			if afterSessionCount != sessionCount {
-				t.Fatalf("session count changed from %d to %d", sessionCount, afterSessionCount)
-			}
-		})
+	_, err = conn.Prompt(t.Context(), acpsdk.PromptRequest{
+		SessionId: sessionResponse.SessionId,
+		Prompt: []acpsdk.ContentBlock{
+			acpsdk.TextBlock("must not be committed"),
+			acpsdk.AudioBlock("private-data", "audio/wav"),
+		},
+	})
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) ||
+		requestErr.Code != codeUnsupportedInput {
+		t.Fatalf("request error = %#v", requestErr)
+	}
+	data, ok := requestErr.Data.(map[string]any)
+	if !ok ||
+		data["input"] != "prompt.audio" ||
+		data["reason"] != "capability_unsupported" ||
+		data["block"] != float64(1) {
+		t.Fatalf("error data = %#v", requestErr.Data)
+	}
+	if model.CallCount() != 0 || len(active.Engine.GetMessages()) != 0 {
+		t.Fatalf(
+			"unsupported prompt mutated state: calls=%d messages=%#v",
+			model.CallCount(),
+			active.Engine.GetMessages(),
+		)
 	}
 }
 
@@ -274,7 +249,7 @@ func TestP23H1MalformedPromptPrecedesUnknownSessionWithoutContentLeak(t *testing
 	}
 	data, ok := requestErr.Data.(map[string]any)
 	if !ok ||
-		data["input"] != "prompt" ||
+		data["input"] != "prompt.resourceLink" ||
 		data["reason"] != "resource_uri_required" ||
 		data["block"] != float64(0) ||
 		len(data) != 3 {

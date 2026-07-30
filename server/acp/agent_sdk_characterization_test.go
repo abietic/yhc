@@ -95,7 +95,7 @@ func TestP231PinnedSDKErrorMapping(t *testing.T) {
 			-32602,
 			"Invalid params",
 			map[string]any{
-				"input":  "prompt",
+				"input":  "prompt.resourceLink",
 				"reason": "resource_uri_required",
 				"block":  float64(0),
 			},
@@ -106,7 +106,7 @@ func TestP231PinnedSDKErrorMapping(t *testing.T) {
 		_, err := conn.Prompt(t.Context(), acpsdk.PromptRequest{
 			SessionId: "missing",
 			Prompt: []acpsdk.ContentBlock{
-				acpsdk.ImageBlock("private", "image/png"),
+				acpsdk.AudioBlock("private", "audio/wav"),
 			},
 		})
 		requireP231RequestError(
@@ -114,7 +114,11 @@ func TestP231PinnedSDKErrorMapping(t *testing.T) {
 			err,
 			codeUnsupportedInput,
 			"Unsupported input",
-			map[string]any{"input": "prompt.image"},
+			map[string]any{
+				"input":  "prompt.audio",
+				"reason": "capability_unsupported",
+				"block":  float64(0),
+			},
 		)
 	})
 

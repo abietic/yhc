@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/internal/promptrecord"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/provider"
@@ -37,7 +38,8 @@ func NewUntrustedPromptInput(parts ...UntrustedPromptPart) UntrustedPromptInput 
 	}
 }
 
-// UntrustedPromptPart is a closed union of text and image parts.
+// UntrustedPromptPart is a closed union of literal text, image, ResourceLink,
+// and embedded-resource parts.
 type UntrustedPromptPart interface {
 	promptInputPart()
 }
@@ -49,12 +51,31 @@ type untrustedPromptTextPart struct {
 func (untrustedPromptTextPart) promptInputPart() {}
 
 type untrustedPromptImagePart struct {
-	base64Data string
-	mimeType   string
-	detail     PromptImageDetail
+	base64Data  string
+	mimeType    string
+	detail      PromptImageDetail
+	annotations *PromptResourceAnnotations
 }
 
 func (untrustedPromptImagePart) promptInputPart() {}
+
+type untrustedPromptResourceLinkPart struct {
+	resource PromptResourceLink
+}
+
+func (untrustedPromptResourceLinkPart) promptInputPart() {}
+
+type untrustedPromptEmbeddedTextPart struct {
+	resource PromptEmbeddedTextResource
+}
+
+func (untrustedPromptEmbeddedTextPart) promptInputPart() {}
+
+type untrustedPromptEmbeddedBlobPart struct {
+	resource PromptEmbeddedBlobResource
+}
+
+func (untrustedPromptEmbeddedBlobPart) promptInputPart() {}
 
 // NewPromptTextPart creates one immutable text part.
 func NewPromptTextPart(text string) UntrustedPromptPart {
@@ -77,11 +98,212 @@ func NewPromptImagePart(
 	mimeType string,
 	detail PromptImageDetail,
 ) UntrustedPromptPart {
+	return NewPromptImagePartWithAnnotations(
+		base64Data,
+		mimeType,
+		detail,
+		nil,
+	)
+}
+
+// NewPromptImagePartWithAnnotations creates one immutable inline image part
+// with bounded standard protocol annotations.
+func NewPromptImagePartWithAnnotations(
+	base64Data string,
+	mimeType string,
+	detail PromptImageDetail,
+	annotations *PromptResourceAnnotations,
+) UntrustedPromptPart {
 	return untrustedPromptImagePart{
-		base64Data: base64Data,
-		mimeType:   mimeType,
-		detail:     detail,
+		base64Data:  base64Data,
+		mimeType:    mimeType,
+		detail:      detail,
+		annotations: clonePromptAnnotations(annotations),
 	}
+}
+
+// PromptEmbeddedTextResource is one client-supplied embedded text resource.
+// URI is metadata only and never grants filesystem or network authority.
+type PromptEmbeddedTextResource struct {
+	URI         string
+	MIMEType    *string
+	Text        string
+	Annotations *PromptResourceAnnotations
+}
+
+// PromptEmbeddedBlobResource is one client-supplied embedded safe-raster
+// resource. Base64Data contains raw base64 without a data-URL prefix.
+type PromptEmbeddedBlobResource struct {
+	URI         string
+	MIMEType    string
+	Base64Data  string
+	Detail      PromptImageDetail
+	Annotations *PromptResourceAnnotations
+}
+
+// NewPromptResourceLinkPart creates one immutable no-fetch ResourceLink part.
+func NewPromptResourceLinkPart(resource PromptResourceLink) UntrustedPromptPart {
+	return untrustedPromptResourceLinkPart{
+		resource: clonePromptResourceLink(resource),
+	}
+}
+
+// NewPromptEmbeddedTextPart creates one immutable embedded text part.
+func NewPromptEmbeddedTextPart(
+	resource PromptEmbeddedTextResource,
+) UntrustedPromptPart {
+	return untrustedPromptEmbeddedTextPart{
+		resource: clonePromptEmbeddedText(resource),
+	}
+}
+
+// NewPromptEmbeddedBlobPart creates one immutable embedded safe-raster part.
+func NewPromptEmbeddedBlobPart(
+	resource PromptEmbeddedBlobResource,
+) UntrustedPromptPart {
+	return untrustedPromptEmbeddedBlobPart{
+		resource: clonePromptEmbeddedBlob(resource),
+	}
+}
+
+// ValidateUntrustedPromptInputMetadata validates the closed ordered union and
+// bounded client-supplied metadata without selecting a provider route,
+// decoding media, or mutating a Session. Protocol adapters use it before
+// Session lookup to preserve malformed-input precedence.
+func ValidateUntrustedPromptInputMetadata(
+	input UntrustedPromptInput,
+) error {
+	if input.Version != UntrustedPromptInputVersion1 {
+		return newPromptAdmissionError(
+			-1,
+			"input",
+			"unsupported_version",
+			"",
+			"",
+		)
+	}
+	if len(input.Parts) > maxPromptInputParts {
+		return newPromptAdmissionError(
+			maxPromptInputParts,
+			"input",
+			"too_many_parts",
+			"",
+			"",
+		)
+	}
+	for index, part := range input.Parts {
+		switch typed := part.(type) {
+		case untrustedPromptTextPart:
+		case untrustedPromptImagePart:
+			if typed.base64Data == "" {
+				return newPromptAdmissionError(
+					index,
+					string(promptPartImage),
+					"invalid_base64_data",
+					"",
+					"",
+				)
+			}
+			if strings.TrimSpace(typed.mimeType) == "" {
+				return newPromptAdmissionError(
+					index,
+					string(promptPartImage),
+					"unsupported_mime_type",
+					"",
+					"",
+				)
+			}
+			detail := typed.detail
+			if detail == "" {
+				detail = PromptImageDetailAuto
+			}
+			if !validPromptImageDetail(detail) {
+				return newPromptAdmissionError(
+					index,
+					string(promptPartImage),
+					"invalid_detail",
+					"",
+					"",
+				)
+			}
+			if _, err := promptRecordAnnotations(typed.annotations); err != nil {
+				return newPromptAdmissionError(
+					index,
+					string(promptPartImage),
+					promptRecordReason(err, "annotation_invalid"),
+					"",
+					"",
+				)
+			}
+		case untrustedPromptResourceLinkPart:
+			if _, err := promptrecord.RenderResourceLink(
+				promptRecordResourceLink(typed.resource),
+			); err != nil {
+				return newPromptAdmissionError(
+					index,
+					string(promptPartResourceLink),
+					promptRecordReason(err, "resource_metadata_invalid"),
+					"",
+					"",
+				)
+			}
+		case untrustedPromptEmbeddedTextPart:
+			if _, err := promptrecord.RenderEmbeddedText(
+				promptRecordEmbeddedText(typed.resource),
+			); err != nil {
+				return newPromptAdmissionError(
+					index,
+					string(promptPartEmbeddedText),
+					promptRecordReason(err, "embedded_metadata_invalid"),
+					"",
+					"",
+				)
+			}
+		case untrustedPromptEmbeddedBlobPart:
+			if typed.resource.Base64Data == "" {
+				return newPromptAdmissionError(
+					index,
+					string(promptPartEmbeddedBlob),
+					"invalid_base64_data",
+					"",
+					"",
+				)
+			}
+			detail := typed.resource.Detail
+			if detail == "" {
+				detail = PromptImageDetailAuto
+			}
+			if !validPromptImageDetail(detail) {
+				return newPromptAdmissionError(
+					index,
+					string(promptPartEmbeddedBlob),
+					"invalid_detail",
+					"",
+					"",
+				)
+			}
+			if _, err := promptrecord.RenderEmbeddedBlob(
+				promptRecordEmbeddedBlob(typed.resource, detail),
+			); err != nil {
+				return newPromptAdmissionError(
+					index,
+					string(promptPartEmbeddedBlob),
+					promptRecordReason(err, "embedded_metadata_invalid"),
+					"",
+					"",
+				)
+			}
+		default:
+			return newPromptAdmissionError(
+				index,
+				"unknown",
+				"invalid_part_union",
+				"",
+				"",
+			)
+		}
+	}
+	return nil
 }
 
 // AdmittedPromptInput is an engine-owned immutable prompt snapshot. Its fields
@@ -93,19 +315,26 @@ type AdmittedPromptInput struct {
 }
 
 type admittedPromptPart struct {
-	kind      promptPartKind
-	text      string
-	mediaRef  MediaRef
-	mimeType  string
-	detail    PromptImageDetail
-	byteCount int
+	kind         promptPartKind
+	text         string
+	mediaRef     MediaRef
+	mimeType     string
+	detail       PromptImageDetail
+	byteCount    int
+	annotations  *promptrecord.Annotations
+	resourceLink *promptrecord.ResourceLinkPart
+	embeddedText *promptrecord.EmbeddedTextPart
+	embeddedBlob *promptrecord.EmbeddedBlobPart
 }
 
 type promptPartKind string
 
 const (
-	promptPartText  promptPartKind = "text"
-	promptPartImage promptPartKind = "image"
+	promptPartText         promptPartKind = "text"
+	promptPartImage        promptPartKind = "image"
+	promptPartResourceLink promptPartKind = "resource_link"
+	promptPartEmbeddedText promptPartKind = "embedded_text"
+	promptPartEmbeddedBlob promptPartKind = "embedded_blob"
 )
 
 // MediaRef is a turn-local, generation-bound opaque media capability.
@@ -392,6 +621,7 @@ type promptRouteBinding struct {
 	model                 string
 	capabilitySource      string
 	firstImagePart        int
+	firstImageKind        promptPartKind
 	admittedPartSignature string
 }
 
@@ -432,6 +662,7 @@ func (e *QueryEngine) admitPromptInput(
 	images := make([]UserImage, 0)
 	imagePartIndexes := make([]int, 0)
 	imageDetails := make([]PromptImageDetail, 0)
+	imagePartKinds := make([]promptPartKind, 0)
 	for index, part := range parts {
 		switch typed := part.(type) {
 		case untrustedPromptTextPart:
@@ -453,10 +684,21 @@ func (e *QueryEngine) admitPromptInput(
 					"",
 				)
 			}
+			annotations, err := promptRecordAnnotations(typed.annotations)
+			if err != nil {
+				return nil, newPromptAdmissionError(
+					index,
+					string(promptPartImage),
+					promptRecordReason(err, "annotation_invalid"),
+					"",
+					"",
+				)
+			}
 			admitted.parts = append(admitted.parts, admittedPromptPart{
-				kind:     promptPartImage,
-				mimeType: typed.mimeType,
-				detail:   detail,
+				kind:        promptPartImage,
+				mimeType:    typed.mimeType,
+				detail:      detail,
+				annotations: annotations,
 			})
 			images = append(images, UserImage{
 				MIMEType:   typed.mimeType,
@@ -464,6 +706,81 @@ func (e *QueryEngine) admitPromptInput(
 			})
 			imagePartIndexes = append(imagePartIndexes, index)
 			imageDetails = append(imageDetails, detail)
+			imagePartKinds = append(imagePartKinds, promptPartImage)
+		case untrustedPromptResourceLinkPart:
+			resource := promptRecordResourceLink(typed.resource)
+			rendered, err := promptrecord.RenderResourceLink(resource)
+			if err != nil {
+				return nil, newPromptAdmissionError(
+					index,
+					string(promptPartResourceLink),
+					promptRecordReason(err, "resource_metadata_invalid"),
+					"",
+					"",
+				)
+			}
+			admitted.parts = append(admitted.parts, admittedPromptPart{
+				kind:         promptPartResourceLink,
+				text:         rendered,
+				resourceLink: &resource,
+			})
+		case untrustedPromptEmbeddedTextPart:
+			resource := promptRecordEmbeddedText(typed.resource)
+			rendered, err := promptrecord.RenderEmbeddedText(resource)
+			if err != nil {
+				return nil, newPromptAdmissionError(
+					index,
+					string(promptPartEmbeddedText),
+					promptRecordReason(err, "embedded_metadata_invalid"),
+					"",
+					"",
+				)
+			}
+			admitted.parts = append(admitted.parts, admittedPromptPart{
+				kind:         promptPartEmbeddedText,
+				text:         rendered,
+				embeddedText: &resource,
+			})
+		case untrustedPromptEmbeddedBlobPart:
+			detail := typed.resource.Detail
+			if detail == "" {
+				detail = PromptImageDetailAuto
+			}
+			if !validPromptImageDetail(detail) {
+				return nil, newPromptAdmissionError(
+					index,
+					string(promptPartEmbeddedBlob),
+					"invalid_detail",
+					"",
+					"",
+				)
+			}
+			resource := promptRecordEmbeddedBlob(typed.resource, detail)
+			rendered, err := promptrecord.RenderEmbeddedBlob(resource)
+			if err != nil {
+				return nil, newPromptAdmissionError(
+					index,
+					string(promptPartEmbeddedBlob),
+					promptRecordReason(err, "embedded_metadata_invalid"),
+					"",
+					"",
+				)
+			}
+			admitted.parts = append(admitted.parts, admittedPromptPart{
+				kind:         promptPartEmbeddedBlob,
+				text:         rendered,
+				mimeType:     typed.resource.MIMEType,
+				detail:       detail,
+				annotations:  resource.Annotations,
+				embeddedBlob: &resource,
+			})
+			images = append(images, UserImage{
+				MIMEType:   typed.resource.MIMEType,
+				Base64Data: typed.resource.Base64Data,
+			})
+			imagePartIndexes = append(imagePartIndexes, index)
+			imageDetails = append(imageDetails, detail)
+			imagePartKinds = append(imagePartKinds, promptPartEmbeddedBlob)
 		default:
 			return nil, newPromptAdmissionError(
 				index,
@@ -484,7 +801,7 @@ func (e *QueryEngine) admitPromptInput(
 			imageErr.ImageIndex >= len(imagePartIndexes) {
 			return nil, newPromptAdmissionError(
 				imagePartIndexes[0],
-				string(promptPartImage),
+				string(imagePartKinds[0]),
 				"invalid_image",
 				"",
 				"",
@@ -492,7 +809,7 @@ func (e *QueryEngine) admitPromptInput(
 		}
 		return nil, newPromptAdmissionError(
 			imagePartIndexes[imageErr.ImageIndex],
-			string(promptPartImage),
+			string(imagePartKinds[imageErr.ImageIndex]),
 			imageErr.ReasonCode,
 			"",
 			"",
@@ -528,10 +845,11 @@ func (e *QueryEngine) admitPromptInput(
 	)
 	e.planMu.Unlock()
 	firstImagePart := imagePartIndexes[0]
+	firstImageKind := imagePartKinds[0]
 	if closed {
 		return nil, newPromptAdmissionError(
 			firstImagePart,
-			string(promptPartImage),
+			string(firstImageKind),
 			"engine_closed",
 			"",
 			"",
@@ -540,7 +858,7 @@ func (e *QueryEngine) admitPromptInput(
 	if strings.TrimSpace(selectedModelSpec) == "" || modelResolver == nil {
 		return nil, newPromptAdmissionError(
 			firstImagePart,
-			string(promptPartImage),
+			string(firstImageKind),
 			"route_unknown",
 			"",
 			selectedModelSpec,
@@ -552,7 +870,7 @@ func (e *QueryEngine) admitPromptInput(
 		strings.TrimSpace(resolved.Model) == "" {
 		return nil, newPromptAdmissionError(
 			firstImagePart,
-			string(promptPartImage),
+			string(firstImageKind),
 			"route_unknown",
 			string(resolved.Provider),
 			resolved.Model,
@@ -561,7 +879,7 @@ func (e *QueryEngine) admitPromptInput(
 	if capabilityResolver == nil {
 		return nil, newPromptAdmissionError(
 			firstImagePart,
-			string(promptPartImage),
+			string(firstImageKind),
 			"capability_unknown",
 			string(resolved.Provider),
 			resolved.Model,
@@ -577,7 +895,7 @@ func (e *QueryEngine) admitPromptInput(
 			decision.Status != PromptCapabilityUnsupported {
 		return nil, newPromptAdmissionError(
 			firstImagePart,
-			string(promptPartImage),
+			string(firstImageKind),
 			"capability_unknown",
 			string(resolved.Provider),
 			resolved.Model,
@@ -586,7 +904,7 @@ func (e *QueryEngine) admitPromptInput(
 	if decision.Status != PromptCapabilitySupported {
 		return nil, newPromptAdmissionError(
 			firstImagePart,
-			string(promptPartImage),
+			string(firstImageKind),
 			"capability_unsupported",
 			string(resolved.Provider),
 			resolved.Model,
@@ -596,7 +914,7 @@ func (e *QueryEngine) admitPromptInput(
 	if err := ctx.Err(); err != nil {
 		return nil, newPromptAdmissionError(
 			firstImagePart,
-			string(promptPartImage),
+			string(firstImageKind),
 			"canceled",
 			string(resolved.Provider),
 			resolved.Model,
@@ -606,7 +924,7 @@ func (e *QueryEngine) admitPromptInput(
 	if err != nil {
 		return nil, newPromptAdmissionError(
 			firstImagePart,
-			string(promptPartImage),
+			string(firstImageKind),
 			"media_store_unavailable",
 			string(resolved.Provider),
 			resolved.Model,
@@ -614,7 +932,8 @@ func (e *QueryEngine) admitPromptInput(
 	}
 	imageIndex := 0
 	for partIndex := range admitted.parts {
-		if admitted.parts[partIndex].kind != promptPartImage {
+		if admitted.parts[partIndex].kind != promptPartImage &&
+			admitted.parts[partIndex].kind != promptPartEmbeddedBlob {
 			continue
 		}
 		decoded, reason := decodeUserImageBase64(images[imageIndex].Base64Data)
@@ -622,7 +941,7 @@ func (e *QueryEngine) admitPromptInput(
 			store.destroy()
 			return nil, newPromptAdmissionError(
 				imagePartIndexes[imageIndex],
-				string(promptPartImage),
+				string(imagePartKinds[imageIndex]),
 				reason,
 				string(resolved.Provider),
 				resolved.Model,
@@ -640,7 +959,7 @@ func (e *QueryEngine) admitPromptInput(
 			store.destroy()
 			return nil, newPromptAdmissionError(
 				imagePartIndexes[imageIndex],
-				string(promptPartImage),
+				string(imagePartKinds[imageIndex]),
 				"media_store_unavailable",
 				string(resolved.Provider),
 				resolved.Model,
@@ -650,6 +969,9 @@ func (e *QueryEngine) admitPromptInput(
 		admitted.parts[partIndex].mimeType = mimeType
 		admitted.parts[partIndex].detail = imageDetails[imageIndex]
 		admitted.parts[partIndex].byteCount = byteCount
+		if admitted.parts[partIndex].embeddedBlob != nil {
+			admitted.parts[partIndex].embeddedBlob.MIMEType = mimeType
+		}
 		imageIndex++
 	}
 	binding := &promptRouteBinding{
@@ -663,6 +985,7 @@ func (e *QueryEngine) admitPromptInput(
 		model:                 resolved.Model,
 		capabilitySource:      source,
 		firstImagePart:        firstImagePart,
+		firstImageKind:        firstImageKind,
 		admittedPartSignature: promptPartSignature(admitted.parts),
 	}
 	admitted.store = store
@@ -676,7 +999,7 @@ func (e *QueryEngine) admitPromptInput(
 		store.destroy()
 		return nil, newPromptAdmissionError(
 			firstImagePart,
-			string(promptPartImage),
+			string(firstImageKind),
 			"route_stale",
 			string(resolved.Provider),
 			resolved.Model,
@@ -705,7 +1028,7 @@ func (e *QueryEngine) activateAdmittedPrompt(
 		e.mu.Unlock()
 		return newPromptAdmissionError(
 			binding.firstImagePart,
-			string(promptPartImage),
+			string(binding.firstImageKind),
 			"route_stale",
 			string(binding.provider),
 			binding.model,
@@ -722,7 +1045,7 @@ func (e *QueryEngine) activateAdmittedPrompt(
 		e.mu.Unlock()
 		return newPromptAdmissionError(
 			binding.firstImagePart,
-			string(promptPartImage),
+			string(binding.firstImageKind),
 			"route_stale",
 			string(binding.provider),
 			binding.model,
@@ -763,7 +1086,7 @@ func (e *QueryEngine) bindAdmittedPromptRecoveryRoute(
 	if input == nil || input.binding == nil {
 		return nil, newPromptAdmissionError(
 			-1,
-			string(promptPartImage),
+			"media",
 			"route_unknown",
 			"",
 			"",
@@ -781,7 +1104,7 @@ func (e *QueryEngine) bindAdmittedPromptRecoveryRoute(
 		modelResolver == nil || capabilityResolver == nil {
 		return nil, newPromptAdmissionError(
 			input.binding.firstImagePart,
-			string(promptPartImage),
+			string(input.binding.firstImageKind),
 			"route_unknown",
 			"",
 			"",
@@ -793,7 +1116,7 @@ func (e *QueryEngine) bindAdmittedPromptRecoveryRoute(
 		strings.TrimSpace(resolved.Model) == "" {
 		return nil, newPromptAdmissionError(
 			input.binding.firstImagePart,
-			string(promptPartImage),
+			string(input.binding.firstImageKind),
 			"route_unknown",
 			string(resolved.Provider),
 			resolved.Model,
@@ -807,7 +1130,7 @@ func (e *QueryEngine) bindAdmittedPromptRecoveryRoute(
 	if decision.Status != PromptCapabilitySupported || source == "" {
 		return nil, newPromptAdmissionError(
 			input.binding.firstImagePart,
-			string(promptPartImage),
+			string(input.binding.firstImageKind),
 			"capability_unknown",
 			string(resolved.Provider),
 			resolved.Model,
@@ -823,6 +1146,7 @@ func (e *QueryEngine) bindAdmittedPromptRecoveryRoute(
 		model:                 resolved.Model,
 		capabilitySource:      source,
 		firstImagePart:        input.binding.firstImagePart,
+		firstImageKind:        input.binding.firstImageKind,
 		admittedPartSignature: promptPartSignature(input.parts),
 	}
 	if err := e.checkAdmittedPromptBinding(
@@ -843,7 +1167,7 @@ func (e *QueryEngine) checkAdmittedPromptBinding(
 	if input == nil || binding == nil {
 		return newPromptAdmissionError(
 			-1,
-			string(promptPartImage),
+			"media",
 			"route_unknown",
 			"",
 			"",
@@ -860,7 +1184,7 @@ func (e *QueryEngine) checkAdmittedPromptBinding(
 		strings.TrimSpace(currentModel) != binding.selectedModelSpec {
 		return newPromptAdmissionError(
 			binding.firstImagePart,
-			string(promptPartImage),
+			string(binding.firstImageKind),
 			"route_stale",
 			string(binding.provider),
 			binding.model,
@@ -869,7 +1193,7 @@ func (e *QueryEngine) checkAdmittedPromptBinding(
 	if modelResolver == nil || capabilityResolver == nil {
 		return newPromptAdmissionError(
 			binding.firstImagePart,
-			string(promptPartImage),
+			string(binding.firstImageKind),
 			"capability_unknown",
 			string(binding.provider),
 			binding.model,
@@ -881,7 +1205,7 @@ func (e *QueryEngine) checkAdmittedPromptBinding(
 		resolved.Model != binding.model {
 		return newPromptAdmissionError(
 			binding.firstImagePart,
-			string(promptPartImage),
+			string(binding.firstImageKind),
 			"route_stale",
 			string(binding.provider),
 			binding.model,
@@ -895,7 +1219,7 @@ func (e *QueryEngine) checkAdmittedPromptBinding(
 		boundedRouteIdentity(decision.Source) != binding.capabilitySource {
 		return newPromptAdmissionError(
 			binding.firstImagePart,
-			string(promptPartImage),
+			string(binding.firstImageKind),
 			"capability_stale",
 			string(binding.provider),
 			binding.model,
@@ -904,14 +1228,15 @@ func (e *QueryEngine) checkAdmittedPromptBinding(
 	if binding.admittedPartSignature != promptPartSignature(input.parts) {
 		return newPromptAdmissionError(
 			binding.firstImagePart,
-			string(promptPartImage),
+			string(binding.firstImageKind),
 			"media_binding_stale",
 			string(binding.provider),
 			binding.model,
 		)
 	}
 	for index, part := range input.parts {
-		if part.kind != promptPartImage {
+		if part.kind != promptPartImage &&
+			part.kind != promptPartEmbeddedBlob {
 			continue
 		}
 		if !input.store.matchesPromptMedia(
@@ -922,7 +1247,7 @@ func (e *QueryEngine) checkAdmittedPromptBinding(
 		) {
 			return newPromptAdmissionError(
 				index,
-				string(promptPartImage),
+				string(part.kind),
 				"media_binding_stale",
 				string(binding.provider),
 				binding.model,
@@ -936,7 +1261,7 @@ func (e *QueryEngine) checkAdmittedPromptBinding(
 	if !stillCurrent {
 		return newPromptAdmissionError(
 			binding.firstImagePart,
-			string(promptPartImage),
+			string(binding.firstImageKind),
 			"route_stale",
 			string(binding.provider),
 			binding.model,
@@ -969,12 +1294,40 @@ func (input *AdmittedPromptInput) textForHook() string {
 	return builder.String()
 }
 
+func (input *AdmittedPromptInput) modelText() string {
+	if input == nil {
+		return ""
+	}
+	var builder strings.Builder
+	for _, part := range input.parts {
+		switch part.kind {
+		case promptPartText, promptPartResourceLink,
+			promptPartEmbeddedText, promptPartEmbeddedBlob:
+			builder.WriteString(part.text)
+		}
+	}
+	return builder.String()
+}
+
 func (input *AdmittedPromptInput) hasImages() bool {
 	if input == nil {
 		return false
 	}
 	for _, part := range input.parts {
-		if part.kind == promptPartImage {
+		if part.kind == promptPartImage ||
+			part.kind == promptPartEmbeddedBlob {
+			return true
+		}
+	}
+	return false
+}
+
+func (input *AdmittedPromptInput) requiresDurablePrompt() bool {
+	if input == nil {
+		return false
+	}
+	for _, part := range input.parts {
+		if part.kind != promptPartText {
 			return true
 		}
 	}
@@ -1026,23 +1379,29 @@ func (input *AdmittedPromptInput) message(
 ) (*schema.Message, error) {
 	message := &schema.Message{
 		Role:    schema.User,
-		Content: input.textForHook(),
+		Content: input.modelText(),
 		Extra:   cloneMessageExtra(extra),
 	}
-	parts := make([]schema.MessageInputPart, 0, len(input.parts))
+	parts := make([]schema.MessageInputPart, 0, len(input.parts)+1)
 	for index, part := range input.parts {
 		switch part.kind {
-		case promptPartText:
+		case promptPartText, promptPartResourceLink, promptPartEmbeddedText:
 			parts = append(parts, schema.MessageInputPart{
 				Type: schema.ChatMessagePartTypeText,
 				Text: part.text,
 			})
-		case promptPartImage:
+		case promptPartImage, promptPartEmbeddedBlob:
+			if part.kind == promptPartEmbeddedBlob {
+				parts = append(parts, schema.MessageInputPart{
+					Type: schema.ChatMessagePartTypeText,
+					Text: part.text,
+				})
+			}
 			prepared, err := input.store.preparePromptMedia(part.mediaRef)
 			if err != nil {
 				return nil, newPromptAdmissionError(
 					index,
-					string(promptPartImage),
+					string(part.kind),
 					"media_binding_stale",
 					"",
 					"",
@@ -1090,7 +1449,17 @@ func promptPartSignature(parts []admittedPromptPart) string {
 		switch part.kind {
 		case promptPartText:
 			builder.WriteString("ordered")
-		case promptPartImage:
+		case promptPartResourceLink, promptPartEmbeddedText:
+			builder.WriteString(strconv.Itoa(len(part.text)))
+			builder.WriteByte(':')
+			builder.WriteString(part.text)
+		case promptPartImage, promptPartEmbeddedBlob:
+			if part.kind == promptPartEmbeddedBlob {
+				builder.WriteString(strconv.Itoa(len(part.text)))
+				builder.WriteByte(':')
+				builder.WriteString(part.text)
+				builder.WriteByte(':')
+			}
 			builder.WriteString(part.mediaRef.storeID)
 			builder.WriteByte(':')
 			builder.WriteString(part.mediaRef.mediaID)
@@ -1120,6 +1489,149 @@ func newPromptAdmissionError(
 		Provider:   boundedRouteIdentity(providerName),
 		Model:      boundedRouteIdentity(modelName),
 	}
+}
+
+func promptRecordAnnotations(
+	value *PromptResourceAnnotations,
+) (*promptrecord.Annotations, error) {
+	if value == nil {
+		return nil, nil
+	}
+	annotations := &promptrecord.Annotations{
+		Audience:     append([]string(nil), value.Audience...),
+		LastModified: cloneStringPointer(value.LastModified),
+		Priority:     cloneFloatPointer(value.Priority),
+	}
+	_, err := promptrecord.RenderResourceLink(promptrecord.ResourceLinkPart{
+		URI:         "urn:eino-agent:annotation-validation",
+		Name:        "annotation",
+		Annotations: annotations,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return annotations, nil
+}
+
+func promptRecordResourceLink(
+	value PromptResourceLink,
+) promptrecord.ResourceLinkPart {
+	annotations, _ := promptRecordAnnotations(value.Annotations)
+	return promptrecord.ResourceLinkPart{
+		URI:         value.URI,
+		Name:        value.Name,
+		Title:       cloneStringPointer(value.Title),
+		Description: cloneStringPointer(value.Description),
+		MIMEType:    cloneStringPointer(value.MIMEType),
+		Size:        cloneIntPointer(value.Size),
+		Annotations: annotations,
+	}
+}
+
+func promptRecordEmbeddedText(
+	value PromptEmbeddedTextResource,
+) promptrecord.EmbeddedTextPart {
+	annotations, _ := promptRecordAnnotations(value.Annotations)
+	return promptrecord.EmbeddedTextPart{
+		URI:         value.URI,
+		MIMEType:    cloneStringPointer(value.MIMEType),
+		Text:        value.Text,
+		Annotations: annotations,
+	}
+}
+
+func promptRecordEmbeddedBlob(
+	value PromptEmbeddedBlobResource,
+	detail PromptImageDetail,
+) promptrecord.EmbeddedBlobPart {
+	annotations, _ := promptRecordAnnotations(value.Annotations)
+	return promptrecord.EmbeddedBlobPart{
+		URI:         value.URI,
+		MIMEType:    value.MIMEType,
+		Detail:      string(detail),
+		Annotations: annotations,
+	}
+}
+
+func promptRecordReason(err error, fallback string) string {
+	var recordErr *promptrecord.Error
+	if errors.As(err, &recordErr) &&
+		boundedRouteIdentity(recordErr.Category) != "" {
+		return recordErr.Category
+	}
+	return fallback
+}
+
+func clonePromptAnnotations(
+	value *PromptResourceAnnotations,
+) *PromptResourceAnnotations {
+	if value == nil {
+		return nil
+	}
+	return &PromptResourceAnnotations{
+		Audience:     append([]string(nil), value.Audience...),
+		LastModified: cloneStringPointer(value.LastModified),
+		Priority:     cloneFloatPointer(value.Priority),
+	}
+}
+
+func clonePromptResourceLink(value PromptResourceLink) PromptResourceLink {
+	return PromptResourceLink{
+		URI:         value.URI,
+		Name:        value.Name,
+		Title:       cloneStringPointer(value.Title),
+		Description: cloneStringPointer(value.Description),
+		MIMEType:    cloneStringPointer(value.MIMEType),
+		Size:        cloneIntPointer(value.Size),
+		Annotations: clonePromptAnnotations(value.Annotations),
+	}
+}
+
+func clonePromptEmbeddedText(
+	value PromptEmbeddedTextResource,
+) PromptEmbeddedTextResource {
+	return PromptEmbeddedTextResource{
+		URI:         value.URI,
+		MIMEType:    cloneStringPointer(value.MIMEType),
+		Text:        value.Text,
+		Annotations: clonePromptAnnotations(value.Annotations),
+	}
+}
+
+func clonePromptEmbeddedBlob(
+	value PromptEmbeddedBlobResource,
+) PromptEmbeddedBlobResource {
+	return PromptEmbeddedBlobResource{
+		URI:         value.URI,
+		MIMEType:    value.MIMEType,
+		Base64Data:  value.Base64Data,
+		Detail:      value.Detail,
+		Annotations: clonePromptAnnotations(value.Annotations),
+	}
+}
+
+func cloneStringPointer(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
+}
+
+func cloneIntPointer(value *int) *int {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
+}
+
+func cloneFloatPointer(value *float64) *float64 {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
 }
 
 func boundedRouteIdentity(value string) string {

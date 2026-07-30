@@ -1181,6 +1181,58 @@ func queuedPromptDraft(item RuntimeItem) (QueuedPromptDraft, error) {
 					Detail:   typed.detail,
 				},
 			})
+		case untrustedPromptResourceLinkPart:
+			resource := clonePromptResourceLink(typed.resource)
+			draft.Parts = append(draft.Parts, QueuedPromptDraftPart{
+				Kind:         QueuedPromptPartResourceLink,
+				ResourceLink: &resource,
+			})
+		case untrustedPromptEmbeddedTextPart:
+			resource := clonePromptEmbeddedText(typed.resource)
+			draft.Parts = append(draft.Parts, QueuedPromptDraftPart{
+				Kind:         QueuedPromptPartEmbeddedText,
+				EmbeddedText: &resource,
+			})
+		case untrustedPromptEmbeddedBlobPart:
+			decoded, reason := decodeUserImageBase64(
+				typed.resource.Base64Data,
+			)
+			if reason != "" {
+				clearQueuedPromptDraft(&draft)
+				return QueuedPromptDraft{}, newPromptAdmissionError(
+					len(draft.Parts),
+					string(promptPartEmbeddedBlob),
+					reason,
+					"",
+					"",
+				)
+			}
+			mimeType, reason := normalizedUserImageMIME(
+				typed.resource.MIMEType,
+			)
+			if reason != "" {
+				clear(decoded)
+				clearQueuedPromptDraft(&draft)
+				return QueuedPromptDraft{}, newPromptAdmissionError(
+					len(draft.Parts),
+					string(promptPartEmbeddedBlob),
+					reason,
+					"",
+					"",
+				)
+			}
+			draft.Parts = append(draft.Parts, QueuedPromptDraftPart{
+				Kind: QueuedPromptPartEmbeddedBlob,
+				EmbeddedBlob: &QueuedPromptDraftEmbeddedBlob{
+					URI:      typed.resource.URI,
+					MIMEType: mimeType,
+					Data:     decoded,
+					Detail:   typed.resource.Detail,
+					Annotations: clonePromptAnnotations(
+						typed.resource.Annotations,
+					),
+				},
+			})
 		default:
 			clearQueuedPromptDraft(&draft)
 			return QueuedPromptDraft{}, fmt.Errorf(
@@ -1199,6 +1251,10 @@ func clearQueuedPromptDraft(draft *QueuedPromptDraft) {
 		if draft.Parts[index].Image != nil {
 			clear(draft.Parts[index].Image.Data)
 			draft.Parts[index].Image.Data = nil
+		}
+		if draft.Parts[index].EmbeddedBlob != nil {
+			clear(draft.Parts[index].EmbeddedBlob.Data)
+			draft.Parts[index].EmbeddedBlob.Data = nil
 		}
 	}
 	draft.Parts = nil
