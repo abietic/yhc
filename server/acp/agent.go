@@ -1184,20 +1184,13 @@ func sessionConfigOptions(
 			Value: acpsdk.SessionConfigValueId(value),
 		})
 	}
-	currentName := currentModel
-	if resolved, err := eng.ResolveModelControl(ctx, currentModel); err == nil {
-		currentName = fmt.Sprintf("%s:%s", resolved.Provider, resolved.Model)
-	}
-	appendModel(currentModel, currentName)
-	for _, candidate := range eng.GetModelRegistry().All() {
-		if _, err := eng.ResolveModelControl(ctx, candidate.ModelID); err != nil {
-			continue
-		}
+	inventory := eng.ModelInventory()
+	for _, candidate := range inventory.Entries {
 		name := candidate.DisplayName
 		if strings.TrimSpace(name) == "" {
-			name = candidate.ModelID
+			name = fmt.Sprintf("%s:%s", candidate.Provider, candidate.APIModel)
 		}
-		appendModel(candidate.ModelID, name)
+		appendModel(candidate.Selector, name)
 	}
 	modelCategory := acpsdk.SessionConfigOptionCategoryModel
 	modelOption := acpsdk.NewSessionConfigOptionSelect(

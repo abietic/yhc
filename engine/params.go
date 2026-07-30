@@ -150,6 +150,8 @@ type QueryParams struct {
 	JSONSchema                 map[string]any
 	MaxStructuredOutputRetries int
 	repeatedToolGuard          *repeatedToolCallGuard
+	modelDispatchGuard         func(currentModel string) error
+	modelCompactionGuard       func(currentModel string) error
 	promptRouteGuard           func(currentModel string) error
 	mediaRecovery              *mediaRecoveryContext
 }

@@ -75,6 +75,17 @@ func TestP291ACPCreateAndRestoreUseConfiguredProfile(t *testing.T) {
 
 func assertP291ACPRoute(t *testing.T, queryEngine *engine.QueryEngine) {
 	t.Helper()
+	inventory := queryEngine.ModelInventory()
+	if inventory.Default != "primary" ||
+		len(inventory.Entries) != 1 ||
+		inventory.Entries[0].Selector != "primary" ||
+		queryEngine.GetModelName() != "primary" {
+		t.Fatalf(
+			"ACP configured inventory = %#v, active=%q",
+			inventory,
+			queryEngine.GetModelName(),
+		)
+	}
 	snapshot, err := queryEngine.DiagnosticsSnapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)

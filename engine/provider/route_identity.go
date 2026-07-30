@@ -1,6 +1,8 @@
 package provider
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -57,6 +59,28 @@ func NewRouteIdentity(input RouteIdentityInput) (RouteIdentity, error) {
 		AuthReference: authReference,
 		AdapterDigest: adapterDigest,
 	}, nil
+}
+
+// Digest returns the canonical non-secret route digest used for durable route
+// comparison. Credentials and credential-derived values are not inputs.
+func (identity RouteIdentity) Digest() (string, error) {
+	encoded, err := json.Marshal(struct {
+		Provider      Provider `json:"provider"`
+		Endpoint      string   `json:"endpoint"`
+		AuthKind      string   `json:"auth_kind"`
+		AuthReference string   `json:"auth_reference"`
+		AdapterDigest string   `json:"adapter_digest"`
+	}{
+		Provider:      identity.Provider,
+		Endpoint:      identity.Endpoint,
+		AuthKind:      identity.AuthKind,
+		AuthReference: identity.AuthReference,
+		AdapterDigest: identity.AdapterDigest,
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode route identity digest: %w", err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 
 func legacyRouteIdentity(config ResolvedConfig) (RouteIdentity, error) {

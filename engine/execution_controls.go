@@ -11,6 +11,7 @@ import (
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/provider"
+	"github.com/abietic/yhc/engine/transcript"
 )
 
 // CommandContext returns the live, detached command capability snapshot used
@@ -130,6 +131,7 @@ type ModelControlState struct {
 	Model                   string
 	SupportsReasoningEffort bool
 	ReasoningEffort         string
+	Durable                 bool
 }
 
 func (e *QueryEngine) resolveModelControl(
@@ -213,7 +215,23 @@ func (e *QueryEngine) changeModel(
 	modelSpec string,
 	ownerTurnID string,
 ) (ModelControlState, error) {
-	state, err := e.resolveModelControl(ctx, modelSpec)
+	e.mu.Lock()
+	startGeneration := e.promptRouteGeneration
+	currentReasoning := e.reasoningEffort
+	currentBlock := cloneModelDispatchBlock(e.modelDispatchBlock)
+	e.mu.Unlock()
+	if currentBlock != nil &&
+		currentBlock.Code == ModelDispatchBlockCheckpointUncertain {
+		return ModelControlState{}, fmt.Errorf(
+			"%s: reload the Session before changing the model",
+			currentBlock.Code,
+		)
+	}
+	state, binding, err := e.resolveModelBindingCandidate(
+		ctx,
+		modelSpec,
+		currentReasoning,
+	)
 	if err != nil {
 		return ModelControlState{}, err
 	}
@@ -221,21 +239,51 @@ func (e *QueryEngine) changeModel(
 		return ModelControlState{}, err
 	}
 	e.mu.Lock()
-	if e.config.Model != state.Requested {
-		e.promptRouteGeneration++
+	if e.promptRouteGeneration != startGeneration ||
+		e.reasoningEffort != currentReasoning {
+		e.mu.Unlock()
+		e.planMu.Unlock()
+		return ModelControlState{}, fmt.Errorf(
+			"model or reasoning changed while the candidate binding was being applied",
+		)
 	}
+	e.mu.Unlock()
+	persistErr := e.persistModelControlCheckpointLocked(
+		binding,
+		state.Model,
+		string(state.Provider),
+	)
+	if persistErr != nil {
+		if transcript.IsDurabilityUncertain(persistErr) {
+			e.mu.Lock()
+			e.modelDispatchBlock = newModelDispatchBlock(
+				ModelDispatchBlockCheckpointUncertain,
+				"",
+				"reload the Session before any provider call",
+				false,
+			)
+			e.mu.Unlock()
+		}
+		e.planMu.Unlock()
+		return ModelControlState{}, fmt.Errorf(
+			"persist model binding checkpoint: %w",
+			persistErr,
+		)
+	}
+	e.mu.Lock()
+	e.promptRouteGeneration++
 	e.config.Model = state.Requested
+	e.modelBinding = binding.Clone()
+	e.modelDispatchBlock = nil
 	e.deprecationWarning = modelcaps.CheckDeprecation(state.Model)
-	if !state.SupportsReasoningEffort {
-		e.reasoningEffort = ""
-	}
+	e.reasoningEffort = state.ReasoningEffort
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.ParentModelName = state.Requested
 	}
 	state.ReasoningEffort = e.reasoningEffort
+	state.Durable = e.transcript != nil && e.transcript.Path() != ""
 	e.mu.Unlock()
 	e.planMu.Unlock()
-	_ = e.persistSessionCheckpoint("")
 	return state, nil
 }
 
@@ -244,7 +292,11 @@ func (e *QueryEngine) changeModel(
 func (e *QueryEngine) ReasoningEffortCapability(
 	ctx context.Context,
 ) (bool, string, error) {
-	state, err := e.resolveModelControl(ctx, e.GetModelName())
+	state, _, err := e.resolveModelBindingCandidate(
+		ctx,
+		e.GetModelName(),
+		e.ReasoningEffort(),
+	)
 	if err != nil {
 		return false, "", err
 	}
@@ -297,8 +349,26 @@ func (e *QueryEngine) changeReasoningEffort(
 	default:
 		return "", fmt.Errorf("unsupported reasoning effort %q", level)
 	}
-	modelSpec := e.GetModelName()
-	state, err := e.resolveModelControl(ctx, modelSpec)
+	requested := level
+	if requested == "default" {
+		requested = ""
+	}
+	e.mu.Lock()
+	modelSpec := e.config.Model
+	startGeneration := e.promptRouteGeneration
+	block := cloneModelDispatchBlock(e.modelDispatchBlock)
+	e.mu.Unlock()
+	if block != nil && !block.ContextOnly {
+		return "", fmt.Errorf(
+			"%s: select a model explicitly before changing reasoning effort",
+			block.Code,
+		)
+	}
+	state, binding, err := e.resolveModelBindingCandidate(
+		ctx,
+		modelSpec,
+		requested,
+	)
 	if err != nil {
 		return "", err
 	}
@@ -309,21 +379,58 @@ func (e *QueryEngine) changeReasoningEffort(
 			state.Model,
 		)
 	}
+	if requested != "" && state.ReasoningEffort != requested {
+		return "", fmt.Errorf(
+			"%s model %q does not support reasoning effort %q",
+			state.Provider,
+			state.Model,
+			requested,
+		)
+	}
 	if err := e.lockExecutionControlMutation(ownerTurnID); err != nil {
 		return "", err
 	}
-	defer e.planMu.Unlock()
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.config.Model != modelSpec {
+	if e.promptRouteGeneration != startGeneration ||
+		e.config.Model != modelSpec {
+		e.mu.Unlock()
+		e.planMu.Unlock()
 		return "", fmt.Errorf("model changed while reasoning effort was being applied")
 	}
-	if level == "default" {
-		e.reasoningEffort = ""
+	e.mu.Unlock()
+	persistErr := e.persistModelControlCheckpointLocked(
+		binding,
+		state.Model,
+		string(state.Provider),
+	)
+	if persistErr != nil {
+		if transcript.IsDurabilityUncertain(persistErr) {
+			e.mu.Lock()
+			e.modelDispatchBlock = newModelDispatchBlock(
+				ModelDispatchBlockCheckpointUncertain,
+				"",
+				"reload the Session before any provider call",
+				false,
+			)
+			e.mu.Unlock()
+		}
+		e.planMu.Unlock()
+		return "", fmt.Errorf(
+			"persist reasoning effort checkpoint: %w",
+			persistErr,
+		)
+	}
+	e.mu.Lock()
+	e.reasoningEffort = requested
+	if binding != nil {
+		e.modelBinding = binding.Clone()
+	}
+	e.mu.Unlock()
+	e.planMu.Unlock()
+	if requested == "" {
 		return "default", nil
 	}
-	e.reasoningEffort = level
-	return e.reasoningEffort, nil
+	return requested, nil
 }
 
 // lockExecutionControlMutation serializes external execution controls with

@@ -64,6 +64,7 @@ func cloneRestoreSessionMetadata(metadata session.SessionMetadata) session.Sessi
 	cloned.PendingRequestIDs = append([]string(nil), metadata.PendingRequestIDs...)
 	cloned.GoalState = clonePersistedGoalState(metadata.GoalState)
 	cloned.GoalBinding = clonePersistedGoalBinding(metadata.GoalBinding)
+	cloned.ModelBinding = metadata.ModelBinding.Clone()
 	return cloned
 }
 

@@ -2,7 +2,9 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -65,6 +67,28 @@ func TestRouteIdentityEqualityAndIsolation(t *testing.T) {
 		if changed == base {
 			t.Fatalf("%s did not participate in route identity", name)
 		}
+	}
+}
+
+func TestRouteIdentityDigestUsesCanonicalNonSecretFields(t *testing.T) {
+	identity, err := NewRouteIdentity(RouteIdentityInput{
+		Provider:      ProviderAgenticOpenAI,
+		Endpoint:      "HTTPS://API.EXAMPLE:443/a/../v1/",
+		AuthKind:      "env",
+		AuthReference: "OPENAI_PRIMARY",
+		AdapterDigest: "agenticopenai:v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := identity.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := []byte(`{"provider":"agenticopenai","endpoint":"https://api.example/v1","auth_kind":"env","auth_reference":"OPENAI_PRIMARY","adapter_digest":"agenticopenai:v1"}`)
+	want := fmt.Sprintf("%x", sha256.Sum256(encoded))
+	if digest != want {
+		t.Fatalf("route digest = %q, want %q", digest, want)
 	}
 }
 

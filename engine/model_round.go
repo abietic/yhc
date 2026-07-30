@@ -173,6 +173,7 @@ func runCanonicalModelRound(
 	if routeGuard == nil {
 		routeGuard = input.params.promptRouteGuard
 	}
+	dispatchGuard := input.params.modelDispatchGuard
 	fallbackModel := input.params.FallbackModel
 	if input.disableGenericFallback {
 		fallbackModel = ""
@@ -191,6 +192,16 @@ func runCanonicalModelRound(
 			if err := modelCtx.Err(); err != nil {
 				terminal := Terminal{
 					Reason: TerminalAbortedStreaming,
+					Err:    err,
+				}
+				result.terminal = &terminal
+				return result
+			}
+		}
+		if dispatchGuard != nil {
+			if err := dispatchGuard(currentModel); err != nil {
+				terminal := Terminal{
+					Reason: TerminalPromptInputError,
 					Err:    err,
 				}
 				result.terminal = &terminal
@@ -240,10 +251,17 @@ func runCanonicalModelRound(
 				return result
 			}
 		}
+		var attemptDispatchErr error
 		callResult, callErr := execution.CallModelWithRetry(
 			modelCtx,
 			retryConfig,
 			func(retryCtx context.Context, _ int) (*execution.CallModelResult, error) {
+				if dispatchGuard != nil {
+					if err := dispatchGuard(currentModel); err != nil {
+						attemptDispatchErr = err
+						return nil, err
+					}
+				}
 				return input.deps.CallModel(
 					retryCtx,
 					input.params.ChatModel,
@@ -274,11 +292,29 @@ func runCanonicalModelRound(
 				})
 			},
 		)
+		if attemptDispatchErr != nil {
+			terminal := Terminal{
+				Reason: TerminalPromptInputError,
+				Err:    attemptDispatchErr,
+			}
+			result.terminal = &terminal
+			return result
+		}
 		if fallbackErr, retryModel, ok := resolveFallbackRetry(
 			callErr,
 			currentModel,
 			fallbackModel,
 		); ok {
+			if dispatchGuard != nil {
+				if err := dispatchGuard(retryModel); err != nil {
+					terminal := Terminal{
+						Reason: TerminalPromptInputError,
+						Err:    err,
+					}
+					result.terminal = &terminal
+					return result
+				}
+			}
 			if routeGuard != nil {
 				if err := routeGuard(retryModel); err != nil {
 					terminal := Terminal{
@@ -355,6 +391,16 @@ func runCanonicalModelRound(
 			currentModel,
 			fallbackModel,
 		); ok {
+			if dispatchGuard != nil {
+				if err := dispatchGuard(retryModel); err != nil {
+					terminal := Terminal{
+						Reason: TerminalPromptInputError,
+						Err:    err,
+					}
+					result.terminal = &terminal
+					return result
+				}
+			}
 			if routeGuard != nil {
 				if err := routeGuard(retryModel); err != nil {
 					terminal := Terminal{

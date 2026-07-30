@@ -118,6 +118,10 @@ var modelContextWindows = map[string]int{
 // GetAutoCompactThreshold returns the proactive compaction threshold.
 func GetAutoCompactThreshold(model string) int {
 	effectiveWindow := GetEffectiveContextWindowSize(model)
+	return autoCompactThresholdForWindow(effectiveWindow)
+}
+
+func autoCompactThresholdForWindow(effectiveWindow int) int {
 	threshold := effectiveWindow - autoCompactBufferTokens
 	if threshold < 0 {
 		threshold = 0
@@ -138,12 +142,36 @@ func GetAutoCompactThreshold(model string) int {
 // CalculateTokenWarningState computes the same high-water marks the query loop
 // uses for warnings, autocompaction, and the hard blocking limit.
 func CalculateTokenWarningState(tokenUsage int, model string) TokenWarningState {
+	return calculateTokenWarningState(
+		tokenUsage,
+		GetEffectiveContextWindowSize(model),
+	)
+}
+
+// CalculateTokenWarningStateForContextWindow applies the existing warning,
+// auto-compact, and blocking buffers to an authoritative positive context
+// limit. Nil or non-positive limits preserve the model-capability fallback.
+func CalculateTokenWarningStateForContextWindow(
+	tokenUsage int,
+	model string,
+	contextWindow *int,
+) TokenWarningState {
+	effectiveWindow := GetEffectiveContextWindowSize(model)
+	if contextWindow != nil && *contextWindow > 0 {
+		effectiveWindow = *contextWindow
+	}
+	return calculateTokenWarningState(tokenUsage, effectiveWindow)
+}
+
+func calculateTokenWarningState(
+	tokenUsage int,
+	effectiveWindow int,
+) TokenWarningState {
 	if tokenUsage < 0 {
 		tokenUsage = 0
 	}
 
-	autoCompactThreshold := GetAutoCompactThreshold(model)
-	effectiveWindow := GetEffectiveContextWindowSize(model)
+	autoCompactThreshold := autoCompactThresholdForWindow(effectiveWindow)
 	percentLeft := 0
 	if effectiveWindow > 0 {
 		percentLeft = int(math.Max(0, math.Round((float64(effectiveWindow-tokenUsage)/float64(effectiveWindow))*100)))

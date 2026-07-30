@@ -56,8 +56,43 @@ func TestP291CLIConfiguredProfileReachesSharedRuntime(t *testing.T) {
 	if engineConfig.Model != "gpt-4o" {
 		t.Fatalf("engine model = %q", engineConfig.Model)
 	}
+	if !strings.Contains(
+		stderr.String(),
+		"Selected model profile primary (agenticopenai:gpt-4o)",
+	) {
+		t.Fatalf("CLI startup omitted selected profile: %s", stderr.String())
+	}
 	if strings.Contains(stderr.String(), "cli-profile-secret") {
 		t.Fatalf("CLI startup output exposed credential: %s", stderr.String())
+	}
+}
+
+func TestP292LegacyCLIStartupDoesNotClaimNamedProfile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, name := range []string{
+		"PROV", "PROV_MODEL", "PROV_API_KEY", "PROV_BASE_URL",
+		"PROV_FALLBACK_MODEL", "PROV_MODEL_PROFILE",
+	} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("OPENAI_API_KEY", "legacy-cli-secret")
+	t.Setenv("OPENAI_MODEL", "gpt-4o")
+
+	var stderr bytes.Buffer
+	_, _, _, err := buildEngineConfig(
+		context.Background(),
+		runtimeFlags{},
+		&stderr,
+	)
+	if err != nil {
+		t.Fatalf("legacy CLI startup failed: %v\nstderr=%s", err, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "Selected model profile") {
+		t.Fatalf("legacy startup claimed a named profile: %s", stderr.String())
+	}
+	if strings.Contains(stderr.String(), "legacy-cli-secret") {
+		t.Fatalf("legacy startup exposed credential: %s", stderr.String())
 	}
 }
 

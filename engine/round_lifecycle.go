@@ -205,6 +205,9 @@ func runCanonicalRoundPreparation(
 	}
 
 	preCompactCancelled := false
+	if input.params.modelCompactionGuard != nil {
+		preCompactCancelled = input.params.modelCompactionGuard(modelName) != nil
+	}
 	if input.hookExecutor != nil {
 		tokenEstimate := compact.EstimateTokenCount(messagesForQuery) -
 			snipTokensFreed

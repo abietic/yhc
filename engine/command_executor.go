@@ -188,6 +188,9 @@ func (e *QueryEngine) applyCommandAction(
 		if err != nil {
 			return nil, "", err
 		}
+		if err := e.checkModelCompaction(e.GetModelName()); err != nil {
+			return nil, "", err
+		}
 		e.mu.Lock()
 		messages := append([]*schema.Message(nil), e.messages...)
 		e.mu.Unlock()
@@ -250,6 +253,7 @@ func (e *QueryEngine) applyCommandAction(
 		e.messages = compacted
 		e.transcriptCheckpointRequired = false
 		e.mu.Unlock()
+		e.clearContextModelDispatchBlock(compacted)
 		summary := compactedResult.Summary
 		if len(summary) > 2000 {
 			summary = summary[:2000] + "..."
@@ -343,6 +347,9 @@ func (e *QueryEngine) applyCommandAction(
 			state.Provider,
 			state.Model,
 		)
+		if !state.Durable {
+			result.Output += " Selection is process-local."
+		}
 		if state.ReasoningEffort != "" {
 			result.Output += " Reasoning effort: " + state.ReasoningEffort + "."
 		}

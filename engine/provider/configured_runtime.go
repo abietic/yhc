@@ -61,6 +61,12 @@ func NewConfiguredRuntime(ctx context.Context, options ConfiguredRuntimeOptions)
 			return nil, runtimeErr
 		}
 		runtime.portfolio = snapshot
+		runtime.routes.portfolio = snapshot
+		inventory, inventoryErr := newRuntimeInventory(snapshot, nil)
+		if inventoryErr != nil {
+			return nil, inventoryErr
+		}
+		runtime.inventory = inventory
 		return runtime, nil
 	}
 	return newNamedPortfolioRuntime(ctx, snapshot, options)
@@ -99,7 +105,14 @@ func newNamedPortfolioRuntime(
 		namedCredential: credentialLookup,
 		accountRoutes:   make(map[engineconfig.AccountID]RouteIdentity),
 	}
-	main, _, err := routes.routeNamedProfile(ctx, string(snapshot.Default), false)
+	inventory, err := newRuntimeInventory(
+		snapshot,
+		routes.inventoryRouteIdentity,
+	)
+	if err != nil {
+		return nil, err
+	}
+	main, _, err := routes.routeNamedProfile(ctx, string(snapshot.Default))
 	if err != nil {
 		return nil, err
 	}
@@ -110,15 +123,15 @@ func newNamedPortfolioRuntime(
 		Main:      main,
 		routes:    routes,
 		portfolio: snapshot,
+		inventory: inventory,
 	}, nil
 }
 
 func (r *routeRegistry) routeNamedProfile(
 	ctx context.Context,
 	modelSpec string,
-	allowUnselected bool,
 ) (ResolvedConfig, model.BaseChatModel, error) {
-	config, profile, account, err := r.namedRouteDescriptor(modelSpec, allowUnselected)
+	config, profile, account, err := r.namedRouteDescriptor(modelSpec)
 	if err != nil {
 		return ResolvedConfig{}, nil, err
 	}
@@ -160,6 +173,96 @@ func (r *routeRegistry) routeNamedProfile(
 	r.models[identity] = chatModel
 	r.accountRoutes[account.ID] = identity
 	return config, chatModel, nil
+}
+
+func (r *routeRegistry) routePortfolioSelector(ctx context.Context, modelSpec string) (ResolvedConfig, model.BaseChatModel, error) {
+	if legacySelector, legacy := splitLegacySelector(modelSpec); legacy {
+		return r.routeLegacySelector(ctx, legacySelector)
+	}
+	if _, err := r.selectedNamedProfile(modelSpec); err == nil {
+		return r.routeNamedProfile(ctx, modelSpec)
+	}
+	if r.legacyBound() {
+		return r.routeLegacySelector(ctx, modelSpec)
+	}
+	return ResolvedConfig{}, nil, fmt.Errorf("model selector %q is not a configured profile; use legacy:<selector> for legacy resolution", modelSpec)
+}
+
+func (r *routeRegistry) resolvePortfolioSelector(modelSpec string) (ResolvedConfig, error) {
+	if legacySelector, legacy := splitLegacySelector(modelSpec); legacy {
+		return r.resolveLegacySelector(legacySelector)
+	}
+	if config, err := r.resolveNamedProfile(modelSpec); err == nil {
+		return config, nil
+	}
+	if r.legacyBound() {
+		return r.resolveLegacySelector(modelSpec)
+	}
+	return ResolvedConfig{}, fmt.Errorf("model selector %q is not a configured profile; use legacy:<selector> for legacy resolution", modelSpec)
+}
+
+func (r *routeRegistry) legacyBound() bool {
+	return r.portfolio != nil && strings.HasPrefix(string(r.portfolio.Default), "legacy.")
+}
+
+func splitLegacySelector(modelSpec string) (string, bool) {
+	trimmed := strings.TrimSpace(modelSpec)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "legacy:") {
+		return "", false
+	}
+	return strings.TrimSpace(trimmed[len("legacy:"):]), true
+}
+
+func (r *routeRegistry) routeLegacySelector(ctx context.Context, modelSpec string) (ResolvedConfig, model.BaseChatModel, error) {
+	if strings.TrimSpace(modelSpec) == "" {
+		return ResolvedConfig{}, nil, fmt.Errorf("legacy model selector must not be empty")
+	}
+	config, err := r.resolveLegacySelector(modelSpec)
+	if err != nil {
+		return ResolvedConfig{}, nil, err
+	}
+	identity, err := legacyRouteIdentity(config)
+	if err != nil {
+		return ResolvedConfig{}, nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if existing := r.models[identity]; existing != nil {
+		return config, existing, nil
+	}
+	if r.preflight {
+		if err := r.check(ctx, config, r.timeout); err != nil {
+			return ResolvedConfig{}, nil, redactRouteError(err, config.APIKey)
+		}
+	}
+	chatModel, err := r.factory(ctx, config.Config)
+	if err != nil {
+		return ResolvedConfig{}, nil, fmt.Errorf("initialize %s model %q: %w", config.Provider, config.Model, redactRouteError(err, config.APIKey))
+	}
+	r.models[identity] = chatModel
+	return config, chatModel, nil
+}
+
+func (r *routeRegistry) resolveLegacySelector(modelSpec string) (ResolvedConfig, error) {
+	trimmed := strings.TrimSpace(modelSpec)
+	if trimmed == "" {
+		return ResolvedConfig{}, fmt.Errorf("legacy model selector must not be empty")
+	}
+	if r.portfolio == nil {
+		return r.resolveModel(trimmed)
+	}
+	legacyMain, err := ResolveConfig(r.resolution)
+	if err != nil {
+		return ResolvedConfig{}, fmt.Errorf(
+			"resolve legacy model inventory: %w",
+			err,
+		)
+	}
+	legacy := &routeRegistry{
+		resolution: r.resolution,
+		main:       legacyMain,
+	}
+	return legacy.resolveModel(trimmed)
 }
 
 func (r *routeRegistry) resolveNamedRoute(
@@ -204,22 +307,11 @@ func (r *routeRegistry) resolveNamedRoute(
 		}
 		return identity, secret, "portfolio:credential:" + account.AuthReference, nil
 	case "provider_default":
-		resolved, err := ResolveConfig(ResolveInput{
-			Explicit: Config{
-				Provider: config.Provider,
-				Model:    config.Model,
-				BaseURL:  account.Endpoint,
-			},
-			Getenv:           withoutGenericProviderEnv(r.getenv),
-			CredentialLookup: r.resolution.CredentialLookup,
-		})
-		if err != nil {
-			return RouteIdentity{}, "", "", err
-		}
-		authKind, authReference := legacyAuthIdentity(resolved)
-		identityInput.AuthKind = authKind
-		identityInput.AuthReference = authReference
-		identity, err := NewRouteIdentity(identityInput)
+		identity, resolved, err := r.providerDefaultRouteIdentity(
+			account,
+			config.Provider,
+			config.Model,
+		)
 		if err != nil {
 			return RouteIdentity{}, "", "", err
 		}
@@ -229,11 +321,66 @@ func (r *routeRegistry) resolveNamedRoute(
 	}
 }
 
+func (r *routeRegistry) inventoryRouteIdentity(
+	profile engineconfig.ResolvedProfile,
+	account engineconfig.ResolvedAccount,
+) (RouteIdentity, error) {
+	provider, err := NormalizeProvider(Provider(account.Provider))
+	if err != nil {
+		return RouteIdentity{}, err
+	}
+	if account.AuthKind != "provider_default" {
+		return NewRouteIdentity(RouteIdentityInput{
+			Provider:      provider,
+			Endpoint:      account.Endpoint,
+			AuthKind:      account.AuthKind,
+			AuthReference: account.AuthReference,
+			AdapterDigest: account.AdapterDigest,
+		})
+	}
+	identity, _, err := r.providerDefaultRouteIdentity(
+		account,
+		provider,
+		profile.APIModel,
+	)
+	return identity, err
+}
+
+func (r *routeRegistry) providerDefaultRouteIdentity(
+	account engineconfig.ResolvedAccount,
+	provider Provider,
+	apiModel string,
+) (RouteIdentity, ResolvedConfig, error) {
+	resolved, err := ResolveConfig(ResolveInput{
+		Explicit: Config{
+			Provider: provider,
+			Model:    apiModel,
+			BaseURL:  account.Endpoint,
+		},
+		Getenv:           withoutGenericProviderEnv(r.getenv),
+		CredentialLookup: r.resolution.CredentialLookup,
+	})
+	if err != nil {
+		return RouteIdentity{}, ResolvedConfig{}, err
+	}
+	authKind, authReference := legacyAuthIdentity(resolved)
+	identity, err := NewRouteIdentity(RouteIdentityInput{
+		Provider:      provider,
+		Endpoint:      account.Endpoint,
+		AuthKind:      authKind,
+		AuthReference: authReference,
+		AdapterDigest: account.AdapterDigest,
+	})
+	if err != nil {
+		return RouteIdentity{}, ResolvedConfig{}, err
+	}
+	return identity, resolved, nil
+}
+
 func (r *routeRegistry) namedRouteDescriptor(
 	modelSpec string,
-	allowUnselected bool,
 ) (ResolvedConfig, engineconfig.ResolvedProfile, engineconfig.ResolvedAccount, error) {
-	profile, err := r.selectedNamedProfile(modelSpec, allowUnselected)
+	profile, err := r.selectedNamedProfile(modelSpec)
 	if err != nil {
 		return ResolvedConfig{}, engineconfig.ResolvedProfile{}, engineconfig.ResolvedAccount{}, err
 	}
@@ -262,33 +409,35 @@ func (r *routeRegistry) namedRouteDescriptor(
 	}, profile, account, nil
 }
 
-func (r *routeRegistry) resolveNamedProfile(modelSpec string, allowUnselected bool) (ResolvedConfig, error) {
-	config, _, _, err := r.namedRouteDescriptor(modelSpec, allowUnselected)
+func (r *routeRegistry) resolveNamedProfile(modelSpec string) (ResolvedConfig, error) {
+	config, _, _, err := r.namedRouteDescriptor(modelSpec)
 	return config, err
 }
 
 func (r *routeRegistry) selectedNamedProfile(
 	modelSpec string,
-	allowUnselected bool,
 ) (engineconfig.ResolvedProfile, error) {
 	selected, ok := r.portfolio.Profiles[r.portfolio.Default]
 	if !ok {
 		return engineconfig.ResolvedProfile{}, fmt.Errorf("selected model profile %q is unavailable", r.portfolio.Default)
 	}
 	trimmed := strings.TrimSpace(modelSpec)
-	if trimmed == "" || trimmed == string(selected.ID) || trimmed == selected.APIModel {
+	if trimmed == "" {
 		return selected, nil
 	}
-	if allowUnselected {
-		profileID := engineconfig.ProfileID(strings.ToLower(trimmed))
-		if profile, exists := r.portfolio.Profiles[profileID]; exists {
-			return profile, nil
-		}
+	profileID := engineconfig.ProfileID(strings.ToLower(trimmed))
+	if profile, exists := r.portfolio.Profiles[profileID]; exists {
+		return profile, nil
+	}
+	// Preserve ResolveModel compatibility for the active provider-local model.
+	// A canonical profile ID has already won above, so this cannot select a
+	// profile by map iteration when a legacy token collides with that ID.
+	if strings.EqualFold(trimmed, selected.APIModel) {
+		return selected, nil
 	}
 	return engineconfig.ResolvedProfile{}, fmt.Errorf(
-		"model %q is not the configured startup profile %q; manual profile switching is not enabled",
+		"model %q is not a configured model profile",
 		trimmed,
-		selected.ID,
 	)
 }
 

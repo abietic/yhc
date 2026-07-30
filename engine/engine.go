@@ -76,6 +76,9 @@ type QueryEngine struct {
 	resultStorage                *storage.ResultStorage
 	deprecationWarning           string
 	reasoningEffort              string
+	modelBinding                 *session.PersistedModelBinding
+	modelDispatchBlock           *ModelDispatchBlock
+	modelCheckpointWriter        func(*session.PersistedModelBinding, string, string) error
 	settingsWatcher              *enginecfg.SettingsWatcher
 	appStateTasks                *AppStateTaskStore
 	runtimeState                 *RuntimeStateStore
@@ -408,6 +411,7 @@ func newQueryEngineWithOptions(
 		restoreStaging:            newRestoreStagingLifecycle(construction.restoreStaging),
 		supportedInvocationPolicy: supportedInvocationPolicy,
 	}
+	eng.initializeModelBinding()
 	eng.sessionService = &SessionService{engine: eng}
 	eng.goalService = &goalService{engine: eng}
 	eng.worktreeLifecycle = eng.newWorktreeLifecycleService(
@@ -523,8 +527,13 @@ func newQueryEngineWithOptions(
 	}
 
 	// Check for model deprecation and store warning for callers.
-	if config.Model != "" {
-		eng.deprecationWarning = modelcaps.CheckDeprecation(config.Model)
+	if eng.config.Model != "" {
+		resolvedModel := eng.config.Model
+		if eng.modelBinding != nil &&
+			eng.modelBinding.ValidateV1() == nil {
+			resolvedModel = eng.modelBinding.APIModel
+		}
+		eng.deprecationWarning = modelcaps.CheckDeprecation(resolvedModel)
 	}
 
 	// Start settings hot-reload watcher.
@@ -549,7 +558,7 @@ func newQueryEngineWithOptions(
 		subExec.PermissionRegistry = eng.permissionRegistry
 		subExec.PermissionProjectRoot = config.PermissionProjectRoot
 		subExec.RootSessionID = config.RootSessionID
-		subExec.ParentModelName = config.Model
+		subExec.ParentModelName = eng.config.Model
 		subExec.ModelResolver = config.ModelResolver
 		subExec.PromptCapabilityResolver = config.PromptCapabilityResolver
 		subExec.RuntimeState = eng.runtimeState
@@ -1612,6 +1621,8 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				ProviderUsage: e.currentGoalProviderUsageAdmitter(),
 			},
 		}
+		params.modelDispatchGuard = e.checkModelDispatch
+		params.modelCompactionGuard = e.checkModelCompaction
 		if admittedPrompt != nil && admittedPrompt.binding != nil {
 			params.promptRouteGuard = func(currentModel string) error {
 				return e.checkAdmittedPromptRoute(
@@ -4353,6 +4364,16 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if loaded != nil {
 		restoredUsage = loaded.Usage
 	}
+	modelAdmission := e.admitResumedModelBinding(
+		ctx,
+		resumed.Metadata.ModelBinding,
+		resumed.Metadata.Model,
+		resumed.TokenEstimate,
+	)
+	resumed.Warnings = append(
+		resumed.Warnings,
+		modelAdmission.warnings...,
+	)
 
 	if e.ownsShellManager && e.shellManager != nil {
 		_ = e.shellManager.KillAll()
@@ -4387,7 +4408,14 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	// Session activation is a route-generation boundary even when the restored
 	// model spelling matches the previous session.
 	e.promptRouteGeneration++
-	e.config.Model = firstSessionValue(resumed.Metadata.Model, e.config.Model)
+	e.config.Model = firstSessionValue(
+		modelAdmission.selector,
+		resumed.Metadata.Model,
+		e.config.Model,
+	)
+	e.modelBinding = modelAdmission.binding.Clone()
+	e.modelDispatchBlock = cloneModelDispatchBlock(modelAdmission.block)
+	e.reasoningEffort = modelAdmission.reasoning
 	e.config.PermissionMode = restoredPermissionMode
 	e.config.CWD = restoreContext.cwd
 	e.config.MemoryProjectRoot = restoreContext.cwd
@@ -4416,7 +4444,12 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.inputCoordinatorErr = nil
 	e.projectGraphCheckpoint = restoredGraphCheckpoint
 	e.projectGraphCheckpointErr = nil
-	e.deprecationWarning = modelcaps.CheckDeprecation(e.config.Model)
+	deprecationModel := e.config.Model
+	if e.modelBinding != nil &&
+		e.modelBinding.ValidateV1() == nil {
+		deprecationModel = e.modelBinding.APIModel
+	}
+	e.deprecationWarning = modelcaps.CheckDeprecation(deprecationModel)
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.MemoryProjectRoot = restoreContext.cwd
 		e.subagentExecutor.PermissionProjectRoot = restoreContext.cwd
@@ -4621,6 +4654,7 @@ func (e *QueryEngine) syncLegacyTotalUsageLocked() {
 func (e *QueryEngine) GetContextUsage() (percent, tokens int) {
 	e.mu.Lock()
 	model := e.config.Model
+	binding := e.modelBinding.Clone()
 	contextPromptTokens := e.usageSummary.CurrentContextPromptTokens
 	usageKnown := e.usageSummary.CurrentContextUsageKnown
 	e.mu.Unlock()
@@ -4628,8 +4662,23 @@ func (e *QueryEngine) GetContextUsage() (percent, tokens int) {
 	if !usageKnown || contextPromptTokens < 0 || model == "" {
 		return 0, 0
 	}
-	window, windowKnown := modelcaps.KnownContextWindow(model)
-	if !windowKnown || window <= 0 {
+	var window int
+	if binding != nil {
+		if binding.ValidateV1() != nil {
+			return 0, 0
+		}
+		if binding.ContextWindowTokens == nil {
+			return 0, 0
+		}
+		window = *binding.ContextWindowTokens
+	} else {
+		var windowKnown bool
+		window, windowKnown = modelcaps.KnownContextWindow(model)
+		if !windowKnown {
+			return 0, 0
+		}
+	}
+	if window <= 0 {
 		return 0, 0
 	}
 	tokens = contextPromptTokens

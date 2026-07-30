@@ -108,6 +108,7 @@ type SessionMetadata struct {
 	PlanState                  *PersistedPlanState
 	GoalState                  *PersistedGoalState
 	GoalBinding                *PersistedGoalBinding
+	ModelBinding               *PersistedModelBinding
 	GraphInterrupt             *PersistedGraphInterrupt
 	WorktreePath               string
 	WorktreeBranch             string
@@ -557,6 +558,7 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 				goalBinding := *full.GoalBinding
 				meta.GoalBinding = &goalBinding
 			}
+			meta.ModelBinding = full.ModelBinding.Clone()
 			if full.GraphInterrupt != nil {
 				graphInterrupt := *full.GraphInterrupt
 				meta.GraphInterrupt = &graphInterrupt

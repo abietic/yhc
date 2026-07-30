@@ -39,6 +39,7 @@ type Runtime struct {
 	Main      ResolvedConfig
 	routes    *routeRegistry
 	portfolio *engineconfig.PortfolioSnapshot
+	inventory RuntimeInventorySnapshot
 }
 
 // NewRuntime resolves and initializes the main provider route.
@@ -67,8 +68,16 @@ func NewRuntime(ctx context.Context, opts RuntimeOptions) (*Runtime, error) {
 	if _, _, err := routes.route(ctx, mainConfig.Config.Model); err != nil {
 		return nil, err
 	}
+	portfolio, err := compileLegacyPortfolio(opts.Resolution, "")
+	if err != nil {
+		return nil, err
+	}
+	inventory, err := newRuntimeInventory(portfolio, nil)
+	if err != nil {
+		return nil, err
+	}
 	router := &routingChatModel{routes: routes}
-	return &Runtime{ChatModel: router, Main: mainConfig, routes: routes}, nil
+	return &Runtime{ChatModel: router, Main: mainConfig, routes: routes, inventory: inventory}, nil
 }
 
 // ResolveModel resolves a model spec using the runtime's provider policy
@@ -128,8 +137,11 @@ type routeRegistry struct {
 }
 
 func (r *routeRegistry) route(ctx context.Context, modelSpec string) (ResolvedConfig, model.BaseChatModel, error) {
+	if legacySelector, legacy := splitLegacySelector(modelSpec); legacy {
+		return r.routeLegacySelector(ctx, legacySelector)
+	}
 	if r.portfolio != nil {
-		return r.routeNamedProfile(ctx, modelSpec, false)
+		return r.routePortfolioSelector(ctx, modelSpec)
 	}
 	config, err := r.resolveModel(modelSpec)
 	if err != nil {
@@ -179,8 +191,11 @@ func redactRouteError(err error, secrets ...string) error {
 }
 
 func (r *routeRegistry) resolveModel(modelSpec string) (ResolvedConfig, error) {
+	if legacySelector, legacy := splitLegacySelector(modelSpec); legacy {
+		return r.resolveLegacySelector(legacySelector)
+	}
 	if r.portfolio != nil {
-		return r.resolveNamedProfile(modelSpec, false)
+		return r.resolvePortfolioSelector(modelSpec)
 	}
 	trimmed := strings.TrimSpace(modelSpec)
 	if trimmed == "" || trimmed == r.main.Config.Model {

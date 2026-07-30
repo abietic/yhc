@@ -73,16 +73,17 @@ type ExportedSession struct {
 
 // ExportedMetadata holds session metadata in the JSON export format.
 type ExportedMetadata struct {
-	CreatedAt       time.Time `json:"created_at,omitempty"`
-	LastActiveAt    time.Time `json:"last_active_at,omitempty"`
-	Model           string    `json:"model,omitempty"`
-	Provider        string    `json:"provider,omitempty"`
-	GitBranch       string    `json:"git_branch,omitempty"`
-	CWD             string    `json:"cwd,omitempty"`
-	ParentSessionID string    `json:"parent_session_id,omitempty"`
-	BranchPoint     int       `json:"branch_point,omitempty"`
-	MessageCount    int       `json:"message_count"`
-	TurnCount       int       `json:"turn_count"`
+	CreatedAt       time.Time              `json:"created_at,omitempty"`
+	LastActiveAt    time.Time              `json:"last_active_at,omitempty"`
+	Model           string                 `json:"model,omitempty"`
+	Provider        string                 `json:"provider,omitempty"`
+	GitBranch       string                 `json:"git_branch,omitempty"`
+	CWD             string                 `json:"cwd,omitempty"`
+	ParentSessionID string                 `json:"parent_session_id,omitempty"`
+	BranchPoint     int                    `json:"branch_point,omitempty"`
+	ModelBinding    ModelBindingProjection `json:"model_binding"`
+	MessageCount    int                    `json:"message_count"`
+	TurnCount       int                    `json:"turn_count"`
 }
 
 // ExportedMessage is a single message in the JSON export format.
@@ -251,6 +252,9 @@ func filterMessagesForExport(messages []*schema.Message, includeToolCalls bool) 
 func buildExportMetadata(loadResult *transcript.LoadResult, messages []*schema.Message) *ExportedMetadata {
 	meta := &ExportedMetadata{
 		MessageCount: len(messages),
+		ModelBinding: ModelBindingProjection{
+			State: ModelBindingStateAbsent,
+		},
 	}
 
 	// Count turns.
@@ -280,6 +284,7 @@ func buildExportMetadata(loadResult *transcript.LoadResult, messages []*schema.M
 
 	// Try full metadata.
 	if full := ReadSessionMetadataFull(loadResult); full != nil {
+		meta.ModelBinding = SafeModelBindingProjection(full.ModelBinding)
 		if meta.Model == "" {
 			meta.Model = full.Model
 		}
@@ -380,6 +385,17 @@ func formatMarkdown(
 		if metadata.ParentSessionID != "" {
 			sb.WriteString("parent_session: ")
 			sb.WriteString(metadata.ParentSessionID)
+			sb.WriteString("\n")
+		}
+		sb.WriteString("model_binding_state: ")
+		sb.WriteString(metadata.ModelBinding.State)
+		sb.WriteString("\n")
+		if metadata.ModelBinding.State == ModelBindingStateValid {
+			sb.WriteString("model_binding_kind: ")
+			sb.WriteString(metadata.ModelBinding.Kind)
+			sb.WriteString("\n")
+			sb.WriteString("model_binding_value: ")
+			sb.WriteString(metadata.ModelBinding.Value)
 			sb.WriteString("\n")
 		}
 		fmt.Fprintf(&sb, "messages: %d\n", metadata.MessageCount)

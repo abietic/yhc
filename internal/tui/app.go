@@ -4712,12 +4712,12 @@ func (a *App) openModelPicker() {
 		a.showNotification("No engine configured", NotifyWarning)
 		return
 	}
-	registry := a.engine.GetModelRegistry()
+	inventory := a.engine.ModelInventory()
 	currentModel := a.model
 	if currentModel == "" && a.engine != nil {
 		currentModel = a.engine.GetModelName()
 	}
-	a.modelPicker.Show(registry, currentModel)
+	a.modelPicker.Show(inventory, currentModel)
 	a.pushDialog(StateModelPicker)
 }
 
@@ -4732,6 +4732,9 @@ func (a *App) applyModelSelection(modelID string) {
 		}
 		a.model = state.Requested
 		message := fmt.Sprintf("Model switched to %s:%s", state.Provider, state.Model)
+		if !state.Durable {
+			message += " (process-local)"
+		}
 		a.showNotification(message, NotifySuccess)
 		a.chat.AppendSystem(message)
 		return

@@ -12,7 +12,7 @@ import (
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
-	modelcaps "github.com/abietic/yhc/engine/model"
+	"github.com/abietic/yhc/engine/provider"
 )
 
 type g11E4SelectionItem struct {
@@ -139,9 +139,9 @@ func TestG11E4PickerHintSearchAndInteractionProfileMatrix(t *testing.T) {
 			app.modelPicker.visible = true
 			app.modelPicker.items = []modelPickerItem{
 				{isHeader: true, provider: fixture},
-				{entry: modelcaps.RegistryEntry{
+				{entry: provider.RuntimeInventoryEntry{
 					Provider:    fixture,
-					ModelID:     fixture,
+					Selector:    fixture,
 					DisplayName: fixture,
 				}},
 			}

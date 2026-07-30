@@ -59,8 +59,8 @@ func TestConfiguredRuntimeNamedRouteIsolationReuseAndLaziness(t *testing.T) {
 	if _, err := runtime.ResolveModel("gpt-4o"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runtime.ResolveModel("same-route"); err == nil {
-		t.Fatal("P29.1 unexpectedly enabled manual profile switching")
+	if resolved, resolveErr := runtime.ResolveModel("same-route"); resolveErr != nil || resolved.Model != "gpt-4.1" {
+		t.Fatalf("configured manual profile resolution = %#v, %v", resolved, resolveErr)
 	}
 	mu.Lock()
 	if len(factoryCalls) != 1 {
@@ -71,7 +71,7 @@ func TestConfiguredRuntimeNamedRouteIsolationReuseAndLaziness(t *testing.T) {
 	mainIdentity := runtime.routes.accountRoutes["account-a"]
 	mainClient := runtime.routes.models[mainIdentity]
 
-	sameRouteConfig, sameRouteClient, err := runtime.routes.routeNamedProfile(ctx, "same-route", true)
+	sameRouteConfig, sameRouteClient, err := runtime.routes.routeNamedProfile(ctx, "same-route")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,11 +88,11 @@ func TestConfiguredRuntimeNamedRouteIsolationReuseAndLaziness(t *testing.T) {
 		t.Fatalf("provider-local API model was not forwarded: %#v", calls)
 	}
 
-	_, endpointClient, err := runtime.routes.routeNamedProfile(ctx, "other-endpoint", true)
+	_, endpointClient, err := runtime.routes.routeNamedProfile(ctx, "other-endpoint")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, authClient, err := runtime.routes.routeNamedProfile(ctx, "other-auth", true)
+	_, authClient, err := runtime.routes.routeNamedProfile(ctx, "other-auth")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestConfiguredRuntimeConstructsNamedRouteOnceConcurrently(t *testing.T) {
 		go func() {
 			defer group.Done()
 			<-start
-			_, chatModel, routeErr := runtime.routes.routeNamedProfile(ctx, "other-endpoint", true)
+			_, chatModel, routeErr := runtime.routes.routeNamedProfile(ctx, "other-endpoint")
 			if routeErr != nil {
 				errs <- routeErr
 				return
@@ -231,6 +231,76 @@ func TestConfiguredRuntimeProviderDefaultLowersConcreteIdentity(t *testing.T) {
 	identity := runtime.routes.accountRoutes["default-openai"]
 	if identity.AuthKind != "env" || identity.AuthReference != "OPENAI_API_KEY" {
 		t.Fatalf("provider_default identity was not lowered: %#v", identity)
+	}
+	envDigest, err := identity.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory := runtime.InventorySnapshot()
+	if len(inventory.Entries) != 1 ||
+		inventory.Entries[0].RouteIdentityDigest != envDigest {
+		t.Fatalf(
+			"provider_default inventory digest = %#v, want %q",
+			inventory,
+			envDigest,
+		)
+	}
+
+	credentialRuntime, err := NewConfiguredRuntime(
+		context.Background(),
+		ConfiguredRuntimeOptions{
+			Sources: sources,
+			Resolution: ResolveInput{
+				Getenv: getenvMap(map[string]string{}),
+				CredentialLookup: func(provider string) (string, bool, error) {
+					if provider == "openai" {
+						return "stored-provider-default", true, nil
+					}
+					return "", false, nil
+				},
+			},
+			factory: func(
+				_ context.Context,
+				config Config,
+			) (model.BaseChatModel, error) {
+				if config.APIKey != "stored-provider-default" {
+					return nil, fmt.Errorf(
+						"provider_default did not select the credential store",
+					)
+				}
+				return &routeModel{
+					provider: config.Provider,
+					recorder: &routeRecorder{},
+				}, nil
+			},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentialIdentity := credentialRuntime.routes.accountRoutes["default-openai"]
+	if credentialIdentity.AuthKind != "credential" ||
+		credentialIdentity.AuthReference != "openai" {
+		t.Fatalf(
+			"credential-store provider_default identity = %#v",
+			credentialIdentity,
+		)
+	}
+	credentialDigest, err := credentialIdentity.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentialInventory := credentialRuntime.InventorySnapshot()
+	if len(credentialInventory.Entries) != 1 ||
+		credentialInventory.Entries[0].RouteIdentityDigest != credentialDigest {
+		t.Fatalf(
+			"credential provider_default inventory = %#v, want %q",
+			credentialInventory,
+			credentialDigest,
+		)
+	}
+	if credentialDigest == envDigest {
+		t.Fatal("provider_default source drift retained the prior route digest")
 	}
 }
 

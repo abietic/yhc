@@ -34,11 +34,15 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
 	defer e.goalMu.Unlock()
-	return e.persistSessionCheckpointMessagesLocked(
+	err := e.persistSessionCheckpointMessagesLocked(
 		status,
 		checkpointMessages,
 		e.goalState,
 	)
+	if err == nil && checkpointMessages != nil {
+		e.clearContextModelDispatchBlock(checkpointMessages)
+	}
+	return err
 }
 
 // persistSessionCheckpointMessagesLocked requires planMu and goalMu. It may
@@ -48,6 +52,55 @@ func (e *QueryEngine) persistSessionCheckpointMessagesLocked(
 	status string,
 	checkpointMessages []*schema.Message,
 	goalState *goalState,
+) error {
+	return e.persistSessionCheckpointMessagesLockedWithModel(
+		status,
+		checkpointMessages,
+		goalState,
+		nil,
+	)
+}
+
+type sessionCheckpointModelOverride struct {
+	binding  *session.PersistedModelBinding
+	model    string
+	provider string
+}
+
+// persistModelControlCheckpointLocked commits one model-control candidate.
+// The caller holds planMu; the test seam verifies ordering and failure
+// classification without weakening the production recorder contract.
+func (e *QueryEngine) persistModelControlCheckpointLocked(
+	binding *session.PersistedModelBinding,
+	model string,
+	modelProvider string,
+) error {
+	if e.modelCheckpointWriter != nil {
+		return e.modelCheckpointWriter(
+			binding.Clone(),
+			model,
+			modelProvider,
+		)
+	}
+	e.goalMu.Lock()
+	defer e.goalMu.Unlock()
+	return e.persistSessionCheckpointMessagesLockedWithModel(
+		"",
+		nil,
+		e.goalState,
+		&sessionCheckpointModelOverride{
+			binding:  binding,
+			model:    model,
+			provider: modelProvider,
+		},
+	)
+}
+
+func (e *QueryEngine) persistSessionCheckpointMessagesLockedWithModel(
+	status string,
+	checkpointMessages []*schema.Message,
+	goalState *goalState,
+	modelOverride *sessionCheckpointModelOverride,
 ) error {
 	planState := e.planState
 	e.mu.Lock()
@@ -59,14 +112,26 @@ func (e *QueryEngine) persistSessionCheckpointMessagesLocked(
 	if checkpointMessages == nil {
 		messages = append([]*schema.Message(nil), e.messages...)
 	}
+	model := e.config.Model
+	modelProvider := auth.DetectProvider(model)
+	binding := e.modelBinding.Clone()
+	if binding != nil && binding.ValidateV1() == nil {
+		model = binding.APIModel
+		modelProvider = binding.Provider
+	}
+	if modelOverride != nil {
+		binding = modelOverride.binding.Clone()
+		model = modelOverride.model
+		modelProvider = modelOverride.provider
+	}
 	meta := session.SessionMetadataFull{
 		SessionID:          e.config.SessionID,
 		ParentSessionID:    e.config.ParentSessionID,
 		ParentThreadID:     e.config.ParentThreadID,
 		ParentAgentID:      e.config.ParentAgentID,
 		ParentToolUseID:    e.config.ParentToolUseID,
-		Model:              e.config.Model,
-		Provider:           auth.DetectProvider(e.config.Model),
+		Model:              model,
+		Provider:           modelProvider,
 		ThreadID:           e.config.ThreadID,
 		AgentID:            e.config.AgentID,
 		AgentGeneration:    e.config.AgentGeneration,
@@ -81,6 +146,7 @@ func (e *QueryEngine) persistSessionCheckpointMessagesLocked(
 		PlanState:      persistedPlanState(planState),
 		GoalState:      persistedGoalState(goalState),
 		GoalBinding:    persistedGoalBinding(e.config.goalBinding),
+		ModelBinding:   binding,
 		WorktreePath:   e.config.WorktreePath,
 		WorktreeBranch: e.config.WorktreeBranch,
 		AdditionalDirs: append([]string(nil), e.config.AdditionalDirs...),

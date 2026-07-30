@@ -182,3 +182,19 @@ func TestGetEffectiveContextWindowSizeModelLookup(t *testing.T) {
 		t.Fatalf("expected env override 50000, got %d", got)
 	}
 }
+
+func TestP292TokenWarningUsesAuthoritativeContextWindow(t *testing.T) {
+	t.Parallel()
+
+	window := 24000
+	state := CalculateTokenWarningStateForContextWindow(20000, "gpt-5", &window)
+	if !state.IsAboveWarningThreshold ||
+		!state.IsAboveAutoCompactThreshold ||
+		state.IsAtBlockingLimit {
+		t.Fatalf("warning state = %#v", state)
+	}
+	state = CalculateTokenWarningStateForContextWindow(21000, "gpt-5", &window)
+	if !state.IsAtBlockingLimit {
+		t.Fatalf("blocking state = %#v", state)
+	}
+}

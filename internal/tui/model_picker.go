@@ -2,12 +2,13 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	modelcaps "github.com/abietic/yhc/engine/model"
+	"github.com/abietic/yhc/engine/provider"
 )
 
 // modelPickerItem represents a single selectable row in the model picker.
@@ -15,7 +16,7 @@ import (
 type modelPickerItem struct {
 	isHeader bool   // true for provider group header (non-selectable)
 	provider string // provider name (for headers)
-	entry    modelcaps.RegistryEntry
+	entry    provider.RuntimeInventoryEntry
 }
 
 // ModelPicker renders a modal overlay for browsing and selecting models.
@@ -48,12 +49,15 @@ func (p *ModelPicker) SetRenderEnvironment(env RenderEnvironment) {
 	p.styles = p.environment.styles
 }
 
-// Show makes the picker visible with the given registry data and current model.
-func (p *ModelPicker) Show(registry *modelcaps.ModelRegistry, currentModel string) {
+// Show makes the picker visible with the configured inventory and current selector.
+func (p *ModelPicker) Show(
+	inventory provider.RuntimeInventorySnapshot,
+	currentModel string,
+) {
 	p.visible = true
 	p.currentModel = currentModel
 	p.offset = 0
-	p.items = p.buildItems(registry)
+	p.items = p.buildItems(inventory)
 	p.cursor = p.findFirstSelectable()
 	// Try to position cursor on the current model
 	if idx := p.findModel(currentModel); idx >= 0 {
@@ -81,7 +85,7 @@ func (p *ModelPicker) HandleKey(msg tea.KeyPressMsg) (selectedModel string, dism
 
 	case "enter":
 		if p.cursor >= 0 && p.cursor < len(p.items) && !p.items[p.cursor].isHeader {
-			selected := p.items[p.cursor].entry.ModelID
+			selected := p.items[p.cursor].entry.Selector
 			p.Close()
 			return selected, true
 		}
@@ -196,20 +200,35 @@ func (p *ModelPicker) Overlay(base string, width, height int) string {
 	return view
 }
 
-// buildItems constructs the flat list of display items from grouped providers.
-func (p *ModelPicker) buildItems(registry *modelcaps.ModelRegistry) []modelPickerItem {
-	groups := registry.GroupedByProvider()
+// buildItems constructs the flat list of display items from configured routes.
+func (p *ModelPicker) buildItems(
+	inventory provider.RuntimeInventorySnapshot,
+) []modelPickerItem {
+	grouped := make(map[string][]provider.RuntimeInventoryEntry)
+	providers := make([]string, 0)
+	for _, entry := range inventory.Entries {
+		if _, exists := grouped[entry.Provider]; !exists {
+			providers = append(providers, entry.Provider)
+		}
+		grouped[entry.Provider] = append(grouped[entry.Provider], entry)
+	}
+	sort.Strings(providers)
 	var items []modelPickerItem
 
-	for i, group := range groups {
+	for i, providerName := range providers {
 		// Add blank separator line between groups (except the first)
 		if i > 0 {
 			items = append(items, modelPickerItem{isHeader: true, provider: ""})
 		}
 		// Provider header
-		items = append(items, modelPickerItem{isHeader: true, provider: group.Provider})
+		items = append(items, modelPickerItem{isHeader: true, provider: providerName})
 		// Models in group
-		for _, entry := range group.Models {
+		entries := grouped[providerName]
+		sort.Slice(entries, func(i, j int) bool {
+			return strings.ToLower(entries[i].Selector) <
+				strings.ToLower(entries[j].Selector)
+		})
+		for _, entry := range entries {
 			items = append(items, modelPickerItem{isHeader: false, entry: entry})
 		}
 	}
@@ -245,7 +264,7 @@ func (p *ModelPicker) renderItems(
 
 		// Model row
 		entry := item.entry
-		isCurrent := strings.EqualFold(entry.ModelID, p.currentModel)
+		isCurrent := strings.EqualFold(entry.Selector, p.currentModel)
 		isCursor := i == p.cursor
 
 		// Marker: check for current, space otherwise
@@ -257,17 +276,17 @@ func (p *ModelPicker) renderItems(
 		// Display name (left-aligned)
 		name := entry.DisplayName
 		if name == "" {
-			name = entry.ModelID
+			name = entry.Selector
 		}
 
 		// Capability icons
 		caps := p.renderCapabilities(entry)
 
 		// Token limit
-		tokens := formatTokens(entry.MaxContextTokens)
+		tokens := formatTokens(entry.Metadata.ContextWindowTokens.Value)
 
 		// Cost tier indicator
-		tier := renderCostTier(entry.CostTier)
+		tier := renderCostTier(entry.Metadata.CostTier.Value)
 
 		// Compose the line
 		// Layout: "  [marker] name   [caps] [tokens] [tier]"
@@ -298,15 +317,17 @@ func (p *ModelPicker) renderItems(
 }
 
 // renderCapabilities renders capability icons for a model entry.
-func (p *ModelPicker) renderCapabilities(entry modelcaps.RegistryEntry) string {
+func (p *ModelPicker) renderCapabilities(
+	entry provider.RuntimeInventoryEntry,
+) string {
 	var icons []string
-	if entry.SupportsToolCalls {
+	if entry.Metadata.Tools.Value {
 		icons = append(icons, "T")
 	}
-	if entry.SupportsThinking {
+	if entry.Metadata.Thinking.Value {
 		icons = append(icons, "R")
 	}
-	if entry.SupportsMedia {
+	if entry.Metadata.Images.Value || entry.Metadata.PDFs.Value {
 		icons = append(icons, "V")
 	}
 	if len(icons) == 0 {
@@ -371,7 +392,7 @@ func (p *ModelPicker) findLastSelectable() int {
 func (p *ModelPicker) findModel(modelID string) int {
 	normalized := strings.TrimSpace(modelID)
 	for i, item := range p.items {
-		if !item.isHeader && strings.EqualFold(item.entry.ModelID, normalized) {
+		if !item.isHeader && strings.EqualFold(item.entry.Selector, normalized) {
 			return i
 		}
 	}
@@ -411,15 +432,15 @@ func formatTokens(tokens int) string {
 }
 
 // renderCostTier renders a cost tier as a short label.
-func renderCostTier(tier modelcaps.CostTier) string {
+func renderCostTier(tier string) string {
 	switch tier {
-	case modelcaps.CostTierPremium:
+	case "premium":
 		return "$$$"
-	case modelcaps.CostTierStandard:
+	case "standard":
 		return "$$"
-	case modelcaps.CostTierBudget:
+	case "budget":
 		return "$"
-	case modelcaps.CostTierFree:
+	case "free":
 		return "free"
 	default:
 		return ""

@@ -434,6 +434,7 @@ func (s *SessionService) CreateFork(
 			ThreadID:        branch.NewSessionID,
 			Model:           source.Model,
 			Provider:        source.Provider,
+			ModelBinding:    source.ModelBinding,
 		},
 		OperationID: operationID,
 	}
@@ -475,13 +476,21 @@ func (s *SessionService) forkSource(
 		return session.SessionInfo{}, nil, -1, errors.New("cannot fork an empty conversation")
 	}
 	kernelSelectionErr := e.queryKernelSelection.err
+	binding := e.modelBinding.Clone()
+	resolvedModel := e.config.Model
+	resolvedProvider := auth.DetectProvider(resolvedModel)
+	if binding != nil && binding.ValidateV1() == nil {
+		resolvedModel = binding.APIModel
+		resolvedProvider = binding.Provider
+	}
 	metadata := &session.SessionMetadataFull{
 		SessionID:          e.config.SessionID,
 		ParentSessionID:    e.config.ParentSessionID,
 		ParentThreadID:     e.config.ParentThreadID,
 		ParentAgentID:      e.config.ParentAgentID,
-		Model:              e.config.Model,
-		Provider:           auth.DetectProvider(e.config.Model),
+		Model:              resolvedModel,
+		Provider:           resolvedProvider,
+		ModelBinding:       binding,
 		ThreadID:           e.config.ThreadID,
 		AgentID:            e.config.AgentID,
 		AgentGeneration:    e.config.AgentGeneration,
@@ -511,8 +520,9 @@ func (s *SessionService) forkSource(
 		TranscriptPath: e.transcript.Path(),
 		ThreadID:       e.config.ThreadID,
 		AgentID:        e.config.AgentID,
-		Model:          e.config.Model,
+		Model:          resolvedModel,
 		Provider:       metadata.Provider,
+		ModelBinding:   session.SafeModelBindingProjection(binding),
 	}
 	e.mu.Unlock()
 	e.planMu.Unlock()

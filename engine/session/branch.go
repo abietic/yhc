@@ -485,6 +485,7 @@ func childForkMetadata(
 			graphInterrupt := *source.GraphInterrupt
 			child.GraphInterrupt = &graphInterrupt
 		}
+		child.ModelBinding = source.ModelBinding.Clone()
 	}
 	sourceThreadID := child.ThreadID
 	sourceAgentID := child.AgentID
@@ -1096,8 +1097,11 @@ type SessionMetadataFull struct {
 	// into mutation authority.
 	GoalBinding    *PersistedGoalBinding    `json:"goal_binding,omitempty"`
 	GraphInterrupt *PersistedGraphInterrupt `json:"graph_interrupt,omitempty"`
-	WorktreePath   string                   `json:"worktree_path,omitempty"`
-	WorktreeBranch string                   `json:"worktree_branch,omitempty"`
+	// ModelBinding is the additive logical route identity. Unsupported nested
+	// versions remain opaque and inert until an explicit successful rebind.
+	ModelBinding   *PersistedModelBinding `json:"model_binding,omitempty"`
+	WorktreePath   string                 `json:"worktree_path,omitempty"`
+	WorktreeBranch string                 `json:"worktree_branch,omitempty"`
 	// AdditionalDirs restores the explicitly expanded working scope.
 	AdditionalDirs []string `json:"additional_dirs,omitempty"`
 	// AgentIDs identifies child Agent records associated with this session.

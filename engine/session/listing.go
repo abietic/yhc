@@ -62,6 +62,7 @@ type SessionInfo struct {
 	BranchName      string // Human-readable branch name (if set).
 	Model           string // Model identifier when recoverable from metadata.
 	Provider        string // Model provider when recoverable from metadata.
+	ModelBinding    ModelBindingProjection
 	ThreadID        string // Runtime thread identity when persisted.
 	AgentID         string // Local Agent identity when this is an Agent transcript.
 	AgentName       string // User-facing Agent name/nickname.
@@ -615,6 +616,7 @@ func parseSessionInfo(head, tail string, stat os.FileInfo) *SessionInfo {
 	if full != nil {
 		info.Model = full.Model
 		info.Provider = full.Provider
+		info.ModelBinding = SafeModelBindingProjection(full.ModelBinding)
 		if full.CWD != "" {
 			info.CWD = full.CWD
 		}
@@ -663,6 +665,9 @@ func parseSessionInfo(head, tail string, stat os.FileInfo) *SessionInfo {
 	}
 	if info.Status == "" {
 		info.Status = extractMetaValue(tail, "status")
+	}
+	if info.ModelBinding.State == "" {
+		info.ModelBinding.State = ModelBindingStateAbsent
 	}
 
 	return info

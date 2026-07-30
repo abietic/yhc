@@ -1081,6 +1081,22 @@ func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer
 		}
 		fmt.Fprintln(stderr)
 	}
+	if runtime.UsesNamedPortfolio() {
+		inventory := runtime.InventorySnapshot()
+		for _, entry := range inventory.Entries {
+			if !strings.EqualFold(entry.Selector, inventory.Default) {
+				continue
+			}
+			fmt.Fprintf(
+				stderr,
+				"Selected model profile %s (%s:%s)\n",
+				entry.Selector,
+				entry.Provider,
+				entry.APIModel,
+			)
+			break
+		}
+	}
 	if fallbackModel != "" && !runtime.UsesNamedPortfolio() {
 		fallbackConfig, prepareErr := runtime.PrepareModel(ctx, fallbackModel)
 		if prepareErr != nil {
