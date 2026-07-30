@@ -51,6 +51,18 @@ type AgentTranscriptMessage struct {
 	Kind              string
 	Source            string
 	Replay            bool
+	PromptParts       []AgentTranscriptPromptPart
+}
+
+// AgentTranscriptPromptPart is a presentation-safe ordered prompt part.
+type AgentTranscriptPromptPart struct {
+	Kind        string
+	Text        string
+	MIMEType    string
+	SizeBytes   int64
+	Width       int
+	Height      int
+	ImageDetail string
 }
 
 // AgentTranscriptPage is a read-only selector result. Runtime state owns the
@@ -177,6 +189,13 @@ func (e *QueryEngine) AgentTranscriptPage(
 		}
 		seen[recordKey] = entry.RecordOffset
 	}
+	durableMessages, err := agentTranscriptMessagesFromDurable(
+		durable.Entries,
+		mode != ThreadModeLiveAttach,
+	)
+	if err != nil {
+		return AgentTranscriptPage{}, true, err
+	}
 
 	response := AgentTranscriptPage{
 		Revision:     revision,
@@ -187,7 +206,7 @@ func (e *QueryEngine) AgentTranscriptPage(
 		AttachMode:   mode,
 		Replay:       mode != ThreadModeLiveAttach,
 		Storage:      "durable",
-		Messages:     agentTranscriptMessagesFromDurable(durable.Entries, mode != ThreadModeLiveAttach),
+		Messages:     durableMessages,
 		HasMore:      durable.HasMore,
 		BytesRead:    durable.BytesRead + durable.CompatibilityBytes,
 		Corruptions:  durable.Corruptions,
@@ -281,7 +300,7 @@ func agentTranscriptAttachmentMode(
 func agentTranscriptMessagesFromDurable(
 	entries []transcript.MessagePageEntry,
 	replay bool,
-) []AgentTranscriptMessage {
+) ([]AgentTranscriptMessage, error) {
 	messages := make([]AgentTranscriptMessage, 0, len(entries))
 	for _, entry := range entries {
 		if entry.Message == nil {
@@ -301,6 +320,29 @@ func agentTranscriptMessagesFromDurable(
 			Source:            "durable",
 			Replay:            replay,
 		}
+		if entry.PromptRecord != nil {
+			descriptor, err := entry.PromptRecord.Describe()
+			if err != nil {
+				return nil, fmt.Errorf(
+					"project durable prompt descriptor: %w",
+					err,
+				)
+			}
+			for _, part := range descriptor.Parts {
+				projected := AgentTranscriptPromptPart{
+					Kind: part.Kind,
+					Text: truncateRuntimeText(part.Text, maxRuntimeMessageRunes),
+				}
+				if part.Image != nil {
+					projected.MIMEType = part.Image.MIMEType
+					projected.SizeBytes = part.Image.SizeBytes
+					projected.Width = part.Image.Width
+					projected.Height = part.Image.Height
+					projected.ImageDetail = part.Image.Detail
+				}
+				message.PromptParts = append(message.PromptParts, projected)
+			}
+		}
 		for index, call := range entry.Message.ToolCalls {
 			if index >= maxRuntimeMessageToolCalls {
 				break
@@ -313,7 +355,7 @@ func agentTranscriptMessagesFromDurable(
 		}
 		messages = append(messages, message)
 	}
-	return messages
+	return messages, nil
 }
 
 func mergeAgentTranscriptRuntime(

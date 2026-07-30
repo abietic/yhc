@@ -11,8 +11,10 @@ import (
 	"errors"
 	"hash/fnv"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/abietic/yhc/engine/internal/mediaimage"
@@ -49,6 +51,10 @@ const (
 	StepSyncRoot           Step = "sync_root"
 	StepOpenBlob           Step = "open_blob"
 	StepReadBlob           Step = "read_blob"
+	StepCollectScan        Step = "collect_scan"
+	StepCollectPrecommit   Step = "collect_precommit"
+	StepCollectRemoveBlob  Step = "collect_remove_blob"
+	StepCollectSyncBlobDir Step = "collect_sync_blob_dir"
 )
 
 type faultHook func(Step) error
@@ -306,6 +312,294 @@ func (s *Store) Resolve(ctx context.Context, ref Ref) ([]byte, error) {
 		return nil, err
 	}
 	return data, nil
+}
+
+// CopyTo resolves and revalidates one source ref, then publishes an ordinary
+// byte copy under a newly minted identity in the target Session store.
+func (s *Store) CopyTo(
+	ctx context.Context,
+	ref Ref,
+	target *Store,
+) (Ref, error) {
+	if target == nil || target.root == "" || target.root == "." {
+		return Ref{}, bounded(CategoryStoreUnavailable, "copy media", nil)
+	}
+	if s == nil || s.root == "" || s.root == "." || s.root == target.root {
+		return Ref{}, bounded(CategoryStoreUnavailable, "copy media", nil)
+	}
+	data, err := s.Resolve(ctx, ref)
+	if err != nil {
+		return Ref{}, err
+	}
+	defer clear(data)
+	return target.Put(ctx, data, Metadata{
+		MIMEType: ref.MIMEType,
+		Width:    ref.Width,
+		Height:   ref.Height,
+		Kind:     "prompt_image",
+	})
+}
+
+// CollectResult reports one conservative manual collection.
+type CollectResult struct {
+	ManifestEntriesRemoved int
+	BlobsRemoved           int
+	BytesRemoved           int64
+}
+
+// Collect atomically prunes unreachable manifest entries before unlinking
+// blobs that no retained entry can reach. precommit revalidates the caller's
+// transcript/coordinator snapshot while the Store mutation lock is held.
+func (s *Store) Collect(
+	ctx context.Context,
+	liveRefs []Ref,
+	precommit func() error,
+) (CollectResult, error) {
+	if s == nil || s.root == "" || s.root == "." {
+		return CollectResult{}, bounded(
+			CategoryStoreUnavailable,
+			"collect media",
+			nil,
+		)
+	}
+	if err := contextError(ctx); err != nil {
+		return CollectResult{}, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	root, err := openPrivateRoot(s.root)
+	if err != nil {
+		return CollectResult{}, err
+	}
+	defer root.Close() //nolint:errcheck
+	manifest, err := s.readManifestFrom(ctx, root)
+	if err != nil {
+		return CollectResult{}, err
+	}
+
+	retained := emptyManifest()
+	retainedDigests := make(map[string]struct{})
+	for _, ref := range liveRefs {
+		if err := ref.Validate(); err != nil {
+			return CollectResult{}, err
+		}
+		entry, exists := manifest.Entries[ref.MediaID]
+		if !exists {
+			return CollectResult{}, bounded(
+				CategoryMediaMissing,
+				"collect live reference",
+				nil,
+			)
+		}
+		if !entry.MatchesRef(ref) {
+			return CollectResult{}, bounded(
+				CategoryMediaCorrupt,
+				"collect live reference",
+				nil,
+			)
+		}
+		prefixPath := filepath.Join(
+			blobDirectory,
+			digestDirectory,
+			entry.Digest[:2],
+		)
+		prefixRoot, openErr := openPrivateSubroot(root, prefixPath)
+		if openErr != nil {
+			return CollectResult{}, openErr
+		}
+		validateErr := s.validateBlob(ctx, prefixRoot, entry.Digest, entry)
+		closeErr := prefixRoot.Close()
+		if validateErr != nil {
+			return CollectResult{}, validateErr
+		}
+		if closeErr != nil {
+			return CollectResult{}, bounded(
+				CategoryStoreUnavailable,
+				"close live blob directory",
+				closeErr,
+			)
+		}
+		retained.Entries[ref.MediaID] = entry
+		retainedDigests[entry.Digest] = struct{}{}
+	}
+
+	blobs, err := s.collectBlobInventory(root)
+	if err != nil {
+		return CollectResult{}, err
+	}
+	if err := s.before(StepCollectPrecommit); err != nil {
+		return CollectResult{}, err
+	}
+	if precommit != nil {
+		if err := precommit(); err != nil {
+			return CollectResult{}, bounded(
+				CategoryStoreUnavailable,
+				"revalidate collection",
+				err,
+			)
+		}
+	}
+	if err := contextError(ctx); err != nil {
+		return CollectResult{}, err
+	}
+
+	result := CollectResult{
+		ManifestEntriesRemoved: len(manifest.Entries) - len(retained.Entries),
+	}
+	if result.ManifestEntriesRemoved > 0 {
+		if err := s.writeManifest(root, retained); err != nil {
+			return CollectResult{}, err
+		}
+	}
+
+	syncedDirs := make(map[string]struct{})
+	for _, blob := range blobs {
+		if !blob.temporary {
+			if _, keep := retainedDigests[blob.digest]; keep {
+				continue
+			}
+		}
+		if err := s.before(StepCollectRemoveBlob); err != nil {
+			return result, err
+		}
+		if err := root.Remove(blob.path); err != nil {
+			return result, bounded(
+				CategoryDurabilityUncertain,
+				"remove orphan blob",
+				err,
+			)
+		}
+		result.BlobsRemoved++
+		result.BytesRemoved += blob.size
+		syncedDirs[filepath.Dir(blob.path)] = struct{}{}
+	}
+	for directory := range syncedDirs {
+		subroot, openErr := openPrivateSubroot(root, directory)
+		if openErr != nil {
+			return result, openErr
+		}
+		if err := s.before(StepCollectSyncBlobDir); err != nil {
+			subroot.Close() //nolint:errcheck
+			return result, err
+		}
+		syncErr := syncRootDirectory(subroot)
+		closeErr := subroot.Close()
+		if syncErr != nil {
+			return result, bounded(
+				CategoryDurabilityUncertain,
+				"sync collected blob directory",
+				syncErr,
+			)
+		}
+		if closeErr != nil {
+			return result, bounded(
+				CategoryStoreUnavailable,
+				"close collected blob directory",
+				closeErr,
+			)
+		}
+	}
+	if err := rootStillBound(s.root, root); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+type collectBlobFile struct {
+	path      string
+	digest    string
+	size      int64
+	temporary bool
+}
+
+func (s *Store) collectBlobInventory(
+	root *os.Root,
+) ([]collectBlobFile, error) {
+	if err := s.before(StepCollectScan); err != nil {
+		return nil, err
+	}
+	const maxCollectEntries = MaxManifestEntries*2 + 512
+	start := filepath.Join(blobDirectory, digestDirectory)
+	files := make([]collectBlobFile, 0)
+	entries := 0
+	err := fs.WalkDir(root.FS(), start, func(
+		path string,
+		entry fs.DirEntry,
+		walkErr error,
+	) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		info, err := root.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return bounded(CategoryUnsafePath, "scan media blobs", nil)
+		}
+		if entry.IsDir() {
+			if err := validateCollectDirectory(path, start, info); err != nil {
+				return err
+			}
+			return nil
+		}
+		entries++
+		if entries > maxCollectEntries ||
+			!info.Mode().IsRegular() ||
+			info.Mode().Perm()&0o077 != 0 {
+			return bounded(CategoryUnsafePath, "scan media blobs", nil)
+		}
+		name := filepath.Base(path)
+		prefix := filepath.Base(filepath.Dir(path))
+		switch {
+		case digestPattern.MatchString(name) && strings.HasPrefix(name, prefix):
+			files = append(files, collectBlobFile{
+				path:   path,
+				digest: name,
+				size:   info.Size(),
+			})
+		case strings.HasPrefix(name, ".tmp-") &&
+			validMediaID(strings.TrimPrefix(name, ".tmp-")):
+			files = append(files, collectBlobFile{
+				path:      path,
+				size:      info.Size(),
+				temporary: true,
+			})
+		default:
+			return bounded(CategoryUnsafePath, "scan media blobs", nil)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, bounded(CategoryUnsafePath, "scan media blobs", err)
+	}
+	return files, nil
+}
+
+func validateCollectDirectory(
+	path string,
+	start string,
+	info os.FileInfo,
+) error {
+	if err := validatePrivateDirectoryInfo(info); err != nil {
+		return err
+	}
+	if filepath.Clean(path) == filepath.Clean(start) {
+		return nil
+	}
+	rel, err := filepath.Rel(start, path)
+	if err != nil ||
+		filepath.Dir(rel) != "." ||
+		len(rel) != 2 {
+		return bounded(CategoryUnsafePath, "scan media blob directory", nil)
+	}
+	decoded, err := hex.DecodeString(rel)
+	if err != nil || len(decoded) != 1 {
+		return bounded(CategoryUnsafePath, "scan media blob directory", nil)
+	}
+	return nil
 }
 
 func (s *Store) ensureLayout() (*os.Root, error) {

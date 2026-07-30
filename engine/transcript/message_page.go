@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/internal/promptrecord"
 )
 
 const (
@@ -31,8 +33,8 @@ var (
 	// ErrTranscriptEntryIdentityConflict reports the same persisted record ID
 	// on different physical records. Returning the page would make dedup unsafe.
 	ErrTranscriptEntryIdentityConflict = errors.New("transcript entry identity conflict")
-	// ErrTranscriptRichPagingUnsupported prevents bounded paging from silently
-	// omitting ref-backed prompt records before P30.2c owns typed descriptors.
+	// ErrTranscriptRichPagingUnsupported is retained for compatibility with
+	// P30.2a callers. P30.2c pages validated ref-backed prompt records.
 	ErrTranscriptRichPagingUnsupported = errors.New("ref-backed transcript paging is unsupported")
 )
 
@@ -79,11 +81,13 @@ type MessagePageRequest struct {
 
 // MessagePageEntry is one active-context message in transcript source order.
 type MessagePageEntry struct {
-	Identity     MessageEntryIdentity
-	Timestamp    time.Time
-	Kind         string
-	Message      *schema.Message
-	RecordOffset int64
+	Identity      MessageEntryIdentity
+	Timestamp     time.Time
+	Kind          string
+	Message       *schema.Message
+	PromptRecord  *promptrecord.Record
+	RuntimeItemID string
+	RecordOffset  int64
 }
 
 // MessagePageResult is one bounded active-context page. FileInfo and Next are
@@ -100,12 +104,14 @@ type MessagePageResult struct {
 }
 
 type selectedMessageRecord struct {
-	entry        recordEntry
-	message      *schema.Message
-	messageIndex int
-	recordOffset int64
-	ordinal      uint64
-	ordinalKnown bool
+	entry         recordEntry
+	message       *schema.Message
+	promptRecord  *promptrecord.Record
+	runtimeItemID string
+	messageIndex  int
+	recordOffset  int64
+	ordinal       uint64
+	ordinalKnown  bool
 }
 
 // LoadMessagePage reads the newest active-context messages backwards and
@@ -223,10 +229,12 @@ func LoadMessagePage(request MessagePageRequest) (*MessagePageResult, error) {
 				Record: identity,
 				Index:  selectedRecord.messageIndex,
 			},
-			Timestamp:    selectedRecord.entry.Timestamp,
-			Kind:         selectedRecord.entry.Kind,
-			Message:      selectedRecord.message,
-			RecordOffset: selectedRecord.recordOffset,
+			Timestamp:     selectedRecord.entry.Timestamp,
+			Kind:          selectedRecord.entry.Kind,
+			Message:       selectedRecord.message,
+			PromptRecord:  selectedRecord.promptRecord,
+			RuntimeItemID: selectedRecord.runtimeItemID,
+			RecordOffset:  selectedRecord.recordOffset,
 		})
 	}
 	return result, nil
@@ -330,7 +338,9 @@ func selectLifecyclePage(
 		return fmt.Errorf("%w: lifecycle record no longer decodes", ErrTranscriptRevisionChanged)
 	}
 	if entryContainsMediaRefs(entry) {
-		return ErrTranscriptRichPagingUnsupported
+		if err := projectPromptRecord(&entry); err != nil {
+			return err
+		}
 	}
 	if boundary.MessageBefore > len(entry.Messages) {
 		return fmt.Errorf("%w: lifecycle message boundary changed", ErrTranscriptRevisionChanged)
@@ -342,13 +352,16 @@ func selectLifecyclePage(
 		if message == nil {
 			continue
 		}
+		prompt, runtimeItemID := promptRecordAt(entry, messageBefore)
 		*selected = append(*selected, selectedMessageRecord{
-			entry:        entry,
-			message:      message,
-			messageIndex: messageBefore,
-			recordOffset: boundary.LifecycleOffset,
-			ordinal:      boundary.RecordOrdinal,
-			ordinalKnown: boundary.RecordOrdinalKnown,
+			entry:         entry,
+			message:       message,
+			promptRecord:  prompt,
+			runtimeItemID: runtimeItemID,
+			messageIndex:  messageBefore,
+			recordOffset:  boundary.LifecycleOffset,
+			ordinal:       boundary.RecordOrdinal,
+			ordinalKnown:  boundary.RecordOrdinalKnown,
 		})
 	}
 	if messageBefore > 0 {
@@ -399,11 +412,18 @@ func selectReverseMessagePage(
 		}
 		entry, decodeErr := decodeMessagePageRecord(line)
 		if decodeErr != nil {
+			if bytes.Contains(line, []byte(`"user_prompt"`)) ||
+				bytes.Contains(line, []byte(`"prompt_messages"`)) ||
+				durablePromptKindPattern.Match(line) {
+				return &promptrecord.Error{Category: "malformed_record"}
+			}
 			result.Corruptions++
 			continue
 		}
 		if entryContainsMediaRefs(entry) {
-			return ErrTranscriptRichPagingUnsupported
+			if err := projectPromptRecord(&entry); err != nil {
+				return err
+			}
 		}
 		ordinal := uint64(0)
 		if ordinalKnown {
@@ -421,13 +441,16 @@ func selectReverseMessagePage(
 				if message == nil {
 					continue
 				}
+				prompt, runtimeItemID := promptRecordAt(entry, messageBefore)
 				*selected = append(*selected, selectedMessageRecord{
-					entry:        entry,
-					message:      message,
-					messageIndex: messageBefore,
-					recordOffset: start,
-					ordinal:      ordinal,
-					ordinalKnown: ordinalKnown,
+					entry:         entry,
+					message:       message,
+					promptRecord:  prompt,
+					runtimeItemID: runtimeItemID,
+					messageIndex:  messageBefore,
+					recordOffset:  start,
+					ordinal:       ordinal,
+					ordinalKnown:  ordinalKnown,
 				})
 			}
 			if messageBefore > 0 {
@@ -449,13 +472,16 @@ func selectReverseMessagePage(
 			return nil
 		}
 		if entry.Message != nil {
+			prompt, runtimeItemID := promptRecordAt(entry, 0)
 			*selected = append(*selected, selectedMessageRecord{
-				entry:        entry,
-				message:      entry.Message,
-				messageIndex: 0,
-				recordOffset: start,
-				ordinal:      ordinal,
-				ordinalKnown: ordinalKnown,
+				entry:         entry,
+				message:       entry.Message,
+				promptRecord:  prompt,
+				runtimeItemID: runtimeItemID,
+				messageIndex:  0,
+				recordOffset:  start,
+				ordinal:       ordinal,
+				ordinalKnown:  ordinalKnown,
 			})
 		}
 	}
@@ -473,6 +499,24 @@ func selectReverseMessagePage(
 
 func entryContainsMediaRefs(entry recordEntry) bool {
 	return entry.UserPrompt != nil || len(entry.PromptMessages) > 0
+}
+
+func promptRecordAt(
+	entry recordEntry,
+	messageIndex int,
+) (*promptrecord.Record, string) {
+	if messageIndex == 0 && entry.UserPrompt != nil {
+		record := entry.UserPrompt.Clone()
+		return &record, entry.RuntimeItemID
+	}
+	for _, indexed := range entry.PromptMessages {
+		if indexed.Index != messageIndex {
+			continue
+		}
+		record := indexed.Prompt.Clone()
+		return &record, indexed.RuntimeItemID
+	}
+	return nil, ""
 }
 
 func readTranscriptLineBefore(

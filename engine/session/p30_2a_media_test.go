@@ -3,12 +3,15 @@ package session
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
@@ -17,34 +20,297 @@ import (
 	"github.com/abietic/yhc/engine/transcript"
 )
 
-func TestP302aBranchAndExportRejectBeforeDestinationMutation(t *testing.T) {
+func TestP302cBranchCopiesPrivateMediaAndExportIsSanitized(t *testing.T) {
 	dir := t.TempDir()
-	createP302aSession(t, dir, "source")
+	sourcePath := createP302aSession(t, dir, "source")
+	sourceRaw, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceInfo, err := os.Stat(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceListing, err := ReadSessionLite(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sourceListing == nil || sourceListing.DurableMedia != DurableMediaRefs {
+		t.Fatalf("source durable media state = %#v", sourceListing)
+	}
 
 	branch, err := BranchSession(BranchOptions{
 		SourceSessionID: "source",
 		MessageIndex:    1,
 		NewSessionID:    "child",
+		OperationID:     "p302c-rich-branch",
 		Dir:             dir,
 	})
-	if !errors.Is(err, ErrMediaBranchUnsupported) || branch != nil {
-		t.Fatalf("BranchSession = %#v, %v", branch, err)
+	if err != nil {
+		t.Fatalf("BranchSession: %v", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(dir, "child.jsonl")); !errors.Is(
-		statErr,
-		os.ErrNotExist,
-	) {
-		t.Fatalf("branch rejection created child: %v", statErr)
+	if branch == nil || branch.MessagesCopied != 1 {
+		t.Fatalf("BranchSession = %#v", branch)
+	}
+	afterRaw, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterInfo, err := os.Stat(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(sourceRaw, afterRaw) ||
+		!sourceInfo.ModTime().Equal(afterInfo.ModTime()) {
+		t.Fatal("branch mutated source transcript")
+	}
+	sourceBlobs := p302cBlobPaths(t, sourcePath+mediaSidecarSuffix)
+	childBlobs := p302cBlobPaths(t, branch.TranscriptPath+mediaSidecarSuffix)
+	if len(sourceBlobs) != 1 || len(childBlobs) != 1 {
+		t.Fatalf("source blobs = %v, child blobs = %v", sourceBlobs, childBlobs)
+	}
+	sourceBlobInfo, err := os.Stat(sourceBlobs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	childBlobInfo, err := os.Stat(childBlobs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(sourceBlobInfo, childBlobInfo) {
+		t.Fatal("branch hard-linked source media")
+	}
+	reused, err := BranchSession(BranchOptions{
+		SourceSessionID: "source",
+		MessageIndex:    1,
+		NewSessionID:    "child",
+		OperationID:     "p302c-rich-branch",
+		Dir:             dir,
+	})
+	if err != nil || reused == nil || !reused.Reused ||
+		reused.TranscriptPath != branch.TranscriptPath {
+		t.Fatalf("rich branch retry = %#v, %v", reused, err)
+	}
+	if paths := p302cBlobPaths(
+		t,
+		branch.TranscriptPath+mediaSidecarSuffix,
+	); len(paths) != 1 {
+		t.Fatalf("rich branch retry blobs = %v", paths)
+	}
+	stages, err := filepath.Glob(branch.TranscriptPath + mediaSidecarSuffix + ".stage-*")
+	if err != nil || len(stages) != 0 {
+		t.Fatalf("branch staging remains = %v, %v", stages, err)
+	}
+	if _, err := DeleteSession(DeleteOptions{
+		SessionID: "source",
+		Dir:       dir,
+	}); err != nil {
+		t.Fatalf("delete source: %v", err)
+	}
+	childLoaded, err := transcript.NewRecorder("child", dir).LoadFull()
+	if err != nil {
+		t.Fatalf("load child after source delete: %v", err)
+	}
+	if len(childLoaded.Messages) != 1 ||
+		len(childLoaded.Messages[0].UserInputMultiContent) != 1 {
+		t.Fatalf("child projection = %#v", childLoaded)
 	}
 
 	exported, err := ExportSession(ExportOptions{
-		SessionID: "source",
+		SessionID: "child",
 		Dir:       dir,
 		Format:    ExportJSON,
 	})
-	if !errors.Is(err, ErrMediaExportUnsupported) || exported != nil {
-		t.Fatalf("ExportSession = %#v, %v", exported, err)
+	if err != nil {
+		t.Fatalf("ExportSession: %v", err)
 	}
+	for _, forbidden := range []string{
+		`"media_id"`,
+		`"digest"`,
+		`"base64_data"`,
+		transcriptPathForTest(dir, "child") + ".media",
+	} {
+		if strings.Contains(exported.Content, forbidden) {
+			t.Fatalf("export leaked %q: %s", forbidden, exported.Content)
+		}
+	}
+	var decoded ExportedSession
+	if err := json.Unmarshal([]byte(exported.Content), &decoded); err != nil {
+		t.Fatalf("decode export: %v", err)
+	}
+	if len(decoded.Messages) != 1 ||
+		len(decoded.Messages[0].Parts) != 1 ||
+		decoded.Messages[0].Parts[0].Image == nil {
+		t.Fatalf("sanitized export = %#v", decoded)
+	}
+	markdown, err := ExportSession(ExportOptions{
+		SessionID: "child",
+		Dir:       dir,
+		Format:    ExportMarkdown,
+	})
+	if err != nil {
+		t.Fatalf("markdown ExportSession: %v", err)
+	}
+	placeholder := fmt.Sprintf(
+		"[image: image/png, 12x12, %d bytes, detail=auto]",
+		childBlobInfo.Size(),
+	)
+	if !strings.Contains(markdown.Content, placeholder) {
+		t.Fatalf("markdown descriptor = %s", markdown.Content)
+	}
+	for _, forbidden := range []string{
+		`media_id`,
+		`digest`,
+		`base64_data`,
+		transcriptPathForTest(dir, "child") + ".media",
+	} {
+		if strings.Contains(markdown.Content, forbidden) {
+			t.Fatalf("markdown export leaked %q: %s", forbidden, markdown.Content)
+		}
+	}
+}
+
+func TestP302cLiteListingReportsMalformedRichRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "corrupt.jsonl")
+	if err := os.WriteFile(
+		path,
+		[]byte("{\"kind\":\"user-prompt\",\"user_prompt\":\n"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	info, err := ReadSessionLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info == nil || info.DurableMedia != DurableMediaRecordCorrupt {
+		t.Fatalf("durable media state = %#v", info)
+	}
+}
+
+func TestP302cLiteListingReportsUnknownForUnseenLargeMiddle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "large.jsonl")
+	padding := bytes.Repeat(
+		[]byte("{\"kind\":\"metadata\",\"meta_key\":\"padding\",\"meta_value\":\"x\"}\n"),
+		1400,
+	)
+	content := append(
+		[]byte(
+			"{\"kind\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n",
+		),
+		padding...,
+	)
+	content = append(
+		content,
+		[]byte("{\"kind\":\"user-prompt\",\"user_prompt\":{\"hidden\":true}}\n")...,
+	)
+	content = append(content, padding...)
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := ReadSessionLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info == nil ||
+		info.Summary != "hello" ||
+		info.DurableMedia != DurableMediaUnknown {
+		t.Fatalf("large durable media state = %#v", info)
+	}
+}
+
+func TestP302cBranchMediaFailurePublishesNoChildTranscript(t *testing.T) {
+	dir := t.TempDir()
+	sourcePath := createP302aSession(t, dir, "source-corrupt")
+	sourceRaw, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(findP302aBlob(t, sourcePath+mediaSidecarSuffix)); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := BranchSession(BranchOptions{
+		SourceSessionID: "source-corrupt",
+		MessageIndex:    1,
+		NewSessionID:    "child-corrupt",
+		Dir:             dir,
+	})
+	if err == nil || result != nil {
+		t.Fatalf("corrupt branch = %#v, %v", result, err)
+	}
+	afterRaw, readErr := os.ReadFile(sourcePath)
+	if readErr != nil || !bytes.Equal(sourceRaw, afterRaw) {
+		t.Fatalf("branch changed source transcript: %v", readErr)
+	}
+	for _, path := range []string{
+		transcriptPathForTest(dir, "child-corrupt"),
+		transcriptPathForTest(dir, "child-corrupt") + mediaSidecarSuffix,
+	} {
+		if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("failed branch published %s: %v", path, statErr)
+		}
+	}
+	stages, globErr := filepath.Glob(
+		transcriptPathForTest(dir, "child-corrupt") +
+			mediaSidecarSuffix +
+			".stage-*",
+	)
+	if globErr != nil || len(stages) != 0 {
+		t.Fatalf("failed branch staging remains = %v, %v", stages, globErr)
+	}
+}
+
+func TestP302cBranchRejectsPreexistingTargetMediaSidecar(t *testing.T) {
+	dir := t.TempDir()
+	_ = createP302aSession(t, dir, "source-preexisting")
+	childPath := transcriptPathForTest(dir, "child-preexisting")
+	if err := os.Mkdir(childPath+mediaSidecarSuffix, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := BranchSession(BranchOptions{
+		SourceSessionID: "source-preexisting",
+		MessageIndex:    1,
+		NewSessionID:    "child-preexisting",
+		Dir:             dir,
+	})
+	if err == nil || result != nil {
+		t.Fatalf("preexisting target branch = %#v, %v", result, err)
+	}
+	if _, statErr := os.Lstat(childPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("preexisting target published transcript: %v", statErr)
+	}
+	if info, statErr := os.Lstat(childPath + mediaSidecarSuffix); statErr != nil ||
+		!info.IsDir() {
+		t.Fatalf("preexisting sidecar was changed: %#v, %v", info, statErr)
+	}
+}
+
+func transcriptPathForTest(dir, sessionID string) string {
+	return filepath.Join(dir, sessionID+".jsonl")
+}
+
+func p302cBlobPaths(t *testing.T, root string) []string {
+	t.Helper()
+	var paths []string
+	err := filepath.WalkDir(root, func(
+		path string,
+		entry os.DirEntry,
+		walkErr error,
+	) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.Type().IsRegular() && len(entry.Name()) == 64 {
+			paths = append(paths, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paths
 }
 
 func TestP302aDeleteRemovesTranscriptBeforeValidatedMedia(t *testing.T) {

@@ -515,6 +515,127 @@ func TestSessionMigration_InvalidChecksum(t *testing.T) {
 	}
 }
 
+func TestP302cSessionMigrationRejectsPrivateMedia(t *testing.T) {
+	agent, err := NewAgent(Config{
+		CWD:          t.TempDir(),
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+		MaxTurns:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+	t.Cleanup(agent.Close)
+
+	ctx := context.Background()
+	sessionID := acpsdk.SessionId("p302c-private-export")
+	sessionCWD := t.TempDir()
+	exportEngine := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:     string(sessionID),
+		TranscriptDir: t.TempDir(),
+		CWD:           sessionCWD,
+		ChatModel:     &mockChatModel{},
+		Model:         "mock-model",
+	})
+	agent.mu.Lock()
+	agent.sessions[sessionID] = &Session{
+		ID:        sessionID,
+		Engine:    exportEngine,
+		CreatedAt: time.Now(),
+		CWD:       sessionCWD,
+	}
+	agent.mu.Unlock()
+	privatePNG := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1" +
+		"HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	if _, err := exportEngine.EnqueueUserInput(engine.UserTurnInput{
+		Prompt: "queued private media",
+		Images: []engine.UserImage{{
+			MIMEType:   "image/png",
+			Base64Data: privatePNG,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := agent.ExportSession(ctx, sessionID)
+	if !errors.Is(err, ErrPrivateMediaMigrationUnsupported) || token != nil {
+		t.Fatalf("private export = %#v, %v", token, err)
+	}
+
+	importedEngineCreated := false
+	agent.createImportedEngineFn = func(string, string) (*engine.QueryEngine, error) {
+		importedEngineCreated = true
+		return nil, errors.New("unexpected engine creation")
+	}
+	exportedAt := time.Now()
+	err = agent.ImportSession(ctx, &SessionMigrationToken{
+		SessionID:    "private-import",
+		CWD:          t.TempDir(),
+		ExportedAt:   exportedAt,
+		PrivateMedia: true,
+		Checksum: computeMigrationChecksum(
+			"private-import",
+			exportedAt,
+		),
+	})
+	if !errors.Is(err, ErrPrivateMediaMigrationUnsupported) {
+		t.Fatalf("private import = %v", err)
+	}
+	if importedEngineCreated {
+		t.Fatal("private import created an engine before rejection")
+	}
+
+	importedEngineCreated = false
+	agent.createImportedEngineFn = func(
+		sessionID string,
+		cwd string,
+	) (*engine.QueryEngine, error) {
+		importedEngineCreated = true
+		eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+			SessionID:     sessionID,
+			TranscriptDir: t.TempDir(),
+			CWD:           cwd,
+			ChatModel:     &mockChatModel{},
+			Model:         "mock-model",
+		})
+		if _, enqueueErr := eng.EnqueueUserInput(engine.UserTurnInput{
+			Prompt: "locally discovered private media",
+			Images: []engine.UserImage{{
+				MIMEType:   "image/png",
+				Base64Data: privatePNG,
+			}},
+		}); enqueueErr != nil {
+			eng.Close()
+			return nil, enqueueErr
+		}
+		return eng, nil
+	}
+	exportedAt = time.Now()
+	err = agent.ImportSession(ctx, &SessionMigrationToken{
+		SessionID:  "private-local-import",
+		CWD:        t.TempDir(),
+		ExportedAt: exportedAt,
+		Checksum: computeMigrationChecksum(
+			"private-local-import",
+			exportedAt,
+		),
+	})
+	if !errors.Is(err, ErrPrivateMediaMigrationUnsupported) {
+		t.Fatalf("locally private import = %v", err)
+	}
+	if !importedEngineCreated {
+		t.Fatal("local private state was not inspected")
+	}
+	agent.mu.Lock()
+	_, published := agent.sessions["private-local-import"]
+	agent.mu.Unlock()
+	if published {
+		t.Fatal("private imported owner was published")
+	}
+}
+
 func TestSessionMigration_NilToken(t *testing.T) {
 	agent, err := NewAgent(Config{
 		CWD:          t.TempDir(),

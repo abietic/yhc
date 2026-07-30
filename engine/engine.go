@@ -43,6 +43,8 @@ type QueryEngine struct {
 	goalMu                       sync.Mutex
 	goalControlMu                sync.Mutex
 	goalProviderBoundary         sync.RWMutex
+	mediaLifecycleMu             sync.RWMutex
+	mediaLifecycleClosed         bool
 	planState                    PlanState
 	goalState                    *goalState
 	goalTurnRuntime              *goalTurnRuntime
@@ -1410,44 +1412,50 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			!isGraphResume &&
 			!initialTurnTranscriptStored
 		if durableRichPrompt {
-			var durableRecordErr error
-			durableRecord := runtimeItemDurablePrompt(runtimeItem)
-			if isDurableRuntimePrompt {
-				durableRecord, durableRecordErr = durablePromptWithAdmittedText(
-					durableRecord,
-					admittedPrompt,
-				)
-			} else {
-				durableRecord, durableRecordErr = e.persistAdmittedPromptMedia(
-					ctx,
-					turnID,
-					admittedPrompt,
-				)
-			}
-			persistErr := durableRecordErr
-			if durableRecordErr != nil && isDurableRuntimePrompt {
-				e.releaseRuntimeItem(initialRuntimeItemID)
-			}
-			if persistErr == nil {
-				persistErr = e.recordDurableUserPrompt(
-					durableRecord,
-					userMsg,
-					admittedPrompt,
-				)
-			}
-			if persistErr == nil {
-				if transcriptNeedsCheckpoint {
-					persistErr = e.recordTranscriptBoundary(
-						transcript.LifecycleCheckpoint,
-						baseMessages,
+			transcriptPersistenceErr = func() error {
+				if err := e.beginMediaLifecycleWrite(); err != nil {
+					return err
+				}
+				defer e.endMediaLifecycleWrite()
+				var durableRecordErr error
+				durableRecord := runtimeItemDurablePrompt(runtimeItem)
+				if isDurableRuntimePrompt {
+					durableRecord, durableRecordErr = durablePromptWithAdmittedText(
+						durableRecord,
+						admittedPrompt,
 					)
-				} else if len(promptHookAttachments) > 0 {
-					persistErr = e.recordTranscriptMessages(
-						promptHookAttachments,
+				} else {
+					durableRecord, durableRecordErr = e.persistAdmittedPromptMedia(
+						ctx,
+						turnID,
+						admittedPrompt,
 					)
 				}
-			}
-			transcriptPersistenceErr = persistErr
+				persistErr := durableRecordErr
+				if durableRecordErr != nil && isDurableRuntimePrompt {
+					e.releaseRuntimeItem(initialRuntimeItemID)
+				}
+				if persistErr == nil {
+					persistErr = e.recordDurableUserPrompt(
+						durableRecord,
+						userMsg,
+						admittedPrompt,
+					)
+				}
+				if persistErr == nil {
+					if transcriptNeedsCheckpoint {
+						persistErr = e.recordTranscriptBoundary(
+							transcript.LifecycleCheckpoint,
+							baseMessages,
+						)
+					} else if len(promptHookAttachments) > 0 {
+						persistErr = e.recordTranscriptMessages(
+							promptHookAttachments,
+						)
+					}
+				}
+				return persistErr
+			}()
 		} else if isGraphResume {
 			transcriptPersistenceErr = nil
 			persistedMessageCount = len(baseMessages)
@@ -2143,6 +2151,9 @@ func (e *QueryEngine) Close() {
 
 func (e *QueryEngine) closeWithPersistence(persist bool) {
 	e.closeOnce.Do(func() {
+		e.mediaLifecycleMu.Lock()
+		e.mediaLifecycleClosed = true
+		e.mediaLifecycleMu.Unlock()
 		e.mu.Lock()
 		e.promptRouteClosed = true
 		e.promptRouteGeneration++

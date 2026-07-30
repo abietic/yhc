@@ -44,6 +44,7 @@ func TestP302aPromptRecordSurvivesLifecycleRewriteWithoutInlineBytes(
 	if !loaded.HasMediaRefs ||
 		len(loaded.MediaMessageIndexes) != 1 ||
 		loaded.MediaMessageIndexes[0] != 0 ||
+		len(loaded.AllPromptRecords) != 1 ||
 		len(loaded.Messages) != 2 {
 		t.Fatalf("loaded media projection = %#v", loaded)
 	}
@@ -63,6 +64,10 @@ func TestP302aPromptRecordSurvivesLifecycleRewriteWithoutInlineBytes(
 	if err != nil {
 		t.Fatalf("reload lifecycle: %v", err)
 	}
+	if len(loaded.PromptRecords) != 1 ||
+		len(loaded.AllPromptRecords) != 2 {
+		t.Fatalf("lifecycle reachability = %#v", loaded.AllPromptRecords)
+	}
 	assertP302aMessage(t, loaded.Messages[0])
 	if err := fresh.Replace(loaded.Messages); err != nil {
 		t.Fatalf("Replace: %v", err)
@@ -77,12 +82,67 @@ func TestP302aPromptRecordSurvivesLifecycleRewriteWithoutInlineBytes(
 	}
 	assertP302aMessage(t, reloaded.Messages[0])
 
-	_, err = LoadMessagePage(MessagePageRequest{
+	page, err := LoadMessagePage(MessagePageRequest{
 		Path:  fresh.Path(),
 		Limit: 10,
 	})
-	if !errors.Is(err, ErrTranscriptRichPagingUnsupported) {
-		t.Fatalf("LoadMessagePage error = %v", err)
+	if err != nil {
+		t.Fatalf("LoadMessagePage: %v", err)
+	}
+	if len(page.Entries) != 2 ||
+		page.Entries[0].PromptRecord == nil ||
+		page.Entries[0].Message == nil ||
+		page.Entries[0].Message.Content != "beforeafter" {
+		t.Fatalf("ref-only page = %#v", page)
+	}
+	descriptor, err := page.Entries[0].PromptRecord.Describe()
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if len(descriptor.Parts) != 3 ||
+		descriptor.Parts[1].Image == nil ||
+		descriptor.Parts[1].Image.Detail != "high" {
+		t.Fatalf("descriptor = %#v", descriptor)
+	}
+	newest, err := LoadMessagePage(MessagePageRequest{
+		Path:  fresh.Path(),
+		Limit: 1,
+	})
+	if err != nil {
+		t.Fatalf("LoadMessagePage newest: %v", err)
+	}
+	if len(newest.Entries) != 1 ||
+		newest.Entries[0].Message == nil ||
+		newest.Entries[0].Message.Role != schema.Assistant ||
+		!newest.HasMore {
+		t.Fatalf("newest page = %#v", newest)
+	}
+	older, err := LoadMessagePage(MessagePageRequest{
+		Path:         fresh.Path(),
+		Limit:        1,
+		SnapshotSize: newest.SnapshotSize,
+		Boundary:     newest.Next,
+		ExpectedFile: newest.FileInfo,
+	})
+	if err != nil {
+		t.Fatalf("LoadMessagePage older: %v", err)
+	}
+	if len(older.Entries) != 1 ||
+		older.Entries[0].PromptRecord == nil ||
+		older.Entries[0].Identity.Key() ==
+			newest.Entries[0].Identity.Key() ||
+		older.HasMore {
+		t.Fatalf("older page = %#v", older)
+	}
+	projection, err := fresh.LoadRefProjection()
+	if err != nil {
+		t.Fatalf("LoadRefProjection: %v", err)
+	}
+	if len(projection.PromptRecords) != 1 ||
+		projection.PromptRecords[0].MessageIndex != 0 ||
+		len(projection.Messages) != 2 ||
+		projection.Messages[0].Content != "beforeafter" {
+		t.Fatalf("ref projection = %#v", projection)
 	}
 	child, err := fresh.Branch("child", 1)
 	if !errors.Is(err, ErrMediaBranchUnsupported) || child != nil {
@@ -119,6 +179,29 @@ func TestP302aPromptRecordStrictFailuresAreRedacted(t *testing.T) {
 			strings.Contains(err.Error(), path) {
 			t.Fatalf("case %d leaked durable identity: %v", index, err)
 		}
+	}
+}
+
+func TestP302cMessagePageRejectsMalformedRichRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "malformed-rich.jsonl")
+	if err := os.WriteFile(
+		path,
+		[]byte(
+			"{\"kind\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"safe\"}}\n"+
+				"{\"kind\":\"user-prompt\",\"user_prompt\":\n",
+		),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	page, err := LoadMessagePage(MessagePageRequest{
+		Path:  path,
+		Limit: 10,
+	})
+	var promptErr *promptrecord.Error
+	if !errors.As(err, &promptErr) || page != nil ||
+		promptErr.Category != "malformed_record" {
+		t.Fatalf("malformed rich page = %#v, %v", page, err)
 	}
 }
 

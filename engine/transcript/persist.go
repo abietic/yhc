@@ -47,8 +47,8 @@ type DurabilityUncertainError struct {
 	Err       error
 }
 
-// ErrMediaBranchUnsupported is the P30.2a fail-closed branch guard. P30.2c
-// replaces it only after prefix-exact private media copying exists.
+// ErrMediaBranchUnsupported is the fail-closed guard for the low-level
+// transcript-only branch API. The Session lifecycle layer owns media copying.
 var ErrMediaBranchUnsupported = errors.New("media_branch_unsupported")
 
 var durablePromptKindPattern = regexp.MustCompile(
@@ -250,6 +250,22 @@ type LoadResult struct {
 	// MediaMessageIndexes identifies ref-backed prompts in the final active
 	// message projection. Indexes use the same zero-based order as Messages.
 	MediaMessageIndexes []int
+	// PromptRecords binds ref-backed prompts to the final active message
+	// projection. The records retain private refs for trusted lifecycle
+	// consumers; presentation callers must project sanitized descriptors.
+	PromptRecords []PromptRecordBinding
+	// AllPromptRecords retains every valid physical transcript ref, including
+	// superseded lifecycle snapshots. Reachability GC must preserve them while
+	// the append-only audit file still contains them.
+	AllPromptRecords []PromptRecordBinding
+}
+
+// PromptRecordBinding identifies one ref-backed prompt in the final active
+// message projection without resolving its private media bytes.
+type PromptRecordBinding struct {
+	MessageIndex  int
+	Record        promptrecord.Record
+	RuntimeItemID string
 }
 
 // NewRecorder creates a new transcript recorder.
@@ -298,6 +314,21 @@ func (r *Recorder) LoadFullContext(ctx context.Context) (*LoadResult, error) {
 	return result, nil
 }
 
+// LoadRefProjection reads the active transcript without resolving private
+// media. Ref-backed prompts are represented as user messages containing only
+// their text projection and are paired with PromptRecords.
+func (r *Recorder) LoadRefProjection() (*LoadResult, error) {
+	if r == nil {
+		return &LoadResult{}, nil
+	}
+	result, _, err := loadTranscriptFileContextMode(
+		context.Background(),
+		r.Path(),
+		false,
+	)
+	return result, err
+}
+
 func loadTranscriptFile(path string) (*LoadResult, []recordEntry, error) {
 	return loadTranscriptFileContext(context.Background(), path)
 }
@@ -305,6 +336,14 @@ func loadTranscriptFile(path string) (*LoadResult, []recordEntry, error) {
 func loadTranscriptFileContext(
 	ctx context.Context,
 	path string,
+) (*LoadResult, []recordEntry, error) {
+	return loadTranscriptFileContextMode(ctx, path, true)
+}
+
+func loadTranscriptFileContextMode(
+	ctx context.Context,
+	path string,
+	resolveMedia bool,
 ) (*LoadResult, []recordEntry, error) {
 	if path == "" {
 		return &LoadResult{}, nil, nil
@@ -336,7 +375,7 @@ func loadTranscriptFileContext(
 	}
 	entries := make([]recordEntry, 0)
 	entryLines := make([]int, 0)
-	mediaMessages := make(map[*schema.Message]struct{})
+	mediaMessages := make(map[*schema.Message]PromptRecordBinding)
 	lineNum := 0
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
@@ -383,10 +422,11 @@ func loadTranscriptFileContext(
 			}
 			continue
 		}
-		if err := materializePromptRecord(
+		if err := loadPromptRecord(
 			ctx,
 			path,
 			&entry,
+			resolveMedia,
 		); err != nil {
 			return nil, nil, err
 		}
@@ -395,13 +435,31 @@ func loadTranscriptFileContext(
 		if entry.UserPrompt != nil || len(entry.PromptMessages) > 0 {
 			result.HasMediaRefs = true
 			if entry.UserPrompt != nil && entry.Message != nil {
-				mediaMessages[entry.Message] = struct{}{}
+				binding := PromptRecordBinding{
+					MessageIndex:  -1,
+					Record:        entry.UserPrompt.Clone(),
+					RuntimeItemID: entry.RuntimeItemID,
+				}
+				mediaMessages[entry.Message] = binding
+				result.AllPromptRecords = append(
+					result.AllPromptRecords,
+					binding,
+				)
 			}
 			for _, indexed := range entry.PromptMessages {
 				if indexed.Index >= 0 &&
 					indexed.Index < len(entry.Messages) &&
 					entry.Messages[indexed.Index] != nil {
-					mediaMessages[entry.Messages[indexed.Index]] = struct{}{}
+					binding := PromptRecordBinding{
+						MessageIndex:  -1,
+						Record:        indexed.Prompt.Clone(),
+						RuntimeItemID: indexed.RuntimeItemID,
+					}
+					mediaMessages[entry.Messages[indexed.Index]] = binding
+					result.AllPromptRecords = append(
+						result.AllPromptRecords,
+						binding,
+					)
 				}
 			}
 		}
@@ -503,11 +561,13 @@ func loadTranscriptFileContext(
 		result.Revision = TranscriptRevision(fmt.Sprintf("sha256:%x", revisionHash.Sum(nil)))
 	}
 	for index, message := range result.Messages {
-		if _, ok := mediaMessages[message]; ok {
+		if binding, ok := mediaMessages[message]; ok {
 			result.MediaMessageIndexes = append(
 				result.MediaMessageIndexes,
 				index,
 			)
+			binding.MessageIndex = index
+			result.PromptRecords = append(result.PromptRecords, binding)
 		}
 	}
 	source := transcriptSourceIdentity(path)
@@ -551,6 +611,86 @@ func loadTranscriptFileContext(
 		)
 	}
 	return result, entries, nil
+}
+
+func loadPromptRecord(
+	ctx context.Context,
+	path string,
+	entry *recordEntry,
+	resolveMedia bool,
+) error {
+	if resolveMedia {
+		return materializePromptRecord(ctx, path, entry)
+	}
+	return projectPromptRecord(entry)
+}
+
+func projectPromptRecord(entry *recordEntry) error {
+	if entry == nil {
+		return nil
+	}
+	if entry.Kind == promptrecord.Kind {
+		if entry.UserPrompt == nil ||
+			entry.Message != nil ||
+			len(entry.Messages) != 0 ||
+			len(entry.PromptMessages) != 0 ||
+			entry.RuntimeItemID != "" &&
+				!validRuntimeItemDeliveryID(entry.RuntimeItemID) {
+			return &promptrecord.Error{Category: "invalid_record_envelope"}
+		}
+		message, err := promptRecordTextMessage(*entry.UserPrompt)
+		if err != nil {
+			return err
+		}
+		attachRuntimeItemDeliveryIdentity(message, entry.RuntimeItemID)
+		entry.Message = message
+		return nil
+	}
+	if entry.UserPrompt != nil || entry.RuntimeItemID != "" {
+		return &promptrecord.Error{Category: "unexpected_prompt_payload"}
+	}
+	if len(entry.PromptMessages) == 0 {
+		return nil
+	}
+	kind := LifecycleBoundaryKind(entry.Kind)
+	if !isLifecycleBoundaryKind(kind) {
+		return &promptrecord.Error{Category: "unexpected_prompt_snapshot"}
+	}
+	seen := make(map[int]struct{}, len(entry.PromptMessages))
+	for _, indexed := range entry.PromptMessages {
+		if indexed.Index < 0 ||
+			indexed.Index >= len(entry.Messages) ||
+			entry.Messages[indexed.Index] != nil {
+			return &promptrecord.Error{Category: "invalid_prompt_snapshot_index"}
+		}
+		if _, exists := seen[indexed.Index]; exists {
+			return &promptrecord.Error{Category: "duplicate_prompt_snapshot_index"}
+		}
+		seen[indexed.Index] = struct{}{}
+		message, err := promptRecordTextMessage(indexed.Prompt)
+		if err != nil {
+			return err
+		}
+		attachRuntimeItemDeliveryIdentity(message, indexed.RuntimeItemID)
+		entry.Messages[indexed.Index] = message
+	}
+	return nil
+}
+
+func promptRecordTextMessage(record promptrecord.Record) (*schema.Message, error) {
+	if err := record.Validate(); err != nil {
+		return nil, err
+	}
+	var content strings.Builder
+	for _, part := range record.Parts {
+		if part.Kind == promptrecord.PartText && part.Text != nil {
+			content.WriteString(part.Text.Text)
+		}
+	}
+	return &schema.Message{
+		Role:    schema.User,
+		Content: content.String(),
+	}, nil
 }
 
 func materializePromptRecord(
@@ -1432,8 +1572,63 @@ func (r *Recorder) BranchWithState(
 		}
 	}
 
-	messagesToCopy := result.Messages[:copyCount]
+	messagesToCopy := make([]BranchMessage, 0, copyCount)
+	for _, message := range result.Messages[:copyCount] {
+		messagesToCopy = append(messagesToCopy, BranchMessage{Message: message})
+	}
+	return r.branchProjectionWithState(newSessionID, messagesToCopy, state)
+}
 
+// BranchMessage is one final active-context message selected for a child.
+// PromptRecord is set only for a ref-backed user prompt.
+type BranchMessage struct {
+	Message       *schema.Message
+	PromptRecord  *promptrecord.Record
+	RuntimeItemID string
+}
+
+// BranchProjectionWithState commits one already-frozen active-message prefix.
+// Callers own source revision validation and private media remapping.
+func (r *Recorder) BranchProjectionWithState(
+	newSessionID string,
+	messages []BranchMessage,
+	state BranchState,
+) (*Recorder, error) {
+	if r == nil {
+		return nil, errors.New("cannot branch from nil recorder")
+	}
+	if newSessionID == "" {
+		return nil, errors.New("new session ID must not be empty")
+	}
+	if len(messages) == 0 {
+		return nil, errors.New("no messages to branch from")
+	}
+	for _, selected := range messages {
+		if selected.Message == nil {
+			return nil, errors.New("branch projection contains a nil message")
+		}
+		if selected.PromptRecord == nil {
+			if selected.RuntimeItemID != "" {
+				return nil, errors.New("branch projection has an unexpected runtime item identity")
+			}
+			continue
+		}
+		if err := selected.PromptRecord.Validate(); err != nil {
+			return nil, err
+		}
+		if selected.RuntimeItemID != "" &&
+			!validRuntimeItemDeliveryID(selected.RuntimeItemID) {
+			return nil, errors.New("branch projection has an invalid runtime item identity")
+		}
+	}
+	return r.branchProjectionWithState(newSessionID, messages, state)
+}
+
+func (r *Recorder) branchProjectionWithState(
+	newSessionID string,
+	messagesToCopy []BranchMessage,
+	state BranchState,
+) (*Recorder, error) {
 	// Create the new recorder.
 	newRec := NewRecorder(newSessionID, r.Dir)
 	newPath := newRec.Path()
@@ -1463,16 +1658,18 @@ func (r *Recorder) BranchWithState(
 	enc := json.NewEncoder(f)
 
 	// Write messages.
-	for _, msg := range messagesToCopy {
-		if msg == nil {
-			continue
-		}
-		kind := messageKind(msg)
-		if err := encodeNewTranscriptEntry(enc, recordEntry{
+	for _, selected := range messagesToCopy {
+		entry := recordEntry{
 			Timestamp: time.Now().UTC(),
-			Kind:      kind,
-			Message:   msg,
-		}); err != nil {
+			Kind:      messageKind(selected.Message),
+			Message:   selected.Message,
+		}
+		if selected.PromptRecord != nil {
+			entry.Kind = promptrecord.Kind
+			entry.UserPrompt = userPromptPointer(*selected.PromptRecord)
+			entry.RuntimeItemID = selected.RuntimeItemID
+		}
+		if err := encodeNewTranscriptEntry(enc, entry); err != nil {
 			_ = f.Close()
 			_ = os.Remove(tmpPath)
 			return nil, fmt.Errorf("encode message: %w", err)
@@ -1520,7 +1717,7 @@ func (r *Recorder) BranchWithState(
 		Timestamp: time.Now().UTC(),
 		Kind:      "metadata",
 		MetaKey:   "branch_point",
-		MetaValue: fmt.Sprintf("%d", copyCount),
+		MetaValue: fmt.Sprintf("%d", len(messagesToCopy)),
 	}); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmpPath)

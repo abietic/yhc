@@ -57,6 +57,28 @@ type ImagePart struct {
 	Detail string         `json:"detail"`
 }
 
+// Descriptor is the presentation-safe ordered projection of a durable prompt.
+// It contains no media identity, digest, path, URI, or bytes.
+type Descriptor struct {
+	Parts []PartDescriptor
+}
+
+// PartDescriptor is a closed text/image presentation union.
+type PartDescriptor struct {
+	Kind  string
+	Text  string
+	Image *ImageDescriptor
+}
+
+// ImageDescriptor contains only bounded public image metadata.
+type ImageDescriptor struct {
+	MIMEType  string
+	SizeBytes int64
+	Width     int
+	Height    int
+	Detail    string
+}
+
 // UnmarshalJSON rejects unknown fields, trailing values, unsupported versions,
 // malformed unions, duplicate media identities, and oversized text.
 func (r *Record) UnmarshalJSON(data []byte) error {
@@ -144,6 +166,75 @@ func (r Record) HasMedia() bool {
 		}
 	}
 	return false
+}
+
+// Describe returns the ordered presentation-safe prompt projection.
+func (r Record) Describe() (Descriptor, error) {
+	if err := r.Validate(); err != nil {
+		return Descriptor{}, err
+	}
+	descriptor := Descriptor{Parts: make([]PartDescriptor, 0, len(r.Parts))}
+	for _, part := range r.Parts {
+		switch part.Kind {
+		case PartText:
+			descriptor.Parts = append(descriptor.Parts, PartDescriptor{
+				Kind: PartText,
+				Text: part.Text.Text,
+			})
+		case PartImage:
+			descriptor.Parts = append(descriptor.Parts, PartDescriptor{
+				Kind: PartImage,
+				Image: &ImageDescriptor{
+					MIMEType:  part.Image.Ref.MIMEType,
+					SizeBytes: part.Image.Ref.SizeBytes,
+					Width:     part.Image.Ref.Width,
+					Height:    part.Image.Ref.Height,
+					Detail:    part.Image.Detail,
+				},
+			})
+		}
+	}
+	return descriptor, nil
+}
+
+// MediaRefs returns detached private refs in source-part order.
+func (r Record) MediaRefs() ([]mediastore.Ref, error) {
+	if err := r.Validate(); err != nil {
+		return nil, err
+	}
+	refs := make([]mediastore.Ref, 0)
+	for _, part := range r.Parts {
+		if part.Kind == PartImage && part.Image != nil {
+			refs = append(refs, part.Image.Ref)
+		}
+	}
+	return refs, nil
+}
+
+// RewriteMediaRefs clones the record and replaces every private media identity.
+// The replacement map is keyed only inside trusted lifecycle code.
+func (r Record) RewriteMediaRefs(
+	replacements map[string]mediastore.Ref,
+) (Record, error) {
+	if err := r.Validate(); err != nil {
+		return Record{}, err
+	}
+	rewritten := r.Clone()
+	for index := range rewritten.Parts {
+		part := &rewritten.Parts[index]
+		if part.Kind != PartImage || part.Image == nil {
+			continue
+		}
+		replacement, ok := replacements[part.Image.Ref.MediaID]
+		if !ok {
+			return Record{}, bounded("missing_media_replacement", nil)
+		}
+		part.Image.Ref = replacement
+	}
+	if err := rewritten.Validate(); err != nil {
+		return Record{}, err
+	}
+	return rewritten, nil
 }
 
 // Materialize resolves and revalidates every ref before returning any message.

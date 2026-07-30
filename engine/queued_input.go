@@ -60,6 +60,10 @@ func (e *QueryEngine) EnqueueUserInput(input UserTurnInput) (QueuedUserInput, er
 		},
 	}
 	if len(input.Images) > 0 && coordinator.Durable() {
+		if err := e.beginMediaLifecycleWrite(); err != nil {
+			return QueuedUserInput{}, err
+		}
+		defer e.endMediaLifecycleWrite()
 		record, recordErr := buildDurableRuntimePrompt(
 			context.Background(),
 			coordinator.mediaStore,

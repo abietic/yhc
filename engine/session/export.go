@@ -11,11 +11,12 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/internal/promptrecord"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
-// ErrMediaExportUnsupported prevents presentation export from claiming a
-// portable result while private media bytes cannot be represented.
+// ErrMediaExportUnsupported is retained for source compatibility. Export now
+// represents ref-backed prompts with sanitized descriptors.
 var ErrMediaExportUnsupported = errors.New("media_export_unsupported")
 
 // ExportFormat specifies the output format for session export.
@@ -89,8 +90,27 @@ type ExportedMessage struct {
 	Role       string `json:"role"`
 	Content    string `json:"content,omitempty"`
 	ToolCallID string `json:"tool_call_id,omitempty"`
+	// Parts is present only for ref-backed ordered prompts. It is a sanitized
+	// presentation projection and never contains private media identity.
+	Parts []ExportedPromptPart `json:"parts,omitempty"`
 	// ToolCalls is present for assistant messages that invoke tools.
 	ToolCalls []ExportedToolCall `json:"tool_calls,omitempty"`
+}
+
+// ExportedPromptPart is a closed sanitized text/image union.
+type ExportedPromptPart struct {
+	Kind  string                   `json:"kind"`
+	Text  string                   `json:"text,omitempty"`
+	Image *ExportedImageDescriptor `json:"image,omitempty"`
+}
+
+// ExportedImageDescriptor contains public presentation metadata only.
+type ExportedImageDescriptor struct {
+	MIMEType  string `json:"mime_type"`
+	SizeBytes int64  `json:"size_bytes"`
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
+	Detail    string `json:"detail"`
 }
 
 // ExportedToolCall represents a tool invocation in the export format.
@@ -114,15 +134,16 @@ func ExportSession(opts ExportOptions) (*ExportResult, error) {
 
 	// Load the full session transcript.
 	rec := transcript.NewRecorder(opts.SessionID, dir)
-	loadResult, err := rec.LoadFull()
+	loadResult, err := rec.LoadRefProjection()
 	if err != nil {
 		return nil, fmt.Errorf("load session: %w", err)
 	}
-	if loadResult.HasMediaRefs {
-		return nil, ErrMediaExportUnsupported
-	}
 	if len(loadResult.Messages) == 0 {
 		return nil, fmt.Errorf("session %s has no messages", opts.SessionID)
+	}
+	promptDescriptors, err := exportPromptDescriptors(loadResult)
+	if err != nil {
+		return nil, err
 	}
 
 	// Filter messages based on options.
@@ -137,9 +158,21 @@ func ExportSession(opts ExportOptions) (*ExportResult, error) {
 	var content string
 	switch opts.Format {
 	case ExportJSON:
-		content, err = formatJSON(opts.SessionID, metadata, messages, opts.IncludeToolCalls)
+		content, err = formatJSON(
+			opts.SessionID,
+			metadata,
+			messages,
+			promptDescriptors,
+			opts.IncludeToolCalls,
+		)
 	default: // ExportMarkdown
-		content = formatMarkdown(opts.SessionID, metadata, messages, opts.IncludeToolCalls)
+		content = formatMarkdown(
+			opts.SessionID,
+			metadata,
+			messages,
+			promptDescriptors,
+			opts.IncludeToolCalls,
+		)
 	}
 	if err != nil {
 		return nil, err
@@ -151,6 +184,28 @@ func ExportSession(opts ExportOptions) (*ExportResult, error) {
 		MessageCount: len(messages),
 		SessionID:    opts.SessionID,
 	}, nil
+}
+
+func exportPromptDescriptors(
+	loadResult *transcript.LoadResult,
+) (map[*schema.Message]promptrecord.Descriptor, error) {
+	descriptors := make(map[*schema.Message]promptrecord.Descriptor)
+	if loadResult == nil {
+		return descriptors, nil
+	}
+	for _, binding := range loadResult.PromptRecords {
+		if binding.MessageIndex < 0 ||
+			binding.MessageIndex >= len(loadResult.Messages) ||
+			loadResult.Messages[binding.MessageIndex] == nil {
+			return nil, errors.New("export prompt projection is inconsistent")
+		}
+		descriptor, err := binding.Record.Describe()
+		if err != nil {
+			return nil, err
+		}
+		descriptors[loadResult.Messages[binding.MessageIndex]] = descriptor
+	}
+	return descriptors, nil
 }
 
 // filterMessagesForExport filters messages based on export options.
@@ -279,7 +334,13 @@ func buildExportMetadata(loadResult *transcript.LoadResult, messages []*schema.M
 }
 
 // formatMarkdown formats the session as a markdown conversation.
-func formatMarkdown(sessionID string, metadata *ExportedMetadata, messages []*schema.Message, includeToolCalls bool) string {
+func formatMarkdown(
+	sessionID string,
+	metadata *ExportedMetadata,
+	messages []*schema.Message,
+	promptDescriptors map[*schema.Message]promptrecord.Descriptor,
+	includeToolCalls bool,
+) string {
 	var sb strings.Builder
 
 	// Header.
@@ -334,7 +395,11 @@ func formatMarkdown(sessionID string, metadata *ExportedMetadata, messages []*sc
 		switch msg.Role {
 		case schema.User:
 			sb.WriteString("## User\n\n")
-			sb.WriteString(msg.Content)
+			if descriptor, ok := promptDescriptors[msg]; ok {
+				writeMarkdownPrompt(&sb, descriptor)
+			} else {
+				sb.WriteString(msg.Content)
+			}
 			sb.WriteString("\n\n")
 		case schema.Assistant:
 			sb.WriteString("## Assistant\n\n")
@@ -382,8 +447,41 @@ func formatMarkdown(sessionID string, metadata *ExportedMetadata, messages []*sc
 	return sb.String()
 }
 
+func writeMarkdownPrompt(
+	sb *strings.Builder,
+	descriptor promptrecord.Descriptor,
+) {
+	for index, part := range descriptor.Parts {
+		if index > 0 {
+			sb.WriteString("\n\n")
+		}
+		if part.Kind == promptrecord.PartText {
+			sb.WriteString(part.Text)
+			continue
+		}
+		if part.Image == nil {
+			continue
+		}
+		fmt.Fprintf(
+			sb,
+			"[image: %s, %dx%d, %d bytes, detail=%s]",
+			part.Image.MIMEType,
+			part.Image.Width,
+			part.Image.Height,
+			part.Image.SizeBytes,
+			part.Image.Detail,
+		)
+	}
+}
+
 // formatJSON formats the session as structured JSON.
-func formatJSON(sessionID string, metadata *ExportedMetadata, messages []*schema.Message, includeToolCalls bool) (string, error) {
+func formatJSON(
+	sessionID string,
+	metadata *ExportedMetadata,
+	messages []*schema.Message,
+	promptDescriptors map[*schema.Message]promptrecord.Descriptor,
+	includeToolCalls bool,
+) (string, error) {
 	exported := ExportedSession{
 		SessionID:  sessionID,
 		Metadata:   metadata,
@@ -399,6 +497,9 @@ func formatJSON(sessionID string, metadata *ExportedMetadata, messages []*schema
 			Role:       string(msg.Role),
 			Content:    msg.Content,
 			ToolCallID: msg.ToolCallID,
+		}
+		if descriptor, ok := promptDescriptors[msg]; ok {
+			em.Parts = exportedPromptParts(descriptor)
 		}
 
 		if includeToolCalls {
@@ -420,4 +521,27 @@ func formatJSON(sessionID string, metadata *ExportedMetadata, messages []*schema
 	}
 
 	return string(data), nil
+}
+
+func exportedPromptParts(
+	descriptor promptrecord.Descriptor,
+) []ExportedPromptPart {
+	parts := make([]ExportedPromptPart, 0, len(descriptor.Parts))
+	for _, part := range descriptor.Parts {
+		exported := ExportedPromptPart{
+			Kind: part.Kind,
+			Text: part.Text,
+		}
+		if part.Image != nil {
+			exported.Image = &ExportedImageDescriptor{
+				MIMEType:  part.Image.MIMEType,
+				SizeBytes: part.Image.SizeBytes,
+				Width:     part.Image.Width,
+				Height:    part.Image.Height,
+				Detail:    part.Image.Detail,
+			}
+		}
+		parts = append(parts, exported)
+	}
+	return parts
 }

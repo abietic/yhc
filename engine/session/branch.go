@@ -5,20 +5,24 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/abietic/yhc/engine/internal/mediastore"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
-// ErrMediaBranchUnsupported is the P30.2a compatibility guard. P30.2c may
-// replace it only after prefix-exact private media copying is implemented.
+// ErrMediaBranchUnsupported is retained for callers that use the lower-level
+// transcript branch API. BranchSession owns prefix-exact private-media copies.
 var ErrMediaBranchUnsupported = transcript.ErrMediaBranchUnsupported
 
 // BranchOptions configures session branching behavior.
@@ -46,6 +50,8 @@ type BranchOptions struct {
 	PlanFileIdentity string
 	// Clock supplies deterministic child timestamps.
 	Clock func() time.Time
+	// Context cancels source validation and private media copying.
+	Context context.Context
 }
 
 // BranchResult contains the results of a successful branch operation.
@@ -76,8 +82,8 @@ type BranchResult struct {
 // This operation is atomic: a crash during branching cannot leave a partial
 // branch file on disk.
 func BranchSession(opts BranchOptions) (*BranchResult, error) {
-	if opts.SourceSessionID == "" {
-		return nil, errors.New("source session ID must not be empty")
+	if !isValidSessionFileID(opts.SourceSessionID) {
+		return nil, errors.New("invalid source session ID")
 	}
 	if opts.MessageIndex <= 0 {
 		return nil, errors.New("message index must be positive")
@@ -93,6 +99,8 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 	newID := opts.NewSessionID
 	if newID == "" {
 		newID = uuid.New().String()
+	} else if !isValidSessionFileID(newID) {
+		return nil, errors.New("invalid target session ID")
 	}
 
 	// Create the source recorder and branch using the transcript-level Branch.
@@ -101,14 +109,18 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 	if sourcePath == "" {
 		return nil, fmt.Errorf("cannot resolve source session path for %s", opts.SourceSessionID)
 	}
-	if _, err := os.Stat(sourcePath); err != nil {
+	sourceInfo, err := os.Lstat(sourcePath)
+	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("source session %s does not exist", opts.SourceSessionID)
 		}
 		return nil, fmt.Errorf("stat source session: %w", err)
 	}
+	if sourceInfo.Mode()&os.ModeSymlink != 0 || !sourceInfo.Mode().IsRegular() {
+		return nil, errors.New("source session transcript is not a regular non-symlink file")
+	}
 
-	loaded, err := sourceRec.LoadFull()
+	loaded, err := sourceRec.LoadRefProjection()
 	if err != nil {
 		return nil, fmt.Errorf("load source session: %w", err)
 	}
@@ -119,12 +131,6 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 	if copyCount <= 0 {
 		return nil, errors.New("no messages to branch from")
 	}
-	for _, index := range loaded.MediaMessageIndexes {
-		if index < copyCount {
-			return nil, ErrMediaBranchUnsupported
-		}
-	}
-
 	now := time.Now().UTC()
 	if opts.Clock != nil {
 		now = opts.Clock().UTC()
@@ -146,24 +152,142 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 		{Key: "branch_source_turn", Value: fmt.Sprintf("%d", copyCount), Timestamp: now},
 		{Key: "forked", Value: "true", Timestamp: now},
 		{Key: "fork_operation_id", Value: opts.OperationID, Timestamp: now},
+		{Key: "fork_source_revision", Value: string(loaded.Revision), Timestamp: now},
 		{Key: "session_metadata_full", Value: string(fullMetadata), Timestamp: now},
 	}
 
+	promptBindings := make(map[int]transcript.PromptRecordBinding)
+	for _, binding := range loaded.PromptRecords {
+		if binding.MessageIndex < copyCount {
+			promptBindings[binding.MessageIndex] = binding
+		}
+	}
 	targetRec := transcript.NewRecorder(newID, dir)
 	if result, ok, existingErr := existingForkResult(
 		targetRec,
 		opts.SourceSessionID,
 		opts.BranchName,
 		opts.OperationID,
+		loaded.Revision,
+		copyCount,
+		promptBindings,
 	); existingErr != nil {
 		return nil, existingErr
 	} else if ok {
 		return result, nil
 	}
 
-	newRec, err := sourceRec.BranchWithState(
+	targetMediaPath := targetRec.Path() + mediaSidecarSuffix
+	if _, statErr := os.Lstat(targetMediaPath); statErr == nil {
+		return nil, errors.New("fork target media sidecar already exists")
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return nil, errors.New("cannot inspect fork target media sidecar")
+	}
+
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sourceStore := mediastore.New(sourcePath + mediaSidecarSuffix)
+	uniqueRefs := make([]mediastore.Ref, 0)
+	seenRefs := make(map[string]struct{})
+	for _, binding := range promptBindings {
+		refs, refsErr := binding.Record.MediaRefs()
+		if refsErr != nil {
+			return nil, fmt.Errorf("validate branch prompt: %w", refsErr)
+		}
+		for _, ref := range refs {
+			if _, exists := seenRefs[ref.MediaID]; exists {
+				continue
+			}
+			seenRefs[ref.MediaID] = struct{}{}
+			uniqueRefs = append(uniqueRefs, ref)
+		}
+	}
+	for _, ref := range uniqueRefs {
+		data, resolveErr := sourceStore.Resolve(ctx, ref)
+		if resolveErr != nil {
+			return nil, fmt.Errorf("preflight branch media: %w", resolveErr)
+		}
+		clear(data)
+	}
+	if err := validateBranchSourceSnapshot(
+		sourceRec,
+		sourceInfo,
+		loaded.Revision,
+	); err != nil {
+		return nil, err
+	}
+
+	replacements := make(map[string]mediastore.Ref)
+	stageMediaPath := ""
+	mediaInstalled := false
+	if len(uniqueRefs) > 0 {
+		stageMediaPath = targetMediaPath + ".stage-" + uuid.New().String()
+		targetStore := mediastore.New(stageMediaPath)
+		for _, ref := range uniqueRefs {
+			copied, copyErr := sourceStore.CopyTo(ctx, ref, targetStore)
+			if copyErr != nil {
+				cleanupErr := cleanupUncommittedBranchMedia(stageMediaPath)
+				if cleanupErr != nil {
+					return nil, fmt.Errorf(
+						"copy branch media: %w; cleanup failed: %w",
+						copyErr,
+						cleanupErr,
+					)
+				}
+				return nil, fmt.Errorf("copy branch media: %w", copyErr)
+			}
+			replacements[ref.MediaID] = copied
+		}
+	}
+	selected := make([]transcript.BranchMessage, 0, copyCount)
+	for index, message := range loaded.Messages[:copyCount] {
+		branchMessage := transcript.BranchMessage{Message: message}
+		binding, rich := promptBindings[index]
+		if !rich {
+			selected = append(selected, branchMessage)
+			continue
+		}
+		rewritten, rewriteErr := binding.Record.RewriteMediaRefs(replacements)
+		if rewriteErr != nil {
+			_ = cleanupUncommittedBranchMedia(stageMediaPath)
+			return nil, fmt.Errorf("rewrite branch prompt: %w", rewriteErr)
+		}
+		branchMessage.PromptRecord = &rewritten
+		branchMessage.RuntimeItemID = binding.RuntimeItemID
+		selected = append(selected, branchMessage)
+	}
+
+	if err := validateBranchSourceSnapshot(
+		sourceRec,
+		sourceInfo,
+		loaded.Revision,
+	); err != nil {
+		_ = cleanupUncommittedBranchMedia(stageMediaPath)
+		return nil, err
+	}
+	if stageMediaPath != "" {
+		if err := installStagedBranchMedia(
+			stageMediaPath,
+			targetMediaPath,
+		); err != nil {
+			stageCleanupErr := cleanupUncommittedBranchMedia(stageMediaPath)
+			targetCleanupErr := cleanupUncommittedBranchMedia(targetMediaPath)
+			if stageCleanupErr != nil || targetCleanupErr != nil {
+				return nil, fmt.Errorf(
+					"install branch media: %w; cleanup failed",
+					err,
+				)
+			}
+			return nil, fmt.Errorf("install branch media: %w", err)
+		}
+		mediaInstalled = true
+	}
+
+	newRec, err := sourceRec.BranchProjectionWithState(
 		newID,
-		copyCount,
+		selected,
 		transcript.BranchState{
 			Replacements:  loaded.Replacements,
 			FileSnapshots: loaded.FileSnapshots,
@@ -177,10 +301,21 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 				opts.SourceSessionID,
 				opts.BranchName,
 				opts.OperationID,
+				loaded.Revision,
+				copyCount,
+				promptBindings,
 			); existingErr != nil {
 				return nil, existingErr
 			} else if ok {
 				return result, nil
+			}
+		}
+		if mediaInstalled {
+			if _, transcriptErr := os.Lstat(targetRec.Path()); errors.Is(
+				transcriptErr,
+				os.ErrNotExist,
+			) {
+				_ = cleanupUncommittedBranchMedia(targetMediaPath)
 			}
 		}
 		return nil, fmt.Errorf("branch transcript: %w", err)
@@ -194,6 +329,134 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 		BranchName:      opts.BranchName,
 		OperationID:     opts.OperationID,
 	}, nil
+}
+
+func validateBranchSourceSnapshot(
+	recorder *transcript.Recorder,
+	expectedFile os.FileInfo,
+	expectedRevision transcript.TranscriptRevision,
+) error {
+	reloaded, err := recorder.LoadRefProjection()
+	if err != nil || reloaded.Revision != expectedRevision {
+		return errors.New("source session changed during branch")
+	}
+	current, err := os.Lstat(recorder.Path())
+	if err != nil ||
+		current.Mode()&os.ModeSymlink != 0 ||
+		!current.Mode().IsRegular() ||
+		!os.SameFile(expectedFile, current) {
+		return errors.New("source session changed during branch")
+	}
+	return nil
+}
+
+func installStagedBranchMedia(stagePath, targetPath string) error {
+	stageInfo, err := os.Lstat(stagePath)
+	if err != nil || validateMediaDirectoryInfo(stageInfo) != nil {
+		return errors.New("branch media staging is unavailable")
+	}
+	plan, err := preflightMediaDelete(stagePath)
+	if err != nil || plan == nil {
+		return errors.New("branch media staging is invalid")
+	}
+	if err := plan.revalidate(); err != nil {
+		plan.close()
+		return errors.New("branch media staging changed before installation")
+	}
+	plan.close()
+	entries, err := os.ReadDir(stagePath)
+	if err != nil || len(entries) != 2 {
+		return errors.New("branch media staging is incomplete")
+	}
+	expected := map[string]bool{
+		"blobs":         true,
+		"manifest.json": false,
+	}
+	for _, entry := range entries {
+		directory, ok := expected[entry.Name()]
+		if !ok || entry.IsDir() != directory {
+			return errors.New("branch media staging is invalid")
+		}
+		info, statErr := os.Lstat(filepath.Join(stagePath, entry.Name()))
+		if statErr != nil || info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("branch media staging is invalid")
+		}
+		if directory {
+			if validateMediaDirectoryInfo(info) != nil {
+				return errors.New("branch media staging is invalid")
+			}
+		} else if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+			return errors.New("branch media staging is invalid")
+		}
+	}
+	if current, statErr := os.Lstat(stagePath); statErr != nil ||
+		!os.SameFile(stageInfo, current) {
+		return errors.New("branch media staging changed before installation")
+	}
+	if _, statErr := os.Lstat(targetPath); statErr == nil {
+		return errors.New("fork target media sidecar already exists")
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return errors.New("cannot inspect fork target media sidecar")
+	}
+	if err := os.Mkdir(targetPath, 0o700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return errors.New("fork target media sidecar already exists")
+		}
+		return errors.New("create fork target media sidecar")
+	}
+	if err := os.Rename(
+		filepath.Join(stagePath, "blobs"),
+		filepath.Join(targetPath, "blobs"),
+	); err != nil {
+		return fmt.Errorf("install branch media blobs: %w", err)
+	}
+	if err := os.Rename(
+		filepath.Join(stagePath, "manifest.json"),
+		filepath.Join(targetPath, "manifest.json"),
+	); err != nil {
+		return fmt.Errorf("install branch media manifest: %w", err)
+	}
+	if err := syncBranchDirectory(targetPath); err != nil {
+		return fmt.Errorf("sync branch media sidecar: %w", err)
+	}
+	parent := filepath.Dir(targetPath)
+	if err := syncBranchDirectory(parent); err != nil {
+		return fmt.Errorf("sync branch media parent: %w", err)
+	}
+	if err := os.Remove(stagePath); err != nil {
+		return fmt.Errorf("remove branch media staging: %w", err)
+	}
+	if err := syncBranchDirectory(parent); err != nil {
+		return fmt.Errorf("sync removed branch media staging: %w", err)
+	}
+	return nil
+}
+
+func syncBranchDirectory(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	directory, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer directory.Close() //nolint:errcheck
+	return directory.Sync()
+}
+
+func cleanupUncommittedBranchMedia(path string) error {
+	if path == "" {
+		return nil
+	}
+	plan, err := preflightMediaDelete(path)
+	if err != nil || plan == nil {
+		return err
+	}
+	defer plan.close()
+	if err := plan.revalidate(); err != nil {
+		return err
+	}
+	return plan.remove()
 }
 
 func childForkMetadata(
@@ -282,6 +545,9 @@ func existingForkResult(
 	parentSessionID string,
 	branchName string,
 	operationID string,
+	sourceRevision transcript.TranscriptRevision,
+	messageCount int,
+	sourcePrompts map[int]transcript.PromptRecordBinding,
 ) (*BranchResult, bool, error) {
 	info, err := os.Lstat(recorder.Path())
 	if err != nil {
@@ -308,11 +574,27 @@ func existingForkResult(
 		metadata[entry.Key] = entry.Value
 	}
 	if metadata["fork_operation_id"] != operationID ||
-		metadata["parent_session_id"] != parentSessionID {
+		metadata["parent_session_id"] != parentSessionID ||
+		metadata["branch_source_turn"] != strconv.Itoa(messageCount) ||
+		len(loaded.Messages) != messageCount {
 		return nil, false, fmt.Errorf(
 			"fork target %s belongs to another operation",
 			recorder.SessionID,
 		)
+	}
+	storedRevision := metadata["fork_source_revision"]
+	if storedRevision != "" && storedRevision != string(sourceRevision) {
+		return nil, false, errors.New(
+			"fork target source revision does not match",
+		)
+	}
+	if loaded.HasMediaRefs && storedRevision == "" {
+		return nil, false, errors.New(
+			"fork target has no source revision binding",
+		)
+	}
+	if err := validateForkPromptMapping(sourcePrompts, loaded.PromptRecords); err != nil {
+		return nil, false, err
 	}
 	return &BranchResult{
 		NewSessionID:    recorder.SessionID,
@@ -323,6 +605,83 @@ func existingForkResult(
 		OperationID:     operationID,
 		Reused:          true,
 	}, true, nil
+}
+
+func validateForkPromptMapping(
+	source map[int]transcript.PromptRecordBinding,
+	child []transcript.PromptRecordBinding,
+) error {
+	childByIndex := make(map[int]transcript.PromptRecordBinding, len(child))
+	for _, binding := range child {
+		if _, exists := childByIndex[binding.MessageIndex]; exists {
+			return errors.New("fork target prompt mapping is ambiguous")
+		}
+		childByIndex[binding.MessageIndex] = binding
+	}
+	if len(childByIndex) != len(source) {
+		return errors.New("fork target prompt mapping does not match")
+	}
+	sourceToChild := make(map[string]string)
+	childToSource := make(map[string]string)
+	for messageIndex, expected := range source {
+		actual, ok := childByIndex[messageIndex]
+		if !ok ||
+			actual.RuntimeItemID != expected.RuntimeItemID ||
+			actual.Record.Version != expected.Record.Version ||
+			actual.Record.TurnID != expected.Record.TurnID ||
+			len(actual.Record.Parts) != len(expected.Record.Parts) {
+			return errors.New("fork target prompt mapping does not match")
+		}
+		for partIndex, expectedPart := range expected.Record.Parts {
+			actualPart := actual.Record.Parts[partIndex]
+			if actualPart.Kind != expectedPart.Kind {
+				return errors.New("fork target prompt mapping does not match")
+			}
+			switch expectedPart.Kind {
+			case "text":
+				if expectedPart.Text == nil ||
+					actualPart.Text == nil ||
+					expectedPart.Text.Text != actualPart.Text.Text {
+					return errors.New("fork target prompt mapping does not match")
+				}
+			case "image":
+				if expectedPart.Image == nil ||
+					actualPart.Image == nil ||
+					expectedPart.Image.Detail != actualPart.Image.Detail ||
+					!forkRefMetadataEqual(
+						expectedPart.Image.Ref,
+						actualPart.Image.Ref,
+					) ||
+					expectedPart.Image.Ref.MediaID ==
+						actualPart.Image.Ref.MediaID {
+					return errors.New("fork target prompt mapping does not match")
+				}
+				sourceID := expectedPart.Image.Ref.MediaID
+				childID := actualPart.Image.Ref.MediaID
+				if mapped, exists := sourceToChild[sourceID]; exists &&
+					mapped != childID {
+					return errors.New("fork target prompt mapping is inconsistent")
+				}
+				if mapped, exists := childToSource[childID]; exists &&
+					mapped != sourceID {
+					return errors.New("fork target prompt mapping is inconsistent")
+				}
+				sourceToChild[sourceID] = childID
+				childToSource[childID] = sourceID
+			default:
+				return errors.New("fork target prompt mapping is unsupported")
+			}
+		}
+	}
+	return nil
+}
+
+func forkRefMetadataEqual(left, right mediastore.Ref) bool {
+	return left.Version == right.Version &&
+		left.MIMEType == right.MIMEType &&
+		left.SizeBytes == right.SizeBytes &&
+		left.Width == right.Width &&
+		left.Height == right.Height
 }
 
 func firstNonEmpty(values ...string) string {

@@ -32,6 +32,17 @@ const liteReadBufSize = 65536
 // Mirrors MAX_SANITIZED_LENGTH from the reference.
 const maxSanitizedLength = 200
 
+// DurableMediaState is the bounded lightweight listing projection. Listing
+// never resolves private media bytes.
+type DurableMediaState string
+
+const (
+	DurableMediaNone          DurableMediaState = "none"
+	DurableMediaRefs          DurableMediaState = "refs"
+	DurableMediaRecordCorrupt DurableMediaState = "record_corrupt"
+	DurableMediaUnknown       DurableMediaState = "unknown"
+)
+
 // SessionInfo holds metadata about a session extracted from stat + head/tail reads.
 // Mirrors the reference SessionInfo type from listSessionsImpl.ts.
 type SessionInfo struct {
@@ -61,6 +72,7 @@ type SessionInfo struct {
 	WorktreeBranch  string // Associated worktree branch when present.
 	TranscriptDir   string // Source store for cross-project resume.
 	TranscriptPath  string // Exact source file; not persisted into the transcript.
+	DurableMedia    DurableMediaState
 }
 
 // StableKey identifies a picker row even when pages move because a transcript
@@ -410,7 +422,104 @@ func ReadSessionLite(filePath string) (*SessionInfo, error) {
 		tail = string(tailBuf[:tailN])
 	}
 
-	return parseSessionInfo(head, tail, stat), nil
+	mediaState := detectLiteDurableMediaState(head, tail, fileSize)
+	info := parseSessionInfo(head, tail, stat)
+	if info == nil {
+		summary := durableMediaSummary(mediaState)
+		if summary == "" {
+			return nil, nil
+		}
+		info = &SessionInfo{
+			Summary:      summary,
+			FirstPrompt:  summary,
+			LastModified: stat.ModTime(),
+			FileSize:     stat.Size(),
+		}
+	}
+	info.DurableMedia = mediaState
+	return info, nil
+}
+
+func durableMediaSummary(state DurableMediaState) string {
+	switch state {
+	case DurableMediaRefs:
+		return "[media input]"
+	case DurableMediaRecordCorrupt:
+		return "[corrupt media record]"
+	default:
+		return ""
+	}
+}
+
+func detectLiteDurableMediaState(
+	head string,
+	tail string,
+	fileSize int64,
+) DurableMediaState {
+	if fileSize <= liteReadBufSize {
+		return durableMediaStateFromCompleteJSONL(head)
+	}
+	for _, region := range []string{
+		completeHeadLines(head),
+		completeTailLines(tail),
+	} {
+		state := durableMediaStateFromCompleteJSONL(region)
+		if state == DurableMediaRecordCorrupt || state == DurableMediaRefs {
+			return state
+		}
+	}
+	return DurableMediaUnknown
+}
+
+func completeHeadLines(content string) string {
+	if strings.HasSuffix(content, "\n") {
+		return content
+	}
+	if index := strings.LastIndexByte(content, '\n'); index >= 0 {
+		return content[:index+1]
+	}
+	return ""
+}
+
+func completeTailLines(content string) string {
+	if content == "" {
+		return ""
+	}
+	if index := strings.IndexByte(content, '\n'); index >= 0 {
+		return content[index+1:]
+	}
+	return ""
+}
+
+func durableMediaStateFromCompleteJSONL(content string) DurableMediaState {
+	type mediaRecord struct {
+		Kind           string          `json:"kind"`
+		UserPrompt     json.RawMessage `json:"user_prompt"`
+		PromptMessages json.RawMessage `json:"prompt_messages"`
+	}
+	for _, line := range strings.Split(content, "\n") {
+		if !strings.Contains(line, `"user_prompt"`) &&
+			!strings.Contains(line, `"prompt_messages"`) &&
+			!strings.Contains(line, `"user-prompt"`) {
+			continue
+		}
+		var record mediaRecord
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			return DurableMediaRecordCorrupt
+		}
+		hasUserPrompt := len(record.UserPrompt) > 0 &&
+			string(record.UserPrompt) != "null"
+		hasPromptMessages := len(record.PromptMessages) > 0 &&
+			string(record.PromptMessages) != "null" &&
+			string(record.PromptMessages) != "[]"
+		if record.Kind == "user-prompt" && !hasUserPrompt {
+			return DurableMediaRecordCorrupt
+		}
+		if hasUserPrompt || hasPromptMessages {
+			return DurableMediaRefs
+		}
+	}
+	return DurableMediaNone
 }
 
 // parseSessionInfo extracts SessionInfo fields from head/tail content and file stat.

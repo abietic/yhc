@@ -16,6 +16,10 @@ import (
 	"github.com/abietic/yhc/engine"
 )
 
+var ErrPrivateMediaMigrationUnsupported = errors.New(
+	"private_media_migration_unsupported",
+)
+
 // --- Streaming Response Support ---
 
 // StreamBuffer provides buffered streaming with backpressure for delivering
@@ -255,6 +259,7 @@ type SessionMigrationToken struct {
 	ExportedAt   time.Time `json:"exported_at"`
 	MessageCount int       `json:"message_count"`
 	Model        string    `json:"model,omitempty"`
+	PrivateMedia bool      `json:"private_media,omitempty"`
 	// Checksum is a simple integrity check (hash of session ID + export time).
 	Checksum string `json:"checksum"`
 }
@@ -272,6 +277,13 @@ func (a *Agent) ExportSession(ctx context.Context, sessionID acpsdk.SessionId) (
 	now := time.Now()
 	msgs := sess.Engine.GetMessages()
 	modelName := sess.Engine.GetModelName()
+	privateMedia, err := sess.Engine.HasPrivateSessionMedia()
+	if err != nil {
+		return nil, fmt.Errorf("inspect session migration media: %w", err)
+	}
+	if privateMedia {
+		return nil, ErrPrivateMediaMigrationUnsupported
+	}
 
 	token := &SessionMigrationToken{
 		SessionID:    string(sessionID),
@@ -291,6 +303,9 @@ func (a *Agent) ExportSession(ctx context.Context, sessionID acpsdk.SessionId) (
 func (a *Agent) ImportSession(ctx context.Context, token *SessionMigrationToken) error {
 	if token == nil {
 		return fmt.Errorf("migration token is nil")
+	}
+	if token.PrivateMedia {
+		return ErrPrivateMediaMigrationUnsupported
 	}
 
 	sessionID := acpsdk.SessionId(token.SessionID)
@@ -320,6 +335,15 @@ func (a *Agent) ImportSession(ctx context.Context, token *SessionMigrationToken)
 	eng, err := createEngine(token.SessionID, token.CWD)
 	if err != nil {
 		return fmt.Errorf("failed to import session: %w", err)
+	}
+	privateMedia, err := eng.HasPrivateSessionMedia()
+	if err != nil {
+		eng.Close()
+		return fmt.Errorf("inspect imported session media: %w", err)
+	}
+	if privateMedia {
+		eng.Close()
+		return ErrPrivateMediaMigrationUnsupported
 	}
 
 	sess := &Session{

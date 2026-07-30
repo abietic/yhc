@@ -107,6 +107,121 @@ func TestStoreDeduplicatesBytesButNotOpaqueIdentity(t *testing.T) {
 	}
 }
 
+func TestP302cCollectPrunesOnlyUnreachableMedia(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "session.jsonl.media")
+	store := New(root)
+	live, err := store.Put(
+		context.Background(),
+		testImageData(t, 0x31),
+		testMetadata(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedOrphan, err := store.Put(
+		context.Background(),
+		testImageData(t, 0x31),
+		testMetadata(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uniqueOrphan, err := store.Put(
+		context.Background(),
+		testImageData(t, 0x62),
+		testMetadata(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	precommitCalls := 0
+	result, err := store.Collect(
+		context.Background(),
+		[]Ref{live},
+		func() error {
+			precommitCalls++
+			return nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if precommitCalls != 1 ||
+		result.ManifestEntriesRemoved != 2 ||
+		result.BlobsRemoved != 1 ||
+		result.BytesRemoved <= 0 {
+		t.Fatalf("Collect result = %#v, precommit=%d", result, precommitCalls)
+	}
+	if _, err := store.Resolve(context.Background(), live); err != nil {
+		t.Fatalf("live Resolve: %v", err)
+	}
+	for _, ref := range []Ref{sharedOrphan, uniqueOrphan} {
+		if _, err := store.Resolve(context.Background(), ref); !IsCategory(
+			err,
+			CategoryMediaMissing,
+		) {
+			t.Fatalf("orphan Resolve = %v", err)
+		}
+	}
+	manifest, err := store.readManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Entries) != 1 {
+		t.Fatalf("manifest entries = %d", len(manifest.Entries))
+	}
+}
+
+func TestP302cCollectPrecommitFailureDoesNotMutateStore(t *testing.T) {
+	store := New(filepath.Join(t.TempDir(), "session.jsonl.media"))
+	ref, err := store.Put(
+		context.Background(),
+		testImageData(t, 0x47),
+		testMetadata(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.Collect(
+		context.Background(),
+		nil,
+		func() error { return errors.New("revision changed") },
+	)
+	if err == nil || strings.Contains(err.Error(), ref.MediaID) {
+		t.Fatalf("Collect error = %v", err)
+	}
+	if _, err := store.Resolve(context.Background(), ref); err != nil {
+		t.Fatalf("Resolve after rejected collect: %v", err)
+	}
+}
+
+func TestP302cCollectCancellationBeforeCommitDoesNotMutateStore(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "session.jsonl.media")
+	ref, err := New(root).Put(
+		context.Background(),
+		testImageData(t, 0x58),
+		testMetadata(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	store := newWithHook(root, func(step Step) error {
+		if step == StepCollectPrecommit {
+			cancel()
+		}
+		return nil
+	})
+	_, err = store.Collect(ctx, nil, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Collect error = %v", err)
+	}
+	if _, err := store.Resolve(context.Background(), ref); err != nil {
+		t.Fatalf("Resolve after cancelled collect: %v", err)
+	}
+}
+
 func TestStoreResolveRejectsMissingCorruptAndMismatchedMedia(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "session.jsonl.media")
 	store := New(root)
