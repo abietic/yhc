@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -379,6 +380,520 @@ func TestP234bACPReplayRejectsInvalidIdentityAndRichContentBeforeDelivery(t *tes
 	if projection, err := buildACPReplayProjection(snapshot, true); err == nil ||
 		projection != nil {
 		t.Fatalf("trailing input projection = %#v, err = %v", projection, err)
+	}
+}
+
+func TestP305bACPReplayPromptContentPreservesLogicalKinds(t *testing.T) {
+	lastModified := "2026-07-30T00:00:00Z"
+	priority := 0.75
+	title := "Schema"
+	description := "Workspace schema"
+	jsonMIME := "application/json"
+	textMIME := "text/plain"
+	size := 42
+	annotations := &session.SessionReplayPromptAnnotations{
+		Audience:     []string{"assistant"},
+		LastModified: &lastModified,
+		Priority:     &priority,
+	}
+	tests := []struct {
+		name string
+		part session.SessionReplayPromptPart
+		want func(*testing.T, acpsdk.ContentBlock)
+	}{
+		{
+			name: "text",
+			part: session.SessionReplayPromptPart{
+				Kind: session.SessionReplayPromptPartText,
+				Text: &session.SessionReplayPromptText{Text: "before"},
+			},
+			want: func(t *testing.T, block acpsdk.ContentBlock) {
+				t.Helper()
+				if block.Text == nil || block.Text.Text != "before" {
+					t.Fatalf("text block = %#v", block)
+				}
+			},
+		},
+		{
+			name: "image",
+			part: session.SessionReplayPromptPart{
+				Kind: session.SessionReplayPromptPartImage,
+				Image: &session.SessionReplayPromptImage{
+					Data:        p305aACPImageBase64,
+					MIMEType:    "image/png",
+					Annotations: annotations,
+				},
+			},
+			want: func(t *testing.T, block acpsdk.ContentBlock) {
+				t.Helper()
+				if block.Image == nil ||
+					block.Image.Data != p305aACPImageBase64 ||
+					block.Image.MimeType != "image/png" ||
+					block.Image.Uri != nil ||
+					block.Image.Meta != nil ||
+					block.Image.Annotations == nil ||
+					len(block.Image.Annotations.Audience) != 1 ||
+					block.Image.Annotations.Audience[0] != acpsdk.RoleAssistant {
+					t.Fatalf("image block = %#v", block)
+				}
+			},
+		},
+		{
+			name: "resource link",
+			part: session.SessionReplayPromptPart{
+				Kind: session.SessionReplayPromptPartResourceLink,
+				ResourceLink: &session.SessionReplayPromptResourceLink{
+					URI:         "file:///workspace/schema.json",
+					Name:        "schema.json",
+					Title:       &title,
+					Description: &description,
+					MIMEType:    &jsonMIME,
+					Size:        &size,
+					Annotations: annotations,
+				},
+			},
+			want: func(t *testing.T, block acpsdk.ContentBlock) {
+				t.Helper()
+				if block.ResourceLink == nil ||
+					block.ResourceLink.Uri != "file:///workspace/schema.json" ||
+					block.ResourceLink.Name != "schema.json" ||
+					block.ResourceLink.Title == nil ||
+					*block.ResourceLink.Title != title ||
+					block.ResourceLink.Meta != nil {
+					t.Fatalf("resource-link block = %#v", block)
+				}
+			},
+		},
+		{
+			name: "embedded text",
+			part: session.SessionReplayPromptPart{
+				Kind: session.SessionReplayPromptPartEmbeddedText,
+				EmbeddedText: &session.SessionReplayPromptEmbeddedText{
+					URI:         "file:///workspace/context.txt",
+					MIMEType:    &textMIME,
+					Text:        "embedded context",
+					Annotations: annotations,
+				},
+			},
+			want: func(t *testing.T, block acpsdk.ContentBlock) {
+				t.Helper()
+				if block.Resource == nil ||
+					block.Resource.Resource.TextResourceContents == nil ||
+					block.Resource.Resource.BlobResourceContents != nil ||
+					block.Resource.Resource.TextResourceContents.Text !=
+						"embedded context" ||
+					block.Resource.Meta != nil {
+					t.Fatalf("embedded-text block = %#v", block)
+				}
+			},
+		},
+		{
+			name: "embedded blob",
+			part: session.SessionReplayPromptPart{
+				Kind: session.SessionReplayPromptPartEmbeddedBlob,
+				EmbeddedBlob: &session.SessionReplayPromptEmbeddedBlob{
+					URI:         "file:///workspace/pixel.png",
+					MIMEType:    "image/png",
+					Data:        p305aACPImageBase64,
+					Annotations: annotations,
+				},
+			},
+			want: func(t *testing.T, block acpsdk.ContentBlock) {
+				t.Helper()
+				if block.Resource == nil ||
+					block.Image != nil ||
+					block.Resource.Resource.BlobResourceContents == nil ||
+					block.Resource.Resource.TextResourceContents != nil ||
+					block.Resource.Resource.BlobResourceContents.Blob !=
+						p305aACPImageBase64 ||
+					block.Resource.Resource.BlobResourceContents.Meta != nil ||
+					block.Resource.Meta != nil {
+					t.Fatalf("embedded-blob block = %#v", block)
+				}
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			block, err := acpReplayPromptContent(test.part)
+			if err != nil {
+				t.Fatal(err)
+			}
+			test.want(t, block)
+			encoded, err := json.Marshal(block)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(encoded, []byte(`"_meta"`)) ||
+				bytes.Contains(encoded, []byte(`"ref"`)) ||
+				bytes.Contains(encoded, []byte(`"digest"`)) {
+				t.Fatalf("wire block leaks private metadata: %s", encoded)
+			}
+		})
+	}
+
+	overlapping := session.SessionReplayPromptPart{
+		Kind: session.SessionReplayPromptPartText,
+		Text: &session.SessionReplayPromptText{Text: "text"},
+		Image: &session.SessionReplayPromptImage{
+			Data:     p305aACPImageBase64,
+			MIMEType: "image/png",
+		},
+	}
+	if block, err := acpReplayPromptContent(overlapping); err == nil {
+		t.Fatalf("overlapping union = %#v", block)
+	}
+}
+
+func TestP305bVersion1TextImageLoadsThroughACP(t *testing.T) {
+	cwd := t.TempDir()
+	model := &mockChatModel{responses: []*schema.Message{{
+		Role:    schema.Assistant,
+		Content: "version one response",
+	}}}
+	conn, client, agent := setupP305aACP(t, model, "gpt-4o")
+	if _, err := conn.Initialize(t.Context(), acpsdk.InitializeRequest{
+		ProtocolVersion: acpsdk.ProtocolVersionNumber,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := conn.NewSession(t.Context(), acpsdk.NewSessionRequest{
+		Cwd:        cwd,
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Prompt(t.Context(), acpsdk.PromptRequest{
+		SessionId: created.SessionId,
+		Prompt: []acpsdk.ContentBlock{
+			acpsdk.TextBlock("version one before"),
+			acpsdk.ImageBlock(p305aACPImageBase64, "image/png"),
+			acpsdk.TextBlock("version one after"),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	agent.mu.Lock()
+	active := agent.sessions[created.SessionId]
+	agent.mu.Unlock()
+	if active == nil || active.Engine == nil {
+		t.Fatal("version-one producer session is unavailable")
+	}
+	transcriptPath := active.Engine.GetTranscript().Path()
+	if _, err := conn.CloseSession(t.Context(), acpsdk.CloseSessionRequest{
+		SessionId: created.SessionId,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(transcriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte(`"user_prompt":{"version":1`)) {
+		t.Fatalf("producer did not persist a version-one prompt record: %s", raw)
+	}
+	root := filepath.Dir(transcriptPath)
+	before := readP305bACPReplayTree(t, root)
+	beforeUpdates := len(client.getUpdates())
+	beforeCalls := model.CallCount()
+
+	if _, err := conn.LoadSession(t.Context(), acpsdk.LoadSessionRequest{
+		SessionId:  created.SessionId,
+		Cwd:        cwd,
+		McpServers: []acpsdk.McpServer{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var users []*acpsdk.SessionUpdateUserMessageChunk
+	for _, notification := range client.getUpdates()[beforeUpdates:] {
+		if notification.Update.UserMessageChunk != nil {
+			users = append(users, notification.Update.UserMessageChunk)
+		}
+	}
+	if len(users) != 3 ||
+		users[0].Content.Text == nil ||
+		users[0].Content.Text.Text != "version one before" ||
+		users[1].Content.Image == nil ||
+		users[1].Content.Image.Data != p305aACPImageBase64 ||
+		users[1].Content.Image.MimeType != "image/png" ||
+		users[2].Content.Text == nil ||
+		users[2].Content.Text.Text != "version one after" {
+		t.Fatalf("version-one load user chunks = %#v", users)
+	}
+	if users[0].MessageId == nil ||
+		users[1].MessageId == nil ||
+		users[2].MessageId == nil ||
+		*users[0].MessageId != *users[1].MessageId ||
+		*users[0].MessageId != *users[2].MessageId {
+		t.Fatalf("version-one load message IDs = %#v", users)
+	}
+	if model.CallCount() != beforeCalls {
+		t.Fatalf(
+			"version-one load executed model: before=%d after=%d",
+			beforeCalls,
+			model.CallCount(),
+		)
+	}
+	if after := readP305bACPReplayTree(t, root); !reflect.DeepEqual(before, after) {
+		t.Fatal("version-one load rewrote durable state")
+	}
+}
+
+func TestP305bRichLoadInvalidDurableContentFailsBeforeFirstUpdate(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*testing.T, string)
+	}{
+		{
+			name: "missing media",
+			mutate: func(t *testing.T, transcriptPath string) {
+				t.Helper()
+				if err := os.Remove(p305bFirstACPReplayBlob(t, transcriptPath)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "corrupt media",
+			mutate: func(t *testing.T, transcriptPath string) {
+				t.Helper()
+				if err := os.WriteFile(
+					p305bFirstACPReplayBlob(t, transcriptPath),
+					[]byte("corrupt"),
+					0o600,
+				); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "unknown prompt version",
+			mutate: func(t *testing.T, transcriptPath string) {
+				t.Helper()
+				p305bReplaceACPReplayTranscript(
+					t,
+					transcriptPath,
+					`"user_prompt":{"version":2`,
+					`"user_prompt":{"version":99`,
+				)
+			},
+		},
+		{
+			name: "unknown prompt kind",
+			mutate: func(t *testing.T, transcriptPath string) {
+				t.Helper()
+				p305bReplaceACPReplayTranscript(
+					t,
+					transcriptPath,
+					`"kind":"image","image":`,
+					`"kind":"unknown","image":`,
+				)
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cwd := t.TempDir()
+			sessionID, transcriptPath := p305bCreateACPReplaySession(t, cwd)
+			test.mutate(t, transcriptPath)
+			root := filepath.Dir(transcriptPath)
+			before := readP305bACPReplayTree(t, root)
+
+			agent := p234bNewReplayAgent(t, cwd)
+			wire := newP231WireBuffer()
+			p234bAttachReplayWriter(t, agent, wire)
+			if response, err := agent.LoadSession(
+				t.Context(),
+				acpsdk.LoadSessionRequest{
+					SessionId:  sessionID,
+					Cwd:        cwd,
+					McpServers: []acpsdk.McpServer{},
+				},
+			); err == nil {
+				t.Fatalf("invalid rich load response = %#v", response)
+			}
+			if got := len(wire.Bytes()); got != 0 {
+				t.Fatalf("invalid rich load sent %d wire bytes: %s", got, wire.Bytes())
+			}
+			agent.mu.Lock()
+			_, active := agent.sessions[sessionID]
+			agent.mu.Unlock()
+			if active {
+				t.Fatal("invalid rich load registered an active session")
+			}
+			if after := readP305bACPReplayTree(t, root); !reflect.DeepEqual(before, after) {
+				t.Fatal("invalid rich load rewrote durable state")
+			}
+		})
+	}
+}
+
+func TestP305bUnboundRichProviderContentFailsBeforeFirstUpdate(t *testing.T) {
+	tests := []struct {
+		name    string
+		message *schema.Message
+	}{
+		{
+			name: "user",
+			message: &schema.Message{
+				Role: schema.User,
+				UserInputMultiContent: []schema.MessageInputPart{{
+					Type: schema.ChatMessagePartTypeText,
+					Text: "unbound rich user",
+				}},
+			},
+		},
+		{
+			name: "assistant",
+			message: &schema.Message{
+				Role: schema.Assistant,
+				AssistantGenMultiContent: []schema.MessageOutputPart{{
+					Type: schema.ChatMessagePartTypeText,
+					Text: "unbound rich assistant",
+				}},
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cwd := t.TempDir()
+			dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+			sessionID := "p305b-unbound-" + test.name
+			p234bWriteReplayTranscript(
+				t,
+				dir,
+				sessionID,
+				p234bReplayRecord("unbound", test.message),
+			)
+			p234bAppendProjectGraphMetadata(t, dir, sessionID, cwd)
+			agent := p234bNewReplayAgent(t, cwd)
+			wire := newP231WireBuffer()
+			p234bAttachReplayWriter(t, agent, wire)
+
+			if response, err := agent.LoadSession(
+				t.Context(),
+				acpsdk.LoadSessionRequest{
+					SessionId:  acpsdk.SessionId(sessionID),
+					Cwd:        cwd,
+					McpServers: []acpsdk.McpServer{},
+				},
+			); err == nil {
+				t.Fatalf("unbound rich load response = %#v", response)
+			}
+			if got := len(wire.Bytes()); got != 0 {
+				t.Fatalf("unbound rich load sent %d wire bytes: %s", got, wire.Bytes())
+			}
+			agent.mu.Lock()
+			_, active := agent.sessions[acpsdk.SessionId(sessionID)]
+			agent.mu.Unlock()
+			if active {
+				t.Fatal("unbound rich load registered an active session")
+			}
+		})
+	}
+}
+
+func TestP305bRichLoadDeliveryFailureAbortsStaging(t *testing.T) {
+	cwd := t.TempDir()
+	sessionID, transcriptPath := p305bCreateACPReplaySession(t, cwd)
+	root := filepath.Dir(transcriptPath)
+	before := readP305bACPReplayTree(t, root)
+	agent := p234bNewReplayAgent(t, cwd)
+	writer := &p305bFailSecondUserReplayWriter{wire: newP231WireBuffer()}
+	p234bAttachReplayWriter(t, agent, writer)
+
+	if response, err := agent.LoadSession(
+		t.Context(),
+		acpsdk.LoadSessionRequest{
+			SessionId:  sessionID,
+			Cwd:        cwd,
+			McpServers: []acpsdk.McpServer{},
+		},
+	); err == nil {
+		t.Fatalf("partial rich load response = %#v", response)
+	}
+	if writer.userUpdates != 2 ||
+		!bytes.Contains(
+			writer.wire.Bytes(),
+			[]byte(`"sessionUpdate":"user_message_chunk"`),
+		) {
+		t.Fatalf(
+			"partial rich delivery trace: updates=%d wire=%s",
+			writer.userUpdates,
+			writer.wire.Bytes(),
+		)
+	}
+	agent.mu.Lock()
+	_, active := agent.sessions[sessionID]
+	agent.mu.Unlock()
+	if active {
+		t.Fatal("partial rich delivery registered an active session")
+	}
+	if after := readP305bACPReplayTree(t, root); !reflect.DeepEqual(before, after) {
+		t.Fatal("partial rich delivery rewrote durable state")
+	}
+}
+
+func TestP305bRichLoadPreservesMessageAndToolOrdering(t *testing.T) {
+	cwd := t.TempDir()
+	sessionID, transcriptPath := p305bCreateACPReplaySession(t, cwd)
+	recorder := transcript.NewRecorder(string(sessionID), filepath.Dir(transcriptPath))
+	if err := recorder.RecordMessages([]*schema.Message{
+		{
+			Role: schema.Assistant,
+			Extra: map[string]any{
+				"message_id": "55555555-5555-4555-8555-555555555555",
+			},
+			ToolCalls: []schema.ToolCall{{
+				ID:   "p305b-tool",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "Read",
+					Arguments: `{"path":"/tmp/p305b"}`,
+				},
+			}},
+		},
+		{
+			Role:       schema.Tool,
+			ToolCallID: "p305b-tool",
+			Content:    "tool output",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Dir(transcriptPath)
+	before := readP305bACPReplayTree(t, root)
+	agent := p234bNewReplayAgent(t, cwd)
+	wire := newP231WireBuffer()
+	p234bAttachReplayWriter(t, agent, wire)
+
+	if _, err := agent.LoadSession(t.Context(), acpsdk.LoadSessionRequest{
+		SessionId:  sessionID,
+		Cwd:        cwd,
+		McpServers: []acpsdk.McpServer{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p234bRequireWireOrder(
+		t,
+		wire.Bytes(),
+		`"sessionUpdate":"user_message_chunk"`,
+		`"sessionUpdate":"agent_message_chunk"`,
+		`"sessionUpdate":"tool_call"`,
+		`"sessionUpdate":"tool_call_update"`,
+		`"sessionUpdate":"config_option_update"`,
+		`"sessionUpdate":"current_mode_update"`,
+		`"sessionUpdate":"available_commands_update"`,
+	)
+	if after := readP305bACPReplayTree(t, root); !reflect.DeepEqual(before, after) {
+		t.Fatal("successful rich/tool load rewrote durable state")
 	}
 }
 
@@ -994,6 +1509,106 @@ func p234bWriteReplayTranscript(
 	return path
 }
 
+func p305bCreateACPReplaySession(
+	t *testing.T,
+	cwd string,
+) (acpsdk.SessionId, string) {
+	t.Helper()
+	model := &mockChatModel{responses: []*schema.Message{{
+		Role:    schema.Assistant,
+		Content: "rich replay response",
+	}}}
+	conn, _, agent := setupP305aACP(t, model, "gpt-4o")
+	if _, err := conn.Initialize(t.Context(), acpsdk.InitializeRequest{
+		ProtocolVersion: acpsdk.ProtocolVersionNumber,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := conn.NewSession(t.Context(), acpsdk.NewSessionRequest{
+		Cwd:        cwd,
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobMIME := "image/png"
+	if _, err := conn.Prompt(t.Context(), acpsdk.PromptRequest{
+		SessionId: created.SessionId,
+		Prompt: []acpsdk.ContentBlock{
+			acpsdk.TextBlock("rich replay before"),
+			acpsdk.ImageBlock(p305aACPImageBase64, "image/png"),
+			acpsdk.ResourceBlock(acpsdk.EmbeddedResourceResource{
+				BlobResourceContents: &acpsdk.BlobResourceContents{
+					Uri:      "file:///workspace/replay.png",
+					MimeType: &blobMIME,
+					Blob:     p305aACPImageBase64,
+				},
+			}),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	agent.mu.Lock()
+	active := agent.sessions[created.SessionId]
+	agent.mu.Unlock()
+	if active == nil || active.Engine == nil {
+		t.Fatal("rich replay producer session is unavailable")
+	}
+	transcriptPath := active.Engine.GetTranscript().Path()
+	if _, err := conn.CloseSession(t.Context(), acpsdk.CloseSessionRequest{
+		SessionId: created.SessionId,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return created.SessionId, transcriptPath
+}
+
+func p305bFirstACPReplayBlob(t *testing.T, transcriptPath string) string {
+	t.Helper()
+	root := filepath.Join(transcriptPath+".media", "blobs", "sha256")
+	var found string
+	err := filepath.WalkDir(root, func(
+		path string,
+		entry os.DirEntry,
+		err error,
+	) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && found == "" {
+			found = path
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found == "" {
+		t.Fatal("rich replay producer created no media blob")
+	}
+	return found
+}
+
+func p305bReplaceACPReplayTranscript(
+	t *testing.T,
+	path string,
+	old string,
+	replacement string,
+) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := bytes.Replace(data, []byte(old), []byte(replacement), 1)
+	if bytes.Equal(data, updated) {
+		t.Fatalf("transcript mutation did not find %q", old)
+	}
+	if err := os.WriteFile(path, updated, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func p234bNewReplayAgent(t *testing.T, cwd string) *Agent {
 	t.Helper()
 	agent, err := NewAgent(Config{
@@ -1082,6 +1697,24 @@ func (p234bFailAssistantWriter) Write(p []byte) (int, error) {
 		return 0, errors.New("assistant replay delivery failed")
 	}
 	return len(p), nil
+}
+
+type p305bFailSecondUserReplayWriter struct {
+	mu          sync.Mutex
+	wire        *p231WireBuffer
+	userUpdates int
+}
+
+func (w *p305bFailSecondUserReplayWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if bytes.Contains(p, []byte(`"sessionUpdate":"user_message_chunk"`)) {
+		w.userUpdates++
+		if w.userUpdates == 2 {
+			return 0, errors.New("second rich replay update failed")
+		}
+	}
+	return w.wire.Write(p)
 }
 
 type p234bFailUpdateWriter struct {

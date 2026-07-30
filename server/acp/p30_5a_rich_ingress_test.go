@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -112,6 +114,7 @@ func TestP305aRichNewResumeAndLoadBoundary(t *testing.T) {
 	if active == nil {
 		t.Fatal("active session missing")
 	}
+	transcriptPath := active.Engine.GetTranscript().Path()
 	messages := active.Engine.GetMessages()
 	if len(messages) < 2 || messages[0].Role != schema.User {
 		t.Fatalf("messages = %#v", messages)
@@ -157,7 +160,7 @@ func TestP305aRichNewResumeAndLoadBoundary(t *testing.T) {
 	}
 	liveCalls := model.CallCount()
 
-	raw, err := os.ReadFile(active.Engine.GetTranscript().Path())
+	raw, err := os.ReadFile(transcriptPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +179,8 @@ func TestP305aRichNewResumeAndLoadBoundary(t *testing.T) {
 		`"kind":"resource_link"`,
 		`"kind":"embedded_text"`,
 		`"kind":"embedded_blob"`,
+		`"annotations"`,
+		lastModified,
 	} {
 		if !bytes.Contains(raw, []byte(required)) {
 			t.Fatalf("transcript missing %q: %s", required, raw)
@@ -187,27 +192,49 @@ func TestP305aRichNewResumeAndLoadBoundary(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	beforeLoadTree := readP305bACPReplayTree(t, filepath.Dir(transcriptPath))
 	beforeLoadUpdates := len(client.getUpdates())
-	_, err = conn.LoadSession(t.Context(), acpsdk.LoadSessionRequest{
+	loadResponse, err := conn.LoadSession(t.Context(), acpsdk.LoadSessionRequest{
 		SessionId:  session.SessionId,
 		Cwd:        cwd,
 		McpServers: []acpsdk.McpServer{},
 	})
-	requireP305aUnsupported(t, err, "session.load.replay.richContent", -1)
-	if after := len(client.getUpdates()); after != beforeLoadUpdates {
-		t.Fatalf(
-			"rich load emitted updates before failure: before=%d after=%d",
-			beforeLoadUpdates,
-			after,
-		)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loadResponse.Modes == nil || len(loadResponse.ConfigOptions) == 0 {
+		t.Fatalf("rich load response = %#v", loadResponse)
+	}
+	loadUpdates := client.getUpdates()[beforeLoadUpdates:]
+	requireP305bRichLoadUpdates(t, loadUpdates, lastModified, priority)
+	if model.CallCount() != liveCalls {
+		t.Fatalf("rich load executed model: before=%d after=%d", liveCalls, model.CallCount())
+	}
+	afterLoadTree := readP305bACPReplayTree(t, filepath.Dir(transcriptPath))
+	if !reflect.DeepEqual(beforeLoadTree, afterLoadTree) {
+		t.Fatal("rich load rewrote transcript or MediaStore bytes")
+	}
+	if _, err := conn.CloseSession(t.Context(), acpsdk.CloseSessionRequest{
+		SessionId: session.SessionId,
+	}); err != nil {
+		t.Fatal(err)
 	}
 
+	beforeResumeUpdates := len(client.getUpdates())
 	if _, err := conn.ResumeSession(t.Context(), acpsdk.ResumeSessionRequest{
 		SessionId:  session.SessionId,
 		Cwd:        cwd,
 		McpServers: []acpsdk.McpServer{},
 	}); err != nil {
 		t.Fatal(err)
+	}
+	for _, update := range client.getUpdates()[beforeResumeUpdates:] {
+		if update.Update.UserMessageChunk != nil ||
+			update.Update.AgentMessageChunk != nil ||
+			update.Update.ToolCall != nil ||
+			update.Update.ToolCallUpdate != nil {
+			t.Fatalf("rich resume replayed historical update: %#v", update.Update)
+		}
 	}
 	if _, err := conn.Prompt(t.Context(), acpsdk.PromptRequest{
 		SessionId: session.SessionId,
@@ -526,6 +553,151 @@ func setupP305aACP(
 		_ = a2cW.Close()
 	})
 	return clientConnection, client, agent
+}
+
+func readP305bACPReplayTree(t *testing.T, root string) map[string][]byte {
+	t.Helper()
+	files := make(map[string][]byte)
+	err := filepath.WalkDir(root, func(
+		path string,
+		entry os.DirEntry,
+		err error,
+	) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[relative] = data
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func requireP305bRichLoadUpdates(
+	t *testing.T,
+	updates []acpsdk.SessionNotification,
+	lastModified string,
+	priority float64,
+) {
+	t.Helper()
+	users := make([]*acpsdk.SessionUpdateUserMessageChunk, 0)
+	assistants := 0
+	for _, update := range updates {
+		if update.Update.UserMessageChunk != nil {
+			users = append(users, update.Update.UserMessageChunk)
+		}
+		if update.Update.AgentMessageChunk != nil {
+			assistants++
+		}
+	}
+	if len(users) != 8 || assistants != 3 {
+		t.Fatalf(
+			"rich load conversation updates: users=%d assistants=%d trace=%#v",
+			len(users),
+			assistants,
+			updates,
+		)
+	}
+	if users[0].MessageId == nil {
+		t.Fatal("rich load first message has no ID")
+	}
+	firstMessageID := *users[0].MessageId
+	for index := 0; index < 6; index++ {
+		if users[index].MessageId == nil ||
+			*users[index].MessageId != firstMessageID {
+			t.Fatalf("rich load part %d message ID = %#v", index, users[index].MessageId)
+		}
+	}
+	if users[6].MessageId == nil ||
+		users[7].MessageId == nil ||
+		*users[6].MessageId == firstMessageID ||
+		*users[7].MessageId == firstMessageID ||
+		*users[6].MessageId == *users[7].MessageId {
+		t.Fatalf(
+			"rich load logical message IDs = %q %#v %#v",
+			firstMessageID,
+			users[6].MessageId,
+			users[7].MessageId,
+		)
+	}
+
+	if text := users[0].Content.Text; text == nil || text.Text != "/help" {
+		t.Fatalf("rich load text = %#v", users[0].Content)
+	}
+	resource := users[1].Content.ResourceLink
+	if resource == nil ||
+		resource.Uri != "file:///workspace/schema.json" ||
+		resource.Name != "schema.json" ||
+		resource.Annotations == nil ||
+		len(resource.Annotations.Audience) != 1 ||
+		resource.Annotations.Audience[0] != acpsdk.RoleAssistant ||
+		resource.Annotations.LastModified == nil ||
+		*resource.Annotations.LastModified != lastModified ||
+		resource.Annotations.Priority == nil ||
+		*resource.Annotations.Priority != priority ||
+		len(resource.Meta) != 0 {
+		t.Fatalf("rich load resource link = %#v", resource)
+	}
+	image := users[2].Content.Image
+	if image == nil ||
+		image.Data != p305aACPImageBase64 ||
+		image.MimeType != "image/png" ||
+		image.Uri != nil ||
+		image.Annotations == nil ||
+		len(image.Annotations.Audience) != 1 ||
+		image.Annotations.Audience[0] != acpsdk.RoleUser ||
+		len(image.Meta) != 0 {
+		t.Fatalf("rich load image = %#v", image)
+	}
+	embeddedText := users[3].Content.Resource
+	if embeddedText == nil ||
+		embeddedText.Resource.TextResourceContents == nil ||
+		embeddedText.Resource.BlobResourceContents != nil ||
+		embeddedText.Resource.TextResourceContents.Uri !=
+			"file:///workspace/context.txt" ||
+		embeddedText.Resource.TextResourceContents.Text != "embedded context" ||
+		embeddedText.Annotations == nil ||
+		len(embeddedText.Annotations.Audience) != 1 ||
+		embeddedText.Annotations.Audience[0] != acpsdk.RoleAssistant ||
+		len(embeddedText.Meta) != 0 ||
+		len(embeddedText.Resource.TextResourceContents.Meta) != 0 {
+		t.Fatalf("rich load embedded text = %#v", embeddedText)
+	}
+	embeddedBlob := users[4].Content.Resource
+	if embeddedBlob == nil ||
+		embeddedBlob.Resource.BlobResourceContents == nil ||
+		embeddedBlob.Resource.TextResourceContents != nil ||
+		embeddedBlob.Resource.BlobResourceContents.Uri !=
+			"file:///workspace/pixel.png" ||
+		embeddedBlob.Resource.BlobResourceContents.Blob != p305aACPImageBase64 ||
+		embeddedBlob.Resource.BlobResourceContents.MimeType == nil ||
+		*embeddedBlob.Resource.BlobResourceContents.MimeType != "image/png" ||
+		len(embeddedBlob.Meta) != 0 ||
+		len(embeddedBlob.Resource.BlobResourceContents.Meta) != 0 {
+		t.Fatalf("rich load embedded blob = %#v", embeddedBlob)
+	}
+	if text := users[5].Content.Text; text == nil || text.Text != "tail" {
+		t.Fatalf("rich load tail = %#v", users[5].Content)
+	}
+	if users[6].Content.Image == nil ||
+		users[6].Content.Image.Data != p305aACPImageBase64 ||
+		users[7].Content.Resource == nil ||
+		users[7].Content.Resource.Resource.TextResourceContents == nil {
+		t.Fatalf("rich-only load chunks = %#v / %#v", users[6], users[7])
+	}
 }
 
 func assertP305aACPTextPart(

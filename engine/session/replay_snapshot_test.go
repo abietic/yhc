@@ -185,6 +185,73 @@ func TestP234aReplaySnapshotMatchesResumeAndIsMutationIsolated(t *testing.T) {
 	}
 }
 
+func TestP305bReplaySnapshotBindsLogicalPromptPartsWithoutWrites(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	const sessionID = "p305b-rich-snapshot"
+	path, _ := createP305aRichSession(t, dir, sessionID)
+	before := readP305bReplayTree(t, dir)
+
+	snapshot, err := LoadSessionReplaySnapshot(t.Context(), ResumeOptions{
+		SessionID:  sessionID,
+		SessionDir: dir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := snapshot.Items()
+	if len(items) != 2 ||
+		items[0].Message == nil ||
+		items[0].Message.Role != schema.User ||
+		len(items[0].PromptParts) != 6 ||
+		len(items[1].PromptParts) != 0 {
+		t.Fatalf("replay items = %#v", items)
+	}
+	wantKinds := []SessionReplayPromptPartKind{
+		SessionReplayPromptPartText,
+		SessionReplayPromptPartResourceLink,
+		SessionReplayPromptPartImage,
+		SessionReplayPromptPartEmbeddedText,
+		SessionReplayPromptPartEmbeddedBlob,
+		SessionReplayPromptPartText,
+	}
+	for index, want := range wantKinds {
+		if got := items[0].PromptParts[index].Kind; got != want {
+			t.Fatalf("prompt part %d kind = %q, want %q", index, got, want)
+		}
+	}
+	parts := items[0].PromptParts
+	if parts[0].Text == nil || parts[0].Text.Text != "head" ||
+		parts[1].ResourceLink == nil ||
+		parts[1].ResourceLink.URI != "file:///workspace/schema.json" ||
+		parts[2].Image == nil ||
+		parts[2].Image.Data == "" ||
+		parts[2].Image.MIMEType != "image/png" ||
+		parts[3].EmbeddedText == nil ||
+		parts[3].EmbeddedText.Text != "embedded context" ||
+		parts[4].EmbeddedBlob == nil ||
+		parts[4].EmbeddedBlob.Data == "" ||
+		parts[4].EmbeddedBlob.URI != "file:///workspace/pixel.png" ||
+		parts[5].Text == nil ||
+		parts[5].Text.Text != "tail" {
+		t.Fatalf("logical prompt parts = %#v", parts)
+	}
+
+	parts[0].Text.Text = "mutated"
+	*parts[1].ResourceLink.MIMEType = "mutated/type"
+	parts[2].Image.Data = "mutated"
+	second := snapshot.Items()
+	if second[0].PromptParts[0].Text.Text != "head" ||
+		*second[0].PromptParts[1].ResourceLink.MIMEType != "application/json" ||
+		second[0].PromptParts[2].Image.Data == "mutated" {
+		t.Fatalf("prompt part mutation escaped into snapshot: %#v", second[0])
+	}
+	if after := readP305bReplayTree(t, dir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("replay snapshot changed transcript/media tree %s", path)
+	}
+}
+
 func TestP234aReplaySnapshotLegacyIdentityAndAnonymousPairing(t *testing.T) {
 	t.Parallel()
 
@@ -592,4 +659,33 @@ func p234aReplayDirectoryNames(t *testing.T, dir string) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+func readP305bReplayTree(t *testing.T, root string) map[string][]byte {
+	t.Helper()
+	files := make(map[string][]byte)
+	if err := filepath.Walk(
+		root,
+		func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.IsDir() {
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			relative, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			files[relative] = data
+			return nil
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	return files
 }

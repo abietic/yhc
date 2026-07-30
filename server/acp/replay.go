@@ -60,7 +60,14 @@ func buildACPReplayProjection(
 		if message.Role == schema.System {
 			continue
 		}
-		if replayMessageHasRichContent(message) {
+		if len(item.PromptParts) > 0 && message.Role != schema.User {
+			return nil, fmt.Errorf(
+				"ACP replay item %d has prompt parts on role %q",
+				itemIndex,
+				message.Role,
+			)
+		}
+		if replayMessageHasRichContent(message) && len(item.PromptParts) == 0 {
 			return nil, unsupportedACPInput("session.load.replay.richContent")
 		}
 
@@ -77,12 +84,32 @@ func buildACPReplayProjection(
 			); err != nil {
 				return nil, err
 			}
-			updates = append(updates, acpsdk.SessionUpdate{
-				UserMessageChunk: &acpsdk.SessionUpdateUserMessageChunk{
-					Content:   acpsdk.TextBlock(message.Content),
-					MessageId: stringPointer(messageID),
-				},
-			})
+			if len(item.PromptParts) == 0 {
+				updates = append(updates, acpsdk.SessionUpdate{
+					UserMessageChunk: &acpsdk.SessionUpdateUserMessageChunk{
+						Content:   acpsdk.TextBlock(message.Content),
+						MessageId: stringPointer(messageID),
+					},
+				})
+				break
+			}
+			for partIndex, part := range item.PromptParts {
+				content, err := acpReplayPromptContent(part)
+				if err != nil {
+					return nil, fmt.Errorf(
+						"ACP replay item %d prompt part %d is invalid: %w",
+						itemIndex,
+						partIndex,
+						err,
+					)
+				}
+				updates = append(updates, acpsdk.SessionUpdate{
+					UserMessageChunk: &acpsdk.SessionUpdateUserMessageChunk{
+						Content:   content,
+						MessageId: stringPointer(messageID),
+					},
+				})
+			}
 
 		case schema.Assistant:
 			messageID, err := acpReplayMessageID(snapshot, item)
@@ -260,6 +287,132 @@ func replayMessageHasRichContent(message *schema.Message) bool {
 		(len(message.MultiContent) > 0 ||
 			len(message.UserInputMultiContent) > 0 ||
 			len(message.AssistantGenMultiContent) > 0)
+}
+
+func acpReplayPromptContent(
+	part session.SessionReplayPromptPart,
+) (acpsdk.ContentBlock, error) {
+	variants := 0
+	for _, present := range []bool{
+		part.Text != nil,
+		part.Image != nil,
+		part.ResourceLink != nil,
+		part.EmbeddedText != nil,
+		part.EmbeddedBlob != nil,
+	} {
+		if present {
+			variants++
+		}
+	}
+	if variants != 1 {
+		return acpsdk.ContentBlock{}, errors.New("logical content union is invalid")
+	}
+
+	switch part.Kind {
+	case session.SessionReplayPromptPartText:
+		if part.Text == nil {
+			return acpsdk.ContentBlock{}, errors.New("text payload is unavailable")
+		}
+		return acpsdk.TextBlock(part.Text.Text), nil
+
+	case session.SessionReplayPromptPartImage:
+		if part.Image == nil ||
+			part.Image.Data == "" ||
+			strings.TrimSpace(part.Image.MIMEType) == "" {
+			return acpsdk.ContentBlock{}, errors.New("image payload is incomplete")
+		}
+		block := acpsdk.ImageBlock(part.Image.Data, part.Image.MIMEType)
+		block.Image.Annotations = acpReplayAnnotations(part.Image.Annotations)
+		return block, nil
+
+	case session.SessionReplayPromptPartResourceLink:
+		if part.ResourceLink == nil ||
+			part.ResourceLink.URI == "" ||
+			part.ResourceLink.Name == "" {
+			return acpsdk.ContentBlock{}, errors.New("resource link is incomplete")
+		}
+		resource := part.ResourceLink
+		block := acpsdk.ResourceLinkBlock(resource.Name, resource.URI)
+		block.ResourceLink.Title = cloneACPReplayString(resource.Title)
+		block.ResourceLink.Description = cloneACPReplayString(resource.Description)
+		block.ResourceLink.MimeType = cloneACPReplayString(resource.MIMEType)
+		block.ResourceLink.Size = cloneACPReplayInt(resource.Size)
+		block.ResourceLink.Annotations = acpReplayAnnotations(resource.Annotations)
+		return block, nil
+
+	case session.SessionReplayPromptPartEmbeddedText:
+		if part.EmbeddedText == nil || part.EmbeddedText.URI == "" {
+			return acpsdk.ContentBlock{}, errors.New("embedded text is incomplete")
+		}
+		resource := part.EmbeddedText
+		block := acpsdk.ResourceBlock(acpsdk.EmbeddedResourceResource{
+			TextResourceContents: &acpsdk.TextResourceContents{
+				Uri:      resource.URI,
+				MimeType: cloneACPReplayString(resource.MIMEType),
+				Text:     resource.Text,
+			},
+		})
+		block.Resource.Annotations = acpReplayAnnotations(resource.Annotations)
+		return block, nil
+
+	case session.SessionReplayPromptPartEmbeddedBlob:
+		if part.EmbeddedBlob == nil ||
+			part.EmbeddedBlob.URI == "" ||
+			part.EmbeddedBlob.Data == "" ||
+			strings.TrimSpace(part.EmbeddedBlob.MIMEType) == "" {
+			return acpsdk.ContentBlock{}, errors.New("embedded blob is incomplete")
+		}
+		resource := part.EmbeddedBlob
+		mimeType := resource.MIMEType
+		block := acpsdk.ResourceBlock(acpsdk.EmbeddedResourceResource{
+			BlobResourceContents: &acpsdk.BlobResourceContents{
+				Uri:      resource.URI,
+				MimeType: &mimeType,
+				Blob:     resource.Data,
+			},
+		})
+		block.Resource.Annotations = acpReplayAnnotations(resource.Annotations)
+		return block, nil
+
+	default:
+		return acpsdk.ContentBlock{}, errors.New("logical content kind is unsupported")
+	}
+}
+
+func acpReplayAnnotations(
+	value *session.SessionReplayPromptAnnotations,
+) *acpsdk.Annotations {
+	if value == nil {
+		return nil
+	}
+	annotations := &acpsdk.Annotations{
+		Audience: make([]acpsdk.Role, len(value.Audience)),
+	}
+	for index, audience := range value.Audience {
+		annotations.Audience[index] = acpsdk.Role(audience)
+	}
+	annotations.LastModified = cloneACPReplayString(value.LastModified)
+	if value.Priority != nil {
+		priority := *value.Priority
+		annotations.Priority = &priority
+	}
+	return annotations
+}
+
+func cloneACPReplayString(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
+}
+
+func cloneACPReplayInt(value *int) *int {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
 }
 
 func rememberACPReplayID(
