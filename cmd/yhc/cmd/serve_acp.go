@@ -42,6 +42,7 @@ func runServeACP(cmd *cobra.Command, flags runtimeFlags) error {
 	agent, err := acpserver.NewAgent(acpserver.Config{
 		ProviderFlag:           flags.provider,
 		ModelFlag:              flags.model,
+		ModelProfileFlag:       flags.modelProfile,
 		APIKeyFlag:             flags.apiKey,
 		BaseURLFlag:            flags.baseURL,
 		FallbackModelFlag:      flags.fallbackModel,

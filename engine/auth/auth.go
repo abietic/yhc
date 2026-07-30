@@ -201,6 +201,33 @@ func ResolveModelAPIKey(model string) (string, error) {
 		provider, model, strings.Join(envKeys, " or "), DefaultCredentialPath())
 }
 
+// ResolveNamedCredential resolves an exact, user-owned credential reference.
+// The returned secret is intended only for immediate client construction and
+// must not be retained in runtime snapshots, diagnostics, or errors.
+func ResolveNamedCredential(name string) (string, error) {
+	store := NewCredentialStore(DefaultCredentialPath())
+	if err := store.Load(); err != nil {
+		return "", fmt.Errorf("auth: resolve named credential: %w", err)
+	}
+	return resolveNamedCredential(store, name)
+}
+
+func resolveNamedCredential(store *CredentialStore, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", fmt.Errorf("auth: named credential reference must not be empty")
+	}
+
+	cred := store.Get(name)
+	if cred == nil || cred.Key == "" {
+		return "", fmt.Errorf("auth: named credential %q is not configured", name)
+	}
+	if !cred.ExpiresAt.IsZero() && time.Now().After(cred.ExpiresAt) {
+		return "", fmt.Errorf("auth: named credential %q has expired", name)
+	}
+	return cred.Key, nil
+}
+
 // providerEnvKeys returns the environment variable names to check for a given provider.
 func providerEnvKeys(provider string) []string {
 	switch provider {

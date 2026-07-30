@@ -24,9 +24,9 @@ func TestP290ACPCompositionRootsStayUnified(t *testing.T) {
 	if !p290ACPFunctionCalls(
 		functions["resolveModelRuntime"],
 		"provider",
-		"NewRuntime",
+		"NewConfiguredRuntime",
 	) {
-		t.Fatal("resolveModelRuntime no longer owns provider.NewRuntime composition")
+		t.Fatal("resolveModelRuntime no longer owns provider.NewConfiguredRuntime composition")
 	}
 	for _, root := range []string{
 		"createEngineWithSessionMCP",

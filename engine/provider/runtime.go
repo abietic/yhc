@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -36,6 +38,7 @@ type Runtime struct {
 	ChatModel model.BaseChatModel
 	Main      ResolvedConfig
 	routes    *routeRegistry
+	portfolio *engineconfig.PortfolioSnapshot
 }
 
 // NewRuntime resolves and initializes the main provider route.
@@ -59,7 +62,7 @@ func NewRuntime(ctx context.Context, opts RuntimeOptions) (*Runtime, error) {
 		timeout:    opts.PreflightTimeout,
 		factory:    factory,
 		check:      check,
-		models:     make(map[Provider]model.BaseChatModel),
+		models:     make(map[RouteIdentity]model.BaseChatModel),
 	}
 	if _, _, err := routes.route(ctx, mainConfig.Config.Model); err != nil {
 		return nil, err
@@ -87,41 +90,98 @@ func (r *Runtime) PrepareModel(ctx context.Context, modelSpec string) (ResolvedC
 	return config, err
 }
 
+// PortfolioDiagnostics returns detached non-secret compiler/runtime
+// diagnostics without constructing any unused route.
+func (r *Runtime) PortfolioDiagnostics() []engineconfig.PortfolioDiagnostic {
+	if r == nil || r.portfolio == nil {
+		return nil
+	}
+	result := make([]engineconfig.PortfolioDiagnostic, len(r.portfolio.Diagnostics))
+	for index, diagnostic := range r.portfolio.Diagnostics {
+		diagnostic.Keys = append([]string(nil), diagnostic.Keys...)
+		result[index] = diagnostic
+	}
+	return result
+}
+
+// UsesNamedPortfolio reports whether startup selected a user-owned named
+// profile rather than the legacy compatibility compiler.
+func (r *Runtime) UsesNamedPortfolio() bool {
+	return r != nil &&
+		r.portfolio != nil &&
+		!strings.HasPrefix(string(r.portfolio.Default), "legacy.")
+}
+
 type routeRegistry struct {
-	mu         sync.Mutex
-	resolution ResolveInput
-	main       ResolvedConfig
-	preflight  bool
-	timeout    time.Duration
-	factory    modelFactory
-	check      preflightCheck
-	models     map[Provider]model.BaseChatModel
+	mu              sync.Mutex
+	resolution      ResolveInput
+	main            ResolvedConfig
+	preflight       bool
+	timeout         time.Duration
+	factory         modelFactory
+	check           preflightCheck
+	models          map[RouteIdentity]model.BaseChatModel
+	portfolio       *engineconfig.PortfolioSnapshot
+	getenv          func(string) string
+	namedCredential NamedCredentialLookup
+	accountRoutes   map[engineconfig.AccountID]RouteIdentity
 }
 
 func (r *routeRegistry) route(ctx context.Context, modelSpec string) (ResolvedConfig, model.BaseChatModel, error) {
+	if r.portfolio != nil {
+		return r.routeNamedProfile(ctx, modelSpec, false)
+	}
 	config, err := r.resolveModel(modelSpec)
+	if err != nil {
+		return ResolvedConfig{}, nil, err
+	}
+	identity, err := legacyRouteIdentity(config)
 	if err != nil {
 		return ResolvedConfig{}, nil, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if existing := r.models[config.Config.Provider]; existing != nil {
+	if existing := r.models[identity]; existing != nil {
 		return config, existing, nil
 	}
 	if r.preflight {
 		if err := r.check(ctx, config, r.timeout); err != nil {
-			return ResolvedConfig{}, nil, err
+			return ResolvedConfig{}, nil, redactRouteError(err, config.APIKey)
 		}
 	}
 	chatModel, err := r.factory(ctx, config.Config)
 	if err != nil {
-		return ResolvedConfig{}, nil, fmt.Errorf("initialize %s model %q: %w", config.Config.Provider, config.Config.Model, err)
+		return ResolvedConfig{}, nil, fmt.Errorf(
+			"initialize %s model %q: %w",
+			config.Provider,
+			config.Model,
+			redactRouteError(err, config.APIKey),
+		)
 	}
-	r.models[config.Config.Provider] = chatModel
+	r.models[identity] = chatModel
 	return config, chatModel, nil
 }
 
+func redactRouteError(err error, secrets ...string) error {
+	if err == nil {
+		return nil
+	}
+	message := err.Error()
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		message = strings.ReplaceAll(message, secret, "[REDACTED]")
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(secret)))
+		message = strings.ReplaceAll(message, digest, "[REDACTED]")
+	}
+	return errors.New(message)
+}
+
 func (r *routeRegistry) resolveModel(modelSpec string) (ResolvedConfig, error) {
+	if r.portfolio != nil {
+		return r.resolveNamedProfile(modelSpec, false)
+	}
 	trimmed := strings.TrimSpace(modelSpec)
 	if trimmed == "" || trimmed == r.main.Config.Model {
 		return r.main, nil

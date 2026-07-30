@@ -246,6 +246,48 @@ func TestResolveModelAPIKeyProviderEnvAndStoreFallback(t *testing.T) {
 	}
 }
 
+func TestResolveNamedCredential(t *testing.T) {
+	store := NewCredentialStore(filepath.Join(t.TempDir(), "credentials.json"))
+	const secret = "named-secret-must-not-leak"
+	if err := store.Set(&Credential{Provider: "work", Key: secret}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Set(&Credential{
+		Provider:  "expired",
+		Key:       secret,
+		ExpiresAt: time.Now().Add(-time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := resolveNamedCredential(store, " work ")
+	if err != nil || got != secret {
+		t.Fatalf("resolve named credential = %q err=%v", got, err)
+	}
+	for _, name := range []string{"", "missing", "expired"} {
+		if _, err := resolveNamedCredential(store, name); err == nil {
+			t.Fatalf("resolve named credential %q should fail", name)
+		} else if strings.Contains(err.Error(), secret) {
+			t.Fatalf("resolve named credential %q leaked secret: %v", name, err)
+		}
+	}
+}
+
+func TestResolveNamedCredentialFromDefaultStore(t *testing.T) {
+	isolateHome(t)
+	store := NewCredentialStore(DefaultCredentialPath())
+	if err := store.Set(&Credential{Provider: "work", Key: "named-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ResolveNamedCredential("work")
+	if err != nil || got != "named-secret" {
+		t.Fatalf("ResolveNamedCredential = %q err=%v", got, err)
+	}
+}
+
 func TestExpiredCredentials(t *testing.T) {
 	store := NewCredentialStore(filepath.Join(t.TempDir(), "credentials.json"))
 	_ = store.Set(&Credential{Provider: "expired", Key: "x", ExpiresAt: time.Now().Add(-time.Second)})

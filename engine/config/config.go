@@ -8,10 +8,14 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 // Config holds the full agent configuration. Fields are loaded from
@@ -28,6 +32,17 @@ type Config struct {
 	FallbackModel string `json:"fallback_model,omitempty"`
 	// ModelAliases maps user-facing model names to model identifiers.
 	ModelAliases map[string]string `json:"model_aliases,omitempty"`
+	// ModelProfile selects one user-owned portfolio profile.
+	ModelProfile string `json:"model_profile,omitempty"`
+	// ProviderAccounts contains only non-secret user-owned route definitions.
+	ProviderAccounts map[string]ProviderAccountConfig `json:"provider_accounts,omitempty"`
+	// ModelProfiles contains user-owned presentation/model bindings.
+	ModelProfiles map[string]ModelProfileConfig `json:"model_profiles,omitempty"`
+	// ModelRoles binds optional logical roles. Runtime role routing is delivered
+	// by a later slice; P29.1 validates and snapshots these definitions only.
+	ModelRoles map[string]string `json:"model_roles,omitempty"`
+	// FailoverPolicies are validated and snapshotted but not executed in P29.1.
+	FailoverPolicies map[string]FailoverPolicyConfig `json:"failover_policies,omitempty"`
 	// MaxTurns is the maximum turns per interaction
 	MaxTurns int `json:"max_turns"`
 	// CustomSystemPrompt overrides the default system prompt
@@ -54,7 +69,8 @@ type Config struct {
 	// and no token budget is implied unless a positive value is configured.
 	Goal *GoalConfig `json:"goal,omitempty"`
 
-	maxTurnsSet bool
+	maxTurnsSet            bool
+	portfolioDefinitionSet bool
 }
 
 // GoalConfig is the field-presence-aware configuration for the opt-in Goal
@@ -134,7 +150,8 @@ func LoadUserConfig() (*Config, error) {
 // relative to the given project directory.
 // If the file does not exist, a nil config and nil error are returned.
 func LoadProjectConfig(projectDir string) (*Config, error) {
-	return loadConfigFromPath(ProjectConfigPath(projectDir))
+	config, _, err := loadProjectConfigFromPath(ProjectConfigPath(projectDir))
+	return config, err
 }
 
 // LoadProjectLocalConfig loads project-specific local configuration from
@@ -142,24 +159,54 @@ func LoadProjectConfig(projectDir string) (*Config, error) {
 // This file is intended for private per-developer settings not committed to git.
 // If the file does not exist, a nil config and nil error are returned.
 func LoadProjectLocalConfig(projectDir string) (*Config, error) {
-	return loadConfigFromPath(ProjectLocalConfigPath(projectDir))
+	config, _, err := loadProjectConfigFromPath(ProjectLocalConfigPath(projectDir))
+	return config, err
 }
 
 // LoadEffectiveConfig loads and merges user + project configurations.
 // The result is the user config with project-level overrides applied on top.
 // If neither file exists, the default configuration is returned.
 func LoadEffectiveConfig(projectDir string) (*Config, error) {
-	user, err := LoadUserConfig()
+	sources, err := LoadConfigSources(projectDir)
 	if err != nil {
 		return nil, err
 	}
+	return sources.Effective, nil
+}
 
-	project, err := LoadProjectConfig(projectDir)
+// LoadConfigSources preserves user/project layers until portfolio authority is
+// checked. Forbidden project portfolio values are removed before typed decode.
+func LoadConfigSources(projectDir string) (*ConfigSources, error) {
+	userPath := UserConfigPath()
+	projectPath := ProjectConfigPath(projectDir)
+	user, err := loadConfigFromPath(userPath)
 	if err != nil {
 		return nil, err
 	}
-
-	return MergeConfigs(user, project), nil
+	project, forbidden, err := loadProjectConfigFromPath(projectPath)
+	if err != nil {
+		return nil, err
+	}
+	diagnostics := []PortfolioDiagnostic(nil)
+	if len(forbidden) > 0 {
+		diagnostics = append(diagnostics, PortfolioDiagnostic{
+			Code:    "forbidden_project_portfolio_keys",
+			Level:   "warning",
+			Source:  "project",
+			Path:    projectPath,
+			Keys:    append([]string(nil), forbidden...),
+			Message: "project portfolio fields were ignored as one authority subset",
+		})
+	}
+	return &ConfigSources{
+		User:                 user,
+		Project:              project,
+		Effective:            MergeConfigs(user, project),
+		UserPath:             userPath,
+		ProjectPath:          projectPath,
+		ProjectForbiddenKeys: append([]string(nil), forbidden...),
+		Diagnostics:          diagnostics,
+	}, nil
 }
 
 // ---------- Merging ----------
@@ -171,19 +218,23 @@ func MergeConfigs(user, project *Config) *Config {
 
 	// Apply user-level settings onto defaults.
 	if user != nil {
-		applyOverrides(base, user)
+		applyOverrides(base, user, true)
 	}
 
 	// Apply project-level settings over user settings.
 	if project != nil {
-		applyOverrides(base, project)
+		allowProjectProfile := !hasForbiddenProjectPortfolio(project)
+		applyOverrides(base, project, false)
+		if allowProjectProfile && project.ModelProfile != "" {
+			base.ModelProfile = project.ModelProfile
+		}
 	}
 
 	return base
 }
 
 // applyOverrides applies non-zero fields from src onto dst.
-func applyOverrides(dst, src *Config) {
+func applyOverrides(dst, src *Config, allowPortfolioDefinitions bool) {
 	if src.Provider != "" {
 		dst.Provider = src.Provider
 	}
@@ -202,6 +253,23 @@ func applyOverrides(dst, src *Config) {
 		}
 		for name, model := range src.ModelAliases {
 			dst.ModelAliases[name] = model
+		}
+	}
+	if allowPortfolioDefinitions {
+		if src.ModelProfile != "" {
+			dst.ModelProfile = src.ModelProfile
+		}
+		if src.ProviderAccounts != nil {
+			dst.ProviderAccounts = cloneMap(src.ProviderAccounts)
+		}
+		if src.ModelProfiles != nil {
+			dst.ModelProfiles = cloneMap(src.ModelProfiles)
+		}
+		if src.ModelRoles != nil {
+			dst.ModelRoles = cloneMap(src.ModelRoles)
+		}
+		if src.FailoverPolicies != nil {
+			dst.FailoverPolicies = cloneMap(src.FailoverPolicies)
 		}
 	}
 	if src.maxTurnsSet || src.MaxTurns != 0 {
@@ -306,6 +374,80 @@ func loadConfigFromPath(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+var forbiddenProjectPortfolioKeys = map[string]struct{}{
+	"provider_accounts": {},
+	"model_profiles":    {},
+	"model_roles":       {},
+	"failover_policies": {},
+}
+
+func loadProjectConfigFromPath(path string) (*Config, []string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, nil, err
+	}
+	var forbidden []string
+	for key := range forbiddenProjectPortfolioKeys {
+		if _, ok := fields[key]; ok {
+			forbidden = append(forbidden, key)
+		}
+	}
+	sort.Strings(forbidden)
+	if len(forbidden) > 0 {
+		for _, key := range forbidden {
+			delete(fields, key)
+		}
+		delete(fields, "model_profile")
+	}
+	sanitized, err := json.Marshal(fields)
+	if err != nil {
+		return nil, nil, err
+	}
+	var config Config
+	if err := json.Unmarshal(sanitized, &config); err != nil {
+		return nil, nil, err
+	}
+	if err := validateGoalConfig(&config); err != nil {
+		return nil, nil, err
+	}
+	return &config, forbidden, nil
+}
+
+func validateGoalConfig(config *Config) error {
+	if config.Goal != nil &&
+		config.Goal.DefaultTokenBudget != nil &&
+		*config.Goal.DefaultTokenBudget == 0 {
+		return fmt.Errorf("goal.default_token_budget must be positive")
+	}
+	return nil
+}
+
+func hasForbiddenProjectPortfolio(config *Config) bool {
+	return config.portfolioDefinitionSet ||
+		len(config.ProviderAccounts) > 0 ||
+		len(config.ModelProfiles) > 0 ||
+		len(config.ModelRoles) > 0 ||
+		len(config.FailoverPolicies) > 0
+}
+
+func cloneMap[K comparable, V any](source map[K]V) map[K]V {
+	if source == nil {
+		return nil
+	}
+	result := make(map[K]V, len(source))
+	for key, value := range source {
+		result[key] = value
+	}
+	return result
+}
+
 // UnmarshalJSON records whether max_turns was present so an explicit zero can
 // override a finite value from a lower-priority settings file.
 func (c *Config) UnmarshalJSON(data []byte) error {
@@ -318,7 +460,48 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
+	if raw, ok := fields["provider_accounts"]; ok {
+		if err := decodeStrictJSON(raw, &decoded.ProviderAccounts); err != nil {
+			return fmt.Errorf("provider_accounts: %w", err)
+		}
+	}
+	if raw, ok := fields["model_profiles"]; ok {
+		if err := decodeStrictJSON(raw, &decoded.ModelProfiles); err != nil {
+			return fmt.Errorf("model_profiles: %w", err)
+		}
+	}
+	if raw, ok := fields["model_roles"]; ok {
+		if err := decodeStrictJSON(raw, &decoded.ModelRoles); err != nil {
+			return fmt.Errorf("model_roles: %w", err)
+		}
+	}
+	if raw, ok := fields["failover_policies"]; ok {
+		if err := decodeStrictJSON(raw, &decoded.FailoverPolicies); err != nil {
+			return fmt.Errorf("failover_policies: %w", err)
+		}
+	}
 	*c = Config(decoded)
 	_, c.maxTurnsSet = fields["max_turns"]
+	for key := range forbiddenProjectPortfolioKeys {
+		if _, ok := fields[key]; ok {
+			c.portfolioDefinitionSet = true
+			break
+		}
+	}
+	return nil
+}
+
+func decodeStrictJSON(data []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return fmt.Errorf("multiple JSON values are not allowed")
+		}
+		return err
+	}
 	return nil
 }

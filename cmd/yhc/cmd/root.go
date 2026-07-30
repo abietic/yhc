@@ -31,6 +31,7 @@ import (
 type runtimeFlags struct {
 	provider               string
 	model                  string
+	modelProfile           string
 	apiKey                 string
 	baseURL                string
 	fallbackModel          string
@@ -129,6 +130,7 @@ func newResumeCommand() *cobra.Command {
 func bindRuntimeFlags(flags *pflag.FlagSet, values *runtimeFlags) {
 	flags.StringVar(&values.provider, "provider", "", "Model provider (anthropic/claude, openai, google/gemini, deepseek, qwen, ark)")
 	flags.StringVar(&values.model, "model", "", "Model name")
+	flags.StringVar(&values.modelProfile, "model-profile", "", "Configured user model profile")
 	flags.StringVar(&values.apiKey, "api-key", "", "API key")
 	flags.StringVar(&values.baseURL, "base-url", "", "Model provider base URL")
 	flags.StringVar(&values.fallbackModel, "fallback-model", "", "Fallback model used after bounded overload retries")
@@ -908,6 +910,26 @@ func resolveFallbackModel(appConfig *config.Config, flags runtimeFlags) string {
 	return ""
 }
 
+func explicitLegacyRuntimeFields(flags runtimeFlags) []string {
+	fields := make([]string, 0, 5)
+	if strings.TrimSpace(flags.provider) != "" {
+		fields = append(fields, "--provider")
+	}
+	if strings.TrimSpace(flags.model) != "" {
+		fields = append(fields, "--model")
+	}
+	if strings.TrimSpace(flags.apiKey) != "" {
+		fields = append(fields, "--api-key")
+	}
+	if strings.TrimSpace(flags.baseURL) != "" {
+		fields = append(fields, "--base-url")
+	}
+	if strings.TrimSpace(flags.fallbackModel) != "" {
+		fields = append(fields, "--fallback-model")
+	}
+	return fields
+}
+
 func resolvePermissionMode(appConfig *config.Config, flags runtimeFlags) permission.Mode {
 	if flags.yolo {
 		return permission.ModeBypassPermissions
@@ -1021,19 +1043,24 @@ func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer
 		stderr = io.Discard
 	}
 
-	appConfig, err := config.LoadEffectiveConfig(cwd)
+	configSources, err := config.LoadConfigSources(cwd)
 	if err != nil {
-		fmt.Fprintf(stderr, "Warning: failed to load config: %v\n", err)
-		appConfig = config.DefaultConfig()
+		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, nil, fmt.Errorf("load config: %w", err)
 	}
+	appConfig := configSources.Effective
 	maxTurns := resolveMaxTurns(appConfig, flags)
 	if maxTurns < 0 {
 		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, appConfig, fmt.Errorf("max turns must be zero (unlimited) or positive")
 	}
 
-	runtime, err := provider.NewRuntime(ctx, provider.RuntimeOptions{
-		Resolution: resolveProviderInput(appConfig, flags),
-		Preflight:  flags.preflight || envFlagEnabled("EINO_AGENT_PROVIDER_PREFLIGHT"),
+	fallbackModel := resolveFallbackModel(appConfig, flags)
+	runtime, err := provider.NewConfiguredRuntime(ctx, provider.ConfiguredRuntimeOptions{
+		Sources:              configSources,
+		ExplicitModelProfile: flags.modelProfile,
+		ExplicitLegacyFields: explicitLegacyRuntimeFields(flags),
+		LegacyFallbackModel:  fallbackModel,
+		Resolution:           resolveProviderInput(appConfig, flags),
+		Preflight:            flags.preflight || envFlagEnabled("EINO_AGENT_PROVIDER_PREFLIGHT"),
 	})
 	if err != nil {
 		safeErr := redactSensitiveText(err.Error(), flags.apiKey)
@@ -1044,8 +1071,17 @@ func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer
 	}
 	provCfg := runtime.Main
 	chatModel := runtime.ChatModel
-	fallbackModel := resolveFallbackModel(appConfig, flags)
-	if fallbackModel != "" {
+	for _, diagnostic := range runtime.PortfolioDiagnostics() {
+		fmt.Fprintf(stderr, "Warning [%s]: %s", diagnostic.Code, diagnostic.Message)
+		if len(diagnostic.Keys) > 0 {
+			fmt.Fprintf(stderr, " (keys: %s)", strings.Join(diagnostic.Keys, ", "))
+		}
+		if diagnostic.Path != "" {
+			fmt.Fprintf(stderr, " (path: %q)", diagnostic.Path)
+		}
+		fmt.Fprintln(stderr)
+	}
+	if fallbackModel != "" && !runtime.UsesNamedPortfolio() {
 		fallbackConfig, prepareErr := runtime.PrepareModel(ctx, fallbackModel)
 		if prepareErr != nil {
 			return engine.QueryEngineConfig{}, provCfg, appConfig, fmt.Errorf("fallback model %q: %w", fallbackModel, prepareErr)

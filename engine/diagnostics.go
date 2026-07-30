@@ -103,7 +103,7 @@ func (e *QueryEngine) DiagnosticsSnapshot(
 		snapshot.Config.Model = modelField
 		snapshot.Config.CredentialConfigured = enginediagnostics.BoolField{
 			FieldMeta: known(diagnosticSource(resolved.Sources.APIKey)),
-			Value:     strings.TrimSpace(resolved.APIKey) != "",
+			Value:     resolved.CredentialConfigured || strings.TrimSpace(resolved.APIKey) != "",
 		}
 		endpoint, endpointOK := redactDiagnosticEndpoint(resolved.BaseURL)
 		if endpointOK {
@@ -560,7 +560,7 @@ func (e *QueryEngine) buildDoctorChecks(
 		authOutcome := enginediagnostics.CheckPass
 		authSummary := "Provider authentication is configured"
 		authRemediation := ""
-		if strings.TrimSpace(resolved.APIKey) == "" {
+		if !resolved.CredentialConfigured && strings.TrimSpace(resolved.APIKey) == "" {
 			authOutcome = enginediagnostics.CheckWarn
 			authSummary = "Provider authentication is not configured"
 			authRemediation = "configure the selected provider through flags, environment, or the credential store"

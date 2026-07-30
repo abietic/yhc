@@ -21,7 +21,8 @@ type ResolutionSources struct {
 // ResolvedConfig is a complete provider configuration plus source metadata.
 type ResolvedConfig struct {
 	Config
-	Sources ResolutionSources
+	Sources              ResolutionSources
+	CredentialConfigured bool
 }
 
 // CredentialLookup returns a stored credential for a canonical provider ID.
@@ -235,6 +236,7 @@ func ResolveConfig(input ResolveInput) (ResolvedConfig, error) {
 			APIKey:   apiKeySource,
 			BaseURL:  baseURLSource,
 		},
+		CredentialConfigured: true,
 	}, nil
 }
 

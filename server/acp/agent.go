@@ -45,6 +45,7 @@ var engineInitializationMu sync.Mutex
 type Config struct {
 	ProviderFlag           string
 	ModelFlag              string
+	ModelProfileFlag       string
 	APIKeyFlag             string
 	BaseURLFlag            string
 	FallbackModelFlag      string
@@ -1267,8 +1268,9 @@ func sessionModeState(eng *engine.QueryEngine) *acpsdk.SessionModeState {
 
 func (a *Agent) resolveModelRuntime(
 	ctx context.Context,
-	appConfig *config.Config,
+	configSources *config.ConfigSources,
 ) (model.BaseChatModel, string, string, engine.ModelResolver, error) {
+	appConfig := configSources.Effective
 	fallbackModel := strings.TrimSpace(a.config.FallbackModelFlag)
 	if fallbackModel == "" {
 		fallbackModel = strings.TrimSpace(os.Getenv("PROV_FALLBACK_MODEL"))
@@ -1300,14 +1302,28 @@ func (a *Agent) resolveModelRuntime(
 			ModelAliases: appConfig.ModelAliases,
 		}
 	}
-	runtime, err := provider.NewRuntime(ctx, provider.RuntimeOptions{
-		Resolution: resolution,
-		Preflight:  a.config.ProviderPreflight,
+	runtime, err := provider.NewConfiguredRuntime(ctx, provider.ConfiguredRuntimeOptions{
+		Sources:              configSources,
+		ExplicitModelProfile: a.config.ModelProfileFlag,
+		ExplicitLegacyFields: a.explicitLegacyRuntimeFields(),
+		LegacyFallbackModel:  fallbackModel,
+		Resolution:           resolution,
+		Preflight:            a.config.ProviderPreflight,
 	})
 	if err != nil {
 		return nil, "", "", nil, err
 	}
-	if fallbackModel != "" {
+	for _, diagnostic := range runtime.PortfolioDiagnostics() {
+		fmt.Fprintf(os.Stderr, "Warning [%s]: %s", diagnostic.Code, diagnostic.Message)
+		if len(diagnostic.Keys) > 0 {
+			fmt.Fprintf(os.Stderr, " (keys: %s)", strings.Join(diagnostic.Keys, ", "))
+		}
+		if diagnostic.Path != "" {
+			fmt.Fprintf(os.Stderr, " (path: %q)", diagnostic.Path)
+		}
+		fmt.Fprintln(os.Stderr)
+	}
+	if fallbackModel != "" && !runtime.UsesNamedPortfolio() {
 		fallbackConfig, prepareErr := runtime.PrepareModel(ctx, fallbackModel)
 		if prepareErr != nil {
 			return nil, "", "", nil, fmt.Errorf("fallback model %q: %w", fallbackModel, prepareErr)
@@ -1317,6 +1333,26 @@ func (a *Agent) resolveModelRuntime(
 		}
 	}
 	return runtime.ChatModel, runtime.Main.Model, fallbackModel, runtime, nil
+}
+
+func (a *Agent) explicitLegacyRuntimeFields() []string {
+	fields := make([]string, 0, 5)
+	if strings.TrimSpace(a.config.ProviderFlag) != "" {
+		fields = append(fields, "--provider")
+	}
+	if strings.TrimSpace(a.config.ModelFlag) != "" {
+		fields = append(fields, "--model")
+	}
+	if strings.TrimSpace(a.config.APIKeyFlag) != "" {
+		fields = append(fields, "--api-key")
+	}
+	if strings.TrimSpace(a.config.BaseURLFlag) != "" {
+		fields = append(fields, "--base-url")
+	}
+	if strings.TrimSpace(a.config.FallbackModelFlag) != "" {
+		fields = append(fields, "--fallback-model")
+	}
+	return fields
 }
 
 func (a *Agent) resolveApprovalReviewer(
@@ -1407,12 +1443,13 @@ func (a *Agent) createEngineWithSessionMCP(
 		cwd = requestedCWD[0]
 	}
 
-	appConfig, err := config.LoadEffectiveConfig(cwd)
+	configSources, err := config.LoadConfigSources(cwd)
 	if err != nil {
-		appConfig = config.DefaultConfig()
+		return nil, fmt.Errorf("load config: %w", err)
 	}
+	appConfig := configSources.Effective
 
-	chatModel, modelName, fallbackModel, modelResolver, err := a.resolveModelRuntime(ctx, appConfig)
+	chatModel, modelName, fallbackModel, modelResolver, err := a.resolveModelRuntime(ctx, configSources)
 	if err != nil {
 		return nil, fmt.Errorf("model init: %w", err)
 	}
@@ -2652,13 +2689,14 @@ func (a *Agent) createEngineForSessionWithConstructor(
 	if construct == nil {
 		return nil, errors.New("query engine constructor is unavailable")
 	}
-	appConfig, err := config.LoadEffectiveConfig(cwd)
+	configSources, err := config.LoadConfigSources(cwd)
 	if err != nil {
-		appConfig = config.DefaultConfig()
+		return nil, fmt.Errorf("load config: %w", err)
 	}
+	appConfig := configSources.Effective
 
 	ctx := context.Background()
-	chatModel, modelName, fallbackModel, modelResolver, err := a.resolveModelRuntime(ctx, appConfig)
+	chatModel, modelName, fallbackModel, modelResolver, err := a.resolveModelRuntime(ctx, configSources)
 	if err != nil {
 		return nil, fmt.Errorf("model init: %w", err)
 	}
