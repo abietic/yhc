@@ -23,6 +23,8 @@ type AdapterConfig struct {
 	NewBoardID  func() string
 	FileFailure FailureHook
 	Failure     StoreFailureHook
+	// ProjectionSwapFailure is a test seam for the post-commit in-memory swap.
+	ProjectionSwapFailure func() error
 }
 
 type LogicalWorkAdapter struct {
@@ -35,7 +37,27 @@ type LogicalWorkAdapter struct {
 	backup      LegacyBackup
 	events      []tools.TaskLifecycleEvent
 	mutationErr error
+	projection  *ProjectionReducer
 }
+
+// CommittedProjectionUncertainError means the authority record committed but
+// the process-local projection could not be installed. Restart reconstructs it
+// from durable authority; retrying this adapter is unsafe.
+type CommittedProjectionUncertainError struct {
+	Cause error
+}
+
+func (e *CommittedProjectionUncertainError) Error() string {
+	return fmt.Sprintf("workboard authority: %s: %v", e.Code(), e.Cause)
+}
+
+func (e *CommittedProjectionUncertainError) Unwrap() error { return e.Cause }
+
+func (e *CommittedProjectionUncertainError) Code() string {
+	return "committed_projection_uncertain"
+}
+
+func (e *CommittedProjectionUncertainError) RetrySafe() bool { return false }
 
 type LifecycleSnapshot struct {
 	Mode      AuthorityMode
@@ -120,14 +142,18 @@ func NewLogicalWorkAdapter(
 		return nil, err
 	}
 	adapter := &LogicalWorkAdapter{
-		config: config,
-		store:  store,
-		mode:   state.Mode,
-		events: cloneTaskLifecycleEvents(snapshot.Events),
+		config:     config,
+		store:      store,
+		mode:       state.Mode,
+		events:     cloneTaskLifecycleEvents(snapshot.Events),
+		projection: NewProjectionReducer(),
 	}
 	if state.Mode == AuthorityModeWorkBoard {
 		adapter.record = state.Record
 		adapter.backup = state.Backup
+		if err := adapter.projection.Bootstrap(state.Record); err != nil {
+			return nil, err
+		}
 		if err := adapter.registerTodoScopeLocked(
 			config.LeaderScope,
 			nil,
@@ -149,6 +175,12 @@ func NewLogicalWorkAdapter(
 	adapter.record = seed
 	adapter.backup = backupFromRecord(seed)
 	return adapter, nil
+}
+
+func (a *LogicalWorkAdapter) ProjectionSnapshot() ProjectionSnapshot {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.projection.Snapshot()
 }
 
 func (a *LogicalWorkAdapter) Mode() AuthorityMode {
@@ -223,15 +255,7 @@ func (a *LogicalWorkAdapter) ReplaceTodos(
 	if err := validateAuthorityRecord(next, a.config.SessionID); err != nil {
 		return err
 	}
-	if err := a.ensureAuthoritativeLocked(); err != nil {
-		return err
-	}
-	committed, err := a.store.Commit(
-		a.record.BoardID,
-		a.record.Board.Revision,
-		next,
-	)
-	if err := a.acceptCommitLocked(committed, err); err != nil {
+	if err := a.commitProjectedLocked(next); err != nil {
 		return err
 	}
 	return nil
@@ -279,15 +303,7 @@ func (a *LogicalWorkAdapter) Create(
 	if err := validateAuthorityRecord(next, a.config.SessionID); err != nil {
 		return nil, err
 	}
-	if err := a.ensureAuthoritativeLocked(); err != nil {
-		return nil, err
-	}
-	committed, err := a.store.Commit(
-		a.record.BoardID,
-		a.record.Board.Revision,
-		next,
-	)
-	if err := a.acceptCommitLocked(committed, err); err != nil {
+	if err := a.commitProjectedLocked(next); err != nil {
 		return nil, err
 	}
 	task, _ := a.taskLocked(id)
@@ -381,15 +397,7 @@ func (a *LogicalWorkAdapter) updateTaskLocked(
 	if err := validateAuthorityRecord(next, a.config.SessionID); err != nil {
 		return nil, nil, err
 	}
-	if err := a.ensureAuthoritativeLocked(); err != nil {
-		return nil, nil, err
-	}
-	committed, err := a.store.Commit(
-		a.record.BoardID,
-		a.record.Board.Revision,
-		next,
-	)
-	if err := a.acceptCommitLocked(committed, err); err != nil {
+	if err := a.commitProjectedLocked(next); err != nil {
 		return nil, nil, err
 	}
 	updated, _ := a.taskLocked(input.TaskID)
@@ -519,6 +527,11 @@ func (a *LogicalWorkAdapter) BeginActivation(
 		prepared.mode = state.Mode
 		prepared.record = state.Record
 		prepared.backup = state.Backup
+		if err := prepared.projection.Bootstrap(state.Record); err != nil {
+			prepared.mu.Unlock()
+			a.mu.Unlock()
+			return nil, err
+		}
 	} else if prepared.mode == AuthorityModeWorkBoard {
 		prepared.mu.Unlock()
 		a.mu.Unlock()
@@ -533,6 +546,7 @@ func (a *LogicalWorkAdapter) BeginActivation(
 	a.backup = cloneLegacyBackup(prepared.backup)
 	a.events = cloneTaskLifecycleEvents(prepared.events)
 	a.mutationErr = prepared.mutationErr
+	a.projection = prepared.projection.clone()
 	prepared.mu.Unlock()
 	var once sync.Once
 	return func() {
@@ -577,6 +591,10 @@ func (a *LogicalWorkAdapter) Recover(
 		if IsDurabilityUncertain(err) {
 			a.mutationErr = err
 		}
+		return RecoveryResult{}, err
+	}
+	a.projection = NewProjectionReducer()
+	if err := a.projection.Bootstrap(recovered); err != nil {
 		return RecoveryResult{}, err
 	}
 	result := RecoveryResult{
@@ -691,6 +709,11 @@ func (a *LogicalWorkAdapter) ensureAuthoritativeLocked() error {
 		a.record = state.Record
 		a.backup = state.Backup
 	}
+	if state.Mode == AuthorityModeWorkBoard {
+		if err := a.projection.Bootstrap(state.Record); err != nil {
+			return err
+		}
+	}
 	if err != nil {
 		if IsDurabilityUncertain(err) {
 			a.mutationErr = err
@@ -699,6 +722,56 @@ func (a *LogicalWorkAdapter) ensureAuthoritativeLocked() error {
 	}
 	if err := a.store.fail(StoreStageFirstMutation); err != nil {
 		return err
+	}
+	return nil
+}
+
+func (a *LogicalWorkAdapter) commitProjectedLocked(next AuthorityRecord) error {
+	if err := a.ensureAuthoritativeLocked(); err != nil {
+		return err
+	}
+	if err := a.projection.Bootstrap(a.record); err != nil {
+		return err
+	}
+	reservation, err := a.projection.reserve(
+		a.record.BoardID,
+		a.record.Board.Revision,
+		next,
+	)
+	if err != nil {
+		return err
+	}
+	committed, err := a.store.Commit(
+		a.record.BoardID,
+		a.record.Board.Revision,
+		next,
+	)
+	if err := a.acceptCommitLocked(committed, err); err != nil {
+		reservation.Abort()
+		return err
+	}
+	if err := a.projectionSwapFailureLocked(); err != nil {
+		reservation.Abort()
+		a.mutationErr = err
+		return err
+	}
+	reservation.Commit()
+	return nil
+}
+
+func (a *LogicalWorkAdapter) projectionSwapFailureLocked() (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = &CommittedProjectionUncertainError{
+				Cause: fmt.Errorf("projection swap panic: %v", recovered),
+			}
+		}
+	}()
+	if a.config.ProjectionSwapFailure == nil {
+		return nil
+	}
+	if hookErr := a.config.ProjectionSwapFailure(); hookErr != nil {
+		return &CommittedProjectionUncertainError{Cause: hookErr}
 	}
 	return nil
 }

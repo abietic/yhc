@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -478,6 +479,165 @@ func TestRuntimeStateStoreAgentLifecyclePrecedesTurnsAndSupportsResume(t *testin
 	_, afterMutation, _, _ := store.AgentThreadSnapshot("agent-1")
 	if afterMutation.Events[0].Summary == "mutated" {
 		t.Fatal("Agent/thread detail snapshot mutation leaked into runtime store")
+	}
+}
+
+func TestRuntimeStateStoreRetainsImmutableExecutionGenerations(t *testing.T) {
+	events := []QueryEvent{
+		runtimeTestEvent(1, "agent-launch:agent-1:1", EventAgentLifecycle, func(evt *QueryEvent) {
+			evt.AgentGeneration = 1
+			evt.AgentLifecycle = &AgentLifecycleEvent{
+				Phase:      "launched",
+				Status:     "running",
+				Generation: 1,
+				StartedAt:  evt.Timestamp,
+			}
+		}),
+		runtimeTestEvent(2, "turn-1", EventTerminal, func(evt *QueryEvent) {
+			evt.AgentGeneration = 1
+			evt.TerminalInfo = &Terminal{Reason: TerminalCompleted}
+		}),
+		runtimeTestEvent(3, "agent-launch:agent-1:2", EventAgentLifecycle, func(evt *QueryEvent) {
+			evt.AgentGeneration = 2
+			evt.AgentLifecycle = &AgentLifecycleEvent{
+				Phase:       "resumed",
+				Status:      "running",
+				Generation:  2,
+				Description: "second generation",
+				StartedAt:   evt.Timestamp,
+			}
+		}),
+	}
+	left := NewRuntimeStateStore()
+	right := NewRuntimeStateStore()
+	if err := left.Replay(events); err != nil {
+		t.Fatal(err)
+	}
+	if err := right.Replay(events); err != nil {
+		t.Fatal(err)
+	}
+	got := left.TaskExplorerSnapshot("thread-1")
+	want := right.TaskExplorerSnapshot("thread-1")
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("execution replay differs:\ngot=%#v\nwant=%#v", got, want)
+	}
+	if len(got.Executions) != 2 {
+		t.Fatalf("execution generations = %#v, want two", got.Executions)
+	}
+	first := got.Executions[RuntimeExecutionKey{AgentID: "agent-1", Generation: 1}]
+	second := got.Executions[RuntimeExecutionKey{AgentID: "agent-1", Generation: 2}]
+	if first.Agent.Status != string(RuntimeThreadCompleted) ||
+		second.Agent.Description != "second generation" ||
+		!first.OrdinalPresent || !second.OrdinalPresent ||
+		first.ObservationOrdinal >= second.ObservationOrdinal {
+		t.Fatalf("unexpected immutable generations: first=%#v second=%#v", first, second)
+	}
+
+	first.Agent.Description = "mutated"
+	got.Executions[first.Key] = first
+	after := left.TaskExplorerSnapshot("thread-1")
+	if after.Executions[first.Key].Agent.Description == "mutated" {
+		t.Fatal("execution snapshot mutation leaked into runtime store")
+	}
+}
+
+func TestRuntimeStateStoreExecutionOverflowDoesNotRejectLiveAgent(t *testing.T) {
+	store := NewRuntimeStateStore(RuntimeStoreLimits{Threads: 256, Agents: 128})
+	for index := 0; index < 129; index++ {
+		agentID := fmt.Sprintf("agent-%03d", index)
+		event := runtimeTestEvent(1, "launch:"+agentID, EventAgentLifecycle, func(evt *QueryEvent) {
+			evt.AgentID = agentID
+			evt.ThreadID = "thread-" + agentID
+			evt.AgentGeneration = 1
+			evt.AgentLifecycle = &AgentLifecycleEvent{
+				Phase:      "launched",
+				Status:     "running",
+				Generation: 1,
+				StartedAt:  evt.Timestamp,
+			}
+		})
+		if err := store.Apply(event); err != nil {
+			t.Fatalf("live execution %d was rejected: %v", index, err)
+		}
+	}
+	snapshot := store.TaskExplorerSnapshot("thread-agent-128")
+	if len(snapshot.Executions) != 128 ||
+		snapshot.HiddenLiveExecutions != 1 ||
+		snapshot.EvictedExecutionGenerations != 1 {
+		t.Fatalf(
+			"execution overflow = rows %d hidden-live %d evicted %d, want 128/1/1",
+			len(snapshot.Executions),
+			snapshot.HiddenLiveExecutions,
+			snapshot.EvictedExecutionGenerations,
+		)
+	}
+	if _, exists := snapshot.Executions[RuntimeExecutionKey{
+		AgentID: "agent-000", Generation: 1,
+	}]; exists {
+		t.Fatal("oldest live execution remained after deterministic overflow")
+	}
+	if _, exists := snapshot.Executions[RuntimeExecutionKey{
+		AgentID: "agent-128", Generation: 1,
+	}]; !exists {
+		t.Fatal("129th admitted live execution missing from retained projection")
+	}
+
+	progress := runtimeTestEvent(2, "turn-agent-000", EventTaskProgress, func(evt *QueryEvent) {
+		evt.AgentID = "agent-000"
+		evt.ThreadID = "thread-agent-000"
+		evt.AgentGeneration = 1
+		evt.TaskProgress = &TaskProgressEvent{Summary: "still running"}
+	})
+	if err := store.Apply(progress); err != nil {
+		t.Fatalf("update hidden live execution: %v", err)
+	}
+	afterUpdate := store.TaskExplorerSnapshot("thread-agent-000")
+	if got := afterUpdate.HiddenLiveExecutions; got != 1 {
+		t.Fatalf("hidden live executions after re-observation = %d, want 1", got)
+	}
+	hiddenConflict := RuntimeAgentSnapshot{
+		AgentID:        "agent-001",
+		Generation:     1,
+		SessionID:      "session-1",
+		ThreadID:       "thread-agent-001",
+		ParentThreadID: "conflicting-parent",
+		Status:         "running",
+		UpdatedAt:      time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC),
+	}
+	if err := store.RestoreAgentSnapshot(hiddenConflict, nil, false); err == nil ||
+		!strings.Contains(err.Error(), "immutable lineage") {
+		t.Fatalf("hidden execution lineage conflict = %v", err)
+	}
+	if got := store.TaskExplorerSnapshot("thread-agent-000").HiddenLiveExecutions; got != 1 {
+		t.Fatalf("hidden conflict changed hidden count to %d", got)
+	}
+}
+
+func TestRuntimeStateStoreRejectsRestoredExecutionLineageConflictWithoutMutation(t *testing.T) {
+	store := NewRuntimeStateStore()
+	agent := RuntimeAgentSnapshot{
+		AgentID:         "agent-restore",
+		Generation:      3,
+		SessionID:       "child-session",
+		ThreadID:        "child-thread",
+		ParentSessionID: "root-session",
+		ParentThreadID:  "root-thread",
+		Status:          "completed",
+		CompletedAt:     time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC),
+	}
+	if err := store.RestoreAgentSnapshot(agent, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	before := store.TaskExplorerSnapshot("root-thread")
+	conflict := agent
+	conflict.ParentThreadID = "different-parent"
+	if err := store.RestoreAgentSnapshot(conflict, nil, false); err == nil ||
+		!strings.Contains(err.Error(), "immutable lineage") {
+		t.Fatalf("restore conflict error = %v, want immutable lineage", err)
+	}
+	after := store.TaskExplorerSnapshot("root-thread")
+	if !reflect.DeepEqual(after, before) {
+		t.Fatalf("rejected restore changed execution projection:\nbefore=%#v\nafter=%#v", before, after)
 	}
 }
 

@@ -366,6 +366,126 @@ func TestLogicalWorkAdapterQuarantinesRetryAfterUncertainCommit(t *testing.T) {
 	}
 }
 
+func TestLogicalWorkAdapterCommittedProjectionFailureQuarantinesAndRepairs(
+	t *testing.T,
+) {
+	for name, hook := range map[string]func() error{
+		"error": func() error { return errors.New("injected projection failure") },
+		"panic": func() error { panic("injected projection panic") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := authorityPrivateTempDir(t)
+			manager := tools.NewTaskManager()
+			failSwap := false
+			config := AdapterConfig{
+				SessionID:   "session",
+				Dir:         dir,
+				LeaderScope: tools.TodoScope{SessionID: "session"},
+				Clock:       fixedAdapterClock(),
+				NewBoardID:  func() string { return "board" },
+				ProjectionSwapFailure: func() error {
+					if failSwap {
+						return hook()
+					}
+					return nil
+				},
+			}
+			adapter, err := BindLogicalWorkAdapter(config, manager)
+			if err != nil {
+				t.Fatalf("bind adapter: %v", err)
+			}
+			if _, err := manager.CreateWithError("first", "description", "", nil); err != nil {
+				t.Fatalf("establish authority: %v", err)
+			}
+			before := adapter.ProjectionSnapshot()
+			failSwap = true
+			if _, err := manager.CreateWithError("committed", "description", "", nil); err == nil {
+				t.Fatal("expected committed projection error")
+			} else {
+				var uncertain *CommittedProjectionUncertainError
+				if !errors.As(err, &uncertain) ||
+					uncertain.Code() != "committed_projection_uncertain" ||
+					uncertain.RetrySafe() {
+					t.Fatalf("unexpected projection error: %v", err)
+				}
+			}
+			state, err := mustAuthorityStore(t, dir, "session").Inspect()
+			if err != nil {
+				t.Fatalf("inspect durable record: %v", err)
+			}
+			if state.Record.Board.Revision != before.Record.Board.Revision+1 {
+				t.Fatalf("durable revision = %d", state.Record.Board.Revision)
+			}
+			if got := adapter.ProjectionSnapshot().Record.Board.Revision; got != before.Record.Board.Revision {
+				t.Fatalf("failed projection swap revision = %d", got)
+			}
+			if _, err := manager.CreateWithError("retry", "description", "", nil); err == nil ||
+				!strings.Contains(err.Error(), "quarantined") {
+				t.Fatalf("quarantined retry error = %v", err)
+			}
+			fresh, err := NewLogicalWorkAdapter(config, tools.TaskManagerSnapshot{NextID: 1})
+			if err != nil {
+				t.Fatalf("fresh construction: %v", err)
+			}
+			if got := fresh.ProjectionSnapshot().Record.Board.Revision; got != state.Record.Board.Revision {
+				t.Fatalf("fresh projection revision = %d, want %d", got, state.Record.Board.Revision)
+			}
+		})
+	}
+}
+
+func TestLogicalWorkAdapterProjectionFollowsActivationAndRecovery(t *testing.T) {
+	dir := authorityPrivateTempDir(t)
+	manager := tools.NewTaskManager()
+	boardIDs := []string{"board-original", "board-recovered"}
+	config := AdapterConfig{
+		SessionID:   "session",
+		Dir:         dir,
+		LeaderScope: tools.TodoScope{SessionID: "session"},
+		NewBoardID: func() string {
+			id := boardIDs[0]
+			boardIDs = boardIDs[1:]
+			return id
+		},
+	}
+	adapter, err := BindLogicalWorkAdapter(config, manager)
+	if err != nil {
+		t.Fatalf("bind adapter: %v", err)
+	}
+	if _, err := manager.CreateWithError("first", "description", "", nil); err != nil {
+		t.Fatalf("cutover mutation: %v", err)
+	}
+	prepared, err := NewLogicalWorkAdapter(config, tools.TaskManagerSnapshot{NextID: 1})
+	if err != nil {
+		t.Fatalf("prepared adapter: %v", err)
+	}
+	unlock, err := adapter.BeginActivation(prepared)
+	if err != nil {
+		t.Fatalf("begin activation: %v", err)
+	}
+	unlock()
+	if got, want := adapter.ProjectionSnapshot().Record.BoardID, prepared.ProjectionSnapshot().Record.BoardID; got != want {
+		t.Fatalf("activated projection board = %q, want %q", got, want)
+	}
+	activeBefore := adapter.ProjectionSnapshot()
+	prepared.mu.Lock()
+	prepared.projection.diagnose("prepared adapter changed after activation")
+	prepared.mu.Unlock()
+	if got := adapter.ProjectionSnapshot(); !reflect.DeepEqual(got, activeBefore) {
+		t.Fatalf("prepared projection alias changed active adapter: %#v", got)
+	}
+	before := adapter.Snapshot()
+	if _, err := adapter.Recover(RecoveryRequest{
+		SessionID: before.SessionID, BoardID: before.BoardID, Revision: before.Revision,
+		AcknowledgeDataLoss: true,
+	}); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	if got := adapter.ProjectionSnapshot().Record.BoardID; got != "board-recovered" {
+		t.Fatalf("recovered projection board = %q", got)
+	}
+}
+
 func TestLogicalWorkAdapterRecoveryRequiresExactAcknowledgedIdentity(t *testing.T) {
 	dir := authorityPrivateTempDir(t)
 	manager := tools.NewTaskManager()

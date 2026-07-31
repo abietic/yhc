@@ -203,6 +203,43 @@ type RuntimeAgentSnapshot struct {
 	CompletedAt               time.Time
 }
 
+// RuntimeExecutionKey identifies one immutable Agent execution generation.
+// Agent IDs may be reused by a later generation, so neither field is optional.
+type RuntimeExecutionKey struct {
+	AgentID    string
+	Generation int64
+}
+
+// RuntimeExecutionSnapshot is the bounded process-local observation retained
+// for the Task Explorer. Durable Agent metadata and transcripts remain owned by
+// AgentRunner; this projection grants no execution control.
+type RuntimeExecutionSnapshot struct {
+	Key                RuntimeExecutionKey
+	Agent              RuntimeAgentSnapshot
+	ObservationOrdinal uint64
+	OrdinalPresent     bool
+	ReplayOnly         bool
+}
+
+type runtimeExecutionLineage struct {
+	SessionID       string
+	ThreadID        string
+	ParentSessionID string
+	ParentThreadID  string
+	ParentAgentID   string
+	ParentToolUseID string
+}
+
+// RuntimeTaskExplorerSnapshot joins the current compatibility projection with
+// immutable execution generations retained by RuntimeStateStore.
+type RuntimeTaskExplorerSnapshot struct {
+	Runtime                     RuntimeSnapshot
+	Executions                  map[RuntimeExecutionKey]RuntimeExecutionSnapshot
+	DroppedEvents               uint64
+	EvictedExecutionGenerations uint64
+	HiddenLiveExecutions        uint64
+}
+
 // RuntimeTaskSnapshot is the canonical bounded local task projection.
 type RuntimeTaskSnapshot struct {
 	TaskID      string
@@ -339,15 +376,19 @@ type runtimeThreadState struct {
 // RuntimeStateStore folds ordered QueryEvents into bounded thread and Agent
 // snapshots. Apply and Replay reject malformed identity or state transitions.
 type RuntimeStateStore struct {
-	admissionMu    sync.Mutex
-	mu             sync.RWMutex
-	limits         RuntimeStoreLimits
-	revision       uint64
-	droppedThreads uint64
-	threads        map[string]*runtimeThreadState
-	agents         map[string]RuntimeAgentSnapshot
-	tasks          map[string]RuntimeTaskSnapshot
-	worktrees      map[string]RuntimeWorktreeSnapshot
+	admissionMu                 sync.Mutex
+	mu                          sync.RWMutex
+	limits                      RuntimeStoreLimits
+	revision                    uint64
+	droppedThreads              uint64
+	executionOrdinal            uint64
+	evictedExecutionGenerations uint64
+	threads                     map[string]*runtimeThreadState
+	agents                      map[string]RuntimeAgentSnapshot
+	executions                  map[RuntimeExecutionKey]RuntimeExecutionSnapshot
+	hiddenLiveExecutions        map[RuntimeExecutionKey]runtimeExecutionLineage
+	tasks                       map[string]RuntimeTaskSnapshot
+	worktrees                   map[string]RuntimeWorktreeSnapshot
 }
 
 // NewRuntimeStateStore creates a reducer store with conservative defaults.
@@ -358,9 +399,15 @@ func NewRuntimeStateStore(limits ...RuntimeStoreLimits) *RuntimeStateStore {
 	}
 	configured = normalizeRuntimeStoreLimits(configured)
 	return &RuntimeStateStore{
-		limits:    configured,
-		threads:   make(map[string]*runtimeThreadState),
-		agents:    make(map[string]RuntimeAgentSnapshot),
+		limits:  configured,
+		threads: make(map[string]*runtimeThreadState),
+		agents:  make(map[string]RuntimeAgentSnapshot),
+		executions: make(
+			map[RuntimeExecutionKey]RuntimeExecutionSnapshot,
+		),
+		hiddenLiveExecutions: make(
+			map[RuntimeExecutionKey]runtimeExecutionLineage,
+		),
 		tasks:     make(map[string]RuntimeTaskSnapshot),
 		worktrees: make(map[string]RuntimeWorktreeSnapshot),
 	}
@@ -632,6 +679,48 @@ func (s *RuntimeStateStore) TaskAgentSnapshot(activeThreadID string) RuntimeSnap
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.taskAgentSnapshotLocked(activeThreadID)
+}
+
+// TaskExplorerSnapshot returns one atomic runtime input for the canonical
+// explorer selector. It includes the exact current compatibility rows plus
+// retained immutable Agent generations, without cloning message/event rings.
+func (s *RuntimeStateStore) TaskExplorerSnapshot(
+	activeThreadID string,
+) RuntimeTaskExplorerSnapshot {
+	if s == nil {
+		return RuntimeTaskExplorerSnapshot{
+			Runtime: RuntimeSnapshot{
+				ActiveThreadID: activeThreadID,
+				Threads:        map[string]RuntimeThreadSnapshot{},
+				Agents:         map[string]RuntimeAgentSnapshot{},
+				Tasks:          map[string]RuntimeTaskSnapshot{},
+				Worktrees:      map[string]RuntimeWorktreeSnapshot{},
+			},
+			Executions: map[RuntimeExecutionKey]RuntimeExecutionSnapshot{},
+		}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := RuntimeTaskExplorerSnapshot{
+		Runtime:                     s.taskAgentSnapshotLocked(activeThreadID),
+		Executions:                  make(map[RuntimeExecutionKey]RuntimeExecutionSnapshot, len(s.executions)),
+		EvictedExecutionGenerations: s.evictedExecutionGenerations,
+		HiddenLiveExecutions:        uint64(len(s.hiddenLiveExecutions)),
+	}
+	for _, thread := range s.threads {
+		out.DroppedEvents += thread.DroppedEvents
+	}
+	for key, execution := range s.executions {
+		execution.Agent = cloneRuntimeAgentSnapshot(execution.Agent)
+		out.Executions[key] = execution
+	}
+	return out
+}
+
+func (s *RuntimeStateStore) taskAgentSnapshotLocked(
+	activeThreadID string,
+) RuntimeSnapshot {
 	out := RuntimeSnapshot{
 		ActiveThreadID: activeThreadID,
 		Revision:       s.revision,
@@ -843,11 +932,15 @@ func (s *RuntimeStateStore) RestoreAgentSnapshot(agent RuntimeAgentSnapshot, mes
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.validateRestoredExecutionIdentityLocked(agent); err != nil {
+		return err
+	}
 	if existing := s.threads[agent.ThreadID]; existing != nil && live {
 		// The current process still owns the thread and any actionable request
 		// callbacks. Keep that richer state rather than replacing it from disk.
 		agent.UpdatedAt = now
 		s.agents[agent.AgentID] = cloneRuntimeAgentSnapshot(agent)
+		s.recordExecutionObservationLocked(agent.AgentID, true, false)
 		s.enforceAgentLimitLocked()
 		s.revision++
 		return nil
@@ -896,9 +989,63 @@ func (s *RuntimeStateStore) RestoreAgentSnapshot(agent RuntimeAgentSnapshot, mes
 	s.threads[agent.ThreadID] = thread
 	agent.UpdatedAt = now
 	s.agents[agent.AgentID] = cloneRuntimeAgentSnapshot(agent)
+	s.recordExecutionObservationLocked(agent.AgentID, live, !live)
 	s.enforceAgentLimitLocked()
 	s.revision++
 	return nil
+}
+
+func (s *RuntimeStateStore) validateRestoredExecutionIdentityLocked(
+	agent RuntimeAgentSnapshot,
+) error {
+	if agent.Generation <= 0 {
+		return nil
+	}
+	key := RuntimeExecutionKey{
+		AgentID:    agent.AgentID,
+		Generation: agent.Generation,
+	}
+	current, exists := s.executions[key]
+	if exists {
+		return validateRuntimeExecutionLineage(
+			key,
+			runtimeExecutionLineageFromAgent(current.Agent),
+			agent,
+		)
+	}
+	hidden, exists := s.hiddenLiveExecutions[key]
+	if !exists {
+		return nil
+	}
+	return validateRuntimeExecutionLineage(key, hidden, agent)
+}
+
+func validateRuntimeExecutionLineage(
+	key RuntimeExecutionKey,
+	current runtimeExecutionLineage,
+	agent RuntimeAgentSnapshot,
+) error {
+	if current != runtimeExecutionLineageFromAgent(agent) {
+		return fmt.Errorf(
+			"runtime state: restored execution %q generation %d changed immutable lineage",
+			key.AgentID,
+			key.Generation,
+		)
+	}
+	return nil
+}
+
+func runtimeExecutionLineageFromAgent(
+	agent RuntimeAgentSnapshot,
+) runtimeExecutionLineage {
+	return runtimeExecutionLineage{
+		SessionID:       agent.SessionID,
+		ThreadID:        agent.ThreadID,
+		ParentSessionID: agent.ParentSessionID,
+		ParentThreadID:  agent.ParentThreadID,
+		ParentAgentID:   agent.ParentAgentID,
+		ParentToolUseID: agent.ParentToolUseID,
+	}
 }
 
 // RestoreWorktreeSnapshots installs durable restart metadata without
@@ -2224,6 +2371,7 @@ func runtimeStatusForTerminal(reason TerminalReason) RuntimeThreadStatus {
 }
 
 func (s *RuntimeStateStore) reduceAgentLocked(thread *runtimeThreadState, evt QueryEvent) {
+	updatedAgents := make(map[string]struct{}, 2)
 	if strings.TrimSpace(evt.AgentID) != "" {
 		agent := s.agents[evt.AgentID]
 		agent.AgentID = evt.AgentID
@@ -2259,6 +2407,7 @@ func (s *RuntimeStateStore) reduceAgentLocked(thread *runtimeThreadState, evt Qu
 			agent.CompletedAt = evt.Timestamp
 		}
 		s.agents[evt.AgentID] = agent
+		updatedAgents[evt.AgentID] = struct{}{}
 	}
 	if evt.AgentLifecycle != nil && strings.TrimSpace(evt.AgentID) != "" {
 		lifecycle := evt.AgentLifecycle
@@ -2292,6 +2441,7 @@ func (s *RuntimeStateStore) reduceAgentLocked(thread *runtimeThreadState, evt Qu
 			agent.CompletedAt = time.Time{}
 		}
 		s.agents[evt.AgentID] = agent
+		updatedAgents[evt.AgentID] = struct{}{}
 	}
 	if evt.TaskProgress != nil && strings.TrimSpace(evt.TaskProgress.TaskID) != "" {
 		agent := s.agents[evt.TaskProgress.TaskID]
@@ -2314,6 +2464,7 @@ func (s *RuntimeStateStore) reduceAgentLocked(thread *runtimeThreadState, evt Qu
 		}
 		agent.UpdatedAt = evt.Timestamp
 		s.agents[agent.AgentID] = agent
+		updatedAgents[agent.AgentID] = struct{}{}
 	}
 	if evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil {
 		extra := evt.AttachmentMessage.Extra
@@ -2338,7 +2489,16 @@ func (s *RuntimeStateStore) reduceAgentLocked(thread *runtimeThreadState, evt Qu
 				agent.CompletedAt = evt.Timestamp
 			}
 			s.agents[agentID] = agent
+			updatedAgents[agentID] = struct{}{}
 		}
+	}
+	ids := make([]string, 0, len(updatedAgents))
+	for agentID := range updatedAgents {
+		ids = append(ids, agentID)
+	}
+	sort.Strings(ids)
+	for _, agentID := range ids {
+		s.recordExecutionObservationLocked(agentID, true, false)
 	}
 	s.enforceAgentLimitLocked()
 }
@@ -2559,6 +2719,66 @@ func (s *RuntimeStateStore) enforceAgentLimitLocked() {
 			return left.UpdatedAt.Before(right.UpdatedAt)
 		})
 		delete(s.agents, ids[0])
+	}
+}
+
+func (s *RuntimeStateStore) recordExecutionObservationLocked(
+	agentID string,
+	ordinalPresent bool,
+	replayOnly bool,
+) {
+	agent, ok := s.agents[agentID]
+	if !ok || strings.TrimSpace(agent.AgentID) == "" || agent.Generation <= 0 {
+		return
+	}
+	key := RuntimeExecutionKey{
+		AgentID:    agent.AgentID,
+		Generation: agent.Generation,
+	}
+	delete(s.hiddenLiveExecutions, key)
+	execution := s.executions[key]
+	execution.Key = key
+	execution.Agent = cloneRuntimeAgentSnapshot(agent)
+	execution.ReplayOnly = replayOnly
+	if ordinalPresent {
+		s.executionOrdinal++
+		execution.ObservationOrdinal = s.executionOrdinal
+		execution.OrdinalPresent = true
+	}
+	s.executions[key] = execution
+	s.enforceExecutionLimitLocked()
+}
+
+func (s *RuntimeStateStore) enforceExecutionLimitLocked() {
+	for len(s.executions) > s.limits.Agents {
+		keys := make([]RuntimeExecutionKey, 0, len(s.executions))
+		for key := range s.executions {
+			keys = append(keys, key)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			left, right := s.executions[keys[i]], s.executions[keys[j]]
+			leftTerminal := isRuntimeTerminalAgentStatus(left.Agent.Status)
+			rightTerminal := isRuntimeTerminalAgentStatus(right.Agent.Status)
+			if leftTerminal != rightTerminal {
+				return leftTerminal
+			}
+			if left.OrdinalPresent != right.OrdinalPresent {
+				return !left.OrdinalPresent
+			}
+			if left.ObservationOrdinal != right.ObservationOrdinal {
+				return left.ObservationOrdinal < right.ObservationOrdinal
+			}
+			if keys[i].AgentID != keys[j].AgentID {
+				return keys[i].AgentID < keys[j].AgentID
+			}
+			return keys[i].Generation < keys[j].Generation
+		})
+		removed := s.executions[keys[0]]
+		if !isRuntimeTerminalAgentStatus(removed.Agent.Status) {
+			s.hiddenLiveExecutions[keys[0]] = runtimeExecutionLineageFromAgent(removed.Agent)
+		}
+		delete(s.executions, keys[0])
+		s.evictedExecutionGenerations++
 	}
 }
 
