@@ -108,7 +108,7 @@ func TestP142cRapidThreadSwitchDiscardsStaleAsyncPage(t *testing.T) {
 func TestP142cGenerationChangeRejectsAlreadyLoadedOldPage(t *testing.T) {
 	app, _, _ := newP142cThreadApp(t)
 	snapshot := p142cSnapshot()
-	app.taskAgentSnapshotProvider = func() engine.AppStateSnapshot { return snapshot }
+	app.taskExplorerSnapshotSource = func() engine.TaskExplorerSnapshot { return snapshot }
 	app.agentTranscriptProvider = func(request engine.AgentTranscriptPageRequest) (engine.AgentTranscriptPage, bool, error) {
 		page := p142cPage(request, engine.ThreadModeReplayOnly)
 		page.Messages = []engine.AgentTranscriptMessage{p142cMessage("old-generation", "stale generation")}
@@ -125,10 +125,8 @@ func TestP142cGenerationChangeRejectsAlreadyLoadedOldPage(t *testing.T) {
 	if text := stripANSIForTest(app.chat.RenderAllExpanded(80)); !strings.Contains(text, "stale generation") {
 		t.Fatalf("initial generation was not projected: %q", text)
 	}
-	task := snapshot.Tasks["agent:a"]
-	task.Generation = 9
-	snapshot.Tasks["agent:a"] = task
-	snapshot.Revision++
+	snapshot.Executions[0].Key.Generation = 9
+	snapshot.Revision.Runtime++
 	_, nextCmd := app.refreshActiveThreadProjectionWithCmd()
 	if nextCmd == nil {
 		t.Fatal("new generation did not start a replacement page")
@@ -177,9 +175,9 @@ func TestP142cThreadViewRestoresPresentationAndReplayControlsAreInert(t *testing
 	}
 
 	sends := 0
-	app.agentSendProvider = func(string, string) (engine.AgentMessageResult, error) {
+	app.taskExplorerActionProvider = func(engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult {
 		sends++
-		return engine.AgentMessageResult{}, nil
+		return engine.TaskExplorerActionResult{}
 	}
 	app.textarea.SetValue("must not send")
 	app.sendMessage()
@@ -200,13 +198,13 @@ func TestP142cPanelsShareLazyTranscriptProjectionAndReadonlyControls(t *testing.
 	controls := 0
 
 	background := NewBackgroundTasksPanel(defaultStyles())
-	background.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
+	background.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot { return snapshot })
 	background.SetTranscriptProvider(pageProvider)
 	background.SetTranscriptSelectionProvider(selectionProvider)
-	background.SetControlProviders(func(string, string) (engine.AgentMessageResult, error) {
+	background.SetActionProvider(func(request engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult {
 		controls++
-		return engine.AgentMessageResult{}, nil
-	}, func(string) error { controls++; return nil })
+		return engine.TaskExplorerActionResult{RequestID: request.RequestID, BoardID: request.BoardID, BoardRevision: request.BoardRevision, RuntimeRevision: request.RuntimeRevision, AgentID: request.AgentID, Generation: request.Generation, Action: request.Action, Outcome: "accepted"}
+	})
 	found, cmd := background.ShowAgent("agent-a")
 	if !found || cmd == nil {
 		t.Fatalf("background detail = found:%v cmd:%v", found, cmd != nil)
@@ -222,7 +220,7 @@ func TestP142cPanelsShareLazyTranscriptProjectionAndReadonlyControls(t *testing.
 	assertP142cPanelBounds(t, background.Overlay(strings.Repeat("\n", 20), 40, 20), 40, "panel transcript")
 
 	teams := NewTeamsPanel(defaultStyles())
-	teams.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
+	teams.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot { return snapshot })
 	teams.SetTranscriptProvider(pageProvider)
 	teams.SetTranscriptSelectionProvider(selectionProvider)
 	teams.Show()
@@ -251,7 +249,7 @@ func TestP142cNoColorThreadProjectionContainsNoTerminalStyles(t *testing.T) {
 	app.threadCatalogProvider = func() engine.RuntimeThreadCatalogSnapshot {
 		return p142cCatalog()
 	}
-	app.taskAgentSnapshotProvider = func() engine.AppStateSnapshot { return p142cSnapshot() }
+	app.taskExplorerSnapshotSource = func() engine.TaskExplorerSnapshot { return p142cSnapshot() }
 	app.agentTranscriptProvider = func(request engine.AgentTranscriptPageRequest) (engine.AgentTranscriptPage, bool, error) {
 		page := p142cPage(request, engine.ThreadModeReplayOnly)
 		page.Messages = []engine.AgentTranscriptMessage{p142cMessage("row", "readable without color")}
@@ -276,7 +274,7 @@ func newP142cThreadApp(t *testing.T) (*App, *engine.RuntimeThreadCatalogSnapshot
 	app.updateLayout()
 	catalog := p142cCatalog()
 	app.threadCatalogProvider = func() engine.RuntimeThreadCatalogSnapshot { return catalog }
-	app.taskAgentSnapshotProvider = func() engine.AppStateSnapshot { return p142cSnapshot() }
+	app.taskExplorerSnapshotSource = func() engine.TaskExplorerSnapshot { return p142cSnapshot() }
 	requests := make([]engine.AgentTranscriptPageRequest, 0, 4)
 	return app, &catalog, &requests
 }
@@ -289,16 +287,10 @@ func p142cCatalog() engine.RuntimeThreadCatalogSnapshot {
 	}}
 }
 
-func p142cSnapshot() engine.AppStateSnapshot {
-	return engine.AppStateSnapshot{Revision: 10, Tasks: map[string]engine.AppStateTask{
-		"agent:a": {
-			ID: "agent:a", Kind: engine.AppStateTaskLocalAgent, SourceID: "agent-a", SessionID: "session-a",
-			ThreadID: "child-a", Name: "alpha", Task: "inspect", Description: "inspect", Status: "completed", Generation: 7,
-		},
-		"agent:b": {
-			ID: "agent:b", Kind: engine.AppStateTaskLocalAgent, SourceID: "agent-b", SessionID: "session-b",
-			ThreadID: "child-b", Name: "beta", Task: "review", Description: "review", Status: "completed", Generation: 8,
-		},
+func p142cSnapshot() engine.TaskExplorerSnapshot {
+	return engine.TaskExplorerSnapshot{Available: true, BoardID: "p142c", Revision: engine.TaskExplorerRevision{Board: 10, Runtime: 10}, Executions: []engine.TaskExplorerExecution{
+		{Key: engine.RuntimeExecutionKey{AgentID: "agent-a", Generation: 7}, SessionID: "session-a", ThreadID: "child-a", Name: "alpha", Task: "inspect", Description: "inspect", Status: "completed", Phase: engine.TaskExplorerExecutionCompleted, AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect, engine.TaskExplorerActionSwitch}},
+		{Key: engine.RuntimeExecutionKey{AgentID: "agent-b", Generation: 8}, SessionID: "session-b", ThreadID: "child-b", Name: "beta", Task: "review", Description: "review", Status: "completed", Phase: engine.TaskExplorerExecutionCompleted, AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect, engine.TaskExplorerActionSwitch}},
 	}}
 }
 
@@ -306,10 +298,10 @@ func p142cPage(request engine.AgentTranscriptPageRequest, mode engine.ThreadAtta
 	snapshot := p142cSnapshot()
 	threadID := ""
 	sessionID := ""
-	for _, task := range snapshot.Tasks {
-		if task.SourceID == request.AgentID {
-			threadID = task.ThreadID
-			sessionID = task.SessionID
+	for _, execution := range snapshot.Executions {
+		if execution.Key.AgentID == request.AgentID {
+			threadID = execution.ThreadID
+			sessionID = execution.SessionID
 			break
 		}
 	}

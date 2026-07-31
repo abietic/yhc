@@ -7,6 +7,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/google/uuid"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -27,10 +28,7 @@ type agentDetailControl struct {
 	active      bool
 	notice      string
 	noticeError bool
-	send        func(string, string) (engine.AgentMessageResult, error)
-	abort       func(string) error
-	pause       func(string) error
-	resume      func(string) error
+	action      func(engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult
 }
 
 func newAgentDetailControl() agentDetailControl {
@@ -40,20 +38,12 @@ func newAgentDetailControl() agentDetailControl {
 	return agentDetailControl{input: input}
 }
 
-func (c *agentDetailControl) setProviders(
-	send func(string, string) (engine.AgentMessageResult, error),
-	abort func(string) error,
+func (c *agentDetailControl) setActionProvider(
+	action func(
+		engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult,
 ) {
-	c.send = send
-	c.abort = abort
-}
-
-func (c *agentDetailControl) setSteeringProviders(
-	pause func(string) error,
-	resume func(string) error,
-) {
-	c.pause = pause
-	c.resume = resume
+	c.action = action
 }
 
 func (c *agentDetailControl) reset() {
@@ -64,7 +54,12 @@ func (c *agentDetailControl) reset() {
 	c.input.SetValue("")
 }
 
-func (c *agentDetailControl) handleKey(agentID, status, steeringState string, writable bool, msg tea.KeyPressMsg) (handled, changed bool, cmd tea.Cmd) {
+func (c *agentDetailControl) handleKey(
+	execution engine.TaskExplorerExecution,
+	snapshot engine.TaskExplorerSnapshot,
+	writable bool,
+	msg tea.KeyPressMsg,
+) (handled, changed bool, cmd tea.Cmd) {
 	if !writable {
 		c.reset()
 		switch msg.String() {
@@ -90,14 +85,28 @@ func (c *agentDetailControl) handleKey(agentID, status, steeringState string, wr
 				c.noticeError = true
 				return true, false, nil
 			}
-			if c.send == nil {
+			action := engine.TaskExplorerActionSend
+			if !taskExplorerExecutionAllows(execution, action) {
+				action = engine.TaskExplorerActionContinue
+			}
+			if c.action == nil ||
+				!taskExplorerExecutionAllows(execution, action) {
 				c.notice = "Agent messaging is unavailable"
 				c.noticeError = true
 				return true, false, nil
 			}
-			result, err := c.send(agentID, content)
-			if err != nil {
-				c.notice = err.Error()
+			result, ok := c.submitAction(
+				execution,
+				snapshot,
+				action,
+				content,
+			)
+			if !ok {
+				c.notice = firstNonEmptyTUIText(
+					result.Message,
+					result.Conflict,
+					"Agent messaging conflicted with refreshed state",
+				)
 				c.noticeError = true
 				return true, false, nil
 			}
@@ -105,8 +114,8 @@ func (c *agentDetailControl) handleKey(agentID, status, steeringState string, wr
 			c.input.Blur()
 			c.input.SetValue("")
 			c.noticeError = false
-			switch result.Disposition {
-			case "resumed":
+			switch action {
+			case engine.TaskExplorerActionContinue:
 				c.notice = "Agent resumed"
 			default:
 				c.notice = "Message queued"
@@ -122,7 +131,7 @@ func (c *agentDetailControl) handleKey(agentID, status, steeringState string, wr
 
 	switch msg.String() {
 	case "i":
-		if strings.TrimSpace(agentID) == "" {
+		if strings.TrimSpace(execution.Key.AgentID) == "" {
 			return false, false, nil
 		}
 		c.notice = ""
@@ -130,16 +139,29 @@ func (c *agentDetailControl) handleKey(agentID, status, steeringState string, wr
 		c.active = true
 		return true, false, c.input.Focus()
 	case "x":
-		if status != "running" && status != "waiting_input" && status != "paused" {
+		if !taskExplorerExecutionAllows(
+			execution,
+			engine.TaskExplorerActionCancel,
+		) {
 			return false, false, nil
 		}
-		if c.abort == nil {
+		if c.action == nil {
 			c.notice = "Agent abort is unavailable"
 			c.noticeError = true
 			return true, false, nil
 		}
-		if err := c.abort(agentID); err != nil {
-			c.notice = err.Error()
+		result, ok := c.submitAction(
+			execution,
+			snapshot,
+			engine.TaskExplorerActionCancel,
+			"",
+		)
+		if !ok {
+			c.notice = firstNonEmptyTUIText(
+				result.Message,
+				result.Conflict,
+				"Agent abort conflicted with refreshed state",
+			)
 			c.noticeError = true
 			return true, false, nil
 		}
@@ -147,33 +169,34 @@ func (c *agentDetailControl) handleKey(agentID, status, steeringState string, wr
 		c.noticeError = false
 		return true, true, nil
 	case "p":
-		paused := steeringState == "paused" || status == "paused"
-		if !paused && status != "running" && status != "waiting_input" {
+		action := engine.TaskExplorerActionPause
+		if taskExplorerExecutionAllows(
+			execution,
+			engine.TaskExplorerActionResume,
+		) {
+			action = engine.TaskExplorerActionResume
+		}
+		if !taskExplorerExecutionAllows(execution, action) {
 			return false, false, nil
 		}
-		if paused {
-			if c.resume == nil {
-				c.notice = "Agent resume is unavailable"
-				c.noticeError = true
-				return true, false, nil
-			}
-			if err := c.resume(agentID); err != nil {
-				c.notice = err.Error()
-				c.noticeError = true
-				return true, false, nil
-			}
+		if c.action == nil {
+			c.notice = "Agent steering is unavailable"
+			c.noticeError = true
+			return true, false, nil
+		}
+		result, ok := c.submitAction(execution, snapshot, action, "")
+		if !ok {
+			c.notice = firstNonEmptyTUIText(
+				result.Message,
+				result.Conflict,
+				"Agent steering conflicted with refreshed state",
+			)
+			c.noticeError = true
+			return true, false, nil
+		}
+		if action == engine.TaskExplorerActionResume {
 			c.notice = "Agent resumed"
 		} else {
-			if c.pause == nil {
-				c.notice = "Agent pause is unavailable"
-				c.noticeError = true
-				return true, false, nil
-			}
-			if err := c.pause(agentID); err != nil {
-				c.notice = err.Error()
-				c.noticeError = true
-				return true, false, nil
-			}
 			c.notice = "Pause requested"
 		}
 		c.noticeError = false
@@ -181,6 +204,35 @@ func (c *agentDetailControl) handleKey(agentID, status, steeringState string, wr
 	default:
 		return false, false, nil
 	}
+}
+
+func (c *agentDetailControl) submitAction(
+	execution engine.TaskExplorerExecution,
+	snapshot engine.TaskExplorerSnapshot,
+	action engine.TaskExplorerAction,
+	payload string,
+) (engine.TaskExplorerActionResult, bool) {
+	if c.action == nil {
+		return engine.TaskExplorerActionResult{}, false
+	}
+	requestID := uuid.NewString()
+	result := c.action(engine.TaskExplorerActionRequest{
+		RequestID:       requestID,
+		BoardID:         snapshot.BoardID,
+		BoardRevision:   snapshot.Revision.Board,
+		RuntimeRevision: snapshot.Revision.Runtime,
+		AgentID:         execution.Key.AgentID,
+		Generation:      execution.Key.Generation,
+		Action:          action,
+		Payload:         payload,
+	})
+	return result, result.RequestID == requestID &&
+		result.BoardID == snapshot.BoardID &&
+		result.BoardRevision == snapshot.Revision.Board &&
+		result.AgentID == execution.Key.AgentID &&
+		result.Generation == execution.Key.Generation &&
+		result.Action == action &&
+		result.Conflict == ""
 }
 
 func (c *agentDetailControl) viewWithProfile(

@@ -9,7 +9,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
-	"github.com/abietic/yhc/tools"
 )
 
 // teamsSubView tracks whether the user is on the member list or viewing detail.
@@ -50,9 +49,7 @@ type TeamsPanel struct {
 	transcript       agentTranscriptPager
 	switchThread     string
 
-	snapshotProvider            func() engine.AppStateSnapshot
 	explorerProvider            func() engine.TaskExplorerSnapshot
-	threadCatalogProvider       func() engine.RuntimeThreadCatalogSnapshot
 	detailProvider              func(string) (engine.AgentDetailSnapshot, bool)
 	transcriptProvider          agentTranscriptPageProvider
 	transcriptSelectionProvider func(string) (agentTranscriptSelection, bool)
@@ -79,7 +76,6 @@ type teamMemberItem struct {
 	tokenCount   int
 	summary      string
 	task         string // current task or last completed task
-	agentTask    engine.AppStateTask
 	execution    engine.TaskExplorerExecution
 	compatible   bool
 }
@@ -100,22 +96,11 @@ func (p *TeamsPanel) SetRenderEnvironment(env RenderEnvironment) {
 	p.styles = p.environment.styles
 }
 
-// SetSnapshotProvider installs the canonical engine task/Agent selector.
-func (p *TeamsPanel) SetSnapshotProvider(provider func() engine.AppStateSnapshot) {
-	p.snapshotProvider = provider
-}
-
 // SetExplorerSnapshotProvider installs the only production list selector.
 func (p *TeamsPanel) SetExplorerSnapshotProvider(
 	provider func() engine.TaskExplorerSnapshot,
 ) {
 	p.explorerProvider = provider
-}
-
-// SetThreadCatalogProvider installs the payload-free canonical thread selector
-// used for status, attention, attachment mode, and existing navigation IDs.
-func (p *TeamsPanel) SetThreadCatalogProvider(provider func() engine.RuntimeThreadCatalogSnapshot) {
-	p.threadCatalogProvider = provider
 }
 
 // SetDetailProvider installs the same engine-owned detail reader as Ctrl+B.
@@ -161,27 +146,17 @@ func (p *TeamsPanel) Visible() bool {
 
 // Refresh reloads team member data from the runtime snapshot.
 func (p *TeamsPanel) Refresh() {
-	var snapshot engine.AppStateSnapshot
-	if p.snapshotProvider != nil {
-		snapshot = p.snapshotProvider()
-	} else {
-		snapshot = engine.SelectTaskAgentSnapshot(engine.RuntimeSnapshot{}, engine.AppStateSnapshot{}, tools.RuntimeTaskSnapshotCurrent())
-	}
 	var explorer engine.TaskExplorerSnapshot
 	if p.explorerProvider != nil {
 		explorer = p.explorerProvider()
-	}
-	var catalog engine.RuntimeThreadCatalogSnapshot
-	if p.explorerProvider == nil && p.threadCatalogProvider != nil {
-		catalog = p.threadCatalogProvider()
 	}
 	selected := taskExplorerSelection{}
 	previousIndex := p.cursor
 	if p.cursor >= 0 && p.cursor < len(p.items) {
 		selected = p.items[p.cursor].selection()
 	}
-	p.snapshotRevision = snapshot.Revision
-	p.items = p.buildItems(snapshot, explorer, catalog)
+	p.snapshotRevision = explorer.Revision.Runtime
+	p.items = p.buildItems(explorer)
 
 	p.cursor = -1
 	for index := range p.items {
@@ -206,7 +181,7 @@ func (p *TeamsPanel) Refresh() {
 			p.rebuildAgentDetailLines()
 		} else if p.transcriptProvider == nil {
 			if p.cursor >= 0 && p.cursor < len(p.items) {
-				p.items[p.cursor].agentTask = current
+				p.items[p.cursor].execution = current
 			}
 			p.refreshAgentDetail(false)
 		} else {
@@ -417,13 +392,20 @@ func (p *TeamsPanel) enterDetailView() tea.Cmd {
 		p.rebuildAgentDetailLines()
 		return nil
 	}
-	item.agentTask = current
+	item.execution = current
 	selection, ok := p.transcriptSelection(item.execution.Key)
 	if !ok {
-		selection = agentTranscriptSelectionFromTask(item.agentTask, item.attachMode)
+		selection = agentTranscriptSelectionFromExecution(
+			item.execution,
+			item.attachMode,
+		)
 	}
 	p.transcript.bind(selection)
-	p.detail = agentDetailSnapshotFromTask(item.agentTask, p.snapshotRevision, selection.Mode)
+	p.detail = agentDetailSnapshotFromExecution(
+		item.execution,
+		p.snapshotRevision,
+		selection.Mode,
+	)
 	p.detail.UnresolvedCount = item.attention
 	if !ok {
 		p.detail.LoadError = "Agent transcript selection is unavailable"
@@ -540,11 +522,15 @@ func (p *TeamsPanel) refreshAgentSummary() {
 		p.rebuildAgentDetailLines()
 		return
 	}
-	item.agentTask = current
+	item.execution = current
 	if selection, ok := p.transcriptSelection(item.execution.Key); ok {
 		p.transcript.bind(selection)
 	}
-	summary := agentDetailSnapshotFromTask(item.agentTask, p.snapshotRevision, p.transcript.selection.Mode)
+	summary := agentDetailSnapshotFromExecution(
+		item.execution,
+		p.snapshotRevision,
+		p.transcript.selection.Mode,
+	)
 	summary.UnresolvedCount = item.attention
 	p.detail = mergeAgentDetailProjection(p.detail, summary)
 	p.detailLoaded = true
@@ -887,158 +873,67 @@ func (p *TeamsPanel) selectedExecution() engine.TaskExplorerExecution {
 
 func (p *TeamsPanel) currentCompatibility(
 	key engine.RuntimeExecutionKey,
-) (engine.AppStateTask, bool) {
+) (engine.TaskExplorerExecution, bool) {
 	if strings.TrimSpace(key.AgentID) == "" {
-		return engine.AppStateTask{}, false
+		return engine.TaskExplorerExecution{}, false
 	}
-	var snapshot engine.AppStateSnapshot
-	if p.snapshotProvider != nil {
-		snapshot = p.snapshotProvider()
-	} else {
-		snapshot = engine.SelectTaskAgentSnapshot(
-			engine.RuntimeSnapshot{},
-			engine.AppStateSnapshot{},
-			tools.RuntimeTaskSnapshotCurrent(),
-		)
+	if p.explorerProvider == nil {
+		return engine.TaskExplorerExecution{}, false
 	}
-	if p.explorerProvider != nil {
-		explorer := p.explorerProvider()
-		found := false
-		for _, execution := range explorer.Executions {
-			if execution.Key == key {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return engine.AppStateTask{}, false
+	explorer := p.explorerProvider()
+	for _, execution := range explorer.Executions {
+		if execution.Key == key {
+			return execution, true
 		}
 	}
-	return compatibleAgentTask(snapshot, key)
+	return engine.TaskExplorerExecution{}, false
 }
 
 func (p *TeamsPanel) buildItems(
-	snapshot engine.AppStateSnapshot,
 	explorer engine.TaskExplorerSnapshot,
-	catalog engine.RuntimeThreadCatalogSnapshot,
 ) []teamMemberItem {
 	var items []teamMemberItem
 
-	if p.explorerProvider != nil {
-		for _, execution := range explorer.Executions {
-			agent, compatible := compatibleAgentTask(snapshot, execution.Key)
-			mode := engine.ThreadModeLiveAttach
-			if execution.ReplayOnly ||
-				execution.Phase == engine.TaskExplorerExecutionReplayOnly {
-				mode = engine.ThreadModeReplayOnly
-			}
-			items = append(items, teamMemberItem{
-				id: execution.Key.AgentID,
-				name: firstNonEmptyTUIText(
-					execution.Name,
-					execution.Key.AgentID,
-				),
-				description: execution.Description,
-				status: firstNonEmptyTUIText(
-					execution.Status,
-					string(execution.Phase),
-				),
-				threadID:   execution.ThreadID,
-				attention:  len(execution.Attention),
-				attachMode: mode,
-				errorText: func() string {
-					if execution.Phase == engine.TaskExplorerExecutionFailed {
-						return firstNonEmptyTUIText(
-							execution.Activity,
-							execution.Status,
-						)
-					}
-					return ""
-				}(),
-				summary: execution.Activity,
-				task: firstNonEmptyTUIText(
-					execution.Task,
-					execution.Description,
-				),
-				agentTask:  agent,
-				execution:  execution,
-				compatible: compatible,
-			})
-		}
-		return items
-	}
-
-	// Standalone fixtures retain their bounded compatibility fallback. The
-	// QueryEngine-bound path above never uses it as list truth.
-	threads := make(
-		map[string]engine.RuntimeThreadCatalogEntry,
-		len(catalog.Threads),
-	)
-	for _, thread := range catalog.Threads {
-		if thread.AgentID != "" {
-			threads[thread.AgentID] = thread
-		}
-	}
-	for _, id := range sortedTaskIDs(snapshot.Tasks) {
-		agent := snapshot.Tasks[id]
-		if agent.Kind != engine.AppStateTaskLocalAgent {
-			continue
-		}
-		execution := engine.TaskExplorerExecution{
-			Key: engine.RuntimeExecutionKey{
-				AgentID: agent.SourceID, Generation: agent.Generation,
-			},
-			SessionID:      agent.SessionID,
-			ThreadID:       agent.ThreadID,
-			TranscriptPath: agent.TranscriptPath,
-			Name:           agent.Name,
-			Task:           agent.Task,
-			Description:    agent.Description,
-			Activity:       agent.Progress.Summary,
-			Status:         agent.Status,
-		}
-		threadID := agent.ThreadID
-		status := agent.Status
-		startedAt := agent.StartedAt
-		completedAt := agent.CompletedAt
+	for _, execution := range explorer.Executions {
 		attachMode := engine.ThreadModeLiveAttach
-		attention := 0
-		if thread, ok := threads[agent.SourceID]; ok {
-			threadID = firstNonEmptyTUIText(thread.ThreadID, threadID)
-			if thread.Status != "" {
-				status = string(thread.Status)
-			}
-			if !thread.StartedAt.IsZero() {
-				startedAt = thread.StartedAt
-			}
-			if !thread.CompletedAt.IsZero() {
-				completedAt = thread.CompletedAt
-			}
-			attachMode = thread.Mode
-			attention = thread.PermissionCount + thread.QuestionCount
+		if execution.ReplayOnly ||
+			execution.Phase == engine.TaskExplorerExecutionReplayOnly {
+			attachMode = engine.ThreadModeReplayOnly
 		}
-		execution.ThreadID = threadID
-		execution.Status = status
 		items = append(items, teamMemberItem{
-			id:           agent.SourceID,
-			name:         firstNonEmptyTUIText(agent.Name, agent.SourceID),
-			description:  agent.Description,
-			status:       status,
-			displayMode:  agent.DisplayMode,
-			threadID:     threadID,
-			attention:    attention,
-			attachMode:   attachMode,
-			errorText:    agent.Error,
-			startedAt:    startedAt,
-			completedAt:  completedAt,
-			lastToolName: agent.Progress.LastToolName,
-			toolUseCount: agent.Progress.ToolUses,
-			tokenCount:   agent.Progress.TotalTokens,
-			summary:      agent.Progress.Summary,
-			task:         firstNonEmptyTUIText(agent.Task, agent.Description),
-			agentTask:    agent,
-			execution:    execution,
-			compatible:   true,
+			id: execution.Key.AgentID,
+			name: firstNonEmptyTUIText(
+				execution.Name,
+				execution.Key.AgentID,
+			),
+			description: execution.Description,
+			status: firstNonEmptyTUIText(
+				execution.Status,
+				string(execution.Phase),
+			),
+			displayMode: execution.DisplayMode,
+			threadID:    execution.ThreadID,
+			attention:   len(execution.Attention),
+			attachMode:  attachMode,
+			errorText: func() string {
+				if execution.Phase == engine.TaskExplorerExecutionFailed {
+					return firstNonEmptyTUIText(
+						execution.Activity,
+						execution.Status,
+					)
+				}
+				return ""
+			}(),
+			lastToolName: execution.LastToolName,
+			toolUseCount: execution.ToolUseCount,
+			tokenCount:   execution.TokenCount,
+			summary:      execution.Activity,
+			task: firstNonEmptyTUIText(
+				execution.Task,
+				execution.Description,
+			),
+			execution:  execution,
+			compatible: true,
 		})
 	}
 	sort.SliceStable(items, func(i, j int) bool {

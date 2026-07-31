@@ -284,26 +284,13 @@ func runP31PromotionTodoWriteCompatibilityBaseline(
 ) {
 	t.Helper()
 	const (
-		sessionID    = "p31-promotion-root"
-		otherSession = "p31-promotion-other"
-		agentID      = "p31-promotion-child"
+		sessionID = "p31-promotion-root"
+		agentID   = "p31-promotion-child"
 	)
-	for _, scope := range []struct {
-		sessionID string
-		agentID   string
-	}{
-		{sessionID: sessionID},
-		{sessionID: sessionID, agentID: agentID},
-		{sessionID: otherSession},
-	} {
-		SetTodoListForAgent(scope.sessionID, scope.agentID, nil)
-		t.Cleanup(func() {
-			SetTodoListForAgent(scope.sessionID, scope.agentID, nil)
-		})
-	}
-
 	tool := TodoWriteTool()
+	authority := NewEphemeralTodoAuthority()
 	rootCtx := WithNonSessionLogicalWorkScope(context.Background(), sessionID)
+	rootCtx = WithLogicalWorkAuthority(rootCtx, authority)
 	rootCtx = p31PromotionShadowContext(rootCtx, shadowEnabled)
 	success := "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable"
 
@@ -324,10 +311,18 @@ func runP31PromotionTodoWriteCompatibilityBaseline(
 		{Content: "First", Status: "pending", ActiveForm: "Doing first"},
 		{Content: "Second", Status: "in_progress", ActiveForm: "Doing second"},
 	}
-	if got := GetTodoList(sessionID); !reflect.DeepEqual(got, rootItems) {
+	got, err := authority.Todos(TodoScope{SessionID: sessionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, rootItems) {
 		t.Fatalf("root replacement = %#v, want %#v", got, rootItems)
 	}
-	if got := GetTodoList("forged"); got != nil {
+	got, err = authority.Todos(TodoScope{SessionID: "forged"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != nil {
 		t.Fatalf("model-supplied session selected state: %#v", got)
 	}
 
@@ -343,10 +338,21 @@ func runP31PromotionTodoWriteCompatibilityBaseline(
 	); err != nil {
 		t.Fatal(err)
 	}
-	if got := GetTodoListForAgent(sessionID, agentID); !reflect.DeepEqual(got, childItems) {
+	got, err = authority.Todos(TodoScope{
+		SessionID: sessionID,
+		AgentID:   agentID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, childItems) {
 		t.Fatalf("child replacement = %#v, want %#v", got, childItems)
 	}
-	if got := GetTodoList(sessionID); !reflect.DeepEqual(got, rootItems) {
+	got, err = authority.Todos(TodoScope{SessionID: sessionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, rootItems) {
 		t.Fatalf("child write changed root list: %#v", got)
 	}
 
@@ -356,7 +362,11 @@ func runP31PromotionTodoWriteCompatibilityBaseline(
 	); err != nil {
 		t.Fatal(err)
 	}
-	if got := GetTodoList(sessionID); got != nil {
+	got, err = authority.Todos(TodoScope{SessionID: sessionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != nil {
 		t.Fatalf("all-complete replacement was not cleared: %#v", got)
 	}
 	if result, err := tool.ExecuteCtx(rootCtx, `{"todos":[]}`); err != nil || result != success {

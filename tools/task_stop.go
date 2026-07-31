@@ -60,11 +60,7 @@ func TaskStopTool() ToolImpl {
 }
 
 func executeTaskStop(input string) (string, error) {
-	return executeTaskStopWithRuntime(
-		input,
-		DefaultAgentRunner,
-		DefaultTaskManager(),
-	)
+	return executeTaskStopWithRuntime(input, nil, nil)
 }
 
 func executeTaskStopWithRuntime(
@@ -81,6 +77,9 @@ func executeTaskStopWithRuntimeAndMutation(
 	runner *AgentRunner,
 	manager *TaskManager,
 ) (string, bool, error) {
+	if manager == nil {
+		return "", false, ErrMissingToolOwner
+	}
 	var params struct {
 		TaskID  string `json:"task_id"`
 		TaskId  string `json:"taskId"` //nolint:revive // backward compat JSON key

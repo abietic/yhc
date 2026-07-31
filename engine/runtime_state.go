@@ -672,17 +672,6 @@ func (s *RuntimeStateStore) Snapshot(activeThreadID string) RuntimeSnapshot {
 	return out
 }
 
-// TaskAgentSnapshot returns the narrow canonical projection used by frequently
-// rendered TUI task/Agent views without cloning message and event rings.
-func (s *RuntimeStateStore) TaskAgentSnapshot(activeThreadID string) RuntimeSnapshot {
-	if s == nil {
-		return RuntimeSnapshot{ActiveThreadID: activeThreadID, Threads: map[string]RuntimeThreadSnapshot{}, Agents: map[string]RuntimeAgentSnapshot{}, Tasks: map[string]RuntimeTaskSnapshot{}, Worktrees: map[string]RuntimeWorktreeSnapshot{}}
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.taskAgentSnapshotLocked(activeThreadID)
-}
-
 // TaskExplorerSnapshot returns one atomic runtime input for the canonical
 // explorer selector. It includes the exact current compatibility rows plus
 // retained immutable Agent generations, without cloning message/event rings.
@@ -704,7 +693,7 @@ func (s *RuntimeStateStore) TaskExplorerSnapshot(
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := RuntimeTaskExplorerSnapshot{
-		Runtime:                     s.taskAgentSnapshotLocked(activeThreadID),
+		Runtime:                     s.taskExplorerRuntimeSnapshotLocked(activeThreadID),
 		Executions:                  make(map[RuntimeExecutionKey]RuntimeExecutionSnapshot, len(s.executions)),
 		EvictedExecutionGenerations: s.evictedExecutionGenerations,
 		HiddenLiveExecutions:        uint64(len(s.hiddenLiveExecutions)),
@@ -719,7 +708,7 @@ func (s *RuntimeStateStore) TaskExplorerSnapshot(
 	return out
 }
 
-func (s *RuntimeStateStore) taskAgentSnapshotLocked(
+func (s *RuntimeStateStore) taskExplorerRuntimeSnapshotLocked(
 	activeThreadID string,
 ) RuntimeSnapshot {
 	out := RuntimeSnapshot{
@@ -2926,4 +2915,13 @@ func truncateRuntimeText(value string, maxRunes int) string {
 		return value
 	}
 	return string(runes[:maxRunes])
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
 }

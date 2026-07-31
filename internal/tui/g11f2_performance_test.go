@@ -145,17 +145,6 @@ func g11F2HistoryRenderCount(items []*g11F2FrozenHistoryItem) int {
 func g11F2LiveSidebarApp(tb testing.TB, rows int) *App {
 	tb.Helper()
 	query := responsiveTestEngine(tb)
-	for index := range rows {
-		query.ObserveAppStateEvent(engine.QueryEvent{
-			Type: engine.EventTaskProgress,
-			TaskProgress: &engine.TaskProgressEvent{
-				TaskID:       fmt.Sprintf("g11f2-live-%03d", index),
-				Description:  fmt.Sprintf("live sidebar row %03d", index),
-				LastToolName: "Read",
-				Usage:        engine.TaskProgressUsage{ToolUses: 1},
-			},
-		})
-	}
 	app := New(Config{
 		Engine:        query,
 		Resumed:       true,

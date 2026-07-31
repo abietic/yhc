@@ -178,10 +178,18 @@ Note: This only works for agents launched with run_in_background=true. Foregroun
 		ValidateInput: validateSendMessageInput,
 		Execute:       executeSendMessage,
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			manager, err := taskManagerForToolContext(ctx)
+			if err != nil {
+				return "", err
+			}
+			runner := AgentRunnerFromCtx(ctx)
+			if runner == nil {
+				return "", ErrMissingToolOwner
+			}
 			return executeSendMessageWithRuntime(
 				input,
-				AgentRunnerFromCtx(ctx),
-				TaskManagerFromCtx(ctx),
+				runner,
+				manager,
 			)
 		},
 	}
@@ -245,11 +253,7 @@ func validateSendMessageInput(input map[string]any) error {
 }
 
 func executeSendMessage(input string) (string, error) {
-	return executeSendMessageWithRuntime(
-		input,
-		DefaultAgentRunner,
-		DefaultTaskManager(),
-	)
+	return executeSendMessageWithRuntime(input, nil, nil)
 }
 
 func executeSendMessageWithRuntime(
@@ -257,6 +261,9 @@ func executeSendMessageWithRuntime(
 	runner *AgentRunner,
 	taskManager *TaskManager,
 ) (string, error) {
+	if runner == nil || taskManager == nil {
+		return "", ErrMissingToolOwner
+	}
 	var params SendMessageInput
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
 		return "", fmt.Errorf("send_message: invalid params: %w", err)
@@ -328,14 +335,7 @@ func handleDirectMessageWithRunner(
 	metadata map[string]any,
 	runner *AgentRunner,
 ) (string, error) {
-	return handleDirectMessageWithRuntime(
-		recipient,
-		content,
-		summary,
-		metadata,
-		runner,
-		DefaultTaskManager(),
-	)
+	return "", ErrMissingToolOwner
 }
 
 func handleDirectMessageWithRuntime(

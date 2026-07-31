@@ -42,7 +42,7 @@ func TaskGetTool() ToolImpl {
 			}),
 		},
 		Execute: func(input string) (string, error) {
-			return executeTaskGetWithManager(input, DefaultTaskManager())
+			return executeTaskGetWithManager(input, nil)
 		},
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
 			manager, err := taskManagerForToolContext(ctx)
@@ -58,6 +58,9 @@ func executeTaskGetWithManager(
 	input string,
 	manager *TaskManager,
 ) (string, error) {
+	if manager == nil {
+		return "", ErrMissingToolOwner
+	}
 	var params struct {
 		TaskID string `json:"task_id"`
 		TaskId string `json:"taskId"` //nolint:revive // backward compat JSON key

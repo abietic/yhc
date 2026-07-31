@@ -27,16 +27,26 @@ type agentTranscriptSelection struct {
 	Mode       engine.ThreadAttachmentMode
 }
 
-func agentTranscriptSelectionFromTask(task engine.AppStateTask, mode engine.ThreadAttachmentMode) agentTranscriptSelection {
+func agentTranscriptSelectionFromExecution(
+	execution engine.TaskExplorerExecution,
+	mode engine.ThreadAttachmentMode,
+) agentTranscriptSelection {
 	if mode == "" {
 		mode = engine.ThreadModeLiveAttach
 	}
 	return agentTranscriptSelection{
-		AgentID: task.SourceID, ThreadID: task.ThreadID, Generation: task.Generation, Mode: mode,
+		AgentID:    execution.Key.AgentID,
+		ThreadID:   execution.ThreadID,
+		Generation: execution.Key.Generation,
+		Mode:       mode,
 	}
 }
 
-func agentDetailSnapshotFromTask(task engine.AppStateTask, revision uint64, mode engine.ThreadAttachmentMode) engine.AgentDetailSnapshot {
+func agentDetailSnapshotFromExecution(
+	execution engine.TaskExplorerExecution,
+	revision uint64,
+	mode engine.ThreadAttachmentMode,
+) engine.AgentDetailSnapshot {
 	storage := "runtime"
 	if mode == engine.ThreadModeReplayOnly || mode == engine.ThreadModeEvictedTranscript {
 		storage = "durable"
@@ -45,39 +55,22 @@ func agentDetailSnapshotFromTask(task engine.AppStateTask, revision uint64, mode
 		Revision: revision,
 		Storage:  storage,
 		Agent: engine.RuntimeAgentSnapshot{
-			AgentID:         task.SourceID,
-			SessionID:       task.SessionID,
-			ThreadID:        task.ThreadID,
-			ParentThreadID:  task.ParentThreadID,
-			ParentAgentID:   task.ParentAgentID,
-			ParentToolUseID: task.ToolUseID,
-			Name:            task.Name,
-			Task:            task.Task,
-			AgentType:       task.AgentType,
-			Model:           task.Model,
-			PermissionMode:  task.PermissionMode,
-			Isolation:       task.Isolation,
-			CWD:             task.CWD,
-			WorktreePath:    task.WorktreePath,
-			WorktreeBranch:  task.WorktreeBranch,
-			TranscriptPath:  task.TranscriptPath,
-			OutputFile:      task.OutputFile,
-			Description:     task.Description,
-			Status:          task.Status,
-			DisplayMode:     task.DisplayMode,
-			Error:           task.Error,
-			Generation:      task.Generation,
+			AgentID:         execution.Key.AgentID,
+			SessionID:       execution.SessionID,
+			ThreadID:        execution.ThreadID,
+			ParentSessionID: execution.ParentSessionID,
+			ParentThreadID:  execution.ParentThreadID,
+			ParentAgentID:   execution.ParentAgentID,
+			ParentToolUseID: execution.ParentToolUseID,
+			Name:            execution.Name,
+			Task:            execution.Task,
+			TranscriptPath:  execution.TranscriptPath,
+			Description:     execution.Description,
+			Status:          execution.Status,
+			Generation:      execution.Key.Generation,
 			Progress: engine.RuntimeAgentProgressSnapshot{
-				ToolUses:         task.Progress.ToolUses,
-				TotalTokens:      task.Progress.TotalTokens,
-				DurationMS:       task.Progress.DurationMS,
-				LastToolName:     task.Progress.LastToolName,
-				Summary:          task.Progress.Summary,
-				RecentActivities: append([]engine.RuntimeAgentActivitySnapshot(nil), task.Progress.RecentActivities...),
+				Summary: execution.Activity,
 			},
-			StartedAt:   task.StartedAt,
-			UpdatedAt:   task.UpdatedAt,
-			CompletedAt: task.CompletedAt,
 		},
 	}
 }

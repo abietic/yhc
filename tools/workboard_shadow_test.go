@@ -106,24 +106,23 @@ func TestWorkBoardShadowObserverRunsOnlyAfterAcceptedTaskMutation(t *testing.T) 
 	}
 }
 
-func TestWorkBoardShadowObserverUsesTrustedNonSessionTodoScope(t *testing.T) {
+func TestEphemeralTodoOwnerDoesNotPublishWorkBoardShadow(t *testing.T) {
 	const (
 		processScope = "workboard-shadow-process"
 		agentID      = "workboard-shadow-agent"
 	)
-	SetTodoListForAgent(processScope, agentID, nil)
-	t.Cleanup(func() {
-		SetTodoListForAgent(processScope, agentID, nil)
-	})
-
 	observer := &workBoardShadowObserverFixture{}
+	authority := NewEphemeralTodoAuthority()
 	ctx := WithWorkBoardShadowObserver(
-		WithAgentID(
-			WithNonSessionLogicalWorkScope(
-				context.Background(),
-				processScope,
+		WithLogicalWorkAuthority(
+			WithAgentID(
+				WithNonSessionLogicalWorkScope(
+					context.Background(),
+					processScope,
+				),
+				agentID,
 			),
-			agentID,
+			authority,
 		),
 		observer,
 	)
@@ -144,19 +143,28 @@ func TestWorkBoardShadowObserverUsesTrustedNonSessionTodoScope(t *testing.T) {
 	if result != "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable" {
 		t.Fatalf("TodoWrite result = %q", result)
 	}
-	if !reflect.DeepEqual(
-		observer.todoScopes,
-		[]WorkBoardTodoScope{{SessionID: processScope, AgentID: agentID}},
-	) {
-		t.Fatalf("Todo scopes = %#v", observer.todoScopes)
+	if len(observer.todoScopes) != 0 ||
+		len(observer.todoSnapshots) != 0 {
+		t.Fatalf(
+			"ephemeral owner published WorkBoard shadow: scopes=%#v snapshots=%#v",
+			observer.todoScopes,
+			observer.todoSnapshots,
+		)
 	}
 	want := []TodoItem{{
 		Content:    "Observe",
 		Status:     "pending",
 		ActiveForm: "Observing",
 	}}
-	if !reflect.DeepEqual(observer.todoSnapshots, [][]TodoItem{want}) {
-		t.Fatalf("Todo snapshots = %#v, want %#v", observer.todoSnapshots, want)
+	got, err := authority.Todos(TodoScope{
+		SessionID: processScope,
+		AgentID:   agentID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Todo state = %#v, want %#v", got, want)
 	}
 }
 

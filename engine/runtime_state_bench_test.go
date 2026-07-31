@@ -30,7 +30,7 @@ func BenchmarkRuntimeSnapshot20Agents(b *testing.B) {
 		b.ReportMetric(20, "agents")
 		b.ReportAllocs()
 		for range b.N {
-			store.TaskAgentSnapshot("leader-thread")
+			_ = store.TaskExplorerSnapshot("leader-thread").Runtime
 		}
 	})
 	b.Run("full_snapshot", func(b *testing.B) {

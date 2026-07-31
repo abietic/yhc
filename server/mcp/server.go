@@ -47,6 +47,40 @@ type Config struct {
 
 type standalonePermissionPolicy uint8
 
+type standaloneMCPRuntime struct {
+	logicalWorkScope string
+	todoAuthority    *tools.EphemeralTodoAuthority
+	taskManager      *tools.TaskManager
+}
+
+var standaloneMCPToolAllowlist = map[string]struct{}{
+	"Task":       {},
+	"TaskCreate": {},
+	"TaskGet":    {},
+	"TaskList":   {},
+	"TaskOutput": {},
+	"TaskStop":   {},
+	"TaskUpdate": {},
+	"TodoWrite":  {},
+}
+
+func newStandaloneMCPRuntime() *standaloneMCPRuntime {
+	return &standaloneMCPRuntime{
+		logicalWorkScope: "standalone-mcp:" + uuid.NewString(),
+		todoAuthority:    tools.NewEphemeralTodoAuthority(),
+		taskManager:      tools.NewTaskManager(),
+	}
+}
+
+func (r *standaloneMCPRuntime) bind(ctx context.Context) context.Context {
+	if r == nil {
+		return ctx
+	}
+	ctx = tools.WithNonSessionLogicalWorkScope(ctx, r.logicalWorkScope)
+	ctx = tools.WithLogicalWorkAuthority(ctx, r.todoAuthority)
+	return tools.WithTaskManager(ctx, r.taskManager)
+}
+
 const (
 	_ standalonePermissionPolicy = iota
 	standalonePermissionOpen
@@ -84,10 +118,11 @@ func (p standalonePermissionPolicy) valid() bool {
 	return p == standalonePermissionOpen || p == standalonePermissionStrict
 }
 
-// Serve starts an MCP server over stdio, exposing all registered tools.
+// Serve starts an MCP server over stdio, exposing only the explicit-owner
+// Task/Todo compatibility allowlist.
 // It blocks until the context is cancelled or the client disconnects.
-// Tools execute in the process CWD (cfg.CWD), which provides the session
-// context for file operations.
+// Each Serve invocation owns fresh process-lifetime Task/Todo state and never
+// names or writes a durable Session.
 //
 // Permission policy is controlled by MCP_PERMISSION_MODE env var:
 //   - "open" (default): all tools are allowed
@@ -112,7 +147,7 @@ func Serve(ctx context.Context, cfg Config) error {
 		Name:    "eino-agent",
 		Version: buildinfo.Current().Version,
 	}, nil)
-	logicalWorkScope := "standalone-mcp:" + uuid.NewString()
+	runtime := newStandaloneMCPRuntime()
 
 	// Register each tool that is safe to expose without QueryEngine ownership.
 	for _, info := range reg.List() {
@@ -162,7 +197,7 @@ func Serve(ctx context.Context, cfg Config) error {
 		toolImpl := impl
 		toolName := info.Name
 		server.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			ctx = tools.WithNonSessionLogicalWorkScope(ctx, logicalWorkScope)
+			ctx = runtime.bind(ctx)
 			return executeTool(ctx, toolImpl, toolName, policy, hook, req)
 		})
 	}
@@ -171,7 +206,12 @@ func Serve(ctx context.Context, cfg Config) error {
 }
 
 func standaloneMCPToolExposable(impl tools.ToolImpl) bool {
-	return !impl.IsHidden &&
+	if impl.Info == nil {
+		return false
+	}
+	_, admitted := standaloneMCPToolAllowlist[impl.Info.Name]
+	return admitted &&
+		!impl.IsHidden &&
 		!impl.IsPlanModeTransition &&
 		!impl.RequiresQueryEngine &&
 		(impl.Execute != nil || impl.ExecuteCtx != nil)

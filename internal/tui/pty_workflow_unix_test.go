@@ -263,48 +263,28 @@ func runTUIWorkflowHelper(t *testing.T) {
 	monitorComplete := func() bool {
 		return !monitorFirstSeen.IsZero() && time.Since(monitorFirstSeen) >= 1200*time.Millisecond
 	}
-	taskSnapshotProvider := func() engine.AppStateSnapshot {
+	explorerProvider := func() engine.TaskExplorerSnapshot {
 		if app.teamsPanel.Visible() && monitorFirstSeen.IsZero() {
 			monitorFirstSeen = time.Now()
 		}
-		return ptyWorkflowTaskSnapshot(monitorComplete())
-	}
-	explorerProvider := func() engine.TaskExplorerSnapshot {
-		compatibility := taskSnapshotProvider()
+		betaPhase, betaStatus, betaActivity := engine.TaskExplorerExecutionRunning, "running", "building feature"
+		if monitorComplete() {
+			betaPhase, betaStatus, betaActivity = engine.TaskExplorerExecutionCompleted, "completed", "build completed"
+		}
 		snapshot := p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
 			BoardID: "pty-board", WorkItemID: "pty-work",
 			Title: "PTY logical work", ActiveForm: "Inspect PTY explorer",
 			Status: "in_progress",
 		})
-		for _, id := range sortedTaskIDs(compatibility.Tasks) {
-			task := compatibility.Tasks[id]
-			if task.Kind != engine.AppStateTaskLocalAgent {
-				continue
-			}
-			phase := engine.TaskExplorerExecutionRunning
-			switch task.Status {
-			case "waiting_input":
-				phase = engine.TaskExplorerExecutionWaitingInput
-			case "completed":
-				phase = engine.TaskExplorerExecutionCompleted
-			case "failed":
-				phase = engine.TaskExplorerExecutionFailed
-			}
-			execution := p313Execution(task.SourceID, task.Generation, phase)
-			execution.SessionID = task.SessionID
-			execution.ThreadID = task.ThreadID
-			execution.Name = task.Name
-			execution.Task = task.Task
-			execution.Description = task.Description
-			execution.Activity = task.Progress.Summary
-			execution.Status = task.Status
-			execution.TranscriptPath = task.TranscriptPath
-			snapshot.Executions = append(snapshot.Executions, execution)
+		snapshot.Executions = []engine.TaskExplorerExecution{
+			{Key: engine.RuntimeExecutionKey{AgentID: "agent-alpha", Generation: 1}, SessionID: "session-alpha", ThreadID: "child-alpha", Name: "alpha scout", Task: "inspect runtime", Status: "waiting_input", Phase: engine.TaskExplorerExecutionWaitingInput, AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect, engine.TaskExplorerActionSwitch}},
+			{Key: engine.RuntimeExecutionKey{AgentID: "agent-beta", Generation: 1}, SessionID: "session-beta", ThreadID: "child-beta", Name: "beta builder", Task: "build feature", Activity: betaActivity, Status: betaStatus, Phase: betaPhase, AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect, engine.TaskExplorerActionSwitch}},
+			{Key: engine.RuntimeExecutionKey{AgentID: "agent-gamma", Generation: 1}, SessionID: "session-gamma", ThreadID: "child-gamma", Name: "gamma reviewer", Task: "review failure", Status: "failed", Phase: engine.TaskExplorerExecutionFailed, AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect, engine.TaskExplorerActionSwitch}},
 		}
 		return snapshot
 	}
 	baseCatalogProvider := app.threadCatalogProvider
-	app.taskAgentSnapshotProvider = taskSnapshotProvider
+	app.taskExplorerSnapshotSource = explorerProvider
 	app.threadCatalogProvider = func() engine.RuntimeThreadCatalogSnapshot {
 		snapshot := baseCatalogProvider()
 		if monitorComplete() {
@@ -317,16 +297,14 @@ func runTUIWorkflowHelper(t *testing.T) {
 		}
 		return snapshot
 	}
-	app.teamsPanel.SetSnapshotProvider(taskSnapshotProvider)
 	app.taskExplorer.SetSnapshotProvider(explorerProvider)
 	app.backgroundTasks.SetExplorerSnapshotProvider(explorerProvider)
 	app.teamsPanel.SetExplorerSnapshotProvider(explorerProvider)
-	app.teamsPanel.SetThreadCatalogProvider(app.threadCatalogProvider)
 	app.teamsPanel.SetDetailProvider(app.agentDetailProvider)
 	app.teamsPanel.SetTranscriptSelectionProvider(func(agentID string) (agentTranscriptSelection, bool) {
-		snapshot := taskSnapshotProvider()
-		for _, task := range snapshot.Tasks {
-			if task.SourceID == agentID {
+		snapshot := explorerProvider()
+		for _, execution := range snapshot.Executions {
+			if execution.Key.AgentID == agentID {
 				mode := engine.ThreadModeLiveAttach
 				for _, thread := range app.threadCatalogProvider().Threads {
 					if thread.AgentID == agentID {
@@ -334,20 +312,20 @@ func runTUIWorkflowHelper(t *testing.T) {
 						break
 					}
 				}
-				return agentTranscriptSelectionFromTask(task, mode), true
+				return agentTranscriptSelectionFromExecution(execution, mode), true
 			}
 		}
 		return agentTranscriptSelection{}, false
 	})
 	app.teamsPanel.SetTranscriptProvider(func(request engine.AgentTranscriptPageRequest) (engine.AgentTranscriptPage, bool, error) {
-		task, ok := ptyWorkflowTaskByAgent(taskSnapshotProvider(), request.AgentID)
-		if !ok || task.Generation != request.Generation {
+		execution, ok := taskExplorerExecutionByAgent(explorerProvider(), request.AgentID)
+		if !ok || execution.Key.Generation != request.Generation {
 			return engine.AgentTranscriptPage{}, false, nil
 		}
-		content := task.Task + " preview"
+		content := execution.Task + " preview"
 		return engine.AgentTranscriptPage{
-			Revision: 1, AgentID: request.AgentID, SessionID: task.SessionID, ThreadID: task.ThreadID,
-			Generation: task.Generation, AttachMode: engine.ThreadModeLiveAttach, Storage: "durable",
+			Revision: 1, AgentID: request.AgentID, SessionID: execution.SessionID, ThreadID: execution.ThreadID,
+			Generation: execution.Key.Generation, AttachMode: engine.ThreadModeLiveAttach, Storage: "durable",
 			Messages: []engine.AgentTranscriptMessage{{
 				ID: request.AgentID + "-preview", TranscriptEntryID: request.AgentID + "-preview",
 				Role: "assistant", Content: content, Completed: true,
@@ -403,43 +381,13 @@ func runTUIWorkflowHelper(t *testing.T) {
 	fmt.Fprint(os.Stdout, "PTY_HELPER_RESTORED")
 }
 
-func ptyWorkflowTaskSnapshot(betaCompleted bool) engine.AppStateSnapshot {
-	base := time.Date(2026, 7, 14, 1, 0, 0, 0, time.UTC)
-	betaStatus := "running"
-	betaSummary := "building feature"
-	betaCompletedAt := time.Time{}
-	if betaCompleted {
-		betaStatus = "completed"
-		betaSummary = "build completed"
-		betaCompletedAt = time.Now()
-	}
-	return engine.AppStateSnapshot{Revision: 9, Tasks: map[string]engine.AppStateTask{
-		"agent:alpha": {
-			ID: "agent:alpha", Kind: engine.AppStateTaskLocalAgent, SourceID: "agent-alpha", SessionID: "session-alpha",
-			ThreadID: "child-alpha", Name: "alpha scout", Task: "inspect runtime", Status: "waiting_input",
-			DisplayMode: "foreground", Generation: 1, StartedAt: base,
-		},
-		"agent:beta": {
-			ID: "agent:beta", Kind: engine.AppStateTaskLocalAgent, SourceID: "agent-beta", SessionID: "session-beta",
-			ThreadID: "child-beta", Name: "beta builder", Task: "build feature", Status: betaStatus,
-			DisplayMode: "background", Generation: 1, StartedAt: base.Add(time.Second), CompletedAt: betaCompletedAt,
-			Progress: engine.AppStateTaskProgress{LastToolName: "Edit", Summary: betaSummary},
-		},
-		"agent:gamma": {
-			ID: "agent:gamma", Kind: engine.AppStateTaskLocalAgent, SourceID: "agent-gamma", SessionID: "session-gamma",
-			ThreadID: "child-gamma", Name: "gamma reviewer", Task: "review failure", Status: "failed",
-			Error: "model request failed", Generation: 1, StartedAt: base.Add(2 * time.Second), CompletedAt: base.Add(3 * time.Second),
-		},
-	}}
-}
-
-func ptyWorkflowTaskByAgent(snapshot engine.AppStateSnapshot, agentID string) (engine.AppStateTask, bool) {
-	for _, task := range snapshot.Tasks {
-		if task.SourceID == agentID {
-			return task, true
+func taskExplorerExecutionByAgent(snapshot engine.TaskExplorerSnapshot, agentID string) (engine.TaskExplorerExecution, bool) {
+	for _, execution := range snapshot.Executions {
+		if execution.Key.AgentID == agentID {
+			return execution, true
 		}
 	}
-	return engine.AppStateTask{}, false
+	return engine.TaskExplorerExecution{}, false
 }
 
 type lockedPTYOutput struct {

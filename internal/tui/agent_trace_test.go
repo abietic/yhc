@@ -95,15 +95,6 @@ func TestAppSyncAgentTraceAndCtrlBOpensExistingDetail(t *testing.T) {
 	execution.ParentToolUseID = "spawn-agent"
 	explorer.Executions = []engine.TaskExplorerExecution{execution}
 	installP313ExplorerSnapshot(app, &explorer)
-	app.backgroundTasks.SetSnapshotProvider(func() engine.AppStateSnapshot {
-		return engine.AppStateSnapshot{Revision: 1, Tasks: map[string]engine.AppStateTask{
-			"agent:agent-1": {
-				ID: "agent:agent-1", Kind: engine.AppStateTaskLocalAgent,
-				SourceID: "agent-1", Generation: 2,
-				Description: "inspect runtime", Status: "running",
-			},
-		}}
-	})
 	app.backgroundTasks.SetDetailProvider(func(agentID string) (engine.AgentDetailSnapshot, bool) {
 		return engine.AgentDetailSnapshot{
 			Revision: 1,

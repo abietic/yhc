@@ -1,14 +1,16 @@
 package tools
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
 
 func TestTaskToolsLifecycle(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	create, err := TaskCreateTool().Execute(`{"subject":"Add tests","description":"Write focused regression tests"}`)
+	create, err := TaskCreateTool().ExecuteCtx(ctx, `{"subject":"Add tests","description":"Write focused regression tests"}`)
 	if err != nil {
 		t.Fatalf("create failed: %v", err)
 		return
@@ -17,7 +19,7 @@ func TestTaskToolsLifecycle(t *testing.T) {
 		t.Fatalf("unexpected create output: %q", create)
 	}
 
-	list, err := TaskListTool().Execute(`{}`)
+	list, err := TaskListTool().ExecuteCtx(ctx, `{}`)
 	if err != nil {
 		t.Fatalf("list failed: %v", err)
 		return
@@ -26,7 +28,7 @@ func TestTaskToolsLifecycle(t *testing.T) {
 		t.Fatalf("unexpected list output: %q", list)
 	}
 
-	updated, err := TaskUpdateTool().Execute(`{"task_id":"1","status":"in_progress","output":"running go test"}`)
+	updated, err := TaskUpdateTool().ExecuteCtx(ctx, `{"task_id":"1","status":"in_progress","output":"running go test"}`)
 	if err != nil {
 		t.Fatalf("update failed: %v", err)
 		return
@@ -35,7 +37,7 @@ func TestTaskToolsLifecycle(t *testing.T) {
 		t.Fatalf("unexpected update output: %q", updated)
 	}
 
-	output, err := TaskOutputTool().Execute(`{"task_id":"1"}`)
+	output, err := TaskOutputTool().ExecuteCtx(ctx, `{"task_id":"1"}`)
 	if err != nil {
 		t.Fatalf("output failed: %v", err)
 		return
@@ -44,7 +46,7 @@ func TestTaskToolsLifecycle(t *testing.T) {
 		t.Fatalf("unexpected output text: %q", output)
 	}
 
-	stopped, err := TaskStopTool().Execute(`{"task_id":"1"}`)
+	stopped, err := TaskStopTool().ExecuteCtx(ctx, `{"task_id":"1"}`)
 	if err != nil {
 		t.Fatalf("stop failed: %v", err)
 		return
@@ -55,8 +57,9 @@ func TestTaskToolsLifecycle(t *testing.T) {
 }
 
 func TestCombinedTaskToolDispatches(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
-	result, err := TaskTool().Execute(`{"action":"create","subject":"Investigate bug","description":"Reproduce issue"}`)
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
+	result, err := TaskTool().ExecuteCtx(ctx, `{"action":"create","subject":"Investigate bug","description":"Reproduce issue"}`)
 	if err != nil {
 		t.Fatalf("combined task tool failed: %v", err)
 		return

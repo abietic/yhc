@@ -1366,8 +1366,6 @@ func TestCommandExecutorResumeReplacesSessionLocalStateWithDurableTargetState(t 
 		ToolUseID: "source-tool",
 	})
 	eng.denialTracking.RecordDenial()
-	sourceAppState := eng.appStateTasks
-
 	events := drainRuntimeEvents(t, eng, "/resume "+targetID)
 	result := commandResultFromEvents(t, events)
 	if result.Status != CommandResultSucceeded {
@@ -1405,10 +1403,6 @@ func TestCommandExecutorResumeReplacesSessionLocalStateWithDurableTargetState(t 
 	if consecutive, total := eng.GetDenialTrackingState(); consecutive != 0 ||
 		total != 0 {
 		t.Fatalf("resumed denial counters = (%d, %d)", consecutive, total)
-	}
-	if eng.appStateTasks == sourceAppState ||
-		len(eng.AppStateSnapshot().Tasks) != 0 {
-		t.Fatalf("resumed app state = %#v", eng.AppStateSnapshot())
 	}
 }
 

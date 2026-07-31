@@ -2,9 +2,8 @@ package commands
 
 import (
 	"fmt"
+	"sort"
 	"strings"
-
-	"github.com/abietic/yhc/tools"
 )
 
 // executeTasks implements the /tasks command.
@@ -22,103 +21,188 @@ func executeTasks(ctx *CommandContext, args string) (*CommandResult, error) {
 			Output: "Task inspection is unavailable for this runtime.",
 		}, nil
 	}
-	return &CommandResult{Output: formatRuntimeTaskSnapshot(snapshot.Tasks)}, nil
+	return &CommandResult{
+		Output: formatTaskExplorerInspection(snapshot.TaskExplorer),
+	}, nil
 }
 
-func formatRuntimeTaskSnapshot(snapshot tools.RuntimeTaskSnapshot) string {
-	if len(snapshot.Agents) == 0 && len(snapshot.LocalTasks) == 0 {
-		return "No runtime-visible tasks."
-	}
-
+func formatTaskExplorerInspection(
+	snapshot TaskExplorerInspectionSnapshot,
+) string {
 	var sb strings.Builder
-	sb.WriteString("Runtime Tasks Snapshot\n")
-	sb.WriteString(strings.Repeat("─", 40) + "\n")
-
-	if len(snapshot.Agents) > 0 {
-		fmt.Fprintf(&sb, "\nBackground agents (%d):\n", len(snapshot.Agents))
-		for _, agent := range snapshot.Agents {
-			writeRuntimeAgentLine(&sb, agent)
+	sb.WriteString("Task Explorer\n")
+	sb.WriteString("durability=durable-session-workboard\n")
+	sb.WriteString("control=read-only-command\n")
+	if !snapshot.Available {
+		fmt.Fprintf(
+			&sb,
+			"unavailable=%s",
+			firstNonEmpty(
+				snapshot.UnavailableReason,
+				"selector_unavailable",
+			),
+		)
+		return sb.String()
+	}
+	fmt.Fprintf(
+		&sb,
+		"board=%s revision=%d runtime_revision=%d\n",
+		snapshot.BoardID,
+		snapshot.BoardRevision,
+		snapshot.RuntimeRevision,
+	)
+	if len(snapshot.WorkItems) == 0 &&
+		len(snapshot.Executions) == 0 &&
+		len(snapshot.Links) == 0 {
+		sb.WriteString("No task explorer rows.")
+		return sb.String()
+	}
+	if len(snapshot.WorkItems) > 0 {
+		fmt.Fprintf(&sb, "\nWorkItems (%d):\n", len(snapshot.WorkItems))
+		for _, item := range snapshot.WorkItems {
+			label := firstNonEmpty(
+				item.ActiveForm,
+				item.Title,
+				item.Description,
+				"work item",
+			)
+			fmt.Fprintf(
+				&sb,
+				"  [%s] %s %s",
+				item.WorkItemID,
+				item.Status,
+				truncateTaskText(label, 100),
+			)
+			if item.Owner != "" {
+				fmt.Fprintf(&sb, " owner=%s", item.Owner)
+			}
+			if item.ResultSummary != "" {
+				fmt.Fprintf(
+					&sb,
+					" result=%s",
+					truncateTaskText(item.ResultSummary, 80),
+				)
+			}
+			sb.WriteByte('\n')
 		}
 	}
-
-	if len(snapshot.LocalTasks) > 0 {
-		fmt.Fprintf(&sb, "\nLocal task records (%d):\n", len(snapshot.LocalTasks))
-		for _, task := range snapshot.LocalTasks {
-			writeLocalTaskLine(&sb, task)
+	if len(snapshot.Executions) > 0 {
+		fmt.Fprintf(
+			&sb,
+			"\nExecutions (%d):\n",
+			len(snapshot.Executions),
+		)
+		for _, execution := range snapshot.Executions {
+			label := firstNonEmpty(
+				execution.Activity,
+				execution.Task,
+				execution.Description,
+				execution.Name,
+				"agent",
+			)
+			fmt.Fprintf(
+				&sb,
+				"  [%s/%d] %s %s",
+				execution.AgentID,
+				execution.Generation,
+				firstNonEmpty(execution.Status, execution.Phase, "unknown"),
+				truncateTaskText(label, 100),
+			)
+			if execution.ReplayOnly {
+				sb.WriteString(" replay_only=true")
+			}
+			sb.WriteByte('\n')
 		}
 	}
-
+	if len(snapshot.Links) > 0 {
+		fmt.Fprintf(&sb, "\nLinks (%d):\n", len(snapshot.Links))
+		for _, link := range snapshot.Links {
+			fmt.Fprintf(
+				&sb,
+				"  %s -> %s/%d state=%s",
+				link.WorkItemID,
+				link.AgentID,
+				link.Generation,
+				link.State,
+			)
+			if link.UnavailableReason != "" {
+				fmt.Fprintf(
+					&sb,
+					" unavailable=%s",
+					link.UnavailableReason,
+				)
+			}
+			sb.WriteByte('\n')
+		}
+	}
+	writeTaskExplorerHidden(&sb, snapshot.Hidden)
 	return strings.TrimRight(sb.String(), "\n")
 }
 
-func writeRuntimeAgentLine(sb *strings.Builder, agent tools.RuntimeAgentSnapshot) {
-	label := firstNonEmpty(agent.Description, agent.Task, agent.Name, "agent")
-	nameSuffix := ""
-	if agent.Name != "" {
-		nameSuffix = fmt.Sprintf(" (@%s)", agent.Name)
+func writeTaskExplorerHidden(
+	sb *strings.Builder,
+	hidden TaskExplorerInspectionHidden,
+) {
+	parts := make([]string, 0)
+	appendMap := func(label string, values map[string]int) {
+		keys := make([]string, 0, len(values))
+		for key, count := range values {
+			if count > 0 {
+				keys = append(keys, key)
+			}
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			parts = append(
+				parts,
+				fmt.Sprintf("%s.%s=%d", label, key, values[key]),
+			)
+		}
 	}
-	fmt.Fprintf(sb, "  %s [%s] %s %s %s%s\n", runtimeStatusIcon(agent.Status), agent.ID, firstNonEmpty(agent.Type, "local_agent"), agent.Status, label, nameSuffix)
-
-	details := make([]string, 0, 5)
-	if agent.LastToolName != "" {
-		details = append(details, fmt.Sprintf("tool=%s", agent.LastToolName))
+	appendMap("work_items", hidden.WorkItems)
+	appendMap("executions", hidden.Executions)
+	appendMap("attention", hidden.Attention)
+	if hidden.Links > 0 {
+		parts = append(parts, fmt.Sprintf("links=%d", hidden.Links))
 	}
-	if agent.ToolUseCount > 0 {
-		details = append(details, fmt.Sprintf("tools=%d", agent.ToolUseCount))
+	if hidden.WorkBoardOutsidePrimary > 0 {
+		parts = append(
+			parts,
+			fmt.Sprintf(
+				"workboard_outside_primary=%d",
+				hidden.WorkBoardOutsidePrimary,
+			),
+		)
 	}
-	if agent.TokenCount > 0 {
-		details = append(details, fmt.Sprintf("tokens=%d", agent.TokenCount))
+	if hidden.RuntimeEventsDropped > 0 {
+		parts = append(
+			parts,
+			fmt.Sprintf(
+				"runtime_events_dropped=%d",
+				hidden.RuntimeEventsDropped,
+			),
+		)
 	}
-	if agent.PendingMessageCount > 0 {
-		details = append(details, fmt.Sprintf("pending=%d", agent.PendingMessageCount))
+	if hidden.ExecutionGenerationsEvicted > 0 {
+		parts = append(
+			parts,
+			fmt.Sprintf(
+				"execution_generations_evicted=%d",
+				hidden.ExecutionGenerationsEvicted,
+			),
+		)
 	}
-	if agent.Summary != "" {
-		details = append(details, fmt.Sprintf("summary=%s", truncateTaskText(agent.Summary, 80)))
+	if hidden.HiddenLiveExecutions > 0 {
+		parts = append(
+			parts,
+			fmt.Sprintf(
+				"hidden_live_executions=%d",
+				hidden.HiddenLiveExecutions,
+			),
+		)
 	}
-	if len(details) > 0 {
-		fmt.Fprintf(sb, "      %s\n", strings.Join(details, " "))
-	}
-}
-
-func writeLocalTaskLine(sb *strings.Builder, task tools.LocalTaskSnapshot) {
-	label := firstNonEmpty(task.Subject, task.Description, "task")
-	if task.ActiveForm != "" {
-		label = fmt.Sprintf("%s — %s", label, task.ActiveForm)
-	}
-	ownerSuffix := ""
-	if task.Owner != "" {
-		ownerSuffix = fmt.Sprintf(" (owner: %s)", task.Owner)
-	}
-	fmt.Fprintf(sb, "  %s [%s] %s %s%s\n", localTaskStatusIcon(task.Status), task.ID, task.Status, truncateTaskText(label, 100), ownerSuffix)
-}
-
-func runtimeStatusIcon(status string) string {
-	switch status {
-	case "running":
-		return "●"
-	case "completed":
-		return "✓"
-	case "failed":
-		return "✗"
-	case "aborted", "killed":
-		return "⊘"
-	default:
-		return "○"
-	}
-}
-
-func localTaskStatusIcon(status tools.TaskStatus) string {
-	switch status {
-	case tools.TaskStatusInProgress, tools.TaskStatusRunning:
-		return "◐"
-	case tools.TaskStatusCompleted:
-		return "✓"
-	case tools.TaskStatusFailed:
-		return "✗"
-	case tools.TaskStatusKilled:
-		return "⊘"
-	default:
-		return "○"
+	if len(parts) > 0 {
+		fmt.Fprintf(sb, "\nHidden:\n  %s\n", strings.Join(parts, " "))
 	}
 }
 

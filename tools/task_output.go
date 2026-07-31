@@ -61,11 +61,7 @@ func TaskOutputTool() ToolImpl {
 }
 
 func executeTaskOutput(input string) (string, error) {
-	return executeTaskOutputWithRuntime(
-		input,
-		DefaultAgentRunner,
-		DefaultTaskManager(),
-	)
+	return executeTaskOutputWithRuntime(input, nil, nil)
 }
 
 func executeTaskOutputWithRuntime(
@@ -73,6 +69,9 @@ func executeTaskOutputWithRuntime(
 	runner *AgentRunner,
 	manager *TaskManager,
 ) (string, error) {
+	if manager == nil {
+		return "", ErrMissingToolOwner
+	}
 	var params struct {
 		TaskID  string   `json:"task_id"`
 		TaskId  string   `json:"taskId"` //nolint:revive // JSON compat alias

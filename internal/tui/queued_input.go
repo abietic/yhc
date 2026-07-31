@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/google/uuid"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/internal/tui/attachments"
@@ -407,12 +408,37 @@ func (a *App) cancelQueuedPreview(queued threadQueuedInput) bool {
 		cancelled, err := a.engine.CancelQueuedPrompt(queued.ID)
 		return err == nil && cancelled
 	}
-	entry, ok := a.threadNavigationEntry(a.activeThreadViewID())
-	if !ok || entry.AgentID == "" || a.agentCancelInputProvider == nil {
+	if a.taskExplorerSnapshotSource == nil ||
+		a.taskExplorerActionProvider == nil ||
+		strings.TrimSpace(queued.ID) == "" ||
+		strings.TrimSpace(queued.AgentID) == "" ||
+		queued.Generation <= 0 ||
+		strings.TrimSpace(queued.BoardID) == "" {
 		return false
 	}
-	cancelled, err := a.agentCancelInputProvider(entry.AgentID, queued.ID)
-	return err == nil && cancelled
+	snapshot := a.taskExplorerSnapshotSource()
+	requestID := uuid.NewString()
+	result := a.taskExplorerActionProvider(
+		engine.TaskExplorerActionRequest{
+			RequestID:       requestID,
+			BoardID:         queued.BoardID,
+			BoardRevision:   queued.BoardRevision,
+			RuntimeRevision: snapshot.Revision.Runtime,
+			AgentID:         queued.AgentID,
+			Generation:      queued.Generation,
+			MessageID:       queued.ID,
+			Action:          engine.TaskExplorerActionCancelInput,
+		},
+	)
+	return result.RequestID == requestID &&
+		result.BoardID == queued.BoardID &&
+		result.BoardRevision == queued.BoardRevision &&
+		result.AgentID == queued.AgentID &&
+		result.Generation == queued.Generation &&
+		result.MessageID == queued.ID &&
+		result.Action == engine.TaskExplorerActionCancelInput &&
+		result.Conflict == "" &&
+		result.Outcome == "input_cancelled"
 }
 
 func (a *App) restoreQueuedPromptDraft(draft engine.QueuedPromptDraft) error {

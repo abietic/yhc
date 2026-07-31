@@ -83,7 +83,6 @@ type QueryEngine struct {
 	modelDispatchBlock           *ModelDispatchBlock
 	modelCheckpointWriter        func(*session.PersistedModelBinding, string, string) error
 	settingsWatcher              *enginecfg.SettingsWatcher
-	appStateTasks                *AppStateTaskStore
 	runtimeState                 *RuntimeStateStore
 	agentTranscriptSelector      *agentTranscriptSelector
 	runtimeMu                    sync.Mutex
@@ -392,16 +391,9 @@ func newQueryEngineWithOptions(
 				"workboard authority: shared TaskManager is not bound",
 			)
 		} else {
-			var logicalWorkTodos []tools.TodoItem
-			if logicalWorkAdapter.Mode() == workboard.AuthorityModeLegacy {
-				logicalWorkTodos = tools.GetTodoListForAgent(
-					config.SessionID,
-					config.AgentID,
-				)
-			}
 			logicalWorkErr = logicalWorkAdapter.RegisterTodoScope(
 				logicalWorkScope,
-				logicalWorkTodos,
+				nil,
 			)
 		}
 	case construction.administration || construction.restoreStaging:
@@ -421,29 +413,17 @@ func newQueryEngineWithOptions(
 				"workboard authority: shared TaskManager has an incompatible authority",
 			)
 		} else {
-			var logicalWorkTodos []tools.TodoItem
-			if logicalWorkAdapter.Mode() == workboard.AuthorityModeLegacy {
-				logicalWorkTodos = tools.GetTodoListForAgent(
-					config.SessionID,
-					config.AgentID,
-				)
-			}
 			logicalWorkErr = logicalWorkAdapter.RegisterTodoScope(
 				logicalWorkScope,
-				logicalWorkTodos,
+				nil,
 			)
 		}
 	default:
-		logicalWorkTodos := tools.GetTodoListForAgent(
-			config.SessionID,
-			config.AgentID,
-		)
 		logicalWorkAdapter, logicalWorkErr = workboard.BindLogicalWorkAdapter(
 			workboard.AdapterConfig{
 				SessionID:          config.SessionID,
 				Dir:                config.TranscriptDir,
 				LeaderScope:        logicalWorkScope,
-				LeaderTodos:        logicalWorkTodos,
 				Clock:              config.Clock,
 				SettlementSnapshot: workboardSettlementSnapshot(agentRunner),
 				MutationAdmission:  deletionGate.open,
@@ -504,7 +484,6 @@ func newQueryEngineWithOptions(
 		permissionRootSessionID:     config.RootSessionID,
 		planState:                   initialPlanState(config),
 		resultStorage:               storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
-		appStateTasks:               NewAppStateTaskStore(),
 		runtimeState:                runtimeState,
 		runtimeSequences:            make(map[string]uint64),
 		sessionState:                session.NewStateMachine(),
@@ -1870,7 +1849,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		compactBoundaryCheckpointPending := false
 		terminal := queryWithKernel(queryCtx, params, func(evt QueryEvent) {
 			eventTranscriptPersisted := false
-			e.ObserveAppStateEvent(evt)
 			if compactBoundaryCheckpointPending && evt.Type != EventCompactBoundary {
 				checkpointMessages := history.Messages()
 				err := e.recordTranscriptBoundary(
@@ -4388,10 +4366,6 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 				SessionID: resumed.SessionID,
 				AgentID:   resumed.Metadata.AgentID,
 			},
-			LeaderTodos: tools.GetTodoListForAgent(
-				resumed.SessionID,
-				resumed.Metadata.AgentID,
-			),
 			Clock: e.config.Clock,
 		},
 		logicalWorkSeed,
@@ -4684,7 +4658,6 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.denialTracking = permission.NewDenialTrackingState()
 	e.sessionState = session.NewStateMachine()
 	e.activityTracker = session.NewActivityTracker()
-	e.appStateTasks = NewAppStateTaskStore()
 	// P31.1a is observation-only and deliberately does not participate in
 	// resume, fork, or new-session activation. Retaining the old lineage
 	// observer here would write later mutations to the source Session sidecar.

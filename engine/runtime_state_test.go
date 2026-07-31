@@ -392,7 +392,7 @@ func TestRuntimeStateStoreReducesAndBoundsLocalTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snapshot := store.TaskAgentSnapshot("thread-1")
+	snapshot := store.TaskExplorerSnapshot("thread-1").Runtime
 	if len(snapshot.Tasks) != 1 {
 		t.Fatalf("bounded tasks = %#v, want one active task", snapshot.Tasks)
 	}
@@ -406,7 +406,7 @@ func TestRuntimeStateStoreReducesAndBoundsLocalTasks(t *testing.T) {
 
 	task.Subject = "mutated"
 	snapshot.Tasks["task-running"] = task
-	if got := store.TaskAgentSnapshot("thread-1").Tasks["task-running"].Subject; got != "Running task" {
+	if got := store.TaskExplorerSnapshot("thread-1").Runtime.Tasks["task-running"].Subject; got != "Running task" {
 		t.Fatalf("task snapshot mutation leaked into store: %q", got)
 	}
 }
@@ -453,7 +453,7 @@ func TestRuntimeStateStoreAgentLifecyclePrecedesTurnsAndSupportsResume(t *testin
 		t.Fatalf("replay launch/terminal/resume lifecycle: %v", err)
 	}
 
-	snapshot := store.TaskAgentSnapshot("thread-1")
+	snapshot := store.TaskExplorerSnapshot("thread-1").Runtime
 	thread := snapshot.Threads["thread-1"]
 	if thread.Status != RuntimeThreadRunning || thread.ActiveTurnID != "turn-2" || thread.LastSequence != 5 {
 		t.Fatalf("resumed thread state = %#v", thread)

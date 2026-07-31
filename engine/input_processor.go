@@ -252,6 +252,7 @@ func (e *QueryEngine) RuntimeInspectionSnapshot() commands.RuntimeInspectionSnap
 
 	snapshot := commands.RuntimeInspectionSnapshot{
 		Tasks:            e.RuntimeTaskSnapshot(),
+		TaskExplorer:     taskExplorerInspectionSnapshot(e.TaskExplorerSnapshot()),
 		AgentDefinitions: agentDefinitions,
 		PromptCommands:   commandRegistry.PromptCommandGeneration(),
 	}
@@ -266,4 +267,81 @@ func (e *QueryEngine) RuntimeInspectionSnapshot() commands.RuntimeInspectionSnap
 		snapshot.Hooks = hookExecutor.ShellHookSnapshot()
 	}
 	return snapshot
+}
+
+func taskExplorerInspectionSnapshot(
+	source TaskExplorerSnapshot,
+) commands.TaskExplorerInspectionSnapshot {
+	out := commands.TaskExplorerInspectionSnapshot{
+		Available:         source.Available,
+		UnavailableReason: source.UnavailableReason,
+		SessionID:         source.SessionID,
+		BoardID:           source.BoardID,
+		BoardRevision:     source.Revision.Board,
+		RuntimeRevision:   source.Revision.Runtime,
+		Hidden: commands.TaskExplorerInspectionHidden{
+			WorkItems:                   cloneStringIntMap(source.Hidden.WorkItems),
+			Executions:                  cloneStringIntMap(source.Hidden.Executions),
+			Links:                       source.Hidden.Links,
+			Attention:                   cloneStringIntMap(source.Hidden.Attention),
+			WorkBoardOutsidePrimary:     source.Hidden.WorkBoardOutsidePrimary,
+			RuntimeEventsDropped:        source.Hidden.RuntimeEventsDropped,
+			ExecutionGenerationsEvicted: source.Hidden.ExecutionGenerationsEvicted,
+			HiddenLiveExecutions:        source.Hidden.HiddenLiveExecutions,
+		},
+	}
+	for _, item := range source.WorkItems {
+		out.WorkItems = append(
+			out.WorkItems,
+			commands.TaskExplorerInspectionWorkItem{
+				WorkItemID:    item.WorkItemID,
+				Status:        item.Status,
+				Title:         item.Title,
+				Description:   item.Description,
+				ActiveForm:    item.ActiveForm,
+				Owner:         item.Owner,
+				ResultSummary: item.ResultSummary,
+			},
+		)
+	}
+	for _, execution := range source.Executions {
+		out.Executions = append(
+			out.Executions,
+			commands.TaskExplorerInspectionExecution{
+				AgentID:     execution.Key.AgentID,
+				Generation:  execution.Key.Generation,
+				Status:      execution.Status,
+				Phase:       string(execution.Phase),
+				Name:        execution.Name,
+				Task:        execution.Task,
+				Description: execution.Description,
+				Activity:    execution.Activity,
+				ReplayOnly:  execution.ReplayOnly,
+			},
+		)
+	}
+	for _, link := range source.Links {
+		out.Links = append(
+			out.Links,
+			commands.TaskExplorerInspectionLink{
+				WorkItemID:        link.WorkItemID,
+				AgentID:           link.AgentID,
+				Generation:        link.Generation,
+				State:             string(link.State),
+				UnavailableReason: link.UnavailableReason,
+			},
+		)
+	}
+	return out
+}
+
+func cloneStringIntMap(source map[string]int) map[string]int {
+	if len(source) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(source))
+	for key, value := range source {
+		out[key] = value
+	}
+	return out
 }

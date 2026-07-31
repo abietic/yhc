@@ -1627,9 +1627,6 @@ func TestAgentRunnerPollsTerminalNotificationsOnceWithFailureStatus(t *testing.T
 }
 
 func TestSendMessageQueuesForRunningBackgroundAgentByName(t *testing.T) {
-	oldRunner := DefaultAgentRunner
-	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
-
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
 	entered := make(chan struct{})
@@ -1639,8 +1636,6 @@ func TestSendMessageQueuesForRunningBackgroundAgentByName(t *testing.T) {
 		<-release
 		return &AgentExecResult{Result: "message target complete"}, nil
 	}})
-	DefaultAgentRunner = runner
-
 	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
 		Task:        "receive updates",
 		Description: "Receive updates",
@@ -1656,7 +1651,11 @@ func TestSendMessageQueuesForRunningBackgroundAgentByName(t *testing.T) {
 		t.Fatal("executor was not entered")
 	}
 
-	resp, err := executeSendMessage(`{"recipient":"worker-one","content":"please continue","metadata":{"command_uuid":"send-uuid-1","origin":"coordinator","priority":"next"}}`)
+	resp, err := executeSendMessageWithRuntime(
+		`{"recipient":"worker-one","content":"please continue","metadata":{"command_uuid":"send-uuid-1","origin":"coordinator","priority":"next"}}`,
+		runner,
+		NewTaskManager(),
+	)
 	if err != nil {
 		t.Fatalf("executeSendMessage returned error: %v", err)
 		return
@@ -1728,6 +1727,174 @@ func TestAgentRunnerCancelAgentMessageRemovesPendingByCommandUUID(t *testing.T) 
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 }
 
+func TestAgentRunnerExactGenerationMessageRetryAndCancellation(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(
+		context.Context,
+		AgentExecOptions,
+	) (*AgentExecResult, error) {
+		close(entered)
+		<-release
+		return &AgentExecResult{Result: "done"}, nil
+	}})
+	agent, err := RunAgentBackground(
+		context.Background(),
+		runner,
+		AgentExecOptions{
+			Task: "wait", Description: "Wait", Name: "exact-message-worker",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("executor was not entered")
+	}
+	generation := agent.ExecutionGeneration()
+	message := MessagePayload{
+		Content:  "retry-safe",
+		Metadata: map[string]any{"command_uuid": "exact-message-1"},
+	}
+	for range 2 {
+		if _, err := runner.QueueAgentMessageGeneration(
+			agent.ID,
+			generation,
+			message,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, ok := runner.GetAgentSnapshot(agent.ID)
+	if !ok || snapshot.PendingMessageCount != 1 {
+		t.Fatalf("idempotent exact queue snapshot = %#v", snapshot)
+	}
+	outcome, err := runner.CancelAgentMessageGeneration(
+		agent.ID,
+		generation,
+		"exact-message-1",
+	)
+	if err != nil || outcome != "input_cancelled" {
+		t.Fatalf("first exact cancel = %q, %v", outcome, err)
+	}
+	outcome, err = runner.CancelAgentMessageGeneration(
+		agent.ID,
+		generation,
+		"exact-message-1",
+	)
+	if err != nil || outcome != "input_not_pending" {
+		t.Fatalf("second exact cancel = %q, %v", outcome, err)
+	}
+	outcome, err = runner.CancelAgentMessageGeneration(
+		agent.ID,
+		generation+1,
+		"exact-message-1",
+	)
+	if err != nil || outcome != "stale_generation" {
+		t.Fatalf("stale exact cancel = %q, %v", outcome, err)
+	}
+	close(release)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+}
+
+func TestAgentRunnerExactCancellationLinearizesWithDrain(t *testing.T) {
+	runner := NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner.SetExecutor(fakeAgentExecutor{onExecute: func(
+		context.Context,
+		AgentExecOptions,
+	) (*AgentExecResult, error) {
+		close(entered)
+		<-release
+		return &AgentExecResult{Result: "done"}, nil
+	}})
+	agent, err := RunAgentBackground(
+		context.Background(),
+		runner,
+		AgentExecOptions{
+			Task: "wait", Description: "Wait", Name: "drain-race-worker",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("executor was not entered")
+	}
+	generation := agent.ExecutionGeneration()
+	for iteration := range 100 {
+		messageID := fmt.Sprintf("race-message-%d", iteration)
+		if _, err := runner.QueueAgentMessageGeneration(
+			agent.ID,
+			generation,
+			MessagePayload{
+				Content:  messageID,
+				Metadata: map[string]any{"command_uuid": messageID},
+			},
+		); err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		outcomeCh := make(chan string, 1)
+		drainedCh := make(chan []MessagePayload, 1)
+		errCh := make(chan error, 2)
+		go func() {
+			<-start
+			outcome, cancelErr := runner.CancelAgentMessageGeneration(
+				agent.ID,
+				generation,
+				messageID,
+			)
+			outcomeCh <- outcome
+			errCh <- cancelErr
+		}()
+		go func() {
+			<-start
+			drained, drainErr := runner.DrainAgentMessages(agent.ID)
+			drainedCh <- drained
+			errCh <- drainErr
+		}()
+		close(start)
+		outcome := <-outcomeCh
+		drained := <-drainedCh
+		for range 2 {
+			if err := <-errCh; err != nil {
+				t.Fatal(err)
+			}
+		}
+		switch outcome {
+		case "input_cancelled":
+			if len(drained) != 0 {
+				t.Fatalf(
+					"cancel won but drain returned messages: %#v",
+					drained,
+				)
+			}
+		case "input_not_pending":
+			if len(drained) != 1 ||
+				agentMessageCommandUUID(drained[0]) != messageID {
+				t.Fatalf(
+					"drain won but cancellation observed %#v / %q",
+					drained,
+					outcome,
+				)
+			}
+		default:
+			t.Fatalf("race outcome = %q", outcome)
+		}
+	}
+	close(release)
+	waitForAgentStatus(t, runner, agent.ID, "completed")
+}
+
 func TestAgentRunnerQueueAgentMessageRejectsTerminalAgentDeterministically(t *testing.T) {
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
@@ -1753,9 +1920,6 @@ func TestAgentRunnerQueueAgentMessageRejectsTerminalAgentDeterministically(t *te
 }
 
 func TestSendMessageResumesStoppedBackgroundAgentWithPriorMessages(t *testing.T) {
-	oldRunner := DefaultAgentRunner
-	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
-
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
 	call := 0
@@ -1787,8 +1951,6 @@ func TestSendMessageResumesStoppedBackgroundAgentWithPriorMessages(t *testing.T)
 			return nil, nil
 		}
 	}})
-	DefaultAgentRunner = runner
-
 	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
 		Task:        "original task",
 		Description: "Stopped worker",
@@ -1800,7 +1962,12 @@ func TestSendMessageResumesStoppedBackgroundAgentWithPriorMessages(t *testing.T)
 	}
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 
-	resp, err := executeSendMessage(`{"recipient":"stopped-worker","content":"resume with this"}`)
+	manager := NewTaskManager()
+	resp, err := executeSendMessageWithRuntime(
+		`{"recipient":"stopped-worker","content":"resume with this"}`,
+		runner,
+		manager,
+	)
 	if err != nil {
 		t.Fatalf("executeSendMessage returned error for stopped agent resume: %v", err)
 		return
@@ -1824,7 +1991,11 @@ func TestSendMessageResumesStoppedBackgroundAgentWithPriorMessages(t *testing.T)
 		t.Fatalf("expected resumed running snapshot to include prior history plus resume prompt, got %#v", snapshot.Messages)
 	}
 
-	queuedResp, err := executeSendMessage(`{"recipient":"stopped-worker","content":"queued after resume"}`)
+	queuedResp, err := executeSendMessageWithRuntime(
+		`{"recipient":"stopped-worker","content":"queued after resume"}`,
+		runner,
+		manager,
+	)
 	if err != nil {
 		t.Fatalf("executeSendMessage returned error while resumed agent running: %v", err)
 		return
@@ -2045,9 +2216,6 @@ func TestAgentRunnerConcurrentDifferentStoppedResumesRespectGlobalMaxAgents(t *t
 }
 
 func TestSendMessageSurfacesKnownStoppedAgentMaxConcurrencyError(t *testing.T) {
-	oldRunner := DefaultAgentRunner
-	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
-
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
 	entered := make(chan struct{})
@@ -2065,8 +2233,6 @@ func TestSendMessageSurfacesKnownStoppedAgentMaxConcurrencyError(t *testing.T) {
 			{Role: schema.Assistant, Content: "stopped result"},
 		}}, nil
 	}})
-	DefaultAgentRunner = runner
-
 	stopped, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
 		Task:        "finish first",
 		Description: "Stopped worker",
@@ -2093,7 +2259,11 @@ func TestSendMessageSurfacesKnownStoppedAgentMaxConcurrencyError(t *testing.T) {
 		t.Fatal("busy executor was not entered")
 	}
 
-	_, err = executeSendMessage(`{"recipient":"known-stopped-worker","content":"resume should be rejected"}`)
+	_, err = executeSendMessageWithRuntime(
+		`{"recipient":"known-stopped-worker","content":"resume should be rejected"}`,
+		runner,
+		NewTaskManager(),
+	)
 	if err == nil || !strings.Contains(err.Error(), "max concurrent agents reached (1)") {
 		t.Fatalf("expected known stopped agent max-concurrency error to surface, got %v", err)
 		return
@@ -2249,9 +2419,6 @@ func TestAgentRunnerCleanupDuringResumeCannotUnregisterResumedAgent(t *testing.T
 }
 
 func TestSendMessageResumesEvictedBackgroundAgentFromPersistedTranscriptByName(t *testing.T) {
-	oldRunner := DefaultAgentRunner
-	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
-
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
 	call := 0
@@ -2283,8 +2450,6 @@ func TestSendMessageResumesEvictedBackgroundAgentFromPersistedTranscriptByName(t
 			return nil, nil
 		}
 	}})
-	DefaultAgentRunner = runner
-
 	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
 		Task:         "evict me",
 		Description:  "Evicted worker",
@@ -2298,7 +2463,12 @@ func TestSendMessageResumesEvictedBackgroundAgentFromPersistedTranscriptByName(t
 	waitForAgentStatus(t, runner, agent.ID, "completed")
 	runner.Cleanup(-time.Second)
 
-	resp, err := executeSendMessage(`{"recipient":"evicted-worker","content":"resume from disk"}`)
+	manager := NewTaskManager()
+	resp, err := executeSendMessageWithRuntime(
+		`{"recipient":"evicted-worker","content":"resume from disk"}`,
+		runner,
+		manager,
+	)
 	if err != nil {
 		t.Fatalf("executeSendMessage returned error for evicted persisted resume: %v", err)
 		return
@@ -2322,7 +2492,11 @@ func TestSendMessageResumesEvictedBackgroundAgentFromPersistedTranscriptByName(t
 		t.Fatalf("expected running snapshot to include persisted transcript plus resume prompt, got %#v", snapshot.Messages)
 	}
 
-	queuedResp, err := executeSendMessage(`{"recipient":"evicted-worker","content":"queued after evicted resume"}`)
+	queuedResp, err := executeSendMessageWithRuntime(
+		`{"recipient":"evicted-worker","content":"queued after evicted resume"}`,
+		runner,
+		manager,
+	)
 	if err != nil {
 		t.Fatalf("executeSendMessage returned error while evicted-resumed agent running: %v", err)
 		return
@@ -2398,16 +2572,11 @@ func TestSendMessageResumesEvictedBackgroundAgentFromPersistedTranscriptByRawID(
 }
 
 func TestSendMessageReportsDeterministicEvictedMissingPersistedData(t *testing.T) {
-	oldRunner := DefaultAgentRunner
-	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
-
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
 	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
 		return &AgentExecResult{Result: "done"}, nil
 	}})
-	DefaultAgentRunner = runner
-
 	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
 		Task:        "evict missing data",
 		Description: "Evicted missing data worker",
@@ -2424,7 +2593,11 @@ func TestSendMessageReportsDeterministicEvictedMissingPersistedData(t *testing.T
 		return
 	}
 
-	_, err = executeSendMessage(`{"recipient":"evicted-missing-data-worker","content":"resume missing data"}`)
+	_, err = executeSendMessageWithRuntime(
+		`{"recipient":"evicted-missing-data-worker","content":"resume missing data"}`,
+		runner,
+		NewTaskManager(),
+	)
 	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "missing persisted metadata") {
 		t.Fatalf("expected deterministic missing persisted metadata error, got %v", err)
 		return
@@ -2435,16 +2608,11 @@ func TestSendMessageReportsDeterministicEvictedMissingPersistedData(t *testing.T
 }
 
 func TestSendMessageReportsDeterministicEvictedCorruptPersistedData(t *testing.T) {
-	oldRunner := DefaultAgentRunner
-	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
-
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
 	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
 		return &AgentExecResult{Result: "done"}, nil
 	}})
-	DefaultAgentRunner = runner
-
 	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
 		Task:        "evict corrupt data",
 		Description: "Evicted corrupt data worker",
@@ -2466,7 +2634,11 @@ func TestSendMessageReportsDeterministicEvictedCorruptPersistedData(t *testing.T
 		return
 	}
 
-	_, err = executeSendMessage(`{"recipient":"evicted-corrupt-data-worker","content":"resume corrupt data"}`)
+	_, err = executeSendMessageWithRuntime(
+		`{"recipient":"evicted-corrupt-data-worker","content":"resume corrupt data"}`,
+		runner,
+		NewTaskManager(),
+	)
 	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "corrupt persisted metadata") {
 		t.Fatalf("expected deterministic corrupt persisted metadata error, got %v", err)
 		return
@@ -2474,9 +2646,6 @@ func TestSendMessageReportsDeterministicEvictedCorruptPersistedData(t *testing.T
 }
 
 func TestSendMessageReportsDeterministicEvictedMissingPersistedTranscript(t *testing.T) {
-	oldRunner := DefaultAgentRunner
-	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
-
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
 	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
@@ -2485,8 +2654,6 @@ func TestSendMessageReportsDeterministicEvictedMissingPersistedTranscript(t *tes
 			{Role: schema.Assistant, Content: "done"},
 		}}, nil
 	}})
-	DefaultAgentRunner = runner
-
 	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
 		Task:        "evict missing transcript",
 		Description: "Evicted missing transcript worker",
@@ -2503,7 +2670,11 @@ func TestSendMessageReportsDeterministicEvictedMissingPersistedTranscript(t *tes
 		return
 	}
 
-	_, err = executeSendMessage(`{"recipient":"evicted-missing-transcript-worker","content":"resume missing transcript"}`)
+	_, err = executeSendMessageWithRuntime(
+		`{"recipient":"evicted-missing-transcript-worker","content":"resume missing transcript"}`,
+		runner,
+		NewTaskManager(),
+	)
 	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "missing persisted transcript") {
 		t.Fatalf("expected deterministic missing persisted transcript error, got %v", err)
 		return
@@ -2514,9 +2685,6 @@ func TestSendMessageReportsDeterministicEvictedMissingPersistedTranscript(t *tes
 }
 
 func TestSendMessageReportsDeterministicEvictedCorruptPersistedTranscript(t *testing.T) {
-	oldRunner := DefaultAgentRunner
-	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
-
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
 	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
@@ -2525,8 +2693,6 @@ func TestSendMessageReportsDeterministicEvictedCorruptPersistedTranscript(t *tes
 			{Role: schema.Assistant, Content: "done"},
 		}}, nil
 	}})
-	DefaultAgentRunner = runner
-
 	agent, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
 		Task:        "evict corrupt transcript",
 		Description: "Evicted corrupt transcript worker",
@@ -2544,7 +2710,11 @@ func TestSendMessageReportsDeterministicEvictedCorruptPersistedTranscript(t *tes
 		return
 	}
 
-	_, err = executeSendMessage(`{"recipient":"evicted-corrupt-transcript-worker","content":"resume corrupt transcript"}`)
+	_, err = executeSendMessageWithRuntime(
+		`{"recipient":"evicted-corrupt-transcript-worker","content":"resume corrupt transcript"}`,
+		runner,
+		NewTaskManager(),
+	)
 	if err == nil || !strings.Contains(err.Error(), "cannot resume evicted local agent") || !strings.Contains(err.Error(), "corrupt persisted transcript") && !strings.Contains(err.Error(), "missing persisted transcript") {
 		t.Fatalf("expected deterministic corrupt persisted transcript error, got %v", err)
 		return
@@ -2555,9 +2725,6 @@ func TestSendMessageReportsDeterministicEvictedCorruptPersistedTranscript(t *tes
 }
 
 func TestSendMessageRoutesDuplicateNamesToLatestBackgroundAgent(t *testing.T) {
-	oldRunner := DefaultAgentRunner
-	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
-
 	runner := NewAgentRunner(2)
 	runner.SetOutputDir(t.TempDir())
 	entered := make(chan struct{}, 2)
@@ -2567,8 +2734,6 @@ func TestSendMessageRoutesDuplicateNamesToLatestBackgroundAgent(t *testing.T) {
 		<-release
 		return &AgentExecResult{Result: "done"}, nil
 	}})
-	DefaultAgentRunner = runner
-
 	first, err := RunAgentBackground(context.Background(), runner, AgentExecOptions{
 		Task:        "first worker",
 		Description: "First worker",
@@ -2595,7 +2760,11 @@ func TestSendMessageRoutesDuplicateNamesToLatestBackgroundAgent(t *testing.T) {
 		}
 	}
 
-	resp, err := executeSendMessage(`{"recipient":"worker","content":"latest only"}`)
+	resp, err := executeSendMessageWithRuntime(
+		`{"recipient":"worker","content":"latest only"}`,
+		runner,
+		NewTaskManager(),
+	)
 	if err != nil {
 		t.Fatalf("executeSendMessage returned error: %v", err)
 		return
@@ -2625,9 +2794,6 @@ func TestSendMessageRoutesDuplicateNamesToLatestBackgroundAgent(t *testing.T) {
 }
 
 func TestAgentToolBackgroundResponseIncludesAgentIDAndOutputFile(t *testing.T) {
-	oldRunner := DefaultAgentRunner
-	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
-
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
 	entered := make(chan struct{})
@@ -2637,9 +2803,10 @@ func TestAgentToolBackgroundResponseIncludesAgentIDAndOutputFile(t *testing.T) {
 		<-release
 		return &AgentExecResult{Result: "tool background done"}, nil
 	}})
-	DefaultAgentRunner = runner
-
-	resp, err := AgentTool().Execute(`{"description":"Tool background","prompt":"run in background","run_in_background":true}`)
+	resp, err := AgentTool().ExecuteCtx(
+		WithAgentRunner(context.Background(), runner),
+		`{"description":"Tool background","prompt":"run in background","run_in_background":true}`,
+	)
 	if err != nil {
 		t.Fatalf("AgentTool background Execute returned error: %v", err)
 		return
@@ -2722,9 +2889,6 @@ func TestAgentToolBackgroundExecutionSurvivesParentTurnCancellation(t *testing.T
 }
 
 func TestAgentToolCarriesInheritedPermissionMode(t *testing.T) {
-	oldRunner := DefaultAgentRunner
-	t.Cleanup(func() { DefaultAgentRunner = oldRunner })
-
 	runner := NewAgentRunner(1)
 	runner.SetOutputDir(t.TempDir())
 	runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
@@ -2733,9 +2897,8 @@ func TestAgentToolCarriesInheritedPermissionMode(t *testing.T) {
 		}
 		return &AgentExecResult{Result: "done"}, nil
 	}})
-	DefaultAgentRunner = runner
-
 	ctx := WithInheritedPermissionMode(context.Background(), "bypassPermissions")
+	ctx = WithAgentRunner(ctx, runner)
 	if _, err := AgentTool().ExecuteCtx(ctx, `{"description":"inherit mode","prompt":"inspect"}`); err != nil {
 		t.Fatalf("AgentTool ExecuteCtx returned error: %v", err)
 		return

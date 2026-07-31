@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -395,15 +396,26 @@ func TestContractAgentTool(t *testing.T) {
 		assertValidationRejectsWrongType(t, info, "run_in_background", "true_string")
 	})
 
-	t.Run("execution_without_executor_returns_fallback", func(t *testing.T) {
-		// Without a registered executor, Agent returns a fallback message.
-		result, err := tool.Execute(`{"description": "test task", "prompt": "do something"}`)
+	t.Run("explicit_owner_without_executor_returns_fallback", func(t *testing.T) {
+		result, err := tool.ExecuteCtx(
+			WithAgentRunner(context.Background(), NewAgentRunner(1)),
+			`{"description": "test task", "prompt": "do something"}`,
+		)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 			return
 		}
 		if !strings.Contains(result, "not available") {
 			t.Errorf("expected fallback message about executor not available, got: %s", result)
+		}
+	})
+
+	t.Run("unbound_execution_fails_closed", func(t *testing.T) {
+		_, err := tool.Execute(
+			`{"description": "test task", "prompt": "do something"}`,
+		)
+		if err != ErrMissingToolOwner {
+			t.Fatalf("error = %v, want %v", err, ErrMissingToolOwner)
 		}
 	})
 }

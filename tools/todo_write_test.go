@@ -15,20 +15,7 @@ func TestTodoWriteUsesTrustedSessionAndAgentScope(t *testing.T) {
 	rootSession := "todo-root-session"
 	otherSession := "todo-other-session"
 	agentID := "todo-child-agent"
-	for _, scope := range []struct {
-		sessionID string
-		agentID   string
-	}{
-		{sessionID: rootSession},
-		{sessionID: rootSession, agentID: agentID},
-		{sessionID: otherSession, agentID: agentID},
-		{sessionID: "forged-session"},
-	} {
-		SetTodoListForAgent(scope.sessionID, scope.agentID, nil)
-		t.Cleanup(func() {
-			SetTodoListForAgent(scope.sessionID, scope.agentID, nil)
-		})
-	}
+	authority := NewEphemeralTodoAuthority()
 
 	rootItems := []TodoItem{{
 		Content:    "Verify root scope",
@@ -39,16 +26,25 @@ func TestTodoWriteUsesTrustedSessionAndAgentScope(t *testing.T) {
 		context.Background(),
 		rootSession,
 	)
+	rootCtx = WithLogicalWorkAuthority(rootCtx, authority)
 	if _, err := tool.ExecuteCtx(
 		rootCtx,
 		`{"session_id":"forged-session","todos":[{"content":"Verify root scope","status":"in_progress","activeForm":"Verifying root scope"}]}`,
 	); err != nil {
 		t.Fatal(err)
 	}
-	if got := GetTodoList(rootSession); !reflect.DeepEqual(got, rootItems) {
+	got, err := authority.Todos(TodoScope{SessionID: rootSession})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, rootItems) {
 		t.Fatalf("root todos = %#v, want %#v", got, rootItems)
 	}
-	if got := GetTodoList("forged-session"); got != nil {
+	got, err = authority.Todos(TodoScope{SessionID: "forged-session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != nil {
 		t.Fatalf("model-supplied session_id selected state: %#v", got)
 	}
 
@@ -58,7 +54,7 @@ func TestTodoWriteUsesTrustedSessionAndAgentScope(t *testing.T) {
 		ActiveForm: "Verifying child scope",
 	}}
 	childCtx := WithAgentID(
-		WithNonSessionLogicalWorkScope(context.Background(), rootSession),
+		rootCtx,
 		agentID,
 	)
 	if _, err := tool.ExecuteCtx(
@@ -67,13 +63,31 @@ func TestTodoWriteUsesTrustedSessionAndAgentScope(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if got := GetTodoListForAgent(rootSession, agentID); !reflect.DeepEqual(got, childItems) {
+	got, err = authority.Todos(TodoScope{
+		SessionID: rootSession,
+		AgentID:   agentID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, childItems) {
 		t.Fatalf("child todos = %#v, want %#v", got, childItems)
 	}
-	if got := GetTodoList(rootSession); !reflect.DeepEqual(got, rootItems) {
+	got, err = authority.Todos(TodoScope{SessionID: rootSession})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, rootItems) {
 		t.Fatalf("child write changed root todos: %#v", got)
 	}
-	if got := GetTodoListForAgent(otherSession, agentID); got != nil {
+	got, err = authority.Todos(TodoScope{
+		SessionID: otherSession,
+		AgentID:   agentID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != nil {
 		t.Fatalf("child todos crossed Session boundary: %#v", got)
 	}
 
@@ -83,7 +97,14 @@ func TestTodoWriteUsesTrustedSessionAndAgentScope(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if got := GetTodoListForAgent(rootSession, agentID); got != nil {
+	got, err = authority.Todos(TodoScope{
+		SessionID: rootSession,
+		AgentID:   agentID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != nil {
 		t.Fatalf("completed child list was not cleared: %#v", got)
 	}
 }

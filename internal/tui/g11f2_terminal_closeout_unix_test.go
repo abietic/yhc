@@ -346,15 +346,6 @@ func runG11F2PTYHelper(t *testing.T) {
 	}
 
 	query := responsiveTestEngine(t)
-	query.ObserveAppStateEvent(engine.QueryEvent{
-		Type: engine.EventTaskProgress,
-		TaskProgress: &engine.TaskProgressEvent{
-			TaskID:       "g11f2-agent",
-			Description:  "G11F2_AGENT",
-			LastToolName: "Read",
-			Usage:        engine.TaskProgressUsage{ToolUses: 1},
-		},
-	})
 	capabilities := terminalcap.Capabilities{
 		Platform:       "linux",
 		Terminal:       "xterm",

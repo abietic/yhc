@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -16,66 +15,6 @@ type TodoItem struct {
 	Content    string `json:"content"`
 	Status     string `json:"status"`     // "pending", "in_progress", "completed"
 	ActiveForm string `json:"activeForm"` // present continuous form for spinner display
-}
-
-var (
-	todoLists = make(map[todoListScope][]TodoItem)
-	todoMu    sync.RWMutex
-)
-
-type todoListScope struct {
-	SessionID string
-	AgentID   string
-}
-
-func newTodoListScope(sessionID, agentID string) todoListScope {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		sessionID = "default"
-	}
-	return todoListScope{
-		SessionID: sessionID,
-		AgentID:   strings.TrimSpace(agentID),
-	}
-}
-
-// GetTodoList returns the current todo list for a session.
-func GetTodoList(sessionID string) []TodoItem {
-	return GetTodoListForAgent(sessionID, "")
-}
-
-// GetTodoListForAgent returns the current todo list for one exact runtime
-// Session/Agent scope. An empty agent ID addresses the leader Session.
-func GetTodoListForAgent(sessionID, agentID string) []TodoItem {
-	todoMu.RLock()
-	defer todoMu.RUnlock()
-	items := todoLists[newTodoListScope(sessionID, agentID)]
-	if items == nil {
-		return nil
-	}
-	result := make([]TodoItem, len(items))
-	copy(result, items)
-	return result
-}
-
-// SetTodoList replaces the todo list for a session.
-func SetTodoList(sessionID string, items []TodoItem) {
-	SetTodoListForAgent(sessionID, "", items)
-}
-
-// SetTodoListForAgent replaces the todo list for one exact runtime
-// Session/Agent scope. An empty list removes the process-local entry.
-func SetTodoListForAgent(sessionID, agentID string, items []TodoItem) {
-	todoMu.Lock()
-	defer todoMu.Unlock()
-	scope := newTodoListScope(sessionID, agentID)
-	if len(items) == 0 {
-		delete(todoLists, scope)
-		return
-	}
-	stored := make([]TodoItem, len(items))
-	copy(stored, items)
-	todoLists[scope] = stored
 }
 
 // FormatTodoList renders the todo list as readable text.
@@ -268,31 +207,7 @@ func executeTodoWrite(ctx context.Context, input string) (string, error) {
 		if err := durableLogicalWorkScopeError(ctx); err != nil {
 			return "", err
 		}
-		// If all tasks completed, clear the process-local compatibility list
-		// while an authoritative adapter retains completed evidence.
-		allDone := true
-		for _, item := range params.Todos {
-			if item.Status != "completed" {
-				allDone = false
-				break
-			}
-		}
-		stored := params.Todos
-		if allDone {
-			stored = nil
-		}
-		processScope := nonSessionLogicalWorkScopeFromCtx(ctx)
-		if processScope == "" {
-			processScope = "direct"
-		}
-		agentID := AgentIDFromCtx(ctx)
-		SetTodoListForAgent(processScope, agentID, stored)
-		observeWorkBoardTodos(
-			ctx,
-			processScope,
-			agentID,
-			GetTodoListForAgent(processScope, agentID),
-		)
+		return "", ErrMissingToolOwner
 	}
 
 	return "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable", nil

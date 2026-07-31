@@ -73,12 +73,6 @@ func RuntimeTaskSnapshotFrom(runner *AgentRunner, manager *TaskManager) RuntimeT
 	}
 }
 
-// RuntimeTaskSnapshot returns the package default snapshot used by /tasks when
-// no engine-specific snapshot provider is available.
-func RuntimeTaskSnapshotCurrent() RuntimeTaskSnapshot {
-	return RuntimeTaskSnapshotFrom(DefaultAgentRunner, DefaultTaskManager())
-}
-
 func runtimeAgentSnapshots(runner *AgentRunner) []RuntimeAgentSnapshot {
 	if runner == nil {
 		return nil

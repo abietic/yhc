@@ -199,6 +199,99 @@ func TestP314ExplorerDispatcherFencesExactGenerationAndSettlement(
 	}
 }
 
+func TestP315ExplorerMessageIdentityRetryAndCancellation(t *testing.T) {
+	release := make(chan struct{})
+	eng, runner, _, item := p314EngineFixture(t)
+	defer eng.Close()
+	executor := &p314RelationExecutor{
+		sub: &SubAgentExecutor{
+			RuntimeState:       eng.runtimeState,
+			logicalWorkAdapter: eng.logicalWorkAdapter,
+		},
+		executed: make(chan int64, 1),
+		release:  release,
+	}
+	runner.SetExecutor(executor)
+	if _, err := tools.RunAgentBackground(
+		context.Background(),
+		runner,
+		p314LinkedOptions(eng, item, "p315-message"),
+	); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-executor.executed:
+	case <-time.After(time.Second):
+		t.Fatal("linked execution did not dispatch")
+	}
+	snapshot := eng.TaskExplorerSnapshot()
+	row := p314ExecutionRow(t, snapshot, "p315-message", 1)
+	request := TaskExplorerActionRequest{
+		RequestID:       "message-command-1",
+		BoardID:         snapshot.BoardID,
+		BoardRevision:   snapshot.Revision.Board,
+		RuntimeRevision: snapshot.Revision.Runtime,
+		AgentID:         row.Key.AgentID,
+		Generation:      row.Key.Generation,
+		Action:          TaskExplorerActionSend,
+		Payload:         "retry-safe input",
+	}
+	for range 2 {
+		result := eng.ApplyTaskExplorerAction(request)
+		if result.Outcome != "sent" ||
+			result.RequestID != request.RequestID ||
+			result.MessageID != request.RequestID ||
+			result.BoardID != request.BoardID ||
+			result.BoardRevision != request.BoardRevision ||
+			result.AgentID != request.AgentID ||
+			result.Generation != request.Generation {
+			t.Fatalf("exact send result = %+v", result)
+		}
+	}
+	running, ok := runner.GetAgentSnapshot(row.Key.AgentID)
+	if !ok || running.PendingMessageCount != 1 {
+		t.Fatalf("idempotent pending input = %#v", running)
+	}
+	current := eng.TaskExplorerSnapshot()
+	currentRow := p314ExecutionRow(t, current, row.Key.AgentID, row.Key.Generation)
+	if !taskExplorerActionAllowed(
+		currentRow.AllowedActions,
+		TaskExplorerActionCancelInput,
+	) {
+		t.Fatalf("pending input actions = %v", currentRow.AllowedActions)
+	}
+	cancel := TaskExplorerActionRequest{
+		RequestID:       "cancel-command-1",
+		BoardID:         current.BoardID,
+		BoardRevision:   current.Revision.Board,
+		RuntimeRevision: current.Revision.Runtime,
+		AgentID:         row.Key.AgentID,
+		Generation:      row.Key.Generation,
+		MessageID:       request.RequestID,
+		Action:          TaskExplorerActionCancelInput,
+	}
+	result := eng.ApplyTaskExplorerAction(cancel)
+	if result.Outcome != "input_cancelled" ||
+		result.RequestID != cancel.RequestID ||
+		result.MessageID != cancel.MessageID ||
+		result.AgentID != cancel.AgentID ||
+		result.Generation != cancel.Generation {
+		t.Fatalf("exact cancel result = %+v", result)
+	}
+	if retry := eng.ApplyTaskExplorerAction(cancel); retry.Outcome !=
+		"input_not_pending" {
+		t.Fatalf("cancel retry = %+v", retry)
+	}
+	cancel.RequestID = "cancel-stale"
+	cancel.Generation++
+	if stale := eng.ApplyTaskExplorerAction(cancel); stale.Outcome !=
+		"stale_generation" {
+		t.Fatalf("stale cancel = %+v", stale)
+	}
+	close(release)
+	p314WaitSettlement(t, runner, row.Key)
+}
+
 func TestP314LinkedContinuationAppendsGenerationWithoutRewriting(t *testing.T) {
 	eng, runner, _, item := p314EngineFixture(t)
 	defer eng.Close()

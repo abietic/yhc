@@ -256,13 +256,8 @@ func TestP271AgentLinkSelectionSuppressesActionAndClickStillOpens(t *testing.T) 
 		Status: "running", Summary: "Inspecting runtime state",
 		StartedAt: time.Now().Add(-time.Second), UpdatedAt: time.Now(),
 	})
-	app.backgroundTasks.SetSnapshotProvider(func() engine.AppStateSnapshot {
-		return engine.AppStateSnapshot{Revision: 1, Tasks: map[string]engine.AppStateTask{
-			"agent:agent-1": {
-				ID: "agent:agent-1", Kind: engine.AppStateTaskLocalAgent, SourceID: "agent-1",
-				Generation: 1, Description: "inspect runtime", Status: "running",
-			},
-		}}
+	app.backgroundTasks.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		return engine.TaskExplorerSnapshot{Available: true, BoardID: "p27", Revision: engine.TaskExplorerRevision{Board: 1, Runtime: 1}, Executions: []engine.TaskExplorerExecution{{Key: engine.RuntimeExecutionKey{AgentID: "agent-1", Generation: 1}, Description: "inspect runtime", Status: "running", Phase: engine.TaskExplorerExecutionRunning, AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect}}}}
 	})
 	app.backgroundTasks.SetDetailProvider(func(agentID string) (engine.AgentDetailSnapshot, bool) {
 		return engine.AgentDetailSnapshot{

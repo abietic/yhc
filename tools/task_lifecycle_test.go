@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -11,9 +12,10 @@ import (
 // =============================================================================
 
 func TestTaskCreate_HappyPath(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	result, err := TaskCreateTool().Execute(`{
+	result, err := TaskCreateTool().ExecuteCtx(ctx, `{
 		"subject": "Implement feature X",
 		"description": "Port the authentication module from reference"
 	}`)
@@ -26,7 +28,7 @@ func TestTaskCreate_HappyPath(t *testing.T) {
 	}
 
 	// Verify the task was actually stored.
-	task, ok := defaultTaskManager.Get("1")
+	task, ok := manager.Get("1")
 	if !ok {
 		t.Fatal("task was not stored in manager")
 	}
@@ -42,9 +44,10 @@ func TestTaskCreate_HappyPath(t *testing.T) {
 }
 
 func TestTaskCreate_WithActiveFormAndMetadata(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	result, err := TaskCreateTool().Execute(`{
+	result, err := TaskCreateTool().ExecuteCtx(ctx, `{
 		"subject": "Run tests",
 		"description": "Execute full test suite",
 		"activeForm": "Running tests",
@@ -58,7 +61,7 @@ func TestTaskCreate_WithActiveFormAndMetadata(t *testing.T) {
 		t.Fatalf("unexpected output: %q", result)
 	}
 
-	task, ok := defaultTaskManager.Get("1")
+	task, ok := manager.Get("1")
 	if !ok {
 		t.Fatal("task not found")
 	}
@@ -71,9 +74,10 @@ func TestTaskCreate_WithActiveFormAndMetadata(t *testing.T) {
 }
 
 func TestTaskCreate_MissingSubject(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	_, err := TaskCreateTool().Execute(`{"description": "some description"}`)
+	_, err := TaskCreateTool().ExecuteCtx(ctx, `{"description": "some description"}`)
 	if err == nil {
 		t.Fatal("expected error for missing subject")
 		return
@@ -84,9 +88,10 @@ func TestTaskCreate_MissingSubject(t *testing.T) {
 }
 
 func TestTaskCreate_EmptySubject(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	_, err := TaskCreateTool().Execute(`{"subject": "   ", "description": "desc"}`)
+	_, err := TaskCreateTool().ExecuteCtx(ctx, `{"subject": "   ", "description": "desc"}`)
 	if err == nil {
 		t.Fatal("expected error for whitespace-only subject")
 		return
@@ -97,9 +102,10 @@ func TestTaskCreate_EmptySubject(t *testing.T) {
 }
 
 func TestTaskCreate_MissingDescription(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	_, err := TaskCreateTool().Execute(`{"subject": "Fix bug"}`)
+	_, err := TaskCreateTool().ExecuteCtx(ctx, `{"subject": "Fix bug"}`)
 	if err == nil {
 		t.Fatal("expected error for missing description")
 		return
@@ -110,9 +116,10 @@ func TestTaskCreate_MissingDescription(t *testing.T) {
 }
 
 func TestTaskCreate_InvalidJSON(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	_, err := TaskCreateTool().Execute(`not valid json`)
+	_, err := TaskCreateTool().ExecuteCtx(ctx, `not valid json`)
 	if err == nil {
 		t.Fatal("expected error for invalid JSON")
 		return
@@ -123,11 +130,12 @@ func TestTaskCreate_InvalidJSON(t *testing.T) {
 }
 
 func TestTaskCreate_IncrementalIDs(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
 	for i := 1; i <= 3; i++ {
-		result, err := TaskCreateTool().Execute(`{
-			"subject": "Task ` + string(rune('A'+i-1)) + `",
+		result, err := TaskCreateTool().ExecuteCtx(ctx, `{
+			"subject": "Task `+string(rune('A'+i-1))+`",
 			"description": "desc"
 		}`)
 		if err != nil {
@@ -146,14 +154,15 @@ func TestTaskCreate_IncrementalIDs(t *testing.T) {
 // =============================================================================
 
 func TestTaskStop_HappyPath(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
 	// Create a task and set it to in_progress.
-	task := defaultTaskManager.Create("Running task", "A task that is running", "", nil)
+	task := manager.Create("Running task", "A task that is running", "", nil)
 	status := TaskStatusInProgress
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Status: &status})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Status: &status})
 
-	result, err := TaskStopTool().Execute(`{"task_id": "` + task.ID + `"}`)
+	result, err := TaskStopTool().ExecuteCtx(ctx, `{"task_id": "`+task.ID+`"}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -166,20 +175,21 @@ func TestTaskStop_HappyPath(t *testing.T) {
 	}
 
 	// Verify the task was actually killed.
-	stopped, _ := defaultTaskManager.Get(task.ID)
+	stopped, _ := manager.Get(task.ID)
 	if stopped.Status != TaskStatusKilled {
 		t.Fatalf("expected killed status, got: %s", stopped.Status)
 	}
 }
 
 func TestTaskStop_DeprecatedShellID(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	task := defaultTaskManager.Create("Shell task", "desc", "", nil)
+	task := manager.Create("Shell task", "desc", "", nil)
 	status := TaskStatusInProgress
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Status: &status})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Status: &status})
 
-	result, err := TaskStopTool().Execute(`{"shell_id": "` + task.ID + `"}`)
+	result, err := TaskStopTool().ExecuteCtx(ctx, `{"shell_id": "`+task.ID+`"}`)
 	if err != nil {
 		t.Fatalf("expected no error with shell_id, got: %v", err)
 		return
@@ -190,9 +200,10 @@ func TestTaskStop_DeprecatedShellID(t *testing.T) {
 }
 
 func TestTaskStop_MissingTaskID(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	_, err := TaskStopTool().Execute(`{}`)
+	_, err := TaskStopTool().ExecuteCtx(ctx, `{}`)
 	if err == nil {
 		t.Fatal("expected error for missing task_id")
 		return
@@ -203,9 +214,10 @@ func TestTaskStop_MissingTaskID(t *testing.T) {
 }
 
 func TestTaskStop_TaskNotFound(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	_, err := TaskStopTool().Execute(`{"task_id": "nonexistent"}`)
+	_, err := TaskStopTool().ExecuteCtx(ctx, `{"task_id": "nonexistent"}`)
 	if err == nil {
 		t.Fatal("expected error for nonexistent task")
 		return
@@ -216,14 +228,15 @@ func TestTaskStop_TaskNotFound(t *testing.T) {
 }
 
 func TestTaskStop_AlreadyCompleted(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	task := defaultTaskManager.Create("Done task", "desc", "", nil)
+	task := manager.Create("Done task", "desc", "", nil)
 	status := TaskStatusCompleted
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Status: &status})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Status: &status})
 
 	// Should handle gracefully — not error, just acknowledge.
-	result, err := TaskStopTool().Execute(`{"task_id": "` + task.ID + `"}`)
+	result, err := TaskStopTool().ExecuteCtx(ctx, `{"task_id": "`+task.ID+`"}`)
 	if err != nil {
 		t.Fatalf("expected graceful handling of already-completed task, got error: %v", err)
 		return
@@ -234,12 +247,13 @@ func TestTaskStop_AlreadyCompleted(t *testing.T) {
 }
 
 func TestTaskStop_PendingTask(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	task := defaultTaskManager.Create("Pending task", "desc", "", nil)
+	task := manager.Create("Pending task", "desc", "", nil)
 
 	// Pending tasks should also be stoppable.
-	result, err := TaskStopTool().Execute(`{"task_id": "` + task.ID + `"}`)
+	result, err := TaskStopTool().ExecuteCtx(ctx, `{"task_id": "`+task.ID+`"}`)
 	if err != nil {
 		t.Fatalf("expected no error stopping pending task, got: %v", err)
 		return
@@ -250,9 +264,10 @@ func TestTaskStop_PendingTask(t *testing.T) {
 }
 
 func TestTaskStop_InvalidJSON(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	_, err := TaskStopTool().Execute(`invalid`)
+	_, err := TaskStopTool().ExecuteCtx(ctx, `invalid`)
 	if err == nil {
 		t.Fatal("expected error for invalid JSON")
 		return
@@ -267,13 +282,14 @@ func TestTaskStop_InvalidJSON(t *testing.T) {
 // =============================================================================
 
 func TestTaskOutput_HappyPath(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	task := defaultTaskManager.Create("Test task", "desc", "", nil)
+	task := manager.Create("Test task", "desc", "", nil)
 	output := "build succeeded\nall 42 tests passed"
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Output: &output})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Output: &output})
 
-	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": false}`)
+	result, err := TaskOutputTool().ExecuteCtx(ctx, `{"task_id": "`+task.ID+`", "block": false}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -290,14 +306,15 @@ func TestTaskOutput_HappyPath(t *testing.T) {
 }
 
 func TestTaskOutput_CompletedTask(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	task := defaultTaskManager.Create("Completed task", "desc", "", nil)
+	task := manager.Create("Completed task", "desc", "", nil)
 	output := "final result"
 	status := TaskStatusCompleted
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Output: &output, Status: &status})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Output: &output, Status: &status})
 
-	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": true}`)
+	result, err := TaskOutputTool().ExecuteCtx(ctx, `{"task_id": "`+task.ID+`", "block": true}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -314,11 +331,12 @@ func TestTaskOutput_CompletedTask(t *testing.T) {
 }
 
 func TestTaskOutput_NoOutputYet(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	task := defaultTaskManager.Create("Empty task", "desc", "", nil)
+	task := manager.Create("Empty task", "desc", "", nil)
 
-	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": false}`)
+	result, err := TaskOutputTool().ExecuteCtx(ctx, `{"task_id": "`+task.ID+`", "block": false}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -333,9 +351,10 @@ func TestTaskOutput_NoOutputYet(t *testing.T) {
 }
 
 func TestTaskOutput_MissingTaskID(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	_, err := TaskOutputTool().Execute(`{}`)
+	_, err := TaskOutputTool().ExecuteCtx(ctx, `{}`)
 	if err == nil {
 		t.Fatal("expected error for missing task_id")
 		return
@@ -346,9 +365,10 @@ func TestTaskOutput_MissingTaskID(t *testing.T) {
 }
 
 func TestTaskOutput_TaskNotFound(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	_, err := TaskOutputTool().Execute(`{"task_id": "nonexistent"}`)
+	_, err := TaskOutputTool().ExecuteCtx(ctx, `{"task_id": "nonexistent"}`)
 	if err == nil {
 		t.Fatal("expected error for nonexistent task")
 		return
@@ -359,14 +379,15 @@ func TestTaskOutput_TaskNotFound(t *testing.T) {
 }
 
 func TestTaskOutput_NonBlockingRunningTask(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	task := defaultTaskManager.Create("Running task", "desc", "", nil)
+	task := manager.Create("Running task", "desc", "", nil)
 	status := TaskStatusInProgress
 	output := "partial output..."
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Status: &status, Output: &output})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Status: &status, Output: &output})
 
-	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": false}`)
+	result, err := TaskOutputTool().ExecuteCtx(ctx, `{"task_id": "`+task.ID+`", "block": false}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -380,21 +401,22 @@ func TestTaskOutput_NonBlockingRunningTask(t *testing.T) {
 }
 
 func TestTaskOutput_BlockingWithQuickCompletion(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	task := defaultTaskManager.Create("Quick task", "desc", "", nil)
+	task := manager.Create("Quick task", "desc", "", nil)
 	status := TaskStatusInProgress
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Status: &status})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Status: &status})
 
 	// Complete the task asynchronously after a short delay.
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		completedStatus := TaskStatusCompleted
 		finalOutput := "done!"
-		_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Status: &completedStatus, Output: &finalOutput})
+		_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Status: &completedStatus, Output: &finalOutput})
 	}()
 
-	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": true, "timeout": 5000}`)
+	result, err := TaskOutputTool().ExecuteCtx(ctx, `{"task_id": "`+task.ID+`", "block": true, "timeout": 5000}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -408,14 +430,15 @@ func TestTaskOutput_BlockingWithQuickCompletion(t *testing.T) {
 }
 
 func TestTaskOutput_BlockingTimeout(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	task := defaultTaskManager.Create("Slow task", "desc", "", nil)
+	task := manager.Create("Slow task", "desc", "", nil)
 	status := TaskStatusInProgress
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Status: &status})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Status: &status})
 
 	// Use a very short timeout to force timeout behavior.
-	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": true, "timeout": 200}`)
+	result, err := TaskOutputTool().ExecuteCtx(ctx, `{"task_id": "`+task.ID+`", "block": true, "timeout": 200}`)
 	if err != nil {
 		t.Fatalf("expected no error on timeout, got: %v", err)
 		return
@@ -426,16 +449,17 @@ func TestTaskOutput_BlockingTimeout(t *testing.T) {
 }
 
 func TestTaskOutput_DefaultBlockIsTrue(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	task := defaultTaskManager.Create("Default block task", "desc", "", nil)
+	task := manager.Create("Default block task", "desc", "", nil)
 	status := TaskStatusCompleted
 	output := "complete"
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Status: &status, Output: &output})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Status: &status, Output: &output})
 
 	// No block parameter — should default to true and return immediately
 	// because task is already completed.
-	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `"}`)
+	result, err := TaskOutputTool().ExecuteCtx(ctx, `{"task_id": "`+task.ID+`"}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -446,9 +470,10 @@ func TestTaskOutput_DefaultBlockIsTrue(t *testing.T) {
 }
 
 func TestTaskOutput_InvalidJSON(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	_, err := TaskOutputTool().Execute(`not json`)
+	_, err := TaskOutputTool().ExecuteCtx(ctx, `not json`)
 	if err == nil {
 		t.Fatal("expected error for invalid JSON")
 		return
@@ -459,14 +484,15 @@ func TestTaskOutput_InvalidJSON(t *testing.T) {
 }
 
 func TestTaskOutput_OutputTruncation(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	task := defaultTaskManager.Create("Big output task", "desc", "", nil)
+	task := manager.Create("Big output task", "desc", "", nil)
 	// Generate output larger than TaskOutputMaxLength.
 	bigOutput := strings.Repeat("x", TaskOutputMaxLength+1000)
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Output: &bigOutput})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Output: &bigOutput})
 
-	result, err := TaskOutputTool().Execute(`{"task_id": "` + task.ID + `", "block": false}`)
+	result, err := TaskOutputTool().ExecuteCtx(ctx, `{"task_id": "`+task.ID+`", "block": false}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -481,9 +507,10 @@ func TestTaskOutput_OutputTruncation(t *testing.T) {
 // =============================================================================
 
 func TestTaskList_EmptyList(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
-	result, err := TaskListTool().Execute(`{}`)
+	result, err := TaskListTool().ExecuteCtx(ctx, `{}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -494,11 +521,12 @@ func TestTaskList_EmptyList(t *testing.T) {
 }
 
 func TestTaskList_MultipleTasks(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
-	defaultTaskManager.Create("First task", "desc1", "", nil)
-	defaultTaskManager.Create("Second task", "desc2", "Working on it", nil)
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
+	manager.Create("First task", "desc1", "", nil)
+	manager.Create("Second task", "desc2", "Working on it", nil)
 
-	result, err := TaskListTool().Execute(`{}`)
+	result, err := TaskListTool().ExecuteCtx(ctx, `{}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -512,13 +540,14 @@ func TestTaskList_MultipleTasks(t *testing.T) {
 }
 
 func TestTaskList_FilterByStatus(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
-	defaultTaskManager.Create("Pending task", "desc", "", nil)
-	task2 := defaultTaskManager.Create("Running task", "desc", "Running", nil)
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
+	manager.Create("Pending task", "desc", "", nil)
+	task2 := manager.Create("Running task", "desc", "Running", nil)
 	status := TaskStatusInProgress
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task2.ID, Status: &status})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task2.ID, Status: &status})
 
-	result, err := TaskListTool().Execute(`{"status": "in_progress"}`)
+	result, err := TaskListTool().ExecuteCtx(ctx, `{"status": "in_progress"}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -532,10 +561,11 @@ func TestTaskList_FilterByStatus(t *testing.T) {
 }
 
 func TestTaskList_FilterNoMatch(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
-	defaultTaskManager.Create("Pending task", "desc", "", nil)
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
+	manager.Create("Pending task", "desc", "", nil)
 
-	result, err := TaskListTool().Execute(`{"status": "completed"}`)
+	result, err := TaskListTool().ExecuteCtx(ctx, `{"status": "completed"}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -546,12 +576,13 @@ func TestTaskList_FilterNoMatch(t *testing.T) {
 }
 
 func TestTaskList_ShowsOwner(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
-	task := defaultTaskManager.Create("Owned task", "desc", "", nil)
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
+	task := manager.Create("Owned task", "desc", "", nil)
 	owner := "agent-1"
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Owner: &owner})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Owner: &owner})
 
-	result, err := TaskListTool().Execute(`{}`)
+	result, err := TaskListTool().ExecuteCtx(ctx, `{}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -562,12 +593,13 @@ func TestTaskList_ShowsOwner(t *testing.T) {
 }
 
 func TestTaskList_ShowsBlockedBy(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
-	defaultTaskManager.Create("Blocker", "desc", "", nil)
-	task2 := defaultTaskManager.Create("Blocked task", "desc", "", nil)
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task2.ID, AddBlockedBy: []string{"1"}})
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
+	manager.Create("Blocker", "desc", "", nil)
+	task2 := manager.Create("Blocked task", "desc", "", nil)
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task2.ID, AddBlockedBy: []string{"1"}})
 
-	result, err := TaskListTool().Execute(`{}`)
+	result, err := TaskListTool().ExecuteCtx(ctx, `{}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -578,12 +610,13 @@ func TestTaskList_ShowsBlockedBy(t *testing.T) {
 }
 
 func TestTaskList_ShowsActiveFormForInProgress(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
-	task := defaultTaskManager.Create("Running task", "desc", "Executing tests", nil)
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
+	task := manager.Create("Running task", "desc", "Executing tests", nil)
 	status := TaskStatusInProgress
-	_, _, _ = defaultTaskManager.Update(TaskUpdate{TaskID: task.ID, Status: &status})
+	_, _, _ = manager.Update(TaskUpdate{TaskID: task.ID, Status: &status})
 
-	result, err := TaskListTool().Execute(`{}`)
+	result, err := TaskListTool().ExecuteCtx(ctx, `{}`)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -594,11 +627,12 @@ func TestTaskList_ShowsActiveFormForInProgress(t *testing.T) {
 }
 
 func TestTaskList_EmptyInput(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
-	defaultTaskManager.Create("A task", "desc", "", nil)
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
+	manager.Create("A task", "desc", "", nil)
 
 	// Even with empty string input, should work.
-	result, err := TaskListTool().Execute(``)
+	result, err := TaskListTool().ExecuteCtx(ctx, ``)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 		return
@@ -613,10 +647,11 @@ func TestTaskList_EmptyInput(t *testing.T) {
 // =============================================================================
 
 func TestFullTaskLifecycle_CreateUpdateOutputStop(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
 	// 1. Create
-	createResult, err := TaskCreateTool().Execute(`{
+	createResult, err := TaskCreateTool().ExecuteCtx(ctx, `{
 		"subject": "Build project",
 		"description": "Run go build ./...",
 		"activeForm": "Building project"
@@ -630,21 +665,21 @@ func TestFullTaskLifecycle_CreateUpdateOutputStop(t *testing.T) {
 	}
 
 	// 2. Update to in_progress
-	_, err = TaskUpdateTool().Execute(`{"task_id": "1", "status": "in_progress"}`)
+	_, err = TaskUpdateTool().ExecuteCtx(ctx, `{"task_id": "1", "status": "in_progress"}`)
 	if err != nil {
 		t.Fatalf("update to in_progress: %v", err)
 		return
 	}
 
 	// 3. Add output
-	_, err = TaskUpdateTool().Execute(`{"task_id": "1", "output": "compiling main.go...\ncompiling utils.go..."}`)
+	_, err = TaskUpdateTool().ExecuteCtx(ctx, `{"task_id": "1", "output": "compiling main.go...\ncompiling utils.go..."}`)
 	if err != nil {
 		t.Fatalf("add output: %v", err)
 		return
 	}
 
 	// 4. Get output
-	outputResult, err := TaskOutputTool().Execute(`{"task_id": "1", "block": false}`)
+	outputResult, err := TaskOutputTool().ExecuteCtx(ctx, `{"task_id": "1", "block": false}`)
 	if err != nil {
 		t.Fatalf("output: %v", err)
 		return
@@ -654,7 +689,7 @@ func TestFullTaskLifecycle_CreateUpdateOutputStop(t *testing.T) {
 	}
 
 	// 5. List shows in_progress
-	listResult, err := TaskListTool().Execute(`{}`)
+	listResult, err := TaskListTool().ExecuteCtx(ctx, `{}`)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 		return
@@ -667,7 +702,7 @@ func TestFullTaskLifecycle_CreateUpdateOutputStop(t *testing.T) {
 	}
 
 	// 6. Stop
-	stopResult, err := TaskStopTool().Execute(`{"task_id": "1"}`)
+	stopResult, err := TaskStopTool().ExecuteCtx(ctx, `{"task_id": "1"}`)
 	if err != nil {
 		t.Fatalf("stop: %v", err)
 		return
@@ -677,17 +712,18 @@ func TestFullTaskLifecycle_CreateUpdateOutputStop(t *testing.T) {
 	}
 
 	// 7. Verify final state
-	task, _ := defaultTaskManager.Get("1")
+	task, _ := manager.Get("1")
 	if task.Status != TaskStatusKilled {
 		t.Fatalf("expected killed status, got: %s", task.Status)
 	}
 }
 
 func TestCombinedTaskTool_AllActions(t *testing.T) {
-	defaultTaskManager = NewTaskManager()
+	manager := NewTaskManager()
+	ctx := WithTaskManager(context.Background(), manager)
 
 	// Create via combined tool.
-	result, err := TaskTool().Execute(`{"action":"create","subject":"Test","description":"A test task"}`)
+	result, err := TaskTool().ExecuteCtx(ctx, `{"action":"create","subject":"Test","description":"A test task"}`)
 	if err != nil {
 		t.Fatalf("combined create: %v", err)
 		return
@@ -697,7 +733,7 @@ func TestCombinedTaskTool_AllActions(t *testing.T) {
 	}
 
 	// List via combined tool.
-	result, err = TaskTool().Execute(`{"action":"list"}`)
+	result, err = TaskTool().ExecuteCtx(ctx, `{"action":"list"}`)
 	if err != nil {
 		t.Fatalf("combined list: %v", err)
 		return
@@ -707,7 +743,7 @@ func TestCombinedTaskTool_AllActions(t *testing.T) {
 	}
 
 	// Output via combined tool.
-	result, err = TaskTool().Execute(`{"action":"output","task_id":"1","block":false}`)
+	result, err = TaskTool().ExecuteCtx(ctx, `{"action":"output","task_id":"1","block":false}`)
 	if err != nil {
 		t.Fatalf("combined output: %v", err)
 		return
@@ -717,7 +753,7 @@ func TestCombinedTaskTool_AllActions(t *testing.T) {
 	}
 
 	// Stop via combined tool.
-	result, err = TaskTool().Execute(`{"action":"stop","task_id":"1"}`)
+	result, err = TaskTool().ExecuteCtx(ctx, `{"action":"stop","task_id":"1"}`)
 	if err != nil {
 		t.Fatalf("combined stop: %v", err)
 		return

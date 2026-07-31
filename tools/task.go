@@ -9,10 +9,6 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-var defaultTaskManager = NewTaskManager()
-
-func DefaultTaskManager() *TaskManager { return defaultTaskManager }
-
 type taskManagerCtxKey struct{}
 
 // WithTaskManager returns a context carrying the task store owned by the
@@ -21,8 +17,7 @@ func WithTaskManager(ctx context.Context, manager *TaskManager) context.Context 
 	return context.WithValue(ctx, taskManagerCtxKey{}, manager)
 }
 
-// TaskManagerFromCtx returns the engine-scoped task store, falling back to the
-// package singleton only for compatibility callers outside QueryEngine.
+// TaskManagerFromCtx returns only the explicitly bound compatibility facade.
 func TaskManagerFromCtx(ctx context.Context) *TaskManager {
 	if ctx != nil {
 		if manager, ok := ctx.Value(taskManagerCtxKey{}).(*TaskManager); ok &&
@@ -30,11 +25,17 @@ func TaskManagerFromCtx(ctx context.Context) *TaskManager {
 			return manager
 		}
 	}
-	return DefaultTaskManager()
+	return nil
 }
 
 func taskManagerForToolContext(ctx context.Context) (*TaskManager, error) {
 	manager := TaskManagerFromCtx(ctx)
+	if manager == nil {
+		if err := durableLogicalWorkScopeError(ctx); err != nil {
+			return nil, err
+		}
+		return nil, ErrMissingToolOwner
+	}
 	if strings.TrimSpace(SessionIDFromCtx(ctx)) == "" {
 		return manager, nil
 	}

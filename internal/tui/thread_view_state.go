@@ -34,12 +34,17 @@ type threadComposerElement struct {
 // threadQueuedInput is a non-dispatchable projection of an engine-owned
 // pending input. It never carries prompt media bytes, paths, refs, or IDs.
 type threadQueuedInput struct {
-	ID          string
-	Content     string
-	Parts       []engine.QueuedPromptPart
-	EnqueuedAt  time.Time
-	State       engine.RuntimeItemState
-	Unavailable bool
+	ID            string
+	Content       string
+	Parts         []engine.QueuedPromptPart
+	EnqueuedAt    time.Time
+	State         engine.RuntimeItemState
+	Unavailable   bool
+	BoardID       string
+	BoardRevision uint64
+	AgentID       string
+	Generation    int64
+	RequestID     string
 }
 
 type threadEditorState struct {

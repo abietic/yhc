@@ -8,7 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
-	"github.com/abietic/yhc/tools"
 )
 
 // bgTaskSubView tracks whether the user is on the list or viewing expanded output.
@@ -21,7 +20,8 @@ const (
 
 // BackgroundTasksPanel is a modal overlay that shows all background tasks
 // (running, completed, failed, stopped) with management controls.
-// Triggered by Ctrl+B. Distinct from the Ctrl+T inline AppState task panel.
+// Triggered by Ctrl+B. It uses the same canonical Task Explorer snapshot as
+// the Ctrl+T surface.
 type BackgroundTasksPanel struct {
 	visible     bool
 	styles      Styles
@@ -47,13 +47,11 @@ type BackgroundTasksPanel struct {
 	control      agentDetailControl
 	transcript   agentTranscriptPager
 
-	snapshotProvider            func() engine.AppStateSnapshot
 	explorerProvider            func() engine.TaskExplorerSnapshot
 	detailProvider              func(string) (engine.AgentDetailSnapshot, bool)
 	transcriptProvider          agentTranscriptPageProvider
 	transcriptSelectionProvider func(string) (agentTranscriptSelection, bool)
 	snapshotRevision            uint64
-	taskManager                 *tools.TaskManager
 }
 
 // bgTaskItem represents a single task entry in the panel list.
@@ -76,7 +74,6 @@ type bgTaskItem struct {
 	activeForm string
 	output     string
 	owner      string
-	agentTask  engine.AppStateTask
 	execution  engine.TaskExplorerExecution
 	compatible bool
 }
@@ -97,25 +94,11 @@ func (p *BackgroundTasksPanel) SetRenderEnvironment(env RenderEnvironment) {
 	p.styles = p.environment.styles
 }
 
-// SetSnapshotProvider installs the canonical engine task/Agent selector.
-// A nil provider retains the bounded legacy fallback for standalone use.
-func (p *BackgroundTasksPanel) SetSnapshotProvider(provider func() engine.AppStateSnapshot) {
-	p.snapshotProvider = provider
-}
-
 // SetExplorerSnapshotProvider installs the only production list selector.
-// AppState remains a compatibility-only source for exact-generation controls
-// and separately labelled local background tasks.
 func (p *BackgroundTasksPanel) SetExplorerSnapshotProvider(
 	provider func() engine.TaskExplorerSnapshot,
 ) {
 	p.explorerProvider = provider
-}
-
-// SetTaskManager installs the root QueryEngine task store for compatibility
-// output reads. Local Task mutation is intentionally unavailable from the TUI.
-func (p *BackgroundTasksPanel) SetTaskManager(manager *tools.TaskManager) {
-	p.taskManager = manager
 }
 
 // SetDetailProvider installs the engine-owned Agent detail reader.
@@ -131,20 +114,13 @@ func (p *BackgroundTasksPanel) SetTranscriptSelectionProvider(provider func(stri
 	p.transcriptSelectionProvider = provider
 }
 
-// SetControlProviders installs engine-scoped send/resume and abort actions.
-func (p *BackgroundTasksPanel) SetControlProviders(
-	send func(string, string) (engine.AgentMessageResult, error),
-	abort func(string) error,
+// SetActionProvider installs the exact-generation explorer dispatcher.
+func (p *BackgroundTasksPanel) SetActionProvider(
+	action func(
+		engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult,
 ) {
-	p.control.setProviders(send, abort)
-}
-
-// SetSteeringProviders installs safe-boundary pause and resume actions.
-func (p *BackgroundTasksPanel) SetSteeringProviders(
-	pause func(string) error,
-	resume func(string) error,
-) {
-	p.control.setSteeringProviders(pause, resume)
+	p.control.setActionProvider(action)
 }
 
 // Show makes the panel visible and refreshes task data.
@@ -208,20 +184,14 @@ func (p *BackgroundTasksPanel) Visible() bool {
 
 // Refresh reloads task data from the runtime snapshot.
 func (p *BackgroundTasksPanel) Refresh() {
-	var snapshot engine.AppStateSnapshot
-	if p.snapshotProvider != nil {
-		snapshot = p.snapshotProvider()
-	} else {
-		snapshot = engine.SelectTaskAgentSnapshot(engine.RuntimeSnapshot{}, engine.AppStateSnapshot{}, tools.RuntimeTaskSnapshotCurrent())
-	}
 	var explorer engine.TaskExplorerSnapshot
 	if p.explorerProvider != nil {
 		explorer = p.explorerProvider()
 	}
 	selected := p.selectedIdentity()
 	previousIndex := p.cursor
-	p.snapshotRevision = snapshot.Revision
-	p.items = p.buildItems(snapshot, explorer)
+	p.snapshotRevision = explorer.Revision.Runtime
+	p.items = p.buildItems(explorer)
 
 	p.cursor = -1
 	for index := range p.items {
@@ -256,14 +226,22 @@ func (p *BackgroundTasksPanel) HandleKey(msg tea.KeyPressMsg, viewHeight int) (d
 // HandleKeyWithCmd preserves text-input cursor commands for the App event loop.
 func (p *BackgroundTasksPanel) HandleKeyWithCmd(msg tea.KeyPressMsg, viewHeight int) (dismissed bool, cmd tea.Cmd) {
 	if p.subView == bgTaskViewOutput && p.detailAgent != "" {
-		if _, ok := p.currentCompatibility(p.selectedExecutionKey()); !ok {
+		execution, ok := p.currentCompatibility(p.selectedExecutionKey())
+		if !ok {
 			p.control.reset()
 			p.detail.LoadError = "Execution generation is no longer current"
 			p.rebuildAgentDetailLines()
 			return false, p.handleOutputKey(msg, viewHeight)
 		}
+		var snapshot engine.TaskExplorerSnapshot
+		if p.explorerProvider != nil {
+			snapshot = p.explorerProvider()
+		}
 		handled, changed, controlCmd := p.control.handleKey(
-			p.detailAgent, p.detail.Agent.Status, p.detail.SteeringState, p.transcript.selection.writable(), msg,
+			execution,
+			snapshot,
+			p.transcript.selection.writable(),
+			msg,
 		)
 		if handled {
 			if changed {
@@ -505,16 +483,26 @@ func (p *BackgroundTasksPanel) enterOutputView() tea.Cmd {
 		}
 		p.detailAgent = item.id
 		if p.transcriptProvider == nil && p.detailProvider != nil {
-			p.transcript.bind(agentTranscriptSelectionFromTask(item.agentTask, engine.ThreadModeLiveAttach))
+			p.transcript.bind(agentTranscriptSelectionFromExecution(
+				item.execution,
+				engine.ThreadModeLiveAttach,
+			))
 			p.refreshAgentDetail(true)
 			return nil
 		}
 		selection, ok := p.transcriptSelection(item.execution.Key)
 		if !ok {
-			selection = agentTranscriptSelectionFromTask(item.agentTask, engine.ThreadModeReplayOnly)
+			selection = agentTranscriptSelectionFromExecution(
+				item.execution,
+				engine.ThreadModeReplayOnly,
+			)
 		}
 		p.transcript.bind(selection)
-		p.detail = agentDetailSnapshotFromTask(item.agentTask, p.snapshotRevision, selection.Mode)
+		p.detail = agentDetailSnapshotFromExecution(
+			item.execution,
+			p.snapshotRevision,
+			selection.Mode,
+		)
 		if !ok {
 			p.detail.LoadError = "Agent transcript selection is unavailable"
 		}
@@ -616,11 +604,15 @@ func (p *BackgroundTasksPanel) refreshAgentSummary() {
 		p.rebuildAgentDetailLines()
 		return
 	}
-	item.agentTask = current
+	item.execution = current
 	if selection, ok := p.transcriptSelection(item.execution.Key); ok {
 		p.transcript.bind(selection)
 	}
-	summary := agentDetailSnapshotFromTask(item.agentTask, p.snapshotRevision, p.transcript.selection.Mode)
+	summary := agentDetailSnapshotFromExecution(
+		item.execution,
+		p.snapshotRevision,
+		p.transcript.selection.Mode,
+	)
 	p.detail = mergeAgentDetailProjection(p.detail, summary)
 	p.detailLoaded = true
 	p.rebuildAgentDetailLines()
@@ -689,9 +681,14 @@ func (p *BackgroundTasksPanel) stopSelectedTask() {
 	}
 
 	if item.kind == "agent" {
-		if _, ok := p.currentCompatibility(item.execution.Key); ok &&
-			p.control.abort != nil {
-			_ = p.control.abort(item.id)
+		execution, ok := p.currentCompatibility(item.execution.Key)
+		if ok && p.explorerProvider != nil {
+			_, _ = p.control.submitAction(
+				execution,
+				p.explorerProvider(),
+				engine.TaskExplorerActionCancel,
+				"",
+			)
 		}
 	} else {
 		return
@@ -1019,48 +1016,20 @@ func (p *BackgroundTasksPanel) selectedExecutionKey() engine.RuntimeExecutionKey
 
 func (p *BackgroundTasksPanel) currentCompatibility(
 	key engine.RuntimeExecutionKey,
-) (engine.AppStateTask, bool) {
+) (engine.TaskExplorerExecution, bool) {
 	if strings.TrimSpace(key.AgentID) == "" {
-		return engine.AppStateTask{}, false
+		return engine.TaskExplorerExecution{}, false
 	}
-	var snapshot engine.AppStateSnapshot
-	if p.snapshotProvider != nil {
-		snapshot = p.snapshotProvider()
-	} else {
-		snapshot = engine.SelectTaskAgentSnapshot(
-			engine.RuntimeSnapshot{},
-			engine.AppStateSnapshot{},
-			tools.RuntimeTaskSnapshotCurrent(),
-		)
+	if p.explorerProvider == nil {
+		return engine.TaskExplorerExecution{}, false
 	}
-	if p.explorerProvider != nil {
-		explorer := p.explorerProvider()
-		found := false
-		for _, execution := range explorer.Executions {
-			if execution.Key == key {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return engine.AppStateTask{}, false
+	explorer := p.explorerProvider()
+	for _, execution := range explorer.Executions {
+		if execution.Key == key {
+			return execution, true
 		}
 	}
-	return compatibleAgentTask(snapshot, key)
-}
-
-func compatibleAgentTask(
-	snapshot engine.AppStateSnapshot,
-	key engine.RuntimeExecutionKey,
-) (engine.AppStateTask, bool) {
-	for _, task := range snapshot.Tasks {
-		if task.Kind == engine.AppStateTaskLocalAgent &&
-			task.SourceID == key.AgentID &&
-			task.Generation == key.Generation {
-			return task, true
-		}
-	}
-	return engine.AppStateTask{}, false
+	return engine.TaskExplorerExecution{}, false
 }
 
 func explorerOnlyAgentDetail(
@@ -1091,115 +1060,48 @@ func explorerOnlyAgentDetail(
 }
 
 func (p *BackgroundTasksPanel) buildItems(
-	snapshot engine.AppStateSnapshot,
 	explorer engine.TaskExplorerSnapshot,
 ) []bgTaskItem {
 	var items []bgTaskItem
 
-	if p.explorerProvider != nil {
-		for _, execution := range explorer.Executions {
-			agent, compatible := compatibleAgentTask(snapshot, execution.Key)
-			items = append(items, bgTaskItem{
-				id:   execution.Key.AgentID,
-				kind: "agent",
-				description: firstNonEmptyTUIText(
-					execution.Task,
-					execution.Description,
-					execution.Name,
-					execution.Key.AgentID,
-				),
-				status:       firstNonEmptyTUIText(execution.Status, string(execution.Phase)),
-				lastToolName: "",
-				summary:      execution.Activity,
-				agentTask:    agent,
-				execution:    execution,
-				compatible:   compatible,
-			})
-		}
-	} else {
-		// Standalone fixtures retain the bounded compatibility fallback. The
-		// QueryEngine-bound path above never rebuilds Agent rows from it.
-		for _, id := range sortedTaskIDs(snapshot.Tasks) {
-			agent := snapshot.Tasks[id]
-			if agent.Kind != engine.AppStateTaskLocalAgent {
-				continue
-			}
-			desc := firstNonEmptyTUIText(
-				agent.Description,
-				agent.Task,
-				agent.Name,
-				fmt.Sprintf("agent %s", agent.SourceID),
-			)
-			execution := engine.TaskExplorerExecution{
-				Key: engine.RuntimeExecutionKey{
-					AgentID: agent.SourceID, Generation: agent.Generation,
-				},
-				SessionID:      agent.SessionID,
-				ThreadID:       agent.ThreadID,
-				TranscriptPath: agent.TranscriptPath,
-				Name:           agent.Name,
-				Task:           agent.Task,
-				Description:    agent.Description,
-				Activity:       agent.Progress.Summary,
-				Status:         agent.Status,
-			}
-			items = append(items, bgTaskItem{
-				id:           agent.SourceID,
-				kind:         "agent",
-				description:  desc,
-				status:       agent.Status,
-				startedAt:    agent.StartedAt,
-				completedAt:  agent.CompletedAt,
-				lastToolName: agent.Progress.LastToolName,
-				toolUseCount: agent.Progress.ToolUses,
-				tokenCount:   agent.Progress.TotalTokens,
-				summary:      agent.Progress.Summary,
-				agentTask:    agent,
-				execution:    execution,
-				compatible:   true,
-			})
-		}
+	for _, execution := range explorer.Executions {
+		items = append(items, bgTaskItem{
+			id:   execution.Key.AgentID,
+			kind: "agent",
+			description: firstNonEmptyTUIText(
+				execution.Task,
+				execution.Description,
+				execution.Name,
+				execution.Key.AgentID,
+			),
+			status:       firstNonEmptyTUIText(execution.Status, string(execution.Phase)),
+			lastToolName: execution.LastToolName,
+			toolUseCount: execution.ToolUseCount,
+			tokenCount:   execution.TokenCount,
+			summary:      execution.Activity,
+			execution:    execution,
+			compatible:   true,
+		})
 	}
 
-	// Existing local background tasks remain a separately labelled
-	// compatibility row and are never inferred from WorkItems.
-	for _, id := range sortedTaskIDs(snapshot.Tasks) {
-		task := snapshot.Tasks[id]
-		if task.Kind != engine.AppStateTaskLocalTask {
-			continue
-		}
-		desc := task.Subject
+	for _, task := range explorer.WorkItems {
+		desc := firstNonEmptyTUIText(
+			task.Title,
+			task.Description,
+			task.WorkItemID,
+		)
 		if desc == "" {
-			desc = task.Description
-		}
-		if desc == "" {
-			desc = fmt.Sprintf("task %s", task.SourceID)
-		}
-		desc = "Compatibility-only local task: " + desc
-
-		// Get output from TaskManager
-		var output string
-		mgr := p.taskManager
-		if mgr == nil {
-			mgr = tools.DefaultTaskManager()
-		}
-		if mgr != nil {
-			record, ok := mgr.Get(task.SourceID)
-			if ok && record != nil {
-				output = record.Output
-			}
+			desc = fmt.Sprintf("task %s", task.WorkItemID)
 		}
 
 		items = append(items, bgTaskItem{
-			id:          task.SourceID,
+			id:          task.WorkItemID,
 			kind:        "task",
 			description: desc,
 			status:      task.Status,
-			startedAt:   task.CreatedAt,
-			completedAt: task.UpdatedAt,
 			activeForm:  task.ActiveForm,
 			owner:       task.Owner,
-			output:      output,
+			output:      task.ResultSummary,
 		})
 	}
 

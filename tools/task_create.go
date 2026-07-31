@@ -95,13 +95,16 @@ func TaskCreateTool() ToolImpl {
 }
 
 func executeTaskCreate(input string) (string, error) {
-	return executeTaskCreateWithManager(input, DefaultTaskManager())
+	return executeTaskCreateWithManager(input, nil)
 }
 
 func executeTaskCreateWithManager(
 	input string,
 	manager *TaskManager,
 ) (string, error) {
+	if manager == nil {
+		return "", ErrMissingToolOwner
+	}
 	var params struct {
 		Subject     string         `json:"subject"`
 		Description string         `json:"description"`

@@ -442,28 +442,31 @@ type RunningAgent struct {
 	// PendingMessages holds SendMessage payloads queued while the agent is running.
 	PendingMessages     []MessagePayload
 	PendingMessageCount int
-	StartedAt           time.Time // When execution began
-	CompletedAt         time.Time // When execution finished
-	OutputFile          string    // Path where final output is persisted
-	TranscriptPath      string    // Durable transcript path available from launch
-	OutputOffset        int64     // Current persisted output byte offset
-	Notified            bool      // Whether completion has been surfaced to the model/user
-	TerminalSequence    uint64
-	Completion          *AgentCompletionRecord
-	Options             AgentExecOptions
-	WorktreePath        string
-	WorktreeBranch      string
-	Worktree            *AgentWorktreeResult
-	cancel              context.CancelFunc
-	runGeneration       int64
-	foregroundWait      *agentForegroundWait
-	lifecycleRecorder   AgentLifecycleRecorder
-	worktreeLifecycle   AgentWorktreeLifecycle
-	worktreeOwner       worktree.Owner
-	terminalDurable     bool
-	predispatch         bool
-	completionLegacy    bool
-	mu                  *sync.Mutex
+	// acceptedMessageIDs retains process-local idempotency for the current exact
+	// generation even after a child drains or acknowledges a queued message.
+	acceptedMessageIDs map[string]struct{}
+	StartedAt          time.Time // When execution began
+	CompletedAt        time.Time // When execution finished
+	OutputFile         string    // Path where final output is persisted
+	TranscriptPath     string    // Durable transcript path available from launch
+	OutputOffset       int64     // Current persisted output byte offset
+	Notified           bool      // Whether completion has been surfaced to the model/user
+	TerminalSequence   uint64
+	Completion         *AgentCompletionRecord
+	Options            AgentExecOptions
+	WorktreePath       string
+	WorktreeBranch     string
+	Worktree           *AgentWorktreeResult
+	cancel             context.CancelFunc
+	runGeneration      int64
+	foregroundWait     *agentForegroundWait
+	lifecycleRecorder  AgentLifecycleRecorder
+	worktreeLifecycle  AgentWorktreeLifecycle
+	worktreeOwner      worktree.Owner
+	terminalDurable    bool
+	predispatch        bool
+	completionLegacy   bool
+	mu                 *sync.Mutex
 }
 
 type persistedAgentMetadata struct {
@@ -514,14 +517,14 @@ type AgentExecutionSettlement struct {
 }
 
 type agentLaunchReservation struct {
-	Generation      int64
-	ParentSessionID string
-	PendingMessages []MessagePayload
+	Generation         int64
+	ParentSessionID    string
+	PendingMessages    []MessagePayload
+	acceptedMessageIDs map[string]struct{}
 }
 
-// AgentRunner manages the lifecycle of sub-agent executions.
-// It acts as a singleton within the tools package, gating execution
-// through a registered AgentExecutor.
+// AgentRunner manages the lifecycle of one QueryEngine lineage's sub-agent
+// executions. Callers must bind it explicitly through context.
 type AgentRunner struct {
 	executor                 AgentExecutor
 	executorGeneration       uint64
@@ -914,6 +917,7 @@ func (r *AgentRunner) GetAgentSnapshot(id string) (RunningAgent, bool) {
 	snapshot.Completion = cloneAgentCompletionRecord(agent.Completion)
 	snapshot.PendingMessages = cloneMessagePayloads(agent.PendingMessages)
 	snapshot.PendingMessageCount = len(snapshot.PendingMessages)
+	snapshot.acceptedMessageIDs = cloneStringSet(agent.acceptedMessageIDs)
 	snapshot.cancel = nil
 	snapshot.foregroundWait = nil
 	snapshot.lifecycleRecorder = nil
@@ -1288,7 +1292,11 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	}
 
 	r.mu.Lock()
-	if r.closed || !r.lifecycleAdmittedLocked() {
+	reservation := r.launchingAgents[agentID]
+	if r.closed ||
+		!r.lifecycleAdmittedLocked() ||
+		reservation == nil ||
+		reservation.Generation != running.runGeneration {
 		delete(r.launchingAgents, agentID)
 		r.mu.Unlock()
 		cleanupErr := cleanupPreparedAgentWorktree(
@@ -1303,6 +1311,13 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 			cleanupErr,
 		)
 	}
+	running.PendingMessages = cloneMessagePayloads(
+		reservation.PendingMessages,
+	)
+	running.PendingMessageCount = len(running.PendingMessages)
+	running.acceptedMessageIDs = cloneStringSet(
+		reservation.acceptedMessageIDs,
+	)
 	delete(r.launchingAgents, agentID)
 	r.activeAgents[agentID] = running
 	delete(r.evictedAgents, agentID)
@@ -2332,10 +2347,16 @@ func (r *AgentRunner) QueueAgentMessageGeneration(
 				reservation.Generation,
 			)
 		}
-		reservation.PendingMessages = append(
-			reservation.PendingMessages,
-			normalizeAgentMessagePayload(msg, agentID),
-		)
+		msg = normalizeAgentMessagePayload(msg, agentID)
+		if rememberAcceptedAgentMessage(
+			&reservation.acceptedMessageIDs,
+			msg,
+		) {
+			reservation.PendingMessages = append(
+				reservation.PendingMessages,
+				msg,
+			)
+		}
 		r.mu.Unlock()
 		return agentID, nil
 	}
@@ -2367,12 +2388,44 @@ func (r *AgentRunner) QueueAgentMessageGeneration(
 			agent.Status,
 		)
 	}
-	agent.PendingMessages = append(
-		agent.PendingMessages,
-		normalizeAgentMessagePayload(msg, agentID),
-	)
+	msg = normalizeAgentMessagePayload(msg, agentID)
+	if rememberAcceptedAgentMessage(&agent.acceptedMessageIDs, msg) {
+		agent.PendingMessages = append(agent.PendingMessages, msg)
+	}
 	agent.PendingMessageCount = len(agent.PendingMessages)
 	return agentID, nil
+}
+
+// HasPendingAgentMessageGeneration reports whether one exact live or
+// continuing generation currently owns queued child input.
+func (r *AgentRunner) HasPendingAgentMessageGeneration(
+	agentID string,
+	generation int64,
+) bool {
+	if r == nil {
+		return false
+	}
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" || generation <= 0 {
+		return false
+	}
+	r.mu.RLock()
+	if reservation := r.launchingAgents[agentID]; reservation != nil {
+		pending := reservation.Generation == generation &&
+			len(reservation.PendingMessages) > 0
+		r.mu.RUnlock()
+		return pending
+	}
+	agent := r.activeAgents[agentID]
+	if agent == nil {
+		r.mu.RUnlock()
+		return false
+	}
+	agent.mu.Lock()
+	r.mu.RUnlock()
+	defer agent.mu.Unlock()
+	return agent.runGeneration == generation &&
+		len(agent.PendingMessages) > 0
 }
 
 // SendOrResumeAgentMessage queues a SendMessage payload to a running agent or
@@ -2630,6 +2683,7 @@ func (r *AgentRunner) sendOrResumeAgentMessage(
 	proposed.completionLegacy = false
 	proposed.PendingMessages = nil
 	proposed.PendingMessageCount = 0
+	proposed.acceptedMessageIDs = nil
 	proposed.runGeneration = generation
 	proposed.foregroundWait = nil
 	proposed.Messages = append(cloneSchemaMessages(resumeMessages), &schema.Message{
@@ -2662,6 +2716,9 @@ func (r *AgentRunner) sendOrResumeAgentMessage(
 				reservation.PendingMessages,
 			)
 			proposed.PendingMessageCount = len(proposed.PendingMessages)
+			proposed.acceptedMessageIDs = cloneStringSet(
+				reservation.acceptedMessageIDs,
+			)
 			proposed.mu = agent.mu
 			*agent = proposed
 		}
@@ -2692,6 +2749,9 @@ func (r *AgentRunner) sendOrResumeAgentMessage(
 		reservation.PendingMessages,
 	)
 	proposed.PendingMessageCount = len(proposed.PendingMessages)
+	proposed.acceptedMessageIDs = cloneStringSet(
+		reservation.acceptedMessageIDs,
+	)
 	proposed.mu = agent.mu
 	*agent = proposed
 	delete(r.launchingAgents, agentID)
@@ -2933,6 +2993,9 @@ func (r *AgentRunner) resumeEvictedAgentMessage(
 				reservation.PendingMessages,
 			)
 			running.PendingMessageCount = len(running.PendingMessages)
+			running.acceptedMessageIDs = cloneStringSet(
+				reservation.acceptedMessageIDs,
+			)
 			r.activeAgents[agentID] = running
 			delete(r.evictedAgents, agentID)
 			if running.Name != "" {
@@ -2962,6 +3025,9 @@ func (r *AgentRunner) resumeEvictedAgentMessage(
 		reservation.PendingMessages,
 	)
 	running.PendingMessageCount = len(running.PendingMessages)
+	running.acceptedMessageIDs = cloneStringSet(
+		reservation.acceptedMessageIDs,
+	)
 	r.activeAgents[agentID] = running
 	delete(r.evictedAgents, agentID)
 	delete(r.launchingAgents, agentID)
@@ -3065,6 +3131,75 @@ func (r *AgentRunner) CancelAgentMessage(recipient, commandUUID string) (bool, e
 		return true, nil
 	}
 	return false, nil
+}
+
+// CancelAgentMessageGeneration linearizes cancellation with child drain under
+// one exact generation's message lock. It never resolves a name or a newer
+// generation for the caller.
+func (r *AgentRunner) CancelAgentMessageGeneration(
+	agentID string,
+	generation int64,
+	commandUUID string,
+) (string, error) {
+	if r == nil {
+		return "stale_generation", nil
+	}
+	agentID = strings.TrimSpace(agentID)
+	commandUUID = strings.TrimSpace(commandUUID)
+	if agentID == "" || generation <= 0 || commandUUID == "" {
+		return "", fmt.Errorf(
+			"agent_runner: exact input cancellation requires Agent ID, positive generation, and MessageID",
+		)
+	}
+	r.mu.Lock()
+	if !r.lifecycleAdmittedLocked() {
+		r.mu.Unlock()
+		return "", fmt.Errorf(
+			"agent_runner: active Session deletion blocks exact input cancellation",
+		)
+	}
+	if reservation := r.launchingAgents[agentID]; reservation != nil {
+		if reservation.Generation != generation {
+			r.mu.Unlock()
+			return "stale_generation", nil
+		}
+		for i, message := range reservation.PendingMessages {
+			if agentMessageCommandUUID(message) != commandUUID {
+				continue
+			}
+			reservation.PendingMessages = append(
+				reservation.PendingMessages[:i],
+				reservation.PendingMessages[i+1:]...,
+			)
+			r.mu.Unlock()
+			return "input_cancelled", nil
+		}
+		r.mu.Unlock()
+		return "input_not_pending", nil
+	}
+	agent := r.activeAgents[agentID]
+	if agent == nil {
+		r.mu.Unlock()
+		return "stale_generation", nil
+	}
+	agent.mu.Lock()
+	r.mu.Unlock()
+	defer agent.mu.Unlock()
+	if agent.runGeneration != generation {
+		return "stale_generation", nil
+	}
+	for i, message := range agent.PendingMessages {
+		if agentMessageCommandUUID(message) != commandUUID {
+			continue
+		}
+		agent.PendingMessages = append(
+			agent.PendingMessages[:i],
+			agent.PendingMessages[i+1:]...,
+		)
+		agent.PendingMessageCount = len(agent.PendingMessages)
+		return "input_cancelled", nil
+	}
+	return "input_not_pending", nil
 }
 
 // AbortAgent cancels a running sub-agent by ID.
@@ -4025,6 +4160,38 @@ func agentMessageCommandUUID(msg MessagePayload) string {
 	return strings.TrimSpace(commandUUID)
 }
 
+// rememberAcceptedAgentMessage returns false when the command UUID already
+// belongs to this exact generation. Messages without a command UUID retain
+// their historical append-only behavior.
+func rememberAcceptedAgentMessage(
+	accepted *map[string]struct{},
+	msg MessagePayload,
+) bool {
+	commandUUID := agentMessageCommandUUID(msg)
+	if commandUUID == "" {
+		return true
+	}
+	if *accepted == nil {
+		*accepted = make(map[string]struct{})
+	}
+	if _, exists := (*accepted)[commandUUID]; exists {
+		return false
+	}
+	(*accepted)[commandUUID] = struct{}{}
+	return true
+}
+
+func cloneStringSet(source map[string]struct{}) map[string]struct{} {
+	if len(source) == 0 {
+		return nil
+	}
+	cloned := make(map[string]struct{}, len(source))
+	for value := range source {
+		cloned[value] = struct{}{}
+	}
+	return cloned
+}
+
 func cloneAgentExecOptions(in AgentExecOptions) AgentExecOptions {
 	out := in
 	out.AllowedTools = append([]string(nil), in.AllowedTools...)
@@ -4095,13 +4262,6 @@ func cloneSchemaMessages(in []*schema.Message) []*schema.Message {
 	return out
 }
 
-// DefaultAgentRunner is the package-level singleton used by the Agent tool.
-// Protected by globalRunnerMu for safe concurrent engine creation.
-var (
-	DefaultAgentRunner *AgentRunner
-	globalRunnerMu     sync.Mutex
-)
-
 type (
 	agentRunnerCtxKey   struct{}
 	agentExecutorCtxKey struct{}
@@ -4127,27 +4287,13 @@ func AgentExecutorFromCtx(ctx context.Context) AgentExecutor {
 	return executor
 }
 
-// AgentRunnerFromCtx returns the per-engine AgentRunner from context,
-// falling back to DefaultAgentRunner if not set.
+// AgentRunnerFromCtx returns only the explicitly bound QueryEngine owner.
 func AgentRunnerFromCtx(ctx context.Context) *AgentRunner {
+	if ctx == nil {
+		return nil
+	}
 	if r, ok := ctx.Value(agentRunnerCtxKey{}).(*AgentRunner); ok && r != nil {
 		return r
 	}
-	return DefaultAgentRunner
-}
-
-// RegisterAgentExecutor registers an executor on the default runner, enabling
-// the Agent tool to spawn real sub-agent query loops.
-// Thread-safe: protected by globalRunnerMu.
-func RegisterAgentExecutor(executor AgentExecutor) {
-	globalRunnerMu.Lock()
-	defer globalRunnerMu.Unlock()
-	if DefaultAgentRunner == nil {
-		return
-	}
-	DefaultAgentRunner.SetExecutor(executor)
-}
-
-func init() {
-	DefaultAgentRunner = NewAgentRunner(4)
+	return nil
 }

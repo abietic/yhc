@@ -116,15 +116,6 @@ func renderProductResponsiveGolden(t *testing.T) string {
 	t.Helper()
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{SessionID: "responsive-session", CWD: t.TempDir()})
 	t.Cleanup(eng.Close)
-	fixed := time.Date(2026, 7, 11, 10, 0, 0, 0, time.UTC)
-	eng.ObserveAppStateEvent(engine.QueryEvent{Type: engine.EventTaskProgress, TaskProgress: &engine.TaskProgressEvent{
-		TaskID: "agent-layout", Description: "Layout scout", LastToolName: "Read",
-		Usage: engine.TaskProgressUsage{ToolUses: 3, TotalTokens: 900},
-	}})
-	eng.ObserveAppStateEvent(engine.QueryEvent{Type: engine.EventTaskLifecycle, TaskLifecycle: &engine.TaskLifecycleEvent{
-		TaskID: "task-golden", Subject: "Golden capture", ActiveForm: "Rendering goldens",
-		Status: "in_progress", UpdatedAt: fixed,
-	}})
 	app := productGoldenApp(40, 20, eng)
 	explorer := p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
 		BoardID: "board", WorkItemID: "task-golden", Title: "Golden capture",
@@ -247,7 +238,7 @@ func productResumeBaseline(width, height int) *App {
 func productBackgroundBaseline(width, height int) *App {
 	app := productGoldenApp(width, height, nil)
 	snapshot := productTaskAgentBaselineSnapshot()
-	app.backgroundTasks.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
+	app.backgroundTasks.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot { return snapshot })
 	app.enterBackgroundTasks()
 	return app
 }
@@ -255,30 +246,12 @@ func productBackgroundBaseline(width, height int) *App {
 func productTeamBaseline(width, height int) *App {
 	app := productGoldenApp(width, height, nil)
 	snapshot := productTaskAgentBaselineSnapshot()
-	task := snapshot.Tasks["agent:alpha"]
-	task.DisplayMode = "foreground"
-	task.ThreadID = "child-alpha"
-	snapshot.Tasks["agent:alpha"] = task
-	app.teamsPanel.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
-	app.teamsPanel.SetThreadCatalogProvider(func() engine.RuntimeThreadCatalogSnapshot {
-		return engine.RuntimeThreadCatalogSnapshot{Threads: []engine.RuntimeThreadCatalogEntry{{
-			AgentID: "alpha", ThreadID: "child-alpha", Status: engine.RuntimeThreadRunning, Mode: engine.ThreadModeLiveAttach,
-		}}}
-	})
+	snapshot.Executions[0].ThreadID = "child-alpha"
+	app.teamsPanel.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot { return snapshot })
 	app.enterTeams()
 	return app
 }
 
-func productTaskAgentBaselineSnapshot() engine.AppStateSnapshot {
-	return engine.AppStateSnapshot{Revision: 1, Tasks: map[string]engine.AppStateTask{
-		"agent:alpha": {
-			ID: "agent:alpha", Kind: engine.AppStateTaskLocalAgent, SourceID: "alpha",
-			Name: "alpha scout", Description: "Inspect runtime ownership", Status: "running",
-			Progress: engine.AppStateTaskProgress{ToolUses: 3, TotalTokens: 900, LastToolName: "Grep", Summary: "Reading thread state"},
-		},
-		"task:docs": {
-			ID: "task:docs", Kind: engine.AppStateTaskLocalTask, SourceID: "docs",
-			Subject: "Update architecture docs", ActiveForm: "Writing contracts", Status: "in_progress", Owner: "leader",
-		},
-	}}
+func productTaskAgentBaselineSnapshot() engine.TaskExplorerSnapshot {
+	return engine.TaskExplorerSnapshot{Available: true, BoardID: "product", Revision: engine.TaskExplorerRevision{Board: 1, Runtime: 1}, WorkItems: []engine.TaskExplorerWorkItem{{BoardID: "product", WorkItemID: "docs", Title: "Update architecture docs", ActiveForm: "Writing contracts", Status: "in_progress", Owner: "leader"}}, Executions: []engine.TaskExplorerExecution{{Key: engine.RuntimeExecutionKey{AgentID: "alpha", Generation: 1}, Name: "alpha scout", Description: "Inspect runtime ownership", Activity: "Reading thread state", Status: "running", DisplayMode: "foreground", LastToolName: "Grep", ToolUseCount: 3, TokenCount: 900, Phase: engine.TaskExplorerExecutionRunning, AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect, engine.TaskExplorerActionSwitch}}}}
 }

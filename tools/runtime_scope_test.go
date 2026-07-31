@@ -15,12 +15,12 @@ func TestContextScopedSendMessageUsesInjectedRunner(t *testing.T) {
 	injected.activeAgents[injectedAgent.ID] = injectedAgent
 	other.activeAgents[otherAgent.ID] = otherAgent
 
-	previous := DefaultAgentRunner
-	DefaultAgentRunner = other
-	t.Cleanup(func() { DefaultAgentRunner = previous })
-
 	tool := SendMessageTool()
-	result, err := tool.ExecuteCtx(WithAgentRunner(context.Background(), injected), `{
+	ctx := WithTaskManager(
+		WithAgentRunner(context.Background(), injected),
+		NewTaskManager(),
+	)
+	result, err := tool.ExecuteCtx(ctx, `{
 		"to":"injected","message":"continue","summary":"Continue work"
 	}`)
 	if err != nil {
@@ -44,15 +44,14 @@ func TestContextScopedTaskStopUsesInjectedRunner(t *testing.T) {
 	injected.activeAgents[injectedAgent.ID] = injectedAgent
 	other.activeAgents[injectedAgent.ID] = otherAgent
 
-	previous := DefaultAgentRunner
-	DefaultAgentRunner = other
-	t.Cleanup(func() {
-		DefaultAgentRunner = previous
-		cancelOther()
-	})
+	t.Cleanup(cancelOther)
 
 	tool := TaskStopTool()
-	if _, err := tool.ExecuteCtx(WithAgentRunner(context.Background(), injected), `{"task_id":"injected"}`); err != nil {
+	ctx := WithTaskManager(
+		WithAgentRunner(context.Background(), injected),
+		NewTaskManager(),
+	)
+	if _, err := tool.ExecuteCtx(ctx, `{"task_id":"injected"}`); err != nil {
 		t.Fatal(err)
 	}
 	if injectedAgent.Status != "aborted" {
@@ -66,9 +65,6 @@ func TestContextScopedTaskStopUsesInjectedRunner(t *testing.T) {
 func TestContextScopedTaskToolsUseInjectedManager(t *testing.T) {
 	injected := NewTaskManager()
 	other := NewTaskManager()
-	previous := defaultTaskManager
-	defaultTaskManager = other
-	t.Cleanup(func() { defaultTaskManager = previous })
 
 	ctx := WithTaskManager(context.Background(), injected)
 	createResult, err := TaskCreateTool().ExecuteCtx(
@@ -82,7 +78,7 @@ func TestContextScopedTaskToolsUseInjectedManager(t *testing.T) {
 		t.Fatalf("injected manager create = %q tasks=%#v", createResult, injected.List())
 	}
 	if len(other.List()) != 0 {
-		t.Fatalf("default manager received scoped task: %#v", other.List())
+		t.Fatalf("independent manager received scoped task: %#v", other.List())
 	}
 
 	listResult, err := TaskTool().ExecuteCtx(ctx, `{"action":"list"}`)

@@ -2,6 +2,11 @@ package tui
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -202,58 +207,74 @@ func TestP313TaskExplorerRefreshSearchAndFocusPreserveExactIdentity(t *testing.T
 	}
 }
 
-func TestP313BackgroundAndTeamGenerationFence(t *testing.T) {
-	current := engine.AppStateSnapshot{
-		Tasks: map[string]engine.AppStateTask{
-			"agent": {
-				ID: "agent", Kind: engine.AppStateTaskLocalAgent,
-				SourceID: "agent", Generation: 2, Status: "running",
-				ThreadID: "thread-g2",
-			},
-		},
-	}
+func TestP315BackgroundAndTeamUseExactGenerationActions(t *testing.T) {
 	explorer := p313ExplorerSnapshot()
 	explorer.Executions = []engine.TaskExplorerExecution{
-		p313Execution("agent", 1, engine.TaskExplorerExecutionRunning),
+		p313Execution("agent", 1, engine.TaskExplorerExecutionReplayOnly),
+		p313Execution("agent", 2, engine.TaskExplorerExecutionRunning),
 	}
 	explorer.Executions[0].ThreadID = "thread-g1"
+	explorer.Executions[0].ReplayOnly = true
+	explorer.Executions[0].AllowedActions = []engine.TaskExplorerAction{
+		engine.TaskExplorerActionInspect,
+		engine.TaskExplorerActionSwitch,
+	}
+	explorer.Executions[1].ThreadID = "thread-g2"
+	explorer.Executions[1].AllowedActions = []engine.TaskExplorerAction{
+		engine.TaskExplorerActionInspect,
+		engine.TaskExplorerActionSwitch,
+		engine.TaskExplorerActionCancel,
+	}
 
-	detailCalls, abortCalls := 0, 0
+	detailCalls := 0
+	cancelledGenerations := make([]int64, 0, 1)
 	background := NewBackgroundTasksPanel(defaultStyles())
-	background.SetSnapshotProvider(func() engine.AppStateSnapshot { return current })
 	background.SetExplorerSnapshotProvider(
 		func() engine.TaskExplorerSnapshot { return explorer },
 	)
 	background.SetDetailProvider(
-		func(string) (engine.AgentDetailSnapshot, bool) {
+		func(agentID string) (engine.AgentDetailSnapshot, bool) {
 			detailCalls++
-			return engine.AgentDetailSnapshot{}, true
+			return engine.AgentDetailSnapshot{
+				Agent: engine.RuntimeAgentSnapshot{
+					AgentID: agentID, Generation: 2,
+				},
+			}, true
 		},
 	)
-	background.SetControlProviders(
-		nil,
-		func(string) error {
-			abortCalls++
-			return nil
-		},
-	)
+	background.SetActionProvider(func(request engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult {
+		cancelledGenerations = append(
+			cancelledGenerations,
+			request.Generation,
+		)
+		return engine.TaskExplorerActionResult{RequestID: request.RequestID, BoardID: request.BoardID, BoardRevision: request.BoardRevision, RuntimeRevision: request.RuntimeRevision, AgentID: request.AgentID, Generation: request.Generation, Action: request.Action, Outcome: "accepted"}
+	})
 	background.Show()
+	for index, item := range background.items {
+		if item.execution.Key.Generation == 1 {
+			background.cursor = index
+		}
+	}
 	background.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 24)
-	if detailCalls != 0 || background.detailAgent != "" {
+	if detailCalls != 1 ||
+		background.detail.Agent.Generation == 2 ||
+		background.detail.LoadError == "" {
 		t.Fatalf(
-			"retained detail crossed fence: calls=%d detail=%q",
+			"retained detail crossed fence: calls=%d detail=%+v",
 			detailCalls,
-			background.detailAgent,
+			background.detail,
 		)
 	}
 	background.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc}, 24)
 	background.stopSelectedTask()
-	if abortCalls != 0 {
-		t.Fatalf("retained generation dispatched abort %d times", abortCalls)
+	if len(cancelledGenerations) != 0 {
+		t.Fatalf(
+			"retained generation dispatched cancel: %v",
+			cancelledGenerations,
+		)
 	}
 
 	team := NewTeamsPanel(defaultStyles())
-	team.SetSnapshotProvider(func() engine.AppStateSnapshot { return current })
 	team.SetExplorerSnapshotProvider(
 		func() engine.TaskExplorerSnapshot { return explorer },
 	)
@@ -264,35 +285,97 @@ func TestP313BackgroundAndTeamGenerationFence(t *testing.T) {
 		},
 	)
 	team.Show()
+	for index, item := range team.items {
+		if item.execution.Key.Generation == 1 {
+			team.cursor = index
+		}
+	}
 	team.HandleKey(tea.KeyPressMsg{Code: tea.KeyTab}, 24)
-	if detailCalls != 0 || team.detailCompatible {
+	if detailCalls != 2 ||
+		team.detail.Agent.Generation == 2 ||
+		team.detail.LoadError == "" {
 		t.Fatalf(
-			"retained team detail crossed fence: calls=%d compatible=%v",
+			"retained team detail crossed fence: calls=%d detail=%+v",
 			detailCalls,
-			team.detailCompatible,
+			team.detail,
 		)
 	}
 	team.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc}, 24)
 	team.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 24)
-	if thread := team.takeSwitchThread(); thread != "" {
-		t.Fatalf("retained generation navigated to %q", thread)
+	if thread := team.takeSwitchThread(); thread != "thread-g1" {
+		t.Fatalf("retained exact generation navigation = %q", thread)
 	}
 
-	explorer.Executions[0] = p313Execution(
-		"agent",
-		2,
-		engine.TaskExplorerExecutionRunning,
-	)
-	explorer.Executions[0].ThreadID = "thread-g2"
 	background.Show()
+	for index, item := range background.items {
+		if item.execution.Key.Generation == 2 {
+			background.cursor = index
+		}
+	}
 	background.stopSelectedTask()
-	if abortCalls != 1 {
-		t.Fatalf("current generation abort calls=%d, want 1", abortCalls)
+	if !reflect.DeepEqual(cancelledGenerations, []int64{2}) {
+		t.Fatalf(
+			"current generation cancel calls = %v",
+			cancelledGenerations,
+		)
 	}
 	team.Show()
+	for index, item := range team.items {
+		if item.execution.Key.Generation == 2 {
+			team.cursor = index
+		}
+	}
 	team.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 24)
 	if thread := team.takeSwitchThread(); thread != "thread-g2" {
 		t.Fatalf("current generation navigation=%q", thread)
+	}
+}
+
+func TestP315TUIHasNoLegacyTaskOrAgentMutationProvider(t *testing.T) {
+	_, testFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("locate P31.5 TUI source gate")
+	}
+	root := filepath.Dir(testFile)
+	forbidden := []string{
+		"TaskManager",
+		"AgentRunner",
+		"SendAgentMessage(",
+		"CancelAgentQueuedInput(",
+		".AbortAgent(",
+		".PauseAgent(",
+		".ResumeAgent(",
+	}
+	err := filepath.WalkDir(root, func(
+		path string,
+		entry fs.DirEntry,
+		walkErr error,
+	) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() ||
+			!strings.HasSuffix(path, ".go") ||
+			strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		source, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		for _, token := range forbidden {
+			if strings.Contains(string(source), token) {
+				t.Errorf(
+					"TUI production source %s retains legacy owner/provider %q",
+					path,
+					token,
+				)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -322,24 +405,12 @@ func TestP313ActivityTreePreservesSelectorOrder(t *testing.T) {
 func TestP313AgentTraceNavigationRequiresExactGeneration(t *testing.T) {
 	app := New(Config{})
 	app.state = StateChat
-	current := engine.AppStateSnapshot{
-		Tasks: map[string]engine.AppStateTask{
-			"agent": {
-				ID: "agent", Kind: engine.AppStateTaskLocalAgent,
-				SourceID: "agent", Generation: 2, Status: "running",
-				ThreadID: "thread-g2",
-			},
-		},
-	}
 	explorer := p313ExplorerSnapshot()
 	explorer.Executions = []engine.TaskExplorerExecution{
 		p313Execution("agent", 2, engine.TaskExplorerExecutionRunning),
 	}
 	explorer.Executions[0].ThreadID = "thread-g2"
 	installP313ExplorerSnapshot(app, &explorer)
-	app.backgroundTasks.SetSnapshotProvider(
-		func() engine.AppStateSnapshot { return current },
-	)
 	detailCalls := 0
 	app.backgroundTasks.SetDetailProvider(
 		func(agentID string) (engine.AgentDetailSnapshot, bool) {
@@ -401,18 +472,12 @@ func TestP313AgentTraceSyncNeverUpgradesRetainedGeneration(t *testing.T) {
 			Status:          "running",
 		}}
 	}
-	current := engine.AppStateSnapshot{
-		Tasks: map[string]engine.AppStateTask{},
-	}
 	explorer := p313ExplorerSnapshot()
 	explorer.Executions = []engine.TaskExplorerExecution{
 		p313Execution("agent", 1, engine.TaskExplorerExecutionRunning),
 	}
 	explorer.Executions[0].ParentToolUseID = "spawn-agent"
 	installP313ExplorerSnapshot(app, &explorer)
-	app.backgroundTasks.SetSnapshotProvider(
-		func() engine.AppStateSnapshot { return current },
-	)
 
 	app.syncAgentToolTraces()
 	first, ok := app.chat.LatestAgentTraceTarget()
@@ -428,10 +493,6 @@ func TestP313AgentTraceSyncNeverUpgradesRetainedGeneration(t *testing.T) {
 		engine.TaskExplorerExecutionRunning,
 	)
 	explorer.Executions[0].ParentToolUseID = "spawn-agent"
-	current.Tasks["agent"] = engine.AppStateTask{
-		ID: "agent", Kind: engine.AppStateTaskLocalAgent,
-		SourceID: "agent", Generation: 2, Status: "running",
-	}
 	app.syncAgentToolTraces()
 	retained, ok := app.chat.LatestAgentTraceTarget()
 	if !ok || retained != first {
@@ -472,35 +533,6 @@ func TestP313UnresolvedAgentTraceNeverAcquiresLaterGeneration(t *testing.T) {
 	app.syncAgentToolTraces()
 	if key, ok := app.chat.LatestAgentTraceTarget(); ok {
 		t.Fatalf("unresolved trace acquired later generation %#v", key)
-	}
-}
-
-func TestP313BackgroundLabelsLocalTaskCompatibilityOnly(t *testing.T) {
-	background := NewBackgroundTasksPanel(defaultStyles())
-	background.SetSnapshotProvider(func() engine.AppStateSnapshot {
-		return engine.AppStateSnapshot{Tasks: map[string]engine.AppStateTask{
-			"local": {
-				ID: "local", Kind: engine.AppStateTaskLocalTask,
-				SourceID: "local", Subject: "legacy output", Status: "running",
-			},
-			"agent": {
-				ID: "agent", Kind: engine.AppStateTaskLocalAgent,
-				SourceID: "agent", Generation: 1, Status: "running",
-			},
-		}}
-	})
-	explorer := p313ExplorerSnapshot()
-	explorer.Executions = []engine.TaskExplorerExecution{
-		p313Execution("agent", 1, engine.TaskExplorerExecutionRunning),
-	}
-	background.SetExplorerSnapshotProvider(
-		func() engine.TaskExplorerSnapshot { return explorer },
-	)
-	background.Show()
-
-	frame := stripANSIForTest(background.Overlay("", 80, 24))
-	if !strings.Contains(frame, "Compatibility-only local task: legacy output") {
-		t.Fatalf("local compatibility row was not explicitly labelled:\n%s", frame)
 	}
 }
 

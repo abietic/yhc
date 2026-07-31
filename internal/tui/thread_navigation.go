@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/cloudwego/eino/schema"
+	"github.com/google/uuid"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -194,18 +195,19 @@ func (a *App) activateThreadEntry(entry engine.RuntimeThreadCatalogEntry) (tea.C
 }
 
 func (a *App) agentTranscriptSelection(entry engine.RuntimeThreadCatalogEntry) (agentTranscriptSelection, uint64, bool) {
-	if a == nil || a.taskAgentSnapshotProvider == nil {
+	if a == nil || a.taskExplorerSnapshotSource == nil {
 		return agentTranscriptSelection{}, 0, false
 	}
-	snapshot := a.taskAgentSnapshotProvider()
-	for _, task := range snapshot.Tasks {
-		if task.Kind != engine.AppStateTaskLocalAgent || task.SourceID != entry.AgentID || task.ThreadID != entry.ThreadID {
+	snapshot := a.taskExplorerSnapshotSource()
+	for _, execution := range snapshot.Executions {
+		if execution.Key.AgentID != entry.AgentID ||
+			execution.ThreadID != entry.ThreadID {
 			continue
 		}
-		selection := agentTranscriptSelectionFromTask(task, entry.Mode)
-		return selection, snapshot.Revision, selection.valid()
+		selection := agentTranscriptSelectionFromExecution(execution, entry.Mode)
+		return selection, snapshot.Revision.Runtime, selection.valid()
 	}
-	return agentTranscriptSelection{}, snapshot.Revision, false
+	return agentTranscriptSelection{}, snapshot.Revision.Runtime, false
 }
 
 func (a *App) agentTranscriptSelectionByAgent(agentID string) (agentTranscriptSelection, bool) {
@@ -482,23 +484,74 @@ func (a *App) sendActiveAgentThreadMessage(content string) tea.Cmd {
 		a.showNotification("Replay and evicted Agent views are read-only", NotifyWarning)
 		return nil
 	}
-	if a.agentSendProvider == nil {
+	if a.taskExplorerSnapshotSource == nil ||
+		a.taskExplorerActionProvider == nil {
 		a.showNotification("Agent messaging is unavailable", NotifyError)
 		return nil
 	}
-	result, err := a.agentSendProvider(entry.AgentID, content)
-	if err != nil {
-		a.showNotification(err.Error(), NotifyError)
+	snapshot := a.taskExplorerSnapshotSource()
+	execution, ok := taskExplorerExecutionForThread(snapshot, entry)
+	if !ok {
+		a.showNotification(
+			"Active Agent generation is no longer available",
+			NotifyError,
+		)
+		return nil
+	}
+	action := engine.TaskExplorerActionSend
+	if !taskExplorerExecutionAllows(execution, action) {
+		action = engine.TaskExplorerActionContinue
+	}
+	if !taskExplorerExecutionAllows(execution, action) {
+		a.showNotification(
+			"Agent messaging is unavailable for this exact generation",
+			NotifyWarning,
+		)
+		return nil
+	}
+	requestID := uuid.NewString()
+	result := a.taskExplorerActionProvider(engine.TaskExplorerActionRequest{
+		RequestID:       requestID,
+		BoardID:         snapshot.BoardID,
+		BoardRevision:   snapshot.Revision.Board,
+		RuntimeRevision: snapshot.Revision.Runtime,
+		AgentID:         execution.Key.AgentID,
+		Generation:      execution.Key.Generation,
+		Action:          action,
+		Payload:         content,
+	})
+	if result.RequestID != requestID ||
+		result.BoardID != snapshot.BoardID ||
+		result.BoardRevision != snapshot.Revision.Board ||
+		result.AgentID != execution.Key.AgentID ||
+		result.Generation != execution.Key.Generation ||
+		result.Action != action ||
+		result.Conflict != "" {
+		a.showNotification(
+			firstNonEmptyTUIText(
+				result.Message,
+				result.Conflict,
+				"Agent messaging conflicted with refreshed state",
+			),
+			NotifyError,
+		)
 		return nil
 	}
 	display := strings.TrimSpace(a.textarea.Value())
 	if display == "" {
 		display = content
 	}
-	if result.Disposition == "queued" {
+	if action == engine.TaskExplorerActionSend &&
+		result.Outcome == "sent" {
 		a.queuedInputPreview = cloneThreadQueuedInputs(append(a.queuedInputPreview, threadQueuedInput{
-			ID: result.MessageID, Content: display,
-			Parts: []engine.QueuedPromptPart{{Kind: engine.QueuedPromptPartText, Text: content}},
+			ID:            result.MessageID,
+			Content:       display,
+			BoardID:       result.BoardID,
+			BoardRevision: result.BoardRevision,
+			AgentID:       result.AgentID,
+			Generation:    result.Generation,
+			RequestID:     result.RequestID,
+			Parts:         []engine.QueuedPromptPart{{Kind: engine.QueuedPromptPartText, Text: content}},
 		}))
 	} else {
 		a.chat.ResetFollow()
@@ -509,12 +562,43 @@ func (a *App) sendActiveAgentThreadMessage(content string) tea.Cmd {
 		view.refreshTicks = 50
 	}
 	a.clearInputAfterSubmit(content)
-	if result.Disposition == "resumed" {
+	if action == engine.TaskExplorerActionContinue {
 		a.showToast("Agent resumed")
 	} else {
 		a.showToast("Message queued")
 	}
 	return a.ensureSpinnerTick()
+}
+
+func taskExplorerExecutionForThread(
+	snapshot engine.TaskExplorerSnapshot,
+	entry engine.RuntimeThreadCatalogEntry,
+) (engine.TaskExplorerExecution, bool) {
+	var selected engine.TaskExplorerExecution
+	found := false
+	for _, execution := range snapshot.Executions {
+		if execution.Key.AgentID != entry.AgentID ||
+			execution.ThreadID != entry.ThreadID {
+			continue
+		}
+		if !found || execution.Key.Generation > selected.Key.Generation {
+			selected = execution
+			found = true
+		}
+	}
+	return selected, found
+}
+
+func taskExplorerExecutionAllows(
+	execution engine.TaskExplorerExecution,
+	action engine.TaskExplorerAction,
+) bool {
+	for _, candidate := range execution.AllowedActions {
+		if candidate == action {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) activeThreadDisplayLabel() string {

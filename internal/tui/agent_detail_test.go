@@ -17,7 +17,7 @@ func TestBackgroundTasksAgentDetailProvidesAllViewsAndRevisionRefresh(t *testing
 	snapshot := agentListFixture(detail)
 	providerCalls := 0
 	panel := NewBackgroundTasksPanel(defaultStyles())
-	panel.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
+	panel.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot { return snapshot })
 	panel.SetDetailProvider(func(agentID string) (engine.AgentDetailSnapshot, bool) {
 		providerCalls++
 		return detail, agentID == detail.Agent.AgentID
@@ -42,7 +42,7 @@ func TestBackgroundTasksAgentDetailProvidesAllViewsAndRevisionRefresh(t *testing
 	detail.Revision = 8
 	detail.Agent.Status = "completed"
 	detail.Messages = append(detail.Messages, engine.AgentDetailMessage{ID: "message-4", Role: "assistant", Content: "new live tail", Completed: true})
-	snapshot.Revision = 8
+	snapshot.Revision.Runtime = 8
 	panel.Refresh()
 	panel.detailTab = agentDetailTranscript
 	assertAgentDetailViewContains(t, panel.renderOutputView(72, 30), "new live tail")
@@ -60,7 +60,7 @@ func TestTeamsAndBackgroundPanelsShareAgentTranscriptDetail(t *testing.T) {
 	}
 
 	background := NewBackgroundTasksPanel(defaultStyles())
-	background.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
+	background.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot { return snapshot })
 	background.SetDetailProvider(provider)
 	background.Show()
 	background.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 30)
@@ -68,7 +68,7 @@ func TestTeamsAndBackgroundPanelsShareAgentTranscriptDetail(t *testing.T) {
 	backgroundView := stripANSIForTest(background.renderOutputView(72, 30))
 
 	teams := NewTeamsPanel(defaultStyles())
-	teams.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
+	teams.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot { return snapshot })
 	teams.SetDetailProvider(provider)
 	teams.Show()
 	teams.HandleKey(tea.KeyPressMsg{Code: tea.KeyTab}, 30)
@@ -105,54 +105,59 @@ func TestBackgroundAgentDetailKeyboardControlsSendResumeAndAbort(t *testing.T) {
 	detail.Thread.LastTerminal = nil
 	detail.Agent.Error = ""
 	snapshot := agentListFixture(detail)
-	snapshot.Tasks["agent:agent-detail"] = func() engine.AppStateTask {
-		row := snapshot.Tasks["agent:agent-detail"]
-		row.Status = "running"
-		return row
-	}()
+	snapshot.Executions[0].Phase = engine.TaskExplorerExecutionRunning
+	snapshot.Executions[0].Status = "running"
+	snapshot.Executions[0].AllowedActions = []engine.TaskExplorerAction{
+		engine.TaskExplorerActionSend, engine.TaskExplorerActionPause,
+		engine.TaskExplorerActionCancel,
+	}
 	var sentAgent, sentContent string
 	abortCalls := 0
 	pauseCalls := 0
 	resumeCalls := 0
 	panel := NewBackgroundTasksPanel(defaultStyles())
-	panel.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
+	panel.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot { return snapshot })
 	panel.SetDetailProvider(func(agentID string) (engine.AgentDetailSnapshot, bool) {
 		return detail, agentID == detail.Agent.AgentID
 	})
-	panel.SetControlProviders(func(agentID, content string) (engine.AgentMessageResult, error) {
-		sentAgent, sentContent = agentID, content
-		detail.PendingMessageCount++
-		detail.Messages = append(detail.Messages, engine.AgentDetailMessage{ID: "optimistic-1", Role: "user", Content: content})
-		return engine.AgentMessageResult{AgentID: agentID, Disposition: "queued", MessageID: "optimistic-1"}, nil
-	}, func(agentID string) error {
-		abortCalls++
-		if agentID != detail.Agent.AgentID {
-			t.Fatalf("abort Agent ID = %q", agentID)
+	panel.SetActionProvider(func(request engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult {
+		switch request.Action {
+		case engine.TaskExplorerActionSend,
+			engine.TaskExplorerActionContinue:
+			sentAgent, sentContent = request.AgentID, request.Payload
+			detail.PendingMessageCount++
+			detail.Messages = append(
+				detail.Messages,
+				engine.AgentDetailMessage{
+					ID:      "optimistic-1",
+					Role:    "user",
+					Content: request.Payload,
+				},
+			)
+		case engine.TaskExplorerActionCancel:
+			abortCalls++
+			detail.Agent.Status = "aborted"
+			detail.Thread.Status = engine.RuntimeThreadAborted
+		case engine.TaskExplorerActionPause:
+			pauseCalls++
+			detail.SteeringState = "paused"
+			snapshot.Executions[0].AllowedActions = []engine.TaskExplorerAction{
+				engine.TaskExplorerActionSend,
+				engine.TaskExplorerActionResume,
+				engine.TaskExplorerActionCancel,
+			}
+		case engine.TaskExplorerActionResume:
+			resumeCalls++
+			detail.SteeringState = "running"
+			snapshot.Executions[0].AllowedActions = []engine.TaskExplorerAction{
+				engine.TaskExplorerActionSend,
+				engine.TaskExplorerActionPause,
+				engine.TaskExplorerActionCancel,
+			}
 		}
-		detail.Agent.Status = "aborted"
-		detail.Thread.Status = engine.RuntimeThreadAborted
 		detail.Revision++
-		snapshot.Revision = detail.Revision
-		return nil
-	})
-	panel.SetSteeringProviders(func(agentID string) error {
-		pauseCalls++
-		if agentID != detail.Agent.AgentID {
-			t.Fatalf("pause Agent ID = %q", agentID)
-		}
-		detail.SteeringState = "paused"
-		detail.Revision++
-		snapshot.Revision = detail.Revision
-		return nil
-	}, func(agentID string) error {
-		resumeCalls++
-		if agentID != detail.Agent.AgentID {
-			t.Fatalf("resume Agent ID = %q", agentID)
-		}
-		detail.SteeringState = "running"
-		detail.Revision++
-		snapshot.Revision = detail.Revision
-		return nil
+		snapshot.Revision.Runtime = detail.Revision
+		return engine.TaskExplorerActionResult{RequestID: request.RequestID, BoardID: request.BoardID, BoardRevision: request.BoardRevision, RuntimeRevision: request.RuntimeRevision, AgentID: request.AgentID, Generation: request.Generation, Action: request.Action, Outcome: "accepted"}
 	})
 	panel.Show()
 	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 30)
@@ -192,12 +197,17 @@ func TestBackgroundAgentDetailKeyboardControlsSendResumeAndAbort(t *testing.T) {
 	detail.Agent.Status = "completed"
 	detail.Thread.Status = engine.RuntimeThreadCompleted
 	detail.Revision++
-	snapshot.Revision = detail.Revision
+	snapshot.Revision.Runtime = detail.Revision
+	snapshot.Executions[0].Status = "completed"
+	snapshot.Executions[0].Phase = engine.TaskExplorerExecutionCompleted
+	snapshot.Executions[0].AllowedActions = []engine.TaskExplorerAction{
+		engine.TaskExplorerActionContinue,
+	}
 	panel.Refresh()
-	panel.SetControlProviders(func(agentID, content string) (engine.AgentMessageResult, error) {
-		sentAgent, sentContent = agentID, content
-		return engine.AgentMessageResult{AgentID: agentID, Disposition: "resumed", MessageID: "resume-1"}, nil
-	}, nil)
+	panel.SetActionProvider(func(request engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult {
+		sentAgent, sentContent = request.AgentID, request.Payload
+		return engine.TaskExplorerActionResult{RequestID: request.RequestID, BoardID: request.BoardID, BoardRevision: request.BoardRevision, RuntimeRevision: request.RuntimeRevision, AgentID: request.AgentID, Generation: request.Generation, Action: request.Action, Outcome: "accepted"}
+	})
 	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune{'i'})}, 30)
 	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyExtended, Text: string([]rune("resume work"))}, 30)
 	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 30)
@@ -210,19 +220,10 @@ func TestTeamsAgentPeekIsReadOnlyAndSelectsExistingThread(t *testing.T) {
 	detail := agentDetailFixture(time.Now())
 	detail.Agent.Status = "running"
 	snapshot := agentListFixture(detail)
-	row := snapshot.Tasks["agent:agent-detail"]
-	row.Status = "running"
-	snapshot.Tasks["agent:agent-detail"] = row
+	snapshot.Executions[0].Phase = engine.TaskExplorerExecutionRunning
+	snapshot.Executions[0].Status = "running"
 	panel := NewTeamsPanel(defaultStyles())
-	panel.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
-	panel.SetThreadCatalogProvider(func() engine.RuntimeThreadCatalogSnapshot {
-		return engine.RuntimeThreadCatalogSnapshot{Threads: []engine.RuntimeThreadCatalogEntry{{
-			AgentID:  detail.Agent.AgentID,
-			ThreadID: detail.Agent.ThreadID,
-			Status:   engine.RuntimeThreadRunning,
-			Mode:     engine.ThreadModeLiveAttach,
-		}}}
-	})
+	panel.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot { return snapshot })
 	panel.SetDetailProvider(func(agentID string) (engine.AgentDetailSnapshot, bool) {
 		return detail, agentID == detail.Agent.AgentID
 	})
@@ -319,30 +320,17 @@ func agentDetailFixture(now time.Time) engine.AgentDetailSnapshot {
 	}
 }
 
-func agentListFixture(detail engine.AgentDetailSnapshot) engine.AppStateSnapshot {
-	return engine.AppStateSnapshot{
-		Revision: detail.Revision,
-		Tasks: map[string]engine.AppStateTask{
-			"agent:agent-detail": {
-				ID:          "agent:agent-detail",
-				Kind:        engine.AppStateTaskLocalAgent,
-				SourceID:    detail.Agent.AgentID,
-				Generation:  detail.Agent.Generation,
-				Name:        detail.Agent.Name,
-				Task:        detail.Agent.Task,
-				Description: detail.Agent.Description,
-				Status:      detail.Agent.Status,
-				StartedAt:   detail.Agent.StartedAt,
-				CompletedAt: detail.Agent.CompletedAt,
-				Progress: engine.AppStateTaskProgress{
-					ToolUses:     detail.Agent.Progress.ToolUses,
-					TotalTokens:  detail.Agent.Progress.TotalTokens,
-					LastToolName: detail.Agent.Progress.LastToolName,
-					Summary:      detail.Agent.Progress.Summary,
-				},
-			},
-		},
+func agentListFixture(detail engine.AgentDetailSnapshot) engine.TaskExplorerSnapshot {
+	phase := engine.TaskExplorerExecutionFailed
+	if detail.Agent.Status == "running" {
+		phase = engine.TaskExplorerExecutionRunning
 	}
+	return engine.TaskExplorerSnapshot{Available: true, BoardID: "detail-board", Revision: engine.TaskExplorerRevision{Board: detail.Revision, Runtime: detail.Revision}, Executions: []engine.TaskExplorerExecution{{
+		Key:       engine.RuntimeExecutionKey{AgentID: detail.Agent.AgentID, Generation: detail.Agent.Generation},
+		SessionID: detail.Agent.SessionID, ThreadID: detail.Agent.ThreadID, ParentSessionID: detail.Agent.ParentSessionID, ParentThreadID: detail.Agent.ParentThreadID, ParentAgentID: detail.Agent.ParentAgentID, ParentToolUseID: detail.Agent.ParentToolUseID,
+		Name: detail.Agent.Name, Task: detail.Agent.Task, Description: detail.Agent.Description, Activity: detail.Agent.Progress.LastToolName, Status: detail.Agent.Status, Phase: phase,
+		AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect, engine.TaskExplorerActionSwitch},
+	}}}
 }
 
 func assertAgentDetailViewContains(t *testing.T, view string, expected ...string) {

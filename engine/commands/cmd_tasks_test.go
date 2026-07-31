@@ -3,21 +3,27 @@ package commands
 import (
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/abietic/yhc/tools"
 )
 
 type fakeRuntimeSnapshotEngine struct {
-	snapshot tools.RuntimeTaskSnapshot
+	snapshot TaskExplorerInspectionSnapshot
 }
 
 func (f fakeRuntimeSnapshotEngine) RuntimeInspectionSnapshot() RuntimeInspectionSnapshot {
-	return RuntimeInspectionSnapshot{Tasks: f.snapshot}
+	return RuntimeInspectionSnapshot{TaskExplorer: f.snapshot}
 }
 
 func TestExecuteTasksReportsEmptyRuntimeSnapshot(t *testing.T) {
-	result, err := executeTasks(&CommandContext{Engine: fakeRuntimeSnapshotEngine{}}, "")
+	result, err := executeTasks(
+		&CommandContext{Engine: fakeRuntimeSnapshotEngine{
+			snapshot: TaskExplorerInspectionSnapshot{
+				Available:     true,
+				BoardID:       "board",
+				BoardRevision: 3,
+			},
+		}},
+		"",
+	)
 	if err != nil {
 		t.Fatalf("executeTasks returned error: %v", err)
 		return
@@ -26,8 +32,16 @@ func TestExecuteTasksReportsEmptyRuntimeSnapshot(t *testing.T) {
 		t.Fatal("expected command result")
 		return
 	}
-	if !strings.Contains(result.Output, "No runtime-visible tasks.") {
+	if !strings.Contains(result.Output, "No task explorer rows.") {
 		t.Fatalf("expected empty runtime snapshot output, got %q", result.Output)
+	}
+	for _, contract := range []string{
+		"durability=durable-session-workboard",
+		"control=read-only-command",
+	} {
+		if !strings.Contains(result.Output, contract) {
+			t.Fatalf("missing /tasks contract %q: %q", contract, result.Output)
+		}
 	}
 }
 
@@ -46,34 +60,36 @@ func TestExecuteTasksRejectsMutationWithoutRuntimeSideEffect(t *testing.T) {
 }
 
 func TestExecuteTasksReportsRuntimeAgentAndLocalTaskRecords(t *testing.T) {
-	started := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
-	updated := started.Add(2 * time.Minute)
-	result, err := executeTasks(&CommandContext{Engine: fakeRuntimeSnapshotEngine{snapshot: tools.RuntimeTaskSnapshot{
-		Agents: []tools.RuntimeAgentSnapshot{{
-			ID:                  "agent-1",
-			Type:                "local_agent",
-			Description:         "Inspect runtime",
-			Name:                "runtime-agent",
-			ToolUseID:           "toolu_agent",
-			Status:              "running",
-			StartedAt:           started,
-			ToolUseCount:        3,
-			TokenCount:          42,
-			LastToolName:        "Read",
-			Summary:             "checking files",
-			PendingMessageCount: 2,
-			OutputFile:          "/tmp/agent-1.out",
+	result, err := executeTasks(
+		&CommandContext{Engine: fakeRuntimeSnapshotEngine{
+			snapshot: TaskExplorerInspectionSnapshot{
+				Available:       true,
+				BoardID:         "board",
+				BoardRevision:   7,
+				RuntimeRevision: 9,
+				WorkItems: []TaskExplorerInspectionWorkItem{{
+					WorkItemID: "todo:1",
+					Status:     "in_progress",
+					ActiveForm: "Writing tests",
+					Owner:      "executor",
+				}},
+				Executions: []TaskExplorerInspectionExecution{{
+					AgentID:    "agent-1",
+					Generation: 4,
+					Status:     "running",
+					Name:       "runtime-agent",
+					Activity:   "Inspect runtime",
+				}},
+				Links: []TaskExplorerInspectionLink{{
+					WorkItemID: "todo:1",
+					AgentID:    "agent-1",
+					Generation: 4,
+					State:      "valid",
+				}},
+			},
 		}},
-		LocalTasks: []tools.LocalTaskSnapshot{{
-			ID:          "1",
-			Subject:     "Write tests",
-			Description: "Add snapshot coverage",
-			ActiveForm:  "Writing tests",
-			Status:      tools.TaskStatusInProgress,
-			Owner:       "executor",
-			UpdatedAt:   updated,
-		}},
-	}}}, "")
+		"",
+	)
 	if err != nil {
 		t.Fatalf("executeTasks returned error: %v", err)
 		return
@@ -81,12 +97,16 @@ func TestExecuteTasksReportsRuntimeAgentAndLocalTaskRecords(t *testing.T) {
 
 	output := result.Output
 	for _, want := range []string{
-		"Runtime Tasks Snapshot",
-		"Background agents (1)",
-		"● [agent-1] local_agent running Inspect runtime (@runtime-agent)",
-		"tool=Read tools=3 tokens=42 pending=2 summary=checking files",
-		"Local task records (1)",
-		"◐ [1] in_progress Write tests — Writing tests (owner: executor)",
+		"Task Explorer",
+		"durability=durable-session-workboard",
+		"control=read-only-command",
+		"board=board revision=7 runtime_revision=9",
+		"WorkItems (1)",
+		"[todo:1] in_progress Writing tests owner=executor",
+		"Executions (1)",
+		"[agent-1/4] running Inspect runtime",
+		"Links (1)",
+		"todo:1 -> agent-1/4 state=valid",
 	} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("expected output to contain %q, got:\n%s", want, output)

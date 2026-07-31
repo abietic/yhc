@@ -377,7 +377,7 @@ func TestSubAgentLaunchMetadataIsDurableBeforeFirstResponse(t *testing.T) {
 		t.Fatal("sub-agent model request did not start")
 	}
 
-	snapshot := runtimeState.TaskAgentSnapshot(started.ThreadID)
+	snapshot := runtimeState.TaskExplorerSnapshot(started.ThreadID).Runtime
 	agent, ok := snapshot.Agents[started.ID]
 	if !ok {
 		t.Fatalf("canonical runtime does not contain launched Agent: %#v", snapshot.Agents)
@@ -425,10 +425,12 @@ func TestSubAgentLaunchMetadataIsDurableBeforeFirstResponse(t *testing.T) {
 		t.Fatalf("launch metadata left temporary files: matches=%v err=%v", matches, globErr)
 	}
 
-	selected := SelectTaskAgentSnapshot(runtimeState.TaskAgentSnapshot(started.ThreadID), AppStateSnapshot{Tasks: map[string]AppStateTask{}}, tools.RuntimeTaskSnapshot{})
-	row := selected.Tasks[agentTaskAppStateID(started.ID)]
-	if selected.UsedFallback || row.Name != opts.Name || row.Model != opts.Model || row.TranscriptPath != agent.TranscriptPath {
-		t.Fatalf("canonical selector still needs launch fallback: %#v", selected)
+	selected := runtimeState.TaskExplorerSnapshot(started.ThreadID).Runtime
+	row := selected.Agents[started.ID]
+	if row.Name != opts.Name ||
+		row.Model != opts.Model ||
+		row.TranscriptPath != agent.TranscriptPath {
+		t.Fatalf("canonical runtime row = %#v", row)
 	}
 
 	close(model.release)
@@ -477,7 +479,7 @@ func TestSubAgentLaunchPersistenceFailureDoesNotStartExecutor(t *testing.T) {
 		t.Fatal("executor started after launch persistence failed")
 	default:
 	}
-	snapshot := runtimeState.TaskAgentSnapshot("child-thread-failure")
+	snapshot := runtimeState.TaskExplorerSnapshot("child-thread-failure").Runtime
 	agent := snapshot.Agents["agent-launch-failure"]
 	if agent.Status != "failed" || !strings.Contains(agent.Error, "create metadata dir") {
 		t.Fatalf("launch failure did not converge canonical state: %#v", agent)
@@ -623,7 +625,7 @@ func TestSubAgentExecutorRebuildsAndContinuesProgressOnResume(t *testing.T) {
 	if resumed.Progress.ActivitySummary != "Running go test ./..." {
 		t.Fatalf("resumed activity summary = %q", resumed.Progress.ActivitySummary)
 	}
-	runtimeAgent := runtimeState.TaskAgentSnapshot(started.ThreadID).Agents[started.ID]
+	runtimeAgent := runtimeState.TaskExplorerSnapshot(started.ThreadID).Runtime.Agents[started.ID]
 	if runtimeAgent.Status != "running" || runtimeAgent.Generation != 2 || runtimeAgent.Task != "continue" {
 		t.Fatalf("resume launch metadata did not converge before completion: %#v", runtimeAgent)
 	}

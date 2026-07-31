@@ -503,10 +503,16 @@ func TestTaskAgentViewsConvergeOnCanonicalRuntimeSelector(t *testing.T) {
 	)
 
 	app.backgroundTasks.Refresh()
-	if len(app.backgroundTasks.items) != 1 {
+	if len(app.backgroundTasks.items) != 2 {
 		t.Fatalf("Ctrl+B rows = %#v", app.backgroundTasks.items)
 	}
-	background := app.backgroundTasks.items[0]
+	var background bgTaskItem
+	for _, item := range app.backgroundTasks.items {
+		if item.kind == "agent" {
+			background = item
+			break
+		}
+	}
 	if background.id != "agent-selector" ||
 		background.status != "running" ||
 		background.summary != "Reading selector.go" {
@@ -567,19 +573,6 @@ func newTaskPanelTestApp(t *testing.T, width, height int) (*App, *engine.QueryEn
 	app.height = height
 	app.updateLayout()
 	return app, eng
-}
-
-func addAppStateTask(eng *engine.QueryEngine, id, subject, status string, updatedAt time.Time) {
-	eng.ObserveAppStateEvent(engine.QueryEvent{
-		Type: engine.EventTaskLifecycle,
-		TaskLifecycle: &engine.TaskLifecycleEvent{
-			Phase:     "updated",
-			TaskID:    id,
-			Subject:   subject,
-			Status:    status,
-			UpdatedAt: updatedAt,
-		},
-	})
 }
 
 func (a *App) buildTaskPanelViewForTest() string {

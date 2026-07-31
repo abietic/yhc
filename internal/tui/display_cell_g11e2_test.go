@@ -163,7 +163,7 @@ func g11E2RenderedSurfaceMatrix(
 
 	background := NewBackgroundTasksPanel(styles)
 	background.SetRenderEnvironment(env)
-	background.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
+	background.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot { return snapshot })
 	background.SetDetailProvider(func(string) (engine.AgentDetailSnapshot, bool) {
 		return detail, true
 	})
@@ -172,7 +172,7 @@ func g11E2RenderedSurfaceMatrix(
 
 	teams := NewTeamsPanel(styles)
 	teams.SetRenderEnvironment(env)
-	teams.SetSnapshotProvider(func() engine.AppStateSnapshot { return snapshot })
+	teams.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot { return snapshot })
 	teams.Show()
 	teamsView := teams.Overlay(base, width, height)
 
@@ -184,7 +184,6 @@ func g11E2RenderedSurfaceMatrix(
 		DisplayCellProfile: &profile,
 	})
 	updateAppSilent(taskApp, tea.WindowSizeMsg{Width: width, Height: height})
-	addAppStateTask(queryEngine, "1", fixture, "in_progress", now)
 	taskApp.taskExplorer.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
 		return p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
 			BoardID: "board", WorkItemID: "1", Title: fixture,

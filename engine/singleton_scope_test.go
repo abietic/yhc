@@ -91,10 +91,9 @@ func TestAgentRunnerIsolationBetweenEngines(t *testing.T) {
 		t.Error("runners should be different instances")
 	}
 
-	// Bare context falls back to DefaultAgentRunner
 	gotDefault := tools.AgentRunnerFromCtx(ctx)
-	if gotDefault != tools.DefaultAgentRunner {
-		t.Error("bare context should fall back to DefaultAgentRunner")
+	if gotDefault != nil {
+		t.Error("bare context must fail closed without an AgentRunner owner")
 	}
 }
 
@@ -339,6 +338,41 @@ func TestConcurrentEnginesOwnAndShutdownIndependentRuntimes(t *testing.T) {
 	}
 	if second.Status != "running" {
 		t.Fatalf("other engine Agent status = %q, want running", second.Status)
+	}
+}
+
+func TestRootLineageSharesOneExplicitLogicalWorkRuntime(t *testing.T) {
+	rootDir := p311bPrivateDir(t)
+	root := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "lineage-session",
+		ThreadID:      "lineage-root",
+		CWD:           rootDir,
+		TranscriptDir: rootDir,
+	})
+	t.Cleanup(root.Close)
+	child := NewQueryEngine(QueryEngineConfig{
+		SessionID:           "lineage-session",
+		ThreadID:            "lineage-child",
+		RootSessionID:       "lineage-session",
+		AgentID:             "lineage-agent",
+		CWD:                 t.TempDir(),
+		TranscriptDir:       t.TempDir(),
+		RuntimeState:        root.runtimeState,
+		AgentRunner:         root.agentRunner,
+		TaskManager:         root.taskManager,
+		logicalWorkAdapter:  root.logicalWorkAdapter,
+		sessionDeletionGate: root.sessionDeletionGate,
+	})
+	t.Cleanup(child.Close)
+
+	if child.agentRunner != root.agentRunner ||
+		child.taskManager != root.taskManager ||
+		child.logicalWorkAdapter != root.logicalWorkAdapter ||
+		child.runtimeState != root.runtimeState {
+		t.Fatal("child QueryEngine allocated a second root-lineage owner")
+	}
+	if child.ownsAgentRunner {
+		t.Fatal("child QueryEngine claimed ownership of the shared AgentRunner")
 	}
 }
 

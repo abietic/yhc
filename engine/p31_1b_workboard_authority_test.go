@@ -62,9 +62,6 @@ func TestP311bQueryEngineBindsSingleAuthorityBeforeToolMutation(t *testing.T) {
 	); err != nil {
 		t.Fatalf("TodoWrite through QueryEngine: %v", err)
 	}
-	if got := tools.GetTodoListForAgent("session", ""); got != nil {
-		t.Fatalf("QueryEngine-bound Todo reached package global: %+v", got)
-	}
 	state := p311bInspect(t, dir, "session")
 	foundTodo := false
 	for _, item := range state.Record.Board.Items {
@@ -79,7 +76,7 @@ func TestP311bQueryEngineBindsSingleAuthorityBeforeToolMutation(t *testing.T) {
 	}
 }
 
-func TestP311bFirstCutoverSnapshotsLegacyChildTodoScope(t *testing.T) {
+func TestP311bExplicitChildTodoMutationOwnsFirstCutover(t *testing.T) {
 	dir := p311bPrivateDir(t)
 	childDir := p311bPrivateDir(t)
 	childTodos := []tools.TodoItem{{
@@ -87,11 +84,6 @@ func TestP311bFirstCutoverSnapshotsLegacyChildTodoScope(t *testing.T) {
 		Status:     "in_progress",
 		ActiveForm: "working child legacy todo",
 	}}
-	tools.SetTodoListForAgent("session", "child", childTodos)
-	t.Cleanup(func() {
-		tools.SetTodoListForAgent("session", "child", nil)
-	})
-
 	root := NewQueryEngine(QueryEngineConfig{
 		SessionID:     "session",
 		ThreadID:      "root-thread",
@@ -110,12 +102,20 @@ func TestP311bFirstCutoverSnapshotsLegacyChildTodoScope(t *testing.T) {
 		AgentID:            "child",
 		TranscriptDir:      childDir,
 		CWD:                childDir,
+		ToolRegistry:       p311bDefaultToolRegistry(),
 		TaskManager:        root.GetTaskManager(),
 		logicalWorkAdapter: root.logicalWorkAdapter,
 	})
 	t.Cleanup(child.Close)
 	if child.logicalWorkErr != nil {
 		t.Fatalf("register child legacy Todo scope: %v", child.logicalWorkErr)
+	}
+	if _, err := child.toolExecutor(
+		context.Background(),
+		"TodoWrite",
+		`{"todos":[{"content":"child legacy todo","status":"in_progress","activeForm":"working child legacy todo"}]}`,
+	); err != nil {
+		t.Fatalf("write child Todo through explicit owner: %v", err)
 	}
 
 	if _, err := root.GetTaskManager().CreateWithError(
@@ -145,7 +145,16 @@ func TestP311bFirstCutoverSnapshotsLegacyChildTodoScope(t *testing.T) {
 		t.Fatalf("%s missing child Todo scope: %+v", label, scopes)
 	}
 	assertScope("authority", state.Record.Compatibility.TodoScopes)
-	assertScope("backup", state.Backup.Compatibility.TodoScopes)
+	for _, candidate := range state.Backup.Compatibility.TodoScopes {
+		if candidate.SessionID == scope.SessionID &&
+			candidate.AgentID == scope.AgentID &&
+			len(candidate.CurrentItemIDs) != 0 {
+			t.Fatalf(
+				"backup child Todo scope includes post-cutover mutation: %+v",
+				candidate,
+			)
+		}
+	}
 	projected, err := root.logicalWorkAdapter.Todos(scope)
 	if err != nil {
 		t.Fatalf("project child Todo scope: %v", err)
@@ -153,6 +162,12 @@ func TestP311bFirstCutoverSnapshotsLegacyChildTodoScope(t *testing.T) {
 	if !reflect.DeepEqual(projected, childTodos) {
 		t.Fatalf("projected child Todos = %+v", projected)
 	}
+}
+
+func p311bDefaultToolRegistry() *tools.Registry {
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
+	return registry
 }
 
 func TestP311bPreparedQuarantineRejectsBeforeModelDispatch(t *testing.T) {

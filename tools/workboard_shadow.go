@@ -48,28 +48,6 @@ func observeWorkBoardTasks(ctx context.Context, manager *TaskManager) {
 	})
 }
 
-func observeWorkBoardTodos(
-	ctx context.Context,
-	sessionID string,
-	agentID string,
-	items []TodoItem,
-) {
-	observer := workBoardShadowObserverFromCtx(ctx)
-	if observer == nil {
-		return
-	}
-	snapshot := append([]TodoItem(nil), items...)
-	safelyObserveWorkBoard(func() {
-		observer.ObserveTodos(
-			WorkBoardTodoScope{
-				SessionID: sessionID,
-				AgentID:   agentID,
-			},
-			snapshot,
-		)
-	})
-}
-
 func safelyObserveWorkBoard(observe func()) {
 	defer func() {
 		_ = recover()

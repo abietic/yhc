@@ -21,16 +21,20 @@ const (
 type TaskExplorerAction string
 
 const (
-	TaskExplorerActionInspect  TaskExplorerAction = "inspect"
-	TaskExplorerActionSwitch   TaskExplorerAction = "switch"
-	TaskExplorerActionSend     TaskExplorerAction = "send"
-	TaskExplorerActionPause    TaskExplorerAction = "pause"
-	TaskExplorerActionResume   TaskExplorerAction = "resume"
-	TaskExplorerActionCancel   TaskExplorerAction = "cancel"
-	TaskExplorerActionContinue TaskExplorerAction = "continue"
+	TaskExplorerActionInspect     TaskExplorerAction = "inspect"
+	TaskExplorerActionSwitch      TaskExplorerAction = "switch"
+	TaskExplorerActionSend        TaskExplorerAction = "send"
+	TaskExplorerActionCancelInput TaskExplorerAction = "cancel_input"
+	TaskExplorerActionPause       TaskExplorerAction = "pause"
+	TaskExplorerActionResume      TaskExplorerAction = "resume"
+	TaskExplorerActionCancel      TaskExplorerAction = "cancel"
+	TaskExplorerActionContinue    TaskExplorerAction = "continue"
 )
 
-const maxTaskExplorerActionPayloadBytes = 64 * 1024
+const (
+	maxTaskExplorerActionPayloadBytes = 64 * 1024
+	maxTaskExplorerMessageIDBytes     = 512
+)
 
 type TaskExplorerActionRequest struct {
 	RequestID       string
@@ -39,6 +43,7 @@ type TaskExplorerActionRequest struct {
 	RuntimeRevision uint64
 	AgentID         string
 	Generation      int64
+	MessageID       string
 	Action          TaskExplorerAction
 	Payload         string
 }
@@ -50,6 +55,7 @@ type TaskExplorerActionResult struct {
 	RuntimeRevision uint64
 	AgentID         string
 	Generation      int64
+	MessageID       string
 	Action          TaskExplorerAction
 	Outcome         string
 	Conflict        string
@@ -126,6 +132,10 @@ type TaskExplorerExecution struct {
 	Description        string
 	Activity           string
 	Status             string
+	DisplayMode        string
+	LastToolName       string
+	ToolUseCount       int
+	TokenCount         int
 	Phase              TaskExplorerExecutionPhase
 	ObservationOrdinal uint64
 	OrdinalPresent     bool
@@ -194,6 +204,25 @@ type taskExplorerSelection struct {
 	runtime  RuntimeSnapshot
 }
 
+func joinRuntimeDisplayModes(
+	runtime RuntimeSnapshot,
+	runner tools.RuntimeTaskSnapshot,
+) RuntimeSnapshot {
+	for _, candidate := range runner.Agents {
+		agent, ok := runtime.Agents[candidate.ID]
+		if !ok ||
+			strings.TrimSpace(string(candidate.DisplayMode)) == "" ||
+			agent.Generation <= 0 ||
+			candidate.Generation <= 0 ||
+			agent.Generation != candidate.Generation {
+			continue
+		}
+		agent.DisplayMode = string(candidate.DisplayMode)
+		runtime.Agents[candidate.ID] = agent
+	}
+	return runtime
+}
+
 // TaskExplorerSnapshot returns the canonical bounded read model.
 func (e *QueryEngine) TaskExplorerSnapshot() TaskExplorerSnapshot {
 	return e.taskExplorerSelection(nil).snapshot
@@ -221,7 +250,7 @@ func (e *QueryEngine) taskExplorerSelection(
 
 	runtime := e.runtimeState.TaskExplorerSnapshot(threadID)
 	runner := tools.RuntimeTaskSnapshotFrom(agentRunner, nil)
-	runtime.Runtime = joinTaskAgentDisplayModes(runtime.Runtime, runner)
+	runtime.Runtime = joinRuntimeDisplayModes(runtime.Runtime, runner)
 	joinTaskExplorerDisplayModes(&runtime, runner)
 	if adapter == nil {
 		return taskExplorerSelection{
@@ -258,6 +287,21 @@ func declareTaskExplorerActions(
 	if snapshot == nil {
 		return
 	}
+	if !snapshot.Available {
+		for index := range snapshot.Executions {
+			row := &snapshot.Executions[index]
+			row.AllowedActions = []TaskExplorerAction{
+				TaskExplorerActionInspect,
+			}
+			if strings.TrimSpace(row.ThreadID) != "" {
+				row.AllowedActions = append(
+					row.AllowedActions,
+					TaskExplorerActionSwitch,
+				)
+			}
+		}
+		return
+	}
 	for i := range snapshot.Executions {
 		row := &snapshot.Executions[i]
 		actions := []TaskExplorerAction{TaskExplorerActionInspect}
@@ -284,6 +328,15 @@ func declareTaskExplorerActions(
 					TaskExplorerActionSend,
 					TaskExplorerActionCancel,
 				)
+				if runner.HasPendingAgentMessageGeneration(
+					row.Key.AgentID,
+					row.Key.Generation,
+				) {
+					actions = append(
+						actions,
+						TaskExplorerActionCancelInput,
+					)
+				}
 				if runner.IsAgentGenerationPaused(
 					row.Key.AgentID,
 					row.Key.Generation,
@@ -329,6 +382,7 @@ func (e *QueryEngine) ApplyTaskExplorerAction(
 		RuntimeRevision: snapshot.Revision.Runtime,
 		AgentID:         request.AgentID,
 		Generation:      request.Generation,
+		MessageID:       request.MessageID,
 		Action:          request.Action,
 	}
 	conflict := func(code, message string) TaskExplorerActionResult {
@@ -375,24 +429,44 @@ func (e *QueryEngine) ApplyTaskExplorerAction(
 		}
 	}
 	if row == nil {
+		if request.Action == TaskExplorerActionCancelInput {
+			result.Outcome = "stale_generation"
+			return result
+		}
 		return conflict(
 			"missing_execution",
 			"exact execution generation no longer resolves",
-		)
-	}
-	if !taskExplorerActionAllowed(row.AllowedActions, request.Action) {
-		return conflict(
-			"unsupported_action",
-			fmt.Sprintf(
-				"action %q is unavailable for exact execution generation",
-				request.Action,
-			),
 		)
 	}
 	if len(request.Payload) > maxTaskExplorerActionPayloadBytes {
 		return conflict(
 			"payload_too_large",
 			"action payload exceeds 64 KiB",
+		)
+	}
+	if len(request.MessageID) > maxTaskExplorerMessageIDBytes {
+		return conflict(
+			"message_id_too_large",
+			"MessageID exceeds 512 bytes",
+		)
+	}
+	if request.Action == TaskExplorerActionCancelInput &&
+		!row.ReplayOnly &&
+		!row.Predispatch {
+		// A displayed cancellation can legitimately race a child drain. Keep
+		// exact-generation cancellation admissible long enough for the runner
+		// to return input_not_pending instead of degrading into a generic
+		// unsupported-action conflict.
+	} else if !taskExplorerActionAllowed(
+		row.AllowedActions,
+		request.Action,
+	) {
+		return conflict(
+			"unsupported_action",
+			fmt.Sprintf(
+				"action %q is unavailable for exact execution generation",
+				request.Action,
+			),
 		)
 	}
 	result.SessionID = row.SessionID
@@ -415,12 +489,34 @@ func (e *QueryEngine) ApplyTaskExplorerAction(
 		_, err := e.agentRunner.QueueAgentMessageGeneration(
 			request.AgentID,
 			request.Generation,
-			tools.MessagePayload{Content: request.Payload},
+			tools.MessagePayload{
+				Content: request.Payload,
+				Metadata: map[string]any{
+					"command_uuid": request.RequestID,
+				},
+			},
 		)
 		if err != nil {
 			return conflict("action_conflict", err.Error())
 		}
+		result.MessageID = request.RequestID
 		result.Outcome = "sent"
+	case TaskExplorerActionCancelInput:
+		if strings.TrimSpace(request.MessageID) == "" {
+			return conflict(
+				"invalid_request",
+				"cancel_input requires MessageID",
+			)
+		}
+		outcome, err := e.agentRunner.CancelAgentMessageGeneration(
+			request.AgentID,
+			request.Generation,
+			request.MessageID,
+		)
+		if err != nil {
+			return conflict("action_conflict", err.Error())
+		}
+		result.Outcome = outcome
 	case TaskExplorerActionPause:
 		if err := e.agentRunner.PauseAgentGeneration(
 			request.AgentID,
@@ -540,7 +636,10 @@ func selectTaskExplorerSnapshot(
 	inputLinks []WorkExecutionLink,
 ) TaskExplorerSnapshot {
 	if !projection.Available {
-		return unavailableTaskExplorerSnapshot("workboard_not_authoritative")
+		return unavailableTaskExplorerRuntimeSnapshot(
+			"workboard_not_authoritative",
+			runtime,
+		)
 	}
 	out := TaskExplorerSnapshot{
 		Available: true,
@@ -612,6 +711,34 @@ func unavailableTaskExplorerSnapshot(reason string) TaskExplorerSnapshot {
 	}
 }
 
+func unavailableTaskExplorerRuntimeSnapshot(
+	reason string,
+	runtime RuntimeTaskExplorerSnapshot,
+) TaskExplorerSnapshot {
+	out := unavailableTaskExplorerSnapshot(reason)
+	out.Revision.Runtime = runtime.Runtime.Revision
+	executions, _, attention := taskExplorerExecutions(runtime)
+	if runtime.HiddenLiveExecutions > 0 {
+		attention = append(attention, TaskExplorerAttention{
+			Category: "live_execution_overflow",
+			Reason:   "live execution rows exceed the primary explorer bound",
+		})
+	}
+	if runtime.DroppedEvents > 0 || runtime.EvictedExecutionGenerations > 0 {
+		attention = append(attention, TaskExplorerAttention{
+			Category: "runtime_truncated",
+			Reason:   "process-local runtime observations were bounded",
+		})
+	}
+	sortTaskExplorerAttention(attention)
+	out.Executions, out.Hidden.Executions = boundTaskExplorerExecutions(executions)
+	out.Attention, out.Hidden.Attention = boundTaskExplorerAttention(attention)
+	out.Hidden.RuntimeEventsDropped = runtime.DroppedEvents
+	out.Hidden.ExecutionGenerationsEvicted = runtime.EvictedExecutionGenerations
+	out.Hidden.HiddenLiveExecutions = runtime.HiddenLiveExecutions
+	return out
+}
+
 func newTaskExplorerHiddenCounts() TaskExplorerHiddenCounts {
 	return TaskExplorerHiddenCounts{
 		WorkItems:  map[string]int{},
@@ -647,6 +774,10 @@ func taskExplorerExecutions(
 			Description:        truncateTaskExplorerText(agent.Description),
 			Activity:           truncateTaskExplorerText(agent.Progress.Summary),
 			Status:             truncateTaskExplorerText(agent.Status),
+			DisplayMode:        truncateTaskExplorerText(agent.DisplayMode),
+			LastToolName:       truncateTaskExplorerText(agent.Progress.LastToolName),
+			ToolUseCount:       agent.Progress.ToolUses,
+			TokenCount:         agent.Progress.TotalTokens,
 			Phase:              phase,
 			ObservationOrdinal: observation.ObservationOrdinal,
 			OrdinalPresent:     observation.OrdinalPresent,

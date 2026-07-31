@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/tools"
@@ -163,6 +162,67 @@ func TestTaskExplorerSelectorIsDeterministicBoundedAndExplicit(t *testing.T) {
 	}
 }
 
+func TestTaskExplorerUnavailableWorkBoardRetainsExactReadOnlyExecutions(
+	t *testing.T,
+) {
+	key := RuntimeExecutionKey{AgentID: "legacy-agent", Generation: 3}
+	runtime := RuntimeTaskExplorerSnapshot{
+		Runtime: RuntimeSnapshot{
+			Revision:  9,
+			Threads:   map[string]RuntimeThreadSnapshot{},
+			Agents:    map[string]RuntimeAgentSnapshot{},
+			Tasks:     map[string]RuntimeTaskSnapshot{},
+			Worktrees: map[string]RuntimeWorktreeSnapshot{},
+		},
+		Executions: map[RuntimeExecutionKey]RuntimeExecutionSnapshot{
+			key: {
+				Key: key,
+				Agent: RuntimeAgentSnapshot{
+					AgentID:     key.AgentID,
+					Generation:  key.Generation,
+					ThreadID:    "legacy-thread",
+					Status:      "running",
+					DisplayMode: "foreground",
+					Progress: RuntimeAgentProgressSnapshot{
+						LastToolName: "Read",
+						ToolUses:     4,
+						TotalTokens:  512,
+					},
+				},
+			},
+		},
+	}
+	snapshot := selectTaskExplorerSnapshot(
+		workboard.ProjectionSnapshot{},
+		runtime,
+		nil,
+	)
+	declareTaskExplorerActions(&snapshot, tools.NewAgentRunner(1))
+	if snapshot.Available ||
+		snapshot.UnavailableReason != "workboard_not_authoritative" ||
+		snapshot.Revision.Runtime != 9 ||
+		len(snapshot.Executions) != 1 ||
+		snapshot.Executions[0].Key != key ||
+		snapshot.Executions[0].DisplayMode != "foreground" ||
+		snapshot.Executions[0].LastToolName != "Read" ||
+		snapshot.Executions[0].ToolUseCount != 4 ||
+		snapshot.Executions[0].TokenCount != 512 {
+		t.Fatalf("legacy read-only snapshot = %+v", snapshot)
+	}
+	if !reflect.DeepEqual(
+		snapshot.Executions[0].AllowedActions,
+		[]TaskExplorerAction{
+			TaskExplorerActionInspect,
+			TaskExplorerActionSwitch,
+		},
+	) {
+		t.Fatalf(
+			"legacy execution actions = %v",
+			snapshot.Executions[0].AllowedActions,
+		)
+	}
+}
+
 func TestTaskExplorerSelectorReportsPrimaryBoundsAndArchivePage(t *testing.T) {
 	items := make([]workboard.WorkItem, 0, 129)
 	for index := range 129 {
@@ -242,51 +302,6 @@ func TestTaskExplorerSelectorReportsPrimaryBoundsAndArchivePage(t *testing.T) {
 	)
 	if len(last.Rows) != 1 || last.HasMore || last.NextOffset != 101 {
 		t.Fatalf("archive tail = %#v", last)
-	}
-}
-
-func TestTaskAgentSnapshotCompatibilityUsesCanonicalSelectionInput(t *testing.T) {
-	store := NewRuntimeStateStore()
-	agent := RuntimeAgentSnapshot{
-		AgentID:         "agent-compat",
-		Generation:      1,
-		SessionID:       "child-session",
-		ThreadID:        "child-thread",
-		ParentSessionID: "root-session",
-		ParentThreadID:  "root-thread",
-		Description:     "compatibility row",
-		Status:          "running",
-		StartedAt:       time.Date(2026, 7, 31, 1, 0, 0, 0, time.UTC),
-		UpdatedAt:       time.Date(2026, 7, 31, 1, 0, 1, 0, time.UTC),
-	}
-	if err := store.RestoreAgentSnapshot(agent, nil, true); err != nil {
-		t.Fatalf("restore live compatibility row: %v", err)
-	}
-	executions := store.TaskExplorerSnapshot("root-thread").Executions
-	execution := executions[RuntimeExecutionKey{
-		AgentID: agent.AgentID, Generation: agent.Generation,
-	}]
-	if !execution.OrdinalPresent || execution.ObservationOrdinal == 0 ||
-		execution.ReplayOnly {
-		t.Fatalf("live restore execution ordering = %#v", execution)
-	}
-	engine := &QueryEngine{
-		config:       QueryEngineConfig{ThreadID: "root-thread"},
-		runtimeState: store,
-	}
-	legacyRuntime := store.TaskAgentSnapshot("root-thread")
-	want := SelectTaskAgentSnapshot(
-		legacyRuntime,
-		engine.AppStateSnapshot(),
-		tools.RuntimeTaskSnapshot{},
-	)
-	got := engine.TaskAgentSnapshot()
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("compatibility adapter changed current output:\ngot=%#v\nwant=%#v", got, want)
-	}
-	if snapshot := engine.TaskExplorerSnapshot(); snapshot.Available ||
-		snapshot.UnavailableReason != "workboard_unavailable" {
-		t.Fatalf("adapter-free explorer availability = %#v", snapshot)
 	}
 }
 

@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -53,13 +52,6 @@ func TestResponsiveLayoutSizeMatrix(t *testing.T) {
 
 func TestResponsiveAppMatrixBoundsAndWideSidebar(t *testing.T) {
 	query := responsiveTestEngine(t)
-	query.ObserveAppStateEvent(engine.QueryEvent{
-		Type: engine.EventTaskProgress,
-		TaskProgress: &engine.TaskProgressEvent{
-			TaskID: "agent-1", Description: "Review responsive layout",
-			LastToolName: "Read", Usage: engine.TaskProgressUsage{ToolUses: 3},
-		},
-	})
 	app := New(Config{Engine: query, Resumed: true, Model: "test-model"})
 	explorer := p313ExplorerSnapshot()
 	explorer.Executions = []engine.TaskExplorerExecution{
@@ -91,12 +83,6 @@ func TestResponsiveAppMatrixBoundsAndWideSidebar(t *testing.T) {
 
 func TestCompactModeKeepsPanelCommandsReachable(t *testing.T) {
 	query := responsiveTestEngine(t)
-	query.ObserveAppStateEvent(engine.QueryEvent{
-		Type: engine.EventTaskLifecycle,
-		TaskLifecycle: &engine.TaskLifecycleEvent{
-			TaskID: "task-1", Subject: "Run tests", Status: "in_progress", UpdatedAt: time.Now(),
-		},
-	})
 	app := New(Config{Engine: query, Resumed: true})
 	updateAppSilent(app, tea.WindowSizeMsg{Width: 40, Height: 20})
 	if app.layout.mode != layoutModeCompact || app.layout.sidebarRect.Width != 0 {

@@ -57,13 +57,16 @@ func TaskListTool() ToolImpl {
 }
 
 func executeTaskList(input string) (string, error) {
-	return executeTaskListWithManager(input, DefaultTaskManager())
+	return executeTaskListWithManager(input, nil)
 }
 
 func executeTaskListWithManager(
 	input string,
 	manager *TaskManager,
 ) (string, error) {
+	if manager == nil {
+		return "", ErrMissingToolOwner
+	}
 	var params struct {
 		Status string `json:"status"`
 	}

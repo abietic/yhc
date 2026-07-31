@@ -239,13 +239,6 @@ func TestG11ACrossRunEGCControlSplitCharacterization(t *testing.T) {
 
 func TestG11D2WideAppTableSidebarProfileColumns(t *testing.T) {
 	query := responsiveTestEngine(t)
-	query.ObserveAppStateEvent(engine.QueryEvent{
-		Type: engine.EventTaskProgress,
-		TaskProgress: &engine.TaskProgressEvent{
-			TaskID: "g11a-agent", Description: "live sidebar row",
-			LastToolName: "Read", Usage: engine.TaskProgressUsage{ToolUses: 1},
-		},
-	})
 	app := New(Config{Engine: query, Resumed: true, Model: "test-model"})
 	explorer := p313ExplorerSnapshot()
 	explorer.Executions = []engine.TaskExplorerExecution{

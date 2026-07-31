@@ -76,7 +76,7 @@ func TaskUpdateTool() ToolImpl {
 			}),
 		},
 		Execute: func(input string) (string, error) {
-			return executeTaskUpdateWithManager(input, DefaultTaskManager())
+			return executeTaskUpdateWithManager(input, nil)
 		},
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
 			manager, err := taskManagerForToolContext(ctx)
@@ -110,6 +110,9 @@ func executeTaskUpdateWithManagerAndMutation(
 	input string,
 	manager *TaskManager,
 ) (string, bool, error) {
+	if manager == nil {
+		return "", false, ErrMissingToolOwner
+	}
 	var params struct {
 		TaskID       string         `json:"task_id"`
 		TaskId       string         `json:"taskId"` //nolint:revive // backward compat JSON key

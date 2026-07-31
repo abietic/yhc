@@ -51,7 +51,7 @@ const (
 	StatePermission
 	StateResume
 	StateExpand          // dedicated scrollable expand view
-	StateTaskPanel       // scrollable task panel (all tasks from AppState)
+	StateTaskPanel       // scrollable canonical TaskExplorer panel
 	StateHelp            // help overlay showing keybindings and commands
 	StateSearch          // search overlay for finding text in conversation
 	StateBypassConfirm   // bypass permissions confirmation dialog
@@ -255,15 +255,14 @@ type App struct {
 	taskPanelLines  []string // pre-rendered task panel lines
 	taskPanelOffset int      // scroll offset
 
-	agentTraceProvider        func() []engine.AgentParentTraceSnapshot
-	taskAgentSnapshotProvider func() engine.AppStateSnapshot
-	threadCatalogProvider     func() engine.RuntimeThreadCatalogSnapshot
-	threadAttentionProvider   func() []engine.RuntimeThreadAttentionSnapshot
-	agentDetailProvider       func(string) (engine.AgentDetailSnapshot, bool)
-	agentTranscriptProvider   agentTranscriptPageProvider
-	agentSendProvider         func(string, string) (engine.AgentMessageResult, error)
-	agentCancelInputProvider  func(string, string) (bool, error)
-	spinnerTickScheduled      bool
+	agentTraceProvider         func() []engine.AgentParentTraceSnapshot
+	taskExplorerSnapshotSource func() engine.TaskExplorerSnapshot
+	taskExplorerActionProvider func(engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult
+	threadCatalogProvider      func() engine.RuntimeThreadCatalogSnapshot
+	threadAttentionProvider    func() []engine.RuntimeThreadAttentionSnapshot
+	agentDetailProvider        func(string) (engine.AgentDetailSnapshot, bool)
+	agentTranscriptProvider    agentTranscriptPageProvider
+	spinnerTickScheduled       bool
 }
 
 // StatusLineFunc is a hook that can customize the status line content.
@@ -410,7 +409,7 @@ func New(cfg Config) *App {
 	app.projectModalRenderEnvironment()
 
 	app.mascotAnim = NewMascotAnimator(chooser)
-	app.bindTaskAgentSnapshotProvider()
+	app.bindTaskExplorerProviders()
 
 	// Show first-run guidance if this is a new installation.
 	if state := onboarding.CheckOnboardingNeeded(); state.IsFirstRun {
@@ -463,7 +462,7 @@ func (a *App) SetEngine(eng *engine.QueryEngine) {
 		a.commandRegistry = eng.GetCommandRegistry()
 		a.rebindLeaderThreadView(eng.ThreadID())
 	}
-	a.bindTaskAgentSnapshotProvider()
+	a.bindTaskExplorerProviders()
 	if eng != nil {
 		a.permMode = eng.PermissionMode()
 	}
@@ -471,40 +470,27 @@ func (a *App) SetEngine(eng *engine.QueryEngine) {
 	a.rotateWelcomeTip()
 }
 
-func (a *App) bindTaskAgentSnapshotProvider() {
-	var provider func() engine.AppStateSnapshot
+func (a *App) bindTaskExplorerProviders() {
 	var explorerProvider func() engine.TaskExplorerSnapshot
 	var explorerAction func(
 		engine.TaskExplorerActionRequest,
 	) engine.TaskExplorerActionResult
 	var detailProvider func(string) (engine.AgentDetailSnapshot, bool)
 	var transcriptProvider agentTranscriptPageProvider
-	var sendProvider func(string, string) (engine.AgentMessageResult, error)
-	var cancelInputProvider func(string, string) (bool, error)
-	var abortProvider func(string) error
-	var pauseProvider func(string) error
-	var resumeProvider func(string) error
 	var traceProvider func() []engine.AgentParentTraceSnapshot
 	var mcpManager *tools.MCPToolManager
-	var taskManager *tools.TaskManager
 	if a != nil && a.engine != nil {
-		provider = a.engine.TaskAgentSnapshot
 		explorerProvider = a.engine.TaskExplorerSnapshot
 		explorerAction = a.engine.ApplyTaskExplorerAction
 		detailProvider = a.engine.AgentDetailSnapshot
 		transcriptProvider = a.engine.AgentTranscriptPage
-		sendProvider = a.engine.SendAgentMessage
-		cancelInputProvider = a.engine.CancelAgentQueuedInput
-		abortProvider = a.engine.AbortAgent
-		pauseProvider = a.engine.PauseAgent
-		resumeProvider = a.engine.ResumeAgent
 		traceProvider = a.engine.AgentParentTraceSnapshots
 		mcpManager = a.engine.GetMCPManager()
-		taskManager = a.engine.GetTaskManager()
 	}
 	if a != nil {
 		a.agentTraceProvider = traceProvider
-		a.taskAgentSnapshotProvider = provider
+		a.taskExplorerSnapshotSource = explorerProvider
+		a.taskExplorerActionProvider = explorerAction
 		if a.taskExplorer != nil {
 			a.taskExplorer.SetSnapshotProvider(explorerProvider)
 			a.taskExplorer.SetActionProvider(explorerAction)
@@ -513,27 +499,20 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 		a.threadAttentionProvider = nil
 		a.agentDetailProvider = detailProvider
 		a.agentTranscriptProvider = transcriptProvider
-		a.agentSendProvider = sendProvider
-		a.agentCancelInputProvider = cancelInputProvider
 		if a.engine != nil {
 			a.threadCatalogProvider = a.engine.ThreadCatalogSnapshot
 			a.threadAttentionProvider = a.engine.ThreadAttentionSnapshots
 		}
 	}
 	if a != nil && a.backgroundTasks != nil {
-		a.backgroundTasks.SetSnapshotProvider(provider)
 		a.backgroundTasks.SetExplorerSnapshotProvider(explorerProvider)
-		a.backgroundTasks.SetTaskManager(taskManager)
+		a.backgroundTasks.SetActionProvider(explorerAction)
 		a.backgroundTasks.SetDetailProvider(detailProvider)
 		a.backgroundTasks.SetTranscriptProvider(transcriptProvider)
 		a.backgroundTasks.SetTranscriptSelectionProvider(a.agentTranscriptSelectionByAgent)
-		a.backgroundTasks.SetControlProviders(sendProvider, abortProvider)
-		a.backgroundTasks.SetSteeringProviders(pauseProvider, resumeProvider)
 	}
 	if a != nil && a.teamsPanel != nil {
-		a.teamsPanel.SetSnapshotProvider(provider)
 		a.teamsPanel.SetExplorerSnapshotProvider(explorerProvider)
-		a.teamsPanel.SetThreadCatalogProvider(a.threadCatalogProvider)
 		a.teamsPanel.SetDetailProvider(detailProvider)
 		a.teamsPanel.SetTranscriptProvider(transcriptProvider)
 		a.teamsPanel.SetTranscriptSelectionProvider(a.agentTranscriptSelectionByAgent)
@@ -552,13 +531,6 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 			a.mentionIndex.readMCP = mcpManager.ReadResource
 		}
 	}
-}
-
-func (a *App) taskAgentSnapshot() engine.AppStateSnapshot {
-	if a == nil || a.engine == nil {
-		return engine.AppStateSnapshot{Tasks: map[string]engine.AppStateTask{}}
-	}
-	return a.engine.TaskAgentSnapshot()
 }
 
 // MakePermissionPromptFn returns a presentation-only permission adapter. The
@@ -5641,8 +5613,7 @@ func (a *App) enterTaskPanel() tea.Cmd {
 }
 
 func (a *App) buildTaskPanelLines() []string {
-	var lines []string
-
+	lines := make([]string, 0)
 	closeKey := a.shortcut(keybindings.ContextTask, keybindings.ActionTaskClose, "ctrl+t")
 	closeHint := ""
 	if closeKey != "" {
@@ -5651,257 +5622,64 @@ func (a *App) buildTaskPanelLines() []string {
 	lines = append(lines, a.styles.Bold.Render("  Task Panel")+closeHint)
 	lines = append(lines, "")
 
-	// Pull tasks from the shared runtime selector used by every task/Agent view.
-	tasks := make([]engine.AppStateTask, 0)
-	if a.engine != nil {
-		snap := a.taskAgentSnapshot()
-		for _, id := range sortedTaskIDs(snap.Tasks) {
-			tasks = append(tasks, snap.Tasks[id])
-		}
+	if a.taskExplorerSnapshotSource == nil {
+		return append(
+			lines,
+			a.styles.Subtle.Render("  Task Explorer unavailable"),
+		)
 	}
-
-	if len(tasks) == 0 {
+	snapshot := a.taskExplorerSnapshotSource()
+	if !snapshot.Available {
+		return append(
+			lines,
+			a.styles.Subtle.Render(
+				"  Task Explorer unavailable: "+
+					snapshot.UnavailableReason,
+			),
+		)
+	}
+	if len(snapshot.WorkItems) == 0 &&
+		len(snapshot.Executions) == 0 {
 		lines = append(lines, a.styles.Subtle.Render("  No tasks"))
 		return lines
 	}
-
-	visible, hidden := boundedTaskPanelTasks(tasks, taskPanelVisibleBudget(a.height), time.Now())
-	sections := taskPanelSections(visible)
-
-	if len(sections.active) > 0 {
-		lines = append(lines, a.styles.ToolRunning.Render("  ● Active")+" "+a.styles.Subtle.Render(fmt.Sprintf("(%d)", len(sections.active))))
-		lines = append(lines, "")
-		for _, t := range sections.active {
-			lines = append(lines, a.renderTaskPanelEntry(t)...)
-		}
+	for _, item := range snapshot.WorkItems {
+		title := firstNonEmptyTUIText(
+			item.ActiveForm,
+			item.Title,
+			item.Description,
+			item.WorkItemID,
+		)
+		lines = append(lines, a.truncateTaskPanelText(
+			fmt.Sprintf(
+				"  [work %s] %s: %s",
+				item.WorkItemID,
+				item.Status,
+				title,
+			),
+			a.taskPanelContentWidth(),
+		))
 	}
-
-	if len(sections.pending) > 0 {
-		lines = append(lines, a.styles.Subtle.Render("  ○ Pending")+" "+a.styles.Subtle.Render(fmt.Sprintf("(%d)", len(sections.pending))))
-		lines = append(lines, "")
-		for _, t := range sections.pending {
-			lines = append(lines, a.renderTaskPanelEntry(t)...)
-		}
+	for _, execution := range snapshot.Executions {
+		lines = append(lines, a.truncateTaskPanelText(
+			fmt.Sprintf(
+				"  [agent %s/%d] %s: %s",
+				execution.Key.AgentID,
+				execution.Key.Generation,
+				firstNonEmptyTUIText(
+					execution.Status,
+					string(execution.Phase),
+				),
+				firstNonEmptyTUIText(
+					execution.Activity,
+					execution.Task,
+					execution.Description,
+				),
+			),
+			a.taskPanelContentWidth(),
+		))
 	}
-
-	if len(sections.terminal) > 0 {
-		lines = append(lines, a.styles.ToolSuccess.Render("  ✓ Terminal")+" "+a.styles.Subtle.Render(fmt.Sprintf("(%d)", len(sections.terminal))))
-		lines = append(lines, "")
-		for _, t := range sections.terminal {
-			lines = append(lines, a.renderTaskPanelEntry(t)...)
-		}
-	}
-	if summary := hiddenTaskPanelSummary(hidden); summary != "" {
-		lines = append(lines, a.styles.Subtle.Render(a.truncateTaskPanelText("  "+summary, a.layout.width)))
-	}
-
 	return lines
-}
-
-func (a *App) renderTaskPanelEntry(t engine.AppStateTask) []string {
-	var lines []string
-
-	// Status icon
-	var icon string
-	switch t.Status {
-	case "running", "in_progress":
-		icon = a.styles.ToolRunning.Render("⠋")
-	case "paused":
-		icon = a.styles.Subtle.Render("Ⅱ")
-	case "completed":
-		icon = a.styles.ToolSuccess.Render("✓")
-	case "failed", "aborted", "killed":
-		icon = a.styles.ToolError.Render("✗")
-	default:
-		icon = a.styles.Subtle.Render("○")
-	}
-
-	// Subject line
-	subject := t.Subject
-	if subject == "" {
-		subject = t.Description
-	}
-	if subject == "" {
-		subject = t.SourceID
-	}
-	if t.ActiveForm != "" && (t.Status == "running" || t.Status == "in_progress") {
-		subject = t.ActiveForm
-	}
-
-	kindLabel := ""
-	if t.Kind == engine.AppStateTaskLocalAgent { //nolint:staticcheck
-		kindLabel = a.styles.Subtle.Render("[agent] ")
-	} else if t.Kind == engine.AppStateTaskLocalTask {
-		kindLabel = a.styles.Subtle.Render("[task] ")
-	}
-
-	entryWidth := a.taskPanelContentWidth()
-	lines = append(lines, a.truncateTaskPanelText(fmt.Sprintf("    %s %s%s", icon, kindLabel, subject), entryWidth))
-
-	// Progress details
-	var details []string
-	if t.Status == "paused" {
-		details = append(details, "paused at safe boundary")
-	}
-	if t.Owner != "" {
-		details = append(details, "owner: "+t.Owner)
-	}
-	if t.Progress.ToolUses > 0 {
-		details = append(details, fmt.Sprintf("%d tools", t.Progress.ToolUses))
-	}
-	if t.Progress.TotalTokens > 0 {
-		details = append(details, humanTokens(t.Progress.TotalTokens))
-	}
-	if t.Progress.DurationMS > 0 {
-		secs := t.Progress.DurationMS / 1000
-		details = append(details, fmt.Sprintf("%ds", secs))
-	}
-	if t.Progress.LastToolName != "" {
-		details = append(details, "last: "+t.Progress.LastToolName)
-	}
-
-	if len(details) > 0 {
-		detail := a.truncateTaskPanelText("      "+strings.Join(details, " · "), entryWidth)
-		lines = append(lines, a.styles.Subtle.Render(detail))
-	}
-	if t.Progress.Summary != "" {
-		summary := a.truncateTaskPanelText("      "+t.Progress.Summary, entryWidth)
-		lines = append(lines, a.styles.Subtle.Render(summary))
-	}
-
-	lines = append(lines, "") // blank line between entries
-	return lines
-}
-
-const taskPanelRecentCompletedTTL = 30 * time.Second
-
-type taskPanelSectionGroups struct {
-	active   []engine.AppStateTask
-	pending  []engine.AppStateTask
-	terminal []engine.AppStateTask
-}
-
-func taskPanelVisibleBudget(height int) int {
-	if height <= 10 {
-		return 0
-	}
-	budget := height - 14
-	if budget < 3 {
-		budget = 3
-	}
-	if budget > 10 {
-		budget = 10
-	}
-	return budget
-}
-
-func boundedTaskPanelTasks(tasks []engine.AppStateTask, visibleBudget int, now time.Time) ([]engine.AppStateTask, []engine.AppStateTask) {
-	ordered := append([]engine.AppStateTask(nil), tasks...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return compareTaskPanelPriority(ordered[i], ordered[j], now) < 0
-	})
-	if visibleBudget <= 0 {
-		return nil, ordered
-	}
-	if len(ordered) <= visibleBudget {
-		return ordered, nil
-	}
-	return ordered[:visibleBudget], ordered[visibleBudget:]
-}
-
-func compareTaskPanelPriority(a, b engine.AppStateTask, now time.Time) int {
-	if pa, pb := taskPanelPriority(a, now), taskPanelPriority(b, now); pa != pb {
-		return pa - pb
-	}
-	return compareAppStateTaskID(a, b)
-}
-
-func taskPanelPriority(t engine.AppStateTask, now time.Time) int {
-	switch {
-	case isActiveTaskPanelStatus(t.Status):
-		return 0
-	case isPendingTaskPanelStatus(t.Status):
-		return 1
-	case isRecentCompletedTaskPanelTask(t, now):
-		return 2
-	case isTerminalTaskPanelStatus(t.Status):
-		return 3
-	default:
-		return 4
-	}
-}
-
-func taskPanelSections(tasks []engine.AppStateTask) taskPanelSectionGroups {
-	var sections taskPanelSectionGroups
-	for _, task := range tasks {
-		switch {
-		case isActiveTaskPanelStatus(task.Status):
-			sections.active = append(sections.active, task)
-		case isPendingTaskPanelStatus(task.Status):
-			sections.pending = append(sections.pending, task)
-		default:
-			sections.terminal = append(sections.terminal, task)
-		}
-	}
-	return sections
-}
-
-func hiddenTaskPanelSummary(tasks []engine.AppStateTask) string {
-	if len(tasks) == 0 {
-		return ""
-	}
-	var active, pending, terminal int
-	for _, task := range tasks {
-		switch {
-		case isActiveTaskPanelStatus(task.Status):
-			active++
-		case isPendingTaskPanelStatus(task.Status):
-			pending++
-		default:
-			terminal++
-		}
-	}
-	parts := make([]string, 0, 3)
-	if active > 0 {
-		parts = append(parts, fmt.Sprintf("%d in progress", active))
-	}
-	if pending > 0 {
-		parts = append(parts, fmt.Sprintf("%d pending", pending))
-	}
-	if terminal > 0 {
-		parts = append(parts, fmt.Sprintf("%d completed", terminal))
-	}
-	return "… +" + strings.Join(parts, ", ")
-}
-
-func compareAppStateTaskID(a, b engine.AppStateTask) int {
-	aID := firstTaskPanelNonEmpty(a.SourceID, a.ID)
-	bID := firstTaskPanelNonEmpty(b.SourceID, b.ID)
-	if ai, aOK := parseTaskPanelNumericID(aID); aOK {
-		if bi, bOK := parseTaskPanelNumericID(bID); bOK {
-			if ai < bi {
-				return -1
-			}
-			if ai > bi {
-				return 1
-			}
-		}
-	}
-	return strings.Compare(aID, bID)
-}
-
-func parseTaskPanelNumericID(id string) (int, bool) {
-	var value int
-	if id == "" {
-		return 0, false
-	}
-	for _, r := range id {
-		if r < '0' || r > '9' {
-			return 0, false
-		}
-		value = value*10 + int(r-'0')
-	}
-	return value, true
 }
 
 func isActiveTaskPanelStatus(status string) bool {
@@ -5920,21 +5698,21 @@ func (a *App) hasActiveSuspensionWork() bool {
 	if a.running {
 		return true
 	}
-	for _, task := range a.taskAgentSnapshot().Tasks {
-		if isActiveTaskPanelStatus(task.Status) {
+	if a.taskExplorerSnapshotSource == nil {
+		return false
+	}
+	snapshot := a.taskExplorerSnapshotSource()
+	for _, item := range snapshot.WorkItems {
+		if isActiveTaskPanelStatus(item.Status) {
+			return true
+		}
+	}
+	for _, execution := range snapshot.Executions {
+		if isActiveTaskPanelStatus(execution.Status) {
 			return true
 		}
 	}
 	return false
-}
-
-func isPendingTaskPanelStatus(status string) bool {
-	switch strings.TrimSpace(status) {
-	case "", "pending":
-		return true
-	default:
-		return false
-	}
 }
 
 func isTerminalTaskPanelStatus(status string) bool {
@@ -5944,29 +5722,6 @@ func isTerminalTaskPanelStatus(status string) bool {
 	default:
 		return false
 	}
-}
-
-func isRecentCompletedTaskPanelTask(t engine.AppStateTask, now time.Time) bool {
-	if strings.TrimSpace(t.Status) != "completed" {
-		return false
-	}
-	completedAt := t.CompletedAt
-	if completedAt.IsZero() {
-		completedAt = t.UpdatedAt
-	}
-	if completedAt.IsZero() {
-		return false
-	}
-	return now.Sub(completedAt) < taskPanelRecentCompletedTTL
-}
-
-func firstTaskPanelNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
 }
 
 func (a *App) taskPanelContentWidth() int {
@@ -6118,15 +5873,6 @@ func (a *App) renderTaskPanel() string {
 		frameHeight,
 	)
 	return frame
-}
-
-func sortedTaskIDs(tasks map[string]engine.AppStateTask) []string {
-	ids := make([]string, 0, len(tasks))
-	for id := range tasks {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
 }
 
 func (a *App) engineMessages() []*schema.Message {

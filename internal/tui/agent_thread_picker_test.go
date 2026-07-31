@@ -174,9 +174,9 @@ func TestAgentThreadRefreshKeepsTerminalVisibleAndFailsOverWhenMissing(t *testin
 func TestAgentThreadComposerSendsToChildWithoutInterruptingLeader(t *testing.T) {
 	app, _, _ := newThreadNavigationTestApp(t)
 	var sentAgent, sentContent string
-	app.agentSendProvider = func(agentID, content string) (engine.AgentMessageResult, error) {
-		sentAgent, sentContent = agentID, content
-		return engine.AgentMessageResult{AgentID: agentID, Disposition: "queued", MessageID: "queued-1"}, nil
+	app.taskExplorerActionProvider = func(request engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult {
+		sentAgent, sentContent = request.AgentID, request.Payload
+		return engine.TaskExplorerActionResult{RequestID: request.RequestID, BoardID: request.BoardID, BoardRevision: request.BoardRevision, RuntimeRevision: request.RuntimeRevision, AgentID: request.AgentID, Generation: request.Generation, MessageID: request.RequestID, Action: request.Action, Outcome: "sent"}
 	}
 	if err := app.activateThreadByID("child-beta"); err != nil {
 		t.Fatal(err)
@@ -211,13 +211,13 @@ func TestAgentThreadQueuedInputCanBeRestoredForEditing(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.queuedInputPreview = []threadQueuedInput{{
-		ID: "child-queued-1", Content: "refine child work",
+		ID: "child-queued-1", AgentID: "agent-alpha", Generation: 1, BoardID: "thread-test", BoardRevision: 3, Content: "refine child work",
 		Parts: []engine.QueuedPromptPart{{Kind: engine.QueuedPromptPartText, Text: "refine child work"}},
 	}}
 	var cancelledAgent, cancelledID string
-	app.agentCancelInputProvider = func(agentID, inputID string) (bool, error) {
-		cancelledAgent, cancelledID = agentID, inputID
-		return true, nil
+	app.taskExplorerActionProvider = func(request engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult {
+		cancelledAgent, cancelledID = request.AgentID, request.MessageID
+		return engine.TaskExplorerActionResult{RequestID: request.RequestID, BoardID: request.BoardID, BoardRevision: request.BoardRevision, RuntimeRevision: request.RuntimeRevision, AgentID: request.AgentID, Generation: request.Generation, MessageID: request.MessageID, Action: request.Action, Outcome: "input_cancelled"}
 	}
 
 	app.handleQueueSlashCommand("/queue edit last")
@@ -261,6 +261,12 @@ func newThreadNavigationTestApp(t *testing.T) (*App, *engine.RuntimeThreadCatalo
 		},
 	}
 	app.threadCatalogProvider = func() engine.RuntimeThreadCatalogSnapshot { return catalog }
+	app.taskExplorerSnapshotSource = func() engine.TaskExplorerSnapshot {
+		return engine.TaskExplorerSnapshot{Available: true, BoardID: "thread-test", Revision: engine.TaskExplorerRevision{Board: 3, Runtime: 3}, Executions: []engine.TaskExplorerExecution{
+			{Key: engine.RuntimeExecutionKey{AgentID: "agent-alpha", Generation: 1}, ThreadID: "child-alpha", Name: "alpha scout", Status: "completed", Phase: engine.TaskExplorerExecutionCompleted, AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect, engine.TaskExplorerActionSwitch}},
+			{Key: engine.RuntimeExecutionKey{AgentID: "agent-beta", Generation: 1}, ThreadID: "child-beta", Name: "beta builder", Status: "running", Phase: engine.TaskExplorerExecutionRunning, AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect, engine.TaskExplorerActionSwitch, engine.TaskExplorerActionSend, engine.TaskExplorerActionCancelInput}},
+		}}
+	}
 	app.agentDetailProvider = func(agentID string) (engine.AgentDetailSnapshot, bool) {
 		detail, ok := details[agentID]
 		return detail, ok

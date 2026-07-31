@@ -49,41 +49,101 @@ func TestDefaultMCPToolHookLogsMetadataWithoutPayloads(t *testing.T) {
 	}
 }
 
-func TestStandaloneMCPExcludesPlanModeTransitions(t *testing.T) {
+func TestStandaloneMCPExposesExactExplicitOwnerAllowlist(t *testing.T) {
 	registry := tools.NewRegistry()
 	tools.RegisterDefaults(registry)
 
-	for _, name := range []string{"EnterPlanMode", "ExitPlanMode"} {
+	exposed := make(map[string]struct{})
+	for _, info := range registry.List() {
+		impl, ok := registry.Get(info.Name)
+		if ok && standaloneMCPToolExposable(impl) {
+			exposed[info.Name] = struct{}{}
+		}
+	}
+	if len(exposed) != len(standaloneMCPToolAllowlist) {
+		t.Fatalf(
+			"standalone MCP exposed %d tools, want exact allowlist %d: %v",
+			len(exposed),
+			len(standaloneMCPToolAllowlist),
+			exposed,
+		)
+	}
+	for name := range standaloneMCPToolAllowlist {
 		impl, ok := registry.Get(name)
 		if !ok {
 			t.Fatalf("default registry missing %s", name)
 		}
-		if !impl.IsPlanModeTransition {
-			t.Fatalf("%s is not marked as a Plan transition", name)
+		if !standaloneMCPToolExposable(impl) {
+			t.Fatalf("standalone MCP excluded allowlisted %s", name)
 		}
-		if standaloneMCPToolExposable(impl) {
-			t.Fatalf("standalone MCP exposed %s without QueryEngine approval", name)
+		if _, ok := exposed[name]; !ok {
+			t.Fatalf("standalone MCP registration omitted %s", name)
 		}
 	}
-	for _, name := range []string{tools.GetGoalToolName, tools.UpdateGoalToolName} {
+	for _, name := range []string{
+		"Read",
+		"Agent",
+		"EnterPlanMode",
+		"ExitPlanMode",
+		tools.GetGoalToolName,
+		tools.UpdateGoalToolName,
+	} {
 		impl, ok := registry.Get(name)
 		if !ok {
 			t.Fatalf("default registry missing %s", name)
 		}
-		if !impl.RequiresQueryEngine {
-			t.Fatalf("%s is not marked as QueryEngine-owned", name)
-		}
 		if standaloneMCPToolExposable(impl) {
-			t.Fatalf("standalone MCP exposed QueryEngine-owned %s", name)
+			t.Fatalf("standalone MCP exposed non-allowlisted %s", name)
 		}
 	}
+}
 
-	read, ok := registry.Get("Read")
-	if !ok {
-		t.Fatal("default registry missing Read")
+func TestStandaloneMCPRuntimeIsFreshPerServeInvocation(t *testing.T) {
+	left := newStandaloneMCPRuntime()
+	right := newStandaloneMCPRuntime()
+	if left == right ||
+		left.todoAuthority == right.todoAuthority ||
+		left.taskManager == right.taskManager ||
+		left.logicalWorkScope == right.logicalWorkScope {
+		t.Fatal("standalone MCP invocations share runtime ownership")
 	}
-	if !standaloneMCPToolExposable(read) {
-		t.Fatal("standalone MCP unexpectedly excluded ordinary executable Read")
+	if _, err := tools.TodoWriteTool().ExecuteCtx(
+		left.bind(context.Background()),
+		`{"todos":[{"content":"left","status":"pending","activeForm":"writing left"}]}`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	leftItems, err := left.todoAuthority.Todos(tools.TodoScope{
+		SessionID: left.logicalWorkScope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leftItems) != 1 || leftItems[0].Content != "left" {
+		t.Fatalf("left Todo state = %#v", leftItems)
+	}
+	rightItems, err := right.todoAuthority.Todos(tools.TodoScope{
+		SessionID: right.logicalWorkScope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rightItems != nil {
+		t.Fatalf("left Todo state leaked right: %#v", rightItems)
+	}
+	if _, err := tools.TaskCreateTool().ExecuteCtx(
+		left.bind(context.Background()),
+		`{"subject":"left task","description":"left only"}`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if len(left.taskManager.List()) != 1 ||
+		len(right.taskManager.List()) != 0 {
+		t.Fatalf(
+			"standalone Task state leaked: left=%#v right=%#v",
+			left.taskManager.List(),
+			right.taskManager.List(),
+		)
 	}
 }
 
