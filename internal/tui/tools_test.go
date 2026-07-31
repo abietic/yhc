@@ -329,9 +329,19 @@ func TestTaskLifecycleEventRendersLocalTaskListEntry(t *testing.T) {
 	}
 }
 
-func TestTaskPanelCtrlTRendersAppStateTasks(t *testing.T) {
-	app, eng := newTaskPanelTestApp(t, 80, 24)
-	addAppStateTask(eng, "1", "Inspect AppState task", "pending", time.Now())
+func TestTaskPanelCtrlTRendersTaskExplorerSnapshot(t *testing.T) {
+	app, _ := newTaskPanelTestApp(t, 80, 24)
+	app.taskExplorer.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		return engine.TaskExplorerSnapshot{
+			Available: true,
+			WorkItems: []engine.TaskExplorerWorkItem{{
+				BoardID:    "board",
+				WorkItemID: "work",
+				Title:      "Inspect logical work",
+				Status:     "pending",
+			}},
+		}
+	})
 
 	_, _ = app.Update(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
 
@@ -339,18 +349,22 @@ func TestTaskPanelCtrlTRendersAppStateTasks(t *testing.T) {
 		t.Fatalf("expected ctrl+t to open task panel, state=%v", app.state)
 	}
 	plain := stripANSIForTest(app.renderTaskPanel())
-	if !strings.Contains(plain, "Inspect AppState task") {
-		t.Fatalf("expected task panel to render AppState task, got %q", plain)
+	if !strings.Contains(plain, "Inspect logical work") {
+		t.Fatalf("expected task panel to render explorer work, got %q", plain)
 	}
 }
 
-func TestTaskPanelOrdersActivePendingRecentAndOlderCompletedWithinBudget(t *testing.T) {
-	app, eng := newTaskPanelTestApp(t, 80, 17) // TaskListV2-style budget: 3 entries.
-	now := time.Now()
-	addAppStateTask(eng, "4", "older completed", "completed", now.Add(-time.Minute))
-	addAppStateTask(eng, "2", "pending task", "pending", now.Add(-20*time.Second))
-	addAppStateTask(eng, "3", "recent completed", "completed", now.Add(-5*time.Second))
-	addAppStateTask(eng, "1", "active task", "in_progress", now.Add(-30*time.Second))
+func TestTaskPanelPreservesCanonicalSelectorOrderWithinBudget(t *testing.T) {
+	app, _ := newTaskPanelTestApp(t, 80, 10)
+	snapshot := p313ExplorerSnapshot(
+		engine.TaskExplorerWorkItem{BoardID: "board", WorkItemID: "1", Title: "active task", Status: "in_progress"},
+		engine.TaskExplorerWorkItem{BoardID: "board", WorkItemID: "2", Title: "pending task", Status: "pending"},
+		engine.TaskExplorerWorkItem{BoardID: "board", WorkItemID: "3", Title: "recent completed", Status: "completed"},
+		engine.TaskExplorerWorkItem{BoardID: "board", WorkItemID: "4", Title: "older completed", Status: "completed"},
+	)
+	app.taskExplorer.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		return snapshot
+	})
 
 	plain := stripANSIForTest(app.buildTaskPanelViewForTest())
 	assertContainsInOrder(t, plain, "active task", "pending task", "recent completed")
@@ -360,35 +374,46 @@ func TestTaskPanelOrdersActivePendingRecentAndOlderCompletedWithinBudget(t *test
 }
 
 func TestTaskPanelHiddenSummaryWhenTasksExceedVisibleBudget(t *testing.T) {
-	app, eng := newTaskPanelTestApp(t, 80, 17) // TaskListV2-style budget: 3 entries.
-	now := time.Now()
-	addAppStateTask(eng, "1", "active task", "in_progress", now)
-	addAppStateTask(eng, "2", "pending task", "pending", now)
-	addAppStateTask(eng, "3", "visible completed", "completed", now)
-	addAppStateTask(eng, "4", "hidden pending", "pending", now)
-	addAppStateTask(eng, "5", "hidden completed", "completed", now.Add(-time.Minute))
+	app, _ := newTaskPanelTestApp(t, 80, 17)
+	snapshot := p313ExplorerSnapshot(
+		engine.TaskExplorerWorkItem{BoardID: "board", WorkItemID: "1", Title: "active task", Status: "in_progress"},
+		engine.TaskExplorerWorkItem{BoardID: "board", WorkItemID: "2", Title: "pending task", Status: "pending"},
+		engine.TaskExplorerWorkItem{BoardID: "board", WorkItemID: "3", Title: "visible completed", Status: "completed"},
+	)
+	snapshot.Hidden.WorkItems = map[string]int{
+		"pending": 1, "completed": 1,
+	}
+	app.taskExplorer.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		return snapshot
+	})
 
 	plain := stripANSIForTest(app.buildTaskPanelViewForTest())
-	if !strings.Contains(plain, "+") || !strings.Contains(plain, "pending") || !strings.Contains(plain, "completed") {
+	if !strings.Contains(plain, "hidden 2") {
 		t.Fatalf("expected hidden summary with hidden task counts, got %q", plain)
 	}
 }
 
 func TestTaskPanelScrollAndCloseKeysRemainStable(t *testing.T) {
-	app, eng := newTaskPanelTestApp(t, 80, 12)
+	app, _ := newTaskPanelTestApp(t, 80, 12)
+	snapshot := p313ExplorerSnapshot()
 	for i := 1; i <= 8; i++ {
 		id := string(rune('0' + i))
-		addAppStateTask(eng, id, "task "+id, "pending", time.Now())
+		snapshot.WorkItems = append(snapshot.WorkItems, engine.TaskExplorerWorkItem{
+			BoardID: "board", WorkItemID: id, Title: "task " + id, Status: "pending",
+		})
 	}
+	app.taskExplorer.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		return snapshot
+	})
 	app.enterTaskPanel()
 
 	app.handleTaskPanelKey(tea.KeyPressMsg{Code: tea.KeyDown})
-	if app.taskPanelOffset != 1 {
-		t.Fatalf("expected down to increment task panel offset, got %d", app.taskPanelOffset)
+	if app.taskExplorer.cursor != 1 {
+		t.Fatalf("expected down to increment explorer cursor, got %d", app.taskExplorer.cursor)
 	}
 	app.handleTaskPanelKey(tea.KeyPressMsg{Code: tea.KeyUp})
-	if app.taskPanelOffset != 0 {
-		t.Fatalf("expected up to decrement task panel offset, got %d", app.taskPanelOffset)
+	if app.taskExplorer.cursor != 0 {
+		t.Fatalf("expected up to decrement explorer cursor, got %d", app.taskExplorer.cursor)
 	}
 	app.handleTaskPanelKey(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
 	if app.state != StateChat {
@@ -397,17 +422,13 @@ func TestTaskPanelScrollAndCloseKeysRemainStable(t *testing.T) {
 }
 
 func TestTaskPanelLongNarrowRenderingTruncatesSafely(t *testing.T) {
-	app, eng := newTaskPanelTestApp(t, 12, 12)
+	app, _ := newTaskPanelTestApp(t, 12, 12)
 	long := strings.Repeat("very-long-subject-", 8) + "终端"
-	addAppStateTask(eng, "1", long, "in_progress", time.Now())
-	eng.ObserveAppStateEvent(engine.QueryEvent{
-		Type: engine.EventTaskProgress,
-		TaskProgress: &engine.TaskProgressEvent{
-			TaskID:      "agent-long",
-			Description: long,
-			Summary:     strings.Repeat("summary-", 12) + "完成",
-			Usage:       engine.TaskProgressUsage{ToolUses: 2, TotalTokens: 1200, DurationMS: 2000},
-		},
+	snapshot := p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
+		BoardID: "board", WorkItemID: "1", Title: long, Status: "in_progress",
+	})
+	app.taskExplorer.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		return snapshot
 	})
 
 	plain := stripANSIForTest(app.buildTaskPanelViewForTest())
@@ -459,25 +480,54 @@ func TestTaskAgentViewsConvergeOnCanonicalRuntimeSelector(t *testing.T) {
 	app.height = 30
 	app.updateLayout()
 	app.activeTasks["stale-local-row"] = &taskEntry{taskID: "stale-local-row", description: "must not render"}
+	explorer := p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
+		BoardID: "board", WorkItemID: "selector-work", Status: "in_progress",
+		Title: "Inspect selector convergence", ActiveForm: "Reading selector.go",
+	})
+	explorer.Executions = []engine.TaskExplorerExecution{
+		p313Execution(
+			"agent-selector",
+			1,
+			engine.TaskExplorerExecutionRunning,
+		),
+	}
+	explorer.Executions[0].Activity = "Reading selector.go"
+	app.taskExplorer.SetSnapshotProvider(
+		func() engine.TaskExplorerSnapshot { return explorer },
+	)
+	app.backgroundTasks.SetExplorerSnapshotProvider(
+		func() engine.TaskExplorerSnapshot { return explorer },
+	)
+	app.teamsPanel.SetExplorerSnapshotProvider(
+		func() engine.TaskExplorerSnapshot { return explorer },
+	)
 
 	app.backgroundTasks.Refresh()
 	if len(app.backgroundTasks.items) != 1 {
 		t.Fatalf("Ctrl+B rows = %#v", app.backgroundTasks.items)
 	}
 	background := app.backgroundTasks.items[0]
-	if background.id != "agent-selector" || background.status != "running" || background.lastToolName != "Read" || background.toolUseCount != 2 {
+	if background.id != "agent-selector" ||
+		background.status != "running" ||
+		background.summary != "Reading selector.go" {
 		t.Fatalf("Ctrl+B did not use canonical row: %#v", background)
 	}
 	app.teamsPanel.Refresh()
-	if len(app.teamsPanel.items) != 1 || app.teamsPanel.items[0].status != "running" || app.teamsPanel.items[0].lastToolName != "Read" {
+	if len(app.teamsPanel.items) != 1 ||
+		app.teamsPanel.items[0].status != "running" ||
+		app.teamsPanel.items[0].summary != "Reading selector.go" {
 		t.Fatalf("/team did not use canonical row: %#v", app.teamsPanel.items)
 	}
-	taskPanel := stripANSIForTest(strings.Join(app.buildTaskPanelLines(), "\n"))
-	if !strings.Contains(taskPanel, "Inspect selector convergence") || !strings.Contains(taskPanel, "2 tools") || !strings.Contains(taskPanel, "last: Read") {
+	app.enterTaskPanel()
+	taskPanel := stripANSIForTest(app.renderTaskPanel())
+	if !strings.Contains(taskPanel, "Inspect selector convergence") ||
+		!strings.Contains(taskPanel, "Reading selector.go") {
 		t.Fatalf("Ctrl+T did not use canonical row: %q", taskPanel)
 	}
 	inline := stripANSIForTest(app.renderTaskTree())
-	if !strings.Contains(inline, "Inspect selector convergence") || !strings.Contains(inline, "Read") || strings.Contains(inline, "must not render") {
+	if !strings.Contains(inline, "Reading selector.go") ||
+		!strings.Contains(inline, "inspect agent-selector") ||
+		strings.Contains(inline, "must not render") {
 		t.Fatalf("inline status did not use canonical row: %q", inline)
 	}
 	if app.backgroundTaskCount() != 1 {
@@ -493,6 +543,9 @@ func TestTaskAgentViewsConvergeOnCanonicalRuntimeSelector(t *testing.T) {
 	if err := runtimeState.Apply(terminal); err != nil {
 		t.Fatalf("apply terminal: %v", err)
 	}
+	explorer.WorkItems[0].Status = "completed"
+	explorer.Executions[0].Status = "completed"
+	explorer.Executions[0].Phase = engine.TaskExplorerExecutionCompleted
 	app.backgroundTasks.Refresh()
 	app.teamsPanel.Refresh()
 	if app.backgroundTasks.items[0].status != "completed" || app.teamsPanel.items[0].status != "completed" {

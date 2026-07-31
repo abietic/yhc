@@ -1,0 +1,649 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/abietic/yhc/engine"
+	"github.com/abietic/yhc/internal/tui/terminalcap"
+)
+
+func TestP313TaskExplorerResponsiveFixtureMatrix(t *testing.T) {
+	t.Parallel()
+	fixtures := []struct {
+		name     string
+		snapshot engine.TaskExplorerSnapshot
+		want     string
+	}{
+		{name: "empty", snapshot: p313ExplorerSnapshot(), want: "No matching work"},
+		{
+			name: "plan-only",
+			snapshot: p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
+				BoardID: "board", WorkItemID: "plan", Status: "pending",
+				Title: "计划 CJK e\u0301 👩‍💻 " + strings.Repeat("long-token", 20),
+			}),
+			want: "pending",
+		},
+		{
+			name: "blocked",
+			snapshot: p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
+				BoardID: "board", WorkItemID: "blocked", Status: "blocked",
+				Title: "blocked work", BlockedBy: []string{"dependency"},
+				Attention: []string{"blocked_dependency"},
+			}),
+			want: "blocked",
+		},
+		{
+			name: "attention",
+			snapshot: func() engine.TaskExplorerSnapshot {
+				snapshot := p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
+					BoardID: "board", WorkItemID: "attention", Status: "pending",
+					Title: "needs attention", Attention: []string{"fact"},
+				})
+				snapshot.Attention = []engine.TaskExplorerAttention{{
+					Category: "fact", WorkItemID: "attention",
+				}}
+				snapshot.Hidden.Attention = map[string]int{"overflow": 2}
+				return snapshot
+			}(),
+			want: "attention",
+		},
+	}
+	executionFixtures := []struct {
+		name      string
+		execution engine.TaskExplorerExecution
+		want      string
+	}{
+		{
+			name: "execution-only",
+			execution: p313Execution(
+				"agent-live",
+				1,
+				engine.TaskExplorerExecutionRunning,
+			),
+			want: "agent-live@g1",
+		},
+		{
+			name: "failure",
+			execution: p313Execution(
+				"agent-failed",
+				2,
+				engine.TaskExplorerExecutionFailed,
+			),
+			want: "failed",
+		},
+		{
+			name: "replay-only",
+			execution: func() engine.TaskExplorerExecution {
+				row := p313Execution(
+					"agent-replay",
+					1,
+					engine.TaskExplorerExecutionReplayOnly,
+				)
+				row.ReplayOnly = true
+				return row
+			}(),
+			want: "replay_only",
+		},
+	}
+	sizes := []struct {
+		width  int
+		height int
+	}{
+		{width: 40, height: 20},
+		{width: 80, height: 24},
+		{width: 120, height: 30},
+		{width: 180, height: 30},
+	}
+
+	for _, fixture := range fixtures {
+		for _, size := range sizes {
+			t.Run(fmt.Sprintf("%s/%dx%d", fixture.name, size.width, size.height), func(t *testing.T) {
+				panel := NewTaskExplorerPanel(defaultStyles())
+				panel.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+					return fixture.snapshot
+				})
+				panel.Show(taskExplorerLogical, false)
+				assertP313ExplorerFrame(
+					t,
+					panel.Render(size.width, size.height),
+					size.width,
+					size.height,
+					fixture.want,
+				)
+			})
+		}
+	}
+	for _, fixture := range executionFixtures {
+		for _, size := range sizes {
+			t.Run(fmt.Sprintf("%s/%dx%d", fixture.name, size.width, size.height), func(t *testing.T) {
+				snapshot := p313ExplorerSnapshot()
+				snapshot.Executions = []engine.TaskExplorerExecution{
+					fixture.execution,
+				}
+				panel := NewTaskExplorerPanel(defaultStyles())
+				panel.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+					return snapshot
+				})
+				panel.Show(taskExplorerExecutions, false)
+				assertP313ExplorerFrame(
+					t,
+					panel.Render(size.width, size.height),
+					size.width,
+					size.height,
+					fixture.want,
+				)
+			})
+		}
+	}
+}
+
+func TestP313TaskExplorerRefreshSearchAndFocusPreserveExactIdentity(t *testing.T) {
+	snapshot := p313ExplorerSnapshot(
+		engine.TaskExplorerWorkItem{
+			BoardID: "board", WorkItemID: "one", Title: "one", Status: "pending",
+		},
+		engine.TaskExplorerWorkItem{
+			BoardID: "board", WorkItemID: "two", Title: "two", Status: "pending",
+		},
+	)
+	panel := NewTaskExplorerPanel(defaultStyles())
+	panel.SetSnapshotProvider(func() engine.TaskExplorerSnapshot { return snapshot })
+	panel.Show(taskExplorerLogical, false)
+	panel.move(1, 24)
+
+	snapshot.WorkItems = []engine.TaskExplorerWorkItem{
+		{BoardID: "board", WorkItemID: "zero", Title: "zero"},
+		{BoardID: "board", WorkItemID: "two", Title: "two"},
+	}
+	panel.Refresh()
+	if panel.cursor != 1 || panel.selection.workID != "two" {
+		t.Fatalf(
+			"surviving identity = cursor %d selection %#v",
+			panel.cursor,
+			panel.selection,
+		)
+	}
+
+	snapshot.WorkItems = []engine.TaskExplorerWorkItem{{
+		BoardID: "board", WorkItemID: "replacement", Title: "replacement",
+	}}
+	panel.Refresh()
+	if panel.cursor != 0 || panel.selection.workID != "replacement" {
+		t.Fatalf(
+			"index fallback = cursor %d selection %#v",
+			panel.cursor,
+			panel.selection,
+		)
+	}
+
+	panel.HandleKey(tea.KeyPressMsg{Code: '/', Text: "/"}, 24)
+	panel.HandleKey(
+		tea.KeyPressMsg{Code: tea.KeyExtended, Text: "missing"},
+		24,
+	)
+	if len(panel.rows) != 0 || panel.selection.valid() {
+		t.Fatalf("empty search retained selection: %#v", panel.selection)
+	}
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyBackspace}, 24)
+	panel.HandleKey(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}, 24)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 24)
+	if panel.searchFocus || len(panel.rows) != 1 {
+		t.Fatalf(
+			"search focus=%v rows=%d query=%q",
+			panel.searchFocus,
+			len(panel.rows),
+			panel.search,
+		)
+	}
+}
+
+func TestP313BackgroundAndTeamGenerationFence(t *testing.T) {
+	current := engine.AppStateSnapshot{
+		Tasks: map[string]engine.AppStateTask{
+			"agent": {
+				ID: "agent", Kind: engine.AppStateTaskLocalAgent,
+				SourceID: "agent", Generation: 2, Status: "running",
+				ThreadID: "thread-g2",
+			},
+		},
+	}
+	explorer := p313ExplorerSnapshot()
+	explorer.Executions = []engine.TaskExplorerExecution{
+		p313Execution("agent", 1, engine.TaskExplorerExecutionRunning),
+	}
+	explorer.Executions[0].ThreadID = "thread-g1"
+
+	detailCalls, abortCalls := 0, 0
+	background := NewBackgroundTasksPanel(defaultStyles())
+	background.SetSnapshotProvider(func() engine.AppStateSnapshot { return current })
+	background.SetExplorerSnapshotProvider(
+		func() engine.TaskExplorerSnapshot { return explorer },
+	)
+	background.SetDetailProvider(
+		func(string) (engine.AgentDetailSnapshot, bool) {
+			detailCalls++
+			return engine.AgentDetailSnapshot{}, true
+		},
+	)
+	background.SetControlProviders(
+		nil,
+		func(string) error {
+			abortCalls++
+			return nil
+		},
+	)
+	background.Show()
+	background.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 24)
+	if detailCalls != 0 || background.detailAgent != "" {
+		t.Fatalf(
+			"retained detail crossed fence: calls=%d detail=%q",
+			detailCalls,
+			background.detailAgent,
+		)
+	}
+	background.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc}, 24)
+	background.stopSelectedTask()
+	if abortCalls != 0 {
+		t.Fatalf("retained generation dispatched abort %d times", abortCalls)
+	}
+
+	team := NewTeamsPanel(defaultStyles())
+	team.SetSnapshotProvider(func() engine.AppStateSnapshot { return current })
+	team.SetExplorerSnapshotProvider(
+		func() engine.TaskExplorerSnapshot { return explorer },
+	)
+	team.SetDetailProvider(
+		func(string) (engine.AgentDetailSnapshot, bool) {
+			detailCalls++
+			return engine.AgentDetailSnapshot{}, true
+		},
+	)
+	team.Show()
+	team.HandleKey(tea.KeyPressMsg{Code: tea.KeyTab}, 24)
+	if detailCalls != 0 || team.detailCompatible {
+		t.Fatalf(
+			"retained team detail crossed fence: calls=%d compatible=%v",
+			detailCalls,
+			team.detailCompatible,
+		)
+	}
+	team.HandleKey(tea.KeyPressMsg{Code: tea.KeyEsc}, 24)
+	team.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 24)
+	if thread := team.takeSwitchThread(); thread != "" {
+		t.Fatalf("retained generation navigated to %q", thread)
+	}
+
+	explorer.Executions[0] = p313Execution(
+		"agent",
+		2,
+		engine.TaskExplorerExecutionRunning,
+	)
+	explorer.Executions[0].ThreadID = "thread-g2"
+	background.Show()
+	background.stopSelectedTask()
+	if abortCalls != 1 {
+		t.Fatalf("current generation abort calls=%d, want 1", abortCalls)
+	}
+	team.Show()
+	team.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 24)
+	if thread := team.takeSwitchThread(); thread != "thread-g2" {
+		t.Fatalf("current generation navigation=%q", thread)
+	}
+}
+
+func TestP313ActivityTreePreservesSelectorOrder(t *testing.T) {
+	app := New(Config{})
+	app.engine = &engine.QueryEngine{}
+	snapshot := p313ExplorerSnapshot(
+		engine.TaskExplorerWorkItem{
+			BoardID: "board", WorkItemID: "z-first",
+			Title: "selector first", Status: "in_progress",
+		},
+		engine.TaskExplorerWorkItem{
+			BoardID: "board", WorkItemID: "a-second",
+			Title: "selector second", Status: "in_progress",
+		},
+	)
+	installP313ExplorerSnapshot(app, &snapshot)
+
+	frame := stripANSIForTest(app.renderTaskTree())
+	first := strings.Index(frame, "selector first")
+	second := strings.Index(frame, "selector second")
+	if first < 0 || second < 0 || first >= second {
+		t.Fatalf("activity tree reordered selector rows:\n%s", frame)
+	}
+}
+
+func TestP313AgentTraceNavigationRequiresExactGeneration(t *testing.T) {
+	app := New(Config{})
+	app.state = StateChat
+	current := engine.AppStateSnapshot{
+		Tasks: map[string]engine.AppStateTask{
+			"agent": {
+				ID: "agent", Kind: engine.AppStateTaskLocalAgent,
+				SourceID: "agent", Generation: 2, Status: "running",
+				ThreadID: "thread-g2",
+			},
+		},
+	}
+	explorer := p313ExplorerSnapshot()
+	explorer.Executions = []engine.TaskExplorerExecution{
+		p313Execution("agent", 2, engine.TaskExplorerExecutionRunning),
+	}
+	explorer.Executions[0].ThreadID = "thread-g2"
+	installP313ExplorerSnapshot(app, &explorer)
+	app.backgroundTasks.SetSnapshotProvider(
+		func() engine.AppStateSnapshot { return current },
+	)
+	detailCalls := 0
+	app.backgroundTasks.SetDetailProvider(
+		func(agentID string) (engine.AgentDetailSnapshot, bool) {
+			detailCalls++
+			return engine.AgentDetailSnapshot{
+				Agent: engine.RuntimeAgentSnapshot{
+					AgentID: agentID, Generation: 2, Status: "running",
+				},
+			}, true
+		},
+	)
+	app.chat.AppendOrUpdateTool("spawn-agent", "Agent", `{}`)
+	app.chat.UpdateAgentToolTrace("spawn-agent", agentToolTrace{
+		AgentID: "agent", ExecutionKey: engine.RuntimeExecutionKey{
+			AgentID: "agent", Generation: 1,
+		}, IdentityResolved: true,
+	})
+
+	stale, ok := app.chat.LatestAgentTraceTarget()
+	if !ok {
+		t.Fatal("stale trace did not retain its exact identity")
+	}
+	app.openAgentDetail(stale)
+	if detailCalls != 0 || app.state == StateBackgroundTasks {
+		t.Fatalf(
+			"stale trace crossed generation fence: calls=%d state=%v",
+			detailCalls,
+			app.state,
+		)
+	}
+
+	app.chat.UpdateAgentToolTrace("spawn-agent", agentToolTrace{
+		AgentID: "agent", ExecutionKey: engine.RuntimeExecutionKey{
+			AgentID: "agent", Generation: 2,
+		}, IdentityResolved: true,
+	})
+	key, ok := app.chat.LatestAgentTraceTarget()
+	if !ok {
+		t.Fatal("current trace identity unavailable")
+	}
+	app.openAgentDetail(key)
+	if detailCalls != 1 || app.state != StateBackgroundTasks {
+		t.Fatalf(
+			"current trace did not open exact detail: calls=%d state=%v",
+			detailCalls,
+			app.state,
+		)
+	}
+}
+
+func TestP313AgentTraceSyncNeverUpgradesRetainedGeneration(t *testing.T) {
+	app := New(Config{})
+	app.state = StateChat
+	app.chat.AppendOrUpdateTool("spawn-agent", "Agent", `{}`)
+	app.agentTraceProvider = func() []engine.AgentParentTraceSnapshot {
+		return []engine.AgentParentTraceSnapshot{{
+			AgentID:         "agent",
+			ParentToolUseID: "spawn-agent",
+			Status:          "running",
+		}}
+	}
+	current := engine.AppStateSnapshot{
+		Tasks: map[string]engine.AppStateTask{},
+	}
+	explorer := p313ExplorerSnapshot()
+	explorer.Executions = []engine.TaskExplorerExecution{
+		p313Execution("agent", 1, engine.TaskExplorerExecutionRunning),
+	}
+	explorer.Executions[0].ParentToolUseID = "spawn-agent"
+	installP313ExplorerSnapshot(app, &explorer)
+	app.backgroundTasks.SetSnapshotProvider(
+		func() engine.AppStateSnapshot { return current },
+	)
+
+	app.syncAgentToolTraces()
+	first, ok := app.chat.LatestAgentTraceTarget()
+	if !ok || first != (engine.RuntimeExecutionKey{
+		AgentID: "agent", Generation: 1,
+	}) {
+		t.Fatalf("initial trace identity=%#v/%v", first, ok)
+	}
+
+	explorer.Executions[0] = p313Execution(
+		"agent",
+		2,
+		engine.TaskExplorerExecutionRunning,
+	)
+	explorer.Executions[0].ParentToolUseID = "spawn-agent"
+	current.Tasks["agent"] = engine.AppStateTask{
+		ID: "agent", Kind: engine.AppStateTaskLocalAgent,
+		SourceID: "agent", Generation: 2, Status: "running",
+	}
+	app.syncAgentToolTraces()
+	retained, ok := app.chat.LatestAgentTraceTarget()
+	if !ok || retained != first {
+		t.Fatalf(
+			"retained trace identity upgraded: first=%#v after=%#v/%v",
+			first,
+			retained,
+			ok,
+		)
+	}
+	app.openAgentDetail(retained)
+	if app.state == StateBackgroundTasks {
+		t.Fatal("retained g1 trace opened current g2 detail")
+	}
+}
+
+func TestP313UnresolvedAgentTraceNeverAcquiresLaterGeneration(t *testing.T) {
+	app := New(Config{})
+	app.chat.AppendOrUpdateTool("spawn-agent", "Agent", `{}`)
+	app.agentTraceProvider = func() []engine.AgentParentTraceSnapshot {
+		return []engine.AgentParentTraceSnapshot{{
+			AgentID:         "agent",
+			ParentToolUseID: "spawn-agent",
+			Status:          "running",
+		}}
+	}
+	explorer := p313ExplorerSnapshot()
+	installP313ExplorerSnapshot(app, &explorer)
+
+	app.syncAgentToolTraces()
+	if key, ok := app.chat.LatestAgentTraceTarget(); ok {
+		t.Fatalf("initially unresolved trace exposed %#v", key)
+	}
+	explorer.Executions = []engine.TaskExplorerExecution{
+		p313Execution("agent", 2, engine.TaskExplorerExecutionRunning),
+	}
+	explorer.Executions[0].ParentToolUseID = "spawn-agent"
+	app.syncAgentToolTraces()
+	if key, ok := app.chat.LatestAgentTraceTarget(); ok {
+		t.Fatalf("unresolved trace acquired later generation %#v", key)
+	}
+}
+
+func TestP313BackgroundLabelsLocalTaskCompatibilityOnly(t *testing.T) {
+	background := NewBackgroundTasksPanel(defaultStyles())
+	background.SetSnapshotProvider(func() engine.AppStateSnapshot {
+		return engine.AppStateSnapshot{Tasks: map[string]engine.AppStateTask{
+			"local": {
+				ID: "local", Kind: engine.AppStateTaskLocalTask,
+				SourceID: "local", Subject: "legacy output", Status: "running",
+			},
+			"agent": {
+				ID: "agent", Kind: engine.AppStateTaskLocalAgent,
+				SourceID: "agent", Generation: 1, Status: "running",
+			},
+		}}
+	})
+	explorer := p313ExplorerSnapshot()
+	explorer.Executions = []engine.TaskExplorerExecution{
+		p313Execution("agent", 1, engine.TaskExplorerExecutionRunning),
+	}
+	background.SetExplorerSnapshotProvider(
+		func() engine.TaskExplorerSnapshot { return explorer },
+	)
+	background.Show()
+
+	frame := stripANSIForTest(background.Overlay("", 80, 24))
+	if !strings.Contains(frame, "Compatibility-only local task: legacy output") {
+		t.Fatalf("local compatibility row was not explicitly labelled:\n%s", frame)
+	}
+}
+
+func TestP313ExplorerSteadyFrameIsViewportBounded(t *testing.T) {
+	snapshot := p313ExplorerSnapshot()
+	for index := 0; index < 100; index++ {
+		snapshot.WorkItems = append(
+			snapshot.WorkItems,
+			engine.TaskExplorerWorkItem{
+				BoardID: "board", WorkItemID: fmt.Sprintf("work-%03d", index),
+				Title: fmt.Sprintf("bounded row %03d", index), Status: "pending",
+			},
+		)
+	}
+	providerCalls := 0
+	panel := NewTaskExplorerPanel(defaultStyles())
+	panel.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		providerCalls++
+		return snapshot
+	})
+	panel.Show(taskExplorerLogical, false)
+	assertPerformanceP95(
+		t,
+		"P31.3 100-row explorer steady frame",
+		20*time.Millisecond,
+		80,
+		func() {
+			panel.Render(120, 24)
+		},
+	)
+	if providerCalls != 1 {
+		t.Fatalf("steady render re-read selector %d times", providerCalls)
+	}
+}
+
+func TestP313ExplorerNoColorReducedMotionKeepsFactsAndRefresh(t *testing.T) {
+	capabilities := interactiveTerminalCaps()
+	capabilities.Color = terminalcap.ColorNone
+	app := New(Config{
+		Resumed: true, ReducedMotion: true, TerminalCaps: &capabilities,
+	})
+	app.width, app.height = 80, 24
+	app.updateLayout()
+	snapshot := p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
+		BoardID: "board", WorkItemID: "work", Title: "CJK 任务 e\u0301 👩‍💻",
+		Status: "blocked", Attention: []string{"blocked_dependency"},
+	})
+	snapshot.Attention = []engine.TaskExplorerAttention{{
+		Category: "blocked_dependency", WorkItemID: "work",
+	}}
+	snapshot.Hidden.WorkItems = map[string]int{"pending": 2}
+	app.taskExplorer.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		return snapshot
+	})
+	app.enterTaskPanel()
+
+	frame := app.renderView()
+	if strings.Contains(frame, "\x1b") {
+		t.Fatalf("no-color explorer contains ANSI: %q", frame)
+	}
+	for _, want := range []string{
+		"CJK 任务", "blocked", "attention 1", "hidden 2",
+	} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("no-color explorer omitted %q:\n%s", want, frame)
+		}
+	}
+	snapshot.WorkItems[0].Title = "refreshed fact"
+	updated, _ := app.Update(taskExplorerTickMsg{})
+	app = updated.(*App)
+	if frame = app.renderView(); !strings.Contains(frame, "refreshed fact") {
+		t.Fatalf("reduced-motion tick stopped refresh:\n%s", frame)
+	}
+}
+
+func p313ExplorerSnapshot(
+	workItems ...engine.TaskExplorerWorkItem,
+) engine.TaskExplorerSnapshot {
+	return engine.TaskExplorerSnapshot{
+		Available: true,
+		BoardID:   "board",
+		WorkItems: workItems,
+		Hidden: engine.TaskExplorerHiddenCounts{
+			WorkItems:  map[string]int{},
+			Executions: map[string]int{},
+			Attention:  map[string]int{},
+		},
+	}
+}
+
+func p313Execution(
+	agentID string,
+	generation int64,
+	phase engine.TaskExplorerExecutionPhase,
+) engine.TaskExplorerExecution {
+	return engine.TaskExplorerExecution{
+		Key: engine.RuntimeExecutionKey{
+			AgentID: agentID, Generation: generation,
+		},
+		Name:     agentID,
+		Task:     "inspect " + agentID,
+		Activity: "Read",
+		Status:   string(phase),
+		Phase:    phase,
+	}
+}
+
+func assertP313ExplorerFrame(
+	t *testing.T,
+	frame string,
+	width, height int,
+	want string,
+) {
+	t.Helper()
+	plain := stripANSIForTest(frame)
+	if !strings.Contains(plain, want) {
+		t.Fatalf("%dx%d omitted %q:\n%s", width, height, want, plain)
+	}
+	lines := strings.Split(frame, "\n")
+	if len(lines) > height {
+		t.Fatalf("%dx%d emitted %d rows", width, height, len(lines))
+	}
+	profile := DefaultDisplayCellProfile()
+	for index, line := range lines {
+		if got := profile.width(line); got > width {
+			t.Fatalf(
+				"%dx%d row %d width=%d: %q",
+				width,
+				height,
+				index,
+				got,
+				line,
+			)
+		}
+	}
+}
+
+func installP313ExplorerSnapshot(
+	app *App,
+	snapshot *engine.TaskExplorerSnapshot,
+) {
+	provider := func() engine.TaskExplorerSnapshot { return *snapshot }
+	app.taskExplorer.SetSnapshotProvider(provider)
+	app.backgroundTasks.SetExplorerSnapshotProvider(provider)
+	app.teamsPanel.SetExplorerSnapshotProvider(provider)
+}

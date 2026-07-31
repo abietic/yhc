@@ -61,6 +61,12 @@ func TestResponsiveAppMatrixBoundsAndWideSidebar(t *testing.T) {
 		},
 	})
 	app := New(Config{Engine: query, Resumed: true, Model: "test-model"})
+	explorer := p313ExplorerSnapshot()
+	explorer.Executions = []engine.TaskExplorerExecution{
+		p313Execution("agent-1", 1, engine.TaskExplorerExecutionRunning),
+	}
+	explorer.Executions[0].Task = "Review responsive layout"
+	installP313ExplorerSnapshot(app, &explorer)
 	app.chat.AppendUser(strings.Repeat("responsive history ", 30))
 	app.textarea.SetValue(strings.Repeat("draft ", 40))
 

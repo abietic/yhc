@@ -46,7 +46,29 @@ func TestBackgroundTaskPanelStopsAgentsThroughEngineProvider(t *testing.T) {
 
 	background := NewBackgroundTasksPanel(defaultStyles())
 	background.SetControlProviders(nil, abort)
-	background.items = []bgTaskItem{{id: "background-agent", kind: "agent", status: "running"}}
+	key := engine.RuntimeExecutionKey{
+		AgentID: "background-agent", Generation: 1,
+	}
+	background.SetSnapshotProvider(func() engine.AppStateSnapshot {
+		return engine.AppStateSnapshot{
+			Tasks: map[string]engine.AppStateTask{
+				"background-agent": {
+					Kind:     engine.AppStateTaskLocalAgent,
+					SourceID: "background-agent", Generation: 1,
+				},
+			},
+		}
+	})
+	background.SetExplorerSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		return engine.TaskExplorerSnapshot{
+			Available:  true,
+			Executions: []engine.TaskExplorerExecution{{Key: key}},
+		}
+	})
+	background.items = []bgTaskItem{{
+		id: "background-agent", kind: "agent", status: "running",
+		execution: engine.TaskExplorerExecution{Key: key}, compatible: true,
+	}}
 	background.stopSelectedTask()
 
 	if len(aborted) != 1 || aborted[0] != "background-agent" {

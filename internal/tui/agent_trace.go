@@ -15,6 +15,10 @@ type agentToolTraceActivity struct {
 
 type agentToolTrace struct {
 	AgentID          string
+	ParentToolUseID  string
+	ExecutionKey     engine.RuntimeExecutionKey
+	IdentityObserved bool
+	IdentityResolved bool
 	Status           string
 	Summary          string
 	LastToolName     string
@@ -33,6 +37,7 @@ type agentToolTrace struct {
 func agentToolTraceFromSnapshot(snapshot engine.AgentParentTraceSnapshot) agentToolTrace {
 	trace := agentToolTrace{
 		AgentID:         snapshot.AgentID,
+		ParentToolUseID: snapshot.ParentToolUseID,
 		Status:          snapshot.Status,
 		Summary:         snapshot.Summary,
 		LastToolName:    snapshot.LastToolName,
@@ -67,7 +72,10 @@ func equalAgentToolTrace(left, right *agentToolTrace) bool {
 	if left == nil || right == nil {
 		return left == right
 	}
-	if left.AgentID != right.AgentID || left.Status != right.Status || left.Summary != right.Summary ||
+	if left.AgentID != right.AgentID || left.ParentToolUseID != right.ParentToolUseID ||
+		left.ExecutionKey != right.ExecutionKey || left.IdentityResolved != right.IdentityResolved ||
+		left.IdentityObserved != right.IdentityObserved ||
+		left.Status != right.Status || left.Summary != right.Summary ||
 		left.LastToolName != right.LastToolName || left.Error != right.Error || left.TranscriptPath != right.TranscriptPath ||
 		left.TerminalReason != right.TerminalReason || left.ToolUses != right.ToolUses || left.TotalTokens != right.TotalTokens ||
 		left.UnresolvedCount != right.UnresolvedCount || !left.StartedAt.Equal(right.StartedAt) ||
@@ -81,6 +89,31 @@ func equalAgentToolTrace(left, right *agentToolTrace) bool {
 		}
 	}
 	return true
+}
+
+func resolveAgentToolTraceIdentity(
+	trace agentToolTrace,
+	explorer engine.TaskExplorerSnapshot,
+) agentToolTrace {
+	var matched engine.RuntimeExecutionKey
+	found := false
+	trace.IdentityObserved = true
+	for _, execution := range explorer.Executions {
+		if execution.Key.AgentID != trace.AgentID ||
+			execution.ParentToolUseID != trace.ParentToolUseID {
+			continue
+		}
+		if found {
+			trace.ExecutionKey = engine.RuntimeExecutionKey{}
+			trace.IdentityResolved = false
+			return trace
+		}
+		matched = execution.Key
+		found = true
+	}
+	trace.ExecutionKey = matched
+	trace.IdentityResolved = found
+	return trace
 }
 
 func cloneAgentToolTrace(trace agentToolTrace) agentToolTrace {

@@ -162,6 +162,17 @@ func g11F2LiveSidebarApp(tb testing.TB, rows int) *App {
 		Model:         "test-model",
 		ReducedMotion: true,
 	})
+	explorer := p313ExplorerSnapshot()
+	for index := range rows {
+		execution := p313Execution(
+			fmt.Sprintf("g11f2-live-%03d", index),
+			1,
+			engine.TaskExplorerExecutionRunning,
+		)
+		execution.Task = fmt.Sprintf("live sidebar row %03d", index)
+		explorer.Executions = append(explorer.Executions, execution)
+	}
+	installP313ExplorerSnapshot(app, &explorer)
 	updateAppSilent(app, tea.WindowSizeMsg{Width: 180, Height: 40})
 	app.renderView()
 	if app.layout.mode != layoutModeWide || app.layout.sidebarRect.Width == 0 {

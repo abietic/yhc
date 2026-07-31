@@ -121,6 +121,7 @@ type App struct {
 	agentWizard     *AgentWizard
 	mcpSettings     *MCPSettingsPanel
 	teamsPanel      *TeamsPanel
+	taskExplorer    *TaskExplorerPanel
 	commandPalette  *CommandPalette
 	planDialog      *PlanDialog
 	questionDialog  *QuestionDialog
@@ -370,6 +371,7 @@ func New(cfg Config) *App {
 		mcpSettings:       NewMCPSettingsPanel(styles),
 		agentWizard:       NewAgentWizard(styles),
 		teamsPanel:        NewTeamsPanel(styles),
+		taskExplorer:      NewTaskExplorerPanel(styles),
 		commandPalette:    NewCommandPalette(styles),
 		planDialog: newPlanDialog(
 			styles,
@@ -471,6 +473,7 @@ func (a *App) SetEngine(eng *engine.QueryEngine) {
 
 func (a *App) bindTaskAgentSnapshotProvider() {
 	var provider func() engine.AppStateSnapshot
+	var explorerProvider func() engine.TaskExplorerSnapshot
 	var detailProvider func(string) (engine.AgentDetailSnapshot, bool)
 	var transcriptProvider agentTranscriptPageProvider
 	var sendProvider func(string, string) (engine.AgentMessageResult, error)
@@ -483,6 +486,7 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 	var taskManager *tools.TaskManager
 	if a != nil && a.engine != nil {
 		provider = a.engine.TaskAgentSnapshot
+		explorerProvider = a.engine.TaskExplorerSnapshot
 		detailProvider = a.engine.AgentDetailSnapshot
 		transcriptProvider = a.engine.AgentTranscriptPage
 		sendProvider = a.engine.SendAgentMessage
@@ -497,6 +501,9 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 	if a != nil {
 		a.agentTraceProvider = traceProvider
 		a.taskAgentSnapshotProvider = provider
+		if a.taskExplorer != nil {
+			a.taskExplorer.SetSnapshotProvider(explorerProvider)
+		}
 		a.threadCatalogProvider = nil
 		a.threadAttentionProvider = nil
 		a.agentDetailProvider = detailProvider
@@ -510,6 +517,7 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 	}
 	if a != nil && a.backgroundTasks != nil {
 		a.backgroundTasks.SetSnapshotProvider(provider)
+		a.backgroundTasks.SetExplorerSnapshotProvider(explorerProvider)
 		a.backgroundTasks.SetTaskManager(taskManager)
 		a.backgroundTasks.SetDetailProvider(detailProvider)
 		a.backgroundTasks.SetTranscriptProvider(transcriptProvider)
@@ -519,6 +527,7 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 	}
 	if a != nil && a.teamsPanel != nil {
 		a.teamsPanel.SetSnapshotProvider(provider)
+		a.teamsPanel.SetExplorerSnapshotProvider(explorerProvider)
 		a.teamsPanel.SetThreadCatalogProvider(a.threadCatalogProvider)
 		a.teamsPanel.SetDetailProvider(detailProvider)
 		a.teamsPanel.SetTranscriptProvider(transcriptProvider)
@@ -1389,6 +1398,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if a.chat.AnimateStep() {
 			return a, scrollAnimTick()
+		}
+		return a, nil
+
+	case taskExplorerTickMsg:
+		if a.state == StateTaskPanel && a.taskExplorer != nil {
+			a.taskExplorer.Refresh()
+			return a, taskExplorerTickCmd()
 		}
 		return a, nil
 
@@ -3270,7 +3286,7 @@ func formatCompactTokens(n int) string {
 
 // backgroundTaskCount returns the number of non-done active tasks (sub-agents).
 func (a *App) backgroundTaskCount() int {
-	return len(a.activeTaskEntriesForView())
+	return summarizeTaskExplorer(a.taskExplorerSnapshot()).live
 }
 
 // connectedToolCount returns the number of registered tools in the engine.
@@ -3362,28 +3378,52 @@ type taskEntry struct {
 
 func (a *App) activeTaskEntriesForView() []*taskEntry {
 	if a != nil && a.engine != nil {
-		snapshot := a.taskAgentSnapshot()
-		entries := make([]*taskEntry, 0, len(snapshot.Tasks))
-		for _, id := range sortedTaskIDs(snapshot.Tasks) {
-			row := snapshot.Tasks[id]
+		snapshot := a.taskExplorerSnapshot()
+		entries := make(
+			[]*taskEntry,
+			0,
+			len(snapshot.WorkItems)+len(snapshot.Executions),
+		)
+		for _, row := range snapshot.WorkItems {
 			if isTerminalTaskPanelStatus(row.Status) {
 				continue
 			}
-			taskID := firstNonEmptyTUIText(row.SourceID, row.ID)
-			description := firstNonEmptyTUIText(row.Subject, row.Description, row.Task, row.Name)
 			entries = append(entries, &taskEntry{
-				taskID:      taskID,
-				description: description,
-				activeForm:  row.ActiveForm,
-				status:      row.Status,
-				owner:       row.Owner,
-				toolUseID:   row.ToolUseID,
-				lastTool:    row.Progress.LastToolName,
-				summary:     row.Progress.Summary,
-				toolUses:    row.Progress.ToolUses,
-				totalTokens: row.Progress.TotalTokens,
-				durationMS:  row.Progress.DurationMS,
-				local:       row.Kind == engine.AppStateTaskLocalTask,
+				taskID: row.WorkItemID,
+				description: firstNonEmptyTUIText(
+					row.Title,
+					row.Description,
+					row.WorkItemID,
+				),
+				activeForm: row.ActiveForm,
+				status:     row.Status,
+				owner:      row.Owner,
+				summary:    row.ResultSummary,
+				local:      true,
+			})
+		}
+		for _, row := range snapshot.Executions {
+			switch row.Phase {
+			case engine.TaskExplorerExecutionRunning,
+				engine.TaskExplorerExecutionWaitingInput,
+				engine.TaskExplorerExecutionPaused:
+			default:
+				continue
+			}
+			entries = append(entries, &taskEntry{
+				taskID: fmt.Sprintf(
+					"%s@g%d",
+					row.Key.AgentID,
+					row.Key.Generation,
+				),
+				description: firstNonEmptyTUIText(
+					row.Task,
+					row.Description,
+					row.Name,
+				),
+				status:  firstNonEmptyTUIText(row.Status, string(row.Phase)),
+				phase:   string(row.Phase),
+				summary: row.Activity,
 			})
 		}
 		return entries
@@ -3534,7 +3574,9 @@ func (a *App) renderTaskTree() string {
 	// Sub-agent tasks (non-done)
 	tasks := a.activeTaskEntriesForView()
 	if len(tasks) > 0 {
-		sortTaskEntries(tasks)
+		if a.engine == nil {
+			sortTaskEntries(tasks)
+		}
 		for i, t := range tasks {
 			icon := a.renderTaskEntryIcon(t, len(items)+i)
 			desc := t.description
@@ -4892,6 +4934,7 @@ func (a *App) projectModalRenderEnvironment() {
 	a.backgroundTasks.SetRenderEnvironment(a.renderEnvironment)
 	a.agentWizard.SetRenderEnvironment(a.renderEnvironment)
 	a.teamsPanel.SetRenderEnvironment(a.renderEnvironment)
+	a.taskExplorer.SetRenderEnvironment(a.renderEnvironment)
 	a.search.SetRenderEnvironment(a.renderEnvironment)
 	a.modelPicker.SetRenderEnvironment(a.renderEnvironment)
 	a.commandPalette.SetRenderEnvironment(a.renderEnvironment)
@@ -5519,8 +5562,8 @@ func (a *App) renderExpandView() string {
 // --- Task Panel ---
 
 func (a *App) enterBackgroundTasks() tea.Cmd {
-	if agentID, ok := a.chat.LatestAgentTraceTarget(); ok {
-		found, pageCmd := a.backgroundTasks.ShowAgent(agentID)
+	if key, ok := a.chat.LatestAgentTraceTarget(); ok {
+		found, pageCmd := a.backgroundTasks.ShowExecution(key)
 		if found {
 			a.backgroundTasks.detailTab = a.threadDetailTab
 			a.backgroundTasks.rebuildAgentDetailLines()
@@ -5533,8 +5576,8 @@ func (a *App) enterBackgroundTasks() tea.Cmd {
 	return nil
 }
 
-func (a *App) openAgentDetail(agentID string) tea.Cmd {
-	found, pageCmd := a.backgroundTasks.ShowAgent(agentID)
+func (a *App) openAgentDetail(key engine.RuntimeExecutionKey) tea.Cmd {
+	found, pageCmd := a.backgroundTasks.ShowExecution(key)
 	if found {
 		a.backgroundTasks.detailTab = a.threadDetailTab
 		a.backgroundTasks.rebuildAgentDetailLines()
@@ -5549,9 +5592,21 @@ func (a *App) syncAgentToolTraces() bool {
 	if a == nil || a.agentTraceProvider == nil || a.chat == nil {
 		return false
 	}
+	explorer := a.taskExplorerSnapshot()
 	active := false
 	for _, snapshot := range a.agentTraceProvider() {
 		trace := agentToolTraceFromSnapshot(snapshot)
+		if key, observed, resolved := a.chat.agentTraceIdentity(
+			snapshot.ParentToolUseID,
+			snapshot.AgentID,
+			snapshot.ParentToolUseID,
+		); observed {
+			trace.ExecutionKey = key
+			trace.IdentityObserved = true
+			trace.IdentityResolved = resolved
+		} else {
+			trace = resolveAgentToolTraceIdentity(trace, explorer)
+		}
 		a.chat.UpdateAgentToolTrace(snapshot.ParentToolUseID, trace)
 		active = active || trace.active()
 	}
@@ -5574,10 +5629,10 @@ func (a *App) enterTeams() {
 	a.pushDialog(StateTeams)
 }
 
-func (a *App) enterTaskPanel() {
-	a.taskPanelLines = a.buildTaskPanelLines()
-	a.taskPanelOffset = 0
+func (a *App) enterTaskPanel() tea.Cmd {
+	a.taskExplorer.Show(taskExplorerLogical, false)
 	a.state = StateTaskPanel
+	return taskExplorerTickCmd()
 }
 
 func (a *App) buildTaskPanelLines() []string {
@@ -5925,6 +5980,12 @@ func (a *App) truncateTaskPanelText(text string, maxWidth int) string {
 }
 
 func (a *App) handleTaskPanelKey(msg tea.KeyPressMsg) tea.Cmd {
+	if a.taskExplorer != nil && a.taskExplorer.provider != nil {
+		if a.taskExplorer.HandleKey(msg, a.height) {
+			a.state = StateChat
+		}
+		return nil
+	}
 	maxOffset := len(a.taskPanelLines) - a.height + 2
 	if maxOffset < 0 {
 		maxOffset = 0
@@ -5983,6 +6044,12 @@ func (a *App) handleTaskPanelKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (a *App) renderTaskPanel() string {
+	if a.taskExplorer != nil && a.taskExplorer.provider != nil {
+		return a.taskExplorer.Render(
+			a.layout.overlayRect.Width,
+			a.layout.overlayRect.Height,
+		)
+	}
 	// Re-build lines on each render to reflect live progress
 	a.taskPanelLines = a.buildTaskPanelLines()
 

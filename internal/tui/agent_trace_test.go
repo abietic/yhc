@@ -17,7 +17,10 @@ func TestAgentToolTraceRendersBoundedParentSummaryAndLink(t *testing.T) {
 	chat.AppendOrUpdateTool("spawn-agent", "Agent", `{"description":"inspect runtime"}`)
 	chat.UpdateToolResult("spawn-agent", "Agent", "raw full child output must stay out of the parent trace")
 	trace := agentToolTrace{
-		AgentID: "agent-1", Status: "running", Summary: "Inspecting runtime state", LastToolName: "Bash",
+		AgentID: "agent-1", ExecutionKey: engine.RuntimeExecutionKey{
+			AgentID: "agent-1", Generation: 7,
+		}, IdentityResolved: true,
+		Status: "running", Summary: "Inspecting runtime state", LastToolName: "Bash",
 		ToolUses: 3, TotalTokens: 1200, UnresolvedCount: 1,
 		StartedAt: time.Now().Add(-2 * time.Second), UpdatedAt: time.Now(),
 		RecentActivities: []agentToolTraceActivity{
@@ -42,11 +45,13 @@ func TestAgentToolTraceRendersBoundedParentSummaryAndLink(t *testing.T) {
 	if tool == nil || tool.Finished() {
 		t.Fatalf("running child should keep parent history item live: %#v", tool)
 	}
-	if agentID, ok := chat.LatestAgentTraceTarget(); !ok || agentID != "agent-1" {
-		t.Fatalf("latest Agent target = %q/%v", agentID, ok)
+	if key, ok := chat.LatestAgentTraceTarget(); !ok ||
+		key != (engine.RuntimeExecutionKey{AgentID: "agent-1", Generation: 7}) {
+		t.Fatalf("latest Agent target = %#v/%v", key, ok)
 	}
-	if agentID, ok := chat.AgentTraceTargetAtViewportRow(11); !ok || agentID != "agent-1" {
-		t.Fatalf("link row Agent target = %q/%v", agentID, ok)
+	if key, ok := chat.AgentTraceTargetAtViewportRow(11); !ok ||
+		key != (engine.RuntimeExecutionKey{AgentID: "agent-1", Generation: 7}) {
+		t.Fatalf("link row Agent target = %#v/%v", key, ok)
 	}
 
 	trace.Status = "failed"
@@ -81,18 +86,32 @@ func TestAppSyncAgentTraceAndCtrlBOpensExistingDetail(t *testing.T) {
 			AgentID: "agent-1", ParentToolUseID: "spawn-agent", Status: "running", StartedAt: now,
 		}}
 	}
+	explorer := p313ExplorerSnapshot()
+	execution := p313Execution(
+		"agent-1",
+		2,
+		engine.TaskExplorerExecutionRunning,
+	)
+	execution.ParentToolUseID = "spawn-agent"
+	explorer.Executions = []engine.TaskExplorerExecution{execution}
+	installP313ExplorerSnapshot(app, &explorer)
 	app.backgroundTasks.SetSnapshotProvider(func() engine.AppStateSnapshot {
 		return engine.AppStateSnapshot{Revision: 1, Tasks: map[string]engine.AppStateTask{
 			"agent:agent-1": {
-				ID: "agent:agent-1", Kind: engine.AppStateTaskLocalAgent, SourceID: "agent-1", Description: "inspect runtime", Status: "running",
+				ID: "agent:agent-1", Kind: engine.AppStateTaskLocalAgent,
+				SourceID: "agent-1", Generation: 2,
+				Description: "inspect runtime", Status: "running",
 			},
 		}}
 	})
 	app.backgroundTasks.SetDetailProvider(func(agentID string) (engine.AgentDetailSnapshot, bool) {
 		return engine.AgentDetailSnapshot{
 			Revision: 1,
-			Agent:    engine.RuntimeAgentSnapshot{AgentID: "agent-1", Description: "inspect runtime", Status: "running"},
-			Thread:   engine.RuntimeThreadSnapshot{Status: engine.RuntimeThreadRunning},
+			Agent: engine.RuntimeAgentSnapshot{
+				AgentID: "agent-1", Generation: 2,
+				Description: "inspect runtime", Status: "running",
+			},
+			Thread: engine.RuntimeThreadSnapshot{Status: engine.RuntimeThreadRunning},
 		}, agentID == "agent-1"
 	})
 	if !app.syncAgentToolTraces() {
@@ -121,7 +140,8 @@ func TestAppSyncAgentTraceAndCtrlBOpensExistingDetail(t *testing.T) {
 	projection := app.chat.currentViewportProjection()
 	linkRow := -1
 	for row := range projection.rows {
-		if agentID, ok := app.chat.AgentTraceTargetAtViewportRow(row); ok && agentID == "agent-1" {
+		if key, ok := app.chat.AgentTraceTargetAtViewportRow(row); ok &&
+			key == (engine.RuntimeExecutionKey{AgentID: "agent-1", Generation: 2}) {
 			linkRow = row
 			break
 		}

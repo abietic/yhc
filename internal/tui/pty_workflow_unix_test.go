@@ -120,11 +120,35 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	writePTY(t, terminal, "/agent\rmain\r")
 	waitPTYContainsAfter(t, command, output, mark, "thread:main")
 
+	explorerStarted := time.Now()
+	mark = output.size()
+	writePTY(t, terminal, "\x14")
+	waitPTYContainsAfter(t, command, output, mark, "Task Explorer")
+	waitPTYContainsAfter(t, command, output, mark, "PTY logical work")
+	writePTY(t, terminal, "/")
+	waitPTYContainsAfter(t, command, output, mark, "Search · Enter apply")
+	writePTY(t, terminal, "logical\r")
+	waitPTYContainsAfter(t, command, output, mark, "PTY logical work")
+	closeMark := output.size()
+	writePTY(t, terminal, "\x1b")
+	waitPTYContainsAfter(t, command, output, closeMark, "Ask anything...")
+	backgroundMark := output.size()
+	writePTY(t, terminal, "\x02")
+	waitPTYContainsAfter(t, command, output, backgroundMark, "Background Tasks")
+	waitPTYContainsAfter(t, command, output, backgroundMark, "build feature")
+	backgroundCloseMark := output.size()
+	writePTY(t, terminal, "\x1b")
+	waitPTYContainsAfter(t, command, output, backgroundCloseMark, "Ask anything...")
+	t.Logf(
+		"explorer open/search/Ctrl+B/close: elapsed=%s",
+		time.Since(explorerStarted),
+	)
+
 	monitorStarted := time.Now()
 	mark = output.size()
 	writePTY(t, terminal, "/team\r")
 	waitPTYContainsAfter(t, command, output, mark, "Multi-Agent monitor")
-	waitPTYContainsAfter(t, command, output, mark, "background")
+	waitPTYContainsAfter(t, command, output, mark, "beta builder")
 	writePTY(t, terminal, "\x1b[B")
 	writePTY(t, terminal, "\t")
 	waitPTYContainsAfter(t, command, output, mark, "Read-only peek")
@@ -146,7 +170,7 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	output.setSize(64, 22)
 	waitPTYContainsAfter(t, command, output, resizeMark, "Multi-Agent monitor")
 	waitPTYContainsAfter(t, command, output, resizeMark, "Tab peek · Enter switch · Esc close")
-	closeMark := output.size()
+	closeMark = output.size()
 	writePTY(t, terminal, "\x1b")
 	waitPTYContainsAfter(t, command, output, closeMark, "Ask anything...")
 	resizeMark = output.size()
@@ -245,6 +269,40 @@ func runTUIWorkflowHelper(t *testing.T) {
 		}
 		return ptyWorkflowTaskSnapshot(monitorComplete())
 	}
+	explorerProvider := func() engine.TaskExplorerSnapshot {
+		compatibility := taskSnapshotProvider()
+		snapshot := p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
+			BoardID: "pty-board", WorkItemID: "pty-work",
+			Title: "PTY logical work", ActiveForm: "Inspect PTY explorer",
+			Status: "in_progress",
+		})
+		for _, id := range sortedTaskIDs(compatibility.Tasks) {
+			task := compatibility.Tasks[id]
+			if task.Kind != engine.AppStateTaskLocalAgent {
+				continue
+			}
+			phase := engine.TaskExplorerExecutionRunning
+			switch task.Status {
+			case "waiting_input":
+				phase = engine.TaskExplorerExecutionWaitingInput
+			case "completed":
+				phase = engine.TaskExplorerExecutionCompleted
+			case "failed":
+				phase = engine.TaskExplorerExecutionFailed
+			}
+			execution := p313Execution(task.SourceID, task.Generation, phase)
+			execution.SessionID = task.SessionID
+			execution.ThreadID = task.ThreadID
+			execution.Name = task.Name
+			execution.Task = task.Task
+			execution.Description = task.Description
+			execution.Activity = task.Progress.Summary
+			execution.Status = task.Status
+			execution.TranscriptPath = task.TranscriptPath
+			snapshot.Executions = append(snapshot.Executions, execution)
+		}
+		return snapshot
+	}
 	baseCatalogProvider := app.threadCatalogProvider
 	app.taskAgentSnapshotProvider = taskSnapshotProvider
 	app.threadCatalogProvider = func() engine.RuntimeThreadCatalogSnapshot {
@@ -260,6 +318,9 @@ func runTUIWorkflowHelper(t *testing.T) {
 		return snapshot
 	}
 	app.teamsPanel.SetSnapshotProvider(taskSnapshotProvider)
+	app.taskExplorer.SetSnapshotProvider(explorerProvider)
+	app.backgroundTasks.SetExplorerSnapshotProvider(explorerProvider)
+	app.teamsPanel.SetExplorerSnapshotProvider(explorerProvider)
 	app.teamsPanel.SetThreadCatalogProvider(app.threadCatalogProvider)
 	app.teamsPanel.SetDetailProvider(app.agentDetailProvider)
 	app.teamsPanel.SetTranscriptSelectionProvider(func(agentID string) (agentTranscriptSelection, bool) {

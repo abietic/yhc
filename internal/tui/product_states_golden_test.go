@@ -126,6 +126,19 @@ func renderProductResponsiveGolden(t *testing.T) string {
 		Status: "in_progress", UpdatedAt: fixed,
 	}})
 	app := productGoldenApp(40, 20, eng)
+	explorer := p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
+		BoardID: "board", WorkItemID: "task-golden", Title: "Golden capture",
+		ActiveForm: "Rendering goldens", Status: "in_progress",
+	})
+	explorer.Executions = []engine.TaskExplorerExecution{
+		p313Execution(
+			"agent-layout",
+			1,
+			engine.TaskExplorerExecutionRunning,
+		),
+	}
+	explorer.Executions[0].Task = "Layout scout"
+	installP313ExplorerSnapshot(app, &explorer)
 	app.chat.AppendUser("Inspect the modern TUI.")
 	app.chat.AppendOrUpdateAssistant("Thread state, tools, and composer remain readable at every supported width.")
 	app.chat.FinishAssistant()

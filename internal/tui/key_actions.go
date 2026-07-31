@@ -56,7 +56,7 @@ func (a *App) handleKeyAction(action keybindings.Action, msg tea.KeyPressMsg) (b
 			a.state = StateChat
 		} else {
 			a.closeTransientBaseState()
-			a.enterTaskPanel()
+			return true, a.enterTaskPanel()
 		}
 		return true, nil
 	case keybindings.ActionAppToggleTranscript:

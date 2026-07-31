@@ -370,6 +370,12 @@ func runG11F2PTYHelper(t *testing.T) {
 		MouseEnabled: true,
 		TerminalCaps: &capabilities,
 	})
+	explorer := p313ExplorerSnapshot()
+	explorer.Executions = []engine.TaskExplorerExecution{
+		p313Execution("g11f2-agent", 1, engine.TaskExplorerExecutionRunning),
+	}
+	explorer.Executions[0].Task = "G11F2_AGENT"
+	installP313ExplorerSnapshot(app, &explorer)
 	updateAppSilent(app, tea.WindowSizeMsg{Width: width, Height: 24})
 	app.reducedMotion = true
 	app.chat.AppendUser("G11F2_STICKY")

@@ -185,6 +185,12 @@ func g11E2RenderedSurfaceMatrix(
 	})
 	updateAppSilent(taskApp, tea.WindowSizeMsg{Width: width, Height: height})
 	addAppStateTask(queryEngine, "1", fixture, "in_progress", now)
+	taskApp.taskExplorer.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		return p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
+			BoardID: "board", WorkItemID: "1", Title: fixture,
+			Status: "in_progress",
+		})
+	})
 	taskApp.enterTaskPanel()
 	taskView := taskApp.renderTaskPanel()
 

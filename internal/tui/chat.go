@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+
+	"github.com/abietic/yhc/engine"
 )
 
 // ChatItem is the legacy render contract retained while M4 migrates message
@@ -1243,37 +1245,56 @@ func (c *ChatView) UpdateAgentToolTrace(toolCallID string, trace agentToolTrace)
 	return true
 }
 
-// LatestAgentTraceTarget returns the newest child represented in parent chat.
-func (c *ChatView) LatestAgentTraceTarget() (string, bool) {
+func (c *ChatView) agentTraceIdentity(
+	toolCallID, agentID, parentToolUseID string,
+) (engine.RuntimeExecutionKey, bool, bool) {
+	tool := c.findTool(toolCallID, "Agent")
+	if tool == nil ||
+		tool.agentTrace == nil ||
+		tool.agentTrace.AgentID != agentID ||
+		tool.agentTrace.ParentToolUseID != parentToolUseID ||
+		!tool.agentTrace.IdentityObserved {
+		return engine.RuntimeExecutionKey{}, false, false
+	}
+	return tool.agentTrace.ExecutionKey, true, tool.agentTrace.IdentityResolved
+}
+
+// LatestAgentTraceTarget returns the newest exact execution identity represented
+// in parent chat. Unresolved retained traces fail closed.
+func (c *ChatView) LatestAgentTraceTarget() (engine.RuntimeExecutionKey, bool) {
 	for i := len(c.items) - 1; i >= 0; i-- {
-		if tool, ok := c.items[i].(*ToolMessage); ok && tool.agentTrace != nil && tool.agentTrace.AgentID != "" {
-			return tool.agentTrace.AgentID, true
+		if tool, ok := c.items[i].(*ToolMessage); ok &&
+			tool.agentTrace != nil &&
+			tool.agentTrace.IdentityResolved {
+			return tool.agentTrace.ExecutionKey, true
 		}
 	}
-	return "", false
+	return engine.RuntimeExecutionKey{}, false
 }
 
 // AgentTraceTargetAtViewportRow resolves clicks on the final underlined link
 // line without making the whole tool output consume selection clicks.
-func (c *ChatView) AgentTraceTargetAtViewportRow(row int) (string, bool) {
+func (c *ChatView) AgentTraceTargetAtViewportRow(
+	row int,
+) (engine.RuntimeExecutionKey, bool) {
 	projection := c.currentViewportProjection()
 	if projection == nil || row < 0 || row >= len(projection.rows) {
-		return "", false
+		return engine.RuntimeExecutionKey{}, false
 	}
 	descriptor := projection.rows[row]
 	if descriptor.kind != chatViewportRowTranscript ||
 		descriptor.itemIdx < 0 || descriptor.itemIdx >= len(c.items) {
-		return "", false
+		return engine.RuntimeExecutionKey{}, false
 	}
 	tool, ok := c.items[descriptor.itemIdx].(*ToolMessage)
-	if !ok || tool.agentTrace == nil || tool.agentTrace.AgentID == "" {
-		return "", false
+	if !ok || tool.agentTrace == nil || !tool.agentTrace.IdentityResolved {
+		return engine.RuntimeExecutionKey{}, false
 	}
 	entry := c.renderItem(tool, c.renderWidth())
 	if descriptor.lineInItem != entry.height-1 {
-		return "", false
+		return engine.RuntimeExecutionKey{}, false
 	}
-	return tool.agentTrace.AgentID, true
+	return tool.agentTrace.ExecutionKey, true
 }
 
 // UpdateToolError marks a tool as failed.

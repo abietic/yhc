@@ -327,6 +327,7 @@ func agentListFixture(detail engine.AgentDetailSnapshot) engine.AppStateSnapshot
 				ID:          "agent:agent-detail",
 				Kind:        engine.AppStateTaskLocalAgent,
 				SourceID:    detail.Agent.AgentID,
+				Generation:  detail.Agent.Generation,
 				Name:        detail.Agent.Name,
 				Task:        detail.Agent.Task,
 				Description: detail.Agent.Description,

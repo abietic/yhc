@@ -247,6 +247,12 @@ func TestG11D2WideAppTableSidebarProfileColumns(t *testing.T) {
 		},
 	})
 	app := New(Config{Engine: query, Resumed: true, Model: "test-model"})
+	explorer := p313ExplorerSnapshot()
+	explorer.Executions = []engine.TaskExplorerExecution{
+		p313Execution("g11a-agent", 1, engine.TaskExplorerExecutionRunning),
+	}
+	explorer.Executions[0].Task = "live sidebar row"
+	installP313ExplorerSnapshot(app, &explorer)
 	app.chat.AppendOrUpdateAssistant("| `eino-agent` | **Codebase** |\n| --- | --- |\n| 🏷 | क्ष |")
 	app.chat.FinishAssistant()
 	updateAppSilent(app, tea.WindowSizeMsg{Width: 180, Height: 30})

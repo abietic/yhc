@@ -250,29 +250,36 @@ func TestP271AgentLinkSelectionSuppressesActionAndClickStillOpens(t *testing.T) 
 	app.chat.AppendOrUpdateTool("spawn-agent", "Agent", `{"description":"inspect runtime"}`)
 	app.chat.UpdateToolResult("spawn-agent", "Agent", "background Agent started")
 	app.chat.UpdateAgentToolTrace("spawn-agent", agentToolTrace{
-		AgentID: "agent-1", Status: "running", Summary: "Inspecting runtime state",
+		AgentID: "agent-1", ExecutionKey: engine.RuntimeExecutionKey{
+			AgentID: "agent-1", Generation: 1,
+		}, IdentityResolved: true,
+		Status: "running", Summary: "Inspecting runtime state",
 		StartedAt: time.Now().Add(-time.Second), UpdatedAt: time.Now(),
 	})
 	app.backgroundTasks.SetSnapshotProvider(func() engine.AppStateSnapshot {
 		return engine.AppStateSnapshot{Revision: 1, Tasks: map[string]engine.AppStateTask{
 			"agent:agent-1": {
 				ID: "agent:agent-1", Kind: engine.AppStateTaskLocalAgent, SourceID: "agent-1",
-				Description: "inspect runtime", Status: "running",
+				Generation: 1, Description: "inspect runtime", Status: "running",
 			},
 		}}
 	})
 	app.backgroundTasks.SetDetailProvider(func(agentID string) (engine.AgentDetailSnapshot, bool) {
 		return engine.AgentDetailSnapshot{
 			Revision: 1,
-			Agent:    engine.RuntimeAgentSnapshot{AgentID: "agent-1", Description: "inspect runtime", Status: "running"},
-			Thread:   engine.RuntimeThreadSnapshot{Status: engine.RuntimeThreadRunning},
+			Agent: engine.RuntimeAgentSnapshot{
+				AgentID: "agent-1", Generation: 1,
+				Description: "inspect runtime", Status: "running",
+			},
+			Thread: engine.RuntimeThreadSnapshot{Status: engine.RuntimeThreadRunning},
 		}, agentID == "agent-1"
 	})
 	_ = app.View()
 	projection := app.chat.currentViewportProjection()
 	linkRow := -1
 	for row := range projection.rows {
-		if agentID, ok := app.chat.AgentTraceTargetAtViewportRow(row); ok && agentID == "agent-1" {
+		if key, ok := app.chat.AgentTraceTargetAtViewportRow(row); ok &&
+			key == (engine.RuntimeExecutionKey{AgentID: "agent-1", Generation: 1}) {
 			linkRow = row
 			break
 		}
