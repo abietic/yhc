@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -27,6 +26,13 @@ type Notification struct {
 	Duration  time.Duration // auto-dismiss duration; 0 = use default
 }
 
+// NotificationDeliveryMsg transfers one immutable notification value into the
+// Bubble Tea update loop. CreatedAt is intentionally assigned by App.Update.
+type NotificationDeliveryMsg struct {
+	Message  string
+	Severity NotificationSeverity
+}
+
 // NotificationStack manages a stack of toast notifications.
 // Newest notifications are appended to the end; oldest are dismissed first.
 type NotificationStack struct {
@@ -48,28 +54,24 @@ func NewNotificationStack() *NotificationStack {
 	}
 }
 
-// Push adds a new notification to the stack.
+// PushAt adds a new notification to the stack at the App-owned time.
 // If the stack exceeds maxVisible, the oldest is evicted immediately.
-func (ns *NotificationStack) Push(msg string, severity NotificationSeverity) {
-	dur := ns.defaultTTL
-	ns.items = append(ns.items, Notification{
-		Message:   msg,
-		Severity:  severity,
-		CreatedAt: time.Now(),
-		Duration:  dur,
-	})
-	// Evict oldest if exceeding max visible
-	for len(ns.items) > ns.maxVisible {
-		ns.items = ns.items[1:]
-	}
+func (ns *NotificationStack) PushAt(now time.Time, msg string, severity NotificationSeverity) {
+	ns.PushWithDurationAt(now, msg, severity, ns.defaultTTL)
 }
 
-// PushWithDuration adds a notification with a custom auto-dismiss duration.
-func (ns *NotificationStack) PushWithDuration(msg string, severity NotificationSeverity, dur time.Duration) {
+// PushWithDurationAt adds a notification with a custom auto-dismiss duration
+// at the App-owned time.
+func (ns *NotificationStack) PushWithDurationAt(
+	now time.Time,
+	msg string,
+	severity NotificationSeverity,
+	dur time.Duration,
+) {
 	ns.items = append(ns.items, Notification{
 		Message:   msg,
 		Severity:  severity,
-		CreatedAt: time.Now(),
+		CreatedAt: now,
 		Duration:  dur,
 	})
 	for len(ns.items) > ns.maxVisible {
@@ -77,31 +79,47 @@ func (ns *NotificationStack) PushWithDuration(msg string, severity NotificationS
 	}
 }
 
-// Prune removes expired notifications. Call on each tick/render.
-func (ns *NotificationStack) Prune() {
-	now := time.Now()
+// PruneAt removes every notification whose deadline is at or before now.
+func (ns *NotificationStack) PruneAt(now time.Time) {
 	pruned := ns.items[:0]
 	for _, n := range ns.items {
-		ttl := n.Duration
-		if ttl == 0 {
-			ttl = ns.defaultTTL
-		}
-		if now.Sub(n.CreatedAt) <= ttl {
+		if now.Before(ns.deadline(n)) {
 			pruned = append(pruned, n)
 		}
 	}
+	clear(ns.items[len(pruned):])
 	ns.items = pruned
 }
 
-// Active returns the currently visible notifications (after pruning expired ones).
+// EarliestDeadline returns the earliest active notification deadline.
+func (ns *NotificationStack) EarliestDeadline() (time.Time, bool) {
+	if len(ns.items) == 0 {
+		return time.Time{}, false
+	}
+	earliest := ns.deadline(ns.items[0])
+	for _, n := range ns.items[1:] {
+		if deadline := ns.deadline(n); deadline.Before(earliest) {
+			earliest = deadline
+		}
+	}
+	return earliest, true
+}
+
+func (ns *NotificationStack) deadline(n Notification) time.Time {
+	ttl := n.Duration
+	if ttl == 0 {
+		ttl = ns.defaultTTL
+	}
+	return n.CreatedAt.Add(ttl)
+}
+
+// Active returns a defensive copy of the currently visible notifications.
 func (ns *NotificationStack) Active() []Notification {
-	ns.Prune()
-	return ns.items
+	return append([]Notification(nil), ns.items...)
 }
 
 // HasActive returns true if there are any visible notifications.
 func (ns *NotificationStack) HasActive() bool {
-	ns.Prune()
 	return len(ns.items) > 0
 }
 
@@ -110,9 +128,8 @@ func (ns *NotificationStack) Clear() {
 	ns.items = nil
 }
 
-// Count returns the number of active (non-expired) notifications.
+// Count returns the number of active notifications.
 func (ns *NotificationStack) Count() int {
-	ns.Prune()
 	return len(ns.items)
 }
 
@@ -203,37 +220,4 @@ func notificationStyle(styles Styles, severity NotificationSeverity) (string, li
 	default: // NotifyInfo
 		return styles.Subtle.Render("\u2022"), styles.Subtle
 	}
-}
-
-// TUINotificationHandler implements engine/notify.NotificationHandler
-// to bridge engine notifications into the TUI notification stack.
-type TUINotificationHandler struct {
-	stack *NotificationStack
-}
-
-// NewTUINotificationHandler creates a handler that feeds into the given stack.
-func NewTUINotificationHandler(stack *NotificationStack) *TUINotificationHandler {
-	return &TUINotificationHandler{stack: stack}
-}
-
-// Notify receives an engine notification and displays it as a TUI toast.
-func (h *TUINotificationHandler) Notify(_ context.Context, title, body, severity string) error {
-	var sev NotificationSeverity
-	switch severity {
-	case "success":
-		sev = NotifySuccess
-	case "warning":
-		sev = NotifyWarning
-	case "error":
-		sev = NotifyError
-	default:
-		sev = NotifyInfo
-	}
-
-	msg := title
-	if body != "" {
-		msg = title + ": " + body
-	}
-	h.stack.Push(msg, sev)
-	return nil
 }

@@ -67,7 +67,6 @@ func TestBusyLeaderEnterQueuesWithoutInterrupting(t *testing.T) {
 		}
 	}
 	app.notifications.Clear()
-	app.toastMsg = ""
 	status := stripANSIForTest(app.renderStatus())
 	if !strings.Contains(status, "queue") || !strings.Contains(status, "interrupt") {
 		t.Fatalf("busy status did not advertise queue/cancel semantics: %q", status)

@@ -498,7 +498,7 @@ func TestP151BlockedWriterFailsClosedAndRestoresAfterWriterStops(t *testing.T) {
 	go func() {
 		runDone <- runTUIProgram(program, output, func() {
 			restoreSnapshot <- writer.Bytes()
-		})
+		}, nil)
 	}()
 
 	waitP150Closed(t, model.started, "program start")

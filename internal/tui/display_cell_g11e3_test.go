@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -124,8 +125,9 @@ func TestG11E3DirectContentSurfacesUseSelectedProfile(t *testing.T) {
 			}
 
 			stack := NewNotificationStack()
-			stack.Push(fixture, NotifyWarning)
-			stack.Push("newest "+fixture, NotifyError)
+			now := time.Unix(1_000, 0)
+			stack.PushAt(now, fixture, NotifyWarning)
+			stack.PushAt(now, "newest "+fixture, NotifyError)
 			notifications := stack.RenderWithEnvironment(env, width)
 			assertG11E3Rows(t, "notifications", profile, notifications, width)
 			single := stack.RenderSingleLineWithEnvironment(env, width)
@@ -178,7 +180,7 @@ func TestG11E3ExactEnvironmentInvalidatesFinishedToolCache(t *testing.T) {
 	}
 }
 
-func TestG11E3NotificationLifecycleRemainsRenderOwned(t *testing.T) {
+func TestG11E3NotificationLifecycleIsAppOwnedAndRenderPure(t *testing.T) {
 	profile := g11D1Profile(8)
 	env := newRenderEnvironment(defaultStyles(), profile)
 	now := time.Now()
@@ -197,12 +199,14 @@ func TestG11E3NotificationLifecycleRemainsRenderOwned(t *testing.T) {
 			Duration:  time.Minute,
 		},
 	}
+	stack.PruneAt(now)
+	before := stack.Active()
 	rendered := stack.RenderSingleLineWithEnvironment(env, 20)
 	if strings.Contains(rendered, "expired") || !strings.Contains(xansi.Strip(rendered), "active") {
 		t.Fatalf("notification lifecycle changed during geometry projection: %q", rendered)
 	}
-	if len(stack.items) != 1 || stack.items[0].Message != "active\t界" {
-		t.Fatalf("render did not preserve Active pruning semantics: %#v", stack.items)
+	if after := stack.Active(); !reflect.DeepEqual(after, before) {
+		t.Fatalf("render mutated App-pruned notification state: before=%#v after=%#v", before, after)
 	}
 	assertG11E3Rows(t, "notification/lifecycle", profile, rendered, 20)
 }

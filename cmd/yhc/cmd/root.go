@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -239,11 +240,6 @@ func runTUI(ctx context.Context, flags runtimeFlags, mouse bool, resumeID string
 
 	app.SetEngine(eng)
 
-	// Wire TUI notification handler into engine NotifyManager.
-	if engineCfg.NotifyManager != nil {
-		engineCfg.NotifyManager.AddHandler(&tuiNotifyAdapter{app: app})
-	}
-
 	terminalOutput, err := tui.NewTerminalOutput(os.Stdout)
 	if err != nil {
 		return err
@@ -258,7 +254,15 @@ func runTUI(ctx context.Context, flags runtimeFlags, mouse bool, resumeID string
 	p := tea.NewProgram(app, options...)
 	app.SetProgram(p)
 
-	err = runTUIProgram(p, terminalOutput, termState.Restore)
+	var notificationAdapter *tuiNotifyAdapter
+	stopNotifications := func() {}
+	if engineCfg.NotifyManager != nil {
+		notificationAdapter = newTUINotifyAdapter(p.Send)
+		engineCfg.NotifyManager.AddHandler(notificationAdapter)
+		notificationAdapter.start()
+		stopNotifications = notificationAdapter.close
+	}
+	err = runTUIProgram(p, terminalOutput, termState.Restore, stopNotifications)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -269,6 +273,7 @@ func runTUIProgram(
 	program *tea.Program,
 	output *tui.TerminalOutput,
 	restore func(),
+	programStopped func(),
 ) error {
 	monitorDone := make(chan struct{})
 	monitorExited := make(chan struct{})
@@ -282,6 +287,9 @@ func runTUIProgram(
 	}()
 
 	_, runErr := program.Run()
+	if programStopped != nil {
+		programStopped()
+	}
 	close(monitorDone)
 	<-monitorExited
 
@@ -1215,15 +1223,100 @@ func mustCwd() string {
 	return d
 }
 
-// tuiNotifyAdapter bridges engine/notify.NotificationHandler to the TUI App.
+const tuiNotifyPendingCapacity = 3
+
+// tuiNotifyAdapter bridges engine notifications to one bounded Bubble Tea
+// transport pump. It never reads or mutates App presentation state.
 type tuiNotifyAdapter struct {
-	app *tui.App
+	mu      sync.Mutex
+	ready   *sync.Cond
+	pending []tui.NotificationDeliveryMsg
+	send    func(tea.Msg)
+	started bool
+	closed  bool
+	wg      sync.WaitGroup
+}
+
+func newTUINotifyAdapter(send func(tea.Msg)) *tuiNotifyAdapter {
+	adapter := &tuiNotifyAdapter{send: send}
+	adapter.ready = sync.NewCond(&adapter.mu)
+	return adapter
+}
+
+func (a *tuiNotifyAdapter) start() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	if a.started || a.closed || a.send == nil {
+		a.mu.Unlock()
+		return
+	}
+	a.started = true
+	a.wg.Add(1)
+	a.mu.Unlock()
+	go a.pump()
+}
+
+func (a *tuiNotifyAdapter) close() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	if !a.closed {
+		a.closed = true
+		clear(a.pending)
+		a.pending = nil
+		a.ready.Broadcast()
+	}
+	a.mu.Unlock()
+	a.wg.Wait()
+}
+
+func (a *tuiNotifyAdapter) offer(message tui.NotificationDeliveryMsg) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return
+	}
+	if len(a.pending) == tuiNotifyPendingCapacity {
+		copy(a.pending, a.pending[1:])
+		a.pending[len(a.pending)-1] = message
+	} else {
+		a.pending = append(a.pending, message)
+	}
+	a.ready.Signal()
+	a.mu.Unlock()
+}
+
+func (a *tuiNotifyAdapter) pump() {
+	defer a.wg.Done()
+	for {
+		a.mu.Lock()
+		for len(a.pending) == 0 && !a.closed {
+			a.ready.Wait()
+		}
+		if a.closed {
+			a.mu.Unlock()
+			return
+		}
+		message := a.pending[0]
+		copy(a.pending, a.pending[1:])
+		a.pending[len(a.pending)-1] = tui.NotificationDeliveryMsg{}
+		a.pending = a.pending[:len(a.pending)-1]
+		a.mu.Unlock()
+
+		a.send(message)
+	}
 }
 
 func (a *tuiNotifyAdapter) IsSupported() bool { return true }
 
 func (a *tuiNotifyAdapter) Notify(_ context.Context, n *notify.Notification) error {
-	if a.app == nil || n == nil {
+	if a == nil || n == nil {
 		return nil
 	}
 	var sev tui.NotificationSeverity
@@ -1241,6 +1334,6 @@ func (a *tuiNotifyAdapter) Notify(_ context.Context, n *notify.Notification) err
 	if n.Body != "" {
 		msg += ": " + n.Body
 	}
-	a.app.ShowNotification(msg, sev)
+	a.offer(tui.NotificationDeliveryMsg{Message: msg, Severity: sev})
 	return nil
 }

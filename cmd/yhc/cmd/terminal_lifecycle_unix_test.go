@@ -122,7 +122,7 @@ func runTerminalLifecycleHelper(mode string) {
 		panic("TUI program output does not preserve the terminal file contract")
 	}
 	program := tea.NewProgram(model, tea.WithOutput(programOutput))
-	if err := runTUIProgram(program, output, state.Restore); err != nil {
+	if err := runTUIProgram(program, output, state.Restore, nil); err != nil {
 		panic(err)
 	}
 }

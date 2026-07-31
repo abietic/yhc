@@ -121,10 +121,11 @@ func TestCommandPaletteEscDismisses(t *testing.T) {
 
 func TestNotificationStackPushAndOverflow(t *testing.T) {
 	ns := NewNotificationStack()
+	now := time.Unix(1_000, 0)
 
-	ns.Push("msg1", NotifyInfo)
-	ns.Push("msg2", NotifyWarning)
-	ns.Push("msg3", NotifyError)
+	ns.PushAt(now, "msg1", NotifyInfo)
+	ns.PushAt(now, "msg2", NotifyWarning)
+	ns.PushAt(now, "msg3", NotifyError)
 
 	// maxVisible is 3 by default, so all should be visible
 	if ns.Count() != 3 {
@@ -132,7 +133,7 @@ func TestNotificationStackPushAndOverflow(t *testing.T) {
 	}
 
 	// Push a 4th — oldest should be evicted
-	ns.Push("msg4", NotifySuccess)
+	ns.PushAt(now, "msg4", NotifySuccess)
 	if ns.Count() != 3 {
 		t.Fatalf("expected 3 active after overflow, got %d", ns.Count())
 	}
@@ -148,12 +149,10 @@ func TestNotificationStackPushAndOverflow(t *testing.T) {
 
 func TestNotificationStackAutoDismiss(t *testing.T) {
 	ns := NewNotificationStack()
+	now := time.Unix(1_000, 0)
 
-	// Push with very short duration
-	ns.PushWithDuration("ephemeral", NotifyInfo, 1*time.Millisecond)
-	time.Sleep(5 * time.Millisecond)
-
-	// Should be pruned
+	ns.PushWithDurationAt(now, "ephemeral", NotifyInfo, time.Millisecond)
+	ns.PruneAt(now.Add(time.Millisecond))
 	if ns.Count() != 0 {
 		t.Fatalf("expected 0 active after auto-dismiss, got %d", ns.Count())
 	}
@@ -162,10 +161,11 @@ func TestNotificationStackAutoDismiss(t *testing.T) {
 func TestNotificationStackSeverityRendering(t *testing.T) {
 	ns := NewNotificationStack()
 	styles := StylesForTheme(ThemeDark)
+	now := time.Unix(1_000, 0)
 
-	ns.Push("info msg", NotifyInfo)
-	ns.Push("success msg", NotifySuccess)
-	ns.Push("error msg", NotifyError)
+	ns.PushAt(now, "info msg", NotifyInfo)
+	ns.PushAt(now, "success msg", NotifySuccess)
+	ns.PushAt(now, "error msg", NotifyError)
 
 	rendered := ns.Render(styles, 80)
 	if rendered == "" {

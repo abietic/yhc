@@ -207,10 +207,14 @@ type App struct {
 	// Status line hook
 	statusLineHook StatusLineFunc
 
-	// Notification stack (replaces simple toast)
-	notifications *NotificationStack
-	toastMsg      string    // legacy single-toast (delegation target for activeToast)
-	toastTime     time.Time // when toast was shown; auto-clears after toastDuration
+	// Notification presentation is mutated only by Update. Tea deadline
+	// messages are generation-fenced because their commands are not cancellable.
+	notifications                 *NotificationStack
+	notificationNow               func() time.Time
+	notificationAfter             NotificationAfterFunc
+	notificationExpiryScheduled   bool
+	notificationExpiryGeneration  uint64
+	notificationScheduledDeadline time.Time
 
 	// Idle tracking (welcome-back notification on return from idle)
 	idle *idleTracker
@@ -270,6 +274,10 @@ type App struct {
 // Return empty strings to use the defaults.
 type StatusLineFunc func(defaultLeft, defaultRight string) (left, right string)
 
+// NotificationAfterFunc creates one Bubble Tea deadline command. Tests can
+// inject a deterministic command without sleeping.
+type NotificationAfterFunc func(time.Duration, func(time.Time) tea.Msg) tea.Cmd
+
 // Config holds initialization parameters for the App.
 type Config struct {
 	Engine         *engine.QueryEngine // optional; can be set later via SetEngine
@@ -289,6 +297,10 @@ type Config struct {
 	// DisplayCellProfile injects one immutable session profile. Nil or an
 	// invalid zero value selects DefaultDisplayCellProfile.
 	DisplayCellProfile *DisplayCellProfile
+	// NotificationNow and NotificationAfter are deterministic notification
+	// lifecycle seams. Nil selects time.Now and tea.Tick.
+	NotificationNow   func() time.Time
+	NotificationAfter NotificationAfterFunc
 }
 
 // New creates a new App with the given configuration.
@@ -344,6 +356,14 @@ func New(cfg Config) *App {
 	if clipboardImageReader == nil {
 		clipboardImageReader = attachments.ReadClipboardImage
 	}
+	notificationNow := cfg.NotificationNow
+	if notificationNow == nil {
+		notificationNow = time.Now
+	}
+	notificationAfter := cfg.NotificationAfter
+	if notificationAfter == nil {
+		notificationAfter = defaultNotificationAfter
+	}
 	app := &App{
 		focus:             FocusEditor,
 		state:             initialState,
@@ -388,6 +408,8 @@ func New(cfg Config) *App {
 		idle:                 newIdleTracker(),
 		sessionStart:         time.Now(),
 		notifications:        NewNotificationStack(),
+		notificationNow:      notificationNow,
+		notificationAfter:    notificationAfter,
 		streamingCtx:         NewChatStreamingContext(),
 		permQueue:            NewPermissionQueue(styles),
 		threadAttention:      newThreadAttentionStore(defaultThreadAttentionLimit),
@@ -787,10 +809,28 @@ func (a *App) Init() tea.Cmd {
 }
 
 // Update implements tea.Model.
-func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
+	defer func() {
+		resultCmd = batchNotificationCmd(
+			resultCmd,
+			a.reconcileNotificationExpiry(),
+		)
+	}()
+
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
+	case NotificationDeliveryMsg:
+		a.showNotification(msg.Message, msg.Severity)
+		return a, nil
+
+	case notificationExpiryTickMsg:
+		if !a.acceptNotificationExpiryTick(msg.generation) {
+			return a, nil
+		}
+		a.notifications.PruneAt(a.notificationNow())
+		return a, nil
+
 	case tea.FocusMsg:
 		a.focusState.SetFocused(true)
 		if a.reducedMotion {
@@ -5908,48 +5948,90 @@ func (a *App) renderGoodbye() string {
 	return sb.String()
 }
 
-// toastDuration is how long a toast notification stays visible.
-const toastDuration = 5 * time.Second
+type notificationExpiryTickMsg struct {
+	generation uint64
+}
 
-// showToast displays a transient notification that auto-clears.
-// Uses the notification stack with Info severity.
+func defaultNotificationAfter(
+	delay time.Duration,
+	message func(time.Time) tea.Msg,
+) tea.Cmd {
+	return tea.Tick(delay, message)
+}
+
+// showToast records Info feedback while Update owns the current transition.
 func (a *App) showToast(msg string) {
-	a.notifications.Push(msg, NotifyInfo)
-	// Keep legacy fields in sync for any code that reads them directly
-	a.toastMsg = msg
-	a.toastTime = time.Now()
+	a.showNotification(msg, NotifyInfo)
 }
 
-// showNotification adds a notification with a specific severity level.
+// showNotification records feedback while Update owns the current transition.
 func (a *App) showNotification(msg string, severity NotificationSeverity) {
-	a.notifications.Push(msg, severity)
-	a.toastMsg = msg
-	a.toastTime = time.Now()
+	a.notifications.PushAt(a.notificationNow(), msg, severity)
 }
 
-// activeToast returns the current toast message if still within duration, else "".
-// Reads from the notification stack for compatibility.
+// activeToast returns the current status-line notification without mutation.
 func (a *App) activeToast() string {
-	if ns := a.notifications.RenderSingleLineWithEnvironment(
+	return a.notifications.RenderSingleLineWithEnvironment(
 		a.renderEnvironment,
 		a.width-10,
-	); ns != "" {
-		return ns
-	}
-	// Legacy fallback
-	if a.toastMsg == "" {
-		return ""
-	}
-	if time.Since(a.toastTime) > toastDuration {
-		a.toastMsg = ""
-		return ""
-	}
-	return a.toastMsg
+	)
 }
 
-// ShowNotification adds a notification to the TUI stack (exported for external wiring).
-func (a *App) ShowNotification(msg string, severity NotificationSeverity) {
-	a.notifications.Push(msg, severity)
+func (a *App) acceptNotificationExpiryTick(generation uint64) bool {
+	if !a.notificationExpiryScheduled ||
+		generation != a.notificationExpiryGeneration {
+		return false
+	}
+	a.notificationExpiryScheduled = false
+	a.notificationScheduledDeadline = time.Time{}
+	return true
+}
+
+func (a *App) reconcileNotificationExpiry() tea.Cmd {
+	if a.quitting {
+		if a.notificationExpiryScheduled {
+			a.notificationExpiryGeneration++
+			a.notificationExpiryScheduled = false
+			a.notificationScheduledDeadline = time.Time{}
+		}
+		return nil
+	}
+	deadline, ok := a.notifications.EarliestDeadline()
+	if !ok {
+		if a.notificationExpiryScheduled {
+			a.notificationExpiryGeneration++
+			a.notificationExpiryScheduled = false
+			a.notificationScheduledDeadline = time.Time{}
+		}
+		return nil
+	}
+	if a.notificationExpiryScheduled &&
+		!deadline.Before(a.notificationScheduledDeadline) {
+		return nil
+	}
+
+	a.notificationExpiryGeneration++
+	generation := a.notificationExpiryGeneration
+	a.notificationExpiryScheduled = true
+	a.notificationScheduledDeadline = deadline
+	delay := deadline.Sub(a.notificationNow())
+	if delay < 0 {
+		delay = 0
+	}
+	return a.notificationAfter(delay, func(time.Time) tea.Msg {
+		return notificationExpiryTickMsg{generation: generation}
+	})
+}
+
+func batchNotificationCmd(current, notification tea.Cmd) tea.Cmd {
+	switch {
+	case current == nil:
+		return notification
+	case notification == nil:
+		return current
+	default:
+		return tea.Batch(current, notification)
+	}
 }
 
 // pillClickHits reports whether a chat-relative left-click lands inside the

@@ -204,10 +204,7 @@ func TestP244GoalSignalMakesIdleTUIClaimAndSubmitDedicatedContinuation(
 			app.running,
 		)
 	}
-	started, ok := submit().(engineStartMsg)
-	if !ok {
-		t.Fatalf("Goal continuation submit = %T", submit())
-	}
+	started := p244EngineStartMessage(t, submit)
 	var terminalSeen bool
 	for event := range started.events {
 		terminalSeen = terminalSeen || event.Type == engine.EventTerminal
@@ -224,6 +221,28 @@ func TestP244GoalSignalMakesIdleTUIClaimAndSubmitDedicatedContinuation(
 			items,
 		)
 	}
+}
+
+func p244EngineStartMessage(t *testing.T, command tea.Cmd) engineStartMsg {
+	t.Helper()
+	message := command()
+	if started, ok := message.(engineStartMsg); ok {
+		return started
+	}
+	batch, ok := message.(tea.BatchMsg)
+	if !ok {
+		t.Fatalf("Goal continuation submit = %T", message)
+	}
+	for _, child := range batch {
+		if child == nil {
+			continue
+		}
+		if started, ok := child().(engineStartMsg); ok {
+			return started
+		}
+	}
+	t.Fatalf("Goal continuation batch contains no engineStartMsg: %#v", batch)
+	return engineStartMsg{}
 }
 
 func mustSubmitP244TUIMessage(

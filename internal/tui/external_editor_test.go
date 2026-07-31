@@ -192,14 +192,15 @@ func TestP203PlanEditorRejectsStaleIdentity(t *testing.T) {
 			}
 
 			app.applyPlanEditorResult(message)
+			notification := p203LatestNotificationMessage(t, app)
 			if app.planDialog.plan != before ||
 				!app.planDialog.EditorActive() ||
-				!strings.Contains(app.toastMsg, "stale") {
+				!strings.Contains(notification, "stale") {
 				t.Fatalf(
 					"stale result plan=%q active=%v notification=%q",
 					app.planDialog.plan,
 					app.planDialog.EditorActive(),
-					app.toastMsg,
+					notification,
 				)
 			}
 		})
@@ -228,16 +229,17 @@ func TestP203ReplacedApprovalClearsFinishedEditorStatus(t *testing.T) {
 	)
 
 	restore := app.applyPlanEditorResult(message)
+	notification := p203LatestNotificationMessage(t, app)
 	if restore == nil ||
 		app.externalEditorActive ||
 		app.planDialog.EditorActive() ||
-		!strings.Contains(app.toastMsg, "stale") {
+		!strings.Contains(notification, "stale") {
 		t.Fatalf(
 			"replacement restore=%v app active=%v dialog active=%v notification=%q",
 			restore,
 			app.externalEditorActive,
 			app.planDialog.EditorActive(),
-			app.toastMsg,
+			notification,
 		)
 	}
 }
@@ -250,18 +252,19 @@ func TestP203PlanEditorFailureKeepsApprovalOpen(t *testing.T) {
 	message.err = errors.New("exit status 2")
 
 	restore := app.applyPlanEditorResult(message)
+	notification := p203LatestNotificationMessage(t, app)
 	if restore == nil ||
 		app.planDialog.plan != before ||
 		!app.planDialog.IsVisible() ||
 		app.planDialog.EditorActive() ||
-		!strings.Contains(app.toastMsg, "exit status 2") {
+		!strings.Contains(notification, "exit status 2") {
 		t.Fatalf(
 			"failure restore=%v plan=%q visible=%v active=%v notification=%q",
 			restore,
 			app.planDialog.plan,
 			app.planDialog.IsVisible(),
 			app.planDialog.EditorActive(),
-			app.toastMsg,
+			notification,
 		)
 	}
 	if app.threadAttention.activeID == "" {
@@ -294,6 +297,15 @@ func p203PlanEditorApp(t *testing.T) (*App, string) {
 		t.Fatal("Plan dialog was not presented")
 	}
 	return app, planPath
+}
+
+func p203LatestNotificationMessage(t *testing.T, app *App) string {
+	t.Helper()
+	active := app.notifications.Active()
+	if len(active) == 0 {
+		t.Fatal("expected Plan editor notification")
+	}
+	return active[len(active)-1].Message
 }
 
 func p203PlanEditorMessage(dialog *PlanDialog) planEditorFinishedMsg {
