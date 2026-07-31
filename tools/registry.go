@@ -542,8 +542,28 @@ func (r *Registry) ReplaceOwnedTools(
 	removeOwners []string,
 	additions []ToolImpl,
 ) (uint64, error) {
+	generation, dispatchHooks, err := r.replaceOwnedToolsDeferred(
+		expectedGeneration,
+		removeOwners,
+		additions,
+	)
+	if dispatchHooks != nil {
+		dispatchHooks()
+	}
+	return generation, err
+}
+
+// replaceOwnedToolsDeferred performs the same atomic commit as
+// ReplaceOwnedTools but returns synchronous hook delivery to its caller.
+// Lifecycle owners use it to release their own locks before a hook can
+// re-enter them. Callers must invoke a non-nil dispatch exactly once.
+func (r *Registry) replaceOwnedToolsDeferred(
+	expectedGeneration uint64,
+	removeOwners []string,
+	additions []ToolImpl,
+) (uint64, func(), error) {
 	if r == nil {
-		return 0, errors.New("tool registry is nil")
+		return 0, nil, errors.New("tool registry is nil")
 	}
 	removedOwners := make(map[string]struct{}, len(removeOwners))
 	for _, owner := range removeOwners {
@@ -556,7 +576,7 @@ func (r *Registry) ReplaceOwnedTools(
 	if r.generation != expectedGeneration {
 		actual := r.generation
 		r.mu.Unlock()
-		return actual, fmt.Errorf(
+		return actual, nil, fmt.Errorf(
 			"%w: got %d, want %d",
 			ErrRegistryGenerationChanged,
 			actual,
@@ -570,7 +590,7 @@ func (r *Registry) ReplaceOwnedTools(
 			impl.Info.Name == "" ||
 			impl.RegistrationOwner == "" {
 			r.mu.Unlock()
-			return expectedGeneration, errors.New(
+			return expectedGeneration, nil, errors.New(
 				"owned tool registration requires name and owner",
 			)
 		}
@@ -581,7 +601,7 @@ func (r *Registry) ReplaceOwnedTools(
 			}
 			if _, unavailable := UnavailableBuiltinToolReason(name); unavailable {
 				r.mu.Unlock()
-				return expectedGeneration, fmt.Errorf(
+				return expectedGeneration, nil, fmt.Errorf(
 					"%w: reserved name %q",
 					ErrRegistryNameCollision,
 					name,
@@ -589,7 +609,7 @@ func (r *Registry) ReplaceOwnedTools(
 			}
 			if _, duplicate := candidateNames[name]; duplicate {
 				r.mu.Unlock()
-				return expectedGeneration, fmt.Errorf(
+				return expectedGeneration, nil, fmt.Errorf(
 					"%w: duplicate candidate %q",
 					ErrRegistryNameCollision,
 					name,
@@ -599,7 +619,7 @@ func (r *Registry) ReplaceOwnedTools(
 			if current, exists := r.tools[name]; exists {
 				if _, replaced := removedOwners[current.RegistrationOwner]; !replaced {
 					r.mu.Unlock()
-					return expectedGeneration, fmt.Errorf(
+					return expectedGeneration, nil, fmt.Errorf(
 						"%w: %q",
 						ErrRegistryNameCollision,
 						name,
@@ -658,7 +678,7 @@ func (r *Registry) ReplaceOwnedTools(
 	if len(unregistered) == 0 && len(additions) == 0 {
 		generation := r.generation
 		r.mu.Unlock()
-		return generation, nil
+		return generation, nil, nil
 	}
 
 	for name, impl := range r.tools {
@@ -709,17 +729,19 @@ func (r *Registry) ReplaceOwnedTools(
 	registerHooks := append([]RegistryHook(nil), r.onRegisterHooks...)
 	r.mu.Unlock()
 
-	for _, event := range unregistered {
-		for _, hook := range unregisterHooks {
-			hook(event.name, event.impl)
+	dispatchHooks := func() {
+		for _, event := range unregistered {
+			for _, hook := range unregisterHooks {
+				hook(event.name, event.impl)
+			}
+		}
+		for _, event := range registered {
+			for _, hook := range registerHooks {
+				hook(event.name, event.impl)
+			}
 		}
 	}
-	for _, event := range registered {
-		for _, hook := range registerHooks {
-			hook(event.name, event.impl)
-		}
-	}
-	return generation, nil
+	return generation, dispatchHooks, nil
 }
 
 // RemoveOwnedTools removes exactly the currently registered rows belonging to
@@ -727,8 +749,19 @@ func (r *Registry) ReplaceOwnedTools(
 // loss must remove stale dynamic capabilities even when an unrelated registry
 // mutation won a race.
 func (r *Registry) RemoveOwnedTools(owners ...string) uint64 {
+	generation, dispatchHooks := r.removeOwnedToolsDeferred(owners...)
+	if dispatchHooks != nil {
+		dispatchHooks()
+	}
+	return generation
+}
+
+// removeOwnedToolsDeferred performs exact-owner removal and returns
+// synchronous unregister-hook delivery to its caller. Callers must invoke a
+// non-nil dispatch exactly once after releasing their own lifecycle locks.
+func (r *Registry) removeOwnedToolsDeferred(owners ...string) (uint64, func()) {
 	if r == nil {
-		return 0
+		return 0, nil
 	}
 	ownerSet := make(map[string]struct{}, len(owners))
 	for _, owner := range owners {
@@ -737,7 +770,7 @@ func (r *Registry) RemoveOwnedTools(owners ...string) uint64 {
 		}
 	}
 	if len(ownerSet) == 0 {
-		return r.Generation()
+		return r.Generation(), nil
 	}
 
 	r.mu.Lock()
@@ -763,7 +796,7 @@ func (r *Registry) RemoveOwnedTools(owners ...string) uint64 {
 	if len(removed) == 0 {
 		generation := r.generation
 		r.mu.Unlock()
-		return generation
+		return generation, nil
 	}
 	keptOrder := r.order[:0]
 	for _, name := range r.order {
@@ -783,12 +816,14 @@ func (r *Registry) RemoveOwnedTools(owners ...string) uint64 {
 	sort.Slice(removed, func(i, j int) bool {
 		return removed[i].name < removed[j].name
 	})
-	for _, event := range removed {
-		for _, hook := range hooks {
-			hook(event.name, event.impl)
+	dispatchHooks := func() {
+		for _, event := range removed {
+			for _, hook := range hooks {
+				hook(event.name, event.impl)
+			}
 		}
 	}
-	return generation
+	return generation, dispatchHooks
 }
 
 // Update replaces the implementation of an already-registered tool.

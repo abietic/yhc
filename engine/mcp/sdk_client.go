@@ -30,9 +30,11 @@ type MCPClient struct {
 	connected bool
 	tools     []MCPTool
 
-	onClose            func()
-	onToolsChanged     func()
-	elicitationHandler ElicitationHandler
+	connectionGeneration uint64
+	nextGeneration       uint64
+	onClose              func(uint64)
+	onToolsChanged       func(uint64)
+	elicitationHandler   ElicitationHandler
 
 	// done is closed when the session-monitor goroutine exits.
 	done chan struct{}
@@ -65,17 +67,18 @@ func (c *MCPClient) Connect(ctx context.Context) error {
 	}
 	c.status = StatusConnecting
 	elicitationHandler := c.elicitationHandler
+	// Reserve a generation before building the SDK client so every callback
+	// installed on this connection captures one immutable token. Failed
+	// connection attempts may leave gaps, but successful connections are always
+	// strictly monotonic and never reuse a prior session's token.
+	c.nextGeneration++
+	generation := c.nextGeneration
 	c.mu.Unlock()
 
 	// Build SDK client with notification handlers.
 	opts := &sdkmcp.ClientOptions{
 		ToolListChangedHandler: func(_ context.Context, _ *sdkmcp.ToolListChangedRequest) {
-			c.mu.Lock()
-			handler := c.onToolsChanged
-			c.mu.Unlock()
-			if handler != nil {
-				handler()
-			}
+			c.dispatchToolsChanged(generation)
 		},
 		ProgressNotificationHandler: func(ctx context.Context, req *sdkmcp.ProgressNotificationClientRequest) {
 			c.notifications.Dispatch(ctx, NotificationProgress, &ProgressNotification{
@@ -151,6 +154,7 @@ func (c *MCPClient) Connect(ctx context.Context) error {
 	c.mu.Lock()
 	c.client = client
 	c.session = session
+	c.connectionGeneration = generation
 	c.status = StatusConnected
 	c.connected = true
 	done := make(chan struct{})
@@ -161,13 +165,13 @@ func (c *MCPClient) Connect(ctx context.Context) error {
 	// The protocol session intentionally outlives the request-scoped Connect
 	// context and is terminated through Disconnect or owned transport cleanup.
 	//nolint:gosec // Background lifecycle is required after Connect returns.
-	go c.monitorSession(session, done)
+	go c.monitorSession(session, generation, done)
 
 	return nil
 }
 
 // monitorSession waits for the session to end and invokes onClose.
-func (c *MCPClient) monitorSession(session *sdkmcp.ClientSession, done chan struct{}) {
+func (c *MCPClient) monitorSession(session *sdkmcp.ClientSession, generation uint64, done chan struct{}) {
 	defer close(done)
 	if session == nil {
 		return
@@ -193,12 +197,23 @@ func (c *MCPClient) monitorSession(session *sdkmcp.ClientSession, done chan stru
 	_ = session.Close()
 
 	if wasConnected && onClose != nil {
-		onClose()
+		onClose(generation)
 	}
 
 	// Trigger automatic reconnection if enabled.
 	if wasConnected && reconnManager != nil && reconnManager.IsActive() {
 		reconnManager.TriggerReconnect(context.Background(), fmt.Errorf("session closed unexpectedly"))
+	}
+}
+
+// dispatchToolsChanged invokes the current callback for the exact connection
+// generation that received the SDK notification.
+func (c *MCPClient) dispatchToolsChanged(generation uint64) {
+	c.mu.Lock()
+	handler := c.onToolsChanged
+	c.mu.Unlock()
+	if handler != nil {
+		handler(generation)
 	}
 }
 
@@ -277,14 +292,53 @@ func (c *MCPClient) ListTools(ctx context.Context) ([]MCPTool, error) {
 // CallTool invokes a tool on the MCP server with the given arguments.
 // A timeout is enforced from the server config, MCP_TOOL_TIMEOUT env var, or default (60s).
 func (c *MCPClient) CallTool(ctx context.Context, name string, args map[string]any) (*ToolResult, error) {
+	target, err := c.BindToolCallTarget()
+	if err != nil {
+		return nil, err
+	}
+	return target.CallTool(ctx, name, args)
+}
+
+// MCPToolCallTarget binds a tool call to one exact MCP SDK session.
+// It remains valid for that session even after the client reconnects; it never
+// resolves through MCPClient's mutable current session.
+type MCPToolCallTarget struct {
+	session    *sdkmcp.ClientSession
+	generation uint64
+	timeout    time.Duration
+}
+
+// BindToolCallTarget captures the current connected SDK session for one exact
+// tool-call dispatch target.
+func (c *MCPClient) BindToolCallTarget() (*MCPToolCallTarget, error) {
 	c.mu.Lock()
 	if !c.connected || c.session == nil {
 		c.mu.Unlock()
 		return nil, fmt.Errorf("mcp: client is not connected")
 	}
-	session := c.session
-	timeout := c.config.Timeout
+	target := &MCPToolCallTarget{
+		session:    c.session,
+		generation: c.connectionGeneration,
+		timeout:    c.config.Timeout,
+	}
 	c.mu.Unlock()
+	return target, nil
+}
+
+// Generation returns the immutable connection generation captured by this target.
+func (t *MCPToolCallTarget) Generation() uint64 {
+	if t == nil {
+		return 0
+	}
+	return t.generation
+}
+
+// CallTool invokes a tool on the exact SDK session captured by the target.
+func (t *MCPToolCallTarget) CallTool(ctx context.Context, name string, args map[string]any) (*ToolResult, error) {
+	if t == nil || t.session == nil {
+		return nil, fmt.Errorf("mcp: tool call target is unavailable")
+	}
+	timeout := t.timeout
 
 	// Determine timeout.
 	if timeout <= 0 {
@@ -295,7 +349,7 @@ func (c *MCPClient) CallTool(ctx context.Context, name string, args map[string]a
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	result, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{
+	result, err := t.session.CallTool(callCtx, &sdkmcp.CallToolParams{
 		Name:      name,
 		Arguments: args,
 	})
@@ -371,13 +425,33 @@ func (c *MCPClient) SupportsToolsListChanged() bool {
 
 // SetOnClose sets a callback invoked when the connection is lost.
 func (c *MCPClient) SetOnClose(fn func()) {
+	if fn == nil {
+		c.SetOnCloseWithGeneration(nil)
+		return
+	}
+	c.SetOnCloseWithGeneration(func(uint64) { fn() })
+}
+
+// SetOnToolsChanged sets a callback invoked when tools/list_changed notification arrives.
+func (c *MCPClient) SetOnToolsChanged(fn func()) {
+	if fn == nil {
+		c.SetOnToolsChangedWithGeneration(nil)
+		return
+	}
+	c.SetOnToolsChangedWithGeneration(func(uint64) { fn() })
+}
+
+// SetOnCloseWithGeneration sets a callback invoked when the exact connection
+// generation is lost.
+func (c *MCPClient) SetOnCloseWithGeneration(fn func(uint64)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onClose = fn
 }
 
-// SetOnToolsChanged sets a callback invoked when tools/list_changed notification arrives.
-func (c *MCPClient) SetOnToolsChanged(fn func()) {
+// SetOnToolsChangedWithGeneration sets a callback invoked when an exact
+// connection generation receives tools/list_changed.
+func (c *MCPClient) SetOnToolsChangedWithGeneration(fn func(uint64)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onToolsChanged = fn

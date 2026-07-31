@@ -22,6 +22,20 @@ var (
 	errMCPToolNameCollision   = errors.New("MCP tool registration identity collides")
 )
 
+type mcpRegistryHookDispatches []func()
+
+func (d *mcpRegistryHookDispatches) add(dispatch func()) {
+	if dispatch != nil {
+		*d = append(*d, dispatch)
+	}
+}
+
+func (d mcpRegistryHookDispatches) run() {
+	for _, dispatch := range d {
+		dispatch()
+	}
+}
+
 // SessionMCPServer is one already-validated, transient ACP stdio descriptor.
 // DescriptorIndex is the only request identity admitted into setup errors.
 type SessionMCPServer struct {
@@ -64,13 +78,101 @@ func mcpRegisteredToolName(serverName, toolName string) string {
 	)
 }
 
-func (m *MCPToolManager) ownerForServerLocked(name string) string {
-	if owner := m.serverOwners[name]; owner != "" {
-		return owner
+func (m *MCPToolManager) nextServerIdentity() (uint64, string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.serverOwnerSequence++
+	m.serverGenerationSequence++
+	return m.serverGenerationSequence, fmt.Sprintf(
+		"mcp-manager-%d-generation-%d",
+		m.managerID,
+		m.serverOwnerSequence,
+	)
+}
+
+func nonEmptyStrings(values ...string) []string {
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if value != "" {
+			result = append(result, value)
+		}
 	}
-	owner := fmt.Sprintf("mcp-manager-%d-server-%d", m.managerID, len(m.serverOwners)+1)
-	m.serverOwners[name] = owner
-	return owner
+	return result
+}
+
+func cloneMCPServerConfig(config mcp.ServerConfig) mcp.ServerConfig {
+	cloned := config
+	cloned.Args = append([]string(nil), config.Args...)
+	if config.Env != nil {
+		cloned.Env = make(map[string]string, len(config.Env))
+		for name, value := range config.Env {
+			cloned.Env[name] = value
+		}
+	}
+	if config.Headers != nil {
+		cloned.Headers = make(map[string]string, len(config.Headers))
+		for name, value := range config.Headers {
+			cloned.Headers[name] = value
+		}
+	}
+	return cloned
+}
+
+type mcpServerGeneration struct {
+	name             string
+	config           mcp.ServerConfig
+	client           *mcp.MCPClient
+	generation       uint64
+	clientGeneration uint64
+	owner            string
+	infos            []*MCPToolInfo
+	implementations  []ToolImpl
+}
+
+func newMCPServerGeneration(
+	name string,
+	config mcp.ServerConfig,
+	client *mcp.MCPClient,
+	discovered []mcp.MCPTool,
+	generation uint64,
+	owner string,
+) (*mcpServerGeneration, error) {
+	if client == nil || generation == 0 || owner == "" {
+		return nil, errMCPToolIdentityInvalid
+	}
+	target, err := client.BindToolCallTarget()
+	if err != nil {
+		return nil, err
+	}
+	infos := make([]*MCPToolInfo, 0, len(discovered))
+	for _, tool := range discovered {
+		infos = append(infos, &MCPToolInfo{
+			ServerName:  name,
+			ToolName:    tool.Name,
+			Description: tool.Description,
+			InputSchema: cloneMCPInputSchema(tool.InputSchema),
+		})
+	}
+	if err := validateMCPToolInfos(infos); err != nil {
+		return nil, err
+	}
+	implementations := make([]ToolImpl, 0, len(infos))
+	for _, info := range infos {
+		implementations = append(
+			implementations,
+			registeredMCPToolImpl(target, info, owner),
+		)
+	}
+	return &mcpServerGeneration{
+		name:             name,
+		config:           cloneMCPServerConfig(config),
+		client:           client,
+		generation:       generation,
+		clientGeneration: target.Generation(),
+		owner:            owner,
+		infos:            infos,
+		implementations:  implementations,
+	}, nil
 }
 
 type preparedSessionMCPClient struct {
@@ -137,52 +239,39 @@ func PrepareSessionMCPManager(
 		return nil, setupErr
 	}
 
-	manager.mu.Lock()
-	sessionDescriptorIndexes := make(map[string]int, len(prepared))
+	sessionGenerations := make([]*mcpServerGeneration, 0, len(prepared))
 	for _, result := range prepared {
-		manager.clients[result.spec.Name] = result.client
-		manager.sessionServers[result.spec.Name] = cloneSessionMCPServer(result.spec)
-		sessionDescriptorIndexes[result.spec.Name] = result.spec.DescriptorIndex
-		manager.ownerForServerLocked(result.spec.Name)
-		for _, tool := range result.tools {
-			manager.tools[mcpToolMapKey(result.spec.Name, tool.Name)] = &MCPToolInfo{
-				ServerName:  result.spec.Name,
-				ToolName:    tool.Name,
-				Description: tool.Description,
-				InputSchema: tool.InputSchema,
-			}
-		}
-	}
-	for name, client := range manager.clients {
-		manager.ownerForServerLocked(name)
-		manager.installSessionCallbacks(name, client)
-		if !client.IsConnected() {
-			for key, info := range manager.tools {
-				if info.ServerName == name {
-					delete(manager.tools, key)
-				}
-			}
-			delete(manager.clients, name)
-			manager.failures[name] = "connection_closed"
-			descriptorIndex, required := sessionDescriptorIndexes[name]
-			if !required {
-				// Project configuration keeps its established tolerant policy:
-				// a project server that closes during combined setup is omitted
-				// without aborting the client-supplied descriptor set.
-				continue
-			}
-			manager.mu.Unlock()
+		managerGeneration, owner := manager.nextServerIdentity()
+		generation, buildErr := newMCPServerGeneration(
+			result.spec.Name,
+			result.spec.Config,
+			result.client,
+			result.tools,
+			managerGeneration,
+			owner,
+		)
+		if buildErr != nil {
 			_ = manager.DisconnectAll()
+			disconnectPreparedSessionClients(prepared)
+			reason := "tool_name_invalid"
+			if errors.Is(buildErr, errMCPToolNameCollision) {
+				reason = "tool_name_collision"
+			}
 			return nil, &SessionMCPSetupError{
-				DescriptorIndex: descriptorIndex,
-				Reason:          "connection_closed",
+				DescriptorIndex: result.spec.DescriptorIndex,
+				Reason:          reason,
 			}
 		}
+		manager.installGenerationCallbacks(generation)
+		sessionGenerations = append(sessionGenerations, generation)
 	}
-	additions, buildErr := manager.registryToolImplementationsLocked()
+
+	manager.lifecycleMu.Lock()
+	additions, buildErr := manager.registryToolImplementations()
 	if buildErr != nil {
-		manager.mu.Unlock()
+		manager.lifecycleMu.Unlock()
 		_ = manager.DisconnectAll()
+		disconnectPreparedSessionClients(prepared)
 		reason := "tool_name_invalid"
 		if errors.Is(buildErr, errMCPToolNameCollision) {
 			reason = "tool_name_collision"
@@ -192,15 +281,27 @@ func PrepareSessionMCPManager(
 			Reason:          reason,
 		}
 	}
-	manager.registry = registry
-	if _, err := registry.ReplaceOwnedTools(
+	for _, generation := range sessionGenerations {
+		if !generation.client.IsConnected() {
+			manager.lifecycleMu.Unlock()
+			_ = manager.DisconnectAll()
+			disconnectPreparedSessionClients(prepared)
+			return nil, &SessionMCPSetupError{
+				DescriptorIndex: sessionDescriptorIndex(servers, generation.name),
+				Reason:          "connection_closed",
+			}
+		}
+		additions = append(additions, generation.implementations...)
+	}
+	_, dispatchHooks, err := registry.replaceOwnedToolsDeferred(
 		expectedGeneration,
 		nil,
 		additions,
-	); err != nil {
-		manager.registry = nil
-		manager.mu.Unlock()
+	)
+	if err != nil {
+		manager.lifecycleMu.Unlock()
 		_ = manager.DisconnectAll()
+		disconnectPreparedSessionClients(prepared)
 		reason := "registry_changed"
 		if errors.Is(err, ErrRegistryNameCollision) {
 			reason = "tool_name_collision"
@@ -210,9 +311,40 @@ func PrepareSessionMCPManager(
 			Reason:          reason,
 		}
 	}
+	manager.mu.Lock()
+	manager.registry = registry
+	for index, generation := range sessionGenerations {
+		spec := cloneSessionMCPServer(prepared[index].spec)
+		manager.clients[generation.name] = generation.client
+		manager.serverOwners[generation.name] = generation.owner
+		manager.serverGenerations[generation.name] = generation.generation
+		manager.serverClientGenerations[generation.name] = generation.clientGeneration
+		manager.serverConfigs[generation.name] = cloneMCPServerConfig(generation.config)
+		manager.sessionServers[generation.name] = spec
+		delete(manager.failures, generation.name)
+		for _, info := range generation.infos {
+			manager.tools[mcpToolMapKey(generation.name, info.ToolName)] = info
+		}
+	}
 	manager.revision++
 	manager.mu.Unlock()
+	manager.lifecycleMu.Unlock()
+	if dispatchHooks != nil {
+		dispatchHooks()
+	}
 	return manager, nil
+}
+
+func sessionDescriptorIndex(servers []SessionMCPServer, name string) int {
+	for _, server := range servers {
+		if server.Name == name {
+			return server.DescriptorIndex
+		}
+	}
+	if len(servers) == 0 {
+		return 0
+	}
+	return servers[0].DescriptorIndex
 }
 
 func sessionMCPSourceConflict(
@@ -324,86 +456,175 @@ func sessionMCPDiscoveryReason(ctx context.Context) string {
 
 func cloneSessionMCPServer(server SessionMCPServer) SessionMCPServer {
 	cloned := server
-	cloned.Config.Args = append([]string(nil), server.Config.Args...)
-	if server.Config.Env != nil {
-		cloned.Config.Env = make(map[string]string, len(server.Config.Env))
-		for name, value := range server.Config.Env {
-			cloned.Config.Env[name] = value
-		}
-	}
+	cloned.Config = cloneMCPServerConfig(server.Config)
 	return cloned
 }
 
-func (m *MCPToolManager) installSessionCallbacks(
-	serverName string,
-	client *mcp.MCPClient,
+func (m *MCPToolManager) installGenerationCallbacks(
+	generation *mcpServerGeneration,
 ) {
-	if m == nil || client == nil {
+	if m == nil || generation == nil || generation.client == nil {
 		return
 	}
-	client.SetOnToolsChanged(func() {
-		m.refreshServerTools(serverName)
+	generation.client.SetOnToolsChangedWithGeneration(func(observed uint64) {
+		if observed != generation.clientGeneration {
+			return
+		}
+		m.refreshServerToolsGeneration(
+			generation.name,
+			generation.client,
+			generation.generation,
+			generation.owner,
+		)
 	})
-	client.SetOnClose(func() {
-		m.handleServerClose(serverName, client)
+	generation.client.SetOnCloseWithGeneration(func(observed uint64) {
+		if observed != generation.clientGeneration {
+			return
+		}
+		m.handleServerCloseGeneration(
+			generation.name,
+			generation.client,
+			generation.generation,
+			generation.owner,
+		)
 	})
 }
 
-func (m *MCPToolManager) handleServerClose(
+func (m *MCPToolManager) handleServerCloseGeneration(
 	serverName string,
 	client *mcp.MCPClient,
+	generation uint64,
+	owner string,
 ) {
 	if m == nil {
 		return
 	}
-	m.mu.Lock()
-	if m.clients[serverName] != client {
-		m.mu.Unlock()
+	m.lifecycleMu.Lock()
+	var hookDispatches mcpRegistryHookDispatches
+	defer func() {
+		hookDispatches.run()
+	}()
+	defer m.lifecycleMu.Unlock()
+
+	m.mu.RLock()
+	current := m.clients[serverName] == client &&
+		m.serverGenerations[serverName] == generation &&
+		m.serverOwners[serverName] == owner
+	registry := m.registry
+	m.mu.RUnlock()
+	if !current {
 		return
 	}
-	if m.registry != nil {
-		m.registry.RemoveOwnedTools(m.serverOwners[serverName])
+	if registry != nil {
+		_, dispatchHooks := registry.removeOwnedToolsDeferred(owner)
+		hookDispatches.add(dispatchHooks)
+	}
+	m.clearServerGeneration(
+		serverName,
+		client,
+		owner,
+		"connection_closed",
+	)
+}
+
+func (m *MCPToolManager) clearServerGeneration(
+	serverName string,
+	client *mcp.MCPClient,
+	owner string,
+	failure string,
+) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if client != nil && m.clients[serverName] != client {
+		return false
+	}
+	if owner != "" && m.serverOwners[serverName] != owner {
+		return false
 	}
 	for key, info := range m.tools {
 		if info.ServerName == serverName {
 			delete(m.tools, key)
 		}
 	}
+	delete(m.clients, serverName)
+	delete(m.serverOwners, serverName)
+	delete(m.serverGenerations, serverName)
+	delete(m.serverClientGenerations, serverName)
 	if m.failures == nil {
 		m.failures = make(map[string]string)
 	}
-	m.failures[serverName] = "connection_closed"
+	if failure == "" {
+		delete(m.failures, serverName)
+	} else {
+		m.failures[serverName] = failure
+	}
 	m.revision++
-	m.mu.Unlock()
+	return true
 }
 
-func (m *MCPToolManager) registryToolImplementationsLocked() ([]ToolImpl, error) {
-	infos := make([]*MCPToolInfo, 0, len(m.tools))
-	for _, info := range m.tools {
-		infos = append(infos, info)
+func (m *MCPToolManager) registryToolImplementations() ([]ToolImpl, error) {
+	m.mu.RLock()
+	names := make([]string, 0, len(m.clients))
+	for name := range m.clients {
+		names = append(names, name)
 	}
-	if err := validateMCPToolInfos(infos); err != nil {
-		return nil, err
+	sort.Strings(names)
+	type snapshot struct {
+		name             string
+		client           *mcp.MCPClient
+		generation       uint64
+		clientGeneration uint64
+		owner            string
+		infos            []*MCPToolInfo
 	}
-	sort.Slice(infos, func(i, j int) bool {
-		return mcpRegisteredToolName(
-			infos[i].ServerName,
-			infos[i].ToolName,
-		) < mcpRegisteredToolName(
-			infos[j].ServerName,
-			infos[j].ToolName,
-		)
-	})
-	additions := make([]ToolImpl, 0, len(infos))
-	for _, info := range infos {
-		owner := m.serverOwners[info.ServerName]
-		if owner == "" {
+	snapshots := make([]snapshot, 0, len(names))
+	for _, name := range names {
+		item := snapshot{
+			name:             name,
+			client:           m.clients[name],
+			generation:       m.serverGenerations[name],
+			clientGeneration: m.serverClientGenerations[name],
+			owner:            m.serverOwners[name],
+		}
+		for _, info := range m.tools {
+			if info.ServerName != name {
+				continue
+			}
+			cloned := *info
+			cloned.InputSchema = cloneMCPInputSchema(info.InputSchema)
+			item.infos = append(item.infos, &cloned)
+		}
+		snapshots = append(snapshots, item)
+	}
+	m.mu.RUnlock()
+
+	additions := make([]ToolImpl, 0)
+	for _, item := range snapshots {
+		if item.client == nil || item.generation == 0 || item.owner == "" {
 			return nil, errMCPToolIdentityInvalid
 		}
-		additions = append(
-			additions,
-			registeredMCPToolImpl(m, info, owner),
-		)
+		target, err := item.client.BindToolCallTarget()
+		if err != nil || target.Generation() != item.clientGeneration {
+			return nil, errMCPToolIdentityInvalid
+		}
+		if err := validateMCPToolInfos(item.infos); err != nil {
+			return nil, err
+		}
+		sort.Slice(item.infos, func(i, j int) bool {
+			return mcpRegisteredToolName(
+				item.infos[i].ServerName,
+				item.infos[i].ToolName,
+			) < mcpRegisteredToolName(
+				item.infos[j].ServerName,
+				item.infos[j].ToolName,
+			)
+		})
+		for _, info := range item.infos {
+			additions = append(
+				additions,
+				registeredMCPToolImpl(target, info, item.owner),
+			)
+		}
 	}
 	return additions, nil
 }
@@ -427,7 +648,7 @@ func validateMCPToolInfos(infos []*MCPToolInfo) error {
 }
 
 func registeredMCPToolImpl(
-	manager *MCPToolManager,
+	target *mcp.MCPToolCallTarget,
 	toolInfo *MCPToolInfo,
 	owner string,
 ) ToolImpl {
@@ -446,20 +667,16 @@ func registeredMCPToolImpl(
 				input,
 				registeredName,
 				toolInfo,
-				manager,
+				target,
 			)
 		},
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			active := MCPManagerFromCtx(ctx)
-			if active == nil {
-				active = manager
-			}
 			return executeRegisteredMCPTool(
 				ctx,
 				input,
 				registeredName,
 				toolInfo,
-				active,
+				target,
 			)
 		},
 		IsConcurrencySafe: func(map[string]any) bool {
@@ -527,6 +744,13 @@ func (m *MCPToolManager) EnsureSessionServers(ctx context.Context) error {
 	if m == nil {
 		return errors.New("session MCP manager is unavailable")
 	}
+	m.lifecycleMu.Lock()
+	var hookDispatches mcpRegistryHookDispatches
+	defer func() {
+		hookDispatches.run()
+	}()
+	defer m.lifecycleMu.Unlock()
+
 	m.mu.RLock()
 	var missing []SessionMCPServer
 	for name, spec := range m.sessionServers {
@@ -550,14 +774,36 @@ func (m *MCPToolManager) EnsureSessionServers(ctx context.Context) error {
 		}
 	}
 
-	expectedGeneration := registry.Generation()
 	prepared, err := prepareSessionMCPClients(ctx, missing)
 	if err != nil {
 		return err
 	}
+	generations := make([]*mcpServerGeneration, 0, len(prepared))
 	for _, result := range prepared {
-		m.installSessionCallbacks(result.spec.Name, result.client)
+		managerGeneration, owner := m.nextServerIdentity()
+		generation, buildErr := newMCPServerGeneration(
+			result.spec.Name,
+			result.spec.Config,
+			result.client,
+			result.tools,
+			managerGeneration,
+			owner,
+		)
+		if buildErr != nil {
+			disconnectPreparedSessionClients(prepared)
+			reason := "tool_name_invalid"
+			if errors.Is(buildErr, errMCPToolNameCollision) {
+				reason = "tool_name_collision"
+			}
+			return &SessionMCPSetupError{
+				DescriptorIndex: result.spec.DescriptorIndex,
+				Reason:          reason,
+			}
+		}
+		m.installGenerationCallbacks(generation)
+		generations = append(generations, generation)
 	}
+	expectedGeneration := registry.Generation()
 	m.mu.RLock()
 	beforePublish := m.beforeSessionReconnectForTest
 	m.mu.RUnlock()
@@ -569,76 +815,50 @@ func (m *MCPToolManager) EnsureSessionServers(ctx context.Context) error {
 		beforePublish(clients)
 	}
 
-	m.mu.Lock()
-	owners := make([]string, 0, len(prepared))
 	additions := make([]ToolImpl, 0)
-	for _, result := range prepared {
-		owner := m.ownerForServerLocked(result.spec.Name)
-		owners = append(owners, owner)
-		// Stage the prepared client while holding the manager lock before the
-		// liveness check. If it closes after the check, its callback blocks on
-		// this lock and removes any generation published below.
-		m.clients[result.spec.Name] = result.client
-		serverInfos := make([]*MCPToolInfo, 0, len(result.tools))
-		for _, tool := range result.tools {
-			info := &MCPToolInfo{
-				ServerName:  result.spec.Name,
-				ToolName:    tool.Name,
-				Description: tool.Description,
-				InputSchema: tool.InputSchema,
-			}
-			serverInfos = append(serverInfos, info)
-			additions = append(
-				additions,
-				registeredMCPToolImpl(m, info, owner),
-			)
+	retiredOwners := make([]string, 0, len(generations))
+	retiredClients := make([]*mcp.MCPClient, 0, len(generations))
+	m.mu.RLock()
+	for _, generation := range generations {
+		if retiredOwner := m.serverOwners[generation.name]; retiredOwner != "" {
+			retiredOwners = append(retiredOwners, retiredOwner)
 		}
-		if err := validateMCPToolInfos(serverInfos); err != nil {
-			reason := "tool_name_invalid"
-			if errors.Is(err, errMCPToolNameCollision) {
-				reason = "tool_name_collision"
-			}
-			m.failPreparedSessionReconnectLocked(
-				prepared,
-				owners,
-				"reconnect_failed",
-			)
-			m.mu.Unlock()
-			disconnectPreparedSessionClients(prepared)
-			return &SessionMCPSetupError{
-				DescriptorIndex: result.spec.DescriptorIndex,
-				Reason:          reason,
-			}
+		if retiredClient := m.clients[generation.name]; retiredClient != nil {
+			retiredClients = append(retiredClients, retiredClient)
 		}
 	}
-	for _, result := range prepared {
-		if result.client.IsConnected() {
+	m.mu.RUnlock()
+	for _, generation := range generations {
+		if generation.client.IsConnected() {
+			additions = append(additions, generation.implementations...)
 			continue
 		}
-		m.failPreparedSessionReconnectLocked(
-			prepared,
-			owners,
-			"connection_closed",
-		)
-		m.mu.Unlock()
+		_, dispatchHooks := registry.removeOwnedToolsDeferred(retiredOwners...)
+		hookDispatches.add(dispatchHooks)
+		m.failSessionReconnect(generations, "connection_closed")
 		disconnectPreparedSessionClients(prepared)
+		for _, retiredClient := range retiredClients {
+			disconnectMCPClientAsync(retiredClient)
+		}
 		return &SessionMCPSetupError{
-			DescriptorIndex: result.spec.DescriptorIndex,
+			DescriptorIndex: sessionDescriptorIndex(missing, generation.name),
 			Reason:          "connection_closed",
 		}
 	}
-	if _, replaceErr := registry.ReplaceOwnedTools(
+	_, dispatchHooks, replaceErr := registry.replaceOwnedToolsDeferred(
 		expectedGeneration,
-		owners,
+		retiredOwners,
 		additions,
-	); replaceErr != nil {
-		m.failPreparedSessionReconnectLocked(
-			prepared,
-			owners,
-			"reconnect_failed",
-		)
-		m.mu.Unlock()
+	)
+	hookDispatches.add(dispatchHooks)
+	if replaceErr != nil {
+		_, dispatchHooks := registry.removeOwnedToolsDeferred(retiredOwners...)
+		hookDispatches.add(dispatchHooks)
+		m.failSessionReconnect(generations, "reconnect_failed")
 		disconnectPreparedSessionClients(prepared)
+		for _, retiredClient := range retiredClients {
+			disconnectMCPClientAsync(retiredClient)
+		}
 		reason := "registry_changed"
 		if errors.Is(replaceErr, ErrRegistryNameCollision) {
 			reason = "tool_name_collision"
@@ -648,41 +868,48 @@ func (m *MCPToolManager) EnsureSessionServers(ctx context.Context) error {
 			Reason:          reason,
 		}
 	}
-	for _, result := range prepared {
-		m.clients[result.spec.Name] = result.client
-		delete(m.failures, result.spec.Name)
-		for _, tool := range result.tools {
-			m.tools[mcpToolMapKey(result.spec.Name, tool.Name)] = &MCPToolInfo{
-				ServerName:  result.spec.Name,
-				ToolName:    tool.Name,
-				Description: tool.Description,
-				InputSchema: tool.InputSchema,
+	m.mu.Lock()
+	for _, generation := range generations {
+		for key, info := range m.tools {
+			if info.ServerName == generation.name {
+				delete(m.tools, key)
 			}
+		}
+		m.clients[generation.name] = generation.client
+		m.serverOwners[generation.name] = generation.owner
+		m.serverGenerations[generation.name] = generation.generation
+		m.serverClientGenerations[generation.name] = generation.clientGeneration
+		m.serverConfigs[generation.name] = cloneMCPServerConfig(generation.config)
+		delete(m.failures, generation.name)
+		for _, info := range generation.infos {
+			m.tools[mcpToolMapKey(generation.name, info.ToolName)] = info
 		}
 	}
 	m.revision++
 	m.mu.Unlock()
+	for _, retiredClient := range retiredClients {
+		disconnectMCPClientAsync(retiredClient)
+	}
 	return nil
 }
 
-func (m *MCPToolManager) failPreparedSessionReconnectLocked(
-	prepared []preparedSessionMCPClient,
-	owners []string,
+func (m *MCPToolManager) failSessionReconnect(
+	generations []*mcpServerGeneration,
 	failure string,
 ) {
-	if m.registry != nil {
-		m.registry.RemoveOwnedTools(owners...)
-	}
-	for _, result := range prepared {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, generation := range generations {
 		for key, info := range m.tools {
-			if info.ServerName == result.spec.Name {
+			if info.ServerName == generation.name {
 				delete(m.tools, key)
 			}
 		}
-		if m.clients[result.spec.Name] == result.client {
-			delete(m.clients, result.spec.Name)
-		}
-		m.failures[result.spec.Name] = failure
+		delete(m.clients, generation.name)
+		delete(m.serverOwners, generation.name)
+		delete(m.serverGenerations, generation.name)
+		delete(m.serverClientGenerations, generation.name)
+		m.failures[generation.name] = failure
 	}
 	m.revision++
 }
@@ -693,109 +920,146 @@ func disconnectPreparedSessionClients(prepared []preparedSessionMCPClient) {
 	}
 }
 
-func (m *MCPToolManager) refreshServerToolsOwned(name string) bool {
-	m.mu.RLock()
-	client := m.clients[name]
-	registry := m.registry
-	owner := m.serverOwners[name]
-	m.mu.RUnlock()
-	if client == nil || registry == nil || owner == "" {
-		return false
+func (m *MCPToolManager) refreshServerToolsGeneration(
+	name string,
+	client *mcp.MCPClient,
+	generation uint64,
+	owner string,
+) {
+	if m == nil || client == nil {
+		return
 	}
+	m.lifecycleMu.Lock()
+	var hookDispatches mcpRegistryHookDispatches
+	defer func() {
+		hookDispatches.run()
+	}()
+	defer m.lifecycleMu.Unlock()
 
-	expectedGeneration := registry.Generation()
-	discovered, err := client.ListTools(context.Background())
-	if err != nil {
-		m.failOwnedServer(name, client, owner, "tool_refresh_failed")
-		return true
-	}
-	infos := make([]*MCPToolInfo, 0, len(discovered))
-	additions := make([]ToolImpl, 0, len(discovered))
-	for _, tool := range discovered {
-		info := &MCPToolInfo{
-			ServerName:  name,
-			ToolName:    tool.Name,
-			Description: tool.Description,
-			InputSchema: tool.InputSchema,
-		}
-		infos = append(infos, info)
-		additions = append(
-			additions,
-			registeredMCPToolImpl(m, info, owner),
-		)
-	}
-	if err := validateMCPToolInfos(infos); err != nil {
-		m.failOwnedServer(name, client, owner, "tool_refresh_failed")
-		return true
-	}
 	m.mu.RLock()
+	current := m.clients[name] == client &&
+		m.serverGenerations[name] == generation &&
+		m.serverOwners[name] == owner
+	registry := m.registry
+	config := cloneMCPServerConfig(m.serverConfigs[name])
 	beforePublish := m.beforeOwnedRefreshPublishForTest
 	m.mu.RUnlock()
+	if !current {
+		return
+	}
+
+	discovered, err := client.ListTools(context.Background())
+	if err != nil {
+		hookDispatches.add(m.failOwnedServerGeneration(
+			name,
+			client,
+			generation,
+			owner,
+			"tool_refresh_failed",
+		))
+		return
+	}
+	candidate, err := newMCPServerGeneration(
+		name,
+		config,
+		client,
+		discovered,
+		generation,
+		owner,
+	)
+	if err != nil || candidate.generation != generation {
+		hookDispatches.add(m.failOwnedServerGeneration(
+			name,
+			client,
+			generation,
+			owner,
+			"tool_refresh_failed",
+		))
+		return
+	}
+	var expectedGeneration uint64
+	if registry != nil {
+		expectedGeneration = registry.Generation()
+	}
 	if beforePublish != nil {
 		beforePublish()
 	}
 
-	m.mu.Lock()
-	if m.clients[name] != client || m.serverOwners[name] != owner {
-		m.mu.Unlock()
-		return true
+	m.mu.RLock()
+	current = m.clients[name] == client &&
+		m.serverGenerations[name] == generation &&
+		m.serverOwners[name] == owner
+	m.mu.RUnlock()
+	if !current {
+		return
 	}
-	if _, err := registry.ReplaceOwnedTools(
-		expectedGeneration,
-		[]string{owner},
-		additions,
-	); err != nil {
-		registry.RemoveOwnedTools(owner)
-		for key, info := range m.tools {
-			if info.ServerName == name {
-				delete(m.tools, key)
-			}
+	if registry != nil {
+		_, dispatchHooks, err := registry.replaceOwnedToolsDeferred(
+			expectedGeneration,
+			[]string{owner},
+			candidate.implementations,
+		)
+		hookDispatches.add(dispatchHooks)
+		if err != nil {
+			hookDispatches.add(m.failOwnedServerGeneration(
+				name,
+				client,
+				generation,
+				owner,
+				"tool_refresh_failed",
+			))
+			return
 		}
-		delete(m.clients, name)
-		m.failures[name] = "tool_refresh_failed"
-		m.revision++
+	}
+
+	m.mu.Lock()
+	if m.clients[name] != client ||
+		m.serverGenerations[name] != generation ||
+		m.serverOwners[name] != owner {
 		m.mu.Unlock()
-		disconnectMCPClientAsync(client)
-		return true
+		if registry != nil {
+			_, dispatchHooks := registry.removeOwnedToolsDeferred(owner)
+			hookDispatches.add(dispatchHooks)
+		}
+		return
 	}
 	for key, info := range m.tools {
 		if info.ServerName == name {
 			delete(m.tools, key)
 		}
 	}
-	for _, info := range infos {
+	for _, info := range candidate.infos {
 		m.tools[mcpToolMapKey(name, info.ToolName)] = info
 	}
 	delete(m.failures, name)
 	m.revision++
 	m.mu.Unlock()
-	return true
 }
 
-func (m *MCPToolManager) failOwnedServer(
+func (m *MCPToolManager) failOwnedServerGeneration(
 	name string,
 	client *mcp.MCPClient,
+	generation uint64,
 	owner string,
 	category string,
-) {
-	m.mu.Lock()
-	if m.clients[name] != client || m.serverOwners[name] != owner {
-		m.mu.Unlock()
-		return
+) func() {
+	m.mu.RLock()
+	current := m.clients[name] == client &&
+		m.serverGenerations[name] == generation &&
+		m.serverOwners[name] == owner
+	registry := m.registry
+	m.mu.RUnlock()
+	if !current {
+		return nil
 	}
-	if m.registry != nil {
-		m.registry.RemoveOwnedTools(owner)
+	var dispatchHooks func()
+	if registry != nil {
+		_, dispatchHooks = registry.removeOwnedToolsDeferred(owner)
 	}
-	for key, info := range m.tools {
-		if info.ServerName == name {
-			delete(m.tools, key)
-		}
+	if m.clearServerGeneration(name, client, owner, category) {
+		disconnectMCPClientAsync(client)
 	}
-	delete(m.clients, name)
-	m.failures[name] = category
-	m.revision++
-	m.mu.Unlock()
-	disconnectMCPClientAsync(client)
+	return dispatchHooks
 }
 
 func disconnectMCPClientAsync(client *mcp.MCPClient) {

@@ -60,19 +60,26 @@ type MCPApprovalRequest struct {
 // MCPToolManager manages connections to MCP servers and provides a unified
 // interface for discovering and invoking their tools.
 type MCPToolManager struct {
-	mu                               sync.RWMutex
-	clients                          map[string]*mcp.MCPClient
-	tools                            map[string]*MCPToolInfo // toolName -> info
-	failures                         map[string]string
-	configuredInspection             map[string]bool
-	inventorySource                  string
-	revision                         uint64
-	registry                         *Registry
-	serverOwners                     map[string]string
-	sessionServers                   map[string]SessionMCPServer
-	managerID                        uint64
-	beforeOwnedRefreshPublishForTest func()
-	beforeSessionReconnectForTest    func([]*mcp.MCPClient)
+	lifecycleMu                         sync.Mutex
+	mu                                  sync.RWMutex
+	clients                             map[string]*mcp.MCPClient
+	tools                               map[string]*MCPToolInfo // toolName -> info
+	failures                            map[string]string
+	configuredInspection                map[string]bool
+	inventorySource                     string
+	revision                            uint64
+	registry                            *Registry
+	serverOwners                        map[string]string
+	serverGenerations                   map[string]uint64
+	serverClientGenerations             map[string]uint64
+	serverConfigs                       map[string]mcp.ServerConfig
+	sessionServers                      map[string]SessionMCPServer
+	managerID                           uint64
+	serverOwnerSequence                 uint64
+	serverGenerationSequence            uint64
+	beforeOwnedGenerationPublishForTest func(*mcp.MCPClient)
+	beforeOwnedRefreshPublishForTest    func()
+	beforeSessionReconnectForTest       func([]*mcp.MCPClient)
 
 	// ApprovalFn is called before registering tools from a newly connected server.
 	// If nil, all servers are auto-approved.
@@ -105,14 +112,17 @@ func MCPManagerFromCtx(ctx context.Context) *MCPToolManager {
 // NewMCPToolManager creates a new MCPToolManager with empty state.
 func NewMCPToolManager() *MCPToolManager {
 	return &MCPToolManager{
-		clients:              make(map[string]*mcp.MCPClient),
-		tools:                make(map[string]*MCPToolInfo),
-		failures:             make(map[string]string),
-		configuredInspection: make(map[string]bool),
-		inventorySource:      "runtime-manager",
-		serverOwners:         make(map[string]string),
-		sessionServers:       make(map[string]SessionMCPServer),
-		managerID:            nextMCPManagerID(),
+		clients:                 make(map[string]*mcp.MCPClient),
+		tools:                   make(map[string]*MCPToolInfo),
+		failures:                make(map[string]string),
+		configuredInspection:    make(map[string]bool),
+		inventorySource:         "runtime-manager",
+		serverOwners:            make(map[string]string),
+		serverGenerations:       make(map[string]uint64),
+		serverClientGenerations: make(map[string]uint64),
+		serverConfigs:           make(map[string]mcp.ServerConfig),
+		sessionServers:          make(map[string]SessionMCPServer),
+		managerID:               nextMCPManagerID(),
 	}
 }
 
@@ -143,6 +153,17 @@ func NewMCPInspectionManager(config *mcp.MCPConfig) *MCPToolManager {
 // If the server supports tools.listChanged, a notification handler is registered
 // to automatically refresh the tool list when the server's tools change.
 func (m *MCPToolManager) ConnectServer(ctx context.Context, name string, config *mcp.ServerConfig) error {
+	m.lifecycleMu.Lock()
+	var hookDispatches mcpRegistryHookDispatches
+	defer func() {
+		hookDispatches.run()
+	}()
+	defer m.lifecycleMu.Unlock()
+
+	if config == nil {
+		m.recordFailure(name, "connect_failed")
+		return fmt.Errorf("mcp_tool: server %q has no configuration", name)
+	}
 	client := mcp.NewMCPClient(*config)
 
 	if err := client.Connect(ctx); err != nil {
@@ -179,30 +200,76 @@ func (m *MCPToolManager) ConnectServer(ctx context.Context, name string, config 
 		}
 	}
 
-	m.mu.Lock()
-	m.clients[name] = client
-	delete(m.failures, name)
-	for _, t := range tools {
-		m.tools[mcpToolMapKey(name, t.Name)] = &MCPToolInfo{
-			ServerName:  name,
-			ToolName:    t.Name,
-			Description: t.Description,
-			InputSchema: t.InputSchema,
+	generation, owner := m.nextServerIdentity()
+	candidate, err := newMCPServerGeneration(
+		name,
+		*config,
+		client,
+		tools,
+		generation,
+		owner,
+	)
+	if err != nil {
+		_ = client.Disconnect()
+		m.recordFailure(name, "tool_identity_invalid")
+		return fmt.Errorf("mcp_tool: invalid tools from server %q: %w", name, err)
+	}
+	m.installGenerationCallbacks(candidate)
+
+	m.mu.RLock()
+	registry := m.registry
+	retiredClient := m.clients[name]
+	retiredOwner := m.serverOwners[name]
+	beforePublish := m.beforeOwnedGenerationPublishForTest
+	m.mu.RUnlock()
+
+	if beforePublish != nil {
+		beforePublish(client)
+	}
+	if !client.IsConnected() {
+		_ = client.Disconnect()
+		m.recordFailure(name, "connection_closed")
+		return fmt.Errorf("mcp_tool: server %q closed before publication", name)
+	}
+	if registry != nil {
+		expectedGeneration := registry.Generation()
+		retiredOwners := nonEmptyStrings(retiredOwner)
+		_, dispatchHooks, err := registry.replaceOwnedToolsDeferred(
+			expectedGeneration,
+			retiredOwners,
+			candidate.implementations,
+		)
+		hookDispatches.add(dispatchHooks)
+		if err != nil {
+			_, dispatchHooks := registry.removeOwnedToolsDeferred(
+				append(retiredOwners, owner)...,
+			)
+			hookDispatches.add(dispatchHooks)
+			m.clearServerGeneration(name, retiredClient, retiredOwner, "registry_publish_failed")
+			_ = client.Disconnect()
+			disconnectMCPClientAsync(retiredClient)
+			return fmt.Errorf("mcp_tool: failed to publish tools from server %q: %w", name, err)
 		}
+	}
+
+	m.mu.Lock()
+	for key, info := range m.tools {
+		if info.ServerName == name {
+			delete(m.tools, key)
+		}
+	}
+	m.clients[name] = client
+	m.serverOwners[name] = owner
+	m.serverGenerations[name] = candidate.generation
+	m.serverClientGenerations[name] = candidate.clientGeneration
+	m.serverConfigs[name] = cloneMCPServerConfig(*config)
+	delete(m.failures, name)
+	for _, info := range candidate.infos {
+		m.tools[mcpToolMapKey(name, info.ToolName)] = info
 	}
 	m.revision++
 	m.mu.Unlock()
-
-	// Register notification handler for tools/list_changed.
-	serverName := name // capture for closure
-	client.SetOnToolsChanged(func() {
-		m.refreshServerTools(serverName)
-	})
-
-	// Register onClose handler to clean up tools when connection drops.
-	client.SetOnClose(func() {
-		m.handleServerClose(serverName, client)
-	})
+	disconnectMCPClientAsync(retiredClient)
 
 	return nil
 }
@@ -222,6 +289,13 @@ func (m *MCPToolManager) recordFailure(name, category string) {
 
 // DisconnectAll disconnects all connected MCP servers and clears state.
 func (m *MCPToolManager) DisconnectAll() error {
+	m.lifecycleMu.Lock()
+	var hookDispatches mcpRegistryHookDispatches
+	defer func() {
+		hookDispatches.run()
+	}()
+	defer m.lifecycleMu.Unlock()
+
 	m.mu.Lock()
 	clients := make(map[string]*mcp.MCPClient, len(m.clients))
 	for name, client := range m.clients {
@@ -231,17 +305,23 @@ func (m *MCPToolManager) DisconnectAll() error {
 	for _, owner := range m.serverOwners {
 		owners = append(owners, owner)
 	}
-	if m.registry != nil {
-		m.registry.RemoveOwnedTools(owners...)
-	}
+	registry := m.registry
 
 	m.clients = make(map[string]*mcp.MCPClient)
 	m.tools = make(map[string]*MCPToolInfo)
 	m.failures = make(map[string]string)
 	m.serverOwners = make(map[string]string)
+	m.serverGenerations = make(map[string]uint64)
+	m.serverClientGenerations = make(map[string]uint64)
+	m.serverConfigs = make(map[string]mcp.ServerConfig)
 	m.sessionServers = make(map[string]SessionMCPServer)
 	m.revision++
 	m.mu.Unlock()
+
+	if registry != nil {
+		_, dispatchHooks := registry.removeOwnedToolsDeferred(owners...)
+		hookDispatches.add(dispatchHooks)
+	}
 
 	var errs []string
 	for name, client := range clients {
@@ -258,18 +338,27 @@ func (m *MCPToolManager) DisconnectAll() error {
 
 // DisconnectServer disconnects a single MCP server and removes its tools.
 func (m *MCPToolManager) DisconnectServer(name string) error {
+	m.lifecycleMu.Lock()
+	var hookDispatches mcpRegistryHookDispatches
+	defer func() {
+		hookDispatches.run()
+	}()
+	defer m.lifecycleMu.Unlock()
+
 	m.mu.Lock()
 	client, ok := m.clients[name]
 	if !ok {
 		m.mu.Unlock()
 		return fmt.Errorf("mcp_tool: server %q not found", name)
 	}
-	if m.registry != nil {
-		m.registry.RemoveOwnedTools(m.serverOwners[name])
-	}
+	registry := m.registry
+	owner := m.serverOwners[name]
 	delete(m.clients, name)
 	delete(m.failures, name)
 	delete(m.serverOwners, name)
+	delete(m.serverGenerations, name)
+	delete(m.serverClientGenerations, name)
+	delete(m.serverConfigs, name)
 	delete(m.sessionServers, name)
 
 	// Remove tools belonging to this server.
@@ -281,6 +370,10 @@ func (m *MCPToolManager) DisconnectServer(name string) error {
 	m.revision++
 	m.mu.Unlock()
 
+	if registry != nil {
+		_, dispatchHooks := registry.removeOwnedToolsDeferred(owner)
+		hookDispatches.add(dispatchHooks)
+	}
 	return client.Disconnect()
 }
 
@@ -555,94 +648,146 @@ func (m *MCPToolManager) GetPrompt(ctx context.Context, serverName, promptName s
 	return client.GetPrompt(ctx, promptName, args)
 }
 
-// refreshServerTools re-fetches tools from the named server and updates the
-// manager's tool map. Called by the tools/list_changed notification handler.
-func (m *MCPToolManager) refreshServerTools(name string) {
-	if m.refreshServerToolsOwned(name) {
-		return
-	}
-	m.mu.RLock()
-	client, ok := m.clients[name]
-	m.mu.RUnlock()
-	if !ok {
-		return
-	}
-
-	tools, err := client.ListTools(context.Background())
-	if err != nil {
-		m.recordFailure(name, "tool_refresh_failed")
-		return
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	// Remove old tools from this server.
-	for toolName, info := range m.tools {
-		if info.ServerName == name {
-			delete(m.tools, toolName)
-		}
-	}
-	// Add refreshed tools.
-	for _, t := range tools {
-		m.tools[mcpToolMapKey(name, t.Name)] = &MCPToolInfo{
-			ServerName:  name,
-			ToolName:    t.Name,
-			Description: t.Description,
-			InputSchema: t.InputSchema,
-		}
-	}
-	delete(m.failures, name)
-	m.revision++
-}
-
 // ReconnectServer disconnects and reconnects a named server, re-discovering
 // its tools. Useful for manual reconnection (e.g. /mcp restart <name>).
 func (m *MCPToolManager) ReconnectServer(ctx context.Context, name string) error {
+	m.lifecycleMu.Lock()
+	var hookDispatches mcpRegistryHookDispatches
+	defer func() {
+		hookDispatches.run()
+	}()
+	defer m.lifecycleMu.Unlock()
+
 	m.mu.RLock()
-	client, ok := m.clients[name]
+	config, configured := m.serverConfigs[name]
+	retiredClient := m.clients[name]
+	retiredGeneration := m.serverGenerations[name]
+	retiredOwner := m.serverOwners[name]
+	registry := m.registry
 	m.mu.RUnlock()
-	if !ok {
+	if !configured {
 		return fmt.Errorf("mcp_tool: server %q not found", name)
 	}
 
-	if err := client.Reconnect(ctx); err != nil {
-		m.recordFailure(name, "reconnect_failed")
+	client := mcp.NewMCPClient(cloneMCPServerConfig(config))
+	if err := client.Connect(ctx); err != nil {
+		hookDispatches.add(m.failOwnedServerGeneration(
+			name,
+			retiredClient,
+			retiredGeneration,
+			retiredOwner,
+			"reconnect_failed",
+		))
+		if retiredClient == nil {
+			m.recordFailure(name, "reconnect_failed")
+		}
 		return fmt.Errorf("mcp_tool: failed to reconnect to server %q: %w", name, err)
 	}
 
-	// Re-discover tools.
 	tools, err := client.ListTools(ctx)
 	if err != nil {
-		m.recordFailure(name, "tool_discovery_failed")
+		_ = client.Disconnect()
+		hookDispatches.add(m.failOwnedServerGeneration(
+			name,
+			retiredClient,
+			retiredGeneration,
+			retiredOwner,
+			"tool_discovery_failed",
+		))
+		if retiredClient == nil {
+			m.recordFailure(name, "tool_discovery_failed")
+		}
 		return fmt.Errorf("mcp_tool: failed to list tools after reconnect %q: %w", name, err)
 	}
 
+	generation, owner := m.nextServerIdentity()
+	candidate, err := newMCPServerGeneration(
+		name,
+		config,
+		client,
+		tools,
+		generation,
+		owner,
+	)
+	if err != nil {
+		_ = client.Disconnect()
+		hookDispatches.add(m.failOwnedServerGeneration(
+			name,
+			retiredClient,
+			retiredGeneration,
+			retiredOwner,
+			"tool_identity_invalid",
+		))
+		if retiredClient == nil {
+			m.recordFailure(name, "tool_identity_invalid")
+		}
+		return fmt.Errorf("mcp_tool: invalid tools after reconnect %q: %w", name, err)
+	}
+	m.installGenerationCallbacks(candidate)
+	m.mu.RLock()
+	beforePublish := m.beforeOwnedGenerationPublishForTest
+	m.mu.RUnlock()
+	if beforePublish != nil {
+		beforePublish(client)
+	}
+	if !client.IsConnected() {
+		_ = client.Disconnect()
+		hookDispatches.add(m.failOwnedServerGeneration(
+			name,
+			retiredClient,
+			retiredGeneration,
+			retiredOwner,
+			"connection_closed",
+		))
+		if retiredClient == nil {
+			m.recordFailure(name, "connection_closed")
+		}
+		return fmt.Errorf("mcp_tool: server %q closed before reconnect publication", name)
+	}
+	if registry != nil {
+		expectedGeneration := registry.Generation()
+		retiredOwners := nonEmptyStrings(retiredOwner)
+		_, dispatchHooks, err := registry.replaceOwnedToolsDeferred(
+			expectedGeneration,
+			retiredOwners,
+			candidate.implementations,
+		)
+		hookDispatches.add(dispatchHooks)
+		if err != nil {
+			_, dispatchHooks := registry.removeOwnedToolsDeferred(
+				append(retiredOwners, candidate.owner)...,
+			)
+			hookDispatches.add(dispatchHooks)
+			m.clearServerGeneration(
+				name,
+				retiredClient,
+				retiredOwner,
+				"reconnect_failed",
+			)
+			_ = client.Disconnect()
+			disconnectMCPClientAsync(retiredClient)
+			return fmt.Errorf("mcp_tool: failed to publish reconnect for server %q: %w", name, err)
+		}
+	}
+
 	m.mu.Lock()
-	// Remove old tools from this server.
 	for toolName, info := range m.tools {
 		if info.ServerName == name {
 			delete(m.tools, toolName)
 		}
 	}
-	// Add new tools.
-	for _, t := range tools {
-		m.tools[mcpToolMapKey(name, t.Name)] = &MCPToolInfo{
-			ServerName:  name,
-			ToolName:    t.Name,
-			Description: t.Description,
-			InputSchema: t.InputSchema,
-		}
+	m.clients[name] = client
+	m.serverOwners[name] = candidate.owner
+	m.serverGenerations[name] = candidate.generation
+	m.serverClientGenerations[name] = candidate.clientGeneration
+	m.serverConfigs[name] = cloneMCPServerConfig(config)
+	for _, info := range candidate.infos {
+		m.tools[mcpToolMapKey(name, info.ToolName)] = info
 	}
 	delete(m.failures, name)
 	m.revision++
 	m.mu.Unlock()
-
-	// Re-register tools changed handler.
-	serverName := name // capture for closure
-	client.SetOnToolsChanged(func() {
-		m.refreshServerTools(serverName)
-	})
+	disconnectMCPClientAsync(retiredClient)
 
 	return nil
 }
@@ -849,106 +994,85 @@ func executeMCPToolWithManager(ctx context.Context, input string, manager *MCPTo
 	return manager.CallServerTool(ctx, params.Server, params.Tool, params.Arguments)
 }
 
-// RegisterToolsInRegistry registers all discovered MCP tools as first-class
-// tools in the given Registry with `mcp__server__tool` naming convention.
-// This ensures MCP tools go through the same permission check path as
-// built-in tools. Mirrors the reference's MCP tool registration into the
-// main tool surface.
+// RegisterToolsInRegistry binds an unpublished compatibility manager to a
+// registry through one owned batch. Runtime initialization binds the registry
+// before connecting servers and does not use this compatibility path.
+//
+// Deprecated: bind the registry through InitMCPManager or
+// PrepareSessionMCPManager so every later lifecycle transition stays owned.
 func (m *MCPToolManager) RegisterToolsInRegistry(registry *Registry) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	for _, info := range m.tools {
-		registeredName := fmt.Sprintf("mcp__%s__%s", mcp.NormalizeNameForMCP(info.ServerName), mcp.NormalizeNameForMCP(info.ToolName))
-		toolInfo := info // capture for closure
-		impl := ToolImpl{
-			Info: &schema.ToolInfo{
-				Name: registeredName,
-				Desc: toolInfo.Description,
-			},
-			Execute: func(input string) (string, error) {
-				return executeRegisteredMCPTool(context.Background(), input, registeredName, toolInfo, m)
-			},
-			ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-				manager := MCPManagerFromCtx(ctx)
-				if manager == nil {
-					manager = m
-				}
-				return executeRegisteredMCPTool(ctx, input, registeredName, toolInfo, manager)
-			},
-			IsConcurrencySafe: func(input map[string]any) bool {
-				return true
-			},
-			Capabilities: ToolCapabilities{
-				Declared:   true,
-				Origin:     ToolOriginMCP,
-				ActionKind: ToolActionDynamic,
-				Network:    true,
-				Dynamic:    true,
-			},
-		}
-
-		// Build ParamsOneOf from the tool's InputSchema if available
-		if toolInfo.InputSchema != nil {
-			if props, ok := toolInfo.InputSchema["properties"].(map[string]any); ok {
-				params := make(map[string]*schema.ParameterInfo)
-				for paramName, paramVal := range props {
-					pi := &schema.ParameterInfo{}
-					if pm, ok := paramVal.(map[string]any); ok {
-						if desc, ok := pm["description"].(string); ok {
-							pi.Desc = desc
-						}
-						if t, ok := pm["type"].(string); ok {
-							switch t {
-							case "string":
-								pi.Type = schema.String
-							case "number":
-								pi.Type = schema.Number
-							case "integer":
-								pi.Type = schema.Integer
-							case "boolean":
-								pi.Type = schema.Boolean
-							case "array":
-								pi.Type = schema.Array
-							case "object":
-								pi.Type = schema.Object
-							}
-						}
-					}
-					params[paramName] = pi
-				}
-				// Mark required params
-				if reqList, ok := toolInfo.InputSchema["required"].([]any); ok {
-					for _, r := range reqList {
-						if rName, ok := r.(string); ok {
-							if p, exists := params[rName]; exists {
-								p.Required = true
-							}
-						}
-					}
-				}
-				impl.Info.ParamsOneOf = schema.NewParamsOneOfByParams(params)
-			}
-		}
-
-		registry.Register(impl)
+	if m == nil || registry == nil {
+		return
 	}
+	m.lifecycleMu.Lock()
+	var hookDispatches mcpRegistryHookDispatches
+	defer func() {
+		hookDispatches.run()
+	}()
+	defer m.lifecycleMu.Unlock()
+
+	additions, err := m.registryToolImplementations()
+	if err != nil {
+		return
+	}
+	m.mu.RLock()
+	owners := make([]string, 0, len(m.serverOwners))
+	for _, owner := range m.serverOwners {
+		owners = append(owners, owner)
+	}
+	previousRegistry := m.registry
+	m.mu.RUnlock()
+	expectedGeneration := registry.Generation()
+	_, dispatchHooks, err := registry.replaceOwnedToolsDeferred(
+		expectedGeneration,
+		owners,
+		additions,
+	)
+	hookDispatches.add(dispatchHooks)
+	if err != nil {
+		_, dispatchHooks := registry.removeOwnedToolsDeferred(owners...)
+		hookDispatches.add(dispatchHooks)
+		return
+	}
+	if previousRegistry != nil && previousRegistry != registry {
+		_, dispatchHooks := previousRegistry.removeOwnedToolsDeferred(owners...)
+		hookDispatches.add(dispatchHooks)
+	}
+	m.mu.Lock()
+	m.registry = registry
+	m.revision++
+	m.mu.Unlock()
 }
 
-func executeRegisteredMCPTool(ctx context.Context, input, registeredName string, toolInfo *MCPToolInfo, manager *MCPToolManager) (string, error) {
+func executeRegisteredMCPTool(
+	ctx context.Context,
+	input string,
+	registeredName string,
+	toolInfo *MCPToolInfo,
+	target *mcp.MCPToolCallTarget,
+) (string, error) {
 	var args map[string]any
 	if err := json.Unmarshal([]byte(input), &args); err != nil {
 		return "", fmt.Errorf("mcp tool %s: invalid input: %w", registeredName, err)
 	}
-	if manager == nil {
-		return "", fmt.Errorf("mcp tool %s: MCP manager not initialized", registeredName)
+	if target == nil {
+		return "", fmt.Errorf("mcp tool %s: connection generation unavailable", registeredName)
 	}
-	return manager.CallServerTool(
-		ctx,
-		toolInfo.ServerName,
-		toolInfo.ToolName,
-		args,
-	)
+	result, err := target.CallTool(ctx, toolInfo.ToolName, args)
+	if err != nil {
+		return "", fmt.Errorf("mcp tool %s: call failed: %w", registeredName, err)
+	}
+	var parts []string
+	for _, block := range result.Content {
+		if block.Type == "text" && block.Text != "" {
+			parts = append(parts, block.Text)
+		}
+	}
+	text := strings.Join(parts, "\n")
+	if result.IsError {
+		return "", fmt.Errorf("mcp tool %s: tool returned error: %s", registeredName, text)
+	}
+	return text, nil
 }
 
 // InitMCP loads MCP configuration from the project directory, connects to all
@@ -970,6 +1094,9 @@ func InitMCP(ctx context.Context, projectDir string, registry *Registry) error {
 // process-wide compatibility singleton.
 func InitMCPManager(ctx context.Context, projectDir string, registry *Registry) (*MCPToolManager, error) {
 	manager := NewMCPToolManager()
+	manager.mu.Lock()
+	manager.registry = registry
+	manager.mu.Unlock()
 	cfg, err := mcp.LoadMCPConfig(projectDir)
 	if err != nil {
 		return manager, fmt.Errorf("mcp_tool: failed to load config: %w", err)
@@ -980,19 +1107,19 @@ func InitMCPManager(ctx context.Context, projectDir string, registry *Registry) 
 	}
 
 	enabledServers := cfg.EnabledServers()
-	for name, serverCfg := range enabledServers {
+	names := make([]string, 0, len(enabledServers))
+	for name := range enabledServers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		serverCfg := enabledServers[name]
 		sc := serverCfg.ToServerConfig()
 		if err := manager.ConnectServer(ctx, name, &sc); err != nil {
 			// Log but don't fail on individual server connection errors.
 			// The agent can still use tools from other successfully connected servers.
 			continue
 		}
-	}
-
-	// Register MCP tools as first-class registry entries so they go through
-	// the normal permission check path in tool_execution.go.
-	if registry != nil {
-		manager.RegisterToolsInRegistry(registry)
 	}
 
 	return manager, nil

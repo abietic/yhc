@@ -112,20 +112,12 @@ func TestRegisterDefaultsDeclaresCapabilitiesForEveryBuiltin(t *testing.T) {
 }
 
 func TestMCPRegistrationDeclaresDynamicNetworkCapabilities(t *testing.T) {
-	manager := NewMCPToolManager()
-	manager.tools["status"] = &MCPToolInfo{
+	implementation := registeredMCPToolImpl(nil, &MCPToolInfo{
 		ServerName:  "demo",
 		ToolName:    "status",
 		Description: "reports status",
-	}
-	registry := NewRegistry()
-	manager.RegisterToolsInRegistry(registry)
-
-	resolved := registry.Resolve("mcp__demo__status")
-	if !resolved.Registered {
-		t.Fatal("discovered MCP tool was not registered")
-	}
-	capabilities := resolved.Implementation.Capabilities
+	}, "test-owner")
+	capabilities := implementation.Capabilities
 	if !capabilities.Declared || capabilities.Origin != ToolOriginMCP || capabilities.ActionKind != ToolActionDynamic || !capabilities.Network || !capabilities.Dynamic {
 		t.Fatalf("MCP capabilities = %+v", capabilities)
 	}

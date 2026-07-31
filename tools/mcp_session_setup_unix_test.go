@@ -415,6 +415,9 @@ func TestOwnedMCPRefreshHelper(*testing.T) {
 					server.RemoveTools(ownedRefreshInitialTool)
 					addOwnedRefreshTool(server, ownedRefreshReplacement)
 					return
+				case "empty":
+					server.RemoveTools(ownedRefreshInitialTool)
+					return
 				case "exit":
 					os.Exit(0)
 				}
@@ -486,7 +489,9 @@ func addOwnedRefreshTool(server *sdkmcp.Server, name string) {
 		func(context.Context, *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			return &sdkmcp.CallToolResult{
 				Content: []sdkmcp.Content{
-					&sdkmcp.TextContent{Text: "ok"},
+					&sdkmcp.TextContent{
+						Text: "pid:" + strconv.Itoa(os.Getpid()),
+					},
 				},
 			}, nil
 		},
