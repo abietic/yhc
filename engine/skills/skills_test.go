@@ -229,3 +229,54 @@ func TestLoadFromDirectoryErrorsOnFilePath(t *testing.T) {
 		return
 	}
 }
+
+func TestParseSkillDataRetainsAttributionWithoutReopeningPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "authorized.md")
+	skill, err := ParseSkillData(
+		path,
+		[]byte("---\nname: authorized\ndescription: Authorized bytes\n---\nBody."),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skill.Name != "authorized" ||
+		skill.Description != "Authorized bytes" ||
+		skill.Content != "Body." ||
+		skill.FilePath != path {
+		t.Fatalf("parsed authorized skill = %#v", skill)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("ParseSkillData unexpectedly created or reopened %s: %v", path, err)
+	}
+}
+
+func TestSkillRegistryMergeSnapshotAppliesOneCompleteBatch(t *testing.T) {
+	registry := NewSkillRegistry()
+	registry.Register(&Skill{Name: "existing", Content: "old"})
+	registry.MergeSnapshot(Snapshot{
+		Skills: []*Skill{
+			{Name: "new", Content: "new"},
+			{Name: "existing", Content: "replacement"},
+		},
+		Diagnostics: []Diagnostic{{
+			Source:   "plugin",
+			FilePath: "invalid.md",
+			Message:  "invalid",
+		}},
+	})
+
+	existing, ok := registry.Get("existing")
+	if !ok || existing.Content != "replacement" ||
+		existing.Source != "runtime" ||
+		existing.Health != "available" {
+		t.Fatalf("existing skill after merge = %#v ok=%v", existing, ok)
+	}
+	if skill, ok := registry.Get("new"); !ok || skill.Content != "new" {
+		t.Fatalf("new skill after merge = %#v ok=%v", skill, ok)
+	}
+	snapshot := registry.Snapshot()
+	if len(snapshot.Diagnostics) != 1 ||
+		snapshot.Diagnostics[0].Source != "plugin" {
+		t.Fatalf("merged diagnostics = %#v", snapshot.Diagnostics)
+	}
+}

@@ -31,6 +31,9 @@ type Plugin struct {
 	Commands    []PluginCommand   `json:"commands,omitempty"`
 	Hooks       []PluginHook      `json:"hooks,omitempty"`
 	MCPServers  []PluginMCPServer `json:"mcpServers,omitempty"`
+
+	directoryIdentity    pluginDirectoryIdentity
+	materializedCommands []materializedPluginCommand
 }
 
 // PluginSkill is a skill contributed by a plugin.
@@ -180,7 +183,7 @@ func (l *Loader) discover() (
 	next := make(map[string]*Plugin)
 	var diagnostics []commands.PluginDiagnostic
 	for _, dir := range l.dirs {
-		entries, err := os.ReadDir(dir)
+		source, err := openPluginSourceAuthority(dir)
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
@@ -193,12 +196,42 @@ func (l *Loader) discover() (
 			})
 			continue
 		}
+		entries, err := source.readDir()
+		if err != nil {
+			diagnostics = append(diagnostics, commands.PluginDiagnostic{
+				Source:   dir,
+				Severity: "error",
+				Code:     "read_source",
+				Message:  err.Error(),
+			})
+			_ = source.Close()
+			continue
+		}
 		for _, entry := range entries {
 			if !entry.IsDir() {
 				continue
 			}
 			pluginDir := filepath.Join(dir, entry.Name())
-			plugin, err := l.loadPlugin(pluginDir)
+			entryInfo, err := entry.Info()
+			if err != nil || !entryInfo.IsDir() {
+				if err == nil {
+					err = fmt.Errorf(
+						"plugins: plugin directory changed during discovery",
+					)
+				}
+				diagnostics = append(diagnostics, commands.PluginDiagnostic{
+					Source:   pluginDir,
+					Plugin:   entry.Name(),
+					Severity: "error",
+					Code:     "load_manifest",
+					Message:  err.Error(),
+				})
+				continue
+			}
+			authority, err := source.openPluginWithExpectedIdentity(
+				entry.Name(),
+				entryInfo,
+			)
 			if err != nil {
 				diagnostics = append(diagnostics, commands.PluginDiagnostic{
 					Source:   pluginDir,
@@ -208,6 +241,30 @@ func (l *Loader) discover() (
 					Message:  err.Error(),
 				})
 				continue
+			}
+			plugin, err := l.loadPluginFromAuthority(authority)
+			_ = authority.Close()
+			if err != nil {
+				diagnostics = append(diagnostics, commands.PluginDiagnostic{
+					Source:   pluginDir,
+					Plugin:   entry.Name(),
+					Severity: "error",
+					Code:     "load_manifest",
+					Message:  err.Error(),
+				})
+				continue
+			}
+			for _, materialized := range plugin.materializedCommands {
+				if materialized.err == nil {
+					continue
+				}
+				diagnostics = append(diagnostics, commands.PluginDiagnostic{
+					Source:   plugin.Directory,
+					Plugin:   plugin.Name,
+					Severity: "error",
+					Code:     "invalid_command",
+					Message:  materialized.err.Error(),
+				})
 			}
 			key := pluginKey(plugin.Name)
 			if previous := next[key]; previous != nil {
@@ -224,13 +281,24 @@ func (l *Loader) discover() (
 			}
 			next[key] = plugin
 		}
+		_ = source.Close()
 	}
 	return next, diagnostics
 }
 
 func (l *Loader) loadPlugin(dir string) (*Plugin, error) {
-	manifestPath := filepath.Join(dir, "plugin.json")
-	data, err := os.ReadFile(manifestPath)
+	authority, err := openStandalonePluginAuthority(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer authority.Close()
+	return l.loadPluginFromAuthority(authority)
+}
+
+func (l *Loader) loadPluginFromAuthority(
+	authority *pluginFileAuthority,
+) (*Plugin, error) {
+	data, err := authority.readRegularFile("plugin.json")
 	if err != nil {
 		return nil, fmt.Errorf("read manifest: %w", err)
 	}
@@ -241,20 +309,43 @@ func (l *Loader) loadPlugin(dir string) (*Plugin, error) {
 	}
 
 	if manifest.Name == "" {
-		manifest.Name = filepath.Base(dir)
+		manifest.Name = authority.identity.entryName
 	}
 
-	return &Plugin{
-		Name:        manifest.Name,
-		Version:     manifest.Version,
-		Description: manifest.Description,
-		Directory:   dir,
-		Enabled:     true,
-		Skills:      manifest.Skills,
-		Commands:    manifest.Commands,
-		Hooks:       manifest.Hooks,
-		MCPServers:  manifest.MCPServers,
-	}, nil
+	plugin := &Plugin{
+		Name:              manifest.Name,
+		Version:           manifest.Version,
+		Description:       manifest.Description,
+		Directory:         authority.displayDir,
+		Enabled:           true,
+		Skills:            manifest.Skills,
+		Commands:          manifest.Commands,
+		Hooks:             manifest.Hooks,
+		MCPServers:        manifest.MCPServers,
+		directoryIdentity: authority.identity,
+	}
+	plugin.materializedCommands = make(
+		[]materializedPluginCommand,
+		0,
+		len(plugin.Commands),
+	)
+	for _, spec := range plugin.Commands {
+		command, material, err := buildPluginCommand(
+			authority,
+			plugin,
+			spec,
+		)
+		plugin.materializedCommands = append(
+			plugin.materializedCommands,
+			materializedPluginCommand{
+				spec:     spec,
+				command:  command,
+				material: material,
+				err:      err,
+			},
+		)
+	}
+	return plugin, nil
 }
 
 // Get returns a plugin by name.
@@ -307,8 +398,12 @@ func pluginKey(name string) string {
 
 // Validate checks a plugin manifest for correctness.
 func Validate(dir string) error {
-	manifestPath := filepath.Join(dir, "plugin.json")
-	data, err := os.ReadFile(manifestPath)
+	authority, err := openStandalonePluginAuthority(dir)
+	if err != nil {
+		return fmt.Errorf("missing plugin.json")
+	}
+	defer authority.Close()
+	data, err := authority.readRegularFile("plugin.json")
 	if err != nil {
 		return fmt.Errorf("missing plugin.json")
 	}
@@ -329,61 +424,18 @@ func (l *Loader) RegisterSkills(registry *skills.SkillRegistry) error {
 	if l == nil || registry == nil {
 		return nil
 	}
+	var candidate skills.Snapshot
 	for _, plugin := range l.List() {
 		if plugin == nil || !plugin.Enabled {
 			continue
 		}
-		if err := registerPluginSkills(plugin, registry); err != nil {
+		snapshot, err := collectPluginSkills(plugin)
+		if err != nil {
 			return err
 		}
+		appendSkillSnapshot(&candidate, snapshot)
 	}
-	return nil
-}
-
-func registerPluginSkills(plugin *Plugin, registry *skills.SkillRegistry) error {
-	loaded := make(map[string]bool)
-	for _, declared := range plugin.Skills {
-		if declared.FilePath == "" {
-			continue
-		}
-		path := declared.FilePath
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(plugin.Directory, path)
-		}
-		if !isPathWithin(path, plugin.Directory) {
-			return fmt.Errorf("plugins: skill path %q escapes plugin directory", declared.FilePath)
-		}
-		if err := loadSkillPath(path, registry); err != nil {
-			return err
-		}
-		loaded[filepath.Clean(path)] = true
-	}
-
-	defaultSkillsDir := filepath.Join(plugin.Directory, "skills")
-	if info, err := os.Stat(defaultSkillsDir); err == nil && info.IsDir() && !loaded[filepath.Clean(defaultSkillsDir)] {
-		if err := registry.LoadFromDirectory(defaultSkillsDir); err != nil {
-			return fmt.Errorf("plugins: load skills directory for %s: %w", plugin.Name, err)
-		}
-	}
-	return nil
-}
-
-func loadSkillPath(path string, registry *skills.SkillRegistry) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return fmt.Errorf("plugins: stat skill path %s: %w", path, err)
-	}
-	if info.IsDir() {
-		if err := registry.LoadFromDirectory(path); err != nil {
-			return fmt.Errorf("plugins: load skill directory %s: %w", path, err)
-		}
-		return nil
-	}
-	skill, err := skills.ParseSkillFile(path)
-	if err != nil {
-		return fmt.Errorf("plugins: parse skill file %s: %w", path, err)
-	}
-	registry.Register(skill)
+	registry.MergeSnapshot(candidate)
 	return nil
 }
 
@@ -602,31 +654,29 @@ func (l *Loader) BuildCommandGeneration() (
 			MCPServers: len(plugin.MCPServers),
 			Health:     "healthy",
 		}
-		pluginCommandSpecs := append([]PluginCommand(nil), plugin.Commands...)
-		sort.SliceStable(pluginCommandSpecs, func(i, j int) bool {
-			return strings.ToLower(pluginCommandSpecs[i].Name) <
-				strings.ToLower(pluginCommandSpecs[j].Name)
+		pluginCommands := append(
+			[]materializedPluginCommand(nil),
+			plugin.materializedCommands...,
+		)
+		sort.SliceStable(pluginCommands, func(i, j int) bool {
+			return strings.ToLower(pluginCommands[i].spec.Name) <
+				strings.ToLower(pluginCommands[j].spec.Name)
 		})
-		for _, pluginCommand := range pluginCommandSpecs {
-			cmd, material, err := buildPluginCommand(plugin, pluginCommand)
-			if err != nil {
+		for _, materialized := range pluginCommands {
+			if materialized.err != nil {
 				source.Health = "invalid"
-				diagnostics = append(diagnostics, commands.PluginDiagnostic{
-					Source:   plugin.Directory,
-					Plugin:   plugin.Name,
-					Severity: "error",
-					Code:     "invalid_command",
-					Message:  err.Error(),
-				})
 				continue
 			}
-			if cmd != nil {
-				promptCommands = append(promptCommands, cmd)
+			if materialized.command != nil {
+				promptCommands = append(
+					promptCommands,
+					materialized.command,
+				)
 				_, _ = hasher.Write([]byte(pluginKey(plugin.Name)))
 				_, _ = hasher.Write([]byte{0})
 				_, _ = hasher.Write([]byte(plugin.Version))
 				_, _ = hasher.Write([]byte{0})
-				_, _ = hasher.Write([]byte(material))
+				_, _ = hasher.Write([]byte(materialized.material))
 				_, _ = hasher.Write([]byte{0})
 			}
 		}
@@ -661,17 +711,20 @@ func (l *Loader) Commands() ([]*commands.Command, error) {
 		if plugin == nil || !plugin.Enabled {
 			continue
 		}
-		pluginCommands := append([]PluginCommand(nil), plugin.Commands...)
+		pluginCommands := append(
+			[]materializedPluginCommand(nil),
+			plugin.materializedCommands...,
+		)
 		sort.SliceStable(pluginCommands, func(i, j int) bool {
-			return strings.ToLower(pluginCommands[i].Name) < strings.ToLower(pluginCommands[j].Name)
+			return strings.ToLower(pluginCommands[i].spec.Name) <
+				strings.ToLower(pluginCommands[j].spec.Name)
 		})
-		for _, pluginCommand := range pluginCommands {
-			cmd, _, err := buildPluginCommand(plugin, pluginCommand)
-			if err != nil {
-				return nil, err
+		for _, materialized := range pluginCommands {
+			if materialized.err != nil {
+				return nil, materialized.err
 			}
-			if cmd != nil {
-				result = append(result, cmd)
+			if materialized.command != nil {
+				result = append(result, materialized.command)
 			}
 		}
 	}
@@ -699,6 +752,7 @@ func hasDiagnosticErrors(diagnostics []commands.PluginDiagnostic) bool {
 }
 
 func buildPluginCommand(
+	authority *pluginFileAuthority,
 	plugin *Plugin,
 	pluginCommand PluginCommand,
 ) (*commands.Command, string, error) {
@@ -711,21 +765,11 @@ func buildPluginCommand(
 	}
 	content := strings.TrimSpace(pluginCommand.Description)
 	if pluginCommand.FilePath != "" {
-		path := pluginCommand.FilePath
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(plugin.Directory, path)
-		}
-		if !isPathWithin(path, plugin.Directory) {
-			return nil, "", fmt.Errorf(
-				"plugins: command path %q escapes plugin directory",
-				pluginCommand.FilePath,
-			)
-		}
-		data, err := os.ReadFile(path)
+		data, err := authority.readRegularFile(pluginCommand.FilePath)
 		if err != nil {
 			return nil, "", fmt.Errorf(
-				"plugins: read command file %s: %w",
-				path,
+				"plugins: read command file %q: %w",
+				pluginCommand.FilePath,
 				err,
 			)
 		}

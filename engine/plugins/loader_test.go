@@ -686,13 +686,13 @@ func TestLoaderRegisterCommandsRejectsEscapingFilePath(t *testing.T) {
 	writePluginManifest(t, pluginDir, `{"name":"bad-command-plugin","version":"1.0.0","commands":[{"name":"escape","filePath":"../outside.md"}]}`)
 
 	loader := NewLoader(root)
-	if err := loader.Load(); err != nil {
-		t.Fatalf("Load failed: %v", err)
-		return
-	}
-	err := loader.RegisterCommands(commands.NewRegistry())
-	if err == nil || !strings.Contains(err.Error(), "escapes plugin directory") {
+	err := loader.Load()
+	if err == nil ||
+		!strings.Contains(err.Error(), "escapes plugin directory") {
 		t.Fatalf("expected escaping command path error, got %v", err)
 		return
+	}
+	if len(loader.List()) != 0 {
+		t.Fatalf("escaping command path changed live loader: %#v", loader.List())
 	}
 }
