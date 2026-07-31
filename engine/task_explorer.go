@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -19,7 +20,44 @@ const (
 
 type TaskExplorerAction string
 
-const TaskExplorerActionInspect TaskExplorerAction = "inspect"
+const (
+	TaskExplorerActionInspect  TaskExplorerAction = "inspect"
+	TaskExplorerActionSwitch   TaskExplorerAction = "switch"
+	TaskExplorerActionSend     TaskExplorerAction = "send"
+	TaskExplorerActionPause    TaskExplorerAction = "pause"
+	TaskExplorerActionResume   TaskExplorerAction = "resume"
+	TaskExplorerActionCancel   TaskExplorerAction = "cancel"
+	TaskExplorerActionContinue TaskExplorerAction = "continue"
+)
+
+const maxTaskExplorerActionPayloadBytes = 64 * 1024
+
+type TaskExplorerActionRequest struct {
+	RequestID       string
+	BoardID         string
+	BoardRevision   uint64
+	RuntimeRevision uint64
+	AgentID         string
+	Generation      int64
+	Action          TaskExplorerAction
+	Payload         string
+}
+
+type TaskExplorerActionResult struct {
+	RequestID       string
+	BoardID         string
+	BoardRevision   uint64
+	RuntimeRevision uint64
+	AgentID         string
+	Generation      int64
+	Action          TaskExplorerAction
+	Outcome         string
+	Conflict        string
+	Message         string
+	SessionID       string
+	ThreadID        string
+	NewGeneration   int64
+}
 
 type TaskExplorerExecutionPhase string
 
@@ -92,6 +130,7 @@ type TaskExplorerExecution struct {
 	ObservationOrdinal uint64
 	OrdinalPresent     bool
 	ReplayOnly         bool
+	Predispatch        bool
 	Attention          []string
 	AllowedActions     []TaskExplorerAction
 }
@@ -155,8 +194,7 @@ type taskExplorerSelection struct {
 	runtime  RuntimeSnapshot
 }
 
-// TaskExplorerSnapshot returns the canonical bounded read model. Production
-// supplies no WorkExecutionLink inputs until P31.4.
+// TaskExplorerSnapshot returns the canonical bounded read model.
 func (e *QueryEngine) TaskExplorerSnapshot() TaskExplorerSnapshot {
 	return e.taskExplorerSelection(nil).snapshot
 }
@@ -191,12 +229,258 @@ func (e *QueryEngine) taskExplorerSelection(
 			runtime:  runtime.Runtime,
 		}
 	}
+	projection, durableLinks := adapter.ExplorerSnapshot()
+	if links == nil {
+		links = make([]WorkExecutionLink, len(durableLinks))
+		for i, link := range durableLinks {
+			links[i] = WorkExecutionLink{
+				BoardID:    link.BoardID,
+				WorkItemID: link.WorkItemID,
+				AgentID:    link.AgentID,
+				Generation: int64(link.Generation),
+			}
+		}
+	}
+	joinPredispatchTaskExplorerExecutions(&runtime, agentRunner, links)
 	snapshot := selectTaskExplorerSnapshot(
-		adapter.ProjectionSnapshot(),
+		projection,
 		runtime,
 		links,
 	)
+	declareTaskExplorerActions(&snapshot, agentRunner)
 	return taskExplorerSelection{snapshot: snapshot, runtime: runtime.Runtime}
+}
+
+func declareTaskExplorerActions(
+	snapshot *TaskExplorerSnapshot,
+	runner *tools.AgentRunner,
+) {
+	if snapshot == nil {
+		return
+	}
+	for i := range snapshot.Executions {
+		row := &snapshot.Executions[i]
+		actions := []TaskExplorerAction{TaskExplorerActionInspect}
+		if strings.TrimSpace(row.ThreadID) != "" {
+			actions = append(actions, TaskExplorerActionSwitch)
+		}
+		settlement := runner.AgentExecutionSettlements([]tools.AgentExecutionKey{{
+			AgentID:    row.Key.AgentID,
+			Generation: row.Key.Generation,
+		}})
+		if len(settlement) != 1 {
+			row.AllowedActions = actions
+			continue
+		}
+		if row.Predispatch || row.ReplayOnly {
+			row.AllowedActions = actions
+			continue
+		}
+		switch settlement[0].State {
+		case "live":
+			if !row.ReplayOnly {
+				actions = append(
+					actions,
+					TaskExplorerActionSend,
+					TaskExplorerActionCancel,
+				)
+				if runner.IsAgentGenerationPaused(
+					row.Key.AgentID,
+					row.Key.Generation,
+				) {
+					actions = append(actions, TaskExplorerActionResume)
+				} else {
+					actions = append(actions, TaskExplorerActionPause)
+				}
+			}
+		case "terminal_durable", "superseded":
+			actions = append(actions, TaskExplorerActionContinue)
+		}
+		row.AllowedActions = actions
+	}
+	for i := range snapshot.Links {
+		link := &snapshot.Links[i]
+		link.AllowedActions = []TaskExplorerAction{TaskExplorerActionInspect}
+		for _, execution := range snapshot.Executions {
+			if execution.Key.AgentID == link.AgentID &&
+				execution.Key.Generation == link.Generation {
+				link.AllowedActions = append(
+					[]TaskExplorerAction(nil),
+					execution.AllowedActions...,
+				)
+				break
+			}
+		}
+	}
+}
+
+// ApplyTaskExplorerAction re-resolves one exact displayed generation before
+// every side effect. Board revision and generation authorize the request;
+// runtime revision is returned only as a correlation/refresh hint.
+func (e *QueryEngine) ApplyTaskExplorerAction(
+	request TaskExplorerActionRequest,
+) TaskExplorerActionResult {
+	selection := e.taskExplorerSelection(nil)
+	snapshot := selection.snapshot
+	result := TaskExplorerActionResult{
+		RequestID:       request.RequestID,
+		BoardID:         snapshot.BoardID,
+		BoardRevision:   snapshot.Revision.Board,
+		RuntimeRevision: snapshot.Revision.Runtime,
+		AgentID:         request.AgentID,
+		Generation:      request.Generation,
+		Action:          request.Action,
+	}
+	conflict := func(code, message string) TaskExplorerActionResult {
+		result.Outcome = "conflict"
+		result.Conflict = code
+		result.Message = message
+		return result
+	}
+	if e == nil || e.sessionDeletionGate == nil ||
+		!e.sessionDeletionGate.open() {
+		return conflict(
+			"session_deleting",
+			"active Session deletion blocks explorer actions",
+		)
+	}
+	if strings.TrimSpace(request.RequestID) == "" ||
+		strings.TrimSpace(request.AgentID) == "" ||
+		request.Generation <= 0 {
+		return conflict(
+			"invalid_request",
+			"request ID and exact execution key are required",
+		)
+	}
+	if !snapshot.Available {
+		return conflict(
+			"explorer_unavailable",
+			snapshot.UnavailableReason,
+		)
+	}
+	if request.BoardID != snapshot.BoardID ||
+		request.BoardRevision != snapshot.Revision.Board {
+		return conflict(
+			"stale_board",
+			"WorkBoard identity or revision changed",
+		)
+	}
+	var row *TaskExplorerExecution
+	for i := range snapshot.Executions {
+		candidate := &snapshot.Executions[i]
+		if candidate.Key.AgentID == request.AgentID &&
+			candidate.Key.Generation == request.Generation {
+			row = candidate
+			break
+		}
+	}
+	if row == nil {
+		return conflict(
+			"missing_execution",
+			"exact execution generation no longer resolves",
+		)
+	}
+	if !taskExplorerActionAllowed(row.AllowedActions, request.Action) {
+		return conflict(
+			"unsupported_action",
+			fmt.Sprintf(
+				"action %q is unavailable for exact execution generation",
+				request.Action,
+			),
+		)
+	}
+	if len(request.Payload) > maxTaskExplorerActionPayloadBytes {
+		return conflict(
+			"payload_too_large",
+			"action payload exceeds 64 KiB",
+		)
+	}
+	result.SessionID = row.SessionID
+	result.ThreadID = row.ThreadID
+	switch request.Action {
+	case TaskExplorerActionInspect:
+		result.Outcome = "inspected"
+	case TaskExplorerActionSwitch:
+		if strings.TrimSpace(row.ThreadID) == "" {
+			return conflict(
+				"missing_thread",
+				"exact execution has no resolvable child thread",
+			)
+		}
+		result.Outcome = "switched"
+	case TaskExplorerActionSend:
+		if strings.TrimSpace(request.Payload) == "" {
+			return conflict("invalid_payload", "send payload is empty")
+		}
+		_, err := e.agentRunner.QueueAgentMessageGeneration(
+			request.AgentID,
+			request.Generation,
+			tools.MessagePayload{Content: request.Payload},
+		)
+		if err != nil {
+			return conflict("action_conflict", err.Error())
+		}
+		result.Outcome = "sent"
+	case TaskExplorerActionPause:
+		if err := e.agentRunner.PauseAgentGeneration(
+			request.AgentID,
+			request.Generation,
+		); err != nil {
+			return conflict("action_conflict", err.Error())
+		}
+		result.Outcome = "paused"
+	case TaskExplorerActionResume:
+		if err := e.agentRunner.ResumeAgentGeneration(
+			request.AgentID,
+			request.Generation,
+		); err != nil {
+			return conflict("action_conflict", err.Error())
+		}
+		result.Outcome = "resumed"
+	case TaskExplorerActionCancel:
+		if err := e.agentRunner.AbortAgentGeneration(
+			request.AgentID,
+			request.Generation,
+		); err != nil {
+			return conflict("action_conflict", err.Error())
+		}
+		result.Outcome = "cancel_requested"
+	case TaskExplorerActionContinue:
+		if strings.TrimSpace(request.Payload) == "" {
+			return conflict("invalid_payload", "continue payload is empty")
+		}
+		_, disposition, err := e.agentRunner.ContinueAgentGeneration(
+			request.AgentID,
+			request.Generation,
+			tools.MessagePayload{Content: request.Payload},
+		)
+		if err != nil {
+			return conflict("action_conflict", err.Error())
+		}
+		if disposition != "resumed" {
+			return conflict(
+				"action_conflict",
+				"exact continuation did not reserve a new generation",
+			)
+		}
+		result.Outcome = "continued"
+		result.NewGeneration = request.Generation + 1
+	default:
+		return conflict("unsupported_action", "unknown explorer action")
+	}
+	return result
+}
+
+func taskExplorerActionAllowed(
+	allowed []TaskExplorerAction,
+	action TaskExplorerAction,
+) bool {
+	for _, candidate := range allowed {
+		if candidate == action {
+			return true
+		}
+	}
+	return false
 }
 
 // TaskExplorerArchivePage exposes a bounded terminal WorkItem page without
@@ -367,6 +651,7 @@ func taskExplorerExecutions(
 			ObservationOrdinal: observation.ObservationOrdinal,
 			OrdinalPresent:     observation.OrdinalPresent,
 			ReplayOnly:         observation.ReplayOnly,
+			Predispatch:        observation.Predispatch,
 			AllowedActions:     []TaskExplorerAction{TaskExplorerActionInspect},
 		}
 		switch taskExplorerExecutionTerminalAttention(agent.Status) {
@@ -831,6 +1116,40 @@ func joinTaskExplorerDisplayModes(
 		}
 		execution.Agent.DisplayMode = string(candidate.DisplayMode)
 		runtime.Executions[key] = execution
+	}
+}
+
+func joinPredispatchTaskExplorerExecutions(
+	runtime *RuntimeTaskExplorerSnapshot,
+	runner *tools.AgentRunner,
+	links []WorkExecutionLink,
+) {
+	if runtime == nil || runner == nil {
+		return
+	}
+	if runtime.Executions == nil {
+		runtime.Executions = make(
+			map[RuntimeExecutionKey]RuntimeExecutionSnapshot,
+		)
+	}
+	for _, link := range links {
+		key := RuntimeExecutionKey{
+			AgentID: link.AgentID, Generation: link.Generation,
+		}
+		if _, exists := runtime.Executions[key]; exists {
+			continue
+		}
+		durable, err := runner.LoadPersistedAgentSnapshot(link.AgentID)
+		if err != nil ||
+			durable.ExecutionGeneration() != link.Generation ||
+			!durable.PredispatchFailure() {
+			continue
+		}
+		runtime.Executions[key] = RuntimeExecutionSnapshot{
+			Key:         key,
+			Agent:       runtimeAgentSnapshotFromRunner(durable),
+			Predispatch: true,
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -200,6 +201,13 @@ func (s *SessionService) Delete(
 	activeAdapter := s.engine.logicalWorkAdapter
 	s.engine.mu.Unlock()
 	if active && activeAdapter != nil {
+		deletionGate := s.engine.sessionDeletionGate
+		if deletionGate == nil ||
+			!deletionGate.deleting.CompareAndSwap(false, true) {
+			return nil, errors.New(
+				"active Session deletion is already admitted",
+			)
+		}
 		var result *session.DeleteResult
 		err := activeAdapter.WithExclusiveLifecycle(func(
 			snapshot workboard.LifecycleSnapshot,
@@ -220,6 +228,12 @@ func (s *SessionService) Delete(
 					"active Session changed before deletion",
 				)
 			}
+			if err := guardSessionExecutionDeletion(
+				snapshot,
+				s.engine.agentRunner,
+			); err != nil {
+				return err
+			}
 			var removeErr error
 			result, removeErr = remove()
 			if result != nil && result.TranscriptRemoved {
@@ -232,9 +246,53 @@ func (s *SessionService) Delete(
 			}
 			return removeErr
 		})
+		if err != nil &&
+			(result == nil || !result.TranscriptRemoved) {
+			deletionGate.deleting.Store(false)
+		}
 		return result, err
 	}
 	return remove()
+}
+
+func guardSessionExecutionDeletion(
+	snapshot workboard.LifecycleSnapshot,
+	runner *tools.AgentRunner,
+) error {
+	if runner == nil {
+		if len(snapshot.Record.ExecutionLinks) == 0 {
+			return nil
+		}
+		return errors.New(
+			"active Session deletion cannot resolve linked executions",
+		)
+	}
+	if err := runner.SessionExecutionsSettled(snapshot.SessionID); err != nil {
+		return err
+	}
+	keys := make([]tools.AgentExecutionKey, len(snapshot.Record.ExecutionLinks))
+	for i, link := range snapshot.Record.ExecutionLinks {
+		if link.Generation > math.MaxInt64 {
+			return errors.New(
+				"active Session deletion found out-of-range execution generation",
+			)
+		}
+		keys[i] = tools.AgentExecutionKey{
+			AgentID:    link.AgentID,
+			Generation: int64(link.Generation),
+		}
+	}
+	for _, settlement := range runner.AgentExecutionSettlements(keys) {
+		if !settlement.Settled {
+			return fmt.Errorf(
+				"active Session deletion found unsettled execution %s/%d (%s)",
+				settlement.Key.AgentID,
+				settlement.Key.Generation,
+				settlement.State,
+			)
+		}
+	}
+	return nil
 }
 
 // SessionForkRequest selects one durable source and idempotent fork operation.

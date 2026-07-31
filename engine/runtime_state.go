@@ -219,6 +219,7 @@ type RuntimeExecutionSnapshot struct {
 	ObservationOrdinal uint64
 	OrdinalPresent     bool
 	ReplayOnly         bool
+	Predispatch        bool
 }
 
 type runtimeExecutionLineage struct {

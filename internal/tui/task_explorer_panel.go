@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/google/uuid"
 
 	"github.com/abietic/yhc/engine"
 )
@@ -105,16 +106,22 @@ type TaskExplorerPanel struct {
 	environment RenderEnvironment
 	provider    func() engine.TaskExplorerSnapshot
 
-	section     taskExplorerSection
-	teamOnly    bool
-	search      string
-	searchFocus bool
-	detail      bool
-	cursor      int
-	offset      int
-	selection   taskExplorerSelection
-	snapshot    engine.TaskExplorerSnapshot
-	rows        []taskExplorerRow
+	section      taskExplorerSection
+	teamOnly     bool
+	search       string
+	searchFocus  bool
+	detail       bool
+	cursor       int
+	offset       int
+	selection    taskExplorerSelection
+	snapshot     engine.TaskExplorerSnapshot
+	rows         []taskExplorerRow
+	action       func(engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult
+	actionInput  engine.TaskExplorerAction
+	actionText   string
+	confirm      engine.TaskExplorerAction
+	notice       string
+	switchThread string
 }
 
 func NewTaskExplorerPanel(styles Styles) *TaskExplorerPanel {
@@ -143,11 +150,24 @@ func (p *TaskExplorerPanel) SetSnapshotProvider(
 	p.provider = provider
 }
 
+func (p *TaskExplorerPanel) SetActionProvider(
+	action func(
+		engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult,
+) {
+	p.action = action
+}
+
 func (p *TaskExplorerPanel) Show(section taskExplorerSection, teamOnly bool) {
 	p.section = section
 	p.teamOnly = teamOnly
 	p.searchFocus = false
 	p.detail = false
+	p.actionInput = ""
+	p.actionText = ""
+	p.confirm = ""
+	p.notice = ""
+	p.switchThread = ""
 	p.offset = 0
 	p.Refresh()
 }
@@ -284,10 +304,123 @@ func (p *TaskExplorerPanel) ensureVisible(visible int) {
 	p.offset = min(max(p.offset, 0), maxOffset)
 }
 
+func (p *TaskExplorerPanel) selectedExecution() (
+	*engine.TaskExplorerExecution,
+	bool,
+) {
+	row, ok := p.selectedRow()
+	if !ok || row.execution == nil {
+		return nil, false
+	}
+	return row.execution, true
+}
+
+func (p *TaskExplorerPanel) actionAllowed(
+	action engine.TaskExplorerAction,
+) bool {
+	execution, ok := p.selectedExecution()
+	if !ok {
+		return false
+	}
+	for _, candidate := range execution.AllowedActions {
+		if candidate == action {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *TaskExplorerPanel) submitAction(
+	action engine.TaskExplorerAction,
+	payload string,
+) {
+	execution, ok := p.selectedExecution()
+	if !ok || p.action == nil || !p.actionAllowed(action) {
+		p.notice = "Action unavailable for this exact generation"
+		return
+	}
+	displayed := p.selection
+	boardID := p.snapshot.BoardID
+	boardRevision := p.snapshot.Revision.Board
+	requestID := uuid.NewString()
+	result := p.action(engine.TaskExplorerActionRequest{
+		RequestID:       requestID,
+		BoardID:         boardID,
+		BoardRevision:   boardRevision,
+		RuntimeRevision: p.snapshot.Revision.Runtime,
+		AgentID:         execution.Key.AgentID,
+		Generation:      execution.Key.Generation,
+		Action:          action,
+		Payload:         payload,
+	})
+	p.notice = firstNonEmptyTUIText(
+		result.Message,
+		result.Outcome,
+		result.Conflict,
+	)
+	if result.RequestID != requestID ||
+		result.BoardID != boardID ||
+		result.BoardRevision != boardRevision ||
+		result.AgentID != displayed.agentID ||
+		result.Generation != displayed.generation ||
+		result.Action != action ||
+		result.Conflict != "" {
+		return
+	}
+	if action == engine.TaskExplorerActionSwitch &&
+		result.ThreadID != "" {
+		p.switchThread = result.ThreadID
+	}
+	p.Refresh()
+}
+
+func (p *TaskExplorerPanel) takeSwitchThread() string {
+	threadID := p.switchThread
+	p.switchThread = ""
+	return threadID
+}
+
 func (p *TaskExplorerPanel) HandleKey(
 	msg tea.KeyPressMsg,
 	height int,
 ) (dismissed bool) {
+	if p.actionInput != "" {
+		switch msg.String() {
+		case "esc":
+			p.actionInput = ""
+			p.actionText = ""
+		case "enter":
+			action := p.actionInput
+			payload := p.actionText
+			p.actionInput = ""
+			p.actionText = ""
+			p.submitAction(action, payload)
+		case "backspace":
+			runes := []rune(p.actionText)
+			if len(runes) > 0 {
+				p.actionText = string(runes[:len(runes)-1])
+			}
+		case "ctrl+u":
+			p.actionText = ""
+		default:
+			if msg.Text != "" {
+				p.actionText += msg.Text
+			}
+		}
+		return false
+	}
+	if p.confirm != "" {
+		switch msg.String() {
+		case "y", "enter":
+			action := p.confirm
+			p.confirm = ""
+			p.submitAction(action, "")
+		case "n", "esc":
+			p.confirm = ""
+			p.notice = "Action cancelled"
+		}
+		return false
+	}
 	if p.searchFocus {
 		switch msg.String() {
 		case "esc", "enter":
@@ -335,7 +468,33 @@ func (p *TaskExplorerPanel) HandleKey(
 		p.move(len(p.rows), height)
 	case "enter", "tab", "ctrl+o":
 		if p.selection.valid() {
+			if p.actionAllowed(engine.TaskExplorerActionInspect) {
+				p.submitAction(engine.TaskExplorerActionInspect, "")
+			}
 			p.detail = !p.detail
+		}
+	case "x":
+		p.submitAction(engine.TaskExplorerActionSwitch, "")
+	case "s":
+		if p.actionAllowed(engine.TaskExplorerActionSend) {
+			p.actionInput = engine.TaskExplorerActionSend
+			p.actionText = ""
+		}
+	case "p":
+		switch {
+		case p.actionAllowed(engine.TaskExplorerActionPause):
+			p.submitAction(engine.TaskExplorerActionPause, "")
+		case p.actionAllowed(engine.TaskExplorerActionResume):
+			p.submitAction(engine.TaskExplorerActionResume, "")
+		}
+	case "c":
+		if p.actionAllowed(engine.TaskExplorerActionCancel) {
+			p.confirm = engine.TaskExplorerActionCancel
+		}
+	case "n":
+		if p.actionAllowed(engine.TaskExplorerActionContinue) {
+			p.actionInput = engine.TaskExplorerActionContinue
+			p.actionText = ""
 		}
 	case "r":
 		p.Refresh()
@@ -350,6 +509,28 @@ func (p *TaskExplorerPanel) Render(width, height int) string {
 	lines := []string{
 		profile.truncateAt(p.title(), width, 0),
 		profile.truncateAt(p.summaryLine(), width, 0),
+	}
+	switch {
+	case p.actionInput != "":
+		lines = append(
+			lines,
+			profile.truncateAt(
+				fmt.Sprintf("%s> %s", p.actionInput, p.actionText),
+				width,
+				0,
+			),
+		)
+	case p.confirm != "":
+		lines = append(
+			lines,
+			profile.truncateAt(
+				fmt.Sprintf("Confirm %s? y/N", p.confirm),
+				width,
+				0,
+			),
+		)
+	case p.notice != "":
+		lines = append(lines, profile.truncateAt(p.notice, width, 0))
 	}
 	if !p.snapshot.Available {
 		lines = append(lines, profile.truncateAt(
@@ -649,13 +830,19 @@ func (p *TaskExplorerPanel) renderSplit(width, height int) []string {
 }
 
 func (p *TaskExplorerPanel) helpLine() string {
+	if p.actionInput != "" {
+		return "Type payload · Enter submit · Esc cancel · Ctrl+U clear"
+	}
+	if p.confirm != "" {
+		return "y/Enter confirm · n/Esc cancel"
+	}
 	if p.searchFocus {
 		return "Search · Enter apply · Esc leave search · Ctrl+U clear"
 	}
 	if p.detail {
-		return "Up/Down scroll · Tab list · / search · r refresh · Esc back"
+		return "Tab list · x switch · s send · p pause/resume · c cancel · n continue"
 	}
-	return "Up/Down navigate · Enter detail · / search · r refresh · Esc close"
+	return "Enter inspect · x switch · s send · p pause/resume · c cancel · n continue"
 }
 
 func boundedExplorerLines(

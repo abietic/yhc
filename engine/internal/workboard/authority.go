@@ -10,10 +10,14 @@ import (
 )
 
 const (
-	AuthorityRecordVersion = 2
-	AuthorityMarkerVersion = 1
-	LegacyBackupVersion    = 1
-	MinimumReaderV2        = "workboard/v2"
+	AuthorityRecordVersion   = 2
+	AuthorityRecordVersionV3 = 3
+	AuthorityMarkerVersion   = 1
+	AuthorityMarkerVersionV2 = 2
+	LegacyBackupVersion      = 1
+	MinimumReaderV2          = "workboard/v2"
+	MinimumReaderV3          = "workboard/v3"
+	MaxExecutionLinks        = 4_096
 
 	AuthorityRecordSuffix = ".workboard-v2.json"
 	AuthorityMarkerSuffix = ".workboard-authority-v1.json"
@@ -58,12 +62,29 @@ type CompatibilityPayload struct {
 
 // AuthorityRecord is the sole logical-work record after a marker commit.
 type AuthorityRecord struct {
-	Version       int                  `json:"version"`
-	SessionID     string               `json:"session_id"`
-	BoardID       string               `json:"board_id"`
-	Board         Board                `json:"board"`
-	Compatibility CompatibilityPayload `json:"compatibility"`
-	Diagnostics   []Diagnostic         `json:"diagnostics,omitempty"`
+	Version        int                  `json:"version"`
+	SessionID      string               `json:"session_id"`
+	BoardID        string               `json:"board_id"`
+	Board          Board                `json:"board"`
+	Compatibility  CompatibilityPayload `json:"compatibility"`
+	Diagnostics    []Diagnostic         `json:"diagnostics,omitempty"`
+	ExecutionLinks []ExecutionLink      `json:"execution_links,omitempty"`
+}
+
+// ExecutionLink is an immutable admission of one delegated execution attempt.
+// It is intentionally independent of runner state; later engine layers own dispatch.
+type ExecutionLink struct {
+	BoardID          string    `json:"board_id"`
+	WorkItemID       string    `json:"work_item_id"`
+	WorkItemRevision uint64    `json:"work_item_revision"`
+	AgentID          string    `json:"agent_id"`
+	Generation       uint64    `json:"generation"`
+	Actor            string    `json:"actor"`
+	ParentSessionID  string    `json:"parent_session_id"`
+	ParentThreadID   string    `json:"parent_thread_id"`
+	ParentAgentID    string    `json:"parent_agent_id"`
+	ParentToolUseID  string    `json:"parent_tool_use_id"`
+	AdmittedAt       time.Time `json:"admitted_at"`
 }
 
 // AuthorityMarker is the forward-only reader-floor commit point. It
@@ -88,6 +109,7 @@ func cloneAuthorityRecord(record AuthorityRecord) AuthorityRecord {
 	cloned.Board = cloneBoard(record.Board)
 	cloned.Compatibility = cloneCompatibility(record.Compatibility)
 	cloned.Diagnostics = append([]Diagnostic(nil), record.Diagnostics...)
+	cloned.ExecutionLinks = append([]ExecutionLink(nil), record.ExecutionLinks...)
 	return cloned
 }
 
@@ -135,7 +157,7 @@ func validateAuthorityRecord(
 	record AuthorityRecord,
 	expectedSessionID string,
 ) error {
-	if record.Version != AuthorityRecordVersion {
+	if record.Version != AuthorityRecordVersion && record.Version != AuthorityRecordVersionV3 {
 		return fmt.Errorf(
 			"workboard authority: unsupported record version %d",
 			record.Version,
@@ -157,7 +179,10 @@ func validateAuthorityRecord(
 	if err := validateCompatibility(record.Board, record.Compatibility); err != nil {
 		return err
 	}
-	return validateAuthorityDiagnostics(record.Diagnostics)
+	if err := validateAuthorityDiagnostics(record.Diagnostics); err != nil {
+		return err
+	}
+	return validateExecutionLinks(record)
 }
 
 func validateLegacyBackup(
@@ -190,7 +215,7 @@ func validateAuthorityMarker(
 	marker AuthorityMarker,
 	expectedSessionID string,
 ) error {
-	if marker.Version != AuthorityMarkerVersion {
+	if marker.Version != AuthorityMarkerVersion && marker.Version != AuthorityMarkerVersionV2 {
 		return fmt.Errorf(
 			"workboard authority: unsupported marker version %d",
 			marker.Version,
@@ -211,11 +236,67 @@ func validateAuthorityMarker(
 			MaxFieldBytes,
 		)
 	}
-	if marker.MinimumReader != MinimumReaderV2 {
+	if (marker.Version == AuthorityMarkerVersion && marker.MinimumReader != MinimumReaderV2) ||
+		(marker.Version == AuthorityMarkerVersionV2 && marker.MinimumReader != MinimumReaderV3) {
 		return fmt.Errorf(
 			"workboard authority: unsupported minimum reader %q",
 			marker.MinimumReader,
 		)
+	}
+	return nil
+}
+
+func validateExecutionLinks(record AuthorityRecord) error {
+	if record.Version == AuthorityRecordVersion {
+		if len(record.ExecutionLinks) != 0 {
+			return fmt.Errorf("workboard authority: v2 record has execution links")
+		}
+		return nil
+	}
+	if len(record.ExecutionLinks) == 0 {
+		return fmt.Errorf("workboard authority: v3 record has no execution links")
+	}
+	if len(record.ExecutionLinks) > MaxExecutionLinks {
+		return fmt.Errorf("workboard authority: execution links exceed limit %d", MaxExecutionLinks)
+	}
+	items := make(map[string]WorkItem, len(record.Board.Items))
+	for _, item := range record.Board.Items {
+		items[item.ID] = item
+	}
+	keys := make(map[string]ExecutionLink, len(record.ExecutionLinks))
+	for _, link := range record.ExecutionLinks {
+		if link.BoardID != record.BoardID || link.Actor != "agent_launch_admission" || link.Generation == 0 || link.AdmittedAt.IsZero() || link.AdmittedAt.Location() != time.UTC || strings.TrimSpace(link.WorkItemID) == "" || strings.TrimSpace(link.AgentID) == "" || strings.TrimSpace(link.ParentSessionID) == "" || strings.TrimSpace(link.ParentThreadID) == "" || strings.TrimSpace(link.ParentToolUseID) == "" {
+			return fmt.Errorf("workboard authority: invalid execution link")
+		}
+		for field, value := range map[string]string{
+			"board ID":           link.BoardID,
+			"WorkItem ID":        link.WorkItemID,
+			"Agent ID":           link.AgentID,
+			"actor":              link.Actor,
+			"parent Session ID":  link.ParentSessionID,
+			"parent thread ID":   link.ParentThreadID,
+			"parent Agent ID":    link.ParentAgentID,
+			"parent tool-use ID": link.ParentToolUseID,
+		} {
+			if len(value) > MaxFieldBytes {
+				return fmt.Errorf(
+					"workboard authority: execution link %s exceeds %d bytes",
+					field,
+					MaxFieldBytes,
+				)
+			}
+		}
+		if _, ok := items[link.WorkItemID]; !ok || link.WorkItemRevision == 0 {
+			return fmt.Errorf("workboard authority: execution link WorkItem revision mismatch")
+		}
+		key := link.AgentID + "\x00" + strconv.FormatUint(link.Generation, 10)
+		if prior, ok := keys[key]; ok {
+			if prior != link {
+				return fmt.Errorf("workboard authority: conflicting execution link key")
+			}
+			return fmt.Errorf("workboard authority: duplicate execution link key")
+		}
+		keys[key] = link
 	}
 	return nil
 }

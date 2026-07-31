@@ -233,6 +233,9 @@ func (s *Store) Commit(
 			"workboard authority: board changed before mutation",
 		)
 	}
+	if current.Record.Version != next.Version {
+		return AuthorityRecord{}, fmt.Errorf("workboard authority: record version transition requires upgrade")
+	}
 	if next.SessionID != s.config.SessionID ||
 		next.BoardID != expectedBoardID ||
 		next.Board.Revision != expectedRevision+1 {
@@ -257,6 +260,50 @@ func (s *Store) Commit(
 	return cloneAuthorityRecord(next), nil
 }
 
+// UpgradeExecutionLinks is the one-way v2-to-v3 marker-last transition.
+func (s *Store) UpgradeExecutionLinks(expectedBoardID string, expectedRevision uint64, next AuthorityRecord) (AuthorityRecord, error) {
+	artifacts, err := s.artifacts(false)
+	if err != nil {
+		return AuthorityRecord{}, err
+	}
+	current, err := s.loadCommitted(artifacts)
+	if err != nil {
+		return AuthorityRecord{}, err
+	}
+	if current.Record.Version != AuthorityRecordVersion || current.Record.BoardID != expectedBoardID || current.Record.Board.Revision != expectedRevision || next.Version != AuthorityRecordVersionV3 || next.Board.Revision != expectedRevision+1 {
+		return AuthorityRecord{}, fmt.Errorf("workboard authority: invalid execution-link upgrade")
+	}
+	if err := s.fail(StoreStageAuthorityEncode); err != nil {
+		return AuthorityRecord{}, err
+	}
+	data, err := EncodeAuthorityRecord(next)
+	if err != nil {
+		return AuthorityRecord{}, err
+	}
+	if err := artifacts.Write(ArtifactAuthority, data); err != nil {
+		return AuthorityRecord{}, err
+	}
+	marker := AuthorityMarker{Version: AuthorityMarkerVersionV2, SessionID: s.config.SessionID, MinimumReader: MinimumReaderV3}
+	if err := s.fail(StoreStageMarkerEncode); err != nil {
+		return cloneAuthorityRecord(next), err
+	}
+	data, err = EncodeAuthorityMarker(marker)
+	if err != nil {
+		return cloneAuthorityRecord(next), err
+	}
+	if err := artifacts.Write(ArtifactMarker, data); err != nil {
+		return cloneAuthorityRecord(next), err
+	}
+	if err := s.fail(StoreStageMarkerReread); err != nil {
+		return cloneAuthorityRecord(next), err
+	}
+	state, err := s.loadCommitted(artifacts)
+	if err != nil {
+		return cloneAuthorityRecord(next), err
+	}
+	return state.Record, nil
+}
+
 func (s *Store) Recover(
 	expectedBoardID string,
 	expectedRevision uint64,
@@ -275,6 +322,9 @@ func (s *Store) Recover(
 		return AuthorityRecord{}, fmt.Errorf(
 			"workboard authority: recovery identity or revision mismatch",
 		)
+	}
+	if current.Record.Version == AuthorityRecordVersionV3 {
+		return AuthorityRecord{}, fmt.Errorf("workboard authority: recovery rejects linked record")
 	}
 	if newBoardID == "" || newBoardID == current.Record.BoardID {
 		return AuthorityRecord{}, fmt.Errorf(
@@ -342,10 +392,11 @@ func (s *Store) loadCommitted(
 			err,
 		)
 	}
-	if _, err := DecodeAuthorityMarker(
+	marker, err := DecodeAuthorityMarker(
 		markerData,
 		s.config.SessionID,
-	); err != nil {
+	)
+	if err != nil {
 		return AuthorityState{}, err
 	}
 	recordData, err := artifacts.Read(ArtifactAuthority)
@@ -369,6 +420,24 @@ func (s *Store) loadCommitted(
 	backup, err := DecodeLegacyBackup(backupData, s.config.SessionID)
 	if err != nil {
 		return AuthorityState{}, err
+	}
+	if backup.BoardID != record.BoardID || backup.SessionID != record.SessionID || backup.Board.Revision > record.Board.Revision {
+		return AuthorityState{}, fmt.Errorf("workboard authority: backup lineage mismatch")
+	}
+	if marker.Version == AuthorityMarkerVersion && record.Version == AuthorityRecordVersionV3 {
+		// A prior marker-last upgrade wrote v3 successfully but did not publish m2.
+		upgrade := AuthorityMarker{Version: AuthorityMarkerVersionV2, SessionID: s.config.SessionID, MinimumReader: MinimumReaderV3}
+		data, encodeErr := EncodeAuthorityMarker(upgrade)
+		if encodeErr != nil {
+			return AuthorityState{}, encodeErr
+		}
+		if writeErr := artifacts.Write(ArtifactMarker, data); writeErr != nil {
+			return AuthorityState{}, writeErr
+		}
+		return s.loadCommitted(artifacts)
+	}
+	if (marker.Version == AuthorityMarkerVersion && record.Version != AuthorityRecordVersion) || (marker.Version == AuthorityMarkerVersionV2 && record.Version != AuthorityRecordVersionV3) {
+		return AuthorityState{}, fmt.Errorf("workboard authority: marker and record version mismatch")
 	}
 	return AuthorityState{
 		Mode:   AuthorityModeWorkBoard,

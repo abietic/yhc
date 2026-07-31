@@ -83,7 +83,7 @@ func TestAuthorityCodecRejectsStrictReaderViolations(t *testing.T) {
 		})
 	}
 
-	record.Version++
+	record.Version = 99
 	data, err = json.Marshal(record)
 	if err != nil {
 		t.Fatalf("marshal version fixture: %v", err)

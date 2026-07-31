@@ -112,8 +112,8 @@ func (p *BackgroundTasksPanel) SetExplorerSnapshotProvider(
 	p.explorerProvider = provider
 }
 
-// SetTaskManager installs the root QueryEngine task store used for local task
-// output and stop actions.
+// SetTaskManager installs the root QueryEngine task store for compatibility
+// output reads. Local Task mutation is intentionally unavailable from the TUI.
 func (p *BackgroundTasksPanel) SetTaskManager(manager *tools.TaskManager) {
 	p.taskManager = manager
 }
@@ -694,14 +694,7 @@ func (p *BackgroundTasksPanel) stopSelectedTask() {
 			_ = p.control.abort(item.id)
 		}
 	} else {
-		// Local task — use Stop on the TaskManager
-		mgr := p.taskManager
-		if mgr == nil {
-			mgr = tools.DefaultTaskManager()
-		}
-		if mgr != nil {
-			_, _ = mgr.Stop(item.id)
-		}
+		return
 	}
 
 	// Refresh to show updated state
@@ -790,7 +783,7 @@ func (p *BackgroundTasksPanel) renderListView(dialogWidth, height int) string {
 	parts = append(parts, "")
 	parts = append(parts, strings.Repeat("\u2500", dialogWidth-4))
 	helpText := p.styles.DialogHelp.Render(
-		"  \u2191\u2193 navigate \u00b7 Enter view \u00b7 s stop \u00b7 r refresh \u00b7 Esc close",
+		"  \u2191\u2193 navigate \u00b7 Enter view \u00b7 s cancel Agent \u00b7 r refresh \u00b7 Esc close",
 	)
 	parts = append(parts, helpText)
 

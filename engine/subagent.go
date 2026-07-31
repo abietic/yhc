@@ -84,6 +84,7 @@ type SubAgentExecutor struct {
 	agentDefinitionsMu       sync.RWMutex
 	workBoardShadow          *workboard.Shadow
 	logicalWorkAdapter       *workboard.LogicalWorkAdapter
+	sessionDeletionGate      *sessionDeletionGate
 	worktreeBindingMu        sync.RWMutex
 	worktreeGeneration       uint64
 	goalBindingMu            sync.Mutex
@@ -162,6 +163,53 @@ func (e *SubAgentExecutor) bindAgentWorktreeRuntime(
 // first child model response.
 func (e *SubAgentExecutor) RecordAgentLaunch(_ context.Context, launch tools.AgentLaunchSnapshot) error {
 	return e.recordAgentLifecycle(launch)
+}
+
+// RecordAgentExecutionLinkAdmission commits one immutable WorkBoard relation
+// before runtime launch publication. The adapter owns validation, upgrade, and
+// marker-last durability; this method never holds an AgentRunner mutex.
+func (e *SubAgentExecutor) RecordAgentExecutionLinkAdmission(
+	ctx context.Context,
+	opts tools.AgentExecOptions,
+) error {
+	if opts.WorkItem == nil {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if e == nil || e.logicalWorkAdapter == nil {
+		return fmt.Errorf(
+			"subagent: linked execution requires WorkBoard authority",
+		)
+	}
+	if opts.Generation <= 0 {
+		return fmt.Errorf(
+			"subagent: linked execution requires positive generation",
+		)
+	}
+	snapshot := e.logicalWorkAdapter.Snapshot()
+	if snapshot.Mode != workboard.AuthorityModeWorkBoard ||
+		snapshot.BoardID != opts.WorkItem.BoardID {
+		return fmt.Errorf(
+			"subagent: linked execution Board identity is not owned by this QueryEngine",
+		)
+	}
+	return e.logicalWorkAdapter.AdmitExecutionLink(
+		workboard.AdmitExecutionLinkRequest{
+			BoardID:          opts.WorkItem.BoardID,
+			BoardRevision:    snapshot.Revision,
+			WorkItemID:       opts.WorkItem.WorkItemID,
+			WorkItemRevision: opts.WorkItem.ExpectedItemRevision,
+			AgentID:          opts.AgentID,
+			Generation:       uint64(opts.Generation),
+			ParentSessionID:  opts.ParentSessionID,
+			ParentThreadID:   opts.ParentThreadID,
+			ParentAgentID:    opts.ParentAgentID,
+			ParentToolUseID:  opts.ToolUseID,
+			AdmittedAt:       opts.WorkItem.AdmittedAt.UTC(),
+		},
+	)
 }
 
 // RecordAgentLifecycle implements tools.AgentLifecycleRecorder for additive
@@ -1018,6 +1066,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		TaskManager:                 taskManager,
 		workBoardShadow:             e.workBoardShadow,
 		logicalWorkAdapter:          e.logicalWorkAdapter,
+		sessionDeletionGate:         e.sessionDeletionGate,
 		MCPManager:                  mcpManager,
 		SkillRegistry:               skillRegistry,
 		WebFetchModel:               e.WebFetchModel,

@@ -576,6 +576,96 @@ func TestP313ExplorerNoColorReducedMotionKeepsFactsAndRefresh(t *testing.T) {
 	}
 }
 
+func TestP314ExplorerActionsConfirmPayloadAndResultIdentity(t *testing.T) {
+	snapshot := p313ExplorerSnapshot()
+	snapshot.Revision = engine.TaskExplorerRevision{Board: 7, Runtime: 11}
+	snapshot.Executions = []engine.TaskExplorerExecution{{
+		Key:      engine.RuntimeExecutionKey{AgentID: "child", Generation: 3},
+		ThreadID: "child-thread",
+		Phase:    engine.TaskExplorerExecutionRunning,
+		AllowedActions: []engine.TaskExplorerAction{
+			engine.TaskExplorerActionInspect,
+			engine.TaskExplorerActionSwitch,
+			engine.TaskExplorerActionSend,
+			engine.TaskExplorerActionPause,
+			engine.TaskExplorerActionCancel,
+		},
+	}}
+	panel := NewTaskExplorerPanel(defaultStyles())
+	panel.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		return snapshot
+	})
+	var requests []engine.TaskExplorerActionRequest
+	panel.SetActionProvider(func(
+		request engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult {
+		requests = append(requests, request)
+		return engine.TaskExplorerActionResult{
+			RequestID:       request.RequestID,
+			BoardID:         request.BoardID,
+			BoardRevision:   request.BoardRevision,
+			RuntimeRevision: request.RuntimeRevision + 1,
+			AgentID:         request.AgentID,
+			Generation:      request.Generation,
+			Action:          request.Action,
+			Outcome:         string(request.Action) + "_accepted",
+			ThreadID:        "child-thread",
+		}
+	})
+	panel.Show(taskExplorerExecutions, false)
+
+	panel.HandleKey(tea.KeyPressMsg{Code: 'c', Text: "c"}, 24)
+	if panel.confirm != engine.TaskExplorerActionCancel ||
+		len(requests) != 0 {
+		t.Fatalf("cancel was not held for confirmation: %q %+v", panel.confirm, requests)
+	}
+	panel.HandleKey(tea.KeyPressMsg{Code: 'y', Text: "y"}, 24)
+	if len(requests) != 1 ||
+		requests[0].BoardID != "board" ||
+		requests[0].BoardRevision != 7 ||
+		requests[0].RuntimeRevision != 11 ||
+		requests[0].AgentID != "child" ||
+		requests[0].Generation != 3 ||
+		requests[0].Action != engine.TaskExplorerActionCancel {
+		t.Fatalf("cancel request = %+v", requests)
+	}
+
+	panel.HandleKey(tea.KeyPressMsg{Code: 's', Text: "s"}, 24)
+	panel.HandleKey(
+		tea.KeyPressMsg{Code: tea.KeyExtended, Text: "payload"},
+		24,
+	)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 24)
+	if len(requests) != 2 ||
+		requests[1].Action != engine.TaskExplorerActionSend ||
+		requests[1].Payload != "payload" {
+		t.Fatalf("send request = %+v", requests)
+	}
+
+	panel.HandleKey(tea.KeyPressMsg{Code: 'x', Text: "x"}, 24)
+	if got := panel.takeSwitchThread(); got != "child-thread" {
+		t.Fatalf("switch thread = %q", got)
+	}
+	panel.SetActionProvider(func(
+		request engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult {
+		return engine.TaskExplorerActionResult{
+			RequestID:     "late-other-request",
+			BoardID:       request.BoardID,
+			BoardRevision: request.BoardRevision,
+			AgentID:       request.AgentID,
+			Generation:    request.Generation,
+			Action:        request.Action,
+			Outcome:       "switched",
+			ThreadID:      "wrong-thread",
+		}
+	})
+	panel.HandleKey(tea.KeyPressMsg{Code: 'x', Text: "x"}, 24)
+	if got := panel.takeSwitchThread(); got != "" {
+		t.Fatalf("late mismatched result switched to %q", got)
+	}
+}
+
 func p313ExplorerSnapshot(
 	workItems ...engine.TaskExplorerWorkItem,
 ) engine.TaskExplorerSnapshot {

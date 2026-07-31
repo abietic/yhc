@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cloudwego/eino/components/model"
@@ -142,6 +144,15 @@ type QueryEngine struct {
 	promptRouteGeneration        uint64
 	promptRouteClosed            bool
 	activePromptMedia            map[*turnMediaStore]struct{}
+	sessionDeletionGate          *sessionDeletionGate
+}
+
+type sessionDeletionGate struct {
+	deleting atomic.Bool
+}
+
+func (g *sessionDeletionGate) open() bool {
+	return g == nil || !g.deleting.Load()
 }
 
 // QueryEngineConfig holds configuration for the QueryEngine.
@@ -201,6 +212,7 @@ type QueryEngineConfig struct {
 	TaskManager               *tools.TaskManager
 	WorkBoardShadow           bool // trusted, off-by-default P31.1a rollout switch
 	logicalWorkAdapter        *workboard.LogicalWorkAdapter
+	sessionDeletionGate       *sessionDeletionGate
 	ShellManager              *tools.ShellManager
 	MCPManager                *tools.MCPToolManager
 	OwnsMCPManager            bool
@@ -355,6 +367,12 @@ func newQueryEngineWithOptions(
 	if agentRunner == nil {
 		agentRunner = tools.NewAgentRunner(4)
 	}
+	deletionGate := config.sessionDeletionGate
+	if deletionGate == nil {
+		deletionGate = &sessionDeletionGate{}
+		config.sessionDeletionGate = deletionGate
+	}
+	agentRunner.SetLifecycleAdmission(deletionGate.open)
 	taskManager := config.TaskManager
 	if taskManager == nil {
 		taskManager = tools.NewTaskManager()
@@ -422,14 +440,22 @@ func newQueryEngineWithOptions(
 		)
 		logicalWorkAdapter, logicalWorkErr = workboard.BindLogicalWorkAdapter(
 			workboard.AdapterConfig{
-				SessionID:   config.SessionID,
-				Dir:         config.TranscriptDir,
-				LeaderScope: logicalWorkScope,
-				LeaderTodos: logicalWorkTodos,
-				Clock:       config.Clock,
+				SessionID:          config.SessionID,
+				Dir:                config.TranscriptDir,
+				LeaderScope:        logicalWorkScope,
+				LeaderTodos:        logicalWorkTodos,
+				Clock:              config.Clock,
+				SettlementSnapshot: workboardSettlementSnapshot(agentRunner),
+				MutationAdmission:  deletionGate.open,
 			},
 			taskManager,
 		)
+	}
+	if logicalWorkAdapter != nil {
+		logicalWorkAdapter.BindSettlementSnapshot(
+			workboardSettlementSnapshot(agentRunner),
+		)
+		logicalWorkAdapter.BindMutationAdmission(deletionGate.open)
 	}
 	workBoardShadow := config.workBoardShadow
 	if workBoardShadow == nil &&
@@ -510,6 +536,7 @@ func newQueryEngineWithOptions(
 		permissionReviewSeen:      make(map[string]struct{}),
 		promptRouteGeneration:     1,
 		activePromptMedia:         make(map[*turnMediaStore]struct{}),
+		sessionDeletionGate:       deletionGate,
 		administrationOnly:        construction.administration,
 		restoreStaging:            newRestoreStagingLifecycle(construction.restoreStaging),
 		supportedInvocationPolicy: supportedInvocationPolicy,
@@ -676,6 +703,7 @@ func newQueryEngineWithOptions(
 		subExec.TaskManager = eng.taskManager
 		subExec.workBoardShadow = eng.workBoardShadow
 		subExec.logicalWorkAdapter = eng.logicalWorkAdapter
+		subExec.sessionDeletionGate = deletionGate
 		subExec.MCPManager = eng.mcpManager
 		subExec.SkillRegistry = eng.skillRegistry
 		subExec.WebFetchModel = eng.webFetchModel
@@ -752,6 +780,55 @@ func newQueryEngineWithOptions(
 		eng.queryKernelSelection,
 	)
 	return eng
+}
+
+func workboardSettlementSnapshot(
+	runner *tools.AgentRunner,
+) func(
+	[]workboard.ExecutionSettlementKey,
+) ([]workboard.ExecutionSettlement, error) {
+	return func(
+		keys []workboard.ExecutionSettlementKey,
+	) ([]workboard.ExecutionSettlement, error) {
+		runnerKeys := make([]tools.AgentExecutionKey, len(keys))
+		for i, key := range keys {
+			if key.Generation > math.MaxInt64 {
+				return nil, fmt.Errorf(
+					"workboard authority: execution generation exceeds runner range",
+				)
+			}
+			runnerKeys[i] = tools.AgentExecutionKey{
+				AgentID:    key.AgentID,
+				Generation: int64(key.Generation),
+			}
+		}
+		runnerSettlements := runner.AgentExecutionSettlements(runnerKeys)
+		settlements := make(
+			[]workboard.ExecutionSettlement,
+			len(runnerSettlements),
+		)
+		for i, settlement := range runnerSettlements {
+			state := settlement.State
+			settlements[i] = workboard.ExecutionSettlement{
+				Key: workboard.ExecutionSettlementKey{
+					AgentID: settlement.Key.AgentID,
+					Generation: uint64(
+						settlement.Key.Generation,
+					),
+				},
+				Settled:       settlement.Settled,
+				Reserved:      state == "reserved",
+				Live:          state == "live",
+				CancelPending: state == "cancel_pending",
+				Unresolved: state == "invalid" ||
+					state == "runner_unavailable" ||
+					state == "durable_state_unavailable" ||
+					state == "future" ||
+					state == "not_terminal",
+			}
+		}
+		return settlements, nil
+	}
 }
 
 // SubmitMessage sends a user prompt and returns an event channel.
@@ -4325,6 +4402,10 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 			err,
 		)
 	}
+	preparedLogicalWork.BindSettlementSnapshot(
+		workboardSettlementSnapshot(e.agentRunner),
+	)
+	preparedLogicalWork.BindMutationAdmission(e.sessionDeletionGate.open)
 	recorder := transcript.NewRecorder(resumed.SessionID, sourceDir)
 	loaded, loadErr := recorder.LoadFullContext(ctx)
 	if loadErr != nil {

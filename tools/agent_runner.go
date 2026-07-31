@@ -98,6 +98,16 @@ type AgentExecutionAdmissionRecorder interface {
 	) error
 }
 
+// AgentExecutionLinkAdmissionRecorder owns the WorkBoard relation commit. It
+// is deliberately separate from child Session admission so AgentRunner can
+// preserve link -> runtime publication -> child admission ordering.
+type AgentExecutionLinkAdmissionRecorder interface {
+	RecordAgentExecutionLinkAdmission(
+		context.Context,
+		AgentExecOptions,
+	) error
+}
+
 // AgentLaunchSnapshot is the immutable launch boundary shared with runtime
 // reducers. It contains references and metadata, never transcript/tool output.
 type AgentLaunchSnapshot struct {
@@ -128,6 +138,16 @@ type AgentLaunchSnapshot struct {
 	StartedAt       time.Time
 }
 
+// AgentWorkItemReference is an opaque, revision-bound logical-work admission
+// request. AgentRunner assigns the execution identity; the engine-owned
+// admission recorder validates this reference against its own WorkBoard.
+type AgentWorkItemReference struct {
+	BoardID              string    `json:"board_id"`
+	WorkItemID           string    `json:"work_item_id"`
+	ExpectedItemRevision uint64    `json:"expected_item_revision"`
+	AdmittedAt           time.Time `json:"admitted_at,omitempty"`
+}
+
 // AgentExecOptions holds the parameters for spawning a sub-agent execution.
 type AgentExecOptions struct {
 	Task                    string   // The prompt/task description for the sub-agent
@@ -154,6 +174,7 @@ type AgentExecOptions struct {
 	WorktreeSourceMode      worktree.SourceMode
 	TranscriptDir           string // Engine-owned child transcript directory
 	MessageID               string // Stable command UUID for optimistic/replay message dedupe
+	WorkItem                *AgentWorkItemReference
 	ResumeMessages          []*schema.Message
 	executionMode           agentExecutionMode
 }
@@ -440,6 +461,7 @@ type RunningAgent struct {
 	worktreeLifecycle   AgentWorktreeLifecycle
 	worktreeOwner       worktree.Owner
 	terminalDurable     bool
+	predispatch         bool
 	completionLegacy    bool
 	mu                  *sync.Mutex
 }
@@ -455,6 +477,7 @@ type persistedAgentMetadata struct {
 	Task             string                 `json:"task,omitempty"`
 	ToolUseID        string                 `json:"tool_use_id,omitempty"`
 	Status           string                 `json:"status,omitempty"`
+	Predispatch      bool                   `json:"predispatch,omitempty"`
 	Error            string                 `json:"error,omitempty"`
 	Generation       int64                  `json:"generation,omitempty"`
 	TerminalSequence uint64                 `json:"terminal_sequence,omitempty"`
@@ -476,6 +499,26 @@ type persistedAgentMetadata struct {
 	Options          AgentExecOptions       `json:"options"`
 }
 
+// AgentExecutionKey identifies one immutable Agent execution generation.
+type AgentExecutionKey struct {
+	AgentID    string `json:"agent_id"`
+	Generation int64  `json:"generation"`
+}
+
+// AgentExecutionSettlement is the runner-owned durable settlement projection
+// used by WorkBoard terminal mutation and Session deletion admission.
+type AgentExecutionSettlement struct {
+	Key     AgentExecutionKey `json:"key"`
+	State   string            `json:"state"`
+	Settled bool              `json:"settled"`
+}
+
+type agentLaunchReservation struct {
+	Generation      int64
+	ParentSessionID string
+	PendingMessages []MessagePayload
+}
+
 // AgentRunner manages the lifecycle of sub-agent executions.
 // It acts as a singleton within the tools package, gating execution
 // through a registered AgentExecutor.
@@ -492,7 +535,8 @@ type AgentRunner struct {
 	maxAgents                int
 	outputDir                string
 	afterResumeLookupForTest func()
-	launchingAgents          map[string]struct{}
+	launchingAgents          map[string]*agentLaunchReservation
+	lifecycleAdmission       func() bool
 }
 
 // NewAgentRunner creates an AgentRunner with the specified concurrency limit.
@@ -507,7 +551,7 @@ func NewAgentRunner(maxAgents int) *AgentRunner {
 		steering:        NewAgentSteering(),
 		maxAgents:       maxAgents,
 		outputDir:       defaultAgentOutputDir(),
-		launchingAgents: make(map[string]struct{}),
+		launchingAgents: make(map[string]*agentLaunchReservation),
 	}
 }
 
@@ -554,6 +598,30 @@ func (r *AgentRunner) SetExecutor(executor AgentExecutor) {
 	defer r.mu.Unlock()
 	r.executor = executor
 	r.executorGeneration++
+}
+
+// SetLifecycleAdmission installs the root Session deletion gate. The callback
+// must not call WorkBoard or AgentRunner.
+func (r *AgentRunner) SetLifecycleAdmission(admitted func() bool) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.lifecycleAdmission = admitted
+	r.mu.Unlock()
+}
+
+func (r *AgentRunner) lifecycleAdmittedLocked() bool {
+	return r.lifecycleAdmission == nil || r.lifecycleAdmission()
+}
+
+func (r *AgentRunner) lifecycleAdmitted() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.lifecycleAdmittedLocked()
 }
 
 func validateAgentWorktreeOptions(opts AgentExecOptions) error {
@@ -861,6 +929,13 @@ func (a RunningAgent) ExecutionGeneration() int64 {
 	return a.runGeneration
 }
 
+// PredispatchFailure reports whether the durable terminal snapshot failed
+// before executor installation. Such rows remain inspectable but must not gain
+// runtime mutation actions.
+func (a RunningAgent) PredispatchFailure() bool {
+	return a.predispatch
+}
+
 // ActiveCount returns the number of currently running agents.
 func (r *AgentRunner) ActiveCount() int {
 	r.mu.RLock()
@@ -1066,6 +1141,13 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		cancel()
 		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf("agent_runner: runner is closed")
 	}
+	if !r.lifecycleAdmittedLocked() {
+		r.mu.Unlock()
+		cancel()
+		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf(
+			"agent_runner: active Session deletion blocks launch",
+		)
+	}
 	if executor == nil {
 		r.mu.Unlock()
 		cancel()
@@ -1098,7 +1180,10 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf("agent_runner: prepare output dir: %w", err)
 	}
 	outputDir := r.outputDir
-	r.launchingAgents[agentID] = struct{}{}
+	r.launchingAgents[agentID] = &agentLaunchReservation{
+		Generation:      1,
+		ParentSessionID: opts.ParentSessionID,
+	}
 	r.executionWG.Add(1)
 	r.mu.Unlock()
 
@@ -1134,6 +1219,9 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		Role:    schema.User,
 		Content: opts.Task,
 	})
+	if opts.WorkItem != nil {
+		opts.WorkItem.AdmittedAt = time.Now().UTC()
+	}
 	storedOpts := cloneAgentExecOptions(opts)
 	storedOpts.AgentID = agentID
 	storedOpts.Generation = 1
@@ -1182,37 +1270,40 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		running.WorktreeBranch = worktreeResult.Branch
 	}
 
-	r.mu.Lock()
-	delete(r.launchingAgents, agentID)
-	if r.closed {
-		r.mu.Unlock()
+	if err := r.prepareAgentLaunch(launchCtx, executor, running); err != nil {
 		cleanupErr := cleanupPreparedAgentWorktree(
 			lifecycle,
 			worktreeRecord,
 			owner,
 		)
+		err = errors.Join(err, cleanupErr)
+		persistErr := persistLinkedPredispatchAgentFailure(running, err)
 		cancel()
-		r.executionWG.Done()
-		return nil, nil, nil, nil, AgentExecOptions{}, errors.Join(
-			errors.New("agent_runner: runner closed during launch"),
-			cleanupErr,
-		)
-	}
-	if err := r.prepareAgentLaunchLocked(launchCtx, executor, running); err != nil {
-		r.mu.Unlock()
-		cleanupErr := cleanupPreparedAgentWorktree(
-			lifecycle,
-			worktreeRecord,
-			owner,
-		)
-		cancel()
+		r.finishAgentLaunchReservation(agentID)
 		r.executionWG.Done()
 		return nil, nil, nil, nil, AgentExecOptions{}, errors.Join(
 			err,
-			cleanupErr,
+			persistErr,
 		)
 	}
 
+	r.mu.Lock()
+	if r.closed || !r.lifecycleAdmittedLocked() {
+		delete(r.launchingAgents, agentID)
+		r.mu.Unlock()
+		cleanupErr := cleanupPreparedAgentWorktree(
+			lifecycle,
+			worktreeRecord,
+			owner,
+		)
+		cancel()
+		r.executionWG.Done()
+		return nil, nil, nil, nil, AgentExecOptions{}, errors.Join(
+			errors.New("agent_runner: runner lifecycle changed during launch"),
+			cleanupErr,
+		)
+	}
+	delete(r.launchingAgents, agentID)
 	r.activeAgents[agentID] = running
 	delete(r.evictedAgents, agentID)
 	if running.Name != "" {
@@ -1233,6 +1324,11 @@ func (r *AgentRunner) DetachAgent(
 ) (AgentDetachResult, error) {
 	if r == nil {
 		return AgentDetachResult{}, fmt.Errorf("agent_runner: runner is nil")
+	}
+	if !r.lifecycleAdmitted() {
+		return AgentDetachResult{}, fmt.Errorf(
+			"agent_runner: active Session deletion blocks detach",
+		)
 	}
 	request.AgentID = strings.TrimSpace(request.AgentID)
 	request.ParentSessionID = strings.TrimSpace(request.ParentSessionID)
@@ -1516,7 +1612,42 @@ func cleanupPreparedAgentWorktree(
 	return fmt.Errorf("agent_runner: cleanup unlaunched worktree: %w", err)
 }
 
-func (r *AgentRunner) prepareAgentLaunchLocked(ctx context.Context, executor AgentExecutor, running *RunningAgent) error {
+func persistPredispatchAgentFailure(
+	running *RunningAgent,
+	launchErr error,
+) error {
+	if running == nil {
+		return nil
+	}
+	running.Status = "failed"
+	running.predispatch = true
+	running.Error = launchErr
+	running.CompletedAt = time.Now()
+	running.TerminalSequence++
+	running.Completion = buildAgentCompletionRecordLocked(running)
+	running.terminalDurable = false
+	if err := running.persistDurableState(); err != nil {
+		running.Completion = nil
+		return fmt.Errorf(
+			"agent_runner: persist pre-dispatch terminal metadata: %w",
+			err,
+		)
+	}
+	running.terminalDurable = true
+	return nil
+}
+
+func persistLinkedPredispatchAgentFailure(
+	running *RunningAgent,
+	launchErr error,
+) error {
+	if running == nil || running.Options.WorkItem == nil {
+		return nil
+	}
+	return persistPredispatchAgentFailure(running, launchErr)
+}
+
+func (r *AgentRunner) prepareAgentLaunch(ctx context.Context, executor AgentExecutor, running *RunningAgent) error {
 	if running == nil {
 		return fmt.Errorf("agent_runner: cannot prepare nil agent launch")
 	}
@@ -1526,6 +1657,18 @@ func (r *AgentRunner) prepareAgentLaunchLocked(ctx context.Context, executor Age
 	}
 	launch := r.agentLaunchSnapshotLocked(running, phase, "")
 	recorder, recordsLaunch := executor.(AgentLaunchRecorder)
+	if linkAdmission, ok := executor.(AgentExecutionLinkAdmissionRecorder); ok &&
+		running.Options.WorkItem != nil {
+		if err := linkAdmission.RecordAgentExecutionLinkAdmission(
+			ctx,
+			cloneAgentExecOptions(running.Options),
+		); err != nil {
+			return fmt.Errorf(
+				"agent_runner: record execution link admission: %w",
+				err,
+			)
+		}
+	}
 	if recordsLaunch {
 		if err := recorder.RecordAgentLaunch(ctx, launch); err != nil {
 			return fmt.Errorf("agent_runner: record launch metadata: %w", err)
@@ -1809,6 +1952,152 @@ func (r *AgentRunner) PendingAgentNotifications() []AgentNotification {
 	return notifications
 }
 
+// AgentExecutionSettlements resolves exact generations conservatively. Missing
+// or corrupt durable state is unresolved; a later durable generation proves
+// every earlier generation settled because continuation is admitted only from
+// a durably terminal predecessor.
+func (r *AgentRunner) AgentExecutionSettlements(
+	keys []AgentExecutionKey,
+) []AgentExecutionSettlement {
+	results := make([]AgentExecutionSettlement, len(keys))
+	if r == nil {
+		for i, key := range keys {
+			results[i] = AgentExecutionSettlement{
+				Key:   key,
+				State: "runner_unavailable",
+			}
+		}
+		return results
+	}
+
+	r.mu.RLock()
+	reservations := make(map[string]int64, len(r.launchingAgents))
+	for agentID, reservation := range r.launchingAgents {
+		reservations[agentID] = reservation.Generation
+	}
+	active := make(map[string]*RunningAgent, len(r.activeAgents))
+	for agentID, agent := range r.activeAgents {
+		active[agentID] = agent
+	}
+	r.mu.RUnlock()
+
+	for i, key := range keys {
+		result := AgentExecutionSettlement{Key: key}
+		if strings.TrimSpace(key.AgentID) == "" || key.Generation <= 0 {
+			result.State = "invalid"
+			results[i] = result
+			continue
+		}
+		if reservations[key.AgentID] == key.Generation {
+			result.State = "reserved"
+			results[i] = result
+			continue
+		}
+		if agent := active[key.AgentID]; agent != nil {
+			agent.mu.Lock()
+			generation := agent.runGeneration
+			status := agent.Status
+			terminalDurable := agent.terminalDurable
+			agent.mu.Unlock()
+			switch {
+			case generation > key.Generation:
+				result.State = "superseded"
+				result.Settled = true
+			case generation == key.Generation &&
+				isTerminalAgentStatus(status) &&
+				terminalDurable:
+				result.State = "terminal_durable"
+				result.Settled = true
+			case generation == key.Generation &&
+				status == "aborted":
+				result.State = "cancel_pending"
+			case generation == key.Generation:
+				result.State = "live"
+			default:
+				result.State = "future"
+			}
+			results[i] = result
+			continue
+		}
+
+		snapshot, err := r.LoadPersistedAgentSnapshot(key.AgentID)
+		if err != nil {
+			result.State = "durable_state_unavailable"
+			results[i] = result
+			continue
+		}
+		switch {
+		case snapshot.runGeneration > key.Generation:
+			result.State = "superseded"
+			result.Settled = true
+		case snapshot.runGeneration == key.Generation &&
+			isTerminalAgentStatus(snapshot.Status) &&
+			snapshot.terminalDurable:
+			result.State = "terminal_durable"
+			result.Settled = true
+		case snapshot.runGeneration == key.Generation &&
+			snapshot.Status == "aborted":
+			result.State = "cancel_pending"
+		case snapshot.runGeneration == key.Generation:
+			result.State = "not_terminal"
+		default:
+			result.State = "future"
+		}
+		results[i] = result
+	}
+	return results
+}
+
+// SessionExecutionsSettled proves that one parent Session has no reservation
+// or non-durable child generation that can write after deletion admission.
+func (r *AgentRunner) SessionExecutionsSettled(
+	parentSessionID string,
+) error {
+	if r == nil {
+		return nil
+	}
+	parentSessionID = strings.TrimSpace(parentSessionID)
+	if parentSessionID == "" {
+		return fmt.Errorf(
+			"agent_runner: Session deletion requires parent Session ID",
+		)
+	}
+	r.mu.RLock()
+	reservations := make([]agentLaunchReservation, 0, len(r.launchingAgents))
+	for _, reservation := range r.launchingAgents {
+		if reservation != nil {
+			reservations = append(reservations, *reservation)
+		}
+	}
+	agents := make([]*RunningAgent, 0, len(r.activeAgents))
+	for _, agent := range r.activeAgents {
+		agents = append(agents, agent)
+	}
+	r.mu.RUnlock()
+	for _, reservation := range reservations {
+		if reservation.ParentSessionID == parentSessionID {
+			return fmt.Errorf(
+				"agent_runner: Session %q has reserved generation",
+				parentSessionID,
+			)
+		}
+	}
+	for _, agent := range agents {
+		agent.mu.Lock()
+		owned := agent.ParentSessionID == parentSessionID
+		settled := isTerminalAgentStatus(agent.Status) &&
+			agent.terminalDurable
+		agent.mu.Unlock()
+		if owned && !settled {
+			return fmt.Errorf(
+				"agent_runner: Session %q has unsettled Agent generation",
+				parentSessionID,
+			)
+		}
+	}
+	return nil
+}
+
 // PendingAgentNotificationsForParent reconstructs every durably terminal child
 // owned by one exact parent runtime. Notified remains only a process-local
 // polling cache: the parent transcript receipt and runtime-input coordinator
@@ -1993,6 +2282,11 @@ func (r *AgentRunner) PollAgentProgress() []AgentProgressEvent {
 // QueueAgentMessage queues a SendMessage payload for a running background agent,
 // resolved either by ID or by addressable name.
 func (r *AgentRunner) QueueAgentMessage(recipient string, msg MessagePayload) (string, error) {
+	if !r.lifecycleAdmitted() {
+		return "", fmt.Errorf(
+			"agent_runner: active Session deletion blocks send",
+		)
+	}
 	agent, err := r.lookupAgent(recipient)
 	if err != nil {
 		return "", err
@@ -2008,17 +2302,118 @@ func (r *AgentRunner) QueueAgentMessage(recipient string, msg MessagePayload) (s
 	return agent.ID, nil
 }
 
+// QueueAgentMessageGeneration queues to one exact live or continuing
+// generation. It never resolves names or falls back to the current AgentID.
+func (r *AgentRunner) QueueAgentMessageGeneration(
+	agentID string,
+	generation int64,
+	msg MessagePayload,
+) (string, error) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" || generation <= 0 {
+		return "", fmt.Errorf(
+			"agent_runner: exact send requires Agent ID and positive generation",
+		)
+	}
+	r.mu.Lock()
+	if !r.lifecycleAdmittedLocked() {
+		r.mu.Unlock()
+		return "", fmt.Errorf(
+			"agent_runner: active Session deletion blocks exact send",
+		)
+	}
+	if reservation := r.launchingAgents[agentID]; reservation != nil {
+		if reservation.Generation != generation {
+			r.mu.Unlock()
+			return "", fmt.Errorf(
+				"agent_runner: exact send generation mismatch: want %s/%d, reserved %d",
+				agentID,
+				generation,
+				reservation.Generation,
+			)
+		}
+		reservation.PendingMessages = append(
+			reservation.PendingMessages,
+			normalizeAgentMessagePayload(msg, agentID),
+		)
+		r.mu.Unlock()
+		return agentID, nil
+	}
+	agent := r.activeAgents[agentID]
+	if agent == nil {
+		r.mu.Unlock()
+		return "", fmt.Errorf(
+			"agent_runner: exact send target %s/%d is not live",
+			agentID,
+			generation,
+		)
+	}
+	agent.mu.Lock()
+	r.mu.Unlock()
+	defer agent.mu.Unlock()
+	if agent.runGeneration != generation {
+		return "", fmt.Errorf(
+			"agent_runner: exact send generation mismatch: want %s/%d, got %d",
+			agentID,
+			generation,
+			agent.runGeneration,
+		)
+	}
+	if agent.Status != "running" {
+		return "", fmt.Errorf(
+			"agent_runner: exact send target %s/%d is not running (status: %s)",
+			agentID,
+			generation,
+			agent.Status,
+		)
+	}
+	agent.PendingMessages = append(
+		agent.PendingMessages,
+		normalizeAgentMessagePayload(msg, agentID),
+	)
+	agent.PendingMessageCount = len(agent.PendingMessages)
+	return agentID, nil
+}
+
 // SendOrResumeAgentMessage queues a SendMessage payload to a running agent or
 // auto-resumes a stopped local agent with the message as its next prompt. When
 // a known local agent has been evicted from memory, the runner reconstructs the
 // bounded resume boundary from persisted agent metadata and transcript history.
 func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayload) (string, string, error) {
+	return r.sendOrResumeAgentMessage(recipient, msg, nil)
+}
+
+// ContinueAgentGeneration starts exactly the successor of one durably terminal
+// generation. Unlike SendOrResumeAgentMessage it never degrades into a send.
+func (r *AgentRunner) ContinueAgentGeneration(
+	agentID string,
+	generation int64,
+	msg MessagePayload,
+) (string, string, error) {
+	if strings.TrimSpace(agentID) == "" || generation <= 0 {
+		return "", "", fmt.Errorf(
+			"agent_runner: exact continuation requires Agent ID and positive generation",
+		)
+	}
+	return r.sendOrResumeAgentMessage(agentID, msg, &generation)
+}
+
+func (r *AgentRunner) sendOrResumeAgentMessage(
+	recipient string,
+	msg MessagePayload,
+	expectedGeneration *int64,
+) (string, string, error) {
 	agent, evictedID, err := r.lookupAgentForResume(recipient)
 	if err != nil {
 		return "", "", err
 	}
 	if evictedID != "" {
-		return r.resumeEvictedAgentMessage(recipient, evictedID, msg)
+		return r.resumeEvictedAgentMessage(
+			recipient,
+			evictedID,
+			msg,
+			expectedGeneration,
+		)
 	}
 	if r.afterResumeLookupForTest != nil {
 		r.afterResumeLookupForTest()
@@ -2057,13 +2452,28 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	}
 	r.mu.Lock()
 	agent.mu.Lock()
-	if r.closed {
+	if r.closed || !r.lifecycleAdmittedLocked() {
 		agent.mu.Unlock()
 		r.mu.Unlock()
-		return "", "", fmt.Errorf("agent_runner: runner is closed")
+		return "", "", fmt.Errorf(
+			"agent_runner: runner lifecycle blocks continuation",
+		)
 	}
 	status := agent.Status
 	agentID := agent.ID
+	if expectedGeneration != nil &&
+		(recipient != agentID || agent.runGeneration != *expectedGeneration) {
+		actualGeneration := agent.runGeneration
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		return "", "", fmt.Errorf(
+			"agent_runner: exact continuation generation mismatch: want %s/%d, got %s/%d",
+			recipient,
+			*expectedGeneration,
+			agentID,
+			actualGeneration,
+		)
+	}
 	if wait := agent.foregroundWait; wait != nil &&
 		wait.state == agentForegroundWaitDetaching {
 		agent.mu.Unlock()
@@ -2084,6 +2494,15 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	executor := r.executor
 	activeCount := r.activeCountLockedWithAgentStatus(agent, status)
 	if status == "running" {
+		if expectedGeneration != nil {
+			agent.mu.Unlock()
+			r.mu.Unlock()
+			return "", "", fmt.Errorf(
+				"agent_runner: exact continuation requires terminal generation %s/%d",
+				agentID,
+				*expectedGeneration,
+			)
+		}
 		agent.PendingMessages = append(agent.PendingMessages, msg)
 		agent.PendingMessageCount = len(agent.PendingMessages)
 		agent.mu.Unlock()
@@ -2122,7 +2541,26 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 		r.mu.Unlock()
 		return "", "", fmt.Errorf("agent_runner: no executor registered")
 	}
-	if activeCount >= r.maxAgents {
+	if reservation, reserved := r.launchingAgents[agentID]; reserved {
+		if expectedGeneration != nil {
+			agent.mu.Unlock()
+			r.mu.Unlock()
+			return "", "", fmt.Errorf(
+				"agent_runner: exact continuation %s/%d is already reserved as generation %d",
+				agentID,
+				*expectedGeneration,
+				reservation.Generation,
+			)
+		}
+		reservation.PendingMessages = append(
+			reservation.PendingMessages,
+			normalizeAgentMessagePayload(msg, agentID),
+		)
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		return agentID, "queued", nil
+	}
+	if activeCount+len(r.launchingAgents) >= r.maxAgents {
 		agent.mu.Unlock()
 		r.mu.Unlock()
 		return "", "", fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
@@ -2148,59 +2586,116 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	if resumeOpts.Name == "" {
 		resumeOpts.Name = agent.Name
 	}
+	proposed := *agent
+	proposed.mu = &sync.Mutex{}
 	if recoveredWorktree != nil {
 		resumeOpts.CWD = recoveredWorktree.record.Path
-		agent.Worktree = agentWorktreeResultFromRecord(
+		proposed.Worktree = agentWorktreeResultFromRecord(
 			recoveredWorktree.record,
 		)
-		agent.WorktreePath = recoveredWorktree.record.Path
-		agent.WorktreeBranch = recoveredWorktree.record.Branch
-		agent.worktreeLifecycle = recoveredWorktree.lifecycle
-		agent.worktreeOwner = recoveredWorktree.owner
+		proposed.WorktreePath = recoveredWorktree.record.Path
+		proposed.WorktreeBranch = recoveredWorktree.record.Branch
+		proposed.worktreeLifecycle = recoveredWorktree.lifecycle
+		proposed.worktreeOwner = recoveredWorktree.owner
+	} else {
+		proposed.Worktree = cloneAgentWorktreeResult(agent.Worktree)
 	}
 	agentCtx, cancel := context.WithCancel(WithAgentRunner(context.Background(), r))
 	now := time.Now()
-	agent.Status = "running"
-	agent.SessionID = resumeOpts.SessionID
-	agent.ThreadID = resumeOpts.ThreadID
-	agent.ParentSessionID = resumeOpts.ParentSessionID
-	agent.ParentThreadID = resumeOpts.ParentThreadID
-	agent.ParentAgentID = resumeOpts.ParentAgentID
-	agent.Task = resumeOpts.Task
-	agent.Description = firstNonEmpty(resumeOpts.Description, agent.Description, resumeOpts.Task)
-	agent.Name = resumeOpts.Name
-	agent.StartedAt = now
-	agent.CompletedAt = time.Time{}
-	agent.Result = ""
-	agent.Error = nil
-	agent.Notified = false
-	agent.Completion = nil
-	agent.terminalDurable = false
-	agent.PendingMessages = nil
-	agent.PendingMessageCount = 0
-	agent.runGeneration++
-	generation := agent.runGeneration
+	if resumeOpts.WorkItem != nil {
+		resumeOpts.WorkItem.AdmittedAt = now.UTC()
+	}
+	generation := agent.runGeneration + 1
 	resumeOpts.Generation = generation
-	agent.Messages = append(cloneSchemaMessages(resumeMessages), &schema.Message{
+	proposed.Status = "running"
+	proposed.SessionID = resumeOpts.SessionID
+	proposed.ThreadID = resumeOpts.ThreadID
+	proposed.ParentSessionID = resumeOpts.ParentSessionID
+	proposed.ParentThreadID = resumeOpts.ParentThreadID
+	proposed.ParentAgentID = resumeOpts.ParentAgentID
+	proposed.Task = resumeOpts.Task
+	proposed.Description = firstNonEmpty(
+		resumeOpts.Description,
+		agent.Description,
+		resumeOpts.Task,
+	)
+	proposed.Name = resumeOpts.Name
+	proposed.StartedAt = now
+	proposed.CompletedAt = time.Time{}
+	proposed.Result = ""
+	proposed.Error = nil
+	proposed.Notified = false
+	proposed.Completion = nil
+	proposed.terminalDurable = false
+	proposed.completionLegacy = false
+	proposed.PendingMessages = nil
+	proposed.PendingMessageCount = 0
+	proposed.runGeneration = generation
+	proposed.foregroundWait = nil
+	proposed.Messages = append(cloneSchemaMessages(resumeMessages), &schema.Message{
 		Role:    schema.User,
 		Content: resumeOpts.Task,
 		Extra:   agentMessageSchemaExtra(msg),
 	})
 	storedOpts := cloneAgentExecOptions(resumeOpts)
 	storedOpts.ResumeMessages = nil
-	agent.Options = storedOpts
-	agent.cancel = cancel
-	if err := r.prepareAgentLaunchLocked(agentCtx, executor, agent); err != nil {
-		agent.Status = "failed"
-		agent.Error = err
-		agent.CompletedAt = time.Now()
+	proposed.Options = storedOpts
+	proposed.cancel = cancel
+	reservation := &agentLaunchReservation{
+		Generation:      generation,
+		ParentSessionID: resumeOpts.ParentSessionID,
+	}
+	r.launchingAgents[agentID] = reservation
+	r.executionWG.Add(1)
+	agent.mu.Unlock()
+	r.mu.Unlock()
+
+	if err := r.prepareAgentLaunch(agentCtx, executor, &proposed); err != nil {
+		persistErr := persistLinkedPredispatchAgentFailure(&proposed, err)
 		cancel()
+		r.mu.Lock()
+		agent.mu.Lock()
+		if proposed.Options.WorkItem != nil &&
+			r.launchingAgents[agentID] == reservation &&
+			agent.runGeneration+1 == generation {
+			proposed.PendingMessages = cloneMessagePayloads(
+				reservation.PendingMessages,
+			)
+			proposed.PendingMessageCount = len(proposed.PendingMessages)
+			proposed.mu = agent.mu
+			*agent = proposed
+		}
+		delete(r.launchingAgents, agentID)
 		agent.mu.Unlock()
 		r.mu.Unlock()
-		return "", "", err
+		r.executionWG.Done()
+		return "", "", errors.Join(err, persistErr)
 	}
+
+	r.mu.Lock()
+	agent.mu.Lock()
+	if r.closed ||
+		!r.lifecycleAdmittedLocked() ||
+		r.launchingAgents[agentID] != reservation ||
+		agent.runGeneration+1 != generation {
+		delete(r.launchingAgents, agentID)
+		agent.mu.Unlock()
+		r.mu.Unlock()
+		cancel()
+		r.executionWG.Done()
+		return "", "", fmt.Errorf(
+			"agent_runner: agent %q continuation changed before dispatch",
+			agentID,
+		)
+	}
+	proposed.PendingMessages = cloneMessagePayloads(
+		reservation.PendingMessages,
+	)
+	proposed.PendingMessageCount = len(proposed.PendingMessages)
+	proposed.mu = agent.mu
+	*agent = proposed
+	delete(r.launchingAgents, agentID)
 	r.registerAgentSteeringLocked(agentID)
-	r.executionWG.Add(1)
 	agent.mu.Unlock()
 	r.mu.Unlock()
 
@@ -2211,15 +2706,22 @@ func (r *AgentRunner) SendOrResumeAgentMessage(recipient string, msg MessagePayl
 	return resumeOpts.AgentID, "resumed", nil
 }
 
-func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg MessagePayload) (string, string, error) {
+func (r *AgentRunner) resumeEvictedAgentMessage(
+	recipient string,
+	agentID string,
+	msg MessagePayload,
+	expectedGeneration *int64,
+) (string, string, error) {
 	if strings.TrimSpace(msg.Content) == "" {
 		return "", "", fmt.Errorf("agent_runner: cannot resume evicted local agent %q (%s): empty message", recipient, agentID)
 	}
 
 	r.mu.Lock()
-	if r.closed {
+	if r.closed || !r.lifecycleAdmittedLocked() {
 		r.mu.Unlock()
-		return "", "", fmt.Errorf("agent_runner: runner is closed")
+		return "", "", fmt.Errorf(
+			"agent_runner: runner lifecycle blocks continuation",
+		)
 	}
 	msg = normalizeAgentMessagePayload(msg, agentID)
 	if agent, ok := r.activeAgents[agentID]; ok {
@@ -2233,7 +2735,24 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 		}
 		agent.mu.Unlock()
 		r.mu.Unlock()
-		return r.SendOrResumeAgentMessage(agentID, msg)
+		return r.sendOrResumeAgentMessage(agentID, msg, expectedGeneration)
+	}
+	if reservation, reserved := r.launchingAgents[agentID]; reserved {
+		if expectedGeneration != nil {
+			r.mu.Unlock()
+			return "", "", fmt.Errorf(
+				"agent_runner: exact continuation %s/%d is already reserved as generation %d",
+				agentID,
+				*expectedGeneration,
+				reservation.Generation,
+			)
+		}
+		reservation.PendingMessages = append(
+			reservation.PendingMessages,
+			msg,
+		)
+		r.mu.Unlock()
+		return agentID, "queued", nil
 	}
 	executor := r.executor
 	executorGeneration := r.executorGeneration
@@ -2241,7 +2760,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 		r.mu.Unlock()
 		return "", "", fmt.Errorf("agent_runner: no executor registered")
 	}
-	if r.activeCountLocked() >= r.maxAgents {
+	if r.activeCountLocked()+len(r.launchingAgents) >= r.maxAgents {
 		r.mu.Unlock()
 		return "", "", fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
 	}
@@ -2250,6 +2769,17 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 	if err != nil {
 		r.mu.Unlock()
 		return "", "", fmt.Errorf("agent_runner: cannot resume evicted local agent %q (%s): %w", recipient, agentID, err)
+	}
+	if expectedGeneration != nil &&
+		(recipient != agentID || metadata.Generation != *expectedGeneration) {
+		r.mu.Unlock()
+		return "", "", fmt.Errorf(
+			"agent_runner: exact continuation generation mismatch: want %s/%d, got %s/%d",
+			recipient,
+			*expectedGeneration,
+			agentID,
+			metadata.Generation,
+		)
 	}
 	needsWorktreeRecovery := strings.TrimSpace(
 		firstNonEmpty(metadata.Options.Isolation, metadata.Isolation),
@@ -2270,13 +2800,36 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 			)
 		}
 		r.mu.Lock()
-		if r.closed {
+		if r.closed || !r.lifecycleAdmittedLocked() {
 			r.mu.Unlock()
-			return "", "", fmt.Errorf("agent_runner: runner is closed")
+			return "", "", fmt.Errorf(
+				"agent_runner: runner lifecycle blocks continuation",
+			)
 		}
 		if _, ok := r.activeAgents[agentID]; ok {
 			r.mu.Unlock()
-			return r.SendOrResumeAgentMessage(agentID, msg)
+			return r.sendOrResumeAgentMessage(
+				agentID,
+				msg,
+				expectedGeneration,
+			)
+		}
+		if reservation, reserved := r.launchingAgents[agentID]; reserved {
+			if expectedGeneration != nil {
+				r.mu.Unlock()
+				return "", "", fmt.Errorf(
+					"agent_runner: exact continuation %s/%d is already reserved as generation %d",
+					agentID,
+					*expectedGeneration,
+					reservation.Generation,
+				)
+			}
+			reservation.PendingMessages = append(
+				reservation.PendingMessages,
+				msg,
+			)
+			r.mu.Unlock()
+			return agentID, "queued", nil
 		}
 		if r.executorGeneration != executorGeneration {
 			r.mu.Unlock()
@@ -2289,7 +2842,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 			r.mu.Unlock()
 			return "", "", fmt.Errorf("agent_runner: no executor registered")
 		}
-		if r.activeCountLocked() >= r.maxAgents {
+		if r.activeCountLocked()+len(r.launchingAgents) >= r.maxAgents {
 			r.mu.Unlock()
 			return "", "", fmt.Errorf(
 				"agent_runner: max concurrent agents reached (%d)",
@@ -2325,6 +2878,9 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 
 	agentCtx, cancel := context.WithCancel(WithAgentRunner(context.Background(), r))
 	now := time.Now()
+	if resumeOpts.WorkItem != nil {
+		resumeOpts.WorkItem.AdmittedAt = now.UTC()
+	}
 	generation := max(metadata.Generation+1, 1)
 	resumeOpts.Generation = generation
 	storedOpts := cloneAgentExecOptions(resumeOpts)
@@ -2359,18 +2915,60 @@ func (r *AgentRunner) resumeEvictedAgentMessage(recipient, agentID string, msg M
 		runGeneration:     generation,
 		mu:                &sync.Mutex{},
 	}
-	if err := r.prepareAgentLaunchLocked(agentCtx, executor, running); err != nil {
-		cancel()
-		r.mu.Unlock()
-		return "", "", err
+	reservation := &agentLaunchReservation{
+		Generation:      generation,
+		ParentSessionID: resumeOpts.ParentSessionID,
 	}
+	r.launchingAgents[agentID] = reservation
+	r.executionWG.Add(1)
+	r.mu.Unlock()
+
+	if err := r.prepareAgentLaunch(agentCtx, executor, running); err != nil {
+		persistErr := persistLinkedPredispatchAgentFailure(running, err)
+		cancel()
+		r.mu.Lock()
+		if running.Options.WorkItem != nil &&
+			r.launchingAgents[agentID] == reservation {
+			running.PendingMessages = cloneMessagePayloads(
+				reservation.PendingMessages,
+			)
+			running.PendingMessageCount = len(running.PendingMessages)
+			r.activeAgents[agentID] = running
+			delete(r.evictedAgents, agentID)
+			if running.Name != "" {
+				r.nameRegistry[running.Name] = agentID
+			}
+		}
+		delete(r.launchingAgents, agentID)
+		r.mu.Unlock()
+		r.executionWG.Done()
+		return "", "", errors.Join(err, persistErr)
+	}
+
+	r.mu.Lock()
+	if r.closed ||
+		!r.lifecycleAdmittedLocked() ||
+		r.launchingAgents[agentID] != reservation {
+		delete(r.launchingAgents, agentID)
+		r.mu.Unlock()
+		cancel()
+		r.executionWG.Done()
+		return "", "", fmt.Errorf(
+			"agent_runner: agent %q continuation changed before dispatch",
+			agentID,
+		)
+	}
+	running.PendingMessages = cloneMessagePayloads(
+		reservation.PendingMessages,
+	)
+	running.PendingMessageCount = len(running.PendingMessages)
 	r.activeAgents[agentID] = running
 	delete(r.evictedAgents, agentID)
+	delete(r.launchingAgents, agentID)
 	if running.Name != "" {
 		r.nameRegistry[running.Name] = agentID
 	}
 	r.registerAgentSteeringLocked(agentID)
-	r.executionWG.Add(1)
 	r.mu.Unlock()
 
 	go func() {
@@ -2443,6 +3041,11 @@ func (r *AgentRunner) AcknowledgeAgentMessages(
 
 // CancelAgentMessage removes one still-pending message by command UUID.
 func (r *AgentRunner) CancelAgentMessage(recipient, commandUUID string) (bool, error) {
+	if !r.lifecycleAdmitted() {
+		return false, fmt.Errorf(
+			"agent_runner: active Session deletion blocks input cancellation",
+		)
+	}
 	agent, err := r.lookupAgent(recipient)
 	if err != nil {
 		return false, err
@@ -2466,6 +3069,11 @@ func (r *AgentRunner) CancelAgentMessage(recipient, commandUUID string) (bool, e
 
 // AbortAgent cancels a running sub-agent by ID.
 func (r *AgentRunner) AbortAgent(id string) error {
+	if !r.lifecycleAdmitted() {
+		return fmt.Errorf(
+			"agent_runner: active Session deletion blocks cancel",
+		)
+	}
 	agent, err := r.lookupAgent(id)
 	if err != nil {
 		return err
@@ -2489,8 +3097,37 @@ func (r *AgentRunner) AbortAgent(id string) error {
 	return nil
 }
 
+// AbortAgentGeneration cancels exactly one live generation.
+func (r *AgentRunner) AbortAgentGeneration(agentID string, generation int64) error {
+	agent, err := r.lookupExactLiveAgent(agentID, generation, "cancel")
+	if err != nil {
+		return err
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.runGeneration != generation || agent.Status != "running" {
+		return fmt.Errorf(
+			"agent_runner: exact cancel target %s/%d changed",
+			agentID,
+			generation,
+		)
+	}
+	agent.cancel()
+	if r.steering != nil {
+		_ = r.steering.Resume(agent.ID)
+	}
+	agent.Status = "aborted"
+	agent.CompletedAt = time.Now()
+	return nil
+}
+
 // PauseAgent requests a pause at the next query/tool-round boundary.
 func (r *AgentRunner) PauseAgent(id string) error {
+	if !r.lifecycleAdmitted() {
+		return fmt.Errorf(
+			"agent_runner: active Session deletion blocks pause",
+		)
+	}
 	agent, err := r.lookupAgent(id)
 	if err != nil {
 		return err
@@ -2508,8 +3145,34 @@ func (r *AgentRunner) PauseAgent(id string) error {
 	return r.steering.Pause(agentID)
 }
 
+// PauseAgentGeneration pauses exactly one live generation.
+func (r *AgentRunner) PauseAgentGeneration(agentID string, generation int64) error {
+	agent, err := r.lookupExactLiveAgent(agentID, generation, "pause")
+	if err != nil {
+		return err
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.runGeneration != generation || agent.Status != "running" {
+		return fmt.Errorf(
+			"agent_runner: exact pause target %s/%d changed",
+			agentID,
+			generation,
+		)
+	}
+	if r.steering == nil {
+		return fmt.Errorf("agent_runner: steering is unavailable")
+	}
+	return r.steering.Pause(agentID)
+}
+
 // ResumeAgent releases a paused query/tool-round boundary.
 func (r *AgentRunner) ResumeAgent(id string) error {
+	if !r.lifecycleAdmitted() {
+		return fmt.Errorf(
+			"agent_runner: active Session deletion blocks resume",
+		)
+	}
 	agent, err := r.lookupAgent(id)
 	if err != nil {
 		return err
@@ -2527,6 +3190,69 @@ func (r *AgentRunner) ResumeAgent(id string) error {
 	return r.steering.Resume(agentID)
 }
 
+// ResumeAgentGeneration resumes exactly one live generation.
+func (r *AgentRunner) ResumeAgentGeneration(agentID string, generation int64) error {
+	agent, err := r.lookupExactLiveAgent(agentID, generation, "resume")
+	if err != nil {
+		return err
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.runGeneration != generation || agent.Status != "running" {
+		return fmt.Errorf(
+			"agent_runner: exact resume target %s/%d changed",
+			agentID,
+			generation,
+		)
+	}
+	if r.steering == nil {
+		return fmt.Errorf("agent_runner: steering is unavailable")
+	}
+	return r.steering.Resume(agentID)
+}
+
+func (r *AgentRunner) lookupExactLiveAgent(
+	agentID string,
+	generation int64,
+	action string,
+) (*RunningAgent, error) {
+	agentID = strings.TrimSpace(agentID)
+	if r == nil || agentID == "" || generation <= 0 {
+		return nil, fmt.Errorf(
+			"agent_runner: exact %s requires Agent ID and positive generation",
+			action,
+		)
+	}
+	r.mu.RLock()
+	agent := r.activeAgents[agentID]
+	reservation := r.launchingAgents[agentID]
+	admitted := r.lifecycleAdmittedLocked()
+	r.mu.RUnlock()
+	if !admitted {
+		return nil, fmt.Errorf(
+			"agent_runner: active Session deletion blocks exact %s",
+			action,
+		)
+	}
+	if reservation != nil {
+		return nil, fmt.Errorf(
+			"agent_runner: exact %s target %s/%d is pre-dispatch",
+			action,
+			agentID,
+			generation,
+		)
+	}
+	if agent == nil {
+		return nil, fmt.Errorf(
+			"agent_runner: exact %s target %s/%d is not live",
+			action,
+			agentID,
+			generation,
+		)
+	}
+	return agent, nil
+}
+
 // AgentSteeringInfo returns a defensive steering snapshot for one Agent.
 func (r *AgentRunner) AgentSteeringInfo(id string) (AgentSteeringInfo, bool) {
 	if r == nil || r.steering == nil {
@@ -2539,6 +3265,28 @@ func (r *AgentRunner) AgentSteeringInfo(id string) (AgentSteeringInfo, bool) {
 // query/tool-round boundary.
 func (r *AgentRunner) IsAgentPaused(id string) bool {
 	return r != nil && r.steering != nil && r.steering.IsPaused(id)
+}
+
+// IsAgentGenerationPaused reports pause state only while the exact live
+// generation still matches.
+func (r *AgentRunner) IsAgentGenerationPaused(
+	agentID string,
+	generation int64,
+) bool {
+	if r == nil || strings.TrimSpace(agentID) == "" || generation <= 0 {
+		return false
+	}
+	r.mu.RLock()
+	agent := r.activeAgents[agentID]
+	reservation := r.launchingAgents[agentID]
+	r.mu.RUnlock()
+	if agent == nil || reservation != nil {
+		return false
+	}
+	agent.mu.Lock()
+	matches := agent.runGeneration == generation && agent.Status == "running"
+	agent.mu.Unlock()
+	return matches && r.steering != nil && r.steering.IsPaused(agentID)
 }
 
 // WaitIfAgentPaused blocks at a safe boundary until resume or cancellation.
@@ -2789,6 +3537,7 @@ func (r *AgentRunner) LoadPersistedAgentSnapshot(agentID string) (RunningAgent, 
 		Name:             metadata.Name,
 		ToolUseID:        metadata.ToolUseID,
 		Status:           metadata.Status,
+		predispatch:      metadata.Predispatch,
 		Error:            persistedAgentError(metadata.Error),
 		Messages:         cloneSchemaMessages(messages),
 		StartedAt:        metadata.StartedAt,
@@ -2903,6 +3652,7 @@ func (a *RunningAgent) persistDurableState() error {
 		Task:             a.Task,
 		ToolUseID:        a.ToolUseID,
 		Status:           a.Status,
+		Predispatch:      a.predispatch,
 		Error:            agentErrorText(a.Error),
 		Generation:       a.runGeneration,
 		TerminalSequence: a.TerminalSequence,
@@ -3278,6 +4028,10 @@ func agentMessageCommandUUID(msg MessagePayload) string {
 func cloneAgentExecOptions(in AgentExecOptions) AgentExecOptions {
 	out := in
 	out.AllowedTools = append([]string(nil), in.AllowedTools...)
+	if in.WorkItem != nil {
+		workItem := *in.WorkItem
+		out.WorkItem = &workItem
+	}
 	out.ResumeMessages = cloneSchemaMessages(in.ResumeMessages)
 	return out
 }

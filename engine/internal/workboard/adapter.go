@@ -3,6 +3,7 @@ package workboard
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,28 @@ type AdapterConfig struct {
 	Failure     StoreFailureHook
 	// ProjectionSwapFailure is a test seam for the post-commit in-memory swap.
 	ProjectionSwapFailure func() error
+	SettlementSnapshot    func([]ExecutionSettlementKey) ([]ExecutionSettlement, error)
+	MutationAdmission     func() bool
+}
+
+// ExecutionSettlementKey identifies the durable execution attempt that must
+// settle before a linked WorkItem may become terminal.
+type (
+	ExecutionSettlementKey struct {
+		AgentID    string
+		Generation uint64
+	}
+	ExecutionSettlement struct {
+		Key                                                ExecutionSettlementKey
+		Settled, Reserved, Live, CancelPending, Unresolved bool
+	}
+)
+
+type AdmitExecutionLinkRequest struct {
+	BoardID, WorkItemID, AgentID                                    string
+	BoardRevision, WorkItemRevision, Generation                     uint64
+	ParentSessionID, ParentThreadID, ParentAgentID, ParentToolUseID string
+	AdmittedAt                                                      time.Time
 }
 
 type LogicalWorkAdapter struct {
@@ -183,6 +206,47 @@ func (a *LogicalWorkAdapter) ProjectionSnapshot() ProjectionSnapshot {
 	return a.projection.Snapshot()
 }
 
+// ExplorerSnapshot freezes the WorkBoard projection and immutable execution
+// relations in one authority-lock read.
+func (a *LogicalWorkAdapter) ExplorerSnapshot() (
+	ProjectionSnapshot,
+	[]ExecutionLink,
+) {
+	if a == nil {
+		return ProjectionSnapshot{}, nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.projection.Snapshot(),
+		append([]ExecutionLink(nil), a.record.ExecutionLinks...)
+}
+
+// BindSettlementSnapshot installs the engine-owned, WorkBoard-free runner
+// reader used by terminal mutation and Session deletion admission.
+func (a *LogicalWorkAdapter) BindSettlementSnapshot(
+	snapshot func(
+		[]ExecutionSettlementKey,
+	) ([]ExecutionSettlement, error),
+) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.config.SettlementSnapshot = snapshot
+	a.mu.Unlock()
+}
+
+// BindMutationAdmission shares the Session deletion gate with every root
+// lineage engine using this adapter.
+func (a *LogicalWorkAdapter) BindMutationAdmission(admitted func() bool) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.config.MutationAdmission = admitted
+	a.mu.Unlock()
+}
+
 func (a *LogicalWorkAdapter) Mode() AuthorityMode {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -252,6 +316,9 @@ func (a *LogicalWorkAdapter) ReplaceTodos(
 		return err
 	}
 	next.Board.Revision = a.record.Board.Revision + 1
+	if err := a.guardTerminalLinksLocked(a.record, next); err != nil {
+		return err
+	}
 	if err := validateAuthorityRecord(next, a.config.SessionID); err != nil {
 		return err
 	}
@@ -309,6 +376,127 @@ func (a *LogicalWorkAdapter) Create(
 	task, _ := a.taskLocked(id)
 	a.recordTaskEventLocked(tools.TaskLifecycleCreated, task, nil)
 	return task, nil
+}
+
+// AdmitExecutionLink persists an immutable runner admission. It performs no
+// runner callback; dispatch remains an engine responsibility.
+func (a *LogicalWorkAdapter) AdmitExecutionLink(request AdmitExecutionLinkRequest) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.mutationReadyLocked(); err != nil {
+		return err
+	}
+	if a.mode != AuthorityModeWorkBoard || request.BoardID != a.record.BoardID {
+		return fmt.Errorf("workboard authority: execution-link board identity or revision mismatch")
+	}
+	link := ExecutionLink{BoardID: request.BoardID, WorkItemID: request.WorkItemID, WorkItemRevision: request.WorkItemRevision, AgentID: request.AgentID, Generation: request.Generation, Actor: "agent_launch_admission", ParentSessionID: request.ParentSessionID, ParentThreadID: request.ParentThreadID, ParentAgentID: request.ParentAgentID, ParentToolUseID: request.ParentToolUseID, AdmittedAt: request.AdmittedAt}
+	for _, existing := range a.record.ExecutionLinks {
+		if existing.AgentID == link.AgentID && existing.Generation == link.Generation {
+			if existing == link {
+				return nil
+			}
+			return fmt.Errorf("workboard authority: execution-link key conflict")
+		}
+	}
+	if request.BoardRevision != a.record.Board.Revision {
+		return fmt.Errorf("workboard authority: execution-link board identity or revision mismatch")
+	}
+	itemIndex := -1
+	for i := range a.record.Board.Items {
+		if a.record.Board.Items[i].ID == request.WorkItemID {
+			itemIndex = i
+			break
+		}
+	}
+	if itemIndex < 0 || isTerminalStatus(a.record.Board.Items[itemIndex].Status) || a.record.Board.Items[itemIndex].Revision != request.WorkItemRevision {
+		return fmt.Errorf("workboard authority: execution-link WorkItem is not open at expected revision")
+	}
+	next := cloneAuthorityRecord(a.record)
+	if len(next.ExecutionLinks) >= MaxExecutionLinks {
+		return fmt.Errorf("workboard authority: execution links exceed limit %d", MaxExecutionLinks)
+	}
+	next.Version = AuthorityRecordVersionV3
+	next.ExecutionLinks = append(next.ExecutionLinks, link)
+	next.Board.Revision++
+	if err := validateAuthorityRecord(next, a.config.SessionID); err != nil {
+		return err
+	}
+	if err := a.projection.Bootstrap(a.record); err != nil {
+		return err
+	}
+	reservation, err := a.projection.reserve(a.record.BoardID, a.record.Board.Revision, next)
+	if err != nil {
+		return err
+	}
+	var committed AuthorityRecord
+	if a.record.Version == AuthorityRecordVersion {
+		committed, err = a.store.UpgradeExecutionLinks(a.record.BoardID, a.record.Board.Revision, next)
+	} else {
+		committed, err = a.store.Commit(a.record.BoardID, a.record.Board.Revision, next)
+	}
+	if err := a.acceptCommitLocked(committed, err); err != nil {
+		reservation.Abort()
+		return err
+	}
+	if err := a.projectionSwapFailureLocked(); err != nil {
+		reservation.Abort()
+		a.mutationErr = err
+		return err
+	}
+	reservation.Commit()
+	return nil
+}
+
+func (a *LogicalWorkAdapter) guardTerminalLinksLocked(current, next AuthorityRecord) error {
+	if len(current.ExecutionLinks) == 0 {
+		return nil
+	}
+	before := make(map[string]WorkItem, len(current.Board.Items))
+	for _, item := range current.Board.Items {
+		before[item.ID] = item
+	}
+	terminalized := false
+	linked := make(map[string]struct{}, len(current.ExecutionLinks))
+	for _, link := range current.ExecutionLinks {
+		linked[link.WorkItemID] = struct{}{}
+	}
+	for _, item := range next.Board.Items {
+		prior, ok := before[item.ID]
+		if ok && !isTerminalStatus(prior.Status) && isTerminalStatus(item.Status) {
+			if _, ok := linked[item.ID]; ok {
+				terminalized = true
+				break
+			}
+		}
+	}
+	if !terminalized {
+		return nil
+	}
+	if a.config.SettlementSnapshot == nil {
+		return fmt.Errorf("workboard authority: linked terminal mutation requires settlement snapshot")
+	}
+	keys := make([]ExecutionSettlementKey, len(current.ExecutionLinks))
+	for i, link := range current.ExecutionLinks {
+		keys[i] = ExecutionSettlementKey{AgentID: link.AgentID, Generation: link.Generation}
+	}
+	settlements, err := a.config.SettlementSnapshot(keys)
+	if err != nil {
+		return fmt.Errorf("workboard authority: settlement snapshot: %w", err)
+	}
+	seen := make(map[ExecutionSettlementKey]ExecutionSettlement, len(settlements))
+	for _, settlement := range settlements {
+		if _, duplicate := seen[settlement.Key]; duplicate {
+			return fmt.Errorf("workboard authority: duplicate settlement key")
+		}
+		seen[settlement.Key] = settlement
+	}
+	for _, key := range keys {
+		settlement, ok := seen[key]
+		if !ok || !settlement.Settled || settlement.Reserved || settlement.Live || settlement.CancelPending || settlement.Unresolved {
+			return fmt.Errorf("workboard authority: linked terminal mutation has unsettled execution")
+		}
+	}
+	return nil
 }
 
 func (a *LogicalWorkAdapter) Get(id string) (*tools.TaskRecord, bool) {
@@ -394,6 +582,9 @@ func (a *LogicalWorkAdapter) updateTaskLocked(
 		)
 	}
 	next.Board.Revision = a.record.Board.Revision + 1
+	if err := a.guardTerminalLinksLocked(a.record, next); err != nil {
+		return nil, nil, err
+	}
 	if err := validateAuthorityRecord(next, a.config.SessionID); err != nil {
 		return nil, nil, err
 	}
@@ -475,8 +666,13 @@ func (a *LogicalWorkAdapter) WithStableLifecycle(
 		return err
 	}
 	if state.Mode != AuthorityModeWorkBoard ||
+		state.Record.Version != snapshot.Record.Version ||
 		state.Record.BoardID != snapshot.BoardID ||
-		state.Record.Board.Revision != snapshot.Revision {
+		state.Record.Board.Revision != snapshot.Revision ||
+		!slices.Equal(
+			state.Record.ExecutionLinks,
+			snapshot.Record.ExecutionLinks,
+		) {
 		return fmt.Errorf(
 			"workboard authority: board changed during Session lifecycle",
 		)
@@ -492,7 +688,7 @@ func (a *LogicalWorkAdapter) WithExclusiveLifecycle(
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := a.mutationReadyLocked(); err != nil {
+	if err := a.mutationStateReadyLocked(); err != nil {
 		return err
 	}
 	return operation(a.lifecycleSnapshotLocked())
@@ -660,6 +856,8 @@ func (a *LogicalWorkAdapter) PrepareFork(
 		}, nil
 	}
 	child := cloneAuthorityRecord(a.record)
+	child.Version = AuthorityRecordVersion
+	child.ExecutionLinks = nil
 	child.SessionID = childSessionID
 	child.BoardID = a.config.NewBoardID()
 	if strings.TrimSpace(child.BoardID) == "" ||
@@ -790,6 +988,16 @@ func (a *LogicalWorkAdapter) acceptCommitLocked(
 }
 
 func (a *LogicalWorkAdapter) mutationReadyLocked() error {
+	if a.config.MutationAdmission != nil &&
+		!a.config.MutationAdmission() {
+		return fmt.Errorf(
+			"workboard authority: active Session deletion blocks mutation",
+		)
+	}
+	return a.mutationStateReadyLocked()
+}
+
+func (a *LogicalWorkAdapter) mutationStateReadyLocked() error {
 	if a.mutationErr == nil {
 		return nil
 	}

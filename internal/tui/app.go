@@ -474,6 +474,9 @@ func (a *App) SetEngine(eng *engine.QueryEngine) {
 func (a *App) bindTaskAgentSnapshotProvider() {
 	var provider func() engine.AppStateSnapshot
 	var explorerProvider func() engine.TaskExplorerSnapshot
+	var explorerAction func(
+		engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult
 	var detailProvider func(string) (engine.AgentDetailSnapshot, bool)
 	var transcriptProvider agentTranscriptPageProvider
 	var sendProvider func(string, string) (engine.AgentMessageResult, error)
@@ -487,6 +490,7 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 	if a != nil && a.engine != nil {
 		provider = a.engine.TaskAgentSnapshot
 		explorerProvider = a.engine.TaskExplorerSnapshot
+		explorerAction = a.engine.ApplyTaskExplorerAction
 		detailProvider = a.engine.AgentDetailSnapshot
 		transcriptProvider = a.engine.AgentTranscriptPage
 		sendProvider = a.engine.SendAgentMessage
@@ -503,6 +507,7 @@ func (a *App) bindTaskAgentSnapshotProvider() {
 		a.taskAgentSnapshotProvider = provider
 		if a.taskExplorer != nil {
 			a.taskExplorer.SetSnapshotProvider(explorerProvider)
+			a.taskExplorer.SetActionProvider(explorerAction)
 		}
 		a.threadCatalogProvider = nil
 		a.threadAttentionProvider = nil
@@ -5983,6 +5988,16 @@ func (a *App) handleTaskPanelKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.taskExplorer != nil && a.taskExplorer.provider != nil {
 		if a.taskExplorer.HandleKey(msg, a.height) {
 			a.state = StateChat
+		}
+		if threadID := a.taskExplorer.takeSwitchThread(); threadID != "" {
+			if entry, ok := a.threadNavigationEntry(threadID); ok {
+				if err := a.switchThreadView(
+					entry.ThreadID,
+					entry.Mode,
+				); err == nil {
+					a.state = StateChat
+				}
+			}
 		}
 		return nil
 	}
