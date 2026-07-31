@@ -79,7 +79,18 @@ func TaskUpdateTool() ToolImpl {
 			return executeTaskUpdateWithManager(input, DefaultTaskManager())
 		},
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			return executeTaskUpdateWithManager(input, TaskManagerFromCtx(ctx))
+			manager := TaskManagerFromCtx(ctx)
+			result, mutated, err := executeTaskUpdateWithManagerAndMutation(
+				input,
+				manager,
+			)
+			if err != nil {
+				return "", err
+			}
+			if mutated {
+				observeWorkBoardTasks(ctx, manager)
+			}
+			return result, nil
 		},
 	}
 }
@@ -88,6 +99,14 @@ func executeTaskUpdateWithManager(
 	input string,
 	manager *TaskManager,
 ) (string, error) {
+	result, _, err := executeTaskUpdateWithManagerAndMutation(input, manager)
+	return result, err
+}
+
+func executeTaskUpdateWithManagerAndMutation(
+	input string,
+	manager *TaskManager,
+) (string, bool, error) {
 	var params struct {
 		TaskID       string         `json:"task_id"`
 		TaskId       string         `json:"taskId"` //nolint:revive // backward compat JSON key
@@ -102,11 +121,11 @@ func executeTaskUpdateWithManager(
 		Output       *string        `json:"output"`
 	}
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
-		return "", fmt.Errorf("task update: invalid params: %w", err)
+		return "", false, fmt.Errorf("task update: invalid params: %w", err)
 	}
 	id := firstNonEmpty(params.TaskID, params.TaskId)
 	if strings.TrimSpace(id) == "" {
-		return "", fmt.Errorf("task update: task_id is required")
+		return "", false, fmt.Errorf("task update: task_id is required")
 	}
 	update := TaskUpdate{
 		TaskID:       id,
@@ -125,10 +144,14 @@ func executeTaskUpdateWithManager(
 	}
 	task, fields, err := manager.Update(update)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if len(fields) == 0 {
-		return fmt.Sprintf("Task #%s unchanged", task.ID), nil
+		return fmt.Sprintf("Task #%s unchanged", task.ID), false, nil
 	}
-	return fmt.Sprintf("Task #%s updated: %s", task.ID, strings.Join(fields, ", ")), nil
+	return fmt.Sprintf(
+		"Task #%s updated: %s",
+		task.ID,
+		strings.Join(fields, ", "),
+	), true, nil
 }

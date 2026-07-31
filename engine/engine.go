@@ -20,6 +20,7 @@ import (
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/internal/mediastore"
+	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/memdir"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/notify"
@@ -105,6 +106,7 @@ type QueryEngine struct {
 	memoryStore                  *compact.MemoryStore
 	agentRunner                  *tools.AgentRunner
 	taskManager                  *tools.TaskManager
+	workBoardShadow              *workboard.Shadow
 	shellManager                 *tools.ShellManager
 	mcpManager                   *tools.MCPToolManager
 	ownsAgentRunner              bool
@@ -195,6 +197,7 @@ type QueryEngineConfig struct {
 	SkillRegistry             *skills.SkillRegistry
 	AgentRunner               *tools.AgentRunner
 	TaskManager               *tools.TaskManager
+	WorkBoardShadow           bool // trusted, off-by-default P31.1a rollout switch
 	ShellManager              *tools.ShellManager
 	MCPManager                *tools.MCPToolManager
 	OwnsMCPManager            bool
@@ -222,6 +225,7 @@ type QueryEngineConfig struct {
 	ApprovalReviewTimeout     time.Duration
 	ApprovalReviewAudit       permission.ReviewAuditSink
 	GoalCapability            *GoalCapabilityConfig
+	workBoardShadow           *workboard.Shadow
 }
 
 // GoalCapabilityConfig carries the production capability decision into the
@@ -352,6 +356,17 @@ func newQueryEngineWithOptions(
 	if taskManager == nil {
 		taskManager = tools.NewTaskManager()
 	}
+	workBoardShadow := config.workBoardShadow
+	if workBoardShadow == nil &&
+		config.WorkBoardShadow &&
+		strings.TrimSpace(config.AgentID) == "" &&
+		!construction.administration &&
+		!construction.restoreStaging {
+		workBoardShadow = workboard.NewShadow(workboard.Config{
+			SessionID: config.SessionID,
+			Dir:       config.TranscriptDir,
+		})
+	}
 	shellManager := config.ShellManager
 	ownsShellManager := shellManager == nil
 	if shellManager == nil {
@@ -396,6 +411,7 @@ func newQueryEngineWithOptions(
 		memoryStore:                 memoryStore,
 		agentRunner:                 agentRunner,
 		taskManager:                 taskManager,
+		workBoardShadow:             workBoardShadow,
 		shellManager:                shellManager,
 		mcpManager:                  mcpManager,
 		ownsAgentRunner:             ownsAgentRunner,
@@ -581,6 +597,7 @@ func newQueryEngineWithOptions(
 		subExec.SimpleTools = config.SimpleTools
 		subExec.AgentRunner = eng.agentRunner
 		subExec.TaskManager = eng.taskManager
+		subExec.workBoardShadow = eng.workBoardShadow
 		subExec.MCPManager = eng.mcpManager
 		subExec.SkillRegistry = eng.skillRegistry
 		subExec.WebFetchModel = eng.webFetchModel
@@ -2155,6 +2172,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	}
 	ctx = tools.WithAgentRunner(ctx, e.agentRunner)
 	ctx = tools.WithTaskManager(ctx, e.taskManager)
+	ctx = tools.WithWorkBoardShadowObserver(ctx, e.workBoardShadow)
 	ctx = tools.WithShellManager(ctx, e.shellManager)
 	if e.subagentExecutor != nil {
 		ctx = tools.WithAgentExecutor(ctx, e.subagentExecutor)
@@ -4420,6 +4438,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.sessionState = session.NewStateMachine()
 	e.activityTracker = session.NewActivityTracker()
 	e.appStateTasks = NewAppStateTaskStore()
+	// P31.1a is observation-only and deliberately does not participate in
+	// resume, fork, or new-session activation. Retaining the old lineage
+	// observer here would write later mutations to the source Session sidecar.
+	e.workBoardShadow = nil
+	e.config.WorkBoardShadow = false
 	e.config.SessionID = resumed.SessionID
 	e.config.ThreadID = restoredThreadID
 	e.config.AgentID = resumed.Metadata.AgentID
@@ -4479,6 +4502,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	}
 	e.deprecationWarning = modelcaps.CheckDeprecation(deprecationModel)
 	if e.subagentExecutor != nil {
+		e.subagentExecutor.workBoardShadow = nil
 		e.subagentExecutor.MemoryProjectRoot = restoreContext.cwd
 		e.subagentExecutor.PermissionProjectRoot = restoreContext.cwd
 		e.subagentExecutor.RootSessionID = resumed.SessionID

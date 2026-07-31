@@ -7,8 +7,22 @@ import (
 )
 
 func TestP31PromotionTaskCompatibilityBaseline(t *testing.T) {
+	for _, shadowEnabled := range []bool{false, true} {
+		name := "shadow_disabled"
+		if shadowEnabled {
+			name = "shadow_enabled"
+		}
+		t.Run(name, func(t *testing.T) {
+			runP31PromotionTaskCompatibilityBaseline(t, shadowEnabled)
+		})
+	}
+}
+
+func runP31PromotionTaskCompatibilityBaseline(t *testing.T, shadowEnabled bool) {
+	t.Helper()
 	manager := NewTaskManager()
 	ctx := WithTaskManager(context.Background(), manager)
+	ctx = p31PromotionShadowContext(ctx, shadowEnabled)
 
 	createResult, err := TaskCreateTool().ExecuteCtx(ctx, `{
 		"subject":"Alpha",
@@ -135,12 +149,29 @@ func TestP31PromotionTaskCompatibilityBaseline(t *testing.T) {
 }
 
 func TestP31PromotionCombinedTaskStopOutputAliasesBaseline(t *testing.T) {
+	for _, shadowEnabled := range []bool{false, true} {
+		name := "shadow_disabled"
+		if shadowEnabled {
+			name = "shadow_enabled"
+		}
+		t.Run(name, func(t *testing.T) {
+			runP31PromotionCombinedTaskStopOutputAliasesBaseline(t, shadowEnabled)
+		})
+	}
+}
+
+func runP31PromotionCombinedTaskStopOutputAliasesBaseline(
+	t *testing.T,
+	shadowEnabled bool,
+) {
+	t.Helper()
 	manager := NewTaskManager()
 	runner := NewAgentRunner(1)
 	ctx := WithAgentRunner(
 		WithTaskManager(context.Background(), manager),
 		runner,
 	)
+	ctx = p31PromotionShadowContext(ctx, shadowEnabled)
 
 	createResult, err := TaskTool().ExecuteCtx(
 		ctx,
@@ -236,6 +267,22 @@ func TestP31PromotionCombinedTaskStopOutputAliasesBaseline(t *testing.T) {
 }
 
 func TestP31PromotionTodoWriteCompatibilityBaseline(t *testing.T) {
+	for _, shadowEnabled := range []bool{false, true} {
+		name := "shadow_disabled"
+		if shadowEnabled {
+			name = "shadow_enabled"
+		}
+		t.Run(name, func(t *testing.T) {
+			runP31PromotionTodoWriteCompatibilityBaseline(t, shadowEnabled)
+		})
+	}
+}
+
+func runP31PromotionTodoWriteCompatibilityBaseline(
+	t *testing.T,
+	shadowEnabled bool,
+) {
+	t.Helper()
 	const (
 		sessionID    = "p31-promotion-root"
 		otherSession = "p31-promotion-other"
@@ -257,6 +304,7 @@ func TestP31PromotionTodoWriteCompatibilityBaseline(t *testing.T) {
 
 	tool := TodoWriteTool()
 	rootCtx := WithSessionID(context.Background(), sessionID)
+	rootCtx = p31PromotionShadowContext(rootCtx, shadowEnabled)
 	success := "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable"
 
 	result, err := tool.ExecuteCtx(rootCtx, `{
@@ -343,4 +391,14 @@ func TestP31PromotionTodoWriteCompatibilityBaseline(t *testing.T) {
 			}
 		})
 	}
+}
+
+func p31PromotionShadowContext(
+	ctx context.Context,
+	enabled bool,
+) context.Context {
+	if !enabled {
+		return ctx
+	}
+	return WithWorkBoardShadowObserver(ctx, &workBoardShadowObserverFixture{})
 }

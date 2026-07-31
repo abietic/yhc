@@ -273,7 +273,15 @@ func executeTodoWrite(ctx context.Context, input string) (string, error) {
 		stored = nil
 	}
 
-	SetTodoListForAgent(SessionIDFromCtx(ctx), AgentIDFromCtx(ctx), stored)
+	sessionID := SessionIDFromCtx(ctx)
+	agentID := AgentIDFromCtx(ctx)
+	SetTodoListForAgent(sessionID, agentID, stored)
+	observeWorkBoardTodos(
+		ctx,
+		sessionID,
+		agentID,
+		GetTodoListForAgent(sessionID, agentID),
+	)
 
 	return "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable", nil
 }

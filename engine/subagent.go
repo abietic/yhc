@@ -16,6 +16,7 @@ import (
 	"github.com/abietic/yhc/engine/compact"
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/memdir"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
@@ -81,6 +82,7 @@ type SubAgentExecutor struct {
 	WorktreeService *worktree.Service
 
 	agentDefinitionsMu       sync.RWMutex
+	workBoardShadow          *workboard.Shadow
 	worktreeBindingMu        sync.RWMutex
 	worktreeGeneration       uint64
 	goalBindingMu            sync.Mutex
@@ -1013,6 +1015,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		RepeatedToolCallPrompt:      e.ParentRepeatedToolCallPrompt,
 		AgentRunner:                 agentRunner,
 		TaskManager:                 taskManager,
+		workBoardShadow:             e.workBoardShadow,
 		MCPManager:                  mcpManager,
 		SkillRegistry:               skillRegistry,
 		WebFetchModel:               e.WebFetchModel,

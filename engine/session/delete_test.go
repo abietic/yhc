@@ -11,6 +11,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -316,6 +317,112 @@ func TestDeleteSession_RemovesRuntimeAndProjectGraphSidecars(t *testing.T) {
 		if _, err := os.Stat(rec.Path() + suffix); !os.IsNotExist(err) {
 			t.Fatalf("sidecar %q still exists: %v", suffix, err)
 		}
+	}
+}
+
+func TestDeleteSessionRemovesExactWorkBoardShadowSidecar(t *testing.T) {
+	dir := t.TempDir()
+	const sessionID = "workboard-shadow-delete"
+	rec := transcript.NewRecorder(sessionID, dir)
+	if err := rec.Record(
+		[]*schema.Message{{Role: schema.User, Content: "hello"}},
+		false,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	shadowPath, err := workboard.SidecarPath(dir, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shadowPath, []byte(`{"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := DeleteSession(DeleteOptions{SessionID: sessionID, Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.TranscriptRemoved || !result.WorkBoardShadowRemoved {
+		t.Fatalf("delete result = %#v", result)
+	}
+	if _, err := os.Lstat(shadowPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("WorkBoard shadow still exists: %v", err)
+	}
+}
+
+func TestDeleteSessionRejectsUnsafeWorkBoardShadowWithoutMutation(t *testing.T) {
+	dir := t.TempDir()
+	const sessionID = "workboard-shadow-unsafe"
+	rec := transcript.NewRecorder(sessionID, dir)
+	if err := rec.Record(
+		[]*schema.Message{{Role: schema.User, Content: "hello"}},
+		false,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	shadowPath, err := workboard.SidecarPath(dir, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, shadowPath); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	if _, err := DeleteSession(DeleteOptions{
+		SessionID: sessionID,
+		Dir:       dir,
+	}); err == nil {
+		t.Fatal("expected unsafe WorkBoard shadow rejection")
+	}
+	if _, err := os.Stat(rec.Path()); err != nil {
+		t.Fatalf("preflight rejection removed transcript: %v", err)
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "outside" {
+		t.Fatalf("outside target changed: data=%q err=%v", data, err)
+	}
+}
+
+func TestDeleteSessionRejectsWorkBoardShadowAppearingBeforeMutation(t *testing.T) {
+	dir := t.TempDir()
+	const sessionID = "workboard-shadow-race"
+	rec := transcript.NewRecorder(sessionID, dir)
+	if err := rec.Record(
+		[]*schema.Message{{Role: schema.User, Content: "hello"}},
+		false,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	shadowPath, err := workboard.SidecarPath(dir, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := DeleteSession(DeleteOptions{
+		SessionID: sessionID,
+		Dir:       dir,
+		beforeMutation: func() {
+			if writeErr := os.WriteFile(shadowPath, []byte("new"), 0o600); writeErr != nil {
+				t.Errorf("create replacement sidecar: %v", writeErr)
+			}
+		},
+	}); err == nil || !strings.Contains(err.Error(), "appeared before deletion") {
+		t.Fatalf("delete error = %v", err)
+	}
+	if _, err := os.Stat(rec.Path()); err != nil {
+		t.Fatalf("race rejection removed transcript: %v", err)
 	}
 }
 

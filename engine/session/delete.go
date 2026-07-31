@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/abietic/yhc/engine/internal/workboard"
 )
 
 const (
@@ -54,6 +56,9 @@ type DeleteResult struct {
 	// MediaRemoved is true when a validated private media sidecar existed and
 	// was removed after the transcript.
 	MediaRemoved bool
+	// WorkBoardShadowRemoved is true when the optional P31.1a observation
+	// sidecar existed and was removed after the transcript.
+	WorkBoardShadowRemoved bool
 }
 
 // DeleteSession removes a session's transcript file and updates lineage.
@@ -86,6 +91,19 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 			return nil, err
 		}
 	}
+	workBoardShadowPath, err := workboard.SidecarPath(
+		filepath.Dir(transcriptPath),
+		opts.SessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	workBoardShadowInfo, err := preflightWorkBoardShadowDelete(
+		workBoardShadowPath,
+	)
+	if err != nil {
+		return nil, err
+	}
 
 	bytesFreed := info.Size()
 
@@ -106,6 +124,12 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 		if err := mediaPlan.revalidate(); err != nil {
 			return nil, err
 		}
+	}
+	if err := revalidateWorkBoardShadowDelete(
+		workBoardShadowPath,
+		workBoardShadowInfo,
+	); err != nil {
+		return nil, err
 	}
 
 	// Remove the transcript file.
@@ -128,6 +152,13 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 			)
 		}
 	}
+	workBoardShadowRemoved := false
+	if workBoardShadowInfo != nil {
+		if err := os.Remove(workBoardShadowPath); err != nil {
+			return nil, fmt.Errorf("remove WorkBoard shadow sidecar: %w", err)
+		}
+		workBoardShadowRemoved = true
+	}
 	mediaRemoved := false
 	if mediaPlan != nil {
 		if err := mediaPlan.remove(); err != nil {
@@ -137,10 +168,11 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 	}
 
 	result := &DeleteResult{
-		SessionID:         opts.SessionID,
-		TranscriptRemoved: true,
-		BytesFreed:        bytesFreed,
-		MediaRemoved:      mediaRemoved,
+		SessionID:              opts.SessionID,
+		TranscriptRemoved:      true,
+		BytesFreed:             bytesFreed,
+		MediaRemoved:           mediaRemoved,
+		WorkBoardShadowRemoved: workBoardShadowRemoved,
 	}
 
 	// If the deleted session had a parent, check if the parent should be marked as leaf.
@@ -156,6 +188,44 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 	}
 
 	return result, nil
+}
+
+func preflightWorkBoardShadowDelete(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("preflight WorkBoard shadow sidecar: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, errors.New("WorkBoard shadow sidecar is not a regular file")
+	}
+	return info, nil
+}
+
+func revalidateWorkBoardShadowDelete(path string, expected os.FileInfo) error {
+	if expected == nil {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("revalidate WorkBoard shadow sidecar: %w", err)
+		}
+		_ = info
+		return errors.New("WorkBoard shadow sidecar appeared before deletion")
+	}
+	current, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("revalidate WorkBoard shadow sidecar: %w", err)
+	}
+	if current.Mode()&os.ModeSymlink != 0 ||
+		!current.Mode().IsRegular() ||
+		!os.SameFile(expected, current) {
+		return errors.New("WorkBoard shadow sidecar changed before deletion")
+	}
+	return nil
 }
 
 type mediaDeletePlan struct {

@@ -80,7 +80,13 @@ func TaskCreateTool() ToolImpl {
 		},
 		Execute: executeTaskCreate,
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			return executeTaskCreateWithManager(input, TaskManagerFromCtx(ctx))
+			manager := TaskManagerFromCtx(ctx)
+			result, err := executeTaskCreateWithManager(input, manager)
+			if err != nil {
+				return "", err
+			}
+			observeWorkBoardTasks(ctx, manager)
+			return result, nil
 		},
 	}
 }

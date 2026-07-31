@@ -39,11 +39,19 @@ func TaskStopTool() ToolImpl {
 		},
 		Execute: executeTaskStop,
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			return executeTaskStopWithRuntime(
+			manager := TaskManagerFromCtx(ctx)
+			result, mutated, err := executeTaskStopWithRuntimeAndMutation(
 				input,
 				AgentRunnerFromCtx(ctx),
-				TaskManagerFromCtx(ctx),
+				manager,
 			)
+			if err != nil {
+				return "", err
+			}
+			if mutated {
+				observeWorkBoardTasks(ctx, manager)
+			}
+			return result, nil
 		},
 	}
 }
@@ -61,19 +69,28 @@ func executeTaskStopWithRuntime(
 	runner *AgentRunner,
 	manager *TaskManager,
 ) (string, error) {
+	result, _, err := executeTaskStopWithRuntimeAndMutation(input, runner, manager)
+	return result, err
+}
+
+func executeTaskStopWithRuntimeAndMutation(
+	input string,
+	runner *AgentRunner,
+	manager *TaskManager,
+) (string, bool, error) {
 	var params struct {
 		TaskID  string `json:"task_id"`
 		TaskId  string `json:"taskId"` //nolint:revive // backward compat JSON key
 		ShellID string `json:"shell_id"`
 	}
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
-		return "", fmt.Errorf("task stop: invalid params: %w", err)
+		return "", false, fmt.Errorf("task stop: invalid params: %w", err)
 	}
 
 	// Support both task_id and shell_id (deprecated KillShell compat).
 	id := firstNonEmpty(params.TaskID, params.TaskId, params.ShellID)
 	if strings.TrimSpace(id) == "" {
-		return "", fmt.Errorf("task stop: missing required parameter: task_id")
+		return "", false, fmt.Errorf("task stop: missing required parameter: task_id")
 	}
 	id = strings.TrimSpace(id)
 
@@ -84,31 +101,31 @@ func executeTaskStopWithRuntime(
 		if runner != nil {
 			if _, agentFound := runner.GetAgent(id); agentFound {
 				if err := runner.AbortAgent(id); err != nil {
-					return "", fmt.Errorf("task stop: %s", err.Error())
+					return "", false, fmt.Errorf("task stop: %s", err.Error())
 				}
-				return formatStopResult(id, "local_agent", ""), nil
+				return formatStopResult(id, "local_agent", ""), false, nil
 			}
 		}
-		return "", fmt.Errorf("task stop: no task found with ID: %s", id)
+		return "", false, fmt.Errorf("task stop: no task found with ID: %s", id)
 	}
 
 	// Check if task is already in a terminal state — handle gracefully.
 	if isTerminalLocalTaskStatus(task.Status) {
-		return formatStopResult(task.ID, "local_task", task.Subject), nil
+		return formatStopResult(task.ID, "local_task", task.Subject), false, nil
 	}
 
 	// Validate the task is in a stoppable state.
 	if task.Status != TaskStatusInProgress && task.Status != TaskStatusRunning && task.Status != TaskStatusPending {
-		return "", fmt.Errorf("task stop: task %s is not running (status: %s)", id, task.Status)
+		return "", false, fmt.Errorf("task stop: task %s is not running (status: %s)", id, task.Status)
 	}
 
 	// Perform the stop via TaskManager — transitions to "killed" status.
 	stoppedTask, err := manager.Stop(id)
 	if err != nil {
-		return "", fmt.Errorf("task stop: %s", err.Error())
+		return "", false, fmt.Errorf("task stop: %s", err.Error())
 	}
 
-	return formatStopResult(stoppedTask.ID, "local_task", stoppedTask.Subject), nil
+	return formatStopResult(stoppedTask.ID, "local_task", stoppedTask.Subject), true, nil
 }
 
 // formatStopResult builds the structured stop result matching the reference's
