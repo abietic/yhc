@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine"
 	enginesession "github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 )
@@ -137,6 +139,138 @@ func TestSessionsCLILifecycleUsesCanonicalServiceWithoutTUI(t *testing.T) {
 	)
 }
 
+func TestSessionsCLIWorkBoardRecoveryAndDelete(t *testing.T) {
+	root, transcriptDir := prepareSessionCLIProject(t)
+	const sessionID = "workboard-administration"
+	runtime := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:     sessionID,
+		ThreadID:      sessionID,
+		CWD:           root,
+		TranscriptDir: transcriptDir,
+	})
+	if _, err := runtime.GetTaskManager().CreateWithError(
+		"baseline",
+		"recovery baseline",
+		"",
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.GetTaskManager().CreateWithError(
+		"discarded",
+		"post-cutover mutation",
+		"",
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	runtime.Close()
+
+	authorityPath := filepath.Join(
+		transcriptDir,
+		sessionID+".workboard-v2.json",
+	)
+	var before struct {
+		BoardID string `json:"board_id"`
+		Board   struct {
+			Revision uint64 `json:"revision"`
+		} `json:"board"`
+	}
+	data, err := os.ReadFile(authorityPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &before); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, err := executeSessionCLI(
+		context.Background(),
+		t,
+		"sessions",
+		"recover-workboard",
+		sessionID,
+		"--board-id",
+		before.BoardID,
+		"--revision",
+		fmt.Sprint(before.Board.Revision),
+		"--acknowledge-data-loss",
+		"--output-format",
+		"json",
+	)
+	if err != nil {
+		t.Fatalf(
+			"recover WorkBoard: stdout=%q stderr=%q err=%v",
+			stdout,
+			stderr,
+			err,
+		)
+	}
+	var recovered struct {
+		Operation string                         `json:"operation"`
+		Status    string                         `json:"status"`
+		Result    sessionWorkBoardRecoveryOutput `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &recovered); err != nil {
+		t.Fatal(err)
+	}
+	if recovered.Operation != "sessions.recover-workboard" ||
+		recovered.Status != "completed" ||
+		recovered.Result.SessionID != sessionID ||
+		recovered.Result.PreviousBoardID != before.BoardID ||
+		recovered.Result.PreviousRevision != before.Board.Revision ||
+		recovered.Result.RecoveredBoardID == "" ||
+		recovered.Result.RecoveredBoardID == before.BoardID {
+		t.Fatalf("recovery output = %+v", recovered)
+	}
+
+	stdout, stderr, err = executeSessionCLI(
+		context.Background(),
+		t,
+		"sessions",
+		"delete",
+		sessionID,
+		"--output-format",
+		"json",
+	)
+	if err != nil {
+		t.Fatalf(
+			"delete WorkBoard Session: stdout=%q stderr=%q err=%v",
+			stdout,
+			stderr,
+			err,
+		)
+	}
+	var deleted struct {
+		Operation string              `json:"operation"`
+		Status    string              `json:"status"`
+		Result    sessionDeleteOutput `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &deleted); err != nil {
+		t.Fatal(err)
+	}
+	if deleted.Operation != "sessions.delete" ||
+		deleted.Status != "completed" ||
+		deleted.Result.SessionID != sessionID ||
+		!deleted.Result.TranscriptRemoved ||
+		!deleted.Result.WorkBoardAuthorityRemoved ||
+		!deleted.Result.CleanupCompleted {
+		t.Fatalf("delete output = %+v", deleted)
+	}
+	assertSessionTranscriptNames(t, root)
+	for _, suffix := range []string{
+		".workboard-v2.json",
+		".workboard-authority-v1.json",
+		".workboard-legacy-backup-v1.json",
+	} {
+		if _, err := os.Lstat(
+			filepath.Join(transcriptDir, sessionID+suffix),
+		); !os.IsNotExist(err) {
+			t.Fatalf("delete left WorkBoard artifact %s: %v", suffix, err)
+		}
+	}
+}
+
 func TestSessionsCLIFailureCancellationAndUnsupportedMutations(t *testing.T) {
 	root, _ := prepareSessionCLIProject(t)
 	stdout, stderr, err := executeSessionCLI(
@@ -175,7 +309,7 @@ func TestSessionsCLIFailureCancellationAndUnsupportedMutations(t *testing.T) {
 		t.Fatalf("cancelled envelope = %#v", cancelled)
 	}
 
-	for _, operation := range []string{"archive", "delete"} {
+	for _, operation := range []string{"archive"} {
 		_, _, err = executeSessionCLI(context.Background(), t, "sessions", operation, "anything")
 		if ExitCode(err) != ExitUsage {
 			t.Fatalf("sessions %s exit=%d err=%v", operation, ExitCode(err), err)

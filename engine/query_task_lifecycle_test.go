@@ -80,7 +80,7 @@ func TestChildTaskLifecycleReachesSharedRootProjectionExactlyOnce(t *testing.T) 
 		SessionID:     "root-task-lineage",
 		ThreadID:      "root-task-lineage",
 		CWD:           t.TempDir(),
-		TranscriptDir: t.TempDir(),
+		TranscriptDir: p311bPrivateDir(t),
 		TaskManager:   manager,
 		RuntimeState:  runtimeState,
 	})
@@ -95,7 +95,7 @@ func TestChildTaskLifecycleReachesSharedRootProjectionExactlyOnce(t *testing.T) 
 		ParentThreadID:  "root-task-lineage",
 		AgentID:         "agent-task-lineage",
 		CWD:             t.TempDir(),
-		TranscriptDir:   t.TempDir(),
+		TranscriptDir:   p311bPrivateDir(t),
 		ChatModel:       &taskLifecycleModel{},
 		Model:           "test-model",
 		MaxTurns:        3,

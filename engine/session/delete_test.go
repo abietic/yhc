@@ -13,6 +13,7 @@ import (
 
 	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/transcript"
+	"github.com/abietic/yhc/tools"
 )
 
 // --- Deletion Tests ---
@@ -105,6 +106,94 @@ func TestDeleteSession_MissingTranscriptWrapsNotExist(t *testing.T) {
 	_, err := DeleteSession(DeleteOptions{SessionID: "missing", Dir: t.TempDir()})
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected os.ErrNotExist, got %v", err)
+	}
+}
+
+func TestDeleteSession_WorkBoardPartialCleanupRetry(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const sessionID = "workboard-cleanup-retry"
+	recorder := transcript.NewRecorder(sessionID, dir)
+	if err := recorder.Record(
+		[]*schema.Message{{Role: schema.User, Content: "hello"}},
+		false,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	manager := tools.NewTaskManager()
+	if _, err := workboard.BindLogicalWorkAdapter(
+		workboard.AdapterConfig{
+			SessionID:   sessionID,
+			Dir:         dir,
+			LeaderScope: tools.TodoScope{SessionID: sessionID},
+		},
+		manager,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.CreateWithError(
+		"task",
+		"description",
+		"",
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	removals := 0
+	result, err := DeleteSession(DeleteOptions{
+		SessionID: sessionID,
+		Dir:       dir,
+		removeWorkBoard: func(path string) error {
+			if _, statErr := os.Lstat(
+				filepath.Join(dir, sessionID+".jsonl"),
+			); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf(
+					"WorkBoard cleanup ran before transcript removal: %v",
+					statErr,
+				)
+			}
+			removals++
+			if removals == 2 {
+				return errors.New("injected cleanup failure")
+			}
+			return os.Remove(path)
+		},
+	})
+	if result == nil || !result.TranscriptRemoved {
+		t.Fatalf("partial delete result = %#v", result)
+	}
+	if !errors.Is(err, ErrSessionCleanupPending) {
+		t.Fatalf("partial delete error = %v", err)
+	}
+
+	retried, err := DeleteSession(DeleteOptions{
+		SessionID: sessionID,
+		Dir:       dir,
+	})
+	if err != nil {
+		t.Fatalf("retry cleanup: %v", err)
+	}
+	if retried.TranscriptRemoved ||
+		!retried.WorkBoardAuthorityRemoved ||
+		!retried.CleanupCompleted {
+		t.Fatalf("retry cleanup result = %#v", retried)
+	}
+	for _, suffix := range []string{
+		workboard.AuthorityMarkerSuffix,
+		workboard.AuthorityRecordSuffix,
+		workboard.LegacyBackupSuffix,
+	} {
+		if _, statErr := os.Lstat(
+			filepath.Join(dir, sessionID+suffix),
+		); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("WorkBoard artifact %s remains: %v", suffix, statErr)
+		}
 	}
 }
 

@@ -35,7 +35,10 @@ func TestTodoWriteUsesTrustedSessionAndAgentScope(t *testing.T) {
 		Status:     "in_progress",
 		ActiveForm: "Verifying root scope",
 	}}
-	rootCtx := WithSessionID(context.Background(), rootSession)
+	rootCtx := WithNonSessionLogicalWorkScope(
+		context.Background(),
+		rootSession,
+	)
 	if _, err := tool.ExecuteCtx(
 		rootCtx,
 		`{"session_id":"forged-session","todos":[{"content":"Verify root scope","status":"in_progress","activeForm":"Verifying root scope"}]}`,
@@ -54,7 +57,10 @@ func TestTodoWriteUsesTrustedSessionAndAgentScope(t *testing.T) {
 		Status:     "pending",
 		ActiveForm: "Verifying child scope",
 	}}
-	childCtx := WithAgentID(WithSessionID(context.Background(), rootSession), agentID)
+	childCtx := WithAgentID(
+		WithNonSessionLogicalWorkScope(context.Background(), rootSession),
+		agentID,
+	)
 	if _, err := tool.ExecuteCtx(
 		childCtx,
 		`{"todos":[{"content":"Verify child scope","status":"pending","activeForm":"Verifying child scope"}]}`,

@@ -259,29 +259,41 @@ func executeTodoWrite(ctx context.Context, input string) (string, error) {
 		}
 	}
 
-	// If all tasks completed, clear the list (mirrors reference behavior).
-	allDone := true
-	for _, item := range params.Todos {
-		if item.Status != "completed" {
-			allDone = false
-			break
+	scope := todoScopeFromCtx(ctx)
+	if authority := logicalWorkAuthorityFromCtx(ctx); authority != nil {
+		if err := authority.ReplaceTodos(scope, params.Todos); err != nil {
+			return "", err
 		}
+	} else {
+		if err := durableLogicalWorkScopeError(ctx); err != nil {
+			return "", err
+		}
+		// If all tasks completed, clear the process-local compatibility list
+		// while an authoritative adapter retains completed evidence.
+		allDone := true
+		for _, item := range params.Todos {
+			if item.Status != "completed" {
+				allDone = false
+				break
+			}
+		}
+		stored := params.Todos
+		if allDone {
+			stored = nil
+		}
+		processScope := nonSessionLogicalWorkScopeFromCtx(ctx)
+		if processScope == "" {
+			processScope = "direct"
+		}
+		agentID := AgentIDFromCtx(ctx)
+		SetTodoListForAgent(processScope, agentID, stored)
+		observeWorkBoardTodos(
+			ctx,
+			processScope,
+			agentID,
+			GetTodoListForAgent(processScope, agentID),
+		)
 	}
-
-	stored := params.Todos
-	if allDone {
-		stored = nil
-	}
-
-	sessionID := SessionIDFromCtx(ctx)
-	agentID := AgentIDFromCtx(ctx)
-	SetTodoListForAgent(sessionID, agentID, stored)
-	observeWorkBoardTodos(
-		ctx,
-		sessionID,
-		agentID,
-		GetTodoListForAgent(sessionID, agentID),
-	)
 
 	return "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable", nil
 }

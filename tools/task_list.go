@@ -47,7 +47,11 @@ func TaskListTool() ToolImpl {
 		},
 		Execute: executeTaskList,
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			return executeTaskListWithManager(input, TaskManagerFromCtx(ctx))
+			manager, err := taskManagerForToolContext(ctx)
+			if err != nil {
+				return "", err
+			}
+			return executeTaskListWithManager(input, manager)
 		},
 	}
 }

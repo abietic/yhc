@@ -1221,11 +1221,17 @@ func TestClearPersistenceFailureLeavesActiveContextUntouched(t *testing.T) {
 	if err := os.WriteFile(blockedDir, []byte("block transcript mkdir"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	taskManager, logicalWorkAdapter := p311bBoundLogicalWorkFixture(
+		t,
+		"clear-persist-failure",
+	)
 	eng := NewQueryEngine(QueryEngineConfig{
-		SessionID:         "clear-persist-failure",
-		CWD:               root,
-		TranscriptDir:     blockedDir,
-		CommandEntrypoint: commands.EntrypointPlain,
+		SessionID:          "clear-persist-failure",
+		CWD:                root,
+		TranscriptDir:      blockedDir,
+		CommandEntrypoint:  commands.EntrypointPlain,
+		TaskManager:        taskManager,
+		logicalWorkAdapter: logicalWorkAdapter,
 	})
 	t.Cleanup(eng.Close)
 	eng.SetResumedMessages([]*schema.Message{
@@ -1252,11 +1258,17 @@ func TestNewPersistenceFailureLeavesSourceIdentityUntouched(t *testing.T) {
 	if err := os.WriteFile(blockedDir, []byte("block transcript mkdir"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	taskManager, logicalWorkAdapter := p311bBoundLogicalWorkFixture(
+		t,
+		"new-persist-failure",
+	)
 	eng := NewQueryEngine(QueryEngineConfig{
-		SessionID:         "new-persist-failure",
-		CWD:               root,
-		TranscriptDir:     blockedDir,
-		CommandEntrypoint: commands.EntrypointPlain,
+		SessionID:          "new-persist-failure",
+		CWD:                root,
+		TranscriptDir:      blockedDir,
+		CommandEntrypoint:  commands.EntrypointPlain,
+		TaskManager:        taskManager,
+		logicalWorkAdapter: logicalWorkAdapter,
 	})
 	t.Cleanup(eng.Close)
 	eng.SetResumedMessages([]*schema.Message{

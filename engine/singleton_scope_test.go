@@ -185,40 +185,46 @@ func TestTaskManagerIsolationBetweenEngines(t *testing.T) {
 
 func TestConcurrentTaskInspectionRemainsEngineScoped(t *testing.T) {
 	engine1 := NewQueryEngine(QueryEngineConfig{
-		CWD: t.TempDir(), TranscriptDir: t.TempDir(),
+		CWD: t.TempDir(), TranscriptDir: p311bPrivateDir(t),
 	})
 	engine2 := NewQueryEngine(QueryEngineConfig{
-		CWD: t.TempDir(), TranscriptDir: t.TempDir(),
+		CWD: t.TempDir(), TranscriptDir: p311bPrivateDir(t),
 	})
 	t.Cleanup(engine1.Close)
 	t.Cleanup(engine2.Close)
 
 	start := make(chan struct{})
-	errs := make(chan error, 2)
+	errs := make(chan error, 4)
 	var writers sync.WaitGroup
 	writers.Add(2)
 	go func() {
 		defer writers.Done()
 		<-start
 		for i := range 64 {
-			engine1.GetTaskManager().Create(
+			if _, err := engine1.GetTaskManager().CreateWithError(
 				fmt.Sprintf("engine-one-%d", i),
 				"private",
 				"",
 				nil,
-			)
+			); err != nil {
+				errs <- fmt.Errorf("engine one task create: %w", err)
+				return
+			}
 		}
 	}()
 	go func() {
 		defer writers.Done()
 		<-start
 		for i := range 64 {
-			engine2.GetTaskManager().Create(
+			if _, err := engine2.GetTaskManager().CreateWithError(
 				fmt.Sprintf("engine-two-%d", i),
 				"private",
 				"",
 				nil,
-			)
+			); err != nil {
+				errs <- fmt.Errorf("engine two task create: %w", err)
+				return
+			}
 		}
 	}()
 
@@ -273,8 +279,14 @@ func TestWebFetchSideModelPerEngine(t *testing.T) {
 }
 
 func TestConcurrentEnginesOwnAndShutdownIndependentRuntimes(t *testing.T) {
-	engine1 := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), TranscriptDir: t.TempDir()})
-	engine2 := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), TranscriptDir: t.TempDir()})
+	engine1 := NewQueryEngine(QueryEngineConfig{
+		CWD:           t.TempDir(),
+		TranscriptDir: p311bPrivateDir(t),
+	})
+	engine2 := NewQueryEngine(QueryEngineConfig{
+		CWD:           t.TempDir(),
+		TranscriptDir: p311bPrivateDir(t),
+	})
 	t.Cleanup(engine1.Close)
 	t.Cleanup(engine2.Close)
 	if engine1.agentRunner == engine2.agentRunner ||
@@ -283,7 +295,14 @@ func TestConcurrentEnginesOwnAndShutdownIndependentRuntimes(t *testing.T) {
 		t.Fatal("top-level engines unexpectedly share runtime dependencies")
 	}
 
-	engine1.GetTaskManager().Create("engine-one", "private task", "", nil)
+	if _, err := engine1.GetTaskManager().CreateWithError(
+		"engine-one",
+		"private task",
+		"",
+		nil,
+	); err != nil {
+		t.Fatal(err)
+	}
 	if got := engine1.RuntimeInspectionSnapshot().Tasks.LocalTasks; len(got) != 1 {
 		t.Fatalf("engine1 local tasks = %#v", got)
 	}

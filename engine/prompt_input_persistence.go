@@ -37,7 +37,7 @@ func (e *QueryEngine) persistAdmittedPromptMedia(
 		TurnID:  turnID,
 		Parts:   make([]promptrecord.Part, 0, len(input.parts)),
 	}
-	if err := os.MkdirAll(filepath.Dir(recorder.Path()), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(recorder.Path()), 0o700); err != nil {
 		return promptrecord.Record{}, newPromptAdmissionError(
 			firstDurablePromptPart(input),
 			promptPartKindAt(input, firstDurablePromptPart(input)),

@@ -107,6 +107,8 @@ type QueryEngine struct {
 	agentRunner                  *tools.AgentRunner
 	taskManager                  *tools.TaskManager
 	workBoardShadow              *workboard.Shadow
+	logicalWorkAdapter           *workboard.LogicalWorkAdapter
+	logicalWorkErr               error
 	shellManager                 *tools.ShellManager
 	mcpManager                   *tools.MCPToolManager
 	ownsAgentRunner              bool
@@ -198,6 +200,7 @@ type QueryEngineConfig struct {
 	AgentRunner               *tools.AgentRunner
 	TaskManager               *tools.TaskManager
 	WorkBoardShadow           bool // trusted, off-by-default P31.1a rollout switch
+	logicalWorkAdapter        *workboard.LogicalWorkAdapter
 	ShellManager              *tools.ShellManager
 	MCPManager                *tools.MCPToolManager
 	OwnsMCPManager            bool
@@ -356,6 +359,78 @@ func newQueryEngineWithOptions(
 	if taskManager == nil {
 		taskManager = tools.NewTaskManager()
 	}
+	var logicalWorkAdapter *workboard.LogicalWorkAdapter
+	var logicalWorkErr error
+	logicalWorkScope := tools.TodoScope{
+		SessionID: config.SessionID,
+		AgentID:   config.AgentID,
+	}
+	boundTaskAuthority, taskAuthorityBound := taskManager.BoundAuthority()
+	switch {
+	case config.logicalWorkAdapter != nil:
+		logicalWorkAdapter = config.logicalWorkAdapter
+		if !taskManager.AuthorityBound() {
+			logicalWorkErr = fmt.Errorf(
+				"workboard authority: shared TaskManager is not bound",
+			)
+		} else {
+			var logicalWorkTodos []tools.TodoItem
+			if logicalWorkAdapter.Mode() == workboard.AuthorityModeLegacy {
+				logicalWorkTodos = tools.GetTodoListForAgent(
+					config.SessionID,
+					config.AgentID,
+				)
+			}
+			logicalWorkErr = logicalWorkAdapter.RegisterTodoScope(
+				logicalWorkScope,
+				logicalWorkTodos,
+			)
+		}
+	case construction.administration || construction.restoreStaging:
+		store, storeErr := workboard.NewStore(workboard.StoreConfig{
+			Dir:       config.TranscriptDir,
+			SessionID: config.SessionID,
+		})
+		if storeErr == nil {
+			_, storeErr = store.Inspect()
+		}
+		logicalWorkErr = storeErr
+	case taskAuthorityBound:
+		var ok bool
+		logicalWorkAdapter, ok = boundTaskAuthority.(*workboard.LogicalWorkAdapter)
+		if !ok {
+			logicalWorkErr = fmt.Errorf(
+				"workboard authority: shared TaskManager has an incompatible authority",
+			)
+		} else {
+			var logicalWorkTodos []tools.TodoItem
+			if logicalWorkAdapter.Mode() == workboard.AuthorityModeLegacy {
+				logicalWorkTodos = tools.GetTodoListForAgent(
+					config.SessionID,
+					config.AgentID,
+				)
+			}
+			logicalWorkErr = logicalWorkAdapter.RegisterTodoScope(
+				logicalWorkScope,
+				logicalWorkTodos,
+			)
+		}
+	default:
+		logicalWorkTodos := tools.GetTodoListForAgent(
+			config.SessionID,
+			config.AgentID,
+		)
+		logicalWorkAdapter, logicalWorkErr = workboard.BindLogicalWorkAdapter(
+			workboard.AdapterConfig{
+				SessionID:   config.SessionID,
+				Dir:         config.TranscriptDir,
+				LeaderScope: logicalWorkScope,
+				LeaderTodos: logicalWorkTodos,
+				Clock:       config.Clock,
+			},
+			taskManager,
+		)
+	}
 	workBoardShadow := config.workBoardShadow
 	if workBoardShadow == nil &&
 		config.WorkBoardShadow &&
@@ -412,6 +487,8 @@ func newQueryEngineWithOptions(
 		agentRunner:                 agentRunner,
 		taskManager:                 taskManager,
 		workBoardShadow:             workBoardShadow,
+		logicalWorkAdapter:          logicalWorkAdapter,
+		logicalWorkErr:              logicalWorkErr,
 		shellManager:                shellManager,
 		mcpManager:                  mcpManager,
 		ownsAgentRunner:             ownsAgentRunner,
@@ -598,6 +675,7 @@ func newQueryEngineWithOptions(
 		subExec.AgentRunner = eng.agentRunner
 		subExec.TaskManager = eng.taskManager
 		subExec.workBoardShadow = eng.workBoardShadow
+		subExec.logicalWorkAdapter = eng.logicalWorkAdapter
 		subExec.MCPManager = eng.mcpManager
 		subExec.SkillRegistry = eng.skillRegistry
 		subExec.WebFetchModel = eng.webFetchModel
@@ -828,6 +906,18 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 	}()
 	events := make(chan QueryEvent, 256)
+	e.mu.Lock()
+	logicalWorkErr := e.logicalWorkErr
+	e.mu.Unlock()
+	if logicalWorkErr != nil {
+		terminal := Terminal{
+			Reason: TerminalModelError,
+			Err:    logicalWorkErr,
+		}
+		events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
+		close(events)
+		return events, terminal
+	}
 	if err := e.ensureRestoreStagingCommitted(); err != nil {
 		terminal := Terminal{
 			Reason: TerminalModelError,
@@ -1990,14 +2080,28 @@ func (e *QueryEngine) recordTranscriptBoundary(
 		return nil
 	}
 	usage := e.providerUsageSummary()
-	if err := recorder.RecordLifecycleBoundaryWithUsage(
-		kind,
-		messages,
-		e.replacementRecords(),
-		snapshotFileStateCache(fileStateCache),
-		usage,
-		true,
-	); err != nil {
+	commit := func() error {
+		return recorder.RecordLifecycleBoundaryWithUsage(
+			kind,
+			messages,
+			e.replacementRecords(),
+			snapshotFileStateCache(fileStateCache),
+			usage,
+			true,
+		)
+	}
+	var err error
+	if kind == transcript.LifecycleCompact &&
+		e.logicalWorkAdapter != nil {
+		err = e.logicalWorkAdapter.WithStableLifecycle(func(
+			workboard.LifecycleSnapshot,
+		) error {
+			return commit()
+		})
+	} else {
+		err = commit()
+	}
+	if err != nil {
 		return err
 	}
 	e.settleRuntimeItemsFromMessages(messages)
@@ -2172,6 +2276,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	}
 	ctx = tools.WithAgentRunner(ctx, e.agentRunner)
 	ctx = tools.WithTaskManager(ctx, e.taskManager)
+	ctx = tools.WithLogicalWorkAuthority(ctx, e.logicalWorkAdapter)
 	ctx = tools.WithWorkBoardShadowObserver(ctx, e.workBoardShadow)
 	ctx = tools.WithShellManager(ctx, e.shellManager)
 	if e.subagentExecutor != nil {
@@ -4189,6 +4294,37 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if sourceDir == "" {
 		sourceDir = e.config.TranscriptDir
 	}
+	logicalWorkSeed := tools.TaskManagerSnapshot{NextID: 1}
+	if forkSeed, exists := e.sessionService.logicalWorkSeed(
+		resumed.SessionID,
+	); exists {
+		logicalWorkSeed = forkSeed
+	} else if e.logicalWorkAdapter != nil &&
+		e.config.SessionID == resumed.SessionID {
+		logicalWorkSeed = e.logicalWorkAdapter.LegacyTaskSnapshot()
+	}
+	preparedLogicalWork, err := workboard.NewLogicalWorkAdapter(
+		workboard.AdapterConfig{
+			SessionID: resumed.SessionID,
+			Dir:       sourceDir,
+			LeaderScope: tools.TodoScope{
+				SessionID: resumed.SessionID,
+				AgentID:   resumed.Metadata.AgentID,
+			},
+			LeaderTodos: tools.GetTodoListForAgent(
+				resumed.SessionID,
+				resumed.Metadata.AgentID,
+			),
+			Clock: e.config.Clock,
+		},
+		logicalWorkSeed,
+	)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"resume WorkBoard authority preflight: %w",
+			err,
+		)
+	}
 	recorder := transcript.NewRecorder(resumed.SessionID, sourceDir)
 	loaded, loadErr := recorder.LoadFullContext(ctx)
 	if loadErr != nil {
@@ -4418,6 +4554,36 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		modelAdmission.warnings...,
 	)
 
+	var releaseLogicalWorkActivation func()
+	if !stagedRestore && !e.administrationOnly {
+		switch {
+		case e.logicalWorkAdapter != nil:
+			releaseLogicalWorkActivation, err = e.logicalWorkAdapter.BeginActivation(preparedLogicalWork)
+			if err != nil {
+				return nil, fmt.Errorf(
+					"activate WorkBoard authority: %w",
+					err,
+				)
+			}
+		default:
+			err = e.taskManager.BindAuthority(func(
+				tools.TaskManagerSnapshot,
+			) (tools.TaskAuthority, error) {
+				return preparedLogicalWork, nil
+			})
+			if err != nil {
+				return nil, err
+			}
+			e.logicalWorkAdapter = preparedLogicalWork
+		}
+	}
+	if releaseLogicalWorkActivation != nil {
+		defer func() {
+			if releaseLogicalWorkActivation != nil {
+				releaseLogicalWorkActivation()
+			}
+		}()
+	}
 	if e.ownsShellManager && e.shellManager != nil {
 		_ = e.shellManager.KillAll()
 	}
@@ -4443,6 +4609,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	// observer here would write later mutations to the source Session sidecar.
 	e.workBoardShadow = nil
 	e.config.WorkBoardShadow = false
+	e.logicalWorkErr = nil
 	e.config.SessionID = resumed.SessionID
 	e.config.ThreadID = restoredThreadID
 	e.config.AgentID = resumed.Metadata.AgentID
@@ -4503,6 +4670,8 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.deprecationWarning = modelcaps.CheckDeprecation(deprecationModel)
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.workBoardShadow = nil
+		e.subagentExecutor.TaskManager = e.taskManager
+		e.subagentExecutor.logicalWorkAdapter = e.logicalWorkAdapter
 		e.subagentExecutor.MemoryProjectRoot = restoreContext.cwd
 		e.subagentExecutor.PermissionProjectRoot = restoreContext.cwd
 		e.subagentExecutor.RootSessionID = resumed.SessionID
@@ -4545,6 +4714,10 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.planActiveTurnID = turnID
 	e.mu.Unlock()
 	e.goalMu.Unlock()
+	if releaseLogicalWorkActivation != nil {
+		releaseLogicalWorkActivation()
+		releaseLogicalWorkActivation = nil
+	}
 	e.goalProviderBoundary.Unlock()
 	providerBoundaryLocked = false
 
@@ -4563,6 +4736,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		initializeAgentMemory:    stagedRestore,
 		cancelPlanApprovals:      stagedRestore && !preserveLivePlanApproval,
 		persistGoalCheckpoint:    stagedRestore && goalCheckpointRequired,
+		logicalWorkAdapter:       preparedLogicalWork,
 	}
 	if stagedRestore {
 		e.mu.Lock()

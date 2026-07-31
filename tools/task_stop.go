@@ -39,7 +39,10 @@ func TaskStopTool() ToolImpl {
 		},
 		Execute: executeTaskStop,
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			manager := TaskManagerFromCtx(ctx)
+			manager, err := taskManagerForToolContext(ctx)
+			if err != nil {
+				return "", err
+			}
 			result, mutated, err := executeTaskStopWithRuntimeAndMutation(
 				input,
 				AgentRunnerFromCtx(ctx),

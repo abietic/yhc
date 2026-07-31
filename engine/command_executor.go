@@ -11,6 +11,7 @@ import (
 
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
@@ -234,20 +235,36 @@ func (e *QueryEngine) applyCommandAction(
 			return nil, "", fmt.Errorf("compact requires a transcript recorder")
 		}
 		usage := e.providerUsageSummary()
-		if err := recorder.RecordLifecycleBoundaryWithUsage(
-			transcript.LifecycleCompact,
-			compacted,
-			e.replacementRecords(),
-			snapshotFileStateCache(fileStateCache),
-			usage,
-			true,
-		); err != nil {
-			if transcript.IsDurabilityUncertain(err) {
+		commitCompact := func() error {
+			return recorder.RecordLifecycleBoundaryWithUsage(
+				transcript.LifecycleCompact,
+				compacted,
+				e.replacementRecords(),
+				snapshotFileStateCache(fileStateCache),
+				usage,
+				true,
+			)
+		}
+		var persistErr error
+		if e.logicalWorkAdapter != nil {
+			persistErr = e.logicalWorkAdapter.WithStableLifecycle(func(
+				workboard.LifecycleSnapshot,
+			) error {
+				return commitCompact()
+			})
+		} else {
+			persistErr = commitCompact()
+		}
+		if persistErr != nil {
+			if transcript.IsDurabilityUncertain(persistErr) {
 				e.mu.Lock()
 				e.transcriptCheckpointRequired = true
 				e.mu.Unlock()
 			}
-			return nil, "", fmt.Errorf("persist compact boundary: %w", err)
+			return nil, "", fmt.Errorf(
+				"persist compact boundary: %w",
+				persistErr,
+			)
 		}
 		e.mu.Lock()
 		e.messages = compacted

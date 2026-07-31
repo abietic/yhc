@@ -74,6 +74,23 @@ type sessionForkOutput struct {
 	Warnings        []string `json:"warnings,omitempty"`
 }
 
+type sessionDeleteOutput struct {
+	SessionID                 string `json:"session_id"`
+	TranscriptRemoved         bool   `json:"transcript_removed"`
+	WorkBoardAuthorityRemoved bool   `json:"workboard_authority_removed"`
+	WorkBoardShadowRemoved    bool   `json:"workboard_shadow_removed"`
+	MediaRemoved              bool   `json:"media_removed"`
+	CleanupCompleted          bool   `json:"cleanup_completed"`
+}
+
+type sessionWorkBoardRecoveryOutput struct {
+	SessionID         string `json:"session_id"`
+	PreviousBoardID   string `json:"previous_board_id"`
+	PreviousRevision  uint64 `json:"previous_revision"`
+	RecoveredBoardID  string `json:"recovered_board_id"`
+	RecoveredRevision uint64 `json:"recovered_revision"`
+}
+
 func newSessionsCommand() *cobra.Command {
 	options := &sessionsCommandOptions{outputFormat: string(outputFormatText)}
 	command := &cobra.Command{
@@ -84,7 +101,7 @@ func newSessionsCommand() *cobra.Command {
 			return renderSessionAdministrationUsage(
 				cmd,
 				"sessions",
-				usageErrorf("sessions requires one of: list, resume, rename, export, fork"),
+				usageErrorf("sessions requires one of: list, resume, rename, export, fork, delete, recover-workboard"),
 			)
 		},
 	}
@@ -100,6 +117,150 @@ func newSessionsCommand() *cobra.Command {
 		newSessionsRenameCommand(options),
 		newSessionsExportCommand(options),
 		newSessionsForkCommand(options),
+		newSessionsDeleteCommand(options),
+		newSessionsRecoverWorkBoardCommand(options),
+	)
+	return command
+}
+
+func newSessionsDeleteCommand(
+	options *sessionsCommandOptions,
+) *cobra.Command {
+	return &cobra.Command{
+		Use:   "delete <session-id>",
+		Short: "Delete one exact durable session and its owned artifacts",
+		Args:  sessionAdministrationArgs("sessions.delete", exactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runSessionAdministration(
+				cmd,
+				options,
+				"sessions.delete",
+				func(
+					ctx context.Context,
+					service *engine.SessionService,
+				) (sessionAdministrationOutput, error) {
+					deleted, err := service.Delete(ctx, args[0])
+					if err != nil {
+						return sessionAdministrationOutput{}, fmt.Errorf(
+							"delete session: %w",
+							err,
+						)
+					}
+					result := sessionDeleteOutput{
+						SessionID:                 deleted.SessionID,
+						TranscriptRemoved:         deleted.TranscriptRemoved,
+						WorkBoardAuthorityRemoved: deleted.WorkBoardAuthorityRemoved,
+						WorkBoardShadowRemoved:    deleted.WorkBoardShadowRemoved,
+						MediaRemoved:              deleted.MediaRemoved,
+						CleanupCompleted:          deleted.CleanupCompleted,
+					}
+					return sessionAdministrationOutput{
+						text: fmt.Sprintf(
+							"Deleted session %s and completed owned-artifact cleanup.",
+							result.SessionID,
+						),
+						result: result,
+					}, nil
+				},
+			)
+		},
+	}
+}
+
+func newSessionsRecoverWorkBoardCommand(
+	options *sessionsCommandOptions,
+) *cobra.Command {
+	boardID := ""
+	revision := uint64(0)
+	acknowledge := false
+	command := &cobra.Command{
+		Use:   "recover-workboard <session-id>",
+		Short: "Destructively restore the immutable WorkBoard baseline",
+		Args: sessionAdministrationArgs(
+			"sessions.recover-workboard",
+			exactArgs(1),
+		),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(boardID) == "" || revision == 0 {
+				return renderSessionAdministrationUsage(
+					cmd,
+					"sessions.recover-workboard",
+					usageErrorf(
+						"exact --board-id and positive --revision are required",
+					),
+				)
+			}
+			if !acknowledge {
+				return renderSessionAdministrationUsage(
+					cmd,
+					"sessions.recover-workboard",
+					usageErrorf(
+						"--acknowledge-data-loss is required",
+					),
+				)
+			}
+			return runSessionAdministration(
+				cmd,
+				options,
+				"sessions.recover-workboard",
+				func(
+					ctx context.Context,
+					service *engine.SessionService,
+				) (sessionAdministrationOutput, error) {
+					recovered, err := service.RecoverWorkBoard(
+						ctx,
+						engine.SessionWorkBoardRecoveryRequest{
+							SessionID:           args[0],
+							BoardID:             boardID,
+							Revision:            revision,
+							AcknowledgeDataLoss: acknowledge,
+						},
+					)
+					if err != nil {
+						return sessionAdministrationOutput{}, fmt.Errorf(
+							"recover WorkBoard: %w",
+							err,
+						)
+					}
+					result := sessionWorkBoardRecoveryOutput{
+						SessionID:         recovered.SessionID,
+						PreviousBoardID:   recovered.PreviousBoardID,
+						PreviousRevision:  recovered.PreviousRevision,
+						RecoveredBoardID:  recovered.RecoveredBoardID,
+						RecoveredRevision: recovered.RecoveredRevision,
+					}
+					return sessionAdministrationOutput{
+						text: fmt.Sprintf(
+							"Recovered WorkBoard for session %s from board %s revision %d into board %s revision %d.",
+							result.SessionID,
+							result.PreviousBoardID,
+							result.PreviousRevision,
+							result.RecoveredBoardID,
+							result.RecoveredRevision,
+						),
+						result: result,
+					}, nil
+				},
+			)
+		},
+	}
+	command.Flags().StringVar(
+		&boardID,
+		"board-id",
+		"",
+		"Exact current WorkBoard BoardID",
+	)
+	command.Flags().Uint64Var(
+		&revision,
+		"revision",
+		0,
+		"Exact current WorkBoard revision",
+	)
+	command.Flags().BoolVar(
+		&acknowledge,
+		"acknowledge-data-loss",
+		false,
+		"Acknowledge loss of every post-cutover WorkBoard mutation",
 	)
 	return command
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/abietic/yhc/engine/auth"
 	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
@@ -30,6 +31,7 @@ type SessionService struct {
 	forkMu           sync.Mutex
 	forkActivationMu sync.Mutex
 	forkResults      map[string]*SessionForkResult
+	logicalWorkSeeds map[string]tools.TaskManagerSnapshot
 	branchFn         func(session.BranchOptions) (*session.BranchResult, error)
 	activateForkFn   func(
 		context.Context,
@@ -62,6 +64,179 @@ type SessionExportResult struct {
 	MessageCount int
 }
 
+type SessionWorkBoardRecoveryRequest struct {
+	SessionID           string
+	BoardID             string
+	Revision            uint64
+	AcknowledgeDataLoss bool
+}
+
+type SessionWorkBoardRecoveryResult struct {
+	SessionID         string
+	PreviousBoardID   string
+	PreviousRevision  uint64
+	RecoveredBoardID  string
+	RecoveredRevision uint64
+}
+
+func (s *SessionService) RecoverWorkBoard(
+	ctx context.Context,
+	request SessionWorkBoardRecoveryRequest,
+) (*SessionWorkBoardRecoveryResult, error) {
+	if s == nil || s.engine == nil {
+		return nil, errors.New("session service is unavailable")
+	}
+	request.SessionID = strings.TrimSpace(request.SessionID)
+	request.BoardID = strings.TrimSpace(request.BoardID)
+	if request.SessionID == "" ||
+		request.BoardID == "" ||
+		request.Revision == 0 {
+		return nil, errors.New(
+			"WorkBoard recovery requires exact SessionID, BoardID, and revision",
+		)
+	}
+	if !request.AcknowledgeDataLoss {
+		return nil, errors.New(
+			"WorkBoard recovery requires data-loss acknowledgement",
+		)
+	}
+	info, active, err := s.mutationTarget(ctx, request.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	var adapter *workboard.LogicalWorkAdapter
+	if active {
+		s.engine.mu.Lock()
+		adapter = s.engine.logicalWorkAdapter
+		s.engine.mu.Unlock()
+	}
+	if adapter == nil {
+		sourceDir := info.TranscriptDir
+		if sourceDir == "" {
+			sourceDir = filepath.Dir(info.TranscriptPath)
+		}
+		adapter, err = workboard.NewLogicalWorkAdapter(
+			workboard.AdapterConfig{
+				SessionID: request.SessionID,
+				Dir:       sourceDir,
+				LeaderScope: tools.TodoScope{
+					SessionID: request.SessionID,
+					AgentID:   info.AgentID,
+				},
+				Clock: s.snapshot().clock,
+			},
+			tools.TaskManagerSnapshot{NextID: 1},
+		)
+		if err != nil {
+			return nil, err
+		}
+	}
+	recovered, err := adapter.Recover(workboard.RecoveryRequest{
+		SessionID:           request.SessionID,
+		BoardID:             request.BoardID,
+		Revision:            request.Revision,
+		AcknowledgeDataLoss: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &SessionWorkBoardRecoveryResult{
+		SessionID:         recovered.SessionID,
+		PreviousBoardID:   recovered.PreviousBoardID,
+		PreviousRevision:  recovered.PreviousRevision,
+		RecoveredBoardID:  recovered.RecoveredBoardID,
+		RecoveredRevision: recovered.RecoveredRevision,
+	}, nil
+}
+
+func (s *SessionService) Delete(
+	ctx context.Context,
+	sessionID string,
+) (*session.DeleteResult, error) {
+	if s == nil || s.engine == nil {
+		return nil, errors.New("session service is unavailable")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, errors.New("session ID is required")
+	}
+	info, active, resolveErr := s.mutationTarget(ctx, sessionID)
+	if resolveErr != nil && errors.Is(resolveErr, os.ErrNotExist) {
+		snapshot := s.snapshot()
+		info = session.SessionInfo{
+			SessionID:     sessionID,
+			CWD:           snapshot.cwd,
+			TranscriptDir: snapshot.transcriptDir,
+		}
+		active = false
+	} else if resolveErr != nil {
+		return nil, resolveErr
+	}
+	sourceDir := info.TranscriptDir
+	if sourceDir == "" {
+		sourceDir = filepath.Dir(info.TranscriptPath)
+	}
+	remove := func() (*session.DeleteResult, error) {
+		if active {
+			s.engine.mu.Lock()
+			recorder := s.engine.transcript
+			s.engine.mu.Unlock()
+			if recorder != nil {
+				if err := recorder.Close(); err != nil {
+					return nil, fmt.Errorf(
+						"close active session before delete: %w",
+						err,
+					)
+				}
+			}
+		}
+		return session.DeleteSession(session.DeleteOptions{
+			SessionID:  sessionID,
+			Dir:        sourceDir,
+			ProjectDir: info.CWD,
+		})
+	}
+	s.engine.mu.Lock()
+	activeAdapter := s.engine.logicalWorkAdapter
+	s.engine.mu.Unlock()
+	if active && activeAdapter != nil {
+		var result *session.DeleteResult
+		err := activeAdapter.WithExclusiveLifecycle(func(
+			snapshot workboard.LifecycleSnapshot,
+		) error {
+			if snapshot.SessionID != sessionID {
+				return errors.New(
+					"active Session changed before WorkBoard deletion",
+				)
+			}
+			s.engine.mu.Lock()
+			activeSessionID := s.engine.config.SessionID
+			activeTranscriptDir := s.engine.config.TranscriptDir
+			s.engine.mu.Unlock()
+			if activeSessionID != sessionID ||
+				canonicalSessionDirectory(activeTranscriptDir) !=
+					canonicalSessionDirectory(sourceDir) {
+				return errors.New(
+					"active Session changed before deletion",
+				)
+			}
+			var removeErr error
+			result, removeErr = remove()
+			if result != nil && result.TranscriptRemoved {
+				s.engine.mu.Lock()
+				s.engine.transcript = nil
+				s.engine.logicalWorkErr = fmt.Errorf(
+					"workboard authority: active Session was deleted",
+				)
+				s.engine.mu.Unlock()
+			}
+			return removeErr
+		})
+		return result, err
+	}
+	return remove()
+}
+
 // SessionForkRequest selects one durable source and idempotent fork operation.
 // A nil Source targets the engine's active session.
 type SessionForkRequest struct {
@@ -75,6 +250,7 @@ type SessionForkResult struct {
 	Branch      *session.BranchResult
 	Info        session.SessionInfo
 	OperationID string
+	logicalWork workboard.ForkPreparation
 }
 
 // SessionService returns the session facade owned by this QueryEngine.
@@ -319,7 +495,11 @@ func (s *SessionService) resolveSessionInfo(
 	for _, info := range matches {
 		return info, nil
 	}
-	return session.SessionInfo{}, fmt.Errorf("session %q was not found", sessionID)
+	return session.SessionInfo{}, fmt.Errorf(
+		"session %q was not found: %w",
+		sessionID,
+		os.ErrNotExist,
+	)
 }
 
 // CreateFork commits one complete child transcript without activating it.
@@ -400,6 +580,14 @@ func (s *SessionService) CreateFork(
 		uuid.NameSpaceOID,
 		[]byte(source.StableKey()+"\x00"+operationID),
 	).String()
+	logicalWork, err := s.prepareLogicalWorkFork(
+		source,
+		newSessionID,
+		sourceDir,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("prepare fork WorkBoard: %w", err)
+	}
 	branchFn := s.branchFn
 	if branchFn == nil {
 		branchFn = session.BranchSession
@@ -418,6 +606,20 @@ func (s *SessionService) CreateFork(
 		Clock:            snapshot.clock,
 	})
 	if err != nil {
+		if logicalWork.Mode == workboard.AuthorityModeWorkBoard {
+			if cleanupErr := workboard.RemoveForkArtifacts(
+				sourceDir,
+				newSessionID,
+			); cleanupErr != nil {
+				return nil, errors.Join(
+					err,
+					fmt.Errorf(
+						"cleanup prepared fork WorkBoard: %w",
+						cleanupErr,
+					),
+				)
+			}
+		}
 		return nil, err
 	}
 	result := &SessionForkResult{
@@ -437,6 +639,7 @@ func (s *SessionService) CreateFork(
 			ModelBinding:    source.ModelBinding,
 		},
 		OperationID: operationID,
+		logicalWork: logicalWork,
 	}
 	if s.forkResults == nil {
 		s.forkResults = make(map[string]*SessionForkResult)
@@ -538,6 +741,58 @@ func (s *SessionService) forkSource(
 	return info, metadata, len(messages), nil
 }
 
+func (s *SessionService) prepareLogicalWorkFork(
+	source session.SessionInfo,
+	childSessionID string,
+	sourceDir string,
+) (workboard.ForkPreparation, error) {
+	e := s.engine
+	e.mu.Lock()
+	activeSessionID := e.config.SessionID
+	activeAdapter := e.logicalWorkAdapter
+	clock := e.config.Clock
+	e.mu.Unlock()
+	if source.SessionID == activeSessionID && activeAdapter != nil {
+		return activeAdapter.PrepareFork(
+			source.SessionID,
+			childSessionID,
+			sourceDir,
+		)
+	}
+	adapter, err := workboard.NewLogicalWorkAdapter(
+		workboard.AdapterConfig{
+			SessionID: source.SessionID,
+			Dir:       sourceDir,
+			LeaderScope: tools.TodoScope{
+				SessionID: source.SessionID,
+				AgentID:   source.AgentID,
+			},
+			Clock: clock,
+		},
+		tools.TaskManagerSnapshot{NextID: 1},
+	)
+	if err != nil {
+		return workboard.ForkPreparation{}, err
+	}
+	return adapter.PrepareFork(
+		source.SessionID,
+		childSessionID,
+		sourceDir,
+	)
+}
+
+func (s *SessionService) logicalWorkSeed(
+	sessionID string,
+) (tools.TaskManagerSnapshot, bool) {
+	if s == nil {
+		return tools.TaskManagerSnapshot{}, false
+	}
+	s.forkMu.Lock()
+	defer s.forkMu.Unlock()
+	snapshot, exists := s.logicalWorkSeeds[sessionID]
+	return snapshot, exists
+}
+
 func (s *SessionService) forkAndActivateForTurn(
 	ctx context.Context,
 	request SessionForkRequest,
@@ -554,6 +809,21 @@ func (s *SessionService) forkAndActivateForTurn(
 	created, err := s.CreateFork(ctx, request)
 	if err != nil {
 		return nil, nil, err
+	}
+	if created.logicalWork.Mode == workboard.AuthorityModeLegacy {
+		s.forkMu.Lock()
+		if s.logicalWorkSeeds == nil {
+			s.logicalWorkSeeds = make(
+				map[string]tools.TaskManagerSnapshot,
+			)
+		}
+		s.logicalWorkSeeds[created.Info.SessionID] = created.logicalWork.LegacyTasks
+		s.forkMu.Unlock()
+		defer func() {
+			s.forkMu.Lock()
+			delete(s.logicalWorkSeeds, created.Info.SessionID)
+			s.forkMu.Unlock()
+		}()
 	}
 	sourceDir := created.Info.TranscriptDir
 	if sourceDir == "" {
@@ -658,6 +928,17 @@ func (s *SessionService) DiscardFork(created *SessionForkResult) error {
 	}
 	if err := removeFn(created.Branch.TranscriptPath); err != nil {
 		return err
+	}
+	if created.logicalWork.Mode == workboard.AuthorityModeWorkBoard {
+		if err := workboard.RemoveForkArtifacts(
+			filepath.Dir(created.Branch.TranscriptPath),
+			created.Branch.NewSessionID,
+		); err != nil {
+			return fmt.Errorf(
+				"fork transcript removed but WorkBoard cleanup failed: %w",
+				err,
+			)
+		}
 	}
 	s.forkMu.Lock()
 	for key, result := range s.forkResults {

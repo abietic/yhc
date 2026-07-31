@@ -6,6 +6,7 @@ package session
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -31,6 +32,25 @@ var (
 	manifestTempPattern    = regexp.MustCompile(`^\.manifest\.tmp-[A-Za-z0-9_-]{43}$`)
 )
 
+var ErrSessionCleanupPending = errors.New("session cleanup pending")
+
+type CleanupPendingError struct {
+	SessionID string
+	Cause     error
+}
+
+func (e *CleanupPendingError) Error() string {
+	return fmt.Sprintf(
+		"session %s cleanup pending: %v",
+		e.SessionID,
+		e.Cause,
+	)
+}
+
+func (e *CleanupPendingError) Unwrap() error {
+	return errors.Join(ErrSessionCleanupPending, e.Cause)
+}
+
 // DeleteOptions configures how a session is deleted.
 type DeleteOptions struct {
 	// SessionID is the session to delete.
@@ -41,6 +61,8 @@ type DeleteOptions struct {
 	ProjectDir string
 	// beforeMutation is a deterministic link-replacement test seam.
 	beforeMutation func()
+	// removeWorkBoard is a deterministic post-transcript cleanup seam.
+	removeWorkBoard func(string) error
 }
 
 // DeleteResult contains information about a completed deletion.
@@ -59,6 +81,11 @@ type DeleteResult struct {
 	// WorkBoardShadowRemoved is true when the optional P31.1a observation
 	// sidecar existed and was removed after the transcript.
 	WorkBoardShadowRemoved bool
+	// WorkBoardAuthorityRemoved is true when one or more P31.1b authority,
+	// marker, or backup artifacts were removed after the transcript.
+	WorkBoardAuthorityRemoved bool
+	// CleanupCompleted reports that no validated owned artifact remains.
+	CleanupCompleted bool
 }
 
 // DeleteSession removes a session's transcript file and updates lineage.
@@ -77,7 +104,11 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 		dir = GetSessionDir(opts.ProjectDir)
 	}
 
-	transcriptPath, info, err := preflightSessionDelete(dir, opts.SessionID)
+	transcriptPath, info, err := preflightSessionDeleteTargets(
+		dir,
+		opts.SessionID,
+		false,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +121,21 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 		if err := mediaPlan.revalidate(); err != nil {
 			return nil, err
 		}
+	}
+	workBoardPlan, err := preflightWorkBoardDelete(
+		filepath.Dir(transcriptPath),
+		opts.SessionID,
+		info != nil,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if info == nil && mediaPlan == nil && workBoardPlan == nil {
+		return nil, fmt.Errorf(
+			"session %s does not exist: %w",
+			opts.SessionID,
+			os.ErrNotExist,
+		)
 	}
 	workBoardShadowPath, err := workboard.SidecarPath(
 		filepath.Dir(transcriptPath),
@@ -105,20 +151,36 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 		return nil, err
 	}
 
-	bytesFreed := info.Size()
+	bytesFreed := int64(0)
+	if info != nil {
+		bytesFreed = info.Size()
+	}
 
 	// Check for parent session to potentially update leaf status.
 	parentSessionID := ""
-	headData, err := readFileHead(transcriptPath, 32*1024)
-	if err == nil {
-		parentSessionID = extractMetaValue(string(headData), "parent_session_id")
+	if info != nil {
+		headData, readErr := readFileHead(transcriptPath, 32*1024)
+		if readErr == nil {
+			parentSessionID = extractMetaValue(
+				string(headData),
+				"parent_session_id",
+			)
+		}
 	}
 	if opts.beforeMutation != nil {
 		opts.beforeMutation()
 	}
-	_, currentInfo, err := preflightSessionDelete(dir, opts.SessionID)
-	if err != nil || !os.SameFile(info, currentInfo) {
-		return nil, errors.New("session delete target changed before mutation")
+	_, currentInfo, err := preflightSessionDeleteTargets(
+		dir,
+		opts.SessionID,
+		false,
+	)
+	if err != nil ||
+		(info == nil) != (currentInfo == nil) ||
+		(info != nil && !os.SameFile(info, currentInfo)) {
+		return nil, errors.New(
+			"session delete target changed before mutation",
+		)
 	}
 	if mediaPlan != nil {
 		if err := mediaPlan.revalidate(); err != nil {
@@ -131,10 +193,30 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 	); err != nil {
 		return nil, err
 	}
+	if workBoardPlan != nil {
+		if err := workBoardPlan.revalidate(); err != nil {
+			return nil, err
+		}
+	}
 
 	// Remove the transcript file.
-	if err := os.Remove(transcriptPath); err != nil {
-		return nil, fmt.Errorf("remove transcript: %w", err)
+	transcriptRemoved := false
+	if info != nil {
+		if err := os.Remove(transcriptPath); err != nil {
+			return nil, fmt.Errorf("remove transcript: %w", err)
+		}
+		transcriptRemoved = true
+	}
+	result := &DeleteResult{
+		SessionID:         opts.SessionID,
+		TranscriptRemoved: transcriptRemoved,
+		BytesFreed:        bytesFreed,
+	}
+	cleanupFailure := func(cause error) (*DeleteResult, error) {
+		return result, &CleanupPendingError{
+			SessionID: opts.SessionID,
+			Cause:     cause,
+		}
 	}
 
 	// Also remove any .tmp file that might exist from an interrupted operation.
@@ -145,35 +227,42 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 	} {
 		if removeErr := os.Remove(transcriptPath + suffix); removeErr != nil &&
 			!errors.Is(removeErr, os.ErrNotExist) {
-			return nil, fmt.Errorf(
+			return cleanupFailure(fmt.Errorf(
 				"remove session sidecar %q: %w",
 				suffix,
 				removeErr,
-			)
+			))
 		}
 	}
+	if workBoardPlan != nil {
+		removed, removeErr := workBoardPlan.remove(opts.removeWorkBoard)
+		if removeErr != nil {
+			return cleanupFailure(removeErr)
+		}
+		result.WorkBoardAuthorityRemoved = removed.authority
+		result.WorkBoardShadowRemoved = removed.shadow
+	}
 	workBoardShadowRemoved := false
-	if workBoardShadowInfo != nil {
+	if workBoardPlan == nil && workBoardShadowInfo != nil {
 		if err := os.Remove(workBoardShadowPath); err != nil {
-			return nil, fmt.Errorf("remove WorkBoard shadow sidecar: %w", err)
+			return cleanupFailure(fmt.Errorf(
+				"remove WorkBoard shadow sidecar: %w",
+				err,
+			))
 		}
 		workBoardShadowRemoved = true
+		result.WorkBoardShadowRemoved = true
 	}
 	mediaRemoved := false
 	if mediaPlan != nil {
 		if err := mediaPlan.remove(); err != nil {
-			return nil, err
+			return cleanupFailure(err)
 		}
 		mediaRemoved = true
 	}
-
-	result := &DeleteResult{
-		SessionID:              opts.SessionID,
-		TranscriptRemoved:      true,
-		BytesFreed:             bytesFreed,
-		MediaRemoved:           mediaRemoved,
-		WorkBoardShadowRemoved: workBoardShadowRemoved,
-	}
+	result.MediaRemoved = mediaRemoved
+	result.WorkBoardShadowRemoved = result.WorkBoardShadowRemoved || workBoardShadowRemoved
+	result.CleanupCompleted = true
 
 	// If the deleted session had a parent, check if the parent should be marked as leaf.
 	// A parent becomes a leaf if this was its only child branch.
@@ -226,6 +315,211 @@ func revalidateWorkBoardShadowDelete(path string, expected os.FileInfo) error {
 		return errors.New("WorkBoard shadow sidecar changed before deletion")
 	}
 	return nil
+}
+
+type workBoardDeleteTarget struct {
+	kind   string
+	path   string
+	info   os.FileInfo
+	remove bool
+}
+
+type workBoardDeletePlan struct {
+	sessionID string
+	targets   []workBoardDeleteTarget
+}
+
+type workBoardDeleteRemoved struct {
+	authority bool
+	shadow    bool
+}
+
+func preflightWorkBoardDelete(
+	dir string,
+	sessionID string,
+	transcriptPresent bool,
+) (*workBoardDeletePlan, error) {
+	shadowPath, err := workboard.SidecarPath(dir, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	targets := []workBoardDeleteTarget{
+		{
+			kind: "marker",
+			path: filepath.Join(
+				dir,
+				sessionID+workboard.AuthorityMarkerSuffix,
+			),
+		},
+		{
+			kind: "authority",
+			path: filepath.Join(
+				dir,
+				sessionID+workboard.AuthorityRecordSuffix,
+			),
+		},
+		{
+			kind: "backup",
+			path: filepath.Join(
+				dir,
+				sessionID+workboard.LegacyBackupSuffix,
+			),
+		},
+		{kind: "shadow", path: shadowPath},
+	}
+	existing := 0
+	present := make(map[string]bool)
+	for index := range targets {
+		info, statErr := os.Lstat(targets[index].path)
+		if errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+		if statErr != nil {
+			return nil, fmt.Errorf(
+				"preflight WorkBoard %s: %w",
+				targets[index].kind,
+				statErr,
+			)
+		}
+		if info.Mode()&os.ModeSymlink != 0 ||
+			!info.Mode().IsRegular() ||
+			info.Mode().Perm() != 0o600 {
+			return nil, fmt.Errorf(
+				"preflight WorkBoard %s is not a regular mode-0600 file",
+				targets[index].kind,
+			)
+		}
+		data, readErr := readBoundedDeleteArtifact(targets[index].path)
+		if readErr != nil {
+			return nil, readErr
+		}
+		switch targets[index].kind {
+		case "marker":
+			_, readErr = workboard.DecodeAuthorityMarker(data, sessionID)
+		case "authority":
+			_, readErr = workboard.DecodeAuthorityRecord(data, sessionID)
+		case "backup":
+			_, readErr = workboard.DecodeLegacyBackup(data, sessionID)
+		case "shadow":
+			if !transcriptPresent {
+				_, readErr = workboard.Decode(data, sessionID)
+			}
+		}
+		if readErr != nil {
+			return nil, readErr
+		}
+		targets[index].info = info
+		targets[index].remove = true
+		present[targets[index].kind] = true
+		existing++
+	}
+	if existing == 0 {
+		return nil, nil
+	}
+	if present["marker"] &&
+		(!present["authority"] || !present["backup"]) {
+		return nil, errors.New(
+			"preflight WorkBoard marker has an incomplete authority set",
+		)
+	}
+	return &workBoardDeletePlan{
+		sessionID: sessionID,
+		targets:   targets,
+	}, nil
+}
+
+func (p *workBoardDeletePlan) revalidate() error {
+	if p == nil {
+		return nil
+	}
+	for _, target := range p.targets {
+		current, err := os.Lstat(target.path)
+		if !target.remove {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf(
+				"WorkBoard %s appeared before deletion",
+				target.kind,
+			)
+		}
+		if err != nil ||
+			current.Mode()&os.ModeSymlink != 0 ||
+			!current.Mode().IsRegular() ||
+			current.Mode().Perm() != 0o600 ||
+			!os.SameFile(target.info, current) {
+			return fmt.Errorf(
+				"WorkBoard %s changed before deletion",
+				target.kind,
+			)
+		}
+	}
+	return nil
+}
+
+func (p *workBoardDeletePlan) remove(
+	remove func(string) error,
+) (workBoardDeleteRemoved, error) {
+	var removed workBoardDeleteRemoved
+	if p == nil {
+		return removed, nil
+	}
+	if remove == nil {
+		remove = os.Remove
+	}
+	for _, target := range p.targets {
+		if !target.remove {
+			continue
+		}
+		current, err := os.Lstat(target.path)
+		if err != nil ||
+			current.Mode()&os.ModeSymlink != 0 ||
+			!current.Mode().IsRegular() ||
+			!os.SameFile(target.info, current) {
+			return removed, fmt.Errorf(
+				"WorkBoard %s changed during deletion",
+				target.kind,
+			)
+		}
+		if err := remove(target.path); err != nil {
+			return removed, fmt.Errorf(
+				"remove WorkBoard %s: %w",
+				target.kind,
+				err,
+			)
+		}
+		if target.kind == "shadow" {
+			removed.shadow = true
+		} else {
+			removed.authority = true
+		}
+	}
+	return removed, nil
+}
+
+func readBoundedDeleteArtifact(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close() //nolint:errcheck
+	data, err := io.ReadAll(io.LimitReader(
+		file,
+		workboard.MaxEncodedJSONBytes+1,
+	))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > workboard.MaxEncodedJSONBytes {
+		return nil, fmt.Errorf(
+			"WorkBoard artifact exceeds %d bytes",
+			workboard.MaxEncodedJSONBytes,
+		)
+	}
+	return data, nil
 }
 
 type mediaDeletePlan struct {
@@ -441,9 +735,11 @@ func (p *mediaDeletePlan) close() {
 	p.root = nil
 }
 
-// preflightSessionDelete resolves the configured root before building any target
-// paths and verifies every existing owned file before deletion starts.
-func preflightSessionDelete(dir, sessionID string) (string, os.FileInfo, error) {
+func preflightSessionDeleteTargets(
+	dir string,
+	sessionID string,
+	requireTranscript bool,
+) (string, os.FileInfo, error) {
 	resolvedDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", nil, fmt.Errorf("resolve session directory: %w", err)
@@ -459,7 +755,11 @@ func preflightSessionDelete(dir, sessionID string) (string, os.FileInfo, error) 
 		description string
 		required    bool
 	}{
-		{path: transcriptPath, description: "transcript", required: true},
+		{
+			path:        transcriptPath,
+			description: "transcript",
+			required:    requireTranscript,
+		},
 		{path: transcriptPath + ".tmp", description: "sidecar \".tmp\""},
 		{path: transcriptPath + runtimeInputSidecarSuffix, description: "sidecar \"" + runtimeInputSidecarSuffix + "\""},
 		{path: transcriptPath + projectGraphSidecarSuffix, description: "sidecar \"" + projectGraphSidecarSuffix + "\""},
@@ -484,7 +784,7 @@ func preflightSessionDelete(dir, sessionID string) (string, os.FileInfo, error) 
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return "", nil, fmt.Errorf("preflight session %s is not a regular file", target.description)
 		}
-		if target.required {
+		if target.path == transcriptPath {
 			transcriptInfo = info
 		}
 	}

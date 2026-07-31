@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/google/uuid"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/abietic/yhc/internal/buildinfo"
 	"github.com/abietic/yhc/tools"
@@ -111,6 +112,7 @@ func Serve(ctx context.Context, cfg Config) error {
 		Name:    "eino-agent",
 		Version: buildinfo.Current().Version,
 	}, nil)
+	logicalWorkScope := "standalone-mcp:" + uuid.NewString()
 
 	// Register each tool that is safe to expose without QueryEngine ownership.
 	for _, info := range reg.List() {
@@ -160,6 +162,7 @@ func Serve(ctx context.Context, cfg Config) error {
 		toolImpl := impl
 		toolName := info.Name
 		server.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			ctx = tools.WithNonSessionLogicalWorkScope(ctx, logicalWorkScope)
 			return executeTool(ctx, toolImpl, toolName, policy, hook, req)
 		})
 	}

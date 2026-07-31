@@ -141,10 +141,16 @@ func TestQueryEngineRepairsTransientInitialTranscriptFailureWithFullCheckpoint(t
 	if err := os.WriteFile(transcriptDir, []byte("temporary blocker"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	taskManager, logicalWorkAdapter := p311bBoundLogicalWorkFixture(
+		t,
+		"transient-transcript-failure",
+	)
 	eng := NewQueryEngine(QueryEngineConfig{
-		SessionID:     "transient-transcript-failure",
-		TranscriptDir: transcriptDir,
-		CWD:           root,
+		SessionID:          "transient-transcript-failure",
+		TranscriptDir:      transcriptDir,
+		CWD:                root,
+		TaskManager:        taskManager,
+		logicalWorkAdapter: logicalWorkAdapter,
 		ChatModel: &repairingTranscriptModel{
 			dir: transcriptDir,
 		},
@@ -214,11 +220,17 @@ func TestQueryEngineSurfacesUnrepairedFinalTranscriptFailure(t *testing.T) {
 	if err := os.WriteFile(transcriptDir, []byte("persistent blocker"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	taskManager, logicalWorkAdapter := p311bBoundLogicalWorkFixture(
+		t,
+		"persistent-transcript-failure",
+	)
 	eng := NewQueryEngine(QueryEngineConfig{
-		SessionID:     "persistent-transcript-failure",
-		TranscriptDir: transcriptDir,
-		CWD:           root,
-		ChatModel:     &transcriptModel{},
+		SessionID:          "persistent-transcript-failure",
+		TranscriptDir:      transcriptDir,
+		CWD:                root,
+		ChatModel:          &transcriptModel{},
+		TaskManager:        taskManager,
+		logicalWorkAdapter: logicalWorkAdapter,
 	})
 	t.Cleanup(eng.Close)
 

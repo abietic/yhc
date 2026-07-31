@@ -1113,7 +1113,7 @@ func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Repl
 	if path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	if r.file != nil {
@@ -1291,7 +1291,7 @@ func (r *Recorder) ensureFileOpen() error {
 	if statErr != nil && !creating {
 		return statErr
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
@@ -1457,7 +1457,7 @@ func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
 	if path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 
@@ -1661,7 +1661,7 @@ func (r *Recorder) branchProjectionWithState(
 	if newPath == "" {
 		return nil, errors.New("cannot determine path for new session")
 	}
-	if err := os.MkdirAll(filepath.Dir(newPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(newPath), 0o700); err != nil {
 		return nil, fmt.Errorf("create directory: %w", err)
 	}
 

@@ -83,6 +83,7 @@ type SubAgentExecutor struct {
 
 	agentDefinitionsMu       sync.RWMutex
 	workBoardShadow          *workboard.Shadow
+	logicalWorkAdapter       *workboard.LogicalWorkAdapter
 	worktreeBindingMu        sync.RWMutex
 	worktreeGeneration       uint64
 	goalBindingMu            sync.Mutex
@@ -508,7 +509,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 		}
 	}
 
-	if err := os.MkdirAll(opts.TranscriptDir, 0o755); err != nil {
+	if err := os.MkdirAll(opts.TranscriptDir, 0o700); err != nil {
 		return fmt.Errorf(
 			"subagent: prepare %s execution admission: %w",
 			executionKind,
@@ -1016,6 +1017,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		AgentRunner:                 agentRunner,
 		TaskManager:                 taskManager,
 		workBoardShadow:             e.workBoardShadow,
+		logicalWorkAdapter:          e.logicalWorkAdapter,
 		MCPManager:                  mcpManager,
 		SkillRegistry:               skillRegistry,
 		WebFetchModel:               e.WebFetchModel,

@@ -79,7 +79,10 @@ func TaskUpdateTool() ToolImpl {
 			return executeTaskUpdateWithManager(input, DefaultTaskManager())
 		},
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			manager := TaskManagerFromCtx(ctx)
+			manager, err := taskManagerForToolContext(ctx)
+			if err != nil {
+				return "", err
+			}
 			result, mutated, err := executeTaskUpdateWithManagerAndMutation(
 				input,
 				manager,

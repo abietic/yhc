@@ -398,7 +398,7 @@ func (s *AutoDreamService) readState() (autoDreamState, error) {
 }
 
 func (s *AutoDreamService) writeState(state autoDreamState) error {
-	if err := os.MkdirAll(s.transcriptDir, 0o755); err != nil {
+	if err := os.MkdirAll(s.transcriptDir, 0o700); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(state, "", "  ")
@@ -409,7 +409,7 @@ func (s *AutoDreamService) writeState(state autoDreamState) error {
 }
 
 func (s *AutoDreamService) acquireLock() (func(), bool, error) {
-	if err := os.MkdirAll(s.transcriptDir, 0o755); err != nil {
+	if err := os.MkdirAll(s.transcriptDir, 0o700); err != nil {
 		return func() {}, false, err
 	}
 	path := filepath.Join(s.transcriptDir, ".auto-dream.lock")

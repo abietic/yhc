@@ -106,20 +106,23 @@ func TestWorkBoardShadowObserverRunsOnlyAfterAcceptedTaskMutation(t *testing.T) 
 	}
 }
 
-func TestWorkBoardShadowObserverUsesTrustedTodoScope(t *testing.T) {
+func TestWorkBoardShadowObserverUsesTrustedNonSessionTodoScope(t *testing.T) {
 	const (
-		sessionID = "workboard-shadow-session"
-		agentID   = "workboard-shadow-agent"
+		processScope = "workboard-shadow-process"
+		agentID      = "workboard-shadow-agent"
 	)
-	SetTodoListForAgent(sessionID, agentID, nil)
+	SetTodoListForAgent(processScope, agentID, nil)
 	t.Cleanup(func() {
-		SetTodoListForAgent(sessionID, agentID, nil)
+		SetTodoListForAgent(processScope, agentID, nil)
 	})
 
 	observer := &workBoardShadowObserverFixture{}
 	ctx := WithWorkBoardShadowObserver(
 		WithAgentID(
-			WithSessionID(context.Background(), sessionID),
+			WithNonSessionLogicalWorkScope(
+				context.Background(),
+				processScope,
+			),
 			agentID,
 		),
 		observer,
@@ -143,7 +146,7 @@ func TestWorkBoardShadowObserverUsesTrustedTodoScope(t *testing.T) {
 	}
 	if !reflect.DeepEqual(
 		observer.todoScopes,
-		[]WorkBoardTodoScope{{SessionID: sessionID, AgentID: agentID}},
+		[]WorkBoardTodoScope{{SessionID: processScope, AgentID: agentID}},
 	) {
 		t.Fatalf("Todo scopes = %#v", observer.todoScopes)
 	}

@@ -33,6 +33,17 @@ func TaskManagerFromCtx(ctx context.Context) *TaskManager {
 	return DefaultTaskManager()
 }
 
+func taskManagerForToolContext(ctx context.Context) (*TaskManager, error) {
+	manager := TaskManagerFromCtx(ctx)
+	if strings.TrimSpace(SessionIDFromCtx(ctx)) == "" {
+		return manager, nil
+	}
+	if manager != nil && manager.AuthorityBound() {
+		return manager, nil
+	}
+	return nil, durableLogicalWorkScopeError(ctx)
+}
+
 func TaskTool() ToolImpl {
 	return ToolImpl{
 		Info: &schema.ToolInfo{

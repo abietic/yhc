@@ -80,7 +80,10 @@ func TaskCreateTool() ToolImpl {
 		},
 		Execute: executeTaskCreate,
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			manager := TaskManagerFromCtx(ctx)
+			manager, err := taskManagerForToolContext(ctx)
+			if err != nil {
+				return "", err
+			}
 			result, err := executeTaskCreateWithManager(input, manager)
 			if err != nil {
 				return "", err
@@ -118,12 +121,15 @@ func executeTaskCreateWithManager(
 	}
 
 	// Create the task with initial "pending" status via TaskManager.
-	task := manager.Create(
+	task, err := manager.CreateWithError(
 		strings.TrimSpace(params.Subject),
 		strings.TrimSpace(params.Description),
 		strings.TrimSpace(params.ActiveForm),
 		params.Metadata,
 	)
+	if err != nil {
+		return "", err
+	}
 
 	// Format output matching reference's mapToolResultToToolResultBlockParam:
 	// "Task #${task.id} created successfully: ${task.subject}"

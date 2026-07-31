@@ -126,10 +126,21 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 		permissionReviewAuditDeleteCommand.Flags().Lookup("confirm") == nil {
 		t.Fatal("permission-review-audit scoped flags are incomplete")
 	}
-	for _, name := range []string{"archive", "delete"} {
+	for _, name := range []string{"archive"} {
 		if command, _, err := sessionsCommand.Find([]string{name}); err == nil && command != sessionsCommand {
 			t.Fatalf("sessions unexpectedly exposes %s", name)
 		}
+	}
+	deleteCommand, _, err := sessionsCommand.Find([]string{"delete"})
+	if err != nil || deleteCommand == sessionsCommand {
+		t.Fatal("sessions is missing delete")
+	}
+	recoverCommand, _, err := sessionsCommand.Find([]string{"recover-workboard"})
+	if err != nil || recoverCommand == sessionsCommand ||
+		recoverCommand.Flags().Lookup("board-id") == nil ||
+		recoverCommand.Flags().Lookup("revision") == nil ||
+		recoverCommand.Flags().Lookup("acknowledge-data-loss") == nil {
+		t.Fatal("sessions recover-workboard contract is incomplete")
 	}
 	if execCommand.Flags().Lookup("mouse") != nil || execCommand.Flags().Lookup("plain") != nil || execCommand.Flags().Lookup("print") != nil {
 		t.Fatalf("exec exposes interactive root flags: %s", execCommand.Flags().FlagUsages())

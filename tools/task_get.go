@@ -45,7 +45,11 @@ func TaskGetTool() ToolImpl {
 			return executeTaskGetWithManager(input, DefaultTaskManager())
 		},
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			return executeTaskGetWithManager(input, TaskManagerFromCtx(ctx))
+			manager, err := taskManagerForToolContext(ctx)
+			if err != nil {
+				return "", err
+			}
+			return executeTaskGetWithManager(input, manager)
 		},
 	}
 }

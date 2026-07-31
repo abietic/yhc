@@ -47,10 +47,14 @@ func TaskOutputTool() ToolImpl {
 		},
 		Execute: executeTaskOutput,
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			manager, err := taskManagerForToolContext(ctx)
+			if err != nil {
+				return "", err
+			}
 			return executeTaskOutputWithRuntime(
 				input,
 				AgentRunnerFromCtx(ctx),
-				TaskManagerFromCtx(ctx),
+				manager,
 			)
 		},
 	}

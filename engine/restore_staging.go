@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/tools"
@@ -48,6 +49,7 @@ type restoreStagingActivation struct {
 	cancelPlanApprovals      bool
 	persistGoalCheckpoint    bool
 	preparedMCP              *tools.MCPToolManager
+	logicalWorkAdapter       *workboard.LogicalWorkAdapter
 }
 
 func newRestoreStagingLifecycle(enabled bool) *restoreStagingLifecycle {
@@ -266,6 +268,13 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 			continuationWarnings...,
 		)
 	}
+	if err := e.commitPreparedLogicalWork(activation.logicalWorkAdapter); err != nil {
+		return fmt.Errorf(
+			"%w: commit WorkBoard activation: %w",
+			ErrRestoreStagingTransition,
+			err,
+		)
+	}
 
 	e.planMu.Lock()
 	e.activateResumedRuntime(context.Background(), activation)
@@ -274,6 +283,48 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 	e.pendingRestoreActivation = nil
 	e.mu.Unlock()
 	lifecycle.state = restoreStagingStateCommitted
+	return nil
+}
+
+func (e *QueryEngine) commitPreparedLogicalWork(
+	prepared *workboard.LogicalWorkAdapter,
+) error {
+	if prepared == nil || e.administrationOnly {
+		return nil
+	}
+	e.mu.Lock()
+	current := e.logicalWorkAdapter
+	e.mu.Unlock()
+	switch current {
+	case nil:
+		if err := e.taskManager.BindAuthority(func(
+			tools.TaskManagerSnapshot,
+		) (tools.TaskAuthority, error) {
+			return prepared, nil
+		}); err != nil {
+			return err
+		}
+		e.mu.Lock()
+		e.logicalWorkAdapter = prepared
+		e.logicalWorkErr = nil
+		e.mu.Unlock()
+	default:
+		release, err := current.BeginActivation(prepared)
+		if err != nil {
+			return err
+		}
+		release()
+		e.mu.Lock()
+		e.logicalWorkErr = nil
+		e.mu.Unlock()
+	}
+	if e.subagentExecutor != nil {
+		e.subagentExecutor.TaskManager = e.taskManager
+		e.subagentExecutor.logicalWorkAdapter = current
+		if current == nil {
+			e.subagentExecutor.logicalWorkAdapter = prepared
+		}
+	}
 	return nil
 }
 
