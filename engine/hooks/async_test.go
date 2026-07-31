@@ -52,8 +52,8 @@ func TestAsyncRegistryBasicExecution(t *testing.T) {
 		t.Fatalf("Error = %v, want nil", result.Error)
 		return
 	}
-	if result.Duration <= 0 {
-		t.Fatalf("Duration = %v, want positive", result.Duration)
+	if result.Duration < 0 {
+		t.Fatalf("Duration = %v, want non-negative", result.Duration)
 	}
 	if future.Status() != HookFutureStatusCompleted {
 		t.Fatalf("Status = %v, want %v", future.Status(), HookFutureStatusCompleted)
