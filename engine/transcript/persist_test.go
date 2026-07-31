@@ -633,6 +633,93 @@ func TestMessageEncodeFailureRepairsPartialJSONLBeforeCheckpoint(t *testing.T) {
 	}
 }
 
+func TestFileSnapshotWriteFailureRepairsPartialJSONLBeforeCheckpoint(
+	t *testing.T,
+) {
+	rec := NewRecorder("file-snapshot-repair", t.TempDir())
+	if err := rec.RecordMessages([]*schema.Message{{
+		Role:    schema.User,
+		Content: "known complete line",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	rec.mu.Lock()
+	if rec.file == nil {
+		rec.mu.Unlock()
+		t.Fatal("recorder did not retain an open transcript file")
+	}
+	if err := rec.file.Close(); err != nil {
+		rec.mu.Unlock()
+		t.Fatal(err)
+	}
+	rec.mu.Unlock()
+
+	path := "/workspace/repaired.go"
+	err := rec.RecordFileHistorySnapshot(map[string]FileState{
+		path: {Path: path, WasRead: true},
+	})
+	if !IsDurabilityUncertain(err) {
+		t.Fatalf(
+			"file snapshot error = %v, want durability uncertainty",
+			err,
+		)
+	}
+
+	// Model an underlying short write independently of os.File's closed-file
+	// error so the next lifecycle boundary must trim a partial JSONL suffix.
+	file, openErr := os.OpenFile(rec.Path(), os.O_APPEND|os.O_WRONLY, 0)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	if _, writeErr := file.WriteString(`{"timestamp":"partial-file-state"`); writeErr != nil {
+		_ = file.Close()
+		t.Fatal(writeErr)
+	}
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+
+	checkpoint := []*schema.Message{{
+		Role:    schema.User,
+		Content: "repaired active state",
+	}}
+	if err := rec.RecordLifecycleBoundary(
+		LifecycleCheckpoint,
+		checkpoint,
+		nil,
+		map[string]FileState{
+			path: {Path: path, WasRead: true},
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	loaded, loadErr := rec.LoadFull()
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if len(loaded.Corruptions) != 0 ||
+		len(loaded.Messages) != 1 ||
+		loaded.Messages[0].Content != "repaired active state" ||
+		len(loaded.FileSnapshots) != 1 {
+		t.Fatalf("repaired replay = %#v", loaded)
+	}
+	state := loaded.FileSnapshots[0][path]
+	if !state.WasRead || state.WasEdit || state.WasWrite {
+		t.Fatalf("repaired file state = %#v", state)
+	}
+	raw, readErr := os.ReadFile(rec.Path())
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if strings.Contains(string(raw), `"timestamp":"partial-file-state"`) {
+		t.Fatalf("partial JSONL suffix survived repair:\n%s", raw)
+	}
+}
+
 func TestRecorderReplaceIsAtomicForConcurrentReaders(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "sessions")
 	rec := NewRecorder("atomic-replace", dir)

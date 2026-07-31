@@ -60,6 +60,7 @@ type QueryEngine struct {
 	toolRegistry                 *tools.Registry
 	transcript                   *transcript.Recorder
 	transcriptCheckpointRequired bool
+	fileStateSnapshotWriter      func(map[string]transcript.FileState) error
 	initialTurnTranscriptStored  bool
 	permissionDenials            []permission.Denial
 	denialTracking               *permission.DenialTrackingState
@@ -1589,6 +1590,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		persistedMessageCount := len(baseMessages) - len(turnMessages)
 		e.mu.Lock()
 		transcriptNeedsCheckpoint := e.transcriptCheckpointRequired
+		var fileStateSnapshotRepairRequired atomic.Bool
 		initialTurnTranscriptStored := e.initialTurnTranscriptStored
 		if !isGraphResume && initialTurnTranscriptStored {
 			e.initialTurnTranscriptStored = false
@@ -1802,7 +1804,11 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			},
 			TaskLifecycleDrainer: e.taskManager.DrainLifecycleEvents,
 			Deps: &QueryDeps{
-				Transcript:    e.transcript,
+				Transcript:              e.transcript,
+				RecordFileStateSnapshot: e.recordFileStateSnapshot,
+				ReportFileStateSnapshotFailure: func(error) {
+					fileStateSnapshotRepairRequired.Store(true)
+				},
 				ProviderUsage: e.currentGoalProviderUsageAdmitter(),
 			},
 		}
@@ -1840,6 +1846,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					history.Replace(messages)
 					persistedMessageCount = len(messages)
 					transcriptNeedsCheckpoint = false
+					fileStateSnapshotRepairRequired.Store(false)
 					transcriptPersistenceErr = nil
 					return nil
 				}
@@ -1858,6 +1865,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				if err == nil {
 					persistedMessageCount = len(checkpointMessages)
 					transcriptNeedsCheckpoint = false
+					fileStateSnapshotRepairRequired.Store(false)
 					transcriptPersistenceErr = nil
 					_ = e.persistSessionCheckpointMessages("running", checkpointMessages)
 					compactBoundaryCheckpointPending = false
@@ -1886,6 +1894,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				compactBoundaryCheckpointPending = false
 				persistedMessageCount = len(history.Messages())
 				transcriptNeedsCheckpoint = false
+				fileStateSnapshotRepairRequired.Store(false)
 				transcriptPersistenceErr = nil
 				_ = e.persistSessionCheckpointMessages(
 					"running",
@@ -1897,9 +1906,11 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				shouldCheckpointTranscript(evt) {
 				checkpointMessages := history.Messages()
 				var err error
-				if transcriptNeedsCheckpoint ||
+				fullCheckpoint := transcriptNeedsCheckpoint ||
+					fileStateSnapshotRepairRequired.Load() ||
 					evt.Type == EventMaxTurnsReached ||
-					len(checkpointMessages) < persistedMessageCount {
+					len(checkpointMessages) < persistedMessageCount
+				if fullCheckpoint {
 					err = e.recordTranscriptBoundary(
 						transcript.LifecycleCheckpoint,
 						checkpointMessages,
@@ -1912,6 +1923,9 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				if err == nil {
 					persistedMessageCount = len(checkpointMessages)
 					transcriptNeedsCheckpoint = false
+					if fullCheckpoint {
+						fileStateSnapshotRepairRequired.Store(false)
+					}
 					transcriptPersistenceErr = nil
 					eventTranscriptPersisted = true
 					_ = e.persistSessionCheckpointMessages("running", checkpointMessages)
@@ -1933,12 +1947,19 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				transcript.LifecycleCompact,
 				finalMessages,
 			)
+			if finalTranscriptErr == nil {
+				fileStateSnapshotRepairRequired.Store(false)
+			}
 		} else if transcriptNeedsCheckpoint ||
+			fileStateSnapshotRepairRequired.Load() ||
 			len(finalMessages) < persistedMessageCount {
 			finalTranscriptErr = e.recordTranscriptBoundary(
 				transcript.LifecycleCheckpoint,
 				finalMessages,
 			)
+			if finalTranscriptErr == nil {
+				fileStateSnapshotRepairRequired.Store(false)
+			}
 		} else {
 			finalTranscriptErr = e.recordTranscriptMessages(
 				finalMessages[persistedMessageCount:],
@@ -2194,6 +2215,25 @@ func (e *QueryEngine) recordTranscriptMessages(messages []*schema.Message) error
 	}
 	e.settleRuntimeItemsFromMessages(messages)
 	return nil
+}
+
+func (e *QueryEngine) recordFileStateSnapshot(
+	files map[string]transcript.FileState,
+) error {
+	if e == nil || len(files) == 0 {
+		return nil
+	}
+	e.mu.Lock()
+	recorder := e.transcript
+	writer := e.fileStateSnapshotWriter
+	e.mu.Unlock()
+	if writer != nil {
+		return writer(files)
+	}
+	if recorder == nil {
+		return nil
+	}
+	return recorder.RecordFileHistorySnapshot(files)
 }
 
 func durableRuntimePromptDeliveryItemID(message *schema.Message) string {

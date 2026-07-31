@@ -65,8 +65,16 @@ type QueryDeps struct {
 		tools []*schema.ToolInfo,
 		opts execution.CallModelOptions,
 	) (*execution.CallModelResult, error)
-	Transcript    *transcript.Recorder
-	ProviderUsage execution.ProviderUsageAdmitter
+	Transcript *transcript.Recorder
+	// RecordFileStateSnapshot lets the QueryEngine checkpoint owner wrap the
+	// incremental writer without moving transcript authority into tool code.
+	RecordFileStateSnapshot func(
+		map[string]transcript.FileState,
+	) error
+	// ReportFileStateSnapshotFailure runs only after the incremental writer
+	// returns. It must preserve the successful tool result and avoid I/O.
+	ReportFileStateSnapshotFailure func(error)
+	ProviderUsage                  execution.ProviderUsageAdmitter
 }
 
 // ToolExecutor executes a tool by name with the given JSON input and returns the result.

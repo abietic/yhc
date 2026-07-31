@@ -841,7 +841,14 @@ func maybeRecordFileState(toolName string, input map[string]any, toolCtx *ToolUs
 		return
 	}
 
-	if !changed || deps == nil || deps.Transcript == nil {
+	if !changed || deps == nil {
+		return
+	}
+	recordSnapshot := deps.RecordFileStateSnapshot
+	if recordSnapshot == nil && deps.Transcript != nil {
+		recordSnapshot = deps.Transcript.RecordFileHistorySnapshot
+	}
+	if recordSnapshot == nil {
 		return
 	}
 
@@ -866,5 +873,8 @@ func maybeRecordFileState(toolName string, input map[string]any, toolCtx *ToolUs
 		snapshot[p] = fs
 	}
 
-	_ = deps.Transcript.RecordFileHistorySnapshot(snapshot)
+	if err := recordSnapshot(snapshot); err != nil &&
+		deps.ReportFileStateSnapshotFailure != nil {
+		deps.ReportFileStateSnapshotFailure(err)
+	}
 }
