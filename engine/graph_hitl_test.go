@@ -430,6 +430,190 @@ func TestP138ProjectGraphCollectsAllDecisionsBeforeToolDispatch(t *testing.T) {
 	}
 }
 
+func TestProjectGraphHITLExecutionSettlesDistinctExactAlwaysDecisionsInRevisionChain(
+	t *testing.T,
+) {
+	query, toolCtx, requests := newProjectGraphHITLExecutionPermissionTest(
+		t,
+		[]string{"first.txt", "second.txt"},
+	)
+	ctx := withProjectGraphHITLExecution(
+		context.Background(),
+		projectGraphHITLExecutionDecisions(t, query, toolCtx, requests),
+	)
+	for _, request := range requests {
+		allowed, reason := query.resolveProjectGraphHITLPermission(
+			ctx,
+			request,
+			nil,
+		)
+		if !allowed {
+			t.Fatalf("resolve %s allowed=%v reason=%q", request.ToolUseID, allowed, reason)
+		}
+	}
+	assertProjectGraphHITLExactRules(t, query, requests[0], requests[1])
+}
+
+func TestProjectGraphHITLExecutionExpiresAfterExternalPolicyDrift(
+	t *testing.T,
+) {
+	query, toolCtx, requests := newProjectGraphHITLExecutionPermissionTest(
+		t,
+		[]string{"first.txt", "second.txt", "outside.txt"},
+	)
+	ctx := withProjectGraphHITLExecution(
+		context.Background(),
+		projectGraphHITLExecutionDecisions(t, query, toolCtx, requests[:2]),
+	)
+	if allowed, reason := query.resolveProjectGraphHITLPermission(ctx, requests[0], nil); !allowed {
+		t.Fatalf("first resolve allowed=%v reason=%q", allowed, reason)
+	}
+	if err := query.PersistPermissionRule(
+		"Read",
+		requests[2].Input,
+	); err != nil {
+		t.Fatalf("persist external rule: %v", err)
+	}
+	if allowed, reason := query.resolveProjectGraphHITLPermission(ctx, requests[1], nil); allowed ||
+		reason != "project graph permission intent expired" {
+		t.Fatalf("second resolve allowed=%v reason=%q", allowed, reason)
+	}
+	assertProjectGraphHITLExactRules(t, query, requests[0], requests[2])
+	assertProjectGraphHITLExactRulesAbsent(t, query, requests[1])
+}
+
+func newProjectGraphHITLExecutionPermissionTest(
+	t *testing.T,
+	names []string,
+) (*QueryEngine, *ToolUseContext, []PermissionPromptRequest) {
+	t.Helper()
+	root := t.TempDir()
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
+	config := projectGraphEngineConfig(
+		t,
+		t.TempDir(),
+		"graph-hitl-execution",
+		&canonicalScriptModel{},
+		registry,
+		&tools.ToolSelection{Names: []string{"Read"}},
+	)
+	config.CWD = root
+	config.PermissionProjectRoot = root
+	config.PermissionMode = permission.ModeDefault
+	query := NewQueryEngine(config)
+	t.Cleanup(query.Close)
+	read, ok := registry.Get("Read")
+	if !ok || read.Info == nil {
+		t.Fatal("Read tool is unavailable")
+	}
+	toolCtx := &ToolUseContext{
+		SessionID: config.SessionID,
+		Options: &ToolUseOptions{
+			Tools:          []*schema.ToolInfo{read.Info},
+			PermissionMode: permission.ModeDefault,
+		},
+	}
+	requests := make([]PermissionPromptRequest, 0, len(names))
+	for _, name := range names {
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		requests = append(requests, PermissionPromptRequest{
+			ToolName:    "Read",
+			ToolUseID:   "graph-hitl-execution-" + name,
+			Input:       map[string]any{"file_path": path},
+			SessionID:   config.SessionID,
+			ToolContext: toolCtx,
+		})
+	}
+	return query, toolCtx, requests
+}
+
+func projectGraphHITLExecutionDecisions(
+	t *testing.T,
+	query *QueryEngine,
+	toolCtx *ToolUseContext,
+	requests []PermissionPromptRequest,
+) []RuntimePermissionDecision {
+	t.Helper()
+	decisions := make([]RuntimePermissionDecision, 0, len(requests))
+	for _, request := range requests {
+		schemaDigest, err := projectGraphToolSchemaDigest(
+			query.toolRegistry,
+			toolCtx.Options.Tools,
+			request.ToolName,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scope := RuntimeInputScope{SessionID: request.SessionID}
+		decisions = append(decisions, RuntimePermissionDecision{
+			Version:          projectGraphHITLDecisionVersion,
+			RequestID:        request.ToolUseID,
+			InvocationDigest: projectGraphInvocationDigest(request, scope, schemaDigest),
+			PolicyRevision:   query.projectGraphPolicyRevision(toolCtx),
+			Result: PermissionInteractionResult{
+				Decision: PermissionAllowAlways,
+			},
+		})
+	}
+	return decisions
+}
+
+func assertProjectGraphHITLExactRules(
+	t *testing.T,
+	query *QueryEngine,
+	requests ...PermissionPromptRequest,
+) {
+	t.Helper()
+	settings, err := os.ReadFile(
+		filepath.Join(query.config.PermissionProjectRoot, ".claude", "settings.local.json"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range requests {
+		exact, buildErr := permission.BuildExactRuleFromInvocation(
+			request.ToolName,
+			request.Input,
+			query.config.PermissionProjectRoot,
+		)
+		if buildErr != nil {
+			t.Fatal(buildErr)
+		}
+		if strings.Count(string(settings), exact.Value) != 1 {
+			t.Fatalf("settings = %s, want exact rule %q once", settings, exact.Value)
+		}
+	}
+}
+
+func assertProjectGraphHITLExactRulesAbsent(
+	t *testing.T,
+	query *QueryEngine,
+	request PermissionPromptRequest,
+) {
+	t.Helper()
+	settings, err := os.ReadFile(
+		filepath.Join(query.config.PermissionProjectRoot, ".claude", "settings.local.json"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exact, buildErr := permission.BuildExactRuleFromInvocation(
+		request.ToolName,
+		request.Input,
+		query.config.PermissionProjectRoot,
+	)
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
+	if strings.Contains(string(settings), exact.Value) {
+		t.Fatalf("settings unexpectedly contains expired exact rule %q: %s", exact.Value, settings)
+	}
+}
+
 func TestP138ProjectGraphPolicyChangeExpiresPriorIntent(t *testing.T) {
 	registry := tools.NewRegistry()
 	var executions atomic.Int32
@@ -1110,6 +1294,73 @@ func TestP138ProjectGraphPlanApprovalCommitsAfterTargetedResume(t *testing.T) {
 	}
 	if err := query.RuntimeStateError(); err != nil {
 		t.Fatalf("post-Plan turn runtime reducer error: %v", err)
+	}
+}
+
+func TestP138ProjectGraphPlanApprovalPolicyDriftExpiresBeforeSettlement(t *testing.T) {
+	p200PreparePlan(t, "graph-hitl-plan-drift", "", "# Plan")
+	var executions atomic.Int32
+	registry := p170PlanRegistry(&executions)
+	registry.Register(planExitTestTool(&executions))
+	config := QueryEngineConfig{
+		SessionID:      "graph-hitl-plan-drift",
+		ThreadID:       "graph-hitl-plan-drift",
+		TranscriptDir:  t.TempDir(),
+		CWD:            t.TempDir(),
+		PermissionMode: permission.ModePlan,
+		ChatModel: &p170ToolSequenceModel{first: []schema.ToolCall{
+			p135c2ToolCall("exit-graph-plan-drift", "ExitPlanMode", `{}`),
+		}},
+		ToolRegistry: registry,
+		ToolSelection: &tools.ToolSelection{
+			Names: []string{"ExitPlanMode"},
+		},
+		MaxTurns: 2,
+		PermissionPrompt: func(
+			context.Context,
+			PermissionPromptRequest,
+		) PermissionInteractionResult {
+			t.Fatal("ProjectGraph must not call the blocking Plan adapter")
+			return PermissionInteractionResult{Decision: PermissionDeny}
+		},
+	}
+	query := NewQueryEngine(config)
+	defer query.Close()
+
+	initialEvents, _ := query.SubmitMessage(context.Background(), "approve graph Plan")
+	initial := collectGraphHITLEvents(initialEvents)
+	if initial.request == nil || initial.request.PlanApproval == nil {
+		t.Fatalf("Plan interrupt request = %#v", initial.request)
+	}
+	if !query.ResolvePermissionInteraction(
+		initial.request.ToolUseID,
+		approvedPlanInteraction(initial.request.PlanApproval, permission.ModeBypassPermissions),
+	) {
+		t.Fatal("Plan decision was not accepted")
+	}
+	item := mustClaimGraphDecision(t, query)
+	query.mu.Lock()
+	query.config.AdditionalDirs = append(
+		query.config.AdditionalDirs,
+		filepath.Join(config.CWD, "external-policy-drift"),
+	)
+	query.mu.Unlock()
+
+	resumedEvents, _ := query.SubmitRuntimeItem(context.Background(), item)
+	resumed := collectGraphHITLEvents(resumedEvents)
+	if resumed.terminal == nil ||
+		resumed.terminal.Reason != TerminalWaitingInput ||
+		resumed.request == nil ||
+		resumed.request.ToolUseID != initial.request.ToolUseID ||
+		resumed.request.PlanApproval == nil {
+		t.Fatalf(
+			"expired Plan resume request=%#v terminal=%#v",
+			resumed.request,
+			resumed.terminal,
+		)
+	}
+	if executions.Load() != 0 {
+		t.Fatalf("expired Plan decision dispatched: %d", executions.Load())
 	}
 }
 

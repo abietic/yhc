@@ -674,7 +674,11 @@ type projectGraphHITLProbe struct {
 }
 
 type projectGraphHITLExecution struct {
-	decisions []RuntimePermissionDecision
+	mu                    sync.Mutex
+	decisions             []RuntimePermissionDecision
+	basePolicyRevision    string
+	currentPolicyRevision string
+	invalid               bool
 }
 
 type (
@@ -703,12 +707,24 @@ func withProjectGraphHITLExecution(
 	ctx context.Context,
 	decisions []RuntimePermissionDecision,
 ) context.Context {
+	cloned := cloneRuntimePermissionDecisions(decisions)
+	execution := &projectGraphHITLExecution{decisions: cloned}
+	if len(cloned) == 0 {
+		execution.invalid = true
+	} else {
+		execution.basePolicyRevision = cloned[0].PolicyRevision
+		execution.currentPolicyRevision = execution.basePolicyRevision
+		for _, decision := range cloned {
+			if decision.PolicyRevision != execution.basePolicyRevision {
+				execution.invalid = true
+				break
+			}
+		}
+	}
 	return context.WithValue(
 		ctx,
 		projectGraphHITLExecutionContextKey{},
-		&projectGraphHITLExecution{
-			decisions: cloneRuntimePermissionDecisions(decisions),
-		},
+		execution,
 	)
 }
 
@@ -741,6 +757,23 @@ func projectGraphHITLDecisionForRequest(
 		if decision.RequestID == request.RequestID &&
 			decision.InvocationDigest == request.InvocationDigest &&
 			decision.PolicyRevision == request.PolicyRevision {
+			return decision, true
+		}
+	}
+	return RuntimePermissionDecision{}, false
+}
+
+// projectGraphHITLExecutionDecisionForRequest deliberately excludes the
+// policy revision from lookup. A resumed batch may advance its tracked policy
+// revision after an earlier exact allow; the durable decision itself remains
+// bound to the single batch base revision below.
+func projectGraphHITLExecutionDecisionForRequest(
+	decisions []RuntimePermissionDecision,
+	request projectGraphHITLRequest,
+) (RuntimePermissionDecision, bool) {
+	for _, decision := range decisions {
+		if decision.RequestID == request.RequestID &&
+			decision.InvocationDigest == request.InvocationDigest {
 			return decision, true
 		}
 	}
@@ -812,10 +845,22 @@ func (e *QueryEngine) resolveProjectGraphHITLPermission(
 		return false, "project graph interaction requires resume"
 	}
 
-	decision, ok := projectGraphHITLDecisionForRequest(
-		execution.decisions,
-		durable,
-	)
+	var decision RuntimePermissionDecision
+	var ok bool
+	if durable.PlanApproval != nil {
+		// Plan approval is not part of the ordinary permission revision chain.
+		// Keep its durable identity strictly bound to the original policy
+		// revision before its existing settlement and dispatch path runs.
+		decision, ok = projectGraphHITLDecisionForRequest(
+			execution.decisions,
+			durable,
+		)
+	} else {
+		decision, ok = projectGraphHITLExecutionDecisionForRequest(
+			execution.decisions,
+			durable,
+		)
+	}
 	if !ok {
 		emitProjectGraphPermissionResolved(
 			emit,
@@ -840,9 +885,22 @@ func (e *QueryEngine) resolveProjectGraphHITLPermission(
 			SetPlanApprovalDecision(ctx, result.PlanApproval)
 		}
 	} else {
-		initialAction := request.action
-		if initialAction == nil {
-			action, actionErr := e.buildPermissionActionDescriptor(
+		execution.mu.Lock()
+		actualRevision := e.projectGraphPolicyRevision(request.ToolContext)
+		if execution.invalid ||
+			decision.PolicyRevision != execution.basePolicyRevision ||
+			actualRevision != execution.currentPolicyRevision {
+			execution.invalid = execution.invalid ||
+				actualRevision != execution.currentPolicyRevision
+			result = PermissionInteractionResult{
+				Decision: PermissionDeny,
+				Message:  "project graph permission intent expired",
+			}
+		} else {
+			// Rebuild inside the batch critical section. request.action was
+			// captured before a sibling settlement and can no longer prove the
+			// current policy/action binding.
+			initialAction, actionErr := e.buildPermissionActionDescriptor(
 				request.ToolName,
 				request.Input,
 				request.ToolContext,
@@ -853,16 +911,21 @@ func (e *QueryEngine) resolveProjectGraphHITLPermission(
 					Message:  actionErr.Error(),
 				}
 			} else {
-				initialAction = &action
+				result = e.settlePermissionInteraction(
+					initialAction,
+					request.ToolContext,
+					result,
+				)
+			}
+			postRevision := e.projectGraphPolicyRevision(request.ToolContext)
+			if result.Allowed() && result.settledAction != nil &&
+				result.settledAction.PolicySnapshotID == postRevision {
+				execution.currentPolicyRevision = postRevision
+			} else if postRevision != execution.currentPolicyRevision {
+				execution.invalid = true
 			}
 		}
-		if initialAction != nil {
-			result = e.settlePermissionInteraction(
-				*initialAction,
-				request.ToolContext,
-				result,
-			)
-		}
+		execution.mu.Unlock()
 	}
 	if durable.PlanApproval != nil && result.Allowed() {
 		dispatchAction, actionErr := e.buildPermissionActionDescriptor(
