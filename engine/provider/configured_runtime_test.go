@@ -519,6 +519,122 @@ func TestConfiguredRuntimeLegacyCompilerPreservesResolutionAndSafeInventory(t *t
 	}
 }
 
+func TestConfiguredRuntimeLegacyPortfolioRoutesAfterAttachment(t *testing.T) {
+	ctx := context.Background()
+	sources := &engineconfig.ConfigSources{
+		User: &engineconfig.Config{
+			ProviderAccounts: map[string]engineconfig.ProviderAccountConfig{
+				"future-account": {
+					Provider: "openai",
+					Auth: engineconfig.AccountAuthConfig{
+						Kind: "env",
+						Name: "FUTURE_OPENAI_KEY",
+					},
+				},
+			},
+			ModelProfiles: map[string]engineconfig.ModelProfileConfig{
+				"future-profile": {
+					Account:  "future-account",
+					APIModel: "gpt-4o-mini",
+				},
+			},
+		},
+		Project: &engineconfig.Config{},
+	}
+	var factoryCalls []Config
+	runtime, err := NewConfiguredRuntime(ctx, ConfiguredRuntimeOptions{
+		Sources: sources,
+		Resolution: ResolveInput{
+			Explicit: Config{
+				Provider: ProviderAgenticOpenAI,
+				Model:    "gpt-4o",
+			},
+			Getenv: getenvMap(map[string]string{
+				"OPENAI_API_KEY":    portfolioRuntimeSecret,
+				"FUTURE_OPENAI_KEY": "future-secret",
+			}),
+		},
+		factory: func(_ context.Context, config Config) (model.BaseChatModel, error) {
+			factoryCalls = append(factoryCalls, config)
+			return &routeModel{
+				provider: config.Provider,
+				recorder: &routeRecorder{},
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(factoryCalls) != 1 {
+		t.Fatalf("initial factory calls = %d, want 1", len(factoryCalls))
+	}
+
+	response, err := runtime.ChatModel.Generate(
+		ctx,
+		nil,
+		model.WithModel("gpt-4o"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Content != string(ProviderAgenticOpenAI) {
+		t.Fatalf("main response provider = %q", response.Content)
+	}
+	if len(factoryCalls) != 1 {
+		t.Fatalf("main route factory calls = %d, want cached client", len(factoryCalls))
+	}
+
+	future, err := runtime.PrepareModel(ctx, "future-profile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if future.Provider != ProviderAgenticOpenAI || future.Model != "gpt-4o-mini" {
+		t.Fatalf("future route = %#v", future)
+	}
+	if len(factoryCalls) != 2 || factoryCalls[1].APIKey != "future-secret" {
+		t.Fatalf("future factory calls = %#v", factoryCalls)
+	}
+}
+
+func TestConfiguredRuntimeLegacyPortfolioReusesExplicitMainRoute(t *testing.T) {
+	ctx := context.Background()
+	factoryCalls := 0
+	runtime, err := NewConfiguredRuntime(ctx, ConfiguredRuntimeOptions{
+		Sources: &engineconfig.ConfigSources{
+			User:    &engineconfig.Config{},
+			Project: &engineconfig.Config{},
+		},
+		Resolution: ResolveInput{
+			Explicit: Config{
+				Provider: ProviderAgenticOpenAI,
+				Model:    "gpt-4o",
+				APIKey:   portfolioRuntimeSecret,
+			},
+			Getenv: getenvMap(nil),
+		},
+		factory: func(_ context.Context, config Config) (model.BaseChatModel, error) {
+			factoryCalls++
+			return &routeModel{
+				provider: config.Provider,
+				recorder: &routeRecorder{},
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.ChatModel.Generate(
+		ctx,
+		nil,
+		model.WithModel("gpt-4o"),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if factoryCalls != 1 {
+		t.Fatalf("main route factory calls = %d, want cached client", factoryCalls)
+	}
+}
+
 const portfolioRuntimeSecret = "runtime-secret-sentinel-35b7aa"
 
 func namedRuntimeSources() *engineconfig.ConfigSources {

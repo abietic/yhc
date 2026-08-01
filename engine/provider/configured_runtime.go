@@ -60,8 +60,10 @@ func NewConfiguredRuntime(ctx context.Context, options ConfiguredRuntimeOptions)
 		if runtimeErr != nil {
 			return nil, runtimeErr
 		}
+		if err := attachPortfolioRouting(runtime.routes, snapshot, options); err != nil {
+			return nil, err
+		}
 		runtime.portfolio = snapshot
-		runtime.routes.portfolio = snapshot
 		inventory, inventoryErr := newRuntimeInventory(snapshot, nil)
 		if inventoryErr != nil {
 			return nil, inventoryErr
@@ -85,14 +87,7 @@ func newNamedPortfolioRuntime(
 	if check == nil {
 		check = defaultPreflightCheck
 	}
-	getenv := options.Resolution.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	credentialLookup := options.NamedCredentialLookup
-	if credentialLookup == nil {
-		credentialLookup = engineauth.ResolveNamedCredential
-	}
+	getenv, credentialLookup := portfolioRouteLookups(options)
 	routes := &routeRegistry{
 		resolution:      sanitizedResolutionInput(options.Resolution),
 		preflight:       options.Preflight,
@@ -125,6 +120,58 @@ func newNamedPortfolioRuntime(
 		portfolio: snapshot,
 		inventory: inventory,
 	}, nil
+}
+
+func attachPortfolioRouting(
+	routes *routeRegistry,
+	snapshot *engineconfig.PortfolioSnapshot,
+	options ConfiguredRuntimeOptions,
+) error {
+	if routes == nil || snapshot == nil {
+		return fmt.Errorf("attach provider portfolio to uninitialized runtime")
+	}
+	getenv, credentialLookup := portfolioRouteLookups(options)
+	routes.portfolio = snapshot
+	routes.getenv = getenv
+	routes.namedCredential = credentialLookup
+	routes.accountRoutes = make(
+		map[engineconfig.AccountID]RouteIdentity,
+		len(snapshot.Accounts),
+	)
+	for accountID, account := range snapshot.Accounts {
+		identity, err := NewRouteIdentity(RouteIdentityInput{
+			Provider:      Provider(account.Provider),
+			Endpoint:      account.Endpoint,
+			AuthKind:      account.AuthKind,
+			AuthReference: account.AuthReference,
+			AdapterDigest: account.AdapterDigest,
+		})
+		if err != nil {
+			return fmt.Errorf(
+				"attach model account %q route identity: %w",
+				accountID,
+				err,
+			)
+		}
+		if routes.models[identity] != nil {
+			routes.accountRoutes[accountID] = identity
+		}
+	}
+	return nil
+}
+
+func portfolioRouteLookups(
+	options ConfiguredRuntimeOptions,
+) (func(string) string, NamedCredentialLookup) {
+	getenv := options.Resolution.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	credentialLookup := options.NamedCredentialLookup
+	if credentialLookup == nil {
+		credentialLookup = engineauth.ResolveNamedCredential
+	}
+	return getenv, credentialLookup
 }
 
 func (r *routeRegistry) routeNamedProfile(
