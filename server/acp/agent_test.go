@@ -309,6 +309,12 @@ func TestP165aACPExecutionControlsValidateAndReportEffectiveState(t *testing.T) 
 		created.Modes.CurrentModeId != acpsdk.SessionModeId(permission.ModeBypassPermissions) {
 		t.Fatalf("new-session effective modes = %#v", created.Modes)
 	}
+	initialUpdates := waitForACPUpdates(t, client, 0, 1)
+	if !slices.ContainsFunc(initialUpdates, func(update acpsdk.SessionNotification) bool {
+		return update.Update.AvailableCommandsUpdate != nil
+	}) {
+		t.Fatalf("new-session command projection = %#v", initialUpdates)
+	}
 	_, err = agent.LoadSession(context.Background(), acpsdk.LoadSessionRequest{
 		SessionId: created.SessionId,
 		Cwd:       t.TempDir(),
@@ -388,8 +394,10 @@ func TestP165aACPExecutionControlsValidateAndReportEffectiveState(t *testing.T) 
 		t.Fatal(err)
 	}
 	modeUpdates := waitForACPUpdates(t, client, beforeModeUpdates, 1)
-	if len(modeUpdates) != 1 || modeUpdates[0].Update.CurrentModeUpdate == nil ||
-		modeUpdates[0].Update.CurrentModeUpdate.CurrentModeId != acpsdk.SessionModeId(permission.ModeDefault) {
+	if !slices.ContainsFunc(modeUpdates, func(update acpsdk.SessionNotification) bool {
+		return update.Update.CurrentModeUpdate != nil &&
+			update.Update.CurrentModeUpdate.CurrentModeId == acpsdk.SessionModeId(permission.ModeDefault)
+	}) {
 		t.Fatalf("direct ACP mode projection = %#v", modeUpdates)
 	}
 	if _, err := agent.SetSessionMode(context.Background(), acpsdk.SetSessionModeRequest{
