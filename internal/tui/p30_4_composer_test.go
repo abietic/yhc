@@ -162,6 +162,10 @@ func TestP304IdleAdmissionSettlesBeforeDraftAndChatMutation(t *testing.T) {
 	if !ok {
 		t.Fatalf("settlement = %T", message)
 	}
+	defer func() {
+		for range settled.Events {
+		}
+	}()
 	app.Update(settled)
 	if app.textarea.Value() != "" || len(app.chat.Items()) == 0 || !app.running ||
 		app.composerAdmissionPending != nil {
