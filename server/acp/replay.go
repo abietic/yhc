@@ -67,7 +67,9 @@ func buildACPReplayProjection(
 				message.Role,
 			)
 		}
-		if replayMessageHasRichContent(message) && len(item.PromptParts) == 0 {
+		if replayMessageHasRichContent(message) &&
+			len(item.PromptParts) == 0 &&
+			item.AssistantPresentation == nil {
 			return nil, unsupportedACPInput("session.load.replay.richContent")
 		}
 
@@ -123,7 +125,24 @@ func buildACPReplayProjection(
 			); err != nil {
 				return nil, err
 			}
-			if message.Content != "" {
+			if item.AssistantPresentation != nil {
+				// Validated provider-rich output replays only its ordered
+				// public text parts under the one logical assistant ID.
+				// Reasoning markers, signatures, part Extra, and provider
+				// metadata never produce a wire update.
+				var wireMessageID *string
+				if includeAssistantMessageIDs {
+					wireMessageID = stringPointer(messageID)
+				}
+				for _, text := range item.AssistantPresentation.TextParts {
+					updates = append(updates, acpsdk.SessionUpdate{
+						AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{
+							Content:   acpsdk.TextBlock(text),
+							MessageId: wireMessageID,
+						},
+					})
+				}
+			} else if message.Content != "" {
 				var wireMessageID *string
 				if includeAssistantMessageIDs {
 					wireMessageID = stringPointer(messageID)

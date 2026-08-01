@@ -39,6 +39,7 @@ type SessionReplayItem struct {
 	AnonymousToolCallIndexes []int
 	Message                  *schema.Message
 	PromptParts              []SessionReplayPromptPart
+	AssistantPresentation    *SessionReplayAssistantPresentation
 	ToolOutcome              SessionReplayToolOutcome
 }
 
@@ -105,6 +106,15 @@ type SessionReplayPromptAnnotations struct {
 	Priority     *float64
 }
 
+// SessionReplayAssistantPresentation is the complete public presentation of
+// one validated provider-rich assistant message. A non-nil presentation marks
+// a rich message even when it has no public text. Reasoning part existence,
+// text, signatures, output-part Extra, and message-level provider metadata stay
+// in the durable message clone and are never projected here.
+type SessionReplayAssistantPresentation struct {
+	TextParts []string
+}
+
 // SessionReplaySnapshot is one immutable view bound to exact transcript bytes.
 // Legacy entry identities are valid only for Revision.
 type SessionReplaySnapshot struct {
@@ -128,6 +138,9 @@ func (s *SessionReplaySnapshot) Items() []SessionReplayItem {
 		)
 		items[index].Message = mustCloneReplayMessage(item.Message)
 		items[index].PromptParts = cloneSessionReplayPromptParts(item.PromptParts)
+		items[index].AssistantPresentation = cloneSessionReplayAssistantPresentation(
+			item.AssistantPresentation,
+		)
 	}
 	return items
 }
@@ -293,6 +306,14 @@ func buildSessionReplayItems(
 				return nil, err
 			}
 			item.LogicalMessageID = logicalID
+			presentation, err := replayAssistantPresentation(
+				message,
+				identityKey,
+			)
+			if err != nil {
+				return nil, err
+			}
+			item.AssistantPresentation = presentation
 			for callIndex, call := range message.ToolCalls {
 				if err := ctx.Err(); err != nil {
 					return nil, fmt.Errorf(
@@ -412,6 +433,81 @@ func attachSessionReplayPromptParts(
 	return nil
 }
 
+// replayAssistantPresentation validates one provider-rich assistant message
+// and derives its immutable public text presentation. Only text and
+// reasoning output parts are accepted, each as a closed union, and the
+// concatenated text bytes must equal Message.Content exactly. Reasoning
+// payloads, signatures, output-part Extra, and message-level provider
+// metadata remain in the durable clone and are never projected.
+func replayAssistantPresentation(
+	message *schema.Message,
+	identityKey string,
+) (*SessionReplayAssistantPresentation, error) {
+	if len(message.AssistantGenMultiContent) == 0 {
+		return nil, nil
+	}
+	if len(message.MultiContent) != 0 || len(message.UserInputMultiContent) != 0 {
+		return nil, replayInvalid(
+			"replay item %s assistant output failed validation: assistant_mixed_content_unions",
+			identityKey,
+		)
+	}
+	presentation := &SessionReplayAssistantPresentation{TextParts: make(
+		[]string,
+		0,
+		len(message.AssistantGenMultiContent),
+	)}
+	var public strings.Builder
+	for index, part := range message.AssistantGenMultiContent {
+		switch part.Type {
+		case schema.ChatMessagePartTypeText:
+			if part.Image != nil ||
+				part.Audio != nil ||
+				part.Video != nil ||
+				part.Reasoning != nil {
+				return nil, replayInvalid(
+					"replay item %s assistant part %d failed validation: assistant_text_mixed_payload",
+					identityKey,
+					index,
+				)
+			}
+			public.WriteString(part.Text)
+			presentation.TextParts = append(presentation.TextParts, part.Text)
+		case schema.ChatMessagePartTypeReasoning:
+			if part.Reasoning == nil {
+				return nil, replayInvalid(
+					"replay item %s assistant part %d failed validation: assistant_reasoning_missing_payload",
+					identityKey,
+					index,
+				)
+			}
+			if part.Image != nil ||
+				part.Audio != nil ||
+				part.Video != nil ||
+				part.Text != "" {
+				return nil, replayInvalid(
+					"replay item %s assistant part %d failed validation: assistant_reasoning_mixed_payload",
+					identityKey,
+					index,
+				)
+			}
+		default:
+			return nil, replayInvalid(
+				"replay item %s assistant part %d failed validation: assistant_output_unsupported_type",
+				identityKey,
+				index,
+			)
+		}
+	}
+	if public.String() != message.Content {
+		return nil, replayInvalid(
+			"replay item %s assistant output failed validation: assistant_public_text_mismatch",
+			identityKey,
+		)
+	}
+	return presentation, nil
+}
+
 func sessionReplayPromptParts(
 	parts []promptrecord.ReplayPart,
 ) ([]SessionReplayPromptPart, error) {
@@ -489,6 +585,19 @@ func sessionReplayPromptParts(
 		projected = append(projected, next)
 	}
 	return projected, nil
+}
+
+func cloneSessionReplayAssistantPresentation(
+	presentation *SessionReplayAssistantPresentation,
+) *SessionReplayAssistantPresentation {
+	if presentation == nil {
+		return nil
+	}
+	cloned := &SessionReplayAssistantPresentation{}
+	if len(presentation.TextParts) != 0 {
+		cloned.TextParts = append([]string(nil), presentation.TextParts...)
+	}
+	return cloned
 }
 
 func cloneSessionReplayPromptParts(

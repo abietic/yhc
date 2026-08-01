@@ -2,6 +2,7 @@ package acp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
@@ -703,14 +705,15 @@ func TestP305bRichLoadInvalidDurableContentFailsBeforeFirstUpdate(t *testing.T) 
 			agent := p234bNewReplayAgent(t, cwd)
 			wire := newP231WireBuffer()
 			p234bAttachReplayWriter(t, agent, wire)
-			if response, err := agent.LoadSession(
+			response, loadErr := agent.LoadSession(
 				t.Context(),
 				acpsdk.LoadSessionRequest{
 					SessionId:  sessionID,
 					Cwd:        cwd,
 					McpServers: []acpsdk.McpServer{},
 				},
-			); err == nil {
+			)
+			if loadErr == nil {
 				t.Fatalf("invalid rich load response = %#v", response)
 			}
 			if got := len(wire.Bytes()); got != 0 {
@@ -771,14 +774,15 @@ func TestP305bUnboundRichProviderContentFailsBeforeFirstUpdate(t *testing.T) {
 			wire := newP231WireBuffer()
 			p234bAttachReplayWriter(t, agent, wire)
 
-			if response, err := agent.LoadSession(
+			response, loadErr := agent.LoadSession(
 				t.Context(),
 				acpsdk.LoadSessionRequest{
 					SessionId:  acpsdk.SessionId(sessionID),
 					Cwd:        cwd,
 					McpServers: []acpsdk.McpServer{},
 				},
-			); err == nil {
+			)
+			if loadErr == nil {
 				t.Fatalf("unbound rich load response = %#v", response)
 			}
 			if got := len(wire.Bytes()); got != 0 {
@@ -1808,5 +1812,585 @@ func TestP234bReplayMessageUUIDsAreUUIDv5(t *testing.T) {
 	}
 	if _, err := uuid.Parse(acpReplayMessageNamespace.String()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func p361RichAssistantMessage() *schema.Message {
+	return &schema.Message{
+		Role:    schema.Assistant,
+		Content: "public-one public-two",
+		Extra: map[string]any{
+			"message_id":     "66666666-6666-4666-8666-666666666666",
+			"provider_trace": "private-provider-marker",
+		},
+		ReasoningContent: "private-chain-of-thought",
+		AssistantGenMultiContent: []schema.MessageOutputPart{
+			{
+				Type:  schema.ChatMessagePartTypeText,
+				Text:  "public-one ",
+				Extra: map[string]any{"stream_marker": "private-part-extra"},
+			},
+			{
+				Type: schema.ChatMessagePartTypeReasoning,
+				Reasoning: &schema.MessageOutputReasoning{
+					Text:      "private-chain-of-thought",
+					Signature: "encrypted-signature-blob",
+				},
+			},
+			{
+				Type: schema.ChatMessagePartTypeText,
+				Text: "public-two",
+			},
+		},
+	}
+}
+
+type p361ContinuationModel struct {
+	mu               sync.Mutex
+	callCount        int
+	reasoningContent string
+	reasoningText    string
+	signature        string
+}
+
+func (m *p361ContinuationModel) Generate(
+	ctx context.Context,
+	input []*schema.Message,
+	opts ...model.Option,
+) (*schema.Message, error) {
+	m.record(input)
+	return p361ContinuationResponse(), nil
+}
+
+func (m *p361ContinuationModel) Stream(
+	ctx context.Context,
+	input []*schema.Message,
+	opts ...model.Option,
+) (*schema.StreamReader[*schema.Message], error) {
+	m.record(input)
+	return schema.StreamReaderFromArray([]*schema.Message{
+		p361ContinuationResponse(),
+	}), nil
+}
+
+func (m *p361ContinuationModel) record(input []*schema.Message) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.callCount++
+	for _, message := range input {
+		if message == nil || message.Role != schema.Assistant {
+			continue
+		}
+		for _, part := range message.AssistantGenMultiContent {
+			if part.Type != schema.ChatMessagePartTypeReasoning || part.Reasoning == nil {
+				continue
+			}
+			m.reasoningContent = message.ReasoningContent
+			m.reasoningText = part.Reasoning.Text
+			m.signature = part.Reasoning.Signature
+		}
+	}
+}
+
+func (m *p361ContinuationModel) snapshot() (int, string, string, string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.callCount, m.reasoningContent, m.reasoningText, m.signature
+}
+
+func p361ContinuationResponse() *schema.Message {
+	return &schema.Message{
+		Role:    schema.Assistant,
+		Content: "continued",
+		AssistantGenMultiContent: []schema.MessageOutputPart{{
+			Type: schema.ChatMessagePartTypeText,
+			Text: "continued",
+		}},
+	}
+}
+
+func p361RequireNoPrivateMarkers(t *testing.T, encoded []byte) {
+	t.Helper()
+	for _, private := range []string{
+		"private-chain-of-thought",
+		"encrypted-signature-blob",
+		"private-provider-marker",
+		"private-part-extra",
+		"stream_marker",
+		"provider_trace",
+		"agent_thought_chunk",
+	} {
+		if bytes.Contains(encoded, []byte(private)) {
+			t.Fatalf("replay leaked private marker %q: %s", private, encoded)
+		}
+	}
+}
+
+func TestP361ACPReplayProjectionEmitsOnlyOrderedPublicText(t *testing.T) {
+	dir := t.TempDir()
+	const sessionID = "p361-acp-rich"
+	p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-user", &schema.Message{
+			Role:    schema.User,
+			Content: "question",
+		}),
+		p234bReplayRecord("entry-rich", p361RichAssistantMessage()),
+		p234bReplayRecord("entry-plain", &schema.Message{
+			Role:    schema.Assistant,
+			Content: "plain tail",
+		}),
+	)
+	snapshot, err := session.LoadSessionReplaySnapshot(
+		t.Context(),
+		session.ResumeOptions{SessionID: sessionID, SessionDir: dir},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := buildACPReplayProjection(snapshot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.updates) != 4 {
+		t.Fatalf("updates = %d, want 4: %#v", len(projection.updates), projection.updates)
+	}
+	first := projection.updates[1].AgentMessageChunk
+	second := projection.updates[2].AgentMessageChunk
+	if first == nil || second == nil ||
+		first.Content.Text == nil ||
+		first.Content.Text.Text != "public-one " ||
+		second.Content.Text == nil ||
+		second.Content.Text.Text != "public-two" {
+		t.Fatalf("rich assistant chunks = %#v / %#v", first, second)
+	}
+	if first.MessageId == nil ||
+		second.MessageId == nil ||
+		*first.MessageId != "66666666-6666-4666-8666-666666666666" ||
+		*second.MessageId != *first.MessageId {
+		t.Fatalf("rich assistant message IDs = %#v / %#v", first.MessageId, second.MessageId)
+	}
+	plain := projection.updates[3].AgentMessageChunk
+	if plain == nil || plain.Content.Text == nil ||
+		plain.Content.Text.Text != "plain tail" ||
+		plain.MessageId == nil ||
+		*plain.MessageId == *first.MessageId {
+		t.Fatalf("plain fallback chunk = %#v", plain)
+	}
+	for index, update := range projection.updates {
+		if update.AgentThoughtChunk != nil {
+			t.Fatalf("update %d emitted a thought chunk: %#v", index, update)
+		}
+	}
+	encoded, err := json.Marshal(projection.updates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p361RequireNoPrivateMarkers(t, encoded)
+}
+
+func TestP361ACPReplayProjectionRollbackHidesRichMessageIDs(t *testing.T) {
+	dir := t.TempDir()
+	const sessionID = "p361-acp-rollback"
+	p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-rich", p361RichAssistantMessage()),
+	)
+	snapshot, err := session.LoadSessionReplaySnapshot(
+		t.Context(),
+		session.ResumeOptions{SessionID: sessionID, SessionDir: dir},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := buildACPReplayProjection(snapshot, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.updates) != 2 {
+		t.Fatalf("rollback updates = %#v", projection.updates)
+	}
+	for index, update := range projection.updates {
+		chunk := update.AgentMessageChunk
+		if chunk == nil || chunk.MessageId != nil {
+			t.Fatalf("rollback update %d exposed a message ID: %#v", index, update)
+		}
+	}
+}
+
+func TestP361ACPReplayProjectionPreservesEmptyTextParts(t *testing.T) {
+	dir := t.TempDir()
+	const sessionID = "p361-acp-empty-text"
+	p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-rich", &schema.Message{
+			Role:    schema.Assistant,
+			Content: "public",
+			AssistantGenMultiContent: []schema.MessageOutputPart{
+				{Type: schema.ChatMessagePartTypeText},
+				{
+					Type: schema.ChatMessagePartTypeReasoning,
+					Reasoning: &schema.MessageOutputReasoning{
+						Text:      "private-chain-of-thought",
+						Signature: "encrypted-signature-blob",
+					},
+				},
+				{Type: schema.ChatMessagePartTypeText, Text: "public"},
+				{Type: schema.ChatMessagePartTypeText},
+			},
+		}),
+	)
+	snapshot, err := session.LoadSessionReplaySnapshot(
+		t.Context(),
+		session.ResumeOptions{SessionID: sessionID, SessionDir: dir},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := buildACPReplayProjection(snapshot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.updates) != 3 {
+		t.Fatalf("empty text updates = %#v", projection.updates)
+	}
+	want := []string{"", "public", ""}
+	for index, update := range projection.updates {
+		chunk := update.AgentMessageChunk
+		if chunk == nil || chunk.Content.Text == nil ||
+			chunk.Content.Text.Text != want[index] {
+			t.Fatalf("empty text update %d = %#v", index, update)
+		}
+	}
+}
+
+func TestP361ACPReplayReasoningOnlyAssistantEmitsNoTextChunk(t *testing.T) {
+	dir := t.TempDir()
+	const sessionID = "p361-acp-reasoning-only"
+	p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-reasoning", &schema.Message{
+			Role:             schema.Assistant,
+			ReasoningContent: "private-chain-of-thought",
+			AssistantGenMultiContent: []schema.MessageOutputPart{{
+				Type: schema.ChatMessagePartTypeReasoning,
+				Reasoning: &schema.MessageOutputReasoning{
+					Text:      "private-chain-of-thought",
+					Signature: "encrypted-signature-blob",
+				},
+			}},
+			ToolCalls: []schema.ToolCall{{
+				ID:   "p361-tool",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "Read",
+					Arguments: `{"path":"/tmp/p361"}`,
+				},
+			}},
+		}),
+		p234bReplayRecord("entry-result", &schema.Message{
+			Role:       schema.Tool,
+			ToolCallID: "p361-tool",
+			Content:    "ok",
+		}),
+		p234bReplayRecord("entry-user", &schema.Message{
+			Role:    schema.User,
+			Content: "after",
+		}),
+	)
+	snapshot, err := session.LoadSessionReplaySnapshot(
+		t.Context(),
+		session.ResumeOptions{SessionID: sessionID, SessionDir: dir},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := buildACPReplayProjection(snapshot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.updates) != 3 {
+		t.Fatalf("reasoning-only updates = %#v", projection.updates)
+	}
+	if projection.updates[0].ToolCall == nil ||
+		projection.updates[1].ToolCallUpdate == nil ||
+		projection.updates[2].UserMessageChunk == nil {
+		t.Fatalf("reasoning-only order = %#v", projection.updates)
+	}
+	for index, update := range projection.updates {
+		if update.AgentMessageChunk != nil || update.AgentThoughtChunk != nil {
+			t.Fatalf("reasoning-only update %d emitted assistant text: %#v", index, update)
+		}
+	}
+	encoded, err := json.Marshal(projection.updates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p361RequireNoPrivateMarkers(t, encoded)
+}
+
+func TestP361ACPReplayReasoningOnlyAssistantWithoutToolsEmitsNoTextChunk(t *testing.T) {
+	dir := t.TempDir()
+	const sessionID = "p361-acp-reasoning-only-no-tools"
+	p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-reasoning", &schema.Message{
+			Role:             schema.Assistant,
+			ReasoningContent: "private-chain-of-thought",
+			AssistantGenMultiContent: []schema.MessageOutputPart{{
+				Type: schema.ChatMessagePartTypeReasoning,
+				Reasoning: &schema.MessageOutputReasoning{
+					Text:      "private-chain-of-thought",
+					Signature: "encrypted-signature-blob",
+				},
+			}},
+		}),
+		p234bReplayRecord("entry-user", &schema.Message{
+			Role:    schema.User,
+			Content: "after",
+		}),
+	)
+	snapshot, err := session.LoadSessionReplaySnapshot(
+		t.Context(),
+		session.ResumeOptions{SessionID: sessionID, SessionDir: dir},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := buildACPReplayProjection(snapshot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.updates) != 1 ||
+		projection.updates[0].UserMessageChunk == nil {
+		t.Fatalf("reasoning-only no-tool updates = %#v", projection.updates)
+	}
+	encoded, err := json.Marshal(projection.updates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p361RequireNoPrivateMarkers(t, encoded)
+}
+
+func TestP361ACPProviderRichLoadDeliversPublicTextBeforeResponse(t *testing.T) {
+	cwd := t.TempDir()
+	dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+	const sessionID = "p361-load-rich"
+	path := p234bWriteReplayTranscript(
+		t,
+		dir,
+		sessionID,
+		p234bReplayRecord("entry-user", &schema.Message{
+			Role:    schema.User,
+			Content: "question",
+		}),
+		p234bReplayRecord("entry-rich", p361RichAssistantMessage()),
+	)
+	p234bAppendProjectGraphMetadata(t, dir, sessionID, cwd)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := p234bNewReplayAgent(t, cwd)
+	continuationModel := &p361ContinuationModel{}
+	agent.mockModel = continuationModel
+	wire := newP231WireBuffer()
+	p234bAttachReplayWriter(t, agent, wire)
+
+	if _, err := agent.LoadSession(t.Context(), acpsdk.LoadSessionRequest{
+		SessionId:  sessionID,
+		Cwd:        cwd,
+		McpServers: []acpsdk.McpServer{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p234bRequireWireOrder(
+		t,
+		wire.Bytes(),
+		`"sessionUpdate":"user_message_chunk"`,
+		`"sessionUpdate":"agent_message_chunk"`,
+		`"sessionUpdate":"config_option_update"`,
+		`"sessionUpdate":"current_mode_update"`,
+		`"sessionUpdate":"available_commands_update"`,
+	)
+	var messages []map[string]any
+	if err := json.Unmarshal(
+		normalizeP231Wire(t, wire.Bytes()),
+		&messages,
+	); err != nil {
+		t.Fatal(err)
+	}
+	chunks := make([]map[string]any, 0, 2)
+	for _, message := range messages {
+		update := p231WireUpdate(t, message)
+		if update["sessionUpdate"] == "agent_message_chunk" {
+			chunks = append(chunks, update)
+		}
+	}
+	if len(chunks) != 2 {
+		t.Fatalf("load agent chunks = %d, want 2: %s", len(chunks), wire.Bytes())
+	}
+	firstContent, _ := chunks[0]["content"].(map[string]any)
+	secondContent, _ := chunks[1]["content"].(map[string]any)
+	if firstContent["text"] != "public-one " ||
+		secondContent["text"] != "public-two" {
+		t.Fatalf("load chunk texts = %#v / %#v", firstContent, secondContent)
+	}
+	if chunks[0]["messageId"] != "66666666-6666-4666-8666-666666666666" ||
+		chunks[1]["messageId"] != chunks[0]["messageId"] {
+		t.Fatalf(
+			"load chunk message IDs = %#v / %#v",
+			chunks[0]["messageId"],
+			chunks[1]["messageId"],
+		)
+	}
+	p361RequireNoPrivateMarkers(t, wire.Bytes())
+	if calls, _, _, _ := continuationModel.snapshot(); calls != 0 {
+		t.Fatal("provider-rich load executed the model")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("provider-rich load rewrote the transcript")
+	}
+	response, err := agent.Prompt(t.Context(), acpsdk.PromptRequest{
+		SessionId: sessionID,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("continue")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("continuation stop reason = %q", response.StopReason)
+	}
+	calls, reasoningContent, reasoningText, signature := continuationModel.snapshot()
+	if calls == 0 ||
+		reasoningContent != "private-chain-of-thought" ||
+		reasoningText != "private-chain-of-thought" ||
+		signature != "encrypted-signature-blob" {
+		t.Fatalf(
+			"restored continuation = calls:%d content:%q text:%q signature:%q",
+			calls,
+			reasoningContent,
+			reasoningText,
+			signature,
+		)
+	}
+}
+
+func TestP361ACPProviderRichLoadRejectsMalformedBeforeFirstUpdate(t *testing.T) {
+	rich := func(content string, parts ...schema.MessageOutputPart) *schema.Message {
+		return &schema.Message{
+			Role:                     schema.Assistant,
+			Content:                  content,
+			ReasoningContent:         "private-chain-of-thought",
+			AssistantGenMultiContent: parts,
+		}
+	}
+	tests := []struct {
+		name    string
+		message *schema.Message
+	}{
+		{
+			name: "public text mismatch",
+			message: rich("different", schema.MessageOutputPart{
+				Type: schema.ChatMessagePartTypeText,
+				Text: "public-one",
+			}),
+		},
+		{
+			name: "image output part",
+			message: rich("", schema.MessageOutputPart{
+				Type:  schema.ChatMessagePartTypeImageURL,
+				Image: &schema.MessageOutputImage{},
+			}),
+		},
+		{
+			name: "audio output part",
+			message: rich("", schema.MessageOutputPart{
+				Type:  schema.ChatMessagePartTypeAudioURL,
+				Audio: &schema.MessageOutputAudio{},
+			}),
+		},
+		{
+			name: "video output part",
+			message: rich("", schema.MessageOutputPart{
+				Type:  schema.ChatMessagePartTypeVideoURL,
+				Video: &schema.MessageOutputVideo{},
+			}),
+		},
+		{
+			name: "nil reasoning payload",
+			message: rich("", schema.MessageOutputPart{
+				Type: schema.ChatMessagePartTypeReasoning,
+			}),
+		},
+		{
+			name: "unknown output type",
+			message: rich("", schema.MessageOutputPart{
+				Type: schema.ChatMessagePartType("private-unknown-type-marker"),
+			}),
+		},
+		{
+			name: "text part carries reasoning payload",
+			message: rich("public", schema.MessageOutputPart{
+				Type:      schema.ChatMessagePartTypeText,
+				Text:      "public",
+				Reasoning: &schema.MessageOutputReasoning{Text: "x"},
+			}),
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cwd := t.TempDir()
+			dir := filepath.Join(cwd, ".eino-agent", "transcripts")
+			sessionID := "p361-load-invalid-" + strings.ReplaceAll(test.name, " ", "-")
+			p234bWriteReplayTranscript(
+				t,
+				dir,
+				sessionID,
+				p234bReplayRecord("entry-rich", test.message),
+			)
+			p234bAppendProjectGraphMetadata(t, dir, sessionID, cwd)
+			agent := p234bNewReplayAgent(t, cwd)
+			wire := newP231WireBuffer()
+			p234bAttachReplayWriter(t, agent, wire)
+
+			response, loadErr := agent.LoadSession(
+				t.Context(),
+				acpsdk.LoadSessionRequest{
+					SessionId:  acpsdk.SessionId(sessionID),
+					Cwd:        cwd,
+					McpServers: []acpsdk.McpServer{},
+				},
+			)
+			if loadErr == nil {
+				t.Fatalf("malformed rich load response = %#v", response)
+			}
+			if got := len(wire.Bytes()); got != 0 {
+				t.Fatalf("malformed rich load sent %d wire bytes: %s", got, wire.Bytes())
+			}
+			agent.mu.Lock()
+			_, active := agent.sessions[acpsdk.SessionId(sessionID)]
+			agent.mu.Unlock()
+			if active {
+				t.Fatal("malformed rich load registered an active session")
+			}
+			if strings.Contains(loadErr.Error(), "private-unknown-type-marker") {
+				t.Fatalf("malformed rich load leaked provider type: %v", loadErr)
+			}
+		})
 	}
 }

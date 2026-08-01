@@ -689,3 +689,283 @@ func readP305bReplayTree(t *testing.T, root string) map[string][]byte {
 	}
 	return files
 }
+
+func TestP361ReplaySnapshotProjectsOrderedPublicTextOnly(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	const sessionID = "p361-rich-assistant"
+	rich := &schema.Message{
+		Role:    schema.Assistant,
+		Content: "public-one public-two",
+		Extra: map[string]any{
+			"message_id":     "logical-p361",
+			"provider_trace": "private-provider-marker",
+		},
+		ReasoningContent: "private-chain-of-thought",
+		AssistantGenMultiContent: []schema.MessageOutputPart{
+			{
+				Type:  schema.ChatMessagePartTypeText,
+				Text:  "public-one ",
+				Extra: map[string]any{"stream_marker": "private-part-extra"},
+			},
+			{
+				Type: schema.ChatMessagePartTypeReasoning,
+				Reasoning: &schema.MessageOutputReasoning{
+					Text:      "private-chain-of-thought",
+					Signature: "encrypted-signature-blob",
+				},
+			},
+			{
+				Type: schema.ChatMessagePartTypeText,
+				Text: "public-two",
+			},
+		},
+	}
+	plain := &schema.Message{Role: schema.Assistant, Content: "plain tail"}
+	path := p234aWriteReplayLines(
+		t,
+		dir,
+		sessionID,
+		p234aReplayRecord(t, "assistant", rich, nil, nil),
+		p234aReplayRecord(t, "assistant", plain, nil, nil),
+	)
+	before := readP234aReplayBytes(t, path)
+
+	snapshot := p234aLoadReplaySnapshot(t, dir, sessionID)
+	items := snapshot.Items()
+	if len(items) != 2 {
+		t.Fatalf("items = %#v", items)
+	}
+	if items[0].LogicalMessageID != "logical-p361" {
+		t.Fatalf("logical ID = %q", items[0].LogicalMessageID)
+	}
+	presentation := items[0].AssistantPresentation
+	if presentation == nil || !reflect.DeepEqual(
+		presentation.TextParts,
+		[]string{"public-one ", "public-two"},
+	) {
+		t.Fatalf("assistant presentation = %#v", presentation)
+	}
+	encoded, err := json.Marshal(presentation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{
+		"private-chain-of-thought",
+		"encrypted-signature-blob",
+		"private-provider-marker",
+		"private-part-extra",
+		"stream_marker",
+		"provider_trace",
+	} {
+		if bytes.Contains(encoded, []byte(private)) {
+			t.Fatalf("assistant projection leaked %q: %s", private, encoded)
+		}
+	}
+	// The projection clone retains the complete private continuation
+	// material; only the derived presentation is private-free.
+	clone := items[0].Message
+	if clone.ReasoningContent != "private-chain-of-thought" ||
+		len(clone.AssistantGenMultiContent) != 3 ||
+		clone.AssistantGenMultiContent[1].Reasoning == nil ||
+		clone.AssistantGenMultiContent[1].Reasoning.Signature !=
+			"encrypted-signature-blob" {
+		t.Fatalf("projection clone lost private continuation fields: %#v", clone)
+	}
+	if items[1].AssistantPresentation != nil {
+		t.Fatalf("plain assistant presentation = %#v", items[1].AssistantPresentation)
+	}
+
+	presentation.TextParts[0] = "mutated"
+	if again := snapshot.Items(); again[0].AssistantPresentation.TextParts[0] != "public-one " {
+		t.Fatalf("assistant part mutation escaped into snapshot: %#v", again[0])
+	}
+	if !bytes.Equal(before, readP234aReplayBytes(t, path)) {
+		t.Fatal("assistant projection changed transcript bytes")
+	}
+}
+
+func TestP361ReplaySnapshotRejectsMalformedAssistantOutput(t *testing.T) {
+	t.Parallel()
+
+	textPart := func(text string) schema.MessageOutputPart {
+		return schema.MessageOutputPart{
+			Type: schema.ChatMessagePartTypeText,
+			Text: text,
+		}
+	}
+	rich := func(content string, parts ...schema.MessageOutputPart) *schema.Message {
+		return &schema.Message{
+			Role:                     schema.Assistant,
+			Content:                  content,
+			ReasoningContent:         "private-chain-of-thought",
+			AssistantGenMultiContent: parts,
+		}
+	}
+	mixedUnions := rich("public", textPart("public"))
+	mixedUnions.UserInputMultiContent = []schema.MessageInputPart{{
+		Type: schema.ChatMessagePartTypeText,
+		Text: "legacy",
+	}}
+
+	tests := []struct {
+		name    string
+		message *schema.Message
+	}{
+		{
+			name:    "public text mismatch",
+			message: rich("different", textPart("public-one")),
+		},
+		{
+			name: "text part carries reasoning payload",
+			message: rich("public", schema.MessageOutputPart{
+				Type:      schema.ChatMessagePartTypeText,
+				Text:      "public",
+				Reasoning: &schema.MessageOutputReasoning{Text: "x"},
+			}),
+		},
+		{
+			name: "text part carries image payload",
+			message: rich("public", schema.MessageOutputPart{
+				Type:  schema.ChatMessagePartTypeText,
+				Text:  "public",
+				Image: &schema.MessageOutputImage{},
+			}),
+		},
+		{
+			name: "nil reasoning payload",
+			message: rich("", schema.MessageOutputPart{
+				Type: schema.ChatMessagePartTypeReasoning,
+			}),
+		},
+		{
+			name: "reasoning part carries text",
+			message: rich("", schema.MessageOutputPart{
+				Type: schema.ChatMessagePartTypeReasoning,
+				Text: "leak",
+				Reasoning: &schema.MessageOutputReasoning{
+					Text: "private-chain-of-thought",
+				},
+			}),
+		},
+		{
+			name: "unknown output type",
+			message: rich("", schema.MessageOutputPart{
+				Type: schema.ChatMessagePartType("private-unknown-type-marker"),
+			}),
+		},
+		{
+			name: "image output part",
+			message: rich("", schema.MessageOutputPart{
+				Type:  schema.ChatMessagePartTypeImageURL,
+				Image: &schema.MessageOutputImage{},
+			}),
+		},
+		{
+			name: "audio output part",
+			message: rich("", schema.MessageOutputPart{
+				Type:  schema.ChatMessagePartTypeAudioURL,
+				Audio: &schema.MessageOutputAudio{},
+			}),
+		},
+		{
+			name: "video output part",
+			message: rich("", schema.MessageOutputPart{
+				Type:  schema.ChatMessagePartTypeVideoURL,
+				Video: &schema.MessageOutputVideo{},
+			}),
+		},
+		{
+			name:    "mixed content unions",
+			message: mixedUnions,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			sessionID := "p361-invalid-" + strings.ReplaceAll(test.name, " ", "-")
+			p234aWriteReplayLines(
+				t,
+				dir,
+				sessionID,
+				p234aReplayRecord(t, "assistant", test.message, nil, nil),
+			)
+			snapshot, err := LoadSessionReplaySnapshot(t.Context(), ResumeOptions{
+				SessionID:  sessionID,
+				SessionDir: dir,
+			})
+			if !errors.Is(err, ErrSessionReplayInvalid) || snapshot != nil {
+				t.Fatalf("snapshot=%#v error=%v", snapshot, err)
+			}
+			for _, private := range []string{
+				"private-chain-of-thought",
+				"encrypted-signature-blob",
+				"leak",
+				"private-unknown-type-marker",
+			} {
+				if strings.Contains(err.Error(), private) {
+					t.Fatalf("diagnostic leaked private content %q: %v", private, err)
+				}
+			}
+		})
+	}
+}
+
+func TestP361ReplaySnapshotReasoningOnlyAssistantKeepsToolPairing(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	const sessionID = "p361-reasoning-only"
+	assistant := &schema.Message{
+		Role:             schema.Assistant,
+		ReasoningContent: "private-chain-of-thought",
+		AssistantGenMultiContent: []schema.MessageOutputPart{{
+			Type: schema.ChatMessagePartTypeReasoning,
+			Reasoning: &schema.MessageOutputReasoning{
+				Text:      "private-chain-of-thought",
+				Signature: "encrypted-signature-blob",
+			},
+		}},
+		ToolCalls: []schema.ToolCall{{
+			ID:   "p361-tool",
+			Type: "function",
+			Function: schema.FunctionCall{
+				Name:      "Read",
+				Arguments: `{}`,
+			},
+		}},
+	}
+	result := &schema.Message{
+		Role:       schema.Tool,
+		ToolCallID: "p361-tool",
+		Content:    "ok",
+	}
+	path := p234aWriteReplayLines(
+		t,
+		dir,
+		sessionID,
+		p234aReplayRecord(t, "assistant", assistant, nil, nil),
+		p234aReplayRecord(t, "tool", result, nil, nil),
+	)
+	before := readP234aReplayBytes(t, path)
+
+	snapshot := p234aLoadReplaySnapshot(t, dir, sessionID)
+	items := snapshot.Items()
+	if len(items) != 2 {
+		t.Fatalf("items = %#v", items)
+	}
+	presentation := items[0].AssistantPresentation
+	if presentation == nil || len(presentation.TextParts) != 0 {
+		t.Fatalf("reasoning-only presentation = %#v", presentation)
+	}
+	if items[0].Message.ToolCalls[0].ID != "p361-tool" ||
+		items[1].Message.ToolCallID != "p361-tool" ||
+		items[1].ToolOutcome != SessionReplayToolOutcomeSucceeded {
+		t.Fatalf("reasoning-only tool pairing = %#v / %#v", items[0], items[1])
+	}
+	if !bytes.Equal(before, readP234aReplayBytes(t, path)) {
+		t.Fatal("reasoning-only snapshot changed transcript bytes")
+	}
+}
