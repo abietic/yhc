@@ -3819,20 +3819,6 @@ func (e *QueryEngine) permissionGrantEvaluator(
 					isContainedReadAction(action.CanonicalToolName))
 
 		case PermissionAllowAlways:
-			// The source commit is durable before the coordinator scans. Reloading
-			// here gives every candidate engine the same effective project rules.
-			e.reloadPermissionRules()
-			committedDecision := evaluatePermissionRuleDecision(
-				e.permissionRulesSnapshot(),
-				e.config.PermissionProjectRoot,
-				action.RequestedToolName,
-				action.CanonicalToolName,
-				action.Input,
-			)
-			if !committedDecision.Matched ||
-				committedDecision.Action != permission.ActionAllow {
-				return PermissionActionDescriptor{}, false
-			}
 			sourceRule := permission.NewRulesEngine([]permission.PermissionRule{grant.AlwaysRule})
 			sourceDecision := evaluatePermissionRuleDecision(
 				sourceRule,
@@ -3845,6 +3831,21 @@ func (e *QueryEngine) permissionGrantEvaluator(
 				sourceDecision.Action != permission.ActionAllow ||
 				!sourceDecision.ToolExact ||
 				!sourceDecision.InputExact {
+				return PermissionActionDescriptor{}, false
+			}
+			// The source commit is durable before the coordinator scans. Only an
+			// exact candidate may reload it: refreshing an unrelated pending engine
+			// would mutate that engine's policy snapshot before its own settlement.
+			e.reloadPermissionRules()
+			committedDecision := evaluatePermissionRuleDecision(
+				e.permissionRulesSnapshot(),
+				e.config.PermissionProjectRoot,
+				action.RequestedToolName,
+				action.CanonicalToolName,
+				action.Input,
+			)
+			if !committedDecision.Matched ||
+				committedDecision.Action != permission.ActionAllow {
 				return PermissionActionDescriptor{}, false
 			}
 			if action.Mode == permission.ModeAuto {

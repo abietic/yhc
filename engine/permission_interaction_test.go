@@ -698,6 +698,64 @@ func TestPermissionAlwaysGrantCoalescesOnlyExactPersistedRuleScope(t *testing.T)
 	}
 }
 
+func TestUnrelatedProjectAlwaysGrantDoesNotRefreshPendingPolicySnapshot(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	candidate := NewQueryEngine(QueryEngineConfig{
+		SessionID: "candidate",
+		CWD:       root,
+		PermissionPrompt: func(context.Context, PermissionPromptRequest) PermissionInteractionResult {
+			return PermissionInteractionResult{Decision: PermissionDeny}
+		},
+	})
+	t.Cleanup(candidate.Close)
+
+	candidateInput := map[string]any{"command": "printf approved"}
+	initialAction, err := candidate.buildPermissionActionDescriptor(
+		"Bash",
+		candidateInput,
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialPolicyID := candidate.effectivePolicySnapshot(nil).ID()
+
+	sourceRule, err := permission.BuildExactRuleFromInvocation(
+		"Bash",
+		map[string]any{"command": "echo approved"},
+		root,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := permission.PersistPermissionRules(
+		root,
+		[]string{sourceRule.Value},
+		permission.ActionAllow,
+		permission.DestLocalSettings,
+	); err != nil {
+		t.Fatal(err)
+	}
+	sourceRule.Rule.Source = "coalesced-grant"
+	if _, allowed := candidate.permissionGrantEvaluator(initialAction, nil)(
+		permissionCoalescingGrant{
+			Decision:   PermissionAllowAlways,
+			AlwaysRule: sourceRule.Rule,
+		},
+	); allowed {
+		t.Fatal("unrelated exact project grant authorized pending action")
+	}
+	if currentPolicyID := candidate.effectivePolicySnapshot(nil).ID(); currentPolicyID != initialPolicyID {
+		t.Fatalf(
+			"unrelated exact project grant refreshed pending policy: %s -> %s",
+			initialPolicyID,
+			currentPolicyID,
+		)
+	}
+}
+
 func TestPermissionAlwaysGrantRespectsCurrentAskAndDenyPrecedence(t *testing.T) {
 	for _, action := range []permission.PermissionAction{permission.ActionAsk, permission.ActionDeny} {
 		t.Run(string(action), func(t *testing.T) {
