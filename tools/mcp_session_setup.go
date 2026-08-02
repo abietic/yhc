@@ -10,6 +10,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/containment"
 	"github.com/abietic/yhc/engine/mcp"
 )
 
@@ -190,6 +191,7 @@ func PrepareSessionMCPManager(
 	projectDir string,
 	registry *Registry,
 	servers []SessionMCPServer,
+	policies ...*containment.Snapshot,
 ) (*MCPToolManager, error) {
 	if len(servers) == 0 {
 		return nil, errors.New("session MCP setup requires at least one descriptor")
@@ -218,7 +220,23 @@ func PrepareSessionMCPManager(
 		}
 	}
 
+	policy := containment.DisabledCompatibilitySnapshot(projectDir, containment.EntrypointEmbedded)
+	if len(policies) > 0 && policies[0] != nil {
+		policy = policies[0]
+	}
 	manager := NewMCPToolManager()
+	if err := manager.BindExecutionPolicy(policy); err != nil {
+		return nil, &SessionMCPSetupError{
+			DescriptorIndex: servers[0].DescriptorIndex,
+			Reason:          "execution_policy_invalid",
+		}
+	}
+	boundServers := make([]SessionMCPServer, len(servers))
+	for index := range servers {
+		boundServers[index] = cloneSessionMCPServer(servers[index])
+		boundServers[index].Config.ExecutionPolicy = policy
+	}
+	servers = boundServers
 	expectedGeneration := registry.Generation()
 	if projectConfig != nil {
 		projectNames := make([]string, 0, len(projectConfig.EnabledServers()))

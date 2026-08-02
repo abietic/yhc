@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/abietic/yhc/engine/containment"
 )
 
 func TestExecutorOwnsAsyncShellResultUntilExactlyOnceDrain(t *testing.T) {
@@ -17,6 +19,10 @@ func TestExecutorOwnsAsyncShellResultUntilExactlyOnceDrain(t *testing.T) {
 		t.Skip("shell command assertions require a POSIX shell")
 	}
 	executor := NewExecutor()
+	policy := containment.DisabledCompatibilitySnapshot(t.TempDir(), containment.EntrypointHeadless)
+	if err := executor.BindExecutionPolicy(policy); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -43,6 +49,16 @@ func TestExecutorOwnsAsyncShellResultUntilExactlyOnceDrain(t *testing.T) {
 	completed := waitAsyncShellUpdate(t, updates, "completed")
 	if running.ID == "" || completed.ID != running.ID || completed.TurnID != "turn-async" {
 		t.Fatalf("completion identity mismatch: running=%#v completed=%#v", running, completed)
+	}
+	if running.ExecutionPolicyDigest != policy.Digest() ||
+		completed.ExecutionPolicyDigest != policy.Digest() ||
+		completed.Result.ExecutionPolicyDigest != policy.Digest() {
+		t.Fatalf("async policy capture running=%q completed=%q result=%q want=%q",
+			running.ExecutionPolicyDigest,
+			completed.ExecutionPolicyDigest,
+			completed.Result.ExecutionPolicyDigest,
+			policy.Digest(),
+		)
 	}
 	if completed.Outcome() != "completed" || strings.TrimSpace(completed.Result.Stdout) != "async result" {
 		t.Fatalf("unexpected completion: %#v", completed)
@@ -73,6 +89,91 @@ func TestLoadShellHooksAsyncRewakeImpliesAsync(t *testing.T) {
 	}
 	if len(config.PostToolHooks) != 1 || !config.PostToolHooks[0].Async || !config.PostToolHooks[0].AsyncRewake {
 		t.Fatalf("async rewake config = %#v", config.PostToolHooks)
+	}
+}
+
+func TestP420ExecutorPinsSynchronousShellPolicy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell command assertions require a POSIX shell")
+	}
+	executor := NewExecutor()
+	policy := containment.DisabledCompatibilitySnapshot(t.TempDir(), containment.EntrypointACP)
+	if err := executor.BindExecutionPolicy(policy); err != nil {
+		t.Fatal(err)
+	}
+	results, err := RunPreToolHooks(
+		executor.asyncShellContext(context.Background()),
+		&ShellHookConfig{PreToolHooks: []ShellHook{{
+			Command: "printf sync", ToolPattern: "Bash",
+		}}},
+		"Bash",
+		map[string]any{"command": "pwd"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].ExecutionPolicyDigest != policy.Digest() {
+		t.Fatalf("synchronous hook results = %#v, want policy %q", results, policy.Digest())
+	}
+}
+
+func TestP420ExecutorRejectsSharedRootReplacementAndMismatchedDispatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell command assertions require a POSIX shell")
+	}
+	executor := NewExecutor()
+	first := containment.DisabledCompatibilitySnapshot(t.TempDir(), containment.EntrypointHeadless)
+	second := containment.DisabledCompatibilitySnapshot(t.TempDir(), containment.EntrypointACP)
+	if err := executor.BindExecutionPolicy(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := executor.BindExecutionPolicy(second); err == nil {
+		t.Fatal("shared unstarted executor accepted a second root policy")
+	}
+
+	wrote := filepath.Join(t.TempDir(), "sync-wrote")
+	results, err := RunPreToolHooks(
+		executor.asyncShellContext(containment.WithSnapshot(context.Background(), second)),
+		&ShellHookConfig{PreToolHooks: []ShellHook{{
+			Command: fmt.Sprintf("printf wrong > %s", shellQuote(wrote)), ToolPattern: "Bash",
+		}}},
+		"Bash",
+		map[string]any{"command": "pwd"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || !results[0].StartFailed ||
+		!strings.Contains(results[0].Stderr, "execution policy mismatch") {
+		t.Fatalf("mismatched synchronous hook result = %#v", results)
+	}
+	if _, err := os.Stat(wrote); !os.IsNotExist(err) {
+		t.Fatalf("mismatched synchronous hook spawned: %v", err)
+	}
+
+	updates := make(chan AsyncShellHookCompletion, 4)
+	executor.SetAsyncShellCompletionHandler(func(update AsyncShellHookCompletion) { updates <- update })
+	executor.RegisterShellHooks(&ShellHookConfig{PreToolHooks: []ShellHook{{
+		Command: fmt.Sprintf("printf wrong > %s", shellQuote(wrote)), ToolPattern: "Bash", Async: true,
+	}}})
+	executor.ExecutePreTool(
+		containment.WithSnapshot(context.Background(), second),
+		"Bash",
+		"tool-mismatch",
+		map[string]any{"command": "pwd"},
+	)
+	_ = waitAsyncShellUpdate(t, updates, "running")
+	completed := waitAsyncShellUpdate(t, updates, "completed")
+	if completed.Outcome() != "failed" || !completed.Result.StartFailed {
+		t.Fatalf("mismatched async completion = %#v", completed)
+	}
+	if _, err := os.Stat(wrote); !os.IsNotExist(err) {
+		t.Fatalf("mismatched async hook spawned: %v", err)
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := executor.ShutdownAsyncShellHooks(shutdownCtx); err != nil {
+		t.Fatal(err)
 	}
 }
 

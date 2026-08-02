@@ -5,8 +5,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/abietic/yhc/engine/containment"
 	"github.com/abietic/yhc/engine/mcp"
 )
+
+func TestP420MCPManagerRejectsSharedRootReplacementBeforeServerOwnership(t *testing.T) {
+	cwd := t.TempDir()
+	first := containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointACP)
+	replacement := containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointPlain)
+	manager := NewMCPToolManager()
+	if err := manager.BindExecutionPolicy(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BindExecutionPolicy(replacement); err == nil {
+		t.Fatal("unstarted MCP manager accepted a different root policy")
+	}
+	if manager.ExecutionPolicyDigest() != first.Digest() {
+		t.Fatalf("manager policy changed to %q", manager.ExecutionPolicyDigest())
+	}
+}
 
 func TestMCPInspectionManagerReportsConfiguredServersWithoutSecretsOrConnections(t *testing.T) {
 	manager := NewMCPInspectionManager(&mcp.MCPConfig{Servers: map[string]*mcp.MCPServerConfig{

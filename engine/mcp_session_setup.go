@@ -61,6 +61,7 @@ func (e *QueryEngine) PrepareRestoreSessionMCP(
 		cwd,
 		registry,
 		servers,
+		e.executionPolicy,
 	)
 	if err != nil {
 		return err

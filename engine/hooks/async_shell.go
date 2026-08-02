@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/containment"
 )
 
 const maxAsyncHookOutputBytes = 64 << 10
@@ -18,17 +19,18 @@ const maxAsyncHookOutputBytes = 64 << 10
 // AsyncShellHookCompletion is the immutable completion record for one
 // executor-owned asynchronous shell hook.
 type AsyncShellHookCompletion struct {
-	ID            string
-	TurnID        string
-	Event         string
-	ToolName      string
-	HookName      string
-	StatusMessage string
-	AsyncRewake   bool
-	Phase         string
-	Result        ShellHookResult
-	StartedAt     time.Time
-	CompletedAt   time.Time
+	ID                    string
+	TurnID                string
+	Event                 string
+	ToolName              string
+	HookName              string
+	StatusMessage         string
+	AsyncRewake           bool
+	Phase                 string
+	Result                ShellHookResult
+	StartedAt             time.Time
+	CompletedAt           time.Time
+	ExecutionPolicyDigest string
 }
 
 // Outcome returns the presentation-level terminal state for the hook.
@@ -104,18 +106,29 @@ func (r *asyncShellRuntime) setHandler(handler func(AsyncShellHookCompletion)) {
 	r.mu.Unlock()
 }
 
-func (r *asyncShellRuntime) dispatch(turnID, event, toolName string, hook ShellHook, env map[string]string) {
+func (r *asyncShellRuntime) dispatch(ctx context.Context, turnID, event, toolName string, hook ShellHook, env map[string]string) {
 	if r == nil || r.registry == nil {
 		return
 	}
 	id := fmt.Sprintf("async_hook_%d", r.nextID.Add(1))
 	startedAt := time.Now().UTC()
+	policy, _ := containment.FromContext(ctx)
+	policyMismatch := executionPolicyMismatch(ctx)
+	policyDigest := ""
+	if policy != nil {
+		policyDigest = policy.Digest()
+	}
 	r.notify(AsyncShellHookCompletion{
 		ID: id, TurnID: turnID, Event: event, ToolName: toolName,
 		HookName: hook.Command, StatusMessage: hook.StatusMessage,
 		AsyncRewake: hook.AsyncRewake, Phase: "running", StartedAt: startedAt,
+		ExecutionPolicyDigest: policyDigest,
 	})
 	_, err := r.registry.ExecuteAsyncTransient(context.Background(), event, func(ctx context.Context) (any, error) {
+		ctx = containment.WithSnapshot(ctx, policy)
+		if policyMismatch {
+			ctx = withExecutionPolicyMismatch(ctx)
+		}
 		result, executeErr := ExecuteShellHook(ctx, &hook, env)
 		if result == nil {
 			result = failedShellHookResult(&hook, executeErr)
@@ -123,17 +136,18 @@ func (r *asyncShellRuntime) dispatch(turnID, event, toolName string, hook ShellH
 		result.Stdout = boundAsyncHookOutput(result.Stdout)
 		result.Stderr = boundAsyncHookOutput(result.Stderr)
 		completion := AsyncShellHookCompletion{
-			ID:            id,
-			TurnID:        turnID,
-			Event:         event,
-			ToolName:      toolName,
-			HookName:      hook.Command,
-			StatusMessage: hook.StatusMessage,
-			AsyncRewake:   hook.AsyncRewake,
-			Phase:         "completed",
-			Result:        *result,
-			StartedAt:     startedAt,
-			CompletedAt:   time.Now().UTC(),
+			ID:                    id,
+			TurnID:                turnID,
+			Event:                 event,
+			ToolName:              toolName,
+			HookName:              hook.Command,
+			StatusMessage:         hook.StatusMessage,
+			AsyncRewake:           hook.AsyncRewake,
+			Phase:                 "completed",
+			Result:                *result,
+			StartedAt:             startedAt,
+			CompletedAt:           time.Now().UTC(),
+			ExecutionPolicyDigest: policyDigest,
 		}
 		r.record(completion)
 		return result, executeErr

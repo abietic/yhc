@@ -251,6 +251,9 @@ func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
 	resumeHostConfig.ThreadID = ""
 	resumeHostConfig.CWD = t.TempDir()
 	resumeHostConfig.PermissionProjectRoot = ""
+	// Cold restart is a new composition root; it must not reuse the first
+	// root's immutable MCP process owner.
+	resumeHostConfig.MCPManager = tools.NewMCPToolManager()
 	hostHookDir := filepath.Join(resumeHostConfig.CWD, ".claude")
 	if err := os.MkdirAll(hostHookDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -1061,6 +1064,8 @@ func TestP138ProjectGraphColdRestartReloadsProjectShellHooks(t *testing.T) {
 	hostConfig.ThreadID = ""
 	hostConfig.CWD = t.TempDir()
 	hostConfig.PermissionProjectRoot = ""
+	// This restart also owns a distinct process policy root.
+	hostConfig.MCPManager = tools.NewMCPToolManager()
 	host := NewQueryEngine(hostConfig)
 	defer host.Close()
 	if _, err := host.ResumeSession(

@@ -1456,6 +1456,7 @@ func (a *Agent) createEngineWithSessionMCP(
 
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
+	executionPolicy := engine.ResolveDisabledExecutionPolicy(cwd, commands.EntrypointACP)
 	_ = tools.InitSkills(cwd)
 	tools.WebFetchSideModel = chatModel
 	var mcpManager *tools.MCPToolManager
@@ -1465,6 +1466,7 @@ func (a *Agent) createEngineWithSessionMCP(
 			cwd,
 			reg,
 			setup.forCWD(cwd),
+			executionPolicy,
 		)
 		if err != nil {
 			return nil, err
@@ -1497,6 +1499,7 @@ func (a *Agent) createEngineWithSessionMCP(
 		ModelResolver:             modelResolver,
 		PromptCapabilityResolver:  engine.DefaultPromptCapabilityResolver(),
 		PermissionMode:            permMode,
+		ExecutionPolicy:           executionPolicy,
 		PermissionRegistry:        a.permissionRegistry,
 		PermissionProjectRoot:     cwd,
 		RootSessionID:             string(sessionID),
@@ -2703,6 +2706,7 @@ func (a *Agent) createEngineForSessionWithConstructor(
 
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
+	executionPolicy := engine.ResolveDisabledExecutionPolicy(cwd, commands.EntrypointACP)
 	_ = tools.InitSkills(cwd)
 	tools.WebFetchSideModel = chatModel
 
@@ -2734,6 +2738,7 @@ func (a *Agent) createEngineForSessionWithConstructor(
 		ModelResolver:             modelResolver,
 		PromptCapabilityResolver:  engine.DefaultPromptCapabilityResolver(),
 		PermissionMode:            permMode,
+		ExecutionPolicy:           executionPolicy,
 		PermissionRegistry:        a.permissionRegistry,
 		PermissionProjectRoot:     cwd,
 		RootSessionID:             sessionID,

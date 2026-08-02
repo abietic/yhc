@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/containment"
 )
 
 // PostSamplingHook fires after model response, before tool execution.
@@ -158,9 +159,11 @@ type Executor struct {
 	orderEnforcer *LifecycleOrderEnforcer
 
 	// Shell hooks loaded from .claude/hooks.json.
-	shellHookMu     sync.RWMutex
-	shellHookConfig *ShellHookConfig
-	asyncShell      *asyncShellRuntime
+	shellHookMu       sync.RWMutex
+	shellHookConfig   *ShellHookConfig
+	asyncShell        *asyncShellRuntime
+	executionPolicyMu sync.Mutex
+	executionPolicy   *containment.Snapshot
 }
 
 // NewExecutor creates a new hook executor.
@@ -168,13 +171,68 @@ func NewExecutor() *Executor {
 	return &Executor{asyncShell: newAsyncShellRuntime()}
 }
 
+// BindExecutionPolicy binds the immutable identity used by shell hooks. Once
+// bound, a different identity is always rejected, including before execution.
+func (e *Executor) BindExecutionPolicy(policy *containment.Snapshot) error {
+	if e == nil || policy == nil || policy.Digest() == "" {
+		return fmt.Errorf("hook execution policy must be valid")
+	}
+	e.executionPolicyMu.Lock()
+	defer e.executionPolicyMu.Unlock()
+	if e.executionPolicy != nil && e.executionPolicy.Digest() != policy.Digest() {
+		return fmt.Errorf("hook execution policy replacement rejected")
+	}
+	if e.executionPolicy == nil {
+		e.executionPolicy = policy
+	}
+	if e.executionPolicy.Digest() != policy.Digest() {
+		return fmt.Errorf("hook execution policy replacement rejected")
+	}
+	return nil
+}
+
+// ExecutionPolicyDigest returns the hook executor's bound identity.
+func (e *Executor) ExecutionPolicyDigest() string {
+	if e == nil {
+		return ""
+	}
+	e.executionPolicyMu.Lock()
+	defer e.executionPolicyMu.Unlock()
+	if e.executionPolicy == nil {
+		return ""
+	}
+	return e.executionPolicy.Digest()
+}
+
+func (e *Executor) executionPolicyContext(ctx context.Context) context.Context {
+	if e == nil {
+		return ctx
+	}
+	e.executionPolicyMu.Lock()
+	policy := e.executionPolicy
+	e.executionPolicyMu.Unlock()
+	if existing, ok := containment.FromContext(ctx); ok {
+		if policy == nil || existing.Digest() == policy.Digest() {
+			return ctx
+		}
+		return withExecutionPolicyMismatch(
+			containment.WithSnapshot(ctx, policy),
+		)
+	}
+	if policy == nil {
+		policy = containment.DisabledCompatibilitySnapshot("", containment.EntrypointEmbedded)
+	}
+	return containment.WithSnapshot(ctx, policy)
+}
+
 func (e *Executor) asyncShellContext(ctx context.Context) context.Context {
 	if e == nil || e.asyncShell == nil {
 		return ctx
 	}
 	turnID := hookTurnID(ctx)
-	return withAsyncShellHookDispatcher(ctx, func(event, toolName string, hook ShellHook, env map[string]string) {
-		e.asyncShell.dispatch(turnID, event, toolName, hook, env)
+	boundCtx := e.executionPolicyContext(ctx)
+	return withAsyncShellHookDispatcher(boundCtx, func(event, toolName string, hook ShellHook, env map[string]string) {
+		e.asyncShell.dispatch(boundCtx, turnID, event, toolName, hook, env)
 	})
 }
 

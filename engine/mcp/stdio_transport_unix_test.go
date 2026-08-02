@@ -17,6 +17,7 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/abietic/yhc/engine/containment"
 )
 
 const stdioTransportHelperEnv = "EINO_AGENT_STDIO_TRANSPORT_HELPER"
@@ -24,6 +25,7 @@ const stdioTransportHelperEnv = "EINO_AGENT_STDIO_TRANSPORT_HELPER"
 func TestStdioProcessTransportNormalExitAndExactProcessInput(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "record")
 	cwd := t.TempDir()
+	policy := containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointACP)
 	transport, err := newStdioProcessTransport(ServerConfig{
 		Command: os.Args[0],
 		Args:    []string{"-test.run=^TestStdioTransportHelperProcess$", "--", "exit", record, "argv-sentinel"},
@@ -32,10 +34,14 @@ func TestStdioProcessTransportNormalExitAndExactProcessInput(t *testing.T) {
 			"EINO_AGENT_STDIO_ENV_SENTINEL": "overlay-sentinel",
 			stdioTransportHelperEnv:         "1",
 		},
-		Type: "stdio",
+		Type:            "stdio",
+		ExecutionPolicy: policy,
 	})
 	if err != nil {
 		t.Fatalf("newStdioProcessTransport() error = %v", err)
+	}
+	if transport.executionPolicyDigest() != policy.Digest() {
+		t.Fatalf("transport policy = %q, want %q", transport.executionPolicyDigest(), policy.Digest())
 	}
 
 	conn, err := transport.Connect(context.Background())

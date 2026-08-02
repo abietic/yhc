@@ -231,6 +231,7 @@ func runHeadlessGoal(ctx context.Context, options headlessGoalOptions) error {
 	}
 	configureHeadlessPermissions(&engineCfg, options.Stderr)
 	engineCfg.CommandEntrypoint = commands.EntrypointHeadlessGoal
+	engineCfg.ExecutionPolicy = engine.ResolveDisabledExecutionPolicy(engineCfg.CWD, engineCfg.CommandEntrypoint)
 
 	eng := engine.NewQueryEngine(engineCfg)
 	defer eng.Close()

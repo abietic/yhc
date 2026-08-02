@@ -118,6 +118,7 @@ func runHeadless(ctx context.Context, promptArgument string, options headlessOpt
 
 	configureHeadlessPermissions(&engineCfg, options.Stderr)
 	engineCfg.CommandEntrypoint = commands.EntrypointHeadless
+	engineCfg.ExecutionPolicy = engine.ResolveDisabledExecutionPolicy(engineCfg.CWD, engineCfg.CommandEntrypoint)
 
 	eng := engine.NewQueryEngine(engineCfg)
 	defer eng.Close()

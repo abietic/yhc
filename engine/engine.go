@@ -18,6 +18,7 @@ import (
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/compact"
 	enginecfg "github.com/abietic/yhc/engine/config"
+	"github.com/abietic/yhc/engine/containment"
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
@@ -113,6 +114,7 @@ type QueryEngine struct {
 	logicalWorkErr               error
 	shellManager                 *tools.ShellManager
 	mcpManager                   *tools.MCPToolManager
+	executionPolicy              *containment.Snapshot
 	ownsAgentRunner              bool
 	ownsShellManager             bool
 	ownsMCPManager               bool
@@ -200,6 +202,7 @@ type QueryEngineConfig struct {
 	ApprovalTracker           *permission.ApprovalTracker
 	RepeatedToolCallPrompt    RepeatedToolCallPromptFn
 	PermissionMode            permission.Mode
+	ExecutionPolicy           *containment.Snapshot
 	HookExecutor              *hooks.Executor
 	SummaryModel              model.BaseChatModel         // small/fast model for tool use summaries
 	SummaryModelSelector      string                      // truthful selector for trusted summary compatibility injection
@@ -329,6 +332,7 @@ func newQueryEngineWithOptions(
 	if config.CommandEntrypoint == "" {
 		config.CommandEntrypoint = commands.EntrypointHeadless
 	}
+	bindExecutionPolicy(&config)
 	if config.WorkspaceCommandRunner == nil {
 		config.WorkspaceCommandRunner = execWorkspaceCommandRunner{}
 	}
@@ -452,7 +456,9 @@ func newQueryEngineWithOptions(
 	shellManager := config.ShellManager
 	ownsShellManager := shellManager == nil
 	if shellManager == nil {
-		shellManager = tools.NewShellManager()
+		shellManager = tools.NewShellManagerWithExecutionPolicy(config.ExecutionPolicy)
+	} else if err := shellManager.BindExecutionPolicy(config.ExecutionPolicy); err != nil {
+		panic(fmt.Sprintf("engine: bind shell execution policy: %v", err))
 	}
 	mcpManager := config.MCPManager
 	ownsMCPManager := mcpManager == nil || config.OwnsMCPManager
@@ -460,11 +466,23 @@ func newQueryEngineWithOptions(
 		if construction.administration || construction.restoreStaging {
 			mcpManager = tools.NewMCPToolManager()
 		} else {
-			mcpManager, _ = tools.InitMCPManager(context.Background(), config.CWD, config.ToolRegistry)
+			mcpManager, _ = tools.InitMCPManager(context.Background(), config.CWD, config.ToolRegistry, config.ExecutionPolicy)
 		}
 	}
 	if mcpManager == nil {
 		mcpManager = tools.NewMCPToolManager()
+	}
+	mcpPolicyDigest := mcpManager.ExecutionPolicyDigest()
+	if config.ExecutionPolicy.Spec().Lineage.ParentDigest == mcpPolicyDigest && mcpPolicyDigest != "" {
+		// A child may reuse already-running parent-owned MCP generations. Any
+		// later process launch remains pinned to the equal-authority root identity.
+	} else {
+		if err := mcpManager.BindExecutionPolicy(config.ExecutionPolicy); err != nil {
+			panic(fmt.Sprintf("engine: bind MCP execution policy: %v", err))
+		}
+	}
+	if err := config.HookExecutor.BindExecutionPolicy(config.ExecutionPolicy); err != nil {
+		panic(fmt.Sprintf("engine: bind hook execution policy: %v", err))
 	}
 	eng := &QueryEngine{
 		config:                      config,
@@ -497,6 +515,7 @@ func newQueryEngineWithOptions(
 		logicalWorkErr:              logicalWorkErr,
 		shellManager:                shellManager,
 		mcpManager:                  mcpManager,
+		executionPolicy:             config.ExecutionPolicy,
 		ownsAgentRunner:             ownsAgentRunner,
 		ownsShellManager:            ownsShellManager,
 		ownsMCPManager:              ownsMCPManager,
@@ -685,6 +704,7 @@ func newQueryEngineWithOptions(
 		subExec.logicalWorkAdapter = eng.logicalWorkAdapter
 		subExec.sessionDeletionGate = deletionGate
 		subExec.MCPManager = eng.mcpManager
+		subExec.ExecutionPolicy = eng.executionPolicy
 		subExec.SkillRegistry = eng.skillRegistry
 		subExec.WebFetchModel = eng.webFetchModel
 		subExec.goalBindingSnapshot = eng.currentGoalExecutionIdentity
@@ -1314,7 +1334,8 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			runtimeInputScope,
 		)
 		bufferedHookStatuses := make([]QueryEvent, 0)
-		queryCtx := hooks.WithHookTurnID(ctx, turnID)
+		queryCtx := containment.WithSnapshot(ctx, e.executionPolicy)
+		queryCtx = hooks.WithHookTurnID(queryCtx, turnID)
 		queryCtx = hooks.WithHookStatusEmitter(queryCtx, func(hookCommand, statusMessage, phase string) {
 			event := QueryEvent{
 				Type: EventHookStatus,
@@ -2366,6 +2387,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	ctx = tools.WithSessionID(ctx, e.config.SessionID)
 	ctx = tools.WithThreadID(ctx, e.config.ThreadID)
 	ctx = tools.WithExecutionCWD(ctx, e.config.CWD)
+	ctx = containment.WithSnapshot(ctx, e.executionPolicy)
 	if e.config.AgentID != "" {
 		ctx = tools.WithAgentID(ctx, e.config.AgentID)
 	}
@@ -3229,7 +3251,8 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 		callCtx = permission.WithFallbackPrompting(ctx)
 		// Notify via hooks that auto-mode is falling back to prompting.
 		if e.config.HookExecutor != nil {
-			e.config.HookExecutor.ExecuteNotification(ctx, "warning",
+			e.config.HookExecutor.ExecuteNotification(
+				containment.WithSnapshot(ctx, e.executionPolicy), "warning",
 				"Auto-mode falling back to interactive prompting due to repeated denials",
 				map[string]any{"consecutive_denials": e.denialTracking.ConsecutiveDenials})
 		}

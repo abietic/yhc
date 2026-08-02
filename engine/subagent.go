@@ -14,6 +14,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/auth"
 	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/containment"
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/internal/workboard"
@@ -77,6 +78,7 @@ type SubAgentExecutor struct {
 	AgentRunner     *tools.AgentRunner
 	TaskManager     *tools.TaskManager
 	MCPManager      *tools.MCPToolManager
+	ExecutionPolicy *containment.Snapshot
 	SkillRegistry   *skills.SkillRegistry
 	WebFetchModel   model.BaseChatModel
 	WorktreeService *worktree.Service
@@ -107,6 +109,7 @@ func NewSubAgentExecutor(chatModel model.BaseChatModel, registry *tools.Registry
 		ChatModel:          chatModel,
 		ToolRegistry:       registry,
 		CWD:                cwd,
+		ExecutionPolicy:    containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointEmbedded),
 		MemoryProjectRoot:  cwd,
 		AgentDefinitions:   defs,
 		goalBindings:       make(map[string]goalExecutionIdentity),
@@ -1022,6 +1025,10 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	if mcpManager == nil {
 		mcpManager = tools.MCPManagerFromCtx(ctx)
 	}
+	childPolicy, err := e.childExecutionPolicy(ctx, cwd, opts.AgentID)
+	if err != nil {
+		return nil, fmt.Errorf("derive child execution policy: %w", err)
+	}
 	engineCfg := QueryEngineConfig{
 		SessionID:                   opts.SessionID,
 		ThreadID:                    opts.ThreadID,
@@ -1055,6 +1062,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		SimpleTools:                 e.SimpleTools,
 		HookExecutor:                hookExec,
 		PermissionMode:              permMode,
+		ExecutionPolicy:             childPolicy,
 		CanUseTool:                  canUseTool,
 		PermissionPrompt:            e.ParentPermissionPrompt,
 		PermissionRegistry:          e.PermissionRegistry,
@@ -1189,6 +1197,21 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		ToolsUsed:  usedList,
 		Messages:   messages,
 	}, nil
+}
+
+func (e *SubAgentExecutor) childExecutionPolicy(
+	ctx context.Context,
+	cwd string,
+	childIdentity string,
+) (*containment.Snapshot, error) {
+	parentPolicy := e.ExecutionPolicy
+	if parentPolicy == nil {
+		parentPolicy, _ = containment.FromContext(ctx)
+	}
+	if parentPolicy == nil {
+		return nil, fmt.Errorf("parent execution policy is unavailable")
+	}
+	return parentPolicy.DeriveExactChildFor(cwd, childIdentity)
 }
 
 func withAgentSkillToolDescription(

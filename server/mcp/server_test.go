@@ -82,6 +82,9 @@ func TestStandaloneMCPExposesExactExplicitOwnerAllowlist(t *testing.T) {
 	}
 	for _, name := range []string{
 		"Read",
+		"Bash",
+		"BashOutput",
+		"KillShell",
 		"Agent",
 		"EnterPlanMode",
 		"ExitPlanMode",

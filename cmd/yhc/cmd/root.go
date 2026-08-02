@@ -212,6 +212,7 @@ func runTUI(ctx context.Context, flags runtimeFlags, mouse bool, resumeID string
 	}
 	engineCfg.EnableLongSessionServices = true
 	engineCfg.CommandEntrypoint = commands.EntrypointTUI
+	engineCfg.ExecutionPolicy = engine.ResolveDisabledExecutionPolicy(engineCfg.CWD, engineCfg.CommandEntrypoint)
 	terminalCaps := terminalcap.Current(mouse)
 	focusState := terminalcap.NewFocusState(terminalCaps.FocusReporting)
 	if engineCfg.NotifyManager != nil {
@@ -346,6 +347,7 @@ func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) erro
 	}
 	engineCfg.EnableLongSessionServices = true
 	engineCfg.CommandEntrypoint = commands.EntrypointPlain
+	engineCfg.ExecutionPolicy = engine.ResolveDisabledExecutionPolicy(engineCfg.CWD, engineCfg.CommandEntrypoint)
 
 	input := newPlainInputBroker(bufio.NewReader(os.Stdin))
 	plainPrompt := makePlainPermissionPrompt(input, os.Stdout)

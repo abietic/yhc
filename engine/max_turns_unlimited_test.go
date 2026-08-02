@@ -88,11 +88,7 @@ func TestBuiltInSubagentsDefaultUnlimitedAndExceedOldCaps(t *testing.T) {
 				IsReadOnly: true,
 			})
 			mdl := &longTurnModel{toolTurns: 101}
-			exec := &SubAgentExecutor{
-				CWD:          t.TempDir(),
-				ChatModel:    mdl,
-				ToolRegistry: registry,
-			}
+			exec := NewSubAgentExecutor(mdl, registry, t.TempDir())
 			if got := exec.defaultMaxTurns(agentType); got != 0 {
 				t.Fatalf("default max turns = %d, want unlimited (0)", got)
 			}

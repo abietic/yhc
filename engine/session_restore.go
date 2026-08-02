@@ -126,7 +126,7 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 	if preparedMCP != nil {
 		reloadedMCP = preparedMCP
 	} else if e.ownsMCPManager && e.toolRegistry != nil {
-		reloadedMCP, _ = tools.InitMCPManager(ctx, cwd, e.toolRegistry)
+		reloadedMCP, _ = tools.InitMCPManager(ctx, cwd, e.toolRegistry, e.executionPolicy)
 	}
 
 	e.mu.Lock()

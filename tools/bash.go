@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/containment"
 )
 
 // defaultShellManager is the package-level persistent shell manager.
@@ -298,7 +299,8 @@ func runBackgroundCommand(ctx context.Context, mgr *ShellManager, cwd, command, 
 	shellID := fmt.Sprintf("bg-%d", time.Now().UnixNano())
 
 	// Start a new dedicated shell for this background command.
-	_, err := mgr.GetOrCreateAt(shellID, cwd)
+	requested, _ := containment.FromContext(ctx)
+	_, err := mgr.getOrCreateAt(shellID, cwd, requested)
 	if err != nil {
 		return "", fmt.Errorf("bash: failed to create background shell: %w", err)
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/abietic/yhc/engine/containment"
 )
 
 // stdioGracePeriod bounds each graceful shutdown stage. It is intentionally
@@ -25,7 +26,8 @@ const stdioGracePeriod = 250 * time.Millisecond
 // OS-specific process-tree owner. It deliberately does not use the SDK command
 // transport because that transport owns only the direct child.
 type stdioProcessTransport struct {
-	cmd *exec.Cmd
+	cmd    *exec.Cmd
+	policy *containment.Snapshot
 
 	mu       sync.Mutex
 	stdin    io.WriteCloser
@@ -49,6 +51,15 @@ func newStdioProcessTransport(config ServerConfig) (*stdioProcessTransport, erro
 	if !filepath.IsAbs(config.Command) {
 		return nil, errors.New("mcp: stdio transport requires an absolute command")
 	}
+	if config.ExecutionPolicy == nil {
+		config.ExecutionPolicy = containment.DisabledCompatibilitySnapshot(
+			config.CWD,
+			containment.EntrypointEmbedded,
+		)
+	}
+	if config.ExecutionPolicy.Digest() == "" {
+		return nil, errors.New("mcp: stdio transport requires an execution policy")
+	}
 
 	// Do not bind only the direct child to request cancellation: this transport
 	// owns and terminates the complete process group or Job Object itself.
@@ -59,7 +70,14 @@ func newStdioProcessTransport(config ServerConfig) (*stdioProcessTransport, erro
 	if err := configureStdioProcess(cmd); err != nil {
 		return nil, err
 	}
-	return &stdioProcessTransport{cmd: cmd}, nil
+	return &stdioProcessTransport{cmd: cmd, policy: config.ExecutionPolicy}, nil
+}
+
+func (t *stdioProcessTransport) executionPolicyDigest() string {
+	if t == nil || t.policy == nil {
+		return ""
+	}
+	return t.policy.Digest()
 }
 
 // Connect starts exactly one command and returns the SDK's newline-delimited

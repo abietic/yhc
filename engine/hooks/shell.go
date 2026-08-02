@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/containment"
 )
 
 // DefaultShellHookTimeout is the default timeout for shell hook execution.
@@ -29,6 +30,7 @@ type (
 	hookStatusEmitterContextKey        struct{}
 	hookTurnIDContextKey               struct{}
 	asyncShellHookDispatcherContextKey struct{}
+	executionPolicyMismatchContextKey  struct{}
 )
 
 type asyncShellHookDispatcher func(event, toolName string, hook ShellHook, env map[string]string)
@@ -64,6 +66,18 @@ func withAsyncShellHookDispatcher(ctx context.Context, dispatcher asyncShellHook
 		ctx = context.Background()
 	}
 	return context.WithValue(ctx, asyncShellHookDispatcherContextKey{}, dispatcher)
+}
+
+func withExecutionPolicyMismatch(ctx context.Context) context.Context {
+	return context.WithValue(ctx, executionPolicyMismatchContextKey{}, true)
+}
+
+func executionPolicyMismatch(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	mismatch, _ := ctx.Value(executionPolicyMismatchContextKey{}).(bool)
+	return mismatch
 }
 
 func dispatchAsyncShellHook(ctx context.Context, event, toolName string, hook *ShellHook, env map[string]string) {
@@ -239,6 +253,9 @@ type ShellHookResult struct {
 	// TerminationEscalated indicates that graceful tree termination required a
 	// forced kill after the grace period.
 	TerminationEscalated bool
+
+	// ExecutionPolicyDigest is the immutable identity pinned before spawn.
+	ExecutionPolicyDigest string
 }
 
 const shellHookTerminationGracePeriod = 250 * time.Millisecond
@@ -368,6 +385,14 @@ func ExecuteShellHook(ctx context.Context, hook *ShellHook, env map[string]strin
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	policy, ok := containment.FromContext(ctx)
+	if !ok {
+		policy = containment.DisabledCompatibilitySnapshot("", containment.EntrypointEmbedded)
+		ctx = containment.WithSnapshot(ctx, policy)
+	}
+	if executionPolicyMismatch(ctx) {
+		return nil, fmt.Errorf("hook execution policy mismatch")
+	}
 
 	// Keep timeout ownership here instead of exec.CommandContext so cancellation
 	// can terminate the whole process tree rather than only the outer shell.
@@ -396,9 +421,10 @@ func ExecuteShellHook(ctx context.Context, hook *ShellHook, env map[string]strin
 	cmd.Stderr = &stderr
 
 	result := &ShellHookResult{
-		Command: hook.Command,
-		Stdout:  stdout.String(),
-		Stderr:  stderr.String(),
+		Command:               hook.Command,
+		Stdout:                stdout.String(),
+		Stderr:                stderr.String(),
+		ExecutionPolicyDigest: policy.Digest(),
 	}
 
 	if err := cmd.Start(); err != nil {

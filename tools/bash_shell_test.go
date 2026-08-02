@@ -2,9 +2,12 @@ package tools
 
 import (
 	"context"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/abietic/yhc/engine/containment"
 )
 
 func TestShellManagerTimeoutRetiresShellAndRecovers(t *testing.T) {
@@ -146,6 +149,90 @@ func TestShellManagerSuccessfulCommandsReuseShell(t *testing.T) {
 	}
 	if after != before {
 		t.Fatal("successful command replaced the persistent shell")
+	}
+}
+
+func TestP420ShellPinsPolicyBeforeSpawnAndRejectsLateReplacement(t *testing.T) {
+	cwd := t.TempDir()
+	policy := containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointHeadless)
+	mgr := NewShellManagerWithExecutionPolicy(policy)
+	t.Cleanup(func() { _ = mgr.KillAll() })
+	shell, err := mgr.GetOrCreateAt("p42", cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shell.ExecutionPolicyDigest() != policy.Digest() || mgr.ExecutionPolicyDigest() != policy.Digest() {
+		t.Fatalf("shell policy=%q manager=%q want=%q", shell.ExecutionPolicyDigest(), mgr.ExecutionPolicyDigest(), policy.Digest())
+	}
+	replacement := containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointPlain)
+	if err := mgr.BindExecutionPolicy(replacement); err == nil {
+		t.Fatal("late shell execution policy replacement succeeded")
+	}
+	ctx := containment.WithSnapshot(context.Background(), replacement)
+	if _, err := mgr.ExecuteAt(ctx, "p42", cwd, "true", time.Second); err == nil {
+		t.Fatal("mismatched dispatch policy reached the pinned shell")
+	}
+}
+
+func TestP420ShellFirstSpawnCannotRacePolicyBinding(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("persistent shell assertions require bash")
+	}
+	cwd := t.TempDir()
+	first := containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointHeadless)
+	second := containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointPlain)
+	mgr := NewShellManager()
+	t.Cleanup(func() { _ = mgr.KillAll() })
+
+	reachedCommitGap := make(chan struct{})
+	releaseCommitGap := make(chan struct{})
+	mgr.beforeFirstPolicyCommitForTest = func() {
+		close(reachedCommitGap)
+		<-releaseCommitGap
+	}
+
+	firstResult := make(chan error, 1)
+	go func() {
+		_, err := mgr.getOrCreateAt("first", cwd, first)
+		firstResult <- err
+	}()
+	select {
+	case <-reachedCommitGap:
+	case <-time.After(time.Second):
+		t.Fatal("first spawn did not reach the policy commit barrier")
+	}
+	if err := mgr.BindExecutionPolicy(second); err != nil {
+		t.Fatalf("concurrent root bind failed: %v", err)
+	}
+	close(releaseCommitGap)
+	select {
+	case err := <-firstResult:
+		if err == nil || !strings.Contains(err.Error(), "execution policy mismatch") {
+			t.Fatalf("racing first spawn error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("racing first spawn did not return")
+	}
+
+	mgr.mu.RLock()
+	spawned := len(mgr.shells)
+	mgr.mu.RUnlock()
+	if spawned != 0 {
+		t.Fatalf("mismatched first policy spawned %d shells", spawned)
+	}
+	mgr.beforeFirstPolicyCommitForTest = nil
+	shell, err := mgr.getOrCreateAt("second", cwd, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shell.ExecutionPolicyDigest() != second.Digest() ||
+		mgr.ExecutionPolicyDigest() != second.Digest() {
+		t.Fatalf(
+			"winning policy shell=%q manager=%q want=%q",
+			shell.ExecutionPolicyDigest(),
+			mgr.ExecutionPolicyDigest(),
+			second.Digest(),
+		)
 	}
 }
 

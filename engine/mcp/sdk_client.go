@@ -11,6 +11,7 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/abietic/yhc/engine/containment"
 )
 
 // ElicitationHandler is a callback invoked when an MCP server requests user
@@ -49,6 +50,12 @@ type MCPClient struct {
 // NewMCPClient creates a new MCPClient for the given server configuration.
 // The client is not connected until Connect is called.
 func NewMCPClient(cfg ServerConfig) *MCPClient {
+	if cfg.ExecutionPolicy == nil {
+		cfg.ExecutionPolicy = containment.DisabledCompatibilitySnapshot(
+			cfg.CWD,
+			containment.EntrypointEmbedded,
+		)
+	}
 	return &MCPClient{
 		config:        cfg,
 		status:        StatusDisconnected,

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/abietic/yhc/engine/containment"
 )
 
 // ShellResult holds the output and metadata from a shell command execution.
@@ -48,6 +49,7 @@ type PersistentShell struct {
 	shellID   string
 	startedAt time.Time
 	stderrBuf *stderrBuffer
+	policy    *containment.Snapshot
 }
 
 // UpdateCWD sends a pwd command to the shell and returns the current directory.
@@ -102,6 +104,11 @@ type ShellManager struct {
 	shells       map[string]*PersistentShell
 	mu           sync.RWMutex
 	defaultShell string
+	policy       *containment.Snapshot
+	// beforeFirstPolicyCommitForTest lets white-box tests hold the gap between
+	// the optimistic read and the authoritative write-lock commit. Production
+	// code leaves it nil.
+	beforeFirstPolicyCommitForTest func()
 }
 
 // NewShellManager creates a new shell manager with no active shells.
@@ -110,6 +117,52 @@ func NewShellManager() *ShellManager {
 		shells:       make(map[string]*PersistentShell),
 		defaultShell: "default",
 	}
+}
+
+// NewShellManagerWithExecutionPolicy creates a manager pinned to one immutable
+// execution identity before any persistent process can start.
+func NewShellManagerWithExecutionPolicy(policy *containment.Snapshot) *ShellManager {
+	if policy == nil || policy.Digest() == "" {
+		panic("tools: shell execution policy must be valid")
+	}
+	return &ShellManager{
+		shells:       make(map[string]*PersistentShell),
+		defaultShell: "default",
+		policy:       policy,
+	}
+}
+
+// BindExecutionPolicy freezes the manager identity. A different digest is
+// rejected even before first spawn so two roots cannot share and replace it.
+func (m *ShellManager) BindExecutionPolicy(policy *containment.Snapshot) error {
+	if m == nil || policy == nil || policy.Digest() == "" {
+		return fmt.Errorf("shell execution policy must be valid")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.policy != nil && m.policy.Digest() != policy.Digest() {
+		return fmt.Errorf("shell execution policy replacement rejected")
+	}
+	if m.policy == nil {
+		m.policy = policy
+	}
+	if m.policy.Digest() != policy.Digest() {
+		return fmt.Errorf("shell execution policy replacement rejected")
+	}
+	return nil
+}
+
+// ExecutionPolicyDigest returns the manager's immutable execution identity.
+func (m *ShellManager) ExecutionPolicyDigest() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.policy == nil {
+		return ""
+	}
+	return m.policy.Digest()
 }
 
 // GetOrCreate returns an existing shell by ID or creates a new one.
@@ -121,19 +174,46 @@ func (m *ShellManager) GetOrCreate(id string) (*PersistentShell, error) {
 // process starts in cwd. The working directory is only applied at creation so
 // subsequent shell-local cd commands remain persistent.
 func (m *ShellManager) GetOrCreateAt(id, cwd string) (*PersistentShell, error) {
+	return m.getOrCreateAt(id, cwd, nil)
+}
+
+func (m *ShellManager) getOrCreateAt(
+	id, cwd string,
+	requested *containment.Snapshot,
+) (*PersistentShell, error) {
 	if id == "" {
 		id = m.defaultShell
 	}
 
 	m.mu.RLock()
+	policyUnbound := m.policy == nil
+	beforePolicyCommit := m.beforeFirstPolicyCommitForTest
+	if m.policy != nil && requested != nil && m.policy.Digest() != requested.Digest() {
+		m.mu.RUnlock()
+		return nil, fmt.Errorf("shell execution policy mismatch")
+	}
 	if shell, ok := m.shells[id]; ok {
 		m.mu.RUnlock()
 		return shell, nil
 	}
 	m.mu.RUnlock()
+	if policyUnbound && beforePolicyCommit != nil {
+		beforePolicyCommit()
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.policy == nil {
+		if requested == nil {
+			requested = containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointEmbedded)
+		}
+		if requested == nil || requested.Digest() == "" {
+			return nil, fmt.Errorf("shell execution policy unavailable")
+		}
+		m.policy = requested
+	} else if requested != nil && m.policy.Digest() != requested.Digest() {
+		return nil, fmt.Errorf("shell execution policy mismatch")
+	}
 
 	// Double-check after acquiring write lock
 	if shell, ok := m.shells[id]; ok {
@@ -186,6 +266,7 @@ func (m *ShellManager) startShell(id, cwd string) (*PersistentShell, error) {
 		env:       make(map[string]string),
 		running:   true,
 		shellID:   id,
+		policy:    m.policy,
 		startedAt: time.Now(),
 		stderrBuf: &stderrBuffer{},
 	}
@@ -197,6 +278,14 @@ func (m *ShellManager) startShell(id, cwd string) (*PersistentShell, error) {
 	shell.cwd = shell.getCWDUnsafe()
 
 	return shell, nil
+}
+
+// ExecutionPolicyDigest returns the identity pinned before this shell spawned.
+func (s *PersistentShell) ExecutionPolicyDigest() string {
+	if s == nil || s.policy == nil {
+		return ""
+	}
+	return s.policy.Digest()
 }
 
 // getCWDUnsafe reads the current working directory without locking.
@@ -281,6 +370,7 @@ func (m *ShellManager) Execute(ctx context.Context, shellID, command string, tim
 // ExecuteAt runs a command in a persistent shell whose first generation starts
 // in cwd. It never mutates the process-wide current directory.
 func (m *ShellManager) ExecuteAt(ctx context.Context, shellID, cwd, command string, timeout time.Duration) (*ShellResult, error) {
+	requested, _ := containment.FromContext(ctx)
 	if shellID == "" {
 		shellID = m.defaultShell
 	}
@@ -288,7 +378,7 @@ func (m *ShellManager) ExecuteAt(ctx context.Context, shellID, cwd, command stri
 	var shell *PersistentShell
 	for {
 		var err error
-		shell, err = m.GetOrCreateAt(shellID, cwd)
+		shell, err = m.getOrCreateAt(shellID, cwd, requested)
 		if err != nil {
 			return nil, err
 		}

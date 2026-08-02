@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/containment"
 	"github.com/abietic/yhc/engine/mcp"
 )
 
@@ -80,6 +81,7 @@ type MCPToolManager struct {
 	beforeOwnedGenerationPublishForTest func(*mcp.MCPClient)
 	beforeOwnedRefreshPublishForTest    func()
 	beforeSessionReconnectForTest       func([]*mcp.MCPClient)
+	executionPolicy                     *containment.Snapshot
 
 	// ApprovalFn is called before registering tools from a newly connected server.
 	// If nil, all servers are auto-approved.
@@ -126,6 +128,66 @@ func NewMCPToolManager() *MCPToolManager {
 	}
 }
 
+// BindExecutionPolicy binds the immutable policy applied to every configured
+// stdio process. Once bound, the manager rejects a different identity even if
+// no process has started, so it cannot be shared and rebound across roots.
+func (m *MCPToolManager) BindExecutionPolicy(policy *containment.Snapshot) error {
+	if m == nil || policy == nil || policy.Digest() == "" {
+		return fmt.Errorf("MCP execution policy must be valid")
+	}
+	m.lifecycleMu.Lock()
+	defer m.lifecycleMu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.executionPolicy != nil && m.executionPolicy.Digest() != policy.Digest() {
+		return fmt.Errorf("MCP execution policy replacement rejected")
+	}
+	if m.executionPolicy == nil {
+		m.executionPolicy = policy
+	}
+	return nil
+}
+
+// ExecutionPolicyDigest returns the manager's immutable process identity.
+func (m *MCPToolManager) ExecutionPolicyDigest() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.executionPolicy == nil {
+		return ""
+	}
+	return m.executionPolicy.Digest()
+}
+
+func (m *MCPToolManager) bindServerConfig(config *mcp.ServerConfig) (*mcp.ServerConfig, error) {
+	if config == nil {
+		return nil, fmt.Errorf("server configuration is unavailable")
+	}
+	bound := cloneMCPServerConfig(*config)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	policy := bound.ExecutionPolicy
+	if policy == nil {
+		policy = m.executionPolicy
+	}
+	if policy == nil {
+		policy = containment.DisabledCompatibilitySnapshot(bound.CWD, containment.EntrypointEmbedded)
+	}
+	if policy == nil || policy.Digest() == "" {
+		return nil, fmt.Errorf("execution policy is unavailable")
+	}
+	if m.executionPolicy != nil && m.executionPolicy.Digest() != policy.Digest() {
+		return nil, fmt.Errorf("execution policy mismatch")
+	}
+	if m.executionPolicy == nil {
+		m.executionPolicy = policy
+	}
+	bound.ExecutionPolicy = policy
+	return &bound, nil
+}
+
 // NewMCPInspectionManager creates a read-only manager inventory from resolved
 // MCP configuration. It records only server names and enabled state; commands,
 // URLs, arguments, headers, and environment values are neither retained in the
@@ -163,6 +225,11 @@ func (m *MCPToolManager) ConnectServer(ctx context.Context, name string, config 
 	if config == nil {
 		m.recordFailure(name, "connect_failed")
 		return fmt.Errorf("mcp_tool: server %q has no configuration", name)
+	}
+	config, err := m.bindServerConfig(config)
+	if err != nil {
+		m.recordFailure(name, "connect_failed")
+		return fmt.Errorf("mcp_tool: server %q execution policy: %w", name, err)
 	}
 	client := mcp.NewMCPClient(*config)
 
@@ -1092,8 +1159,15 @@ func InitMCP(ctx context.Context, projectDir string, registry *Registry) error {
 
 // InitMCPManager initializes an engine-scoped MCP manager without mutating the
 // process-wide compatibility singleton.
-func InitMCPManager(ctx context.Context, projectDir string, registry *Registry) (*MCPToolManager, error) {
+func InitMCPManager(ctx context.Context, projectDir string, registry *Registry, policies ...*containment.Snapshot) (*MCPToolManager, error) {
 	manager := NewMCPToolManager()
+	policy := containment.DisabledCompatibilitySnapshot(projectDir, containment.EntrypointEmbedded)
+	if len(policies) > 0 && policies[0] != nil {
+		policy = policies[0]
+	}
+	if err := manager.BindExecutionPolicy(policy); err != nil {
+		return manager, fmt.Errorf("mcp_tool: bind execution policy: %w", err)
+	}
 	manager.mu.Lock()
 	manager.registry = registry
 	manager.mu.Unlock()
