@@ -369,7 +369,11 @@ func runG11F2PTYHelper(t *testing.T) {
 	installP313ExplorerSnapshot(app, &explorer)
 	updateAppSilent(app, tea.WindowSizeMsg{Width: width, Height: 24})
 	app.reducedMotion = true
-	app.chat.AppendUser("G11F2_STICKY")
+	// Keep one fixed-size Unicode user-message payload in the real PTY
+	// resize/click matrix. P41.1 promotion uses this as lifecycle evidence only;
+	// tab origins and exact cell geometry remain owned by its deterministic
+	// differential fixtures.
+	app.chat.AppendUser("G11F2_STICKY 👩‍💻e\u0301")
 	for index := range 36 {
 		app.chat.AppendSystem(fmt.Sprintf("frozen row %02d", index))
 	}
