@@ -238,7 +238,8 @@ func (p DisplayCellProfile) projectCluster(
 	}
 	text := strings.ToValidUTF8(source, string(unicode.ReplacementChar))
 	text = strings.Map(func(r rune) rune {
-		if isUnsafeDisplayCellRune(r) {
+		if (unicode.IsControl(r) && source != "\n" && source != "\t") ||
+			isUnsafeDisplayCellRune(r) {
 			return unicode.ReplacementChar
 		}
 		return r
@@ -650,9 +651,19 @@ func (s displayCellControlState) close() string {
 }
 
 func isSGRSequence(sequence string) bool {
-	return len(sequence) >= 3 &&
-		strings.HasPrefix(sequence, "\x1b[") &&
-		strings.HasSuffix(sequence, "m")
+	if len(sequence) < 3 ||
+		!strings.HasPrefix(sequence, "\x1b[") ||
+		!strings.HasSuffix(sequence, "m") {
+		return false
+	}
+	parameters := sequence[2 : len(sequence)-1]
+	for index := 0; index < len(parameters); index++ {
+		value := parameters[index]
+		if (value < '0' || value > '9') && value != ';' && value != ':' {
+			return false
+		}
+	}
+	return true
 }
 
 func isFullSGRReset(sequence string) bool {
@@ -668,7 +679,15 @@ func isOSC8Sequence(sequence string) bool {
 	body := strings.TrimPrefix(sequence, "\x1b]8;")
 	body = strings.TrimSuffix(body, "\a")
 	body = strings.TrimSuffix(body, "\x1b\\")
-	return strings.Contains(body, ";")
+	if !strings.Contains(body, ";") {
+		return false
+	}
+	for _, r := range body {
+		if unicode.IsControl(r) || isUnsafeDisplayCellRune(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func isOSC8Close(sequence string) bool {

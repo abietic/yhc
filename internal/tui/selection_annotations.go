@@ -66,8 +66,14 @@ type historySelectionRenderItem interface {
 func selectionAnnotationsCollide(values ...string) bool {
 	for _, value := range values {
 		for _, marker := range selectionAnnotationMarkers {
-			if strings.Contains(value, marker) {
-				return true
+			for _, markerRune := range marker {
+				// A partial marker at either side of a wrapper can combine with
+				// the wrapper itself into another valid marker. Treat every
+				// private marker rune as a collision and fall back to visible,
+				// non-selectable content instead of parsing ambiguous metadata.
+				if strings.ContainsRune(value, markerRune) {
+					return true
+				}
 			}
 		}
 	}
@@ -529,7 +535,13 @@ func parseSelectionAnnotations(
 		}
 		text := selectionPlainLine(semantic.String())
 		endCell := displayCells()
-		if text != "" && endCell > spanStartCell {
+		// A semantic boundary may fall inside an extended grapheme cluster,
+		// for example when an emoji modifier attaches to presentation text on
+		// its left. The byte-boundary mapper can safely re-segment only spans
+		// whose standalone geometry matches the exact visible row. Fail closed
+		// instead of publishing a span that can return different bytes.
+		if text != "" && endCell > spanStartCell &&
+			profile.measure(text, spanStartCell) == endCell-spanStartCell {
 			row.spans = append(row.spans, selectionSemanticSpan{
 				startCell: spanStartCell,
 				endCell:   endCell,

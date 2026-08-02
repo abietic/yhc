@@ -22,6 +22,27 @@ func TestRenderToolHeaderFormatsFunctionCall(t *testing.T) {
 	}
 }
 
+func TestFileHyperlinkEscapesDestinationControls(t *testing.T) {
+	path := "/tmp/name with \x1b]8;;https://example.test\x1b\\ controls.go"
+	link := fileHyperlink(path, "visible.go")
+	end := strings.Index(link, "\x1b\\")
+	if end < 0 {
+		t.Fatalf("hyperlink opener has no terminator: %q", link)
+	}
+	destination := strings.TrimPrefix(link[:end], "\x1b]8;;")
+	if strings.ContainsAny(destination, "\x1b\a") {
+		t.Fatalf("hyperlink destination retained a terminal control: %q", destination)
+	}
+	if !strings.Contains(destination, "%1B") ||
+		!strings.Contains(destination, "%20") {
+		t.Fatalf("hyperlink destination was not URL-escaped: %q", destination)
+	}
+	label := strings.TrimSuffix(link[end+len("\x1b\\"):], "\x1b]8;;\x1b\\")
+	if label != "visible.go" {
+		t.Fatalf("hyperlink label = %q, want visible.go", label)
+	}
+}
+
 func TestRenderToolBodyCollapsedPreview(t *testing.T) {
 	output := strings.Join([]string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}, "\n")
 	body := renderToolBody(defaultStyles(), "Read", output, false, ToolSuccess, 80)

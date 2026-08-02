@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -157,7 +158,8 @@ func fileHyperlink(path, text string) string {
 	if !strings.HasPrefix(path, "/") {
 		return text
 	}
-	return fmt.Sprintf("\x1b]8;;file://%s\x1b\\%s\x1b]8;;\x1b\\", path, text)
+	destination := (&url.URL{Scheme: "file", Path: path}).String()
+	return fmt.Sprintf("\x1b]8;;%s\x1b\\%s\x1b]8;;\x1b\\", destination, text)
 }
 
 func formatSearchArgsWithProfile(

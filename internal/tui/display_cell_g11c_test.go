@@ -205,7 +205,7 @@ func TestG11CCrossRunClustersUseFirstVisibleScalarPresentation(t *testing.T) {
 
 func TestG11CUnsafeControlsKeepSourceAndSanitizeTerminalProjection(t *testing.T) {
 	profile := DefaultDisplayCellProfile()
-	input := "a\x00\u202eb"
+	input := "a\x00\r\u202eb"
 	clusters := profile.clusters(input, 0)
 	var source, projected strings.Builder
 	for _, cluster := range clusters {
@@ -215,11 +215,11 @@ func TestG11CUnsafeControlsKeepSourceAndSanitizeTerminalProjection(t *testing.T)
 	if source.String() != input {
 		t.Fatalf("cluster source = %q, want canonical bytes %q", source.String(), input)
 	}
-	if got, want := projected.String(), "a\uFFFD\uFFFDb"; got != want {
+	if got, want := projected.String(), "a\uFFFD\uFFFD\uFFFDb"; got != want {
 		t.Fatalf("terminal projection = %q, want %q", got, want)
 	}
-	if got := profile.measure(input, 0); got != 4 {
-		t.Fatalf("sanitized control width = %d, want 4", got)
+	if got := profile.measure(input, 0); got != 5 {
+		t.Fatalf("sanitized control width = %d, want 5", got)
 	}
 
 	prependControl := "\u061cب"

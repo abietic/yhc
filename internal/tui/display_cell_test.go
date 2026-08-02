@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 
 	xansi "github.com/charmbracelet/x/ansi"
@@ -194,14 +195,13 @@ func FuzzWidthProfileClusterAndControlPreservation(f *testing.F) {
 			t.Skip()
 		}
 		profile := DefaultDisplayCellProfile()
-		if !supportedWidthProfileControls(profile, input) {
+		want, ok := expectedWidthProfileFuzzProjection(profile, input)
+		if !ok {
 			t.Skip()
 		}
 		limit := int(width%32) + 1
 		lines := profile.wrap(input, limit, true)
-		want := strings.ReplaceAll(input, "\n", "")
 		got := strings.ReplaceAll(xansi.Strip(strings.Join(lines, "")), "\n", "")
-		want = xansi.Strip(want)
 		if got != want {
 			t.Fatalf("wrap changed bytes: got %q, want %q", got, want)
 		}
@@ -227,20 +227,79 @@ func FuzzWidthProfileClusterAndControlPreservation(f *testing.F) {
 	})
 }
 
-func supportedWidthProfileControls(
+func expectedWidthProfileFuzzProjection(
 	profile DisplayCellProfile,
 	input string,
-) bool {
+) (string, bool) {
 	iter := profile.options.StringGraphemes(input)
+	var visible strings.Builder
 	for iter.Next() {
 		cluster := iter.Value()
-		if strings.Contains(cluster, "\x1b") &&
-			!isSGRSequence(cluster) &&
-			!isOSC8Sequence(cluster) {
-			return false
+		// Tabs expand from the owning rectangle origin, so their exact byte
+		// projection depends on wrapping state rather than only on the input.
+		if cluster == "\t" {
+			return "", false
 		}
+		if cluster == "\n" ||
+			isSupportedDisplayCellControl(cluster, iter.Width()) {
+			continue
+		}
+		visible.WriteString(strings.Map(expectedWidthProfileRune, cluster))
 	}
-	return true
+	return visible.String(), true
+}
+
+func expectedWidthProfileRune(r rune) rune {
+	switch {
+	case unicode.IsControl(r):
+		return unicode.ReplacementChar
+	case r == '\u061c' || r == '\u200e' || r == '\u200f':
+		return unicode.ReplacementChar
+	case r >= '\u202a' && r <= '\u202e':
+		return unicode.ReplacementChar
+	case r >= '\u2066' && r <= '\u2069':
+		return unicode.ReplacementChar
+	default:
+		return r
+	}
+}
+
+func TestWidthProfileControlValidatorsRejectEmbeddedUnsafeRunes(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		sequence string
+		sgr      bool
+		osc8     bool
+	}{
+		{name: "sgr", sequence: "\x1b[1;31m", sgr: true},
+		{name: "sgr-reset", sequence: "\x1b[m", sgr: true},
+		{name: "sgr-colon", sequence: "\x1b[38:2::255:0:0m", sgr: true},
+		{name: "sgr-control", sequence: "\x1b[31\x10m"},
+		{name: "sgr-private-greater", sequence: "\x1b[>4;2m"},
+		{name: "sgr-private-question", sequence: "\x1b[?4m"},
+		{name: "sgr-intermediate", sequence: "\x1b[1 m"},
+		{name: "osc8", sequence: "\x1b]8;;https://example.com\x1b\\", osc8: true},
+		{name: "osc8-control", sequence: "\x1b]8;;\x1b\x10\x1b\\"},
+		{name: "osc8-bidi", sequence: "\x1b]8;;https://example.com/\u202e\x1b\\"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := isSGRSequence(test.sequence); got != test.sgr {
+				t.Fatalf("isSGRSequence(%q)=%t, want %t", test.sequence, got, test.sgr)
+			}
+			if got := isOSC8Sequence(test.sequence); got != test.osc8 {
+				t.Fatalf("isOSC8Sequence(%q)=%t, want %t", test.sequence, got, test.osc8)
+			}
+		})
+	}
+
+	privateKeyboardMode := "\x1b[>4;2m"
+	balanced := DefaultDisplayCellProfile().balanceControlLines([]string{
+		privateKeyboardMode + "first",
+		"second",
+	})
+	if strings.Contains(balanced[1], privateKeyboardMode) {
+		t.Fatalf("private keyboard mode was replayed across lines: %q", balanced[1])
+	}
 }
 
 func visibleClusterCount(profile DisplayCellProfile, input string) int {

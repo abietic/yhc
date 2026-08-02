@@ -239,14 +239,18 @@ func FuzzP272AnnotationRoundTrip(f *testing.F) {
 			t.Fatalf("visible round trip = %q, want %q", got, "> "+value)
 		}
 		start, end, selectable := selectionRowCellBounds(rows[0])
-		if value == "" || profile.width(value) == 0 {
+		semanticStart := profile.width("> ")
+		semanticEnd := profile.width("> " + value)
+		semanticCells := semanticEnd - semanticStart
+		if value == "" || semanticCells <= 0 ||
+			profile.measure(value, semanticStart) != semanticCells {
 			if selectable {
-				t.Fatal("zero-cell semantic value became selectable")
+				t.Fatal("semantic value without independent geometry became selectable")
 			}
 			return
 		}
 		if !selectable {
-			t.Fatalf("non-empty semantic value is not selectable: %q", value)
+			t.Fatalf("semantic value with independent cells is not selectable: %q", value)
 		}
 		if got := selectionRowText(profile, rows[0], start, end); got != value {
 			t.Fatalf("semantic round trip = %q, want %q", got, value)
@@ -258,4 +262,12 @@ func FuzzP272AnnotationRoundTrip(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestSelectionAnnotationFragmentsFailClosed(t *testing.T) {
+	for _, value := range []string{"\u200b", "\u200c", "\u2060", "tail\u200b"} {
+		if !selectionAnnotationsCollide(value) {
+			t.Fatalf("private marker fragment did not collide: %q", value)
+		}
+	}
 }
