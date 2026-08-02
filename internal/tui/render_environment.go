@@ -3,10 +3,11 @@ package tui
 // RenderEnvironment is the immutable App-owned input to Markdown geometry.
 // Theme and geometry generations are intentionally independent.
 type RenderEnvironment struct {
-	styles      Styles
-	themeGen    uint64
-	geometryGen uint64
-	profile     DisplayCellProfile
+	styles       Styles
+	themeGen     uint64
+	geometryGen  uint64
+	profile      DisplayCellProfile
+	rendererPool *markdownRendererPool
 }
 
 type renderEnvironmentIdentity struct {
@@ -21,10 +22,11 @@ func newRenderEnvironment(styles Styles, profile DisplayCellProfile) RenderEnvir
 		profile = DefaultDisplayCellProfile()
 	}
 	return RenderEnvironment{
-		styles:      styles,
-		themeGen:    1,
-		geometryGen: 1,
-		profile:     profile,
+		styles:       styles,
+		themeGen:     1,
+		geometryGen:  1,
+		profile:      profile,
+		rendererPool: newMarkdownRendererPool(defaultMarkdownRendererPoolCapacity),
 	}
 }
 
@@ -41,6 +43,16 @@ func (e RenderEnvironment) normalized() RenderEnvironment {
 	}
 	if e.geometryGen == 0 {
 		e.geometryGen = 1
+	}
+	if e.rendererPool == nil {
+		e.rendererPool = newMarkdownRendererPool(defaultMarkdownRendererPoolCapacity)
+	}
+	return e
+}
+
+func (e RenderEnvironment) withRendererPool() RenderEnvironment {
+	if e.rendererPool == nil {
+		e.rendererPool = newMarkdownRendererPool(defaultMarkdownRendererPoolCapacity)
 	}
 	return e
 }

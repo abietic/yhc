@@ -212,14 +212,13 @@ And more text.`
 	// Splice should replace placeholder with rendered table
 	theme := markdownThemeForName(ThemePolarNight)
 	profile := DefaultDisplayCellProfile()
-	renderer := getRendererWithProfile(80, theme, profile)
-	if renderer == nil {
+	entry := getRendererWithProfile(80, theme, profile)
+	if entry == nil {
 		t.Fatal("renderer unavailable")
 	}
-	lock := lockRenderer(renderer)
-	lock.Lock()
-	rendered, err := renderer.Render(stripped)
-	lock.Unlock()
+	entry.mu.Lock()
+	rendered, err := entry.renderer.Render(stripped)
+	entry.mu.Unlock()
 	if err != nil {
 		t.Fatalf("render stripped source: %v", err)
 	}

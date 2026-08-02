@@ -98,8 +98,11 @@ func TestG9DRendererAndProjectionCacheIdentityIncludesProfileAndCompleteness(t *
 	secondProfile := firstProfile
 	secondProfile.id += "-test-generation"
 
-	if getRendererWithProfile(48, theme, firstProfile) ==
-		getRendererWithProfile(48, theme, secondProfile) {
+	env := defaultRenderEnvironment(StylesForTheme(theme.name))
+	env.profile = firstProfile
+	firstEntry := getRendererWithEnvironment(48, theme, env)
+	env.profile = secondProfile
+	if firstEntry == getRendererWithEnvironment(48, theme, env) {
 		t.Fatal("renderer cache reused a different width-profile generation")
 	}
 

@@ -109,7 +109,8 @@ func TestG11D1RendererStableAndFullCachesBindExactEnvironment(t *testing.T) {
 		t.Fatal("renderer cache reused a distinct theme generation")
 	}
 
-	profiled := newRenderEnvironment(env.styles, g11D1Profile(8))
+	profiled := env
+	profiled.profile = g11D1Profile(8)
 	stream.renderWithEnvironment(source, 40, profiled)
 	if stream.stableCacheIdentity.displayCellProfileID != profiled.profile.Identity() ||
 		stream.fullCacheIdentity.displayCellProfileID != profiled.profile.Identity() {
