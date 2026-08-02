@@ -173,8 +173,9 @@ printf '\033[?1049lFAKE_VIM_DONE\n'
 			output.raw(),
 		)
 	}
+	actionsReturnMark := output.size()
 	writePTY(t, terminal, "\x1b")
-	waitPTYContainsAfter(t, command, output, feedbackMark, "Actions")
+	waitPTYContainsAfter(t, command, output, actionsReturnMark, "Actions")
 
 	confirmationMark := output.size()
 	writePTY(t, terminal, "\x1b[A")

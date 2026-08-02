@@ -8,24 +8,15 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// contentRenderStyleWidth is the single Lip Gloss fixed-width adapter.
-// DisplayCellProfile projects origin-sensitive tabs before Lip Gloss applies
-// styling, padding, and borders. The adapter remains classified until the
-// renderer accepts the App-selected profile directly.
+// contentRenderStyleWidth preserves the internal body-width compatibility
+// contract while DisplayCellProfile owns the exact rendered rectangle.
 func contentRenderStyleWidth(
 	profile DisplayCellProfile,
 	style lipgloss.Style,
 	width int,
 	content string,
 ) string {
-	if !profile.valid() {
-		profile = DefaultDisplayCellProfile()
-	}
-	// Lip Gloss v1 kept borders outside Width while v2 includes them. This
-	// boundary remains content-and-padding relative so existing layout owners
-	// can continue reserving border cells explicitly.
-	return style.Width(width + style.GetHorizontalBorderSize()).
-		Render(profile.expandTabs(content, 0))
+	return contentProjectFixedBox(profile, style, width, 0, content).rendered
 }
 
 func contentRenderStyleBox(
@@ -34,12 +25,10 @@ func contentRenderStyleBox(
 	width, height int,
 	content string,
 ) string {
-	return contentRenderStyleWidth(
-		profile,
-		style.Height(height),
-		width,
-		content,
-	)
+	if width <= 0 || height <= 0 {
+		return ""
+	}
+	return contentProjectFixedBox(profile, style, width, height, content).rendered
 }
 
 // contentProjectLine is the G11.E3 projection boundary for one content row.

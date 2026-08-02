@@ -162,14 +162,6 @@ func TestG11F1ProductionGeometrySelectorsAreClassified(t *testing.T) {
 		{"plan_dialog.go", "PlanDialog.feedbackEditorView", "charm.land/bubbles/v2/textarea.Width"}: {
 			owner: "Bubbles textarea adapter", removalCondition: "Bubbles exposes editor content width", calls: 1,
 		},
-		// Owner: the single Lip Gloss fixed-size renderer adapter. Removal
-		// condition: Lip Gloss accepts DisplayCellProfile for wrap/alignment.
-		{"content_geometry.go", "contentRenderStyleWidth", "charm.land/lipgloss/v2.Width"}: {
-			owner: "Lip Gloss renderer adapter", removalCondition: "renderer accepts DisplayCellProfile", calls: 1,
-		},
-		{"content_geometry.go", "contentRenderStyleBox", "charm.land/lipgloss/v2.Height"}: {
-			owner: "Lip Gloss renderer adapter", removalCondition: "renderer accepts DisplayCellProfile", calls: 1,
-		},
 		// Owner: rendered-widget row accounting. Removal condition: hint and
 		// task-tree renderers return their row count with the rendered value.
 		{"app.go", "App.updateLayout", "charm.land/lipgloss/v2.Height"}: {
