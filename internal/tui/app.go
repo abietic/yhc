@@ -215,6 +215,7 @@ type App struct {
 	notificationExpiryScheduled   bool
 	notificationExpiryGeneration  uint64
 	notificationScheduledDeadline time.Time
+	startupThemeDiagnostics       []startupThemeDiagnostic
 
 	// Idle tracking (welcome-back notification on return from idle)
 	idle *idleTracker
@@ -282,7 +283,7 @@ type NotificationAfterFunc func(time.Duration, func(time.Time) tea.Msg) tea.Cmd
 type Config struct {
 	Engine         *engine.QueryEngine // optional; can be set later via SetEngine
 	Model          string
-	Theme          string         // canonical theme name or one-release dark/light alias; empty = auto-detect
+	Theme          string         // startup theme name; empty selects terminal-capability fallback
 	StatusLineHook StatusLineFunc // optional hook to customize status bar content
 	Resumed        bool           // true if resuming a session (skip welcome screen)
 	Fullscreen     bool           // alternate-screen/fullscreen rendering is enabled
@@ -313,8 +314,8 @@ func New(cfg Config) *App {
 	if focusState == nil {
 		focusState = terminalcap.NewFocusState(caps.FocusReporting)
 	}
-	theme := ResolveThemeForCapabilities(cfg.Theme, caps)
-	styles := StylesForTheme(theme)
+	themeResolution := resolveStartupThemeForCapabilities(cfg.Theme, caps)
+	styles := StylesForTheme(themeResolution.theme)
 	resolver := keybindings.NewResolver()
 	displayCells := DefaultDisplayCellProfile()
 	if cfg.DisplayCellProfile != nil && cfg.DisplayCellProfile.valid() {
@@ -398,18 +399,22 @@ func New(cfg Config) *App {
 			cfg.ReducedMotion,
 			caps.Color == terminalcap.ColorNone,
 		),
-		questionDialog:       NewQuestionDialog(styles),
-		agentPicker:          NewAgentThreadPicker(styles),
-		expandSearch:         NewExpandSearchOverlay(styles),
-		engine:               cfg.Engine,
-		model:                cfg.Model,
-		activeTasks:          make(map[string]*taskEntry),
-		activeTools:          make(map[string]*inlineToolEntry),
-		idle:                 newIdleTracker(),
-		sessionStart:         time.Now(),
-		notifications:        NewNotificationStack(),
-		notificationNow:      notificationNow,
-		notificationAfter:    notificationAfter,
+		questionDialog:    NewQuestionDialog(styles),
+		agentPicker:       NewAgentThreadPicker(styles),
+		expandSearch:      NewExpandSearchOverlay(styles),
+		engine:            cfg.Engine,
+		model:             cfg.Model,
+		activeTasks:       make(map[string]*taskEntry),
+		activeTools:       make(map[string]*inlineToolEntry),
+		idle:              newIdleTracker(),
+		sessionStart:      time.Now(),
+		notifications:     NewNotificationStack(),
+		notificationNow:   notificationNow,
+		notificationAfter: notificationAfter,
+		startupThemeDiagnostics: append(
+			[]startupThemeDiagnostic(nil),
+			themeResolution.diagnostics...,
+		),
 		streamingCtx:         NewChatStreamingContext(),
 		permQueue:            NewPermissionQueue(styles),
 		threadAttention:      newThreadAttentionStore(defaultThreadAttentionLimit),
@@ -790,9 +795,32 @@ func (a *App) MakeRepeatedToolCallPromptFn() engine.RepeatedToolCallPromptFn {
 	}
 }
 
+type startupThemeDiagnosticsMsg struct {
+	effective   ThemeName
+	diagnostics []startupThemeDiagnostic
+}
+
+func (a *App) takeStartupThemeDiagnosticsCmd() tea.Cmd {
+	if a == nil || len(a.startupThemeDiagnostics) == 0 {
+		return nil
+	}
+	message := startupThemeDiagnosticsMsg{
+		effective: a.styles.theme,
+		diagnostics: append(
+			[]startupThemeDiagnostic(nil),
+			a.startupThemeDiagnostics...,
+		),
+	}
+	a.startupThemeDiagnostics = nil
+	return func() tea.Msg { return message }
+}
+
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd {
 	var cmds []tea.Cmd
+	if diagnostics := a.takeStartupThemeDiagnosticsCmd(); diagnostics != nil {
+		cmds = append(cmds, diagnostics)
+	}
 	if wait := a.waitForAsyncHookEvent(); wait != nil {
 		cmds = append(cmds, wait)
 	}
@@ -820,6 +848,12 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
+	case startupThemeDiagnosticsMsg:
+		for _, diagnostic := range msg.diagnostics {
+			a.showNotification(diagnostic.message(msg.effective), NotifyWarning)
+		}
+		return a, nil
+
 	case NotificationDeliveryMsg:
 		a.showNotification(msg.Message, msg.Severity)
 		return a, nil

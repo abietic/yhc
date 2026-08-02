@@ -55,6 +55,81 @@ func isSupportedTheme(name ThemeName) bool {
 	}
 }
 
+type startupThemeSource string
+
+const (
+	startupThemeSourceEnvironment startupThemeSource = "environment"
+	startupThemeSourceConfig      startupThemeSource = "config"
+	startupThemeSourceTerminal    startupThemeSource = "terminal"
+)
+
+const maxStartupThemeDiagnosticRunes = 64
+
+type startupThemeDiagnostic struct {
+	source startupThemeSource
+	value  string
+}
+
+func (d startupThemeDiagnostic) message(effective ThemeName) string {
+	value := boundedStartupThemeDiagnosticValue(d.value)
+	switch d.source {
+	case startupThemeSourceEnvironment:
+		return fmt.Sprintf(
+			"Unsupported EINO_THEME value %q was ignored; startup selected %q after checking lower-precedence sources",
+			value,
+			effective,
+		)
+	default:
+		return fmt.Sprintf(
+			"Unsupported config theme %q was ignored; terminal capabilities selected %q",
+			value,
+			effective,
+		)
+	}
+}
+
+func boundedStartupThemeDiagnosticValue(value string) string {
+	value = strings.TrimSpace(value)
+	var bounded [maxStartupThemeDiagnosticRunes]rune
+	count := 0
+	for _, char := range value {
+		if count == len(bounded) {
+			bounded[len(bounded)-1] = '…'
+			break
+		}
+		bounded[count] = char
+		count++
+	}
+	return string(bounded[:count])
+}
+
+type startupThemeResolution struct {
+	theme       ThemeName
+	source      startupThemeSource
+	diagnostics []startupThemeDiagnostic
+}
+
+// startupCompatibilityThemeName adapts the two verified Claude-compatible
+// color-polarity names without claiming parity with their daltonized palettes.
+// Keep this an explicit allowlist: arbitrary light-/dark-prefixed values must
+// remain invalid and visible.
+func startupCompatibilityThemeName(name ThemeName) ThemeName {
+	switch name {
+	case "dark-daltonized":
+		return ThemePolarNight
+	case "light-daltonized":
+		return ThemeDaybreak
+	default:
+		return name
+	}
+}
+
+func resolveStartupThemeValue(value string) (ThemeName, bool) {
+	theme := canonicalThemeName(normalizeThemeName(value))
+	theme = startupCompatibilityThemeName(theme)
+	return theme, isSupportedTheme(theme)
+}
+
 // colorPalette holds all the semantic color values for a theme.
 type colorPalette struct {
 	brand       tuiColor
@@ -333,29 +408,58 @@ func ResolveExplicitTheme(name string) (ThemeName, error) {
 	return theme, nil
 }
 
-// ResolveThemeForCapabilities selects a theme from an already-probed terminal
-// snapshot, avoiding independent color heuristics across TUI components.
-// Valid env/config values canonicalize to their canonical theme IDs.
-func ResolveThemeForCapabilities(configTheme string, caps terminalcap.Capabilities) ThemeName {
-	// Invalid startup values are ignored so rendering and theme identity cannot
-	// silently disagree through getPalette's fallback.
+// resolveStartupThemeForCapabilities resolves the effective startup theme and
+// retains typed diagnostics for every invalid source that affected fallback.
+func resolveStartupThemeForCapabilities(
+	configTheme string,
+	caps terminalcap.Capabilities,
+) startupThemeResolution {
+	var diagnostics []startupThemeDiagnostic
 	if env := os.Getenv("EINO_THEME"); env != "" {
-		if theme := canonicalThemeName(normalizeThemeName(env)); isSupportedTheme(theme) {
-			return theme
+		if theme, ok := resolveStartupThemeValue(env); ok {
+			return startupThemeResolution{
+				theme:  theme,
+				source: startupThemeSourceEnvironment,
+			}
 		}
+		diagnostics = append(diagnostics, startupThemeDiagnostic{
+			source: startupThemeSourceEnvironment,
+			value:  env,
+		})
 	}
 
 	if configTheme != "" {
-		if theme := canonicalThemeName(normalizeThemeName(configTheme)); isSupportedTheme(theme) {
-			return theme
+		if theme, ok := resolveStartupThemeValue(configTheme); ok {
+			return startupThemeResolution{
+				theme:       theme,
+				source:      startupThemeSourceConfig,
+				diagnostics: diagnostics,
+			}
 		}
+		diagnostics = append(diagnostics, startupThemeDiagnostic{
+			source: startupThemeSourceConfig,
+			value:  configTheme,
+		})
 	}
 
-	// Auto-detect: check if terminal supports truecolor
+	theme := ThemePolarNight
 	if caps.Color != terminalcap.ColorTrueColor && caps.Color != terminalcap.ColorANSI256 {
-		return ThemeDarkAnsi
+		theme = ThemeDarkAnsi
 	}
-	return ThemePolarNight
+	return startupThemeResolution{
+		theme:       theme,
+		source:      startupThemeSourceTerminal,
+		diagnostics: diagnostics,
+	}
+}
+
+// ResolveThemeForCapabilities selects a theme from an already-probed terminal
+// snapshot, avoiding independent color heuristics across TUI components.
+// Valid env/config values canonicalize to project theme IDs. Startup-only
+// compatibility aliases preserve light/dark polarity; App.New owns the visible
+// diagnostics retained by the typed resolver.
+func ResolveThemeForCapabilities(configTheme string, caps terminalcap.Capabilities) ThemeName {
+	return resolveStartupThemeForCapabilities(configTheme, caps).theme
 }
 
 // stylesFromPalette builds a Styles struct from a color palette.

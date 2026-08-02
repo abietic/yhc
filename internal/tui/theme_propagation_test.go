@@ -3,6 +3,10 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/internal/tui/terminalcap"
@@ -214,6 +218,160 @@ func TestResolveThemeForCapabilitiesIgnoresInvalidStartupValues(t *testing.T) {
 	}
 	if got := ResolveThemeForCapabilities("also-invalid", caps); got != ThemeDark {
 		t.Fatalf("invalid startup fallback = %q, want auto theme %q", got, ThemeDark)
+	}
+}
+
+func TestP401StartupCompatibilityAliasesPreservePolarity(t *testing.T) {
+	cases := []struct {
+		name   string
+		env    string
+		config string
+		color  terminalcap.ColorProfile
+		want   ThemeName
+	}{
+		{
+			name:  "environment dark daltonized",
+			env:   "dark-daltonized",
+			color: terminalcap.ColorTrueColor,
+			want:  ThemePolarNight,
+		},
+		{
+			name:   "configuration light daltonized truecolor",
+			config: "light-daltonized",
+			color:  terminalcap.ColorTrueColor,
+			want:   ThemeDaybreak,
+		},
+		{
+			name:   "configuration light daltonized ansi16",
+			config: "light-daltonized",
+			color:  terminalcap.ColorANSI16,
+			want:   ThemeDaybreak,
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("EINO_THEME", test.env)
+			caps := terminalcap.Capabilities{Color: test.color}
+			resolution := resolveStartupThemeForCapabilities(test.config, caps)
+			if resolution.theme != test.want {
+				t.Fatalf("startup theme = %q, want %q", resolution.theme, test.want)
+			}
+			if len(resolution.diagnostics) != 0 {
+				t.Fatalf("compatibility alias produced diagnostics: %#v", resolution.diagnostics)
+			}
+		})
+	}
+}
+
+func TestP401StartupDiagnosticsPreservePrecedenceWithoutPrefixInference(t *testing.T) {
+	caps := terminalcap.Capabilities{Color: terminalcap.ColorTrueColor}
+
+	t.Setenv("EINO_THEME", "not-a-theme")
+	resolution := resolveStartupThemeForCapabilities("light-daltonized", caps)
+	if resolution.theme != ThemeDaybreak || resolution.source != startupThemeSourceConfig {
+		t.Fatalf("invalid env fallback = %#v, want config daybreak", resolution)
+	}
+	if len(resolution.diagnostics) != 1 ||
+		resolution.diagnostics[0].source != startupThemeSourceEnvironment {
+		t.Fatalf("invalid env diagnostics = %#v", resolution.diagnostics)
+	}
+
+	t.Setenv("EINO_THEME", "")
+	resolution = resolveStartupThemeForCapabilities("light-made-up", caps)
+	if resolution.theme != ThemePolarNight ||
+		resolution.source != startupThemeSourceTerminal {
+		t.Fatalf("prefix-like unknown theme = %#v, want terminal fallback", resolution)
+	}
+	if len(resolution.diagnostics) != 1 ||
+		resolution.diagnostics[0].source != startupThemeSourceConfig {
+		t.Fatalf("unknown config diagnostics = %#v", resolution.diagnostics)
+	}
+}
+
+func TestP401CompatibilityAliasesRemainStartupOnly(t *testing.T) {
+	for _, input := range []string{"dark-daltonized", "light-daltonized"} {
+		if _, err := ResolveExplicitTheme(input); err == nil {
+			t.Fatalf("ResolveExplicitTheme(%q) accepted a startup-only alias", input)
+		}
+	}
+}
+
+func TestP401StartupDiagnosticBoundsUntrustedValue(t *testing.T) {
+	for _, value := range []string{
+		strings.Repeat("a", maxStartupThemeDiagnosticRunes) + "private-tail",
+		strings.Repeat("界", maxStartupThemeDiagnosticRunes) + "private-tail",
+	} {
+		bounded := boundedStartupThemeDiagnosticValue(value)
+		if got := utf8.RuneCountInString(bounded); got != maxStartupThemeDiagnosticRunes {
+			t.Fatalf("bounded startup diagnostic rune count = %d, want %d", got, maxStartupThemeDiagnosticRunes)
+		}
+		if strings.Contains(bounded, "private-tail") || !strings.HasSuffix(bounded, "…") {
+			t.Fatalf("bounded startup diagnostic = %q", bounded)
+		}
+		message := (startupThemeDiagnostic{
+			source: startupThemeSourceConfig,
+			value:  value,
+		}).message(ThemePolarNight)
+		if strings.Contains(message, "private-tail") {
+			t.Fatalf("startup diagnostic exposed truncated tail: %q", message)
+		}
+	}
+}
+
+func TestP401AppInitDeliversSafeStartupThemeDiagnosticsOnce(t *testing.T) {
+	t.Setenv("EINO_THEME", "bad\x1b[31m-theme")
+	caps := terminalcap.Capabilities{Color: terminalcap.ColorTrueColor}
+	base := time.Unix(40_000, 0)
+	clock := &notificationTestClock{now: base}
+	app := New(Config{
+		Theme:             "also-invalid",
+		Resumed:           true,
+		ReducedMotion:     true,
+		TerminalCaps:      &caps,
+		NotificationNow:   clock.time,
+		NotificationAfter: clock.after,
+	})
+	if app.styles.theme != ThemePolarNight {
+		t.Fatalf("fallback theme = %q, want %q", app.styles.theme, ThemePolarNight)
+	}
+
+	initCmd := app.Init()
+	if initCmd == nil {
+		t.Fatal("startup diagnostics did not schedule App.Update delivery")
+	}
+	message := initCmd()
+	if batch, ok := message.(tea.BatchMsg); ok {
+		if len(batch) != 1 || batch[0] == nil {
+			t.Fatalf("startup diagnostics batch = %#v", batch)
+		}
+		message = batch[0]()
+	}
+	if _, ok := message.(startupThemeDiagnosticsMsg); !ok {
+		t.Fatalf("startup diagnostic message = %T", message)
+	}
+	app.Update(message)
+
+	active := app.notifications.Active()
+	if len(active) != 2 {
+		t.Fatalf("startup notifications = %#v", active)
+	}
+	joined := active[0].Message + "\n" + active[1].Message
+	for _, want := range []string{"EINO_THEME", "config theme", "polar-night"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("startup diagnostics missing %q: %q", want, joined)
+		}
+	}
+	if strings.Contains(joined, "\x1b") {
+		t.Fatalf("startup diagnostics contain raw escape bytes: %q", joined)
+	}
+	if !strings.Contains(joined, `\x1b`) {
+		t.Fatalf("startup diagnostics did not quote escape bytes: %q", joined)
+	}
+
+	if second := app.Init(); second != nil {
+		if repeated, ok := second().(tea.BatchMsg); ok && len(repeated) > 0 {
+			t.Fatalf("startup diagnostics scheduled more than once: %#v", repeated)
+		}
 	}
 }
 
