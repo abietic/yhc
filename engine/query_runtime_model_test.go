@@ -102,7 +102,30 @@ func TestDoesRecentAssistantExceed200k(t *testing.T) {
 func TestStripSignatureBlocksRemovesReasoningContent(t *testing.T) {
 	msgs := []*schema.Message{
 		{Role: schema.User, Content: "hello"},
-		{Role: schema.Assistant, Content: "reply", ReasoningContent: "thinking about this..."},
+		{
+			Role:             schema.Assistant,
+			Content:          "reply",
+			ReasoningContent: "thinking about this...",
+			AssistantGenMultiContent: []schema.MessageOutputPart{
+				{
+					Type: schema.ChatMessagePartTypeReasoning,
+					Reasoning: &schema.MessageOutputReasoning{
+						Text:      "thinking about this...",
+						Signature: "private-signature",
+					},
+				},
+				{Type: schema.ChatMessagePartTypeText, Text: "reply"},
+			},
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call-1",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "lookup",
+					Arguments: `{"id":"public"}`,
+				},
+			}},
+			Extra: map[string]any{"openai-generated": true},
+		},
 		{Role: schema.Assistant, Content: "another reply"},
 	}
 	stripped := stripSignatureBlocks(msgs)
@@ -116,8 +139,58 @@ func TestStripSignatureBlocksRemovesReasoningContent(t *testing.T) {
 	if stripped[1].Content != "reply" {
 		t.Fatalf("expected text content preserved, got %q", stripped[1].Content)
 	}
+	if len(stripped[1].AssistantGenMultiContent) != 1 ||
+		stripped[1].AssistantGenMultiContent[0].Type !=
+			schema.ChatMessagePartTypeText ||
+		stripped[1].AssistantGenMultiContent[0].Text != "reply" {
+		t.Fatalf(
+			"expected only public text output part, got %#v",
+			stripped[1].AssistantGenMultiContent,
+		)
+	}
+	if stripped[1].Extra != nil {
+		t.Fatalf("expected provider metadata stripped, got %#v", stripped[1].Extra)
+	}
+	if len(stripped[1].ToolCalls) != 1 ||
+		stripped[1].ToolCalls[0].ID != "call-1" ||
+		stripped[1].ToolCalls[0].Function.Arguments != `{"id":"public"}` {
+		t.Fatalf("expected public tool call preserved, got %#v", stripped[1].ToolCalls)
+	}
 	if stripped[2] != msgs[2] {
 		t.Fatal("assistant without reasoning should be unchanged reference")
+	}
+	if msgs[1].ReasoningContent != "thinking about this..." ||
+		len(msgs[1].AssistantGenMultiContent) != 2 ||
+		msgs[1].Extra["openai-generated"] != true {
+		t.Fatalf("strip mutated canonical history: %#v", msgs[1])
+	}
+}
+
+func TestStripSignatureBlocksRemovesStructuredReasoningWithoutLegacyText(t *testing.T) {
+	msgs := []*schema.Message{{
+		Role:    schema.Assistant,
+		Content: "public answer",
+		AssistantGenMultiContent: []schema.MessageOutputPart{
+			{
+				Type: schema.ChatMessagePartTypeReasoning,
+				Reasoning: &schema.MessageOutputReasoning{
+					Text:      "private reasoning",
+					Signature: "private-signature",
+				},
+			},
+			{Type: schema.ChatMessagePartTypeText, Text: "public answer"},
+		},
+	}}
+
+	stripped := stripSignatureBlocks(msgs)
+	if len(stripped) != 1 || len(stripped[0].AssistantGenMultiContent) != 1 {
+		t.Fatalf("structured reasoning survived strip: %#v", stripped)
+	}
+	if stripped[0].AssistantGenMultiContent[0].Text != "public answer" {
+		t.Fatalf("public output changed: %#v", stripped[0])
+	}
+	if len(msgs[0].AssistantGenMultiContent) != 2 {
+		t.Fatalf("strip mutated caller history: %#v", msgs[0])
 	}
 }
 

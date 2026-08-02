@@ -951,6 +951,25 @@ func TestP294SwitchReplaysImmutableInputWithThinkingCleanup(t *testing.T) {
 			Role:             schema.Assistant,
 			Content:          "prior answer",
 			ReasoningContent: "provider-bound-signature",
+			AssistantGenMultiContent: []schema.MessageOutputPart{
+				{
+					Type: schema.ChatMessagePartTypeReasoning,
+					Reasoning: &schema.MessageOutputReasoning{
+						Text:      "provider-bound-signature",
+						Signature: "encrypted-private-signature",
+					},
+				},
+				{Type: schema.ChatMessagePartTypeText, Text: "prior answer"},
+			},
+			ToolCalls: []schema.ToolCall{{
+				ID:   "prior-call",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "Read",
+					Arguments: `{"file_path":"public.go"}`,
+				},
+			}},
+			Extra: map[string]any{"openai-generated": true},
 		},
 		{Role: schema.User, Content: "again"},
 	}
@@ -962,6 +981,14 @@ func TestP294SwitchReplaysImmutableInputWithThinkingCleanup(t *testing.T) {
 		if captured[index][1].ReasoningContent !=
 			"provider-bound-signature" {
 			t.Fatalf("primary retry %d lost immutable reasoning", index)
+		}
+		if len(captured[index][1].AssistantGenMultiContent) != 2 ||
+			captured[index][1].Extra["openai-generated"] != true {
+			t.Fatalf(
+				"primary retry %d lost structured private state: %#v",
+				index,
+				captured[index][1],
+			)
 		}
 	}
 	for index := range captured {
@@ -992,8 +1019,36 @@ func TestP294SwitchReplaysImmutableInputWithThinkingCleanup(t *testing.T) {
 	if captured[3][1].ReasoningContent != "" {
 		t.Fatalf("alternate replay kept provider-bound thinking: %#v", captured[3][1])
 	}
+	if len(captured[3][1].AssistantGenMultiContent) != 1 ||
+		captured[3][1].AssistantGenMultiContent[0].Type !=
+			schema.ChatMessagePartTypeText ||
+		captured[3][1].AssistantGenMultiContent[0].Text != "prior answer" {
+		t.Fatalf(
+			"alternate replay kept provider-bound structured state: %#v",
+			captured[3][1],
+		)
+	}
+	if captured[3][1].Extra != nil {
+		t.Fatalf(
+			"alternate replay kept provider-bound message metadata: %#v",
+			captured[3][1].Extra,
+		)
+	}
+	if len(captured[3][1].ToolCalls) != 1 ||
+		captured[3][1].ToolCalls[0].ID != "prior-call" ||
+		captured[3][1].ToolCalls[0].Function.Arguments !=
+			`{"file_path":"public.go"}` {
+		t.Fatalf(
+			"alternate replay changed public tool history: %#v",
+			captured[3][1].ToolCalls,
+		)
+	}
 	if params.Messages[1].ReasoningContent != "provider-bound-signature" {
 		t.Fatal("switch mutated caller history")
+	}
+	if len(params.Messages[1].AssistantGenMultiContent) != 2 ||
+		params.Messages[1].Extra["openai-generated"] != true {
+		t.Fatalf("switch mutated caller private state: %#v", params.Messages[1])
 	}
 }
 

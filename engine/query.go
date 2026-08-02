@@ -429,9 +429,11 @@ func doesMostRecentAssistantMessageExceed200k(messages []*schema.Message) bool {
 	return compact.EstimateTokenCount([]*schema.Message{lastAsst}) > threshold
 }
 
-// stripSignatureBlocks removes thinking/reasoning content from all assistant
-// messages. Thinking signatures are bound to the model/API key that generated
-// them; replaying them to a different model causes 400 errors.
+// stripSignatureBlocks removes provider-bound assistant state before replaying
+// history to a different profile. Reasoning text and structured signatures are
+// bound to the model/API key that generated them; message-level Extra may also
+// contain an adapter's private self-generated marker. None of those values may
+// authorize or reach a different route.
 // Mirrors src/utils/messages.ts:stripSignatureBlocks.
 func stripSignatureBlocks(messages []*schema.Message) []*schema.Message {
 	changed := false
@@ -441,13 +443,38 @@ func stripSignatureBlocks(messages []*schema.Message) []*schema.Message {
 			result[i] = msg
 			continue
 		}
-		if msg.ReasoningContent == "" {
+		hasReasoningPart := false
+		for _, part := range msg.AssistantGenMultiContent {
+			if part.Type == schema.ChatMessagePartTypeReasoning {
+				hasReasoningPart = true
+				break
+			}
+		}
+		if msg.ReasoningContent == "" && !hasReasoningPart && len(msg.Extra) == 0 {
 			result[i] = msg
 			continue
 		}
-		// Clone the message without the reasoning content.
+		// Clone the attempt-local message without private provider state. The
+		// caller's canonical history remains byte-for-byte unchanged.
 		clone := *msg
 		clone.ReasoningContent = ""
+		clone.Extra = nil
+		if hasReasoningPart {
+			clone.AssistantGenMultiContent = make(
+				[]schema.MessageOutputPart,
+				0,
+				len(msg.AssistantGenMultiContent),
+			)
+			for _, part := range msg.AssistantGenMultiContent {
+				if part.Type == schema.ChatMessagePartTypeReasoning {
+					continue
+				}
+				clone.AssistantGenMultiContent = append(
+					clone.AssistantGenMultiContent,
+					part,
+				)
+			}
+		}
 		result[i] = &clone
 		changed = true
 	}
