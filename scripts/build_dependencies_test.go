@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -14,6 +16,14 @@ var releaseAndDebugTargets = []string{
 	"build/darwin-arm64/eino-agent",
 	"build/windows-amd64/eino-agent.exe",
 	"build/debug/eino-agent",
+	"build/evaluation/eino-agent" + evaluationExecutableSuffix(),
+}
+
+func evaluationExecutableSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
 }
 
 func TestBuildDependencies(t *testing.T) {
@@ -45,6 +55,52 @@ func TestBuildDependencies(t *testing.T) {
 			}
 			assertTargetsState(t, dir, makefile, 1)
 		})
+	}
+}
+
+func TestEvaluationBaselineRemainsOptIn(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Fatalf("make is required to validate evaluation isolation: %v", err)
+	}
+	workingDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("get working directory: %v", err)
+	}
+	repositoryRoot := filepath.Clean(filepath.Join(workingDir, ".."))
+	makefile := filepath.Join(repositoryRoot, "Makefile")
+	cmd := exec.Command(
+		"make", "--no-print-directory", "--file", makefile,
+		"--dry-run", "--always-make",
+		"GO=true", "GOFM=true", "GOLINT=true", "GOTEST=true", "DLV=true",
+		"verify",
+	)
+	cmd.Dir = repositoryRoot
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("render verify commands: %v: %s", err, out)
+	}
+	if strings.Contains(string(out), "scripts/evaluation") || strings.Contains(string(out), "eval-baseline") {
+		t.Fatalf("verify admitted the opt-in evaluation target: %s", out)
+	}
+
+	workflowRoot := filepath.Join(repositoryRoot, ".github", "workflows")
+	if err := filepath.Walk(workflowRoot, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if info.IsDir() {
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		if strings.Contains(string(data), "eval-baseline") || strings.Contains(string(data), "scripts/evaluation") {
+			t.Fatalf("required workflow admitted opt-in evaluation through %s", filepath.Base(path))
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("inspect required workflows: %v", err)
 	}
 }
 
