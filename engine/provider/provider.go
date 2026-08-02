@@ -326,9 +326,13 @@ func messagesToAgentic(msgs []*schema.Message) ([]*schema.AgenticMessage, error)
 			}
 
 			msg := &schema.AgenticMessage{
-				Role:  schema.AgenticRoleTypeAssistant,
-				Extra: m.Extra,
+				Role: schema.AgenticRoleTypeAssistant,
 			}
+			// Message-level Extra belongs to the response adapter that produced
+			// the canonical message. It may contain an unverified self-generated
+			// marker, so restored or caller-supplied metadata must never grant
+			// private continuation reuse. A future origin-aware boundary may add
+			// an adapter marker only after exact dispatch-route verification.
 			if m.ResponseMeta != nil {
 				msg.ResponseMeta = &schema.AgenticResponseMeta{TokenUsage: m.ResponseMeta.Usage}
 			}

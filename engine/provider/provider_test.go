@@ -510,6 +510,52 @@ func TestAssistantReasoningRoundTripPreservesMultiContent(t *testing.T) {
 	}
 }
 
+func TestMessagesToAgenticDoesNotTrustPersistedAssistantExtra(t *testing.T) {
+	original := &schema.Message{
+		Role:    schema.Assistant,
+		Content: "public answer",
+		AssistantGenMultiContent: []schema.MessageOutputPart{
+			{
+				Type: schema.ChatMessagePartTypeReasoning,
+				Reasoning: &schema.MessageOutputReasoning{
+					Text:      "private reasoning",
+					Signature: "private-signature",
+				},
+			},
+			{Type: schema.ChatMessagePartTypeText, Text: "public answer"},
+		},
+		Extra: map[string]any{
+			"openai-generated": true,
+			"gemini-generated": true,
+			"provider-private": "untrusted",
+		},
+	}
+
+	converted, err := messagesToAgentic([]*schema.Message{original})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(converted) != 1 {
+		t.Fatalf("expected one assistant message, got %d", len(converted))
+	}
+	if converted[0].Extra != nil {
+		t.Fatalf("persisted assistant Extra reached adapter input: %#v", converted[0].Extra)
+	}
+	if len(converted[0].ContentBlocks) != 2 ||
+		converted[0].ContentBlocks[0].Type != schema.ContentBlockTypeReasoning ||
+		converted[0].ContentBlocks[0].Reasoning == nil ||
+		converted[0].ContentBlocks[0].Reasoning.Signature != "private-signature" ||
+		converted[0].ContentBlocks[1].Type !=
+			schema.ContentBlockTypeAssistantGenText ||
+		converted[0].ContentBlocks[1].AssistantGenText.Text != "public answer" {
+		t.Fatalf("assistant content changed before adapter policy: %#v", converted[0])
+	}
+	if original.Extra["openai-generated"] != true ||
+		original.Extra["provider-private"] != "untrusted" {
+		t.Fatalf("conversion mutated caller metadata: %#v", original.Extra)
+	}
+}
+
 func TestNormalizeAgenticOptionsConvertsGenericToolChoice(t *testing.T) {
 	opts := normalizeAgenticOptions([]model.Option{model.WithToolChoice(schema.ToolChoiceForced)})
 	common := model.GetCommonOptions(nil, opts...)
