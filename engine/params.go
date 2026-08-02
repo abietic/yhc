@@ -11,6 +11,7 @@ import (
 	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/internal/providerorigin"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/engine/storage"
@@ -169,6 +170,7 @@ type QueryParams struct {
 	modelCompactionGuard       func(currentModel string) error
 	promptRouteGuard           func(currentModel string) error
 	mediaRecovery              *mediaRecoveryContext
+	commitProviderOrigin       func(providerorigin.Origin) error
 }
 
 // ToolUseContext carries tool execution context through the loop.

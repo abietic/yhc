@@ -28,13 +28,19 @@ type ResolvedConfig struct {
 // CredentialLookup returns a stored credential for a canonical provider ID.
 type CredentialLookup func(provider string) (key string, ok bool, err error)
 
+// CredentialOriginLookup resolves a stored credential together with an
+// optional opaque, rotation-sensitive identity. Empty origin keeps model use
+// available but is ineligible for private provider continuation.
+type CredentialOriginLookup func(provider string) (key, originID string, ok bool, err error)
+
 // ResolveInput separates explicit CLI/API values from lower-priority config
 // file values so precedence and incompatible-model handling remain testable.
 type ResolveInput struct {
-	Explicit         Config
-	Configured       Config
-	Getenv           func(string) string
-	CredentialLookup CredentialLookup
+	Explicit               Config
+	Configured             Config
+	Getenv                 func(string) string
+	CredentialLookup       CredentialLookup
+	CredentialOriginLookup CredentialOriginLookup
 }
 
 var providerPriority = []Provider{
@@ -310,6 +316,26 @@ func storedCredential(provider string) (string, bool, error) {
 		return "", false, nil
 	}
 	return credential.Key, true, nil
+}
+
+func storedCredentialOrigin(provider string) (string, string, bool, error) {
+	store := auth.NewCredentialStore(auth.DefaultCredentialPath())
+	if err := store.Load(); err != nil {
+		return "", "", false, err
+	}
+	credential := store.Get(provider)
+	if credential == nil || strings.TrimSpace(credential.Key) == "" {
+		return "", "", false, nil
+	}
+	originID := ""
+	if credential.OriginID != "" && credential.OriginRevision > 0 {
+		originID = fmt.Sprintf(
+			"%s/r%d",
+			credential.OriginID,
+			credential.OriginRevision,
+		)
+	}
+	return credential.Key, originID, true, nil
 }
 
 func firstConfiguredProvider(getenv func(string) string, lookup CredentialLookup) (Provider, string, error) {

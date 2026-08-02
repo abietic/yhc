@@ -126,6 +126,41 @@ func TestConfiguredRuntimeNamedRouteIsolationReuseAndLaziness(t *testing.T) {
 	}
 }
 
+func TestConfiguredRuntimeRepairsNilRoutePublicationMaps(t *testing.T) {
+	t.Parallel()
+	runtime, err := NewConfiguredRuntime(t.Context(), ConfiguredRuntimeOptions{
+		Sources: namedRuntimeSources(),
+		Resolution: ResolveInput{Getenv: getenvMap(map[string]string{
+			"OPENAI_A": portfolioRuntimeSecret,
+			"OPENAI_B": "secondary-secret",
+			"OPENAI_D": "distinct-auth-secret",
+		})},
+		factory: func(_ context.Context, config Config) (model.BaseChatModel, error) {
+			return &routeModel{
+				provider: config.Provider,
+				recorder: &routeRecorder{},
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.routes.mu.Lock()
+	runtime.routes.models = nil
+	runtime.routes.published = nil
+	runtime.routes.accountRoutes = nil
+	runtime.routes.mu.Unlock()
+	if _, err := runtime.PrepareModel(t.Context(), "primary"); err != nil {
+		t.Fatal(err)
+	}
+	runtime.routes.mu.Lock()
+	defer runtime.routes.mu.Unlock()
+	if runtime.routes.models == nil || runtime.routes.published == nil ||
+		runtime.routes.accountRoutes == nil {
+		t.Fatalf("route maps were not repaired: %#v", runtime.routes)
+	}
+}
+
 func TestP294LegacyFallbackCompilesCanonicalCompatibilityBudget(t *testing.T) {
 	snapshot, err := compileLegacyPortfolio(
 		ResolveInput{

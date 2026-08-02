@@ -10,6 +10,7 @@ import (
 
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/execution"
+	"github.com/abietic/yhc/engine/internal/providerorigin"
 	"github.com/abietic/yhc/engine/recovery"
 )
 
@@ -217,6 +218,10 @@ func runCanonicalModelRound(
 		}
 		result.terminal = &terminal
 		return result
+	}
+	var originResolver providerorigin.BindingResolver
+	if input.deps != nil && input.deps.Transcript != nil {
+		originResolver = input.deps.Transcript.AssistantOriginResolver()
 	}
 
 	routeGuard := input.routeGuard
@@ -444,8 +449,12 @@ func runCanonicalModelRound(
 					dispatchCallOpts.UsageModelAttemptIndex = activeAttempt.index
 					dispatchCallOpts.UsageModelRetryIndex = retryIndex
 				}
-				return input.deps.CallModel(
+				dispatchCtx := providerorigin.WithBindingResolver(
 					retryCtx,
+					originResolver,
+				)
+				return input.deps.CallModel(
+					dispatchCtx,
 					input.params.ChatModel,
 					dispatchMessages,
 					dispatchSystemPrompt,
@@ -697,6 +706,23 @@ func runCanonicalModelRound(
 			terminal := Terminal{Reason: TerminalModelError, Err: usageErr}
 			result.terminal = &terminal
 			return result
+		}
+		if callResult.ProviderOrigin != nil &&
+			len(streamResult.AssistantMessages) > 0 &&
+			input.params.commitProviderOrigin != nil {
+			if err := input.params.commitProviderOrigin(
+				*callResult.ProviderOrigin,
+			); err != nil {
+				terminal := Terminal{
+					Reason: TerminalPersistenceError,
+					Err: fmt.Errorf(
+						"persist provider reasoning origin: %w",
+						err,
+					),
+				}
+				result.terminal = &terminal
+				return result
+			}
 		}
 
 		result.assistantMessages = streamResult.AssistantMessages

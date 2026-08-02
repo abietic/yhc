@@ -20,6 +20,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/internal/mediastore"
 	"github.com/abietic/yhc/engine/internal/promptrecord"
+	"github.com/abietic/yhc/engine/internal/providerorigin"
 )
 
 // Recorder persists messages to session storage for --resume support.
@@ -33,6 +34,8 @@ type Recorder struct {
 	partialLineRepairPending bool
 	messageIdentities        map[*schema.Message][]trackedMessageIdentity
 	promptRecords            map[*schema.Message]promptrecord.Record
+	assistantOrigins         map[*schema.Message]providerorigin.BindingResolution
+	pendingAssistantOrigins  map[*schema.Message]providerorigin.Origin
 	syncFile                 func(*os.File) error
 	syncDir                  func(string) error
 	beforeEncode             func(string) error
@@ -96,6 +99,11 @@ type recordEntry struct {
 	// repeated boundary messages as new model calls.
 	Usage     *UsageSummary    `json:"usage,omitempty"`
 	GoalUsage *GoalUsageRecord `json:"goal_usage,omitempty"`
+	// AssistantOrigins is private transcript metadata. Public projections use
+	// durableEntryFromRecord and intentionally never receive this field.
+	AssistantOrigins       *assistantOriginEnvelope `json:"assistant_origins,omitempty"`
+	assistantOriginSource  *schema.Message
+	assistantOriginSources []*schema.Message
 }
 
 type promptMessageRecord struct {
@@ -337,7 +345,26 @@ func (r *Recorder) LoadFullContext(ctx context.Context) (*LoadResult, error) {
 		return nil, err
 	}
 	r.trackLoadedMessageIdentitiesLocked(entries)
+	if err := r.rebindAssistantOriginsLocked(
+		activeTranscriptMessageSources(entries),
+		result.Messages,
+	); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+func activeTranscriptMessageSources(entries []recordEntry) []*schema.Message {
+	messages := make([]*schema.Message, 0)
+	for _, entry := range entries {
+		if entry.Message != nil {
+			messages = append(messages, entry.Message)
+		}
+		if isLifecycleBoundaryKind(LifecycleBoundaryKind(entry.Kind)) {
+			messages = append([]*schema.Message(nil), entry.Messages...)
+		}
+	}
+	return messages
 }
 
 // LoadRefProjection reads the active transcript without resolving private
@@ -839,9 +866,13 @@ func (r *Recorder) RecordLifecycleBoundaryWithUsage(
 	}
 	promptMessages := r.promptMessageRecordsLocked(messages)
 	if err := r.encodeEntryLocked(recordEntry{
-		Timestamp:      time.Now().UTC(),
-		Kind:           string(kind),
-		Messages:       cloneMessages(messages),
+		Timestamp: time.Now().UTC(),
+		Kind:      string(kind),
+		Messages:  cloneMessages(messages),
+		assistantOriginSources: append(
+			[]*schema.Message(nil),
+			messages...,
+		),
 		PromptMessages: promptMessages,
 		Replacements:   cloneReplacements(replacements),
 		FileStates:     cloneFileStates(fileStates),
@@ -1137,6 +1168,14 @@ func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Repl
 
 	enc := json.NewEncoder(temp)
 	for index := range rewrittenEntries {
+		if err := ensureTranscriptEntryIdentity(&rewrittenEntries[index]); err != nil {
+			_ = temp.Close()
+			return err
+		}
+		if err := r.attachAssistantOriginsLocked(&rewrittenEntries[index]); err != nil {
+			_ = temp.Close()
+			return err
+		}
 		if err := encodeNewTranscriptEntry(enc, rewrittenEntries[index]); err != nil {
 			_ = temp.Close()
 			return err
@@ -1313,6 +1352,9 @@ func (r *Recorder) encodeEntryLocked(entry recordEntry, operation string) error 
 		}
 	}
 	if err := ensureTranscriptEntryIdentity(&entry); err != nil {
+		return fmt.Errorf("%s: %w", operation, err)
+	}
+	if err := r.attachAssistantOriginsLocked(&entry); err != nil {
 		return fmt.Errorf("%s: %w", operation, err)
 	}
 	if err := json.NewEncoder(r.file).Encode(entry.persistable()); err != nil {
@@ -1694,6 +1736,17 @@ func (r *Recorder) branchProjectionWithState(
 			entry.Kind = promptrecord.Kind
 			entry.UserPrompt = userPromptPointer(*selected.PromptRecord)
 			entry.RuntimeItemID = selected.RuntimeItemID
+		}
+		if sourceOrigin, ok := r.AssistantOrigin(selected.Message); ok {
+			newRec.stageDurableAssistantOrigin(selected.Message, sourceOrigin)
+		}
+		if err := ensureTranscriptEntryIdentity(&entry); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("assign branch entry identity: %w", err)
+		}
+		if err := newRec.attachAssistantOriginsLocked(&entry); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("bind branch assistant origin: %w", err)
 		}
 		if err := encodeNewTranscriptEntry(enc, entry); err != nil {
 			_ = f.Close()

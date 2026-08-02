@@ -13,6 +13,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/internal/promptrecord"
+	"github.com/abietic/yhc/engine/internal/providerorigin"
 )
 
 const (
@@ -174,27 +175,29 @@ func legacyTranscriptEntryIdentity(
 func transcriptEntryPayloadDigest(entry recordEntry) (string, error) {
 	persisted := entry.persistable()
 	payload, err := json.Marshal(struct {
-		Message        *schema.Message       `json:"message,omitempty"`
-		Messages       []*schema.Message     `json:"messages,omitempty"`
-		UserPrompt     *promptrecord.Record  `json:"user_prompt,omitempty"`
-		PromptMessages []promptMessageRecord `json:"prompt_messages,omitempty"`
-		Replacements   []Replacement         `json:"replacements,omitempty"`
-		MetaKey        string                `json:"meta_key,omitempty"`
-		MetaValue      string                `json:"meta_value,omitempty"`
-		FileStates     map[string]FileState  `json:"file_states,omitempty"`
-		Usage          *UsageSummary         `json:"usage,omitempty"`
-		GoalUsage      *GoalUsageRecord      `json:"goal_usage,omitempty"`
+		Message          *schema.Message          `json:"message,omitempty"`
+		Messages         []*schema.Message        `json:"messages,omitempty"`
+		UserPrompt       *promptrecord.Record     `json:"user_prompt,omitempty"`
+		PromptMessages   []promptMessageRecord    `json:"prompt_messages,omitempty"`
+		Replacements     []Replacement            `json:"replacements,omitempty"`
+		MetaKey          string                   `json:"meta_key,omitempty"`
+		MetaValue        string                   `json:"meta_value,omitempty"`
+		FileStates       map[string]FileState     `json:"file_states,omitempty"`
+		Usage            *UsageSummary            `json:"usage,omitempty"`
+		GoalUsage        *GoalUsageRecord         `json:"goal_usage,omitempty"`
+		AssistantOrigins *assistantOriginEnvelope `json:"assistant_origins,omitempty"`
 	}{
-		Message:        persisted.Message,
-		Messages:       persisted.Messages,
-		UserPrompt:     persisted.UserPrompt,
-		PromptMessages: persisted.PromptMessages,
-		Replacements:   persisted.Replacements,
-		MetaKey:        persisted.MetaKey,
-		MetaValue:      persisted.MetaValue,
-		FileStates:     persisted.FileStates,
-		Usage:          persisted.Usage,
-		GoalUsage:      persisted.GoalUsage,
+		Message:          persisted.Message,
+		Messages:         persisted.Messages,
+		UserPrompt:       persisted.UserPrompt,
+		PromptMessages:   persisted.PromptMessages,
+		Replacements:     persisted.Replacements,
+		MetaKey:          persisted.MetaKey,
+		MetaValue:        persisted.MetaValue,
+		FileStates:       persisted.FileStates,
+		Usage:            persisted.Usage,
+		GoalUsage:        persisted.GoalUsage,
+		AssistantOrigins: persisted.AssistantOrigins,
 	})
 	if err != nil {
 		return "", fmt.Errorf("encode transcript entry payload: %w", err)
@@ -256,6 +259,8 @@ func (r *Recorder) trackLoadedMessageIdentitiesLocked(entries []recordEntry) {
 	}
 	r.messageIdentities = make(map[*schema.Message][]trackedMessageIdentity)
 	r.promptRecords = make(map[*schema.Message]promptrecord.Record)
+	r.assistantOrigins = make(map[*schema.Message]providerorigin.BindingResolution)
+	r.pendingAssistantOrigins = make(map[*schema.Message]providerorigin.Origin)
 	for _, entry := range entries {
 		r.trackMessageIdentityLocked(entry)
 	}
@@ -286,6 +291,7 @@ func (r *Recorder) trackMessageIdentityLocked(entry recordEntry) {
 			r.trackOneMessageIdentityLocked(entry, message, index)
 		}
 	}
+	r.trackAssistantOriginsLocked(entry)
 }
 
 func (r *Recorder) trackPromptRecordLocked(

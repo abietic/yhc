@@ -3,8 +3,10 @@ package acp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -1406,13 +1408,11 @@ func TestP234bResumeDoesNotReplayDurableConversation(t *testing.T) {
 			Role:    schema.User,
 			Content: "must not replay",
 		}),
-		p234bReplayRecord("entry-assistant", &schema.Message{
-			Role:    schema.Assistant,
-			Content: "must not replay either",
-			Extra: map[string]any{
-				"message_id": "44444444-4444-4444-8444-444444444444",
-			},
-		}),
+		p380ReplayRecordWithOrigin(
+			t,
+			"entry-assistant",
+			p361RichAssistantMessage(),
+		),
 	)
 	p234bAppendProjectGraphMetadata(t, dir, sessionID, cwd)
 	agent := p234bNewReplayAgent(t, cwd)
@@ -1445,6 +1445,7 @@ func TestP234bResumeDoesNotReplayDurableConversation(t *testing.T) {
 	) {
 		t.Fatalf("resume lost its initial command snapshot: %s", wire.Bytes())
 	}
+	p361RequireNoPrivateMarkers(t, wire.Bytes())
 }
 
 func TestP234bLoadMissingSessionReturnsTypedNotFound(t *testing.T) {
@@ -1461,10 +1462,54 @@ func TestP234bLoadMissingSessionReturnsTypedNotFound(t *testing.T) {
 }
 
 type p234bReplayRecordValue struct {
-	Timestamp time.Time       `json:"timestamp"`
-	Kind      string          `json:"kind"`
-	EntryID   map[string]any  `json:"entry_id,omitempty"`
-	Message   *schema.Message `json:"message"`
+	Timestamp        time.Time       `json:"timestamp"`
+	Kind             string          `json:"kind"`
+	EntryID          map[string]any  `json:"entry_id,omitempty"`
+	Message          *schema.Message `json:"message"`
+	AssistantOrigins any             `json:"assistant_origins,omitempty"`
+}
+
+func p380ReplayRecordWithOrigin(
+	t *testing.T,
+	entryID string,
+	message *schema.Message,
+) p234bReplayRecordValue {
+	t.Helper()
+	encoded, err := json.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(canonical)
+	logicalID, _ := message.Extra["message_id"].(string)
+	record := p234bReplayRecord(entryID, message)
+	record.AssistantOrigins = []map[string]any{{
+		"binding_codec":      "assistant-origin-binding/v1",
+		"entry_version":      1,
+		"entry_id":           entryID,
+		"message_index":      0,
+		"logical_message_id": logicalID,
+		"payload_digest":     fmt.Sprintf("%x", digest),
+		"origin": map[string]any{
+			"version":               1,
+			"provider":              "agenticopenai",
+			"account_id":            "private-origin-account",
+			"api_family":            "openai-responses/v1",
+			"api_model":             "gpt-private-origin",
+			"route_identity_digest": strings.Repeat("a", 64),
+			"credential_origin_id":  "private-credential-origin",
+		},
+	}}
+	return record
 }
 
 func p234bReplayRecord(
@@ -1820,8 +1865,9 @@ func p361RichAssistantMessage() *schema.Message {
 		Role:    schema.Assistant,
 		Content: "public-one public-two",
 		Extra: map[string]any{
-			"message_id":     "66666666-6666-4666-8666-666666666666",
-			"provider_trace": "private-provider-marker",
+			"message_id":       "66666666-6666-4666-8666-666666666666",
+			"provider_trace":   "private-provider-marker",
+			"openai-generated": true,
 		},
 		ReasoningContent: "private-chain-of-thought",
 		AssistantGenMultiContent: []schema.MessageOutputPart{
@@ -1918,12 +1964,48 @@ func p361RequireNoPrivateMarkers(t *testing.T, encoded []byte) {
 		"private-part-extra",
 		"stream_marker",
 		"provider_trace",
+		"openai-generated",
+		"assistant-origin-binding/v1",
+		"private-origin-account",
+		"private-credential-origin",
+		"gpt-private-origin",
 		"agent_thought_chunk",
 	} {
 		if bytes.Contains(encoded, []byte(private)) {
 			t.Fatalf("replay leaked private marker %q: %s", private, encoded)
 		}
 	}
+}
+
+func TestP380ACPNewSessionEmitsNoPrivateProviderState(t *testing.T) {
+	cwd := t.TempDir()
+	agent := p234bNewReplayAgent(t, cwd)
+	agent.mockModel = &mockChatModel{responses: []*schema.Message{
+		p361RichAssistantMessage(),
+	}}
+	wire := newP231WireBuffer()
+	p234bAttachReplayWriter(t, agent, wire)
+	created, err := agent.NewSession(t.Context(), acpsdk.NewSessionRequest{
+		Cwd:        cwd,
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := agent.Prompt(t.Context(), acpsdk.PromptRequest{
+		SessionId: created.SessionId,
+		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("private replay boundary")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("new-session stop reason = %q", response.StopReason)
+	}
+	if !bytes.Contains(wire.Bytes(), []byte("public-one public-two")) {
+		t.Fatalf("new-session wire lost public assistant text: %s", wire.Bytes())
+	}
+	p361RequireNoPrivateMarkers(t, wire.Bytes())
 }
 
 func TestP361ACPReplayProjectionEmitsOnlyOrderedPublicText(t *testing.T) {
@@ -1937,7 +2019,7 @@ func TestP361ACPReplayProjectionEmitsOnlyOrderedPublicText(t *testing.T) {
 			Role:    schema.User,
 			Content: "question",
 		}),
-		p234bReplayRecord("entry-rich", p361RichAssistantMessage()),
+		p380ReplayRecordWithOrigin(t, "entry-rich", p361RichAssistantMessage()),
 		p234bReplayRecord("entry-plain", &schema.Message{
 			Role:    schema.Assistant,
 			Content: "plain tail",
@@ -1998,7 +2080,7 @@ func TestP361ACPReplayProjectionRollbackHidesRichMessageIDs(t *testing.T) {
 		t,
 		dir,
 		sessionID,
-		p234bReplayRecord("entry-rich", p361RichAssistantMessage()),
+		p380ReplayRecordWithOrigin(t, "entry-rich", p361RichAssistantMessage()),
 	)
 	snapshot, err := session.LoadSessionReplaySnapshot(
 		t.Context(),

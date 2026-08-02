@@ -23,6 +23,7 @@ import (
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/internal/mediastore"
+	"github.com/abietic/yhc/engine/internal/providerorigin"
 	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/memdir"
 	modelcaps "github.com/abietic/yhc/engine/model"
@@ -604,10 +605,15 @@ func newQueryEngineWithOptions(
 		eng.restoreUsageSummary(loaded.Usage)
 		if len(loaded.Messages) > 0 {
 			repaired, _ := repairLoadedMessagesWithInterruption(loaded.Messages)
-			if err := eng.transcript.RebindPromptRecords(
+			promptErr := eng.transcript.RebindPromptRecords(
 				loaded.Messages,
 				repaired,
-			); err != nil {
+			)
+			originErr := eng.transcript.RebindAssistantOrigins(
+				loaded.Messages,
+				repaired,
+			)
+			if promptErr != nil || originErr != nil {
 				eng.messages = append(
 					[]*schema.Message(nil),
 					loaded.Messages...,
@@ -1835,6 +1841,55 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 		params.modelDispatchGuard = e.checkModelDispatch
 		params.modelCompactionGuard = e.checkModelCompaction
+		params.commitProviderOrigin = func(origin providerorigin.Origin) error {
+			messages := history.Messages()
+			var assistant *schema.Message
+			for index := len(messages) - 1; index >= 0; index-- {
+				if messages[index] != nil && messages[index].Role == schema.Assistant {
+					assistant = messages[index]
+					break
+				}
+			}
+			if assistant == nil {
+				return errors.New(
+					"completed provider response has no canonical assistant message",
+				)
+			}
+			if err := e.transcript.StageAssistantOrigin(assistant, origin); err != nil {
+				return err
+			}
+			fullCheckpoint := transcriptNeedsCheckpoint ||
+				fileStateSnapshotRepairRequired.Load() ||
+				len(messages) < persistedMessageCount
+			var err error
+			if fullCheckpoint {
+				err = e.recordTranscriptBoundary(
+					transcript.LifecycleCheckpoint,
+					messages,
+				)
+			} else {
+				err = e.recordTranscriptMessages(
+					messages[persistedMessageCount:],
+				)
+			}
+			if err != nil {
+				transcriptNeedsCheckpoint = true
+				transcriptPersistenceErr = err
+				return err
+			}
+			persistedMessageCount = len(messages)
+			transcriptNeedsCheckpoint = false
+			if fullCheckpoint {
+				fileStateSnapshotRepairRequired.Store(false)
+			}
+			transcriptPersistenceErr = nil
+			if err := e.persistSessionCheckpointMessages("running", messages); err != nil {
+				transcriptNeedsCheckpoint = true
+				transcriptPersistenceErr = err
+				return err
+			}
+			return nil
+		}
 		if admittedPrompt != nil && admittedPrompt.binding != nil {
 			params.promptRouteGuard = func(currentModel string) error {
 				return e.checkAdmittedPromptRoute(
@@ -4454,6 +4509,12 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		resumed.Messages,
 	); err != nil {
 		return nil, fmt.Errorf("bind resumed durable prompts: %w", err)
+	}
+	if err := recorder.RebindAssistantOrigins(
+		loaded.Messages,
+		resumed.Messages,
+	); err != nil {
+		return nil, fmt.Errorf("bind resumed assistant origins: %w", err)
 	}
 	restoredInputCoordinator, coordinatorErr := NewRuntimeInputCoordinator(
 		RuntimeInputCoordinatorConfig{

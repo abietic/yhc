@@ -4,6 +4,7 @@
 package auth
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -17,11 +18,21 @@ import (
 // Credential represents a single authentication credential for an API provider
 // or MCP server.
 type Credential struct {
-	Provider  string            `json:"provider"` // "anthropic", "openai", "mcp_server", etc.
-	Key       string            `json:"key"`
-	ExpiresAt time.Time         `json:"expires_at,omitempty"`
-	Scopes    []string          `json:"scopes,omitempty"`
-	Meta      map[string]string `json:"meta,omitempty"`
+	Provider       string            `json:"provider"` // "anthropic", "openai", "mcp_server", etc.
+	Key            string            `json:"key"`
+	ExpiresAt      time.Time         `json:"expires_at,omitempty"`
+	Scopes         []string          `json:"scopes,omitempty"`
+	Meta           map[string]string `json:"meta,omitempty"`
+	OriginID       string            `json:"origin_id,omitempty"`
+	OriginRevision uint64            `json:"origin_revision,omitempty"`
+}
+
+// ResolvedNamedCredential is the immediate secret plus an optional opaque,
+// rotation-sensitive local origin. Empty OriginID keeps ordinary model use
+// available but disables private provider continuation.
+type ResolvedNamedCredential struct {
+	Secret   string
+	OriginID string
 }
 
 // CredentialStore provides thread-safe storage and retrieval of credentials,
@@ -92,7 +103,7 @@ func (s *CredentialStore) Save() error {
 func (s *CredentialStore) Get(provider string) *Credential {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.credentials[provider]
+	return cloneCredential(s.credentials[provider])
 }
 
 // Set stores a credential. The provider field of the credential is used as the key.
@@ -106,8 +117,48 @@ func (s *CredentialStore) Set(cred *Credential) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.credentials[cred.Provider] = cred
+	stored := cloneCredential(cred)
+	previous := s.credentials[cred.Provider]
+	if previous != nil && previous.Key == cred.Key &&
+		previous.OriginID != "" && previous.OriginRevision > 0 {
+		stored.OriginID = previous.OriginID
+		stored.OriginRevision = previous.OriginRevision
+	} else {
+		originID, err := newCredentialOriginID()
+		if err != nil {
+			return err
+		}
+		stored.OriginID = originID
+		stored.OriginRevision = 1
+		if previous != nil && previous.OriginRevision > 0 {
+			stored.OriginRevision = previous.OriginRevision + 1
+		}
+	}
+	s.credentials[cred.Provider] = stored
 	return nil
+}
+
+func cloneCredential(credential *Credential) *Credential {
+	if credential == nil {
+		return nil
+	}
+	cloned := *credential
+	cloned.Scopes = append([]string(nil), credential.Scopes...)
+	if credential.Meta != nil {
+		cloned.Meta = make(map[string]string, len(credential.Meta))
+		for key, value := range credential.Meta {
+			cloned.Meta[key] = value
+		}
+	}
+	return &cloned
+}
+
+func newCredentialOriginID() (string, error) {
+	var value [16]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return "", fmt.Errorf("auth: generate credential origin: %w", err)
+	}
+	return fmt.Sprintf("local-%x", value[:]), nil
 }
 
 // Delete removes a credential by provider name.
@@ -205,27 +256,47 @@ func ResolveModelAPIKey(model string) (string, error) {
 // The returned secret is intended only for immediate client construction and
 // must not be retained in runtime snapshots, diagnostics, or errors.
 func ResolveNamedCredential(name string) (string, error) {
+	resolved, err := ResolveNamedCredentialOrigin(name)
+	return resolved.Secret, err
+}
+
+// ResolveNamedCredentialOrigin resolves the exact named record and returns its
+// persisted opaque rotation identity when the store owns one. Legacy records
+// remain readable and return an empty OriginID.
+func ResolveNamedCredentialOrigin(name string) (ResolvedNamedCredential, error) {
 	store := NewCredentialStore(DefaultCredentialPath())
 	if err := store.Load(); err != nil {
-		return "", fmt.Errorf("auth: resolve named credential: %w", err)
+		return ResolvedNamedCredential{}, fmt.Errorf("auth: resolve named credential: %w", err)
 	}
-	return resolveNamedCredential(store, name)
+	return resolveNamedCredentialOrigin(store, name)
 }
 
 func resolveNamedCredential(store *CredentialStore, name string) (string, error) {
+	resolved, err := resolveNamedCredentialOrigin(store, name)
+	return resolved.Secret, err
+}
+
+func resolveNamedCredentialOrigin(
+	store *CredentialStore,
+	name string,
+) (ResolvedNamedCredential, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", fmt.Errorf("auth: named credential reference must not be empty")
+		return ResolvedNamedCredential{}, fmt.Errorf("auth: named credential reference must not be empty")
 	}
 
 	cred := store.Get(name)
 	if cred == nil || cred.Key == "" {
-		return "", fmt.Errorf("auth: named credential %q is not configured", name)
+		return ResolvedNamedCredential{}, fmt.Errorf("auth: named credential %q is not configured", name)
 	}
 	if !cred.ExpiresAt.IsZero() && time.Now().After(cred.ExpiresAt) {
-		return "", fmt.Errorf("auth: named credential %q has expired", name)
+		return ResolvedNamedCredential{}, fmt.Errorf("auth: named credential %q has expired", name)
 	}
-	return cred.Key, nil
+	originID := ""
+	if cred.OriginID != "" && cred.OriginRevision > 0 {
+		originID = fmt.Sprintf("%s/r%d", cred.OriginID, cred.OriginRevision)
+	}
+	return ResolvedNamedCredential{Secret: cred.Key, OriginID: originID}, nil
 }
 
 // providerEnvKeys returns the environment variable names to check for a given provider.

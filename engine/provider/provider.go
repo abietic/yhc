@@ -218,7 +218,16 @@ func (a *agenticChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallin
 }
 
 func (a *agenticChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
-	agenticInput, err := messagesToAgentic(input)
+	return a.generateTrusted(ctx, input, nil, opts...)
+}
+
+func (a *agenticChatModel) generateTrusted(
+	ctx context.Context,
+	input []*schema.Message,
+	proof *routeProof,
+	opts ...model.Option,
+) (*schema.Message, error) {
+	agenticInput, err := a.prepareAgenticInput(input, proof)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +243,16 @@ func (a *agenticChatModel) Generate(ctx context.Context, input []*schema.Message
 }
 
 func (a *agenticChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	agenticInput, err := messagesToAgentic(input)
+	return a.streamTrusted(ctx, input, nil, opts...)
+}
+
+func (a *agenticChatModel) streamTrusted(
+	ctx context.Context,
+	input []*schema.Message,
+	proof *routeProof,
+	opts ...model.Option,
+) (*schema.StreamReader[*schema.Message], error) {
+	agenticInput, err := a.prepareAgenticInput(input, proof)
 	if err != nil {
 		return nil, err
 	}
@@ -257,6 +275,16 @@ func (a *agenticChatModel) Stream(ctx context.Context, input []*schema.Message, 
 		}
 		return converted, nil
 	}), nil
+}
+
+func (a *agenticChatModel) prepareAgenticInput(
+	input []*schema.Message,
+	proof *routeProof,
+) ([]*schema.AgenticMessage, error) {
+	if proof == nil || proof.client != a || proof.publication == 0 {
+		return messagesToAgentic(input)
+	}
+	return messagesToAgenticWithAllowed(input, proof.allowed)
 }
 
 func normalizeAgenticOptions(opts []model.Option) []model.Option {
@@ -311,6 +339,13 @@ func (e *AgenticInputConversionError) Error() string {
 }
 
 func messagesToAgentic(msgs []*schema.Message) ([]*schema.AgenticMessage, error) {
+	return messagesToAgenticWithAllowed(msgs, nil)
+}
+
+func messagesToAgenticWithAllowed(
+	msgs []*schema.Message,
+	allowed map[int]struct{},
+) ([]*schema.AgenticMessage, error) {
 	out := make([]*schema.AgenticMessage, 0, len(msgs))
 	for messageIndex, m := range msgs {
 		if m == nil {
@@ -327,6 +362,9 @@ func messagesToAgentic(msgs []*schema.Message) ([]*schema.AgenticMessage, error)
 
 			msg := &schema.AgenticMessage{
 				Role: schema.AgenticRoleTypeAssistant,
+			}
+			if _, ok := allowed[messageIndex]; ok {
+				msg.Extra = map[string]any{"openai-generated": true}
 			}
 			// Message-level Extra belongs to the response adapter that produced
 			// the canonical message. It may contain an unverified self-generated

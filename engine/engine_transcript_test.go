@@ -12,10 +12,60 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/abietic/yhc/engine/internal/providerorigin"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
 type transcriptModel struct{}
+
+type originTranscriptModel struct {
+	origin    providerorigin.Origin
+	streamErr error
+}
+
+func (m *originTranscriptModel) Generate(
+	context.Context,
+	[]*schema.Message,
+	...model.Option,
+) (*schema.Message, error) {
+	return nil, errors.New("generate not used")
+}
+
+func (m *originTranscriptModel) Stream(
+	ctx context.Context,
+	_ []*schema.Message,
+	_ ...model.Option,
+) (*schema.StreamReader[*schema.Message], error) {
+	providerorigin.PublishDispatch(ctx, m.origin)
+	chunk := &schema.Message{
+		Role:             schema.Assistant,
+		Content:          "done",
+		ReasoningContent: "private reasoning",
+	}
+	if m.streamErr == nil {
+		return schema.StreamReaderFromArray([]*schema.Message{chunk}), nil
+	}
+	reader, writer := schema.Pipe[*schema.Message](2)
+	go func() {
+		defer writer.Close()
+		writer.Send(chunk, nil)
+		writer.Send(nil, m.streamErr)
+	}()
+	return reader, nil
+}
+
+func engineTranscriptOrigin() providerorigin.Origin {
+	return providerorigin.Origin{
+		Version:             providerorigin.OriginVersion,
+		Provider:            "agenticopenai",
+		AccountID:           "work-openai",
+		APIFamily:           providerorigin.OpenAIResponsesV1,
+		APIModel:            "gpt-5.4",
+		RouteIdentityDigest: strings.Repeat("b", 64),
+		CredentialOriginID:  "local-record/r4",
+		RoutePublication:    12,
+	}
+}
 
 func (m *transcriptModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
@@ -100,6 +150,76 @@ func TestQueryEnginePersistsAndReloadsTranscript(t *testing.T) {
 	}
 	if msgs[1].Role != schema.Assistant || msgs[1].Content != "done" {
 		t.Fatalf("unexpected second message: %#v", msgs[1])
+	}
+}
+
+func TestQueryEnginePersistsOriginOnlyAfterCompleteStream(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	transcriptDir := filepath.Join(dir, "transcripts")
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "origin-complete",
+		TranscriptDir: transcriptDir,
+		CWD:           dir,
+		ChatModel: &originTranscriptModel{
+			origin: engineTranscriptOrigin(),
+		},
+	})
+	t.Cleanup(eng.Close)
+	events, _ := eng.SubmitMessage(t.Context(), "hello")
+	for range events {
+	}
+	loaded, err := eng.GetTranscript().LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Messages) != 2 {
+		t.Fatalf("messages = %#v", loaded.Messages)
+	}
+	resolution := eng.GetTranscript().AssistantOriginResolver().ResolveAssistantOrigin(
+		loaded.Messages[1],
+	)
+	if resolution.State != providerorigin.BindingVerified ||
+		resolution.Origin.CredentialOriginID != "local-record/r4" {
+		t.Fatalf("persisted origin = %#v", resolution)
+	}
+
+	reloaded := transcript.NewRecorder("origin-complete", transcriptDir)
+	reloadedResult, err := reloaded.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolution = reloaded.AssistantOriginResolver().ResolveAssistantOrigin(
+		reloadedResult.Messages[1],
+	)
+	if resolution.State != providerorigin.BindingVerified {
+		t.Fatalf("reloaded origin = %#v", resolution)
+	}
+}
+
+func TestQueryEngineDoesNotPersistOriginForFailedStream(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	eng := NewQueryEngine(QueryEngineConfig{
+		SessionID:     "origin-failed",
+		TranscriptDir: filepath.Join(dir, "transcripts"),
+		CWD:           dir,
+		ChatModel: &originTranscriptModel{
+			origin:    engineTranscriptOrigin(),
+			streamErr: errors.New("stream interrupted"),
+		},
+	})
+	t.Cleanup(eng.Close)
+	events, _ := eng.SubmitMessage(t.Context(), "hello")
+	for range events {
+	}
+	raw, err := os.ReadFile(eng.GetTranscript().Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "assistant_origins") ||
+		strings.Contains(string(raw), "local-record/r4") {
+		t.Fatalf("failed stream minted origin: %s", raw)
 	}
 }
 

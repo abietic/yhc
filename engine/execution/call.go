@@ -19,6 +19,7 @@ import (
 	arkresponses "github.com/volcengine/volcengine-go-sdk/service/arkruntime/model/responses"
 	"google.golang.org/genai"
 
+	"github.com/abietic/yhc/engine/internal/providerorigin"
 	enginemodel "github.com/abietic/yhc/engine/model"
 )
 
@@ -38,6 +39,7 @@ type CallModelResult struct {
 	StreamReader      *schema.StreamReader[*schema.Message]
 	Model             string
 	ProviderUsageCall ProviderUsageCall
+	ProviderOrigin    *providerorigin.Origin
 }
 
 // TaskBudget carries API task_budget values through the model-call seam.
@@ -194,18 +196,25 @@ func CallModel(
 		return nil, ReleaseProviderUsageBeforeDispatch(providerUsageCall, err)
 	}
 
-	// Stream from the model
-	sr, err := chatModel.Stream(ctx, fullMessages, streamOpts...)
+	// Stream from the model. The private dispatch state is created here so only
+	// the actual routing owner can publish the origin selected for this call.
+	dispatchCtx, dispatchState := providerorigin.WithDispatchState(ctx)
+	sr, err := chatModel.Stream(dispatchCtx, fullMessages, streamOpts...)
 	if err != nil {
 		streamErr := fmt.Errorf("model stream: %w", err)
 		return nil, MarkProviderUsageAmbiguous(providerUsageCall, streamErr)
 	}
 
-	return &CallModelResult{
+	result := &CallModelResult{
 		StreamReader:      sr,
 		Model:             opts.Model,
 		ProviderUsageCall: providerUsageCall,
-	}, nil
+	}
+	if origin, ok := dispatchState.Snapshot(); ok {
+		copied := origin
+		result.ProviderOrigin = &copied
+	}
+	return result, nil
 }
 
 func isClaudeCallProvider(raw string) bool {

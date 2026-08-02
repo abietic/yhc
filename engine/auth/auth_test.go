@@ -110,6 +110,54 @@ func TestCredentialStoreLoadSaveListAndDelete(t *testing.T) {
 	}
 }
 
+func TestCredentialOriginIsStableAndRotationSensitive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	store := NewCredentialStore(path)
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Set(&Credential{Provider: "openai", Key: "key-1"}); err != nil {
+		t.Fatal(err)
+	}
+	first := store.Get("openai")
+	if first == nil || first.OriginID == "" || first.OriginRevision != 1 {
+		t.Fatalf("first origin = %#v", first)
+	}
+	first.Meta = map[string]string{"caller": "mutation"}
+	if got := store.Get("openai"); got.Meta["caller"] != "" {
+		t.Fatalf("Get returned mutable store ownership: %#v", got)
+	}
+	if err := store.Set(&Credential{Provider: "openai", Key: "key-1"}); err != nil {
+		t.Fatal(err)
+	}
+	same := store.Get("openai")
+	if same.OriginID != first.OriginID || same.OriginRevision != first.OriginRevision {
+		t.Fatalf("same secret changed origin: first=%#v same=%#v", first, same)
+	}
+	if err := store.Set(&Credential{Provider: "openai", Key: "key-2"}); err != nil {
+		t.Fatal(err)
+	}
+	rotated := store.Get("openai")
+	if rotated.OriginID == first.OriginID || rotated.OriginRevision != 2 {
+		t.Fatalf("rotated origin = %#v, first = %#v", rotated, first)
+	}
+	if err := store.Save(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := NewCredentialStore(path)
+	if err := reloaded.Load(); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := resolveNamedCredentialOrigin(reloaded, "openai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Secret != "key-2" ||
+		resolved.OriginID != rotated.OriginID+"/r2" {
+		t.Fatalf("resolved credential = %#v", resolved)
+	}
+}
+
 func TestCredentialStoreLoadMalformedAndNilMap(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "credentials.json")

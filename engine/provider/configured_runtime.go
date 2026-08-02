@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -17,17 +18,23 @@ import (
 // Implementations must not retain or include the returned value in errors.
 type NamedCredentialLookup func(name string) (string, error)
 
+// NamedCredentialOriginLookup resolves one named credential together with an
+// optional opaque rotation identity. The secret is used only for immediate
+// client construction.
+type NamedCredentialOriginLookup func(name string) (secret, originID string, err error)
+
 // ConfiguredRuntimeOptions joins the source-aware portfolio compiler and the
 // existing provider runtime at one CLI/ACP composition boundary.
 type ConfiguredRuntimeOptions struct {
-	Sources               *engineconfig.ConfigSources
-	ExplicitModelProfile  string
-	ExplicitLegacyFields  []string
-	LegacyFallbackModel   string
-	Resolution            ResolveInput
-	Preflight             bool
-	PreflightTimeout      time.Duration
-	NamedCredentialLookup NamedCredentialLookup
+	Sources                     *engineconfig.ConfigSources
+	ExplicitModelProfile        string
+	ExplicitLegacyFields        []string
+	LegacyFallbackModel         string
+	Resolution                  ResolveInput
+	Preflight                   bool
+	PreflightTimeout            time.Duration
+	NamedCredentialLookup       NamedCredentialLookup
+	NamedCredentialOriginLookup NamedCredentialOriginLookup
 
 	factory   modelFactory
 	preflight preflightCheck
@@ -87,18 +94,21 @@ func newNamedPortfolioRuntime(
 	if check == nil {
 		check = defaultPreflightCheck
 	}
-	getenv, credentialLookup := portfolioRouteLookups(options)
+	getenv, credentialLookup, credentialOriginLookup := portfolioRouteLookups(options)
 	routes := &routeRegistry{
-		resolution:      sanitizedResolutionInput(options.Resolution),
-		preflight:       options.Preflight,
-		timeout:         options.PreflightTimeout,
-		factory:         factory,
-		check:           check,
-		models:          make(map[RouteIdentity]model.BaseChatModel),
-		portfolio:       snapshot,
-		getenv:          getenv,
-		namedCredential: credentialLookup,
-		accountRoutes:   make(map[engineconfig.AccountID]RouteIdentity),
+		resolution:            sanitizedResolutionInput(options.Resolution),
+		preflight:             options.Preflight,
+		timeout:               options.PreflightTimeout,
+		factory:               factory,
+		check:                 check,
+		models:                make(map[RouteIdentity]model.BaseChatModel),
+		published:             make(map[RouteIdentity]*publishedRoute),
+		portfolio:             snapshot,
+		getenv:                getenv,
+		namedCredential:       credentialLookup,
+		namedCredentialOrigin: credentialOriginLookup,
+		accountRoutes:         make(map[engineconfig.AccountID]RouteIdentity),
+		diagnostics:           make(map[originDiagnosticKey]uint32),
 	}
 	inventory, err := newRuntimeInventory(
 		snapshot,
@@ -130,10 +140,11 @@ func attachPortfolioRouting(
 	if routes == nil || snapshot == nil {
 		return fmt.Errorf("attach provider portfolio to uninitialized runtime")
 	}
-	getenv, credentialLookup := portfolioRouteLookups(options)
+	getenv, credentialLookup, credentialOriginLookup := portfolioRouteLookups(options)
 	routes.portfolio = snapshot
 	routes.getenv = getenv
 	routes.namedCredential = credentialLookup
+	routes.namedCredentialOrigin = credentialOriginLookup
 	routes.accountRoutes = make(
 		map[engineconfig.AccountID]RouteIdentity,
 		len(snapshot.Accounts),
@@ -162,7 +173,7 @@ func attachPortfolioRouting(
 
 func portfolioRouteLookups(
 	options ConfiguredRuntimeOptions,
-) (func(string) string, NamedCredentialLookup) {
+) (func(string) string, NamedCredentialLookup, NamedCredentialOriginLookup) {
 	getenv := options.Resolution.Getenv
 	if getenv == nil {
 		getenv = os.Getenv
@@ -171,66 +182,112 @@ func portfolioRouteLookups(
 	if credentialLookup == nil {
 		credentialLookup = engineauth.ResolveNamedCredential
 	}
-	return getenv, credentialLookup
+	credentialOriginLookup := options.NamedCredentialOriginLookup
+	if credentialOriginLookup == nil && options.NamedCredentialLookup == nil {
+		credentialOriginLookup = func(name string) (string, string, error) {
+			resolved, err := engineauth.ResolveNamedCredentialOrigin(name)
+			return resolved.Secret, resolved.OriginID, err
+		}
+	}
+	return getenv, credentialLookup, credentialOriginLookup
 }
 
 func (r *routeRegistry) routeNamedProfile(
 	ctx context.Context,
 	modelSpec string,
 ) (ResolvedConfig, model.BaseChatModel, error) {
+	for {
+		config, published, err := r.routeNamedProfilePublished(ctx, modelSpec)
+		if errors.Is(err, errRouteResolutionSuperseded) && ctx.Err() == nil {
+			continue
+		}
+		if err != nil {
+			return ResolvedConfig{}, nil, err
+		}
+		return config, published.client, nil
+	}
+}
+
+func (r *routeRegistry) routeNamedProfilePublished(
+	ctx context.Context,
+	modelSpec string,
+) (ResolvedConfig, *publishedRoute, error) {
 	config, profile, account, err := r.namedRouteDescriptor(modelSpec)
 	if err != nil {
 		return ResolvedConfig{}, nil, err
 	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if identity, ok := r.accountRoutes[account.ID]; ok {
-		if existing := r.models[identity]; existing != nil {
-			return config, existing, nil
+	if r.legacyBound() && strings.HasPrefix(string(profile.ID), "legacy.") {
+		resolved, resolveErr := r.resolveLegacySelector(config.Model)
+		if resolveErr != nil {
+			return ResolvedConfig{}, nil, resolveErr
 		}
+		identity, identityErr := legacyRouteIdentity(resolved)
+		if identityErr != nil {
+			return ResolvedConfig{}, nil, identityErr
+		}
+		attempt := r.reserveRouteResolution()
+		credential, credentialErr := r.resolveLegacyCredential(resolved)
+		if credentialErr != nil {
+			return ResolvedConfig{}, nil, credentialErr
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		published, publishErr := r.publishRouteLocked(
+			ctx,
+			resolved,
+			identity,
+			string(account.ID),
+			credential,
+			attempt,
+		)
+		if publishErr != nil {
+			return ResolvedConfig{}, nil, publishErr
+		}
+		if r.accountRoutes == nil {
+			r.accountRoutes = make(map[engineconfig.AccountID]RouteIdentity)
+		}
+		r.accountRoutes[account.ID] = identity
+		return resolved, published, nil
 	}
 
-	identity, secret, source, err := r.resolveNamedRoute(account, config)
+	attempt := r.reserveRouteResolution()
+	identity, credential, err := r.resolveNamedRoute(account, config)
 	if err != nil {
 		return ResolvedConfig{}, nil, fmt.Errorf("initialize model profile %q: %w", profile.ID, err)
 	}
-	config.Sources.APIKey = source
-	if existing := r.models[identity]; existing != nil {
-		r.accountRoutes[account.ID] = identity
-		return config, existing, nil
-	}
-
-	configWithSecret := config
-	configWithSecret.APIKey = secret
-	if r.preflight {
-		if err := r.check(ctx, configWithSecret, r.timeout); err != nil {
-			return ResolvedConfig{}, nil, redactRouteError(err, secret)
-		}
-	}
-	chatModel, err := r.factory(ctx, configWithSecret.Config)
+	config.Sources.APIKey = credential.source
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	published, err := r.publishRouteLocked(
+		ctx,
+		config,
+		identity,
+		string(account.ID),
+		credential,
+		attempt,
+	)
 	if err != nil {
-		return ResolvedConfig{}, nil, fmt.Errorf(
-			"initialize %s model %q: %w",
-			config.Provider,
-			config.Model,
-			redactRouteError(err, secret),
-		)
+		return ResolvedConfig{}, nil, err
 	}
-	r.models[identity] = chatModel
+	if r.accountRoutes == nil {
+		r.accountRoutes = make(map[engineconfig.AccountID]RouteIdentity)
+	}
 	r.accountRoutes[account.ID] = identity
-	return config, chatModel, nil
+	return config, published, nil
 }
 
-func (r *routeRegistry) routePortfolioSelector(ctx context.Context, modelSpec string) (ResolvedConfig, model.BaseChatModel, error) {
+func (r *routeRegistry) routePortfolioSelectorPublished(
+	ctx context.Context,
+	modelSpec string,
+) (ResolvedConfig, *publishedRoute, error) {
 	if legacySelector, legacy := splitLegacySelector(modelSpec); legacy {
-		return r.routeLegacySelector(ctx, legacySelector)
+		return r.routeLegacySelectorPublished(ctx, legacySelector)
 	}
 	if _, err := r.selectedNamedProfile(modelSpec); err == nil {
-		return r.routeNamedProfile(ctx, modelSpec)
+		return r.routeNamedProfilePublished(ctx, modelSpec)
 	}
 	if r.legacyBound() {
-		return r.routeLegacySelector(ctx, modelSpec)
+		return r.routeLegacySelectorPublished(ctx, modelSpec)
 	}
 	return ResolvedConfig{}, nil, fmt.Errorf("model selector %q is not a configured profile; use legacy:<selector> for legacy resolution", modelSpec)
 }
@@ -260,7 +317,10 @@ func splitLegacySelector(modelSpec string) (string, bool) {
 	return strings.TrimSpace(trimmed[len("legacy:"):]), true
 }
 
-func (r *routeRegistry) routeLegacySelector(ctx context.Context, modelSpec string) (ResolvedConfig, model.BaseChatModel, error) {
+func (r *routeRegistry) routeLegacySelectorPublished(
+	ctx context.Context,
+	modelSpec string,
+) (ResolvedConfig, *publishedRoute, error) {
 	if strings.TrimSpace(modelSpec) == "" {
 		return ResolvedConfig{}, nil, fmt.Errorf("legacy model selector must not be empty")
 	}
@@ -272,22 +332,25 @@ func (r *routeRegistry) routeLegacySelector(ctx context.Context, modelSpec strin
 	if err != nil {
 		return ResolvedConfig{}, nil, err
 	}
+	attempt := r.reserveRouteResolution()
+	credential, err := r.resolveLegacyCredential(config)
+	if err != nil {
+		return ResolvedConfig{}, nil, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if existing := r.models[identity]; existing != nil {
-		return config, existing, nil
-	}
-	if r.preflight {
-		if err := r.check(ctx, config, r.timeout); err != nil {
-			return ResolvedConfig{}, nil, redactRouteError(err, config.APIKey)
-		}
-	}
-	chatModel, err := r.factory(ctx, config.Config)
+	published, err := r.publishRouteLocked(
+		ctx,
+		config,
+		identity,
+		r.legacyAccountID(config, identity),
+		credential,
+		attempt,
+	)
 	if err != nil {
-		return ResolvedConfig{}, nil, fmt.Errorf("initialize %s model %q: %w", config.Provider, config.Model, redactRouteError(err, config.APIKey))
+		return ResolvedConfig{}, nil, err
 	}
-	r.models[identity] = chatModel
-	return config, chatModel, nil
+	return config, published, nil
 }
 
 func (r *routeRegistry) resolveLegacySelector(modelSpec string) (ResolvedConfig, error) {
@@ -315,7 +378,7 @@ func (r *routeRegistry) resolveLegacySelector(modelSpec string) (ResolvedConfig,
 func (r *routeRegistry) resolveNamedRoute(
 	account engineconfig.ResolvedAccount,
 	config ResolvedConfig,
-) (RouteIdentity, string, string, error) {
+) (RouteIdentity, resolvedRouteCredential, error) {
 	identityInput := RouteIdentityInput{
 		Provider:      config.Provider,
 		Endpoint:      account.Endpoint,
@@ -327,32 +390,38 @@ func (r *routeRegistry) resolveNamedRoute(
 	case "env":
 		identity, err := NewRouteIdentity(identityInput)
 		if err != nil {
-			return RouteIdentity{}, "", "", err
-		}
-		if existing := r.models[identity]; existing != nil {
-			return identity, "", "portfolio:env:" + account.AuthReference, nil
+			return RouteIdentity{}, resolvedRouteCredential{}, err
 		}
 		secret := r.getenv(account.AuthReference)
 		if strings.TrimSpace(secret) == "" {
-			return RouteIdentity{}, "", "", fmt.Errorf("environment credential %q is not configured", account.AuthReference)
+			return RouteIdentity{}, resolvedRouteCredential{}, fmt.Errorf("environment credential %q is not configured", account.AuthReference)
 		}
-		return identity, secret, "portfolio:env:" + account.AuthReference, nil
+		return identity, resolvedRouteCredential{
+			secret: secret,
+			source: "portfolio:env:" + account.AuthReference,
+		}, nil
 	case "credential":
 		identity, err := NewRouteIdentity(identityInput)
 		if err != nil {
-			return RouteIdentity{}, "", "", err
+			return RouteIdentity{}, resolvedRouteCredential{}, err
 		}
-		if existing := r.models[identity]; existing != nil {
-			return identity, "", "portfolio:credential:" + account.AuthReference, nil
+		var secret, originID string
+		if r.namedCredentialOrigin != nil {
+			secret, originID, err = r.namedCredentialOrigin(account.AuthReference)
+		} else {
+			secret, err = r.namedCredential(account.AuthReference)
 		}
-		secret, err := r.namedCredential(account.AuthReference)
 		if err != nil {
-			return RouteIdentity{}, "", "", err
+			return RouteIdentity{}, resolvedRouteCredential{}, err
 		}
 		if strings.TrimSpace(secret) == "" {
-			return RouteIdentity{}, "", "", fmt.Errorf("named credential %q is empty", account.AuthReference)
+			return RouteIdentity{}, resolvedRouteCredential{}, fmt.Errorf("named credential %q is empty", account.AuthReference)
 		}
-		return identity, secret, "portfolio:credential:" + account.AuthReference, nil
+		return identity, resolvedRouteCredential{
+			secret:   secret,
+			source:   "portfolio:credential:" + account.AuthReference,
+			originID: strings.TrimSpace(originID),
+		}, nil
 	case "provider_default":
 		identity, resolved, err := r.providerDefaultRouteIdentity(
 			account,
@@ -360,11 +429,16 @@ func (r *routeRegistry) resolveNamedRoute(
 			config.Model,
 		)
 		if err != nil {
-			return RouteIdentity{}, "", "", err
+			return RouteIdentity{}, resolvedRouteCredential{}, err
 		}
-		return identity, resolved.APIKey, "portfolio:provider_default:" + resolved.Sources.APIKey, nil
+		credential, err := r.resolveLegacyCredential(resolved)
+		if err != nil {
+			return RouteIdentity{}, resolvedRouteCredential{}, err
+		}
+		credential.source = "portfolio:provider_default:" + resolved.Sources.APIKey
+		return identity, credential, nil
 	default:
-		return RouteIdentity{}, "", "", fmt.Errorf("unsupported portfolio auth kind %q", account.AuthKind)
+		return RouteIdentity{}, resolvedRouteCredential{}, fmt.Errorf("unsupported portfolio auth kind %q", account.AuthKind)
 	}
 }
 
@@ -404,8 +478,9 @@ func (r *routeRegistry) providerDefaultRouteIdentity(
 			Model:    apiModel,
 			BaseURL:  account.Endpoint,
 		},
-		Getenv:           withoutGenericProviderEnv(r.getenv),
-		CredentialLookup: r.resolution.CredentialLookup,
+		Getenv:                 withoutGenericProviderEnv(r.getenv),
+		CredentialLookup:       r.resolution.CredentialLookup,
+		CredentialOriginLookup: r.resolution.CredentialOriginLookup,
 	})
 	if err != nil {
 		return RouteIdentity{}, ResolvedConfig{}, err
