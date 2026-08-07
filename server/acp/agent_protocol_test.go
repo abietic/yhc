@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -307,381 +308,6 @@ func TestToolApprovalManager_DoubleResolve(t *testing.T) {
 	}
 }
 
-// --- Session Migration Tests ---
-
-func TestSessionMigration_ExportImport(t *testing.T) {
-	cwd := t.TempDir()
-	transcriptDir := filepath.Join(cwd, ".eino-agent", "transcripts")
-	const sessionID = "migrate-session-1"
-
-	// Pre-create transcript
-	recorder := transcript.NewRecorder(sessionID, transcriptDir)
-	if err := recorder.ReplaceWithReplacements([]*schema.Message{
-		{Role: schema.User, Content: "migration test prompt"},
-		{Role: schema.Assistant, Content: "migration test response"},
-	}, nil); err != nil {
-		t.Fatal(err)
-		return
-	}
-	writeACPProjectGraphRootMetadata(
-		t,
-		recorder,
-		&session.SessionMetadataFull{
-			SessionID: sessionID,
-			ThreadID:  sessionID,
-			CWD:       cwd,
-			CreatedAt: time.Now().UTC(),
-			UpdatedAt: time.Now().UTC(),
-		},
-	)
-	if err := recorder.Flush(); err != nil {
-		t.Fatal(err)
-		return
-	}
-
-	mockModel := &mockChatModel{
-		responses: []*schema.Message{
-			{Role: schema.Assistant, Content: "after migration"},
-		},
-	}
-
-	// Create source agent and load session
-	srcAgent, err := NewAgent(Config{
-		CWD:          cwd,
-		ProviderFlag: "mock",
-		ModelFlag:    "mock-model",
-		APIKeyFlag:   "mock-key",
-		YoloMode:     true,
-		MaxTurns:     10,
-	})
-	if err != nil {
-		t.Fatal(err)
-		return
-	}
-	srcAgent.mockModel = mockModel
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	// Load the session
-	_, err = srcAgent.LoadSession(ctx, acpsdk.LoadSessionRequest{
-		SessionId:  acpsdk.SessionId(sessionID),
-		Cwd:        cwd,
-		McpServers: []acpsdk.McpServer{},
-	})
-	if err != nil {
-		t.Fatalf("LoadSession: %v", err)
-		return
-	}
-
-	// Export the session
-	token, err := srcAgent.ExportSession(ctx, acpsdk.SessionId(sessionID))
-	if err != nil {
-		t.Fatalf("ExportSession: %v", err)
-		return
-	}
-
-	if token.SessionID != sessionID {
-		t.Fatalf("token session ID mismatch: got %q", token.SessionID)
-	}
-	if token.MessageCount != 2 {
-		t.Fatalf("token message count: expected 2, got %d", token.MessageCount)
-	}
-	if token.Checksum == "" {
-		t.Fatal("token checksum should not be empty")
-	}
-	if token.CWD != cwd {
-		t.Fatalf("token CWD mismatch: got %q, want %q", token.CWD, cwd)
-	}
-
-	// Close session on source to allow import on destination
-	_, _ = srcAgent.CloseSession(ctx, acpsdk.CloseSessionRequest{SessionId: acpsdk.SessionId(sessionID)})
-
-	// Create destination agent and import
-	dstAgent, err := NewAgent(Config{
-		CWD:          cwd,
-		ProviderFlag: "mock",
-		ModelFlag:    "mock-model",
-		APIKeyFlag:   "mock-key",
-		YoloMode:     true,
-		MaxTurns:     10,
-	})
-	if err != nil {
-		t.Fatal(err)
-		return
-	}
-	dstAgent.mockModel = mockModel
-
-	err = dstAgent.ImportSession(ctx, token)
-	if err != nil {
-		t.Fatalf("ImportSession: %v", err)
-		return
-	}
-
-	// Verify the session is now active on the destination
-	dstAgent.mu.Lock()
-	sess, ok := dstAgent.sessions[acpsdk.SessionId(sessionID)]
-	dstAgent.mu.Unlock()
-	if !ok {
-		t.Fatal("session should be active on destination after import")
-	}
-
-	msgs := sess.Engine.GetMessages()
-	if len(msgs) < 2 {
-		t.Fatalf("expected at least 2 messages after import, got %d", len(msgs))
-	}
-}
-
-func TestSessionMigration_ConflictError(t *testing.T) {
-	mockModel := &mockChatModel{
-		responses: []*schema.Message{
-			{Role: schema.Assistant, Content: "hello"},
-		},
-	}
-
-	agent, err := NewAgent(Config{
-		CWD:          t.TempDir(),
-		ProviderFlag: "mock",
-		ModelFlag:    "mock-model",
-		APIKeyFlag:   "mock-key",
-		YoloMode:     true,
-		MaxTurns:     10,
-	})
-	if err != nil {
-		t.Fatal(err)
-		return
-	}
-	agent.mockModel = mockModel
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	// Create a session
-	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
-	if err != nil {
-		t.Fatal(err)
-		return
-	}
-
-	// Try to import with the same session ID
-	token := &SessionMigrationToken{
-		SessionID:    string(sessResp.SessionId),
-		CWD:          t.TempDir(),
-		CreatedAt:    time.Now(),
-		ExportedAt:   time.Now(),
-		MessageCount: 0,
-	}
-	token.Checksum = computeMigrationChecksum(token.SessionID, token.ExportedAt)
-
-	err = agent.ImportSession(ctx, token)
-	if err == nil {
-		t.Fatal("expected conflict error")
-		return
-	}
-	if _, ok := err.(*SessionConflictError); !ok {
-		t.Fatalf("expected SessionConflictError, got %T: %v", err, err)
-	}
-}
-
-func TestSessionMigration_InvalidChecksum(t *testing.T) {
-	agent, err := NewAgent(Config{
-		CWD:          t.TempDir(),
-		ProviderFlag: "mock",
-		ModelFlag:    "mock-model",
-		APIKeyFlag:   "mock-key",
-		YoloMode:     true,
-		MaxTurns:     10,
-	})
-	if err != nil {
-		t.Fatal(err)
-		return
-	}
-	agent.mockModel = &mockChatModel{}
-
-	ctx := context.Background()
-	token := &SessionMigrationToken{
-		SessionID:    "bad-checksum-session",
-		CWD:          t.TempDir(),
-		CreatedAt:    time.Now(),
-		ExportedAt:   time.Now(),
-		MessageCount: 0,
-		Checksum:     "invalid",
-	}
-
-	err = agent.ImportSession(ctx, token)
-	if err == nil {
-		t.Fatal("expected error for invalid checksum")
-		return
-	}
-}
-
-func TestP302cSessionMigrationRejectsPrivateMedia(t *testing.T) {
-	agent, err := NewAgent(Config{
-		CWD:          t.TempDir(),
-		ProviderFlag: "mock",
-		ModelFlag:    "mock-model",
-		APIKeyFlag:   "mock-key",
-		YoloMode:     true,
-		MaxTurns:     10,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	agent.mockModel = &mockChatModel{}
-	t.Cleanup(agent.Close)
-
-	ctx := context.Background()
-	sessionID := acpsdk.SessionId("p302c-private-export")
-	sessionCWD := t.TempDir()
-	exportEngine := engine.NewQueryEngine(engine.QueryEngineConfig{
-		SessionID:                string(sessionID),
-		TranscriptDir:            t.TempDir(),
-		CWD:                      sessionCWD,
-		ChatModel:                &mockChatModel{},
-		Model:                    "gpt-4o",
-		ModelResolver:            mockACPModelResolver("gpt-4o"),
-		PromptCapabilityResolver: engine.DefaultPromptCapabilityResolver(),
-	})
-	agent.mu.Lock()
-	agent.sessions[sessionID] = &Session{
-		ID:        sessionID,
-		Engine:    exportEngine,
-		CreatedAt: time.Now(),
-		CWD:       sessionCWD,
-	}
-	agent.mu.Unlock()
-	privatePNG := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1" +
-		"HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-	if _, err := exportEngine.EnqueueUserInput(engine.UserTurnInput{
-		Prompt: "queued private media",
-		Images: []engine.UserImage{{
-			MIMEType:   "image/png",
-			Base64Data: privatePNG,
-		}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	token, err := agent.ExportSession(ctx, sessionID)
-	if !errors.Is(err, ErrPrivateMediaMigrationUnsupported) || token != nil {
-		t.Fatalf("private export = %#v, %v", token, err)
-	}
-
-	importedEngineCreated := false
-	agent.createImportedEngineFn = func(string, string) (*engine.QueryEngine, error) {
-		importedEngineCreated = true
-		return nil, errors.New("unexpected engine creation")
-	}
-	exportedAt := time.Now()
-	err = agent.ImportSession(ctx, &SessionMigrationToken{
-		SessionID:    "private-import",
-		CWD:          t.TempDir(),
-		ExportedAt:   exportedAt,
-		PrivateMedia: true,
-		Checksum: computeMigrationChecksum(
-			"private-import",
-			exportedAt,
-		),
-	})
-	if !errors.Is(err, ErrPrivateMediaMigrationUnsupported) {
-		t.Fatalf("private import = %v", err)
-	}
-	if importedEngineCreated {
-		t.Fatal("private import created an engine before rejection")
-	}
-
-	importedEngineCreated = false
-	agent.createImportedEngineFn = func(
-		sessionID string,
-		cwd string,
-	) (*engine.QueryEngine, error) {
-		importedEngineCreated = true
-		eng := engine.NewQueryEngine(engine.QueryEngineConfig{
-			SessionID:                sessionID,
-			TranscriptDir:            t.TempDir(),
-			CWD:                      cwd,
-			ChatModel:                &mockChatModel{},
-			Model:                    "gpt-4o",
-			ModelResolver:            mockACPModelResolver("gpt-4o"),
-			PromptCapabilityResolver: engine.DefaultPromptCapabilityResolver(),
-		})
-		if _, enqueueErr := eng.EnqueueUserInput(engine.UserTurnInput{
-			Prompt: "locally discovered private media",
-			Images: []engine.UserImage{{
-				MIMEType:   "image/png",
-				Base64Data: privatePNG,
-			}},
-		}); enqueueErr != nil {
-			eng.Close()
-			return nil, enqueueErr
-		}
-		return eng, nil
-	}
-	exportedAt = time.Now()
-	err = agent.ImportSession(ctx, &SessionMigrationToken{
-		SessionID:  "private-local-import",
-		CWD:        t.TempDir(),
-		ExportedAt: exportedAt,
-		Checksum: computeMigrationChecksum(
-			"private-local-import",
-			exportedAt,
-		),
-	})
-	if !errors.Is(err, ErrPrivateMediaMigrationUnsupported) {
-		t.Fatalf("locally private import = %v", err)
-	}
-	if !importedEngineCreated {
-		t.Fatal("local private state was not inspected")
-	}
-	agent.mu.Lock()
-	_, published := agent.sessions["private-local-import"]
-	agent.mu.Unlock()
-	if published {
-		t.Fatal("private imported owner was published")
-	}
-}
-
-func TestSessionMigration_NilToken(t *testing.T) {
-	agent, err := NewAgent(Config{
-		CWD:          t.TempDir(),
-		ProviderFlag: "mock",
-		ModelFlag:    "mock-model",
-		APIKeyFlag:   "mock-key",
-		YoloMode:     true,
-	})
-	if err != nil {
-		t.Fatal(err)
-		return
-	}
-	agent.mockModel = &mockChatModel{}
-
-	err = agent.ImportSession(context.Background(), nil)
-	if err == nil {
-		t.Fatal("expected error for nil token")
-		return
-	}
-}
-
-func TestSessionMigration_ExportNonExistent(t *testing.T) {
-	agent, err := NewAgent(Config{
-		CWD:          t.TempDir(),
-		ProviderFlag: "mock",
-		ModelFlag:    "mock-model",
-		APIKeyFlag:   "mock-key",
-		YoloMode:     true,
-	})
-	if err != nil {
-		t.Fatal(err)
-		return
-	}
-	agent.mockModel = &mockChatModel{}
-
-	_, err = agent.ExportSession(context.Background(), "nonexistent")
-	if err == nil {
-		t.Fatal("expected error for non-existent session export")
-		return
-	}
-}
-
 // --- Protocol Error Tests ---
 
 func TestProtocolErrors_Codes(t *testing.T) {
@@ -691,8 +317,6 @@ func TestProtocolErrors_Codes(t *testing.T) {
 		wantCode int
 	}{
 		{"session not found", NewSessionNotFoundError("test"), CodeSessionNotFound},
-		{"session conflict", NewSessionConflictError("test"), CodeSessionConflict},
-		{"migration failed", NewMigrationFailedError("bad"), CodeMigrationFailed},
 		{"approval timeout", NewApprovalTimeoutError("Read"), CodeApprovalTimeout},
 		{"protocol mismatch", NewProtocolMismatchError(1, 2), CodeProtocolMismatch},
 		{"invalid params", NewInvalidParamsError("missing field"), CodeInvalidParams},
@@ -735,52 +359,130 @@ func TestProtocolError_JSONSerialization(t *testing.T) {
 
 // --- Extension Method Handler Tests ---
 
-func TestExtensionHandler_SessionExport(t *testing.T) {
-	mockModel := &mockChatModel{
-		responses: []*schema.Message{
-			{Role: schema.Assistant, Content: "hello"},
-		},
-	}
-
+func TestExtensionHandlerRemovedSessionMigrationMethodsReturnMethodNotFound(t *testing.T) {
+	cwd := t.TempDir()
 	agent, err := NewAgent(Config{
-		CWD:          t.TempDir(),
+		CWD:          cwd,
 		ProviderFlag: "mock",
 		ModelFlag:    "mock-model",
 		APIKeyFlag:   "mock-key",
 		YoloMode:     true,
-		MaxTurns:     10,
 	})
 	if err != nil {
 		t.Fatal(err)
-		return
 	}
-	agent.mockModel = mockModel
+	agent.mockModel = &mockChatModel{}
+	t.Cleanup(agent.Close)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	sentinelDir := filepath.Join(cwd, "sentinel")
+	if err := os.MkdirAll(sentinelDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(sentinelDir, "keep"),
+		[]byte("unchanged"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
 
-	// Create a session
-	sessResp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
+	epoch := time.Unix(0, 0).UTC()
+	importParams, err := json.Marshal(map[string]any{
+		"token": map[string]any{
+			"session_id":    "removed-import",
+			"cwd":           cwd,
+			"created_at":    epoch,
+			"exported_at":   epoch,
+			"message_count": 0,
+			"checksum":      "2a6bfc68",
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
-		return
 	}
 
-	// Call extension method
-	params, _ := json.Marshal(sessionExportParams{SessionID: string(sessResp.SessionId)})
-	result, err := agent.HandleExtensionMethod(ctx, "_session/export", params)
+	agent.mu.Lock()
+	beforeSessions := maps.Clone(agent.sessions)
+	agent.mu.Unlock()
+	beforeTree := snapshotACPProjectTree(t, cwd)
+
+	tests := []struct {
+		method string
+		params json.RawMessage
+	}{
+		{
+			method: "_session/export",
+			params: json.RawMessage(`{"sessionId":"removed-export"}`),
+		},
+		{
+			method: "_session/import",
+			params: importParams,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.method, func(t *testing.T) {
+			result, callErr := agent.HandleExtensionMethod(
+				t.Context(),
+				test.method,
+				test.params,
+			)
+			if result != nil {
+				t.Errorf("result = %#v, want nil", result)
+			}
+			var requestErr *acpsdk.RequestError
+			if !errors.As(callErr, &requestErr) || requestErr.Code != CodeMethodNotFound {
+				t.Errorf("error = %#v, want MethodNotFound", callErr)
+			}
+		})
+	}
+
+	agent.mu.Lock()
+	afterSessions := maps.Clone(agent.sessions)
+	agent.mu.Unlock()
+	if !maps.Equal(beforeSessions, afterSessions) {
+		t.Fatalf("sessions changed from %#v to %#v", beforeSessions, afterSessions)
+	}
+	afterTree := snapshotACPProjectTree(t, cwd)
+	if !maps.Equal(beforeTree, afterTree) {
+		t.Fatalf("project tree changed from %#v to %#v", beforeTree, afterTree)
+	}
+}
+
+func snapshotACPProjectTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	snapshot := make(map[string]string)
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		value := fmt.Sprintf(
+			"type=%s mode=%s modified=%d",
+			entry.Type(),
+			info.Mode(),
+			info.ModTime().UnixNano(),
+		)
+		if info.Mode().IsRegular() {
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			value += fmt.Sprintf(" contents=%x", contents)
+		}
+		snapshot[relative] = value
+		return nil
+	})
 	if err != nil {
-		t.Fatalf("HandleExtensionMethod: %v", err)
-		return
+		t.Fatal(err)
 	}
-
-	token, ok := result.(*SessionMigrationToken)
-	if !ok {
-		t.Fatalf("expected *SessionMigrationToken, got %T", result)
-	}
-	if token.SessionID != string(sessResp.SessionId) {
-		t.Fatalf("token session ID mismatch: %q", token.SessionID)
-	}
+	return snapshot
 }
 
 func TestExtensionHandler_SessionStatus(t *testing.T) {
@@ -2412,26 +2114,6 @@ func TestACP_ClientDisconnectCleanup(t *testing.T) {
 		if resp.StopReason != acpsdk.StopReasonEndTurn {
 			t.Fatalf("Prompt %d: expected end_turn, got %q", i, resp.StopReason)
 		}
-	}
-}
-
-// --- Compute Checksum Test ---
-
-func TestComputeMigrationChecksum_Deterministic(t *testing.T) {
-	fixedTime := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-
-	c1 := computeMigrationChecksum("session-1", fixedTime)
-	c2 := computeMigrationChecksum("session-1", fixedTime)
-	c3 := computeMigrationChecksum("session-2", fixedTime)
-
-	if c1 != c2 {
-		t.Fatal("same inputs should produce same checksum")
-	}
-	if c1 == c3 {
-		t.Fatal("different inputs should produce different checksums")
-	}
-	if c1 == "" {
-		t.Fatal("checksum should not be empty")
 	}
 }
 

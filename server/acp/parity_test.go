@@ -255,135 +255,6 @@ func TestParity_Streaming_ClosedBufferDiscards(t *testing.T) {
 	}
 }
 
-// --- Migration: export -> import -> verify state ---
-
-func TestParity_Migration_ExportImport(t *testing.T) {
-	agent, err := NewAgent(Config{
-		CWD:          t.TempDir(),
-		ProviderFlag: "mock",
-		ModelFlag:    "mock-model",
-		APIKeyFlag:   "mock-key",
-		YoloMode:     true,
-		MaxTurns:     10,
-	})
-	if err != nil {
-		t.Fatal(err)
-		return
-	}
-	agent.mockModel = &mockChatModel{responses: nil}
-	ctx := context.Background()
-
-	// Create a session
-	resp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{})
-	if err != nil {
-		t.Fatal(err)
-		return
-	}
-
-	// Export
-	token, err := agent.ExportSession(ctx, resp.SessionId)
-	if err != nil {
-		t.Fatalf("ExportSession: %v", err)
-		return
-	}
-	if token.SessionID != string(resp.SessionId) {
-		t.Errorf("expected session ID %q in token, got %q", resp.SessionId, token.SessionID)
-	}
-	if token.Checksum == "" {
-		t.Error("expected non-empty checksum")
-	}
-
-	// Create a new agent to import into
-	agent2, _ := NewAgent(Config{
-		CWD:          agent.config.CWD,
-		ProviderFlag: "mock",
-		ModelFlag:    "mock-model",
-		APIKeyFlag:   "mock-key",
-		YoloMode:     true,
-		MaxTurns:     10,
-	})
-	agent2.mockModel = &mockChatModel{responses: nil}
-
-	// Import
-	err = agent2.ImportSession(ctx, token)
-	if err != nil {
-		t.Fatalf("ImportSession: %v", err)
-		return
-	}
-
-	// Verify session exists in agent2
-	agent2.mu.Lock()
-	_, exists := agent2.sessions[acpsdk.SessionId(token.SessionID)]
-	agent2.mu.Unlock()
-	if !exists {
-		t.Fatal("imported session not found in target agent")
-	}
-}
-
-// --- Migration: checksum mismatch is rejected ---
-
-func TestParity_Migration_ChecksumMismatchRejected(t *testing.T) {
-	agent, _ := NewAgent(Config{
-		CWD:          t.TempDir(),
-		ProviderFlag: "mock",
-		ModelFlag:    "mock-model",
-		APIKeyFlag:   "mock-key",
-		YoloMode:     true,
-		MaxTurns:     10,
-	})
-	agent.mockModel = &mockChatModel{responses: nil}
-	ctx := context.Background()
-
-	// Create a token with a bad checksum
-	token := &SessionMigrationToken{
-		SessionID:  "bad-session",
-		CWD:        agent.config.CWD,
-		ExportedAt: time.Now(),
-		Checksum:   "deadbeef",
-	}
-
-	err := agent.ImportSession(ctx, token)
-	if err == nil {
-		t.Fatal("expected error for checksum mismatch")
-		return
-	}
-	if err.Error() != "migration token checksum mismatch" {
-		t.Errorf("unexpected error: %v", err)
-	}
-}
-
-// --- Migration: conflict detection ---
-
-func TestParity_Migration_ConflictDetection(t *testing.T) {
-	agent, _ := NewAgent(Config{
-		CWD:          t.TempDir(),
-		ProviderFlag: "mock",
-		ModelFlag:    "mock-model",
-		APIKeyFlag:   "mock-key",
-		YoloMode:     true,
-		MaxTurns:     10,
-	})
-	agent.mockModel = &mockChatModel{responses: nil}
-	ctx := context.Background()
-
-	// Create a session
-	resp, _ := agent.NewSession(ctx, acpsdk.NewSessionRequest{})
-
-	// Export it
-	token, _ := agent.ExportSession(ctx, resp.SessionId)
-
-	// Try to import into the same agent (conflict)
-	err := agent.ImportSession(ctx, token)
-	if err == nil {
-		t.Fatal("expected conflict error")
-		return
-	}
-	var conflictErr *SessionConflictError
-	if _, ok := err.(*SessionConflictError); !ok {
-		t.Errorf("expected SessionConflictError, got %T: %v", err, conflictErr)
-	}
-}
-
 // --- Protocol errors: correct error codes ---
 
 func TestParity_ProtocolErrors_Codes(t *testing.T) {
@@ -393,8 +264,6 @@ func TestParity_ProtocolErrors_Codes(t *testing.T) {
 		wantCode int
 	}{
 		{"SessionNotFound", NewSessionNotFoundError("sess-1"), CodeSessionNotFound},
-		{"SessionConflict", NewSessionConflictError("sess-2"), CodeSessionConflict},
-		{"MigrationFailed", NewMigrationFailedError("bad checksum"), CodeMigrationFailed},
 		{"ApprovalTimeout", NewApprovalTimeoutError("bash"), CodeApprovalTimeout},
 		{"ProtocolMismatch", NewProtocolMismatchError(1, 2), CodeProtocolMismatch},
 		{"InvalidParams", NewInvalidParamsError("missing field"), CodeInvalidParams},
@@ -430,7 +299,7 @@ func TestParity_ProtocolErrors_MalformedRequest(t *testing.T) {
 	ctx := context.Background()
 
 	// Test extension method with invalid JSON
-	_, err := agent.HandleExtensionMethod(ctx, "_session/export", json.RawMessage(`{invalid`))
+	_, err := agent.HandleExtensionMethod(ctx, "_session/status", json.RawMessage(`{invalid`))
 	if err == nil {
 		t.Fatal("expected error for malformed JSON")
 		return

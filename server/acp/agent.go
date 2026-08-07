@@ -76,7 +76,7 @@ type Config struct {
 // Agent implements the acp.Agent interface, bridging ACP protocol
 // to the eino-agent engine.
 type Agent struct {
-	// sessionLifecycleMu serializes session creation, restore, fork/import,
+	// sessionLifecycleMu serializes session creation, restore, fork,
 	// close, and durable deletion so an in-flight transition cannot escape the
 	// active registry check.
 	sessionLifecycleMu    sync.Mutex
@@ -111,9 +111,6 @@ type Agent struct {
 		string,
 		string,
 	) (*engine.QueryEngine, error)
-
-	// createImportedEngineFn injects import lifecycle barriers in tests.
-	createImportedEngineFn func(string, string) (*engine.QueryEngine, error)
 }
 
 // Session holds per-session state for an ACP session.

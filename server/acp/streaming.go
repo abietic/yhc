@@ -1,5 +1,5 @@
-// Package acp implements streaming, session migration, and protocol compliance
-// extensions for the ACP agent.
+// Package acp implements streaming and protocol compliance extensions for the
+// ACP agent.
 package acp
 
 import (
@@ -14,10 +14,6 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/abietic/yhc/engine"
-)
-
-var ErrPrivateMediaMigrationUnsupported = errors.New(
-	"private_media_migration_unsupported",
 )
 
 // --- Streaming Response Support ---
@@ -248,145 +244,6 @@ func (tam *ToolApprovalManager) HasPending(sessionID acpsdk.SessionId) bool {
 	return ok
 }
 
-// --- Session Migration ---
-
-// SessionMigrationToken represents a portable session state that can be
-// transferred between clients (e.g., terminal to IDE).
-type SessionMigrationToken struct {
-	SessionID    string    `json:"session_id"`
-	CWD          string    `json:"cwd"`
-	CreatedAt    time.Time `json:"created_at"`
-	ExportedAt   time.Time `json:"exported_at"`
-	MessageCount int       `json:"message_count"`
-	Model        string    `json:"model,omitempty"`
-	PrivateMedia bool      `json:"private_media,omitempty"`
-	// Checksum is a simple integrity check (hash of session ID + export time).
-	Checksum string `json:"checksum"`
-}
-
-// ExportSession exports a session's state as a portable migration token.
-// The token can be used to import the session on another client connection.
-func (a *Agent) ExportSession(ctx context.Context, sessionID acpsdk.SessionId) (*SessionMigrationToken, error) {
-	a.mu.Lock()
-	sess, ok := a.sessions[sessionID]
-	a.mu.Unlock()
-	if !ok {
-		return nil, fmt.Errorf("session not found: %s", sessionID)
-	}
-
-	now := time.Now()
-	msgs := sess.Engine.GetMessages()
-	modelName := sess.Engine.GetModelName()
-	privateMedia, err := sess.Engine.HasPrivateSessionMedia()
-	if err != nil {
-		return nil, fmt.Errorf("inspect session migration media: %w", err)
-	}
-	if privateMedia {
-		return nil, ErrPrivateMediaMigrationUnsupported
-	}
-
-	token := &SessionMigrationToken{
-		SessionID:    string(sessionID),
-		CWD:          sess.CWD,
-		CreatedAt:    sess.CreatedAt,
-		ExportedAt:   now,
-		MessageCount: len(msgs),
-		Model:        modelName,
-		Checksum:     computeMigrationChecksum(string(sessionID), now),
-	}
-
-	return token, nil
-}
-
-// ImportSession imports a session from a migration token into the current
-// agent. If the session is already active, it returns a conflict error.
-func (a *Agent) ImportSession(ctx context.Context, token *SessionMigrationToken) error {
-	if token == nil {
-		return fmt.Errorf("migration token is nil")
-	}
-	if token.PrivateMedia {
-		return ErrPrivateMediaMigrationUnsupported
-	}
-
-	sessionID := acpsdk.SessionId(token.SessionID)
-
-	// Verify checksum
-	expected := computeMigrationChecksum(token.SessionID, token.ExportedAt)
-	if token.Checksum != expected {
-		return fmt.Errorf("migration token checksum mismatch")
-	}
-
-	a.sessionLifecycleMu.Lock()
-	defer a.sessionLifecycleMu.Unlock()
-
-	// Check for conflict
-	a.mu.Lock()
-	if _, ok := a.sessions[sessionID]; ok {
-		a.mu.Unlock()
-		return &SessionConflictError{SessionID: token.SessionID}
-	}
-	a.mu.Unlock()
-
-	// Create engine for the session (will load transcript from disk)
-	createEngine := a.createEngineForSession
-	if a.createImportedEngineFn != nil {
-		createEngine = a.createImportedEngineFn
-	}
-	eng, err := createEngine(token.SessionID, token.CWD)
-	if err != nil {
-		return fmt.Errorf("failed to import session: %w", err)
-	}
-	privateMedia, err := eng.HasPrivateSessionMedia()
-	if err != nil {
-		eng.Close()
-		return fmt.Errorf("inspect imported session media: %w", err)
-	}
-	if privateMedia {
-		eng.Close()
-		return ErrPrivateMediaMigrationUnsupported
-	}
-
-	sess := &Session{
-		ID:        sessionID,
-		Engine:    eng,
-		CreatedAt: token.CreatedAt,
-		CWD:       token.CWD,
-	}
-
-	a.mu.Lock()
-	// Double-check for race condition
-	if _, ok := a.sessions[sessionID]; ok {
-		a.mu.Unlock()
-		eng.Close()
-		return &SessionConflictError{SessionID: token.SessionID}
-	}
-	a.sessions[sessionID] = sess
-	a.mu.Unlock()
-
-	return nil
-}
-
-// SessionConflictError is returned when a session migration conflicts with
-// an already-active session.
-type SessionConflictError struct {
-	SessionID string
-}
-
-func (e *SessionConflictError) Error() string {
-	return fmt.Sprintf("session %s is already active on this connection", e.SessionID)
-}
-
-// computeMigrationChecksum generates a simple integrity check for migration tokens.
-func computeMigrationChecksum(sessionID string, exportTime time.Time) string {
-	// Simple checksum: combination of session ID and export timestamp
-	data := fmt.Sprintf("%s:%d", sessionID, exportTime.UnixNano())
-	var sum uint32
-	for _, b := range []byte(data) {
-		sum = sum*31 + uint32(b)
-	}
-	return fmt.Sprintf("%08x", sum)
-}
-
 // --- Protocol Error Handling ---
 
 // ProtocolError codes for JSON-RPC error responses.
@@ -403,7 +260,6 @@ const (
 	CodeAuthRequired     = -32000
 	CodeSessionNotFound  = -32001
 	CodeSessionConflict  = -32002
-	CodeMigrationFailed  = -32003
 	CodeApprovalTimeout  = -32004
 	CodeProtocolMismatch = -32005
 	CodeGoalConflict     = -32007
@@ -430,24 +286,6 @@ func NewSessionNotFoundError(sessionID string) *ProtocolError {
 		Code:    CodeSessionNotFound,
 		Message: "Session not found",
 		Data:    map[string]any{"sessionId": sessionID},
-	}
-}
-
-// NewSessionConflictError creates a protocol error for session conflicts.
-func NewSessionConflictError(sessionID string) *ProtocolError {
-	return &ProtocolError{
-		Code:    CodeSessionConflict,
-		Message: "Session already active",
-		Data:    map[string]any{"sessionId": sessionID},
-	}
-}
-
-// NewMigrationFailedError creates a protocol error for migration failures.
-func NewMigrationFailedError(reason string) *ProtocolError {
-	return &ProtocolError{
-		Code:    CodeMigrationFailed,
-		Message: "Session migration failed",
-		Data:    map[string]any{"reason": reason},
 	}
 }
 
@@ -489,31 +327,18 @@ func NewInternalProtocolError(detail string) *ProtocolError {
 
 // --- Extension Method Handler ---
 
-// HandleExtensionMethod implements the acpsdk.ExtensionMethodHandler interface,
-// providing custom extension methods for session migration.
+// HandleExtensionMethod implements the acpsdk.ExtensionMethodHandler interface.
 func (a *Agent) HandleExtensionMethod(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	switch method {
 	case acpGoalGetMethod, acpGoalControlMethod, acpGoalContinueMethod:
 		return a.handleGoalExtension(ctx, method, params)
 	}
 	switch method {
-	case "_session/export":
-		return a.handleSessionExport(ctx, params)
-	case "_session/import":
-		return a.handleSessionImport(ctx, params)
 	case "_session/status":
 		return a.handleSessionStatus(ctx, params)
 	default:
 		return nil, acpsdk.NewMethodNotFound(method)
 	}
-}
-
-type sessionExportParams struct {
-	SessionID string `json:"sessionId"`
-}
-
-type sessionImportParams struct {
-	Token SessionMigrationToken `json:"token"`
 }
 
 type sessionStatusParams struct {
@@ -526,38 +351,6 @@ type sessionStatusResponse struct {
 	Model        string    `json:"model,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	CWD          string    `json:"cwd"`
-}
-
-func (a *Agent) handleSessionExport(ctx context.Context, params json.RawMessage) (any, error) {
-	var p sessionExportParams
-	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, &ProtocolError{Code: CodeInvalidParams, Message: "invalid params", Data: map[string]any{"error": err.Error()}}
-	}
-	if p.SessionID == "" {
-		return nil, NewInvalidParamsError("sessionId is required")
-	}
-
-	token, err := a.ExportSession(ctx, acpsdk.SessionId(p.SessionID))
-	if err != nil {
-		return nil, NewMigrationFailedError(err.Error())
-	}
-	return token, nil
-}
-
-func (a *Agent) handleSessionImport(ctx context.Context, params json.RawMessage) (any, error) {
-	var p sessionImportParams
-	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, &ProtocolError{Code: CodeInvalidParams, Message: "invalid params", Data: map[string]any{"error": err.Error()}}
-	}
-
-	if err := a.ImportSession(ctx, &p.Token); err != nil {
-		var conflictErr *SessionConflictError
-		if errors.As(err, &conflictErr) {
-			return nil, NewSessionConflictError(p.Token.SessionID)
-		}
-		return nil, NewMigrationFailedError(err.Error())
-	}
-	return map[string]any{"status": "imported", "sessionId": p.Token.SessionID}, nil
 }
 
 func (a *Agent) handleSessionStatus(_ context.Context, params json.RawMessage) (any, error) {
