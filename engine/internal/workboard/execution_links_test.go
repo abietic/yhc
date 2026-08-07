@@ -2,6 +2,8 @@ package workboard
 
 import (
 	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -223,6 +225,391 @@ func TestAdapterExecutionLinkAdmissionAndTerminalSettlementGuard(t *testing.T) {
 	if _, _, err := manager.Update(tools.TaskUpdate{TaskID: first.ID, Status: &completed}); err != nil {
 		t.Fatalf("settled completion: %v", err)
 	}
+}
+
+func TestP472TerminalSettlementUsesExactWorkItemLinks(t *testing.T) {
+	t.Run("other item live does not block target", func(t *testing.T) {
+		fixture := newP472SettlementFixture(t)
+		p472AdmitLink(t, fixture.adapter, fixture.firstItem, "agent-a", 1)
+		p472AdmitLink(t, fixture.adapter, fixture.secondItem, "agent-b", 1)
+
+		var gotKeys []ExecutionSettlementKey
+		fixture.adapter.config.SettlementSnapshot = func(
+			keys []ExecutionSettlementKey,
+		) ([]ExecutionSettlement, error) {
+			gotKeys = append([]ExecutionSettlementKey(nil), keys...)
+			settlements := make([]ExecutionSettlement, len(keys))
+			for i, key := range keys {
+				settlements[i] = ExecutionSettlement{Key: key}
+				if key.AgentID == "agent-a" {
+					settlements[i].Settled = true
+				} else {
+					settlements[i].Live = true
+				}
+			}
+			return settlements, nil
+		}
+
+		completed := tools.TaskStatusCompleted
+		if _, _, err := fixture.manager.Update(tools.TaskUpdate{
+			TaskID: fixture.first.ID,
+			Status: &completed,
+		}); err != nil {
+			t.Fatalf("complete settled first WorkItem: %v", err)
+		}
+		wantKeys := []ExecutionSettlementKey{{
+			AgentID: "agent-a", Generation: 1,
+		}}
+		if !reflect.DeepEqual(gotKeys, wantKeys) {
+			t.Fatalf("settlement keys = %+v, want %+v", gotKeys, wantKeys)
+		}
+	})
+
+	t.Run("target live still blocks transition", func(t *testing.T) {
+		fixture := newP472SettlementFixture(t)
+		p472AdmitLink(t, fixture.adapter, fixture.firstItem, "agent-a", 1)
+		p472AdmitLink(t, fixture.adapter, fixture.secondItem, "agent-b", 1)
+		beforeRevision := fixture.adapter.record.Board.Revision
+		fixture.adapter.config.SettlementSnapshot = func(
+			keys []ExecutionSettlementKey,
+		) ([]ExecutionSettlement, error) {
+			settlements := make([]ExecutionSettlement, len(keys))
+			for i, key := range keys {
+				settlements[i] = ExecutionSettlement{Key: key, Settled: true}
+				if key.AgentID == "agent-a" {
+					settlements[i].Settled = false
+					settlements[i].Live = true
+				}
+			}
+			return settlements, nil
+		}
+
+		completed := tools.TaskStatusCompleted
+		if _, _, err := fixture.manager.Update(tools.TaskUpdate{
+			TaskID: fixture.first.ID,
+			Status: &completed,
+		}); err == nil {
+			t.Fatal("live target execution allowed terminal transition")
+		}
+		state, err := fixture.adapter.store.Inspect()
+		if err != nil {
+			t.Fatalf("inspect rejected transition: %v", err)
+		}
+		first := taskItemByLegacyID(t, state.Record.Board, fixture.first.ID)
+		if state.Record.Board.Revision != beforeRevision ||
+			isTerminalStatus(first.Status) {
+			t.Fatalf("rejected transition committed: %+v", state.Record)
+		}
+	})
+}
+
+func TestP472TerminalSettlementPreservesFailClosedAndCommitSemantics(
+	t *testing.T,
+) {
+	t.Run("all target generations settle in durable order", func(t *testing.T) {
+		fixture := newP472SettlementFixture(t)
+		p472AdmitLink(t, fixture.adapter, fixture.firstItem, "agent-a", 1)
+		p472AdmitLink(t, fixture.adapter, fixture.firstItem, "agent-a", 2)
+		p472AdmitLink(t, fixture.adapter, fixture.secondItem, "agent-b", 1)
+		beforeRevision := fixture.adapter.record.Board.Revision
+
+		var gotKeys []ExecutionSettlementKey
+		fixture.adapter.config.SettlementSnapshot = func(
+			keys []ExecutionSettlementKey,
+		) ([]ExecutionSettlement, error) {
+			gotKeys = append([]ExecutionSettlementKey(nil), keys...)
+			return []ExecutionSettlement{
+				{Key: keys[1], Settled: true},
+				{Key: keys[0], Settled: true},
+			}, nil
+		}
+		completed := tools.TaskStatusCompleted
+		if _, _, err := fixture.manager.Update(tools.TaskUpdate{
+			TaskID: fixture.first.ID,
+			Status: &completed,
+		}); err != nil {
+			t.Fatalf("complete all settled generations: %v", err)
+		}
+		wantKeys := []ExecutionSettlementKey{
+			{AgentID: "agent-a", Generation: 1},
+			{AgentID: "agent-a", Generation: 2},
+		}
+		if !reflect.DeepEqual(gotKeys, wantKeys) {
+			t.Fatalf("settlement keys = %+v, want %+v", gotKeys, wantKeys)
+		}
+		state, err := fixture.adapter.store.Inspect()
+		if err != nil {
+			t.Fatalf("inspect completed transition: %v", err)
+		}
+		first := taskItemByLegacyID(t, state.Record.Board, fixture.first.ID)
+		if state.Record.Board.Revision != beforeRevision+1 ||
+			first.Status != StatusCompleted ||
+			len(state.Record.ExecutionLinks) != 3 {
+			t.Fatalf("completed authority = %+v", state.Record)
+		}
+	})
+
+	for _, testCase := range []struct {
+		name       string
+		settlement func([]ExecutionSettlementKey) []ExecutionSettlement
+	}{
+		{
+			name: "missing target generation",
+			settlement: func(keys []ExecutionSettlementKey) []ExecutionSettlement {
+				return []ExecutionSettlement{{Key: keys[0], Settled: true}}
+			},
+		},
+		{
+			name: "target cancellation pending",
+			settlement: func(keys []ExecutionSettlementKey) []ExecutionSettlement {
+				return []ExecutionSettlement{
+					{Key: keys[0], Settled: true},
+					{Key: keys[1], CancelPending: true},
+				}
+			},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			fixture := newP472SettlementFixture(t)
+			p472AdmitLink(t, fixture.adapter, fixture.firstItem, "agent-a", 1)
+			p472AdmitLink(t, fixture.adapter, fixture.firstItem, "agent-a", 2)
+			p472AdmitLink(t, fixture.adapter, fixture.secondItem, "agent-b", 1)
+			before := fixture.adapter.record
+			fixture.adapter.config.SettlementSnapshot = func(
+				keys []ExecutionSettlementKey,
+			) ([]ExecutionSettlement, error) {
+				return testCase.settlement(keys), nil
+			}
+			completed := tools.TaskStatusCompleted
+			if _, _, err := fixture.manager.Update(tools.TaskUpdate{
+				TaskID: fixture.first.ID,
+				Status: &completed,
+			}); err == nil {
+				t.Fatal("unsettled target execution allowed terminal transition")
+			}
+			state, err := fixture.adapter.store.Inspect()
+			if err != nil {
+				t.Fatalf("inspect rejected transition: %v", err)
+			}
+			first := taskItemByLegacyID(t, state.Record.Board, fixture.first.ID)
+			if state.Record.Board.Revision != before.Board.Revision ||
+				isTerminalStatus(first.Status) ||
+				!reflect.DeepEqual(
+					state.Record.ExecutionLinks,
+					before.ExecutionLinks,
+				) {
+				t.Fatalf("rejected transition committed: %+v", state.Record)
+			}
+		})
+	}
+}
+
+func TestP472ReplaceTodosValidatesEveryTerminalizedItem(t *testing.T) {
+	scope := tools.TodoScope{SessionID: "session"}
+	pending := []tools.TodoItem{
+		{Content: "first", Status: "pending", ActiveForm: "doing first"},
+		{Content: "second", Status: "pending", ActiveForm: "doing second"},
+	}
+	adapter, err := BindLogicalWorkAdapter(AdapterConfig{
+		SessionID:   "session",
+		Dir:         authorityPrivateTempDir(t),
+		LeaderScope: scope,
+		LeaderTodos: pending,
+		Clock:       fixedAdapterClock(),
+		NewBoardID:  func() string { return "board" },
+	}, tools.NewTaskManager())
+	if err != nil {
+		t.Fatalf("bind Todo adapter: %v", err)
+	}
+	if err := adapter.ReplaceTodos(scope, pending); err != nil {
+		t.Fatalf("cut over Todo authority: %v", err)
+	}
+	first := p472TodoItemByTitle(t, adapter.record.Board, "first")
+	second := p472TodoItemByTitle(t, adapter.record.Board, "second")
+	p472AdmitLink(t, adapter, first, "agent-a", 1)
+	p472AdmitLink(t, adapter, second, "agent-b", 1)
+	beforeRevision := adapter.record.Board.Revision
+
+	var gotKeys []ExecutionSettlementKey
+	adapter.config.SettlementSnapshot = func(
+		keys []ExecutionSettlementKey,
+	) ([]ExecutionSettlement, error) {
+		gotKeys = append([]ExecutionSettlementKey(nil), keys...)
+		return []ExecutionSettlement{
+			{Key: keys[0], Settled: true},
+			{Key: keys[1], Live: true},
+		}, nil
+	}
+	completed := []tools.TodoItem{
+		{Content: "first", Status: "completed", ActiveForm: "doing first"},
+		{Content: "second", Status: "completed", ActiveForm: "doing second"},
+	}
+	if err := adapter.ReplaceTodos(scope, completed); err == nil {
+		t.Fatal("live second WorkItem allowed batch terminal transition")
+	}
+	wantKeys := []ExecutionSettlementKey{
+		{AgentID: "agent-a", Generation: 1},
+		{AgentID: "agent-b", Generation: 1},
+	}
+	if !reflect.DeepEqual(gotKeys, wantKeys) {
+		t.Fatalf("batch settlement keys = %+v, want %+v", gotKeys, wantKeys)
+	}
+	if adapter.record.Board.Revision != beforeRevision {
+		t.Fatalf("rejected batch revision = %d, want %d", adapter.record.Board.Revision, beforeRevision)
+	}
+
+	adapter.config.SettlementSnapshot = func(
+		keys []ExecutionSettlementKey,
+	) ([]ExecutionSettlement, error) {
+		return []ExecutionSettlement{
+			{Key: keys[1], Settled: true},
+			{Key: keys[0], Settled: true},
+		}, nil
+	}
+	if err := adapter.ReplaceTodos(scope, completed); err != nil {
+		t.Fatalf("complete settled Todo WorkItems: %v", err)
+	}
+}
+
+func TestP472ExecutionLinkAdmissionPreservesBoardAndItemIdentity(t *testing.T) {
+	fixture := newP472SettlementFixture(t)
+	baseline := fixture.adapter.record.Board.Revision
+	for _, testCase := range []struct {
+		name   string
+		mutate func(*AdmitExecutionLinkRequest)
+	}{
+		{
+			name: "other board",
+			mutate: func(request *AdmitExecutionLinkRequest) {
+				request.BoardID = "other-board"
+			},
+		},
+		{
+			name: "unknown WorkItem",
+			mutate: func(request *AdmitExecutionLinkRequest) {
+				request.WorkItemID = "missing-item"
+			},
+		},
+		{
+			name: "stale board revision",
+			mutate: func(request *AdmitExecutionLinkRequest) {
+				request.BoardRevision--
+			},
+		},
+		{
+			name: "stale WorkItem revision",
+			mutate: func(request *AdmitExecutionLinkRequest) {
+				request.WorkItemRevision++
+			},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := p472LinkRequest(
+				fixture.adapter,
+				fixture.firstItem,
+				"agent-invalid",
+				1,
+			)
+			testCase.mutate(&request)
+			if err := fixture.adapter.AdmitExecutionLink(request); err == nil {
+				t.Fatal("invalid execution-link identity was admitted")
+			}
+			if fixture.adapter.record.Board.Revision != baseline ||
+				len(fixture.adapter.record.ExecutionLinks) != 0 {
+				t.Fatalf("invalid admission mutated authority: %+v", fixture.adapter.record)
+			}
+		})
+	}
+}
+
+type p472SettlementFixture struct {
+	manager    *tools.TaskManager
+	adapter    *LogicalWorkAdapter
+	first      *tools.TaskRecord
+	second     *tools.TaskRecord
+	firstItem  WorkItem
+	secondItem WorkItem
+}
+
+func newP472SettlementFixture(t *testing.T) p472SettlementFixture {
+	t.Helper()
+	manager := tools.NewTaskManager()
+	first := manager.Create("first", "first description", "", nil)
+	second := manager.Create("second", "second description", "", nil)
+	adapter, err := BindLogicalWorkAdapter(AdapterConfig{
+		SessionID: "session",
+		Dir:       authorityPrivateTempDir(t),
+		LeaderScope: tools.TodoScope{
+			SessionID: "session",
+		},
+		Clock:      fixedAdapterClock(),
+		NewBoardID: func() string { return "board" },
+	}, manager)
+	if err != nil {
+		t.Fatalf("bind logical work adapter: %v", err)
+	}
+	if _, err := manager.CreateWithError("cutover", "", "", nil); err != nil {
+		t.Fatalf("cut over WorkBoard authority: %v", err)
+	}
+	return p472SettlementFixture{
+		manager:    manager,
+		adapter:    adapter,
+		first:      first,
+		second:     second,
+		firstItem:  taskItemByLegacyID(t, adapter.record.Board, first.ID),
+		secondItem: taskItemByLegacyID(t, adapter.record.Board, second.ID),
+	}
+}
+
+func p472AdmitLink(
+	t *testing.T,
+	adapter *LogicalWorkAdapter,
+	item WorkItem,
+	agentID string,
+	generation uint64,
+) {
+	t.Helper()
+	err := adapter.AdmitExecutionLink(p472LinkRequest(
+		adapter,
+		item,
+		agentID,
+		generation,
+	))
+	if err != nil {
+		t.Fatalf("admit %s@g%d: %v", agentID, generation, err)
+	}
+}
+
+func p472LinkRequest(
+	adapter *LogicalWorkAdapter,
+	item WorkItem,
+	agentID string,
+	generation uint64,
+) AdmitExecutionLinkRequest {
+	return AdmitExecutionLinkRequest{
+		BoardID:          adapter.record.BoardID,
+		BoardRevision:    adapter.record.Board.Revision,
+		WorkItemID:       item.ID,
+		WorkItemRevision: item.Revision,
+		AgentID:          agentID,
+		Generation:       generation,
+		ParentSessionID:  "session",
+		ParentThreadID:   "thread",
+		ParentAgentID:    "parent",
+		ParentToolUseID:  fmt.Sprintf("tool-%s-%d", agentID, generation),
+		AdmittedAt:       time.Date(2026, 8, 7, 2, 0, 0, 0, time.UTC),
+	}
+}
+
+func p472TodoItemByTitle(t *testing.T, board Board, title string) WorkItem {
+	t.Helper()
+	for _, item := range board.Items {
+		if item.Source.Kind == "todo" && item.Title == title {
+			return item
+		}
+	}
+	t.Fatalf("Todo WorkItem %q not found", title)
+	return WorkItem{}
 }
 
 func TestExecutionLinksRejectDestructiveRecoveryAndDoNotFork(t *testing.T) {

@@ -199,6 +199,82 @@ func TestP314ExplorerDispatcherFencesExactGenerationAndSettlement(
 	}
 }
 
+func TestP472UnlinkedLiveExecutionDoesNotBlockWorkItemSettlement(
+	t *testing.T,
+) {
+	eng, runner, manager, item := p314EngineFixture(t)
+	defer eng.Close()
+	settledExecutor := &p314RelationExecutor{
+		sub: &SubAgentExecutor{
+			RuntimeState:       eng.runtimeState,
+			logicalWorkAdapter: eng.logicalWorkAdapter,
+		},
+	}
+	runner.SetExecutor(settledExecutor)
+	if _, err := tools.RunAgentBackground(
+		context.Background(),
+		runner,
+		p314LinkedOptions(eng, item, "p472-linked"),
+	); err != nil {
+		t.Fatalf("run linked execution: %v", err)
+	}
+	p314WaitSettlement(t, runner, RuntimeExecutionKey{
+		AgentID: "p472-linked", Generation: 1,
+	})
+
+	release := make(chan struct{})
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	liveExecutor := &p314RelationExecutor{
+		sub: &SubAgentExecutor{
+			RuntimeState:       eng.runtimeState,
+			logicalWorkAdapter: eng.logicalWorkAdapter,
+		},
+		executed: make(chan int64, 1),
+		release:  release,
+	}
+	runner.SetExecutor(liveExecutor)
+	if _, err := tools.RunAgentBackground(
+		context.Background(),
+		runner,
+		tools.AgentExecOptions{
+			AgentID: "p472-unlinked",
+			Task:    "unlinked live execution",
+		},
+	); err != nil {
+		t.Fatalf("run unlinked execution: %v", err)
+	}
+	select {
+	case <-liveExecutor.executed:
+	case <-time.After(time.Second):
+		t.Fatal("unlinked execution did not become live")
+	}
+	unlinked := runner.AgentExecutionSettlements([]tools.AgentExecutionKey{{
+		AgentID: "p472-unlinked", Generation: 1,
+	}})
+	if len(unlinked) != 1 || unlinked[0].State != "live" {
+		t.Fatalf("unlinked settlement = %+v", unlinked)
+	}
+	snapshot := eng.TaskExplorerSnapshot()
+	if len(snapshot.Links) != 1 ||
+		snapshot.Links[0].AgentID != "p472-linked" {
+		t.Fatalf("execution links = %+v", snapshot.Links)
+	}
+	if _, err := manager.Stop(item.Source.LegacyID); err != nil {
+		t.Fatalf("unlinked live execution blocked WorkItem: %v", err)
+	}
+
+	close(release)
+	released = true
+	p314WaitSettlement(t, runner, RuntimeExecutionKey{
+		AgentID: "p472-unlinked", Generation: 1,
+	})
+}
+
 func TestP315ExplorerMessageIdentityRetryAndCancellation(t *testing.T) {
 	release := make(chan struct{})
 	eng, runner, _, item := p314EngineFixture(t)

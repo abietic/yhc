@@ -455,29 +455,33 @@ func (a *LogicalWorkAdapter) guardTerminalLinksLocked(current, next AuthorityRec
 	for _, item := range current.Board.Items {
 		before[item.ID] = item
 	}
-	terminalized := false
-	linked := make(map[string]struct{}, len(current.ExecutionLinks))
-	for _, link := range current.ExecutionLinks {
-		linked[link.WorkItemID] = struct{}{}
-	}
+	terminalized := make(map[string]struct{})
 	for _, item := range next.Board.Items {
 		prior, ok := before[item.ID]
 		if ok && !isTerminalStatus(prior.Status) && isTerminalStatus(item.Status) {
-			if _, ok := linked[item.ID]; ok {
-				terminalized = true
-				break
-			}
+			terminalized[item.ID] = struct{}{}
 		}
 	}
-	if !terminalized {
+	if len(terminalized) == 0 {
+		return nil
+	}
+	keys := make([]ExecutionSettlementKey, 0, len(current.ExecutionLinks))
+	for _, link := range current.ExecutionLinks {
+		if link.BoardID != current.BoardID {
+			continue
+		}
+		if _, ok := terminalized[link.WorkItemID]; !ok {
+			continue
+		}
+		keys = append(keys, ExecutionSettlementKey{
+			AgentID: link.AgentID, Generation: link.Generation,
+		})
+	}
+	if len(keys) == 0 {
 		return nil
 	}
 	if a.config.SettlementSnapshot == nil {
 		return fmt.Errorf("workboard authority: linked terminal mutation requires settlement snapshot")
-	}
-	keys := make([]ExecutionSettlementKey, len(current.ExecutionLinks))
-	for i, link := range current.ExecutionLinks {
-		keys[i] = ExecutionSettlementKey{AgentID: link.AgentID, Generation: link.Generation}
 	}
 	settlements, err := a.config.SettlementSnapshot(keys)
 	if err != nil {
