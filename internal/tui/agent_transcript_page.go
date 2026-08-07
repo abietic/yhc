@@ -15,9 +15,10 @@ const agentTranscriptPageLimit = 32
 type agentTranscriptSurface string
 
 const (
-	agentTranscriptSurfaceThread     agentTranscriptSurface = "thread"
-	agentTranscriptSurfaceBackground agentTranscriptSurface = "background_tasks"
-	agentTranscriptSurfaceTeams      agentTranscriptSurface = "teams"
+	agentTranscriptSurfaceThread       agentTranscriptSurface = "thread"
+	agentTranscriptSurfaceBackground   agentTranscriptSurface = "background_tasks"
+	agentTranscriptSurfaceTeams        agentTranscriptSurface = "teams"
+	agentTranscriptSurfaceTaskExplorer agentTranscriptSurface = "task_explorer"
 )
 
 type agentTranscriptSelection struct {
@@ -106,6 +107,7 @@ type agentTranscriptPageRequestMsg struct {
 	selection              agentTranscriptSelection
 	requestGeneration      uint64
 	cursor                 string
+	tab                    taskExplorerDetailTab
 	taskExplorerNavigation *taskExplorerNavigationIntent
 }
 
@@ -150,6 +152,30 @@ func (p *agentTranscriptPager) bind(selection agentTranscriptSelection) bool {
 	p.storage = ""
 	p.err = ""
 	return true
+}
+
+func (p *agentTranscriptPager) reset() {
+	p.requestGeneration++
+	p.selection = agentTranscriptSelection{}
+	p.taskExplorerNavigation = nil
+	p.loading = false
+	p.initialized = false
+	p.requestedCursor = ""
+	p.nextCursor = ""
+	p.hasMore = false
+	p.messages = nil
+	p.revision = 0
+	p.storage = ""
+	p.err = ""
+}
+
+func (p *agentTranscriptPager) invalidate() {
+	if !p.loading {
+		return
+	}
+	p.requestGeneration++
+	p.loading = false
+	p.requestedCursor = ""
 }
 
 func (p *agentTranscriptPager) bindTaskExplorerNavigation(

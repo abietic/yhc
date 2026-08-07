@@ -504,6 +504,7 @@ func (a *App) bindTaskExplorerProviders() {
 	) engine.TaskExplorerActionResult
 	var detailProvider func(string) (engine.AgentDetailSnapshot, bool)
 	var transcriptProvider agentTranscriptPageProvider
+	var executionDetailProvider taskExplorerExecutionDetailProvider
 	var traceProvider func() []engine.AgentParentTraceSnapshot
 	var mcpManager *tools.MCPToolManager
 	if a != nil && a.engine != nil {
@@ -511,6 +512,7 @@ func (a *App) bindTaskExplorerProviders() {
 		explorerAction = a.engine.ApplyTaskExplorerAction
 		detailProvider = a.engine.AgentDetailSnapshot
 		transcriptProvider = a.engine.AgentTranscriptPage
+		executionDetailProvider = a.engine.AgentExecutionDetail
 		traceProvider = a.engine.AgentParentTraceSnapshots
 		mcpManager = a.engine.GetMCPManager()
 	}
@@ -521,6 +523,8 @@ func (a *App) bindTaskExplorerProviders() {
 		if a.taskExplorer != nil {
 			a.taskExplorer.SetSnapshotProvider(explorerProvider)
 			a.taskExplorer.SetActionProvider(explorerAction)
+			a.taskExplorer.SetTranscriptProvider(transcriptProvider)
+			a.taskExplorer.SetExecutionDetailProvider(executionDetailProvider)
 		}
 		a.threadCatalogProvider = nil
 		a.threadAttentionProvider = nil
@@ -1471,7 +1475,10 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 	case taskExplorerTickMsg:
 		if a.state == StateTaskPanel && a.taskExplorer != nil {
 			a.taskExplorer.Refresh()
-			return a, taskExplorerTickCmd()
+			return a, tea.Batch(
+				taskExplorerTickCmd(),
+				a.taskExplorer.ensureLazyDetail(false),
+			)
 		}
 		return a, nil
 
@@ -1512,6 +1519,12 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 	case agentTranscriptPageLoadedMsg:
 		a.applyAgentTranscriptPage(msg)
 		a.updateLayout()
+		return a, nil
+	case taskExplorerExecutionDetailLoadedMsg:
+		if a.state == StateTaskPanel && a.taskExplorer != nil {
+			a.taskExplorer.applyExecutionDetail(msg)
+			a.updateLayout()
+		}
 		return a, nil
 	case shellResultMsg:
 		if msg.isError {
@@ -5867,8 +5880,13 @@ func (a *App) truncateTaskPanelText(text string, maxWidth int) string {
 
 func (a *App) handleTaskPanelKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.taskExplorer != nil && a.taskExplorer.provider != nil {
-		if a.taskExplorer.HandleKey(msg, a.height) {
+		dismissed, detailCommand := a.taskExplorer.HandleKeyWithCmd(
+			msg,
+			a.height,
+		)
+		if dismissed {
 			a.state = StateChat
+			return nil
 		}
 		if intent, ok := a.taskExplorer.takeSwitchTarget(); ok {
 			cmd, err := a.activateTaskExplorerNavigationTarget(intent)
@@ -5879,7 +5897,7 @@ func (a *App) handleTaskPanelKey(msg tea.KeyPressMsg) tea.Cmd {
 			a.state = StateChat
 			return cmd
 		}
-		return nil
+		return detailCommand
 	}
 	maxOffset := len(a.taskPanelLines) - a.height + 2
 	if maxOffset < 0 {

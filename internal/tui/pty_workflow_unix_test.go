@@ -149,19 +149,77 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	waitPTYContainsAfter(t, command, output, mark, "Tabs: overview [activity]")
 	writePTY(t, terminal, "G")
 	waitPTYContainsAfter(t, command, output, mark, "PTY exact diagnostic 11")
+	// Clear the WorkItem-only search and select the exact gamma execution. The
+	// deep tabs must never be inferred from WorkItem capability or dispatch.
+	writePTY(t, terminal, "\x1b[Z")
+	waitPTYContainsAfter(t, command, output, mark, "Focus: list")
+	writePTY(t, terminal, "/")
+	writePTY(t, terminal, "\x15")
+	writePTY(t, terminal, "\r")
+	// The earlier active filter excludes the terminal gamma row; return to all
+	// rows before selecting its exact execution generation.
+	writePTY(t, terminal, "f")
+	writePTY(t, terminal, "f")
+	writePTY(t, terminal, "f")
+	waitPTYContainsAfter(t, command, output, mark, "Filter: [all]")
+	writePTY(t, terminal, "g")
+	writePTY(t, terminal, "\x1b[B")
+	waitPTYContainsAfter(t, command, output, mark, "Execution agent-alpha@g1")
+	writePTY(t, terminal, "\x1b[B")
+	waitPTYContainsAfter(t, command, output, mark, "Execution agent-beta@g1")
+	writePTY(t, terminal, "\x1b[B")
+	waitPTYContainsAfter(t, command, output, mark, "gamma reviewer")
+	writePTY(t, terminal, "\t")
+	waitPTYContainsAfter(t, command, output, mark, "Detail · Execution")
+	writePTY(t, terminal, "l")
+	waitPTYContainsAfter(t, command, output, mark, "Tabs: overview [activity]")
+	writePTY(t, terminal, "\x1b[C")
+	waitPTYContainsAfter(
+		t,
+		command,
+		output,
+		mark,
+		"Tabs: overview activity [transcript] output lineage",
+	)
+	waitPTYContainsAfter(t, command, output, mark, "failure explanation preserved in TUI")
+	writePTY(t, terminal, "l")
+	waitPTYContainsAfter(
+		t,
+		command,
+		output,
+		mark,
+		"Tabs: overview activity transcript [output] lineage",
+	)
+	waitPTYContainsAfter(t, command, output, mark, "bounded output tail remains available")
+	writePTY(t, terminal, "\x1b[C")
+	waitPTYContainsAfter(
+		t,
+		command,
+		output,
+		mark,
+		"Tabs: overview activity transcript output [lineage]",
+	)
+	waitPTYContainsAfter(t, command, output, mark, "Thread: child-gamma")
 	explorerResizeMark := output.size()
 	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 64, Rows: 22}); err != nil {
 		t.Fatalf("resize Task Explorer PTY: %v", err)
 	}
 	output.setSize(64, 22)
 	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Task Explorer")
-	waitPTYContainsAfter(t, command, output, explorerResizeMark, "[active]")
+	waitPTYContainsAfter(t, command, output, explorerResizeMark, "[all]")
+	waitPTYContainsAfter(t, command, output, explorerResizeMark, "[lineage]")
+	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Thread: child-gamma")
+	writePTY(t, terminal, "hhh")
 	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Tabs: overview [activity]")
 	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Tab focus")
 	writePTY(t, terminal, "g")
 	writePTY(t, terminal, "h")
 	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Tabs: [overview] activity")
 	writePTY(t, terminal, "\x1b[Z")
+	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Focus: list")
+	writePTY(t, terminal, "f")
+	waitPTYContainsAfter(t, command, output, explorerResizeMark, "[active]")
+	writePTY(t, terminal, "\t")
 	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Focus: list")
 	explorerResizeMark = output.size()
 	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 100, Rows: 28}); err != nil {
@@ -300,7 +358,9 @@ func runTUIWorkflowHelper(t *testing.T) {
 	details["agent-gamma"] = engine.AgentDetailSnapshot{
 		Revision: 1,
 		Agent: engine.RuntimeAgentSnapshot{
-			AgentID: "agent-gamma", ThreadID: "child-gamma", Name: "gamma reviewer", Status: "failed",
+			AgentID: "agent-gamma", Generation: 1,
+			SessionID: "session-gamma", ThreadID: "child-gamma",
+			Name: "gamma reviewer", Status: "failed",
 			Error: "model request failed", TranscriptPath: "/tmp/agent-gamma.jsonl", OutputFile: "/tmp/agent-gamma.output",
 		},
 		Thread: engine.RuntimeThreadSnapshot{
@@ -373,6 +433,71 @@ func runTUIWorkflowHelper(t *testing.T) {
 		return snapshot
 	}
 	app.taskExplorer.SetSnapshotProvider(explorerProvider)
+	app.taskExplorer.SetTranscriptProvider(func(
+		request engine.AgentTranscriptPageRequest,
+	) (engine.AgentTranscriptPage, bool, error) {
+		execution, ok := taskExplorerExecutionByAgent(
+			explorerProvider(),
+			request.AgentID,
+		)
+		if !ok || execution.Key.Generation != request.Generation {
+			return engine.AgentTranscriptPage{}, false, nil
+		}
+		detail, ok := details[request.AgentID]
+		if !ok {
+			return engine.AgentTranscriptPage{}, false, nil
+		}
+		messages := make(
+			[]engine.AgentTranscriptMessage,
+			0,
+			len(detail.Messages),
+		)
+		for _, message := range detail.Messages {
+			messages = append(messages, engine.AgentTranscriptMessage{
+				ID: message.ID, TranscriptEntryID: message.ID,
+				Role: message.Role, Content: message.Content,
+				Completed: message.Completed,
+			})
+		}
+		return engine.AgentTranscriptPage{
+			Revision: 1, AgentID: request.AgentID,
+			SessionID: execution.SessionID, ThreadID: execution.ThreadID,
+			Generation: execution.Key.Generation,
+			AttachMode: engine.ThreadModeReplayOnly,
+			Storage:    "durable",
+			Messages:   messages,
+		}, true, nil
+	})
+	app.taskExplorer.SetExecutionDetailProvider(func(
+		request engine.AgentExecutionDetailRequest,
+	) (engine.AgentExecutionDetail, bool, error) {
+		execution, ok := taskExplorerExecutionByAgent(
+			explorerProvider(),
+			request.AgentID,
+		)
+		if !ok || execution.Key.Generation != request.Generation ||
+			execution.SessionID != request.SessionID ||
+			execution.ThreadID != request.ThreadID {
+			return engine.AgentExecutionDetail{}, false, nil
+		}
+		detail, ok := details[request.AgentID]
+		if !ok || detail.Agent.AgentID != request.AgentID ||
+			detail.Agent.Generation != request.Generation ||
+			detail.Agent.SessionID != request.SessionID ||
+			detail.Agent.ThreadID != request.ThreadID {
+			return engine.AgentExecutionDetail{}, false, nil
+		}
+		result := engine.AgentExecutionDetail{
+			Revision: detail.Revision,
+			Agent:    detail.Agent,
+		}
+		if request.IncludeOutput {
+			result.Output = detail.Output
+			result.OutputTruncated = detail.OutputTruncated
+			result.LoadError = detail.LoadError
+		}
+		return result, true, nil
+	})
 	app.backgroundTasks.SetExplorerSnapshotProvider(explorerProvider)
 	app.teamsPanel.SetExplorerSnapshotProvider(explorerProvider)
 	app.teamsPanel.SetDetailProvider(app.agentDetailProvider)

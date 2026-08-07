@@ -72,6 +72,9 @@ type taskExplorerDetailTab uint8
 const (
 	taskExplorerDetailOverview taskExplorerDetailTab = iota
 	taskExplorerDetailActivity
+	taskExplorerDetailTranscript
+	taskExplorerDetailOutput
+	taskExplorerDetailLineage
 )
 
 type taskExplorerCommand uint8
@@ -255,32 +258,37 @@ func summarizeTaskExplorer(snapshot engine.TaskExplorerSnapshot) taskExplorerSum
 // TaskExplorerPanel owns only presentation-local state. Runtime ordering,
 // bounded facts, identity, and action vocabulary remain engine-owned.
 type TaskExplorerPanel struct {
-	styles      Styles
-	environment RenderEnvironment
-	provider    func() engine.TaskExplorerSnapshot
+	styles                  Styles
+	environment             RenderEnvironment
+	provider                func() engine.TaskExplorerSnapshot
+	transcriptProvider      agentTranscriptPageProvider
+	executionDetailProvider taskExplorerExecutionDetailProvider
 
-	section      taskExplorerSection
-	teamOnly     bool
-	filter       taskExplorerFilter
-	focus        taskExplorerFocus
-	search       string
-	searchFocus  bool
-	detail       bool
-	detailTab    taskExplorerDetailTab
-	detailOffset int
-	cursor       int
-	offset       int
-	selection    taskExplorerSelection
-	snapshot     engine.TaskExplorerSnapshot
-	rows         []taskExplorerRow
-	action       func(engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult
-	actionIntent *taskExplorerActionIntent
-	actionPrompt taskExplorerActionPrompt
-	actionText   string
-	notice       string
-	switchTarget *taskExplorerNavigationIntent
-	geometry     taskExplorerGeometry
-	lastHeight   int
+	section         taskExplorerSection
+	teamOnly        bool
+	filter          taskExplorerFilter
+	focus           taskExplorerFocus
+	search          string
+	searchFocus     bool
+	detail          bool
+	detailTab       taskExplorerDetailTab
+	detailOffset    int
+	transcript      agentTranscriptPager
+	executionDetail taskExplorerExecutionDetailState
+	cursor          int
+	offset          int
+	selection       taskExplorerSelection
+	snapshot        engine.TaskExplorerSnapshot
+	rows            []taskExplorerRow
+	action          func(engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult
+	actionIntent    *taskExplorerActionIntent
+	actionPrompt    taskExplorerActionPrompt
+	actionText      string
+	notice          string
+	switchTarget    *taskExplorerNavigationIntent
+	geometry        taskExplorerGeometry
+	lastWidth       int
+	lastHeight      int
 }
 
 func NewTaskExplorerPanel(styles Styles) *TaskExplorerPanel {
@@ -321,6 +329,18 @@ func (p *TaskExplorerPanel) SetActionProvider(
 	p.action = action
 }
 
+func (p *TaskExplorerPanel) SetTranscriptProvider(
+	provider agentTranscriptPageProvider,
+) {
+	p.transcriptProvider = provider
+}
+
+func (p *TaskExplorerPanel) SetExecutionDetailProvider(
+	provider taskExplorerExecutionDetailProvider,
+) {
+	p.executionDetailProvider = provider
+}
+
 func (p *TaskExplorerPanel) Show(section taskExplorerSection, teamOnly bool) {
 	p.section = section
 	p.teamOnly = teamOnly
@@ -348,6 +368,7 @@ func (p *TaskExplorerPanel) Refresh() {
 	}
 	p.rows = p.filteredRows()
 	p.restoreSelection(previous, previousIndex)
+	p.bindSelectedExecutionDetail()
 }
 
 func cloneTaskExplorerSnapshotForPanel(
@@ -420,6 +441,8 @@ func cloneTaskExplorerHiddenMap(source map[string]int) map[string]int {
 func (p *TaskExplorerPanel) resetDetailProjection() {
 	p.detailTab = taskExplorerDetailOverview
 	p.detailOffset = 0
+	p.transcript.reset()
+	p.executionDetail.reset()
 }
 
 func (p *TaskExplorerPanel) restoreSelection(
@@ -619,7 +642,7 @@ func (p *TaskExplorerPanel) move(delta, height int) {
 	p.ensureVisible(max(1, height-7))
 }
 
-func (p *TaskExplorerPanel) detailBodyLines() []string {
+func (p *TaskExplorerPanel) detailBodyLines(width int) []string {
 	row, ok := p.selectedRow()
 	if !ok {
 		return []string{"No selection"}
@@ -631,12 +654,74 @@ func (p *TaskExplorerPanel) detailBodyLines() []string {
 		return taskExplorerWorkItemOverviewLines(*row.work)
 	}
 	if row.execution != nil {
-		if p.detailTab == taskExplorerDetailActivity {
+		switch p.detailTab {
+		case taskExplorerDetailActivity:
 			return p.executionActivityLines(*row.execution)
+		case taskExplorerDetailTranscript:
+			if !p.transcript.selection.valid() && !p.transcript.initialized {
+				return []string{"Execution transcript is unavailable for this exact generation"}
+			}
+			return buildAgentTranscriptPageLinesWithProfile(
+				p.environment.profile,
+				p.transcript,
+				max(12, width),
+			)
+		case taskExplorerDetailOutput, taskExplorerDetailLineage:
+			return p.executionDetailLines(p.detailTab, width)
+		default:
+			return taskExplorerExecutionOverviewLines(*row.execution)
 		}
-		return taskExplorerExecutionOverviewLines(*row.execution)
 	}
 	return []string{"No selection"}
+}
+
+func (p *TaskExplorerPanel) executionDetailLines(
+	tab taskExplorerDetailTab,
+	width int,
+) []string {
+	state := p.executionDetail.tabState(tab)
+	label := taskExplorerDetailTabLabel(tab)
+	if state.loading && !state.initialized {
+		return []string{"Loading " + label + "..."}
+	}
+	if !state.initialized || state.unavailable {
+		return []string{fmt.Sprintf(
+			"Execution %s is unavailable for this exact generation",
+			label,
+		)}
+	}
+	detail := engine.AgentDetailSnapshot{
+		Revision:        state.detail.Revision,
+		Agent:           state.detail.Agent,
+		Output:          state.detail.Output,
+		OutputTruncated: state.detail.OutputTruncated,
+		LoadError:       state.detail.LoadError,
+	}
+	var lines []string
+	if tab == taskExplorerDetailOutput {
+		lines = buildAgentOutputLines(p.environment.profile, detail, max(12, width))
+	} else {
+		lines = buildAgentLineageLines(p.environment.profile, detail, max(12, width))
+	}
+	if detail.LoadError != "" {
+		lines = append(lines, "", "Read warning: "+detail.LoadError)
+	}
+	return lines
+}
+
+func taskExplorerDetailTabLabel(tab taskExplorerDetailTab) string {
+	switch tab {
+	case taskExplorerDetailActivity:
+		return "activity"
+	case taskExplorerDetailTranscript:
+		return "transcript"
+	case taskExplorerDetailOutput:
+		return "output"
+	case taskExplorerDetailLineage:
+		return "lineage"
+	default:
+		return "overview"
+	}
 }
 
 func (p *TaskExplorerPanel) detailViewportRows(height int) int {
@@ -647,7 +732,7 @@ func (p *TaskExplorerPanel) detailViewportRows(height int) int {
 }
 
 func (p *TaskExplorerPanel) moveDetail(delta, height int) {
-	rows := p.detailBodyLines()
+	rows := p.detailBodyLines(p.detailBodyWidth())
 	visible := p.detailViewportRows(height)
 	maxOffset := max(0, len(rows)-visible)
 	p.detailOffset = min(max(p.detailOffset+delta, 0), maxOffset)
@@ -657,54 +742,202 @@ func (p *TaskExplorerPanel) moveDetail(delta, height int) {
 }
 
 func (p *TaskExplorerPanel) moveDetailToEnd(height int) {
-	rows := p.detailBodyLines()
+	rows := p.detailBodyLines(p.detailBodyWidth())
 	visible := p.detailViewportRows(height)
 	p.detailOffset = max(0, len(rows)-visible)
 	p.invalidateGeometry()
 }
 
-func (p *TaskExplorerPanel) switchDetailTab(tab taskExplorerDetailTab) {
-	if tab > taskExplorerDetailActivity {
-		tab = taskExplorerDetailActivity
+func (p *TaskExplorerPanel) detailBodyWidth() int {
+	if p.geometry.detail.Width > 0 {
+		return max(12, p.geometry.detail.Width)
+	}
+	return max(12, p.lastWidth-4)
+}
+
+func (p *TaskExplorerPanel) maxDetailTab() taskExplorerDetailTab {
+	if _, ok := p.selectedExecution(); ok {
+		return taskExplorerDetailLineage
+	}
+	return taskExplorerDetailActivity
+}
+
+func (p *TaskExplorerPanel) switchDetailTab(
+	tab taskExplorerDetailTab,
+) tea.Cmd {
+	maximum := p.maxDetailTab()
+	if tab > maximum {
+		tab = maximum
+	}
+	if tab == p.detailTab {
+		return nil
+	}
+	switch p.detailTab {
+	case taskExplorerDetailTranscript:
+		p.transcript.invalidate()
+	case taskExplorerDetailOutput, taskExplorerDetailLineage:
+		p.executionDetail.invalidate(p.detailTab)
 	}
 	p.detailTab = tab
 	p.detailOffset = 0
 	p.invalidateGeometry()
+	return p.ensureLazyDetail(false)
 }
 
 func (p *TaskExplorerPanel) handleDetailNavigation(
 	msg tea.KeyPressMsg,
 	height int,
-) bool {
+) (bool, tea.Cmd) {
 	command, ok := resolveTaskExplorerCommand(msg)
 	if ok {
 		switch command {
 		case taskExplorerCommandPreviousDetailTab:
-			p.switchDetailTab(taskExplorerDetailOverview)
-			return true
+			previous := p.detailTab
+			if previous > taskExplorerDetailOverview {
+				previous--
+			}
+			return true, p.switchDetailTab(previous)
 		case taskExplorerCommandNextDetailTab:
-			p.switchDetailTab(taskExplorerDetailActivity)
-			return true
+			next := p.detailTab
+			if next < p.maxDetailTab() {
+				next++
+			}
+			return true, p.switchDetailTab(next)
 		}
 	}
 	page := p.detailViewportRows(height)
 	switch msg.String() {
 	case "up", "k":
 		p.moveDetail(-1, height)
+		if p.detailTab == taskExplorerDetailTranscript && p.detailOffset == 0 {
+			return true, p.requestOlderTranscript()
+		}
 	case "down", "j":
 		p.moveDetail(1, height)
 	case "pgup":
 		p.moveDetail(-page, height)
+		if p.detailTab == taskExplorerDetailTranscript && p.detailOffset == 0 {
+			return true, p.requestOlderTranscript()
+		}
 	case "pgdown":
 		p.moveDetail(page, height)
 	case "home", "g":
 		p.detailOffset = 0
 		p.invalidateGeometry()
+		if p.detailTab == taskExplorerDetailTranscript {
+			return true, p.requestOlderTranscript()
+		}
 	case "end", "G":
 		p.moveDetailToEnd(height)
 	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+func (p *TaskExplorerPanel) ensureLazyDetail(force bool) tea.Cmd {
+	if _, ok := p.selectedExecution(); !ok {
+		return nil
+	}
+	p.bindSelectedExecutionDetail()
+	switch p.detailTab {
+	case taskExplorerDetailTranscript:
+		if force {
+			p.transcript.invalidate()
+		}
+		request, started := p.transcript.begin(
+			agentTranscriptSurfaceTaskExplorer,
+			force,
+		)
+		if !started {
+			return nil
+		}
+		request.tab = taskExplorerDetailTranscript
+		if command := agentTranscriptPageCmd(p.transcriptProvider, request); command != nil {
+			return command
+		}
+		return func() tea.Msg {
+			return agentTranscriptPageLoadedMsg{request: request}
+		}
+	case taskExplorerDetailOutput, taskExplorerDetailLineage:
+		request, started := p.executionDetail.begin(p.detailTab, force)
+		if !started {
+			return nil
+		}
+		return taskExplorerExecutionDetailCmd(
+			p.executionDetailProvider,
+			request,
+		)
+	default:
+		return nil
+	}
+}
+
+func (p *TaskExplorerPanel) requestOlderTranscript() tea.Cmd {
+	if p.detailTab != taskExplorerDetailTranscript {
+		return nil
+	}
+	request, started := p.transcript.older(agentTranscriptSurfaceTaskExplorer)
+	if !started {
+		return nil
+	}
+	request.tab = taskExplorerDetailTranscript
+	if command := agentTranscriptPageCmd(p.transcriptProvider, request); command != nil {
+		return command
+	}
+	return func() tea.Msg {
+		return agentTranscriptPageLoadedMsg{request: request}
+	}
+}
+
+func (p *TaskExplorerPanel) applyTranscriptPage(
+	msg agentTranscriptPageLoadedMsg,
+) bool {
+	execution, ok := p.selectedExecution()
+	if !ok || p.detailTab != taskExplorerDetailTranscript ||
+		msg.request.surface != agentTranscriptSurfaceTaskExplorer ||
+		msg.request.tab != taskExplorerDetailTranscript ||
+		msg.request.selection.AgentID != execution.Key.AgentID ||
+		msg.request.selection.Generation != execution.Key.Generation ||
+		msg.request.selection.ThreadID != execution.ThreadID {
+		p.transcript.discard(msg)
 		return false
 	}
+	if msg.err == nil && msg.found &&
+		(msg.page.SessionID != execution.SessionID ||
+			msg.page.ThreadID != execution.ThreadID) {
+		msg.page = engine.AgentTranscriptPage{}
+		msg.err = engine.ErrAgentTranscriptSelectionChanged
+	}
+	if !p.transcript.apply(msg) {
+		return false
+	}
+	if msg.err != nil || !msg.found || p.transcript.err != "" {
+		p.transcript.err = "Agent transcript is unavailable for this exact generation"
+	}
+	p.detailOffset = min(
+		p.detailOffset,
+		max(0, len(p.detailBodyLines(p.detailBodyWidth()))-p.detailViewportRows(p.lastHeight)),
+	)
+	p.invalidateGeometry()
+	return true
+}
+
+func (p *TaskExplorerPanel) applyExecutionDetail(
+	msg taskExplorerExecutionDetailLoadedMsg,
+) bool {
+	execution, ok := p.selectedExecution()
+	if !ok || p.detailTab != msg.request.tab ||
+		p.selection != msg.request.selection ||
+		execution.SessionID != msg.request.sessionID ||
+		execution.ThreadID != msg.request.threadID {
+		return false
+	}
+	if !p.executionDetail.apply(msg) {
+		return false
+	}
+	p.detailOffset = 0
+	p.invalidateGeometry()
 	return true
 }
 
@@ -728,6 +961,24 @@ func (p *TaskExplorerPanel) selectedExecution() (
 		return nil, false
 	}
 	return row.execution, true
+}
+
+func (p *TaskExplorerPanel) bindSelectedExecutionDetail() {
+	execution, ok := p.selectedExecution()
+	if !ok {
+		return
+	}
+	mode := engine.ThreadModeLiveAttach
+	if execution.ReplayOnly ||
+		execution.Phase == engine.TaskExplorerExecutionReplayOnly {
+		mode = engine.ThreadModeReplayOnly
+	}
+	p.transcript.bind(agentTranscriptSelectionFromExecution(*execution, mode))
+	p.executionDetail.bind(taskExplorerExecutionDetailIdentity{
+		selection: p.selection,
+		sessionID: execution.SessionID,
+		threadID:  execution.ThreadID,
+	})
 }
 
 func (p *TaskExplorerPanel) actionAllowed(
@@ -968,7 +1219,7 @@ func (p *TaskExplorerPanel) inspectSelection() {
 	p.setFocus(taskExplorerFocusDetail)
 }
 
-func (p *TaskExplorerPanel) handleCommand(command taskExplorerCommand) {
+func (p *TaskExplorerPanel) handleCommand(command taskExplorerCommand) tea.Cmd {
 	switch command {
 	case taskExplorerCommandInspect:
 		p.inspectSelection()
@@ -1004,6 +1255,7 @@ func (p *TaskExplorerPanel) handleCommand(command taskExplorerCommand) {
 		}
 	case taskExplorerCommandRefresh:
 		p.Refresh()
+		return p.ensureLazyDetail(true)
 	case taskExplorerCommandFilter:
 		p.setFocus(taskExplorerFocusControls)
 		p.cycleFilter()
@@ -1014,19 +1266,44 @@ func (p *TaskExplorerPanel) handleCommand(command taskExplorerCommand) {
 		// The caller retains the key event so Shift+Tab can choose direction.
 	case taskExplorerCommandPreviousDetailTab:
 		if p.focus == taskExplorerFocusDetail {
-			p.switchDetailTab(taskExplorerDetailOverview)
+			previous := p.detailTab
+			if previous > taskExplorerDetailOverview {
+				previous--
+			}
+			return p.switchDetailTab(previous)
 		}
 	case taskExplorerCommandNextDetailTab:
 		if p.focus == taskExplorerFocusDetail {
-			p.switchDetailTab(taskExplorerDetailActivity)
+			next := p.detailTab
+			if next < p.maxDetailTab() {
+				next++
+			}
+			return p.switchDetailTab(next)
 		}
 	}
+	return nil
 }
 
 func (p *TaskExplorerPanel) HandleKey(
 	msg tea.KeyPressMsg,
 	height int,
 ) (dismissed bool) {
+	dismissed, command := p.HandleKeyWithCmd(msg, height)
+	if command != nil {
+		switch p.detailTab {
+		case taskExplorerDetailTranscript:
+			p.transcript.invalidate()
+		case taskExplorerDetailOutput, taskExplorerDetailLineage:
+			p.executionDetail.invalidate(p.detailTab)
+		}
+	}
+	return dismissed
+}
+
+func (p *TaskExplorerPanel) HandleKeyWithCmd(
+	msg tea.KeyPressMsg,
+	height int,
+) (dismissed bool, command tea.Cmd) {
 	if p.actionPrompt == taskExplorerActionPromptInput &&
 		p.actionIntent != nil {
 		switch msg.String() {
@@ -1049,7 +1326,7 @@ func (p *TaskExplorerPanel) HandleKey(
 				p.actionText += msg.Text
 			}
 		}
-		return false
+		return false, nil
 	}
 	if p.actionPrompt == taskExplorerActionPromptConfirm &&
 		p.actionIntent != nil {
@@ -1062,7 +1339,7 @@ func (p *TaskExplorerPanel) HandleKey(
 			p.clearActionIntent()
 			p.notice = "Action cancelled"
 		}
-		return false
+		return false, nil
 	}
 	if p.searchFocus {
 		switch msg.String() {
@@ -1089,22 +1366,25 @@ func (p *TaskExplorerPanel) HandleKey(
 				p.refilter()
 			}
 		}
-		return false
+		return false, nil
 	}
 
 	switch msg.String() {
 	case "esc":
 		if p.focus != taskExplorerFocusList {
 			p.setFocus(taskExplorerFocusList)
-			return false
+			return false, nil
 		}
-		return true
+		p.resetDetailProjection()
+		return true, nil
 	case "q", "ctrl+t":
-		return true
+		p.resetDetailProjection()
+		return true, nil
 	}
-	if p.focus == taskExplorerFocusDetail &&
-		p.handleDetailNavigation(msg, height) {
-		return false
+	if p.focus == taskExplorerFocusDetail {
+		if handled, detailCommand := p.handleDetailNavigation(msg, height); handled {
+			return false, detailCommand
+		}
 	}
 
 	switch msg.String() {
@@ -1129,20 +1409,21 @@ func (p *TaskExplorerPanel) HandleKey(
 	default:
 		command, ok := resolveTaskExplorerCommand(msg)
 		if !ok {
-			return false
+			return false, nil
 		}
 		if command == taskExplorerCommandFocus {
 			p.cycleFocus(msg.String() == "shift+tab")
-			return false
+			return false, nil
 		}
-		p.handleCommand(command)
+		return false, p.handleCommand(command)
 	}
-	return false
+	return false, nil
 }
 
 func (p *TaskExplorerPanel) Render(width, height int) string {
 	width = max(width, 1)
 	height = max(height, 1)
+	p.lastWidth = width
 	p.lastHeight = height
 	p.geometry = taskExplorerGeometry{
 		filterRects: make(map[taskExplorerFilter]layoutRect),
@@ -1224,7 +1505,7 @@ func (p *TaskExplorerPanel) Render(width, height int) string {
 		p.geometry.detail = layoutRect{
 			Y: bodyStart, Width: width, Height: len(body),
 		}
-		p.geometry.detailRows = p.renderedDetailBodyRows(len(body))
+		p.geometry.detailRows = p.renderedDetailBodyRows(width, len(body))
 	} else {
 		inline := []string(nil)
 		if !compact {
@@ -1244,7 +1525,7 @@ func (p *TaskExplorerPanel) Render(width, height int) string {
 			p.geometry.detail = layoutRect{
 				Y: detailY, Width: width, Height: detailHeight,
 			}
-			p.geometry.detailRows = p.renderedDetailBodyRows(detailHeight)
+			p.geometry.detailRows = p.renderedDetailBodyRows(width, detailHeight)
 			lines = append(lines, inline...)
 		}
 	}
@@ -1603,12 +1884,12 @@ func (p *TaskExplorerPanel) renderInlineDetail(width int) []string {
 
 func (p *TaskExplorerPanel) renderDetail(width, visible int) []string {
 	visible = max(1, visible)
-	body := p.detailBodyLines()
+	body := p.detailBodyLines(width)
 	bodyRows, showRange := taskExplorerDetailBodyCapacity(visible, len(body))
 	maxOffset := max(0, len(body)-bodyRows)
 	start := min(max(p.detailOffset, 0), maxOffset)
 	end := min(len(body), start+bodyRows)
-	lines := []string{p.detailHeader()}
+	lines := []string{p.detailHeader(width)}
 	if bodyRows > 0 {
 		lines = append(lines, body[start:end]...)
 	}
@@ -1632,7 +1913,7 @@ func (p *TaskExplorerPanel) renderDetail(width, visible int) []string {
 	return lines
 }
 
-func (p *TaskExplorerPanel) detailHeader() string {
+func (p *TaskExplorerPanel) detailHeader(width int) string {
 	kind := "Selection"
 	if row, ok := p.selectedRow(); ok {
 		switch {
@@ -1642,11 +1923,31 @@ func (p *TaskExplorerPanel) detailHeader() string {
 			kind = "Execution"
 		}
 	}
-	tabs := "[overview] activity"
-	if p.detailTab == taskExplorerDetailActivity {
-		tabs = "overview [activity]"
+	maximum := p.maxDetailTab()
+	tabLabels := make([]string, 0, int(maximum)+1)
+	for tab := taskExplorerDetailOverview; tab <= maximum; tab++ {
+		label := taskExplorerDetailTabLabel(tab)
+		if tab == p.detailTab {
+			label = "[" + label + "]"
+		}
+		tabLabels = append(tabLabels, label)
 	}
-	return fmt.Sprintf("Detail · %s · Tabs: %s", kind, tabs)
+	header := fmt.Sprintf(
+		"Detail · %s · Tabs: %s",
+		kind,
+		strings.Join(tabLabels, " "),
+	)
+	if p.environment.profile.measure(header, 0) <= width {
+		return header
+	}
+	compactTabs := "[" + taskExplorerDetailTabLabel(p.detailTab) + "]"
+	switch p.detailTab {
+	case taskExplorerDetailOverview:
+		compactTabs = "[overview] activity"
+	case taskExplorerDetailActivity:
+		compactTabs = "overview [activity]"
+	}
+	return fmt.Sprintf("Detail · %s · Tabs: %s", kind, compactTabs)
 }
 
 func taskExplorerDetailBodyCapacity(visible, bodyLength int) (
@@ -1916,13 +2217,16 @@ func (p *TaskExplorerPanel) captureWideBodyGeometry(
 		Width:  max(1, width-leftWidth-3),
 		Height: len(detail),
 	}
-	p.geometry.detailRows = p.renderedDetailBodyRows(len(detail))
+	p.geometry.detailRows = p.renderedDetailBodyRows(
+		max(1, width-leftWidth-3),
+		len(detail),
+	)
 }
 
-func (p *TaskExplorerPanel) renderedDetailBodyRows(visible int) int {
+func (p *TaskExplorerPanel) renderedDetailBodyRows(width, visible int) int {
 	rows, _ := taskExplorerDetailBodyCapacity(
 		visible,
-		len(p.detailBodyLines()),
+		len(p.detailBodyLines(width)),
 	)
 	return rows
 }

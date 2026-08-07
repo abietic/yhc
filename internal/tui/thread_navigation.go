@@ -448,6 +448,14 @@ func (a *App) applyAgentTranscriptPage(msg agentTranscriptPageLoadedMsg) bool {
 		return a.backgroundTasks != nil && a.backgroundTasks.applyTranscriptPage(msg)
 	case agentTranscriptSurfaceTeams:
 		return a.teamsPanel != nil && a.teamsPanel.applyTranscriptPage(msg)
+	case agentTranscriptSurfaceTaskExplorer:
+		if a.state != StateTaskPanel || a.taskExplorer == nil {
+			if a.taskExplorer != nil {
+				a.taskExplorer.transcript.discard(msg)
+			}
+			return false
+		}
+		return a.taskExplorer.applyTranscriptPage(msg)
 	default:
 		return false
 	}

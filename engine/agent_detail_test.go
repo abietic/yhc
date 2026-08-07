@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -157,6 +158,187 @@ func TestMergeAgentDetailMessagesBoundsAndDisambiguatesDuplicateIDs(t *testing.T
 		t.Fatalf("bounded message count = %d, want %d", len(merged), maxAgentDetailMessages)
 	}
 	assertUniqueAgentDetailMessageIDs(t, merged)
+}
+
+func TestAgentExecutionDetailDoesNotReuseTerminalOutputForLiveGeneration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.out")
+	if err := os.WriteFile(path, []byte("previous-generation-secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := NewRuntimeStateStore()
+	agent := RuntimeAgentSnapshot{
+		AgentID: "agent-live", Generation: 7, SessionID: "session-live", ThreadID: "thread-live",
+		Status: "running", OutputFile: path,
+	}
+	if err := store.RestoreAgentSnapshot(agent, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	want := store.TaskExplorerSnapshot("").Executions[RuntimeExecutionKey{AgentID: agent.AgentID, Generation: agent.Generation}].Agent
+	engine := &QueryEngine{runtimeState: store}
+
+	detail, found, err := engine.AgentExecutionDetail(AgentExecutionDetailRequest{
+		AgentID: agent.AgentID, Generation: agent.Generation, SessionID: agent.SessionID, ThreadID: agent.ThreadID, IncludeOutput: true,
+	})
+	if err != nil || !found {
+		t.Fatalf("live exact detail: found=%v err=%v", found, err)
+	}
+	if detail.Revision == 0 || !reflect.DeepEqual(detail.Agent, want) {
+		t.Fatalf("live detail lineage = %#v, want exact %#v", detail, want)
+	}
+	if detail.Output != "" || detail.OutputTruncated || detail.LoadError != "" {
+		t.Fatalf("live generation reused terminal output = %#v", detail)
+	}
+}
+
+func TestAgentExecutionDetailRetainsTerminalCurrentGeneration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.out")
+	if err := os.WriteFile(path, []byte("terminal result"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := NewRuntimeStateStore()
+	agent := RuntimeAgentSnapshot{
+		AgentID: "agent-terminal", Generation: 3, SessionID: "session-terminal", ThreadID: "thread-terminal",
+		Status: "completed", OutputFile: path,
+	}
+	if err := store.RestoreAgentSnapshot(agent, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	engine := &QueryEngine{runtimeState: store}
+
+	detail, found, err := engine.AgentExecutionDetail(AgentExecutionDetailRequest{
+		AgentID: agent.AgentID, Generation: agent.Generation, SessionID: agent.SessionID, ThreadID: agent.ThreadID, IncludeOutput: true,
+	})
+	if err != nil || !found || detail.Agent.Status != "completed" || detail.Output != "terminal result" || detail.LoadError != "" {
+		t.Fatalf("terminal exact detail = %#v, found=%v err=%v", detail, found, err)
+	}
+}
+
+func TestAgentExecutionDetailRejectsHistoricalGenerationBeforeOutputLoad(t *testing.T) {
+	store := NewRuntimeStateStore()
+	older := RuntimeAgentSnapshot{
+		AgentID: "agent-reused", Generation: 1, SessionID: "session-old", ThreadID: "thread-old",
+		Status: "completed", OutputFile: filepath.Join(t.TempDir(), "old.out"),
+	}
+	if err := store.RestoreAgentSnapshot(older, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	newer := older
+	newer.Generation = 2
+	newer.SessionID = "session-new"
+	newer.ThreadID = "thread-new"
+	newer.OutputFile = t.TempDir() // A directory would produce a distinct read error if I/O ran first.
+	if err := store.RestoreAgentSnapshot(newer, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	engine := &QueryEngine{runtimeState: store}
+
+	detail, found, err := engine.AgentExecutionDetail(AgentExecutionDetailRequest{
+		AgentID: older.AgentID, Generation: older.Generation, SessionID: older.SessionID, ThreadID: older.ThreadID, IncludeOutput: true,
+	})
+	if !errors.Is(err, ErrAgentExecutionDetailSelectionChanged) {
+		t.Fatalf("historical selection error = %v, want stale sentinel", err)
+	}
+	if found || !reflect.DeepEqual(detail.Agent, RuntimeAgentSnapshot{}) || detail.Output != "" || detail.LoadError != "" {
+		t.Fatalf("historical selection exposed state = %#v, found=%v", detail, found)
+	}
+}
+
+func TestAgentExecutionDetailRejectsMismatchedLineage(t *testing.T) {
+	store := NewRuntimeStateStore()
+	agent := RuntimeAgentSnapshot{AgentID: "agent-lineage", Generation: 4, SessionID: "session-ok", ThreadID: "thread-ok", Status: "running"}
+	if err := store.RestoreAgentSnapshot(agent, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	engine := &QueryEngine{runtimeState: store}
+	for _, request := range []AgentExecutionDetailRequest{
+		{AgentID: agent.AgentID, Generation: agent.Generation, SessionID: "wrong-session", ThreadID: agent.ThreadID},
+		{AgentID: agent.AgentID, Generation: agent.Generation, SessionID: agent.SessionID, ThreadID: "wrong-thread"},
+	} {
+		detail, found, err := engine.AgentExecutionDetail(request)
+		if !errors.Is(err, ErrAgentExecutionDetailSelectionChanged) {
+			t.Fatalf("mismatched lineage error = %v, want stale sentinel", err)
+		}
+		if found || !reflect.DeepEqual(detail.Agent, RuntimeAgentSnapshot{}) || detail.Output != "" || detail.LoadError != "" {
+			t.Fatalf("mismatched lineage exposed state = %#v, found=%v", detail, found)
+		}
+	}
+}
+
+func TestAgentExecutionDetailSkipsOutputLoadWhenNotRequested(t *testing.T) {
+	store := NewRuntimeStateStore()
+	agent := RuntimeAgentSnapshot{
+		AgentID: "agent-metadata", Generation: 8, SessionID: "session-metadata", ThreadID: "thread-metadata",
+		Status: "running", OutputFile: t.TempDir(), // Reading a directory deterministically fails.
+	}
+	if err := store.RestoreAgentSnapshot(agent, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	want := store.TaskExplorerSnapshot("").Executions[RuntimeExecutionKey{AgentID: agent.AgentID, Generation: agent.Generation}].Agent
+	engine := &QueryEngine{runtimeState: store}
+
+	detail, found, err := engine.AgentExecutionDetail(AgentExecutionDetailRequest{
+		AgentID: agent.AgentID, Generation: agent.Generation, SessionID: agent.SessionID, ThreadID: agent.ThreadID,
+	})
+	if err != nil || !found || !reflect.DeepEqual(detail.Agent, want) || detail.Output != "" || detail.OutputTruncated || detail.LoadError != "" {
+		t.Fatalf("metadata-only exact detail = %#v, found=%v err=%v", detail, found, err)
+	}
+}
+
+func TestAgentExecutionDetailRejectsSelectionReplacementDuringOutputRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.out")
+	if err := os.WriteFile(path, []byte("generation-one-output"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := NewRuntimeStateStore()
+	current := RuntimeAgentSnapshot{
+		AgentID: "agent-race", Generation: 1, SessionID: "session-one", ThreadID: "thread-one",
+		Status: "completed", OutputFile: path,
+	}
+	if err := store.RestoreAgentSnapshot(current, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	engine := &QueryEngine{runtimeState: store}
+	request := AgentExecutionDetailRequest{
+		AgentID: current.AgentID, Generation: current.Generation,
+		SessionID: current.SessionID, ThreadID: current.ThreadID,
+		IncludeOutput: true,
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	type readResult struct {
+		detail AgentExecutionDetail
+		found  bool
+		err    error
+	}
+	result := make(chan readResult, 1)
+	go func() {
+		detail, found, err := engine.agentExecutionDetail(request, func(path string) (string, bool, error) {
+			close(entered)
+			<-release
+			return readAgentDetailOutput(path)
+		})
+		result <- readResult{detail: detail, found: found, err: err}
+	}()
+	<-entered
+
+	replacement := current
+	replacement.Generation = 2
+	replacement.SessionID = "session-two"
+	replacement.ThreadID = "thread-two"
+	if err := store.RestoreAgentSnapshot(replacement, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("generation-two-secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	got := <-result
+	if !errors.Is(got.err, ErrAgentExecutionDetailSelectionChanged) {
+		t.Fatalf("replacement error = %v, want stale sentinel", got.err)
+	}
+	if got.found || !reflect.DeepEqual(got.detail, AgentExecutionDetail{}) {
+		t.Fatalf("replacement exposed output = %#v, found=%v", got.detail, got.found)
+	}
 }
 
 func TestReadAgentDetailOutputReturnsBoundedValidUTF8Tail(t *testing.T) {

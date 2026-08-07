@@ -18,6 +18,29 @@ const (
 	maxAgentDetailOutputBytes = 64 * 1024
 )
 
+// ErrAgentExecutionDetailSelectionChanged reports that an exact execution
+// selection is no longer current or no longer has the requested lineage.
+var ErrAgentExecutionDetailSelectionChanged = errors.New("agent execution detail selection changed")
+
+// AgentExecutionDetailRequest selects one current Agent execution generation.
+type AgentExecutionDetailRequest struct {
+	AgentID       string
+	Generation    int64
+	SessionID     string
+	ThreadID      string
+	IncludeOutput bool
+}
+
+// AgentExecutionDetail contains the bounded metadata and optional output for
+// one exact current Agent execution generation.
+type AgentExecutionDetail struct {
+	Revision        uint64
+	Agent           RuntimeAgentSnapshot
+	Output          string
+	OutputTruncated bool
+	LoadError       string
+}
+
 // AgentDetailMessage is the bounded, source-merged message shape used by TUI
 // Agent detail views. It deliberately excludes raw tool output beyond the
 // runtime transcript bounds.
@@ -51,6 +74,85 @@ type AgentDetailSnapshot struct {
 	TotalPausedMS       int64
 	Storage             string
 	LoadError           string
+}
+
+// AgentExecutionDetail reads one exact current execution generation from
+// runtime state. It never falls back to a newer generation or an AgentRunner.
+func (e *QueryEngine) AgentExecutionDetail(
+	request AgentExecutionDetailRequest,
+) (AgentExecutionDetail, bool, error) {
+	return e.agentExecutionDetail(request, readAgentDetailOutput)
+}
+
+func (e *QueryEngine) agentExecutionDetail(
+	request AgentExecutionDetailRequest,
+	readOutput func(string) (string, bool, error),
+) (AgentExecutionDetail, bool, error) {
+	if strings.TrimSpace(request.AgentID) == "" {
+		return AgentExecutionDetail{}, false, fmt.Errorf("agent execution detail: AgentID is required")
+	}
+	if request.Generation <= 0 {
+		return AgentExecutionDetail{}, false, fmt.Errorf("agent execution detail: Generation must be positive")
+	}
+	if strings.TrimSpace(request.SessionID) == "" {
+		return AgentExecutionDetail{}, false, fmt.Errorf("agent execution detail: SessionID is required")
+	}
+	if strings.TrimSpace(request.ThreadID) == "" {
+		return AgentExecutionDetail{}, false, fmt.Errorf("agent execution detail: ThreadID is required")
+	}
+	if e == nil || e.runtimeState == nil {
+		return AgentExecutionDetail{}, false, nil
+	}
+
+	agent, thread, revision, found := e.runtimeState.AgentThreadSnapshot(request.AgentID)
+	if !found {
+		return AgentExecutionDetail{}, false, nil
+	}
+	if !agentExecutionDetailMatches(request, agent, thread) {
+		return AgentExecutionDetail{}, false, fmt.Errorf(
+			"agent execution detail: %w", ErrAgentExecutionDetailSelectionChanged,
+		)
+	}
+
+	detail := AgentExecutionDetail{Revision: revision, Agent: agent}
+	if !request.IncludeOutput || strings.TrimSpace(agent.OutputFile) == "" ||
+		!isRuntimeTerminalAgentStatus(agent.Status) {
+		return detail, true, nil
+	}
+	if readOutput == nil {
+		readOutput = readAgentDetailOutput
+	}
+	output, truncated, err := readOutput(agent.OutputFile)
+	currentAgent, currentThread, _, currentFound := e.runtimeState.AgentThreadSnapshot(request.AgentID)
+	if !currentFound ||
+		!agentExecutionDetailMatches(request, currentAgent, currentThread) ||
+		currentAgent.OutputFile != agent.OutputFile {
+		return AgentExecutionDetail{}, false, fmt.Errorf(
+			"agent execution detail: %w", ErrAgentExecutionDetailSelectionChanged,
+		)
+	}
+	if err != nil {
+		detail.LoadError = joinAgentDetailError("", fmt.Sprintf("output: %v", err))
+	} else {
+		detail.Output = output
+		detail.OutputTruncated = truncated
+	}
+	return detail, true, nil
+}
+
+func agentExecutionDetailMatches(
+	request AgentExecutionDetailRequest,
+	agent RuntimeAgentSnapshot,
+	thread RuntimeThreadSnapshot,
+) bool {
+	return agent.AgentID == request.AgentID &&
+		agent.Generation == request.Generation &&
+		agent.SessionID == request.SessionID &&
+		agent.ThreadID == request.ThreadID &&
+		(thread.SessionID == "" || thread.SessionID == request.SessionID) &&
+		(thread.ThreadID == "" || thread.ThreadID == request.ThreadID) &&
+		(thread.AgentID == "" || thread.AgentID == request.AgentID) &&
+		(thread.AgentGeneration <= 0 || thread.AgentGeneration == request.Generation)
 }
 
 // AgentDetailSnapshot returns one bounded read-only detail model for a
