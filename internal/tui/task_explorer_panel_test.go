@@ -647,9 +647,14 @@ func TestP314ExplorerActionsConfirmPayloadAndResultIdentity(t *testing.T) {
 	panel.Show(taskExplorerExecutions, false)
 
 	panel.HandleKey(tea.KeyPressMsg{Code: 'c', Text: "c"}, 24)
-	if panel.confirm != engine.TaskExplorerActionCancel ||
+	frame := stripANSIForTest(panel.Render(80, 24))
+	if !strings.Contains(frame, "Confirm cancel child@g3? y/N") ||
 		len(requests) != 0 {
-		t.Fatalf("cancel was not held for confirmation: %q %+v", panel.confirm, requests)
+		t.Fatalf(
+			"cancel was not held for confirmation: %q %+v",
+			frame,
+			requests,
+		)
 	}
 	panel.HandleKey(tea.KeyPressMsg{Code: 'y', Text: "y"}, 24)
 	if len(requests) != 1 ||
@@ -695,6 +700,308 @@ func TestP314ExplorerActionsConfirmPayloadAndResultIdentity(t *testing.T) {
 	panel.HandleKey(tea.KeyPressMsg{Code: 'x', Text: "x"}, 24)
 	if got := panel.takeSwitchThread(); got != "" {
 		t.Fatalf("late mismatched result switched to %q", got)
+	}
+}
+
+func TestP471PendingActionIntentCannotRetargetAcrossRefresh(t *testing.T) {
+	actions := []struct {
+		name    string
+		action  engine.TaskExplorerAction
+		start   tea.KeyPressMsg
+		submit  tea.KeyPressMsg
+		payload string
+	}{
+		{
+			name: "send", action: engine.TaskExplorerActionSend,
+			start:  tea.KeyPressMsg{Code: 's', Text: "s"},
+			submit: tea.KeyPressMsg{Code: tea.KeyEnter}, payload: "send payload",
+		},
+		{
+			name: "continue", action: engine.TaskExplorerActionContinue,
+			start:  tea.KeyPressMsg{Code: 'n', Text: "n"},
+			submit: tea.KeyPressMsg{Code: tea.KeyEnter}, payload: "continue payload",
+		},
+		{
+			name: "cancel", action: engine.TaskExplorerActionCancel,
+			start:  tea.KeyPressMsg{Code: 'c', Text: "c"},
+			submit: tea.KeyPressMsg{Code: 'y', Text: "y"},
+		},
+	}
+	refreshes := []struct {
+		name    string
+		updated func(
+			engine.TaskExplorerExecution,
+			engine.TaskExplorerExecution,
+		) []engine.TaskExplorerExecution
+	}{
+		{
+			name: "selected execution removed",
+			updated: func(
+				_ engine.TaskExplorerExecution,
+				replacement engine.TaskExplorerExecution,
+			) []engine.TaskExplorerExecution {
+				return []engine.TaskExplorerExecution{replacement}
+			},
+		},
+		{
+			name: "selected execution retained after reorder",
+			updated: func(
+				original engine.TaskExplorerExecution,
+				replacement engine.TaskExplorerExecution,
+			) []engine.TaskExplorerExecution {
+				return []engine.TaskExplorerExecution{replacement, original}
+			},
+		},
+	}
+
+	for _, actionCase := range actions {
+		for _, refreshCase := range refreshes {
+			t.Run(actionCase.name+"/"+refreshCase.name, func(t *testing.T) {
+				original := p313Execution(
+					"agent-a",
+					1,
+					engine.TaskExplorerExecutionRunning,
+				)
+				original.Name = "same label"
+				original.AllowedActions = []engine.TaskExplorerAction{
+					actionCase.action,
+				}
+				replacement := p313Execution(
+					"agent-b",
+					2,
+					engine.TaskExplorerExecutionRunning,
+				)
+				replacement.Name = "same label"
+				replacement.AllowedActions = []engine.TaskExplorerAction{
+					actionCase.action,
+				}
+
+				snapshot := p313ExplorerSnapshot()
+				snapshot.Revision = engine.TaskExplorerRevision{
+					Board: 7, Runtime: 11,
+				}
+				snapshot.Executions = []engine.TaskExplorerExecution{
+					original,
+					replacement,
+				}
+				panel := NewTaskExplorerPanel(defaultStyles())
+				snapshotCalls := 0
+				panel.SetSnapshotProvider(
+					func() engine.TaskExplorerSnapshot {
+						snapshotCalls++
+						return snapshot
+					},
+				)
+				var requests []engine.TaskExplorerActionRequest
+				panel.SetActionProvider(func(
+					request engine.TaskExplorerActionRequest,
+				) engine.TaskExplorerActionResult {
+					requests = append(requests, request)
+					messageID := request.MessageID
+					if request.Action == engine.TaskExplorerActionSend {
+						messageID = request.RequestID
+					}
+					return engine.TaskExplorerActionResult{
+						RequestID:       request.RequestID,
+						BoardID:         request.BoardID,
+						BoardRevision:   request.BoardRevision,
+						RuntimeRevision: request.RuntimeRevision + 1,
+						AgentID:         request.AgentID,
+						Generation:      request.Generation,
+						MessageID:       messageID,
+						Action:          request.Action,
+						Outcome:         "accepted",
+					}
+				})
+				panel.Show(taskExplorerExecutions, false)
+				panel.HandleKey(actionCase.start, 24)
+
+				snapshot.Revision = engine.TaskExplorerRevision{
+					Board: 8, Runtime: 12,
+				}
+				snapshot.Executions = refreshCase.updated(
+					original,
+					replacement,
+				)
+				panel.Refresh()
+				if actionCase.payload != "" {
+					panel.HandleKey(tea.KeyPressMsg{
+						Code: tea.KeyExtended,
+						Text: actionCase.payload,
+					}, 24)
+				}
+				panel.HandleKey(actionCase.submit, 24)
+
+				if len(requests) != 1 {
+					t.Fatalf("requests = %+v", requests)
+				}
+				if snapshotCalls != 3 {
+					t.Fatalf(
+						"accepted result did not refresh: calls=%d",
+						snapshotCalls,
+					)
+				}
+				request := requests[0]
+				if request.RequestID == "" ||
+					request.BoardID != "board" ||
+					request.BoardRevision != 7 ||
+					request.RuntimeRevision != 11 ||
+					request.AgentID != "agent-a" ||
+					request.Generation != 1 ||
+					request.Action != actionCase.action ||
+					request.Payload != actionCase.payload {
+					t.Fatalf("pending action retargeted: %+v", request)
+				}
+			})
+		}
+	}
+}
+
+func TestP471ActionResultCannotClearNewerPendingIntent(t *testing.T) {
+	original := p313Execution(
+		"agent-a",
+		1,
+		engine.TaskExplorerExecutionRunning,
+	)
+	original.AllowedActions = []engine.TaskExplorerAction{
+		engine.TaskExplorerActionSend,
+	}
+	replacement := p313Execution(
+		"agent-b",
+		2,
+		engine.TaskExplorerExecutionRunning,
+	)
+	replacement.AllowedActions = []engine.TaskExplorerAction{
+		engine.TaskExplorerActionContinue,
+	}
+	snapshot := p313ExplorerSnapshot()
+	snapshot.Revision = engine.TaskExplorerRevision{Board: 7, Runtime: 11}
+	snapshot.Executions = []engine.TaskExplorerExecution{original}
+
+	panel := NewTaskExplorerPanel(defaultStyles())
+	panel.SetSnapshotProvider(
+		func() engine.TaskExplorerSnapshot { return snapshot },
+	)
+	var requests []engine.TaskExplorerActionRequest
+	panel.SetActionProvider(func(
+		request engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult {
+		requests = append(requests, request)
+		if len(requests) == 1 {
+			panel.HandleKey(
+				tea.KeyPressMsg{Code: 'n', Text: "n"},
+				24,
+			)
+		}
+		return engine.TaskExplorerActionResult{
+			RequestID:       request.RequestID,
+			BoardID:         request.BoardID,
+			BoardRevision:   request.BoardRevision,
+			RuntimeRevision: request.RuntimeRevision + 1,
+			AgentID:         request.AgentID,
+			Generation:      request.Generation,
+			MessageID:       request.MessageID,
+			Action:          request.Action,
+			Outcome:         "accepted",
+		}
+	})
+	panel.Show(taskExplorerExecutions, false)
+	panel.HandleKey(tea.KeyPressMsg{Code: 's', Text: "s"}, 24)
+	panel.HandleKey(tea.KeyPressMsg{
+		Code: tea.KeyExtended,
+		Text: "first payload",
+	}, 24)
+
+	snapshot.Revision = engine.TaskExplorerRevision{Board: 8, Runtime: 12}
+	snapshot.Executions = []engine.TaskExplorerExecution{replacement}
+	panel.Refresh()
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 24)
+	panel.HandleKey(tea.KeyPressMsg{
+		Code: tea.KeyExtended,
+		Text: "next payload",
+	}, 24)
+	panel.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}, 24)
+
+	if len(requests) != 2 {
+		t.Fatalf("requests = %+v", requests)
+	}
+	want := []struct {
+		boardRevision   uint64
+		runtimeRevision uint64
+		agentID         string
+		generation      int64
+		action          engine.TaskExplorerAction
+		payload         string
+	}{
+		{
+			boardRevision: 7, runtimeRevision: 11,
+			agentID: "agent-a", generation: 1,
+			action: engine.TaskExplorerActionSend, payload: "first payload",
+		},
+		{
+			boardRevision: 8, runtimeRevision: 12,
+			agentID: "agent-b", generation: 2,
+			action: engine.TaskExplorerActionContinue, payload: "next payload",
+		},
+	}
+	for index, expected := range want {
+		request := requests[index]
+		if request.BoardRevision != expected.boardRevision ||
+			request.RuntimeRevision != expected.runtimeRevision ||
+			request.AgentID != expected.agentID ||
+			request.Generation != expected.generation ||
+			request.Action != expected.action ||
+			request.Payload != expected.payload {
+			t.Fatalf(
+				"request %d = %+v, want %+v",
+				index,
+				request,
+				expected,
+			)
+		}
+	}
+}
+
+func TestP471PendingActionRenderIsPure(t *testing.T) {
+	snapshot := p313ExplorerSnapshot()
+	execution := p313Execution(
+		"agent-a",
+		1,
+		engine.TaskExplorerExecutionRunning,
+	)
+	execution.AllowedActions = []engine.TaskExplorerAction{
+		engine.TaskExplorerActionSend,
+	}
+	snapshot.Executions = []engine.TaskExplorerExecution{execution}
+	snapshotCalls := 0
+	actionCalls := 0
+	panel := NewTaskExplorerPanel(defaultStyles())
+	panel.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		snapshotCalls++
+		return snapshot
+	})
+	panel.SetActionProvider(func(
+		request engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult {
+		actionCalls++
+		return engine.TaskExplorerActionResult{RequestID: request.RequestID}
+	})
+	panel.Show(taskExplorerExecutions, false)
+	panel.HandleKey(tea.KeyPressMsg{Code: 's', Text: "s"}, 24)
+
+	first := stripANSIForTest(panel.Render(80, 24))
+	second := stripANSIForTest(panel.Render(80, 24))
+	if snapshotCalls != 1 || actionCalls != 0 {
+		t.Fatalf(
+			"render dispatched providers: snapshot=%d action=%d",
+			snapshotCalls,
+			actionCalls,
+		)
+	}
+	for index, frame := range []string{first, second} {
+		if !strings.Contains(frame, "send agent-a@g1>") {
+			t.Fatalf("frame %d omitted frozen target:\n%s", index, frame)
+		}
 	}
 }
 

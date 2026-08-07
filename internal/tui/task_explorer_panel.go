@@ -25,6 +25,26 @@ type taskExplorerSelection struct {
 	generation int64
 }
 
+type taskExplorerActionPrompt uint8
+
+const (
+	taskExplorerActionPromptNone taskExplorerActionPrompt = iota
+	taskExplorerActionPromptInput
+	taskExplorerActionPromptConfirm
+)
+
+type taskExplorerActionIntent struct {
+	RequestID       string
+	BoardID         string
+	BoardRevision   uint64
+	RuntimeRevision uint64
+	AgentID         string
+	Generation      int64
+	MessageID       string
+	Action          engine.TaskExplorerAction
+	DisplayLabel    string
+}
+
 func (s taskExplorerSelection) valid() bool {
 	return (s.boardID != "" && s.workID != "") || s.agentID != ""
 }
@@ -117,9 +137,9 @@ type TaskExplorerPanel struct {
 	snapshot     engine.TaskExplorerSnapshot
 	rows         []taskExplorerRow
 	action       func(engine.TaskExplorerActionRequest) engine.TaskExplorerActionResult
-	actionInput  engine.TaskExplorerAction
+	actionIntent *taskExplorerActionIntent
+	actionPrompt taskExplorerActionPrompt
 	actionText   string
-	confirm      engine.TaskExplorerAction
 	notice       string
 	switchThread string
 }
@@ -163,9 +183,7 @@ func (p *TaskExplorerPanel) Show(section taskExplorerSection, teamOnly bool) {
 	p.teamOnly = teamOnly
 	p.searchFocus = false
 	p.detail = false
-	p.actionInput = ""
-	p.actionText = ""
-	p.confirm = ""
+	p.clearActionIntent()
 	p.notice = ""
 	p.switchThread = ""
 	p.offset = 0
@@ -330,27 +348,53 @@ func (p *TaskExplorerPanel) actionAllowed(
 	return false
 }
 
-func (p *TaskExplorerPanel) submitAction(
+func (p *TaskExplorerPanel) captureActionIntent(
 	action engine.TaskExplorerAction,
-	payload string,
-) {
+) (*taskExplorerActionIntent, bool) {
 	execution, ok := p.selectedExecution()
-	if !ok || p.action == nil || !p.actionAllowed(action) {
+	if !ok || !p.actionAllowed(action) {
 		p.notice = "Action unavailable for this exact generation"
-		return
+		return nil, false
 	}
-	displayed := p.selection
-	boardID := p.snapshot.BoardID
-	boardRevision := p.snapshot.Revision.Board
-	requestID := uuid.NewString()
-	result := p.action(engine.TaskExplorerActionRequest{
-		RequestID:       requestID,
-		BoardID:         boardID,
-		BoardRevision:   boardRevision,
+	return &taskExplorerActionIntent{
+		RequestID:       uuid.NewString(),
+		BoardID:         p.snapshot.BoardID,
+		BoardRevision:   p.snapshot.Revision.Board,
 		RuntimeRevision: p.snapshot.Revision.Runtime,
 		AgentID:         execution.Key.AgentID,
 		Generation:      execution.Key.Generation,
 		Action:          action,
+		DisplayLabel: fmt.Sprintf(
+			"%s@g%d",
+			execution.Key.AgentID,
+			execution.Key.Generation,
+		),
+	}, true
+}
+
+func (p *TaskExplorerPanel) clearActionIntent() {
+	p.actionIntent = nil
+	p.actionPrompt = taskExplorerActionPromptNone
+	p.actionText = ""
+}
+
+func (p *TaskExplorerPanel) submitActionIntent(
+	intent *taskExplorerActionIntent,
+	payload string,
+) {
+	if intent == nil || p.action == nil {
+		p.notice = "Action unavailable for this exact generation"
+		return
+	}
+	result := p.action(engine.TaskExplorerActionRequest{
+		RequestID:       intent.RequestID,
+		BoardID:         intent.BoardID,
+		BoardRevision:   intent.BoardRevision,
+		RuntimeRevision: intent.RuntimeRevision,
+		AgentID:         intent.AgentID,
+		Generation:      intent.Generation,
+		MessageID:       intent.MessageID,
+		Action:          intent.Action,
 		Payload:         payload,
 	})
 	p.notice = firstNonEmptyTUIText(
@@ -358,20 +402,35 @@ func (p *TaskExplorerPanel) submitAction(
 		result.Outcome,
 		result.Conflict,
 	)
-	if result.RequestID != requestID ||
-		result.BoardID != boardID ||
-		result.BoardRevision != boardRevision ||
-		result.AgentID != displayed.agentID ||
-		result.Generation != displayed.generation ||
-		result.Action != action ||
+	expectedMessageID := intent.MessageID
+	if intent.Action == engine.TaskExplorerActionSend {
+		expectedMessageID = intent.RequestID
+	}
+	if result.RequestID != intent.RequestID ||
+		result.BoardID != intent.BoardID ||
+		result.BoardRevision != intent.BoardRevision ||
+		result.AgentID != intent.AgentID ||
+		result.Generation != intent.Generation ||
+		result.MessageID != expectedMessageID ||
+		result.Action != intent.Action ||
 		result.Conflict != "" {
 		return
 	}
-	if action == engine.TaskExplorerActionSwitch &&
+	if intent.Action == engine.TaskExplorerActionSwitch &&
 		result.ThreadID != "" {
 		p.switchThread = result.ThreadID
 	}
 	p.Refresh()
+}
+
+func (p *TaskExplorerPanel) submitAction(
+	action engine.TaskExplorerAction,
+) {
+	intent, ok := p.captureActionIntent(action)
+	if !ok {
+		return
+	}
+	p.submitActionIntent(intent, "")
 }
 
 func (p *TaskExplorerPanel) takeSwitchThread() string {
@@ -384,17 +443,16 @@ func (p *TaskExplorerPanel) HandleKey(
 	msg tea.KeyPressMsg,
 	height int,
 ) (dismissed bool) {
-	if p.actionInput != "" {
+	if p.actionPrompt == taskExplorerActionPromptInput &&
+		p.actionIntent != nil {
 		switch msg.String() {
 		case "esc":
-			p.actionInput = ""
-			p.actionText = ""
+			p.clearActionIntent()
 		case "enter":
-			action := p.actionInput
+			intent := p.actionIntent
 			payload := p.actionText
-			p.actionInput = ""
-			p.actionText = ""
-			p.submitAction(action, payload)
+			p.clearActionIntent()
+			p.submitActionIntent(intent, payload)
 		case "backspace":
 			runes := []rune(p.actionText)
 			if len(runes) > 0 {
@@ -409,14 +467,15 @@ func (p *TaskExplorerPanel) HandleKey(
 		}
 		return false
 	}
-	if p.confirm != "" {
+	if p.actionPrompt == taskExplorerActionPromptConfirm &&
+		p.actionIntent != nil {
 		switch msg.String() {
 		case "y", "enter":
-			action := p.confirm
-			p.confirm = ""
-			p.submitAction(action, "")
+			intent := p.actionIntent
+			p.clearActionIntent()
+			p.submitActionIntent(intent, "")
 		case "n", "esc":
-			p.confirm = ""
+			p.clearActionIntent()
 			p.notice = "Action cancelled"
 		}
 		return false
@@ -469,32 +528,39 @@ func (p *TaskExplorerPanel) HandleKey(
 	case "enter", "tab", "ctrl+o":
 		if p.selection.valid() {
 			if p.actionAllowed(engine.TaskExplorerActionInspect) {
-				p.submitAction(engine.TaskExplorerActionInspect, "")
+				p.submitAction(engine.TaskExplorerActionInspect)
 			}
 			p.detail = !p.detail
 		}
 	case "x":
-		p.submitAction(engine.TaskExplorerActionSwitch, "")
+		p.submitAction(engine.TaskExplorerActionSwitch)
 	case "s":
-		if p.actionAllowed(engine.TaskExplorerActionSend) {
-			p.actionInput = engine.TaskExplorerActionSend
-			p.actionText = ""
+		if intent, ok := p.captureActionIntent(
+			engine.TaskExplorerActionSend,
+		); ok {
+			p.actionIntent = intent
+			p.actionPrompt = taskExplorerActionPromptInput
 		}
 	case "p":
 		switch {
 		case p.actionAllowed(engine.TaskExplorerActionPause):
-			p.submitAction(engine.TaskExplorerActionPause, "")
+			p.submitAction(engine.TaskExplorerActionPause)
 		case p.actionAllowed(engine.TaskExplorerActionResume):
-			p.submitAction(engine.TaskExplorerActionResume, "")
+			p.submitAction(engine.TaskExplorerActionResume)
 		}
 	case "c":
-		if p.actionAllowed(engine.TaskExplorerActionCancel) {
-			p.confirm = engine.TaskExplorerActionCancel
+		if intent, ok := p.captureActionIntent(
+			engine.TaskExplorerActionCancel,
+		); ok {
+			p.actionIntent = intent
+			p.actionPrompt = taskExplorerActionPromptConfirm
 		}
 	case "n":
-		if p.actionAllowed(engine.TaskExplorerActionContinue) {
-			p.actionInput = engine.TaskExplorerActionContinue
-			p.actionText = ""
+		if intent, ok := p.captureActionIntent(
+			engine.TaskExplorerActionContinue,
+		); ok {
+			p.actionIntent = intent
+			p.actionPrompt = taskExplorerActionPromptInput
 		}
 	case "r":
 		p.Refresh()
@@ -511,20 +577,31 @@ func (p *TaskExplorerPanel) Render(width, height int) string {
 		profile.truncateAt(p.summaryLine(), width, 0),
 	}
 	switch {
-	case p.actionInput != "":
+	case p.actionPrompt == taskExplorerActionPromptInput &&
+		p.actionIntent != nil:
 		lines = append(
 			lines,
 			profile.truncateAt(
-				fmt.Sprintf("%s> %s", p.actionInput, p.actionText),
+				fmt.Sprintf(
+					"%s %s> %s",
+					p.actionIntent.Action,
+					p.actionIntent.DisplayLabel,
+					p.actionText,
+				),
 				width,
 				0,
 			),
 		)
-	case p.confirm != "":
+	case p.actionPrompt == taskExplorerActionPromptConfirm &&
+		p.actionIntent != nil:
 		lines = append(
 			lines,
 			profile.truncateAt(
-				fmt.Sprintf("Confirm %s? y/N", p.confirm),
+				fmt.Sprintf(
+					"Confirm %s %s? y/N",
+					p.actionIntent.Action,
+					p.actionIntent.DisplayLabel,
+				),
 				width,
 				0,
 			),
@@ -830,10 +907,12 @@ func (p *TaskExplorerPanel) renderSplit(width, height int) []string {
 }
 
 func (p *TaskExplorerPanel) helpLine() string {
-	if p.actionInput != "" {
+	if p.actionPrompt == taskExplorerActionPromptInput &&
+		p.actionIntent != nil {
 		return "Type payload · Enter submit · Esc cancel · Ctrl+U clear"
 	}
-	if p.confirm != "" {
+	if p.actionPrompt == taskExplorerActionPromptConfirm &&
+		p.actionIntent != nil {
 		return "y/Enter confirm · n/Esc cancel"
 	}
 	if p.searchFocus {
