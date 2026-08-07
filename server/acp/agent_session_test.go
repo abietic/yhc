@@ -1,11 +1,14 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -389,6 +392,216 @@ func TestACP_DeleteSession(t *testing.T) {
 		t.Fatalf("unowned neighbor was removed: %v", readErr)
 	} else if string(data) != "keep" {
 		t.Fatalf("unowned neighbor changed to %q", data)
+	}
+}
+
+func TestACPDeleteSessionUsesObservedCrossCWDSessionRoot(t *testing.T) {
+	projectA := t.TempDir()
+	projectB := t.TempDir()
+	sentinelPath := filepath.Join(projectA, "delete-sentinel")
+	if err := os.WriteFile(sentinelPath, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	agent, err := NewAgent(Config{
+		CWD:          projectA,
+		ProviderFlag: "mock",
+		ModelFlag:    "mock-model",
+		APIKeyFlag:   "mock-key",
+		YoloMode:     true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.mockModel = &mockChatModel{}
+	t.Cleanup(agent.Close)
+
+	created, err := agent.NewSession(t.Context(), acpsdk.NewSessionRequest{
+		Cwd:        projectB,
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	if _, err := agent.CloseSession(t.Context(), acpsdk.CloseSessionRequest{
+		SessionId: created.SessionId,
+	}); err != nil {
+		t.Fatalf("CloseSession: %v", err)
+	}
+
+	ownedPaths := acpDeleteSessionOwnedPaths(t, projectB, string(created.SessionId))
+	if _, err := agent.UnstableDeleteSession(
+		t.Context(),
+		acpsdk.UnstableDeleteSessionRequest{SessionId: created.SessionId},
+	); err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+	assertACPDeleteSessionPathsRemoved(t, ownedPaths)
+	if got, err := os.ReadFile(sentinelPath); err != nil || string(got) != "keep" {
+		t.Fatalf("default project sentinel = %q, %v", got, err)
+	}
+}
+
+func TestACPDeleteSessionRebuildsRootFromList(t *testing.T) {
+	projectA := t.TempDir()
+	projectB := t.TempDir()
+	const sessionID = "list-rebuild-root"
+	ownedPaths := acpDeleteSessionFixture(t, projectB, sessionID)
+	sentinelPath := filepath.Join(projectA, "delete-sentinel")
+	if err := os.WriteFile(sentinelPath, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	agent, err := NewAgent(Config{CWD: projectA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(agent.Close)
+
+	listed, err := agent.ListSessions(t.Context(), acpsdk.ListSessionsRequest{Cwd: &projectB})
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	if len(listed.Sessions) != 1 || listed.Sessions[0].SessionId != sessionID {
+		t.Fatalf("ListSessions = %#v", listed.Sessions)
+	}
+	if _, err := agent.UnstableDeleteSession(
+		t.Context(),
+		acpsdk.UnstableDeleteSessionRequest{SessionId: sessionID},
+	); err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+	assertACPDeleteSessionPathsRemoved(t, ownedPaths)
+	if got, err := os.ReadFile(sentinelPath); err != nil || string(got) != "keep" {
+		t.Fatalf("default project sentinel = %q, %v", got, err)
+	}
+}
+
+func TestACPDeleteSessionRejectsAmbiguousObservedRoot(t *testing.T) {
+	projectA := t.TempDir()
+	projectB := t.TempDir()
+	projectC := t.TempDir()
+	const sessionID = "ambiguous-observed-root"
+	projectBPaths := acpDeleteSessionFixture(t, projectB, sessionID)
+	projectCPaths := acpDeleteSessionFixture(t, projectC, sessionID)
+	before := acpDeleteSessionPathSnapshot(t, append(projectBPaths, projectCPaths...))
+
+	agent, err := NewAgent(Config{CWD: projectA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(agent.Close)
+	for _, cwd := range []string{projectB, projectC} {
+		listed, listErr := agent.ListSessions(
+			t.Context(),
+			acpsdk.ListSessionsRequest{Cwd: &cwd},
+		)
+		if listErr != nil {
+			t.Fatalf("ListSessions(%q): %v", cwd, listErr)
+		}
+		if len(listed.Sessions) != 1 || listed.Sessions[0].SessionId != sessionID {
+			t.Fatalf("ListSessions(%q) = %#v", cwd, listed.Sessions)
+		}
+	}
+
+	_, err = agent.UnstableDeleteSession(
+		t.Context(),
+		acpsdk.UnstableDeleteSessionRequest{SessionId: sessionID},
+	)
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code != CodeSessionConflict {
+		t.Fatalf("DeleteSession error = %#v", err)
+	}
+	for _, root := range []string{projectB, projectC} {
+		for _, value := range []string{
+			requestErr.Message,
+			requestErr.Error(),
+			fmt.Sprint(requestErr.Data),
+		} {
+			if strings.Contains(value, root) {
+				t.Fatalf("DeleteSession error leaked project root %q: %#v", root, requestErr)
+			}
+		}
+	}
+	assertACPDeleteSessionPathSnapshot(t, before)
+}
+
+func acpDeleteSessionFixture(t *testing.T, cwd, sessionID string) []string {
+	t.Helper()
+	recorder := transcript.NewRecorder(
+		sessionID,
+		filepath.Join(cwd, ".eino-agent", "transcripts"),
+	)
+	if err := recorder.Record([]*schema.Message{{
+		Role: schema.User, Content: "delete fixture prompt",
+	}}, false); err != nil {
+		t.Fatal(err)
+	}
+	writeACPProjectGraphRootMetadata(t, recorder, &session.SessionMetadataFull{
+		SessionID: sessionID,
+		ThreadID:  sessionID,
+		CWD:       cwd,
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	})
+	if err := recorder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return acpDeleteSessionOwnedPaths(t, cwd, sessionID)
+}
+
+func acpDeleteSessionOwnedPaths(t *testing.T, cwd, sessionID string) []string {
+	t.Helper()
+	transcriptPath := transcript.NewRecorder(
+		sessionID,
+		filepath.Join(cwd, ".eino-agent", "transcripts"),
+	).Path()
+	ownedPaths := []string{
+		transcriptPath,
+		transcriptPath + ".tmp",
+		transcriptPath + ".runtime-inputs.json",
+		transcriptPath + ".project-graph-checkpoint.json",
+	}
+	for _, path := range ownedPaths[1:] {
+		if err := os.WriteFile(path, []byte(`{"type":"owned"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ownedPaths
+}
+
+func assertACPDeleteSessionPathsRemoved(t *testing.T, paths []string) {
+	t.Helper()
+	for _, path := range paths {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("owned session path %q still exists: %v", path, err)
+		}
+	}
+}
+
+func acpDeleteSessionPathSnapshot(t *testing.T, paths []string) map[string][]byte {
+	t.Helper()
+	snapshot := make(map[string][]byte, len(paths))
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot[path] = data
+	}
+	return snapshot
+}
+
+func assertACPDeleteSessionPathSnapshot(t *testing.T, before map[string][]byte) {
+	t.Helper()
+	for path, want := range before {
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("session path %q changed: %v", path, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("session path %q changed from %q to %q", path, want, got)
+		}
 	}
 }
 

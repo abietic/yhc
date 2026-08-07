@@ -679,6 +679,7 @@ func (a *Agent) UnstableForkSession(ctx context.Context, p acpsdk.UnstableForkSe
 			rollbackErr,
 		)
 	}
+	a.sessionRoots.remember(childID, childEngine.GetCWD())
 
 	return acpsdk.UnstableForkSessionResponse{
 		SessionId: childID,

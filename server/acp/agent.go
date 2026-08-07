@@ -82,6 +82,7 @@ type Agent struct {
 	sessionLifecycleMu    sync.Mutex
 	mu                    sync.Mutex
 	sessions              map[acpsdk.SessionId]*Session
+	sessionRoots          *acpSessionRootLocator
 	conn                  *acpsdk.AgentSideConnection
 	config                Config
 	callID                atomic.Int64
@@ -375,6 +376,7 @@ func NewAgent(cfg Config) (*Agent, error) {
 	}
 	return &Agent{
 		sessions:            make(map[acpsdk.SessionId]*Session),
+		sessionRoots:        newACPSessionRootLocator(),
 		config:              cfg,
 		permissionRegistry:  engine.NewPermissionCoordinatorRegistry(),
 		approvalReviewAudit: approvalReviewAudit,
@@ -525,6 +527,7 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 		if err := a.publishCommandSnapshot(ctx, active, true); err != nil {
 			return acpsdk.ResumeSessionResponse{}, err
 		}
+		a.sessionRoots.remember(sessionID, active.Engine.GetCWD())
 		return acpsdk.ResumeSessionResponse{
 			ConfigOptions: sessionConfigOptions(ctx, active.Engine),
 			Modes:         sessionModeState(active.Engine),
@@ -585,6 +588,7 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 	a.mu.Lock()
 	a.sessions[sessionID] = sess
 	a.mu.Unlock()
+	a.sessionRoots.remember(sessionID, cwd)
 	a.startSessionHookRuntime(sess)
 	a.notifyRestoredSession(ctx, sessionID, eng.PlanState(), resumed.Warnings)
 
@@ -647,6 +651,7 @@ func (a *Agent) NewSession(ctx context.Context, p acpsdk.NewSessionRequest) (acp
 			cleanupErr,
 		)
 	}
+	a.sessionRoots.remember(sessionID, eng.GetCWD())
 
 	return acpsdk.NewSessionResponse{
 		SessionId:     sessionID,
@@ -1079,6 +1084,9 @@ func (a *Agent) ListSessions(ctx context.Context, p acpsdk.ListSessionsRequest) 
 		})
 	}
 	response := acpsdk.ListSessionsResponse{Sessions: sessions}
+	for _, info := range sessions {
+		a.sessionRoots.remember(info.SessionId, info.Cwd)
+	}
 	if page.NextCursor != "" {
 		response.NextCursor = stringPointer(page.NextCursor)
 	}
@@ -2476,6 +2484,16 @@ func acpSessionConflictRequestError(
 	}
 }
 
+func acpSessionRootConflictRequestError(
+	sessionID acpsdk.SessionId,
+) *acpsdk.RequestError {
+	return &acpsdk.RequestError{
+		Code:    CodeSessionConflict,
+		Message: "Session project root conflict",
+		Data:    map[string]any{"sessionId": string(sessionID)},
+	}
+}
+
 func acpSessionMCPConflictRequestError(
 	sessionID acpsdk.SessionId,
 ) *acpsdk.RequestError {
@@ -2628,6 +2646,7 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 	a.mu.Lock()
 	a.sessions[sessionID] = sess
 	a.mu.Unlock()
+	a.sessionRoots.remember(sessionID, cwd)
 	a.startSessionHookRuntime(sess)
 
 	return acpsdk.LoadSessionResponse{
@@ -2656,7 +2675,12 @@ func (a *Agent) UnstableDeleteSession(ctx context.Context, p acpsdk.UnstableDele
 		)
 	}
 
-	transcriptDir := filepath.Join(a.config.CWD, ".eino-agent", "transcripts")
+	root, _, ambiguous := a.sessionRoots.resolve(sessionID, a.config.CWD)
+	if ambiguous {
+		return acpsdk.UnstableDeleteSessionResponse{},
+			acpSessionRootConflictRequestError(sessionID)
+	}
+	transcriptDir := filepath.Join(root, ".eino-agent", "transcripts")
 	if _, err := session.DeleteSession(session.DeleteOptions{
 		SessionID: string(sessionID),
 		Dir:       transcriptDir,
@@ -2665,6 +2689,7 @@ func (a *Agent) UnstableDeleteSession(ctx context.Context, p acpsdk.UnstableDele
 		// durable session. Other validation and filesystem errors remain
 		// visible to the client.
 		if errors.Is(err, os.ErrNotExist) {
+			a.sessionRoots.forget(sessionID, root)
 			return acpsdk.UnstableDeleteSessionResponse{}, nil
 		}
 		return acpsdk.UnstableDeleteSessionResponse{}, fmt.Errorf(
@@ -2672,6 +2697,7 @@ func (a *Agent) UnstableDeleteSession(ctx context.Context, p acpsdk.UnstableDele
 			err,
 		)
 	}
+	a.sessionRoots.forget(sessionID, root)
 
 	return acpsdk.UnstableDeleteSessionResponse{}, nil
 }
