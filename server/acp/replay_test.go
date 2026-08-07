@@ -125,8 +125,7 @@ func TestP234bACPReplayProjectionPreservesOrderBytesAndToolFacts(t *testing.T) {
 		*terminal.Status != acpsdk.ToolCallStatusCompleted {
 		t.Fatalf("tool terminal = %#v", projection.updates[3])
 	}
-	rawOutput, ok := terminal.RawOutput.(map[string]any)
-	if !ok || rawOutput["ok"] != true ||
+	if terminal.RawOutput != `{"ok":true}` ||
 		len(terminal.Content) != 1 ||
 		terminal.Content[0].Content == nil ||
 		terminal.Content[0].Content.Content.Text == nil ||
@@ -145,6 +144,152 @@ func TestP234bACPReplayProjectionPreservesOrderBytesAndToolFacts(t *testing.T) {
 		*failed.Status != acpsdk.ToolCallStatusFailed ||
 		failed.RawOutput != "exit 1" {
 		t.Fatalf("failed tool terminal = %#v", projection.updates[6])
+	}
+}
+
+func TestACPToolRawOutputRemainsStringAcrossLiveAndReplay(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+	}{
+		{name: "object", value: `{"ok":true}`},
+		{name: "array", value: `[1]`},
+		{name: "null", value: `null`},
+		{name: "number", value: `1`},
+		{name: "boolean", value: `true`},
+		{name: "quoted-string", value: `"quoted"`},
+		{name: "empty", value: ``},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			encodedLiveOutput, err := json.Marshal(test.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			liveAgent, liveWire := newP231WireCaptureAgent(t)
+			liveSessionID := acpsdk.SessionId("raw-output-live-" + test.name)
+			installP232ToolLedgerSessions(liveAgent, liveSessionID)
+			for _, projection := range []*engine.CanonicalProjectionEvent{
+				canonicalACPToolEvent(
+					engine.CanonicalProjectionToolStart,
+					&engine.CanonicalToolPayload{
+						ToolCallID: "call-live",
+						ToolName:   "Read",
+					},
+				),
+				canonicalACPToolEvent(
+					engine.CanonicalProjectionToolTerminal,
+					&engine.CanonicalToolPayload{
+						ToolCallID: "call-live",
+						Outcome:    engine.CanonicalToolOutcomeCompleted,
+						RawOutput:  json.RawMessage(encodedLiveOutput),
+					},
+				),
+			} {
+				if err := liveAgent.streamEvent(
+					t.Context(),
+					liveSessionID,
+					engine.QueryEvent{
+						Type:                engine.EventCanonicalProjection,
+						CanonicalProjection: projection,
+					},
+				); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var liveMessages []map[string]any
+			if err := json.Unmarshal(
+				normalizeP231Wire(t, liveWire.Bytes()),
+				&liveMessages,
+			); err != nil {
+				t.Fatal(err)
+			}
+			if len(liveMessages) != 2 {
+				t.Fatalf("live wire messages = %d, want 2", len(liveMessages))
+			}
+			liveUpdate := p231WireUpdate(t, liveMessages[1])
+			liveRawOutput, ok := liveUpdate["rawOutput"].(string)
+			if !ok || liveRawOutput != test.value {
+				t.Fatalf(
+					"live rawOutput = %#v (%T), want exact string %q",
+					liveUpdate["rawOutput"],
+					liveUpdate["rawOutput"],
+					test.value,
+				)
+			}
+
+			replayDir := t.TempDir()
+			replaySessionID := "raw-output-replay-" + test.name
+			p234bWriteReplayTranscript(
+				t,
+				replayDir,
+				replaySessionID,
+				p234bReplayRecord("entry-assistant", &schema.Message{
+					Role: schema.Assistant,
+					ToolCalls: []schema.ToolCall{{
+						ID:   "call-replay",
+						Type: "function",
+						Function: schema.FunctionCall{
+							Name:      "Read",
+							Arguments: `{"path":"/tmp/input"}`,
+						},
+					}},
+				}),
+				p234bReplayRecord("entry-tool", &schema.Message{
+					Role:       schema.Tool,
+					ToolCallID: "call-replay",
+					Content:    test.value,
+				}),
+			)
+			snapshot, err := session.LoadSessionReplaySnapshot(
+				t.Context(),
+				session.ResumeOptions{
+					SessionID:  replaySessionID,
+					SessionDir: replayDir,
+				},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			projection, err := buildACPReplayProjection(snapshot, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replayAgent := p234bNewReplayAgent(t, replayDir)
+			replayWire := newP231WireBuffer()
+			p234bAttachReplayWriter(t, replayAgent, replayWire)
+			if err := replayAgent.deliverACPReplay(
+				t.Context(),
+				acpsdk.SessionId(replaySessionID),
+				projection,
+			); err != nil {
+				t.Fatal(err)
+			}
+			var replayMessages []map[string]any
+			if err := json.Unmarshal(
+				normalizeP231Wire(t, replayWire.Bytes()),
+				&replayMessages,
+			); err != nil {
+				t.Fatal(err)
+			}
+			if len(replayMessages) != 2 {
+				t.Fatalf(
+					"replay wire messages = %d, want 2",
+					len(replayMessages),
+				)
+			}
+			replayUpdate := p231WireUpdate(t, replayMessages[1])
+			replayRawOutput, ok := replayUpdate["rawOutput"].(string)
+			if !ok || replayRawOutput != test.value {
+				t.Fatalf(
+					"replay rawOutput = %#v (%T), want exact string %q",
+					replayUpdate["rawOutput"],
+					replayUpdate["rawOutput"],
+					test.value,
+				)
+			}
+		})
 	}
 }
 

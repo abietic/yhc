@@ -238,7 +238,7 @@ func buildACPReplayProjection(
 				acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{
 					acpsdk.ToolContent(acpsdk.TextBlock(message.Content)),
 				}),
-				acpsdk.WithUpdateRawOutput(decodeACPReplayRawOutput(message.Content)),
+				acpsdk.WithUpdateRawOutput(message.Content),
 			))
 
 		default:
@@ -460,19 +460,6 @@ func decodeACPReplayRawInput(raw json.RawMessage) (any, error) {
 		return nil, errors.New("tool input contains trailing JSON")
 	}
 	return value, nil
-}
-
-func decodeACPReplayRawOutput(content string) any {
-	decoder := json.NewDecoder(bytes.NewBufferString(content))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return content
-	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return content
-	}
-	return value
 }
 
 func stringPointer(value string) *string {
