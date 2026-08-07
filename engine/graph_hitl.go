@@ -674,11 +674,12 @@ type projectGraphHITLProbe struct {
 }
 
 type projectGraphHITLExecution struct {
-	mu                    sync.Mutex
-	decisions             []RuntimePermissionDecision
-	basePolicyRevision    string
-	currentPolicyRevision string
-	invalid               bool
+	mu                          sync.Mutex
+	decisions                   []RuntimePermissionDecision
+	basePolicyRevision          string
+	currentPolicyRevision       string
+	invalid                     bool
+	afterLivePolicyCheckForTest func()
 }
 
 type (
@@ -897,6 +898,10 @@ func (e *QueryEngine) resolveProjectGraphHITLPermission(
 				Message:  "project graph permission intent expired",
 			}
 		} else {
+			afterLivePolicyCheckForTest := execution.afterLivePolicyCheckForTest
+			if afterLivePolicyCheckForTest != nil {
+				afterLivePolicyCheckForTest()
+			}
 			// Rebuild inside the batch critical section. request.action was
 			// captured before a sibling settlement and can no longer prove the
 			// current policy/action binding.

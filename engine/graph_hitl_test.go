@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -483,6 +484,37 @@ func TestProjectGraphHITLExecutionExpiresAfterExternalPolicyDrift(
 	}
 	assertProjectGraphHITLExactRules(t, query, requests[0], requests[2])
 	assertProjectGraphHITLExactRulesAbsent(t, query, requests[1])
+}
+
+func TestP501CharacterizesPolicyMutationBetweenCheckAndRebuild(t *testing.T) {
+	query, toolCtx, requests := newProjectGraphHITLExecutionPermissionTest(
+		t,
+		[]string{"first.txt", "second.txt", "outside.txt"},
+	)
+	ctx := withProjectGraphHITLExecution(
+		context.Background(),
+		projectGraphHITLExecutionDecisions(t, query, toolCtx, requests[:2]),
+	)
+	execution := projectGraphHITLExecutionFromContext(ctx)
+	if execution == nil {
+		t.Fatal("project graph HITL execution is missing")
+	}
+	var persistExternal sync.Once
+	execution.afterLivePolicyCheckForTest = func() {
+		persistExternal.Do(func() {
+			if err := query.PersistPermissionRule("Read", requests[2].Input); err != nil {
+				t.Fatalf("persist external rule: %v", err)
+			}
+		})
+	}
+
+	for _, request := range requests[:2] {
+		allowed, reason := query.resolveProjectGraphHITLPermission(ctx, request, nil)
+		if !allowed {
+			t.Fatalf("resolve %s allowed=%v reason=%q", request.ToolUseID, allowed, reason)
+		}
+	}
+	assertProjectGraphHITLExactRules(t, query, requests...)
 }
 
 func newProjectGraphHITLExecutionPermissionTest(
