@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -25,6 +27,12 @@ type modelFailoverCandidate struct {
 	profileID     string
 	call          provider.RoleCallSnapshot
 	admissionCode string
+}
+
+type modelFailoverRequest struct {
+	messages     []*schema.Message
+	systemPrompt *schema.Message
+	toolInfos    []*schema.ToolInfo
 }
 
 type modelAttemptCoordinator struct {
@@ -55,7 +63,7 @@ type activeModelAttempt struct {
 
 func newModelAttemptCoordinator(
 	params QueryParams,
-	messages []*schema.Message,
+	request modelFailoverRequest,
 	logicalRoundID string,
 	newID func() string,
 ) (*modelAttemptCoordinator, error) {
@@ -83,7 +91,10 @@ func newModelAttemptCoordinator(
 	if !ok || params.modelCall == nil {
 		return coordinator, nil
 	}
-	requirements := modelFailoverRequirements(messages)
+	requirements, err := modelFailoverRequirements(request)
+	if err != nil {
+		return nil, fmt.Errorf("freeze model failover requirements: %w", err)
+	}
 	requirements.RequestedEffort = params.modelCall.Reasoning
 	snapshot, err := resolver.ResolveFailoverChain(
 		provider.RoleResolutionInput{
@@ -144,13 +155,33 @@ func containsFailureClass(
 }
 
 func modelFailoverRequirements(
-	messages []*schema.Message,
-) provider.RoleRequirements {
-	requirements := provider.RoleRequirements{
-		NeedReasoningHistory: messagesContainReasoning(messages),
-		PromptTokens:         compact.EstimateTokenCount(messages),
+	request modelFailoverRequest,
+) (provider.RoleRequirements, error) {
+	promptTokens := compact.EstimateTokenCount(request.messages)
+	if request.systemPrompt != nil {
+		promptTokens = addPromptTokenEstimate(
+			promptTokens,
+			compact.EstimateTokenCount([]*schema.Message{request.systemPrompt}),
+		)
 	}
-	for _, message := range messages {
+	if len(request.toolInfos) > 0 {
+		encoded, err := json.Marshal(request.toolInfos)
+		if err != nil {
+			return provider.RoleRequirements{}, fmt.Errorf(
+				"encode model tools for context admission: %w",
+				err,
+			)
+		}
+		promptTokens = addPromptTokenEstimate(
+			promptTokens,
+			bytesTokenEstimate(encoded),
+		)
+	}
+	requirements := provider.RoleRequirements{
+		NeedReasoningHistory: messagesContainReasoning(request.messages),
+		PromptTokens:         promptTokens,
+	}
+	for _, message := range request.messages {
 		if message == nil {
 			continue
 		}
@@ -174,7 +205,25 @@ func modelFailoverRequirements(
 			}
 		}
 	}
-	return requirements
+	return requirements, nil
+}
+
+func addPromptTokenEstimate(total, additional int) int {
+	if additional <= 0 {
+		return total
+	}
+	if total > math.MaxInt-additional {
+		return math.MaxInt
+	}
+	return total + additional
+}
+
+func bytesTokenEstimate(encoded []byte) int {
+	tokens := len(encoded) / 4
+	if len(encoded)%4 != 0 {
+		tokens++
+	}
+	return tokens
 }
 
 func (c *modelAttemptCoordinator) next(

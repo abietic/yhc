@@ -37,10 +37,11 @@ func (m *fallbackRetryModel) Stream(
 }
 
 type p294FailoverResolver struct {
-	mu         sync.Mutex
-	chain      provider.FailoverChainSnapshot
-	prepared   []string
-	prepareErr map[string]error
+	mu           sync.Mutex
+	chain        provider.FailoverChainSnapshot
+	prepared     []string
+	prepareErr   map[string]error
+	resolveChain func(provider.RoleResolutionInput) provider.FailoverChainSnapshot
 }
 
 type p294CallModelFn func(
@@ -64,8 +65,11 @@ func (r *p294FailoverResolver) ResolveModel(
 }
 
 func (r *p294FailoverResolver) ResolveFailoverChain(
-	provider.RoleResolutionInput,
+	input provider.RoleResolutionInput,
 ) (provider.FailoverChainSnapshot, error) {
+	if r.resolveChain != nil {
+		return r.resolveChain(input), nil
+	}
 	return r.chain, nil
 }
 
@@ -184,6 +188,165 @@ func p294Chain() provider.FailoverChainSnapshot {
 		MaxSwitches:      1,
 		MaxProviderCalls: 6,
 		MaxElapsedMS:     45000,
+	}
+}
+
+func TestP461CompletePromptFootprintSkipsSmallerContextCandidates(t *testing.T) {
+	tests := []struct {
+		name      string
+		configure func(*QueryParams)
+	}{
+		{
+			name: "system prompt",
+			configure: func(params *QueryParams) {
+				params.SystemPrompt = &schema.Message{
+					Role:    schema.System,
+					Content: strings.Repeat("system ", 256),
+				}
+			},
+		},
+		{
+			name: "tool definition including extra",
+			configure: func(params *QueryParams) {
+				params.ToolUseContext.Options.Tools = []*schema.ToolInfo{{
+					Name: "probe",
+					Desc: "probe",
+					Extra: map[string]any{
+						"context_probe": strings.Repeat("x", 2048),
+					},
+				}}
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			smallLimit := 64
+			largeLimit := 4096
+			chain := p294Chain()
+			chain.MaxSwitches = 2
+			small := chain.Alternates[0]
+			small.ProfileID = "small"
+			small.Call.Selector = "small"
+			small.Call.ProfileID = "small"
+			small.Call.APIModel = "small-api"
+			small.Call.ContextWindowTokens = &smallLimit
+			large := small
+			large.ProfileID = "large"
+			large.Call.Selector = "large"
+			large.Call.ProfileID = "large"
+			large.Call.APIModel = "large-api"
+			large.Call.ContextWindowTokens = &largeLimit
+			chain.Alternates = []provider.FailoverCandidateSnapshot{small, large}
+
+			var models []string
+			params := p294FailoverParams(
+				"headless",
+				chain,
+				func(
+					_ context.Context,
+					_ model.BaseChatModel,
+					_ []*schema.Message,
+					_ *schema.Message,
+					_ []*schema.ToolInfo,
+					opts execution.CallModelOptions,
+				) (*execution.CallModelResult, error) {
+					models = append(models, opts.Model)
+					if opts.Model == "primary" {
+						return nil, errors.New("529 overloaded_error")
+					}
+					return &execution.CallModelResult{
+						StreamReader: schema.StreamReaderFromArray(
+							[]*schema.Message{{
+								Role: schema.Assistant, Content: "done",
+							}},
+						),
+						Model: opts.Model,
+					}, nil
+				},
+			)
+			test.configure(&params)
+			resolver := params.modelResolver.(*p294FailoverResolver)
+			observedTokens := 0
+			resolver.resolveChain = func(
+				input provider.RoleResolutionInput,
+			) provider.FailoverChainSnapshot {
+				observedTokens = input.Requirements.PromptTokens
+				admitted := chain
+				admitted.Alternates = append(
+					[]provider.FailoverCandidateSnapshot(nil),
+					chain.Alternates...,
+				)
+				for index := range admitted.Alternates {
+					limit := admitted.Alternates[index].Call.ContextWindowTokens
+					if limit != nil && observedTokens > *limit {
+						admitted.Alternates[index].AdmissionCode = "context_window"
+						admitted.Alternates[index].Call = provider.RoleCallSnapshot{}
+					}
+				}
+				return admitted
+			}
+
+			events, terminal := collectEvents(context.Background(), params)
+			if terminal.Reason != TerminalCompleted {
+				t.Fatalf("terminal = %q (%v)", terminal.Reason, terminal.Err)
+			}
+			if observedTokens <= smallLimit || observedTokens > largeLimit {
+				t.Fatalf(
+					"complete prompt tokens = %d, want %d..%d",
+					observedTokens,
+					smallLimit+1,
+					largeLimit,
+				)
+			}
+			if want := []string{
+				"primary", "primary", "primary", "large",
+			}; !equalStrings(models, want) {
+				t.Fatalf("models = %#v, want %#v", models, want)
+			}
+			if want := []string{
+				"primary", "large",
+			}; !equalStrings(resolver.preparedModels(), want) {
+				t.Fatalf(
+					"prepared = %#v, want %#v",
+					resolver.preparedModels(),
+					want,
+				)
+			}
+
+			smallSkipped := false
+			smallStarted := false
+			largeStarted := false
+			for _, event := range events {
+				if event.Type != EventModelAttempt || event.ModelAttempt == nil {
+					continue
+				}
+				attempt := event.ModelAttempt
+				switch {
+				case attempt.Profile == "small" &&
+					attempt.Phase == ModelAttemptCandidateSkipped:
+					smallSkipped = attempt.AdmissionCode == "context_window" &&
+						attempt.SwitchCount == 0 &&
+						attempt.ProviderCallCount == 3
+				case attempt.Profile == "small" &&
+					attempt.Phase == ModelAttemptStarted:
+					smallStarted = true
+				case attempt.Profile == "large" &&
+					attempt.Phase == ModelAttemptStarted:
+					largeStarted = attempt.AttemptIndex == 1 &&
+						attempt.SwitchCount == 1 &&
+						attempt.ProviderCallCount == 3
+				}
+			}
+			if !smallSkipped || smallStarted || !largeStarted {
+				t.Fatalf(
+					"attempt events: smallSkipped=%t smallStarted=%t largeStarted=%t",
+					smallSkipped,
+					smallStarted,
+					largeStarted,
+				)
+			}
+		})
 	}
 }
 

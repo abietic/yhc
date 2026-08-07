@@ -232,7 +232,11 @@ func runCanonicalModelRound(
 	callOpts.FallbackModel = ""
 	coordinator, coordinatorErr := newModelAttemptCoordinator(
 		input.params,
-		immutablePreparedMessages,
+		modelFailoverRequest{
+			messages:     immutablePreparedMessages,
+			systemPrompt: immutableSystemPrompt,
+			toolInfos:    immutableToolInfos,
+		},
 		callOpts.UsageLogicalRoundID,
 		input.deps.UUID,
 	)

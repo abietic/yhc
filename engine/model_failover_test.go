@@ -229,7 +229,7 @@ func newP294Coordinator(
 	)
 	coordinator, err := newModelAttemptCoordinator(
 		params,
-		params.Messages,
+		modelFailoverRequest{messages: params.Messages},
 		"round",
 		p294IDs(),
 	)
