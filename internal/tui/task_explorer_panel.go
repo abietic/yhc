@@ -16,6 +16,7 @@ type taskExplorerSection int
 const (
 	taskExplorerLogical taskExplorerSection = iota
 	taskExplorerExecutions
+	taskExplorerMixed
 )
 
 type taskExplorerSelection struct {
@@ -51,7 +52,11 @@ type taskExplorerNavigationIntent struct {
 }
 
 func (s taskExplorerSelection) valid() bool {
-	return (s.boardID != "" && s.workID != "") || s.agentID != ""
+	workItem := s.boardID != "" && s.workID != "" &&
+		s.agentID == "" && s.generation == 0
+	execution := s.boardID == "" && s.workID == "" &&
+		s.agentID != "" && s.generation > 0
+	return workItem || execution
 }
 
 type taskExplorerRow struct {
@@ -236,11 +241,18 @@ func (p *TaskExplorerPanel) restoreSelection(
 
 func (p *TaskExplorerPanel) filteredRows() []taskExplorerRow {
 	needle := strings.ToLower(strings.TrimSpace(p.search))
+	capacity := len(p.snapshot.WorkItems) + len(p.snapshot.Executions)
 	if p.section == taskExplorerLogical {
-		rows := make([]taskExplorerRow, 0, len(p.snapshot.WorkItems))
+		capacity = len(p.snapshot.WorkItems)
+	} else if p.section == taskExplorerExecutions {
+		capacity = len(p.snapshot.Executions)
+	}
+	rows := make([]taskExplorerRow, 0, capacity)
+	if p.section != taskExplorerExecutions {
 		for index := range p.snapshot.WorkItems {
 			item := &p.snapshot.WorkItems[index]
 			searchText := strings.Join([]string{
+				"WorkItem",
 				item.BoardID,
 				item.WorkItemID,
 				item.Title,
@@ -262,33 +274,34 @@ func (p *TaskExplorerPanel) filteredRows() []taskExplorerRow {
 				work:       item,
 			})
 		}
-		return rows
 	}
-	rows := make([]taskExplorerRow, 0, len(p.snapshot.Executions))
-	for index := range p.snapshot.Executions {
-		execution := &p.snapshot.Executions[index]
-		searchText := strings.Join([]string{
-			execution.Key.AgentID,
-			fmt.Sprintf("%d", execution.Key.Generation),
-			execution.Name,
-			execution.Task,
-			execution.Description,
-			execution.Activity,
-			execution.Status,
-			string(execution.Phase),
-		}, "\n")
-		if needle != "" &&
-			!strings.Contains(strings.ToLower(searchText), needle) {
-			continue
+	if p.section != taskExplorerLogical {
+		for index := range p.snapshot.Executions {
+			execution := &p.snapshot.Executions[index]
+			searchText := strings.Join([]string{
+				"Execution",
+				execution.Key.AgentID,
+				fmt.Sprintf("%d", execution.Key.Generation),
+				execution.Name,
+				execution.Task,
+				execution.Description,
+				execution.Activity,
+				execution.Status,
+				string(execution.Phase),
+			}, "\n")
+			if needle != "" &&
+				!strings.Contains(strings.ToLower(searchText), needle) {
+				continue
+			}
+			rows = append(rows, taskExplorerRow{
+				selection: taskExplorerSelection{
+					agentID:    execution.Key.AgentID,
+					generation: execution.Key.Generation,
+				},
+				searchText: searchText,
+				execution:  execution,
+			})
 		}
-		rows = append(rows, taskExplorerRow{
-			selection: taskExplorerSelection{
-				agentID:    execution.Key.AgentID,
-				generation: execution.Key.Generation,
-			},
-			searchText: searchText,
-			execution:  execution,
-		})
 	}
 	return rows
 }
@@ -690,8 +703,11 @@ func (p *TaskExplorerPanel) Render(width, height int) string {
 
 func (p *TaskExplorerPanel) title() string {
 	label := "Logical work"
-	if p.section == taskExplorerExecutions {
+	switch p.section {
+	case taskExplorerExecutions:
 		label = "Executions"
+	case taskExplorerMixed:
+		label = "WorkItems and executions"
 	}
 	if p.teamOnly {
 		label = "Team executions"
@@ -735,6 +751,9 @@ func (p *TaskExplorerPanel) summaryLine() string {
 
 func (p *TaskExplorerPanel) renderList(width, visible int) []string {
 	if len(p.rows) == 0 {
+		if p.section == taskExplorerMixed {
+			return []string{"No matching WorkItems or executions"}
+		}
 		return []string{"No matching work"}
 	}
 	p.ensureVisible(visible)
@@ -761,8 +780,13 @@ func (p *TaskExplorerPanel) renderList(width, visible int) []string {
 func (p *TaskExplorerPanel) rowLabel(row taskExplorerRow, width int) string {
 	text := ""
 	if row.work != nil {
+		kind := ""
+		if p.section == taskExplorerMixed {
+			kind = "WorkItem "
+		}
 		text = fmt.Sprintf(
-			"%-11s %s",
+			"%s%-11s %s",
+			kind,
 			firstNonEmptyTUIText(row.work.Status, "unknown"),
 			firstNonEmptyTUIText(
 				row.work.Title,
@@ -774,8 +798,13 @@ func (p *TaskExplorerPanel) rowLabel(row taskExplorerRow, width int) string {
 			text += fmt.Sprintf(" !%d", len(row.work.Attention))
 		}
 	} else if row.execution != nil {
+		kind := ""
+		if p.section == taskExplorerMixed {
+			kind = "Execution "
+		}
 		text = fmt.Sprintf(
-			"%-13s %s@g%d %s",
+			"%s%-13s %s@g%d %s",
+			kind,
 			firstNonEmptyTUIText(
 				string(row.execution.Phase),
 				row.execution.Status,

@@ -5717,7 +5717,7 @@ func (a *App) enterTeams() {
 }
 
 func (a *App) enterTaskPanel() tea.Cmd {
-	a.taskExplorer.Show(taskExplorerLogical, false)
+	a.taskExplorer.Show(taskExplorerMixed, false)
 	a.state = StateTaskPanel
 	return taskExplorerTickCmd()
 }
