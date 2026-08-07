@@ -67,6 +67,13 @@ func (f taskExplorerFocus) String() string {
 	}
 }
 
+type taskExplorerDetailTab uint8
+
+const (
+	taskExplorerDetailOverview taskExplorerDetailTab = iota
+	taskExplorerDetailActivity
+)
+
 type taskExplorerCommand uint8
 
 const (
@@ -80,6 +87,8 @@ const (
 	taskExplorerCommandFilter
 	taskExplorerCommandSearch
 	taskExplorerCommandFocus
+	taskExplorerCommandPreviousDetailTab
+	taskExplorerCommandNextDetailTab
 )
 
 type taskExplorerBinding struct {
@@ -108,6 +117,18 @@ var taskExplorerBindings = [...]taskExplorerBinding{
 		"Tab",
 		"focus (Shift+Tab reverse)",
 	},
+	{
+		taskExplorerCommandPreviousDetailTab,
+		[]string{"left", "h"},
+		"h/Left",
+		"previous tab",
+	},
+	{
+		taskExplorerCommandNextDetailTab,
+		[]string{"right", "l"},
+		"l/Right",
+		"next tab",
+	},
 }
 
 type taskExplorerGeometry struct {
@@ -116,6 +137,7 @@ type taskExplorerGeometry struct {
 	search      layoutRect
 	list        layoutRect
 	detail      layoutRect
+	detailRows  int
 	listStart   int
 	listCount   int
 }
@@ -244,6 +266,8 @@ type TaskExplorerPanel struct {
 	search       string
 	searchFocus  bool
 	detail       bool
+	detailTab    taskExplorerDetailTab
+	detailOffset int
 	cursor       int
 	offset       int
 	selection    taskExplorerSelection
@@ -307,6 +331,7 @@ func (p *TaskExplorerPanel) Show(section taskExplorerSection, teamOnly bool) {
 	p.notice = ""
 	p.switchTarget = nil
 	p.offset = 0
+	p.resetDetailProjection()
 	p.Refresh()
 }
 
@@ -319,10 +344,82 @@ func (p *TaskExplorerPanel) Refresh() {
 			UnavailableReason: "selector_unavailable",
 		}
 	} else {
-		p.snapshot = p.provider()
+		p.snapshot = cloneTaskExplorerSnapshotForPanel(p.provider())
 	}
 	p.rows = p.filteredRows()
 	p.restoreSelection(previous, previousIndex)
+}
+
+func cloneTaskExplorerSnapshotForPanel(
+	snapshot engine.TaskExplorerSnapshot,
+) engine.TaskExplorerSnapshot {
+	out := snapshot
+	out.WorkItems = make(
+		[]engine.TaskExplorerWorkItem,
+		len(snapshot.WorkItems),
+	)
+	for index, item := range snapshot.WorkItems {
+		item.Blocks = append([]string(nil), item.Blocks...)
+		item.BlockedBy = append([]string(nil), item.BlockedBy...)
+		item.Attention = append([]string(nil), item.Attention...)
+		item.ExecutionKeys = append(
+			[]engine.RuntimeExecutionKey(nil),
+			item.ExecutionKeys...,
+		)
+		item.AllowedActions = append(
+			[]engine.TaskExplorerAction(nil),
+			item.AllowedActions...,
+		)
+		out.WorkItems[index] = item
+	}
+	out.Executions = make(
+		[]engine.TaskExplorerExecution,
+		len(snapshot.Executions),
+	)
+	for index, execution := range snapshot.Executions {
+		execution.Attention = append([]string(nil), execution.Attention...)
+		execution.AllowedActions = append(
+			[]engine.TaskExplorerAction(nil),
+			execution.AllowedActions...,
+		)
+		out.Executions[index] = execution
+	}
+	out.Links = make([]engine.TaskExplorerLink, len(snapshot.Links))
+	for index, link := range snapshot.Links {
+		link.AllowedActions = append(
+			[]engine.TaskExplorerAction(nil),
+			link.AllowedActions...,
+		)
+		out.Links[index] = link
+	}
+	out.Attention = append(
+		[]engine.TaskExplorerAttention(nil),
+		snapshot.Attention...,
+	)
+	out.Diagnostics = append(
+		[]engine.TaskExplorerDiagnostic(nil),
+		snapshot.Diagnostics...,
+	)
+	out.Hidden.WorkItems = cloneTaskExplorerHiddenMap(snapshot.Hidden.WorkItems)
+	out.Hidden.Executions = cloneTaskExplorerHiddenMap(snapshot.Hidden.Executions)
+	out.Hidden.Attention = cloneTaskExplorerHiddenMap(snapshot.Hidden.Attention)
+	return out
+}
+
+func cloneTaskExplorerHiddenMap(source map[string]int) map[string]int {
+	if source == nil {
+		return nil
+	}
+	out := make(map[string]int, len(source))
+	for key, value := range source {
+		out[key] = value
+	}
+	return out
+}
+
+func (p *TaskExplorerPanel) resetDetailProjection() {
+	p.detailTab = taskExplorerDetailOverview
+	p.detailOffset = 0
 }
 
 func (p *TaskExplorerPanel) restoreSelection(
@@ -342,10 +439,15 @@ func (p *TaskExplorerPanel) restoreSelection(
 		p.cursor = min(max(previousIndex, 0), len(p.rows)-1)
 	}
 	if p.cursor >= 0 {
-		p.selection = p.rows[p.cursor].selection
+		next := p.rows[p.cursor].selection
+		if next != previous {
+			p.resetDetailProjection()
+		}
+		p.selection = next
 	} else {
 		p.selection = taskExplorerSelection{}
 		p.offset = 0
+		p.resetDetailProjection()
 		p.detail = false
 		if p.focus == taskExplorerFocusDetail {
 			p.focus = taskExplorerFocusList
@@ -508,9 +610,102 @@ func (p *TaskExplorerPanel) move(delta, height int) {
 		return
 	}
 	p.invalidateGeometry()
+	previous := p.selection
 	p.cursor = min(max(p.cursor+delta, 0), len(p.rows)-1)
 	p.selection = p.rows[p.cursor].selection
+	if p.selection != previous {
+		p.resetDetailProjection()
+	}
 	p.ensureVisible(max(1, height-7))
+}
+
+func (p *TaskExplorerPanel) detailBodyLines() []string {
+	row, ok := p.selectedRow()
+	if !ok {
+		return []string{"No selection"}
+	}
+	if row.work != nil {
+		if p.detailTab == taskExplorerDetailActivity {
+			return p.workItemActivityLines(*row.work)
+		}
+		return taskExplorerWorkItemOverviewLines(*row.work)
+	}
+	if row.execution != nil {
+		if p.detailTab == taskExplorerDetailActivity {
+			return p.executionActivityLines(*row.execution)
+		}
+		return taskExplorerExecutionOverviewLines(*row.execution)
+	}
+	return []string{"No selection"}
+}
+
+func (p *TaskExplorerPanel) detailViewportRows(height int) int {
+	if p.geometry.detailRows > 0 {
+		return p.geometry.detailRows
+	}
+	return max(1, height-12)
+}
+
+func (p *TaskExplorerPanel) moveDetail(delta, height int) {
+	rows := p.detailBodyLines()
+	visible := p.detailViewportRows(height)
+	maxOffset := max(0, len(rows)-visible)
+	p.detailOffset = min(max(p.detailOffset+delta, 0), maxOffset)
+	if delta != 0 {
+		p.invalidateGeometry()
+	}
+}
+
+func (p *TaskExplorerPanel) moveDetailToEnd(height int) {
+	rows := p.detailBodyLines()
+	visible := p.detailViewportRows(height)
+	p.detailOffset = max(0, len(rows)-visible)
+	p.invalidateGeometry()
+}
+
+func (p *TaskExplorerPanel) switchDetailTab(tab taskExplorerDetailTab) {
+	if tab > taskExplorerDetailActivity {
+		tab = taskExplorerDetailActivity
+	}
+	p.detailTab = tab
+	p.detailOffset = 0
+	p.invalidateGeometry()
+}
+
+func (p *TaskExplorerPanel) handleDetailNavigation(
+	msg tea.KeyPressMsg,
+	height int,
+) bool {
+	command, ok := resolveTaskExplorerCommand(msg)
+	if ok {
+		switch command {
+		case taskExplorerCommandPreviousDetailTab:
+			p.switchDetailTab(taskExplorerDetailOverview)
+			return true
+		case taskExplorerCommandNextDetailTab:
+			p.switchDetailTab(taskExplorerDetailActivity)
+			return true
+		}
+	}
+	page := p.detailViewportRows(height)
+	switch msg.String() {
+	case "up", "k":
+		p.moveDetail(-1, height)
+	case "down", "j":
+		p.moveDetail(1, height)
+	case "pgup":
+		p.moveDetail(-page, height)
+	case "pgdown":
+		p.moveDetail(page, height)
+	case "home", "g":
+		p.detailOffset = 0
+		p.invalidateGeometry()
+	case "end", "G":
+		p.moveDetailToEnd(height)
+	default:
+		return false
+	}
+	return true
 }
 
 func (p *TaskExplorerPanel) ensureVisible(visible int) {
@@ -817,6 +1012,14 @@ func (p *TaskExplorerPanel) handleCommand(command taskExplorerCommand) {
 		p.searchFocus = true
 	case taskExplorerCommandFocus:
 		// The caller retains the key event so Shift+Tab can choose direction.
+	case taskExplorerCommandPreviousDetailTab:
+		if p.focus == taskExplorerFocusDetail {
+			p.switchDetailTab(taskExplorerDetailOverview)
+		}
+	case taskExplorerCommandNextDetailTab:
+		if p.focus == taskExplorerFocusDetail {
+			p.switchDetailTab(taskExplorerDetailActivity)
+		}
 	}
 }
 
@@ -898,6 +1101,13 @@ func (p *TaskExplorerPanel) HandleKey(
 		return true
 	case "q", "ctrl+t":
 		return true
+	}
+	if p.focus == taskExplorerFocusDetail &&
+		p.handleDetailNavigation(msg, height) {
+		return false
+	}
+
+	switch msg.String() {
 	case "up", "k":
 		p.setFocus(taskExplorerFocusList)
 		p.move(-1, height)
@@ -1014,6 +1224,7 @@ func (p *TaskExplorerPanel) Render(width, height int) string {
 		p.geometry.detail = layoutRect{
 			Y: bodyStart, Width: width, Height: len(body),
 		}
+		p.geometry.detailRows = p.renderedDetailBodyRows(len(body))
 	} else {
 		inline := []string(nil)
 		if !compact {
@@ -1033,6 +1244,7 @@ func (p *TaskExplorerPanel) Render(width, height int) string {
 			p.geometry.detail = layoutRect{
 				Y: detailY, Width: width, Height: detailHeight,
 			}
+			p.geometry.detailRows = p.renderedDetailBodyRows(detailHeight)
 			lines = append(lines, inline...)
 		}
 	}
@@ -1172,6 +1384,25 @@ func (p *TaskExplorerPanel) helpLines(width int) []string {
 		)
 	}
 
+	parts := make([]string, 0, 12)
+	if p.focus == taskExplorerFocusDetail {
+		for _, command := range []taskExplorerCommand{
+			taskExplorerCommandPreviousDetailTab,
+			taskExplorerCommandNextDetailTab,
+		} {
+			binding, ok := taskExplorerBindingFor(command)
+			if ok {
+				parts = append(parts, binding.keyLabel+" "+binding.label)
+			}
+		}
+		parts = append(
+			parts,
+			"Up/Down scroll",
+			"PgUp/PgDown page",
+			"Home/End bounds",
+		)
+	}
+
 	commands := [...]taskExplorerCommand{
 		taskExplorerCommandInspect,
 		taskExplorerCommandSwitch,
@@ -1181,7 +1412,6 @@ func (p *TaskExplorerPanel) helpLines(width int) []string {
 		taskExplorerCommandContinue,
 		taskExplorerCommandRefresh,
 	}
-	parts := make([]string, 0, len(commands))
 	for _, command := range commands {
 		binding, ok := taskExplorerBindingFor(command)
 		if !ok {
@@ -1372,120 +1602,23 @@ func (p *TaskExplorerPanel) renderInlineDetail(width int) []string {
 }
 
 func (p *TaskExplorerPanel) renderDetail(width, visible int) []string {
-	row, ok := p.selectedRow()
-	if !ok {
-		return []string{"No selection"}
+	visible = max(1, visible)
+	body := p.detailBodyLines()
+	bodyRows, showRange := taskExplorerDetailBodyCapacity(visible, len(body))
+	maxOffset := max(0, len(body)-bodyRows)
+	start := min(max(p.detailOffset, 0), maxOffset)
+	end := min(len(body), start+bodyRows)
+	lines := []string{p.detailHeader()}
+	if bodyRows > 0 {
+		lines = append(lines, body[start:end]...)
 	}
-	var lines []string
-	if row.work != nil {
-		item := row.work
-		lines = []string{
-			fmt.Sprintf("Work %s/%s", item.BoardID, item.WorkItemID),
-			fmt.Sprintf(
-				"status %s · owner %s · revision %d",
-				firstNonEmptyTUIText(item.Status, "unknown"),
-				firstNonEmptyTUIText(item.Owner, "unassigned"),
-				item.Revision,
-			),
-		}
-		if value := firstNonEmptyTUIText(
-			item.ActiveForm,
-			item.Description,
-			item.Title,
-		); value != "" {
-			lines = append(lines, value)
-		}
-		if len(item.BlockedBy) > 0 {
-			lines = append(lines, "blocked by "+strings.Join(item.BlockedBy, ", "))
-		}
-		if len(item.Blocks) > 0 {
-			lines = append(lines, "blocks "+strings.Join(item.Blocks, ", "))
-		}
-		if len(item.Attention) > 0 {
-			lines = append(lines, "attention "+strings.Join(item.Attention, ", "))
-		}
-		if item.TerminalReason != "" {
-			lines = append(lines, "terminal "+item.TerminalReason)
-		}
-		if item.ResultSummary != "" {
-			lines = append(lines, "result "+item.ResultSummary)
-		}
-		for _, link := range p.snapshot.Links {
-			if link.WorkItemID != item.WorkItemID {
-				continue
-			}
-			lines = append(lines, fmt.Sprintf(
-				"link %s@g%d %s %s",
-				link.AgentID,
-				link.Generation,
-				link.State,
-				link.UnavailableReason,
-			))
-		}
-		for _, diagnostic := range p.snapshot.Diagnostics {
-			if diagnostic.ItemID != "" &&
-				diagnostic.ItemID != item.WorkItemID {
-				continue
-			}
-			lines = append(lines, fmt.Sprintf(
-				"diagnostic %s %s",
-				diagnostic.Kind,
-				diagnostic.Message,
-			))
-		}
-	} else if row.execution != nil {
-		execution := row.execution
-		lines = []string{
-			fmt.Sprintf(
-				"Execution %s@g%d",
-				execution.Key.AgentID,
-				execution.Key.Generation,
-			),
-			fmt.Sprintf(
-				"phase %s · status %s",
-				execution.Phase,
-				firstNonEmptyTUIText(execution.Status, "unknown"),
-			),
-		}
-		if value := firstNonEmptyTUIText(
-			execution.Task,
-			execution.Description,
-			execution.Name,
-		); value != "" {
-			lines = append(lines, value)
-		}
-		if execution.Activity != "" {
-			lines = append(lines, "activity "+execution.Activity)
-		}
-		if execution.ThreadID != "" {
-			lines = append(lines, "thread "+execution.ThreadID)
-		}
-		if execution.ParentAgentID != "" {
-			lines = append(lines, "parent "+execution.ParentAgentID)
-		}
-		if execution.ReplayOnly {
-			lines = append(lines, "read-only replay")
-		}
-		if len(execution.Attention) > 0 {
-			lines = append(
-				lines,
-				"attention "+strings.Join(execution.Attention, ", "),
-			)
-		}
-		for _, link := range p.snapshot.Links {
-			if link.AgentID != execution.Key.AgentID ||
-				link.Generation != execution.Key.Generation {
-				continue
-			}
-			lines = append(lines, fmt.Sprintf(
-				"link %s %s",
-				link.WorkItemID,
-				link.State,
-			))
-		}
-	}
-	if len(lines) > visible {
-		lines = append(lines[:max(1, visible-1)], "...")
+	if showRange {
+		lines = append(lines, fmt.Sprintf(
+			"Rows %d-%d of %d",
+			start+1,
+			end,
+			len(body),
+		))
 	}
 	for index := range lines {
 		lines[index] = modalEllipsize(
@@ -1497,6 +1630,250 @@ func (p *TaskExplorerPanel) renderDetail(width, visible int) []string {
 		)
 	}
 	return lines
+}
+
+func (p *TaskExplorerPanel) detailHeader() string {
+	kind := "Selection"
+	if row, ok := p.selectedRow(); ok {
+		switch {
+		case row.work != nil:
+			kind = "WorkItem"
+		case row.execution != nil:
+			kind = "Execution"
+		}
+	}
+	tabs := "[overview] activity"
+	if p.detailTab == taskExplorerDetailActivity {
+		tabs = "overview [activity]"
+	}
+	return fmt.Sprintf("Detail · %s · Tabs: %s", kind, tabs)
+}
+
+func taskExplorerDetailBodyCapacity(visible, bodyLength int) (
+	rows int,
+	showRange bool,
+) {
+	if visible <= 1 || bodyLength == 0 {
+		return 0, false
+	}
+	if bodyLength <= visible-1 {
+		return bodyLength, false
+	}
+	if visible == 2 {
+		return 1, false
+	}
+	return max(1, visible-2), true
+}
+
+func taskExplorerWorkItemOverviewLines(
+	item engine.TaskExplorerWorkItem,
+) []string {
+	lines := []string{
+		fmt.Sprintf("WorkItem %s/%s", item.BoardID, item.WorkItemID),
+		fmt.Sprintf(
+			"status %s · owner %s · revision %d · order %d",
+			firstNonEmptyTUIText(item.Status, "unknown"),
+			firstNonEmptyTUIText(item.Owner, "unassigned"),
+			item.Revision,
+			item.Order,
+		),
+	}
+	lines = appendTaskExplorerDetailValue(lines, "description", item.Description)
+	lines = appendTaskExplorerDetailValue(lines, "title", item.Title)
+	lines = appendTaskExplorerDetailValue(lines, "active", item.ActiveForm)
+	if len(item.BlockedBy) > 0 {
+		lines = append(lines, "blocked by "+strings.Join(item.BlockedBy, ", "))
+	}
+	if len(item.Blocks) > 0 {
+		lines = append(lines, "blocks "+strings.Join(item.Blocks, ", "))
+	}
+	if len(item.Attention) > 0 {
+		lines = append(lines, "attention "+strings.Join(item.Attention, ", "))
+	}
+	lines = appendTaskExplorerDetailValue(lines, "terminal", item.TerminalReason)
+	lines = appendTaskExplorerDetailValue(lines, "result", item.ResultSummary)
+	return lines
+}
+
+func taskExplorerExecutionOverviewLines(
+	execution engine.TaskExplorerExecution,
+) []string {
+	lines := []string{
+		fmt.Sprintf(
+			"Execution %s@g%d",
+			execution.Key.AgentID,
+			execution.Key.Generation,
+		),
+		fmt.Sprintf(
+			"phase %s · status %s",
+			firstNonEmptyTUIText(string(execution.Phase), "unknown"),
+			firstNonEmptyTUIText(execution.Status, "unknown"),
+		),
+	}
+	lines = appendTaskExplorerDetailValue(lines, "task", execution.Task)
+	lines = appendTaskExplorerDetailValue(lines, "thread", execution.ThreadID)
+	lines = appendTaskExplorerDetailValue(lines, "name", execution.Name)
+	lines = appendTaskExplorerDetailValue(lines, "description", execution.Description)
+	lines = appendTaskExplorerDetailValue(lines, "session", execution.SessionID)
+	lines = appendTaskExplorerDetailValue(lines, "parent session", execution.ParentSessionID)
+	lines = appendTaskExplorerDetailValue(lines, "parent thread", execution.ParentThreadID)
+	lines = appendTaskExplorerDetailValue(lines, "parent agent", execution.ParentAgentID)
+	lines = appendTaskExplorerDetailValue(lines, "parent tool", execution.ParentToolUseID)
+	lines = appendTaskExplorerDetailValue(lines, "display", execution.DisplayMode)
+	if execution.ReplayOnly {
+		lines = append(lines, "read-only replay")
+	}
+	if execution.Predispatch {
+		lines = append(lines, "predispatch")
+	}
+	return lines
+}
+
+func (p *TaskExplorerPanel) workItemActivityLines(
+	item engine.TaskExplorerWorkItem,
+) []string {
+	lines := make([]string, 0)
+	if item.LinkedLive {
+		lines = append(lines, "linked live: yes")
+	}
+	for _, key := range item.ExecutionKeys {
+		if strings.TrimSpace(key.AgentID) == "" || key.Generation <= 0 {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf(
+			"execution %s@g%d",
+			key.AgentID,
+			key.Generation,
+		))
+	}
+	for _, link := range p.snapshot.Links {
+		if link.BoardID != item.BoardID || link.WorkItemID != item.WorkItemID {
+			continue
+		}
+		line := fmt.Sprintf(
+			"link %s@g%d %s",
+			link.AgentID,
+			link.Generation,
+			link.State,
+		)
+		if link.UnavailableReason != "" {
+			line += " " + link.UnavailableReason
+		}
+		lines = append(lines, line)
+	}
+	// Attention and diagnostics do not carry BoardID. Fail closed when the
+	// cached snapshot contains the same WorkItemID on more than one board;
+	// only links have enough identity to remain attributable in that case.
+	if p.workItemIDUnambiguous(item.WorkItemID) {
+		for _, attention := range p.snapshot.Attention {
+			if attention.WorkItemID == "" ||
+				attention.WorkItemID != item.WorkItemID {
+				continue
+			}
+			lines = append(lines, taskExplorerAttentionLine(attention))
+		}
+		for _, diagnostic := range p.snapshot.Diagnostics {
+			if diagnostic.ItemID == "" || diagnostic.ItemID != item.WorkItemID {
+				continue
+			}
+			lines = append(lines, fmt.Sprintf(
+				"diagnostic %s %s",
+				diagnostic.Kind,
+				diagnostic.Message,
+			))
+		}
+	}
+	if len(lines) == 0 {
+		return []string{"No cached execution activity for this WorkItem"}
+	}
+	return lines
+}
+
+func (p *TaskExplorerPanel) workItemIDUnambiguous(workItemID string) bool {
+	if workItemID == "" {
+		return false
+	}
+	matches := 0
+	for _, candidate := range p.snapshot.WorkItems {
+		if candidate.WorkItemID != workItemID {
+			continue
+		}
+		matches++
+		if matches > 1 {
+			return false
+		}
+	}
+	return matches == 1
+}
+
+func (p *TaskExplorerPanel) executionActivityLines(
+	execution engine.TaskExplorerExecution,
+) []string {
+	lines := make([]string, 0)
+	lines = appendTaskExplorerDetailValue(lines, "activity", execution.Activity)
+	lines = appendTaskExplorerDetailValue(lines, "last tool", execution.LastToolName)
+	if execution.ToolUseCount > 0 || execution.TokenCount > 0 {
+		lines = append(lines, fmt.Sprintf(
+			"tool uses %d · tokens %d",
+			execution.ToolUseCount,
+			execution.TokenCount,
+		))
+	}
+	if execution.OrdinalPresent {
+		lines = append(lines, fmt.Sprintf(
+			"observation ordinal %d",
+			execution.ObservationOrdinal,
+		))
+	}
+	for _, attention := range execution.Attention {
+		if attention != "" {
+			lines = append(lines, "attention "+attention)
+		}
+	}
+	for _, attention := range p.snapshot.Attention {
+		if attention.AgentID == "" || attention.Generation <= 0 ||
+			attention.AgentID != execution.Key.AgentID ||
+			attention.Generation != execution.Key.Generation {
+			continue
+		}
+		lines = append(lines, taskExplorerAttentionLine(attention))
+	}
+	for _, link := range p.snapshot.Links {
+		if link.AgentID != execution.Key.AgentID ||
+			link.Generation != execution.Key.Generation {
+			continue
+		}
+		line := fmt.Sprintf("link %s/%s %s", link.BoardID, link.WorkItemID, link.State)
+		if link.UnavailableReason != "" {
+			line += " " + link.UnavailableReason
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return []string{"No cached activity for this exact execution"}
+	}
+	return lines
+}
+
+func taskExplorerAttentionLine(attention engine.TaskExplorerAttention) string {
+	prefix := "attention"
+	if attention.Category != "" {
+		prefix += " " + attention.Category
+	}
+	if attention.Reason != "" {
+		return prefix + ": " + attention.Reason
+	}
+	return prefix
+}
+
+func appendTaskExplorerDetailValue(
+	lines []string,
+	label, value string,
+) []string {
+	if value == "" {
+		return lines
+	}
+	return append(lines, label+" "+value)
 }
 
 func (p *TaskExplorerPanel) renderSplit(width, visible int) []string {
@@ -1539,6 +1916,15 @@ func (p *TaskExplorerPanel) captureWideBodyGeometry(
 		Width:  max(1, width-leftWidth-3),
 		Height: len(detail),
 	}
+	p.geometry.detailRows = p.renderedDetailBodyRows(len(detail))
+}
+
+func (p *TaskExplorerPanel) renderedDetailBodyRows(visible int) int {
+	rows, _ := taskExplorerDetailBodyCapacity(
+		visible,
+		len(p.detailBodyLines()),
+	)
+	return rows
 }
 
 func taskExplorerRectContains(rect layoutRect, x, y int) bool {
@@ -1565,11 +1951,15 @@ func (p *TaskExplorerPanel) HandleMouse(msg tuiMouseMsg) bool {
 		return true
 	}
 	if msg.Button == tea.MouseWheelUp || msg.Button == tea.MouseWheelDown {
-		if taskExplorerRectContains(p.geometry.list, msg.X, msg.Y) {
-			delta := -3
-			if msg.Button == tea.MouseWheelDown {
-				delta = 3
-			}
+		delta := -3
+		if msg.Button == tea.MouseWheelDown {
+			delta = 3
+		}
+		switch {
+		case taskExplorerRectContains(p.geometry.detail, msg.X, msg.Y):
+			p.moveDetail(delta, max(1, p.lastHeight))
+			p.setFocus(taskExplorerFocusDetail)
+		case taskExplorerRectContains(p.geometry.list, msg.X, msg.Y):
 			p.setFocus(taskExplorerFocusList)
 			p.move(delta, max(1, p.lastHeight))
 		}
@@ -1601,8 +1991,12 @@ func (p *TaskExplorerPanel) HandleMouse(msg tuiMouseMsg) bool {
 		if index >= p.geometry.listStart &&
 			index < p.geometry.listStart+p.geometry.listCount &&
 			index >= 0 && index < len(p.rows) {
+			previous := p.selection
 			p.cursor = index
 			p.selection = p.rows[index].selection
+			if p.selection != previous {
+				p.resetDetailProjection()
+			}
 			p.setFocus(taskExplorerFocusList)
 		}
 		return true

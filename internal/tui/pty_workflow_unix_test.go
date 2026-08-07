@@ -29,6 +29,8 @@ const (
 	ptyBackgroundClosedMarker = "CLOSEB"
 	ptyTeamsOpenMarker        = "OPENTM"
 	ptyTeamsClosedMarker      = "CLOSET"
+	ptyExplorerOpenMarker     = "OPENTX"
+	ptyExplorerClosedMarker   = "CLOSETX"
 )
 
 func TestTUIWorkflowPTY(t *testing.T) {
@@ -143,8 +145,10 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	waitPTYContainsAfter(t, command, output, mark, "PTY logical work")
 	writePTY(t, terminal, "\t")
 	waitPTYContainsAfter(t, command, output, mark, "Focus: detail")
-	writePTY(t, terminal, "\x1b[Z")
-	waitPTYContainsAfter(t, command, output, mark, "Focus: list")
+	writePTY(t, terminal, "l")
+	waitPTYContainsAfter(t, command, output, mark, "Tabs: overview [activity]")
+	writePTY(t, terminal, "G")
+	waitPTYContainsAfter(t, command, output, mark, "PTY exact diagnostic 11")
 	explorerResizeMark := output.size()
 	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 64, Rows: 22}); err != nil {
 		t.Fatalf("resize Task Explorer PTY: %v", err)
@@ -152,7 +156,13 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	output.setSize(64, 22)
 	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Task Explorer")
 	waitPTYContainsAfter(t, command, output, explorerResizeMark, "[active]")
+	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Tabs: overview [activity]")
 	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Tab focus")
+	writePTY(t, terminal, "g")
+	writePTY(t, terminal, "h")
+	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Tabs: [overview] activity")
+	writePTY(t, terminal, "\x1b[Z")
+	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Focus: list")
 	explorerResizeMark = output.size()
 	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 100, Rows: 28}); err != nil {
 		t.Fatalf("restore Task Explorer PTY size: %v", err)
@@ -161,7 +171,7 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Task Explorer")
 	closeMark := output.size()
 	writePTY(t, terminal, "\x1b")
-	waitPTYContainsAfter(t, command, output, closeMark, "Ask anything...")
+	waitPTYTranscriptContainsAfter(t, command, output, closeMark, ptyExplorerClosedMarker)
 	backgroundMark := output.size()
 	writePTY(t, terminal, "\x02")
 	waitPTYTranscriptContainsAfter(t, command, output, backgroundMark, ptyBackgroundOpenMarker)
@@ -314,15 +324,37 @@ func runTUIWorkflowHelper(t *testing.T) {
 		if monitorComplete() {
 			betaPhase, betaStatus, betaActivity = engine.TaskExplorerExecutionCompleted, "completed", "build completed"
 		}
-		snapshot := p313ExplorerSnapshot(engine.TaskExplorerWorkItem{
+		workItem := engine.TaskExplorerWorkItem{
 			BoardID: "pty-board", WorkItemID: "pty-work",
 			Title: "PTY logical work", ActiveForm: "Inspect PTY explorer",
-			Status: "in_progress",
-		})
+			Status: "in_progress", LinkedLive: true,
+			ExecutionKeys: []engine.RuntimeExecutionKey{
+				{AgentID: "agent-alpha", Generation: 1},
+				{AgentID: "agent-beta", Generation: 1},
+				{AgentID: "agent-gamma", Generation: 1},
+			},
+		}
+		snapshot := p313ExplorerSnapshot(workItem)
 		snapshot.Executions = []engine.TaskExplorerExecution{
 			{Key: engine.RuntimeExecutionKey{AgentID: "agent-alpha", Generation: 1}, SessionID: "session-alpha", ThreadID: "child-alpha", Name: "alpha scout", Task: "inspect runtime", Status: "waiting_input", Phase: engine.TaskExplorerExecutionWaitingInput, AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect, engine.TaskExplorerActionSwitch}},
 			{Key: engine.RuntimeExecutionKey{AgentID: "agent-beta", Generation: 1}, SessionID: "session-beta", ThreadID: "child-beta", Name: "beta builder", Task: "build feature", Activity: betaActivity, Status: betaStatus, Phase: betaPhase, AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect, engine.TaskExplorerActionSwitch}},
 			{Key: engine.RuntimeExecutionKey{AgentID: "agent-gamma", Generation: 1}, SessionID: "session-gamma", ThreadID: "child-gamma", Name: "gamma reviewer", Task: "review failure", Status: "failed", Phase: engine.TaskExplorerExecutionFailed, AllowedActions: []engine.TaskExplorerAction{engine.TaskExplorerActionInspect, engine.TaskExplorerActionSwitch}},
+		}
+		for index, execution := range snapshot.Executions {
+			snapshot.Links = append(snapshot.Links, engine.TaskExplorerLink{
+				WorkExecutionLink: engine.WorkExecutionLink{
+					BoardID: "pty-board", WorkItemID: "pty-work",
+					AgentID: execution.Key.AgentID, Generation: execution.Key.Generation,
+				},
+				State:             engine.TaskExplorerLinkValid,
+				UnavailableReason: fmt.Sprintf("PTY exact link %02d", index),
+			})
+		}
+		for index := 0; index < 12; index++ {
+			snapshot.Diagnostics = append(snapshot.Diagnostics, engine.TaskExplorerDiagnostic{
+				Kind: "pty", ItemID: "pty-work",
+				Message: fmt.Sprintf("PTY exact diagnostic %02d", index),
+			})
 		}
 		return snapshot
 	}
@@ -414,6 +446,11 @@ func runTUIWorkflowHelper(t *testing.T) {
 			marker += " " + ptyBackgroundOpenMarker
 		} else {
 			marker += " " + ptyBackgroundClosedMarker
+		}
+		if app.state == StateTaskPanel {
+			marker += " " + ptyExplorerOpenMarker
+		} else {
+			marker += " " + ptyExplorerClosedMarker
 		}
 		if cancelled {
 			marker += " CANCEL"
