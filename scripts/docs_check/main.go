@@ -23,6 +23,10 @@ var (
 	levelOneRE       = regexp.MustCompile(`(?m)^#[ \t]+\S.+$`)
 	statusRE         = regexp.MustCompile(`(?m)^\*\*Status:\*\*[ \t]+([^\r\n]+)$`)
 	ownershipRE      = regexp.MustCompile(`(?m)^>?[ \t]*\*\*Ownership:\*\*`)
+	closedGapsRE     = regexp.MustCompile(`(?m)^\*\*Closed gaps:\*\*[ \t]+([^\r\n]+)$`)
+	closedGapAnyRE   = regexp.MustCompile(`(?m)^\*\*Closed gaps:\*\*`)
+	closedGapIDRE    = regexp.MustCompile(`^G([1-9][0-9]*)$`)
+	openGapRowRE     = regexp.MustCompile(`(?m)^\|[ \t]*(G[1-9][0-9]*)[ \t]*\|`)
 	lowerKebabNameRE = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	lineAnchorRE     = regexp.MustCompile(`^L([0-9]+)(?:-L?([0-9]+))?$`)
 	htmlTagRE        = regexp.MustCompile(`<[^>]+>`)
@@ -42,6 +46,11 @@ type checkResult struct {
 	links         int
 	reachable     int
 	errs          []error
+}
+
+type closedGapOwner struct {
+	id   string
+	path string
 }
 
 func main() {
@@ -83,6 +92,7 @@ func checkRepository(root string) checkResult {
 	}
 
 	result := checkResult{markdownFiles: len(docFiles)}
+	contentCache := make(map[string][]byte, len(allFiles))
 	headingCache := make(map[string]map[string]struct{})
 	lineCache := make(map[string][]string)
 	for _, source := range allFiles {
@@ -91,6 +101,7 @@ func checkRepository(root string) checkResult {
 			result.errs = append(result.errs, fmt.Errorf("%s: %w", displayPath(root, source), readErr))
 			continue
 		}
+		contentCache[source] = bytes.Clone(data)
 		if _, isDoc := graph[source]; isDoc {
 			result.errs = append(result.errs, validateDocumentMetadata(root, source, data)...)
 		}
@@ -127,6 +138,7 @@ func checkRepository(root string) checkResult {
 		}
 		result.errs = append(result.errs, validateLocalLinkLabels(root, source, data)...)
 	}
+	result.errs = append(result.errs, validateClosedGapTraceability(root, docFiles, contentCache)...)
 
 	home := filepath.Join(root, "docs", "README.md")
 	if _, ok := graph[home]; !ok {
@@ -146,10 +158,7 @@ func checkRepository(root string) checkResult {
 func validateDocumentMetadata(root, path string, data []byte) []error {
 	var errs []error
 	text := string(data)
-	prefix := text
-	if lines := strings.Split(text, "\n"); len(lines) > 30 {
-		prefix = strings.Join(lines[:30], "\n")
-	}
+	prefix := firstDocumentLines(data, 30)
 	if !levelOneRE.MatchString(text) {
 		errs = append(errs, fmt.Errorf("%s: missing level-one title", displayPath(root, path)))
 	}
@@ -169,6 +178,183 @@ func validateDocumentMetadata(root, path string, data []byte) []error {
 	default:
 		if !lowerKebabNameRE.MatchString(base) {
 			errs = append(errs, fmt.Errorf("%s: filename is not lower-kebab", displayPath(root, path)))
+		}
+	}
+	return errs
+}
+
+func firstDocumentLines(data []byte, limit int) string {
+	lines := strings.Split(string(data), "\n")
+	if len(lines) > limit {
+		lines = lines[:limit]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func markdownOutsideFences(data []byte) []byte {
+	lines := strings.Split(string(data), "\n")
+	var fence byte
+	minimumLength := 0
+	for index, line := range lines {
+		marker, length, suffix, ok := markdownFence(line)
+		if fence == 0 {
+			if !ok {
+				continue
+			}
+			fence = marker
+			minimumLength = length
+			lines[index] = ""
+			continue
+		}
+
+		lines[index] = ""
+		if ok && marker == fence && length >= minimumLength && strings.TrimSpace(suffix) == "" {
+			fence = 0
+			minimumLength = 0
+		}
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
+func markdownFence(line string) (byte, int, string, bool) {
+	indent := 0
+	for indent < len(line) && line[indent] == ' ' {
+		indent++
+	}
+	if indent > 3 || indent == len(line) {
+		return 0, 0, "", false
+	}
+	marker := line[indent]
+	if marker != '`' && marker != '~' {
+		return 0, 0, "", false
+	}
+	end := indent
+	for end < len(line) && line[end] == marker {
+		end++
+	}
+	length := end - indent
+	if length < 3 {
+		return 0, 0, "", false
+	}
+	return marker, length, line[end:], true
+}
+
+func isHistoryMarkdown(root, path string) bool {
+	rel, err := filepath.Rel(filepath.Join(root, "docs", "migration", "history"), path)
+	return err == nil && rel != "." && rel != ".." &&
+		!strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
+		strings.EqualFold(filepath.Ext(path), ".md")
+}
+
+func parseClosedGapMetadata(root, path string, data []byte) ([]closedGapOwner, error) {
+	metadataText := markdownOutsideFences(data)
+	prefix := firstDocumentLines(metadataText, 30)
+	allFields := closedGapAnyRE.FindAllIndex(metadataText, -1)
+	if len(allFields) == 0 {
+		return nil, nil
+	}
+	if len(allFields) > 1 {
+		return nil, fmt.Errorf("%s: multiple Closed gaps metadata fields", displayPath(root, path))
+	}
+	if !closedGapAnyRE.MatchString(prefix) {
+		return nil, fmt.Errorf("%s: Closed gaps metadata must appear in first 30 lines", displayPath(root, path))
+	}
+
+	matches := closedGapsRE.FindAllStringSubmatch(prefix, -1)
+	if len(matches) != 1 {
+		return nil, fmt.Errorf("%s: invalid Closed gaps metadata field", displayPath(root, path))
+	}
+	raw := strings.TrimSpace(matches[0][1])
+	for index := 0; index < len(raw); index++ {
+		if raw[index] != ',' {
+			continue
+		}
+		if index == 0 || raw[index-1] == ' ' || index+2 >= len(raw) ||
+			raw[index+1] != ' ' || raw[index+2] == ' ' {
+			return nil, fmt.Errorf("%s: Closed gaps metadata must use comma-space separators", displayPath(root, path))
+		}
+	}
+
+	parts := strings.Split(raw, ", ")
+	owners := make([]closedGapOwner, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	previous := ""
+	for _, part := range parts {
+		match := closedGapIDRE.FindStringSubmatch(part)
+		if match == nil {
+			return nil, fmt.Errorf("%s: invalid closed Gap ID %q", displayPath(root, path), part)
+		}
+		if _, ok := seen[part]; ok {
+			return nil, fmt.Errorf("%s: duplicates closed Gap %s", displayPath(root, path), part)
+		}
+		seen[part] = struct{}{}
+		if previous != "" && compareRootGapIDs(part, previous) <= 0 {
+			return nil, fmt.Errorf("%s: Closed gaps metadata must be in strictly increasing numeric order", displayPath(root, path))
+		}
+		previous = part
+		owners = append(owners, closedGapOwner{id: part, path: path})
+	}
+	return owners, nil
+}
+
+func compareRootGapIDs(left, right string) int {
+	leftNumber := strings.TrimPrefix(left, "G")
+	rightNumber := strings.TrimPrefix(right, "G")
+	if len(leftNumber) < len(rightNumber) {
+		return -1
+	}
+	if len(leftNumber) > len(rightNumber) {
+		return 1
+	}
+	return strings.Compare(leftNumber, rightNumber)
+}
+
+func parseOpenRootGaps(data []byte) map[string]struct{} {
+	open := make(map[string]struct{})
+	for _, match := range openGapRowRE.FindAllSubmatch(markdownOutsideFences(data), -1) {
+		open[string(match[1])] = struct{}{}
+	}
+	return open
+}
+
+func validateClosedGapTraceability(root string, docFiles []string, contentCache map[string][]byte) []error {
+	ownersByID := make(map[string][]closedGapOwner)
+	var errs []error
+	for _, path := range docFiles {
+		if !isHistoryMarkdown(root, path) {
+			continue
+		}
+		owners, err := parseClosedGapMetadata(root, path, contentCache[path])
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, owner := range owners {
+			ownersByID[owner.id] = append(ownersByID[owner.id], owner)
+		}
+	}
+
+	open := parseOpenRootGaps(contentCache[filepath.Join(root, "docs", "migration", "REMAINING.md")])
+	ids := make([]string, 0, len(ownersByID))
+	for id := range ownersByID {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		return compareRootGapIDs(ids[i], ids[j]) < 0
+	})
+
+	for _, id := range ids {
+		owners := ownersByID[id]
+		if len(owners) > 1 {
+			paths := make([]string, 0, len(owners))
+			for _, owner := range owners {
+				paths = append(paths, displayPath(root, owner.path))
+			}
+			sort.Strings(paths)
+			errs = append(errs, fmt.Errorf("closed Gap %s has multiple historical owners: %s", id, strings.Join(paths, ", ")))
+		}
+		if _, ok := open[id]; ok {
+			errs = append(errs, fmt.Errorf("closed Gap %s is still present in docs/migration/REMAINING.md (historical owner: %s)", id, displayPath(root, owners[0].path)))
 		}
 	}
 	return errs

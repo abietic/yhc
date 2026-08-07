@@ -101,6 +101,151 @@ func TestCheckRepositoryAllowsMissingAgentInstructions(t *testing.T) {
 	}
 }
 
+func TestCheckRepositoryAcceptsCanonicalClosedGapMetadata(t *testing.T) {
+	tests := []struct {
+		name     string
+		metadata string
+	}{
+		{"single", "**Closed gaps:** G22\n"},
+		{"multiple", "**Closed gaps:** G6, G7\n"},
+		{"unbounded numeric IDs", "**Closed gaps:** G9223372036854775808, G18446744073709551616\n"},
+		{"optional", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeGapTraceabilityFixture(t, root)
+			writeGapHistoryDocument(t, root, "runtime/closeout.md", tt.metadata)
+
+			result := checkRepository(root)
+			if len(result.errs) != 0 {
+				t.Fatalf("checkRepository() errors = %v", result.errs)
+			}
+		})
+	}
+}
+
+func TestCheckRepositoryRejectsMalformedClosedGapMetadata(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"separator", "**Closed gaps:** G6,G7\n", "must use comma-space separators"},
+		{"zero", "**Closed gaps:** G0\n", `invalid closed Gap ID "G0"`},
+		{"leading zero", "**Closed gaps:** G06\n", `invalid closed Gap ID "G06"`},
+		{"descending", "**Closed gaps:** G7, G6\n", "must be in strictly increasing numeric order"},
+		{"local duplicate", "**Closed gaps:** G6, G6\n", "duplicates closed Gap G6"},
+		{"sub-program", "**Closed gaps:** G11.F2\n", `invalid closed Gap ID "G11.F2"`},
+		{"empty field", "**Closed gaps:**\n", "invalid Closed gaps metadata field"},
+		{"after lifecycle prefix", strings.Repeat("line\n", 30) + "**Closed gaps:** G22\n", "Closed gaps metadata must appear in first 30 lines"},
+		{"multiple fields", "**Closed gaps:** G6\n**Closed gaps:** G7\n", "multiple Closed gaps metadata fields"},
+		{"second field after lifecycle prefix", "**Closed gaps:** G6\n" + strings.Repeat("line\n", 30) + "**Closed gaps:** G7\n", "multiple Closed gaps metadata fields"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeGapTraceabilityFixture(t, root)
+			writeGapHistoryDocument(t, root, "runtime/closeout.md", tt.body)
+
+			if got := errorsText(checkRepository(root).errs); !strings.Contains(got, tt.want) {
+				t.Fatalf("errors %q do not contain %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckRepositoryReportsAllInvalidClosedGapDocuments(t *testing.T) {
+	root := t.TempDir()
+	writeGapTraceabilityFixture(t, root)
+	writeGapHistoryDocument(t, root, "runtime/first.md", "**Closed gaps:**\n")
+	writeGapHistoryDocument(t, root, "runtime/second.md", "**Closed gaps:** G0\n")
+
+	joined := errorsText(checkRepository(root).errs)
+	for _, want := range []string{
+		"docs/migration/history/runtime/first.md",
+		"docs/migration/history/runtime/second.md",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("errors %q do not contain %q", joined, want)
+		}
+	}
+}
+
+func TestCheckRepositoryRejectsDuplicateClosedGapOwners(t *testing.T) {
+	root := t.TempDir()
+	writeGapTraceabilityFixture(t, root)
+	writeGapHistoryDocument(t, root, "runtime/first.md", "**Closed gaps:** G22\n")
+	writeGapHistoryDocument(t, root, "runtime/second.md", "**Closed gaps:** G22\n")
+
+	joined := errorsText(checkRepository(root).errs)
+	for _, want := range []string{
+		"closed Gap G22 has multiple historical owners",
+		"docs/migration/history/runtime/first.md",
+		"docs/migration/history/runtime/second.md",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("errors %q do not contain %q", joined, want)
+		}
+	}
+}
+
+func TestCheckRepositoryRejectsOpenAndClosedGapOverlap(t *testing.T) {
+	root := t.TempDir()
+	writeGapTraceabilityFixture(t, root)
+	writeFixture(t, root, "docs/migration/REMAINING.md", "# Remaining\n\n**Status:** gap-inventory\n\n> **Ownership:** unresolved gaps\n\n| Gap | State |\n|---|---|\n| G22 | unresolved |\n")
+	writeGapHistoryDocument(t, root, "runtime/closeout.md", "**Closed gaps:** G22\n")
+
+	want := "closed Gap G22 is still present in docs/migration/REMAINING.md"
+	if got := errorsText(checkRepository(root).errs); !strings.Contains(got, want) {
+		t.Fatalf("errors %q do not contain %q", got, want)
+	}
+}
+
+func TestCheckRepositoryDoesNotParseHistoryPolicyExamplesAsMetadata(t *testing.T) {
+	root := t.TempDir()
+	writeGapTraceabilityFixture(t, root)
+	writeFixture(t, root, "docs/migration/history/README.md", "# History\n\n**Status:** historical\n\n> **Ownership:** history index\n\nA closeout uses `**Closed gaps:** G22`; multiple IDs use `**Closed gaps:** G6, G7`.\n")
+
+	result := checkRepository(root)
+	if len(result.errs) != 0 {
+		t.Fatalf("checkRepository() errors = %v", result.errs)
+	}
+}
+
+func TestCheckRepositoryIgnoresFencedGapExamples(t *testing.T) {
+	root := t.TempDir()
+	writeGapTraceabilityFixture(t, root)
+	writeFixture(t, root, "docs/migration/REMAINING.md", "# Remaining\n\n**Status:** gap-inventory\n\n> **Ownership:** unresolved gaps\n\n```markdown\n| G22 | example only |\n```\n")
+	writeGapHistoryDocument(t, root, "runtime/example.md", "```markdown\n**Closed gaps:** G22\n```\n")
+	writeGapHistoryDocument(t, root, "runtime/closeout.md", "**Closed gaps:** G22\n")
+
+	result := checkRepository(root)
+	if len(result.errs) != 0 {
+		t.Fatalf("checkRepository() errors = %v", result.errs)
+	}
+}
+
+func writeGapTraceabilityFixture(t *testing.T, root string) {
+	t.Helper()
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[Migration](migration/README.md)\n")
+	writeFixture(t, root, "docs/migration/README.md", "# Migration\n\n**Status:** current\n\n> **Ownership:** migration index\n\n[Remaining](REMAINING.md)\n[History](history/README.md)\n")
+	writeFixture(t, root, "docs/migration/REMAINING.md", "# Remaining\n\n**Status:** gap-inventory\n\n> **Ownership:** unresolved gaps\n\n| Gap | State |\n|---|---|\n")
+	writeFixture(t, root, "docs/migration/history/README.md", "# History\n\n**Status:** historical\n\n> **Ownership:** history index\n")
+}
+
+func writeGapHistoryDocument(t *testing.T, root, relative, metadata string) {
+	t.Helper()
+	path := "docs/migration/history/" + relative
+	writeFixture(t, root, path, "# Closeout\n\n**Status:** historical\n\n> **Ownership:** closeout\n"+metadata)
+	historyIndex := filepath.Join(root, "docs", "migration", "history", "README.md")
+	data, err := os.ReadFile(historyIndex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, root, "docs/migration/history/README.md", string(data)+"\n[Closeout]("+relative+")\n")
+}
+
 func TestCheckRepositoryRejectsMissingAgentRuntimeOwnership(t *testing.T) {
 	tests := []struct {
 		name   string
