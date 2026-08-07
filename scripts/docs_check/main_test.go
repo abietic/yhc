@@ -79,6 +79,99 @@ func TestCheckRepositoryValidatesProjectDirectionAndLocalAnchors(t *testing.T) {
 	}
 }
 
+func TestCheckRepositoryAcceptsCurrentAgentRuntimeOwnership(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[query-engine.md](architecture/runtime/query-engine.md)\n")
+	writeFixture(t, root, "docs/architecture/runtime/query-engine.md", "# Query Engine\n\n**Status:** current\n\n> **Ownership:** runtime\n")
+	writeFixture(t, root, "AGENTS.md", validAgentInstructions())
+
+	result := checkRepository(root)
+	if len(result.errs) != 0 {
+		t.Fatalf("checkRepository() errors = %v", result.errs)
+	}
+}
+
+func TestCheckRepositoryAllowsMissingAgentInstructions(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n")
+
+	result := checkRepository(root)
+	if len(result.errs) != 0 {
+		t.Fatalf("checkRepository() errors = %v", result.errs)
+	}
+}
+
+func TestCheckRepositoryRejectsMissingAgentRuntimeOwnership(t *testing.T) {
+	tests := []struct {
+		name   string
+		remove string
+		want   string
+	}{
+		{"query engine", "QueryEngine", `AGENTS.md: missing required runtime owner "QueryEngine"`},
+		{"project graph kernel", "projectGraphQueryKernel", `AGENTS.md: missing required runtime owner "projectGraphQueryKernel"`},
+		{"architecture link", "docs/architecture/runtime/query-engine.md", `AGENTS.md: missing required runtime architecture link "docs/architecture/runtime/query-engine.md"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[query-engine.md](architecture/runtime/query-engine.md)\n")
+			writeFixture(t, root, "docs/architecture/runtime/query-engine.md", "# Query Engine\n\n**Status:** current\n\n> **Ownership:** runtime\n")
+			writeFixture(t, root, "AGENTS.md", strings.Replace(validAgentInstructions(), tt.remove, "", 1))
+
+			result := checkRepository(root)
+			if got := errorsText(result.errs); !strings.Contains(got, tt.want) {
+				t.Fatalf("errors %q do not contain %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckRepositoryRejectsPlainTextAgentRuntimeArchitecturePath(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[query-engine.md](architecture/runtime/query-engine.md)\n")
+	writeFixture(t, root, "docs/architecture/runtime/query-engine.md", "# Query Engine\n\n**Status:** current\n\n> **Ownership:** runtime\n")
+	agentInstructions := strings.Replace(
+		validAgentInstructions(),
+		"[Query Engine architecture](docs/architecture/runtime/query-engine.md)",
+		"docs/architecture/runtime/query-engine.md",
+		1,
+	)
+	writeFixture(t, root, "AGENTS.md", agentInstructions)
+
+	result := checkRepository(root)
+	want := `AGENTS.md: missing required runtime architecture link "docs/architecture/runtime/query-engine.md"`
+	if got := errorsText(result.errs); !strings.Contains(got, want) {
+		t.Fatalf("errors %q do not contain %q", got, want)
+	}
+}
+
+func TestCheckRepositoryRejectsRetiredAgentRuntimeOwnershipClaims(t *testing.T) {
+	tests := []struct {
+		name  string
+		claim string
+		want  string
+	}{
+		{"imperative loop", "imperative agent loop, not graph-based", "imperative agent loop, not graph-based"},
+		{"query go authority", "`engine/query.go` remains the production loop\nauthority", "`engine/query.go` remains the production loop authority"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[query-engine.md](architecture/runtime/query-engine.md)\n")
+			writeFixture(t, root, "docs/architecture/runtime/query-engine.md", "# Query Engine\n\n**Status:** current\n\n> **Ownership:** runtime\n")
+			writeFixture(t, root, "AGENTS.md", validAgentInstructions()+tt.claim)
+
+			result := checkRepository(root)
+			want := `AGENTS.md: contains retired runtime ownership claim "` + tt.want + `"`
+			if got := errorsText(result.errs); !strings.Contains(got, want) {
+				t.Fatalf("errors %q do not contain %q", got, want)
+			}
+		})
+	}
+}
+
 func TestMarkdownHeadingsMatchGitHubStyleAndDuplicates(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "doc.md", "# API: Query / Tool\n\n## 重复 标题\n## 重复 标题\n")
@@ -171,6 +264,17 @@ func writeOutsideMarkdown(t *testing.T, root string) string {
 	}
 	t.Cleanup(func() { _ = os.Remove(path) })
 	return path
+}
+
+func validAgentInstructions() string {
+	return strings.Join([]string{
+		"# Agent Instructions",
+		"",
+		"QueryEngine owns conversation and session composition.",
+		"projectGraphQueryKernel owns the production traversal shared by direct Query calls.",
+		"See [Query Engine architecture](docs/architecture/runtime/query-engine.md).",
+		"",
+	}, "\n")
 }
 
 func writeFixture(t *testing.T, root, relative, content string) {

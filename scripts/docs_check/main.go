@@ -94,6 +94,7 @@ func checkRepository(root string) checkResult {
 		if _, isDoc := graph[source]; isDoc {
 			result.errs = append(result.errs, validateDocumentMetadata(root, source, data)...)
 		}
+		result.errs = append(result.errs, validateAgentRuntimeOwnership(root, source, data)...)
 		for _, match := range inlineLinkRE.FindAllStringSubmatchIndex(string(data), -1) {
 			raw := string(data[match[2]:match[3]])
 			destination, fragment, local := parseDestination(raw)
@@ -168,6 +169,56 @@ func validateDocumentMetadata(root, path string, data []byte) []error {
 	default:
 		if !lowerKebabNameRE.MatchString(base) {
 			errs = append(errs, fmt.Errorf("%s: filename is not lower-kebab", displayPath(root, path)))
+		}
+	}
+	return errs
+}
+
+func hasLocalMarkdownDestination(data []byte, want string) bool {
+	text := string(data)
+	for _, match := range inlineLinkRE.FindAllStringSubmatchIndex(text, -1) {
+		raw := text[match[2]:match[3]]
+		destination, _, local := parseDestination(raw)
+		if local && filepath.ToSlash(filepath.Clean(destination)) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func validateAgentRuntimeOwnership(root, path string, data []byte) []error {
+	if filepath.Clean(path) != filepath.Join(root, "AGENTS.md") {
+		return nil
+	}
+
+	text := string(data)
+	var errs []error
+	for _, required := range []struct {
+		kind  string
+		value string
+	}{
+		{"runtime owner", "QueryEngine"},
+		{"runtime owner", "projectGraphQueryKernel"},
+	} {
+		if !strings.Contains(text, required.value) {
+			errs = append(errs, fmt.Errorf("%s: missing required %s %q",
+				displayPath(root, path), required.kind, required.value))
+		}
+	}
+	const architecturePath = "docs/architecture/runtime/query-engine.md"
+	if !hasLocalMarkdownDestination(data, architecturePath) {
+		errs = append(errs, fmt.Errorf("%s: missing required runtime architecture link %q",
+			displayPath(root, path), architecturePath))
+	}
+
+	normalized := strings.Join(strings.Fields(text), " ")
+	for _, retired := range []string{
+		"imperative agent loop, not graph-based",
+		"`engine/query.go` remains the production loop authority",
+	} {
+		if strings.Contains(normalized, retired) {
+			errs = append(errs, fmt.Errorf("%s: contains retired runtime ownership claim %q",
+				displayPath(root, path), retired))
 		}
 	}
 	return errs
