@@ -57,7 +57,7 @@ type LLMCompactResult struct {
 
 // RunLLMCompact performs LLM-driven conversation compaction.
 // It sends the conversation history to a model with the compact prompt,
-// strips images first, and handles PTL retries.
+// sanitizes binary media first, and handles PTL retries.
 // Mirrors reference compact/compact.ts compactConversation (the summarization part).
 func RunLLMCompact(ctx context.Context, messages []*schema.Message, opts LLMCompactOptions) (*LLMCompactResult, error) {
 	if len(messages) == 0 {
@@ -70,8 +70,8 @@ func RunLLMCompact(ctx context.Context, messages []*schema.Message, opts LLMComp
 	// Get messages after the last compact boundary (don't re-summarize old summaries)
 	messagesToSummarize := GetMessagesAfterCompactBoundary(messages)
 
-	// Strip images and prepare for summarization
-	stripped := StripImagesFromMessages(messagesToSummarize)
+	// Replace binary media with bounded modality placeholders before summarization.
+	stripped := SanitizeMediaForCompaction(messagesToSummarize)
 
 	// Build the compact prompt with direction awareness
 	direction := opts.Direction

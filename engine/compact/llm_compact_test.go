@@ -261,14 +261,16 @@ func TestTruncateHeadForPTLRetryStripsMarker(t *testing.T) {
 // mockCompactModel is a mock that returns a fixed summary.
 type mockCompactModel struct {
 	model.BaseChatModel
-	response string
-	usage    *schema.TokenUsage
-	err      error
-	calls    int
+	response         string
+	usage            *schema.TokenUsage
+	err              error
+	calls            int
+	receivedMessages []*schema.Message
 }
 
 func (m *mockCompactModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	m.calls++
+	m.receivedMessages = msgs
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -277,6 +279,66 @@ func (m *mockCompactModel) Generate(ctx context.Context, msgs []*schema.Message,
 		Content:      m.response,
 		ResponseMeta: &schema.ResponseMeta{Usage: m.usage},
 	}, nil
+}
+
+func TestRunLLMCompactSanitizesMediaBeforeSummaryModel(t *testing.T) {
+	mediaURL := "https://example.invalid/private-media"
+	mock := &mockCompactModel{response: "summary"}
+	original := &schema.Message{
+		Role: schema.User,
+		MultiContent: []schema.ChatMessagePart{ //nolint:staticcheck
+			{Type: schema.ChatMessagePartTypeAudioURL, AudioURL: &schema.ChatMessageAudioURL{URL: mediaURL}}, //nolint:staticcheck
+		},
+		UserInputMultiContent: []schema.MessageInputPart{
+			{Type: schema.ChatMessagePartTypeText, Text: "before"},
+			{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{URL: &mediaURL}}, Extra: map[string]any{"sensitive": true}},
+			{Type: schema.ChatMessagePartTypeAudioURL, Audio: &schema.MessageInputAudio{MessagePartCommon: schema.MessagePartCommon{URL: &mediaURL}}},
+			{Type: schema.ChatMessagePartTypeVideoURL, Video: &schema.MessageInputVideo{MessagePartCommon: schema.MessagePartCommon{URL: &mediaURL}}},
+			{Type: schema.ChatMessagePartTypeFileURL, File: &schema.MessageInputFile{MessagePartCommon: schema.MessagePartCommon{URL: &mediaURL}, Name: "private.pdf"}},
+			{Type: schema.ChatMessagePartTypeText, Text: "after"},
+		},
+	}
+
+	if _, err := RunLLMCompact(context.Background(), []*schema.Message{original}, LLMCompactOptions{
+		ChatModel: mock,
+		ModelName: "test-model",
+	}); err != nil {
+		t.Fatalf("RunLLMCompact: %v", err)
+	}
+	if len(mock.receivedMessages) < 2 {
+		t.Fatalf("summary model received %d messages, want conversation plus compact prompt", len(mock.receivedMessages))
+	}
+
+	var got *schema.Message
+	for _, msg := range mock.receivedMessages {
+		if msg != nil && (len(msg.UserInputMultiContent) > 0 || len(msg.MultiContent) > 0) { //nolint:staticcheck
+			got = msg
+			break
+		}
+	}
+	if got == nil {
+		t.Fatalf("summary model did not receive the rich user message: %#v", mock.receivedMessages)
+	}
+	wantMulti := []string{"[audio]"}
+	if len(got.MultiContent) != len(wantMulti) || got.MultiContent[0].Text != wantMulti[0] { //nolint:staticcheck
+		t.Fatalf("deprecated media projection = %#v, want %v", got.MultiContent, wantMulti) //nolint:staticcheck
+	}
+	wantUserParts := []string{"before", "[image]", "[audio]", "[video]", "[file]", "after"}
+	if len(got.UserInputMultiContent) != len(wantUserParts) {
+		t.Fatalf("summary user parts = %d, want %d", len(got.UserInputMultiContent), len(wantUserParts))
+	}
+	for i, part := range got.UserInputMultiContent {
+		if part.Type != schema.ChatMessagePartTypeText || part.Text != wantUserParts[i] {
+			t.Fatalf("summary user part %d = %#v, want text %q", i, part, wantUserParts[i])
+		}
+		if part.Image != nil || part.Audio != nil || part.Video != nil || part.File != nil || part.Extra != nil {
+			t.Fatalf("summary user part %d retained media or metadata: %#v", i, part)
+		}
+	}
+
+	if original.UserInputMultiContent[1].Image == nil || original.UserInputMultiContent[1].Extra == nil {
+		t.Fatal("RunLLMCompact mutated the original media message")
+	}
 }
 
 func (m *mockCompactModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
