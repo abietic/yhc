@@ -36,6 +36,11 @@ type acpSessionMCPSetup struct {
 	fingerprint [sha256.Size]byte
 }
 
+type acpMCPEnvironmentFingerprintPair struct {
+	name  string
+	value string
+}
+
 func validateACPSessionMCPSetup(
 	servers []acpsdk.McpServer,
 ) (*acpSessionMCPSetup, error) {
@@ -120,6 +125,7 @@ func validateACPSessionMCPSetup(
 			return nil, invalidACPMCPSetup("environment_limit", index)
 		}
 		environment := make(map[string]string, len(stdio.Env))
+		seenEnvironment := make(map[string]struct{}, len(stdio.Env))
 		for _, variable := range stdio.Env {
 			if !acpMCPEnvironmentName.MatchString(variable.Name) {
 				return nil, invalidACPMCPSetup("environment_name_invalid", index)
@@ -127,9 +133,11 @@ func validateACPSessionMCPSetup(
 			if containsNUL(variable.Name) || containsNUL(variable.Value) {
 				return nil, invalidACPMCPSetup("nul_not_allowed", index)
 			}
-			if _, duplicate := environment[variable.Name]; duplicate {
+			canonicalName := mcp.CanonicalEnvironmentKey(variable.Name)
+			if _, duplicate := seenEnvironment[canonicalName]; duplicate {
 				return nil, invalidACPMCPSetup("environment_name_duplicate", index)
 			}
+			seenEnvironment[canonicalName] = struct{}{}
 			environment[variable.Name] = variable.Value
 		}
 
@@ -187,15 +195,27 @@ func fingerprintACPMCPServers(
 		for _, argument := range server.Config.Args {
 			writeMCPFingerprintString(digest, argument)
 		}
-		names := make([]string, 0, len(server.Config.Env))
-		for name := range server.Config.Env {
-			names = append(names, name)
+		environment := make(
+			[]acpMCPEnvironmentFingerprintPair,
+			0,
+			len(server.Config.Env),
+		)
+		for name, value := range server.Config.Env {
+			environment = append(environment, acpMCPEnvironmentFingerprintPair{
+				name:  mcp.CanonicalEnvironmentKey(name),
+				value: value,
+			})
 		}
-		sort.Strings(names)
-		_ = binary.Write(digest, binary.BigEndian, uint32(len(names)))
-		for _, name := range names {
-			writeMCPFingerprintString(digest, name)
-			writeMCPFingerprintString(digest, server.Config.Env[name])
+		sort.Slice(environment, func(i, j int) bool {
+			if environment[i].name != environment[j].name {
+				return environment[i].name < environment[j].name
+			}
+			return environment[i].value < environment[j].value
+		})
+		_ = binary.Write(digest, binary.BigEndian, uint32(len(environment)))
+		for _, variable := range environment {
+			writeMCPFingerprintString(digest, variable.name)
+			writeMCPFingerprintString(digest, variable.value)
 		}
 	}
 	var result [sha256.Size]byte

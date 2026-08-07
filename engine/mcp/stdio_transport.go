@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -204,13 +203,13 @@ func inheritedEnvironmentWithOverlay(inherited []string, overlay map[string]stri
 
 	overlaid := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
-		overlaid[environmentKey(key)] = struct{}{}
+		overlaid[CanonicalEnvironmentKey(key)] = struct{}{}
 	}
 	result := make([]string, 0, len(inherited)+len(keys))
 	for _, entry := range inherited {
 		key, _, ok := strings.Cut(entry, "=")
 		if ok {
-			if _, replace := overlaid[environmentKey(key)]; replace {
+			if _, replace := overlaid[CanonicalEnvironmentKey(key)]; replace {
 				continue
 			}
 		}
@@ -220,11 +219,4 @@ func inheritedEnvironmentWithOverlay(inherited []string, overlay map[string]stri
 		result = append(result, fmt.Sprintf("%s=%s", key, overlay[key]))
 	}
 	return result
-}
-
-func environmentKey(key string) string {
-	if runtime.GOOS == "windows" {
-		return strings.ToUpper(key)
-	}
-	return key
 }

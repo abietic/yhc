@@ -6,10 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -210,14 +212,22 @@ func TestMCPClientBuildTransportUsesOwnedStdioTransport(t *testing.T) {
 	}
 }
 
-func TestInheritedEnvironmentOverlayRemovesDuplicateInheritedKeys(t *testing.T) {
-	result := inheritedEnvironmentWithOverlay(
-		[]string{"KEEP=one", "REPLACE=old-a", "REPLACE=old-b"},
-		map[string]string{"REPLACE": "new", "ADDED": "two"},
-	)
+func TestInheritedEnvironmentWithOverlay(t *testing.T) {
+	inherited := []string{"KEEP=one", "REPLACE=old-a", "REPLACE=old-b"}
+	overlay := map[string]string{"REPLACE": "new", "ADDED": "two"}
+	inheritedBefore := append([]string(nil), inherited...)
+	overlayBefore := maps.Clone(overlay)
+
+	result := inheritedEnvironmentWithOverlay(inherited, overlay)
 	want := []string{"KEEP=one", "ADDED=two", "REPLACE=new"}
-	if strings.Join(result, "\x00") != strings.Join(want, "\x00") {
+	if !slices.Equal(result, want) {
 		t.Fatalf("environment overlay = %#v, want %#v", result, want)
+	}
+	if !slices.Equal(inherited, inheritedBefore) {
+		t.Fatalf("inherited environment mutated: %#v", inherited)
+	}
+	if !maps.Equal(overlay, overlayBefore) {
+		t.Fatalf("environment overlay input mutated: %#v", overlay)
 	}
 }
 
