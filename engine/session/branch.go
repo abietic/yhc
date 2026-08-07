@@ -906,12 +906,15 @@ type PersistedPlanState struct {
 }
 
 const (
-	PersistedGoalStateLegacyVersion     uint16 = 1
-	PersistedGoalStateAccountingVersion uint16 = 2
-	PersistedGoalStateVersion           uint16 = 3
-	PersistedGoalBindingVersion         uint16 = 1
-	PersistedGoalUsageAdmissionVersion  uint16 = 1
-	PersistedGoalContinuationVersion    uint16 = 1
+	PersistedGoalStateLegacyVersion          uint16 = 1
+	PersistedGoalStateAccountingVersion      uint16 = 2
+	PersistedGoalStateContinuationVersion    uint16 = 3
+	PersistedGoalStateVersion                uint16 = 4
+	PersistedGoalBindingVersion              uint16 = 1
+	PersistedGoalUsageAdmissionLegacyVersion uint16 = 1
+	PersistedGoalUsageAdmissionVersion       uint16 = 2
+	PersistedGoalContinuationLegacyVersion   uint16 = 1
+	PersistedGoalContinuationVersion         uint16 = 2
 )
 
 // PersistedGoalUsageAdmission is the positive-version durable gate written
@@ -931,8 +934,41 @@ type PersistedGoalUsageAdmission struct {
 	ExecutingAgentGeneration int64     `json:"executing_agent_generation,omitempty"`
 	GoalTurnID               string    `json:"goal_turn_id"`
 	LogicalRoundID           string    `json:"logical_round_id"`
+	LogicalRequestID         string    `json:"logical_request_id"`
+	ModelAttemptID           string    `json:"model_attempt_id"`
+	ModelAttemptIndex        int       `json:"model_attempt_index"`
+	ModelProfile             string    `json:"model_profile"`
+	ModelRetryIndex          int       `json:"model_retry_index"`
 	ProviderCallID           string    `json:"provider_call_id"`
 	AdmittedAt               time.Time `json:"admitted_at"`
+	rawEncoding              json.RawMessage
+}
+
+// UnmarshalJSON retains the exact legacy admission object so fail-closed
+// recovery cannot rewrite unresolved in-flight evidence during a later Session
+// checkpoint.
+func (a *PersistedGoalUsageAdmission) UnmarshalJSON(data []byte) error {
+	type persistedGoalUsageAdmissionAlias PersistedGoalUsageAdmission
+	var decoded persistedGoalUsageAdmissionAlias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*a = PersistedGoalUsageAdmission(decoded)
+	if a.Version == PersistedGoalUsageAdmissionLegacyVersion {
+		a.rawEncoding = append(json.RawMessage(nil), data...)
+	}
+	return nil
+}
+
+// MarshalJSON preserves an unsupported legacy in-flight admission byte for
+// byte while newer admissions use the canonical current schema.
+func (a PersistedGoalUsageAdmission) MarshalJSON() ([]byte, error) {
+	if a.Version == PersistedGoalUsageAdmissionLegacyVersion &&
+		json.Valid(a.rawEncoding) {
+		return append([]byte(nil), a.rawEncoding...), nil
+	}
+	type persistedGoalUsageAdmissionAlias PersistedGoalUsageAdmission
+	return json.Marshal(persistedGoalUsageAdmissionAlias(a))
 }
 
 // PersistedGoalContinuation is the recoverable immutable cursor for one
@@ -955,7 +991,7 @@ type PersistedGoalContinuation struct {
 	PredecessorTerminalSequence uint64    `json:"predecessor_terminal_sequence"`
 	PredecessorTerminalReason   string    `json:"predecessor_terminal_reason"`
 	PredecessorTerminalAt       time.Time `json:"predecessor_terminal_at"`
-	TokenBudget                 uint64    `json:"token_budget"`
+	TokenBudget                 *uint64   `json:"token_budget,omitempty"`
 	TokensUsed                  uint64    `json:"tokens_used"`
 	UsageLedgerRevision         uint64    `json:"usage_ledger_revision"`
 	ContinuationOrdinal         uint64    `json:"continuation_ordinal"`

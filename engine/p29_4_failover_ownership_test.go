@@ -25,17 +25,45 @@ func TestP294SingleFailoverOwnerSourceGate(t *testing.T) {
 		filepath.Join(engineDir, "execution", "retry.go"),
 		[]string{"FallbackModel", "FallbackTriggered"},
 	)
-	for _, root := range []string{
-		filepath.Join(engineDir, "session"),
+	failoverOwnerTokens := []string{
+		"modelAttemptCoordinator",
+		"ResolveFailoverChain",
+		"EventModelAttempt",
+		"ModelAttemptID",
+		"ModelRetryIndex",
+	}
+	assertP293SourceTokensAbsent(
+		t,
 		filepath.Join(engineDir, "..", "server", "mcp"),
-	} {
-		assertP293SourceTokensAbsent(t, root, []string{
-			"modelAttemptCoordinator",
-			"ResolveFailoverChain",
-			"EventModelAttempt",
-			"ModelAttemptID",
-			"ModelRetryIndex",
-		})
+		failoverOwnerTokens,
+	)
+	sessionDir := filepath.Join(engineDir, "session")
+	entries, err := os.ReadDir(sessionDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() ||
+			!strings.HasSuffix(entry.Name(), ".go") ||
+			strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		forbidden := failoverOwnerTokens
+		if entry.Name() == "branch.go" {
+			// Session metadata may retain inert provider-attempt identity for
+			// restart-safe Goal usage settlement. It still cannot own routing,
+			// failover coordination, or attempt events.
+			forbidden = []string{
+				"modelAttemptCoordinator",
+				"ResolveFailoverChain",
+				"EventModelAttempt",
+			}
+		}
+		assertP293SourceTokensAbsent(
+			t,
+			filepath.Join(sessionDir, entry.Name()),
+			forbidden,
+		)
 	}
 
 	assertP294TokenOwners(t, engineDir, "newModelAttemptCoordinator(", map[string]int{

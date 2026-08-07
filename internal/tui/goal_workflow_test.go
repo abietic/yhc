@@ -51,15 +51,13 @@ func p244GoalContinuationResponse() *schema.Message {
 
 func TestP244StatusProjectsGoalFromRuntimeReducer(t *testing.T) {
 	const threadID = "goal-status-thread"
-	budget := uint64(200_000)
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
 		SessionID:         threadID,
 		ThreadID:          threadID,
 		CWD:               t.TempDir(),
 		CommandEntrypoint: commands.EntrypointTUI,
 		GoalCapability: &engine.GoalCapabilityConfig{
-			Enabled:            true,
-			DefaultTokenBudget: &budget,
+			Enabled: true,
 		},
 	})
 	t.Cleanup(eng.Close)
@@ -76,12 +74,12 @@ func TestP244StatusProjectsGoalFromRuntimeReducer(t *testing.T) {
 	app.updateLayout()
 
 	if projection := app.goalStatusProjection(); projection !=
-		"goal active 0/200.0k active:0s [finish the migration ledger]" {
+		"goal active 0 active:0s [finish the migration ledger]" {
 		t.Fatalf("Goal status projection = %q", projection)
 	}
 	if status := stripANSIForTest(app.renderStatus()); !strings.Contains(
 		status,
-		"goal active 0/200.0k",
+		"goal active 0 active:0s",
 	) {
 		t.Fatalf("status omitted reducer-owned Goal progress:\n%s", status)
 	}
@@ -142,7 +140,6 @@ func TestP244GoalSignalMakesIdleTUIClaimAndSubmitDedicatedContinuation(
 	t *testing.T,
 ) {
 	const threadID = "goal-wake-thread"
-	budget := uint64(200_000)
 	dir := t.TempDir()
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
 		SessionID:         threadID,
@@ -153,8 +150,7 @@ func TestP244GoalSignalMakesIdleTUIClaimAndSubmitDedicatedContinuation(
 		ChatModel:         p244GoalContinuationModel{},
 		Model:             "p24-4-test-provider",
 		GoalCapability: &engine.GoalCapabilityConfig{
-			Enabled:            true,
-			DefaultTokenBudget: &budget,
+			Enabled: true,
 		},
 	})
 	t.Cleanup(eng.Close)

@@ -7,15 +7,17 @@ import (
 	"testing"
 )
 
-func TestP244GoalConfigDefaultsAndFieldwiseMerge(t *testing.T) {
+func TestP49GoalCapabilityDefaultsEnabled(t *testing.T) {
 	defaults := DefaultConfig()
 	if defaults.Goal == nil ||
 		defaults.Goal.Enabled == nil ||
-		*defaults.Goal.Enabled ||
+		!*defaults.Goal.Enabled ||
 		defaults.Goal.DefaultTokenBudget != nil {
 		t.Fatalf("default Goal config = %#v", defaults.Goal)
 	}
+}
 
+func TestP244GoalConfigDefaultsAndFieldwiseMerge(t *testing.T) {
 	enabled := true
 	budget := uint64(250_000)
 	merged := MergeConfigs(
@@ -36,6 +38,12 @@ func TestP244GoalConfigDefaultsAndFieldwiseMerge(t *testing.T) {
 		!*merged.Goal.Enabled ||
 		*merged.Goal.DefaultTokenBudget != 250_000 {
 		t.Fatal("merged Goal config retained caller-owned pointers")
+	}
+
+	disabled := false
+	merged = MergeConfigs(&Config{Goal: &GoalConfig{Enabled: &disabled}}, nil)
+	if merged.Goal == nil || merged.Goal.Enabled == nil || *merged.Goal.Enabled {
+		t.Fatalf("explicitly disabled Goal config = %#v", merged.Goal)
 	}
 }
 

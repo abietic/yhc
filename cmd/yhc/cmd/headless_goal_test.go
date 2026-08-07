@@ -130,13 +130,12 @@ func (f *fakeHeadlessGoalRuntime) RequestStop(
 func TestP245bHeadlessGoalRunsExactContinuationsUntilDurableComplete(
 	t *testing.T,
 ) {
-	budget := uint64(10_000)
 	runtime := &fakeHeadlessGoalRuntime{
 		sessionID: "saved-session",
 		snapshots: []engine.GoalSnapshot{
-			headlessGoalSnapshot("active", &budget, 100),
-			headlessGoalSnapshot("active", &budget, 200),
-			headlessGoalSnapshot("complete", &budget, 300),
+			headlessGoalSnapshot("active", nil, 100),
+			headlessGoalSnapshot("active", nil, 200),
+			headlessGoalSnapshot("complete", nil, 300),
 		},
 		items: []engine.RuntimeItem{
 			{ID: "goal-item-1", Kind: engine.RuntimeItemGoalContinuation},
@@ -160,8 +159,8 @@ func TestP245bHeadlessGoalRunsExactContinuationsUntilDurableComplete(
 		result.Output != "final answer" ||
 		result.Goal == nil ||
 		result.Goal.Status != "complete" ||
-		result.Goal.RemainingTokens == nil ||
-		*result.Goal.RemainingTokens != 9_700 {
+		result.Goal.TokenBudget != nil ||
+		result.Goal.RemainingTokens != nil {
 		t.Fatalf("Goal result = %#v", result)
 	}
 	if runtime.claimIndex != 2 || runtime.submitIndex != 2 {
@@ -178,7 +177,6 @@ func TestP245bDedicatedHeadlessGoalResumesAndCompletesDurableCursor(
 ) {
 	root := t.TempDir()
 	transcriptDir := filepath.Join(root, "transcripts")
-	budget := uint64(10_000)
 	registry := tools.NewRegistry()
 	tools.RegisterDefaults(registry)
 	creator := engine.NewQueryEngine(engine.QueryEngineConfig{
@@ -188,8 +186,7 @@ func TestP245bDedicatedHeadlessGoalResumesAndCompletesDurableCursor(
 		TranscriptDir:     transcriptDir,
 		CommandEntrypoint: commands.EntrypointPlain,
 		GoalCapability: &engine.GoalCapabilityConfig{
-			Enabled:            true,
-			DefaultTokenBudget: &budget,
+			Enabled: true,
 		},
 		ChatModel: &headlessRecoveryModel{responses: []*schema.Message{{
 			Role:    schema.Assistant,
@@ -206,6 +203,7 @@ func TestP245bDedicatedHeadlessGoalResumesAndCompletesDurableCursor(
 	before, ok := creator.GoalSnapshot()
 	if !ok ||
 		before.Status != "active" ||
+		before.TokenBudget != nil ||
 		before.ContinuationOrdinal != 1 {
 		t.Fatalf("durable source Goal = %#v", before)
 	}
@@ -262,7 +260,9 @@ func TestP245bDedicatedHeadlessGoalResumesAndCompletesDurableCursor(
 		result.Continuations != 1 ||
 		result.Output != "durable Goal complete" ||
 		result.Goal == nil ||
-		result.Goal.Status != "complete" {
+		result.Goal.Status != "complete" ||
+		result.Goal.TokenBudget != nil ||
+		result.Goal.RemainingTokens != nil {
 		t.Fatalf("dedicated durable Goal result = %#v", result)
 	}
 }

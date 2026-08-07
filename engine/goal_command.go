@@ -88,13 +88,13 @@ func (e *QueryEngine) applyGoalCommand(
 func formatGoalSnapshot(snapshot GoalSnapshot) string {
 	var budget string
 	if snapshot.TokenBudget == nil {
-		budget = "not set"
+		budget = "unbounded"
 	} else {
 		budget = strconv.FormatUint(*snapshot.TokenBudget, 10)
 	}
 	var remaining string
 	if snapshot.TokenBudget == nil {
-		remaining = "unknown"
+		remaining = "unbounded"
 	} else if *snapshot.TokenBudget <= snapshot.TokensUsed {
 		remaining = "0"
 	} else {

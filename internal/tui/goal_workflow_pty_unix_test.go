@@ -55,9 +55,9 @@ func TestP244GoalWorkflowPTY(t *testing.T) {
 		}
 	}()
 
-	waitPTYContains(t, command, output, "goal active 0/12.0k")
+	waitPTYContains(t, command, output, "goal active 0 active:0s")
 	writePTY(t, terminal, "/goal pause\r")
-	waitPTYContains(t, command, output, "goal paused 0/12.0k")
+	waitPTYContains(t, command, output, "goal paused 0 active:")
 	writePTY(t, terminal, "/goal budget 24000\r")
 	waitPTYContains(t, command, output, "goal paused 0/24.0k")
 	writePTY(t, terminal, "\x04")
@@ -108,7 +108,6 @@ func TestP244GoalWorkflowPTY(t *testing.T) {
 func runP244GoalPTYHelper(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
-	budget := uint64(12_000)
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
 		SessionID:         "p24-4-goal-pty",
 		ThreadID:          "p24-4-goal-pty",
@@ -116,8 +115,7 @@ func runP244GoalPTYHelper(t *testing.T) {
 		TranscriptDir:     filepath.Join(dir, "transcripts"),
 		CommandEntrypoint: commands.EntrypointTUI,
 		GoalCapability: &engine.GoalCapabilityConfig{
-			Enabled:            true,
-			DefaultTokenBudget: &budget,
+			Enabled: true,
 		},
 	})
 	defer eng.Close()

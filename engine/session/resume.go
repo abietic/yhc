@@ -552,6 +552,10 @@ func rebuildMetadata(messages []*schema.Message, loadResult *transcript.LoadResu
 				}
 				if full.GoalState.Continuation != nil {
 					continuation := *full.GoalState.Continuation
+					if full.GoalState.Continuation.TokenBudget != nil {
+						tokenBudget := *full.GoalState.Continuation.TokenBudget
+						continuation.TokenBudget = &tokenBudget
+					}
 					goalState.Continuation = &continuation
 				}
 				goalState.BlockerTurnIDs = append(

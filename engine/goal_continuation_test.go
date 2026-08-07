@@ -77,6 +77,272 @@ func TestP243EligibleTerminalPersistsDormantContinuation(t *testing.T) {
 	})
 }
 
+func TestP49OptionalBudgetContinuationRoundTrip(t *testing.T) {
+	state, cursor, item, scope := newP49OptionalContinuationFixture(t)
+	if cursor.Version != session.PersistedGoalContinuationVersion ||
+		cursor.GoalSchemaVersion != session.PersistedGoalStateVersion ||
+		cursor.TokenBudget != nil ||
+		item.GoalContinuation == nil ||
+		item.GoalContinuation.Version != runtimeGoalContinuationVersion ||
+		item.GoalContinuation.TokenBudget != nil {
+		t.Fatalf("optional-budget continuation = cursor=%#v item=%#v", cursor, item)
+	}
+	persisted := persistedGoalContinuation(cursor)
+	restoredCursor := goalContinuationFromPersisted(persisted)
+	if err := validateGoalContinuationCursor(restoredCursor); err != nil {
+		t.Fatalf("restored optional-budget cursor: %v", err)
+	}
+	if !runtimeGoalContinuationMatchesCursor(item, restoredCursor) {
+		t.Fatalf("runtime payload does not match restored cursor: %#v", item)
+	}
+
+	path := filepath.Join(t.TempDir(), "runtime-inputs.json")
+	coordinator, err := NewRuntimeInputCoordinator(
+		RuntimeInputCoordinatorConfig{
+			SessionID: scope.SessionID,
+			ThreadID:  scope.ThreadID,
+			Path:      path,
+		},
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coordinator.enqueueDormantGoalContinuation(item); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := NewRuntimeInputCoordinator(
+		RuntimeInputCoordinatorConfig{
+			SessionID: scope.SessionID,
+			ThreadID:  scope.ThreadID,
+			Path:      path,
+		},
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := recovered.claimGoalContinuation(item.ID, scope)
+	if err != nil || !ok {
+		t.Fatalf("claim restored optional-budget item: item=%#v ok=%v err=%v", claimed, ok, err)
+	}
+	if err := validateGoalContinuationAdmission(
+		state,
+		claimed,
+		scope,
+		cursor.ContinuationTurnID,
+	); err != nil {
+		t.Fatalf("admit restored optional-budget continuation: %v", err)
+	}
+	if duplicate, ok, err := recovered.claimGoalContinuation(item.ID, scope); err != nil || ok {
+		t.Fatalf("duplicate optional-budget claim: item=%#v ok=%v err=%v", duplicate, ok, err)
+	}
+}
+
+func TestP49UnbudgetedGoalContinuesExactlyOnce(t *testing.T) {
+	now := time.Date(2026, 8, 7, 8, 0, 0, 0, time.UTC)
+	eng := newP241GoalEngine(t, QueryEngineConfig{
+		Clock: func() time.Time { return now },
+	})
+	if _, err := eng.goalService.create(goalCreateRequest{
+		Objective: "continue exactly once without a limiter",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finishP243EligibleTurn(t, eng, "p49-unbudgeted-predecessor", &now)
+	state := eng.goalService.snapshot()
+	if state.Status != goalStatusActive || state.TokenBudget != nil ||
+		state.Continuation == nil ||
+		state.Continuation.Version != session.PersistedGoalContinuationVersion ||
+		state.Continuation.TokenBudget != nil {
+		t.Fatalf("unbudgeted continuation state = %#v", state)
+	}
+	item, ok, err := eng.claimGoalContinuation()
+	if err != nil || !ok || item.GoalContinuation == nil ||
+		item.GoalContinuation.Version != runtimeGoalContinuationVersion ||
+		item.GoalContinuation.TokenBudget != nil {
+		t.Fatalf("unbudgeted continuation claim = item=%#v ok=%v err=%v", item, ok, err)
+	}
+	if duplicate, duplicateOK, duplicateErr := eng.claimGoalContinuation(); duplicateErr != nil || duplicateOK {
+		t.Fatalf(
+			"duplicate unbudgeted continuation claim = item=%#v ok=%v err=%v",
+			duplicate,
+			duplicateOK,
+			duplicateErr,
+		)
+	}
+}
+
+func TestP49OptionalBudgetContinuationRejectsMutation(t *testing.T) {
+	_, _, base, _ := newP49OptionalContinuationFixture(t)
+	budget := uint64(100)
+	tests := []struct {
+		name   string
+		mutate func(*RuntimeItem)
+	}{
+		{
+			name: "budget presence",
+			mutate: func(item *RuntimeItem) {
+				item.GoalContinuation.TokenBudget = &budget
+			},
+		},
+		{
+			name: "payload version",
+			mutate: func(item *RuntimeItem) {
+				item.GoalContinuation.Version = runtimeGoalContinuationLegacyVersion
+			},
+		},
+		{
+			name: "scope",
+			mutate: func(item *RuntimeItem) {
+				item.Scope.ThreadID = "other-thread"
+			},
+		},
+		{
+			name: "item ID",
+			mutate: func(item *RuntimeItem) {
+				item.ID += "-other"
+			},
+		},
+		{
+			name: "checkpoint ID",
+			mutate: func(item *RuntimeItem) {
+				item.GoalContinuation.CheckpointID += "-other"
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			item := cloneRuntimeItem(base)
+			tc.mutate(&item)
+			if err := validateRuntimeGoalContinuation(
+				item.ID,
+				item.Scope,
+				*item.GoalContinuation,
+			); err == nil {
+				t.Fatalf("mutated continuation was accepted: %#v", item)
+			}
+		})
+	}
+}
+
+func TestP49LegacyBudgetedContinuationKeepsIdentity(t *testing.T) {
+	budget := uint64(1_000)
+	terminalAt := time.Date(2026, 8, 7, 5, 0, 0, 0, time.UTC)
+	suffix := "5aff43386e7dc0619515b1c82ec3bcd09c01d51583d4a777d69a19f79ecf12cf"
+	cursor := &goalContinuationCursor{
+		Version:                     session.PersistedGoalContinuationLegacyVersion,
+		ItemID:                      "goal-continuation:" + suffix,
+		CheckpointID:                "goal-continuation-checkpoint:" + suffix,
+		ContinuationTurnID:          "goal-continuation-turn:" + suffix,
+		GoalID:                      "goal-legacy",
+		GoalSchemaVersion:           session.PersistedGoalStateContinuationVersion,
+		ObjectiveRevision:           1,
+		GoalRevision:                7,
+		GoalStatus:                  string(goalStatusActive),
+		RootSessionID:               "root",
+		RootThreadID:                "root",
+		PredecessorGoalTurnID:       "turn-legacy",
+		PredecessorTerminalSequence: 9,
+		PredecessorTerminalReason:   string(TerminalCompleted),
+		PredecessorTerminalAt:       terminalAt,
+		TokenBudget:                 &budget,
+		TokensUsed:                  25,
+		UsageLedgerRevision:         2,
+		ContinuationOrdinal:         3,
+		RuntimeRevision:             11,
+		Disposition:                 goalContinuationDispositionPending,
+	}
+	if err := validateGoalContinuationCursor(cursor); err != nil {
+		t.Fatalf("legacy continuation identity changed: %v", err)
+	}
+	item := goalContinuationRuntimeItem(cursor)
+	if item.GoalContinuation == nil ||
+		item.GoalContinuation.Version != runtimeGoalContinuationLegacyVersion ||
+		item.GoalContinuation.TokenBudget == nil ||
+		*item.GoalContinuation.TokenBudget != budget {
+		t.Fatalf("legacy runtime projection = %#v", item)
+	}
+	record := &session.PersistedGoalState{
+		Version:              session.PersistedGoalStateContinuationVersion,
+		GoalID:               cursor.GoalID,
+		Objective:            "preserve legacy continuation identity",
+		ObjectiveRevision:    cursor.ObjectiveRevision,
+		Status:               string(goalStatusActive),
+		Revision:             cursor.GoalRevision,
+		TokenBudget:          &budget,
+		TokensUsed:           cursor.TokensUsed,
+		UsageLedgerRevision:  cursor.UsageLedgerRevision,
+		ContinuationOrdinal:  cursor.ContinuationOrdinal,
+		Continuation:         persistedGoalContinuation(cursor),
+		LastGoalTurnID:       cursor.PredecessorGoalTurnID,
+		LastTerminalSequence: cursor.PredecessorTerminalSequence,
+		CreatedAt:            terminalAt.Add(-time.Minute),
+		UpdatedAt:            terminalAt,
+	}
+	restored, warnings, checkpoint := restorePersistedGoalState(
+		record,
+		"",
+		terminalAt.Add(time.Hour),
+	)
+	if !checkpoint || restored == nil || restored.unavailable ||
+		restored.Continuation == nil ||
+		restored.Continuation.ItemID != cursor.ItemID ||
+		restored.Continuation.CheckpointID != cursor.CheckpointID ||
+		restored.Continuation.ContinuationTurnID != cursor.ContinuationTurnID ||
+		len(warnings) == 0 {
+		t.Fatalf(
+			"legacy continuation restore = %#v warnings=%v checkpoint=%v",
+			restored,
+			warnings,
+			checkpoint,
+		)
+	}
+	rewritten := persistedGoalState(restored)
+	if rewritten.Version != session.PersistedGoalStateVersion ||
+		rewritten.Continuation == nil ||
+		rewritten.Continuation.Version !=
+			session.PersistedGoalContinuationLegacyVersion ||
+		rewritten.Continuation.ItemID != cursor.ItemID {
+		t.Fatalf("rewritten legacy continuation = %#v", rewritten)
+	}
+}
+
+func newP49OptionalContinuationFixture(
+	t *testing.T,
+) (*goalState, *goalContinuationCursor, RuntimeItem, RuntimeInputScope) {
+	t.Helper()
+	terminalAt := time.Date(2026, 8, 7, 5, 30, 0, 0, time.UTC)
+	scope := RuntimeInputScope{SessionID: "root", ThreadID: "root"}
+	state := &goalState{
+		GoalID:               "goal-unbudgeted",
+		Objective:            "continue without a token limiter",
+		ObjectiveRevision:    1,
+		Status:               goalStatusActive,
+		Revision:             7,
+		TokensUsed:           25,
+		UsageLedgerRevision:  2,
+		LastGoalTurnID:       "turn-unbudgeted",
+		LastTerminalSequence: 9,
+		CreatedAt:            terminalAt.Add(-time.Minute),
+		UpdatedAt:            terminalAt,
+	}
+	cursor, err := newGoalContinuationCursor(
+		state,
+		scope,
+		Terminal{Reason: TerminalCompleted},
+		state.LastTerminalSequence,
+		terminalAt,
+		11,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.ContinuationOrdinal = cursor.ContinuationOrdinal
+	state.Continuation = cloneGoalContinuationCursor(cursor)
+	return state, cursor, goalContinuationRuntimeItem(cursor), scope
+}
+
 func TestP243ContinuationEnqueueIsIdempotentAndConflictsFailClosed(t *testing.T) {
 	now := time.Date(2026, 7, 29, 5, 15, 0, 0, time.UTC)
 	eng := newP241GoalEngine(t, QueryEngineConfig{
@@ -983,7 +1249,7 @@ func TestP243VersionTwoMigratesWithoutFabricatingCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !containsSessionWarning(resumed.Warnings, "version 2 to version 3") {
+	if !containsSessionWarning(resumed.Warnings, "version 2 to version 4") {
 		t.Fatalf("v2 migration warnings = %v", resumed.Warnings)
 	}
 	state := host.goalService.snapshot()

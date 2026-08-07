@@ -17,8 +17,31 @@ import (
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
+	"github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/permission"
 )
+
+func TestP49ACPGoalCapabilityDefaultsEnabled(t *testing.T) {
+	capability := (&Agent{}).acpGoalCapabilityConfig(nil)
+	if capability == nil ||
+		!capability.Enabled ||
+		capability.DefaultTokenBudget != nil ||
+		capability.ACPNegotiated {
+		t.Fatalf("unnegotiated nil config Goal capability = %#v", capability)
+	}
+
+	disabled := false
+	negotiated := &Agent{
+		initialized:           true,
+		goalCapabilityVersion: acpGoalProtocolVersion,
+	}
+	capability = negotiated.acpGoalCapabilityConfig(&config.Config{
+		Goal: &config.GoalConfig{Enabled: &disabled},
+	})
+	if capability.Enabled || !capability.ACPNegotiated {
+		t.Fatalf("negotiated explicitly disabled Goal capability = %#v", capability)
+	}
+}
 
 func TestP245cInitializeNegotiatesGoalCapabilityImmutably(t *testing.T) {
 	compatible := acpsdk.InitializeRequest{
@@ -216,6 +239,17 @@ func TestP245cACPGoalEngineConstructionCapturesNegotiation(t *testing.T) {
 	unnegotiated.Close()
 
 	disabledCWD := t.TempDir()
+	disabledSettingsDir := filepath.Join(disabledCWD, ".claude")
+	if err := os.MkdirAll(disabledSettingsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(disabledSettingsDir, "settings.json"),
+		[]byte(`{"goal":{"enabled":false}}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
 	disabled, err := NewAgent(Config{CWD: disabledCWD})
 	if err != nil {
 		t.Fatal(err)
@@ -248,7 +282,6 @@ func TestP245cGoalControlProjectsOneDurableTransition(t *testing.T) {
 		"operation":        "create",
 		"expectedRevision": 0,
 		"objective":        "finish the negotiated ACP Goal contract",
-		"tokenBudget":      10_000,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +293,7 @@ func TestP245cGoalControlProjectsOneDurableTransition(t *testing.T) {
 	if created.Goal == nil ||
 		created.Goal.Revision != 1 ||
 		created.Goal.Status != "active" ||
+		created.Goal.TokenBudget != nil ||
 		!created.RequiresPrompt ||
 		created.Phase != string(engine.GoalLifecycleCreated) {
 		t.Fatalf("create response = %#v", created)
@@ -273,7 +307,6 @@ func TestP245cGoalControlProjectsOneDurableTransition(t *testing.T) {
 		"operation":        "create",
 		"expectedRevision": 0,
 		"objective":        "must not replace",
-		"tokenBudget":      10_000,
 	})
 	requireP245cWireError(t, err, CodeGoalConflict)
 	current, _ := sess.Engine.GoalSnapshot()
@@ -649,12 +682,10 @@ func (m *p245cSecondCallBlockingModel) CallCount() int {
 
 func createP245cActiveGoal(t *testing.T, queryEngine *engine.QueryEngine) {
 	t.Helper()
-	budget := uint64(100_000)
 	if _, err := queryEngine.ApplyGoalControl(engine.GoalControlRequest{
 		Operation:        engine.GoalControlCreate,
 		ExpectedRevision: 0,
 		Objective:        "complete the ACP continuation test",
-		TokenBudget:      &budget,
 	}); err != nil {
 		t.Fatal(err)
 	}

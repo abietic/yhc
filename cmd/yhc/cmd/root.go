@@ -1218,7 +1218,7 @@ func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer
 }
 
 func goalCapabilityConfig(appConfig *config.Config) *engine.GoalCapabilityConfig {
-	capability := &engine.GoalCapabilityConfig{}
+	capability := &engine.GoalCapabilityConfig{Enabled: true}
 	if appConfig == nil || appConfig.Goal == nil {
 		return capability
 	}

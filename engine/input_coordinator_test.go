@@ -15,6 +15,22 @@ import (
 	"github.com/abietic/yhc/engine/transcript"
 )
 
+func TestP49CloneRuntimeGoalContinuationDetachesOptionalBudget(t *testing.T) {
+	budget := uint64(100)
+	item := RuntimeItem{
+		GoalContinuation: &RuntimeGoalContinuation{TokenBudget: &budget},
+	}
+	cloned := cloneRuntimeItem(item)
+	if cloned.GoalContinuation == nil ||
+		cloned.GoalContinuation.TokenBudget == nil {
+		t.Fatalf("cloned Goal continuation = %#v", cloned)
+	}
+	*cloned.GoalContinuation.TokenBudget = 200
+	if *item.GoalContinuation.TokenBudget != 100 {
+		t.Fatalf("Goal continuation budget aliases clone: %#v", item)
+	}
+}
+
 func TestRuntimeInputCoordinatorOrdersByPriorityThenFIFOWithoutMetaOverride(t *testing.T) {
 	coordinator := newTestRuntimeInputCoordinator(t, "priority-session", "")
 	items := []RuntimeItem{

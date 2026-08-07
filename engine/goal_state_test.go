@@ -13,6 +13,67 @@ import (
 	"github.com/abietic/yhc/engine/session"
 )
 
+func TestP49CreateWithoutBudgetStartsImmediately(t *testing.T) {
+	eng := newP241GoalEngine(t, QueryEngineConfig{})
+	created, err := eng.goalService.create(goalCreateRequest{
+		Objective: "run without a Goal token limiter",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Status != goalStatusActive ||
+		created.StatusReasonCode != "" ||
+		created.StatusReason != "" ||
+		created.TokenBudget != nil {
+		t.Fatalf("unbudgeted Goal create = %#v", created)
+	}
+	assertP241PersistedGoal(t, eng, func(record *session.PersistedGoalState) {
+		if record == nil ||
+			record.Version != session.PersistedGoalStateVersion ||
+			record.Status != string(goalStatusActive) ||
+			record.TokenBudget != nil {
+			t.Fatalf("persisted unbudgeted Goal = %#v", record)
+		}
+	})
+}
+
+func TestP49ResumeLegacyPausedDraftWithoutBudget(t *testing.T) {
+	now := time.Date(2026, 8, 7, 7, 0, 0, 0, time.UTC)
+	record := validP241PersistedGoal(now)
+	record.Version = session.PersistedGoalStateContinuationVersion
+	record.TokenBudget = nil
+	restored, warnings, checkpoint := restorePersistedGoalState(
+		record,
+		"",
+		now.Add(time.Minute),
+	)
+	if !checkpoint || restored == nil || restored.unavailable ||
+		restored.Status != goalStatusPaused || len(warnings) == 0 {
+		t.Fatalf(
+			"legacy paused draft = %#v warnings=%v checkpoint=%v",
+			restored,
+			warnings,
+			checkpoint,
+		)
+	}
+	eng := newP241GoalEngine(t, QueryEngineConfig{
+		Clock: func() time.Time { return now.Add(2 * time.Minute) },
+	})
+	eng.goalMu.Lock()
+	eng.goalState = cloneGoalState(restored)
+	eng.goalMu.Unlock()
+	resumed, err := eng.goalService.resume()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Status != goalStatusActive ||
+		resumed.TokenBudget != nil ||
+		resumed.StatusReasonCode != "" ||
+		resumed.Revision != restored.Revision+1 {
+		t.Fatalf("resumed legacy unbudgeted Goal = %#v", resumed)
+	}
+}
+
 func TestP241GoalTransitionMatrixPersistsExactState(t *testing.T) {
 	eng := newP241GoalEngine(t, QueryEngineConfig{})
 
@@ -22,8 +83,8 @@ func TestP241GoalTransitionMatrixPersistsExactState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.Status != goalStatusPaused ||
-		created.StatusReasonCode != goalReasonBudgetRequired ||
+	if created.Status != goalStatusActive ||
+		created.StatusReasonCode != "" ||
 		created.Objective != "first\nsecond" ||
 		created.ObjectiveRevision != 1 ||
 		created.Revision != 1 ||
@@ -42,7 +103,7 @@ func TestP241GoalTransitionMatrixPersistsExactState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if budgeted.Status != goalStatusPaused ||
+	if budgeted.Status != goalStatusActive ||
 		budgeted.TokenBudget == nil ||
 		*budgeted.TokenBudget != 100 ||
 		budgeted.Revision != 2 {
@@ -54,7 +115,7 @@ func TestP241GoalTransitionMatrixPersistsExactState(t *testing.T) {
 	}
 	if active.Status != goalStatusActive ||
 		active.StatusReasonCode != "" ||
-		active.Revision != 3 {
+		active.Revision != 2 {
 		t.Fatalf("active Goal = %#v", active)
 	}
 	edited, err := eng.goalService.edit("updated")
@@ -63,7 +124,7 @@ func TestP241GoalTransitionMatrixPersistsExactState(t *testing.T) {
 	}
 	if edited.Objective != "updated" ||
 		edited.ObjectiveRevision != 2 ||
-		edited.Revision != 4 {
+		edited.Revision != 3 {
 		t.Fatalf("edited Goal = %#v", edited)
 	}
 	paused, err := eng.goalService.pause()
@@ -72,7 +133,7 @@ func TestP241GoalTransitionMatrixPersistsExactState(t *testing.T) {
 	}
 	if paused.Status != goalStatusPaused ||
 		paused.StatusReasonCode != goalReasonUserPaused ||
-		paused.Revision != 5 {
+		paused.Revision != 4 {
 		t.Fatalf("paused Goal = %#v", paused)
 	}
 	samePaused, err := eng.goalService.pause()
@@ -87,7 +148,7 @@ func TestP241GoalTransitionMatrixPersistsExactState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resumed.Status != goalStatusActive || resumed.Revision != 6 {
+	if resumed.Status != goalStatusActive || resumed.Revision != 5 {
 		t.Fatalf("resumed Goal = %#v", resumed)
 	}
 	assertP241PersistedGoal(t, eng, func(record *session.PersistedGoalState) {

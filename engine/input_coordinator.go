@@ -20,11 +20,12 @@ import (
 )
 
 const (
-	runtimeInputEnvelopeVersion    = 1
-	runtimeItemVersion             = 1
-	runtimeGoalContinuationVersion = 1
-	runtimeItemRejectionVersion    = 1
-	runtimeInlineImagesDecodeOnly  = "runtime input coordinator: inline user images are decode-only; use EnqueuePromptInput"
+	runtimeInputEnvelopeVersion          = 1
+	runtimeItemVersion                   = 1
+	runtimeGoalContinuationLegacyVersion = 1
+	runtimeGoalContinuationVersion       = 2
+	runtimeItemRejectionVersion          = 1
+	runtimeInlineImagesDecodeOnly        = "runtime input coordinator: inline user images are decode-only; use EnqueuePromptInput"
 )
 
 // RuntimeInputPriority is the explicit scheduling priority for a RuntimeItem.
@@ -153,7 +154,7 @@ type RuntimeGoalContinuation struct {
 	PredecessorTerminalSequence uint64    `json:"predecessor_terminal_sequence"`
 	PredecessorTerminalReason   string    `json:"predecessor_terminal_reason"`
 	PredecessorTerminalAt       time.Time `json:"predecessor_terminal_at"`
-	TokenBudget                 uint64    `json:"token_budget"`
+	TokenBudget                 *uint64   `json:"token_budget,omitempty"`
 	TokensUsed                  uint64    `json:"tokens_used"`
 	UsageLedgerRevision         uint64    `json:"usage_ledger_revision"`
 	ContinuationOrdinal         uint64    `json:"continuation_ordinal"`
@@ -1784,6 +1785,7 @@ func cloneRuntimeItem(item RuntimeItem) RuntimeItem {
 	}
 	if item.GoalContinuation != nil {
 		payload := *item.GoalContinuation
+		payload.TokenBudget = cloneUint64(item.GoalContinuation.TokenBudget)
 		cloned.GoalContinuation = &payload
 	}
 	if item.Stop != nil {

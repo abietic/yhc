@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -558,6 +559,99 @@ func TestP241MalformedGoalShapePreservesOuterSessionMetadata(t *testing.T) {
 			t.Fatalf("persisted malformed Goal = %#v", persisted)
 		}
 	})
+}
+
+func TestP49LegacyPendingGoalUsageAdmissionRemainsUnavailable(t *testing.T) {
+	now := time.Date(2026, 8, 7, 4, 0, 0, 0, time.UTC)
+	legacyAdmission := json.RawMessage(`{"version":1,"ledger_revision":1,"goal_id":"goal-1","objective_revision":1,"root_session_id":"root","root_thread_id":"root","executing_session_id":"root","executing_thread_id":"root","goal_turn_id":"turn-1","logical_round_id":"round-1","provider_call_id":"call-1","admitted_at":"2026-08-07T04:00:00Z"}`)
+	rawState := []byte(`{"version":` +
+		fmt.Sprint(session.PersistedGoalStateVersion) +
+		`,"goal_id":"goal-1","objective":"finish the accepted slice","objective_revision":1,"status":"paused","revision":7,"token_budget":100,"last_goal_turn_id":"turn-1","pending_usage_admission":` +
+		string(legacyAdmission) +
+		`,"created_at":"2026-08-07T04:00:00Z","updated_at":"2026-08-07T04:00:00Z"}`)
+	var record session.PersistedGoalState
+	if err := json.Unmarshal(rawState, &record); err != nil {
+		t.Fatal(err)
+	}
+
+	restored, warnings, checkpoint := restorePersistedGoalStateWithUsage(
+		&record,
+		"",
+		now.Add(time.Minute),
+		&transcript.LoadResult{},
+		true,
+	)
+	if checkpoint || restored == nil || !restored.unavailable ||
+		restored.StatusReasonCode != goalReasonUnsupportedVersion ||
+		len(warnings) == 0 {
+		t.Fatalf(
+			"legacy pending admission restore = %#v warnings=%v checkpoint=%v",
+			restored,
+			warnings,
+			checkpoint,
+		)
+	}
+	preserved, err := json.Marshal(persistedGoalState(restored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope struct {
+		Pending json.RawMessage `json:"pending_usage_admission"`
+	}
+	if err := json.Unmarshal(preserved, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if string(envelope.Pending) != string(legacyAdmission) {
+		t.Fatalf(
+			"legacy admission bytes changed:\n got: %s\nwant: %s",
+			envelope.Pending,
+			legacyAdmission,
+		)
+	}
+}
+
+func TestP49GoalStateV4AllowsUnbudgetedActive(t *testing.T) {
+	if session.PersistedGoalStateVersion != 4 {
+		t.Fatalf("current Goal state version = %d, want 4", session.PersistedGoalStateVersion)
+	}
+	now := time.Date(2026, 8, 7, 6, 0, 0, 0, time.UTC)
+	record := validP241PersistedGoal(now)
+	record.Status = string(goalStatusActive)
+	record.TokenBudget = nil
+	if err := validatePersistedGoalState(record); err != nil {
+		t.Fatalf("v4 active unbudgeted state: %v", err)
+	}
+}
+
+func TestP49LegacyActiveNilBudgetFailsClosed(t *testing.T) {
+	now := time.Date(2026, 8, 7, 6, 15, 0, 0, time.UTC)
+	versions := []uint16{
+		session.PersistedGoalStateLegacyVersion,
+		session.PersistedGoalStateAccountingVersion,
+		session.PersistedGoalStateContinuationVersion,
+	}
+	for _, version := range versions {
+		t.Run(fmt.Sprintf("version-%d", version), func(t *testing.T) {
+			record := validP241PersistedGoal(now)
+			record.Version = version
+			record.Status = string(goalStatusActive)
+			record.TokenBudget = nil
+			restored, warnings, checkpoint := restorePersistedGoalState(
+				record,
+				"",
+				now.Add(time.Hour),
+			)
+			if checkpoint || restored == nil || !restored.unavailable ||
+				len(warnings) == 0 {
+				t.Fatalf(
+					"legacy active nil restore = %#v warnings=%v checkpoint=%v",
+					restored,
+					warnings,
+					checkpoint,
+				)
+			}
+		})
+	}
 }
 
 func validP241PersistedGoal(now time.Time) *session.PersistedGoalState {

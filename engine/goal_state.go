@@ -42,7 +42,7 @@ var (
 	errGoalUnsupportedScope           = errors.New("goal requires a saved root session")
 	errGoalPlanConflict               = errors.New("goal and Plan cannot be active together")
 	errGoalTerminal                   = errors.New("completed goal cannot transition")
-	errGoalBudget                     = errors.New("goal requires a positive remaining token budget")
+	errGoalBudget                     = errors.New("goal token budget has no remaining capacity")
 	errGoalUsageUnavailable           = errors.New("goal usage availability has not been revalidated")
 	errGoalTransitionInFlight         = errors.New("cannot change Goal state while a Goal turn is active")
 	errGoalUsageCapabilityUnavailable = errors.New("goal usage reporting capability is unavailable")
@@ -126,23 +126,16 @@ func (s *goalService) create(
 		if current != nil && current.Status != goalStatusComplete {
 			return nil, errGoalAlreadyExists
 		}
-		budget := cloneUint64(request.TokenBudget)
-		next := &goalState{
+		return &goalState{
 			GoalID:            generateUUID(),
 			Objective:         objective,
 			ObjectiveRevision: 1,
 			Status:            goalStatusActive,
 			Revision:          1,
-			TokenBudget:       budget,
+			TokenBudget:       cloneUint64(request.TokenBudget),
 			CreatedAt:         now,
 			UpdatedAt:         now,
-		}
-		if budget == nil {
-			next.Status = goalStatusPaused
-			next.StatusReasonCode = goalReasonBudgetRequired
-			next.StatusReason = "a positive token budget is required before activation"
-		}
-		return next, nil
+		}, nil
 	})
 }
 
@@ -231,8 +224,7 @@ func (s *goalService) resume(ownerTurnID ...string) (*goalState, error) {
 		if current.Status == goalStatusUsageLimited {
 			return nil, errGoalUsageUnavailable
 		}
-		if current.TokenBudget == nil ||
-			*current.TokenBudget == 0 ||
+		if current.TokenBudget != nil &&
 			*current.TokenBudget <= current.TokensUsed {
 			return nil, errGoalBudget
 		}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudwego/eino/schema"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/tools"
@@ -26,13 +27,13 @@ func TestP244GoalCommandControlsDurableState(t *testing.T) {
 	result := submitP244Command(t, eng, "/goal finish every migration slice")
 	if result.Status != CommandResultSucceeded ||
 		result.Action != commands.ActionGoal ||
-		result.FollowUpPrompt != "" {
+		result.FollowUpPrompt != goalInitialPrompt {
 		t.Fatalf("create Goal result = %#v", result)
 	}
 	goal, ok := eng.GoalSnapshot()
 	if !ok ||
-		goal.Status != string(goalStatusPaused) ||
-		goal.StatusReasonCode != goalReasonBudgetRequired ||
+		goal.Status != string(goalStatusActive) ||
+		goal.StatusReasonCode != "" ||
 		goal.TokenBudget != nil {
 		t.Fatalf("created Goal draft = %#v, command=%#v", goal, result)
 	}
@@ -85,6 +86,26 @@ func TestP244GoalCommandControlsDurableState(t *testing.T) {
 	}
 	if _, ok := eng.GoalSnapshot(); ok {
 		t.Fatal("clear Goal command retained durable state")
+	}
+}
+
+func TestP49GoalCommandCreateWithoutBudgetRequestsOneInitialTurn(t *testing.T) {
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
+	eng := newP241GoalEngine(t, QueryEngineConfig{
+		CommandEntrypoint: commands.EntrypointTUI,
+		GoalCapability:    &GoalCapabilityConfig{Enabled: true},
+		ToolRegistry:      registry,
+	})
+	result := submitP244Command(t, eng, "/goal run immediately without a cap")
+	if result.Status != CommandResultSucceeded ||
+		result.FollowUpPrompt != goalInitialPrompt ||
+		!strings.Contains(result.Output, "unbounded") {
+		t.Fatalf("unbudgeted Goal create result = %#v", result)
+	}
+	goal, ok := eng.GoalSnapshot()
+	if !ok || goal.Status != string(goalStatusActive) || goal.TokenBudget != nil {
+		t.Fatalf("unbudgeted Goal command state = %#v", goal)
 	}
 }
 
@@ -364,17 +385,15 @@ func TestP244QueuedUserSteeringPreventsGoalCompletion(t *testing.T) {
 	}
 }
 
-func TestP244DedicatedGoalWakeClaimAndKillSwitch(t *testing.T) {
+func TestP49DedicatedUnbudgetedGoalWakeClaimAndKillSwitch(t *testing.T) {
 	now := time.Date(2026, 7, 29, 6, 45, 0, 0, time.UTC)
 	eng := newP241GoalEngine(t, QueryEngineConfig{
 		Clock:             func() time.Time { return now },
 		CommandEntrypoint: commands.EntrypointTUI,
 		GoalCapability:    &GoalCapabilityConfig{Enabled: true},
 	})
-	budget := uint64(10_000)
 	if _, err := eng.goalService.create(goalCreateRequest{
-		Objective:   "prove dedicated continuation ownership",
-		TokenBudget: &budget,
+		Objective: "prove dedicated continuation ownership",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -409,10 +428,93 @@ func TestP244DedicatedGoalWakeClaimAndKillSwitch(t *testing.T) {
 	}
 	state := eng.goalService.snapshot()
 	if state.Status != goalStatusPaused ||
+		state.TokenBudget != nil ||
 		state.Continuation == nil ||
 		state.Continuation.Disposition != goalContinuationDispositionRejected ||
 		len(eng.RuntimeItems()) != 0 {
 		t.Fatalf("kill-switch Goal state = %#v, items=%#v", state, eng.RuntimeItems())
+	}
+}
+
+func TestP49QuiescedUnbudgetedGoalStaysPausedAfterDisabledRestart(t *testing.T) {
+	now := time.Date(2026, 8, 7, 3, 0, 0, 0, time.UTC)
+	cwd := t.TempDir()
+	transcriptDir := t.TempDir()
+	creator := NewQueryEngine(QueryEngineConfig{
+		SessionID:         "p49-unbudgeted-rollback",
+		ThreadID:          "p49-unbudgeted-rollback",
+		CWD:               cwd,
+		TranscriptDir:     transcriptDir,
+		Clock:             func() time.Time { return now },
+		CommandEntrypoint: commands.EntrypointTUI,
+		GoalCapability:    &GoalCapabilityConfig{Enabled: true},
+	})
+	if err := creator.recordTranscriptMessages([]*schema.Message{{
+		Role:    schema.User,
+		Content: "start rollback proof",
+	}}); err != nil {
+		creator.Close()
+		t.Fatal(err)
+	}
+	if _, err := creator.goalService.create(goalCreateRequest{
+		Objective: "prove rollback quiescence",
+	}); err != nil {
+		creator.Close()
+		t.Fatal(err)
+	}
+	finishP243EligibleTurn(t, creator, "p49-rollback-predecessor", &now)
+	if state := creator.goalService.snapshot(); state == nil ||
+		state.TokenBudget != nil ||
+		state.Continuation == nil ||
+		state.Continuation.Disposition != goalContinuationDispositionPending {
+		creator.Close()
+		t.Fatalf("pre-quiesce Goal state = %#v", state)
+	}
+	if _, err := creator.goalService.pause(); err != nil {
+		creator.Close()
+		t.Fatal(err)
+	}
+	if state := creator.goalService.snapshot(); state == nil ||
+		state.Status != goalStatusPaused ||
+		state.TokenBudget != nil ||
+		state.Continuation == nil ||
+		state.Continuation.Disposition != goalContinuationDispositionRejected ||
+		len(creator.RuntimeItems()) != 0 {
+		creator.Close()
+		t.Fatalf("quiesced Goal state = %#v, items=%#v", state, creator.RuntimeItems())
+	}
+	creator.Close()
+
+	restarted := NewQueryEngine(QueryEngineConfig{
+		SessionID:         "p49-disabled-host",
+		ThreadID:          "p49-disabled-host",
+		CWD:               cwd,
+		TranscriptDir:     transcriptDir,
+		Clock:             func() time.Time { return now.Add(time.Hour) },
+		CommandEntrypoint: commands.EntrypointTUI,
+		GoalCapability:    &GoalCapabilityConfig{Enabled: false},
+	})
+	t.Cleanup(restarted.Close)
+	if _, err := restarted.ResumeSession(
+		context.Background(),
+		"p49-unbudgeted-rollback",
+	); err != nil {
+		t.Fatal(err)
+	}
+	state := restarted.goalService.snapshot()
+	if state == nil ||
+		state.Status != goalStatusPaused ||
+		state.TokenBudget != nil ||
+		state.Continuation == nil ||
+		state.Continuation.Disposition != goalContinuationDispositionRejected ||
+		len(restarted.RuntimeItems()) != 0 {
+		t.Fatalf("disabled restart Goal state = %#v, items=%#v", state, restarted.RuntimeItems())
+	}
+	if restarted.SubscribeGoalContinuations() != nil {
+		t.Fatal("disabled restart exposed the Goal wake channel")
+	}
+	if item, ok, err := restarted.ClaimNextGoalContinuation(); err == nil || ok {
+		t.Fatalf("disabled restart Goal claim = %#v, %v, %v", item, ok, err)
 	}
 }
 

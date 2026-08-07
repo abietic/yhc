@@ -1551,6 +1551,7 @@ func (a *Agent) acpGoalCapabilityConfig(
 	appConfig *config.Config,
 ) *engine.GoalCapabilityConfig {
 	capability := &engine.GoalCapabilityConfig{
+		Enabled:       true,
 		ACPNegotiated: a.acpGoalCapabilityNegotiated(),
 	}
 	if appConfig == nil || appConfig.Goal == nil {

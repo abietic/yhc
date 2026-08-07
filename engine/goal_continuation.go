@@ -26,6 +26,17 @@ var errGoalContinuationPermanentlyRejected = fmt.Errorf(
 	"goal continuation was permanently rejected",
 )
 
+func goalBudgetHasRemaining(tokenBudget *uint64, tokensUsed uint64) bool {
+	return tokenBudget == nil || *tokenBudget > tokensUsed
+}
+
+func sameGoalTokenBudget(left, right *uint64) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
+}
+
 type goalContinuationCursor struct {
 	Version                     uint16
 	ItemID                      string
@@ -43,7 +54,7 @@ type goalContinuationCursor struct {
 	PredecessorTerminalSequence uint64
 	PredecessorTerminalReason   string
 	PredecessorTerminalAt       time.Time
-	TokenBudget                 uint64
+	TokenBudget                 *uint64
 	TokensUsed                  uint64
 	UsageLedgerRevision         uint64
 	ContinuationOrdinal         uint64
@@ -54,24 +65,24 @@ type goalContinuationCursor struct {
 }
 
 type goalContinuationIdentity struct {
-	Version                     uint16 `json:"version"`
-	GoalID                      string `json:"goal_id"`
-	GoalSchemaVersion           uint16 `json:"goal_schema_version"`
-	ObjectiveRevision           uint64 `json:"objective_revision"`
-	GoalRevision                uint64 `json:"goal_revision"`
-	GoalStatus                  string `json:"goal_status"`
-	RootSessionID               string `json:"root_session_id"`
-	RootThreadID                string `json:"root_thread_id"`
-	RootAgentID                 string `json:"root_agent_id,omitempty"`
-	PredecessorGoalTurnID       string `json:"predecessor_goal_turn_id"`
-	PredecessorTerminalSequence uint64 `json:"predecessor_terminal_sequence"`
-	PredecessorTerminalReason   string `json:"predecessor_terminal_reason"`
-	PredecessorTerminalAt       string `json:"predecessor_terminal_at"`
-	TokenBudget                 uint64 `json:"token_budget"`
-	TokensUsed                  uint64 `json:"tokens_used"`
-	UsageLedgerRevision         uint64 `json:"usage_ledger_revision"`
-	ContinuationOrdinal         uint64 `json:"continuation_ordinal"`
-	RuntimeRevision             uint64 `json:"runtime_revision"`
+	Version                     uint16  `json:"version"`
+	GoalID                      string  `json:"goal_id"`
+	GoalSchemaVersion           uint16  `json:"goal_schema_version"`
+	ObjectiveRevision           uint64  `json:"objective_revision"`
+	GoalRevision                uint64  `json:"goal_revision"`
+	GoalStatus                  string  `json:"goal_status"`
+	RootSessionID               string  `json:"root_session_id"`
+	RootThreadID                string  `json:"root_thread_id"`
+	RootAgentID                 string  `json:"root_agent_id,omitempty"`
+	PredecessorGoalTurnID       string  `json:"predecessor_goal_turn_id"`
+	PredecessorTerminalSequence uint64  `json:"predecessor_terminal_sequence"`
+	PredecessorTerminalReason   string  `json:"predecessor_terminal_reason"`
+	PredecessorTerminalAt       string  `json:"predecessor_terminal_at"`
+	TokenBudget                 *uint64 `json:"token_budget,omitempty"`
+	TokensUsed                  uint64  `json:"tokens_used"`
+	UsageLedgerRevision         uint64  `json:"usage_ledger_revision"`
+	ContinuationOrdinal         uint64  `json:"continuation_ordinal"`
+	RuntimeRevision             uint64  `json:"runtime_revision"`
 }
 
 func newGoalContinuationCursor(
@@ -82,8 +93,8 @@ func newGoalContinuationCursor(
 	terminalAt time.Time,
 	runtimeRevision uint64,
 ) (*goalContinuationCursor, error) {
-	if state == nil || state.TokenBudget == nil {
-		return nil, fmt.Errorf("goal continuation requires a budgeted Goal")
+	if state == nil {
+		return nil, fmt.Errorf("goal continuation requires Goal state")
 	}
 	if state.ContinuationOrdinal == math.MaxUint64 {
 		return nil, fmt.Errorf("goal continuation ordinal exhausted")
@@ -102,7 +113,7 @@ func newGoalContinuationCursor(
 		PredecessorTerminalSequence: terminalSequence,
 		PredecessorTerminalReason:   string(terminal.Reason),
 		PredecessorTerminalAt:       terminalAt.UTC().Format(time.RFC3339Nano),
-		TokenBudget:                 *state.TokenBudget,
+		TokenBudget:                 cloneUint64(state.TokenBudget),
 		TokensUsed:                  state.TokensUsed,
 		UsageLedgerRevision:         state.UsageLedgerRevision,
 		ContinuationOrdinal:         state.ContinuationOrdinal + 1,
@@ -131,7 +142,7 @@ func newGoalContinuationCursor(
 		PredecessorTerminalSequence: identity.PredecessorTerminalSequence,
 		PredecessorTerminalReason:   identity.PredecessorTerminalReason,
 		PredecessorTerminalAt:       terminalAt.UTC(),
-		TokenBudget:                 identity.TokenBudget,
+		TokenBudget:                 cloneUint64(identity.TokenBudget),
 		TokensUsed:                  identity.TokensUsed,
 		UsageLedgerRevision:         identity.UsageLedgerRevision,
 		ContinuationOrdinal:         identity.ContinuationOrdinal,
@@ -148,6 +159,10 @@ func goalContinuationRuntimeItem(cursor *goalContinuationCursor) RuntimeItem {
 	if cursor == nil {
 		return RuntimeItem{}
 	}
+	payloadVersion := runtimeGoalContinuationVersion
+	if cursor.Version == session.PersistedGoalContinuationLegacyVersion {
+		payloadVersion = runtimeGoalContinuationLegacyVersion
+	}
 	return RuntimeItem{
 		ID:       cursor.ItemID,
 		Kind:     RuntimeItemGoalContinuation,
@@ -161,7 +176,7 @@ func goalContinuationRuntimeItem(cursor *goalContinuationCursor) RuntimeItem {
 		Origin:     "goal",
 		Provenance: "p24.3-durable-continuation",
 		GoalContinuation: &RuntimeGoalContinuation{
-			Version:                     runtimeGoalContinuationVersion,
+			Version:                     payloadVersion,
 			CheckpointID:                cursor.CheckpointID,
 			ContinuationTurnID:          cursor.ContinuationTurnID,
 			GoalID:                      cursor.GoalID,
@@ -176,7 +191,7 @@ func goalContinuationRuntimeItem(cursor *goalContinuationCursor) RuntimeItem {
 			PredecessorTerminalSequence: cursor.PredecessorTerminalSequence,
 			PredecessorTerminalReason:   cursor.PredecessorTerminalReason,
 			PredecessorTerminalAt:       cursor.PredecessorTerminalAt,
-			TokenBudget:                 cursor.TokenBudget,
+			TokenBudget:                 cloneUint64(cursor.TokenBudget),
 			TokensUsed:                  cursor.TokensUsed,
 			UsageLedgerRevision:         cursor.UsageLedgerRevision,
 			ContinuationOrdinal:         cursor.ContinuationOrdinal,
@@ -190,8 +205,17 @@ func validateRuntimeGoalContinuation(
 	scope RuntimeInputScope,
 	payload RuntimeGoalContinuation,
 ) error {
+	var cursorVersion uint16
+	switch payload.Version {
+	case runtimeGoalContinuationLegacyVersion:
+		cursorVersion = session.PersistedGoalContinuationLegacyVersion
+	case runtimeGoalContinuationVersion:
+		cursorVersion = session.PersistedGoalContinuationVersion
+	default:
+		return fmt.Errorf("unsupported payload version %d", payload.Version)
+	}
 	cursor := &goalContinuationCursor{
-		Version:                     session.PersistedGoalContinuationVersion,
+		Version:                     cursorVersion,
 		ItemID:                      strings.TrimSpace(itemID),
 		CheckpointID:                payload.CheckpointID,
 		ContinuationTurnID:          payload.ContinuationTurnID,
@@ -207,15 +231,12 @@ func validateRuntimeGoalContinuation(
 		PredecessorTerminalSequence: payload.PredecessorTerminalSequence,
 		PredecessorTerminalReason:   payload.PredecessorTerminalReason,
 		PredecessorTerminalAt:       payload.PredecessorTerminalAt,
-		TokenBudget:                 payload.TokenBudget,
+		TokenBudget:                 cloneUint64(payload.TokenBudget),
 		TokensUsed:                  payload.TokensUsed,
 		UsageLedgerRevision:         payload.UsageLedgerRevision,
 		ContinuationOrdinal:         payload.ContinuationOrdinal,
 		RuntimeRevision:             payload.RuntimeRevision,
 		Disposition:                 goalContinuationDispositionPending,
-	}
-	if payload.Version != runtimeGoalContinuationVersion {
-		return fmt.Errorf("unsupported payload version %d", payload.Version)
 	}
 	if !runtimeScopesEqual(scope, RuntimeInputScope{
 		SessionID: cursor.RootSessionID,
@@ -231,7 +252,18 @@ func validateGoalContinuationCursor(cursor *goalContinuationCursor) error {
 	if cursor == nil {
 		return nil
 	}
-	if cursor.Version != session.PersistedGoalContinuationVersion {
+	switch cursor.Version {
+	case session.PersistedGoalContinuationLegacyVersion:
+		if cursor.GoalSchemaVersion !=
+			session.PersistedGoalStateContinuationVersion ||
+			cursor.TokenBudget == nil {
+			return fmt.Errorf("invalid legacy Goal continuation schema or budget")
+		}
+	case session.PersistedGoalContinuationVersion:
+		if cursor.GoalSchemaVersion != session.PersistedGoalStateVersion {
+			return fmt.Errorf("invalid Goal continuation schema version")
+		}
+	default:
 		return fmt.Errorf("unsupported Goal continuation version %d", cursor.Version)
 	}
 	if strings.TrimSpace(cursor.GoalID) == "" ||
@@ -240,8 +272,7 @@ func validateGoalContinuationCursor(cursor *goalContinuationCursor) error {
 		cursor.RootAgentID != "" {
 		return fmt.Errorf("invalid Goal continuation scope")
 	}
-	if cursor.GoalSchemaVersion != session.PersistedGoalStateVersion ||
-		cursor.ObjectiveRevision == 0 ||
+	if cursor.ObjectiveRevision == 0 ||
 		cursor.GoalRevision == 0 ||
 		cursor.GoalStatus != string(goalStatusActive) {
 		return fmt.Errorf("invalid Goal continuation revision")
@@ -257,7 +288,7 @@ func validateGoalContinuationCursor(cursor *goalContinuationCursor) error {
 		cursor.PredecessorTerminalAt.IsZero() {
 		return fmt.Errorf("invalid predecessor terminal")
 	}
-	if cursor.TokenBudget == 0 || cursor.TokenBudget <= cursor.TokensUsed ||
+	if !goalBudgetHasRemaining(cursor.TokenBudget, cursor.TokensUsed) ||
 		cursor.ContinuationOrdinal == 0 {
 		return fmt.Errorf("invalid Goal continuation budget or ordinal")
 	}
@@ -305,7 +336,7 @@ func expectedGoalContinuationIDs(
 		PredecessorTerminalSequence: cursor.PredecessorTerminalSequence,
 		PredecessorTerminalReason:   cursor.PredecessorTerminalReason,
 		PredecessorTerminalAt:       cursor.PredecessorTerminalAt.UTC().Format(time.RFC3339Nano),
-		TokenBudget:                 cursor.TokenBudget,
+		TokenBudget:                 cloneUint64(cursor.TokenBudget),
 		TokensUsed:                  cursor.TokensUsed,
 		UsageLedgerRevision:         cursor.UsageLedgerRevision,
 		ContinuationOrdinal:         cursor.ContinuationOrdinal,
@@ -331,6 +362,7 @@ func cloneGoalContinuationCursor(
 		return nil
 	}
 	cloned := *cursor
+	cloned.TokenBudget = cloneUint64(cursor.TokenBudget)
 	return &cloned
 }
 
@@ -357,7 +389,7 @@ func persistedGoalContinuation(
 		PredecessorTerminalSequence: cursor.PredecessorTerminalSequence,
 		PredecessorTerminalReason:   cursor.PredecessorTerminalReason,
 		PredecessorTerminalAt:       cursor.PredecessorTerminalAt,
-		TokenBudget:                 cursor.TokenBudget,
+		TokenBudget:                 cloneUint64(cursor.TokenBudget),
 		TokensUsed:                  cursor.TokensUsed,
 		UsageLedgerRevision:         cursor.UsageLedgerRevision,
 		ContinuationOrdinal:         cursor.ContinuationOrdinal,
@@ -391,7 +423,7 @@ func goalContinuationFromPersisted(
 		PredecessorTerminalSequence: cursor.PredecessorTerminalSequence,
 		PredecessorTerminalReason:   cursor.PredecessorTerminalReason,
 		PredecessorTerminalAt:       cursor.PredecessorTerminalAt,
-		TokenBudget:                 cursor.TokenBudget,
+		TokenBudget:                 cloneUint64(cursor.TokenBudget),
 		TokensUsed:                  cursor.TokensUsed,
 		UsageLedgerRevision:         cursor.UsageLedgerRevision,
 		ContinuationOrdinal:         cursor.ContinuationOrdinal,
@@ -415,8 +447,7 @@ func goalContinuationEligible(
 		state.PendingCompleteTurnID == "" &&
 		state.PendingCompleteObjectiveRevision == 0 &&
 		state.PendingUsageAdmission == nil &&
-		state.TokenBudget != nil &&
-		*state.TokenBudget > state.TokensUsed
+		goalBudgetHasRemaining(state.TokenBudget, state.TokensUsed)
 }
 
 func runtimeGoalContinuationMatchesCursor(
@@ -661,13 +692,12 @@ func validateGoalContinuationAdmission(
 	if state.GoalID != cursor.GoalID ||
 		state.ObjectiveRevision != cursor.ObjectiveRevision ||
 		state.LastTerminalSequence != cursor.PredecessorTerminalSequence ||
-		state.TokenBudget == nil ||
-		*state.TokenBudget != cursor.TokenBudget ||
+		!sameGoalTokenBudget(state.TokenBudget, cursor.TokenBudget) ||
 		state.TokensUsed != cursor.TokensUsed ||
 		state.UsageLedgerRevision != cursor.UsageLedgerRevision ||
 		state.ContinuationOrdinal != cursor.ContinuationOrdinal ||
 		state.PendingUsageAdmission != nil ||
-		*state.TokenBudget <= state.TokensUsed {
+		!goalBudgetHasRemaining(state.TokenBudget, state.TokensUsed) {
 		return fmt.Errorf("goal continuation state or accounting identity is stale")
 	}
 	switch cursor.Disposition {

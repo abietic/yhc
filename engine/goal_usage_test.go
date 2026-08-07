@@ -94,6 +94,58 @@ func TestP242bNoGoalExposesNoProviderUsageCapability(t *testing.T) {
 	}
 }
 
+func TestP49UnbudgetedUsageNeverBudgetLimits(t *testing.T) {
+	eng, reporter, finish := newP49UnbudgetedGoalUsageRuntime(t)
+	defer finish()
+	call, err := reporter.AdmitProviderUsage(
+		context.Background(),
+		execution.ProviderUsageDescriptor{
+			LogicalRoundID: reporter.NewLogicalRoundID(),
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := call.CompleteProviderUsage(&schema.TokenUsage{TotalTokens: 25}); err != nil {
+		t.Fatal(err)
+	}
+	state := eng.goalService.snapshot()
+	if state.TokenBudget != nil ||
+		state.TokensUsed != 25 ||
+		state.UsageLedgerRevision != 1 ||
+		state.Status != goalStatusActive ||
+		state.StatusReasonCode == goalReasonBudgetExhausted {
+		t.Fatalf("unbudgeted Goal usage = %#v", state)
+	}
+}
+
+func TestP49BudgetAddedAfterUsageAppliesCommittedTotal(t *testing.T) {
+	eng, reporter, finish := newP49UnbudgetedGoalUsageRuntime(t)
+	call, err := reporter.AdmitProviderUsage(
+		context.Background(),
+		execution.ProviderUsageDescriptor{
+			LogicalRoundID: reporter.NewLogicalRoundID(),
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := call.CompleteProviderUsage(&schema.TokenUsage{TotalTokens: 25}); err != nil {
+		t.Fatal(err)
+	}
+	finish()
+	limited, err := eng.goalService.setBudget(25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limited.TokenBudget == nil || *limited.TokenBudget != 25 ||
+		limited.TokensUsed != 25 ||
+		limited.Status != goalStatusBudgetLimited ||
+		limited.StatusReasonCode != goalReasonBudgetExhausted {
+		t.Fatalf("post-usage Goal cap = %#v", limited)
+	}
+}
+
 func TestP242bGoalProviderUsageAdmissionAggregateAndBudget(t *testing.T) {
 	eng, reporter, finish := newP242bGoalRuntime(t, 80)
 	defer finish()
@@ -180,6 +232,24 @@ func TestP294GoalUsageKeepsExactAttemptAttribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	loadedPending, err := eng.transcript.LoadFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := session.ReadSessionMetadataFull(loadedPending)
+	if metadata == nil || metadata.GoalState == nil ||
+		metadata.GoalState.PendingUsageAdmission == nil {
+		t.Fatalf("persisted pending admission = %#v", metadata)
+	}
+	persistedAdmission := metadata.GoalState.PendingUsageAdmission
+	if persistedAdmission.Version != session.PersistedGoalUsageAdmissionVersion ||
+		persistedAdmission.LogicalRequestID != "request-1" ||
+		persistedAdmission.ModelAttemptID != "attempt-2" ||
+		persistedAdmission.ModelAttemptIndex != 1 ||
+		persistedAdmission.ModelRetryIndex != 2 ||
+		persistedAdmission.ModelProfile != "fallback-profile" {
+		t.Fatalf("persisted attempt attribution = %#v", persistedAdmission)
+	}
 	if err := call.CompleteProviderUsage(&schema.TokenUsage{
 		PromptTokens: 5, CompletionTokens: 2, TotalTokens: 7,
 	}); err != nil {
@@ -199,6 +269,94 @@ func TestP294GoalUsageKeepsExactAttemptAttribution(t *testing.T) {
 		record.ModelRetryIndex != 2 ||
 		record.ModelProfile != "fallback-profile" {
 		t.Fatalf("attempt attribution = %#v", record)
+	}
+}
+
+func TestP49GoalUsageRecoveryRejectsMutatedAttemptIdentity(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*transcript.GoalUsageRecord)
+	}{
+		{
+			name: "logical request",
+			mutate: func(record *transcript.GoalUsageRecord) {
+				record.LogicalRequestID = "request-other"
+			},
+		},
+		{
+			name: "model attempt",
+			mutate: func(record *transcript.GoalUsageRecord) {
+				record.ModelAttemptID = "attempt-other"
+			},
+		},
+		{
+			name: "model attempt index",
+			mutate: func(record *transcript.GoalUsageRecord) {
+				record.ModelAttemptIndex++
+			},
+		},
+		{
+			name: "model profile",
+			mutate: func(record *transcript.GoalUsageRecord) {
+				record.ModelProfile = "other-profile"
+			},
+		},
+		{
+			name: "model retry index",
+			mutate: func(record *transcript.GoalUsageRecord) {
+				record.ModelRetryIndex++
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, reporter, finish := newP242bGoalRuntime(t, 100)
+			defer finish()
+			if _, err := reporter.AdmitProviderUsage(
+				context.Background(),
+				execution.ProviderUsageDescriptor{
+					LogicalRoundID:    reporter.NewLogicalRoundID(),
+					LogicalRequestID:  "request-1",
+					ModelAttemptID:    "attempt-1",
+					ModelAttemptIndex: 1,
+					ModelProfile:      "primary-profile",
+					ModelRetryIndex:   1,
+				},
+			); err != nil {
+				t.Fatal(err)
+			}
+			pending := eng.goalService.snapshot().PendingUsageAdmission
+			record := p242bGoalUsageRecordForAdmission(pending, 10)
+			tc.mutate(&record)
+			if err := eng.transcript.RecordGoalUsage(record); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := eng.transcript.LoadFull()
+			if err != nil {
+				t.Fatal(err)
+			}
+			metadata := session.ReadSessionMetadataFull(loaded)
+			restored, warnings, checkpoint := restorePersistedGoalStateWithUsage(
+				metadata.GoalState,
+				"",
+				time.Date(2026, 7, 29, 3, 0, 0, 0, time.UTC),
+				loaded,
+				true,
+			)
+			if !checkpoint || restored == nil ||
+				restored.Status != goalStatusUsageLimited ||
+				restored.PendingUsageAdmission == nil ||
+				restored.TokensUsed != 0 ||
+				restored.UsageLedgerRevision != 0 ||
+				len(warnings) == 0 {
+				t.Fatalf(
+					"mutated attempt recovery = %#v warnings=%v checkpoint=%v",
+					restored,
+					warnings,
+					checkpoint,
+				)
+			}
+		})
 	}
 }
 
@@ -776,6 +934,38 @@ func newP242bGoalRuntime(
 		eng.goalService.abandonTurn(turnID)
 		eng.endPlanTurn(turnID)
 		eng.Close()
+	}
+}
+
+func newP49UnbudgetedGoalUsageRuntime(
+	t *testing.T,
+) (*QueryEngine, *goalUsageReporter, func()) {
+	t.Helper()
+	now := time.Date(2026, 8, 7, 7, 30, 0, 0, time.UTC)
+	eng := newP241GoalEngine(t, QueryEngineConfig{
+		Clock: func() time.Time { return now },
+	})
+	if _, err := eng.goalService.create(goalCreateRequest{
+		Objective: "account usage without a Goal token limiter",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	turnID := "p49-unbudgeted-goal-turn"
+	if _, err := eng.beginPlanTurn(turnID); err != nil {
+		t.Fatal(err)
+	}
+	if _, identity, err := eng.goalService.beginTurn(turnID, true, nil, now); err != nil {
+		t.Fatal(err)
+	} else if identity == nil {
+		t.Fatal("Goal turn identity is missing")
+	}
+	reporter := eng.currentGoalProviderUsageReporter()
+	if reporter == nil {
+		t.Fatal("Goal provider usage reporter is missing")
+	}
+	return eng, reporter, func() {
+		eng.goalService.abandonTurn(turnID)
+		eng.endPlanTurn(turnID)
 	}
 }
 

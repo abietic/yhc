@@ -76,11 +76,28 @@ func restorePersistedGoalStateWithUsage(
 			reason,
 		), []string{reason}, false
 	}
-	legacyVersion := record.Version == session.PersistedGoalStateLegacyVersion
-	accountingVersion := record.Version == session.PersistedGoalStateAccountingVersion
+	if record.PendingUsageAdmission != nil &&
+		record.PendingUsageAdmission.Version !=
+			session.PersistedGoalUsageAdmissionVersion {
+		reason := fmt.Sprintf(
+			"unsupported persisted Goal usage admission version %d; Goal is unavailable",
+			record.PendingUsageAdmission.Version,
+		)
+		return unavailableGoalState(
+			record,
+			goalReasonUnsupportedVersion,
+			reason,
+		), []string{reason}, false
+	}
+	sourceVersion := record.Version
+	legacyVersion := sourceVersion == session.PersistedGoalStateLegacyVersion
+	accountingVersion := sourceVersion == session.PersistedGoalStateAccountingVersion
+	continuationVersion := sourceVersion ==
+		session.PersistedGoalStateContinuationVersion
 	if record.Version != session.PersistedGoalStateVersion &&
 		!legacyVersion &&
-		!accountingVersion {
+		!accountingVersion &&
+		!continuationVersion {
 		reason := fmt.Sprintf(
 			"unsupported persisted Goal state version %d; Goal is unavailable",
 			record.Version,
@@ -112,9 +129,14 @@ func restorePersistedGoalStateWithUsage(
 				reason,
 			), []string{reason}, false
 		}
+	}
+	if sourceVersion != session.PersistedGoalStateVersion {
 		working.Version = session.PersistedGoalStateVersion
 	}
-	if err := validatePersistedGoalState(working); err != nil {
+	if err := validatePersistedGoalStateFromVersion(
+		working,
+		sourceVersion,
+	); err != nil {
 		reason := "persisted Goal state is invalid; Goal is unavailable"
 		return unavailableGoalState(
 			record,
@@ -125,8 +147,8 @@ func restorePersistedGoalStateWithUsage(
 
 	state := goalStateFromPersisted(working)
 	warnings := make([]string, 0, 2)
-	checkpointRequired := legacyVersion || accountingVersion
-	if legacyVersion || accountingVersion {
+	checkpointRequired := sourceVersion != session.PersistedGoalStateVersion
+	if checkpointRequired {
 		warnings = append(
 			warnings,
 			fmt.Sprintf(
@@ -184,6 +206,16 @@ func validatePersistedGoalState(record *session.PersistedGoalState) error {
 	if record == nil {
 		return nil
 	}
+	return validatePersistedGoalStateFromVersion(record, record.Version)
+}
+
+func validatePersistedGoalStateFromVersion(
+	record *session.PersistedGoalState,
+	sourceVersion uint16,
+) error {
+	if record == nil {
+		return nil
+	}
 	if strings.TrimSpace(record.GoalID) == "" ||
 		record.GoalID != strings.TrimSpace(record.GoalID) ||
 		!utf8.ValidString(record.GoalID) ||
@@ -208,7 +240,9 @@ func validatePersistedGoalState(record *session.PersistedGoalState) error {
 		return fmt.Errorf("zero token budget")
 	}
 	if status == goalStatusActive &&
-		(record.TokenBudget == nil || *record.TokenBudget <= record.TokensUsed) {
+		((sourceVersion < session.PersistedGoalStateVersion &&
+			record.TokenBudget == nil) ||
+			!goalBudgetHasRemaining(record.TokenBudget, record.TokensUsed)) {
 		return fmt.Errorf("active Goal has no remaining token budget")
 	}
 	if record.StatusReason != "" {
@@ -282,9 +316,7 @@ func validatePersistedGoalState(record *session.PersistedGoalState) error {
 			cursor.ObjectiveRevision != record.ObjectiveRevision ||
 			cursor.ContinuationOrdinal != record.ContinuationOrdinal ||
 			cursor.PredecessorTerminalSequence != record.LastTerminalSequence ||
-			cursor.TokenBudget == 0 ||
-			record.TokenBudget == nil ||
-			cursor.TokenBudget != *record.TokenBudget ||
+			!sameGoalTokenBudget(cursor.TokenBudget, record.TokenBudget) ||
 			cursor.TokensUsed != record.TokensUsed ||
 			cursor.UsageLedgerRevision != record.UsageLedgerRevision {
 			return fmt.Errorf("stale Goal continuation")
@@ -408,6 +440,7 @@ func clonePersistedGoalState(
 	cloned.TokenBudget = cloneUint64(record.TokenBudget)
 	if record.Continuation != nil {
 		continuation := *record.Continuation
+		continuation.TokenBudget = cloneUint64(record.Continuation.TokenBudget)
 		cloned.Continuation = &continuation
 	}
 	cloned.BlockerTurnIDs = append([]string(nil), record.BlockerTurnIDs...)

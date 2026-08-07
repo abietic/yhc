@@ -122,7 +122,6 @@ func TestP245aPlainGoalWorkflowPTY(t *testing.T) {
 func runP245aPlainGoalPTYHelper(t *testing.T) {
 	t.Helper()
 	root := t.TempDir()
-	budget := uint64(10_000)
 	registry := tools.NewRegistry()
 	tools.RegisterDefaults(registry)
 	model := &headlessRecoveryModel{responses: []*schema.Message{
@@ -163,8 +162,7 @@ func runP245aPlainGoalPTYHelper(t *testing.T) {
 		TranscriptDir:     filepath.Join(root, "transcripts"),
 		CommandEntrypoint: commands.EntrypointPlain,
 		GoalCapability: &engine.GoalCapabilityConfig{
-			Enabled:            true,
-			DefaultTokenBudget: &budget,
+			Enabled: true,
 		},
 		ChatModel:    model,
 		ToolRegistry: registry,

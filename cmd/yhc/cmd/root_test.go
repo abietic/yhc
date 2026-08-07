@@ -20,9 +20,25 @@ import (
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
+	"github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/tools"
 )
+
+func TestP49GoalCapabilityDefaultsEnabled(t *testing.T) {
+	capability := goalCapabilityConfig(nil)
+	if capability == nil || !capability.Enabled || capability.DefaultTokenBudget != nil {
+		t.Fatalf("nil config Goal capability = %#v", capability)
+	}
+
+	disabled := false
+	capability = goalCapabilityConfig(&config.Config{
+		Goal: &config.GoalConfig{Enabled: &disabled},
+	})
+	if capability.Enabled {
+		t.Fatalf("explicitly disabled Goal capability = %#v", capability)
+	}
+}
 
 func TestPlainPermissionPromptUsesTruthfulGrantScopes(t *testing.T) {
 	tests := []struct {

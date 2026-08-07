@@ -65,7 +65,7 @@ type Config struct {
 	ReducedMotion bool `json:"reduced_motion,omitempty"`
 	// Verbose enables verbose output
 	Verbose bool `json:"verbose,omitempty"`
-	// Goal gates the saved-root TUI Goal workflow. It is disabled by default,
+	// Goal gates supported saved-root Goal workflows. It is enabled by default,
 	// and no token budget is implied unless a positive value is configured.
 	Goal *GoalConfig `json:"goal,omitempty"`
 
@@ -96,7 +96,7 @@ const DefaultMaxTurns = 0
 
 // DefaultConfig returns the default configuration.
 func DefaultConfig() *Config {
-	disabled := false
+	enabled := true
 	return &Config{
 		Model:          "default",
 		MaxTurns:       DefaultMaxTurns,
@@ -104,7 +104,7 @@ func DefaultConfig() *Config {
 		AutoCompact:    true,
 		Theme:          "dark",
 		Goal: &GoalConfig{
-			Enabled: &disabled,
+			Enabled: &enabled,
 		},
 	}
 }

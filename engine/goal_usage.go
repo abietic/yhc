@@ -700,14 +700,6 @@ func goalUsageRecordMatchesAdmission(
 	if admission == nil {
 		return false
 	}
-	if admission.LogicalRequestID != "" &&
-		(record.LogicalRequestID != admission.LogicalRequestID ||
-			record.ModelAttemptID != admission.ModelAttemptID ||
-			record.ModelAttemptIndex != admission.ModelAttemptIndex ||
-			record.ModelRetryIndex != admission.ModelRetryIndex ||
-			record.ModelProfile != admission.ModelProfile) {
-		return false
-	}
 	return record.LedgerRevision == admission.LedgerRevision &&
 		record.GoalID == admission.GoalID &&
 		record.ObjectiveRevision == admission.ObjectiveRevision &&
@@ -720,6 +712,11 @@ func goalUsageRecordMatchesAdmission(
 		record.ExecutingAgentGeneration == admission.ExecutingAgentGeneration &&
 		record.GoalTurnID == admission.GoalTurnID &&
 		record.LogicalRoundID == admission.LogicalRoundID &&
+		record.LogicalRequestID == admission.LogicalRequestID &&
+		record.ModelAttemptID == admission.ModelAttemptID &&
+		record.ModelAttemptIndex == admission.ModelAttemptIndex &&
+		record.ModelProfile == admission.ModelProfile &&
+		record.ModelRetryIndex == admission.ModelRetryIndex &&
 		record.ProviderCallID == admission.ProviderCallID
 }
 
@@ -760,6 +757,11 @@ func persistedGoalUsageAdmission(
 		ExecutingAgentGeneration: admission.ExecutingAgentGeneration,
 		GoalTurnID:               admission.GoalTurnID,
 		LogicalRoundID:           admission.LogicalRoundID,
+		LogicalRequestID:         admission.LogicalRequestID,
+		ModelAttemptID:           admission.ModelAttemptID,
+		ModelAttemptIndex:        admission.ModelAttemptIndex,
+		ModelProfile:             admission.ModelProfile,
+		ModelRetryIndex:          admission.ModelRetryIndex,
 		ProviderCallID:           admission.ProviderCallID,
 		AdmittedAt:               admission.AdmittedAt,
 	}
@@ -785,6 +787,11 @@ func goalUsageAdmissionFromPersisted(
 		ExecutingAgentGeneration: admission.ExecutingAgentGeneration,
 		GoalTurnID:               admission.GoalTurnID,
 		LogicalRoundID:           admission.LogicalRoundID,
+		LogicalRequestID:         admission.LogicalRequestID,
+		ModelAttemptID:           admission.ModelAttemptID,
+		ModelAttemptIndex:        admission.ModelAttemptIndex,
+		ModelProfile:             admission.ModelProfile,
+		ModelRetryIndex:          admission.ModelRetryIndex,
 		ProviderCallID:           admission.ProviderCallID,
 		AdmittedAt:               admission.AdmittedAt,
 	}
