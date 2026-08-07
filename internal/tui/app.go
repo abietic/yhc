@@ -5854,15 +5854,14 @@ func (a *App) handleTaskPanelKey(msg tea.KeyPressMsg) tea.Cmd {
 		if a.taskExplorer.HandleKey(msg, a.height) {
 			a.state = StateChat
 		}
-		if threadID := a.taskExplorer.takeSwitchThread(); threadID != "" {
-			if entry, ok := a.threadNavigationEntry(threadID); ok {
-				if err := a.switchThreadView(
-					entry.ThreadID,
-					entry.Mode,
-				); err == nil {
-					a.state = StateChat
-				}
+		if intent, ok := a.taskExplorer.takeSwitchTarget(); ok {
+			cmd, err := a.activateTaskExplorerNavigationTarget(intent)
+			if err != nil {
+				a.showNotification(err.Error(), NotifyError)
+				return nil
 			}
+			a.state = StateChat
+			return cmd
 		}
 		return nil
 	}

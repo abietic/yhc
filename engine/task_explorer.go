@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -16,6 +17,19 @@ const (
 	maxTaskExplorerAttention  = 128
 	maxTaskExplorerPage       = 100
 	maxTaskExplorerTextRunes  = 512
+)
+
+var (
+	// ErrTaskExplorerNavigationUnavailable reports that current catalog or
+	// transcript facts cannot form a supported Ctrl+T navigation target.
+	ErrTaskExplorerNavigationUnavailable = errors.New(
+		"task explorer navigation is unavailable",
+	)
+	// ErrTaskExplorerNavigationStale reports that the requested generation or
+	// the snapshots used to resolve it are no longer current.
+	ErrTaskExplorerNavigationStale = errors.New(
+		"task explorer navigation target is stale",
+	)
 )
 
 type TaskExplorerAction string
@@ -48,21 +62,33 @@ type TaskExplorerActionRequest struct {
 	Payload         string
 }
 
+// TaskExplorerNavigationTarget is the complete engine-resolved identity used
+// by Ctrl+T. Generation remains execution-owned and is never inferred from the
+// thread catalog.
+type TaskExplorerNavigationTarget struct {
+	SessionID  string
+	ThreadID   string
+	AgentID    string
+	Generation int64
+	Mode       ThreadAttachmentMode
+}
+
 type TaskExplorerActionResult struct {
-	RequestID       string
-	BoardID         string
-	BoardRevision   uint64
-	RuntimeRevision uint64
-	AgentID         string
-	Generation      int64
-	MessageID       string
-	Action          TaskExplorerAction
-	Outcome         string
-	Conflict        string
-	Message         string
-	SessionID       string
-	ThreadID        string
-	NewGeneration   int64
+	RequestID        string
+	BoardID          string
+	BoardRevision    uint64
+	RuntimeRevision  uint64
+	AgentID          string
+	Generation       int64
+	MessageID        string
+	Action           TaskExplorerAction
+	Outcome          string
+	Conflict         string
+	Message          string
+	SessionID        string
+	ThreadID         string
+	NavigationTarget *TaskExplorerNavigationTarget
+	NewGeneration    int64
 }
 
 type TaskExplorerExecutionPhase string
@@ -202,6 +228,7 @@ type TaskExplorerWorkItemPage struct {
 type taskExplorerSelection struct {
 	snapshot TaskExplorerSnapshot
 	runtime  RuntimeSnapshot
+	catalog  RuntimeThreadCatalogSnapshot
 }
 
 func joinRuntimeDisplayModes(
@@ -240,6 +267,7 @@ func (e *QueryEngine) taskExplorerSelection(
 				Tasks:     map[string]RuntimeTaskSnapshot{},
 				Worktrees: map[string]RuntimeWorktreeSnapshot{},
 			},
+			catalog: RuntimeThreadCatalogSnapshot{},
 		}
 	}
 	e.mu.Lock()
@@ -249,6 +277,7 @@ func (e *QueryEngine) taskExplorerSelection(
 	e.mu.Unlock()
 
 	runtime := e.runtimeState.TaskExplorerSnapshot(threadID)
+	catalog := e.runtimeState.ThreadCatalogSnapshot(threadID)
 	runner := tools.RuntimeTaskSnapshotFrom(agentRunner, nil)
 	runtime.Runtime = joinRuntimeDisplayModes(runtime.Runtime, runner)
 	joinTaskExplorerDisplayModes(&runtime, runner)
@@ -256,6 +285,7 @@ func (e *QueryEngine) taskExplorerSelection(
 		return taskExplorerSelection{
 			snapshot: unavailableTaskExplorerSnapshot("workboard_unavailable"),
 			runtime:  runtime.Runtime,
+			catalog:  catalog,
 		}
 	}
 	projection, durableLinks := adapter.ExplorerSnapshot()
@@ -276,12 +306,23 @@ func (e *QueryEngine) taskExplorerSelection(
 		runtime,
 		links,
 	)
-	declareTaskExplorerActions(&snapshot, agentRunner)
-	return taskExplorerSelection{snapshot: snapshot, runtime: runtime.Runtime}
+	declareTaskExplorerActions(
+		&snapshot,
+		runtime.Runtime,
+		catalog,
+		agentRunner,
+	)
+	return taskExplorerSelection{
+		snapshot: snapshot,
+		runtime:  runtime.Runtime,
+		catalog:  catalog,
+	}
 }
 
 func declareTaskExplorerActions(
 	snapshot *TaskExplorerSnapshot,
+	runtime RuntimeSnapshot,
+	catalog RuntimeThreadCatalogSnapshot,
 	runner *tools.AgentRunner,
 ) {
 	if snapshot == nil {
@@ -289,23 +330,25 @@ func declareTaskExplorerActions(
 	}
 	if !snapshot.Available {
 		for index := range snapshot.Executions {
-			row := &snapshot.Executions[index]
-			row.AllowedActions = []TaskExplorerAction{
+			snapshot.Executions[index].AllowedActions = []TaskExplorerAction{
 				TaskExplorerActionInspect,
-			}
-			if strings.TrimSpace(row.ThreadID) != "" {
-				row.AllowedActions = append(
-					row.AllowedActions,
-					TaskExplorerActionSwitch,
-				)
 			}
 		}
 		return
 	}
+	selection := taskExplorerSelection{
+		snapshot: *snapshot,
+		runtime:  runtime,
+		catalog:  catalog,
+	}
 	for i := range snapshot.Executions {
 		row := &snapshot.Executions[i]
 		actions := []TaskExplorerAction{TaskExplorerActionInspect}
-		if strings.TrimSpace(row.ThreadID) != "" {
+		if _, err := resolveTaskExplorerNavigationTarget(
+			selection,
+			row.Key.AgentID,
+			row.Key.Generation,
+		); err == nil {
 			actions = append(actions, TaskExplorerActionSwitch)
 		}
 		settlement := runner.AgentExecutionSettlements([]tools.AgentExecutionKey{{
@@ -365,6 +408,150 @@ func declareTaskExplorerActions(
 			}
 		}
 	}
+}
+
+// ResolveTaskExplorerNavigationTarget returns one exact current Ctrl+T target.
+// It performs no transcript, model, tool, Agent, permission, or persistence
+// work.
+func (e *QueryEngine) ResolveTaskExplorerNavigationTarget(
+	agentID string,
+	generation int64,
+) (TaskExplorerNavigationTarget, error) {
+	return resolveTaskExplorerNavigationTarget(
+		e.taskExplorerSelection(nil),
+		agentID,
+		generation,
+	)
+}
+
+func resolveTaskExplorerNavigationTarget(
+	selection taskExplorerSelection,
+	agentID string,
+	generation int64,
+) (TaskExplorerNavigationTarget, error) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" || generation <= 0 {
+		return TaskExplorerNavigationTarget{}, fmt.Errorf(
+			"%w: exact execution key is required",
+			ErrTaskExplorerNavigationUnavailable,
+		)
+	}
+	snapshot := selection.snapshot
+	if !snapshot.Available {
+		return TaskExplorerNavigationTarget{}, fmt.Errorf(
+			"%w: %s",
+			ErrTaskExplorerNavigationUnavailable,
+			firstNonEmptyString(
+				snapshot.UnavailableReason,
+				"Task Explorer snapshot is unavailable",
+			),
+		)
+	}
+	if snapshot.Revision.Runtime != selection.runtime.Revision ||
+		snapshot.Revision.Runtime != selection.catalog.Revision {
+		return TaskExplorerNavigationTarget{}, fmt.Errorf(
+			"%w: runtime and catalog revisions changed",
+			ErrTaskExplorerNavigationStale,
+		)
+	}
+	var row *TaskExplorerExecution
+	for index := range snapshot.Executions {
+		candidate := &snapshot.Executions[index]
+		if candidate.Key.AgentID != agentID ||
+			candidate.Key.Generation != generation {
+			continue
+		}
+		if row != nil {
+			return TaskExplorerNavigationTarget{}, fmt.Errorf(
+				"%w: exact execution key is duplicated",
+				ErrTaskExplorerNavigationUnavailable,
+			)
+		}
+		row = candidate
+	}
+	if row == nil {
+		return TaskExplorerNavigationTarget{}, fmt.Errorf(
+			"%w: exact execution generation no longer resolves",
+			ErrTaskExplorerNavigationStale,
+		)
+	}
+	if row.Predispatch || row.ReplayOnly ||
+		row.Phase == TaskExplorerExecutionReplayOnly {
+		return TaskExplorerNavigationTarget{}, fmt.Errorf(
+			"%w: exact execution is not a current live attachment",
+			ErrTaskExplorerNavigationUnavailable,
+		)
+	}
+	row.SessionID = strings.TrimSpace(row.SessionID)
+	row.ThreadID = strings.TrimSpace(row.ThreadID)
+	row.TranscriptPath = strings.TrimSpace(row.TranscriptPath)
+	if row.SessionID == "" || row.ThreadID == "" ||
+		row.TranscriptPath == "" {
+		return TaskExplorerNavigationTarget{}, fmt.Errorf(
+			"%w: exact execution has no readable child transcript",
+			ErrTaskExplorerNavigationUnavailable,
+		)
+	}
+	current, ok := selection.runtime.Agents[agentID]
+	if !ok || current.Generation != generation ||
+		strings.TrimSpace(current.AgentID) != agentID ||
+		strings.TrimSpace(current.SessionID) != row.SessionID ||
+		strings.TrimSpace(current.ThreadID) != row.ThreadID {
+		return TaskExplorerNavigationTarget{}, fmt.Errorf(
+			"%w: current Agent generation or lineage changed",
+			ErrTaskExplorerNavigationStale,
+		)
+	}
+	currentTranscriptPath := strings.TrimSpace(current.TranscriptPath)
+	if currentTranscriptPath == "" {
+		return TaskExplorerNavigationTarget{}, fmt.Errorf(
+			"%w: current Agent transcript is unavailable",
+			ErrTaskExplorerNavigationUnavailable,
+		)
+	}
+	var entry *RuntimeThreadCatalogEntry
+	for index := range selection.catalog.Threads {
+		candidate := &selection.catalog.Threads[index]
+		if strings.TrimSpace(candidate.ThreadID) != row.ThreadID {
+			continue
+		}
+		if entry != nil {
+			return TaskExplorerNavigationTarget{}, fmt.Errorf(
+				"%w: child thread catalog identity is duplicated",
+				ErrTaskExplorerNavigationUnavailable,
+			)
+		}
+		entry = candidate
+	}
+	if entry == nil {
+		return TaskExplorerNavigationTarget{}, fmt.Errorf(
+			"%w: child thread is absent from the current catalog",
+			ErrTaskExplorerNavigationUnavailable,
+		)
+	}
+	if strings.TrimSpace(entry.SessionID) != row.SessionID ||
+		strings.TrimSpace(entry.AgentID) != agentID ||
+		strings.TrimSpace(entry.TranscriptPath) != currentTranscriptPath ||
+		entry.Mode != ThreadModeLiveAttach {
+		return TaskExplorerNavigationTarget{}, fmt.Errorf(
+			"%w: child thread catalog facts do not match the exact execution",
+			ErrTaskExplorerNavigationUnavailable,
+		)
+	}
+	return TaskExplorerNavigationTarget{
+		SessionID:  row.SessionID,
+		ThreadID:   row.ThreadID,
+		AgentID:    agentID,
+		Generation: generation,
+		Mode:       entry.Mode,
+	}, nil
+}
+
+func taskExplorerNavigationConflict(err error) (string, string) {
+	if errors.Is(err, ErrTaskExplorerNavigationStale) {
+		return "navigation_stale", err.Error()
+	}
+	return "navigation_unavailable", err.Error()
 }
 
 // ApplyTaskExplorerAction re-resolves one exact displayed generation before
@@ -450,6 +637,19 @@ func (e *QueryEngine) ApplyTaskExplorerAction(
 			"MessageID exceeds 512 bytes",
 		)
 	}
+	var navigationTarget *TaskExplorerNavigationTarget
+	if request.Action == TaskExplorerActionSwitch {
+		target, err := resolveTaskExplorerNavigationTarget(
+			selection,
+			request.AgentID,
+			request.Generation,
+		)
+		if err != nil {
+			code, message := taskExplorerNavigationConflict(err)
+			return conflict(code, message)
+		}
+		navigationTarget = &target
+	}
 	if request.Action == TaskExplorerActionCancelInput &&
 		!row.ReplayOnly &&
 		!row.Predispatch {
@@ -475,12 +675,7 @@ func (e *QueryEngine) ApplyTaskExplorerAction(
 	case TaskExplorerActionInspect:
 		result.Outcome = "inspected"
 	case TaskExplorerActionSwitch:
-		if strings.TrimSpace(row.ThreadID) == "" {
-			return conflict(
-				"missing_thread",
-				"exact execution has no resolvable child thread",
-			)
-		}
+		result.NavigationTarget = navigationTarget
 		result.Outcome = "switched"
 	case TaskExplorerActionSend:
 		if strings.TrimSpace(request.Payload) == "" {

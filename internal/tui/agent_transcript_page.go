@@ -102,10 +102,11 @@ func (s agentTranscriptSelection) writable() bool {
 }
 
 type agentTranscriptPageRequestMsg struct {
-	surface           agentTranscriptSurface
-	selection         agentTranscriptSelection
-	requestGeneration uint64
-	cursor            string
+	surface                agentTranscriptSurface
+	selection              agentTranscriptSelection
+	requestGeneration      uint64
+	cursor                 string
+	taskExplorerNavigation *taskExplorerNavigationIntent
 }
 
 type agentTranscriptPageLoadedMsg struct {
@@ -118,17 +119,18 @@ type agentTranscriptPageLoadedMsg struct {
 type agentTranscriptPageProvider func(engine.AgentTranscriptPageRequest) (engine.AgentTranscriptPage, bool, error)
 
 type agentTranscriptPager struct {
-	selection         agentTranscriptSelection
-	requestGeneration uint64
-	loading           bool
-	initialized       bool
-	requestedCursor   string
-	nextCursor        string
-	hasMore           bool
-	messages          []engine.AgentTranscriptMessage
-	revision          uint64
-	storage           string
-	err               string
+	selection              agentTranscriptSelection
+	taskExplorerNavigation *taskExplorerNavigationIntent
+	requestGeneration      uint64
+	loading                bool
+	initialized            bool
+	requestedCursor        string
+	nextCursor             string
+	hasMore                bool
+	messages               []engine.AgentTranscriptMessage
+	revision               uint64
+	storage                string
+	err                    string
 }
 
 func (p *agentTranscriptPager) bind(selection agentTranscriptSelection) bool {
@@ -137,6 +139,7 @@ func (p *agentTranscriptPager) bind(selection agentTranscriptSelection) bool {
 	}
 	p.requestGeneration++
 	p.selection = selection
+	p.taskExplorerNavigation = nil
 	p.loading = false
 	p.initialized = false
 	p.requestedCursor = ""
@@ -147,6 +150,17 @@ func (p *agentTranscriptPager) bind(selection agentTranscriptSelection) bool {
 	p.storage = ""
 	p.err = ""
 	return true
+}
+
+func (p *agentTranscriptPager) bindTaskExplorerNavigation(
+	intent *taskExplorerNavigationIntent,
+) {
+	p.taskExplorerNavigation = nil
+	if intent == nil {
+		return
+	}
+	copy := *intent
+	p.taskExplorerNavigation = &copy
 }
 
 func (p *agentTranscriptPager) begin(surface agentTranscriptSurface, force bool) (agentTranscriptPageRequestMsg, bool) {
@@ -175,12 +189,17 @@ func (p *agentTranscriptPager) request(surface agentTranscriptSurface, cursor st
 	p.requestGeneration++
 	p.loading = true
 	p.requestedCursor = cursor
-	return agentTranscriptPageRequestMsg{
+	request := agentTranscriptPageRequestMsg{
 		surface:           surface,
 		selection:         p.selection,
 		requestGeneration: p.requestGeneration,
 		cursor:            cursor,
-	}, true
+	}
+	if p.taskExplorerNavigation != nil {
+		intent := *p.taskExplorerNavigation
+		request.taskExplorerNavigation = &intent
+	}
+	return request, true
 }
 
 func (p *agentTranscriptPager) apply(msg agentTranscriptPageLoadedMsg) bool {

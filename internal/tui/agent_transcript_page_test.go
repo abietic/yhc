@@ -266,6 +266,579 @@ func TestP142cNoColorThreadProjectionContainsNoTerminalStyles(t *testing.T) {
 	}
 }
 
+func TestP473TaskExplorerSwitchDoesNotRebindSupersededGeneration(
+	t *testing.T,
+) {
+	app, snapshot, catalog, requests := newP473TaskExplorerApp(t)
+	app.taskExplorer.SetActionProvider(func(
+		request engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult {
+		snapshot.Executions[0].Key.Generation = 2
+		snapshot.Revision.Runtime++
+		catalog.Revision++
+		return engine.TaskExplorerActionResult{
+			RequestID:       request.RequestID,
+			BoardID:         request.BoardID,
+			BoardRevision:   request.BoardRevision,
+			RuntimeRevision: request.RuntimeRevision,
+			AgentID:         request.AgentID,
+			Generation:      request.Generation,
+			Action:          request.Action,
+			Outcome:         "switched",
+			SessionID:       "child-session",
+			ThreadID:        "shared-thread",
+			NavigationTarget: &engine.TaskExplorerNavigationTarget{
+				SessionID: "child-session", ThreadID: "shared-thread",
+				AgentID: request.AgentID, Generation: request.Generation,
+				Mode: engine.ThreadModeLiveAttach,
+			},
+		}
+	})
+
+	cmd := app.handleTaskPanelKey(
+		tea.KeyPressMsg{Code: 'x', Text: "x"},
+	)
+	if cmd != nil {
+		t.Fatal("superseded target scheduled a command")
+	}
+	if got := app.activeThreadViewID(); got != "leader-thread" {
+		t.Fatalf("superseded generation rebound to %q", got)
+	}
+	if app.state != StateTaskPanel {
+		t.Fatalf("superseded target closed Ctrl+T: state=%v", app.state)
+	}
+	if len(*requests) != 0 {
+		t.Fatalf("superseded target read transcript: %#v", *requests)
+	}
+	active := app.notifications.Active()
+	if len(active) != 1 || active[0].Severity != NotifyError {
+		t.Fatalf("superseded target feedback = %#v", active)
+	}
+}
+
+func TestP473TaskExplorerSwitchRequestsSelectedGenerationOnce(t *testing.T) {
+	app, _, _, requests := newP473TaskExplorerApp(t)
+	app.taskExplorer.SetActionProvider(func(
+		request engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult {
+		return engine.TaskExplorerActionResult{
+			RequestID:       request.RequestID,
+			BoardID:         request.BoardID,
+			BoardRevision:   request.BoardRevision,
+			RuntimeRevision: request.RuntimeRevision,
+			AgentID:         request.AgentID,
+			Generation:      request.Generation,
+			Action:          request.Action,
+			Outcome:         "switched",
+			SessionID:       "child-session",
+			ThreadID:        "shared-thread",
+			NavigationTarget: &engine.TaskExplorerNavigationTarget{
+				SessionID: "child-session", ThreadID: "shared-thread",
+				AgentID: request.AgentID, Generation: request.Generation,
+				Mode: engine.ThreadModeLiveAttach,
+			},
+		}
+	})
+
+	cmd := app.handleTaskPanelKey(
+		tea.KeyPressMsg{Code: 'x', Text: "x"},
+	)
+	if cmd == nil {
+		t.Fatal("exact target did not schedule a bounded transcript request")
+	}
+	if len(*requests) != 0 {
+		t.Fatalf("activation performed a synchronous read: %#v", *requests)
+	}
+	msg := cmd()
+	if loaded, ok := msg.(agentTranscriptPageLoadedMsg); ok {
+		app.applyAgentTranscriptPage(loaded)
+	}
+	if len(*requests) != 1 ||
+		(*requests)[0] != (engine.AgentTranscriptPageRequest{
+			AgentID: "agent-a", Generation: 1,
+			Limit: agentTranscriptPageLimit,
+		}) {
+		t.Fatalf("exact target requests = %#v", *requests)
+	}
+	if got := app.activeThreadViewID(); got != "shared-thread" {
+		t.Fatalf("exact target activated %q", got)
+	}
+}
+
+func TestP473TaskExplorerSwitchRejectsPageAfterGenerationIsSuperseded(
+	t *testing.T,
+) {
+	app, snapshot, catalog, requests := newP473TaskExplorerApp(t)
+	app.taskExplorer.SetActionProvider(func(
+		request engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult {
+		return engine.TaskExplorerActionResult{
+			RequestID:       request.RequestID,
+			BoardID:         request.BoardID,
+			BoardRevision:   request.BoardRevision,
+			RuntimeRevision: request.RuntimeRevision,
+			AgentID:         request.AgentID,
+			Generation:      request.Generation,
+			Action:          request.Action,
+			Outcome:         "switched",
+			SessionID:       "child-session",
+			ThreadID:        "shared-thread",
+			NavigationTarget: &engine.TaskExplorerNavigationTarget{
+				SessionID: "child-session", ThreadID: "shared-thread",
+				AgentID: request.AgentID, Generation: request.Generation,
+				Mode: engine.ThreadModeLiveAttach,
+			},
+		}
+	})
+	app.agentTranscriptProvider = func(
+		request engine.AgentTranscriptPageRequest,
+	) (engine.AgentTranscriptPage, bool, error) {
+		*requests = append(*requests, request)
+		return engine.AgentTranscriptPage{
+			Revision: uint64(request.Generation), AgentID: request.AgentID,
+			SessionID: "child-session", ThreadID: "shared-thread",
+			Generation: request.Generation,
+			AttachMode: engine.ThreadModeLiveAttach,
+			Messages: []engine.AgentTranscriptMessage{
+				p142cMessage("stale-exact-page", "stale exact generation"),
+			},
+		}, true, nil
+	}
+
+	cmd := app.handleTaskPanelKey(
+		tea.KeyPressMsg{Code: 'x', Text: "x"},
+	)
+	if cmd == nil {
+		t.Fatal("exact target did not schedule a transcript request")
+	}
+
+	snapshot.Revision.Runtime++
+	catalog.Revision = snapshot.Revision.Runtime
+	snapshot.Executions[0].Attention = []string{"waiting_input"}
+	snapshot.Executions[0].AllowedActions = []engine.TaskExplorerAction{
+		engine.TaskExplorerActionInspect,
+	}
+	snapshot.Executions = append(snapshot.Executions, engine.TaskExplorerExecution{
+		Key: engine.RuntimeExecutionKey{
+			AgentID: "agent-a", Generation: 2,
+		},
+		SessionID:      "child-session",
+		ThreadID:       "shared-thread",
+		TranscriptPath: "/tmp/p473-transcript.jsonl",
+		Status:         "running",
+		Phase:          engine.TaskExplorerExecutionRunning,
+		AllowedActions: []engine.TaskExplorerAction{
+			engine.TaskExplorerActionInspect,
+			engine.TaskExplorerActionSwitch,
+		},
+	})
+
+	loaded := cmd().(agentTranscriptPageLoadedMsg)
+	if app.applyAgentTranscriptPage(loaded) {
+		t.Fatal("superseded exact generation page was applied")
+	}
+	if len(*requests) != 1 {
+		t.Fatalf("superseded page dispatched %d transcript requests", len(*requests))
+	}
+	if text := stripANSIForTest(app.chat.RenderAllExpanded(80)); strings.Contains(text, "stale exact generation") ||
+		!strings.Contains(text, "changed before activation") {
+		t.Fatalf("superseded page projection = %q", text)
+	}
+	active := app.notifications.Active()
+	if len(active) != 1 || active[0].Severity != NotifyError {
+		t.Fatalf("superseded page feedback = %#v", active)
+	}
+}
+
+func TestP473TaskExplorerSwitchRejectsOlderRequestAfterGenerationIsSuperseded(
+	t *testing.T,
+) {
+	app, snapshot, catalog, requests := newP473TaskExplorerApp(t)
+	app.taskExplorer.SetActionProvider(func(
+		request engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult {
+		return engine.TaskExplorerActionResult{
+			RequestID:       request.RequestID,
+			BoardID:         request.BoardID,
+			BoardRevision:   request.BoardRevision,
+			RuntimeRevision: request.RuntimeRevision,
+			AgentID:         request.AgentID,
+			Generation:      request.Generation,
+			Action:          request.Action,
+			Outcome:         "switched",
+			SessionID:       "child-session",
+			ThreadID:        "shared-thread",
+			NavigationTarget: &engine.TaskExplorerNavigationTarget{
+				SessionID: "child-session", ThreadID: "shared-thread",
+				AgentID: request.AgentID, Generation: request.Generation,
+				Mode: engine.ThreadModeLiveAttach,
+			},
+		}
+	})
+	app.agentTranscriptProvider = func(
+		request engine.AgentTranscriptPageRequest,
+	) (engine.AgentTranscriptPage, bool, error) {
+		*requests = append(*requests, request)
+		page := engine.AgentTranscriptPage{
+			Revision: uint64(request.Generation), AgentID: request.AgentID,
+			SessionID: "child-session", ThreadID: "shared-thread",
+			Generation: request.Generation,
+			AttachMode: engine.ThreadModeLiveAttach,
+		}
+		if request.Cursor == "" {
+			page.Messages = []engine.AgentTranscriptMessage{
+				p142cMessage("current-exact-page", "current exact generation"),
+			}
+			page.HasMore = true
+			page.NextCursor = "older"
+		} else {
+			page.Messages = []engine.AgentTranscriptMessage{
+				p142cMessage("stale-older-page", "stale older generation"),
+			}
+		}
+		return page, true, nil
+	}
+
+	cmd := app.handleTaskPanelKey(
+		tea.KeyPressMsg{Code: 'x', Text: "x"},
+	)
+	if cmd == nil {
+		t.Fatal("exact target did not schedule a transcript request")
+	}
+	applyP142cCmd(t, app, cmd)
+	if len(*requests) != 1 {
+		t.Fatalf("initial exact page requests = %#v", *requests)
+	}
+
+	snapshot.Revision.Runtime++
+	catalog.Revision = snapshot.Revision.Runtime
+	snapshot.Executions[0].Attention = []string{"waiting_input"}
+	snapshot.Executions[0].AllowedActions = []engine.TaskExplorerAction{
+		engine.TaskExplorerActionInspect,
+	}
+	snapshot.Executions = append(snapshot.Executions, engine.TaskExplorerExecution{
+		Key: engine.RuntimeExecutionKey{
+			AgentID: "agent-a", Generation: 2,
+		},
+		SessionID:      "child-session",
+		ThreadID:       "shared-thread",
+		TranscriptPath: "/tmp/p473-transcript.jsonl",
+		Status:         "running",
+		Phase:          engine.TaskExplorerExecutionRunning,
+		AllowedActions: []engine.TaskExplorerAction{
+			engine.TaskExplorerActionInspect,
+			engine.TaskExplorerActionSwitch,
+		},
+	})
+
+	app.chat.ScrollToTop()
+	if olderCmd := app.loadOlderActiveAgentTranscript(); olderCmd != nil {
+		t.Fatal("superseded exact target scheduled an older transcript request")
+	}
+	if len(*requests) != 1 {
+		t.Fatalf("superseded exact target dispatched requests = %#v", *requests)
+	}
+	if text := stripANSIForTest(app.chat.RenderAllExpanded(80)); strings.Contains(text, "stale older generation") ||
+		!strings.Contains(text, "changed before activation") {
+		t.Fatalf("superseded older-page projection = %q", text)
+	}
+	active := app.notifications.Active()
+	if len(active) != 1 || active[0].Severity != NotifyError {
+		t.Fatalf("superseded older-page feedback = %#v", active)
+	}
+}
+
+func TestP473TaskExplorerExactRefreshPreservesViewOnReusedCatalogEntry(
+	t *testing.T,
+) {
+	app, snapshot, catalog, requests := newP473TaskExplorerApp(t)
+	app.taskExplorer.SetActionProvider(func(
+		request engine.TaskExplorerActionRequest,
+	) engine.TaskExplorerActionResult {
+		return engine.TaskExplorerActionResult{
+			RequestID:       request.RequestID,
+			BoardID:         request.BoardID,
+			BoardRevision:   request.BoardRevision,
+			RuntimeRevision: request.RuntimeRevision,
+			AgentID:         request.AgentID,
+			Generation:      request.Generation,
+			Action:          request.Action,
+			Outcome:         "switched",
+			SessionID:       "child-session",
+			ThreadID:        "shared-thread",
+			NavigationTarget: &engine.TaskExplorerNavigationTarget{
+				SessionID: "child-session", ThreadID: "shared-thread",
+				AgentID: request.AgentID, Generation: request.Generation,
+				Mode: engine.ThreadModeLiveAttach,
+			},
+		}
+	})
+
+	cmd := app.handleTaskPanelKey(
+		tea.KeyPressMsg{Code: 'x', Text: "x"},
+	)
+	if cmd == nil {
+		t.Fatal("exact target did not schedule a transcript request")
+	}
+	applyP142cCmd(t, app, cmd)
+	view := app.threadViews.active()
+	wantMode, wantLabel := view.Mode, view.displayLabel
+
+	snapshot.Revision.Runtime++
+	catalog.Revision = snapshot.Revision.Runtime
+	catalog.Threads[0].AgentID = "other-agent"
+	catalog.Threads[0].Name = "wrong-generation"
+	catalog.Threads[0].Mode = engine.ThreadModeReplayOnly
+
+	running, refreshCmd := app.refreshActiveThreadProjectionWithCmd()
+	if running || refreshCmd != nil {
+		t.Fatalf("reused catalog refresh = running:%v cmd:%v", running, refreshCmd != nil)
+	}
+	if view.Mode != wantMode || view.displayLabel != wantLabel {
+		t.Fatalf(
+			"failed exact refresh rewrote view = mode:%q label:%q, want mode:%q label:%q",
+			view.Mode,
+			view.displayLabel,
+			wantMode,
+			wantLabel,
+		)
+	}
+	if got := app.activeThreadViewID(); got != "shared-thread" {
+		t.Fatalf("failed exact refresh changed active view to %q", got)
+	}
+	if len(*requests) != 1 {
+		t.Fatalf("failed exact refresh dispatched requests = %#v", *requests)
+	}
+	active := app.notifications.Active()
+	if len(active) != 1 || active[0].Severity != NotifyError {
+		t.Fatalf("failed exact refresh feedback = %#v", active)
+	}
+}
+
+func TestP473TaskExplorerExactActivationFailsClosed(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(
+			*App,
+			*engine.TaskExplorerSnapshot,
+			*engine.RuntimeThreadCatalogSnapshot,
+			*taskExplorerNavigationIntent,
+		)
+	}{
+		{
+			name: "runtime revision changed",
+			edit: func(
+				_ *App,
+				snapshot *engine.TaskExplorerSnapshot,
+				_ *engine.RuntimeThreadCatalogSnapshot,
+				_ *taskExplorerNavigationIntent,
+			) {
+				snapshot.Revision.Runtime++
+			},
+		},
+		{
+			name: "catalog revision changed",
+			edit: func(
+				_ *App,
+				_ *engine.TaskExplorerSnapshot,
+				catalog *engine.RuntimeThreadCatalogSnapshot,
+				_ *taskExplorerNavigationIntent,
+			) {
+				catalog.Revision++
+			},
+		},
+		{
+			name: "execution removed",
+			edit: func(
+				_ *App,
+				snapshot *engine.TaskExplorerSnapshot,
+				_ *engine.RuntimeThreadCatalogSnapshot,
+				_ *taskExplorerNavigationIntent,
+			) {
+				snapshot.Executions = nil
+			},
+		},
+		{
+			name: "switch action revoked",
+			edit: func(
+				_ *App,
+				snapshot *engine.TaskExplorerSnapshot,
+				_ *engine.RuntimeThreadCatalogSnapshot,
+				_ *taskExplorerNavigationIntent,
+			) {
+				snapshot.Executions[0].AllowedActions = []engine.TaskExplorerAction{
+					engine.TaskExplorerActionInspect,
+				}
+			},
+		},
+		{
+			name: "catalog removed",
+			edit: func(
+				_ *App,
+				_ *engine.TaskExplorerSnapshot,
+				catalog *engine.RuntimeThreadCatalogSnapshot,
+				_ *taskExplorerNavigationIntent,
+			) {
+				catalog.Threads = nil
+			},
+		},
+		{
+			name: "catalog duplicated",
+			edit: func(
+				_ *App,
+				_ *engine.TaskExplorerSnapshot,
+				catalog *engine.RuntimeThreadCatalogSnapshot,
+				_ *taskExplorerNavigationIntent,
+			) {
+				catalog.Threads = append(catalog.Threads, catalog.Threads[0])
+			},
+		},
+		{
+			name: "catalog Session changed",
+			edit: func(
+				_ *App,
+				_ *engine.TaskExplorerSnapshot,
+				catalog *engine.RuntimeThreadCatalogSnapshot,
+				_ *taskExplorerNavigationIntent,
+			) {
+				catalog.Threads[0].SessionID = "other-session"
+			},
+		},
+		{
+			name: "catalog Agent changed",
+			edit: func(
+				_ *App,
+				_ *engine.TaskExplorerSnapshot,
+				catalog *engine.RuntimeThreadCatalogSnapshot,
+				_ *taskExplorerNavigationIntent,
+			) {
+				catalog.Threads[0].AgentID = "other-agent"
+			},
+		},
+		{
+			name: "catalog mode changed",
+			edit: func(
+				_ *App,
+				_ *engine.TaskExplorerSnapshot,
+				catalog *engine.RuntimeThreadCatalogSnapshot,
+				_ *taskExplorerNavigationIntent,
+			) {
+				catalog.Threads[0].Mode = engine.ThreadModeReplayOnly
+			},
+		},
+		{
+			name: "transcript provider missing",
+			edit: func(
+				app *App,
+				_ *engine.TaskExplorerSnapshot,
+				_ *engine.RuntimeThreadCatalogSnapshot,
+				_ *taskExplorerNavigationIntent,
+			) {
+				app.agentTranscriptProvider = nil
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			app, snapshot, catalog, requests := newP473TaskExplorerApp(t)
+			intent := taskExplorerNavigationIntent{
+				Target: engine.TaskExplorerNavigationTarget{
+					SessionID: "child-session", ThreadID: "shared-thread",
+					AgentID: "agent-a", Generation: 1,
+					Mode: engine.ThreadModeLiveAttach,
+				},
+				RuntimeRevision: 7,
+			}
+			test.edit(app, snapshot, catalog, &intent)
+			cmd, err := app.activateTaskExplorerNavigationTarget(intent)
+			if err == nil || cmd != nil {
+				t.Fatalf("failed-closed activation = cmd:%v err:%v", cmd != nil, err)
+			}
+			if got := app.activeThreadViewID(); got != "leader-thread" {
+				t.Fatalf("failed target changed active view to %q", got)
+			}
+			if len(*requests) != 0 {
+				t.Fatalf("failed target read transcript: %#v", *requests)
+			}
+		})
+	}
+}
+
+func newP473TaskExplorerApp(
+	t *testing.T,
+) (*App, *engine.TaskExplorerSnapshot, *engine.RuntimeThreadCatalogSnapshot,
+	*[]engine.AgentTranscriptPageRequest,
+) {
+	t.Helper()
+	app := New(Config{Resumed: true})
+	app.rebindLeaderThreadView("leader-thread")
+	app.width, app.height = 80, 24
+	app.updateLayout()
+	snapshot := &engine.TaskExplorerSnapshot{
+		Available: true,
+		SessionID: "root-session",
+		BoardID:   "board-p473",
+		Revision:  engine.TaskExplorerRevision{Board: 4, Runtime: 7},
+		Executions: []engine.TaskExplorerExecution{{
+			Key: engine.RuntimeExecutionKey{
+				AgentID: "agent-a", Generation: 1,
+			},
+			SessionID:      "child-session",
+			ThreadID:       "shared-thread",
+			TranscriptPath: "/tmp/p473-transcript.jsonl",
+			Status:         "running",
+			Phase:          engine.TaskExplorerExecutionRunning,
+			AllowedActions: []engine.TaskExplorerAction{
+				engine.TaskExplorerActionInspect,
+				engine.TaskExplorerActionSwitch,
+			},
+		}},
+		Hidden: engine.TaskExplorerHiddenCounts{
+			WorkItems: map[string]int{}, Executions: map[string]int{},
+			Attention: map[string]int{},
+		},
+	}
+	catalog := &engine.RuntimeThreadCatalogSnapshot{
+		Revision:       snapshot.Revision.Runtime,
+		ActiveThreadID: "leader-thread",
+		Threads: []engine.RuntimeThreadCatalogEntry{{
+			ThreadID: "shared-thread", SessionID: "child-session",
+			AgentID: "agent-a", TranscriptPath: "/tmp/p473-transcript.jsonl",
+			Status: engine.RuntimeThreadRunning, Mode: engine.ThreadModeLiveAttach,
+		}},
+	}
+	requests := &[]engine.AgentTranscriptPageRequest{}
+	app.taskExplorerSnapshotSource = func() engine.TaskExplorerSnapshot {
+		return *snapshot
+	}
+	app.taskExplorer.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+		copy := *snapshot
+		copy.Executions = append(
+			[]engine.TaskExplorerExecution(nil),
+			snapshot.Executions...,
+		)
+		return copy
+	})
+	app.threadCatalogProvider = func() engine.RuntimeThreadCatalogSnapshot {
+		return *catalog
+	}
+	app.agentTranscriptProvider = func(
+		request engine.AgentTranscriptPageRequest,
+	) (engine.AgentTranscriptPage, bool, error) {
+		*requests = append(*requests, request)
+		return engine.AgentTranscriptPage{
+			Revision: uint64(request.Generation), AgentID: request.AgentID,
+			SessionID: "child-session", ThreadID: "shared-thread",
+			Generation: request.Generation,
+			AttachMode: engine.ThreadModeLiveAttach,
+		}, true, nil
+	}
+	app.taskExplorer.Show(taskExplorerExecutions, false)
+	app.state = StateTaskPanel
+	return app, snapshot, catalog, requests
+}
+
 func newP142cThreadApp(t *testing.T) (*App, *engine.RuntimeThreadCatalogSnapshot, *[]engine.AgentTranscriptPageRequest) {
 	t.Helper()
 	app := New(Config{Resumed: true})

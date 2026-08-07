@@ -45,6 +45,11 @@ type taskExplorerActionIntent struct {
 	DisplayLabel    string
 }
 
+type taskExplorerNavigationIntent struct {
+	Target          engine.TaskExplorerNavigationTarget
+	RuntimeRevision uint64
+}
+
 func (s taskExplorerSelection) valid() bool {
 	return (s.boardID != "" && s.workID != "") || s.agentID != ""
 }
@@ -141,7 +146,7 @@ type TaskExplorerPanel struct {
 	actionPrompt taskExplorerActionPrompt
 	actionText   string
 	notice       string
-	switchThread string
+	switchTarget *taskExplorerNavigationIntent
 }
 
 func NewTaskExplorerPanel(styles Styles) *TaskExplorerPanel {
@@ -185,7 +190,7 @@ func (p *TaskExplorerPanel) Show(section taskExplorerSection, teamOnly bool) {
 	p.detail = false
 	p.clearActionIntent()
 	p.notice = ""
-	p.switchThread = ""
+	p.switchTarget = nil
 	p.offset = 0
 	p.Refresh()
 }
@@ -382,6 +387,9 @@ func (p *TaskExplorerPanel) submitActionIntent(
 	intent *taskExplorerActionIntent,
 	payload string,
 ) {
+	if intent != nil && intent.Action == engine.TaskExplorerActionSwitch {
+		p.switchTarget = nil
+	}
 	if intent == nil || p.action == nil {
 		p.notice = "Action unavailable for this exact generation"
 		return
@@ -416,11 +424,51 @@ func (p *TaskExplorerPanel) submitActionIntent(
 		result.Conflict != "" {
 		return
 	}
-	if intent.Action == engine.TaskExplorerActionSwitch &&
-		result.ThreadID != "" {
-		p.switchThread = result.ThreadID
+	if intent.Action == engine.TaskExplorerActionSwitch {
+		target := result.NavigationTarget
+		if result.Outcome != "switched" || target == nil ||
+			!p.navigationTargetMatches(intent, result, *target) {
+			p.notice = "Exact navigation target changed before activation"
+			return
+		}
+		p.switchTarget = &taskExplorerNavigationIntent{
+			Target:          *target,
+			RuntimeRevision: result.RuntimeRevision,
+		}
 	}
 	p.Refresh()
+}
+
+func (p *TaskExplorerPanel) navigationTargetMatches(
+	intent *taskExplorerActionIntent,
+	result engine.TaskExplorerActionResult,
+	target engine.TaskExplorerNavigationTarget,
+) bool {
+	if intent == nil || target.AgentID != intent.AgentID ||
+		target.Generation != intent.Generation ||
+		strings.TrimSpace(target.SessionID) == "" ||
+		strings.TrimSpace(target.ThreadID) == "" ||
+		target.Mode != engine.ThreadModeLiveAttach ||
+		result.SessionID != target.SessionID ||
+		result.ThreadID != target.ThreadID {
+		return false
+	}
+	matches := 0
+	for _, row := range p.snapshot.Executions {
+		if row.Key.AgentID != target.AgentID ||
+			row.Key.Generation != target.Generation {
+			continue
+		}
+		matches++
+		if strings.TrimSpace(row.SessionID) != target.SessionID ||
+			strings.TrimSpace(row.ThreadID) != target.ThreadID ||
+			strings.TrimSpace(row.TranscriptPath) == "" ||
+			row.Predispatch || row.ReplayOnly ||
+			row.Phase == engine.TaskExplorerExecutionReplayOnly {
+			return false
+		}
+	}
+	return matches == 1
 }
 
 func (p *TaskExplorerPanel) submitAction(
@@ -433,10 +481,16 @@ func (p *TaskExplorerPanel) submitAction(
 	p.submitActionIntent(intent, "")
 }
 
-func (p *TaskExplorerPanel) takeSwitchThread() string {
-	threadID := p.switchThread
-	p.switchThread = ""
-	return threadID
+func (p *TaskExplorerPanel) takeSwitchTarget() (
+	taskExplorerNavigationIntent,
+	bool,
+) {
+	if p.switchTarget == nil {
+		return taskExplorerNavigationIntent{}, false
+	}
+	intent := *p.switchTarget
+	p.switchTarget = nil
+	return intent, true
 }
 
 func (p *TaskExplorerPanel) HandleKey(

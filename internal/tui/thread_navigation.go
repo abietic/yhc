@@ -172,6 +172,118 @@ func (a *App) activateThreadEntry(entry engine.RuntimeThreadCatalogEntry) (tea.C
 	if !ok {
 		return nil, fmt.Errorf("agent thread %q has no current generation", entry.ThreadID)
 	}
+	return a.activateResolvedThreadEntry(entry, selection)
+}
+
+func (a *App) activateTaskExplorerNavigationTarget(
+	intent taskExplorerNavigationIntent,
+) (tea.Cmd, error) {
+	entry, selection, _, err := a.resolveTaskExplorerNavigationIntent(intent, true)
+	if err != nil {
+		return nil, err
+	}
+	return a.activateResolvedThreadEntryWithNavigation(
+		entry,
+		selection,
+		&intent,
+	)
+}
+
+func (a *App) resolveTaskExplorerNavigationIntent(
+	intent taskExplorerNavigationIntent,
+	requireIntentRevision bool,
+) (engine.RuntimeThreadCatalogEntry, agentTranscriptSelection, uint64, error) {
+	if a == nil || a.taskExplorerSnapshotSource == nil ||
+		a.threadCatalogProvider == nil {
+		return engine.RuntimeThreadCatalogEntry{}, agentTranscriptSelection{}, 0,
+			fmt.Errorf("exact Task Explorer navigation is unavailable")
+	}
+	target := intent.Target
+	if strings.TrimSpace(target.SessionID) == "" ||
+		strings.TrimSpace(target.ThreadID) == "" ||
+		strings.TrimSpace(target.AgentID) == "" ||
+		target.Generation <= 0 || target.Mode != engine.ThreadModeLiveAttach {
+		return engine.RuntimeThreadCatalogEntry{}, agentTranscriptSelection{}, 0,
+			fmt.Errorf("exact Task Explorer navigation target is invalid")
+	}
+	snapshot := a.taskExplorerSnapshotSource()
+	catalog := a.threadCatalogProvider()
+	if !snapshot.Available || snapshot.Revision.Runtime != catalog.Revision ||
+		(requireIntentRevision &&
+			snapshot.Revision.Runtime != intent.RuntimeRevision) {
+		return engine.RuntimeThreadCatalogEntry{}, agentTranscriptSelection{}, 0,
+			fmt.Errorf("exact Task Explorer navigation target is stale")
+	}
+	var execution *engine.TaskExplorerExecution
+	for index := range snapshot.Executions {
+		candidate := &snapshot.Executions[index]
+		if candidate.Key.AgentID != target.AgentID ||
+			candidate.Key.Generation != target.Generation {
+			continue
+		}
+		if execution != nil {
+			return engine.RuntimeThreadCatalogEntry{}, agentTranscriptSelection{}, 0,
+				fmt.Errorf("exact Task Explorer execution is duplicated")
+		}
+		execution = candidate
+	}
+	if execution == nil || strings.TrimSpace(execution.SessionID) != target.SessionID ||
+		strings.TrimSpace(execution.ThreadID) != target.ThreadID ||
+		strings.TrimSpace(execution.TranscriptPath) == "" ||
+		execution.Predispatch || execution.ReplayOnly ||
+		execution.Phase == engine.TaskExplorerExecutionReplayOnly ||
+		!taskExplorerExecutionAllows(
+			*execution,
+			engine.TaskExplorerActionSwitch,
+		) {
+		return engine.RuntimeThreadCatalogEntry{}, agentTranscriptSelection{}, 0,
+			fmt.Errorf("exact Task Explorer execution changed before activation")
+	}
+	var entry *engine.RuntimeThreadCatalogEntry
+	for index := range catalog.Threads {
+		candidate := &catalog.Threads[index]
+		if strings.TrimSpace(candidate.ThreadID) != target.ThreadID {
+			continue
+		}
+		if entry != nil {
+			return engine.RuntimeThreadCatalogEntry{}, agentTranscriptSelection{}, 0,
+				fmt.Errorf("exact Task Explorer thread is duplicated")
+		}
+		entry = candidate
+	}
+	if entry == nil || strings.TrimSpace(entry.SessionID) != target.SessionID ||
+		strings.TrimSpace(entry.AgentID) != target.AgentID ||
+		strings.TrimSpace(entry.TranscriptPath) == "" ||
+		entry.Mode != target.Mode {
+		return engine.RuntimeThreadCatalogEntry{}, agentTranscriptSelection{}, 0,
+			fmt.Errorf("exact Task Explorer thread changed before activation")
+	}
+	selection := agentTranscriptSelection{
+		AgentID: target.AgentID, ThreadID: target.ThreadID,
+		Generation: target.Generation, Mode: target.Mode,
+	}
+	return *entry, selection, snapshot.Revision.Runtime, nil
+}
+
+func (a *App) activateResolvedThreadEntry(
+	entry engine.RuntimeThreadCatalogEntry,
+	selection agentTranscriptSelection,
+) (tea.Cmd, error) {
+	return a.activateResolvedThreadEntryWithNavigation(entry, selection, nil)
+}
+
+func (a *App) activateResolvedThreadEntryWithNavigation(
+	entry engine.RuntimeThreadCatalogEntry,
+	selection agentTranscriptSelection,
+	navigation *taskExplorerNavigationIntent,
+) (tea.Cmd, error) {
+	if entry.Mode == "" {
+		entry.Mode = engine.ThreadModeLiveAttach
+	}
+	if !selection.valid() || selection.ThreadID != entry.ThreadID ||
+		selection.AgentID != entry.AgentID || selection.Mode != entry.Mode {
+		return nil, fmt.Errorf("agent thread navigation target changed")
+	}
 	if a.agentTranscriptProvider == nil {
 		return nil, fmt.Errorf("agent thread transcript is unavailable")
 	}
@@ -181,6 +293,7 @@ func (a *App) activateThreadEntry(entry engine.RuntimeThreadCatalogEntry) (tea.C
 	if view := a.threadViews.active(); view != nil {
 		view.displayLabel = agentThreadLabel(entry, a.leaderThreadViewID())
 		view.transcript.bind(selection)
+		view.transcript.bindTaskExplorerNavigation(navigation)
 		a.projectActiveAgentTranscript()
 		request, started := view.transcript.begin(agentTranscriptSurfaceThread, false)
 		if started {
@@ -293,6 +406,27 @@ func (a *App) applyAgentTranscriptPage(msg agentTranscriptPageLoadedMsg) bool {
 			}
 			return false
 		}
+		intent := msg.request.taskExplorerNavigation
+		if intent == nil && view.transcript.taskExplorerNavigation != nil &&
+			view.transcript.selection == msg.request.selection {
+			intent = view.transcript.taskExplorerNavigation
+		}
+		if intent != nil {
+			if err := a.validateTaskExplorerTranscriptSelection(
+				*intent,
+				msg.request.selection,
+			); err != nil {
+				view.transcript.discard(msg)
+				a.rejectTaskExplorerTranscriptSelection(view, err)
+				return false
+			}
+			if !view.transcript.apply(msg) {
+				return false
+			}
+			view.Mode = view.transcript.selection.Mode
+			a.projectActiveAgentTranscript()
+			return true
+		}
 		entry, exists := a.threadNavigationEntry(view.ThreadID)
 		if !exists {
 			view.transcript.discard(msg)
@@ -327,11 +461,50 @@ func (a *App) loadOlderActiveAgentTranscript() tea.Cmd {
 	if view == nil || a.chat == nil || a.chat.offsetIdx > 0 || a.chat.offsetLine > 0 {
 		return nil
 	}
+	if intent := view.transcript.taskExplorerNavigation; intent != nil {
+		if err := a.validateTaskExplorerTranscriptSelection(
+			*intent,
+			view.transcript.selection,
+		); err != nil {
+			a.rejectTaskExplorerTranscriptSelection(view, err)
+			return nil
+		}
+	}
 	request, started := view.transcript.older(agentTranscriptSurfaceThread)
 	if !started {
 		return nil
 	}
 	return agentTranscriptPageCmd(a.agentTranscriptProvider, request)
+}
+
+func (a *App) validateTaskExplorerTranscriptSelection(
+	intent taskExplorerNavigationIntent,
+	selection agentTranscriptSelection,
+) error {
+	_, current, _, err := a.resolveTaskExplorerNavigationIntent(intent, false)
+	if err != nil {
+		return err
+	}
+	if current != selection {
+		return fmt.Errorf("exact Task Explorer navigation target changed while loading")
+	}
+	return nil
+}
+
+func (a *App) rejectTaskExplorerTranscriptSelection(
+	view *threadViewState,
+	err error,
+) {
+	if a == nil || view == nil || err == nil {
+		return
+	}
+	message := err.Error()
+	alreadyVisible := view.transcript.err == message
+	view.transcript.err = message
+	a.projectActiveAgentTranscript()
+	if !alreadyVisible {
+		a.showNotification(message, NotifyError)
+	}
 }
 
 func (a *App) projectAgentThread(detail engine.AgentDetailSnapshot) {
@@ -428,6 +601,48 @@ func (a *App) refreshActiveThreadProjectionWithCmd() (bool, tea.Cmd) {
 	if a == nil || a.isLeaderThreadView() {
 		return false, nil
 	}
+	view := a.threadViews.active()
+	if view != nil && view.transcript.taskExplorerNavigation != nil {
+		intent := *view.transcript.taskExplorerNavigation
+		entry, selection, revision, err := a.resolveTaskExplorerNavigationIntent(
+			intent,
+			false,
+		)
+		if err == nil && selection != view.transcript.selection {
+			err = fmt.Errorf("exact Task Explorer navigation target changed while loading")
+		}
+		if err != nil {
+			a.rejectTaskExplorerTranscriptSelection(view, err)
+			return false, nil
+		}
+		view.Mode = entry.Mode
+		view.displayLabel = agentThreadLabel(entry, a.leaderThreadViewID())
+		var pageCmd tea.Cmd
+		if a.agentTranscriptProvider == nil {
+			a.rejectTaskExplorerTranscriptSelection(
+				view,
+				fmt.Errorf("agent thread transcript is unavailable"),
+			)
+			return false, nil
+		}
+		force := view.transcript.initialized && selection.writable() &&
+			a.chat.Following() && revision > view.transcript.revision
+		if request, started := view.transcript.begin(
+			agentTranscriptSurfaceThread,
+			force,
+		); started {
+			pageCmd = agentTranscriptPageCmd(a.agentTranscriptProvider, request)
+		}
+		if isThreadActiveStatus(entry.Status) {
+			view.refreshTicks = 0
+			return true, pageCmd
+		}
+		if view.refreshTicks > 0 {
+			view.refreshTicks--
+			return true, pageCmd
+		}
+		return false, pageCmd
+	}
 	entry, ok := a.threadNavigationEntry(a.activeThreadViewID())
 	if !ok {
 		leaderID := a.leaderThreadViewID()
@@ -438,7 +653,6 @@ func (a *App) refreshActiveThreadProjectionWithCmd() (bool, tea.Cmd) {
 		}
 		return false, nil
 	}
-	view := a.threadViews.active()
 	if view != nil {
 		view.Mode = entry.Mode
 		view.displayLabel = agentThreadLabel(entry, a.leaderThreadViewID())

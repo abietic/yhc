@@ -197,7 +197,12 @@ func TestTaskExplorerUnavailableWorkBoardRetainsExactReadOnlyExecutions(
 		runtime,
 		nil,
 	)
-	declareTaskExplorerActions(&snapshot, tools.NewAgentRunner(1))
+	declareTaskExplorerActions(
+		&snapshot,
+		runtime.Runtime,
+		RuntimeThreadCatalogSnapshot{Revision: runtime.Runtime.Revision},
+		tools.NewAgentRunner(1),
+	)
 	if snapshot.Available ||
 		snapshot.UnavailableReason != "workboard_not_authoritative" ||
 		snapshot.Revision.Runtime != 9 ||
@@ -211,10 +216,7 @@ func TestTaskExplorerUnavailableWorkBoardRetainsExactReadOnlyExecutions(
 	}
 	if !reflect.DeepEqual(
 		snapshot.Executions[0].AllowedActions,
-		[]TaskExplorerAction{
-			TaskExplorerActionInspect,
-			TaskExplorerActionSwitch,
-		},
+		[]TaskExplorerAction{TaskExplorerActionInspect},
 	) {
 		t.Fatalf(
 			"legacy execution actions = %v",

@@ -612,9 +612,11 @@ func TestP314ExplorerActionsConfirmPayloadAndResultIdentity(t *testing.T) {
 	snapshot := p313ExplorerSnapshot()
 	snapshot.Revision = engine.TaskExplorerRevision{Board: 7, Runtime: 11}
 	snapshot.Executions = []engine.TaskExplorerExecution{{
-		Key:      engine.RuntimeExecutionKey{AgentID: "child", Generation: 3},
-		ThreadID: "child-thread",
-		Phase:    engine.TaskExplorerExecutionRunning,
+		Key:            engine.RuntimeExecutionKey{AgentID: "child", Generation: 3},
+		SessionID:      "child-session",
+		ThreadID:       "child-thread",
+		TranscriptPath: "/tmp/child-transcript.jsonl",
+		Phase:          engine.TaskExplorerExecutionRunning,
 		AllowedActions: []engine.TaskExplorerAction{
 			engine.TaskExplorerActionInspect,
 			engine.TaskExplorerActionSwitch,
@@ -632,7 +634,7 @@ func TestP314ExplorerActionsConfirmPayloadAndResultIdentity(t *testing.T) {
 		request engine.TaskExplorerActionRequest,
 	) engine.TaskExplorerActionResult {
 		requests = append(requests, request)
-		return engine.TaskExplorerActionResult{
+		result := engine.TaskExplorerActionResult{
 			RequestID:       request.RequestID,
 			BoardID:         request.BoardID,
 			BoardRevision:   request.BoardRevision,
@@ -641,8 +643,18 @@ func TestP314ExplorerActionsConfirmPayloadAndResultIdentity(t *testing.T) {
 			Generation:      request.Generation,
 			Action:          request.Action,
 			Outcome:         string(request.Action) + "_accepted",
+			SessionID:       "child-session",
 			ThreadID:        "child-thread",
 		}
+		if request.Action == engine.TaskExplorerActionSwitch {
+			result.Outcome = "switched"
+			result.NavigationTarget = &engine.TaskExplorerNavigationTarget{
+				SessionID: "child-session", ThreadID: "child-thread",
+				AgentID: request.AgentID, Generation: request.Generation,
+				Mode: engine.ThreadModeLiveAttach,
+			}
+		}
+		return result
 	})
 	panel.Show(taskExplorerExecutions, false)
 
@@ -680,8 +692,10 @@ func TestP314ExplorerActionsConfirmPayloadAndResultIdentity(t *testing.T) {
 	}
 
 	panel.HandleKey(tea.KeyPressMsg{Code: 'x', Text: "x"}, 24)
-	if got := panel.takeSwitchThread(); got != "child-thread" {
-		t.Fatalf("switch thread = %q", got)
+	if got, ok := panel.takeSwitchTarget(); !ok ||
+		got.Target.ThreadID != "child-thread" ||
+		got.Target.Generation != 3 {
+		t.Fatalf("switch target = %+v, ok=%v", got, ok)
 	}
 	panel.SetActionProvider(func(
 		request engine.TaskExplorerActionRequest,
@@ -694,12 +708,120 @@ func TestP314ExplorerActionsConfirmPayloadAndResultIdentity(t *testing.T) {
 			Generation:    request.Generation,
 			Action:        request.Action,
 			Outcome:       "switched",
+			SessionID:     "child-session",
 			ThreadID:      "wrong-thread",
+			NavigationTarget: &engine.TaskExplorerNavigationTarget{
+				SessionID: "child-session", ThreadID: "wrong-thread",
+				AgentID: request.AgentID, Generation: request.Generation,
+				Mode: engine.ThreadModeLiveAttach,
+			},
 		}
 	})
 	panel.HandleKey(tea.KeyPressMsg{Code: 'x', Text: "x"}, 24)
-	if got := panel.takeSwitchThread(); got != "" {
-		t.Fatalf("late mismatched result switched to %q", got)
+	if got, ok := panel.takeSwitchTarget(); ok {
+		t.Fatalf("late mismatched result retained target %+v", got)
+	}
+}
+
+func TestP473PanelRejectsMalformedNavigationTarget(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(*engine.TaskExplorerActionResult)
+	}{
+		{
+			name: "missing target",
+			edit: func(result *engine.TaskExplorerActionResult) {
+				result.NavigationTarget = nil
+			},
+		},
+		{
+			name: "wrong Session",
+			edit: func(result *engine.TaskExplorerActionResult) {
+				result.NavigationTarget.SessionID = "other-session"
+			},
+		},
+		{
+			name: "wrong thread",
+			edit: func(result *engine.TaskExplorerActionResult) {
+				result.NavigationTarget.ThreadID = "other-thread"
+			},
+		},
+		{
+			name: "wrong Agent",
+			edit: func(result *engine.TaskExplorerActionResult) {
+				result.NavigationTarget.AgentID = "other-agent"
+			},
+		},
+		{
+			name: "wrong generation",
+			edit: func(result *engine.TaskExplorerActionResult) {
+				result.NavigationTarget.Generation++
+			},
+		},
+		{
+			name: "unsupported mode",
+			edit: func(result *engine.TaskExplorerActionResult) {
+				result.NavigationTarget.Mode = engine.ThreadModeReplayOnly
+			},
+		},
+		{
+			name: "legacy fields disagree",
+			edit: func(result *engine.TaskExplorerActionResult) {
+				result.ThreadID = "other-thread"
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			snapshot := p313ExplorerSnapshot()
+			snapshot.Revision = engine.TaskExplorerRevision{
+				Board: 7, Runtime: 11,
+			}
+			snapshot.Executions = []engine.TaskExplorerExecution{{
+				Key: engine.RuntimeExecutionKey{
+					AgentID: "agent-a", Generation: 3,
+				},
+				SessionID: "child-session", ThreadID: "child-thread",
+				TranscriptPath: "/tmp/child-transcript.jsonl",
+				Phase:          engine.TaskExplorerExecutionRunning,
+				AllowedActions: []engine.TaskExplorerAction{
+					engine.TaskExplorerActionInspect,
+					engine.TaskExplorerActionSwitch,
+				},
+			}}
+			panel := NewTaskExplorerPanel(defaultStyles())
+			panel.SetSnapshotProvider(func() engine.TaskExplorerSnapshot {
+				return snapshot
+			})
+			panel.SetActionProvider(func(
+				request engine.TaskExplorerActionRequest,
+			) engine.TaskExplorerActionResult {
+				result := engine.TaskExplorerActionResult{
+					RequestID: request.RequestID, BoardID: request.BoardID,
+					BoardRevision:   request.BoardRevision,
+					RuntimeRevision: request.RuntimeRevision,
+					AgentID:         request.AgentID, Generation: request.Generation,
+					Action: request.Action, Outcome: "switched",
+					SessionID: "child-session", ThreadID: "child-thread",
+					NavigationTarget: &engine.TaskExplorerNavigationTarget{
+						SessionID: "child-session", ThreadID: "child-thread",
+						AgentID: request.AgentID, Generation: request.Generation,
+						Mode: engine.ThreadModeLiveAttach,
+					},
+				}
+				test.edit(&result)
+				return result
+			})
+			panel.Show(taskExplorerExecutions, false)
+			panel.HandleKey(tea.KeyPressMsg{Code: 'x', Text: "x"}, 24)
+			if target, ok := panel.takeSwitchTarget(); ok {
+				t.Fatalf("malformed result retained target %+v", target)
+			}
+			if !strings.Contains(panel.notice, "Exact navigation target") {
+				t.Fatalf("malformed result notice = %q", panel.notice)
+			}
+		})
 	}
 }
 
