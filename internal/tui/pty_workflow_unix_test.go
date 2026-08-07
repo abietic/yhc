@@ -22,7 +22,14 @@ import (
 	"github.com/abietic/yhc/internal/tui/terminalcap"
 )
 
-const tuiWorkflowHelperEnv = "EINO_AGENT_TUI_WORKFLOW_HELPER"
+const (
+	tuiWorkflowHelperEnv = "EINO_AGENT_TUI_WORKFLOW_HELPER"
+
+	ptyBackgroundOpenMarker   = "OPENBG"
+	ptyBackgroundClosedMarker = "CLOSEB"
+	ptyTeamsOpenMarker        = "OPENTM"
+	ptyTeamsClosedMarker      = "CLOSET"
+)
 
 func TestTUIWorkflowPTY(t *testing.T) {
 	if os.Getenv(tuiWorkflowHelperEnv) == "1" {
@@ -125,35 +132,64 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	writePTY(t, terminal, "\x14")
 	waitPTYContainsAfter(t, command, output, mark, "Task Explorer")
 	waitPTYContainsAfter(t, command, output, mark, "PTY logical work")
+	writePTY(t, terminal, "f")
+	waitPTYContainsAfter(t, command, output, mark, "[active]")
 	writePTY(t, terminal, "/")
+	// Incremental terminal repaint writes only the changed "editing" suffix on
+	// the control row, while the stable footer is emitted as a complete line.
 	waitPTYContainsAfter(t, command, output, mark, "Search · Enter apply")
 	writePTY(t, terminal, "logical\r")
+	waitPTYContainsAfter(t, command, output, mark, "Focus: list")
 	waitPTYContainsAfter(t, command, output, mark, "PTY logical work")
+	writePTY(t, terminal, "\t")
+	waitPTYContainsAfter(t, command, output, mark, "Focus: detail")
+	writePTY(t, terminal, "\x1b[Z")
+	waitPTYContainsAfter(t, command, output, mark, "Focus: list")
+	explorerResizeMark := output.size()
+	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 64, Rows: 22}); err != nil {
+		t.Fatalf("resize Task Explorer PTY: %v", err)
+	}
+	output.setSize(64, 22)
+	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Task Explorer")
+	waitPTYContainsAfter(t, command, output, explorerResizeMark, "[active]")
+	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Tab focus")
+	explorerResizeMark = output.size()
+	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 100, Rows: 28}); err != nil {
+		t.Fatalf("restore Task Explorer PTY size: %v", err)
+	}
+	output.setSize(100, 28)
+	waitPTYContainsAfter(t, command, output, explorerResizeMark, "Task Explorer")
 	closeMark := output.size()
 	writePTY(t, terminal, "\x1b")
 	waitPTYContainsAfter(t, command, output, closeMark, "Ask anything...")
 	backgroundMark := output.size()
 	writePTY(t, terminal, "\x02")
+	waitPTYTranscriptContainsAfter(t, command, output, backgroundMark, ptyBackgroundOpenMarker)
 	waitPTYContainsAfter(t, command, output, backgroundMark, "Background Tasks")
 	waitPTYContainsAfter(t, command, output, backgroundMark, "build feature")
 	backgroundCloseMark := output.size()
-	writePTY(t, terminal, "\x1b")
-	waitPTYContainsAfter(t, command, output, backgroundCloseMark, "Ask anything...")
+	// Ctrl+B may open either the list or the latest Agent detail. Ctrl+C closes
+	// this passive overlay from either depth without interrupting the live turn.
+	writePTY(t, terminal, "\x03")
+	waitPTYTranscriptContainsAfter(t, command, output, backgroundCloseMark, ptyBackgroundClosedMarker)
 	t.Logf(
-		"explorer open/search/Ctrl+B/close: elapsed=%s",
+		"explorer open/filter/search/focus/resize/Ctrl+B/close: elapsed=%s",
 		time.Since(explorerStarted),
 	)
 
 	monitorStarted := time.Now()
 	mark = output.size()
 	writePTY(t, terminal, "/team\r")
+	waitPTYTranscriptContainsAfter(t, command, output, mark, ptyTeamsOpenMarker)
 	waitPTYContainsAfter(t, command, output, mark, "Multi-Agent monitor")
 	waitPTYContainsAfter(t, command, output, mark, "beta builder")
 	writePTY(t, terminal, "\x1b[B")
 	writePTY(t, terminal, "\t")
 	waitPTYContainsAfter(t, command, output, mark, "Read-only peek")
 	waitPTYContainsAfter(t, command, output, mark, "build feature preview")
+	switchMark := output.size()
 	writePTY(t, terminal, "\r")
+	waitPTYTranscriptContainsAfter(t, command, output, switchMark, ptyTeamsClosedMarker)
 	waitPTYContainsAfter(t, command, output, mark, "thread:@beta builder")
 	mark = output.size()
 	writePTY(t, terminal, "/agent\rmain\r")
@@ -161,6 +197,7 @@ func TestTUIWorkflowPTY(t *testing.T) {
 
 	mark = output.size()
 	writePTY(t, terminal, "/team\r")
+	waitPTYTranscriptContainsAfter(t, command, output, mark, ptyTeamsOpenMarker)
 	waitPTYContainsAfter(t, command, output, mark, "Multi-Agent monitor")
 	waitPTYContainsAfter(t, command, output, mark, "completed")
 	resizeMark := output.size()
@@ -172,13 +209,19 @@ func TestTUIWorkflowPTY(t *testing.T) {
 	waitPTYContainsAfter(t, command, output, resizeMark, "Tab peek · Enter switch · Esc close")
 	closeMark = output.size()
 	writePTY(t, terminal, "\x1b")
-	waitPTYContainsAfter(t, command, output, closeMark, "Ask anything...")
+	waitPTYTranscriptContainsAfter(t, command, output, closeMark, ptyTeamsClosedMarker)
 	resizeMark = output.size()
 	if err := pty.Setsize(terminal, &pty.Winsize{Cols: 100, Rows: 28}); err != nil {
 		t.Fatalf("restore workflow PTY size: %v", err)
 	}
 	output.setSize(100, 28)
-	waitPTYContainsAfter(t, command, output, resizeMark, "100x28 NOSEL EMPTY NOTEAM")
+	waitPTYContainsAfter(
+		t,
+		command,
+		output,
+		resizeMark,
+		"100x28 NOSEL EMPTY "+ptyTeamsClosedMarker+" "+ptyBackgroundClosedMarker,
+	)
 	t.Logf("monitor open/move/peek/switch/return/resize/completion: elapsed=%s", time.Since(monitorStarted))
 
 	writePTY(t, terminal, "\x03")
@@ -362,15 +405,24 @@ func runTUIWorkflowHelper(t *testing.T) {
 		} else {
 			marker += " DRAFT"
 		}
-		if app.teamsPanel.Visible() {
-			marker += " TEAM"
+		if app.hasDialog(StateTeams) {
+			marker += " " + ptyTeamsOpenMarker
 		} else {
-			marker += " NOTEAM"
+			marker += " " + ptyTeamsClosedMarker
+		}
+		if app.hasDialog(StateBackgroundTasks) {
+			marker += " " + ptyBackgroundOpenMarker
+		} else {
+			marker += " " + ptyBackgroundClosedMarker
 		}
 		if cancelled {
 			marker += " CANCEL"
 		}
-		return left + marker, "pty"
+		// Keep synchronization markers at the start so narrow PTY frames cannot
+		// truncate the exact dialog-stack state needed by the parent process. Each
+		// open/closed pair differs at every byte so incremental repaint emits the
+		// complete new marker instead of one changed cell.
+		return marker + " " + left, "pty"
 	}
 
 	program := tea.NewProgram(app)

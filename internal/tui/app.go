@@ -994,6 +994,22 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 				}
 				return a, nil
 			}
+			// The dedicated Task Explorer owns its full overlay while open. Route
+			// render-derived local coordinates to it before sidebar/chat handling,
+			// and consume every pointer event so none can mutate chat selection.
+			if a.state == StateTaskPanel {
+				if a.taskExplorer != nil && a.taskExplorer.provider != nil &&
+					msg.X >= a.layout.overlayRect.X &&
+					msg.X < a.layout.overlayRect.X+a.layout.overlayRect.Width &&
+					msg.Y >= a.layout.overlayRect.Y &&
+					msg.Y < a.layout.overlayRect.Y+a.layout.overlayRect.Height {
+					local := msg
+					local.X -= a.layout.overlayRect.X
+					local.Y -= a.layout.overlayRect.Y
+					a.taskExplorer.HandleMouse(local)
+				}
+				return a, nil
+			}
 			if a.layout.sidebarRect.Width > 0 && msg.X >= a.layout.sidebarRect.X {
 				return a, nil
 			}

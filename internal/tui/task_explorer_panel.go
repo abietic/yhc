@@ -19,6 +19,107 @@ const (
 	taskExplorerMixed
 )
 
+type taskExplorerFilter uint8
+
+const (
+	taskExplorerFilterAll taskExplorerFilter = iota
+	taskExplorerFilterActive
+	taskExplorerFilterAttention
+	taskExplorerFilterTerminal
+)
+
+var taskExplorerFilters = [...]taskExplorerFilter{
+	taskExplorerFilterAll,
+	taskExplorerFilterActive,
+	taskExplorerFilterAttention,
+	taskExplorerFilterTerminal,
+}
+
+func (f taskExplorerFilter) String() string {
+	switch f {
+	case taskExplorerFilterActive:
+		return "active"
+	case taskExplorerFilterAttention:
+		return "attention"
+	case taskExplorerFilterTerminal:
+		return "terminal"
+	default:
+		return "all"
+	}
+}
+
+type taskExplorerFocus uint8
+
+const (
+	taskExplorerFocusControls taskExplorerFocus = iota
+	taskExplorerFocusList
+	taskExplorerFocusDetail
+)
+
+func (f taskExplorerFocus) String() string {
+	switch f {
+	case taskExplorerFocusList:
+		return "list"
+	case taskExplorerFocusDetail:
+		return "detail"
+	default:
+		return "controls"
+	}
+}
+
+type taskExplorerCommand uint8
+
+const (
+	taskExplorerCommandInspect taskExplorerCommand = iota
+	taskExplorerCommandSwitch
+	taskExplorerCommandSend
+	taskExplorerCommandPauseResume
+	taskExplorerCommandCancel
+	taskExplorerCommandContinue
+	taskExplorerCommandRefresh
+	taskExplorerCommandFilter
+	taskExplorerCommandSearch
+	taskExplorerCommandFocus
+)
+
+type taskExplorerBinding struct {
+	command  taskExplorerCommand
+	keys     []string
+	keyLabel string
+	label    string
+}
+
+// taskExplorerBindings is the panel-local owner for both command resolution
+// and rendered hints. Engine-declared AllowedActions still own whether an
+// execution action is enabled for the selected exact generation.
+var taskExplorerBindings = [...]taskExplorerBinding{
+	{taskExplorerCommandInspect, []string{"enter", "ctrl+o"}, "Enter", "inspect"},
+	{taskExplorerCommandSwitch, []string{"x"}, "x", "switch"},
+	{taskExplorerCommandSend, []string{"s"}, "s", "send"},
+	{taskExplorerCommandPauseResume, []string{"p"}, "p", "pause/resume"},
+	{taskExplorerCommandCancel, []string{"c"}, "c", "cancel"},
+	{taskExplorerCommandContinue, []string{"n"}, "n", "continue"},
+	{taskExplorerCommandRefresh, []string{"r"}, "r", "refresh"},
+	{taskExplorerCommandFilter, []string{"f"}, "f", "filter"},
+	{taskExplorerCommandSearch, []string{"/"}, "/", "search"},
+	{
+		taskExplorerCommandFocus,
+		[]string{"tab", "shift+tab"},
+		"Tab",
+		"focus (Shift+Tab reverse)",
+	},
+}
+
+type taskExplorerGeometry struct {
+	controls    layoutRect
+	filterRects map[taskExplorerFilter]layoutRect
+	search      layoutRect
+	list        layoutRect
+	detail      layoutRect
+	listStart   int
+	listCount   int
+}
+
 type taskExplorerSelection struct {
 	boardID    string
 	workID     string
@@ -138,6 +239,8 @@ type TaskExplorerPanel struct {
 
 	section      taskExplorerSection
 	teamOnly     bool
+	filter       taskExplorerFilter
+	focus        taskExplorerFocus
 	search       string
 	searchFocus  bool
 	detail       bool
@@ -152,10 +255,16 @@ type TaskExplorerPanel struct {
 	actionText   string
 	notice       string
 	switchTarget *taskExplorerNavigationIntent
+	geometry     taskExplorerGeometry
+	lastHeight   int
 }
 
 func NewTaskExplorerPanel(styles Styles) *TaskExplorerPanel {
-	panel := &TaskExplorerPanel{styles: styles, cursor: -1}
+	panel := &TaskExplorerPanel{
+		styles: styles, cursor: -1,
+		filter: taskExplorerFilterAll,
+		focus:  taskExplorerFocusList,
+	}
 	panel.SetRenderEnvironment(defaultRenderEnvironment(styles))
 	return panel
 }
@@ -192,6 +301,7 @@ func (p *TaskExplorerPanel) Show(section taskExplorerSection, teamOnly bool) {
 	p.section = section
 	p.teamOnly = teamOnly
 	p.searchFocus = false
+	p.focus = taskExplorerFocusList
 	p.detail = false
 	p.clearActionIntent()
 	p.notice = ""
@@ -201,6 +311,7 @@ func (p *TaskExplorerPanel) Show(section taskExplorerSection, teamOnly bool) {
 }
 
 func (p *TaskExplorerPanel) Refresh() {
+	p.invalidateGeometry()
 	previous := p.selection
 	previousIndex := p.cursor
 	if p.provider == nil {
@@ -236,6 +347,9 @@ func (p *TaskExplorerPanel) restoreSelection(
 		p.selection = taskExplorerSelection{}
 		p.offset = 0
 		p.detail = false
+		if p.focus == taskExplorerFocusDetail {
+			p.focus = taskExplorerFocusList
+		}
 	}
 }
 
@@ -251,6 +365,9 @@ func (p *TaskExplorerPanel) filteredRows() []taskExplorerRow {
 	if p.section != taskExplorerExecutions {
 		for index := range p.snapshot.WorkItems {
 			item := &p.snapshot.WorkItems[index]
+			if !taskExplorerWorkItemMatchesFilter(*item, p.filter) {
+				continue
+			}
 			searchText := strings.Join([]string{
 				"WorkItem",
 				item.BoardID,
@@ -278,6 +395,9 @@ func (p *TaskExplorerPanel) filteredRows() []taskExplorerRow {
 	if p.section != taskExplorerLogical {
 		for index := range p.snapshot.Executions {
 			execution := &p.snapshot.Executions[index]
+			if !taskExplorerExecutionMatchesFilter(*execution, p.filter) {
+				continue
+			}
 			searchText := strings.Join([]string{
 				"Execution",
 				execution.Key.AgentID,
@@ -306,7 +426,70 @@ func (p *TaskExplorerPanel) filteredRows() []taskExplorerRow {
 	return rows
 }
 
+func taskExplorerWorkItemMatchesFilter(
+	item engine.TaskExplorerWorkItem,
+	filter taskExplorerFilter,
+) bool {
+	switch filter {
+	case taskExplorerFilterActive:
+		return strings.TrimSpace(item.Status) == "in_progress"
+	case taskExplorerFilterAttention:
+		return len(item.Attention) > 0
+	case taskExplorerFilterTerminal:
+		switch strings.TrimSpace(item.Status) {
+		case "completed", "failed", "cancelled":
+			return true
+		default:
+			return false
+		}
+	default:
+		return true
+	}
+}
+
+func taskExplorerExecutionMatchesFilter(
+	execution engine.TaskExplorerExecution,
+	filter taskExplorerFilter,
+) bool {
+	switch filter {
+	case taskExplorerFilterActive:
+		switch execution.Phase {
+		case engine.TaskExplorerExecutionRunning,
+			engine.TaskExplorerExecutionWaitingInput,
+			engine.TaskExplorerExecutionPaused:
+			return true
+		default:
+			return false
+		}
+	case taskExplorerFilterAttention:
+		return len(execution.Attention) > 0
+	case taskExplorerFilterTerminal:
+		switch execution.Phase {
+		case engine.TaskExplorerExecutionCompleted,
+			engine.TaskExplorerExecutionFailed,
+			engine.TaskExplorerExecutionCancelled:
+			return true
+		default:
+			return false
+		}
+	default:
+		return true
+	}
+}
+
+func (p *TaskExplorerPanel) localHiddenCount() int {
+	total := 0
+	if p.section != taskExplorerExecutions {
+		total += len(p.snapshot.WorkItems)
+	}
+	if p.section != taskExplorerLogical {
+		total += len(p.snapshot.Executions)
+	}
+	return max(0, total-len(p.rows))
+}
+
 func (p *TaskExplorerPanel) refilter() {
+	p.invalidateGeometry()
 	previous := p.selection
 	previousIndex := p.cursor
 	p.rows = p.filteredRows()
@@ -324,6 +507,7 @@ func (p *TaskExplorerPanel) move(delta, height int) {
 	if len(p.rows) == 0 {
 		return
 	}
+	p.invalidateGeometry()
 	p.cursor = min(max(p.cursor+delta, 0), len(p.rows)-1)
 	p.selection = p.rows[p.cursor].selection
 	p.ensureVisible(max(1, height-7))
@@ -506,6 +690,136 @@ func (p *TaskExplorerPanel) takeSwitchTarget() (
 	return intent, true
 }
 
+func resolveTaskExplorerCommand(msg tea.KeyPressMsg) (
+	taskExplorerCommand,
+	bool,
+) {
+	key := msg.String()
+	for _, binding := range &taskExplorerBindings {
+		for _, candidate := range binding.keys {
+			if key == candidate {
+				return binding.command, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func taskExplorerBindingFor(
+	command taskExplorerCommand,
+) (taskExplorerBinding, bool) {
+	for _, binding := range &taskExplorerBindings {
+		if binding.command == command {
+			return binding, true
+		}
+	}
+	return taskExplorerBinding{}, false
+}
+
+func (p *TaskExplorerPanel) cycleFilter() {
+	index := 0
+	for candidate := range taskExplorerFilters {
+		if taskExplorerFilters[candidate] == p.filter {
+			index = candidate
+			break
+		}
+	}
+	p.filter = taskExplorerFilters[(index+1)%len(taskExplorerFilters)]
+	p.refilter()
+}
+
+func (p *TaskExplorerPanel) setFocus(focus taskExplorerFocus) {
+	p.invalidateGeometry()
+	p.searchFocus = false
+	if focus == taskExplorerFocusDetail && !p.selection.valid() {
+		focus = taskExplorerFocusList
+	}
+	p.focus = focus
+	p.detail = focus == taskExplorerFocusDetail
+}
+
+func (p *TaskExplorerPanel) cycleFocus(reverse bool) {
+	switch {
+	case reverse && p.focus == taskExplorerFocusControls:
+		if p.selection.valid() {
+			p.setFocus(taskExplorerFocusDetail)
+		} else {
+			p.setFocus(taskExplorerFocusList)
+		}
+	case reverse && p.focus == taskExplorerFocusList:
+		p.setFocus(taskExplorerFocusControls)
+	case reverse:
+		p.setFocus(taskExplorerFocusList)
+	case p.focus == taskExplorerFocusControls:
+		p.setFocus(taskExplorerFocusList)
+	case p.focus == taskExplorerFocusList:
+		if p.selection.valid() {
+			p.setFocus(taskExplorerFocusDetail)
+		} else {
+			p.setFocus(taskExplorerFocusControls)
+		}
+	default:
+		p.setFocus(taskExplorerFocusControls)
+	}
+}
+
+func (p *TaskExplorerPanel) inspectSelection() {
+	if !p.selection.valid() {
+		return
+	}
+	if p.actionAllowed(engine.TaskExplorerActionInspect) {
+		p.submitAction(engine.TaskExplorerActionInspect)
+	}
+	p.setFocus(taskExplorerFocusDetail)
+}
+
+func (p *TaskExplorerPanel) handleCommand(command taskExplorerCommand) {
+	switch command {
+	case taskExplorerCommandInspect:
+		p.inspectSelection()
+	case taskExplorerCommandSwitch:
+		p.submitAction(engine.TaskExplorerActionSwitch)
+	case taskExplorerCommandSend:
+		if intent, ok := p.captureActionIntent(
+			engine.TaskExplorerActionSend,
+		); ok {
+			p.actionIntent = intent
+			p.actionPrompt = taskExplorerActionPromptInput
+		}
+	case taskExplorerCommandPauseResume:
+		switch {
+		case p.actionAllowed(engine.TaskExplorerActionPause):
+			p.submitAction(engine.TaskExplorerActionPause)
+		case p.actionAllowed(engine.TaskExplorerActionResume):
+			p.submitAction(engine.TaskExplorerActionResume)
+		}
+	case taskExplorerCommandCancel:
+		if intent, ok := p.captureActionIntent(
+			engine.TaskExplorerActionCancel,
+		); ok {
+			p.actionIntent = intent
+			p.actionPrompt = taskExplorerActionPromptConfirm
+		}
+	case taskExplorerCommandContinue:
+		if intent, ok := p.captureActionIntent(
+			engine.TaskExplorerActionContinue,
+		); ok {
+			p.actionIntent = intent
+			p.actionPrompt = taskExplorerActionPromptInput
+		}
+	case taskExplorerCommandRefresh:
+		p.Refresh()
+	case taskExplorerCommandFilter:
+		p.setFocus(taskExplorerFocusControls)
+		p.cycleFilter()
+	case taskExplorerCommandSearch:
+		p.setFocus(taskExplorerFocusControls)
+		p.searchFocus = true
+	case taskExplorerCommandFocus:
+		// The caller retains the key event so Shift+Tab can choose direction.
+	}
+}
+
 func (p *TaskExplorerPanel) HandleKey(
 	msg tea.KeyPressMsg,
 	height int,
@@ -549,8 +863,14 @@ func (p *TaskExplorerPanel) HandleKey(
 	}
 	if p.searchFocus {
 		switch msg.String() {
-		case "esc", "enter":
+		case "esc":
 			p.searchFocus = false
+		case "enter":
+			p.setFocus(taskExplorerFocusList)
+		case "tab":
+			p.cycleFocus(false)
+		case "shift+tab":
+			p.cycleFocus(true)
 		case "backspace":
 			runes := []rune(p.search)
 			if len(runes) > 0 {
@@ -571,66 +891,41 @@ func (p *TaskExplorerPanel) HandleKey(
 
 	switch msg.String() {
 	case "esc":
-		if p.detail {
-			p.detail = false
+		if p.focus != taskExplorerFocusList {
+			p.setFocus(taskExplorerFocusList)
 			return false
 		}
 		return true
 	case "q", "ctrl+t":
 		return true
-	case "/":
-		p.searchFocus = true
 	case "up", "k":
+		p.setFocus(taskExplorerFocusList)
 		p.move(-1, height)
 	case "down", "j":
+		p.setFocus(taskExplorerFocusList)
 		p.move(1, height)
 	case "pgup":
+		p.setFocus(taskExplorerFocusList)
 		p.move(-max(1, height-7), height)
 	case "pgdown":
+		p.setFocus(taskExplorerFocusList)
 		p.move(max(1, height-7), height)
 	case "home", "g":
+		p.setFocus(taskExplorerFocusList)
 		p.move(-len(p.rows), height)
 	case "end", "G":
+		p.setFocus(taskExplorerFocusList)
 		p.move(len(p.rows), height)
-	case "enter", "tab", "ctrl+o":
-		if p.selection.valid() {
-			if p.actionAllowed(engine.TaskExplorerActionInspect) {
-				p.submitAction(engine.TaskExplorerActionInspect)
-			}
-			p.detail = !p.detail
+	default:
+		command, ok := resolveTaskExplorerCommand(msg)
+		if !ok {
+			return false
 		}
-	case "x":
-		p.submitAction(engine.TaskExplorerActionSwitch)
-	case "s":
-		if intent, ok := p.captureActionIntent(
-			engine.TaskExplorerActionSend,
-		); ok {
-			p.actionIntent = intent
-			p.actionPrompt = taskExplorerActionPromptInput
+		if command == taskExplorerCommandFocus {
+			p.cycleFocus(msg.String() == "shift+tab")
+			return false
 		}
-	case "p":
-		switch {
-		case p.actionAllowed(engine.TaskExplorerActionPause):
-			p.submitAction(engine.TaskExplorerActionPause)
-		case p.actionAllowed(engine.TaskExplorerActionResume):
-			p.submitAction(engine.TaskExplorerActionResume)
-		}
-	case "c":
-		if intent, ok := p.captureActionIntent(
-			engine.TaskExplorerActionCancel,
-		); ok {
-			p.actionIntent = intent
-			p.actionPrompt = taskExplorerActionPromptConfirm
-		}
-	case "n":
-		if intent, ok := p.captureActionIntent(
-			engine.TaskExplorerActionContinue,
-		); ok {
-			p.actionIntent = intent
-			p.actionPrompt = taskExplorerActionPromptInput
-		}
-	case "r":
-		p.Refresh()
+		p.handleCommand(command)
 	}
 	return false
 }
@@ -638,10 +933,25 @@ func (p *TaskExplorerPanel) HandleKey(
 func (p *TaskExplorerPanel) Render(width, height int) string {
 	width = max(width, 1)
 	height = max(height, 1)
+	p.lastHeight = height
+	p.geometry = taskExplorerGeometry{
+		filterRects: make(map[taskExplorerFilter]layoutRect),
+	}
 	profile := p.environment.profile
+	controls := p.controlLine()
+	p.captureControlGeometry(width, 2)
 	lines := []string{
 		profile.truncateAt(p.title(), width, 0),
 		profile.truncateAt(p.summaryLine(), width, 0),
+		profile.truncateAt(controls, width, 0),
+		profile.truncateAt(p.controlHintLine(), width, 0),
+	}
+	if p.searchFocus {
+		lines = append(lines, profile.truncateAt(
+			"Search input: /"+p.search,
+			width,
+			0,
+		))
 	}
 	switch {
 	case p.actionPrompt == taskExplorerActionPromptInput &&
@@ -676,28 +986,57 @@ func (p *TaskExplorerPanel) Render(width, height int) string {
 	case p.notice != "":
 		lines = append(lines, profile.truncateAt(p.notice, width, 0))
 	}
+	help := p.helpLines(width)
 	if !p.snapshot.Available {
+		p.invalidateGeometry()
 		lines = append(lines, profile.truncateAt(
 			"Explorer unavailable: "+p.snapshot.UnavailableReason,
 			width,
 			0,
 		))
+		lines = append(lines, help...)
 		return boundedExplorerLines(profile, lines, width, height)
 	}
 
 	wide := width >= 150 && height >= 24
 	compact := width < 80 || height < 24
+	bodyStart := len(lines)
+	// Keep one terminal row of slack so the list never consumes the footer's
+	// last repaint row during resize and preserves the prior viewport budget.
+	bodyBudget := max(1, height-bodyStart-len(help)-1)
 	if wide {
-		lines = append(lines, p.renderSplit(width, height)...)
+		body := p.renderSplit(width, bodyBudget)
+		lines = append(lines, body...)
+		p.captureWideBodyGeometry(width, bodyStart, bodyBudget)
 	} else if p.detail && compact {
-		lines = append(lines, p.renderDetail(width, max(1, height-4))...)
+		body := p.renderDetail(width, bodyBudget)
+		lines = append(lines, body...)
+		p.geometry.detail = layoutRect{
+			Y: bodyStart, Width: width, Height: len(body),
+		}
 	} else {
-		lines = append(lines, p.renderList(width, max(1, height-7))...)
+		inline := []string(nil)
 		if !compact {
-			lines = append(lines, p.renderInlineDetail(width)...)
+			inline = p.renderInlineDetail(width)
+		}
+		listBudget := max(1, bodyBudget-len(inline))
+		list := p.renderList(width, listBudget)
+		lines = append(lines, list...)
+		p.captureListGeometry(0, bodyStart, width, listBudget)
+		remaining := max(0, bodyBudget-len(list))
+		if len(inline) > remaining {
+			inline = inline[:remaining]
+		}
+		if len(inline) > 0 {
+			detailY := bodyStart + len(list) + 2
+			detailHeight := max(0, len(inline)-2)
+			p.geometry.detail = layoutRect{
+				Y: detailY, Width: width, Height: detailHeight,
+			}
+			lines = append(lines, inline...)
 		}
 	}
-	lines = append(lines, p.helpLine())
+	lines = append(lines, help...)
 	return boundedExplorerLines(profile, lines, width, height)
 }
 
@@ -712,13 +1051,175 @@ func (p *TaskExplorerPanel) title() string {
 	if p.teamOnly {
 		label = "Team executions"
 	}
-	search := ""
-	if p.searchFocus {
-		search = " /" + p.search + "█"
-	} else if p.search != "" {
-		search = " /" + p.search
+	return p.styles.Bold.Render("Task Explorer · " + label)
+}
+
+func (p *TaskExplorerPanel) controlLine() string {
+	filters := make([]string, 0, len(taskExplorerFilters))
+	for _, filter := range taskExplorerFilters {
+		label := filter.String()
+		if filter == p.filter {
+			label = "[" + label + "]"
+		}
+		filters = append(filters, label)
 	}
-	return p.styles.Bold.Render("Task Explorer · "+label) + search
+	search := "empty"
+	if p.searchFocus {
+		search = "editing"
+		if p.search != "" {
+			search += " /" + p.search
+		}
+	} else if p.search != "" {
+		search = "/" + p.search
+	}
+	return fmt.Sprintf(
+		"Focus: %s · Filter: %s · Search: %s",
+		p.focus,
+		strings.Join(filters, " "),
+		search,
+	)
+}
+
+func (p *TaskExplorerPanel) captureControlGeometry(width, y int) {
+	profile := p.environment.profile
+	p.geometry.controls = layoutRect{Y: y, Width: width, Height: 1}
+	x := profile.width(fmt.Sprintf("Focus: %s · Filter: ", p.focus))
+	for _, filter := range taskExplorerFilters {
+		label := filter.String()
+		if filter == p.filter {
+			label = "[" + label + "]"
+		}
+		labelWidth := profile.width(label)
+		p.geometry.filterRects[filter] = layoutRect{
+			X: x, Y: y, Width: min(labelWidth, max(0, width-x)), Height: 1,
+		}
+		x += labelWidth + 1
+	}
+	x--
+	x += profile.width(" · ")
+	searchWidth := profile.width("Search: ")
+	searchState := "empty"
+	if p.searchFocus {
+		searchState = "editing"
+		if p.search != "" {
+			searchState += " /" + p.search
+		}
+	} else if p.search != "" {
+		searchState = "/" + p.search
+	}
+	searchWidth += profile.width(searchState)
+	p.geometry.search = layoutRect{
+		X: x, Y: y, Width: min(searchWidth, max(0, width-x)), Height: 1,
+	}
+}
+
+func (p *TaskExplorerPanel) controlHintLine() string {
+	commands := [...]taskExplorerCommand{
+		taskExplorerCommandFilter,
+		taskExplorerCommandSearch,
+		taskExplorerCommandFocus,
+	}
+	parts := make([]string, 0, len(commands))
+	for _, command := range commands {
+		binding, ok := taskExplorerBindingFor(command)
+		if !ok {
+			continue
+		}
+		parts = append(parts, binding.keyLabel+" "+binding.label)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (p *TaskExplorerPanel) commandEnabled(command taskExplorerCommand) bool {
+	switch command {
+	case taskExplorerCommandSwitch:
+		return p.actionAllowed(engine.TaskExplorerActionSwitch)
+	case taskExplorerCommandSend:
+		return p.actionAllowed(engine.TaskExplorerActionSend)
+	case taskExplorerCommandPauseResume:
+		return p.actionAllowed(engine.TaskExplorerActionPause) ||
+			p.actionAllowed(engine.TaskExplorerActionResume)
+	case taskExplorerCommandCancel:
+		return p.actionAllowed(engine.TaskExplorerActionCancel)
+	case taskExplorerCommandContinue:
+		return p.actionAllowed(engine.TaskExplorerActionContinue)
+	default:
+		return true
+	}
+}
+
+func (p *TaskExplorerPanel) helpLines(width int) []string {
+	switch {
+	case p.actionPrompt == taskExplorerActionPromptInput &&
+		p.actionIntent != nil:
+		return packTaskExplorerHints(
+			p.environment.profile,
+			[]string{"Type payload", "Enter submit", "Esc cancel", "Ctrl+U clear"},
+			width,
+		)
+	case p.actionPrompt == taskExplorerActionPromptConfirm &&
+		p.actionIntent != nil:
+		return packTaskExplorerHints(
+			p.environment.profile,
+			[]string{"y/Enter confirm", "n/Esc cancel"},
+			width,
+		)
+	case p.searchFocus:
+		return packTaskExplorerHints(
+			p.environment.profile,
+			[]string{"Search", "Enter apply", "Esc leave search", "Ctrl+U clear"},
+			width,
+		)
+	}
+
+	commands := [...]taskExplorerCommand{
+		taskExplorerCommandInspect,
+		taskExplorerCommandSwitch,
+		taskExplorerCommandSend,
+		taskExplorerCommandPauseResume,
+		taskExplorerCommandCancel,
+		taskExplorerCommandContinue,
+		taskExplorerCommandRefresh,
+	}
+	parts := make([]string, 0, len(commands))
+	for _, command := range commands {
+		binding, ok := taskExplorerBindingFor(command)
+		if !ok {
+			continue
+		}
+		label := binding.keyLabel + " " + binding.label
+		if !p.commandEnabled(command) {
+			label += " disabled"
+		}
+		parts = append(parts, label)
+	}
+	return packTaskExplorerHints(p.environment.profile, parts, width)
+}
+
+func packTaskExplorerHints(
+	profile DisplayCellProfile,
+	parts []string,
+	width int,
+) []string {
+	width = max(1, width)
+	lines := make([]string, 0, len(parts))
+	current := ""
+	for _, part := range parts {
+		candidate := part
+		if current != "" {
+			candidate = current + " · " + part
+		}
+		if current == "" || profile.width(candidate) <= width {
+			current = candidate
+			continue
+		}
+		lines = append(lines, current)
+		current = part
+	}
+	if current != "" {
+		lines = append(lines, current)
+	}
+	return lines
 }
 
 func (p *TaskExplorerPanel) summaryLine() string {
@@ -733,6 +1234,9 @@ func (p *TaskExplorerPanel) summaryLine() string {
 	}
 	if summary.hidden > 0 {
 		parts = append(parts, fmt.Sprintf("hidden %d", summary.hidden))
+	}
+	if hidden := p.localHiddenCount(); hidden > 0 {
+		parts = append(parts, fmt.Sprintf("local hidden %d", hidden))
 	}
 	if len(p.snapshot.Links) > 0 {
 		parts = append(parts, fmt.Sprintf("links %d", len(p.snapshot.Links)))
@@ -751,30 +1255,64 @@ func (p *TaskExplorerPanel) summaryLine() string {
 
 func (p *TaskExplorerPanel) renderList(width, visible int) []string {
 	if len(p.rows) == 0 {
+		if p.filter != taskExplorerFilterAll {
+			return []string{fmt.Sprintf(
+				"No rows match %s filter",
+				p.filter,
+			)}
+		}
 		if p.section == taskExplorerMixed {
 			return []string{"No matching WorkItems or executions"}
 		}
 		return []string{"No matching work"}
 	}
-	p.ensureVisible(visible)
-	end := min(len(p.rows), p.offset+visible)
+	start, end, truncated := p.listWindow(visible)
 	lines := make([]string, 0, end-p.offset+1)
-	for index := p.offset; index < end; index++ {
+	for index := start; index < end; index++ {
 		prefix := "  "
 		if index == p.cursor {
 			prefix = "> "
 		}
 		lines = append(lines, prefix+p.rowLabel(p.rows[index], max(1, width-2)))
 	}
-	if len(p.rows) > visible {
+	if truncated {
 		lines = append(lines, fmt.Sprintf(
 			"%d-%d of %d",
-			p.offset+1,
+			start+1,
 			end,
 			len(p.rows),
 		))
 	}
 	return lines
+}
+
+func (p *TaskExplorerPanel) listWindow(lineBudget int) (
+	start, end int,
+	truncated bool,
+) {
+	lineBudget = max(1, lineBudget)
+	rowBudget := lineBudget
+	if len(p.rows) > rowBudget {
+		truncated = true
+	}
+	p.ensureVisible(rowBudget)
+	start = p.offset
+	end = min(len(p.rows), start+rowBudget)
+	return start, end, truncated
+}
+
+func (p *TaskExplorerPanel) captureListGeometry(
+	x, y, width, lineBudget int,
+) {
+	if len(p.rows) == 0 {
+		return
+	}
+	start, end, _ := p.listWindow(lineBudget)
+	p.geometry.list = layoutRect{
+		X: x, Y: y, Width: width, Height: max(0, end-start),
+	}
+	p.geometry.listStart = start
+	p.geometry.listCount = max(0, end-start)
 }
 
 func (p *TaskExplorerPanel) rowLabel(row taskExplorerRow, width int) string {
@@ -961,10 +1499,10 @@ func (p *TaskExplorerPanel) renderDetail(width, visible int) []string {
 	return lines
 }
 
-func (p *TaskExplorerPanel) renderSplit(width, height int) []string {
+func (p *TaskExplorerPanel) renderSplit(width, visible int) []string {
 	leftWidth := min(72, max(40, width/2))
 	rightWidth := max(1, width-leftWidth-3)
-	visible := max(1, height-4)
+	visible = max(1, visible)
 	left := p.renderList(leftWidth, visible)
 	right := p.renderDetail(rightWidth, visible)
 	count := max(len(left), len(right))
@@ -989,22 +1527,94 @@ func (p *TaskExplorerPanel) renderSplit(width, height int) []string {
 	return lines
 }
 
-func (p *TaskExplorerPanel) helpLine() string {
-	if p.actionPrompt == taskExplorerActionPromptInput &&
-		p.actionIntent != nil {
-		return "Type payload · Enter submit · Esc cancel · Ctrl+U clear"
+func (p *TaskExplorerPanel) captureWideBodyGeometry(
+	width, y, visible int,
+) {
+	leftWidth := min(72, max(40, width/2))
+	p.captureListGeometry(0, y, leftWidth, visible)
+	detail := p.renderDetail(max(1, width-leftWidth-3), visible)
+	p.geometry.detail = layoutRect{
+		X:      leftWidth + 3,
+		Y:      y,
+		Width:  max(1, width-leftWidth-3),
+		Height: len(detail),
 	}
-	if p.actionPrompt == taskExplorerActionPromptConfirm &&
-		p.actionIntent != nil {
-		return "y/Enter confirm · n/Esc cancel"
+}
+
+func taskExplorerRectContains(rect layoutRect, x, y int) bool {
+	return rect.Width > 0 && rect.Height > 0 &&
+		x >= rect.X && x < rect.X+rect.Width &&
+		y >= rect.Y && y < rect.Y+rect.Height
+}
+
+func (p *TaskExplorerPanel) invalidateGeometry() {
+	p.geometry = taskExplorerGeometry{}
+}
+
+// HandleMouse consumes Task Explorer pointer input using geometry published by
+// the latest render. Pointer input changes only panel-local presentation state;
+// engine actions remain explicit keyboard commands.
+func (p *TaskExplorerPanel) HandleMouse(msg tuiMouseMsg) bool {
+	if p == nil {
+		return false
 	}
-	if p.searchFocus {
-		return "Search · Enter apply · Esc leave search · Ctrl+U clear"
+	if p.actionPrompt != taskExplorerActionPromptNone {
+		return true
 	}
-	if p.detail {
-		return "Tab list · x switch · s send · p pause/resume · c cancel · n continue"
+	if msg.Action != mouseActionPress {
+		return true
 	}
-	return "Enter inspect · x switch · s send · p pause/resume · c cancel · n continue"
+	if msg.Button == tea.MouseWheelUp || msg.Button == tea.MouseWheelDown {
+		if taskExplorerRectContains(p.geometry.list, msg.X, msg.Y) {
+			delta := -3
+			if msg.Button == tea.MouseWheelDown {
+				delta = 3
+			}
+			p.setFocus(taskExplorerFocusList)
+			p.move(delta, max(1, p.lastHeight))
+		}
+		return true
+	}
+	if msg.Button != tea.MouseLeft {
+		return true
+	}
+	for _, filter := range taskExplorerFilters {
+		if !taskExplorerRectContains(
+			p.geometry.filterRects[filter],
+			msg.X,
+			msg.Y,
+		) {
+			continue
+		}
+		p.filter = filter
+		p.setFocus(taskExplorerFocusControls)
+		p.refilter()
+		return true
+	}
+	if taskExplorerRectContains(p.geometry.search, msg.X, msg.Y) {
+		p.setFocus(taskExplorerFocusControls)
+		p.searchFocus = true
+		return true
+	}
+	if taskExplorerRectContains(p.geometry.list, msg.X, msg.Y) {
+		index := p.geometry.listStart + msg.Y - p.geometry.list.Y
+		if index >= p.geometry.listStart &&
+			index < p.geometry.listStart+p.geometry.listCount &&
+			index >= 0 && index < len(p.rows) {
+			p.cursor = index
+			p.selection = p.rows[index].selection
+			p.setFocus(taskExplorerFocusList)
+		}
+		return true
+	}
+	if taskExplorerRectContains(p.geometry.detail, msg.X, msg.Y) {
+		p.setFocus(taskExplorerFocusDetail)
+		return true
+	}
+	if taskExplorerRectContains(p.geometry.controls, msg.X, msg.Y) {
+		p.setFocus(taskExplorerFocusControls)
+	}
+	return true
 }
 
 func boundedExplorerLines(
