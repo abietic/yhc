@@ -1272,6 +1272,10 @@ func (c *planSelectingPermissionClient) RequestPermission(
 	c.permRequestCount++
 	c.request = request
 	c.callIDs = append(c.callIDs, request.ToolCall.ToolCallId)
+	c.lifecycle = append(
+		c.lifecycle,
+		"permission:"+string(request.ToolCall.ToolCallId),
+	)
 	requestCount := c.permRequestCount
 	c.mu.Unlock()
 	if c.err != nil && requestCount == c.errAt {
@@ -1406,21 +1410,6 @@ func TestACPProjectGraphPlanDecisionUsesProductionResolver(t *testing.T) {
 			})
 			t.Cleanup(query.Close)
 
-			events, _ := query.SubmitMessage(
-				context.Background(),
-				"review Plan",
-			)
-			var request *engine.PermissionRequestEvent
-			for event := range events {
-				if event.Type == engine.EventPermissionRequest {
-					request = event.PermissionRequest
-				}
-			}
-			if request == nil || request.Source != "project_graph" ||
-				request.PlanApproval == nil {
-				t.Fatalf("ProjectGraph Plan request = %#v", request)
-			}
-
 			agent := &Agent{
 				permissionTimeout: time.Second,
 				sessions: map[acpsdk.SessionId]*Session{
@@ -1445,6 +1434,28 @@ func TestACPProjectGraphPlanDecisionUsesProductionResolver(t *testing.T) {
 				_ = c2aR.Close()
 				_ = a2cR.Close()
 			})
+
+			events, _ := query.SubmitMessage(
+				context.Background(),
+				"review Plan",
+			)
+			var request *engine.PermissionRequestEvent
+			for event := range events {
+				if err := agent.streamEvent(
+					context.Background(),
+					acpsdk.SessionId(sessionID),
+					event,
+				); err != nil {
+					t.Fatalf("stream initial ACP Plan event: %v", err)
+				}
+				if event.Type == engine.EventPermissionRequest {
+					request = event.PermissionRequest
+				}
+			}
+			if request == nil || request.Source != "project_graph" ||
+				request.PlanApproval == nil {
+				t.Fatalf("ProjectGraph Plan request = %#v", request)
+			}
 
 			if err := agent.resolveProjectGraphPermission(
 				context.Background(),
@@ -1489,7 +1500,31 @@ func TestACPProjectGraphPlanDecisionUsesProductionResolver(t *testing.T) {
 				)
 			}
 			resumed, _ := query.SubmitRuntimeItem(context.Background(), item)
-			for range resumed {
+			for event := range resumed {
+				if err := agent.streamEvent(
+					context.Background(),
+					acpsdk.SessionId(sessionID),
+					event,
+				); err != nil {
+					t.Fatalf("stream resumed ACP Plan event: %v", err)
+				}
+			}
+			client.mu.Lock()
+			lifecycle := append([]string(nil), client.lifecycle...)
+			client.mu.Unlock()
+			toolID := sessionID + "-exit"
+			wantLifecycle := []string{"start:" + toolID}
+			for range test.wantRequests {
+				wantLifecycle = append(wantLifecycle, "permission:"+toolID)
+			}
+			wantLifecycle = append(wantLifecycle, "terminal:"+toolID)
+			if len(lifecycle) != len(wantLifecycle) {
+				t.Fatalf("ACP Plan lifecycle = %#v, want %#v", lifecycle, wantLifecycle)
+			}
+			for index := range wantLifecycle {
+				if lifecycle[index] != wantLifecycle[index] {
+					t.Fatalf("ACP Plan lifecycle = %#v, want %#v", lifecycle, wantLifecycle)
+				}
 			}
 			if executions.Load() != test.wantExecuted ||
 				query.PlanState().Phase != test.wantPhase ||
@@ -1507,7 +1542,7 @@ func TestACPProjectGraphPlanDecisionUsesProductionResolver(t *testing.T) {
 	}
 }
 
-func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
+func TestACPPlanApprovalReusesToolIdentityAcrossStructuredTargets(t *testing.T) {
 	tests := []struct {
 		optionID  string
 		optionIDs []string
@@ -1558,7 +1593,7 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 					ToolName:  "ExitPlanMode",
 					ToolUseID: "plan-1",
 					PlanApproval: &engine.PlanApprovalRequest{
-						RequestID:        "plan-1",
+						RequestID:        "plan-request-1",
 						PlanRevision:     5,
 						PlanFileIdentity: planPath,
 						ReturnMode:       permission.ModeDontAsk,
@@ -1566,7 +1601,7 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 				},
 			)
 			if result.PlanApproval == nil ||
-				result.PlanApproval.RequestID != "plan-1" ||
+				result.PlanApproval.RequestID != "plan-request-1" ||
 				result.PlanApproval.PlanRevision != 5 ||
 				result.PlanApproval.Approved ||
 				result.PlanApproval.TargetMode != test.target ||
@@ -1595,16 +1630,21 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 			if !test.allowed && result.Decision != engine.PermissionDeny {
 				t.Fatalf("rejected result = %#v", result)
 			}
+			client.mu.Lock()
+			requests := client.permRequestCount
+			ids := append([]acpsdk.ToolCallId(nil), client.callIDs...)
+			client.mu.Unlock()
 			if len(test.optionIDs) > 0 {
-				client.mu.Lock()
-				requests := client.permRequestCount
-				ids := append([]acpsdk.ToolCallId(nil), client.callIDs...)
-				client.mu.Unlock()
 				if requests != 3 {
 					t.Fatalf("Back request count = %d, want 3", requests)
 				}
-				if len(ids) != 3 || ids[0] == "" || ids[0] == ids[1] || ids[0] == ids[2] || ids[1] == ids[2] {
-					t.Fatalf("transport IDs = %#v", ids)
+			}
+			if len(ids) == 0 {
+				t.Fatal("ACP Plan permission request was not sent")
+			}
+			for _, id := range ids {
+				if id != "plan-1" {
+					t.Fatalf("transport IDs = %#v, want only plan-1", ids)
 				}
 			}
 
@@ -1640,6 +1680,66 @@ func TestACPPlanApprovalUsesDistinctStructuredTargets(t *testing.T) {
 				t.Fatalf("previous mode option = %#v", request.Options[0])
 			}
 		})
+	}
+}
+
+func TestACPPlanApprovalRejectsMissingToolIdentity(t *testing.T) {
+	agent := &Agent{
+		permissionTimeout: time.Second,
+		sessions: map[acpsdk.SessionId]*Session{
+			"session-1": newSession("session-1", nil, ""),
+		},
+	}
+	var permissionCalls atomic.Int64
+	agent.planPermissionRequestFn = func(
+		context.Context,
+		acpsdk.RequestPermissionRequest,
+	) (acpsdk.RequestPermissionResponse, error) {
+		permissionCalls.Add(1)
+		return acpsdk.RequestPermissionResponse{}, nil
+	}
+	client := &planSelectingPermissionClient{optionID: "plan_manual"}
+	c2aR, c2aW := io.Pipe()
+	a2cR, a2cW := io.Pipe()
+	agentConn := acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+	agent.SetConnection(agentConn)
+	_ = acpsdk.NewClientSideConnection(client, c2aW, a2cR)
+	t.Cleanup(func() {
+		_ = c2aW.Close()
+		_ = a2cW.Close()
+		_ = c2aR.Close()
+		_ = a2cR.Close()
+	})
+
+	result := agent.makeACPPermissionPrompt("session-1")(
+		context.Background(),
+		engine.PermissionPromptRequest{
+			ToolName:  "ExitPlanMode",
+			ToolUseID: " \t",
+			PlanApproval: &engine.PlanApprovalRequest{
+				RequestID:        "plan-request-1",
+				PlanRevision:     1,
+				PlanFileIdentity: filepath.Join(t.TempDir(), "missing-plan.md"),
+			},
+		},
+	)
+	client.mu.Lock()
+	clientCalls := client.permRequestCount
+	client.mu.Unlock()
+	if result.Decision != engine.PermissionDeny ||
+		result.PlanApproval == nil ||
+		result.PlanApproval.RequestID != "plan-request-1" ||
+		result.PlanApproval.PlanRevision != 1 ||
+		result.PlanApproval.Outcome != engine.PlanApprovalCancel ||
+		result.PlanApproval.Confirmed ||
+		permissionCalls.Load() != 0 ||
+		clientCalls != 0 {
+		t.Fatalf(
+			"missing identity result=%#v adapter calls=%d client calls=%d",
+			result,
+			permissionCalls.Load(),
+			clientCalls,
+		)
 	}
 }
 
@@ -1702,7 +1802,7 @@ func TestACPPlanBypassDeadlineIsNotRefreshed(t *testing.T) {
 		<-ctx.Done()
 		return acpsdk.RequestPermissionResponse{}, ctx.Err()
 	}
-	got := agent.requestACPPlanApproval(context.Background(), "s", engine.PermissionPromptRequest{ToolName: "ExitPlanMode", PlanApproval: &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1, PlanFileIdentity: planPath}})
+	got := agent.requestACPPlanApproval(context.Background(), "s", engine.PermissionPromptRequest{ToolName: "ExitPlanMode", ToolUseID: "deadline-plan", PlanApproval: &engine.PlanApprovalRequest{RequestID: "r", PlanRevision: 1, PlanFileIdentity: planPath}})
 	if len(deadlines) != 2 || deadlines[0].IsZero() || !deadlines[0].Equal(deadlines[1]) || got.Decision != engine.PermissionTimedOut || got.PlanApproval == nil || got.PlanApproval.Outcome != engine.PlanApprovalCancel || got.PlanApproval.Confirmed {
 		t.Fatalf("deadlines=%#v result=%#v", deadlines, got)
 	}
@@ -1763,7 +1863,8 @@ func TestACPPlanPreviousBypassStillRequiresSecondConfirmation(t *testing.T) {
 		context.Background(),
 		"s",
 		engine.PermissionPromptRequest{
-			ToolName: "ExitPlanMode",
+			ToolName:  "ExitPlanMode",
+			ToolUseID: "previous-bypass-tool",
 			PlanApproval: &engine.PlanApprovalRequest{
 				RequestID:        "previous-bypass",
 				PlanRevision:     9,
@@ -1773,8 +1874,8 @@ func TestACPPlanPreviousBypassStillRequiresSecondConfirmation(t *testing.T) {
 		},
 	)
 	if len(callIDs) != 2 ||
-		callIDs[0] == "" ||
-		callIDs[0] == callIDs[1] ||
+		callIDs[0] != "previous-bypass-tool" ||
+		callIDs[1] != "previous-bypass-tool" ||
 		len(deadlines) != 2 ||
 		!deadlines[0].Equal(deadlines[1]) ||
 		got.Decision != engine.PermissionAllowOnce ||
@@ -1822,7 +1923,8 @@ func TestACPPlanBypassParentCancelBetweenRoundsFailsClosed(t *testing.T) {
 		parent,
 		"s",
 		engine.PermissionPromptRequest{
-			ToolName: "ExitPlanMode",
+			ToolName:  "ExitPlanMode",
+			ToolUseID: "parent-cancel-plan",
 			PlanApproval: &engine.PlanApprovalRequest{
 				RequestID:        "r",
 				PlanRevision:     1,

@@ -1704,6 +1704,14 @@ func acpPermissionTerminalResult(
 }
 
 func (a *Agent) requestACPPlanApproval(ctx context.Context, sessionID acpsdk.SessionId, request engine.PermissionPromptRequest) engine.PermissionInteractionResult {
+	if strings.TrimSpace(request.ToolUseID) == "" {
+		return acpPermissionTerminalResult(
+			request,
+			engine.PermissionDeny,
+			"ACP Plan permission tool identity is incomplete",
+		)
+	}
+	callID := acpsdk.ToolCallId(request.ToolUseID)
 	plan := request.PlanApproval
 	planBytes, digest, err := engine.ReadPlanReviewSnapshot(plan.PlanFileIdentity)
 	if err != nil {
@@ -1718,7 +1726,6 @@ func (a *Agent) requestACPPlanApproval(ctx context.Context, sessionID acpsdk.Ses
 	title := fmt.Sprintf("Approve plan revision %d: %s", plan.PlanRevision, plan.PlanFileIdentity)
 	content := []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(string(planBytes)))}
 	for {
-		callID := acpsdk.ToolCallId(fmt.Sprintf("plan_approval_%d", a.callID.Add(1)))
 		resp, err := a.requestPlanPermission(deadlineCtx, acpsdk.RequestPermissionRequest{SessionId: sessionID, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: callID, Title: acpsdk.Ptr(title), Content: content}, Options: acpPlanApprovalOptions(plan)})
 		if err != nil {
 			return acpPlanTerminalResult(ctx, request, err)
@@ -1731,7 +1738,12 @@ func (a *Agent) requestACPPlanApproval(ctx context.Context, sessionID acpsdk.Ses
 			(optionID != "plan_manual" || plan.ReturnMode != permission.ModeBypassPermissions) {
 			return acpPlanApprovalResult(plan, optionID, digest)
 		}
-		confirmed, back, terminal := a.acpPlanBypassConfirmation(deadlineCtx, sessionID, request)
+		confirmed, back, terminal := a.acpPlanBypassConfirmation(
+			deadlineCtx,
+			sessionID,
+			callID,
+			request,
+		)
 		if back {
 			continue
 		}
@@ -1827,8 +1839,7 @@ func acpPlanApprovalResult(
 	return result
 }
 
-func (a *Agent) acpPlanBypassConfirmation(ctx context.Context, sessionID acpsdk.SessionId, request engine.PermissionPromptRequest) (bool, bool, engine.PermissionInteractionResult) {
-	callID := acpsdk.ToolCallId(fmt.Sprintf("plan_bypass_confirm_%d", a.callID.Add(1)))
+func (a *Agent) acpPlanBypassConfirmation(ctx context.Context, sessionID acpsdk.SessionId, callID acpsdk.ToolCallId, request engine.PermissionPromptRequest) (bool, bool, engine.PermissionInteractionResult) {
 	resp, err := a.requestPlanPermission(ctx, acpsdk.RequestPermissionRequest{SessionId: sessionID, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: callID, Title: acpsdk.Ptr("Confirm bypass permissions")}, Options: []acpsdk.PermissionOption{{Kind: acpsdk.PermissionOptionKindAllowOnce, Name: "Confirm", OptionId: "plan_bypass_confirm"}, {Kind: acpsdk.PermissionOptionKindRejectOnce, Name: "Back", OptionId: "plan_bypass_back"}}})
 	if err != nil {
 		return false, false, acpPlanTerminalResult(ctx, request, err)
