@@ -462,20 +462,22 @@ func (c *modelAttemptCoordinator) discard(
 	disposition := ModelAttemptOutputNeverStarted
 	if attempt.outputOffered {
 		disposition = ModelAttemptOutputDiscarded
+	}
+	c.emit(
+		yield,
+		attempt,
+		ModelAttemptDiscarded,
+		failure,
+		"",
+		disposition,
+	)
+	if attempt.outputOffered {
 		yield(QueryEvent{
 			Type:          EventTombstone,
 			TombstoneUUID: attempt.id,
 			ModelAttempt:  modelAttemptPointer(c.baseEvent(attempt)),
 		})
 	}
-	c.emit(
-		yield,
-		attempt,
-		ModelAttemptFailed,
-		failure,
-		"",
-		disposition,
-	)
 }
 
 func modelAttemptPointer(event ModelAttemptEvent) *ModelAttemptEvent {

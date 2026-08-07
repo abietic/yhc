@@ -2047,6 +2047,16 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 			}
 		}
 
+	case engine.EventModelAttempt:
+		if notice := modelFallbackNotice(evt.ModelAttempt); notice != "" {
+			return a.streamStatusEvent(
+				ctx,
+				sessionID,
+				"model_fallback",
+				notice,
+			)
+		}
+
 	case engine.EventAttachment:
 		if evt.AttachmentMessage != nil && evt.AttachmentMessage.Content != "" {
 			content := evt.AttachmentMessage.Content
@@ -2112,6 +2122,38 @@ func permissionReviewACPToken(value, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+func modelFallbackNotice(attempt *engine.ModelAttemptEvent) string {
+	if attempt == nil ||
+		attempt.Phase != engine.ModelAttemptStarted ||
+		attempt.AttemptIndex <= 0 ||
+		attempt.SwitchCount <= 0 ||
+		!isSafeModelProfileID(attempt.Profile) {
+		return ""
+	}
+	return fmt.Sprintf(
+		"Model fallback: profile %s after overload (switch %d)",
+		attempt.Profile,
+		attempt.SwitchCount,
+	)
+}
+
+func isSafeModelProfileID(profile string) bool {
+	if len(profile) == 0 || len(profile) > 64 ||
+		profile[0] < 'a' || profile[0] > 'z' {
+		return false
+	}
+	for index := 1; index < len(profile); index++ {
+		character := profile[index]
+		if character >= 'a' && character <= 'z' ||
+			character >= '0' && character <= '9' ||
+			character == '.' || character == '_' || character == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // mapStopReason converts engine terminal reasons to ACP stop reasons.

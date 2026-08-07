@@ -258,6 +258,7 @@ const (
 	ModelAttemptCandidateSkipped ModelAttemptPhase = "candidate_skipped"
 	ModelAttemptStarted          ModelAttemptPhase = "started"
 	ModelAttemptRetryWait        ModelAttemptPhase = "retry_wait"
+	ModelAttemptDiscarded        ModelAttemptPhase = "discarded"
 	ModelAttemptFailed           ModelAttemptPhase = "failed"
 	ModelAttemptCommitted        ModelAttemptPhase = "committed"
 )

@@ -294,6 +294,87 @@ func TestACPProjectsPermissionReviewLifecycleWithoutOpaqueFields(t *testing.T) {
 	}
 }
 
+func TestP462ACPProjectsOneFallbackStatusWithoutAssistantChunk(t *testing.T) {
+	conn, client, agent := setupTestACPWithAgent(t, &mockChatModel{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion: acpsdk.ProtocolVersionNumber,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	beforeExtensions := len(client.getExtensions())
+	beforeUpdates := len(client.getUpdates())
+	for _, attempt := range []*engine.ModelAttemptEvent{
+		{AttemptID: "primary", Profile: "primary", Phase: engine.ModelAttemptStarted},
+		{AttemptID: "discarded", AttemptIndex: 0, Profile: "primary", Phase: engine.ModelAttemptDiscarded},
+		{
+			AttemptID: "alternate", AttemptIndex: 1,
+			Profile: "fallback.profile", Phase: engine.ModelAttemptStarted,
+			SwitchCount: 1, APIModel: "secret-api-model",
+		},
+	} {
+		if err := agent.streamEvent(ctx, "fallback-session", engine.QueryEvent{
+			Type: engine.EventModelAttempt, ModelAttempt: attempt,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for len(client.getExtensions()) < beforeExtensions+1 &&
+		time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	extensions := client.getExtensions()[beforeExtensions:]
+	if len(extensions) != 1 {
+		t.Fatalf("fallback extensions = %#v", extensions)
+	}
+	if extensions[0].Method != "_session/status" {
+		t.Fatalf("fallback extension method = %q", extensions[0].Method)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(extensions[0].Params, &payload); err != nil {
+		t.Fatal(err)
+	}
+	const notice = "Model fallback: profile fallback.profile after overload (switch 1)"
+	if payload["status"] != "model_fallback" || payload["message"] != notice {
+		t.Fatalf("fallback status = %#v", payload)
+	}
+	if strings.Contains(string(extensions[0].Params), "secret-api-model") {
+		t.Fatalf("fallback status leaked API model: %s", extensions[0].Params)
+	}
+	if updates := client.getUpdates(); len(updates) != beforeUpdates {
+		t.Fatalf("fallback synthesized assistant update = %#v", updates[beforeUpdates:])
+	}
+}
+
+func TestP462ACPRejectsUnsafeFallbackProfile(t *testing.T) {
+	conn, client, agent := setupTestACPWithAgent(t, &mockChatModel{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := conn.Initialize(ctx, acpsdk.InitializeRequest{
+		ProtocolVersion: acpsdk.ProtocolVersionNumber,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(client.getExtensions())
+	if err := agent.streamEvent(ctx, "fallback-session", engine.QueryEvent{
+		Type: engine.EventModelAttempt,
+		ModelAttempt: &engine.ModelAttemptEvent{
+			AttemptID: "unsafe", AttemptIndex: 1,
+			Profile: "safe\nsecret-control", Phase: engine.ModelAttemptStarted,
+			SwitchCount: 1,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if after := len(client.getExtensions()); after != before {
+		t.Fatalf("unsafe fallback extensions: before=%d after=%d", before, after)
+	}
+}
+
 func TestP165aACPExecutionControlsValidateAndReportEffectiveState(t *testing.T) {
 	_, client, agent := setupTestACPWithAgent(t, &mockChatModel{})
 	created, err := agent.NewSession(context.Background(), acpsdk.NewSessionRequest{

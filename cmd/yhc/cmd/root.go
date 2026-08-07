@@ -475,6 +475,10 @@ func drivePlainQueryEvents(
 				if diagnostic := permissionReviewDiagnostic(evt.PermissionReview); diagnostic != "" {
 					fmt.Fprintf(stderr, "\n[%s]\n", diagnostic)
 				}
+			case engine.EventModelAttempt:
+				if notice := modelFallbackNotice(evt.ModelAttempt); notice != "" {
+					fmt.Fprintf(stderr, "\n[%s]\n", notice)
+				}
 			case engine.EventGoalLifecycle:
 				if evt.GoalLifecycle != nil {
 					goal := evt.GoalLifecycle.Goal
@@ -575,6 +579,38 @@ func permissionReviewDiagnosticToken(value, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+func modelFallbackNotice(attempt *engine.ModelAttemptEvent) string {
+	if attempt == nil ||
+		attempt.Phase != engine.ModelAttemptStarted ||
+		attempt.AttemptIndex <= 0 ||
+		attempt.SwitchCount <= 0 ||
+		!isSafeModelProfileID(attempt.Profile) {
+		return ""
+	}
+	return fmt.Sprintf(
+		"Model fallback: profile %s after overload (switch %d)",
+		attempt.Profile,
+		attempt.SwitchCount,
+	)
+}
+
+func isSafeModelProfileID(profile string) bool {
+	if len(profile) == 0 || len(profile) > 64 ||
+		profile[0] < 'a' || profile[0] > 'z' {
+		return false
+	}
+	for index := 1; index < len(profile); index++ {
+		character := profile[index]
+		if character >= 'a' && character <= 'z' ||
+			character >= '0' && character <= '9' ||
+			character == '.' || character == '_' || character == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func resolvePlainProjectGraphPermission(

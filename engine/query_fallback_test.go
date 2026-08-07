@@ -447,10 +447,154 @@ func TestP294OverloadRetriesThenSwitchesThroughOneCoordinator(t *testing.T) {
 		ModelAttemptStarted,
 		ModelAttemptRetryWait,
 		ModelAttemptRetryWait,
-		ModelAttemptFailed,
+		ModelAttemptDiscarded,
 		ModelAttemptStarted,
 		ModelAttemptCommitted,
 	})
+}
+
+func TestP462DiscardedAttemptPrecedesTombstoneAndFallbackDispatch(
+	t *testing.T,
+) {
+	t.Setenv("CLAUDE_CODE_MAX_RETRIES", "0")
+	tests := []struct {
+		name        string
+		partial     bool
+		entrypoint  string
+		wantTrace   []string
+		wantDispose ModelAttemptOutputDisposition
+	}{
+		{
+			name:       "zero output",
+			entrypoint: "headless",
+			wantTrace: []string{
+				"attempt:0:started:never_started",
+				"dispatch:primary",
+				"attempt:0:discarded:never_started",
+				"attempt:1:started:never_started",
+				"dispatch:alternate",
+				"assistant:1",
+				"attempt:1:committed:committed",
+			},
+			wantDispose: ModelAttemptOutputNeverStarted,
+		},
+		{
+			name:       "retractable partial output",
+			partial:    true,
+			entrypoint: "tui",
+			wantTrace: []string{
+				"attempt:0:started:never_started",
+				"dispatch:primary",
+				"assistant:0",
+				"attempt:0:discarded:discarded",
+				"tombstone:0",
+				"attempt:1:started:never_started",
+				"dispatch:alternate",
+				"assistant:1",
+				"attempt:1:committed:committed",
+			},
+			wantDispose: ModelAttemptOutputDiscarded,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var trace []string
+			var events []QueryEvent
+			params := p294FailoverParams(
+				test.entrypoint,
+				p294Chain(),
+				func(
+					_ context.Context,
+					_ model.BaseChatModel,
+					_ []*schema.Message,
+					_ *schema.Message,
+					_ []*schema.ToolInfo,
+					opts execution.CallModelOptions,
+				) (*execution.CallModelResult, error) {
+					trace = append(trace, "dispatch:"+opts.Model)
+					if opts.Model == "primary" {
+						if !test.partial {
+							return nil, errors.New("529 overloaded_error")
+						}
+						reader, writer := schema.Pipe[*schema.Message](2)
+						go func() {
+							defer writer.Close()
+							writer.Send(&schema.Message{
+								Role: schema.Assistant, Content: "partial",
+							}, nil)
+							writer.Send(nil, errors.New("529 overloaded_error"))
+						}()
+						return &execution.CallModelResult{
+							StreamReader: reader,
+							Model:        opts.Model,
+						}, nil
+					}
+					return &execution.CallModelResult{
+						StreamReader: schema.StreamReaderFromArray(
+							[]*schema.Message{{
+								Role: schema.Assistant, Content: "done",
+							}},
+						),
+						Model: opts.Model,
+					}, nil
+				},
+			)
+			terminal := Query(context.Background(), params, func(event QueryEvent) {
+				events = append(events, event)
+				switch {
+				case event.Type == EventModelAttempt && event.ModelAttempt != nil:
+					attempt := event.ModelAttempt
+					trace = append(trace, fmt.Sprintf(
+						"attempt:%d:%s:%s",
+						attempt.AttemptIndex,
+						attempt.Phase,
+						attempt.OutputDisposition,
+					))
+				case event.Type == EventTombstone && event.ModelAttempt != nil:
+					trace = append(trace, fmt.Sprintf(
+						"tombstone:%d",
+						event.ModelAttempt.AttemptIndex,
+					))
+				case event.Type == EventAssistant && event.ModelAttempt != nil:
+					trace = append(trace, fmt.Sprintf(
+						"assistant:%d",
+						event.ModelAttempt.AttemptIndex,
+					))
+				}
+			})
+			if terminal.Reason != TerminalCompleted {
+				t.Fatalf("terminal = %v", terminal)
+			}
+			if !equalStrings(trace, test.wantTrace) {
+				t.Fatalf("trace = %#v, want %#v", trace, test.wantTrace)
+			}
+
+			var discarded *ModelAttemptEvent
+			for _, event := range events {
+				if event.Type != EventModelAttempt || event.ModelAttempt == nil {
+					continue
+				}
+				attempt := event.ModelAttempt
+				if attempt.AttemptIndex == 0 &&
+					attempt.Phase == ModelAttemptDiscarded {
+					discarded = attempt
+				}
+				if attempt.AttemptIndex == 0 &&
+					attempt.Phase == ModelAttemptFailed {
+					t.Fatalf("switched attempt also failed: %#v", attempt)
+				}
+			}
+			if discarded == nil ||
+				discarded.FailureClass != string(execution.ModelFailureOverloaded) ||
+				discarded.OutputDisposition != test.wantDispose ||
+				discarded.ProviderCallCount != 1 ||
+				discarded.SwitchCount != 0 ||
+				discarded.AttemptID == "" {
+				t.Fatalf("discarded attempt = %#v", discarded)
+			}
+		})
+	}
 }
 
 func TestP294PartialOutputSwitchesOnlyForRetractableTUI(t *testing.T) {

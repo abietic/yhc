@@ -261,6 +261,69 @@ func TestDrivePlainQueryEventsProjectsPermissionReviewStatus(t *testing.T) {
 	}
 }
 
+func TestP462DrivePlainQueryEventsWritesFallbackNoticeOnlyToStderr(
+	t *testing.T,
+) {
+	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+		SessionID:     "plain-fallback",
+		TranscriptDir: t.TempDir(),
+		CWD:           t.TempDir(),
+	})
+	t.Cleanup(eng.Close)
+	events := make(chan engine.QueryEvent, 5)
+	events <- engine.QueryEvent{
+		Type: engine.EventModelAttempt,
+		ModelAttempt: &engine.ModelAttemptEvent{
+			AttemptID: "primary", Profile: "primary",
+			Phase: engine.ModelAttemptStarted,
+		},
+	}
+	events <- engine.QueryEvent{
+		Type: engine.EventModelAttempt,
+		ModelAttempt: &engine.ModelAttemptEvent{
+			AttemptID: "primary", AttemptIndex: 0, Profile: "primary",
+			Phase: engine.ModelAttemptDiscarded, SwitchCount: 0,
+		},
+	}
+	events <- engine.QueryEvent{
+		Type: engine.EventModelAttempt,
+		ModelAttempt: &engine.ModelAttemptEvent{
+			AttemptID: "alternate", AttemptIndex: 1,
+			Profile: "fallback.profile", Phase: engine.ModelAttemptStarted,
+			SwitchCount: 1, APIModel: "secret-api-model",
+		},
+	}
+	events <- engine.QueryEvent{
+		Type:             engine.EventAssistant,
+		AssistantMessage: &schema.Message{Content: "assistant output"},
+	}
+	events <- engine.QueryEvent{
+		Type: engine.EventTerminal,
+		TerminalInfo: &engine.Terminal{
+			Reason: engine.TerminalCompleted,
+		},
+	}
+	close(events)
+
+	var stdout, stderr bytes.Buffer
+	if err := drivePlainQueryEvents(
+		context.Background(), eng, nil, &stdout, &stderr, events,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.String() != "assistant output" {
+		t.Fatalf("plain stdout = %q", stdout.String())
+	}
+	const notice = "Model fallback: profile fallback.profile after overload (switch 1)"
+	if strings.Count(stderr.String(), notice) != 1 {
+		t.Fatalf("plain fallback stderr = %q", stderr.String())
+	}
+	if strings.Contains(stdout.String(), notice) ||
+		strings.Contains(stdout.String()+stderr.String(), "secret-api-model") {
+		t.Fatalf("plain fallback crossed output boundary: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+}
+
 func TestP245aDrivePlainQueryEventsHasStableGoalAttribution(t *testing.T) {
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
 		SessionID:     "plain-goal-output",

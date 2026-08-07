@@ -332,6 +332,87 @@ func TestPermissionReviewDiagnosticsExposeOnlyBoundedShadowStatus(t *testing.T) 
 	}
 }
 
+func TestP462HeadlessFallbackNoticeDoesNotChangeStructuredOutput(t *testing.T) {
+	events := make(chan engine.QueryEvent, 3)
+	events <- engine.QueryEvent{
+		Type: engine.EventModelAttempt,
+		ModelAttempt: &engine.ModelAttemptEvent{
+			AttemptID: "alternate", AttemptIndex: 1,
+			Profile: "fallback.profile", Phase: engine.ModelAttemptStarted,
+			SwitchCount: 1, APIModel: "secret-api-model",
+		},
+	}
+	events <- engine.QueryEvent{
+		Type:             engine.EventAssistant,
+		AssistantMessage: &schema.Message{Content: "assistant output"},
+	}
+	events <- engine.QueryEvent{
+		Type: engine.EventTerminal,
+		TerminalInfo: &engine.Terminal{
+			Reason: engine.TerminalCompleted,
+		},
+	}
+	close(events)
+
+	var diagnostics bytes.Buffer
+	result := collectHeadlessEvents(
+		context.Background(),
+		&diagnostics,
+		events,
+	)
+	if result.Output != "assistant output" || result.Status != "completed" {
+		t.Fatalf("headless result = %#v", result)
+	}
+	const notice = "Model fallback: profile fallback.profile after overload (switch 1)"
+	if strings.Count(diagnostics.String(), notice) != 1 {
+		t.Fatalf("headless diagnostics = %q", diagnostics.String())
+	}
+	var stdout, stderr bytes.Buffer
+	if err := renderHeadlessResult(
+		outputFormatJSON,
+		&stdout,
+		&stderr,
+		result,
+	); err != nil {
+		t.Fatal(err)
+	}
+	var envelope headlessEnvelope
+	if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Output != "assistant output" ||
+		strings.Contains(stdout.String(), notice) ||
+		strings.Contains(stdout.String()+diagnostics.String(), "secret-api-model") {
+		t.Fatalf(
+			"headless fallback crossed result boundary: envelope=%#v diagnostics=%q",
+			envelope,
+			diagnostics.String(),
+		)
+	}
+}
+
+func TestP462FallbackNoticeRejectsIncompleteOrUnsafeAttempt(t *testing.T) {
+	const secret = "secret-control"
+	for _, attempt := range []*engine.ModelAttemptEvent{
+		nil,
+		{AttemptID: "primary", Profile: "primary", Phase: engine.ModelAttemptStarted},
+		{AttemptID: "discarded", AttemptIndex: 1, Profile: "safe", Phase: engine.ModelAttemptDiscarded, SwitchCount: 1},
+		{AttemptID: "missing-switch", AttemptIndex: 1, Profile: "safe", Phase: engine.ModelAttemptStarted},
+		{AttemptID: "unsafe", AttemptIndex: 1, Profile: "safe\n" + secret, Phase: engine.ModelAttemptStarted, SwitchCount: 1},
+	} {
+		events := make(chan engine.QueryEvent, 1)
+		events <- engine.QueryEvent{
+			Type: engine.EventModelAttempt, ModelAttempt: attempt,
+		}
+		close(events)
+		var stderr bytes.Buffer
+		_ = collectHeadlessEvents(context.Background(), &stderr, events)
+		if stderr.Len() != 0 || strings.Contains(stderr.String(), secret) {
+			t.Fatalf("attempt %#v produced diagnostics %q", attempt, stderr.String())
+		}
+	}
+}
+
 func TestHeadlessCancellationUsesExit130(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
@@ -83,6 +84,90 @@ func TestP294AppRetractsExactAttemptBeforeProjectingNextAttempt(
 		assistant.attemptID != "attempt-2" ||
 		assistant.content != "second committed" {
 		t.Fatalf("next attempt projection = %#v", app.chat.items[0])
+	}
+}
+
+func TestP462TUIRetractsBeforeOneBoundedFallbackWarning(t *testing.T) {
+	app := newTestApp(80, 24)
+	first := &engine.ModelAttemptEvent{AttemptID: "attempt-1"}
+	app.handleEngineEvent(engine.QueryEvent{
+		Type:         engine.EventAssistant,
+		ModelAttempt: first,
+		Message: &schema.Message{
+			Role: schema.Assistant, Content: "first partial",
+		},
+	})
+	app.handleEngineEvent(engine.QueryEvent{
+		Type: engine.EventModelAttempt,
+		ModelAttempt: &engine.ModelAttemptEvent{
+			AttemptID:         "attempt-1",
+			AttemptIndex:      0,
+			Phase:             engine.ModelAttemptDiscarded,
+			FailureClass:      "overloaded",
+			OutputDisposition: engine.ModelAttemptOutputDiscarded,
+		},
+	})
+	if active := app.notifications.Active(); len(active) != 0 {
+		t.Fatalf("discarded event created presentation = %#v", active)
+	}
+	app.handleEngineEvent(engine.QueryEvent{
+		Type:          engine.EventTombstone,
+		TombstoneUUID: "attempt-1",
+		ModelAttempt:  first,
+	})
+	if len(app.chat.items) != 0 {
+		t.Fatalf("tombstoned attempt remained = %#v", app.chat.items)
+	}
+	if active := app.notifications.Active(); len(active) != 0 {
+		t.Fatalf("tombstone created fallback presentation = %#v", active)
+	}
+
+	app.handleEngineEvent(engine.QueryEvent{
+		Type: engine.EventModelAttempt,
+		ModelAttempt: &engine.ModelAttemptEvent{
+			AttemptID:    "attempt-2",
+			AttemptIndex: 1,
+			Profile:      "fallback.profile",
+			Phase:        engine.ModelAttemptStarted,
+			SwitchCount:  1,
+		},
+	})
+	active := app.notifications.Active()
+	if len(active) != 1 ||
+		active[0].Severity != NotifyWarning ||
+		active[0].Message != "Model fallback: profile fallback.profile after overload (switch 1)" {
+		t.Fatalf("fallback notification = %#v", active)
+	}
+	if len(app.chat.items) != 0 {
+		t.Fatalf("fallback notice entered chat = %#v", app.chat.items)
+	}
+	for _, width := range []int{40, 80, 120, 180} {
+		if line := app.notifications.RenderSingleLine(app.styles, width); app.renderEnvironment.profile.width(line) > width {
+			t.Fatalf("width=%d fallback line=%q", width, line)
+		}
+	}
+}
+
+func TestP462TUIRejectsUnsafeOrNonFallbackAttemptNotices(t *testing.T) {
+	const secret = "secret-control"
+	for _, attempt := range []*engine.ModelAttemptEvent{
+		nil,
+		{AttemptID: "primary", Profile: "primary", Phase: engine.ModelAttemptStarted},
+		{AttemptID: "discarded", AttemptIndex: 1, Profile: "safe", Phase: engine.ModelAttemptDiscarded, SwitchCount: 1},
+		{AttemptID: "missing-switch", AttemptIndex: 1, Profile: "safe", Phase: engine.ModelAttemptStarted},
+		{AttemptID: "unsafe", AttemptIndex: 1, Profile: "safe\n" + secret, Phase: engine.ModelAttemptStarted, SwitchCount: 1},
+	} {
+		app := newTestApp(80, 24)
+		app.handleEngineEvent(engine.QueryEvent{
+			Type: engine.EventModelAttempt, ModelAttempt: attempt,
+		})
+		active := app.notifications.Active()
+		if len(active) != 0 {
+			t.Fatalf("attempt %#v created notice %#v", attempt, active)
+		}
+		if strings.Contains(app.activeToast(), secret) {
+			t.Fatalf("unsafe profile escaped: %q", app.activeToast())
+		}
 	}
 }
 

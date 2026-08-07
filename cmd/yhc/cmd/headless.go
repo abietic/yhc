@@ -242,6 +242,10 @@ func collectHeadlessEvents(ctx context.Context, stderr io.Writer, events <-chan 
 			if diagnostic := permissionReviewDiagnostic(event.PermissionReview); diagnostic != "" {
 				fmt.Fprintf(stderr, "[%s]\n", diagnostic)
 			}
+		case engine.EventModelAttempt:
+			if notice := modelFallbackNotice(event.ModelAttempt); notice != "" {
+				fmt.Fprintf(stderr, "[%s]\n", notice)
+			}
 		case engine.EventTerminal:
 			if event.TerminalInfo != nil {
 				result.TerminalReason = string(event.TerminalInfo.Reason)
