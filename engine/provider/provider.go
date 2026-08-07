@@ -14,6 +14,7 @@ import (
 	"github.com/cloudwego/eino-ext/components/model/agenticqwen"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	openaischema "github.com/cloudwego/eino/schema/openai"
 	"google.golang.org/genai"
 
 	enginemessages "github.com/abietic/yhc/engine/messages"
@@ -132,7 +133,7 @@ func newAgenticGemini(ctx context.Context, cfg Config) (model.AgenticModel, erro
 	if err != nil {
 		return nil, fmt.Errorf("agenticgemini: create client: %w", err)
 	}
-	return agenticgemini.NewAgenticModel(ctx, &agenticgemini.Config{
+	return agenticgemini.New(ctx, &agenticgemini.Config{
 		Client: client,
 		Model:  cfg.Model,
 	})
@@ -151,7 +152,7 @@ func newAgenticOpenAI(ctx context.Context, cfg Config) (model.AgenticModel, erro
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = os.Getenv("OPENAI_BASE_URL")
 	}
-	return agenticopenai.New(ctx, &agenticopenai.Config{
+	return agenticopenai.NewResponsesModel(ctx, &agenticopenai.ResponsesConfig{
 		BaseURL: cfg.BaseURL,
 		APIKey:  cfg.APIKey,
 		Model:   cfg.Model,
@@ -363,16 +364,18 @@ func messagesToAgenticWithAllowed(
 			msg := &schema.AgenticMessage{
 				Role: schema.AgenticRoleTypeAssistant,
 			}
-			if _, ok := allowed[messageIndex]; ok {
-				msg.Extra = map[string]any{"openai-generated": true}
-			}
 			// Message-level Extra belongs to the response adapter that produced
-			// the canonical message. It may contain an unverified self-generated
-			// marker, so restored or caller-supplied metadata must never grant
-			// private continuation reuse. A future origin-aware boundary may add
-			// an adapter marker only after exact dispatch-route verification.
+			// the canonical message. Restored or caller-supplied metadata must
+			// never grant private continuation reuse. Only exact dispatch-route
+			// verification may synthesize the adapter's typed trust marker.
 			if m.ResponseMeta != nil {
 				msg.ResponseMeta = &schema.AgenticResponseMeta{TokenUsage: m.ResponseMeta.Usage}
+			}
+			if _, ok := allowed[messageIndex]; ok {
+				if msg.ResponseMeta == nil {
+					msg.ResponseMeta = &schema.AgenticResponseMeta{}
+				}
+				msg.ResponseMeta.OpenAIExtension = &openaischema.ResponseMetaExtension{}
 			}
 
 			outputParts := m.AssistantGenMultiContent

@@ -558,7 +558,7 @@ func TestCallModelLowersProviderReasoningEffortThroughTypedOptions(t *testing.T)
 			name:         "openai xhigh",
 			provider:     providerAgenticOpenAI,
 			effort:       "xhigh",
-			typeFragment: "agenticopenai.openaiOptions",
+			typeFragment: "agenticopenai.options",
 			field:        "reasoning",
 			want:         "xhigh",
 		},

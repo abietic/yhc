@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
+	openaischema "github.com/cloudwego/eino/schema/openai"
 )
 
 // These fixtures are the executable P38.0 target contract. They are
@@ -488,7 +489,10 @@ func p38PrepareAgenticTransportFixture(
 			if message.Role != schema.AgenticRoleTypeAssistant {
 				continue
 			}
-			message.Extra = map[string]any{"openai-generated": true}
+			if message.ResponseMeta == nil {
+				message.ResponseMeta = &schema.AgenticResponseMeta{}
+			}
+			message.ResponseMeta.OpenAIExtension = &openaischema.ResponseMetaExtension{}
 		}
 	}
 	return converted, allowed, reason, nil
@@ -522,9 +526,9 @@ func assertP38AgenticPublicFixture(
 		t.Fatalf("converted messages = %d, want 1", len(converted))
 	}
 	message := converted[0]
-	marker, marked := message.Extra["openai-generated"].(bool)
-	if wantPrivate != (marked && marker) {
-		t.Fatalf("self marker = %#v, want private=%v", message.Extra, wantPrivate)
+	marked := message.ResponseMeta != nil && message.ResponseMeta.OpenAIExtension != nil
+	if wantPrivate != marked {
+		t.Fatalf("typed self marker = %#v, want private=%v", message.ResponseMeta, wantPrivate)
 	}
 
 	var (

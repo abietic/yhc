@@ -100,7 +100,7 @@ func assertCapturedPrivateReasoning(
 		t.Fatalf("captured messages = %d, want 1", len(captured))
 	}
 	message := captured[0]
-	generated, _ := message.Extra["openai-generated"].(bool)
+	generated := message.ResponseMeta != nil && message.ResponseMeta.OpenAIExtension != nil
 	hasReasoning := false
 	for _, block := range message.ContentBlocks {
 		if block.Type == schema.ContentBlockTypeReasoning {
@@ -109,7 +109,7 @@ func assertCapturedPrivateReasoning(
 	}
 	if generated != want || hasReasoning != want {
 		t.Fatalf(
-			"private continuation marker=%v reasoning=%v, want %v; message=%#v",
+			"private continuation typed marker=%v reasoning=%v, want %v; message=%#v",
 			generated,
 			hasReasoning,
 			want,
@@ -617,7 +617,7 @@ func changedOriginResolution(
 	}
 }
 
-func TestAgenticOpenAILeafRequestIncludesReasoningOnlyForExactOrigin(t *testing.T) {
+func TestAgenticOpenAILeafRequestsIncludeReasoningOnlyForExactOrigin(t *testing.T) {
 	t.Parallel()
 	var (
 		requestMu sync.Mutex
@@ -636,6 +636,18 @@ func TestAgenticOpenAILeafRequestIncludesReasoningOnlyForExactOrigin(t *testing.
 		requestMu.Lock()
 		requests = append(requests, body)
 		requestMu.Unlock()
+		var payload map[string]any
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Errorf("decode request: %v", err)
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if streaming, _ := payload["stream"].(bool); streaming {
+			writer.Header().Set("Content-Type", "text/event-stream")
+			_, _ = writer.Write([]byte("event: response.completed\n" +
+				`data: {"type":"response.completed","sequence_number":0,"response":{"id":"resp_fixture","object":"response","created_at":1,"status":"completed","model":"gpt-5.4","output":[],"parallel_tool_calls":false,"tool_choice":"auto","tools":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}` + "\n\n"))
+			return
+		}
 		writer.Header().Set("Content-Type", "application/json")
 		_, _ = writer.Write([]byte(`{
 			"id":"resp_fixture","object":"response","created_at":1,
@@ -707,20 +719,47 @@ func TestAgenticOpenAILeafRequestIncludesReasoningOnlyForExactOrigin(t *testing.
 	); err != nil {
 		t.Fatal(err)
 	}
+	exactStream, err := runtime.ChatModel.Stream(exactCtx, []*schema.Message{privateMessage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainMessageStream(t, exactStream)
+	rejectedStream, err := runtime.ChatModel.Stream(context.Background(), []*schema.Message{privateMessage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainMessageStream(t, rejectedStream)
 	requestMu.Lock()
 	captured := append([][]byte(nil), requests...)
 	requestMu.Unlock()
-	if len(captured) != 2 {
-		t.Fatalf("leaf requests = %d, want 2", len(captured))
+	if len(captured) != 4 {
+		t.Fatalf("leaf requests = %d, want Generate and Stream exact/rejected pairs", len(captured))
 	}
-	if !strings.Contains(string(captured[0]), "fixture-encrypted-reasoning") ||
-		strings.Contains(string(captured[1]), "fixture-encrypted-reasoning") {
-		t.Fatalf("leaf private payloads: exact=%s rejected=%s", captured[0], captured[1])
+	for index, path := range []string{"Generate", "Stream"} {
+		exactBody := captured[index*2]
+		rejectedBody := captured[index*2+1]
+		if !strings.Contains(string(exactBody), "fixture-encrypted-reasoning") ||
+			strings.Contains(string(rejectedBody), "fixture-encrypted-reasoning") {
+			t.Fatalf("%s leaf private payloads: exact=%s rejected=%s", path, exactBody, rejectedBody)
+		}
+		exactPublic := openAIRequestPublicInput(t, exactBody)
+		rejectedPublic := openAIRequestPublicInput(t, rejectedBody)
+		if !reflect.DeepEqual(exactPublic, rejectedPublic) {
+			t.Fatalf("%s public leaf input changed: exact=%#v rejected=%#v", path, exactPublic, rejectedPublic)
+		}
 	}
-	exactPublic := openAIRequestPublicInput(t, captured[0])
-	rejectedPublic := openAIRequestPublicInput(t, captured[1])
-	if !reflect.DeepEqual(exactPublic, rejectedPublic) {
-		t.Fatalf("public leaf input changed: exact=%#v rejected=%#v", exactPublic, rejectedPublic)
+}
+
+func drainMessageStream(t *testing.T, stream *schema.StreamReader[*schema.Message]) {
+	t.Helper()
+	defer stream.Close()
+	for {
+		if _, err := stream.Recv(); err != nil {
+			if errors.Is(err, io.EOF) {
+				return
+			}
+			t.Fatalf("receive leaf stream: %v", err)
+		}
 	}
 }
 

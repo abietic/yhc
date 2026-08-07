@@ -251,7 +251,7 @@ func buildProviderEffortOption(
 	case providerAgenticClaude:
 		return model.Option{}, false, nil
 	case providerAgenticOpenAI:
-		return agenticopenai.WithReasoning(&openairesponses.ReasoningParam{
+		return agenticopenai.WithResponsesReasoning(&openairesponses.ReasoningParam{
 			Effort: shared.ReasoningEffort(effort),
 		}), true, nil
 	case providerAgenticArk:
