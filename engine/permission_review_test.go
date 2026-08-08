@@ -295,6 +295,109 @@ func TestPermissionReviewAuditFailureNeverChangesPermissionOutcome(t *testing.T)
 	}
 }
 
+func TestP503CharacterizesBlockingAuditSinkOnPermissionPath(t *testing.T) {
+	reviewer := permissionReviewImmediateReviewer()
+	engine := newPermissionReviewTestEngine(
+		t,
+		reviewer,
+		true,
+		time.Second,
+		"",
+	)
+	entered := make(chan permission.ReviewAuditRecord, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblockSink := func() {
+		releaseOnce.Do(func() {
+			close(release)
+		})
+	}
+	t.Cleanup(unblockSink)
+	var blockFirst sync.Once
+	engine.config.ApprovalReviewAudit = permissionReviewAuditSinkFunc(func(
+		_ context.Context,
+		record permission.ReviewAuditRecord,
+	) error {
+		blockFirst.Do(func() {
+			entered <- record
+			<-release
+		})
+		return nil
+	})
+
+	events := make(chan QueryEvent, 8)
+	innerReached := make(chan struct{})
+	outcomes := make(chan invocationPolicyOutcome, 1)
+	go func() {
+		outcomes <- engine.evaluateInvocationPolicy(
+			permissionReviewTestContext(
+				context.Background(),
+				"audit-blocked-sink",
+				events,
+			),
+			func(
+				context.Context,
+				string,
+				map[string]any,
+				*ToolUseContext,
+			) (bool, string) {
+				close(innerReached)
+				return false, "legacy denied"
+			},
+			"TaskCreate",
+			map[string]any{
+				"subject":     "blocked audit sink",
+				"description": "characterize synchronous audit latency",
+			},
+			nil,
+		)
+	}()
+
+	var firstRecord permission.ReviewAuditRecord
+	select {
+	case firstRecord = <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("permission path did not enter the audit sink")
+	}
+	if firstRecord.Kind != permission.ReviewAuditKindEligible {
+		t.Fatalf("first audit kind = %s, want eligible", firstRecord.Kind)
+	}
+	select {
+	case <-innerReached:
+		t.Fatal("legacy permission path advanced while the audit sink was blocked")
+	default:
+	}
+	select {
+	case outcome := <-outcomes:
+		t.Fatalf("permission outcome completed behind blocked audit sink: %#v", outcome)
+	default:
+	}
+	if calls := reviewer.calls.Load(); calls != 0 {
+		t.Fatalf("reviewer calls while eligible audit was blocked = %d, want 0", calls)
+	}
+	select {
+	case event := <-events:
+		t.Fatalf("review lifecycle advanced behind blocked audit sink: %#v", event)
+	default:
+	}
+
+	unblockSink()
+	select {
+	case <-innerReached:
+	case <-time.After(time.Second):
+		t.Fatal("legacy permission path did not resume after releasing audit sink")
+	}
+	select {
+	case outcome := <-outcomes:
+		if outcome.Allowed || outcome.Reason != "legacy denied" {
+			t.Fatalf("permission outcome after release = %#v", outcome)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("permission outcome did not complete after releasing audit sink")
+	}
+	waitPermissionReviewEvent(t, events, PermissionReviewCompleted)
+}
+
 func TestPermissionReviewAuditRequiresShadowOptIn(t *testing.T) {
 	audit := &permissionReviewAuditCapture{}
 	engine := newPermissionReviewTestEngine(
