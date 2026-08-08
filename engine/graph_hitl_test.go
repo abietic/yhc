@@ -434,6 +434,142 @@ func TestP138ProjectGraphCollectsAllDecisionsBeforeToolDispatch(t *testing.T) {
 	}
 }
 
+func TestP501ProjectGraphCancelledResumeDoesNotDispatch(t *testing.T) {
+	for _, afterFirstSettlement := range []bool{false, true} {
+		name := map[bool]string{
+			false: "before_first_settlement",
+			true:  "after_first_settlement",
+		}[afterFirstSettlement]
+		t.Run(name, func(t *testing.T) {
+			query, executions := newP501ProjectGraphCancellationEngine(t, name)
+			initialEvents, _ := query.SubmitMessage(context.Background(), "run both")
+			initial := collectGraphHITLEvents(initialEvents)
+			if initial.terminal == nil ||
+				initial.terminal.Reason != TerminalWaitingInput ||
+				initial.request == nil ||
+				initial.request.ToolUseID != "cancel-a" {
+				t.Fatalf("initial request=%#v terminal=%#v", initial.request, initial.terminal)
+			}
+
+			resolveAndClaimGraphDecision(t, query, "cancel-a")
+			item := mustClaimGraphDecision(t, query)
+			if afterFirstSettlement {
+				firstEvents, _ := query.SubmitRuntimeItem(context.Background(), item)
+				first := collectGraphHITLEvents(firstEvents)
+				if first.terminal == nil ||
+					first.terminal.Reason != TerminalWaitingInput ||
+					first.request == nil ||
+					first.request.ToolUseID != "cancel-b" {
+					t.Fatalf("second request=%#v terminal=%#v", first.request, first.terminal)
+				}
+				if executions.Load() != 0 {
+					t.Fatalf("first settlement dispatched %d tools", executions.Load())
+				}
+				resolveAndClaimGraphDecision(t, query, "cancel-b")
+				item = mustClaimGraphDecision(t, query)
+			}
+
+			cancelledCtx, cancel := context.WithCancel(context.Background())
+			cancel()
+			cancelledEvents, _ := query.SubmitRuntimeItem(cancelledCtx, item)
+			cancelled := collectGraphHITLEvents(cancelledEvents)
+			if cancelled.terminal == nil ||
+				cancelled.terminal.Reason != TerminalAbortedStreaming {
+				t.Fatalf("cancelled terminal = %#v", cancelled.terminal)
+			}
+			if executions.Load() != 0 {
+				t.Fatalf("cancelled resume dispatched %d tools", executions.Load())
+			}
+			if _, err := os.Stat(projectGraphCheckpointPath(query.transcript.Path())); !os.IsNotExist(err) {
+				t.Fatalf("cancelled checkpoint still exists: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(
+				query.config.PermissionProjectRoot,
+				".claude",
+				"settings.local.json",
+			)); !os.IsNotExist(err) {
+				t.Fatalf("cancelled resume persisted a rule: %v", err)
+			}
+
+			lateEvents, _ := query.SubmitRuntimeItem(context.Background(), item)
+			late := collectGraphHITLEvents(lateEvents)
+			if late.terminal == nil ||
+				late.terminal.Reason != TerminalPersistenceError {
+				t.Fatalf("late terminal = %#v", late.terminal)
+			}
+			if executions.Load() != 0 {
+				t.Fatalf("late resume dispatched %d tools", executions.Load())
+			}
+			if queued, ok, err := query.ClaimNextRuntimeItem(); err != nil || ok {
+				t.Fatalf("post-cancel queue item=%#v ok=%v err=%v", queued, ok, err)
+			}
+		})
+	}
+}
+
+func newP501ProjectGraphCancellationEngine(
+	t *testing.T,
+	suffix string,
+) (*QueryEngine, *atomic.Int32) {
+	t.Helper()
+	registry := tools.NewRegistry()
+	executions := &atomic.Int32{}
+	for _, name := range []string{"GraphWriteA", "GraphWriteB"} {
+		toolName := name
+		registry.Register(tools.ToolImpl{
+			Info: &schema.ToolInfo{Name: toolName},
+			ExecuteCtx: func(context.Context, string) (string, error) {
+				executions.Add(1)
+				return "ok", nil
+			},
+		})
+	}
+	model := &canonicalScriptModel{
+		responses: []canonicalModelResponse{{
+			chunks: []*schema.Message{{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{
+					{
+						ID:   "cancel-a",
+						Type: "function",
+						Function: schema.FunctionCall{
+							Name:      "GraphWriteA",
+							Arguments: `{}`,
+						},
+					},
+					{
+						ID:   "cancel-b",
+						Type: "function",
+						Function: schema.FunctionCall{
+							Name:      "GraphWriteB",
+							Arguments: `{}`,
+						},
+					},
+				},
+				ResponseMeta: &schema.ResponseMeta{FinishReason: "tool_calls"},
+			}},
+		}},
+	}
+	config := projectGraphEngineConfig(
+		t,
+		t.TempDir(),
+		"graph-hitl-cancel-"+suffix,
+		model,
+		registry,
+		&tools.ToolSelection{Names: []string{"GraphWriteA", "GraphWriteB"}},
+	)
+	config.PermissionPrompt = func(
+		context.Context,
+		PermissionPromptRequest,
+	) PermissionInteractionResult {
+		t.Fatal("ProjectGraph must not call the blocking permission adapter")
+		return PermissionInteractionResult{Decision: PermissionDeny}
+	}
+	query := NewQueryEngine(config)
+	t.Cleanup(query.Close)
+	return query, executions
+}
+
 func TestProjectGraphHITLExecutionSettlesDistinctExactAlwaysDecisionsInRevisionChain(
 	t *testing.T,
 ) {
@@ -486,7 +622,7 @@ func TestProjectGraphHITLExecutionExpiresAfterExternalPolicyDrift(
 	assertProjectGraphHITLExactRulesAbsent(t, query, requests[1])
 }
 
-func TestP501CharacterizesPolicyMutationBetweenCheckAndRebuild(t *testing.T) {
+func TestP501ProjectGraphRejectsPolicyMutationBetweenCheckAndRebuild(t *testing.T) {
 	query, toolCtx, requests := newProjectGraphHITLExecutionPermissionTest(
 		t,
 		[]string{"first.txt", "second.txt", "outside.txt"},
@@ -508,13 +644,142 @@ func TestP501CharacterizesPolicyMutationBetweenCheckAndRebuild(t *testing.T) {
 		})
 	}
 
-	for _, request := range requests[:2] {
-		allowed, reason := query.resolveProjectGraphHITLPermission(ctx, request, nil)
-		if !allowed {
-			t.Fatalf("resolve %s allowed=%v reason=%q", request.ToolUseID, allowed, reason)
+	allowed, reason := query.resolveProjectGraphHITLPermission(ctx, requests[0], nil)
+	if allowed || reason != "project graph permission intent expired" {
+		t.Fatalf("first resolve allowed=%v reason=%q", allowed, reason)
+	}
+	execution.mu.Lock()
+	invalid := execution.invalid
+	execution.mu.Unlock()
+	if !invalid {
+		t.Fatal("externally advanced batch remained valid")
+	}
+	for range 2 {
+		allowed, reason = query.resolveProjectGraphHITLPermission(ctx, requests[1], nil)
+		if allowed || reason != "project graph permission intent expired" {
+			t.Fatalf("remaining resolve allowed=%v reason=%q", allowed, reason)
 		}
 	}
-	assertProjectGraphHITLExactRules(t, query, requests...)
+	assertProjectGraphHITLExactRules(t, query, requests[2])
+	assertProjectGraphHITLExactRulesAbsent(t, query, requests[0])
+	assertProjectGraphHITLExactRulesAbsent(t, query, requests[1])
+}
+
+func TestP501ProjectGraphConcurrentDecisionsShareOneRevisionChain(t *testing.T) {
+	for _, externalDrift := range []bool{false, true} {
+		t.Run(map[bool]string{false: "successful_chain", true: "external_drift"}[externalDrift], func(t *testing.T) {
+			query, toolCtx, requests := newProjectGraphHITLExecutionPermissionTest(
+				t,
+				[]string{"first.txt", "second.txt", "outside.txt"},
+			)
+			ctx := withProjectGraphHITLExecution(
+				context.Background(),
+				projectGraphHITLExecutionDecisions(t, query, toolCtx, requests[:2]),
+			)
+			execution := projectGraphHITLExecutionFromContext(ctx)
+			firstEntered := make(chan struct{})
+			secondEntered := make(chan struct{}, 1)
+			releaseFirst := make(chan struct{})
+			var calls atomic.Int32
+			execution.afterLivePolicyCheckForTest = func() {
+				if calls.Add(1) == 1 {
+					close(firstEntered)
+					<-releaseFirst
+					return
+				}
+				secondEntered <- struct{}{}
+			}
+			type resolution struct {
+				allowed bool
+				reason  string
+			}
+			firstDone := make(chan resolution, 1)
+			secondDone := make(chan resolution, 1)
+			go func() {
+				allowed, reason := query.resolveProjectGraphHITLPermission(ctx, requests[0], nil)
+				firstDone <- resolution{allowed, reason}
+			}()
+			<-firstEntered
+			if execution.mu.TryLock() {
+				execution.mu.Unlock()
+				t.Fatal("first hook did not hold the batch mutex")
+			}
+			secondStarted := make(chan struct{})
+			go func() {
+				close(secondStarted)
+				allowed, reason := query.resolveProjectGraphHITLPermission(ctx, requests[1], nil)
+				secondDone <- resolution{allowed, reason}
+			}()
+			<-secondStarted
+			if externalDrift {
+				if err := query.PersistPermissionRule("Read", requests[2].Input); err != nil {
+					t.Fatalf("persist external rule: %v", err)
+				}
+			}
+			close(releaseFirst)
+			first := <-firstDone
+			second := <-secondDone
+			if externalDrift {
+				if calls.Load() != 1 {
+					t.Fatalf("hook calls after invalidation = %d", calls.Load())
+				}
+				for _, result := range []resolution{first, second} {
+					if result.allowed || result.reason != "project graph permission intent expired" {
+						t.Fatalf("drift resolution = %#v", result)
+					}
+				}
+				assertProjectGraphHITLExactRules(t, query, requests[2])
+				assertProjectGraphHITLExactRulesAbsent(t, query, requests[0])
+				assertProjectGraphHITLExactRulesAbsent(t, query, requests[1])
+				return
+			}
+			<-secondEntered
+			for _, result := range []resolution{first, second} {
+				if !result.allowed {
+					t.Fatalf("successful resolution = %#v", result)
+				}
+			}
+			assertProjectGraphHITLExactRules(t, query, requests[0], requests[1])
+		})
+	}
+}
+
+func TestP501ProjectGraphPersistenceFailureDoesNotAdvanceRevision(t *testing.T) {
+	query, toolCtx, requests := newProjectGraphHITLExecutionPermissionTest(
+		t,
+		[]string{"first.txt"},
+	)
+	if err := os.WriteFile(
+		filepath.Join(query.config.PermissionProjectRoot, ".claude"),
+		[]byte("not a directory"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	ctx := withProjectGraphHITLExecution(
+		context.Background(),
+		projectGraphHITLExecutionDecisions(t, query, toolCtx, requests),
+	)
+	execution := projectGraphHITLExecutionFromContext(ctx)
+	execution.mu.Lock()
+	initialRevision := execution.currentPolicyRevision
+	execution.mu.Unlock()
+	for attempt := range 2 {
+		allowed, reason := query.resolveProjectGraphHITLPermission(ctx, requests[0], nil)
+		if allowed || !strings.HasPrefix(reason, "always-allow failed:") {
+			t.Fatalf("attempt %d allowed=%v reason=%q", attempt, allowed, reason)
+		}
+	}
+	execution.mu.Lock()
+	currentRevision := execution.currentPolicyRevision
+	execution.mu.Unlock()
+	if currentRevision != initialRevision {
+		t.Fatalf("revision advanced from %q to %q after failed persistence", initialRevision, currentRevision)
+	}
+	settings, err := os.ReadFile(filepath.Join(query.config.PermissionProjectRoot, ".claude"))
+	if err != nil || string(settings) != "not a directory" {
+		t.Fatalf("persistence changed .claude: content=%q err=%v", settings, err)
+	}
 }
 
 func newProjectGraphHITLExecutionPermissionTest(

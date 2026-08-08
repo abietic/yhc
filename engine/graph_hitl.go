@@ -915,6 +915,12 @@ func (e *QueryEngine) resolveProjectGraphHITLPermission(
 					Decision: PermissionDeny,
 					Message:  actionErr.Error(),
 				}
+			} else if initialAction.PolicySnapshotID != execution.currentPolicyRevision {
+				execution.invalid = true
+				result = PermissionInteractionResult{
+					Decision: PermissionDeny,
+					Message:  "project graph permission intent expired",
+				}
 			} else {
 				result = e.settlePermissionInteraction(
 					initialAction,
